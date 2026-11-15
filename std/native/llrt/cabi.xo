@@ -514,6 +514,55 @@ fn obj_rs_put(a: Int, an: Int, b: Int, bn: Int) -> Int {
   a
 }
 
+/// obj_rs_put of two pieces in one call (str.put2). Each piece's copy is
+/// written out, not a helper call: llrt is not inlined, and a helper call
+/// per piece made url display 5.9% slower than one obj_rs_put per piece
+/// (task #959).
+fn obj_rs_put2(a: Int, an: Int, b: Int, bn: Int, c: Int, cn: Int) -> Int {
+  let d = a.wrapping_add(16).wrapping_add(an & 4294967295)
+  let n1 = bn & 4294967295
+  if n1 > 0 && n1 <= 16 {
+    libcstr.move_small(d, view_data(b, bn), n1)
+  } else if n1 > 16 {
+    rt.mem_copy(d, view_data(b, bn), n1)
+  }
+  let e = d.wrapping_add(n1)
+  let n2 = cn & 4294967295
+  if n2 > 0 && n2 <= 16 {
+    libcstr.move_small(e, view_data(c, cn), n2)
+  } else if n2 > 16 {
+    rt.mem_copy(e, view_data(c, cn), n2)
+  }
+  a
+}
+
+/// obj_rs_put of three pieces in one call (str.put3): an interpolation
+/// of 14 pieces (url.Url.display) made 14 calls, 38% of its time
+fn obj_rs_put3(a: Int, an: Int, b: Int, bn: Int, c: Int, cn: Int, x: Int, xn: Int) -> Int {
+  let d = a.wrapping_add(16).wrapping_add(an & 4294967295)
+  let n1 = bn & 4294967295
+  if n1 > 0 && n1 <= 16 {
+    libcstr.move_small(d, view_data(b, bn), n1)
+  } else if n1 > 16 {
+    rt.mem_copy(d, view_data(b, bn), n1)
+  }
+  let e = d.wrapping_add(n1)
+  let n2 = cn & 4294967295
+  if n2 > 0 && n2 <= 16 {
+    libcstr.move_small(e, view_data(c, cn), n2)
+  } else if n2 > 16 {
+    rt.mem_copy(e, view_data(c, cn), n2)
+  }
+  let f = e.wrapping_add(n2)
+  let n3 = xn & 4294967295
+  if n3 > 0 && n3 <= 16 {
+    libcstr.move_small(f, view_data(x, xn), n3)
+  } else if n3 > 16 {
+    rt.mem_copy(f, view_data(x, xn), n3)
+  }
+  a
+}
+
 fn obj_rs_append(a: Int, an: Int, b: Int, bn: Int, lenp: Int) -> Int {
   let n = (an & 4294967295).wrapping_add(bn & 4294967295)
   if n > 4294967295 {

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (native backends, task #959): a string interpolation (`"${a}/${b}"`) writes its pieces three to a runtime call instead of one call per piece (bench/perf/urltype `string`: 1.6% fewer instructions on the Mac; `xo bench --ab` 0.96 on linux/arm64)
 - Fixed (toolchain, task #1092): xo builds again where the C compiler is gcc (linux/amd64 and Debian's `cc`); since the reproducer fix every build there failed with `cc: error: unrecognized command-line option '-fno-crash-diagnostics'`. The flag now goes only to a compiler that is clang.
 - Fixed (toolchain, task #1092): xo passes `-fno-crash-diagnostics` to every clang compile and link, so a clang that crashes or is killed (out of memory, a stopped build) no longer leaves a crash reproducer in the temporary directory. Each was a copy of the build's IR (`/tmp/prog-XXXXXX.ll`, 60 to 90 MB) plus a `.sh`, and nothing removed them.
 - Faster (native, task #511): a fault unwinding through frames with `defer` or cleanup finds each frame's landing pad once and keeps it in the unwinder's frame cache, instead of scanning the function's call site table again at every fault. bench/perf/fault's defer row built as a whole program ran 973M instructions, was 1,398M (macOS arm64; `xo bench --ab` wall time 0.782 on linux/arm64, a 51 ms row the tool marks too short).

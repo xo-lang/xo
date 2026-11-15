@@ -387,6 +387,29 @@ fn (var g: Gen) call(v: Int) {
       let n = g.def("add i64 ${an}, ${bn}")
       g.mk_str(v, obj, n)
     }
+    "str.put2" | "str.put3" => {
+      // two or three pieces a call: cabi.xo's obj_rs_put2 and obj_rs_put3
+      let a0 = g.op(args[0])
+      let (ao, _, an) = g.str_parts(a0)
+      let pa = g.def("ptrtoint ptr ${ao} to i64")
+      let aw = g.def("extractvalue %xo.str ${a0}, 1")
+      var n = an
+      var ps = "i64 ${pa}, i64 ${aw}"
+      var k = 1
+      while k < args.len() {
+        let x0 = g.op(args[k])
+        let (qo, _, xn) = g.str_parts(x0)
+        let px = g.def("ptrtoint ptr ${qo} to i64")
+        let xw = g.def("extractvalue %xo.str ${x0}, 1")
+        ps = "${ps}, i64 ${px}, i64 ${xw}"
+        n = g.def("add i64 ${n}, ${xn}")
+        k += 1
+      }
+      let fname = if name == "str.put2" { "xo_x_obj_rs_put2" } else { "xo_x_obj_rs_put3" }
+      let r = g.def("call i64 @${fname}(${ps}) #6")
+      let obj = g.def("inttoptr i64 ${r} to ptr")
+      g.mk_str(v, obj, n)
+    }
     "str.concat_int" | "str.concat_float" => {
       let a0 = g.op(args[0])
       let (ao, _, _) = g.str_parts(a0)

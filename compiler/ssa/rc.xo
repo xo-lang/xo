@@ -280,6 +280,8 @@ fn runtime_modes(name: Str) -> List[Mode]? {
   }
   match name {
     "str.concat" | "str.concat_obj" | "str.put" => Some([c, w])
+    "str.put2" => Some([c, w, w])
+    "str.put3" => Some([c, w, w, w])
     "str.concat_int" => Some([c, n])
     "str.concat_float" => Some([c, n])
     "list.set" => Some([c, n, c])

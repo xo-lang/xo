@@ -1653,9 +1653,22 @@ fn (var b: Builder) string_lit_presized(x: parser.StringLit) -> Int {
     }
     return acc
   }
+  // three pieces a call (str.put3, the eight argument registers of
+  // arm64), the last one or two by str.put or str.put2
   var acc = b.rt("rs_room", st, [total])
-  for v in vals {
-    acc = b.call("str.put", st, "", [acc, v])
+  var i = 0
+  while i < vals.len() {
+    let left = vals.len() - i
+    if left >= 3 {
+      acc = b.call("str.put3", st, "", [acc, vals[i], vals[i + 1], vals[i + 2]])
+      i += 3
+    } else if left == 2 {
+      acc = b.call("str.put2", st, "", [acc, vals[i], vals[i + 1]])
+      i += 2
+    } else {
+      acc = b.call("str.put", st, "", [acc, vals[i]])
+      i += 1
+    }
   }
   acc
 }

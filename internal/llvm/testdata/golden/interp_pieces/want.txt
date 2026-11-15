@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+17:a0123456789abcdef
+18:a-0123456789abcdef
+19:a-0123456789abcdef-
+0:
+76:0123456789abcdef0123456789abcdefgthe quick brown fox jumps over the lazy dog
+82:<0123456789abcdefg|0123456789abcdef|a|the quick brown fox jumps over the lazy dog>
+5:aaaaa
+total 3452
+--- stderr

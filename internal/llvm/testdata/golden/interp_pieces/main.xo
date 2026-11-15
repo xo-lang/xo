@@ -1,0 +1,29 @@
+// Interpolations of 2 to 9 pieces, with empty pieces and pieces at the
+// 16 and 17 byte copy boundary: string_lit_presized copies them three a
+// call (str.put3), then str.put2 or str.put (task #959).
+fn show(s: Str) -> Str {
+  "${s.len()}:${s}"
+}
+
+fn main(os: Os) {
+  let e = ""
+  let a = "a"
+  let p16 = "0123456789abcdef"
+  let p17 = "0123456789abcdefg"
+  let long = "the quick brown fox jumps over the lazy dog"
+  os.stdio.println(show("${a}${p16}"))
+  os.stdio.println(show("${a}-${p16}"))
+  os.stdio.println(show("${a}-${p16}-"))
+  os.stdio.println(show("${e}${e}${e}${e}"))
+  os.stdio.println(show("${p16}${e}${p17}${e}${long}"))
+  os.stdio.println(show("<${p17}|${p16}|${a}|${long}>"))
+  os.stdio.println(show("${a}${e}${a}${e}${a}${e}${a}${e}${a}"))
+  var n = 0
+  var total = 0
+  while n < 50 {
+    let s = "${n}:${a}/${p17}/${n * 3}/${long}"
+    total += s.len()
+    n += 1
+  }
+  os.stdio.println("total ${total}")
+}
