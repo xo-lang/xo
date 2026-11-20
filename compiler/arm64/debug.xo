@@ -105,15 +105,26 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
     if p.len() != 6 && p.len() != 7 {
       continue
     }
-    let file = if p[0].is_empty() { "<generated>" } else { p[0] }
+    // a `derive` expansion's code (FILE.xo#derive) is named by the file
+    // that declares it and its line there (ssa Module.gen_name, gen_at,
+    // task #531): no debugger can open the generated name. raw is the
+    // function's own file as the SSA names it, sraw each inline site's
+    let raw = p[0]
+    let file = if raw.is_empty() { "<generated>" } else { g.m.gen_name(raw) }
     let fi = file_index(file, files, file_at)
     var sites: List[DbgSite] = []
+    var sraw: List[Str] = []
     if !p[5].is_empty() {
       for s in p[5].split(";") {
         let q = s.split("|")
         if q.len() == 4 {
-          let sf = if q[1].is_empty() { file } else { q[1] }
-          sites.push(DbgSite{callee: q[0], file: file_index(sf, files, file_at), call_line: Int.parse(q[2]) ?? 0, parent: Int.parse(q[3]) ?? -1})
+          let sr = if q[1].is_empty() { raw } else { q[1] }
+          let sf = if sr.is_empty() { file } else { g.m.gen_name(sr) }
+          let parent = Int.parse(q[3]) ?? -1
+          // the call is in the parent site's file, or the function's
+          let cr = if parent >= 0 && parent < sraw.len() { sraw[parent] } else { raw }
+          sites.push(DbgSite{callee: q[0], file: file_index(sf, files, file_at), call_line: g.m.gen_at(cr, Int.parse(q[2]) ?? 0), parent: parent})
+          sraw.push(sr)
         }
       }
     }
@@ -122,8 +133,10 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
       let lr = r.split(" ")
       if lr.len() == 3 {
         let site = Int.parse(lr[2]) ?? -1
-        let rf = if site >= 0 && site < sites.len() { sites[site].file } else { fi }
-        rows.push(DbgRow{label: lr[0], line: Int.parse(lr[1]) ?? 0, file: rf, site: if site < sites.len() { site } else { -1 }})
+        let in_site = site >= 0 && site < sites.len()
+        let rf = if in_site { sites[site].file } else { fi }
+        let rr = if in_site { sraw[site] } else { raw }
+        rows.push(DbgRow{label: lr[0], line: g.m.gen_at(rr, Int.parse(lr[1]) ?? 0), file: rf, site: if site < sites.len() { site } else { -1 }})
       }
     }
     var vars: List[DbgVar] = []
@@ -143,9 +156,10 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
           }
         }
         let inl = if q.len() >= 6 { Int.parse(q[5]) ?? -1 } else { -1 }
+        let vr = if inl >= 0 && inl < sraw.len() { sraw[inl] } else { raw }
         // a string literal's text (decision 0751), hex
         let tx = if q.len() == 7 { Bytes.from_hex(q[6]) } else { None }
-        vars.push(DbgVar{name: q[0], ty: q[1], param: q[2] == "1", line: Int.parse(q[3]) ?? 0, locs: ents, inl: inl, text: tx})
+        vars.push(DbgVar{name: q[0], ty: q[1], param: q[2] == "1", line: g.m.gen_at(vr, Int.parse(q[3]) ?? 0), locs: ents, inl: inl, text: tx})
       }
     }
     recs.push(DbgFunc{file: fi, name: p[1], begin: p[2], end: p[3], rows: rows, sites: sites, vars: vars})

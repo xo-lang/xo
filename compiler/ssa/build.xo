@@ -2029,7 +2029,27 @@ fn (var b: Builder) read_sep() {
   }
 }
 
+/// Records a generated file's origin and lines for the debug tables
+/// (Module.gen_origin, task #531) the first time a body of it is built
+/// or replayed.
+fn (var b: Builder) note_gen(path: Str) {
+  if !path.ends_with("#derive") {
+    return
+  }
+  let name = rel_path_from(b.line_root, path)
+  if b.m.gen_origin.contains(name) {
+    return
+  }
+  if let Some((o, ls)) = b.c.gen_file(path) {
+    b.m.gen_origin[name] = rel_path_from(b.line_root, o)
+    b.m.gen_lines[name] = ls
+  }
+}
+
 fn (var b: Builder) run_job(j: Job) {
+  if let Body(fo, ..) = j {
+    b.note_gen(b.c.objs[fo].file)
+  }
   // decision 0388 stage 3: a std function whose facts std's object
   // exports is an extern; its body is std's object's
   if !b.c.sepcomp_facts.is_empty() {

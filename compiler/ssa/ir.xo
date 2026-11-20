@@ -429,6 +429,30 @@ pub struct Value {
   pub lp: Int = 0
 }
 
+/// The file a debug table names for Func.file `file`: a generated
+/// file's origin, any other file itself.
+pub fn (m: Module) gen_name(file: Str) -> Str {
+  m.gen_origin.get(file) ?? file
+}
+
+/// The packed line (line * 4096 + column) a debug table gives the packed
+/// line `packed` of file `file`: in a generated file the origin's line
+/// for that line of the generated text (its first mapped line when the
+/// line has none), column 1; in any other file the line itself.
+pub fn (m: Module) gen_at(file: Str, packed: Int) -> Int {
+  let ls = m.gen_lines.get(file) ?? return packed
+  let i = packed / 4096 - 1
+  if i >= 0 && i < ls.len() && ls[i] > 0 {
+    return ls[i] * 4096 + 1
+  }
+  for l in ls {
+    if l > 0 {
+      return l * 4096 + 1
+    }
+  }
+  packed
+}
+
 pub fn pack_lp(pos: Int, line: Int) -> Int { pos.wrapping_shl(32) | (line & 4294967295) }
 pub fn line_of(lp: Int) -> Int { lp & 4294967295 }
 pub fn with_line(lp: Int, line: Int) -> Int { pack_lp(lp >> 32, line) }
@@ -686,6 +710,13 @@ pub struct Module {
   /// is a body-less shell (add_extern) whose facts (m.facts) stand for
   /// its body and which is never decoded or emitted
   pub externs: Map[Str, StdFact] = {}
+  /// The generated files (a `derive` expansion, FILE.xo#derive) whose
+  /// functions this module holds, by Func.file: the file that declares
+  /// the derive, and its line for each line of the generated text (0:
+  /// none). The debug tables name these (gen_at); faults and vet keep
+  /// the generated name (task #531).
+  pub gen_origin: Map[Str, Str] = {}
+  pub gen_lines: Map[Str, List[Int]] = {}
   /// The first function of each name.
   pub func_at: Map[Str, Int] = {}
   pub types: List[SType] = []

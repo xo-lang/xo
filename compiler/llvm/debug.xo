@@ -68,11 +68,13 @@ fn (var g: Gen) debug_func() {
   var line = 0
   for v in g.f.values {
     if ssa.line_of(v.lp) != 0 {
-      line = ssa.line_of(v.lp) / 4096
+      // a derive expansion's code is named by the file that declares
+      // it and its line there (ssa Module.gen_name, gen_at; task #531)
+      line = g.m.gen_at(g.f.file, ssa.line_of(v.lp)) / 4096
       break
     }
   }
-  let file = g.dbg_file(g.f.file)
+  let file = g.dbg_file(g.m.gen_name(g.f.file))
   g.dbg_sp = g.dbg_node("distinct !DISubprogram(name: \"${ir_escape(ssa.source_name(g.f.name))}\", scope: !${file}, file: !${file}, line: ${line}, type: !${g.dbg_ty}, scopeLine: ${line}, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !${g.dbg_cu})")
   g.debug_vars(file)
 }
@@ -114,7 +116,7 @@ fn (var g: Gen) debug_vars(file: Int) {
       let a = g.dbg_node("!{!\"xo_const_text\", !\"${meta_escape(bs)}\"}")
       ann = ", annotations: !${g.dbg_node("!{!${a}}")}"
     }
-    g.dbg_vars.push(g.dbg_node("!DILocalVariable(name: \"${ir_escape(d.name)}\", ${arg}scope: !${g.dbg_sp}, file: !${file}, line: ${d.line / 4096}, type: !${t}${ann})"))
+    g.dbg_vars.push(g.dbg_node("!DILocalVariable(name: \"${ir_escape(d.name)}\", ${arg}scope: !${g.dbg_sp}, file: !${file}, line: ${g.m.gen_at(g.f.file, d.line) / 4096}, type: !${t}${ann})"))
   }
   var first: Map[Int, Int] = {}
   for b in g.f.dbinds {
@@ -643,7 +645,8 @@ fn (var g: Gen) dbg_part(o0: Str, path0: List[Int], lt: Str) -> (Str, Bool) {
 
 /// The location of the instruction being emitted, inline.
 fn (g: Gen) dbg_loc() -> Str {
-  "!DILocation(line: ${g.cur_line / 4096}, column: ${g.cur_line % 4096}, scope: !${g.dbg_sp})"
+  let at = g.m.gen_at(g.f.file, g.cur_line)
+  "!DILocation(line: ${at / 4096}, column: ${at % 4096}, scope: !${g.dbg_sp})"
 }
 
 /// s with the characters a metadata string cannot hold escaped.

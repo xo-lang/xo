@@ -485,13 +485,90 @@ func checkLinePaths(t *testing.T, bin string) {
 		t.Fatalf("%s: no line_strp file names in %d line tables:\n%.2000s", bin, units, lines)
 	}
 	for _, n := range names {
-		// a `derive` expansion is a file of its own beside the one that
-		// declares it, FILE.xo#derive (compiler/check load.xo
-		// add_derived_file; fault positions and vet name it the same way):
-		// std's object holds std/native/otlp.xo's derive Proto code, so the
-		// separately compiled build names it (task #527)
-		if !strings.HasSuffix(n[1], ".xo") && !strings.HasSuffix(n[1], ".xo#derive") && n[1] != "<generated>" {
+		// a `derive` expansion's code is named by the file that declares
+		// it, not FILE.xo#derive, which no debugger can open (task #531;
+		// std's object holds std/native/otlp.xo's derive Proto code)
+		if !strings.HasSuffix(n[1], ".xo") && n[1] != "<generated>" {
 			t.Errorf("%s: file name %q is not a .xo path (a wrong __debug_line_str rebase?)", bin, n[1])
 		}
+	}
+}
+
+// TestDebugLineDerive (task #531): the code a `derive` generates is a
+// file of its own to the compiler, main.xo#derive, which no debugger
+// can open. The debug tables name the file that declares the derive and
+// the line of the field (or struct) the code is for; before, the line
+// table and the subprograms named main.xo#derive at lines of the
+// generated text.
+func TestDebugLineDerive(t *testing.T) {
+	if runtime.GOOS != "darwin" || !native() {
+		t.Skip("darwin/arm64 only")
+	}
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if _, err := exec.LookPath("dwarfdump"); err != nil {
+		t.Skip("no dwarfdump")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := testtmp.Dir("xo-debugderive-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	// the struct is lines 3 to 6, main starts at line 8
+	prog := "use std/xml\n\nstruct Person {\n  name: Str\n  age: Int\n} derive Xml\n\nfn main(os: Os) {\n  let p = Person{name: \"a\", age: 3}\n  os.stdio.println(xml.encode_value(p).ok() ?? \"error\")\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module example.com/derive\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "p")
+	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", bin, "."))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "PWD="+dir, "XO_BIN_CACHE=off", "XO_SEPCOMP=0")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("xo build: %v\n%s", err, b)
+	}
+	info, err := exec.Command("dwarfdump", "--debug-info", bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("dwarfdump --debug-info: %v\n%.2000s", err, info)
+	}
+	line, err := exec.Command("dwarfdump", "-v", "--debug-line", bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("dwarfdump --debug-line: %v\n%.2000s", err, line)
+	}
+	for name, b := range map[string][]byte{"--debug-info": info, "--debug-line": line} {
+		if i := strings.Index(string(b), "#derive"); i >= 0 {
+			lo, hi := max(0, i-200), min(len(b), i+200)
+			t.Errorf("dwarfdump %s names a #derive file:\n%s", name, b[lo:hi])
+		}
+	}
+	// rows of main.xo at the struct's lines, column 1: the derive's code
+	// (main's own statements are lines 9 and 10)
+	rows, err := exec.Command("dwarfdump", "--debug-line", bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("dwarfdump --debug-line: %v\n%.2000s", err, rows)
+	}
+	found := false
+	for _, unit := range strings.Split(string(rows), "debug_line[")[1:] {
+		m := regexp.MustCompile(`file_names\[\s*(\d+)\]:\s*\n\s*name: "main\.xo"`).FindStringSubmatch(unit)
+		if m == nil {
+			continue
+		}
+		if regexp.MustCompile(`(?m)^0x[0-9a-f]+\s+[3-6]\s+1\s+` + m[1] + `\s`).MatchString(unit) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no row of main.xo at the struct's lines (3 to 6, column 1):\n%.3000s", rows)
 	}
 }

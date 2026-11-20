@@ -1684,6 +1684,19 @@ pub fn (var c: Checker) ensure_tree(m: Int) uses fs.read {
   }
 }
 
+/// A generated file's origin (the file whose derives it expands) and,
+/// for each of its lines, the origin's line it is reported at (0: none),
+/// or None for a file that is not generated: what the debug tables name
+/// in place of FILE.xo#derive, which no debugger can open (task #531).
+pub fn (c: Checker) gen_file(path: Str) -> (Str, List[Int])? {
+  let o = c.gen_origin.get(path) ?? return None
+  var ls: List[Int] = []
+  for sp in c.gen_spans.get(path) ?? [] {
+    ls.push(sp.start.line)
+  }
+  Some((o, ls))
+}
+
 /// The expansion of the `derive Xml` structs of file f (derive.xo) as a
 /// file of module m, next to it.
 fn (var c: Checker) add_derived_file(m: Int, path: Str, f: Int, r: parser.ParseResult) {
