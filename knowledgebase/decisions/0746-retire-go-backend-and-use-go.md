@@ -51,6 +51,14 @@ only the Go backend has.
 Each stage updates spec/core.md, CHANGELOG.md (Breaking, with what
 users do) and the website's documentation in the same change.
 
+## Progress
+
+- Stage 1, `--hybrid`: removed (the flag is a usage error; decision
+  0084 superseded; cmd/xo TestHybridRemoved). The std rule and the
+  checks that enforce it follow; the scripts each stage touches are
+  listed by xw-1 in ~/xo-lead/notes/xw-1/go-retire-tooling.md (task
+  #726).
+
 ## Inventory (origin/main, 2026-11-22; counted with git ls-files and git grep)
 
 What goes:

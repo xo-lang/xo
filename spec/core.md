@@ -393,8 +393,8 @@ Decisions 0041 (Go packages) and 0042 (two phase shutdown).
   (1.6); `Int(r)`, `Rune(n)`, and `Rune.try(n)` convert between `Rune` and
   the integer types (2.1; decision 0079).
 - `xo build --hybrid` compiled hot leaf loops to native assembly inside Go
-  backend builds (10.1; decision 0084); deprecated since 2026-10-22 (owner):
-  it is a plain Go backend build with a warning, and will be removed.
+  backend builds (10.1; decision 0084); deprecated since 2026-10-22
+  (owner), and removed (decision 0746 stage 1): the flag is a usage error.
 - The native backends check `ensures` and struct invariants and unwind
   faults (deferred code, scopes, Mutexes, `task.isolate`, a 500 from an
   HTTP handler) as the Go backend does (3.5, 8, 9.1; decision 0085).
@@ -3860,8 +3860,8 @@ diagnostic with an exact fix never costs a run (decision 0096). The MCP
 (decision 0248): the arm64 backend on arm64 hosts, the LLVM backend (which
 needs clang) otherwise. `--backend=go` compiles through the Go toolchain
 and is required by a program with a `use go` package; with no `--backend`
-such a program is a usage error naming it. The flags only the Go backend
-has (`--hybrid` and `xo run --record`) choose it when no backend is
+such a program is a usage error naming it. The flag only the Go backend
+has (`xo run --record`) chooses it when no backend is
 given; `xo run --seed`, `xo test --seed` and `xo test --explore` build
 natively for the deterministic scheduler (7.4, decision 0350). `--race` keeps the
 native backend where a ThreadSanitizer runtime ships for the target
@@ -3916,20 +3916,13 @@ on the real clock there), contract fuzzing (9.1) is reported as skipped
 traces are recorded natively but printed only in main's error report
 (decision 0104), and fault frames are not recorded natively.
 
-**Hybrid builds (deprecated).** Since 2026-10-22 (owner) `--hybrid` is a
-plain Go backend build that warns that it is deprecated and will be
-removed: compiler/arm64 has no Go assembler mode, so nothing below
-happens. As decision 0084 described it, `xo build --hybrid` (Go backend)
-compiled the hot leaf
-functions of the main module (a loop over `Int`, `Float`, `Bool`, and
-`List`s of those or of structs of `Int` and `Float` fields, with no
-allocation) to native assembly linked into the Go program; everything
-else, and every program the native backends cannot lower, stays Go.
-Behavior is the Go backend's, faults included, except that fault frames
-omit the assembly functions and `Float` results may differ in the last bit
-where the Go backend fuses a multiply and an add (decision 0084). Loops
-in assembly yield to the scheduler and the garbage collector as Go code
-does (decision 0131).
+**Hybrid builds (removed).** `xo build --hybrid` is a usage error
+(decision 0746 stage 1). As decision 0084 described it, the flag compiled
+the hot leaf functions of the main module to native assembly linked
+into a Go backend program; since 2026-10-22 it had been a plain Go
+backend build with a deprecation warning, compiler/arm64 having no Go
+assembler mode. The native backends, the default, compile every
+function natively.
 
 ### 10.2 Diagnostic format
 

@@ -4,7 +4,7 @@ usage: xo build [--targets=all|os/arch,...] [--backend=native|go|llvm|arm64|amd6
                 [--error-args=on|off] [--debug-info=on|off|split]
                 [--profile-support=on|off] [--trace-support=on|off] [--opt=O0..O3]
                 [--trimpath=on|off] [-s] [--dsym] [--ld=macho|cc] [--race]
-                [--stamp NAME=VALUE]... [--entitlement=KEY]... [--hybrid] [--pack-lists=on|off]
+                [--stamp NAME=VALUE]... [--entitlement=KEY]... [--pack-lists=on|off]
                 [--versioninfo=FILE.json] [--icon=FILE.ico]... [--manifest=FILE]
                 [--inline-str] [--check=free,guard,leak|all] [--lib=shared|static]
                 [--list-inputs] [--json] [-o out] <dirs...>
@@ -71,8 +71,7 @@ xo debug can control it; --entitlement=KEY (repeatable) adds KEY set to
 true (decision 0253; xo itself carries com.apple.security.cs.debugger).
 std/time zone data is embedded per use (decision 0094);
 --tzdata=system (also on run and test) reads the host's database
-instead. --hybrid is deprecated: a plain Go backend build with a
-warning (decision 0084). --pack-lists (on by default, decision 0369)
+instead. --pack-lists (on by default, decision 0369)
 stores a List of a sized integer type in its elements' width on the
 arm64 and LLVM backends; --pack-lists=off keeps a word an element.
 --inline-str (experimental, off by default, decision 0370) keeps a Str

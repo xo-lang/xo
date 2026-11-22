@@ -534,7 +534,7 @@ python3 -I scripts/release-notes-check.py NOTES.md vX.Y.Z vPREV [CHANGELOG.md] [
 python3 -I scripts/release-coverage.py NOTES.md vPREV [REV]   # every decision and user visible std/changes entry since vPREV is named in NOTES.md (or skipped with a coverage-skip comment)
 scripts/release-verify.sh ARCHIVE [OUTDIR]   # check a release archive on its host: no-Go native checks, Go backend and use go, cmd/xo's suite with XO_CLI (see "Versions and releases"; last verified 2026-10-12)
 bench/perf/rtpack/first-build.sh <xo> [runs]   # first arm64 build, cold caches, local runtime compile vs pack (bench/results/prebuilt-runtime-2026-10-11.md)
-go run ./cmd/xo build [--targets=all|os/arch,...] [-o out] [--json] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [--hybrid] [--ci] [--release] [--debug-contracts|--dbg|--error-args|--profile-support|--trace-support=on|off] [--debug-info=on|off|split] [--opt=O0..O3] [dir...]   # --ci: fail before building on an unformatted file or a dbg left in code (core 10.5, 11.4; 2026-10-09); --release: requires(debug)/ensures(debug) compiled out, XO1308 on workspace overrides (core 8, decision 0099; --ci does not imply it); --error-args=false: error frames without parameter values (decision 0092)
+go run ./cmd/xo build [--targets=all|os/arch,...] [-o out] [--json] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [--ci] [--release] [--debug-contracts|--dbg|--error-args|--profile-support|--trace-support=on|off] [--debug-info=on|off|split] [--opt=O0..O3] [dir...]   # --ci: fail before building on an unformatted file or a dbg left in code (core 10.5, 11.4; 2026-10-09); --release: requires(debug)/ensures(debug) compiled out, XO1308 on workspace overrides (core 8, decision 0099; --ci does not imply it); --error-args=false: error frames without parameter values (decision 0092)
 go run ./cmd/xo run [--seed=N] [--record=trace.xotrace] [--holes] [--no-mono] [--no-arenas] [--backend=go|llvm|arm64] [--no-gc] [dir] [-- args...]
 go run ./cmd/xo build --stamp VERSION=1.4.0 --stamp COMMIT=$(git rev-parse --short HEAD) .   # set `const VERSION: Str` (and COMMIT) of the main module for this build (decision 0165, XO1501 when no such plain Str constant; also xo run; recorded in the build information for xo replay; last verified 2026-10-11)
 go run ./cmd/xo build --no-gc .          # no garbage collector: the native backend (arm64 or amd64; --backend picks); XO1201 for what the native backends cannot build, before code generation (decision 0083; also check, run, test)
@@ -3464,9 +3464,10 @@ Last verified: 2026-10-10. Decisions 0084, 0131; results
 `bench/results/go-asm-hybrid-2026-10-09.md`,
 `bench/results/hybrid-preemption-2026-10-10.md`.
 
-- Deprecated since 2026-10-22 (owner): `--hybrid` is a plain Go backend
-  build with a warning (no Go assembler mode in compiler/arm64), to be
-  removed. What it was: `xo build --hybrid` (Go backend, Build mode): `internal/build/hybrid.go`
+- Removed 2026-11-22 (decision 0746 stage 1): `--hybrid` is a usage
+  error. It had been deprecated since 2026-10-22 (owner), a plain Go
+  backend build with a warning (no Go assembler mode in compiler/arm64).
+  What it was: `xo build --hybrid` (Go backend, Build mode): `internal/build/hybrid.go`
   runs the native check, SSA with reference counting, and
   `arm64.GenerateGo` (Go mode, `internal/arm64/goasm.go`); a program
   outside the SSA subset builds as plain Go (`HybridInfo.Err`). The CLI

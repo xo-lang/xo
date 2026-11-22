@@ -3277,8 +3277,7 @@ that goes past twice a ceiling faults (`XO-F008`). Limits: on the Go
 backend `alloc` is the process wide allocation since the budget started
 (Go keeps no count per goroutine), an upper bound that also counts other
 tasks running at the same time; one std operation (a large `repeat`, a
-sort) is not interrupted; functions compiled to assembly by `--hybrid`
-do not poll. The native backends (`--no-gc`, decision 0175) poll at
+sort) is not interrupted. The native backends (`--no-gc`, decision 0175) poll at
 every loop iteration and at the entry of every function of the
 program's own modules (leaf functions too, so a step count runs a little
 higher than on the Go backend) and count `alloc` exactly per task (the

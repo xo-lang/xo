@@ -48,10 +48,10 @@ type Options struct {
 	Targets string
 	// TZData is --tzdata (embedded or system).
 	TZData string
-	// Release, NoErrorArgs, Race, NoArenas, NoMono, Holes, and Hybrid
+	// Release, NoErrorArgs, Race, NoArenas, NoMono, and Holes
 	// are --release, --error-args=false, --race, --no-arenas,
-	// --no-mono, --holes, and --hybrid.
-	Release, NoErrorArgs, Race, NoArenas, NoMono, Holes, Hybrid bool
+	// --no-mono, and --holes.
+	Release, NoErrorArgs, Race, NoArenas, NoMono, Holes bool
 	// Flags are more flags.
 	Flags []string
 	// Env are more NAME=VALUE environment entries of the xo process.
@@ -182,7 +182,7 @@ func Build(dirs []string, o Options) (*Result, error) {
 	}{
 		{o.NoGC, "--no-gc"}, {o.Targets != "", "--targets=" + o.Targets}, {o.TZData != "", "--tzdata=" + o.TZData},
 		{o.Release, "--release"}, {o.NoErrorArgs, "--error-args=false"}, {o.Race, "--race"}, {o.NoArenas, "--no-arenas"},
-		{o.NoMono, "--no-mono"}, {o.Holes, "--holes"}, {o.Hybrid, "--hybrid"},
+		{o.NoMono, "--no-mono"}, {o.Holes, "--holes"},
 	} {
 		if f.on {
 			args = append(args, f.flag)

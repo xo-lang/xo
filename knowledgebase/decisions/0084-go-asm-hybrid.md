@@ -1,6 +1,8 @@
 # 0084: Hybrid builds: hot leaf functions as Go assembler, an option
 
-Status: Deprecated (owner, 2026-10-22): `--hybrid` warns and is a plain
+Status: Superseded by 0746 (owner, 2026-11-22, xw decision #287): `--hybrid`
+is removed, a usage error, with stage 1 of the Go backend's retirement.
+Before that, Deprecated (owner, 2026-10-22): `--hybrid` warns and is a plain
 Go backend build, since compiler/arm64 has no Go assembler mode (the Go
 compiler was deleted, decision 0215); the flag will be removed. Was:
 Accepted (2026-10-09); amended 2026-10-10 by decision 0131

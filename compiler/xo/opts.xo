@@ -104,7 +104,6 @@ struct Opts {
   /// The build information's source hashes (binfo.xo binfo_sources),
   /// taken by build_native before lowering releases the checker.
   binfo_sources: Map[Str, Str] = {}
-  hybrid: Bool = false
   no_mono: Bool = false
   no_arenas: Bool = false
   /// --no-preempt: loops without preemption polls (decision 0286 step 3)
@@ -208,7 +207,7 @@ fn value_flags() -> List[Str] {
 
 /// The boolean flags.
 fn bool_flags() -> List[Str] {
-  ["json", "ci", "release", "error-args", "hybrid", "mono", "no-mono", "arenas", "no-arenas", "no-preempt", "no-gc", "holes", "race", "v", "real", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
+  ["json", "ci", "release", "error-args", "mono", "no-mono", "arenas", "no-arenas", "no-preempt", "no-gc", "holes", "race", "v", "real", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
 }
 
 /// The usage of xo1's hidden commands (asm, keys) and of an unknown one;
@@ -828,8 +827,6 @@ fn set_bool(os: Os, var o: Opts, name: Str, on: Bool) {
     o.inline_str = on
   } else if name == "error-args" {
     o.error_args = if on { 1 } else { 0 }
-  } else if name == "hybrid" {
-    o.hybrid = on
   } else if name == "mono" {
     o.no_mono = o.no_mono || !on
   } else if name == "no-mono" {
