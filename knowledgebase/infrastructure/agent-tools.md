@@ -1788,13 +1788,12 @@ scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
   runs at once (HEAVY_QUICK_MAX) hold it. It is stopped past 60 s
   (HEAVY_QUICK_SEC) or 4 GB (HEAVY_QUICK_MAX_GB), so anything longer is a
   gate. Without heavyd the fallback runs it as a gate.
-- A plain gate with no host named starts on the pass host (2 or 3) whose
-  heavyd lane has the shortest queue at submit (#258, 2026-11-17: 245 min
-  of gate waits on host 2 in 3 h against 53 on host 3; gatelib.sh
-  gate_lane_pick over `heavy.sh --status`, host 2 on a tie,
-  OFFGATE_PICK=0 keeps host 2); the 5 minute reroute still moves it.
-- Lease first (decision 0732 step 2, task #600; on by default since
-  2026-11-21, `OFFGATE_LEASE_FIRST=0` for the old pick): a gate with no host
+- Lease first (decision 0732 step 2, task #600; the default since
+  2026-11-21 and the only path since 2026-11-22, when the old pick was
+  deleted: the shortest queue lane pick of #258, host 4 first for memory
+  gates, a short gate started on host 4, and `OFFGATE_LEASE_FIRST`,
+  `OFFGATE_PICK`, `OFFGATE_HOST4`; with no heavyd lane the gate runs on
+  host 2): a gate with no host
   named takes one heavyd lease on every host it may use
   (`env:offload-arm64b.env|env:offload-arm64c.env` for a plain gate;
   host 4 and 2 for a memory gate, host 3 too with host3-memory-ok; host 1

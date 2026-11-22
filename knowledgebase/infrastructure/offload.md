@@ -901,10 +901,11 @@ on both, 2026-11-15). The first gate there failed with rc 2 before these
 existed, though the probe had passed
 ([gotcha](../gotchas/host-probe-skips-bundle-path.md)). The
 lane has one slot, so every lease there has the whole host: it is for
-memory and exclusive runs. offload-gate.sh sends a memory gate (llvm,
-arm64, corpora-all or cmd, or OFFGATE_MEM=1) there first when the caller
-names no OFFLOAD_ENV (OFFGATE_HOST4=0 keeps the old first host), and never
-reroutes a plain gate there. A container's `nproc` and `free` show the
+memory and exclusive runs. offload-gate.sh offers a memory gate (llvm,
+arm64, corpora-all or cmd, or OFFGATE_MEM=1) with no OFFLOAD_ENV a lease
+over host 4 and the other hosts it may use, and heavyd places it (lease
+first, since 2026-11-22 the only path; before, it went to host 4 first);
+a plain gate goes there only while hosts 2 and 3 are held whole. A container's `nproc` and `free` show the
 whole VM; the cgroup holds the caps (`/sys/fs/cgroup/cpu.max` 800000
 100000, `memory.max` 24 GB on host 4), and Go sizes GOMAXPROCS from it.
 

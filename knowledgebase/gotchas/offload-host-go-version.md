@@ -23,5 +23,7 @@ an upgraded /usr/local/go.
 
 Check `go version` on a new host before it takes gates (an offload.sh job:
 `go version`), and install the release the other hosts run, as host 3 did.
-Until then, gate elsewhere: `OFFGATE_HOST4=0` keeps offload-gate's old first
-host.
+Until then, gate elsewhere: name the host (`OFFLOAD_ENV=offload-arm64b.env`)
+or reserve host 4 (`~/xo-lead/reserve/offload-arm64d.env`), which takes it out
+of the lease first hosts (`OFFGATE_HOST4=0` was deleted 2026-11-22 with the
+old pick).
