@@ -13,21 +13,19 @@
 #   arm64    the full tests of internal/arm64
 #   llvm     the full tests of internal/llvm, skipped when every file
 #            the branch changes is native backend only (owner,
-#            2026-10-18; see native_only below); XO_GATE_LLVM=1 runs it;
-#            with TestGoldenGoParity (XO_TEST_GO_PARITY=1) when the
-#            branch changes compiler/gen, std/rt, or a std module std/rt
-#            also implements (go_backend; plus the goldens whose want
-#            file holds a string the std/rt diff adds or removes,
-#            rt_string_goldens, #552), and else for the goldens the
-#            branch adds or edits (llvmgo; 2026-11-12). Its
+#            2026-10-18; see native_only below); XO_GATE_LLVM=1 runs it.
+#            The goldens on the Go backend too (TestGoldenGoParity) only
+#            with XO_GATE_GO_PARITY=1, a diagnostic: std needs no Go half
+#            since decision 0746 stage 1 (task #732), so no gate or tier
+#            asks for it. Its
 #            golden programs are only those the change touches (owner,
 #            2026-10-22; llvm_goldens below): XO_GATE_LLVM=all runs
 #            every one
-#   corpora  internal/stdtest's differential corpora on the Go backend
-#            (TestStdCorpora/go/) and internal/llvm's Test*Diff
-#            differential tests: run when the branch changes std/rt,
-#            compiler/gen, or a std module std/rt also implements
-#            (go_backend, std_twin); skipped otherwise
+#   corpora  internal/llvm's Test*Diff differential tests (the native
+#            backends against Go's own packages): run when the branch
+#            changes a std module (std_change); skipped otherwise. The
+#            Go backend's corpora (TestStdCorpora/go/) no longer run
+#            (decision 0746 stage 1, task #732)
 #   cmd      the full tests of cmd/xo
 #   irmanifest
 #            HEAD's LLVM IR manifest alone, into the manifest cache, a clean
@@ -48,14 +46,15 @@
 #            ran it, so latch's missing __udivti3, fixed 5f8dd6f98, went
 #            unseen); the 8-hourly tier runs it
 #   corpora-all
-#            every testdata corpus of internal/stdtest on every backend
-#            (TestStdCorpora, no /go/ suffix: go, arm64 and LLVM; the http,
+#            every testdata corpus of internal/stdtest on the native
+#            backends (TestStdCorpora: arm64 and LLVM, the Go backend's
+#            skipped since decision 0746 stage 1; the http,
 #            httpurl, mime, multipart and mail tables are the seeded
 #            Go-oracle differentials among them). 10 min 32 s measured
 #            2026-10-26, mostly clang -O2 thin LTO links of the LLVM
 #            corpora; the 8-hourly full tier runs it every time (lead,
 #            2026-10-26). The `corpora` step below is the cheaper Go
-#            backend only subset a per-change gate runs.
+#            differential subset a per-change gate runs.
 #   corpuscheck
 #            go run ./scripts/stdcorpus -check: every committed corpus
 #            against its generator (26 s and 1.8 GB on the Mac,
@@ -111,10 +110,6 @@
 #            cmd/xo TestCLIHelp (about 2 s) when it changes xo's help text
 #            (compiler/cli/cmdhelp) or its goldens (cmd/xo/testdata/clihelp,
 #            clihelp_test.go; XO_GATE_HELP=0 skips that); and
-#            scripts/stdgen -check with the gate's xo (a few seconds) when
-#            it changes compiler/gen, std/*.xo, std/native (the modules
-#            std/go_compiled.txt lists) or std/rt, failing with
-#            "run stdsync" (XO_GATE_STDGEN=0 skips that); and
 #            internal/arm64's cache tests (-run 'Cache|BinCache',
 #            TestMachoBinCache among them) when it changes compiler/xo's
 #            bcache.xo, parallel.xo, packseg.xo or cache.xo
@@ -404,49 +399,14 @@ native_only() {
   [ -n "$files" ] || return 1
   ! echo "$files" | grep -v -E '^(compiler/arm64/|compiler/macho/|internal/arm64/|knowledgebase/|bench/results/)|\.md$' | grep -q .
 }
-# go_backend: the branch changes the Go backend's code generator or its
-# runtime, or a std module the Go backend implements in std/rt (std_twin),
-# so internal/llvm's goldens run on the Go backend too
-# (TestGoldenGoParity: TestGolden checks want.txt with the LLVM build
-# only since 2026-10-18) and the corpora step runs.
-go_backend() {
+# std_change: the branch changes a std module's source (std/MOD.xo,
+# std/native/MOD.xo, std/native/llrt/X.xo or a _test.xo of them), so the
+# corpora step's Test*Diff differentials run (decision 0746 stage 1, task
+# #732: they were keyed on std/rt twins, the Go backend's half of std).
+std_change() {
   base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
-  local files f
-  files=$({ git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; })
-  echo "$files" | grep -q -E '^(compiler/gen/|std/rt/)' && return 0
-  for f in $(echo "$files" | grep -E '^std/(native/(llrt/)?)?[a-z0-9_]+\.xo$'); do
-    std_twin "$f" && return 0
-  done
-  return 1
+  { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -q -E '^std/(native/(llrt/)?)?[a-z0-9_]+\.xo$'
 }
-# std_twin: std file f is a module's that std/rt also implements, so a
-# change to it can make the native backends differ from the Go backend:
-# std/MOD.xo or std/native/MOD.xo (or its _test.xo, or rtMOD.xo, the
-# module's runtime half: rtjson.xo) where std/rt has MOD.go or
-# std_gen_MOD.go, or std/native/llrt/X.xo where X starts with
-# such a module's name of four letters or more (jsontext is json's,
-# http1 is http's; the runtime's own files, sched or tasks, are not a
-# module's). Lead, 2026-11-02: a native json fix (f3524650c) passed its
-# gate and turned main's TestGenGoldensNative/json_fast red, since only
-# compiler/gen and std/rt changes ran the Go backend's checks.
-std_twin() {
-  local m x
-  m=${1##*/}
-  m=${m%.xo}
-  m=${m%_test}
-  case $1 in
-  std/native/llrt/*)
-    for x in std/*.xo; do
-      x=${x##*/}
-      x=${x%.xo}
-      [ ${#x} -ge 4 ] || continue
-      case $m in "$x"*) mod_twin "$x" && return 0 ;; esac
-    done
-    return 1 ;;
-  esac
-  mod_twin "$m" || { [ "${m#rt}" != "$m" ] && mod_twin "${m#rt}"; }
-}
-mod_twin() { [ -f "std/rt/$1.go" ] || [ -f "std/rt/std_gen_$1.go" ]; }
 # std_mods: the std modules with tests (std/**/M_test.xo, the modules of
 # internal/stdtest TestStdModules) that use a changed std file's module,
 # directly or through other std modules (the reverse `use` closure), as
@@ -554,15 +514,6 @@ stdstore_change() {
 help_change() {
   base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
   { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -q -E '^(compiler/cli/cmdhelp/|cmd/xo/testdata/clihelp/|cmd/xo/clihelp_test\.go$)'
-}
-# stdgen_change: the branch changes what std/rt's generated Go comes from
-# (compiler/gen, a std module, std/native and std/go_compiled.txt, std/rt), so scripts/stdgen -check runs with
-# the gate's xo (lead, 2026-11-15: stale std_gen files reached main twice
-# that day, d998e7187 and b88a5dc29, each found only by the next push's
-# pushq). XO_GATE_STDGEN=0 skips it.
-stdgen_change() {
-  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
-  { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -q -E '^(compiler/gen/|std/[a-z0-9_]+\.xo$|std/native/|std/go_compiled\.txt$|std/rt/)'
 }
 # race_change: the branch changes llrt's task, scheduler or TSan runtime
 # (tasks.xo, sched.xo, racesym.xo, cabi_race*.xo), so on darwin, where the
@@ -977,20 +928,6 @@ llvm_goldens() {
   echo "$(echo "$names" | wc -l | tr -d ' ') of $total goldens$ib, and the -O2 sample: $(echo "$names" | paste -sd' ' -)" >"$sel_note"
   echo "$names" | paste -sd, -
 }
-# golden_dirs_changed: internal/llvm's golden programs the branch adds or
-# edits (comma separated; empty when none)
-golden_dirs_changed() {
-  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
-  { git diff --name-only --diff-filter=AMR "$base" HEAD; git status --porcelain | cut -c4-; } |
-    sed -n 's|^internal/llvm/testdata/golden/\([^/]*\)/.*|\1|p' | sort -u | paste -sd, -
-}
-# rt_string_goldens: internal/llvm's goldens whose want.txt or want_go.txt
-# holds a string literal the branch's std/rt/*.go change adds or removes
-# (scripts/golden-rt-strings.py; comma separated, empty when none; #552)
-rt_string_goldens() {
-  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
-  git diff -U0 "$base" -- 'std/rt/*.go' | python3 scripts/golden-rt-strings.py internal/llvm/testdata/golden
-}
 # XO_GATE_LLVM_SHARD=K/N (scripts/lead/ctier.sh; lead, 2026-11-15: one
 # full llvm step held host 4's single slot 78 minutes while a 30 second
 # lease waited 51): with XO_GATE_LLVM=all, shard 0 runs the package's
@@ -1065,38 +1002,13 @@ llvm_step() {
       else
         set -- ${sk:+-skip "$sk"}
       fi
-      # XO_GATE_GO_PARITY=1 (scripts/lead/ctier.sh, the continuous tier on main):
-      # every golden on the Go backend too, whatever changed
+      # XO_GATE_GO_PARITY=1: every golden on the Go backend too, a
+      # diagnostic only (decision 0746 stage 1, task #732: std needs no Go
+      # half, so the gate, ctier and the tiers stopped asking for it)
       if [ "${XO_GATE_GO_PARITY:-0}" = 1 ]; then
         XO_TEST_GO_PARITY=1 XO_GO_PARITY_SAMPLE=${XO_GATE_GO_PARITY_SAMPLE:-1} full llvm ./internal/llvm "$@"
-      elif go_backend; then
-        # every 16th golden on the Go backend too: the selection above
-        # follows the LLVM IR, which a Go backend change leaves alone, so
-        # TestGoldenGoParity ran none and passed (2026-11-06,
-        # gotchas/go-parity-selected-by-llvm-ir.md); it now fails when it
-        # runs none
-        XO_TEST_GO_PARITY=1 XO_GO_PARITY_SAMPLE=${XO_GO_PARITY_SAMPLE:-16} full llvm ./internal/llvm "$@"
-        # and the goldens whose want file holds a string the std/rt change
-        # adds or removes, which neither the selection (std/rt is no xo
-        # build input) nor the sample need name: #540's BytesBuilder.put
-        # fault text reached main with its 4 goldens unrun (task #552)
-        rdirs=$(rt_string_goldens)
-        if [ -n "$rdirs" ]; then
-          echo "llvmgo goldens (Go parity, std/rt strings): $rdirs"
-          XO_TEST_GO_PARITY=1 XO_LLVM_GOLDENS=$rdirs full llvmgo ./internal/llvm -run '^TestGoldenGoParity$'
-        fi
       else
         full llvm ./internal/llvm "$@"
-        # a golden the change adds or edits runs on the Go backend too,
-        # whatever else changed: iface_wrap_eq reached main failing
-        # TestGoldenGoParity because its change touched neither
-        # compiler/gen nor std/rt (tier 71, 2026-11-12;
-        # gotchas/go-adapter-equality.md)
-        gdirs=$(golden_dirs_changed)
-        if [ -n "$gdirs" ]; then
-          echo "llvmgo goldens (Go parity, added or edited): $gdirs"
-          XO_TEST_GO_PARITY=1 XO_LLVM_GOLDENS=$gdirs full llvmgo ./internal/llvm -run '^TestGoldenGoParity$'
-        fi
       fi
       unset XO_LLVM_GOLDENS
       if [ -n "$pre_pid" ]; then
@@ -1166,22 +1078,14 @@ fi
 # (F): 11 of 28 failed gates in 2026-11 failed a check of seconds, then
 # ran their llvm and arm64 suites 30 to 90 minutes before reporting):
 # after repo and before the steps, one after another, the host's free
-# disk (hostcheck) and the quick checks the paths call for: stdgen
-# -check, TestCLIHelp and TestStdChecks, which otherwise run after the
-# steps. With fail fast, a failure here ends the gate in minutes.
-# XO_GATE_PRECHECK=0 leaves them after the steps; each keeps its own
-# switch (XO_GATE_STDGEN, XO_GATE_HELP, XO_GATE_STDCHECKS).
+# disk (hostcheck) and the quick checks the paths call for: TestCLIHelp
+# and TestStdChecks, which otherwise run after the steps (stdgen -check
+# was one until decision 0746 stage 1, task #732). With fail fast, a
+# failure here ends the gate in minutes. XO_GATE_PRECHECK=0 leaves them
+# after the steps; each keeps its own switch (XO_GATE_HELP,
+# XO_GATE_STDCHECKS).
 pre_done=" "
 pre_ran() { case "$pre_done" in *" $1 "*) return 0 ;; esac; return 1; }
-stdgen_check() {
-  if go run ./scripts/stdgen -check >"$logs/stdgen.txt" 2>&1; then
-    echo "stdgen: current"
-  else
-    failed=1
-    echo "stdgen: FAIL: std/rt's generated Go is stale: run go run ./scripts/stdsync and commit ($logs/stdgen.txt)"
-    grep -E 'stale|error' "$logs/stdgen.txt" | head -5
-  fi
-}
 stdchecks_check() {
   if go test -count=1 -run '^TestStdChecks$' ./cmd/xo >"$logs/stdchecks.txt" 2>&1; then
     echo "stdchecks: ok"
@@ -1214,7 +1118,6 @@ if [ "${XO_GATE_PRECHECK:-1}" != 0 ] && ! ff_serial; then
   tpre=$(date +%s)
   pch=$({ git diff --name-only "${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}" HEAD; git status --porcelain | cut -c4-; } | grep -v '_test\.xo$')
   ff_last=hostcheck; hostcheck; pre_done="$pre_done hostcheck "
-  if ! ff_serial && [ "${XO_GATE_STDGEN:-1}" != 0 ] && stdgen_change; then ff_last=stdgen; stdgen_check; pre_done="$pre_done stdgen "; fi
   if ! ff_serial && [ "${XO_GATE_HELP:-1}" != 0 ] && help_change; then ff_last=clihelp; full clihelp ./cmd/xo -run '^TestCLIHelp$'; pre_done="$pre_done clihelp "; fi
   if ! ff_serial && [ "${XO_GATE_STDCHECKS:-1}" != 0 ] && echo "$pch" | grep -qE '^std/.*\.xo$'; then ff_last=stdchecks; stdchecks_check; pre_done="$pre_done stdchecks "; fi
   printf 'precheck\t=\t%s\tstep\n' "$(($(date +%s) - tpre))" >>"$logs/times.tsv"
@@ -1227,7 +1130,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|stdfast|stdwasmnew|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|nohttp|wasmlist|vetcost|stdcov|harness)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|stdfast|stdwasmnew|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -1573,8 +1476,7 @@ run_step_body() {
       rm -f "$hm.tmp$$" "${hm%.txt}.deps.tmp$$"; echo "irmanifest: FAIL ($logs/llvm-ir-head.txt)"; failed=1
     fi ;;
   corpora)
-    if go_backend; then
-      full corpora ./internal/stdtest -run '^TestStdCorpora$/^go/'
+    if std_change; then
       # the native-against-Go differential tests of internal/llvm
       # (TestTimeDiff, TestNumDiff, TestJSONTextDiff, ...: lead,
       # 2026-10-24: 7822046d4 made the Go backend's RFC 3339 parse strict,
@@ -1587,7 +1489,7 @@ run_step_body() {
       # wrong cause for 1 h 30 min before a stack named it)
       full diffs ./internal/llvm -run 'Diff$' -timeout 20m
     else
-      echo "corpora: skipped (no std/rt, compiler/gen or std module with a std/rt twin changed)"
+      echo "corpora: skipped (no std module changed)"
     fi ;;
   cmd)
     sk=$(gate_skip cmd/xo)
@@ -1620,7 +1522,9 @@ run_step_body() {
     # once; the tier sets 12, lead 2026-11-22); unset, go's default.
     cpar=${XO_GATE_CORPORA_PARALLEL:-}
     case $cpar in '' ) ;; *[!0-9]* | 0) echo "gate.sh: XO_GATE_CORPORA_PARALLEL=$cpar is not a positive number"; failed=1; return ;; esac
-    full corpora ./internal/stdtest -run '^TestStdCorpora$' ${cpar:+-parallel "$cpar"} ;;
+    # the Go backend's corpora skipped: std needs no Go half (decision
+    # 0746 stage 1, task #732)
+    full corpora ./internal/stdtest -run '^TestStdCorpora$' -skip '^TestStdCorpora$/^go$' ${cpar:+-parallel "$cpar"} ;;
   corpuscheck)
     # stdcorpus -check: every committed corpus against its generator, so a
     # change to Go, an oracle or a generator shows (lead, 2026-11-15: a
@@ -1726,7 +1630,6 @@ after_steps() {
     full stdstore ./internal/arm64 -run '^TestStdStoreBuilds$'
   fi
   pre_ran clihelp || { [ "${XO_GATE_HELP:-1}" != 0 ] && help_change && full clihelp ./cmd/xo -run '^TestCLIHelp$'; }
-  pre_ran stdgen || { [ "${XO_GATE_STDGEN:-1}" != 0 ] && stdgen_change && stdgen_check; }
   if [ "${XO_GATE_RACE:-1}" != 0 ] && race_change; then
     full race ./internal/llvm -run '^TestRaceSyncTable(Arm64)?$'
   fi
@@ -1929,20 +1832,6 @@ prove_wasmlist() {
   [ -d /work/tools/bin ] && wp=/work/tools/bin:$PATH
   PATH=$wp prove_go wasmlist ./internal/selfhost -run '^(TestWasmCommandGoldens|TestSelfhostWasm|TestWasmComponentTargets)$'
 }
-# a std/rt change: the Go runtime builds without net/http, and the Go
-# backend's short goldens (lead, 2026-10-29, 4b6058367)
-prove_nohttp() {
-  local f0=$failed; failed=0
-  if ! go build -tags xo_nohttp ./std/rt >"$logs/nohttp-build.txt" 2>&1; then
-    failed=1; echo "nohttp: FAIL: go build -tags xo_nohttp ./std/rt ($logs/nohttp-build.txt)"
-  else
-    # the Go backend's goldens only: 'Go|Replay|Holes' matched every
-    # TestDevGoldens* (#249, internal/repotest TestGateRunPatterns)
-    full nohttp ./internal/devgoldens -short -run '^TestDevGoldensGo$'
-  fi
-  [ "$failed" = 0 ] && ran="$ran nohttp"
-  [ "$f0" = 1 ] && failed=1
-}
 # a heavy.sh, quiet.sh or hangcheck.sh change: test-heavy.sh's scenarios
 prove_testheavy() {
   if bash scripts/lead/test-heavy.sh >"$logs/testheavy.txt" 2>&1; then
@@ -1989,8 +1878,8 @@ prove_staleref() {
 # touches (gatelib gate_stdfast_mods), `xo test --std-module=NAME`, its
 # corpora, and `xo vet --cost --std-module=NAME` (every function of it
 # lowered; a cost note TestVetCostStd would refuse fails: gatelib
-# gate_vetcost_new; seconds), then stdchecks and stdgen -check (the
-# pre-check's when it ran them); minutes, no golden suites, the tier on
+# gate_vetcost_new; seconds), then stdchecks (the pre-check's when it
+# ran them); minutes, no golden suites, the tier on
 # main runs the rest
 # stdwasm_one M LOG: the std test module M (its path under std/ less
 # _test.xo) under `xo test --backend=wasm`, Node's WASI the runner
@@ -2092,7 +1981,7 @@ prove_stdfast() {
   done
   cdirs=$(echo $cdirs | tr ' ' '\n' | sort -u | paste -sd'|' -)
   if [ -n "$cdirs" ]; then
-    if XO_CLI="$XO_CLI" go test -count=1 -timeout 30m ./internal/stdtest -run "^TestStdCorpora\$/.*/^($cdirs)\$" >"$logs/stdfast-corpora.txt" 2>&1; then
+    if XO_CLI="$XO_CLI" go test -count=1 -timeout 30m ./internal/stdtest -run "^TestStdCorpora\$/.*/^($cdirs)\$" -skip '^TestStdCorpora$/^go$' >"$logs/stdfast-corpora.txt" 2>&1; then
       echo "stdfast corpora ($cdirs): $(tail -1 "$logs/stdfast-corpora.txt")"
     else
       bad=1; echo "stdfast corpora ($cdirs): FAIL ($logs/stdfast-corpora.txt: $(grep -m1 -- '--- FAIL' "$logs/stdfast-corpora.txt"))"
@@ -2101,7 +1990,6 @@ prove_stdfast() {
     echo "stdfast: no corpora for $mods"
   fi
   pre_ran stdchecks || { [ "${XO_GATE_STDCHECKS:-1}" != 0 ] && stdchecks_check; }
-  pre_ran stdgen || { [ "${XO_GATE_STDGEN:-1}" != 0 ] && stdgen_change && stdgen_check; }
   if [ "$bad" = 1 ]; then failed=1; else ran="$ran stdfast"; fi
 }
 # The concurrent jobs (conc=1): job KEY CMD... starts CMD in the

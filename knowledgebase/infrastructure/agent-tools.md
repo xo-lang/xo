@@ -350,7 +350,8 @@ yourself.
     (every function of M lowered, 1 to 3 s a module; a XO0913, XO0914
     or XO0915 note that cmd/xo/testdata/vetcost-std-allow.txt does not
     list fails: TestVetCostStd's rule, gatelib `gate_vetcost_new`), plus
-    TestStdChecks and stdgen -check;
+    TestStdChecks (stdgen -check no longer, decision 0746 stage 1, task
+    #732);
   - a new std test file (std/**/*_test.xo the merge base lacks; any
     push, light or full set): `stdwasmnew` runs its module once under
     the tier stdwasm step's line (`xo test --backend=wasm --count=1
@@ -1987,7 +1988,7 @@ scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
   only for a shared helper file listed in internal/repotest/shared.txt,
   testdata/ or a deleted file, task #589, 2026-11-21; TestRepotestShared
   keeps shared.txt exact: a file whose declarations another file uses),
-  stdgen -check, the prelude interface check, TestStdChecks,
+  the prelude interface check, TestStdChecks,
   TestVetCostStd and the new goldens. A failed check ends the push
   there, before the wait (log lines say `(before the lane)`). The lane
   run then rebases and pushes, and reruns a check only when this push and
@@ -2040,7 +2041,7 @@ scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
   it through gatelib.sh: clihelp (compiler/xo), goldenasm
   (compiler/arm64), tsanmaps and codegen (compiler/ssa borrow and rc),
   codegen (llrt crypto), testheavy (heavy.sh, quiet.sh, hangcheck.sh),
-  stdobj (std/native), nohttp (std/rt Go files), wasmlist (compiler/wasm,
+  stdobj (std/native), wasmlist (compiler/wasm,
   netwasi, selfhost wasm tests), vetcost (bench/perf programs), stdcov (a
   std file gaining a pub declaration; it fails only on the change's own
   uncovered declarations, main's are a note), xounit (compiler cache and store
