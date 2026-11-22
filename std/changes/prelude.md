@@ -8,7 +8,7 @@
 - Go reference: os.Process.Wait (a pidfd on Linux since Go 1.23)
 - Change: wait_exit (Child.wait, Child.wait_usage, Proc.run, Cmd.output) parks once on a pidfd (Linux) or a one-shot kqueue EVFILT_PROC NOTE_EXIT filter (darwin, FreeBSD) through the poller, then reaps with wait4; the 1 ms doubling to 50 ms backoff stays for a system that refuses (ENOSYS, EPERM, a child gone); Windows unchanged; decision 0744
 - Measured: darwin/arm64, a 70 ms child 76 ms from spawn to wait (132 before); bench/perf/pty spawn about 410 ms (about 540 before)
-- Test: golden proc_wait_exit_event (median 132 ms, over 100, before; under 100 after)
+- Test: golden proc_wait_exit_event (the reap of a 200 ms child: median 58 ms late before, darwin/arm64; within 10 ms after; task #729 times the reap alone, not the spawn)
 
 ## 2026-11-21: feature: Cmd.new_group and Child.kill_group
 

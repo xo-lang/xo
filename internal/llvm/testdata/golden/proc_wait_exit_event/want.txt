@@ -1,4 +1,4 @@
 exit 0
 --- stdout
-5 waits on a 70 ms child: median under 100 ms
+7 waits on a 200 ms child: reaped within 10 ms at the median
 --- stderr

@@ -37,10 +37,13 @@ Linux.
   run of short commands lose the 1 ms floor.
 - Two more poller registration kinds (a pidfd fd, a proc filter); the
   backoff stays as the fallback, so it keeps its test.
-- A time-budget guard: golden proc_wait_exit_event (a 70 ms child's
-  spawn to wait, median of 5, under 100 ms; the backoff took 132 ms on
-  darwin/arm64), and bench/perf/pty's `spawn` row against Go on host 2
-  (decision 0726's 1.05).
+- A time-budget guard: golden proc_wait_exit_event (a 200 ms child
+  prints the time as it ends; the parent's wait returns within 10 ms of
+  it at the median of 7; the backoff reaped 58 ms late on darwin/arm64),
+  and bench/perf/pty's `spawn` row against Go on host 2 (decision 0726's
+  1.05). The first guard timed spawn to wait (a 70 ms child under
+  100 ms) and failed under the heap guard's slower spawn on host 2
+  (task #729, 2026-11-22): only the reap is timed now.
 - Measured (darwin/arm64, 2026-11-22): a 70 ms child 76 ms from spawn to
   wait (132 before); bench/perf/pty `spawn` (300 children of `true` on a
   pty) about 410 ms (about 540 before).
