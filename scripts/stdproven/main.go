@@ -163,6 +163,7 @@ var harnesses = map[string][]harness{
 	"debug":        {{"TestDebugFuzz", "XO_DEBUGFUZZ"}},
 	"ui":           {{"TestUiFuzz", "XO_UIFUZZ"}},
 	"sqlite":       {{"TestSqliteFuzz", "XO_SQLITEFUZZ"}},
+	"pty":          {{"TestPtyFuzz", "XO_PTYFUZZ"}},
 }
 
 // fixedCases lists the harnesses whose seed makes a fixed number of cases
