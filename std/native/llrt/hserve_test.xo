@@ -4,7 +4,9 @@
 
 use native/llrt/hconn
 use native/llrt/heapblk
+use native/llrt/obj
 use native/llrt/raw
+use native/llrt/rc
 use native/rt
 
 fn new_tab() -> Int {
@@ -89,6 +91,57 @@ test "the generation wraps and the number stays positive" {
   expect(b) == 1
   expect(a) == 1
   free_tab(t)
+}
+
+/// A resume function kept in the table as stream_put keeps one, without
+/// the runtime's exit hook that stream_put sets (a unit test has none).
+fn put_resume() -> Int {
+  let f = rt.any_of(fn() {})
+  let a = rt.obj_addr(f)
+  rc.inc(a)
+  tab_put(table(), a)
+}
+
+test "a connection the poller fires after the resumer has drained is ended, not queued (task #710)" {
+  // the drain lists what is parked and takes each back from its
+  // descriptor; one the poller took first (pd_unpark fails) reaches
+  // cont_fire after the drain's sweep of the ready list. It was queued
+  // there for a resumer that had ended: no one resumed or closed it
+  let a = rt.heap_large(hconn.SR_SIZE)
+  rt.mem_set(a, 0, hconn.SR_SIZE)
+  let pc = obj.alloc_obj(PC_SIZE)
+  st(pc, PC_SRV, a)
+  let id = put_resume()
+  st(pc, PC_ID, id)
+  st(pc, PC_NEXT, 0)
+  hconn.rlock(a)
+  parked_add(a, pc)
+  hconn.runlock(a)
+  // the resumer ends; this record is as the poller holds it (no
+  // descriptor of its own here, so the drain's take back finds nothing)
+  hconn.rlock(a)
+  st(a, hconn.SR_NORESUME, 1)
+  hconn.runlock(a)
+  cont_fire(pc)
+  expect(ld(a, hconn.SR_READY)) == 0
+  expect(ld(a, hconn.SR_PARKED)) == 0
+  expect(stream_get(id, false).is_empty()) == true
+  // with a resumer the hand-off queues as before
+  resumer_begins(a)
+  let pc2 = obj.alloc_obj(PC_SIZE)
+  st(pc2, PC_SRV, a)
+  let id2 = put_resume()
+  st(pc2, PC_ID, id2)
+  st(pc2, PC_NEXT, 0)
+  hconn.rlock(a)
+  parked_add(a, pc2)
+  hconn.runlock(a)
+  cont_fire(pc2)
+  expect(ld(a, hconn.SR_READY)) == pc2
+  st(a, hconn.SR_READY, 0)
+  obj.free_obj(pc2)
+  let _f = stream_get(id2, true)
+  heapblk.release(a)
 }
 
 test "no connection parks once the resumer has drained, or the server stops (task #671)" {

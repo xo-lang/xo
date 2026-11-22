@@ -1,5 +1,16 @@
 # std/http changes
 
+## 2026-11-22: fix: a request that reaches an idle connection as the server's scope is canceled no longer costs serve 30 s
+
+- Kind: fix
+- Commit: this push
+- Found by: the audit of the runtime's park paths for the class of #671 (task #710), reading hserve.xo
+- Go reference: none (net/http has no parked connections)
+- Change: an idle connection the poller has just taken from its descriptor (a request or a close arrived) cannot be taken back by the resumer's drain, and the poller's hand-off (hserve.xo cont_fire) could run after the drain had swept the ready list. The hand-off queued the connection for a resumer that had ended: nothing resumed or closed it, and serve waited out its 30 s. cont_fire now ends such a connection itself, as the drain ends a fired one.
+- Measured: with the hand-off held 100 ms in a scratch build, a program that sends its second request on a kept-alive connection as the server's scope ends took 30,096, 30,091 and 30,089 ms before and 152, 155 and 159 ms after (linux/arm64, ~/xo-lead/notes/xo-lang-1/p710/kn2.out)
+- Test: std/native/llrt hserve_test.xo "a connection the poller fires after the resumer has drained is ended, not queued" (fails before: the record sits on the ready list)
+- Shipped in: not yet released
+
 ## 2026-11-22: fix: a server whose scope is canceled right after a request no longer waits 30 s
 
 - Kind: fix

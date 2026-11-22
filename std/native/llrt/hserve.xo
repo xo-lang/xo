@@ -303,6 +303,21 @@ pub fn cont_fire(pc: Int) {
   let srv = ld(pc, PC_SRV)
   hconn.rlock(srv)
   parked_del(srv, pc)
+  if ld(srv, hconn.SR_NORESUME) != 0 {
+    // the resumer has ended in drain (task #710, the second window of
+    // #671): this record was parked when the drain listed it, but the
+    // poller had taken it from its descriptor already, so the drain's
+    // pd_unpark failed and its sweep of the ready list ran before this
+    // hand-off. Queued here it had no one to resume it: the connection
+    // stayed open and serve waited out srv_wait's 30 s. It is ended as
+    // the drain ends a fired record: freed with its resume function,
+    // which releases the connection
+    hconn.runlock(srv)
+    let id = ld(pc, PC_ID)
+    obj.free_obj(pc)
+    let _f = stream_get(id, true)
+    return
+  }
   st(pc, PC_NEXT, ld(srv, hconn.SR_READY))
   st(srv, hconn.SR_READY, pc)
   let w = ld(srv, hconn.SR_RESUMER)
