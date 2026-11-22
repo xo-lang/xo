@@ -1015,9 +1015,11 @@ yourself.
   module M's std types, and std_sigs_M.go, which makes `go vet ./std/rt`
   name a hand written function whose signature drifted (toolchain.md),
   one pair per module since 2026-10-21, so two pushes that change
-  different modules do not conflict there; the -short `TestStdGenCurrent`
-  fails until it is run. Never edit those files by hand, and resolve a
-  conflict in one by regenerating.
+  different modules do not conflict there. Until 2026-11-22 the -short
+  `TestStdGenCurrent` failed until it was run; decision 0746 stage 1
+  removed that test with the rule (std no longer needs a Go backend
+  version), so the generated files may now fall behind std. Never edit
+  those files by hand, and resolve a conflict in one by regenerating.
 - `heavy.sh NAME CMD...` prints the last 20 lines of NAME-cmd.log (they end with `=== ... exit N`) to stdout when the job ends and exits with the job's status; `HEAVY_QUIET=1` keeps the old silence (lead, 2026-11-08: a call piped through `tail` showed nothing and a failed check read as passed). Read a result from the `exit N` line, never from a piped `$?`.
 - `tier.sh`: a linux offload step (llvm, cmd) that finds no slot in 20 minutes is retried once at the end with OFF_WAIT_MIN=45 and reported `SKIPPED after retry` only if that finds none either.
 - `tier-check.py N` (decision 0730, task #567): before a release tag, the finished tier N on the candidate, step by step: PASS, FAIL or NO-RESULT (stopped, skipped, no slot, memory stop, missing log), a no-result step counting as failing; exit 0 only when all pass. The lead records its output in OWNER-TAG.md (0730 item 5).

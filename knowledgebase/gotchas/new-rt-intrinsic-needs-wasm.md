@@ -49,6 +49,7 @@ The Go backend has the same trap for the std modules it compiles from
 their native implementation (std/go_compiled.txt, decision 0312): a call
 of rt.NAME there needs std/rt's `func Rt_NAME`, or the Go backend build
 fails `undefined rt.Rt_NAME` (netip's rt.rs_push_words, 2026-11-07).
-internal/repotest TestStdRuntimeCallsHaveGoLowering checks it, with
-testdata/go_rt_gaps.txt for a module that never builds on the Go backend
+internal/repotest TestStdRuntimeCallsHaveGoLowering checked it until
+2026-11-22 (decision 0746 stage 1 lifted the rule; the test and its
+gaps list are gone), with testdata/go_rt_gaps.txt for a module that never built on the Go backend
 (2026-11-08).

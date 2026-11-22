@@ -15,7 +15,7 @@ import (
 // differs, is missing, or is left over.
 func TestStdGenOutput(t *testing.T) {
 	if testing.Short() {
-		t.Skip("runs xo; internal/repotest's TestStdGenCurrent checks the declarations' hash")
+		t.Skip("runs xo")
 	}
 	cmd, err := xotool.Command()
 	if err != nil {

@@ -54,10 +54,25 @@ users do) and the website's documentation in the same change.
 ## Progress
 
 - Stage 1, `--hybrid`: removed (the flag is a usage error; decision
-  0084 superseded; cmd/xo TestHybridRemoved). The std rule and the
-  checks that enforce it follow; the scripts each stage touches are
-  listed by xw-1 in ~/xo-lead/notes/xw-1/go-retire-tooling.md (task
-  #726).
+  0084 superseded; cmd/xo TestHybridRemoved).
+- Stage 1, the std rule: lifted. The gate, the push queue and the
+  tiers no longer run stdgen -check, the Go corpora, the nohttp build
+  or Go parity (xw-1, 78308bd7fb, task #732; parity stays a diagnostic
+  under XO_GATE_GO_PARITY=1). In the repository the two tests that
+  demanded a Go version are gone: TestStdRuntimeCallsHaveGoLowering
+  with its gaps list (an rt intrinsic a Go-compiled module calls needed
+  a Go lowering) and TestStdGenCurrent (a changed std type declaration
+  needed std/rt's generated file made again). Decision 0312 is
+  superseded in its rule. From here std/rt's generated files and the
+  Go backend's std may fall behind std.
+- Kept until stage 4, against the first inventory: std/go_compiled.txt,
+  go_optional.txt and go_proto_free.txt. compiler/check (load.xo) and
+  compiler/gen read them, so the Go backend does not build without
+  them. The checks of std/rt's own health also stay, since they run
+  only when std/rt is edited: TestStdRTBuildTags, TestStdRTNoHTTPDeps,
+  TestRtProtoMarked.
+- The scripts each stage touches are listed by xw-1 in
+  ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 
 ## Inventory (origin/main, 2026-11-22; counted with git ls-files and git grep)
 

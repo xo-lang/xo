@@ -1,6 +1,12 @@
 # 0312: The Go backend compiles the pure-Xo std modules (std written once, step 2)
 
-Status: Accepted (owner, 2026-10-21): the Go backend's slower calls
+Status: Superseded by 0746 (owner, 2026-11-22), in its rule: a std
+feature no longer needs to work on the Go backend, which is being
+retired, so a new or changed std module is neither listed nor
+regenerated for it. What it built stays until the Go backend goes
+(0746 stage 4): the Go backend still compiles the modules of
+std/go_compiled.txt, and compiler/check and compiler/gen read the three
+lists. Was: Accepted (owner, 2026-10-21): the Go backend's slower calls
 accepted, item 4's escape hatch kept. Drafted by Xo Lang Lib 1 the same
 day.
 

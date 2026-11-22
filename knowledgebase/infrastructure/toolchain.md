@@ -2921,7 +2921,8 @@ Last verified: 2026-10-08. Rules and choices; details in
   gofmt, then split by each declaration's module prefix; never edit the
   files by hand). Each file's third line records a hash of its module's
   type declarations: internal/repotest's `TestStdGenCurrent` (-short, no
-  xo) fails when one changed since, and internal/gen's
+  xo) failed when one changed since, until decision 0746 stage 1 removed
+  it (2026-11-22: std no longer needs a Go backend version); internal/gen's
   `TestStdGenOutput` (full tier, runs xo) when a file differs from the
   generator's output, is missing, or is left over.
   Fields only the runtime uses (Http_Request's XParams, XValues,

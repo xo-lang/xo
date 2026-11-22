@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- The Go backend is being retired (decision 0746 stage 1; task #721): std is no longer built or tested for `--backend=go`. A std module added or changed from here may be missing or out of date there. What to do: build with the native backend, the default.
 - Breaking (decision 0746 stage 1; task #721): `xo build --hybrid` is removed. It has been a plain Go backend build with a deprecation warning since 2026-10-22. What to do: drop the flag; the default native backend compiles every function to machine code.
 - Fix (`xo dev goldens`; task #731): a build that fails with nothing printed says how its builder ended (`build: killed by signal 9: no message; ...`, `build: exit 1: no message`). The reason read `build: ` with nothing after it when the builder was killed, most often by the kernel for memory.
 - Fix (std/http server; task #710): a request or a close that reaches an idle kept-alive connection at the moment the server's scope is canceled no longer makes `serve` wait 30 seconds before it returns. The connection was handed to a task that had already ended.
