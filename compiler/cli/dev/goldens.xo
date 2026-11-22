@@ -317,7 +317,7 @@ fn one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
     Ok(out) => {
       let built = os.fs.exists(bin).ok() ?? false
       if out.code != 0 && !(test_prog && built) {
-        return fail("build: ${last_msg(out.stderr.to_str() ?? "")}")
+        return fail(build_why(out.code, last_msg(out.stderr.to_str() ?? "")))
       }
     }
     Err(task.Timed.TimedOut) => return fail("build: timed out after ${lim.seconds()} s")
@@ -329,6 +329,24 @@ fn one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
 /// The last line of a failed command's stderr, without the leak check's
 /// "xo leakcheck: skipped" line a compiler that exits adds under
 /// XO_LEAKCHECK (it hid the real message).
+/// Why a build failed: its last message, and how the builder ended when
+/// that is all there is to say or it did not end by itself (status code:
+/// above 128 a signal's number plus 128; -1 unknown). A builder the
+/// kernel killed for memory prints nothing, and the reason read `build: `
+/// with nothing after it: 13 of 895 LLVM goldens in one tier, the cause
+/// hidden (task #731).
+fn build_why(code: Int, last: Str) -> Str {
+  let by = if code > 128 && code < 192 { "killed by signal ${code - 128}" } else if code < 0 { "its status unknown" } else { "exit ${code}" }
+  if last.trim().is_empty() {
+    let hint = if code == 137 { ": no message; a SIGKILL is most often the kernel ending it for memory" } else { ": no message" }
+    return "build: ${by}${hint}"
+  }
+  if code > 128 && code < 192 {
+    return "build: ${last} (${by})"
+  }
+  "build: ${last}"
+}
+
 fn last_msg(s: Str) -> Str {
   let ls = s.trim().split("\n").filter(fn(l: Str) { !l.starts_with("xo leakcheck:") })
   if ls.is_empty() { "" } else { ls[ls.len() - 1] }
@@ -452,7 +470,7 @@ fn run_one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
   }
   let se = out.stderr.to_str() ?? ""
   if out.code != 0 && (se.starts_with("xo: ") || se.starts_with("xo1: ")) {
-    return Outcome{name: p.name, dir: p.dir, status: "fail", why: "build: ${last_msg(se)}", run_ms: ms}
+    return Outcome{name: p.name, dir: p.dir, status: "fail", why: build_why(out.code, last_msg(se)), run_ms: ms}
   }
   judge(os, cfg, key, p, out, 0, ms)
 }
@@ -683,9 +701,10 @@ fn worker(os: Os, cfg: Config, keys: Map[Str, Str], queue: Chan[Prog]) -> List[O
         if ms >= 0 {
           outs.push(finish(os, cfg, keys.get(p.dir) ?? "", p, ms))
         } else {
-          ch.wait().ok()
+          // how the builder ended: a killed one printed nothing
+          let st = ch.wait().ok() ?? -1
           child = None
-          outs.push(Outcome{name: p.name, dir: p.dir, status: "fail", why: "build: ${last}", build_ms: os.clock.since(t0).millis()})
+          outs.push(Outcome{name: p.name, dir: p.dir, status: "fail", why: build_why(st, last), build_ms: os.clock.since(t0).millis()})
         }
       }
       Err(task.Timed.TimedOut) => {

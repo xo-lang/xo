@@ -29,6 +29,17 @@ test "last_msg skips the leak check line a compiler adds when it exits" {
   expect(last_msg("") == "")
 }
 
+test "build_why: a failed build always says how it ended (task #731)" {
+  // a builder killed with nothing printed: the reason was `build: `
+  expect(build_why(137, "")) == "build: killed by signal 9: no message; a SIGKILL is most often the kernel ending it for memory"
+  expect(build_why(139, "  ")) == "build: killed by signal 11: no message"
+  expect(build_why(1, "")) == "build: exit 1: no message"
+  expect(build_why(-1, "")) == "build: its status unknown: no message"
+  // a message stands as it did; a signal is added to it
+  expect(build_why(1, "main.xo:3:1: error XO0601: name `x` not found")) == "build: main.xo:3:1: error XO0601: name `x` not found"
+  expect(build_why(134, "clang: error: unable to execute command")) == "build: clang: error: unable to execute command (killed by signal 6)"
+}
+
 test "classify counts a cross build of a use c program and the cross link error as unsupported" {
   os.fs.create_dir_all("u/c")?
   os.fs.write("u/c/main.xo", b"use c \"a.h\" link \"a.c\"\nfn main() {}\n")?

@@ -2119,6 +2119,40 @@ func TestDevGoldensInlineStrict(t *testing.T) {
 	}
 }
 
+// TestDevGoldensBuildKilled: a build whose builder is killed without a
+// word (the kernel, for memory) is reported with how it ended, by each
+// way `xo dev goldens` builds: one xo build a program (--no-each) and the
+// batch builder. The reason was `build: ` with nothing after it (task
+// #731: 13 of 895 LLVM goldens in one tier). The fake xo kills itself.
+func TestDevGoldensBuildKilled(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake xo is a shell script")
+	}
+	dir := writeFiles(t, map[string]string{
+		"golden/p/main.xo":  "fn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n",
+		"golden/p/want.txt": "exit 0\n--- stdout\nhi\n--- stderr\n",
+	})
+	fake := filepath.Join(dir, "fakexo")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nkill -9 $$\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, each := range []string{"--no-each", ""} {
+		cli, err := xoCommand()
+		if err != nil {
+			t.Skip(err)
+		}
+		args := append(cli[1:], "dev", "goldens", "--xo="+fake, "--backend=arm64", "--build-only", "--force", "--no-cache")
+		if each != "" {
+			args = append(args, each)
+		}
+		out, _ := testtmp.Guard(exec.Command(cli[0], append(args, filepath.Join(dir, "golden"))...)).CombinedOutput()
+		if !strings.Contains(string(out), "killed by signal 9") {
+			t.Errorf("xo dev goldens %s: a killed build does not say how it ended (want `killed by signal 9`):\n%s", each, out)
+		}
+	}
+}
+
 // TestGoCompiledMethodRouting: on the Go backend, a static, var, or
 // generic method of a std module compiled from its Xo implementation
 // (std/go_compiled.txt, decision 0312) is a build error naming it, not
