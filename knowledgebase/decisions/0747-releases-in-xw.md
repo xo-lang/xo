@@ -3,24 +3,137 @@
 Status: Proposed (xw-1, 2026-11-22; task #728, xw decision #290)
 
 Extends [0658](0658-agent-work-system.md). Builds on
-[0732](0732-one-scheduler.md) (a generic core, Xo as a plugin) and
-[0735](0735-workstream-control-plane.md) (the runner).
+[0732](0732-one-scheduler.md) (a generic core, Xo as its first plugin),
+[0733](0733-workstream-planner.md) (planning a batch) and
+[0735](0735-workstream-control-plane.md) (the runner, results, detail).
 
 ## Context
 
-To be filled in: today's release is a hand-run chain of scripts
-(release.sh, notarize, release-verify.sh per platform, the notes, the
-site batch, publish.sh, release-publish.sh, the site push).
+A release today is a chain the lead drives by hand from the runbook in
+toolchain.md "Versions and releases" (steps 1 to 7):
+
+1. the version commit and tag; `publish.sh prepare` (into ../xo-publish);
+   the browser-memory row amended into the version commit
+   (gotchas/release-kit-ordering.md);
+2. the cold build, rel-final: `scripts/release.sh VERSION` in
+   ../xo-publish on the Mac (heavy.sh bulk, 20 GB cap, Docker up,
+   release-win.env sourced);
+3. signing and notarization of the darwin archives
+   (scripts/sign-macos.sh);
+4. `scripts/release-verify.sh ARCHIVE` on each of the six platforms
+   (darwin/arm64, darwin/amd64, linux/arm64, linux/amd64, windows/amd64,
+   windows/arm64);
+5. the release notes, checked by scripts/release-notes-check.py;
+6. the site batch (the release pages, sync-content.py, the site checks);
+7. the owner's steps: `publish.sh push`, `scripts/release-publish.sh TAG
+   DIST NOTES.md`, the site push; then the lead's `seed-hosts.sh` and the
+   release-vs-go comparison.
+
+Each step is started by hand, its log read by hand, and a failure found
+late reruns steps whose inputs did not change. 0.55.1 shows the cost:
+prepare 1 ran 1,542 s of filter-repo and about 29 more minutes of checks
+before it failed its tag check (task #727), and nothing recorded which
+later steps that failure invalidated. xw already runs batches (0733) on
+runners (0735) and keeps their verdicts and detail; a release is one
+more batch.
+
+Decision #290 (owner via the lead, 2026-11-22): build it as plugin job
+types on the 0735 runner, not as new core code.
 
 ## Decision
 
-To be filled in: `xw release plan VERSION | run STEP | status`, with
-each step a job type of the Xo plugin, not core code.
+### The release is a batch of the Xo plugin
+
+The Xo plugin gains a `release` batch. Each step is a job type, as gate
+and tier steps are (0732: command template, needs, shard, machine kind,
+result parser, detail globs). The scripts stay as they are; a job type
+wraps one.
+
+| Step | Job type wraps | Runs on | Needs | Output kept |
+|---|---|---|---|---|
+| prepare | version checks (the three VERSION files, the CHANGELOG section, the browser-memory ok row), the tag, `publish.sh prepare` | the Mac | the version commit | published HEAD, last-prepare.txt |
+| build | `release.sh VERSION` in the published tree (rel-final, cold) | the Mac (darwin, 20 GB, Docker) | prepare | dist/ and SHA256SUMS |
+| notarize | `sign-macos.sh` on the darwin archives | the Mac | build | the notarized archives, the submission ids |
+| verify | `release-verify.sh ARCHIVE`, sharded by platform (6) | each platform's machine kind; the archive sent with run-job --put | notarize (darwin), build (the others) | each shard's verdict and detail |
+| notes | `release-notes-check.py NOTES VERSION PREV` | the Mac | prepare | the checked notes |
+| site | the site batch for VERSION | an offload host (sync-content is a long job) | notes, verify | the site branch revision |
+| push, publish, site-push | `publish.sh push`, `release-publish.sh`, the site push | **never run by xw** (owner steps) | every step above | detected, below |
+| after | `seed-hosts.sh`, release-vs-go | the lead's hosts | publish | their results files |
+
+### Commands
+
+`xw release` is an alias the plugin declares for its batch, so the core
+has no release command:
+
+- `xw release plan VERSION`: every step with its state (done, stale,
+  runnable, waiting on a step, owner), its predicted time from history
+  (0733), its machine, and the next runnable steps. Read only.
+- `xw release run STEP` (or `run` alone: every runnable agent step):
+  starts the step's jobs as any batch does, returns a run id at once,
+  and sends the xw message at the end (verdict, failing lines, next
+  action).
+- `xw release status [VERSION]`: one table, as `xw tier show` gives for
+  a tier: each step's verdict, time, peak, host, run id and log, and for
+  the owner steps the one-line command to run.
+
+### Inputs decide what is stale
+
+Each step's result is stored with the key of its inputs (the version
+commit, the published HEAD, the SHA256SUMS of dist, the notes file's
+hash), as the golden pass keys of 0737 do. A step whose inputs changed
+is `stale` and runs again; a step whose key matches its last pass is
+done and is not rerun. A failed prepare therefore invalidates build,
+notarize and verify, and a notes fix invalidates only notes and site.
+
+### Owner steps
+
+The owner decides publishing (CLAUDE.md safety rules), and publish.sh
+push and release-publish.sh refuse to run without a terminal. xw never
+runs them: the step shows its command, one line, in `plan` and
+`status`, and the plugin's check marks it done from what it can see
+(the tag on xo-lang/xo by `git ls-remote`, the GitHub Release by `gh
+release view`, the site's commit), so the owner never types an xw
+command. Once they are done, the `after` steps become runnable for the
+lead.
+
+### What the core gains
+
+Two generic pieces, both data that the second plugin sketch of 0732
+needs too (a "deploy after approval" step, and "rebuild only when the
+image's inputs changed"):
+
+- a step kind `hand`: shown, never run, done when its check passes;
+- a per step input key, kept with its result.
+
+Nothing in the core names a release, a tag, xo-publish or a platform.
 
 ## Consequences
 
-To be filled in.
+- The lead stops driving releases by hand. The runbook in toolchain.md
+  becomes the plugin's step table, and the runbook stays as the
+  description of what each step checks.
+- release.sh's notarization moves to its own step (a flag on release.sh
+  that skips signing), so a notarization failure does not rebuild.
+- Verify needs a runner on every platform's machine: today linux/arm64,
+  linux/amd64 and the Windows lanes. darwin/amd64 is the owner's laptop,
+  so its shard is a `hand` step until that machine has a runner.
+- The 0.55.1 publish is not changed: the SQLite window (0734) and #600
+  come first (decision #290), and this ADR's slices follow them.
+- Migration in three slices: (1) `plan` and `status`, read only, built
+  from the existing heavy.sh logs and results; (2) the agent steps run
+  through xw; (3) the hand steps' checks and the `after` steps, after
+  which the runbook's manual commands are retired.
 
 ## Alternatives
 
-To be filled in.
+- **One release script that runs every step.** No placement on the
+  verify hosts, no resume after a failure, and no record of what a
+  failure invalidated; it repeats what 0733's batches already do.
+- **A release module in the core.** Rejected by decision #290 and by
+  0732's boundary test: a release field on jobs, or a tag in core code,
+  is the misplaced boundary 0732 names.
+- **GitHub Actions or another CI.** CI is retired (decision 0423), the
+  builds need the Mac's signing identity and Docker, and the private
+  checkout must not leave our hosts.
+- **xw running the owner steps with stored keys.** The owner decides
+  publishing; a key held by xw would let an agent publish.
