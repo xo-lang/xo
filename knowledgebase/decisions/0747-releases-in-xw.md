@@ -1,6 +1,6 @@
 # 0747: Releases in xw: release steps as plugin job types on the 0735 runner
 
-Status: Proposed (xw-1, 2026-11-22; task #728, xw decision #290)
+Status: Accepted (owner, 2026-11-22, xw decision #291; task #728, xw decision #290). The owner's two answers: notarization is its own step (a release.sh flag that skips signing), and darwin/amd64 verify is a `hand` step until the owner's laptop has a runner (a runner there is a system install, the owner's call later).
 
 Extends [0658](0658-agent-work-system.md). Builds on
 [0732](0732-one-scheduler.md) (a generic core, Xo as its first plugin),
@@ -113,10 +113,13 @@ Nothing in the core names a release, a tag, xo-publish or a platform.
   becomes the plugin's step table, and the runbook stays as the
   description of what each step checks.
 - release.sh's notarization moves to its own step (a flag on release.sh
-  that skips signing), so a notarization failure does not rebuild.
+  that skips signing), so a notarization failure does not rebuild
+  (owner, xw decision #291).
 - Verify needs a runner on every platform's machine: today linux/arm64,
   linux/amd64 and the Windows lanes. darwin/amd64 is the owner's laptop,
-  so its shard is a `hand` step until that machine has a runner.
+  so its shard is a `hand` step until that machine has a runner (owner,
+  xw decision #291; a runner there is a system install, the owner's
+  call).
 - The 0.55.1 publish is not changed: the SQLite window (0734) and #600
   come first (decision #290), and this ADR's slices follow them.
 - Migration in three slices: (1) `plan` and `status`, read only, built
