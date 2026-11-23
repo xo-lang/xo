@@ -1536,6 +1536,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     let _n = c.unparse_bodies()
     t = lap(os, o.phases, "unparse", t)
   }
+  // a link with no C library that would fail, before the compile
+  // (task #801)
+  nolibc_preflight(os, o, c, tgoos, tgoarch, backend, cross)
   var lo = lower(os, o, c, strip, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
   if c.mod_skip_auto && (!lo.b.skip_src.is_empty() || c.skip_unsafe) {
     // XO_CHK_CACHE=auto skipped a module a body of which was built from
@@ -3607,14 +3610,7 @@ fn link_inputs(os: Os, ctx: Ctx, o: Opts, c: check.Checker, dir: Str, code: Str,
     if tgoos != "freebsd" && ((!ci.srcs.is_empty() && !(ci.prebuilt && tgoos == "windows")) || !ci.flags.is_empty()) {
       fail(os, "XO_NOLIBC=1: a program with `use c` links the C library (decision 0205)")
     }
-    for n in (os.env.get("XO_LLRT_C") ?? "").split(",") {
-      if n.trim() == "net" {
-        // the C path of the network is the C library's sockets and
-        // getaddrinfo (std/native/llrt/net_c.xo); `all` leaves the
-        // network on Xo's, the only path with no C library
-        fail(os, "XO_NOLIBC=1: XO_LLRT_C=net selects the C library's sockets and getaddrinfo (decision 0206 stage 3)")
-      }
-    }
+    nolibc_llrt_c_check(os)
     // the target's (a linux/amd64 cross build from an arm64 Mac took the
     // host's: arm64 flags and atomics assembly for an x86_64 link)
     let arch = tgoarch

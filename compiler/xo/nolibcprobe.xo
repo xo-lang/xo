@@ -1,0 +1,206 @@
+// The early check of a Linux link with no C library (task #801): an
+// object the link would add that calls the C library fails the build
+// before the compile, not at the link after it.
+
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/hostpath
+use std/crypto
+
+/// nolibc_preflight: before the compile of a Linux program linked with
+/// no C library (nolibc, decision 0206), the checks whose failure the
+/// link would otherwise report only after the whole compile (task #801:
+/// a clang wrapper that added an object calling fopen, dladdr and
+/// ftruncate failed in ld after an 18 minute build). XO_NOLIBC=1 with a
+/// `use c` module, or with XO_LLRT_C=net, fails here with the link
+/// setup's messages. With the LLVM backend and $XO_CLANG set (a wrapper
+/// may add objects to each link), a link of an empty program through
+/// that clang with the link's own flags shows what those objects need:
+/// a symbol the link with no C library does not define fails with
+/// XO1521, naming the object and the symbol.
+fn nolibc_preflight(os: Os, o: Opts, c: check.Checker, tgoos: Str, tgoarch: Str, backend: Str, cross: List[Str]) {
+  if tgoos != "linux" || !nolibc(os, o, c, tgoos) {
+    return
+  }
+  if uses_c(c) {
+    fail(os, "XO_NOLIBC=1: a program with `use c` links the C library (decision 0205)")
+  }
+  nolibc_llrt_c_check(os)
+  let clang = os.env.get("XO_CLANG") ?? ""
+  if backend != "llvm" || clang.is_empty() {
+    return
+  }
+  // a passed probe is kept, keyed by the clang command (its path, size
+  // and modified time: the test harness's clang cache and trace.sh's
+  // wrapper are new files each run) and the link's flags, so a run of
+  // many builds probes once
+  let defined = nolibc_defined(os, o.std)
+  let args0 = cross + nolibc_flags(tgoarch) + sys_link_args("linux", ["-DXO_NOLIBC"]) + ["-Wl,--no-gc-sections"]
+  var memo = ""
+  match os.fs.stat(look_path(os, clang)) {
+    Ok(Some(st)) => {
+      let cdir = backend_cache_dir(os, Ctx{goos: host_os(os), std: "", xo: "", cache: user_cache_dir(os, host_os(os))})
+      if !cdir.is_empty() {
+        let k = crypto.sha256("xo nolibc probe v1\n${clang.len()}:${clang}\n${st.size}\n${st.modified.unix_millis()}\n${tgoarch}\n${args0.join(" ")}\n${defined.join(" ")}\n".bytes()).to_hex()
+        memo = "${cdir}/nolibcprobe/${k}"
+        if let Ok(Some(_)) = os.fs.stat(memo) {
+          return
+        }
+      }
+    }
+    // xo:allow XO0903 no clang to stat: the link reports it
+    _ => {}
+  }
+  let dir = "${hostpath.temp_dir(os.env)}/xo-nolibc-probe-${os.rand.bytes(6).to_hex()}"
+  if let Err(_) = os.fs.create_dir_all(dir) {
+    // xo:allow XO0903 the probe only moves a link failure earlier
+    return
+  }
+  let s = "${dir}/probe.s"
+  if let Err(_) = os.fs.write(s, nolibc_probe_asm(defined, tgoarch).bytes()) {
+    os.fs.remove_all(dir).ignore_err("a temporary directory")
+    return
+  }
+  var ok = false
+  let out = match os.proc.cmd(clang, ["-o", "${dir}/probe", s] + args0).output() {
+    Ok(r) => {
+      ok = r.code == 0
+      (r.stdout.to_str() ?? "") + (r.stderr.to_str() ?? "")
+    }
+    Err(_) => ""
+  }
+  os.fs.remove_all(dir).ignore_err("a temporary directory")
+  if ok && !memo.is_empty() {
+    os.fs.create_dir_all(dir_name(memo)).ignore_err("the memo only saves time")
+    os.fs.write(memo, b"").ignore_err("the memo only saves time")
+  }
+  let refs = nolibc_missing(out)
+  if refs.is_empty() {
+    // the link failed for another reason (or did not run): the real
+    // link reports it
+    return
+  }
+  let (sym, obj) = refs[0]
+  let from = if obj.is_empty() { "an object the link adds" } else { obj }
+  let more = if refs.len() > 1 { " (and ${refs.len() - 1} more: ${refs[1..refs.len()].map(fn(r) { r.0 }).join(", ")})" } else { "" }
+  fail_code(os, "XO1521", "${from} calls ${sym}${more}, which a link with no C library does not define: this program has no `use c`, so Linux links no C library (decision 0206), and ${clang} adds the object to the link; set XO_NOLIBC=0 to link the C library, or keep the object out of the link")
+}
+
+/// The XO_LLRT_C=net refusal of a link with no C library (decision 0206
+/// stage 3): the C path of the network is the C library's sockets and
+/// getaddrinfo (std/native/llrt/net_c.xo); `all` leaves the network on
+/// Xo's, the only path with no C library.
+fn nolibc_llrt_c_check(os: Os) {
+  for n in (os.env.get("XO_LLRT_C") ?? "").split(",") {
+    if n.trim() == "net" {
+      fail(os, "XO_NOLIBC=1: XO_LLRT_C=net selects the C library's sockets and getaddrinfo (decision 0206 stage 3)")
+    }
+  }
+}
+
+/// The C library functions a link with no C library defines itself:
+/// std/native/llrt/cabi_libc.xo's top level functions, exported under
+/// their C names in such a build (decision 0230).
+fn nolibc_defined(os: Os, std: Str) -> List[Str] {
+  match os.fs.read_text("${std}/native/llrt/cabi_libc.xo") {
+    Ok(t) => nolibc_defined_in(t)
+    Err(_) => []
+  }
+}
+
+fn nolibc_defined_in(text: Str) -> List[Str] {
+  var out: List[Str] = []
+  for l in text.lines() {
+    if l.starts_with("fn ") {
+      let n = l.trim_prefix("fn ").split("(")[0].trim()
+      if !n.is_empty() {
+        out.push(n)
+      }
+    }
+  }
+  out
+}
+
+/// The probe program: _start, and a label for each symbol the real link
+/// defines that an added object may call (cabi_libc's functions; on
+/// arm64 the outline atomics nolibc_atomics writes).
+fn nolibc_probe_asm(defined: List[Str], arch: Str) -> Str {
+  var names = ["_start"] + defined
+  if arch == "arm64" {
+    for op in ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"] {
+      for size in ["1", "2", "4", "8"] {
+        for model in ["relax", "acq", "rel", "acq_rel"] {
+          names.push("__aarch64_${op}${size}_${model}")
+        }
+      }
+    }
+  }
+  var b = StrBuilder.new()
+  b.write("\t.text\n")
+  for n in names {
+    b.write("\t.globl ${n}\n${n}:\n")
+  }
+  b.freeze()
+}
+
+/// The undefined symbols in a failed link's output, each with the object
+/// that calls it ("" when the output names none), in order, once each;
+/// Xo's own (xo_) are left out, the program defines them. ld.lld's form
+/// (`undefined symbol: S` then `>>> referenced by` lines, the object's
+/// ending in `:(function)`) and GNU ld's (`OBJ: in function` then
+/// `undefined reference to `S'`).
+fn nolibc_missing(out: Str) -> List[(Str, Str)] {
+  var raw: List[(Str, Str)] = []
+  var sym = ""
+  var obj = ""
+  var gnu_obj = ""
+  for line in out.lines() {
+    let l = line.trim()
+    if l.contains("undefined symbol: ") {
+      if !sym.is_empty() {
+        raw.push((sym, obj))
+      }
+      sym = l.split("undefined symbol: ")[1].trim()
+      obj = ""
+      continue
+    }
+    if !sym.is_empty() && l.starts_with(">>>") {
+      let r = l.trim_prefix(">>>").trim()
+      if obj.is_empty() && r.contains(":(") && !r.starts_with("referenced by") {
+        obj = r.split(":(")[0]
+      }
+      continue
+    }
+    if l.contains(": in function ") {
+      let parts = l.split(": ")
+      if parts.len() >= 3 {
+        gnu_obj = parts[parts.len() - 2]
+      }
+      continue
+    }
+    if l.contains("undefined reference to `") {
+      let s = l.split("undefined reference to `")[1].split("'")[0]
+      // `ld: OBJ:(.data+0x0): undefined reference` names its object;
+      // `src.c:(.text+0x8): ...` follows the function line that does
+      var ob = gnu_obj
+      if l.contains(":(") {
+        let head = l.split(":(")[0].split(": ")
+        if head.len() >= 2 {
+          ob = head[head.len() - 1]
+        }
+      }
+      raw.push((s, ob))
+    }
+  }
+  if !sym.is_empty() {
+    raw.push((sym, obj))
+  }
+  var refs: List[(Str, Str)] = []
+  var seen: Set[Str] = #{}
+  for (s, ob) in raw {
+    if !s.is_empty() && !s.starts_with("xo_") && !seen.contains(s) {
+      seen.add(s)
+      refs.push((s, ob))
+    }
+  }
+  refs
+}

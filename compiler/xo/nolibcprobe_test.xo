@@ -1,0 +1,26 @@
+// Tests of the early check of a link with no C library (nolibcprobe.xo,
+// task #801).
+
+test "nolibc_missing reads ld.lld's undefined symbols with their objects, Xo's own left out" {
+  let out = "ld.lld: error: undefined symbol: fopen\n>>> referenced by cov.c\n>>>               /tmp/xo-trace.Ab/cov.o:(map_out)\n\nld.lld: error: undefined symbol: dladdr\n>>> referenced by cov.c\n>>>               /tmp/xo-trace.Ab/cov.o:(map_out)\n>>> referenced by cov.c\n>>>               /tmp/xo-trace.Ab/cov.o:(other)\n\nld.lld: error: undefined symbol: xo_x_main\n>>> referenced by probe.s\n>>>               /tmp/p/probe.o:(_start)\nld.lld: error: undefined symbol: fopen\n>>> referenced by cov.c\n>>>               /tmp/xo-trace.Ab/cov.o:(again)\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+  expect(nolibc_missing(out)) == [("fopen", "/tmp/xo-trace.Ab/cov.o"), ("dladdr", "/tmp/xo-trace.Ab/cov.o")]
+}
+
+test "nolibc_missing reads GNU ld's undefined references" {
+  let out = "/usr/bin/ld: /tmp/x/extra.o: in function `extra_alloc':\nextra.c:(.text+0x8): undefined reference to `malloc'\n/usr/bin/ld: /tmp/x/data.o:(.data+0x0): undefined reference to `stdout'\nclang: error: linker command failed with exit code 1 (use -v to see invocation)\n"
+  // a data reference names its object on its own line
+  expect(nolibc_missing(out)) == [("malloc", "/tmp/x/extra.o"), ("stdout", "/tmp/x/data.o")]
+  // a failure with no undefined symbol is the real link's to report
+  expect(nolibc_missing("clang: error: unable to execute command: No such file\n").len()) == 0
+  expect(nolibc_missing("").len()) == 0
+}
+
+test "the probe defines _start, cabi_libc's functions and on arm64 the outline atomics" {
+  let defined = nolibc_defined_in("// x\nfn free(p: Int) {\n}\n\nfn memcpy(d: Int, s: Int, n: Int) -> Int {\n  d\n}\n  fn nested() {}\nlet x = 1\n")
+  expect(defined) == ["free", "memcpy"]
+  let a = nolibc_probe_asm(defined, "arm64")
+  expect(a.contains("\t.globl _start\n_start:\n")) == true
+  expect(a.contains("\t.globl memcpy\nmemcpy:\n")) == true
+  expect(a.contains("__aarch64_cas8_acq_rel:")) == true
+  expect(nolibc_probe_asm(defined, "amd64").contains("__aarch64")) == false
+}
