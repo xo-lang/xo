@@ -38,7 +38,12 @@ t0=$(date +%s)
 # module's compile, before any LTO inlining, so the trace is the same
 # XO_NOLIBC=0: cov.o calls the C library (fopen, dladdr, ftruncate); the
 # default static -nostdlib Linux link of xo has none (host 1, 2026-11-23)
-XO_NOLIBC=0 XO_LLVM_LTO=none XO_CLANG=$w/cc.sh XO_BIN_CACHE=off XO_BACKEND_CACHE=off XO_BACKEND_CACHE_DIR=$w/bcache \
+# XO_LLVM_JOBS: one clang at a time (XO_TRACE_LLVM_JOBS): xo's default
+# sizes its clang jobs to the whole host's memory, not to this lease's
+# share, and on the 24 GB host 2 beside another lease its build was
+# OOM-killed (rc 137, task #804, alert 161121): xo's heap near 8 GB plus
+# one clang near 4 GB fits; the build is minutes slower, once per 8 hours
+XO_NOLIBC=0 XO_LLVM_LTO=none XO_CLANG=$w/cc.sh XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-1} XO_BIN_CACHE=off XO_BACKEND_CACHE=off XO_BACKEND_CACHE_DIR=$w/bcache \
   "$root/bin/xo" build --backend=llvm -o "$w/xocov" ./compiler/xo
 rm -rf "$w/bcache"
 echo "trace: instrumented xo built in $(($(date +%s) - t0)) s"
