@@ -48,3 +48,5 @@ unseen, since only the linux hosts ran internal/llvm. It now asks for
 the text where the build has it (ELF, and macOS built whole) and for
 no wrong value in the default macOS build. Showing the text there
 (a location only Xo's reader uses) is task #548.
+
+Update 2026-11-22 (task #548, decision 0751): a string literal local now carries its text in an xo_const_text annotation (DW_TAG_LLVM_annotation), which the fault report shows, so the default macOS build prints `label = "order-7"` too. A Str that is not a literal still has no object address there.

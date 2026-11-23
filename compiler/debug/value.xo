@@ -77,6 +77,11 @@ pub fn value[T: Target](i: Info, v: Var, pc: Int, t: T) -> Val ! Str {
 /// register it does not give is unknown there), memory from t; with no
 /// regs, t's registers (the stopped frame).
 pub fn value_in[T: Target](i: Info, v: Var, pc: Int, regs: Map[Int, Int], t: T) -> Val ! Str {
+  if v.has_text {
+    // a string literal over the whole function (decision 0751): its text
+    // from the debug information, its words having no place
+    return Ok(Val.Text(quoted_text(v.text.bytes())))
+  }
   let ps = v.at(pc)
   if ps.is_empty() {
     return Err("<optimized out>")
@@ -235,6 +240,15 @@ fn text_of[T: Target](x: Type, raw: Raw, off: Int, tg: T) -> Str? {
     return Some("${b.quote()}... (${n} bytes)")
   }
   Some(b.quote())
+}
+
+/// A string literal's text as a value shows it (text_of's quoting and
+/// bound).
+fn quoted_text(b: Bytes) -> Str {
+  if b.len() > TEXT_MAX {
+    return "${b[0..TEXT_MAX].quote()}... (${b.len()} bytes)"
+  }
+  b.quote()
 }
 
 /// A base type's value from its n bytes u (little endian).

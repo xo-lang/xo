@@ -1645,6 +1645,12 @@ struct VVar {
   /// variable declared after the fault's line has no value yet
   decl: Int = 0
   unit: Int = 0
+  /// a string literal variable's text, from its xo_const_text annotation
+  /// (decision 0751): shown when its location gives no value
+  text: Str = ""
+  has_text: Bool = false
+  /// kept only for an annotation that follows (no location of its own)
+  kid_only: Bool = false
 }
 
 /// A function: its code's range (placed), name, frame base expression,
@@ -1741,6 +1747,7 @@ fn parse_vars(var v: Vars) {
   var named = IntIdx{}
   var named_n: List[Str] = []
   var named_t: List[Int] = []
+  var named_x: List[Str?] = []
   var decls = IntIdx{}
   // the functions' names by offset, for the inlined calls' origins
   var fnames = IntIdx{}
@@ -1780,6 +1787,10 @@ fn parse_vars(var v: Vars) {
     // the innermost inlined call open at each depth: its function's
     // name, its abstract origin, how many inlined calls hold it
     var inl_at: List[(Str, Int, Int)] = [("", -1, 0)]
+    // the variable open at each depth, for an annotation among its
+    // children: its function and index there, and its index of named
+    // (each -1 for none)
+    var var_at: List[(Int, Int, Int)] = [(-1, -1, -1)]
     var ok = true
     while ok && r.p < next {
       let die = r.p - s.info
@@ -1790,6 +1801,7 @@ fn parse_vars(var v: Vars) {
           let _b = ty_at.pop()
           let _c = scope_at.pop()
           let _d = inl_at.pop()
+          let _e = var_at.pop()
         }
         continue
       }
@@ -1814,6 +1826,8 @@ fn parse_vars(var v: Vars) {
       var enc = 0
       var mloc = 0
       var cval = 0
+      var ctext = ""
+      var ctext_ok = false
       var loc = FVal{}
       var loc_list = false
       var fb = FVal{}
@@ -1842,7 +1856,11 @@ fn parse_vars(var v: Vars) {
           0x0b => size = fv.n
           0x3e => enc = fv.n
           0x38 => mloc = fv.n
-          0x1c => cval = fv.n
+          0x1c => {
+            cval = fv.n
+            ctext = fv.str
+            ctext_ok = fv.str_ok
+          }
           0x02 => {
             loc = fv
             // a location list: loclistx (an index), sec_offset
@@ -1887,6 +1905,7 @@ fn parse_vars(var v: Vars) {
       var kid_scope = cur_scope
       let cur_inl = inl_at[inl_at.len() - 1]
       var kid_inl = cur_inl
+      var kid_var = (-1, -1, -1)
       if ab.tag == 0x1d {
         kid_inl = (name, origin, cur_inl.2 + 1)
       }
@@ -1917,14 +1936,21 @@ fn parse_vars(var v: Vars) {
           }
         }
         0x34 | 0x05 => {
+          var ni = -1
           if !name.is_empty() {
-            named.put(die, named_n.len())
+            ni = named_n.len()
+            named.put(die, ni)
             named_n.push(name)
             named_t.push(ty)
+            named_x.push(None)
             decls.put(die, dline)
           }
-          if cur_fn >= 0 && (!name.is_empty() || origin >= 0) && (loc.blk_n > 0 || loc_list) {
-            var vv = VVar{name: name, ty: ty, param: ab.tag == 0x05, unit: ui, origin: origin, within: cur_scope, inl: cur_inl.0, inl_origin: cur_inl.1, depth: cur_inl.2, decl: dline}
+          let has_loc = loc.blk_n > 0 || loc_list
+          var vi = -1
+          // no location but children: kept for an annotation's text
+          // (decision 0751), dropped below without one
+          if cur_fn >= 0 && (!name.is_empty() || origin >= 0) && (has_loc || ab.kids) {
+            var vv = VVar{name: name, ty: ty, param: ab.tag == 0x05, unit: ui, origin: origin, within: cur_scope, inl: cur_inl.0, inl_origin: cur_inl.1, depth: cur_inl.2, decl: dline, kid_only: !has_loc}
             if loc_list {
               var off = loc.n
               if loc.idx {
@@ -1937,7 +1963,23 @@ fn parse_vars(var v: Vars) {
               vv.expr = loc.blk
               vv.expr_n = loc.blk_n
             }
+            vi = v.fns[cur_fn].vars.len()
             v.fns[cur_fn].vars.push(vv)
+          }
+          kid_var = (if vi >= 0 { cur_fn } else { -1 }, vi, ni)
+        }
+        // DW_TAG_LLVM_annotation: a string literal variable's text
+        // (decision 0751), on the variable or its abstract origin
+        0x6000 => {
+          let (af, avi, ani) = var_at[var_at.len() - 1]
+          if name == "xo_const_text" && ctext_ok {
+            if af >= 0 && avi >= 0 {
+              v.fns[af].vars[avi].text = ctext
+              v.fns[af].vars[avi].has_text = true
+            }
+            if ani >= 0 {
+              named_x[ani] = Some(ctext)
+            }
           }
         }
         0x24 | 0x13 | 0x17 | 0x16 | 0x0f | 0x04 | 0x01 => {
@@ -1974,6 +2016,7 @@ fn parse_vars(var v: Vars) {
         ty_at.push(kid_ty)
         scope_at.push(kid_scope)
         inl_at.push(kid_inl)
+        var_at.push(kid_var)
       }
     }
     p = next
@@ -1982,6 +2025,16 @@ fn parse_vars(var v: Vars) {
     var vs = f.vars
     var changed = false
     for (k, vv) in vs.indexed() {
+      if vv.origin >= 0 && !vv.has_text {
+        let xi = named.get(vv.origin)
+        if xi >= 0 {
+          if let Some(t) = named_x[xi] {
+            vs[k].text = t
+            vs[k].has_text = true
+            changed = true
+          }
+        }
+      }
       if vv.name.is_empty() && vv.origin >= 0 {
         let ni = named.get(vv.origin)
         if ni >= 0 {
@@ -1999,8 +2052,17 @@ fn parse_vars(var v: Vars) {
         }
       }
     }
+    // a variable kept for an annotation that had none
+    var kept: List[VVar] = []
+    for vv in vs {
+      if !vv.kid_only || vv.has_text {
+        kept.push(vv)
+      } else {
+        changed = true
+      }
+    }
     if changed {
-      v.fns[fi].vars = vs
+      v.fns[fi].vars = kept
     }
   }
 }
@@ -2092,6 +2154,10 @@ pub fn frame_vars(v: Vars, pc: Int, rg: Regs) -> List[(Str, Int, Str, Int)] {
         continue
       }
     }
+    if exn == 0 && vv.has_text {
+      add_var(out, seen, vv, "${vv.name} = ${lit_text(vv.text)}", 0)
+      continue
+    }
     if exn == 0 {
       // an inlined copy without a location here is out of its scope (an
       // LLVM function lists every inlined call's variables)
@@ -2104,7 +2170,11 @@ pub fn frame_vars(v: Vars, pc: Int, rg: Regs) -> List[(Str, Int, Str, Int)] {
       continue
     }
     let ws = eval_loc(v, f, vv.unit, ex, exn, rg)
-    let shown = show(v, vv.ty, ws, 0)
+    var shown = show(v, vv.ty, ws, 0)
+    if vv.has_text && shown.contains("<unavailable>") {
+      // its object's address undescribed (decision 0751): the literal
+      shown = lit_text(vv.text)
+    }
     add_var(out, seen, vv, "${vv.name} = ${shown}", if shown == "<unavailable>" { late(vv) } else { 0 })
   }
   out
@@ -2593,6 +2663,32 @@ fn str_text(obj: Int, n: Int) -> Str {
   b.write("\"")
   for i in 0..k {
     let c = rt.mem_load(d, i, 1)
+    if c == 34 || c == 92 {
+      b.write("\\${Rune(c)}")
+    } else if c >= 32 && c < 127 {
+      b.write("${Rune(c)}")
+    } else {
+      let h = hex(c)
+      b.write("\\x${h[14..16]}")
+    }
+  }
+  b.write("\"")
+  if n > k {
+    b.write("... (${n} bytes)")
+  }
+  b.freeze()
+}
+
+/// A string literal's text as str_text shows a Str (quoted, the first 80
+/// bytes).
+fn lit_text(t: Str) -> Str {
+  let bs = t.bytes()
+  let n = bs.len()
+  let k = n.min(80)
+  var b = StrBuilder.new()
+  b.write("\"")
+  for i in 0..k {
+    let c = Int(bs[i])
     if c == 34 || c == 92 {
       b.write("\\${Rune(c)}")
     } else if c >= 32 && c < 127 {

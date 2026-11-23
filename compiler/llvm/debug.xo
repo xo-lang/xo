@@ -88,6 +88,7 @@ fn (var g: Gen) debug_vars(file: Int) {
   g.dbg_aggs = {}
   g.dbg_once = {}
   let entry = g.f.blocks[0].params
+  let texts = g.dbg_texts()
   for (k, d) in g.f.dvars.indexed() {
     let t = if d.inl >= 0 || d.ty < 0 { -1 } else { g.dbg_type(d.ty) }
     if t < 0 || g.dbg_leaves(d.ty).len() > DV_MAX_LEAVES {
@@ -106,7 +107,14 @@ fn (var g: Gen) debug_vars(file: Int) {
         }
       }
     }
-    g.dbg_vars.push(g.dbg_node("!DILocalVariable(name: \"${ir_escape(d.name)}\", ${arg}scope: !${g.dbg_sp}, file: !${file}, line: ${d.line / 4096}, type: !${t})"))
+    // a string literal's text for Xo's readers (decision 0751): the code
+    // drops a dbg.value of its object's address
+    var ann = ""
+    if let Some(bs) = texts.get(k) {
+      let a = g.dbg_node("!{!\"xo_const_text\", !\"${meta_escape(bs)}\"}")
+      ann = ", annotations: !${g.dbg_node("!{!${a}}")}"
+    }
+    g.dbg_vars.push(g.dbg_node("!DILocalVariable(name: \"${ir_escape(d.name)}\", ${arg}scope: !${g.dbg_sp}, file: !${file}, line: ${d.line / 4096}, type: !${t}${ann})"))
   }
   var first: Map[Int, Int] = {}
   for b in g.f.dbinds {
@@ -639,6 +647,82 @@ fn (g: Gen) dbg_loc() -> Str {
 }
 
 /// s with the characters a metadata string cannot hold escaped.
+/// The variables (by dvar) every binding of which is one string or
+/// bytes literal: their text, for an xo_const_text annotation (decision
+/// 0751; compiler/arm64 dwvars.xo describes the same). None with a NUL
+/// byte (DW_FORM_string ends at one) or past CONST_TEXT_MAX bytes.
+fn (g: Gen) dbg_texts() -> Map[Int, Bytes] {
+  var texts: Map[Int, Bytes] = {}
+  var no: Map[Int, Bool] = {}
+  for b in g.f.dbinds {
+    if b.dvar < 0 {
+      continue
+    }
+    let x = g.f.values[b.value]
+    let t: Bytes? = if x.op == ssa.Op.Const {
+      match g.f.aux(x) {
+        S(s) => Some(s.bytes())
+        Bs(bs) => Some(bs)
+        None | I(..) | F(..) | B(..) | P(..) | E(..) => None
+      }
+    } else {
+      None
+    }
+    match t {
+      Some(bs) => match texts.get(b.dvar) {
+        Some(o) => if o != bs {
+          no[b.dvar] = true
+        }
+        None => texts[b.dvar] = bs
+      }
+      None => no[b.dvar] = true
+    }
+  }
+  var out: Map[Int, Bytes] = {}
+  for (k, bs) in texts {
+    if (no.get(k) ?? false) || bs.len() > CONST_TEXT_MAX {
+      continue
+    }
+    var nul = false
+    for c in bs {
+      if c == 0 {
+        nul = true
+      }
+    }
+    if !nul {
+      out[k] = bs
+    }
+  }
+  out
+}
+
+/// The longest literal text an annotation carries (decision 0751).
+const CONST_TEXT_MAX = 4096
+
+/// bs as the text of an LLVM metadata string: a byte outside printable
+/// ASCII, a quote or a backslash as \XX.
+fn meta_escape(bs: Bytes) -> Str {
+  var out = StrBuilder.new()
+  var i = 0
+  var run = 0
+  while i < bs.len() {
+    let n = Int(bs[i])
+    if !(n >= 0x20 && n < 0x7f && n != 0x22 && n != 0x5c) {
+      // the printable run before it (ASCII: valid UTF-8), then \XX
+      out.write(bs[run..i].to_str() ?? "")
+      out.write("\\")
+      out.write(HEX_UP[n >> 4..(n >> 4) + 1])
+      out.write(HEX_UP[n & 15..(n & 15) + 1])
+      run = i + 1
+    }
+    i += 1
+  }
+  out.write(bs[run..].to_str() ?? "")
+  out.freeze()
+}
+
+const HEX_UP = "0123456789ABCDEF"
+
 fn ir_escape(s: Str) -> Str {
   s.replace("\\", "\\5C").replace("\"", "\\22")
 }

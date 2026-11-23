@@ -9,8 +9,9 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (`xo debug` and `XO_TRACEBACK=locals`; tasks #754, #548, decision 0751): a local bound to a string literal shows its text (`k = "const text"`) on the arm64 and LLVM backends of the default macOS build, where `xo debug` showed `<optimized out>` and the fault report `<unavailable>`. Literals with a NUL byte or over 4 KiB still show no text.
 - `xo asm` uses the std that `xo build` keeps between runs (decision 0750 step 1; task #748): a repeated `xo asm` of a small program takes 0.40 to 0.46 s of CPU where it took 0.70 (darwin/arm64), with the same output.
-- Fix (`xo debug`; task #546): `print` and `locals` show a Str or Bytes as its quoted text (`name = "n=4"`, a view of one too), not its fields (`Str{obj: 0x..., len: 3}`); past 256 bytes the text ends `... (N bytes)`. A constant Str local still shows `<optimized out>` (it has no location).
+- Fix (`xo debug`; task #546): `print` and `locals` show a Str or Bytes as its quoted text (`name = "n=4"`, a view of one too), not its fields (`Str{obj: 0x..., len: 3}`); past 256 bytes the text ends `... (N bytes)`. A constant Str local showed `<optimized out>` (it had no location) until decision 0751.
 - `XO_PROF=cpu` and `XO_PROF=heap` work on windows/arm64 (decision 0238; task #636): the sampler and the heap walk read arm64's CONTEXT and .pdata; before, the program said the profile is not supported
 - `xo run --backend=native --record=FILE` records a run natively and `xo replay FILE` replays it natively (decision 0350 stage 4, in progress; task #725): clock, random, environment, standard input, file system calls by path, open files, TCP connections, and programs with tasks (their interleaving is replayed) so far (core 11.3 lists them), each effect with its source line; child processes are not recorded yet, so `--record` with no backend still uses the Go backend.
 - Fix (`xo dev goldens`; task #731): a batch builder that is gone before the runner hands it a program says how it ended (`build: killed by signal 9: ... (write |1: broken pipe)`), not the pipe's error alone.

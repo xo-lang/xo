@@ -39,6 +39,9 @@ struct DvPlan {
   /// syms[k] (dv_field writes the name, debug.xo its index in the
   /// address table)
   syms: List[Str] = []
+  /// a string literal variable's text, by variable (decision 0751: the
+  /// variable's xo_const_text annotation, which needs no data address)
+  texts: Map[Int, Bytes] = {}
 }
 
 /// A fault stub's range for the variables (2026-10-20): the faulting
@@ -444,6 +447,11 @@ fn (var g: G) dv_plan() -> DvPlan {
     // again has another, and showed 0 after the assignment (task #243)
     let cx = g.f.values[d.value]
     if cx.op == ssa.Op.Const && fn_end > 0 && !varies.contains(d.dvar) {
+      // its text for Xo's readers, also where no data address may name
+      // the literal (decision 0751)
+      if let Some(bs) = const_text(g.f.aux(cx)) {
+        p.texts[d.dvar] = bs
+      }
       let ks = g.dv_const(g.f.aux(cx))
       if ks.len() == g.layout(dv.ty).len() {
         var words: List[List[DvSpan]] = []
@@ -611,6 +619,30 @@ fn (var g: G) dv_const(a: ssa.Aux) -> List[(Str, List[Int])] {
     _ => []
   }
 }
+
+/// The text of a Str or Bytes literal that an xo_const_text annotation
+/// carries (decision 0751): DW_FORM_string ends at a NUL, so none with
+/// one, and none past CONST_TEXT_MAX bytes.
+fn const_text(a: ssa.Aux) -> Bytes? {
+  match a {
+    S(..) | Bs(..) => {
+      let bs = const_bytes(a)?
+      if bs.len() > CONST_TEXT_MAX {
+        return None
+      }
+      for c in bs {
+        if c == 0 {
+          return None
+        }
+      }
+      Some(bs)
+    }
+    _ => None
+  }
+}
+
+/// The longest literal text an annotation carries (decision 0751).
+const CONST_TEXT_MAX = 4096
 
 /// DW_OP_constu or DW_OP_consts n, DW_OP_stack_value.
 fn dv_int(n: Int) -> List[Int] {
@@ -843,7 +875,13 @@ fn (var g: G) dv_field(p: DvPlan, labels: Map[Int, Str]) -> Str {
     let tn = g.m.types[dv.ty].name
     // the sixth field: its inline site (debug.xo nests it in that site's
     // inlined_subroutine), -1 for the function's own
-    out.push("${dv.name}|${tn}|${if dv.param { 1 } else { 0 }}|${dv.line}|${entries.join("~")}|${dv.inl}")
+    // the seventh: a string literal's text in hex (decision 0751), "-"
+    // for none
+    let tx = match p.texts.get(vi) {
+      Some(bs) => "|" + bs.to_hex()
+      None => ""
+    }
+    out.push("${dv.name}|${tn}|${if dv.param { 1 } else { 0 }}|${dv.line}|${entries.join("~")}|${dv.inl}${tx}")
   }
   out.join(";")
 }

@@ -62,3 +62,5 @@ in the inlined report, and lldb answered "use of undeclared identifier
 is never set, so m.n is read at run time (and builds m before xs, whose
 location in main the branch would otherwise end). A variable whose parts
 are all constants after optimization can still show nothing on LLVM.
+
+Observed 2026-11-22 (task #754): a DILocalVariable's `annotations:` land on the abstract variable DIE when LLVM makes inlined or out-of-line copies, not on the concrete one that has the location. A reader of the annotation (compiler/debug dwarf.xo, llrt dwline.xo) has to take it through DW_AT_abstract_origin; the first version read only the concrete DIE and TestDebugConstStr/llvm still printed `Str{obj: <optimized out>, len: 10}`.

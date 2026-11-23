@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xo-lang/xo/internal/testtmp"
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
@@ -58,9 +60,15 @@ fn main(os: Os) {
 // test when this xo cannot control a process.
 func debugBatch(t *testing.T, src string, cmds []string) string {
 	t.Helper()
+	return debugBatchOn(t, debugBackend(), src, cmds)
+}
+
+// debugBatchOn is debugBatch with the backend be.
+func debugBatchOn(t *testing.T, be, src string, cmds []string) string {
+	t.Helper()
 	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
 	dir := writeFiles(t, map[string]string{"main.xo": src})
-	res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: debugBackend(), Out: filepath.Join(t.TempDir(), "prog")}))
+	res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: be, Out: filepath.Join(t.TempDir(), "prog")}))
 	if err != nil || res.Failed {
 		t.Fatalf("build: %v %s", err, res.Output)
 	}
@@ -155,6 +163,85 @@ const debugStrProg = `fn main(os: Os) {
   os.stdio.println("${lit} ${heap} ${part}")
 }
 `
+
+// debugConstStrProg binds string literals (task #754): their words are
+// made again at each use, so no register or slot holds them.
+const debugConstStrProg = `fn show(os: Os, s: Str) {
+  os.stdio.println(s)
+}
+
+fn main(os: Os) {
+  let k = "const text"
+  let n = 41
+  show(os, k)
+  show(os, "${n} ${k}")
+}
+`
+
+// tracebackConstStrProg faults in main with k, a string literal local,
+// live at the fault.
+const tracebackConstStrProg = `fn main(os: Os) {
+  let k = "const text"
+  let xs = [1, 2]
+  let i = os.env.args().len() + 2
+  os.stdio.println(k)
+  os.stdio.println("${xs[i]}")
+}
+`
+
+// TestTracebackConstStr checks that XO_TRACEBACK=locals shows a string
+// literal local as its text on the arm64 and LLVM backends of the default
+// (separately compiled) darwin build (task #548, decision 0751): it showed
+// <unavailable>, the literal's address undescribed there.
+func TestTracebackConstStr(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs programs")
+	}
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("macOS arm64: where the default build describes no data address")
+	}
+	for _, be := range []string{debugBackend(), xotool.BackendLLVM} {
+		t.Run(be, func(t *testing.T) {
+			setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
+			dir := writeFiles(t, map[string]string{"main.xo": tracebackConstStrProg})
+			res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: be, Out: filepath.Join(t.TempDir(), "prog")}))
+			if err != nil || res.Failed {
+				t.Fatalf("build: %v %s", err, res.Output)
+			}
+			cmd := testtmp.Guard(exec.Command(res.Binaries[xotool.Host()]))
+			cmd.Env = append(os.Environ(), "XO_TRACEBACK=locals")
+			var errb bytes.Buffer
+			cmd.Stderr = &errb
+			_ = cmd.Run()
+			wantAll(t, errb.String(), "fault: index 2 out of range", `k = "const text"`)
+		})
+	}
+}
+
+// TestDebugConstStr checks that a local bound to a string literal prints
+// as its text on the arm64 and LLVM backends (task #754): it printed
+// <optimized out>, the literal having no DWARF location.
+func TestDebugConstStr(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	for _, be := range []string{debugBackend(), xotool.BackendLLVM} {
+		t.Run(be, func(t *testing.T) {
+			got := debugBatchOn(t, be, debugConstStrProg, []string{"b main.xo:9", "run", "p k", "p n", "c"})
+			for _, want := range []string{
+				"(xo) p k\nk = \"const text\"\n",
+				"(xo) p n\nn = 41\n",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("no %q in:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
 
 // TestDebugStr checks that xo debug shows a Str as its quoted text, not
 // its fields (Str{obj: 0x..., len: 3}; task #546, the owner's 0.51.1

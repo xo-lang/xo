@@ -375,15 +375,18 @@ func TestFaultLocalsFrames(t *testing.T) {
 	// gotchas/dsymutil-loclist-address-function-offset.md), and label is
 	// then <unavailable>, never another value. The test asked for the
 	// text in the default build and failed on macOS from that commit on,
-	// unseen: only the linux hosts ran it (task #547).
+	// unseen: only the linux hosts ran it (task #547). Since decision
+	// 0751 (task #548) the literal's text is also in an xo_const_text
+	// annotation, which the fault report shows when the location gives
+	// none: every variant shows it.
 	type variant struct {
 		name, be string
 		env      []string
 		literal  bool
 	}
-	variants := []variant{{xotool.BackendLLVM, xotool.BackendLLVM, nil, false}}
+	variants := []variant{{xotool.BackendLLVM, xotool.BackendLLVM, nil, true}}
 	if runtime.GOARCH == "arm64" {
-		variants = append(variants, variant{xotool.BackendArm64, xotool.BackendArm64, nil, runtime.GOOS != "darwin"})
+		variants = append(variants, variant{xotool.BackendArm64, xotool.BackendArm64, nil, true})
 		if runtime.GOOS == "darwin" {
 			variants = append(variants, variant{"arm64-whole", xotool.BackendArm64, []string{"XO_SEPCOMP=0"}, true})
 		}

@@ -208,6 +208,11 @@ pub struct Var {
   pub param: Bool
   pub line: Int
   pub locs: List[Loc]
+  /// a string literal's text when the variable holds it over the whole
+  /// function (decision 0751: a DW_TAG_LLVM_annotation child named
+  /// xo_const_text, whose DW_AT_const_value is the text)
+  pub text: Str = ""
+  pub has_text: Bool = false
 }
 
 /// A function: its name, address range, variables (those of its
@@ -770,6 +775,11 @@ struct VarRec {
   origin: Int = -1
   call_line: Int = 0
   call_file: Int = -1
+  /// DW_AT_const_value as a string (an annotation's, decision 0751)
+  cval: Str = ""
+  cval_ok: Bool = false
+  text: Str = ""
+  has_text: Bool = false
 }
 
 /// Reads every unit of s.
@@ -830,6 +840,10 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
   var inl_at: List[Int] = [-1]
   // the structure whose members follow, per level
   var st_at: List[Int] = [-1]
+  // per level, the variable whose children follow (an index of pending,
+  // -1: none), for its xo_const_text annotation
+  var pv_at: List[Int] = [-1]
+  var rv_at: List[Int] = [-1]
   // variables waiting for their unit's bases (a location list needs
   // loclists_base, which may come late in the unit's entry)
   var pending: List[(Int, Int, Bool, VarRec)] = []
@@ -843,6 +857,8 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
         let _a = fn_at.pop()
         let _b = inl_at.pop()
         let _c = st_at.pop()
+        let _d = pv_at.pop()
+        let _e = rv_at.pop()
       }
       continue
     }
@@ -875,6 +891,10 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
           of = v.ty
         }
         0x3b => v.line = fv.n
+        0x1c => if fv.str_ok {
+          v.cval = fv.str
+          v.cval_ok = true
+        }
         0x02 => {
           v.loc = fv
           v.loc_form = a.form
@@ -922,6 +942,8 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
     var here_fn = fn_at[depth]
     var here_inl = inl_at[depth]
     var here_st = -1
+    var here_pv = -1
+    var here_rv = -1
     match ab.tag {
       0x11 => u.low = low
       0x2e => {
@@ -960,9 +982,32 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
       }
       0x05 | 0x34 => {
         nm.names[die] = nm.recs.len()
+        here_rv = nm.recs.len()
         nm.recs.push(v)
         if v.has_loc || here_fn >= 0 {
           pending.push((here_fn, here_inl, ab.tag == 0x05, v))
+          here_pv = pending.len() - 1
+        }
+      }
+      // DW_TAG_LLVM_annotation: a string literal variable's text
+      // (decision 0751)
+      0x6000 => {
+        if v.name == "xo_const_text" && v.cval_ok {
+          let k = pv_at[depth]
+          if k >= 0 {
+            let (pf, pi, pp, pr) = pending[k]
+            var r2 = pr
+            r2.text = v.cval
+            r2.has_text = true
+            pending[k] = (pf, pi, pp, r2)
+          }
+          // an abstract variable (LLVM's inlined or out of line copies
+          // name it as their origin): its concrete entries read it below
+          let r = rv_at[depth]
+          if r >= 0 {
+            nm.recs[r].text = v.cval
+            nm.recs[r].has_text = true
+          }
         }
       }
       0x24 | 0x0f | 0x16 | 0x26 | 0x35 => {
@@ -999,6 +1044,8 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
       fn_at.push(here_fn)
       inl_at.push(here_inl)
       st_at.push(here_st)
+      pv_at.push(here_pv)
+      rv_at.push(here_rv)
     }
   }
   for (fi, ii, param, rec) in pending {
@@ -1016,6 +1063,10 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
         if v.line == 0 {
           v.line = o.line
         }
+        if !v.has_text && o.has_text {
+          v.text = o.text
+          v.has_text = true
+        }
       }
     }
     var locs: List[Loc] = []
@@ -1032,7 +1083,7 @@ fn read_unit(s: Sections, p: Int, next: Int, var out: Info, var nm: Names) {
         locs = loclist(s, u, v.loc.n)
       }
     }
-    let var_ = Var{name: v.name, ty: v.ty, param: param, line: v.line, locs: locs}
+    let var_ = Var{name: v.name, ty: v.ty, param: param, line: v.line, locs: locs, text: v.text, has_text: v.has_text}
     if fi >= 0 && ii >= 0 {
       out.funcs[fi].inlined[ii].vars.push(var_)
     } else if fi >= 0 {
