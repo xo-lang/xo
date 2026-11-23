@@ -1,0 +1,95 @@
+# 0748: `use c` reaches what cgo reaches, Win32 included (0.56)
+
+Status: Accepted (owner, 2026-11-22: "Write the ADR and put it in 0.56").
+The scope line in Decision 6 (what `use c` does not copy from cgo) is the
+lead's recommendation, open for the owner to change.
+
+## Context
+
+Crosswalk, porting its Go service to Xo, needs Win32 calls std does not
+wrap: job objects, CreateProcess with StartupInfoEx and attribute lists,
+CREATE_SUSPENDED and ResumeThread, OpenProcess, TerminateProcess,
+WaitForSingleObject, Toolhelp32 snapshots, and on macOS sysctl KERN_PROC.
+Go reaches all of them through golang.org/x/sys/windows and cgo.
+
+Xo's user level escape is `use c` (decisions 0093, 0116; spec core 4.5),
+native backends only, effect `ffi`. Its boundary today: scalars, Str and
+Bytes (copied, or a pointer plus length parameter), flat structs by
+value, and pointers to undefined structs as opaque handles. Everything
+else is skipped with XO1105. 0116 ranked the gaps as "Left" with no
+release: out parameters and buffers, pointers to defined structs, error
+mapping, constants, callbacks, nested structs and lists. Win32 also
+needs UTF-16 strings (LPCWSTR, LPWSTR) and a header that binds:
+windows.h through clang's AST dump. std/native/sys_windows.xo's 144
+bodiless functions (decision 0232) stay std-internal.
+
+## Decision
+
+`use c` grows, in 0.56.0, to reach every C function cgo can call, with
+values crossing the boundary in forms the checker and the runtime keep
+safe, instead of raw pointers.
+
+1. **Out parameters.** `T *out` (a scalar or a defined struct) becomes
+   an extra result: `fn f(a) -> (R, T)`. In-out (`T *io` not const)
+   takes the value and returns the updated one.
+2. **Buffers.** `(void *buf, size_t cap)` and `(T *buf, DWORD *len)`
+   pairs bind as a Bytes result sized by the cap the caller passes;
+   variable sized structures (InitializeProcThreadAttributeList,
+   Toolhelp32 entries, JOBOBJECT_* infos) are Bytes with typed
+   accessors generated for their fields.
+3. **Pointers to defined structs.** A struct the header defines, passed
+   by pointer, is copied in and out field by field (nested structs and
+   fixed arrays included); a struct C must keep across calls is an
+   adapter-allocated handle Xo frees on drop.
+4. **Errors.** A binding annotation on the `use c` line maps a return
+   to a failure: `errno`, `last_error` (Win32 GetLastError, read in the
+   adapter before any other call), `zero`, `negative`, `nonzero`, giving
+   `T ! CErr` with the code and the system's message.
+5. **Strings and constants.** `const wchar_t *` / LPCWSTR take Str
+   (converted to UTF-16, NUL terminated); `wchar_t *` out buffers return
+   Str. `#define` integer constants and enum members bind as Xo
+   constants. windows.h binds through `xo bind --c`, tested on
+   windows/amd64 and windows/arm64 and cross compiled from the Mac with
+   XO_WINSYSROOT.
+6. **Not copied from cgo** (recommendation): C keeping a pointer into Xo
+   memory after a call returns; Xo values that alias C memory without a
+   copy (a C buffer comes back as Bytes, copied); pointer arithmetic or
+   an unsafe pointer type in Xo; unions except through generated
+   accessors; varargs (cgo has none either); C threads calling Xo
+   closures except through 0675's worker rules (callbacks run on a
+   worker, never on a foreign thread directly). Reasons below.
+7. **Proof.** Crosswalk's list runs from Xo through `use c` on
+   windows/amd64 and windows/arm64 (a job with KILL_ON_JOB_CLOSE kills a
+   suspended-started tree; Toolhelp32 lists it; ConPTY through
+   StartupInfoEx), with goldens on both, and the macOS KERN_PROC and
+   getpgid calls on darwin. Tasks: Lang 1 (binding generator, adapters,
+   checker), with the cross-platform process-tree std module (ask #296)
+   decided separately.
+
+## Consequences
+
+- User code reaches Win32, libc and any C library the way Go programs
+  do, under `uses ffi` (or a vouched narrower set, spec 4.2), so the
+  effect and capability checks still say which code can do it.
+- Every call is an adapter copy at the boundary: slower than cgo for
+  big buffers passed many times, never unsafe for Xo's memory.
+- `use c` needs clang and, for Windows, the Windows SDK headers in the
+  sysroot when cross compiling (already required by the Windows target).
+- Native record and replay of C calls (0116 Left item 1) rides on the
+  native recorder (0.56, #725), since copied boundary values are what
+  makes C calls recordable.
+
+## Alternatives
+
+- **Everything cgo allows, raw pointers included.** Rejected (scope
+  line 6): a pointer C keeps or writes later breaks Xo's memory model
+  and fibers (a fiber's stack moves and is reused; values are reference
+  counted, so C holding one is a leak or a use after free), the race
+  detector and replay cannot see writes through it, and an agent writing
+  Xo gets the checker's guarantees only if the boundary is typed.
+- **A public raw Win32 module like x/sys/windows (mkwinsyscall).**
+  Rejected: a large Windows-only surface to keep stable that duplicates
+  this ADR; decision 0232 keeps sys_windows internal.
+- **Only cross-platform std modules, no raw reach.** Kept for common
+  needs (ask #296) but not alone: a program always meets one call std
+  does not wrap.
