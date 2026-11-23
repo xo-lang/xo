@@ -1,0 +1,41 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the float SIMD
+// kernels of decision 0754 (task #639). View[Float32].dot and
+// NumBuf[Float32].axpy take 16 elements a step through cpu.f32_dot16
+// and cpu.f32_axpy16, which the native backends emit in place: four
+// Float32 lanes, each product and sum its own instruction (nothing
+// fused, decisions 0287 and 0385), no call.
+
+fn dot(a: View[Float32], b: View[Float32]) -> Float {
+  a.dot(b)
+}
+
+fn step(var y: NumBuf[Float32], a: Float32, x: View[Float32]) -> NumBuf[Float32] {
+  y.axpy(a, x)
+  y
+}
+
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  for i in 0..40 {
+    xs.push(Float32(Float(i)))
+  }
+  let v = view_of(xs)
+  var y: NumBuf[Float32] = NumBuf.zeroed(40)
+  y = step(y, Float32(2.0), v)
+  os.stdio.println("${dot(v, v)} ${y.at(39)}")
+}
+
+// The dot product's 16 element step: a product and a sum a lane, the
+// lanes added as (0 + 1) + (2 + 3), then widened to a Float. No fused
+// multiply-add on any backend.
+// func prelude.f32_dot_at
+// arm64: "fmul v31.4s, v31.4s, v29.4s" "fadd v31.4s, v31.4s, v29.4s" "faddp v31.4s, v31.4s, v31.4s\n\tfaddp s31, v31.2s\n\tfcvt d31, s31" -"fmla" -"fmadd"
+// amd64: "mulps %xmm1, %xmm0" "addps %xmm1, %xmm0" "shufps \$177, %xmm1, %xmm1" "cvtss2sd %xmm0, %xmm0" -"vfmadd"
+// llvm: "fmul <4 x float>" "fadd <4 x float>" -"fmuladd"
+
+// y = y + a * x, 16 elements a step: the product and the sum rounded to
+// Float32 each.
+// func prelude.numbuf_axpy
+// arm64: "fmul v[0-9]+\.4s" "fadd v[0-9]+\.4s" -"fmla"
+// amd64: "mulps %xmm0, %xmm1" "addps %xmm1, %xmm2" "movups %xmm2, "
+// llvm: "fmul <4 x float>" "fadd <4 x float>" -"fmuladd"

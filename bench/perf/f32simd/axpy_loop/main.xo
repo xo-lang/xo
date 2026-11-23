@@ -1,0 +1,19 @@
+// y = y + a * x as a plain loop over a var List[Float32], to set beside
+// axpy_buf (decision 0754, task #639): 4,096 elements, 200,000 times.
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..4096 {
+    xs.push(Float32(Float(i % 97) * 0.25))
+    ys.push(Float32(0.0))
+  }
+  let a = Float32(0.000001)
+  for _ in 0..200000 {
+    var i = 0
+    while i < 4096 {
+      ys[i] = ys[i] + a * xs[i]
+      i = i + 1
+    }
+  }
+  os.stdio.println("${ys[1]} ${ys[4095]}")
+}

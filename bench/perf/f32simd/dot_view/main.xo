@@ -1,0 +1,18 @@
+// View[Float32].dot over the same 4,096 elements, 200,000 times
+// (decision 0754, task #639): dot_loop's sums in the same order, so the
+// two print the same number.
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..4096 {
+    xs.push(Float32(Float(i % 97) * 0.25))
+    ys.push(Float32(Float(i % 89) * 0.5))
+  }
+  let a = view_of(xs)
+  let b = view_of(ys)
+  var total = 0.0
+  for _ in 0..200000 {
+    total = total + a.dot(b)
+  }
+  os.stdio.println("${total}")
+}

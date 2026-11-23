@@ -1,0 +1,16 @@
+// NumBuf[Float32].axpy over the same 4,096 elements, 200,000 times
+// (decision 0754, task #639): axpy_loop's arithmetic, so the two print
+// the same numbers.
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  for i in 0..4096 {
+    xs.push(Float32(Float(i % 97) * 0.25))
+  }
+  let x = view_of(xs)
+  var y: NumBuf[Float32] = NumBuf.zeroed(4096)
+  let a = Float32(0.000001)
+  for _ in 0..200000 {
+    y.axpy(a, x)
+  }
+  os.stdio.println("${y.at(1)} ${y.at(4095)}")
+}

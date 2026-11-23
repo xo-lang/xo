@@ -1,0 +1,39 @@
+// The Float32 dot product as a plain loop over two lists, in
+// View[Float32].dot's order of sums (four lanes over each 16 elements),
+// to set beside dot_view (decision 0754, task #639): 4,096 elements,
+// 200,000 times.
+fn dot(a: List[Float32], b: List[Float32]) -> Float {
+  var s = 0.0
+  var i = 0
+  while i + 16 <= a.len() {
+    var l0 = Float32(0.0)
+    var l1 = Float32(0.0)
+    var l2 = Float32(0.0)
+    var l3 = Float32(0.0)
+    var k = 0
+    while k < 16 {
+      l0 = l0 + a[i + k] * b[i + k]
+      l1 = l1 + a[i + k + 1] * b[i + k + 1]
+      l2 = l2 + a[i + k + 2] * b[i + k + 2]
+      l3 = l3 + a[i + k + 3] * b[i + k + 3]
+      k = k + 4
+    }
+    s = s + Float((l0 + l1) + (l2 + l3))
+    i = i + 16
+  }
+  s
+}
+
+fn main(os: Os) {
+  var xs: List[Float32] = []
+  var ys: List[Float32] = []
+  for i in 0..4096 {
+    xs.push(Float32(Float(i % 97) * 0.25))
+    ys.push(Float32(Float(i % 89) * 0.5))
+  }
+  var total = 0.0
+  for _ in 0..200000 {
+    total = total + dot(xs, ys)
+  }
+  os.stdio.println("${total}")
+}
