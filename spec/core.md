@@ -4460,6 +4460,11 @@ call and its result, plus scheduler decisions.
   calls and a resumed session are the recording's). Such a trace holds
   the session's randomness: with it the recorded bytes decrypt, so
   treat it as the plaintext it carries. std/dns's lookups are recorded.
+  Timers (a sleep, a deadline, a `select` timeout, `task.with_timeout`)
+  run on recorded time: the trace says where each one fired, and a
+  replay fires it there and nowhere else, however long the replay's own
+  steps take, so a wait that a deadline ended in the recording ends the
+  same way and a replay does not wait out a sleep.
   The recorder's own variables (`XO_RECORD`, `XO_REPLAY`) are not in
   the program's environment nor a child's. std/pty and what the
   terminal says of the standard streams (`is_tty`, the width, raw

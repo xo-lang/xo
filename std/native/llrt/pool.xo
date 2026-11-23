@@ -25,6 +25,7 @@
 // malloc), and no fault, so it runs on a worker's own stack with no
 // current context and never unwinds into its C callers.
 use native/llrt/det
+use native/llrt/dettime
 use native/llrt/cpu
 use native/llrt/freebsd
 use native/llrt/heapblk
@@ -673,6 +674,54 @@ fn det_wake(p: Int) {
   np_break(p)
 }
 
+/// A place where a running task can be stopped by a timer without being
+/// a scheduling point (a budgeted loop's check, budget.xo tick_slow): in
+/// a recording the timers that came due fire here, in a replay the ones
+/// the trace has at this place: the task's points and this check's
+/// number (dettime.xo ticks).
+pub fn det_timers_point() {
+  if det.built() && det.tracking() {
+    // counted on its own, not as a scheduling point: how many checks a
+    // loop under a running time ceiling makes is the run's timing, and
+    // counted as points they moved every later pick of a replay
+    // (task_budget diverged at its first pick). The count starts again
+    // with each budget (det_ticks_reset), so a deadline that stops a
+    // budgeted loop is at the same check in a replay.
+    let wt = dettime.ticks()
+    let k = rt.mem_load(wt, 0, 8) + 1
+    rt.mem_store(wt, 0, k, 8)
+    if det.replaying() {
+      let _t = rt.call_c2(rt.fn_addr("fxrec_timer_due"), det.points(), k)
+    } else if rt.mem_load(dettime.noted(), 0, 8) != 0 {
+      rt.mem_store(dettime.noted(), 0, 0, 8)
+      let _f = rt.call_c2(rt.fn_addr("fxrec_timers"), det.points(), k)
+    }
+  }
+}
+
+/// A budget begins (budget.xo open): its loops' checks count from 0.
+pub fn det_ticks_reset() {
+  if det.built() && det.tracking() {
+    rt.mem_store(dettime.ticks(), 0, 0, 8)
+  }
+}
+
+/// Whether the poller left the note (det_timers_note).
+pub fn det_timers_noted() -> Bool { rt.mem_load(dettime.noted(), 0, 8) != 0 }
+
+/// The note is taken (a replay's root, poll.xo fire_own).
+pub fn det_timers_clear() { rt.mem_store(dettime.noted(), 0, 0, 8) }
+
+/// A recording's poll found a timer due: the root is told and woken.
+pub fn det_timers_note(p: Int) {
+  if rt.mem_load(dettime.noted(), 0, 8) == 0 {
+    rt.mem_store(dettime.noted(), 0, 1, 8)
+    if det.built() && p != 0 {
+      det_wake(p)
+    }
+  }
+}
+
 /// The root of a recording is woken to hand a signal over (sigsub.xo),
 /// from the thread that polls; p is the pool's record (ctx.pool).
 pub fn det_kick(p: Int) {
@@ -1276,11 +1325,28 @@ pub fn find_work(p: Int, w: Int, spinning: Int) -> Int {
     if !det.tracking() {
       return det.pick()
     }
+    // timers: a recording's that came due fire here, between two tasks
+    // (-1: no point of a running task); a replay's that the trace has
+    // at this place
+    if det.replaying() {
+      let _t = rt.call_c2(rt.fn_addr("fxrec_timer_due"), -1, 0)
+    } else if rt.mem_load(dettime.noted(), 0, 8) != 0 {
+      rt.mem_store(dettime.noted(), 0, 0, 8)
+      let _f = rt.call_c2(rt.fn_addr("fxrec_timers"), -1, 0)
+    }
     // signals for the program's subscribers are handed over here,
     // between two tasks (sigsub.xo drain)
     let _sg = rt.call_c2(rt.fn_addr("fxrec_signals"), 0, 0)
     let want = rt.call_c2(rt.fn_addr("fxrec_want"), 0, 0)
-    let x = if want > 0 { det.pick_id(want) } else { det.pick() }
+    var x = if want > 0 { det.pick_id(want) } else { det.pick() }
+    // a replay's virtual time (poll.xo timers_now; task #768): the task
+    // the recording picked next is not ready, so in the recording a
+    // timer made it so: the earliest fires, and the next until it is
+    var fired = 0
+    while x == 0 && det.replaying() && fired < 64 && rt.call_c2(rt.fn_addr("fxrec_vtime"), 0, 0) != 0 {
+      fired += 1
+      x = if want > 0 { det.pick_id(want) } else { det.pick() }
+    }
     if x != 0 {
       let _k = rt.call_c2(rt.fn_addr("fxrec_pick"), det.id_of(x), 0)
     }
@@ -2789,10 +2855,18 @@ pub fn det_point() {
       // where a task happens to be ready this time
       det.point()
       if det.replaying() {
+        // a timer the recording fired at this point fires here (task #768)
+        let _t = rt.call_c2(rt.fn_addr("fxrec_timer_due"), det.points(), 0)
         if rt.call_c2(rt.fn_addr("fxrec_due"), 0, 0) != 0 {
           yield_now()
         }
         return
+      }
+      if rt.mem_load(dettime.noted(), 0, 8) != 0 {
+        // timers came due: they fire here, on the root, where the trace
+        // can say they did
+        rt.mem_store(dettime.noted(), 0, 0, 8)
+        let _f = rt.call_c2(rt.fn_addr("fxrec_timers"), det.points(), 0)
       }
       if det.ready() > 0 {
         // the pick that follows fell at this point (fxrec.xo keeps how

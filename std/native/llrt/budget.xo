@@ -242,7 +242,10 @@ fn tick_slow(c: Int) {
     twice(x)
     return
   }
-  // under a budget a pure loop is a cancellation point too
+  // under a budget a pure loop is a cancellation point too; a deadline's
+  // timer that stops it fires here in a recording or a replay (pool.xo
+  // det_timers_point; task #768)
+  pool.det_timers_point()
   if canceled(c) {
     rt.mem_store(c, ctx.C_UNWINDING, 1, 4)
   }
@@ -282,6 +285,9 @@ pub fn open(s: Int, cpu: Int, alloc: Int, steps: Int, lp: Int, ln: Int) {
     let m = text.append_duration("task.with_budget: a negative ceiling (cpu ", cpu) + ", alloc ${alloc}, steps ${steps})"
     fault.raise_str_at(m, lp, ln)
   }
+  // a recording's and a replay's count of this budget's checks
+  // (pool.xo det_timers_point)
+  pool.det_ticks_reset()
   if ld(c, ctx.C_BUD) != 0 {
     charge(c, false)
   }

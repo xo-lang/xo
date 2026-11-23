@@ -549,6 +549,42 @@ means the Go backend until every effect is recorded.
   binary twice in one environment and did not see it). The recorded
   commands leave out the variables inherited unchanged (prelude.xo
   proc_fx_spec); what the program set, changed or added stays.
+- Virtual time for timers (2026-11-23, task #768): a replay answers
+  its effects at once, so by the real clock its timers fired at other
+  places than the recording's: a wait that a deadline ended in the
+  recording was ended by its wake in a replay or the reverse, and the
+  recorded pick never came ready (grpc_calls). In a recording and in a
+  replay the poller's loops fire no timer (poll.xo timers_now). A
+  recording's root fires the timers due by the real clock at a
+  scheduling point (pool.xo det_point and find_work) or at a budgeted
+  loop's check (budget.xo tick_slow, pool.xo det_timers_point) and
+  keeps each as the effect `clock.timer` [picks made, the running
+  task's points or -1 between two tasks, the budgeted loop's check or
+  0, the timer's number]; a replay fires the numbered timer at that
+  place (fxrec.xo timer_due, poll.xo fire_seq). What it took:
+  - The number. A replay's deadlines are not the recording's, so its
+    earliest timer may be another one: a timer is named by its place
+    in the order the program armed its timers (poll.xo T_SEQ, static
+    word 129), which a deterministic run repeats.
+  - Timers with no number. A connection's deadline timers and the
+    runtime's own polling waits (sleep_until: a child's exit, a
+    pseudo-terminal, SQLite's busy wait, the HTTP client's) are armed
+    only when a wait blocks, which is the run's timing, and a replay
+    skips most of them. They get no number, are in no trace (what the
+    wait was for is), and fire by the real clock in both: a
+    recording's with the others, a replay's when its poller finds one
+    due (poll.xo fire_own).
+  - A budgeted loop's checks are counted apart from scheduling points
+    (static word 128, from 0 at each budget): how many checks a loop
+    under a running time ceiling makes is the run's timing, and
+    counted as points they moved every later pick of a replay.
+  - A trace made before timers were kept has no `clock.timer`: its
+    replay fires the earliest timer when the recorded pick is not
+    ready (cabi.xo fxrec_vtime).
+  Tried first: firing the earliest timer on a stall alone (a deadline
+  around a budgeted loop hung); places without numbers (4 of 8 timer
+  goldens diverged); numbers for every timer (grpc_calls and
+  http_idle_pings diverged on linux).
 - Left after the sweep of all 870 (19 differed; 7 after the entries
   above: 4 Secrets with no variable, by design; 2 inherited outputs;
   grpc_calls; and fair_pairs' cost and std/internal's dir_names): what a child writes to

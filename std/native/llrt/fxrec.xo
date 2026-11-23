@@ -227,7 +227,15 @@ fn start_replay() {
     Some(i) => path[i + 1..]
     None => path
   }
-  let m = [name, tr.end]
+  // whether the trace keeps its timers' firings (timers_kept)
+  var timers = "0"
+  for e in effs {
+    if e.op == "clock.timer" {
+      timers = "1"
+      break
+    }
+  }
+  let m = [name, tr.end, timers]
   let ma = rt.obj_addr(m)
   rc.inc(ma)
   rt.mem_store(rt.static_word(W_META), 0, ma, 8)
@@ -272,10 +280,10 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
     let me = det.cur_id()
     // a signal the recording handed over before this effect: the root
     // does it between tasks (sigsub.xo drain), so this one gives way
-    if effs[j].op == "proc.signal" {
+    if effs[j].op == "proc.signal" || effs[j].op == "clock.timer" {
       turns += 1
       if turns > 1000000 {
-        diverge("${call}${here}: the trace's next effect is a signal handed to the program after pick ${effs[j].a}, a place this run did not reach")
+        diverge("${call}${here}: the trace's next effect is ${effs[j].op} at ${effs[j].a} (picks, points), a place this run did not reach")
       }
       let _y = rt.call_c2(rt.fn_addr("fxrec_yield"), 0, 0)
       continue
@@ -338,7 +346,7 @@ pub fn next_if(op: Str) -> Str? {
       return None
     }
     let me = det.cur_id()
-    if effs[j].op != "proc.signal" && effs[j].t == (if me == 0 { 1 } else { me }) && !pick_first() {
+    if effs[j].op != "proc.signal" && effs[j].op != "clock.timer" && effs[j].t == (if me == 0 { 1 } else { me }) && !pick_first() {
       break
     }
     turns += 1
@@ -1046,6 +1054,52 @@ fn stall_ns() -> Int {
   if ms <= 0 { STALL_NS } else { ms * 1000000 }
 }
 
+/// A recording's root fired a timer (cabi.xo fxrec_timers): the effect
+/// `clock.timer` with the picks made so far, the running task's points
+/// since its last effect or pick (-1 between two tasks), the budgeted
+/// loop's check it fell at (0 at a scheduling point) and the timer's
+/// number: the place a replay fires it at (timer_due).
+pub fn timer_fired(points: Int, ticks: Int, seq: Int) {
+  if recording() {
+    // the points are not reset: several timers fire at one place
+    let n = count() + 1
+    set_count(n)
+    flush_picks()
+    let t = det.cur_id()
+    put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: "clock.timer", a: "[${picked_rec()},${points},${ticks},${seq}]", r: "", at: ""}))
+  }
+}
+
+/// Whether a replay's trace keeps its timers' firings (`clock.timer`
+/// effects): one that does fires timers only where it says; one made
+/// before they were kept has none, and its timers fire when the
+/// recorded pick is not ready (cabi.xo fxrec_vtime).
+pub fn timers_kept() -> Bool {
+  if !replaying() {
+    return false
+  }
+  (meta().get(2) ?? "") == "1"
+}
+
+/// A replay: the number of the timer the trace's next effect fired at
+/// this place (after as many picks, at the running task's points, -1
+/// between two tasks), the effect then taken; -1 when the next effect is
+/// no timer of this place.
+pub fn timer_due(points: Int, ticks: Int) -> Int {
+  if !replaying() {
+    return -1
+  }
+  let effs = effects()
+  let j = count()
+  let pre = "[${picked()},${points},${ticks},"
+  if j >= effs.len() || effs[j].op != "clock.timer" || !effs[j].a.starts_with(pre) {
+    return -1
+  }
+  set_count(j + 1)
+  let a = effs[j].a
+  text.parse_int(a[pre.len()..a.len() - 1]) ?? 0
+}
+
 /// A signal arrived for the program's subscribers (sigsub.xo deliver, a
 /// recording): kept until the root is between tasks (sig_pending), so it
 /// reaches the channels at a place the trace can name.
@@ -1105,9 +1159,24 @@ pub fn due() -> Bool {
     return false
   }
   let p = picks[i * 3 + 2]
+  // timers the recording's root fired between this task's yield and
+  // the pick are effects that come before the pick in the trace and
+  // are taken only once the task has stopped (cabi.xo fxrec_timer_due,
+  // from pool.xo find_work): the pick's place counts them. Without
+  // this the task ran past its yield (grpc_calls, 1 replay in 300: a
+  // read ended by its connection's deadline, then a timer fired while
+  // the task was still running).
+  var c = count()
+  if p > 0 && picks[i * 3 + 1] > c {
+    let effs = effects()
+    let pre = "[${picked()},-1,"
+    while c < effs.len() && effs[c].op == "clock.timer" && effs[c].a.starts_with(pre) {
+      c += 1
+    }
+  }
   // a pick with no point kept (the task before it waited or ended) is
   // taken when the task stops by itself, not here
-  p > 0 && picks[i * 3 + 1] == count() && det.points() >= p
+  p > 0 && picks[i * 3 + 1] == c && det.points() >= p
 }
 
 /// A replay's pick against the recording's: the same task at the same

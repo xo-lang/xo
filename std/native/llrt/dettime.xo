@@ -1,0 +1,18 @@
+// The static words of a recording's and a replay's timers (decision
+// 0350, task #768), in a module of their own since rt.xo's table gives
+// each module one range (poll.xo has 40-43, pool.xo 75-77). poll.xo and
+// pool.xo read and write them.
+use native/rt
+
+/// 1 when a recording's or a replay's poll found a timer due by the
+/// clock (poll.xo timer_wait): the root fires it at its next scheduling
+/// point (pool.xo det_point, find_work).
+pub fn noted() -> Int { rt.static_word(127) }
+
+/// The checks of budgeted loops (pool.xo det_timers_point) since the
+/// budget began: a timer's place in `clock.timer`.
+pub fn ticks() -> Int { rt.static_word(128) }
+
+/// How many timers a recording or a replay armed (poll.xo timer_add): a
+/// timer's number in `clock.timer`.
+pub fn armed() -> Int { rt.static_word(129) }

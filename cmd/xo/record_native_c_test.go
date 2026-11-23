@@ -945,6 +945,11 @@ func TestRecordReplayNativeFsMore(t *testing.T) {
 // record lookups, a WebSocket, a listen an attenuated Net denies,
 // std/sqlite (its C handles are integers that differ from run to run), a
 // client trace's events and their times, a server's Date over HTTP/2.
+// Timers (task #768): a replay fires each one where the recording did
+// (`clock.timer`: after as many picks, at the running task's point, the
+// timer by its number), so a gRPC call a deadline ends, 400 channel
+// waits ended by 1 ms deadlines, a deadline around a budgeted loop and
+// sleeps of several lengths replay; by the clock they diverged.
 func TestRecordReplayNativeGoldens(t *testing.T) {
 	xotool.NeedPorts(t)
 	if testing.Short() {
@@ -953,7 +958,7 @@ func TestRecordReplayNativeGoldens(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
 	}
-	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only", "native_sqlite_file", "http_client_trace", "metrics_client_trace", "http_stream_body_h2", "http_idle_pings", "http_idle_ping_dead", "http_h2_config", "pty_own_terminal", "term_stdio", "cmd_inherit", "proc_cmd"} {
+	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only", "native_sqlite_file", "http_client_trace", "metrics_client_trace", "http_stream_body_h2", "http_idle_pings", "http_idle_ping_dead", "http_h2_config", "pty_own_terminal", "term_stdio", "cmd_inherit", "proc_cmd", "grpc_calls", "deadline_chan_wait", "task_budget", "clock_timers"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			golden, err := filepath.Abs(filepath.Join("..", "..", "internal", "llvm", "testdata", "golden", name))

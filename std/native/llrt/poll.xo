@@ -9,11 +9,13 @@
 // from the C runtime's malloc (rt.heap_large). The event loop's lock
 // (EV_MU) is held around every call of the heap's. Nothing here
 // allocates Xo values or faults.
+use native/llrt/fxrec
 use native/llrt/heapblk
 use native/llrt/layout
 use native/llrt/budget
 use native/llrt/concflag
 use native/llrt/ctx
+use native/llrt/dettime
 use native/llrt/freebsd
 use native/llrt/heapos
 use native/llrt/linux
@@ -35,6 +37,11 @@ use native/sys_windows
 /// A timer's words (xo_rt.c struct xo_timer).
 const T_WHEN = 0
 const T_IDX = 8
+/// A recording's and a replay's number of the timer: how many timers
+/// were armed before it, itself counted (dettime.xo armed). The trace names the
+/// timer it fired by it (`clock.timer`), since a replay's deadlines are
+/// not the recording's and the earliest may be another one (task #768).
+const T_SEQ = 56
 
 /// rt.static_word: the heap's array (the address after its prefix), its
 /// length, and its capacity.
@@ -112,6 +119,13 @@ pub fn timer_push(t: Int) -> Int {
   rt.mem_store(wn, 0, addw(n, 1), 8)
   set(n, t)
   up(n)
+  if fxrec.replaying() && rt.mem_load(t, T_SEQ, 8) == 0 {
+    // a replay's poller waits for the timers with no number alone
+    // (timer_wait), so one of them is news to it wherever it stands in
+    // the heap: behind a numbered timer it was never waited for, and
+    // websocket_deadline's replay stood still 2 times in 6
+    return 1
+  }
   if rt.mem_load(t, T_IDX, 8) == 0 { 1 } else { 0 }
 }
 
@@ -128,6 +142,152 @@ pub fn timer_remove(t: Int) {
     down(i)
     up(rt.mem_load(last, T_IDX, 8))
   }
+}
+
+/// The time the poller's loops fire timers by: the monotonic clock, but
+/// 0 in a recording and in a replay, whose loops fire no timer by the
+/// clock (decision 0350; task #768). A recording's timers fire on the
+/// root at a scheduling point (fire_due), each kept as the effect
+/// `clock.timer` with its place; a replay's run on virtual time: the
+/// root fires the earliest one (fire_first) at the place the trace
+/// gives, so a wait that a deadline ended in the recording ends the
+/// same way and at the same place, however long the replay's own calls
+/// take, and a deadline that stopped a busy task stops it at the same
+/// point. By the real
+/// clock a replay's timers fired at other places than the recording's
+/// (its calls are answered at once, its deadlines come from recorded
+/// clock readings), and a wait ended by its deadline where the
+/// recording's ended by a wake, or the reverse.
+fn timers_now() -> Int { if fxrec.replaying() || fxrec.recording() { 0 } else { sysio.mono_ns() } }
+
+/// How long a poll may wait for the timer first (due by the loop's now):
+/// its deadline less now; in a recording, where the loops fire nothing
+/// (timers_now), less the real clock, and a timer already due is handed
+/// to the root (pool.det_timers_note) with a short wait in its place; in
+/// a replay no limit.
+fn timer_wait(first: Int, now: Int) -> Int {
+  if fxrec.replaying() {
+    // only the timers with no number fire by the clock (fire_own)
+    let q = first_own()
+    if q == 0 {
+      return -1
+    }
+    let d = subw(dl(q), sysio.mono_ns())
+    if d <= 0 {
+      pool.det_timers_note(ctx.pool())
+      return 1000000
+    }
+    return d
+  }
+  if fxrec.recording() {
+    let d = subw(dl(first), sysio.mono_ns())
+    if d <= 0 {
+      pool.det_timers_note(ctx.pool())
+      return 1000000
+    }
+    return d
+  }
+  subw(dl(first), now)
+}
+
+/// A recording's root fires the timer first due by the real clock
+/// (pool.xo det_point and find_work, through cabi.xo, until none is):
+/// its number (T_SEQ; 0 for a connection's deadline timer and for one
+/// armed before the recording began: fired, not kept), -1 when none is
+/// due. On the
+/// root and at a scheduling point, so the trace can say where each
+/// fired (`clock.timer`).
+pub fn fire_due() -> Int {
+  let mu = ev_mu()
+  lk(mu)
+  let t = timer_first()
+  if t == 0 || dl(t) > sysio.mono_ns() {
+    unlk(mu)
+    return -1
+  }
+  let q = rt.mem_load(t, T_SEQ, 8)
+  timer_remove(t)
+  fire(t, mu)
+  unlk(mu)
+  q
+}
+
+/// The timer with no number (T_SEQ 0) that is due first, 0 when none is
+/// armed: the event loop's lock held.
+fn first_own() -> Int {
+  let n = rt.mem_load(rt.static_word(W_N), 0, 8)
+  var best = 0
+  var i = 0
+  while i < n {
+    let t = at(i)
+    if rt.mem_load(t, T_SEQ, 8) == 0 && (best == 0 || dl(t) < dl(best)) {
+      best = t
+    }
+    i = addw(i, 1)
+  }
+  best
+}
+
+/// A replay's root fires the timers with no number that are due by the
+/// real clock (the runtime's own waits and a connection's deadlines):
+/// how many.
+pub fn fire_own() -> Int {
+  // only when the poller found one due (timer_wait): a replay comes
+  // here at every scheduling point
+  if !pool.det_timers_noted() {
+    return 0
+  }
+  let mu = ev_mu()
+  lk(mu)
+  pool.det_timers_clear()
+  let now = sysio.mono_ns()
+  var k = 0
+  var t = first_own()
+  while t != 0 && dl(t) <= now {
+    timer_remove(t)
+    fire(t, mu)
+    k = addw(k, 1)
+    t = first_own()
+  }
+  unlk(mu)
+  k
+}
+
+/// A replay fires the armed timer numbered q (the one the recording
+/// fired at this place): whether it is armed.
+pub fn fire_seq(q: Int) -> Bool {
+  let mu = ev_mu()
+  lk(mu)
+  let n = rt.mem_load(rt.static_word(W_N), 0, 8)
+  var i = 0
+  while i < n {
+    let t = at(i)
+    if rt.mem_load(t, T_SEQ, 8) == q {
+      timer_remove(t)
+      fire(t, mu)
+      unlk(mu)
+      return true
+    }
+    i = addw(i, 1)
+  }
+  unlk(mu)
+  false
+}
+
+/// Fires the earliest armed timer now (a replay's virtual time): whether
+/// there was one.
+pub fn fire_first() -> Bool {
+  let mu = ev_mu()
+  lk(mu)
+  let t = timer_first()
+  if t == 0 {
+    unlk(mu)
+    return false
+  }
+  timer_remove(t)
+  fire(t, mu)
+  unlk(mu)
+  true
 }
 
 /// The timer that fires first, or 0 when none is armed.
@@ -1216,6 +1376,22 @@ pub fn timer_park(deadline: Int, p: Int) -> Int {
   t
 }
 
+/// timer_park for a wait of the runtime's own (sleep_until: the polls
+/// for a child's exit, a pseudo-terminal, a database's busy wait, the HTTP
+/// client's; pd_wait_until): a recording or a replay gives it no number
+/// (T_SEQ 0), since whether it is armed at all is the run's timing and a
+/// replay skips most of them. It fires by the real clock in both and is
+/// in no trace: what the wait was for is.
+fn timer_park_own(deadline: Int, p: Int) -> Int {
+  let t = rt.heap_large(T_SIZE)
+  rt.mem_set(t, 0, T_SIZE)
+  rt.mem_store(t, T_WHEN, deadline, 8)
+  rt.mem_store(t, T_IDX, -1, 8)
+  rt.mem_store(t, T_PARK, p, 8)
+  timer_add_n(t, false)
+  t
+}
+
 /// The function word of the test world's FakeProc.signal_after timer
 /// (twrun.xo signal_arm), which no C function has: firing it runs the
 /// stop state's signal, then frees the timer.
@@ -1351,7 +1527,9 @@ pub fn clock_wait(c: Int, d: Int) -> Bool {
 /// Adds timer t (its deadline, and its park or function, set; its place
 /// -1) to the heap, starting the poller outside the virtual clock
 /// (xo_rt.c timer_add).
-pub fn timer_add(t: Int) {
+pub fn timer_add(t: Int) { timer_add_n(t, true) }
+
+fn timer_add_n(t: Int, numbered: Bool) {
   // the test world has no poller: its timers fire when the virtual clock
   // moves (twrun.xo kick)
   let v = virt()
@@ -1360,6 +1538,20 @@ pub fn timer_add(t: Int) {
   }
   let mu = ev_mu()
   lk(mu)
+  if numbered && (fxrec.recording() || fxrec.replaying()) {
+    // numbered here and not in timer_push: a connection's deadline
+    // timers (timer_arm) are armed only when a wait blocks, which a
+    // recording's timing decides and a replay never does (its reads
+    // are answered from the trace), so they have no number (0), fire
+    // unrecorded, and their effect is the wait's own result. The
+    // timers of sleeps, selects, scopes and signals are armed by the
+    // one task a deterministic run has running: the same order in a
+    // replay.
+    let ws = dettime.armed()
+    let q = addw(rt.mem_load(ws, 0, 8), 1)
+    rt.mem_store(ws, 0, q, 8)
+    rt.mem_store(t, T_SEQ, q, 8)
+  }
   let first = timer_push(t)
   unlk(mu)
   if first != 0 && !v {
@@ -1804,7 +1996,7 @@ pub fn sleep_until(deadline: Int) -> Int {
   let c = ctx.cur()
   let park = park_of(c)
   pool.park_reset(park)
-  let t = timer_park(deadline, park)
+  let t = timer_park_own(deadline, park)
   var res = TIMEOUT
   while true {
     if budget.canceled(c) {
@@ -1871,7 +2063,7 @@ pub fn pd_wait_or_signal(pd: Int, c: Int, deadline: Int) -> Bool {
       if sysio.mono_ns() >= deadline {
         due = true
       } else {
-        t = timer_park(deadline, park)
+        t = timer_park_own(deadline, park)
       }
     }
     if !due {
@@ -1997,7 +2189,7 @@ fn poll_round(e: Int, evs: Int, maxwait: Int, worker: Bool) -> Int {
     pd = next
   }
   rt.mem_store(dead, 0, 0, 8)
-  let now = sysio.mono_ns()
+  let now = timers_now()
   var t = timer_first()
   while t != 0 && dl(t) <= now {
     timer_remove(t)
@@ -2006,7 +2198,7 @@ fn poll_round(e: Int, evs: Int, maxwait: Int, worker: Bool) -> Int {
     t = timer_first()
   }
   let first = timer_first()
-  var wait = if first == 0 { -1 } else { subw(dl(first), now) }
+  var wait = if first == 0 { -1 } else { timer_wait(first, now) }
   if maxwait >= 0 && (wait < 0 || wait > maxwait) {
     wait = maxwait
   }
@@ -2413,7 +2605,7 @@ pub fn poll_main_win(iocp: Int, mu: Int, dead: Int, sigs: Int) {
       pd = next
     }
     rt.mem_store(dead, 0, 0, 8)
-    let now = sysio.mono_ns()
+    let now = timers_now()
     var t = timer_first()
     while t != 0 && dl(t) <= now {
       timer_remove(t)
@@ -2421,7 +2613,7 @@ pub fn poll_main_win(iocp: Int, mu: Int, dead: Int, sigs: Int) {
       t = timer_first()
     }
     let first = timer_first()
-    let wait = if first == 0 { -1 } else { subw(dl(first), now) }
+    let wait = if first == 0 { -1 } else { timer_wait(first, now) }
     unlk(mu)
     var ms = if wait < 0 { INFINITE } else { addw(wait, 999999) / 1000000 }
     if wait > 1099511627776 {
@@ -2646,7 +2838,7 @@ fn poll_main_wsa(e: Int) {
       pd = next
     }
     rt.mem_store(dead, 0, 0, 8)
-    let now = sysio.mono_ns()
+    let now = timers_now()
     var t = timer_first()
     while t != 0 && dl(t) <= now {
       timer_remove(t)
@@ -2654,7 +2846,7 @@ fn poll_main_wsa(e: Int) {
       t = timer_first()
     }
     let first = timer_first()
-    let wait = if first == 0 { -1 } else { subw(dl(first), now) }
+    let wait = if first == 0 { -1 } else { timer_wait(first, now) }
     var ms = if wait < 0 { -1 } else { addw(wait, 999999) / 1000000 }
     if wait > 1099511627776 {
       ms = 1073741824

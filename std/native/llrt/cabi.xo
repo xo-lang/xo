@@ -802,6 +802,40 @@ fn fxrec_signals(_a: Int, _b: Int) { sigsub.drain() }
 /// (fxrec.xo at_end; poll.xo).
 fn fxrec_wait_end(_a: Int, _b: Int) { poll.wait_end() }
 
+/// A recording's root fires the timers due (pool.xo det_point at the
+/// running task's point, find_work with -1; poll.xo fire_due), each
+/// kept with its place (fxrec.xo timer_fired).
+fn fxrec_timers(points: Int, ticks: Int) {
+  while true {
+    let q = poll.fire_due()
+    if q < 0 {
+      break
+    }
+    if q > 0 {
+      fxrec.timer_fired(points, ticks, q)
+    }
+  }
+}
+
+/// A replay fires the timers the trace has at this place (pool.xo;
+/// fxrec.xo timer_due; poll.xo fire_first).
+fn fxrec_timer_due(points: Int, ticks: Int) {
+  let _own = poll.fire_own()
+  while true {
+    let q = fxrec.timer_due(points, ticks)
+    if q < 0 {
+      break
+    }
+    let _f = poll.fire_seq(q)
+  }
+}
+
+/// A replay's virtual time with no place in the trace (a trace made
+/// before timers were kept, or a wait the recording's root ended): the
+/// earliest timer fires now (pool.xo find_work; poll.xo fire_first). 1
+/// when one did.
+fn fxrec_vtime(_a: Int, _b: Int) -> Int { if !fxrec.timers_kept() && poll.fire_first() { 1 } else { 0 } }
+
 /// The task a replay's next pick must be, 0 when the scheduler chooses
 /// (pool.xo find_work; fxrec.xo).
 fn fxrec_want(_a: Int, _b: Int) -> Int { fxrec.want() }
