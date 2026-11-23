@@ -1765,6 +1765,12 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   (HEAVY_GATE_MAX_LOAD); heavy runs take one of 3 slots (HEAVY_SLOTS; owner, 2026-11-11, was 4) and are
   stopped past 32 GB (HEAVY_MAX_GB). Owner, 2026-11-09, for the 96 GB, 30-core
   Mac Studio. Last verified: 2026-11-09.
+  A job whose script (the command, or bash's script operand) has a
+  `# heavy: max_gb=N` line in its first 20 lines runs with HEAVY_MAX_GB=N
+  and is admitted by N GB (task #796, 2026-11-23: a flat 16 GB cap stopped
+  xo-ai's sv26 at 17.4 GB); N over the slot limit (HEAVY_SLOT_MAX_GB, 32,
+  raised by the lead only for an agent whose cap rule allows more) is
+  refused at start with exit 2.
   A bulk run waits while its agent (the Claude session above it) runs 2
   bulk slot runs (HEAVY_BULK_PER_AGENT, 0 off; task #781, 2026-11-23: one
   agent's three bulk runs held every slot and the owner's xo-ai run waited
