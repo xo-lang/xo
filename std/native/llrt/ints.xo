@@ -150,7 +150,12 @@ pub fn str_hash(s: Str) -> Int {
   if n < 8 {
     var w = 0
     if n >= 4 {
-      w = Int(b[0]) | Int(b[1]).wrapping_shl(8) | Int(b[2]).wrapping_shl(16) | Int(b[3]).wrapping_shl(24) | Int(b[n - 4]).wrapping_shl(32) | Int(b[n - 3]).wrapping_shl(40) | Int(b[n - 2]).wrapping_shl(48) | Int(b[n - 1]).wrapping_shl(56)
+      // the first four bytes and the last four, each one load on arm64
+      // (compiler/arm64 ldcomb.xo; task #719: the last four, at n minus a
+      // constant, were four byte loads)
+      let lo = Int(b[0]) | Int(b[1]).wrapping_shl(8) | Int(b[2]).wrapping_shl(16) | Int(b[3]).wrapping_shl(24)
+      let hi = Int(b[n - 4]) | Int(b[n - 3]).wrapping_shl(8) | Int(b[n - 2]).wrapping_shl(16) | Int(b[n - 1]).wrapping_shl(24)
+      w = lo | hi.wrapping_shl(32)
     } else if n > 0 {
       w = Int(b[0]) | Int(b[n >> 1]).wrapping_shl(8) | Int(b[n - 1]).wrapping_shl(16)
     }
@@ -184,7 +189,12 @@ pub fn bytes_hash_at(b: Bytes, i: Int, n: Int) -> Int {
   if n < 8 {
     var w = 0
     if n >= 4 {
-      w = Int(b[i]) | Int(b[i + 1]).wrapping_shl(8) | Int(b[i + 2]).wrapping_shl(16) | Int(b[i + 3]).wrapping_shl(24) | Int(b[i + n - 4]).wrapping_shl(32) | Int(b[i + n - 3]).wrapping_shl(40) | Int(b[i + n - 2]).wrapping_shl(48) | Int(b[i + n - 1]).wrapping_shl(56)
+      // the first four bytes and the last four, each one load on arm64
+      // (compiler/arm64 ldcomb.xo; task #719: the last four, at n minus a
+      // constant, were four byte loads)
+      let lo = Int(b[i]) | Int(b[i + 1]).wrapping_shl(8) | Int(b[i + 2]).wrapping_shl(16) | Int(b[i + 3]).wrapping_shl(24)
+      let hi = Int(b[i + n - 4]) | Int(b[i + n - 3]).wrapping_shl(8) | Int(b[i + n - 2]).wrapping_shl(16) | Int(b[i + n - 1]).wrapping_shl(24)
+      w = lo | hi.wrapping_shl(32)
     } else if n > 0 {
       w = Int(b[i]) | Int(b[i + (n >> 1)]).wrapping_shl(8) | Int(b[i + n - 1]).wrapping_shl(16)
     }

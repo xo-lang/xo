@@ -52,6 +52,15 @@ fn sld16(b: List[Int8], i: Int) -> Int {
   Int(b[i]) | Int(b[i + 1]) << 8
 }
 
+// The last four bytes, at a length minus a constant, are one load (task
+// #719: rt.str_hash's 4 to 7 byte keys read them as four ldrb, each
+// with its own sub; a negative offset from the index was refused).
+fn tail32(b: Bytes) -> Int {
+  // arm64: "ldr\s+w[0-9]+, \[x[0-9]+, x[0-9]+\]" -"ldrb"
+  let n = b.len()
+  Int(b[n - 4]) | Int(b[n - 3]).wrapping_shl(8) | Int(b[n - 2]).wrapping_shl(16) | Int(b[n - 1]).wrapping_shl(24)
+}
+
 fn main(os: Os) {
   let b = "abcdefghijkl".bytes()
   var l: List[UInt8] = []
@@ -61,5 +70,5 @@ fn main(os: Os) {
     sl.push(Int8.wrapping_from(Int(x)))
   }
   os.stdio.println("${ld16(b, 1)} ${ld32(b, 2)} ${ld32r(b, 3)} ${ld64(b, 4)} ${gap(b, 0)}")
-  os.stdio.println("${lld32(l, 2)} ${lld64(l, 4)} ${sld16(sl, 1)}")
+  os.stdio.println("${lld32(l, 2)} ${lld64(l, 4)} ${sld16(sl, 1)} ${tail32(b)}")
 }

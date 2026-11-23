@@ -162,14 +162,15 @@ fn (g: G) ld_list_byte(t: Int) -> Bool {
   g.narrow_w(t) == 1 && !g.narrow_signed(t)
 }
 
-/// Whether iv is j + k (k a constant from 1 to 4095) in block bi, root
-/// r's pad, used only by one byte load (task #454).
+/// Whether iv is j + k or j - k (k a constant from 1 to 4095) in block
+/// bi, root r's pad, used only by one byte load (task #454; the minus,
+/// a tail's `b[n - 4]`, task #719).
 fn (g: G) ld_own_add(iv: Int, j: Int, bi: Int, r: Int) -> Bool {
   if j < 0 || iv == j || g.nuses[iv] != 1 {
     return false
   }
   let x = g.f.values[iv]
-  if x.op != ssa.Op.Add || x.args.len() != 2 || g.f.arg(x.args, 0) != j {
+  if (x.op != ssa.Op.Add && x.op != ssa.Op.Sub) || x.args.len() != 2 || g.f.arg(x.args, 0) != j {
     return false
   }
   if ssa.block_of(x.tb) != bi || ssa.pad_of(x.pi) != ssa.pad_of(g.f.values[r].pi) {
@@ -192,14 +193,22 @@ fn (g: G) ld_index(l: Int) -> (Int, Int) {
       return (-1, c + k)
     }
     let x = g.f.values[v]
-    if x.op != ssa.Op.Add || x.args.len() != 2 {
+    if (x.op != ssa.Op.Add && x.op != ssa.Op.Sub) || x.args.len() != 2 {
       break
     }
     let (d, dc) = g.const_int(g.f.arg(x.args, 1))
     if !dc {
       break
     }
-    c += d
+    if x.op == ssa.Op.Sub {
+      // a tail's b[n - 4] (task #719)
+      if d < 0 || d > 4095 {
+        break
+      }
+      c -= d
+    } else {
+      c += d
+    }
     v = g.f.arg(x.args, 0)
   }
   (v, c)
@@ -225,7 +234,8 @@ fn (g: G) ld_match(r: Int, bi: Int, terms: List[LdTerm]) -> LdComb? {
       c0 = tc
     }
   }
-  if c0 < 0 || c0 + n > 4096 {
+  // a negative first offset only from an index register (j - k)
+  if (c0 < 0 && (j < 0 || c0 < -4095)) || c0 + n > 4096 {
     return None
   }
   var seen = [false, false, false, false, false, false, false, false]
@@ -283,14 +293,19 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
   // wrapped index is negative, so the two compares send it there
   for u in c.adds {
     let (uk, _) = g.const_int(g.f.arg(g.f.values[u].args, 1))
-    if ssa.has_pos(g.f.values[u].lp) && !g.safe_add(c.j, uk, ssa.Op.Add) {
+    if ssa.has_pos(g.f.values[u].lp) && !g.safe_add(c.j, uk, g.f.values[u].op) {
       checked.push(u)
     }
   }
   let checks = !checked.is_empty()
   let jw = if c.j >= 0 { g.word(c.j) } else { 0 }
+  // j - k, the first byte's index, for a negative c0: the compare's and
+  // the load's register (task #719)
+  let jneg = if c.j >= 0 && c.c0 < 0 { g.ld_add(jw, c.c0) } else { -1 }
   if checks {
-    let lo = if c.j < 0 {
+    let lo = if jneg >= 0 {
+      jneg
+    } else if c.j < 0 {
       g.def1(false, "mov $d0, #${c.c0}", [])
     } else if c.c0 == 0 {
       jw
@@ -313,10 +328,12 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
       let ux = g.f.values[u]
       if c.adds.contains(u) {
         let (ak, _) = g.const_int(g.f.arg(ux.args, 1))
+        let sub = ux.op == ssa.Op.Sub
         addr[u] = if checked.contains(u) {
-          g.checked(false, "adds $d0, $u0, #${ak}", [jw], "add", "vs", "xo_fault_overflow", [rsrc(jw), isrc(op_char(ssa.Op.Add)), isrc(ak)] + g.loc_args(g.f.pos_of(ux)))
+          let mn = if sub { "subs" } else { "adds" }
+          g.checked(false, "${mn} $d0, $u0, #${ak}", [jw], if sub { "sub" } else { "add" }, "vs", "xo_fault_overflow", [rsrc(jw), isrc(op_char(ux.op)), isrc(ak)] + g.loc_args(g.f.pos_of(ux)))
         } else {
-          g.ld_add(jw, ak)
+          g.ld_add(jw, if sub { -ak } else { ak })
         }
         continue
       }
@@ -347,6 +364,10 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
     g.set(v, [g.def1(false, "${ins}, [$u0, $u1]", [d, jw])])
     return
   }
+  if jneg >= 0 {
+    g.set(v, [g.def1(false, "${ins}, [$u0, $u1]", [d, jneg])])
+    return
+  }
   // base + c0: a scaled displacement when c0 is a multiple of the width
   let t = if c.j < 0 { d } else { g.def1(false, "add $d0, $u0, $u1", [d, jw]) }
   if c.c0 % c.n == 0 {
@@ -356,7 +377,10 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
   g.set(v, [g.def1(false, "${ins}, [$u0]", [g.ld_add(t, c.c0)])])
 }
 
-/// r + c as a new register (c from 1 to 4095).
+/// r + c as a new register (c from 1 to 4095, or -4095 to -1 a sub).
 fn (var g: G) ld_add(r: Int, c: Int) -> Int {
+  if c < 0 {
+    return g.def1(false, "sub $d0, $u0, #${-c}", [r])
+  }
   g.def1(false, "add $d0, $u0, #${c}", [r])
 }

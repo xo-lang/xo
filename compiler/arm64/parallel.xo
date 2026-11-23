@@ -229,6 +229,9 @@ fn (var g: G) gen_want(w: Want) {
     11 => {
       let _s = g.drop_thunk(w.t)
     }
+    12 => {
+      let _s = g.str_eq_thunk()
+    }
     _ => {
       let _s = g.box_drop(w.t)
     }

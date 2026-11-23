@@ -544,8 +544,8 @@ fn (var g: G) eq_aggregate(v: Int) -> Bool {
     let b = g.words(g.f.arg(x.args, 1))
     let xd = g.str_data(a)
     let yd = g.str_data(b)
-    let res = g.rt("xo_x_obj_str_eq", regs([xd, g.str_len(a), yd, g.str_len(b)]), [false])
-    r = g.def1(false, "cmp $wu0, #0\ncset $d0, ne", [res[0]])
+    let res = g.str_eq_at(xd, g.str_len(a), yd, g.str_len(b))
+    r = g.def1(false, "cmp $wu0, #0\ncset $d0, ne", [res])
   } else if k is ssa.Kind.List | ssa.Kind.Box {
     let h = g.eq_helper(t)
     let a = g.word(g.f.arg(x.args, 0))
@@ -614,6 +614,68 @@ fn (var g: G) eq_addr(v: Int, n: Int) -> Int {
   let ad = g.area_addr(g.frame_area(g.vty(v), n))
   g.store_val_at(ad, 0, v, g.words(v))
   ad
+}
+
+/// Whether a Str == here calls str_eq_thunk (the str_eq_thunk pass; not
+/// on x86, Windows or under --race, as rc_thunk_here).
+fn (var g: G) str_eq_thunk_here() -> Bool {
+  !g.x86 && g.os != "windows" && !g.m.race && g.on("str_eq_thunk")
+}
+
+/// The result, 1 or 0 in a word register, of whether the an bytes at
+/// xd and the bn bytes at yd are equal: obj.xo str_eq's work by a call
+/// of str_eq_thunk, which takes them in x12 to x15 and keeps every
+/// register but those, x16, x17 and x30, where xo_x_obj_str_eq was a C
+/// call and each caller saved register live across it was saved (task
+/// #719: portable str_hash's map lookups spent 110 ms in the call where
+/// LLVM, which inlines str_eq, spent 10).
+fn (var g: G) str_eq_at(xd: Int, an: Int, yd: Int, bn: Int) -> Int {
+  if !g.str_eq_thunk_here() {
+    let res = g.rt("xo_x_obj_str_eq", regs([xd, an, yd, bn]), [false])
+    return res[0]
+  }
+  let th = g.str_eq_thunk()
+  let d = g.new_vreg(false)
+  // later lines without a leading tab (gotchas/arm64-plain-template-line-tab.md);
+  // no input or result is in a clobbered register (regalloc's clobs), so
+  // the moves are in any order
+  let text = "mov x12, $u0\nmov x13, $u1\nmov x14, $u2\nmov x15, $u3\nbl ${th}\nmov $d0, x12"
+  let _c = g.add(Inst{kind: K_PLAIN, text: text, defs: [d], us: [g.real(xd), g.real(an), g.real(yd), g.real(bn)], clobbers: [12, 13, 14, 15, 16, 17, 30], fl: IF_FRAME | IF_KEEP})
+  d
+}
+
+/// The symbol of the Str equality thunk (str_eq_at): obj.xo str_eq with
+/// no call and no frame, a in x12, its length in x13, b in x14, its
+/// length in x15, the result, 1 or 0, in x12; x16 and x17 its scratch.
+/// Up to 16 bytes it is eq_short's overlapping loads, past that 8 bytes
+/// a step and the last 8 (no memcmp call, which would need the caller
+/// saved registers kept).
+fn (var g: G) str_eq_thunk() -> Str {
+  let key = "str eq thunk"
+  if let Some(s) = g.helped.get(key) {
+    return s
+  }
+  if g.defers(key, Want{op: 12, kind: "", t: -1, fi: -1}) {
+    return g.helped.get(key) ?? ""
+  }
+  let sym = g.helper_label("streq")
+  g.helped[key] = sym
+  let l = sym
+  var b = StrBuilder.new()
+  b.write("${g.cmt()} ${key}\n${g.fn_align()}${g.alias(key)}${sym}:\n\t.cfi_startproc\n")
+  b.write("\tcmp x13, x15\n\tb.ne ${l}_ne\n\tcmp x12, x14\n\tb.eq ${l}_eq\n\tcbz x13, ${l}_eq\n")
+  b.write("\tcmp x13, #8\n\tb.lo ${l}_lt8\n\tcmp x13, #16\n\tb.hi ${l}_long\n")
+  // 8 to 16: the first 8 and the last 8
+  b.write("\tsub x15, x13, #8\n\tldr x16, [x12]\n\tldr x17, [x14]\n\teor x16, x16, x17\n\tldr x17, [x12, x15]\n\tldr x13, [x14, x15]\n\teor x17, x17, x13\n\torr x16, x16, x17\n\tb ${l}_res\n")
+  // 4 to 7: the first 4 and the last 4
+  b.write("${l}_lt8:\n\tcmp x13, #4\n\tb.lo ${l}_lt4\n\tsub x15, x13, #4\n\tldr w16, [x12]\n\tldr w17, [x14]\n\teor w16, w16, w17\n\tldr w17, [x12, x15]\n\tldr w13, [x14, x15]\n\teor w17, w17, w13\n\torr w16, w16, w17\n\tb ${l}_res\n")
+  // 1 to 3: the first, the middle and the last byte
+  b.write("${l}_lt4:\n\tldrb w16, [x12]\n\tldrb w17, [x14]\n\teor w16, w16, w17\n\tlsr x15, x13, #1\n\tldrb w17, [x12, x15]\n\tldrb w15, [x14, x15]\n\teor w17, w17, w15\n\torr w16, w16, w17\n\tsub x15, x13, #1\n\tldrb w17, [x12, x15]\n\tldrb w15, [x14, x15]\n\teor w17, w17, w15\n\torr w16, w16, w17\n\tb ${l}_res\n")
+  // over 16: 8 bytes a step below n - 8, then the last 8
+  b.write("${l}_long:\n\tsub x13, x13, #8\n\tmov x15, #0\n${l}_loop:\n\tldr x16, [x12, x15]\n\tldr x17, [x14, x15]\n\tcmp x16, x17\n\tb.ne ${l}_ne\n\tadd x15, x15, #8\n\tcmp x15, x13\n\tb.lo ${l}_loop\n\tldr x16, [x12, x13]\n\tldr x17, [x14, x13]\n\teor x16, x16, x17\n")
+  b.write("${l}_res:\n\tcmp x16, #0\n\tcset w12, eq\n\tret\n${l}_eq:\n\tmov w12, #1\n\tret\n${l}_ne:\n\tmov w12, #0\n\tret\n\t.cfi_endproc\n\n")
+  g.helpers.push(b.freeze())
+  sym
 }
 
 /// The symbol of the equality helper of t.

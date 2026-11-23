@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+checked 6724, wrong 0
+--- stderr

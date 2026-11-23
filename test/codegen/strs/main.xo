@@ -32,7 +32,9 @@ fn count_nobody(hs: List[Str]) -> Int {
 }
 
 fn count_long(hs: List[Str]) -> Int {
-  // arm64: "_?xo_x_obj_str_eq"
+  // a long literal: the equality thunk on arm64 (closures.xo str_eq_thunk,
+  // task #719), the C function on amd64
+  // arm64: "mov\s+x15, x[0-9]+" -"xo_x_obj_str_eq"
   // amd64: "_xo_x_obj_str_eq"
   var n = 0
   for h in hs {

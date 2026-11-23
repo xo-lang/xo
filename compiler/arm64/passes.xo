@@ -100,6 +100,9 @@ pub fn passes() -> List[Str] {
     "rc_thunk",
     // calls.xo rc_thunk_here: the retains of a large loop too
     "rc_thunk_loops",
+    // closures.xo str_eq_thunk: a Str == calls a thunk that keeps every
+    // register but x12 to x17 and x30
+    "str_eq_thunk",
     // rc.xo drop_thunk: a Str or List release calls a thunk that keeps
     // every register but x16, x17 and x30
     "drop_thunk",

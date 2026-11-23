@@ -1,0 +1,39 @@
+// Str == at every length from 0 to 40 and every start offset 0 to 3
+// (task #719: native backends compare by a thunk, closures.xo
+// str_eq_thunk, of 1 to 3, 4 to 7, 8 to 16 and over 16 bytes): a copy
+// built from two pieces is equal, and one byte changed at any position
+// is not; a mismatch prints its case.
+
+fn main(os: Os) {
+  let base = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+  var checked = 0
+  var wrong = 0
+  for o in 0..4 {
+    for n in 0..41 {
+      let a = base[o..o + n]
+      for i in 0..n + 1 {
+        let same = "${a[0..i]}${a[i..n]}"
+        checked += 1
+        if !(same == a) || same != a || !(a == same) {
+          wrong += 1
+          os.stdio.println("equal: o=${o} n=${n} i=${i}")
+        }
+        if i < n {
+          let diff = "${a[0..i]}#${a[i + 1..n]}"
+          checked += 1
+          if diff == a || !(diff != a) || a == diff {
+            wrong += 1
+            os.stdio.println("differ: o=${o} n=${n} i=${i}")
+          }
+        }
+      }
+      // one byte longer and one shorter
+      let longer = "${a}z"
+      if longer == a || (n > 0 && a[0..n - 1] == a) {
+        wrong += 1
+        os.stdio.println("length: o=${o} n=${n}")
+      }
+    }
+  }
+  os.stdio.println("checked ${checked}, wrong ${wrong}")
+}

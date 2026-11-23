@@ -84,4 +84,33 @@ fn main(os: Os) {
   let y: Int16 = -7
   os.stdio.println("${s16(a, 0)} ${s8(b, 0)} ${u16(c, 1)} ${times3(x)} ${times8(x)}")
   os.stdio.println("${mod3(x, y)} ${add32(x, x)} ${mul32(x, x)} ${modmul(x, x)} ${divor(x, y)} ${divany(x, x)}")
+  os.stdio.println("${plus1(UInt32(x))} ${minus5(x)} ${sqdiv(x, 100000)}")
 }
+
+// A sized constant added is an immediate, as an Int's, with no mov of
+// it on the way (task #719, bench/perf/portable divmod: `d * d + 1` put
+// 1 in a register, since the constant reached the add widened to Int,
+// which add_sub did not see through; and the widened constant, an
+// operand of the overflow fault's message, was a mov before the add
+// where the fault block alone needs it).
+fn plus1(x: UInt32) -> UInt32 {
+  // arm64: "add x[0-9]+, x[0-9]+, #1" -"mov x[0-9]+, #1\n\tadd "
+  x + 1
+}
+
+fn minus5(x: Int32) -> Int32 {
+  // arm64: "sub x[0-9]+, x[0-9]+, #5" -"mov x[0-9]+, #5\n\tsub "
+  x - 5
+}
+
+// A sized remainder by a constant, or-ed with 1, squared and plus 1 has
+// bounds [1, 16385]: no overflow test on the square or the sum, no
+// UInt32 range test and no zero test of the divisor (task #719,
+// bench/perf/portable divmod; ranges read a sized constant's word, an
+// Or of a signed operand, and a square).
+fn sqdiv(x: Int32, w: UInt32) -> UInt32 {
+  // arm64: -"sxtw" -"cbz" -"cbnz" -"fault"
+  let d = (x % 97) | 1
+  w / UInt32(d * d + 1)
+}
+

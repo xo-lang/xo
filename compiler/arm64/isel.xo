@@ -795,6 +795,10 @@ fn (var g: G) zeros(t: Int) -> List[Int] {
 /// they are used).
 fn (var g: G) words(v: Int) -> List[Int] {
   let x = g.f.values[v]
+  if x.op == ssa.Op.IntConv && !g.has_val[v] && x.args.len() == 1 && g.f.values[g.f.arg(x.args, 0)].op == ssa.Op.Const {
+    // a constant's word as another integer type (the IntConv case)
+    return g.words(g.f.arg(x.args, 0))
+  }
   if x.op == ssa.Op.Const {
     let _mi = g.m_()
     match x.aux {
@@ -1964,8 +1968,12 @@ fn (var g: G) instr1(v: Int) {
       g.set(v, [g.def1(true, "scvtf $d0, $u0", [a])])
     }
     IntConv => {
-      // the same word as another integer type (decision 0081)
-      g.set(v, [g.word(g.f.arg(x.args, 0))])
+      // the same word as another integer type (decision 0081); of a
+      // constant, made where it is used (words), not here: a fault
+      // block's operand was a mov on the hot path (task #719)
+      if g.f.values[g.f.arg(x.args, 0)].op != ssa.Op.Const {
+        g.set(v, [g.word(g.f.arg(x.args, 0))])
+      }
     }
     FloatToInt => {
       let a = g.word(g.f.arg(x.args, 0))
@@ -4181,9 +4189,9 @@ fn (var g: G) add_sub(v: Int) {
   // faults name the operands in source order: c + x swapped to x + c
   // still reports c + x
   var swapped = false
-  let (_, ac) = g.const_int(a)
+  let (_, ac) = g.const_word(a)
   if ac && x.op == ssa.Op.Add {
-    let (_, bc) = g.const_int(b)
+    let (_, bc) = g.const_word(b)
     if !bc {
       let t = a
       a = b
@@ -4192,7 +4200,7 @@ fn (var g: G) add_sub(v: Int) {
     }
   }
   var checked = ssa.has_pos(x.lp)
-  let (n0, bconst) = g.const_int(b)
+  let (n0, bconst) = g.const_word(b)
   if bconst && checked && g.safe_add(a, n0, x.op) {
     checked = false // the bounds of a prove it
   }
