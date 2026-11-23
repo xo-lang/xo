@@ -768,6 +768,11 @@ yourself.
   deque): its bar is spec/std.md's declared surface plus that checklist.
   scripts/stdcov reads both: a module is features Proven only with no open
   gap and no done outside row left unpinned.
+- `go run ./scripts/stdcov -release` (decision 0760, task #789): the
+  release Proven check; each std module short of Proven at this commit
+  (missing kind, failed result, or `source:` hash other than `go run
+  ./scripts/stdproven hash MODULE`), exit 1 while any remain. Strict: no
+  90-day grace as on the stdcov page.
 - `XO_CLI=bin/xo go run ./scripts/stdcoverage -since=BASE` (task #259,
   owner 2026-11-17): TestStdAPICovered on the std modules a change since
   BASE edits, plus the modules a program the change edits or deletes used

@@ -1236,10 +1236,17 @@ func main() {
 	out := flag.String("o", "", "write the page to `FILE` (default stdout)")
 	day := flag.String("today", "", "the date staleness is judged on, `YYYY-MM-DD` (default today)")
 	js := flag.String("json", "", "also write each module's marks to `FILE` (xw std reads these snapshots; ADR 0658 stage 3)")
+	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go)")
 	flag.Parse()
 	var err error
 	if repo, err = os.Getwd(); err != nil {
 		die("%v", err)
+	}
+	if *release {
+		if releaseCheck(stdModules()) > 0 {
+			os.Exit(1)
+		}
+		return
 	}
 	today = time.Now().UTC().Truncate(24 * time.Hour)
 	if *day != "" {
@@ -1303,18 +1310,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unmapped: %q\n", unmapped)
 	}
 
-	ents, err := os.ReadDir(filepath.Join(repo, "std"))
-	if err != nil {
-		die("%v", err)
-	}
-	var mods []string
-	for _, e := range ents {
-		n := e.Name()
-		if strings.HasSuffix(n, ".xo") && !strings.Contains(n, "_test") && n != "internal.xo" && n != "prelude.xo" {
-			mods = append(mods, strings.TrimSuffix(n, ".xo"))
-		}
-	}
-	sort.Strings(mods)
+	mods := stdModules()
 	nmods := len(mods)
 	cents, err := os.ReadDir(filepath.Join(repo, "internal/stdtest/testdata/corpus"))
 	if err != nil {

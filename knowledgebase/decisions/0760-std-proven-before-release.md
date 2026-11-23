@@ -32,6 +32,18 @@ untrusted model files. Nothing stopped a release from shipping them.
    the reference implementation its format names (for safetensors and
    gguf, the Python readers), or says in `perf.md` that none exists.
 
+The check (task #789, 2026-11-23): `go run ./scripts/stdcov -release`
+(scripts/stdcov/release.go, TestReleaseCheck) prints each module short of
+Proven with its reasons (a missing kind, a result that does not pass, a
+`source:` hash other than the module's hash now) and exits 1 while any
+remain. The kinds are stdcov's: race, stress, fuzz, review and gotests
+where they apply, and perf except for a helper (perfHelpers) or a module
+whose perf row is a committed bench/results file. The hash covers every
+file in the module's use closure, so any edit to it (or to a std module
+it uses) dates the evidence, not only an API or behavior change: on
+origin/main at 06c3521b21, 88 of 100 modules were short, 4 with no
+evidence and the rest with evidence older than their hash.
+
 ## Consequences
 
 - A release can wait on evidence runs (fuzz runs take hours); new std

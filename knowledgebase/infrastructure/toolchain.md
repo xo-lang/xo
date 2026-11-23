@@ -334,7 +334,11 @@ and runs `gh release create`. The order:
    ~/xo-lead/notes/lead/playground.md, its result line "playground and
    REPL (test-playground.mjs)" read by tier-check.py
    (browser_memory_test.sh). Last verified: 2026-11-22;
-4. in `../xo-publish`, `scripts/release.sh`, then release-verify.sh per
+4. `go run ./scripts/stdcov -release` at the release commit (decision
+   0760, task #789): exit 1 lists each std module short of Proven; get
+   its evidence, or the owner ships it named as experimental in the
+   release notes. Last verified: 2026-11-23. Then
+   in `../xo-publish`, `scripts/release.sh`, then release-verify.sh per
    host. The release host sets
    `XO_CLANG=~/xo-tools/winxc/LLVM-23.1.3-macOS-ARM64/bin/clang` (with
    `llvm-nm` beside it, which sqlite-prebuilt.sh runs) and
