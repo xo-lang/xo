@@ -99,8 +99,11 @@ tier's new checkout path does not change a binary.
    870, 867 and 864 arm64 binaries; the control 1eba925422 differs in 3
    goldens outside its 9 compiler selections, all from its std/native
    changes, for which the gate selects all. On llvm (linux/arm64, host 2,
-   identity -jobs=11, 2026-11-23): babb45be3a differs in 0 of 870 llvm
-   binaries (4 goldens fail to build at its parent).
+   identity -jobs=11, 2026-11-23, sound-host2.log): babb45be3a,
+   76b06345f3, 9829a71c84 and the control 1eba925422 each differ in 0 of
+   870 llvm binaries (the same 4 goldens fail to build at each parent and
+   commit), so no llvm golden was missed; 1eba925422's 3 arm64 differences
+   have no llvm counterpart.
    Cost of a trace (host 1, linux/arm64, golden-trace.sh at 9360edd18a,
    2026-11-23, gtrun run8): the instrumented xo builds in 1,080 s (no LTO
    link, XO_NOLIBC=0 for cov.o), then 873 goldens trace in 207 s on llvm
