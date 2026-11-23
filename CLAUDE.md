@@ -206,8 +206,8 @@ reasons are in test-policy.md):
   - a push changing xo's closure (compiler/, std/native, llrt, or a
     closure std module) gates on selfbuild plus seedbuild and the one or
     two tests that prove the change; no arm64, llvm or cmd suites;
-  - the full suites run on main every 2 hours (the lead's tier on the
-    offload hosts); a failure there is fixed forward by the commit's owner
+  - the full suites run on main every 12 hours (the lead's continuous
+    tier on the offload hosts; owner, 2026-11-22: was every 2 hours); a failure there is fixed forward by the commit's owner
     within the hour, never reverted unless xo cannot build itself.
 - Per push: the gate (one xo build with the change plus the one or two
   tests that show it works), with these additions when they apply:
@@ -237,8 +237,10 @@ reasons are in test-policy.md):
   time goes but never prove a speedup. A codegen-only change reports
   callgrind's instruction count and confirms with one `--ab`.
   Scheduler, lock, spin, I/O, and concurrency changes use `--ab` only.
-- The lead runs `go test -short` plus the full fixed point on main every
-  2 hours and the full tier every 12 hours (owner, 2026-11-22; was 8), and bisects a failure to the
+- The lead runs `go test -short` on main every 12 hours (mainsmall and
+  mainwatch; owner, 2026-11-22: was 2 hours), the full fixed point in the
+  full tier, and the full tier every 12 hours (owner, 2026-11-22; was 8;
+  paused since 2026-11-22 07:10, decision #294), and bisects a failure to the
   commit's owner, who fixes forward with a regression test. A failure on
   main that is not yours: message the lead with the error and the good
   and bad commits; the lead names one bisect owner.
