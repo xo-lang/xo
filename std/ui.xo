@@ -2916,6 +2916,41 @@ function boot(){
   var busy=false,again=false,heard=0,uheard=0;
   function save(free){try{localStorage.setItem(KEY+"|"+client,JSON.stringify({client:client,next:next,queue:queue,acked:acked,unext:unext,uqueue:uqueue,uacked:uacked,seen:Date.now(),free:!!free}));}catch(e){}}
   function mark(){var h=H();if(waiting())h.setAttribute("data-xo-pending","");else h.removeAttribute("data-xo-pending");}
+  // Other tabs' queues of this page: a tab killed without pagehide (an iOS
+  // app kill, a tab crash) leaves its entry looking live, so no tab adopts
+  // it for 10 minutes (task #760). Its unconfirmed Msgs are sent here
+  // under its own id: the server applies a (client, seq) once, so this is
+  // safe while that tab lives and sends them too. Its entry keeps its seen
+  // time, so it is still adopted after 10 minutes.
+  var draining={};
+  function drainOthers(){
+    var ks=[];
+    try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf(KEY+"|")===0&&k!==KEY+"|"+client)ks.push(k);}}catch(e){return;}
+    ks.forEach(function(k){
+      var e=ls(k);if(!e||!e.client||draining[k])return;
+      var ms=(e.queue||[]).filter(function(m){return m.seq>(e.acked||0);});
+      var us=(e.uqueue||[]).filter(function(m){return m.seq>(e.uacked||0);});
+      if(!ms.length&&!us.length)return;
+      draining[k]=true;
+      var up={client:e.client,ver:ver,msgs:ms,seen:"",query:location.search.slice(1)};
+      if(us.length)up.user={ver:uver,msgs:us};
+      fetch(url+(url.indexOf("?")<0?"?":"&")+"thin=1",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(up),credentials:"same-origin"})
+      .then(function(r){if(r.status===403){try{localStorage.removeItem(k);}catch(x){}return null;}return r.ok?r.json():null;})
+      .then(function(s){
+        if(!s||!s.down)return;
+        // read again: its own tab may have written since
+        var c=ls(k);if(!c)return;
+        if(s.down.acked>(c.acked||0))c.acked=s.down.acked;
+        if(s.user&&s.user.acked>(c.uacked||0))c.uacked=s.user.acked;
+        c.queue=(c.queue||[]).filter(function(m){return m.seq>(c.acked||0);});
+        c.uqueue=(c.uqueue||[]).filter(function(m){return m.seq>(c.uacked||0);});
+        try{localStorage.setItem(k,JSON.stringify(c));}catch(x){}
+        if(!stopped)sync();
+      })
+      .catch(function(){})
+      .then(function(){delete draining[k];});
+    });
+  }
   function fill(v,get){
     if(typeof v==="string"&&v.charAt(0)===MARK){var x=get(v.slice(1));return x==null?"":String(x);}
     if(Array.isArray(v))return v.map(function(e){return fill(e,get);});
@@ -3049,14 +3084,15 @@ function boot(){
     };
     ws.onclose=function(){wsUp=false;if(stopped)return;setTimeout(connect,backoff);backoff=Math.min(backoff*2,30000);};
   }
-  on(window,"online",sync);
+  on(window,"online",function(){sync();drainOthers();});
   on(window,"pagehide",function(){save(true);});
   on(window,"pageshow",function(){save();});
   on(document,"visibilitychange",function(){if(!document.hidden){save();sync();}});
-  iv=setInterval(function(){if(stopped){if(dead||!waiting()){clearInterval(iv);if(drainers[KEY]===kill)delete drainers[KEY];}else sync();return;}if(stale&&!waiting()&&!editing()){location.reload();return;}tick++;if(tick%15===0)save();if(!document.hidden&&(!wsUp||tick%15===0))sync();},2000);
+  iv=setInterval(function(){if(stopped){if(dead||!waiting()){clearInterval(iv);if(drainers[KEY]===kill)delete drainers[KEY];}else sync();return;}if(stale&&!waiting()&&!editing()){location.reload();return;}tick++;if(tick%15===0){save();drainOthers();}if(!document.hidden&&(!wsUp||tick%15===0))sync();},2000);
   connect();
   save();
   mark();
+  drainOthers();
   if(wasmUrl&&window.WebAssembly){
     var mp=mods[wasmUrl]||(mods[wasmUrl]=fetch(wasmUrl).then(function(r){if(!r.ok)throw new Error("wasm "+r.status);return WebAssembly.compileStreaming?WebAssembly.compileStreaming(r):r.arrayBuffer().then(function(b){return WebAssembly.compile(b);});}));
     mp.then(function(m){if(stopped)return;mod=m;if(waiting())predict();sync();})

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,23 @@ func TestClosedTabQueueIsAdopted(t *testing.T) {
 	r := run(t, "reopen")
 	if !reflect.DeepEqual(r.Applied, r.Sent) {
 		t.Errorf("server applied %q, tabs sent %q", r.Applied, r.Sent)
+	}
+}
+
+// A tab killed without pagehide (an iOS app kill, a tab crash) leaves its
+// entry looking live; the next tab sends its queued Msgs at once under the
+// killed tab's id, not after 10 minutes (task #760). When that tab was only
+// suspended and comes back, the server still applies each Msg once.
+func TestKilledTabQueueIsSent(t *testing.T) {
+	for _, sc := range []string{"killed", "killed-alive"} {
+		r := run(t, sc)
+		got := append([]string(nil), r.Applied...)
+		want := append([]string(nil), r.Sent...)
+		sort.Strings(got)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: server applied %q, tabs sent %q", sc, r.Applied, r.Sent)
+		}
 	}
 }
 

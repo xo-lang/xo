@@ -1,5 +1,15 @@
 # std/ui changes
 
+## 2026-11-22: fix: a tab killed without pagehide no longer holds its queued Msgs for 10 minutes
+
+- Kind: fix
+- Commit: this push
+- Found by: task #760 (xo-ios, ADR 0752 proof of concept: an iOS app kill fires no pagehide, so the next start left the killed page's queue unclaimed for 10 minutes)
+- Go reference: none
+- Test: internal/uiruntime TestKilledTabQueueIsSent (killed: applied ["b1"] of ["a1" "b1"] before; both after; killed-alive: a suspended tab that comes back is applied once)
+- Timing: a killed tab's queue is sent when the next tab of the page opens (and every 30 s, and on online), not after 10 minutes
+- Shipped in: not yet released
+
 ## 2026-11-20: perf: a live notice during the tab's own sync no longer makes a second sync
 
 - Kind: perf

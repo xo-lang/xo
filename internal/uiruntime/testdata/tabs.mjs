@@ -165,6 +165,19 @@ if (scenario === "two-tabs") {
   server.down = false;
   const b = tab(); await settle();
   await click(b, "b1");
+} else if (scenario === "killed" || scenario === "killed-alive") {
+  // A tab queues a Msg offline and is killed without pagehide (an iOS app
+  // kill, a crash: its entry still looks live); a new tab opens at once
+  // and must send it (task #760: it waited 10 minutes). In killed-alive A
+  // was only suspended: it comes back and sends again, and the server
+  // applies each Msg once.
+  const a = tab(); await settle();
+  server.down = true;
+  await click(a, "a1");
+  server.down = false;
+  const b = tab(); await settle();
+  await click(b, "b1");
+  if (scenario === "killed-alive") await click(a, "a2");
 }
 let extra = {};
 if (scenario === "unauthorized" || scenario === "forbidden") {

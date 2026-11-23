@@ -30,6 +30,13 @@ was not seen for 10 minutes, so offline work survives closing the tab.
 Test: internal/uiruntime runs RUNTIME_JS under Node as two tabs sharing a
 localStorage against a fake server that drops seen seqs.
 
+A page killed without `pagehide` (an iOS app kill, a tab crash; observed
+by xo-ios, 2026-11-22, task #760) leaves its entry looking live, so the
+10 minute rule held its queue that long. Every tab now also sends other
+entries' unconfirmed Msgs under their own ids at start, every 30 s and on
+`online`; the server's once-per-(client, seq) rule makes that safe while
+the owning tab still lives (TestKilledTabQueueIsSent).
+
 ## Avoid
 
 A browser test with two "clients" must open the second tab after the
