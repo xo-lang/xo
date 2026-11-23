@@ -1733,8 +1733,11 @@ itself as `heavyd group lead-tierN` (TIER_NAME names it, TIER_NO_GROUP=1
 skips it). `xw job cancel TARGET [WHY]` (workstream 0039b73) runs it
 for the caller, takes an `xw jobs` row id too, and the cancel shows on
 that row in `xw jobs` ("cancelled by agent N: WHY"). The cancel file a queued lease prints
-(`$LEAD/locks/cancel/NAME` or `/PID`) still works for one job. Tested by
-scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
+(`$LEAD/locks/cancel/NAME` or `/PID`) still works for one job: it drops
+a waiting run or lease and stops a running one (a heavy.sh run too since
+task #783, 2026-11-23, rc 130 and a "CANCEL heavy.sh NAME" line in its
+log; before, it left a started heavy.sh run alone). Tested by
+scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-11-23
 
 ## Coordinating (scripts/lead/README.md)
 
