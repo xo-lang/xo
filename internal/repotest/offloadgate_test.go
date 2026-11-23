@@ -24,13 +24,18 @@ func TestOffloadGateLease(t *testing.T) {
 	env := append(os.Environ(), "HEAVY_LANE=merge", "HEAVY_LANE_SLOT=1",
 		"HEAVY_LANE_ENV=offload-arm64b.env", "OFFLOAD_ENV=offload-arm64c.env",
 		"AB_HOST_AGENT=caller")
-	for _, e := range [][]string{os.Environ(), env} {
-		cmd := exec.Command("bash", filepath.Join(root, "scripts", "lead", "offload_gate_test.sh"))
-		cmd.Env = e
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("offload_gate_test.sh: %v\n%s", err, out)
-		}
+	// the two runs at once, beside the package's other tests (task #735:
+	// one after the other they were 63 s of the package's 152 s)
+	for i, e := range [][]string{os.Environ(), env} {
+		t.Run([]string{"plain", "in a lane"}[i], func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command("bash", filepath.Join(root, "scripts", "lead", "offload_gate_test.sh"))
+			cmd.Env = e
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("offload_gate_test.sh: %v\n%s", err, out)
+			}
+		})
 	}
 }
 
@@ -41,6 +46,7 @@ func TestOffloadGateLease(t *testing.T) {
 // had run an empty body as success), stops its job once the ssh is gone or
 // past its time limit, and flags orphaned and overdue runs.
 func TestOffloadWslJob(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

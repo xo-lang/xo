@@ -14,6 +14,7 @@ import (
 // writer stops, and rmw returns 0. A plain rm -rf there ended the compile
 // section's part 3 with 1 (host 1, 2026-11-21: "Directory not empty").
 func TestReleaseVsGoRmw(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}

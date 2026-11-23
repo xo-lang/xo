@@ -15,6 +15,7 @@ import (
 // run and test sections. A fake xo kills itself with SIGSEGV when XO_PROF is
 // set; RVG_PART=1/4 is the part that holds the notes (TestReleaseVsGoParts).
 func TestReleaseVsGoHeapProfileDies(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	tmp := t.TempDir()
 	bin := filepath.Join(tmp, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

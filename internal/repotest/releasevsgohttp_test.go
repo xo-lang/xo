@@ -15,6 +15,7 @@ import (
 // A fake offload.sh under a temporary HOME records each job's lease, and
 // whether its bundle was there (the host script removes it once fetched).
 func TestReleaseVsGoHTTPLeases(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}

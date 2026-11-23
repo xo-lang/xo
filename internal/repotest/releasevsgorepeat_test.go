@@ -66,6 +66,7 @@ func rvgRun(t *testing.T, tmp, bin string, env ...string) (string, []byte, error
 // compare them"): 0.55.0's linux/arm64 report had 12 of 20 rows "too short"
 // for a wall verdict. RVG_REPEAT=N gives every row N.
 func TestReleaseVsGoRepeat(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	for _, tc := range []struct {
 		env  []string
 		want map[string]string

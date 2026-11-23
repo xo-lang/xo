@@ -16,6 +16,7 @@ import (
 // coll's run-cache-off row they build in. RVG_LIST=1 lists a part's rows
 // without building, so a fake xo serves.
 func TestReleaseVsGoParts(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go")
 	}

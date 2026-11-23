@@ -14,6 +14,7 @@ import (
 // ran neither, and pushq then refused the push for cross).
 // scripts/lead/gatesteps_test.sh holds the cases.
 func TestGateStepsShared(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
@@ -57,6 +58,7 @@ func TestGateIRShare(t *testing.T) {
 // (task #360: a step that skipped its tests still printed its pass line,
 // b62292196). scripts/lead/gatesteps_canary_test.sh holds the cases.
 func TestGateStepCanaries(t *testing.T) {
+	t.Parallel() // its script works in directories of its own (task #735: the package ran its slow tests one after another, 152 s)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
 	}
