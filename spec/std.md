@@ -13039,3 +13039,100 @@ fn (s: RawState) restore() -> () ! ProcErr uses stdio
   0740's second stage): the slave path is empty, `size` returns what was last set (80 by 24 at `open`), and
   `set_raw` succeeds and changes nothing. On wasm, and on Windows before 10 1809 (no ConPTY), `open` and `start`
   return `ProcErr.Io` "pseudo-terminals are not supported on this system".
+
+## 92. std/region
+
+A read-only range of a file of any size (decision 0754): a `Bytes` holds
+under 4 GiB, a model file or one tensor of it may not. The file is
+mapped in pieces of `CHUNK` bytes with `read_mapped_at`, so only the
+pages a program touches are read; a `Region` is a window over the
+pieces, a value, and slicing is O(1). `read_mapped`'s rule holds: the
+file must not be truncated or changed in place while a `Region` (or a
+`Bytes` or `View` taken from one) is alive. Where files cannot be mapped
+(`maps_files` is false: Windows, wasm, the Go backend, a test's or a
+wrapped `Fs`) a file up to `CHUNK` bytes is read whole and a larger one
+is an error, never a silent copy of gigabytes.
+
+```xo
+const CHUNK: Int = 1073741824
+struct Region {}
+fn map(fs: Fs, path: Str) -> Region ! FsErr uses fs.read
+fn (r: Region) len() -> Int
+fn (r: Region) slice(offset: Int, n: Int) -> Region          // a fault outside r
+fn (r: Region) bytes(offset: Int, n: Int) -> Bytes           // a view inside one piece, a copy across pieces; a fault for 4 GiB or more
+fn (r: Region) view[T: Packed](offset: Int, count: Int) -> View[T]
+fn (r: Region) u8(i: Int) -> UInt8                           // unaligned; a fault outside r
+fn (r: Region) u16_le(i: Int) -> Int                         // and u32_le, u64_le, i32_le
+fn (r: Region) f32_le(i: Int) -> Float32
+fn (r: Region) f64_le(i: Int) -> Float
+```
+
+## 93. std/float16
+
+The conversions of decision 0755 over `UInt16` bits, for code that holds
+16 bit floats as integers (the `Float16` and `BFloat16` types of
+spec/core.md 2.1 do the same as conversions). Narrowing rounds once to
+nearest, ties to even; a magnitude past the largest finite value is an
+infinity; widening is exact.
+
+```xo
+fn half_bits(x: Float) -> UInt16                 // IEEE 754 binary16
+fn bf16_bits(x: Float) -> UInt16                 // bfloat16: the high 16 bits of a binary32
+fn half_value(b: UInt16) -> Float32
+fn bf16_value(b: UInt16) -> Float32
+fn half_values(bs: List[UInt16]) -> List[Float32]
+fn bf16_values(bs: List[UInt16]) -> List[Float32]
+fn half_list(xs: List[Float32]) -> List[UInt16]
+fn bf16_list(xs: List[Float32]) -> List[UInt16]
+```
+
+## 94. std/safetensors
+
+Reads safetensors files (an 8 byte little endian header length, a JSON
+header, the tensors' bytes). `load` maps the file (std/region), parses
+the header and checks it (every tensor's byte range inside the file and
+equal to its shape times its element size); it reads no tensor, so a
+model of any size opens at the cost of its header. Xo's own API.
+
+```xo
+const MAX_HEADER: Int = 100000000
+open enum SafetensorsErr { Fs(e: FsErr), Format(msg: Str) }
+struct Tensor { name: Str, dtype: Str, shape: List[Int], offset: Int, size: Int }
+struct File { tensors: List[Tensor], metadata: Map[Str, Str] }
+fn elem_size(dtype: Str) -> Int?                              // "F32" 4, "BF16" 2, ...
+fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read
+fn (t: Tensor) count() -> Int
+fn (f: File) get(name: Str) -> Tensor?
+fn (f: File) region(t: Tensor) -> region.Region               // the tensor's bytes, in place
+fn (f: File) mapped(fs: Fs, t: Tensor) -> Bytes ! SafetensorsErr uses fs.read   // a mapping of its own; an error for 4 GiB or more
+fn (f: File) floats(t: Tensor) -> List[Float32] ! SafetensorsErr                // from F32, F16 or BF16, one copy
+fn align(fs: Fs, src: Str, dst: Str, to: Int) -> Int ! SafetensorsErr uses (fs.read, fs.write)
+```
+
+`align` writes src's tensors to dst with each one's bytes starting at a
+file offset that is a multiple of `to`, for a loader that hands tensors
+on in place; the file stays valid (the header is padded with spaces and
+each gap is a `U8` tensor named `__pad_N`), and the result is the count
+of those.
+
+## 95. std/gguf
+
+Reads GGUF files, versions 2 and 3 (llama.cpp's model format): the
+header, the metadata and the tensor table, checked (every tensor's bytes
+inside the file); no tensor is read at `load`. A tensor's `shape` is as
+stored, which is ggml's order, the reverse of numpy's and safetensors'.
+Xo's own API.
+
+```xo
+open enum GgufErr { Fs(e: FsErr), Format(msg: Str) }
+enum Value { Int(n: Int), Num(x: Float), Bool(b: Bool), Str(s: Str), List(items: List[Value]) }
+struct Tensor { name: Str, kind: Int, shape: List[Int], offset: Int, size: Int }
+struct File { version: Int, alignment: Int, metadata: Map[Str, Value], tensors: List[Tensor] }
+fn kind_info(kind: Int) -> (Str, Int, Int)?                   // a type number's name, values a block, bytes a block
+fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read
+fn (t: Tensor) count() -> Int
+fn (f: File) get(name: Str) -> Tensor?
+fn (f: File) region(t: Tensor) -> region.Region
+fn (f: File) str(key: Str) -> Str?
+fn (f: File) int(key: Str) -> Int?
+```

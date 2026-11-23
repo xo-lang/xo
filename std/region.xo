@@ -1,0 +1,131 @@
+// std/region (decision 0754). A Region is a read-only range of a file of any size: a Bytes
+// holds under 4 GiB, a model file or one tensor of it may not. The file
+// is mapped (prelude read_mapped_at) in pieces of CHUNK bytes, so only
+// the pages a program touches are read, and a Region is a window over
+// those pieces: slicing is O(1), the accessors read in place.
+//
+// read_mapped's rule holds: the file must not be truncated or changed in
+// place while a Region of it (or a Bytes taken from one) is alive.
+//
+// Where files cannot be mapped (maps_files is false: Windows, wasm, the
+// Go backend, a test's or a wrapped Fs) a file up to CHUNK bytes is read
+// whole and a larger one is an error, never a silent copy of gigabytes.
+//
+// One pure source for every backend (decision 0312, std/go_compiled.txt).
+
+use std/binary
+
+/// The size of one mapping. A Bytes taken within one piece is a view; one
+/// that crosses pieces is copied.
+pub const CHUNK: Int = 1073741824
+
+/// A read-only byte range of a mapped file. Immutable; copies share the
+/// mappings.
+pub struct Region {
+  chunks: List[Bytes]
+  base: Int
+  size: Int
+}
+
+/// The whole file at path as a Region.
+pub fn map(fs: Fs, path: Str) -> Region ! FsErr uses fs.read {
+  let info = fs.stat(path)? ?? return Err(FsErr.NotFound(path: path))
+  if info.size > CHUNK && !maps_files(fs) {
+    return Err(FsErr.Io(path: path, msg: "a file of ${info.size} bytes cannot be mapped here and is too large to read whole"))
+  }
+  var chunks: List[Bytes] = []
+  var at = 0
+  while at < info.size {
+    let n = if info.size - at < CHUNK { info.size - at } else { CHUNK }
+    chunks.push(read_mapped_at(fs, path, at, n)?)
+    at = at + n
+  }
+  Ok(Region{chunks: chunks, base: 0, size: info.size})
+}
+
+/// The number of bytes.
+pub fn (r: Region) len() -> Int { r.size }
+
+/// The n bytes at offset as a Region sharing r's mappings. A fault
+/// outside r.
+pub fn (r: Region) slice(offset: Int, n: Int) -> Region {
+  r.check(offset, n)
+  Region{chunks: r.chunks, base: r.base + offset, size: n}
+}
+
+/// The n bytes at offset: a view of the mapping when they lie in one
+/// piece, a copy when they cross pieces. A fault outside r, or for n of
+/// 4 GiB or more.
+pub fn (r: Region) bytes(offset: Int, n: Int) -> Bytes {
+  r.check(offset, n)
+  if n >= 4294967296 {
+    fault("Region.bytes: ${n} bytes do not fit a Bytes")
+  }
+  if n == 0 {
+    return b""
+  }
+  let at = r.base + offset
+  let c = at / CHUNK
+  let o = at % CHUNK
+  if o + n <= CHUNK {
+    return r.chunks[c][o..o + n]
+  }
+  var b = BytesBuilder.with_capacity(n)
+  var left = n
+  var ci = c
+  var co = o
+  while left > 0 {
+    let take = if CHUNK - co < left { CHUNK - co } else { left }
+    b.write(r.chunks[ci][co..co + take])
+    left = left - take
+    ci = ci + 1
+    co = 0
+  }
+  b.freeze()
+}
+
+/// The byte at i. A fault outside r.
+/// count values of T from byte offset, as a View: the mapping's bytes in
+/// place when the range lies in one chunk (bytes' rule), no value read.
+/// A fault outside r, or for 4 GiB or more of bytes.
+pub fn (r: Region) view[T: Packed](offset: Int, count: Int) -> View[T] {
+  r.bytes(offset, count * size_of[T]()).view[T]()
+}
+
+pub fn (r: Region) u8(i: Int) -> UInt8 {
+  r.check(i, 1)
+  let at = r.base + i
+  r.chunks[at / CHUNK][at % CHUNK]
+}
+
+/// The little endian unsigned 16 bit value at byte i (unaligned). A
+/// fault outside r. u32_le, u64_le, i32_le, f32_le and f64_le likewise.
+pub fn (r: Region) u16_le(i: Int) -> Int { binary.get_u16_le(r.word(i, 2), 0) }
+
+pub fn (r: Region) u32_le(i: Int) -> Int { binary.get_u32_le(r.word(i, 4), 0) }
+
+/// The 64 bits at byte i as an Int (a value from 2^63 up is negative).
+pub fn (r: Region) u64_le(i: Int) -> Int { binary.get_u64_le(r.word(i, 8), 0) }
+
+pub fn (r: Region) i32_le(i: Int) -> Int { binary.get_i32_le(r.word(i, 4), 0) }
+
+pub fn (r: Region) f32_le(i: Int) -> Float32 { Float32.from_bits(UInt32(binary.get_u32_le(r.word(i, 4), 0))) }
+
+pub fn (r: Region) f64_le(i: Int) -> Float { Float.from_bits(binary.get_u64_le(r.word(i, 8), 0)) }
+
+// The n (2, 4 or 8) bytes at i: a view, but for a value across pieces.
+fn (r: Region) word(i: Int, n: Int) -> Bytes {
+  r.check(i, n)
+  let at = r.base + i
+  let o = at % CHUNK
+  if o + n <= CHUNK {
+    return r.chunks[at / CHUNK][o..o + n]
+  }
+  r.bytes(i, n)
+}
+
+fn (r: Region) check(offset: Int, n: Int) {
+  if offset < 0 || n < 0 || offset + n > r.size {
+    fault("Region: ${n} bytes at ${offset} are outside a region of ${r.size}")
+  }
+}

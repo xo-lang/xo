@@ -1,0 +1,128 @@
+// std/float16: 16 bit floats as their bits. Two formats: IEEE 754
+// binary16 ("half": 1 sign, 5 exponent, 10 fraction bits) and bfloat16
+// (the high 16 bits of a binary32: 1 sign, 8 exponent, 7 fraction bits),
+// the formats model files store tensors in (safetensors F16 and BF16,
+// GGUF F16 and BF16).
+//
+// These are storage formats here: a value is widened to Float32 (exact)
+// to compute with and narrowed to store. Narrowing rounds once from the
+// Float to the nearest value, ties to even, as Float32(x) does; a
+// magnitude past the largest finite value becomes an infinity, and a NaN
+// stays a NaN (quiet, its top payload bits kept).
+
+/// x as the nearest binary16, as its bits.
+pub fn half_bits(x: Float) -> UInt16 { UInt16(narrow(x, 10, 15)) }
+
+/// x as the nearest bfloat16, as its bits.
+pub fn bf16_bits(x: Float) -> UInt16 { UInt16(narrow(x, 7, 127)) }
+
+/// A bfloat16's value (exact): its bits are the Float32's high half.
+pub fn bf16_value(b: UInt16) -> Float32 { Float32.from_bits(UInt32(Int(b) << 16)) }
+
+/// A binary16's value (exact; a signalling NaN becomes quiet).
+pub fn half_value(b: UInt16) -> Float32 {
+  let bits = Int(b)
+  let sign = (bits >> 15) & 1
+  let exp = (bits >> 10) & 31
+  let frac = bits & 1023
+  var out = 0
+  if exp == 31 {
+    out = (255 << 23) | (frac << 13)
+    if frac != 0 {
+      // a NaN widens quiet with its payload kept, as the CPU's convert does
+      out = out | (1 << 22)
+    }
+  } else if exp != 0 {
+    out = ((exp + 112) << 23) | (frac << 13)
+  } else if frac != 0 {
+    // subnormal: shift the fraction up to its leading 1
+    var e = 113
+    var m = frac
+    while m & 1024 == 0 {
+      m = m << 1
+      e = e - 1
+    }
+    out = (e << 23) | ((m & 1023) << 13)
+  }
+  Float32.from_bits(UInt32(out | (sign << 31)))
+}
+
+/// Each binary16 widened.
+pub fn half_values(bs: List[UInt16]) -> List[Float32] {
+  var out: List[Float32] = List.with_capacity(bs.len())
+  for b in bs {
+    out.push(half_value(b))
+  }
+  out
+}
+
+/// Each bfloat16 widened.
+pub fn bf16_values(bs: List[UInt16]) -> List[Float32] {
+  var out: List[Float32] = List.with_capacity(bs.len())
+  for b in bs {
+    out.push(bf16_value(b))
+  }
+  out
+}
+
+/// Each value narrowed to binary16.
+pub fn half_list(xs: List[Float32]) -> List[UInt16] {
+  var out: List[UInt16] = List.with_capacity(xs.len())
+  for x in xs {
+    out.push(half_bits(Float(x)))
+  }
+  out
+}
+
+/// Each value narrowed to bfloat16.
+pub fn bf16_list(xs: List[Float32]) -> List[UInt16] {
+  var out: List[UInt16] = List.with_capacity(xs.len())
+  for x in xs {
+    out.push(bf16_bits(Float(x)))
+  }
+  out
+}
+
+// x rounded once to a 16 bit format with mbits fraction bits and the
+// exponent bias given (the sign is bit 15 in both formats).
+fn narrow(x: Float, mbits: Int, bias: Int) -> Int {
+  let b = x.to_bits()
+  let sign = ((b >> 63) & 1) << 15
+  let exp = (b >> 52) & 2047
+  let man = b & 4503599627370495
+  let top = (2 * bias + 1) << mbits
+  if exp == 2047 {
+    if man == 0 {
+      return sign | top
+    }
+    return sign | top | (1 << (mbits - 1)) | (man >> (52 - mbits))
+  }
+  if exp == 0 {
+    // zero or a Float subnormal, far below half the smallest value
+    return sign
+  }
+  let e = exp - 1023
+  if e > bias {
+    return sign | top
+  }
+  var shift = 52 - mbits
+  var sig = man
+  var field = e + bias
+  if e < 1 - bias {
+    // subnormal in the narrow format: the leading 1 becomes explicit
+    shift = shift + (1 - bias - e)
+    if shift > 54 {
+      return sign
+    }
+    sig = man | 4503599627370496
+    field = 0
+  }
+  let rem = sig & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  var out = (field << mbits) | (sig >> shift)
+  // a carry out of the fraction steps the exponent, up to the infinity
+  if rem > half || (rem == half && out & 1 == 1) {
+    out = out + 1
+  }
+  sign | out
+}

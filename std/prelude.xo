@@ -1710,10 +1710,8 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
 /// ends past the file.
 fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
 /// The elements of xs as their 4 byte little endian values, in order:
-/// one copy at memory speed on the native targets (ADR draft "large
-/// mapped regions and typed numeric views": the bulk form until View[T]
-/// shares the buffer). f32_list is the reverse; i32_bytes and i32_list
-/// are the same for Int32.
+/// one copy at memory speed on the native targets (decision 0754; the
+/// form for any Packed type is packed_bytes). f32_list is the reverse.
 fn f32_bytes(xs: List[Float32]) -> Bytes
 /// b's bytes as Float32 values, 4 bytes little endian each. A fault when
 /// b's length is not a multiple of 4.
@@ -1761,7 +1759,7 @@ fn (v: View[Float32]) dot(w: View[Float32]) -> Float
 fn (v: View[T]) into_buf() -> NumBuf[T]
 
 /// A buffer of n zero values of a Packed type, each at its packed size:
-/// the mutable form of a View (xo-ai notes, step 12). Move only, as Buf
+/// the mutable form of a View (decision 0754). Move only, as Buf
 /// and the builders, so it is written in place.
 fn (static: NumBuf[T]) zeroed(n: Int) -> NumBuf[T]
 /// The number of values.

@@ -1,0 +1,275 @@
+// std/gguf: the GGUF model file format (github.com/ggml-org/ggml,
+// docs/gguf.md; versions 2 and 3, little endian): a header, typed
+// metadata (the model's settings and its tokenizer), a table of tensors,
+// then the tensors' bytes, aligned. Reading only.
+//
+// load maps the file (std/region) and reads the header, the metadata and
+// the tensor table; a tensor's bytes are read from the file when a
+// program touches them. Region's rule holds: the file must not be
+// truncated or changed in place while a File or its data is alive.
+//
+// One pure source for every backend (decision 0312, std/go_compiled.txt).
+
+use std/region
+
+pub open enum GgufErr {
+  Fs(e: FsErr)
+  Format(msg: Str)
+}
+
+pub fn (e: GgufErr) display() -> Str {
+  match e {
+    Fs(x) => "${x}"
+    Format(m) => "gguf: ${m}"
+  }
+}
+
+/// A metadata value. The file's eight integer types are Int (a uint64
+/// from 2^63 up is negative), its two float types Num.
+pub enum Value {
+  Int(n: Int)
+  Num(x: Float)
+  Bool(b: Bool)
+  Str(s: Str)
+  List(items: List[Value])
+}
+
+/// One tensor of a file. kind is the file's type number (kind_info names
+/// it); shape is as stored, which is ggml's order: the reverse of the
+/// order numpy and safetensors use.
+pub struct Tensor {
+  pub name: Str
+  pub kind: Int
+  pub shape: List[Int]
+  pub offset: Int
+  pub size: Int
+}
+
+/// The number of elements: the product of the shape (1 for a scalar).
+pub fn (t: Tensor) count() -> Int {
+  var n = 1
+  for d in t.shape {
+    n = n * d
+  }
+  n
+}
+
+/// An open file: its version, metadata, and tensors in the file's order.
+pub struct File {
+  pub version: Int
+  pub alignment: Int
+  pub metadata: Map[Str, Value]
+  pub tensors: List[Tensor]
+  index: Map[Str, Int]
+  data: region.Region
+}
+
+/// A tensor type's name, the elements in one block and the bytes of one
+/// block (ggml's table: Q4_K is 256 elements in 144 bytes), or None for
+/// a number this module does not know.
+pub fn kind_info(kind: Int) -> (Str, Int, Int)? {
+  match kind {
+    0 => Some(("F32", 1, 4))
+    1 => Some(("F16", 1, 2))
+    2 => Some(("Q4_0", 32, 18))
+    3 => Some(("Q4_1", 32, 20))
+    6 => Some(("Q5_0", 32, 22))
+    7 => Some(("Q5_1", 32, 24))
+    8 => Some(("Q8_0", 32, 34))
+    9 => Some(("Q8_1", 32, 40))
+    10 => Some(("Q2_K", 256, 84))
+    11 => Some(("Q3_K", 256, 110))
+    12 => Some(("Q4_K", 256, 144))
+    13 => Some(("Q5_K", 256, 176))
+    14 => Some(("Q6_K", 256, 210))
+    15 => Some(("Q8_K", 256, 292))
+    16 => Some(("IQ2_XXS", 256, 66))
+    17 => Some(("IQ2_XS", 256, 74))
+    18 => Some(("IQ3_XXS", 256, 98))
+    19 => Some(("IQ1_S", 256, 50))
+    20 => Some(("IQ4_NL", 32, 18))
+    21 => Some(("IQ3_S", 256, 110))
+    22 => Some(("IQ2_S", 256, 82))
+    23 => Some(("IQ4_XS", 256, 136))
+    24 => Some(("I8", 1, 1))
+    25 => Some(("I16", 1, 2))
+    26 => Some(("I32", 1, 4))
+    27 => Some(("I64", 1, 8))
+    28 => Some(("F64", 1, 8))
+    29 => Some(("IQ1_M", 256, 56))
+    30 => Some(("BF16", 1, 2))
+    34 => Some(("TQ1_0", 256, 54))
+    35 => Some(("TQ2_0", 256, 66))
+    39 => Some(("MXFP4", 32, 17))
+    40 => Some(("NVFP4", 64, 36))
+    41 => Some(("Q1_0", 128, 18))
+    _ => None
+  }
+}
+
+// A read position in the file.
+struct Cur {
+  r: region.Region
+  at: Int
+}
+
+fn short(what: Str) -> GgufErr {
+  GgufErr.Format(msg: "file ends inside ${what}")
+}
+
+fn (var c: Cur) int(n: Int, what: Str) -> Int ! GgufErr {
+  if c.at + n > c.r.len() {
+    return Err(short(what))
+  }
+  let v = if n == 1 { Int(c.r.u8(c.at)) } else if n == 2 { c.r.u16_le(c.at) } else if n == 4 { c.r.u32_le(c.at) } else { c.r.u64_le(c.at) }
+  c.at = c.at + n
+  Ok(v)
+}
+
+fn (var c: Cur) text(what: Str) -> Str ! GgufErr {
+  let n = c.int(8, what)?
+  if n < 0 || c.at + n > c.r.len() {
+    return Err(short(what))
+  }
+  let s = c.r.bytes(c.at, n).to_str_lossy()
+  c.at = c.at + n
+  Ok(s)
+}
+
+fn signed(v: Int, bits: Int) -> Int {
+  let top = 1 << (bits - 1)
+  if v >= top { v - (top << 1) } else { v }
+}
+
+fn (var c: Cur) value(kind: Int, depth: Int) -> Value ! GgufErr {
+  match kind {
+    0 => Ok(Value.Int(n: c.int(1, "a value")?))
+    1 => Ok(Value.Int(n: signed(c.int(1, "a value")?, 8)))
+    2 => Ok(Value.Int(n: c.int(2, "a value")?))
+    3 => Ok(Value.Int(n: signed(c.int(2, "a value")?, 16)))
+    4 => Ok(Value.Int(n: c.int(4, "a value")?))
+    5 => Ok(Value.Int(n: signed(c.int(4, "a value")?, 32)))
+    6 => Ok(Value.Num(x: Float(Float32.from_bits(UInt32(c.int(4, "a value")?)))))
+    7 => Ok(Value.Bool(b: c.int(1, "a value")? != 0))
+    8 => Ok(Value.Str(s: c.text("a string")?))
+    9 => {
+      if depth > 8 {
+        return Err(GgufErr.Format(msg: "arrays nested too deep"))
+      }
+      let ek = c.int(4, "an array")?
+      let n = c.int(8, "an array")?
+      if n < 0 || n > c.r.len() - c.at {
+        return Err(short("an array"))
+      }
+      var items: List[Value] = List.with_capacity(n)
+      for _ in 0..n {
+        items.push(c.value(ek, depth + 1)?)
+      }
+      Ok(Value.List(items: items))
+    }
+    10 | 11 => Ok(Value.Int(n: c.int(8, "a value")?))
+    12 => Ok(Value.Num(x: Float.from_bits(c.int(8, "a value")?)))
+    _ => Err(GgufErr.Format(msg: "metadata value type ${kind}"))
+  }
+}
+
+/// Opens the file at path: header, metadata and tensor table read and
+/// checked (every tensor's bytes inside the file), no tensor read.
+pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
+  let r = region.map(fs, path) ?? e => return Err(GgufErr.Fs(e: e))
+  var c = Cur{r: r, at: 0}
+  if c.int(4, "the magic")? != 1179993927 {
+    return Err(GgufErr.Format(msg: "not a GGUF file"))
+  }
+  let version = c.int(4, "the header")?
+  if version != 2 && version != 3 {
+    return Err(GgufErr.Format(msg: "version ${version} (2 and 3 are read)"))
+  }
+  let ntensors = c.int(8, "the header")?
+  let nkv = c.int(8, "the header")?
+  if ntensors < 0 || nkv < 0 || ntensors > r.len() || nkv > r.len() {
+    return Err(GgufErr.Format(msg: "counts ${ntensors} and ${nkv} out of range"))
+  }
+  var metadata: Map[Str, Value] = {}
+  for _ in 0..nkv {
+    let key = c.text("a key")?
+    let kind = c.int(4, "a key")?
+    metadata.put(key, c.value(kind, 0)?)
+  }
+  let alignment = match metadata.get("general.alignment") {
+    Some(Value.Int(a)) => a
+    _ => 32
+  }
+  if alignment <= 0 {
+    return Err(GgufErr.Format(msg: "alignment ${alignment}"))
+  }
+  var tensors: List[Tensor] = []
+  var index: Map[Str, Int] = {}
+  for _ in 0..ntensors {
+    let name = c.text("a tensor's name")?
+    let nd = c.int(4, "a tensor")?
+    if nd > 8 {
+      return Err(GgufErr.Format(msg: "${name}: ${nd} dimensions"))
+    }
+    var shape: List[Int] = []
+    for _ in 0..nd {
+      shape.push(c.int(8, "a tensor")?)
+    }
+    let kind = c.int(4, "a tensor")?
+    let offset = c.int(8, "a tensor")?
+    index.put(name, tensors.len())
+    tensors.push(Tensor{name: name, kind: kind, shape: shape, offset: offset, size: -1})
+  }
+  let start = (c.at + alignment - 1) / alignment * alignment
+  if start > r.len() {
+    return Err(short("the padding before the tensors"))
+  }
+  let data = r.slice(start, r.len() - start)
+  // A type this module does not know is sized by the next tensor's
+  // offset (the file's end for the last).
+  var sized: List[Tensor] = []
+  for t in tensors {
+    var size = -1
+    match kind_info(t.kind) {
+      Some((_name, block, bytes)) => size = t.count() * bytes / block
+      None => {
+        size = data.len() - t.offset
+        for o in tensors {
+          if o.offset > t.offset && o.offset - t.offset < size {
+            size = o.offset - t.offset
+          }
+        }
+      }
+    }
+    if t.offset < 0 || size < 0 || t.offset + size > data.len() {
+      return Err(GgufErr.Format(msg: "${t.name}: ${size} bytes at ${t.offset} outside the data's ${data.len()}"))
+    }
+    sized.push(Tensor{name: t.name, kind: t.kind, shape: t.shape, offset: t.offset, size: size})
+  }
+  Ok(File{version: version, alignment: alignment, metadata: metadata, tensors: sized, index: index, data: data})
+}
+
+/// The tensor named name, or None.
+pub fn (f: File) get(name: Str) -> Tensor? {
+  let i = f.index.get(name)?
+  Some(f.tensors[i])
+}
+
+/// A tensor's bytes, in place.
+pub fn (f: File) region(t: Tensor) -> region.Region { f.data.slice(t.offset, t.size) }
+
+/// A metadata string, or None when the key is missing or not a string.
+pub fn (f: File) str(key: Str) -> Str? {
+  match f.metadata.get(key) {
+    Some(Value.Str(s)) => Some(s)
+    _ => None
+  }
+}
+
+/// A metadata integer, or None.
+pub fn (f: File) int(key: Str) -> Int? {
+  match f.metadata.get(key) {
+    Some(Value.Int(n)) => Some(n)
+    _ => None
+  }
+}

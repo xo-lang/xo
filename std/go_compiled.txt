@@ -38,6 +38,10 @@ protoparse
 htmlparse
 image
 sse
+region
+safetensors
+gguf
+float16
 jsonrpc
 httpproxy
 publicsuffix

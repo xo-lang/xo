@@ -110,7 +110,7 @@ fn cpuid7_ecx() -> Int { 0 }
 fn xgetbv0() -> Int { 0 }
 
 /// The sum of a[i] * b[i] over the 16 Float32 at the addresses a and b,
-/// as the bits of a Float (xo-ai notes, step 11: float SIMD in 0532's
+/// as the bits of a Float (decision 0754: float SIMD in 0532's
 /// intrinsic route). One fixed order on every target, each step rounded
 /// to Float32 and never fused: four lanes, lane j summing the products
 /// of elements j, j + 4, j + 8 and j + 12 in that order, then (lane 0 +

@@ -1,0 +1,83 @@
+// std/region, View[T] and NumBuf[T] (decision 0754) over a small file
+// written by the test: the accessors, slices and views against the
+// bytes written.
+
+use std/binary
+
+fn sample() -> Bytes {
+  // u8 7, u16 0x1234, u32 0xdeadbeef, u64 2^40 + 5, f32 1.5, f32 -2.25, f32 4.0, 1 odd byte
+  Bytes.join([Bytes.from_list([UInt8(7)]), binary.u16_le(0x1234), binary.u32_le(0xdeadbeef), binary.u64_le(1099511627781), f32_bytes([Float32(1.5), Float32(-2.25), Float32(4.0)]), Bytes.from_list([UInt8(9)])], "".bytes())
+}
+
+test "a region reads the file's values in place" {
+  os.fs.write("region_sample.bin", sample()) ?? e => fault("${e}")
+  let r = map(os.fs, "region_sample.bin") ?? e => fault("${e}")
+  expect(r.len()) == 28
+  expect(Int(r.u8(0))) == 7
+  expect(r.u16_le(1)) == 0x1234
+  expect(r.u32_le(3)) == 0xdeadbeef
+  expect(r.u64_le(7)) == 1099511627781
+  expect(r.f32_le(15)) == Float32(1.5)
+  expect(r.f32_le(19)) == Float32(-2.25)
+  expect(r.bytes(1, 2).to_hex()) == "3412"
+}
+
+test "a slice shares the file and is bounded by itself" {
+  os.fs.write("region_slice.bin", sample()) ?? e => fault("${e}")
+  let r = map(os.fs, "region_slice.bin") ?? e => fault("${e}")
+  let s = r.slice(15, 12)
+  expect(s.len()) == 12
+  expect(s.f32_le(8)) == Float32(4.0)
+  expect(s.slice(4, 4).f32_le(0)) == Float32(-2.25)
+}
+
+test "a typed view reads unaligned elements" {
+  os.fs.write("region_view.bin", sample()) ?? e => fault("${e}")
+  let r = map(os.fs, "region_view.bin") ?? e => fault("${e}")
+  // offset 15 is odd: a View reads at any alignment
+  let v = r.view[Float32](15, 3)
+  expect(v.len()) == 3
+  expect(v.at(0)) == Float32(1.5)
+  expect(v.at(2)) == Float32(4.0)
+  expect(v.get(3)) == None
+  expect(v.slice(1, 3).to_list()) == [Float32(-2.25), Float32(4.0)]
+  expect(v.as_bytes().len()) == 12
+}
+
+test "read_mapped_at gives a range of a file" {
+  os.fs.write("region_at.bin", sample()) ?? e => fault("${e}")
+  let b = read_mapped_at(os.fs, "region_at.bin", 3, 4) ?? e => fault("${e}")
+  expect(b.to_hex()) == "efbeadde"
+}
+
+test "packed bytes, views of lists and their dot product" {
+  let xs: List[Float32] = [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0), Float32(5.0)]
+  let b = packed_bytes(xs)
+  expect(b.len()) == 20
+  expect(b.view[Float32]().to_list()) == xs
+  expect(f32_list(f32_bytes(xs))) == xs
+  let ns: List[Int32] = [Int32(1), Int32(-2), Int32(300000)]
+  expect(i32_list(i32_bytes(ns))) == ns
+  let v = view_of(xs)
+  expect(v.dot(v)) == 55.0
+  expect(size_of[Float32]()) == 4
+  expect(size_of[Int]()) == 8
+}
+
+test "a NumBuf is written in place and freezes to a view" {
+  var b: NumBuf[Float32] = NumBuf.zeroed(4)
+  expect(b.len()) == 4
+  b.set(0, Float32(1.0))
+  b.set(3, Float32(2.0))
+  expect(b.at(3)) == Float32(2.0)
+  let x = view_of([Float32(1.0), Float32(1.0), Float32(1.0), Float32(1.0)])
+  b.axpy(Float32(0.5), x)
+  expect(b.at(0)) == Float32(1.5)
+  expect(b.at(1)) == Float32(0.5)
+  expect(b.dot(x)) == 5.0
+  let v = b.freeze()
+  expect(v.to_list()) == [Float32(1.5), Float32(0.5), Float32(0.5), Float32(2.5)]
+  var again = v.into_buf()
+  again.set(1, Float32(9.0))
+  expect(again.at(1)) == Float32(9.0)
+}

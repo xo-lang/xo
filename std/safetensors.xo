@@ -1,0 +1,292 @@
+// std/safetensors: the safetensors file format (github.com/huggingface/
+// safetensors, "Format"): 8 bytes of little endian header length, a JSON
+// header naming each tensor's dtype, shape and byte range, then the
+// tensors' bytes. Reading only.
+//
+// load maps the file (std/region), so a model of any size opens at the
+// cost of its header: a tensor's bytes are read from the file when a
+// program touches them. Region's rule holds: the file must not be
+// truncated or changed in place while a File or its data is alive.
+//
+// One pure source for every backend (decision 0312, std/go_compiled.txt).
+
+use std/float16
+use std/json
+use std/region
+
+/// The largest header load accepts (the reference reader's limit).
+pub const MAX_HEADER: Int = 100000000
+
+pub open enum SafetensorsErr {
+  Fs(e: FsErr)
+  Format(msg: Str)
+}
+
+pub fn (e: SafetensorsErr) display() -> Str {
+  match e {
+    Fs(x) => "${x}"
+    Format(m) => "safetensors: ${m}"
+  }
+}
+
+/// One tensor of a file: its dtype as the file names it ("F32", "BF16",
+/// "I64", ...), its shape, and where its bytes lie after the header.
+pub struct Tensor {
+  pub name: Str
+  pub dtype: Str
+  pub shape: List[Int]
+  pub offset: Int
+  pub size: Int
+}
+
+/// The number of elements: the product of the shape (1 for a scalar).
+pub fn (t: Tensor) count() -> Int {
+  var n = 1
+  for d in t.shape {
+    n = n * d
+  }
+  n
+}
+
+/// An open file: its tensors in the header's order and its metadata.
+pub struct File {
+  pub tensors: List[Tensor]
+  pub metadata: Map[Str, Str]
+  index: Map[Str, Int]
+  data: region.Region
+  /// The file's path and the byte its tensor data starts at (mapped).
+  path: Str
+  start: Int
+}
+
+/// The bytes of one element of a dtype, or None for a name the format
+/// does not have.
+pub fn elem_size(dtype: Str) -> Int? {
+  match dtype {
+    "BOOL" | "U8" | "I8" => Some(1)
+    "U16" | "I16" | "F16" | "BF16" => Some(2)
+    "U32" | "I32" | "F32" => Some(4)
+    "U64" | "I64" | "F64" => Some(8)
+    _ => None
+  }
+}
+
+/// Opens the file at path: the header parsed and checked (every tensor's
+/// byte range inside the file and equal to its shape times its element
+/// size), no tensor read.
+pub fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read {
+  let r = region.map(fs, path) ?? e => return Err(SafetensorsErr.Fs(e: e))
+  if r.len() < 8 {
+    return Err(SafetensorsErr.Format(msg: "file shorter than its 8 byte length"))
+  }
+  let n = r.u64_le(0)
+  if n < 2 || n > MAX_HEADER || 8 + n > r.len() {
+    return Err(SafetensorsErr.Format(msg: "header length ${n} out of range"))
+  }
+  let text = r.bytes(8, n).to_str() ?? return Err(SafetensorsErr.Format(msg: "header is not UTF-8"))
+  let v = json.parse_value(text) ?? e => return Err(SafetensorsErr.Format(msg: "header: ${e}"))
+  let data = r.slice(8 + n, r.len() - 8 - n)
+  var tensors: List[Tensor] = []
+  var index: Map[Str, Int] = {}
+  var metadata: Map[Str, Str] = {}
+  match v {
+    json.Value.Object(fields) => {
+      for (name, t) in fields {
+        if name == "__metadata__" {
+          match t {
+            json.Value.Object(kv) => {
+              for (k, x) in kv {
+                match x {
+                  json.Value.Str(s) => metadata.put(k, s)
+                  _ => {}
+                }
+              }
+            }
+            _ => {}
+          }
+          continue
+        }
+        let ten = tensor_of(name, t, data.len())?
+        index.put(name, tensors.len())
+        tensors.push(ten)
+      }
+    }
+    _ => return Err(SafetensorsErr.Format(msg: "header is not an object"))
+  }
+  Ok(File{tensors: tensors, metadata: metadata, index: index, data: data, path: path, start: 8 + n})
+}
+
+fn tensor_of(name: Str, t: json.Value, limit: Int) -> Tensor ! SafetensorsErr {
+  let dtype = match t.get("dtype") {
+    Some(json.Value.Str(s)) => s
+    _ => return Err(SafetensorsErr.Format(msg: "${name}: no dtype"))
+  }
+  let es = elem_size(dtype) ?? return Err(SafetensorsErr.Format(msg: "${name}: unknown dtype ${dtype}"))
+  var shape: List[Int] = []
+  match t.get("shape") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match it {
+          json.Value.Int(d) => {
+            if d < 0 {
+              return Err(SafetensorsErr.Format(msg: "${name}: negative dimension"))
+            }
+            shape.push(d)
+          }
+          _ => return Err(SafetensorsErr.Format(msg: "${name}: shape entry"))
+        }
+      }
+    }
+    _ => return Err(SafetensorsErr.Format(msg: "${name}: no shape"))
+  }
+  let (a, b) = match t.get("data_offsets") {
+    Some(json.Value.List(o)) => {
+      match (o.get(0), o.get(1)) {
+        (Some(json.Value.Int(x)), Some(json.Value.Int(y))) => (x, y)
+        _ => return Err(SafetensorsErr.Format(msg: "${name}: data_offsets"))
+      }
+    }
+    _ => return Err(SafetensorsErr.Format(msg: "${name}: no data_offsets"))
+  }
+  let ten = Tensor{name: name, dtype: dtype, shape: shape, offset: a, size: b - a}
+  if a < 0 || b < a || b > limit {
+    return Err(SafetensorsErr.Format(msg: "${name}: bytes ${a}..${b} outside the file's ${limit}"))
+  }
+  if ten.count() * es != b - a {
+    return Err(SafetensorsErr.Format(msg: "${name}: ${b - a} bytes for ${ten.count()} ${dtype} values"))
+  }
+  Ok(ten)
+}
+
+/// The tensor named name, or None.
+pub fn (f: File) get(name: Str) -> Tensor? {
+  let i = f.index.get(name)?
+  Some(f.tensors[i])
+}
+
+/// A tensor's bytes, in place.
+pub fn (f: File) region(t: Tensor) -> region.Region { f.data.slice(t.offset, t.size) }
+
+/// A tensor's bytes from a mapping of its own, which goes away with the
+/// Bytes: a loader that hands each tensor on and drops it keeps one
+/// tensor's pages in memory, where region's stay until the File goes. An
+/// error for a tensor of 4 GiB or more.
+pub fn (f: File) mapped(fs: Fs, t: Tensor) -> Bytes ! SafetensorsErr uses fs.read {
+  if t.size >= 4294967296 {
+    return Err(SafetensorsErr.Format(msg: "${t.name}: ${t.size} bytes do not fit one Bytes"))
+  }
+  read_mapped_at(fs, f.path, f.start + t.offset, t.size) ?? e => return Err(SafetensorsErr.Fs(e: e))
+}
+
+/// A tensor's values as Float32 (one copy), from F32, F16 or BF16. An
+/// error for another dtype, or for one of 4 GiB or more (take it a part
+/// at a time through region).
+pub fn (f: File) floats(t: Tensor) -> List[Float32] ! SafetensorsErr {
+  if t.size >= 4294967296 {
+    return Err(SafetensorsErr.Format(msg: "${t.name}: ${t.size} bytes do not fit one list"))
+  }
+  let b = f.data.bytes(t.offset, t.size)
+  if t.dtype == "F32" {
+    return Ok(f32_list(b))
+  }
+  if t.dtype != "F16" && t.dtype != "BF16" {
+    return Err(SafetensorsErr.Format(msg: "${t.name}: ${t.dtype} is not a float type floats reads"))
+  }
+  let half = t.dtype == "F16"
+  var out: List[Float32] = List.with_capacity(t.size / 2)
+  var i = 0
+  while i < t.size {
+    let bits = UInt16(Int(b[i]) | (Int(b[i + 1]) << 8))
+    out.push(if half { float16.half_value(bits) } else { float16.bf16_value(bits) })
+    i = i + 2
+  }
+  Ok(out)
+}
+
+/// Writes src's tensors to dst with each one's bytes starting at a file
+/// offset that is a multiple of to (a power of two such as 64): what a
+/// loader that hands tensors on in place needs, since a tensor otherwise
+/// starts wherever the one before ended (a 4 byte element at an odd
+/// address). The file stays a valid safetensors file: the header is
+/// padded with spaces, and each gap is covered by a U8 tensor named
+/// `__pad_N`. The count of those. Tensors keep their order and bytes.
+pub fn align(fs: Fs, src: Str, dst: Str, to: Int) -> Int ! SafetensorsErr uses (fs.read, fs.write) {
+  if to < 1 {
+    return Err(SafetensorsErr.Format(msg: "align: to must be at least 1"))
+  }
+  let f = load(fs, src)?
+  let order = f.tensors.sort_by(fn(t) { t.offset })
+  var parts: List[Str] = []
+  if !f.metadata.is_empty() {
+    var kv: List[Str] = []
+    for (k, v) in f.metadata {
+      kv.push("${quoted(k)}:${quoted(v)}")
+    }
+    parts.push("\"__metadata__\":{${kv.join(",")}}")
+  }
+  var gaps: List[Int] = []
+  var pos = 0
+  var pads = 0
+  for t in order {
+    let gap = (to - pos % to) % to
+    if gap > 0 {
+      parts.push("\"__pad_${pads}\":{\"dtype\":\"U8\",\"shape\":[${gap}],\"data_offsets\":[${pos},${pos + gap}]}")
+      pads = pads + 1
+      pos = pos + gap
+    }
+    gaps.push(gap)
+    var dims: List[Str] = []
+    for d in t.shape {
+      dims.push("${d}")
+    }
+    parts.push("${quoted(t.name)}:{\"dtype\":\"${t.dtype}\",\"shape\":[${dims.join(",")}],\"data_offsets\":[${pos},${pos + t.size}]}")
+    pos = pos + t.size
+  }
+  var header = "{${parts.join(",")}}"
+  let fill = (to - (8 + header.len()) % to) % to
+  header = header + " ".repeat(fill)
+  let out = fs.create(dst) ?? e => return Err(SafetensorsErr.Fs(e: e))
+  var head = BytesBuilder.with_capacity(8 + header.len())
+  head.write_le(header.len(), 8)
+  head.write(header.bytes())
+  out.write(head.freeze()) ?? e => return Err(SafetensorsErr.Fs(e: e))
+  for (i, t) in order.indexed() {
+    if gaps[i] > 0 {
+      var z = BytesBuilder.with_capacity(gaps[i])
+      for _ in 0..gaps[i] {
+        z.write_le(0, 1)
+      }
+      out.write(z.freeze()) ?? e => return Err(SafetensorsErr.Fs(e: e))
+    }
+    if t.size > 0 {
+      let data = f.mapped(fs, t)?
+      out.write(data) ?? e => return Err(SafetensorsErr.Fs(e: e))
+    }
+  }
+  out.close() ?? e => return Err(SafetensorsErr.Fs(e: e))
+  Ok(pads)
+}
+
+// s as a JSON string.
+fn quoted(s: Str) -> Str {
+  var bb = BytesBuilder.with_capacity(s.len() + 2)
+  bb.write_byte(UInt8(34))
+  for b in s.bytes() {
+    if b == UInt8(34) || b == UInt8(92) {
+      bb.write_byte(UInt8(92))
+      bb.write_byte(b)
+    } else if b == UInt8(10) {
+      bb.write(b"\\n")
+    } else if b == UInt8(13) {
+      bb.write(b"\\r")
+    } else if b == UInt8(9) {
+      bb.write(b"\\t")
+    } else if b < UInt8(32) {
+      bb.write_byte(UInt8(32))
+    } else {
+      bb.write_byte(b)
+    }
+  }
+  bb.write_byte(UInt8(34))
+  bb.freeze().to_str() ?? "\"\""
+}

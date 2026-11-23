@@ -1,0 +1,61 @@
+// std/gguf over a version 3 file the test writes in the format's
+// layout: the magic, version, counts, metadata, the tensor table, then
+// the data at the next multiple of the alignment (32).
+
+use std/binary
+
+fn text(s: Str) -> Bytes {
+  Bytes.join([binary.u64_le(s.bytes().len()), s.bytes()], "".bytes())
+}
+
+fn sample(version: Int) -> Bytes {
+  let head = Bytes.join([
+    "GGUF".bytes(), binary.u32_le(version), binary.u64_le(2), binary.u64_le(2),
+    text("general.name"), binary.u32_le(8), text("tiny"),
+    text("tiny.block_count"), binary.u32_le(4), binary.u32_le(3),
+    text("w"), binary.u32_le(2), binary.u64_le(2), binary.u64_le(2), binary.u32_le(0), binary.u64_le(0),
+    text("h"), binary.u32_le(1), binary.u64_le(2), binary.u32_le(1), binary.u64_le(32),
+  ], "".bytes())
+  let pad = (32 - head.len() % 32) % 32
+  Bytes.join([head, Bytes.zeroed(pad), f32_bytes([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]), Bytes.zeroed(16), Bytes.from_hex("003c00c0") ?? fault("hex")], "".bytes())
+}
+
+test "load reads the metadata and the tensor table" {
+  os.fs.write("tiny.gguf", sample(3)) ?? e => fault("${e}")
+  let f = load(os.fs, "tiny.gguf") ?? e => fault("${e}")
+  expect(f.version) == 3
+  expect(f.alignment) == 32
+  expect(f.str("general.name")) == Some("tiny")
+  expect(f.int("tiny.block_count")) == Some(3)
+  expect(f.str("missing") == None) == true
+  expect(f.tensors.len()) == 2
+  let w = f.get("w") ?? fault("no w")
+  expect(w.kind) == 0
+  expect(w.shape) == [2, 2]
+  expect(w.count()) == 4
+  expect(w.size) == 16
+  expect(f.region(w).f32_le(12)) == Float32(4.0)
+  let h = f.get("h") ?? fault("no h")
+  expect(h.size) == 4
+  expect(f.region(h).u16_le(0)) == 0x3c00
+}
+
+test "a file that is not GGUF or of another version is an error" {
+  os.fs.write("bad.gguf", "GGUX0000000000000000000000000000".bytes()) ?? e => fault("${e}")
+  match load(os.fs, "bad.gguf") {
+    Ok(_) => fault("a bad magic loaded")
+    Err(e) => expect("${e}".contains("not a GGUF file")) == true
+  }
+  os.fs.write("v9.gguf", sample(9)) ?? e => fault("${e}")
+  match load(os.fs, "v9.gguf") {
+    Ok(_) => fault("version 9 loaded")
+    Err(e) => expect("${e}".contains("version 9")) == true
+  }
+}
+
+test "kind_info names a type and its block" {
+  expect(kind_info(0)) == Some(("F32", 1, 4))
+  expect(kind_info(1)) == Some(("F16", 1, 2))
+  expect(kind_info(2)) == Some(("Q4_0", 32, 18))
+  expect(kind_info(9999) == None) == true
+}

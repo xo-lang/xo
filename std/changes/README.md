@@ -101,3 +101,7 @@ entries yet.
 - [grpchealth.md](grpchealth.md): std/grpchealth (spec/std.md 89)
 - [grpcreflect.md](grpcreflect.md): std/grpcreflect (spec/std.md 90)
 - [pty.md](pty.md): std/pty (spec/std.md 91)
+- [region.md](region.md): std/region (spec/std.md 92)
+- [float16.md](float16.md): std/float16 (spec/std.md 93)
+- [safetensors.md](safetensors.md): std/safetensors (spec/std.md 94)
+- [gguf.md](gguf.md): std/gguf (spec/std.md 95)

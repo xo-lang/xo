@@ -53,6 +53,10 @@ std/crc64
 std/adler32
 std/asn1
 std/sse
+std/region
+std/safetensors
+std/gguf
+std/float16
 std/jsonrpc
 std/random
 std/task
