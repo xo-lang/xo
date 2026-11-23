@@ -51,6 +51,86 @@ func jobs() string {
 	return strconv.Itoa(max(1, min(runtime.NumCPU(), 8)))
 }
 
+// llvmJobMB is the memory one worker of the LLVM goldens is counted at:
+// ctier f8fc40a00c on the 24 GB host ran 8 workers, its tree peaked at
+// 22,180 MB (2,772 MB a worker: xo with std parsed, then clang's -O2
+// -flto link), the host at 23,383 of 23,993 MB, and 13 builds were
+// killed (task #731). A quarter more than that a worker.
+const llvmJobMB = 3500
+
+// goldensJobs is jobs for a run of xo dev goldens with args: the LLVM
+// goldens also take no more workers than the memory the host has free
+// holds (XO_DEV_JOBS still decides when set).
+func goldensJobs(args []string) string {
+	if v := os.Getenv("XO_DEV_JOBS"); v != "" {
+		return v
+	}
+	n := max(1, min(runtime.NumCPU(), 8))
+	for _, a := range args {
+		if a == "--backend=llvm" {
+			n = capJobs(n, availMB(), llvmJobMB)
+		}
+	}
+	return strconv.Itoa(n)
+}
+
+// capJobs is n workers cut to what availMB of free memory holds at
+// perJobMB each, one at least; n when the free memory is not known (0).
+func capJobs(n, availMB, perJobMB int) int {
+	if availMB <= 0 || perJobMB <= 0 {
+		return n
+	}
+	return max(1, min(n, availMB/perJobMB))
+}
+
+// availMB is the memory the host can give new work, in MB: Linux's
+// MemAvailable; 0 where it is not known (the Mac's gates run on a 96 GB
+// machine and are not cut).
+func availMB() int {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemAvailable:" {
+			kb, _ := strconv.Atoi(f[1])
+			return kb / 1024
+		}
+	}
+	return 0
+}
+
+// TestGoldensJobsFitMemory: the LLVM goldens take fewer workers on a host
+// with little free memory, and no other run is cut (task #731: 8 workers
+// on the 24 GB host had 13 builds killed).
+func TestGoldensJobsFitMemory(t *testing.T) {
+	for _, c := range []struct{ n, avail, per, want int }{
+		{8, 20000, 3500, 5}, // the 24 GB host with 20 GB free
+		{8, 52000, 3500, 8}, // the 52 GB host: not cut
+		{8, 3000, 3500, 1},  // one at least
+		{8, 0, 3500, 8},     // not known: not cut
+		{4, 96000, 3500, 4}, // never more than asked
+		{8, 28000, 3500, 8}, // exactly enough
+		{8, 27999, 3500, 7},
+	} {
+		if got := capJobs(c.n, c.avail, c.per); got != c.want {
+			t.Errorf("capJobs(%d, %d, %d) = %d, want %d", c.n, c.avail, c.per, got, c.want)
+		}
+	}
+	t.Setenv("XO_DEV_JOBS", "")
+	cpus := strconv.Itoa(max(1, min(runtime.NumCPU(), 8)))
+	if got := goldensJobs([]string{"--backend=arm64", "dir"}); got != cpus {
+		t.Errorf("goldensJobs of the arm64 goldens = %s, want %s (only the LLVM goldens are cut)", got, cpus)
+	}
+	if got, _ := strconv.Atoi(goldensJobs([]string{"--backend=llvm", "dir"})); got < 1 || got > 8 {
+		t.Errorf("goldensJobs of the LLVM goldens = %d, want 1 to 8", got)
+	}
+	t.Setenv("XO_DEV_JOBS", "3")
+	if got := goldensJobs([]string{"--backend=llvm"}); got != "3" {
+		t.Errorf("goldensJobs with XO_DEV_JOBS=3 = %s, want 3", got)
+	}
+}
+
 // devGoldens runs `xo dev goldens --json` with args from the repository
 // root and fails t with each failing program.
 func devGoldens(t *testing.T, args ...string) {
@@ -71,7 +151,7 @@ func devGoldensSkip(t *testing.T, skip func(xo, root, dir string) string, args .
 	if err != nil {
 		t.Fatal(err)
 	}
-	full := []string{"dev", "goldens", "--json", "-j", jobs()}
+	full := []string{"dev", "goldens", "--json", "-j", goldensJobs(args)}
 	if testing.Short() {
 		full = append(full, "--sample=25")
 	}
