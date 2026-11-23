@@ -40,6 +40,16 @@ const W_EFFECTS = 114
 /// List[Str]: the trace file's name and the recorded end's JSON.
 const W_META = 115
 
+/// rt.static_word: the error main returned, the address of a kept
+/// List[Str] of one text, 0 for none.
+const W_ERROR = 116
+
+/// rt.static_word: where the capability call being made is, the address
+/// of the bytes of a string constant of the program, 0 for none.
+const W_AT = 117
+/// rt.static_word: the length of the text at W_AT.
+const W_AT_LEN = 118
+
 /// The exit status of a replay that diverged from its trace or could
 /// not start (replay.go ReplayDiverged).
 const DIVERGED = 3
@@ -63,6 +73,50 @@ fn set_count(v: Int) { rt.mem_store(rt.static_word(W_N), 0, v, 8) }
 fn effects() -> List[fxtrace.Effect] { rt.obj_at[List[fxtrace.Effect]](rt.mem_load(rt.static_word(W_EFFECTS), 0, 8)) }
 
 fn meta() -> List[Str] { rt.obj_at[List[Str]](rt.mem_load(rt.static_word(W_META), 0, 8)) }
+
+/// Notes where the capability call about to be made is; add and next
+/// use it for an effect given no location of its own. pos is a string
+/// constant of the program (compiler/ssa call.xo passes a literal), which
+/// lives as long as the process, so its bytes' address is kept as it is, with
+/// no count taken: this runs before every capability call of a
+/// deterministic build.
+pub fn at(pos: Str) {
+  if !det.built() || mode() == 0 {
+    return
+  }
+  rt.mem_store(rt.static_word(W_AT), 0, raw.data(pos), 8)
+  rt.mem_store(rt.static_word(W_AT_LEN), 0, pos.len(), 8)
+}
+
+/// The location at noted, "" for none.
+fn kept_at() -> Str {
+  let a = rt.mem_load(rt.static_word(W_AT), 0, 8)
+  if a == 0 {
+    return ""
+  }
+  raw.str_at(a, rt.mem_load(rt.static_word(W_AT_LEN), 0, 8))
+}
+
+/// Keeps the error main returned (`error: TEXT` as printed; the text
+/// alone is kept) for the end line of a recording and a replay's check.
+pub fn main_error(msg: Str) {
+  if !det.built() || mode() == 0 {
+    return
+  }
+  let l = [msg.cut_prefix("error: ") ?? msg]
+  let a = rt.obj_addr(l)
+  rc.inc(a)
+  rt.mem_store(rt.static_word(W_ERROR), 0, a, 8)
+}
+
+/// The error main returned, "" for none.
+fn kept_error() -> Str {
+  let a = rt.mem_load(rt.static_word(W_ERROR), 0, 8)
+  if a == 0 {
+    return ""
+  }
+  rt.obj_at[List[Str]](a)[0]
+}
 
 /// Whether effects are answered from a trace: a deterministic build
 /// started with XO_REPLAY naming a trace that read.
@@ -109,7 +163,8 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
   let effs = effects()
   let i = count()
   let call = call_text(op, a)
-  let here = if at.is_empty() { "" } else { " at ${at}" }
+  let where = if at.is_empty() { kept_at() } else { at }
+  let here = if where.is_empty() { "" } else { " at ${where}" }
   if i >= effs.len() {
     diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
   }
@@ -200,6 +255,28 @@ pub fn r_ints(r: Str) -> List[Int] {
   }
   while out.len() < 5 {
     out.push(0)
+  }
+  out
+}
+
+/// Pieces of bytes (none at the end of a file) with the status of the
+/// call that gave them: {"st":N,"v":["<base64>",...]}.
+pub fn j_chunks(l: List[Bytes], st: Int) -> Str {
+  var out = "{\"st\":${st},\"v\":["
+  for i in 0..l.len() {
+    if i > 0 {
+      out += ","
+    }
+    out = jsontext.append_b64(out, l[i])
+  }
+  out + "]}"
+}
+
+/// Recorded pieces (j_chunks).
+pub fn r_chunks(r: Str) -> List[Bytes] {
+  var out: List[Bytes] = []
+  for e in fxtrace.elements(r_member(r, "v")) ?? [] {
+    out.push(jsontext.b64_decode(fxtrace.unquote(e)))
   }
   out
 }
@@ -315,7 +392,7 @@ pub fn add(op: Str, a: Str, r: Str, at: Str) {
   }
   let n = count() + 1
   set_count(n)
-  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: 1, op: op, a: a, r: r, at: at}))
+  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: 1, op: op, a: a, r: r, at: if at.is_empty() { kept_at() } else { at }}))
 }
 
 /// Ends the recording (process.xo exit and entry.xo finish, through
@@ -329,7 +406,7 @@ pub fn finish(code: Int, error: Str) {
   if !recording() {
     return
   }
-  put(fxtrace.end_line(code, error))
+  put(fxtrace.end_line(code, if error.is_empty() { kept_error() } else { error }))
   set_mode(0)
   let fd = fd1() - 1
   set_fd1(0)
@@ -360,9 +437,18 @@ fn finish_replay(code: Int) {
       set_mode(MODE_REPLAY)
       diverge("the program ended with exit status ${code}; the recording ended with exit status ${want}")
     }
+    // the same error from main, when the recording kept one
+    let werr = fxtrace.unquote(fxtrace.member(fxtrace.members(end) ?? [], "error"))
+    if !werr.is_empty() && werr != kept_error() {
+      set_mode(MODE_REPLAY)
+      diverge("the program ended with the error `${kept_error()}`; the recording ended with `${werr}`")
+    }
   }
   stdio.flush()
-  stdio.eprint_real("xo replay: identical run: exit status ${code} (${i} effects)\n")
+  // as replay.go says it: the error main returned, then the status
+  let e = kept_error()
+  let how = if e.is_empty() { "" } else { "error: ${e}, " }
+  stdio.eprint_real("xo replay: identical run: ${how}exit status ${code} (${i} effects)\n")
 }
 
 /// A JSON string's text.

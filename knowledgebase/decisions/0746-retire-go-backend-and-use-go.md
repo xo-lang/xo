@@ -72,10 +72,10 @@ users do) and the website's documentation in the same change.
   only when std/rt is edited: TestStdRTBuildTags, TestStdRTNoHTTPDeps,
   TestRtProtoMarked.
 - Stage 3, the native recorder (task #725): part 1 is in, opt in with
-  `--backend=native` (decision 0350 "Stage 4, part 1 as built": 30
+  `--backend=native` (decision 0350 "Stage 4, part 1 as built": 41
   effect operations recorded and replayed natively on darwin/arm64 and
-  linux/arm64). The default stays the Go backend until open files, Net,
-  Proc, sleeps and the picks are recorded.
+  linux/arm64, open files among them since part 2). The default stays
+  the Go backend until Net, Proc, sleeps and the picks are recorded.
 - Missing from this decision's list until 2026-11-22, and needed before
   stage 4: native programs write no crash bundle (core 11.2, decision
   0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo

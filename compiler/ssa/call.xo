@@ -2554,6 +2554,11 @@ fn (var b: Builder) io_call(x: Expr, ci: check.CallInfo) -> Int? {
   }
   let fname = b.obj_name(fo)
   let key = "${rname}.${fname}"
+  // a deterministic build tells the recorder where the call is (decision
+  // 0350 stage 4, std/native/llrt fxrec.xo at): the effect's `at`
+  if b.m.det && (rname is "Fs" | "File" | "Clock" | "Rand" | "Env" | "Stdio" | "Net" | "Listener" | "Conn" | "ServerConn" | "Proc" | "Cmd" | "Child") && b.prelude_impl("llrt_fx_at") >= 0 {
+    b.llrt("fx_at", b.unit_t(), [b.const_str(b.pos_line(span))])
+  }
   if rname == "Fs" {
     // fsCall: the function fs_<name> of the native prelude
     if WAITS.contains(key) {

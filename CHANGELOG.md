@@ -9,7 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
-- `xo run --backend=native --record=FILE` records a run natively and `xo replay FILE` replays it natively (decision 0350 stage 4, in progress; task #725): clock, random, environment, standard input and file system calls by path so far (core 11.3 lists them); open files, the network, child processes and programs with tasks are not recorded yet, so `--record` with no backend still uses the Go backend.
+- `xo run --backend=native --record=FILE` records a run natively and `xo replay FILE` replays it natively (decision 0350 stage 4, in progress; task #725): clock, random, environment, standard input, file system calls by path and open files so far (core 11.3 lists them), each effect with its source line; the network, child processes and programs with tasks are not recorded yet, so `--record` with no backend still uses the Go backend.
 - Fix (`xo dev goldens`; task #731): a batch builder that is gone before the runner hands it a program says how it ended (`build: killed by signal 9: ... (write |1: broken pipe)`), not the pipe's error alone.
 - Fix (`xo dev edges`; task #735): the std graph (`--std`) of a program takes 2.7 s where it took 83 s (darwin/arm64, 557,629 edges, the same output): each edge's line numbers come from a table of line starts instead of reading the file from its start.
 - The Go backend is being retired (decision 0746 stage 1; task #721): std is no longer built or tested for `--backend=go`. A std module added or changed from here may be missing or out of date there. What to do: build with the native backend, the default.

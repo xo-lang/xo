@@ -250,9 +250,17 @@ means the Go backend until every effect is recorded.
   the same output with the same status; a file the program wrote is not
   written again; a changed trace and a trace cut short exit 3
   (cmd/xo TestRecordReplayNative).
-- Left: open files, Net, Proc, Clock.sleep and the picks, secrets,
-  `use c` calls, the end's error text, a location for every effect,
-  source hashes, then the default (stage 5). Crash bundles, XO_RING,
+- Part 2 (2026-11-22): open files (fs.open and ten file. operations;
+  a replay opens the null device so the program holds a real handle
+  that closes as one does, and every call on it is answered from the
+  trace); the end line keeps the error main returned (compiler/ssa
+  build.xo calls llrt_fx_main_error in a det build) and a replay says
+  and checks it; every effect carries its place (compiler/ssa call.xo
+  io_call calls llrt_fx_at with the position's constant before a
+  capability call of a det build; fxrec.xo keeps the constant's bytes'
+  address, no count taken). 41 operations.
+- Left: Net, Proc, Clock.sleep and the picks, file locks, secrets,
+  `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
 ### Stage 2 as built (2026-10-23)

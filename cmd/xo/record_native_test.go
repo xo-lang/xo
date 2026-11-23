@@ -20,7 +20,7 @@ import (
 func TestRecordReplayNative(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
-		t.Skip("builds three programs")
+		t.Skip("builds four programs")
 	}
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
@@ -72,8 +72,14 @@ func TestRecordReplayNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if !strings.Contains(lines[0], `"backend":"native"`) || !strings.Contains(lines[0], `"xotrace":1`) || lines[len(lines)-1] != `{"end":{"code":1}}` {
+	if !strings.Contains(lines[0], `"backend":"native"`) || !strings.Contains(lines[0], `"xotrace":1`) || !strings.HasPrefix(lines[len(lines)-1], `{"end":{"code":1,"error":"missing-`) || !strings.HasSuffix(lines[len(lines)-1], `.txt: no such file or directory"}}`) {
 		t.Fatalf("the trace's header and end:\n%s\n%s", lines[0], lines[len(lines)-1])
+	}
+	// every effect says where the program made it
+	for _, l := range lines[1 : len(lines)-1] {
+		if !strings.Contains(l, `"at":"main.xo:`) {
+			t.Errorf("an effect without its place in the program: %s", l)
+		}
 	}
 	for _, op := range []string{"env.get", "rand.int", "env.args", "clock.now", "rand.float", "rand.bytes", "fs.create_dir_all", "fs.write", "fs.rename", "fs.stat", "fs.read", "fs.read_dir"} {
 		if !strings.Contains(string(data), `"op":"`+op+`"`) {
@@ -85,7 +91,7 @@ func TestRecordReplayNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut := xo("replay", trace)
-	if code != 1 || out != recOut || !strings.Contains(errOut, "xo replay: identical run: exit status 1 (") {
+	if code != 1 || out != recOut || !strings.Contains(errOut, "xo replay: identical run: error: missing-") || !strings.Contains(errOut, ".txt: no such file or directory, exit status 1 (") {
 		t.Fatalf("replay: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out, recOut, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(work, "a")); err == nil {
@@ -107,7 +113,7 @@ func TestRecordReplayNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, errOut = xo("replay", short)
-	if code != 3 || !strings.Contains(errOut, "xo replay: diverged from short.xotrace after 2 effects: the program calls env.args(), but the trace has no more effects (it recorded 2)") {
+	if code != 3 || !strings.Contains(errOut, "xo replay: diverged from short.xotrace after 2 effects: the program calls env.args() at main.xo:4, but the trace has no more effects (it recorded 2)") {
 		t.Errorf("a short trace: exit %d, want 3 and the call it has no answer for\n%s", code, errOut)
 	}
 
@@ -122,6 +128,52 @@ func TestRecordReplayNative(t *testing.T) {
   os.fs.remove_all("${d}/copy")?
 }
 `)
+	// open files: the replay holds no file of the program's
+	files := write("files", `fn main(os: Os) ! {
+  let d = os.env.get("XO_REC_WORK").or_fault("set by the test")
+  let w = os.fs.create("${d}/f.txt")?
+  w.write(b"line one\nline two\nthird\n")?
+  w.sync()?
+  w.close()?
+  os.fs.append("${d}/f.txt", b"appended\n")?
+  let r = os.fs.open("${d}/f.txt")?
+  let first = r.read_line()? ?? "<end>"
+  let chunk = r.read(5)? ?? b""
+  let size = r.stat()?.size
+  let pos = r.seek(0, Whence.Start)?
+  var n = 0
+  while let Some(_) = r.read_line()? {
+    n += 1
+  }
+  let at = r.read_at(5, 3)? ?? b""
+  r.close()?
+  let rw = os.fs.open_rw("${d}/f.txt")?
+  rw.truncate(4)?
+  rw.write_at(0, b"L")?
+  rw.close()?
+  os.stdio.println("first ${first} chunk ${chunk.len()} size ${size} pos ${pos} lines ${n} at ${at.to_str() ?? "?"} after ${os.fs.read_text("${d}/f.txt")?} missing ${os.fs.open("${d}/none.txt").is_err()}")
+  os.fs.remove("${d}/f.txt")?
+}
+`)
+	trace3 := filepath.Join(dir, "files.xotrace")
+	code, recOut, recErr = xo("run", "--backend=native", "--record="+trace3, files)
+	if code != 0 || recOut != "first line one chunk 5 size 33 pos 0 lines 4 at one after Line missing true\n" {
+		t.Fatalf("run --record of a program with open files: exit %d\n%s\n%s", code, recOut, recErr)
+	}
+	data, _ = os.ReadFile(trace3)
+	for _, op := range []string{"fs.open", "file.write", "file.sync", "file.close", "file.read_line", "file.read", "file.stat", "file.seek", "file.read_at", "file.truncate", "file.write_at"} {
+		if !strings.Contains(string(data), `"op":"`+op+`"`) {
+			t.Errorf("the trace has no %s effect:\n%s", op, data)
+		}
+	}
+	code, out, errOut = xo("replay", trace3)
+	if code != 0 || out != recOut || !strings.Contains(errOut, "xo replay: identical run: exit status 0 (") {
+		t.Errorf("replay of a program with open files: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out, recOut, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(work, "f.txt")); err == nil {
+		t.Errorf("the replay made %s: a replay opens no file of the program's", filepath.Join(work, "f.txt"))
+	}
+
 	trace2 := filepath.Join(dir, "plain.xotrace")
 	code, recOut, recErr = xo("run", "--backend=native", "--record="+trace2, plain)
 	if code != 0 || !strings.HasPrefix(recOut, "shuffle [") {

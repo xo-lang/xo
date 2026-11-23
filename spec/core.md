@@ -4391,19 +4391,25 @@ call and its result, plus scheduler decisions.
   point); `xo replay` reads the backend from the trace's header and
   replays natively, answering each effect from the trace without doing
   it, and ends with `xo replay: identical run: exit status N (K effects)`
+  (`identical run: error: TEXT, exit status 1 (K effects)` when `main`
+  returned an error, which the trace's end keeps and a replay checks)
   or, with status 3, `xo replay: diverged from FILE after K effects:` and
-  the call that differs (the program's and the trace's, with the source
-  line where one is known) or the one the trace has no answer for.
+  the call that differs (the program's and the trace's, each with its
+  source line) or the one the trace has no answer for. Every effect
+  carries the place in the program that made it (`"at":"main.xo:12"`).
   Recorded so far: `Clock.now`; `Rand` (int, float, bool, bytes, and
   shuffle through them); `Env` (args, get, vars, program, hostname, and
   home through get); `Stdio` reads (read_line, read_bytes, read_all);
   `Fs` by path (read, write, stat, exists, read_dir, walk, rename,
   remove, remove_all, create_dir_all, create_temp, copy, mode, set_mode,
-  set_modified, symlink, read_link, disk_usage). Not yet, so a native
-  recording of a program that uses them is not faithful: open files
-  (`File`), `Net`, `Proc`, `Clock.sleep` and the scheduler's picks (a
-  program with tasks), secrets' redaction, `use c` calls, and the error
-  text in the trace's end. Until then no backend given still means the Go
+  set_modified, symlink, read_link, disk_usage, append); open files
+  (`Fs.open`, `create`, `open_append`, `open_rw`, `create_new`, and a
+  `File`'s read, read_at, read_line, write, write_at, seek, truncate,
+  stat, sync, close: a replay holds the null device in the file's place
+  and reads and writes nothing). Not yet, so a native recording of a
+  program that uses them is not faithful: `Net`, `Proc`, `Clock.sleep`
+  and the scheduler's picks (a program with tasks), file locks, secrets'
+  redaction, and `use c` calls. Until then no backend given still means the Go
   backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary

@@ -5040,10 +5040,171 @@ struct FileLock {
   mem: Int = 0
 }
 
+/// Where the capability call about to be made is (`main.xo:12`), for the
+/// effect it records (compiler/ssa call.xo io_call, a deterministic
+/// build only).
+fn llrt_fx_at(at: Str) { fxrec.at(at) }
+
+/// The error main returned, as printed (`error: TEXT`), for a
+/// recording's end line (compiler/ssa build.xo calls it in a
+/// deterministic build, before the exit).
+fn llrt_fx_main_error(msg: Str) { fxrec.main_error(msg) }
+
+// An open file, recorded and replayed (fxrec.xo; decision 0350 stage 4).
+// A replay opens the null device where the recording opened the file, so
+// the program holds a real handle that closes as one does, and every
+// call on it is answered from the trace: nothing is read from or written
+// to the recorded path. x is the path as the program gave it.
+
+fn file_open_fx(p: Str, mode: Int, x: Str) -> (rt.FsFile, Int) {
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.open", "[${fxrec.j_str(x)},${mode}]")
+    if st != 0 {
+      return (fsops.no_file(), st)
+    }
+    return (fsops.open_file("/dev/null", 0, x), sysio.status())
+  }
+  let h = fsops.open_file(p, mode, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add_st("fs.open", "[${fxrec.j_str(x)},${mode}]", st)
+  }
+  (h, st)
+}
+
+fn file_read_fx(h: rt.FsFile, max: Int, x: Str) -> (List[Bytes], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("file.read", "[${fxrec.j_str(x)},${max}]", "")
+    return (fxrec.r_chunks(r), fxrec.r_list_st(r))
+  }
+  let l = fsops.file_read(h, max, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("file.read", "[${fxrec.j_str(x)},${max}]", fxrec.j_chunks(l, st), "")
+  }
+  (l, st)
+}
+
+fn file_read_at_fx(h: rt.FsFile, offset: Int, max: Int, x: Str) -> (List[Bytes], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("file.read_at", "[${fxrec.j_str(x)},${offset},${max}]", "")
+    return (fxrec.r_chunks(r), fxrec.r_list_st(r))
+  }
+  let l = fsops.file_read_at(h, offset, max, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("file.read_at", "[${fxrec.j_str(x)},${offset},${max}]", fxrec.j_chunks(l, st), "")
+  }
+  (l, st)
+}
+
+fn file_read_line_fx(h: rt.FsFile, x: Str) -> (List[Str], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("file.read_line", "[${fxrec.j_str(x)}]", "")
+    var out: List[Str] = []
+    for b in fxrec.r_chunks(r) {
+      out.push(rt.rs_append_bytes("", b, 0, b.len(), 0))
+    }
+    return (out, fxrec.r_list_st(r))
+  }
+  let l = fsops.file_read_line(h, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    var bs: List[Bytes] = []
+    for t in l {
+      bs.push(t.bytes())
+    }
+    fxrec.add("file.read_line", "[${fxrec.j_str(x)}]", fxrec.j_chunks(bs, st), "")
+  }
+  (l, st)
+}
+
+fn file_seek_fx(h: rt.FsFile, offset: Int, whence: Int, x: Str) -> (List[Int], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("file.seek", "[${fxrec.j_str(x)},${offset},${whence}]", "")
+    return (fxrec.r_ints(fxrec.r_member(r, "n")), fxrec.r_list_st(r))
+  }
+  let l = fsops.file_seek(h, offset, whence, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("file.seek", "[${fxrec.j_str(x)},${offset},${whence}]", "{\"st\":${st},\"n\":${fxrec.j_ints(l)}}", "")
+  }
+  (l, st)
+}
+
+fn file_stat_fx(h: rt.FsFile, x: Str) -> (List[Int], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("file.stat", "[${fxrec.j_str(x)}]", "")
+    return (fxrec.r_ints(fxrec.r_member(r, "n")), fxrec.r_list_st(r))
+  }
+  let l = fsops.file_stat(h, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("file.stat", "[${fxrec.j_str(x)}]", "{\"st\":${st},\"n\":${fxrec.j_ints(l)}}", "")
+  }
+  (l, st)
+}
+
+fn file_write_fx(h: rt.FsFile, data: Bytes, x: Str) -> Int {
+  if fxrec.replaying() {
+    return fxrec.next_st("file.write", "[${fxrec.j_str(x)},${data.len()}]")
+  }
+  let st = fsops.file_write(h, data, x)
+  if fxrec.recording() {
+    fxrec.add_st("file.write", "[${fxrec.j_str(x)},${data.len()}]", st)
+  }
+  st
+}
+
+fn file_write_at_fx(h: rt.FsFile, offset: Int, data: Bytes, x: Str) -> Int {
+  if fxrec.replaying() {
+    return fxrec.next_st("file.write_at", "[${fxrec.j_str(x)},${offset},${data.len()}]")
+  }
+  let st = fsops.file_write_at(h, offset, data, x)
+  if fxrec.recording() {
+    fxrec.add_st("file.write_at", "[${fxrec.j_str(x)},${offset},${data.len()}]", st)
+  }
+  st
+}
+
+fn file_truncate_fx(h: rt.FsFile, size: Int, x: Str) -> Int {
+  if fxrec.replaying() {
+    return fxrec.next_st("file.truncate", "[${fxrec.j_str(x)},${size}]")
+  }
+  let st = fsops.file_truncate(h, size, x)
+  if fxrec.recording() {
+    fxrec.add_st("file.truncate", "[${fxrec.j_str(x)},${size}]", st)
+  }
+  st
+}
+
+fn file_sync_fx(h: rt.FsFile, x: Str) -> Int {
+  if fxrec.replaying() {
+    return fxrec.next_st("file.sync", "[${fxrec.j_str(x)}]")
+  }
+  let st = fsops.file_sync(h, x)
+  if fxrec.recording() {
+    fxrec.add_st("file.sync", "[${fxrec.j_str(x)}]", st)
+  }
+  st
+}
+
+fn file_close_fx(h: rt.FsFile, x: Str) -> Int {
+  if fxrec.replaying() {
+    // the placeholder is closed for real; the status is the recorded one
+    let _c = fsops.file_close(h, x)
+    return fxrec.next_st("file.close", "[${fxrec.j_str(x)}]")
+  }
+  let st = fsops.file_close(h, x)
+  if fxrec.recording() {
+    fxrec.add_st("file.close", "[${fxrec.j_str(x)}]", st)
+  }
+  st
+}
+
 fn fs_open_mode(f: Fs, p: Str, mode: Int) -> File ! FsErr {
   let op = fs_check(f, p, mode != 0)?
-  let h = fsops.open_file(op, mode, p)
-  let st = sysio.status()
+  let (h, st) = file_open_fx(op, mode, p)
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -5130,8 +5291,7 @@ fn file_read(f: File, max: Int) -> Bytes? ! FsErr {
   if max <= 0 {
     return Some(b"")
   }
-  let l = fsops.file_read(f.h, max, f.path)
-  let st = sysio.status()
+  let (l, st) = file_read_fx(f.h, max, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5173,8 +5333,7 @@ fn file_read_at(f: File, offset: Int, max: Int) -> Bytes? ! FsErr {
 }
 
 fn file_read_at_piece(f: File, offset: Int, max: Int) -> Bytes? ! FsErr {
-  let l = fsops.file_read_at(f.h, offset, max, f.path)
-  let st = sysio.status()
+  let (l, st) = file_read_at_fx(f.h, offset, max, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5183,8 +5342,7 @@ fn file_read_at_piece(f: File, offset: Int, max: Int) -> Bytes? ! FsErr {
 
 fn file_read_line(f: File) -> Str? ! FsErr {
   file_state(f, false)?
-  let l = fsops.file_read_line(f.h, f.path)
-  let st = sysio.status()
+  let (l, st) = file_read_line_fx(f.h, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5196,7 +5354,7 @@ fn file_read_line(f: File) -> Str? ! FsErr {
 
 fn file_write(f: File, data: Bytes) -> () ! FsErr {
   file_state(f, true)?
-  let st = fsops.file_write(f.h, data, f.path)
+  let st = file_write_fx(f.h, data, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5210,7 +5368,7 @@ fn file_write_at(f: File, offset: Int, data: Bytes) -> () ! FsErr {
   if f.append {
     return Err(FsErr.Io(path: f.path, msg: "invalid use of write_at on a file opened with open_append"))
   }
-  let st = fsops.file_write_at(f.h, offset, data, f.path)
+  let st = file_write_at_fx(f.h, offset, data, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5228,8 +5386,7 @@ fn file_seek(f: File, offset: Int, whence: Whence) -> Int ! FsErr {
     Whence.Current => 1
     Whence.End => 2
   }
-  let l = fsops.file_seek(f.h, offset, w, f.path)
-  let st = sysio.status()
+  let (l, st) = file_seek_fx(f.h, offset, w, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5241,7 +5398,7 @@ fn file_truncate(f: File, size: Int) -> () ! FsErr {
   if size < 0 {
     return Err(FsErr.Io(path: f.path, msg: "negative size"))
   }
-  let st = fsops.file_truncate(f.h, size, f.path)
+  let st = file_truncate_fx(f.h, size, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5254,8 +5411,7 @@ fn file_stat(f: File) -> FileInfo ! FsErr {
   if fsops.file_closed(f.h) {
     return Err(FsErr.Io(path: f.path, msg: "file already closed"))
   }
-  let l = fsops.file_stat(f.h, f.path)
-  let st = sysio.status()
+  let (l, st) = file_stat_fx(f.h, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5269,7 +5425,7 @@ fn file_sync(f: File) -> () ! FsErr {
   if fsops.file_closed(f.h) {
     return Err(FsErr.Io(path: f.path, msg: "file already closed"))
   }
-  let st = fsops.file_sync(f.h, f.path)
+  let st = file_sync_fx(f.h, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }
@@ -5333,7 +5489,7 @@ fn file_copy_from(f: File, src: Stream) -> Int ! CopyErr[NetErr, FsErr] uses net
 }
 
 fn file_close(f: File) -> () ! FsErr {
-  let st = fsops.file_close(f.h, f.path)
+  let st = file_close_fx(f.h, f.path)
   if st != 0 {
     return Err(fs_err(st, f.path))
   }

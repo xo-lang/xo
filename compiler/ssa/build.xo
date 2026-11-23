@@ -3791,6 +3791,11 @@ fn (var b: Builder) main_wrapper(mf: Int, et: Int) {
   let e = b.add(Op.Payload, b.m.types[rt].variants[ei].fields[0].ty, Aux.P(tag: ei, field: 0), [r])
   let msg = b.append_display(b.const_str("error: "), e, et)
   b.eprintln_rt(msg)
+  // a recording's end keeps the error's text (decision 0350 stage 4,
+  // std/native/llrt fxrec.xo): only a deterministic build records
+  if b.m.det && b.prelude_impl("llrt_fx_main_error") >= 0 {
+    b.llrt("fx_main_error", b.unit_t(), [msg])
+  }
   b.print_trace(b.err_trace(r, ei))
   b.exit_rt(b.cint(1))
   if !b.is_dead() {
