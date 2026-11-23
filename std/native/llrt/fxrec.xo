@@ -351,6 +351,29 @@ pub fn j_net(st: Int, msg: Str) -> Str {
 /// The number of effects made so far.
 pub fn made() -> Int { count() }
 
+/// Texts that may hold any bytes (a command's output), each as base64:
+/// ["<base64>",...].
+pub fn j_texts(l: List[Str]) -> Str {
+  var out = "["
+  for i in 0..l.len() {
+    if i > 0 {
+      out += ","
+    }
+    out = jsontext.append_b64(out, l[i].bytes())
+  }
+  out + "]"
+}
+
+/// Recorded texts (j_texts), their bytes as they were.
+pub fn r_texts(r: Str) -> List[Str] {
+  var out: List[Str] = []
+  for e in fxtrace.elements(r) ?? [] {
+    let b = jsontext.b64_decode(fxtrace.unquote(e))
+    out.push(rt.rs_append_bytes("", b, 0, b.len(), 0))
+  }
+  out
+}
+
 /// A JSON array of integers.
 pub fn j_ints(l: List[Int]) -> Str {
   var out = "["

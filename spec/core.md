@@ -4419,8 +4419,12 @@ call and its result, plus scheduler decisions.
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: `Proc`, file locks,
-  secrets' redaction, `use c` calls, and of `Net` what is below.
+  program that uses them is not faithful: of `Proc` what is below, file
+  locks, secrets' redaction, `use c` calls, and of `Net` what is below.
+  A command run to its end is recorded (`Proc.run`, a `Cmd`'s `output`
+  and `run`, a pipeline: its exit status, output and usage), and a
+  replay starts no process; a spawned `Child`, `kill`, `notify` and
+  the process's own ids and usage are not yet.
   `Clock.sleep` waits again in a replay (for the recorded task, not for
   the time). `Net` over TCP is recorded: `listen` (with the address it
   got), `Listener.accept`, `dial`, and a connection's `read` (its bytes)

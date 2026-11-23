@@ -439,3 +439,73 @@ func TestRecordReplayNativeNet(t *testing.T) {
 		t.Errorf("a replay of a trace whose read returns other bytes: exit %d, want the trace's bytes printed\n%s%s", code, out.String(), errOut.String())
 	}
 }
+
+// TestRecordReplayNativeProc: commands run to their end are recorded and
+// replayed (task #725): a replay starts no process (the file a command
+// made is not made again) and hands back the recorded exit status,
+// output with any bytes in it, and the failure of a command that is not
+// there.
+func TestRecordReplayNativeProc(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	work := filepath.Join(dir, "work")
+	src := filepath.Join(dir, "cmds")
+	for _, d := range []string{work, src} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setenv(t, "XO_REC_WORK", work)
+	prog := `fn main(os: Os) ! {
+  let d = os.env.get("XO_REC_WORK").or_fault("set by the test")
+  let out = os.proc.cmd("sh", ["-c", "echo out; echo err 1>&2; echo $$; exit 3"]).output()?
+  os.stdio.println("code ${out.code} stdout ${(out.stdout.to_str() ?? "?").replace("\n", " ")}stderr ${(out.stderr.to_str() ?? "?").trim()}")
+  let code = os.proc.cmd("sh", ["-c", "touch ${d}/ran; exit 0"]).run()?
+  os.stdio.println("run ${code}")
+  let r = os.proc.run("sh", ["-c", "printf 'a\\0b'"])?
+  os.stdio.println("bytes ${r.stdout.len()}")
+  match os.proc.cmd("no-such-command-725", []).output() {
+    Ok(_) => os.stdio.println("ran nothing?")
+    Err(e) => os.stdio.println("missing: ${e}")
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "cmds.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !regexp.MustCompile(`^code 3 stdout out [0-9]+ stderr err\nrun 0\nbytes 3\nmissing: `).MatchString(rec) {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	ran := filepath.Join(work, "ran")
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatalf("the recorded run did not run its second command: %v", err)
+	}
+	if data, _ := os.ReadFile(trace); strings.Count(string(data), `"op":"proc.exec"`) != 3 {
+		t.Errorf("the trace has %d proc.exec effects, want 3 (the missing command fails before one is made? then 3 with it is wrong):\n%s", strings.Count(string(data), `"op":"proc.exec"`), data)
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	// the same shell's process number printed again says the output is the trace's
+	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0 (") {
+		t.Fatalf("replay: exit %d\n%srecorded:\n%s%s", code, out.String(), rec, errOut.String())
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Errorf("the replay ran a command: %s is there again", ran)
+	}
+}

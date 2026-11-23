@@ -308,7 +308,14 @@ means the Go backend until every effect is recorded.
   a pick first; the forced picks then say who runs. Known gap: such a
   call's "at" is the place of the last capability call made before it
   ended, not its own.
-- Left: Proc, the rest of Net (lookup, datagrams, deadlines and
+- Part 5a (2026-11-22): commands run to their end. They all pass one
+  function of the native prelude (proc_exec: Proc.run, Cmd.output,
+  Cmd.run, a pipeline), so one hook records `proc.exec` with the
+  runtime's whole answer (status, exit code, stdout, stderr, usage; each
+  as base64, a command's output is any bytes) and a replay returns it
+  and starts no process. The call parks, so its replay rests on part
+  4's waiting.
+- Left: a spawned Child, kill, notify; the rest of Net (lookup, datagrams, deadlines and
   addresses of a stand-in), file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.

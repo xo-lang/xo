@@ -6616,8 +6616,18 @@ fn proc_outcome(r: List[Str]) -> ProcOutput ! ProcErr {
 /// no command, or std/rt's fakeProc output, runTerm, and pipeline.
 fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int) -> List[Str] {
   if !testworld.fake(testworld.REAL_PROC) {
+    // a command run to its end, recorded and replayed (fxrec.xo; decision
+    // 0350 stage 4): its outcome, exit status, output and usage as the
+    // runtime gave them; a replay starts no process
+    if fxrec.replaying() {
+      return fxrec.r_texts(fxrec.next("proc.exec", "[${fxrec.j_strs(spec)},${input.len()},${mode}]", ""))
+    }
     // std/native/llrt/proc.xo (work item B25)
-    return proc.exec(spec, input, has_input, mode)
+    let r = proc.exec(spec, input, has_input, mode)
+    if fxrec.recording() {
+      fxrec.add("proc.exec", "[${fxrec.j_strs(spec)},${input.len()},${mode}]", fxrec.j_texts(r), "")
+    }
+    return r
   }
   if rt.fs_canceled() {
     return ["3", ""]
