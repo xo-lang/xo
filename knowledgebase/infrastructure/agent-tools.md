@@ -1819,7 +1819,10 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   caller that still exists to the new host, each git bundle after a
   top-up bundle of the prerequisite commits that host lacks (fetched
   into /work/priv as xo, `offload.sh --fetch-bundle`); log lines say
-  "moved run: put ...". A job that needs other host 2 state (a commit it
+  "moved run: put ...". A caller keeps each file it put until its run
+  ends, since a file gone by then is skipped (offload-gate.sh removed
+  its bundle right after the put, so its moved runs failed "the bundle
+  did not fetch", task #798). A job that needs other host 2 state (a commit it
   checked with --has-commit and sent no bundle for, files a job made
   there) sets OFF_PIN=1. Over the cap, resubmit by hand with
   OFFLOAD_ENV=offload.env OFF_LANE=arm64 (decision #329).
