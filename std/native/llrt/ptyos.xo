@@ -5,13 +5,16 @@
 // /dev/ptmx with TIOCPTYGRANT, TIOCPTYUNLK and TIOCPTYGNAME; Linux's
 // /dev/ptmx with TIOCSPTLCK and TIOCGPTN; FreeBSD's posix_openpt(2) and
 // TIOCGPTN), the window size (TIOCGWINSZ, TIOCSWINSZ), raw mode (the
-// flags of cfmakeraw), and reads and writes on the poller. proc.xo's
+// flags of cfmakeraw), and reads and writes on the poller (a Linux read
+// with no deadline waits in the kernel instead: kread). proc.xo's
 // spawn makes the slave the controlling terminal of a child (flag 32).
 // Windows opens a ConPTY instead (the W section at the end).
 use native/llrt/darwin
 use native/llrt/heapblk
 use native/llrt/linux
+use native/llrt/obj
 use native/llrt/poll
+use native/llrt/pool
 use native/llrt/process
 use native/llrt/raw
 use native/llrt/sock
@@ -34,7 +37,13 @@ const PT_RDL = 32
 const PT_SAVED = 40
 const PT_TIO = 48
 const PT_SLAVE = 120
-const PT_SIZE = 128
+// kread's waiters (the count, KW_CLOSING once close ran) and the poller
+// record a close left to the last of them to free
+const PT_KW = 128
+const PT_KPD = 136
+const PT_SIZE = 144
+const KW_CLOSING = 1099511627776
+const SEQ_CST = 4
 
 const RDL_PAST = -1
 
@@ -263,6 +272,13 @@ pub fn read(h: rt.PtyFile, a: Int, n: Int) -> Int {
     if dl == RDL_PAST {
       return TIMEOUT
     }
+    if dl == 0 && l == 1 {
+      let k = kread(p, fd, a, n, eagain, eio)
+      if k != KW_BACK {
+        return k
+      }
+      continue
+    }
     let w = poll.pd_wait(pd, false, dl)
     if w == poll.CANCELED {
       return CANCELED
@@ -273,6 +289,119 @@ pub fn read(h: rt.PtyFile, a: Int, n: Int) -> Int {
   }
   END
 }
+
+/// A Linux read with no deadline waits in the kernel, as creack's
+/// blocking master does (task #739): ppoll(2) for POLLIN in KW_SLICE_NS
+/// slices, the worker's slot handed off while it blocks (pool.c_enter,
+/// decision 0675), so the data wakes this thread itself and no poller
+/// wake or thread switch comes between cat's echo and the read. Between
+/// slices it looks for a cancel, a close, and a deadline that a
+/// set_read_deadline put (then KW_BACK: the poller path takes the read),
+/// and reads once ppoll says so. It returns what read does. While it
+/// waits and reads it counts in PT_KW, and a close leaves the descriptor
+/// open (the poller record unfreed) until the last one leaves: ppoll on
+/// a number closed under it answers POLLNVAL and the read after it
+/// failed with EBADF, or read another file opened under the number
+/// (task #739: "close ends a read waiting in another task" failed 3 of 3
+/// on linux/arm64 host 2), and the poller frees a closed record at its
+/// next round whatever its operations.
+fn kread(p: Int, fd: Int, a: Int, n: Int, eagain: Int, eio: Int) -> Int {
+  if !kw_enter(p) {
+    return END
+  }
+  let r = kread_in(p, fd, a, n, eagain, eio)
+  kw_leave(p)
+  r
+}
+
+fn kread_in(p: Int, fd: Int, a: Int, n: Int, eagain: Int, eio: Int) -> Int {
+  while true {
+    if poll.canceled() {
+      return CANCELED
+    }
+    if ld(p, PT_FD) != fd {
+      return END
+    }
+    if ld(p, PT_RDL) != 0 {
+      return KW_BACK
+    }
+    let r = linux.read_at(fd, a, n)
+    if r > 0 {
+      return r
+    }
+    if r == 0 || r == -eio {
+      return END
+    }
+    if r != -eagain && r != -4 {
+      return -100 + r
+    }
+    if r == -eagain {
+      // the thread's scratch: nothing else runs on this thread until
+      // ppoll returns
+      let s = obj.scratch()
+      rt.mem_store(s, 0, fd, 4)
+      rt.mem_store(s, 4, 1, 2)
+      rt.mem_store(s, 6, 0, 2)
+      rt.mem_store(s, 8, 0, 8)
+      rt.mem_store(s, 16, KW_SLICE_NS, 8)
+      pool.c_enter()
+      sock.ppoll(s, 1, s + 8)
+      pool.c_leave()
+    }
+  }
+  END
+}
+
+/// kread's answer when a deadline was set while it waited.
+const KW_BACK = -4
+
+/// A kread starts: false once close ran.
+fn kw_enter(p: Int) -> Bool {
+  let w = p + PT_KW
+  while true {
+    let v = rt.slot_load(w, 0, SEQ_CST)
+    if v & KW_CLOSING != 0 {
+      return false
+    }
+    if rt.slot_cas(w, 0, v, v + 1, SEQ_CST) {
+      return true
+    }
+  }
+  false
+}
+
+/// A kread ends; the last one out after a close frees the poller record
+/// (which closes the descriptor).
+fn kw_leave(p: Int) {
+  let w = p + PT_KW
+  while true {
+    let v = rt.slot_load(w, 0, SEQ_CST)
+    if rt.slot_cas(w, 0, v, v - 1, SEQ_CST) {
+      if v - 1 == KW_CLOSING {
+        poll.pd_free(ld(p, PT_KPD))
+      }
+      return
+    }
+  }
+}
+
+/// close's side: marks the record closing and frees pd now when no kread
+/// runs, else leaves it to the last one (kw_leave).
+fn kw_close(p: Int, pd: Int) {
+  st(p, PT_KPD, pd)
+  let w = p + PT_KW
+  while true {
+    let v = rt.slot_load(w, 0, SEQ_CST)
+    if rt.slot_cas(w, 0, v, v | KW_CLOSING, SEQ_CST) {
+      if v == 0 {
+        poll.pd_free(pd)
+      }
+      return
+    }
+  }
+}
+
+const KW_SLICE_NS = 10000000
 
 fn rdl_passed(p: Int) -> Bool {
   let dl = ld(p, PT_RDL)
@@ -499,8 +628,9 @@ pub fn free(p: Int) {
   if pd != 0 {
     // the poller's record owns fd: pd_close closes it now, or at the end
     // of the read still running. A second close here closed whatever
-    // another task had opened under the number in between (task #705)
-    poll.pd_free(pd)
+    // another task had opened under the number in between (task #705);
+    // a read waiting in the kernel frees it as it leaves (kw_close)
+    kw_close(p, pd)
     return
   }
   close_raw(fd)

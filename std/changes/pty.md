@@ -1,5 +1,16 @@
 # std/pty changes
 
+## 2026-11-22: perf: a Linux read with no deadline waits in the kernel
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #739 (xw decision #298 option B: std/pty's echo against creack/pty's default, a blocking master, 1.18 to 1.46 of Go)
+- Go reference: creack/pty v1.1.24's default master (its ioctls call os.File.Fd, which leaves reads blocking in read(2))
+- Test: "a deadline set while a read waits ends the read" (std/pty_test.xo) with the close and cancel tests, which a kernel wait must still end ("close ends a read waiting in another task" failed 3 of 3 with `--real` on linux/arm64 before the read held the descriptor)
+- Shipped in: not yet released
+
+On Linux a `Pty.read` with no deadline that finds nothing now waits in ppoll(2) for the master in 10 ms slices, the worker's slot handed off while it blocks (decision 0675), instead of parking on the poller: the echo wakes the reading thread itself, with no poller wake or thread switch in between. Between slices it ends on a close or a cancel and goes back to the poller once a deadline is set. `xo bench --ab` on linux/arm64 host 1, bench/perf/pty echo (20,000 round trips through /bin/cat): wall 1244 to 1093 ms (0.879, 95% interval 0.821 to 0.893), CPU 611.1 to 341.9 ms (0.559). The wait and the read after it hold the descriptor open (a close in another task frees it as the last reader leaves): a close under a ppoll otherwise made the next read fail with EBADF on linux/arm64. On linux/amd64, 10 rounds: 2,316 to 2,481 ms, against main's 2,679 to 2,958 and creack/pty's 2,373 to 2,538.
+
 ## 2026-11-22: perf: Linux starts a child without copying the parent's page tables
 
 - Kind: perf

@@ -189,6 +189,26 @@ test "close ends a read waiting in another task" uses (proc, clock) {
   let _w = c.wait().ignore_err("killed: its status is not the point")
 }
 
+// a read with no deadline waits in the kernel on Linux (task #739): a
+// deadline another task sets meanwhile still ends it
+test "a deadline set while a read waits ends the read" uses (proc, clock) {
+  let (p, c) = start(os.proc, os.proc.cmd("/bin/sleep", ["10"]))?
+  let t0 = os.clock.now()
+  let got = scope s {
+    let _setter = s.spawn(fn() -> () ! ProcErr {
+      os.clock.sleep(100ms)
+      p.set_read_deadline(os.clock, Some(os.clock.now()))
+      Ok(())
+    })
+    p.read(16)
+  }
+  expect(got) == Err(ProcErr.Timeout)
+  expect(os.clock.now() - t0 < 5s)
+  c.kill()
+  let _w = c.wait().ignore_err("killed: its status is not the point")
+  p.close()
+}
+
 test "a read's max is 0 to 1 MiB" uses proc {
   let (p, _path) = open(os.proc)?
   expect(p.read(1048577)) == Err(ProcErr.Io("read: max 1048577 is not 0 to 1048576"))
