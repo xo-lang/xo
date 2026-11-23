@@ -68,3 +68,5 @@ CLAUDE.local.md
 # publish.sh's leftover check refuses (2026-11-08)
 /internal/stdtest/grpcref/grpcref
 /stability/harness/harness
+# XO_PROF raw CPU profiles (f3c618947a committed one at the root)
+*.xoraw
