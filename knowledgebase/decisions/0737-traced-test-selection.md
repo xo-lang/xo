@@ -1,10 +1,9 @@
 # 0737: traced test selection for program and compiler tests
 
-Status: Proposed (owner, 2026-11-21: "yes" to claiming the ADR and filing
-steps 1 and 2; the design below is a stub, to be filled after step 1's
-measurement). Builds on 0125 (definition hashes), 0267 and 0701 (test
-selection by names), 0439 (test result cache), 0350 (deterministic runs),
-0382 (per function passes) and 0657 (golden selection by built binaries).
+Status: Accepted (owner, 2026-11-22, xw ask #264: steps 2 and 3; step 2,
+#610, is on main as 06c3521b21; step 3, traces, is task #678). Earlier:
+Proposed (owner, 2026-11-21: "yes" to claiming the ADR and filing steps
+1 and 2).
 
 ## Context
 
@@ -40,7 +39,7 @@ Builds are path independent (three goldens built from two directories gave
 identical binaries on the native and LLVM backends, 2026-11-22), so a
 tier's new checkout path does not change a binary.
 
-## Decision (proposed, in steps)
+## Decision (in steps)
 
 1. Measure: for the commit pairs of the last 10 tiers, build every golden
    (arm64, llvm, amd64) and every std module test binary with both xos and
