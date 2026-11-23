@@ -70,8 +70,12 @@ func TestRuntimeHeapIdle(t *testing.T) {
 			if !regexp.MustCompile(`(?m)^reuse ok$`).MatchString(string(out)) {
 				t.Errorf("the second burst, on the pages given back, read wrong:\n%s", out)
 			}
-			if after-before > 8*1024 {
-				t.Errorf("after three idle periods VmRSS is %d KiB over its value before the burst (want at most 8192): the free lists kept the burst", after-before)
+			// 12 MiB (task #685): host 2 left 4.7 to 7.7 MB in 28 runs (8 quiet, 8
+			// beside 36 spinning shells, 12 as 4 copies at once), resident pages
+			// of the heap's 4 MiB chunks (smaps), against 8 MiB before; the burst
+			// is 35 to 118 MB, and task #310's lists kept tens of MB
+			if after-before > 12*1024 {
+				t.Errorf("after three idle periods VmRSS is %d KiB over its value before the burst (want at most 12288): the free lists kept the burst", after-before)
 			}
 		})
 	}
@@ -81,7 +85,7 @@ func TestRuntimeHeapIdle(t *testing.T) {
 // sixteen tasks at once free a little under a magazine in each of 64
 // prefixed classes, so the blocks stay on many workers' records' free
 // lists, then the program idles three age pass periods; the resident set
-// must come back to within 8 MB of its value before the burst. Before
+// must come back to within 12 MB of its value before the burst (task #685). Before
 // task #310 the sweep read only the central lists and the claiming
 // worker's record, and the other records kept the burst (the stress
 // programs of std/sse, amqptest, grpcreflect and otlp grew 20 to 120%
