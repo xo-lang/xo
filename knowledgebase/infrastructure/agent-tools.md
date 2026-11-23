@@ -1795,15 +1795,25 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   (HEAVY_LANE_ENV) and heavyd's log says "moved from SPEC to LANE".
   Without OFF_MOVABLE a job waits on its own lane as before.
 - Overflow to host 1 (task #784, owner 2026-11-23, xw decision #328):
-  while every pass3 and pass4 host is DOWN (Docker off), a movable
-  (OFF_MOVABLE or OFF_CARRY) plain lease that has waited 2 minutes
+  while every pass3 and pass4 host is DOWN (Docker off), a plain lease
+  (any but OFF_PIN=1, a tier step with OFF_CONT set, exclusive, memory,
+  half or -parent; #786 made it default-on) that has waited 2 minutes
   (HEAVYD_OVERFLOW_MIN, 0 off) on pass2 with all its slots busy may start
   on host 1's arm64 lane (offload.env); heavyd's log says "overflow from
   SPEC to arm64". Timing keeps priority: a waiting exclusive or half lease
   on host 1 (ab-host.sh) blocks it, and host 1's 45-minute cap on a plain
   lease's -max (#379) applies. It stops by itself once a pass3 or pass4
-  host answers. A gate or job whose bundle went to host 2 is not movable:
-  resubmit it with OFFLOAD_ENV=offload.env OFF_LANE=arm64 (decision #329).
+  host answers. A moved run finds its caller's files: offload.sh --put
+  records each file in a puts ledger (~/xo-lead/locks/puts/PGID, the
+  caller's process group, kept a day), and a run heavyd started on
+  another host than OFFLOAD_ENV first puts every recorded file of that
+  caller that still exists to the new host, each git bundle after a
+  top-up bundle of the prerequisite commits that host lacks (fetched
+  into /work/priv as xo, `offload.sh --fetch-bundle`); log lines say
+  "moved run: put ...". A job that needs other host 2 state (a commit it
+  checked with --has-commit and sent no bundle for, files a job made
+  there) sets OFF_PIN=1. Over the cap, resubmit by hand with
+  OFFLOAD_ENV=offload.env OFF_LANE=arm64 (decision #329).
   HEAVYD_OVERFLOW_FROM, _WHEN_DOWN and _TO set the lanes. Last verified: 2026-11-23
   `OFF_CARRY=LOCAL:REMOTE[,LOCAL:REMOTE...]` makes a job movable and puts
   each file to the host the lease lands on, inside the lease (a bundle
