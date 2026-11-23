@@ -5,4 +5,5 @@ require golang.org/x/term v0.48.0
 - - open
 - - size
 - - echo
+- - diag_echo_blocking
 - - spawn

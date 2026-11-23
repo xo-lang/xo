@@ -4,7 +4,10 @@
 // and reads back the size of one pty 200,000 times; `echo` writes 20,000
 // chunks of 256 bytes to /bin/cat on a raw pty and reads each back; `spawn`
 // starts true on a new pty and waits for it 300 times; `none` is the
-// setup alone. Usage: `<program> none|open|size|echo|spawn`. Prints
+// setup alone. `diag_echo_blocking` is echo again, a diagnostic row: its
+// twin keeps creack's blocking master, where echo's twin restores
+// O_NONBLOCK as std/pty has it (xw decision #298). Usage:
+// `<program> none|open|size|echo|diag_echo_blocking|spawn`. Prints
 // `<workload> <checksum>`; the twin prints the same.
 use std/pty
 
@@ -25,7 +28,7 @@ fn main(os: Os) ! uses (stdio, env, proc) {
       sum += p.size()?.cols
     }
     p.close()
-  } else if w == "echo" {
+  } else if w == "echo" || w == "diag_echo_blocking" {
     let (p, c) = pty.start(os.proc, os.proc.cmd("/bin/cat"), pty.Attach.All, Some(pty.Size{rows: 24, cols: 80}))?
     p.set_raw(true)?
     var chunk = BytesBuilder.new()

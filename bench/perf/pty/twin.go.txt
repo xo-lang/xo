@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 
 	"github.com/creack/pty"
 	"golang.org/x/term"
@@ -47,12 +48,24 @@ func main() {
 		}
 		t.Close()
 		m.Close()
-	case "echo":
+	case "echo", "diag_echo_blocking":
 		cmd := exec.Command("/bin/cat")
 		m, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
 		must(err)
 		_, err = term.MakeRaw(int(m.Fd()))
 		must(err)
+		if w == "echo" {
+			// like for like (xw decision #298): std/pty's master is
+			// nonblocking on Xo's poller, and creack's Fd() calls left m
+			// blocking (a read is a thread's blocked read(2)); dup it, set
+			// O_NONBLOCK and wrap it so Go's poller serves it too. The
+			// diag_echo_blocking row keeps creack's blocking default.
+			nfd, err := syscall.Dup(int(m.Fd()))
+			must(err)
+			must(syscall.SetNonblock(nfd, true))
+			m.Close()
+			m = os.NewFile(uintptr(nfd), "ptmx")
+		}
 		data := make([]byte, 256)
 		for i := range data {
 			data[i] = byte(32 + i%90)
