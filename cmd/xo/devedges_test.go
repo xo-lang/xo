@@ -237,9 +237,12 @@ func TestDevEdgesStdGraphSameForEveryProgram(t *testing.T) {
 	// edges). The budget is the command's own CPU time, user and system:
 	// its wall time was 33.6 s on a 12 core host running six test packages
 	// at once (2026-11-22), over a 30 s wall budget this test first had,
-	// with nothing wrong. The command is single threaded, so 20 s of CPU
-	// is a quarter of what the slow version took and seven times what
-	// the fast one takes.
+	// with nothing wrong. The command is single threaded, but its CPU
+	// time moves with the machine's load too, less than its wall time:
+	// on that host it is 2.7 s alone and was 15.0, 5.8, 3.4, 6.2 and 5.0 s
+	// while the whole short run went beside it (it holds 2.5 GB, and the
+	// memory is shared). 60 s is under the 80 s the slow version took on
+	// an idle machine and four times the most seen under load.
 	cli, err := xoCommand()
 	if err != nil {
 		t.Skip(err)
@@ -258,8 +261,8 @@ func TestDevEdgesStdGraphSameForEveryProgram(t *testing.T) {
 		}
 		edges = append(edges, f)
 	}
-	if cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime(); cpu > 20*time.Second {
-		t.Errorf("xo dev edges --std took %v of CPU for %d edges, over the 20 s budget (2.6 s when this was written)", cpu.Round(time.Millisecond), len(edges))
+	if cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime(); cpu > 60*time.Second {
+		t.Errorf("xo dev edges --std took %v of CPU for %d edges, over the 60 s budget (2.6 s alone, 15 s at most under load, when this was written)", cpu.Round(time.Millisecond), len(edges))
 	}
 	for _, f := range edges {
 		if f[6] == "std/sse.xo" && f[2] == "subscribe" && f[5] == "source" {
