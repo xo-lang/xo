@@ -610,6 +610,28 @@ fn recv_raw_real(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
   if r == -2 { -2 } else if r < 0 { -1 } else { r }
 }
 
+/// Whether the deadline dl (the timers' clock, not 0) of a read or a
+/// write has passed before the call is made (std/native/websocket.xo's
+/// server side, which answers Timeout without a call then). It is the
+/// clock's answer, so it is recorded and replayed (`hc.past`; decision
+/// 0350, task #774): a replay's own deadline is another one and its
+/// calls take no time, so by its clock the answer was no, and a write
+/// the recording never made had no effect to answer it (golden
+/// websocket_deadline: about 1 recording in 25 could not be replayed,
+/// the ones whose write deadline passed between two writes and not
+/// inside one).
+pub fn past(dl: Int, write: Bool) -> Bool {
+  let a = if write { "[1]" } else { "[0]" }
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.past", a, "")) != 0
+  }
+  let p = dl <= poll.now()
+  if fxrec.recording() {
+    fxrec.add("hc.past", a, if p { "1" } else { "0" }, "")
+  }
+  p
+}
+
 /// Sends the n bytes at p: false when the connection broke.
 pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
   // the write's outcome is recorded (`hc.write`, the byte count its

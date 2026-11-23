@@ -1,5 +1,16 @@
 # std/websocket changes
 
+## 2026-11-23: fix: a server's passed deadline is recorded, so such a run replays
+
+- Kind: fix
+- Commit: this push
+- Found by: 300 recordings of golden websocket_deadline on linux/arm64, 13 of which could not be replayed (task #774; found in task #768)
+- Go reference: none (record and replay is Xo's; decision 0350)
+- Behavior difference: none outside a recording or a replay. The server side of a WsConn answers a read or a write Timeout with no call when its deadline has already passed; a recording keeps that answer (`hc.past`) and a replay uses it, where it asked its own clock before
+- Test: cmd/xo TestRecordReplayNativeWebsocketDeadlinePassed (fails before: the replay diverged at effect 17), darwin; golden websocket_deadline in TestRecordReplayNativeGoldens
+- Timing: none (one more clock comparison's result written when recording)
+- Shipped in: not yet released
+
 ## 2026-11-17: behavior: dial takes a permessage-deflate answer without client_no_context_takeover
 
 - Kind: behavior

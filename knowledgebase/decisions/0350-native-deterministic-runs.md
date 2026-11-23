@@ -540,6 +540,21 @@ means the Go backend until every effect is recorded.
   Child's that inherits the streams. cmd/xo
   TestRecordReplayNativeInheritedOutput; the 11 command and process
   goldens replay identically (job l1-769-run1).
+- A WebSocket server's passed deadline (2026-11-23, task #774): the
+  server side of a WebSocket answers a read or a write Timeout with no
+  call when its deadline has passed before the call
+  (std/native/websocket.xo upgrade's recv and send), and asked the real
+  clock. A replay's deadline is another one and its calls and sleeps
+  take no time, so by its clock the answer was no: it made a write the
+  recording never made, which the trace has no effect for, and the
+  recorded picks never came ready (golden websocket_deadline: 13
+  recordings of 300 on linux/arm64 could not be replayed, the ones
+  whose write deadline passed between two writes and not inside one;
+  p768/lx768n-main.out). The answer is the effect `hc.past` now
+  (hconn.xo past), as a connection's own is `conn.past`. cmd/xo
+  TestRecordReplayNativeWebsocketDeadlinePassed (a deadline that passes
+  during a sleep: fails before, a replay diverged at effect 17);
+  websocket_deadline joins TestRecordReplayNativeGoldens.
 - A command's environment (2026-11-23, task #769): a command with a
   working directory or an added variable carries the whole environment
   (procspec.xo spec), and `proc.exec` and `proc.spawn` kept and

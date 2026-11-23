@@ -996,7 +996,7 @@ fn upgrade[fx: Effects](req: http.Request, f: fn(WsConn) -> () uses fx, protocol
       recv: fn(max: Int) -> Chunk {
         // a deadline that has passed fails at once, as Go's
         let dl = rdl.get()
-        if dl != 0 && dl <= poll.now() {
+        if dl != 0 && hconn.past(dl, false) {
           return Chunk{data: b"", end: false, ne: Some(NetErr.Timeout)}
         }
         let b = raw.bytes_buf(max)
@@ -1013,7 +1013,7 @@ fn upgrade[fx: Effects](req: http.Request, f: fn(WsConn) -> () uses fx, protocol
       },
       send: fn(d: Bytes) -> NetErr? {
         let dl = wdl.get()
-        if dl != 0 && dl <= poll.now() {
+        if dl != 0 && hconn.past(dl, true) {
           return Some(NetErr.Timeout)
         }
         let r = hconn.send_until(h, raw.bytes_addr(d), d.len(), dl)
