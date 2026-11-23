@@ -1837,7 +1837,9 @@ scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
   runs scripts/lead/xo-prewarm.sh, which builds main's xo key on each of
   hosts 2 and 3 that lacks it (a gate of gate.sh's `xo` step only, outside
   the lanes, nice 19), so a gate whose change leaves the key equal to
-  main's starts its tests at once.
+  main's starts its tests at once. Its lease is 40 minutes (the `xo`
+  step's cold budget is 38; 2026-11-23) and a host that does not answer
+  `--has-xo` is skipped, not gated.
 - Gates on an offload host (owner, 2026-11-07): `OFFGATE_AGENT=NAME ~/xo-lead/agents/offload-gate.sh WORKTREE
   [STEP...]` runs `scripts/gate.sh` on the pass/fail host for a committed worktree, with no hand made bundle or
   host script: it bundles HEAD and origin/main (only the commits the host lacks, so no detached HEAD or
