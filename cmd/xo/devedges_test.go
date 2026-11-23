@@ -231,14 +231,35 @@ func TestDevEdgesStdGraphSameForEveryProgram(t *testing.T) {
 		"main.xo": "fn main(os: Os) {\n  os.stdio.println(\"x\")\n}\n",
 	})
 	hit := false
-	start := time.Now()
-	edges := devEdges(t, dir, "--std")
 	// a budget (task #735): the std graph took 82.8 s, 95% of it finding
 	// each edge's three line numbers by reading a file from its start;
 	// with a table of line starts it is 2.65 s (darwin/arm64, 557,629
-	// edges). 30 s leaves a loaded machine eleven times that.
-	if d := time.Since(start); d > 30*time.Second {
-		t.Errorf("xo dev edges --std took %v for %d edges, over the 30 s budget (2.65 s when this was written)", d.Round(time.Millisecond), len(edges))
+	// edges). The budget is the command's own CPU time, user and system:
+	// its wall time was 33.6 s on a 12 core host running six test packages
+	// at once (2026-11-22), over a 30 s wall budget this test first had,
+	// with nothing wrong. The command is single threaded, so 20 s of CPU
+	// is a quarter of what the slow version took and seven times what
+	// the fast one takes.
+	cli, err := xoCommand()
+	if err != nil {
+		t.Skip(err)
+	}
+	cmd := command(t, cli[0], append(append([]string{}, cli[1:]...), "dev", "edges", "--std", dir)...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("xo dev edges --std: %v: %s", err, stderr.String())
+	}
+	var edges [][]string
+	for _, l := range strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n") {
+		f := strings.Split(l, "\t")
+		if len(f) != 10 {
+			t.Fatalf("xo dev edges --std: a line of %d fields, want 10: %q", len(f), l)
+		}
+		edges = append(edges, f)
+	}
+	if cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime(); cpu > 20*time.Second {
+		t.Errorf("xo dev edges --std took %v of CPU for %d edges, over the 20 s budget (2.6 s when this was written)", cpu.Round(time.Millisecond), len(edges))
 	}
 	for _, f := range edges {
 		if f[6] == "std/sse.xo" && f[2] == "subscribe" && f[5] == "source" {
