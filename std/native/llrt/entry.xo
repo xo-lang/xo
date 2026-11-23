@@ -137,6 +137,9 @@ pub fn main(argc: Int, argv: Int, envp: Int, entry: Int, n: Int) -> Int {
     }
   }
   stdio.flush()
+  // main returned: a recording's end, a replay's report (fxrec.xo,
+  // through cabi.xo; os.proc.exit reaches it from process.xo exit)
+  let _fx = rt.call_c2(rt.fn_addr("fxrec_finish"), 0, 0)
   stop.end()
   rt_stats()
   // std/http's streamed responses and client state, and the values the

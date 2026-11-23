@@ -38,6 +38,8 @@ pub fn exit(code: Int) {
   let _tty = rt.call_c2(rt.fn_addr("tty_restore"), 0, 0)
   // the sampling profile (prof.xo, through cabi.xo: it imports this module)
   let _p = rt.call_c2(rt.fn_addr("prof_finish"), 0, 0)
+  // a recording's end (fxrec.xo, through cabi.xo)
+  let _r = rt.call_c2(rt.fn_addr("fxrec_finish"), code, 0)
   // the execution trace's file (trace.xo, through cabi.xo)
   let _t = rt.call_c2(rt.fn_addr("trace_finish"), 0, 0)
   if !env_get("XO_HEAPSTATS").is_empty() {

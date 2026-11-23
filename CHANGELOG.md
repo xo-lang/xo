@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- `xo run --backend=native --record=FILE` records a run natively and `xo replay FILE` replays it natively (decision 0350 stage 4, in progress; task #725): clock, random, environment, standard input and file system calls by path so far (core 11.3 lists them); open files, the network, child processes and programs with tasks are not recorded yet, so `--record` with no backend still uses the Go backend.
 - The Go backend is being retired (decision 0746 stage 1; task #721): std is no longer built or tested for `--backend=go`. A std module added or changed from here may be missing or out of date there. What to do: build with the native backend, the default.
 - Breaking (decision 0746 stage 1; task #721): `xo build --hybrid` is removed. It has been a plain Go backend build with a deprecation warning since 2026-10-22. What to do: drop the flag; the default native backend compiles every function to machine code.
 - Fix (`xo dev goldens`; task #731): a build that fails with nothing printed says how its builder ended (`build: killed by signal 9: no message; ...`, `build: exit 1: no message`). The reason read `build: ` with nothing after it when the builder was killed, most often by the kernel for memory.

@@ -276,7 +276,11 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   // and every source showed as removed (cmd/xo TestRecordReplayCLI,
   // 2026-11-10)
   let bin = join(temp_dir(os), "xo-replay-${os.rand.int(0, 1000000000)}${if hostpath.windows() { ".exe" } else { "" }}")
-  let cl = ["build", "--backend=go"] + build_flags(h.build) + ["-o", bin, src]
+  // a native recording (std/native/llrt fxrec.xo; decision 0350 stage
+  // 4) replays in a native deterministic build: --seed makes one, and the
+  // picks come from the trace
+  let native = jstr_of(h.build, "backend") == "native"
+  let cl = if native { ["build", "--seed=1", "-o", bin, src] } else { ["build", "--backend=go"] + build_flags(h.build) + ["-o", bin, src] }
   var c = os.proc.cmd(ex.program, cl)
   for (k, v) in ex.env {
     c = c.set_env(k, v)
@@ -298,7 +302,8 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
     return 1
   }
   let now = embedded_info(os, bin, abs_path(os, src))
-  let changed = source_changes(h.build, now)
+  // a native recording's header has no source hashes yet
+  let changed = if native { [] } else { source_changes(h.build, now) }
   if !changed.is_empty() {
     os.stdio.eprintln("xo replay: warning: the sources changed since the recording (build ${jstr_of(h.build, "id")}, now ${jstr_of(now, "id")}):")
     for ch in changed {

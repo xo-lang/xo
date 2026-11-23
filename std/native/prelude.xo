@@ -61,6 +61,7 @@ use native/llrt/stdin as stdinrt
 use native/llrt/stdio as stdiort
 use native/llrt/strings
 use native/llrt/sysio
+use native/llrt/fxrec
 use native/llrt/testworld
 use native/llrt/twrun
 use native/llrt/text
@@ -4136,13 +4137,56 @@ fn fs_case_sensitive(f: Fs) -> Bool {
   fsops.case_sensitive()
 }
 
+/// sysio.fs_stat, recorded and replayed (fxrec.xo): p's information,
+/// through a link when follow; x is the path as the program gave it.
+fn fs_stat_fx(p: Str, follow: Bool, x: Str) -> sysio.Info {
+  if fxrec.replaying() {
+    let v = fxrec.r_ints(fxrec.next("fs.stat", "[${fxrec.j_str(x)},${follow}]", ""))
+    return sysio.Info{st: v[0], is_dir: v[1] != 0, is_link: v[2] != 0, size: v[3], modified: v[4]}
+  }
+  let i = sysio.fs_stat(p, follow, x)
+  if fxrec.recording() {
+    fxrec.add("fs.stat", "[${fxrec.j_str(x)},${follow}]", "[${i.st},${if i.is_dir { 1 } else { 0 }},${if i.is_link { 1 } else { 0 }},${i.size},${i.modified}]", "")
+  }
+  i
+}
+
+/// fsops.names with its status, recorded and replayed.
+fn fs_names_fx(p: Str, x: Str) -> (List[Str], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.read_dir", "[${fxrec.j_str(x)}]", "")
+    return (fxrec.r_list(r), fxrec.r_list_st(r))
+  }
+  let l = fsops.names(p, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("fs.read_dir", "[${fxrec.j_str(x)}]", fxrec.j_list(l, st), "")
+  }
+  (l, st)
+}
+
+/// fsops.entries (names with their type's letter) with its status,
+/// recorded and replayed.
+fn fs_entries_fx(p: Str, x: Str) -> (List[Str], Int) {
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.read_dir_entries", "[${fxrec.j_str(x)}]", "")
+    return (fxrec.r_list(r), fxrec.r_list_st(r))
+  }
+  let l = fsops.entries(p, x)
+  let st = sysio.status()
+  if fxrec.recording() {
+    fxrec.add("fs.read_dir_entries", "[${fxrec.j_str(x)}]", fxrec.j_list(l, st), "")
+  }
+  (l, st)
+}
+
 fn fs_stat(f: Fs, p: Str) -> FileInfo? ! FsErr {
   // a user value converted to Fs (decision 0307)
   if let Some(u) = userfs.user(f) {
     return u.stat(p)
   }
   let op = fs_check(f, p, false)?
-  let i = sysio.fs_stat(op, true, p)
+  let i = fs_stat_fx(op, true, p)
   let st = i.st
   if st == 1 {
     return None
@@ -4175,7 +4219,23 @@ fn fs_disk_usage(f: Fs, p: Str) -> DiskUsage ! FsErr {
     return DiskUsage{total: v.total, free: v.free, available: v.available, files: v.files, files_free: v.files_free}
   }
   let op = fs_check(f, p, false)?
-  let (v, st, msg) = sysio.disk_usage(op)
+  var v: List[Int] = []
+  var st = 0
+  var msg = ""
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.disk_usage", "[${fxrec.j_str(p)}]", "")
+    st = fxrec.r_list_st(r)
+    msg = fxrec.r_read_msg(r)
+    v = fxrec.r_ints(fxrec.r_member(r, "n"))
+  } else {
+    let (rv, rst, rmsg) = sysio.disk_usage(op)
+    v = rv
+    st = rst
+    msg = rmsg
+    if fxrec.recording() {
+      fxrec.add("fs.disk_usage", "[${fxrec.j_str(p)}]", "{\"st\":${st},\"n\":${fxrec.j_ints(v)},\"msg\":${fxrec.j_str(msg)}}", "")
+    }
+  }
   if st != 0 {
     if st == 7 {
       return Err(FsErr.Io(path: p, msg: msg))
@@ -4254,8 +4314,7 @@ fn read_dir_entries(fs: Fs, dir: Str) -> List[DirEntry] ! FsErr uses fs.read {
     return out
   }
   let op = fs_check(fs, dir, false)?
-  let ents = fsops.entries(op, dir)
-  let st = sysio.status()
+  let (ents, st) = fs_entries_fx(op, dir)
   if st != 0 {
     return Err(fs_err(st, dir))
   }
@@ -4268,7 +4327,7 @@ fn read_dir_entries(fs: Fs, dir: Str) -> List[DirEntry] ! FsErr uses fs.read {
     let name = scan.text(n)
     let xc = fs_join(dir, name)
     if kind == 63 {
-      let i = sysio.fs_stat(child, false, xc)
+      let i = fs_stat_fx(child, false, xc)
       if i.st == 1 {
         continue
       }
@@ -4292,7 +4351,7 @@ fn direntry_info(e: DirEntry, fs: Fs) -> FileInfo ! FsErr uses fs.read {
     }
   }
   let op = fs_check(fs, e.path, false)?
-  let i = sysio.fs_stat(op, false, e.path)
+  let i = fs_stat_fx(op, false, e.path)
   if i.st != 0 {
     return Err(fs_err(i.st, e.path))
   }
@@ -4665,9 +4724,24 @@ fn fs_read(f: Fs, p: Str) -> Bytes ! FsErr {
     return u.read(p)
   }
   let op = fs_check(f, p, false)?
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.read", "[${fxrec.j_str(p)}]", "")
+    let st = fxrec.r_status(r)
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(fxrec.r_bytes(r))
+  }
   let l = sysio.fs_read(op)
   if l.len() == 0 {
-    return Err(fs_err(sysio.status(), p))
+    let st = sysio.status()
+    if fxrec.recording() {
+      fxrec.add("fs.read", "[${fxrec.j_str(p)}]", fxrec.j_status(st), "")
+    }
+    return Err(fs_err(st, p))
+  }
+  if fxrec.recording() {
+    fxrec.add("fs.read", "[${fxrec.j_str(p)}]", fxrec.j_ok_bytes(l[0]), "")
   }
   // a trailing separator names a directory: the WASI hosts open
   // "a.txt/" as the file a.txt, where the native systems say not a
@@ -4715,8 +4789,7 @@ fn fs_read_dir(f: Fs, dir: Str) -> List[FileInfo] ! FsErr {
     return u.read_dir(dir)
   }
   let op = fs_check(f, dir, false)?
-  let names = fsops.names(op, dir)
-  let st = sysio.status()
+  let (names, st) = fs_names_fx(op, dir)
   if st != 0 {
     return Err(fs_err(st, dir))
   }
@@ -4727,7 +4800,7 @@ fn fs_read_dir(f: Fs, dir: Str) -> List[FileInfo] ! FsErr {
     // the name the program sees: outside bytes (decision 0259); the
     // system's path keeps the bytes
     let xc = fs_join(dir, scan.text(n))
-    let i = sysio.fs_stat(child, false, xc)
+    let i = fs_stat_fx(child, false, xc)
     // os.File.Readdir: an entry removed since the listing is skipped,
     // any other lstat error is the result
     if i.st == 1 {
@@ -4742,15 +4815,14 @@ fn fs_read_dir(f: Fs, dir: Str) -> List[FileInfo] ! FsErr {
 }
 
 fn fs_walk_dir(f: Fs, osdir: Str, xodir: Str, var out: List[FileInfo]) -> () ! FsErr {
-  let names = fsops.names(osdir, xodir)
-  let st = sysio.status()
+  let (names, st) = fs_names_fx(osdir, xodir)
   if st != 0 {
     return Err(fs_err(st, xodir))
   }
   for n in names.sort() {
     let child = fs_join(osdir, n)
     let xc = fs_join(xodir, scan.text(n))
-    let i = sysio.fs_stat(child, false, xc)
+    let i = fs_stat_fx(child, false, xc)
     // as fs_read_dir: only an entry removed since the listing is skipped
     if i.st == 1 {
       continue
@@ -4772,7 +4844,7 @@ fn fs_walk(f: Fs, dir: Str) -> List[FileInfo] ! FsErr {
     return u.walk(dir)
   }
   let op = fs_check(f, dir, false)?
-  let st = sysio.fs_stat(op, true, dir).st
+  let st = fs_stat_fx(op, true, dir).st
   if st != 0 {
     return Err(fs_err(st, dir))
   }
@@ -4787,7 +4859,17 @@ fn fs_write(f: Fs, p: Str, data: Bytes) -> () ! FsErr {
     return u.write(p, data)
   }
   let op = fs_check(f, p, true)?
+  if fxrec.replaying() {
+    let st = fxrec.r_status(fxrec.next("fs.write", "[${fxrec.j_str(p)},${data.len()}]", ""))
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(())
+  }
   let st = sysio.fs_write(op, data, p)
+  if fxrec.recording() {
+    fxrec.add("fs.write", "[${fxrec.j_str(p)},${data.len()}]", if st != 0 { fxrec.j_status(st) } else { fxrec.j_ok() }, "")
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -4799,9 +4881,21 @@ fn fs_create_temp(f: Fs, dir: Str, prefix: Str) -> Str ! FsErr {
     return u.create_temp(dir, prefix)
   }
   let op = fs_check(f, dir, true)?
-  let name = fspath.create_temp(op, prefix, dir)
+  var name = ""
+  var tst = 0
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.create_temp", "[${fxrec.j_str(dir)},${fxrec.j_str(prefix)}]", "")
+    name = fxrec.r_list(r).get(0) ?? ""
+    tst = fxrec.r_list_st(r)
+  } else {
+    name = fspath.create_temp(op, prefix, dir)
+    tst = if name == "" { sysio.status() } else { 0 }
+    if fxrec.recording() {
+      fxrec.add("fs.create_temp", "[${fxrec.j_str(dir)},${fxrec.j_str(prefix)}]", fxrec.j_list(if name == "" { [] } else { [name] }, tst), "")
+    }
+  }
   if name == "" {
-    return Err(fs_err(sysio.status(), dir))
+    return Err(fs_err(tst, dir))
   }
   // os.CreateTemp joins without cleaning
   var full = op + "/" + name
@@ -4818,7 +4912,17 @@ fn fs_rename(f: Fs, from: Str, to: Str) -> () ! FsErr {
   }
   let a = fs_check(f, from, true)?
   let b = fs_check(f, to, true)?
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.rename", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]")
+    if st != 0 {
+      return Err(fs_err(st, from))
+    }
+    return Ok(())
+  }
   let st = fsops.rename(a, b, from)
+  if fxrec.recording() {
+    fxrec.add_st("fs.rename", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, from))
   }
@@ -4830,7 +4934,17 @@ fn fs_remove(f: Fs, p: Str) -> () ! FsErr {
     return u.remove(p)
   }
   let op = fs_check(f, p, true)?
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.remove", "[${fxrec.j_str(p)}]")
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(())
+  }
   let st = fsops.remove(op, p)
+  if fxrec.recording() {
+    fxrec.add_st("fs.remove", "[${fxrec.j_str(p)}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -4842,7 +4956,17 @@ fn fs_remove_all(f: Fs, p: Str) -> () ! FsErr {
     return u.remove_all(p)
   }
   let op = fs_check(f, p, true)?
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.remove_all", "[${fxrec.j_str(p)}]")
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(())
+  }
   let st = fspath.remove_all(op, p)
+  if fxrec.recording() {
+    fxrec.add_st("fs.remove_all", "[${fxrec.j_str(p)}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -4854,7 +4978,17 @@ fn fs_create_dir_all(f: Fs, dir: Str) -> () ! FsErr {
     return u.create_dir_all(dir)
   }
   let op = fs_check(f, dir, true)?
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.create_dir_all", "[${fxrec.j_str(dir)}]")
+    if st != 0 {
+      return Err(fs_err(st, dir))
+    }
+    return Ok(())
+  }
   let st = fspath.mkdir_all(op, dir)
+  if fxrec.recording() {
+    fxrec.add_st("fs.create_dir_all", "[${fxrec.j_str(dir)}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, dir))
   }
@@ -4866,7 +5000,18 @@ fn fs_set_modified(f: Fs, p: Str, t: Time) -> () ! FsErr {
     return u.set_modified(p, t)
   }
   let op = fs_check(f, p, true)?
-  let st = fsops.chtimes(op, (t - Time.UNIX_EPOCH).nanos(), p)
+  let ns = (t - Time.UNIX_EPOCH).nanos()
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.set_modified", "[${fxrec.j_str(p)},${ns}]")
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(())
+  }
+  let st = fsops.chtimes(op, ns, p)
+  if fxrec.recording() {
+    fxrec.add_st("fs.set_modified", "[${fxrec.j_str(p)},${ns}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -5219,9 +5364,24 @@ fn fs_copy(f: Fs, from: Str, to: Str) -> () ! FsErr {
   }
   let src = fs_check(f, from, false)?
   let dst = fs_check(f, to, true)?
-  let st = fsops.copy(src, dst, from, to)
+  var st = 0
+  var which = ""
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.copy", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]", "")
+    st = fxrec.r_list_st(r)
+    which = fxrec.r_list(r).get(0) ?? from
+  } else {
+    st = fsops.copy(src, dst, from, to)
+    if st != 0 {
+      // the path the failure is about (the source or the destination)
+      which = sysio.msg()[0]
+    }
+    if fxrec.recording() {
+      fxrec.add("fs.copy", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]", fxrec.j_list(if st != 0 { [which] } else { [] }, st), "")
+    }
+  }
   if st != 0 {
-    return Err(fs_err(st, sysio.msg()[0]))
+    return Err(fs_err(st, which))
   }
 }
 
@@ -5231,9 +5391,20 @@ fn fs_mode(f: Fs, p: Str) -> Int ! FsErr {
     return u.mode(p)
   }
   let op = fs_check(f, p, false)?
+  if fxrec.replaying() {
+    let v = fxrec.r_ints(fxrec.next("fs.mode", "[${fxrec.j_str(p)}]", ""))
+    if v[0] < 0 {
+      return Err(fs_err(v[1], p))
+    }
+    return Ok(v[0])
+  }
   let m = fsops.perm(op, p)
+  let mst = if m < 0 { sysio.status() } else { 0 }
+  if fxrec.recording() {
+    fxrec.add("fs.mode", "[${fxrec.j_str(p)}]", "[${m},${mst}]", "")
+  }
   if m < 0 {
-    return Err(fs_err(sysio.status(), p))
+    return Err(fs_err(mst, p))
   }
   m
 }
@@ -5244,7 +5415,17 @@ fn fs_set_mode(f: Fs, p: Str, mode: Int) -> () ! FsErr {
     return u.set_mode(p, mode)
   }
   let op = fs_check(f, p, true)?
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.set_mode", "[${fxrec.j_str(p)},${mode}]")
+    if st != 0 {
+      return Err(fs_err(st, p))
+    }
+    return Ok(())
+  }
   let st = fsops.set_perm(op, mode, p)
+  if fxrec.recording() {
+    fxrec.add_st("fs.set_mode", "[${fxrec.j_str(p)},${mode}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -5306,7 +5487,17 @@ fn fs_symlink(f: Fs, target: Str, link: Str) -> () ! FsErr {
   if (rt.fs_mode(f) & 1) != 0 && link_escapes(link, target) {
     return Err(FsErr.Denied(path: link))
   }
+  if fxrec.replaying() {
+    let st = fxrec.next_st("fs.symlink", "[${fxrec.j_str(target)},${fxrec.j_str(link)}]")
+    if st != 0 {
+      return Err(fs_err(st, link))
+    }
+    return Ok(())
+  }
   let st = fsops.symlink(target, op, link)
+  if fxrec.recording() {
+    fxrec.add_st("fs.symlink", "[${fxrec.j_str(target)},${fxrec.j_str(link)}]", st)
+  }
   if st != 0 {
     return Err(fs_err(st, link))
   }
@@ -5318,8 +5509,19 @@ fn fs_read_link(f: Fs, p: Str) -> Str? ! FsErr {
     return u.read_link(p)
   }
   let op = fs_check(f, p, false)?
-  let l = fsops.read_link(op, p)
-  let st = sysio.status()
+  var l: List[Str] = []
+  var st = 0
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.read_link", "[${fxrec.j_str(p)}]", "")
+    l = fxrec.r_list(r)
+    st = fxrec.r_list_st(r)
+  } else {
+    l = fsops.read_link(op, p)
+    st = sysio.status()
+    if fxrec.recording() {
+      fxrec.add("fs.read_link", "[${fxrec.j_str(p)}]", fxrec.j_list(l, st), "")
+    }
+  }
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -6418,8 +6620,36 @@ fn child_kill_group(c: Child, signal: Str = "TERM") -> () ! ProcErr uses proc {
   }
 }
 
+/// stdinrt.read, recorded and replayed (fxrec.xo): a replay reads no
+/// standard input.
+fn stdin_read_fx(all: Bool) -> (Str, Int, Str) {
+  let op = if all { "stdio.read_all" } else { "stdio.read_line" }
+  if fxrec.replaying() {
+    let r = fxrec.next(op, "", "")
+    return (fxrec.r_read_text(r), fxrec.r_read_st(r), fxrec.r_read_msg(r))
+  }
+  let (v, st, msg) = stdinrt.read(all)
+  if fxrec.recording() {
+    fxrec.add(op, "", fxrec.j_read(v.bytes(), st, msg), "")
+  }
+  (v, st, msg)
+}
+
+/// stdinrt.read_bytes, recorded and replayed.
+fn stdin_read_bytes_fx(max: Int) -> (Bytes, Int, Str) {
+  if fxrec.replaying() {
+    let r = fxrec.next("stdio.read_bytes", "[${max}]", "")
+    return (fxrec.r_read(r), fxrec.r_read_st(r), fxrec.r_read_msg(r))
+  }
+  let (v, st, msg) = stdinrt.read_bytes(max)
+  if fxrec.recording() {
+    fxrec.add("stdio.read_bytes", "[${max}]", fxrec.j_read(v, st, msg), "")
+  }
+  (v, st, msg)
+}
+
 fn stdio_read_line(_s: Stdio) -> Str? ! IoErr {
-  let (line, st, msg) = stdinrt.read(false)
+  let (line, st, msg) = stdin_read_fx(false)
   if st == 0 {
     return Some(scan.text(line))
   }
@@ -6430,7 +6660,7 @@ fn stdio_read_line(_s: Stdio) -> Str? ! IoErr {
 }
 
 fn stdio_read_all(_s: Stdio) -> Str ! IoErr {
-  let (text, st, msg) = stdinrt.read(true)
+  let (text, st, msg) = stdin_read_fx(true)
   if st == 0 {
     return scan.text(text)
   }
@@ -6493,7 +6723,14 @@ fn env_hostname(e: Env) -> Str uses env {
   if testworld.fake(testworld.REAL_ENV) {
     return rt.env_get("HOSTNAME").get(0) ?? "test"
   }
-  host.hostname()
+  if fxrec.replaying() {
+    return fxrec.r_str(fxrec.next("env.hostname", "", ""))
+  }
+  let h = host.hostname()
+  if fxrec.recording() {
+    fxrec.add("env.hostname", "", fxrec.j_str(h), "")
+  }
+  h
 }
 
 fn env_cache_dir(e: Env) -> Str ! EnvErr uses env { env_user_dir(e, true) }
@@ -6547,7 +6784,7 @@ fn stdio_read_bytes(_s: Stdio, max: Int) -> Bytes? ! IoErr {
   if max <= 0 {
     return Some(b"")
   }
-  let (data, st, msg) = stdinrt.read_bytes(max.min(1048576))
+  let (data, st, msg) = stdin_read_bytes_fx(max.min(1048576))
   if st == 0 {
     return Some(data)
   }
@@ -6690,7 +6927,16 @@ fn llrt_duration_opt(s: Str) -> Int? { text.parse_duration(s) }
 // 0206): a system call from Xo on Linux (std/native/llrt/sysio.xo), the
 // C runtime elsewhere.
 
-fn llrt_clock_now() -> Int { sysio.clock_now() }
+fn llrt_clock_now() -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("clock.now", "", ""))
+  }
+  let t = sysio.clock_now()
+  if fxrec.recording() {
+    fxrec.add("clock.now", "", "${t}", "")
+  }
+  t
+}
 
 // The number text, as the SSA builder calls it for every interpolation
 // and Display of an Int or Float (decision 0193 step 3): in Xo
@@ -6924,13 +7170,49 @@ fn llrt_tw_set_tty(width: Int) { stdinrt.set_tty(width) }
 // and the runtime calls rt.env_get and rt.env_vars (std/native/llrt/process.xo).
 
 // the environment and arguments: outside bytes (decision 0259)
-fn llrt_env_args() -> List[Str] { texts(process.args()) }
+fn llrt_env_args() -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_strs(fxrec.next("env.args", "", ""))
+  }
+  let l = texts(process.args())
+  if fxrec.recording() {
+    fxrec.add("env.args", "", fxrec.j_strs(l), "")
+  }
+  l
+}
 
-fn llrt_env_program() -> List[Str] { [scan.text(process.program())] }
+fn llrt_env_program() -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_strs(fxrec.next("env.program", "", ""))
+  }
+  let l = [scan.text(process.program())]
+  if fxrec.recording() {
+    fxrec.add("env.program", "", fxrec.j_strs(l), "")
+  }
+  l
+}
 
-fn llrt_env_get(name: Str) -> List[Str] { texts(process.env_get(name)) }
+fn llrt_env_get(name: Str) -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_opt(fxrec.next("env.get", "[${fxrec.j_str(name)}]", ""))
+  }
+  let l = texts(process.env_get(name))
+  if fxrec.recording() {
+    fxrec.add("env.get", "[${fxrec.j_str(name)}]", fxrec.j_opt(l), "")
+  }
+  l
+}
 
-fn llrt_env_vars() -> List[Str] { texts(process.env_vars()) }
+fn llrt_env_vars() -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_strs(fxrec.next("env.vars", "", ""))
+  }
+  let l = texts(process.env_vars())
+  if fxrec.recording() {
+    fxrec.add("env.vars", "", fxrec.j_strs(l), "")
+  }
+  l
+}
 
 // std/json's tape readers and text, as the decoders and encoders the SSA
 // builder generates per type call them (decision 0193 step 4): in Xo
@@ -7048,13 +7330,49 @@ fn llrt_str_hash(s: Str) -> Int { ints.str_hash(s) }
 // system's generator and the test world's seeded draws; a WASI module
 // keeps the wasm runtime's rand.
 
-fn llrt_rand_int(lo: Int, hi: Int, at: Str) -> Int { rand.next_int(lo, hi, at) }
+fn llrt_rand_int(lo: Int, hi: Int, at: Str) -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("rand.int", "[${lo},${hi}]", at))
+  }
+  let n = rand.next_int(lo, hi, at)
+  if fxrec.recording() {
+    fxrec.add("rand.int", "[${lo},${hi}]", "${n}", at)
+  }
+  n
+}
 
-fn llrt_rand_float() -> Float { rand.next_float() }
+fn llrt_rand_float() -> Float {
+  if fxrec.replaying() {
+    return fxrec.r_float(fxrec.next("rand.float", "", ""))
+  }
+  let f = rand.next_float()
+  if fxrec.recording() {
+    fxrec.add("rand.float", "", fxrec.j_float(f), "")
+  }
+  f
+}
 
-fn llrt_rand_bool() -> Bool { rand.next_bool() }
+fn llrt_rand_bool() -> Bool {
+  if fxrec.replaying() {
+    return fxrec.next("rand.bool", "", "") == "true"
+  }
+  let b = rand.next_bool()
+  if fxrec.recording() {
+    fxrec.add("rand.bool", "", if b { "true" } else { "false" }, "")
+  }
+  b
+}
 
-fn llrt_rand_bytes(n: Int) -> Bytes { rand.next_bytes(n) }
+fn llrt_rand_bytes(n: Int) -> Bytes {
+  if fxrec.replaying() {
+    return fxrec.r_b64(fxrec.next("rand.bytes", "[${n}]", ""))
+  }
+  let b = rand.next_bytes(n)
+  if fxrec.recording() {
+    fxrec.add("rand.bytes", "[${n}]", fxrec.j_b64(b), "")
+  }
+  b
+}
 
 // The scalar values of property tests and testing.gen (decision 0195):
 // in Xo (std/native/llrt/gen.xo) over the C generator's draws (decision

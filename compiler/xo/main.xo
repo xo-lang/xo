@@ -284,6 +284,10 @@ fn main(os0: Os) ! {
   // (race_backend, decision 0273 addendum).
   var backend = o.backend
   if backend.is_empty() {
+    // xo run --record still chooses the Go backend when no backend is
+    // given: `--backend=native --record` records natively (decision 0350
+    // stage 4, in progress: the effects fxrec.xo knows), and the default
+    // moves when every effect is recorded (decision 0746 stage 3)
     let go_only = o.cmd == "run" && !o.record.is_empty()
     if o.cmd == "asm" {
       backend = "arm64"
@@ -547,10 +551,6 @@ fn main(os0: Os) ! {
     os.proc.exit(code)
   }
   if o.cmd == "run" {
-    if !o.record.is_empty() {
-      os.stdio.eprintln("xo run: --record needs the Go backend")
-      os.proc.exit(2)
-    }
     let pdbs = start_pdbs(os, ctx)
     let code = run_built(os, o, nb.bin)
     wait_pdbs(os, "xo run", pdbs)
@@ -612,6 +612,14 @@ fn check_refusal(o: Opts, backend: Str) -> Str? {
 
 /// Runs a built program for `xo run`: its arguments, --profile's and
 /// --trace's files and conversions, --seed; the program's exit code.
+/// The build information a native recording's header carries (the
+/// "build" object `xo replay` reads): the program's directory and the
+/// backend, so the replay builds the same kind of program.
+fn record_build(o: Opts) -> Str {
+  let dir = abs_of(o.wd, if o.dirs.is_empty() { "." } else { o.dirs[0] })
+  "{\"backend\":\"native\",\"dir\":${json_str(dir)},\"seed\":${o.topts.seed}}"
+}
+
 fn run_built(os: Os, o: Opts, bin: Str) -> Int {
   // --profile: the raw profile beside the binary, then xo-cpu.pprof and
   // xo-heap.pprof (and their .txt) in the working directory (prof.xo,
@@ -631,7 +639,18 @@ fn run_built(os: Os, o: Opts, bin: Str) -> Int {
   }
   // --check (decision 0638)
   pe = pe + check_words(o.check_free, o.check_leak)
+  // --record (decision 0350 stage 4; std/native/llrt fxrec.xo): the
+  // trace's path and what `xo replay` rebuilds the program from
+  let rec_path = if o.record.is_empty() { "" } else { abs_of(o.wd, o.record) }
+  if !rec_path.is_empty() {
+    pe.push("XO_RECORD=${rec_path}")
+    pe.push("XO_RECORD_BUILD=${record_build(o)}")
+  }
   let code = exec_binary(os, bin, o.prog_args, pe)
+  // xo:allow XO0903 a path it cannot stat is not used
+  if !rec_path.is_empty() && (os.fs.exists(rec_path).ok() ?? false) {
+    os.stdio.eprintln("xo run: recorded ${o.record} (xo replay ${o.record})")
+  }
   if !o.profile.is_empty() {
     // xo:allow XO0903 a path it cannot stat is not a file argument
     if os.fs.exists(raw).ok() ?? false {
@@ -892,7 +911,9 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   // `xo run --seed=N` and `xo build --seed=N` (decision 0350): the
   // deterministic scheduler; a built program takes its seed from XO_SEED
   // (default 1)
-  c.det = (o.cmd == "run" || o.cmd == "build") && o.topts.seed != 0
+  // xo run --record is a deterministic run too (stage 4): its picks are
+  // the trace's
+  c.det = ((o.cmd == "run" || o.cmd == "build") && o.topts.seed != 0) || (o.cmd == "run" && !o.record.is_empty())
   // the settings --release presets, as given (decision 0354): the SSA
   // builder resolves them against the build's release mode
   c.set_debug_contracts = o.debug_contracts

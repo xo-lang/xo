@@ -1,0 +1,369 @@
+// The text of a trace (core 11.3; decision 0350 stage 4, decision 0746
+// stage 3): the lines `xo run --record` writes and `xo replay` reads on
+// the native backends, in the layout std/rt's replay.go gave them, so one
+// reader (compiler/cli/servers replay.xo's header, and the tools that
+// print a trace) serves both. A trace is JSON lines:
+//
+//	the header   {"args":[...],"build":{...},"complete":true,
+//	              "foreign":1,"mode":"full","seed":N,"target":"os/arch",
+//	              "xotrace":1}
+//	an effect    {"n":N,"t":T,"op":"fs.read","a":[...],"r":...,"at":"f.xo:L"}
+//	the picks    {"s":"1*5 2 t3"}  (at most 512 tokens a line)
+//	the end      {"end":{"code":N,"error":"..."}}
+//
+// Keys are in the order of their names, as Go's encoding/json writes a
+// map and as replay.go's fxEntry declares its fields, so a native trace
+// and a Go backend trace of one run differ only in what the runtimes
+// differ in (the encoding of a result, the picks). An effect's arguments
+// and result are JSON texts the caller made (fxcodec.xo); this module
+// never looks inside them.
+//
+// Only what is pure is here: the state of a recording or a replay is
+// fxrec.xo's.
+use native/llrt/jsontext
+use native/llrt/text
+
+/// The most pick tokens on one line (replay.go lines).
+const TOKS_A_LINE = 512
+
+/// One effect of a trace: its number (from 1), the task that made it,
+/// the operation, the arguments (a JSON array's text, "" for none), the
+/// result (a JSON text, "" for none), and the Xo location ("" when not
+/// known).
+pub struct Effect {
+  n: Int
+  t: Int
+  op: Str
+  a: Str
+  r: Str
+  at: Str
+}
+
+/// A trace read back: the header's line, the effects in order, the pick
+/// tokens in order, and the end's JSON object ("" when the trace has no
+/// end: a recording cut short).
+pub struct Trace {
+  header: Str
+  effects: List[Effect]
+  toks: List[Str]
+  end: Str
+}
+
+/// The header's line. build is the build information's JSON object, ""
+/// for none.
+pub fn header_line(args: List[Str], build: Str, seed: Int, target: Str) -> Str {
+  var out = "{\"args\":["
+  for i in 0..args.len() {
+    if i > 0 {
+      out += ","
+    }
+    out = jsontext.append_str(out, args[i])
+  }
+  out += "]"
+  if !build.is_empty() {
+    out += ",\"build\":${build}"
+  }
+  out += ",\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"seed\":${seed},\"target\":"
+  out = jsontext.append_str(out, target)
+  out + ",\"xotrace\":1}"
+}
+
+/// An effect's line.
+pub fn effect_line(e: Effect) -> Str {
+  var out = "{\"n\":${e.n},\"t\":${e.t},\"op\":"
+  out = jsontext.append_str(out, e.op)
+  if !e.a.is_empty() && e.a != "[]" {
+    out += ",\"a\":${e.a}"
+  }
+  if !e.r.is_empty() && e.r != "null" {
+    out += ",\"r\":${e.r}"
+  }
+  if !e.at.is_empty() {
+    out += ",\"at\":"
+    out = jsontext.append_str(out, e.at)
+  }
+  out + "}"
+}
+
+/// The picks' lines: toks joined by spaces, TOKS_A_LINE a line.
+pub fn sched_lines(toks: List[Str]) -> List[Str] {
+  var out: List[Str] = []
+  var i = 0
+  while i < toks.len() {
+    let hi = (i + TOKS_A_LINE).min(toks.len())
+    var line = "{\"s\":\""
+    for j in i..hi {
+      if j > i {
+        line += " "
+      }
+      line += toks[j]
+    }
+    out.push(line + "\"}")
+    i = hi
+  }
+  out
+}
+
+/// The end's line: the exit status and, when the run ended in an error
+/// or a fault, its text.
+pub fn end_line(code: Int, error: Str) -> Str {
+  var out = "{\"end\":{\"code\":${code}"
+  if !error.is_empty() {
+    out += ",\"error\":"
+    out = jsontext.append_str(out, error)
+  }
+  out + "}}"
+}
+
+/// A run of picks of one task as a token: `7`, or `7*3` for three in a
+/// row (replay.go flushPickLocked).
+pub fn pick_tok(id: Int, run: Int) -> Str {
+  if run <= 1 {
+    return "${id}"
+  }
+  "${id}*${run}"
+}
+
+/// A pick token's task and run length, or None for a token that is not
+/// a pick (an event: t3, g, r1).
+pub fn pick_of(tok: Str) -> (Int, Int)? {
+  let (id_text, run_text) = tok.cut("*") ?? (tok, "1")
+  let id = text.parse_int(id_text)?
+  let run = text.parse_int(run_text)?
+  if id < 0 || run < 1 {
+    return None
+  }
+  Some((id, run))
+}
+
+/// The members of the JSON object text line as (key, value text) pairs
+/// in a flat list, each value's text as it is written (a string with
+/// its quotes), or None when line is not one object. The values are not
+/// checked further than their brackets and strings.
+pub fn members(line: Str) -> List[Str]? {
+  let b = line.bytes()
+  let n = b.len()
+  var i = skip_space(b, 0)
+  if i >= n || b[i] != 123 {
+    return None
+  }
+  i = skip_space(b, i + 1)
+  var out: List[Str] = []
+  if i < n && b[i] == 125 {
+    return Some(out)
+  }
+  while i < n {
+    if b[i] != 34 {
+      return None
+    }
+    let ke = value_end(b, i)
+    if ke < 0 {
+      return None
+    }
+    out.push(unquote(line[i..ke]))
+    i = skip_space(b, ke)
+    if i >= n || b[i] != 58 {
+      return None
+    }
+    i = skip_space(b, i + 1)
+    let ve = value_end(b, i)
+    if ve < 0 {
+      return None
+    }
+    out.push(line[i..ve])
+    i = skip_space(b, ve)
+    if i < n && b[i] == 125 {
+      return Some(out)
+    }
+    if i >= n || b[i] != 44 {
+      return None
+    }
+    i = skip_space(b, i + 1)
+  }
+  None
+}
+
+/// The elements of the JSON array text arr, each as it is written, or
+/// None when arr is not one array.
+pub fn elements(arr: Str) -> List[Str]? {
+  let b = arr.bytes()
+  let n = b.len()
+  var i = skip_space(b, 0)
+  if i >= n || b[i] != 91 {
+    return None
+  }
+  i = skip_space(b, i + 1)
+  var out: List[Str] = []
+  if i < n && b[i] == 93 {
+    return Some(out)
+  }
+  while i < n {
+    let ve = value_end(b, i)
+    if ve < 0 {
+      return None
+    }
+    out.push(arr[i..ve])
+    i = skip_space(b, ve)
+    if i < n && b[i] == 93 {
+      return Some(out)
+    }
+    if i >= n || b[i] != 44 {
+      return None
+    }
+    i = skip_space(b, i + 1)
+  }
+  None
+}
+
+/// The value text of key in a members list, "" when absent.
+pub fn member(ms: List[Str], key: Str) -> Str {
+  var i = 0
+  while i + 1 < ms.len() {
+    if ms[i] == key {
+      return ms[i + 1]
+    }
+    i += 2
+  }
+  ""
+}
+
+/// The text of a JSON string literal lit (with its quotes); lit itself
+/// when it is not one.
+pub fn unquote(lit: Str) -> Str {
+  let src = lit.bytes()
+  if src.len() < 2 || src[0] != 34 {
+    return lit
+  }
+  let tape = jsontext.parse(src)
+  if tape.len() < 3 {
+    return lit
+  }
+  jsontext.str_at(src, tape, 0)
+}
+
+/// A trace's text read back, or what is wrong with it.
+pub fn read(src: Str) -> Trace ! Str {
+  var header = ""
+  var effects: List[Effect] = []
+  var toks: List[Str] = []
+  var end = ""
+  var ln = 0
+  for line in src.split("\n") {
+    ln += 1
+    if line.trim().is_empty() {
+      continue
+    }
+    let ms = match members(line) {
+      Some(m) => m
+      None => return Err("line ${ln}: not a JSON object")
+    }
+    if header.is_empty() {
+      if member(ms, "xotrace") != "1" {
+        return Err("line ${ln}: not a trace's header (no \"xotrace\": 1)")
+      }
+      header = line
+      continue
+    }
+    let op = member(ms, "op")
+    if !op.is_empty() {
+      let n = text.parse_int(member(ms, "n")) ?? 0
+      let t = text.parse_int(member(ms, "t")) ?? 0
+      if n != effects.len() + 1 {
+        return Err("line ${ln}: effect ${n} where effect ${effects.len() + 1} is expected")
+      }
+      effects.push(Effect{n: n, t: t, op: unquote(op), a: member(ms, "a"), r: member(ms, "r"), at: unquote(member(ms, "at"))})
+      continue
+    }
+    let s = member(ms, "s")
+    if !s.is_empty() {
+      for tok in unquote(s).split(" ") {
+        if !tok.is_empty() {
+          toks.push(tok)
+        }
+      }
+      continue
+    }
+    let e = member(ms, "end")
+    if !e.is_empty() {
+      end = e
+      continue
+    }
+    // a line this reader does not know (a secret's, a request's): kept
+    // out, as replay.go skips what it does not use
+  }
+  if header.is_empty() {
+    return Err("no header")
+  }
+  Ok(Trace{header: header, effects: effects, toks: toks, end: end})
+}
+
+fn skip_space(b: Bytes, i: Int) -> Int {
+  var j = i
+  while j < b.len() && (b[j] == 32 || b[j] == 9 || b[j] == 13 || b[j] == 10) {
+    j += 1
+  }
+  j
+}
+
+/// The index after the JSON value that starts at b[i], or -1 when it
+/// does not end: a string to its closing quote, an array or an object to
+/// its matching bracket (strings inside skipped), anything else to the
+/// next `,`, `}`, `]` or space.
+fn value_end(b: Bytes, i: Int) -> Int {
+  let n = b.len()
+  if i >= n {
+    return -1
+  }
+  if b[i] == 34 {
+    return string_end(b, i)
+  }
+  if b[i] == 123 || b[i] == 91 {
+    var depth = 0
+    var j = i
+    while j < n {
+      let c = b[j]
+      if c == 34 {
+        j = string_end(b, j)
+        if j < 0 {
+          return -1
+        }
+        continue
+      }
+      if c == 123 || c == 91 {
+        depth += 1
+      } else if c == 125 || c == 93 {
+        depth -= 1
+        if depth == 0 {
+          return j + 1
+        }
+      }
+      j += 1
+    }
+    return -1
+  }
+  var j = i
+  while j < n && b[j] != 44 && b[j] != 125 && b[j] != 93 && b[j] != 32 && b[j] != 9 && b[j] != 13 && b[j] != 10 {
+    j += 1
+  }
+  if j == i {
+    return -1
+  }
+  j
+}
+
+/// The index after the string literal that starts at b[i] (a quote), or
+/// -1 when it has no closing quote.
+fn string_end(b: Bytes, i: Int) -> Int {
+  var j = i + 1
+  while j < b.len() {
+    if b[j] == 92 {
+      j += 2
+      continue
+    }
+    if b[j] == 34 {
+      return j + 1
+    }
+    j += 1
+  }
+  -1
+}

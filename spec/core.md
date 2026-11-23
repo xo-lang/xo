@@ -3392,7 +3392,8 @@ pins its seed (`test "x" seed N`): each test runs with its own seed, else
 seeds 1 to N until one fails, reporting how to reproduce and pin it. The
 seeds that expose a race differ from the Go backend's (its generator and
 scheduling points differ). Other native tests still run on the thread pool
-until decision 0350's stage 3; `xo run --record` still uses the Go backend.
+until decision 0350's stage 3; `xo run --record` still uses the Go backend
+unless `--backend=native` is given (11.3).
 The rest of core 7 means the same on every backend.
 
 The pool's size (decision 0638), as Go's GOMAXPROCS: a native program
@@ -3903,7 +3904,7 @@ derived from the native code generator itself, so the two cannot disagree.
 `xo check` runs the same check without building, by default (decision
 0523; every function and test block of the named modules, a library's too). Native builds have their own
 deterministic scheduler for `--seed` and `--explore` (7.4, decision 0350);
-recording (`--record`) is the Go backend's only (decision 0083). `xo test --no-gc` builds a
+recording (`--record`) is the Go backend's by default, and the native backends' with `--backend=native` for the effects 11.3 lists (decision 0350 stage 4). `xo test --no-gc` builds a
 native test binary and runs each test in a process of its own against the
 fakes of 9.2 (virtual clock, seeded `Rand`, fake environment, streams, and
 network, MemFs, FakeProc, `os.tasks`) with the same report as the Go
@@ -4383,6 +4384,27 @@ call and its result, plus scheduler decisions.
   binary) records a full run. Values of type `Secret[T]` are recorded redacted;
   `xo replay` then requires them from the environment and exits with status 3
   naming the missing one.
+- Native recording **[in progress, decision 0350 stage 4]**: `xo run
+  --backend=native --record=trace.xotrace` builds a deterministic run
+  (7.4) and the native runtime writes the trace, in the same layout, each
+  effect as it happens (so a killed run leaves the effects up to that
+  point); `xo replay` reads the backend from the trace's header and
+  replays natively, answering each effect from the trace without doing
+  it, and ends with `xo replay: identical run: exit status N (K effects)`
+  or, with status 3, `xo replay: diverged from FILE after K effects:` and
+  the call that differs (the program's and the trace's, with the source
+  line where one is known) or the one the trace has no answer for.
+  Recorded so far: `Clock.now`; `Rand` (int, float, bool, bytes, and
+  shuffle through them); `Env` (args, get, vars, program, hostname, and
+  home through get); `Stdio` reads (read_line, read_bytes, read_all);
+  `Fs` by path (read, write, stat, exists, read_dir, walk, rename,
+  remove, remove_all, create_dir_all, create_temp, copy, mode, set_mode,
+  set_modified, symlink, read_link, disk_usage). Not yet, so a native
+  recording of a program that uses them is not faithful: open files
+  (`File`), `Net`, `Proc`, `Clock.sleep` and the scheduler's picks (a
+  program with tasks), secrets' redaction, `use c` calls, and the error
+  text in the trace's end. Until then no backend given still means the Go
+  backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary
   values (scalars, `Str`, `Bytes`, `Time`, `Duration`, lists and maps of

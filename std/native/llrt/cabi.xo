@@ -36,6 +36,7 @@ use native/llrt/inlstr
 use native/llrt/obj
 use native/llrt/poll
 use native/llrt/sigsub
+use native/llrt/fxrec
 use native/llrt/prof
 use native/llrt/pool
 use native/llrt/process
@@ -784,6 +785,10 @@ fn prof_finish() {
     prof.finish()
   }
 }
+
+/// Ends a recording with the exit status (process.xo exit, entry.xo
+/// finish; fxrec.xo).
+fn fxrec_finish(code: Int, _b: Int) { fxrec.finish(code, "") }
 
 /// XO_HEAPSTATS' report at os.proc.exit (process.xo exit): the report
 /// otherwise runs only when main returns (entry.xo finish).

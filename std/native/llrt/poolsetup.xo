@@ -7,6 +7,7 @@
 // reach, and stdio.xo imports pool.xo.
 use native/llrt/cgroupcpu
 use native/llrt/det
+use native/llrt/fxrec
 use native/llrt/layout
 use native/llrt/ctx
 use native/llrt/linux
@@ -76,7 +77,10 @@ fn setup(p: Int) {
     // XO_SEED (xo run, a built program), else a test's XO_TEST_SEED
     // (stage 2: its `seed N`, else --seed, else 1)
     let s = env_int("XO_SEED")
-    det.start(if s != 0 { s } else { env_int("XO_TEST_SEED") })
+    let seed = if s != 0 { s } else { env_int("XO_TEST_SEED") }
+    det.start(seed)
+    // `xo run --record` (XO_RECORD, fxrec.xo; decision 0350 stage 4)
+    fxrec.start(if seed == 0 { 1 } else { seed })
   }
   var n = cpu_count()
   // a container's CPU quota (cgroup cpu.max, decision 0638 step 2: 28

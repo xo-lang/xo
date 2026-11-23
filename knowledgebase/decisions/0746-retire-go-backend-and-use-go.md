@@ -71,6 +71,15 @@ users do) and the website's documentation in the same change.
   them. The checks of std/rt's own health also stay, since they run
   only when std/rt is edited: TestStdRTBuildTags, TestStdRTNoHTTPDeps,
   TestRtProtoMarked.
+- Stage 3, the native recorder (task #725): part 1 is in, opt in with
+  `--backend=native` (decision 0350 "Stage 4, part 1 as built": 30
+  effect operations recorded and replayed natively on darwin/arm64 and
+  linux/arm64). The default stays the Go backend until open files, Net,
+  Proc, sleeps and the picks are recorded.
+- Missing from this decision's list until 2026-11-22, and needed before
+  stage 4: native programs write no crash bundle (core 11.2, decision
+  0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo
+  why` exist only on the Go backend (task #738).
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

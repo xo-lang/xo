@@ -1,0 +1,428 @@
+// The recording of a run (core 11.3; decision 0350 stage 4, decision
+// 0746 stage 3): `xo run --record=FILE` builds the program as a
+// deterministic run (det.xo) and sets XO_RECORD, and every effect's
+// native implementation (std/native/prelude.xo) then reports what it
+// was asked and what it answered here. Each effect is written to the
+// file as it happens, one line (fxtrace.xo), so a run that is killed
+// still leaves the effects up to that point; the picks and the end are
+// written when the program ends (finish).
+//
+// Every caller's branch is behind `on()`, which is false at compile
+// time outside a deterministic build (det.built), so other builds carry
+// none of this.
+//
+// The state is process wide, in words of rt.static_word (rt.xo's
+// table), and not locked: a deterministic run has one task running at a
+// time, and effects are made by tasks.
+use native/llrt/darwin
+use native/llrt/det
+use native/llrt/fxtrace
+use native/llrt/jsontext
+use native/llrt/linux
+use native/llrt/process
+use native/llrt/raw
+use native/llrt/rc
+use native/llrt/stdio
+use native/llrt/sysio
+use native/llrt/text
+use native/rt
+
+/// rt.static_word: 0 off, MODE_RECORD, or MODE_REPLAY.
+const W_MODE = 111
+/// rt.static_word: the trace file's descriptor plus 1, 0 for none.
+const W_FD = 112
+/// rt.static_word: the number of effects so far.
+const W_N = 113
+/// rt.static_word: a replay's effects, the address of a kept
+/// List[fxtrace.Effect] (one reference, held to the end).
+const W_EFFECTS = 114
+/// rt.static_word: a replay's other facts, the address of a kept
+/// List[Str]: the trace file's name and the recorded end's JSON.
+const W_META = 115
+
+/// The exit status of a replay that diverged from its trace or could
+/// not start (replay.go ReplayDiverged).
+const DIVERGED = 3
+
+pub const MODE_RECORD = 1
+pub const MODE_REPLAY = 2
+
+// rt.static_word takes a constant word, so one pair of functions a word.
+fn mode() -> Int { rt.mem_load(rt.static_word(W_MODE), 0, 8) }
+
+fn set_mode(v: Int) { rt.mem_store(rt.static_word(W_MODE), 0, v, 8) }
+
+fn fd1() -> Int { rt.mem_load(rt.static_word(W_FD), 0, 8) }
+
+fn set_fd1(v: Int) { rt.mem_store(rt.static_word(W_FD), 0, v, 8) }
+
+fn count() -> Int { rt.mem_load(rt.static_word(W_N), 0, 8) }
+
+fn set_count(v: Int) { rt.mem_store(rt.static_word(W_N), 0, v, 8) }
+
+fn effects() -> List[fxtrace.Effect] { rt.obj_at[List[fxtrace.Effect]](rt.mem_load(rt.static_word(W_EFFECTS), 0, 8)) }
+
+fn meta() -> List[Str] { rt.obj_at[List[Str]](rt.mem_load(rt.static_word(W_META), 0, 8)) }
+
+/// Whether effects are answered from a trace: a deterministic build
+/// started with XO_REPLAY naming a trace that read.
+pub fn replaying() -> Bool { det.built() && mode() == MODE_REPLAY }
+
+/// Starts a replay when XO_REPLAY names a trace. One that does not
+/// read ends the process with status 3, as a divergence does.
+fn start_replay() {
+  let p = process.env_real_at("XO_REPLAY")
+  if p == 0 || rt.mem_load(p, 0, 1) == 0 {
+    return
+  }
+  let path = raw.str_at(p, raw.cstr_len(p))
+  let l = sysio.fs_read(path)
+  if l.len() == 0 {
+    die("xo replay: ${path} does not open\n")
+  }
+  let tr = match fxtrace.read(l[0].to_str() ?? "") {
+    Ok(t) => t
+    Err(e) => {
+      die("xo replay: ${path}: ${e}\n")
+    }
+  }
+  let effs = tr.effects
+  let ea = rt.obj_addr(effs)
+  rc.inc(ea)
+  rt.mem_store(rt.static_word(W_EFFECTS), 0, ea, 8)
+  let name = match path.rfind("/") {
+    Some(i) => path[i + 1..]
+    None => path
+  }
+  let m = [name, tr.end]
+  let ma = rt.obj_addr(m)
+  rc.inc(ma)
+  rt.mem_store(rt.static_word(W_META), 0, ma, 8)
+  set_count(0)
+  set_mode(MODE_REPLAY)
+}
+
+/// The recorded result of the next effect, which must be op with the
+/// arguments a (as add takes them); anything else is a divergence: said
+/// on standard error, and the process ends with status 3.
+pub fn next(op: Str, a: Str, at: Str) -> Str {
+  let effs = effects()
+  let i = count()
+  let call = call_text(op, a)
+  let here = if at.is_empty() { "" } else { " at ${at}" }
+  if i >= effs.len() {
+    diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
+  }
+  let e = effs[i]
+  if e.op != op || norm(e.a) != norm(a) {
+    let there = if e.at.is_empty() { "" } else { " at ${e.at}" }
+    diverge("effect ${i + 1} differs:\n  the program calls  ${call}${here}\n  the trace recorded ${call_text(e.op, e.a)}${there}")
+  }
+  set_count(i + 1)
+  e.r
+}
+
+fn norm(a: Str) -> Str { if a == "[]" { "" } else { a } }
+
+/// An effect as the messages show it: `fs.read("a.txt")`.
+fn call_text(op: Str, a: Str) -> Str {
+  let n = norm(a)
+  if n.is_empty() {
+    return "${op}()"
+  }
+  "${op}(${n[1..n.len() - 1]})"
+}
+
+fn diverge(msg: Str) -> Never {
+  stdio.flush()
+  die("xo replay: diverged from ${meta()[0]} after ${count()} effects: ${msg}\n")
+}
+
+/// Says msg on standard error and ends the process with status 3.
+fn die(msg: Str) -> Never {
+  stdio.eprint_real(msg)
+  process.os_exit(DIVERGED)
+  fault("the process has ended")
+}
+
+/// A recorded Int.
+pub fn r_int(r: Str) -> Int { text.parse_int(r) ?? 0 }
+
+/// A recorded string (j_str).
+pub fn r_str(r: Str) -> Str { fxtrace.unquote(r) }
+
+/// A Float's JSON text, every bit kept: its 64 bits as an integer (a
+/// decimal text would round an unusual value, and a replay must hand
+/// back the same bits).
+pub fn j_float(f: Float) -> Str { "${f.to_bits()}" }
+
+/// A recorded Float (j_float).
+pub fn r_float(r: Str) -> Float { Float.from_bits(text.parse_int(r) ?? 0) }
+
+/// Bytes as a JSON string of base64.
+pub fn j_b64(b: Bytes) -> Str { jsontext.append_b64("", b) }
+
+/// Recorded bytes (j_b64).
+pub fn r_b64(r: Str) -> Bytes { jsontext.b64_decode(fxtrace.unquote(r)) }
+
+/// A read of standard input: its bytes, its status (0 data, 1 the end,
+/// else an error) and the error's text: {"st":N,"v":"<base64>","msg":"..."}.
+pub fn j_read(v: Bytes, st: Int, msg: Str) -> Str {
+  var out = jsontext.append_b64("{\"st\":${st},\"v\":", v)
+  if !msg.is_empty() {
+    out = jsontext.append_str(out + ",\"msg\":", msg)
+  }
+  out + "}"
+}
+
+/// A recorded read's bytes (j_read).
+pub fn r_read(r: Str) -> Bytes { jsontext.b64_decode(fxtrace.unquote(fxtrace.member(fxtrace.members(r) ?? [], "v"))) }
+
+/// A recorded read's bytes as the text they were, valid UTF-8 or not
+/// (the caller checks, as it does for a real read).
+pub fn r_read_text(r: Str) -> Str {
+  let b = r_read(r)
+  rt.rs_append_bytes("", b, 0, b.len(), 0)
+}
+
+/// A recorded read's status (j_read).
+pub fn r_read_st(r: Str) -> Int { text.parse_int(fxtrace.member(fxtrace.members(r) ?? [], "st")) ?? 0 }
+
+/// A recorded read's error text (j_read).
+pub fn r_read_msg(r: Str) -> Str { fxtrace.unquote(fxtrace.member(fxtrace.members(r) ?? [], "msg")) }
+
+/// A recorded array of integers; five zeros' worth when it is short, so
+/// a caller's index is always there.
+pub fn r_ints(r: Str) -> List[Int] {
+  var out: List[Int] = []
+  for e in fxtrace.elements(r) ?? [] {
+    out.push(text.parse_int(e) ?? 0)
+  }
+  while out.len() < 5 {
+    out.push(0)
+  }
+  out
+}
+
+/// A JSON array of integers.
+pub fn j_ints(l: List[Int]) -> Str {
+  var out = "["
+  for i in 0..l.len() {
+    if i > 0 {
+      out += ","
+    }
+    out += "${l[i]}"
+  }
+  out + "]"
+}
+
+/// The text of member key of a recorded object, "" when absent.
+pub fn r_member(r: Str, key: Str) -> Str { fxtrace.member(fxtrace.members(r) ?? [], key) }
+
+/// A list of strings with the status of the call that gave it:
+/// {"st":N,"v":[...]}.
+pub fn j_list(l: List[Str], st: Int) -> Str { "{\"st\":${st},\"v\":${j_strs(l)}}" }
+
+/// A recorded list (j_list).
+pub fn r_list(r: Str) -> List[Str] { r_strs(fxtrace.member(fxtrace.members(r) ?? [], "v")) }
+
+/// A recorded list's status (j_list).
+pub fn r_list_st(r: Str) -> Int { text.parse_int(fxtrace.member(fxtrace.members(r) ?? [], "st")) ?? 0 }
+
+/// A recorded list of strings (j_strs).
+pub fn r_strs(r: Str) -> List[Str] {
+  var out: List[Str] = []
+  for e in fxtrace.elements(r) ?? [] {
+    out.push(fxtrace.unquote(e))
+  }
+  out
+}
+
+/// A recorded optional string (j_opt): one element, or none.
+pub fn r_opt(r: Str) -> List[Str] {
+  let ms = fxtrace.members(r) ?? []
+  if fxtrace.member(ms, "Some") != "true" {
+    return []
+  }
+  [fxtrace.unquote(fxtrace.member(ms, "V"))]
+}
+
+/// Records an effect whose whole result is the system's status st (0
+/// for done).
+pub fn add_st(op: Str, a: Str, st: Int) { add(op, a, if st != 0 { j_status(st) } else { j_ok() }, "") }
+
+/// The recorded status of the next effect, which must be op with a.
+pub fn next_st(op: Str, a: Str) -> Int { r_status(next(op, a, "")) }
+
+/// A recorded result's status (j_status): 0 for one that succeeded.
+pub fn r_status(r: Str) -> Int { text.parse_int(fxtrace.member(fxtrace.members(r) ?? [], "E")) ?? 0 }
+
+/// A recorded result's bytes (j_ok_bytes).
+pub fn r_bytes(r: Str) -> Bytes { jsontext.b64_decode(fxtrace.unquote(fxtrace.member(fxtrace.members(r) ?? [], "V"))) }
+
+/// Whether effects are recorded: a deterministic build started with
+/// XO_RECORD naming a file that opened.
+pub fn recording() -> Bool { det.built() && mode() == MODE_RECORD }
+
+/// Starts a recording when XO_RECORD names a file (poolsetup.xo, after
+/// det.start, with the run's seed): the file is created or emptied and
+/// the header written. A file that does not open is said on standard
+/// error and the run goes on unrecorded.
+pub fn start(seed: Int) {
+  if !det.built() || mode() != 0 {
+    return
+  }
+  let os = match target.os {
+    TargetOs.Linux => 1
+    TargetOs.Darwin => 2
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => 0
+  }
+  if os == 0 {
+    return
+  }
+  let p = process.env_real_at("XO_RECORD")
+  if p == 0 || rt.mem_load(p, 0, 1) == 0 {
+    start_replay()
+    return
+  }
+  let path = raw.str_at(p, raw.cstr_len(p))
+  let fd = if os == 2 {
+    darwin.open(path, darwin.O_WRONLY | darwin.O_CREAT | darwin.O_TRUNC | darwin.O_CLOEXEC, 420)
+  } else {
+    linux.open(path, linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 420)
+  }
+  if fd < 0 {
+    stdio.eprint_real("xo: XO_RECORD: ${path} does not open; the run is not recorded\n")
+    return
+  }
+  set_fd1(fd + 1)
+  set_count(0)
+  set_mode(MODE_RECORD)
+  // the build's information, when `xo run --record` handed it over (a
+  // JSON object: what `xo replay` rebuilds the program from)
+  let b = process.env_real_at("XO_RECORD_BUILD")
+  let build = if b == 0 { "" } else { raw.str_at(b, raw.cstr_len(b)) }
+  // the program's arguments, without its name (process.args)
+  put(fxtrace.header_line(process.args(), build, seed, target_text()))
+}
+
+/// Records one effect: op, its arguments (a JSON array's text, "" for
+/// none), its result (a JSON text, "" for none), and the Xo location of
+/// the call ("" when not known).
+pub fn add(op: Str, a: Str, r: Str, at: Str) {
+  if !recording() {
+    return
+  }
+  let n = count() + 1
+  set_count(n)
+  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: 1, op: op, a: a, r: r, at: at}))
+}
+
+/// Ends the recording (process.xo exit and entry.xo finish, through
+/// cabi.xo): the picks, the end with the exit status and the error's
+/// text, and the file closed. Once.
+pub fn finish(code: Int, error: Str) {
+  if replaying() {
+    finish_replay(code)
+    return
+  }
+  if !recording() {
+    return
+  }
+  put(fxtrace.end_line(code, error))
+  set_mode(0)
+  let fd = fd1() - 1
+  set_fd1(0)
+  let _c = match target.os {
+    TargetOs.Darwin => darwin.close(fd)
+    TargetOs.Linux => linux.close(fd)
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => 0
+  }
+}
+
+/// A replay's end: every recorded effect was made and the exit status is
+/// the recorded one, said on standard error as replay.go says it; else a
+/// divergence.
+fn finish_replay(code: Int) {
+  set_mode(0)
+  let effs = effects()
+  let i = count()
+  if i < effs.len() {
+    let e = effs[i]
+    let there = if e.at.is_empty() { "" } else { " at ${e.at}" }
+    set_mode(MODE_REPLAY)
+    diverge("the program ended (exit status ${code}), but the trace has ${effs.len() - i} more recorded effects; the next is ${call_text(e.op, e.a)}${there}")
+  }
+  let end = meta()[1]
+  if !end.is_empty() {
+    let want = fxtrace.member(fxtrace.members(end) ?? [], "code")
+    if want != "${code}" {
+      set_mode(MODE_REPLAY)
+      diverge("the program ended with exit status ${code}; the recording ended with exit status ${want}")
+    }
+  }
+  stdio.flush()
+  stdio.eprint_real("xo replay: identical run: exit status ${code} (${i} effects)\n")
+}
+
+/// A JSON string's text.
+pub fn j_str(s: Str) -> Str { jsontext.append_str("", s) }
+
+/// A JSON array of strings.
+pub fn j_strs(l: List[Str]) -> Str {
+  var out = "["
+  for i in 0..l.len() {
+    if i > 0 {
+      out += ","
+    }
+    out = jsontext.append_str(out, l[i])
+  }
+  out + "]"
+}
+
+/// An optional string as replay.go wrote one: {"Some":true,"V":"..."},
+/// or {"Some":false}.
+pub fn j_opt(l: List[Str]) -> Str {
+  if l.is_empty() {
+    return "{\"Some\":false}"
+  }
+  "{\"Some\":true,\"V\":${j_str(l[0])}}"
+}
+
+/// A result of bytes: {"Ok":true,"V":"<base64>"}.
+pub fn j_ok_bytes(b: Bytes) -> Str { jsontext.append_b64("{\"Ok\":true,\"V\":", b) + "}" }
+
+/// A result of nothing: {"Ok":true}.
+pub fn j_ok() -> Str { "{\"Ok\":true}" }
+
+/// A failed result by the system's status st (the prelude makes the
+/// error value from it again in a replay): {"E":st}.
+pub fn j_status(st: Int) -> Str { "{\"E\":${st}}" }
+
+/// One line to the trace file.
+fn put(line: Str) {
+  let f = fd1()
+  if f <= 0 {
+    return
+  }
+  let s = line + "\n"
+  stdio.write_all(f - 1, raw.data(s), s.len())
+}
+
+/// The target as the header has it: `linux/arm64`.
+fn target_text() -> Str {
+  let os = match target.os {
+    TargetOs.Linux => "linux"
+    TargetOs.Darwin => "darwin"
+    TargetOs.Windows => "windows"
+    TargetOs.Wasi => "wasi"
+    TargetOs.FreeBSD => "freebsd"
+  }
+  let arch = match target.arch {
+    TargetArch.Arm64 => "arm64"
+    TargetArch.Amd64 => "amd64"
+    TargetArch.Wasm32 => "wasm32"
+    TargetArch.Riscv64 => "riscv64"
+  }
+  "${os}/${arch}"
+}
