@@ -335,9 +335,13 @@ and runs `gh release create`. The order:
    REPL (test-playground.mjs)" read by tier-check.py
    (browser_memory_test.sh). Last verified: 2026-11-22;
 4. `go run ./scripts/stdcov -release` at the release commit (decision
-   0760, task #789): exit 1 lists each std module short of Proven; get
-   its evidence, or the owner ships it named as experimental in the
-   release notes. Last verified: 2026-11-23. Then
+   0760 as amended 2026-11-23, tasks #789 and #793), with
+   `-minor=v0.(N-1).0` at a 0.N.0 cut (for 0.56.0: `-minor=v0.55.0`):
+   exit 1 lists each std module short of Proven (no code of its own
+   changed since its evidence, every used module Proven, and with
+   -minor every evidence commit after that tag); get its evidence, or
+   the owner ships it named as experimental in the release notes. Last
+   verified: 2026-11-23. Then
    in `../xo-publish`, `scripts/release.sh`, then release-verify.sh per
    host. The release host sets
    `XO_CLANG=~/xo-tools/winxc/LLVM-23.1.3-macOS-ARM64/bin/clang` (with

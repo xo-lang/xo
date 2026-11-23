@@ -1236,13 +1236,24 @@ func main() {
 	out := flag.String("o", "", "write the page to `FILE` (default stdout)")
 	day := flag.String("today", "", "the date staleness is judged on, `YYYY-MM-DD` (default today)")
 	js := flag.String("json", "", "also write each module's marks to `FILE` (xw std reads these snapshots; ADR 0658 stage 3)")
-	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go)")
+	release := flag.Bool("release", false, "list each std module short of Proven at this commit and exit 1 while any remain (decision 0760; release.go, release_own.go)")
+	relMode := flag.String("mode", "own", "with -release: own (the default; owner 2026-11-23, task #793: no code of the module's own changed since its evidence, and every used module Proven) or hash (the whole closure hash equal, task #789)")
+	minor := flag.String("minor", "", "with -release, at a 0.N.0 cut: the previous minor's release `TAG` (v0.(N-1).0); evidence that TAG contains is short (task #793)")
 	flag.Parse()
 	var err error
 	if repo, err = os.Getwd(); err != nil {
 		die("%v", err)
 	}
+	if *release && *relMode == "own" {
+		if releaseOwnCheck(stdModules(), *minor) > 0 {
+			os.Exit(1)
+		}
+		return
+	}
 	if *release {
+		if *relMode != "hash" {
+			die("-mode=%s: own or hash", *relMode)
+		}
 		if releaseCheck(stdModules()) > 0 {
 			os.Exit(1)
 		}

@@ -1,0 +1,114 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestReleaseOwn: the default release bar (task #793, owner 2026-11-23 ask
+// #335 answer C). A fixture git repo: commit c1 (tagged v0.1.0) and c2.
+// Between them zzcode's code changed, zztest changed only its _test.xo file
+// and a comment, and zzuser (whose closure holds std/zzcode.xo) changed
+// nothing. Every module's evidence is at c1 with an old source: hash, except
+// zzafter's at c2. -minor=v0.1.0 makes evidence that c1's tag contains
+// short too.
+func TestReleaseOwn(t *testing.T) {
+	saveRepo, saveCl := repo, closureFiles
+	defer func() { repo, closureFiles = saveRepo, saveCl }()
+	repo = t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mods := []string{"zzafter", "zzcode", "zztest", "zzuser"}
+	run("init", "-q", "-b", "main")
+	for _, m := range mods {
+		write("std/"+m+".xo", "// "+m+"\npub fn f() Int {\n  1 // one\n}\n")
+	}
+	write("std/zztest_test.xo", "test \"a\" {}\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	run("tag", "v0.1.0")
+	c1 := run("rev-parse", "--short=9", "HEAD")
+	write("std/zzcode.xo", "// zzcode\npub fn f() Int {\n  2 // one\n}\n")
+	write("std/zztest.xo", "// zztest, now with a longer doc comment\npub fn f() Int {\n  1   // uno\n}\n\n")
+	write("std/zztest_test.xo", "test \"a\" {}\ntest \"b\" {}\n")
+	run("commit", "-q", "-am", "c2")
+	c2 := run("rev-parse", "--short=9", "HEAD")
+
+	closureFiles = func(m string) (string, []string) {
+		files := []string{"std/" + m + ".xo"}
+		if m == "zzuser" {
+			files = append(files, "std/zzcode.xo")
+		}
+		return "cur-" + m, files
+	}
+	for _, m := range mods {
+		at := c1
+		if m == "zzafter" {
+			at = c2
+		}
+		for _, k := range []string{"race", "stress", "fuzz", "perf"} {
+			meas := "1 case"
+			if k == "perf" {
+				meas = "4 cases of 1 twin directories, worst Xo / Go 0.990 over the cases above 5 ms (Proven at or under 1.05), 3m0s"
+			}
+			write("std/evidence/"+m+"/"+k+".md", "kind: "+k+"\nmodule: "+m+"\nresult: pass\nsource: old\ncommit: "+at+"\ndate: 2026-11-23\nmeasure: "+meas+"\n\ntext\n")
+		}
+	}
+
+	short, n := releaseOwn(mods, "")
+	if n != 2 || short["zzcode"] == nil || short["zzuser"] == nil {
+		t.Fatalf("releaseOwn = %d short %q, want zzcode (own code changed) and zzuser (uses zzcode)", n, short)
+	}
+	if w := short["zzcode"][0]; !strings.Contains(w, "own code changed since "+c1+" (2 lines; rerun)") {
+		t.Errorf("zzcode: %q, want own code changed since %s (2 lines)", w, c1)
+	}
+	if w := strings.Join(short["zzuser"], "; "); w != "uses modules short of Proven: zzcode" {
+		t.Errorf("zzuser: %q, want only its used module zzcode", w)
+	}
+
+	short, n = releaseOwn([]string{"zzafter", "zztest"}, "v0.1.0")
+	if n != 1 || short["zztest"] == nil {
+		t.Fatalf("releaseOwn -minor = %d short %q, want only zztest (evidence in v0.1.0)", n, short)
+	}
+	if w := short["zztest"][0]; !strings.Contains(w, "commit "+c1+" is in v0.1.0") {
+		t.Errorf("zztest -minor: %q", w)
+	}
+	if n := releaseOwnCheck([]string{"zzafter", "zztest"}, ""); n != 0 {
+		t.Errorf("releaseOwnCheck without -minor = %d short, want 0 (a test-only and comment-only edit)", n)
+	}
+}
+
+func TestStripComments(t *testing.T) {
+	for _, c := range []struct{ a, b string }{
+		{"x := 1 // one\n", "x := 1\n\n// doc\n"},
+		{"s := \"a // b\"\n", "s := \"a // b\"   \n"},
+		{"s := `a // b` // c\n", "s := `a // b`\n"},
+		{"s := \"a\\\"//\" // c\n", "s := \"a\\\"//\"\n"},
+	} {
+		if stripComments(c.a) != stripComments(c.b) {
+			t.Errorf("stripComments(%q) = %q, stripComments(%q) = %q, want equal", c.a, stripComments(c.a), c.b, stripComments(c.b))
+		}
+	}
+	if stripComments("s := \"a // b\"\n") == stripComments("s := \"a \"\n") {
+		t.Error("a // inside a string was taken as a comment")
+	}
+}

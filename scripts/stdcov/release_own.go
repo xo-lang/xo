@@ -1,0 +1,211 @@
+package main
+
+// The release Proven check's default bar (owner 2026-11-23, xw ask #335
+// answer C, task #793; decision 0760 as amended): a std module ships in a
+// release when each evidence kind it needs passes and either its source:
+// hash is the module's hash now, or none of its own code changed between
+// the evidence's commit: and HEAD; and every std module in its use closure
+// ships the same way. Its own files are the files of its use closure that
+// belong to no other std module (the closure never holds _test.xo files,
+// testdata, std/changes or evidence); a diff only in // comments, blank
+// lines or trailing space is no change. -mode=hash is #789's strict bar
+// (the whole closure hash equal). -minor=TAG, at a 0.N.0 cut with TAG the
+// previous minor's release tag (v0.(N-1).0): every evidence commit must also
+// be one TAG does not contain, so each minor reruns all evidence.
+
+import (
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// closureFiles: the module's hash now and the files it covers. A variable
+// for tests.
+var closureFiles = func(m string) (string, []string) {
+	out := strings.Split(strings.TrimSpace(sh("go", "run", "./scripts/stdproven", "hash", m)), "\n")
+	var files []string
+	for _, l := range out[1:] {
+		files = append(files, strings.TrimSpace(l))
+	}
+	return strings.TrimSpace(out[0]), files
+}
+
+// ownerOf: the std module a closure file belongs to, "" for none.
+func ownerOf(p string, mods map[string]bool) string {
+	b := strings.TrimSuffix(filepath.Base(p), ".xo")
+	switch filepath.Dir(p) {
+	case "std":
+	case filepath.Join("std", "native"):
+		b = strings.TrimSuffix(b, "_native")
+	default:
+		return ""
+	}
+	if mods[b] {
+		return b
+	}
+	return ""
+}
+
+func git(args ...string) ([]byte, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = repo
+	return cmd.Output()
+}
+
+// changedSince: whether any of files differs in code between commit and
+// HEAD (a diff only in // comments, blank lines or trailing space is none).
+func changedSince(commit string, files []string) bool {
+	if commit == "" {
+		return true
+	}
+	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, files...)...)
+	if err != nil {
+		return true
+	}
+	for _, f := range strings.Fields(string(out)) {
+		old, err1 := git("show", commit+":"+f)
+		cur, err2 := git("show", "HEAD:"+f)
+		if err1 != nil || err2 != nil || stripComments(string(old)) != stripComments(string(cur)) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripComments: src without // comments (outside string literals), trailing
+// space and blank lines.
+func stripComments(src string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(src, "\n") {
+		var q byte
+		cut := len(l)
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			switch {
+			case q != 0 && c == '\\' && q != '`':
+				i++
+			case q != 0 && c == q:
+				q = 0
+			case q == 0 && (c == '"' || c == '`' || c == '\''):
+				q = c
+			case q == 0 && c == '/' && i+1 < len(l) && l[i+1] == '/':
+				cut = i
+				i = len(l)
+			}
+		}
+		if t := strings.TrimRight(l[:cut], " \t\r"); strings.TrimSpace(t) != "" {
+			b.WriteString(t)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// codeLines: lines added or removed between commit and HEAD in files,
+// whitespace ignored, // comment lines and blank lines left out.
+func codeLines(commit string, files []string) int {
+	out, _ := git(append([]string{"diff", "-w", "-U0", commit, "HEAD", "--"}, files...)...)
+	n := 0
+	for _, l := range strings.Split(string(out), "\n") {
+		if len(l) < 1 || (l[0] != '+' && l[0] != '-') || strings.HasPrefix(l, "+++") || strings.HasPrefix(l, "---") {
+			continue
+		}
+		if t := strings.TrimSpace(l[1:]); t != "" && !strings.HasPrefix(t, "//") {
+			n++
+		}
+	}
+	return n
+}
+
+// inTag: whether tag contains commit (an evidence run before that release).
+func inTag(commit, tag string) bool {
+	if commit == "" {
+		return true
+	}
+	_, err := git("merge-base", "--is-ancestor", commit, tag)
+	return err == nil
+}
+
+// releaseOwn: the modules short of Proven, each with its reasons; minor is
+// the previous minor's release tag at a 0.N.0 cut, else "".
+func releaseOwn(mods []string, minor string) (map[string][]string, int) {
+	set := map[string]bool{}
+	for _, m := range mods {
+		set[m] = true
+	}
+	type info struct{ why, uses []string }
+	infos := map[string]info{}
+	for _, m := range mods {
+		cur, files := closureFiles(m)
+		var own, uses []string
+		seen := map[string]bool{}
+		for _, f := range files {
+			switch o := ownerOf(f, set); {
+			case o == "" || o == m:
+				own = append(own, f)
+			case !seen[o]:
+				seen[o] = true
+				uses = append(uses, o)
+			}
+		}
+		var why []string
+		for _, k := range releaseNeed(m) {
+			rel := "std/evidence/" + m + "/" + k + ".md"
+			hdr, ok := readHdr(filepath.Join(repo, rel))
+			switch {
+			case !ok:
+				why = append(why, "no "+rel)
+			case !evCounts(k, hdr):
+				why = append(why, fmt.Sprintf("%s result %q", rel, hdr["result"]))
+			case hdr["source"] != cur && changedSince(hdr["commit"], own):
+				why = append(why, fmt.Sprintf("%s: own code changed since %s (%d lines; rerun)", rel, hdr["commit"], codeLines(hdr["commit"], own)))
+			case minor != "" && inTag(hdr["commit"], minor):
+				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))
+			}
+		}
+		infos[m] = info{why, uses}
+	}
+	short := map[string][]string{}
+	for _, m := range mods {
+		why := append([]string(nil), infos[m].why...)
+		var bad []string
+		for _, u := range infos[m].uses {
+			if len(infos[u].why) > 0 {
+				bad = append(bad, u)
+			}
+		}
+		if len(bad) > 0 {
+			why = append(why, "uses modules short of Proven: "+strings.Join(bad, " "))
+		}
+		if len(why) > 0 {
+			short[m] = why
+		}
+	}
+	return short, len(short)
+}
+
+// releaseOwnCheck prints each module short of Proven and answers how many.
+func releaseOwnCheck(mods []string, minor string) int {
+	if minor != "" {
+		if _, err := git("rev-parse", "--verify", "-q", minor+"^{commit}"); err != nil {
+			die("-minor=%s: no such tag or commit", minor)
+		}
+	}
+	short, n := releaseOwn(mods, minor)
+	for _, m := range mods {
+		if why, ok := short[m]; ok {
+			fmt.Printf("std/%s: %s\n", m, strings.Join(why, "; "))
+		}
+	}
+	bar := "own code"
+	if minor != "" {
+		bar += ", evidence after " + minor
+	}
+	if n == 0 {
+		fmt.Printf("release check (%s): all %d std modules Proven (decision 0760)\n", bar, len(mods))
+	} else {
+		fmt.Printf("release check (%s): %d of %d std modules short of Proven (decision 0760): get their evidence, or the owner ships them as experimental, named in the release notes\n", bar, n, len(mods))
+	}
+	return n
+}

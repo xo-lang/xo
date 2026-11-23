@@ -54,6 +54,20 @@ it uses) dates the evidence, not only an API or behavior change: on
 origin/main at 06c3521b21, 88 of 100 modules were short, 4 with no
 evidence and the rest with evidence older than their hash.
 
+Amended (owner 2026-11-23, xw ask #335 answer C, task #793): the
+check's default bar is the module's own code, not its closure hash. A
+kind's evidence still counts when its `source:` differs, if no code of
+the module's own (the closure's files that belong to no other std
+module) changed between the evidence's `commit:` and the release
+commit; a diff only in comments, blank lines or trailing space, a
+`_test.xo` or testdata file, std/changes or the evidence itself is no
+change. Every std module the module uses must be Proven the same way.
+At a 0.N.0 cut, `-minor=v0.(N-1).0` also requires every evidence commit
+to be one the previous minor's release tag does not contain, so each
+minor reruns all evidence. `-mode=hash` keeps the strict closure-hash
+bar. On origin/main at b02aaa7440 the own-code bar left 87 of 100 short
+(82 with code changes since their evidence, task #791).
+
 ## Consequences
 
 - A release can wait on evidence runs (fuzz runs take hours); new std
