@@ -86,7 +86,7 @@ pub fn value_in[T: Target](i: Info, v: Var, pc: Int, regs: Map[Int, Int], t: T) 
     return Err("<no size for type ${i.type_name(v.ty)}>")
   }
   let raw = gather(ps, size, regs, t)?
-  Ok(decode(i, v.ty, raw, 0))
+  Ok(decode(i, v.ty, raw, 0, t))
 }
 
 fn gather[T: Target](ps: List[Piece], size: Int, regs: Map[Int, Int], t: T) -> Raw ! Str {
@@ -142,20 +142,24 @@ fn gather[T: Target](ps: List[Piece], size: Int, regs: Map[Int, Int], t: T) -> R
   Ok(raw)
 }
 
-/// The value of type t at byte off of raw.
-fn decode(i: Info, t: Int, raw: Raw, off: Int) -> Val {
+/// The value of type t at byte off of raw; a Str's or Bytes's text is
+/// read through tg.
+fn decode[T: Target](i: Info, t: Int, raw: Raw, off: Int, tg: T) -> Val {
   let x = match i.types.get(t) {
     Some(x) => x
     None => return Val.Text("<unknown type>")
   }
   match x.tag {
-    0x16 | 0x26 | 0x35 => decode(i, x.of, raw, off)
+    0x16 | 0x26 | 0x35 => decode(i, x.of, raw, off, tg)
     0x13 | 0x17 => {
+      if let Some(s) = text_of(x, raw, off, tg) {
+        return Val.Text(s)
+      }
       var names: List[Str] = []
       var vals: List[Val] = []
       for m in x.members {
         names.push(m.name)
-        vals.push(decode(i, m.ty, raw, off + m.offset))
+        vals.push(decode(i, m.ty, raw, off + m.offset, tg))
       }
       Val.Parts(type_name: x.name, names: names, vals: vals)
     }
@@ -165,7 +169,7 @@ fn decode(i: Info, t: Int, raw: Raw, off: Int) -> Val {
       var vals: List[Val] = []
       for k in 0..x.count {
         names.push("")
-        vals.push(if es > 0 { decode(i, x.of, raw, off + k * es) } else { Val.Text("?") })
+        vals.push(if es > 0 { decode(i, x.of, raw, off + k * es, tg) } else { Val.Text("?") })
       }
       Val.Parts(type_name: "[${x.count}]", names: names, vals: vals)
     }
@@ -189,6 +193,48 @@ fn decode(i: Info, t: Int, raw: Raw, off: Int) -> Val {
       Val.Text(scalar(x.enc, n, u))
     }
   }
+}
+
+/// The most bytes of a Str's or Bytes's text a value shows.
+const TEXT_MAX = 256
+
+/// A Str's or Bytes's value as its quoted text (task #546): the type is
+/// the struct {obj, len} both backends describe (compiler/arm64 debug.xo,
+/// compiler/llvm debug.xo), obj the object and len's word len | off << 32
+/// (decision 0330), the text at obj + 16 + off (a literal's rodata object
+/// and a heap one alike). At most TEXT_MAX bytes, then `...` and the
+/// length. None, for the fields as they are, when a word is unknown, obj
+/// holds 0370's inline form (its low bit) or the text cannot be read.
+fn text_of[T: Target](x: Type, raw: Raw, off: Int, tg: T) -> Str? {
+  if (x.name != "Str" && x.name != "Bytes") || x.members.len() != 2 || x.members[0].name != "obj" || x.members[1].name != "len" {
+    return None
+  }
+  if off + 16 > raw.b.len() {
+    return None
+  }
+  var obj = 0
+  var w1 = 0
+  for k in 0..8 {
+    if !raw.known[off + k] || !raw.known[off + 8 + k] {
+      return None
+    }
+    obj = obj | shl(raw.b[off + k], 8 * k)
+    w1 = w1 | shl(raw.b[off + 8 + k], 8 * k)
+  }
+  let n = w1 & 0xffffffff
+  let o = (w1 >> 32) & 0xffffffff
+  if n == 0 {
+    return Some("\"\"")
+  }
+  if obj == 0 || obj & 1 != 0 {
+    return None
+  }
+  let m = if n > TEXT_MAX { TEXT_MAX } else { n }
+  let b = tg.mem(obj + 16 + o, m)?
+  if n > m {
+    return Some("${b.quote()}... (${n} bytes)")
+  }
+  Some(b.quote())
 }
 
 /// A base type's value from its n bytes u (little endian).

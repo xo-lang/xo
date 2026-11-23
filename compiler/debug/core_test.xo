@@ -133,6 +133,40 @@ test "values from registers, the stack, addresses, and constants" {
   expect(shown(i, var_of(1, [Piece{place: Place.Reg(reg: 5), size: 0}]), 0x100, t)) == "<unreadable: register 5>"
 }
 
+/// A Str's and a Bytes's DWARF struct {obj, len} (task #546), on types().
+fn str_types() -> Info {
+  var i = types()
+  i.types[7] = Type{tag: 0x0f, name: "", size: 8, enc: 0, of: -1, members: []}
+  i.types[8] = Type{tag: 0x13, name: "Str", size: 16, enc: 0, of: -1, members: [Member{name: "obj", ty: 7, offset: 0}, Member{name: "len", ty: 1, offset: 8}]}
+  i.types[9] = Type{tag: 0x13, name: "Bytes", size: 16, enc: 0, of: -1, members: [Member{name: "obj", ty: 7, offset: 0}, Member{name: "len", ty: 1, offset: 8}]}
+  i
+}
+
+test "a Str or Bytes shows its text (task #546)" {
+  let i = str_types()
+  // an object at 0x9000: count, cap, then the text "hello, \"xo\"\n"
+  let text = "hello, \"xo\"\n"
+  var b = BytesBuilder.new()
+  b.write(words([1, 32]))
+  b.write(text.bytes())
+  b.write(Bytes.zeroed(400))
+  let t = Fake{regs: {0: 0x9000, 1: text.len(), 2: 6 | (5 << 32), 3: 300, 4: 0x9001, 5: 0}, base: 0x9000, data: b.freeze()}
+  let at = fn(o: Int, l: Int, ty: Int) -> Str {
+    shown(i, var_of(ty, [Piece{place: Place.Reg(reg: o), size: 8}, Piece{place: Place.Reg(reg: l), size: 8}]), 0x100, t)
+  }
+  expect(at(0, 1, 8)) == "\"hello, \\\"xo\\\"\\n\""
+  // a view: len 6 at off 5 (decision 0330's len | off << 32)
+  expect(at(0, 2, 8)) == "\", \\\"xo\\\"\""
+  expect(at(0, 1, 9)) == "\"hello, \\\"xo\\\"\\n\""
+  expect(at(5, 5, 8)) == "\"\""
+  // longer than TEXT_MAX: the first 256 bytes, then the length
+  expect(at(0, 3, 8).ends_with("... (300 bytes)")) == true
+  // 0370's inline form, or text that cannot be read: the fields
+  expect(at(4, 1, 8).starts_with("Str{obj: 0x9001")) == true
+  let gone = shown(i, var_of(8, [Piece{place: Place.Value(v: 0x10), size: 8}, Piece{place: Place.Value(v: 3), size: 8}]), 0x100, t)
+  expect(gone) == "Str{obj: 0x10, len: 3}"
+}
+
 test "field paths into structures and arrays" {
   let i = types()
   let t = Fake{regs: {11: 7, 12: 8}, base: 0, data: b""}

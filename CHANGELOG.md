@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - `xo asm` uses the std that `xo build` keeps between runs (decision 0750 step 1; task #748): a repeated `xo asm` of a small program takes 0.40 to 0.46 s of CPU where it took 0.70 (darwin/arm64), with the same output.
+- Fix (`xo debug`; task #546): `print` and `locals` show a Str or Bytes as its quoted text (`name = "n=4"`, a view of one too), not its fields (`Str{obj: 0x..., len: 3}`); past 256 bytes the text ends `... (N bytes)`. A constant Str local still shows `<optimized out>` (it has no location).
 - `xo run --backend=native --record=FILE` records a run natively and `xo replay FILE` replays it natively (decision 0350 stage 4, in progress; task #725): clock, random, environment, standard input, file system calls by path, open files, TCP connections, and programs with tasks (their interleaving is replayed) so far (core 11.3 lists them), each effect with its source line; child processes are not recorded yet, so `--record` with no backend still uses the Go backend.
 - Fix (`xo dev goldens`; task #731): a batch builder that is gone before the runner hands it a program says how it ended (`build: killed by signal 9: ... (write |1: broken pipe)`), not the pipe's error alone.
 - Fix (`xo dev edges`; task #735): the std graph (`--std`) of a program takes 2.7 s where it took 83 s (darwin/arm64, 557,629 edges, the same output): each edge's line numbers come from a table of line starts instead of reading the file from its start.

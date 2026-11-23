@@ -147,6 +147,39 @@ func TestDebugBatch(t *testing.T) {
 	}
 }
 
+// debugStrProg has a literal, a heap Str and a view of it (task #546).
+const debugStrProg = `fn main(os: Os) {
+  let lit = if os.env.args().len() > 5 { "many" } else { "a \"literal\"" }
+  let heap = "n=${os.env.args().len() + 4}"
+  let part = heap[0..2]
+  os.stdio.println("${lit} ${heap} ${part}")
+}
+`
+
+// TestDebugStr checks that xo debug shows a Str as its quoted text, not
+// its fields (Str{obj: 0x..., len: 3}; task #546, the owner's 0.51.1
+// evaluation): a literal in rodata, a heap string, and a view (decision
+// 0330's len | off << 32).
+func TestDebugStr(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugStrProg, []string{"b main.xo:5", "run", "p lit", "p heap", "p part", "c"})
+	for _, want := range []string{
+		"(xo) p lit\nlit = \"a \\\"literal\\\"\"\n",
+		"(xo) p heap\nheap = \"n=4\"\n",
+		"(xo) p part\npart = \"n=\"\n",
+		"a \"literal\" n=4 n=\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+}
+
 // TestDebugTimeout checks --timeout: a program that never stops is ended
 // at the bound and the session goes on, so a batch run cannot hang
 // (decision 0253; a session at a killed program's end once waited forever,
