@@ -1,0 +1,15 @@
+// Tests of edges.xo's helpers: `xo test ./compiler/cli/servers`.
+
+test "line_col_in over line_starts answers as line_col does at every offset (task #735)" {
+  let texts = ["", "one line", "a\nbb\n\nccc", "\n\n", "ends with a newline\n", "cr\r\nlf\r\n", "x"]
+  for t in texts {
+    let src = t.bytes()
+    let starts = line_starts(src)
+    // past the end too: a span's end may be the file's length
+    for off in 0..src.len() + 3 {
+      expect(line_col_in(starts, off) == line_col(src, off))
+    }
+  }
+  expect(line_starts(b"a\nbb\n\nccc") == [0, 2, 5, 6])
+  expect(line_col_in([0, 2, 5, 6], 7) == (4, 2))
+}

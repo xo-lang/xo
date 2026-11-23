@@ -283,6 +283,13 @@ fn (var s: Session) edge_lines() -> (List[Str], List[Str]) {
   let c = s.res[0].c
   var out: List[Str] = []
   var std: List[Str] = []
+  // where each file's lines start, found once: an edge needs three line
+  // numbers, and line_col reads a file from its start for each (the std
+  // graph's 557,629 edges took 82 s, 95% of it there; task #735)
+  var starts: List[List[Int]] = []
+  for f in 0..c.files.len() {
+    starts.push(line_starts(c.files[f].src))
+  }
   for f in 0..c.files.len() {
     let path = c.files[f].path
     let in_std = s.std_tree_file(f)
@@ -299,9 +306,9 @@ fn (var s: Session) edge_lines() -> (List[Str], List[Str]) {
       if tg.def_file == path && tg.def_start == off {
         continue
       }
-      let (sl, sc) = line_col(c.files[f].src, off)
-      let (spl, spll, spn) = s.src_decl(f, off)
-      let line = "${spl}\t${spll}\t${spn}\t${tg.def_file}\t${s.def_line(tg)}\t${s.target_name(tg)}\t${path}\t${sl}\t${sc}\t${check.text(site.id.name)}"
+      let (sl, sc) = line_col_in(starts[f], off)
+      let (spl, spll, spn) = s.src_decl(starts, f, off)
+      let line = "${spl}\t${spll}\t${spn}\t${tg.def_file}\t${s.def_line(starts, tg)}\t${s.target_name(tg)}\t${path}\t${sl}\t${sc}\t${check.text(site.id.name)}"
       if in_std {
         std.push(line)
       } else {
@@ -312,13 +319,44 @@ fn (var s: Session) edge_lines() -> (List[Str], List[Str]) {
   (out, std)
 }
 
-/// The 1 based line of a target's declaration in its file, or 0.
-fn (s: Session) def_line(tg: LspTarget) -> Int {
+/// The offsets at which the lines of src start: 0, then the offset
+/// after each newline.
+fn line_starts(src: Bytes) -> List[Int] {
+  var out = [0]
+  for i in 0..src.len() {
+    if src[i] == 10 {
+      out.push(i + 1)
+    }
+  }
+  out
+}
+
+/// line_col's answer (the 1 based line and column of offset off) from a
+/// file's line_starts, by a binary search instead of reading the file up
+/// to off.
+fn line_col_in(starts: List[Int], off: Int) -> (Int, Int) {
+  // the last line that starts at or before off
+  var lo = 0
+  var hi = starts.len()
+  while hi - lo > 1 {
+    let mid = (lo + hi) / 2
+    if starts[mid] <= off {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  (lo + 1, off - starts[lo] + 1)
+}
+
+/// The 1 based line of a target's declaration in its file, or 0; starts
+/// holds each file's line_starts.
+fn (s: Session) def_line(starts: List[List[Int]], tg: LspTarget) -> Int {
   let df = s.file_named(tg.def_file)
   if df < 0 {
     return 0
   }
-  let (l, _) = line_col(s.res[0].c.files[df].src, tg.def_start)
+  let (l, _) = line_col_in(starts[df], tg.def_start)
   l
 }
 
@@ -408,7 +446,7 @@ fn (var s: Session) obj_pos(oi: Int) -> (Str, Int, Str) {
 
 /// The path, line and name of the function whose body holds off in file
 /// f (a file with line 0 and no name outside one).
-fn (var s: Session) src_decl(f: Int, off: Int) -> (Str, Int, Str) {
+fn (var s: Session) src_decl(starts: List[List[Int]], f: Int, off: Int) -> (Str, Int, Str) {
   let path = s.res[0].c.files[f].path
   let oi = s.enclosing_fn(f, off)
   if oi < 0 {
@@ -420,6 +458,6 @@ fn (var s: Session) src_decl(f: Int, off: Int) -> (Str, Int, Str) {
   if df < 0 {
     return (path, 0, name)
   }
-  let (l, _) = line_col(s.res[0].c.files[df].src, tg.def_start)
+  let (l, _) = line_col_in(starts[df], tg.def_start)
   (tg.def_file, l, name)
 }

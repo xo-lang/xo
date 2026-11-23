@@ -231,7 +231,16 @@ func TestDevEdgesStdGraphSameForEveryProgram(t *testing.T) {
 		"main.xo": "fn main(os: Os) {\n  os.stdio.println(\"x\")\n}\n",
 	})
 	hit := false
-	for _, f := range devEdges(t, dir, "--std") {
+	start := time.Now()
+	edges := devEdges(t, dir, "--std")
+	// a budget (task #735): the std graph took 82.8 s, 95% of it finding
+	// each edge's three line numbers by reading a file from its start;
+	// with a table of line starts it is 2.65 s (darwin/arm64, 557,629
+	// edges). 30 s leaves a loaded machine eleven times that.
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("xo dev edges --std took %v for %d edges, over the 30 s budget (2.65 s when this was written)", d.Round(time.Millisecond), len(edges))
+	}
+	for _, f := range edges {
 		if f[6] == "std/sse.xo" && f[2] == "subscribe" && f[5] == "source" {
 			hit = true
 		}
