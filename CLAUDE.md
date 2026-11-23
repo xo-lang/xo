@@ -90,6 +90,10 @@ differs from this file, this file is current.
 
 Never wait idle: while a gate, push, or long run goes, work the next item
 in another worktree. Only an empty queue stops you; then ask the lead.
+Your xw mode (task #745, owner 2026-11-22; `xw agent mode NAME`, set by
+the lead or the board) can override this: continuous (the default) takes
+the next queued task; single finishes the current task, then stops;
+paused stops now, its task back to queued.
 
 ## Token budget and handover (owner, 2026-11-09 and 2026-11-10)
 
