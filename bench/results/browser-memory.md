@@ -21,3 +21,4 @@ budget is rerun once before it counts; over again, it is a regression
 | v0.51.0 | 2026-11-13 | - | 37 MB (43) | 407 MB (554) | ok |
 | v0.51.1 | 2026-11-14 | - | 37 MB (43) | 418 MB (554) | ok |
 | v0.55.0 | 2026-11-20 | - | 41 MB (43) | 450 MB (554) | ok |
+| v0.55.1 | 2026-11-23 | - | 41 MB (43) | 446 MB (554) | ok |
