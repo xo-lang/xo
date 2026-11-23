@@ -1,0 +1,228 @@
+// Vectorizable loop kernels for decision 0758 (task #713): the shapes a
+// loop vectorizer serves (elementwise maps, reductions, byte scans), each
+// written the way Xo code is written today (checked Int arithmetic,
+// bounds checked indexing, strict Float order). Usage: veckern <workload>.
+// Each workload prints "<workload> <checksum> <elapsed microseconds>"; the
+// checksum must be the same on every backend.
+
+const ROUNDS = 400000
+const N = 4096
+
+/// n pseudo random values in 0..m (a linear congruential sequence).
+fn values(n: Int, m: Int) -> List[Int] {
+  var out: List[Int] = []
+  var x = 12345
+  for _ in 0..n {
+    x = (x * 1103515245 + 12345) % 2147483648
+    out.push(x % m)
+  }
+  out
+}
+
+/// A sum of Ints (checked +: a vector body must trap at the same element).
+fn sum_int(xs: List[Int]) -> Int {
+  var total = 0
+  for _ in 0..ROUNDS {
+    var s = 0
+    for x in xs {
+      s += x
+    }
+    total = (total + s) % 1000000007
+  }
+  total
+}
+
+/// A sum of Ints with wrapping adds (no trap: the plain reduction).
+fn sum_wrap(xs: List[Int]) -> Int {
+  var total = 0
+  for _ in 0..ROUNDS {
+    var s = 0
+    for x in xs {
+      s = s.wrapping_add(x)
+    }
+    total = (total + s % 1000000007) % 1000000007
+  }
+  total
+}
+
+/// A sum of bytes into an Int.
+fn sum_bytes(bs: Bytes) -> Int {
+  var total = 0
+  for _ in 0..ROUNDS {
+    var s = 0
+    for i in 0..bs.len() {
+      s += Int(bs[i])
+    }
+    total = (total + s) % 1000000007
+  }
+  total
+}
+
+/// The largest Int (a max reduction, no overflow).
+fn max_int(xs: List[Int]) -> Int {
+  var total = 0
+  for r in 0..ROUNDS {
+    var m = r
+    for x in xs {
+      if x > m {
+        m = x
+      }
+    }
+    total = (total + m) % 1000000007
+  }
+  total
+}
+
+/// Elementwise Int32 add into a third list (checked +).
+fn add_i32(xs: List[Int32], ys: List[Int32]) -> Int {
+  var zs: List[Int32] = []
+  for _ in 0..xs.len() {
+    zs.push(0)
+  }
+  var total = 0
+  for r in 0..ROUNDS {
+    for i in 0..xs.len() {
+      zs[i] = xs[i] + ys[i]
+    }
+    total = (total + Int(zs[r % zs.len()])) % 1000000007
+  }
+  total
+}
+
+/// A byte map: xor with a 4 byte mask (websocket's unmask).
+fn xor_mask(bs: Bytes) -> Int {
+  var out: List[UInt8] = []
+  for _ in 0..bs.len() {
+    out.push(0)
+  }
+  let mask: List[UInt8] = [0x3a, 0x91, 0x5c, 0xe7]
+  var total = 0
+  for r in 0..ROUNDS {
+    for i in 0..bs.len() {
+      out[i] = bs[i] ^ mask[i & 3]
+    }
+    total = (total + Int(out[r % out.len()])) % 1000000007
+  }
+  total
+}
+
+/// A count of one byte value (a compare reduction).
+fn count_byte(bs: Bytes) -> Int {
+  var total = 0
+  for r in 0..ROUNDS {
+    let c = UInt8(r % 256)
+    var n = 0
+    for i in 0..bs.len() {
+      if bs[i] == c {
+        n += 1
+      }
+    }
+    total = (total + n) % 1000000007
+  }
+  total
+}
+
+/// The first index where two byte strings differ (memcmp's loop, early exit).
+fn first_diff(a: Bytes, bs: List[Bytes]) -> Int {
+  var total = 0
+  for r in 0..ROUNDS {
+    let b = bs[r % bs.len()]
+    var i = 0
+    while i < a.len() && a[i] == b[i] {
+      i += 1
+    }
+    total = (total + i) % 1000000007
+  }
+  total
+}
+
+/// A Float map: ys[i] = xs[i] * a + b (a multiply then an add, no FMA).
+fn map_float(xs: List[Float]) -> Int {
+  var ys: List[Float] = []
+  for _ in 0..xs.len() {
+    ys.push(0.0)
+  }
+  var total = 0
+  for r in 0..ROUNDS {
+    let a = 1.0 + Float(r % 7) * 0.125
+    for i in 0..xs.len() {
+      ys[i] = xs[i] * a + 0.5
+    }
+    total = (total + ys[r % ys.len()].to_bits() % 1000003) % 1000000007
+  }
+  total
+}
+
+/// A Float dot product in source order (strict: no reassociation, so it
+/// stays a serial chain of adds; the multiplies can still go wide).
+fn dot_float(xs: List[Float], ys: List[Float]) -> Int {
+  var total = 0
+  for _ in 0..ROUNDS {
+    var s = 0.0
+    for i in 0..xs.len() {
+      s = s + xs[i] * ys[i]
+    }
+    total = (total + s.to_bits() % 1000003) % 1000000007
+  }
+  total
+}
+
+/// ys[i] += k * xs[i] over Int (checked * and +; saxpy's shape).
+fn axpy_int(xs: List[Int]) -> Int {
+  var ys: List[Int] = []
+  for _ in 0..xs.len() {
+    ys.push(0)
+  }
+  var total = 0
+  for r in 0..ROUNDS {
+    let k = r % 5 - 2
+    for i in 0..xs.len() {
+      ys[i] = ys[i] + k * xs[i]
+    }
+    total = (total + ys[r % ys.len()] % 1000000007) % 1000000007
+  }
+  total
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let w = args.get(0) ?? "sum_int"
+  let vs = values(N, 1000000)
+  var x32: List[Int32] = []
+  var y32: List[Int32] = []
+  var raw: List[UInt8] = []
+  var fx: List[Float] = []
+  var fy: List[Float] = []
+  for v in vs {
+    x32.push(Int32(v - 500000))
+    y32.push(Int32(v % 1000 - 500))
+    raw.push(UInt8(v % 256))
+    fx.push(Float(v) * 0.001)
+    fy.push(Float(v % 1000) * 0.01 - 5.0)
+  }
+  let bs = Bytes.from_list(raw)
+  var diffs: List[Bytes] = []
+  for k in 0..8 {
+    var c = raw.clone()
+    let at = N - 1 - k * 97
+    c[at] = c[at] ^ 1
+    diffs.push(Bytes.from_list(c))
+  }
+  let t = os.clock.now()
+  let sum = match w {
+    "sum_int" => sum_int(vs)
+    "sum_wrap" => sum_wrap(vs)
+    "sum_bytes" => sum_bytes(bs)
+    "max_int" => max_int(vs)
+    "add_i32" => add_i32(x32, y32)
+    "xor_mask" => xor_mask(bs)
+    "count_byte" => count_byte(bs)
+    "first_diff" => first_diff(bs, diffs)
+    "map_float" => map_float(fx)
+    "dot_float" => dot_float(fx, fy)
+    "axpy_int" => axpy_int(vs)
+    _ => -1
+  }
+  let us = os.clock.since(t).nanos() / 1000
+  os.stdio.println("${w} ${sum} ${us}")
+}
