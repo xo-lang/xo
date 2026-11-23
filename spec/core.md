@@ -4461,10 +4461,11 @@ call and its result, plus scheduler decisions.
   the session's randomness: with it the recorded bytes decrypt, so
   treat it as the plaintext it carries. std/dns's lookups are recorded.
   The recorder's own variables (`XO_RECORD`, `XO_REPLAY`) are not in
-  the program's environment nor a child's. Not yet: std/pty, the
-  timing of an HTTP client's idle pings, the events of a client trace,
-  and what a child writes to the standard output it inherits (it is in
-  the recording's output, not in a replay's).
+  the program's environment nor a child's. std/pty and what the
+  terminal says of the standard streams (`is_tty`, the width, raw
+  input) are recorded: a replay changes no terminal setting. Not in a
+  replay's output: what a child writes to the standard output it
+  inherits (it is in the recording's).
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner
   2026-11-22): from the moment the program makes it no line written
   holds its value, and the end of the run redacts the lines written

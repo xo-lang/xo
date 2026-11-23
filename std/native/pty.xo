@@ -5,6 +5,7 @@
 // on its three standard streams too), which std/native/llrt/proc.xo's
 // spawn reads.
 use std/pty
+use native/llrt/fxrec
 use native/rt
 use native/llrt/cabi_pty
 use native/llrt/proc
@@ -31,7 +32,28 @@ pub fn open(p: Proc) -> (Pty, Str) ! ProcErr uses proc {
   if !ptyos.supported() {
     return Err(unsupported())
   }
+  // recorded and replayed (fxrec.xo; decision 0350 stage 4): the
+  // slave's path and every answer of the terminal are the recording's.
+  // A replay holds a pseudo-terminal of its own in the handle's place
+  // (as an open file's replay holds the null device) and reads and
+  // writes nothing on it
+  if fxrec.replaying() {
+    let l = fxrec.r_texts(fxrec.next("pty.open", "", ""))
+    let re = fxrec.r_int(l.get(0) ?? "0")
+    if re != 0 {
+      return Err(io_err("open pty", re))
+    }
+    let (h2, _p2, e2) = ptyos.open()
+    if e2 != 0 {
+      return Err(io_err("open pty", e2))
+    }
+    let rp = l.get(1) ?? ""
+    return Ok((Pty{h: h2, path: rp}, rp))
+  }
   let (h, path, e) = ptyos.open()
+  if fxrec.recording() {
+    fxrec.add("pty.open", "", fxrec.j_texts(["${e}", path]), "")
+  }
   if e != 0 {
     return Err(io_err("open pty", e))
   }
@@ -46,7 +68,27 @@ pub fn spawn(p: Pty, cmd: Cmd, attach: pty.Attach = pty.Attach.All, size: pty.Si
     Some(s) => p.set_size(s)?
     None => {}
   }
+  if fxrec.replaying() {
+    // no slave is opened and no process started: the prelude's spawn
+    // answers from the trace
+    let se = fxrec.r_int(fxrec.next("pty.slave", "", ""))
+    if se != 0 {
+      return Err(io_err("open ${p.path}", se))
+    }
+    let rr = cmd.spawn()
+    match rr {
+      // the recording asked the child's pid here (set_child, below)
+      Ok(c) => {
+        let _pid = c.pid()
+      }
+      Err(_e) => {}
+    }
+    return rr
+  }
   let fd = ptyos.take_slave(p.h, p.path)
+  if fxrec.recording() {
+    fxrec.add("pty.slave", "", "${if fd < 0 { -fd } else { 0 }}", "")
+  }
   if fd < 0 {
     return Err(io_err("open ${p.path}", -fd))
   }
@@ -83,9 +125,23 @@ pub fn (p: Pty) read(max: Int) -> Bytes? ! ProcErr uses proc {
   if max == 0 {
     return Some(b"")
   }
-  let buf = raw.bytes_buf(max)
-  let n = ptyos.read(p.h, raw.bytes_addr(buf), max)
-  raw.alive(buf)
+  var n = 0
+  var buf = b""
+  if fxrec.replaying() {
+    let r = fxrec.next("pty.read", "[${max}]", "")
+    let st = fxrec.r_read_st(r)
+    if st == 0 {
+      return Some(fxrec.r_read(r))
+    }
+    n = 0 - st
+  } else {
+    buf = raw.bytes_buf(max)
+    n = ptyos.read(p.h, raw.bytes_addr(buf), max)
+    raw.alive(buf)
+    if fxrec.recording() {
+      fxrec.add("pty.read", "[${max}]", fxrec.j_read(if n > 0 { buf[0..n] } else { b"" }, if n < 0 { 0 - n } else { 0 }, ""), "")
+    }
+  }
   if n >= 0 {
     return Some(buf[0..n])
   }
@@ -102,8 +158,16 @@ pub fn (p: Pty) read(max: Int) -> Bytes? ! ProcErr uses proc {
 }
 
 pub fn (p: Pty) write(data: Bytes) -> () ! ProcErr uses proc {
-  let e = ptyos.write(p.h, raw.bytes_addr(data), data.len())
-  raw.alive(data)
+  var e = 0
+  if fxrec.replaying() {
+    e = fxrec.r_int(fxrec.next("pty.write", "[${data.len()}]", ""))
+  } else {
+    e = ptyos.write(p.h, raw.bytes_addr(data), data.len())
+    raw.alive(data)
+    if fxrec.recording() {
+      fxrec.add("pty.write", "[${data.len()}]", "${e}", "")
+    }
+  }
   if e == ptyos.CANCELED {
     return Err(ProcErr.Canceled)
   }
@@ -121,7 +185,7 @@ pub fn (p: Pty) set_read_deadline(clock: Clock, t: Time?) uses clock {
 }
 
 pub fn (p: Pty) size() -> pty.Size ! ProcErr uses proc {
-  let (r, c, x, y, e) = ptyos.size(p.h)
+  let (r, c, x, y, e) = size_fx("pty.size", -1, p)
   if e != 0 {
     return Err(io_err("size", e))
   }
@@ -129,7 +193,16 @@ pub fn (p: Pty) size() -> pty.Size ! ProcErr uses proc {
 }
 
 pub fn (p: Pty) set_size(s: pty.Size) -> () ! ProcErr uses proc {
-  let e = ptyos.set_size(p.h, s.rows, s.cols, s.x_pixels, s.y_pixels)
+  let fa = "[${s.rows},${s.cols},${s.x_pixels},${s.y_pixels}]"
+  var e = 0
+  if fxrec.replaying() {
+    e = fxrec.r_int(fxrec.next("pty.set_size", fa, ""))
+  } else {
+    e = ptyos.set_size(p.h, s.rows, s.cols, s.x_pixels, s.y_pixels)
+    if fxrec.recording() {
+      fxrec.add("pty.set_size", fa, "${e}", "")
+    }
+  }
   if e != 0 {
     return Err(io_err("set_size", e))
   }
@@ -137,7 +210,16 @@ pub fn (p: Pty) set_size(s: pty.Size) -> () ! ProcErr uses proc {
 }
 
 pub fn (p: Pty) set_raw(on: Bool) -> () ! ProcErr uses proc {
-  let e = ptyos.set_raw(p.h, on)
+  let fa = "[${if on { 1 } else { 0 }}]"
+  var e = 0
+  if fxrec.replaying() {
+    e = fxrec.r_int(fxrec.next("pty.set_raw", fa, ""))
+  } else {
+    e = ptyos.set_raw(p.h, on)
+    if fxrec.recording() {
+      fxrec.add("pty.set_raw", fa, "${e}", "")
+    }
+  }
   if e != 0 {
     return Err(io_err("set_raw", e))
   }
@@ -146,11 +228,26 @@ pub fn (p: Pty) set_raw(on: Bool) -> () ! ProcErr uses proc {
 
 pub fn (p: Pty) close() { ptyos.close(p.h) }
 
+/// A terminal's size (rows, columns, pixels, the error), recorded and
+/// replayed: the pseudo-terminal p's (fd -1) or this program's own
+/// terminal on fd.
+fn size_fx(op: Str, fd: Int, p: Pty) -> (Int, Int, Int, Int, Int) {
+  if fxrec.replaying() {
+    let v = fxrec.r_ints(fxrec.next(op, "[${fd}]", ""))
+    return (v.get(0) ?? 0, v.get(1) ?? 0, v.get(2) ?? 0, v.get(3) ?? 0, v.get(4) ?? 0)
+  }
+  let (r, c, x, y, e) = if fd < 0 { ptyos.size(p.h) } else { ptyos.fd_size(fd) }
+  if fxrec.recording() {
+    fxrec.add(op, "[${fd}]", "[${r},${c},${x},${y},${e}]", "")
+  }
+  (r, c, x, y, e)
+}
+
 pub fn inherit_size(from: Stdio, to: Pty) -> () ! ProcErr uses (stdio, proc) {
   // this program's terminal: standard input, output, or error, the first
   // that is one
   for fd in [0, 1, 2] {
-    let (r, c, x, y, e) = ptyos.fd_size(fd)
+    let (r, c, x, y, e) = size_fx("pty.fd_size", fd, to)
     if e == 0 {
       return to.set_size(pty.Size{rows: r, cols: c, x_pixels: x, y_pixels: y})
     }

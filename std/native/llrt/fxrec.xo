@@ -54,7 +54,6 @@ const W_AT = 117
 /// rt.static_word: how many tasks the table at W_AT holds.
 const W_AT_LEN = 118
 
-// (rt.static_word 120 is free: a pick is written as it is made.)
 
 /// rt.static_word: the signals that arrived for Proc.notify's subscribers
 /// and are not yet handed over, a count a byte by Signal index (sig_note,
@@ -752,6 +751,22 @@ pub fn clock_now() -> Int {
   t
 }
 
+/// The monotonic clock for the runtime's own decisions that the program
+/// sees the outcome of (the HTTP client's pool: whether an idle
+/// connection is still fresh, whether its ping is due, how long to
+/// wait): recorded and replayed as `clock.mono`, so a replay decides as
+/// the recording did.
+pub fn mono_ns() -> Int {
+  if replaying() {
+    return r_int(next("clock.mono", "", ""))
+  }
+  let t = sysio.mono_ns()
+  if recording() {
+    add("clock.mono", "", "${t}", "")
+  }
+  t
+}
+
 /// n bytes of the system's entropy for the runtime's own use where the
 /// program can see them or a peer answers to them (a WebSocket's
 /// handshake key and masks, a multipart boundary, a SCRAM nonce):
@@ -939,13 +954,58 @@ pub fn pick(id: Int) {
   }
   // the points are kept only for a pick that follows a yield at one: a
   // task that waited or ended is picked away from where it stopped
-  put(fxtrace.pick_line(id, if det.take_yield() { det.points() } else { 0 }))
+  pick_put(fxtrace.pick_line(id, if det.take_yield() { det.points() } else { 0 }))
   rt.mem_store(rt.static_word(W_PICKED), 0, picked_rec() + 1, 8)
   det.reset_points()
 }
 
 /// (The picks are written as they are made: nothing is kept.)
-fn flush_picks() {}
+/// rt.static_word: the picks' lines not yet written: the address of a
+/// block of PICK_BUF bytes after a word holding how many are used, 0
+/// until the first pick.
+const W_PICKBUF = 120
+const PICK_BUF = 65536
+
+/// A pick's line goes to the buffer: a write a pick made a program of
+/// many switches record at the speed of its system calls (two ping pong
+/// tasks' 2 million picks took over a minute: the fair_pairs golden).
+/// The buffer is written before any other line (put) and when it fills,
+/// so the file's order is the run's; a killed run loses at most the
+/// picks since its last effect.
+fn pick_put(line: Str) {
+  var b = rt.mem_load(rt.static_word(W_PICKBUF), 0, 8)
+  if b == 0 {
+    b = rt.heap_large(PICK_BUF + 8)
+    rt.mem_store(b, 0, 0, 8)
+    rt.mem_store(rt.static_word(W_PICKBUF), 0, b, 8)
+  }
+  let n = line.len() + 1
+  if rt.mem_load(b, 0, 8) + n > PICK_BUF {
+    flush_picks()
+  }
+  if n > PICK_BUF {
+    return
+  }
+  let used = rt.mem_load(b, 0, 8)
+  rt.mem_copy(b + 8 + used, raw.data(line), line.len())
+  rt.mem_store(b, 8 + used + line.len(), 10, 1)
+  rt.mem_store(b, 0, used + n, 8)
+  raw.alive_str(line)
+}
+
+/// Writes the buffered picks' lines.
+fn flush_picks() {
+  let b = rt.mem_load(rt.static_word(W_PICKBUF), 0, 8)
+  let f = fd1()
+  if b == 0 || f <= 0 {
+    return
+  }
+  let used = rt.mem_load(b, 0, 8)
+  if used > 0 {
+    stdio.write_all(f - 1, b + 8, used)
+    rt.mem_store(b, 0, 0, 8)
+  }
+}
 
 /// The task a replay's next pick must be: the recording's, 0 when it
 /// kept none (or no more) and the scheduler chooses. Asked again while
@@ -1176,6 +1236,8 @@ pub fn j_status(st: Int) -> Str { "{\"E\":${st}}" }
 
 /// One line to the trace file.
 fn put(line: Str) {
+  // the picks made before this line come before it in the file
+  flush_picks()
   let f = fd1()
   if f <= 0 {
     return

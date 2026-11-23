@@ -7575,18 +7575,50 @@ fn env_local_app_data(_e: Env) -> Str ! EnvErr uses env {
 
 // Terminals (std.md 3.6, decision 0162): std/rt's term.go.
 
-fn stdio_stdin_is_tty(_s: Stdio) -> Bool { stdinrt.isatty(0) }
+// What the terminal says of the standard streams is the machine's
+// answer: recorded and replayed (fxrec.xo; decision 0350 stage 4). A
+// replay changes no terminal setting.
+fn stdio_tty_fx(fd: Int) -> Bool {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("stdio.is_tty", "[${fd}]", "")) != 0
+  }
+  let t = stdinrt.isatty(fd)
+  if fxrec.recording() {
+    fxrec.add("stdio.is_tty", "[${fd}]", if t { "1" } else { "0" }, "")
+  }
+  t
+}
+
+fn stdio_stdin_is_tty(_s: Stdio) -> Bool { stdio_tty_fx(0) }
 
 /// Raw input on standard input's terminal (on true) or its settings back
 /// (decision 0581).
-fn stdio_raw_input(_s: Stdio, on: Bool) -> Bool { stdinrt.raw(!on) }
+fn stdio_raw_input(_s: Stdio, on: Bool) -> Bool {
+  let fa = "[${if on { 1 } else { 0 }}]"
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("stdio.raw_input", fa, "")) != 0
+  }
+  let r = stdinrt.raw(!on)
+  if fxrec.recording() {
+    fxrec.add("stdio.raw_input", fa, if r { "1" } else { "0" }, "")
+  }
+  r
+}
 
-fn stdio_stdout_is_tty(_s: Stdio) -> Bool { stdinrt.isatty(1) }
+fn stdio_stdout_is_tty(_s: Stdio) -> Bool { stdio_tty_fx(1) }
 
-fn stdio_stderr_is_tty(_s: Stdio) -> Bool { stdinrt.isatty(2) }
+fn stdio_stderr_is_tty(_s: Stdio) -> Bool { stdio_tty_fx(2) }
 
 fn stdio_width(_s: Stdio) -> Int? {
-  let w = stdinrt.term_width()
+  var w = 0
+  if fxrec.replaying() {
+    w = fxrec.r_int(fxrec.next("stdio.width", "", ""))
+  } else {
+    w = stdinrt.term_width()
+    if fxrec.recording() {
+      fxrec.add("stdio.width", "", "${w}", "")
+    }
+  }
   if w > 0 {
     return Some(w)
   }

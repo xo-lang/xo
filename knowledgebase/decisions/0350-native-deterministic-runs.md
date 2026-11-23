@@ -513,8 +513,23 @@ means the Go backend until every effect is recorded.
   a log record's, the server's Date header, whose coded length over
   HTTP/2 changed a replay's writes) reads through fxrec.clock_now
   (`clock.now`). TestRecordReplayNativeGoldens has 14 goldens.
-- Left after the sweep of all 870 (19 differed; 15 after the entry
-  above): what a child writes to
+- More of the 19 (2026-11-23): the monotonic clock of std/http's own
+  decisions reads through fxrec.mono_ns (`clock.mono`): the client's
+  pool (whether an idle connection is fresh, whether its PING is due:
+  hclient.xo's 11 reads) and an HTTP/2 server connection's timers
+  (h2srv.xo now); a replay sent no PING where the recording had.
+  std/pty (pty.open, pty.slave, pty.read, pty.write, pty.size,
+  pty.set_size, pty.set_raw, pty.fd_size; a replay holds a
+  pseudo-terminal of its own in the handle's place) and the terminal's
+  answers about the standard streams (stdio.is_tty, stdio.width,
+  stdio.raw_input). The picks' lines are buffered (64 KiB, written
+  before any other line): the fair_pairs golden's two tasks record 14.3
+  million picks in 170 s where they recorded 2 million in 60 s, and
+  still pass the sweep's 60 s (a 212 MB trace by then).
+  TestRecordReplayNativeGoldens has 19 goldens.
+- Left after the sweep of all 870 (19 differed; 7 after the entries
+  above: 4 Secrets with no variable, by design; 2 inherited outputs;
+  grpc_calls; and fair_pairs' cost and std/internal's dir_names): what a child writes to
   an inherited standard output (cmd_inherit, proc_cmd), a Secret made
   of a value with no variable behind it (4: a replay asks for
   XO_REPLAY_SECRET_N, as designed), std/pty, the HTTP client's idle

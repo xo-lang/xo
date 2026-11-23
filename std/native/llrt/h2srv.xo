@@ -53,7 +53,6 @@ use native/llrt/rtstats
 use native/llrt/scan
 use native/llrt/raw
 use native/llrt/rc
-use native/llrt/sysio
 use native/llrt/tasks
 use native/llrt/hconn
 use native/llrt/tracerec
@@ -357,7 +356,11 @@ fn unlk(l: Int) {
   }
 }
 
-fn now() -> Int { sysio.mono_ns() }
+/// The monotonic clock of a connection's timers (its read silence, when
+/// a PING is due, how long a wait may last): recorded and replayed
+/// (fxrec.xo; decision 0350 stage 4), so a replay sends the PINGs the
+/// recording sent.
+fn now() -> Int { fxrec.mono_ns() }
 
 fn get32(p: Int) -> Int { rt.mem_load(p, 0, 1) << 24 | rt.mem_load(p, 1, 1) << 16 | rt.mem_load(p, 2, 1) << 8 | rt.mem_load(p, 3, 1) }
 

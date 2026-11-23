@@ -24,7 +24,6 @@ use native/llrt/scan
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/sock
-use native/llrt/sysio
 use native/llrt/tasks
 use native/llrt/tlsio
 use native/llrt/tlsneg
@@ -1122,9 +1121,9 @@ pub fn pool_take(roots: Int, kp: Int, kn: Int) -> Int {
   if pt == 0 {
     return 0
   }
-  let dl = sysio.mono_ns() + (if pt > 0 { pt } else { PING_WAIT_NS }) + PING_GRACE_NS
+  let dl = fxrec.mono_ns() + (if pt > 0 { pt } else { PING_WAIT_NS }) + PING_GRACE_NS
   while true {
-    let now = sysio.mono_ns()
+    let now = fxrec.mono_ns()
     if now >= dl {
       return 0
     }
@@ -1208,7 +1207,7 @@ fn ping_gone(pc: Int) {
 /// from the pool as a request takes it; 0 when none is due. Also the ns
 /// until the next one is due (0: no connection with idle pings).
 pub fn idle_ping_take() -> (Int, Int) {
-  let now = sysio.mono_ns()
+  let now = fxrec.mono_ns()
   let pl = h2pool()
   var found = 0
   var wait = 0
@@ -1269,7 +1268,7 @@ pub fn idle_ping_start(pc: Int) -> rthttp.CResp {
 
 /// pool_take of kind h1 (1 HTTP/1.1, 0 HTTP/2): the newest idle one.
 fn pool_take_kind(h1: Int, roots: Int, kp: Int, kn: Int) -> Int {
-  let now = sysio.mono_ns()
+  let now = fxrec.mono_ns()
   let pl = h2pool()
   var found = 0
   var stale = 0
@@ -1342,7 +1341,7 @@ fn pool_put(pc: Int, idle_at: Int = 0, pinged: Bool = false) -> Str {
       return "http: putIdleConn: too many idle connections for host"
     }
   }
-  st(pc, P_IDLE, if idle_at > 0 { idle_at } else { sysio.mono_ns() })
+  st(pc, P_IDLE, if idle_at > 0 { idle_at } else { fxrec.mono_ns() })
   if target.arch != TargetArch.Wasm32 {
     // the idle connections are closed at exit (entry.xo, decision 0233);
     // a wasm instance's sockets end with it
@@ -1614,9 +1613,9 @@ pub fn wait_sent(r: rthttp.CResp) -> Bool {
       return true
     }
   }
-  let dl = sysio.mono_ns() + SENT_WAIT_NS
+  let dl = fxrec.mono_ns() + SENT_WAIT_NS
   while !sent(r) {
-    let now = sysio.mono_ns()
+    let now = fxrec.mono_ns()
     if now >= dl {
       return false
     }
@@ -1881,7 +1880,7 @@ pub fn h2_end(r: rthttp.CResp, sv: rt.Any, res: Int, why: Str, flags: Int) {
     if ld(x, X_PING) != 0 {
       at = ld(pc, P_IDLE)
       if res == CC_OK {
-        st(pc, P_PING_AT, sysio.mono_ns())
+        st(pc, P_PING_AT, fxrec.mono_ns())
       }
     }
     let _kept = pool_put(pc, at, pinged: ld(x, X_PING) != 0)
@@ -2007,7 +2006,7 @@ pub fn trace(tr: List[fn(Int, Str) uses sync], k: Int, f: Str) {
 /// GotConn for the idle pooled connection pc: reused, idle since P_IDLE.
 fn trace_reused(tr: List[fn(Int, Str) uses sync], pc: Int) {
   if !tr.is_empty() {
-    let idle = sysio.mono_ns() - ld(pc, P_IDLE)
+    let idle = fxrec.mono_ns() - ld(pc, P_IDLE)
     let n = if idle > 0 { idle } else { 0 }
     trace(tr, TR_GOT_CONN, "1\u{1}1\u{1}${n}")
   }
@@ -2049,7 +2048,7 @@ fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: In
   if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr) {
     return
   }
-  let d = if dl != 0 { dl - sysio.mono_ns() } else { 0 }
+  let d = if dl != 0 { dl - fxrec.mono_ns() } else { 0 }
   if dl != 0 && d <= 0 {
     fail(r, 3, "")
     return
@@ -2141,7 +2140,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   if pool && !h2c && h1_take(r, roots, raw.data(key), key.len(), dl, tr) {
     return
   }
-  let d = if dl != 0 { dl - sysio.mono_ns() } else { 0 }
+  let d = if dl != 0 { dl - fxrec.mono_ns() } else { 0 }
   if dl != 0 && d <= 0 {
     fail(r, 3, "")
     return
