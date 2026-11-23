@@ -6668,8 +6668,24 @@ fn cmd_spawn(c: Cmd) -> Child ! ProcErr uses proc {
   var spec: List[Str] = []
   cmd_spec(c, spec)
   // std/native/llrt/proc.xo's children (work item B25)
+  if fxrec.replaying() {
+    // no process: the handle of a command that was not given (proc.xo
+    // spawn) stands for the child, and every call on it is answered from
+    // the trace. Made only here: making a handle takes the context's
+    // pending terminal (C_PTY), which a real spawn must find
+    let rr = fxrec.r_texts(fxrec.next("proc.spawn", "[${fxrec.j_strs(spec)},${c.input.len()}]", ""))
+    let rst = rr.get(0) ?? "2"
+    if rst != "0" {
+      return Err(proc_err(rst, rr.get(1) ?? ""))
+    }
+    return Ok(Child{h: proc.spawn([], b"", false)})
+  }
+  // std/native/llrt/proc.xo's children (work item B25)
   let h = proc.spawn(spec, c.input, c.has_input)
   let r = proc.child_start(h)
+  if fxrec.recording() {
+    fxrec.add("proc.spawn", "[${fxrec.j_strs(spec)},${c.input.len()}]", fxrec.j_texts(r), "")
+  }
   let st = r.get(0) ?? "2"
   if st != "0" {
     return Err(proc_err(st, r.get(1) ?? ""))
@@ -6700,20 +6716,54 @@ fn proc_pipeline(p: Proc, cmds: List[Cmd]) -> ProcOutput ! ProcErr uses proc {
   proc_outcome(proc_exec(spec, cmds[0].input, cmds[0].has_input, 2))
 }
 
-fn child_pid(c: Child) -> Int { proc.child_pid(c.h) }
+fn child_pid(c: Child) -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("child.pid", "", ""))
+  }
+  let pid = proc.child_pid(c.h)
+  if fxrec.recording() {
+    fxrec.add("child.pid", "", "${pid}", "")
+  }
+  pid
+}
 
 fn child_write(c: Child, data: Bytes) -> () ! ProcErr uses proc {
-  let r = proc.child_write(c.h, data)
+  let r = child_fx("child.write", "[${data.len()}]", c, 1, data, false, 0)
   let st = r.get(0) ?? "2"
   if st != "0" {
     return Err(proc_err(st, r.get(1) ?? ""))
   }
 }
 
-fn child_close_stdin(c: Child) { proc.child_close_stdin(c.h) }
+fn child_close_stdin(c: Child) {
+  // a replay's child is no process: nothing to close
+  if !fxrec.replaying() {
+    proc.child_close_stdin(c.h)
+  }
+}
+
+/// One call on a spawned child, recorded and replayed (fxrec.xo; decision
+/// 0350 stage 4): which says the call (1 write, 2 read, 3 read_line, 4
+/// wait); the runtime's answer is kept whole, its texts as base64. A
+/// replay touches no child.
+fn child_fx(op: Str, a: Str, c: Child, which: Int, data: Bytes, err: Bool, max: Int) -> List[Str] {
+  if fxrec.replaying() {
+    return fxrec.r_texts(fxrec.next(op, a, ""))
+  }
+  let r = match which {
+    1 => proc.child_write(c.h, data)
+    2 => proc.child_read(c.h, err, max)
+    3 => proc.child_read_line(c.h)
+    _ => proc.child_wait(c.h)
+  }
+  if fxrec.recording() {
+    fxrec.add(op, a, fxrec.j_texts(r), "")
+  }
+  r
+}
 
 fn child_read_from(c: Child, err: Bool, max: Int) -> Bytes? ! ProcErr {
-  let r = proc.child_read(c.h, err, max)
+  let r = child_fx(if err { "child.read_err" } else { "child.read" }, "[${max}]", c, 2, b"", err, max)
   let st = r.get(0) ?? "2"
   if st == "e" {
     return None
@@ -6729,7 +6779,7 @@ fn child_read(c: Child, max: Int) -> Bytes? ! ProcErr uses proc { child_read_fro
 fn child_read_err(c: Child, max: Int) -> Bytes? ! ProcErr uses proc { child_read_from(c, true, max) }
 
 fn child_read_line(c: Child) -> Str? ! ProcErr uses proc {
-  let r = proc.child_read_line(c.h)
+  let r = child_fx("child.read_line", "", c, 3, b"", false, 0)
   let st = r.get(0) ?? "2"
   if st == "e" {
     return None
@@ -6742,13 +6792,22 @@ fn child_read_line(c: Child) -> Str? ! ProcErr uses proc {
 
 fn child_set_read_deadline(c: Child, clock: Clock, t: Time?) uses clock {
   match t {
-    Some(at) => proc.child_set_read_deadline(c.h, true, (at - clock.now()).nanos())
-    None => proc.child_set_read_deadline(c.h, false, 0)
+    Some(at) => {
+      let d = (at - clock.now()).nanos()
+      if !fxrec.replaying() {
+        proc.child_set_read_deadline(c.h, true, d)
+      }
+    }
+    None => {
+      if !fxrec.replaying() {
+        proc.child_set_read_deadline(c.h, false, 0)
+      }
+    }
   }
 }
 
 fn child_wait(c: Child) -> Int ! ProcErr uses proc {
-  let r = proc.child_wait(c.h)
+  let r = child_fx("child.wait", "", c, 4, b"", false, 0)
   let st = r.get(0) ?? "2"
   if st != "0" {
     return Err(proc_err(st, r.get(1) ?? ""))
@@ -6757,7 +6816,7 @@ fn child_wait(c: Child) -> Int ! ProcErr uses proc {
 }
 
 fn child_wait_usage(c: Child) -> (Int, ProcUsage) ! ProcErr uses proc {
-  let r = proc.child_wait(c.h)
+  let r = child_fx("child.wait", "", c, 4, b"", false, 0)
   let st = r.get(0) ?? "2"
   if st != "0" {
     return Err(proc_err(st, r.get(1) ?? ""))
@@ -6765,7 +6824,13 @@ fn child_wait_usage(c: Child) -> (Int, ProcUsage) ! ProcErr uses proc {
   (text.parse_int(r.get(1) ?? "0") ?? 0, child_usage(r, 2))
 }
 
-fn child_kill(c: Child) { proc.child_kill(c.h) }
+fn child_kill(c: Child) {
+  // a replay's child is no process: what the kill did is in the answers
+  // that follow
+  if !fxrec.replaying() {
+    proc.child_kill(c.h)
+  }
+}
 
 /// Child.kill_group (decision 0739): the signal to the group new_group
 /// made, never to any other.
@@ -6780,7 +6845,16 @@ fn child_kill_group(c: Child, signal: Str = "TERM") -> () ! ProcErr uses proc {
   if sig < 0 {
     return Err(ProcErr.Io("unknown signal ${signal.quote()}"))
   }
-  match proc.child_kill_group(c.h, sig).get(0) {
+  var kg: List[Str] = []
+  if fxrec.replaying() {
+    kg = fxrec.r_texts(fxrec.next("child.kill_group", "[${sig}]", ""))
+  } else {
+    kg = proc.child_kill_group(c.h, sig)
+    if fxrec.recording() {
+      fxrec.add("child.kill_group", "[${sig}]", fxrec.j_texts(kg), "")
+    }
+  }
+  match kg.get(0) {
     Some(msg) => Err(ProcErr.Io(msg))
     None => Ok(())
   }

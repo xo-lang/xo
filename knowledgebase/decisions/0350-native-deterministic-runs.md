@@ -315,7 +315,13 @@ means the Go backend until every effect is recorded.
   as base64, a command's output is any bytes) and a replay returns it
   and starts no process. The call parks, so its replay rests on part
   4's waiting.
-- Left: a spawned Child, kill, notify; the rest of Net (lookup, datagrams, deadlines and
+- Part 5b (2026-11-22): a spawned Child. Each call on one returns the
+  runtime's list of texts, so one helper in the prelude (child_fx)
+  records and replays write, read, read_err, read_line and wait, with
+  spawn, pid and kill_group beside it. A replay's Child is the handle
+  proc.xo spawn makes for no command: a real handle, no process.
+  close_stdin, kill and a read deadline are skipped in a replay.
+- Left: Proc.kill, notify, the process's ids and usage; the rest of Net (lookup, datagrams, deadlines and
   addresses of a stand-in), file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.

@@ -4423,7 +4423,11 @@ call and its result, plus scheduler decisions.
   locks, secrets' redaction, `use c` calls, and of `Net` what is below.
   A command run to its end is recorded (`Proc.run`, a `Cmd`'s `output`
   and `run`, a pipeline: its exit status, output and usage), and a
-  replay starts no process; a spawned `Child`, `kill`, `notify` and
+  replay starts no process. A spawned `Child` is recorded too (`spawn`,
+  `pid`, `write`, `read`, `read_err`, `read_line`, `wait`,
+  `kill_group`): a replay holds a handle with no process behind it, and
+  `close_stdin`, `kill` and a read deadline do nothing there, their
+  effect being in the answers that follow. `Proc.kill`, `notify` and
   the process's own ids and usage are not yet.
   `Clock.sleep` waits again in a replay (for the recorded task, not for
   the time). `Net` over TCP is recorded: `listen` (with the address it

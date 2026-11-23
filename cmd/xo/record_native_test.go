@@ -509,3 +509,77 @@ func TestRecordReplayNativeProc(t *testing.T) {
 		t.Errorf("the replay ran a command: %s is there again", ran)
 	}
 }
+
+// TestRecordReplayNativeChild: a spawned child is recorded and replayed
+// (task #725): the program writes to it, reads a line, its output and its
+// error stream, waits for it and reads past the end; the replay starts no
+// process (the file the child made is not made again) and answers each
+// call from the trace.
+func TestRecordReplayNativeChild(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	work := filepath.Join(dir, "work")
+	src := filepath.Join(dir, "child")
+	for _, d := range []string{work, src} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setenv(t, "XO_REC_WORK", work)
+	prog := `fn main(os: Os) ! {
+  let d = os.env.get("XO_REC_WORK").or_fault("set by the test")
+  let c = os.proc.cmd("sh", ["-c", "touch ${d}/spawned; read a; echo got:$a; echo warn 1>&2; read b; echo then:$b; exit 4"]).spawn()?
+  os.stdio.println("pid ${c.pid()}")
+  c.write(b"one\n")?
+  let l1 = c.read_line()? ?? "<end>"
+  c.write(b"two\n")?
+  c.close_stdin()
+  let rest = c.read(64)? ?? b""
+  let e = c.read_err(64)? ?? b""
+  let code = c.wait()?
+  os.stdio.println("line ${l1} rest ${(rest.to_str() ?? "?").trim()} err ${(e.to_str() ?? "?").trim()} code ${code}")
+  let end = c.read(8)?
+  os.stdio.println("after the end: ${end is None}")
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "child.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !regexp.MustCompile(`^pid [1-9][0-9]*\nline got:one rest then:two err warn code 4\nafter the end: true\n$`).MatchString(rec) {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	data, _ := os.ReadFile(trace)
+	for _, op := range []string{"proc.spawn", "child.pid", "child.write", "child.read_line", "child.read", "child.read_err", "child.wait"} {
+		if !strings.Contains(string(data), `"op":"`+op+`"`) {
+			t.Errorf("the trace has no %s effect:\n%s", op, data)
+		}
+	}
+	made := filepath.Join(work, "spawned")
+	if err := os.Remove(made); err != nil {
+		t.Fatalf("the recorded child did not run: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		out.Reset()
+		errOut.Reset()
+		// the same process number printed again: the pid is the trace's
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0 (") {
+			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
+		}
+	}
+	if _, err := os.Stat(made); err == nil {
+		t.Errorf("a replay started the child: %s is there again", made)
+	}
+}
