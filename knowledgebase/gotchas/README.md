@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [fn-addr-export-needs-built-importer.md](fn-addr-export-needs-built-importer.md): Observed 2026-11-22: rt.fn_addr of a cabi_proc export failed to link in signal_notify (cabi_proc unbuilt there); a marker importing proc.xo was an XO0604 cycle; marker plus third module
 - [heavy-memory-stop-exit-137.md](heavy-memory-stop-exit-137.md): Observed 2026-11-20: tier 918's memory-stopped Mac steps exited 137 (KILL after the TERM grace), and tier.sh's rerun, which looked for 143 only, never ran
 - [any-of-shares-lists.md](any-of-shares-lists.md): rt.any_of marks a list shared for good, so every later write takes the slow copy-on-write check (List.filled, concat, sort)
 - [deadline-wait-reported-deadlock.md](deadline-wait-reported-deadlock.md): Observed 2026-11-18: tasks waiting on a channel inside task.with_timeout faulted XO-F001 though the deadline would end the wait (the grpc fuzz's intermittent deadlock); the FN_SCOPE timer now holds DLK_UNCOUNTED
