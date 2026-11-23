@@ -201,8 +201,8 @@ reasons are in test-policy.md):
   below for std and compiler work:
   - a push changing only std modules outside xo's closure (what
     compiler/xo builds from, `xo build --list-inputs`) gates on the
-    module's own tests (`xo test --std-module`), stdchecks and stdgen
-    -check: minutes, no golden suites;
+    module's own tests (`xo test --std-module`) and stdchecks: minutes,
+    no golden suites (stdgen -check retired with ADR 0746 stage 1);
   - a push changing xo's closure (compiler/, std/native, llrt, or a
     closure std module) gates on selfbuild plus seedbuild and the one or
     two tests that prove the change; no arm64, llvm or cmd suites;
