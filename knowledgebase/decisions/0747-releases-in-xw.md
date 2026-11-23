@@ -107,6 +107,32 @@ image's inputs changed"):
 
 Nothing in the core names a release, a tag, xo-publish or a platform.
 
+## As built
+
+Slice 1 (task #728, 2026-11-22), workstream release.xo:
+
+- The commands are `xw rel plan VERSION` and `xw rel status VERSION`:
+  `xw release ID` already ends a push hold (pushq.sh names it), and a
+  command cannot take both an argument and subcommands. Both are read
+  only and need no server.
+- The step table is data: `~/xo-lead/xw-release-steps.txt` when it
+  exists, else the built-in one, one step a line, `STEP KIND NEEDS
+  MACHINE | COMMAND` (KIND agent, hand or owner; NEEDS a comma list,
+  `-`, or a prefix ending in `*`; `{V}` the version). Built in: bmem
+  (browser-memory.sh --record), prepare, final, notarize, six verify
+  steps (darwin-amd64 hand), notes, site, then push, publish and
+  site-push (owner: their command is shown, never run). The after steps
+  come in slice 3.
+- A step's state comes from its heavy.sh log, named
+  `agents/lead-relVV-STEP-cmd.log` with VV the version's digits (0.55.1:
+  `lead-rel0551-final-cmd.log`, as its final and notarize jobs were
+  named). Until slice 2 runs the steps, a job outside that name is not
+  seen: 0.55.1's prepare and verify jobs were named otherwise.
+- Stale is by time until the input keys of slice 2: a pass is stale when
+  a step it needs passed again after it started, or is stale itself.
+- The predicted time is the newest earlier release's pass of the same
+  step (another VV's log).
+
 ## Consequences
 
 - The lead stops driving releases by hand. The runbook in toolchain.md
