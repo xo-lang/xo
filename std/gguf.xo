@@ -221,6 +221,11 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
       }
       shape.push(d)
     }
+    // count's product fits Int for every kind, as ggml's gguf.c checks
+    var ne = 1
+    for d in shape {
+      ne = ne.checked_mul(d) ?? return Err(GgufErr.Format(msg: "${name}: shape ${shape} overflows"))
+    }
     let kind = c.int(4, "a tensor")?
     let offset = c.int(8, "a tensor")?
     index.put(name, tensors.len())

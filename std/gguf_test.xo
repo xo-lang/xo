@@ -103,3 +103,15 @@ test "lengths, alignments, shapes and offsets past Int are errors" {
     i += 1
   }
 }
+
+// task #788: count is the product of a tensor's shape; a shape whose
+// product passes Int is an error at load for every kind, as ggml's
+// gguf.c refuses it (a type this module does not know loaded, and its
+// count faulted).
+test "a shape whose count passes Int is an error for a kind not known too" {
+  os.fs.write("hostile_count.gguf", one_tensor([hex("0000000000000040"), binary.u64_le(4)], 99, binary.u64_le(0))) ?? e => fault("${e}")
+  match load(os.fs, "hostile_count.gguf") {
+    Ok(f) => fault("loaded, count ${f.tensors[0].count()}")
+    Err(e) => expect("${e}".contains("overflows")) == true
+  }
+}
