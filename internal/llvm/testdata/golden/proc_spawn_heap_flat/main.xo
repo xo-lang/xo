@@ -3,7 +3,7 @@
 // where a fork copied the page tables, a cost that grows with the
 // parent's memory (amd64, 300 children: 171 ms at no heap, 583 ms at 64
 // MB). The best of 3 runs of 100 children with 256 MB of heap touched
-// stays under twice the best with none (linux/arm64 host 2: a fork 100
+// (the least of up to 3 such bests) stays under twice the best with none (linux/arm64 host 2: a fork 100
 // to 107 ms against 19 to 20 at none; the clone 16 to 17 at both).
 
 fn run_children(os: Os, n: Int) -> Int {
@@ -38,9 +38,22 @@ fn main(os: Os) {
   for i in 0..32000000 {
     big.push(i)
   }
-  let large = run_children(os, 100)
   // FreeBSD still forks
-  let flat = sys == "FreeBSD\n" || large < 2 * small + 20
+  let bsd = sys == "FreeBSD\n"
+  // a burst of load from other programs over one best of 3 (task #778:
+  // 26 ms at none, 124 at 256 MB with 872 goldens running at once, never
+  // in 28 runs alone) is retried: up to 3 bests, the least kept. A fork
+  // grows every one of them (100 to 107 ms against 19 to 20), so it fails.
+  var large = run_children(os, 100)
+  var tries = 1
+  while !bsd && large >= 2 * small + 20 && tries < 3 {
+    let again = run_children(os, 100)
+    if again < large {
+      large = again
+    }
+    tries += 1
+  }
+  let flat = bsd || large < 2 * small + 20
   os.stdio.println(if flat { "spawn flat over the heap" } else { "spawn grew with the heap: ${small} ms at none, ${large} ms at 256 MB" })
   os.stdio.println("heap ${big[31999999]}")
 }
