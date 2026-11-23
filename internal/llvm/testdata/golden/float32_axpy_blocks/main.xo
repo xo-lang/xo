@@ -1,0 +1,39 @@
+// NumBuf[Float32].axpy and View[Float32].dot past their 16 element
+// blocks (cpu.f32_axpy16 and cpu.f32_dot16: NEON on arm64, SSE on
+// x86-64, the body elsewhere; task #766): 16, 17, 32 and 37 elements
+// against the same sums made one element at a time. float16_views has a
+// 17 element dot and a 5 element axpy, so the 16 element axpy ran in no
+// test. Every value here is exact in a Float32, so the block order of
+// the sums does not show.
+fn check(os: Os, n: Int) {
+  var xs: List[Float32] = []
+  for i in 0..n {
+    xs.push(Float32(Float(i % 7) - 3.0))
+  }
+  let x = view_of(xs)
+  var y: NumBuf[Float32] = NumBuf.zeroed(n)
+  for i in 0..n {
+    y.set(i, Float32(Float(i)))
+  }
+  y.axpy(Float32(0.5), x)
+  var same = true
+  var sum = 0.0
+  for i in 0..n {
+    let want = Float(i) + 0.5 * (Float(i % 7) - 3.0)
+    if Float(y.at(i)) != want {
+      same = false
+    }
+    sum += Float(y.at(i))
+  }
+  var dot = 0.0
+  for i in 0..n {
+    dot += (Float(i % 7) - 3.0) * (Float(i % 7) - 3.0)
+  }
+  os.stdio.println("${n}: axpy ${same} sum ${sum} dot ${x.dot(x)} ${x.dot(x) == dot} last ${y.at(n - 1)}")
+}
+
+fn main(os: Os) {
+  for n in [1, 15, 16, 17, 32, 37] {
+    check(os, n)
+  }
+}

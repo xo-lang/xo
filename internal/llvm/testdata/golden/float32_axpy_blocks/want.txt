@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+1: axpy true sum -1.5 dot 9.0 true last -1.5
+15: axpy true sum 103.5 dot 65.0 true last 12.5
+16: axpy true sum 117.5 dot 69.0 true last 14.0
+17: axpy true sum 133.0 dot 70.0 true last 15.5
+32: axpy true sum 493.0 dot 126.0 true last 31.0
+37: axpy true sum 663.5 dot 153.0 true last 35.0
+--- stderr

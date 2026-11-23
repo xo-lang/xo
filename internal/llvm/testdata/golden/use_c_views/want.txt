@@ -1,0 +1,4 @@
+exit 0
+--- stdout
+3.0 304 6.5 1.5
+--- stderr

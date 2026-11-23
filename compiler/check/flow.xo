@@ -1221,7 +1221,7 @@ fn (var c: Checker) mv_expr(e: Expr, mv: Bool, var moved: Moved) {
       if let Some(at) = moved.get(v) {
         let d = c.error("XO0510", id.span, "use of moved value `${text(id.name)}`")
         c.note_here(d, at, "`${text(id.name)}` was moved here")
-        c.note(d, "`Buf`, `StrBuilder`, and `BytesBuilder` are move only: assigning, passing, returning, freezing, or capturing in a closure moves them (core 5.3)")
+        c.note(d, "`Buf`, `NumBuf`, `StrBuilder`, and `BytesBuilder` are move only: assigning, passing, returning, freezing, or capturing in a closure moves them (core 5.3)")
         return
       }
       if mv {

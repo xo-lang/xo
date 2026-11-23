@@ -1,0 +1,13 @@
+// A C parameter `const T *p` followed by a count binds as a View[T]
+// (compiler/cli/bind gen.xo, decision 0755): the view's bytes are passed
+// in place for the length of the call with its count. Float32, Int16
+// and Float views, and a slice of one (task #766: the binding had no
+// test).
+use c "vsum.h" link "vsum.c"
+
+fn main(os: Os) {
+  let f = view_of([Float32(1.5), Float32(2.25), Float32(-0.75)])
+  let i = view_of([Int16(-3), Int16(300), Int16(7)])
+  let d = view_of([1.0, 2.0, 3.5])
+  os.stdio.println("${vsum.vsum_f32(f)} ${vsum.vsum_i16(i)} ${vsum.vsum_f64(d)} ${vsum.vsum_f32(f.slice(1, 3))}")
+}
