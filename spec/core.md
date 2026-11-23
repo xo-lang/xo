@@ -4463,9 +4463,17 @@ call and its result, plus scheduler decisions.
   The recorder's own variables (`XO_RECORD`, `XO_REPLAY`) are not in
   the program's environment nor a child's. std/pty and what the
   terminal says of the standard streams (`is_tty`, the width, raw
-  input) are recorded: a replay changes no terminal setting. Not in a
-  replay's output: what a child writes to the standard output it
-  inherits (it is in the recording's).
+  input) are recorded: a replay changes no terminal setting. What a
+  command run on the program's own streams (`Cmd.run`) writes to them
+  is recorded, and a replay writes it again, when neither standard
+  output nor standard error is a terminal: the recording collects the
+  child's output and passes it on when the child has ended, standard
+  output before standard error. On a terminal the child keeps the
+  terminal and its output is in no trace; nor is that of a spawned
+  `Child` that inherits the streams. A command is recorded with the
+  variables the program set, changed or added, not the ones it
+  inherits unchanged: those are not in the trace and may differ in the
+  run that replays.
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner
   2026-11-22): from the moment the program makes it no line written
   holds its value, and the end of the run redacts the lines written

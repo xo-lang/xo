@@ -953,7 +953,7 @@ func TestRecordReplayNativeGoldens(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
 	}
-	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only", "native_sqlite_file", "http_client_trace", "metrics_client_trace", "http_stream_body_h2", "http_idle_pings", "http_idle_ping_dead", "http_h2_config", "pty_own_terminal", "term_stdio"} {
+	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only", "native_sqlite_file", "http_client_trace", "metrics_client_trace", "http_stream_body_h2", "http_idle_pings", "http_idle_ping_dead", "http_h2_config", "pty_own_terminal", "term_stdio", "cmd_inherit", "proc_cmd"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			golden, err := filepath.Abs(filepath.Join("..", "..", "internal", "llvm", "testdata", "golden", name))

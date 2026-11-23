@@ -527,6 +527,28 @@ means the Go backend until every effect is recorded.
   million picks in 170 s where they recorded 2 million in 60 s, and
   still pass the sweep's 60 s (a 212 MB trace by then).
   TestRecordReplayNativeGoldens has 19 goldens.
+- Inherited child output (2026-11-23, task #769): a command run on the
+  program's own streams (Cmd.run, proc.exec mode 1) wrote past the
+  recorder, so its lines were in the recording's output and missing
+  from a replay's (cmd_inherit, proc_cmd). A recording whose standard
+  output and standard error are both no terminal runs it collected
+  (the child's standard input still the program's), writes what it
+  wrote to the two streams when it has ended (standard output first)
+  and keeps it in the `proc.exec` effect; a replay writes it again
+  (prelude.xo proc_inherited_out). On a terminal nothing changes: the
+  child keeps the terminal and its output is in no trace, as a spawned
+  Child's that inherits the streams. cmd/xo
+  TestRecordReplayNativeInheritedOutput; the 11 command and process
+  goldens replay identically (job l1-769-run1).
+- A command's environment (2026-11-23, task #769): a command with a
+  working directory or an added variable carries the whole environment
+  (procspec.xo spec), and `proc.exec` and `proc.spawn` kept and
+  compared all of it, so `xo replay` after `xo run` (or in another
+  shell, on another day) diverged at the command's arguments, and the
+  trace held every variable's value (proc_cmd; the sweep ran each
+  binary twice in one environment and did not see it). The recorded
+  commands leave out the variables inherited unchanged (prelude.xo
+  proc_fx_spec); what the program set, changed or added stays.
 - Left after the sweep of all 870 (19 differed; 7 after the entries
   above: 4 Secrets with no variable, by design; 2 inherited outputs;
   grpc_calls; and fair_pairs' cost and std/internal's dir_names): what a child writes to

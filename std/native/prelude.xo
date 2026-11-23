@@ -7201,18 +7201,105 @@ fn proc_outcome(r: List[Str]) -> ProcOutput ! ProcErr {
 /// proc.xo exec of the specs, or in the test world the outputs
 /// FakeProc.on_run registered (std/native/llrt/testworld.xo): canceled,
 /// no command, or std/rt's fakeProc output, runTerm, and pipeline.
+/// The commands of spec as a recording keeps them and a replay compares
+/// them (`proc.exec`, `proc.spawn`): without the variables a command
+/// inherits unchanged from this program's environment. A command with a
+/// working directory or an added variable carries the whole environment
+/// (procspec.xo spec), which is not the same in the run that replays
+/// (`xo replay` against `xo run`, another shell, another day): such a
+/// command diverged at its arguments (golden proc_cmd, task #769), and
+/// the trace held every variable's value. What the program set, changed
+/// or added stays, with how many variables it passed on unchanged left
+/// out.
+fn proc_fx_spec(spec: List[Str]) -> Str {
+  var own: Set[Str] = #{}
+  var known = false
+  var out: List[Str] = []
+  var i = 0
+  while i + 3 < spec.len() {
+    out.push(spec[i])
+    out.push(spec[i + 1])
+    out.push(spec[i + 2])
+    let na = text.parse_int(spec[i + 3]) ?? 0
+    out.push(spec[i + 3])
+    i += 4
+    for k in 0..na {
+      if i + k < spec.len() {
+        out.push(spec[i + k])
+      }
+    }
+    i += na
+    let ne = if i < spec.len() { text.parse_int(spec[i]) ?? 0 } else { 0 }
+    i += 1
+    if ne > 0 && !known {
+      for kv in process.environ() {
+        own.add(kv)
+      }
+      known = true
+    }
+    for k in 0..ne {
+      if i + k < spec.len() && !own.contains(spec[i + k]) {
+        out.push(spec[i + k])
+      }
+    }
+    i += ne
+    let nx = if i < spec.len() { text.parse_int(spec[i]) ?? 0 } else { 0 }
+    for k in 0..nx + 2 {
+      if i + k < spec.len() {
+        out.push(spec[i + k])
+      }
+    }
+    i += nx + 2
+  }
+  fxrec.j_strs(out)
+}
+
+/// The outcome r of a command that ran on this program's own streams
+/// (mode 1) with what it wrote collected (a recording's, or a replay's
+/// from the trace): its standard output and standard error are written
+/// to this program's, after what the program printed so far, and the
+/// outcome is given as Cmd.run's, with no output of its own.
+fn proc_inherited_out(r: List[Str], mode: Int) -> List[Str] {
+  if mode != 1 || r.len() < 4 || (r[2].is_empty() && r[3].is_empty()) {
+    return r
+  }
+  stdiort.flush()
+  stdiort.write_all(1, raw.data(r[2]), r[2].len())
+  stdiort.write_all(2, raw.data(r[3]), r[3].len())
+  var out = r
+  out[2] = ""
+  out[3] = ""
+  out
+}
+
 fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int) -> List[Str] {
   if !testworld.fake(testworld.REAL_PROC) {
     // a command run to its end, recorded and replayed (fxrec.xo; decision
     // 0350 stage 4): its outcome, exit status, output and usage as the
     // runtime gave them; a replay starts no process
     if fxrec.replaying() {
-      return fxrec.r_texts(fxrec.next("proc.exec", "[${fxrec.j_strs(spec)},${input.len()},${mode}]", ""))
+      let rr = fxrec.r_texts(fxrec.next("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", ""))
+      return proc_inherited_out(rr, mode)
+    }
+    // a recording of a command on this program's own streams (Cmd.run,
+    // mode 1) collects what the child writes and passes it on, so the
+    // trace holds it and a replay writes it again (task #769): when
+    // neither stream is a terminal, where the child sees no terminal
+    // either way. On a terminal the child keeps it, and its output is
+    // in no trace. What changes in such a recording: the child's output
+    // comes when it has ended, standard output before standard error.
+    if fxrec.recording() && mode == 1 && spec.len() > 2 && !stdinrt.isatty(1) && !stdinrt.isatty(2) {
+      var held = spec
+      // the child still reads this program's standard input (flag 2)
+      held[2] = "${(text.parse_int(spec[2]) ?? 0) | 2}"
+      let got = proc.exec(held, input, has_input, 0)
+      fxrec.add("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", fxrec.j_texts(got), "")
+      return proc_inherited_out(got, mode)
     }
     // std/native/llrt/proc.xo (work item B25)
     let r = proc.exec(spec, input, has_input, mode)
     if fxrec.recording() {
-      fxrec.add("proc.exec", "[${fxrec.j_strs(spec)},${input.len()},${mode}]", fxrec.j_texts(r), "")
+      fxrec.add("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", fxrec.j_texts(r), "")
     }
     return r
   }
@@ -7260,7 +7347,7 @@ fn cmd_spawn(c: Cmd) -> Child ! ProcErr uses proc {
     // spawn) stands for the child, and every call on it is answered from
     // the trace. Made only here: making a handle takes the context's
     // pending terminal (C_PTY), which a real spawn must find
-    let rr = fxrec.r_texts(fxrec.next("proc.spawn", "[${fxrec.j_strs(spec)},${c.input.len()}]", ""))
+    let rr = fxrec.r_texts(fxrec.next("proc.spawn", "[${proc_fx_spec(spec)},${c.input.len()}]", ""))
     let rst = rr.get(0) ?? "2"
     if rst != "0" {
       return Err(proc_err(rst, rr.get(1) ?? ""))
@@ -7271,7 +7358,7 @@ fn cmd_spawn(c: Cmd) -> Child ! ProcErr uses proc {
   let h = proc.spawn(spec, c.input, c.has_input)
   let r = proc.child_start(h)
   if fxrec.recording() {
-    fxrec.add("proc.spawn", "[${fxrec.j_strs(spec)},${c.input.len()}]", fxrec.j_texts(r), "")
+    fxrec.add("proc.spawn", "[${proc_fx_spec(spec)},${c.input.len()}]", fxrec.j_texts(r), "")
   }
   let st = r.get(0) ?? "2"
   if st != "0" {
