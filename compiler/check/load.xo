@@ -1737,6 +1737,20 @@ fn (var c: Checker) add_derived_file(m: Int, path: Str, f: Int, r: parser.ParseR
   if !g.diags.is_empty() {
     c.parse_failed[gpath] = true
   }
+  // a module from std's record (load_std_record) already has this file,
+  // unloaded, and the record's objects point at it: it is filled in
+  // place, since a second file of the path left the record's one with no
+  // tree and joining a derived function faulted (task #782)
+  for gi in c.mods[m].files {
+    if c.files[gi].path == gpath && c.files[gi].unloaded {
+      c.files[gi].ast = g.file
+      c.files[gi].src = src.bytes()
+      c.files[gi].generated = true
+      c.files[gi].unloaded = false
+      c.give_base(gi)
+      return
+    }
+  }
   let gf = c.files.len()
   c.files.push(SrcFile{path: gpath, module: m, ast: g.file, iface: "${r.iface}#derive", generated: true, src: src.bytes()})
   c.give_base(gf)

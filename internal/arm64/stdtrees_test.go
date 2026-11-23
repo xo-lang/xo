@@ -418,3 +418,92 @@ func TestStdRecordBindRetry(t *testing.T) {
 		t.Fatalf("printed %q, want 3", got)
 	}
 }
+
+// TestStdTreesRebuildDerived: TestStdTreesRebuild with std's record
+// declared by a program that uses std/otlp, whose derive Proto structs
+// make a generated file (otlp.xo#derive) in the record. A later program
+// that joins every tree read that file back as a second file of the same
+// path; the record's objects kept the first, which had no tree, and the
+// build faulted "the trees of proto_zero__AnyValueMsg are not where
+// std's record says" (task #782, 37 goldens on the hourly amd64 run).
+func TestStdTreesRebuildDerived(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-stdtrees-derived-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	cache := filepath.Join(work, "cache")
+	cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc=0"))
+	cmd.Env = append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache)
+	paths, err := stdRun(cmd.Output)
+	if err != nil {
+		t.Fatalf("xo dev stdcache: %v", err)
+	}
+	lines := strings.Fields(string(paths))
+	if len(lines) != 2 {
+		t.Fatalf("xo dev stdcache printed %q, want the store and the facts", paths)
+	}
+	store, facts := lines[0], lines[1]
+	env := append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache, "XO_STD_EXPORT=1",
+		"XO_SEPCOMP=1", "XO_SEPCOMP_FACTS="+facts, "XO_SEPCOMP_STORE="+store)
+	build := func(name, src string, extra ...string) (string, string) {
+		dir := filepath.Join(work, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(work, name+"-"+progExe)
+		b := testtmp.Guard(exec.Command(xo, "build", "--phase-times", "-o", out, "."))
+		b.Dir = dir
+		b.Env = append(append([]string{}, env...), extra...)
+		msgs, err := b.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, msgs)
+		}
+		got, err := testtmp.Guard(exec.Command(out)).Output()
+		if err != nil {
+			t.Fatalf("run %s: %v", name, err)
+		}
+		return string(msgs), string(got)
+	}
+	// the declaring build: std's record holds otlp and its derived file
+	build("decl", `use std/otlp
+
+fn main(os: Os) {
+  let b = otlp.encode_traces(otlp.Resource{service: "svc"}, [])
+  os.stdio.println("${b.len() > 0}")
+}
+`)
+	prog := `struct Rec {
+  key: Int
+  name: Str
+}
+
+fn main(os: Os) {
+  var rs: List[Rec] = []
+  for i in 0..20 {
+    rs.push(Rec{key: (i * 7) % 13, name: "r${i}"})
+  }
+  let sorted = rs.sort_by(fn(r) { r.key })
+  os.stdio.println("${sorted[0].key} ${sorted[19].key} ${sorted[0].name}")
+}
+`
+	_, want := build("plain", prog)
+	msgs, got := build("joined", prog, "XO_STD_TREES_TEST=1")
+	if !strings.Contains(msgs, "phase std_trees_rebuild") {
+		t.Fatalf("no std_trees_rebuild phase with every tree pending:\n%s", msgs)
+	}
+	if got != want {
+		t.Fatalf("outputs differ: %q against %q", got, want)
+	}
+}
