@@ -2,12 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/xo-lang/xo/internal/testtmp"
 )
 
 // detProg's output is the order in which six tasks append to a shared
@@ -119,6 +128,68 @@ func TestRunSeedNativeManyTasks(t *testing.T) {
 	}
 	if got := strings.TrimSpace(out.String()); got != "19900" {
 		t.Fatalf("got %q, want 19900", got)
+	}
+}
+
+// TestRunSeedNativeCommands: a deterministic run that runs commands does
+// not hang (task #759). The root runs every task and nothing is woken
+// for a push; but the root sleeps when it has none, on its futex when the
+// poll token is the poller thread's, and an item that thread added then
+// sat on the ready list with the root asleep (xo dump: "main: blocked in
+// network I/O" at the command). About one command in five thousand, of
+// the kind that reads the child's output: with main's runtime 5 of 96
+// runs of this program hung; 64 runs, eight at a time, find it nearly
+// every time.
+func TestRunSeedNativeCommands(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program and runs 25,600 commands")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("runs sh")
+	}
+	src := t.TempDir()
+	prog := `fn main(os: Os) ! {
+  var n = 0
+  for _ in 0..400 {
+    let out = os.proc.cmd("sh", ["-c", "echo out; echo err 1>&2; exit 3"]).output()?
+    n += out.code
+  }
+  os.stdio.println("${n}")
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "cmds")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"build", "--seed=1", "-o", bin, src}, &out, &errOut); code != 0 {
+		t.Fatalf("build: exit %d\n%s", code, errOut.String())
+	}
+	var hung, bad atomic.Int32
+	for round := 0; round < 8; round++ {
+		var wg sync.WaitGroup
+		for k := 0; k < 8; k++ {
+			wg.Add(1)
+			go func(seed int) {
+				defer wg.Done()
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				cmd := testtmp.Guard(exec.CommandContext(ctx, bin))
+				cmd.Env = append(os.Environ(), "XO_SEED="+strconv.Itoa(seed))
+				got, err := cmd.Output()
+				if ctx.Err() == context.DeadlineExceeded {
+					hung.Add(1)
+				} else if err != nil || strings.TrimSpace(string(got)) != "1200" {
+					bad.Add(1)
+					t.Logf("XO_SEED=%d: %v, printed %q, want 1200", seed, err, got)
+				}
+			}(round*10 + k + 1)
+		}
+		wg.Wait()
+	}
+	if hung.Load() != 0 || bad.Load() != 0 {
+		t.Fatalf("64 deterministic runs of 400 commands: %d did not end in 30 s (the root was not woken for a child's event), %d failed", hung.Load(), bad.Load())
 	}
 }
 

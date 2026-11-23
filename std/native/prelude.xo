@@ -6066,8 +6066,20 @@ fn proc_run(p: Proc, cmd: Str, args: List[Str]) -> ProcOutput ! ProcErr {
     }
     r = if rt.fs_canceled() { ["3", ""] } else { testworld.proc_run(cmd) }
   } else {
-    // std/native/llrt/proc.xo (work item B25)
-    r = proc.run(cmd, args)
+    // std/native/llrt/proc.xo (work item B25); recorded and replayed as
+    // proc_exec's commands are (a replay starts no process). Unrecorded,
+    // a replay ran the command again and parked as often as its pipes
+    // made it: a pick more or fewer than the recording's about once in
+    // 600 replays (task #759)
+    let fa = "[${fxrec.j_str(cmd)},${fxrec.j_strs(args)}]"
+    if fxrec.replaying() {
+      r = fxrec.r_texts(fxrec.next("proc.run", fa, ""))
+    } else {
+      r = proc.run(cmd, args)
+      if fxrec.recording() {
+        fxrec.add("proc.run", fa, fxrec.j_texts(r), "")
+      }
+    }
   }
   let st = r.get(0) ?? "2"
   let detail = r.get(1) ?? ""

@@ -446,11 +446,6 @@ func TestRecordReplayNativeNet(t *testing.T) {
 // output with any bytes in it, and the failure of a command that is not
 // there.
 func TestRecordReplayNativeProc(t *testing.T) {
-	// task #759: a deterministic run that runs a short command hangs about
-	// 1 time in 300 (the child's event comes and nothing wakes the root
-	// worker), so this test hung for 9 minutes once; skipped until that
-	// fix lands and takes this skip away
-	t.Skip("task #759: a deterministic run that runs a command can hang")
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a program")
@@ -501,6 +496,11 @@ func TestRecordReplayNativeProc(t *testing.T) {
 	if data, _ := os.ReadFile(trace); strings.Count(string(data), `"op":"proc.exec"`) != 3 {
 		t.Errorf("the trace has %d proc.exec effects, want 3 (the missing command fails before one is made? then 3 with it is wrong):\n%s", strings.Count(string(data), `"op":"proc.exec"`), data)
 	}
+	// os.proc.run's command is an effect too (task #759): unrecorded, a
+	// replay ran it again and diverged about once in 600 replays
+	if data, _ := os.ReadFile(trace); strings.Count(string(data), `"op":"proc.run"`) != 1 {
+		t.Errorf("the trace has %d proc.run effects, want 1", strings.Count(string(data), `"op":"proc.run"`))
+	}
 	if err := os.Remove(ran); err != nil {
 		t.Fatal(err)
 	}
@@ -521,11 +521,6 @@ func TestRecordReplayNativeProc(t *testing.T) {
 // process (the file the child made is not made again) and answers each
 // call from the trace.
 func TestRecordReplayNativeChild(t *testing.T) {
-	// task #759: a deterministic run that runs a short command hangs about
-	// 1 time in 300 (the child's event comes and nothing wakes the root
-	// worker), so this test hung for 9 minutes once; skipped until that
-	// fix lands and takes this skip away
-	t.Skip("task #759: a deterministic run that runs a command can hang")
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a program")

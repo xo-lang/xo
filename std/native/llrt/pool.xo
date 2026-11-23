@@ -645,6 +645,34 @@ fn cap_note(p: Int, found: Bool) {
   }
 }
 
+/// A deterministic run's root is woken for an item another thread put
+/// on the ready list (task #759). The root runs every task, so nothing
+/// was woken for a push; but the root sleeps when it has none: in the
+/// poller, or on its futex when the poll token was the poller thread's.
+/// An item that thread (or a signal's, or a child's waiter) added then
+/// sat on the ready list with the root asleep: a program running short
+/// commands hung about once in a few thousand of them. Only for a caller
+/// that is not a worker: the root's own pushes come from a task it is
+/// running.
+fn det_wake(p: Int) {
+  if rt.tlocal_get(TLS_W) != 0 {
+    return
+  }
+  plock(p)
+  let w = rt.mem_load(p, P_IDLE, 8)
+  if w != 0 {
+    rt.mem_store(p, P_IDLE, rt.mem_load(w, W_IDLE_NEXT, 8), 8)
+    rt.mem_store(w, W_IDLE_NEXT, 0, 8)
+    rt.slot_add(p, P_NIDLE, -1, SEQ_CST)
+    punlock(p)
+    rt.slot_store(w, W_WAKEW_I, 1, RELEASE)
+    futex_wake(w.wrapping_add(W_WAKEW))
+    return
+  }
+  punlock(p)
+  np_break(p)
+}
+
 fn wakep(p: Int) {
   if det.built() {
     // a deterministic run starts no worker: the root thread runs every
@@ -825,6 +853,7 @@ fn inject_add(p: Int, src: Int, n: Int, x: Int) {
     if x != 0 {
       det.add(x)
     }
+    det_wake(p)
     return
   }
   let im = p.wrapping_add(P_IMU)
@@ -991,6 +1020,7 @@ fn inject_get_scope(p: Int, s: Int) -> Int {
 fn rq_put(p: Int, w: Int, x: Int) {
   if det.built() {
     det.add(x)
+    det_wake(p)
     return
   }
   // --race: the record (task, or fiber with bit 0) is handed to whoever
@@ -1026,8 +1056,10 @@ fn rq_put(p: Int, w: Int, x: Int) {
 fn push(p: Int, t: Int, handoff: Bool) {
   if det.built() {
     // a deterministic run: no run-next slot, no wake (the root runs
-    // every item, decision 0350)
+    // every item, decision 0350), but for an item another thread adds
+    // while the root sleeps (det_wake)
     det.add(t)
+    det_wake(p)
     return
   }
   let w = rt.tlocal_get(TLS_W)

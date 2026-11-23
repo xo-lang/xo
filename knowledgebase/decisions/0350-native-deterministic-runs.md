@@ -309,8 +309,10 @@ means the Go backend until every effect is recorded.
   call's "at" is the place of the last capability call made before it
   ended, not its own.
 - Part 5a (2026-11-22): commands run to their end. They all pass one
-  function of the native prelude (proc_exec: Proc.run, Cmd.output,
-  Cmd.run, a pipeline), so one hook records `proc.exec` with the
+  function of the native prelude (proc_exec: Cmd.output, Cmd.run, a
+  pipeline; Proc.run has its own, proc_run, recorded as `proc.run`
+  since task #759: left out, a replay ran its command again and
+  diverged about once in 600 replays), so one hook records `proc.exec` with the
   runtime's whole answer (status, exit code, stdout, stderr, usage; each
   as base64, a command's output is any bytes) and a replay returns it
   and starts no process. The call parks, so its replay rests on part
