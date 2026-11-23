@@ -459,6 +459,14 @@ func TestGoParitySkipNamed(t *testing.T) {
 // program cost clang time and covered no more of xo's split), and
 // requires want.txt and no allocation live at exit.
 func TestGoldenSplit(t *testing.T) {
+	// not in -short (owner 2026-11-22, xw decision #313, task #749): its
+	// short set alone was 75 s of CPU of the short run's 1,480 on a 12
+	// core host (the split build's -O2 links); main's tier runs the
+	// package in full (scripts/lead/ctier.sh, the llvm step), and
+	// TestGolden's short set still builds the LLVM backend in every -short
+	if testing.Short() {
+		t.Skip("the split build's goldens run in main's tier (the llvm step), not in -short")
+	}
 	if _, err := xotool.Clang(); err != nil {
 		t.Skip("clang not found: the LLVM backend tests need it")
 	}

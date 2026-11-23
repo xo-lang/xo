@@ -19,6 +19,15 @@ import (
 // compiled build for hours behind a silent whole-program fallback).
 func TestStdStoreBuilds(t *testing.T) {
 	t.Parallel()
+	// not in -short (owner 2026-11-22, xw decision #313, task #749): 78 s
+	// of CPU, over half of this package's 147 in -short on a 12 core host
+	// (it builds std's store several times); main's tier runs the package
+	// in full (scripts/lead/ctier.sh, the arm64 step), and the gate's
+	// stdobj step builds the store for a push that changes std (`xo dev
+	// stdobj`, gotchas/std-store-build-use-c-module.md)
+	if testing.Short() {
+		t.Skip("std's store builds run in main's tier (the arm64 step), not in -short")
+	}
 	if !native() {
 		t.Skip("the host is not arm64")
 	}

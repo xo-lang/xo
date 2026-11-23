@@ -342,6 +342,14 @@ func TestDevErrorcheck(t *testing.T) {
 
 // TestDevCodegen is the codegen pattern suite (decision 0217).
 func TestDevCodegen(t *testing.T) {
+	// not in -short (owner 2026-11-22, xw decision #313, task #749): 104
+	// builds, 170 s of CPU of the short run's 1,480 on a 12 core host, and
+	// the same suite runs by itself where it matters: scripts/gate.sh's
+	// codegen step for every push that changes compiler/ssa, arm64 or llvm
+	// (pushq.sh refuses one without it) and scripts/lead/hourly.sh on main
+	if testing.Short() {
+		t.Skip("the pattern suite runs in the codegen gate step and in main's tier (xo dev codegen test/codegen), not in -short")
+	}
 	backends := "llvm"
 	if runtime.GOARCH == "arm64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
 		backends = "arm64,llvm"

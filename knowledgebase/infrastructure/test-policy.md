@@ -229,3 +229,41 @@ offload.md. Last verified: 2026-11-10.
     worker pool (default min(GOMAXPROCS, 4)); full runs before tagging and
     for a change under compiler/ or the compiler's SSA or native backends
     that the merge tier does not exercise.
+
+## 2026-11-22: what -short runs, and its time (owner, xw decisions #295 and #313; tasks #735 and #749)
+
+The owner's target for `go test -short -count=1 ./...` is Go's own short
+run, 117 s on the timing host (12 cores, warm caches). It was 227 s
+there (601 s with an empty xo backend cache). What changed it, in order:
+
+- internal/repotest's slow script tests run in parallel: the package
+  ran 104 of its 105 tests one after another (152 s alone, 70 s after;
+  ad74f5e700).
+- `xo dev edges --std` reread a file from its start for every line
+  number of 557,629 edges: 82.8 s, 2.65 s with a table of line starts
+  (babb45be3a). It was cmd/xo's slowest -short test. Its guard is a
+  budget of the command's CPU time (f695c5adc7): a wall budget failed
+  under load with nothing wrong.
+- After those two the run was 162 to 181 s and 1,480 s of CPU, about
+  830 s of it xo itself in several hundred processes that each check
+  std from source. No single test was left to fix, so the owner took
+  both remaining ways (decision #313): a checked std kept between xo
+  processes (task #748, its own ADR), and three tests out of -short:
+  - internal/devgoldens TestDevCodegen (the pattern suite, 104
+    builds): it still runs in the gate's codegen step for every push
+    that changes compiler/ssa, arm64 or llvm, and on main in
+    scripts/lead/hourly.sh;
+  - internal/llvm TestGoldenSplit (the split build's goldens) and
+    internal/arm64 TestStdStoreBuilds: main's tier runs both packages
+    without -short (scripts/lead/ctier.sh, the llvm and arm64 steps),
+    and the gate's stdobj step builds std's store for a push that
+    changes std.
+  With them the run is 115 to 120 s (three runs: 120 and 115 s at go
+  test's default -p, 1,164 and 1,011 s of CPU; 120 s at -p 4, 984 s). TestGolden's short set stays: it is the one build
+  through the LLVM backend in every -short.
+- A test moved out of -short is seen failing on main within 12 hours
+  (the tier's interval since decision #304), not at the next -short.
+  Measure by CPU, not by a test's elapsed time, before moving one:
+  internal/llvm was 271 s of CPU on 53 s of test time, and its heaviest
+  tests did not stand out by elapsed time. The measurements, each with
+  its command, are in ~/xo-lead/notes/lead/go-short-timing.md.
