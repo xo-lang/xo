@@ -509,6 +509,11 @@ fn (var c: Checker) infer0(e: Expr, hint: Int) -> Int {
               c.note(d, "convert with `.to_str()` first (std.md 1)")
             } else if c.option_elem(t) >= 0 {
               c.note(d, "unwrap the optional first, for example with `??` (core 2.5)")
+            } else if c.is_method_value(x, t) {
+              // `${xs.len}` (task #802): the bound method, not its result
+              let src = c.src_of(parser.expr_span(x))
+              c.note(d, "`${src}` is the method itself: call it, `${src}()` (core 3.4)")
+              c.fix(d, "write `${src}()`", [c.replace_edit(parser.expr_span(x), "${src}()")])
             } else {
               c.note(d, "implement `fn display(self) -> Str` or add `derive Display` (core 2.9)")
             }
@@ -2359,4 +2364,14 @@ fn (var c: Checker) check_spec(x: Expr, t: Int, spec: parser.FmtSpec) {
   }
   c.spec_at[c.expr_key(x)] = kind
   c.infer(parser.spec_expr(x, spec, kind), -1)
+}
+
+/// Whether x is `v.m` naming a method that takes no arguments, of type t:
+/// a value used where the call's result was meant (task #802).
+fn (c: Checker) is_method_value(x: Expr, t: Int) -> Bool {
+  if let SelectorExpr(..) = x {
+    let r = c.resolve(t)
+    return c.tys[r].kind == TyKind.Func && c.tys[r].args.is_empty()
+  }
+  false
 }

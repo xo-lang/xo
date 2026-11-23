@@ -1,0 +1,20 @@
+// Other languages' names for StrBuilder.write and freeze, List.pop,
+// Map.remove, a List's in-place extend, a `NAME_or(..., d)` default, and a
+// method named as a field (task #802, survey 2026-11-23).
+fn main(os: Os) {
+  var b = StrBuilder.new()
+  b.append("a") // ERROR XO0601 "Java and Python name; Xo's is `.write`"
+  b.push_str("b") // ERROR XO0601 "a `StrBuilder` appends with `\.write"
+  b.WriteString("c") // ERROR XO0601 "Go name; Xo's is `.write`"
+  os.stdio.println(b.to_string()) // ERROR XO0601 "did you mean `freeze`"
+  var xs = [1, 2]
+  let ys = [3]
+  let p = xs.pop_back() ?? 0 // ERROR XO0601 "C\+\+ name; Xo's is `\.pop`"
+  xs.extend(ys) // ERROR XO0601 "joins lists into a new one with `List\.concat"
+  var m = {"a": 1}
+  m.remove_key("a") // ERROR XO0601 "did you mean `remove`?"
+  let v: Int = m.get_or("a", 0) // ERROR XO0601 "`\.get\(\.\.\.\)` gives an optional value"
+  let f: Int = xs.first_or(0) // ERROR XO0601 "`\.first\(\.\.\.\)` gives an optional value"
+  os.stdio.println("${xs.len}") // ERROR XO0404 "`xs\.len` is the method itself: call it, `xs\.len\(\)`"
+  os.stdio.println("${v + f + p}")
+}

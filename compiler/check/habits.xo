@@ -661,6 +661,67 @@ fn collection_alt(name: Str) -> Str {
   }
 }
 
+/// The Xo method a name stands for when neither method_habit's nor
+/// collection_alt's exists on the receiver (task #802, survey
+/// 2026-11-23): a StrBuilder writes and freezes, a List pops, a Map
+/// removes. "" when the name is not one.
+fn method_alt(name: Str) -> Str {
+  match name {
+    "append" | "push" | "add" | "write_str" | "write_string" | "WriteString" | "append_str" => "write"
+    "String" | "build" | "toString" => "freeze"
+    "pop_back" | "popLast" | "removeLast" | "pop_last" => "pop"
+    "remove_key" | "delete_key" | "removeKey" | "del" => "remove"
+    _ => ""
+  }
+}
+
+/// The languages of a name of method_alt.
+fn method_alt_lang(name: Str) -> Str {
+  match name {
+    "WriteString" | "String" => "Go"
+    "write_str" | "write_string" => "Rust"
+    "append" => "Java and Python"
+    "pop_back" => "C++"
+    "popLast" | "removeLast" => "Swift and Kotlin"
+    _ => "another language"
+  }
+}
+
+/// habit_more (task #802): a List's in-place extend, which Xo writes with
+/// List.concat, and a `NAME_or(..., d)` whose `NAME` exists and gives an
+/// optional value, which Xo writes `NAME(...) ?? d`. (-1, false) when the
+/// call is neither.
+fn (var c: Checker) habit_more(bt: Int, r: Int, span: Span, x: Expr, sel: Ident, name: Str, args: List[Arg], report: Str, sspan: Span, hint: Int) -> (Int, Bool) {
+  if c.list_elem(r) >= 0 && (name is "extend" | "add_all" | "addAll" | "append_all" | "push_all" | "extend_from_slice" | "concat") {
+    let d = c.error("XO0601", sel.span, report)
+    c.habit_note(d, "`.${name}(ys)` grows a list in place in other languages; an Xo List joins lists into a new one with `List.concat([xs, ys])`: assign it back (`xs = List.concat([xs, ys])`) or `push` each element in a `for` loop (spec/std.md 2)")
+    c.infer_args(args)
+    return (c.unit_ty, true)
+  }
+  if name.len() > 3 && name.ends_with("_or") && !args.is_empty() {
+    let base = name[..name.len() - 3]
+    let (m, _) = c.find_method_any(r, base)
+    if m < 0 {
+      return (-1, false)
+    }
+    let n = args.len() - 1
+    var inner: List[Str] = []
+    for i in 0..n {
+      inner.push(c.arg_src(args, i))
+    }
+    let d = c.error("XO0601", sel.span, report)
+    c.habit_note(d, "`.${name}(..., d)` is another language's; `.${base}(...)` gives an optional value, and `??` supplies the default: `x.${base}(...) ?? d` (core 2.5)")
+    c.fix(d, "write `.${base}(...) ?? d`", [c.replace_edit(span, "(${c.src_of(parser.expr_span(x))}.${base}(${inner.join(", ")}) ?? ${c.arg_src(args, n)})")])
+    let nsel = Ident{span: sel.span, name: base.bytes()}
+    let ncall = Expr.CallExpr(span: span, fun: Expr.SelectorExpr(span: sspan, x: x, sel: nsel), args: args[..n])
+    let t = c.call_method(bt, sspan, x, nsel, [], false, ncall, -1)
+    c.infer(args[n].value, -1)
+    let e = c.option_elem(t)
+    return (if e >= 0 { e } else { c.bad_ty }, true)
+  }
+  (-1, false)
+}
+
 /// The languages of a name of collection_alt, or "Xo" for another Xo
 /// collection's name.
 fn collection_alt_lang(name: Str) -> Str {
@@ -858,7 +919,11 @@ fn (var c: Checker) habit_method(bt: Int, r: Int, sspan: Span, x: Expr, sel: Ide
     "to_string" | "toString" | "ToString" | "description" => {
       if args.is_empty() {
         let d = c.error("XO0601", sel.span, report)
-        if c.is_prelude(r, "Str") {
+        if c.is_prelude(r, "StrBuilder") {
+          // Rust's and Java's builders end with to_string (task #802)
+          c.habit_note(d, "did you mean `freeze`? `.${name}()` ends a builder in Rust and Java; a `StrBuilder` gives its text with `.freeze()` (spec/std.md 2)")
+          c.fix(d, "write `freeze`", [c.replace_edit(sel.span, "freeze")])
+        } else if c.is_prelude(r, "Str") {
           c.habit_note(d, "`.${name}()` converts to text in Rust, Kotlin, and Java; this is already a `Str`")
           c.fix(d, "remove `.${name}()`", [c.replace_edit(Span{start: xend, end: span.end}, "")])
         } else {
@@ -879,6 +944,14 @@ fn (var c: Checker) habit_method(bt: Int, r: Int, sspan: Span, x: Expr, sel: Ide
       }
     }
     "push_str" => {
+      if c.is_prelude(r, "StrBuilder") {
+        // Rust's String::push_str: a StrBuilder writes (task #802)
+        let d = c.error("XO0601", sel.span, report)
+        c.habit_note(d, "did you mean `write`? `.push_str(s)` is Rust's; a `StrBuilder` appends with `.write(s)` (spec/std.md 2)")
+        c.fix(d, "write `write`", [c.replace_edit(sel.span, "write")])
+        c.infer_args(args)
+        return (c.unit_ty, true)
+      }
       let d = c.error("XO0601", sel.span, report)
       c.habit_note(d, "`.push_str(s)` is Rust; an Xo `Str` is immutable: `text += s` on a `var` binding, or a `StrBuilder` for many pieces (spec/std.md 2)")
       c.infer_args(args)
@@ -911,6 +984,10 @@ fn (var c: Checker) habit_method(bt: Int, r: Int, sspan: Span, x: Expr, sel: Ide
     }
     _ => {}
   }
+  let (more_t, more_ok) = c.habit_more(bt, r, span, x, sel, name, args, report, sspan, hint)
+  if more_ok {
+    return (more_t, true)
+  }
   var xo = method_habit(name)
   var lang = method_habit_lang(name)
   if xo.is_empty() {
@@ -928,15 +1005,28 @@ fn (var c: Checker) habit_method(bt: Int, r: Int, sspan: Span, x: Expr, sel: Ide
   if !found {
     // a Set's `add` and `remove` (collection_alt)
     let alt = collection_alt(name)
-    if alt.is_empty() {
-      return (-1, false)
+    var m2 = -1
+    if !alt.is_empty() {
+      let (mm, _) = c.find_method_any(r, alt)
+      m2 = mm
     }
-    let (m2, _) = c.find_method_any(r, alt)
-    if m2 < 0 {
-      return (-1, false)
+    if m2 >= 0 {
+      xo = alt
+      lang = collection_alt_lang(name)
+    } else {
+      // other languages' names for StrBuilder.write, pop, Map.remove and
+      // StrBuilder.freeze (method_alt, task #802)
+      let alt2 = method_alt(name)
+      if alt2.is_empty() {
+        return (-1, false)
+      }
+      let (m3, _) = c.find_method_any(r, alt2)
+      if m3 < 0 {
+        return (-1, false)
+      }
+      xo = alt2
+      lang = method_alt_lang(name)
     }
-    xo = alt
-    lang = collection_alt_lang(name)
   }
   // `count(x)` and `add(x)` on other types mean other things.
   if (name is "count" | "size" | "length") && !args.is_empty() {

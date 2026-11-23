@@ -352,3 +352,24 @@ test "a closure spanning lines inside a one line string's interpolation" {
   // a `${` left open by a typo on its line is still `not closed`
   expect(messages("let s = \"\${x\"\nlet t = 1\n")) == ["`\${` is not closed by `}`"]
 }
+
+test "a failed string written for a raw string gets the raw string note" {
+  // task #802: a Windows path whose last backslash escapes the closing quote
+  let path = lex_str("let p = \"C:\\dir\\\"\n")
+  expect(path.diags.len()) == 2 // XO0151, then `\d` (XO0153)
+  expect(path.diags[0].code) == UNTERMINATED_STRING
+  expect(path.diags[0].notes.len()) == 1
+  expect((path.diags[0].notes[0].message.to_str() ?? "").contains("`r#\"...\"#`")) == true
+  expect(path.diags[1].notes.len()) == 0
+  // a regular expression with three bad escapes: one note, on the first
+  let re = lex_str("let r = \"\\d+\\.\\d+\"\n")
+  expect(re.diags.len()) == 3
+  expect(re.diags[0].code) == INVALID_ESCAPE
+  expect(re.diags[0].notes.len()) == 1
+  expect((re.diags[0].notes[0].message.to_str() ?? "").contains("a raw string `r\"...\"`")) == true
+  expect(re.diags[1].notes.len()) == 0
+  // one bad escape, a plain unterminated string, an interpolation: no note
+  expect(lex_str("let s = \"a\\d\"\n").diags[0].notes.len()) == 0
+  expect(lex_str("let s = \"abc\n").diags[0].notes.len()) == 0
+  expect(lex_str("let s = \"\${x}\\d\\d\\d\"\n").diags[0].notes.len()) == 0
+}

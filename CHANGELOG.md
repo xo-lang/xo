@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Diagnostics (task #802): more notes and fixes for other languages' habits. XO0601 names `StrBuilder.write` for `append`, `push_str` and `WriteString`, `freeze` for `to_string` and `String`, `pop` for `pop_back`, `remove` for `remove_key`, `List.concat` for a List's `extend` or `add_all`, and `x.get(k) ?? d` for a `get_or(k, d)` (any `NAME_or` whose `NAME` exists). XO0404 on `"${xs.len}"` says the method was not called and offers `xs.len()`. XO0151 and XO0153 on a string with three or more backslash escapes, or cut short by `\"`, suggest a raw string `r"..."` or `r#"..."#`.
 - Fixed (std/safetensors; task #788): `load` reads every dtype of the reference reader (the 8 bit floats such as `F8_E4M3`, `C64`, `F4`, `F6_E2M3`, `F6_E3M2`, sized in bits) and a `null` `__metadata__`; FP8 checkpoints were refused. New `elem_bits(dtype)`.
 - Feature (`xo vet`; task #803): warning XO0923 marks Int `+`, `-`, `*` or `<<` on a value decoded from input (a byte, a `get_u32`/`read_u64` style reader, a varint) in a function that never bounds it, where a hostile input would fault the program instead of returning an error (decision 0761). `// xo:allow XO0923 REASON` keeps a site whose bound the check cannot see.
 - Fixed (std/archive; task #803): `unzip` of a zip64 archive whose end record gives a directory size and offset that pass Int together returns `zip: not a valid zip file`, as Go does, instead of faulting with an integer overflow.

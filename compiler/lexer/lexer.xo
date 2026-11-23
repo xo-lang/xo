@@ -972,6 +972,7 @@ fn (var l: Lexer) string_lit(start: Pos) {
 }
 
 fn (var l: Lexer) string_lit0(start: Pos) {
+  let d0 = l.diags.len()
   let triple = l.peek(1) == '"' && l.peek(2) == '"'
   if triple {
     l.advance_n(3)
@@ -1084,8 +1085,57 @@ fn (var l: Lexer) string_lit0(start: Pos) {
     }
     parts.push(StrPart{is_expr: false, text: cooked, span: Span{start: p.start, end: end_pos(p.start, p.raw)}})
   }
+  if !triple && l.diags.len() > d0 {
+    l.raw_string_hint(d0, l.src[start.offset..l.off], final_pieces)
+  }
   l.toks.push(Token{kind: Kind.String, span: sp, text: l.src[start.offset..l.off], parts: parts, triple: triple})
   l.last = Kind.String
+}
+
+/// raw_string_hint (task #802, survey 2026-11-23): a string literal that
+/// failed (not terminated, XO0151, or a bad escape, XO0153) and holds
+/// three or more backslashes, or was cut short by a `\"` (a Windows path's
+/// last backslash escapes the closing quote), is text written for a raw
+/// string: a regular expression or a path. The literal's first error of
+/// those two codes gets a note naming `r"..."`, or `r#"..."#` when the text
+/// holds a quote. A literal with an interpolation is left alone: a raw
+/// string has none.
+fn (var l: Lexer) raw_string_hint(d0: Int, text: Bytes, pieces: List[Piece]) {
+  for p in pieces {
+    if p.expr {
+      return
+    }
+  }
+  var slashes = 0
+  var quote = false
+  var i = 1
+  while i < text.len() {
+    if text[i] == '\\' {
+      slashes += 1
+      if i + 1 < text.len() && text[i + 1] == '"' {
+        quote = true
+      }
+      i += 2
+      continue
+    }
+    i += 1
+  }
+  for k in d0..l.diags.len() {
+    let d = l.diags[k]
+    let unterminated = d.code == UNTERMINATED_STRING
+    if !unterminated && d.code != INVALID_ESCAPE {
+      continue
+    }
+    if slashes < 3 && !(unterminated && quote) {
+      return
+    }
+    let form = if quote { "`r#\"...\"#` (it may hold `\"`)" } else { "`r\"...\"`" }
+    let plural = if slashes == 1 { "" } else { "s" }
+    var nd = d
+    nd.notes.push(Note{message: "this string has ${slashes} backslash escape${plural}: a raw string ${form} takes its text as written, as a regular expression or a Windows path wants (core 1.6)".bytes()})
+    l.diags[k] = nd
+    return
+  }
 }
 
 /// Index of the first occurrence of `"` followed by `hashes` `#` in
