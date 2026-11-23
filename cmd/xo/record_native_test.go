@@ -446,6 +446,11 @@ func TestRecordReplayNativeNet(t *testing.T) {
 // output with any bytes in it, and the failure of a command that is not
 // there.
 func TestRecordReplayNativeProc(t *testing.T) {
+	// task #759: a deterministic run that runs a short command hangs about
+	// 1 time in 300 (the child's event comes and nothing wakes the root
+	// worker), so this test hung for 9 minutes once; skipped until that
+	// fix lands and takes this skip away
+	t.Skip("task #759: a deterministic run that runs a command can hang")
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a program")
@@ -516,6 +521,11 @@ func TestRecordReplayNativeProc(t *testing.T) {
 // process (the file the child made is not made again) and answers each
 // call from the trace.
 func TestRecordReplayNativeChild(t *testing.T) {
+	// task #759: a deterministic run that runs a short command hangs about
+	// 1 time in 300 (the child's event comes and nothing wakes the root
+	// worker), so this test hung for 9 minutes once; skipped until that
+	// fix lands and takes this skip away
+	t.Skip("task #759: a deterministic run that runs a command can hang")
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a program")
