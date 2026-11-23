@@ -706,6 +706,10 @@ fn (var c: Checker) index_type(bt: Int, span: Span, index: Expr) -> Int {
     c.check_index(index)
     return c.named("UInt8")
   }
+  if name is "View" | "NumBuf" {
+    c.check_index(index)
+    return c.tys[r].args[0]
+  }
   if name == "Map" {
     c.check_ty(index, c.tys[r].args[0])
     return c.tys[r].args[1]
@@ -1641,6 +1645,9 @@ fn (var c: Checker) op_fail(op: parser.Kind, xt: Int, yt: Int, sp: Span) -> Int 
     return c.unknown_operand(sp, "`${op_text(op)}`")
   }
   let d = c.error("XO0406", sp, "operator `${op_text(op)}` is not defined for `${c.show(xt)}` and `${c.show(yt)}`")
+  if d >= 0 && (c.is_half(xt) || c.is_half(yt)) {
+    c.note(d, "Float16 and BFloat16 are storage types with no arithmetic: compute in Float32, `Float32(a) ${op_text(op)} Float32(b)`, and narrow the result once (core 2.1)")
+  }
   if d >= 0 && c.is_numeric(xt) && c.is_numeric(yt) {
     c.note(d, "there are no implicit numeric conversions; convert one side explicitly, for example `${c.show(xt)}(x)` (core 2.1)")
   }

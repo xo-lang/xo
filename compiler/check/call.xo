@@ -1793,13 +1793,22 @@ fn (var c: Checker) type_call(obj0: Int, targs0: List[Int], has_targs0: Bool, ca
   }
   c.type_call_at[c.expr_key(call)] = obj
   let oname = text(c.objs[obj].name)
-  if c.objs[obj].module == c.prelude && (is_int_name(c.objs[obj].name) || is_float_name(c.objs[obj].name)) {
+  if c.objs[obj].module == c.prelude && (is_int_name(c.objs[obj].name) || is_float_name(c.objs[obj].name) || is_half_name(c.objs[obj].name)) {
     if args.len() != 1 || args[0].name != None {
       c.error("XO0403", span, "conversion `${oname}(x)` takes one positional argument")
       c.infer_args(args)
       return c.mk_named(obj, [])
     }
     let at = c.infer(args[0].value, -1)
+    if is_half_name(c.objs[obj].name) || c.is_half(at) {
+      // a 16 bit storage float converts to and from the floats only
+      let ok = if is_half_name(c.objs[obj].name) { c.is_float(at) || c.is_half(at) } else { is_float_name(c.objs[obj].name) }
+      if !ok && !c.is_bad(at) && !c.is_open_var(at) {
+        let d = c.error("XO0409", parser.expr_span(args[0].value), "cannot convert `${c.show(at)}` to `${oname}`; a Float16 or BFloat16 converts to and from `Float` and `Float32` only")
+        c.note(d, "go through a float: `${oname}(Float32(x))` (core 2.1)")
+      }
+      return c.mk_named(obj, [])
+    }
     if is_int_name(c.objs[obj].name) && c.is_prelude(at, "Rune") {
       return c.mk_named(obj, [])
     }

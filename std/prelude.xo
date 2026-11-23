@@ -58,6 +58,8 @@ struct UInt32 {}
 struct UInt64 {}
 struct Float {}
 struct Float32 {}
+struct Float16 {}
+struct BFloat16 {}
 struct Rune {}
 struct Str {}
 struct Bytes {}
@@ -77,6 +79,11 @@ struct Secret[T] {}
 /// The type of a range expression `a..b` or `a..=b` (core 3.5, 3.6). Not
 /// named by the spec; it exists so ranges can be stored and iterated.
 struct Range[T] {}
+/// A read-only window of numbers over bytes that are not copied (a
+/// mapped file, a Bytes): count elements of a Packed type T, little
+/// endian, at any alignment.
+struct View[T] {}
+struct NumBuf[T] {}
 /// The range's integers in order as a list: `(0..3).to_list()` is [0, 1, 2].
 fn (r: Range[Int]) to_list() -> List[Int]
 
@@ -114,6 +121,9 @@ interface Debug {
 }
 
 // Marker interfaces with builtin satisfaction rules.
+/// The number types a View or a packed buffer holds: Int, the sized
+/// integers, Float, Float32, Float16 and BFloat16.
+interface Packed {}
 interface Eq {}
 interface Hash {}
 interface Ord {}
@@ -340,6 +350,16 @@ fn (f: Float32) to_bits() -> UInt32
 /// The Float32 whose IEEE 754 binary32 bits are b (Go's
 /// math.Float32frombits).
 fn (static: Float32) from_bits(b: UInt32) -> Float32
+/// The IEEE 754 binary16 bits of h, and the Float16 of bits b; a NaN
+/// keeps its payload.
+fn (h: Float16) to_bits() -> UInt16
+/// The Float16 of the IEEE 754 binary16 bits b.
+fn (static: Float16) from_bits(b: UInt16) -> Float16
+/// The bfloat16 bits of h (the high 16 bits of the Float32 it widens
+/// to), and the BFloat16 of bits b.
+fn (h: BFloat16) to_bits() -> UInt16
+/// The BFloat16 of the bfloat16 bits b.
+fn (static: BFloat16) from_bits(b: UInt16) -> BFloat16
 /// The character with code point x, or None when x is not a Unicode
 /// scalar value (a surrogate, negative, or above U+10FFFF).
 fn (static: Rune) try(x: Int) -> Rune?
@@ -1680,6 +1700,88 @@ fn read_or(fs: Fs, path: Str, default: Bytes) -> Bytes ! FsErr uses fs.read
 /// change in place. A free function, not a method of Fs, so every type
 /// that satisfies Fs still does.
 fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
+/// The n bytes at offset of the file at path, as read_mapped gives a
+/// whole file: on the native linux and darwin backends the range is
+/// mapped, so a file of any size is reachable a piece at a time (a
+/// Bytes holds under 4 GiB) and only the pages the program touches are
+/// read. The same rule: the file must not be truncated or changed in
+/// place while the Bytes is alive. Where it cannot map, the file is read
+/// whole and sliced. A fault when offset or n is negative or the range
+/// ends past the file.
+fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
+/// The elements of xs as their 4 byte little endian values, in order:
+/// one copy at memory speed on the native targets (ADR draft "large
+/// mapped regions and typed numeric views": the bulk form until View[T]
+/// shares the buffer). f32_list is the reverse; i32_bytes and i32_list
+/// are the same for Int32.
+fn f32_bytes(xs: List[Float32]) -> Bytes
+/// b's bytes as Float32 values, 4 bytes little endian each. A fault when
+/// b's length is not a multiple of 4.
+fn f32_list(b: Bytes) -> List[Float32]
+/// The elements of xs as their 4 byte little endian values, in order.
+fn i32_bytes(xs: List[Int32]) -> Bytes
+/// b's bytes as Int32 values, 4 bytes little endian each. A fault when
+/// b's length is not a multiple of 4.
+fn i32_list(b: Bytes) -> List[Int32]
+/// The bytes a value of T takes in a View or a packed buffer.
+fn size_of[T: Packed]() -> Int
+/// A view of xs's elements (one copy of them now; O(1) is planned).
+fn view_of[T: Packed](xs: List[T]) -> View[T]
+/// The elements of xs as their little endian bytes, in order: one copy
+/// at memory speed where the list is packed. `b.view[T]().to_list()` is
+/// the reverse.
+fn packed_bytes[T: Packed](xs: List[T]) -> Bytes
+/// b as a View of T, sharing b's bytes. A fault when b's length is not a
+/// multiple of T's size.
+fn (b: Bytes) view[T: Packed]() -> View[T]
+/// The number of elements.
+fn (v: View[T]) len() -> Int
+/// Element i. A fault outside the view; get is the Option form.
+fn (v: View[T]) at(i: Int) -> T
+/// Element i, or None outside the view.
+fn (v: View[T]) get(i: Int) -> T?
+/// Elements lo up to hi, sharing the bytes. A fault outside the view.
+fn (v: View[T]) slice(lo: Int, hi: Int) -> View[T]
+/// The elements as a List (one copy, at memory speed where a List[T] is
+/// packed).
+fn (v: View[T]) to_list() -> List[T]
+/// The view's bytes, shared.
+fn (v: View[T]) as_bytes() -> Bytes
+/// The sum of v[i] * w[i] as a Float. A fault when the lengths differ.
+/// The order is fixed, so every target gives the same bits: each whole
+/// 16 elements summed in four Float32 lanes (lane j takes elements j,
+/// j + 4, j + 8, j + 12; then (lane 0 + lane 1) + (lane 2 + lane 3)),
+/// the blocks and then the last elements' Float32 products added to a
+/// Float in order. No step is fused. SIMD where the target has it.
+fn (v: View[Float32]) dot(w: View[Float32]) -> Float
+/// The view's values as a buffer to overwrite: v's own memory when
+/// nothing else holds it, else a copy (a slice, a mapped file and a
+/// shared view are copied).
+/// @moves
+fn (v: View[T]) into_buf() -> NumBuf[T]
+
+/// A buffer of n zero values of a Packed type, each at its packed size:
+/// the mutable form of a View (xo-ai notes, step 12). Move only, as Buf
+/// and the builders, so it is written in place.
+fn (static: NumBuf[T]) zeroed(n: Int) -> NumBuf[T]
+/// The number of values.
+fn (b: NumBuf[T]) len() -> Int
+/// The value at i. A fault when i is out of range.
+fn (b: NumBuf[T]) at(i: Int) -> T
+/// Stores x at i. A fault when i is out of range.
+fn (var b: NumBuf[T]) set(i: Int, x: T)
+/// The values as a View, without a copy; it moves b.
+/// @moves
+fn (b: NumBuf[T]) freeze() -> View[T]
+/// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
+/// Float32 and never fused. A fault when the lengths differ. SIMD where
+/// the target has it.
+fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
+/// View.dot of b's values and w.
+fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
+/// Whether read_mapped and read_mapped_at map files through fs (the
+/// native linux and darwin backends, a real Fs) or read them whole.
+fn maps_files(fs: Fs) -> Bool
 /// Makes a new directory in dir named prefix and a random number, and
 /// returns its path, relative to the capability root as create_temp's
 /// (Go's os.MkdirTemp): on the real file system made with one mkdir that

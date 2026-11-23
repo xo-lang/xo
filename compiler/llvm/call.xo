@@ -1613,6 +1613,10 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
     "rt.u64_to_f32" => g.set(v, "fpext float ${g.def("uitofp i64 ${g.op(g.f.arg(x.args, 0))} to float")} to double")
     "rt.float_bits" => g.set(v, "bitcast double ${g.op(g.f.arg(x.args, 0))} to i64")
     "rt.float_from_bits" => g.set(v, "bitcast i64 ${g.op(g.f.arg(x.args, 0))} to double")
+    "rt.f32_widen_bits" => {
+      let lo = g.def("trunc i64 ${g.op(g.f.arg(x.args, 0))} to i32")
+      g.set(v, "fpext float ${g.def("bitcast i32 ${lo} to float")} to double")
+    }
     "rt.bytes_word" => {
       let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))
       let p = g.def("getelementptr i8, ptr ${d}, i64 ${g.op(g.f.arg(x.args, 1))}")
@@ -1941,6 +1945,64 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
       let wb = g.def("load <64 x i8>, ptr ${pb}, align 1")
       let e = g.def("icmp ne <64 x i8> ${wa}, ${wb}")
       g.set(v, "bitcast <64 x i1> ${e} to i64")
+    }
+    "rt.f32_dot16" | "rt.f32_axpy16" if g.arch() == "amd64" => {
+      // ssa x86f32.xo's lines as inline asm (immediates' `$` doubled)
+      let dot = g.f.name_is(x, "rt.f32_dot16")
+      var t: List[Str] = []
+      for l in (if dot { ssa.f32_dot16_x86_lines("@1@", "@2@", "@0@") } else { ssa.f32_axpy16_x86_lines("@1@", "@2@", "@3@", "@0@") }) {
+        t.push(l.replace("$", "$$").replace("@0@", "$0").replace("@1@", "$1").replace("@2@", "$2").replace("@3@", "$3"))
+      }
+      var clob = if dot { "=r,r,r" } else { "=&r,r,r,r" }
+      for r in ssa.f32_x86_xmms() {
+        clob = clob + ",~{xmm${r}}"
+      }
+      clob = clob + ",~{memory},~{dirflag},~{fpsr},~{flags}"
+      var args = "i64 ${g.op(g.f.arg(x.args, 0))}, i64 ${g.op(g.f.arg(x.args, 1))}"
+      if !dot {
+        args = args + ", i64 ${g.op(g.f.arg(x.args, 2))}"
+      }
+      g.set(v, "call i64 asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(${args})")
+    }
+    "rt.f32_axpy16" => {
+      let py = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let px = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 2))} to ptr")
+      let va = g.def("load <4 x float>, ptr ${pa}, align 1")
+      for k in 0..4 {
+        let qy = g.def("getelementptr i8, ptr ${py}, i64 ${k * 16}")
+        let qx = g.def("getelementptr i8, ptr ${px}, i64 ${k * 16}")
+        let wx = g.def("load <4 x float>, ptr ${qx}, align 1")
+        let p = g.def("fmul <4 x float> ${wx}, ${va}")
+        let wy = g.def("load <4 x float>, ptr ${qy}, align 1")
+        let s = g.def("fadd <4 x float> ${wy}, ${p}")
+        g.emit("store <4 x float> ${s}, ptr ${qy}, align 1")
+      }
+      g.set(v, "add i64 0, 0")
+    }
+    "rt.f32_dot16" => {
+      // cpu.f32_dot16's order in <4 x float> steps (no fast-math flags,
+      // so clang keeps it), the result widened and returned as bits
+      let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")
+      let pb = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 1))} to ptr")
+      var acc = ""
+      for k in 0..4 {
+        let qa = g.def("getelementptr i8, ptr ${pa}, i64 ${k * 16}")
+        let qb = g.def("getelementptr i8, ptr ${pb}, i64 ${k * 16}")
+        let wa = g.def("load <4 x float>, ptr ${qa}, align 1")
+        let wb = g.def("load <4 x float>, ptr ${qb}, align 1")
+        let p = g.def("fmul <4 x float> ${wa}, ${wb}")
+        acc = if k == 0 { p } else { g.def("fadd <4 x float> ${acc}, ${p}") }
+      }
+      var l: List[Str] = []
+      for j in 0..4 {
+        l.push(g.def("extractelement <4 x float> ${acc}, i64 ${j}"))
+      }
+      let s01 = g.def("fadd float ${l[0]}, ${l[1]}")
+      let s23 = g.def("fadd float ${l[2]}, ${l[3]}")
+      let s = g.def("fadd float ${s01}, ${s23}")
+      let d = g.def("fpext float ${s} to double")
+      g.set(v, "bitcast double ${d} to i64")
     }
     "rt.mem_ne32" => {
       let pa = g.def("inttoptr i64 ${g.op(g.f.arg(x.args, 0))} to ptr")

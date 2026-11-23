@@ -32,6 +32,103 @@ fn (var b: Builder) intrinsic_targ(ci: check.CallInfo, i: Int) -> Int {
   b.apply(t)
 }
 
+/// rt.packed_size, packed_list, packed_load and packed_bits of the number
+/// type t (View[T] and the packed copies of the native prelude): the
+/// existing raw load and the conversions, so no emitter has a new case.
+fn (var b: Builder) packed_intrinsic(name: Str, t: Int, es: List[Expr?]) -> Int {
+  let it = b.int_t()
+  let k = b.tkind(t)
+  let bits = b.m.types[t].bits
+  var w = 0
+  if k == Kind.Float {
+    w = if b.m.is_f32(t) { 4 } else { 8 }
+  } else if k == Kind.Int {
+    w = if bits == 0 { 8 } else { bits / 8 }
+  }
+  if w == 0 {
+    b.unsupported("`rt.${name}` of `${b.m.types[t].name}`, which is not a packed number type")
+    return b.undef(if name == "packed_load" { t } else if name == "packed_list" { b.bool_t() } else { it })
+  }
+  if name == "packed_size" {
+    return b.cint(w)
+  }
+  if name == "packed_list" {
+    return b.cbool(!b.wasm && (w == 8 || b.m.pack_lists))
+  }
+  if name == "packed_bits" {
+    let v = b.value_as(es[0] ?? fault("arg"), t)
+    if k == Kind.Float {
+      if w == 8 {
+        return b.rt("float_bits", it, [v])
+      }
+      let impl = b.prelude_impl("float32_to_bits")
+      if impl < 0 {
+        b.unsupported("`rt.packed_bits` of a Float32 without the native prelude")
+        return b.undef(it)
+      }
+      let f = b.declare(impl, [])
+      return b.add(Op.IntConv, it, Aux.None, [b.call(b.m.funcs[f].name, b.m.funcs[f].results[0], "", [v])])
+    }
+    let word = if t == it { v } else { b.add(Op.IntConv, it, Aux.None, [v]) }
+    if w == 8 {
+      return word
+    }
+    return b.add(Op.And, it, Aux.None, [word, b.cint((1 << (8 * w)) - 1)])
+  }
+  let a = b.value_as(es[0] ?? fault("arg"), it)
+  let off = b.value_as(es[1] ?? fault("arg"), it)
+  b.packed_load_at(t, w, a, off)
+}
+
+/// The number of type t and w bytes at address a + off (rt.packed_load,
+/// and the element of `for x in view`).
+fn (var b: Builder) packed_load_at(t: Int, w: Int, a: Int, off: Int) -> Int {
+  let it = b.int_t()
+  let k = b.tkind(t)
+  let word = b.rt("mem_load", it, [a, off, b.cint(w)])
+  if k == Kind.Float {
+    if w == 8 {
+      return b.rt("float_from_bits", t, [word])
+    }
+    // the CPU's convert, as a packed list's element load
+    return b.rt("f32_widen_bits", t, [word])
+  }
+  if t == it {
+    return word
+  }
+  if w == 8 || b.m.types[t].unsigned {
+    return b.add(Op.IntConv, t, Aux.None, [word])
+  }
+  // a signed narrow type: the loaded bits sign extended
+  let hi = b.rt("int_wrap", it, [b.cint(3), word, b.cint(64 - 8 * w)])
+  let ext = b.add(Op.Shr, it, Aux.None, [hi, b.cint(64 - 8 * w)])
+  b.add(Op.IntConv, t, Aux.None, [ext])
+}
+
+/// The bytes of a packed number type t in a View (0 for another type).
+fn (var b: Builder) packed_width(t: Int) -> Int {
+  let k = b.tkind(t)
+  if k == Kind.Float {
+    return if b.m.is_f32(t) { 4 } else { 8 }
+  }
+  if k == Kind.Int {
+    return if b.m.types[t].bits == 0 { 8 } else { b.m.types[t].bits / 8 }
+  }
+  0
+}
+
+/// A call of the native prelude's generic name[T] for View[T] (view_at,
+/// view_addr), T the element's checker type; -1 without the prelude.
+fn (var b: Builder) view_call(name: Str, elem_ct: Int, pos: Str, args: List[Int]) -> Int {
+  let impl = b.prelude_impl(name)
+  if impl < 0 {
+    b.unsupported("a View without the native prelude")
+    return -1
+  }
+  let f = b.declare(impl, [elem_ct])
+  b.call(b.m.funcs[f].name, b.m.funcs[f].results[0], pos, args)
+}
+
 /// A call of a generic intrinsic (genericIntrinsic).
 fn (var b: Builder) generic_intrinsic(x: Expr, ci: check.CallInfo, es: List[Expr?]) -> Int {
   let fo = ci.fn_obj
@@ -91,6 +188,9 @@ fn (var b: Builder) generic_intrinsic(x: Expr, ci: check.CallInfo, es: List[Expr
     b.dec_go = saved_go
     let fi = b.fidx(f)
     return b.call(f, b.m.funcs[fi].results[0], "", [src, tape, i])
+  }
+  if tps.len() == 1 && !ci.subst.is_empty() && (name is "packed_size" | "packed_list" | "packed_load" | "packed_bits") {
+    return b.packed_intrinsic(name, b.typ(b.intrinsic_targ(ci, 0)), es)
   }
   if name is "slot_load" | "slot_store" | "slot_swap" | "slot_cas" | "slot_add" | "slot_addr" {
     // the atomics on a cell (decision 0200): the container as it is, the

@@ -2723,6 +2723,7 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     }
     "rt.float_bits" => g.set(v, [g.def1(false, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
     "rt.float_from_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
+    "rt.f32_widen_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
     "rt.bytes_word" => {
       let ws = g.words(g.f.arg(x.args, 0))
       let d = g.str_base_heap(ws)
@@ -3044,6 +3045,47 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
         t = t + ["movi v29.16b, #${c2 & 255}", "cmeq v29.16b, v30.16b, v29.16b", "orr v31.16b, v31.16b, v29.16b", "movi v29.16b, #${lo & 255}", "cmgt v29.16b, v29.16b, v30.16b", "orr v31.16b, v31.16b, v29.16b"]
       }
       t = t + ["shrn v31.8b, v31.8h, #4", "fmov $d0, d31"]
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.f32_dot16" | "rt.f32_axpy16" if g.x86 => {
+      // ssa x86f32.xo's lines, xmm0 to xmm2 clobbered
+      if !g.has_val[v] {
+        var cl: List[Int] = []
+        for r in ssa.f32_x86_xmms() {
+          cl.push(FP_BASE + r)
+        }
+        var us: List[Int] = []
+        let (sp2, ep2) = g.f.args_span(x.args)
+        for ak2 in sp2..ep2 {
+          us.push(g.real(g.word(g.f.argpool[ak2])))
+        }
+        let d = g.new_vreg(false)
+        let lines = if g.f.name_is(x, "rt.f32_dot16") { ssa.f32_dot16_x86_lines("$u0", "$u1", "$d0") } else { ssa.f32_axpy16_x86_lines("$u0", "$u1", "$u2", "$d0") }
+        let _i = g.add(Inst{kind: K_PLAIN, text: lines.join("\n"), defs: [d], us: us, fl: IF_X86, clobbers: cl})
+        g.set(v, [d])
+      }
+    }
+    "rt.f32_axpy16" => {
+      // cpu.f32_axpy16 on arm64: y's 16 Float32 each plus a times x's,
+      // a's four copies loaded from the third address
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      var t = ["ldr q29, [$u2]"]
+      for k in 0..4 {
+        let o = if k == 0 { "" } else { ", #${k * 16}" }
+        t = t + ["ldr q30, [$u1${o}]", "fmul v30.4s, v30.4s, v29.4s", "ldr q31, [$u0${o}]", "fadd v31.4s, v31.4s, v30.4s", "str q31, [$u0${o}]"]
+      }
+      t.push("mov $d0, #0")
+      g.set(v, [g.def1(false, t.join("\n"), us)])
+    }
+    "rt.f32_dot16" => {
+      // cpu.f32_dot16 on arm64; v29 to v31 are the emitter's vector
+      // scratch registers
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1))]
+      var t = ["ldr q31, [$u0]", "ldr q29, [$u1]", "fmul v31.4s, v31.4s, v29.4s"]
+      for k in 1..4 {
+        t = t + ["ldr q29, [$u0, #${k * 16}]", "ldr q30, [$u1, #${k * 16}]", "fmul v29.4s, v29.4s, v30.4s", "fadd v31.4s, v31.4s, v29.4s"]
+      }
+      t = t + ["faddp v31.4s, v31.4s, v31.4s", "faddp s31, v31.2s", "fcvt d31, s31", "fmov $d0, d31"]
       g.set(v, [g.def1(false, t.join("\n"), us)])
     }
     "rt.mem_ne32" => {

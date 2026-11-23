@@ -1,0 +1,30 @@
+// cpu.f32_dot16 and cpu.f32_axpy16 on x86-64 (std/native/llrt/cpu.xo,
+// whose bodies state the order): SSE and SSE2 only, x86-64's baseline,
+// the instruction sequences both native x86-64 lowerings use
+// (compiler/arm64 calls.xo, compiler/llvm call.xo). movups everywhere:
+// the addresses are not aligned.
+
+/// The xmm registers f32_dot16_x86_lines and f32_axpy16_x86_lines write.
+pub fn f32_x86_xmms() -> List[Int] { [0, 1, 2] }
+
+/// d = the bits of the Float that 16 Float32 products at a and b sum to:
+/// four lanes, then (lane 0 + lane 1) + (lane 2 + lane 3).
+pub fn f32_dot16_x86_lines(a: Str, b: Str, d: Str) -> List[Str] {
+  var t = ["movups (${a}), %xmm0", "movups (${b}), %xmm1", "mulps %xmm1, %xmm0"]
+  for k in 1..4 {
+    t = t + ["movups ${k * 16}(${a}), %xmm1", "movups ${k * 16}(${b}), %xmm2", "mulps %xmm2, %xmm1", "addps %xmm1, %xmm0"]
+  }
+  // lanes 1, 0, 3, 2 beside 0, 1, 2, 3: lane 0 is l0 + l1, lane 2 l2 + l3
+  t + ["movaps %xmm0, %xmm1", "shufps $177, %xmm1, %xmm1", "addps %xmm1, %xmm0", "movhlps %xmm0, %xmm1", "addss %xmm1, %xmm0", "cvtss2sd %xmm0, %xmm0", "movq %xmm0, ${d}"]
+}
+
+/// The 16 Float32 at y each plus the Float32 at pa (four copies) times
+/// the one at x; d = 0.
+pub fn f32_axpy16_x86_lines(y: Str, x: Str, pa: Str, d: Str) -> List[Str] {
+  var t = ["movups (${pa}), %xmm0"]
+  for k in 0..4 {
+    let o = if k == 0 { "" } else { "${k * 16}" }
+    t = t + ["movups ${o}(${x}), %xmm1", "mulps %xmm0, %xmm1", "movups ${o}(${y}), %xmm2", "addps %xmm1, %xmm2", "movups %xmm2, ${o}(${y})"]
+  }
+  t + ["xorq ${d}, ${d}"]
+}

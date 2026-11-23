@@ -225,6 +225,18 @@ fn is_float_name(n: Bytes) -> Bool {
   n == b"Float" || n == b"Float32"
 }
 
+/// Float16 and BFloat16, the 16 bit storage floats: held, packed,
+/// converted, printed and compared (as the floats they widen to), with
+/// no arithmetic; like Float, not a Map key.
+fn is_half_name(n: Bytes) -> Bool {
+  n == b"Float16" || n == b"BFloat16"
+}
+
+fn (c: Checker) is_half(t: Int) -> Bool {
+  let o = c.named_obj(t)
+  o >= 0 && c.objs[o].module == c.prelude && is_half_name(c.objs[o].name)
+}
+
 fn (c: Checker) is_int(t: Int) -> Bool {
   let o = c.named_obj(t)
   o >= 0 && c.objs[o].module == c.prelude && is_int_name(c.objs[o].name)

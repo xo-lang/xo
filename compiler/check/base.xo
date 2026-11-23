@@ -15,7 +15,7 @@ fn is_protected(name: Bytes) -> Bool {
   let s = name.to_str() ?? ""
   match s {
     "true" | "false" | "self" | "target" | "fault" | "dbg" | "Ok" | "Err" | "Some" | "None" => true
-    "Bool" | "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" => true
+    "Bool" | "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float16" | "BFloat16" => true
     "Rune" | "Str" | "Bytes" | "Duration" | "Time" | "List" | "Map" | "Set" | "Buf" | "Chan" | "Mutex" | "Atomic" => true
     "Secret" | "Option" | "Result" | "Never" | "StrBuilder" | "BytesBuilder" => true
     "Error" => true

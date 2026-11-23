@@ -1326,6 +1326,12 @@ fn (var b: Builder) eq_coll(t: Int) -> Str {
     b.end(saved)
     return name
   }
+  if b.m.is_half(t) {
+    b.retv(b.half_cmp(Op.Eq, l, r))
+    b.finish_fn()
+    b.end(saved)
+    return name
+  }
   if x.coll {
     let kt = map_key(b.m, t)
     let vt = map_val(b.m, t)
@@ -1473,7 +1479,7 @@ fn (var b: Builder) cmp_field(x0: Int, y0: Int) -> (Int, Int, Int, Bool) {
   let x = b.unbox(x0)
   let y = b.unbox(y0)
   let k = b.m.types[b.vty(x)].kind
-  if k == Kind.Int {
+  if k == Kind.Int && !b.m.is_half(b.vty(x)) {
     return (b.compare(Op.Ne, x, y), x, y, true)
   }
   let c = if k == Kind.Str { b.call("str.cmp", it, "", [x, y]) } else { b.call(b.cmp_func(b.vty(x)), it, "", [x, y]) }
@@ -1551,8 +1557,10 @@ fn (var b: Builder) cmp_func(t: Int) -> Str {
       }
     }
     Int => {
-      let a = b.compare(Op.Lt, l, r)
-      let c = b.compare(Op.Gt, l, r)
+      // a Float16 or BFloat16 by the Floats they widen to, Float's order
+      // below without a NaN's place (a NaN is neither less nor greater)
+      let a = if b.m.is_half(t) { b.half_cmp(Op.Lt, l, r) } else { b.compare(Op.Lt, l, r) }
+      let c = if b.m.is_half(t) { b.half_cmp(Op.Gt, l, r) } else { b.compare(Op.Gt, l, r) }
       b.cmp_lt(a, c)
     }
     Bool => {

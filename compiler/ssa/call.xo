@@ -340,6 +340,9 @@ fn (var b: Builder) cpu_call(x: Expr, ci: check.CallInfo) -> Int? {
     // decision 0385 stage 3: XCR0 for the FMA check, and vfmadd231sd
     "xgetbv0" => "xgetbv0"
     "fma_hw" => if b.goarch == "amd64" { "fma_hw" } else { "" }
+    // four Float32 lanes; the other targets run the body
+    // (NEON on arm64, SSE on amd64: ssa x86f32.xo)
+    "f32_dot16" | "f32_axpy16" => if b.goarch == "arm64" || b.goarch == "amd64" { b.obj_name(fo) } else { "" }
     "lowered" => "lowered"
     _ => ""
   }
@@ -1203,6 +1206,24 @@ fn (var b: Builder) type_call(obj: Int, x: Expr) -> Int {
   if vt == to {
     return v
   }
+  if b.m.is_half(to) || b.m.is_half(vt) {
+    // a 16 bit storage float: widened exactly by the native prelude's
+    // llrt_f16_float or llrt_bf16_float, narrowed with one rounding by
+    // llrt_f16_of or llrt_bf16_of
+    var fv = v
+    if b.m.is_half(vt) {
+      fv = b.llrt(if b.m.types[vt].name == "Float16" { "f16_float" } else { "bf16_float" }, b.float_t(), [v])
+    } else if b.m.is_f32(vt) {
+      fv = b.rt("f32_round", b.float_t(), [v])
+    }
+    if b.m.is_half(to) {
+      return b.llrt(if b.m.types[to].name == "Float16" { "f16_of" } else { "bf16_of" }, to, [fv])
+    }
+    if b.m.is_f32(to) {
+      return b.rt("f32_round", to, [fv])
+    }
+    return fv
+  }
   if b.m.is_f32(to) && b.m.is_u64(vt) {
     // one rounding, as Go's float32(u): through a Float, a UInt64 above
     // 2^53 rounded twice (2026-10-23: 2^60 + 2^36 + 1 became 2^60, not
@@ -1647,6 +1668,10 @@ fn (var b: Builder) intrinsic(x: Expr, ci: check.CallInfo) -> Int {
   if raw {
     return rv
   }
+  if name is "f16_from_bits" | "bf16_from_bits" | "f16_bits" | "bf16_bits" {
+    // a Float16 or BFloat16 is its 16 bits in a word: a retype
+    return b.add(Op.IntConv, nt, Aux.None, vs)
+  }
   if name is "f32_from_double_bits" | "f32_double_bits" {
     // a Float32 is its widened double on every backend: these are
     // float_from_bits and float_bits typed with Float32, a reinterpret
@@ -2045,10 +2070,10 @@ fn (var b: Builder) raw_generic(name: Str, t: Int, es: List[Expr?]) -> (Int, Boo
 /// (ordMinMax).
 fn (var b: Builder) ord_min_max(name: Str, a: Int, c: Int) -> Int {
   let t = b.vty(a)
-  if b.m.is_sized(t) {
+  if b.m.is_sized(t) && !b.m.is_half(t) {
     return b.sized_min_max(name, a, c)
   }
-  if b.tkind(t) == Kind.Int || b.tkind(t) == Kind.Float {
+  if (b.tkind(t) == Kind.Int || b.tkind(t) == Kind.Float) && !b.m.is_half(t) {
     let base = if b.tkind(t) == Kind.Float { "Float" } else { "Int" }
     return b.call("${base}.${name}", t, "", [a, c])
   }

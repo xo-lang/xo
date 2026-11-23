@@ -109,6 +109,51 @@ fn cpuid7_ecx() -> Int { 0 }
 /// 0385 stage 3).
 fn xgetbv0() -> Int { 0 }
 
+/// The sum of a[i] * b[i] over the 16 Float32 at the addresses a and b,
+/// as the bits of a Float (xo-ai notes, step 11: float SIMD in 0532's
+/// intrinsic route). One fixed order on every target, each step rounded
+/// to Float32 and never fused: four lanes, lane j summing the products
+/// of elements j, j + 4, j + 8 and j + 12 in that order, then (lane 0 +
+/// lane 1) + (lane 2 + lane 3). arm64 lowers it to four fmul and three
+/// fadd on .4s lanes and two faddp (compiler/arm64 calls.xo, llvm
+/// call.xo), x86-64 to SSE (ssa x86f32.xo); the body is the same sum a
+/// product at a time, and runs on the other targets. Unchecked: both ranges are readable.
+pub fn f32_dot16(a: Int, b: Int) -> Int {
+  var l0 = f32_prod(a, b, 0)
+  var l1 = f32_prod(a, b, 4)
+  var l2 = f32_prod(a, b, 8)
+  var l3 = f32_prod(a, b, 12)
+  var k = 16
+  while k < 64 {
+    l0 = l0 + f32_prod(a, b, k)
+    l1 = l1 + f32_prod(a, b, k + 4)
+    l2 = l2 + f32_prod(a, b, k + 8)
+    l3 = l3 + f32_prod(a, b, k + 12)
+    k = k + 16
+  }
+  rt.float_bits(Float((l0 + l1) + (l2 + l3)))
+}
+
+/// y[i] = y[i] + a * x[i] over the 16 Float32 at the addresses y and x,
+/// a the Float32 at pa (the kernels read four copies there); each
+/// product and each sum rounded to Float32, never fused. Returns 0.
+/// arm64 and x86-64 lower it (four lanes); the body runs elsewhere.
+/// Unchecked: the ranges are readable, y's writable, 16 bytes at pa.
+pub fn f32_axpy16(y: Int, x: Int, pa: Int) -> Int {
+  let a = rt.packed_load[Float32](pa, 0)
+  var k = 0
+  while k < 64 {
+    let v = rt.packed_load[Float32](y, k) + a * rt.packed_load[Float32](x, k)
+    rt.mem_store(y, k, rt.packed_bits[Float32](v), 4)
+    k = k + 4
+  }
+  0
+}
+
+fn f32_prod(a: Int, b: Int, off: Int) -> Float32 {
+  rt.packed_load[Float32](a, off) * rt.packed_load[Float32](b, off)
+}
+
 /// x * y + z rounded once by the CPU's fused multiply-add (vfmadd231sd on
 /// x86-64, decision 0385 stage 3). Call it only when hw() has HW_FMA: the
 /// body (a wasm module, an older xo) never runs then, since hw() is 0

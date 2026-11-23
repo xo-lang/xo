@@ -12,7 +12,9 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.56
 
-None yet.
+- `Float16` and `BFloat16` (decision 0755): 16 bit float storage types, section 2.1. No arithmetic; explicit conversions to and from `Float32` and `Float`.
+- `View[T]`, `NumBuf[T]` and the `Packed` bound (decision 0754): typed windows and buffers of numbers, section 2.1 and spec/std.md 2.2a. A `(const T *, n)` pair in `use c` binds as a `View[T]` (section 4.5).
+- Every target is little endian, and a `View` reads elements in that order (decision 0754).
 
 ## Changes in 0.55
 
@@ -826,6 +828,26 @@ Operators on `Duration` and `Time`:
 
 Methods (`d.seconds() -> Float`, `d.scale(f: Float) -> Duration`, and more) are
 listed in `spec/std.md`.
+
+`Float16` and `BFloat16` (decision 0755) are 16 bit float storage types:
+IEEE 754 binary16, and the high 16 bits of a binary32. A value is held,
+packed in 2 bytes in a `List` or a `View`, compared and ordered by its
+widened value (the float rules above), converted and printed. They have
+no arithmetic and no literals: `a + b` on two of them is a compile error
+that names the conversion, and `Float16(1.5)` folds at compile time.
+`Float32(h)` and `Float(h)` widen exactly. `Float16(x)` and `BFloat16(x)`
+from a `Float32` or a `Float` round once to nearest, ties to even; a
+magnitude past the largest finite value becomes an infinity (as
+`Float32(x)` from a `Float` does), never a fault. `to_bits` and
+`from_bits` use a `UInt16` and keep a NaN's payload. Every backend gives
+the same bits.
+
+`Packed` is the bound of the number types with a packed size: `Int`, the
+sized integers, `Float`, `Float32`, `Float16` and `BFloat16`.
+`View[T: Packed]` is a read-only window of numbers over bytes that are
+not copied, and `NumBuf[T: Packed]` is its move only mutable form
+(decision 0754; spec/std.md 2.2a). Elements are little endian at any
+alignment; every target Xo builds is little endian.
 
 ### 2.2 Structs
 
@@ -2520,6 +2542,11 @@ fn main(os: Os) {
   enumerator with a value an earlier one has is a `const` alias of that
   variant. A parameter or result of the enum type is still `Int32`
   (decision 0269 part 4 stage 1).
+- A parameter `const T *p` followed by an integer count, where T is a C
+  number type whose size is the same on every target (`float`, `double`,
+  the fixed width integers), binds as one `View[T]` parameter (decision
+  0754): the view's bytes are passed in place, not copied, and stay alive
+  for the call. A `const unsigned char *` and a length stay `Bytes`.
 - Types at the boundary (decision 0093), all copied, none pointing into Xo
   memory after the call returns: `int` is `Int32`, `unsigned` `UInt32`,
   `long` and `long long` `Int`, their unsigned forms `UInt64`, `short`,

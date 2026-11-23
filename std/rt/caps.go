@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	mrand "math/rand/v2"
 	"net"
 	"os"
@@ -1435,6 +1436,62 @@ func walkDirIn(tk *Task, fs Fs, dir string, visit func(*Task, FileInfo) Result[W
 func Prelude_read_mapped(tk *Task, fs Fs, path string) Result[Bytes, FsErr] {
 	return fs.M_read(tk, path)
 }
+
+// Prelude_read_mapped_at is `read_mapped_at(fs, path, offset, n)`: the Go
+// backend never maps, so it reads the file and slices it.
+func Prelude_read_mapped_at(tk *Task, fs Fs, path string, offset, n int64) Result[Bytes, FsErr] {
+	r := fs.M_read(tk, path)
+	if !r.Ok {
+		return r
+	}
+	if offset < 0 || n < 0 || offset+n > int64(len(r.V)) {
+		FaultHere("read_mapped_at: range outside the file")
+	}
+	return Ok[Bytes, FsErr](r.V[offset : offset+n])
+}
+
+// Prelude_f32_bytes and its kin are the bulk number conversions of the
+// "typed numeric views" draft: 4 byte little endian values.
+func Prelude_f32_bytes(_ *Task, xs List[float32]) Bytes {
+	b := make([]byte, 0, len(xs.s)*4)
+	for _, x := range xs.s {
+		b = binary.LittleEndian.AppendUint32(b, math.Float32bits(x))
+	}
+	return Bytes(b)
+}
+
+func Prelude_i32_bytes(_ *Task, xs List[int32]) Bytes {
+	b := make([]byte, 0, len(xs.s)*4)
+	for _, x := range xs.s {
+		b = binary.LittleEndian.AppendUint32(b, uint32(x))
+	}
+	return Bytes(b)
+}
+
+func Prelude_f32_list(_ *Task, b Bytes) List[float32] {
+	if len(b)%4 != 0 {
+		FaultHere("f32_list: the length is not a whole number of 4 byte values")
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32([]byte(b[i*4 : i*4+4])))
+	}
+	return ListFromSlice(out)
+}
+
+func Prelude_i32_list(_ *Task, b Bytes) List[int32] {
+	if len(b)%4 != 0 {
+		FaultHere("i32_list: the length is not a whole number of 4 byte values")
+	}
+	out := make([]int32, len(b)/4)
+	for i := range out {
+		out[i] = int32(binary.LittleEndian.Uint32([]byte(b[i*4 : i*4+4])))
+	}
+	return ListFromSlice(out)
+}
+
+// Prelude_maps_files is `maps_files(fs)`: the Go backend never maps.
+func Prelude_maps_files(tk *Task, fs Fs) bool { return false }
 
 // Prelude_read_or is `read_or(fs, path, default)`: read_text_or for bytes.
 func Prelude_read_or(tk *Task, fs Fs, path string, def Bytes) Result[Bytes, FsErr] {

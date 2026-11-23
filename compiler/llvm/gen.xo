@@ -711,7 +711,7 @@ fn (var g: Gen) pnarrow(t: Int) -> Int {
   }
   match g.m.types[t].name {
     "Int8" | "UInt8" => 8
-    "Int16" | "UInt16" => 16
+    "Int16" | "UInt16" | "Float16" | "BFloat16" => 16
     "Int32" | "UInt32" | "Rune" | "Float32" => 32
     _ => 0
   }

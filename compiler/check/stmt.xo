@@ -1810,7 +1810,7 @@ fn (var c: Checker) iter_elem(t: Int, e: Expr) -> Int {
   }
   if c.tys[r].kind == TyKind.Named && c.objs[c.tys[r].obj].module == c.prelude {
     let n = text(c.objs[c.tys[r].obj].name)
-    if n is "List" | "Set" | "Range" | "Buf" | "Chan" {
+    if n is "List" | "Set" | "Range" | "Buf" | "Chan" | "View" | "NumBuf" {
       return c.tys[r].args[0]
     }
     if n == "Bytes" {

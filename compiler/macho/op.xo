@@ -1391,6 +1391,19 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
     // faddp dD, vN.2d (decision 0323)
     let (dd, kd) = rk_of(o[0])
     let (x, ax) = v_of(o[1])
+    // faddp vD.4s, vN.4s, vM.4s and faddp sD, vN.2s (cpu.f32_dot16's
+    // lanes summed in pairs)
+    if n == 3 {
+      let (vd, avd) = v_of(o[0])
+      let (y, ay) = v_of(o[2])
+      if vd < 0 || x < 0 || y < 0 || avd != "4s" || ax != "4s" || ay != "4s" {
+        return -1
+      }
+      return 0x6e20d400 | (y * 0x10000) | (x * 32) | vd
+    }
+    if n == 2 && kd == RS && x >= 0 && ax == "2s" {
+      return 0x7e30d800 | (x * 32) | dd
+    }
     if n != 2 || kd != RD || x < 0 || ax != "2d" {
       return -1
     }
@@ -1476,6 +1489,10 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
   let i2 = if n == 3 { imm_of(o[2]) ?? -1 } else { -1 }
   match m {
     "fadd" | "fsub" | "fmul" | "fdiv" => {
+      // four Float32 lanes (cpu.f32_dot16): fadd and fmul vD.4s, vN.4s, vM.4s
+      if d >= 0 && x >= 0 && y >= 0 && ad == "4s" && ax == "4s" && ay == "4s" && m is "fadd" | "fmul" {
+        return (if m == "fadd" { 0x4e20d400 } else { 0x6e20dc00 }) | (y * 0x10000) | (x * 32) | d
+      }
       // decision 0323: vD.2d, vN.2d, vM.2d; fmul by element vM.d[i]
       if d < 0 || x < 0 || y < 0 || ad != "2d" || ax != "2d" {
         return -1

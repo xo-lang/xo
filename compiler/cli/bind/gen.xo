@@ -15,10 +15,26 @@ struct FlatField {
   sc: Scalar
 }
 
+/// The Xo element type of a C number a `const T *` and a length bind as
+/// a View of (the Packed types of a C size that is the same on every
+/// target Xo builds), or "" for another base. Byte pointers stay Bytes.
+fn view_elem(ct: CType) -> Str {
+  if is_byte_base(ct.base) || ct.base == "_Bool" || ct.base.starts_with("enum ") {
+    return ""
+  }
+  var et = ct
+  et.ptr = 0
+  match scalar_of(et) {
+    Some(sc) => sc.xo
+    None => ""
+  }
+}
+
 /// Parameter and result kinds at the boundary: scalar (one word), str
 /// (const char *, NUL terminated: copied in and out), strn (const char *
 /// and a length: Str, not copied), bytes (a const byte pointer and a
-/// length: Bytes, not copied), handle (a pointer to a struct the header
+/// length: Bytes, not copied), view (a const pointer to numbers and a
+/// count: View[T], not copied), handle (a pointer to a struct the header
 /// does not define), struct (a flat struct of scalars by value: copied),
 /// void.
 struct CParam {
@@ -143,6 +159,25 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       } else {
         return Err("parameter ${pn}: ${ctype_str(ct)} without a length parameter after it")
       }
+    } else if ct.ptr == 1 && ct.const_base && !view_elem(ct).is_empty() {
+      // `const float *p, int n`: a View[Float32], its bytes in place for
+      // the length of the call and n its count
+      var next_ok = false
+      if k + 1 < ps.len() {
+        match b.parse_type(type_spelling(ps[k + 1])) {
+          Ok(t) => {
+            next_ok = is_int_base(t) && length_name(jstr(ps[k + 1], "name"))
+            cp.len_ct = t
+          }
+          Err(_) => {}
+        }
+      }
+      if !next_ok {
+        return Err("parameter ${pn}: ${ctype_str(ct)} without a count parameter after it")
+      }
+      cp.kind = "view"
+      cp.handle = view_elem(ct)
+      k += 1
     } else if ct.ptr == 1 && ct.base.starts_with("struct ") {
       let h = match b.handle(ct) {
         Ok(x) => x
@@ -403,6 +438,7 @@ fn param_xo_type(p: CParam) -> Str {
     "scalar" => p.sc.xo
     "str" | "strn" => "Str"
     "bytes" => "Bytes"
+    "view" => "View[${p.handle}]"
     "handle" => p.handle
     "struct" => p.st.xo
     _ => "?"
@@ -493,6 +529,18 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
             None => ""
           }
           args.push("(${ptr_t})${a}_p")
+          args.push("(${len_c})${a}_n")
+        }
+        "view" => {
+          // a View is its bytes (pointer and byte length) and its count
+          params.push("const char *${a}_p")
+          params.push("int64_t ${a}_b")
+          params.push("int64_t ${a}_n")
+          let len_c = match scalar_of(p.len_ct) {
+            Some(s) => s.c
+            None => ""
+          }
+          args.push("(const ${p.ct.base} *)${a}_p")
           args.push("(${len_c})${a}_n")
         }
         "handle" => {

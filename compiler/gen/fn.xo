@@ -1585,6 +1585,11 @@ fn (var g: Gen) for_stmt(s: Stmt) {
     let bi = g.tmp("bi")
     elem = "${itv}[${bi}]"
     header = "${bi} := 0; ${bi} < len(${itv}); ${bi}++"
+  } else if kind is "View" | "NumBuf" {
+    // a View's or a NumBuf's elements in order (std/rt half.go)
+    let vi = g.tmp("vi")
+    elem = "${r}${kind}_At(${itv}, ${vi}, \"\")"
+    header = "${vi} := int64(0); ${vi} < ${itv}.M_len(tk); ${vi}++"
   } else if kind == "Set" {
     elem = g.tmp("e")
     header = "${elem} := range ${r}Set_All(${itv})"
@@ -1927,6 +1932,27 @@ fn (var g: Gen) assign(s: Stmt) {
           return
         }
       }
+    }
+  }
+  if let IndexExpr(span: ispan, x: bx, index: index) = unparen(target) {
+    let bn = g.nobj(g.type_of(bx))
+    if bn >= 0 && g.oprelude(bn) && g.oname(bn) == "NumBuf" {
+      // `buf[i] = v`, `buf[i] += v`: rt.NumBuf_Put writes the buffer's
+      // own bytes (std/rt half.go)
+      let et = g.type_of(target)
+      let loc = g.loc(ispan).quote()
+      let bc = g.tmp("nb")
+      let ic = g.tmp("ni")
+      g.line("${bc} := ${g.borrow(bx)}")
+      g.line("${ic} := ${g.index_val(index)}")
+      var vc = g.val(value)
+      if op != Kind.Assign {
+        let yt = g.nat(value)
+        let yv = g.coerce(g.expr(value), yt, yt)
+        vc = g.binop(compound_op(op), "${g.rt()}NumBuf_At(${bc}, ${ic}, ${loc})", yv, et, yt, et, OpAt{span: span, key: g.stmt_key(s), xe: [], ye: [value]})
+      }
+      g.line("${g.rt()}NumBuf_Put(${bc}, ${ic}, ${vc}, ${loc})")
+      return
     }
   }
   let tt = g.type_of(target)

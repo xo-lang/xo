@@ -400,6 +400,22 @@ fn (var b: Builder) expr_at(e: Expr) -> Int {
         let i = b.value_as(index, b.int_t())
         return b.call("list.index", b.m.types[lt].elems[0], b.pos(span), [l, i])
       }
+      if b.is_prelude_named(xct, ["NumBuf"]) {
+        // b[i]: the native prelude's numbuf_at[T]
+        let i = b.value_as(index, b.int_t())
+        let r = b.view_call("numbuf_at", b.ty_args(xct)[0], b.pos(span), [l, i])
+        if r >= 0 {
+          return r
+        }
+      }
+      if b.is_prelude_named(xct, ["View"]) {
+        // v[i]: the native prelude's view_at[T], which checks the index
+        let i = b.value_as(index, b.int_t())
+        let r = b.view_call("view_at", b.ty_args(xct)[0], b.pos(span), [l, i])
+        if r >= 0 {
+          return r
+        }
+      }
     }
     CallExpr(..) => {
       if b.recorder_call(e) {
@@ -2208,10 +2224,25 @@ fn (var b: Builder) compare(o: Op, l0: Int, r0: Int) -> Int {
   b.add(o, b.bool_t(), Aux.None, [l, r])
 }
 
+/// `l o r` of two Float16 or two BFloat16, as the Floats they widen to.
+fn (var b: Builder) half_cmp(o: Op, l: Int, r: Int) -> Int {
+  let w = if b.m.types[b.vty(l)].name == "Float16" { "f16_float" } else { "bf16_float" }
+  b.compare(o, b.llrt(w, b.float_t(), [l]), b.llrt(w, b.float_t(), [r]))
+}
+
 /// The comparison `l op r` of two values of one type (compareValues).
-fn (var b: Builder) compare_values(op: lexer.Kind, l: Int, r: Int) -> Int {
+fn (var b: Builder) compare_values(op: lexer.Kind, l0: Int, r0: Int) -> Int {
   let bt = b.bool_t()
   let o = cmp_op(op) ?? Op.Eq
+  var l = l0
+  var r = r0
+  if b.m.is_half(b.vty(l)) && b.vty(r) == b.vty(l) {
+    // two Float16 or two BFloat16 compare as the Floats they widen to
+    // (exact), so by Float's rules: the zeros equal, a NaN equal to none
+    let w = if b.m.types[b.vty(l)].name == "Float16" { "f16_float" } else { "bf16_float" }
+    l = b.llrt(w, b.float_t(), [l])
+    r = b.llrt(w, b.float_t(), [r])
+  }
   let lt = b.vty(l)
   if (o == Op.Eq || o == Op.Ne) && b.tkind(lt) == Kind.Enum {
     // two variants known at build time, such as `target.os ==
@@ -2388,6 +2419,12 @@ fn (var b: Builder) holds_coll_in(t: Int, seen0: List[Int]) -> (Bool, List[Int])
   // http.Request and http.Response compare their std fields only, which
   // the emitters' structural `==` cannot do (eq_fields)
   if x.coll || b.is_iface(t) || b.is_trace(t) || !b.eq_fields(t).is_empty() {
+    return (true, seen)
+  }
+  if b.m.is_half(t) {
+    // a Float16 or BFloat16 is its bits, which the emitters' structural
+    // `==` would compare: a value holding one is compared by eq_coll,
+    // which widens (compare_values)
     return (true, seen)
   }
   match x.kind {

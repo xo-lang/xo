@@ -246,6 +246,13 @@ fn (var b: Builder) for_stmt(st: Stmt) {
   var hi = -1
   var list = -1
   var bytes = -1
+  // `for x in view`: the address of its bytes, the element's type and size
+  var vaddr = -1
+  var vval = -1
+  var vect = -1
+  var vfn = ""
+  var vt = -1
+  var vw = 0
   var pair_t = -1
   var inclusive = false
   let recv = b.indexed_recv(iter)
@@ -277,6 +284,25 @@ fn (var b: Builder) for_stmt(st: Stmt) {
     } else if b.tkind(lt) == Kind.List {
       list = b.value(iter)
       hi = b.call("list.len", it, "", [list])
+      b.write_var(idx, b.cint(0))
+    } else if b.is_prelude_named(b.nat_check(iter), ["View", "NumBuf"]) {
+      // the view's bytes are held by the loop's value; each element is
+      // one raw load, in range by the loop's own bound (a NumBuf the
+      // same way: it is not written while the loop holds it)
+      let ect = b.ty_args(b.nat_check(iter))[0]
+      let nb = b.is_prelude_named(b.nat_check(iter), ["NumBuf"])
+      vt = b.typ(ect)
+      vw = b.packed_width(vt)
+      let v = b.value(iter)
+      vval = v
+      vect = ect
+      vfn = if nb { "numbuf_addr" } else { "view_addr" }
+      vaddr = b.view_call(vfn, ect, "", [v])
+      hi = b.view_call(if nb { "numbuf_len" } else { "view_len" }, ect, "", [v])
+      if vw == 0 || vaddr < 0 || hi < 0 {
+        b.unsupported("this `for` iteration")
+        return
+      }
       b.write_var(idx, b.cint(0))
     } else {
       b.unsupported("this `for` iteration")
@@ -325,6 +351,15 @@ fn (var b: Builder) for_stmt(st: Stmt) {
   } else if bytes >= 0 {
     let i2 = b.read(idx)
     elem = b.call("bytes.index", b.m.int_type("UInt8"), "", [bytes, i2])
+  } else if vaddr >= 0 {
+    // the address is taken from the view in the body, so the view (and
+    // its bytes) stays alive to the loop's end: with the address read
+    // once before the loop, the view's last use was before the first
+    // element, and a large buffer (unmapped when released) faulted
+    // (Gemma's 1 MiB of logits, 2026-11-21)
+    let i2 = b.read(idx)
+    let va = b.view_call(vfn, vect, "", [vval])
+    elem = b.packed_load_at(vt, vw, va, b.add(Op.Mul, it, Aux.None, [i2, b.cint(vw)]))
   } else {
     elem = b.read(idx)
   }
@@ -566,6 +601,30 @@ fn (var b: Builder) assign(span: Span, op: lexer.Kind, target: Expr, value: Expr
     let vt = b.type_of(value)
     b.destructure(target, b.value_as(value, vt), vt)
     return
+  }
+  if let IndexExpr(span: ispan, x: bx, index: index) = strip_parens(target) {
+    let bct = b.nat_check(bx)
+    if b.is_prelude_named(bct, ["NumBuf"]) {
+      // `buf[i] = v` and `buf[i] += v`: a NumBuf is written in place
+      // (move only, one owner), so no place is rebuilt: the value, then
+      // the old element for a compound operator, then numbuf_put
+      let ect = b.ty_args(bct)[0]
+      let et = b.typ(ect)
+      let bv = b.value(bx)
+      let i = b.value_as(index, b.int_t())
+      var nv = b.value_as(value, et)
+      if op != lexer.Kind.Assign {
+        let cop = compound_op(op)
+        if cop == None {
+          b.unsupported("this assignment operator")
+          return
+        }
+        let old = b.view_call("numbuf_at", ect, b.pos(ispan), [bv, i])
+        nv = b.arith(cop ?? lexer.Kind.Plus, old, nv, span)
+      }
+      let _r = b.view_call("numbuf_put", ect, b.pos(ispan), [bv, i, nv])
+      return
+    }
   }
   var p = b.place(target)
   if !p.ok {

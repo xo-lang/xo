@@ -365,6 +365,51 @@ Unicode white space instead. All are views of `s`.
 
 Slicing (`s[a..b]`) is in core 3.6.
 
+### 2.2a View[T], NumBuf[T] and packed numbers
+
+Decision 0754. `Packed` is the bound of the number types with a packed
+size: `Int`, the sized integers, `Float`, `Float32`, `Float16` and
+`BFloat16` (decision 0755, spec/core.md 2.1). A `View[T]` is a read-only
+window of numbers over bytes that are not copied (a mapped file, a
+`Bytes`), little endian, at any alignment; it is a value, as `Bytes` is.
+A `NumBuf[T]` is its mutable form, move only as `Buf` is.
+
+```xo
+fn size_of[T: Packed]() -> Int                       // 2 for Float16, 4 for Float32, 8 for Int
+fn (b: Bytes) view[T: Packed]() -> View[T]           // shares b; a fault when b.len() is not a multiple of T's size
+fn view_of[T: Packed](xs: List[T]) -> View[T]        // one copy today
+fn packed_bytes[T: Packed](xs: List[T]) -> Bytes     // the elements' little endian bytes, one copy
+fn f32_bytes(xs: List[Float32]) -> Bytes             // and f32_list, i32_bytes, i32_list
+fn (v: View[T]) len() -> Int
+fn (v: View[T]) at(i: Int) -> T                      // a fault outside the view
+fn (v: View[T]) get(i: Int) -> T?
+fn (v: View[T]) slice(lo: Int, hi: Int) -> View[T]   // shares the bytes
+fn (v: View[T]) to_list() -> List[T]                 // one copy
+fn (v: View[T]) as_bytes() -> Bytes                  // shared
+fn (v: View[T]) into_buf() -> NumBuf[T]              // v's memory when nothing else holds it, else a copy
+fn (v: View[Float32]) dot(w: View[Float32]) -> Float
+fn (static: NumBuf[T]) zeroed(n: Int) -> NumBuf[T]
+fn (b: NumBuf[T]) len() -> Int
+fn (b: NumBuf[T]) at(i: Int) -> T
+fn (var b: NumBuf[T]) set(i: Int, x: T)
+fn (b: NumBuf[T]) freeze() -> View[T]                // no copy; moves b
+fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
+fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
+```
+
+`dot` and `axpy` have a stated order, so every target gives the same
+bits and nothing is fused (decisions 0287, 0385). `dot` sums each whole
+16 elements in four `Float32` lanes (lane j takes elements j, j + 4,
+j + 8, j + 12; then (lane 0 + lane 1) + (lane 2 + lane 3)) and adds the
+blocks, then the last elements' `Float32` products, to a `Float` in
+order. `axpy` is `b[i] = b[i] + a * x[i]`, each product and sum rounded
+to `Float32`. Both fault when the lengths differ, and use SIMD where the
+target has it (NEON on arm64, SSE on amd64).
+
+`read_mapped_at(fs, path, offset, n)` (section 3.1) gives the bytes a
+view of a file range is taken over, and `std/region` (section 92) a
+file of any size.
+
 ### 2.3 List[T]
 
 ```
@@ -880,6 +925,8 @@ fn (f: Fs) read_text(path: Str) -> Str ! FsErr   uses fs.read
 fn read_text_or(fs: Fs, path: Str, default: Str) -> Str ! FsErr uses fs.read   // default when missing
 fn read_or(fs: Fs, path: Str, default: Bytes) -> Bytes ! FsErr uses fs.read     // the same for bytes
 fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read                  // read, maybe sharing the file's pages
+fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read   // n bytes at offset, the same way
+fn maps_files(fs: Fs) -> Bool                                                    // whether read_mapped maps through fs
 fn write_atomic(fs: Fs, path: Str, data: Bytes) -> () ! FsErr uses fs            // old or new, never a part
 fn (f: Fs) read_dir(dir: Str) -> List[FileInfo] ! FsErr uses fs.read   // sorted by name
 fn (f: Fs) walk(dir: Str) -> List[FileInfo] ! FsErr     uses fs.read
@@ -922,6 +969,13 @@ methods of `Fs`: an `Fs` is any type with its methods (core 2.4), and a
 new interface method would stop every such type from satisfying it. They
 call `read_text` and `read`, so MemFs, FakeFs and attenuated capabilities
 answer as they do for those.
+
+`read_mapped_at` (decision 0754) is `read_mapped` for the n bytes at
+offset: n is under 4 GiB (a `Bytes` holds no more) and offset is any
+size, so a file of any size is reachable a piece at a time. Where the
+file cannot be mapped it is read whole and sliced. A fault when offset
+or n is negative or the range ends past the file. `maps_files(fs)` is
+true on the native linux and darwin backends with a real `Fs`.
 
 `read_mapped` (decision 0402) returns the file's bytes like `read`, with
 the same errors. On the native darwin and linux backends it may share
@@ -7788,7 +7842,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-638 declarations.
+667 declarations.
 
 ### Range
 
@@ -7986,6 +8040,20 @@ fn (f: Float32) to_bits() -> UInt32
 fn (static: Float32) from_bits(b: UInt32) -> Float32
 ```
 
+### Float16
+
+```
+fn (h: Float16) to_bits() -> UInt16
+fn (static: Float16) from_bits(b: UInt16) -> Float16
+```
+
+### BFloat16
+
+```
+fn (h: BFloat16) to_bits() -> UInt16
+fn (static: BFloat16) from_bits(b: UInt16) -> BFloat16
+```
+
 ### Rune
 
 ```
@@ -8132,6 +8200,7 @@ fn (b: Bytes) repeat(n: Int) -> Bytes
 fn (b: Bytes) indexed() -> List[(Int, UInt8)]
 fn (static: Bytes) zeroed(n: Int) -> Bytes
 fn (static: Bytes) from_list(l: List[UInt8]) -> Bytes
+fn (b: Bytes) view[T: Packed]() -> View[T]
 ```
 
 ### List
@@ -8479,6 +8548,31 @@ fn try_lock(self, path: Str) -> FileLock? ! FsErr uses fs.write
 fn (e: DirEntry) info(fs: Fs) -> FileInfo ! FsErr uses fs.read
 ```
 
+### View
+
+```
+fn (v: View[T]) len() -> Int
+fn (v: View[T]) at(i: Int) -> T
+fn (v: View[T]) get(i: Int) -> T?
+fn (v: View[T]) slice(lo: Int, hi: Int) -> View[T]
+fn (v: View[T]) to_list() -> List[T]
+fn (v: View[T]) as_bytes() -> Bytes
+fn (v: View[Float32]) dot(w: View[Float32]) -> Float
+fn (v: View[T]) into_buf() -> NumBuf[T]
+```
+
+### NumBuf
+
+```
+fn (static: NumBuf[T]) zeroed(n: Int) -> NumBuf[T]
+fn (b: NumBuf[T]) len() -> Int
+fn (b: NumBuf[T]) at(i: Int) -> T
+fn (var b: NumBuf[T]) set(i: Int, x: T)
+fn (b: NumBuf[T]) freeze() -> View[T]
+fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
+fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
+```
+
 ### File
 
 ```
@@ -8768,6 +8862,15 @@ fn walk_dir_entries[fx: Effects](fs: Fs, dir: Str, visit: fn(DirEntry) -> WalkSt
 fn read_text_or(fs: Fs, path: Str, default: Str) -> Str ! FsErr uses fs.read
 fn read_or(fs: Fs, path: Str, default: Bytes) -> Bytes ! FsErr uses fs.read
 fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
+fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
+fn f32_bytes(xs: List[Float32]) -> Bytes
+fn f32_list(b: Bytes) -> List[Float32]
+fn i32_bytes(xs: List[Int32]) -> Bytes
+fn i32_list(b: Bytes) -> List[Int32]
+fn size_of[T: Packed]() -> Int
+fn view_of[T: Packed](xs: List[T]) -> View[T]
+fn packed_bytes[T: Packed](xs: List[T]) -> Bytes
+fn maps_files(fs: Fs) -> Bool
 fn create_temp_dir(fs: Fs, dir: Str, prefix: Str) -> Str ! FsErr uses fs
 fn expand_env(env: Env, s: Str) -> Str uses env
 fn temp_dir(env: Env) -> Str uses env

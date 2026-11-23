@@ -549,6 +549,8 @@ fn sse_op(s: Str) -> (Int, Int)? {
     "minsd" => Some((0xf2, 0x5d))
     "maxsd" => Some((0xf2, 0x5f))
     "addss" => Some((0xf3, 0x58))
+    "addps" => Some((0, 0x58))
+    "mulps" => Some((0, 0x59))
     "mulss" => Some((0xf3, 0x59))
     "subss" => Some((0xf3, 0x5c))
     "divss" => Some((0xf3, 0x5e))

@@ -67,6 +67,10 @@ var (
 	_ func(*Task, uint64) int64                                                                            = UInt64_to_bits
 	_ func(*Task, float32) uint32                                                                          = Float32_to_bits
 	_ func(*Task, uint32) float32                                                                          = Float32_from_bits
+	_ func(*Float16, *Task) uint16                                                                         = (*Float16).M_to_bits
+	_ func(*Task, uint16) Float16                                                                          = Float16_from_bits
+	_ func(*BFloat16, *Task) uint16                                                                        = (*BFloat16).M_to_bits
+	_ func(*Task, uint16) BFloat16                                                                         = BFloat16_from_bits
 	_ func(*Task, int64) Option[Rune]                                                                      = Rune_try
 	_ func(*Task, int64) int64                                                                             = Int_abs
 	_ func(*Task, int64, int64) int64                                                                      = Int_pow
@@ -324,6 +328,12 @@ var (
 	_ func(*Task, Fs, string, string) Result[string, FsErr]                                                = Prelude_read_text_or
 	_ func(*Task, Fs, string, Bytes) Result[Bytes, FsErr]                                                  = Prelude_read_or
 	_ func(*Task, Fs, string) Result[Bytes, FsErr]                                                         = Prelude_read_mapped
+	_ func(*Task, Fs, string, int64, int64) Result[Bytes, FsErr]                                           = Prelude_read_mapped_at
+	_ func(*Task, List[float32]) Bytes                                                                     = Prelude_f32_bytes
+	_ func(*Task, Bytes) List[float32]                                                                     = Prelude_f32_list
+	_ func(*Task, List[int32]) Bytes                                                                       = Prelude_i32_bytes
+	_ func(*Task, Bytes) List[int32]                                                                       = Prelude_i32_list
+	_ func(*Task, Fs) bool                                                                                 = Prelude_maps_files
 	_ func(*Task, Fs, string, string) Result[string, FsErr]                                                = Prelude_create_temp_dir
 	_ func(*Task, Env, string) string                                                                      = Prelude_expand_env
 	_ func(*Task, Env) string                                                                              = Prelude_temp_dir

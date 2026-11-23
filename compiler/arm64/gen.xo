@@ -774,7 +774,7 @@ fn (g: G) narrow_w(t: Int) -> Int {
   }
   match g.m.types[t].name {
     "Int8" | "UInt8" => 1
-    "Int16" | "UInt16" => 2
+    "Int16" | "UInt16" | "Float16" | "BFloat16" => 2
     "Int32" | "UInt32" | "Rune" => 4
     _ => 0
   }

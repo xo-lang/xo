@@ -354,3 +354,29 @@ llvm f32_double_bits the SSA builder lowers it as rt.float_bits or rt.float_from
 llvm f32_from_double_bits the SSA builder lowers it as rt.float_bits or rt.float_from_bits typed Float32 (compiler/ssa call.xo, #143); no backend sees the name
 wasm f32_double_bits the SSA builder lowers it as rt.float_bits or rt.float_from_bits typed Float32 (compiler/ssa call.xo, #143); no backend sees the name
 wasm f32_from_double_bits the SSA builder lowers it as rt.float_bits or rt.float_from_bits typed Float32 (compiler/ssa call.xo, #143); no backend sees the name
+arm64 bf16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 bf16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 f16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 f16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 packed_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 packed_list lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 packed_load lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+arm64 packed_size lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm bf16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm bf16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm f16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm f16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm packed_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm packed_list lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm packed_load lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+llvm packed_size lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm bf16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm bf16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm f16_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm f16_from_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm packed_bits lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm packed_list lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm packed_load lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm packed_size lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
+wasm f32_axpy16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_axpy16 runs its Xo loop on wasm
+wasm f32_dot16 arm64 and amd64 only (compiler/ssa/call.xo picks it by goarch): cpu.f32_dot16 runs its Xo loop on wasm

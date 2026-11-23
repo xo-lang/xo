@@ -390,6 +390,14 @@ pub fn (var c: Checker) implements(t0: Int, iface: Int, sp: Span) -> Bool {
   let io = c.tys[iface].obj
   if c.objs[io].module == c.prelude {
     let n = text(c.objs[io].name)
+    if n == "Packed" {
+      // the number types a View or a packed buffer holds
+      let o = c.named_obj(t)
+      if o >= 0 && c.objs[o].module == c.prelude {
+        return (text(c.objs[o].name)) is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float16" | "BFloat16"
+      }
+      return c.tys[t].kind == TyKind.Param && c.constraint_is(t, "Packed")
+    }
     if let Some(d) = derivable(n) {
       match d.kind {
         Equality => return c.is_eq_type(t, n)
@@ -850,7 +858,7 @@ fn (var c: Checker) comparable_named(t: Int, seen: List[Int]) -> Bool {
 }
 
 fn is_ord_builtin(n: Str) -> Bool {
-  n is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Rune" | "Str" | "Duration" | "Time" | "Bool" | "Bytes"
+  n is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float16" | "BFloat16" | "Rune" | "Str" | "Duration" | "Time" | "Bool" | "Bytes"
 }
 
 fn (c: Checker) constraint_is(t: Int, name: Str) -> Bool {
@@ -998,5 +1006,5 @@ fn (c: Checker) is_display_builtin(t: Int) -> Bool {
   if o < 0 || c.objs[o].module != c.prelude {
     return false
   }
-  (text(c.objs[o].name)) is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Bool" | "Rune" | "Str" | "Duration" | "Time" | "Secret"
+  (text(c.objs[o].name)) is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Float16" | "BFloat16" | "Bool" | "Rune" | "Str" | "Duration" | "Time" | "Secret"
 }

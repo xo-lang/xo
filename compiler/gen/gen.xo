@@ -1277,8 +1277,11 @@ fn (var g: Gen) named_type(t: Int) -> Str {
       return s
     }
     let r = g.rt()
-    if n is "Rune" | "Bytes" | "Duration" | "Time" | "Never" | "StrBuilder" | "BytesBuilder" | "Listener" | "Conn" | "ServerConn" {
+    if n is "Rune" | "Bytes" | "Duration" | "Time" | "Never" | "StrBuilder" | "BytesBuilder" | "Listener" | "Conn" | "ServerConn" | "Float16" | "BFloat16" {
       return r + n
+    }
+    if n is "View" | "NumBuf" {
+      return "${r}${n}[${g.type_list(args)}]"
     }
     if n is "List" | "Map" | "Set" | "Buf" | "Secret" | "Range" | "Option" | "Result" {
       return "${r}${n}[${g.type_list(args)}]"

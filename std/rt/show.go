@@ -138,6 +138,12 @@ func EqAny(a, b any) bool {
 	case uint64:
 		y, ok := b.(uint64)
 		return ok && x == y
+	case Float16:
+		y, ok := b.(Float16)
+		return ok && x.Float() == y.Float()
+	case BFloat16:
+		y, ok := b.(BFloat16)
+		return ok && x.Float() == y.Float()
 	case float32:
 		y, ok := b.(float32)
 		return ok && x == y
@@ -292,6 +298,10 @@ func HashAny(v any) uint64 {
 		return mixInt(uint64(x))
 	case uint64:
 		return mixInt(x)
+	case Float16:
+		return mixInt(math.Float64bits(x.Float() + 0))
+	case BFloat16:
+		return mixInt(math.Float64bits(x.Float() + 0))
 	case float32:
 		return mixInt(uint64(math.Float32bits(x)))
 	case Unit:
@@ -360,6 +370,10 @@ func CmpAny(a, b any) int {
 		return cmp3(x, b.(uint32))
 	case uint64:
 		return cmp3(x, b.(uint64))
+	case Float16:
+		return FloatCmp(x.Float(), b.(Float16).Float())
+	case BFloat16:
+		return FloatCmp(x.Float(), b.(BFloat16).Float())
 	case float32:
 		return FloatCmp(float64(x), float64(b.(float32)))
 	case Unit:
@@ -423,6 +437,10 @@ func debugTo(b *strings.Builder, v any) {
 		b.WriteString(strconv.FormatBool(x))
 	case float64:
 		b.WriteString(FloatStr(x))
+	case Float16:
+		b.WriteString(FloatStr(x.Float()))
+	case BFloat16:
+		b.WriteString(FloatStr(x.Float()))
 	case float32:
 		b.WriteString(FloatStr(float64(x)))
 	case Rune:
@@ -461,6 +479,10 @@ func Display(tk *Task, v any) string {
 		return strconv.FormatBool(x)
 	case float64:
 		return FloatStr(x)
+	case Float16:
+		return FloatStr(x.Float())
+	case BFloat16:
+		return FloatStr(x.Float())
 	case float32:
 		return FloatStr(float64(x))
 	case Rune:

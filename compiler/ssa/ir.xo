@@ -993,6 +993,8 @@ pub fn (var m: Module) int_type(name: Str) -> Int {
     "UInt32" => (32, true)
     "UInt64" => (64, true)
     "Rune" => (32, false)
+    // the 16 bit storage floats are their bits, a UInt16's word
+    "Float16" | "BFloat16" => (16, true)
     _ => return -1
   }
   m.intern(SType{kind: Kind.Int, name: name, bits: bits, unsigned: unsigned})
@@ -1095,6 +1097,11 @@ pub fn (m: Module) is_sized(t: Int) -> Bool {
 
 pub fn (m: Module) is_u64(t: Int) -> Bool {
   m.types[t].kind == Kind.Int && m.types[t].bits == 64 && m.types[t].unsigned
+}
+
+/// Whether t is Float16 or BFloat16 (their bits, an integer kind).
+pub fn (m: Module) is_half(t: Int) -> Bool {
+  m.types[t].kind == Kind.Int && (m.types[t].name == "Float16" || m.types[t].name == "BFloat16")
 }
 
 pub fn (m: Module) is_f32(t: Int) -> Bool {

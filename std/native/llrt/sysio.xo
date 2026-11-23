@@ -98,6 +98,12 @@ const MAP_LEAD = 65536
 /// when it cannot be mapped (another OS, a sanitizer's or --race heap, a
 /// file mmap refuses: read it instead).
 fn map_file(fd: Int, size: Int) -> Int {
+  map_range(fd, 0, size)
+}
+
+/// map_file for the size bytes at file offset off (a multiple of
+/// MAP_LEAD, so of every page size): read_mapped_at's mapping.
+fn map_range(fd: Int, off: Int, size: Int) -> Int {
   if sanhook.sanitized() || sanhook.user_mode() || sanhook.gorace() {
     return 0
   }
@@ -117,10 +123,10 @@ fn map_file(fd: Int, size: Int) -> Int {
   match target.os {
     TargetOs.Linux => {
       // PROT_READ, MAP_PRIVATE | MAP_FIXED
-      f = linux.mmap(want, size, 1, 18, fd, 0)
+      f = linux.mmap(want, size, 1, 18, fd, off)
     }
     TargetOs.Darwin => {
-      f = sys_darwin.mmap(want, size, 1, 18, fd, 0)
+      f = sys_darwin.mmap(want, size, 1, 18, fd, off)
     }
     _ => {}
   }
@@ -172,6 +178,41 @@ pub fn fs_read_mapped(op: Str) -> List[Bytes] {
     }
   }
   fs_read(op)
+}
+
+/// Whether fs_read_mapped and fs_read_mapped_at map (map_range's and
+/// their own conditions) or read.
+pub fn can_map() -> Bool {
+  let l = layer()
+  (target.os == TargetOs.Linux || target.os == TargetOs.Darwin) && (l == 1 || l == 2) && !twflags.fake(1) && !(sanhook.sanitized() || sanhook.user_mode() || sanhook.gorace())
+}
+
+/// fs_read_mapped for the n bytes (1 to 4 GiB less one) at offset of a
+/// file of any size (read_mapped_at): the pages from the 64 KiB boundary
+/// below offset mapped read only, the value a view past the lead-in.
+/// Empty with status 0 when it cannot map (the caller reads instead);
+/// the caller has checked the range against the file's size.
+pub fn fs_read_mapped_at(op: Str, offset: Int, n: Int) -> List[Bytes] {
+  let l = layer()
+  set_err(0, "", "")
+  if target.os != TargetOs.Wasi && (l == 1 || l == 2) && !twflags.fake(1) && n > 0 && n < 4294967296 && offset >= 0 {
+    var fd = open_read(l, op)
+    while fd == -linux.EINTR {
+      fd = open_read(l, op)
+    }
+    if fd >= 0 {
+      let size = file_size(l, fd)
+      let base = offset / MAP_LEAD * MAP_LEAD
+      let lead = offset - base
+      let o = if offset + n <= size { map_range(fd, base, lead + n) } else { 0 }
+      let _c = close(l, fd)
+      if o != 0 {
+        obj.count_outside()
+        return [rt.str_at(o, n | (8 + lead) << 32).bytes()]
+      }
+    }
+  }
+  []
 }
 
 /// os.WriteFile(op, data, 0644): the status, an error naming the Xo path

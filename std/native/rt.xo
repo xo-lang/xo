@@ -149,8 +149,24 @@ fn float_from_bits(b: Int) -> Float
 /// NaN (#143).
 fn f32_from_double_bits(b: Int) -> Float32
 
+/// The Float32 whose binary32 bits are the low 32 bits of b, widened by
+/// the CPU's convert (lowered inline: fmov and fcvt on arm64, movq and
+/// cvtss2sd on x86_64, a bitcast and fpext on LLVM, a reinterpret and
+/// promote on wasm): what a packed List[Float32] element load gives, so a
+/// signaling NaN comes out quiet (Float32.from_bits keeps it, in Xo).
+fn f32_widen_bits(b: Int) -> Float32
+
 /// The bits of f's double, float_bits typed from Float32 (no widening).
 fn f32_double_bits(f: Float32) -> Int
+
+/// A Float16 or BFloat16 and its 16 bits as an Int (0 to 65535): the same
+/// word, retyped (ssa call.xo; the two types are their bits on every
+/// backend, so a list of either packs as a UInt16's does). Unchecked: b
+/// is below 65536.
+fn f16_from_bits(b: Int) -> Float16
+fn f16_bits(h: Float16) -> Int
+fn bf16_from_bits(b: Int) -> BFloat16
+fn bf16_bits(h: BFloat16) -> Int
 /// The 8 bytes of b from i as a word, the first lowest (lowered inline
 /// to one load). Unchecked: the caller makes sure 0 <= i and i + 8 <=
 /// b.len().
@@ -226,6 +242,11 @@ fn bytes_any_stop32(b: Bytes, i: Int, c1: Int, c2: Int, lo: Int) -> Int
 /// ranges are readable. For std/native/llrt/libcstr.xo's memcmp, which
 /// may not call rt.mem_cmp.
 fn mem_ne32(a: Int, b: Int) -> Int
+/// cpu.f32_dot16 as instructions (arm64: NEON, four Float32 lanes): the
+/// sum of 16 products as a Float's bits, in the order its body states.
+fn f32_dot16(a: Int, b: Int) -> Int
+/// cpu.f32_axpy16 as instructions (arm64 NEON, x86-64 SSE); 0.
+fn f32_axpy16(y: Int, x: Int, pa: Int) -> Int
 /// Nonzero when the 64 bytes at address a differ from the 64 at address
 /// b, else 0: mem_ne32's test with one move from the vector unit for 64
 /// bytes where two mem_ne32 took two (lowered inline: arm64 four cmeq
@@ -590,6 +611,21 @@ fn obj_at[T](a: Int) -> T
 /// where the caller keeps it, so the object must stay alive while the
 /// caller reads it (a done task.Once's box, which the Once holds).
 fn obj_peek[T](a: Int) -> T
+/// The packed number types (the prelude's Packed: the sized integers,
+/// Int, UInt64, Float, Float32, Float16, BFloat16), lowered by the SSA
+/// builder to the raw loads and stores and constants, so every backend
+/// has them (ssa json.xo generic_intrinsic). packed_size: the bytes a T
+/// takes in a View or a packed buffer (1, 2, 4 or 8). packed_list:
+/// whether a List[T] of this build keeps its elements that way (the
+/// native targets with list packing, decision 0369; never wasm), so a
+/// list's array and a view's bytes copy as one block. packed_load: the T
+/// at address a + off, little endian, unaligned and unchecked.
+/// packed_bits: v's bytes as the low bits of an Int.
+fn packed_size[T]() -> Int
+fn packed_list[T]() -> Bool
+fn packed_load[T](a: Int, off: Int) -> T
+fn packed_bits[T](v: T) -> Int
+
 /// Swaps the elements at i and j of xs's own array as words, with no
 /// count and no release: a permutation of a list's elements leaves each
 /// one referenced exactly as often, so nothing is counted (lowered

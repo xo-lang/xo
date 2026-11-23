@@ -59,7 +59,7 @@ fn (var b: Builder) hash_func(t: Int) -> Str {
   if b.fidx(name) >= 0 {
     return name
   }
-  if b.tkind(t) is Kind.Float | Kind.Func | Kind.Handle | Kind.Cap {
+  if b.tkind(t) is Kind.Float | Kind.Func | Kind.Handle | Kind.Cap || b.m.is_half(t) {
     b.unsupported("a Map key or Set element of type `${b.m.types[t].name}`")
   }
   if b.m.types[t].coll {

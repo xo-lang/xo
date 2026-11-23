@@ -951,7 +951,7 @@ pub fn (c: Checker) is_move_only(t: Int) -> Bool {
     return false
   }
   let n = c.objs[c.tys[r].obj].name
-  n == b"Buf" || n == b"StrBuilder" || n == b"BytesBuilder"
+  n == b"Buf" || n == b"StrBuilder" || n == b"BytesBuilder" || n == b"NumBuf"
 }
 
 /// The moved locals and where each was moved.

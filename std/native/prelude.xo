@@ -4461,6 +4461,333 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read {
   l[0]
 }
 
+/// f32_bytes: the packed elements copied by address on the native
+/// targets (4 bytes an element, decision 0369); wasm keeps a word an
+/// element (gotchas/packed-list-raw-copy-wasm.md), so it goes a value at
+/// a time there.
+fn f32_bytes(xs: List[Float32]) -> Bytes {
+  let n = xs.len() * 4
+  if target.arch != TargetArch.Wasm32 && n > 0 {
+    let b = raw.bytes_buf(n)
+    rt.mem_copy(raw.bytes_addr(b), rt.obj_addr(xs).wrapping_add(rt.layout(2)), n)
+    if xs.len() < 0 {
+      return b""
+    }
+    return b
+  }
+  var bb = BytesBuilder.with_capacity(n)
+  for x in xs {
+    bb.write_le(Int(x.to_bits()), 4)
+  }
+  bb.freeze()
+}
+
+fn i32_bytes(xs: List[Int32]) -> Bytes {
+  let n = xs.len() * 4
+  if target.arch != TargetArch.Wasm32 && n > 0 {
+    let b = raw.bytes_buf(n)
+    rt.mem_copy(raw.bytes_addr(b), rt.obj_addr(xs).wrapping_add(rt.layout(2)), n)
+    if xs.len() < 0 {
+      return b""
+    }
+    return b
+  }
+  var bb = BytesBuilder.with_capacity(n)
+  for x in xs {
+    bb.write_le(Int(x) & 4294967295, 4)
+  }
+  bb.freeze()
+}
+
+/// View[T]: the bytes (exactly the elements') and the count.
+struct View[T] {
+  b: Bytes
+  n: Int
+}
+
+fn view_fault(msg: Str) {
+  let q = ""
+  fault.raise_str_at(msg, raw.data(q), 0)
+}
+
+fn size_of[T]() -> Int { rt.packed_size[T]() }
+
+fn bytes_view[T](b: Bytes) -> View[T] {
+  let w = rt.packed_size[T]()
+  if b.len() % w != 0 {
+    view_fault("view: ${b.len()} bytes is not a whole number of ${w} byte values")
+  }
+  View[T]{b: b, n: b.len() / w}
+}
+
+fn view_len[T](v: View[T]) -> Int { v.n }
+
+/// The address of the view's first element (`for x in v`, ssa stmt.xo).
+fn view_addr[T](v: View[T]) -> Int { raw.bytes_addr(v.b) }
+
+fn view_at[T](v: View[T], i: Int) -> T {
+  if i < 0 || i >= v.n {
+    view_fault("index ${i} out of range for View of length ${v.n}")
+  }
+  rt.packed_load[T](raw.bytes_addr(v.b), i * rt.packed_size[T]())
+}
+
+fn view_dot(v: View[Float32], w: View[Float32]) -> Float {
+  if v.n != w.n {
+    view_fault("dot of Views of lengths ${v.n} and ${w.n}")
+  }
+  f32_dot_at(raw.bytes_addr(v.b), raw.bytes_addr(w.b), v.n)
+}
+
+/// NumBuf[T]: a Bytes this buffer alone holds (raw.bytes_buf's, or what
+/// Bytes.into_builder hands over), written in place, and the count.
+struct NumBuf[T] {
+  b: Bytes
+  n: Int
+}
+
+fn numbuf_zeroed[T](n: Int) -> NumBuf[T] {
+  if n < 0 {
+    view_fault("NumBuf.zeroed of the negative length ${n}")
+  }
+  let k = n * rt.packed_size[T]()
+  let b = raw.bytes_buf(k)
+  if k > 0 {
+    rt.mem_set(raw.bytes_addr(b), 0, k)
+  }
+  NumBuf[T]{b: b, n: n}
+}
+
+fn numbuf_len[T](b: NumBuf[T]) -> Int { b.n }
+
+fn numbuf_at[T](b: NumBuf[T], i: Int) -> T {
+  if i < 0 || i >= b.n {
+    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+  }
+  rt.packed_load[T](raw.bytes_addr(b.b), i * rt.packed_size[T]())
+}
+
+fn numbuf_set[T](var b: NumBuf[T], i: Int, x: T) {
+  if i < 0 || i >= b.n {
+    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+  }
+  let w = rt.packed_size[T]()
+  rt.mem_store(raw.bytes_addr(b.b), i * w, rt.packed_bits[T](x), w)
+}
+
+/// `buf[i] = x` (ssa stmt.xo assign): numbuf_set without the `var`
+/// receiver, since the store goes to the buffer's own memory. Returns 0.
+fn numbuf_put[T](b: NumBuf[T], i: Int, x: T) -> Int {
+  if i < 0 || i >= b.n {
+    view_fault("index ${i} out of range for NumBuf of length ${b.n}")
+  }
+  let w = rt.packed_size[T]()
+  rt.mem_store(raw.bytes_addr(b.b), i * w, rt.packed_bits[T](x), w)
+  0
+}
+
+/// The address of the buffer's first element (`for x in buf`).
+fn numbuf_addr[T](b: NumBuf[T]) -> Int { raw.bytes_addr(b.b) }
+
+fn numbuf_freeze[T](b: NumBuf[T]) -> View[T] { View[T]{b: b.b, n: b.n} }
+
+fn view_into_buf[T](v: View[T]) -> NumBuf[T] {
+  if v.n == 0 {
+    return NumBuf[T]{b: raw.bytes_buf(0), n: 0}
+  }
+  NumBuf[T]{b: rt.cast[Str, Bytes](rt.cast[BytesBuilder, Str](bytes_into_builder(v.b))), n: v.n}
+}
+
+fn numbuf_dot(b: NumBuf[Float32], w: View[Float32]) -> Float {
+  if b.n != w.n {
+    view_fault("dot of a NumBuf of length ${b.n} and a View of length ${w.n}")
+  }
+  f32_dot_at(raw.bytes_addr(b.b), raw.bytes_addr(w.b), b.n)
+}
+
+fn numbuf_axpy(var b: NumBuf[Float32], a: Float32, x: View[Float32]) {
+  if b.n != x.n {
+    view_fault("axpy of a NumBuf of length ${b.n} and a View of length ${x.n}")
+  }
+  let n = b.n
+  if n == 0 {
+    return
+  }
+  let y = raw.bytes_addr(b.b)
+  let xa = raw.bytes_addr(x.b)
+  let four = packed_bytes[Float32]([a, a, a, a])
+  let pa = raw.bytes_addr(four)
+  var z = 0
+  var i = 0
+  while i + 16 <= n {
+    z = z | cpu.f32_axpy16(y + i * 4, xa + i * 4, pa)
+    i = i + 16
+  }
+  while i < n {
+    let v = rt.packed_load[Float32](y, i * 4) + a * rt.packed_load[Float32](xa, i * 4)
+    rt.mem_store(y, i * 4, rt.packed_bits[Float32](v), 4)
+    i = i + 1
+  }
+  if z != 0 || four.len() != 16 {
+    view_fault("axpy")
+  }
+}
+
+/// View.dot's sum over the n Float32 at the addresses a and b.
+fn f32_dot_at(a: Int, b: Int, n: Int) -> Float {
+  var s = 0.0
+  var i = 0
+  while i + 16 <= n {
+    s = s + rt.float_from_bits(cpu.f32_dot16(a + i * 4, b + i * 4))
+    i = i + 16
+  }
+  while i < n {
+    s = s + Float(rt.packed_load[Float32](a, i * 4) * rt.packed_load[Float32](b, i * 4))
+    i = i + 1
+  }
+  s
+}
+
+fn view_get[T](v: View[T], i: Int) -> T? {
+  if i < 0 || i >= v.n {
+    return None
+  }
+  Some(rt.packed_load[T](raw.bytes_addr(v.b), i * rt.packed_size[T]()))
+}
+
+fn view_slice[T](v: View[T], lo: Int, hi: Int) -> View[T] {
+  if lo < 0 || hi < lo || hi > v.n {
+    view_fault("slice ${lo}..${hi} out of range for View of length ${v.n}")
+  }
+  let w = rt.packed_size[T]()
+  View[T]{b: v.b[lo * w..hi * w], n: hi - lo}
+}
+
+fn view_as_bytes[T](v: View[T]) -> Bytes { v.b }
+
+fn view_to_list[T](v: View[T]) -> List[T] {
+  let n = v.n
+  if rt.packed_list[T]() && n > 0 {
+    let out: List[T] = List.with_capacity(n)
+    rt.mem_copy(rt.obj_addr(out).wrapping_add(rt.layout(2)), raw.bytes_addr(v.b), n * rt.packed_size[T]())
+    raw_list_set_len(rt.obj_addr(out), n)
+    if v.n < 0 {
+      return []
+    }
+    return out
+  }
+  var out: List[T] = List.with_capacity(n)
+  let a = raw.bytes_addr(v.b)
+  let w = rt.packed_size[T]()
+  for i in 0..n {
+    out.push(rt.packed_load[T](a, i * w))
+  }
+  out
+}
+
+fn packed_bytes[T](xs: List[T]) -> Bytes {
+  let w = rt.packed_size[T]()
+  let n = xs.len() * w
+  if rt.packed_list[T]() && n > 0 {
+    let b = raw.bytes_buf(n)
+    rt.mem_copy(raw.bytes_addr(b), rt.obj_addr(xs).wrapping_add(rt.layout(2)), n)
+    if xs.len() < 0 {
+      return b""
+    }
+    return b
+  }
+  var bb = BytesBuilder.with_capacity(n)
+  for x in xs {
+    bb.write_le(rt.packed_bits[T](x), w)
+  }
+  bb.freeze()
+}
+
+fn view_of[T](xs: List[T]) -> View[T] {
+  let b = packed_bytes[T](xs)
+  View[T]{b: b, n: xs.len()}
+}
+
+fn packed4_check(len: Int, name: Str) {
+  if len % 4 != 0 {
+    let q = ""
+    fault.raise_str_at("${name}: ${len} bytes is not a whole number of 4 byte values", raw.data(q), 0)
+  }
+}
+
+fn le32_at(b: Bytes, i: Int) -> Int {
+  Int(b[i]) | (Int(b[i + 1]) << 8) | (Int(b[i + 2]) << 16) | (Int(b[i + 3]) << 24)
+}
+
+fn f32_list(b: Bytes) -> List[Float32] {
+  packed4_check(b.len(), "f32_list")
+  let n = b.len() / 4
+  if target.arch != TargetArch.Wasm32 && n > 0 {
+    let out: List[Float32] = List.with_capacity(n)
+    rt.mem_copy(rt.obj_addr(out).wrapping_add(rt.layout(2)), raw.bytes_addr(b), n * 4)
+    raw_list_set_len(rt.obj_addr(out), n)
+    if b.len() < 0 {
+      return []
+    }
+    return out
+  }
+  var out: List[Float32] = List.with_capacity(n)
+  for i in 0..n {
+    out.push(Float32.from_bits(UInt32(le32_at(b, i * 4))))
+  }
+  out
+}
+
+fn i32_list(b: Bytes) -> List[Int32] {
+  packed4_check(b.len(), "i32_list")
+  let n = b.len() / 4
+  if target.arch != TargetArch.Wasm32 && n > 0 {
+    let out: List[Int32] = List.with_capacity(n)
+    rt.mem_copy(rt.obj_addr(out).wrapping_add(rt.layout(2)), raw.bytes_addr(b), n * 4)
+    raw_list_set_len(rt.obj_addr(out), n)
+    if b.len() < 0 {
+      return []
+    }
+    return out
+  }
+  var out: List[Int32] = List.with_capacity(n)
+  for i in 0..n {
+    let v = le32_at(b, i * 4)
+    out.push(Int32(if v >= 2147483648 { v - 4294967296 } else { v }))
+  }
+  out
+}
+
+fn maps_files(fs: Fs) -> Bool {
+  !(userfs.user(fs) is Some(_) || testworld.on()) && sysio.can_map()
+}
+
+/// read_mapped_at: read_mapped for a range (sysio.fs_read_mapped_at);
+/// the whole file read and sliced where the range cannot be mapped.
+fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read {
+  if offset < 0 || n < 0 {
+    let q = ""
+    fault.raise_str_at("read_mapped_at: negative offset or length", raw.data(q), 0)
+  }
+  let info = fs.stat(path)? ?? return Err(FsErr.NotFound(path: path))
+  if offset + n > info.size {
+    let q = ""
+    fault.raise_str_at("read_mapped_at: ${offset} + ${n} is past the file's ${info.size} bytes", raw.data(q), 0)
+  }
+  if n == 0 {
+    return b""
+  }
+  if !(userfs.user(fs) is Some(_) || testworld.on()) {
+    let op = fs_check(fs, path, false)?
+    let l = sysio.fs_read_mapped_at(op, offset, n)
+    if l.len() > 0 {
+      return l[0]
+    }
+  }
+  let all = fs.read(path)?
+  all[offset..offset + n]
+}
+
 /// look_path (std.md 3.1, Go's exec.LookPath, decision 0606): through
 /// Fs's stat and mode only, so every Fs answers the same way.
 /// Go's os: isShellSpecialVar.
@@ -8514,6 +8841,101 @@ fn float32_from_bits(b: UInt32) -> Float32 {
   // no narrowing (Float32(...) is rt.f32_round, which quiets a signaling
   // NaN, #143): the double is exact for every binary32
   rt.f32_from_double_bits(d)
+}
+
+fn float16_to_bits(h: Float16) -> UInt16 { UInt16(rt.f16_bits(h)) }
+
+fn float16_from_bits(b: UInt16) -> Float16 { rt.f16_from_bits(Int(b)) }
+
+fn bfloat16_to_bits(h: BFloat16) -> UInt16 { UInt16(rt.bf16_bits(h)) }
+
+fn bfloat16_from_bits(b: UInt16) -> BFloat16 { rt.bf16_from_bits(Int(b)) }
+
+/// `Float16(x)` and `BFloat16(x)`: x rounded once to the nearest value,
+/// ties to even; past the largest finite value an infinity.
+fn llrt_f16_of(x: Float) -> Float16 { rt.f16_from_bits(half_narrow(x, 10, 15)) }
+
+fn llrt_bf16_of(x: Float) -> BFloat16 { rt.bf16_from_bits(half_narrow(x, 7, 127)) }
+
+/// `Float(h)` and `Float32(h)`: exact. A binary16 NaN widens quiet, as
+/// the CPU's convert gives it; a bfloat16's bits are the Float32's high
+/// half as they are.
+fn llrt_f16_float(h: Float16) -> Float { half_widen(rt.f16_bits(h), 10, 15, true) }
+
+fn llrt_bf16_float(h: BFloat16) -> Float { half_widen(rt.bf16_bits(h), 7, 127, false) }
+
+/// x rounded once to a 16 bit float format of mbits fraction bits and
+/// the exponent bias given, as its bits (the sign is bit 15 in both).
+fn half_narrow(x: Float, mbits: Int, bias: Int) -> Int {
+  let b = rt.float_bits(x)
+  let sign = ((b >> 63) & 1) << 15
+  let exp = (b >> 52) & 0x7FF
+  let man = b & 0xFFFFFFFFFFFFF
+  let top = (2 * bias + 1) << mbits
+  if exp == 0x7FF {
+    if man == 0 {
+      return sign | top
+    }
+    return sign | top | (1 << (mbits - 1)) | (man >> (52 - mbits))
+  }
+  if exp == 0 {
+    // zero or a Float subnormal, far below half the smallest value
+    return sign
+  }
+  let e = exp - 1023
+  if e > bias {
+    return sign | top
+  }
+  var shift = 52 - mbits
+  var sig = man
+  var field = e + bias
+  if e < 1 - bias {
+    // subnormal in the narrow format: the leading 1 becomes explicit
+    shift = shift + (1 - bias - e)
+    if shift > 54 {
+      return sign
+    }
+    sig = man | 0x10000000000000
+    field = 0
+  }
+  let rem = sig & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  var out = (field << mbits) | (sig >> shift)
+  // a carry out of the fraction steps the exponent, up to the infinity
+  if rem > half || (rem == half && (out & 1) == 1) {
+    out = out + 1
+  }
+  sign | out
+}
+
+/// The Float of a 16 bit float's bits (exact).
+fn half_widen(bits: Int, mbits: Int, bias: Int, quiet: Bool) -> Float {
+  let sign = (bits >> 15) & 1
+  let emax = (1 << (15 - mbits)) - 1
+  let exp = (bits >> mbits) & emax
+  let frac = bits & ((1 << mbits) - 1)
+  var d = 0
+  if exp == emax {
+    d = 0x7FF0000000000000 | (frac << (52 - mbits))
+    if quiet && frac != 0 {
+      d = d | 0x8000000000000
+    }
+  } else if exp == 0 {
+    if frac != 0 {
+      // frac * 2^(1 - bias - mbits): its top set bit p is the exponent
+      var p = mbits - 1
+      while ((frac >> p) & 1) == 0 {
+        p -= 1
+      }
+      d = ((p + 1 - bias - mbits + 1023) << 52) | ((frac << (52 - p)) & 0xFFFFFFFFFFFFF)
+    }
+  } else {
+    d = ((exp - bias + 1023) << 52) | (frac << (52 - mbits))
+  }
+  if sign == 1 {
+    d = d | (1).wrapping_shl(63)
+  }
+  rt.float_from_bits(d)
 }
 
 fn int_leading_zeros(n: Int) -> Int { rt.clz(n) }

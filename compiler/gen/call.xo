@@ -1175,6 +1175,15 @@ fn (var g: Gen) type_call_code(obj: Int, x: Expr) -> Str {
   }
   let to_float = to == "float64" || to == "float32"
   let from_float = from == "float64" || from == "float32"
+  let from_half = from.ends_with("Float16")
+  if to.ends_with("Float16") {
+    // Float16(x), BFloat16(x): one rounding from the Float (std/rt half.go)
+    let wide = if from_half { "(${v}).Float()" } else { "float64(${v})" }
+    return "${g.rt()}${if to.ends_with("BFloat16") { "BF16Of" } else { "F16Of" }}(${wide})"
+  }
+  if from_half {
+    return "${to}((${v}).Float())"
+  }
   if to_float {
     return "${to}(${v})"
   }
