@@ -1744,6 +1744,11 @@ scripts/lead/heavyd/cancel_test.go. Last verified: 2026-11-22
   (HEAVY_GATE_MAX_LOAD); heavy runs take one of 3 slots (HEAVY_SLOTS; owner, 2026-11-11, was 4) and are
   stopped past 32 GB (HEAVY_MAX_GB). Owner, 2026-11-09, for the 96 GB, 30-core
   Mac Studio. Last verified: 2026-11-09.
+  A bulk run waits while its agent (the Claude session above it) runs 2
+  bulk slot runs (HEAVY_BULK_PER_AGENT, 0 off; task #781, 2026-11-23: one
+  agent's three bulk runs held every slot and the owner's xo-ai run waited
+  34 minutes), and is not counted ahead of other waiters; `heavy.sh
+  --status` shows "bulk: cap 2 per agent".
   A new slot run also waits (it is never stopped for it) while the Mac's
   swap is over 70% (HEAVY_SWAP_HOLD) at a memory pressure level that
   is not normal (kern.memorystatus_vm_pressure_level 2 or 4; any swap
