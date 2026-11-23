@@ -5,6 +5,7 @@
 // on macOS and Linux (stage 4) and Windows (stage 5: CreateProcessW and
 // PIPE_NOWAIT pipes through windows.xo, polled in steps; UNTESTED on
 // windows).
+use native/llrt/cabi_spawn
 use native/llrt/ctx
 use native/llrt/darwin
 use native/llrt/heapblk
@@ -14,6 +15,7 @@ use native/llrt/pool
 use native/llrt/process
 use native/llrt/raw
 use native/llrt/sock
+use native/llrt/spawnchild
 use native/llrt/stdio
 use native/llrt/sysio
 use native/llrt/tasks
@@ -448,9 +450,9 @@ fn spawn_linux(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, e
   }
   let rd = rt.mem_load(b, 0, 4)
   let wr = rt.mem_load(b, 4, 4)
-  let pid = linux.fork()
+  let pid = if target.os == TargetOs.Linux { spawnchild.vfork(file, dir, argv, envp, inf, outf, errf, b, wr, group, ctty) } else { linux.fork() }
   if pid == 0 {
-    child(file, dir, argv, envp, inf, outf, errf, b, wr, group, ctty)
+    spawnchild.child(file, dir, argv, envp, inf, outf, errf, b, wr, group, ctty)
   }
   let _c = linux.close(wr)
   if pid < 0 {
@@ -474,100 +476,6 @@ fn spawn_linux(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, e
   (pid, 0)
 }
 
-/// The child of spawn_linux: system calls only, then execve; on failure
-/// writes the errno to wr and exits 127. Never returns. With group it
-/// first leads a process group of its own (setpgid(0, 0), as Go's
-/// SysProcAttr.Setpgid), so the group exists before spawn returns. With
-/// a pty slave ctty (not -1) it leads a new session instead, with ctty as
-/// its controlling terminal (Setsid, Setctty; TIOCSCTTY 0x540e, FreeBSD's
-/// 0x20007461).
-fn child(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, errf: Int, b: Int, wr: Int, group: Bool, ctty: Int) {
-  // default signal handlers for SIGPIPE, SIGINT, SIGTERM; an empty mask
-  if target.os == TargetOs.FreeBSD {
-    // sigaction(2) 416 (a zeroed struct sigaction is SIG_DFL there too)
-    // and sigprocmask(2) 340 with SIG_SETMASK 3 over the 16 zero bytes at
-    // 40 (the errno word at 48 is still 0 here)
-    let _p = rt.sys6(416, 13, b + 8, 0, 0, 0, 0)
-    let _i = rt.sys6(416, 2, b + 8, 0, 0, 0, 0)
-    let _t = rt.sys6(416, 15, b + 8, 0, 0, 0, 0)
-    let _m = rt.sys6(340, 3, b + 40, 0, 0, 0, 0)
-  } else {
-    let _p = linux.rt_sigaction(13, b + 8, 0)
-    let _i = linux.rt_sigaction(2, b + 8, 0)
-    let _t = linux.rt_sigaction(15, b + 8, 0)
-    let _m = linux.rt_sigprocmask(2, b + 40, 0)
-  }
-  var e = 0
-  if ctty >= 0 {
-    var r = linux.setsid()
-    if r >= 0 {
-      r = linux.ioctl(ctty, if target.os == TargetOs.FreeBSD { 536900705 } else { 21518 }, 0)
-    }
-    if r < 0 {
-      e = -r
-    }
-  } else if group {
-    let r = linux.setpgid(0, 0)
-    if r < 0 {
-      e = -r
-    }
-  }
-  if e == 0 {
-    e = child_fd(inf, 0, b)
-  }
-  if e == 0 {
-    e = child_fd(outf, 1, b)
-  }
-  if e == 0 {
-    e = child_fd(errf, 2, b)
-  }
-  // Linux reads the master's end (EIO) while no descriptor holds the
-  // slave, and the controlling terminal alone is none: with the streams
-  // elsewhere (Attach.ControllingOnly) the slave stays open across the
-  // exec, as Go's Setctty keeps Ctty among the child's descriptors
-  // (gotchas/pty-darwin-master-and-ctty.md)
-  if e == 0 && ctty >= 0 && inf != ctty {
-    let r = linux.set_fd_flags(ctty, 0)
-    if r < 0 {
-      e = -r
-    }
-  }
-  if e == 0 && dir != 0 {
-    let r = linux.chdir_at(dir)
-    if r < 0 {
-      e = -r
-    }
-  }
-  if e == 0 {
-    e = -linux.execve(file, argv, envp)
-  }
-  rt.mem_store(b, 48, e, 4)
-  let _w = linux.write_at(wr, b + 48, 4)
-  let _x = linux.exit_group(127)
-}
-
-/// Standard stream k of the child from fd (or FD_*): 0, or the errno.
-fn child_fd(fd: Int, k: Int, b: Int) -> Int {
-  if fd == FD_INHERIT {
-    return 0
-  }
-  var src = fd
-  if fd == FD_NULL {
-    src = linux.open_at(b + 56, if k == 0 { linux.O_RDONLY } else { linux.O_WRONLY })
-    if src < 0 {
-      return -src
-    }
-  } else if fd == FD_DUP_OUT {
-    src = 1
-  }
-  if src == k {
-    // dup3 refuses one descriptor twice: clear its close on exec flag
-    let r = linux.set_fd_flags(k, 0)
-    return if r < 0 { -r } else { 0 }
-  }
-  let r = linux.dup3(src, k, 0)
-  return if r < 0 { -r } else { 0 }
-}
 
 /// waitpid(pid) of a child that failed to exec (wait4, blocking).
 fn wait_any(pid: Int) -> Int { linux.wait4(pid, 0) }

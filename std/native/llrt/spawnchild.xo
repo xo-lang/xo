@@ -1,0 +1,174 @@
+// A child's start on Linux and FreeBSD (proc.xo spawn_linux, task #705):
+// the code between the clone or fork and the execve, which makes system
+// calls only over addresses spawn_linux prepared. On Linux it runs on a
+// stack of its own over the parent's memory (vfork), started by
+// cabi_spawn.xo's export, which imports this module (proc.xo cannot be
+// imported back: an import cycle).
+use native/llrt/heapblk
+use native/llrt/linux
+use native/rt
+
+// proc.xo's FD_NULL, FD_INHERIT and FD_DUP_OUT: a standard stream to
+// /dev/null, inherited, or standard output's
+const FD_NULL = -1
+const FD_INHERIT = -2
+const FD_DUP_OUT = -3
+
+// vfork's record (spawn_child's argument): child's 11 arguments (words
+// 0 to 10), the full signal set (at 88), the parent's mask (at 96), a
+// queried sigaction (32 bytes at 104), then the child's stack (VF_STACK)
+const VF_SET = 88
+const VF_OLD = 96
+const VF_Q = 104
+const VF_HDR = 192
+const VF_STACK = 65536
+
+/// spawn_linux's child on Linux as Go's syscall.forkExec and the C library's posix_spawn start it:
+/// clone with CLONE_VM | CLONE_VFORK | SIGCHLD, the child on a stack of
+/// its own running spawn_child (cabi_spawn.xo) over the parent's memory
+/// while the calling thread waits for its exec or exit. A fork copies the
+/// page tables, a cost that grows with the parent's memory (amd64, 300
+/// children: 171 ms at no heap, 583 ms at 64 MB; vfork 150 ms at both;
+/// notes/xo-4c/t705). Every signal stays blocked across the clone, so no
+/// handler runs in the child before spawn_child resets them. The pid in
+/// the parent (the child never returns here), or the negative errno.
+pub fn vfork(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, errf: Int, b: Int, wr: Int, group: Bool, ctty: Int) -> Int {
+  let a = rt.heap_large(VF_HDR + VF_STACK)
+  rt.mem_store(a, 0, file, 8)
+  rt.mem_store(a, 8, dir, 8)
+  rt.mem_store(a, 16, argv, 8)
+  rt.mem_store(a, 24, envp, 8)
+  rt.mem_store(a, 32, inf, 8)
+  rt.mem_store(a, 40, outf, 8)
+  rt.mem_store(a, 48, errf, 8)
+  rt.mem_store(a, 56, b, 8)
+  rt.mem_store(a, 64, wr, 8)
+  rt.mem_store(a, 72, if group { 1 } else { 0 }, 8)
+  rt.mem_store(a, 80, ctty, 8)
+  rt.mem_store(a, VF_SET, -1, 8)
+  // the child's first words: the function and its argument, 16 aligned
+  let sp = ((a + VF_HDR + VF_STACK) & -16) - 16
+  rt.mem_store(sp, 0, rt.fn_addr("spawn_child"), 8)
+  rt.mem_store(sp, 8, a, 8)
+  // SIG_SETMASK of every signal, the old mask kept
+  let _b = linux.rt_sigprocmask(2, a + VF_SET, a + VF_OLD)
+  // CLONE_VM 256, CLONE_VFORK 16384, SIGCHLD 17
+  let pid = rt.sys_clone(256 | 16384 | 17, sp, 0, 0)
+  let _r = linux.rt_sigprocmask(2, a + VF_OLD, 0)
+  heapblk.release(a)
+  pid
+}
+
+/// vfork's child (spawn_child, cabi_spawn.xo) over its record a: every
+/// signal with a handler back to SIG_DFL (one ignored stays ignored, as
+/// across an exec; a handler would run on the parent's memory), then
+/// child, which unblocks them, and never returns.
+pub fn vfork_child(a: Int) {
+  let q = a + VF_Q
+  let b = rt.mem_load(a, 56, 8)
+  var sig = 1
+  while sig < 65 {
+    if sig != 9 && sig != 19 && linux.rt_sigaction(sig, 0, q) == 0 && rt.mem_load(q, 0, 8) > 1 {
+      // b + 8: a zeroed sigaction, SIG_DFL
+      let _d = linux.rt_sigaction(sig, b + 8, 0)
+    }
+    sig = sig + 1
+  }
+  // no allocation here: the heap is the parent's
+  child(rt.mem_load(a, 0, 8), rt.mem_load(a, 8, 8), rt.mem_load(a, 16, 8), rt.mem_load(a, 24, 8), rt.mem_load(a, 32, 8), rt.mem_load(a, 40, 8), rt.mem_load(a, 48, 8), b, rt.mem_load(a, 64, 8), rt.mem_load(a, 72, 8) != 0, rt.mem_load(a, 80, 8))
+}
+
+/// The child of spawn_linux: system calls only, then execve; on failure
+/// writes the errno to wr and exits 127. Never returns. With group it
+/// first leads a process group of its own (setpgid(0, 0), as Go's
+/// SysProcAttr.Setpgid), so the group exists before spawn returns. With
+/// a pty slave ctty (not -1) it leads a new session instead, with ctty as
+/// its controlling terminal (Setsid, Setctty; TIOCSCTTY 0x540e, FreeBSD's
+/// 0x20007461).
+pub fn child(file: Int, dir: Int, argv: Int, envp: Int, inf: Int, outf: Int, errf: Int, b: Int, wr: Int, group: Bool, ctty: Int) {
+  // default signal handlers for SIGPIPE, SIGINT, SIGTERM; an empty mask
+  if target.os == TargetOs.FreeBSD {
+    // sigaction(2) 416 (a zeroed struct sigaction is SIG_DFL there too)
+    // and sigprocmask(2) 340 with SIG_SETMASK 3 over the 16 zero bytes at
+    // 40 (the errno word at 48 is still 0 here)
+    let _p = rt.sys6(416, 13, b + 8, 0, 0, 0, 0)
+    let _i = rt.sys6(416, 2, b + 8, 0, 0, 0, 0)
+    let _t = rt.sys6(416, 15, b + 8, 0, 0, 0, 0)
+    let _m = rt.sys6(340, 3, b + 40, 0, 0, 0, 0)
+  } else {
+    let _p = linux.rt_sigaction(13, b + 8, 0)
+    let _i = linux.rt_sigaction(2, b + 8, 0)
+    let _t = linux.rt_sigaction(15, b + 8, 0)
+    let _m = linux.rt_sigprocmask(2, b + 40, 0)
+  }
+  var e = 0
+  if ctty >= 0 {
+    var r = linux.setsid()
+    if r >= 0 {
+      r = linux.ioctl(ctty, if target.os == TargetOs.FreeBSD { 536900705 } else { 21518 }, 0)
+    }
+    if r < 0 {
+      e = -r
+    }
+  } else if group {
+    let r = linux.setpgid(0, 0)
+    if r < 0 {
+      e = -r
+    }
+  }
+  if e == 0 {
+    e = child_fd(inf, 0, b)
+  }
+  if e == 0 {
+    e = child_fd(outf, 1, b)
+  }
+  if e == 0 {
+    e = child_fd(errf, 2, b)
+  }
+  // Linux reads the master's end (EIO) while no descriptor holds the
+  // slave, and the controlling terminal alone is none: with the streams
+  // elsewhere (Attach.ControllingOnly) the slave stays open across the
+  // exec, as Go's Setctty keeps Ctty among the child's descriptors
+  // (gotchas/pty-darwin-master-and-ctty.md)
+  if e == 0 && ctty >= 0 && inf != ctty {
+    let r = linux.set_fd_flags(ctty, 0)
+    if r < 0 {
+      e = -r
+    }
+  }
+  if e == 0 && dir != 0 {
+    let r = linux.chdir_at(dir)
+    if r < 0 {
+      e = -r
+    }
+  }
+  if e == 0 {
+    e = -linux.execve(file, argv, envp)
+  }
+  rt.mem_store(b, 48, e, 4)
+  let _w = linux.write_at(wr, b + 48, 4)
+  let _x = linux.exit_group(127)
+}
+
+/// Standard stream k of the child from fd (or FD_*): 0, or the errno.
+fn child_fd(fd: Int, k: Int, b: Int) -> Int {
+  if fd == FD_INHERIT {
+    return 0
+  }
+  var src = fd
+  if fd == FD_NULL {
+    src = linux.open_at(b + 56, if k == 0 { linux.O_RDONLY } else { linux.O_WRONLY })
+    if src < 0 {
+      return -src
+    }
+  } else if fd == FD_DUP_OUT {
+    src = 1
+  }
+  if src == k {
+    // dup3 refuses one descriptor twice: clear its close on exec flag
+    let r = linux.set_fd_flags(k, 0)
+    return if r < 0 { -r } else { 0 }
+  }
+  let r = linux.dup3(src, k, 0)
+  return if r < 0 { -r } else { 0 }
+}

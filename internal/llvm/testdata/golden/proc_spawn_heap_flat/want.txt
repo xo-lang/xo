@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+spawn flat over the heap
+heap 31999999
+--- stderr

@@ -1,0 +1,13 @@
+// The C ABI export of a child's spawn on Linux (decisions 0204, 0207;
+// task #705): like cabi.xo, its top level function is called as
+// xo_x_<name>, here by the clone trampoline (rt.sys_clone) that
+// spawnchild.xo vfork starts. proc.xo imports this module, so every
+// program that may spawn builds it, including one that runs a command
+// through the prelude's os.proc.run alone, which does not build
+// cabi_proc.
+use native/llrt/spawnchild
+
+/// The child of spawnchild.xo vfork (its rt.fn_addr), on its own stack
+/// over the parent's memory: the record's arguments to spawnchild.child,
+/// which execs or exits and never returns.
+fn spawn_child(a: Int) { spawnchild.vfork_child(a) }

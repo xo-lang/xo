@@ -1,5 +1,16 @@
 # std/pty changes
 
+## 2026-11-22: perf: Linux starts a child without copying the parent's page tables
+
+- Kind: perf
+- Commit: this commit
+- Found by: task #705 (std/pty's spawn row, 1.096 of creack/pty on host 2; in a C bench on linux/amd64 fork costs grow with the heap: 171 to 596 ms for 300 children from 0 to 64 MB, vfork about 150 ms at every size)
+- Go reference: Go's syscall.forkExec on Linux (CLONE_VFORK|CLONE_VM)
+- Test: golden proc_spawn_heap_flat (100 children before and after a 256 MB heap; fails on the fork build: 19 to 20 ms then 100 to 107 ms on host 2); the proc, pty, cmd and signal goldens on linux/arm64 and linux/amd64
+- Shipped in: not yet released
+
+The native runtime's Linux spawn (std/native/llrt/spawnchild.xo, used by `os.proc` and `pty.start`) clones the child with CLONE_VM|CLONE_VFORK on its own 64 KiB stack, every signal blocked across the clone and handled signals reset in the child before exec. `xo bench --ab` on linux/arm64 host 1, golden proc_spawn_heap_flat: wall 0.714 (232.2 to 165.7 ms), CPU 0.69. On linux/amd64 300 pty spawns went from 224 to 232 ms to 194 to 199 ms, against creack/pty's 199 to 203 ms.
+
 ## 2026-11-22: fix: tasks opening and closing ptys at once no longer close each other's descriptors (native backend)
 
 - Kind: fix
