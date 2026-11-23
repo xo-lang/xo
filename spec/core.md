@@ -4415,7 +4415,8 @@ call and its result, plus scheduler decisions.
   `Fs` by path (read, write, stat, exists, read_dir, walk, rename,
   remove, remove_all, create_dir_all, create_temp, copy, mode, set_mode,
   set_modified, symlink, read_link, disk_usage, append, and `lock` and
-  `try_lock`: a replay locks no file); open files
+  `try_lock`: a replay locks no file; `read_mapped`, `hard_link`,
+  `same_file`, `create_temp_dir`, `write_atomic`); open files
   (`Fs.open`, `create`, `open_append`, `open_rw`, `create_new`, and a
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
@@ -4426,7 +4427,11 @@ call and its result, plus scheduler decisions.
   place, so a server recorded until it is stopped and a client's
   exchanges replay offline, with no handshake. Not in a replay: what a
   handshake negotiated beyond its version and protocol (`tls_state` is
-  empty there). Not yet checked: std/tls's own connections.
+  empty there). The recorder's own variables (`XO_RECORD`,
+  `XO_REPLAY`) are not in the program's environment nor a child's. Not
+  yet: std/tls's own connections, std/pty, std/dns's record lookups,
+  and what a child writes to the standard output it inherits (it is in
+  the recording's output, not in a replay's).
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner
   2026-11-22): from the moment the program makes it no line written
   holds its value, and the end of the run redacts the lines written

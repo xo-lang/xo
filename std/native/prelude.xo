@@ -4437,9 +4437,26 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read {
     return fs.read(path)
   }
   let op = fs_check(fs, path, false)?
+  // recorded and replayed as a read (fxrec.xo; decision 0350 stage 4):
+  // a replay maps nothing
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.read_mapped", "[${fxrec.j_str(path)}]", "")
+    let st = fxrec.r_read_st(r)
+    if st != 0 {
+      return Err(fs_err(st, path))
+    }
+    return fxrec.r_read(r)
+  }
   let l = sysio.fs_read_mapped(op)
   if l.len() == 0 {
-    return Err(fs_err(sysio.status(), path))
+    let st = sysio.status()
+    if fxrec.recording() {
+      fxrec.add("fs.read_mapped", "[${fxrec.j_str(path)}]", fxrec.j_read(b"", st, ""), "")
+    }
+    return Err(fs_err(st, path))
+  }
+  if fxrec.recording() {
+    fxrec.add("fs.read_mapped", "[${fxrec.j_str(path)}]", fxrec.j_read(l[0], 0, ""), "")
   }
   l[0]
 }
@@ -4536,7 +4553,16 @@ fn hard_link(fs: Fs, existing: Str, link: Str) -> () ! FsErr uses fs.write {
   }
   let ot = fs_check(fs, existing, false)?
   let ol = fs_check(fs, link, true)?
-  let st = fsops.link(ot, ol, link)
+  let fa = "[${fxrec.j_str(existing)},${fxrec.j_str(link)}]"
+  var st = 0
+  if fxrec.replaying() {
+    st = fxrec.next_st("fs.hard_link", fa)
+  } else {
+    st = fsops.link(ot, ol, link)
+    if fxrec.recording() {
+      fxrec.add_st("fs.hard_link", fa, st)
+    }
+  }
   if st != 0 {
     return Err(fs_err(st, link))
   }
@@ -4558,15 +4584,35 @@ fn same_file(fs: Fs, a: Str, b: Str) -> Bool ! FsErr uses fs.read {
   }
   let oa = fs_check(fs, a, false)?
   let ob = fs_check(fs, b, false)?
-  let ia = fsops.file_id(oa, a)
+  let (ia, sa) = file_id_fx(oa, a)
   if ia.len() == 0 {
-    return Err(fs_err(sysio.status(), a))
+    return Err(fs_err(sa, a))
   }
-  let ib = fsops.file_id(ob, b)
+  let (ib, sb) = file_id_fx(ob, b)
   if ib.len() == 0 {
-    return Err(fs_err(sysio.status(), b))
+    return Err(fs_err(sb, b))
   }
   ia[0] == ib[0] && ia[1] == ib[1]
+}
+
+/// A file's identity (fsops.file_id: its device and its number, none
+/// with the status on a failure), recorded and replayed (fxrec.xo): a
+/// replay asks the file system nothing.
+fn file_id_fx(op: Str, x: Str) -> (List[Int], Int) {
+  if fxrec.replaying() {
+    let v = fxrec.r_ints(fxrec.next("fs.file_id", "[${fxrec.j_str(x)}]", ""))
+    let st = v.get(0) ?? 2
+    if st != 0 || v.len() < 3 {
+      return ([], st)
+    }
+    return ([v[1], v[2]], 0)
+  }
+  let id = fsops.file_id(op, x)
+  let st = if id.len() == 0 { sysio.status() } else { 0 }
+  if fxrec.recording() {
+    fxrec.add("fs.file_id", "[${fxrec.j_str(x)}]", if id.len() < 2 { "[${st}]" } else { "[0,${id[0]},${id[1]}]" }, "")
+  }
+  (id, st)
 }
 
 fn look_path(env: Env, fs: Fs, name: Str) -> Str ! ProcErr uses (env, fs.read) {
@@ -4656,9 +4702,24 @@ fn create_temp_dir(fs: Fs, dir: Str, prefix: Str) -> Str ! FsErr uses fs {
     return Err(FsErr.Exists(path: dir))
   }
   let op = fs_check(fs, dir, true)?
-  let name = fspath.create_temp_dir(op, prefix, dir)
+  // the name the system's generator gave is the recording's (fxrec.xo):
+  // a replay makes no directory
+  let fa = "[${fxrec.j_str(dir)},${fxrec.j_str(prefix)}]"
+  var name = ""
+  var nst = 0
+  if fxrec.replaying() {
+    let r = fxrec.next("fs.create_temp_dir", fa, "")
+    nst = fxrec.r_list_st(r)
+    name = fxrec.r_list(r).get(0) ?? ""
+  } else {
+    name = fspath.create_temp_dir(op, prefix, dir)
+    nst = if name == "" { sysio.status() } else { 0 }
+    if fxrec.recording() {
+      fxrec.add("fs.create_temp_dir", fa, fxrec.j_list(if name == "" { [] } else { [name] }, nst), "")
+    }
+  }
   if name == "" {
-    return Err(fs_err(sysio.status(), dir))
+    return Err(fs_err(nst, dir))
   }
   // os.MkdirTemp joins without cleaning
   var full = op + "/" + name
@@ -4708,7 +4769,16 @@ fn fs_sync_path(f: Fs, p: Str, dir: Bool) -> () ! FsErr {
     return
   }
   let op = fs_check(f, p, true)?
-  let st = fsops.sync_path(op, dir)
+  let fa = "[${fxrec.j_str(p)},${if dir { 1 } else { 0 }}]"
+  var st = 0
+  if fxrec.replaying() {
+    st = fxrec.next_st("fs.sync_path", fa)
+  } else {
+    st = fsops.sync_path(op, dir)
+    if fxrec.recording() {
+      fxrec.add_st("fs.sync_path", fa, st)
+    }
+  }
   // not found: p was just written through f, so f is not the OS's (a
   // test's MemFs, whose value has the real Fs's shape, and calls between
   // native prelude functions are not routed to testing's memfs_*): there

@@ -11,6 +11,7 @@ use std/http
 use std/task
 use std/tls
 use std/websocket
+use native/llrt/fxrec
 use native/rt
 use native/http as nhttp
 use native/rthttp
@@ -18,7 +19,6 @@ use native/llrt/raw
 use native/llrt/hconn
 use native/llrt/poll
 use native/llrt/http1
-use native/llrt/rand as llrand
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -311,7 +311,7 @@ fn (c: WsConn) write_frame_fin(op: Int, data: Bytes, fin: Bool, rsv1: Bool = fal
     if c.server {
       rt.mem_copy(a + hl, raw.bytes_addr(data), n)
     } else {
-      let kb = llrand.next_bytes(4)
+      let kb = fxrec.rand_bytes(4)
       let k = rt.mem_load(raw.bytes_addr(kb), 0, 4)
       raw.alive(kb)
       rt.mem_store(a, hl, k, 4)
@@ -1134,7 +1134,7 @@ fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str] = 
       Err(e) => return Err(websocket.WsErr.Net(err: e))
     }
   }
-  let key = base64.encode(llrand.next_bytes(16))
+  let key = base64.encode(fxrec.rand_bytes(16))
   var req = "GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n"
   if !protocols.is_empty() {
     req = req + "Sec-WebSocket-Protocol: ${protocols.join(", ")}\r\n"

@@ -207,6 +207,42 @@ fn look_path(l: Int, cmd: Str) -> Str {
   ""
 }
 
+/// envp without the variables that tell an Xo program to record or to
+/// replay (XO_RECORD, XO_RECORD_BUILD, XO_REPLAY; fxrec.xo), as a new
+/// NULL ended array the caller releases, or 0 when this process has
+/// none of them set (the usual case: nothing is copied).
+fn fx_env(envp: Int) -> Int {
+  if envp == 0 || (process.env_real_at("XO_RECORD") == 0 && process.env_real_at("XO_REPLAY") == 0 && process.env_real_at("XO_RECORD_BUILD") == 0) {
+    return 0
+  }
+  var n = 0
+  while rt.mem_load(envp, 8 * n, 8) != 0 {
+    n += 1
+  }
+  let out = rt.heap_large(8 * (n + 1)) - 8
+  var k = 0
+  for i in 0..n {
+    let e = rt.mem_load(envp, 8 * i, 8)
+    if !(fx_var(e, "XO_RECORD=") || fx_var(e, "XO_RECORD_BUILD=") || fx_var(e, "XO_REPLAY=")) {
+      rt.mem_store(out, 8 * k, e, 8)
+      k += 1
+    }
+  }
+  rt.mem_store(out, 8 * k, 0, 8)
+  out
+}
+
+/// Whether the C string at e starts with pre.
+fn fx_var(e: Int, pre: Str) -> Bool {
+  let p = raw.data(pre)
+  for i in 0..pre.len() {
+    if rt.mem_load(e, i, 1) != rt.mem_load(p, i, 1) {
+      return false
+    }
+  }
+  true
+}
+
 /// Starts the command named by the C string name (argv and envp the C's
 /// NULL ended arrays, envp 0 for the program's environment; dir 0 for
 /// the program's) with standard streams inf, outf, errf (descriptors or
@@ -246,10 +282,18 @@ pub fn start(name: Int, dir: Int, argv: Int, envp0: Int, inf: Int, outf: Int, er
     // the program's output so far comes first
     stdio.flush()
   }
-  let envp = if envp0 == 0 { process.environ_addr() } else { envp0 }
+  let envp1 = if envp0 == 0 { process.environ_addr() } else { envp0 }
+  // a recording's or a replay's own variables stay with this process: a
+  // child that is an Xo program would record into the same file
+  // (emptying it) or replay this program's trace
+  let kept = fx_env(envp1)
+  let envp = if kept != 0 { kept } else { envp1 }
   let zfile = file + "\u{0}"
   let (pid, e) = if l == 2 && ctty >= 0 { spawn_darwin_pty(raw.data(zfile), dir, argv, envp, inf, outf, errf, ctty) } else if l == 2 { spawn_darwin(raw.data(zfile), dir, argv, envp, inf, outf, errf, group) } else { spawn_linux(raw.data(zfile), dir, argv, envp, inf, outf, errf, group, ctty) }
   let _k = zfile.len()
+  if kept != 0 {
+    rt.heap_release(kept)
+  }
   if e == 2 {
     rt.mem_store(res, 8, c_owned(nm), 8)
     return 49

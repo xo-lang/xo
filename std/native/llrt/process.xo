@@ -301,6 +301,43 @@ pub fn env_real(name: Str) -> List[Str] {
 /// environment variable name, or 0 when it is not set: env_real with no
 /// allocation (the C entry's leak check reads XO_LEAKCHECK after the
 /// count would see a new block).
+/// Takes the variable name out of the process's own environment (its
+/// value's bytes stay where env_real_at found them): fxrec.xo hides the
+/// recorder's variables once it has read them, so the program does not
+/// see them in env.vars (a recording has XO_RECORD, its replay
+/// XO_REPLAY: the lists differed) and no child inherits them.
+pub fn env_hide(name: Str) {
+  let envp = rt.mem_load(rt.static_word(WORDS), ENVP, 8)
+  if envp == 0 {
+    return
+  }
+  let fold = fold_case()
+  let p = raw.data(name)
+  let n = name.len()
+  var k = 0
+  var found = false
+  while true {
+    let e = rt.mem_load(envp, 8 * k, 8)
+    if e == 0 {
+      break
+    }
+    if !found && entry_is(e, p, n, fold) {
+      found = true
+    }
+    if found {
+      rt.mem_store(envp, 8 * k, rt.mem_load(envp, 8 * (k + 1), 8), 8)
+      if rt.mem_load(envp, 8 * k, 8) == 0 {
+        break
+      }
+    }
+    k = k.wrapping_add(1)
+  }
+  if found {
+    // the index is made again at the next lookup
+    rt.slot_store[Int](envix.word(), 0, 0, 2)
+  }
+}
+
 pub fn env_real_at(name: Str) -> Int {
   let envp = rt.mem_load(rt.static_word(WORDS), ENVP, 8)
   if envp == 0 {

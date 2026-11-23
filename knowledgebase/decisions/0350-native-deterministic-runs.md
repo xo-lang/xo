@@ -443,13 +443,35 @@ means the Go backend until every effect is recorded.
   is the task's own now (fxrec.made, the tasks' table)
   (TestRecordReplayNativeReadEndsAfterWait: no conn.read effect
   before).
-- Left, from that sweep: std/tls's own connections (tlsio's handle
-  API; 7 goldens crash or diverge in a replay), a WebSocket's hand-over
-  (2), Fs.hard_link and mapped reads (2), a child that writes to the
-  inherited standard output and std/dns's record lookups (the replay's
-  output differs), an idle ping's timing, http's tls_state, a trace
-  line that is not JSON (native_trace_raw); then the whole 866 on a
-  host, then the default (stage 5). Crash bundles, XO_RING,
+- More from the sweep (2026-11-23; a second sample of 138 goldens: 121
+  identical, p725/sweepB-result.txt):
+  - The recorder's own variables. A child that was an Xo program built
+    to record opened the same XO_RECORD file and emptied it (two
+    goldens: "not an Xo trace", a run of NUL bytes), and env.vars showed
+    XO_RECORD in a recording and XO_REPLAY in its replay, so a command
+    given the program's environment differed. fxrec hides XO_RECORD,
+    XO_RECORD_BUILD and XO_REPLAY from the process's environment once
+    it has read them (process.env_hide), and proc.xo start drops them
+    from a child's (TestRecordNativeChildEnv).
+  - The runtime's own entropy where a peer or the program sees it: a
+    WebSocket's handshake key and masks, a multipart boundary, a SCRAM
+    nonce draw through fxrec.rand_bytes (`rand.bytes`). A replayed
+    WebSocket dial failed with "bad handshake": its new key did not
+    match the recorded accept. A TLS handshake's draws are not recorded.
+  - Fs: read_mapped (`fs.read_mapped`), hard_link (`fs.hard_link`),
+    same_file (`fs.file_id`), create_temp_dir, write_atomic's sync
+    (`fs.sync_path`); and the system's text of an Io failure goes with
+    its effect (member "m": a replay showed "s.txt: " for "s.txt:
+    invalid argument") (TestRecordReplayNativeFsMore, its directory
+    removed before the replay).
+  - A failed TLS verification's certificates are part of `hc.tls`.
+- Left, from the sweeps: std/tls's own connections (tlsio's handle
+  API; 13 goldens crash in a replay, and a verify hook is not called),
+  a child that writes to the inherited standard output (not in a
+  replay's output), std/dns's record lookups, std/pty, http's
+  tls_state, the client trace's events, two HTTP/2 timings
+  (http_h2_config, http_idle_ping_dead); then the whole 866 on a host,
+  then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
 ### Stage 2 as built (2026-10-23)

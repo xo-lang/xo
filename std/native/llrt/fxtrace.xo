@@ -37,6 +37,10 @@ pub struct Effect {
   a: Str
   r: Str
   at: Str
+  /// the system's text of a file system call's Io failure ("invalid
+  /// argument"): the status alone does not carry it, and FsErr.Io shows
+  /// it. "" for none.
+  m: Str = ""
 }
 
 /// A trace read back: the header's line, the effects in order, the pick
@@ -94,6 +98,10 @@ pub fn effect_line(e: Effect) -> Str {
   if !e.at.is_empty() {
     out += ",\"at\":"
     out = jsontext.append_str(out, e.at)
+  }
+  if !e.m.is_empty() {
+    out += ",\"m\":"
+    out = jsontext.append_str(out, e.m)
   }
   out + "}"
 }
@@ -294,7 +302,7 @@ pub fn read(src: Str) -> Trace ! Str {
       if n != effects.len() + 1 {
         return Err("line ${ln}: effect ${n} where effect ${effects.len() + 1} is expected")
       }
-      effects.push(Effect{n: n, t: t, op: unquote(op), a: member(ms, "a"), r: member(ms, "r"), at: unquote(member(ms, "at"))})
+      effects.push(Effect{n: n, t: t, op: unquote(op), a: member(ms, "a"), r: member(ms, "r"), at: unquote(member(ms, "at")), m: unquote(member(ms, "m"))})
       continue
     }
     let s = member(ms, "s")

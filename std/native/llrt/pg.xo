@@ -12,8 +12,8 @@
 // pgconn v5.12.0's WaitForNotification and OnNotice). Not yet: binary COPY.
 use std/sql
 use std/tls
+use native/llrt/fxrec
 use native/llrt/pgwire
-use native/llrt/rand
 use native/llrt/netconn
 use native/llrt/netwasi
 use native/rt
@@ -460,7 +460,7 @@ fn (p: PgConn) cancel() uses net.dial {
 /// The nonce of a SCRAM exchange: 18 random bytes as base64, as pgconn's
 /// clientNonceLen (the runtime's generator, seeded in tests; no Rand
 /// capability is passed to a driver).
-fn nonce() -> Str { rand.next_bytes(18).to_base64() }
+fn nonce() -> Str { fxrec.rand_bytes(18).to_base64() }
 
 fn handshake(p: PgConn, cfg: Config) -> () ! sql.SqlErr uses net.dial {
   var params = [("user", cfg.user), ("database", cfg.database), ("client_encoding", "UTF8"), ("TimeZone", "UTC"), ("DateStyle", "ISO")]

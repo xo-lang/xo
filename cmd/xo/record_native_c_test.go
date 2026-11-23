@@ -833,3 +833,104 @@ func TestRecordReplayNativeCallWaitingAtEnd(t *testing.T) {
 		t.Fatalf("replay: exit %d\n%s%s", rcode, rep, repErr)
 	}
 }
+
+// TestRecordNativeChildEnv: a recording's own variables are not handed
+// to the children it starts (task #725). A child that was an Xo program
+// built to record opened the same XO_RECORD file and emptied it: the
+// parent's trace came out as the child's, or with a run of NUL bytes in
+// it (two goldens of a sweep: "not an Xo trace", "line 683: not a JSON
+// object").
+func TestRecordNativeChildEnv(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	code, rec, trace, rcode, rep, repErr := recordReplayNative(t, "childenv", `fn main(os: Os) ! {
+  let out = os.proc.cmd("sh", ["-c", "echo record [$XO_RECORD] build [$XO_RECORD_BUILD] replay [$XO_REPLAY]"]).output()?
+  os.stdio.println((out.stdout.to_str() ?? "?").trim())
+  os.stdio.println("the program's own: ${os.env.get("XO_RECORD") is None} ${os.env.vars().get("XO_REPLAY") is None}")
+}
+`)
+	if code != 0 || rec != "record [] build [] replay []\nthe program's own: true true\n" {
+		t.Fatalf("the recording: exit %d\n%s%s", code, rec, trace)
+	}
+	if rcode != 0 || rep != rec || !strings.Contains(repErr, "xo replay: identical run: exit status 0") {
+		t.Fatalf("replay: exit %d\n%s%s", rcode, rep, repErr)
+	}
+}
+
+// TestRecordReplayNativeFsMore: the file system calls a sweep of the
+// goldens found unrecorded replay from the trace (task #725): a
+// temporary directory's name, a hard link, same_file, a mapped read, an
+// atomic write, a directory's entries and a walk. The directory is
+// removed before the replay, so a call that reaches the file system
+// fails there.
+func TestRecordReplayNativeFsMore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	setenv(t, "DIR_725P", work)
+	src := filepath.Join(dir, "fsmore")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `fn main(os: Os) ! {
+  let out = os.stdio
+  let base = os.fs.sub(os.env.get("DIR_725P").or_fault("set by the test"))
+  let d = create_temp_dir(base, ".", "probe-")?
+  out.println("temp ${d}")
+  let root = base.sub(d)
+  root.write("f.txt", b"hello")?
+  root.write("g.txt", b"hello")?
+  hard_link(root, "f.txt", "h.txt")?
+  out.println("same f h ${same_file(root, "f.txt", "h.txt")?} f g ${same_file(root, "f.txt", "g.txt")?}")
+  out.println("mapped ${read_mapped(root, "f.txt")?.len()}")
+  write_atomic(root, "a.txt", b"atomic")?
+  out.println("atomic ${root.read_text("a.txt")?}")
+  out.println("entries ${read_dir_entries(root, ".")?.len()} walked ${walk_entries(root, ".")?.len()}")
+  out.println("or ${read_or(root, "none.txt", b"dflt")?.len()} ${read_text_or(root, "f.txt", "x")?}")
+  match hard_link(root, "g.txt", "h.txt") {
+    Ok(_) => out.println("linked over a name?")
+    Err(e) => out.println("link over a name: ${e}")
+  }
+  let f = root.open("f.txt")?
+  match f.seek(-5) {
+    Ok(n) => out.println("a seek before the start gave ${n}?")
+    Err(e) => out.println("seek: ${e}")
+  }
+  f.close()?
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "fsmore.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !strings.Contains(rec, "temp ") || !strings.Contains(rec, "same f h true f g false") || !strings.Contains(rec, "mapped 5") || !strings.Contains(rec, "atomic atomic") || !strings.Contains(rec, "or 4 hello") || !strings.Contains(rec, "link over a name: ") || !strings.Contains(rec, "seek: f.txt: invalid argument") {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0") {
+		t.Fatalf("replay: exit %d\n%srecorded:\n%s%s", code, out.String(), rec, errOut.String())
+	}
+}

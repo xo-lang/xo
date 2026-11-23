@@ -2200,7 +2200,12 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     if fxrec.replaying() {
       let l = fxrec.r_texts(fxrec.next("hc.tls", "[${fxrec.j_str(tls_host)}]", ""))
       let num = fn(k: Int) -> Int { fxrec.r_int(l.get(k) ?? "0") }
-      started = tlsio.Start{status: num(0), conn: 0, kind: num(1), msg: l.get(2) ?? "", why: tlsneg.Failure{verify: num(5) != 0, code: num(6), hint: l.get(7) ?? "", host: l.get(8) ?? ""}}
+      // the failure's certificates (public) follow the nine fields
+      var certs: List[Bytes] = []
+      for k in 9..l.len() {
+        certs.push(l[k].bytes())
+      }
+      started = tlsio.Start{status: num(0), conn: 0, kind: num(1), msg: l.get(2) ?? "", why: tlsneg.Failure{verify: num(5) != 0, code: num(6), hint: l.get(7) ?? "", host: l.get(8) ?? "", certs: certs}}
       tver = l.get(3) ?? ""
       talpn = l.get(4) ?? ""
     } else {
@@ -2211,7 +2216,11 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       }
       if fxrec.recording() {
         let w = started.why
-        fxrec.add("hc.tls", "[${fxrec.j_str(tls_host)}]", fxrec.j_texts(["${started.status}", "${started.kind}", started.msg, tver, talpn, if w.verify { "1" } else { "0" }, "${w.code}", w.hint, w.host]), "")
+        var fields = ["${started.status}", "${started.kind}", started.msg, tver, talpn, if w.verify { "1" } else { "0" }, "${w.code}", w.hint, w.host]
+        for der in w.certs {
+          fields.push(rt.rs_append_bytes("", der, 0, der.len(), 0))
+        }
+        fxrec.add("hc.tls", "[${fxrec.j_str(tls_host)}]", fxrec.j_texts(fields), "")
       }
     }
     trace_tls(tr, started, tver, talpn)

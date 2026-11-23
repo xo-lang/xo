@@ -21,6 +21,7 @@ use native/llrt/fxtrace
 use native/llrt/jsontext
 use native/llrt/linux
 use native/llrt/process
+use native/llrt/rand
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/stdio
@@ -204,6 +205,7 @@ fn start_replay() {
     return
   }
   let path = raw.str_at(p, raw.cstr_len(p))
+  process.env_hide("XO_REPLAY")
   let l = sysio.fs_read(path)
   if l.len() == 0 {
     die("xo replay: ${path} does not open\n")
@@ -303,6 +305,10 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
   }
   set_count(i + 1)
   det.reset_points()
+  if !e.m.is_empty() {
+    // the failure's text, where the caller's FsErr reads it
+    sysio.set_err(7, "", e.m)
+  }
   e.r
 }
 
@@ -603,6 +609,8 @@ pub fn start(seed: Int) {
   let b = process.env_real_at("XO_RECORD_BUILD")
   let build = if b == 0 { "" } else { raw.str_at(b, raw.cstr_len(b)) }
   // the program's arguments, without its name (process.args)
+  process.env_hide("XO_RECORD")
+  process.env_hide("XO_RECORD_BUILD")
   let head = fxtrace.header_line(process.args(), build, seed, target_text())
   keep(rt.static_word(W_FILE), [path, "${head.find(fxtrace.NOT_REDACTED) ?? -1}"])
   put(head)
@@ -637,7 +645,11 @@ pub fn add(op: Str, a: Str, r: Str, at: Str) {
       keep(rt.static_word(W_ENVS), l)
     }
   }
-  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: op, a: a, r: r, at: where}))
+  // a file system call's Io failure keeps the system's text beside its
+  // status (FsErr.Io's message: a replay showed "s.txt: " for the
+  // recording's "s.txt: invalid argument")
+  let m = if (op.starts_with("fs.") || op.starts_with("file.")) && r.contains("7") && sysio.status() == 7 { sysio.msg()[1] } else { "" }
+  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: op, a: a, r: r, at: where, m: m}))
 }
 
 /// The list kept at the static word whose address is w, empty for none.
@@ -692,6 +704,25 @@ pub fn ffi_get_str(r: Str, k: Int) -> Str {
 /// A recording's results so far with the text or bytes v added.
 pub fn ffi_r_str(acc: Str, v: Str) -> Str {
   jsontext.append_b64(acc + (if acc.is_empty() { "[" } else { "," }), v.bytes())
+}
+
+/// n bytes of the system's entropy for the runtime's own use where the
+/// program can see them or a peer answers to them (a WebSocket's
+/// handshake key and masks, a multipart boundary, a SCRAM nonce):
+/// recorded and replayed as `rand.bytes`, like the Rand capability's.
+/// Left unrecorded, a replay drew other bytes: a WebSocket client's key
+/// no longer matched the recorded server's accept, and its dial failed
+/// with "bad handshake". Not for a TLS handshake's draws (std/http's is
+/// not run in a replay).
+pub fn rand_bytes(n: Int) -> Bytes {
+  if replaying() {
+    return r_b64(next("rand.bytes", "[${n}]", ""))
+  }
+  let b = rand.next_bytes(n)
+  if recording() {
+    add("rand.bytes", "[${n}]", j_b64(b), "")
+  }
+  b
 }
 
 /// The program made a Secret of v (compiler/ssa call.xo, a deterministic

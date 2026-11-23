@@ -13,6 +13,7 @@ use std/log
 use std/task
 use std/tls
 use std/x509
+use native/llrt/fxrec
 use native/llrt/wasiworld
 use native/llrt/hconn
 use native/llrt/hserve
@@ -21,7 +22,6 @@ use native/llrt/h2srv
 use native/llrt/http1
 use native/llrt/http1w
 use native/llrt/hclient
-use native/llrt/rand as llrand
 use native/llrt/srvh2c
 use native/llrt/srvtls
 use native/llrt/tlsneg
@@ -2593,7 +2593,7 @@ fn sc_ext(name: Str) -> Str {
 
 /// multipart.Writer's boundary: 30 random bytes in hex.
 fn sc_boundary() -> Str {
-  let r = llrand.next_bytes(30)
+  let r = fxrec.rand_bytes(30)
   let d = "0123456789abcdef".bytes()
   var out = b""
   for c in r {
