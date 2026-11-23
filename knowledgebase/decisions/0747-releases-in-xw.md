@@ -133,6 +133,32 @@ Slice 1 (task #728, 2026-11-22), workstream release.xo:
 - The predicted time is the newest earlier release's pass of the same
   step (another VV's log).
 
+Slice 2 (task #728, 2026-11-22, workstream 9a3b618), release.xo and main.xo:
+
+- `xw rel run VERSION [STEP...] [--dry] [--force]` starts agent steps
+  detached under heavy.sh (bulk, darwin) as `lead-relVV-STEP`, so slice
+  1's status reads them and heavy.sh's end brings the usual xw job
+  message; it returns at once. With no STEP it starts every agent step
+  that is runnable, or stale with its needs done. A named owner or hand
+  step is refused with its command, a running one with its log, and one
+  whose needs are not done unless `--force`. Exit 0 all started, 1 one
+  refused, 2 usage.
+- Each step runs with bash in the release dir,
+  `~/xo-lead/notes/xo-publish/release-VERSION`, where the lead keeps the
+  release's scripts; the built-in table runs `bash STEP.sh` there for
+  every agent and hand step, so a release is its dir of step scripts.
+  The table line gains `[in=SPEC;SPEC...] [HEAVY_X=V...]` before the
+  `|`, and `{D}` is the release dir.
+- Input keys: `in=` names `file:PATH` (its sha256) or `git:DIR@REF` (the
+  commit); `xw rel run` writes them to `{D}/.xw/STEP.key` when the step
+  starts, and plan and status mark a pass stale ("input SPEC") when a
+  value changed since. Built in: bmem and prepare key the `v{V}` tag,
+  final and notarize `public-tag.txt`, verify `dist/SHA256SUMS`, notes
+  and site `NOTES.md`. Stale by time stays for the needs.
+- Bug fix: heavy.sh appends a rerun to the same log, and the state was
+  read from the first run in it; it now reads the last start line on
+  (test "release rows read the newest run ...").
+
 ## Consequences
 
 - The lead stops driving releases by hand. The runbook in toolchain.md
