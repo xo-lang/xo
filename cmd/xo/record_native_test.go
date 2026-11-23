@@ -235,19 +235,112 @@ func TestRecordReplayNativeSeed(t *testing.T) {
 			t.Errorf("seed %s: the trace has no picks, or the replay does not say it made them:\n%s", seed, errOut.String())
 		}
 		if seed == "5" {
-			// the same picks under another seed: the first one that differs is said
+			// the picks are followed, not drawn again: with another seed in
+			// the header the replay still makes the recorded picks (before
+			// they were forced this diverged at the first that differed)
 			other := filepath.Join(dir, "other.xotrace")
 			if err := os.WriteFile(other, []byte(strings.Replace(string(data), `"seed":5,`, `"seed":6,`, 1)), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			out.Reset()
 			errOut.Reset()
-			if code := run(t, []string{"replay", other}, &out, &errOut); code != 3 || !regexp.MustCompile(`diverged from other.xotrace after 0 effects: scheduling decision [0-9]+ differs: the scheduler picks task [0-9]+, the recording picked task [0-9]+`).MatchString(errOut.String()) {
-				t.Errorf("a trace whose picks are another seed's: exit %d, want 3 and the decision that differs\n%s", code, errOut.String())
+			if code := run(t, []string{"replay", other}, &out, &errOut); code != 0 || out.String() != rec {
+				t.Errorf("a trace with another seed in its header: exit %d, want the recorded interleaving (the picks are forced)\n%s\n%s", code, out.String(), errOut.String())
+			}
+			// a pick changed in the trace: the replay follows it to another
+			// task than the program can run, or to another output; either
+			// way it is not an identical run of this recording's output
+			lines := strings.Split(string(data), "\n")
+			for k, l := range lines {
+				if strings.HasPrefix(l, `{"s":"2"`) {
+					lines[k] = strings.Replace(l, `{"s":"2"`, `{"s":"99"`, 1)
+					break
+				}
+			}
+			bad := filepath.Join(dir, "bad.xotrace")
+			if err := os.WriteFile(bad, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			setenv(t, "XO_REPLAY_STALL_MS", "500")
+			out.Reset()
+			errOut.Reset()
+			if code := run(t, []string{"replay", bad}, &out, &errOut); code != 3 || !strings.Contains(errOut.String(), "the recording picked task 99, which is not ready after") {
+				t.Errorf("a trace that picks a task the program does not have: exit %d, want 3 and the task\n%s", code, errOut.String())
 			}
 		}
 	}
 	if len(outs) < 2 {
 		t.Fatalf("six seeds gave one interleaving: the test would pass whatever seed a replay took\n%v", outs)
+	}
+}
+
+// TestRecordReplayNativeTimer: a pick that the world outside decided is
+// made again in a replay. A task sleeps 15 ms beside one that works for
+// 80 ms with a scheduling point in every turn, so the sleeper is picked
+// part way through the worker; a replay answers the worker's clock from
+// the trace and is done in far less than 15 ms, so by its own choice it
+// never switches there. The trace keeps where each pick fell (the
+// effects before it and the scheduling points since) and the replay
+// yields there and waits for the recorded task (task #725: without it 8
+// of 8 replays ended `the program ended after 9 scheduling decisions;
+// the recording made 11`).
+func TestRecordReplayNativeTimer(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, "timer")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `fn main(os: Os) {
+  let ch = Chan[Int].new(cap: 1)
+  let n = Atomic[Int].new(0)
+  scope s {
+    s.spawn(fn() {
+      os.clock.sleep(15ms)
+      os.stdio.println("sleeper woke after ${n.get()} turns of the worker")
+    })
+    s.spawn(fn() {
+      let t0 = os.clock.now()
+      while os.clock.since(t0) < 80ms {
+        ch.send(1)
+        let _v = ch.recv()
+        let _c = n.add(1)
+      }
+      os.stdio.println("worker done after ${n.get()} turns")
+    })
+  }
+  os.stdio.println("done")
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "timer.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	m := regexp.MustCompile(`^sleeper woke after ([0-9]+) turns of the worker\nworker done after ([0-9]+) turns\ndone\n$`).FindStringSubmatch(rec)
+	if m == nil || m[1] == "0" || m[1] == m[2] {
+		t.Skipf("the sleeper did not wake part way through the worker in this recording, so it shows nothing:\n%s", rec)
+	}
+	data, _ := os.ReadFile(trace)
+	if !regexp.MustCompile(`\{"s":"[0-9]+","p":[0-9]+\}`).Match(data) {
+		t.Errorf("no pick in the trace says where it fell (`\"p\"`)")
+	}
+	for i := 0; i < 4; i++ {
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0 (") {
+			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
+		}
 	}
 }

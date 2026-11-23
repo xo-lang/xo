@@ -786,6 +786,14 @@ fn prof_finish() {
   }
 }
 
+/// Whether a replay's next recorded pick falls at this scheduling point
+/// (pool.xo det_point; fxrec.xo).
+fn fxrec_due(_a: Int, _b: Int) -> Int { if fxrec.due() { 1 } else { 0 } }
+
+/// The task a replay's next pick must be, 0 when the scheduler chooses
+/// (pool.xo find_work; fxrec.xo).
+fn fxrec_want(_a: Int, _b: Int) -> Int { fxrec.want() }
+
 /// A pick of the deterministic scheduler, for a recording (pool.xo
 /// find_work; fxrec.xo).
 fn fxrec_pick(id: Int, _b: Int) { fxrec.pick(id) }

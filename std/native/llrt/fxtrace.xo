@@ -46,6 +46,10 @@ pub struct Trace {
   header: Str
   effects: List[Effect]
   toks: List[Str]
+  /// The picks in order, three numbers each: the task, how many effects
+  /// came before it, and how many scheduling points the running task had
+  /// passed since the last effect or pick ("p", 0 when not kept).
+  picks: List[Int]
   end: Str
 }
 
@@ -102,6 +106,15 @@ pub fn sched_lines(toks: List[Str]) -> List[Str] {
     i = hi
   }
   out
+}
+
+/// One pick's line: the task, and the scheduling points the running task
+/// had passed since the last effect or pick (left out when 0).
+pub fn pick_line(id: Int, points: Int) -> Str {
+  if points == 0 {
+    return "{\"s\":\"${id}\"}"
+  }
+  "{\"s\":\"${id}\",\"p\":${points}}"
 }
 
 /// The end's line: the exit status and, when the run ended in an error
@@ -246,6 +259,7 @@ pub fn read(src: Str) -> Trace ! Str {
   var header = ""
   var effects: List[Effect] = []
   var toks: List[Str] = []
+  var picks: List[Int] = []
   var end = ""
   var ln = 0
   for line in src.split("\n") {
@@ -276,9 +290,17 @@ pub fn read(src: Str) -> Trace ! Str {
     }
     let s = member(ms, "s")
     if !s.is_empty() {
+      let p = text.parse_int(member(ms, "p")) ?? 0
       for tok in unquote(s).split(" ") {
         if !tok.is_empty() {
           toks.push(tok)
+          if let Some((id, run)) = pick_of(tok) {
+            for k in 0..run {
+              picks.push(id)
+              picks.push(effects.len())
+              picks.push(if k == 0 { p } else { 0 })
+            }
+          }
         }
       }
       continue
@@ -294,7 +316,7 @@ pub fn read(src: Str) -> Trace ! Str {
   if header.is_empty() {
     return Err("no header")
   }
-  Ok(Trace{header: header, effects: effects, toks: toks, end: end})
+  Ok(Trace{header: header, effects: effects, toks: toks, picks: picks, end: end})
 }
 
 fn skip_space(b: Bytes, i: Int) -> Int {

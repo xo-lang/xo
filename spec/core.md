@@ -4399,11 +4399,16 @@ call and its result, plus scheduler decisions.
   carries the place in the program that made it (`"at":"main.xo:12"`)
   and its task's number (`"t"`: tasks are numbered in spawn order). A
   replay runs on the recording's seed; the trace keeps each scheduling
-  decision, the task picked (`{"s":"2*4"}`: task 2 four times), and a
-  replay checks its own against them: `scheduling decision N differs:
-  the scheduler picks task A, the recording picked task B`, status 3. So
-  a program whose tasks meet through channels, mutexes and atomics
-  replays its interleaving.
+  decision where it happened among the effects, the task picked and,
+  when the running task yielded at a scheduling point, how many points
+  it had passed since the last effect or pick (`{"s":"2","p":3}`). A
+  replay makes the same decisions at the same points: it yields where
+  the recording did and runs the task the recording ran, waiting for it
+  when it is not ready yet (a sleeper whose timer has not fired), so an
+  interleaving that the clock decided is replayed, not only one the
+  seed decided. A recorded task that never becomes ready is a
+  divergence after 30 s (`the recording picked task N, which is not
+  ready`), as is a switch at another effect than the recording's.
   Recorded so far: `Clock.now`; `Rand` (int, float, bool, bytes, and
   shuffle through them); `Env` (args, get, vars, program, hostname, and
   home through get); `Stdio` reads (read_line, read_bytes, read_all);
@@ -4414,9 +4419,9 @@ call and its result, plus scheduler decisions.
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: `Net`, `Proc`, and waits on
-  the world outside (`Clock.sleep`, timers: their picks are checked but
-  not yet forced), file locks, secrets' redaction, and `use c` calls. Until then no backend given still means the Go
+  program that uses them is not faithful: `Net`, `Proc`, file locks,
+  secrets' redaction, and `use c` calls. `Clock.sleep` waits again in
+  a replay (for the recorded task, not for the time). Until then no backend given still means the Go
   backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary

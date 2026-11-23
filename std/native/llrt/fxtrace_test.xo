@@ -91,3 +91,18 @@ test "elements splits an array's text into its values' texts" {
   expect(elements("{}") == None)
   expect(elements("[1") == None)
 }
+
+test "a pick's line says where it fell, and read gives each pick its task, the effects before it and its point" {
+  expect(pick_line(2, 0) == "{\"s\":\"2\"}")
+  expect(pick_line(7, 3) == "{\"s\":\"7\",\"p\":3}")
+  var text = header_line([], "", 1, "linux/arm64") + "\n"
+  text += pick_line(1, 2) + "\n"
+  text += effect_line(Effect{n: 1, t: 1, op: "clock.now", a: "", r: "5", at: ""}) + "\n"
+  text += pick_line(2, 0) + "\n"
+  // replay.go's runs, as parts 1 to 3a wrote them: no point kept
+  text += "{\"s\":\"3*2 t9\"}\n"
+  text += end_line(0, "") + "\n"
+  let tr = read(text).or_fault("a trace")
+  expect(tr.picks == [1, 0, 2, 2, 1, 0, 3, 1, 0, 3, 1, 0])
+  expect(tr.toks == ["1", "2", "3*2", "t9"])
+}

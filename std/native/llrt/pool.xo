@@ -1229,10 +1229,16 @@ pub fn find_work(p: Int, w: Int, spinning: Int) -> Int {
     // the network's ready fibers join the ready list (push), then the
     // seeded pick (decision 0350)
     let _n = np_poll(p, w, 0)
-    let x = det.pick()
-    // a recording keeps who was picked (fxrec.xo; decision 0350 stage 4)
-    // (through cabi.xo: fxrec.xo imports this module by way of stdio.xo)
-    if x != 0 && det.tracking() {
+    // a recording keeps who was picked, and a replay picks who the
+    // recording picked, waiting when that task is not ready yet (fxrec.xo,
+    // decision 0350 stage 4; through cabi.xo: fxrec.xo imports this module
+    // by way of stdio.xo)
+    if !det.tracking() {
+      return det.pick()
+    }
+    let want = rt.call_c2(rt.fn_addr("fxrec_want"), 0, 0)
+    let x = if want > 0 { det.pick_id(want) } else { det.pick() }
+    if x != 0 {
       let _k = rt.call_c2(rt.fn_addr("fxrec_pick"), det.id_of(x), 0)
     }
     return x
@@ -2733,8 +2739,30 @@ pub fn mutex_yield_always(p: Int) -> Bool { rt.slot_load(rt.mem_load(p, P_DLK, 8
 /// list and the seeded pick chooses who runs next (possibly itself).
 /// Nothing in other builds (det.built() is false there).
 pub fn det_point() {
-  if det.built() && det.ready() > 0 {
-    yield_now()
+  if det.built() {
+    if det.tracking() {
+      // a recording or a replay (fxrec.xo): the point is counted, and a
+      // replay yields exactly where the recording's next pick fell, not
+      // where a task happens to be ready this time
+      det.point()
+      if det.replaying() {
+        if rt.call_c2(rt.fn_addr("fxrec_due"), 0, 0) != 0 {
+          yield_now()
+        }
+        return
+      }
+      if det.ready() > 0 {
+        // the pick that follows fell at this point (fxrec.xo keeps how
+        // many points in); a yield that a held lock refuses takes no pick
+        det.set_yield(true)
+        yield_now()
+        det.set_yield(false)
+      }
+      return
+    }
+    if det.ready() > 0 {
+      yield_now()
+    }
   }
 }
 

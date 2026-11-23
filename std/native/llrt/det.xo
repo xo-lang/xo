@@ -32,7 +32,14 @@ const DR_IDS = 6
 const DR_IDCAP = 7
 const DR_IDN = 8
 const DR_LAST = 9
-const DR_SIZE = 80
+/// The scheduling points the running task has passed since the last
+/// effect or pick (fxrec.xo resets it): where in a task a pick fell.
+const DR_POINTS = 10
+/// 1 while the running task yields at a scheduling point (pool.xo
+/// det_point): the pick that follows fell there, not where the task
+/// waited or ended.
+const DR_YIELD = 11
+const DR_SIZE = 96
 
 /// xo_fiber's task (sched.xo and pool.xo have the same offset).
 const F_TASK = 24
@@ -71,6 +78,8 @@ pub fn start(s: Int) {
   rt.mem_store(r, DR_IDCAP * 8, 0, 8)
   rt.mem_store(r, DR_IDN * 8, 0, 8)
   rt.mem_store(r, DR_LAST * 8, 0, 8)
+  rt.mem_store(r, DR_POINTS * 8, 0, 8)
+  rt.mem_store(r, DR_YIELD * 8, 0, 8)
   rt.slot_store[Int](rt.static_word(W_DET), 0, r, RELEASE)
 }
 
@@ -120,10 +129,60 @@ pub fn add(x: Int) {
 /// starts): each task gets the next number when it first joins the
 /// ready list, which is spawn order, the same in a recording and its
 /// replay.
-pub fn track() {
+pub fn track(replay: Bool) {
   let r = rec()
   if r != 0 {
-    rt.mem_store(r, DR_TRACK * 8, 1, 8)
+    rt.mem_store(r, DR_TRACK * 8, if replay { 2 } else { 1 }, 8)
+  }
+}
+
+/// Whether a replay is on (track(true)).
+pub fn replaying() -> Bool {
+  let r = rec()
+  r != 0 && rt.mem_load(r, DR_TRACK * 8, 8) == 2
+}
+
+/// Counts a scheduling point of the running task (pool.xo det_point).
+pub fn point() {
+  let r = rec()
+  rt.mem_store(r, DR_POINTS * 8, rt.mem_load(r, DR_POINTS * 8, 8).wrapping_add(1), 8)
+}
+
+/// Says whether the running task is yielding at a scheduling point
+/// (pool.xo det_point, around its yield).
+pub fn set_yield(on: Bool) {
+  let r = rec()
+  if r != 0 {
+    rt.mem_store(r, DR_YIELD * 8, if on { 1 } else { 0 }, 8)
+  }
+}
+
+/// Whether the pick being made follows a yield at a scheduling point;
+/// the mark is taken.
+pub fn take_yield() -> Bool {
+  let r = rec()
+  if r == 0 {
+    return false
+  }
+  let y = rt.mem_load(r, DR_YIELD * 8, 8) != 0
+  rt.mem_store(r, DR_YIELD * 8, 0, 8)
+  y
+}
+
+/// The scheduling points counted since reset_points.
+pub fn points() -> Int {
+  let r = rec()
+  if r == 0 {
+    return 0
+  }
+  rt.mem_load(r, DR_POINTS * 8, 8)
+}
+
+/// Starts the count again (an effect was made or a pick taken).
+pub fn reset_points() {
+  let r = rec()
+  if r != 0 {
+    rt.mem_store(r, DR_POINTS * 8, 0, 8)
   }
 }
 
@@ -137,7 +196,11 @@ pub fn tracking() -> Bool {
 /// task when bit 0 is set.
 fn task_of(x: Int) -> Int {
   if x & 1 != 0 {
-    return rt.mem_load(x & -2, F_TASK, 8)
+    let f = x & -2
+    let t = rt.mem_load(f, F_TASK, 8)
+    // a fiber with no task record is numbered by its own address: every
+    // pick has a number, or a replay falls one pick behind the recording
+    return if t == 0 { f | 1 } else { t }
   }
   x
 }
@@ -234,6 +297,45 @@ pub fn id_of(x: Int) -> Int {
   }
   unlock(r)
   id
+}
+
+/// Removes and returns the ready item whose task has number want, 0
+/// when it is not on the list (a replay's pick, fxrec.xo: the recorded
+/// task, which may not be ready yet when it waits on the world outside).
+pub fn pick_id(want: Int) -> Int {
+  let r = rec()
+  if r == 0 {
+    return 0
+  }
+  lock(r)
+  let n = rt.mem_load(r, DR_LEN * 8, 8)
+  let items = rt.mem_load(r, DR_ITEMS * 8, 8)
+  var found = -1
+  var i = 0
+  while i < n && found < 0 {
+    let x = rt.mem_load(items, i.wrapping_shl(3), 8)
+    let k = task_of(x)
+    if k != 0 && rt.mem_load(r, DR_IDCAP * 8, 8) != 0 {
+      let at = slot(r, k)
+      if rt.mem_load(at, 0, 8) == k && rt.mem_load(at, 8, 8) == want {
+        found = i
+      }
+    }
+    i = i.wrapping_add(1)
+  }
+  if found < 0 {
+    unlock(r)
+    return 0
+  }
+  let x = rt.mem_load(items, found.wrapping_shl(3), 8)
+  var j = found
+  while j.wrapping_add(1) < n {
+    rt.mem_store(items, j.wrapping_shl(3), rt.mem_load(items, j.wrapping_add(1).wrapping_shl(3), 8), 8)
+    j = j.wrapping_add(1)
+  }
+  rt.mem_store(r, DR_LEN * 8, n.wrapping_sub(1), 8)
+  unlock(r)
+  x
 }
 
 /// The number of the task running on this thread, 0 when it has none.

@@ -279,8 +279,21 @@ means the Go backend until every effect is recorded.
   effect carries its task's number. Checked, not yet forced: a pick
   that depends on when the world outside answered (a timer, a socket)
   diverges instead of waiting for the recorded task.
-- Left: forcing the picks for outside events, Clock.sleep, Net, Proc,
-  file locks, secrets,
+- Part 3b (2026-11-22): the picks are forced. Checking was not
+  enough, and neither was picking the recorded task: a replay answers
+  effects at once, so a worker that the recording's sleeper interrupted
+  is done before the sleeper's timer fires and never reaches a point
+  where it would switch (8 of 8 replays of such a program ended two
+  decisions short). A pick's line now says where it fell: its place
+  among the effects, and for a pick that follows a yield at a
+  scheduling point (pool.xo det_point marks it; a task that waited or
+  ended has none) the points the task had passed since the last effect
+  or pick. In a replay det_point yields exactly there and nowhere else,
+  and find_work takes the recorded task from the ready list
+  (det.pick_id), finding no work until it is there. One line a pick, no
+  runs (the reader still takes replay.go's runs). A fiber with no task
+  record is numbered by its own address.
+- Left: Net, Proc, file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
