@@ -28,6 +28,7 @@ arm64 fs_chtimes layer 0 only: called from the WASI and Go backend arms of std/n
 arm64 fs_copy layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_file_close layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_file_closed layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+arm64 fs_file_none layer 0 only: called from the WASI arms of std/native/llrt fsops.xo (no_file, no_lock: a test's MemFs handles), which fold away on the native backends
 arm64 fs_file_read layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_file_read_at layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_file_seek layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
@@ -36,6 +37,7 @@ arm64 fs_file_write layer 0 only: called from the WASI and Go backend arms of st
 arm64 fs_info layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_lock layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_lock_held layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+arm64 fs_lock_none layer 0 only: called from the WASI arms of std/native/llrt fsops.xo (no_file, no_lock: a test's MemFs handles), which fold away on the native backends
 arm64 fs_lock_shared layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 fs_mode lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 fs_msg layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
@@ -139,6 +141,7 @@ llvm fs_chtimes layer 0 only: called from the WASI and Go backend arms of std/na
 llvm fs_copy layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_file_close layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_file_closed layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+llvm fs_file_none layer 0 only: called from the WASI arms of std/native/llrt fsops.xo (no_file, no_lock: a test's MemFs handles), which fold away on the native backends
 llvm fs_file_read layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_file_read_at layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_file_seek layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
@@ -147,6 +150,7 @@ llvm fs_file_write layer 0 only: called from the WASI and Go backend arms of std
 llvm fs_info layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_lock layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_lock_held layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+llvm fs_lock_none layer 0 only: called from the WASI arms of std/native/llrt fsops.xo (no_file, no_lock: a test's MemFs handles), which fold away on the native backends
 llvm fs_lock_shared layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm fs_mode lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 llvm fs_msg layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends

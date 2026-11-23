@@ -50,6 +50,9 @@ func TestWasmStdTests(t *testing.T) {
 		{mod: "native/time"},
 		{mod: "uuid"},
 		{mod: "native/prelude"},
+		// its tests write through an open File of the test's MemFs
+		// (rt.mem_file_id and fsops.no_file in a WASI module, task #770)
+		{mod: "safetensors"},
 		{mod: "amqp", all: true, reason: "WASI preview 1 has no sockets"},
 		{mod: "native/llrt/raw", skip: 1, reason: "a native Str view"},
 	} {

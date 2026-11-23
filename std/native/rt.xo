@@ -871,6 +871,10 @@ fn fs_lock(p: Str, wait: Bool, x: Str) -> FsLock
 /// LOCKFILE_EXCLUSIVE_LOCK on Windows), for std/internal (decision 0214).
 fn fs_lock_shared(p: Str, wait: Bool, x: Str) -> FsLock
 fn fs_lock_held(l: FsLock) -> Bool
+/// A WASI module's handle with no descriptor and its lock handle that
+/// holds nothing (fsops.xo no_file and no_lock: a test's MemFs handles).
+fn fs_file_none() -> FsFile
+fn fs_lock_none() -> FsLock
 fn fs_unlock(l: FsLock)
 /// `clock.sleep_or_cancel(d)` for the runtime's polls: 1 when the task
 /// was canceled before or during the sleep, else 0 (the fs lock's wait).

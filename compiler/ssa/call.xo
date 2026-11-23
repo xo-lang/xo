@@ -1695,8 +1695,11 @@ fn (var b: Builder) intrinsic(x: Expr, ci: check.CallInfo) -> Int {
   }
   if name.starts_with("mem_file") || name.starts_with("mem_lock") {
     // a test's MemFs handles: the native prelude's llrt_<name>, which
-    // sees the fields of File and FileLock (std/native/testing.xo)
-    if let Some(v) = b.llrt_or_none(name, nt, vs) {
+    // sees the fields of File and FileLock (std/native/testing.xo), in a
+    // WASI module too: its runtime has no MemFs handles of its own, and
+    // a test binary's File methods are testing.xo's there as well
+    // (testmode.xo mem_fs_call; task #770)
+    if let Some(v) = b.llrt_any(name, nt, vs) {
       return v
     }
   }

@@ -18,11 +18,6 @@ fn wasm_module_skip(m0: Str) -> Str {
     // stdwasm step's last pass and failed it)
     "amqp" | "amqptest" | "grpc" | "native/http" | "native/llrt/mysql" | "native/llrt/netconn" | "native/llrt/pg" | "smtp" | "sse" | "ui" | "websocket" => NO_SOCKETS
     "native/sqlite" | "sqlite" => "wasm: SQLite is C (use c), which a WASI module does not link"
-    // std/safetensors' align writes through an open File, and the test
-    // build reaches testing.memfile_close's rt.mem_file_id, which the
-    // wasm backend does not lower (gate of 2026-11-23, task #637); the
-    // readers themselves run on wasm (std/region and std/gguf pass)
-    "safetensors" => "wasm: the tests write files through a File handle (rt.mem_file_id), which the wasm backend does not lower"
     // std/testing's FakeProc tests run real processes beside the fakes
     "testing" => "wasm: WASI preview 1 has no processes"
     // the native runtimes' allocator: a WASI module's heap is

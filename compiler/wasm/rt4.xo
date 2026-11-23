@@ -94,7 +94,7 @@ fn le64(n: Int) -> Bytes {
 
 /// The runtime functions of rt4.xo called with the operands' leaves.
 fn rt4_direct(name: Str) -> Bool {
-  name is "fs_read" | "fs_write" | "fs_status" | "fs_msg" | "fs_stat" | "fs_info" | "fs_names" | "fs_read_link" | "fs_open" | "fs_file_closed" | "fs_file_read" | "fs_file_read_at" | "fs_file_seek" | "fs_file_read_line" | "fs_file_write" | "fs_file_close" | "fs_raw_mkdir" | "fs_raw_rmdir" | "fs_raw_unlink" | "fs_raw_kind" | "fs_raw_names" | "fs_raw_errno" | "fs_raw_create" | "fs_raw_fail" | "fs_rename" | "fs_remove" | "fs_chtimes" | "fs_symlink" | "fs_copy" | "fs_perm" | "fs_chmod" | "fs_lock" | "fs_lock_shared" | "fs_lock_held" | "fs_unlock" | "fs_case_sensitive" | "any_new" | "any_get" | "any_take" | "tz_table" | "const_once" | "time_of" | "time_ns" | "crypto_sha256"
+  name is "fs_read" | "fs_write" | "fs_status" | "fs_msg" | "fs_stat" | "fs_info" | "fs_names" | "fs_read_link" | "fs_open" | "fs_file_none" | "fs_lock_none" | "fs_file_closed" | "fs_file_read" | "fs_file_read_at" | "fs_file_seek" | "fs_file_read_line" | "fs_file_write" | "fs_file_close" | "fs_raw_mkdir" | "fs_raw_rmdir" | "fs_raw_unlink" | "fs_raw_kind" | "fs_raw_names" | "fs_raw_errno" | "fs_raw_create" | "fs_raw_fail" | "fs_rename" | "fs_remove" | "fs_chtimes" | "fs_symlink" | "fs_copy" | "fs_perm" | "fs_chmod" | "fs_lock" | "fs_lock_shared" | "fs_lock_held" | "fs_unlock" | "fs_case_sensitive" | "any_new" | "any_get" | "any_take" | "tz_table" | "const_once" | "time_of" | "time_ns" | "crypto_sha256"
 }
 
 /// The WASI imports of rt4.xo.
@@ -2234,6 +2234,17 @@ fn rt4_text(var g: Gen, tz: List[tzsel.TZSel]) -> Str {
 
     (func $fs_lock_held (param $l i32) (result i32)
       i32.const 0)
+
+    ;; a handle with no descriptor and a lock handle that holds nothing,
+    ;; with no status set: the h of a test's MemFs File and FileLock
+    ;; (fsops.xo no_file, no_lock; std/native/testing.xo)
+    (func $fs_file_none (result i32)
+      i32.const -1
+      call $fsfile_new)
+
+    (func $fs_lock_none (result i32)
+      i32.const -1
+      call $fsfile_new)
 
     (func $fs_unlock (param $l i32))
 
