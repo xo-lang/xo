@@ -188,3 +188,49 @@ func TestRecordReplayNative(t *testing.T) {
 		t.Errorf("replay of a program that returns: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out, recOut, errOut)
 	}
 }
+
+// TestRecordReplayNativeSeed: a replay runs on the recording's seed. The
+// order in which detProg's six tasks append depends on the scheduler's
+// picks, which the seed decides; a replay took seed 1 whatever the
+// recording's was (the header's "seed" was written and not read), so a
+// recording under another seed replayed with another output (task #725).
+func TestRecordReplayNativeSeed(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, "det")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(detProg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outs := map[string]bool{}
+	for _, seed := range []string{"1", "2", "3", "5", "7", "11"} {
+		trace := filepath.Join(dir, "seed"+seed+".xotrace")
+		var out, errOut bytes.Buffer
+		if code := run(t, []string{"run", "--backend=native", "--seed=" + seed, "--record=" + trace, src}, &out, &errOut); code != 0 {
+			t.Fatalf("run --seed=%s --record: exit %d\n%s\n%s", seed, code, out.String(), errOut.String())
+		}
+		rec := out.String()
+		outs[rec] = true
+		data, _ := os.ReadFile(trace)
+		if !strings.Contains(strings.SplitN(string(data), "\n", 2)[0], `"seed":`+seed+`,`) {
+			t.Errorf("seed %s: the trace's header does not have it:\n%s", seed, strings.SplitN(string(data), "\n", 2)[0])
+		}
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec {
+			t.Errorf("seed %s: the replay printed another interleaving (exit %d):\n%srecorded:\n%s%s", seed, code, out.String(), rec, errOut.String())
+		}
+	}
+	if len(outs) < 2 {
+		t.Fatalf("six seeds gave one interleaving: the test would pass whatever seed a replay took\n%v", outs)
+	}
+}

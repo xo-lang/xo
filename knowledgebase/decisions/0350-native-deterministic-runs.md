@@ -259,6 +259,16 @@ means the Go backend until every effect is recorded.
   io_call calls llrt_fx_at with the position's constant before a
   capability call of a det build; fxrec.xo keeps the constant's bytes'
   address, no count taken). 41 operations.
+- A replay runs on the recording's seed (2026-11-22, a fix of parts 1
+  and 2: the header's seed was written and never read, so a program
+  with tasks recorded under `--seed=N` replayed as seed 1, another
+  interleaving, and still said "identical run"; fxrec.xo start_replay
+  now reseeds det.xo from the header; cmd/xo
+  TestRecordReplayNativeSeed). With the seed, a program whose tasks
+  meet only through channels, mutexes and atomics replays its picks
+  with nothing more logged, since det.pick draws from a ready list kept
+  in arrival order. Outside events (a timer, a socket) still need the
+  picks logged.
 - Left: Net, Proc, Clock.sleep and the picks, file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.

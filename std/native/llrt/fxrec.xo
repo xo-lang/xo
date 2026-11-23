@@ -152,6 +152,12 @@ fn start_replay() {
   let ma = rt.obj_addr(m)
   rc.inc(ma)
   rt.mem_store(rt.static_word(W_META), 0, ma, 8)
+  // the recording's seed: the scheduler's picks follow from it (det.xo
+  // pick), so a replay on another seed is another interleaving
+  let seed = text.parse_int(fxtrace.member(fxtrace.members(tr.header) ?? [], "seed")) ?? 0
+  if seed != 0 {
+    det.reseed(seed)
+  }
   set_count(0)
   set_mode(MODE_REPLAY)
 }
