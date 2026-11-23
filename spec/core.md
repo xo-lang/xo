@@ -4419,9 +4419,17 @@ call and its result, plus scheduler decisions.
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: `Net`, `Proc`, file locks,
-  secrets' redaction, and `use c` calls. `Clock.sleep` waits again in
-  a replay (for the recorded task, not for the time). Until then no backend given still means the Go
+  program that uses them is not faithful: `Proc`, file locks,
+  secrets' redaction, `use c` calls, and of `Net` what is below.
+  `Clock.sleep` waits again in a replay (for the recorded task, not for
+  the time). `Net` over TCP is recorded: `listen` (with the address it
+  got), `Listener.accept`, `dial`, and a connection's `read` (its bytes)
+  and `write`; a replay opens no socket (the listener and the
+  connections are in memory stand-ins), and a call that waited in the
+  recording (an accept, a read with nothing to read yet) waits for its
+  turn in the trace. Not yet recorded of `Net`: `lookup_host`,
+  `interfaces`, datagrams, and a connection's addresses, deadlines and
+  `close_write`, which a replay asks of the stand-in. Until then no backend given still means the Go
   backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary

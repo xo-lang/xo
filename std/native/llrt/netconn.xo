@@ -16,6 +16,7 @@
 use native/llrt/ctx
 use native/llrt/darwin
 use native/llrt/dns
+use native/llrt/fxrec
 use native/llrt/linux
 use native/llrt/netpolicy
 use native/llrt/obj
@@ -611,7 +612,7 @@ pub fn listener_free(l: Int) {
   let ml = ld(l, L_MEM)
   // only the test world makes in memory listeners (folded elsewhere,
   // decision 0246)
-  if twflags.on() && ml != 0 {
+  if (twflags.on() || fxrec.replaying()) && ml != 0 {
     twrun.ml_free(ml)
   } else {
     poll.pd_free(ld(l, L_PD))
@@ -635,6 +636,29 @@ fn listener_new(pd: Int, addr: Str, unlink_path: Bool) -> Int {
 /// the listener, or 0 with the error recorded. An address the lists do
 /// not admit is NetErr.Denied before anything else.
 pub fn listen(lists: Str, addr: Str) -> Int {
+  if fxrec.replaying() {
+    // an in memory listener at the address the recording got
+    let r = fxrec.next("net.listen", "[${fxrec.j_str(addr)}]", "")
+    if fx_answer(r) != 0 {
+      return 0
+    }
+    let got = fxrec.r_list(r).get(0) ?? addr
+    let ph = tasks.new_handle(L_SIZE, rt.fn_addr("nc_listener_free"))
+    let ml = twrun.listen(got, ph)
+    st(ph, L_MEM, ml)
+    st(ph, L_ADDR, twrun.ml_caddr(ml))
+    return ph
+  }
+  let l = listen_real(lists, addr)
+  if fxrec.recording() {
+    // the address it got (a port 0 asks for any) goes with the outcome
+    let got = if l == 0 { "" } else { str_of(ld(l, L_ADDR)) }
+    fxrec.add("net.listen", "[${fxrec.j_str(addr)}]", fxrec.j_list(if l == 0 { [] } else { [got] }, ld(ctx.cur(), ctx.C_NET_STATUS)), "")
+  }
+  l
+}
+
+fn listen_real(lists: Str, addr: Str) -> Int {
   let c = ctx.cur()
   if !netpolicy.admits_addr(lists, addr) {
     fail(c, 6, addr)
@@ -793,7 +817,7 @@ pub fn listener_close(l: Int) {
   let ml = ld(l, L_MEM)
   // only the test world makes in memory listeners (folded elsewhere,
   // decision 0246)
-  if twflags.on() && ml != 0 {
+  if (twflags.on() || fxrec.replaying()) && ml != 0 {
     twrun.ml_close(ml)
     return
   }
@@ -809,6 +833,21 @@ pub fn listener_close(l: Int) {
 /// `l.accept()`: waits for a connection (canceled: NetErr.Canceled); the
 /// connection, or 0 with the error recorded.
 pub fn listener_accept(l: Int) -> Int {
+  if fxrec.replaying() {
+    let la = str_of(ld(l, L_ADDR))
+    if fx_answer(fxrec.next("net.accept", "[${fxrec.j_str(la)}]", "")) != 0 {
+      return 0
+    }
+    return conn_new_mem(ctx.cur(), twrun.orphan(la, "127.0.0.1:0"))
+  }
+  let cn = listener_accept_real(l)
+  if fxrec.recording() {
+    fx_outcome("net.accept", "[${fxrec.j_str(str_of(ld(l, L_ADDR)))}]")
+  }
+  cn
+}
+
+fn listener_accept_real(l: Int) -> Int {
   let c = ctx.cur()
   if poll.canceled() {
     fail(c, 5, "")
@@ -818,7 +857,7 @@ pub fn listener_accept(l: Int) -> Int {
   let ml = ld(l, L_MEM)
   // only the test world makes in memory listeners (folded elsewhere,
   // decision 0246)
-  if twflags.on() && ml != 0 {
+  if (twflags.on() || fxrec.replaying()) && ml != 0 {
     // the test world: the next raw connection dialed to it (decision
     // 0292); HTTP requests reach a served router in process, never as
     // connections
@@ -1229,6 +1268,21 @@ fn trace_connect(tr: List[fn(Int, Str) uses sync], k: Int, sa: Int, e: Int) {
 }
 
 pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, Str) uses sync] = []) -> Int {
+  if fxrec.replaying() {
+    // no socket: an in memory end with no peer stands for the connection
+    if fx_answer(fxrec.next("net.dial", "[${fxrec.j_str(addr)}]", "")) != 0 {
+      return 0
+    }
+    return conn_new_mem(ctx.cur(), twrun.orphan("127.0.0.1:0", addr))
+  }
+  let cn = dial_timeout_real(addr, d, timeout_tag, tr)
+  if fxrec.recording() {
+    fx_outcome("net.dial", "[${fxrec.j_str(addr)}]")
+  }
+  cn
+}
+
+fn dial_timeout_real(addr: Str, d: Int, timeout_tag: Int, tr: List[fn(Int, Str) uses sync]) -> Int {
   let when = if d > 0 { poll.deadline(d) } else { 0 }
   let c = ctx.cur()
   if poll.canceled() {
@@ -1411,6 +1465,35 @@ fn unix_dial(c: Int, addr: Str, when: Int) -> Int {
 /// `c.read(max)`: at most max bytes (at most 1 MiB) for a list of one, or
 /// 0 for the empty list at the end of the stream or on an error (None).
 pub fn conn_read(cn: Int, max0: Int, np: Int) -> Int {
+  if fxrec.replaying() {
+    // the recorded bytes, the end (no bytes, status 0), or the failure
+    let r = fxrec.next("conn.read", "", "")
+    if fx_answer(r) != 0 {
+      return 0
+    }
+    let chunks = fxrec.r_chunks(r)
+    if chunks.is_empty() {
+      return 0
+    }
+    // a copy, not a cast: the one cast of this file is read_list's
+    // (decision 0259, internal/repotest TestOutsideBytesValidated)
+    let b = chunks[0]
+    return list_of(rt.rs_append_bytes("", b, 0, b.len(), 0), np)
+  }
+  if !fxrec.recording() {
+    return conn_read_real(cn, max0, np)
+  }
+  let n0 = fxrec.made()
+  let res = conn_read_real(cn, max0, np)
+  // read_list kept the bytes of a read that got some; the end, an empty
+  // read and a failure are kept here
+  if fxrec.made() == n0 {
+    fx_outcome("conn.read", "")
+  }
+  res
+}
+
+fn conn_read_real(cn: Int, max0: Int, np: Int) -> Int {
   let c = ctx.cur()
   if poll.canceled() {
     fail(c, 5, "")
@@ -1523,16 +1606,57 @@ const MSG_PEEK = 2
 /// 300 byte reply to read(65536) kept the 64 KiB buffer as its
 /// capacity). The copy costs r bytes; buf is freed.
 fn read_list(buf: Bytes, r: Int, np: Int) -> Int {
+  var t = ""
   if 2 * r < buf.len() {
-    let t = raw.str_at(raw.bytes_addr(buf), r)
+    t = raw.str_at(raw.bytes_addr(buf), r)
     raw.alive(buf)
-    return list_of(t, np)
+  } else {
+    t = rt.cast[Bytes, Str](raw.bytes_len(buf, r))
   }
-  list_of(rt.cast[Bytes, Str](raw.bytes_len(buf, r)), np)
+  // a recording keeps the bytes (fxrec.xo; decision 0350 stage 4): the
+  // one place a read's data passes
+  if fxrec.recording() {
+    fxrec.add("conn.read", "", fxrec.j_chunks([t.bytes()], 0), "")
+  }
+  list_of(t, np)
+}
+
+/// A replay's answer to a network call: sets the context's status and
+/// message from the recorded outcome r (fxrec.j_net, j_list, j_chunks)
+/// and gives the status.
+fn fx_answer(r: Str) -> Int {
+  let c = ctx.cur()
+  let s = fxrec.r_list_st(r)
+  if s == 0 {
+    ok(c)
+  } else {
+    fail(c, s, fxrec.r_read_msg(r))
+  }
+  s
+}
+
+/// Records the outcome of the network call just made, from the context:
+/// its status and, for a failure, its message (fail and ok set them).
+fn fx_outcome(op: Str, a: Str) {
+  let c = ctx.cur()
+  let s = ld(c, ctx.C_NET_STATUS)
+  let m = ld(c, ctx.C_NET_MSG)
+  fxrec.add(op, a, fxrec.j_net(s, if s == 0 || m == 0 { "" } else { str_of(m) }), "")
 }
 
 /// `c.write(data)` of the n bytes at p: writes every byte.
 pub fn conn_write(cn: Int, p: Int, n: Int) {
+  if fxrec.replaying() {
+    let _s = fx_answer(fxrec.next("conn.write", "[${n}]", ""))
+    return
+  }
+  conn_write_real(cn, p, n)
+  if fxrec.recording() {
+    fx_outcome("conn.write", "[${n}]")
+  }
+}
+
+fn conn_write_real(cn: Int, p: Int, n: Int) {
   let c = ctx.cur()
   if poll.canceled() {
     fail(c, 5, "")

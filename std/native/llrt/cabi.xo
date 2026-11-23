@@ -786,6 +786,10 @@ fn prof_finish() {
   }
 }
 
+/// The running task gives way in a replay: its effect is not the trace's
+/// next (fxrec.xo next).
+fn fxrec_yield(_a: Int, _b: Int) { pool.yield_now() }
+
 /// Whether a replay's next recorded pick falls at this scheduling point
 /// (pool.xo det_point; fxrec.xo).
 fn fxrec_due(_a: Int, _b: Int) -> Int { if fxrec.due() { 1 } else { 0 } }

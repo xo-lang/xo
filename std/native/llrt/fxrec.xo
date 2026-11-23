@@ -193,10 +193,35 @@ fn start_replay() {
 /// on standard error, and the process ends with status 3.
 pub fn next(op: Str, a: Str, at: Str) -> Str {
   let effs = effects()
-  let i = count()
   let call = call_text(op, a)
   let where = if at.is_empty() { kept_at() } else { at }
   let here = if where.is_empty() { "" } else { " at ${where}" }
+  if count() >= effs.len() {
+    diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
+  }
+  // an effect that another task made next in the recording: this task
+  // waited there (a read with nothing to read yet), so it waits here too,
+  // and the recorded picks say who runs (pool.xo find_work)
+  var turns = 0
+  while true {
+    let j = count()
+    if j >= effs.len() {
+      break
+    }
+    let me = det.cur_id()
+    // a pick the recording made before this effect is still to be made:
+    // the task that calls waited there (the call parked and its effect
+    // was kept when it ended), so it gives way and the pick is taken
+    if effs[j].t == (if me == 0 { 1 } else { me }) && !pick_first() {
+      break
+    }
+    turns += 1
+    if turns > 1000000 {
+      diverge("task ${me} calls ${call}${here}, but the trace's next effect is task ${effs[j].t}'s ${call_text(effs[j].op, effs[j].a)}, which never comes")
+    }
+    let _y = rt.call_c2(rt.fn_addr("fxrec_yield"), 0, 0)
+  }
+  let i = count()
   if i >= effs.len() {
     diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
   }
@@ -313,6 +338,18 @@ pub fn r_chunks(r: Str) -> List[Bytes] {
   }
   out
 }
+
+/// A network call's outcome: its status (0 for done) and a failure's
+/// message: {"st":N} or {"st":N,"msg":"..."}.
+pub fn j_net(st: Int, msg: Str) -> Str {
+  if msg.is_empty() {
+    return "{\"st\":${st}}"
+  }
+  jsontext.append_str("{\"st\":${st},\"msg\":", msg) + "}"
+}
+
+/// The number of effects made so far.
+pub fn made() -> Int { count() }
 
 /// A JSON array of integers.
 pub fn j_ints(l: List[Int]) -> Str {
@@ -495,6 +532,15 @@ fn stall_ns() -> Int {
   }
   let ms = text.parse_int(v[0]) ?? 0
   if ms <= 0 { STALL_NS } else { ms * 1000000 }
+}
+
+/// Whether the recording made a pick before its next effect: the next
+/// pick not yet made in the replay comes after as many effects as have
+/// been made.
+fn pick_first() -> Bool {
+  let picks = rt.obj_at[List[Int]](rt.mem_load(rt.static_word(W_PICKS), 0, 8))
+  let i = rt.mem_load(rt.static_word(W_PICKED), 0, 8)
+  i * 3 < picks.len() && picks[i * 3 + 1] == count()
 }
 
 /// Whether the recording's next pick falls at the scheduling point the

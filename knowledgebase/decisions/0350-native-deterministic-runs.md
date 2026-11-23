@@ -293,7 +293,23 @@ means the Go backend until every effect is recorded.
   (det.pick_id), finding no work until it is there. One line a pick, no
   runs (the reader still takes replay.go's runs). A fiber with no task
   record is numbered by its own address.
-- Left: Net, Proc, file locks, secrets,
+- Part 4 (2026-11-22): the network. It needed no compiler change: the
+  native network is Xo (std/native/llrt netconn.xo), so listen,
+  listener_accept, dial_timeout, conn_read and conn_write are wrappers
+  there over their old bodies; a failure's status and message are read
+  from the context, where fail and ok put them, and a read's bytes where
+  they pass (read_list). A replay hands the program the test world's in
+  memory listener and, for a connection, an in memory end with no peer
+  (twrun.orphan), and answers every call before the stand-in is touched.
+  What it took beyond that: a call that parked in the recording has its
+  effect kept when it ENDS, but the scheduler switched away when it
+  began, so a replayed call gives way (pool.yield_now through cabi.xo)
+  while the trace's next effect is another task's or the recording made
+  a pick first; the forced picks then say who runs. Known gap: such a
+  call's "at" is the place of the last capability call made before it
+  ended, not its own.
+- Left: Proc, the rest of Net (lookup, datagrams, deadlines and
+  addresses of a stand-in), file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 

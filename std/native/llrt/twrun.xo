@@ -732,6 +732,27 @@ pub fn dial(addr: Str) -> Int {
   client
 }
 
+/// An in memory connection end with no other end, its addresses local
+/// and peer: what a replay (fxrec.xo, netconn.xo) hands the program where
+/// the recording had a socket. Nothing is read from or written to it;
+/// it closes as an end does, and its two pipes go with it.
+pub fn orphan(local: Str, peer: Str) -> Int {
+  lock()
+  let a = pipe_new()
+  let b = pipe_new()
+  st(a, P_REFS, 1)
+  st(b, P_REFS, 1)
+  let e = rt.heap_large(ME_SIZE)
+  rt.mem_set(e, 0, ME_SIZE)
+  st(e, ME_IN, a)
+  st(e, ME_OUT, b)
+  st(e, ME_QNEXT, 0)
+  st(e, ME_LOCAL, blk(local))
+  st(e, ME_PEER, blk(peer))
+  unlock()
+  e
+}
+
 /// Whether an open listener has the address addr (host:port; a host
 /// left out is 127.0.0.1), for FakeNet.listen's "address already in
 /// use"; port 0 picks a free one.

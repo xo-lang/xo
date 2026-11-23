@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/xo-lang/xo/internal/xotool"
 )
 
 // TestRecordReplayNative: `xo run --backend=native --record` writes a
@@ -342,5 +344,98 @@ func TestRecordReplayNativeTimer(t *testing.T) {
 		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0 (") {
 			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
 		}
+	}
+}
+
+// TestRecordReplayNativeNet: the network is recorded and replayed with
+// no socket (task #725): a listener on a port the system picks, a task
+// that accepts and echoes, a client that dials, writes, reads the reply
+// and then the end, and a dial that is refused. The replay opens nothing
+// (the listener and the connections are in memory stand-ins), answers
+// every call from the trace, and a call that waited in the recording (the
+// accept, a read with nothing to read yet) waits for its turn again.
+func TestRecordReplayNativeNet(t *testing.T) {
+	xotool.NeedPorts(t)
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, "echo")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `fn main(os: Os) ! {
+  let l = os.net.listen("127.0.0.1:0")?
+  let addr = l.addr()
+  scope s {
+    s.spawn(fn() {
+      match l.accept() {
+        Ok(c) => {
+          let got = c.read(64).ok() ?? None
+          let _w = c.write(b"echo:" + (got ?? b"")).ok()
+          c.close()
+        }
+        Err(e) => os.stdio.println("accept: ${e}")
+      }
+    })
+    let c = os.net.dial(addr)?
+    c.write(b"hello")?
+    let back = c.read(64)? ?? b""
+    os.stdio.println("client got ${back.to_str() ?? "?"}")
+    let end = c.read(64)?
+    os.stdio.println("then the end: ${end is None}")
+    c.close()
+  }
+  l.close()
+  match os.net.dial("127.0.0.1:1") {
+    Ok(_) => os.stdio.println("dialed port 1?")
+    Err(e) => os.stdio.println("dial port 1: ${e}")
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "echo.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !strings.HasPrefix(rec, "client got echo:hello\nthen the end: true\ndial port 1: ") {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	data, _ := os.ReadFile(trace)
+	for _, op := range []string{"net.listen", "net.accept", "net.dial", "conn.write", "conn.read"} {
+		if !strings.Contains(string(data), `"op":"`+op+`"`) {
+			t.Errorf("the trace has no %s effect:\n%s", op, data)
+		}
+	}
+	// the bytes of both reads are in the trace: "hello" and "echo:hello"
+	if !strings.Contains(string(data), `"v":["aGVsbG8="]`) || !strings.Contains(string(data), `"v":["ZWNobzpoZWxsbw=="]`) {
+		t.Errorf("the trace does not hold the bytes the reads returned:\n%s", data)
+	}
+	for i := 0; i < 3; i++ {
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0 (") {
+			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
+		}
+	}
+	// another byte in a recorded read: the program prints it, so the
+	// replay is the trace's, not the network's
+	other := filepath.Join(dir, "other.xotrace")
+	if err := os.WriteFile(other, []byte(strings.Replace(string(data), `"v":["ZWNobzpoZWxsbw=="]`, `"v":["ZWNobzpIRUxMTw=="]`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run(t, []string{"replay", other}, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "client got echo:HELLO\n") {
+		t.Errorf("a replay of a trace whose read returns other bytes: exit %d, want the trace's bytes printed\n%s%s", code, out.String(), errOut.String())
 	}
 }
