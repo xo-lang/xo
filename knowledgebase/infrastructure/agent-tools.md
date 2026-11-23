@@ -2109,9 +2109,21 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   scripts/lead/gatesteps_test.sh. pushq also checks what a change says:
   it refuses an edit of a released CHANGELOG section
   (PUSHQ_ALLOW_CHANGELOG=1 for a release's own fix), a std change log
-  Breaking entry without a CHANGELOG Breaking line, and a code push whose
-  commit message cites a decision still Proposed on main (`PUSHQ_ADR_OK='<the reason>'`
-  to push anyway); and for a change to a corpus, a corpus generator, or a
+  Breaking entry without a CHANGELOG Breaking line; a gated code push whose
+  commit message cites a decision still Proposed on main waits for it
+  (task #797, 2026-11-23): pushq exits 7, "awaiting acceptance", and
+  scripts/lead/pushq-adrwait.sh records the push (worktree, HEAD, the
+  decisions, its PUSHQ_* and XW_* settings) under
+  `~/xo-lead/pushq-adrwait/`. After every push that lands, pushq runs
+  `pushq-adrwait.sh release`: once every cited decision is Accepted on
+  origin/main the push runs again as `pushq.sh WORKTREE --gated` with its
+  saved settings (the overlap rule decides whether the gate still counts,
+  and its push.end reaches the author as usual); a decision Rejected,
+  Withdrawn, Superseded or Deferred, a worktree gone, or a HEAD moved
+  since the park drops it with a push.end rc 5 naming why. Commit nothing
+  in a parked worktree. `PUSHQ_ADR_OK='<the reason>'` pushes now;
+  `PUSHQ_ADR_PARK=0` refuses (exit 4) as before. Tested by
+  scripts/lead/pushq_adrwait_test.sh (about 2 s). And for a change to a corpus, a corpus generator, or a
   std module with a corpus, or a rebase that brings one in, it runs
   `go run ./scripts/stdcorpus -check MODS` on the Mac before pushing
   (PUSHQ_CORPUS=0 skips it). It and gate.sh's `corpuscheck` step run the
