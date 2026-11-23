@@ -10,8 +10,8 @@ test "an effect's line is replay.go's: keys in fxEntry's order, a and r left out
 }
 
 test "the header's line has replay.go's keys in the order of their names" {
-  expect(header_line(["a", "b"], "{\"id\":\"5596d3f29ef3c8d02be0a103\"}", 672609001, "darwin/arm64") == "{\"args\":[\"a\",\"b\"],\"build\":{\"id\":\"5596d3f29ef3c8d02be0a103\"},\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"seed\":672609001,\"target\":\"darwin/arm64\",\"xotrace\":1}")
-  expect(header_line([], "", 1, "linux/arm64") == "{\"args\":[],\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"seed\":1,\"target\":\"linux/arm64\",\"xotrace\":1}")
+  expect(header_line(["a", "b"], "{\"id\":\"5596d3f29ef3c8d02be0a103\"}", 672609001, "darwin/arm64") == "{\"args\":[\"a\",\"b\"],\"build\":{\"id\":\"5596d3f29ef3c8d02be0a103\"},\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":672609001,\"target\":\"darwin/arm64\",\"xotrace\":1}")
+  expect(header_line([], "", 1, "linux/arm64") == "{\"args\":[],\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"redacted\":false,\"seed\":1,\"target\":\"linux/arm64\",\"xotrace\":1}")
 }
 
 test "the picks and the end are replay.go's lines; picks split at 512 tokens" {

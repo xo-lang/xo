@@ -4414,30 +4414,51 @@ call and its result, plus scheduler decisions.
   home through get); `Stdio` reads (read_line, read_bytes, read_all);
   `Fs` by path (read, write, stat, exists, read_dir, walk, rename,
   remove, remove_all, create_dir_all, create_temp, copy, mode, set_mode,
-  set_modified, symlink, read_link, disk_usage, append); open files
+  set_modified, symlink, read_link, disk_usage, append, and `lock` and
+  `try_lock`: a replay locks no file); open files
   (`Fs.open`, `create`, `open_append`, `open_rw`, `create_new`, and a
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: of `Proc` what is below, file
-  locks, secrets' redaction, `use c` calls, and of `Net` what is below.
+  program that uses them is not faithful: `use c` calls.
+  A `Secret[T]` of text or bytes is redacted (decision 0350; owner
+  2026-11-22): from the moment the program makes it no line written
+  holds its value, and the end of the run redacts the lines written
+  before (the `env.get` that read it), puts a line naming the variable
+  it came from after the header, and changes the header's
+  `"redacted": false` to `true`. `xo replay` takes the value from that
+  variable or `XO_REPLAY_SECRET_N`, as for the Go backend's traces. Two
+  gaps: a run that is killed leaves `"redacted": false` and whatever was
+  written before each value became a Secret in clear (`xo replay` warns
+  on such a trace: treat it as secret); and a value inside recorded
+  bytes (a file's or a command's output, written as base64) is not
+  found.
   A command run to its end is recorded (`Proc.run`, a `Cmd`'s `output`
   and `run`, a pipeline: its exit status, output and usage), and a
   replay starts no process. A spawned `Child` is recorded too (`spawn`,
   `pid`, `write`, `read`, `read_err`, `read_line`, `wait`,
   `kill_group`): a replay holds a handle with no process behind it, and
   `close_stdin`, `kill` and a read deadline do nothing there, their
-  effect being in the answers that follow. `Proc.kill`, `notify` and
-  the process's own ids and usage are not yet.
+  effect being in the answers that follow. The process's own `pid`,
+  `ppid`, `usage` and `children_usage` are recorded (a replay is
+  another process and gives the recorded ones), and `Proc.kill`, which
+  a replay does not send. A signal that reaches `notify`'s channels is recorded with its place between two tasks; a replay gets none of its own and hands over the recorded ones there.
   `Clock.sleep` waits again in a replay (for the recorded task, not for
   the time). `Net` over TCP is recorded: `listen` (with the address it
   got), `Listener.accept`, `dial`, and a connection's `read` (its bytes)
   and `write`; a replay opens no socket (the listener and the
   connections are in memory stand-ins), and a call that waited in the
   recording (an accept, a read with nothing to read yet) waits for its
-  turn in the trace. Not yet recorded of `Net`: `lookup_host`,
-  `interfaces`, datagrams, and a connection's addresses, deadlines and
-  `close_write`, which a replay asks of the stand-in. Until then no backend given still means the Go
+  turn in the trace. `lookup_host`, a connection's `local_addr` and
+  `remote_addr` and `close_write` are recorded too; a deadline is not
+  armed in a replay (a recorded timeout is an answer like any other).
+  `interfaces` gives the recorded machine's. Datagrams (std/udp) are
+  recorded too: a replay opens no socket and gives each recorded
+  datagram with its sender. The header carries a hash of each of the program's source
+  files and of xo.mod; `xo replay` names the files changed, added or
+  removed since. A trace holds what the program saw of the machine it ran
+  on (its interfaces and addresses, host name, paths, a command's
+  output): treat it as that machine's data. Until then no backend given still means the Go
   backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary

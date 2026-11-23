@@ -51,14 +51,27 @@ const W_AT = 117
 /// rt.static_word: the length of the text at W_AT.
 const W_AT_LEN = 118
 
-// (rt.static_word 119 and 120 were the picks not yet written; a pick is
-// now written as it is made.)
+// (rt.static_word 120 is free: a pick is written as it is made.)
+
+/// rt.static_word: the signals that arrived for Proc.notify's subscribers
+/// and are not yet handed over, a count a byte by Signal index (sig_note,
+/// from the thread that polls; sig_pending, the root).
+const W_SIGS = 119
 
 /// rt.static_word: a replay's recorded picks, the address of a kept
 /// List[Int] (one task number a pick, runs spread out), and how many of
 /// them the replay has made.
 const W_PICKS = 121
 const W_PICKED = 122
+
+/// rt.static_word: a recording's Secret values as they stand in a JSON
+/// string (the address of a kept List[Str]; secret k is at k - 1), the
+/// env.get results it has seen (a kept List[Str]: the name's JSON text,
+/// the value's, the place, in turn), and its file's path and where the
+/// header's "redacted" member is (a kept List[Str] of the two).
+const W_SECRETS = 124
+const W_ENVS = 125
+const W_FILE = 126
 
 /// rt.static_word: when a replay first asked for the pick it is still
 /// waiting for (cpu ticks), 0 when it waits for none.
@@ -153,7 +166,11 @@ fn start_replay() {
   if l.len() == 0 {
     die("xo replay: ${path} does not open\n")
   }
-  let tr = match fxtrace.read(l[0].to_str() ?? "") {
+  let text0 = l[0].to_str() ?? ""
+  if text0.split("\n")[0].contains(fxtrace.NOT_REDACTED) {
+    stdio.eprint_real("xo replay: warning: ${path} was not finished by its recording (a killed run?): a value the program wraps in Secret[T] may be in it unredacted\n")
+  }
+  let tr = match fxtrace.read(unredact(text0)) {
     Ok(t) => t
     Err(e) => {
       die("xo replay: ${path}: ${e}\n")
@@ -209,6 +226,16 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
       break
     }
     let me = det.cur_id()
+    // a signal the recording handed over before this effect: the root
+    // does it between tasks (sigsub.xo drain), so this one gives way
+    if effs[j].op == "proc.signal" {
+      turns += 1
+      if turns > 1000000 {
+        diverge("${call}${here}: the trace's next effect is a signal handed to the program after pick ${effs[j].a}, a place this run did not reach")
+      }
+      let _y = rt.call_c2(rt.fn_addr("fxrec_yield"), 0, 0)
+      continue
+    }
     // a pick the recording made before this effect is still to be made:
     // the task that calls waited there (the call parked and its effect
     // was kept when it ended), so it gives way and the pick is taken
@@ -393,6 +420,40 @@ pub fn r_member(r: Str, key: Str) -> Str { fxtrace.member(fxtrace.members(r) ?? 
 /// {"st":N,"v":[...]}.
 pub fn j_list(l: List[Str], st: Int) -> Str { "{\"st\":${st},\"v\":${j_strs(l)}}" }
 
+/// j_list with a failure's message: {"st":N,"v":[...],"msg":"..."}.
+pub fn j_list_msg(l: List[Str], st: Int, msg: Str) -> Str {
+  if msg.is_empty() {
+    return j_list(l, st)
+  }
+  jsontext.append_str("{\"st\":${st},\"v\":${j_strs(l)},\"msg\":", msg) + "}"
+}
+
+/// Rows of texts with a failure's message: {"v":[[...],...]} or
+/// {"v":[],"msg":"..."}.
+pub fn j_rows(rows: List[List[Str]], msg: Str) -> Str {
+  var out = "{\"v\":["
+  for i in 0..rows.len() {
+    if i > 0 {
+      out += ","
+    }
+    out += j_strs(rows[i])
+  }
+  out += "]"
+  if !msg.is_empty() {
+    out = jsontext.append_str(out + ",\"msg\":", msg)
+  }
+  out + "}"
+}
+
+/// Recorded rows (j_rows).
+pub fn r_rows(r: Str) -> List[List[Str]] {
+  var out: List[List[Str]] = []
+  for row in fxtrace.elements(r_member(r, "v")) ?? [] {
+    out.push(r_strs(row))
+  }
+  out
+}
+
 /// A recorded list (j_list).
 pub fn r_list(r: Str) -> List[Str] { r_strs(fxtrace.member(fxtrace.members(r) ?? [], "v")) }
 
@@ -475,7 +536,9 @@ pub fn start(seed: Int) {
   let b = process.env_real_at("XO_RECORD_BUILD")
   let build = if b == 0 { "" } else { raw.str_at(b, raw.cstr_len(b)) }
   // the program's arguments, without its name (process.args)
-  put(fxtrace.header_line(process.args(), build, seed, target_text()))
+  let head = fxtrace.header_line(process.args(), build, seed, target_text())
+  keep(rt.static_word(W_FILE), [path, "${head.find(fxtrace.NOT_REDACTED) ?? -1}"])
+  put(head)
 }
 
 /// Records one effect: op, its arguments (a JSON array's text, "" for
@@ -492,7 +555,189 @@ pub fn add(op: Str, a: Str, r: Str, at: Str) {
   // the run
   flush_picks()
   let t = det.cur_id()
-  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: op, a: a, r: r, at: if at.is_empty() { kept_at() } else { at }}))
+  let where = if at.is_empty() { kept_at() } else { at }
+  if op == "env.get" {
+    // a value that the program then wraps in a Secret is named by its
+    // variable in the trace (secret)
+    let v = fxtrace.member(fxtrace.members(r) ?? [], "V")
+    if v.len() > 2 {
+      var l = kept(rt.static_word(W_ENVS))
+      l.push(a)
+      l.push(v)
+      l.push(where)
+      keep(rt.static_word(W_ENVS), l)
+    }
+  }
+  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: op, a: a, r: r, at: where}))
+}
+
+/// The list kept at the static word whose address is w, empty for none.
+fn kept(w: Int) -> List[Str] {
+  let a = rt.mem_load(w, 0, 8)
+  if a == 0 {
+    return []
+  }
+  rt.obj_at[List[Str]](a)
+}
+
+/// Keeps l at the static word whose address is w (the list before it is left: a few a
+/// run).
+fn keep(w: Int, l: List[Str]) {
+  let a = rt.obj_addr(l)
+  rc.inc(a)
+  rt.mem_store(w, 0, a, 8)
+}
+
+/// The program made a Secret of v (compiler/ssa call.xo, a deterministic
+/// build's `Secret.new` of a Str or Bytes; decision 0350 stage 4, owner
+/// 2026-11-22): a recording writes no line with v in it from here on
+/// (put), says in the trace where v came from when that is an
+/// environment variable, and at its end redacts the lines written before
+/// (finish). A replay needs the value again (start_replay).
+pub fn secret(v: Str) {
+  if !recording() || v.is_empty() {
+    return
+  }
+  let q = jsontext.append_str("", v)
+  let inner = q[1..q.len() - 1]
+  var l = kept(rt.static_word(W_SECRETS))
+  for o in l {
+    if o == inner {
+      return
+    }
+  }
+  l.push(inner)
+  keep(rt.static_word(W_SECRETS), l)
+  var line = "{\"secret\":${l.len()}"
+  let envs = kept(rt.static_word(W_ENVS))
+  var i = 0
+  while i + 2 < envs.len() {
+    if envs[i + 1] == q {
+      let name = fxtrace.unquote((fxtrace.elements(envs[i]) ?? []).get(0) ?? "\"\"")
+      line = jsontext.append_str(line + ",\"src\":", "env:${name}")
+      if !envs[i + 2].is_empty() {
+        line = jsontext.append_str(line + ",\"at\":", envs[i + 2])
+      }
+      break
+    }
+    i += 3
+  }
+  put(line + "}")
+}
+
+/// line with every Secret value so far replaced by `<redacted:K>`, the
+/// longest first (one may hold another).
+fn redact(line: Str, secrets: List[Str]) -> Str {
+  if secrets.is_empty() {
+    return line
+  }
+  var out = line
+  var done: List[Int] = []
+  for _ in 0..secrets.len() {
+    var best = -1
+    for k in 0..secrets.len() {
+      if !done.contains(k) && (best < 0 || secrets[k].len() > secrets[best].len()) {
+        best = k
+      }
+    }
+    done.push(best)
+    out = out.replace(secrets[best], "<redacted:${best + 1}>")
+  }
+  out
+}
+
+/// The end of a recording's file: with no Secret the header's member
+/// says redacted in place; with some, every line is redacted again (the
+/// ones written before a value became a Secret hold it), the secrets'
+/// lines follow the header as replay.go has them, and the new file takes
+/// the old one's name.
+fn finish_redaction(fd: Int) {
+  let f = kept(rt.static_word(W_FILE))
+  if f.len() < 2 {
+    return
+  }
+  let secrets = kept(rt.static_word(W_SECRETS))
+  if secrets.is_empty() {
+    let off = text.parse_int(f[1]) ?? -1
+    if off >= 0 {
+      let b = fxtrace.REDACTED.bytes()
+      match target.os {
+        TargetOs.Darwin => {
+          if darwin.lseek(fd, off, 0) == off {
+            let _w = darwin.write(fd, b, 0, b.len())
+          }
+        }
+        TargetOs.Linux => {
+          if linux.lseek(fd, off, 0) == off {
+            let _w = linux.write(fd, b, 0, b.len())
+          }
+        }
+        TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+      }
+    }
+    return
+  }
+  let got = sysio.fs_read(f[0])
+  if got.len() == 0 {
+    return
+  }
+  var head = ""
+  var notes = ""
+  var rest = ""
+  for line in (got[0].to_str() ?? "").split("\n") {
+    if line.is_empty() {
+      continue
+    }
+    if head.is_empty() {
+      head = redact(line.replace(fxtrace.NOT_REDACTED, fxtrace.REDACTED.trim()), secrets) + "\n"
+    } else if line.starts_with("{\"secret\":") {
+      notes += line + "\n"
+    } else {
+      rest += redact(line, secrets) + "\n"
+    }
+  }
+  let tmp = f[0] + ".tmp"
+  if sysio.fs_write(tmp, (head + notes + rest).bytes(), tmp) != 0 {
+    return
+  }
+  let _r = match target.os {
+    TargetOs.Darwin => darwin.rename(tmp, f[0])
+    TargetOs.Linux => linux.rename(tmp, f[0])
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => 0
+  }
+}
+
+/// A replay's trace text with each redacted Secret put back from the
+/// environment, as replay.go does: XO_REPLAY_SECRET_K, or the variable
+/// the recording read it from. A value that is not there ends the replay
+/// with status 3, naming what to set.
+fn unredact(src: Str) -> Str {
+  var out = src
+  for line in src.split("\n") {
+    if !line.starts_with("{\"secret\":") {
+      continue
+    }
+    let ms = fxtrace.members(line) ?? []
+    let k = fxtrace.member(ms, "secret")
+    let from = fxtrace.unquote(fxtrace.member(ms, "src"))
+    let at = fxtrace.unquote(fxtrace.member(ms, "at"))
+    let key = "XO_REPLAY_SECRET_${k}"
+    var p = process.env_real_at(key)
+    let name = from.cut_prefix("env:") ?? ""
+    if p == 0 && !name.is_empty() {
+      p = process.env_real_at(name)
+    }
+    if p == 0 {
+      if name.is_empty() {
+        die("xo replay: the trace redacts secret ${k} (a value the program wrapped in Secret[T]); set ${key} to replay it\n")
+      }
+      let there = if at.is_empty() { "" } else { " at ${at}" }
+      die("xo replay: the trace redacts secret ${k} (the value of env.get(\"${name}\")${there}); set ${name} (or ${key}) to replay it\n")
+    }
+    let q = jsontext.append_str("", raw.str_at(p, raw.cstr_len(p)))
+    out = out.replace("<redacted:${k}>", q[1..q.len() - 1])
+  }
+  out
 }
 
 /// Records a pick of the deterministic scheduler (pool.xo find_work):
@@ -512,6 +757,7 @@ pub fn pick(id: Int) {
   // the points are kept only for a pick that follows a yield at one: a
   // task that waited or ended is picked away from where it stopped
   put(fxtrace.pick_line(id, if det.take_yield() { det.points() } else { 0 }))
+  rt.mem_store(rt.static_word(W_PICKED), 0, picked_rec() + 1, 8)
   det.reset_points()
 }
 
@@ -555,6 +801,43 @@ fn stall_ns() -> Int {
   }
   let ms = text.parse_int(v[0]) ?? 0
   if ms <= 0 { STALL_NS } else { ms * 1000000 }
+}
+
+/// A signal arrived for the program's subscribers (sigsub.xo deliver, a
+/// recording): kept until the root is between tasks (sig_pending), so it
+/// reaches the channels at a place the trace can name.
+pub fn sig_note(i: Int) {
+  let _o = rt.slot_add[Int](rt.static_word(W_SIGS), 0, 1.wrapping_shl(i * 8), 4)
+}
+
+/// Whether Signal index i is waiting to be handed over; it no longer is.
+/// A recording keeps it as the effect `proc.signal` with how many picks
+/// came before it: the place a replay hands it over.
+pub fn sig_pending(i: Int) -> Bool {
+  let k = (rt.slot_load[Int](rt.static_word(W_SIGS), 0, 4) >> (i * 8)) & 255
+  if k == 0 {
+    return false
+  }
+  let _o = rt.slot_add[Int](rt.static_word(W_SIGS), 0, 0 - k.wrapping_shl(i * 8), 4)
+  if recording() {
+    add("proc.signal", "[${i},${picked_rec()}]", "0", "")
+  }
+  true
+}
+
+/// A replay: whether the trace's next effect is Signal index i handed
+/// over here, after as many picks; it is then taken.
+pub fn sig_due(i: Int) -> Bool {
+  if !replaying() {
+    return false
+  }
+  let effs = effects()
+  let j = count()
+  if j >= effs.len() || effs[j].op != "proc.signal" || effs[j].a != "[${i},${picked()}]" {
+    return false
+  }
+  set_count(j + 1)
+  true
 }
 
 /// Whether the recording made a pick before its next effect: the next
@@ -603,6 +886,9 @@ fn check_pick(id: Int) {
   rt.mem_store(rt.static_word(W_STALL), 0, 0, 8)
 }
 
+/// How many picks a recording has written (pick).
+fn picked_rec() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
+
 /// How many scheduling decisions a replay has made.
 fn picked() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 
@@ -622,6 +908,7 @@ pub fn finish(code: Int, error: Str) {
   set_mode(0)
   let fd = fd1() - 1
   set_fd1(0)
+  finish_redaction(fd)
   let _c = match target.os {
     TargetOs.Darwin => darwin.close(fd)
     TargetOs.Linux => linux.close(fd)
@@ -710,7 +997,8 @@ fn put(line: Str) {
   if f <= 0 {
     return
   }
-  let s = line + "\n"
+  // a Secret's value is in no line written after the program made it
+  let s = redact(line, kept(rt.static_word(W_SECRETS))) + "\n"
   stdio.write_all(f - 1, raw.data(s), s.len())
 }
 

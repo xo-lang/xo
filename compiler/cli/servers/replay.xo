@@ -301,9 +301,12 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
     let _ = os.fs.remove(bin).ignore_err("a temporary binary")
     return 1
   }
-  let now = embedded_info(os, bin, abs_path(os, src))
-  // a native recording's header has no source hashes yet
-  let changed = if native { [] } else { source_changes(h.build, now) }
+  // a native program carries no build information: its sources are
+  // hashed again here, as `xo run --record` hashed them
+  let nh = if native { core.source_hashes(os, abs_path(os, src)) } else { "" }
+  let now = if native { parse("{\"id\":\"${core.sources_id(nh)}\",\"sources\":${nh}}").ok() ?? J.Null } else { embedded_info(os, bin, abs_path(os, src)) }
+  // a trace of parts 1 to 5 has no hashes: nothing to compare
+  let changed = if native && get(h.build, "sources").is_none() { [] } else { source_changes(h.build, now) }
   if !changed.is_empty() {
     os.stdio.eprintln("xo replay: warning: the sources changed since the recording (build ${jstr_of(h.build, "id")}, now ${jstr_of(now, "id")}):")
     for ch in changed {

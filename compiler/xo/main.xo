@@ -615,9 +615,11 @@ fn check_refusal(o: Opts, backend: Str) -> Str? {
 /// The build information a native recording's header carries (the
 /// "build" object `xo replay` reads): the program's directory and the
 /// backend, so the replay builds the same kind of program.
-fn record_build(o: Opts) -> Str {
+fn record_build(os: Os, o: Opts) -> Str {
   let dir = abs_of(o.wd, if o.dirs.is_empty() { "." } else { o.dirs[0] })
-  "{\"backend\":\"native\",\"dir\":${json_str(dir)},\"seed\":${o.topts.seed}}"
+  // the sources it was built from, so a replay says which changed
+  let hashes = core.source_hashes(os, dir)
+  "{\"backend\":\"native\",\"dir\":${json_str(dir)},\"id\":\"${core.sources_id(hashes)}\",\"seed\":${o.topts.seed},\"sources\":${hashes}}"
 }
 
 fn run_built(os: Os, o: Opts, bin: Str) -> Int {
@@ -644,7 +646,7 @@ fn run_built(os: Os, o: Opts, bin: Str) -> Int {
   let rec_path = if o.record.is_empty() { "" } else { abs_of(o.wd, o.record) }
   if !rec_path.is_empty() {
     pe.push("XO_RECORD=${rec_path}")
-    pe.push("XO_RECORD_BUILD=${record_build(o)}")
+    pe.push("XO_RECORD_BUILD=${record_build(os, o)}")
   }
   let code = exec_binary(os, bin, o.prog_args, pe)
   // xo:allow XO0903 a path it cannot stat is not used

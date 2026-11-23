@@ -5050,6 +5050,10 @@ fn llrt_fx_at(at: Str) { fxrec.at(at) }
 /// deterministic build, before the exit).
 fn llrt_fx_main_error(msg: Str) { fxrec.main_error(msg) }
 
+/// A Secret made of a Str or Bytes (compiler/ssa call.xo calls it in a
+/// deterministic build): a recording redacts the value (fxrec.xo).
+fn llrt_fx_secret(v: Str) { fxrec.secret(v) }
+
 // An open file, recorded and replayed (fxrec.xo; decision 0350 stage 4).
 // A replay opens the null device where the recording opened the file, so
 // the program holds a real handle that closes as one does, and every
@@ -5690,11 +5694,27 @@ fn fs_read_link(f: Fs, p: Str) -> Str? ! FsErr {
 
 fn fs_lock_wait(f: Fs, p: Str, wait: Bool) -> FileLock? ! FsErr {
   let op = fs_check(f, p, true)?
+  if fxrec.replaying() {
+    // no file is locked: whether the recording got the lock, and the
+    // failure when it did not; the lock a replay holds is no lock
+    let v = fxrec.r_ints(fxrec.next("fs.lock", "[${fxrec.j_str(p)},${wait}]", ""))
+    if v[0] != 0 {
+      return Ok(Some(FileLock{h: fsops.no_lock()}))
+    }
+    if v[1] != 0 {
+      return Err(fs_err(v[1], p))
+    }
+    return Ok(None)
+  }
   let h = fsops.lock(op, wait, p, false)
-  if fsops.lock_held(h) {
+  let held = fsops.lock_held(h)
+  let st = if held { 0 } else { sysio.status() }
+  if fxrec.recording() {
+    fxrec.add("fs.lock", "[${fxrec.j_str(p)},${wait}]", "[${if held { 1 } else { 0 }},${st}]", "")
+  }
+  if held {
     return Some(FileLock{h: h})
   }
-  let st = sysio.status()
   if st != 0 {
     return Err(fs_err(st, p))
   }
@@ -5720,7 +5740,12 @@ fn fs_try_lock(f: Fs, p: Str) -> FileLock? ! FsErr {
   fs_lock_wait(f, p, false)
 }
 
-fn filelock_unlock(l: FileLock) { fsops.unlock(l.h) }
+fn filelock_unlock(l: FileLock) {
+  // a replay's lock is no lock (fs_lock_wait): nothing to give back
+  if !fxrec.replaying() {
+    fsops.unlock(l.h)
+  }
+}
 
 // Globs (std/rt fsGlob): Go's path.Match on each segment, `**` for any
 // number of directories, through read_dir and exists.
@@ -6174,7 +6199,40 @@ fn proc_stop_notify(p: Proc, c: Chan[Signal]) uses proc {
 
 /// Proc.pid (decision 0410).
 /// A test's FakeProc answers 1 (std/testing.xo).
-fn proc_pid(p: Proc) -> Int uses proc { if testworld.fake(testworld.REAL_PROC) { 1 } else { procid.pid() } }
+fn proc_pid(p: Proc) -> Int uses proc {
+  if testworld.fake(testworld.REAL_PROC) {
+    return 1
+  }
+  proc_id_fx("proc.pid", false)
+}
+
+/// The process's own id or its parent's, recorded and replayed (fxrec.xo;
+/// decision 0350 stage 4): a replay is another process and prints the
+/// recorded one's ids.
+fn proc_id_fx(op: Str, parent: Bool) -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next(op, "", ""))
+  }
+  let id = if parent { procid.ppid() } else { procid.pid() }
+  if fxrec.recording() {
+    fxrec.add(op, "", "${id}", "")
+  }
+  id
+}
+
+/// procid.usage, recorded and replayed: the process's own or its
+/// children's CPU times and peak memory.
+fn proc_usage_fx(children: Bool) -> List[Int] {
+  let op = if children { "proc.children_usage" } else { "proc.usage" }
+  if fxrec.replaying() {
+    return fxrec.r_ints(fxrec.next(op, "", ""))
+  }
+  let v = procid.usage(children)
+  if fxrec.recording() {
+    fxrec.add(op, "", fxrec.j_ints(v), "")
+  }
+  v
+}
 
 /// The native backends' layout of the prelude's ProcUsage (decision 0426): a
 /// prelude struct is opaque to the native SSA builder unless this module
@@ -6201,12 +6259,12 @@ struct ProcOutput {
 
 /// Proc.usage (decision 0426).
 fn proc_usage(p: Proc) -> ProcUsage uses proc {
-  proc_usage_of(procid.usage(false))
+  proc_usage_of(proc_usage_fx(false))
 }
 
 /// Proc.children_usage (decision 0426).
 fn proc_children_usage(p: Proc) -> ProcUsage uses proc {
-  proc_usage_of(procid.usage(true))
+  proc_usage_of(proc_usage_fx(true))
 }
 
 fn proc_usage_of(v: List[Int]) -> ProcUsage {
@@ -6215,7 +6273,12 @@ fn proc_usage_of(v: List[Int]) -> ProcUsage {
 
 /// Proc.ppid (decision 0410).
 /// A test's FakeProc answers 0 (std/testing.xo).
-fn proc_ppid(p: Proc) -> Int uses proc { if testworld.fake(testworld.REAL_PROC) { 0 } else { procid.ppid() } }
+fn proc_ppid(p: Proc) -> Int uses proc {
+  if testworld.fake(testworld.REAL_PROC) {
+    return 0
+  }
+  proc_id_fx("proc.ppid", true)
+}
 
 /// Proc.request_stop (decision 0407): core 7.5's phase 1 once.
 fn proc_request_stop(p: Proc) uses proc {
@@ -6247,7 +6310,18 @@ fn proc_kill(p: Proc, pid: Int, signal: Str = "TERM") -> () ! ProcErr uses proc 
     // 0 and negative pids name process groups: never sent
     return Err(ProcErr.Io("invalid process id ${pid}"))
   }
-  match proc.kill(pid, sig).get(0) {
+  // a signal sent, recorded and replayed: a replay sends none (the pid is
+  // the recording's, some other process now)
+  var kr: List[Str] = []
+  if fxrec.replaying() {
+    kr = fxrec.r_texts(fxrec.next("proc.kill", "[${pid},${sig}]", ""))
+  } else {
+    kr = proc.kill(pid, sig)
+    if fxrec.recording() {
+      fxrec.add("proc.kill", "[${pid},${sig}]", fxrec.j_texts(kr), "")
+    }
+  }
+  match kr.get(0) {
     Some(msg) => Err(ProcErr.Io(msg))
     None => Ok(())
   }
@@ -6330,11 +6404,28 @@ fn conn_addr_of(cn: Int, peer: Bool) -> Str {
   if target.arch == TargetArch.Wasm32 {
     return netwasi.conn_addr(rt.obj_at[Conn](cn), peer)
   }
-  netconn.conn_addr(cn, peer)
+  // a replay's connection is a stand-in: its addresses are the recorded
+  // ones
+  if fxrec.replaying() {
+    return fxrec.r_str(fxrec.next("conn.addr", "[${peer}]", ""))
+  }
+  let a = netconn.conn_addr(cn, peer)
+  if fxrec.recording() {
+    fxrec.add("conn.addr", "[${peer}]", fxrec.j_str(a), "")
+  }
+  a
 }
 
 fn conn_shut(cn: Int) -> () ! NetErr {
-  let e = if target.arch == TargetArch.Wasm32 { netwasi.conn_close_write(rt.obj_at[Conn](cn)) } else { netconn.conn_close_write(cn) }
+  var e = ""
+  if fxrec.replaying() {
+    e = fxrec.r_str(fxrec.next("conn.close_write", "", ""))
+  } else {
+    e = if target.arch == TargetArch.Wasm32 { netwasi.conn_close_write(rt.obj_at[Conn](cn)) } else { netconn.conn_close_write(cn) }
+    if fxrec.recording() {
+      fxrec.add("conn.close_write", "", fxrec.j_str(e), "")
+    }
+  }
   if e.is_empty() { Ok(()) } else { Err(NetErr.Io(msg: e)) }
 }
 
@@ -6349,9 +6440,21 @@ fn conn_deadline(cn: Int, which: Int, clock: Clock, t: Time?) uses clock {
     }
     return
   }
+  // a replay's connection is a stand-in and its reads and writes are
+  // answered from the trace, a recorded timeout among them: no deadline
+  // is armed (the clock is still asked, as in the recording)
   match t {
-    Some(at) => netconn.set_deadline(cn, which, true, (at - clock.now()).nanos())
-    None => netconn.set_deadline(cn, which, false, 0)
+    Some(at) => {
+      let d = (at - clock.now()).nanos()
+      if !fxrec.replaying() {
+        netconn.set_deadline(cn, which, true, d)
+      }
+    }
+    None => {
+      if !fxrec.replaying() {
+        netconn.set_deadline(cn, which, false, 0)
+      }
+    }
   }
 }
 
@@ -6365,7 +6468,20 @@ fn net_lookup_host(n: Net, host: Str) -> List[Str] ! NetErr uses net.dial {
     }
     return Ok(xs)
   }
+  if fxrec.replaying() {
+    // no lookup: the recorded addresses, or the recorded failure
+    let r = fxrec.next("net.lookup_host", "[${fxrec.j_str(host)}]", "")
+    netconn.fx_put(fxrec.r_list_st(r), fxrec.r_read_msg(r))
+    if netconn.status() != 0 {
+      return Err(net_err_now())
+    }
+    return Ok(fxrec.r_list(r))
+  }
   let addrs = netconn.lookup_host(rt.net_lists(n), host)
+  if fxrec.recording() {
+    let s = netconn.status()
+    fxrec.add("net.lookup_host", "[${fxrec.j_str(host)}]", fxrec.j_list_msg(if s == 0 { addrs } else { [] }, s, if s == 0 { "" } else { netconn.last_msg() }), "")
+  }
   if netconn.status() != 0 {
     return Err(net_err_now())
   }
@@ -6414,18 +6530,55 @@ fn net_interfaces(n: Net) -> List[NetInterface] ! NetErr uses net.listen {
   if twflags.fake(4) {
     return Ok([fake_loopback()])
   }
+  if fxrec.replaying() {
+    // the recorded machine's interfaces: each as a list of texts (index,
+    // name, mtu, hardware address, six flags as 0 or 1, then its addresses)
+    let r = fxrec.next("net.interfaces", "", "")
+    let msg = fxrec.r_read_msg(r)
+    if !msg.is_empty() {
+      return Err(NetErr.Io(msg: msg))
+    }
+    var got: List[NetInterface] = []
+    for row in fxrec.r_rows(r) {
+      if row.len() < 10 {
+        continue
+      }
+      var addrs: List[Str] = []
+      for k in 10..row.len() {
+        addrs.push(row[k])
+      }
+      got.push(NetInterface{index: text.parse_int(row[0]) ?? 0, name: row[1], mtu: text.parse_int(row[2]) ?? 0, hardware_addr: row[3], flags: InterfaceFlags{up: row[4] == "1", broadcast: row[5] == "1", loopback: row[6] == "1", point_to_point: row[7] == "1", multicast: row[8] == "1", running: row[9] == "1"}, addrs: addrs})
+    }
+    return Ok(got)
+  }
   let (xs, err) = ifaces.interfaces()
   if !err.is_empty() {
+    if fxrec.recording() {
+      fxrec.add("net.interfaces", "", fxrec.j_rows([], err), "")
+    }
     return Err(NetErr.Io(msg: err))
   }
   // the prelude's NetInterface, copied into this module's twin
   var out: List[NetInterface] = []
+  var rows: List[List[Str]] = []
   for x in xs {
     let f = x.flags
     out.push(NetInterface{index: x.index, name: x.name, mtu: x.mtu, hardware_addr: x.hardware_addr, flags: InterfaceFlags{up: f.up, broadcast: f.broadcast, loopback: f.loopback, point_to_point: f.point_to_point, multicast: f.multicast, running: f.running}, addrs: x.addrs})
+    if fxrec.recording() {
+      var row = ["${x.index}", x.name, "${x.mtu}", x.hardware_addr, bit01(f.up), bit01(f.broadcast), bit01(f.loopback), bit01(f.point_to_point), bit01(f.multicast), bit01(f.running)]
+      for a in x.addrs {
+        row.push(a)
+      }
+      rows.push(row)
+    }
+  }
+  if fxrec.recording() {
+    fxrec.add("net.interfaces", "", fxrec.j_rows(rows, ""), "")
   }
   Ok(out)
 }
+
+fn bit01(b: Bool) -> Str { if b { "1" } else { "0" } }
 
 /// The loopback interface of a test's FakeNet (and the Go backend's).
 fn fake_loopback() -> NetInterface {

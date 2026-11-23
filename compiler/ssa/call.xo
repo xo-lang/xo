@@ -2261,6 +2261,12 @@ fn (var b: Builder) std_call(x: Expr, ci: check.CallInfo) -> Int {
     "Secret" => {
       if is_static && fname == "new" && args.len() == 1 && b.tkind(nt) == Kind.Struct && b.m.types[nt].fields.len() == 1 {
         let v = b.value_as(args[0].value, b.m.types[nt].fields[0].ty)
+        // a recording redacts the value from its trace (decision 0350
+        // stage 4, std/native/llrt fxrec.xo): only a deterministic build
+        // records, and only text or bytes can stand in a trace
+        if b.m.det && b.m.types[nt].fields[0].ty == b.str_t() && b.prelude_impl("llrt_fx_secret") >= 0 {
+          b.llrt("fx_secret", b.unit_t(), [v])
+        }
         return b.add(Op.Struct, nt, Aux.None, [v])
       }
       if !is_static && fname == "reveal" && args.is_empty() {

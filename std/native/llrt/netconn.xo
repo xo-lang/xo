@@ -1621,6 +1621,16 @@ fn read_list(buf: Bytes, r: Int, np: Int) -> Int {
   list_of(t, np)
 }
 
+/// Sets the context's status and message as a network call would have
+/// (a replay of a call the prelude makes, fxrec.xo): 0 for done.
+pub fn fx_put(s: Int, msg: Str) {
+  if s == 0 {
+    ok(ctx.cur())
+  } else {
+    fail(ctx.cur(), s, msg)
+  }
+}
+
 /// A replay's answer to a network call: sets the context's status and
 /// message from the recorded outcome r (fxrec.j_net, j_list, j_chunks)
 /// and gives the status.
@@ -1798,6 +1808,23 @@ pub fn conn_close(cn: Int) {
 /// `udp.listen(net, addr)` (dial false) or `udp.dial(net, addr)` (dial
 /// true): the socket's handle, or 0 with the error recorded.
 pub fn udp_open(lists: Str, addr0: Str, dial: Bool) -> Int {
+  // recorded and replayed (fxrec.xo; decision 0350 stage 4): a replay
+  // opens no socket, an in memory end with no peer holds the handle
+  let fa = "[${fxrec.j_str(addr0)},${if dial { 1 } else { 0 }}]"
+  if fxrec.replaying() {
+    if fx_answer(fxrec.next("udp.open", fa, "")) != 0 {
+      return 0
+    }
+    return conn_new_mem(ctx.cur(), twrun.orphan("127.0.0.1:0", addr0))
+  }
+  let cn = udp_open_real(lists, addr0, dial)
+  if fxrec.recording() {
+    fx_outcome("udp.open", fa)
+  }
+  cn
+}
+
+fn udp_open_real(lists: Str, addr0: Str, dial: Bool) -> Int {
   // an empty address listens on port 0 of every interface, as Go's
   // net.ListenPacket (TestUdpFuzz, 2026-11-17); a dial still needs one
   let addr = if !dial && addr0.is_empty() { ":0" } else { addr0 }
@@ -1882,6 +1909,29 @@ pub struct UdpIn {
 /// The next datagram on the UDP handle cn, at most max bytes (the rest
 /// of a longer one discarded, as Go's ReadFrom), with its sender.
 pub fn udp_read(cn: Int, max0: Int) -> UdpIn {
+  // a datagram and its sender, or the failure, as the recording got them
+  // (j_read: the message of a read that worked is the sender)
+  if fxrec.replaying() {
+    let r = fxrec.next("udp.read", "[${max0}]", "")
+    let s = fxrec.r_read_st(r)
+    if s != 0 {
+      fail(ctx.cur(), s, fxrec.r_read_msg(r))
+      return UdpIn{data: b"", from: ""}
+    }
+    ok(ctx.cur())
+    return UdpIn{data: fxrec.r_read(r), from: fxrec.r_read_msg(r)}
+  }
+  let got = udp_read_real(cn, max0)
+  if fxrec.recording() {
+    let c = ctx.cur()
+    let s = ld(c, ctx.C_NET_STATUS)
+    let m = ld(c, ctx.C_NET_MSG)
+    fxrec.add("udp.read", "[${max0}]", fxrec.j_read(got.data, s, if s == 0 { got.from } else if m == 0 { "" } else { str_of(m) }), "")
+  }
+  got
+}
+
+fn udp_read_real(cn: Int, max0: Int) -> UdpIn {
   let c = ctx.cur()
   let none = UdpIn{data: b"", from: ""}
   if poll.canceled() {
@@ -1940,6 +1990,17 @@ pub fn udp_read(cn: Int, max0: Int) -> UdpIn {
 /// Sends data as one datagram on cn: to addr, or to the connected peer
 /// when addr is empty. Net.only's lists check addr.
 pub fn udp_write(lists: Str, cn: Int, data: Bytes, addr: Str) {
+  if fxrec.replaying() {
+    let _s = fx_answer(fxrec.next("udp.write", "[${data.len()},${fxrec.j_str(addr)}]", ""))
+    return
+  }
+  udp_write_real(lists, cn, data, addr)
+  if fxrec.recording() {
+    fx_outcome("udp.write", "[${data.len()},${fxrec.j_str(addr)}]")
+  }
+}
+
+fn udp_write_real(lists: Str, cn: Int, data: Bytes, addr: Str) {
   let c = ctx.cur()
   if poll.canceled() {
     fail(c, 5, "")
@@ -2014,6 +2075,17 @@ pub fn udp_write(lists: Str, cn: Int, data: Bytes, addr: Str) {
 
 /// The local address of the UDP handle cn ("ip:port").
 pub fn udp_local_addr(cn: Int) -> Str {
+  if fxrec.replaying() {
+    return fxrec.r_str(fxrec.next("udp.addr", "", ""))
+  }
+  let a = udp_local_addr_real(cn)
+  if fxrec.recording() {
+    fxrec.add("udp.addr", "", fxrec.j_str(a), "")
+  }
+  a
+}
+
+fn udp_local_addr_real(cn: Int) -> Str {
   let sa = rt.heap_large(SA + 16).wrapping_sub(8)
   rt.mem_set(sa, 0, SA)
   rt.mem_store(sa + SA, 0, SA, 4)

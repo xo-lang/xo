@@ -673,6 +673,14 @@ fn det_wake(p: Int) {
   np_break(p)
 }
 
+/// The root of a recording is woken to hand a signal over (sigsub.xo),
+/// from the thread that polls; p is the pool's record (ctx.pool).
+pub fn det_kick(p: Int) {
+  if det.built() && p != 0 {
+    det_wake(p)
+  }
+}
+
 fn wakep(p: Int) {
   if det.built() {
     // a deterministic run starts no worker: the root thread runs every
@@ -1268,6 +1276,9 @@ pub fn find_work(p: Int, w: Int, spinning: Int) -> Int {
     if !det.tracking() {
       return det.pick()
     }
+    // signals for the program's subscribers are handed over here,
+    // between two tasks (sigsub.xo drain)
+    let _sg = rt.call_c2(rt.fn_addr("fxrec_signals"), 0, 0)
     let want = rt.call_c2(rt.fn_addr("fxrec_want"), 0, 0)
     let x = if want > 0 { det.pick_id(want) } else { det.pick() }
     if x != 0 {

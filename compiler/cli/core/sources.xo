@@ -1,0 +1,52 @@
+// The hashes of a program's sources, for a recording's build information
+// and the replay that compares with it (core 11.3; decision 0350 stage 4:
+// a native trace's header says which sources it was recorded from, as the
+// Go backend's embedded build information did).
+use std/crypto
+
+/// The `.xo` files and `xo.mod` under dir (not in a directory whose name
+/// starts with a dot), each path relative to dir with its SHA-256 as hex:
+/// a JSON object's text, the paths in order. `{}` when dir cannot be read.
+pub fn source_hashes(os: Os, dir: Str) -> Str uses fs.read {
+  var paths: List[Str] = []
+  // xo:allow XO0903 a directory that cannot be walked has no sources to name
+  for fi in os.fs.walk(dir).ok() ?? [] {
+    if fi.is_dir {
+      continue
+    }
+    let rel = rel_to(dir, fi.path)
+    if rel.starts_with(".") || rel.contains("/.") {
+      continue
+    }
+    if rel.ends_with(".xo") || rel == "xo.mod" {
+      paths.push(rel)
+    }
+  }
+  let sorted = paths.sort()
+  var out = "{"
+  for i in 0..sorted.len() {
+    // xo:allow XO0903 a file gone between the walk and the read hashes as empty
+    let data = os.fs.read("${dir}/${sorted[i]}").ok() ?? b""
+    if i > 0 {
+      out += ","
+    }
+    out += "${jstr(sorted[i])}:\"${crypto.sha256(data).to_hex()}\""
+  }
+  out + "}"
+}
+
+/// The first 24 hex digits of the SHA-256 of a source_hashes text: a
+/// build's id, as internal/build's was.
+pub fn sources_id(hashes: Str) -> Str {
+  crypto.sha256(hashes.bytes()).to_hex()[0..24]
+}
+
+/// path below dir, with / separators; path itself when it is not below.
+fn rel_to(dir: Str, path: Str) -> Str {
+  let d = dir.replace("\\", "/").trim_suffix("/")
+  let p = path.replace("\\", "/")
+  if p.starts_with(d + "/") {
+    return p[d.len() + 1..]
+  }
+  p
+}

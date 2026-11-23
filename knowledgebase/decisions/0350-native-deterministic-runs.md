@@ -323,9 +323,51 @@ means the Go backend until every effect is recorded.
   spawn, pid and kill_group beside it. A replay's Child is the handle
   proc.xo spawn makes for no command: a real handle, no process.
   close_stdin, kill and a read deadline are skipped in a replay.
-- Left: Proc.kill, notify, the process's ids and usage; the rest of Net (lookup, datagrams, deadlines and
-  addresses of a stand-in), file locks, secrets,
-  `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
+- Parts 4c and 5c (2026-11-22): net.lookup_host (its addresses or its
+  failure, set on the context through netconn.fx_put), a connection's
+  addresses and close_write; a deadline is not armed in a replay. The
+  process's pid, ppid, usage and children_usage, and Proc.kill, which a
+  replay does not send.
+- Part 3c (2026-11-22): file locks (whether the lock was got, or the
+  failure; a replay's FileLock is fsops.no_lock and its unlock does
+  nothing) and net.interfaces (each interface as a row of texts).
+- Datagrams (2026-11-22): std/udp's four runtime calls (netconn.xo
+  udp_open, udp_read, udp_write, udp_local_addr) are `udp.open`,
+  `udp.read` (the datagram and its sender, or the failure), `udp.write`
+  and `udp.addr`; a replay's handle is an in memory end with no peer
+  (TestRecordReplayNativeUdp).
+- The header's sources (2026-11-22): `xo run --record` hashes the
+  program's `.xo` files and xo.mod (compiler/cli/core sources.xo) into
+  the header's build information with an id, and `xo replay` hashes
+  them again and names the changed, added and removed ones, as it did
+  from the Go backend's embedded build information.
+- Signals (2026-11-23): sigsub.xo deliver, in a recording, only notes
+  the signal (fxrec.sig_note) and wakes the root (pool.det_kick, task
+  #759's det_wake); the root hands it to the channels between two tasks
+  (pool.xo find_work, sigsub.drain) and keeps the effect `proc.signal`
+  [signal index, picks made so far]. A replay ignores its own signals
+  and hands over the trace's at the same pick count; a replayed call
+  whose next effect is a signal gives way first (fxrec.next)
+  (TestRecordReplayNativeSignals, the signal_notify golden's program).
+- Secrets (2026-11-23; owner decision 2026-11-22, xw #320: redact as
+  the lines are written and again at the end, with a header flag).
+  compiler/ssa call.xo calls the prelude's llrt_fx_secret at
+  `Secret.new` of a Str or Bytes in a deterministic build;
+  fxrec.secret keeps the value's JSON text and writes
+  `{"secret":K,"src":"env:NAME","at":...}` when an earlier env.get
+  gave it; put redacts every line written from then on; finish rewrites
+  the file (every line redacted, the secrets' lines after the header,
+  `"redacted":true`; with no Secret the header's member is overwritten
+  in place, nothing is read back). start_replay puts the values back
+  from the environment (XO_REPLAY_SECRET_K or the variable) or ends
+  with status 3, in replay.go's words, and warns on a header that still
+  says false. Gaps, stated in spec core 11.3: a killed run (the lines
+  written before the value became a Secret hold it, the env.get line
+  always; TestRecordNativeKilledRunSecrets pins what is and is not
+  there), and a value inside base64 (a read's or a command's bytes).
+  The second is the Go backend's too wherever it writes bytes as
+  base64: unverified, check before closing it.
+- Left: `use c` calls, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
 ### Stage 2 as built (2026-10-23)

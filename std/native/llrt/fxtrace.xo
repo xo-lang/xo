@@ -53,6 +53,12 @@ pub struct Trace {
   end: Str
 }
 
+/// The header's member of a trace whose lines are not all redacted yet,
+/// and of one whose are (the same length: the end of a recording with no
+/// Secret writes the second over the first).
+pub const NOT_REDACTED: Str = "\"redacted\":false"
+pub const REDACTED: Str = "\"redacted\":true "
+
 /// The header's line. build is the build information's JSON object, ""
 /// for none.
 pub fn header_line(args: List[Str], build: Str, seed: Int, target: Str) -> Str {
@@ -67,7 +73,10 @@ pub fn header_line(args: List[Str], build: Str, seed: Int, target: Str) -> Str {
   if !build.is_empty() {
     out += ",\"build\":${build}"
   }
-  out += ",\"complete\":true,\"foreign\":1,\"mode\":\"full\",\"seed\":${seed},\"target\":"
+  // "redacted" is false until the recording's end has redacted every
+  // line (fxrec.xo finish, decision 0350 stage 4): a killed run's trace
+  // says so
+  out += ",\"complete\":true,\"foreign\":1,\"mode\":\"full\",${NOT_REDACTED},\"seed\":${seed},\"target\":"
   out = jsontext.append_str(out, target)
   out + ",\"xotrace\":1}"
 }

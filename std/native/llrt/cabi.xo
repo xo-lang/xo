@@ -794,6 +794,10 @@ fn fxrec_yield(_a: Int, _b: Int) { pool.yield_now() }
 /// (pool.xo det_point; fxrec.xo).
 fn fxrec_due(_a: Int, _b: Int) -> Int { if fxrec.due() { 1 } else { 0 } }
 
+/// The signals for Proc.notify's subscribers, handed over between two
+/// tasks of a recording or a replay (pool.xo find_work; sigsub.xo).
+fn fxrec_signals(_a: Int, _b: Int) { sigsub.drain() }
+
 /// The task a replay's next pick must be, 0 when the scheduler chooses
 /// (pool.xo find_work; fxrec.xo).
 fn fxrec_want(_a: Int, _b: Int) -> Int { fxrec.want() }

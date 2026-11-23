@@ -5,6 +5,8 @@
 // handlers installed for the signals the runtime does not catch itself.
 // The poller hands each pending signal to deliver on its own thread.
 use native/llrt/chan
+use native/llrt/ctx
+use native/llrt/fxrec
 use native/llrt/heapblk
 use native/llrt/linux
 use native/llrt/pool
@@ -133,6 +135,46 @@ pub fn unsubscribe(c: Int) -> Bool {
 /// for a channel that is full (Go's signal.Notify), on the poller's
 /// thread.
 pub fn deliver(i: Int) {
+  // a recording hands the signal over between two tasks, where the trace
+  // can say it came (drain, from pool.xo find_work); a replay's own
+  // signals are not the program's: the trace's are
+  if fxrec.replaying() {
+    return
+  }
+  if fxrec.recording() {
+    fxrec.sig_note(i)
+    pool.det_kick(ctx.pool())
+    return
+  }
+  send(i)
+}
+
+/// A recording or a replay, the root between two tasks (pool.xo
+/// find_work through cabi.xo): the signals that arrived are sent to
+/// their subscribers and kept as effects; a replay sends the ones the
+/// trace has at this place.
+pub fn drain() {
+  if fxrec.replaying() {
+    var more = true
+    while more {
+      more = false
+      for i in 0..7 {
+        if fxrec.sig_due(i) {
+          send(i)
+          more = true
+        }
+      }
+    }
+    return
+  }
+  for i in 0..7 {
+    if fxrec.sig_pending(i) {
+      send(i)
+    }
+  }
+}
+
+fn send(i: Int) {
   let e = poll.ev_rec()
   pool.lock(e + poll.EV_SUBMU)
   let tab = ld(e, poll.EV_SUBTAB)
