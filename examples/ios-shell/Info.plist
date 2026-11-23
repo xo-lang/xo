@@ -13,6 +13,7 @@
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
   <key>UILaunchScreen</key><dict/>
   <key>XoAppURL</key><string>http://localhost:8080/</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Xo Todos talks to its server on your local network.</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

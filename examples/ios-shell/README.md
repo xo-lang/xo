@@ -26,6 +26,16 @@ answers a promise. Hooks so far: `haptic` ({style: light or heavy}),
 std/ui has typed platform hooks (the events ADR), the shell gives a light
 haptic for every tap on an element that sends a Msg.
 
+A phone: `build.sh OUT_DIR device PROFILE IDENTITY URL` builds and signs
+for a device. PROFILE is a development `.mobileprovision` that lists the
+phone (a wildcard App ID works; Xcode keeps them under
+`~/Library/Developer/Xcode/UserData/Provisioning Profiles`), IDENTITY a
+name from `security find-identity -v -p codesigning`, URL the App's
+address as the phone reaches it (the server listening on `0.0.0.0`, the
+Mac's `.local` name in the URL). Then
+`xcrun devicectl device install app --device UDID OUT_DIR/XoShell.app`.
+Checked on an iPhone 15 Pro on 2026-11-22 (installed, launched, the
+phone's connections seen on the server).
+
 Not here yet: a cold start without a network (stage 2 bundles the app
-shell), push notifications, deep links, a device build (needs a signing
-identity), Android.
+shell), push notifications, deep links, Android.
