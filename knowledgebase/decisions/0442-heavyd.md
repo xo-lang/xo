@@ -92,7 +92,8 @@ is spread over every caller's copy of the loop:
    slot while a non-bulk run waits, the second slot at HEAVY_MIN_FREE,
    the measurement pass rules (HEAVY_MEASURE_PASS_MIN, the two waiting
    measurements rule, the urgent slot exemption,
-   HEAVY_MEASURE_LONGRUN_MIN), gates (HEAVY_GATE_MIN_FREE,
+   HEAVY_MEASURE_LONGRUN_MIN; since #771, 2026-11-23, none of them lets
+   a bulk run queued after a waiting measurement pass it), gates (HEAVY_GATE_MIN_FREE,
    HEAVY_GATE_MAX, HEAVY_GATE_MAX_LOAD with the HEAVY_GATE_LOAD_WAIT
    fallback, urgent gates skip the load ceiling and the window,
    HEAVY_GATE_STAGGER, HEAVY_GATE_YIELD_MIN), measurement windows
