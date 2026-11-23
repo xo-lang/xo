@@ -181,6 +181,7 @@ fn decode_with(s: Str, tbl: Bytes, pad_byte: Int) -> Bytes ! DecodeErr {
       2 => 1
       _ => 0
     }
+    // xo:allow XO0923 acc holds at most 8 symbols of 5 bits (40 bits) and j is 1 to 8
     let val = acc << (5 * (8 - j))
     for k in 0..count {
       out.write_byte(UInt8((val >> (32 - 8 * k)) & 255))

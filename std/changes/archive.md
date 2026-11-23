@@ -1,5 +1,17 @@
 # std/archive changes
 
+## 2026-11-23: fix: a zip64 directory size and offset past Int together are an error, not a fault
+
+- Kind: fix
+- Commit: this push
+- Found by: xo vet XO0923 (task #803, decision 0761) over std
+- Go reference: archive/zip reader.go readDirectoryEnd (baseOffset in int64, which wraps; the check on baseOffset + directoryOffset)
+- Change: the base offset is computed with Go's wrapping arithmetic and the check is on the end offset minus the directory size, which cannot wrap; before, a zip64 end record with both fields near 2^63 faulted the reader
+- Measured: not applicable
+- Test: std/native/archive_test.xo "unzip of a zip64 end record whose directory size and offset pass Int together is an error, not a fault" (faults before, passes after)
+- Affected: every release with zip64 reading
+- Shipped in: not yet released
+
 ## 2026-11-19: security: GO-2026-4869 is the old GNU sparse map limit logged on 2026-11-13
 
 - Kind: security

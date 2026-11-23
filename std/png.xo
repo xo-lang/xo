@@ -1089,6 +1089,7 @@ fn (var r: FlBits) get(n: Int) -> Int {
     if r.pos >= r.d.len() {
       return -1
     }
+    // xo:allow XO0923 get takes n at most 16, so nb stays under 24 and the byte under 2^32
     r.b = r.b | (Int(r.d[r.pos]) << r.nb)
     r.pos += 1
     r.nb += 8
@@ -1779,6 +1780,7 @@ fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
     var cnt = 0
     var o = 0
     for x in 0..w {
+      // xo:allow XO0923 a is masked to 8 bits and depth is 1, 2 or 4
       a = ((a << depth) | Int(pix[src + x])) & 255
       cnt += 1
       if cnt == per {
@@ -1790,6 +1792,7 @@ fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
     }
     if cnt != 0 {
       while cnt != per {
+        // xo:allow XO0923 a is masked to 8 bits and depth is 1, 2 or 4
         a = (a << depth) & 255
         cnt += 1
       }

@@ -619,6 +619,7 @@ fn lzw_encode_lsb(data: Bytes, lit_width: Int) -> Bytes {
     i += 1
     let key = (code << 8) | literal
     var hash = ((key >> 12) ^ key) & 16383
+    // xo:allow XO0923 code is under 4096 (12 bits) and nbits under 8 before the shift
     bits = bits | (code << nbits)
     nbits += width
     while nbits >= 8 {
@@ -652,6 +653,7 @@ fn lzw_encode_lsb(data: Bytes, lit_width: Int) -> Bytes {
     table[hash] = (key << 12) | hi
   }
   // the last code, Go's incHi after it, and the end code
+  // xo:allow XO0923 code is under 4096 (12 bits) and nbits under 8 before the shift
   bits = bits | (code << nbits)
   nbits += width
   hi += 1

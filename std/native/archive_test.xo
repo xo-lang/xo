@@ -553,6 +553,25 @@ test "unzip names a NUL byte, not the archive's root" {
   }
 }
 
+test "unzip of a zip64 end record whose directory size and offset pass Int together is an error, not a fault" {
+  var z = b""
+  for (name, data, _) in GO_READ {
+    if name == "zip64.zip" {
+      z = data
+    }
+  }
+  let e = find4(z, [0x50, 0x4b, 6, 6])
+  expect(e > 0) == true
+  // the directory's size at +40 and its offset at +48, each 2^63 - 1: Go's
+  // int64 sum wraps and its check refuses the archive; Int's faulted
+  let max = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]
+  let bad = patched(patched(z, e + 40, max), e + 48, max)
+  match archive.unzip(bad) {
+    Ok(_) => fault("a hostile zip64 directory was read")
+    Err(err) => expect(err.display().contains("not a valid zip file")) == true
+  }
+}
+
 test "unzip keeps a directory's contract: a directory mode with data reads as a directory with no data" {
   let z = archive.zip([archive.Entry{path: "d/x", data: b"hello", mode: 0o644, is_dir: false, modified: Time.UNIX_EPOCH}]) .ok() ?? fault("zip")
   let c = find4(z, [0x50, 0x4b, 1, 2])

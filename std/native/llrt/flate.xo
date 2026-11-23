@@ -36,10 +36,6 @@ fn get_u16(b: Bytes, i: Int) -> Int { byte_of(b, i) | (byte_of(b, i + 1) << 8) }
 
 fn get_u32(b: Bytes, i: Int) -> Int { get_u16(b, i) | (get_u16(b, i + 2) << 16) }
 
-/// A little endian uint64 (one at or above 2^63 is negative: callers
-/// refuse it, as Go's checks against maxInt64 do).
-fn get_u64(b: Bytes, i: Int) -> Int { get_u32(b, i) | (get_u32(b, i + 4) << 32) }
-
 /// A list of n zeros in one allocation (decision 0207 stage 2).
 fn zeros(n: Int) -> List[Int] { raw.zero_ints(n) }
 

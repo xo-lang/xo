@@ -2396,8 +2396,12 @@ fn zip_directory_at(data: Bytes, shift: Int) -> List[ZipHdr] ! Str {
   if dir_size < 0 || dir_off < 0 {
     return Err(ERR_FORMAT)
   }
-  var base = end_at - dir_size - dir_off
-  if base + dir_off < 0 || base + dir_off >= size {
+  // Go's int64 arithmetic: base wraps for hostile sizes, and the check is
+  // on base + dir_off, which is end_at - dir_size (both 0 or more: no wrap)
+  var base = end_at.wrapping_sub(dir_size).wrapping_sub(dir_off)
+  // xo:allow XO0923 end_at and dir_size are both 0 or more (checked above), so the difference cannot wrap
+  let dir_at = end_at - dir_size
+  if dir_at < 0 || dir_at >= size {
     return Err(ERR_FORMAT)
   }
   if base > 0 {
@@ -2410,7 +2414,7 @@ fn zip_directory_at(data: Bytes, shift: Int) -> List[ZipHdr] ! Str {
     }
   }
   var files: List[ZipHdr] = []
-  var pos = base + dir_off
+  var pos = base.wrapping_add(dir_off)
   if pos < shift {
     return Err("NEED ${pos}")
   }

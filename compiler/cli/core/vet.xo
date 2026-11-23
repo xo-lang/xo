@@ -296,6 +296,7 @@ fn vet_module(c: check.Checker, m: Int) -> List[Diag] {
       walk_decl(d, nodes)
       if let FnDecl(_) = d {
         out = out + script_json(c, f, path, nodes[n0..nodes.len()])
+        out = out + decoded_arith(c, f, path, nodes[n0..nodes.len()])
       }
     }
     for e in nodes {
@@ -1942,6 +1943,424 @@ fn script_json(c: check.Checker, f: Int, file: Str, nodes: List[parser.Expr]) ->
     out.push(d)
   }
   out
+}
+
+/// XO0923 (task #803, decision 0761): in one function's expressions
+/// (nodes), Int arithmetic (`+`, `-`, `*`, `<<` and their assignments)
+/// that can pass Int's range because an operand was decoded from input
+/// and the function never bounds it. Decoded: a byte of a Bytes, a call
+/// named for a 16, 32 or 64 bit read (std/binary's get_u32_le and kin,
+/// u64_be, read_u32), a call named *varint* (its first result), and what
+/// shifts, ors, sums and products of those give, through local names.
+/// Each value carries the bits it can span; arithmetic whose result can
+/// span 64 bits (signed Int holds 63) is reported. A name compared in an
+/// `if` with anything but 0 is bounded, as is `x.min(y)` of a bounded y;
+/// checked_* and wrapping_* are the fixes. A hostile length or count then
+/// faults the program instead of being an error (task #788's gguf and
+/// safetensors findings). Best effort: local variables, not flow.
+fn decoded_arith(c: check.Checker, f: Int, file: Str, nodes: List[parser.Expr]) -> List[Diag] {
+  var bounded: Map[Int, Bool] = {}
+  for e in nodes {
+    if let IfExpr(ie) = e {
+      if let Some(x) = ie.cond {
+        bounds_in(c, f, x, bounded)
+      }
+    }
+  }
+  var ws: Map[Int, Int] = {}
+  var changed = true
+  var rounds = 0
+  // a few rounds carry a value through a chain of names in any order; a
+  // cycle (a binary search's lo, mid and hi) stops growing here
+  while changed && rounds < 4 {
+    changed = false
+    rounds += 1
+    for e in nodes {
+      if let Block(b) = e {
+        for s in b.stmts {
+          var name = -1
+          var w = (0, false)
+          match s {
+            VarStmt(_, id, _, value) => {
+              name = c.var_of(f, id)
+              w = dec_width(c, f, value, ws)
+            }
+            LetStmt(_, pat, _, value, _) => {
+              match pat {
+                BindPat(_, id) => {
+                  name = c.var_of(f, id)
+                  w = dec_width(c, f, value, ws)
+                }
+                TuplePat(_, elems) => {
+                  if elems.len() > 0 {
+                    if let BindPat(_, id) = elems[0] {
+                      name = c.var_of(f, id)
+                      w = dec_width(c, f, value, ws)
+                    }
+                  }
+                }
+                _ => {}
+              }
+            }
+            AssignStmt(_, op, target, value) => {
+              if let Ident(id) = target {
+                name = c.var_of(f, id)
+                // an accumulator (`p += n`, `acc = acc << 5 | b`) is read
+                // as its other bindings give it, so a loop does not grow
+                // it to 64 bits (masks and positions are not followed)
+                var ws2 = ws
+                ws2.remove(name)
+                let v = dec_width(c, f, value, ws2)
+                w = if op == lexer.Kind.Assign { v } else { arith_width(op, (0, false), v, value) }
+              }
+            }
+            _ => {}
+          }
+          if name >= 0 && w.1 && !bounded.contains(name) {
+            let nw = if w.0 > 64 { 64 } else { w.0 }
+            let old = ws.get(name) ?? 0
+            if nw > old {
+              ws[name] = nw
+              changed = true
+            }
+          }
+        }
+      }
+    }
+  }
+  var out: List[Diag] = []
+  var lines: Map[Int, Bool] = {}
+  for e in nodes {
+    match e {
+      BinaryExpr(span, op, _, _) => {
+        if op is Plus | Minus | Star | Shl {
+          let w = dec_width(c, f, e, ws)
+          if w.1 && w.0 >= 64 && c.type_text_in(f, e) == "Int" {
+            if let Some(d) = decoded_diag(c, f, file, span, lines) {
+              out.push(d)
+            }
+          }
+        }
+      }
+      Block(b) => {
+        for s in b.stmts {
+          if let AssignStmt(span, op, target, value) = s {
+            if op is PlusAssign | MinusAssign | StarAssign | ShlAssign {
+              let w = arith_width(op, dec_width(c, f, target, ws), dec_width(c, f, value, ws), value)
+              if w.1 && w.0 >= 64 && c.type_text_in(f, target) == "Int" {
+                if let Some(d) = decoded_diag(c, f, file, span, lines) {
+                  out.push(d)
+                }
+              }
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  out
+}
+
+fn decoded_diag(c: check.Checker, f: Int, file: Str, span: parser.Span, var lines: Map[Int, Bool]) -> Diag? {
+  if lines.contains(span.start.line) || allowed(c, f, span.start.line, "XO0923") {
+    return None
+  }
+  lines[span.start.line] = true
+  var d = vdiag("XO0923", false, file, span, "`${src_text(c, f, span)}` can pass Int's range: an operand is decoded from input and this function does not bound it, so a hostile value faults the program instead of being an error")
+  d.notes.push(check.DNote{message: "compare the decoded value with a limit (the bytes left, a maximum) before the arithmetic, or use checked_add, checked_sub, checked_mul (a shift: compare the count and the value first) and return an error on None; `// xo:allow XO0923 reason` when it is bounded where this check cannot see"})
+  Some(d)
+}
+
+/// The names compared in an `if` condition x (through `&&`, `||`, `!` and
+/// parentheses) with anything but the literal 0.
+fn bounds_in(c: check.Checker, f: Int, x: parser.Expr, var out: Map[Int, Bool]) {
+  match x {
+    ParenExpr(_, y) => bounds_in(c, f, y, out)
+    UnaryExpr(_, _, y) => bounds_in(c, f, y, out)
+    BinaryExpr(_, op, l, r) => {
+      if op is AndAnd | OrOr {
+        bounds_in(c, f, l, out)
+        bounds_in(c, f, r, out)
+      } else if op is Lt | LtEq | Gt | GtEq {
+        if !is_zero(r) {
+          for n in plain_names(c, f, l) {
+            out[n] = true
+          }
+        }
+        if !is_zero(l) {
+          for n in plain_names(c, f, r) {
+            out[n] = true
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+/// The name e is, through parentheses and a conversion such as `Int(x)`.
+fn plain_names(c: check.Checker, f: Int, e: parser.Expr) -> List[Int] {
+  match e {
+    Ident(id) => [c.var_of(f, id)]
+    ParenExpr(_, y) => plain_names(c, f, y)
+    CallExpr(_, fun, args) => {
+      if let Ident(id) = fun {
+        if args.len() == 1 && (text_of(id.name) is "Int" | "UInt64" | "UInt32") {
+          return plain_names(c, f, args[0].value)
+        }
+      }
+      []
+    }
+    _ => []
+  }
+}
+
+fn is_zero(e: parser.Expr) -> Bool {
+  match e {
+    IntLit(_, _, v) => v == b"0"
+    ParenExpr(_, y) => is_zero(y)
+    _ => false
+  }
+}
+
+/// The bits a literal's value spans (63 for one of 19 digits or more).
+fn lit_bits(v: Bytes) -> Int {
+  if v.len() >= 19 {
+    return 63
+  }
+  var n = 0
+  for ch in v {
+    let d = Int(ch) - 48
+    if d < 0 || d > 9 {
+      return 63
+    }
+    n = n * 10 + d
+  }
+  var bits = 0
+  while n > 0 {
+    bits += 1
+    n = n >> 1
+  }
+  bits
+}
+
+/// The bits a division by the literal v removes: floor(log2(v)) for a
+/// decimal literal (underscores allowed), 0 for any other spelling.
+fn div_bits(v: Bytes) -> Int {
+  if v.len() >= 19 {
+    return 0
+  }
+  var n = 0
+  for ch in v {
+    if ch == UInt8(95) {
+      continue
+    }
+    let d = Int(ch) - 48
+    if d < 0 || d > 9 {
+      return 0
+    }
+    n = n * 10 + d
+  }
+  var bits = 0
+  while n > 1 {
+    bits += 1
+    n = n >> 1
+  }
+  bits
+}
+
+/// The width of `t OP v` for an assignment operator or a binary one.
+fn arith_width(op: lexer.Kind, t: (Int, Bool), v: (Int, Bool), ve: parser.Expr) -> (Int, Bool) {
+  let d = t.1 || v.1
+  let hi = if t.0 > v.0 { t.0 } else { v.0 }
+  match op {
+    Plus | Minus | PlusAssign | MinusAssign => if d { (hi + 1, true) } else { (hi, false) }
+    Star | StarAssign => (t.0 + v.0, d)
+    Shl | ShlAssign => {
+      if let IntLit(_, _, k) = ve {
+        (t.0 + lit_bits_value(k), d)
+      } else if v.0 > 0 && v.0 < 7 {
+        // a narrow count (`8 - shift`, `l & 31`): at most 2^bits - 1
+        (t.0 + (1 << v.0) - 1, d)
+      } else if d {
+        (64, true)
+      } else {
+        (0, false)
+      }
+    }
+    Shr | ShrAssign => {
+      if let IntLit(_, _, k) = ve {
+        let w = t.0 - lit_bits_value(k)
+        (if w < 0 { 0 } else { w }, t.1)
+      } else {
+        t
+      }
+    }
+    Pipe | Caret | PipeAssign | CaretAssign => (hi, d)
+    Amp | AmpAssign => {
+      // a mask bounds the value: the narrower side's width
+      let lo = if t.0 < v.0 { t.0 } else { v.0 }
+      if !t.1 || !v.1 { (if t.1 { v.0 } else { t.0 }, d) } else { (lo, d) }
+    }
+    Slash | SlashAssign => {
+      // a decimal literal divisor k >= 2^b takes b bits off
+      if let IntLit(_, _, k) = ve {
+        let b = div_bits(k)
+        (if t.0 > b { t.0 - b } else { 0 }, t.1)
+      } else {
+        t
+      }
+    }
+    Percent | PercentAssign => (v.0, d)
+    _ => (0, false)
+  }
+}
+
+/// A shift count literal's value, at most 64.
+fn lit_bits_value(k: Bytes) -> Int {
+  if k.len() > 2 {
+    return 64
+  }
+  var n = 0
+  for ch in k {
+    n = n * 10 + Int(ch) - 48
+  }
+  if n > 64 { 64 } else { n }
+}
+
+/// The bits e can span and whether it is decoded from input (see
+/// decoded_arith); ws holds the decoded local names' widths.
+fn dec_width(c: check.Checker, f: Int, e: parser.Expr, ws: Map[Int, Int]) -> (Int, Bool) {
+  match e {
+    Ident(id) => {
+      match ws.get(c.var_of(f, id)) {
+        Some(w) => (w, true)
+        None => (0, false)
+      }
+    }
+    IntLit(_, _, v) => (lit_bits(v), false)
+    ParenExpr(_, x) => dec_width(c, f, x, ws)
+    TryExpr(_, x) => dec_width(c, f, x, ws)
+    UnaryExpr(_, op, x) => {
+      if op == lexer.Kind.Minus {
+        let w = dec_width(c, f, x, ws)
+        (w.0, w.1)
+      } else {
+        dec_width(c, f, x, ws)
+      }
+    }
+    IndexExpr(_, x, ix) => {
+      if ix is RangeExpr(..) {
+        return (0, false)
+      }
+      // a constant table (a name not local) is not input
+      if let Ident(id) = x {
+        if c.var_of(f, id) < 0 {
+          return (0, false)
+        }
+      }
+      let t = c.type_text_in(f, x)
+      if t == "Bytes" || t == "region.Region" { (8, true) } else { (0, false) }
+    }
+    BinaryExpr(_, op, x, y) => {
+      if !(op is Plus | Minus | Star | Shl | Shr | Pipe | Caret | Amp | Slash | Percent) {
+        return (0, false)
+      }
+      arith_width(op, dec_width(c, f, x, ws), dec_width(c, f, y, ws), y)
+    }
+    SelectorExpr(_, x, sel) => {
+      // `.0` of a varint read's tuple
+      if sel.name == b"0" { dec_width(c, f, x, ws) } else { (0, false) }
+    }
+    CallExpr(_, fun, args) => {
+      var name = ""
+      var recv: parser.Expr? = None
+      match fun {
+        Ident(id) => {
+          name = text_of(id.name)
+        }
+        SelectorExpr(_, x, sel) => {
+          name = text_of(sel.name)
+          recv = Some(x)
+        }
+        TypeArgsExpr(_, x, _) => {
+          if let Ident(id) = x {
+            name = text_of(id.name)
+          }
+        }
+        _ => {}
+      }
+      if name is "Int" | "UInt64" | "UInt32" | "Int64" | "from_bits" {
+        if args.len() == 1 {
+          return dec_width(c, f, args[0].value, ws)
+        }
+        return (0, false)
+      }
+      if let Some(r) = recv {
+        let rw = dec_width(c, f, r, ws)
+        if name is "to_bits" | "to_int" | "abs" {
+          return rw
+        }
+        if name.starts_with("wrapping_") && args.len() == 1 {
+          // a wrap on purpose is never reported; its result spans what
+          // the plain operator's would
+          let op = match name {
+            "wrapping_add" => lexer.Kind.Plus
+            "wrapping_sub" => lexer.Kind.Minus
+            "wrapping_mul" => lexer.Kind.Star
+            "wrapping_shl" => lexer.Kind.Shl
+            _ => lexer.Kind.Pipe
+          }
+          let r = arith_width(op, rw, dec_width(c, f, args[0].value, ws), args[0].value)
+          return (if r.0 > 64 { 64 } else { r.0 }, r.1)
+        }
+        if name == "min" && args.len() == 1 {
+          let aw = dec_width(c, f, args[0].value, ws)
+          if !aw.1 {
+            return (0, false)
+          }
+          return (if rw.0 < aw.0 { rw.0 } else { aw.0 }, rw.1)
+        }
+      }
+      let w = read_width(name)
+      if w == 0 {
+        return (0, false)
+      }
+      let t = c.type_text_in(f, e)
+      if t == "Int" || t == "UInt64" || t.starts_with("(Int") || t.starts_with("(UInt64") {
+        (w, true)
+      } else {
+        (0, false)
+      }
+    }
+    _ => (0, false)
+  }
+}
+
+/// The bits a call named name reads (0: not a read): get_u32_le,
+/// read_u64, u16_be, i32, uvarint and read_varint (not size_varint).
+fn read_width(name0: Str) -> Int {
+  if name0 is "varint" | "uvarint" | "read_varint" | "read_uvarint" | "get_varint" | "get_uvarint" | "decode_varint" | "decode_uvarint" {
+    return 64
+  }
+  var name = name0
+  for p in ["get_", "read_"] {
+    if name.starts_with(p) {
+      name = name[p.len()..]
+    }
+  }
+  for s in ["_le", "_be"] {
+    if name.ends_with(s) {
+      name = name[..name.len() - s.len()]
+    }
+  }
+  match name {
+    "u64" | "i64" | "uint64" | "int64" => 64
+    "u32" | "i32" | "uint32" | "int32" => 32
+    "u16" | "i16" | "uint16" | "int16" => 16
+    _ => 0
+  }
 }
 
 // ---------------------------------------------------------------------------

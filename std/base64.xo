@@ -160,6 +160,7 @@ fn decode_with(s: Str, tbl: Bytes, pad: Int, strict: Bool) -> Bytes ! DecodeErr 
       break
     }
     // the missing symbols are zero bits
+    // xo:allow XO0923 acc holds at most 4 symbols of 6 bits (24 bits) and j is 1 to 4
     let val = acc << (6 * (4 - j))
     // Go's Strict: the bits past the last whole byte must be zero
     if strict && dlen == 3 && (val & 255) != 0 {

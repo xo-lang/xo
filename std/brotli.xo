@@ -401,6 +401,7 @@ fn peek_bits(var d: Dec, n: Int) -> Int {
 fn fill_bits(var d: Dec) {
   while d.acc_n <= 48 {
     if d.next < d.data.len() {
+      // xo:allow XO0923 acc_n is at most 48 here, so a byte shifted by it stays under 2^56
       d.acc = d.acc | (Int(d.data[d.next]) << d.acc_n)
     }
     d.acc_n += 8
