@@ -887,9 +887,9 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   // on by default (owner, 2026-10-23); XO_LAZY_PARSE=off parses every body
   // xo test too (2026-10-30: a test build parsed std's every body, 629 MB
   // of a one-test program's 905 MB allocated; bench/results/test-vs-go-2026-10-30.md)
-  c.lazy_parse = (o.cmd is "build" | "run" | "test") && (os.env.get("XO_LAZY_PARSE") ?? "") != "off" && !c.std_roots
+  c.lazy_parse = (o.cmd is "build" | "run" | "test" | "asm") && (os.env.get("XO_LAZY_PARSE") ?? "") != "off" && !c.std_roots
   // decision 0517 (owner, 2026-11-05): on by default, XO_DEP_LAZY=0 off
-  c.dep_lazy = (o.cmd is "build" | "run") && (os.env.get("XO_DEP_LAZY") ?? "") != "0"
+  c.dep_lazy = (o.cmd is "build" | "run" | "asm") && (os.env.get("XO_DEP_LAZY") ?? "") != "0"
   // decision 0291 (the switch, owner 2026-10-21): Map and Set are the
   // hybrid (the lists until written while shared twice, then the log);
   // XO_MAP_LOG=0 builds the lists alone (wasm too, since its hybrid's
@@ -961,7 +961,9 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   // the builds only (a test build checks its tests' modules in full);
   // a test build takes std's declaration record below (decision 0596)
   let test_stdx = o.cmd == "test"
-  if native && ov.is_empty() && (o.cmd == "build" || o.cmd == "run" || test_stdx) && (os.env.get("XO_FE_CACHE") ?? "") != "off" && backend_cache_mode(os) != "off" {
+  // xo asm too (decision 0750): it took none of the kept std and checked
+  // it from source in every run
+  if native && ov.is_empty() && (o.cmd == "build" || o.cmd == "run" || o.cmd == "asm" || test_stdx) && (os.env.get("XO_FE_CACHE") ?? "") != "off" && backend_cache_mode(os) != "off" {
     let host = host_os(os)
     let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
     let id = if dir.is_empty() { "" } else { cache_id(os) }
@@ -1008,7 +1010,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
       // modules in its writer's order, so the binary depended on which
       // program wrote the record (TestFrontCacheAcrossPrograms)
       let sx0 = os.env.get("XO_STD_EXPORT") ?? ""
-      let sx = if sx0.is_empty() && !sepcomp_facts_path(os).is_empty() && (o.cmd is "build" | "run" || test_stdx) { "1" } else { sx0 }
+      let sx = if sx0.is_empty() && !sepcomp_facts_path(os).is_empty() && (o.cmd is "build" | "run" | "asm" || test_stdx) { "1" } else { sx0 }
       if sx == "1" || sx == "verify" {
         c.std_export_on = true
         c.std_export_verify = sx == "verify"

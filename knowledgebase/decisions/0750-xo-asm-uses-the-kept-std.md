@@ -1,6 +1,10 @@
 # 0750: xo asm uses the std that xo build keeps
 
-Status: Proposed (Xo Lang 1, 2026-11-22; task #748, from the owner's
+Status: Accepted (owner, 2026-11-22, xw decision #315): xo asm uses xo
+build's caches; step 2 is task #753, parked until after task #725.
+Step 1 was built the same day, its gain a third of what this text first
+expected (see "Step 1 as built"). (Proposed by Xo Lang 1, 2026-11-22;
+task #748, from the owner's
 decision of the same day, xw #313, on the narrower footing the lead
 agreed: every command uses the kept caches, and one does not).
 
@@ -70,11 +74,36 @@ Steps, each measured before the next:
 3. A guard: an instruction-count or CPU budget on `xo asm` of one
    pattern program.
 
+## Step 1 as built (2026-11-22)
+
+compiler/xo main.xo: `asm` joins `build` and `run` where the front
+end's caches, the lazy parse, the lazy dependencies and std's records
+are turned on.
+
+- The assembly does not change: all 104 builds of the pattern suite
+  (50 directories, arm64 and llvm, and the targets their patterns
+  name), cold and then warm, against main's xo: 0 differ, 639 MB of
+  text compared (job l1-748-identity1, darwin/arm64).
+- One program, warm: 0.70 to 0.40 or 0.46 s of CPU, the check 221 to
+  130 ms.
+- The whole suite, which is what the expectation below was about: one
+  build at a time 42 to 47 s of wall and 72 to 82 s of CPU with main's
+  xo, 35 to 37 s and 70 to 74 s with this one; eight at a time 7.7 to
+  7.1 s, 101 and 104 s of CPU. About 15% of the wall, the CPU the same
+  within the runs' spread.
+- This text first said "about half of each run". That came from
+  comparing a warm run with a first, cold one (1.87 s of CPU): main's
+  xo already replayed the front end's bodies for asm. Measure the base
+  warm and over the suite before quoting a ratio.
+
+What is left in a run is compiling and printing everything reachable
+(6.3 MB of assembly for a 20 line program), which is step 2.
+
 ## Consequences
 
-- About half of each xo asm run, by step 1 alone: in -short roughly 45
-  of 1,000 to 1,160 CPU s on the timing host, and the tier's 104 pattern
-  builds. It will not move -short much below where it is; the rest of
+- Step 1 alone: about 15% of the pattern suite's wall and a third of
+  one warm run's CPU; nothing to speak of in -short. Step 2 is where a
+  run's cost is. It will not move -short below where it is; the rest of
   xo's CPU there (about 830 s before task #749) is the tests' own
   programs being compiled, which the kept std already serves.
 - One more command whose output depends on a cache being right. The
