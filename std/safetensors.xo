@@ -148,14 +148,19 @@ fn tensor_of(name: Str, t: json.Value, limit: Int) -> Tensor ! SafetensorsErr {
     }
     _ => return Err(SafetensorsErr.Format(msg: "${name}: no data_offsets"))
   }
-  let ten = Tensor{name: name, dtype: dtype, shape: shape, offset: a, size: b - a}
+  // the range is checked before b - a, and the shape's product with
+  // checked steps: a hostile header's numbers fault Int's arithmetic
   if a < 0 || b < a || b > limit {
     return Err(SafetensorsErr.Format(msg: "${name}: bytes ${a}..${b} outside the file's ${limit}"))
   }
-  if ten.count() * es != b - a {
-    return Err(SafetensorsErr.Format(msg: "${name}: ${b - a} bytes for ${ten.count()} ${dtype} values"))
+  var bytes = es
+  for d in shape {
+    bytes = bytes.checked_mul(d) ?? return Err(SafetensorsErr.Format(msg: "${name}: shape ${shape} overflows"))
   }
-  Ok(ten)
+  if bytes != b - a {
+    return Err(SafetensorsErr.Format(msg: "${name}: ${b - a} bytes for shape ${shape} of ${dtype}"))
+  }
+  Ok(Tensor{name: name, dtype: dtype, shape: shape, offset: a, size: b - a})
 }
 
 /// The tensor named name, or None.

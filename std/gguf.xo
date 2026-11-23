@@ -128,7 +128,7 @@ fn (var c: Cur) int(n: Int, what: Str) -> Int ! GgufErr {
 
 fn (var c: Cur) text(what: Str) -> Str ! GgufErr {
   let n = c.int(8, what)?
-  if n < 0 || c.at + n > c.r.len() {
+  if n < 0 || n > c.r.len() - c.at {
     return Err(short(what))
   }
   let s = c.r.bytes(c.at, n).to_str_lossy()
@@ -200,7 +200,9 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
     Some(Value.Int(a)) => a
     _ => 32
   }
-  if alignment <= 0 {
+  // past the file's length no tensor fits, and c.at + alignment could
+  // pass Int (a hostile file's numbers)
+  if alignment <= 0 || alignment > r.len() {
     return Err(GgufErr.Format(msg: "alignment ${alignment}"))
   }
   var tensors: List[Tensor] = []
@@ -213,7 +215,11 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
     }
     var shape: List[Int] = []
     for _ in 0..nd {
-      shape.push(c.int(8, "a tensor")?)
+      let d = c.int(8, "a tensor")?
+      if d < 0 {
+        return Err(GgufErr.Format(msg: "${name}: dimension ${d}"))
+      }
+      shape.push(d)
     }
     let kind = c.int(4, "a tensor")?
     let offset = c.int(8, "a tensor")?
@@ -229,9 +235,20 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
   // offset (the file's end for the last).
   var sized: List[Tensor] = []
   for t in tensors {
+    // the offset is checked first and the size with checked steps: a
+    // hostile table's numbers fault Int's arithmetic
+    if t.offset < 0 || t.offset > data.len() {
+      return Err(GgufErr.Format(msg: "${t.name}: offset ${t.offset} outside the data's ${data.len()}"))
+    }
     var size = -1
     match kind_info(t.kind) {
-      Some((_name, block, bytes)) => size = t.count() * bytes / block
+      Some((_name, block, bytes)) => {
+        var n = bytes
+        for d in t.shape {
+          n = n.checked_mul(d) ?? return Err(GgufErr.Format(msg: "${t.name}: shape ${t.shape} overflows"))
+        }
+        size = n / block
+      }
       None => {
         size = data.len() - t.offset
         for o in tensors {
@@ -241,7 +258,7 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
         }
       }
     }
-    if t.offset < 0 || size < 0 || t.offset + size > data.len() {
+    if size < 0 || size > data.len() - t.offset {
       return Err(GgufErr.Format(msg: "${t.name}: ${size} bytes at ${t.offset} outside the data's ${data.len()}"))
     }
     sized.push(Tensor{name: t.name, kind: t.kind, shape: t.shape, offset: t.offset, size: size})

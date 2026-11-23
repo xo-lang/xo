@@ -67,3 +67,24 @@ test "align starts every tensor at a multiple and keeps the values" {
   expect(f.floats(f.get("b") ?? fault("b")) ?? e => fault("${e}")) == [Float32(1.0), Float32(-2.0)]
   expect(f.region(f.get("n") ?? fault("n")).u64_le(0)) == 7
 }
+
+// task #788: a header's numbers come from an untrusted file; a shape whose
+// product, or offsets whose difference, overflow Int are errors, not
+// faults (load faulted on each before the fix).
+test "a shape or offsets past Int are errors" {
+  let hostile = [
+    "{\"w\":{\"dtype\":\"F32\",\"shape\":[4611686018427387904,4],\"data_offsets\":[0,0]}}",
+    "{\"w\":{\"dtype\":\"U8\",\"shape\":[2147483648,2147483648,2147483648],\"data_offsets\":[0,0]}}",
+    "{\"w\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[-9223372036854775807,9223372036854775807]}}",
+  ]
+  var i = 0
+  for h in hostile {
+    let name = "st_hostile${i}.safetensors"
+    os.fs.write(name, file_of(h, data())) ?? e => fault("${e}")
+    match load(os.fs, name) {
+      Ok(_) => fault("hostile header ${i} loaded")
+      Err(_) => {}
+    }
+    i += 1
+  }
+}

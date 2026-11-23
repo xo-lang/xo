@@ -59,3 +59,47 @@ test "kind_info names a type and its block" {
   expect(kind_info(2)) == Some(("Q4_0", 32, 18))
   expect(kind_info(9999) == None) == true
 }
+
+fn hex(h: Str) -> Bytes { Bytes.from_hex(h) ?? fault("hex") }
+
+// A version 3 header with no metadata and one tensor of nd dimensions
+// (dims), kind and offset as raw little endian words.
+fn one_tensor(dims: List[Bytes], kind: Int, offset: Bytes) -> Bytes {
+  Bytes.join([
+    "GGUF".bytes(), binary.u32_le(3), binary.u64_le(1), binary.u64_le(0),
+    text("t"), binary.u32_le(dims.len()), Bytes.join(dims, "".bytes()), binary.u32_le(kind), offset,
+    Bytes.zeroed(64),
+  ], "".bytes())
+}
+
+// task #788: lengths, counts and offsets come from an untrusted file; one
+// that overflows Int is an error, not a fault (load faulted on each
+// before the fix).
+test "lengths, alignments, shapes and offsets past Int are errors" {
+  let big = hex("ffffffffffffff7f")
+  let neg = hex("0000000000000080")
+  let hostile = [
+    // a key's length of 2^63 - 1
+    Bytes.join(["GGUF".bytes(), binary.u32_le(3), binary.u64_le(0), binary.u64_le(1), big, Bytes.zeroed(16)], "".bytes()),
+    // general.alignment of 2^63 - 1
+    Bytes.join(["GGUF".bytes(), binary.u32_le(3), binary.u64_le(0), binary.u64_le(1), text("general.alignment"), binary.u32_le(10), big, Bytes.zeroed(16)], "".bytes()),
+    // an F32 tensor of 2^62 x 4 elements
+    one_tensor([hex("0000000000000040"), binary.u64_le(4)], 0, binary.u64_le(0)),
+    // an F32 tensor at offset 2^63 - 1
+    one_tensor([binary.u64_le(1)], 0, big),
+    // a kind this module does not know, at a negative offset
+    one_tensor([binary.u64_le(1)], 99, neg),
+    // a dimension that reads negative
+    one_tensor([neg], 0, binary.u64_le(0)),
+  ]
+  var i = 0
+  for h in hostile {
+    let name = "hostile${i}.gguf"
+    os.fs.write(name, h) ?? e => fault("${e}")
+    match load(os.fs, name) {
+      Ok(_) => fault("hostile file ${i} loaded")
+      Err(_) => {}
+    }
+    i += 1
+  }
+}
