@@ -1,0 +1,246 @@
+// Gemma 4's text decoder (the E2B and E4B shape; no MoE block) in Xo
+// over xomlx's ops, after mlx-lm's gemma4_text.py: sliding and full
+// attention layers with their own head sizes and rotary settings, the
+// last layers reusing an earlier layer's keys and values, a per-layer
+// token embedding gated into every layer, GeGLU MLPs, and quantized
+// weights (weights.xo).
+use c "xomlx.h" link "libxomlx.dylib" as mx
+use std/json
+
+struct GLayer {
+  full: Bool
+  // The layer whose keys and values this one attends over (itself for
+  // the first kv_layers).
+  kv_from: Int
+  q: Int
+  k: Int
+  v: Int
+  o: Int
+  q_norm: Int
+  k_norm: Int
+  gate: Int
+  up: Int
+  down: Int
+  norm_in: Int
+  norm_post_attn: Int
+  norm_pre_ff: Int
+  norm_post_ff: Int
+  pl_gate: Int
+  pl_proj: Int
+  pl_norm: Int
+  scalar: Int
+}
+
+struct Gemma {
+  // the mapped tensors MLX reads in place (weights.xo)
+  keep: Mutex[List[Bytes]]
+  hidden: Int
+  heads: Int
+  hd: Int
+  full_hd: Int
+  kv_layers: Int
+  window: Int
+  pl_dim: Int
+  eps: Float
+  theta: Float
+  full_theta: Float
+  full_rotary: Float
+  emb: Int
+  emb_pl: Int
+  pl_model_proj: Int
+  pl_proj_norm: Int
+  norm: Int
+  layers: List[GLayer]
+  eos: List[Int]
+}
+
+fn rope_num(t: json.Value, kind: Str, key: Str, default: Float) -> Float {
+  match t.get("rope_parameters") {
+    Some(rp) => {
+      match rp.get(kind) {
+        Some(k) => num(k, key).ok() ?? default
+        None => default
+      }
+    }
+    None => default
+  }
+}
+
+fn load_gemma(fs: Fs, c: json.Value, dir: Str) -> Gemma ! Str {
+  let t = c.get("text_config") ?? return Err("config.json: no text_config")
+  let n = Int(num(t, "num_hidden_layers")?)
+  let shared = Int(num(t, "num_kv_shared_layers")?)
+  var kinds: List[Bool] = []
+  match t.get("layer_types") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match it {
+          json.Value.Str(s) => kinds.push(s == "full_attention")
+          _ => return Err("config.json: layer_types entry")
+        }
+      }
+    }
+    _ => return Err("config.json: no layer_types")
+  }
+  if kinds.len() != n {
+    return Err("config.json: ${kinds.len()} layer_types for ${n} layers")
+  }
+  var eos: List[Int] = []
+  match c.get("eos_token_id") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match it {
+          json.Value.Int(id) => eos.push(id)
+          _ => {}
+        }
+      }
+    }
+    Some(json.Value.Int(id)) => eos.push(id)
+    _ => eos.push(1)
+  }
+  mx.xm_clear_error()
+  var group = 64
+  var bits = 4
+  match c.get("quantization") {
+    Some(q) => {
+      group = Int(num(q, "group_size")?)
+      bits = Int(num(q, "bits")?)
+    }
+    None => {}
+  }
+  let w = open_weights(fs, "${dir}/model.safetensors", group, bits)?
+  let kv_layers = n - shared
+  let root = "language_model.model."
+  var layers: List[GLayer] = []
+  var last_sliding = 0
+  var last_full = 0
+  for i in 0..n {
+    let p = "${root}layers.${i}."
+    let own = i < kv_layers
+    if own && kinds[i] {
+      last_full = i
+    }
+    if own && !kinds[i] {
+      last_sliding = i
+    }
+    let from = if own { i } else if kinds[i] { last_full } else { last_sliding }
+    layers.push(GLayer{
+      full: kinds[i],
+      kv_from: from,
+      q: w.param(p + "self_attn.q_proj"),
+      k: if own { w.param(p + "self_attn.k_proj") } else { 0 },
+      v: if own { w.param(p + "self_attn.v_proj") } else { 0 },
+      o: w.param(p + "self_attn.o_proj"),
+      q_norm: w.param(p + "self_attn.q_norm"),
+      k_norm: if own { w.param(p + "self_attn.k_norm") } else { 0 },
+      gate: w.param(p + "mlp.gate_proj"),
+      up: w.param(p + "mlp.up_proj"),
+      down: w.param(p + "mlp.down_proj"),
+      norm_in: w.param(p + "input_layernorm"),
+      norm_post_attn: w.param(p + "post_attention_layernorm"),
+      norm_pre_ff: w.param(p + "pre_feedforward_layernorm"),
+      norm_post_ff: w.param(p + "post_feedforward_layernorm"),
+      pl_gate: w.param(p + "per_layer_input_gate"),
+      pl_proj: w.param(p + "per_layer_projection"),
+      pl_norm: w.param(p + "post_per_layer_input_norm"),
+      scalar: w.array(p + "layer_scalar"),
+    })
+  }
+  let g = Gemma{
+    hidden: Int(num(t, "hidden_size")?),
+    heads: Int(num(t, "num_attention_heads")?),
+    hd: Int(num(t, "head_dim")?),
+    full_hd: Int(num(t, "global_head_dim")?),
+    kv_layers: kv_layers,
+    window: Int(num(t, "sliding_window")?),
+    pl_dim: Int(num(t, "hidden_size_per_layer_input")?),
+    eps: num(t, "rms_norm_eps")?,
+    theta: rope_num(t, "sliding_attention", "rope_theta", 10000.0),
+    full_theta: rope_num(t, "full_attention", "rope_theta", 1000000.0),
+    full_rotary: rope_num(t, "full_attention", "partial_rotary_factor", 0.25),
+    emb: w.param(root + "embed_tokens"),
+    emb_pl: w.param(root + "embed_tokens_per_layer"),
+    pl_model_proj: w.param(root + "per_layer_model_projection"),
+    pl_proj_norm: w.param(root + "per_layer_projection_norm"),
+    norm: w.param(root + "norm"),
+    layers: layers,
+    eos: eos,
+    keep: w.keep,
+  }
+  let err = mx.xm_last_error()
+  if err != "" {
+    return Err(err)
+  }
+  Ok(g)
+}
+
+// As step in llama.xo: runs ids after the cache's positions, returns the
+// most likely next token and the grown cache (kv_layers entries).
+fn gemma_step(g: Gemma, ids: List[Int], cache: Cache) -> (Int, Cache) {
+  let l0 = ids.len()
+  var l = l0
+  let n = g.layers.len()
+  let off0 = cache.len
+  var off = off0
+  mx.xm_scope_begin()
+  let ida = ids_array(ids)
+  var x = mx.xm_scale(mx.xm_take_rows(g.emb, ida), Float(g.hidden).sqrt())
+  // The per-layer inputs: (1, l, n, pl_dim).
+  let tok_pl = mx.xm_reshape(mx.xm_scale(mx.xm_take_rows(g.emb_pl, ida), Float(g.pl_dim).sqrt()), 4, 1, l, n, g.pl_dim)
+  let proj = mx.xm_reshape(mx.xm_scale(mx.xm_linear(x, g.pl_model_proj), 1.0 / Float(g.hidden).sqrt()), 4, 1, l, n, g.pl_dim)
+  var pl = mx.xm_scale(mx.xm_add(mx.xm_rms_norm(proj, g.pl_proj_norm, g.eps), tok_pl), 1.0 / 2.0.sqrt())
+  var keys: List[Int] = []
+  var values: List[Int] = []
+  for (i, ly) in g.layers.indexed() {
+    if i == g.kv_layers && l > 1 {
+      // The layers from here make no keys or values (they reuse an
+      // earlier layer's), so what they compute at a position feeds only
+      // that position's logits: of a batch only the last position goes
+      // on (xo-ai notes, step 27).
+      x = mx.xm_last_pos(x)
+      pl = mx.xm_reshape(mx.xm_take_axis(pl, l - 1, 1), 4, 1, 1, n, g.pl_dim)
+      off = off + l - 1
+      l = 1
+    }
+    mx.xm_scope_begin()
+    let hd = if ly.full { g.full_hd } else { g.hd }
+    let h = mx.xm_rms_norm(x, ly.norm_in, g.eps)
+    var q = mx.xm_rms_norm(heads(mx.xm_linear(h, ly.q), l, g.heads, hd), ly.q_norm, g.eps)
+    q = grope(g, ly.full, q, hd, off)
+    if i < g.kv_layers {
+      var k = mx.xm_rms_norm(heads(mx.xm_linear(h, ly.k), l, 1, hd), ly.k_norm, g.eps)
+      k = grope(g, ly.full, k, hd, off)
+      var v = mx.xm_rms_norm_plain(heads(mx.xm_linear(h, ly.v), l, 1, hd), g.eps)
+      if off > 0 {
+        k = mx.xm_concat(cache.keys[i], k, 2)
+        v = mx.xm_concat(cache.values[i], v, 2)
+      }
+      keys.push(mx.xm_keep(k))
+      values.push(mx.xm_keep(v))
+    }
+    let window = if ly.full { 0 } else { g.window }
+    let a = mx.xm_attention(q, keys[ly.kv_from], values[ly.kv_from], 1.0, 1, window)
+    let merged = mx.xm_reshape(mx.xm_swapaxes(a, 1, 2), 3, 1, l, g.heads * hd, 0)
+    let x1 = mx.xm_add(x, mx.xm_rms_norm(mx.xm_linear(merged, ly.o), ly.norm_post_attn, g.eps))
+    let hh = mx.xm_rms_norm(x1, ly.norm_pre_ff, g.eps)
+    let ff = mx.xm_linear(mx.xm_geglu(mx.xm_linear(hh, ly.gate), mx.xm_linear(hh, ly.up)), ly.down)
+    let x2 = mx.xm_add(x1, mx.xm_rms_norm(ff, ly.norm_post_ff, g.eps))
+    let gated = mx.xm_geglu(mx.xm_linear(x2, ly.pl_gate), mx.xm_take_axis(pl, i, 2))
+    let extra = mx.xm_rms_norm(mx.xm_linear(gated, ly.pl_proj), ly.pl_norm, g.eps)
+    x = mx.xm_scope_pass(mx.xm_mul(mx.xm_add(x2, extra), ly.scalar))
+  }
+  let last = mx.xm_rms_norm(mx.xm_last_pos(x), g.norm, g.eps)
+  // The final logit soft cap (tanh) keeps the order, so argmax skips it.
+  let tok = mx.xm_argmax(mx.xm_linear(last, g.emb))
+  mx.xm_scope_end()
+  free_cache(cache)
+  (tok, Cache{keys: keys, values: values, len: off0 + l0})
+}
+
+fn grope(g: Gemma, full: Bool, x: Int, hd: Int, off: Int) -> Int {
+  if full {
+    mx.xm_rope_partial(x, hd, Int(Float(hd) * g.full_rotary), g.full_theta, off)
+  } else {
+    mx.xm_rope(x, hd, g.theta, off)
+  }
+}

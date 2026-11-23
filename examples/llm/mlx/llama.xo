@@ -1,0 +1,199 @@
+// A Llama-style decoder (RMSNorm, rotary positions, grouped-query
+// attention, SwiGLU) written in Xo over xomlx's array ops: the graph is
+// built here, MLX runs it on the GPU. The weights file is read in Xo
+// (weights.xo).
+use c "xomlx.h" link "libxomlx.dylib" as mx
+use std/json
+use example.com/llm/chat
+
+struct Config {
+  hidden: Int
+  layers: Int
+  heads: Int
+  kv_heads: Int
+  eps: Float
+  theta: Float
+  eos: Int
+}
+
+struct Layer {
+  q: Int
+  k: Int
+  v: Int
+  o: Int
+  gate: Int
+  up: Int
+  down: Int
+  norm1: Int
+  norm2: Int
+}
+
+struct Model {
+  // the mapped tensors MLX reads in place (weights.xo)
+  keep: Mutex[List[Bytes]]
+  cfg: Config
+  emb: Int
+  norm: Int
+  layers: List[Layer]
+}
+
+// Each layer's keys and values so far (array handles), and how many
+// positions they hold.
+type Cache = chat.Cache
+
+fn num(v: json.Value, key: Str) -> Float ! Str {
+  match v.get(key) {
+    Some(json.Value.Int(n)) => Ok(Float(n))
+    Some(json.Value.Num(n)) => Ok(n)
+    _ => Err("config.json: no number ${key}")
+  }
+}
+
+// One array of a loaded file, as float32 when f32 is set (the file's own
+// type, bfloat16 for most published models, otherwise).
+fn weight(w: Weights, f32: Bool, name: Str) -> Int {
+  let h = w.array(name)
+  if !f32 {
+    return h
+  }
+  let c = mx.xm_f32(h)
+  mx.xm_free(h)
+  c
+}
+
+fn load_model(fs: Fs, dir: Str, f32: Bool) -> Model ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  let cfg = Config{
+    hidden: Int(num(c, "hidden_size")?),
+    layers: Int(num(c, "num_hidden_layers")?),
+    heads: Int(num(c, "num_attention_heads")?),
+    kv_heads: Int(num(c, "num_key_value_heads")?),
+    eps: num(c, "rms_norm_eps")?,
+    theta: num(c, "rope_theta")?,
+    eos: Int(num(c, "eos_token_id")?),
+  }
+  mx.xm_clear_error()
+  let w = open_weights(fs, "${dir}/model.safetensors", 64, 4)?
+  var layers: List[Layer] = []
+  for i in 0..cfg.layers {
+    let p = "model.layers.${i}."
+    layers.push(Layer{
+      q: weight(w, f32, p + "self_attn.q_proj.weight"),
+      k: weight(w, f32, p + "self_attn.k_proj.weight"),
+      v: weight(w, f32, p + "self_attn.v_proj.weight"),
+      o: weight(w, f32, p + "self_attn.o_proj.weight"),
+      gate: weight(w, f32, p + "mlp.gate_proj.weight"),
+      up: weight(w, f32, p + "mlp.up_proj.weight"),
+      down: weight(w, f32, p + "mlp.down_proj.weight"),
+      norm1: weight(w, f32, p + "input_layernorm.weight"),
+      norm2: weight(w, f32, p + "post_attention_layernorm.weight"),
+    })
+  }
+  let m = Model{
+    keep: w.keep,
+    cfg: cfg,
+    emb: weight(w, f32, "model.embed_tokens.weight"),
+    norm: weight(w, f32, "model.norm.weight"),
+    layers: layers,
+  }
+  let err = mx.xm_last_error()
+  if err != "" {
+    return Err(err)
+  }
+  Ok(m)
+}
+
+fn ids_array(ids: List[Int]) -> Int {
+  var packed: List[Int32] = List.with_capacity(ids.len())
+  for id in ids {
+    packed.push(Int32(id))
+  }
+  mx.xm_from_i32(view_of(packed))
+}
+
+// (1, l, n * hd) to (1, n, l, hd).
+fn heads(x: Int, l: Int, n: Int, hd: Int) -> Int {
+  mx.xm_swapaxes(mx.xm_reshape(x, 4, 1, l, n, hd), 1, 2)
+}
+
+// Runs ids (the positions after the cache's) through the model and
+// returns the most likely next token (-1 on failure, the text in
+// xm_last_error) with the cache grown by ids.
+fn step(m: Model, ids: List[Int], cache: Cache) -> (Int, Cache) {
+  let cfg = m.cfg
+  let l = ids.len()
+  let hd = cfg.hidden / cfg.heads
+  let scale = 1.0 / Float(hd).sqrt()
+  let causal = if l > 1 { 1 } else { 0 }
+  mx.xm_scope_begin()
+  var x = mx.xm_take_rows(m.emb, ids_array(ids))
+  var keys: List[Int] = []
+  var values: List[Int] = []
+  for (i, ly) in m.layers.indexed() {
+    mx.xm_scope_begin()
+    let h = mx.xm_rms_norm(x, ly.norm1, cfg.eps)
+    let q = mx.xm_rope(heads(mx.xm_linear(h, ly.q), l, cfg.heads, hd), hd, cfg.theta, cache.len)
+    var k = mx.xm_rope(heads(mx.xm_linear(h, ly.k), l, cfg.kv_heads, hd), hd, cfg.theta, cache.len)
+    var v = heads(mx.xm_linear(h, ly.v), l, cfg.kv_heads, hd)
+    if cache.len > 0 {
+      k = mx.xm_concat(cache.keys[i], k, 2)
+      v = mx.xm_concat(cache.values[i], v, 2)
+    }
+    keys.push(mx.xm_keep(k))
+    values.push(mx.xm_keep(v))
+    let a = mx.xm_attention(q, k, v, scale, causal, 0)
+    let merged = mx.xm_reshape(mx.xm_swapaxes(a, 1, 2), 3, 1, l, cfg.hidden, 0)
+    x = mx.xm_add(x, mx.xm_linear(merged, ly.o))
+    let h2 = mx.xm_rms_norm(x, ly.norm2, cfg.eps)
+    let ff = mx.xm_mul(mx.xm_silu(mx.xm_linear(h2, ly.gate)), mx.xm_linear(h2, ly.up))
+    x = mx.xm_scope_pass(mx.xm_add(x, mx.xm_linear(ff, ly.down)))
+  }
+  let last = mx.xm_rms_norm(mx.xm_last_pos(x), m.norm, cfg.eps)
+  let tok = mx.xm_argmax(mx.xm_linear(last, m.emb))
+  mx.xm_scope_end()
+  for h in cache.keys {
+    mx.xm_free(h)
+  }
+  for h in cache.values {
+    mx.xm_free(h)
+  }
+  (tok, Cache{keys: keys, values: values, len: cache.len + l})
+}
+
+// The cache cut back to its first n positions (cache is consumed).
+fn truncate_cache(cache: Cache, n: Int) -> Cache {
+  var keys: List[Int] = []
+  var values: List[Int] = []
+  for h in cache.keys {
+    keys.push(mx.xm_prefix(h, 2, n))
+    mx.xm_free(h)
+  }
+  for h in cache.values {
+    values.push(mx.xm_prefix(h, 2, n))
+    mx.xm_free(h)
+  }
+  Cache{keys: keys, values: values, len: n}
+}
+
+// A second cache holding cache's first n positions; cache stays as it is.
+fn fork_cache(cache: Cache, n: Int) -> Cache {
+  var keys: List[Int] = []
+  var values: List[Int] = []
+  for h in cache.keys {
+    keys.push(mx.xm_prefix(h, 2, n))
+  }
+  for h in cache.values {
+    values.push(mx.xm_prefix(h, 2, n))
+  }
+  Cache{keys: keys, values: values, len: n}
+}
+
+fn free_cache(cache: Cache) {
+  for h in cache.keys {
+    mx.xm_free(h)
+  }
+  for h in cache.values {
+    mx.xm_free(h)
+  }
+}

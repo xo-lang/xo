@@ -1,0 +1,912 @@
+// The GPU from Xo with no ML framework: Metal's compute API through
+// `use c` (core 4.5). The kernels below are Metal Shading Language held
+// in this file; xometal.h only compiles them, binds buffers and runs
+// them. Build the library first (build.sh), then:
+//   xo run examples/metal [N]                    matmul, N by N
+//   xo run examples/metal linear FILE TENSOR OUT a model's BF16 weight
+//       matrix, mapped in place, times a vector; the result to OUT
+//   xo run examples/metal gen DIR PROMPT [MAX]   SmolLM2 generating text
+//       on the kernels of llama.xo (DIR: config.json, tokenizer.json,
+//       model.safetensors)
+use c "xometal.h" link "libxometal.dylib" as mg
+use std/safetensors
+use example.com/llm/chat
+
+fn head() -> List[Str] {
+  ["#include <metal_stdlib>", "using namespace metal;", "struct P { uint n; uint m; uint k; uint pad; };"]
+}
+
+/// c = a b, one output a thread (n by k times k by m).
+fn matmul_src() -> Str {
+  (head() + [
+    "kernel void matmul(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],",
+    "                   device float *c [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                   uint2 g [[thread_position_in_grid]]) {",
+    "  if (g.x >= p.m || g.y >= p.n) return;",
+    "  float s0 = 0, s1 = 0, s2 = 0, s3 = 0;",
+    "  uint ra = g.y * p.k;",
+    "  uint i = 0;",
+    "  for (; i + 4 <= p.k; i += 4) {",
+    "    s0 += a[ra + i] * b[i * p.m + g.x];",
+    "    s1 += a[ra + i + 1] * b[(i + 1) * p.m + g.x];",
+    "    s2 += a[ra + i + 2] * b[(i + 2) * p.m + g.x];",
+    "    s3 += a[ra + i + 3] * b[(i + 3) * p.m + g.x];",
+    "  }",
+    "  for (; i < p.k; i++) s0 += a[ra + i] * b[i * p.m + g.x];",
+    "  c[g.y * p.m + g.x] = (s0 + s1) + (s2 + s3);",
+    "}",
+  ]).join("\n")
+}
+
+/// c = a b, a tile of `rows` by 4 * `quads` outputs a thread: each step
+/// of k reads `rows` values of a and `quads` float4 of b's row for
+/// rows * quads * 4 products. The source is generated for the tile's
+/// shape. n a multiple of rows, m of 4 * quads.
+fn tiled_src(rows: Int, quads: Int) -> Str {
+  var l = head() + [
+    "kernel void matmul_tiled(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],",
+    "                         device float *c [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                         uint2 g [[thread_position_in_grid]]) {",
+    "  uint i0 = g.y * ${rows}, j0 = g.x * ${quads * 4};",
+    "  if (i0 + ${rows} > p.n || j0 + ${quads * 4} > p.m) return;",
+    "  const device float *ap = a + i0 * p.k;",
+    "  const device packed_float4 *bp = (const device packed_float4 *)(b + j0);",
+    "  device packed_float4 *cp = (device packed_float4 *)(c + i0 * p.m + j0);",
+    "  uint step = p.m / 4;",
+  ]
+  for r in 0..rows {
+    for q in 0..quads {
+      l.push("  float4 s${r}_${q} = 0;")
+    }
+  }
+  l.push("  for (uint k = 0; k < p.k; k++) {")
+  for q in 0..quads {
+    l.push("    float4 b${q} = bp[k * step + ${q}];")
+  }
+  for r in 0..rows {
+    l.push("    float a${r} = ap[${r} * p.k + k];")
+    for q in 0..quads {
+      l.push("    s${r}_${q} += a${r} * b${q};")
+    }
+  }
+  l.push("  }")
+  for r in 0..rows {
+    for q in 0..quads {
+      l.push("  cp[${r} * step + ${q}] = s${r}_${q};")
+    }
+  }
+  l.push("}")
+  l.join("\n")
+}
+
+/// c = a b by Metal's simdgroup matrices, the route of MLX's steel gemm
+/// (mlx/backend/metal/kernels/steel/gemm): the 32 threads of one SIMD
+/// group hold 8 by 8 fragments together, and a threadgroup computes a
+/// tile of `f` by `f` fragments, 8 values of k a step. Run with
+/// xg_run_groups, 32 threads a group. n and m multiples of 8 * f, k of 8.
+fn simd_src(f: Int) -> Str {
+  var l = ["#include <metal_stdlib>", "#include <metal_simdgroup_matrix>", "using namespace metal;", "struct P { uint n; uint m; uint k; uint pad; };"] + [
+    "kernel void matmul_simd(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],",
+    "                        device float *c [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                        uint3 tg [[threadgroup_position_in_grid]]) {",
+    "  uint i0 = tg.y * ${8 * f}, j0 = tg.x * ${8 * f};",
+    "  if (i0 + ${8 * f} > p.n || j0 + ${8 * f} > p.m) return;",
+  ]
+  for i in 0..f {
+    l.push("  simdgroup_float8x8 A${i};")
+    l.push("  simdgroup_float8x8 B${i};")
+    for j in 0..f {
+      l.push("  simdgroup_float8x8 C${i}_${j} = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);")
+    }
+  }
+  l.push("  for (uint k = 0; k < p.k; k += 8) {")
+  for i in 0..f {
+    l.push("    simdgroup_load(A${i}, a + (i0 + ${8 * i}) * p.k + k, p.k);")
+    l.push("    simdgroup_load(B${i}, b + k * p.m + j0 + ${8 * i}, p.m);")
+  }
+  for i in 0..f {
+    for j in 0..f {
+      l.push("    simdgroup_multiply_accumulate(C${i}_${j}, A${i}, B${j}, C${i}_${j});")
+    }
+  }
+  l.push("  }")
+  for i in 0..f {
+    for j in 0..f {
+      l.push("  simdgroup_store(C${i}_${j}, c + (i0 + ${8 * i}) * p.m + j0 + ${8 * j}, p.m);")
+    }
+  }
+  l.push("}")
+  l.join("\n")
+}
+
+/// c = a b as MLX's steel gemm blocks it (gemm.h, loader.h, mma.h): a
+/// threadgroup of four SIMD groups (128 threads) owns a 64 by 64 tile.
+/// Each step of 16 in k, every thread copies 8 values of a's block and
+/// 8 of b's into threadgroup memory, then each SIMD group multiplies
+/// its 32 by 32 quarter from there as 8 by 8 fragments. Run with
+/// xg_run_groups, 128 threads a group. n and m multiples of 64, k of 16.
+fn steel_src() -> Str {
+  var l = ["#include <metal_stdlib>", "#include <metal_simdgroup_matrix>", "using namespace metal;", "struct P { uint n; uint m; uint k; uint pad; };"] + [
+    "kernel void matmul_steel(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],",
+    "                         device float *c [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                         uint3 tg [[threadgroup_position_in_grid]],",
+    "                         uint lid [[thread_index_in_threadgroup]],",
+    "                         uint sg [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float As[64 * 16];",
+    "  threadgroup float Bs[16 * 64];",
+    "  uint i0 = tg.y * 64, j0 = tg.x * 64;",
+    "  uint sm = (sg / 2) * 32, sn = (sg % 2) * 32;",
+    "  uint e = lid * 8;",
+    "  const device float *ap = a + (i0 + e / 16) * p.k + e % 16;",
+    "  const device float *bp = b + (e / 64) * p.m + j0 + e % 64;",
+  ]
+  for i in 0..4 {
+    l.push("  simdgroup_float8x8 A${i};")
+    l.push("  simdgroup_float8x8 B${i};")
+    for j in 0..4 {
+      l.push("  simdgroup_float8x8 C${i}_${j} = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);")
+    }
+  }
+  l = l + [
+    "  for (uint k = 0; k < p.k; k += 16) {",
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "    for (uint q = 0; q < 8; q++) {",
+    "      As[e + q] = ap[k + q];",
+    "      Bs[e + q] = bp[k * p.m + q];",
+    "    }",
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "    for (uint kk = 0; kk < 16; kk += 8) {",
+  ]
+  for i in 0..4 {
+    l.push("      simdgroup_load(A${i}, As + (sm + ${8 * i}) * 16 + kk, 16);")
+    l.push("      simdgroup_load(B${i}, Bs + kk * 64 + sn + ${8 * i}, 64);")
+  }
+  for i in 0..4 {
+    for j in 0..4 {
+      l.push("      simdgroup_multiply_accumulate(C${i}_${j}, A${i}, B${j}, C${i}_${j});")
+    }
+  }
+  l = l + ["    }", "  }"]
+  for i in 0..4 {
+    for j in 0..4 {
+      l.push("  simdgroup_store(C${i}_${j}, c + (i0 + sm + ${8 * i}) * p.m + j0 + sn + ${8 * j}, p.m);")
+    }
+  }
+  l.push("}")
+  l.join("\n")
+}
+
+/// c = a b by MetalPerformancePrimitives' matmul2d (Metal 4), the
+/// primitive under MLX's "nax" kernels: a threadgroup of four SIMD
+/// groups computes a 64 row by 32 column tile, the primitive walks k.
+/// It adds into c, so c starts at zero. Run with xg_run_groups, 128
+/// threads a group, m / 32 by n / 64 groups.
+fn mpp_src(relaxed: Bool, tm: Int, tn: Int, groups: Int) -> Str {
+  [
+    "#include <metal_stdlib>",
+    "#include <metal_tensor>",
+    "#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>",
+    "using namespace metal;",
+    "using namespace mpp::tensor_ops;",
+    "struct P { uint n; uint m; uint k; uint pad; };",
+    "kernel void matmul_mpp(device float *a [[buffer(0)]], device float *b [[buffer(1)]],",
+    "                       device float *c [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                       uint3 tg [[threadgroup_position_in_grid]]) {",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(p.k, p.n));",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(b, dextents<int32_t, 2>(p.m, p.k));",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(p.m, p.n));",
+    "  constexpr auto desc = matmul2d_descriptor(${tm}, ${tn}, static_cast<int>(dynamic_extent), false, false, ${relaxed});",
+    "  matmul2d<desc, execution_simdgroups<${groups}>> op;",
+    "  auto mA = A.slice(0, tg.y * ${tm});",
+    "  auto mB = B.slice(tg.x * ${tn}, 0);",
+    "  auto mC = C.slice(tg.x * ${tn}, tg.y * ${tm});",
+    "  op.run(mA, mB, mC);",
+    "}",
+  ].join("\n")
+}
+
+/// y = W x with W's n rows of k BFloat16 read as they are in the file
+/// (a bfloat16 is the high half of a float32).
+fn linear_src() -> Str {
+  (head() + [
+    "kernel void linear_bf16(device const ushort *w [[buffer(0)]], device const float *x [[buffer(1)]],",
+    "                        device float *y [[buffer(2)]], constant P &p [[buffer(4)]],",
+    "                        uint g [[thread_position_in_grid]]) {",
+    "  if (g >= p.n) return;",
+    "  const device ushort *r = w + g * p.k;",
+    "  float s0 = 0, s1 = 0, s2 = 0, s3 = 0;",
+    "  uint i = 0;",
+    "  for (; i + 4 <= p.k; i += 4) {",
+    "    s0 += as_type<float>(uint(r[i]) << 16) * x[i];",
+    "    s1 += as_type<float>(uint(r[i + 1]) << 16) * x[i + 1];",
+    "    s2 += as_type<float>(uint(r[i + 2]) << 16) * x[i + 2];",
+    "    s3 += as_type<float>(uint(r[i + 3]) << 16) * x[i + 3];",
+    "  }",
+    "  for (; i < p.k; i++) s0 += as_type<float>(uint(r[i]) << 16) * x[i];",
+    "  y[g] = (s0 + s1) + (s2 + s3);",
+    "}",
+  ]).join("\n")
+}
+
+fn gen(n: Int, seed: Int) -> List[Float32] {
+  var x = seed
+  var out: List[Float32] = []
+  for _i in 0..n {
+    x = (x * 1103515245 + 12345) % 2147483648
+    out.push(Float32(Float(x % 2001 - 1000) / 1000.0))
+  }
+  out
+}
+
+fn kernel(os: Os, src: Str, name: Str) -> Int {
+  let t0 = os.clock.now()
+  let k = mg.xg_kernel(src, name)
+  if k == 0 {
+    os.stdio.println("kernel ${name}: ${mg.xg_last_error()}")
+  } else {
+    os.stdio.println("kernel ${name} compiled in ${os.clock.since(t0).micros()} us")
+  }
+  k
+}
+
+/// The largest |got - want| over the n by n product, want by View.dot.
+fn check(os: Os, c: View[Float32], va: View[Float32], vt: View[Float32], n: Int) {
+  var worst = 0.0
+  var scale = 0.0
+  for i in 0..n {
+    let row = va.slice(i * n, (i + 1) * n)
+    for j in 0..n {
+      let d = row.dot(vt.slice(j * n, (j + 1) * n))
+      let e = (d - Float(c[i * n + j])).abs()
+      if e > worst { worst = e }
+      if d.abs() > scale { scale = d.abs() }
+    }
+  }
+  os.stdio.println("  against the CPU (View.dot): largest difference ${worst}, largest value ${scale}")
+}
+
+fn matmul(os: Os, n: Int) {
+  let bad = mg.xg_kernel("kernel void f( {", "f")
+  os.stdio.println("a kernel that does not compile: handle ${bad}, ${mg.xg_last_error().len()} bytes of compiler message")
+  let k1 = kernel(os, matmul_src(), "matmul")
+  if k1 == 0 {
+    return
+  }
+  let a = gen(n * n, 1)
+  let b = gen(n * n, 2)
+  let va = view_of(a)
+  let ba = mg.xg_buffer(va.as_bytes())
+  let bb = mg.xg_buffer(view_of(b).as_bytes())
+  let bc = mg.xg_alloc(n * n * 4)
+  let bd = mg.xg_alloc(n * n * 4)
+  var bt: List[Float32] = []
+  for j in 0..n {
+    for i in 0..n {
+      bt.push(b[i * n + j])
+    }
+  }
+  let vt = view_of(bt)
+  var best = 1000000000
+  for _r in 0..6 {
+    let us = mg.xg_run(k1, ba, bb, bc, 0, n, n, n, n, n, 0)
+    if us < best { best = us }
+  }
+  os.stdio.println("${n}x${n} matmul, one output a thread: best of 6 ${best} us")
+  check(os, mg.xg_read(bc).view[Float32](), va, vt, n)
+  for (rows, quads) in [(4, 2)] {
+    let k2 = mg.xg_kernel(tiled_src(rows, quads), "matmul_tiled")
+    if k2 == 0 {
+      os.stdio.println("tiled ${rows}x${quads * 4}: ${mg.xg_last_error()}")
+      continue
+    }
+    best = 1000000000
+    for _r in 0..6 {
+      let us = mg.xg_run(k2, ba, bb, bd, 0, n / (quads * 4), n / rows, n, n, n, 0)
+      if us < best { best = us }
+    }
+    os.stdio.println("${n}x${n} matmul, ${rows}x${quads * 4} tiles: best of 6 ${best} us")
+    check(os, mg.xg_read(bd).view[Float32](), va, vt, n)
+    mg.xg_free(k2)
+  }
+  for f in [4] {
+    let k3 = mg.xg_kernel(simd_src(f), "matmul_simd")
+    if k3 == 0 {
+      os.stdio.println("simdgroup ${8 * f}: ${mg.xg_last_error()}")
+      continue
+    }
+    best = 1000000000
+    for _r in 0..6 {
+      let us = mg.xg_run_groups(k3, ba, bb, bd, 0, n / (8 * f), n / (8 * f), 32, n, n, n, 0)
+      if us < best { best = us }
+    }
+    os.stdio.println("${n}x${n} matmul, simdgroup matrices, ${8 * f}x${8 * f} tiles: best of 6 ${best} us")
+    check(os, mg.xg_read(bd).view[Float32](), va, vt, n)
+    mg.xg_free(k3)
+  }
+  let k4 = mg.xg_kernel(steel_src(), "matmul_steel")
+  if k4 == 0 {
+    os.stdio.println("steel: ${mg.xg_last_error()}")
+  } else {
+    best = 1000000000
+    for _r in 0..6 {
+      let us = mg.xg_run_groups(k4, ba, bb, bd, 0, n / 64, n / 64, 128, n, n, n, 0)
+      if us < best { best = us }
+    }
+    os.stdio.println("${n}x${n} matmul, steel blocking (64x64 tiles through threadgroup memory): best of 6 ${best} us, last run ${mg.xg_last_gpu_us()} us on the GPU")
+    check(os, mg.xg_read(bd).view[Float32](), va, vt, n)
+    mg.xg_free(k4)
+  }
+  for (relaxed, tm, tn, groups) in [(false, 64, 32, 4), (true, 64, 32, 4), (true, 32, 32, 1), (true, 64, 64, 4), (true, 128, 64, 4), (true, 128, 128, 8), (true, 64, 64, 8)] {
+    let k5 = mg.xg_kernel(mpp_src(relaxed, tm, tn, groups), "matmul_mpp")
+    if k5 == 0 {
+      os.stdio.println("matmul2d: ${mg.xg_last_error()}")
+      continue
+    }
+    best = 1000000000
+    var gpu = 0
+    for _r in 0..6 {
+      mg.xg_zero(bd)
+      let us = mg.xg_run_groups(k5, ba, bb, bd, 0, n / tn, n / tm, 32 * groups, n, n, n, 0)
+      if us < best {
+        best = us
+        gpu = mg.xg_last_gpu_us()
+      }
+    }
+    os.stdio.println("${n}x${n} matmul, matmul2d primitive (${tm}x${tn} tiles, ${groups} groups, relaxed precision ${relaxed}): best of 6 ${best} us, ${gpu} us of it on the GPU")
+    check(os, mg.xg_read(bd).view[Float32](), va, vt, n)
+    mg.xg_free(k5)
+  }
+  for h in [ba, bb, bc, bd, k1] {
+    mg.xg_free(h)
+  }
+  os.stdio.println("live handles ${mg.xg_live()}")
+}
+
+fn linear(os: Os, path: Str, name: Str, out: Str) {
+  let f = match safetensors.load(os.fs, path) {
+    Ok(f) => f
+    Err(e) => {
+      os.stdio.println("load: ${e}")
+      return
+    }
+  }
+  let t = f.get(name) ?? fault("no tensor named ${name}")
+  if t.dtype != "BF16" || t.shape.len() != 2 {
+    os.stdio.println("${name} is ${t.dtype} ${t.shape}; this mode wants a BF16 matrix")
+    return
+  }
+  let n = t.shape[0]
+  let k = t.shape[1]
+  let w = match f.mapped(os.fs, t) {
+    Ok(w) => w
+    Err(e) => {
+      os.stdio.println("map: ${e}")
+      return
+    }
+  }
+  let kl = kernel(os, linear_src(), "linear_bf16")
+  if kl == 0 {
+    return
+  }
+  let x = view_of(gen(k, 7))
+  let t0 = os.clock.now()
+  let bw = mg.xg_buffer_in_place(w)
+  if bw == 0 {
+    os.stdio.println("in place: ${mg.xg_last_error()}")
+    return
+  }
+  let wrap = os.clock.since(t0).micros()
+  let bx = mg.xg_buffer(x.as_bytes())
+  let by = mg.xg_alloc(n * 4)
+  var best = 1000000000
+  var first = 0
+  for r in 0..6 {
+    let us = mg.xg_run(kl, bw, bx, by, 0, n, 1, n, 0, k, 0)
+    if r == 0 { first = us }
+    if us < best { best = us }
+  }
+  os.stdio.println("${name} ${n}x${k} BF16, ${w.len()} bytes in place (wrapped in ${wrap} us): first run ${first} us, best of 6 ${best} us")
+  let y = mg.xg_read(by).view[Float32]().slice(0, n)
+  // the same product on the CPU from the same mapped bytes
+  let wv = w.view[BFloat16]()
+  var worst = 0.0
+  var scale = 0.0
+  let t1 = os.clock.now()
+  for i in 0..n {
+    var row: List[Float32] = List.with_capacity(k)
+    for h in wv.slice(i * k, (i + 1) * k) {
+      row.push(Float32(h))
+    }
+    let d = view_of(row).dot(x)
+    let e = (d - Float(y[i])).abs()
+    if e > worst { worst = e }
+    if d.abs() > scale { scale = d.abs() }
+  }
+  os.stdio.println("  against the CPU (View.dot) in ${os.clock.since(t1).micros()} us: largest difference ${worst}, largest value ${scale}")
+  match os.fs.write(out, y.as_bytes()) {
+    Ok(_) => os.stdio.println("  wrote ${n} Float32 to ${out}")
+    Err(e) => os.stdio.println("  write: ${e}")
+  }
+  for h in [bw, bx, by, kl] {
+    mg.xg_free(h)
+  }
+}
+
+const SYSTEM = "You are a helpful AI assistant named SmolLM, trained by Hugging Face"
+
+fn gen_text(os: Os, dir: Str, prompt: Str, max_tokens: Int, fast: Bool) -> () ! Str {
+  let t0 = os.clock.now()
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  let m = load_model(os.fs, dir, fast)?
+  let load = os.clock.since(t0)
+  let text = "<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\n${prompt}<|im_end|>\n<|im_start|>assistant\n"
+  let ids = tk.encode(text)
+  let t1 = os.clock.now()
+  var tok = read(m, ids, 0, true)
+  if tok < 0 {
+    return Err(mg.xg_last_error())
+  }
+  let first = os.clock.since(t1)
+  let t1b = os.clock.now()
+  let tok2 = read(m, ids, 0, true)
+  let again = os.clock.since(t1b)
+  let t1c = os.clock.now()
+  let tok3 = read(m, ids, 0, true)
+  os.stdio.println("the prompt again in this process: ${again.micros()} us, a third time ${os.clock.since(t1c).micros()} us (same token ${tok2 == tok && tok3 == tok})")
+  var pos = ids.len()
+  var out: List[Int] = []
+  var gpu = 0
+  let t2 = os.clock.now()
+  while tok >= 0 && tok != m.cfg.eos && out.len() < max_tokens {
+    out.push(tok)
+    os.stdio.print(tk.decode([tok]))
+    let (next, us) = step(m, [tok], pos, true)
+    tok = next
+    gpu += us
+    pos += 1
+  }
+  let rest = os.clock.since(t2)
+  os.stdio.println("")
+  if tok < 0 {
+    return Err(mg.xg_last_error())
+  }
+  os.stdio.println("OUT ${out}")
+  let n = if out.is_empty() { 1 } else { out.len() }
+  let tps = if rest.micros() > 0 { Float(out.len()) * 1000000.0 / Float(rest.micros()) } else { 0.0 }
+  os.stdio.println("load ${load.millis()} ms, ${m.in_place / 1048576} MB of weights in place; prompt ${ids.len()} tokens in ${first.millis()} ms, ${out.len()} tokens at ${tps:.1f} tok/s")
+  os.stdio.println("per token: ${rest.micros() / n} us total, ${gpu / n} us in the GPU batch")
+  Ok(())
+}
+
+fn stats(os: Os, what: Str, buf: Int, n: Int) {
+  let v = mg.xg_read(buf).view[Float32]().slice(0, n)
+  var bad = 0
+  var s = 0.0
+  var big = 0.0
+  for x in v {
+    let f = Float(x)
+    if f != f || f.abs() > 1.0e30 {
+      bad += 1
+    } else {
+      s = s + f * f
+      if f.abs() > big { big = f.abs() }
+    }
+  }
+  os.stdio.println("${what}: n ${n} bad ${bad} rms ${(s / Float(n)).sqrt()} max ${big} first ${v[0]} ${v[1]} ${v[2]} ${v[3]}")
+}
+
+// One token through the first layers, the buffers' values printed.
+fn gemma_probe(os: Os, dir: Str, id: Int) -> () ! Str {
+  let fast = false
+  let g = load_gemma(os.fs, dir, fast, false)?
+  for upto in [0, 1, 2, 5, 6, 7, 10, 14, 15, 16, 17, 20, 24, 25, 30, 34, 35, 42] {
+    if upto > g.layers.len() {
+      break
+    }
+    let (r, _) = gemma_run(g, [id], 0, false, upto)
+    if r < 0 {
+      return Err(mg.xg_last_error())
+    }
+    stats(os, "x after ${upto} layers", g.x, g.hidden)
+    if upto == 0 {
+      stats(os, "pltok", g.pltok, 35 * g.pl_dim)
+      stats(os, "plraw", g.plraw, 35 * g.pl_dim)
+      stats(os, "pl", g.pl, 35 * g.pl_dim)
+    }
+    if upto == 1 {
+      stats(os, "qraw", g.qraw, g.heads * g.hd)
+      stats(os, "q", g.q, g.heads * g.hd)
+      stats(os, "kraw", g.kraw, g.hd)
+      stats(os, "keys0", g.layers[0].keys, g.hd)
+      stats(os, "values0", g.layers[0].values, g.hd)
+      stats(os, "sc", g.sc, g.heads)
+      stats(os, "att", g.att, g.heads * g.hd)
+      stats(os, "graw", g.graw, g.inter)
+      stats(os, "ff", g.ff, g.inter)
+      stats(os, "gated", g.gated, g.pl_dim)
+      stats(os, "raw", g.raw, g.hidden)
+    }
+  }
+  Ok(())
+}
+
+// Where a process's first step goes: one layer's kernels and buffers,
+// then every layer, then long batches, each timed; with `copy` the
+// weights are copied into buffers instead of read in place.
+fn gemma_first(os: Os, dir: Str, copy: Bool) -> () ! Str {
+  let t0 = os.clock.now()
+  let g = load_gemma(os.fs, dir, false, copy)?
+  os.stdio.println("load ${os.clock.since(t0).millis()} ms (${if copy { "copied" } else { "in place" }})")
+  var ids: List[Int] = []
+  for i in 0..256 {
+    ids.push(1000 + (i * 37) % 20000)
+  }
+  for (what, n, upto) in [("one position, one layer", 1, 1), ("one position, one layer again", 1, 1), ("one position, all layers", 1, 35), ("again", 1, 35), ("256 positions, all layers", 256, 35), ("again", 256, 35)] {
+    let t = os.clock.now()
+    let (r, us) = gemma_run(g, ids[0..n], 0, false, upto)
+    if r < 0 {
+      return Err(mg.xg_last_error())
+    }
+    os.stdio.println("  ${what}: ${os.clock.since(t).micros()} us (the batch ${us} us)")
+  }
+  Ok(())
+}
+
+// chat.serve over the Metal kernels, up to `sessions` conversations
+// kept (each its own key and value buffers), and one
+// position through every layer first, so the first request does not pay
+// the weights' and kernels' first use.
+fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: Int, kvdir: Str, slots: Int) -> () ! Str {
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  let cfg = os.fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  // (E2B and E4B carry the key with null: only a number means experts)
+  if cfg.contains("\"num_experts\"") && !cfg.contains("\"num_experts\": null") && !cfg.contains("\"num_experts\":null") {
+    // Gemma 4 26B (moe.xo): one conversation, no saved files
+    // (SLOTS for this model: 2 unless given below 16; a slot is 0.45
+    // MB a position, 7.4 GB at the default 16,384 positions)
+    let xs = if slots < G_SLOTS { slots } else { 2 }
+    let x = load_xlm(os, dir, xs)?
+    os.stdio.println("mixture of experts: ${x.m.slots} conversation slots, ${x.m.max_pos} positions")
+    os.stdio.println("warm-up ${x.warm() / 1000} ms")
+    // (a conversation fewer kept than slots: a new one that shares a
+    // kept one's start is copied into the free slot)
+    return chat.serve(os, x, tk, dir, addr, if x.m.slots > 1 { x.m.slots - 1 } else { 1 }, piece, kvdir)
+  }
+  // XO_GEMMA_LORA=DIR: a low rank adapter as mlx-lm writes one
+  let lora = os.env.get("XO_GEMMA_LORA") ?? ""
+  let m = load_lm_l(os.fs, dir, fast, slots, lora)?
+  if lora != "" {
+    os.stdio.println("adapter ${lora}")
+  }
+  os.stdio.println("${slots} conversation slots")
+  os.stdio.println("warm-up ${m.warm() / 1000} ms")
+  chat.serve(os, m, tk, dir, addr, sessions, piece, kvdir)
+}
+
+// Gemma from prompt ids (comma separated): prints the ids generated,
+// the model port checked apart from the tokenizer and chat template.
+fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bool, warm: Bool, unpack: Bool) -> () ! Str {
+  let t0 = os.clock.now()
+  // (one conversation slot: each is 0.3 GB of footprint on E2B and 0.9
+  // on E4B, and 16 made this mode's 15.6 GB on E4B; XO_GEMMA_SLOTS)
+  // XO_GEMMA_COPY=1: the weights copied into Metal's own buffers (a probe)
+  // XO_GEMMA_LORA=DIR: a low rank adapter as mlx-lm writes one
+  var g = load_gemma_l(os.fs, dir, fast, os.env.get("XO_GEMMA_COPY").is_some(), Int.parse(os.env.get("XO_GEMMA_TILE") ?? "0") ?? 0, Int.parse(os.env.get("XO_GEMMA_SLOTS") ?? "1") ?? 1, os.env.get("XO_GEMMA_LORA") ?? "")?
+  g.tile = !unpack
+  g.split = Int.parse(os.env.get("XO_GEMMA_SPLIT") ?? "1106048") ?? 1106048
+  g.mr = Int.parse(os.env.get("XO_GEMMA_MR") ?? "8") ?? 8
+  g.n1 = Int.parse(os.env.get("XO_GEMMA_N1") ?? "15") ?? 15
+  g.wide = Int.parse(os.env.get("XO_GEMMA_WIDE") ?? "0") ?? 0
+  g.rows_from = Int.parse(os.env.get("XO_GEMMA_ROWS") ?? "1024") ?? 1024
+  g.one_from = Int.parse(os.env.get("XO_GEMMA_ONE") ?? "0") ?? 0
+  g.same = os.env.get("XO_GEMMA_SAME").is_some()
+  match os.env.get("XO_GEMMA_BIG") {
+    Some(v) => {
+      g.big = Int.parse(v) ?? g.big
+    }
+    None => {}
+  }
+  let load = os.clock.since(t0)
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    ids.push(Int.parse(part.trim()) ?? return Err("not an id: ${part}"))
+  }
+  if touch {
+    // read a byte of every 16 KiB page of the weights before the GPU
+    // does: is the first step's cost the file coming in?
+    let tt = os.clock.now()
+    var sum = 0
+    for b in g.keep {
+      var at = 0
+      while at < b.len() {
+        sum += Int(b[at])
+        at += 16384
+      }
+    }
+    os.stdio.println("touched ${g.in_place / 1048576} MB of weights in ${os.clock.since(tt).millis()} ms (${sum % 97})")
+  }
+  if warm {
+    os.stdio.println("warm-up step at load: ${gemma_warm(g) / 1000} ms")
+  }
+  let t1 = os.clock.now()
+  var tok = gemma_read(g, ids, 0, true)
+  let first = os.clock.since(t1)
+  let t1b = os.clock.now()
+  let tok2 = gemma_read(g, ids, 0, true)
+  // XO_GEMMA_TAIL=N: the last N tokens read again after the rest (a
+  // prompt added to a long conversation), best of 5
+  let tail = Int.parse(os.env.get("XO_GEMMA_TAIL") ?? "0") ?? 0
+  if tail > 0 && tail < ids.len() {
+    let k = ids.len() - tail
+    var best = 0
+    var same = true
+    for _r in 0..5 {
+      let tt0 = os.clock.now()
+      let tk = gemma_read(g, ids[k..ids.len()], k, true)
+      let us = os.clock.since(tt0).micros()
+      if best == 0 || us < best {
+        best = us
+      }
+      same = same && tk == tok
+    }
+    os.stdio.println("tail ${tail} after ${k}: ${best} us (same token ${same})")
+  }
+  let second = os.clock.since(t1b)
+  let t1c = os.clock.now()
+  let tok3 = gemma_read(g, ids, 0, true)
+  os.stdio.println("the prompt a second time in this process: ${second.millis()} ms, a third ${os.clock.since(t1c).micros()} us (same token ${tok2 == tok && tok3 == tok}); its last batch: encoding ${mg.xg_last_encode_us()} us, on the GPU ${mg.xg_last_gpu_us()} us")
+  var pos = ids.len()
+  var out: List[Int] = []
+  var gpu = 0
+  let t2 = os.clock.now()
+  if os.env.get("XO_GEMMA_AHEAD").is_some() && tok >= 0 && !g.eos.contains(tok) && max_tokens > 0 {
+    // a step always in flight (gemma_ahead); the same count of steps
+    // as the loop below, whose last pick is not printed either
+    out.push(tok)
+    let more = gemma_ahead(g, tok, pos, max_tokens, g.eos)
+    for t in more {
+      if out.len() < max_tokens {
+        out.push(t)
+      }
+    }
+  } else {
+  while tok >= 0 && !g.eos.contains(tok) && out.len() < max_tokens {
+    out.push(tok)
+    let (next, us) = gemma_step(g, [tok], pos, true)
+    tok = next
+    gpu += us
+    pos += 1
+  }
+  }
+  let rest = os.clock.since(t2)
+  if tok < 0 {
+    return Err(mg.xg_last_error())
+  }
+  os.stdio.println("OUT ${out}")
+  let n = if out.is_empty() { 1 } else { out.len() }
+  let tps = if rest.micros() > 0 { Float(out.len()) * 1000000.0 / Float(rest.micros()) } else { 0.0 }
+  os.stdio.println("load ${load.millis()} ms, ${g.in_place / 1048576} MB of weights in place; prompt ${ids.len()} tokens in ${first.millis()} ms, ${out.len()} tokens at ${tps:.1f} tok/s")
+  os.stdio.println("per token: ${rest.micros() / n} us total, ${gpu / n} us in the GPU batch")
+  Ok(())
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  // XO_METAL_CHUNK=N: runs handed to the GPU at a time (a probe; 0 none)
+  if os.env.get("XO_METAL_SPIN").is_some() {
+    mg.xg_batch_spin(1)
+  }
+  match os.env.get("XO_METAL_CHUNK") {
+    Some(v) => mg.xg_batch_chunk(Int.parse(v) ?? 32)
+    None => {}
+  }
+  os.stdio.println("metal on ${mg.xg_device()}")
+  if (args.get(0) ?? "") == "linear" {
+    linear(os, args.get(1) ?? "", args.get(2) ?? "", args.get(3) ?? "y.bin")
+    return
+  }
+  if (args.get(0) ?? "") == "ltimes" {
+    match load_model(os.fs, args.get(1) ?? ".", (args.get(3) ?? "") == "fast") {
+      Ok(m) => {
+        var ids: List[Int] = []
+        for i in 0..(Int.parse(args.get(2) ?? "256") ?? 256) {
+          ids.push(1000 + (i * 37) % 20000)
+        }
+        llama_times(os, m, ids)
+      }
+      Err(e) => os.stdio.println("ltimes: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gtimes" {
+    match load_gemma(os.fs, args.get(1) ?? ".", (args.get(3) ?? "") == "fast", false) {
+      Ok(g0) => {
+        var g = g0
+        g.tile = (args.get(4) ?? "") != "unpack"
+        g.wide = Int.parse(os.env.get("XO_GEMMA_WIDE") ?? "0") ?? 0
+        var ids: List[Int] = []
+        for i in 0..(Int.parse(args.get(2) ?? "1") ?? 1) {
+          ids.push(1000 + (i * 37) % 20000)
+        }
+        if ids.len() >= 64 {
+          gemma_big_times(os, g, ids)
+        } else {
+          gemma_times(os, g, ids)
+        }
+      }
+      Err(e) => os.stdio.println("gtimes: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "serve" {
+    // serve DIR [ADDR [fast|exact [SESSIONS [PIECE [KVDIR [SLOTS]]]]]]:
+    // (SLOTS: conversations kept and active together, 16; each is 0.3
+    // GB of footprint on E2B, 0.9 on E4B) chat's
+    // OpenAI and Anthropic endpoints on the Metal kernels; PIECE the
+    // positions of a prompt read a turn, KVDIR where long prompts' keys
+    // and values are saved and loaded
+    match serve_metal(os, args.get(1) ?? ".", args.get(2) ?? "127.0.0.1:8089", (args.get(3) ?? "") == "fast", Int.parse(args.get(4) ?? "4") ?? 4, Int.parse(args.get(5) ?? "256") ?? 256, args.get(6) ?? "", Int.parse(args.get(7) ?? "16") ?? 16) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("serve: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gbatch" {
+    // gbatch DIR IDS [B [N]]: B conversations generating N tokens
+    // together and one after the other
+    match load_gemma_s(os.fs, args.get(1) ?? ".", false, false, 0, G_SLOTS) {
+      Ok(g0) => {
+        var g = g0
+        g.split = Int.parse(os.env.get("XO_GEMMA_SPLIT") ?? "1106048") ?? 1106048
+        g.mr = Int.parse(os.env.get("XO_GEMMA_MR") ?? "8") ?? 8
+        g.n1 = Int.parse(os.env.get("XO_GEMMA_N1") ?? "15") ?? 15
+        g.multi_from = Int.parse(os.env.get("XO_GEMMA_MULTI") ?? "4") ?? 4
+        g.rows_from_b = Int.parse(os.env.get("XO_GEMMA_ROWSB") ?? "256") ?? 256
+        var ids: List[Int] = []
+        for part in (args.get(2) ?? "").split(",") {
+          ids.push(Int.parse(part.trim()) ?? 0)
+        }
+        gemma_batch_bench(os, g, ids, Int.parse(args.get(3) ?? "4") ?? 4, Int.parse(args.get(4) ?? "40") ?? 40)
+      }
+      Err(e) => os.stdio.println("gbatch: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gshapes" {
+    match load_gemma(os.fs, args.get(1) ?? ".", false, false) {
+      Ok(g) => gemma_shapes(os, g)
+      Err(e) => os.stdio.println("gshapes: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gmarginal" {
+    // gmarginal DIR [ROUNDS]: a token's time with one part left out
+    match load_gemma(os.fs, args.get(1) ?? ".", false, false) {
+      Ok(g0) => {
+        var g = g0
+        g.split = Int.parse(os.env.get("XO_GEMMA_SPLIT") ?? "1106048") ?? 1106048
+        g.mr = Int.parse(os.env.get("XO_GEMMA_MR") ?? "8") ?? 8
+        g.n1 = Int.parse(os.env.get("XO_GEMMA_N1") ?? "15") ?? 15
+        gemma_marginal(os, g, Int.parse(args.get(2) ?? "60") ?? 60)
+      }
+      Err(e) => os.stdio.println("gmarginal: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moetimes" {
+    match moe_times(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "30") ?? 30) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moetimes: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moeprobe" {
+    match moe_probe(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "818") ?? 818) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moeprobe: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moepicks" {
+    match moe_picks(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "0") ?? 0, Int.parse(args.get(4) ?? "0") ?? 0) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moepicks: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moedump" {
+    match moe_dump(os, args.get(1) ?? ".", args.get(2) ?? "", args.get(3) ?? "moedump.bin") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moedump: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "kcheck" {
+    // kcheck: every kernel source compiled, no model needed
+    let _ok = kernels_check(os)
+    return
+  }
+  if (args.get(0) ?? "") == "moemm" {
+    match moe_mm(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "3") ?? 3) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moemm: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moeprec" {
+    match moe_prec(os, args.get(1) ?? ".", args.get(2) ?? "") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moeprec: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moe" {
+    // moe DIR IDS [N]: Gemma 4 26B A4B (moe.xo) from prompt ids
+    match moe_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moe: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gadjoint" {
+    // gadjoint DIR: the transposed 4 bit product against the forward one
+    match load_gemma(os.fs, args.get(1) ?? ".", false, false) {
+      Ok(g) => gemma_adjoint(os, g)
+      Err(e) => os.stdio.println("gadjoint: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gprec" {
+    // gprec DIR IDS [fast]: the batch path against the token at a time path
+    match load_gemma(os.fs, args.get(1) ?? ".", (args.get(3) ?? "") == "fast", false) {
+      Ok(g0) => {
+        var g = g0
+        g.big = Int.parse(os.env.get("XO_GEMMA_BIG") ?? "") ?? g.big
+        g.same = os.env.get("XO_GEMMA_SAME").is_some()
+        var ids: List[Int] = []
+        for part in (args.get(2) ?? "").split(",") {
+          ids.push(Int.parse(part.trim()) ?? 0)
+        }
+        gemma_prec(os, g, ids)
+      }
+      Err(e) => os.stdio.println("gprec: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gfloor" {
+    match load_gemma(os.fs, args.get(1) ?? ".", false, false) {
+      Ok(g) => gemma_floor(os, g)
+      Err(e) => os.stdio.println("gfloor: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gfirst" {
+    match gemma_first(os, args.get(1) ?? ".", (args.get(2) ?? "") == "copy") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("gfirst: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gprobe" {
+    match gemma_probe(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "2") ?? 2) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("gprobe: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gemma" {
+    match gemma_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40, (args.get(4) ?? "") == "fast" || (args.get(5) ?? "") == "fast", (args.get(4) ?? "") == "touch", (args.get(4) ?? "") == "warm" || (args.get(5) ?? "") == "warm", (args.get(4) ?? "") == "unpack" || (args.get(5) ?? "") == "unpack") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("gemma: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "gen" {
+    match gen_text(os, args.get(1) ?? ".", args.get(2) ?? "What is the capital of France? Answer in one sentence.", Int.parse(args.get(3) ?? "64") ?? 64, (args.get(4) ?? "") == "fast") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("gen: ${e}")
+    }
+    return
+  }
+  matmul(os, Int.parse(args.get(0) ?? "1024") ?? 1024)
+}

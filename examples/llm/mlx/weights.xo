@@ -1,0 +1,69 @@
+// A model's weights, read in Xo: std/safetensors maps the file and
+// names each tensor's bytes, and the bytes go to MLX as arrays. The C
+// side opens no file.
+use c "xomlx.h" link "libxomlx.dylib" as mx
+use std/safetensors
+
+struct Weights {
+  fs: Fs
+  // true: MLX reads each tensor from its mapping, which keep holds for
+  // as long as the model lives; false: MLX copies and the mapping goes
+  in_place: Bool
+  keep: Mutex[List[Bytes]]
+  f: safetensors.File
+  // MLX's quantization settings for the file (config.json's
+  // "quantization"), used by param when a layer has scales.
+  group: Int
+  bits: Int
+}
+
+fn open_weights(fs: Fs, path: Str, group: Int, bits: Int) -> Weights ! Str {
+  let f = safetensors.load(fs, path) ?? e => return Err("${path}: ${e}")
+  Ok(Weights{fs: fs, in_place: mx.xm_in_place() == 1, keep: Mutex.new([]), f: f, group: group, bits: bits})
+}
+
+// The tensor named name as an array: 0, with the reason recorded as the
+// shim's error, when the file has no such tensor or it cannot be passed.
+fn (w: Weights) array(name: Str) -> Int {
+  let t = w.f.get(name) ?? {
+    mx.xm_fail("no tensor named ${name}")
+    return 0
+  }
+  if t.shape.len() > 4 || t.size >= 4294967296 {
+    mx.xm_fail("${name}: ${t.shape.len()} axes and ${t.size} bytes are more than the loader passes")
+    return 0
+  }
+  var d: List[Int] = [0, 0, 0, 0]
+  for (i, x) in t.shape.indexed() {
+    d[i] = x
+  }
+  // a mapping of this tensor alone: kept for the model's life when MLX
+  // reads it in place, else gone when the call returns (MLX has its copy
+  // by then), so the file's pages do not pile up during a load
+  let data = w.f.mapped(w.fs, t) ?? e => {
+    mx.xm_fail("${name}: ${e}")
+    return 0
+  }
+  if w.in_place {
+    w.keep.with(fn(var l) {
+      l.push(data)
+    })
+  }
+  mx.xm_from_tensor(data, t.dtype, t.shape.len(), d[0], d[1], d[2], d[3], if w.in_place { 1 } else { 0 })
+}
+
+fn (w: Weights) has(name: Str) -> Bool {
+  w.f.get(name) is Some(_)
+}
+
+// A layer's parameter NAME.weight; quantized when the file also has
+// NAME.scales (MLX's layout, with NAME.biases).
+fn (w: Weights) param(name: Str) -> Int {
+  let weight = w.array(name + ".weight")
+  if weight == 0 || !w.has(name + ".scales") {
+    return weight
+  }
+  let scales = w.array(name + ".scales")
+  let biases = if w.has(name + ".biases") { w.array(name + ".biases") } else { 0 }
+  mx.xm_quantized(weight, scales, biases, w.group, w.bits)
+}

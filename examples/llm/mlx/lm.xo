@@ -1,0 +1,165 @@
+// The model kinds behind one face: load by config.json's model_type,
+// step, and the end-of-turn test.
+use std/json
+use c "xomlx.h" link "libxomlx.dylib" as mx
+
+enum Lm {
+  Llama(m: Model)
+  Gemma(g: Gemma)
+}
+
+fn load_lm(fs: Fs, dir: Str, f32: Bool) -> Lm ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  match c.get("model_type") {
+    Some(json.Value.Str(s)) => {
+      if s == "gemma4" {
+        return Ok(Lm.Gemma(g: load_gemma(fs, c, dir)?))
+      }
+      if s == "llama" {
+        return Ok(Lm.Llama(m: load_model(fs, dir, f32)?))
+      }
+      Err("config.json: model_type ${s} is not supported (llama, gemma4)")
+    }
+    _ => Err("config.json: no model_type")
+  }
+}
+
+fn (n: Lm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  match n {
+    Lm.Llama(m) => step(m, ids, cache)
+    Lm.Gemma(g) => gemma_step(g, ids, cache)
+  }
+}
+
+// step for a prompt: every id but the last in one batch, then the last
+// on its own, as mlx-lm does. In bfloat16 the last position of a long
+// batch came out measurably worse than the same position run alone
+// (a 1329 token prompt answered "150" in one batch, "16" this way and
+// in float32 either way, 2026-11-21).
+// The rest of the prompt goes through in pieces of CHUNK tokens, which
+// bounds the memory of one evaluation (a 1,570 token batch took 5 s and
+// an 1,819 token one did not finish before this, 2026-11-21).
+fn (n: Lm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  if ids.len() < 2 {
+    return n.step(ids, cache)
+  }
+  var c = cache
+  var at = 0
+  let last = ids.len() - 1
+  while at < last {
+    let end = if at + CHUNK < last { at + CHUNK } else { last }
+    var piece: List[Int] = []
+    for i in at..end {
+      piece.push(ids[i])
+    }
+    let (_tok, next) = n.step(piece, c)
+    c = next
+    at = end
+  }
+  n.step([ids[last]], c)
+}
+
+const CHUNK = 512
+
+fn (n: Lm) is_eos(tok: Int) -> Bool {
+  match n {
+    Lm.Llama(m) => tok == m.cfg.eos
+    Lm.Gemma(g) => g.eos.contains(tok)
+  }
+}
+
+fn (n: Lm) is_gemma() -> Bool {
+  match n {
+    Lm.Gemma(_g) => true
+    Lm.Llama(_m) => false
+  }
+}
+
+// The rest of chat.Engine.
+fn (n: Lm) truncate(cache: Cache, k: Int) -> Cache { truncate_cache(cache, k) }
+
+fn (n: Lm) fork(cache: Cache, k: Int) -> Cache { fork_cache(cache, k) }
+
+fn (n: Lm) free(cache: Cache) { free_cache(cache) }
+
+fn (n: Lm) last_error() -> Str {
+  let e = mx.xm_last_error()
+  mx.xm_clear_error()
+  e
+}
+
+fn (n: Lm) stats() -> Str {
+  "\"live_arrays\":${mx.xm_live()},\"mlx_peak_mb\":${mx.xm_stat(3, 0) / 1048576},\"mlx_active_mb\":${mx.xm_stat(4, 0) / 1048576}"
+}
+
+fn (n: Lm) id() -> Str { "xo-mlx" }
+
+// chat.Engine.multi: MLX keeps a conversation's arrays apart, so the
+// tokens come one conversation after the other.
+fn (n: Lm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  var outs: List[Int] = []
+  var next: List[Cache] = []
+  for (t, tok) in toks.indexed() {
+    let (o, c) = n.step([tok], caches[t])
+    outs.push(o)
+    next.push(c)
+  }
+  (outs, next)
+}
+
+// chat.Engine.feed: a part of a prompt, no token wanted.
+fn (n: Lm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.read(ids, cache)
+  (tok >= 0, c)
+}
+
+// chat.Engine.snapshot and load: not on this path (its arrays live in MLX).
+fn (n: Lm) snapshot(_ids: List[Int], _cache: Cache, _part: Int) -> Bytes {
+  BytesBuilder.with_capacity(0).freeze()
+}
+
+fn (n: Lm) load(_fs: Fs, _path: Str) -> (List[Int], Cache) {
+  ([], Cache{keys: [], values: [], len: 0})
+}
+
+// chat.Engine.key: nothing is saved on this path.
+fn (n: Lm) key() -> Int { 0 }
+
+// chat.Engine.ahead: this path takes the certain token only (a pick
+// and a cache grown by one, which the caller reads as no guess kept).
+fn (n: Lm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  if toks.is_empty() {
+    return ([], cache)
+  }
+  let (t, c) = n.step([toks[0]], cache)
+  if t < 0 {
+    return ([], c)
+  }
+  ([t], c)
+}
+
+// chat.Engine.multi_ahead: this path takes each conversation's certain
+// token, one conversation after the other.
+fn (n: Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  var outs: List[List[Int]] = []
+  var next: List[Cache] = []
+  for (c, t) in toks.indexed() {
+    if t.is_empty() {
+      return ([], caches)
+    }
+    let (tok, c2) = n.step([t[0]], caches[c])
+    if tok < 0 {
+      return ([], caches)
+    }
+    outs.push([tok])
+    next.push(c2)
+  }
+  (outs, next)
+}
+
+// chat.Engine.sample_last: not on this path (-1: the greedy pick stands).
+fn (n: Lm) sample_last(_temp: Float, _top_p: Float, _u: Float) -> Int { -1 }
+
+// chat.Engine.room: MLX's arrays grow with the conversation.
+fn (n: Lm) room() -> Int { 0 }

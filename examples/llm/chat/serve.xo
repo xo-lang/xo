@@ -1,0 +1,1343 @@
+// Chat endpoints over the model in llama.xo, one generation at a time:
+// OpenAI's POST /v1/chat/completions and GET /v1/models, and Anthropic's
+// POST /v1/messages and /v1/messages/count_tokens (what Claude Code
+// speaks: `ANTHROPIC_BASE_URL=http://ADDR claude -p ...`). Both answer
+// in JSON, or in server-sent events with "stream": true. On the
+// Anthropic endpoint a Gemma model gets the request's tools in its own
+// format and its tool calls come back as tool_use blocks.
+use std/http
+use std/json
+use std/sse
+
+// What the model has read for one conversation, as either backend
+// keeps it: MLX's key and value arrays a layer (handles) and how many
+// positions they hold; the Metal path keeps its keys and values in the
+// model's own buffers and uses the count alone.
+pub struct Cache {
+  pub keys: List[Int]
+  pub values: List[Int]
+  pub len: Int
+}
+
+// The model behind the server: examples/llm/mlx and examples/llm/metal
+// each give their Lm these methods.
+pub interface Engine {
+  // ids after the cache's positions: the most likely next token (-1 on
+  // failure, the text in last_error) and the cache grown by ids
+  fn read(self, ids: List[Int], cache: Cache) -> (Int, Cache) uses ffi
+  fn step(self, ids: List[Int], cache: Cache) -> (Int, Cache) uses ffi
+  // read with no token wanted (a part of a prompt before its last);
+  // false on failure
+  fn feed(self, ids: List[Int], cache: Cache) -> (Bool, Cache) uses ffi
+  // the first ids.len() positions of cache as a file's bytes, a part
+  // a call (0, 1, ... until one is empty; no part 0 where the backend
+  // has none), and a conversation (its ids and cache) from such a
+  // file: a prompt read once is not read again after a restart. No ids
+  // when the file is another model's
+  fn snapshot(self, ids: List[Int], cache: Cache, part: Int) -> Bytes uses ffi
+  // what a saved file belongs to (the model's weights and mode), worked
+  // out once: asked at start so that no save waits for it. 0 for none
+  fn key(self) -> Int uses ffi
+  fn load(self, fs: Fs, path: Str) -> (List[Int], Cache) uses (ffi, fs.read)
+  // one token for each of several conversations (toks[t] after
+  // caches[t]), together where the backend can: the next tokens (empty
+  // on failure) and the caches grown by one
+  fn multi(self, toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) uses ffi
+  // toks at consecutive positions of one conversation in one batch,
+  // toks[0] certain and the rest guesses: the pick after each position
+  // (empty on failure; one pick where the backend takes toks[0] only)
+  // and the cache grown by as many positions as picks
+  fn ahead(self, toks: List[Int], cache: Cache) -> (List[Int], Cache) uses ffi
+  // multi with guesses: toks[c] is conversation c's certain token and
+  // then guesses, run together; the pick after each position that was
+  // run (at least the first; none at all on failure) and the caches
+  // grown by as many positions as picks
+  fn multi_ahead(self, toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) uses ffi
+  // a token drawn from the logits the last read left, at a
+  // temperature, from the most likely tokens that make up top_p of
+  // the probability, with u in [0, 1); -1 where the backend has none
+  // (the greedy pick then stands)
+  fn sample_last(self, temp: Float, top_p: Float, u: Float) -> Int uses ffi
+  // the cache cut back to its first n positions (cache is consumed)
+  fn truncate(self, cache: Cache, n: Int) -> Cache uses ffi
+  // a second cache holding the first n positions; cache stays
+  fn fork(self, cache: Cache, n: Int) -> Cache uses ffi
+  fn free(self, cache: Cache) uses ffi
+  fn is_eos(self, tok: Int) -> Bool
+  fn is_gemma(self) -> Bool
+  fn last_error(self) -> Str uses ffi
+  // JSON members for /stats, like "live_arrays":3
+  fn stats(self) -> Str uses ffi
+  // the model id the endpoints answer to
+  fn id(self) -> Str
+  // the most positions a conversation holds (0: not known): a prompt
+  // over it is refused before any of it is read
+  fn room(self) -> Int
+}
+const DEFAULT_SYSTEM = "You are a helpful AI assistant named SmolLM, trained by Hugging Face"
+
+struct Msg {
+  role: Str
+  content: Str
+} derive Json
+
+struct ChatReq {
+  messages: List[Msg]
+  max_tokens: Int = 256
+  stream: Bool = false
+} derive Json
+
+struct Choice {
+  index: Int
+  message: Msg
+  finish_reason: Str
+} derive Json
+
+struct PromptDetails {
+  cached_tokens: Int
+} derive Json
+
+struct Usage {
+  prompt_tokens: Int
+  completion_tokens: Int
+  total_tokens: Int
+  prompt_tokens_details: PromptDetails
+} derive Json
+
+struct ChatResp {
+  id: Str
+  object: Str
+  created: Int
+  model: Str
+  choices: List[Choice]
+  usage: Usage
+} derive Json
+
+struct Delta {
+  content: Str
+} derive Json
+
+struct ChunkChoice {
+  index: Int
+  delta: Delta
+  finish_reason: Str?
+} derive Json
+
+struct Chunk {
+  id: Str
+  object: Str
+  created: Int
+  model: Str
+  choices: List[ChunkChoice]
+} derive Json
+
+struct ModelInfo {
+  id: Str
+  object: Str
+  owned_by: Str
+} derive Json
+
+struct ModelList {
+  object: Str
+  data: List[ModelInfo]
+} derive Json
+
+struct ApiError {
+  message: Str
+  kind as "type": Str
+} derive Json
+
+struct ApiErrorBody {
+  error: ApiError
+} derive Json
+
+struct Gen {
+  text: Str
+  prompt_tokens: Int
+  cached_tokens: Int
+  tokens: Int
+  finish: Str
+  prefill_us: Int
+  how: Str
+  // Whether emit was called (some text went out as it was made).
+  emitted: Bool
+  err: Str
+}
+
+// What the model has already read for one conversation: the ids, and
+// their keys and values. used is the store's tick when it last ran.
+struct Session {
+  ids: List[Int]
+  cache: Cache
+  used: Int
+}
+
+// The conversations kept between requests, and what the cache saved.
+// max is the policy: 0 keeps nothing, 1 keeps the last conversation and
+// cuts it back when the next prompt leaves it (a second agent throws the
+// first one's context away), more keeps that many: a prompt that leaves
+// a conversation part way forks it (the old one stays whole for its own
+// next turn) and the least recently used one is dropped when full.
+struct Store {
+  sessions: List[Session]
+  max: Int
+  tick: Int
+  requests: Int
+  prompt_tokens: Int
+  cached_tokens: Int
+  prefill_us: Int
+  output_tokens: Int
+  // prompts saved to files so far (the file to write next)
+  saves: Int
+}
+
+// A generation's next step waiting for the model (tok after cache),
+// and where its answer goes: the same shape back, tok the next token
+// and cache grown by one (tok -1 on failure).
+struct StepReq {
+  tok: Int
+  // guesses at the tokens after tok (step 56), and in the answer the
+  // pick after each position that was run (none on failure)
+  guess: List[Int]
+  outs: List[Int]
+  cache: Cache
+  reply: Chan[StepReq]
+}
+
+// The steps waiting, and what the driver has done.
+struct Queue {
+  pending: List[StepReq]
+  // generations between their prompt and their last token
+  active: Int
+  // batches run and the steps in them (for /stats)
+  batches: Int
+  steps: Int
+  // the driver has a batch and wants (or has) the model's turn: a
+  // prompt being read in parts lets it go first between parts
+  waiting: Int
+}
+
+// What the requests share: the kept conversations, the step queue, a
+// signal that a step is waiting, and the model's turn (prompts are read
+// in it by the requests themselves; the count is turns taken).
+struct Shared {
+  // guessed tokens are tried (XO_CHAT_NO_GUESS turns them off)
+  guess: Bool
+  // XO_CHAT_TIMES is set: a request's log line says where its time went
+  times: Bool
+  // positions of a prompt read in one turn of the model
+  piece: Int
+  // where long new prompts' keys and values are saved ("" nowhere)
+  fs: Fs
+  kvdir: Str
+  gate: Mutex[Store]
+  q: Mutex[Queue]
+  work: Chan[Int]
+  gpu: Mutex[Int]
+}
+
+// One token after cache, in a batch with whatever other generations
+// are waiting: the step is queued for the driver and the answer comes
+// back on a channel of its own.
+fn step_shared(sh: Shared, tok: Int, guess: List[Int], cache: Cache) -> (List[Int], Cache) {
+  let reply: Chan[StepReq] = Chan.new(1)
+  sh.q.with(fn(var s) {
+    s.pending.push(StepReq{tok: tok, guess: guess, outs: [], cache: cache, reply: reply})
+  })
+  let _sent = sh.work.try_send(1)
+  match reply.recv() {
+    Some(r) => (r.outs, r.cache)
+    None => ([], cache)
+  }
+}
+
+// The one task that runs generation steps: every step queued becomes
+// one Engine.multi (on the Metal path one pass over the weights for
+// all of them: 8 conversations cost 2.5 times 1). When a step arrives
+// the others are a moment behind (their requests are decoding and
+// sending the last token), so the driver waits for every active
+// generation to queue, up to 1.5 ms. Requests no longer hold the
+// model's turn to collect an answer: when they did, the first one back
+// took the turn before the rest had theirs, and batches averaged 1.7
+// of 8.
+fn drive(m: Engine, sh: Shared, clock: Clock) uses (ffi, clock) {
+  while true {
+    match sh.work.recv() {
+      Some(_) => {}
+      None => return
+    }
+    let t0 = clock.now()
+    while clock.since(t0).micros() < 1500 {
+      let all = sh.q.with(fn(var s) {
+        s.pending.len() >= s.active
+      })
+      if all {
+        break
+      }
+    }
+    let batch = sh.q.with(fn(var s) {
+      let b = s.pending
+      s.pending = []
+      if !b.is_empty() {
+        s.batches = s.batches + 1
+        s.steps = s.steps + b.len()
+      }
+      b
+    })
+    if batch.is_empty() {
+      continue
+    }
+    var toks: List[List[Int]] = []
+    var caches: List[Cache] = []
+    for b in batch {
+      var t = [b.tok]
+      for x in b.guess {
+        t.push(x)
+      }
+      toks.push(t)
+      caches.push(b.cache)
+    }
+    sh.q.with(fn(var s) {
+      s.waiting = 1
+    })
+    let (outs, next) = sh.gpu.with(fn(var n) {
+      n = n + 1
+      m.multi_ahead(toks, caches)
+    })
+    sh.q.with(fn(var s) {
+      s.waiting = 0
+    })
+    for (i, b) in batch.indexed() {
+      if outs.is_empty() {
+        b.reply.send(StepReq{tok: -1, guess: [], outs: [], cache: b.cache, reply: b.reply})
+      } else {
+        b.reply.send(StepReq{tok: b.tok, guess: [], outs: outs[i], cache: next[i], reply: b.reply})
+      }
+    }
+  }
+}
+
+// A system prompt without its "x-anthropic-billing-header:" lines and
+// the blank lines after them. Claude Code starts every system prompt
+// with one, and a code in it changes each request: with it two
+// requests share 25 tokens, and neither the kept conversations nor the
+// saved files helped (an 845 token read, 107 ms, each new request).
+// It is the client's note to its own service, not the model's text.
+fn drop_billing(system: Str) -> Str {
+  if !system.contains("x-anthropic-billing-header:") {
+    return system
+  }
+  var out: List[Str] = []
+  var dropped = false
+  for line in system.split("\n") {
+    if line.starts_with("x-anthropic-billing-header:") {
+      dropped = true
+      continue
+    }
+    if dropped && line == "" {
+      continue
+    }
+    dropped = false
+    out.push(line)
+  }
+  out.join("\n")
+}
+
+// How many tokens ending at ids[j] equal those ending at the last
+// token, up to cap.
+fn match_len(ids: List[Int], j: Int, cap: Int) -> Int {
+  let n = ids.len()
+  var i = 0
+  while i < cap && j - i >= 0 && ids[j - i] == ids[n - 1 - i] {
+    i = i + 1
+  }
+  i
+}
+
+// Where the conversation's last tokens occurred before, as the index
+// of the token that followed them then (-1 for nowhere): a guess at
+// where the reply is copying from. At least `min` tokens must match.
+// With `near` (where a copy was being followed until a guess missed)
+// the places just around it are tried first, since an edit inside a
+// copied file resumes a few tokens on; otherwise the place with the
+// longest match wins, the latest among equals (in a file of functions
+// that look alike, the last few tokens occur many times).
+fn lookup(ids: List[Int], min: Int, near: Int) -> Int {
+  let n = ids.len()
+  if n <= min {
+    return -1
+  }
+  if near >= 0 {
+    var j = if near - 6 > min - 1 { near - 6 } else { min - 1 }
+    while j <= near + 16 && j <= n - 2 {
+      if match_len(ids, j, min) >= min {
+        return j + 1
+      }
+      j = j + 1
+    }
+  }
+  var best = -1
+  var best_len = min - 1
+  var j = n - 2
+  while j >= min - 1 {
+    if ids[j] == ids[n - 1] {
+      let k = match_len(ids, j, 32)
+      if k > best_len {
+        best = j + 1
+        best_len = k
+        if k >= 32 {
+          break
+        }
+      }
+    }
+    j = j - 1
+  }
+  best
+}
+
+// A new prompt of at least this many tokens has its keys and values
+// saved (a system prompt and its tools, as an agent sends every time).
+const SAVE_MIN = 512
+
+// The shortest shared prefix worth forking for.
+const MIN_REUSE = 16
+
+fn empty_cache() -> Cache {
+  Cache{keys: [], values: [], len: 0}
+}
+
+// The cache to start ids from, how many of ids it already holds, and
+// how it was found ("new", "extend", "cut", "fork").
+fn take_session(m: Engine, var store: Store, ids: List[Int]) -> (Cache, Int, Str) uses ffi {
+  var best = -1
+  var p = 0
+  for (i, s) in store.sessions.indexed() {
+    let n = common_prefix(s.ids, ids)
+    if n > p {
+      best = i
+      p = n
+    }
+  }
+  if p >= ids.len() {
+    p = ids.len() - 1
+  }
+  if best < 0 || p < MIN_REUSE {
+    return (empty_cache(), 0, "new")
+  }
+  let s = store.sessions[best]
+  if p < s.cache.len && store.max > 1 {
+    // a backend may have no room for a second conversation: its fork
+    // then holds less than asked, and the prompt is read from the start
+    let f = m.fork(s.cache, p)
+    if f.len < p {
+      return (f, 0, "new")
+    }
+    return (f, p, "fork")
+  }
+  var rest: List[Session] = []
+  for (i, x) in store.sessions.indexed() {
+    if i != best {
+      rest.push(x)
+    }
+  }
+  store.sessions = rest
+  if p < s.cache.len {
+    return (m.truncate(s.cache, p), p, "cut")
+  }
+  (s.cache, p, "extend")
+}
+
+// Frees the kept conversation used longest ago; false when none is kept.
+fn drop_oldest(m: Engine, var store: Store) -> Bool uses ffi {
+  if store.sessions.is_empty() {
+    return false
+  }
+  var oldest = 0
+  for (i, s) in store.sessions.indexed() {
+    if s.used < store.sessions[oldest].used {
+      oldest = i
+    }
+  }
+  var rest: List[Session] = []
+  for (i, s) in store.sessions.indexed() {
+    if i == oldest {
+      m.free(s.cache)
+    } else {
+      rest.push(s)
+    }
+  }
+  store.sessions = rest
+  true
+}
+
+fn put_session(m: Engine, var store: Store, ids: List[Int], cache: Cache) uses ffi {
+  if store.max <= 0 {
+    m.free(cache)
+    return
+  }
+  store.tick = store.tick + 1
+  store.sessions.push(Session{ids: ids, cache: cache, used: store.tick})
+  while store.sessions.len() > store.max {
+    var oldest = 0
+    for (i, s) in store.sessions.indexed() {
+      if s.used < store.sessions[oldest].used {
+        oldest = i
+      }
+    }
+    var rest: List[Session] = []
+    for (i, s) in store.sessions.indexed() {
+      if i == oldest {
+        m.free(s.cache)
+      } else {
+        rest.push(s)
+      }
+    }
+    store.sessions = rest
+  }
+}
+
+fn common_prefix(a: List[Int], b: List[Int]) -> Int {
+  var n = 0
+  while n < a.len() && n < b.len() && a[n] == b[n] {
+    n = n + 1
+  }
+  n
+}
+
+// ChatML, as SmolLM2's chat template writes it.
+fn chat_prompt(msgs: List[Msg]) -> Str {
+  var sb = StrBuilder.new()
+  if msgs.len() == 0 || msgs[0].role != "system" {
+    sb.write("<|im_start|>system\n${DEFAULT_SYSTEM}<|im_end|>\n")
+  }
+  for m in msgs {
+    sb.write("<|im_start|>${m.role}\n${m.content}<|im_end|>\n")
+  }
+  sb.write("<|im_start|>assistant\n")
+  sb.freeze()
+}
+
+// Greedy generation; emit gets each new piece of text (whole UTF-8
+// characters only), with whether it is the first, and stops the run by
+// returning false. Text from a tool call's start on is not emitted (the
+// call is parsed from Gen.text once whole), nor is white space before
+// any other text. The prompt's
+// tokens that a kept conversation already holds are not run again, and
+// store is left holding this run's conversation. A failure is Gen.err
+// (not an Err: store must keep its changes, and a Mutex.with undoes
+// them on Err). The store is held only to take the conversation and to
+// put it back; the prompt is read in the model's turn, and each token
+// after it goes through step_shared, so generations run side by side.
+// How a reply's tokens are picked: the most likely (temp 0, the
+// default: a request that names no temperature is answered the same
+// way every time), or drawn at a temperature from the tokens making up
+// top_p of the probability, the draws from seed (0: from the clock).
+struct Pick {
+  temp: Float
+  top_p: Float
+  seed: Int
+}
+
+// The pick a request's JSON asks for.
+fn pick_of(v: json.Value) -> Pick {
+  let temp = match v.get("temperature") {
+    Some(json.Value.Num(f)) => f
+    Some(json.Value.Int(n)) => Float(n)
+    _ => 0.0
+  }
+  let top_p = match v.get("top_p") {
+    Some(json.Value.Num(f)) => f
+    Some(json.Value.Int(n)) => Float(n)
+    _ => 1.0
+  }
+  let seed = match v.get("seed") {
+    Some(json.Value.Int(n)) => n
+    _ => 0
+  }
+  Pick{temp: if temp < 0.0 { 0.0 } else if temp > 2.0 { 2.0 } else { temp }, top_p: top_p, seed: seed}
+}
+
+// The next of a request's draws: a Lehmer generator's state, and the
+// state as a number in [0, 1).
+fn draw(state: Int) -> (Int, Float) {
+  let next = state * 48271 % 2147483647
+  (next, Float(next) / 2147483647.0)
+}
+
+fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str, Bool) -> Bool uses fx) -> Gen uses (fx, ffi, clock, fs.write) {
+  // (with a temperature every token is a read and a draw in one turn
+  // of the model: no step in flight, no guesses, no shared batch)
+  let drawn = pick.temp > 0.0
+  var rs = if pick.seed != 0 { pick.seed % 2147483646 + 1 } else { clock.now().unix_millis() % 2147483646 + 1 }
+  if rs < 1 {
+    rs = 1 - rs
+  }
+  var u0 = 0.0
+  (rs, u0) = draw(rs)
+  (rs, u0) = draw(rs)
+  let tg0 = clock.now()
+  let ids = tk.encode(prompt)
+  let t_tok = clock.since(tg0).micros()
+  if m.room() > 0 && ids.len() + 1 > m.room() {
+    // (it was read up to the limit, 41 s on Gemma 4 26B, and then
+    // answered with nothing)
+    return Gen{text: "", prompt_tokens: ids.len(), cached_tokens: 0, tokens: 0, finish: "length", prefill_us: 0, how: "refused", emitted: false, err: "the prompt is ${ids.len()} tokens and the model holds ${m.room()} positions"}
+  }
+  // every call into the model happens in the model's turn (taking a
+  // conversation may fork or cut one)
+  var (cache, p, how) = sh.gpu.with(fn(var n) {
+    n = n + 1
+    sh.gate.with(fn(var store) {
+      take_session(m, store, ids)
+    })
+  })
+  let t_take = clock.since(tg0).micros() - t_tok
+  var fed: List[Int] = []
+  var fresh: List[Int] = []
+  for (i, id) in ids.indexed() {
+    fed.push(id)
+    if i >= p {
+      fresh.push(id)
+    }
+  }
+  let t0 = clock.now()
+  var tok = -1
+  // A long prompt is read sh.piece positions a turn, and between turns the
+  // driver's waiting batch goes first: other conversations keep
+  // generating while this one reads (a whole prompt in one turn held
+  // them all for its length).
+  var at = 0
+  var fed_ok = true
+  var in_turn = 0
+  // (in a loop: when the backend had no room for one more conversation,
+  // the kept conversation used longest ago is given up and the prompt
+  // is read again from nothing. With as many kept as the backend has
+  // places, a new request got no reply at all.)
+  var gave = 0
+  var waited = 0
+  while true {
+    at = 0
+    fed_ok = true
+    while fed_ok && fresh.len() - at > sh.piece {
+      let piece = fresh[at..at + sh.piece]
+      let (ok, c2) = sh.gpu.with(fn(var n) {
+        n = n + 1
+        m.feed(piece, cache)
+      })
+      cache = c2
+      fed_ok = ok
+      at = at + sh.piece
+      while sh.q.with(fn(var s) {
+        s.waiting > 0
+      }) {
+      }
+    }
+    if fed_ok {
+      let last = fresh[at..fresh.len()]
+      (tok, cache, in_turn) = sh.gpu.with(fn(var n) {
+        n = n + 1
+        let t1 = clock.now()
+        let (t, c) = m.read(last, cache)
+        var t2 = t
+        if drawn && t >= 0 {
+          let d = m.sample_last(pick.temp, pick.top_p, u0)
+          if d >= 0 {
+            t2 = d
+          }
+        }
+        (t2, c, clock.since(t1).micros())
+      })
+    }
+    if tok >= 0 || !cache.keys.is_empty() || gave >= 64 {
+      break
+    }
+    let freed = sh.gpu.with(fn(var n) {
+      n = n + 1
+      sh.gate.with(fn(var store) {
+        drop_oldest(m, store)
+      })
+    })
+    if !freed {
+      // every place is a conversation being answered now (a backend
+      // with one place has it at any second request): this one waits
+      // its turn, up to 10 minutes, where it got no reply at all
+      if waited >= 12000 {
+        break
+      }
+      waited = waited + 1
+      clock.sleep(Duration.from_millis(50))
+      how = "new, waited for a place"
+      continue
+    }
+    gave = gave + 1
+    p = 0
+    how = "new, ${gave} kept given up for room"
+    fresh = ids
+  }
+  let prefill = clock.since(t0).micros()
+  if prefill > 4 * in_turn + 20000 {
+    // most of the time went outside the last read: waiting for the
+    // model's turn (or earlier parts)
+    how = "${how}, last read ${in_turn} us"
+  }
+  var opened = false
+  if tok >= 0 && m.is_eos(tok) && m.is_gemma() && prompt.ends_with("<tool_response|>") {
+    // Gemma's template opens no model turn after a tool's result, and
+    // Gemma 4 E2B then sometimes ends at once (mlx-lm gives the same
+    // <eos>): an empty reply, which costs an agent a whole extra
+    // round. One more try with a model turn opened; a reply that is
+    // still empty (after a write the model has nothing to add) is
+    // answered "Done." below, which saves the agent's round too.
+    let more = tk.encode("<|turn>model\n")
+    let (t2, c2) = sh.gpu.with(fn(var n) {
+      n = n + 1
+      m.read(more, cache)
+    })
+    tok = t2
+    cache = c2
+    for id in more {
+      fed.push(id)
+    }
+    how = "${how}, model turn opened"
+    opened = true
+  }
+  sh.q.with(fn(var s) {
+    s.active = s.active + 1
+  })
+  var out: List[Int] = []
+  var ready: List[Int] = []
+  var streak = 0
+  var cur = -1
+  var near = false
+  var cool = 0
+  var rounds = 0
+  var guessed = 0
+  var held = 0
+  var sent = 0
+  var text = ""
+  var finish = "length"
+  var emitted = false
+  while tok >= 0 && out.len() < max_tokens {
+    if m.is_eos(tok) {
+      finish = "stop"
+      break
+    }
+    out.push(tok)
+    var go = true
+    match tk.decode_bytes(out).to_str() {
+      Some(s) => {
+        text = s
+        let limit = s.find("<|tool_call>") ?? s.len()
+        // Gemma's thinking channel (<|channel>...<channel|>) is not
+        // part of the reply: text up to its opening goes out, the
+        // channel is held back until it closes and then passed over
+        var more = true
+        while more && go {
+          more = false
+          var stop = limit
+          var chan = false
+          match s[sent..s.len()].find("<|channel>") {
+            Some(c0) => {
+              if sent + c0 < limit {
+                stop = sent + c0
+                chan = true
+              }
+            }
+            None => {}
+          }
+          if stop > sent {
+            let pending = s[sent..stop]
+            if emitted || pending.trim() != "" {
+              go = emit(pending, !emitted)
+              emitted = true
+              sent = stop
+            } else if chan {
+              sent = stop
+            }
+          }
+          if chan && sent == stop {
+            match s[stop..s.len()].find("<channel|>") {
+              Some(e) => {
+                sent = stop + e + 10
+                more = true
+              }
+              None => {}
+            }
+          }
+        }
+      }
+      None => {}
+    }
+    if !go {
+      finish = "stop"
+      break
+    }
+    fed.push(tok)
+    if !ready.is_empty() {
+      // a pick the last batch of guesses already made
+      tok = ready[0]
+      ready = ready[1..ready.len()]
+      continue
+    }
+    // Guessed tokens (step 52). When the conversation's last tokens
+    // have occurred in it before, what followed them then is a guess
+    // at what follows now (an agent's replies are mostly copies: file
+    // contents, paths, the arguments of a call). The guesses are run
+    // in one batch with the certain token, the model's pick after each
+    // position is compared with the next guess, and the picks up to
+    // the first wrong guess are kept: the same tokens as one at a
+    // time, several a batch when the guesses hold. One guess to start
+    // (a wrong one costs about half a step), then 3, 7, 15 and 31 after
+    // batches whose guesses all held, one again after a batch that
+    // held in part, and none for 8 tokens after a miss.
+    var did = false
+    if drawn {
+      var u1 = 0.0
+      (rs, u1) = draw(rs)
+      let one = [tok]
+      (tok, cache) = sh.gpu.with(fn(var n) {
+        n = n + 1
+        let (t, c) = m.read(one, cache)
+        if t < 0 {
+          return (t, c)
+        }
+        let d = m.sample_last(pick.temp, pick.top_p, u1)
+        (if d >= 0 { d } else { t }, c)
+      })
+      continue
+    }
+    if sh.guess && cool == 0 {
+      let want = if streak == 0 { 1 } else if streak == 1 { 3 } else if streak == 2 { 7 } else if streak == 3 { 15 } else { 31 }
+      // the source of the copy: on from the cursor while the reply
+      // keeps to it, else a search
+      var src = -1
+      if cur >= 0 && cur + 1 < fed.len() && fed[cur] == tok {
+        src = cur + 1
+      } else {
+        src = lookup(fed, if streak == 0 && !near { 6 } else { 3 }, if near { cur } else { -1 })
+      }
+      var g: List[Int] = []
+      if src >= 0 {
+        var k = src
+        while k < fed.len() && g.len() < want {
+          g.push(fed[k])
+          k = k + 1
+        }
+      }
+      if !g.is_empty() {
+        let base = cache.len
+        // (through the driver, with whatever other conversations are
+        // stepping: their guesses and these share one batch)
+        let (outs, c2) = step_shared(sh, tok, g, cache)
+        if outs.is_empty() {
+          tok = -1
+          cache = c2
+          break
+        }
+        // (a backend may take fewer positions than it was given: only
+        // the guesses it ran can be kept)
+        var kept = 0
+        while kept < g.len() && kept + 1 < outs.len() && outs[kept] == g[kept] {
+          kept = kept + 1
+        }
+        rounds = rounds + 1
+        guessed = guessed + g.len()
+        held = held + kept
+        cache = if c2.len > base + kept + 1 { m.truncate(c2, base + kept + 1) } else { c2 }
+        tok = outs[0]
+        ready = outs[1..kept + 1]
+        // the source token the last kept pick stands against
+        cur = src + kept
+        if kept == g.len() || (kept + 1 == outs.len() && outs.len() > 1) {
+          streak = streak + 1
+        } else if kept > 0 {
+          // part of a copy held (an edit inside a copied file): one
+          // guess again, on a short match
+          streak = 0
+          near = true
+        } else {
+          streak = 0
+          near = false
+          cool = 8
+        }
+        did = true
+      }
+    } else if cool > 0 {
+      cool = cool - 1
+    }
+    if !did {
+      let none: List[Int] = []
+      let (o1, c1) = step_shared(sh, tok, none, cache)
+      tok = if o1.is_empty() { -1 } else { o1[0] }
+      cache = c1
+    }
+  }
+  if cache.len > fed.len() {
+    // picks made ahead and not used (the reply ended inside a batch)
+    cache = m.truncate(cache, fed.len())
+  }
+  if rounds > 0 {
+    how = "${how}, ${held} of ${guessed} guesses held in ${rounds} batches"
+  }
+  sh.q.with(fn(var s) {
+    s.active = s.active - 1
+  })
+  var err = ""
+  if tok < 0 {
+    err = m.last_error()
+  }
+  if opened && tok >= 0 && out.is_empty() {
+    text = "Done."
+    let _go = emit(text, true)
+    emitted = true
+    how = "${how}, fixed reply"
+  }
+  let nprompt = ids.len()
+  let nout = out.len()
+  let t_gen = clock.since(tg0).micros()
+  if tok >= 0 && p == 0 && nprompt >= SAVE_MIN && sh.kvdir != "" {
+    // A long prompt read from nothing is kept for the next process:
+    // copied a part (a layer) a turn of the model, a waiting batch
+    // going first between parts (the conversation is still this
+    // request's), and written with no lock held.
+    let ts = clock.now()
+    var bb = BytesBuilder.with_capacity(0)
+    var part = 0
+    var total = 0
+    var longest = 0
+    while true {
+      let t1 = clock.now()
+      let piece = sh.gpu.with(fn(var n) {
+        n = n + 1
+        m.snapshot(ids, cache, part)
+      })
+      let took = clock.since(t1).micros()
+      if took > longest {
+        longest = took
+      }
+      if piece.len() == 0 {
+        break
+      }
+      bb.write(piece)
+      total = total + piece.len()
+      part = part + 1
+      while sh.q.with(fn(var s) {
+        s.waiting > 0
+      }) {
+      }
+    }
+    let copied = clock.since(ts).micros()
+    if total > 0 {
+      let idx = sh.gate.with(fn(var store) {
+        store.saves = store.saves + 1
+        if store.max > 0 { (store.saves - 1) % store.max } else { 0 }
+      })
+      if sh.fs.write("${sh.kvdir}/kv${idx}.bin", bb.freeze()).is_ok() {
+        how = "${how}, saved: ${copied / 1000} ms copying in ${part} turns (longest ${longest} us), ${(clock.since(ts).micros() - copied) / 1000} ms writing"
+      }
+    }
+  }
+  sh.gpu.with(fn(var n) {
+    n = n + 1
+    sh.gate.with(fn(var store) {
+      if tok < 0 {
+        m.free(cache)
+      } else {
+        put_session(m, store, fed, cache)
+      }
+      store.requests = store.requests + 1
+      store.prompt_tokens = store.prompt_tokens + nprompt
+      store.cached_tokens = store.cached_tokens + p
+      store.prefill_us = store.prefill_us + prefill
+      store.output_tokens = store.output_tokens + nout
+    })
+  })
+  if sh.times {
+    // XO_CHAT_TIMES: where a request's time went, microseconds
+    how = "${how}; tokenizing ${t_tok}, taking the conversation ${t_take}, prompt and reply to ${t_gen}, all ${clock.since(tg0).micros()}"
+  }
+  if text.contains("<|channel>") {
+    text = strip_thinking(text)
+  }
+  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
+}
+
+fn api_error(status: Int, msg: Str) -> http.Response {
+  http.json(status, ApiErrorBody{error: ApiError{message: msg, kind: "invalid_request_error"}})
+}
+
+// ---- Anthropic Messages API ----
+
+// The most tokens one reply may run to, whatever the request asks
+// (Claude Code asks for tens of thousands).
+const MAX_REPLY = 1024
+
+fn str_field(v: json.Value, key: Str) -> Str {
+  match v.get(key) {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+fn jobj(fields: List[(Str, json.Value)]) -> json.Value {
+  json.Value.Object(fields: fields)
+}
+
+fn jtext(s: Str) -> json.Value {
+  json.Value.Str(s: s)
+}
+
+// The text blocks of a content value (a string, or a list of blocks),
+// joined with sep.
+fn text_blocks(v: json.Value?, sep: Str) -> Str {
+  match v {
+    Some(json.Value.Str(s)) => s
+    Some(json.Value.List(items)) => {
+      var parts: List[Str] = []
+      for it in items {
+        if str_field(it, "type") == "text" {
+          parts.push(str_field(it, "text"))
+        }
+      }
+      parts.join(sep)
+    }
+    _ => ""
+  }
+}
+
+// An Anthropic request as the chat template's messages and tools
+// (gemma_chat.xo): a tool_use block becomes a tool call of its
+// assistant message, a tool_result block a "tool" message before the
+// rest of its user message.
+struct Ask {
+  model: Str
+  msgs: List[json.Value]
+  tools: List[json.Value]
+  max_tokens: Int
+  stream: Bool
+  pick: Pick
+}
+
+fn parse_ask(body: Bytes) -> Ask ! Str {
+  let v = json.parse_value(body.to_str_lossy()) ?? e => return Err("${e}")
+  var msgs: List[json.Value] = []
+  var system = drop_billing(text_blocks(v.get("system"), "\n\n"))
+  // A system message among the first messages (Claude Code sends its
+  // environment, 4,000 tokens, after the first user message) joins the
+  // system text at the start: where it stood, every new question was
+  // followed by it and none of it came from the cache (9,176 of 13,134
+  // tokens did). `opening` counts the messages before the model's first.
+  var opening = 0
+  match v.get("messages") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        let role = str_field(it, "role")
+        if role == "assistant" {
+          break
+        }
+        if role == "system" {
+          let extra = text_blocks(it.get("content"), "\n")
+          system = if system == "" { extra } else { "${system}\n\n${extra}" }
+        }
+        opening = opening + 1
+      }
+    }
+    _ => {}
+  }
+  if system != "" {
+    msgs.push(jobj([("role", jtext("system")), ("content", jtext(system))]))
+  }
+  match v.get("messages") {
+    Some(json.Value.List(items)) => {
+      for (mi, it) in items.indexed() {
+        let role = str_field(it, "role")
+        if mi < opening && role == "system" {
+          continue
+        }
+        var blocks: List[json.Value] = []
+        match it.get("content") {
+          Some(json.Value.List(bs)) => blocks = bs
+          _ => {}
+        }
+        let text = text_blocks(it.get("content"), "\n")
+        if role == "assistant" {
+          var calls: List[json.Value] = []
+          for b in blocks {
+            if str_field(b, "type") == "tool_use" {
+              calls.push(jobj([
+                ("id", jtext(str_field(b, "id"))),
+                ("type", jtext("function")),
+                ("function", jobj([("name", jtext(str_field(b, "name"))), ("arguments", b.get("input") ?? jobj([]))])),
+              ]))
+            }
+          }
+          if calls.len() > 0 {
+            msgs.push(jobj([("role", jtext(role)), ("content", jtext(text)), ("tool_calls", json.Value.List(items: calls))]))
+          } else {
+            msgs.push(jobj([("role", jtext(role)), ("content", jtext(text))]))
+          }
+        } else {
+          var results = 0
+          for b in blocks {
+            if str_field(b, "type") == "tool_result" {
+              msgs.push(jobj([("role", jtext("tool")), ("tool_call_id", jtext(str_field(b, "tool_use_id"))), ("content", jtext(text_blocks(b.get("content"), "\n")))]))
+              results = results + 1
+            }
+          }
+          if results == 0 || text.trim() != "" {
+            msgs.push(jobj([("role", jtext(role)), ("content", jtext(text))]))
+          }
+        }
+      }
+    }
+    _ => return Err("messages: expected a list")
+  }
+  var tools: List[json.Value] = []
+  match v.get("tools") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        tools.push(jobj([
+          ("type", jtext("function")),
+          ("function", jobj([("name", jtext(str_field(it, "name"))), ("description", jtext(str_field(it, "description"))), ("parameters", it.get("input_schema") ?? jobj([]))])),
+        ]))
+      }
+    }
+    _ => {}
+  }
+  let max_tokens = match v.get("max_tokens") {
+    Some(json.Value.Int(n)) => n
+    _ => MAX_REPLY
+  }
+  let stream = match v.get("stream") {
+    Some(json.Value.Bool(b)) => b
+    _ => false
+  }
+  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > MAX_REPLY { MAX_REPLY } else { max_tokens }, stream: stream, pick: pick_of(v)})
+}
+
+// The prompt in the model's own chat format. Tools reach only a model
+// whose format has them (Gemma); ChatML here is text only.
+fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> Str {
+  if m.is_gemma() {
+    return gemma_prompt(msgs, tools, false)
+  }
+  var flat: List[Msg] = []
+  for it in msgs {
+    flat.push(Msg{role: str_field(it, "role"), content: text_blocks(it.get("content"), "\n")})
+  }
+  chat_prompt(flat)
+}
+
+fn read_reply(m: Engine, g: Gen) -> Reply {
+  if m.is_gemma() {
+    return parse_reply(g.text)
+  }
+  Reply{text: g.text, calls: []}
+}
+
+fn anthropic_error(status: Int, msg: Str) -> http.Response {
+  http.text(status, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":${json.encode_str(msg)}}}").with_header("Content-Type", "application/json")
+}
+
+fn stop_reason(g: Gen, reply: Reply) -> Str {
+  if reply.calls.len() > 0 {
+    return "tool_use"
+  }
+  if g.finish == "length" { "max_tokens" } else { "end_turn" }
+}
+
+fn usage_json(g: Gen) -> Str {
+  "{\"input_tokens\":${g.prompt_tokens - g.cached_tokens},\"cache_read_input_tokens\":${g.cached_tokens},\"cache_creation_input_tokens\":0,\"output_tokens\":${g.tokens}}"
+}
+
+fn call_input(c: Call) -> Str {
+  match c.args {
+    json.Value.Object(_fields) => c.args.encode()
+    _ => "{}"
+  }
+}
+
+// The reply's content blocks as JSON: its text (when it has any, or
+// when there is nothing else), then one tool_use block a call.
+fn blocks_json(id: Str, reply: Reply) -> Str {
+  var parts: List[Str] = []
+  if reply.text != "" || reply.calls.len() == 0 {
+    parts.push("{\"type\":\"text\",\"text\":${json.encode_str(reply.text)}}")
+  }
+  for (i, c) in reply.calls.indexed() {
+    parts.push("{\"type\":\"tool_use\",\"id\":\"toolu_${id}_${i}\",\"name\":${json.encode_str(c.name)},\"input\":${call_input(c)}}")
+  }
+  "[" + parts.join(",") + "]"
+}
+
+// The same blocks as the stream's events. With streamed set, block 0
+// (the text) has gone out already but for its stop.
+fn send_blocks(w: http.BodyWriter, id: Str, reply: Reply, streamed: Bool) -> () ! IoErr {
+  var index = 0
+  if streamed {
+    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":0}", event: "content_block_stop"))?
+    index = 1
+  } else if reply.text != "" || reply.calls.len() == 0 {
+    sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}", event: "content_block_start"))?
+    sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${json.encode_str(reply.text)}}}", event: "content_block_delta"))?
+    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":0}", event: "content_block_stop"))?
+    index = 1
+  }
+  for (i, c) in reply.calls.indexed() {
+    let n = index + i
+    sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":${n},\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_${id}_${i}\",\"name\":${json.encode_str(c.name)},\"input\":{}}}", event: "content_block_start"))?
+    sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":${n},\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${json.encode_str(call_input(c))}}}", event: "content_block_delta"))?
+    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":${n}}", event: "content_block_stop"))?
+  }
+  Ok(())
+}
+
+fn report(os: Os, g: Gen) {
+  os.stdio.eprintln("prompt ${g.prompt_tokens} tokens, ${g.cached_tokens} from cache (${g.how}), ${g.prompt_tokens - g.cached_tokens} run in ${g.prefill_us} us; ${g.tokens} generated (${g.finish}) ${g.err}")
+}
+
+// Serves m on addr until the process ends: `from` is printed (the model
+// directory), sessions how many conversations are kept (the Metal path
+// holds one).
+// `piece`: the positions of a prompt read in one turn of the model (256
+// lets other conversations generate between parts). `kvdir`: a
+// directory where long new prompts' keys and values are saved and from
+// which they are loaded at start ("" for neither).
+pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: Int, piece: Int, kvdir: Str) -> () ! Str {
+  let mid = m.id()
+  // One generation at a time, and the last one's cache for the next.
+  let gate = Mutex.new(Store{sessions: [], max: sessions, tick: 0, requests: 0, prompt_tokens: 0, cached_tokens: 0, prefill_us: 0, output_tokens: 0, saves: 0})
+  if kvdir != "" {
+    let _key = m.key()
+    for i in 0..sessions {
+      let (ids, cache) = m.load(os.fs, "${kvdir}/kv${i}.bin")
+      if !ids.is_empty() {
+        os.stdio.println("loaded ${ids.len()} positions from ${kvdir}/kv${i}.bin")
+        gate.with(fn(var store) {
+          store.sessions.push(Session{ids: ids, cache: cache, used: 0})
+          store.saves = store.saves + 1
+        })
+      }
+    }
+  }
+  let sh = Shared{guess: os.env.get("XO_CHAT_NO_GUESS").is_none(), times: os.env.get("XO_CHAT_TIMES").is_some(), piece: if piece > 0 { piece } else { 256 }, fs: os.fs, kvdir: kvdir, gate: gate, q: Mutex.new(Queue{pending: [], active: 0, batches: 0, steps: 0, waiting: 0}), work: Chan.new(4096), gpu: Mutex.new(0)}
+  var r = http.router()
+  r.handle("GET /v1/models", fn(_req) {
+    http.json(200, ModelList{object: "list", data: [ModelInfo{id: mid, object: "model", owned_by: "xo"}]})
+  })
+  r.handle("POST /v1/chat/completions", fn(req) {
+    let body = match req.json[ChatReq]() {
+      Ok(b) => b
+      Err(e) => return api_error(400, "${e}")
+    }
+    let created = os.clock.now().unix()
+    var chat: List[json.Value] = []
+    for msg in body.messages {
+      chat.push(jobj([("role", jtext(msg.role)), ("content", jtext(msg.content))]))
+    }
+    let prompt = build_prompt(m, chat, [])
+    let pick = match json.parse_value(req.body.to_str_lossy()) {
+      Ok(v) => pick_of(v)
+      Err(_) => Pick{temp: 0.0, top_p: 1.0, seed: 0}
+    }
+    if body.stream {
+      return http.stream(200, fn(w) -> () ! IoErr {
+        w.set_header("Content-Type", "text/event-stream")
+        w.set_header("Cache-Control", "no-cache")
+        let cid = "chatcmpl-${created}"
+        let g = generate(m, tk, sh, os.clock, prompt, body.max_tokens, pick, fn(piece, _first) {
+            let c = Chunk{id: cid, object: "chat.completion.chunk", created: created, model: mid, choices: [ChunkChoice{index: 0, delta: Delta{content: piece}, finish_reason: None}]}
+            sse.send(w, sse.encode(json.encode_str(c))).is_ok()
+          })
+        report(os, g)
+        let last = Chunk{id: cid, object: "chat.completion.chunk", created: created, model: mid, choices: [ChunkChoice{index: 0, delta: Delta{content: ""}, finish_reason: Some(g.finish)}]}
+        sse.send(w, sse.encode(json.encode_str(last)))?
+        sse.send(w, sse.encode("[DONE]"))
+      })
+    }
+    let g = generate(m, tk, sh, os.clock, prompt, body.max_tokens, pick, fn(_piece, _first) { true })
+    report(os, g)
+    if g.err != "" {
+      return api_error(500, g.err)
+    }
+    http.json(200, ChatResp{
+      id: "chatcmpl-${created}",
+      object: "chat.completion",
+      created: created,
+      model: mid,
+      choices: [Choice{index: 0, message: Msg{role: "assistant", content: g.text}, finish_reason: g.finish}],
+      usage: Usage{prompt_tokens: g.prompt_tokens, completion_tokens: g.tokens, total_tokens: g.prompt_tokens + g.tokens, prompt_tokens_details: PromptDetails{cached_tokens: g.cached_tokens}},
+    })
+  })
+  r.handle("POST /v1/messages/count_tokens", fn(req) {
+    let ask = match parse_ask(req.body) {
+      Ok(a) => a
+      Err(e) => return anthropic_error(400, e)
+    }
+    let n = tk.encode(build_prompt(m, ask.msgs, ask.tools)).len()
+    os.stdio.eprintln("count_tokens: ${n}")
+    http.text(200, "{\"input_tokens\":${n}}").with_header("Content-Type", "application/json")
+  })
+  r.handle("POST /v1/messages", fn(req) {
+    let ask = match parse_ask(req.body) {
+      Ok(a) => a
+      Err(e) => return anthropic_error(400, e)
+    }
+    let prompt = build_prompt(m, ask.msgs, ask.tools)
+    if os.env.get("XO_CHAT_DUMP").is_some() {
+      // a debugging aid: each Anthropic request's rendered prompt
+      os.stdio.eprintln("PROMPT<<${prompt}>>PROMPT")
+    }
+    let id = "${os.clock.now().unix_millis()}"
+    os.stdio.eprintln("messages: model ${ask.model}, ${ask.msgs.len()} messages, ${ask.tools.len()} tools, ${req.body.len()} body bytes, stream ${ask.stream}, max_tokens ${ask.max_tokens}")
+    let model = json.encode_str(ask.model)
+    if ask.stream {
+      // Text goes out as it is made; a tool call is sent once whole,
+      // since it has to be parsed before its block can start.
+      return http.stream(200, fn(w) -> () ! IoErr {
+        w.set_header("Content-Type", "text/event-stream")
+        w.set_header("Cache-Control", "no-cache")
+        sse.send(w, sse.encode("{\"type\":\"message_start\",\"message\":{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}", event: "message_start"))?
+        let g = generate(m, tk, sh, os.clock, prompt, ask.max_tokens, ask.pick, fn(piece, first) {
+            if first && sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}", event: "content_block_start")).is_err() {
+              return false
+            }
+            sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${json.encode_str(piece)}}}", event: "content_block_delta")).is_ok()
+          })
+        report(os, g)
+        let reply = read_reply(m, g)
+        send_blocks(w, id, reply, g.emitted)?
+        sse.send(w, sse.encode("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"${stop_reason(g, reply)}\",\"stop_sequence\":null},\"usage\":${usage_json(g)}}", event: "message_delta"))?
+        sse.send(w, sse.encode("{\"type\":\"message_stop\"}", event: "message_stop"))
+      })
+    }
+    let g = generate(m, tk, sh, os.clock, prompt, ask.max_tokens, ask.pick, fn(_piece, _first) { true })
+    report(os, g)
+    if g.err != "" {
+      return anthropic_error(500, g.err)
+    }
+    let reply = read_reply(m, g)
+    http.text(200, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":${blocks_json(id, reply)},\"stop_reason\":\"${stop_reason(g, reply)}\",\"stop_sequence\":null,\"usage\":${usage_json(g)}}").with_header("Content-Type", "application/json")
+  })
+  r.handle("GET /stats", fn(_req) {
+    let bq = sh.q.with(fn(var s) {
+      s.steps = s.steps + 0
+      "\"batches\":${s.batches},\"batched_steps\":${s.steps}"
+    })
+    let line = gate.with_read(fn(st) {
+      "{\"policy_sessions\":${st.max},\"sessions\":${st.sessions.len()},\"requests\":${st.requests},\"prompt_tokens\":${st.prompt_tokens},\"cached_tokens\":${st.cached_tokens},\"run_tokens\":${st.prompt_tokens - st.cached_tokens},\"prefill_us\":${st.prefill_us},\"output_tokens\":${st.output_tokens},${bq},${m.stats()}}"
+    })
+    http.text(200, line).with_header("Content-Type", "application/json")
+  })
+  r.not_found(fn(req) {
+    os.stdio.eprintln("not found: ${req.method} ${req.path}")
+    anthropic_error(404, "no route ${req.method} ${req.path}")
+  })
+  let l = os.net.listen(addr) ?? e => return Err("${e}")
+  os.stdio.println("serving ${mid} from ${from} on http://${l.addr()}/v1")
+  scope s {
+    s.spawn_background(fn() { drive(m, sh, os.clock) })
+    http.server(l, r).serve() ?? e => return Err("${e}")
+  }
+  Ok(())
+}

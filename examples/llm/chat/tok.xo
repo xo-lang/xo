@@ -1,0 +1,429 @@
+// BPE tokenizers read from Hugging Face's tokenizer.json, added tokens
+// matched whole, in two schemes:
+// - byte level (GPT-2's; SmolLM2): ByteLevel pre-tokenization with each
+//   digit on its own, merges by rank over byte symbols;
+// - SentencePiece style (Gemma; `sp`): spaces become U+2581, merges run
+//   over characters with no word split, a character outside the
+//   vocabulary falls back to its UTF-8 bytes as <0xNN> tokens.
+use std/json
+
+pub struct Tokenizer {
+  vocab: Map[Str, Int]
+  tokens: List[Str]
+  ranks: Map[Str, Int]
+  specials: List[(Str, Int)]
+  byte_rune: List[Rune]
+  rune_byte: Map[Int, Int]
+  // The SentencePiece style scheme's tables (sp set):
+  sp: Bool = false
+  // left id * SHIFT + right id to rank * SHIFT + merged id.
+  pairs: Map[Int, Int] = {}
+  // last rune of a merge's left * RSHIFT + first rune of its right: a
+  // boundary between two characters not in here is never merged over,
+  // so the text splits there and each piece is merged alone.
+  bridge: Set[Int] = #{}
+  byte_ids: List[Int] = []
+  id_byte: Map[Int, Int] = {}
+}
+
+const SHIFT = 1048576
+const RSHIFT = 2097152
+const HEX = "0123456789ABCDEF"
+
+// GPT-2's bytes_to_unicode: printable bytes stand for themselves, the
+// rest take U+0100 and up in order.
+fn byte_table() -> List[Rune] {
+  var out: List[Rune] = []
+  var n = 0
+  for b in 0..256 {
+    if (b >= 33 && b <= 126) || (b >= 161 && b <= 172) || b >= 174 {
+      out.push(Rune(b))
+    } else {
+      out.push(Rune(256 + n))
+      n = n + 1
+    }
+  }
+  out
+}
+
+pub fn load_tokenizer(fs: Fs, dir: Str) -> Tokenizer ! Str {
+  let text = fs.read_text("${dir}/tokenizer.json") ?? e => return Err("${e}")
+  let t = json.parse_value(text) ?? e => return Err("tokenizer.json: ${e}")
+  let model = t.get("model") ?? return Err("tokenizer.json: no model")
+  var vocab: Map[Str, Int] = {}
+  var max_id = -1
+  match model.get("vocab") {
+    Some(json.Value.Object(fields)) => {
+      for (k, v) in fields {
+        match v {
+          json.Value.Int(n) => {
+            vocab.put(k, n)
+            if n > max_id {
+              max_id = n
+            }
+          }
+          _ => return Err("tokenizer.json: vocab id of ${k}")
+        }
+      }
+    }
+    _ => return Err("tokenizer.json: no model.vocab")
+  }
+  var specials: List[(Str, Int)] = []
+  match t.get("added_tokens") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match (it.get("content"), it.get("id")) {
+          (Some(json.Value.Str(s)), Some(json.Value.Int(n))) => {
+            specials.push((s, n))
+            vocab.put(s, n)
+            if n > max_id {
+              max_id = n
+            }
+          }
+          _ => return Err("tokenizer.json: added_tokens entry")
+        }
+      }
+    }
+    _ => {}
+  }
+  var tokens: List[Str] = []
+  for _ in 0..max_id + 1 {
+    tokens.push("")
+  }
+  for (k, id) in vocab {
+    tokens[id] = k
+  }
+  let sp = match t.get("normalizer") {
+    Some(nz) => str_of(nz.get("type")) == "Replace"
+    None => false
+  }
+  if sp {
+    return load_sp(model, vocab, tokens, specials)
+  }
+  var ranks: Map[Str, Int] = {}
+  match model.get("merges") {
+    Some(json.Value.List(items)) => {
+      for (i, it) in items.indexed() {
+        match it {
+          json.Value.Str(s) => ranks.put(s, i)
+          json.Value.List(pair) => {
+            match (pair.get(0), pair.get(1)) {
+              (Some(json.Value.Str(a)), Some(json.Value.Str(b))) => ranks.put("${a} ${b}", i)
+              _ => return Err("tokenizer.json: merge ${i}")
+            }
+          }
+          _ => return Err("tokenizer.json: merge ${i}")
+        }
+      }
+    }
+    _ => return Err("tokenizer.json: no model.merges")
+  }
+  let byte_rune = byte_table()
+  var rune_byte: Map[Int, Int] = {}
+  for (b, r) in byte_rune.indexed() {
+    rune_byte.put(Int(r), b)
+  }
+  Ok(Tokenizer{vocab: vocab, tokens: tokens, ranks: ranks, specials: specials, byte_rune: byte_rune, rune_byte: rune_byte})
+}
+
+fn str_of(v: json.Value?) -> Str {
+  match v {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+fn load_sp(model: json.Value, vocab: Map[Str, Int], tokens: List[Str], specials: List[(Str, Int)]) -> Tokenizer ! Str {
+  var pairs: Map[Int, Int] = {}
+  var bridge: Set[Int] = #{}
+  match model.get("merges") {
+    Some(json.Value.List(items)) => {
+      for (i, it) in items.indexed() {
+        match it {
+          json.Value.List(pair) => {
+            let a = str_of(pair.get(0))
+            let b = str_of(pair.get(1))
+            match (vocab.get(a), vocab.get(b), vocab.get(a + b)) {
+              (Some(ia), Some(ib), Some(im)) => {
+                pairs.put(ia * SHIFT + ib, i * SHIFT + im)
+                let ra = a.runes()
+                let rb = b.runes()
+                if ra.len() > 0 && rb.len() > 0 {
+                  bridge.add(Int(ra[ra.len() - 1]) * RSHIFT + Int(rb[0]))
+                }
+              }
+              _ => {}
+            }
+          }
+          _ => return Err("tokenizer.json: merge ${i}")
+        }
+      }
+    }
+    _ => return Err("tokenizer.json: no model.merges")
+  }
+  var byte_ids: List[Int] = []
+  var id_byte: Map[Int, Int] = {}
+  for b in 0..256 {
+    let name = "<0x${HEX[b / 16..b / 16 + 1]}${HEX[b % 16..b % 16 + 1]}>"
+    let id = vocab.get(name) ?? -1
+    byte_ids.push(id)
+    if id >= 0 {
+      id_byte.put(id, b)
+    }
+  }
+  Ok(Tokenizer{vocab: vocab, tokens: tokens, ranks: {}, specials: specials, byte_rune: [], rune_byte: {}, sp: true, pairs: pairs, bridge: bridge, byte_ids: byte_ids, id_byte: id_byte})
+}
+
+pub fn (t: Tokenizer) decode(ids: List[Int]) -> Str {
+  t.decode_bytes(ids).to_str_lossy()
+}
+
+// The bytes ids stand for; they may end inside a UTF-8 character.
+pub fn (t: Tokenizer) decode_bytes(ids: List[Int]) -> Bytes {
+  var b = BytesBuilder.new()
+  if t.sp {
+    for id in ids {
+      match t.id_byte.get(id) {
+        Some(x) => b.write_byte(UInt8(x))
+        None => b.write_str((t.tokens.get(id) ?? "").replace("\u{2581}", " "))
+      }
+    }
+    return b.freeze()
+  }
+  for id in ids {
+    let tok = t.tokens.get(id) ?? ""
+    for r in tok.runes() {
+      match t.rune_byte.get(Int(r)) {
+        Some(x) => b.write_byte(UInt8(x))
+        None => b.write_rune(r)
+      }
+    }
+  }
+  b.freeze()
+}
+
+fn span(rs: List[Rune], a: Int, b: Int) -> Str {
+  var sb = StrBuilder.new()
+  for i in a..b {
+    sb.write("${rs[i]}")
+  }
+  sb.freeze()
+}
+
+// The length of a contraction ('s 't 're 've 'm 'll 'd) at i, or 0.
+fn contraction(rs: List[Rune], i: Int) -> Int {
+  if rs[i] != '\'' || i + 1 >= rs.len() {
+    return 0
+  }
+  let c = rs[i + 1]
+  let d = if i + 2 < rs.len() { rs[i + 2] } else { ' ' }
+  if (c == 'r' && d == 'e') || (c == 'v' && d == 'e') || (c == 'l' && d == 'l') {
+    return 3
+  }
+  if c == 's' || c == 't' || c == 'm' || c == 'd' {
+    return 2
+  }
+  0
+}
+
+// GPT-2's word pattern, with every digit a word of its own:
+// 's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
+fn words(text: Str) -> List[Str] {
+  let rs = text.runes()
+  let n = rs.len()
+  var out: List[Str] = []
+  var i = 0
+  while i < n {
+    if rs[i].is_digit() {
+      out.push(span(rs, i, i + 1))
+      i = i + 1
+      continue
+    }
+    let c = contraction(rs, i)
+    if c > 0 {
+      out.push(span(rs, i, i + c))
+      i = i + c
+      continue
+    }
+    var j = i
+    if rs[j] == ' ' && j + 1 < n && !rs[j + 1].is_space() && !rs[j + 1].is_digit() {
+      j = j + 1
+    }
+    if rs[j].is_letter() {
+      while j < n && rs[j].is_letter() {
+        j = j + 1
+      }
+    } else if !rs[j].is_space() {
+      while j < n && !rs[j].is_space() && !rs[j].is_letter() && !rs[j].is_digit() {
+        j = j + 1
+      }
+    } else {
+      while j < n && rs[j].is_space() {
+        j = j + 1
+      }
+      // \s+(?!\S): leave the last space to the word after it, unless a
+      // digit follows (a digit is cut off before this pattern runs).
+      if j < n && j - i > 1 && !rs[j].is_digit() {
+        j = j - 1
+      }
+    }
+    out.push(span(rs, i, j))
+    i = j
+  }
+  out
+}
+
+fn (t: Tokenizer) bpe(word: Str) -> List[Int] {
+  var syms: List[Str] = []
+  for b in word.bytes() {
+    syms.push("${t.byte_rune[Int(b)]}")
+  }
+  while syms.len() > 1 {
+    var best = -1
+    var at = -1
+    for i in 0..syms.len() - 1 {
+      match t.ranks.get("${syms[i]} ${syms[i + 1]}") {
+        Some(r) => {
+          if best < 0 || r < best {
+            best = r
+            at = i
+          }
+        }
+        None => {}
+      }
+    }
+    if at < 0 {
+      break
+    }
+    let a = syms[at]
+    let b = syms[at + 1]
+    var next: List[Str] = []
+    var i = 0
+    while i < syms.len() {
+      if i + 1 < syms.len() && syms[i] == a && syms[i + 1] == b {
+        next.push(a + b)
+        i = i + 2
+      } else {
+        next.push(syms[i])
+        i = i + 1
+      }
+    }
+    syms = next
+  }
+  var ids: List[Int] = []
+  for s in syms {
+    match t.vocab.get(s) {
+      Some(id) => ids.push(id)
+      None => {}
+    }
+  }
+  ids
+}
+
+// Merges ids in place of the lowest ranked adjacent pair, every
+// occurrence left to right, until no pair has a merge.
+fn (t: Tokenizer) merge_ids(start: List[Int]) -> List[Int] {
+  var ids = start
+  while ids.len() > 1 {
+    var best = -1
+    for i in 0..ids.len() - 1 {
+      match t.pairs.get(ids[i] * SHIFT + ids[i + 1]) {
+        Some(v) => {
+          if best < 0 || v < best {
+            best = v
+          }
+        }
+        None => {}
+      }
+    }
+    if best < 0 {
+      break
+    }
+    let merged = best % SHIFT
+    var next: List[Int] = []
+    var i = 0
+    while i < ids.len() {
+      if i + 1 < ids.len() && (t.pairs.get(ids[i] * SHIFT + ids[i + 1]) ?? -1) == best {
+        next.push(merged)
+        i = i + 2
+      } else {
+        next.push(ids[i])
+        i = i + 1
+      }
+    }
+    ids = next
+  }
+  ids
+}
+
+fn (t: Tokenizer) encode_sp(text: Str) -> List[Int] {
+  let rs = text.replace(" ", "\u{2581}").runes()
+  var out: List[Int] = []
+  var piece: List[Int] = []
+  for (i, r) in rs.indexed() {
+    if i > 0 && !t.bridge.contains(Int(rs[i - 1]) * RSHIFT + Int(r)) {
+      for id in t.merge_ids(piece) {
+        out.push(id)
+      }
+      piece = []
+    }
+    match t.vocab.get("${r}") {
+      Some(id) => piece.push(id)
+      None => {
+        for b in "${r}".bytes() {
+          piece.push(t.byte_ids[Int(b)])
+        }
+      }
+    }
+  }
+  for id in t.merge_ids(piece) {
+    out.push(id)
+  }
+  out
+}
+
+fn (t: Tokenizer) encode_plain(text: Str) -> List[Int] {
+  if t.sp {
+    return t.encode_sp(text)
+  }
+  var ids: List[Int] = []
+  for w in words(text) {
+    for id in t.bpe(w) {
+      ids.push(id)
+    }
+  }
+  ids
+}
+
+// Text to ids; added tokens (<|im_start|> and the like) match whole.
+pub fn (t: Tokenizer) encode(text: Str) -> List[Int] {
+  var ids: List[Int] = []
+  var rest = text
+  while rest.len() > 0 {
+    var at = -1
+    var which = -1
+    for (i, sp) in t.specials.indexed() {
+      match rest.find(sp.0) {
+        Some(p) => {
+          if at < 0 || p < at {
+            at = p
+            which = i
+          }
+        }
+        None => {}
+      }
+    }
+    if at < 0 {
+      for id in t.encode_plain(rest) {
+        ids.push(id)
+      }
+      break
+    }
+    for id in t.encode_plain(rest[0..at]) {
+      ids.push(id)
+    }
+    ids.push(t.specials[which].1)
+    rest = rest[at + t.specials[which].0.len()..rest.len()]
+  }
+  ids
+}

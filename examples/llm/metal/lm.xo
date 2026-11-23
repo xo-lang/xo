@@ -1,0 +1,836 @@
+// The model behind serve.xo (a copy of examples/mlx/serve.xo): SmolLM2
+// or Gemma on the Metal kernels of llama.xo and gemma.xo. The keys and
+// values live in the model's GPU buffers, one conversation's worth, so
+// a Cache is only how many positions are held: cutting one back is
+// free, and a second conversation cannot be kept beside it (the server
+// runs with one session; examples/mlx keeps several).
+use std/json
+use example.com/llm/chat
+use c "xometal.h" link "libxometal.dylib" as mg
+
+// A conversation's cache: a slot (keys[0]) and the positions held. A
+// layer's key and value buffers hold G_SLOTS conversations of the
+// model's most positions each; the kernels are bound to aliases, and an
+// alias pointed at a slot's byte offset is that conversation, so one
+// conversation's kernels are unchanged. A batch of several
+// conversations (gemma_multi) points the aliases at the buffers' start
+// and passes each one's first row. A cache without a slot is empty.
+type Cache = chat.Cache
+
+enum Lm {
+  Llama(m: Model)
+  Gemma(g: Gemma)
+}
+
+// `fast`: the reduced precision option of either model (serve's fourth
+// argument, where examples/mlx takes "f32").
+fn load_lm(fs: Fs, dir: Str, fast: Bool) -> Lm ! Str {
+  load_lm_s(fs, dir, fast, G_SLOTS)
+}
+
+// load_lm with the count of conversation slots: as many conversations
+// as can be kept and active together.
+fn load_lm_s(fs: Fs, dir: Str, fast: Bool, slots: Int) -> Lm ! Str {
+  load_lm_l(fs, dir, fast, slots, "")
+}
+
+// load_lm_s with a low rank adapter's directory for Gemma ("" none).
+fn load_lm_l(fs: Fs, dir: Str, fast: Bool, slots: Int, lora: Str) -> Lm ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  match c.get("model_type") {
+    Some(json.Value.Str(s)) => {
+      if s == "gemma4" {
+        return Ok(Lm.Gemma(g: load_gemma_l(fs, dir, fast, false, 0, slots, lora)?))
+      }
+      if s == "llama" {
+        return Ok(Lm.Llama(m: load_model_s(fs, dir, fast, slots)?))
+      }
+      Err("model_type ${s}: this example runs llama and gemma4")
+    }
+    _ => Err("config.json: no model_type")
+  }
+}
+
+// The width in floats of each cache slot's rows, and the aliases the
+// kernels read (keys, values), a slot a layer that keeps keys.
+fn (n: Lm) slots() -> (List[Int], List[Int], List[Int]) {
+  var w: List[Int] = []
+  var ka: List[Int] = []
+  var va: List[Int] = []
+  match n {
+    Lm.Llama(m) => {
+      for ly in m.layers {
+        w.push(m.cfg.kv_heads * (m.cfg.hidden / m.cfg.heads))
+        ka.push(ly.keys)
+        va.push(ly.values)
+      }
+    }
+    Lm.Gemma(g) => {
+      for ly in g.layers {
+        if ly.own {
+          w.push(g.kvh * (if ly.full { g.full_hd } else { g.hd }))
+          ka.push(ly.keys)
+          va.push(ly.values)
+        }
+      }
+    }
+  }
+  (w, ka, va)
+}
+
+fn (n: Lm) max_pos() -> Int {
+  match n {
+    Lm.Llama(_) => MAX_POS
+    Lm.Gemma(_) => G_MAX_POS
+  }
+}
+
+fn (n: Lm) free_list() -> Mutex[List[Int]] {
+  match n {
+    Lm.Llama(m) => m.free
+    Lm.Gemma(g) => g.free
+  }
+}
+
+// A free slot, or -1.
+fn (n: Lm) take_slot() -> Int {
+  let got = n.free_list().with(fn(var l) {
+    if l.is_empty() {
+      return -1
+    }
+    let s = l[l.len() - 1]
+    l = l[0..l.len() - 1]
+    s
+  })
+  // a dropped step may still be writing this slot (settle): an empty
+  // batch waited for comes after it
+  let busy = n.spec_cell().with(fn(var s) {
+    let b = s.len() == 1 && s[0] == got
+    if b {
+      s = []
+    }
+    b
+  })
+  if busy {
+    mg.xg_begin()
+    let _w = mg.xg_commit()
+  }
+  got
+}
+
+// c with a slot (unchanged, still without one, when none is free).
+fn (n: Lm) ensure(c: Cache) -> Cache {
+  if !c.keys.is_empty() {
+    return c
+  }
+  let s = n.take_slot()
+  if s < 0 {
+    return c
+  }
+  Cache{keys: [s], values: [], len: 0}
+}
+
+// Points the kernels' aliases at slot s (0: the buffers' start).
+fn (n: Lm) bind(s: Int) {
+  let (w, ka, va) = n.slots()
+  let rows = s * n.max_pos()
+  for (i, a) in ka.indexed() {
+    mg.xg_point_at(a, mg.xg_target(a), rows * w[i] * 4)
+    mg.xg_point_at(va[i], mg.xg_target(va[i]), rows * w[i] * 4)
+  }
+}
+
+// ids after the cache's positions; the most likely next token (-1 on
+// failure, and when no conversation slot is free) and the cache grown
+// by ids.
+fn (n: Lm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.settle()
+  let c = n.ensure(cache)
+  if c.keys.is_empty() {
+    return (-1, c)
+  }
+  n.bind(c.keys[0])
+  let tok = match n {
+    Lm.Llama(m) => read(m, ids, c.len, true)
+    Lm.Gemma(g) => gemma_read(g, ids, c.len, true)
+  }
+  (tok, Cache{keys: c.keys, values: [], len: c.len + ids.len()})
+}
+
+// read with no token wanted (a part of a prompt before its last): on
+// Gemma the layers that keep no keys are skipped. False on failure.
+fn (n: Lm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  n.settle()
+  let c = n.ensure(cache)
+  if c.keys.is_empty() {
+    return (false, c)
+  }
+  n.bind(c.keys[0])
+  let tok = match n {
+    Lm.Llama(m) => read(m, ids, c.len, false)
+    Lm.Gemma(g) => gemma_read(g, ids, c.len, false)
+  }
+  (tok >= 0, Cache{keys: c.keys, values: [], len: c.len + ids.len()})
+}
+
+// The step handed over ahead is dropped, before anything that is not
+// the step it was sent for. It is not waited for: it still runs, and
+// the queue runs it before any batch handed over after it; its keys
+// lie past the positions its conversation counts. Only a slot handed
+// out again while it runs has to wait (take_slot), since a fork or a
+// load writes that slot from this thread. (Waiting here cost every
+// request that followed another at once 3.5 ms.)
+fn (n: Lm) settle() {
+  let had = n.spec_cell().with(fn(var s) {
+    let h = s.len() == 4
+    if h {
+      // its slot stays noted until a later batch has been waited for
+      s = [s[0]]
+    }
+    h
+  })
+  if had {
+    mg.xg_forget()
+  }
+}
+
+fn (n: Lm) spec_cell() -> Mutex[List[Int]] {
+  match n {
+    Lm.Llama(m) => m.spec
+    Lm.Gemma(g) => g.spec
+  }
+}
+
+fn (n: Lm) send(tok: Int, pos: Int, from: Int, to: Int) -> Bool {
+  match n {
+    Lm.Llama(m) => llama_send(m, tok, pos, from, to)
+    Lm.Gemma(g) => gemma_send(g, tok, pos, from, to)
+  }
+}
+
+fn (n: Lm) pick(slot: Int) -> Int {
+  match n {
+    Lm.Llama(m) => llama_pick(m, slot)
+    Lm.Gemma(g) => gemma_pick(g, slot)
+  }
+}
+
+// One token with the step after it already in flight (step
+// 50): the GPU is handed position pos + 1, its token read on the GPU
+// from this step's pick, before this step is waited for, so it does not
+// stand idle while the caller decodes, sends and comes back. The next
+// call finds its step in flight when it is for that conversation,
+// position and token; anything else waits for it and drops it.
+fn (n: Lm) step_ahead(tok: Int, c: Cache) -> (Int, Cache) {
+  let slot = c.keys[0]
+  let pos = c.len
+  let cell = n.spec_cell()
+  let sp = cell.with(fn(var s) {
+    let cur = s
+    s = []
+    cur
+  })
+  var rs = 0
+  if sp.len() == 4 && sp[0] == slot && sp[1] == pos && sp[2] == tok {
+    rs = sp[3]
+  } else {
+    if sp.len() == 4 {
+      // a step in flight for something else: dropped, not waited for
+      mg.xg_forget()
+    }
+    n.bind(slot)
+    if !n.send(tok, pos, -1, 0) {
+      return (-1, c)
+    }
+  }
+  var sent = false
+  if pos + 2 <= n.max_pos() {
+    sent = n.send(0, pos + 1, rs, (rs + 1) % 8)
+  }
+  let t = n.pick(rs)
+  if t < 0 {
+    if sent {
+      let _w = mg.xg_wait()
+    }
+    return (-1, c)
+  }
+  if sent {
+    cell.with(fn(var s) {
+      s = [slot, pos + 1, t, (rs + 1) % 8]
+    })
+  }
+  (t, Cache{keys: c.keys, values: [], len: pos + 1})
+}
+
+fn (n: Lm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  let c = n.ensure(cache)
+  if c.keys.is_empty() {
+    return (-1, c)
+  }
+  if ids.len() == 1 {
+    return n.step_ahead(ids[0], c)
+  }
+  n.settle()
+  n.bind(c.keys[0])
+  let (tok, _) = match n {
+    Lm.Llama(m) => step(m, ids, c.len, true)
+    Lm.Gemma(g) => gemma_step(g, ids, c.len, true)
+  }
+  (tok, Cache{keys: c.keys, values: [], len: c.len + ids.len()})
+}
+
+// One token for each of several conversations: toks[t] after caches[t].
+// Each model runs them as one batch (up to 8 at a time). The next tokens (empty on failure) and the caches
+// grown by one.
+fn (n: Lm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  if toks.len() == 1 {
+    // one conversation: the one position step, whose kernels are the
+    // tuned ones (the batch kernels are a fifth slower for one)
+    let (t, c) = n.step([toks[0]], caches[0])
+    if t < 0 {
+      return ([], caches)
+    }
+    return ([t], [c])
+  }
+  n.settle()
+  var outs: List[Int] = []
+  var next: List[Cache] = []
+  if n.adapted() {
+    // an adapter is loaded: the batch kernels do not have its
+    // addition, so the conversations step one after the other
+    for (t, tok) in toks.indexed() {
+      let (o, c) = n.step([tok], caches[t])
+      if o < 0 {
+        return ([], caches)
+      }
+      outs.push(o)
+      next.push(c)
+    }
+    return (outs, next)
+  }
+  match n {
+    Lm.Llama(m) => {
+      n.bind(0)
+      var at = 0
+      while at < toks.len() {
+        let end = if at + L_BMAX < toks.len() { at + L_BMAX } else { toks.len() }
+        var ids: List[Int] = []
+        var bases: List[Int] = []
+        var poss: List[Int] = []
+        for t in at..end {
+          let c = n.ensure(caches[t])
+          if c.keys.is_empty() {
+            return ([], caches)
+          }
+          ids.push(toks[t])
+          bases.push(c.keys[0] * MAX_POS)
+          poss.push(c.len)
+          next.push(Cache{keys: c.keys, values: [], len: c.len + 1})
+        }
+        let (o, _) = llama_multi(m, ids, bases, poss)
+        if o.is_empty() {
+          return ([], caches)
+        }
+        for x in o {
+          outs.push(x)
+        }
+        at = end
+      }
+    }
+    Lm.Gemma(g) => {
+      n.bind(0)
+      var at = 0
+      while at < toks.len() {
+        let end = if at + G_BMAX < toks.len() { at + G_BMAX } else { toks.len() }
+        var ids: List[Int] = []
+        var bases: List[Int] = []
+        var poss: List[Int] = []
+        for t in at..end {
+          let c = n.ensure(caches[t])
+          if c.keys.is_empty() {
+            return ([], caches)
+          }
+          ids.push(toks[t])
+          bases.push(c.keys[0] * G_MAX_POS)
+          poss.push(c.len)
+          next.push(Cache{keys: c.keys, values: [], len: c.len + 1})
+        }
+        let (o, _) = if ids.len() >= g.multi_from { gemma_multi2(g, ids, bases, poss) } else { gemma_multi(g, ids, bases, poss) }
+        if o.is_empty() {
+          return ([], caches)
+        }
+        for x in o {
+          outs.push(x)
+        }
+        at = end
+      }
+    }
+  }
+  (outs, next)
+}
+
+fn (n: Lm) is_eos(tok: Int) -> Bool {
+  match n {
+    Lm.Llama(m) => tok == m.cfg.eos
+    Lm.Gemma(g) => g.eos.contains(tok)
+  }
+}
+
+fn (n: Lm) is_gemma() -> Bool {
+  match n {
+    Lm.Llama(_) => false
+    Lm.Gemma(_) => true
+  }
+}
+
+// One position through every layer (microseconds): a process's first
+// use of the weights and kernels, paid at start. It runs in slot 0.
+fn (n: Lm) warm() -> Int {
+  n.settle()
+  n.bind(0)
+  let (_, us) = match n {
+    Lm.Llama(m) => step(m, [1], 0, true)
+    Lm.Gemma(g) => gemma_step(g, [2], 0, true)
+  }
+  us
+}
+
+fn (n: Lm) truncate(cache: Cache, k: Int) -> Cache {
+  // (no settle: nothing here touches the GPU, and the step in flight
+  // writes past the positions any conversation counts)
+  Cache{keys: cache.keys, values: [], len: if k < cache.len { k } else { cache.len }}
+}
+
+// A second conversation from the first k positions; cache stays whole.
+// With no slot free it is an empty cache (the prompt is read again).
+fn (n: Lm) fork(cache: Cache, k: Int) -> Cache {
+  n.settle()
+  let s = n.take_slot()
+  if s < 0 || cache.keys.is_empty() {
+    return Cache{keys: if s < 0 { [] } else { [s] }, values: [], len: 0}
+  }
+  let (w, ka, va) = n.slots()
+  let from = cache.keys[0] * n.max_pos()
+  let to = s * n.max_pos()
+  for (i, a) in ka.indexed() {
+    let kb = mg.xg_target(a)
+    let vb = mg.xg_target(va[i])
+    mg.xg_copy_at(kb, to * w[i] * 4, kb, from * w[i] * 4, k * w[i] * 4)
+    mg.xg_copy_at(vb, to * w[i] * 4, vb, from * w[i] * 4, k * w[i] * 4)
+  }
+  Cache{keys: [s], values: [], len: k}
+}
+
+fn (n: Lm) free(cache: Cache) {
+  // (no settle: nothing here touches the GPU, and the step in flight
+  // writes past the positions any conversation counts)
+  if cache.keys.is_empty() {
+    return
+  }
+  let s = cache.keys[0]
+  n.free_list().with(fn(var l) {
+    l.push(s)
+  })
+}
+
+fn (n: Lm) last_error() -> Str { mg.xg_last_error() }
+
+fn (n: Lm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
+
+fn (n: Lm) id() -> Str { "xo-metal" }
+
+// "XOKV2": a conversation's first positions saved to a file.
+const KV_MAGIC = 215590685528
+
+fn le64(b: Bytes, o: Int) -> Int {
+  var v = 0
+  var i = 7
+  while i >= 0 {
+    v = v * 256 + Int(b[o + i])
+    i = i - 1
+  }
+  v
+}
+
+// What a saved conversation belongs to: the lengths of the model's
+// mapped tensors and 4 KiB from the start, the middle and the end of
+// each (another model, another quantization or changed weights give
+// another key), and the precision mode, which changes the keys kept.
+// Worked out once (35 ms for Gemma's tensors), then kept.
+fn (n: Lm) key() -> Int {
+  let (keep, fast, cell) = match n {
+    Lm.Llama(m) => (m.keep, m.fast, m.kv_key)
+    Lm.Gemma(g) => (g.keep, g.fast, g.kv_key)
+  }
+  let had = cell.with(fn(var k) {
+    k + 0
+  })
+  if had != 0 {
+    return had
+  }
+  var h1 = if fast { 7 } else { 3 }
+  var h2 = h1
+  for b in keep {
+    let len = b.len()
+    h1 = (h1 * 131 + len) % 1000000007
+    h2 = (h2 * 137 + len) % 998244353
+    for start in [0, len / 2, len - 4096] {
+      if start < 0 {
+        continue
+      }
+      let end = if start + 4096 < len { start + 4096 } else { len }
+      for x in b[start..end] {
+        h1 = (h1 * 131 + Int(x)) % 1000000007
+        h2 = (h2 * 137 + Int(x)) % 998244353
+      }
+    }
+  }
+  let key = h1 * 1000000007 + h2 + 1
+  cell.with(fn(var k) {
+    k = key
+  })
+  key
+}
+
+// The keys and values of ids (the first ids.len() positions of cache)
+// as a file's bytes: the magic, the model's key, the count, the slots'
+// widths, the ids, then each slot's key rows and value rows as they
+// are in memory. A prompt read once can then be loaded in place of
+// being read again, in another process too. About 37 KB a token for
+// Gemma 4 E2B. In parts, so that a save holds the model a layer at a
+// time: part 0 the header and the ids, part i the rows of slot i - 1,
+// no bytes past the last (and no part 0 when there is nothing to save).
+fn (n: Lm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  n.settle()
+  let (w, ka, va) = n.slots()
+  if cache.keys.is_empty() || ids.len() > cache.len || ids.is_empty() || part < 0 || part > ka.len() {
+    return BytesBuilder.with_capacity(0).freeze()
+  }
+  let k = ids.len()
+  let base = cache.keys[0] * n.max_pos()
+  if part > 0 {
+    let i = part - 1
+    var pb = BytesBuilder.with_capacity(k * w[i] * 8)
+    pb.write(mg.xg_read_at(mg.xg_target(ka[i]), base * w[i] * 4, k * w[i] * 4))
+    pb.write(mg.xg_read_at(mg.xg_target(va[i]), base * w[i] * 4, k * w[i] * 4))
+    return pb.freeze()
+  }
+  var bb = BytesBuilder.with_capacity(32 + 8 * w.len() + 8 * k)
+  bb.write_le(KV_MAGIC, 8)
+  bb.write_le(n.key(), 8)
+  bb.write_le(k, 8)
+  bb.write_le(w.len(), 8)
+  for x in w {
+    bb.write_le(x, 8)
+  }
+  for id in ids {
+    bb.write_le(id, 8)
+  }
+  bb.freeze()
+}
+
+// A conversation from a file of snapshot's bytes, in a slot of its
+// own: its ids and its cache. No ids when the file is missing, is
+// another model's (its key), or no slot is free.
+fn (n: Lm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  n.settle()
+  let none = Cache{keys: [], values: [], len: 0}
+  let b = read_mapped(fs, path).ok() ?? return ([], none)
+  let (w, ka, va) = n.slots()
+  if b.len() < 32 || le64(b, 0) != KV_MAGIC || le64(b, 8) != n.key() || le64(b, 24) != w.len() {
+    return ([], none)
+  }
+  let k = le64(b, 16)
+  var per = 0
+  for (i, x) in w.indexed() {
+    if le64(b, 32 + 8 * i) != x {
+      return ([], none)
+    }
+    per = per + x * 8
+  }
+  var o = 32 + 8 * w.len()
+  if k <= 0 || k > n.max_pos() || b.len() != o + 8 * k + k * per {
+    return ([], none)
+  }
+  let s = n.take_slot()
+  if s < 0 {
+    return ([], none)
+  }
+  var ids: List[Int] = []
+  for i in 0..k {
+    ids.push(le64(b, o + 8 * i))
+  }
+  o = o + 8 * k
+  let base = s * n.max_pos()
+  for (i, a) in ka.indexed() {
+    let nb = k * w[i] * 4
+    mg.xg_write_at(mg.xg_target(a), base * w[i] * 4, b[o..o + nb])
+    mg.xg_write_at(mg.xg_target(va[i]), base * w[i] * 4, b[o + nb..o + 2 * nb])
+    o = o + 2 * nb
+  }
+  (ids, Cache{keys: [s], values: [], len: k})
+}
+
+// chat.Engine.ahead: toks at consecutive positions of one conversation
+// in one batch, toks[0] the token that is certain and the rest guesses
+// (step 52). The pick after each position comes back, so the caller
+// keeps the picks up to the first guess that was wrong; the cache comes
+// back grown by all of them, to be cut to what was kept. A position's
+// keys are written before any position's scores in a layer, so a later
+// position sees the earlier ones as in a prompt. Up to 64 positions
+// on Gemma, 32 on SmolLM2 (fewer picks come back when more are asked).
+fn (n: Lm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  let c = n.ensure(cache)
+  let k = toks.len()
+  let most = match n {
+    Lm.Llama(_) => L_BMAX
+    Lm.Gemma(_) => G_BMAX
+  }
+  if c.keys.is_empty() || k == 0 || c.len >= n.max_pos() {
+    return ([], c)
+  }
+  if n.adapted() {
+    // no guesses with an adapter: the certain token only
+    let (t, c1) = n.step([toks[0]], c)
+    if t < 0 {
+      return ([], c1)
+    }
+    return ([t], c1)
+  }
+  if c.len + k > n.max_pos() {
+    // near the end of the positions: the guesses that still fit
+    return n.ahead(toks[0..n.max_pos() - c.len], c)
+  }
+  if k > most {
+    // more guesses than a batch holds: the first of them
+    return n.ahead(toks[0..most], c)
+  }
+  if false {
+    return ([], c)
+  }
+  n.settle()
+  match n {
+    Lm.Gemma(g) => {
+      if k >= g.big {
+        // from about 6 positions the long batch kernels are cheaper
+        n.bind(c.keys[0])
+        let o = gemma_verify(g, toks, c.len)
+        if o.is_empty() {
+          return ([], c)
+        }
+        return (o, Cache{keys: c.keys, values: [], len: c.len + k})
+      }
+    }
+    Lm.Llama(_) => {}
+  }
+  n.bind(0)
+  var bases: List[Int] = []
+  var poss: List[Int] = []
+  for i in 0..k {
+    bases.push(c.keys[0] * n.max_pos())
+    poss.push(c.len + i)
+  }
+  let (o, _) = match n {
+    Lm.Llama(m) => llama_multi(m, toks, bases, poss)
+    Lm.Gemma(g) => gemma_multi(g, toks, bases, poss)
+  }
+  if o.is_empty() {
+    return ([], c)
+  }
+  (o, Cache{keys: c.keys, values: [], len: c.len + k})
+}
+
+// chat.Engine.multi_ahead: `multi` with guesses (step 56). toks[c] is
+// conversation c's certain token and then guesses at what follows, all
+// run in one batch at consecutive positions of that conversation; the
+// pick after each position comes back (fewer than given when the batch
+// is full: every conversation gets an equal share of its places), and
+// the caches grown by as many positions as picks. No picks on failure.
+fn (n: Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  let k = toks.len()
+  var outs: List[List[Int]] = []
+  if k == 0 {
+    return (outs, caches)
+  }
+  let most = match n {
+    Lm.Llama(_) => L_BMAX
+    Lm.Gemma(_) => G_BMAX
+  }
+  var plain = k > most || n.adapted()
+  if !plain {
+    plain = true
+    for t in toks {
+      if t.len() != 1 {
+        plain = false
+      }
+    }
+  }
+  if plain {
+    var flat: List[Int] = []
+    for t in toks {
+      flat.push(t[0])
+    }
+    let (o, c) = n.multi(flat, caches)
+    if o.is_empty() {
+      return (outs, caches)
+    }
+    for x in o {
+      outs.push([x])
+    }
+    return (outs, c)
+  }
+  if k == 1 {
+    let (o, c) = n.ahead(toks[0], caches[0])
+    if o.is_empty() {
+      return (outs, caches)
+    }
+    return ([o], [c])
+  }
+  let each = most / k
+  n.settle()
+  n.bind(0)
+  var ids: List[Int] = []
+  var bases: List[Int] = []
+  var poss: List[Int] = []
+  var counts: List[Int] = []
+  var next: List[Cache] = []
+  for (c, t) in toks.indexed() {
+    let cc = n.ensure(caches[c])
+    if cc.keys.is_empty() || t.is_empty() {
+      return (outs, caches)
+    }
+    var m = if t.len() < each { t.len() } else { each }
+    if cc.len + m > n.max_pos() {
+      m = n.max_pos() - cc.len
+    }
+    if m <= 0 {
+      return (outs, caches)
+    }
+    for i in 0..m {
+      ids.push(t[i])
+      bases.push(cc.keys[0] * n.max_pos())
+      poss.push(cc.len + i)
+    }
+    counts.push(m)
+    next.push(Cache{keys: cc.keys, values: [], len: cc.len + m})
+  }
+  let (o, _) = match n {
+    Lm.Llama(m) => llama_multi(m, ids, bases, poss)
+    Lm.Gemma(g) => if ids.len() >= g.multi_from { gemma_multi2(g, ids, bases, poss) } else { gemma_multi(g, ids, bases, poss) }
+  }
+  if o.is_empty() {
+    return (outs, caches)
+  }
+  var at = 0
+  for m in counts {
+    outs.push(o[at..at + m])
+    at = at + m
+  }
+  (outs, next)
+}
+
+// chat.Engine.sample_last: a token drawn from the logits the last
+// read left (its last position's), for a request with a temperature.
+// Tokens far below the best are left out first (a probability under
+// e^-16 of the best's), then the rest are sorted, cut at top_p of the
+// total, and one is drawn with u in [0, 1). Gemma's logits get their
+// soft cap here (30 tanh(x / 30): the greedy pick skips it, since it
+// keeps the order). -1 when the logits are not there.
+fn (n: Lm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+  let (buf, vocab, cap) = match n {
+    Lm.Llama(m) => (m.logits, m.cfg.vocab, 0.0)
+    Lm.Gemma(g) => (g.logits, g.vocab, 30.0)
+  }
+  sample_buf(buf, vocab, cap, temp, top_p, u)
+}
+
+// A token drawn from a buffer of scores (vocab float32 values) at a
+// temperature, among the most likely making up top_p; `cap` is the
+// model's soft cap on its scores (cap * tanh(x / cap); 0 for none).
+// -1 for the greedy pick (temp 0, or no scores).
+fn sample_buf(buf: Int, vocab: Int, cap: Float, temp: Float, top_p: Float, u: Float) -> Int {
+  if temp <= 0.0 {
+    return -1
+  }
+  let lv = mg.xg_read(buf).view[Float32]()
+  if lv.len() < vocab {
+    return -1
+  }
+  var top32 = lv[0]
+  var i = 0
+  while i < vocab {
+    if lv[i] > top32 {
+      top32 = lv[i]
+    }
+    i += 1
+  }
+  let top = Float(top32)
+  var span = 16.0 * temp
+  var ids: List[Int] = []
+  var ps: List[Float] = []
+  while true {
+    ids = []
+    ps = []
+    let low = Float32(top - span)
+    i = 0
+    while i < vocab {
+      let x = lv[i]
+      if x >= low {
+        ids.push(i)
+        ps.push(Float(x))
+      }
+      i += 1
+    }
+    if ids.len() <= 2048 || span < 0.5 {
+      break
+    }
+    // a flat distribution: fewer candidates
+    span = span / 2.0
+  }
+  let ctop = if cap > 0.0 { cap * (top / cap).tanh() } else { top }
+  var total = 0.0
+  for (j, x) in ps.indexed() {
+    let c = if cap > 0.0 { cap * (x / cap).tanh() } else { x }
+    let p = ((c - ctop) / temp).exp()
+    ps[j] = p
+    total = total + p
+  }
+  // the most likely first (a selection sort: the list is short)
+  var order: List[Int] = []
+  var used: List[Bool] = []
+  for _x in ps {
+    used.push(false)
+  }
+  var mass = 0.0
+  let want = if top_p <= 0.0 || top_p > 1.0 { 1.0 } else { top_p }
+  while order.len() < ps.len() && mass < want * total {
+    var best = -1
+    for (j, p) in ps.indexed() {
+      if !used[j] && (best < 0 || p > ps[best]) {
+        best = j
+      }
+    }
+    used[best] = true
+    order.push(best)
+    mass = mass + ps[best]
+  }
+  var r = u * mass
+  for j in order {
+    r = r - ps[j]
+    if r <= 0.0 {
+      return ids[j]
+    }
+  }
+  ids[order[order.len() - 1]]
+}
+
+// A low rank adapter is loaded (Gemma's load_gemma_l).
+fn (n: Lm) adapted() -> Bool {
+  match n {
+    Lm.Llama(_) => false
+    Lm.Gemma(g) => g.lora_rank > 0
+  }
+}
+
+fn (n: Lm) room() -> Int { n.max_pos() }

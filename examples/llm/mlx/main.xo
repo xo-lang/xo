@@ -1,0 +1,232 @@
+// Apple MLX from Xo through `use c` (core 4.5). xomlx.h is a small C
+// surface over MLX's C++ API, built once by build.sh into
+// libxomlx.dylib:
+//
+//   MLX_DIR=<site-packages>/mlx examples/mlx/build.sh
+//   xo run examples/mlx matmul
+//   xo run examples/mlx gen MODEL_DIR "What is the capital of France?" [MAX_TOKENS [f32]]
+//   xo run examples/mlx serve MODEL_DIR [ADDR [f32|- [SESSIONS]]]     (serve.xo: /v1/chat/completions)
+//
+// gen runs a Llama-style model (llama.xo) from a directory holding
+// config.json, tokenizer.json and model.safetensors, with greedy
+// decoding and ChatML prompts (SmolLM2). Native darwin/arm64 only.
+use c "xomlx.h" link "libxomlx.dylib" as mx
+use std/json
+use std/safetensors
+use example.com/llm/chat
+
+const SYSTEM = "You are a helpful AI assistant named SmolLM, trained by Hugging Face"
+
+fn matmul(os: Os) {
+  mx.xm_clear_error()
+  mx.xm_scope_begin()
+  let a = mx.xm_from_f32(view_of([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0), Float32(5.0), Float32(6.0)]), 2, 3)
+  let b = mx.xm_from_f32(view_of([Float32(7.0), Float32(8.0), Float32(9.0), Float32(10.0), Float32(11.0), Float32(12.0)]), 3, 2)
+  let c = mx.xm_matmul(a, b)
+  os.stdio.println("2x3 * 3x2 = ${mx.xm_dim(c, 0)}x${mx.xm_dim(c, 1)} ${mx.xm_to_f32(c).view[Float32]().to_list()}")
+  // A shape error is a 0 handle and a message, not a crash.
+  let bad = mx.xm_matmul(a, a)
+  os.stdio.println("2x3 * 2x3: handle ${bad}: ${mx.xm_last_error()}")
+  mx.xm_clear_error()
+  let n = 2048
+  let p = mx.xm_random_normal(n, n, 1)
+  let q = mx.xm_random_normal(n, n, 2)
+  mx.xm_eval(p)
+  mx.xm_eval(q)
+  for round in 0..3 {
+    let t0 = os.clock.now()
+    let v = mx.xm_item(mx.xm_sum(mx.xm_matmul(p, q)))
+    let d = os.clock.since(t0)
+    os.stdio.println("${n}x${n} matmul + sum, round ${round}: ${d.micros()} us, sum ${v:.1f}")
+  }
+  mx.xm_scope_end()
+  os.stdio.println("live arrays ${mx.xm_live()}")
+}
+
+fn gen(os: Os, dir: Str, prompt: Str, max_tokens: Int, f32: Bool) -> () ! Str {
+  let t0 = os.clock.now()
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  let m = load_lm(os.fs, dir, f32)?
+  let load = os.clock.since(t0)
+  let text = "<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\n${prompt}<|im_end|>\n<|im_start|>assistant\n"
+  let ids = tk.encode(text)
+  os.stdio.println("prompt ids ${ids}")
+  let t1 = os.clock.now()
+  var (tok, cache) = m.read(ids, Cache{keys: [], values: [], len: 0})
+  let first = os.clock.since(t1)
+  var out: List[Int] = []
+  let t2 = os.clock.now()
+  mx.xm_stat(0, 1)
+  while tok >= 0 && !m.is_eos(tok) && out.len() < max_tokens {
+    out.push(tok)
+    os.stdio.print(tk.decode([tok]))
+    (tok, cache) = m.step([tok], cache)
+  }
+  let rest = os.clock.since(t2)
+  let calls = mx.xm_stat(0, 0)
+  let shim_us = mx.xm_stat(1, 0) / 1000
+  let eval_us = mx.xm_stat(2, 0) / 1000
+  os.stdio.println("")
+  free_cache(cache)
+  if tok < 0 {
+    return Err(mx.xm_last_error())
+  }
+  let tps = if rest.micros() > 0 { Float(out.len()) * 1000000.0 / Float(rest.micros()) } else { 0.0 }
+  os.stdio.println("load ${load.millis()} ms, prompt ${ids.len()} tokens in ${first.millis()} ms, ${out.len()} tokens at ${tps:.1f} tok/s, live arrays ${mx.xm_live()}")
+  if out.len() > 0 {
+    let n = out.len()
+    os.stdio.println("per token: ${rest.micros() / n} us total, ${calls / n} shim calls, ${eval_us / n} us running the graph, ${(shim_us - eval_us) / n} us in other shim calls, ${(rest.micros() - shim_us) / n} us in Xo")
+  }
+  Ok(())
+}
+
+// Runs comma separated prompt ids and prints the ids generated: the
+// model port checked apart from the tokenizer.
+fn gen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
+  let m = load_lm(os.fs, dir, false)?
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    ids.push(Int.parse(part.trim()) ?? return Err("not an id: ${part}"))
+  }
+  let t1 = os.clock.now()
+  var (tok, cache) = m.read(ids, Cache{keys: [], values: [], len: 0})
+  let first = os.clock.since(t1)
+  // the same prompt again from an empty cache: what a process's first
+  // prompt costs beyond the work itself
+  let t1b = os.clock.now()
+  let (tok2, cache2) = m.read(ids, Cache{keys: [], values: [], len: 0})
+  os.stdio.println("the prompt a second time in this process: ${os.clock.since(t1b).millis()} ms (same token ${tok2 == tok})")
+  free_cache(cache2)
+  var out: List[Int] = []
+  let t2 = os.clock.now()
+  mx.xm_stat(0, 1)
+  while tok >= 0 && !m.is_eos(tok) && out.len() < max_tokens {
+    out.push(tok)
+    (tok, cache) = m.step([tok], cache)
+  }
+  let rest = os.clock.since(t2)
+  let calls = mx.xm_stat(0, 0)
+  let shim_us = mx.xm_stat(1, 0) / 1000
+  let eval_us = mx.xm_stat(2, 0) / 1000
+  free_cache(cache)
+  if tok < 0 {
+    return Err(mx.xm_last_error())
+  }
+  os.stdio.println("OUT ${out}")
+  if out.len() > 0 {
+    let n = out.len()
+    os.stdio.println("per token: ${rest.micros() / n} us total, ${calls / n} shim calls, ${eval_us / n} us running the graph, ${(shim_us - eval_us) / n} us in other shim calls, ${(rest.micros() - shim_us) / n} us in Xo")
+  }
+  let tps = if rest.micros() > 0 { Float(out.len()) * 1000000.0 / Float(rest.micros()) } else { 0.0 }
+  os.stdio.println("prompt ${ids.len()} tokens in ${first.millis()} ms, ${out.len()} tokens at ${tps:.1f} tok/s")
+  os.stdio.println("weights: ${mx.xm_stat(5, 0) / 1048576} MB in place, ${mx.xm_stat(6, 0) / 1048576} MB copied; MLX memory ${mx.xm_stat(4, 0) / 1048576} MB now, ${mx.xm_stat(3, 0) / 1048576} MB peak")
+  Ok(())
+}
+
+// Writes Gemma's prompt for a JSON file's {"messages", "tools"} (OpenAI
+// shape) to a file: the chat template checked on its own.
+fn render(os: Os, path: Str, out: Str) -> () ! Str {
+  let text = os.fs.read_text(path) ?? e => return Err("${e}")
+  let v = json.parse_value(text) ?? e => return Err("${e}")
+  var msgs: List[json.Value] = []
+  var tools: List[json.Value] = []
+  match v.get("messages") {
+    Some(json.Value.List(items)) => msgs = items
+    _ => {}
+  }
+  match v.get("tools") {
+    Some(json.Value.List(items)) => tools = items
+    _ => {}
+  }
+  os.fs.write(out, chat.gemma_prompt(msgs, tools, false).bytes()) ?? e => return Err("${e}")
+  Ok(())
+}
+
+// Prints the ids of a file's text: the tokenizer checked on its own.
+fn tokens(os: Os, dir: Str, path: Str) -> () ! Str {
+  let t0 = os.clock.now()
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  let load = os.clock.since(t0)
+  let text = os.fs.read_text(path) ?? e => return Err("${e}")
+  let t1 = os.clock.now()
+  let ids = tk.encode(text)
+  let enc = os.clock.since(t1)
+  os.stdio.println("IDS ${ids}")
+  os.stdio.println("ROUND ${tk.decode(ids) == text}")
+  os.stdio.println("tokenizer load ${load.millis()} ms, ${text.len()} bytes to ${ids.len()} ids in ${enc.micros()} us")
+  Ok(())
+}
+
+// chat.serve over MLX, keeping up to `sessions` conversations.
+fn serve_mlx(os: Os, dir: Str, addr: Str, f32: Bool, sessions: Int) -> () ! Str {
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  let m = load_lm(os.fs, dir, f32)?
+  chat.serve(os, m, tk, dir, addr, sessions, 256, "")
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let mode = args.get(0) ?? "matmul"
+  os.stdio.println("mlx ${mx.xm_version()} on ${mx.xm_device()}")
+  if mode == "align" {
+    // align IN OUT [TO]: a copy of a safetensors file whose tensors all
+    // start at a multiple of TO bytes (64), for loading in place
+    let to = Int.parse(args.get(3) ?? "64") ?? 64
+    match safetensors.align(os.fs, args.get(1) ?? "", args.get(2) ?? "", to) {
+      Ok(n) => os.stdio.println("aligned to ${to}: ${n} gaps filled")
+      Err(e) => os.stdio.println("align: ${e}")
+    }
+    return
+  }
+  if mode == "nocopy" {
+    // does MLX take mapped file memory in place? a page aligned range
+    // and one that is not, each summed by MLX and here
+    let path = args.get(1) ?? ""
+    let n = 16384 * 64
+    for off in [0, 16384 * 3, 100] {
+      match read_mapped_at(os.fs, path, off, n) {
+        Ok(b) => {
+          var sum = 0
+          for x in b {
+            sum = sum + Int(x)
+          }
+          let r = mx.xm_nocopy_probe(b)
+          os.stdio.println("offset ${off}: in place ${r >= 1099511627776}, MLX sum ${r % 1099511627776}, Xo sum ${sum}, error '${mx.xm_last_error()}'")
+        }
+        Err(e) => os.stdio.println("offset ${off}: ${e}")
+      }
+    }
+    return
+  }
+  if mode == "gen" {
+    let dir = args.get(1) ?? "."
+    let prompt = args.get(2) ?? "What is the capital of France? Answer in one sentence."
+    let max_tokens = Int.parse(args.get(3) ?? "64") ?? 64
+    match gen(os, dir, prompt, max_tokens, (args.get(4) ?? "") == "f32") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("gen: ${e}")
+    }
+  } else if mode == "render" {
+    match render(os, args.get(1) ?? "", args.get(2) ?? "") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("render: ${e}")
+    }
+  } else if mode == "tokens" {
+    match tokens(os, args.get(1) ?? ".", args.get(2) ?? "") {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("tokens: ${e}")
+    }
+  } else if mode == "ids" {
+    match gen_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "64") ?? 64) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("ids: ${e}")
+    }
+  } else if mode == "serve" {
+    match serve_mlx(os, args.get(1) ?? ".", args.get(2) ?? "127.0.0.1:8088", (args.get(3) ?? "") == "f32", Int.parse(args.get(4) ?? "4") ?? 4) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("serve: ${e}")
+    }
+  } else {
+    matmul(os)
+  }
+}

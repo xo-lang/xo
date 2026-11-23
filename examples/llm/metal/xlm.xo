@@ -1,0 +1,459 @@
+// Gemma 4 26B (moe.xo) behind serve.xo (step 64). A layer's key and
+// value buffers hold `slots` conversations of max_pos positions each;
+// the kernels read them through handles pointed at a slot's part
+// (bind), as lm.xo does. No saved files, no guessed tokens, no
+// sampling yet: the greedy pick stands.
+use c "xometal.h" link "libxometal.dylib" as mg
+
+struct XLm {
+  m: Moe
+  open: Mutex[List[Int]]
+  kv_key: Mutex[Int]
+  // guessed tokens run as a batch (XO_MOE_GUESS=0: the certain one only)
+  guess: Bool
+  // the step handed over ahead and still in flight (lm.xo's spec):
+  // slot, position, token, ring slot; or the slot alone of one dropped
+  spec: Mutex[List[Int]]
+  flight: Bool
+  // the size of the last read's last batch (where its scores are)
+  lastn: Mutex[Int]
+}
+
+fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
+  // XO_MOE_POS: the most positions the conversation holds
+  let mp = Int.parse(os.env.get("XO_MOE_POS") ?? "") ?? X_MAX_POS
+  // The server follows the model's files (owner, 2026-11-22): they
+  // hold bfloat16, so the cache's keys and values are 2 bytes each
+  // (3.7 GB a slot for 7.4) and long reads take the bf16 mode.
+  // XO_MOE_KV=f32 and XO_MOE_MODE=exact give float32 back. By the
+  // last position's scores against float32 this is 14.5% of their RMS
+  // at 700 positions and 9.3% at 2500, where mlx-lm's bfloat16 is
+  // 19.8% and 11.2% from its float32 (step 83); the same pick in each.
+  var m = load_moe_k(os.fs, dir, if mp < 256 { 256 } else { mp }, if slots < 1 { 1 } else { slots }, (os.env.get("XO_MOE_KV") ?? "bf16") == "bf16")?
+  // Steps, guessed tokens and short reads take the identical kernels
+  // (XO_MOE_W, XO_MOE_CHUNK); a read of at least XO_MOE_BIG (256)
+  // positions takes XO_MOE_MODE's: bf16 by default (the model's
+  // files' type), exact, tf32, or identical for none. A 2500 position
+  // prompt: 4.4 s identical, 0.94 s exact (0.26% of the scores' RMS
+  // from a token at a time, the same pick), 0.45 tf32, 0.34 bf16.
+  let c0 = Int.parse(os.env.get("XO_MOE_CHUNK") ?? "") ?? 32
+  m.chunk = if c0 < 1 { 1 } else if c0 > X_CHUNK { X_CHUNK } else { c0 }
+  m.wide = Int.parse(os.env.get("XO_MOE_W") ?? "") ?? 1310
+  // (one position: XO_MOE_STEP, fast unless identical is asked for)
+  m.fast1 = moe_fast1(os, "fast")
+  let mode = os.env.get("XO_MOE_MODE") ?? "bf16"
+  if mode == "exact" || mode == "tf32" || mode == "bf16" {
+    m.wide_big = moe_mode_w(mode)
+    let b0 = Int.parse(os.env.get("XO_MOE_BIG") ?? "") ?? 256
+    m.big_from = if b0 < 64 { 64 } else { b0 }
+  }
+  m.rows_from = Int.parse(os.env.get("XO_MOE_ROWS") ?? "512") ?? 512
+  if (os.env.get("XO_MOE_WIRE") ?? "0") != "0" {
+    // (XO_MOE_WIRE=1; off by default: on a shared Mac 13.5 GB held
+    // resident beside two slots pushed the machine into swap, and the
+    // lead asked for no mlock until 0.55.1, 2026-11-22)
+    // the weights kept resident (13.5 GB): when memory was short the
+    // system dropped them from the file cache and a request waited
+    // tens of seconds for the disk (step 67)
+    let t0 = os.clock.now()
+    var total = 0
+    var bad = 0
+    for b in m.keep {
+      if mg.xg_wire(b) != 0 {
+        bad = bad + 1
+      }
+      total = total + b.len()
+    }
+    os.stdio.println("weights kept resident: ${total / 1048576} MB in ${os.clock.since(t0).millis()} ms, ${bad} refused")
+  }
+  var all: List[Int] = []
+  for i in 0..m.slots {
+    all.push(m.slots - 1 - i)
+  }
+  let none: List[Int] = []
+  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0)})
+}
+
+fn (n: XLm) ensure(c: Cache) -> Cache {
+  if !c.keys.is_empty() {
+    return c
+  }
+  let s = n.take()
+  if s < 0 {
+    return c
+  }
+  Cache{keys: [s], values: [], len: 0}
+}
+
+// A free slot, or -1.
+fn (n: XLm) take() -> Int {
+  let got = n.open.with(fn(var l) {
+    if l.is_empty() {
+      return -1
+    }
+    let s = l[l.len() - 1]
+    l = l[0..l.len() - 1]
+    s
+  })
+  // a dropped step may still be writing this slot (settle): an empty
+  // batch waited for comes after it
+  let busy = n.spec.with(fn(var s) {
+    let b = s.len() == 1 && s[0] == got
+    if b {
+      s = []
+    }
+    b
+  })
+  if busy {
+    mg.xg_begin()
+    let _w = mg.xg_commit()
+  }
+  got
+}
+
+// The step in flight, if any, dropped (lm.xo's settle): everything but
+// the next step of the same conversation calls this first.
+fn (n: XLm) settle() {
+  let had = n.spec.with(fn(var s) {
+    let h = s.len() == 4
+    if h {
+      s = [s[0]]
+    }
+    h
+  })
+  if had {
+    mg.xg_forget()
+  }
+}
+
+// One token with the step after it already in flight (lm.xo's
+// step_ahead, XO_MOE_AHEAD=0 for none): 4.5% to 5% more tokens a
+// second on 26B (step 77).
+fn (n: XLm) step_ahead(tok: Int, c: Cache) -> (Int, Cache) {
+  let slot = c.keys[0]
+  let pos = c.len
+  let sp = n.spec.with(fn(var s) {
+    let cur = s
+    s = []
+    cur
+  })
+  var rs = 0
+  if sp.len() == 4 && sp[0] == slot && sp[1] == pos && sp[2] == tok {
+    rs = sp[3]
+  } else {
+    if sp.len() == 4 {
+      mg.xg_forget()
+    }
+    n.bind(slot)
+    if !moe_send(n.m, tok, pos, -1, 0) {
+      return (-1, c)
+    }
+  }
+  var sent = false
+  if pos + 2 <= n.m.max_pos {
+    sent = moe_send(n.m, 0, pos + 1, rs, (rs + 1) % 8)
+  }
+  let t = moe_pick(n.m, rs)
+  if t < 0 {
+    if sent {
+      let _w = mg.xg_wait()
+    }
+    return (-1, c)
+  }
+  if sent {
+    n.spec.with(fn(var s) {
+      s = [slot, pos + 1, t, (rs + 1) % 8]
+    })
+  }
+  (t, Cache{keys: c.keys, values: [], len: pos + 1})
+}
+
+// Points the kernels' handles at slot s.
+fn (n: XLm) bind(s: Int) {
+  for ly in n.m.layers {
+    let off = s * n.m.max_pos * ly.kvh * ly.hd * n.m.kvb
+    mg.xg_point_at(ly.keys, mg.xg_target(ly.keys), off)
+    mg.xg_point_at(ly.values, mg.xg_target(ly.values), off)
+  }
+}
+
+fn (n: XLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.settle()
+  let c = n.ensure(cache)
+  if c.keys.is_empty() {
+    return (-1, c)
+  }
+  n.bind(c.keys[0])
+  let (tok, last) = moe_read2(n.m, ids, c.len)
+  n.lastn.with(fn(var k) {
+    k = last
+  })
+  (tok, Cache{keys: c.keys, values: [], len: c.len + ids.len()})
+}
+
+fn (n: XLm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  if ids.len() == 1 && n.flight {
+    let c = n.ensure(cache)
+    if c.keys.is_empty() {
+      return (-1, c)
+    }
+    return n.step_ahead(ids[0], c)
+  }
+  n.read(ids, cache)
+}
+
+fn (n: XLm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.read(ids, cache)
+  (tok >= 0, c)
+}
+
+// lm.xo's file of a conversation's first positions (XOKV2), a layer a
+// part: each key head's key rows, then each key head's value rows.
+// 0.45 MB a token on Gemma 4 26B.
+fn (n: XLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  n.settle()
+  let nl = n.m.layers.len()
+  if cache.keys.is_empty() || ids.len() > cache.len || ids.is_empty() || part < 0 || part > nl {
+    return BytesBuilder.with_capacity(0).freeze()
+  }
+  let k = ids.len()
+  if part > 0 {
+    let ly = n.m.layers[part - 1]
+    let per = n.m.max_pos * ly.hd * n.m.kvb
+    let base = cache.keys[0] * ly.kvh * per
+    var pb = BytesBuilder.with_capacity(k * ly.kvh * ly.hd * 2 * n.m.kvb)
+    for buf in [mg.xg_target(ly.keys), mg.xg_target(ly.values)] {
+      for kh in 0..ly.kvh {
+        pb.write(mg.xg_read_at(buf, base + kh * per, k * ly.hd * n.m.kvb))
+      }
+    }
+    return pb.freeze()
+  }
+  var bb = BytesBuilder.with_capacity(32 + 8 * nl + 8 * k)
+  bb.write_le(KV_MAGIC, 8)
+  bb.write_le(n.key(), 8)
+  bb.write_le(k, 8)
+  bb.write_le(nl, 8)
+  for ly in n.m.layers {
+    // (a 2 byte cache is marked: its file does not load as 4 byte)
+    bb.write_le(ly.kvh * ly.hd + (if n.m.kvb == 2 { 1099511627776 } else { 0 }), 8)
+  }
+  for id in ids {
+    bb.write_le(id, 8)
+  }
+  bb.freeze()
+}
+
+fn (n: XLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  n.settle()
+  let none = Cache{keys: [], values: [], len: 0}
+  let b = read_mapped(fs, path).ok() ?? return ([], none)
+  let nl = n.m.layers.len()
+  if b.len() < 32 || le64(b, 0) != KV_MAGIC || le64(b, 8) != n.key() || le64(b, 24) != nl {
+    return ([], none)
+  }
+  let k = le64(b, 16)
+  var per = 0
+  for (i, ly) in n.m.layers.indexed() {
+    if le64(b, 32 + 8 * i) != ly.kvh * ly.hd + (if n.m.kvb == 2 { 1099511627776 } else { 0 }) {
+      return ([], none)
+    }
+    per = per + ly.kvh * ly.hd * 2 * n.m.kvb
+  }
+  var o = 32 + 8 * nl
+  if k <= 0 || k > n.m.max_pos || b.len() != o + 8 * k + k * per {
+    return ([], none)
+  }
+  let s = n.take()
+  if s < 0 {
+    return ([], none)
+  }
+  var ids: List[Int] = []
+  for i in 0..k {
+    ids.push(le64(b, o + 8 * i))
+  }
+  o = o + 8 * k
+  for ly in n.m.layers {
+    let blk = n.m.max_pos * ly.hd * n.m.kvb
+    let base = s * ly.kvh * blk
+    let nb = k * ly.hd * n.m.kvb
+    for buf in [mg.xg_target(ly.keys), mg.xg_target(ly.values)] {
+      for kh in 0..ly.kvh {
+        mg.xg_write_at(buf, base + kh * blk, b[o..o + nb])
+        o = o + nb
+      }
+    }
+  }
+  (ids, Cache{keys: [s], values: [], len: k})
+}
+
+// What a saved conversation belongs to (lm.xo's key over this model's
+// mapped tensors), worked out once.
+fn (n: XLm) key() -> Int {
+  let had = n.kv_key.with(fn(var k) {
+    k + 0
+  })
+  if had != 0 {
+    return had
+  }
+  var h1 = 11
+  var h2 = 11
+  for b in n.m.keep {
+    let len = b.len()
+    h1 = (h1 * 131 + len) % 1000000007
+    h2 = (h2 * 137 + len) % 998244353
+    for start in [0, len / 2, len - 4096] {
+      if start < 0 {
+        continue
+      }
+      let end = if start + 4096 < len { start + 4096 } else { len }
+      for x in b[start..end] {
+        h1 = (h1 * 131 + Int(x)) % 1000000007
+        h2 = (h2 * 137 + Int(x)) % 998244353
+      }
+    }
+  }
+  let key = h1 * 1000000007 + h2 + 1
+  n.kv_key.with(fn(var k) {
+    k = key
+  })
+  key
+}
+
+fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  if toks.len() == 1 {
+    // one conversation: the step, which keeps the one after in flight
+    let (t, c) = n.step([toks[0]], caches[0])
+    if t < 0 {
+      return ([], caches)
+    }
+    return ([t], [c])
+  }
+  n.settle()
+  var outs: List[Int] = []
+  var next: List[Cache] = []
+  for (t, tok) in toks.indexed() {
+    // (several conversations: a step each, none left in flight)
+    let (o, c) = n.read([tok], caches[t])
+    outs.push(o)
+    next.push(c)
+  }
+  (outs, next)
+}
+
+// toks at consecutive positions in one batch, toks[0] certain and the
+// rest guesses: the pick after each (the batch is bit for bit a token
+// at a time, so a guess that holds gives the token a step would). At
+// most 32 a batch, and none across the position the attention
+// changes kernels at.
+fn (n: XLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  n.settle()
+  let c = n.ensure(cache)
+  var k = toks.len()
+  if c.keys.is_empty() || k == 0 || c.len >= n.m.max_pos {
+    return ([], c)
+  }
+  if !n.guess {
+    k = 1
+  }
+  if k > 32 {
+    k = 32
+  }
+  if c.len + k > n.m.max_pos {
+    k = n.m.max_pos - c.len
+  }
+  let edge = n.m.rows_from - 1 - c.len
+  if n.m.rows_from > 0 && edge > 0 && k > edge {
+    k = edge
+  }
+  n.bind(c.keys[0])
+  let (picks, _) = moe_runp(n.m, toks[0..k], c.len, true)
+  if picks.is_empty() {
+    return ([], c)
+  }
+  (picks, Cache{keys: c.keys, values: [], len: c.len + k})
+}
+
+fn (n: XLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  n.settle()
+  var outs: List[List[Int]] = []
+  var next: List[Cache] = []
+  for (c, t) in toks.indexed() {
+    let (o, c2) = n.ahead(t, caches[c])
+    if o.is_empty() {
+      return ([], caches)
+    }
+    outs.push(o)
+    next.push(c2)
+  }
+  (outs, next)
+}
+
+// A token drawn from the last read's scores (lm.xo's sample_buf, with
+// the model's soft cap). The server reads a token a turn when it
+// draws, so no step is in flight over these scores.
+fn (n: XLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+  let last = n.lastn.with(fn(var k) {
+    k + 0
+  })
+  if last <= 0 {
+    return -1
+  }
+  sample_buf(n.m.head_buf(last), n.m.vocab, n.m.softcap, temp, top_p, u)
+}
+
+fn (n: XLm) truncate(cache: Cache, k: Int) -> Cache {
+  Cache{keys: cache.keys, values: [], len: if k < cache.len { k } else { cache.len }}
+}
+
+// A second conversation from the first k positions; cache stays whole.
+// With no slot free it is an empty cache (the prompt is read again).
+fn (n: XLm) fork(cache: Cache, k: Int) -> Cache {
+  n.settle()
+  let s = n.take()
+  if s < 0 || cache.keys.is_empty() {
+    return Cache{keys: if s < 0 { [] } else { [s] }, values: [], len: 0}
+  }
+  for ly in n.m.layers {
+    let per = n.m.max_pos * ly.hd * n.m.kvb
+    let from = cache.keys[0] * ly.kvh * per
+    let to = s * ly.kvh * per
+    let kb = mg.xg_target(ly.keys)
+    let vb = mg.xg_target(ly.values)
+    for kh in 0..ly.kvh {
+      mg.xg_copy_at(kb, to + kh * per, kb, from + kh * per, k * ly.hd * n.m.kvb)
+      mg.xg_copy_at(vb, to + kh * per, vb, from + kh * per, k * ly.hd * n.m.kvb)
+    }
+  }
+  Cache{keys: [s], values: [], len: k}
+}
+
+fn (n: XLm) free(cache: Cache) {
+  n.settle()
+  if cache.keys.is_empty() {
+    return
+  }
+  let s = cache.keys[0]
+  n.open.with(fn(var l) {
+    l.push(s)
+  })
+}
+
+fn (n: XLm) is_eos(tok: Int) -> Bool { n.m.eos.contains(tok) }
+
+fn (n: XLm) is_gemma() -> Bool { true }
+
+fn (n: XLm) last_error() -> Str { mg.xg_last_error() }
+
+fn (n: XLm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
+
+fn (n: XLm) id() -> Str { "xo-metal" }
+
+fn (n: XLm) warm() -> Int {
+  n.settle()
+  n.bind(0)
+  let (_, us) = moe_step(n.m, 2, 0)
+  us
+}
+
+fn (n: XLm) room() -> Int { n.m.max_pos }

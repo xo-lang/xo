@@ -1,0 +1,464 @@
+// Gemma 4's chat format in Xo, after the model's chat_template.jinja:
+// the prompt for a conversation with tool declarations, tool calls and
+// tool responses, and the parser for what the model writes back.
+// Messages and tools are JSON values in OpenAI's shape (role, content,
+// tool_calls with object arguments, role "tool" replies; tools as
+// {type: "function", function: {name, description, parameters}}).
+use std/json
+
+const Q = "<|\"|>"
+const STANDARD_KEYS = ["description", "type", "properties", "required", "nullable"]
+
+// Jinja's truth: missing, null, false, 0, "" and empty containers are false.
+fn truthy(v: json.Value?) -> Bool {
+  match v {
+    Some(json.Value.Bool(b)) => b
+    Some(json.Value.Int(n)) => n != 0
+    Some(json.Value.Num(n)) => n != 0.0
+    Some(json.Value.Str(s)) => s != ""
+    Some(json.Value.List(items)) => items.len() > 0
+    Some(json.Value.Object(fields)) => fields.len() > 0
+    _ => false
+  }
+}
+
+fn jstr(v: json.Value?) -> Str {
+  match v {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+// An object's fields sorted as Jinja's dictsort: by key, case ignored.
+fn sorted_fields(v: json.Value?) -> List[(Str, json.Value)] {
+  match v {
+    Some(json.Value.Object(fields)) => fields.sort_by(fn(e) { e.0.to_lower() })
+    _ => []
+  }
+}
+
+fn quoted_list(v: json.Value?) -> Str {
+  var parts: List[Str] = []
+  match v {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        parts.push(Q + jstr(Some(it)) + Q)
+      }
+    }
+    _ => {}
+  }
+  parts.join(",")
+}
+
+fn fmt_arg(v: json.Value, escape_keys: Bool) -> Str {
+  match v {
+    json.Value.Str(s) => Q + s + Q
+    json.Value.Bool(b) => if b { "true" } else { "false" }
+    json.Value.Object(_fields) => {
+      var parts: List[Str] = []
+      for (k, x) in sorted_fields(Some(v)) {
+        let key = if escape_keys { Q + k + Q } else { k }
+        parts.push(key + ":" + fmt_arg(x, escape_keys))
+      }
+      "{" + parts.join(",") + "}"
+    }
+    json.Value.List(items) => {
+      var parts: List[Str] = []
+      for x in items {
+        parts.push(fmt_arg(x, escape_keys))
+      }
+      "[" + parts.join(",") + "]"
+    }
+    json.Value.Null => "None"
+    _ => v.encode()
+  }
+}
+
+fn upper_type(v: json.Value) -> Str {
+  jstr(v.get("type")).to_upper()
+}
+
+fn fmt_items(items: json.Value) -> Str {
+  var parts: List[Str] = []
+  for (k, x) in sorted_fields(Some(items)) {
+    match x {
+      json.Value.Null => continue
+      _ => {}
+    }
+    if k == "properties" {
+      parts.push("properties:{" + fmt_params(x, false) + "}")
+    } else if k == "required" {
+      parts.push("required:[" + quoted_list(Some(x)) + "]")
+    } else if k == "type" {
+      match x {
+        json.Value.Str(s) => parts.push("type:" + fmt_arg(json.Value.Str(s: s.to_upper()), true))
+        json.Value.List(ts) => {
+          var up: List[json.Value] = []
+          for t in ts {
+            up.push(json.Value.Str(s: jstr(Some(t)).to_upper()))
+          }
+          parts.push("type:" + fmt_arg(json.Value.List(items: up), true))
+        }
+        _ => parts.push("type:" + fmt_arg(x, true))
+      }
+    } else {
+      parts.push(k + ":" + fmt_arg(x, true))
+    }
+  }
+  parts.join(",")
+}
+
+fn fmt_params(props: json.Value, filter_keys: Bool) -> Str {
+  var out: List[Str] = []
+  for (key, value) in sorted_fields(Some(props)) {
+    if filter_keys && STANDARD_KEYS.contains(key) {
+      continue
+    }
+    var parts: List[Str] = []
+    if truthy(value.get("description")) {
+      parts.push("description:" + Q + jstr(value.get("description")) + Q)
+    }
+    let ty = upper_type(value)
+    if ty == "STRING" {
+      if truthy(value.get("enum")) {
+        parts.push("enum:" + fmt_arg(value.get("enum") ?? json.Value.Null, true))
+      }
+    } else if ty == "ARRAY" {
+      match value.get("items") {
+        Some(json.Value.Object(fields)) => {
+          if fields.len() > 0 {
+            parts.push("items:{" + fmt_items(json.Value.Object(fields: fields)) + "}")
+          }
+        }
+        _ => {}
+      }
+    }
+    if truthy(value.get("nullable")) {
+      parts.push("nullable:true")
+    }
+    if ty == "OBJECT" {
+      match value.get("properties") {
+        Some(json.Value.Object(fields)) => parts.push("properties:{" + fmt_params(json.Value.Object(fields: fields), false) + "}")
+        _ => parts.push("properties:{" + fmt_params(value, true) + "}")
+      }
+      if truthy(value.get("required")) {
+        parts.push("required:[" + quoted_list(value.get("required")) + "]")
+      }
+    }
+    parts.push("type:" + Q + ty + Q)
+    out.push(key + ":{" + parts.join(",") + "}")
+  }
+  out.join(",")
+}
+
+fn fmt_declaration(tool: json.Value) -> Str {
+  let f = tool.get("function") ?? json.Value.Null
+  var sb = StrBuilder.new()
+  sb.write("declaration:" + jstr(f.get("name")) + "{description:" + Q + jstr(f.get("description")) + Q)
+  match f.get("parameters") {
+    Some(params) => {
+      if truthy(Some(params)) {
+        sb.write(",parameters:{")
+        if truthy(params.get("properties")) {
+          sb.write("properties:{" + fmt_params(params.get("properties") ?? json.Value.Null, false) + "},")
+        }
+        if truthy(params.get("required")) {
+          sb.write("required:[" + quoted_list(params.get("required")) + "],")
+        }
+        if truthy(params.get("type")) {
+          sb.write("type:" + Q + upper_type(params) + Q + "}")
+        }
+      }
+    }
+    None => {}
+  }
+  sb.write("}")
+  sb.freeze().trim()
+}
+
+// Text without the model's thinking channel (<|channel>...<channel|>).
+fn strip_thinking(text: Str) -> Str {
+  var sb = StrBuilder.new()
+  for part in text.split("<channel|>") {
+    match part.find("<|channel>") {
+      Some(at) => sb.write(part[0..at])
+      None => sb.write(part)
+    }
+  }
+  sb.freeze().trim()
+}
+
+fn content_of(m: json.Value, model: Bool) -> Str {
+  match m.get("content") {
+    Some(json.Value.Str(s)) => if model { strip_thinking(s) } else { s.trim() }
+    Some(json.Value.List(items)) => {
+      var sb = StrBuilder.new()
+      for it in items {
+        if jstr(it.get("type")) == "text" {
+          let s = jstr(it.get("text"))
+          sb.write(if model { strip_thinking(s) } else { s.trim() })
+        }
+      }
+      sb.freeze()
+    }
+    _ => ""
+  }
+}
+
+fn tool_response(name: Str, body: Str) -> Str {
+  "<|tool_response>response:" + name + "{value:" + Q + body + Q + "}<tool_response|>"
+}
+
+fn role_of(m: json.Value) -> Str {
+  jstr(m.get("role"))
+}
+
+// The prompt, ending where the model is to write.
+pub fn gemma_prompt(all: List[json.Value], tools: List[json.Value], thinking: Bool) -> Str {
+  var sb = StrBuilder.new()
+  sb.write("<bos>")
+  var prev = ""
+  var start = 0
+  let first_role = if all.len() > 0 { role_of(all[0]) } else { "" }
+  let has_system = first_role == "system" || first_role == "developer"
+  if thinking || tools.len() > 0 || has_system {
+    sb.write("<|turn>system\n")
+    if thinking {
+      sb.write("<|think|>\n")
+      prev = "think"
+    }
+    if has_system {
+      match all[0].get("content") {
+        Some(json.Value.Str(s)) => sb.write(s.trim())
+        Some(json.Value.List(items)) => {
+          for it in items {
+            sb.write(jstr(it.get("text")).trim() + " ")
+          }
+        }
+        _ => {}
+      }
+      start = 1
+    }
+    if tools.len() > 0 {
+      for t in tools {
+        sb.write("<|tool>" + fmt_declaration(t) + "<tool|>")
+      }
+      prev = "tool"
+    }
+    sb.write("<turn|>\n")
+  }
+  var msgs: List[json.Value] = []
+  for i in start..all.len() {
+    msgs.push(all[i])
+  }
+  for (i, m) in msgs.indexed() {
+    if role_of(m) == "tool" {
+      continue
+    }
+    prev = ""
+    let role = if role_of(m) == "assistant" { "model" } else { role_of(m) }
+    // A model turn right after another (tool replies between) goes on
+    // in the same turn.
+    var prev_role = ""
+    var j = i - 1
+    while j >= 0 {
+      if role_of(msgs[j]) != "tool" {
+        prev_role = role_of(msgs[j])
+        break
+      }
+      j = j - 1
+    }
+    if !(role == "model" && prev_role == "assistant") {
+      sb.write("<|turn>" + role + "\n")
+    }
+    var calls: List[json.Value] = []
+    match m.get("tool_calls") {
+      Some(json.Value.List(items)) => calls = items
+      _ => {}
+    }
+    for c in calls {
+      let f = c.get("function") ?? json.Value.Null
+      sb.write("<|tool_call>call:" + jstr(f.get("name")) + "{")
+      match f.get("arguments") {
+        Some(json.Value.Object(fields)) => {
+          var parts: List[Str] = []
+          for (k, x) in sorted_fields(Some(json.Value.Object(fields: fields))) {
+            parts.push(k + ":" + fmt_arg(x, false))
+          }
+          sb.write(parts.join(","))
+        }
+        Some(json.Value.Str(s)) => sb.write(s)
+        _ => {}
+      }
+      sb.write("}<tool_call|>")
+      prev = "tool_call"
+    }
+    var replied = false
+    if calls.len() > 0 {
+      var k = i + 1
+      while k < msgs.len() && role_of(msgs[k]) == "tool" {
+        let follow = msgs[k]
+        var name = jstr(follow.get("name"))
+        if name == "" {
+          name = "unknown"
+        }
+        for c in calls {
+          if jstr(c.get("id")) == jstr(follow.get("tool_call_id")) {
+            name = jstr((c.get("function") ?? json.Value.Null).get("name"))
+          }
+        }
+        var body = ""
+        match follow.get("content") {
+          Some(json.Value.Str(s)) => body = s
+          Some(json.Value.List(items)) => {
+            for it in items {
+              if jstr(it.get("type")) == "text" {
+                body = body + jstr(it.get("text"))
+              }
+            }
+          }
+          _ => {}
+        }
+        sb.write(tool_response(name, body))
+        replied = true
+        prev = "tool_response"
+        k = k + 1
+      }
+    }
+    let content = content_of(m, role == "model")
+    sb.write(content)
+    let has_content = content.trim() != ""
+    if prev == "tool_call" && !replied {
+      sb.write("<|tool_response>")
+    } else if !(replied && !has_content) {
+      sb.write("<turn|>\n")
+    }
+  }
+  if prev != "tool_response" && prev != "tool_call" {
+    sb.write("<|turn>model\n")
+  }
+  sb.freeze()
+}
+
+// ---- what the model wrote ----
+
+struct Call {
+  name: Str
+  args: json.Value
+}
+
+struct Reply {
+  text: Str
+  calls: List[Call]
+}
+
+// One value of Gemma's argument syntax at byte i of s: <|"|>text<|"|>,
+// {key:value,...}, [value,...], or a bare word (true, false, null, a
+// number, else text). Returns the value and the index after it.
+fn parse_value_at(s: Str, i: Int) -> (json.Value, Int) {
+  let b = s.bytes()
+  if i >= b.len() {
+    return (json.Value.Null, i)
+  }
+  if s[i..s.len()].starts_with(Q) {
+    let from = i + Q.len()
+    match s[from..s.len()].find(Q) {
+      Some(n) => return (json.Value.Str(s: s[from..from + n]), from + n + Q.len())
+      None => return (json.Value.Str(s: s[from..s.len()]), s.len())
+    }
+  }
+  if b[i] == UInt8(123) {
+    var fields: List[(Str, json.Value)] = []
+    var p = i + 1
+    while p < b.len() && b[p] != UInt8(125) {
+      if b[p] == UInt8(44) || b[p] == UInt8(32) {
+        p = p + 1
+        continue
+      }
+      var key_end = p
+      while key_end < b.len() && b[key_end] != UInt8(58) && b[key_end] != UInt8(125) {
+        key_end = key_end + 1
+      }
+      if key_end >= b.len() || b[key_end] == UInt8(125) {
+        p = key_end
+        break
+      }
+      let key = s[p..key_end].replace(Q, "").trim()
+      let (v, next) = parse_value_at(s, key_end + 1)
+      fields.push((key, v))
+      p = next
+    }
+    return (json.Value.Object(fields: fields), if p < b.len() { p + 1 } else { p })
+  }
+  if b[i] == UInt8(91) {
+    var items: List[json.Value] = []
+    var p = i + 1
+    while p < b.len() && b[p] != UInt8(93) {
+      if b[p] == UInt8(44) || b[p] == UInt8(32) {
+        p = p + 1
+        continue
+      }
+      let (v, next) = parse_value_at(s, p)
+      items.push(v)
+      p = if next > p { next } else { p + 1 }
+    }
+    return (json.Value.List(items: items), if p < b.len() { p + 1 } else { p })
+  }
+  var e = i
+  while e < b.len() && b[e] != UInt8(44) && b[e] != UInt8(125) && b[e] != UInt8(93) {
+    e = e + 1
+  }
+  let word = s[i..e].trim()
+  if word == "true" {
+    return (json.Value.Bool(b: true), e)
+  }
+  if word == "false" {
+    return (json.Value.Bool(b: false), e)
+  }
+  if word == "null" || word == "None" {
+    return (json.Value.Null, e)
+  }
+  match Int.parse(word) {
+    Some(n) => return (json.Value.Int(n: n), e)
+    None => {}
+  }
+  match Float.parse(word) {
+    Some(x) => return (json.Value.Num(n: x), e)
+    None => {}
+  }
+  (json.Value.Str(s: word), e)
+}
+
+// The model's output split into its text and its tool calls
+// (<|tool_call>call:NAME{...}<tool_call|>), thinking removed.
+fn parse_reply(raw: Str) -> Reply {
+  var calls: List[Call] = []
+  var text = StrBuilder.new()
+  var rest = raw
+  while true {
+    match rest.find("<|tool_call>") {
+      Some(at) => {
+        text.write(rest[0..at])
+        let after = rest[at + "<|tool_call>".len()..rest.len()]
+        let (body, tail) = match after.find("<tool_call|>") {
+          Some(e) => (after[0..e], after[e + "<tool_call|>".len()..after.len()])
+          None => (after, "")
+        }
+        let b = body.trim().trim_prefix("call:")
+        match b.find("{") {
+          Some(brace) => {
+            let (args, _end) = parse_value_at(b, brace)
+            calls.push(Call{name: b[0..brace].trim(), args: args})
+          }
+          None => {}
+        }
+        rest = tail
+      }
+      None => {
+        text.write(rest)
+        break
+      }
+    }
+  }
+  Reply{text: strip_thinking(text.freeze()).replace("<|tool_response>", "").trim(), calls: calls}
+}
