@@ -102,7 +102,7 @@ func (c *ggCur) text() string {
 }
 
 // ggShow prints a value as the Xo test's show does.
-func (c *ggCur) value(kind int64, depth int) string {
+func (c *ggCur) value(kind int64) string {
 	switch kind {
 	case 0, 2, 4:
 		return fmt.Sprintf("i%d", c.int(map[int64]int64{0: 1, 2: 2, 4: 4}[kind]))
@@ -122,10 +122,11 @@ func (c *ggCur) value(kind int64, depth int) string {
 	case 8:
 		return "s" + hex.EncodeToString([]byte(c.text()))
 	case 9:
-		if depth > 8 {
+		ek := c.int(4)
+		// gguf.cpp refuses an array of arrays
+		if ek == 9 {
 			panic(ggErr{})
 		}
-		ek := c.int(4)
 		n := c.int(8)
 		if n < 0 || n > int64(len(c.b))-c.at {
 			panic(ggErr{})
@@ -133,7 +134,7 @@ func (c *ggCur) value(kind int64, depth int) string {
 		var sb strings.Builder
 		sb.WriteString("[")
 		for i := int64(0); i < n; i++ {
-			sb.WriteString(c.value(ek, depth+1) + ",")
+			sb.WriteString(c.value(ek) + ",")
 		}
 		return sb.String() + "]"
 	case 10, 11:
@@ -187,7 +188,7 @@ func ggParse(b []byte) (out string) {
 		if _, dup := meta[key]; key == "" || dup || (key == "general.alignment" && kind != 4) {
 			return "err"
 		}
-		v := c.value(kind, 0)
+		v := c.value(kind)
 		meta[key] = v
 		if key == "general.alignment" {
 			fmt.Sscanf(v[1:], "%d", &align)

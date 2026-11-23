@@ -174,6 +174,7 @@ test "files ggml refuses are errors" {
     ("overlap", file_of(0, "".bytes(), [f32("a", 0), f32("b", 0)], 64), "end at 32"),
     ("out of order", file_of(0, "".bytes(), [f32("a", 32), f32("b", 0)], 64), "end at 0"),
     ("after an unknown type, unaligned", file_of(0, "".bytes(), [("u", [1], 99, 0), f32("b", 40)], 96), "offset 40"),
+    ("array of arrays", file_of(1, Bytes.join([text("a"), binary.u32_le(9), binary.u32_le(9), binary.u64_le(1), binary.u32_le(4), binary.u64_le(1), binary.u32_le(7)], "".bytes()), [], 0), "array of arrays"),
   ]
   for (what, b, want) in cases {
     match load_bytes(os.fs, "ggml_refuses.gguf", b) {

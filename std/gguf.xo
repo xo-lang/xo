@@ -141,7 +141,7 @@ fn signed(v: Int, bits: Int) -> Int {
   if v >= top { v - (top << 1) } else { v }
 }
 
-fn (var c: Cur) value(kind: Int, depth: Int) -> Value ! GgufErr {
+fn (var c: Cur) value(kind: Int) -> Value ! GgufErr {
   match kind {
     0 => Ok(Value.Int(n: c.int(1, "a value")?))
     1 => Ok(Value.Int(n: signed(c.int(1, "a value")?, 8)))
@@ -153,17 +153,19 @@ fn (var c: Cur) value(kind: Int, depth: Int) -> Value ! GgufErr {
     7 => Ok(Value.Bool(b: c.int(1, "a value")? != 0))
     8 => Ok(Value.Str(s: c.text("a string")?))
     9 => {
-      if depth > 8 {
-        return Err(GgufErr.Format(msg: "arrays nested too deep"))
-      }
       let ek = c.int(4, "an array")?
+      // ggml's gguf.cpp refuses an array whose elements are arrays
+      // ("invalid GGUF type"), so this module does too (one level only)
+      if ek == 9 {
+        return Err(GgufErr.Format(msg: "an array of arrays"))
+      }
       let n = c.int(8, "an array")?
       if n < 0 || n > c.r.len() - c.at {
         return Err(short("an array"))
       }
       var items: List[Value] = List.with_capacity(n)
       for _ in 0..n {
-        items.push(c.value(ek, depth + 1)?)
+        items.push(c.value(ek)?)
       }
       Ok(Value.List(items: items))
     }
@@ -208,7 +210,7 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
     if key == "general.alignment" && kind != 4 {
       return Err(GgufErr.Format(msg: "general.alignment of value type ${kind} (4, uint32, is read)"))
     }
-    metadata.put(key, c.value(kind, 0)?)
+    metadata.put(key, c.value(kind)?)
   }
   let alignment = match metadata.get("general.alignment") {
     Some(Value.Int(a)) => a
