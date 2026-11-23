@@ -1,6 +1,8 @@
-# 0748: `use c` reaches what cgo reaches, Win32 included (0.56)
+# 0748: `use c` reaches what cgo reaches, Win32 included (0.57)
 
-Status: Accepted (owner, 2026-11-22: "Write the ADR and put it in 0.56").
+Status: Accepted (owner, 2026-11-22: "Write the ADR and put it in 0.56";
+moved to 0.57 the same day: "Hold the crosswalk work until after .56",
+task #736 parked).
 The scope line in Decision 6 (what `use c` does not copy from cgo) is the
 lead's recommendation, open for the owner to change.
 
@@ -25,7 +27,7 @@ bodiless functions (decision 0232) stay std-internal.
 
 ## Decision
 
-`use c` grows, in 0.56.0, to reach every C function cgo can call, with
+`use c` grows, in 0.57.0, to reach every C function cgo can call, with
 values crossing the boundary in forms the checker and the runtime keep
 safe, instead of raw pointers.
 
