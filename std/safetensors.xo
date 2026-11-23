@@ -59,16 +59,28 @@ pub struct File {
   start: Int
 }
 
-/// The bytes of one element of a dtype, or None for a name the format
-/// does not have.
-pub fn elem_size(dtype: Str) -> Int? {
+/// The bits of one element of a dtype, or None for a name the format
+/// does not have: the reference's Dtype, with the 4 and 6 bit
+/// microscaling floats (F4, F6_E2M3, F6_E3M2) and the 8 bit floats
+/// (F8_E5M2, F8_E4M3, F8_E8M0, F8_E4M3FNUZ, F8_E5M2FNUZ).
+pub fn elem_bits(dtype: Str) -> Int? {
   match dtype {
-    "BOOL" | "U8" | "I8" => Some(1)
-    "U16" | "I16" | "F16" | "BF16" => Some(2)
-    "U32" | "I32" | "F32" => Some(4)
-    "U64" | "I64" | "F64" => Some(8)
+    "F4" => Some(4)
+    "F6_E2M3" | "F6_E3M2" => Some(6)
+    "BOOL" | "U8" | "I8" | "F8_E5M2" | "F8_E4M3" | "F8_E8M0" | "F8_E4M3FNUZ" | "F8_E5M2FNUZ" => Some(8)
+    "U16" | "I16" | "F16" | "BF16" => Some(16)
+    "U32" | "I32" | "F32" => Some(32)
+    "U64" | "I64" | "F64" | "C64" => Some(64)
     _ => None
   }
+}
+
+/// The bytes of one element of a dtype, or None for a name the format
+/// does not have and for F4 and F6, whose elements are not whole bytes
+/// (elem_bits gives theirs).
+pub fn elem_size(dtype: Str) -> Int? {
+  let bits = elem_bits(dtype)?
+  if bits % 8 == 0 { Some(bits / 8) } else { None }
 }
 
 /// Opens the file at path: the header parsed and checked (every tensor's
@@ -93,9 +105,10 @@ pub fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read {
     json.Value.Object(fields) => {
       for (name, t) in fields {
         if name == "__metadata__" {
-          // the reference reads __metadata__ as a map of strings to
-          // strings and refuses anything else
+          // the reference reads __metadata__ as an optional map of
+          // strings to strings (null is none) and refuses anything else
           match t {
+            json.Value.Null => {}
             json.Value.Object(kv) => {
               for (k, x) in kv {
                 match x {
@@ -143,7 +156,7 @@ fn tensor_of(name: Str, t: json.Value, limit: Int) -> Tensor ! SafetensorsErr {
     Some(json.Value.Str(s)) => s
     _ => return Err(SafetensorsErr.Format(msg: "${name}: no dtype"))
   }
-  let es = elem_size(dtype) ?? return Err(SafetensorsErr.Format(msg: "${name}: unknown dtype ${dtype}"))
+  let bits = elem_bits(dtype) ?? return Err(SafetensorsErr.Format(msg: "${name}: unknown dtype ${dtype}"))
   var shape: List[Int] = []
   match t.get("shape") {
     Some(json.Value.List(items)) => {
@@ -175,10 +188,16 @@ fn tensor_of(name: Str, t: json.Value, limit: Int) -> Tensor ! SafetensorsErr {
   if a < 0 || b < a || b > limit {
     return Err(SafetensorsErr.Format(msg: "${name}: bytes ${a}..${b} outside the file's ${limit}"))
   }
-  var bytes = es
+  // in bits, as the reference sizes it: F4 and F6 tensors must fill
+  // whole bytes
+  var nbits = bits
   for d in shape {
-    bytes = bytes.checked_mul(d) ?? return Err(SafetensorsErr.Format(msg: "${name}: shape ${shape} overflows"))
+    nbits = nbits.checked_mul(d) ?? return Err(SafetensorsErr.Format(msg: "${name}: shape ${shape} overflows"))
   }
+  if nbits % 8 != 0 {
+    return Err(SafetensorsErr.Format(msg: "${name}: ${nbits} bits of ${dtype} are not whole bytes"))
+  }
+  let bytes = nbits / 8
   if bytes != b - a {
     return Err(SafetensorsErr.Format(msg: "${name}: ${b - a} bytes for shape ${shape} of ${dtype}"))
   }

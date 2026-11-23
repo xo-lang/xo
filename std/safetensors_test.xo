@@ -123,3 +123,26 @@ test "headers the reference refuses are errors" {
   let f = load(os.fs, "st_ref_ok.safetensors") ?? e => fault("${e}")
   expect(f.tensors.len()) == 3
 }
+
+test "every dtype of the reference loads, sized in bits, and null metadata is none" {
+  let t = fn(name: Str, dtype: Str, shape: Str, a: Int, b: Int) -> Str { "\"${name}\":{\"dtype\":\"${dtype}\",\"shape\":[${shape}],\"data_offsets\":[${a},${b}]}" }
+  // FP8 and complex: whole bytes; F4 and F6: a shape that fills them
+  let h = "{\"__metadata__\":null,${t("a", "F8_E4M3", "3", 0, 3)},${t("b", "F8_E5M2", "1", 3, 4)},${t("c", "F8_E8M0", "1", 4, 5)},${t("d", "F8_E4M3FNUZ", "1", 5, 6)},${t("e", "F8_E5M2FNUZ", "1", 6, 7)},${t("f", "C64", "2", 7, 23)},${t("g", "F4", "2,3", 23, 26)},${t("h", "F6_E2M3", "4", 26, 29)},${t("i", "F6_E3M2", "8", 29, 35)}}"
+  os.fs.write("st_dtypes.safetensors", file_of(h, Bytes.zeroed(35))) ?? e => fault("${e}")
+  let f = load(os.fs, "st_dtypes.safetensors") ?? e => fault("${e}")
+  expect(f.tensors.len()) == 9
+  expect(f.metadata.len()) == 0
+  expect(f.get("g").or_fault("g").size) == 3
+  expect(f.get("i").or_fault("i").size) == 6
+  expect(elem_size("F8_E4M3")) == Some(1)
+  expect(elem_size("C64")) == Some(8)
+  expect(elem_size("F4")) == None
+  expect(elem_bits("F4")) == Some(4)
+  expect(elem_bits("F6_E3M2")) == Some(6)
+  // 3 F4 values are 12 bits: the reference refuses them
+  os.fs.write("st_f4odd.safetensors", file_of("{${t("a", "F4", "3", 0, 2)}}", Bytes.zeroed(2))) ?? e => fault("${e}")
+  match load(os.fs, "st_f4odd.safetensors") {
+    Ok(_) => fault("12 bits of F4 loaded")
+    Err(e) => expect("${e}".contains("not whole bytes")) == true
+  }
+}

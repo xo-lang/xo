@@ -3,16 +3,18 @@
 // file, written by the test and loaded:
 //
 //   - a structured file: 0 to 4 tensors of every dtype with small shapes,
-//     in any header order, with gaps between their bytes, metadata, and
+//     in any header order, their bytes in sequence (1 in 30 with a gap or
+//     data left after, which the reference refuses), metadata, and
 //     the header padded with spaces as writers pad it; or that file with
 //     one fault from a hostile header: an unknown dtype, a shape entry or
 //     offset from hostile.Ints and hostile.Uints, a size off by one, a
 //     missing field, a shape entry that is not an integer, a header that
 //     is not an object, a name that is not UTF-8. Go's reference
 //     (stzEval, the module's documented checks: dtype known, dimensions
-//     not negative, 0 <= begin <= end <= data length, element size times
-//     the shape, multiplied with Int's checked steps, equal to end -
-//     begin) gives the answer: an error, or every tensor's name, dtype,
+//     not negative, 0 <= begin <= end <= data length, element bits times
+//     the shape, multiplied with Int's checked steps, whole bytes and equal
+//     to end - begin; the ranges in order cover the data with no gap or
+//     overlap, as the reference's validate) gives the answer: an error, or every tensor's name, dtype,
 //     shape, range and bytes, and the metadata;
 //   - a mutated file: a structured file with a byte flipped, inserted or
 //     cut, a header length from hostile.Lengths(64), or a number in the
@@ -45,18 +47,21 @@ import (
 	"github.com/xo-lang/xo/internal/hostile"
 )
 
+// stzDtypes are the reference's Dtype with each one's bits.
 var stzDtypes = []struct {
 	name string
-	size int64
+	bits int64
 }{
-	{"BOOL", 1}, {"U8", 1}, {"I8", 1}, {"U16", 2}, {"I16", 2}, {"F16", 2}, {"BF16", 2},
-	{"U32", 4}, {"I32", 4}, {"F32", 4}, {"U64", 8}, {"I64", 8}, {"F64", 8},
+	{"BOOL", 8}, {"F4", 4}, {"F6_E2M3", 6}, {"F6_E3M2", 6}, {"U8", 8}, {"I8", 8},
+	{"F8_E5M2", 8}, {"F8_E4M3", 8}, {"F8_E8M0", 8}, {"F8_E4M3FNUZ", 8}, {"F8_E5M2FNUZ", 8},
+	{"U16", 16}, {"I16", 16}, {"F16", 16}, {"BF16", 16},
+	{"U32", 32}, {"I32", 32}, {"F32", 32}, {"C64", 64}, {"U64", 64}, {"I64", 64}, {"F64", 64},
 }
 
-func stzElemSize(dtype string) (int64, bool) {
+func stzElemBits(dtype string) (int64, bool) {
 	for _, d := range stzDtypes {
 		if d.name == dtype {
-			return d.size, true
+			return d.bits, true
 		}
 	}
 	return 0, false
@@ -168,7 +173,7 @@ func stzEval(f stzFile) string {
 		if t.noDtype || t.noShape || t.noOffsets {
 			return "err"
 		}
-		es, ok := stzElemSize(t.dtype)
+		es, ok := stzElemBits(t.dtype)
 		if !ok {
 			return "err"
 		}
@@ -194,7 +199,8 @@ func stzEval(f stzFile) string {
 				return "err"
 			}
 		}
-		if n != b-a {
+		// sized in bits, as the reference: whole bytes only
+		if n%8 != 0 || n/8 != b-a {
 			return "err"
 		}
 		fmt.Fprintf(&sum, "%s %s ", hex.EncodeToString([]byte(t.name)), t.dtype)
@@ -250,12 +256,19 @@ func stzValid(r *rand.Rand) stzFile {
 	for i := 0; i < nt; i++ {
 		d := stzDtypes[r.Intn(len(stzDtypes))]
 		var shape []string
-		n := d.size
+		n := d.bits
 		for k := r.Intn(4); k > 0; k-- {
 			x := int64(r.Intn(4))
 			n *= x
 			shape = append(shape, strconv.FormatInt(x, 10))
 		}
+		if n%8 != 0 && r.Intn(30) != 0 {
+			// F4 and F6 fill whole bytes (1 in 30 do not, which the
+			// reference refuses)
+			n *= 4
+			shape = append(shape, "4")
+		}
+		n /= 8
 		if r.Intn(30) == 0 {
 			// a gap, which the reference refuses
 			pos += int64(r.Intn(3))
@@ -304,7 +317,7 @@ func stzFault(r *rand.Rand, f stzFile) stzFile {
 	t.offsets = append([]string(nil), t.offsets...)
 	switch r.Intn(10) {
 	case 0:
-		t.dtype = hostile.Pick(r, []string{"F8_E4M3", "f32", "", "I128", "F32 "})
+		t.dtype = hostile.Pick(r, []string{"F8", "f32", "", "I128", "F32 ", "F4 "})
 	case 1:
 		if len(t.shape) == 0 {
 			t.shape = append(t.shape, "1")

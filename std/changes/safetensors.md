@@ -1,5 +1,16 @@
 # std/safetensors changes
 
+## 2026-11-23: fix: every dtype of the reference loads
+
+- Kind: fix
+- Commit: this commit
+- Found by: security review for decision 0616 evidence, task #788 (differential against huggingface safetensors' Dtype and Metadata::validate)
+- Go reference: none (Xo's own API; the Rust safetensors crate is the reference reader)
+- Test: std/safetensors_test.xo ("every dtype of the reference loads, sized in bits, and null metadata is none")
+- Shipped in: not yet released
+
+`load` reads the reference's 8 bit floats (`F8_E5M2`, `F8_E4M3`, `F8_E8M0`, `F8_E4M3FNUZ`, `F8_E5M2FNUZ`), `C64`, and the 4 and 6 bit microscaling floats (`F4`, `F6_E2M3`, `F6_E3M2`), and a `__metadata__` of `null` (none), all of which it refused; FP8 checkpoints did not open. A tensor is sized in bits, as the reference sizes it, and one that does not fill whole bytes is an error. New `elem_bits(dtype)`; `elem_size` is None for F4 and F6.
+
 ## 2026-11-23: fix: headers the reference reader refuses are errors
 
 - Kind: fix, security

@@ -81,3 +81,34 @@ func TestEditedModules(t *testing.T) {
 		t.Errorf("lost callers = %v, want %v", lost, want)
 	}
 }
+
+// TestProgramsReachingTestOnly: a program directory with only _test.xo
+// files (a std corpus) reaches the modules its tests use; `xo build
+// --list-inputs` leaves tests out, so the edited-module check swept no
+// corpus and reported every declaration of safetensors and region open
+// (task #788, bug fix). xo is `true`: an empty listing.
+func TestProgramsReachingTestOnly(t *testing.T) {
+	root := t.TempDir()
+	write := func(p, s string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("corpus/a/a_test.xo", "use std/binary\nuse std/example\n\ntest \"x\" {}\n")
+	write("corpus/b/b_test.xo", "use std/examples\n\ntest \"y\" {}\n")
+	write("corpus/c/main.xo", "// use std/example\nfn main() {}\n")
+	tru, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("no true command")
+	}
+	got, err := ProgramsReaching(root, tru, []string{"corpus/a", "corpus/b", "corpus/c"}, []string{"std/example.xo", "std/native/example.xo"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "corpus/a" {
+		t.Errorf("ProgramsReaching = %v, want [corpus/a]", got)
+	}
+}

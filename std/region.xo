@@ -84,7 +84,6 @@ pub fn (r: Region) bytes(offset: Int, n: Int) -> Bytes {
   b.freeze()
 }
 
-/// The byte at i. A fault outside r.
 /// count values of T from byte offset, as a View: the mapping's bytes in
 /// place when the range lies in one chunk (bytes' rule), no value read.
 /// A fault outside r, or for 4 GiB or more of bytes.
@@ -92,6 +91,7 @@ pub fn (r: Region) view[T: Packed](offset: Int, count: Int) -> View[T] {
   r.bytes(offset, count * size_of[T]()).view[T]()
 }
 
+/// The byte at i. A fault outside r.
 pub fn (r: Region) u8(i: Int) -> UInt8 {
   r.check(i, 1)
   let at = r.base + i

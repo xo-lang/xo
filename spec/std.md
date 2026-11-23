@@ -13099,7 +13099,8 @@ const MAX_HEADER: Int = 100000000
 open enum SafetensorsErr { Fs(e: FsErr), Format(msg: Str) }
 struct Tensor { name: Str, dtype: Str, shape: List[Int], offset: Int, size: Int }
 struct File { tensors: List[Tensor], metadata: Map[Str, Str] }
-fn elem_size(dtype: Str) -> Int?                              // "F32" 4, "BF16" 2, ...
+fn elem_size(dtype: Str) -> Int?                              // "F32" 4, "BF16" 2, "F8_E4M3" 1; None for F4 and F6
+fn elem_bits(dtype: Str) -> Int?                              // "F4" 4, "F6_E2M3" 6, "C64" 64: the reference's dtypes
 fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read
 fn (t: Tensor) count() -> Int
 fn (f: File) get(name: Str) -> Tensor?

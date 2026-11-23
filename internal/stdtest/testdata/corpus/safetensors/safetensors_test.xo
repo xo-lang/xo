@@ -38,3 +38,11 @@ test "elem_size and align" {
   expect(f.floats(f.get("w") ?? fault("w")) ?? e => fault("${e}")) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
   expect(f.region(f.get("n") ?? fault("n")).u64_le(0)) == 7
 }
+
+test "a short file is a Format error that displays its reason" {
+  os.fs.write("corpus_st_short.safetensors", "abc".bytes()) ?? e => fault("${e}")
+  match safetensors.load(os.fs, "corpus_st_short.safetensors") {
+    Ok(_) => fault("loaded a 3 byte file")
+    Err(e) => expect(e.display()) == "safetensors: file shorter than its 8 byte length"
+  }
+}

@@ -121,8 +121,12 @@ func moduleFiles(m string) []string {
 // --list-inputs` includes one of files (relative to root), jobs at once.
 func ProgramsReaching(root, xo string, dirs, files []string, jobs int) ([]string, error) {
 	want := map[string]bool{}
+	mods := map[string]bool{}
 	for _, f := range files {
 		want[f] = true
+		if m := moduleOfStdFile(f); m != "" {
+			mods[m] = true
+		}
 	}
 	hit := make([]bool, len(dirs))
 	next := make(chan int)
@@ -135,6 +139,13 @@ func ProgramsReaching(root, xo string, dirs, files []string, jobs int) ([]string
 		go func() {
 			defer wg.Done()
 			for i := range next {
+				// --list-inputs leaves out _test.xo files, so a program
+				// whose tests alone use a module (a std corpus) is found
+				// by its tests' use lines
+				if testsUse(filepath.Join(root, dirs[i]), mods) {
+					hit[i] = true
+					continue
+				}
 				c := exec.Command(xo, "build", "--list-inputs", dirs[i])
 				c.Dir = root
 				out, err := c.Output()
@@ -166,6 +177,32 @@ func ProgramsReaching(root, xo string, dirs, files []string, jobs int) ([]string
 		}
 	}
 	return out, nil
+}
+
+var useLine = regexp.MustCompile(`^\s*use\s+std/([A-Za-z0-9_/]+)`)
+
+// testsUse reports whether a _test.xo file in dir has a `use std/M` line
+// for a module M in mods.
+func testsUse(dir string, mods map[string]bool) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), "_test.xo") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if m := useLine.FindStringSubmatch(l); m != nil && mods[m[1]] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CheckEdited is TestStdAPICovered on the modules a change since base

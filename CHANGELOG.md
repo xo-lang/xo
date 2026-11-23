@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (std/safetensors; task #788): `load` reads every dtype of the reference reader (the 8 bit floats such as `F8_E4M3`, `C64`, `F4`, `F6_E2M3`, `F6_E3M2`, sized in bits) and a `null` `__metadata__`; FP8 checkpoints were refused. New `elem_bits(dtype)`.
 - Fixed (std/safetensors; task #788): `load` refuses headers the reference reader refuses: tensor byte ranges that leave a gap, overlap or stop before the data's end, `data_offsets` of other than two numbers, and a `__metadata__` that is not an object of strings.
 - Fixed (std/gguf; task #788): `load` refuses the files llama.cpp's ggml refuses (repeated or empty keys, a `general.alignment` that is not a uint32 power of two, repeated or 64 byte tensor names, more than 4 dimensions, rows of part blocks, tensor offsets out of their sequence), so a model file reads the same way in both, and a tensor table of a type std/gguf does not know loads in linear time instead of quadratic.
 - Fixed (std/gguf, std/safetensors; task #788): `load` of a model file whose header gives a length, alignment, shape or offset past Int's range returns a `Format` error instead of faulting with an integer overflow.
