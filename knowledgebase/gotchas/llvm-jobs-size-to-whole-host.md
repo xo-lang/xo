@@ -14,9 +14,15 @@ machine's memory, so on a host that runs two leases at once it counts
 memory the other lease holds: xo's heap near 8 GB plus two clangs near
 4 GB each, beside another job, passed 24 GB and the kernel killed it.
 
-Fix: a job that builds xo (or another large program) with the LLVM
-backend on a shared offload host sets `XO_LLVM_JOBS` itself.
-trace.sh uses `XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-1}`
-(scripts/lead/goldtrace_jobs_test.sh). heavyd leases carry no memory
-declaration (`# heavy: max_gb` is read only for heavy.sh jobs on the
-Mac), so the cap has to be in the job.
+Fix: since task #807 (2026-11-23) every lease exports `XO_LLVM_JOBS` for
+its share when the job sets none: offload.sh's host wrapper and the amd64
+host's job file call `lease_env HELD SLOTS` (cores and memory times
+HELD/SLOTS, then (3/4 of the memory less 8 GB for xo's heap) / 3.5 GB,
+at most the cores, at least 1), and the Mac's heavy.sh client does the
+same from HEAVY_MAX_GB and HEAVY_SLOTS (heavyd client.go leaseEnv). The
+share shows as `LEASE_MEM_GB` and `LEASE_CORES` in the job. Tests:
+scripts/lead/lease_share_test.sh, scripts/lead/heavyd/lease_test.go. A job
+that knows better sets `XO_LLVM_JOBS` itself; trace.sh still sets
+`XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-1}` (scripts/lead/goldtrace_jobs_test.sh,
+task #804). An xo started outside a lease (by hand on a host) still sizes
+to the whole host.
