@@ -2951,6 +2951,28 @@ function boot(){
       .then(function(){delete draining[k];});
     });
   }
+  // The last state the server confirmed, kept for a cold start from an
+  // older copy of the page with no network (decision 0752's shell, a
+  // browser's cached page; task #761): its version, model, the
+  // principal's state and the server's view ("" when the wasm client
+  // renders). One per page and query, shared by tabs (the newest wins),
+  // used only by the same build; dropped on 401 and 403.
+  var CKEY=KEY+"#confirmed:"+location.search.slice(1);
+  function keep(html){
+    var o=ls(CKEY);
+    if(o&&o.build===build&&(o.ver>ver||(o.ver===ver&&(o.uver||0)>uver)))return;
+    if(!html&&o&&o.build===build&&o.ver===ver)html=o.html||"";
+    try{localStorage.setItem(CKEY,JSON.stringify({build:build,ver:ver,model:confirmed,uver:uver,user:uconfirmed,html:html}));}catch(e){}
+  }
+  var restored=false;
+  function restore(){
+    var o=ls(CKEY);
+    if(!o||o.build!==build||!(o.ver>ver||(o.ver===ver&&(o.uver||0)>uver)))return;
+    ver=o.ver;confirmed=o.model;dg="";
+    if(hasUser&&o.user!=null){uconfirmed=o.user;uver=o.uver||0;}
+    restored=true;
+    if(o.html)show(o.html);
+  }
   function fill(v,get){
     if(typeof v==="string"&&v.charAt(0)===MARK){var x=get(v.slice(1));return x==null?"":String(x);}
     if(Array.isArray(v))return v.map(function(e){return fill(e,get);});
@@ -3021,8 +3043,8 @@ function boot(){
     .then(function(r){
       var h=H();
       if(dead)throw new Error("sync dead");
-      if(r.status===403){try{localStorage.removeItem(KEY+"|"+client);sessionStorage.removeItem(KEY);}catch(e){}queue=[];uqueue=[];if(!stopped)location.reload();throw new Error("sync 403");}
-      if(r.status===401){h.setAttribute("data-xo-signed-out","");throw new Error("sync 401");}
+      if(r.status===403){try{localStorage.removeItem(KEY+"|"+client);localStorage.removeItem(CKEY);sessionStorage.removeItem(KEY);}catch(e){}queue=[];uqueue=[];if(!stopped)location.reload();throw new Error("sync 403");}
+      if(r.status===401){try{localStorage.removeItem(CKEY);}catch(e){}h.setAttribute("data-xo-signed-out","");throw new Error("sync 401");}
       h.removeAttribute("data-xo-signed-out");
       if(!r.ok)throw new Error("sync "+r.status);return r.json();})
     .then(function(s){
@@ -3033,6 +3055,7 @@ function boot(){
       if(s.user){if(s.user.acked>uacked)uacked=s.user.acked;uqueue=uqueue.filter(function(e){return e.seq>uacked;});uver=s.user.ver;uconfirmed=s.user.state;hasUser=true;}
       ver=s.ver;dg=s.seen||"";
       if(s.model!=null)confirmed=s.model;
+      if(!s.same)keep(nv?"":s.html);
       if(!(queue.length&&predict())){if(!s.same){if(!nv)show(s.html);else if(!predict()){full=true;again=true;}}H().removeAttribute("data-xo-awaiting");}
       H().removeAttribute("data-xo-offline");
       save();mark();
@@ -3089,13 +3112,14 @@ function boot(){
   on(window,"pageshow",function(){save();});
   on(document,"visibilitychange",function(){if(!document.hidden){save();sync();}});
   iv=setInterval(function(){if(stopped){if(dead||!waiting()){clearInterval(iv);if(drainers[KEY]===kill)delete drainers[KEY];}else sync();return;}if(stale&&!waiting()&&!editing()){location.reload();return;}tick++;if(tick%15===0){save();drainOthers();}if(!document.hidden&&(!wsUp||tick%15===0))sync();},2000);
+  restore();
   connect();
   save();
   mark();
   drainOthers();
   if(wasmUrl&&window.WebAssembly){
     var mp=mods[wasmUrl]||(mods[wasmUrl]=fetch(wasmUrl).then(function(r){if(!r.ok)throw new Error("wasm "+r.status);return WebAssembly.compileStreaming?WebAssembly.compileStreaming(r):r.arrayBuffer().then(function(b){return WebAssembly.compile(b);});}));
-    mp.then(function(m){if(stopped)return;mod=m;if(waiting())predict();sync();})
+    mp.then(function(m){if(stopped)return;mod=m;if(waiting()||restored)predict();sync();})
     .catch(function(){delete mods[wasmUrl];});
   }
   if(waiting())sync();

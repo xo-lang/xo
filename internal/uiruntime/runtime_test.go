@@ -110,6 +110,20 @@ func TestKilledTabQueueIsSent(t *testing.T) {
 	}
 }
 
+// A cold start with no network from a kept copy of an older page shows
+// the last view the server confirmed (task #761, decision 0752's shell),
+// unless that view came from another build.
+func TestColdStartShowsLastConfirmed(t *testing.T) {
+	r := run(t, "cold-start")
+	if r.Before != "<p>2</p>" || r.After != r.Before {
+		t.Errorf("online page %q, cold start %q, want both <p>2</p>", r.Before, r.After)
+	}
+	r = run(t, "cold-start-build")
+	if r.After != "" {
+		t.Errorf("cold start on a new build shows %q, want the page as served", r.After)
+	}
+}
+
 // A sync answered 401 (decision 0664: no principal) marks the page signed
 // out, not offline, and keeps the queue for when the user signs in.
 func TestSignedOutKeepsQueue(t *testing.T) {

@@ -1,5 +1,15 @@
 # std/ui changes
 
+## 2026-11-22: feature: a cold start with no network shows the last state the server confirmed
+
+- Kind: feature
+- Commit: this push
+- Found by: task #761 (xo-ios, ADR 0752 proof of concept: an offline start showed the model of the last kept page, not the last confirmed one)
+- Go reference: none
+- Test: internal/uiruntime TestColdStartShowsLastConfirmed (cold start view "" before, "<p>2</p>" after; another build's kept state is not used)
+- Timing: one localStorage write per sync reply that changed the view (the model, the principal's state and the server's view)
+- Shipped in: not yet released
+
 ## 2026-11-22: fix: a tab killed without pagehide no longer holds its queued Msgs for 10 minutes
 
 - Kind: fix

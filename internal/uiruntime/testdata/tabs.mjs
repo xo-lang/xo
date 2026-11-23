@@ -180,6 +180,21 @@ if (scenario === "two-tabs") {
   if (scenario === "killed-alive") await click(a, "a2");
 }
 let extra = {};
+if (scenario === "cold-start" || scenario === "cold-start-build") {
+  // A page confirms two Msgs online; the app is started again with no
+  // network from a kept copy of the first page (version 0, the initial
+  // model), as decision 0752's shell does: it must show the last
+  // confirmed view, not the initial one (task #761). From another build
+  // the kept state is not used (its model may not decode).
+  server.build = "v1";
+  const a = tab(); await settle();
+  await click(a, "a1");
+  await click(a, "a2");
+  server.down = true;
+  if (scenario === "cold-start-build") server.build = "v2";
+  const b = tab(); await settle();
+  extra = { before: a.view(), after: b.view() };
+}
 if (scenario === "unauthorized" || scenario === "forbidden") {
   const a = tab(); await settle();
   server.status = scenario === "unauthorized" ? 401 : 403;
