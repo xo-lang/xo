@@ -707,6 +707,59 @@ llvm_touch_all() {
   [ "${XO_GATE_BIN_SELECT:-0}" != force ] && printf '%s\n' "$1" | grep -q -E '^(internal/llvm/[^/]+$|internal/xotool/|compiler/xo/|compiler/llvm/debug\.xo)'
 }
 
+# golden_trace_select DIR FILES: the goldens a change can reach by the
+# golden trace in DIR (decision 0737 step 3, task #678): comma separated
+# names, "none", or "all". DIR/T is the traced main commit; DIR/OS-ARCH-
+# BACKEND/index.json (scripts/goldsel/goldidx.py) one trace for each of
+# the llvm and arm64 backends on this host's OS and architecture (a
+# function only one OS's path reaches, its linker, is untraced on the
+# other). All when: a trace is missing, T is not an ancestor of HEAD, the
+# tree has uncommitted changes under compiler/ or std/, the walk leaves a
+# change unresolved (scripts/goldsel/goldsel.py), or the files outside
+# compiler/ that T..HEAD and the branch change reach all goldens by xo
+# build --list-inputs (golden-std-deps.py), or more than
+# XO_GATE_IR_SCOPE_MAX. The refs walk runs in its own detached worktree.
+golden_trace_select() {
+  local dir=$1 t os tr wt out sel rest gi scope b
+  t=$(cat "$dir/T" 2>/dev/null) && [ -n "$t" ] || { echo "golden trace: no $dir/T" >&2; echo all; return; }
+  git merge-base --is-ancestor "$t" HEAD 2>/dev/null || { echo "golden trace: $t is not an ancestor of HEAD" >&2; echo all; return; }
+  [ -z "$(git status --porcelain -- compiler std)" ] || { echo "golden trace: uncommitted changes under compiler/ or std/" >&2; echo all; return; }
+  os=$(uname -s | tr A-Z a-z)-$(uname -m)
+  out=$(mktemp -d "$gt/xo-gate-trace.XXXXXX")
+  wt=$out/tree
+  git worktree add -q --detach "$wt" HEAD >&2 || { rm -rf "${out:?}"; echo all; return; }
+  sel=""
+  for b in llvm arm64; do
+    tr=$dir/$os-$b
+    if [ ! -s "$tr/index.json" ]; then echo "golden trace: no $tr/index.json" >&2; sel=all; break; fi
+    GOLDSEL_NAMES=$out/$b.txt python3 -I scripts/goldsel/goldsel.py "$PWD" "$wt" "$XO_CLI" "$t" HEAD "$tr" >&2 || { sel=all; break; }
+    grep -qx all "$out/$b.txt" 2>/dev/null && { sel=all; break; }
+    [ -s "$out/$b.txt" ] || { sel=all; break; }
+  done
+  git worktree remove --force "$wt" >/dev/null 2>&1
+  if [ "$sel" != all ]; then
+    # files outside compiler/ (std, the runtime): the --list-inputs scope
+    rest=$( { git diff --name-only "$t" HEAD; echo "$2"; } | grep -v '^compiler/' | sort -u | grep .)
+    # no golden's IR made from them (docs, tests, scripts): no scope build
+    [ -n "$rest" ] && [ "$(echo "$rest" | python3 scripts/golden-std-deps.py "$PWD" - 2>/dev/null)" = none ] && rest=""
+    if [ -n "$rest" ]; then
+      gi=$out/inputs
+      if golden_inputs "$gi"; then
+        scope=$(echo "$rest" | python3 scripts/golden-std-deps.py "$PWD" "inputs:$gi") || scope=all
+      else scope=all; fi
+      echo "golden trace: files outside compiler/ reach: $(case $scope in all|none) echo "$scope" ;; *) echo "$scope" | tr ',' '\n' | grep -c . ;; esac) (xo build --list-inputs)" >&2
+      if [ "$scope" = all ] || [ "$(echo "$scope" | tr ',' '\n' | grep -c .)" -gt "${XO_GATE_IR_SCOPE_MAX:-300}" ]; then sel=all
+      elif [ "$scope" != none ]; then echo "$scope" | tr ',' '\n' >"$out/std.txt"; fi
+    fi
+  fi
+  if [ "$sel" != all ]; then
+    sel=$(cat "$out"/*.txt | grep -vx none | sort -u | paste -sd, -)
+    [ -n "$sel" ] || sel=none
+  fi
+  rm -rf "${out:?}"
+  echo "$sel"
+}
+
 llvm_goldens() {
   sel_note="$logs/llvm-select.txt"
   if [ "${XO_GATE_LLVM:-}" = all ] && [ -n "$llvm_shard_n" ]; then
@@ -723,6 +776,29 @@ llvm_goldens() {
   files=$(git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-)
   if llvm_touch_all "$files"; then
     echo "every golden (the change touches internal/llvm's tests, internal/xotool, compiler/xo or the LLVM debug information)" >"$sel_note"; echo all; return
+  fi
+  # decision 0737 step 3 (task #678, prototype): XO_GATE_GOLDEN_TRACE=DIR
+  # holds a trace made at main commit DIR/T (every golden compiled by an
+  # xo with one coverage guard per compiler function); the goldens of the
+  # compiler functions T..HEAD changes are looked up, not found by
+  # building HEAD's IR of every golden (1,132 to 1,703 s, the gate's
+  # floor). "all" falls through to the paths below.
+  if [ -n "${XO_GATE_GOLDEN_TRACE:-}" ]; then
+    local tsel t_tr=$(date +%s)
+    tsel=$(golden_trace_select "$XO_GATE_GOLDEN_TRACE" "$files" 2>>"$logs/llvm-trace.txt") || tsel=all
+    printf 'llvm\t(sel-trace)\t%s\tselect\n' "$(($(date +%s) - t_tr))" >>"$logs/times.tsv"
+    if [ "$tsel" != all ]; then
+      local tg tn
+      tg=$(echo "$files" | sed -n 's|^internal/llvm/testdata/golden/\([^/]*\)/.*|\1|p' | sort -u | grep .)
+      tn=$(ls internal/llvm/testdata/golden | wc -l | tr -d ' ')
+      tsel=$( { [ "$tsel" = none ] || echo "$tsel" | tr ',' '\n'; echo "$tg"; } | sort -u | grep . )
+      if [ -z "$tsel" ]; then
+        echo "0 of $tn goldens (the golden trace at $(cat "$XO_GATE_GOLDEN_TRACE/T" | cut -c1-10): no golden compiles a changed function; $logs/llvm-trace.txt)" >"$sel_note"; echo none; return
+      fi
+      echo "$(echo "$tsel" | wc -l | tr -d ' ') of $tn goldens (the golden trace at $(cat "$XO_GATE_GOLDEN_TRACE/T" | cut -c1-10) and the golden directories changed; $logs/llvm-trace.txt): $(echo "$tsel" | paste -sd' ' -)" >"$sel_note"
+      echo "$tsel" | paste -sd, -; return
+    fi
+    echo "llvm: the golden trace selects every golden ($logs/llvm-trace.txt): the paths below" >&2
   fi
   ir_cache_setup
   # (B) of the gate-time plan (lead, 2026-11-15): the scope first, from

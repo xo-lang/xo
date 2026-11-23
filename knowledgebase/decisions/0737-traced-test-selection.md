@@ -72,6 +72,39 @@ tier's new checkout path does not change a binary.
    when its recorded set holds a changed hash. The compiler gets the same
    trace while it compiles each golden function, so a compiler change maps
    to the golden functions whose compile touched it.
+   As built for the compiler's goldens (task #678, 2026-11-23): the trace
+   is of functions, not defhashes. scripts/goldsel/trace.sh builds
+   compiler/xo with the LLVM backend and clang's SanitizerCoverage (one
+   guard per function, scripts/goldsel/cov.c records each guard hit and
+   its PC, names.py names it with nm), compiles every golden once per
+   backend (llvm, arm64) with that xo, and goldidx.py writes
+   DIR/OS-ARCH-BACKEND/index.json (function to the goldens whose compile
+   reached it) and DIR/T, the traced commit. golden-trace.sh builds it on
+   each gate host every 8 hours (/work/golden-trace); offload-gate.sh
+   passes XO_GATE_GOLDEN_TRACE, and gate.sh's llvm step
+   (golden_trace_select) maps the diff T..HEAD to functions with
+   scripts/goldsel/goldsel.py (a changed line belongs to the last top-level
+   declaration at or before it; a new function or a changed type, const or
+   global walks its `xo refs` callers to traced functions) and selects the
+   union over both backends' traces plus the golden directories changed.
+   It selects all whenever the trace cannot answer: no trace for this
+   host's OS and architecture (a darwin trace never reaches the ELF linker),
+   T not an ancestor of HEAD, uncommitted compiler or std changes, an
+   unresolved line or a refs walk that ends with work left, or a change
+   outside compiler/ that xo's `build --list-inputs` scope puts over 300
+   goldens (std/native and llrt changes reach every golden's runtime).
+   Soundness, measured (xw-1, darwin/arm64, scripts/identity on every
+   golden at C~1 and C, xw1-678-sound2 and sound1): the three commits the
+   trace selects 0 for (babb45be3a, 76b06345f3, 9829a71c84) differ in 0 of
+   870, 867 and 864 arm64 binaries; the control 1eba925422 differs in 3
+   goldens outside its 9 compiler selections, all from its std/native
+   changes, for which the gate selects all. On llvm (linux/arm64, host 2,
+   identity -jobs=11, 2026-11-23): babb45be3a differs in 0 of 870 llvm
+   binaries (4 goldens fail to build at its parent).
+   Cost of a trace (host 1, linux/arm64, golden-trace.sh at 9360edd18a,
+   2026-11-23, gtrun run8): the instrumented xo builds in 1,080 s (no LTO
+   link, XO_NOLIBC=0 for cov.o), then 873 goldens trace in 207 s on llvm
+   and 525 s on arm64: about 30 minutes, inside a plain 45-minute lease.
 4. Pass replay: each compiler pass's recorded inputs (the 0382 cache
    entries) form a corpus; an edited pass reruns on them, and identical
    outputs prove no golden can change. Differences report as a behavior

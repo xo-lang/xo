@@ -18,3 +18,10 @@ Fix: do not pipe into `grep -q` under pipefail. List once into a
 variable (`files=$(git diff --name-only ...)`) and test it with a here
 string (`grep -qE PATTERN <<<"$files"`), or let the last grep read all
 its input (`grep PATTERN >/dev/null`).
+
+Second case (Observed 2026-11-23, task #678): `first=$(ls -d DIR/* | head -1)`
+in scripts/goldsel/trace.sh (`set -euo pipefail`) ended the golden trace
+build with exit 141 after a 1,570 s build, once DIR held 866 goldens: any
+reader that stops early (`head`, `grep -q`, `awk ... exit`) does it. Use a
+glob array (`gs=(DIR/*); first=${gs[0]}`). scripts/lead/goldsel_names_test.sh
+checks trace.sh has no pipe into head.

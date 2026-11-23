@@ -414,6 +414,16 @@ yourself.
   merges the step's records (`go run ./scripts/goldenpass DIR`, the step's
   `NAME.pass.txt`: passed, skipped, run seconds saved, failed). The skip
   saves the run, never the build. Last verified: 2026-11-22.
+  Golden trace (decision 0737 step 3, task #678): offload-gate.sh passes
+  `XO_GATE_GOLDEN_TRACE=/work/golden-trace` (`OFFGATE_GOLDEN_TRACE=` turns
+  it off), so a compiler change's llvm step selects the goldens whose
+  compile reached a changed function (gate.sh `golden_trace_select`, the
+  `(sel-trace)` row of times.tsv, errors in `llvm-trace.txt`) instead of
+  building every golden's IR first; it selects all when the host has no
+  trace or the trace cannot answer (0737 lists when).
+  `scripts/lead/golden-trace.sh [HOST_ENV...]` builds the trace on hosts
+  4 and 2 (a plain lease each: no figure needs a quiet host); `scripts/goldsel/trace.sh OUT` builds
+  one in a checkout with bin/xo. Last verified: 2026-11-23.
 - The loops under launchd (#80, owner 2026-11-15: a loop started from a
   session died with it): `launchd-install.sh ctier|mainwatch` (installed
   by install.sh) runs `~/xo-lead/agents/NAME.sh` as `org.xolang.NAME`

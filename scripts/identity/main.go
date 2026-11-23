@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/xo-lang/xo/internal/xotool"
 )
@@ -45,6 +46,7 @@ func main() {
 	targets := flag.String("targets", "darwin/arm64,linux/arm64", "the targets to build for, comma separated")
 	backend := flag.String("backend", "arm64", "the backend (--backend)")
 	step := flag.Int("step", 4, "every step-th golden (1: every golden)")
+	jobs := flag.Int("jobs", 1, "programs built at once (each pair in OUT/wN; 2026-11-23: 870 llvm goldens one at a time took about 10 h)")
 	std := flag.String("std", "", "the std both xos build with (default: this checkout's std)")
 	out := flag.String("out", "", "the output directory (default: a new temporary directory; kept pairs under OUT/keep)")
 	flag.Usage = func() {
@@ -108,39 +110,80 @@ func main() {
 		dirs = defaultDirs(root, *step)
 	}
 	fmt.Printf("identity: base %s\nidentity: new  %s\nidentity: std %s, out %s, %d programs, targets %s, backend %s\n", xos[0], xos[1], *std, *out, len(dirs), *targets, *backend)
-	n, differ, baseFailed, newFailed := 0, 0, 0, 0
+	n, differ, baseFailed, newFailed, done := 0, 0, 0, 0, 0
+	type item struct{ t, d string }
+	var items []item
 	for _, t := range strings.Split(*targets, ",") {
 		for _, d := range dirs {
+			items = append(items, item{t, d})
+		}
+	}
+	var mu sync.Mutex
+	var one func(t, d, wout string)
+	next := make(chan item)
+	var wg sync.WaitGroup
+	if *jobs < 1 {
+		*jobs = 1
+	}
+	for w := 0; w < *jobs; w++ {
+		wout := *out
+		if *jobs > 1 {
+			wout = filepath.Join(*out, fmt.Sprintf("w%d", w))
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range next {
+				one(it.t, it.d, wout)
+			}
+		}()
+	}
+	one = func(t, d, wout string) {
+		defer func() {
+			mu.Lock()
+			done++
+			if done%50 == 0 || done == len(items) {
+				fmt.Printf("identity: %d of %d built\n", done, len(items))
+			}
+			mu.Unlock()
+		}()
+		{
 			name := filepath.Base(filepath.Clean(d))
 			// xo build names a windows -o NAME without an extension NAME.exe
 			prog := "prog"
 			if strings.HasPrefix(t, "windows/") {
 				prog = "prog.exe"
 			}
-			a := filepath.Join(*out, "a", prog)
-			b := filepath.Join(*out, "b", prog)
+			a := filepath.Join(wout, "a", prog)
+			b := filepath.Join(wout, "b", prog)
 			if err := build(xos[0], d, *backend, t, a, env); err != nil {
 				// NEW is not built for it, so a whole target the base
 				// cannot build would otherwise pass unseen (2026-11-08: 323
 				// linux/amd64 builds on a linux/arm64 host)
+				mu.Lock()
 				baseFailed++
 				if baseFailed <= 3 {
 					fmt.Printf("BASE FAILED %s %s: %v\n", t, name, err)
 				}
-				cleanPair(*out)
-				continue
+				mu.Unlock()
+				cleanPair(wout)
+				return
 			}
 			if err := build(xos[1], d, *backend, t, b, env); err != nil {
+				mu.Lock()
 				newFailed++
 				fmt.Printf("NEW FAILED %s %s: %v\n", t, name, err)
-				cleanPair(*out)
-				continue
+				mu.Unlock()
+				cleanPair(wout)
+				return
 			}
-			n++
 			same, err := equal(a, b, strings.HasPrefix(t, "darwin/"))
 			if err != nil {
 				fatal(err)
 			}
+			mu.Lock()
+			defer mu.Unlock()
+			n++
 			if !same {
 				differ++
 				keep := filepath.Join(*out, "keep", name+"-"+strings.ReplaceAll(t, "/", "-"))
@@ -149,9 +192,14 @@ func main() {
 				os.Rename(b, filepath.Join(keep, "b"))
 				fmt.Printf("DIFFERS %s %s (kept in %s)\n", t, name, keep)
 			}
-			cleanPair(*out)
+			cleanPair(wout)
 		}
 	}
+	for _, it := range items {
+		next <- it
+	}
+	close(next)
+	wg.Wait()
 	fmt.Printf("identity: compared %d, differing %d, new failed %d, base failed %d\n", n, differ, newFailed, baseFailed)
 	if baseFailed > 0 {
 		fmt.Printf("identity: %d programs the base could not build were not compared (the first three are printed above)\n", baseFailed)

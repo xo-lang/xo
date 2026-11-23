@@ -45,7 +45,11 @@ every golden before it can select: 1,132 s for 1 golden (l454), 1,703 s
 for 0 (l450). That build is the question the selection asks (could this
 golden's code change?), so binary keys cannot remove it; execution traces
 (decision 0737 step 3) are the step that answers it without compiling
-every golden. The tier never selects (XO_GATE_LLVM=all), so it has no
+every golden. Step 3 as built (task #678, 2026-11-23): with a golden
+trace on the gate host (offload-gate.sh `XO_GATE_GOLDEN_TRACE`) a compiler
+change selects from the trace in seconds, no IR build; a change to
+std/native or llrt still selects all (its scope reaches every golden's
+runtime), and so does a host without a trace. The tier never selects (XO_GATE_LLVM=all), so it has no
 floor; its cost is builds and runs, which step 2's pass keys cut.
 
 ## A second hidden cost: parents of parallel subtests

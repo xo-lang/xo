@@ -38,6 +38,36 @@ func TestGateLLVMTouchAll(t *testing.T) {
 	}
 }
 
+// TestGateGoldenTrace: scripts/gate.sh's golden_trace_select picks the
+// goldens of the changed compiler functions from a stand-in trace and
+// selects all whenever the trace cannot answer (decision 0737 step 3,
+// task #678). scripts/lead/gate_golden_trace_test.sh holds the cases.
+func TestGateGoldenTrace(t *testing.T) {
+	for _, p := range []string{"bash", "git", "python3"} {
+		if _, err := exec.LookPath(p); err != nil {
+			t.Skip("no " + p)
+		}
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "gate_golden_trace_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gate_golden_trace_test.sh: %v\n%s", err, out)
+	}
+}
+
+// TestGoldselNames: scripts/goldsel/names.py names each coverage guard of
+// the golden trace's instrumented xo by its text symbol, on Mach-O and ELF
+// (decision 0737 step 3, task #678). scripts/lead/goldsel_names_test.sh
+// holds the cases.
+func TestGoldselNames(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "goldsel_names_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("goldsel_names_test.sh: %v\n%s", err, out)
+	}
+}
+
 // TestGateIRShare: scripts/gate.sh's ir_share shares the base manifest a
 // gate built for the next gate on the same base and host, and ir_source
 // names who made a shared one (decision #87, task #275).
