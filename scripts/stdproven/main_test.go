@@ -217,6 +217,10 @@ func TestRaceRunsRealNet(t *testing.T) {
 	files := map[string]string{
 		"std/udp_test.xo":  "use std/task\n\ntest \"a datagram\" uses (net, clock) {\n}\n",
 		"std/text_test.xo": "test \"plain\" {\n}\n// uses (net) in a comment\n",
+		// a bare uses without net (task #750: std/pty's tests were all
+		// skipped under the race kind)
+		"std/pty_test.xo":   "test \"a read\" uses proc {\n}\n",
+		"std/clock_test.xo": "test \"a tick\" uses (clock) {\n}\n",
 	}
 	for f, body := range files {
 		p := filepath.Join(root, f)
@@ -227,7 +231,7 @@ func TestRaceRunsRealNet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for m, want := range map[string]bool{"udp": true, "text": false} {
+	for m, want := range map[string]bool{"udp": true, "text": false, "pty": true, "clock": true} {
 		runs := raceRuns(root, m)
 		if len(runs) != 1 || runs[0].real != want {
 			t.Errorf("%s: runs %+v, want one with real=%v", m, runs, want)

@@ -984,16 +984,19 @@ func stressOnlyNote(module string) string {
 // raceRun is one xo test --race target of the race kind.
 type raceRun struct {
 	name, target string
-	real         bool // a test uses net: xo test --real (the fake network has no UDP)
+	real         bool // a test declares uses: xo test --real, which runs it
 }
 
-// realNetTest matches a test header whose uses list names net; such a test
-// runs only under xo test --real (std/udp's tests, 2026-11-16).
-var realNetTest = regexp.MustCompile(`(?m)^test "[^"\n]*" uses \([^)]*\bnet\b`)
+// realTest matches a test header that declares uses (`uses proc`, `uses
+// (net, clock)`); xo test skips such a test without --real. It matched
+// only a parenthesized list naming net (std/udp's tests, 2026-11-16), so
+// std/pty's `uses proc` tests were all skipped under the race kind (task
+// #750, gotchas/stdfast-skips-real-tests.md).
+var realTest = regexp.MustCompile(`(?m)^test "[^"\n]*" uses\b`)
 
-func usesRealNet(path string) bool {
+func usesReal(path string) bool {
 	b, err := os.ReadFile(path)
-	return err == nil && realNetTest.Match(b)
+	return err == nil && realTest.Match(b)
 }
 
 // raceRuns lists the module's tests (std/native/MODULE_test.xo, and
@@ -1002,12 +1005,12 @@ func usesRealNet(path string) bool {
 func raceRuns(root, module string) []raceRun {
 	var runs []raceRun
 	if _, err := os.Stat(filepath.Join(root, "std", "native", module+"_test.xo")); err == nil {
-		runs = append(runs, raceRun{"module tests (std/native/" + module + "_test.xo)", "--std-module=native/" + module, usesRealNet(filepath.Join(root, "std", "native", module+"_test.xo"))})
+		runs = append(runs, raceRun{"module tests (std/native/" + module + "_test.xo)", "--std-module=native/" + module, usesReal(filepath.Join(root, "std", "native", module+"_test.xo"))})
 	}
 	if _, err := os.Stat(filepath.Join(root, "std", module+"_test.xo")); err == nil {
 		// std/MODULE, not a bare MODULE: with std/native/MODULE_test.xo too,
 		// a bare name is ambiguous to xo test (#152: cbor)
-		runs = append(runs, raceRun{"module tests (std/" + module + "_test.xo)", "--std-module=std/" + module, usesRealNet(filepath.Join(root, "std", module+"_test.xo"))})
+		runs = append(runs, raceRun{"module tests (std/" + module + "_test.xo)", "--std-module=std/" + module, usesReal(filepath.Join(root, "std", module+"_test.xo"))})
 	}
 	dirs, _ := filepath.Glob(filepath.Join(root, "internal", "stdtest", "testdata", "corpus", module+"*"))
 	for _, d := range dirs {

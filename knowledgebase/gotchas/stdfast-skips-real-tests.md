@@ -1,6 +1,6 @@
 # The stdfast gate step skips std tests that need --real
 
-Status: Observed 2026-11-22 (task #739).
+Status: Observed 2026-11-22 (task #739); fixed by task #750.
 
 ## Symptom
 
@@ -20,10 +20,17 @@ Linux. `stdproven race` skipped them too in the same run.
 
 ## Fix
 
-Until the step passes `--real` on the pass/fail host, run the module's
-tests yourself there with a cross-built xo and say so in the report:
-`xo build --target=linux/arm64 -o XO ./compiler/xo`, stage it with
-`offload.sh --put`, and run `./xo test --real --count=1
---std-module=M` from a `git archive` of the tree (a host script that
-starts with `exec </dev/null`). Proposed tool fix: stdfast adds
-`--real` (or a second `--real` run) on the pass/fail host.
+Fixed by task #750 (2026-11-22): stdfast's runs moved to gatelib.sh
+`gate_stdfast_tests`, which adds a `--real` run (and runs the
+`--check=free,guard` pass with `--real`) whenever the plain run's
+summary says it skipped `uses` tests (`gate_stdfast_real`;
+`XO_GATE_STDFAST_REAL=0` turns it off). On the Mac the pty module then
+reads `stdfast pty --real: ok: 21 passed`. stdproven race's
+`usesReal` now matches any `uses` header (it matched only a
+parenthesized list naming net, so `uses proc` tests ran without
+--real). gatesteps_test.sh and TestRaceRunsRealNet hold both.
+
+Still open: stdfast covers only modules off compiler/xo's closure
+(gatelib `gate_stdfast_mods`), so a change to std/native/llrt alone
+(ptyos.xo, proc.xo) runs no module tests at all; prove such a change
+with the module's `--real` tests on host 2 by hand, as for #739.
