@@ -6539,11 +6539,15 @@ fn conn_deadline(cn: Int, which: Int, clock: Clock, t: Time?) uses clock {
       let d = (at - clock.now()).nanos()
       if !fxrec.replaying() {
         netconn.set_deadline(cn, which, true, d)
+      } else {
+        netconn.fx_deadline_set(cn, which, true)
       }
     }
     None => {
       if !fxrec.replaying() {
         netconn.set_deadline(cn, which, false, 0)
+      } else {
+        netconn.fx_deadline_set(cn, which, false)
       }
     }
   }

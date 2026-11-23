@@ -13,11 +13,11 @@
 // ticket keys, and a ticket's session resumed (an abbreviated handshake)
 // under Go's checks; the keys and their sealing are tlsticket.xo's.
 // Error texts and alerts are crypto/tls's.
+use native/llrt/fxrec
 use native/llrt/asn1
 use native/llrt/ct
 use native/llrt/ed25519
 use native/llrt/nistec
-use native/llrt/rand
 use native/llrt/rsa
 use native/llrt/sha256
 use native/llrt/tls12
@@ -987,7 +987,7 @@ fn client_hello(var s: Server, msg: Bytes) {
     fail(s, tls12.ALERT_ILLEGAL_PARAMETER, "tls: client does not support uncompressed connections")
     return
   }
-  var sr = if cf.random.len() == 32 { cf.random } else { rand.next_bytes(32) }
+  var sr = if cf.random.len() == 32 { cf.random } else { fxrec.rand_bytes(32) }
   if cf.max13 {
     sr = cat2(sr[0..24], b"DOWNGRD\x01")
   }
@@ -1191,7 +1191,7 @@ fn resume_session(var s: Server, h: Hello, st: tlsticket.State) {
 fn new_ticket(s: Server) -> Bytes {
   let created = if s.resumed { s.created } else { s.conf.now }
   let state = tlsticket.state(0x0303, s.suite, created, s.master, s.ems, s.group)
-  let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { rand.next_bytes(16) }
+  let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { fxrec.rand_bytes(16) }
   let t = tlsticket.seal(s.conf.ticket_keys[0], state, iv)
   tls12.message(tls12.HS_NEW_SESSION_TICKET, asn1.cat([tls12.u16(0), tls12.u16(0), tls12.vec16(t)]))
 }

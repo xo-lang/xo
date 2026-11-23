@@ -11,6 +11,7 @@
 // client certificate when one is requested, KeyUpdate. Error texts are
 // Go's.
 use std/hpke
+use native/llrt/fxrec
 use native/llrt/asn1
 use native/llrt/ct
 use native/llrt/hkdf
@@ -18,7 +19,6 @@ use native/llrt/hmac
 use native/llrt/mlkem
 use native/llrt/nistec
 use native/llrt/process
-use native/llrt/rand
 use native/llrt/sha256
 use native/llrt/tlscache
 use native/llrt/tlscert
@@ -374,9 +374,9 @@ pub fn client(cf: Conf) -> Client {
   var ch = cf.hello
   if ch.is_empty() {
     let fixed = !cf.random.is_empty()
-    c.random = if fixed { cf.random } else { rand.next_bytes(32) }
+    c.random = if fixed { cf.random } else { fxrec.rand_bytes(32) }
     // QUIC has no compatibility mode (Go's makeClientHello: no session id)
-    c.sid = if cf.quic { b"" } else if fixed { cf.sid } else { rand.next_bytes(32) }
+    c.sid = if cf.quic { b"" } else if fixed { cf.sid } else { fxrec.rand_bytes(32) }
     if cf.groups.is_empty() {
       return fail(c, ALERT_INTERNAL_ERROR, "tls: no supported elliptic curves for ECDHE")
     }
@@ -825,7 +825,7 @@ fn ech_setup(var c: Client, list: Bytes) -> Bool {
   c.ech_kdf = p.kdf.id()
   c.ech_aead = p.aead.id()
   c.inner_random = c.random
-  c.random = rand.next_bytes(32)
+  c.random = fxrec.rand_bytes(32)
   true
 }
 
@@ -2097,7 +2097,7 @@ pub fn keygen(group: Int) -> Bytes {
   if mlkem.is_hybrid(group) {
     return mlkem.hybrid_keygen_for(group)
   }
-  if group == GROUP_X25519 { rand.next_bytes(32) } else { nistec.generate(curve(group)) }
+  if group == GROUP_X25519 { fxrec.rand_bytes(32) } else { nistec.generate(curve(group)) }
 }
 
 /// The key share (public key) of the private key for the group.

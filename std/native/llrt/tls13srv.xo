@@ -10,11 +10,11 @@
 // unless the client prefers ChaCha20-Poly1305), ALPN, a certificate with
 // an RSA (PSS), ECDSA P-256 or P-384, or Ed25519 key, the compatibility
 // mode's ChangeCipherSpec, KeyUpdate. Error texts are Go's.
+use native/llrt/fxrec
 use native/llrt/asn1
 use native/llrt/ct
 use native/llrt/hkdf
 use native/llrt/mlkem
-use native/llrt/rand
 use native/llrt/sha256
 use native/llrt/tls13
 use native/llrt/tlsneg
@@ -1002,7 +1002,7 @@ fn client_hello(var s: Server, msg0: Bytes) {
   }
   s.random = s.conf.random
   if s.random.is_empty() {
-    s.random = rand.next_bytes(32)
+    s.random = fxrec.rand_bytes(32)
   }
   if !h.reneg.is_empty() {
     fail(s, ALERT_HANDSHAKE_FAILURE, "tls: initial handshake had non-empty renegotiation extension")
@@ -1148,7 +1148,7 @@ fn respond(var s: Server, h: Hello) {
   var share = b""
   var exchanged: Bytes? = None
   if hybrid {
-    let m = if s.conf.mlkem_m.len() == 32 { s.conf.mlkem_m } else { rand.next_bytes(32) }
+    let m = if s.conf.mlkem_m.len() == 32 { s.conf.mlkem_m } else { fxrec.rand_bytes(32) }
     if let Some((sec, sh)) = mlkem.hybrid_server_for(s.group, peer, priv, m) {
       share = sh
       exchanged = Some(sec)
@@ -1638,8 +1638,8 @@ fn session(s: Server, id: Bytes, hash: Int) -> tlsticket.State? {
 /// carries early_data with max_early_data_size 0xffffffff (RFC 9001
 /// 4.6.1) and its state the ALPN protocol.
 fn ticket_msg(s: Server, psk: Bytes, early: Bool = false, extra: List[Bytes] = []) -> Bytes {
-  let r = if s.conf.age_add.len() == 4 { s.conf.age_add } else { rand.next_bytes(4) }
-  let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { rand.next_bytes(16) }
+  let r = if s.conf.age_add.len() == 4 { s.conf.age_add } else { fxrec.rand_bytes(4) }
+  let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { fxrec.rand_bytes(16) }
   let st = tlsticket.state(0x0304, s.suite, s.conf.now, psk, false, 0, early: early, alpn: s.alpn, extra: extra)
   let label = tlsticket.seal(s.conf.ticket_keys[0], st, iv)
   let exts = if early { tls13.ext(EXT_EARLY_DATA, b"\xff\xff\xff\xff") } else { b"" }

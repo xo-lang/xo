@@ -549,7 +549,35 @@ fn passed(cn: Int, w: Int) -> Bool {
 const PAST = 1
 
 /// passed for another module (TLS on cn): the read or write deadline.
-pub fn deadline_passed(cn: Int, write: Bool) -> Bool { passed(cn, if write { C_WDL } else { C_RDL }) }
+pub fn deadline_passed(cn: Int, write: Bool) -> Bool {
+  let w = if write { C_WDL } else { C_RDL }
+  if ld(cn, w) == 0 {
+    return false
+  }
+  // whether a deadline the program set has passed is the clock's answer:
+  // recorded and replayed (fxrec.xo; decision 0350 stage 4). A replay's
+  // connection holds only that one is set (fx_deadline_set)
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("conn.past", "[${if write { 1 } else { 0 }}]", "")) != 0
+  }
+  let p = passed(cn, w)
+  if fxrec.recording() {
+    fxrec.add("conn.past", "[${if write { 1 } else { 0 }}]", if p { "1" } else { "0" }, "")
+  }
+  p
+}
+
+/// A replay notes that the program set (or cleared) a deadline on cn,
+/// arming nothing: which is 1 read, 2 write, 3 both (set_deadline's).
+pub fn fx_deadline_set(cn: Int, which: Int, on: Bool) {
+  let v = if on { Int.max } else { 0 }
+  if (which & 1) != 0 {
+    st(cn, C_RDL, v)
+  }
+  if (which & 2) != 0 {
+    st(cn, C_WDL, v)
+  }
+}
 
 /// The user's read (or write) deadline of connection cn (decision 0430),
 /// 0 for none or no connection: TLS on cn waits until it too.
@@ -653,7 +681,12 @@ pub fn listen(lists: Str, addr: Str) -> Int {
   if fxrec.recording() {
     // the address it got (a port 0 asks for any) goes with the outcome
     let got = if l == 0 { "" } else { str_of(ld(l, L_ADDR)) }
-    fxrec.add("net.listen", "[${fxrec.j_str(addr)}]", fxrec.j_list(if l == 0 { [] } else { [got] }, ld(ctx.cur(), ctx.C_NET_STATUS)), "")
+    if l == 0 {
+      // a failure keeps its message (Denied's address, Io's text)
+      fx_outcome("net.listen", "[${fxrec.j_str(addr)}]")
+    } else {
+      fxrec.add("net.listen", "[${fxrec.j_str(addr)}]", fxrec.j_list([got], 0), "")
+    }
   }
   l
 }
@@ -838,7 +871,7 @@ pub fn listener_accept(l: Int) -> Int {
     if fx_answer(fxrec.next("net.accept", "[${fxrec.j_str(la)}]", "")) != 0 {
       return 0
     }
-    return conn_new_mem(ctx.cur(), twrun.orphan(la, "127.0.0.1:0"))
+    return fx_stand_in_conn()
   }
   let cn = listener_accept_real(l)
   if fxrec.recording() {
@@ -988,6 +1021,30 @@ pub fn lookup_host(lists: Str, host: Str) -> List[Str] {
 /// server misbehaving"). server is "" for the system's servers or
 /// "host:port". FakeNet has no DNS: every lookup is "no such host".
 pub fn lookup_records(lists: Str, subject: Str, name: Str, qtype: Int, server: Str) -> Bytes {
+  // std/dns's lookups, recorded and replayed (fxrec.xo; decision 0350
+  // stage 4): the response or the failure; a replay asks no server
+  let fa = "[${fxrec.j_str(name)},${qtype},${fxrec.j_str(server)}]"
+  if fxrec.replaying() {
+    let r = fxrec.next("dns.records", fa, "")
+    let st = fxrec.r_read_st(r)
+    if st != 0 {
+      fail(ctx.cur(), st, fxrec.r_read_msg(r))
+      return b""
+    }
+    ok(ctx.cur())
+    return fxrec.r_read(r)
+  }
+  let m = lookup_records_real(lists, subject, name, qtype, server)
+  if fxrec.recording() {
+    let c = ctx.cur()
+    let st = ld(c, ctx.C_NET_STATUS)
+    let mm = ld(c, ctx.C_NET_MSG)
+    fxrec.add("dns.records", fa, fxrec.j_read(m, st, if st == 0 || mm == 0 { "" } else { str_of(mm) }), "")
+  }
+  m
+}
+
+fn lookup_records_real(lists: Str, subject: Str, name: Str, qtype: Int, server: Str) -> Bytes {
   let c = ctx.cur()
   if !netpolicy.admits(lists, subject.trim_suffix("."), "0") {
     fail(c, 6, subject)
@@ -1273,7 +1330,7 @@ pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, St
     if fx_answer(fxrec.next("net.dial", "[${fxrec.j_str(addr)}]", "")) != 0 {
       return 0
     }
-    return conn_new_mem(ctx.cur(), twrun.orphan("127.0.0.1:0", addr))
+    return fx_stand_in_conn()
   }
   let cn = dial_timeout_real(addr, d, timeout_tag, tr)
   if fxrec.recording() {
@@ -1640,6 +1697,28 @@ pub fn fx_stand_in_pd() -> Int {
   pd
 }
 
+/// A replay's connection (a dial's, an accept's, a datagram socket's):
+/// a connection handle on a socket of the replay's own, connected to
+/// nothing. Every read and write on it is answered from the trace
+/// before the socket is reached, and what holds, waits on, kicks or
+/// closes its poll descriptor (std/http's server and client, the TLS
+/// engines) works as on the recording's. It was an in memory end with
+/// no descriptor, which only the calls that asked first could hold.
+fn fx_stand_in_conn() -> Int {
+  let c = ctx.cur()
+  let fd = sock.socket(sock.AF_UNIX, sock.SOCK_STREAM | cloexec(), 0)
+  if fd < 0 {
+    fail(c, 4, "replay: no socket for a stand-in connection: ${err_text(0 - fd)}")
+    return 0
+  }
+  let _b = sock.nonblock(fd)
+  let cn = conn_new(c, fd, 0)
+  if cn != 0 {
+    ok(c)
+  }
+  cn
+}
+
 /// Sets the context's status and message as a network call would have
 /// (a replay of a call the prelude makes, fxrec.xo): 0 for done.
 pub fn fx_put(s: Int, msg: Str) {
@@ -1834,7 +1913,7 @@ pub fn udp_open(lists: Str, addr0: Str, dial: Bool) -> Int {
     if fx_answer(fxrec.next("udp.open", fa, "")) != 0 {
       return 0
     }
-    return conn_new_mem(ctx.cur(), twrun.orphan("127.0.0.1:0", addr0))
+    return fx_stand_in_conn()
   }
   let cn = udp_open_real(lists, addr0, dial)
   if fxrec.recording() {

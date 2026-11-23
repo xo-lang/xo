@@ -24,6 +24,7 @@
 // reached through raw memory as ed25519.xo's: `c` is the address of its
 // first word, an element takes 9 words (ES, 72 bytes) whatever L is, a
 // point three elements (X, Y, Z at +0, +ES, +2 ES; PS bytes).
+use native/llrt/fxrec
 use native/llrt/bigmod
 use native/llrt/cpu
 use native/llrt/ct
@@ -31,7 +32,6 @@ use native/llrt/heapblk
 use native/llrt/nistec_g256
 use native/llrt/nistec_gtab
 use native/llrt/raw
-use native/llrt/rand
 use native/llrt/sha256
 use native/rt
 
@@ -3125,7 +3125,7 @@ fn encode(c: Int, x: Int, y: Int) -> Bytes {
 /// the order's 521 (Go's randomPoint and ECDSA nonces: excess bits off,
 /// so a candidate is below n half the time, not once in 128).
 fn random_scalar(curve: Int) -> Bytes {
-  let b = rand.next_bytes(size(curve))
+  let b = fxrec.rand_bytes(size(curve))
   if curve != P521 {
     return b
   }
@@ -3239,7 +3239,7 @@ fn hash_int(c: Int, e: Int, hash: Bytes, curve: Int) {
 /// The DER signature (r, s) of hash by the private key priv (a scalar in
 /// [1, n); empty otherwise), its nonce hedged with fresh bytes from the
 /// system's generator (sign_hedged).
-pub fn sign(curve: Int, priv: Bytes, hash: Bytes) -> Bytes { sign_hedged(curve, priv, hash, rand.next_bytes(size(curve))) }
+pub fn sign(curve: Int, priv: Bytes, hash: Bytes) -> Bytes { sign_hedged(curve, priv, hash, fxrec.rand_bytes(size(curve))) }
 
 // The hedged nonce of Go's crypto/internal/fips140/ecdsa (Sign, newDRBG,
 // Generate; decision 0285): an HMAC_DRBG over SHA-512 (SP 800-90A)

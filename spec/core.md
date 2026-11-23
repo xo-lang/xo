@@ -4421,15 +4421,20 @@ call and its result, plus scheduler decisions.
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). std/http's server and client are
-  recorded by their connections' reads and writes (the plaintext, over
-  TLS) with the outcome of each TLS handshake, over HTTP/1.1 and
+  recorded by their connections' reads and writes, over HTTP/1.1 and
   HTTP/2, and the signal that stops a program (SIGINT, SIGTERM) by its
   place, so a server recorded until it is stopped and a client's
-  exchanges replay offline, with no handshake. Not in a replay: what a
-  handshake negotiated beyond its version and protocol (`tls_state` is
-  empty there). The recorder's own variables (`XO_RECORD`,
-  `XO_REPLAY`) are not in the program's environment nor a child's. Not
-  yet: std/tls's own connections, std/pty, std/dns's record lookups,
+  exchanges replay offline. TLS (std/tls's connections and std/http's)
+  is recorded below its engine (owner 2026-11-23): the connection's raw
+  bytes and the entropy the engine drew, so a replay runs the real
+  handshake and record layer and holds the recorded session
+  (`tls_state`, the peer's certificates, exporters, a verify hook's
+  calls and a resumed session are the recording's). Such a trace holds
+  the session's randomness: with it the recorded bytes decrypt, so
+  treat it as the plaintext it carries. std/dns's lookups are recorded.
+  The recorder's own variables (`XO_RECORD`, `XO_REPLAY`) are not in
+  the program's environment nor a child's. Not yet: std/pty, the
+  timing of an HTTP client's idle pings, the events of a client trace,
   and what a child writes to the standard output it inherits (it is in
   the recording's output, not in a replay's).
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner

@@ -9,7 +9,6 @@
 // Ints (rt.call_c2 and call_c4), and each takes exactly the 2 or 4 Ints
 // its call passes and returns an Int: on wasm the call is a call_indirect,
 // which traps on any other shape (decision 0447 R2d).
-use native/llrt/fxrec
 use native/llrt/cabi_h2
 use native/llrt/h2srv
 use native/llrt/hconn
@@ -63,40 +62,17 @@ fn srvtls_neg(t: Int, _u: Int) -> Int { tlssrv.neg_any(t) }
 fn srvtls_h2(hc: Int, t: Int) -> Int {
   // (poll.canceled reads a native context: on wasm the handshake's own
   // waits see a cancellation)
-  // recorded and replayed (fxrec.xo; decision 0350 stage 4): whether the
-  // handshake ended well, whether ALPN chose HTTP/2 and the cipher's
-  // refusal, as `hc.accept_tls`. A replay runs no handshake: the
-  // connection's plaintext passes hconn.xo's reads and writes
-  if fxrec.replaying() {
-    let l = fxrec.r_texts(fxrec.next("hc.accept_tls", "", ""))
-    hconn.set_idle(hc, false)
-    if (l.get(0) ?? "0") != "1" || (l.get(1) ?? "0") != "1" {
-      return 0
-    }
-    let c = h2srv.conn_open(l.get(2) ?? "", hconn.h2cfg_at(hc))
-    cabi_h2.h2_attach(hc, c)
-    return c
-  }
   let ok = (target.arch == TargetArch.Wasm32 || !poll.canceled()) && tlssrv.handshake(t)
   hconn.set_idle(hc, false)
   if !ok {
-    if fxrec.recording() {
-      fxrec.add("hc.accept_tls", "", fxrec.j_texts(["0", "0", ""]), "")
-    }
     return 0
   }
   if !tlssrv.alpn_h2(t) {
     let _refused = tlssrv.refuse_h1(t)
-    if fxrec.recording() {
-      fxrec.add("hc.accept_tls", "", fxrec.j_texts(["1", "0", ""]), "")
-    }
     return 0
   }
   // rejectConn: HTTP/2 needs TLS 1.2 with an AEAD suite at least
   let why = tlssrv.bad_cipher(t)
-  if fxrec.recording() {
-    fxrec.add("hc.accept_tls", "", fxrec.j_texts(["1", "1", why]), "")
-  }
   let c = h2srv.conn_open(why, hconn.h2cfg_at(hc))
   cabi_h2.h2_attach(hc, c)
   c

@@ -7,6 +7,7 @@
 // calls this file. On macOS with the system's roots the Security
 // framework verifies, as Go's (tlscert.apple_trust). Windows and Linux
 // are UNTESTED.
+use native/llrt/fxrec
 use native/llrt/atexit
 use native/llrt/hconn
 use native/llrt/heapblk
@@ -675,6 +676,29 @@ fn flush(var c: Conn) -> Bool {
 
 /// Sends b, the bytes flush took: whether they all went.
 fn send_all(var c: Conn, b: Bytes) -> Bool {
+  if b.len() == 0 {
+    return true
+  }
+  // the raw bytes of a TLS connection are recorded and replayed below
+  // the engine (fxrec.xo; decision 0350 stage 4): a replay runs the
+  // real handshake and record layer on the recording's input, with the
+  // recording's entropy (fxrec.rand_bytes), so the session it holds is
+  // the recorded one. A write's outcome is `tls.out`.
+  if fxrec.replaying() {
+    let st = fxrec.r_int(fxrec.next("tls.out", "[${b.len()}]", ""))
+    if st != 0 {
+      c.status = st
+    }
+    return st == 0
+  }
+  let ok = send_all_real(c, b)
+  if fxrec.recording() {
+    fxrec.add("tls.out", "[${b.len()}]", if ok { "0" } else { "${if c.status == 0 { CC_ERR } else { c.status }}" }, "")
+  }
+  ok
+}
+
+fn send_all_real(var c: Conn, b: Bytes) -> Bool {
   let n = b.len()
   if n == 0 {
     return true
@@ -717,6 +741,42 @@ fn send_all(var c: Conn, b: Bytes) -> Bool {
 /// Reads what the server sent into the client: false when the input
 /// ended or a wait failed.
 fn fill(var c: Conn) -> Bool {
+  // a raw read is `tls.in`: the bytes, the end (1) or the failure
+  // (100 + its status)
+  if fxrec.replaying() {
+    let r = fxrec.next("tls.in", "", "")
+    let st = fxrec.r_read_st(r)
+    if st == 0 {
+      let got = fxrec.r_read(r)
+      note_first(c, got)
+      take_in(c, got)
+      return true
+    }
+    if st == 1 {
+      c.eof = true
+    } else {
+      c.status = st - 100
+    }
+    return false
+  }
+  let ok = fill_real(c)
+  if fxrec.recording() && !ok {
+    fxrec.add("tls.in", "", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
+  }
+  ok
+}
+
+/// The first five bytes a connection got (a plain HTTP answer is told
+/// from a TLS record by them).
+fn note_first(var c: Conn, got: Bytes) {
+  let r = got.len()
+  if c.first.len() < 5 {
+    let k = if 5 - c.first.len() < r { 5 - c.first.len() } else { r }
+    c.first = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(5), c.first, 0, c.first.len(), 0), got, 0, k, 0).bytes()
+  }
+}
+
+fn fill_real(var c: Conn) -> Bool {
   if target.arch == TargetArch.Wasm32 {
     // 16,352: a Bytes of n bytes takes n + 24 of a block, so this fills the 16 KiB class (16,376); 16,384 took the 32 KiB one (decision 0506)
     let buf = raw.bytes_buf(16352)
@@ -750,6 +810,9 @@ fn fill(var c: Conn) -> Bool {
       if c.first.len() < 5 {
         let k = if 5 - c.first.len() < r { 5 - c.first.len() } else { r }
         c.first = rt.rs_append_bytes(rt.rs_append_bytes(rt.rs_with_cap(5), c.first, 0, c.first.len(), 0), got, 0, k, 0).bytes()
+      }
+      if fxrec.recording() {
+        fxrec.add("tls.in", "", fxrec.j_read(got, 0, ""), "")
       }
       take_in(c, got)
       return true

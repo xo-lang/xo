@@ -465,7 +465,45 @@ means the Go backend until every effect is recorded.
     invalid argument") (TestRecordReplayNativeFsMore, its directory
     removed before the replay).
   - A failed TLS verification's certificates are part of `hc.tls`.
-- Left, from the sweeps: std/tls's own connections (tlsio's handle
+- TLS by engine replay (2026-11-23; owner, xw decision #321),
+  replacing the handshake outcomes of "TLS and HTTP/2 in std/http"
+  above (`hc.tls`, `hc.accept_tls`, removed). Recording above the
+  engines left a replay without a session: std/tls's own connections
+  crashed in a replay (13 goldens), tls_state was empty, a verify hook
+  was not called. Now the engines' raw socket I/O is recorded: tlsio.xo
+  and tlssrv.xo fill is `tls.in` (the bytes, the end, or 100 plus the
+  failure's status) and send_all `tls.out`; their entropy draws
+  through fxrec.rand_bytes (tls13, tls12, tls13srv, tls12srv, tlssrv,
+  nistec, mlkem, rsa, rsagen, and std/native tls.xo's ticket keys), so
+  a replay's handshake and record layer run on the recording's input
+  and derive the recording's keys. hclient.xo's and hconn.xo's hooks
+  apply to plain connections only (a TLS one passes through to its
+  engine). For this a replay's connection has to be a real descriptor
+  everywhere: netconn.xo's replayed dial, accept and datagram socket
+  are a socket of the replay's own connected to nothing
+  (fx_stand_in_conn), not twrun's in memory end, and hconn.conn_me's
+  replay case is gone; the server's peer address is `hc.peer`. Whether
+  a deadline the program set has passed is `conn.past` (a replay's
+  connection holds only that one is set). Measured on the Mac: of 49
+  TLS and HTTP/2 goldens 47 replay identically (jobs l1-725-q2, q3);
+  of all 870 goldens 851 (job l1-725-sweepAll, notes
+  p725/sweepAll-result.txt). The trace holds the session's randomness
+  (it held the plaintext before). Also: std/dns's lookups
+  (netconn.lookup_records `dns.records`, the hosts file `dns.hosts`,
+  the SRV order's draw), and a failed listen keeps its message
+  (TestRecordReplayNativeGoldens: ten goldens).
+- Left after the sweep of all 870 (19 differ): what a child writes to
+  an inherited standard output (cmd_inherit, proc_cmd), a Secret made
+  of a value with no variable behind it (4: a replay asks for
+  XO_REPLAY_SECRET_N, as designed), std/pty, the HTTP client's idle
+  pings and a stream window's timing (http_idle_pings, http_h2_config,
+  http_stream_body_h2), the client trace's events (2), grpc_calls (a
+  pick that never comes ready), std/sqlite's C calls (a handle passed
+  as an integer makes the argument hash differ), fair_pairs (2 million
+  picks: the recording passed 60 s), std/internal's dir_names (the
+  toolchain's own); then the default (stage 5; owner, xw decision
+  #321: linux and darwin, programs with no `use go`).
+- (The earlier list:) std/tls's own connections (tlsio's handle
   API; 13 goldens crash in a replay, and a verify hook is not called),
   a child that writes to the inherited standard output (not in a
   replay's output), std/dns's record lookups, std/pty, http's

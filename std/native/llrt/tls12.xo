@@ -11,13 +11,13 @@
 // key exchange, no renegotiation, no resumption (no session tickets, a
 // session id the server never resumes). Error texts and alerts are
 // crypto/tls's.
+use native/llrt/fxrec
 use native/llrt/aesgcm
 use native/llrt/asn1
 use native/llrt/chacha
 use native/llrt/ct
 use native/llrt/hmac
 use native/llrt/raw
-use native/llrt/rand
 use native/llrt/sha1
 use native/llrt/sha256
 use native/llrt/tls13
@@ -585,7 +585,7 @@ fn seal_cbc(k: Keys, ct: Int, data: Bytes, version: Int) -> Bytes {
   let mac = mac_cbc(k, asn1.cat([u8(ct), u16(version)]), data.len(), data, b"")
   let n = data.len() + 20
   let pad = 16 - n % 16
-  let iv = if k.iv.len() == 16 { k.iv } else { rand.next_bytes(16) }
+  let iv = if k.iv.len() == 16 { k.iv } else { fxrec.rand_bytes(16) }
   let plain = asn1.cat([data, mac, fill(pad - 1, pad)])
   let cipher = match k.cbc {
     Some(c) => c.cbc_encrypt(iv, plain)
@@ -948,8 +948,8 @@ pub fn client(cf: Conf) -> Client {
     c.random = cf.random
     c.sid = cf.random
   } else {
-    c.random = rand.next_bytes(32)
-    c.sid = rand.next_bytes(32)
+    c.random = fxrec.rand_bytes(32)
+    c.sid = fxrec.rand_bytes(32)
   }
   let ch = hello(c)
   c.tr = ch

@@ -934,3 +934,49 @@ func TestRecordReplayNativeFsMore(t *testing.T) {
 		t.Fatalf("replay: exit %d\n%srecorded:\n%s%s", code, out.String(), rec, errOut.String())
 	}
 }
+
+// TestRecordReplayNativeGoldens: programs of internal/llvm's goldens
+// that a sweep found not replaying, recorded and replayed natively
+// (task #725): the output and the exit status are the recording's.
+// std/tls's own connections (a replay runs the TLS engines on the
+// recorded bytes with the recording's entropy: owner 2026-11-23, xw
+// decision #321; they crashed in a replay before), a resumed session,
+// mutual TLS, a deadline that passes, std/http's tls_state, std/dns's
+// record lookups, a WebSocket, a listen an attenuated Net denies.
+func TestRecordReplayNativeGoldens(t *testing.T) {
+	xotool.NeedPorts(t)
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			golden, err := filepath.Abs(filepath.Join("..", "..", "internal", "llvm", "testdata", "golden", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			src := filepath.Join(dir, name)
+			if err := os.CopyFS(src, os.DirFS(golden)); err != nil {
+				t.Fatal(err)
+			}
+			setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+			chdir(t, src)
+			trace := filepath.Join(dir, name+".xotrace")
+			var out, errOut bytes.Buffer
+			code := run(t, []string{"run", "--backend=native", "--record=" + trace, "."}, &out, &errOut)
+			rec := out.String()
+			if rec == "" {
+				t.Fatalf("the recording printed nothing: exit %d\n%s", code, errOut.String())
+			}
+			out.Reset()
+			errOut.Reset()
+			if rcode := run(t, []string{"replay", trace}, &out, &errOut); rcode != code || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run") {
+				t.Fatalf("replay: exit %d (recorded %d)\n%srecorded:\n%s%s", rcode, code, out.String(), rec, errOut.String())
+			}
+		})
+	}
+}

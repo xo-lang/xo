@@ -8,11 +8,11 @@
 // J(z || c), chosen in constant time). Field arithmetic is Go's: q =
 // 3329, Barrett reduction, no branch or index on a secret; the
 // rejection sampling of the matrix A reads only the public seed.
+use native/llrt/fxrec
 use native/llrt/asn1
 use native/llrt/cpu
 use native/llrt/ct
 use native/llrt/nistec
-use native/llrt/rand
 use native/llrt/raw
 use native/llrt/sha3
 use native/llrt/x25519
@@ -451,7 +451,7 @@ pub fn public_key(seed: Bytes) -> Bytes { expand(seed, K768).ek }
 pub fn public_key_1024(seed: Bytes) -> Bytes { expand(seed, K1024).ek }
 
 /// A new seed from the system's generator.
-pub fn generate() -> Bytes { rand.next_bytes(SEED_SIZE) }
+pub fn generate() -> Bytes { fxrec.rand_bytes(SEED_SIZE) }
 
 /// K-PKE.Encrypt (FIPS 203 Algorithm 14).
 fn pke_encrypt(a: List[List[Int]], t: List[List[Int]], m: Bytes, rnd: Bytes, k: Int) -> Bytes {
@@ -635,7 +635,7 @@ pub fn hybrid_keygen_for(group: Int) -> Bytes {
   } else if group == GROUP_SECP384R1_MLKEM1024 {
     nistec.generate(nistec.P384)
   } else {
-    rand.next_bytes(32)
+    fxrec.rand_bytes(32)
   }
   asn1.cat([generate(), e])
 }

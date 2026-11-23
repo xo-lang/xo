@@ -161,7 +161,8 @@ pub fn fill(c: Int) -> Int {
   // recorded and replayed (fxrec.xo; decision 0350 stage 4): the bytes
   // this read added (decrypted, on TLS) and its outcome, as `hc.fill`;
   // a replay reads no socket (its descriptor is a stand-in, start)
-  if fxrec.replaying() {
+  let plain = ld(c, C_TLS) == 0
+  if plain && fxrec.replaying() {
     let r = fxrec.next("hc.fill", "", "")
     let b = fxrec.r_read(r)
     let k = if b.len() > cap - n { cap - n } else { b.len() }
@@ -175,7 +176,7 @@ pub fn fill(c: Int) -> Int {
     return code
   }
   let res = fill_tail(c, p, n, cap)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     let got = ld(c, C_N) - n
     fxrec.add("hc.fill", "", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, res, ""), "")
   }
@@ -245,11 +246,12 @@ fn fill_plain(c: Int, fd: Int, p: Int, n: Int, cap: Int) -> Int {
 /// buffer: the count, 0 at the end of input, or minus the failure (CC_*).
 /// Not on wasm (take_exact's caller checks).
 fn recv_at(c: Int, p: Int, room: Int) -> Int {
-  if fxrec.replaying() {
+  let plain = ld(c, C_TLS) == 0
+  if plain && fxrec.replaying() {
     return fx_read("hc.recv", p, room)
   }
   let res = recv_at_real(c, p, room)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fx_keep("hc.recv", p, room, res)
   }
   res
@@ -385,11 +387,12 @@ fn fill_wasm(c: Int) -> Int {
 /// Writes the n bytes at p on connection c: CC_OK or the failure.
 pub fn send(c: Int, p: Int, n: Int) -> Int {
   // the write's outcome is recorded (`hc.send`); a replay writes nothing
-  if fxrec.replaying() {
+  let plain = ld(c, C_TLS) == 0
+  if plain && fxrec.replaying() {
     return fxrec.r_int(fxrec.next("hc.send", "[${n}]", ""))
   }
   let res = send_real(c, p, n)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fxrec.add("hc.send", "[${n}]", "${res}", "")
   }
   res
@@ -700,7 +703,8 @@ pub fn read_direct(r: rthttp.CResp, p: Int, n: Int) -> Int {
   if rt.mem_load(c, C_EOF, 4) != 0 {
     return 0
   }
-  if fxrec.replaying() {
+  let plain = ld(c, C_TLS) == 0
+  if plain && fxrec.replaying() {
     let k = fx_read("hc.direct", p, n)
     if k == 0 {
       rt.mem_store(c, C_EOF, 1, 4)
@@ -708,7 +712,7 @@ pub fn read_direct(r: rthttp.CResp, p: Int, n: Int) -> Int {
     return k
   }
   let res = read_direct_real(r, p, n)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fx_keep("hc.direct", p, n, res)
   }
   res
@@ -2162,7 +2166,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
   // the record (or the HTTP/2 connection) keeps the net.Conn; a replay's
   // is netconn's stand-in with no socket, so the descriptor the record
   // holds, waits on and closes is one of its own, never read or written
-  let pd = if fxrec.replaying() { netconn.fx_stand_in_pd() } else { ld(cna, 16) }
+  let pd = ld(cna, 16)
   let c = r + R_C
   st(c, C_PD, pd)
   rt.mem_store(c, C_FD, rt.mem_load(pd, 8, 4), 4)
@@ -2190,39 +2194,11 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     // the TLS handshake (tlsio.xo): its failures are
     // Protocol errors with crypto/tls's texts, or Timeout and Canceled
     trace(tr, TR_TLS_START, "")
-    // recorded and replayed (fxrec.xo; decision 0350 stage 4): the
-    // handshake's outcome, the version and the protocol ALPN chose, as
-    // `hc.tls`. A replay runs no handshake and holds no session: the
-    // connection's bytes pass fill and send, above the TLS layer
-    var started = tlsio.Start{status: CC_ERR, conn: 0, kind: 0, msg: ""}
-    var tver = ""
-    var talpn = ""
-    if fxrec.replaying() {
-      let l = fxrec.r_texts(fxrec.next("hc.tls", "[${fxrec.j_str(tls_host)}]", ""))
-      let num = fn(k: Int) -> Int { fxrec.r_int(l.get(k) ?? "0") }
-      // the failure's certificates (public) follow the nine fields
-      var certs: List[Bytes] = []
-      for k in 9..l.len() {
-        certs.push(l[k].bytes())
-      }
-      started = tlsio.Start{status: num(0), conn: 0, kind: num(1), msg: l.get(2) ?? "", why: tlsneg.Failure{verify: num(5) != 0, code: num(6), hint: l.get(7) ?? "", host: l.get(8) ?? "", certs: certs}}
-      tver = l.get(3) ?? ""
-      talpn = l.get(4) ?? ""
-    } else {
-      started = if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
-      if started.status == CC_OK {
-        tver = tlsio.version_of(started.conn)
-        talpn = tlsio.alpn_of(started.conn)
-      }
-      if fxrec.recording() {
-        let w = started.why
-        var fields = ["${started.status}", "${started.kind}", started.msg, tver, talpn, if w.verify { "1" } else { "0" }, "${w.code}", w.hint, w.host]
-        for der in w.certs {
-          fields.push(rt.rs_append_bytes("", der, 0, der.len(), 0))
-        }
-        fxrec.add("hc.tls", "[${fxrec.j_str(tls_host)}]", fxrec.j_texts(fields), "")
-      }
-    }
+    // a replay runs the handshake too, on the recording's bytes and
+    // entropy (tlsio.xo: tls.in, tls.out, fxrec.rand_bytes)
+    let started = if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
+    let tver = if started.status == CC_OK { tlsio.version_of(started.conn) } else { "" }
+    let talpn = if started.status == CC_OK { tlsio.alpn_of(started.conn) } else { "" }
     trace_tls(tr, started, tver, talpn)
     let ts = started.status
     let tmsg = started.msg
@@ -2245,7 +2221,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       return
     }
     st(c, C_TLS, t)
-    if (if t == 0 { talpn == "h2" } else { tlsio.alpn_h2(t) }) {
+    if tlsio.alpn_h2(t) {
       trace(tr, TR_GOT_CONN, "0\u{1}0\u{1}0")
       // the connection takes over the net.Conn and the ccon
       let pc = conn_new(cna, c, roots, raw.data(key), key.len(), cfg)

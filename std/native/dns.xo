@@ -5,6 +5,7 @@
 use std/dns
 use native/rt
 use native/llrt/netconn
+use native/llrt/fxrec
 use native/llrt/netwasi
 use native/llrt/dns as ldns
 
@@ -49,7 +50,35 @@ fn malformed(name: Str) -> NetErr {
 }
 
 /// A random Int in 0..n (Go's randIntn), n > 0.
-fn rand_below(n: Int) -> Int { if target.arch == TargetArch.Wasm32 { (rt.wasi_rand_u64() & 0xffffffff) % n } else { ldns.random32() % n } }
+fn rand_below(n: Int) -> Int {
+  if target.arch == TargetArch.Wasm32 {
+    return (rt.wasi_rand_u64() & 0xffffffff) % n
+  }
+  if fxrec.recording() || fxrec.replaying() {
+    // the order it gives SRV records is the program's to see: recorded
+    let b = fxrec.rand_bytes(4)
+    return (Int(b[0]) * 16777216 + Int(b[1]) * 65536 + Int(b[2]) * 256 + Int(b[3])) % n
+  }
+  ldns.random32() % n
+}
+
+/// The hosts file's text for a lookup, recorded and replayed (fxrec.xo;
+/// decision 0350 stage 4): a replay answers from the recording's file,
+/// not this machine's.
+fn hosts_fx() -> Bytes? {
+  if fxrec.replaying() {
+    let r = fxrec.next("dns.hosts", "", "")
+    if fxrec.r_read_st(r) != 0 {
+      return None
+    }
+    return Some(fxrec.r_read(r))
+  }
+  let h = ldns.hosts_text_now()
+  if fxrec.recording() {
+    fxrec.add("dns.hosts", "", fxrec.j_read(h ?? b"", if h.is_none() { 1 } else { 0 }, ""), "")
+  }
+  h
+}
 
 fn resolver_lookup_mx(r: dns.Resolver, n: Net, name: Str) -> List[dns.Mx] ! NetErr uses net.dial {
   let (m, xs) = records(n, r, name, name, ldns.TYPE_MX)?
@@ -205,7 +234,7 @@ fn resolver_lookup_addr(r: dns.Resolver, n: Net, ip: Str) -> List[Str] ! NetErr 
     None => return Err(NetErr.Io(msg: "lookup ${ip}: unrecognized address"))
   }
   let key = unmap(a.ip)
-  let names = if target.arch == TargetArch.Wasm32 { netwasi.hosts_names(key) } else { ldns.hosts_names(key) }
+  let names = if target.arch == TargetArch.Wasm32 { netwasi.hosts_names(key) } else { ldns.hosts_names_in(hosts_fx(), key) }
   if !names.is_empty() {
     return Ok(names)
   }
@@ -251,7 +280,7 @@ fn resolver_lookup_ns(r: dns.Resolver, n: Net, name: Str) -> List[Str] ! NetErr 
 /// list in turn, which differs only when a later name of the list
 /// answers A and an earlier one only AAAA or CNAME.
 fn resolver_lookup_cname(r: dns.Resolver, n: Net, host: Str) -> Str ! NetErr uses net.dial {
-  let files = if target.arch == TargetArch.Wasm32 { netwasi.hosts_canonical(host) } else { ldns.hosts_canonical(host) }
+  let files = if target.arch == TargetArch.Wasm32 { netwasi.hosts_canonical(host) } else { ldns.hosts_canonical_in(hosts_fx(), host) }
   if files != "" {
     return Ok(files)
   }
@@ -299,7 +328,7 @@ fn resolver_lookup_host(r: dns.Resolver, n: Net, host: Str) -> List[Str] ! NetEr
   if !ldns.parse_addr(host).is_none() {
     return Ok([host])
   }
-  let files = if target.arch == TargetArch.Wasm32 { netwasi.hosts_addrs(host) } else { ldns.hosts_addrs(host) }
+  let files = if target.arch == TargetArch.Wasm32 { netwasi.hosts_addrs(host) } else { ldns.hosts_addrs_in(hosts_fx(), host) }
   if !files.is_empty() {
     return Ok(files.map(fn(a) { ldns.ntop(a.ip) }))
   }

@@ -8,8 +8,8 @@
 // testing and the gcd are variable time on candidates that are discarded
 // or public; the key's secrecy rests on the private exponent's operations
 // in bigmod, as in Go.
+use native/llrt/fxrec
 use native/llrt/bigmod
-use native/llrt/rand
 use native/llrt/rsa
 
 /// The first 255 odd primes (Go's table: the product of any three fits in
@@ -212,7 +212,7 @@ pub fn is_prime(w: List[Int], ps: List[Int]) -> Bool uses rand {
   let nb = (bits + 7) / 8
   var left = rounds(bits)
   while true {
-    let b = limbs_masked(rand.next_bytes(nb), nb * 8 - bits)
+    let b = limbs_masked(fxrec.rand_bytes(nb), nb * 8 - bits)
     // 1 < b < w - 1
     if !bigmod.less([1], b) || !bigmod.less(b, wm1) {
       continue

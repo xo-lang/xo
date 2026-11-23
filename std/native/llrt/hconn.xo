@@ -199,9 +199,7 @@ pub fn conn_pd(hc: Int) -> Int { ld(ld(hc, HC_CONN), CN_PD) }
 /// http.server on an in memory listener serves (task #120), read and
 /// written through twrun instead of a poll descriptor.
 pub fn conn_me(hc: Int) -> Int {
-  // a replay's connection is an in memory end too, with no test world
-  // (netconn.xo's stand-in for the recording's socket; fxrec.xo)
-  if target.arch == TargetArch.Wasm32 || (!twflags.on() && !fxrec.replaying()) {
+  if target.arch == TargetArch.Wasm32 || !twflags.on() {
     return 0
   }
   ld(ld(hc, HC_CONN), CN_MEM)
@@ -420,9 +418,10 @@ pub fn park_ready(h: rthttp.HConn, h2: Bool = false) -> Bool {
   }
   let hc = rec(h)
   let s = ld(hc, HC_SRV)
-  if fxrec.recording() {
-    // a recorded connection keeps its task: a replay's stand-in cannot
-    // park (below), and the two runs must have the same tasks
+  if fxrec.recording() || fxrec.replaying() {
+    // a recorded connection keeps its task, and so does its replay's:
+    // parking depends on what the socket holds now and on a timer, and
+    // the two runs must have the same tasks
     return false
   }
   if s == 0 || (ld(hc, HC_H2) != 0 && !h2) || ld(hc, HC_PEEK) != 0 || stopping_at(s) || poll.canceled() || conn_me(hc) != 0 {
@@ -519,7 +518,8 @@ pub fn note_done(h: rthttp.HConn) { st(rec(h), HC_TEND, sysio.mono_ns()) }
 /// its end (0), a failure (-1) or a passed deadline (-2), as the effect
 /// `hc.read`; a replay reads no socket.
 fn recv_raw(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
-  if fxrec.replaying() {
+  let plain = ld(hc, HC_TLS) == 0
+  if plain && fxrec.replaying() {
     let r = fxrec.next("hc.read", "[${cap}]", "")
     let st = fxrec.r_read_st(r)
     if st != 0 {
@@ -532,7 +532,7 @@ fn recv_raw(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
     return n
   }
   let r = recv_raw_real(hc, p, cap, idle, deadline)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fxrec.add("hc.read", "[${cap}]", fxrec.j_read(if r > 0 { raw.str_at(p, r).bytes() } else { b"" }, if r < 0 { 0 - r } else { 0 }, ""), "")
   }
   r
@@ -614,11 +614,12 @@ fn recv_raw_real(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
 pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
   // the write's outcome is recorded (`hc.write`, the byte count its
   // argument); a replay writes nothing
-  if fxrec.replaying() {
+  let plain = ld(rec(h), HC_TLS) == 0
+  if plain && fxrec.replaying() {
     return fxrec.r_int(fxrec.next("hc.write", "[${n}]", "")) == 0
   }
   let ok = send_at_real(h, p, n)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fxrec.add("hc.write", "[${n}]", if ok { "0" } else { "-1" }, "")
   }
   ok
@@ -669,11 +670,12 @@ fn send_at_real(h: rthttp.HConn, p: Int, n: Int) -> Bool {
 /// or the task was canceled. On TLS the record flush waits with it
 /// (TO_SET_DEADLINE, as recv_until).
 pub fn send_until(h: rthttp.HConn, p: Int, n: Int, deadline: Int) -> Int {
-  if fxrec.replaying() {
+  let plain = ld(rec(h), HC_TLS) == 0
+  if plain && fxrec.replaying() {
     return fxrec.r_int(fxrec.next("hc.write", "[${n}]", ""))
   }
   let r = send_until_real(h, p, n, deadline)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fxrec.add("hc.write", "[${n}]", "${r}", "")
   }
   r
@@ -829,7 +831,8 @@ pub fn h2_read(h: rthttp.HConn, p: Int, cap: Int) -> Int {
   }
   // recorded and replayed as recv_raw's reads (`hc.h2read`): the bytes,
   // the end, a failure, or nothing there now (-2)
-  if fxrec.replaying() {
+  let plain = ld(hc, HC_TLS) == 0
+  if plain && fxrec.replaying() {
     let r = fxrec.next("hc.h2read", "[${cap}]", "")
     let st = fxrec.r_read_st(r)
     if st != 0 {
@@ -842,7 +845,7 @@ pub fn h2_read(h: rthttp.HConn, p: Int, cap: Int) -> Int {
     return n
   }
   let got = h2_read_io(hc, p, cap)
-  if fxrec.recording() {
+  if plain && fxrec.recording() {
     fxrec.add("hc.h2read", "[${cap}]", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, if got < 0 { 0 - got } else { 0 }, ""), "")
   }
   got

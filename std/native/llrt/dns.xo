@@ -294,6 +294,10 @@ fn hosts_path() -> Str {
 }
 
 /// The bytes of the hosts file from its cache, or None (no file).
+/// The hosts file's text now, none when it does not read (std/native
+/// dns.xo records it for std/dns's lookups).
+pub fn hosts_text_now() -> Bytes? { hosts_text() }
+
 fn hosts_text() -> Bytes? {
   let path = hosts_path()
   word_lock(rt.static_word(W_HOSTS_LOCK))

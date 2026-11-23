@@ -23,6 +23,7 @@
 //
 // The Windows arms are UNTESTED on windows: written on macOS and checked
 // by the cross build only.
+use native/llrt/fxrec
 use native/llrt/heapblk
 use native/llrt/layout
 use std/task
@@ -708,7 +709,17 @@ pub fn hc_new(s: rthttp.Srv, c: ServerConn) -> rthttp.HConn {
   } else if me != 0 {
     hconn.set_ip(hc, addr_ip(twrun.me_addr(me, true)))
   } else {
-    hconn.set_ip(hc, hconn.peer_ip(rt.mem_load(pd, 8, 4)))
+    // the peer's address is the recording's (fxrec.xo; decision 0350
+    // stage 4): a replay's socket has no peer
+    if fxrec.replaying() {
+      hconn.set_ip(hc, fxrec.r_str(fxrec.next("hc.peer", "", "")))
+    } else {
+      let ip = hconn.peer_ip(rt.mem_load(pd, 8, 4))
+      if fxrec.recording() {
+        fxrec.add("hc.peer", "", fxrec.j_str(ip), "")
+      }
+      hconn.set_ip(hc, ip)
+    }
   }
   hconn.lock(a)
   let first = ld(a, hconn.SR_CONNS)

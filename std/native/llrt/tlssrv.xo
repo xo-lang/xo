@@ -10,12 +10,12 @@
 // tickets (Go's server sends them; Mbed's path does) and client
 // certificates (never asked for, as Go's default). Windows and Linux
 // are UNTESTED.
+use native/llrt/fxrec
 use native/llrt/ed25519
 use native/llrt/heapblk
 use native/llrt/netwasi
 use native/llrt/nistec
 use native/llrt/poll
-use native/llrt/rand
 use native/llrt/raw
 use native/llrt/rc
 use native/llrt/rsa
@@ -477,7 +477,7 @@ pub fn conn(h: Int, pd: Int) -> Int {
     return 0
   }
   let now = sysio.real_ns() / 1000000000
-  let keys = tlsticket.rotate(st.keys, now, rand.next_bytes(32))
+  let keys = tlsticket.rotate(st.keys, now, fxrec.rand_bytes(32))
   if keys.len() != st.keys.len() || keys[0].created != st.keys[0].created {
     st.keys = keys
     put(h, rt.any_of(st))
@@ -628,7 +628,7 @@ pub fn handshake(t: Int) -> Bool {
           if target.arch == TargetArch.Wasm32 {
             let _w = netwasi.hc_send(c.pd, raw.bytes_addr(msg), msg.len(), 0)
             raw.alive(msg)
-          } else if poll.pd_begin(c.pd) {
+          } else if !fxrec.replaying() && poll.pd_begin(c.pd) {
             let _w = sock.send(rt.mem_load(c.pd, 8, 4), raw.bytes_addr(msg), msg.len(), NOSIGNAL)
             poll.pd_end(c.pd)
           }
@@ -1024,6 +1024,26 @@ fn flush(var c: Conn) -> Bool {
 
 /// Sends b, the bytes flush took: whether they all went.
 fn send_all(var c: Conn, b: Bytes) -> Bool {
+  if b.len() == 0 {
+    return true
+  }
+  // as tlsio.xo's: the raw bytes are recorded and replayed below the
+  // engine (`tls.out`, `tls.in`)
+  if fxrec.replaying() {
+    let st = fxrec.r_int(fxrec.next("tls.out", "[${b.len()}]", ""))
+    if st != 0 {
+      c.status = st
+    }
+    return st == 0
+  }
+  let ok = send_all_real(c, b)
+  if fxrec.recording() {
+    fxrec.add("tls.out", "[${b.len()}]", if ok { "0" } else { "${if c.status == 0 { CC_ERR } else { c.status }}" }, "")
+  }
+  ok
+}
+
+fn send_all_real(var c: Conn, b: Bytes) -> Bool {
   let n = b.len()
   if n == 0 {
     return true
@@ -1074,6 +1094,29 @@ fn send_all(var c: Conn, b: Bytes) -> Bool {
 /// Reads what the client sent into the server: false when the input
 /// ended, a wait failed, or (nb) nothing is there (status -2).
 fn fill(var c: Conn, nb: Bool) -> Bool {
+  if fxrec.replaying() {
+    let r = fxrec.next("tls.in", "[${if nb { 1 } else { 0 }}]", "")
+    let st = fxrec.r_read_st(r)
+    if st == 0 {
+      let got = fxrec.r_read(r)
+      took(c, got, got.len())
+      return true
+    }
+    if st == 1 {
+      c.eof = true
+    } else {
+      c.status = st - 100
+    }
+    return false
+  }
+  let ok = fill_real(c, nb)
+  if fxrec.recording() && !ok {
+    fxrec.add("tls.in", "[${if nb { 1 } else { 0 }}]", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
+  }
+  ok
+}
+
+fn fill_real(var c: Conn, nb: Bool) -> Bool {
   if target.arch == TargetArch.Wasm32 {
     return fill_wasm(c, nb)
   }
@@ -1093,6 +1136,9 @@ fn fill(var c: Conn, nb: Bool) -> Bool {
   while true {
     let r = sock.read(fd, raw.bytes_addr(buf), 16352)
     if r > 0 {
+      if fxrec.recording() {
+        fxrec.add("tls.in", "[${if nb { 1 } else { 0 }}]", fxrec.j_read(raw.str_at(raw.bytes_addr(buf), r).bytes(), 0, ""), "")
+      }
       took(c, buf, r)
       ok = true
       break

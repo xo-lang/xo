@@ -5,6 +5,7 @@ use std/crypto
 use std/tls
 use std/netip
 use std/x509
+use native/llrt/fxrec
 use native/rt
 use native/rthttp
 use native/llrt/cabi_tlsclient
@@ -19,7 +20,6 @@ use native/llrt/tlsech
 use native/llrt/tlsneg
 use native/llrt/tlsserve
 use native/llrt/tls13srv
-use native/llrt/rand
 use native/llrt/sysio
 use native/llrt/tlssrv
 use native/llrt/tlscache
@@ -109,7 +109,7 @@ fn ticket_keys(cfg: tls.ServerConfig, auto: Mutex[List[tlsticket.Key]]?) -> (Lis
   }
   let m = auto ?? return ([], false)
   (m.with(fn(var l: List[tlsticket.Key]) -> List[tlsticket.Key] {
-    l = tlsticket.rotate(l, now, rand.next_bytes(32))
+    l = tlsticket.rotate(l, now, fxrec.rand_bytes(32))
     l
   }), false)
 }
