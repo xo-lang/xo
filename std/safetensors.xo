@@ -93,16 +93,18 @@ pub fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read {
     json.Value.Object(fields) => {
       for (name, t) in fields {
         if name == "__metadata__" {
+          // the reference reads __metadata__ as a map of strings to
+          // strings and refuses anything else
           match t {
             json.Value.Object(kv) => {
               for (k, x) in kv {
                 match x {
                   json.Value.Str(s) => metadata.put(k, s)
-                  _ => {}
+                  _ => return Err(SafetensorsErr.Format(msg: "__metadata__: ${k} is not a string"))
                 }
               }
             }
-            _ => {}
+            _ => return Err(SafetensorsErr.Format(msg: "__metadata__ is not an object"))
           }
           continue
         }
@@ -112,6 +114,26 @@ pub fn load(fs: Fs, path: Str) -> File ! SafetensorsErr uses fs.read {
       }
     }
     _ => return Err(SafetensorsErr.Format(msg: "header is not an object"))
+  }
+  // As the reference's validate: the tensors, ordered by their byte
+  // ranges, cover the data from 0 to its end with no gap and no overlap
+  // (two tensors over the same bytes would let a file read as two
+  // models: Trail of Bits' 2023 audit, TOB-SFTN-1; task #788 review).
+  let order = tensors.sort_with(fn(x: Tensor, y: Tensor) -> Ordering {
+    match x.offset.cmp(y.offset) {
+      Ordering.Equal => x.size.cmp(y.size)
+      o => o
+    }
+  })
+  var end = 0
+  for t in order {
+    if t.offset != end {
+      return Err(SafetensorsErr.Format(msg: "${t.name}: bytes from ${t.offset}, the tensors before it end at ${end}"))
+    }
+    end = t.offset + t.size
+  }
+  if end != data.len() {
+    return Err(SafetensorsErr.Format(msg: "the tensors end at ${end}, the data at ${data.len()}"))
   }
   Ok(File{tensors: tensors, metadata: metadata, index: index, data: data, path: path, start: 8 + n})
 }
@@ -141,8 +163,8 @@ fn tensor_of(name: Str, t: json.Value, limit: Int) -> Tensor ! SafetensorsErr {
   }
   let (a, b) = match t.get("data_offsets") {
     Some(json.Value.List(o)) => {
-      match (o.get(0), o.get(1)) {
-        (Some(json.Value.Int(x)), Some(json.Value.Int(y))) => (x, y)
+      match (o.len(), o.get(0), o.get(1)) {
+        (2, Some(json.Value.Int(x)), Some(json.Value.Int(y))) => (x, y)
         _ => return Err(SafetensorsErr.Format(msg: "${name}: data_offsets"))
       }
     }

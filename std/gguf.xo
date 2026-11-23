@@ -190,27 +190,46 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
   if ntensors < 0 || nkv < 0 || ntensors > r.len() || nkv > r.len() {
     return Err(GgufErr.Format(msg: "counts ${ntensors} and ${nkv} out of range"))
   }
+  // ggml's gguf.cpp refuses what follows (an empty or repeated key or
+  // tensor name, an alignment not a uint32 power of two, more than 4
+  // dimensions, a name of 64 bytes or more, a row not a whole number of
+  // blocks, a tensor not at the offset the ones before it end at): a
+  // file this module loads, ggml loads the same way
   var metadata: Map[Str, Value] = {}
   for _ in 0..nkv {
     let key = c.text("a key")?
     let kind = c.int(4, "a key")?
+    if key.is_empty() {
+      return Err(GgufErr.Format(msg: "an empty key"))
+    }
+    if metadata.contains(key) {
+      return Err(GgufErr.Format(msg: "key ${key} twice"))
+    }
+    if key == "general.alignment" && kind != 4 {
+      return Err(GgufErr.Format(msg: "general.alignment of value type ${kind} (4, uint32, is read)"))
+    }
     metadata.put(key, c.value(kind, 0)?)
   }
   let alignment = match metadata.get("general.alignment") {
     Some(Value.Int(a)) => a
     _ => 32
   }
-  // past the file's length no tensor fits, and c.at + alignment could
-  // pass Int (a hostile file's numbers)
-  if alignment <= 0 || alignment > r.len() {
-    return Err(GgufErr.Format(msg: "alignment ${alignment}"))
+  // a uint32, so c.at + alignment fits Int
+  if alignment <= 0 || alignment & (alignment - 1) != 0 {
+    return Err(GgufErr.Format(msg: "alignment ${alignment} is not a power of two"))
   }
   var tensors: List[Tensor] = []
   var index: Map[Str, Int] = {}
   for _ in 0..ntensors {
     let name = c.text("a tensor's name")?
+    if name.len() >= 64 {
+      return Err(GgufErr.Format(msg: "a tensor name of ${name.len()} bytes (63 at most)"))
+    }
+    if index.contains(name) {
+      return Err(GgufErr.Format(msg: "tensor ${name} twice"))
+    }
     let nd = c.int(4, "a tensor")?
-    if nd > 8 {
+    if nd > 4 {
       return Err(GgufErr.Format(msg: "${name}: ${nd} dimensions"))
     }
     var shape: List[Int] = []
@@ -231,23 +250,37 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
     index.put(name, tensors.len())
     tensors.push(Tensor{name: name, kind: kind, shape: shape, offset: offset, size: -1})
   }
-  let start = (c.at + alignment - 1) / alignment * alignment
+  // with no tensors there is no data section (ggml does not seek to it)
+  let start = if ntensors == 0 { r.len() } else { (c.at + alignment - 1) / alignment * alignment }
   if start > r.len() {
     return Err(short("the padding before the tensors"))
   }
   let data = r.slice(start, r.len() - start)
-  // A type this module does not know is sized by the next tensor's
-  // offset (the file's end for the last).
+  // Tensors lie in the table's order, each at the end of the one before
+  // rounded up to the alignment (ggml's layout). A type this module does
+  // not know is sized by the next tensor's offset (the data's end for the
+  // last), and the next may start at any multiple of the alignment past
+  // it. One pass: a table of n unknown types cost n^2 steps before (task
+  // #788 review).
   var sized: List[Tensor] = []
-  for t in tensors {
+  var want = 0
+  var loose = false
+  for (i, t) in tensors.indexed() {
     // the offset is checked first and the size with checked steps: a
     // hostile table's numbers fault Int's arithmetic
     if t.offset < 0 || t.offset > data.len() {
       return Err(GgufErr.Format(msg: "${t.name}: offset ${t.offset} outside the data's ${data.len()}"))
     }
+    if (loose && (t.offset < want || t.offset % alignment != 0)) || (!loose && t.offset != want) {
+      return Err(GgufErr.Format(msg: "${t.name}: offset ${t.offset}, the tensors before it end at ${want}"))
+    }
     var size = -1
     match kind_info(t.kind) {
-      Some((_name, block, bytes)) => {
+      Some((kname, block, bytes)) => {
+        let row = t.shape.get(0) ?? 1
+        if row % block != 0 {
+          return Err(GgufErr.Format(msg: "${t.name}: ${row} elements a row, not whole ${kname} blocks of ${block}"))
+        }
         var n = bytes
         for d in t.shape {
           n = n.checked_mul(d) ?? return Err(GgufErr.Format(msg: "${t.name}: shape ${t.shape} overflows"))
@@ -255,17 +288,16 @@ pub fn load(fs: Fs, path: Str) -> File ! GgufErr uses fs.read {
         size = n / block
       }
       None => {
-        size = data.len() - t.offset
-        for o in tensors {
-          if o.offset > t.offset && o.offset - t.offset < size {
-            size = o.offset - t.offset
-          }
-        }
+        let next = if i + 1 < tensors.len() { tensors[i + 1].offset } else { data.len() }
+        size = if next >= t.offset && next <= data.len() { next - t.offset } else { -1 }
       }
     }
     if size < 0 || size > data.len() - t.offset {
       return Err(GgufErr.Format(msg: "${t.name}: ${size} bytes at ${t.offset} outside the data's ${data.len()}"))
     }
+    loose = kind_info(t.kind).is_none()
+    // t.offset + size is at most data.len(), and alignment at most 2^32
+    want = if loose { t.offset + size } else { (t.offset + size + alignment - 1) / alignment * alignment }
     sized.push(Tensor{name: t.name, kind: t.kind, shape: t.shape, offset: t.offset, size: size})
   }
   Ok(File{version: version, alignment: alignment, metadata: metadata, tensors: sized, index: index, data: data})

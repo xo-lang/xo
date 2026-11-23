@@ -115,3 +115,83 @@ test "a shape whose count passes Int is an error for a kind not known too" {
     Err(e) => expect("${e}".contains("overflows")) == true
   }
 }
+
+// A version 3 file of nkv metadata pairs kv and the tensors (name, shape,
+// kind, offset), its data of data bytes at the next multiple of 32.
+fn file_of(nkv: Int, kv: Bytes, ts: List[(Str, List[Int], Int, Int)], data: Int) -> Bytes {
+  var parts: List[Bytes] = ["GGUF".bytes(), binary.u32_le(3), binary.u64_le(ts.len()), binary.u64_le(nkv), kv]
+  for (name, shape, kind, offset) in ts {
+    parts.push(text(name))
+    parts.push(binary.u32_le(shape.len()))
+    for d in shape {
+      parts.push(binary.u64_le(d))
+    }
+    parts.push(binary.u32_le(kind))
+    parts.push(binary.u64_le(offset))
+  }
+  let head = Bytes.join(parts, "".bytes())
+  Bytes.join([head, Bytes.zeroed((32 - head.len() % 32) % 32), Bytes.zeroed(data)], "".bytes())
+}
+
+fn load_bytes(fs: Fs, name: Str, b: Bytes) -> File ! GgufErr uses (fs.read, fs.write) {
+  fs.write(name, b) ?? e => fault("${e}")
+  load(fs, name)
+}
+
+// task #788 review: a type this module does not know was sized by
+// comparing its offset with every tensor's, so a table of n such tensors
+// cost n^2 steps (160,000 took 12.5 s on the Mac, a 100 MB file hours).
+// One pass now; the budget is 2 s (a time-budget guard).
+test "a table of 200,000 tensors of an unknown type loads in linear time" uses clock {
+  var ts: List[(Str, List[Int], Int, Int)] = []
+  for i in 0..200000 {
+    ts.push(("t${i}", [32], 99, i * 32))
+  }
+  let b = file_of(0, "".bytes(), ts, 200000 * 32)
+  let t0 = os.clock.now()
+  let f = load_bytes(os.fs, "unknown_many.gguf", b) ?? e => fault("${e}")
+  let took = os.clock.now() - t0
+  expect(f.tensors.len()) == 200000
+  expect(f.tensors[199999].size) == 32
+  expect(took < 2000ms) == true
+}
+
+// task #788 review: what ggml's gguf.cpp refuses, load refuses, so a
+// file this module reads ggml reads the same way (each loaded before).
+test "files ggml refuses are errors" {
+  let f32 = fn(name: Str, off: Int) -> (Str, List[Int], Int, Int) { (name, [8], 0, off) }
+  let cases: List[(Str, Bytes, Str)] = [
+    ("empty key", file_of(1, Bytes.join([text(""), binary.u32_le(4), binary.u32_le(1)], "".bytes()), [], 0), "empty key"),
+    ("key twice", file_of(2, Bytes.join([text("a"), binary.u32_le(4), binary.u32_le(1), text("a"), binary.u32_le(4), binary.u32_le(2)], "".bytes()), [], 0), "twice"),
+    ("alignment uint64", file_of(1, Bytes.join([text("general.alignment"), binary.u32_le(10), binary.u64_le(32)], "".bytes()), [], 0), "value type 10"),
+    ("alignment 48", file_of(1, Bytes.join([text("general.alignment"), binary.u32_le(4), binary.u32_le(48)], "".bytes()), [], 0), "power of two"),
+    ("tensor twice", file_of(0, "".bytes(), [f32("a", 0), f32("a", 32)], 64), "twice"),
+    ("name of 64 bytes", file_of(0, "".bytes(), [f32("n".repeat(64), 0)], 32), "63 at most"),
+    ("5 dimensions", file_of(0, "".bytes(), [("a", [1, 1, 1, 1, 8], 0, 0)], 32), "5 dimensions"),
+    ("Q4_0 row of 33", file_of(0, "".bytes(), [("a", [33], 2, 0)], 64), "whole Q4_0 blocks"),
+    ("first at 32", file_of(0, "".bytes(), [f32("a", 32)], 64), "end at 0"),
+    ("gap", file_of(0, "".bytes(), [f32("a", 0), f32("b", 64)], 96), "end at 32"),
+    ("overlap", file_of(0, "".bytes(), [f32("a", 0), f32("b", 0)], 64), "end at 32"),
+    ("out of order", file_of(0, "".bytes(), [f32("a", 32), f32("b", 0)], 64), "end at 0"),
+    ("after an unknown type, unaligned", file_of(0, "".bytes(), [("u", [1], 99, 0), f32("b", 40)], 96), "offset 40"),
+  ]
+  for (what, b, want) in cases {
+    match load_bytes(os.fs, "ggml_refuses.gguf", b) {
+      Ok(_) => fault("${what}: loaded")
+      Err(e) => {
+        if !"${e}".contains(want) {
+          fault("${what}: ${e}, want ${want}")
+        }
+      }
+    }
+  }
+}
+
+test "a file of metadata only needs no padding, and an unknown type ends at the next tensor" {
+  let meta = Bytes.join(["GGUF".bytes(), binary.u32_le(3), binary.u64_le(0), binary.u64_le(1), text("k"), binary.u32_le(4), binary.u32_le(7)], "".bytes())
+  let m = load_bytes(os.fs, "meta_only.gguf", meta) ?? e => fault("${e}")
+  expect(m.int("k")) == Some(7)
+  let f = load_bytes(os.fs, "unknown_gap.gguf", file_of(0, "".bytes(), [("u", [1], 99, 0), ("b", [8], 0, 64)], 96)) ?? e => fault("${e}")
+  expect(f.tensors[0].size) == 64
+  expect(f.tensors[1].size) == 32
+}

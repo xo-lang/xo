@@ -85,6 +85,7 @@ type stzFile struct {
 	pad     int
 	notObj  string // a header that is not an object, when set
 	badUTF8 bool   // a 0xff byte inside the first tensor's name
+	badMeta string // a metadata value that is not a string, or metadata that is not an object, when set
 	data    []byte
 }
 
@@ -106,7 +107,14 @@ func (f stzFile) header() []byte {
 		for _, p := range f.meta {
 			kv = append(kv, stzQuote(p[0])+":"+stzQuote(p[1]))
 		}
-		parts = append(parts, `"__metadata__":{`+strings.Join(kv, ",")+`}`)
+		switch {
+		case strings.HasPrefix(f.badMeta, "{"):
+			parts = append(parts, `"__metadata__":`+f.badMeta)
+		case f.badMeta != "":
+			parts = append(parts, `"__metadata__":{`+strings.Join(append(kv, `"bad":`+f.badMeta), ",")+`}`)
+		default:
+			parts = append(parts, `"__metadata__":{`+strings.Join(kv, ",")+`}`)
+		}
 	}
 	for i, t := range f.tensors {
 		if i == f.metaAt {
@@ -151,7 +159,7 @@ func stzMul(a, b int64) (int64, bool) {
 
 // stzEval is the reference: "err", or the summary the Xo test prints.
 func stzEval(f stzFile) string {
-	if f.notObj != "" || f.badUTF8 {
+	if f.notObj != "" || f.badUTF8 || f.badMeta != "" {
 		return "err"
 	}
 	limit := int64(len(f.data))
@@ -172,7 +180,7 @@ func stzEval(f stzFile) string {
 			}
 			dims = append(dims, d)
 		}
-		if len(t.offsets) < 2 {
+		if len(t.offsets) != 2 {
 			return "err"
 		}
 		a, err1 := strconv.ParseInt(t.offsets[0], 10, 64)
@@ -194,6 +202,26 @@ func stzEval(f stzFile) string {
 			fmt.Fprintf(&sum, "%d,", d)
 		}
 		fmt.Fprintf(&sum, " %d %d %s;", a, b-a, hex.EncodeToString(f.data[a:b]))
+	}
+	// the reference's validate: ordered by range, the tensors cover the
+	// data from 0 to its end
+	type rng struct{ a, n int64 }
+	var rs []rng
+	for _, t := range f.tensors {
+		a, _ := strconv.ParseInt(t.offsets[0], 10, 64)
+		b, _ := strconv.ParseInt(t.offsets[1], 10, 64)
+		rs = append(rs, rng{a, b - a})
+	}
+	sort.Slice(rs, func(i, j int) bool { return rs[i].a < rs[j].a || (rs[i].a == rs[j].a && rs[i].n < rs[j].n) })
+	end := int64(0)
+	for _, x := range rs {
+		if x.a != end {
+			return "err"
+		}
+		end = x.a + x.n
+	}
+	if end != limit {
+		return "err"
 	}
 	keys := map[string]string{}
 	for _, p := range f.meta {
@@ -228,7 +256,8 @@ func stzValid(r *rand.Rand) stzFile {
 			n *= x
 			shape = append(shape, strconv.FormatInt(x, 10))
 		}
-		if r.Intn(4) == 0 {
+		if r.Intn(30) == 0 {
+			// a gap, which the reference refuses
 			pos += int64(r.Intn(3))
 		}
 		f.tensors = append(f.tensors, stzTensor{name: stzNames[perm[i]], dtype: d.name, shape: shape,
@@ -250,7 +279,11 @@ func stzValid(r *rand.Rand) stzFile {
 	if r.Intn(3) == 0 {
 		f.pad = r.Intn(8)
 	}
-	f.data = make([]byte, pos+int64(r.Intn(4)))
+	extra := 0
+	if r.Intn(30) == 0 {
+		extra = r.Intn(4)
+	}
+	f.data = make([]byte, pos+int64(extra))
 	r.Read(f.data)
 	return f
 }
@@ -269,7 +302,7 @@ func stzFault(r *rand.Rand, f stzFile) stzFile {
 	t := ts[i]
 	t.shape = append([]string(nil), t.shape...)
 	t.offsets = append([]string(nil), t.offsets...)
-	switch r.Intn(9) {
+	switch r.Intn(10) {
 	case 0:
 		t.dtype = hostile.Pick(r, []string{"F8_E4M3", "f32", "", "I128", "F32 "})
 	case 1:
@@ -298,9 +331,22 @@ func stzFault(r *rand.Rand, f stzFile) stzFile {
 	case 5:
 		t.shape = append(t.shape, hostile.Pick(r, []string{"null", `"2"`, "1.5", "[]", "true"}))
 	case 6:
-		t.offsets = t.offsets[:r.Intn(2)]
+		if r.Intn(2) == 0 {
+			t.offsets = t.offsets[:r.Intn(2)]
+		} else {
+			t.offsets = append(t.offsets, t.offsets[1])
+		}
 	case 7:
 		f.notObj = hostile.Pick(r, []string{"[]", `"x"`, "null", "1", "[{}]"})
+	case 8:
+		if f.metaAt < 0 {
+			f.metaAt = 0
+		}
+		f.badMeta = hostile.Pick(r, []string{"1", "null", "true", "[]", `{"a":"b"}`, "{}"})
+		if f.badMeta == "{}" || f.badMeta == `{"a":"b"}` {
+			// an object as a value: not a string
+			f.badMeta = `{"x":` + f.badMeta + `}`
+		}
 	default:
 		f.badUTF8 = true
 		i = 0

@@ -1,5 +1,16 @@
 # std/gguf changes
 
+## 2026-11-23: fix: files ggml refuses are errors, and a table of unknown types loads in linear time
+
+- Kind: fix, security, perf
+- Commit: this commit
+- Found by: security review for decision 0616 evidence, task #788 (checked against llama.cpp's gguf.cpp)
+- Go reference: none (Xo's own API; ggml's gguf.cpp is the reference reader)
+- Test: std/gguf_test.xo ("a table of 200,000 tensors of an unknown type loads in linear time", "files ggml refuses are errors", "a file of metadata only needs no padding, and an unknown type ends at the next tensor")
+- Shipped in: not yet released
+
+`load` refuses what ggml refuses, so a file reads the same way in both: an empty or repeated metadata key, a `general.alignment` that is not a uint32 or not a power of two, a repeated tensor name or one of 64 bytes or more, more than 4 dimensions, a row that is not whole blocks of its type, and a tensor whose offset is not where the tensors before it end (rounded up to the alignment; after a type this module does not know, any aligned offset past it). A file with no tensors needs no padding after its header. A tensor of an unknown type was sized by comparing its offset with every other tensor's, so a table of n such tensors took n squared steps (160,000 took 12.5 s on an M2 Ultra); it is one pass now.
+
 ## 2026-11-23: fix: hostile lengths and shapes are errors, not faults
 
 - Kind: fix, security

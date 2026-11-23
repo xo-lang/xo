@@ -1,5 +1,16 @@
 # std/safetensors changes
 
+## 2026-11-23: fix: headers the reference reader refuses are errors
+
+- Kind: fix, security
+- Commit: this commit
+- Found by: security review for decision 0616 evidence, task #788 (checked against huggingface safetensors' Metadata::validate and Trail of Bits' 2023 audit, TOB-SFTN-1)
+- Go reference: none (Xo's own API; the Rust safetensors crate is the reference reader)
+- Test: std/safetensors_test.xo ("headers the reference refuses are errors")
+- Shipped in: not yet released
+
+`load` refuses what the reference refuses, so a file reads as one model in both: tensors whose byte ranges, in order, leave a gap, overlap, do not start at 0, or end before the data does; `data_offsets` of other than two numbers; a `__metadata__` that is not an object of strings. Two tensors over the same bytes let one file read as two different models.
+
 ## 2026-11-23: fix: hostile lengths and shapes are errors, not faults
 
 - Kind: fix, security

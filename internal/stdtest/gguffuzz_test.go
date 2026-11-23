@@ -184,27 +184,32 @@ func ggParse(b []byte) (out string) {
 	for i := int64(0); i < nkv; i++ {
 		key := c.text()
 		kind := c.int(4)
+		if _, dup := meta[key]; key == "" || dup || (key == "general.alignment" && kind != 4) {
+			return "err"
+		}
 		v := c.value(kind, 0)
 		meta[key] = v
 		if key == "general.alignment" {
-			alignSet = false
-			if v[0] == 'i' {
-				fmt.Sscanf(v[1:], "%d", &align)
-				alignSet = true
-			}
+			fmt.Sscanf(v[1:], "%d", &align)
+			alignSet = true
 		}
 	}
 	if !alignSet {
 		align = 32
 	}
-	if align <= 0 || align > n {
+	if align <= 0 || align&(align-1) != 0 {
 		return "err"
 	}
 	var ts []ggTen
+	names := map[string]bool{}
 	for i := int64(0); i < nt; i++ {
 		name := c.text()
+		if len(name) >= 64 || names[name] {
+			return "err"
+		}
+		names[name] = true
 		nd := c.int(4)
-		if nd > 8 {
+		if nd > 4 {
 			return "err"
 		}
 		var dims []int64
@@ -226,7 +231,10 @@ func ggParse(b []byte) (out string) {
 		off := c.int(8)
 		ts = append(ts, ggTen{name, dims, kind, off})
 	}
-	start := (c.at + align - 1) / align * align
+	start := n
+	if nt > 0 {
+		start = (c.at + align - 1) / align * align
+	}
 	if start > n {
 		return "err"
 	}
@@ -234,13 +242,25 @@ func ggParse(b []byte) (out string) {
 	dl := int64(len(data))
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "v%d a%d ", version, align)
-	for _, t := range ts {
+	want, loose := int64(0), false
+	for i, t := range ts {
 		if t.offset < 0 || t.offset > dl {
 			return "err"
 		}
+		if (loose && (t.offset < want || t.offset%align != 0)) || (!loose && t.offset != want) {
+			return "err"
+		}
 		var size int64
-		if k, ok := ggKinds[t.kind]; ok {
-			m := k[1]
+		k, known := ggKinds[t.kind]
+		if known {
+			row := int64(1)
+			if len(t.dims) > 0 {
+				row = t.dims[0]
+			}
+			if row%k[0] != 0 {
+				return "err"
+			}
+			m, ok := k[1], true
 			for _, d := range t.dims {
 				if m, ok = ggMul(m, d); !ok {
 					return "err"
@@ -248,15 +268,23 @@ func ggParse(b []byte) (out string) {
 			}
 			size = m / k[0]
 		} else {
-			size = dl - t.offset
-			for _, o := range ts {
-				if o.offset > t.offset && o.offset-t.offset < size {
-					size = o.offset - t.offset
-				}
+			next := dl
+			if i+1 < len(ts) {
+				next = ts[i+1].offset
+			}
+			size = -1
+			if next >= t.offset && next <= dl {
+				size = next - t.offset
 			}
 		}
 		if size < 0 || size > dl-t.offset {
 			return "err"
+		}
+		loose = !known
+		if loose {
+			want = t.offset + size
+		} else {
+			want = (t.offset + size + align - 1) / align * align
 		}
 		fmt.Fprintf(&sb, "%s %d ", hex.EncodeToString([]byte(t.name)), t.kind)
 		for _, d := range t.dims {
@@ -364,9 +392,18 @@ func ggFile(r *rand.Rand, fault string) []byte {
 		key  string
 		kind uint32
 	}
+	// unique, non-empty keys but now and then a repeat or an empty one
+	// (ggml refuses both)
 	var kvs []kv
+	kperm := r.Perm(len(stzNames))
 	for k := r.Intn(5); k > 0; k-- {
-		kvs = append(kvs, kv{stzNames[r.Intn(len(stzNames))], uint32(r.Intn(13))})
+		key := stzNames[kperm[k]]
+		if r.Intn(30) == 0 {
+			key = stzNames[r.Intn(len(stzNames))]
+		} else if key == "" {
+			key = "k"
+		}
+		kvs = append(kvs, kv{key, uint32(r.Intn(13))})
 	}
 	alignV := uint64(32)
 	if r.Intn(3) == 0 || fault == "align" {
@@ -421,8 +458,11 @@ func ggFile(r *rand.Rand, fault string) []byte {
 			ggValue(r, w, p.kind, 2+r.Intn(2), fault, &done)
 		}
 	}
-	// the tensors' bytes: each at pos, with gaps
+	// the tensors in ggml's layout: each at the end of the one before
+	// rounded up to the alignment, after an unknown type at any multiple
+	// past it; now and then a few bytes off
 	pos := uint64(0)
+	loose := false
 	perm := r.Perm(len(stzNames))
 	tfault := -1
 	if nt > 0 {
@@ -430,9 +470,22 @@ func ggFile(r *rand.Rand, fault string) []byte {
 	}
 	for i := 0; i < nt; i++ {
 		w.str(stzNames[perm[i]])
+		var kind int64
+		if r.Intn(5) == 0 {
+			kind = hostile.Pick(r, ggUnknown)
+		} else {
+			kind = hostile.Pick(r, ggKnown)
+		}
 		var dims []uint64
 		for k := r.Intn(4); k > 0; k-- {
 			dims = append(dims, uint64(r.Intn(4)))
+		}
+		if k, ok := ggKinds[kind]; ok && k[0] > 1 && r.Intn(30) != 0 {
+			if len(dims) == 0 {
+				dims = append(dims, 0)
+			}
+			// a row of whole blocks (ggml refuses a part block)
+			dims[0] = uint64(k[0]) * uint64(r.Intn(3))
 		}
 		if i == tfault && fault == "dim" {
 			if len(dims) == 0 {
@@ -444,21 +497,18 @@ func ggFile(r *rand.Rand, fault string) []byte {
 			}
 		}
 		if i == tfault && fault == "nd" {
-			w.u32(hostile.Pick(r, []uint32{9, 255, 1 << 31, math.MaxUint32}))
+			w.u32(hostile.Pick(r, []uint32{5, 9, 255, 1 << 31, math.MaxUint32}))
 		} else {
 			w.u32(uint32(len(dims)))
 		}
 		for _, d := range dims {
 			w.u64(d)
 		}
-		var kind int64
-		if r.Intn(5) == 0 {
-			kind = hostile.Pick(r, ggUnknown)
-		} else {
-			kind = hostile.Pick(r, ggKnown)
-		}
 		w.u32(uint32(kind))
-		if r.Intn(4) == 0 {
+		if loose {
+			pos = (pos + uint64(r.Intn(9)) + alignV - 1) / alignV * alignV
+		}
+		if r.Intn(30) == 0 {
 			pos += uint64(r.Intn(5))
 		}
 		if i == tfault && fault == "offset" {
@@ -471,9 +521,10 @@ func ggFile(r *rand.Rand, fault string) []byte {
 			for _, d := range dims {
 				m *= d
 			}
-			pos += m / uint64(k[0])
+			pos = (pos + m/uint64(k[0]) + alignV - 1) / alignV * alignV
+			loose = false
 		} else {
-			pos += uint64(r.Intn(9))
+			loose = true
 		}
 	}
 	hl := len(w.b)
