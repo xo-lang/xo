@@ -4396,7 +4396,14 @@ call and its result, plus scheduler decisions.
   or, with status 3, `xo replay: diverged from FILE after K effects:` and
   the call that differs (the program's and the trace's, each with its
   source line) or the one the trace has no answer for. Every effect
-  carries the place in the program that made it (`"at":"main.xo:12"`).
+  carries the place in the program that made it (`"at":"main.xo:12"`)
+  and its task's number (`"t"`: tasks are numbered in spawn order). A
+  replay runs on the recording's seed; the trace keeps each scheduling
+  decision, the task picked (`{"s":"2*4"}`: task 2 four times), and a
+  replay checks its own against them: `scheduling decision N differs:
+  the scheduler picks task A, the recording picked task B`, status 3. So
+  a program whose tasks meet through channels, mutexes and atomics
+  replays its interleaving.
   Recorded so far: `Clock.now`; `Rand` (int, float, bool, bytes, and
   shuffle through them); `Env` (args, get, vars, program, hostname, and
   home through get); `Stdio` reads (read_line, read_bytes, read_all);
@@ -4407,9 +4414,9 @@ call and its result, plus scheduler decisions.
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
   and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: `Net`, `Proc`, `Clock.sleep`
-  and the scheduler's picks (a program with tasks), file locks, secrets'
-  redaction, and `use c` calls. Until then no backend given still means the Go
+  program that uses them is not faithful: `Net`, `Proc`, and waits on
+  the world outside (`Clock.sleep`, timers: their picks are checked but
+  not yet forced), file locks, secrets' redaction, and `use c` calls. Until then no backend given still means the Go
   backend, and a native program writes no crash bundle (11.2).
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary

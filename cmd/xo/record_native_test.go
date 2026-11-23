@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -228,6 +229,22 @@ func TestRecordReplayNativeSeed(t *testing.T) {
 		errOut.Reset()
 		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec {
 			t.Errorf("seed %s: the replay printed another interleaving (exit %d):\n%srecorded:\n%s%s", seed, code, out.String(), rec, errOut.String())
+		}
+		// the picks are in the trace, by task, and the replay made each
+		if !strings.Contains(string(data), `{"s":"`) || !regexp.MustCompile(`identical run: exit status 0 \(0 effects, [0-9]+ scheduling decisions\)`).MatchString(errOut.String()) {
+			t.Errorf("seed %s: the trace has no picks, or the replay does not say it made them:\n%s", seed, errOut.String())
+		}
+		if seed == "5" {
+			// the same picks under another seed: the first one that differs is said
+			other := filepath.Join(dir, "other.xotrace")
+			if err := os.WriteFile(other, []byte(strings.Replace(string(data), `"seed":5,`, `"seed":6,`, 1)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			errOut.Reset()
+			if code := run(t, []string{"replay", other}, &out, &errOut); code != 3 || !regexp.MustCompile(`diverged from other.xotrace after 0 effects: scheduling decision [0-9]+ differs: the scheduler picks task [0-9]+, the recording picked task [0-9]+`).MatchString(errOut.String()) {
+				t.Errorf("a trace whose picks are another seed's: exit %d, want 3 and the decision that differs\n%s", code, errOut.String())
+			}
 		}
 	}
 	if len(outs) < 2 {

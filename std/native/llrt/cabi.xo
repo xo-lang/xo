@@ -786,6 +786,10 @@ fn prof_finish() {
   }
 }
 
+/// A pick of the deterministic scheduler, for a recording (pool.xo
+/// find_work; fxrec.xo).
+fn fxrec_pick(id: Int, _b: Int) { fxrec.pick(id) }
+
 /// Ends a recording with the exit status (process.xo exit, entry.xo
 /// finish; fxrec.xo).
 fn fxrec_finish(code: Int, _b: Int) { fxrec.finish(code, "") }

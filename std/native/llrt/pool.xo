@@ -1229,7 +1229,13 @@ pub fn find_work(p: Int, w: Int, spinning: Int) -> Int {
     // the network's ready fibers join the ready list (push), then the
     // seeded pick (decision 0350)
     let _n = np_poll(p, w, 0)
-    return det.pick()
+    let x = det.pick()
+    // a recording keeps who was picked (fxrec.xo; decision 0350 stage 4)
+    // (through cabi.xo: fxrec.xo imports this module by way of stdio.xo)
+    if x != 0 && det.tracking() {
+      let _k = rt.call_c2(rt.fn_addr("fxrec_pick"), det.id_of(x), 0)
+    }
+    return x
   }
   var t = 0
   let tick = rt.mem_load(w, W_TICK, 8).wrapping_add(1)

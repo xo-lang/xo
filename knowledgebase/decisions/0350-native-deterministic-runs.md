@@ -269,7 +269,18 @@ means the Go backend until every effect is recorded.
   with nothing more logged, since det.pick draws from a ready list kept
   in arrival order. Outside events (a timer, a socket) still need the
   picks logged.
-- Left: Net, Proc, Clock.sleep and the picks, file locks, secrets,
+- Part 3a (2026-11-22): the picks. det.xo numbers each task as it
+  first joins the ready list (a table from a task record's address to
+  its number, kept only while a recording or a replay is on); pool.xo
+  find_work hands each pick's number to fxrec.xo (through cabi.xo: the
+  recorder imports the pool by way of stdio.xo), which writes runs of
+  one task as replay.go's tokens and, in a replay, checks each pick
+  against the recording's and that every recorded one was made. Each
+  effect carries its task's number. Checked, not yet forced: a pick
+  that depends on when the world outside answered (a timer, a socket)
+  diverges instead of waiting for the recorded task.
+- Left: forcing the picks for outside events, Clock.sleep, Net, Proc,
+  file locks, secrets,
   `use c` calls, source hashes, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 

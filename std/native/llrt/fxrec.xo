@@ -50,6 +50,17 @@ const W_AT = 117
 /// rt.static_word: the length of the text at W_AT.
 const W_AT_LEN = 118
 
+/// rt.static_word: the task of the picks not yet written (0 for none)
+/// and how many in a row.
+const W_PICK = 119
+const W_RUN = 120
+
+/// rt.static_word: a replay's recorded picks, the address of a kept
+/// List[Int] (one task number a pick, runs spread out), and how many of
+/// them the replay has made.
+const W_PICKS = 121
+const W_PICKED = 122
+
 /// The exit status of a replay that diverged from its trace or could
 /// not start (replay.go ReplayDiverged).
 const DIVERGED = 3
@@ -152,6 +163,20 @@ fn start_replay() {
   let ma = rt.obj_addr(m)
   rc.inc(ma)
   rt.mem_store(rt.static_word(W_META), 0, ma, 8)
+  // the recorded picks, one number each
+  var picks: List[Int] = []
+  for tok in tr.toks {
+    if let Some((id, run)) = fxtrace.pick_of(tok) {
+      for _ in 0..run {
+        picks.push(id)
+      }
+    }
+  }
+  let pa = rt.obj_addr(picks)
+  rc.inc(pa)
+  rt.mem_store(rt.static_word(W_PICKS), 0, pa, 8)
+  rt.mem_store(rt.static_word(W_PICKED), 0, 0, 8)
+  det.track()
   // the recording's seed: the scheduler's picks follow from it (det.xo
   // pick), so a replay on another seed is another interleaving
   let seed = text.parse_int(fxtrace.member(fxtrace.members(tr.header) ?? [], "seed")) ?? 0
@@ -381,6 +406,8 @@ pub fn start(seed: Int) {
   set_fd1(fd + 1)
   set_count(0)
   set_mode(MODE_RECORD)
+  // the tasks are numbered from here: the picks and each effect's task
+  det.track()
   // the build's information, when `xo run --record` handed it over (a
   // JSON object: what `xo replay` rebuilds the program from)
   let b = process.env_real_at("XO_RECORD_BUILD")
@@ -398,7 +425,68 @@ pub fn add(op: Str, a: Str, r: Str, at: Str) {
   }
   let n = count() + 1
   set_count(n)
-  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: 1, op: op, a: a, r: r, at: if at.is_empty() { kept_at() } else { at }}))
+  // the picks so far come before the effect in the file, as they did in
+  // the run
+  flush_picks()
+  let t = det.cur_id()
+  put(fxtrace.effect_line(fxtrace.Effect{n: n, t: if t == 0 { 1 } else { t }, op: op, a: a, r: r, at: if at.is_empty() { kept_at() } else { at }}))
+}
+
+/// Records a pick of the deterministic scheduler (pool.xo find_work):
+/// the task with number id runs next. Picks of one task in a row are one
+/// token (`7*3`), written when another task is picked, an effect is
+/// made, or the run ends.
+pub fn pick(id: Int) {
+  if replaying() {
+    check_pick(id)
+    return
+  }
+  if !recording() || id == 0 {
+    return
+  }
+  let last = rt.mem_load(rt.static_word(W_PICK), 0, 8)
+  if last == id {
+    rt.mem_store(rt.static_word(W_RUN), 0, rt.mem_load(rt.static_word(W_RUN), 0, 8) + 1, 8)
+    return
+  }
+  flush_picks()
+  rt.mem_store(rt.static_word(W_PICK), 0, id, 8)
+  rt.mem_store(rt.static_word(W_RUN), 0, 1, 8)
+}
+
+/// A replay's pick against the recording's: the same task at the same
+/// point, or a divergence. A trace with no picks (a recording made
+/// before they were kept) is not checked.
+fn check_pick(id: Int) {
+  let picks = rt.obj_at[List[Int]](rt.mem_load(rt.static_word(W_PICKS), 0, 8))
+  if picks.is_empty() || id == 0 {
+    return
+  }
+  let i = rt.mem_load(rt.static_word(W_PICKED), 0, 8)
+  if i >= picks.len() {
+    diverge("the scheduler picks task ${id}, but the trace has no more picks (it recorded ${picks.len()})")
+  }
+  if picks[i] != id {
+    diverge("scheduling decision ${i + 1} differs: the scheduler picks task ${id}, the recording picked task ${picks[i]}")
+  }
+  rt.mem_store(rt.static_word(W_PICKED), 0, i + 1, 8)
+}
+
+/// How many scheduling decisions a replay has made.
+fn picked() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
+
+/// Writes the picks kept so far as one line.
+fn flush_picks() {
+  let last = rt.mem_load(rt.static_word(W_PICK), 0, 8)
+  if last == 0 {
+    return
+  }
+  let run = rt.mem_load(rt.static_word(W_RUN), 0, 8)
+  rt.mem_store(rt.static_word(W_PICK), 0, 0, 8)
+  rt.mem_store(rt.static_word(W_RUN), 0, 0, 8)
+  for l in fxtrace.sched_lines([fxtrace.pick_tok(last, run)]) {
+    put(l)
+  }
 }
 
 /// Ends the recording (process.xo exit and entry.xo finish, through
@@ -412,6 +500,7 @@ pub fn finish(code: Int, error: Str) {
   if !recording() {
     return
   }
+  flush_picks()
   put(fxtrace.end_line(code, if error.is_empty() { kept_error() } else { error }))
   set_mode(0)
   let fd = fd1() - 1
@@ -454,7 +543,14 @@ fn finish_replay(code: Int) {
   // as replay.go says it: the error main returned, then the status
   let e = kept_error()
   let how = if e.is_empty() { "" } else { "error: ${e}, " }
-  stdio.eprint_real("xo replay: identical run: ${how}exit status ${code} (${i} effects)\n")
+  // every recorded pick was made
+  let picks = rt.obj_at[List[Int]](rt.mem_load(rt.static_word(W_PICKS), 0, 8))
+  if picked() < picks.len() {
+    set_mode(MODE_REPLAY)
+    diverge("the program ended after ${picked()} scheduling decisions; the recording made ${picks.len()}")
+  }
+  let sched = if picks.is_empty() { "" } else { ", ${picks.len()} scheduling decisions" }
+  stdio.eprint_real("xo replay: identical run: ${how}exit status ${code} (${i} effects${sched})\n")
 }
 
 /// A JSON string's text.

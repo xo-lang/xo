@@ -23,7 +23,21 @@ const DR_RNG = 1
 const DR_ITEMS = 2
 const DR_LEN = 3
 const DR_CAP = 4
-const DR_SIZE = 40
+/// The tasks' numbers (a recording's or a replay's picks, fxrec.xo):
+/// whether they are kept, the table (pairs of a task record's address
+/// and its number, open addressing), its slots (a power of two), its
+/// entries, and the last number given.
+const DR_TRACK = 5
+const DR_IDS = 6
+const DR_IDCAP = 7
+const DR_IDN = 8
+const DR_LAST = 9
+const DR_SIZE = 80
+
+/// xo_fiber's task (sched.xo and pool.xo have the same offset).
+const F_TASK = 24
+/// The thread's running fiber (sched.xo TLS_FIB).
+const TLS_FIB = 1
 
 /// C11's orders of the slot atomics.
 const RELAXED = 0
@@ -52,6 +66,11 @@ pub fn start(s: Int) {
   rt.mem_store(r, DR_ITEMS * 8, 0, 8)
   rt.mem_store(r, DR_LEN * 8, 0, 8)
   rt.mem_store(r, DR_CAP * 8, 0, 8)
+  rt.mem_store(r, DR_TRACK * 8, 0, 8)
+  rt.mem_store(r, DR_IDS * 8, 0, 8)
+  rt.mem_store(r, DR_IDCAP * 8, 0, 8)
+  rt.mem_store(r, DR_IDN * 8, 0, 8)
+  rt.mem_store(r, DR_LAST * 8, 0, 8)
   rt.slot_store[Int](rt.static_word(W_DET), 0, r, RELEASE)
 }
 
@@ -91,7 +110,139 @@ pub fn add(x: Int) {
   }
   rt.mem_store(items, n.wrapping_shl(3), x, 8)
   rt.mem_store(r, DR_LEN * 8, n.wrapping_add(1), 8)
+  if rt.mem_load(r, DR_TRACK * 8, 8) != 0 {
+    number(r, x)
+  }
   unlock(r)
+}
+
+/// Starts numbering the tasks (fxrec.xo, when a recording or a replay
+/// starts): each task gets the next number when it first joins the
+/// ready list, which is spawn order, the same in a recording and its
+/// replay.
+pub fn track() {
+  let r = rec()
+  if r != 0 {
+    rt.mem_store(r, DR_TRACK * 8, 1, 8)
+  }
+}
+
+/// Whether the tasks are numbered (a recording or a replay is on).
+pub fn tracking() -> Bool {
+  let r = rec()
+  r != 0 && rt.mem_load(r, DR_TRACK * 8, 8) != 0
+}
+
+/// The task record of run queue item x: the item itself, or a fiber's
+/// task when bit 0 is set.
+fn task_of(x: Int) -> Int {
+  if x & 1 != 0 {
+    return rt.mem_load(x & -2, F_TASK, 8)
+  }
+  x
+}
+
+/// The slot of key k in the table (its pair's address): k's own, or the
+/// empty one where it would go. The table is never full.
+fn slot(r: Int, k: Int) -> Int {
+  let tab = rt.mem_load(r, DR_IDS * 8, 8)
+  let mask = rt.mem_load(r, DR_IDCAP * 8, 8).wrapping_sub(1)
+  // a record's address is a multiple of 16: mix it before masking
+  var i = (k.shr_logical(4) ^ k.shr_logical(13)) & mask
+  while true {
+    let at = tab.wrapping_add(i.wrapping_shl(4))
+    let have = rt.mem_load(at, 0, 8)
+    if have == k || have == 0 {
+      return at
+    }
+    i = i.wrapping_add(1) & mask
+  }
+  0
+}
+
+/// Gives item x's task its number as it joins the ready list (the lock
+/// held): a task not yet started (a bare record) is a new task, also when
+/// its address was a finished task's; a fiber keeps the number its task
+/// has, and gets one when it has none (the root's).
+fn number(r: Int, x: Int) {
+  let k = task_of(x)
+  if k == 0 {
+    return
+  }
+  var cap = rt.mem_load(r, DR_IDCAP * 8, 8)
+  if rt.mem_load(r, DR_IDN * 8, 8).wrapping_shl(1) >= cap {
+    grow(r)
+    cap = rt.mem_load(r, DR_IDCAP * 8, 8)
+  }
+  let at = slot(r, k)
+  let fresh = rt.mem_load(at, 0, 8) == 0
+  if !fresh && x & 1 != 0 {
+    return
+  }
+  let id = rt.mem_load(r, DR_LAST * 8, 8).wrapping_add(1)
+  rt.mem_store(r, DR_LAST * 8, id, 8)
+  rt.mem_store(at, 0, k, 8)
+  rt.mem_store(at, 8, id, 8)
+  if fresh {
+    rt.mem_store(r, DR_IDN * 8, rt.mem_load(r, DR_IDN * 8, 8).wrapping_add(1), 8)
+  }
+}
+
+/// Doubles the table (64 slots at first), putting every pair again.
+fn grow(r: Int) {
+  let old = rt.mem_load(r, DR_IDS * 8, 8)
+  let ocap = rt.mem_load(r, DR_IDCAP * 8, 8)
+  let ncap = if ocap == 0 { 64 } else { ocap.wrapping_shl(1) }
+  let tab = rt.heap_large(ncap.wrapping_shl(4))
+  var i = 0
+  while i < ncap.wrapping_shl(1) {
+    rt.mem_store(tab, i.wrapping_shl(3), 0, 8)
+    i = i.wrapping_add(1)
+  }
+  rt.mem_store(r, DR_IDS * 8, tab, 8)
+  rt.mem_store(r, DR_IDCAP * 8, ncap, 8)
+  i = 0
+  while i < ocap {
+    let k = rt.mem_load(old, i.wrapping_shl(4), 8)
+    if k != 0 {
+      let at = slot(r, k)
+      rt.mem_store(at, 0, k, 8)
+      rt.mem_store(at, 8, rt.mem_load(old, i.wrapping_shl(4).wrapping_add(8), 8), 8)
+    }
+    i = i.wrapping_add(1)
+  }
+  if old != 0 {
+    heapblk.release(old)
+  }
+}
+
+/// The number of run queue item x's task, 0 when it has none (numbering
+/// off, or an item never on the ready list).
+pub fn id_of(x: Int) -> Int {
+  let r = rec()
+  if r == 0 || x == 0 || rt.mem_load(r, DR_TRACK * 8, 8) == 0 {
+    return 0
+  }
+  lock(r)
+  var id = 0
+  if rt.mem_load(r, DR_IDCAP * 8, 8) != 0 {
+    let k = task_of(x)
+    let at = slot(r, k)
+    if rt.mem_load(at, 0, 8) == k {
+      id = rt.mem_load(at, 8, 8)
+    }
+  }
+  unlock(r)
+  id
+}
+
+/// The number of the task running on this thread, 0 when it has none.
+pub fn cur_id() -> Int {
+  let f = rt.tlocal_get(TLS_FIB)
+  if f == 0 {
+    return 0
+  }
+  id_of(f | 1)
 }
 
 /// The number of ready items.
