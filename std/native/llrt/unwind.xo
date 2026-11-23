@@ -1989,8 +1989,8 @@ pub fn prof_init(s: Int) -> Bool {
       hdr != 0
     }
     TargetOs.Windows => match target.arch {
-      TargetArch.Amd64 => win_image(s)
-      TargetArch.Arm64 | TargetArch.Riscv64 | TargetArch.Wasm32 => false
+      TargetArch.Amd64 | TargetArch.Arm64 => win_image(s)
+      TargetArch.Riscv64 | TargetArch.Wasm32 => false
     }
     TargetOs.Wasi => false
   }
@@ -2422,7 +2422,8 @@ fn x64_linux_reg(i: Int) -> Int {
 // stack (RtlVirtualUnwind), and allocates nothing.
 
 /// The program's image into the profiler record s: its base, .pdata, and
-/// executable sections (x86_64, PE32+). Whether its .pdata was found.
+/// executable sections (PE32+: x86_64's .pdata entries are 12 bytes,
+/// arm64's 8). Whether its .pdata was found.
 fn win_image(s: Int) -> Bool {
   let base = sys_windows.GetModuleHandleW(0)
   if base == 0 {
@@ -2434,7 +2435,7 @@ fn win_image(s: Int) -> Bool {
   // the data directories at 112; the exception directory is the fourth
   rt.mem_store(s, W_PBASE, base, 8)
   rt.mem_store(s, W_PDATA, base + rt.mem_load(opt, 136, 4), 8)
-  rt.mem_store(s, W_PDATA_N, rt.mem_load(opt, 140, 4) / 12, 8)
+  rt.mem_store(s, W_PDATA_N, rt.mem_load(opt, 140, 4) / (if win_arm() { 8 } else { 12 }), 8)
   let sec = opt + rt.mem_load(pe, 20, 2)
   var lo = 0
   var hi = 0
@@ -2459,12 +2460,35 @@ fn win_image(s: Int) -> Bool {
 
 /// The CONTEXT of the profiler record s (16 byte aligned), its
 /// ContextFlags set for GetThreadContext: CONTEXT_AMD64 | CONTEXT_CONTROL
-/// | CONTEXT_INTEGER.
+/// | CONTEXT_INTEGER at 48, or on arm64 CONTEXT_ARM64 | CONTEXT_CONTROL |
+/// CONTEXT_INTEGER at 0 (task #636).
 pub fn win_context(s: Int) -> Int {
   let cx = s + W_CX
-  rt.mem_store(cx, 48, 1048579, 4)
+  if win_arm() {
+    rt.mem_store(cx, 0, 4194307, 4)
+  } else {
+    rt.mem_store(cx, 48, 1048579, 4)
+  }
   cx
 }
+
+/// Whether this is an arm64 Windows build: its CONTEXT is arm64's (Pc,
+/// Sp, Lr) and its .pdata entries are 8 bytes.
+fn win_arm() -> Bool {
+  match target.arch {
+    TargetArch.Arm64 => true
+    TargetArch.Amd64 | TargetArch.Wasm32 | TargetArch.Riscv64 => false
+  }
+}
+
+/// The CONTEXT offsets of the pc and the stack pointer (Rip, Rsp; Pc,
+/// Sp).
+fn w_pc() -> Int { if win_arm() { WA_PC } else { WX_PC } }
+
+fn w_sp() -> Int { if win_arm() { WA_SP } else { WX_SP } }
+
+/// arm64's CONTEXT Lr (x30).
+const WA_LR = 248
 
 /// The pcs of the frames from the CONTEXT of record s (the innermost
 /// first) into the words at out, at most max: their count. first: the
@@ -2472,17 +2496,21 @@ pub fn win_context(s: Int) -> Int {
 /// else a return address. A frame of the program is unwound by its
 /// .pdata entry; a leaf without one, or a first frame outside the program
 /// (a system DLL's: its return address taken at Rsp once), returns to the
-/// word at Rsp. Each return address must follow a call in the program's
-/// text and the stack pointer must rise, or the walk ends.
+/// word at Rsp (arm64: to Lr, the first frame only). Each return address
+/// must follow a call in the program's text and the stack pointer must
+/// rise, or the walk ends.
 pub fn win_walk(s: Int, out: Int, max: Int, first0: Bool) -> Int {
   let cx = s + W_CX
   let lo = rt.mem_load(s, W_PLO, 8)
   let hi = rt.mem_load(s, W_PHI, 8)
+  let arm = win_arm()
+  let o_pc = w_pc()
+  let o_sp = w_sp()
   var n = 0
   var first = first0
   while n < max {
-    let pc = rt.mem_load(cx, WX_PC, 8)
-    let sp = rt.mem_load(cx, WX_SP, 8)
+    let pc = rt.mem_load(cx, o_pc, 8)
+    let sp = rt.mem_load(cx, o_sp, 8)
     if pc == 0 || sp == 0 {
       break
     }
@@ -2496,13 +2524,24 @@ pub fn win_walk(s: Int, out: Int, max: Int, first0: Bool) -> Int {
       if !first && (pc < lo || pc >= hi) {
         break
       }
-      rt.mem_store(cx, WX_PC, rt.mem_load(sp, 0, 8), 8)
-      rt.mem_store(cx, WX_SP, sp + 8, 8)
+      if arm {
+        // a leaf's return address is still in Lr; past the first frame
+        // Lr is another frame's
+        if !first {
+          break
+        }
+        rt.mem_store(cx, o_pc, rt.mem_load(cx, WA_LR, 8), 8)
+      } else {
+        rt.mem_store(cx, WX_PC, rt.mem_load(sp, 0, 8), 8)
+        rt.mem_store(cx, WX_SP, sp + 8, 8)
+      }
     } else {
       // UNW_FLAG_NHANDLER
       let _h = sys_windows.RtlVirtualUnwind(0, rt.mem_load(s, W_PBASE, 8), pc, f, cx, s + W_DATA, s + W_EST, 0)
-      let nsp = rt.mem_load(cx, WX_SP, 8)
-      if nsp <= sp || nsp - sp > PROF_SPAN {
+      let nsp = rt.mem_load(cx, o_sp, 8)
+      // (arm64: a frame without stack of its own, its pc now Lr, keeps
+      // sp; only the first frame may)
+      if nsp < sp || (nsp == sp && !(arm && first)) || nsp - sp > PROF_SPAN {
         break
       }
     }
@@ -2628,6 +2667,11 @@ fn after_call(ra: Int, lo: Int, hi: Int) -> Bool {
   if ra < lo + 7 || ra >= hi {
     return false
   }
+  if win_arm() {
+    // arm64: BL imm26 (100101...) or BLR Xn (1101011000111111000000nnnnn00000)
+    let i = rt.mem_load(ra, -4, 4)
+    return (i & 4227858432) == 2483027968 || (i & 4294966303) == 3594452992
+  }
   if rt.mem_load(ra, -5, 1) == 232 {
     return true
   }
@@ -2637,11 +2681,39 @@ fn after_call(ra: Int, lo: Int, hi: Int) -> Bool {
 /// Whether the k bytes before ra are an FF /2 call.
 fn call_ff(ra: Int, k: Int) -> Bool { rt.mem_load(ra, 0 - k, 1) == 255 && (rt.mem_load(ra, 1 - k, 1) & 56) == 16 }
 
+/// pdata_find on arm64 (task #636): an entry is 8 bytes, the function's
+/// BeginAddress and its unwind word, which holds the function's length
+/// when packed (Flag 1 or 2: FunctionLength, bits 2 to 12, in words) or
+/// points at its .xdata (Flag 0: the first word's bits 0 to 17). The last
+/// entry starting at or below rva, when rva is inside its function.
+fn pdata_find_a64(s: Int, t: Int, rva: Int) -> Int {
+  var a = 0
+  var b = rt.mem_load(s, W_PDATA_N, 8)
+  while a < b {
+    let m = (a + b) / 2
+    if rt.mem_load(t + 8 * m, 0, 4) > rva {
+      b = m
+    } else {
+      a = m + 1
+    }
+  }
+  if a == 0 {
+    return 0
+  }
+  let f = t + 8 * (a - 1)
+  let u = rt.mem_load(f, 4, 4)
+  let len = if (u & 3) != 0 { 4 * ((u >> 2) & 2047) } else { 4 * (rt.mem_load(rt.mem_load(s, W_PBASE, 8) + u, 0, 4) & 262143) }
+  if rva - rt.mem_load(f, 0, 4) < len { f } else { 0 }
+}
+
 /// The RUNTIME_FUNCTION of record s's image whose range holds pc (a
 /// binary search of its .pdata), or 0.
 fn pdata_find(s: Int, pc: Int) -> Int {
   let rva = pc - rt.mem_load(s, W_PBASE, 8)
   let t = rt.mem_load(s, W_PDATA, 8)
+  if win_arm() {
+    return pdata_find_a64(s, t, rva)
+  }
   var a = 0
   var b = rt.mem_load(s, W_PDATA_N, 8)
   while a < b {

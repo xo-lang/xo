@@ -203,9 +203,9 @@ pub fn start() {
   let win = match target.os {
     TargetOs.Darwin | TargetOs.Linux | TargetOs.FreeBSD => false
     TargetOs.Windows => match target.arch {
-      TargetArch.Amd64 => true
-      TargetArch.Arm64 | TargetArch.Riscv64 | TargetArch.Wasm32 => {
-        stdio.eprint("xo profile: XO_PROF=cpu is not supported on windows/arm64 yet", true)
+      TargetArch.Amd64 | TargetArch.Arm64 => true
+      TargetArch.Riscv64 | TargetArch.Wasm32 => {
+        stdio.eprint("xo profile: XO_PROF=cpu is not supported on this target yet", true)
         return
       }
     }
@@ -517,8 +517,8 @@ fn start_heap() {
   let ok = match target.os {
     TargetOs.Darwin | TargetOs.Linux => true
     TargetOs.Windows => match target.arch {
-      TargetArch.Amd64 => true
-      TargetArch.Arm64 | TargetArch.Riscv64 | TargetArch.Wasm32 => false
+      TargetArch.Amd64 | TargetArch.Arm64 => true
+      TargetArch.Riscv64 | TargetArch.Wasm32 => false
     }
     TargetOs.Wasi | TargetOs.FreeBSD => false
   }
@@ -2209,8 +2209,9 @@ fn win_tick(r: Int, w: Int) {
 fn win_procs(w: Int) {
   let g = process.win_proc(w + WB_NAME, "kernel32.dll", "GetThreadId")
   let n = process.win_proc(w + WB_NAME, "ntdll.dll", "NtGetNextThread")
-  // amd64 only: the arm64 path keeps the snapshot (untested there)
-  let c = if target.arch == TargetArch.Amd64 { process.call6_make() } else { 0 }
+  // (arm64 too since task #636: with the system wide snapshot a
+  // windows/arm64 run at 100 Hz took 0.26 to 0.33 of its samples)
+  let c = process.call6_make()
   if g == 0 || n == 0 || c == 0 {
     return
   }

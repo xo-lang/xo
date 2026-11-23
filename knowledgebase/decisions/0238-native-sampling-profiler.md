@@ -1,6 +1,6 @@
 # 0238: A sampling profiler in the native runtime
 
-Status: Accepted (owner, 2026-10-16). CPU profile implemented on darwin and linux, arm64 and LLVM, 2026-10-16 (xo-4); the heap profile too, 2026-10-16 (xo-4); both on windows/amd64 (LLVM), 2026-10-16 (xo-4), checked under Wine with Box64 only; windows/arm64 not yet. Since decision 0245 (2026-10-17) the program writes a raw file and `xo prof` writes the pprof files and summaries.
+Status: Accepted (owner, 2026-10-16). CPU profile implemented on darwin and linux, arm64 and LLVM, 2026-10-16 (xo-4); the heap profile too, 2026-10-16 (xo-4); both on windows/amd64 (LLVM), 2026-10-16 (xo-4), checked under Wine with Box64 only; windows/arm64 (arm64 and LLVM's runtime walk), 2026-11-22 (xo-4c, task #636), checked on the windows/arm64 VM. Since decision 0245 (2026-10-17) the program writes a raw file and `xo prof` writes the pprof files and summaries.
 
 ## Context
 
@@ -211,8 +211,22 @@ fiber. Under Box64, 25 to 40% of the CPU stacks stop after fib: Box64
 reports Rip at a call instruction while Rsp has already taken the
 call's push, so the caller read is fib's saved n (gotcha
 box64-thread-context-skewed.md). Native Windows is not checked (CI is
-off). windows/arm64 prints that the profile is not supported (its
-CONTEXT and RUNTIME_FUNCTION differ).
+off).
+
+windows/arm64 (2026-11-22, task #636): the same sampler and heap walk
+with arm64's CONTEXT (ContextFlags CONTEXT_ARM64 | CONTROL | INTEGER at
+0; Pc 264, Sp 256, Lr 248) and its 8 byte .pdata entries (BeginAddress
+and an unwind word: a packed FunctionLength, or an .xdata offset whose
+first word holds it; unwind.xo pdata_find_a64). A return address
+follows a BL or BLR; a first frame without .pdata (a leaf, or a system
+DLL's) returns to Lr once. The sampler lists the process's threads with
+NtGetNextThread through call6's arm64 thunk, as on amd64 (task #646);
+with the system wide Toolhelp snapshot a 100 Hz run took 0.26 to 0.33
+of its samples. golden native_prof_rate now accepts "not supported"
+only on FreeBSD, so windows/arm64 no longer passes unmeasured. On the
+VM fib's stacks reach main through entry.main_on_fiber, and the heap
+profile's reach main.fn1; about half the CPU samples are "?", another
+thread outside the program's text, as on windows/amd64.
 
 ## Consequences
 

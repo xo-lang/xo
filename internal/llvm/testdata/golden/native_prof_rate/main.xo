@@ -6,7 +6,9 @@
 // threads the sampler's Toolhelp snapshot listed every thread of the
 // system, a tick took about 100 ms, and a run of 350 ms had 2 to 6
 // samples (a ratio near 0.06); the sampler now lists the process's own.
-// A target without the CPU profile says so, and passes unmeasured.
+// A target without the CPU profile (FreeBSD only) says so, and passes
+// unmeasured; any other target saying so fails (task #636: windows/arm64
+// said so, and passed unmeasured, until its sampler walked arm64 frames).
 
 fn fib(n: Int) -> Int {
   if n < 2 {
@@ -36,6 +38,14 @@ fn main(os: Os) ! {
     }
     let err = out.stderr.to_str() ?? ""
     if err.contains(" is not supported on ") {
+      let skip = match target.os {
+        TargetOs.FreeBSD => true
+        TargetOs.Darwin | TargetOs.Linux | TargetOs.Windows | TargetOs.Wasi => false
+      }
+      if !skip {
+        os.stdio.println("child: ${err}")
+        return
+      }
       // a target the CPU profile has not reached (FreeBSD, decision
       // 0238's list): the child ran unprofiled, as it says
       os.stdio.println("children ran fib")
