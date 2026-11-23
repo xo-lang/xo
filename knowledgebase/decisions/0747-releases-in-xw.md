@@ -159,6 +159,26 @@ Slice 2 (task #728, 2026-11-22, workstream 9a3b618), release.xo and main.xo:
   read from the first run in it; it now reads the last start line on
   (test "release rows read the newest run ...").
 
+Slice 3 (task #728, 2026-11-22, workstream bf7fb5a), release.xo and main.xo:
+
+- Owner and hand steps carry a read-only check, `| check: COMMAND` after
+  the command, run with bash in the release dir; exit 0 marks the step
+  done, so the owner never types an xw command. Built in: push checks the
+  tag on xo-lang/xo (`git ls-remote --exit-code`), publish the GitHub
+  Release (`gh release view`), site-push the version on
+  xolang.dev/releases/, and verify-darwin-amd64 (the laptop) a line
+  `verify: PASS` in `{D}/verify-darwin-amd64.txt`, the verdict copied
+  back from the laptop.
+- A check runs in plan, status and run only once the step's needs are
+  done. A pass is kept in `{D}/.xw/STEP.checked` and never run again; a
+  failure in `.xw/STEP.tried`, tried again after an hour, so GitHub is
+  asked at most once an hour a step. `--recheck` checks now.
+- The after steps: after-seed (mac) and after-vs-go (offload), agent
+  steps that need site-push, run as `bash after-seed.sh` and `bash
+  after-vs-go.sh` in the release dir (seed-hosts.sh, release-vs-go).
+  With them the table covers the runbook; its manual commands retire
+  once 0.56 has run through `xw rel`.
+
 ## Consequences
 
 - The lead stops driving releases by hand. The runbook in toolchain.md
