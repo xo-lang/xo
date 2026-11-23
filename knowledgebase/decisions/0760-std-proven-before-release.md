@@ -1,7 +1,8 @@
 # 0760: Std modules are Proven before a release ships them
 
 Status: Accepted (owner, 2026-11-23: "Ensure all the std lib features going
-forward are proven before we release them"; xw decision #332).
+forward are proven before we release them"; xw decision #332); item 1's
+currency rule amended by the owner the same day, xw ask #335).
 
 ## Context
 
@@ -15,13 +16,22 @@ untrusted model files. Nothing stopped a release from shipping them.
 
 1. Every std module a release ships is Proven at the release commit:
    each evidence kind 0616 requires is committed under
-   `std/evidence/MODULE/`, with a `source:` hash equal to the module's
-   hash at that commit (`go run ./scripts/stdproven hash MODULE`). A
-   module whose public API or behavior changed since its evidence counts
-   as not Proven until the evidence is rerun.
-2. The release cut checks it. A release check lists each std module
-   short of Proven and refuses the cut while any remain (task for xw-1:
-   a `--check` the release steps run before `scripts/release.sh`).
+   `std/evidence/MODULE/`, and the evidence is current (owner,
+   2026-11-23, xw ask #335, option C):
+   - a module's evidence is current while its own code is unchanged
+     since the evidence commit (edits to its tests, testdata, comments,
+     docs and std/changes do not count) and every std module it uses is
+     itself Proven;
+   - at a minor release (0.N.0) every evidence commit is also after the
+     previous minor release's tag, so each minor reruns all evidence.
+   The first draft required the `source:` hash (the whole use closure)
+   to match; on 06c3521b21 that failed 88 of 100 modules, and the own
+   code bar 87 (xw-1 #789 to #791: 82 modules have real code changes
+   since their evidence).
+2. The release cut checks it: `go run ./scripts/stdcov -release`
+   (`-minor` at a 0.N.0 cut) lists each std module short of Proven and
+   exits 1 while any remain (tasks #789, #793; toolchain.md release
+   steps).
 3. A module short of Proven at a cut gets its evidence first. Only the
    owner may ship a release with a module short of Proven, named in the
    release notes as experimental.
