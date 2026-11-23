@@ -12,6 +12,7 @@ use native/llrt/linux
 use native/llrt/pool
 use native/llrt/poll
 use native/llrt/rc
+use native/llrt/stop
 use native/llrt/tasks
 use native/rt
 use native/sys_darwin
@@ -158,19 +159,29 @@ pub fn drain() {
     var more = true
     while more {
       more = false
-      for i in 0..7 {
+      for i in 0..8 {
         if fxrec.sig_due(i) {
-          send(i)
+          hand(i)
           more = true
         }
       }
     }
     return
   }
-  for i in 0..7 {
+  for i in 0..8 {
     if fxrec.sig_pending(i) {
-      send(i)
+      hand(i)
     }
+  }
+}
+
+/// Signal index i to its subscribers, or the program's stop (stop.xo
+/// STOP_SIG: SIGINT or SIGTERM with the shutdown they begin).
+fn hand(i: Int) {
+  if i == stop.STOP_SIG {
+    stop.signal_now()
+  } else {
+    send(i)
   }
 }
 

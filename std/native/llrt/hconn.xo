@@ -14,6 +14,7 @@
 use native/llrt/heapblk
 use native/llrt/layout
 use native/llrt/dns
+use native/llrt/fxrec
 use native/llrt/netwasi
 use native/llrt/obj
 use native/llrt/poll
@@ -198,7 +199,9 @@ pub fn conn_pd(hc: Int) -> Int { ld(ld(hc, HC_CONN), CN_PD) }
 /// http.server on an in memory listener serves (task #120), read and
 /// written through twrun instead of a poll descriptor.
 pub fn conn_me(hc: Int) -> Int {
-  if target.arch == TargetArch.Wasm32 || !twflags.on() {
+  // a replay's connection is an in memory end too, with no test world
+  // (netconn.xo's stand-in for the recording's socket; fxrec.xo)
+  if target.arch == TargetArch.Wasm32 || (!twflags.on() && !fxrec.replaying()) {
     return 0
   }
   ld(ld(hc, HC_CONN), CN_MEM)
@@ -417,6 +420,11 @@ pub fn park_ready(h: rthttp.HConn, h2: Bool = false) -> Bool {
   }
   let hc = rec(h)
   let s = ld(hc, HC_SRV)
+  if fxrec.recording() {
+    // a recorded connection keeps its task: a replay's stand-in cannot
+    // park (below), and the two runs must have the same tasks
+    return false
+  }
   if s == 0 || (ld(hc, HC_H2) != 0 && !h2) || ld(hc, HC_PEEK) != 0 || stopping_at(s) || poll.canceled() || conn_me(hc) != 0 {
     // an in memory connection has no descriptor to park on: its task reads
     return false
@@ -506,7 +514,31 @@ pub fn note_request(h: rthttp.HConn) {
 pub fn note_done(h: rthttp.HConn) { st(rec(h), HC_TEND, sysio.mono_ns()) }
 
 /// Reads from the connection itself (recv_until after the read ahead).
+/// Recorded and replayed (fxrec.xo; decision 0350 stage 4): the bytes a
+/// server's or a handed over connection's read got (decrypted, on TLS),
+/// its end (0), a failure (-1) or a passed deadline (-2), as the effect
+/// `hc.read`; a replay reads no socket.
 fn recv_raw(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
+  if fxrec.replaying() {
+    let r = fxrec.next("hc.read", "[${cap}]", "")
+    let st = fxrec.r_read_st(r)
+    if st != 0 {
+      return 0 - st
+    }
+    let b = fxrec.r_read(r)
+    let n = if b.len() > cap { cap } else { b.len() }
+    rt.mem_copy(p, raw.bytes_addr(b), n)
+    raw.alive(b)
+    return n
+  }
+  let r = recv_raw_real(hc, p, cap, idle, deadline)
+  if fxrec.recording() {
+    fxrec.add("hc.read", "[${cap}]", fxrec.j_read(if r > 0 { raw.str_at(p, r).bytes() } else { b"" }, if r < 0 { 0 - r } else { 0 }, ""), "")
+  }
+  r
+}
+
+fn recv_raw_real(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
   let s = ld(hc, HC_SRV)
   if s != 0 {
     // the mark first, then stopping (stopping_at)
@@ -580,6 +612,19 @@ fn recv_raw(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
 
 /// Sends the n bytes at p: false when the connection broke.
 pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
+  // the write's outcome is recorded (`hc.write`, the byte count its
+  // argument); a replay writes nothing
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.write", "[${n}]", "")) == 0
+  }
+  let ok = send_at_real(h, p, n)
+  if fxrec.recording() {
+    fxrec.add("hc.write", "[${n}]", if ok { "0" } else { "-1" }, "")
+  }
+  ok
+}
+
+fn send_at_real(h: rthttp.HConn, p: Int, n: Int) -> Bool {
   let hc = rec(h)
   let tls = ld(hc, HC_TLS)
   if tls != 0 {
@@ -624,6 +669,17 @@ pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
 /// or the task was canceled. On TLS the record flush waits with it
 /// (TO_SET_DEADLINE, as recv_until).
 pub fn send_until(h: rthttp.HConn, p: Int, n: Int, deadline: Int) -> Int {
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.write", "[${n}]", ""))
+  }
+  let r = send_until_real(h, p, n, deadline)
+  if fxrec.recording() {
+    fxrec.add("hc.write", "[${n}]", "${r}", "")
+  }
+  r
+}
+
+fn send_until_real(h: rthttp.HConn, p: Int, n: Int, deadline: Int) -> Int {
   if target.arch == TargetArch.Wasm32 && ld(rec(h), HC_TLS) == 0 {
     return netwasi.hc_send(ld(rec(h), HC_CONN), p, n, deadline)
   }

@@ -4419,8 +4419,12 @@ call and its result, plus scheduler decisions.
   (`Fs.open`, `create`, `open_append`, `open_rw`, `create_new`, and a
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
-  and reads and writes nothing). Not yet, so a native recording of a
-  program that uses them is not faithful: `use c` calls.
+  and reads and writes nothing). A plain HTTP/1.1 server (std/http) and
+  the HTTP/1.1 client are recorded by their connections' reads and
+  writes, and the signal that stops a program (SIGINT, SIGTERM) by its
+  place, so a server recorded until it is stopped and a client's
+  exchanges replay offline. Not yet, so a native recording of a program
+  that uses them is not faithful: TLS and HTTP/2 in std/http.
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner
   2026-11-22): from the moment the program makes it no line written
   holds its value, and the end of the run redacts the lines written
@@ -4477,11 +4481,12 @@ call and its result, plus scheduler decisions.
   marked `replay rerun` (4.4) run again and are not recorded. A trace
   written before decision 0093 (no `"foreign"` field in its header) runs
   every Go call again, as before.
-- Calls into C (`use c`, 4.5) follow the same rule once native builds
-  record (10.1: they do not yet): a call whose arguments and results are
-  boundary values is answered from the trace as `ffi.call(<name>,
-  <argument hash>)`, and one that passes or returns a C handle runs
-  again. Each binding's doc comment already says which applies
+- Calls into C (`use c`, 4.5) follow the same rule in a native
+  recording: a call whose arguments and results are boundary values
+  (integers, Bools, floats, text, bytes, a struct of those as the
+  result) is answered from the trace as `ffi.call(<name>, <argument
+  hash>)`, and one that passes or returns a C handle runs again (it is
+  not written to the trace). Each binding's doc comment already says which applies
   (`/// Replay: by value` or `/// Replay: a C handle crosses`).
 - An Xo callback that Go calls on a goroutine of its own is recorded
   (where the scheduler admitted it, with its arguments) and replayed at

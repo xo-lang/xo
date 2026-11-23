@@ -305,9 +305,9 @@ means the Go backend until every effect is recorded.
   effect kept when it ENDS, but the scheduler switched away when it
   began, so a replayed call gives way (pool.yield_now through cabi.xo)
   while the trace's next effect is another task's or the recording made
-  a pick first; the forced picks then say who runs. Known gap: such a
-  call's "at" is the place of the last capability call made before it
-  ended, not its own.
+  a pick first; the forced picks then say who runs. Such a call's "at" was the
+  place of the last capability call made before it ended (fixed
+  2026-11-23, below).
 - Part 5a (2026-11-22): commands run to their end. They all pass one
   function of the native prelude (proc_exec: Cmd.output, Cmd.run, a
   pipeline; Proc.run has its own, proc_run, recorded as `proc.run`
@@ -367,7 +367,54 @@ means the Go backend until every effect is recorded.
   there), and a value inside base64 (a read's or a command's bytes).
   The second is the Go backend's too wherever it writes bytes as
   base64: unverified, check before closing it.
-- Left: `use c` calls, then the default (stage 5). Crash bundles, XO_RING,
+- `use c` calls (2026-11-23; decision 0116's first step left):
+  compiler/ssa json.xo c_call, in a deterministic build, wraps a call
+  that crosses by value (c_by_value; no parameter a C handle) in
+  c_call_fx: a hash of the name and the arguments threaded through
+  values (fxrec.ffi_h_int, ffi_h_str: FNV-1a), then a replay takes the
+  results from the effect `ffi.call` [name, hash] and does not call C,
+  and a recording keeps them (integers and float bits as numbers, text
+  and bytes as base64). A handle call runs again and is not written
+  (replay.go writes a `go.call` line for those; not done here)
+  (TestRecordReplayNativeUseC: every answer carries the recording's
+  process id).
+- The place of a call that waited (2026-11-23): fxrec.at kept one
+  place for the program, so an effect written when a waiting call
+  ended carried the place of another task's last call; the place is
+  kept a task now (a table of two words a task number)
+  (TestRecordNativeAtOfWaitingCall: an accept's effect said main.xo:13,
+  the dial's line, before).
+- std/http's server and the stop (2026-11-23), found by running the Go
+  backend's replay programs (internal/gen/testdata/replay) through the
+  native recorder: std/http does its socket I/O in llrt (hconn.xo,
+  hclient.xo, tlsio.xo, tlssrv.xo), below the Conn calls the recorder
+  hooks, so a recorded server's trace held listen and accept only and
+  its replay crashed in hserve.hc_new (a stand-in connection with no
+  poll descriptor). Now: hconn.xo recv_raw is `hc.read` (the bytes, the
+  end, a failure, a passed deadline) and send_at and send_until are
+  `hc.write`; conn_me serves a replay's stand-in as it serves a test
+  world's in memory end; park_ready refuses in a recording (a parked
+  connection has no task, and both runs must have the same tasks). The
+  stop: stop.signal (SIGINT, SIGTERM from the poller) is noted and
+  handed over between two tasks as `proc.signal` 7, as Proc.notify's
+  signals; Proc.request_stop acts at once (stop.signal_now)
+  (TestRecordReplayNativeServerStop: a server through two requests and
+  SIGTERM, replayed with no listener, 40 of 40).
+- std/http's client, plain HTTP/1.1 (2026-11-23), at the byte level
+  like the server and not as replay.go's one `http.send` an exchange:
+  the client has a pool and tasks of its own (HTTP/2's reader, idle
+  pings), and a replay has to run the same client with the same tasks.
+  hclient.xo fill is `hc.fill`, recv_at `hc.recv`, read_direct
+  `hc.direct`, send `hc.send`, and a pooled connection's liveness peek
+  `hc.idle`. A replay's record holds a poll descriptor on a socket of
+  its own connected to nothing (netconn.fx_stand_in_pd), so the client's
+  waits, kicks and closes work untouched
+  (TestRecordReplayNativeHttpClient: three exchanges, one kept
+  connection, a refused dial; the server is closed before the replay).
+- Left: TLS in std/http (the handshake's outcome, tlsio.client and
+  tlssrv; the plaintext already passes the hooks above), HTTP/2
+  (hconn.h2_read and h2srv's waits, the client's reader), then the
+  default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
 ### Stage 2 as built (2026-10-23)

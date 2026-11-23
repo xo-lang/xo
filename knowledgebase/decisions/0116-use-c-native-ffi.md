@@ -94,9 +94,9 @@ all (decision 0083).
 
 ## Left (next steps, ranked by value)
 
-1. Native recording at the adapter: a `rt.ffi_enter`/`ffi_value` pair
-   around each by value call once native `--record` exists (decision
-   0083 lists it as not available), so `xo replay` answers C calls.
+1. Done 2026-11-23 (task #725, decision 0350 "use c calls"): native
+   recording of by value calls, in the builder (c_call_fx) instead of
+   the adapter; `xo replay` answers C calls.
 2. Output parameters and buffers: `T *out` as an extra result, and
    `(char *buf, size_t cap)` as a Bytes result with a declared capacity
    rule.

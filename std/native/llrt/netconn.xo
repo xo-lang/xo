@@ -1621,6 +1621,25 @@ fn read_list(buf: Bytes, r: Int, np: Int) -> Int {
   list_of(t, np)
 }
 
+/// A poll descriptor on a socket of the replay's own, connected to
+/// nothing: what the HTTP client holds where the recording held a
+/// connection's (hclient.xo start), so every wait, kick and close on it
+/// works as on a real one while the reads and writes come from the
+/// trace. 0 when no socket opens.
+pub fn fx_stand_in_pd() -> Int {
+  let fd = sock.socket(sock.AF_UNIX, sock.SOCK_STREAM | cloexec(), 0)
+  if fd < 0 {
+    return 0
+  }
+  let _b = sock.nonblock(fd)
+  let pd = poll.pd_open(fd, true)
+  if pd < 0 {
+    let _c = sock.close(fd)
+    return 0
+  }
+  pd
+}
+
 /// Sets the context's status and message as a network call would have
 /// (a replay of a call the prelude makes, fxrec.xo): 0 for done.
 pub fn fx_put(s: Int, msg: Str) {

@@ -19,6 +19,7 @@
 // imports, are cabi.xo exports called through rt.fn_addr (decision
 // 0233).
 use native/llrt/ctx
+use native/llrt/fxrec
 use native/llrt/obj
 use native/llrt/pool
 use native/llrt/process
@@ -223,6 +224,22 @@ fn arm_grace() {
 /// Handles SIGINT or SIGTERM (on the poller thread, or a test's
 /// FakeProc.signal_after timer).
 pub fn signal() {
+  // a recording hands the stop over between two tasks, as a signal for
+  // Proc.notify (sigsub.xo drain; fxrec.xo, decision 0350 stage 4): the
+  // trace says where the shutdown began, and a replay begins it there
+  if fxrec.recording() {
+    fxrec.sig_note(STOP_SIG)
+    pool.det_kick(ctx.pool())
+    return
+  }
+  signal_now()
+}
+
+/// The stop's place among a recording's signals: after Signal's seven.
+pub const STOP_SIG: Int = 7
+
+/// signal's work, at once (sigsub.xo drain for a recording or a replay).
+pub fn signal_now() {
   lk()
   let n = get(R_SIGNALS) + 1
   put(R_SIGNALS, n)

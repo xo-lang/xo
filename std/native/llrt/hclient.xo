@@ -10,6 +10,7 @@
 // sockets (netconn.xo dial_timeout); TLS is tlsio.xo (decision 0202).
 use native/llrt/atexit
 use native/llrt/ctx
+use native/llrt/fxrec
 use native/llrt/h2w
 use native/llrt/heapos
 use native/llrt/hconn
@@ -157,6 +158,32 @@ pub fn fill(c: Int) -> Int {
     }
   }
   let p = ld(c, C_BUF) + n
+  // recorded and replayed (fxrec.xo; decision 0350 stage 4): the bytes
+  // this read added (decrypted, on TLS) and its outcome, as `hc.fill`;
+  // a replay reads no socket (its descriptor is a stand-in, start)
+  if fxrec.replaying() {
+    let r = fxrec.next("hc.fill", "", "")
+    let b = fxrec.r_read(r)
+    let k = if b.len() > cap - n { cap - n } else { b.len() }
+    rt.mem_copy(p, raw.bytes_addr(b), k)
+    raw.alive(b)
+    st(c, C_N, n + k)
+    let code = fxrec.r_read_st(r)
+    if code == CC_EOF {
+      rt.mem_store(c, C_EOF, 1, 4)
+    }
+    return code
+  }
+  let res = fill_tail(c, p, n, cap)
+  if fxrec.recording() {
+    let got = ld(c, C_N) - n
+    fxrec.add("hc.fill", "", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, res, ""), "")
+  }
+  res
+}
+
+/// fill's read into p (the buffer holds n of cap bytes).
+fn fill_tail(c: Int, p: Int, n: Int, cap: Int) -> Int {
   let tls = ld(c, C_TLS)
   if tls != 0 {
     if target.arch != TargetArch.Wasm32 && poll.canceled() {
@@ -218,6 +245,38 @@ fn fill_plain(c: Int, fd: Int, p: Int, n: Int, cap: Int) -> Int {
 /// buffer: the count, 0 at the end of input, or minus the failure (CC_*).
 /// Not on wasm (take_exact's caller checks).
 fn recv_at(c: Int, p: Int, room: Int) -> Int {
+  if fxrec.replaying() {
+    return fx_read("hc.recv", p, room)
+  }
+  let res = recv_at_real(c, p, room)
+  if fxrec.recording() {
+    fx_keep("hc.recv", p, room, res)
+  }
+  res
+}
+
+/// A replay's answer to a read into p (room bytes): the recorded count
+/// and bytes, 0, or minus the failure.
+fn fx_read(op: Str, p: Int, room: Int) -> Int {
+  let r = fxrec.next(op, "[${room}]", "")
+  let code = fxrec.r_read_st(r)
+  if code != 0 {
+    return 0 - code
+  }
+  let b = fxrec.r_read(r)
+  let k = if b.len() > room { room } else { b.len() }
+  rt.mem_copy(p, raw.bytes_addr(b), k)
+  raw.alive(b)
+  k
+}
+
+/// Keeps a read's outcome res (a count with its bytes at p, 0, or minus
+/// the failure) for a recording.
+fn fx_keep(op: Str, p: Int, room: Int, res: Int) {
+  fxrec.add(op, "[${room}]", fxrec.j_read(if res > 0 { raw.str_at(p, res).bytes() } else { b"" }, if res < 0 { 0 - res } else { 0 }, ""), "")
+}
+
+fn recv_at_real(c: Int, p: Int, room: Int) -> Int {
   if (rt.mem_load(c, C_FD, 4) & 4294967295) == 4294967295 {
     return 0
   }
@@ -325,6 +384,18 @@ fn fill_wasm(c: Int) -> Int {
 
 /// Writes the n bytes at p on connection c: CC_OK or the failure.
 pub fn send(c: Int, p: Int, n: Int) -> Int {
+  // the write's outcome is recorded (`hc.send`); a replay writes nothing
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.send", "[${n}]", ""))
+  }
+  let res = send_real(c, p, n)
+  if fxrec.recording() {
+    fxrec.add("hc.send", "[${n}]", "${res}", "")
+  }
+  res
+}
+
+fn send_real(c: Int, p: Int, n: Int) -> Int {
   if target.arch == TargetArch.Wasm32 && ld(c, C_TLS) == 0 {
     let w = netwasi.hc_send(ld(c, C_PD), p, n, when_ld(c))
     return if w == 0 { CC_OK } else if w == -2 { CC_TIMEOUT } else { CC_ERR }
@@ -629,6 +700,22 @@ pub fn read_direct(r: rthttp.CResp, p: Int, n: Int) -> Int {
   if rt.mem_load(c, C_EOF, 4) != 0 {
     return 0
   }
+  if fxrec.replaying() {
+    let k = fx_read("hc.direct", p, n)
+    if k == 0 {
+      rt.mem_store(c, C_EOF, 1, 4)
+    }
+    return k
+  }
+  let res = read_direct_real(r, p, n)
+  if fxrec.recording() {
+    fx_keep("hc.direct", p, n, res)
+  }
+  res
+}
+
+fn read_direct_real(r: rthttp.CResp, p: Int, n: Int) -> Int {
+  let c = rec(r) + R_C
   if target.arch == TargetArch.Wasm32 && ld(c, C_TLS) == 0 {
     let k = netwasi.hc_recv(ld(c, C_PD), p, n, when_ld(c))
     if k == 0 {
@@ -1303,10 +1390,19 @@ fn idle_ok(c: Int) -> Bool {
     rt.heap_release(b)
     return k == -2
   }
+  // whether the pooled connection is still open and quiet is the
+  // machine's answer: recorded (`hc.idle`)
+  if fxrec.replaying() {
+    return fxrec.r_int(fxrec.next("hc.idle", "", "")) != 0
+  }
   let t = rt.heap_large(8) - 8
   let r = sock.recv(rt.mem_load(c, C_FD, 4), t, 1, MSG_PEEK)
   rt.heap_release(t)
-  r < 0 && would_block(r)
+  let quiet = r < 0 && would_block(r)
+  if fxrec.recording() {
+    fxrec.add("hc.idle", "", if quiet { "1" } else { "0" }, "")
+  }
+  quiet
 }
 
 /// MSG_PEEK (Linux, Darwin, and Windows alike).
@@ -2063,8 +2159,10 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     }
     return
   }
-  // the record (or the HTTP/2 connection) keeps the net.Conn
-  let pd = ld(cna, 16)
+  // the record (or the HTTP/2 connection) keeps the net.Conn; a replay's
+  // is netconn's stand-in with no socket, so the descriptor the record
+  // holds, waits on and closes is one of its own, never read or written
+  let pd = if fxrec.replaying() { netconn.fx_stand_in_pd() } else { ld(cna, 16) }
   let c = r + R_C
   st(c, C_PD, pd)
   rt.mem_store(c, C_FD, rt.mem_load(pd, 8, 4), 4)

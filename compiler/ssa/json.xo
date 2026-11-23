@@ -2379,6 +2379,8 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
   let sym = "${b.c.mods[fm].c_prefix}${fname}"
   let exprs = arg_exprs(b.c.objs[fo].params, cargs)
   var args: List[Int] = []
+  // whether a C handle crosses (a replay then runs the call again)
+  var handle = false
   for (i, p) in b.c.objs[fo].params.indexed() {
     let e = match exprs[i] {
       Some(e) => e
@@ -2386,6 +2388,9 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         b.unsupported("a call with a missing argument")
         return b.undef(b.nat_of(x))
       }
+    }
+    if b.c_handle_type(p.ty) {
+      handle = true
     }
     let t = b.typ(p.ty)
     let v = b.value_as(e, t)
@@ -2398,6 +2403,9 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     args.push(v)
   }
   let rt = b.typ(b.c.objs[fo].result)
+  if b.m.det && !handle && b.prelude_impl("llrt_fx_ffi_mode") >= 0 && b.c_by_value(args, rt) {
+    return b.c_call_fx("${mname}.${fname}", sym, args, rt)
+  }
   match b.tkind(rt) {
     Unit => {
       b.rt(sym, -1, args)
@@ -2434,6 +2442,129 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     _ => {}
   }
   b.rt(sym, rt, args)
+}
+
+/// Whether the checker's type t is a C handle of a `use c` binding (an
+/// opaque type: named_type lowers it to a word).
+fn (var b: Builder) c_handle_type(t: Int) -> Bool {
+  let x = b.c.tys[b.c.resolve(t)]
+  if x.kind != check.TyKind.Named {
+    return false
+  }
+  let om = b.obj_mod(x.obj)
+  om >= 0 && !b.c.mods[om].c_prefix.is_empty() && b.c.objs[x.obj].flags.opaque()
+}
+
+/// Whether a C call with these argument words and this result crosses
+/// the boundary by value (decision 0093): integers, Bools, floats, text
+/// and bytes, and a struct of those as the result. A handle (an argument
+/// word of another kind, a `H?` result) makes it a call a replay runs
+/// again.
+fn (var b: Builder) c_by_value(args: List[Int], rt: Int) -> Bool {
+  for a in args {
+    if !(b.tkind(b.vty(a)) is Kind.Int | Kind.Bool | Kind.Float | Kind.Str) {
+      return false
+    }
+  }
+  match b.tkind(rt) {
+    Unit | Int | Bool | Float | Str => true
+    Struct => {
+      for f in b.m.types[rt].fields {
+        if !(b.tkind(f.ty) is Kind.Int | Kind.Bool | Kind.Float | Kind.Str) {
+          return false
+        }
+      }
+      true
+    }
+    _ => false
+  }
+}
+
+/// A by value C call in a deterministic build (decision 0350 stage 4,
+/// decision 0116's first step left; std/native/llrt fxrec.xo): a
+/// recording keeps the effect `ffi.call` [name, a hash of the arguments]
+/// with the results, and a replay answers from it and does not call C.
+/// The hash and the results are threaded through values, so a task
+/// switch between two of these calls mixes nothing.
+fn (var b: Builder) c_call_fx(name: Str, sym: Str, args: List[Int], rt: Int) -> Int {
+  let it = b.int_t()
+  let st = b.str_t()
+  let nm = b.const_str(name)
+  var h = b.llrt("fx_ffi_h_str", it, [b.cint(0), nm])
+  for a in args {
+    h = match b.tkind(b.vty(a)) {
+      Str => b.llrt("fx_ffi_h_str", it, [h, a])
+      Float => b.llrt("fx_ffi_h_int", it, [h, b.rt("float_bits", it, [a])])
+      Bool => b.llrt("fx_ffi_h_bool", it, [h, a])
+      _ => b.llrt("fx_ffi_h_int", it, [h, b.word(a)])
+    }
+  }
+  var tys: List[Int] = []
+  match b.tkind(rt) {
+    Unit => {}
+    Struct => {
+      for f in b.m.types[rt].fields {
+        tys.push(f.ty)
+      }
+    }
+    _ => tys.push(rt)
+  }
+  let mode = b.llrt("fx_ffi_mode", it, [])
+  let join = b.new_block()
+  var res: List[Int] = []
+  for ty in tys {
+    res.push(b.s.f.add_param(join, ty))
+  }
+  let (replay, live) = b.branch(b.add(Op.Eq, b.bool_t(), Aux.None, [mode, b.cint(2)]))
+  b.s.cur = replay
+  let r = b.llrt("fx_ffi_next", st, [nm, h])
+  var got: List[Int] = []
+  for (k, ty) in tys.indexed() {
+    got.push(match b.tkind(ty) {
+      Str => b.llrt("fx_ffi_get_str", st, [r, b.cint(k)])
+      Float => b.rt("float_from_bits", ty, [b.llrt("fx_ffi_get_int", it, [r, b.cint(k)])])
+      Bool => b.llrt("fx_ffi_get_bool", b.bool_t(), [r, b.cint(k)])
+      _ => {
+        let w = b.llrt("fx_ffi_get_int", it, [r, b.cint(k)])
+        if ty == it { w } else { b.add(Op.IntConv, ty, Aux.None, [w]) }
+      }
+    })
+  }
+  b.jump(join, got)
+  b.s.cur = live
+  var vals: List[Int] = []
+  match b.tkind(rt) {
+    Unit => {
+      b.rt(sym, -1, args)
+    }
+    Struct => {
+      b.rt(sym, -1, args)
+      for (k, f) in b.m.types[rt].fields.indexed() {
+        vals.push(b.rt("${sym}_r${k}", f.ty, []))
+      }
+    }
+    _ => vals.push(b.rt(sym, rt, args))
+  }
+  let (rest, after) = b.if_then_begin(b.add(Op.Eq, b.bool_t(), Aux.None, [mode, b.cint(1)]))
+  var acc = b.const_str("")
+  for v in vals {
+    acc = match b.tkind(b.vty(v)) {
+      Str => b.llrt("fx_ffi_r_str", st, [acc, v])
+      Float => b.llrt("fx_ffi_r_int", st, [acc, b.rt("float_bits", it, [v])])
+      Bool => b.llrt("fx_ffi_r_bool", st, [acc, v])
+      _ => b.llrt("fx_ffi_r_int", st, [acc, b.word(v)])
+    }
+  }
+  b.llrt("fx_ffi_add", b.unit_t(), [nm, h, acc])
+  b.if_then_end(rest, after)
+  b.jump(join, vals)
+  b.seal(join)
+  b.s.cur = join
+  match b.tkind(rt) {
+    Unit => b.unit()
+    Struct => b.add(Op.Struct, rt, Aux.None, res)
+    _ => res[0]
+  }
 }
 
 /// The SSA variant index of the catch-all of the valued enum obj (lowered

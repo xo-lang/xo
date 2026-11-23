@@ -45,10 +45,12 @@ const W_META = 115
 /// List[Str] of one text, 0 for none.
 const W_ERROR = 116
 
-/// rt.static_word: where the capability call being made is, the address
-/// of the bytes of a string constant of the program, 0 for none.
+/// rt.static_word: where each task's capability call being made is: the
+/// address of a table of two words a task number (the address and the
+/// length of the bytes of a string constant of the program, 0 for none),
+/// 0 until the first call.
 const W_AT = 117
-/// rt.static_word: the length of the text at W_AT.
+/// rt.static_word: how many tasks the table at W_AT holds.
 const W_AT_LEN = 118
 
 // (rt.static_word 120 is free: a pick is written as it is made.)
@@ -116,17 +118,49 @@ pub fn at(pos: Str) {
   if !det.built() || mode() == 0 {
     return
   }
-  rt.mem_store(rt.static_word(W_AT), 0, raw.data(pos), 8)
-  rt.mem_store(rt.static_word(W_AT_LEN), 0, pos.len(), 8)
+  // a place a task: a call that waits ends after other tasks made
+  // theirs, and its effect is written then (the table: two words a task
+  // number, grown by doubling; the root alone runs tasks)
+  let id = at_slot()
+  var tab = rt.mem_load(rt.static_word(W_AT), 0, 8)
+  let cap = rt.mem_load(rt.static_word(W_AT_LEN), 0, 8)
+  if id >= cap {
+    var n = if cap == 0 { 64 } else { cap }
+    while n <= id {
+      n = n * 2
+    }
+    let t2 = rt.heap_large(n * 16)
+    rt.mem_set(t2, 0, n * 16)
+    if tab != 0 {
+      rt.mem_copy(t2, tab, cap * 16)
+    }
+    tab = t2
+    rt.mem_store(rt.static_word(W_AT), 0, tab, 8)
+    rt.mem_store(rt.static_word(W_AT_LEN), 0, n, 8)
+  }
+  rt.mem_store(tab, id * 16, raw.data(pos), 8)
+  rt.mem_store(tab, id * 16 + 8, pos.len(), 8)
+}
+
+/// The running task's row of the places' table (main before it is
+/// numbered is task 1).
+fn at_slot() -> Int {
+  let id = det.cur_id()
+  if id <= 0 { 1 } else { id }
 }
 
 /// The location at noted, "" for none.
 fn kept_at() -> Str {
-  let a = rt.mem_load(rt.static_word(W_AT), 0, 8)
+  let tab = rt.mem_load(rt.static_word(W_AT), 0, 8)
+  let id = at_slot()
+  if tab == 0 || id >= rt.mem_load(rt.static_word(W_AT_LEN), 0, 8) {
+    return ""
+  }
+  let a = rt.mem_load(tab, id * 16, 8)
   if a == 0 {
     return ""
   }
-  raw.str_at(a, rt.mem_load(rt.static_word(W_AT_LEN), 0, 8))
+  raw.str_at(a, rt.mem_load(tab, id * 16 + 8, 8))
 }
 
 /// Keeps the error main returned (`error: TEXT` as printed; the text
@@ -586,6 +620,43 @@ fn keep(w: Int, l: List[Str]) {
   let a = rt.obj_addr(l)
   rc.inc(a)
   rt.mem_store(w, 0, a, 8)
+}
+
+/// A C call's argument hash with the word v mixed in (FNV-1a over its
+/// eight bytes; the hash says only whether a replay's call has the
+/// recording's arguments).
+pub fn ffi_h_int(h: Int, v: Int) -> Int {
+  var x = if h == 0 { 1469598103934665603 } else { h }
+  var w = v
+  for _ in 0..8 {
+    x = (x ^ (w & 255)).wrapping_mul(1099511628211)
+    w = w >> 8
+  }
+  x
+}
+
+/// The hash with the bytes of s and their count mixed in.
+pub fn ffi_h_str(h: Int, s: Str) -> Int {
+  var x = if h == 0 { 1469598103934665603 } else { h }
+  let p = raw.data(s)
+  for i in 0..s.len() {
+    x = (x ^ rt.mem_load(p, i, 1)).wrapping_mul(1099511628211)
+  }
+  ffi_h_int(x, s.len())
+}
+
+/// Result k of a replayed C call as a word.
+pub fn ffi_get_int(r: Str, k: Int) -> Int { text.parse_int((fxtrace.elements(r) ?? []).get(k) ?? "0") ?? 0 }
+
+/// Result k of a replayed C call as text or bytes (base64 in the trace).
+pub fn ffi_get_str(r: Str, k: Int) -> Str {
+  let b = jsontext.b64_decode(fxtrace.unquote((fxtrace.elements(r) ?? []).get(k) ?? "\"\""))
+  rt.rs_append_bytes("", b, 0, b.len(), 0)
+}
+
+/// A recording's results so far with the text or bytes v added.
+pub fn ffi_r_str(acc: Str, v: Str) -> Str {
+  jsontext.append_b64(acc + (if acc.is_empty() { "[" } else { "," }), v.bytes())
 }
 
 /// The program made a Secret of v (compiler/ssa call.xo, a deterministic

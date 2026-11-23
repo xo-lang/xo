@@ -5054,6 +5054,25 @@ fn llrt_fx_main_error(msg: Str) { fxrec.main_error(msg) }
 /// deterministic build): a recording redacts the value (fxrec.xo).
 fn llrt_fx_secret(v: Str) { fxrec.secret(v) }
 
+// A by value C call of a deterministic build (compiler/ssa json.xo
+// c_call_fx; fxrec.xo): the hash of its name and arguments, whether the
+// run records (1) or replays (2), a replay's recorded results, and a
+// recording's results put together and kept.
+fn llrt_fx_ffi_h_int(h: Int, v: Int) -> Int { fxrec.ffi_h_int(h, v) }
+fn llrt_fx_ffi_h_bool(h: Int, v: Bool) -> Int { fxrec.ffi_h_int(h, if v { 1 } else { 0 }) }
+fn llrt_fx_ffi_h_str(h: Int, s: Str) -> Int { fxrec.ffi_h_str(h, s) }
+fn llrt_fx_ffi_mode() -> Int { if fxrec.replaying() { 2 } else if fxrec.recording() { 1 } else { 0 } }
+fn llrt_fx_ffi_next(name: Str, h: Int) -> Str { fxrec.next("ffi.call", "[${fxrec.j_str(name)},${h}]", "") }
+fn llrt_fx_ffi_get_int(r: Str, k: Int) -> Int { fxrec.ffi_get_int(r, k) }
+fn llrt_fx_ffi_get_bool(r: Str, k: Int) -> Bool { fxrec.ffi_get_int(r, k) != 0 }
+fn llrt_fx_ffi_get_str(r: Str, k: Int) -> Str { fxrec.ffi_get_str(r, k) }
+fn llrt_fx_ffi_r_int(acc: Str, v: Int) -> Str { "${acc}${if acc.is_empty() { "[" } else { "," }}${v}" }
+fn llrt_fx_ffi_r_bool(acc: Str, v: Bool) -> Str { "${acc}${if acc.is_empty() { "[" } else { "," }}${if v { 1 } else { 0 }}" }
+fn llrt_fx_ffi_r_str(acc: Str, v: Str) -> Str { fxrec.ffi_r_str(acc, v) }
+fn llrt_fx_ffi_add(name: Str, h: Int, acc: Str) {
+  fxrec.add("ffi.call", "[${fxrec.j_str(name)},${h}]", if acc.is_empty() { "[]" } else { acc + "]" }, "")
+}
+
 // An open file, recorded and replayed (fxrec.xo; decision 0350 stage 4).
 // A replay opens the null device where the recording opened the file, so
 // the program holds a real handle that closes as one does, and every
@@ -6288,7 +6307,9 @@ fn proc_request_stop(p: Proc) uses proc {
     return
   }
   if !stop.requested() {
-    stop.signal()
+    // the program's own request acts at once (stop.signal is a signal
+    // from outside, which a recording hands over between two tasks)
+    stop.signal_now()
   }
 }
 
