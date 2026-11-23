@@ -1,0 +1,23 @@
+// std/float16 (decision 0755) from outside the module (task #785): the
+// binary16 and bfloat16 bits of values worked by hand, and the list forms.
+
+use std/float16
+
+test "binary16 and bfloat16 bits and values" {
+  expect(Int(float16.half_bits(1.0))) == 0x3c00
+  expect(Int(float16.half_bits(65504.0))) == 0x7bff
+  expect(float16.half_value(UInt16(0xc000))) == Float32(-2.0)
+  expect(Int(float16.bf16_bits(1.0))) == 0x3f80
+  expect(float16.bf16_value(UInt16(0x4049))) == Float32(3.140625)
+}
+
+test "the list forms agree with the single forms" {
+  let xs: List[Float32] = [Float32(1.0), Float32(-2.0), Float32(0.5), Float32(65504.0)]
+  let h = float16.half_list(xs)
+  expect(Int(h[3])) == 0x7bff
+  expect(float16.half_values(h)) == xs
+  let b = float16.bf16_list(xs)
+  expect(Int(b[0])) == 0x3f80
+  // 65504 is not a bfloat16 (8 bits of mantissa): it rounds to 65536
+  expect(float16.bf16_values(b)) == [Float32(1.0), Float32(-2.0), Float32(0.5), Float32(65536.0)]
+}

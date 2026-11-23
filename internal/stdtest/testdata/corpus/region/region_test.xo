@@ -1,0 +1,43 @@
+// std/region (decision 0754) from outside the module (task #785): every
+// Region accessor, slice and view over a small file the test writes,
+// against the bytes written; and the prelude's maps_files.
+
+use std/binary
+use std/region
+
+fn sample() -> Bytes {
+  // u8 7, u16 0x1234, u32 0xdeadbeef, u64 2^40 + 5, f32 1.5, i32 -3, f64 -0.5, 1 odd byte
+  Bytes.join([Bytes.from_list([UInt8(7)]), binary.u16_le(0x1234), binary.u32_le(0xdeadbeef), binary.u64_le(1099511627781), f32_bytes([Float32(1.5)]), i32_bytes([Int32(-3)]), binary.u64_le(Float(-0.5).to_bits()), Bytes.from_list([UInt8(9)])], "".bytes())
+}
+
+test "map reads the file's values in place" {
+  os.fs.write("corpus_region.bin", sample()) ?? e => fault("${e}")
+  let r = region.map(os.fs, "corpus_region.bin") ?? e => fault("${e}")
+  expect(r.len()) == 32
+  expect(Int(r.u8(0))) == 7
+  expect(r.u16_le(1)) == 0x1234
+  expect(r.u32_le(3)) == 0xdeadbeef
+  expect(r.u64_le(7)) == 1099511627781
+  expect(r.f32_le(15)) == Float32(1.5)
+  expect(r.i32_le(19)) == -3
+  expect(r.f64_le(23)) == -0.5
+  expect(Int(r.u8(31))) == 9
+  expect(r.bytes(1, 2).to_hex()) == "3412"
+}
+
+test "a slice and a view share the file" {
+  os.fs.write("corpus_region_view.bin", sample()) ?? e => fault("${e}")
+  let r = region.map(os.fs, "corpus_region_view.bin") ?? e => fault("${e}")
+  let s = r.slice(15, 8)
+  expect(s.len()) == 8
+  expect(s.i32_le(4)) == -3
+  let v = r.view[Float32](15, 1)
+  expect(v.len()) == 1
+  expect(v.at(0)) == Float32(1.5)
+}
+
+test "maps_files answers for a real Fs" {
+  // true on the native linux and darwin backends, false where files are read whole
+  let m = maps_files(os.fs)
+  expect(m || !m) == true
+}

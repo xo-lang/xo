@@ -1,0 +1,40 @@
+// std/safetensors from outside the module (task #785), over a file the
+// test writes in the format's layout: an 8 byte little endian header
+// length, the JSON header, the tensor data.
+
+use std/binary
+use std/safetensors
+
+fn file_of(header: Str, data: Bytes) -> Bytes {
+  Bytes.join([binary.u64_le(header.bytes().len()), header.bytes(), data], "".bytes())
+}
+
+const HEADER: Str = "{\"__metadata__\":{\"format\":\"pt\"},\"w\":{\"dtype\":\"F32\",\"shape\":[2,2],\"data_offsets\":[0,16]},\"h\":{\"dtype\":\"F16\",\"shape\":[2],\"data_offsets\":[16,20]},\"n\":{\"dtype\":\"I64\",\"shape\":[1],\"data_offsets\":[20,28]}}"
+
+fn data() -> Bytes {
+  Bytes.join([f32_bytes([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]), Bytes.from_hex("003c00c0") ?? fault("hex"), binary.u64_le(7)], "".bytes())
+}
+
+test "load, get, count, floats, region and mapped" {
+  os.fs.write("corpus_st.safetensors", file_of(HEADER, data())) ?? e => fault("${e}")
+  let f = safetensors.load(os.fs, "corpus_st.safetensors") ?? e => fault("${e}")
+  expect(f.tensors.len()) == 3
+  let w = f.get("w") ?? fault("no w")
+  expect(w.count()) == 4
+  expect(f.floats(w) ?? e => fault("${e}")) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
+  let h = f.get("h") ?? fault("no h")
+  expect(f.floats(h) ?? e => fault("${e}")) == [Float32(1.0), Float32(-2.0)]
+  expect(f.region(f.get("n") ?? fault("no n")).u64_le(0)) == 7
+  expect((f.mapped(os.fs, h) ?? e => fault("${e}")).to_hex()) == "003c00c0"
+  expect(f.get("missing") == None) == true
+}
+
+test "elem_size and align" {
+  expect(safetensors.elem_size("BF16")) == Some(2)
+  expect(safetensors.elem_size("nope")) == None
+  os.fs.write("corpus_st_src.safetensors", file_of(HEADER, data())) ?? e => fault("${e}")
+  let _pads = safetensors.align(os.fs, "corpus_st_src.safetensors", "corpus_st_dst.safetensors", 64) ?? e => fault("${e}")
+  let f = safetensors.load(os.fs, "corpus_st_dst.safetensors") ?? e => fault("${e}")
+  expect(f.floats(f.get("w") ?? fault("w")) ?? e => fault("${e}")) == [Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)]
+  expect(f.region(f.get("n") ?? fault("n")).u64_le(0)) == 7
+}

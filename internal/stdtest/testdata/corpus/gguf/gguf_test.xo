@@ -1,0 +1,40 @@
+// std/gguf from outside the module (task #785), over a version 3 file
+// the test writes in the format's layout: the magic, version, counts,
+// metadata, the tensor table, then the data at the next multiple of the
+// alignment (32).
+
+use std/binary
+use std/gguf
+
+fn text(s: Str) -> Bytes {
+  Bytes.join([binary.u64_le(s.bytes().len()), s.bytes()], "".bytes())
+}
+
+fn sample() -> Bytes {
+  let head = Bytes.join([
+    "GGUF".bytes(), binary.u32_le(3), binary.u64_le(1), binary.u64_le(2),
+    text("general.name"), binary.u32_le(8), text("tiny"),
+    text("tiny.block_count"), binary.u32_le(4), binary.u32_le(3),
+    text("w"), binary.u32_le(2), binary.u64_le(2), binary.u64_le(2), binary.u32_le(0), binary.u64_le(0),
+  ], "".bytes())
+  let pad = (32 - head.len() % 32) % 32
+  Bytes.join([head, Bytes.zeroed(pad), f32_bytes([Float32(1.0), Float32(2.0), Float32(3.0), Float32(4.0)])], "".bytes())
+}
+
+test "load, str, int, get, count and region" {
+  os.fs.write("corpus_tiny.gguf", sample()) ?? e => fault("${e}")
+  let f = gguf.load(os.fs, "corpus_tiny.gguf") ?? e => fault("${e}")
+  expect(f.str("general.name")) == Some("tiny")
+  expect(f.int("tiny.block_count")) == Some(3)
+  expect(f.str("missing") == None) == true
+  let w = f.get("w") ?? fault("no w")
+  expect(w.count()) == 4
+  expect(f.region(w).f32_le(12)) == Float32(4.0)
+  expect(f.get("missing") == None) == true
+}
+
+test "kind_info names a type and its block" {
+  expect(gguf.kind_info(0)) == Some(("F32", 1, 4))
+  expect(gguf.kind_info(2)) == Some(("Q4_0", 32, 18))
+  expect(gguf.kind_info(9999) == None) == true
+}
