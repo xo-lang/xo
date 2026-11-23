@@ -80,6 +80,15 @@ struct GKernels {
   asum: Int
   qrowr: Int
   idput: Int
+  idputb: Int
+  amaxb: Int
+  rmsf: Int
+  rrh: Int
+  vnf: Int
+  qmrti16: Int
+  qmrti32: Int
+  qmrti8: Int
+  qrowb: Int
   // wide_src's kernels: (vectors, lanes) 4/8, 8/8, 8/16, 16/16, 16/8,
   // 8/4, 4/16, 16/32
   wq: List[Int]
@@ -105,6 +114,27 @@ struct GKernels {
   qmm: Int
   qmmp: Int
   qmm8: Int
+  qmmp8: Int
+  qmmp16: Int
+  qmmp32: Int
+  kpsum: Int
+  qmr16: Int
+  qmrt16: Int
+  qmrt8: Int
+  qmrd16: Int
+  qmrd8: Int
+  qmrb16: Int
+  qmrb8: Int
+  qmrh16: Int
+  qmrh8: Int
+  qmrw16: Int
+  qmrw8: Int
+  qmrp16: Int
+  qmrs16: Int
+  qmrs8: Int
+  qmrq16: Int
+  qmrq8: Int
+  xperm: Int
   qmm16: Int
   qmm64: Int
   qkvnormb: Int
@@ -199,6 +229,12 @@ struct Gemma {
   // given, no slot), and whether the batch is left in flight
   ring_from: Int
   ring_to: Int
+  // several conversations a step in flight (gemma_multi2): the step's
+  // ids read from bring slot bfrom (G_BMAX ids a slot), its picks put
+  // in slot bto; -1 none
+  bring: Int
+  bfrom: Int
+  bto: Int
   nowait: Bool
   // the picked tokens of steps in flight (UInt32 a slot)
   ring: Int
@@ -209,6 +245,18 @@ struct Gemma {
   // a probe: which of ks.wq makes every long batch product (1 to 12);
   // 0: bigmm's rule by the count; -1: the tiles always
   wide: Int
+  // a few positions' products by tiles cut into this many parts of the
+  // width (qmmp, XO_GEMMA_KP; 0: the wide kernels)
+  kparts: Int
+  // the same by qmr16 (XO_GEMMA_QR parts, XO_GEMMA_QRO the input's
+  // index order)
+  qr: Int
+  qro: Int
+  // qmmp's parts, and the most rows they hold
+  pt: Int
+  pt_rows: Int
+  // qmr16's permuted input
+  xp: Int
   // a probe (gemma_marginal): the parts of a one position step left
   // out, a bit a part, to time the step without each
   skip: Int
@@ -449,6 +497,662 @@ fn qmm_src3(name: Str, mpos: Int, sg: Int, fast: Bool, red: Bool, at: Str, ct: S
     "    op.run(mA, B, ct);",
     "  }",
     "  ct.store(mC);",
+    "}",
+  ]
+}
+
+// qmm for a few positions (several conversations stepped together,
+// step 89): a tile's threadgroup walks its rows' whole width one 64
+// column slice after another, so with 4 to 16 positions the product
+// takes the same 20 ms on E2B whatever the count and the GPU is mostly
+// idle. Here the width is cut into p[3] parts, a threadgroup each, and
+// the parts' sums are added by kpsum. tg.y is the position tile times
+// the parts plus the part; c holds the parts one after another.
+// p: positions, rows, width, parts
+fn qmmp_src(name: Str, mpos: Int) -> List[Str] {
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {",
+    "  threadgroup float wt[64 * 64];",
+    "  uint k = p[2], row0 = tg.x * 64, parts = p[3], part = tg.y % parts, ty = tg.y / parts;",
+    "  uint kper = ((k / 64 + parts - 1) / parts) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + part * p[0] * p[1], dextents<int32_t, 2>(p[1], p[0]));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroups<4>> op;",
+    "  auto mC = C.slice(row0, ty * ${mpos});",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "    for (uint q = 0; q < 4; q++) {",
+    "      uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;",
+    "      uint v = w[(row0 + r) * (k / 8) + kk / 8 + wc];",
+    "      uint grp = (row0 + r) * (k / 64) + kk / 64;",
+    "      float sc = bf(s[grp]), bi = bf(b[grp]);",
+    "      threadgroup packed_float4 *o = (threadgroup packed_float4 *)(wt + r * 64 + wc * 8);",
+    "      o[0] = nib4(v) * sc + bi;",
+    "      o[1] = nib4(v >> 16) * sc + bi;",
+    "    }",
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "    auto mA = A.slice(kk, ty * ${mpos});",
+    "    op.run(mA, B, ct);",
+    "  }",
+    "  ct.store(mC);",
+    "}",
+  ]
+}
+
+// qmmp with the tile of W in registers (what MLX's qmv_nax does for up
+// to 16 rows, read 2026-11-23): a SIMD group takes 32 rows by 16
+// positions and one part of the width, dequantizes 32 columns a step
+// straight into the primitive's right input (a cooperative tensor, no
+// threadgroup memory and no barrier), and stores its part for kpsum.
+// p: positions, rows, width, parts, which index of the input is the row
+fn qmr_src(name: Str, mpos: Int) -> List[Str] {
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {",
+    "  uint k = p[2], row0 = tg.x * 32, parts = p[3], part = tg.y % parts, ty = tg.y / parts;",
+    "  uint kper = ((k / 64 + parts - 1) / parts) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + part * p[0] * p[1], dextents<int32_t, 2>(p[1], p[0]));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mC = C.slice(row0, ty * ${mpos});",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    "  for (uint kk = k0; kk < k1; kk += 32) {",
+    // (a word and its scale are loaded once for the elements of this
+    // thread that share them: p[4] bit 2 turns that off)
+    // The right input's layout for a 32 by 32 tile (metalgen qlayout,
+    // 2026-11-23, macOS 27): a lane holds columns q + 8 m and rows
+    // 2 t + j + 8 n, element m * 8 + n * 2 + j (m, n < 4, j < 2; q < 8
+    // and t < 4 are the lane's, its bits interleaved):
+    // one value from each of 32 words, 1,024 word loads a step for 128
+    // words (p[4] bit 4: that form, on the input as it is). So the
+    // input's columns are permuted first (xperm: tile column q + 8 m is
+    // the input's 4 q + m of its block of 32), and a lane's four
+    // columns are then the four values of half a word: 8 loads a step.
+    // (Handing the words between lanes by simd_shuffle was slower and
+    // wrong; keeping the last word and reloading on a change, slower.)
+    "    if (p[4] & 4) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint16_t i = 0; i < wB.get_capacity(); ++i) {",
+    "        if (wB.is_valid_element(i)) {",
+    "          auto id = wB.get_multidimensional_index(i);",
+    "          uint row = row0 + uint(id[1]), col = kk + uint(id[0]);",
+    "          uint v = w[row * (k / 8) + col / 8];",
+    "          uint grp = row * (k / 64) + col / 64;",
+    "          wB[i] = float((v >> (4 * (col % 8))) & 15u) * bf(s[grp]) + bf(b[grp]);",
+    "        }",
+    "      }",
+    "    } else {",
+    // (this lane's column and row pair, from its first element: the
+    // lanes' order interleaves the two, lane 2 is column 1 and lane 1
+    // is rows 2 and 3)
+    "      auto id0 = wB.get_multidimensional_index(uint16_t(0));",
+    "      uint q = uint(id0[0]), t = uint(id0[1]) / 2;",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < 8; e++) {",
+    "        uint row = row0 + 2 * t + (e & 1) + 8 * (e >> 1);",
+    "        uint v = w[row * (k / 8) + kk / 8 + (q >> 1)];",
+    "        uint grp = row * (k / 64) + kk / 64;",
+    "        float4 f = nib4(v >> (16 * (q & 1))) * bf(s[grp]) + bf(b[grp]);",
+    "        wB[e] = f.x; wB[8 + e] = f.y; wB[16 + e] = f.z; wB[24 + e] = f.w;",
+    "      }",
+    "    }",
+    "    auto mA = A.slice(kk, ty * ${mpos});",
+    "    op.run(mA, wB, ct);",
+    "  }",
+    "  ct.store(mC);",
+    "}",
+  ]
+}
+
+// qmr16 with its parts in one threadgroup (XO_GEMMA_QRO bit 8): 8 SIMD
+// groups take an eighth of the width each for one tile of 32 rows by
+// 16 positions, put their sums in threadgroup memory and add them
+// there, so a product is one run where qmr16 and kpsum are two (276
+// runs fewer a step on E2B). p: positions, rows, width
+fn qmrt_src(name: Str, mpos: Int) -> List[Str] { qmrtp_src(name, mpos, 8) }
+
+// qmrt with PARTS SIMD groups (width parts) a threadgroup.
+fn qmrtp_src(name: Str, mpos: Int, parts: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float tp[${parts} * ${outs}];",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + ${parts} - 1) / ${parts}) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    // a lane's 32 elements are 8 rows (element % 8) by 4 columns
+    // (element / 8: the lane's value of 4 words in a row, metalgen
+    // qlayout); a row's scale and bias hold for 64 columns, two steps
+    "  uint q4 = 4 * uint(wB.get_multidimensional_index(uint16_t(0))[0]);",
+    "  uint rw[8];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < 8; ++e) rw[e] = row0 + uint(wB.get_multidimensional_index(e)[1]);",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[8], bi[8];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < 8; e++) { uint grp = rw[e] * (k / 64) + kk / 64; sc[e] = bf(s[grp]); bi[e] = bf(b[grp]); }",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < 8; e++) {",
+    "        const device uint *wr = w + rw[e] * (k / 8) + (kk + h) / 8;",
+    "        wB[e] = float((wr[0] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[8 + e] = float((wr[1] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[16 + e] = float((wr[2] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[24 + e] = float((wr[3] >> q4) & 15u) * sc[e] + bi[e];",
+    "      }",
+    "      auto mA = A.slice(kk + h, ty * ${mpos});",
+    "      op.run(mA, wB, ct);",
+    "    }",
+    "  }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += ${parts * 32}) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < ${parts}; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmrt on matmul2d (MetalPerformancePrimitives) at reduced precision,
+// each element filled from its own index (QRO bit 1048576)
+fn qmrti_src(name: Str, mpos: Int, parts: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float tp[${parts} * ${outs}];",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + ${parts} - 1) / ${parts}) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, true, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    // a lane's 32 elements are 8 rows (element % 8) by 4 columns
+    // (element / 8: the lane's value of 4 words in a row, metalgen
+    // qlayout); a row's scale and bias hold for 64 columns, two steps
+    // the reduced mode's lane layout is not float's: each element's
+    // own (column, row)
+    "  constexpr uint WC = 32;",
+    "  uint wc[WC], wrow[WC];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < WC; ++e) { auto ix = wB.get_multidimensional_index(e); wc[e] = uint(ix[0]); wrow[e] = row0 + uint(ix[1]); }",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[WC], bi[WC];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < WC; e++) { uint grp = wrow[e] * (k / 64) + kk / 64; sc[e] = bf(s[grp]); bi[e] = bf(b[grp]); }",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < WC; e++) {",
+    "        uint col = kk + h + wc[e];",
+    "        uint wd = w[wrow[e] * (k / 8) + col / 8];",
+    "        wB[e] = float((wd >> (4 * (col % 8))) & 15u) * sc[e] + bi[e];",
+    "      }",
+    "      auto mA = A.slice(kk + h, ty * ${mpos});",
+    "      op.run(mA, wB, ct);",
+    "    }",
+    "  }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += ${parts * 32}) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < ${parts}; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+// qmrt with two accumulators (h = 0 and h = 32 into their own), so a
+// SIMD group's runs do not each wait on the one before (QRO bit 2048)
+fn qmrtd_src(name: Str, mpos: Int, parts: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float tp[${parts} * ${outs}];",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + ${parts} - 1) / ${parts}) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    "  auto ct2 = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct2.get_capacity(); ++i) { if (ct2.is_valid_element(i)) ct2[i] = 0; }",
+    // a lane's 32 elements are 8 rows (element % 8) by 4 columns
+    // (element / 8: the lane's value of 4 words in a row, metalgen
+    // qlayout); a row's scale and bias hold for 64 columns, two steps
+    "  uint q4 = 4 * uint(wB.get_multidimensional_index(uint16_t(0))[0]);",
+    "  uint rw[8];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < 8; ++e) rw[e] = row0 + uint(wB.get_multidimensional_index(e)[1]);",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[8], bi[8];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < 8; e++) { uint grp = rw[e] * (k / 64) + kk / 64; sc[e] = bf(s[grp]); bi[e] = bf(b[grp]); }",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < 8; e++) {",
+    "        const device uint *wr = w + rw[e] * (k / 8) + (kk + h) / 8;",
+    "        wB[e] = float((wr[0] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[8 + e] = float((wr[1] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[16 + e] = float((wr[2] >> q4) & 15u) * sc[e] + bi[e];",
+    "        wB[24 + e] = float((wr[3] >> q4) & 15u) * sc[e] + bi[e];",
+    "      }",
+    "      auto mA = A.slice(kk + h, ty * ${mpos});",
+    "      if (h == 0) op.run(mA, wB, ct); else op.run(mA, wB, ct2);",
+    "    }",
+    "  }",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] += ct2[i]; }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += ${parts * 32}) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < ${parts}; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmrt with the next step's words and scales loaded before the
+// current step's matmul runs (XO_GEMMA_QRO bit 64): a step's loads,
+// dequantization and product are a serial chain, and a run of few
+// threadgroups has little else to hide it behind.
+fn qmrq_src(name: Str, mpos: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float tp[8 * ${outs}];",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + 7) / 8) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    "  uint q4 = 4 * uint(wB.get_multidimensional_index(uint16_t(0))[0]);",
+    "  uint rw[8];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < 8; ++e) rw[e] = row0 + uint(wB.get_multidimensional_index(e)[1]);",
+    "  uint nw[32]; float nsc[8], nbi[8];",
+    "  if (k0 < k1) {",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < 8; e++) {",
+    "      uint grp = rw[e] * (k / 64) + k0 / 64; nsc[e] = bf(s[grp]); nbi[e] = bf(b[grp]);",
+    "      const device uint *wr = w + rw[e] * (k / 8) + k0 / 8;",
+    "      nw[e] = wr[0]; nw[8 + e] = wr[1]; nw[16 + e] = wr[2]; nw[24 + e] = wr[3];",
+    "    }",
+    "  }",
+    "  for (uint kk = k0; kk < k1; kk += 32) {",
+    "    uint cw[32]; float sc[8], bi[8];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint i = 0; i < 32; i++) cw[i] = nw[i];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < 8; e++) { sc[e] = nsc[e]; bi[e] = nbi[e]; }",
+    "    uint kn = kk + 32;",
+    "    if (kn < k1) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < 8; e++) {",
+    "        if (kn % 64 == 0) { uint grp = rw[e] * (k / 64) + kn / 64; nsc[e] = bf(s[grp]); nbi[e] = bf(b[grp]); }",
+    "        const device uint *wr = w + rw[e] * (k / 8) + kn / 8;",
+    "        nw[e] = wr[0]; nw[8 + e] = wr[1]; nw[16 + e] = wr[2]; nw[24 + e] = wr[3];",
+    "      }",
+    "    }",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint i = 0; i < 32; i++) wB[i] = float((cw[i] >> q4) & 15u) * sc[i % 8] + bi[i % 8];",
+    "    auto mA = A.slice(kk, ty * ${mpos});",
+    "    op.run(mA, wB, ct);",
+    "  }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += 256) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < 8; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmrt in 16 bit inputs (XO_GEMMA_QRO bit 512 bfloat, 1024 half; the
+// sums stay float): a SIMD group stages its positions' 32 columns as
+// T in threadgroup memory, W is dequantized into T. Not exact: the 16
+// bit mode of several conversations, as mlx-lm's batch runs bfloat16.
+fn qmrh_src(name: Str, mpos: Int, t: Str) -> List[Str] {
+  let outs = 32 * mpos
+  let per = mpos * 32 / 32
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]], uint ln [[thread_index_in_simdgroup]]) {",
+    "  threadgroup float tp[8 * ${outs}];",
+    "  threadgroup ${t} ta[8 * ${mpos} * 32];",
+    "  threadgroup ${t} *tA = ta + part * ${mpos} * 32;",
+    "  uint n = p[0], k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + 7) / 8) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<threadgroup ${t}, dextents<int32_t, 2>, tensor_inline> AT(tA, dextents<int32_t, 2>(32, ${mpos}));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto mA = AT.slice(0, 0);",
+    "  auto wB = op.get_right_input_cooperative_tensor<${t}, ${t}, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(mA)>, decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    // the 16 bit operand's lane layout differs from float's: each
+    // element's own (column, row)
+    "  constexpr uint WC = 32;",
+    // a 32 by 32 right tile over 32 lanes, in any precision
+    "  uint wc[WC], wrow[WC];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < WC; ++e) { auto ix = wB.get_multidimensional_index(e); wc[e] = uint(ix[0]); wrow[e] = row0 + uint(ix[1]); }",
+    // lane ln stages ${per} values: position ln * ${mpos} / 32's run of
+    // columns
+    "  uint sp = ln * ${mpos} / 32, sc0 = (ln * ${per}) % 32, gp = ty * ${mpos} + sp;",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[WC], bi[WC];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < WC; e++) { uint grp = wrow[e] * (k / 64) + kk / 64; sc[e] = bf(s[grp]); bi[e] = bf(b[grp]); }",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint i = 0; i < ${per}; i++) tA[sp * 32 + sc0 + i] = gp < n ? ${t}(a[gp * k + kk + h + sc0 + i]) : ${t}(0);",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < WC; e++) {",
+    "        uint col = kk + h + wc[e];",
+    "        uint wd = w[wrow[e] * (k / 8) + col / 8];",
+    "        wB[e] = ${t}(float((wd >> (4 * (col % 8))) & 15u) * sc[e] + bi[e]);",
+    "      }",
+    "      simdgroup_barrier(mem_flags::mem_threadgroup);",
+    "      op.run(mA, wB, ct);",
+    "      simdgroup_barrier(mem_flags::mem_threadgroup);",
+    "    }",
+    "  }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += 256) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < 8; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < n) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmrt with the weight tile staged (XO_GEMMA_QRO bit 32): a SIMD
+// group's 32 lanes load the tile's 128 words once each (qmrt loads every
+// word 8 times, a nibble a lane), dequantize them into threadgroup
+// memory, and matmul2d reads the tile from there. The tiles' memory is
+// reused for the parts' sums.
+fn qmrs_src(name: Str, mpos: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]], uint ln [[thread_index_in_simdgroup]]) {",
+    "  threadgroup float tb[8 * 1024];",
+    "  threadgroup float *tw = tb + part * 1024;",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + 7) / 8) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> W(tw, dextents<int32_t, 2>(32, 32));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mW = W.slice(0, 0);",
+    "  auto a0 = A.slice(0, ty * ${mpos});",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(mW)>, float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    // lane ln takes word ln % 4 of rows ln / 4 + 8 r: lanes 0 to 3 read
+    // one row's 16 bytes
+    "  uint wj = ln % 4, r0 = ln / 4;",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[4], bi[4];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint r = 0; r < 4; r++) { uint grp = (row0 + r0 + 8 * r) * (k / 64) + kk / 64; sc[r] = bf(s[grp]); bi[r] = bf(b[grp]); }",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint r = 0; r < 4; r++) {",
+    "        uint row = r0 + 8 * r;",
+    "        uint v = w[(row0 + row) * (k / 8) + (kk + h) / 8 + wj];",
+    "        threadgroup float4 *o = (threadgroup float4 *)(tw + row * 32 + wj * 8);",
+    "        o[0] = float4(float(v & 15u), float((v >> 4) & 15u), float((v >> 8) & 15u), float((v >> 12) & 15u)) * sc[r] + bi[r];",
+    "        o[1] = float4(float((v >> 16) & 15u), float((v >> 20) & 15u), float((v >> 24) & 15u), float(v >> 28)) * sc[r] + bi[r];",
+    "      }",
+    "      simdgroup_barrier(mem_flags::mem_threadgroup);",
+    "      auto mA = A.slice(kk + h, ty * ${mpos});",
+    "      op.run(mA, mW, ct);",
+    "      simdgroup_barrier(mem_flags::mem_threadgroup);",
+    "    }",
+    "  }",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tb + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  auto mT = T.slice(0, 0);",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += 256) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < 8; q++) acc += tb[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmrt with the tile's columns permuted inside the kernel (XO_GEMMA_QRO
+// bit 16): the positions' values go into matmul2d's left input as a
+// cooperative tensor too, tile column u read from the input's column
+// 4 (u % 8) + u / 8 of the block, so a lane's four columns of W are
+// the four values of half a word: 8 word loads a step in place of 32,
+// and no run of its own for the permutation (xperm). 16 positions
+// only: with both inputs cooperative tensors matmul2d wants M, N and K
+// each 16 or 32.
+fn qmrp_src(name: Str, mpos: Int) -> List[Str] {
+  let outs = 32 * mpos
+  [
+    "kernel void ${name}(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],",
+    "                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],",
+    "                device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],",
+    "                uint part [[simdgroup_index_in_threadgroup]]) {",
+    "  threadgroup float tp[8 * ${outs}];",
+    "  uint k = p[2], row0 = tg.x * 32, ty = tg.y;",
+    "  uint kper = ((k / 64 + 7) / 8) * 64, k0 = part * kper, k1 = min(k, k0 + kper);",
+    "  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> T(tp + part * ${outs}, dextents<int32_t, 2>(32, ${mpos}));",
+    "  constexpr auto desc = matmul2d_descriptor(${mpos}, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  auto mT = T.slice(0, 0);",
+    "  auto aL = op.get_left_input_cooperative_tensor<float, float, float>();",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<decltype(aL), decltype(wB), float>();",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }",
+    // a lane's 32 elements are 8 rows (element % 8) by 4 columns
+    // (element / 8: the lane's value of 4 words in a row, metalgen
+    // qlayout); a row's scale and bias hold for 64 columns, two steps
+    "  uint q = uint(wB.get_multidimensional_index(uint16_t(0))[0]), wq = q >> 1, sh = 16 * (q & 1);",
+    "  uint rw[8];",
+    "  #pragma clang loop unroll(full)",
+    "  for (uint16_t e = 0; e < 8; ++e) rw[e] = row0 + uint(wB.get_multidimensional_index(e)[1]);",
+    "  for (uint kk = k0; kk < k1; kk += 64) {",
+    "    float sc[8], bi[8];",
+    "    #pragma clang loop unroll(full)",
+    "    for (uint e = 0; e < 8; e++) { uint grp = rw[e] * (k / 64) + kk / 64; sc[e] = bf(s[grp]); bi[e] = bf(b[grp]); }",
+    "    for (uint h = 0; h < 64; h += 32) {",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint e = 0; e < 8; e++) {",
+    "        float4 f = nib4(w[rw[e] * (k / 8) + (kk + h) / 8 + wq] >> sh) * sc[e] + bi[e];",
+    "        wB[e] = f.x; wB[8 + e] = f.y; wB[16 + e] = f.z; wB[24 + e] = f.w;",
+    "      }",
+    "      #pragma clang loop unroll(full)",
+    "      for (uint16_t i = 0; i < aL.get_capacity(); ++i) {",
+    "        if (aL.is_valid_element(i)) {",
+    "          auto id = aL.get_multidimensional_index(i);",
+    "          uint u = uint(id[0]), pos = ty * ${mpos} + uint(id[1]);",
+    "          aL[i] = pos < p[0] ? a[pos * k + kk + h + 4 * (u % 8) + u / 8] : 0.0f;",
+    "        }",
+    "      }",
+    "      op.run(aL, wB, ct);",
+    "    }",
+    "  }",
+    "  ct.store(mT);",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  for (uint o = lid; o < ${outs}; o += 256) {",
+    "    float acc = 0;",
+    "    for (uint q = 0; q < 8; q++) acc += tp[q * ${outs} + o];",
+    "    uint pos = ty * ${mpos} + o / 32;",
+    "    if (pos < p[0]) c[pos * p[1] + row0 + o % 32] = acc;",
+    "  }",
+    "}",
+  ]
+}
+
+// qmr16's input with its columns permuted a block of 32 at a time: tile
+// column q + 8 m (q < 8, m < 4) is the input's column 4 q + m. p: width
+fn xperm_src() -> List[Str] {
+  [
+    "kernel void xperm(device const float *x [[buffer(0)]], device float *out [[buffer(1)]],",
+    "                  constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {",
+    "  uint c = g % p[0], u = c % 32;",
+    "  out[g] = x[g - u + 4 * (u % 8) + u / 8];",
+    "}",
+  ]
+}
+
+// A probe (metalgen qlayout): which elements of matmul2d's right input
+// and of its destination each thread of a SIMD group holds, for a tile
+// of p[0] positions by 32 rows by 32 columns: out[lane * 128 + i] =
+// index 0 | index 1 << 8 | valid << 16 | capacity << 24, the input in
+// the first 64 slots a lane and the destination in the next 64.
+fn qmrlay_src() -> List[Str] {
+  [
+    "kernel void qmrlay(device uint *out [[buffer(0)]], constant uint *p [[buffer(30)]],",
+    "                   uint lane [[thread_index_in_simdgroup]]) {",
+    "  constexpr auto desc = matmul2d_descriptor(16, 32, 32, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);",
+    "  matmul2d<desc, execution_simdgroup> op;",
+    "  tensor<device float, dextents<int32_t, 2>, tensor_inline> A((device float *)out, dextents<int32_t, 2>(32, 16));",
+    "  auto a0 = A.slice(0, 0);",
+    "  auto wB = op.get_right_input_cooperative_tensor<float, float, float>();",
+    "  auto ct = op.get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, decltype(wB), float>();",
+    "  for (uint16_t i = 0; i < 64; ++i) {",
+    "    uint v = 0xffffffffu;",
+    "    if (i < wB.get_capacity()) { auto id = wB.get_multidimensional_index(i); v = uint(id[0]) | uint(id[1]) << 8 | (wB.is_valid_element(i) ? 1u : 0u) << 16 | uint(wB.get_capacity()) << 24; }",
+    "    out[lane * 128 + i] = v;",
+    "    uint u2 = 0xffffffffu;",
+    "    if (i < ct.get_capacity()) { auto id = ct.get_multidimensional_index(i); u2 = uint(id[0]) | uint(id[1]) << 8 | (ct.is_valid_element(i) ? 1u : 0u) << 16 | uint(ct.get_capacity()) << 24; }",
+    "    out[lane * 128 + 64 + i] = u2;",
+    "  }",
+    "}",
+  ]
+}
+
+fn qlayout(os: Os) -> () ! Str {
+  let k = mk_kernel(gemma_src(false, 0), "qmrlay")?
+  let buf = scratch(32 * 128 + 64)?
+  mg.xg_begin()
+  let _r = mg.xg_add(k, view_of([buf]), 32, 1, 32, view_of([u(0)]))
+  if mg.xg_commit() < 0 {
+    return Err(mg.xg_last_error())
+  }
+  let v = mg.xg_read(buf).view[UInt32]()
+  for part in 0..2 {
+    os.stdio.println(if part == 0 { "right input (index 0, index 1):" } else { "destination (index 0, index 1):" })
+    for lane in 0..32 {
+      var line = "lane ${lane}:"
+      for i in 0..64 {
+        let x = Int(v.at(lane * 128 + part * 64 + i))
+        if x != 4294967295 {
+          if i == 0 {
+            line = line + " cap ${(x >> 24) & 255}"
+          }
+          line = line + " ${x & 255},${(x >> 8) & 255}${if (x >> 16) & 1 == 1 { "" } else { "x" }}"
+        }
+      }
+      os.stdio.println(line)
+    }
+  }
+  Ok(())
+}
+
+// The parts of qmmp added: out[g] = the sum over p[1] parts of
+// parts[part * p[0] + g], in order.
+fn kpsum_src() -> List[Str] {
+  [
+    "kernel void kpsum(device const float *parts [[buffer(0)]], device float *out [[buffer(1)]],",
+    "                 constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {",
+    "  float acc = 0;",
+    "  for (uint q = 0; q < p[1]; q++) acc += parts[q * p[0] + g];",
+    "  out[g] = acc;",
     "}",
   ]
 }
@@ -1359,6 +2063,21 @@ fn gemma_src(fast: Bool, probe: Int) -> Str {
     "                  constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {",
     "  ring[p[0]] = src[0];",
     "}",
+    // several conversations: pick t (src[t * p[1]]) to ring[p[0] + t]
+    "kernel void idputb(device const uint *src [[buffer(0)]], device uint *ring [[buffer(1)]],",
+    "                   constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {",
+    "  ring[p[0] + g] = src[g * p[1]];",
+    "}",
+    // qrow with position t's id at ring[p[2] + t]
+    "kernel void qrowb(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],",
+    "                  device const ushort *b [[buffer(2)]], device float *out [[buffer(3)]],",
+    "                  device const uint *ring [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                  uint g [[thread_position_in_grid]]) {",
+    "  uint width = p[0], j = g % width, id = ring[p[2] + g / width];",
+    "  float q = float((w[id * (width / 8) + j / 8] >> (4 * (j % 8))) & 15);",
+    "  uint grp = id * (width / 64) + j / 64;",
+    "  out[g] = (q * bf(s[grp]) + bf(b[grp])) * as_type<float>(p[1]);",
+    "}",
     // a low rank adapter (step 59). lora_a: t[pos][j] = A[.][j] .
     // norm(x[pos]), the projection's own input (x's RMS scale and the
     // norm's weights). lora_b: out[pos][off + row] += scale * B[.][row]
@@ -1778,6 +2497,20 @@ fn gemma_src(fast: Bool, probe: Int) -> Str {
     "  uint w = simd_min((in && x == m) ? i : 0xffffffffu);",
     "  if (t.x == 0) { ov[p[3] + t.y] = m; oi[p[3] + t.y] = w; }",
     "}",
+    // amax for every position in one run: t.y the position, t.x / 32
+    // the group; p: count, first, a position's source stride, its
+    // destination stride
+    "kernel void amaxb(device const float *v [[buffer(0)]], device const uint *ix [[buffer(1)]],",
+    "                  device float *ov [[buffer(2)]], device uint *oi [[buffer(3)]],",
+    "                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {",
+    "  uint at = t.x, src = t.y * p[2];",
+    "  bool in = at < p[0];",
+    "  float x = in ? v[src + at] : -INFINITY;",
+    "  uint i = in ? (p[1] ? at : ix[src + at]) : 0xffffffffu;",
+    "  float m = simd_max(x);",
+    "  uint w = simd_min((in && x == m) ? i : 0xffffffffu);",
+    "  if (at % 32 == 0) { ov[t.y * p[3] + at / 32] = m; oi[t.y * p[3] + at / 32] = w; }",
+    "}",
     // probes for gfloor: a kernel that only stores, and one that also
     // calls simd_sum
     "kernel void p_w(device float *o [[buffer(0)]], uint2 t [[thread_position_in_grid]]) {",
@@ -1788,6 +2521,96 @@ fn gemma_src(fast: Bool, probe: Int) -> Str {
     "  if (t.x == 0) o[t.y] = s;",
     "}",
     // h = x * r[t] * w, a thread a value. p: hidden
+    // rms1 then nscale (p[2] 0) or resadd (p[2] 1, or 2 with the
+    // scalar) in one run: a threadgroup of 256 a position, t.y the
+    // position; buffers raw, w, in, scalar, out; p: width, eps, mode
+    "kernel void rmsf(device const float *raws [[buffer(0)]], device const ushort *w [[buffer(1)]],",
+    "                 device const float *ins [[buffer(2)]], device const ushort *scalar [[buffer(3)]],",
+    "                 device float *outs [[buffer(4)]], constant uint *p [[buffer(30)]],",
+    "                 uint2 t [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],",
+    "                 uint ln [[thread_index_in_simdgroup]]) {",
+    "  threadgroup float part[8];",
+    "  uint H = p[0];",
+    "  const device float *raw = raws + t.y * H;",
+    "  float s = 0;",
+    "  for (uint i = t.x; i < H; i += 256) { float a = raw[i]; s += a * a; }",
+    "  s = simd_sum(s);",
+    "  if (ln == 0) part[sg] = s;",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  float tot = 0;",
+    "  for (uint j = 0; j < 8; j++) tot += part[j];",
+    "  float r = rsqrt(tot / float(H) + as_type<float>(p[1]));",
+    "  device float *out = outs + t.y * H;",
+    "  if (p[2] == 0) {",
+    "    for (uint i = t.x; i < H; i += 256) out[i] = raw[i] * r * bf(w[i]);",
+    "  } else {",
+    "    const device float *in = ins + t.y * H;",
+    "    float sc = p[2] == 2 ? bf(scalar[0]) : 1.0f;",
+    "    for (uint i = t.x; i < H; i += 256) { float v = in[i] + raw[i] * r * bf(w[i]); out[i] = p[2] == 2 ? v * sc : v; }",
+    "  }",
+    "}",
+    // rr then resh in one run, a threadgroup of 256 a position:
+    // x1 = x + norm(raw) * wa, h = norm(x1) * wf
+    "kernel void rrh(device const float *xs [[buffer(0)]], device const float *raws [[buffer(1)]],",
+    "                device const ushort *wa [[buffer(2)]], device const ushort *wf [[buffer(3)]],",
+    "                device float *x1s [[buffer(4)]], device float *hs [[buffer(5)]],",
+    "                constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],",
+    "                uint sg [[simdgroup_index_in_threadgroup]], uint ln [[thread_index_in_simdgroup]]) {",
+    "  threadgroup float part[16];",
+    "  uint H = p[0];",
+    "  float eps = as_type<float>(p[1]);",
+    "  const device float *x = xs + t.y * H;",
+    "  const device float *raw = raws + t.y * H;",
+    "  float s = 0;",
+    "  for (uint i = t.x * 4; i < H; i += 1024) { float4 v = ld4(raw + i); s += dot(v, v); }",
+    "  s = simd_sum(s);",
+    "  if (ln == 0) part[sg] = s;",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup);",
+    "  float tot = 0;",
+    "  for (uint j = 0; j < 8; j++) tot += part[j];",
+    "  float r1 = rsqrt(tot / float(H) + eps);",
+    "  device float *x1 = x1s + t.y * H;",
+    "  float s2 = 0;",
+    "  for (uint i = t.x * 4; i < H; i += 1024) {",
+    "    float4 v = res4(x, raw, wa, r1, i);",
+    "    x1[i] = v.x; x1[i + 1] = v.y; x1[i + 2] = v.z; x1[i + 3] = v.w;",
+    "    s2 += dot(v, v);",
+    "  }",
+    "  s2 = simd_sum(s2);",
+    "  if (ln == 0) part[8 + sg] = s2;",
+    "  threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);",
+    "  float tot2 = 0;",
+    "  for (uint j = 0; j < 8; j++) tot2 += part[8 + j];",
+    "  float r2 = rsqrt(tot2 / float(H) + eps);",
+    "  device float *h = hs + t.y * H;",
+    "  for (uint i = t.x; i < H; i += 256) h[i] = x1[i] * bf(wf[i]) * r2;",
+    "}",
+    // vrms then vapplyb in one run: 32 lanes a vector, t.y the vector;
+    // p as vapplyb's with eps in p[2]
+    "kernel void vnf(device const float *in [[buffer(0)]], device const ushort *w [[buffer(1)]],",
+    "                device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],",
+    "                uint2 t [[thread_position_in_grid]]) {",
+    "  uint hd = p[0], flags = p[3], hf = hd / 2, per = p[1] * hd;",
+    "  const device float *v = in + t.y * hd;",
+    "  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));",
+    "  uint tt = t.y / p[1];",
+    "  uint pos = p[9 + 2 * tt];",
+    "  for (uint j = t.x; j < hd; j += 32) {",
+    "    uint g = t.y * hd + j, e = g % per, i = j % hf;",
+    "    float val;",
+    "    if (flags & 2) {",
+    "      float a = v[i] * r, b = v[i + hf] * r;",
+    "      if (flags & 1) { a *= bf(w[i]); b *= bf(w[i + hf]); }",
+    "      float ang = (2 * i < p[5]) ? float(pos) * pow(as_type<float>(p[6]), -2.0f * float(i) / float(hd)) : 0.0f;",
+    "      float c = cos(ang), sn = sin(ang);",
+    "      val = j < hf ? a * c - b * sn : a * sn + b * c;",
+    "    } else {",
+    "      val = v[j] * r;",
+    "      if (flags & 1) val *= bf(w[j]);",
+    "    }",
+    "    if (flags & 4) out[(p[8 + 2 * tt] + pos) * per + e] = val; else out[g] = val;",
+    "  }",
+    "}",
     "kernel void nscale(device const float *x [[buffer(0)]], device const float *r [[buffer(1)]],",
     "                   device const ushort *w [[buffer(2)]], device float *h [[buffer(3)]],",
     "                   constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {",
@@ -1963,7 +2786,7 @@ fn gemma_src(fast: Bool, probe: Int) -> Str {
     "  for (uint j = 0; j < p[0]; j++) s += parts[g * p[0] + j];",
     "  out[g] = s;",
     "}",
-  ] + mlp_src("mlpr4", 4) + mlp_src("mlpr2", 2) + mlp_src("mlpr1", 1) + mm_src("pmmf", "float", true, fast) + mm_src("pmmb", "bfloat", true, fast) + mm_src("pmmn", "float", false, fast) + gnorm1_src() + mlpn_src("mlp4n", 4) + mlpn_src("mlp2n", 2) + mlpn_src("mlp1n", 1) + wide_src("wq1", 4, 8) + wide_src("wq2", 8, 8) + wide_src("wq3", 8, 16) + wide_src("wq4", 16, 16) + wide_src("wq5", 16, 8) + wide_src("wq6", 8, 4) + wide_src("wq7", 4, 16) + wide_src("wq8", 16, 32) + wide_src("wq9", 2, 8) + wide_src("wq10", 4, 4) + wide_src("wq11", 2, 4) + wide_src("wq12", 6, 8) + qmm_src("qmmp", pm, ps, fast) + qmm_src("qmm8", 8, 4, fast) + qmm_src("qmm16", 16, 4, fast) + qmm_src("qmm64", 64, if fast { 4 } else { 8 }, fast)).join("\n")
+  ] + mlp_src("mlpr4", 4) + mlp_src("mlpr2", 2) + mlp_src("mlpr1", 1) + mm_src("pmmf", "float", true, fast) + mm_src("pmmb", "bfloat", true, fast) + mm_src("pmmn", "float", false, fast) + gnorm1_src() + qmmp_src("qmmp8", 8) + qmmp_src("qmmp16", 16) + qmmp_src("qmmp32", 32) + kpsum_src() + qmrt_src("qmrt16", 16) + qmrt_src("qmrt8", 8) + qmrtd_src("qmrd16", 16, 8) + qmrtd_src("qmrd8", 8, 8) + qmrh_src("qmrb16", 16, "bfloat") + qmrh_src("qmrb8", 8, "bfloat") + qmrh_src("qmrh16", 16, "half") + qmrh_src("qmrh8", 8, "half") + qmrti_src("qmrti16", 16, 8) + qmrti_src("qmrti32", 32, 8) + qmrti_src("qmrti8", 8, 8) + qmrtp_src("qmrw16", 16, 16) + qmrtp_src("qmrw8", 8, 16) + qmrp_src("qmrp16", 16) + qmrs_src("qmrs16", 16) + qmrs_src("qmrs8", 8) + qmrq_src("qmrq16", 16) + qmrq_src("qmrq8", 8) + xperm_src() + qmrlay_src() + qmr_src("qmr16", 16) + mlpn_src("mlp4n", 4) + mlpn_src("mlp2n", 2) + mlpn_src("mlp1n", 1) + wide_src("wq1", 4, 8) + wide_src("wq2", 8, 8) + wide_src("wq3", 8, 16) + wide_src("wq4", 16, 16) + wide_src("wq5", 16, 8) + wide_src("wq6", 8, 4) + wide_src("wq7", 4, 16) + wide_src("wq8", 16, 32) + wide_src("wq9", 2, 8) + wide_src("wq10", 4, 4) + wide_src("wq11", 2, 4) + wide_src("wq12", 6, 8) + qmm_src("qmmp", pm, ps, fast) + qmm_src("qmm8", 8, 4, fast) + qmm_src("qmm16", 16, 4, fast) + qmm_src("qmm64", 64, if fast { 4 } else { 8 }, fast)).join("\n")
 }
 
 fn rope_num(t: json.Value, kind: Str, key: Str, default: Float) -> Float {
@@ -2144,6 +2967,15 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     asum: mk_kernel(src, "asum")?,
     qrowr: mk_kernel(src, "qrowr")?,
     idput: mk_kernel(src, "idput")?,
+    idputb: mk_kernel(src, "idputb")?,
+    amaxb: mk_kernel(src, "amaxb")?,
+    rmsf: mk_kernel(src, "rmsf")?,
+    rrh: mk_kernel(src, "rrh")?,
+    vnf: mk_kernel(src, "vnf")?,
+    qmrti16: mk_kernel(src, "qmrti16")?,
+    qmrti32: mk_kernel(src, "qmrti32")?,
+    qmrti8: mk_kernel(src, "qmrti8")?,
+    qrowb: mk_kernel(src, "qrowb")?,
     wq: [mk_kernel(src, "wq1")?, mk_kernel(src, "wq2")?, mk_kernel(src, "wq3")?, mk_kernel(src, "wq4")?, mk_kernel(src, "wq5")?, mk_kernel(src, "wq6")?, mk_kernel(src, "wq7")?, mk_kernel(src, "wq8")?, mk_kernel(src, "wq9")?, mk_kernel(src, "wq10")?, mk_kernel(src, "wq11")?, mk_kernel(src, "wq12")?],
     qperm: mk_kernel(src, "qperm")?,
     kperm: mk_kernel(src, "kperm")?,
@@ -2167,6 +2999,27 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     qmm: mk_kernel(src, "qmm")?,
     qmmp: mk_kernel(src, "qmmp")?,
     qmm8: mk_kernel(src, "qmm8")?,
+    qmmp8: mk_kernel(src, "qmmp8")?,
+    qmmp16: mk_kernel(src, "qmmp16")?,
+    qmmp32: mk_kernel(src, "qmmp32")?,
+    kpsum: mk_kernel(src, "kpsum")?,
+    qmr16: mk_kernel(src, "qmr16")?,
+    qmrt16: mk_kernel(src, "qmrt16")?,
+    qmrt8: mk_kernel(src, "qmrt8")?,
+    qmrd16: mk_kernel(src, "qmrd16")?,
+    qmrd8: mk_kernel(src, "qmrd8")?,
+    qmrb16: mk_kernel(src, "qmrb16")?,
+    qmrb8: mk_kernel(src, "qmrb8")?,
+    qmrh16: mk_kernel(src, "qmrh16")?,
+    qmrh8: mk_kernel(src, "qmrh8")?,
+    qmrw16: mk_kernel(src, "qmrw16")?,
+    qmrw8: mk_kernel(src, "qmrw8")?,
+    qmrp16: mk_kernel(src, "qmrp16")?,
+    qmrs16: mk_kernel(src, "qmrs16")?,
+    qmrs8: mk_kernel(src, "qmrs8")?,
+    qmrq16: mk_kernel(src, "qmrq16")?,
+    qmrq8: mk_kernel(src, "qmrq8")?,
+    xperm: mk_kernel(src, "xperm")?,
     qmm16: mk_kernel(src, "qmm16")?,
     qmm64: mk_kernel(src, "qmm64")?,
     qkvnormb: mk_kernel(src, "qkvnormb")?,
@@ -2313,10 +3166,19 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     tile_sg: if probe > 0 { probe % 10 } else { 0 },
     ring_from: -1,
     ring_to: -1,
+    bring: scratch(8 * G_BMAX)?,
+    bfrom: -1,
+    bto: -1,
     nowait: false,
     ring: scratch(16)?,
     spec: Mutex.new(no_ints()),
     wide: 0,
+    kparts: 0,
+    qr: 8,
+    qro: 80769032,
+    pt: scratch(64 * 16 * max_inter)?,
+    pt_rows: max_inter,
+    xp: scratch(64 * max_inter)?,
     hidden: hidden,
     inter: inter,
     vocab: vocab,
@@ -2388,6 +3250,53 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
   // the count from almost nothing, where a tile's has a floor of 7 to
   // 9 ms on E2B (it lost by a half at 424 positions and wins by a
   // third at 16). It is exact in both modes. Above that the tiles.
+  // 6 to 32 positions (several conversations stepped together, a short
+  // prompt): qmrt, the default since step 89 (16 conversations on E2B
+  // 1103 to 1265 tok/s, on E4B 639 to 792; 8: 823 to 907 and 521 to
+  // 577; at 4 the wide kernel is as good). The exact mode only.
+  let qmin = if (g.qro / 8) % 2 == 1 { 6 } else { 2 }
+  let qmax = if (g.qro / 8) % 2 == 1 && (g.qro / 67108864) % 2 == 0 { 32 } else { 64 }
+  if g.qr > 0 && g.qr <= 64 && g.qr * ((n + 15) / 16) * 16 <= 1024 && n >= qmin && n <= qmax && !g.fast && k % 64 == 0 && rows % 32 == 0 && (rows <= g.pt_rows || (g.qro / 8) % 2 == 1) {
+    if (only == "" || only == "mm") && (g.qro / 8) % 2 == 1 {
+      let m8 = (n <= 8 || (n > 16 && n <= 24)) && (g.qro / 4194304) % 2 == 0
+      let mp = if m8 { 8 } else { 16 }
+      let pm = (g.qro / 16) % 2 == 1
+      // XO_GEMMA_QRO bit 128: 16 width parts a threadgroup (512
+      // threads) for every product; bit 256: only under 4096 rows
+      let wide = (g.qro / 128) % 2 == 1 || ((g.qro / 256) % 2 == 1 && rows < 4096)
+      let h16 = (g.qro / 512) % 2 == 1
+      let f16 = (g.qro / 1024) % 2 == 1
+      let w32 = (n > 16 || (g.qro / 33554432) % 2 == 1) && (g.qro / 8388608) % 2 == 1
+      if (g.qro / 1048576) % 2 == 1 && w32 {
+        let _o = mg.xg_add(g.ks.qmrti32, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + 31) / 32, 256, view_of([u(n), u(rows), u(k)]))
+      } else if (g.qro / 1048576) % 2 == 1 && (!m8 || (g.qro / 2097152) % 2 == 1) {
+        let _o = mg.xg_add(if m8 { g.ks.qmrti8 } else { g.ks.qmrti16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+      } else if h16 || f16 {
+        let _h = mg.xg_add(if h16 { if m8 { g.ks.qmrb8 } else { g.ks.qmrb16 } } else { if m8 { g.ks.qmrh8 } else { g.ks.qmrh16 } }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+      } else if wide {
+        let _w = mg.xg_add(if m8 { g.ks.qmrw8 } else { g.ks.qmrw16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 512, (n + mp - 1) / mp, 512, view_of([u(n), u(rows), u(k)]))
+      } else {
+      let _t = mg.xg_add(if (g.qro / 64) % 2 == 1 { if m8 { g.ks.qmrq8 } else { g.ks.qmrq16 } } else if (g.qro / 32) % 2 == 1 { if m8 { g.ks.qmrs8 } else { g.ks.qmrs16 } } else if pm && !m8 { g.ks.qmrp16 } else if (g.qro / 2048) % 2 == 1 { if m8 { g.ks.qmrd8 } else { g.ks.qmrd16 } } else if m8 { g.ks.qmrt8 } else { g.ks.qmrt16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+      }
+    } else if only == "" || only == "mm" {
+      let direct = (g.qro / 4) % 2 == 1 || k > g.pt_rows
+      if !direct {
+        run_plain(g.ks.xperm, [a, g.xp], n * k, [u(k)])
+      }
+      let _r = mg.xg_add(g.ks.qmr16, view_of([if direct { a } else { g.xp }, w.w, w.s, w.b, g.pt]), (rows / 32) * 32, ((n + 15) / 16) * g.qr, 32, view_of([u(n), u(rows), u(k), u(g.qr), u(if direct { 4 } else { 0 })]))
+      run_plain(g.ks.kpsum, [g.pt, c], n * rows, [u(n * rows), u(g.qr)])
+    }
+    return
+  }
+  if g.kparts > 0 && g.kparts <= 16 && n >= 2 && n <= 64 && !g.fast && k % 64 == 0 && rows <= g.pt_rows {
+    if only == "" || only == "mm" {
+      let m = if n <= 8 { 8 } else if n <= 16 { 16 } else { 32 }
+      let kq = if m == 8 { g.ks.qmmp8 } else if m == 16 { g.ks.qmmp16 } else { g.ks.qmmp32 }
+      let _r = mg.xg_add(kq, view_of([a, w.w, w.s, w.b, g.pt]), ((rows + 63) / 64) * 128, ((n + m - 1) / m) * g.kparts, 128, view_of([u(n), u(rows), u(k), u(g.kparts)]))
+      run_plain(g.ks.kpsum, [g.pt, c], n * rows, [u(n * rows), u(g.kparts)])
+    }
+    return
+  }
   let wide = if g.wide > 0 { g.wide } else if g.wide == 0 && n <= (if g.fast { 32 } else { 48 }) { 1 } else { 0 }
   if wide > 0 && wide <= 12 {
     if only == "" || only == "mm" {
@@ -2540,9 +3449,18 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   let plw = g.layers.len() * g.pl_dim
   let from = g.layers[ly.kv_from]
   let rest = only == "" || only == "rest"
+  // QRO bit 8192: each rms1 fused with the run after it
+  let fz = (g.qro / 8192) % 2 == 1
+  let rf = fn(raw: Int, w: Int, inb: Int, sc: Int, out: Int, mode: Int) {
+    let _f = mg.xg_add(ks.rmsf, view_of([raw, w, inb, sc, out]), 256, n, 256, view_of([u(h), eps, u(mode)]))
+  }
   if rest {
+    if fz {
+      rf(g.x, ly.norm_in, g.x, ly.scalar, g.hb, 0)
+    } else {
     run(ks.rms1, [g.x, g.rs], n, [u(h), eps])
     run_plain(ks.nscale, [g.x, g.rs, ly.norm_in, g.hb], n * h, [u(h)])
+    }
   }
   g.bigmm(n, ly.q, qw, h, g.hb, g.qraw, only)
   if rest {
@@ -2563,8 +3481,12 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   g.attend_b(n, from, hd, seen, attn)
   g.bigmm(n, ly.o, h, qw, g.att, g.raw, only)
   if rest {
+    if (g.qro / 16384) % 2 == 1 {
+      let _r = mg.xg_add(ks.rrh, view_of([g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.hb]), 256, n, 256, view_of([u(h), eps]))
+    } else {
     run(ks.rr, [g.x, g.raw, ly.norm_post_attn, g.rs], n, [u(h), eps])
     run_plain(ks.resh, [g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.rs, g.x1, g.hb], n * h, [u(h)])
+    }
   }
   g.bigmm(n, ly.gate, ly.inter, h, g.hb, g.graw, only)
   g.bigmm(n, ly.up, ly.inter, h, g.hb, g.ub, only)
@@ -2573,8 +3495,12 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   }
   g.bigmm(n, ly.down, h, ly.inter, g.ff, g.raw, only)
   if rest {
+    if fz {
+      rf(g.raw, ly.norm_post_ff, g.x1, ly.scalar, g.x, 1)
+    } else {
     run(ks.rms1, [g.raw, g.rs], n, [u(h), eps])
     run_plain(ks.resadd, [g.x1, g.raw, ly.norm_post_ff, g.rs, ly.scalar, g.x], n * h, [u(h), u(0)])
+    }
   }
   g.bigmm(n, ly.pl_gate, g.pl_dim, h, g.x, g.gated, only)
   if rest {
@@ -2582,12 +3508,20 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   }
   g.bigmm(n, ly.pl_proj, h, g.pl_dim, g.gated, g.raw, only)
   if rest {
+    if fz {
+      rf(g.raw, ly.pl_norm, g.x, ly.scalar, g.x, 2)
+    } else {
     run(ks.rms1, [g.raw, g.rs], n, [u(h), eps])
     run_plain(ks.resadd, [g.x, g.raw, ly.pl_norm, g.rs, ly.scalar, g.x], n * h, [u(h), u(1)])
+    }
   }
 }
 
 fn (g: Gemma) vnb(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, rot: Int, theta: UInt32, arr: List[UInt32]) {
+  if (g.qro / 16384) % 2 == 1 {
+    let _v = mg.xg_add(g.ks.vnf, view_of([inb, w, out]), 32, n * vecs, 32, view_of([u(hd), u(vecs), fbits(g.eps), u(flags), u(0), u(rot), theta, u(0)] + arr))
+    return
+  }
   run(g.ks.vrms, [inb, g.rs], n * vecs, [u(hd), fbits(g.eps)])
   run_plain(g.ks.vapplyb, [inb, w, g.rs, out], n * vecs * hd, [u(hd), u(vecs), u(0), u(flags), u(0), u(rot), theta, u(0)] + arr)
 }
@@ -2623,8 +3557,13 @@ fn gemma_multi2(g: Gemma, ids: List[Int], bases: List[Int], poss: List[Int]) -> 
     e2.push(u(id))
   }
   mg.xg_begin()
-  run_plain(ks.qrow, [g.emb.w, g.emb.s, g.emb.b, g.x], n * h, e1)
-  run_plain(ks.qrow, [g.emb_pl.w, g.emb_pl.s, g.emb_pl.b, g.pltok], n * plw, e2)
+  if g.bfrom >= 0 {
+    run_plain(ks.qrowb, [g.emb.w, g.emb.s, g.emb.b, g.x, g.bring], n * h, [e1[0], e1[1], u(g.bfrom * G_BMAX)])
+    run_plain(ks.qrowb, [g.emb_pl.w, g.emb_pl.s, g.emb_pl.b, g.pltok, g.bring], n * plw, [e2[0], e2[1], u(g.bfrom * G_BMAX)])
+  } else {
+    run_plain(ks.qrow, [g.emb.w, g.emb.s, g.emb.b, g.x], n * h, e1)
+    run_plain(ks.qrow, [g.emb_pl.w, g.emb_pl.s, g.emb_pl.b, g.pltok], n * plw, e2)
+  }
   g.lin(n, g.plm, plw, h, g.x, 0, g.plraw, 0, 0, 1.0 / Float(h).sqrt(), 0, 0, 0)
   run(ks.plcomb, [g.plraw, g.pl_proj_norm, g.pltok, g.pl], n * plw, [u(g.pl_dim), u(nl), eps])
   for (i, ly) in g.layers.indexed() {
@@ -2639,7 +3578,38 @@ fn gemma_multi2(g: Gemma, ids: List[Int], bases: List[Int], poss: List[Int]) -> 
   g.bigmm(n, g.emb, g.vocab, h, g.hb, g.logitsb, "")
   let wd = (g.vocab + 31) / 32
   var lasts: List[Int] = []
-  for t in 0..n {
+  if (g.qro / 4096) % 2 == 1 {
+    // QRO bit 4096: each level of the pick for every position in one run
+    var cnt = g.vocab
+    var first = 1
+    var src_v = g.logitsb
+    var src_i = g.ai
+    var stride = g.vocab
+    var dst_v = g.av
+    var dst_i = g.ai
+    var last = g.ai
+    while cnt > 1 {
+      let groups = (cnt + 31) / 32
+      let _a = mg.xg_add(ks.amaxb, view_of([src_v, src_i, dst_v, dst_i]), groups * 32, n, 32, view_of([u(cnt), u(first), u(stride), u(wd)]))
+      last = dst_i
+      src_v = dst_v
+      src_i = dst_i
+      stride = wd
+      if dst_v == g.av {
+        dst_v = g.bv
+        dst_i = g.bi
+      } else {
+        dst_v = g.av
+        dst_i = g.ai
+      }
+      cnt = groups
+      first = 0
+    }
+    for _t in 0..n {
+      lasts.push(last)
+    }
+  }
+  for t in 0..(if (g.qro / 4096) % 2 == 1 { 0 } else { n }) {
     var cnt = g.vocab
     var first = 1
     var src_v = g.logitsb
@@ -2666,6 +3636,14 @@ fn gemma_multi2(g: Gemma, ids: List[Int], bases: List[Int], poss: List[Int]) -> 
       first = 0
     }
     lasts.push(last)
+  }
+  if g.bto >= 0 {
+    // every position's pick ends in the same buffer (the same reduction)
+    run_plain(ks.idputb, [lasts[0], g.bring], n, [u(g.bto * G_BMAX), u(wd)])
+  }
+  if g.nowait {
+    // left in flight: the picks are read from bring after xg_wait
+    return (if mg.xg_commit_async() < 0 { [] } else { [0] }, 0)
   }
   let us = mg.xg_commit()
   if us < 0 {
@@ -3365,9 +4343,52 @@ fn gemma_batch_bench(os: Os, g: Gemma, prompt: List[Int], b: Int, count: Int) {
     for _c in 0..b {
       outs.push([])
     }
+    // XO_METAL_PROF=1: every kernel's own GPU time over the steps made
+    // together
+    let prof = together && os.env.get("XO_METAL_PROF").is_some() && mg.xg_prof(1) >= 0
     let t0 = os.clock.now()
     var gpu = 0
-    if together {
+    if together && os.env.get("XO_GEMMA_BFLY").is_some() && b >= g.multi_from {
+      // a step in flight: step k + 1's ids are step k's picks, read on
+      // the GPU from bring
+      var gf = g
+      gf.nowait = true
+      for c in 0..b {
+        outs[c].push(toks[c])
+      }
+      gf.bfrom = -1
+      gf.bto = 0
+      let (r0, _) = gemma_multi2(gf, toks, bases, fill_ints(b, prompt.len()))
+      if r0.is_empty() {
+        os.stdio.println("gbatch: ${mg.xg_last_error()}")
+        return
+      }
+      var sent = 1
+      var got = 0
+      while got < count - 1 {
+        if sent < count {
+          gf.bfrom = (sent - 1) % 8
+          gf.bto = sent % 8
+          let (r, _) = gemma_multi2(gf, toks, bases, fill_ints(b, prompt.len() + sent))
+          if r.is_empty() {
+            break
+          }
+          sent = sent + 1
+        }
+        if mg.xg_wait() < 0 {
+          break
+        }
+        let v = mg.xg_read(g.bring).view[UInt32]()
+        for c in 0..b {
+          outs[c].push(Int(v[(got % 8) * G_BMAX + c]))
+        }
+        got = got + 1
+      }
+      while sent > got {
+        let _w = mg.xg_wait()
+        got = got + 1
+      }
+    } else if together {
       for k in 0..count {
         var ps: List[Int] = []
         for c in 0..b {
@@ -3390,6 +4411,16 @@ fn gemma_batch_bench(os: Os, g: Gemma, prompt: List[Int], b: Int, count: Int) {
       }
     }
     let us = os.clock.since(t0).micros()
+    if prof {
+      let rep = mg.xg_prof_report()
+      let _o = mg.xg_prof(0)
+      for line in rep.split("\n") {
+        let f = line.split(" ")
+        if f.len() == 3 {
+          os.stdio.println("  ${f[0]}: ${(Int.parse(f[2]) ?? 0) / count} us, ${(Int.parse(f[1]) ?? 0) / count} runs")
+        }
+      }
+    }
     var same = true
     for c in 1..b {
       if outs[c] != outs[0] {
@@ -3537,6 +4568,14 @@ fn gemma_ahead(g0: Gemma, tok: Int, pos: Int, max: Int, stops: List[Int]) -> Lis
   while flying > 0 {
     let _w = mg.xg_wait()
     flying = flying - 1
+  }
+  out
+}
+
+fn fill_ints(n: Int, v: Int) -> List[Int] {
+  var out: List[Int] = []
+  for _i in 0..n {
+    out.push(v)
   }
   out
 }

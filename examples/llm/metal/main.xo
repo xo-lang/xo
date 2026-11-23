@@ -592,6 +592,7 @@ fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bo
   // XO_GEMMA_COPY=1: the weights copied into Metal's own buffers (a probe)
   // XO_GEMMA_LORA=DIR: a low rank adapter as mlx-lm writes one
   var g = load_gemma_l(os.fs, dir, fast, os.env.get("XO_GEMMA_COPY").is_some(), Int.parse(os.env.get("XO_GEMMA_TILE") ?? "0") ?? 0, Int.parse(os.env.get("XO_GEMMA_SLOTS") ?? "1") ?? 1, os.env.get("XO_GEMMA_LORA") ?? "")?
+  g.qro = Int.parse(os.env.get("XO_GEMMA_QRO") ?? "80769032") ?? 80769032
   g.tile = !unpack
   g.split = Int.parse(os.env.get("XO_GEMMA_SPLIT") ?? "1106048") ?? 1106048
   g.mr = Int.parse(os.env.get("XO_GEMMA_MR") ?? "8") ?? 8
@@ -754,7 +755,8 @@ fn main(os: Os) {
   if (args.get(0) ?? "") == "gbatch" {
     // gbatch DIR IDS [B [N]]: B conversations generating N tokens
     // together and one after the other
-    match load_gemma_s(os.fs, args.get(1) ?? ".", false, false, 0, G_SLOTS) {
+    // (XO_GEMMA_FAST=1: the fast mode's kernels, bfloat tiles)
+    match load_gemma_s(os.fs, args.get(1) ?? ".", os.env.get("XO_GEMMA_FAST").is_some(), false, 0, G_SLOTS) {
       Ok(g0) => {
         var g = g0
         g.split = Int.parse(os.env.get("XO_GEMMA_SPLIT") ?? "1106048") ?? 1106048
@@ -762,6 +764,10 @@ fn main(os: Os) {
         g.n1 = Int.parse(os.env.get("XO_GEMMA_N1") ?? "15") ?? 15
         g.multi_from = Int.parse(os.env.get("XO_GEMMA_MULTI") ?? "4") ?? 4
         g.rows_from_b = Int.parse(os.env.get("XO_GEMMA_ROWSB") ?? "256") ?? 256
+        g.wide = Int.parse(os.env.get("XO_GEMMA_WIDE") ?? "0") ?? 0
+        g.kparts = Int.parse(os.env.get("XO_GEMMA_KP") ?? "0") ?? 0
+        g.qr = Int.parse(os.env.get("XO_GEMMA_QR") ?? "8") ?? 8
+        g.qro = Int.parse(os.env.get("XO_GEMMA_QRO") ?? "80769032") ?? 80769032
         var ids: List[Int] = []
         for part in (args.get(2) ?? "").split(",") {
           ids.push(Int.parse(part.trim()) ?? 0)
@@ -818,6 +824,14 @@ fn main(os: Os) {
     match moe_dump(os, args.get(1) ?? ".", args.get(2) ?? "", args.get(3) ?? "moedump.bin") {
       Ok(_) => {}
       Err(e) => os.stdio.println("moedump: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "qlayout" {
+    // qlayout: the elements of matmul2d's cooperative tensors a thread holds
+    match qlayout(os) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("qlayout: ${e}")
     }
     return
   }

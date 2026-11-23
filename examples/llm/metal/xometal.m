@@ -139,7 +139,18 @@ int64_t xg_kernel(const char *src, const char *name) {
       else if (!strcmp(mm, "relaxed")) opts.mathMode = MTLMathModeRelaxed;
     }
     id<MTLLibrary> lib = [dev newLibraryWithSource:@(src) options:opts error:&e];
-    if (!lib) { fail(e.localizedDescription); return 0; }
+    if (!lib) {
+      // the description lists warnings first; keep from the first error's
+      // line so the 1,024 byte message holds the error
+      NSString *d = e.localizedDescription ?: @"error";
+      NSRange r = [d rangeOfString:@"error:"];
+      if (r.location != NSNotFound) {
+        NSRange ln = [d lineRangeForRange:NSMakeRange(r.location, 0)];
+        d = [d substringFromIndex:ln.location];
+      }
+      fail(d);
+      return 0;
+    }
     id<MTLFunction> fn = [lib newFunctionWithName:@(name)];
     if (!fn) { fail([NSString stringWithFormat:@"no kernel function named %s", name]); return 0; }
     id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:fn error:&e];

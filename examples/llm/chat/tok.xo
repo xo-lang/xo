@@ -46,7 +46,7 @@ fn byte_table() -> List[Rune] {
   out
 }
 
-pub fn load_tokenizer(fs: Fs, dir: Str) -> Tokenizer ! Str {
+pub fn load_tokenizer(fs: Fs, dir: Str) -> Tokenizer ! Str uses fs.read {
   let text = fs.read_text("${dir}/tokenizer.json") ?? e => return Err("${e}")
   let t = json.parse_value(text) ?? e => return Err("tokenizer.json: ${e}")
   let model = t.get("model") ?? return Err("tokenizer.json: no model")
