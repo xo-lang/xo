@@ -37,6 +37,8 @@ fn a64_entry_at(tab: Tables, pc: Int) -> (Int, Int, List[A64Op], List[(Int, List
   var len = 0
   var epilogs: List[(Int, List[A64Op])] = []
   if flag == 3 {
+    // reserved; std/native/llrt unwind.xo pdata_find_a64 (the fault
+    // unwinder's own lookup) reads it as no entry too
     return None
   } else if flag != 0 {
     // packed: a canonical prolog, and one epilog at the end that runs

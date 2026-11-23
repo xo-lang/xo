@@ -2685,7 +2685,9 @@ fn call_ff(ra: Int, k: Int) -> Bool { rt.mem_load(ra, 0 - k, 1) == 255 && (rt.me
 /// BeginAddress and its unwind word, which holds the function's length
 /// when packed (Flag 1 or 2: FunctionLength, bits 2 to 12, in words) or
 /// points at its .xdata (Flag 0: the first word's bits 0 to 17). The last
-/// entry starting at or below rva, when rva is inside its function.
+/// entry starting at or below rva, when rva is inside its function; 0 for
+/// a reserved entry (Flag 3). compiler/debug a64winstep.xo a64_entry_at
+/// reads the same table in another process (xo debug); keep the two alike.
 fn pdata_find_a64(s: Int, t: Int, rva: Int) -> Int {
   var a = 0
   var b = rt.mem_load(s, W_PDATA_N, 8)
@@ -2702,6 +2704,9 @@ fn pdata_find_a64(s: Int, t: Int, rva: Int) -> Int {
   }
   let f = t + 8 * (a - 1)
   let u = rt.mem_load(f, 4, 4)
+  if (u & 3) == 3 {
+    return 0
+  }
   let len = if (u & 3) != 0 { 4 * ((u >> 2) & 2047) } else { 4 * (rt.mem_load(rt.mem_load(s, W_PBASE, 8) + u, 0, 4) & 262143) }
   if rva - rt.mem_load(f, 0, 4) < len { f } else { 0 }
 }
