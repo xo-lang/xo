@@ -30,7 +30,12 @@ reads `stdfast pty --real: ok: 21 passed`. stdproven race's
 parenthesized list naming net, so `uses proc` tests ran without
 --real). gatesteps_test.sh and TestRaceRunsRealNet hold both.
 
-Still open: stdfast covers only modules off compiler/xo's closure
-(gatelib `gate_stdfast_mods`), so a change to std/native/llrt alone
-(ptyos.xo, proc.xo) runs no module tests at all; prove such a change
-with the module's `--real` tests on host 2 by hand, as for #739.
+Fixed 2026-11-22 (task #752): a change to std/native or std/native/llrt
+alone (#739's ptyos.xo) ran no module tests, since `gate_stdfast_mods`
+skipped those files. It now maps std/native/NAME.xo to module NAME and an
+llrt file X to the modules whose std/NAME.xo or std/native/NAME.xo says
+`use native/llrt/X` (ptyos and proc give pty, netconn gives dns and udp).
+An llrt file more than 4 modules use (raw, sysio, poll, pool;
+`GATE_STDFAST_LLRT_MAX`), the shared runtime (rt*, sys_*, prelude) and a
+closure module name none: the tier on main covers those, so prove a
+change there with the using modules' `--real` tests by hand.
