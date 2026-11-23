@@ -312,6 +312,11 @@ struct Moe {
   big_from: Int,
   // positions a sub-block of the batch attention (XO_MOE_AB; 0: one)
   ab: Int,
+  // 1: the batch attention products leave out keys a row tile cannot
+  // see (gmmfb skips masked tiles, gmmnb runs over the visible keys)
+  // (XO_MOE_ASKIP, default 1: s283, the 26B 8000 read 1128 to 1116 ms,
+  // the same ids)
+  askip: Int,
   // a probe (moemm, XO_MOE_ABF): 1 a as bfloat, 2 a and c
   abf: Int,
   // positions a tile of the dense products (XO_MOE_TM; 0: 64)
@@ -836,23 +841,48 @@ fn mmg_src(name: Str, rows: Bool, relaxed: Bool) -> List[Str] {
 // (wt: the cache's type, KVB, or bfloat by name for the kernels that
 // run only with the 2 byte cache: the primitive does not take a
 // bfloat a with a float w, so those must not follow a float cache)
+// The batch attention's products (gmmfb: scores, rows true; gmmnb: the
+// mix). p[10..14]: the block's first position, the window, lo0 (the
+// first key's position), heads a key head, on. On, a row tile (32 rows,
+// positions p[10] + row / hpg) leaves out keys it cannot see: gmmfb
+// returns from a tile of only masked keys (xsoftb2 writes those as 0),
+// gmmnb runs over the tile's visible keys only (the rest are 0).
 fn mmg_src3(name: Str, rows: Bool, relaxed: Bool, at: Str, ct: Str, wt: Str) -> List[Str] {
   [
     "kernel void ${name}(device ${at} *a [[buffer(0)]], device ${wt} *w [[buffer(1)]],",
     "                device ${ct} *c [[buffer(2)]], constant uint *p [[buffer(30)]],",
     "                uint3 tg [[threadgroup_position_in_grid]]) {",
     "  uint gi = tg.y / p[9], ty = tg.y % p[9];",
-    "  tensor<device ${at}, dextents<int32_t, 2>, tensor_inline> A(a + p[7] + gi * p[4], dextents<int32_t, 2>(p[2], p[0]));",
-    if rows { "  tensor<device ${wt}, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5], dextents<int32_t, 2>(p[2], p[1]));" } else { "  tensor<device ${wt}, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5], dextents<int32_t, 2>(p[1], p[2]));" },
-    "  tensor<device ${ct}, dextents<int32_t, 2>, tensor_inline> C(c + p[6] + gi * p[3], dextents<int32_t, 2>(p[1], p[0]));",
     "  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, ${rows}, ${relaxed});",
     "  matmul2d<desc, execution_simdgroups<4>> op;",
-    "  auto mA = A.slice(0, ty * 32);",
-    if rows { "  auto mB = B.slice(0, tg.x * 64);" } else { "  auto mB = B.slice(tg.x * 64, 0);" },
-    "  auto mC = C.slice(tg.x * 64, ty * 32);",
-    "  op.run(mA, mB, mC);",
-    "}",
-  ]
+    "  uint r0 = ty * 32, r1 = min(r0 + 31, p[0] - 1), hpg = max(p[13], 1u);",
+    "  uint pmin = p[10] + r0 / hpg, pmax = p[10] + r1 / hpg;",
+    "  uint lmin = (p[11] > 0 && pmin + 1 > p[11]) ? pmin + 1 - p[11] : 0;",
+    "  uint k0 = (p[14] != 0 && lmin > p[12]) ? lmin - p[12] : 0;",
+    "  uint k1 = (p[14] != 0) ? min(pmax + 1 - p[12], ${if rows { "p[1]" } else { "p[2]" }}) : ${if rows { "p[1]" } else { "p[2]" }};",
+  ] + (if rows {
+    [
+      "  if (p[14] != 0 && (tg.x * 64 >= k1 || tg.x * 64 + 64 <= k0)) return;",
+      "  tensor<device ${at}, dextents<int32_t, 2>, tensor_inline> A(a + p[7] + gi * p[4], dextents<int32_t, 2>(p[2], p[0]));",
+      "  tensor<device ${wt}, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5], dextents<int32_t, 2>(p[2], p[1]));",
+      "  tensor<device ${ct}, dextents<int32_t, 2>, tensor_inline> C(c + p[6] + gi * p[3], dextents<int32_t, 2>(p[1], p[0]));",
+      "  auto mA = A.slice(0, ty * 32);",
+      "  auto mB = B.slice(0, tg.x * 64);",
+      "  auto mC = C.slice(tg.x * 64, ty * 32);",
+      "  op.run(mA, mB, mC);",
+    ]
+  } else {
+    [
+      "  int kn = int(k1) - int(k0);",
+      "  tensor<device ${at}, dextents<int32_t, 2>, tensor_inline> A(a + p[7] + gi * p[4] + k0, dextents<int32_t, 2>(kn, p[0]), array<int32_t, 2>{1, int(p[2])});",
+      "  tensor<device ${wt}, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5] + k0 * p[1], dextents<int32_t, 2>(p[1], kn));",
+      "  tensor<device ${ct}, dextents<int32_t, 2>, tensor_inline> C(c + p[6] + gi * p[3], dextents<int32_t, 2>(p[1], p[0]));",
+      "  auto mA = A.slice(0, ty * 32);",
+      "  auto mB = B.slice(tg.x * 64, 0);",
+      "  auto mC = C.slice(tg.x * 64, ty * 32);",
+      "  op.run(mA, mB, mC);",
+    ]
+  }) + ["}"]
 }
 
 // The router for a long batch as a tile product (router8b is a SIMD
@@ -2543,6 +2573,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     chunk_big: X_CHUNK,
     big_from: 256,
     ab: 256,
+    askip: 1,
     abf: 0,
     tm: 0,
     tw: 0,
@@ -2902,7 +2933,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         let one_run = !small && (m.nop / 1024000 % 2 == 0 || m.kvb == 2)
         let tph = (bb + 31) / 32
         if one_run && m.ap % 2 == 0 {
-          let _s = mg.xg_add(if battn { ks.gmmfb } else if red { ks.gmmfr } else { ks.gmmf }, view_of([m.qraw, ly.keys, m.sc]), ((cols + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph)]))
+          let _s = mg.xg_add(if battn { ks.gmmfb } else if red { ks.gmmfr } else { ks.gmmf }, view_of([m.qraw, ly.keys, m.sc]), ((cols + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })]))
         }
         for gi in 0..ly.kvh {
           if small {
@@ -2920,7 +2951,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
           }
         }
         if one_run && (m.ap / 4) % 2 == 0 {
-          let _s = mg.xg_add(if battn { ks.gmmnb } else if red { ks.gmmnr } else { ks.gmmn }, view_of([m.sc, ly.values, m.q]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph)]))
+          let _s = mg.xg_add(if battn { ks.gmmnb } else if red { ks.gmmnr } else { ks.gmmn }, view_of([m.sc, ly.values, m.q]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })]))
         }
         for gi in 0..ly.kvh {
           if small {
@@ -3405,6 +3436,7 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.fuse = Int.parse(os.env.get("XO_MOE_FUSE") ?? "7") ?? 7
   m.xr = Int.parse(os.env.get("XO_MOE_XR") ?? "11") ?? 11
   m.ab = Int.parse(os.env.get("XO_MOE_AB") ?? "256") ?? 256
+  m.askip = Int.parse(os.env.get("XO_MOE_ASKIP") ?? "1") ?? 1
   let load = os.clock.since(t0)
   var ids: List[Int] = []
   for part in list.split(",") {
@@ -3636,6 +3668,7 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.fuse = Int.parse(os.env.get("XO_MOE_FUSE") ?? "7") ?? 7
   m.xr = Int.parse(os.env.get("XO_MOE_XR") ?? "11") ?? 11
   m.ab = Int.parse(os.env.get("XO_MOE_AB") ?? "256") ?? 256
+  m.askip = Int.parse(os.env.get("XO_MOE_ASKIP") ?? "1") ?? 1
   let tn0 = Int.parse(os.env.get("XO_MOE_TN") ?? "1") ?? 1
   let tn = if tn0 < 1 { 1 } else if tn0 > X_CHUNK { X_CHUNK } else { tn0 }
   var base = 0
@@ -3938,6 +3971,7 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.fuse = Int.parse(os.env.get("XO_MOE_FUSE") ?? "7") ?? 7
   m.xr = Int.parse(os.env.get("XO_MOE_XR") ?? "11") ?? 11
   m.ab = Int.parse(os.env.get("XO_MOE_AB") ?? "256") ?? 256
+  m.askip = Int.parse(os.env.get("XO_MOE_ASKIP") ?? "1") ?? 1
   m.vparts = Int.parse(os.env.get("XO_MOE_VP") ?? "15") ?? 15
   var ids: List[Int] = []
   for part in list.split(",") {
