@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+9f0102ff [_ 1, 2]
+bf616101ff {_ "a": 1}
+5f42010243030405ff (_ h'0102', h'030405')
+7fff ""_
+c249010000000000000000 18446744073709551616
+c201 error cbor: tag number 2 must be followed by byte string, got positive integer
+definite [1, 2]
+--- stderr

@@ -1,0 +1,5 @@
+exit 0
+--- stdout
+read past its deadline: Timeout
+deadline cleared, the end read
+--- stderr

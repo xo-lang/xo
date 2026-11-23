@@ -1,0 +1,37 @@
+// pty.Pty.set_read_deadline (task #776): a read on a pty whose child
+// writes nothing gives up at the deadline with Timeout; None clears the
+// deadline, and the read then sees the end once the child is gone.
+// Windows (no /bin/sleep) and WASI (no pty) print one line, in
+// want_windows.txt and want_wasm.txt.
+use std/pty
+
+fn main(os: Os) ! {
+  match target.os {
+    Windows | Wasi => os.stdio.println("no pty read deadline here")
+    _ => {
+      let (p, c) = pty.start(os.proc, os.proc.cmd("/bin/sleep", ["10"]))?
+      p.set_read_deadline(os.clock, Some(os.clock.now() + 100ms))
+      match p.read(16) {
+        Err(ProcErr.Timeout) => os.stdio.println("read past its deadline: Timeout")
+        Err(e) => os.stdio.println("read error: ${e}")
+        Ok(_) => os.stdio.println("read returned before its deadline")
+      }
+      p.set_read_deadline(os.clock, None)
+      c.kill()
+      var end = false
+      while !end {
+        match p.read(4096) {
+          Ok(None) => end = true
+          Ok(Some(_)) => {}
+          Err(e) => {
+            os.stdio.println("read after clear: ${e}")
+            end = true
+          }
+        }
+      }
+      let _w = c.wait().ignore_err("killed: its status is not the point")
+      p.close()
+      os.stdio.println("deadline cleared, the end read")
+    }
+  }
+}
