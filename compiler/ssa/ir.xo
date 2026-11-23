@@ -818,6 +818,14 @@ pub struct Module {
   /// object and a program's may both define one (std_obj; separate
   /// compilation): the link keeps the first
   pub weak_shared: Bool = false
+  /// EXPERIMENT (task #712): std functions this program built from source
+  /// (XO_SEP_BUILD and their pulled callees): weak, std's object may
+  /// define them too
+  pub pulled: Set[Str] = #{}
+  /// EXPERIMENT (task #712): of the pulled functions, std's facts by
+  /// name: the copy keeps std's object's borrowed flags (the link keeps
+  /// either copy, so every caller agrees on one convention)
+  pub pinned: Map[Str, StdFact] = {}
   /// std's test variant's object (decision 0596): every function weak,
   /// so the from-source copy a `--std-module` program builds of the
   /// tested module and its importers (check.sep_source) replaces the

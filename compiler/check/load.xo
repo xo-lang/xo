@@ -56,6 +56,14 @@ pub struct Checker {
   /// imports it (the store's copies hold its old code; decision 0436
   /// addendum, item 2 of the test speed queue)
   pub sep_source: Set[Str] = #{}
+  /// EXPERIMENT (task #712, decision 0757 Proposed): std functions built
+  /// from source in a separately compiled program although the facts
+  /// name them, by their SSA name (XO_SEP_BUILD, a comma list): the
+  /// callees of hot call sites, for the inliner to take
+  pub sep_fns: Set[Str] = #{}
+  /// how deep the callees of a sep_fns function come from source too
+  /// (XO_SEP_DEPTH; 1 for the named functions alone)
+  pub sep_depth: Int = 1
   pub std_export_key: Str = ""
   pub std_export_in: Bytes = b""
   /// stage 2 piece 2: the fingerprint of std_export_in's header when its
@@ -2490,6 +2498,11 @@ pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
   v.mod_skip = c.mod_skip
   v.mod_skip_auto = c.mod_skip_auto
   v.skip_unsafe = c.skip_unsafe
+  // the layout's seeds (XO_SEP_PGO), which that retry's checker takes
+  // over (task #712: a PGO build after a default one built no std
+  // function from source)
+  v.sep_fns = c.sep_fns
+  v.sep_depth = c.sep_depth
   if keep_parse {
     v.parse_cache = c.parse_cache
   }

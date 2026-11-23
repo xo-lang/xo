@@ -117,6 +117,9 @@ var codegenEnv = map[string]inputClass{
 	"XO_STD_BG_WARM_OUT":      {"none", ""},                                    // the background child's warm build (main.xo): its output path; the same build, its output thrown away
 	"XO_SEPCOMP":              {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // std's functions as externs (decision 0388 stage 3): cache_id holds the facts' hash
 	"XO_SEPCOMP_FACTS":        {"keyed", "sepcomp ${crypto.sha256(b.freeze()"},
+	"XO_SEP_BUILD":            {"keyed", "sep=${c.sep_depth}:${c.sep_fns"}, // std functions built from source (task #712, decision 0757): cache_id holds the names and depth
+	"XO_SEP_DEPTH":            {"keyed", "sep=${c.sep_depth}:${c.sep_fns"},
+	"XO_SEP_PGO":              {"keyed", "sep=${c.sep_depth}:${c.sep_fns"},     // 1: the layout's hot callees are XO_SEP_BUILD's names (decision 0757)
 	"XO_SEPCOMP_FACTS_CONC":   {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // the concurrent variant's facts (the default sets it; sepcomp_fact_files)
 	"XO_SEPCOMP_STORE_CONC":   {"none", ""},                                    // the concurrent variant's store (the default sets it; sepcomp_store)
 	"XO_SEPCOMP_DEFAULT":      {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // separate compilation by default (decision 0388 step d): sets XO_SEPCOMP and the facts, which cache_id holds

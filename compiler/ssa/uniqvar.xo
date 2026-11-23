@@ -46,9 +46,16 @@ fn list_read(name: Str) -> Bool {
 /// candidate, so the argument it passes (its own parameter) is never
 /// unique and the method's facts fall. (A `var` parameter through an
 /// interface is not on the native backends yet: XO1201.)
-fn uniq_candidates(funcs: List[Func], fidx: Map[Str, Int]) -> List[Bool] {
+fn uniq_candidates(funcs: List[Func], fidx: Map[Str, Int], outside: Set[Str]) -> List[Bool] {
   var ok: List[Bool] = []
   for f in funcs {
+    // EXPERIMENT (task #712): a pulled std body is weak under std's
+    // symbol, so std's objects may call it: callers this module does not
+    // see, as an export's
+    if outside.contains(f.name) {
+      ok.push(false)
+      continue
+    }
     // (a function with no body here, made elsewhere, has no Returns to
     // disprove its facts)
     ok.push(!f.entry && f.export.is_empty() && !f.indirect && !f.catches && f.captures.is_empty() && !f.target && !f.blocks.is_empty())
@@ -391,8 +398,8 @@ fn fault_exit(f: Func, r0: Int) -> Bool {
 /// The fixpoint: every fact starts true for the candidates' `var` List
 /// parameters, outs, and List results, and is dropped on a counterexample
 /// until none changes.
-fn (r: Rc) uniq_facts(funcs: List[Func]) -> UniqFacts {
-  let cand = uniq_candidates(funcs, r.fidx)
+fn (r: Rc) uniq_facts(funcs: List[Func], outside: Set[Str]) -> UniqFacts {
+  let cand = uniq_candidates(funcs, r.fidx, outside)
   var uf = UniqFacts{}
   for (fi, f) in funcs.indexed() {
     var es: List[Bool] = []
@@ -549,7 +556,7 @@ pub fn (var r: Rc) apply_uniq(var m: Module) {
   if m.passes_off.contains("uniq_var_params") {
     return
   }
-  let uf = r.uniq_facts(m.funcs)
+  let uf = r.uniq_facts(m.funcs, m.pulled)
   let mark = if m.rc_check { REUSE_CHECKED } else { REUSE_PROVED }
   r.uq = []
   for fi in 0..m.funcs.len() {

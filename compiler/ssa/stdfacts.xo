@@ -336,6 +336,15 @@ pub fn (var m: Module) mark_extern(fi: Int, x: StdFact) {
   m.externs[m.funcs[fi].name] = x.without_views(m.funcs[fi].name)
 }
 
+/// EXPERIMENT (task #712): each pinned function's borrowed flags, std's.
+pub fn (m: Module) pinned_borrows() -> Map[Str, List[Bool]] {
+  var out: Map[Str, List[Bool]] = {}
+  for (n, x) in m.pinned {
+    out[n] = x.borrowed
+  }
+  out
+}
+
 /// Each extern's borrowed flags (exact: the calling convention std's
 /// object was built with) and its first parameter's type, -1 for none,
 /// by name, for the borrow inference (Rc.init_borrows).

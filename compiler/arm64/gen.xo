@@ -421,7 +421,7 @@ fn (g: G) func_header(var b: List[Str], s: Str, global: Bool) {
 /// zero.fn(Int, fn(Str, Bool) -> Str) -> Bool in the sql ones were
 /// defined twice).
 fn (g: G) shared_def() -> Bool {
-  g.m.weak_all || shared_name(g.f.name)
+  g.m.weak_all || shared_name(g.f.name) || g.m.pulled.contains(g.f.name)
 }
 
 /// Whether function n is one std's object and a program's may both

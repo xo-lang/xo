@@ -1063,6 +1063,13 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
       // import it from source, the rest of std from the store
       c.sep_source = std_source_set(os, o.std, c.std_test)
     }
+    // EXPERIMENT (task #712): std functions built from source
+    c.sep_depth = Int.parse(os.env.get("XO_SEP_DEPTH") ?? "1") ?? 1
+    for n in (os.env.get("XO_SEP_BUILD") ?? "").split(",") {
+      if !n.trim().is_empty() {
+        c.sep_fns.add(n.trim())
+      }
+    }
     for f in [f0, f1] {
       if !f.is_empty() && (os.fs.stat(f).ok() ?? None) == None {
         fail(os, "XO_SEPCOMP_FACTS: ${f}: no such file")
@@ -1513,6 +1520,25 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
               names.push(n)
             }
             o.layout_syms = layout_order(names, l).map(fn(i) { "_${arm64.mangle_fn(names[i])}" })
+            // EXPERIMENT (task #712, XO_SEP_PGO=1): the callee of each
+            // edge with at least 1% of the samples is built from source
+            // with its callees (XO_SEP_DEPTH, 6 by default here)
+            if (os.env.get("XO_SEP_PGO") ?? "") == "1" {
+              var total = 0
+              for (_, w) in l.fns {
+                total += w
+              }
+              for (k, w) in l.edges {
+                let parts = k.split(" ")
+                if parts.len() == 2 && w * 100 >= total {
+                  c.sep_fns.add(parts[1])
+                }
+              }
+              if os.env.get("XO_SEP_DEPTH") == None {
+                c.sep_depth = 6
+              }
+              os.stdio.eprintln("sep pgo: ${c.sep_fns.len()} seeds, depth ${c.sep_depth}: ${c.sep_fns.to_list().sort().join(",")}")
+            }
           }
         }
         Err(e) => if !o.layout.is_empty() {
@@ -1561,7 +1587,14 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       os.stdio.eprintln("xo: note: the module check cache skipped ${no.len()} module(s) a body of which was built from source (${no.sort().join(", ")}${if c.skip_unsafe { "; effects read across modules: ${effect_reads.join(", ")}" } else { "" }}); checking them again")
     }
     o.chk_noskip = o.chk_noskip + no
+    // the layout's seeds (XO_SEP_PGO, kept by lower's link_view) go to
+    // the redo's checker (task #712: without them a PGO build after a
+    // default one in the same cache built no std function from source)
+    let sep_fns = c.sep_fns
+    let sep_depth = c.sep_depth
     c = check_program(os, o, true)
+    c.sep_fns = sep_fns
+    c.sep_depth = sep_depth
     lo = lower(os, o, c, false, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
     if tests {
       ts = test_infos(c, root, o.wd, fz)

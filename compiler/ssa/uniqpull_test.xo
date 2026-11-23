@@ -1,0 +1,24 @@
+// uniq_candidates and the pulled std bodies of XO_SEP_PGO=1 (task #712):
+// a pulled copy is weak under std's symbol, so std's objects may call it;
+// its entry facts cannot be proved from this module's callers alone.
+
+fn uniq_pull_mod() -> Module {
+  var m = Module{}
+  for name in ["main.a", "strings.cut"] {
+    let fi = m.new_func(name, [], [])
+    var f = m.funcs[fi]
+    let _r = f.add(0, Op.Return, -1, Aux.None, [])
+    m.funcs[fi] = f
+  }
+  m
+}
+
+test "a pulled std body is no candidate for decision 0322's facts" {
+  let m = uniq_pull_mod()
+  var fidx: Map[Str, Int] = {}
+  for (i, f) in m.funcs.indexed() {
+    fidx[f.name] = i
+  }
+  expect(uniq_candidates(m.funcs, fidx, #{})) == [true, true]
+  expect(uniq_candidates(m.funcs, fidx, #{"strings.cut"})) == [true, false]
+}

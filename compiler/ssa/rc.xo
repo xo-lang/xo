@@ -63,6 +63,11 @@ struct Rc {
   /// std externs' borrowed flags and first parameter types (decision
   /// 0388 stage 3, Module.extern_borrows): fixed, never inferred
   ext: Map[Str, (List[Bool], Int)] = {}
+  /// EXPERIMENT (task #712): pulled std bodies' borrowed flags, std's
+  /// object's (Module.pinned): kept, never inferred
+  pin: Map[Str, List[Bool]] = {}
+  /// by function index: its flags are pin's
+  pinned: List[Bool] = []
   types: List[SType]
   paths: Map[Int, List[Str]] = {}
   heaps: Map[Int, Bool] = {}
@@ -935,13 +940,25 @@ fn (var r: Rc) init_borrows(funcs: List[Func]) {
   r.borrowed = []
   r.fparam0 = []
   r.capb = []
+  r.pinned = []
   for f in funcs {
     r.capb.push(f.cap_borrowed)
     if let Some((bs, p0)) = r.ext.get(f.name) {
       r.fparam0.push(p0)
       r.borrowed.push(bs)
+      r.pinned.push(false)
       continue
     }
+    if let Some(pb) = r.pin.get(f.name) {
+      if pb.len() == f.blocks[0].params.len() {
+        let ps0 = f.blocks[0].params
+        r.fparam0.push(if ps0.is_empty() { -1 } else { ty_of(f.values[ps0[0]].tb) })
+        r.borrowed.push(pb)
+        r.pinned.push(true)
+        continue
+      }
+    }
+    r.pinned.push(false)
     let ps = f.blocks[0].params
     r.fparam0.push(if ps.is_empty() { -1 } else { ty_of(f.values[ps[0]].tb) })
     var bs: List[Bool] = []
@@ -1047,7 +1064,7 @@ fn (var r: Rc) borrow_rounds(funcs: List[Func], jobs: Int, callers: List[List[In
     }
     for (fi, owned) in r.borrow_round(funcs, todo, jobs) {
       for i in owned {
-        if r.borrowed[fi][i] {
+        if r.borrowed[fi][i] && !(fi < r.pinned.len() && r.pinned[fi]) {
           r.borrowed[fi][i] = false
           dirty[fi] = true
           for c in callers[fi] {
@@ -1433,7 +1450,7 @@ pub fn (var b: Builder) insert_rc_jobs(jobs: Int) {
 /// The whole-program half of insert_rc: the `var` List parameters made
 /// unique, then borrow inference.
 pub fn (var b: Builder) rc_prepare(jobs: Int) -> Rc {
-  var r = Rc{types: b.m.types, imm_ret: immortal_returns(b.m.funcs), skip_imm: b.imm_rc, ext: b.m.extern_borrows(), lazy_bool: b.m.land_bool}
+  var r = Rc{types: b.m.types, imm_ret: immortal_returns(b.m.funcs), skip_imm: b.imm_rc, ext: b.m.extern_borrows(), pin: b.m.pinned_borrows(), lazy_bool: b.m.land_bool}
   for (i, f) in b.m.funcs.indexed() {
     r.fidx[f.name] = i
     if !f.var_params.is_empty() {
@@ -1474,7 +1491,7 @@ pub fn (var b: Builder) rc_prepare(jobs: Int) -> Rc {
 /// builder, made first) found the same flags (true without check).
 pub fn (var b: Builder) rc_prepare_incr(jobs: Int, id: Str, prev: Map[Str, List[Bool]], check: Bool) -> (Rc, Map[Str, List[Bool]], Int, Bool) {
   let full = if check { full_borrows(b, jobs) } else { [] }
-  var r = Rc{types: b.m.types, imm_ret: immortal_returns(b.m.funcs), skip_imm: b.imm_rc, ext: b.m.extern_borrows(), lazy_bool: b.m.land_bool}
+  var r = Rc{types: b.m.types, imm_ret: immortal_returns(b.m.funcs), skip_imm: b.imm_rc, ext: b.m.extern_borrows(), pin: b.m.pinned_borrows(), lazy_bool: b.m.land_bool}
   for (i, f) in b.m.funcs.indexed() {
     r.fidx[f.name] = i
     if !f.var_params.is_empty() {

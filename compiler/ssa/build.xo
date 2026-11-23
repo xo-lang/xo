@@ -237,6 +237,12 @@ pub struct Builder {
   /// decoded at the first job), the std functions to make externs
   sep: Map[Str, StdFact] = {}
   sep_read: Bool = false
+  /// EXPERIMENT (task #712): std functions built from source because a
+  /// function built from source calls them, with the depth left
+  sep_pull: Map[Int, Int] = {}
+  /// the depth of the job being built (0: not pulled)
+  cur_pull: Int = 0
+  pull_late: Int = 0
   pub unwind_names: Map[Str, (Bool, Bool)] = {}
   /// with keep_unwind_names, fold_known_calls's constant results by name
   /// (a decoded cache hit is no longer Func.target: std_facts)
@@ -1945,12 +1951,25 @@ fn (b: Builder) spec_reports() -> Str {
   "${b.c.diags.len()} ${b.lazy_diags.len()} ${b.errs.len()} ${b.need_conc} ${b.trees_missing} ${b.why} ${b.skip_src.len()} ${b.gens.len()}"
 }
 
+/// EXPERIMENT (task #712): how deep std function fi and its callees
+/// come from source: XO_SEP_BUILD names it, or a function built from
+/// source called it (sep_pull); 0 for std's object's.
+fn (b: Builder) pull_depth(fi: Int) -> Int {
+  if b.c.sep_fns.is_empty() {
+    return 0
+  }
+  if b.c.sep_fns.contains(b.m.funcs[fi].name) {
+    return b.c.sep_depth
+  }
+  b.sep_pull.get(fi) ?? 0
+}
+
 fn (var b: Builder) run_job(j: Job) {
   // decision 0388 stage 3: a std function whose facts std's object
   // exports is an extern; its body is std's object's
   if !b.c.sepcomp_facts.is_empty() {
     if let Body(fo, fi, sub) = j {
-      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(fo)].path) {
+      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(fo)].path) && b.pull_depth(fi) == 0 {
         if !b.sep_read {
           b.sep_read = true
           // std's variant for this builder's concurrency (a program that
@@ -1975,7 +1994,32 @@ fn (var b: Builder) run_job(j: Job) {
       }
     }
   }
+  let was_pull = b.cur_pull
+  b.cur_pull = 0
+  if let Body(_fo, pfi, _sub) = j {
+    b.cur_pull = b.pull_depth(pfi)
+    if b.cur_pull > 0 {
+      b.fe_stats["sep.pull"] = (b.fe_stats.get("sep.pull") ?? 0) + 1
+      b.m.pulled.add(b.m.funcs[pfi].name)
+      if !b.c.sepcomp_facts.is_empty() {
+        if !b.sep_read {
+          b.sep_read = true
+          b.c.own_objs()
+          for x in decode_std_facts(b.c.read_sepcomp_facts(b.conc)) ?? [] {
+            b.sep[x.name] = x
+          }
+        }
+        if let Some(x) = b.sep.get(b.m.funcs[pfi].name) {
+          b.m.pinned[b.m.funcs[pfi].name] = x.without_views(b.m.funcs[pfi].name)
+          if x.conc {
+            b.need_conc = true
+          }
+        }
+      }
+    }
+  }
   b.run_job_fe(j)
+  b.cur_pull = was_pull
   // a body built: its tree, when force_body parsed it lazily, goes. A
   // generic one's too, after each instance: the next instance's body_of
   // parses it again (check_lazy, force_body; the check's records are
@@ -3587,10 +3631,29 @@ fn (var b: Builder) fe_touch(what: Str) {
   }
 }
 
+/// EXPERIMENT (task #712): a std function the body being built (a pulled
+/// one, cur_pull > 1) names comes from source too, one level less deep;
+/// also when it was declared before (a replayed body named it first). One
+/// whose body already ran as an extern stays one (pull_late counts them).
+fn (var b: Builder) note_pull(fo: Int, f: Int) {
+  if b.cur_pull <= 1 {
+    return
+  }
+  let om = b.obj_mod(fo)
+  if om < 0 || !b.c.mods[om].std_tree || (b.sep_pull.get(f) ?? 0) >= b.cur_pull - 1 {
+    return
+  }
+  b.sep_pull[f] = b.cur_pull - 1
+  if b.m.externs.contains(b.m.funcs[f].name) {
+    b.pull_late += 1
+  }
+}
+
 fn (var b: Builder) declare0(fo: Int, targs: List[Int]) -> Int {
   if targs.is_empty() {
     // a function that is not generic has one instance, keyed by fo
     if let Some(f) = b.plain.get(fo) {
+      b.note_pull(fo, f)
       return f
     }
   }
@@ -3664,6 +3727,7 @@ fn (var b: Builder) declare0(fo: Int, targs: List[Int]) -> Int {
   if let Some(f) = b.funcs.get(key) {
     b.declaring = was
     b.pend_skip = pend
+    b.note_pull(fo, f)
     return f
   }
   var params: List[Int] = []
@@ -3708,6 +3772,7 @@ fn (var b: Builder) declare0(fo: Int, targs: List[Int]) -> Int {
     // the modules the program builds code of (declare_exports)
     b.decl_mods[b.c.mods[om].path] = true
   }
+  b.note_pull(fo, f)
   b.queue.push(Job.Body(fo: fo, fi: f, sub: sub))
   f
 }

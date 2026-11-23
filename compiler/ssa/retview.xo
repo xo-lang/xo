@@ -261,6 +261,10 @@ fn (r: Rc) ret_views(m: Module) -> List[Int] {
     if let Some(x) = m.externs.get(f.name) {
       ext[f.name] = x.ret_view
     }
+    // EXPERIMENT (task #712): a pulled copy keeps std's convention
+    if let Some(x) = m.pinned.get(f.name) {
+      ext[f.name] = x.ret_view
+    }
   }
   return_views(m.funcs, r.types, r.fidx, r.borrowed, ext)
 }
