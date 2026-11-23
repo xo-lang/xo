@@ -2,7 +2,7 @@
 
 Status: (c), the scavenge of big classes' central magazines with a threshold of 4, Accepted (owner, 2026-10-26)
 and pushed as 811c4fb8d; (a), cross class reuse by cutting, approved as a branch and landed as 85d08254a
-(Xo Lang 3, 2026-10-26); (b) Proposed, not built (it recovers nothing alone). Follows the
+(Xo Lang 3, 2026-10-26), its donors superseded in part by 0756 (exact multiples first, every class); (b) Proposed, not built (it recovers nothing alone). Follows the
 cold peak study the lead asked for after tokens as offsets proved not to be the peak lever.
 
 ## Context

@@ -28,3 +28,14 @@ the one it fills: the same quarter of each doubling, whose blocks are
 exactly 2, 4 or 8 of its own. Any change to the class sizes must keep
 every donor pair cut_for can choose an exact multiple, or put the tail on
 a smaller class's list.
+
+## Also below 1 KiB (2026-11-23, task #763)
+
+The 16 byte classes kept cutting any larger class, and their tails pinned
+4 KiB units against the idle sweep (decision 0676): Linux residue after idle
+6995 KiB against 4589 with exact donors. Decision 0756 tries exact donors
+first with `alloc.cut_next` (stride a multiple of the class's; obj_test.xo
+fails on any inexact pair it returns) and falls back to any larger class
+only when none has magazines: refusing inexact donors outright raised the
+self build's peak 4.3%, so the fallback keeps 63% of the residue gain
+(5460 KiB) at no measurable peak cost.

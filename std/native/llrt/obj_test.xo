@@ -177,3 +177,30 @@ test "cut_for's donors are an exact number of the class's blocks (decision 0506)
   }
   expect(bad) == 0
 }
+
+test "cut_for cuts only donors an exact number of the class's blocks, every class (decision 0756)" {
+  // a donor block whose stride (size + 8) is not a multiple of the class's
+  // leaves its tail on no list, and the tail pins its 4 KiB unit against
+  // the sweep (decision 0676) for good: 16 B per class 7 block cut to class
+  // 6, the residue of task #763 (gotchas/size-class-cut-tail-leak.md)
+  var bad = 0
+  var none = 0
+  for c in 1..77 {
+    var d = alloc.cut_next(c, c, 76)
+    var any = false
+    while d != 0 {
+      if (alloc.class_size(d) + 8) % (alloc.class_size(c) + 8) != 0 {
+        bad += 1
+      }
+      any = true
+      d = alloc.cut_next(c, d, 76)
+    }
+    if !any && c < 22 {
+      none += 1
+    }
+  }
+  expect(bad) == 0
+  // classes 1 to 21 keep donors (3c + 1 is exact); 22 to 64 have none
+  expect(none) == 0
+  expect(alloc.cut_next(6, 6, 76)) == 19
+}

@@ -297,6 +297,24 @@ pub fn class_size(c: Int) -> Int {
   (16384).wrapping_shl(c.wrapping_sub(PAGE_CLASS)).wrapping_sub(8)
 }
 
+/// The next class after d (start with d = c) whose magazines heapos.xo
+/// cut_for may cut into class c's blocks, or 0 past max (decision 0756).
+/// A donor's block with its 8 byte prefix must be a whole number of c's,
+/// or the rest of it is on no list and pins its 4 KiB unit for good (task
+/// #763; above 1 KiB that is the classes 4, 8, ... after c, decision 0506;
+/// for the 16 byte classes 3c + 1, 5c + 2, ...; 22 to 64 have none).
+pub fn cut_next(c: Int, d: Int, max: Int) -> Int {
+  let stride = class_size(c).wrapping_add(8)
+  var n = d.wrapping_add(1)
+  while n <= max {
+    if class_size(n).wrapping_add(8) % stride == 0 {
+      return n
+    }
+    n = n.wrapping_add(1)
+  }
+  0
+}
+
 /// A magazine's link to the next magazine (its first block's second word,
 /// or the table's PT_CLINK word for page blocks; heapos.xo nfree).
 /// Class c's central list of heap h, locked (central_lock) and unlocked,

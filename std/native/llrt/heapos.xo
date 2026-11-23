@@ -2821,9 +2821,9 @@ fn thp_filled(end: Int, c: Int) {
 
 /// A thread's chunk is used up for a request of n bytes (cabi.xo heap_grow):
 /// when a class above n's has magazines on the central lists, the smallest
-/// such class's are cut into blocks of n's class (each block's bytes are an
-/// exact number of the smaller class's blocks for the power of two classes,
-/// and the tail of one of the others is left), up to CUT_BYTES, rather than
+/// such class's are cut into blocks of n's class (first only classes whose
+/// blocks are an exact number of n's, so no tail is left, then any larger
+/// class when none of those has magazines: decision 0756), up to CUT_BYTES, rather than
 /// map a new chunk (decision 0383, (a): the free memory of the classes that
 /// stopped being asked for is reused by the one that is). The cut blocks
 /// go to the central list in whole magazines and the rest becomes the
@@ -2854,16 +2854,15 @@ pub fn cut_for(h: Int, n: Int) -> Bool {
   if want == 0 {
     want = CUT_BYTES
   }
-  // above 1 KiB only the classes 4, 8, ... after c (decision 0506): their
-  // blocks are exactly 2, 4, ... of c's, so a cut leaves no tail (the
-  // other classes' cuts left 282 MB of the self build in tails)
-  let step = if c > 64 { 4 } else { 1 }
-  var d = c.wrapping_add(step)
+  // only donors whose blocks are a whole number of c's (alloc.cut_next,
+  // decision 0756): a tail is on no list and pins its unit (282 MB of the
+  // self build above 1 KiB, decision 0506; the idle residue of task #763)
+  var d = alloc.cut_next(c, c, CUT_MAX_CLASS)
   var first = 0
   var last = 0
   var dsize = 0
   var dstride = 0
-  while d <= CUT_MAX_CLASS && first == 0 {
+  while d != 0 && first == 0 {
     if rt.slot_load(cen, d, RELAXED) != 0 {
       clock(cen, d)
       first = rt.slot_load(cen, d, RELAXED)
@@ -2886,7 +2885,39 @@ pub fn cut_for(h: Int, n: Int) -> Bool {
       cunlock(cen, d)
     }
     if first == 0 {
-      d = d.wrapping_add(step)
+      d = alloc.cut_next(c, d, CUT_MAX_CLASS)
+    }
+  }
+  // no exact donor had magazines: take the smallest larger class as
+  // before 0756, whose tails are left (decision 0756: refusing them cost
+  // the self build 4.3% peak)
+  if first == 0 {
+    let step = if c > 64 { 4 } else { 1 }
+    d = c.wrapping_add(step)
+    while d <= CUT_MAX_CLASS && first == 0 {
+      if rt.slot_load(cen, d, RELAXED) != 0 {
+        clock(cen, d)
+        first = rt.slot_load(cen, d, RELAXED)
+        if first != 0 {
+          dsize = alloc.class_size(d)
+          dstride = dsize.wrapping_add(8)
+          var dcap = rt.mem_load(h.wrapping_add(d.wrapping_shl(3)), H_MAG_CAP, 8)
+          if dcap == 0 {
+            dcap = 8
+          }
+          var got = dcap.wrapping_mul(dstride)
+          last = first
+          while got < want && rt.mem_load(last, 8, 8) != 0 {
+            last = rt.mem_load(last, 8, 8)
+            got = got.wrapping_add(dcap.wrapping_mul(dstride))
+          }
+          rt.slot_store(cen, d, rt.mem_load(last, 8, 8), RELAXED)
+        }
+        cunlock(cen, d)
+      }
+      if first == 0 {
+        d = d.wrapping_add(step)
+      }
     }
   }
   if first == 0 {
