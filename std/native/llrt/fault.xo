@@ -283,7 +283,17 @@ pub fn exit(c: Int) {
     rt.mem_store(c, C_FAULTING, 0, 4)
     let _r = rt.call_c2(f - (f & 1), t, 0)
   }
+  // a recording ends here too, with the fault's status (fxrec.xo, through
+  // cabi.xo): left out, a faulting run's trace had no end and its header
+  // still said "redacted": false, and a replay could not say the run was
+  // the same
+  fx_end()
   process.os_exit(70)
+}
+
+/// The recording's end for a fault (cabi.xo fxrec_finish).
+fn fx_end() {
+  let _fx = rt.call_c2(rt.fn_addr("fxrec_finish"), 70, 0)
 }
 
 /// Prints the n return addresses at pcs as XO_TRACEBACK's frames (by

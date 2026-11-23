@@ -2,8 +2,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -371,5 +379,457 @@ fn main(os: Os) ! {
 	}
 	if n := hits.Load(); n != 3 {
 		t.Errorf("the server got %d requests, want the recording's 3", n)
+	}
+}
+
+// TestRecordReplayNativeHttpsClient: std/http's client over TLS is
+// recorded and replayed (task #725): the handshake's outcome and what
+// it negotiated come from the trace, and the plaintext as for a plain
+// connection; the server is closed before the replay.
+func TestRecordReplayNativeHttpsClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s %s hit %d pid %d proto %s", r.Method, r.URL.Path, hits.Add(1), os.Getpid(), r.Proto)
+	}))
+	srv.StartTLS()
+	defer srv.Close()
+	dir := t.TempDir()
+	pemPath := filepath.Join(dir, "root.pem")
+	if err := os.WriteFile(pemPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	setenv(t, "URL_725S", srv.URL)
+	setenv(t, "ROOT_725S", pemPath)
+	src := filepath.Join(dir, "client")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `use std/http
+
+fn main(os: Os) ! {
+  let base = os.env.get("URL_725S").or_fault("set by the test")
+  let pem = os.fs.read(os.env.get("ROOT_725S").or_fault("set by the test"))?
+  let c = http.client(os.net, timeout: 20s).with_roots(pem).or_fault("roots").with_protocols(#{http.Protocol.Http1})
+  for path in ["/a", "/b"] {
+    let r = c.get(base + path)?
+    os.stdio.println("${r.status} ${r.body.to_str() ?? "?"}")
+  }
+  let plain = http.client(os.net, timeout: 20s)
+  match plain.get(base + "/untrusted") {
+    Ok(r) => os.stdio.println("untrusted answered ${r.status}?")
+    Err(e) => os.stdio.println("untrusted: ${e}")
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "client.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !strings.Contains(rec, "200 GET /a hit 1 pid ") || !strings.Contains(rec, "200 GET /b hit 2 pid ") || !strings.Contains(rec, "untrusted: ") {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	srv.Close()
+	for i := 0; i < 2; i++ {
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0") {
+			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
+		}
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("the server got %d requests, want the recording's 2", n)
+	}
+}
+
+// TestRecordReplayNativeH2Client: std/http's client over HTTP/2 (ALPN
+// chose it) is recorded and replayed (task #725): the connection's
+// reader is a task of its own, and a replay runs it on the trace's
+// bytes; the server is closed before the replay.
+func TestRecordReplayNativeH2Client(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s %s hit %d pid %d proto %s", r.Method, r.URL.Path, hits.Add(1), os.Getpid(), r.Proto)
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	dir := t.TempDir()
+	pemPath := filepath.Join(dir, "root.pem")
+	if err := os.WriteFile(pemPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	setenv(t, "URL_725H", srv.URL)
+	setenv(t, "ROOT_725H", pemPath)
+	src := filepath.Join(dir, "client")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `use std/http
+
+fn main(os: Os) ! {
+  let base = os.env.get("URL_725H").or_fault("set by the test")
+  let pem = os.fs.read(os.env.get("ROOT_725H").or_fault("set by the test"))?
+  let c = http.client(os.net, timeout: 20s).with_roots(pem).or_fault("roots")
+  for path in ["/a", "/b"] {
+    let r = c.get(base + path)?
+    os.stdio.println("${r.status} ${r.body.to_str() ?? "?"}")
+  }
+  let plain = http.client(os.net, timeout: 20s)
+  match plain.get(base + "/untrusted") {
+    Ok(r) => os.stdio.println("untrusted answered ${r.status}?")
+    Err(e) => os.stdio.println("untrusted: ${e}")
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "client.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if !strings.Contains(rec, "200 GET /a hit 1 pid ") || !strings.Contains(rec, "200 GET /b hit 2 pid ") || strings.Count(rec, "proto HTTP/2.0") != 2 || !strings.Contains(rec, "untrusted: ") {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	srv.Close()
+	for i := 0; i < 2; i++ {
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0") {
+			t.Fatalf("replay %d: exit %d\n%srecorded:\n%s%s", i+1, code, out.String(), rec, errOut.String())
+		}
+	}
+	if n := hits.Load(); n != 2 {
+		t.Errorf("the server got %d requests, want the recording's 2", n)
+	}
+}
+
+// TestRecordReplayNativeTlsServer: an HTTPS server (std/http with_tls)
+// recorded through requests and SIGTERM replays offline (task #725),
+// over HTTP/1.1 and over HTTP/2: no listener, no handshake, the
+// requests from the trace.
+func TestRecordReplayNativeTlsServer(t *testing.T) {
+	xotool.NeedPorts(t)
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "srv")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(725), Subject: pkix.Name{CommonName: "localhost"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour), DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDer, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDer}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prog := `use std/http
+
+fn main(os: Os) ! {
+  let port = os.env.get("PORT_725T").or_fault("set by the test")
+  let cert = http.tls_cert(os.fs.read(os.env.get("CERT_725T").or_fault("set"))?, os.fs.read(os.env.get("KEY_725T").or_fault("set"))?).or_fault("cert")
+  let hits = Atomic[Int].new(0)
+  var r = http.router()
+  r.handle("GET /hello/{name}", fn(req) {
+    let n = hits.add(1)
+    os.stdio.println("hello ${req.param("name")} #${n}")
+    http.text(200, "hello ${req.param("name")} ${os.rand.int(0, 100)}")
+  })
+  r.handle("POST /echo", fn(req) {
+    hits.add(1)
+    os.stdio.println("echo ${req.body.len()} bytes")
+    http.text(200, req.body.to_str() ?? "")
+  })
+  let srv = http.server(os.net.listen("127.0.0.1:${port}")?, r).with_tls([cert])
+  os.stdio.println("ready")
+  srv.serve()?
+  os.stdio.println("served ${hits.get()}")
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "srv.bin")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"build", "--backend=native", "--seed=1", "-o", bin, src}, &out, &errOut); code != 0 {
+		t.Fatalf("build: exit %d\n%s", code, errOut.String())
+	}
+	for _, h2 := range []bool{false, true} {
+		name := "http1"
+		if h2 {
+			name = "http2"
+		}
+		t.Run(name, func(t *testing.T) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+			l.Close()
+			trace := filepath.Join(dir, name+".xotrace")
+			env := append(os.Environ(), "PORT_725T="+port, "CERT_725T="+certPath, "KEY_725T="+keyPath)
+			cmd := testtmp.Guard(exec.Command(bin))
+			cmd.Env = append(env, "XO_RECORD="+trace)
+			var recOut, recErr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &recOut, &recErr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			stopped := false
+			defer func() {
+				if !stopped {
+					// the test's own child, by the handle it started it with
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+			tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ForceAttemptHTTP2: h2}
+			if !h2 {
+				tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+			}
+			client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+			base := "https://127.0.0.1:" + port
+			var body []byte
+			var proto string
+			for i := 0; i < 100; i++ {
+				resp, err := client.Get(base + "/hello/ann")
+				if err == nil {
+					body, _ = io.ReadAll(resp.Body)
+					proto = resp.Proto
+					resp.Body.Close()
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			want := "HTTP/1.1"
+			if h2 {
+				want = "HTTP/2.0"
+			}
+			if !strings.HasPrefix(string(body), "hello ann ") || proto != want {
+				t.Fatalf("GET /hello/ann: %q over %s, want %s\n%s", body, proto, want, recErr.String())
+			}
+			resp, err := client.Post(base+"/echo", "text/plain", strings.NewReader("payload"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			echo, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			tr.CloseIdleConnections()
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			werr := cmd.Wait()
+			stopped = true
+			if werr != nil || string(echo) != "payload" || !strings.HasSuffix(recOut.String(), "served 2\n") {
+				t.Fatalf("the recording: %v, echo %q\n%s%s", werr, echo, recOut.String(), recErr.String())
+			}
+			r := testtmp.Guard(exec.Command(bin))
+			r.Env = append(env, "XO_REPLAY="+trace)
+			var repOut, repErr bytes.Buffer
+			r.Stdout, r.Stderr = &repOut, &repErr
+			rerr := r.Run()
+			if rerr != nil || repOut.String() != recOut.String() || !strings.Contains(repErr.String(), "xo replay: identical run: exit status 0") {
+				t.Fatalf("replay: %v\n%srecorded:\n%s%s", rerr, repOut.String(), recOut.String(), repErr.String())
+			}
+		})
+	}
+}
+
+// TestRecordReplayNativeReadEndsAfterWait: a read that waited and then
+// ended with the stream's end is recorded (task #725, a bug of part 4).
+// conn_read asked whether the read had written an effect by comparing
+// the program's effect count before and after it; another task's effect
+// during the wait changed the count, so the end, a failure or a cancel
+// of such a read wrote nothing and the replay diverged at the next call.
+func TestRecordReplayNativeReadEndsAfterWait(t *testing.T) {
+	xotool.NeedPorts(t)
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, "rd")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog := `fn main(os: Os) ! {
+  let l = os.net.listen("127.0.0.1:0")?
+  let addr = l.addr()
+  scope s {
+    s.spawn(fn() {
+      match l.accept() {
+        Ok(c) => {
+          let r = c.read(16)
+          os.stdio.println("the server's read ended: ${r is Ok(None)}")
+          c.close()
+        }
+        Err(e) => os.stdio.println("accept: ${e}")
+      }
+    })
+    let c = os.net.dial(addr)?
+    os.clock.sleep(30ms)
+    let home = os.env.get("HOME_725R") ?? "none"
+    os.stdio.println("main read the environment: ${home}")
+    c.close()
+  }
+  l.close()
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "rd.xotrace")
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", "--backend=native", "--record=" + trace, src}, &out, &errOut); code != 0 {
+		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
+	}
+	rec := out.String()
+	if rec != "main read the environment: none\nthe server's read ended: true\n" {
+		t.Fatalf("the recording's output:\n%s", rec)
+	}
+	data, _ := os.ReadFile(trace)
+	if !strings.Contains(string(data), `"op":"conn.read"`) {
+		t.Errorf("the trace has no conn.read effect for the read that ended:\n%s", data)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0") {
+		t.Fatalf("replay: exit %d\n%srecorded:\n%s%s", code, out.String(), rec, errOut.String())
+	}
+}
+
+// recordReplayNative records the program text natively and replays it:
+// the recording's exit status and output, the trace's text, and the
+// replay's exit status, output and standard error.
+func recordReplayNative(t *testing.T, name, prog string) (code int, rec, trace string, rcode int, rep, repErr string) {
+	t.Helper()
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, name)
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name+".xotrace")
+	var out, errOut bytes.Buffer
+	code = run(t, []string{"run", "--backend=native", "--record=" + path, src}, &out, &errOut)
+	rec = out.String()
+	data, _ := os.ReadFile(path)
+	out.Reset()
+	errOut.Reset()
+	rcode = run(t, []string{"replay", path}, &out, &errOut)
+	return code, rec, string(data), rcode, out.String(), errOut.String()
+}
+
+// TestRecordReplayNativeFault: a recording of a program that faults has
+// its end (task #725): the fault's exit status, the header redacted. A
+// fault ended the process past the recorder, so the trace had no end
+// line, its header still said "redacted": false and a replay could not
+// say the run was the same (9 of 136 goldens in a sweep).
+func TestRecordReplayNativeFault(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	code, rec, trace, rcode, rep, repErr := recordReplayNative(t, "fault", `fn main(os: Os) {
+  let xs = [1, 2, 3]
+  let n = (os.env.get("N_725F") ?? "7").len() + 6
+  os.stdio.println("before the fault")
+  os.stdio.println("${xs[n]}")
+}
+`)
+	if code != 70 || rec != "before the fault\n" {
+		t.Fatalf("the recording: exit %d, want 70\n%s", code, rec)
+	}
+	if !strings.Contains(trace, `{"end":{"code":70}}`) || !strings.Contains(trace, `"redacted":true`) {
+		t.Errorf("the trace of a fault has no end or is not marked redacted:\n%s", trace)
+	}
+	if rcode != 70 || rep != rec || !strings.Contains(repErr, "xo replay: identical run: exit status 70") {
+		t.Fatalf("replay: exit %d\n%s%s", rcode, rep, repErr)
+	}
+}
+
+// TestRecordReplayNativeCallWaitingAtEnd: a call still waiting when the
+// recording ended (an accept of a background task the program leaves
+// behind when main returns) has no effect in the trace; a replay's task
+// reaches the same call and waits there too, on nothing, until the
+// program ends (task #725). It was a divergence: "the program calls
+// net.accept(...), but the trace has no more effects".
+func TestRecordReplayNativeCallWaitingAtEnd(t *testing.T) {
+	xotool.NeedPorts(t)
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
+	}
+	code, rec, trace, rcode, rep, repErr := recordReplayNative(t, "waiting", `fn main(os: Os) ! {
+  let l = os.net.listen("127.0.0.1:0")?
+  os.tasks.spawn(fn() {
+    match l.accept() {
+      Ok(c) => c.close()
+      Err(_) => {}
+    }
+  })
+  os.clock.sleep(20ms)
+  os.stdio.println("main is done; the accept still waits")
+  os.proc.exit(0)
+}
+`)
+	if code != 0 || rec != "main is done; the accept still waits\n" {
+		t.Fatalf("the recording: exit %d\n%s", code, rec)
+	}
+	if strings.Contains(trace, `"op":"net.accept"`) {
+		t.Fatalf("the accept ended in the recording; the test needs it waiting:\n%s", trace)
+	}
+	if rcode != 0 || rep != rec || !strings.Contains(repErr, "xo replay: identical run: exit status 0") {
+		t.Fatalf("replay: exit %d\n%s%s", rcode, rep, repErr)
 	}
 }

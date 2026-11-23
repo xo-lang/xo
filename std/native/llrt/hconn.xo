@@ -827,6 +827,28 @@ pub fn h2_read(h: rthttp.HConn, p: Int, cap: Int) -> Int {
       return k
     }
   }
+  // recorded and replayed as recv_raw's reads (`hc.h2read`): the bytes,
+  // the end, a failure, or nothing there now (-2)
+  if fxrec.replaying() {
+    let r = fxrec.next("hc.h2read", "[${cap}]", "")
+    let st = fxrec.r_read_st(r)
+    if st != 0 {
+      return 0 - st
+    }
+    let b = fxrec.r_read(r)
+    let n = if b.len() > cap { cap } else { b.len() }
+    rt.mem_copy(p, raw.bytes_addr(b), n)
+    raw.alive(b)
+    return n
+  }
+  let got = h2_read_io(hc, p, cap)
+  if fxrec.recording() {
+    fxrec.add("hc.h2read", "[${cap}]", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, if got < 0 { 0 - got } else { 0 }, ""), "")
+  }
+  got
+}
+
+fn h2_read_io(hc: Int, p: Int, cap: Int) -> Int {
   let tls = ld(hc, HC_TLS)
   if tls != 0 {
     return rt.call_c4(tls_op(TO_NB_READ), tls, p, cap, 0)

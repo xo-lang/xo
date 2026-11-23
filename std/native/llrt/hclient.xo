@@ -2010,12 +2010,12 @@ fn trace_reused(tr: List[fn(Int, Str) uses sync], pc: Int) {
 }
 
 /// TLSHandshakeDone for the handshake's result.
-fn trace_tls(tr: List[fn(Int, Str) uses sync], started: tlsio.Start) {
+fn trace_tls(tr: List[fn(Int, Str) uses sync], started: tlsio.Start, ver: Str, alpn: Str) {
   if tr.is_empty() {
     return
   }
   if started.status == CC_OK {
-    trace(tr, TR_TLS_DONE, tlsio.version_of(started.conn) + "\u{1}" + tlsio.alpn_of(started.conn))
+    trace(tr, TR_TLS_DONE, ver + "\u{1}" + alpn)
   } else {
     let m = if started.status == CC_TIMEOUT { "context deadline exceeded" } else if started.status == CC_CANCELED { "context canceled" } else if started.msg.is_empty() { "tls: handshake failed" } else { started.msg }
     trace(tr, TR_TLS_DONE, "\u{1}\u{1}" + m)
@@ -2077,7 +2077,7 @@ fn start_wasm(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: In
     // tlsio reads and writes the Conn itself on wasm (its pd)
     trace(tr, TR_TLS_START, "")
     let started = tlsio.client_with(cna, tls_host, roots, dl, if alpn.is_empty() { ["h2", "http/1.1"] } else { alpn }, tlsio.VERIFY_FULL)
-    trace_tls(tr, started)
+    trace_tls(tr, started, if started.status == CC_OK { tlsio.version_of(started.conn) } else { "" }, if started.status == CC_OK { tlsio.alpn_of(started.conn) } else { "" })
     if started.status != CC_OK {
       rt.wasi_sock_close(rt.obj_at[Conn](cna))
       if started.status == CC_TIMEOUT {
@@ -2190,8 +2190,31 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
     // the TLS handshake (tlsio.xo): its failures are
     // Protocol errors with crypto/tls's texts, or Timeout and Canceled
     trace(tr, TR_TLS_START, "")
-    let started = if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
-    trace_tls(tr, started)
+    // recorded and replayed (fxrec.xo; decision 0350 stage 4): the
+    // handshake's outcome, the version and the protocol ALPN chose, as
+    // `hc.tls`. A replay runs no handshake and holds no session: the
+    // connection's bytes pass fill and send, above the TLS layer
+    var started = tlsio.Start{status: CC_ERR, conn: 0, kind: 0, msg: ""}
+    var tver = ""
+    var talpn = ""
+    if fxrec.replaying() {
+      let l = fxrec.r_texts(fxrec.next("hc.tls", "[${fxrec.j_str(tls_host)}]", ""))
+      let num = fn(k: Int) -> Int { fxrec.r_int(l.get(k) ?? "0") }
+      started = tlsio.Start{status: num(0), conn: 0, kind: num(1), msg: l.get(2) ?? "", why: tlsneg.Failure{verify: num(5) != 0, code: num(6), hint: l.get(7) ?? "", host: l.get(8) ?? ""}}
+      tver = l.get(3) ?? ""
+      talpn = l.get(4) ?? ""
+    } else {
+      started = if alpn.is_empty() { tlsio.client(pd, tls_host, roots, dl) } else { tlsio.client_with(pd, tls_host, roots, dl, alpn, tlsio.VERIFY_FULL) }
+      if started.status == CC_OK {
+        tver = tlsio.version_of(started.conn)
+        talpn = tlsio.alpn_of(started.conn)
+      }
+      if fxrec.recording() {
+        let w = started.why
+        fxrec.add("hc.tls", "[${fxrec.j_str(tls_host)}]", fxrec.j_texts(["${started.status}", "${started.kind}", started.msg, tver, talpn, if w.verify { "1" } else { "0" }, "${w.code}", w.hint, w.host]), "")
+      }
+    }
+    trace_tls(tr, started, tver, talpn)
     let ts = started.status
     let tmsg = started.msg
     let kind = started.kind
@@ -2213,7 +2236,7 @@ fn start(r: Int, https: Bool, addr: Str, tls_host: Str, body: Bytes, dl: Int, ro
       return
     }
     st(c, C_TLS, t)
-    if tlsio.alpn_h2(t) {
+    if (if t == 0 { talpn == "h2" } else { tlsio.alpn_h2(t) }) {
       trace(tr, TR_GOT_CONN, "0\u{1}0\u{1}0")
       // the connection takes over the net.Conn and the ccon
       let pc = conn_new(cna, c, roots, raw.data(key), key.len(), cfg)

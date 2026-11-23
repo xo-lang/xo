@@ -4419,12 +4419,14 @@ call and its result, plus scheduler decisions.
   (`Fs.open`, `create`, `open_append`, `open_rw`, `create_new`, and a
   `File`'s read, read_at, read_line, write, write_at, seek, truncate,
   stat, sync, close: a replay holds the null device in the file's place
-  and reads and writes nothing). A plain HTTP/1.1 server (std/http) and
-  the HTTP/1.1 client are recorded by their connections' reads and
-  writes, and the signal that stops a program (SIGINT, SIGTERM) by its
+  and reads and writes nothing). std/http's server and client are
+  recorded by their connections' reads and writes (the plaintext, over
+  TLS) with the outcome of each TLS handshake, over HTTP/1.1 and
+  HTTP/2, and the signal that stops a program (SIGINT, SIGTERM) by its
   place, so a server recorded until it is stopped and a client's
-  exchanges replay offline. Not yet, so a native recording of a program
-  that uses them is not faithful: TLS and HTTP/2 in std/http.
+  exchanges replay offline, with no handshake. Not in a replay: what a
+  handshake negotiated beyond its version and protocol (`tls_state` is
+  empty there). Not yet checked: std/tls's own connections.
   A `Secret[T]` of text or bytes is redacted (decision 0350; owner
   2026-11-22): from the moment the program makes it no line written
   holds its value, and the end of the run redacts the lines written

@@ -411,10 +411,45 @@ means the Go backend until every effect is recorded.
   waits, kicks and closes work untouched
   (TestRecordReplayNativeHttpClient: three exchanges, one kept
   connection, a refused dial; the server is closed before the replay).
-- Left: TLS in std/http (the handshake's outcome, tlsio.client and
-  tlssrv; the plaintext already passes the hooks above), HTTP/2
-  (hconn.h2_read and h2srv's waits, the client's reader), then the
-  default (stage 5). Crash bundles, XO_RING,
+- TLS and HTTP/2 in std/http (2026-11-23). The plaintext already
+  passed the hooks above the TLS layer; a replay ran a real handshake
+  on its stand-in and failed. Client: hclient.xo start keeps the
+  handshake's outcome as `hc.tls` (status, kind, message, version, the
+  protocol ALPN chose, the failure's verify flag, code, hint and host)
+  and a replay holds no session (C_TLS 0). Server: cabi_tls.xo
+  srvtls_h2 keeps `hc.accept_tls` (whether it ended well, whether ALPN
+  chose HTTP/2, the cipher's refusal). HTTP/2: the client needed
+  nothing more (its reader runs on fill's bytes); the server's
+  hconn.h2_read is `hc.h2read` (with "nothing there now") and
+  H2Conn.wait `hc.h2wait`. Not recorded on purpose: tlsneg.Negotiated
+  (it holds the exporter secret), so tls_state is empty in a replay
+  (TestRecordReplayNativeHttpsClient with an untrusted server,
+  TestRecordReplayNativeH2Client, TestRecordReplayNativeTlsServer over
+  HTTP/1.1 and HTTP/2; 20 of 20 each).
+- The goldens as the coverage test (2026-11-23): a sample of 136 of
+  internal/llvm's goldens recorded and replayed natively
+  (notes: p725/sweep1.sh) found 34 that did not come back identical;
+  17 after these three fixes. (1) A fault or a deadlock ended the
+  process past the recorder: fault.xo and cabi.xo deadlock end the
+  recording with status 70 (TestRecordReplayNativeFault). (2) A call
+  still waiting when the recording ended has no effect; a replay's
+  task reaching it waits too, on a socket of its own (fxrec.at_end,
+  poll.wait_end), instead of "the trace has no more effects"
+  (TestRecordReplayNativeCallWaitingAtEnd). (3) A bug of part 4:
+  netconn.conn_read asked whether its read had written an effect by
+  the program's effect count before and after, which other tasks
+  change while the read waits, so a read that waited and then ended
+  with the stream's end, a failure or a cancel wrote nothing; the count
+  is the task's own now (fxrec.made, the tasks' table)
+  (TestRecordReplayNativeReadEndsAfterWait: no conn.read effect
+  before).
+- Left, from that sweep: std/tls's own connections (tlsio's handle
+  API; 7 goldens crash or diverge in a replay), a WebSocket's hand-over
+  (2), Fs.hard_link and mapped reads (2), a child that writes to the
+  inherited standard output and std/dns's record lookups (the replay's
+  output differs), an idle ping's timing, http's tls_state, a trace
+  line that is not JSON (native_trace_raw); then the whole 866 on a
+  host, then the default (stage 5). Crash bundles, XO_RING,
   `xo replay FILE.xocrash` and `xo why` are task #738.
 
 ### Stage 2 as built (2026-10-23)

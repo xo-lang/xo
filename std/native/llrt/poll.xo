@@ -895,6 +895,32 @@ pub fn pd_free(pd: Int) {
 /// CANCELED, CLOSED, or TIMEOUT.
 pub fn pd_wait(pd: Int, write: Bool, deadline: Int) -> Int { pd_wait_ctx(pd, write, ctx.cur(), deadline) }
 
+/// Waits as a network call waits, on a socket of its own that nothing
+/// arrives at, until the task is canceled (fxrec.xo at_end, through
+/// cabi.xo: a replayed call the recording ended in). In this module
+/// because every program links it.
+pub fn wait_end() {
+  let fd = sock.socket(sock.AF_UNIX, sock.SOCK_STREAM, 0)
+  if fd < 0 {
+    return
+  }
+  let _b = sock.nonblock(fd)
+  let pd = pd_open(fd, true)
+  if pd < 0 {
+    let _c = sock.close(fd)
+    return
+  }
+  let c = ctx.cur()
+  while pd_begin(pd) {
+    let w = pd_wait_ctx(pd, false, c, 0)
+    pd_end(pd)
+    if w != READY {
+      break
+    }
+  }
+  pd_close(pd)
+}
+
 /// pd_wait for context c (xo_rt.c pd_wait_until).
 pub fn pd_wait_ctx(pd: Int, write: Bool, c: Int, deadline: Int) -> Int {
   let slot = if write { D_WWAIT } else { D_RWAIT }

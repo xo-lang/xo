@@ -37,6 +37,7 @@
 // is freed when no reference is left (S_REFS, under the lock). A stream
 // connection holds its connection's C record, so the connection record
 // (freed with it, hserve.xo hc_free) outlives the streams.
+use native/llrt/fxrec
 use native/llrt/ctx
 use native/llrt/h2w
 use native/llrt/heapblk
@@ -1719,7 +1720,17 @@ fn (h: H2Conn) wait(x: Int) -> Bool {
   if tracerec.built() {
     rt.mem_store(x, ctx.C_WHY, tracerec.WHY_HTTP, 8)
   }
-  var ok = poll.pd_wait_or_signal(hconn.pd(h.h), x, until)
+  // what ended the wait is the machine's and the other tasks' answer:
+  // recorded (`hc.h2wait`), and a replay waits on no socket
+  var ok = false
+  if fxrec.replaying() {
+    ok = fxrec.r_int(fxrec.next("hc.h2wait", "", "")) != 0
+  } else {
+    ok = poll.pd_wait_or_signal(hconn.pd(h.h), x, until)
+    if fxrec.recording() {
+      fxrec.add("hc.h2wait", "", if ok { "1" } else { "0" }, "")
+    }
+  }
   lk(c)
   if ld(c, C_WAITER) == park {
     sto(c, C_WAITER, 0)

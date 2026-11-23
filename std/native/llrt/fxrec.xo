@@ -118,9 +118,19 @@ pub fn at(pos: Str) {
   if !det.built() || mode() == 0 {
     return
   }
-  // a place a task: a call that waits ends after other tasks made
-  // theirs, and its effect is written then (the table: two words a task
-  // number, grown by doubling; the root alone runs tasks)
+  let row = task_row()
+  rt.mem_store(row, 0, raw.data(pos), 8)
+  rt.mem_store(row, 8, pos.len(), 8)
+}
+
+/// The running task's row of the tasks' table, made on first use: three
+/// words a task number (the place of its capability call: the address
+/// and the length of a string constant's bytes; and how many effects it
+/// has made). A task's own, because a call that waits ends after other
+/// tasks made their calls: its effect is written then with its own
+/// place, and whether the call itself wrote one is its own count
+/// (made). The table grows by doubling; the root alone runs tasks.
+fn task_row() -> Int {
   let id = at_slot()
   var tab = rt.mem_load(rt.static_word(W_AT), 0, 8)
   let cap = rt.mem_load(rt.static_word(W_AT_LEN), 0, 8)
@@ -129,18 +139,20 @@ pub fn at(pos: Str) {
     while n <= id {
       n = n * 2
     }
-    let t2 = rt.heap_large(n * 16)
-    rt.mem_set(t2, 0, n * 16)
+    let t2 = rt.heap_large(n * ROW)
+    rt.mem_set(t2, 0, n * ROW)
     if tab != 0 {
-      rt.mem_copy(t2, tab, cap * 16)
+      rt.mem_copy(t2, tab, cap * ROW)
     }
     tab = t2
     rt.mem_store(rt.static_word(W_AT), 0, tab, 8)
     rt.mem_store(rt.static_word(W_AT_LEN), 0, n, 8)
   }
-  rt.mem_store(tab, id * 16, raw.data(pos), 8)
-  rt.mem_store(tab, id * 16 + 8, pos.len(), 8)
+  tab + id * ROW
 }
+
+/// The bytes of a task's row (task_row).
+const ROW = 24
 
 /// The running task's row of the places' table (main before it is
 /// numbered is task 1).
@@ -151,16 +163,12 @@ fn at_slot() -> Int {
 
 /// The location at noted, "" for none.
 fn kept_at() -> Str {
-  let tab = rt.mem_load(rt.static_word(W_AT), 0, 8)
-  let id = at_slot()
-  if tab == 0 || id >= rt.mem_load(rt.static_word(W_AT_LEN), 0, 8) {
-    return ""
-  }
-  let a = rt.mem_load(tab, id * 16, 8)
+  let row = task_row()
+  let a = rt.mem_load(row, 0, 8)
   if a == 0 {
     return ""
   }
-  raw.str_at(a, rt.mem_load(tab, id * 16 + 8, 8))
+  raw.str_at(a, rt.mem_load(row, 8, 8))
 }
 
 /// Keeps the error main returned (`error: TEXT` as printed; the text
@@ -248,6 +256,7 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
   let where = if at.is_empty() { kept_at() } else { at }
   let here = if where.is_empty() { "" } else { " at ${where}" }
   if count() >= effs.len() {
+    at_end()
     diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
   }
   // an effect that another task made next in the recording: this task
@@ -284,6 +293,7 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
   }
   let i = count()
   if i >= effs.len() {
+    at_end()
     diverge("the program calls ${call}${here}, but the trace has no more effects (it recorded ${effs.len()})")
   }
   let e = effs[i]
@@ -294,6 +304,19 @@ pub fn next(op: Str, a: Str, at: Str) -> Str {
   set_count(i + 1)
   det.reset_points()
   e.r
+}
+
+/// A call with no effect left in a trace that has its end: the recording
+/// ended while this call still waited (an accept or a read of a task the
+/// program left behind when it exited), so it waits here too, on nothing,
+/// until the program ends (netconn.xo fx_wait_end, through cabi.xo). It
+/// comes back only when the task is canceled, which the recording did
+/// not see: the caller then says the run diverged.
+fn at_end() {
+  if meta()[1].is_empty() {
+    return
+  }
+  let _w = rt.call_c2(rt.fn_addr("fxrec_wait_end"), 0, 0)
 }
 
 fn norm(a: Str) -> Str { if a == "[]" { "" } else { a } }
@@ -409,8 +432,18 @@ pub fn j_net(st: Int, msg: Str) -> Str {
   jsontext.append_str("{\"st\":${st},\"msg\":", msg) + "}"
 }
 
-/// The number of effects made so far.
-pub fn made() -> Int { count() }
+/// The number of effects the running task has made (netconn.xo conn_read
+/// asks before and after a read whether the read wrote one). The
+/// running task's, not the program's: the read waits, and the effects
+/// other tasks make meanwhile are not its own (the program's count hid
+/// a read that ended with the stream's end, a failure or a cancel after
+/// such a wait: no effect was written for it).
+pub fn made() -> Int {
+  if !det.built() || mode() == 0 {
+    return 0
+  }
+  rt.mem_load(task_row(), 16, 8)
+}
 
 /// Texts that may hold any bytes (a command's output), each as base64:
 /// ["<base64>",...].
@@ -584,6 +617,8 @@ pub fn add(op: Str, a: Str, r: Str, at: Str) {
   }
   let n = count() + 1
   set_count(n)
+  let row = task_row()
+  rt.mem_store(row, 16, rt.mem_load(row, 16, 8) + 1, 8)
   det.reset_points()
   // the picks so far come before the effect in the file, as they did in
   // the run
