@@ -1,8 +1,10 @@
 # 0753: std/ui semantic events and typed platform hooks
 
-Status: Proposed (task #757, xo-4c; direction agreed by the owner
+Status: Accepted (owner 2026-11-23 via the lead, xw decision #326,
+answering ask #319: a typed Key value, and the phone menu only where the
+App asks for it). Task #757, xo-4c; direction agreed by the owner
 2026-11-22 in the xw-1 session, ~/xo-lead/notes/xw-1/stdui-events-adr-2026-11-22.md,
-with mobile in view, xw ask #317). Accepted only when the owner says so.
+with mobile in view, xw ask #317.
 
 ## Context
 
@@ -59,19 +61,28 @@ with the hooks the shell needs; the rest are staged below.
      it), so the card stays where it was dropped while the sync runs.
 
 3. **Named key actions.**
-   - `ui.key_action[E: Json](name: Str, keys: List[Str], msg: E) -> Attr`
+   - `ui.key_action[E: Json](name: Str, keys: List[ui.Key], msg: E) -> Attr`
      on an element binds `keys` to `msg` while focus is in that element;
      `App.key_actions([...])` binds them for the whole page (window
      level). `name` is the action's label for people ("Archive").
-   - A key is `KeyboardEvent.key` in lower case (`k`, `enter`, `escape`,
-     `arrowup`) with modifiers before it: `mod+k`, `shift+enter`. `mod` is
-     Command on macOS and iOS, Control elsewhere. A key without a
-     modifier other than shift does not fire while typing in an input,
-     textarea or editable element.
-   - On a phone (no keyboard) the named actions of the pressed element
-     are shown in a long press menu, and the native shell may add them to
-     its own menus; the same Msg is sent.
-   - A bad key name is a fault at render, as a bad tag name is.
+   - A key is a typed `ui.Key` value the checker verifies (owner,
+     2026-11-23), not a `mod+k` string: a std enum `ui.KeyName` with
+     `Char(Rune)` for a printable key and one variant per named key
+     (`Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `ArrowUp`,
+     `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`,
+     `PageDown`, `Space`), and modifiers added by method:
+     `ui.key(KeyName.Char('k')).mod()`, `ui.key(KeyName.Enter).shift()`
+     (`.mod()`, `.shift()`, `.alt()`). `mod` is Command on macOS and iOS,
+     Control elsewhere. A misspelled key is a compile error, so no key
+     check is left for render time. A key without a modifier other than
+     shift does not fire while typing in an input, textarea or editable
+     element.
+   - On a phone (no keyboard) an element's named actions are shown in a
+     long press menu only where the App asks for one (owner, 2026-11-23):
+     `ui.long_press_menu()` on the element; elsewhere a long press keeps
+     the platform's own behavior (text selection, the system menu). The
+     native shell may add an App's actions to its own menus; the same Msg
+     is sent.
 
 4. **Typed platform hooks instead of code in views.** `ui.Hook` is a std
    enum, one variant per platform ability; `ui.on_hook(event: Str, hook:
@@ -143,13 +154,19 @@ with the hooks the shell needs; the rest are staged below.
   edits (point 2).
 - **The HTML drag and drop API**: no touch support in iOS and Android web
   views without a polyfill, and no keyboard path.
+- **Keys as `mod+k` strings** (this ADR's first draft): shorter to
+  write, but a bad key was a fault at render, found only when the view
+  ran; the typed `ui.Key` is checked at compile time (owner, 2026-11-23).
+- **A long press menu on every element with named actions**: refused
+  (owner, 2026-11-23); it took over the platform's long press (text
+  selection) without the App asking.
 - **A `use js` hook escape hatch now** (0659 point 6): kept for later;
   the typed hooks cover what the shell needs, and each new ability is a
   reviewed variant.
 
-## Open questions (for the owner)
+## Owner answers (2026-11-23, xw decision #326)
 
-1. Key syntax: `mod+k` strings (above, a fault at render when bad) or a
-   typed `Key` value (`Key.mod("k")`) that the checker verifies.
-2. On phones: a long press menu for every element with named actions by
-   default, or only where the App asks for one.
+1. Key syntax: a typed `ui.Key` value the checker verifies, not `mod+k`
+   strings (point 3).
+2. On phones: the long press menu only where the App asks for it
+   (`ui.long_press_menu()`, point 3).
