@@ -117,3 +117,21 @@ having no failing case, and main carried the failure for a day.
 Fix: in std's own build no function stays internal (split.xo
 store_linkage): a helper is `linkonce_odr hidden`, any other function
 `hidden` in its one home. Both goldens are in TestSepcompLLVM.
+
+Symptom 8 (2026-11-23, task #773): symptom 7's fix turned into the
+opposite failure. With XO_SEPCOMP_LLVM=1 every TestGoldenSplit golden
+(832 of 832 on host 2) failed to link with `duplicate symbol: x.main`,
+`x.xo.debug[Int]`, `x.xo.run[Task[(),()]]`, `x.xo.neterr`.
+
+Cause: `hidden` made every internal function of std's store a strong
+definition. std's store is the IR of a stub program (xo dev stdobj),
+so it carries the stub's own x.main, and the functions every program
+instantiates for itself (generic instances, xo.* support, zero values)
+were defined again by the program's own object.
+
+Fix: store_linkage follows the native backends' shared_name rule
+(arm64/gen.xo): a name with `[`, or starting `xo.`, `zero.`,
+`zero_val.`, or ending `.value`, is `weak_odr hidden`; the stub's
+x.main is `weak hidden`, so the program's own wins; the rest stay
+`hidden`. Test: split_test.xo "std's LLVM store keeps the functions a
+program also defines weak (task #773)".

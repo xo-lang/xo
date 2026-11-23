@@ -172,3 +172,17 @@ test "std's own build copies the functions a call inlines by the emitter's mark 
   // a program's own split copies nothing
   expect(split_ir(ir, 4, false, false).join("\n").contains("available_externally")) == false
 }
+
+test "std's LLVM store keeps the functions a program also defines weak (task #773)" {
+  // a generic instance, an xo.* helper and the stdobj stub's main are
+  // defined by std's objects and by every program's: strong in both,
+  // ld.lld failed `duplicate symbol: x.main` and `x.xo.debug[Int]`
+  expect(store_linkage(true, false, "define internal void @\"x.xo.debug[Int]\"(i64 %a) {")) == "define weak_odr hidden void @\"x.xo.debug[Int]\"(i64 %a) {"
+  expect(store_linkage(true, false, "define internal void @x.xo.neterr() {")) == "define weak_odr hidden void @x.xo.neterr() {"
+  expect(store_linkage(true, false, "define internal void @x.main(ptr %os) {")) == "define weak hidden void @x.main(ptr %os) {"
+  // std's own functions stay strong, a helper linkonce_odr, a program's
+  // build unchanged
+  expect(store_linkage(true, false, "define internal void @x.strings.cut(i64 %a) {")) == "define hidden void @x.strings.cut(i64 %a) {"
+  expect(store_linkage(true, true, "define internal void @h(i64 %a) {")) == "define linkonce_odr hidden void @h(i64 %a) {"
+  expect(store_linkage(false, false, "define internal void @x.main(ptr %os) {")) == "define internal void @x.main(ptr %os) {"
+}

@@ -934,11 +934,31 @@ fn inline_copy(text: Str) -> Str {
 /// #607, as the private constants did). A helper (drop glue and the
 /// like), which every module that uses it holds a copy of, is a hidden
 /// linkonce function; any other has one home and is hidden there.
+/// A function that std's objects and a program's module may both define
+/// (a generic instance, an xo.* helper, a function value's thunk; the
+/// native backends' arm64 shared_name) is weak_odr: the link keeps one
+/// (task #773: `duplicate symbol: x.xo.debug[Int]` with every program
+/// linked against std's LLVM objects).
 fn store_linkage(store: Bool, helper: Bool, text: Str) -> Str {
   if !store || !text.starts_with("define internal ") {
     return text
   }
-  (if helper { "define linkonce_odr hidden " } else { "define hidden " }) + text.trim_prefix("define internal ")
+  // the stdobj stub program's own main (xo dev stdobj) is weak: every
+  // program defines x.main, and its own is the one kept
+  let sym = def_symbol(text)
+  let lead = if helper { "define linkonce_odr hidden " } else if sym == "@x.main" || sym == "@\"x.main\"" { "define weak hidden " } else if shared_sym(sym) { "define weak_odr hidden " } else { "define hidden " }
+  lead + text.trim_prefix("define internal ")
+}
+
+/// Whether the LLVM symbol sym (@x.NAME or @"x.NAME") names a function a
+/// program and std's objects may both define (arm64 gen.xo shared_name).
+fn shared_sym(sym: Str) -> Bool {
+  let n = sym.trim_prefix("@").trim_prefix("\"").trim_suffix("\"")
+  if !n.starts_with("x.") {
+    return false
+  }
+  let f = n[2..n.len()]
+  f.contains("[") || f.starts_with("xo.") || f.starts_with("zero.") || f.starts_with("zero_val.") || f.ends_with(".value")
 }
 
 /// std's constant time modules (decision 0619): their functions compile at
