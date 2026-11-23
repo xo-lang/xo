@@ -2073,9 +2073,10 @@ fn mac_sample(r: Int, d: Int, t: Int, gen: Int) {
 /// The sampler's record (byte offsets; VirtualAlloc'd, page aligned): the
 /// timer, the unwind record it walks with (unwind.xo prof_init, its
 /// CONTEXT there), the sampler's own thread and process ids, the tick in
-/// 100 ns, a due time, the four FILETIMEs of GetThreadTimes, a cycle
-/// count, a THREADENTRY32 (28 bytes), the table of threads seen: WT_N
-/// entries of (thread id, handle, last cycles), then GetThreadId's and
+/// 100 ns, a due time, the four FILETIMEs of GetThreadTimes, a word
+/// unused since task #755, a THREADENTRY32 (28 bytes), the table of
+/// threads seen: WT_N entries of (thread id, handle, last CPU time, CPU
+/// time not yet sampled), then GetThreadId's and
 /// NtGetNextThread's addresses, the call6 trampoline's, its argument
 /// block (the function, six arguments) and the DLL name buffer of
 /// process.win_proc.
@@ -2086,16 +2087,16 @@ const WB_PID = 40
 const WB_TICK = 48
 const WB_DUE = 56
 const WB_FT = 64
-const WB_CYC = 96
 const WB_TE = 104
 const WB_TAB = 1408
 const WT_N = 256
-const WB_GTI = 7552
-const WB_NGT = 7560
-const WB_CALL6 = 7568
-const WB_ARGS = 7576
-const WB_NAME = 7632
-const WB_SIZE = 7888
+const WT_SIZE = 32
+const WB_GTI = 9600
+const WB_NGT = 9608
+const WB_CALL6 = 9616
+const WB_ARGS = 9624
+const WB_NAME = 9680
+const WB_SIZE = 9936
 /// OpenThread's access: THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
 /// THREAD_QUERY_INFORMATION.
 const THREAD_SAMPLE = 74
@@ -2260,12 +2261,12 @@ fn win_snap_tick(r: Int, w: Int) {
   let _c = sys_windows.CloseHandle(snap)
 }
 
-/// The table entry of thread tid, opened on first sight (its last
-/// cycles -1); 0 when the table is full or the thread cannot be opened.
+/// The table entry of thread tid, opened on first sight (its last CPU
+/// time -1); 0 when the table is full or the thread cannot be opened.
 fn win_entry(w: Int, tid: Int) -> Int {
   var free = 0
   for i in 0..WT_N {
-    let e = w + WB_TAB + 24 * i
+    let e = w + WB_TAB + WT_SIZE * i
     let id = ld(e, 0)
     if id == tid {
       return e
@@ -2284,11 +2285,18 @@ fn win_entry(w: Int, tid: Int) -> Int {
   st(free, 0, tid)
   st(free, 8, h)
   st(free, 16, -1)
+  st(free, 24, 0)
   free
 }
 
-/// Samples thread tid when its CPU cycles moved since the last tick: the
-/// thread is suspended for its context and its walk, then resumed.
+/// Samples thread tid once per tick of CPU time it used, as Linux's
+/// ITIMER_PROF does: its kernel and user time since the last tick adds to
+/// the entry's unsampled time, and a tick of it takes a sample (the rest
+/// kept, at most a tick). The thread is suspended for its context and its
+/// walk, then resumed. Task #755: a sample whenever its CPU cycles moved
+/// gave a thread that woke for microseconds a whole tick, at its wait in
+/// ntdll (NtWaitForSingleObject, NtRemoveIoCompletionEx), and those
+/// samples were about half of a profile's.
 fn win_sample(r: Int, w: Int, tid: Int) {
   var e = win_entry(w, tid)
   if e == 0 {
@@ -2311,21 +2319,25 @@ fn win_sample(r: Int, w: Int, tid: Int) {
       return
     }
   }
-  // its CPU cycles, else (Wine has no QueryThreadCycleTime) its kernel
-  // and user time, which moves in clock ticks (10 to 15.6 ms)
-  var cyc = 0
-  if Int(sys_windows.QueryThreadCycleTime(h, w + WB_CYC)) != 0 {
-    cyc = ld(w, WB_CYC)
-  } else if timed {
-    cyc = ld(ft, 16) + ld(ft, 24)
-  } else {
+  if !timed {
     return
   }
+  // kernel and user time in 100 ns, which moves in clock ticks (the
+  // interrupt charges the running thread: 15.6 ms by default)
+  let cpu = ld(ft, 16) + ld(ft, 24)
   let last = ld(e, 16)
-  st(e, 16, cyc)
-  if last == -1 || cyc == last {
+  st(e, 16, cpu)
+  if last == -1 {
     return
   }
+  let tick = ld(w, WB_TICK)
+  var due = ld(e, 24) + (cpu - last)
+  if due < tick {
+    st(e, 24, due)
+    return
+  }
+  due -= tick
+  st(e, 24, if due > tick { tick } else { due })
   if Int(sys_windows.SuspendThread(h)) == -1 {
     return
   }
@@ -2347,7 +2359,7 @@ fn win_sample(r: Int, w: Int, tid: Int) {
 fn win_close(w: Int) {
   let _t = sys_windows.CloseHandle(ld(w, WB_TIMER))
   for i in 0..WT_N {
-    let e = w + WB_TAB + 24 * i
+    let e = w + WB_TAB + WT_SIZE * i
     if ld(e, 0) != 0 {
       let _c = sys_windows.CloseHandle(ld(e, 8))
     }

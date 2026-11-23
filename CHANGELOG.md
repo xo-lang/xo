@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fix (`XO_PROF=cpu` on Windows; task #755): the sampler takes a thread's sample per tick of CPU time it used, as Linux's ITIMER_PROF does. It took one whenever the thread's cycles moved at all, so a worker or the I/O poller that woke for microseconds took a whole tick at its wait in ntdll; those samples, shown as `?`, were about half of a short profile's, and a program with a thread waking every millisecond read 1.8 to 2 samples per 10 ms of CPU.
 - Fix (`xo debug` and `XO_TRACEBACK=locals`; tasks #754, #548, decision 0751): a local bound to a string literal shows its text (`k = "const text"`) on the arm64 and LLVM backends of the default macOS build, where `xo debug` showed `<optimized out>` and the fault report `<unavailable>`. Literals with a NUL byte or over 4 KiB still show no text.
 - `xo asm` uses the std that `xo build` keeps between runs (decision 0750 step 1; task #748): a repeated `xo asm` of a small program takes 0.40 to 0.46 s of CPU where it took 0.70 (darwin/arm64), with the same output.
 - Fix (`xo debug`; task #546): `print` and `locals` show a Str or Bytes as its quoted text (`name = "n=4"`, a view of one too), not its fields (`Str{obj: 0x..., len: 3}`); past 256 bytes the text ends `... (N bytes)`. A constant Str local showed `<optimized out>` (it had no location) until decision 0751.

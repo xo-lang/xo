@@ -9,6 +9,8 @@
 // A target without the CPU profile (FreeBSD only) says so, and passes
 // unmeasured; any other target saying so fails (task #636: windows/arm64
 // said so, and passed unmeasured, until its sampler walked arm64 frames).
+// A thread that wakes often but uses little CPU must not raise the rate
+// (task #755).
 
 fn fib(n: Int) -> Int {
   if n < 2 {
@@ -19,7 +21,23 @@ fn fib(n: Int) -> Int {
 
 fn main(os: Os) ! {
   if os.env.get("XO_PROF_GOLDEN_CHILD") != None {
-    os.stdio.println("fib ${fib(38)}")
+    // beside fib a task wakes every millisecond and sleeps again: its
+    // thread uses little CPU and must take few samples (task #755: the
+    // Windows sampler counted any thread whose cycles moved as a whole
+    // tick, and threads waiting in ntdll took about half the samples)
+    let done = Atomic[Bool].new(false)
+    scope s {
+      let _t = s.spawn(fn() -> Int {
+        var k = 0
+        while !done.get() {
+          os.clock.sleep(Duration.from_millis(1))
+          k += 1
+        }
+        k
+      })
+      os.stdio.println("fib ${fib(38)}")
+      done.set(true)
+    }
     return
   }
   let p = os.env.program()
