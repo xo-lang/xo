@@ -335,6 +335,17 @@ fn one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
 /// kernel killed for memory prints nothing, and the reason read `build: `
 /// with nothing after it: 13 of 895 LLVM goldens in one tier, the cause
 /// hidden (task #731).
+/// The reason of a build whose builder could not be talked to (err, the
+/// pipe's error): how the builder ended when it did (code, as build_why
+/// takes it; below 0 when it had not ended), with the pipe's error after
+/// it; the pipe's error alone when the builder was still there.
+fn pipe_why(code: Int, err: Str) -> Str {
+  if code < 0 {
+    return "build: ${err}"
+  }
+  "${build_why(code, "")} (${err})"
+}
+
 fn build_why(code: Int, last: Str) -> Str {
   let by = if code > 128 && code < 192 { "killed by signal ${code - 128}" } else if code < 0 { "its status unknown" } else { "exit ${code}" }
   if last.trim().is_empty() {
@@ -716,9 +727,16 @@ fn worker(os: Os, cfg: Config, keys: Map[Str, Str], queue: Chan[Prog]) -> List[O
         outs.push(Outcome{name: p.name, dir: p.dir, status: "fail", why: "build: timed out after ${lim.seconds()} s${where}"})
       }
       Err(task.Timed.Failed(e)) => {
-        ch.kill()
+        // the pipe to the builder failed: most often the builder is
+        // already gone (killed before it read the job: `write |1:
+        // broken pipe`), and how it ended is the reason, not the pipe
+        // (task #731: 1 run of the loaded tier's cmd/xo, 2026-11-22)
+        let st = task.with_timeout(os.clock, 2s, fn() -> Int ! ProcErr { ch.wait() }).ok() ?? -1
+        if st < 0 {
+          ch.kill()
+        }
         child = None
-        outs.push(Outcome{name: p.name, dir: p.dir, status: "fail", why: "build: ${e}"})
+        outs.push(Outcome{name: p.name, dir: p.dir, status: "fail", why: pipe_why(st, "${e}"), build_ms: os.clock.since(t0).millis()})
       }
     }
   }

@@ -2137,6 +2137,34 @@ func TestDevGoldensBuildKilled(t *testing.T) {
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\nkill -9 $$\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The builder dead BEFORE the runner writes it the job, made certain
+	// on darwin: with --timeout-load the runner asks sysctl for the load
+	// between starting the builder and writing to it, and this sysctl
+	// takes half a second. The write then fails (`write |1: broken
+	// pipe`), which was the whole reason before the fix. (On Linux the
+	// load is a file read and nothing can hold the runner there: the
+	// loop below is the only cover.)
+	if runtime.GOOS == "darwin" {
+		bin := filepath.Join(dir, "slowbin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		slow := "#!/bin/sh\ncase \"$*\" in *hw.ncpu*) echo 8;; *) sleep 0.5; echo '{ 1.00 1.00 1.00 }';; esac\n"
+		if err := os.WriteFile(filepath.Join(bin, "sysctl"), []byte(slow), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cli, err := xoCommand()
+		if err != nil {
+			t.Skip(err)
+		}
+		args := append(cli[1:], "dev", "goldens", "--xo="+fake, "--backend=arm64", "--build-only", "--force", "--no-cache", "--timeout-load=2", filepath.Join(dir, "golden"))
+		cmd := testtmp.Guard(exec.Command(cli[0], args...))
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, _ := cmd.CombinedOutput()
+		if !strings.Contains(string(out), "killed by signal 9") || !strings.Contains(string(out), "broken pipe") {
+			t.Errorf("xo dev goldens, the builder dead before its job is written: want how it ended (`killed by signal 9`) with the pipe's error after it:\n%s", out)
+		}
+	}
 	for _, each := range []string{"--no-each", ""} {
 		cli, err := xoCommand()
 		if err != nil {
@@ -2146,9 +2174,19 @@ func TestDevGoldensBuildKilled(t *testing.T) {
 		if each != "" {
 			args = append(args, each)
 		}
-		out, _ := testtmp.Guard(exec.Command(cli[0], append(args, filepath.Join(dir, "golden"))...)).CombinedOutput()
-		if !strings.Contains(string(out), "killed by signal 9") {
-			t.Errorf("xo dev goldens %s: a killed build does not say how it ended (want `killed by signal 9`):\n%s", each, out)
+		// the batch builder may die before or after the runner writes it
+		// the job, and both must say how it ended: before, the reason was
+		// the pipe's `write |1: broken pipe` (1 run of the loaded short
+		// suite on linux/arm64, 2026-11-22), so that path runs many times
+		runs := 1
+		if each == "" {
+			runs = 40
+		}
+		for i := 0; i < runs; i++ {
+			out, _ := testtmp.Guard(exec.Command(cli[0], append(args, filepath.Join(dir, "golden"))...)).CombinedOutput()
+			if !strings.Contains(string(out), "killed by signal 9") {
+				t.Fatalf("xo dev goldens %s (run %d): a killed build does not say how it ended (want `killed by signal 9`):\n%s", each, i+1, out)
+			}
 		}
 	}
 }

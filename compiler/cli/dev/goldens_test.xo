@@ -86,3 +86,9 @@ test "milli reads a load average" {
   expect(milli("1.2.3") == 0)
   expect(milli("-1.00") == 0)
 }
+
+test "pipe_why: a builder gone before it read its job says how it ended, with the pipe's error after (task #731)" {
+  expect(pipe_why(137, "write |1: broken pipe") == "build: killed by signal 9: no message; a SIGKILL is most often the kernel ending it for memory (write |1: broken pipe)")
+  expect(pipe_why(1, "write |1: broken pipe") == "build: exit 1: no message (write |1: broken pipe)")
+  expect(pipe_why(-1, "write |1: broken pipe") == "build: write |1: broken pipe")
+}
