@@ -1,7 +1,9 @@
 # 0759: Linking C into a WebAssembly module
 
-Status: Proposed (task #724, owner 2026-11-22; design written
-2026-11-23, Xo Lang 1, not yet built).
+Status: Accepted (owner 2026-11-23, xw decision #338: the libc subset
+first, steps 1 to 3 with std/sqlite on wasip1 as the proof; step 4,
+full wasi-libc, is task #794). Task #724; design written 2026-11-23,
+Xo Lang 1; not yet built.
 
 ## Context
 
