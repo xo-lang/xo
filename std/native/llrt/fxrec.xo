@@ -325,6 +325,38 @@ fn at_end() {
   let _w = rt.call_c2(rt.fn_addr("fxrec_wait_end"), 0, 0)
 }
 
+/// The arguments of the trace's next effect when it is this task's and
+/// op, taken; none (and nothing taken) when the task's next effect is
+/// another call. It waits for the task's turn as next does. For effects
+/// a call may or may not have made before its own (a dial's trace
+/// events, netconn.xo).
+pub fn next_if(op: Str) -> Str? {
+  let effs = effects()
+  var turns = 0
+  while true {
+    let j = count()
+    if j >= effs.len() {
+      return None
+    }
+    let me = det.cur_id()
+    if effs[j].op != "proc.signal" && effs[j].t == (if me == 0 { 1 } else { me }) && !pick_first() {
+      break
+    }
+    turns += 1
+    if turns > 1000000 {
+      return None
+    }
+    let _y = rt.call_c2(rt.fn_addr("fxrec_yield"), 0, 0)
+  }
+  let e = effs[count()]
+  if e.op != op {
+    return None
+  }
+  set_count(count() + 1)
+  det.reset_points()
+  Some(e.a)
+}
+
 fn norm(a: Str) -> Str { if a == "[]" { "" } else { a } }
 
 /// An effect as the messages show it: `fs.read("a.txt")`.
@@ -704,6 +736,20 @@ pub fn ffi_get_str(r: Str, k: Int) -> Str {
 /// A recording's results so far with the text or bytes v added.
 pub fn ffi_r_str(acc: Str, v: Str) -> Str {
   jsontext.append_b64(acc + (if acc.is_empty() { "[" } else { "," }), v.bytes())
+}
+
+/// The wall clock for the runtime's own stamps that the program sees (a
+/// client trace's event times, a log record's time): recorded and
+/// replayed as the Clock capability's `clock.now`.
+pub fn clock_now() -> Int {
+  if replaying() {
+    return r_int(next("clock.now", "", ""))
+  }
+  let t = sysio.clock_now()
+  if recording() {
+    add("clock.now", "", "${t}", "")
+  }
+  t
 }
 
 /// n bytes of the system's entropy for the runtime's own use where the

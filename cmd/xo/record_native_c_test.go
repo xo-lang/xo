@@ -942,7 +942,9 @@ func TestRecordReplayNativeFsMore(t *testing.T) {
 // recorded bytes with the recording's entropy: owner 2026-11-23, xw
 // decision #321; they crashed in a replay before), a resumed session,
 // mutual TLS, a deadline that passes, std/http's tls_state, std/dns's
-// record lookups, a WebSocket, a listen an attenuated Net denies.
+// record lookups, a WebSocket, a listen an attenuated Net denies,
+// std/sqlite (its C handles are integers that differ from run to run), a
+// client trace's events and their times, a server's Date over HTTP/2.
 func TestRecordReplayNativeGoldens(t *testing.T) {
 	xotool.NeedPorts(t)
 	if testing.Short() {
@@ -951,7 +953,7 @@ func TestRecordReplayNativeGoldens(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native recording is on linux and darwin so far (std/native/llrt fxrec.xo)")
 	}
-	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only"} {
+	for _, name := range []string{"tls_client", "tls_server", "tls_mtls", "tls_resume", "tls_deadline", "tls_ekm", "http_tls_state", "dns_records", "websocket", "net_only", "native_sqlite_file", "http_client_trace", "metrics_client_trace", "http_stream_body_h2"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			golden, err := filepath.Abs(filepath.Join("..", "..", "internal", "llvm", "testdata", "golden", name))
@@ -978,5 +980,60 @@ func TestRecordReplayNativeGoldens(t *testing.T) {
 				t.Fatalf("replay: exit %d (recorded %d)\n%srecorded:\n%s%s", rcode, code, out.String(), rec, errOut.String())
 			}
 		})
+	}
+}
+
+// TestRecordDefaultBackend: `xo run --record` with no backend given
+// records natively on linux and darwin (decision 0350 stage 5; owner
+// 2026-11-23, xw decision #321), and with the Go backend for a program
+// that uses a Go package. The trace's header says which.
+func TestRecordDefaultBackend(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("the native recorder is on linux and darwin")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	record := func(name, prog string) (string, string) {
+		src := filepath.Join(dir, name)
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		trace := filepath.Join(dir, name+".xotrace")
+		var out, errOut bytes.Buffer
+		if code := run(t, []string{"run", "--record=" + trace, src}, &out, &errOut); code != 0 {
+			t.Fatalf("%s: run --record: exit %d\n%s\n%s", name, code, out.String(), errOut.String())
+		}
+		data, _ := os.ReadFile(trace)
+		header, _, _ := strings.Cut(string(data), "\n")
+		rec := out.String()
+		out.Reset()
+		errOut.Reset()
+		if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != rec || !strings.Contains(errOut.String(), "xo replay: identical run: exit status 0") {
+			t.Fatalf("%s: replay: exit %d\n%srecorded:\n%s%s", name, code, out.String(), rec, errOut.String())
+		}
+		return header, rec
+	}
+	header, rec := record("plain", `fn main(os: Os) {
+  os.stdio.println("rand ${os.rand.int(0, 1000000)}")
+}
+`)
+	if !strings.Contains(header, `"backend":"native"`) || !strings.HasPrefix(rec, "rand ") {
+		t.Errorf("a program with no `use go` is not recorded natively: %s", header)
+	}
+	header, _ = record("usesgo", `use go "strings"
+
+fn main(os: Os) {
+  os.stdio.println("${strings.to_upper("go")} rand ${os.rand.int(0, 1000000)}")
+}
+`)
+	if strings.Contains(header, `"backend":"native"`) {
+		t.Errorf("a program with `use go` was recorded natively: %s", header)
 	}
 }

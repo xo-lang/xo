@@ -74,8 +74,10 @@ users do) and the website's documentation in the same change.
 - Stage 3, the native recorder (task #725): part 1 is in, opt in with
   `--backend=native` (decision 0350 "Stage 4, part 1 as built": 41
   effect operations recorded and replayed natively on darwin/arm64 and
-  linux/arm64, open files among them since part 2). The default stays
-  the Go backend until Net, Proc, sleeps and the picks are recorded.
+  linux/arm64, open files among them since part 2). The default stayed
+  the Go backend until Net, Proc, sleeps and the picks were recorded;
+  it is native on linux and darwin since 2026-11-23 for a program with
+  no `use go` (decision 0350 stage 5; owner, xw decision #321).
 - Missing from this decision's list until 2026-11-22, and needed before
   stage 4: native programs write no crash bundle (core 11.2, decision
   0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo

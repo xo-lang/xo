@@ -284,11 +284,17 @@ fn main(os0: Os) ! {
   // (race_backend, decision 0273 addendum).
   var backend = o.backend
   if backend.is_empty() {
-    // xo run --record still chooses the Go backend when no backend is
-    // given: `--backend=native --record` records natively (decision 0350
-    // stage 4, in progress: the effects fxrec.xo knows), and the default
-    // moves when every effect is recorded (decision 0746 stage 3)
-    let go_only = o.cmd == "run" && !o.record.is_empty()
+    // xo run --record records natively where the native recorder runs
+    // (decision 0350 stage 5; owner 2026-11-23, xw decision #321): on
+    // linux and darwin, for a program with no `use go`. Elsewhere and
+    // for a program that uses Go packages it still chooses the Go
+    // backend (crash bundles and XO_RING are that backend's until task
+    // #738: `--backend=go --record` asks for them)
+    let native_rec = match target.os {
+      TargetOs.Linux | TargetOs.Darwin => !core.uses_go(os, abs_of(o.wd, o.dirs.get(0) ?? "."))
+      TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => false
+    }
+    let go_only = o.cmd == "run" && !o.record.is_empty() && !native_rec
     if o.cmd == "asm" {
       backend = "arm64"
     } else if go_only && !o.backend_native {
@@ -619,7 +625,13 @@ fn record_build(os: Os, o: Opts) -> Str {
   let dir = abs_of(o.wd, if o.dirs.is_empty() { "." } else { o.dirs[0] })
   // the sources it was built from, so a replay says which changed
   let hashes = core.source_hashes(os, dir)
-  "{\"backend\":\"native\",\"dir\":${json_str(dir)},\"id\":\"${core.sources_id(hashes)}\",\"seed\":${o.topts.seed},\"sources\":${hashes}}"
+  // --stamp values are part of the build (core 10.1, decision 0165): a
+  // replay rebuilds the stamped program
+  var stamps = ""
+  for (n, v) in o.stamps {
+    stamps += "${if stamps.is_empty() { "" } else { "," }}${json_str(n)}:${json_str(v)}"
+  }
+  "{\"backend\":\"native\",\"dir\":${json_str(dir)},\"id\":\"${core.sources_id(hashes)}\",\"seed\":${o.topts.seed},\"sources\":${hashes},\"stamps\":{${stamps}}}"
 }
 
 fn run_built(os: Os, o: Opts, bin: Str) -> Int {

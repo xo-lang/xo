@@ -33,7 +33,6 @@ use native/llrt/testworld
 use native/llrt/twrun
 use native/rthttp
 use native/llrt/raw
-use native/llrt/sysio
 use native/tls as ntls
 
 // ---------------------------------------------------------------------------
@@ -4488,7 +4487,7 @@ fn tracer_rec(t: List[Tracer]) -> List[fn(Int, Str) uses sync] {
   }
   let evs = t[0].evs
   [fn(k: Int, f: Str) uses sync {
-    let e = trace_event(k, f, Time.from_unix_nanos(sysio.clock_now()))
+    let e = trace_event(k, f, Time.from_unix_nanos(fxrec.clock_now()))
     evs.with(fn(var l: List[http.TraceEvent]) { l.push(e) })
   }]
 }

@@ -2,11 +2,11 @@
 // error as std/rt/log.go writes them (text: time, level, message, then
 // key=value fields; JSON: an object with sorted keys).
 use std/log
+use native/llrt/fxrec
 use native/llrt/atexit
 use native/llrt/cabi_log
 use native/llrt/loghand
 use native/llrt/logstate
-use native/llrt/sysio
 use native/llrt/text
 use native/llrt/testworld
 use native/rt
@@ -466,7 +466,7 @@ fn record(level: Int, msg: Str, fields: Map[Str, Debug], from: Str) {
         }
         testworld.log(level, msg, from, keys, vals, "")
       }
-      h.handle(log.Record{level: lv, msg: msg, fields: fs, module: from, time: Time.from_unix_nanos(sysio.clock_now()), values: vs})
+      h.handle(log.Record{level: lv, msg: msg, fields: fs, module: from, time: Time.from_unix_nanos(fxrec.clock_now()), values: vs})
     }
     return
   }

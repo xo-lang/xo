@@ -35,6 +35,30 @@ pub fn source_hashes(os: Os, dir: Str) -> Str uses fs.read {
   out + "}"
 }
 
+/// Whether a `.xo` file under dir (source_hashes' files) has a `use go`
+/// line: such a program builds only with the Go backend, so `xo run
+/// --record` keeps recording it there (decision 0350 stage 5).
+pub fn uses_go(os: Os, dir: Str) -> Bool uses fs.read {
+  // xo:allow XO0903 a directory that cannot be walked has no sources to ask
+  for fi in os.fs.walk(dir).ok() ?? [] {
+    if fi.is_dir || !fi.path.ends_with(".xo") {
+      continue
+    }
+    let rel = rel_to(dir, fi.path)
+    if rel.starts_with(".") || rel.contains("/.") {
+      continue
+    }
+    // xo:allow XO0903 a file gone between the walk and the read uses nothing
+    let text = os.fs.read_text(fi.path).ok() ?? ""
+    for line in text.split("\n") {
+      if line.trim_start().starts_with("use go ") {
+        return true
+      }
+    }
+  }
+  false
+}
+
 /// The first 24 hex digits of the SHA-256 of a source_hashes text: a
 /// build's id, as internal/build's was.
 pub fn sources_id(hashes: Str) -> Str {

@@ -163,6 +163,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     }
     dep = c.new_module(key, name, parent(decl_path), true)
     c.mods[dep].c_prefix = prefix
+    c.mods[dep].c_std = pinned
     c.mods[dep].c_header = header
     c.mods[dep].c_decl = decl_path
     c.mods[dep].c_skipped = c_skipped_names(data)

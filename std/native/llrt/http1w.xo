@@ -16,6 +16,7 @@
 // (decision 0204), writing into room it reserved (bound below). HTTP/2's
 // h2w.head (the server, h2srv.xo) takes the sniffed type and the Date
 // from here too.
+use native/llrt/fxrec
 use native/llrt/http1_tables
 use native/llrt/raw
 use native/llrt/sysio
@@ -278,7 +279,10 @@ const W_DATE = 69
 /// threads (a sequence lock in static words: a reader that sees the
 /// sequence change formats it itself), as net/http's per second date.
 pub fn put_date(d: Int, at: Int) -> Int {
-  let secs = sysio.real_ns() / 1000000000
+  // the Date a server stamps is the recording's in a replay (fxrec.xo;
+  // decision 0350 stage 4): over HTTP/2 its text's coded length differs
+  // from second to second, and with it the bytes a replay writes
+  let secs = (if fxrec.recording() || fxrec.replaying() { fxrec.clock_now() } else { sysio.real_ns() }) / 1000000000
   let c = rt.static_word(W_DATE)
   let s1 = rt.slot_load(c, 0, 1)
   if (s1 & 1) == 0 && rt.slot_load(c, 1, 1) == secs {

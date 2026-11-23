@@ -38,7 +38,10 @@ func TestRecordReplayCLI(t *testing.T) {
 	}
 	trace := filepath.Join(dir, "run.xotrace")
 	var out, errOut bytes.Buffer
-	if code := run(t, []string{"run", "--record=" + trace, src, "--", "a", "b"}, &out, &errOut); code != 1 {
+	// the Go backend by name: a recording with no backend given is native
+	// on linux and darwin (decision 0350 stage 5), and the crash bundle
+	// this test reads is the Go backend's until task #738
+	if code := run(t, []string{"run", "--backend=go", "--record=" + trace, src, "--", "a", "b"}, &out, &errOut); code != 1 {
 		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
 	}
 	recOut, recErr := out.String(), errOut.String()

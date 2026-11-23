@@ -157,6 +157,13 @@ fn build_flags(info: J) -> List[Str] {
       }
     }
   }
+  out + stamp_flags(info)
+}
+
+/// The --stamp flags of the build information info (a native recording
+/// keeps the stamps alone of a build's flags).
+fn stamp_flags(info: J) -> List[Str] {
+  var out: List[Str] = []
   match get(info, "stamps") {
     Some(J.Obj(keys, vals, _)) => {
       for (i, k) in keys.indexed() {
@@ -280,7 +287,7 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   // 4) replays in a native deterministic build: --seed makes one, and the
   // picks come from the trace
   let native = jstr_of(h.build, "backend") == "native"
-  let cl = if native { ["build", "--seed=1", "-o", bin, src] } else { ["build", "--backend=go"] + build_flags(h.build) + ["-o", bin, src] }
+  let cl = if native { ["build", "--seed=1"] + stamp_flags(h.build) + ["-o", bin, src] } else { ["build", "--backend=go"] + build_flags(h.build) + ["-o", bin, src] }
   var c = os.proc.cmd(ex.program, cl)
   for (k, v) in ex.env {
     c = c.set_env(k, v)

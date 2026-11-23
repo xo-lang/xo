@@ -2504,7 +2504,10 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
   }
   let rt = b.typ(b.c.objs[fo].result)
   if b.m.det && !handle && b.prelude_impl("llrt_fx_ffi_mode") >= 0 && b.c_by_value(args, rt) {
-    return b.c_call_fx("${mname}.${fname}", sym, args, rt)
+    // a binding of std's own passes its C handles as integers, which
+    // differ from run to run: its calls are matched by name and order
+    // alone
+    return b.c_call_fx("${mname}.${fname}", sym, args, rt, !b.c.mods[fm].c_std)
   }
   match b.tkind(rt) {
     Unit => {
@@ -2586,12 +2589,12 @@ fn (var b: Builder) c_by_value(args: List[Int], rt: Int) -> Bool {
 /// with the results, and a replay answers from it and does not call C.
 /// The hash and the results are threaded through values, so a task
 /// switch between two of these calls mixes nothing.
-fn (var b: Builder) c_call_fx(name: Str, sym: Str, args: List[Int], rt: Int) -> Int {
+fn (var b: Builder) c_call_fx(name: Str, sym: Str, args: List[Int], rt: Int, hashed: Bool) -> Int {
   let it = b.int_t()
   let st = b.str_t()
   let nm = b.const_str(name)
   var h = b.llrt("fx_ffi_h_str", it, [b.cint(0), nm])
-  for a in args {
+  for a in (if hashed { args } else { [] }) {
     h = match b.tkind(b.vty(a)) {
       Str => b.llrt("fx_ffi_h_str", it, [h, a])
       Float => b.llrt("fx_ffi_h_int", it, [h, b.rt("float_bits", it, [a])])

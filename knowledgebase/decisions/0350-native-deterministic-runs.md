@@ -492,7 +492,29 @@ means the Go backend until every effect is recorded.
   (netconn.lookup_records `dns.records`, the hosts file `dns.hosts`,
   the SRV order's draw), and a failed listen keeps its message
   (TestRecordReplayNativeGoldens: ten goldens).
-- Left after the sweep of all 870 (19 differ): what a child writes to
+- Stage 5, the default (2026-11-23; owner, xw decision #321): `xo run
+  --record` with no backend given records natively on linux and darwin
+  for a program with no `use go` line in its sources (compiler/cli/core
+  sources.xo uses_go; compiler/xo main.xo), and with the Go backend
+  elsewhere, for a program that uses Go packages, and with
+  `--backend=go`. Crash bundles and XO_RING stay the Go backend's until
+  task #738. A native recording's build information keeps the --stamp
+  values, so a replay rebuilds the stamped program (it printed the
+  declared default before: TestRecordReplayStamp). Tests:
+  TestRecordDefaultBackend; TestRecordReplayCLI names `--backend=go`
+  for its crash bundle.
+- With stage 5 (2026-11-23), four more of the sweep's 19: a binding of
+  std's own (std/sqlite) passes its C handles as integers, which differ
+  from run to run, so its `ffi.call` effects carry no argument hash and
+  are matched by name and order (compiler/ssa json.xo c_call_fx); a
+  dial's client trace events are `net.trace` and a replay delivers them
+  before the dial's effect (netconn.xo tr_emit, fxrec.next_if); the
+  wall clock the runtime stamps for the program (a trace event's time,
+  a log record's, the server's Date header, whose coded length over
+  HTTP/2 changed a replay's writes) reads through fxrec.clock_now
+  (`clock.now`). TestRecordReplayNativeGoldens has 14 goldens.
+- Left after the sweep of all 870 (19 differed; 15 after the entry
+  above): what a child writes to
   an inherited standard output (cmd_inherit, proc_cmd), a Secret made
   of a value with no variable behind it (4: a replay asks for
   XO_REPLAY_SECRET_N, as designed), std/pty, the HTTP client's idle

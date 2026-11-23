@@ -3419,8 +3419,9 @@ pins its seed (`test "x" seed N`): each test runs with its own seed, else
 seeds 1 to N until one fails, reporting how to reproduce and pin it. The
 seeds that expose a race differ from the Go backend's (its generator and
 scheduling points differ). Other native tests still run on the thread pool
-until decision 0350's stage 3; `xo run --record` still uses the Go backend
-unless `--backend=native` is given (11.3).
+until decision 0350's stage 3; `xo run --record` records natively on
+linux and darwin, and with the Go backend elsewhere and for a program
+with `use go` (11.3).
 The rest of core 7 means the same on every backend.
 
 The pool's size (decision 0638), as Go's GOMAXPROCS: a native program
@@ -3931,7 +3932,7 @@ derived from the native code generator itself, so the two cannot disagree.
 `xo check` runs the same check without building, by default (decision
 0523; every function and test block of the named modules, a library's too). Native builds have their own
 deterministic scheduler for `--seed` and `--explore` (7.4, decision 0350);
-recording (`--record`) is the Go backend's by default, and the native backends' with `--backend=native` for the effects 11.3 lists (decision 0350 stage 4). `xo test --no-gc` builds a
+recording (`--record`) is native by default on linux and darwin, and the Go backend's elsewhere, for a program with `use go` and with `--backend=go` (decision 0350 stage 5; 11.3 lists the effects). `xo test --no-gc` builds a
 native test binary and runs each test in a process of its own against the
 fakes of 9.2 (virtual clock, seeded `Rand`, fake environment, streams, and
 network, MemFs, FakeProc, `os.tasks`) with the same report as the Go
@@ -4501,8 +4502,11 @@ call and its result, plus scheduler decisions.
   files and of xo.mod; `xo replay` names the files changed, added or
   removed since. A trace holds what the program saw of the machine it ran
   on (its interfaces and addresses, host name, paths, a command's
-  output): treat it as that machine's data. Until then no backend given still means the Go
-  backend, and a native program writes no crash bundle (11.2).
+  output): treat it as that machine's data. With no backend given a recording
+  is native on linux and darwin and the Go backend's elsewhere and for
+  a program with `use go` (decision 0350 stage 5); a native program
+  writes no crash bundle yet (11.2): `--backend=go --record` records
+  with the Go backend.
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary
   values (scalars, `Str`, `Bytes`, `Time`, `Duration`, lists and maps of

@@ -363,6 +363,10 @@ pub struct Module {
   /// prefix ("" for other modules), the header as written, the
   /// declaration file, and the names it skipped with why.
   pub c_prefix: Str = ""
+  /// Whether the binding is one of std's own (a header under the std
+  /// directory): its calls in a recording carry no argument hash (ssa
+  /// json.xo c_call).
+  pub c_std: Bool = false
   pub c_header: Str = ""
   pub c_decl: Str = ""
   pub c_skipped: Map[Str, Str] = {}
