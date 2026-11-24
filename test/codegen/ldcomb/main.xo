@@ -8,40 +8,47 @@
 
 fn ld16(b: Bytes, i: Int) -> Int {
   // arm64: "ldrh\s+w" -"ldrb"
+  // amd64: "movzwl\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   Int(b[i]) | Int(b[i + 1]) << 8
 }
 
 fn ld32(b: Bytes, i: Int) -> Int {
   // arm64: "ldr\s+w" -"ldrb"
+  // amd64: "movl\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   Int(b[i]) | (Int(b[i + 1]) << 8) | (Int(b[i + 2]) << 16) | (Int(b[i + 3]) << 24)
 }
 
 // Any order of the terms; offsets need not start at the index.
 fn ld32r(b: Bytes, i: Int) -> Int {
   // arm64: "ldr\s+w" -"ldrb"
+  // amd64: "movl\s+1\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   (Int(b[i + 4]) << 24) | (Int(b[i + 3]) << 16) | (Int(b[i + 2]) << 8) | Int(b[i + 1])
 }
 
 // The index adds i + k only the loads use go to the cold block (task #454).
 fn ld64(b: Bytes, i: Int) -> Int {
   // arm64: "ldr\s+x" -"ldrb" -"b\.vs \S+\n\tadds"
+  // amd64: "movq\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24 | Int(b[i + 4]) << 32 | Int(b[i + 5]) << 40 | Int(b[i + 6]) << 48 | Int(b[i + 7]).wrapping_shl(56)
 }
 
 // A gap (byte 2 missing) stays byte loads.
 fn gap(b: Bytes, i: Int) -> Int {
   // arm64: "ldrb"
+  // amd64: "movzbl"
   Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 3]) << 24 | Int(b[i + 4]) << 32
 }
 
 // A List[UInt8] (task #454): std/brotli's rb_word reads its ring buffer.
 fn lld32(b: List[UInt8], i: Int) -> Int {
   // arm64: "ldr\s+w" -"ldrb"
+  // amd64: "movl\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   Int(b[i]) | (Int(b[i + 1]) << 8) | (Int(b[i + 2]) << 16) | (Int(b[i + 3]) << 24)
 }
 
 fn lld64(b: List[UInt8], i: Int) -> Int {
   // arm64: "ldr\s+x" -"ldrb"
+  // amd64: "movq\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24 | Int(b[i + 4]) << 32 | Int(b[i + 5]) << 40 | Int(b[i + 6]) << 48 | Int(b[i + 7]).wrapping_shl(56)
 }
 
@@ -57,6 +64,7 @@ fn sld16(b: List[Int8], i: Int) -> Int {
 // with its own sub; a negative offset from the index was refused).
 fn tail32(b: Bytes) -> Int {
   // arm64: "ldr\s+w[0-9]+, \[x[0-9]+, x[0-9]+\]" -"ldrb"
+  // amd64: "movl\s+-?[0-9]*\(%[a-z0-9]+,%[a-z0-9]+\)" -"movzbl"
   let n = b.len()
   Int(b[n - 4]) | Int(b[n - 3]).wrapping_shl(8) | Int(b[n - 2]).wrapping_shl(16) | Int(b[n - 1]).wrapping_shl(24)
 }

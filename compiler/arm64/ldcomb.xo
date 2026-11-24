@@ -7,8 +7,10 @@
 // the order the program has them, so a fault names the same byte and
 // position as before, and jumps back to the load when every byte is in
 // range (an index the two compares refused that is still in range: the
-// first index negative with a positive offset). arm64 only (x86 keeps
-// its byte loads: its retarget of the addressing forms is not checked).
+// first index negative with a positive offset). x86 too since task #841
+// (2026-11-24): its loads take base + index + displacement in one operand
+// (`[b, x, #c]`, xmem), so a constant offset needs no add; before it x86
+// kept the byte loads, and std/region's u32_le was 4 movzbl and 4 checks.
 // std/brotli's ld32 and std/binary's get_u32_le were four ldrb, three
 // lsl and orr pairs and four checks (Xo Lang 2's brotli enc1 callgrind).
 
@@ -42,9 +44,6 @@ struct LdTerm {
 /// values it absorbs (its inner Ors, shifts, conversions and byte loads)
 /// marked in g.ldc_skip.
 fn (var g: G) find_ld_combs() {
-  if g.x86 {
-    return
-  }
   for (bi, bl) in g.f.blocks.indexed() {
     var k = bl.instrs.len() - 1
     while k >= 0 {
@@ -366,6 +365,13 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
   }
   if jneg >= 0 {
     g.set(v, [g.def1(false, "${ins}, [$u0, $u1]", [d, jneg])])
+    return
+  }
+  // x86: base + index + c0 in the load's own operand (task #841)
+  if g.x86 {
+    let op = if c.j < 0 { "[$u0, #${c.c0}]" } else { "[$u0, $u1, #${c.c0}]" }
+    let us = if c.j < 0 { [d] } else { [d, jw] }
+    g.set(v, [g.def1(false, "${ins}, ${op}", us)])
     return
   }
   // base + c0: a scaled displacement when c0 is a multiple of the width
