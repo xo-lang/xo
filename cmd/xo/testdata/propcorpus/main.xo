@@ -1,0 +1,23 @@
+use std/testing
+
+// one input in a million fails: the generated cases miss it, the corpus
+// file holds it (decision 0764)
+test "corpus hit" for g: testing.Gen {
+  let n = g.int_in(0, 999999)
+  if n == 777777 {
+    fault("hit ${n}")
+  }
+}
+
+// a file with more choices than the body draws, one with fewer (the rest
+// replay as zero) and one with a stored answer: all pass
+test "corpus pass" for g: testing.Gen {
+  let a = g.int_in(0, 9)
+  let b = g.int_in(0, 9)
+  expect(a + b) <= 18
+}
+
+// a file that is not a corpus file fails the test, naming the file
+test "corpus bad-header" for n: Int {
+  expect(n) == n
+}

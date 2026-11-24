@@ -241,6 +241,25 @@ func printTestLogs(lines []string) {
 // runProperty runs a property test on generated inputs, each case in a
 // fresh world, and reports the first failing input, shrunk (core 9.2).
 func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOutcome {
+	// the corpus files of the target first, one case each (decision 0764)
+	for _, cf := range corpusFiles(tc.Name) {
+		if cf.err != "" {
+			return testOutcome{status: "fail", msg: cf.err + "\n"}
+		}
+		g := replayGen(cf.choices, false)
+		input, fn := tc.Prop(g)
+		c := tc
+		c.Fn = fn
+		out := runOneTest(c, seed, limit)
+		if out.status == "fail" {
+			input += drawnNote(g)
+			if sIn, sOut, steps := shrinkProperty(tc, g, seed, limit); steps > 0 {
+				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on %s; shrunk in %d steps to\n%s%s", cf.path, steps, sIn, sOut.msg)}
+			}
+			out.msg = fmt.Sprintf("property failed on %s with\n%s%s", cf.path, input, out.msg)
+			return out
+		}
+	}
 	for i := 0; i < cases; i++ {
 		g := NewGenRand(uint64(seed)*1000003 + uint64(i))
 		input, fn := tc.Prop(g)
@@ -258,6 +277,87 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		}
 	}
 	return testOutcome{status: "pass"}
+}
+
+// CorpusDir is the corpus directory of the property test named name,
+// relative to its module (decision 0764): testdata/fuzz/ and the name
+// with every run of characters other than [a-z0-9] written _.
+func CorpusDir(name string) string {
+	var b strings.Builder
+	run := false
+	for _, r := range name {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			run = false
+		} else if !run {
+			b.WriteByte('_')
+			run = true
+		}
+	}
+	return "testdata/fuzz/" + b.String()
+}
+
+// corpusFile is one input of a target's corpus: its path, its choices,
+// or why it cannot be read as one.
+type corpusFile struct {
+	path    string
+	choices []uint64
+	err     string
+}
+
+// corpusFiles reads the corpus of the property test named name from the
+// working directory (the test's module), in name order; none when the
+// directory is missing. A file is `xo fuzz v1`, then the choices
+// (decimal uint64s, separated by commas, spaces or newlines); `want`
+// lines are stored answers (decision 0764 item 8), not choices. Files
+// whose names start with "." are skipped. compiler/xo/test.xo reads the
+// same form for the native backends.
+func corpusFiles(name string) []corpusFile {
+	dir := CorpusDir(name)
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []corpusFile
+	for _, e := range es {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		p := dir + "/" + e.Name()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			out = append(out, corpusFile{path: p, err: fmt.Sprintf("corpus file %s: %v", p, err)})
+			continue
+		}
+		cs, why := parseCorpus(string(b))
+		if why != "" {
+			why = fmt.Sprintf("corpus file %s: %s", p, why)
+		}
+		out = append(out, corpusFile{path: p, choices: cs, err: why})
+	}
+	return out
+}
+
+// parseCorpus is a corpus file's choices, or why it is not one.
+func parseCorpus(text string) ([]uint64, string) {
+	lines := strings.Split(text, "\n")
+	if strings.TrimSpace(lines[0]) != "xo fuzz v1" {
+		return nil, "the first line is not `xo fuzz v1`"
+	}
+	cs := []uint64{}
+	for _, l := range lines[1:] {
+		if strings.HasPrefix(l, "want ") {
+			continue
+		}
+		for _, f := range strings.FieldsFunc(l, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' }) {
+			v, err := strconv.ParseUint(f, 10, 64)
+			if err != nil {
+				return nil, fmt.Sprintf("%q is not a choice (a decimal uint64)", f)
+			}
+			cs = append(cs, v)
+		}
+	}
+	return cs, ""
 }
 
 // drawnNote is a testing.Gen case's count of choices, the input its

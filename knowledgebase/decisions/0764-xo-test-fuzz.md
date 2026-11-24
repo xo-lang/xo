@@ -177,6 +177,10 @@ long, with hostile values, and keeps what fails.
   std/testing.xo, std/native/testing.xo, std/rt/testing_gen.go;
   cmd/xo TestPropertyGen (every backend), std/testing_test.xo.
 - **B** the corpus replay in plain `xo test` (choice files, `want` lines).
+  Built 2026-11-23: the choice files replay (std/rt/testing.go
+  corpusFiles, compiler/xo/test.xo corpus_case; cmd/xo
+  TestPropertyCorpus, every backend). `want` lines are read and skipped:
+  comparing them needs `g.expect`, which lands with stage C's `--ref`.
 - **C** `--fuzz` with the serving loop, saving, `--fuzztime`, and `--ref`
   with item 7's protocol.
 - **D (proof)** port adler32 (Go reference: `internal/goref/adler32`,

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (xo test; decision 0764 stage B, task #816): plain `xo test` replays each file of a property test's `testdata/fuzz/NAME/` directory (`xo fuzz v1`, then the choices) as a case before the generated ones, on every backend, and names the file in a failure's report.
 - Fixed (xo test, native backends; task #816): a property case's choice of 2^63 or more (`g.int_in` over every Int, a full range Int draw) was dropped when the harness read the case's choices, so the failure did not shrink; choices now parse and halve as uint64s, as on the Go backend.
 - Added (std/testing; decision 0764 stage A, task #816): a property test parameter of type `testing.Gen` hands the body the case's generator (`int`, `int_in`, `bool`, `chance`, `bytes`, `str`, `pick`, `value[T]`), so an input built by hand replays and shrinks like a generated one; the report adds `(N choices drawn)`. New `testing.hostile_*` lists (ints, uints, lengths, digits, hex, utf8, cut_utf8, depths, nest) ported from internal/hostile.
 - Spec (decision 0767; task #788): packed `Float32` memory (`List[Float32]`, `View[Float32]`, `NumBuf`) is CPU converted, so a signaling NaN read from it comes back quiet; every other value keeps its exact bits. Read `UInt32` (`View[UInt32]`, `region.f32_le`) to keep a signaling NaN. No behavior change; spec/std.md no longer says a scalar `to_bits` quiets one.

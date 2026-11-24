@@ -328,6 +328,10 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
           os.stdio.eprint(pc.err_out)
         }
       }
+    } else if let Some(co) = corpus_case(os, bin, limit, t, s, o.single, check_words(o.check_free, o.check_leak)) {
+      // a failing corpus file decides the test before its generated cases
+      // (decision 0764)
+      out = co
     } else if let Some(bo) = pre.get(k) {
       out = bo
     } else if t.prop {
@@ -1014,13 +1018,101 @@ fn prop_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, c: Int, 
 /// Property test t's outcome when its case c failed with out (pc what
 /// the case reported): shrunk when the choices were reported.
 fn prop_failed(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, c: Int, out: Outcome, pc: PropCase, single: Bool, cw: List[Str]) -> Outcome {
+  prop_failed_on(os, bin, limit, t, seed, "case ${c + 1}", out, pc, single, cw)
+}
+
+/// prop_failed for the case named at ("case N", or a corpus file's path).
+fn prop_failed_on(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, at: Str, out: Outcome, pc: PropCase, single: Bool, cw: List[Str]) -> Outcome {
   if pc.reported {
     let (s_in, s_out, steps) = shrink(os, bin, limit, t, seed, pc.choices, single, cw)
     if steps > 0 {
-      return Outcome{status: "fail", msg: "property failed on case ${c + 1}; shrunk in ${steps} steps to\n${s_in}${s_out.msg}", logs: s_out.logs, input: s_in}
+      return Outcome{status: "fail", msg: "property failed on ${at}; shrunk in ${steps} steps to\n${s_in}${s_out.msg}", logs: s_out.logs, input: s_in}
     }
   }
-  Outcome{status: "fail", msg: "property failed on case ${c + 1} with\n${pc.input}${out.msg}", logs: out.logs, input: pc.input}
+  Outcome{status: "fail", msg: "property failed on ${at} with\n${pc.input}${out.msg}", logs: out.logs, input: pc.input}
+}
+
+/// std/rt's CorpusDir: property test name's corpus directory relative to
+/// its module (decision 0764), testdata/fuzz/ and the name with every
+/// run of characters other than [a-z0-9] written _.
+fn corpus_dir(name: Str) -> Str {
+  var b = StrBuilder.new()
+  var run = false
+  let nb = name.bytes()
+  for i in 0..nb.len() {
+    let c = nb[i]
+    if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+      b.write(nb[i..i + 1].to_str() ?? "")
+      run = false
+    } else if c < 0x80 || c >= 0xC0 {
+      // a rune of several bytes is one character: its lead byte counts
+      if !run {
+        b.write("_")
+        run = true
+      }
+    }
+  }
+  "testdata/fuzz/${b.freeze()}"
+}
+
+/// std/rt's parseCorpus: a corpus file's choices (`xo fuzz v1`, then
+/// decimal uint64s separated by commas, spaces or newlines; `want` lines
+/// skipped), or why it is not one.
+fn parse_corpus(text: Str) -> Result[List[Int], Str] {
+  let lines = text.split("\n")
+  if lines[0].trim() != "xo fuzz v1" {
+    return Err("the first line is not `xo fuzz v1`")
+  }
+  var cs: List[Int] = []
+  for l in lines[1..lines.len()] {
+    if l.starts_with("want ") {
+      continue
+    }
+    for f in l.replace(",", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+      if f.is_empty() {
+        continue
+      }
+      match parse_u64(f) {
+        Some(v) => cs.push(v)
+        None => return Err("\"${f}\" is not a choice (a decimal uint64)")
+      }
+    }
+  }
+  Ok(cs)
+}
+
+/// The corpus of property test t (decision 0764): each file of its
+/// corpus directory replayed as one case (XO_PROP_REPLAY), in name order;
+/// the outcome of the first that fails, or None when all pass (or t has
+/// no corpus). std/rt's runProperty replays the same files first.
+fn corpus_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single: Bool, cw: List[Str]) -> Outcome? {
+  if !t.prop {
+    return None
+  }
+  let rel = corpus_dir(t.name)
+  let entries = match os.fs.read_dir("${t.dir}/${rel}") {
+    Ok(es) => es
+    Err(_) => return None
+  }
+  for e in entries {
+    if e.is_dir || e.name.starts_with(".") {
+      continue
+    }
+    let p = "${rel}/${e.name}"
+    let text = match os.fs.read("${t.dir}/${p}") {
+      Ok(b) => b.to_str() ?? ""
+      Err(err) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${err}\n"})
+    }
+    let cs = match parse_corpus(text) {
+      Ok(v) => v
+      Err(why) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${why}\n"})
+    }
+    let (out, pc) = run_test_env(os, bin, limit, t, seed, ["XO_PROP_REPLAY=${join_choices(cs)}"] + cw)
+    if out.status == "fail" {
+      return Some(prop_failed_on(os, bin, limit, t, seed, p, out, pc, single, cw))
+    }
+  }
+  None
 }
 
 /// The test binary bin run in dir with the NAME=value words added to the

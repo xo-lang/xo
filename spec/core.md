@@ -3509,6 +3509,17 @@ test "retries after 503" {
   still type checks with it; otherwise `xo test` says why and the seed
   reproduces the failure. Shrunk property test failures are reported with
   their seed and input.
+- A property test's corpus (decision 0764): each file of
+  `testdata/fuzz/NAME/` in its module (NAME the test's name with every run
+  of characters other than `[a-z0-9]` written `_`) is replayed as one case,
+  in name order, before the generated cases, on every backend. A file is a
+  first line `xo fuzz v1`, then the case's choices (decimal uint64s
+  separated by commas, spaces or newlines); `want` lines are stored
+  answers. Draws past the last choice are zero and each choice is taken
+  modulo the draw's range, so a file still replays after the test changes.
+  A failing file is shrunk like a generated case and named in the report
+  (`property failed on testdata/fuzz/NAME/FILE`); a file that is not
+  `xo fuzz v1` fails the test.
 - Real capabilities require `test "name" uses net { ... }` and
   `xo test --real`; `os` then holds real capabilities for the listed effects.
   Without `--real` such a test is skipped, and the summary line names every
