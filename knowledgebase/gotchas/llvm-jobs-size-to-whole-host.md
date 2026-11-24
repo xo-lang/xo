@@ -26,3 +26,16 @@ that knows better sets `XO_LLVM_JOBS` itself; trace.sh still sets
 `XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-1}` (scripts/lead/goldtrace_jobs_test.sh,
 task #804). An xo started outside a lease (by hand on a host) still sizes
 to the whole host.
+
+Observed 2026-11-23 (task #810): #807's install (17e217147c) put the
+`lease_env` function after the Linux host wrapper's body, which calls it in
+run(), so every Linux lease printed `/tmp/offw.XXXXXX: line 92: lease_env:
+command not found` and ran with no share (xo's whole-host default again).
+lease_share_test.sh extracted the function and the call separately, so it
+passed. The wrapper now starts with the function, and the test checks that
+the definition comes before the first call in both the wrapper and the amd64
+job file (it fails on 17e217147c: defined at line 208, called at line 92).
+A failed `lease_env` call now stops the job with exit 97 and the line
+`offload: lease_env failed (rc N): the wrapper is broken, the job did not
+run` instead of running it unsized (lead, 2026-11-23); the test runs each
+call line with no function and expects 97.
