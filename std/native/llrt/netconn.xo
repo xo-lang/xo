@@ -241,7 +241,11 @@ fn ok(c: Int) { st(c, ctx.C_NET_STATUS, 0) }
 
 fn fail(c: Int, status: Int, msg: Str) {
   mfree(ld(c, ctx.C_NET_MSG))
-  st(c, ctx.C_NET_MSG, cstr(msg))
+  // the record is a C string: a NUL in the address (refused by resolve)
+  // is written as \x00, else the text ended there and named another
+  // host, "dial tcp 127.0.0.1" for "127.0.0.1\x00.evil.com:80" (b53,
+  // task #871)
+  st(c, ctx.C_NET_MSG, cstr(msg.replace("\x00", "\\x00")))
   st(c, ctx.C_NET_STATUS, status)
 }
 

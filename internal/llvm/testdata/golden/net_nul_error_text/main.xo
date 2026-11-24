@@ -1,0 +1,19 @@
+// A NUL in a dialed or listened address is refused (net_dial_nul), and
+// the error's text keeps the whole address, the NUL written as \x00, with
+// the reason (b53, task #871): before, the net error record (a C string)
+// ended at the NUL, so the log named another host, "dial tcp 127.0.0.1"
+// for "127.0.0.1\x00.evil.com:80".
+fn main(os: Os) {
+  match os.net.dial("127.0.0.1\u{0}.evil.com:80") {
+    Ok(_) => os.stdio.println("connected")
+    Err(e) => os.stdio.println("${e:?}")
+  }
+  match os.net.dial("127.0.0.1:80\u{0}1") {
+    Ok(_) => os.stdio.println("connected")
+    Err(e) => os.stdio.println("${e:?}")
+  }
+  match os.net.listen("127.0.0.1:0\u{0}") {
+    Ok(_) => os.stdio.println("listening")
+    Err(e) => os.stdio.println("${e:?}")
+  }
+}

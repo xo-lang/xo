@@ -57,6 +57,22 @@ process with its size, resident size and owner, and the totals per owner: `heap`
 `c` (anonymous memory no Xo site mapped: the C allocator, a `use c` library) and `other` come from the system's
 list (/proc/self/smaps, mach_vm_region). `maps,json` prints JSON lines. Linux and macOS.
 
+## 2026-11-24: fix: a NUL address's dial error names the whole address (b53)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b53 (task #871)
+- Go reference: Go's net errors keep the whole name ("dial tcp: lookup 127.0.0.1\x00.evil.com: ...")
+- Test: internal/llvm golden net_nul_error_text (arm64, llvm), failing before
+- Shipped in: not yet released
+
+os.net.dial and listen refuse a NUL in the host or port (GO-2026-4971),
+but the error record is a C string, so its text ended at the NUL and a
+log named another host: "dial tcp 127.0.0.1" for
+"127.0.0.1\x00.evil.com:80". The NUL is now written as `\x00` and the
+reason follows ("no such host", "unknown port"); the WASI runtime writes
+the same text.
+
 ## 2026-11-24: feature: XO_RING effect rings in a binary built with xo build --ring
 
 - Kind: feature (behavior: XO_RING without --ring prints a notice and keeps nothing)

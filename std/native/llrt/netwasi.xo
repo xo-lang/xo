@@ -32,7 +32,9 @@ const E_NOTHING = 105
 /// reference counting never frees the immortal object it is.
 fn dead[T]() -> T { rt.obj_at[T](rt.obj_addr("")) }
 
-fn fail(status: Int, msg: Str) { rt.wasi_sock_set(status, msg) }
+/// A NUL in the address is written as \x00, as netconn.fail writes it
+/// (b53, task #871), so a WASI error reads as a native one.
+fn fail(status: Int, msg: Str) { rt.wasi_sock_set(status, msg.replace("\x00", "\\x00")) }
 
 fn ok() { rt.wasi_sock_set(0, "") }
 

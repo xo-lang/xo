@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+Io(msg: "dial tcp 127.0.0.1\\x00.evil.com:80: no such host")
+Io(msg: "dial tcp 127.0.0.1:80\\x001: unknown port")
+Io(msg: "listen tcp 127.0.0.1:0\\x00: unknown port")
+--- stderr
