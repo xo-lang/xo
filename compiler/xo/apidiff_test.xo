@@ -92,3 +92,11 @@ test "api-diff: a std module exports every item unless merged; its native file i
   let mn = api_std_rule(api_t([("std/m.xo", "fn helper(x: Int) -> Int { 1 }\n")]), "std/m", true)
   expect(api_status(api_compare(mo, mn))) == 1
 }
+
+test "api-diff: a std/native intrinsic file's bodyless declarations parse (task #829 follow up)" {
+  // std/native/rtcrypto.xo and its kind declare the intrinsics a module
+  // owns (`// owner: crypto`) with no bodies; #829 made api-diff read them
+  let base = "// owner: m\n\nfn m_sha(data: Bytes) -> Bytes\n/// Unpadded.\nfn m_b64(data: Bytes, url: Bool) -> Str\n"
+  expect(api_lines([("std/native/rtm.xo", base)], [("std/native/rtm.xo", base.replace("/// Unpadded.", "/// Unpadded base64."))])) == []
+  expect(api_lines([("std/native/rtm.xo", base)], [("std/native/rtm.xo", base.replace("url: Bool", "url: Bool, pad: Bool"))])) == ["body fn m_b64"]
+}

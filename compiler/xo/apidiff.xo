@@ -136,9 +136,12 @@ fn api_enum(file: Str, toks: List[lexer.Token], x: parser.EnumDecl) -> ApiDecl {
 }
 
 /// The declarations of one source file, or why it cannot be read (a
-/// syntax error).
+/// syntax error). Parsed with sig set, so a bodyless declaration is one:
+/// std/M.xo's fast paths and the std/native intrinsic files a module owns
+/// (rtcrypto.xo, `// owner: crypto`; task #839) declare functions with no
+/// body.
 fn api_decls(file: Str, src: Bytes) -> List[ApiDecl] ! Str {
-  let r = parser.parse_file(file.bytes(), src, false)
+  let r = parser.parse_file(file.bytes(), src, true)
   if r.hard {
     return Err("${file}: a syntax error (xo parse shows it)")
   }
