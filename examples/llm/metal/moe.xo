@@ -114,6 +114,10 @@ struct XKernels {
   xdownr: Int
   xvnt1: Int
   xvnt1p: Int
+  xvnt8p: Int
+  xvnt8: Int
+  gmmnb2: Int
+  gmmnb4: Int
   gmmnbp: Int
   gmmnbs: Int
   gmmfs: Int
@@ -355,6 +359,8 @@ struct Moe {
   fa: Int,
   db: Int,
   rq: Int,
+  vn8: Int,
+  nb2: Int,
   qw: Int,
   // (XO_METAL_CONC, 4 by default: the concurrent encoder's level for
   // batches of 512 or more; single steps take none)
@@ -668,6 +674,10 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     xdownr: mk_kernel(src, "xdownr")?,
     xvnt1: mk_kernel(src, "xvnt1")?,
     xvnt1p: mk_kernel(src, "xvnt1p")?,
+    xvnt8p: mk_kernel(src, "xvnt8p")?,
+    xvnt8: mk_kernel(src, "xvnt8")?,
+    gmmnb2: mk_kernel(src, "gmmnb2")?,
+    gmmnb4: mk_kernel(src, "gmmnb4")?,
     gmmnbp: mk_kernel(src, "gmmnbp")?,
     gmmnbs: mk_kernel(src, "gmmnbs")?,
     gmmfs: mk_kernel(src, "gmmfs")?,
@@ -915,6 +925,8 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     fa: 0,
     db: 0,
     rq: 0,
+    vn8: 0,
+    nb2: 0,
     qw: 0,
     cc: 4,
     w2: 10,
@@ -1045,7 +1057,8 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
 // (1), rotary positions (2), written to the cache's rows (4).
 fn (m: Moe) vn(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, pos: Int, rot: Int, theta: UInt32) {
   if m.fuse % 2 == 1 && n >= 32 && (flags / 2) % 2 == 0 {
-    run(m.ks.xvnt1, [inb, w, out, m.rtab_s, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)])
+    if m.vn8 > 0 && hd % 128 == 0 { let _v = mg.xg_add(m.ks.xvnt8, view_of([inb, w, out, m.rtab_s, out]), 256, (n * vecs + 7) / 8, 256, view_of([u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)])) } else {
+    run(m.ks.xvnt1, [inb, w, out, m.rtab_s, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)]) }
     return
   }
   run(m.ks.vrms, [inb, m.rs], n * vecs, [u(hd), fbits(m.eps)])
@@ -1089,14 +1102,15 @@ fn (m: Moe) asub(stage: Int, scb: Int, ly: XLayer, qin: Int, t0: Int, g: Int, n:
   } else if stage == 1 {
     run(ks.xsoftb2, [scb, m.rs], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk)])
   } else {
-    let _s = mg.xg_add(if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip), u(m.heads), u(n), u(t0)]))
+    let _s = mg.xg_add(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip), u(m.heads), u(n), u(t0)]))
   }
 }
 
 // vn with the batch's rotary table (xrtab)
 fn (m: Moe) vnt(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, pos: Int, rot: Int, theta: UInt32, tab: Int) {
   if m.fuse % 2 == 1 {
-    run(m.ks.xvnt1, [inb, w, out, tab, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)])
+    if m.vn8 > 0 && hd % 128 == 0 { let _v = mg.xg_add(m.ks.xvnt8, view_of([inb, w, out, tab, out]), 256, (n * vecs + 7) / 8, 256, view_of([u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)])) } else {
+    run(m.ks.xvnt1, [inb, w, out, tab, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)]) }
     return
   }
   run(m.ks.vrms, [inb, m.rs], n * vecs, [u(hd), fbits(m.eps)])
@@ -1255,7 +1269,8 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         let tab = if ly.full { m.rtab_f } else { m.rtab_s }
         if qpd {
           // (XO_MOE_QP=1: the queries in bfloat, in key head order, to m.att)
-          run(m.ks.xvnt1p, [m.qraw, ly.q_norm, qbuf, tab], n * m.heads, [u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)])
+          if m.vn8 > 0 { let _v = mg.xg_add(m.ks.xvnt8p, view_of([m.qraw, ly.q_norm, qbuf, tab]), 256, (n * m.heads + 7) / 8, 256, view_of([u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)])) } else {
+          run(m.ks.xvnt1p, [m.qraw, ly.q_norm, qbuf, tab], n * m.heads, [u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)]) }
         } else {
           m.vnt(n, m.qraw, ly.q_norm, m.q, hd, m.heads, 3, pos, rot, theta, tab)
         }
@@ -1382,7 +1397,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         }
         if one_run && (m.ap / 4) % 2 == 0 {
           if npd {
-            let _s = mg.xg_add(if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 }), u(m.heads), u(n), u(t0)]))
+            let _s = mg.xg_add(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 }), u(m.heads), u(n), u(t0)]))
           } else {
             let _s = mg.xg_add(if battn { ks.gmmnb } else if red { ks.gmmnr } else { ks.gmmn }, view_of([m.sc, ly.values, m.q]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })]))
           }
@@ -1903,6 +1918,8 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.fa = Int.parse(os.env.get("XO_MOE_FA") ?? "0") ?? 0
   m.db = Int.parse(os.env.get("XO_MOE_DB") ?? "0") ?? 0
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
+  m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
+  m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2071,6 +2088,8 @@ fn moe_mm(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.fa = Int.parse(os.env.get("XO_MOE_FA") ?? "0") ?? 0
   m.db = Int.parse(os.env.get("XO_MOE_DB") ?? "0") ?? 0
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
+  m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
+  m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2170,6 +2189,8 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.fa = Int.parse(os.env.get("XO_MOE_FA") ?? "0") ?? 0
   m.db = Int.parse(os.env.get("XO_MOE_DB") ?? "0") ?? 0
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
+  m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
+  m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2522,6 +2543,8 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.fa = Int.parse(os.env.get("XO_MOE_FA") ?? "0") ?? 0
   m.db = Int.parse(os.env.get("XO_MOE_DB") ?? "0") ?? 0
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
+  m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
+  m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10

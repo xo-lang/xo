@@ -966,6 +966,46 @@ kernel void xvnt1(device const float *in [[buffer(0)]], device const ushort *w [
     if (flags & 4) kvs(kout + (vh * p[7] + pos) * hd + j, val); else out[t.y * hd + j] = val;
   }
 }
+// xvnt8 (XO_MOE_VN=1, the default; task #833): xvnt1 with 8 vectors a threadgroup of
+// 256 and 4 values a lane from vector loads (p[8]: positions), the same
+// arithmetic (the rotary pairs as xvnt8p's).
+kernel void xvnt8(device const float *in [[buffer(0)]], device const ushort *w [[buffer(1)]],
+                  device float *out [[buffer(2)]], device const float *tab [[buffer(3)]],
+                  device KVT *kout [[buffer(4)]],
+                  constant uint *p [[buffer(30)]], uint2 g [[threadgroup_position_in_grid]],
+                  uint lid [[thread_index_in_threadgroup]]) {
+  uint2 t = uint2(lid % 32, g.y * 8 + lid / 32);
+  if (t.y >= p[8] * p[1]) return;
+  uint hd = p[0], flags = p[3], hf = hd / 2, vecs = p[1];
+  const device float *v = in + t.y * hd;
+  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
+  uint tt = t.y / vecs, vh = t.y % vecs, pos = p[4] + tt;
+  device KVT *ko = kout + (vh * p[7] + pos) * hd;
+  device float *fo = out + t.y * hd;
+  if (flags & 2) {
+    for (uint i0 = t.x * 4; i0 < hf; i0 += 128) {
+      float4 a = ld4(v + i0) * r, b = ld4(v + i0 + hf) * r;
+      if (flags & 1) { a *= bf4(w + i0); b *= bf4(w + i0 + hf); }
+      const device float4 *tq = (const device float4 *)(tab + 2 * (tt * hf + i0));
+      float4 t0 = tq[0], t1 = tq[1];
+      float4 c = float4(t0.x, t0.z, t1.x, t1.z), sn = float4(t0.y, t0.w, t1.y, t1.w);
+      float4 lo = fma(a, c, -(b * sn)), hi = fma(a, sn, b * c);
+      if (flags & 4) {
+        for (uint q = 0; q < 4; q++) { kvs(ko + i0 + q, lo[q]); kvs(ko + i0 + hf + q, hi[q]); }
+      } else {
+        *(device packed_float4 *)(fo + i0) = packed_float4(lo);
+        *(device packed_float4 *)(fo + i0 + hf) = packed_float4(hi);
+      }
+    }
+  } else {
+    for (uint j0 = t.x * 4; j0 < hd; j0 += 128) {
+      float4 val = ld4(v + j0) * r;
+      if (flags & 1) val *= bf4(w + j0);
+      if (flags & 4) { for (uint q = 0; q < 4; q++) kvs(ko + j0 + q, val[q]); }
+      else *(device packed_float4 *)(fo + j0) = packed_float4(val);
+    }
+  }
+}
 kernel void nrm1(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]], device float *h [[buffer(2)]],
                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint H = p[0];
@@ -1856,6 +1896,73 @@ kernel void gmmnbs(device bfloat *a [[buffer(0)]], device bfloat *w [[buffer(1)]
     att[(t * H + h) * hd + col] = tob(ct[i] / sums[from]);
   }
 }
+// gmmnb2 (XO_MOE_NB2=1, task #833): gmmnbs over 128 of hd a tile (each
+// simdgroup 16 x 64), the scores read half as often.
+kernel void gmmnb2(device bfloat *a [[buffer(0)]], device bfloat *w [[buffer(1)]],
+                   device ushort *att [[buffer(2)]], device const float *sums [[buffer(3)]],
+                   constant uint *p [[buffer(30)]],
+                   uint3 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]]) {
+  uint gi = tg.y / p[9], ty = tg.y % p[9];
+  constexpr auto desc = matmul2d_descriptor(16, 64, static_cast<int>(dynamic_extent), false, false, true);
+  matmul2d<desc, execution_simdgroup> op;
+  uint tm = 16 * (sg / 2), tn = 64 * (sg % 2);
+  uint r0 = ty * 32, r1 = min(r0 + 31, p[0] - 1), hpg = max(p[13], 1u);
+  uint pmin = p[10] + r0 / hpg, pmax = p[10] + r1 / hpg;
+  uint lmin = (p[11] > 0 && pmin + 1 > p[11]) ? pmin + 1 - p[11] : 0;
+  uint k0 = (p[14] != 0 && lmin > p[12]) ? lmin - p[12] : 0;
+  uint k1 = (p[14] != 0) ? min(pmax + 1 - p[12], p[2]) : p[2];
+  int kn = int(k1) - int(k0);
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> A(a + p[7] + gi * p[4] + k0, dextents<int32_t, 2>(kn, p[0]), array<int32_t, 2>{1, int(p[2])});
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5] + k0 * p[1], dextents<int32_t, 2>(p[1], kn));
+  auto mA = A.slice(0, ty * 32 + tm);
+  auto mB = B.slice(tg.x * 128 + tn, 0);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(mA)>, metal::remove_addrspace_t<decltype(mB)>, float>();
+  op.run(mA, mB, ct);
+  uint hd = p[1], H = p[15], nb = p[16], t0 = p[17], blk = nb * hpg;
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) {
+    if (!ct.is_valid_element(i)) continue;
+    auto ix = ct.get_multidimensional_index(i);
+    uint col = tg.x * 128 + tn + uint(ix[0]), row = r0 + tm + uint(ix[1]);
+    if (row >= p[0] || col >= hd) continue;
+    uint from = gi * blk + t0 * hpg + row;
+    uint t = t0 + row / hpg, h = gi * hpg + row % hpg;
+    att[(t * H + h) * hd + col] = tob(ct[i] / sums[from]);
+  }
+}
+// gmmnb4 (XO_MOE_NB2=2, the default; task #833): gmmnb2 over 256 of hd a tile.
+kernel void gmmnb4(device bfloat *a [[buffer(0)]], device bfloat *w [[buffer(1)]],
+                   device ushort *att [[buffer(2)]], device const float *sums [[buffer(3)]],
+                   constant uint *p [[buffer(30)]],
+                   uint3 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]]) {
+  uint gi = tg.y / p[9], ty = tg.y % p[9];
+  constexpr auto desc = matmul2d_descriptor(16, 128, static_cast<int>(dynamic_extent), false, false, true);
+  matmul2d<desc, execution_simdgroup> op;
+  uint tm = 16 * (sg / 2), tn = 128 * (sg % 2);
+  uint r0 = ty * 32, r1 = min(r0 + 31, p[0] - 1), hpg = max(p[13], 1u);
+  uint pmin = p[10] + r0 / hpg, pmax = p[10] + r1 / hpg;
+  uint lmin = (p[11] > 0 && pmin + 1 > p[11]) ? pmin + 1 - p[11] : 0;
+  uint k0 = (p[14] != 0 && lmin > p[12]) ? lmin - p[12] : 0;
+  uint k1 = (p[14] != 0) ? min(pmax + 1 - p[12], p[2]) : p[2];
+  int kn = int(k1) - int(k0);
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> A(a + p[7] + gi * p[4] + k0, dextents<int32_t, 2>(kn, p[0]), array<int32_t, 2>{1, int(p[2])});
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> B(w + p[8] + gi * p[5] + k0 * p[1], dextents<int32_t, 2>(p[1], kn));
+  auto mA = A.slice(0, ty * 32 + tm);
+  auto mB = B.slice(tg.x * 256 + tn, 0);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(mA)>, metal::remove_addrspace_t<decltype(mB)>, float>();
+  op.run(mA, mB, ct);
+  uint hd = p[1], H = p[15], nb = p[16], t0 = p[17], blk = nb * hpg;
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) {
+    if (!ct.is_valid_element(i)) continue;
+    auto ix = ct.get_multidimensional_index(i);
+    uint col = tg.x * 256 + tn + uint(ix[0]), row = r0 + tm + uint(ix[1]);
+    if (row >= p[0] || col >= hd) continue;
+    uint from = gi * blk + t0 * hpg + row;
+    uint t = t0 + row / hpg, h = gi * hpg + row % hpg;
+    att[(t * H + h) * hd + col] = tob(ct[i] / sums[from]);
+  }
+}
 // xfattb (XO_MOE_FA=1, task #811): the bf16 batch attention in one run
 // a tile of 32 query rows of a key head (8 SIMD groups): scores for 64
 // keys at a time (rounded to bfloat as gmmfb's), the row's running max
@@ -2031,6 +2138,49 @@ kernel void xvnt1p(device const float *in [[buffer(0)]], device const ushort *w 
   float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
   uint tt = t.y / vecs, vh = t.y % vecs;
   device ushort *o = out + ((vh / hpg) * p[8] * hpg + tt * hpg + vh % hpg) * hd;
+  for (uint j0 = t.x * 4; j0 < hd; j0 += 128) for (uint q = 0; q < 4; q++) {
+    uint j = j0 + q, i = j % hf;
+    float val;
+    if (flags & 2) {
+      float a = v[i] * r, b = v[i + hf] * r;
+      if (flags & 1) { a *= bf(w[i]); b *= bf(w[i + hf]); }
+      float c = tab[2 * (tt * hf + i)], sn = tab[2 * (tt * hf + i) + 1];
+      val = j < hf ? a * c - b * sn : a * sn + b * c;
+    } else {
+      val = v[j] * r;
+      if (flags & 1) val *= bf(w[j]);
+    }
+    o[j] = tob(val);
+  }
+}
+// xvnt8p (XO_MOE_VN=1, the default; task #833): xvnt1p with 8 vectors a threadgroup of
+// 256 (xvnt1p: a threadgroup of 32 a vector), the same arithmetic.
+kernel void xvnt8p(device const float *in [[buffer(0)]], device const ushort *w [[buffer(1)]],
+                   device ushort *out [[buffer(2)]], device const float *tab [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint2 g [[threadgroup_position_in_grid]],
+                   uint lid [[thread_index_in_threadgroup]]) {
+  uint2 t = uint2(lid % 32, g.y * 8 + lid / 32);
+  if (t.y >= p[8] * p[1]) return;
+  uint hd = p[0], flags = p[3], hf = hd / 2, vecs = p[1], hpg = p[9];
+  const device float *v = in + t.y * hd;
+  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
+  uint tt = t.y / vecs, vh = t.y % vecs;
+  device ushort *o = out + ((vh / hpg) * p[8] * hpg + tt * hpg + vh % hpg) * hd;
+  if (flags == 3 && hf % 4 == 0) {
+    // (4 pairs a lane: i and i + hf from the same loads, as below)
+    for (uint i0 = t.x * 4; i0 < hf; i0 += 128) {
+      float4 a = ld4(v + i0) * r, b = ld4(v + i0 + hf) * r;
+      a *= bf4(w + i0); b *= bf4(w + i0 + hf);
+      const device float4 *tq = (const device float4 *)(tab + 2 * (tt * hf + i0));
+      float4 t0 = tq[0], t1 = tq[1];
+      float4 c = float4(t0.x, t0.z, t1.x, t1.z), sn = float4(t0.y, t0.w, t1.y, t1.w);
+      // (the scalar loop's contraction: fma(-b, sn, a * c) gave other ids, s357)
+      float4 lo = fma(a, c, -(b * sn)), hi = fma(a, sn, b * c);
+      *(device packed_ushort4 *)(o + i0) = packed_ushort4(tob(lo.x), tob(lo.y), tob(lo.z), tob(lo.w));
+      *(device packed_ushort4 *)(o + i0 + hf) = packed_ushort4(tob(hi.x), tob(hi.y), tob(hi.z), tob(hi.w));
+    }
+    return;
+  }
   for (uint j0 = t.x * 4; j0 < hd; j0 += 128) for (uint q = 0; q < 4; q++) {
     uint j = j0 + q, i = j % hf;
     float val;

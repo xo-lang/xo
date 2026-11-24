@@ -236,3 +236,40 @@ XO_MOE_STR=1: xsoftb2 writes a row's keys only in the range gmmnbs's 32-row tile
 ## s351: a W tile for each expert in the expert product (2026-11-23, XO_MOE_W2=10 now the default)
 
 xqmm64ha: xqmm64h8 with two W tiles; when tiles 2y and 2y + 1 have different experts both are unpacked between one pair of barriers a step (h8 unpacked them in turn, four barriers). Profiled 107.9 ms nat, 102.3 rep, against 111.2 and 104.7. Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 858 kernels): nat 971 to 975 ms against 977 to 980 (average 972.3 against 978.3), rep 947 against 955 to 956 (947.0 against 955.5). Against mlx-lm's 1048 best: 76 ms faster natural, 101 ms faster repeated.
+
+## s352: register prefetch of the next step's W words in xqmm64ha (2026-11-23, not kept)
+
+XO_MOE_W2=11: each thread loads the next k step's packed W words into registers before the current step's products. Profiled 111.2 ms against xqmm64ha's 107.9. Reverted.
+
+## s353: the router product over 4 simdgroups a 32 x 32 piece each (2026-11-23, not kept)
+
+rq8s (XO_MOE_RQ=2): rq8's 64 x 64 tile with each of 4 simdgroups running its own 32 x 32 piece (execution_simdgroup), W tile rows 68 wide. Profiled 14.7 ms nat and rep against rq8's 14.2. Reverted.
+
+## s354: the score product over 64 rows a tile (2026-11-23, not kept)
+
+gmmf6 (XO_MOE_ASG=2): gmmfs over 64 query rows a tile, each of 4 simdgroups a 32 x 32 piece. Profiled 26.9 ms against gmmfs's 29.4, but the 8000 read, 4 rounds, is slower: nat 975, 976, 975, 981 ms against 971, 971, 971, 970; rep 952, 953, 957, 952 against 946, 948, 952, 957. Same ids (97ed2331, 960be773); KCHECK PASS, 860 kernels in 6 sources. Reverted.
+
+## s355 to s358: the norm and rotary passes 8 vectors a threadgroup, 4 values a lane (2026-11-23, XO_MOE_VN=1 now the default)
+
+xvnt1p and xvnt1 ran a threadgroup of 32 threads a vector (about 41,000 threadgroups a layer for the queries), at roughly a sixth of the memory bound. xvnt8p and xvnt8 put 8 vectors in a threadgroup of 256 and give each lane 4 rotary pairs from float4 loads (the cosines and sines as two float4 loads), stores as ushort4 or float4 (the cache's kvs a value at a time).
+
+- s355 (8 vectors a threadgroup only): xvnt8p 12.0 ms profiled against xvnt1p's 14.2.
+- s356 (plus the vector loads, `a * c - b * sn`): xvnt8p 10.1 ms, but the natural text's ids changed (4b3ab899 against 97ed2331; rep the same).
+- s357: the contraction decides the ids: `fma(a, c, -(b * sn))` and `fma(a, sn, b * c)` give 97ed2331, `fma(-b, sn, a * c)` gives af611c98.
+- s358 (that form, and xvnt8 for the keys and values): profiled xvnt8p 10.1 ms and xvnt8 9.5 (60 runs) against 14.2 and 11.0. The 8000 read, 4 rounds: nat 964, 966, 965, 964 ms against 969, 969, 969, 968; rep 940, 941, 940, 941 against 945, 946, 947, 946. Same ids (97ed2331, 960be773); KCHECK PASS, 862 kernels in 6 sources.
+
+## s359: the softmax 8 rows a threadgroup (2026-11-23, not kept)
+
+xsoft8b2 (XO_MOE_SM8=1): xsoftb2 with 8 rows a threadgroup of 256, each lane's keys and sums as before. Profiled 16.9 ms against 17.6: under 1 ms a batch. Reverted.
+
+## s360: the mix product 128 of hd a tile (2026-11-23, XO_MOE_NB2=1, then 2 in s361)
+
+gmmnb2: gmmnbs over a 32 x 128 tile (each simdgroup 16 x 64), so a tile's scores are read hd / 128 times for hd / 64. Profiled 33.1 ms against 38.5. The 8000 read, 4 rounds: nat 960, 959, 959, 959 ms against 966, 965, 966, 965; rep 936, 936, 937, 937 against 943, 941, 942, 942. Same ids (97ed2331, 960be773); KCHECK PASS, 864 kernels in 6 sources.
+
+## s361: the mix product 256 of hd a tile (2026-11-23, XO_MOE_NB2=2 now the default)
+
+gmmnb4: gmmnb2 over a 32 x 256 tile (each simdgroup 16 x 128). Profiled 31.5 ms against gmmnb2's 33.1. The 8000 read, 4 rounds: nat 955, 956, 958, 955 ms against 960, 960, 959, 959; rep 933, 933, 932, 932 against 935, 936, 936, 937. Same ids; KCHECK PASS, 866 kernels in 6 sources.
+
+## s362: the score product 128 keys a tile (2026-11-23, not kept)
+
+gmmf2 (XO_MOE_FS2=1): gmmfs over a 32 x 128 tile (each simdgroup 16 x 64). Profiled 28.6 ms against 29.4: under 1 ms a batch. Reverted.
