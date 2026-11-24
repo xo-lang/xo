@@ -7,6 +7,7 @@
 // tls_size and tls_init. Every function takes and returns Int words
 // (addresses are Ints); none may fault or allocate: tls_size and tls_init
 // run before the main thread has its thread pointer.
+use native/llrt/maptab
 use native/llrt/freebsd
 use native/llrt/heapos
 use native/llrt/libcmem
@@ -195,6 +196,8 @@ pub fn thread_create(stack: Int, f: Int, arg: Int) -> Int {
     linux.munmap(m, len)
     return r
   }
+  // XO_HEAPSTATS=maps (decision 0763): the thread's stack and thread area
+  maptab.record(m, len, maptab.STACK)
   rec
 }
 
@@ -217,6 +220,7 @@ pub fn thread_join(t: Int) -> Int {
     tid = rt.mem_load(t, 0, 4)
   }
   rt.fence(1)
+  maptab.remove(rt.mem_load(t, 8, 8))
   linux.munmap(rt.mem_load(t, 8, 8), rt.mem_load(t, 16, 8))
   0
 }

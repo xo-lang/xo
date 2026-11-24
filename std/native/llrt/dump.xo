@@ -9,6 +9,8 @@
 // handler on_quit woke it), so it may allocate and lock. The walk is best
 // effort, as the Go backend's: each node's children are read under its
 // lock, and a task's state and context may change while they are read.
+use native/llrt/maptab
+use native/llrt/mapsreport
 use native/llrt/heapblk
 use native/llrt/layout
 use native/llrt/ctx
@@ -132,6 +134,11 @@ pub fn write() {
   stdio.eprint_real(text)
   write_file(text)
   heapblk.release(rec)
+  // XO_HEAPSTATS=maps (decision 0763): a running program's mappings,
+  // after the dump's own end line
+  if maptab.on() {
+    mapsreport.report(false)
+  }
 }
 
 fn (var d: Dump) line(depth: Int, s: Str) {

@@ -19,6 +19,7 @@ prints this table's rows for the task's kind (from the title when no
 
 | Symptom | First tool | Then |
 |---|---|---|
+| Resident size larger than the heap explains (where is the memory) | `XO_HEAPSTATS=maps PROGRAM` (decision 0763; `maps,json` for a script; `kill -QUIT PID` on a running server prints it after the dump): every mapping with its owner, mapped and resident size, and totals per owner | a hand read of `/proc/PID/maps` or `vmmap` only for what the report calls `other` |
 | Memory grows (RSS creep, a server that only grows) | a running server's timed snapshots, `xo prof http://HOST/debug/heap` (decision 0325), else `XO_PROF=heap` (default rate: RATE=1 overflows the sample table within an hour) snapshots at two `debug.mem_label` times (`XO_PROF_HEAP_AT`), `xo prof`, then `go tool pprof -base early.pprof late.pprof` (`-tagfocus=5MiB` for one size): names the call sites holding the growth | `XO_HEAPSTATS=1` (`=waste`, `=pages`) for the heap by size class at exit; `/proc/PID/smaps` for mappings outside the heap; `XO_THP=off` to rule out huge pages |
 | A leak at exit, a use after free, an overrun | `xo run --check=all .` / `xo test --check=all ./...` (decision 0638) | `xo debug` at the reported site |
 | Too slow | `XO_PROF=cpu` / `xo run --profile=cpu`, callgrind for instruction counts | `xo bench --ab` is the only proof of a speedup (decision 0340); a slow build: `xo build --phase-times` before any hypothesis |

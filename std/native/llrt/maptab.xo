@@ -1,0 +1,155 @@
+// owner: rt
+// The runtime's table of its own mappings, for XO_HEAPSTATS=maps
+// (decision 0763, task #817): each site that maps memory records the
+// range and its owner here when the variable is set, and the report
+// (mapsreport.xo) names every mapping of the process from this table and
+// the system's own list. A fixed table with no allocation: recording a
+// mapping must not map. With the variable unset the table's word is 0 and
+// a site pays one load and branch beside its system call.
+use native/rt
+
+/// The owners (the report's names, mapsreport.xo owner_name).
+pub const HEAP = 1
+pub const REGION = 2
+pub const LIST = 3
+pub const STACK = 4
+pub const TLS = 5
+pub const FILE = 6
+pub const RT = 7
+
+/// Static word 136 (std/native/rt.xo's table): the table's address, 0
+/// when XO_HEAPSTATS=maps is off.
+const W_TAB = 136
+
+/// The ranges the table holds; one more is counted, not kept (FULL).
+pub const CAP = 4096
+
+// The table: its lock, the entries in use, the records that found it
+// full, a spare word, then CAP entries of an address, a size and an owner.
+const LOCK = 0
+const COUNT = 8
+const FULL = 16
+const HDR = 32
+const ESZ = 24
+
+const ACQUIRE = 1
+const RELEASE = 2
+
+/// The bytes of a table (entry.xo maps them at start; a test uses a
+/// buffer).
+pub fn bytes() -> Int { HDR + ESZ * CAP }
+
+/// Whether XO_HEAPSTATS=maps is on.
+pub fn on() -> Bool { rt.mem_load(rt.static_word(W_TAB), 0, 8) != 0 }
+
+/// The process's table, 0 when off.
+pub fn table() -> Int { rt.mem_load(rt.static_word(W_TAB), 0, 8) }
+
+/// Starts the process's table in the zeroed bytes() at mem (entry.xo
+/// start, one thread running).
+pub fn start(mem: Int) {
+  rt.slot_store(rt.static_word(W_TAB), 0, mem, RELEASE)
+}
+
+/// Records the mapping of size bytes at addr for owner; nothing when the
+/// variable is off or the mapping failed (addr 0 or an error value).
+pub fn record(addr: Int, size: Int, owner: Int) {
+  let t = rt.mem_load(rt.static_word(W_TAB), 0, 8)
+  if t != 0 {
+    record_in(t, addr, size, owner)
+  }
+}
+
+/// Forgets the mapping recorded at addr (its unmap).
+pub fn remove(addr: Int) {
+  let t = rt.mem_load(rt.static_word(W_TAB), 0, 8)
+  if t != 0 {
+    remove_in(t, addr)
+  }
+}
+
+fn take(t: Int) {
+  while !rt.slot_cas(t, LOCK, 0, 1, ACQUIRE) {
+  }
+}
+
+fn give(t: Int) {
+  rt.slot_store(t, LOCK, 0, RELEASE)
+}
+
+/// record in the table at t. A range at the same address replaces the
+/// one there (its unmap was not seen); a full table counts the record.
+pub fn record_in(t: Int, addr: Int, size: Int, owner: Int) {
+  if addr <= 0 || size <= 0 {
+    return
+  }
+  take(t)
+  let n = rt.mem_load(t, COUNT, 8)
+  var at = -1
+  for i in 0..n {
+    if rt.mem_load(t, HDR + ESZ * i, 8) == addr {
+      at = i
+    }
+  }
+  if at < 0 {
+    if n >= CAP {
+      rt.mem_store(t, FULL, rt.mem_load(t, FULL, 8) + 1, 8)
+      give(t)
+      return
+    }
+    at = n
+    rt.mem_store(t, COUNT, n + 1, 8)
+  }
+  let e = t + HDR + ESZ * at
+  rt.mem_store(e, 0, addr, 8)
+  rt.mem_store(e, 8, size, 8)
+  rt.mem_store(e, 16, owner, 8)
+  give(t)
+}
+
+/// remove in the table at t: the last entry takes the removed one's
+/// place. An address not recorded is left alone.
+pub fn remove_in(t: Int, addr: Int) {
+  take(t)
+  let n = rt.mem_load(t, COUNT, 8)
+  for i in 0..n {
+    let e = t + HDR + ESZ * i
+    if rt.mem_load(e, 0, 8) == addr {
+      let last = t + HDR + ESZ * (n - 1)
+      rt.mem_store(e, 0, rt.mem_load(last, 0, 8), 8)
+      rt.mem_store(e, 8, rt.mem_load(last, 8, 8), 8)
+      rt.mem_store(e, 16, rt.mem_load(last, 16, 8), 8)
+      rt.mem_store(t, COUNT, n - 1, 8)
+      break
+    }
+  }
+  give(t)
+}
+
+/// The entries in use in the table at t.
+pub fn count_in(t: Int) -> Int { rt.mem_load(t, COUNT, 8) }
+
+/// The records the table at t had no room for.
+pub fn full_in(t: Int) -> Int { rt.mem_load(t, FULL, 8) }
+
+/// Entry i of the table at t: its address, size and owner.
+pub fn entry_in(t: Int, i: Int) -> (Int, Int, Int) {
+  let e = t + HDR + ESZ * i
+  (rt.mem_load(e, 0, 8), rt.mem_load(e, 8, 8), rt.mem_load(e, 16, 8))
+}
+
+/// The owner of the recorded range of the table at t that holds the
+/// address a, 0 when none does (the report reads it with the process
+/// stopped at exit or in a dump; no lock, since a site that records
+/// meanwhile only adds an entry).
+pub fn owner_in(t: Int, a: Int) -> Int {
+  let n = rt.mem_load(t, COUNT, 8)
+  for i in 0..n {
+    let e = t + HDR + ESZ * i
+    let base = rt.mem_load(e, 0, 8)
+    if a >= base && a < base + rt.mem_load(e, 8, 8) {
+      return rt.mem_load(e, 16, 8)
+    }
+  }
+  0
+}

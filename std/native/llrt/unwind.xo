@@ -35,6 +35,7 @@
 // Nothing here allocates, faults, or keeps a counted value: the scratch
 // record is one mapping per thread, kept in thread local word UNW_TLS;
 // arithmetic that could overflow on bad tables wraps (rt.int_wrap).
+use native/llrt/maptab
 use native/llrt/freebsd
 use native/llrt/linux
 use native/llrt/sanhook
@@ -752,6 +753,7 @@ fn scratch() -> Int {
   if m == 0 || (m < 0 && m > -4096) {
     return 0
   }
+  maptab.record(m, SCRATCH, maptab.RT)
   rt.tlocal_set(UNW_TLS, m)
   m
 }

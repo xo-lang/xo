@@ -415,6 +415,11 @@ pub fn madvise(addr: Int, len: Int, advice: Int) -> Int {
   rt.sys6(nr(233, 28), addr, len, advice, 0, 0, 0)
 }
 
+/// mincore(2): a byte for each page of the len bytes at addr into vec,
+/// bit 0 set when the page is resident (mapsreport.xo); 0 or the negative
+/// errno.
+pub fn mincore(addr: Int, len: Int, vec: Int) -> Int { rt.sys6(nr(232, 27), addr, len, vec, 0, 0, 0) }
+
 /// mprotect(2).
 pub fn mprotect(addr: Int, len: Int, prot: Int) -> Int { rt.sys6(nrf(226, 10, 74), addr, len, prot, 0, 0, 0) }
 

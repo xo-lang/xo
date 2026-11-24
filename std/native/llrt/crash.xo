@@ -38,6 +38,7 @@
 //
 // Off with XO_CRASH_REPORT=0, and in sanitizer builds (their runtimes
 // report faults themselves). wasi and windows/arm64 have none.
+use native/llrt/maptab
 use native/llrt/crashfile
 use native/llrt/freebsd
 use native/llrt/linux
@@ -173,6 +174,7 @@ fn map(n: Int) -> Int {
   if m == 0 || (m < 0 && m > -4096) {
     return 0
   }
+  maptab.record(m, n, maptab.RT)
   m
 }
 

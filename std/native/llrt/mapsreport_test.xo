@@ -1,0 +1,82 @@
+// Tests of mapsreport.xo (decision 0763, task #817): `xo test
+// --std-module=native/llrt/mapsreport`: the smaps reader, the rows made
+// from a table and the system's ranges, and the two forms of the report.
+// cmd/xo's TestHeapstatsMaps runs a program with XO_HEAPSTATS=maps,json.
+use native/llrt/maptab
+use native/llrt/raw
+use native/rt
+
+const SMAPS = "00400000-00480000 r-xp 00000000 fd:01 1234 /home/u/prog\nSize: 512 kB\nRss: 256 kB\nPss: 256 kB\n00600000-00700000 rw-p 00000000 00:00 0 [heap]\nRss: 64 kB\n7f0000000000-7f0000400000 rw-p 00000000 00:00 0 \nRss: 1024 kB\n7f0000400000-7f0000500000 r--p 00000000 fd:01 99 /usr/lib/libc.so.6\nRss: 100 kB\n7ffc00000000-7ffc00021000 rw-p 00000000 00:00 0 [stack]\nRss: 16 kB\nffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]\nRss: 0 kB\n"
+
+test "parse_smaps: ranges, protection, resident bytes and kinds" {
+  let rs = parse_smaps(SMAPS.bytes(), 4194304 + 100)
+  expect(rs.len()) == 6
+  expect(rs[0].start) == 4194304
+  expect(rs[0].size) == 524288
+  expect(rs[0].resident) == 262144
+  expect(rs[0].prot) == "r-x"
+  expect(rs[0].kind) == "binary"
+  expect(rs[1].kind) == "c"
+  expect(rs[2].kind) == "c"
+  expect(rs[2].size) == 4194304
+  expect(rs[2].resident) == 1048576
+  expect(rs[3].kind) == "lib"
+  expect(rs[4].kind) == "stack"
+  expect(rs[5].kind) == "other"
+  // with no address of the program's own, its image is another file
+  expect(parse_smaps(SMAPS.bytes(), 0)[0].kind) == "lib"
+}
+
+test "rows: a table entry takes its range from the system's; what is left keeps the range's kind; an entry no longer mapped is left out" {
+  let b = raw.bytes_buf(maptab.bytes())
+  let t = raw.bytes_addr(b)
+  rt.mem_set(t, 0, maptab.bytes())
+  // two entries inside the 4 MiB anonymous range, one that is gone
+  maptab.record_in(t, 139637976727552, 1048576, maptab.HEAP)
+  maptab.record_in(t, 139637976727552 + 2097152, 65536, maptab.STACK)
+  maptab.record_in(t, 4096, 4096, maptab.FILE)
+  let regs = parse_smaps(SMAPS.bytes(), 4194304)
+  let rs = rows(t, regs, fn(a: Int, n: Int) -> Int { n / 2 })
+  // 2 entries, then the 6 ranges' remainders
+  expect(rs.len()) == 8
+  expect(rs[0].owner) == "heap"
+  expect(rs[0].size) == 1048576
+  expect(rs[0].resident) == 524288
+  expect(rs[1].owner) == "stack"
+  var anon = Row{start: 0, size: 0, resident: 0, prot: "", owner: ""}
+  for r in rs {
+    if r.start == 139637976727552 && r.owner == "c" {
+      anon = r
+    }
+  }
+  // 4 MiB less the two entries; resident 1024 kB less theirs
+  expect(anon.size) == 4194304 - 1048576 - 65536
+  expect(anon.resident) == 1048576 - 524288 - 32768
+  // the sum of the rows is the sum of the ranges
+  var sum = 0
+  for r in rs {
+    sum += r.size
+  }
+  var all = 0
+  for r in regs {
+    all += r.size
+  }
+  expect(sum) == all
+  expect(b.len()) == maptab.bytes()
+}
+
+test "text and json: totals, a line an owner, a line a mapping" {
+  let rs = [Row{start: 65536, size: 16777216, resident: 8388608, prot: "rw-", owner: "heap"}, Row{start: 1048576, size: 1048576, resident: 0, prot: "rw-", owner: "stack"}, Row{start: 4194304, size: 524288, resident: 524288, prot: "r-x", owner: "binary"}]
+  let s = text(rs, 0)
+  expect(s.starts_with("xo heapstats maps: 3 mappings, 17.5 MiB mapped, 8.5 MiB resident\n")) == true
+  expect(s.contains("  heap            1      16.0 MiB       8.0 MiB\n")) == true
+  expect(s.contains("  0x10000 +16.0 MiB rw- heap    resident 8.0 MiB\n")) == true
+  expect(s.contains("the table was full")) == false
+  expect(text(rs, 3).contains("(the table was full: 3 mappings")) == true
+  let j = json(rs, 2)
+  expect(j.contains("{\"mapping\":\"0x10000\",\"size\":16777216,\"resident\":8388608,\"prot\":\"rw-\",\"owner\":\"heap\"}\n")) == true
+  expect(j.contains("{\"owner\":\"stack\",\"mappings\":1,\"size\":1048576,\"resident\":0}\n")) == true
+  expect(j.ends_with("{\"total\":true,\"mappings\":3,\"size\":18350080,\"resident\":8912896,\"unrecorded\":2}\n")) == true
+  expect(mib(0)) == "0.0 MiB"
+  expect(mib(1572864)) == "1.5 MiB"
+}

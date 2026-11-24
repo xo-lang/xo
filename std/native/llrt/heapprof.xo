@@ -23,6 +23,7 @@
 // profile off the heap pays nothing more (no counting, or a compare while
 // another counter counts). Inside an allocation nothing here allocates
 // or takes a lock: Int words, the slot atomics, and the unwind walk.
+use native/llrt/maptab
 use native/llrt/alloc
 use native/llrt/heapos
 use native/llrt/linux
@@ -131,6 +132,7 @@ fn map(n: Int) -> Int {
   if m == 0 || (m < 0 && m > -4096) {
     return 0
   }
+  maptab.record(m, n, maptab.RT)
   m
 }
 

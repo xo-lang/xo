@@ -11,6 +11,21 @@
 - Affected: the bits (to_bits) of these NaNs only; is_nan and comparisons are unchanged
 - Shipped in: not yet released
 
+## 2026-11-24: feature: XO_HEAPSTATS=maps prints every mapping of the process with its owner
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0763 (owner 2026-11-23, from the agent survey; task #817)
+- Go reference: none
+- Measured: no speed claim (off: one load and branch at each mapping, beside its system call)
+- Test: std/native/llrt/maptab_test.xo, mapsreport_test.xo; cmd/xo TestHeapstatsMaps (darwin and linux)
+
+A native program run with `XO_HEAPSTATS=maps` prints at exit, and after a SIGQUIT dump, every mapping of the
+process with its size, resident size and owner, and the totals per owner: `heap`, `region`, `stack`, `file` and
+`rt` are the runtime's own (each mapping site records its range, std/native/llrt/maptab.xo), `binary`, `lib`,
+`c` (anonymous memory no Xo site mapped: the C allocator, a `use c` library) and `other` come from the system's
+list (/proc/self/smaps, mach_vm_region). `maps,json` prints JSON lines. Linux and macOS.
+
 ## 2026-11-24: feature: XO_RING effect rings in a binary built with xo build --ring
 
 - Kind: feature (behavior: XO_RING without --ring prints a notice and keeps nothing)

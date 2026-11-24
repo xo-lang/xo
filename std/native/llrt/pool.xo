@@ -25,6 +25,7 @@
 // from the heap of Xo values (records come from rt.heap_large, the C's
 // malloc), and no fault, so it runs on a worker's own stack with no
 // current context and never unwinds into its C callers.
+use native/llrt/maptab
 use native/llrt/det
 use native/llrt/dettime
 use native/llrt/cpu
@@ -2225,6 +2226,14 @@ pub fn async_signal(uc: Int) {
 /// ThreadSanitizer keeps a program's mappings in its application ranges
 /// through its mmap interceptor, which a system call bypasses.
 fn map_stack(size: Int, page: Int, hooks: Int) -> Int {
+  let m = map_stack_os(size, page, hooks)
+  // XO_HEAPSTATS=maps (decision 0763)
+  maptab.record(m, size, maptab.STACK)
+  m
+}
+
+/// map_stack's mapping.
+fn map_stack_os(size: Int, page: Int, hooks: Int) -> Int {
   match layer() {
     1 => {
       if hooks != 0 && sanhook.tsan() {
@@ -2296,6 +2305,12 @@ fn layer_arch() -> Int {
 
 /// Unmaps a fiber stack (mapped by map_stack with the same hooks).
 fn unmap_stack(m: Int, size: Int, hooks: Int) {
+  maptab.remove(m)
+  unmap_stack_os(m, size, hooks)
+}
+
+/// unmap_stack's unmapping.
+fn unmap_stack_os(m: Int, size: Int, hooks: Int) {
   match layer() {
     1 => {
       if hooks != 0 && sanhook.tsan() {
@@ -4321,6 +4336,14 @@ pub fn cpus(p: Int) -> Int { rt.mem_load(p, P_NCPU, 8) }
 /// its address, or 0. Under ThreadSanitizer, 0 (the C library's mappings
 /// only, as map_stack).
 pub fn guard_map(size: Int) -> Int {
+  let m = guard_map_os(size)
+  // XO_HEAPSTATS=maps (decision 0763)
+  maptab.record(m, size, maptab.HEAP)
+  m
+}
+
+/// guard_map's mapping.
+fn guard_map_os(size: Int) -> Int {
   let top = size.wrapping_sub(GUARD_PAGE)
   match layer() {
     1 => {
@@ -4371,6 +4394,12 @@ pub fn guard_map(size: Int) -> Int {
 
 /// Unmaps a guard_map mapping of size bytes.
 pub fn guard_unmap(m: Int, size: Int) {
+  maptab.remove(m)
+  guard_unmap_os(m, size)
+}
+
+/// guard_unmap's unmapping.
+fn guard_unmap_os(m: Int, size: Int) {
   match layer() {
     1 => {
       let _r = linux.munmap(m, size)

@@ -42,6 +42,7 @@
 // allocator's own frames (obj.xo, alloc.xo, cabi.xo's exports, the
 // sampler) left off each stack, so a stack's leaf is the code that
 // allocated.
+use native/llrt/maptab
 use native/llrt/dwline
 use native/llrt/freebsd
 use native/llrt/heapblk
@@ -173,6 +174,7 @@ fn map(n: Int) -> Int {
   if m == 0 || (m < 0 && m > -4096) {
     return 0
   }
+  maptab.record(m, n, maptab.RT)
   m
 }
 

@@ -1,0 +1,67 @@
+// Tests of maptab.xo (decision 0763, task #817): `xo test
+// --std-module=native/llrt/maptab`. The table is a buffer here; the
+// process's own is entry.xo's.
+use native/llrt/raw
+use native/rt
+
+fn new_table() -> (Bytes, Int) {
+  let b = raw.bytes_buf(bytes())
+  let a = raw.bytes_addr(b)
+  rt.mem_set(a, 0, bytes())
+  (b, a)
+}
+
+test "record keeps a range and its owner; an address inside it has that owner" {
+  let (b, t) = new_table()
+  record_in(t, 65536, 4096, HEAP)
+  record_in(t, 1048576, 8192, STACK)
+  expect(count_in(t)) == 2
+  expect(owner_in(t, 65536)) == HEAP
+  expect(owner_in(t, 65536 + 4095)) == HEAP
+  expect(owner_in(t, 65536 + 4096)) == 0
+  expect(owner_in(t, 1048576 + 100)) == STACK
+  expect(owner_in(t, 4096)) == 0
+  // a failed mapping (0 or an error value) and an empty one are not kept
+  record_in(t, 0, 4096, HEAP)
+  record_in(t, -12, 4096, HEAP)
+  record_in(t, 2097152, 0, HEAP)
+  expect(count_in(t)) == 2
+  expect(b.len()) == bytes()
+}
+
+test "a record at an address already there replaces it; remove forgets a range and keeps the others" {
+  let (b, t) = new_table()
+  record_in(t, 65536, 4096, HEAP)
+  record_in(t, 131072, 4096, LIST)
+  record_in(t, 196608, 4096, FILE)
+  record_in(t, 65536, 16384, RT)
+  expect(count_in(t)) == 3
+  expect(owner_in(t, 65536 + 8192)) == RT
+  remove_in(t, 65536)
+  expect(count_in(t)) == 2
+  expect(owner_in(t, 65536)) == 0
+  expect(owner_in(t, 131072)) == LIST
+  expect(owner_in(t, 196608)) == FILE
+  remove_in(t, 999)
+  expect(count_in(t)) == 2
+  expect(b.len()) == bytes()
+}
+
+test "a full table counts the records it has no room for" {
+  let (b, t) = new_table()
+  for i in 0..CAP {
+    record_in(t, (i + 1) * 65536, 4096, HEAP)
+  }
+  expect(count_in(t)) == CAP
+  expect(full_in(t)) == 0
+  record_in(t, (CAP + 5) * 65536, 4096, STACK)
+  record_in(t, (CAP + 6) * 65536, 4096, STACK)
+  expect(count_in(t)) == CAP
+  expect(full_in(t)) == 2
+  expect(owner_in(t, (CAP + 5) * 65536)) == 0
+  // room again after a remove
+  remove_in(t, 65536)
+  record_in(t, (CAP + 5) * 65536, 4096, STACK)
+  expect(owner_in(t, (CAP + 5) * 65536)) == STACK
+  expect(b.len()) == bytes()
+}

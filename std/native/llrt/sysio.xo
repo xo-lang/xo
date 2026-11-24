@@ -13,6 +13,7 @@
 // (and in a wasm module, whose runtime has its own). Decision 0198
 // deleted the selectable C path (`XO_LLRT_C=sysio`); the C functions stay
 // for those cases.
+use native/llrt/maptab
 use native/llrt/darwin
 use native/llrt/freebsd
 use native/llrt/heapblk
@@ -144,6 +145,7 @@ fn map_range(fd: Int, off: Int, size: Int) -> Int {
   rt.mem_store(b - 8, 0, MAPPED_MAGIC, 8)
   rt.mem_store(b - 16, 0, at, 8)
   rt.mem_store(b - 24, 0, n, 8)
+  maptab.record(at, n, maptab.FILE)
   o
 }
 

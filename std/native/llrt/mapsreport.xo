@@ -1,0 +1,443 @@
+// owner: rt
+// XO_HEAPSTATS=maps (decision 0763, task #817): every live mapping of the
+// process with its size, resident size and owner, and the totals per
+// owner, on standard error; `maps,json` one JSON object a line. The
+// runtime's own mappings are maptab.xo's table (each site records its
+// range); what the table does not cover comes from the system's list
+// (Linux: /proc/self/smaps; macOS: mach_vm_region) and is the program's
+// image (`binary`), another image (`lib`), anonymous memory no Xo site
+// mapped (`c`: the C allocator, a `use c` library, the system's thread
+// stacks) or `other`. Linux and macOS; elsewhere the report says so.
+use native/llrt/linux
+use native/llrt/maptab
+use native/llrt/poolsetup
+use native/llrt/raw
+use native/llrt/stdio
+use native/rt
+use native/sys_darwin
+
+/// A range of the system's list: its bytes resident, its protection as
+/// text (`rw-`), and its kind when no table entry covers it.
+pub struct Region {
+  pub start: Int
+  pub size: Int
+  pub resident: Int
+  pub prot: Str
+  pub kind: Str
+}
+
+/// A row of the report: a table entry, or the part of a system range no
+/// table entry covers.
+pub struct Row {
+  pub start: Int
+  pub size: Int
+  pub resident: Int
+  pub prot: Str
+  pub owner: Str
+}
+
+/// An owner's name (maptab.xo's numbers).
+pub fn owner_name(o: Int) -> Str {
+  if o == maptab.HEAP {
+    return "heap"
+  }
+  if o == maptab.REGION {
+    return "region"
+  }
+  if o == maptab.LIST {
+    return "list"
+  }
+  if o == maptab.STACK {
+    return "stack"
+  }
+  if o == maptab.TLS {
+    return "tls"
+  }
+  if o == maptab.FILE {
+    return "file"
+  }
+  if o == maptab.RT {
+    return "rt"
+  }
+  "other"
+}
+
+fn hex_val(c: Int) -> Int {
+  if c >= 48 && c <= 57 {
+    return c - 48
+  }
+  if c >= 97 && c <= 102 {
+    return c - 87
+  }
+  if c >= 65 && c <= 70 {
+    return c - 55
+  }
+  -1
+}
+
+/// The ranges of /proc/self/smaps' text: a header line `START-END PERMS
+/// OFFSET DEV INODE [PATH]`, then its fields, of which `Rss: N kB` is
+/// read. self is an address inside the program's own image, whose range
+/// is `binary`; another file is `lib`, `[stack]` is `stack`, `[heap]` and
+/// a range with no name are `c`, the rest (`[vdso]`, `[vvar]`) `other`.
+pub fn parse_smaps(text: Bytes, self: Int) -> List[Region] {
+  var out: List[Region] = []
+  let n = text.len()
+  var i = 0
+  while i < n {
+    var e = i
+    while e < n && text[e] != 10 {
+      e += 1
+    }
+    // a header starts with hex digits and a dash
+    var p = i
+    var a = 0
+    while p < e && hex_val(Int(text[p])) >= 0 {
+      a = a.wrapping_shl(4) | hex_val(Int(text[p]))
+      p += 1
+    }
+    if p > i && p < e && text[p] == 45 {
+      p += 1
+      var b = 0
+      while p < e && hex_val(Int(text[p])) >= 0 {
+        b = b.wrapping_shl(4) | hex_val(Int(text[p]))
+        p += 1
+      }
+      // the permissions, then four fields, then the name
+      var prot = ""
+      if p + 4 < e {
+        prot = text[p + 1..p + 4].to_str_lossy()
+      }
+      // the offset, the device and the inode, then the name (none for
+      // anonymous memory)
+      // (the permissions are four characters: rwx and p or s)
+      var k = if p + 5 < e { p + 5 } else { e }
+      for _ in 0..3 {
+        while k < e && text[k] == 32 {
+          k += 1
+        }
+        while k < e && text[k] != 32 {
+          k += 1
+        }
+      }
+      while k < e && text[k] == 32 {
+        k += 1
+      }
+      let name = if k < e { text[k..e].to_str_lossy() } else { "" }
+      var kind = "other"
+      if a <= self && self < b {
+        kind = "binary"
+      } else if name.is_empty() || name == "[heap]" {
+        kind = "c"
+      } else if name == "[stack]" {
+        kind = "stack"
+      } else if name.starts_with("/") {
+        kind = "lib"
+      }
+      out.push(Region{start: a, size: b - a, resident: 0, prot: prot, kind: kind})
+    } else if e - i > 4 && text[i] == 82 && text[i + 1] == 115 && text[i + 2] == 115 && text[i + 3] == 58 && !out.is_empty() {
+      // `Rss:   N kB`
+      var v = 0
+      var r = i + 4
+      while r < e && text[r] == 32 {
+        r += 1
+      }
+      while r < e && text[r] >= 48 && text[r] <= 57 {
+        v = v * 10 + Int(text[r]) - 48
+        r += 1
+      }
+      var last = out[out.len() - 1]
+      last.resident = v * 1024
+      out[out.len() - 1] = last
+    }
+    i = e + 1
+  }
+  out
+}
+
+/// The bytes of a /proc file (their size is not known before the read).
+fn read_proc(path: Str) -> Bytes {
+  let fd = linux.open(path, 524288, 0)
+  if fd < 0 {
+    return b""
+  }
+  var b = BytesBuilder.new()
+  let buf = raw.bytes_buf(65536)
+  let ba = raw.bytes_addr(buf)
+  while true {
+    let r = linux.read_at(fd, ba, 65536)
+    if r == -4 {
+      continue
+    }
+    if r <= 0 {
+      break
+    }
+    b.write(buf[0..r])
+  }
+  let _c = linux.close(fd)
+  b.freeze()
+}
+
+/// The system's ranges on Linux.
+fn linux_regions(self: Int) -> List[Region] { parse_smaps(read_proc("/proc/self/smaps"), self) }
+
+/// The system's ranges on macOS: mach_vm_region's walk with the extended
+/// info (the protection, and the pages resident). The program's own
+/// image is the range that holds self; another executable range is `lib`,
+/// writable memory `c`, the rest `other`.
+fn darwin_regions(self: Int) -> List[Region] {
+  var out: List[Region] = []
+  let page = poolsetup.page_size()
+  let task = Int(sys_darwin.task_self_trap())
+  let w = raw.bytes_buf(96)
+  let wa = raw.bytes_addr(w)
+  var addr = 0
+  while out.len() < 100000 {
+    rt.mem_store(wa, 0, addr, 8)
+    rt.mem_store(wa, 8, 0, 8)
+    // VM_REGION_EXTENDED_INFO (13): 9 words; the info at wa + 32
+    rt.mem_store(wa, 16, 9, 8)
+    rt.mem_store(wa, 24, 0, 8)
+    if Int(sys_darwin.mach_vm_region(task, wa, wa + 8, 13, wa + 32, wa + 16, wa + 24)) != 0 {
+      break
+    }
+    let start = rt.mem_load(wa, 0, 8)
+    let size = rt.mem_load(wa, 8, 8)
+    if size <= 0 {
+      break
+    }
+    let pr = rt.mem_load(wa, 32, 4)
+    let res = rt.mem_load(wa, 40, 4) * page
+    let prot = "${if (pr & 1) != 0 { "r" } else { "-" }}${if (pr & 2) != 0 { "w" } else { "-" }}${if (pr & 4) != 0 { "x" } else { "-" }}"
+    var kind = "other"
+    if start <= self && self < start + size {
+      kind = "binary"
+    } else if (pr & 4) != 0 {
+      kind = "lib"
+    } else if (pr & 2) != 0 {
+      kind = "c"
+    }
+    out.push(Region{start: start, size: size, resident: if res > size { size } else { res }, prot: prot, kind: kind})
+    addr = start + size
+  }
+  out
+}
+
+/// The bytes resident of the size bytes at addr (mincore: a byte a page).
+fn resident_of(addr: Int, size: Int) -> Int {
+  let page = poolsetup.page_size()
+  if page <= 0 || size <= 0 {
+    return 0
+  }
+  let a = addr & (0 - page)
+  let pages = (addr + size - a + page - 1) / page
+  let v = raw.bytes_buf(pages + 8)
+  let va = raw.bytes_addr(v)
+  let r = match target.os {
+    TargetOs.Linux => linux.mincore(a, pages * page, va)
+    TargetOs.Darwin => Int(sys_darwin.mincore(a, pages * page, va))
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => -1
+  }
+  if r != 0 {
+    return 0
+  }
+  var n = 0
+  for i in 0..pages {
+    if (Int(v[i]) & 1) != 0 {
+      n += 1
+    }
+  }
+  let got = n * page
+  if got > size { size } else { got }
+}
+
+/// The report's rows from the table at t and the system's ranges: every
+/// table entry that still lies in a range (one that does not was
+/// unmapped without the table hearing of it and is left out), then each
+/// range's part that no entry covers, with the resident bytes the
+/// entries in it do not account for. resident gives an entry's resident
+/// bytes (mincore in the process; a test passes its own).
+pub fn rows(t: Int, regs: List[Region], resident: fn(Int, Int) -> Int) -> List[Row] {
+  var out: List[Row] = []
+  var covered: List[Int] = []
+  var cres: List[Int] = []
+  for _ in regs {
+    covered.push(0)
+    cres.push(0)
+  }
+  let n = if t == 0 { 0 } else { maptab.count_in(t) }
+  for i in 0..n {
+    let (a, size, owner) = maptab.entry_in(t, i)
+    var live = false
+    var prot = ""
+    for (k, r) in regs.indexed() {
+      // the bytes of the entry inside this range
+      let lo = if a > r.start { a } else { r.start }
+      let hi = if a + size < r.start + r.size { a + size } else { r.start + r.size }
+      if hi > lo {
+        live = true
+        prot = r.prot
+        covered[k] = covered[k] + (hi - lo)
+      }
+    }
+    if live {
+      let res = resident(a, size)
+      for (k, r) in regs.indexed() {
+        if a >= r.start && a < r.start + r.size {
+          cres[k] = cres[k] + res
+        }
+      }
+      out.push(Row{start: a, size: size, resident: res, prot: prot, owner: owner_name(owner)})
+    }
+  }
+  for (k, r) in regs.indexed() {
+    let rest = r.size - covered[k]
+    if rest > 0 {
+      var res = r.resident - cres[k]
+      if res < 0 {
+        res = 0
+      }
+      if res > rest {
+        res = rest
+      }
+      out.push(Row{start: r.start, size: rest, resident: res, prot: r.prot, owner: r.kind})
+    }
+  }
+  out
+}
+
+/// A size in MiB with one decimal ("16.0 MiB").
+pub fn mib(n: Int) -> Str {
+  let tenths = (n * 10 + 524288) / 1048576
+  "${tenths / 10}.${tenths % 10} MiB"
+}
+
+fn hex(n: Int) -> Str {
+  let d = "0123456789abcdef".bytes()
+  var b = BytesBuilder.new()
+  var started = false
+  for k in 0..16 {
+    let v = n.shr_logical(60 - 4 * k) & 15
+    if v != 0 || started || k == 15 {
+      started = true
+      b.write_byte(d[v])
+    }
+  }
+  "0x" + b.freeze().to_str_lossy()
+}
+
+fn pad_left(s: Str, w: Int) -> Str {
+  var o = s
+  while o.len() < w {
+    o = " " + o
+  }
+  o
+}
+
+fn pad_right(s: Str, w: Int) -> Str {
+  var o = s
+  while o.len() < w {
+    o = o + " "
+  }
+  o
+}
+
+/// The owners in the report's order, then any other name the rows hold.
+fn owner_order(rs: List[Row]) -> List[Str] {
+  var names = ["heap", "region", "list", "stack", "tls", "file", "rt", "binary", "lib", "c", "other"]
+  for r in rs {
+    if !names.contains(r.owner) {
+      names.push(r.owner)
+    }
+  }
+  names
+}
+
+/// The report's text for the rows: the totals line, a line an owner, a
+/// line a mapping, and how many records the table had no room for when
+/// it filled.
+pub fn text(rs: List[Row], full: Int) -> Str {
+  var mapped = 0
+  var res = 0
+  for r in rs {
+    mapped += r.size
+    res += r.resident
+  }
+  var o = "xo heapstats maps: ${rs.len()} mappings, ${mib(mapped)} mapped, ${mib(res)} resident\n"
+  o = o + "  ${pad_right("owner", 8)} ${pad_left("mappings", 8)}  ${pad_left("mapped", 12)}  ${pad_left("resident", 12)}\n"
+  for name in owner_order(rs) {
+    var k = 0
+    var m = 0
+    var rr = 0
+    for r in rs {
+      if r.owner == name {
+        k += 1
+        m += r.size
+        rr += r.resident
+      }
+    }
+    if k > 0 {
+      o = o + "  ${pad_right(name, 8)} ${pad_left("${k}", 8)}  ${pad_left(mib(m), 12)}  ${pad_left(mib(rr), 12)}\n"
+    }
+  }
+  for r in rs {
+    o = o + "  ${hex(r.start)} +${mib(r.size)} ${r.prot} ${pad_right(r.owner, 7)} resident ${mib(r.resident)}\n"
+  }
+  if full > 0 {
+    o = o + "  (the table was full: ${full} mappings of the runtime were not recorded and show as c or other)\n"
+  }
+  o
+}
+
+/// The report as JSON, an object a line: each mapping, then the totals of
+/// each owner, then the whole.
+pub fn json(rs: List[Row], full: Int) -> Str {
+  var o = ""
+  var mapped = 0
+  var res = 0
+  for r in rs {
+    mapped += r.size
+    res += r.resident
+    o = o + "{\"mapping\":\"${hex(r.start)}\",\"size\":${r.size},\"resident\":${r.resident},\"prot\":\"${r.prot}\",\"owner\":\"${r.owner}\"}\n"
+  }
+  for name in owner_order(rs) {
+    var k = 0
+    var m = 0
+    var rr = 0
+    for r in rs {
+      if r.owner == name {
+        k += 1
+        m += r.size
+        rr += r.resident
+      }
+    }
+    if k > 0 {
+      o = o + "{\"owner\":\"${name}\",\"mappings\":${k},\"size\":${m},\"resident\":${rr}}\n"
+    }
+  }
+  o + "{\"total\":true,\"mappings\":${rs.len()},\"size\":${mapped},\"resident\":${res},\"unrecorded\":${full}}\n"
+}
+
+/// Prints the report on standard error (entry.xo heapstats at exit, and
+/// dump.xo for a SIGQUIT dump): as JSON when as_json.
+pub fn report(as_json: Bool) {
+  let t = maptab.table()
+  // an address inside the program's own image
+  let self = rt.fn_addr("heapstats_finish")
+  let regs = match target.os {
+    TargetOs.Linux => linux_regions(self)
+    TargetOs.Darwin => darwin_regions(self)
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => []
+  }
+  if regs.is_empty() {
+    let m = "xo heapstats maps: no mapping list on this system (Linux and macOS have one)\n"
+    stdio.err(raw.data(m), m.len(), false)
+    raw.alive_str(m)
+    return
+  }
+  let rs = rows(t, regs, fn(a: Int, n: Int) -> Int { resident_of(a, n) })
+  let full = if t == 0 { 0 } else { maptab.full_in(t) }
+  let s = if as_json { json(rs, full) } else { text(rs, full) }
+  stdio.err(raw.data(s), s.len(), false)
+  raw.alive_str(s)
+}

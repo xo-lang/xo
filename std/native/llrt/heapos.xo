@@ -29,6 +29,7 @@ use native/llrt/fault
 use native/llrt/freebsd
 use native/llrt/heapblk
 use native/llrt/linux
+use native/llrt/maptab
 use native/llrt/membudget
 use native/llrt/obj
 use native/llrt/pool
@@ -152,6 +153,8 @@ fn map_os(size: Int) -> Int {
   if m == 0 {
     oom()
   }
+  // XO_HEAPSTATS=maps (decision 0763): the heap's own
+  maptab.record(m, size, maptab.HEAP)
   m
 }
 
@@ -238,6 +241,7 @@ pub fn unmap(m: Int, size: Int) {
 
 /// unmap without the budget's count (a large block's mapping).
 fn unmap_os(m: Int, size: Int) {
+  maptab.remove(m)
   match target.os {
     TargetOs.Linux => {
       if sanhook.sanitized() {
@@ -1137,6 +1141,7 @@ fn region_reserve(cen0: Int) {
   if end > a.wrapping_add(size) {
     unmap_os(a.wrapping_add(size), end.wrapping_sub(a.wrapping_add(size)))
   }
+  maptab.record(a, size, maptab.REGION)
   rt.slot_store(cen0, RGN_BASE_I, a, RELAXED)
   rt.slot_store(cen0, RGN_NEXT_I, a, RELAXED)
   rt.slot_store(cen0, RGN_TAG_I, a.shr_logical(RGN_SH), RELEASE)
@@ -2680,6 +2685,7 @@ fn map_aligned(size: Int) -> Int {
       unmap_os(a.wrapping_add(size), end.wrapping_sub(a.wrapping_add(size)))
     }
   }
+  maptab.record(a, size, maptab.HEAP)
   mapped(size)
   a
 }

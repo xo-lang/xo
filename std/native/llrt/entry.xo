@@ -24,6 +24,8 @@ use native/llrt/heapblk
 use native/llrt/heapos
 use native/llrt/ints
 use native/llrt/layout
+use native/llrt/mapsreport
+use native/llrt/maptab
 use native/llrt/linux
 use native/llrt/obj
 use native/llrt/poll
@@ -276,6 +278,15 @@ pub fn start(argc: Int, argv: Int, envp: Int) {
   let hs = process.env_real_at("XO_HEAPSTATS")
   if hs != 0 && rt.mem_load(hs, 0, 1) == 119 {
     alloc.waste_on()
+  }
+  // XO_HEAPSTATS=maps (a value starting with m; decision 0763): the
+  // runtime's mapping sites record their ranges from here on (maptab.xo;
+  // the table is the heap's own mapping, made before the table is on)
+  if hs != 0 && rt.mem_load(hs, 0, 1) == 109 && target.arch != TargetArch.Wasm32 {
+    let tm = heapos.map(maptab.bytes())
+    rt.mem_set(tm, 0, maptab.bytes())
+    maptab.start(tm)
+    maptab.record(tm, maptab.bytes(), maptab.RT)
   }
   // XO_CUT=0: the growth of a thread's chunk never cuts a larger class's
   // central magazines into smaller blocks (decision 0383, (a))
@@ -603,6 +614,22 @@ pub fn finish() -> Int {
 /// exit (every block ever carved, when nothing is live) and the chunks
 /// carved (diagnostics, bench/results/xo1-speed).
 pub fn heapstats() {
+  // XO_HEAPSTATS=maps (decision 0763): the mapping report alone; with
+  // `maps,json` as JSON lines
+  if maptab.on() {
+    let v = process.env_real_at("XO_HEAPSTATS")
+    var as_json = false
+    var k = 0
+    while rt.mem_load(v, k, 1) != 0 {
+      // a comma, then j
+      if rt.mem_load(v, k, 1) == 44 && rt.mem_load(v, k + 1, 1) == 106 {
+        as_json = true
+      }
+      k += 1
+    }
+    mapsreport.report(as_json)
+    return
+  }
   let b = rt.heap_large(256)
   // the blocks allocated and not freed now (the leak check's count, before
   // the program's values are dropped): what a running server holds

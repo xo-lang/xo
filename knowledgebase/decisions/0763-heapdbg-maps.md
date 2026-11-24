@@ -86,6 +86,38 @@ agents.
 - A `use c` golden whose C code mallocs 64 MiB: the `c` row holds it.
 - A unit test of the table (record, remove, full) in std/native/llrt.
 
+### As built (task #817, 2026-11-24)
+
+- The table is std/native/llrt/maptab.xo (static word 136, 4,096
+  entries, mapped at start when the variable's value starts with `m`);
+  the report is mapsreport.xo, run from entry.xo's heapstats (in place
+  of the size class report) and after dump.xo's dump.
+- Rows: each table entry that still lies in a range of the system's
+  list, with its resident bytes from mincore; then the part of each
+  system range no entry covers, named `binary` (the range holding the
+  program's code), `lib` (another file on Linux, another executable
+  range on macOS), `stack` (Linux's `[stack]`), `c` (anonymous or
+  writable memory) or `other`. The kernel merges adjacent anonymous
+  mappings, which is why a system range is split by the table and not
+  named whole. An entry whose range is gone is left out, so a site that
+  unmaps without telling the table costs nothing; heapos.xo's unmap and
+  the pool's stack and guard unmaps do tell it.
+- Sites recorded: heapos.xo map_os and map_aligned (`heap`), its region
+  reserve (`region`), pool.xo's fiber stacks (`stack`) and guard blocks
+  (`heap`), libcthr.xo's thread stacks on a static Linux binary
+  (`stack`), sysio.xo's file maps (`file`), and the profiler's, the
+  tracer's, the crash handler's, the heap profile's and the unwinder's
+  buffers (`rt`).
+- Not as proposed: no `list` owner (list storage is the heap's blocks,
+  there is no mapping site of its own; the name stays reserved) and no
+  `tls` rows yet: a static Linux binary's main thread area and 1 GiB
+  main stack (cabi_nolibc.xo) are mapped before the table exists and
+  show as `c`. macOS has no path for a range, so every image but the
+  program's own is `lib` and the shared cache's reserved ranges are
+  `other`. The `use c` golden (a 64 MiB malloc in the `c` row) is not
+  written; cmd/xo TestHeapstatsMaps checks the runtime's owners, the 64
+  MiB the program holds in `heap`, and that the totals are the sums.
+
 ## Consequences
 
 - One variable answers "where is my memory" for a native program,

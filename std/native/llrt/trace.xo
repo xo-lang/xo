@@ -20,6 +20,7 @@
 // decision 0238's addendum), a 64 byte header shared with the profiler's
 // raw output (decision 0245), then sections: each worker chunk's events,
 // the shared chunk's, and the spawn sites' texts.
+use native/llrt/maptab
 use native/llrt/ctx
 use native/llrt/freebsd
 use native/llrt/linux
@@ -52,6 +53,7 @@ fn map(n: Int) -> Int {
   if m == 0 || (m < 0 && m > -4096) {
     return 0
   }
+  maptab.record(m, n, maptab.RT)
   m
 }
 
