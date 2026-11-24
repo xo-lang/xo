@@ -532,14 +532,14 @@ pub fn gen_set(files: List[(Str, File)]) -> List[Str] ! ParseErr {
     // the set's sources share one Xo package, so an enum's generated name is unique in the set
     var enums: List[Str] = []
     for (_, g) in files {
-      for e in g.enums { enums.push(e.name) }
+      for e in g.enums { enums.push(g_tname(e.name)) }
       for m in g.messages { enums = g_enum_gens("", m, enums) }
     }
     let pk = GenPack{proto2: f.syntax == "proto2", enums: enums, editions: f.syntax == "editions",
       presence: g_feature(f.options, "field_presence") ?? "EXPLICIT", repeated: g_feature(f.options, "repeated_field_encoding") ?? "PACKED",
       encoding: g_feature(f.options, "message_encoding") ?? "LENGTH_PREFIXED"}
     var o: List[Str] = []
-    for e in f.enums { o = g_enum(e, e.name, o) }
+    for e in f.enums { o = g_enum(e, g_tname(e.name), o) }
     for m in f.messages { o = g_message(m, scope, "", names, pk, o)? }
     for sv in f.services { o = g_service(sv, scope, names, o)? }
     var src = o.join("\n")
@@ -563,7 +563,7 @@ fn g_names(f: File, out: List[(Str, Str)]) -> List[(Str, Str)] {
   var names = out
   let pre = if f.package == "" { "" } else { "${f.package}." }
   for m in f.messages { names = g_collect(pre, "", m, names) }
-  for e in f.enums { names.push(("${pre}${e.name}", e.name)) }
+  for e in f.enums { names.push(("${pre}${e.name}", g_tname(e.name))) }
   names
 }
 
@@ -1627,6 +1627,21 @@ fn g_camel(s: Str) -> Str {
   o
 }
 
+/// The Xo type name of the message or enum name: itself when it starts
+/// with a capital letter, else its parts in UpperCamel (`lower_case` is
+/// `LowerCase`, `type` is `Type`): an Xo type name is UpperCamel (XO0101)
+/// and never a keyword (task #883).
+fn g_tname(name: Str) -> Str {
+  if name.is_empty() {
+    return name
+  }
+  let c = Int(name.bytes()[0])
+  if c >= 65 && c <= 90 {
+    return name
+  }
+  g_camel(name)
+}
+
 /// std/protowkt's type for a well-known type of google/protobuf (`google.protobuf.Timestamp`), None
 /// for any other name.
 fn g_wkt(typ: Str) -> Str? {
@@ -1665,9 +1680,9 @@ fn g_scalar(t: Str) -> (Str, Str)? {
 fn g_collect(prefix_dot: Str, prefix_gen: Str, m: Message, out: List[(Str, Str)]) -> List[(Str, Str)] {
   var o = out
   let d = "${prefix_dot}${m.name}"
-  let g = "${prefix_gen}${m.name}"
+  let g = "${prefix_gen}${g_tname(m.name)}"
   o.push((d, g))
-  for e in m.enums { o.push(("${d}.${e.name}", "${g}${e.name}")) }
+  for e in m.enums { o.push(("${d}.${e.name}", "${g}${g_tname(e.name)}")) }
   for n in m.nested { o = g_collect("${d}.", g, n, o) }
   o
 }
@@ -1733,8 +1748,8 @@ fn g_feature(opts: List[(Str, Bytes)], name: Str) -> Str? {
 /// The generated names of the enums nested in m, appended to out.
 fn g_enum_gens(prefix_gen: Str, m: Message, out: List[Str]) -> List[Str] {
   var o = out
-  let g = "${prefix_gen}${m.name}"
-  for e in m.enums { o.push("${g}${e.name}") }
+  let g = "${prefix_gen}${g_tname(m.name)}"
+  for e in m.enums { o.push("${g}${g_tname(e.name)}") }
   for n in m.nested { o = g_enum_gens(g, n, o) }
   o
 }
@@ -1803,9 +1818,9 @@ fn g_field_name(name: Str, m: Message) -> (Str, Str) {
 fn g_message(m: Message, scope: Str, gprefix: Str, names: List[(Str, Str)], pk: GenPack, out: List[Str]) -> List[Str] ! ParseErr {
   var o = out
   let d = "${scope}${m.name}"
-  let g = "${gprefix}${m.name}"
+  let g = "${gprefix}${g_tname(m.name)}"
   for n in m.nested { o = g_message(n, "${d}.", g, names, pk, o)? }
-  for e in m.enums { o = g_enum(e, "${g}${e.name}", o) }
+  for e in m.enums { o = g_enum(e, "${g}${g_tname(e.name)}", o) }
   // oneof enums first
   for on in m.oneofs {
     o.push("pub enum ${g}${g_camel(on)} {")

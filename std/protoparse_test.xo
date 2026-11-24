@@ -139,6 +139,21 @@ test "gen renames a field or oneof named with an Xo keyword and keeps the .proto
   expect(g.contains("pub plain proto \"8\": Int32")) == true
 }
 
+test "gen writes a message or enum whose name starts lowercase in UpperCamel, also where a field names it (task #883)" {
+  let f = parse("syntax = \"proto3\";\nmessage type { int32 x = 1; enum in { a = 0; } in k = 2; }\nmessage lower_case { type t = 1; repeated type.in ks = 2; }\nenum match { fn = 0; use = 1; }\nmessage Keep_Me { match m = 1; }\n")?
+  let g = gen(f)?
+  expect(g.contains("pub struct Type {")) == true
+  expect(g.contains("pub enum TypeIn: Int {")) == true
+  expect(g.contains("pub k proto \"2\": TypeIn")) == true
+  expect(g.contains("pub struct LowerCase {")) == true
+  expect(g.contains("pub t proto \"1\": Type?")) == true
+  expect(g.contains("pub ks proto \"2\": List[TypeIn]")) == true
+  expect(g.contains("pub enum Match: Int {")) == true
+  // a name that starts with a capital letter is kept as written
+  expect(g.contains("pub struct Keep_Me {")) == true
+  expect(g.contains("pub m proto \"1\": Match")) == true
+}
+
 test "editions: edition = \"2023\" parses; gen follows field_presence and repeated_field_encoding, file level and per field" {
   let f = must("edition = \"2023\";\npackage e;\noption features.repeated_field_encoding = EXPANDED;\nmessage M {\n  int32 a = 1;\n  int32 b = 2 [features.field_presence = IMPLICIT];\n  int64 c = 3 [features.field_presence = LEGACY_REQUIRED];\n  repeated int32 d = 4;\n  repeated int32 e = 5 [features.repeated_field_encoding = PACKED];\n  M m = 6;\n  reserved x, y;\n}\n")
   expect(f.syntax) == "editions"

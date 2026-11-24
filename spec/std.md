@@ -11502,7 +11502,9 @@ has its message among the messages of the scope the block is in (the file's or t
   `[packed = true]`, in proto3 with `[packed = false]`, and in an editions file when its repeated_field_encoding is
   EXPANDED, so the field's bytes are protoc's. A group, and an editions field with `features.message_encoding =
   DELIMITED`, is an error in `gen`: derive Proto writes a message length prefixed, not with group tags.
-- `gen` writes Xo source: a nested type `Inner` of `Outer` is `OuterInner`, a oneof is an enum held in an optional
+- `gen` writes Xo source: a nested type `Inner` of `Outer` is `OuterInner`, a message or enum whose name
+  starts with a lowercase letter takes its parts in UpperCamel (`lower_case` is `LowerCase`, `type` is `Type`;
+  task #883), a oneof is an enum held in an optional
   field marked `proto "oneof"`, an enum is an open `Int` enum with a catch-all variant. Types and fields are `pub`,
   and the output has no `use` line (`derive Proto` needs none) unless the file has a service.
 - `gen_set` writes a service `S` of package `p` as typed gRPC stubs over std/grpc (decision 0706; protoc-gen-go-grpc's

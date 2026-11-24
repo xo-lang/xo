@@ -16,6 +16,12 @@ Xo field name, so the output did not compile. The Xo field is now the name with 
 while another field of the message has that name), and the tag carries `name=NAME`, a new `derive Proto` option
 (spec core 2.9) that keeps the .proto name in the descriptor (`protobuf.descriptor`); the wire has no names.
 
+A message or enum whose name starts with a lowercase letter (`message lower_case`, `message type`, `enum
+match`) was written as the Xo type name, which must be UpperCamel (XO0101) and cannot be a keyword (XO0160). Its
+generated name is now its parts in UpperCamel (`LowerCase`, `Type`, `Match`), also where a field names the type;
+a name that starts with a capital letter is kept as written (test "gen writes a message or enum whose name
+starts lowercase in UpperCamel").
+
 ## 2026-11-24: fix: gen keeps a map's key and value encodings, and a proto3 message field's presence
 
 - Kind: fix (behavior: generated source changes)
