@@ -411,7 +411,7 @@ pub fn generate_cached(var m: ssa.Module, os: Str, jobs: Int, fc: FnCache, mem_l
   var g = new_gen(m, os)
   g.find_addr_taken()
   let main = g.by_name.get("main") ?? -1
-  if main < 0 {
+  if main < 0 && g.m.asm_roots.is_empty() {
     return Program{asm: "", err: "arm64 backend: no main", skipped: []}
   }
   let taken = g.addr_taken
@@ -526,9 +526,10 @@ pub fn generate_cached(var m: ssa.Module, os: Str, jobs: Int, fc: FnCache, mem_l
   // the last file: the entry and exports, and the program wide code the
   // parts use
   g.split = true
-  if !m.std_obj {
+  if !m.std_obj && main >= 0 {
     // std's object leaves xo_entry (it calls the program's main) to the
-    // program's object (decision 0388)
+    // program's object (decision 0388); `xo asm --fn` keeps no main
+    // (keep_named)
     g.entry(main)
   }
   g.exports()

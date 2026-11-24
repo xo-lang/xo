@@ -268,7 +268,10 @@ lane's `-max`) says why in its report.
   2026-11-20): `xo asm --backend=arm64 --fn=NAME DIR` (`--fn` repeats;
   amd64 too, not llvm) prints only NAME's sections of `xo asm`'s text,
   from the build's own pipeline (packed byte lists, `XO_PASSES`, every
-  build pass). `xo dev dump asm --fn=NAME DIR` without --ssa runs that
+  build pass). Since task #753 (2026-11-23, decision 0750 step 2) it
+  generates only NAME and what it reaches, after the whole program's
+  inlining, so the code is the build's (`XO_ASM_FN_EMIT=off` generates
+  everything and filters the text). `xo dev dump asm --fn=NAME DIR` without --ssa runs that
   same build (its old output came from the dump's own pipeline and was
   not the build's code; it printed every function). `--fn=NAME` matches
   the same way for dump ssa, dump asm and `xo asm` (`ssa.named_in`): a

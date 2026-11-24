@@ -294,6 +294,19 @@ fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str
     if !tg.is_empty() {
       args.push("--targets=${tg}")
     }
+    // only the functions the patterns name are emitted, with what they
+    // reach, after the whole program's inlining (decision 0750 step 2,
+    // task #753: xo asm --fn); `// func *` reads the whole program, and
+    // LLVM refuses --fn
+    if backend != "llvm" && !tps.any(fn(p) { p.func == "*" }) {
+      var named: List[Str] = []
+      for p in tps {
+        if !named.contains(p.func) {
+          named.push(p.func)
+          args.push("--fn=${p.func}")
+        }
+      }
+    }
     args.push(d)
     // the inline verify as the Go tests and xo dev goldens run it
     let strict = os.env.get("XO_INLINE_STRICT") ?? "1"

@@ -2239,6 +2239,14 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       b.m = ssa.Module{}
       lo.b.m = ssa.Module{}
     }
+    // `xo asm --fn` (decision 0750 step 2, task #753): only the named
+    // functions and what they reach are emitted, after the whole
+    // program's inlining (so their code is the whole build's);
+    // XO_ASM_FN_EMIT=off emits every function
+    if o.cmd == "asm" && !o.asm_fns.is_empty() && (os.env.get("XO_ASM_FN_EMIT") ?? "") != "off" {
+      let _k = arm64.keep_named(gm, o.asm_fns)
+      t = lap(os, phases, "keep_named", t)
+    }
     // the per-function and part cache, for arm64 and amd64 (their keys
     // and target directories name the architecture, m.goarch; amd64 since
     // 2026-10-26), not with $XO_PASSES changed either way (+ or -: its keys

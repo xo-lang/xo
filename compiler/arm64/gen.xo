@@ -90,7 +90,7 @@ pub fn (p: Program) text() -> Str uses fs.read {
 fn (var g: G) generate() -> Program {
   g.find_addr_taken()
   let main = g.by_name.get("main") ?? -1
-  if main < 0 {
+  if main < 0 && g.m.asm_roots.is_empty() {
     return Program{asm: "", err: "arm64 backend: no main", skipped: []}
   }
   // the layout's order (decision 0403, parallel.xo fn_order_of)
@@ -99,7 +99,9 @@ fn (var g: G) generate() -> Program {
       g.function(fi)
     }
   }
-  g.entry(main)
+  if main >= 0 {
+    g.entry(main)
+  }
   g.exports()
   var out: List[Str] = []
   g.file_header(out)

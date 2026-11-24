@@ -99,6 +99,48 @@ are turned on.
 What is left in a run is compiling and printing everything reachable
 (6.3 MB of assembly for a 20 line program), which is step 2.
 
+## Step 2 as built (2026-11-23, task #753)
+
+Not as written above. Building only the named functions from the front
+end on (a rooted SSA build) was built first and rejected: arm64's
+inliner decides with the whole program's call-site counts
+(compiler/arm64 inline.xo, `inlinable_set`), so a rooted build inlines
+differently. In 4 of the 230 functions the pattern suite names (arith
+rune_rem, f32simd dot, loopsplit work_rare_big and facc) its code was
+not what `xo build` emits; in facc, rand_float was 97 instructions and
+inlined in the whole program, 275 and not inlined rooted. `xo asm`
+exists to show what the build emits, so that is a wrong answer.
+
+What landed: `arm64.keep_named` (compiler/arm64 reach.xo) runs after
+the whole program's inlining and its verification, before the
+per-function cache and the generator. It keeps the functions `--fn`
+names and what they reach, and drops the rest (decision 0283's
+globaldce with these names as the only roots); `Module.asm_roots` tells
+the generator a missing main is expected and no entry is emitted.
+`XO_ASM_FN_EMIT=off` turns it off (the old text filter alone). `xo dev
+codegen` passes `--fn` for each function its arm64 patterns name (not
+for llvm, nor for a `// func *` pattern).
+
+- Same code: test/codegen's 50 directories with arm64 patterns, every
+  named function, `XO_ASM_FN_EMIT=off` against on: 230 functions, 0
+  differ once part label prefixes (`LpGL1jtk_f3` against `Lf1`) are
+  normalized; the codegen suite 54 of 54 in both modes, twice each (job
+  l1-753-u6, darwin/arm64).
+- Time: those 50 directories one at a time, 32.7 s whole against 20.1 s
+  with the filter (l1-753-u6); an earlier run over 45, 23.5 s against
+  15.5 s, where the rooted build took 18.0 s.
+- A fix the filter needed: the printed sections ended only at the next
+  `// func`, so a part's last function took the part's shared code with
+  it (`_xo_utend_main`, the drop and share thunks). With less code in a
+  part that code moved after mlkem.compress, and consttime's
+  `-"\tb\."` failed on a branch that is not compress's. A section now
+  also ends at a column-0 `// ` comment and at the `.globl` of
+  `xo_utend_` or `xo_utext_` (asmfn.xo func_sections; test "func_sections
+  ends a part's last function at its shared code").
+
+The front end and SSA still build the whole program; inlining needs it.
+Step 3 (the guard) is open.
+
 ## Consequences
 
 - Step 1 alone: about 15% of the pattern suite's wall and a third of

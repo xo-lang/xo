@@ -810,6 +810,10 @@ pub struct Module {
   /// functions and the generic instances are emitted, the program's are
   /// left to the program's object
   pub std_obj: Bool = false
+  /// `xo asm --fn` (decision 0750 step 2, task #753): the functions
+  /// arm64.keep_named kept with what they reach; the generators then emit
+  /// no entry for the main it dropped
+  pub asm_roots: List[Str] = []
   /// helpers (xo_h*) and generic instances are weak definitions, so std's
   /// object and a program's may both define one (std_obj; separate
   /// compilation): the link keeps the first
