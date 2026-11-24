@@ -10,6 +10,16 @@
 - Measured: no speed claim
 - Test: cmd/xo TestPropertyGen (arm64 and LLVM)
 
+## 2026-11-24: feature: a native crash bundle carries the recording's effect trace
+
+- Kind: feature
+- Commit: this push
+- Found by: task #738 stage 2 (core 11.2: a native bundle had no trace, so `xo replay FILE.xocrash` could not replay it)
+- Go reference: std/rt/main.go writeCrashBundle (the "trace" member), std/rt/replay.go loadReplay and the "reproduced the crash" verdict
+- Change: in a recorded native run (XO_RECORD) crashbundle.xo adds "trace", the trace file's lines so far redacted as the finished file is, and the end (fxrec.xo bundle_trace); XO_REPLAY of a bundle (fxrec.xo trace_text) replays its trace and checks the crash is the bundle's (fault text and location, or main's error), saying `xo replay: reproduced the crash: ...`; a bundle with no trace ends with status 3
+- Measured: no speed claim (only recorded runs and replays do more)
+- Test: internal/stdtest TestNativeCrashBundleReplay (a fault and an error, each native backend; a bundle with no trace refused)
+
 ## 2026-11-23: feature: native crash bundles for an error or fault from main
 
 - Kind: feature

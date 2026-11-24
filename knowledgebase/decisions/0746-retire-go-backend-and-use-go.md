@@ -81,7 +81,13 @@ users do) and the website's documentation in the same change.
 - Missing from this decision's list until 2026-11-22, and needed before
   stage 4: native programs write no crash bundle (core 11.2, decision
   0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo
-  why` exist only on the Go backend (task #738).
+  why` exist only on the Go backend (task #738). Stage 1 (38e69ee63c) writes native bundles;
+  stage 2 (2026-11-24) puts a recorded native run's effect trace in its
+  bundle and replays a native `.xocrash`. `xo why` is built on neither
+  backend (core 3577: [P2], not implemented), so it is no parity gap.
+  Left: XO_RING's ring buffers and an isolated server fault's bundle,
+  which the native recorder cannot keep without request boundaries
+  (the Go recorder's per request rings).
 - Stage 2, part 1 (task #820): `use go` is XO1108 in the checker
   (compiler/check load.xo, cimport.xo go_removed; check_test.xo), the
   spec's section 4.4 says it was removed in 0.56, and the repository's

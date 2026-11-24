@@ -4,8 +4,9 @@
 // `<name>-<time>.xocrash`, the JSON std/rt's writeCrashBundle writes for
 // the Go backend, into $XO_CRASH_DIR or <user cache>/xo/crash, and says
 // where on stderr. Stage 1 writes the error or fault with its frames or
-// stack, the arguments, the target and the time; the task tree, the
-// build record and the effect trace are later stages.
+// stack, the arguments, the target and the time; stage 2 adds the effect
+// trace of a recorded run (fxrec.xo bundle_trace), which `xo replay`
+// replays to the same crash. The task tree is a later stage.
 //
 // Linux and macOS only; a replay (`xo replay`) writes none, as on Go.
 
@@ -39,7 +40,7 @@ pub fn on_error(msg: Str, frames: Str) {
   o = field_str(o, "error", e)
   o = field_list(o, "frames", fs)
   o = field_str(o, "kind", "error")
-  write(o)
+  write(o, 1)
 }
 
 /// A fault: its message, the source location, the detail lines ("" for
@@ -64,7 +65,10 @@ pub fn on_fault(msg: Str, loc: Str, detail: Str, stack: Str) {
     }
   }
   o = field_list(o, "stack", st)
-  write(o)
+  // a replay writes no bundle; it checks this fault against the one
+  // the replayed bundle ends in (fxrec.xo finish_replay)
+  fxrec.replay_fault("fault: ${msg} at ${loc}")
+  write(o, 70)
 }
 
 /// The fault's code: "XO-Fnnn" when the message starts with one, else "".
@@ -110,9 +114,12 @@ fn field_list(o: Str, k: Str, vs: List[Str]) -> Str {
   s + "  ],\n"
 }
 
-/// Ends the object with the target and the time, writes it and says
-/// where. Nothing is written when replaying or on another OS.
-fn write(head: Str) {
+/// Ends the object with the target, the time and, for a recorded run,
+/// the effect trace with the end at exit status code (std/rt's "trace":
+/// one JSON object a line of the .xotrace; `xo replay` replays it),
+/// writes it and says where. Nothing is written when replaying or on
+/// another OS.
+fn write(head: Str, code: Int) {
   match target.os {
     TargetOs.Linux | TargetOs.Darwin => {}
     _ => return
@@ -122,7 +129,17 @@ fn write(head: Str) {
   }
   let now = text.append_time("", sysio.clock_now())
   var o = field_str(head, "target", target_name())
-  o = jsontext.append_str(o + "  \"time\": ", now) + "\n}"
+  o = jsontext.append_str(o + "  \"time\": ", now)
+  let tr = fxrec.bundle_trace(code)
+  if tr.is_empty() {
+    o = o + "\n}"
+  } else {
+    o = o + ",\n  \"trace\": [\n"
+    for (i, l) in tr.indexed() {
+      o = o + "    " + l + if i + 1 < tr.len() { ",\n" } else { "\n" }
+    }
+    o = o + "  ]\n}\n"
+  }
   let dir = bundle_dir()
   if dir.is_empty() {
     return

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,3 +151,105 @@ func sorted(xs []string) []string {
 }
 
 func timeParse(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
+
+// TestNativeCrashBundleReplay (task #738 stage 2, core 11.2 and 11.3): a
+// recorded native run (a deterministic build, XO_RECORD) that crashes
+// writes its effect trace into the bundle, and XO_REPLAY of the bundle
+// replays to the same crash with the recorded output, saying
+// "reproduced the crash" as the Go backend did. A bundle of a run that
+// was not recorded is refused with status 3. Before this change the
+// bundle had no "trace" and the replay could not read it.
+func TestNativeCrashBundleReplay(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("crash bundles are written on Linux and macOS")
+	}
+	xotool.EnableTestBinCache()
+	for _, c := range []struct {
+		name string
+		code int
+	}{{"rfault", 70}, {"rerror", 1}} {
+		for _, be := range backends() {
+			if be == xotool.BackendGo {
+				continue
+			}
+			t.Run(be+"/"+c.name, func(t *testing.T) {
+				if why := xotool.Arm64Skip(be); why != "" {
+					t.Skip(why)
+				}
+				res, err := xotool.Build([]string{filepath.Join("testdata", "crashbundle", c.name)}, xotool.Options{Backend: be, Flags: []string{"--seed=1"}})
+				if err != nil || res.Failed {
+					t.Fatalf("build: %v %s", err, res.Output)
+				}
+				bin := res.Binaries[xotool.Host()]
+				work := t.TempDir()
+				crash := filepath.Join(work, "crash")
+				os.Mkdir(crash, 0o755)
+				run := func(env ...string) (int, string, string) {
+					cmd := testtmp.Guard(exec.Command(bin))
+					cmd.Dir = work
+					cmd.Env = append(os.Environ(), env...)
+					var out, errb bytes.Buffer
+					cmd.Stdout, cmd.Stderr = &out, &errb
+					err := cmd.Run()
+					code := 0
+					var ee *exec.ExitError
+					if errors.As(err, &ee) {
+						code = ee.ExitCode()
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					return code, out.String(), errb.String()
+				}
+				code, recOut, recErr := run("XO_RECORD="+filepath.Join(work, "run.xotrace"), "XO_CRASH_DIR="+crash)
+				if code != c.code {
+					t.Fatalf("recording: exit %d, want %d\n%s", code, c.code, recErr)
+				}
+				ms, _ := filepath.Glob(filepath.Join(crash, "*.xocrash"))
+				if len(ms) != 1 {
+					t.Fatalf("%d bundles; stderr:\n%s", len(ms), recErr)
+				}
+				raw, err := os.ReadFile(ms[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				var b map[string]any
+				if err := json.Unmarshal(raw, &b); err != nil {
+					t.Fatalf("bundle is not JSON: %v\n%s", err, raw)
+				}
+				tr, _ := b["trace"].([]any)
+				if len(tr) < 3 {
+					t.Fatalf("bundle trace has %d lines, want the header, the effects and the end:\n%s", len(tr), raw)
+				}
+				if h, _ := tr[0].(map[string]any); h["xotrace"] == nil || h["redacted"] != true {
+					t.Errorf("trace header %v", tr[0])
+				}
+				if e, _ := tr[len(tr)-1].(map[string]any)["end"].(map[string]any); e == nil || e["code"] != float64(c.code) {
+					t.Errorf("trace end %v", tr[len(tr)-1])
+				}
+				want := "error: " + fmt.Sprint(b["error"])
+				if c.code == 70 {
+					code := ""
+					if c, _ := b["code"].(string); c != "" {
+						code = c + ": "
+					}
+					want = fmt.Sprintf("fault: %s%v at %v", code, b["fault"], b["location"])
+				}
+				rcode, repOut, repErr := run("XO_REPLAY=" + ms[0])
+				if rcode != c.code || repOut != recOut || !strings.Contains(repErr, "xo replay: reproduced the crash: "+want+", exit status "+fmt.Sprint(c.code)+" (") {
+					t.Fatalf("replay: exit %d\n--- stdout\n%s--- recorded\n%s--- stderr\n%s--- want\nxo replay: reproduced the crash: %s", rcode, repOut, recOut, repErr, want)
+				}
+				// a bundle of a run that was not recorded has no trace
+				plain := filepath.Join(work, "plain")
+				os.Mkdir(plain, 0o755)
+				run("XO_CRASH_DIR=" + plain)
+				ps, _ := filepath.Glob(filepath.Join(plain, "*.xocrash"))
+				if len(ps) != 1 {
+					t.Fatalf("%d plain bundles", len(ps))
+				}
+				if pc, _, pe := run("XO_REPLAY=" + ps[0]); pc != 3 || !strings.Contains(pe, "has no effect trace") {
+					t.Errorf("replay of a bundle with no trace: exit %d\n%s", pc, pe)
+				}
+			})
+		}
+	}
+}

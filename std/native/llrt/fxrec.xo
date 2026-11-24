@@ -197,6 +197,39 @@ fn kept_error() -> Str {
 /// started with XO_REPLAY naming a trace that read.
 pub fn replaying() -> Bool { det.built() && mode() == MODE_REPLAY }
 
+/// A replay file's trace text and, for a crash bundle (a JSON object
+/// with a "kind"; crashbundle.xo), the crash it ends in as its replay
+/// says it (`fault: XO-F004: index 5 out of range ... at main.xo:3:7`,
+/// `error: ...`); "" for a .xotrace. A bundle without a trace ends the
+/// process with status 3, as replay.go refuses one.
+fn trace_text(src: Str, path: Str) -> (Str, Str) {
+  if !src.starts_with("{\n") {
+    return (src, "")
+  }
+  let ms = fxtrace.members(src) ?? []
+  let kind = fxtrace.unquote(fxtrace.member(ms, "kind"))
+  if kind.is_empty() {
+    return (src, "")
+  }
+  let lines = fxtrace.elements(fxtrace.member(ms, "trace")) ?? []
+  if lines.is_empty() {
+    die("xo replay: ${path} has no effect trace: the run was not recorded (xo run --record) and kept no ring buffer (XO_RING=N)\n")
+  }
+  var crash = ""
+  if kind == "fault" {
+    let code = fxtrace.unquote(fxtrace.member(ms, "code"))
+    let msg = fxtrace.unquote(fxtrace.member(ms, "fault"))
+    crash = "fault: ${if code.is_empty() { "" } else { "${code}: " }}${msg} at ${fxtrace.unquote(fxtrace.member(ms, "location"))}"
+  } else {
+    crash = "error: ${fxtrace.unquote(fxtrace.member(ms, "error"))}"
+  }
+  var out = ""
+  for l in lines {
+    out = out + l + "\n"
+  }
+  (out, crash)
+}
+
 /// Starts a replay when XO_REPLAY names a trace. One that does not
 /// read ends the process with status 3, as a divergence does.
 fn start_replay() {
@@ -210,7 +243,7 @@ fn start_replay() {
   if l.len() == 0 {
     die("xo replay: ${path} does not open\n")
   }
-  let text0 = l[0].to_str() ?? ""
+  let (text0, crash) = trace_text(l[0].to_str() ?? "", path)
   if text0.split("\n")[0].contains(fxtrace.NOT_REDACTED) {
     stdio.eprint_real("xo replay: warning: ${path} was not finished by its recording (a killed run?): a value the program wraps in Secret[T] may be in it unredacted\n")
   }
@@ -236,7 +269,8 @@ fn start_replay() {
       break
     }
   }
-  let m = [name, tr.end, timers]
+  // the crash a bundle ends in, as its replay says it ("" for a trace)
+  let m = [name, tr.end, timers, crash, ""]
   let ma = rt.obj_addr(m)
   rc.inc(ma)
   rt.mem_store(rt.static_word(W_META), 0, ma, 8)
@@ -1205,6 +1239,64 @@ fn picked_rec() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 /// How many scheduling decisions a replay has made.
 fn picked() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 
+/// The effect trace a crash bundle carries (crashbundle.xo, core 11.2;
+/// task #738 stage 2): when the run is recorded, the trace file's lines
+/// so far, redacted as finish leaves the file, then the end with the
+/// exit status code and the error main returned; empty when it is not.
+/// The recording goes on (finish ends it after the bundle).
+pub fn bundle_trace(code: Int) -> List[Str] {
+  if !recording() {
+    return []
+  }
+  flush_picks()
+  let f = kept(rt.static_word(W_FILE))
+  if f.is_empty() {
+    return []
+  }
+  let got = sysio.fs_read(f[0])
+  if got.len() == 0 {
+    return []
+  }
+  let secrets = kept(rt.static_word(W_SECRETS))
+  var head: List[Str] = []
+  var notes: List[Str] = []
+  var rest: List[Str] = []
+  for line in (got[0].to_str() ?? "").split("\n") {
+    if line.is_empty() {
+      continue
+    }
+    if head.is_empty() {
+      head.push(redact(line.replace(fxtrace.NOT_REDACTED, fxtrace.REDACTED.trim()), secrets))
+    } else if line.starts_with("{\"secret\":") {
+      notes.push(line)
+    } else {
+      rest.push(redact(line, secrets))
+    }
+  }
+  for l in notes {
+    head.push(l)
+  }
+  for l in rest {
+    head.push(l)
+  }
+  head.push(fxtrace.end_line(code, kept_error()))
+  head
+}
+
+/// A fault in a replay (crashbundle.xo on_fault, which writes no bundle
+/// then): its text as a bundle's replay says it, kept for finish_replay.
+pub fn replay_fault(desc: Str) {
+  if !replaying() {
+    return
+  }
+  var m = meta()
+  while m.len() < 5 {
+    m.push("")
+  }
+  m[4] = desc
+  keep(rt.static_word(W_META), m)
+}
+
 /// Ends the recording (process.xo exit and entry.xo finish, through
 /// cabi.xo): the picks, the end with the exit status and the error's
 /// text, and the file closed. Once.
@@ -1267,6 +1359,19 @@ fn finish_replay(code: Int) {
     diverge("the program ended after ${picked()} scheduling decisions; the recording made ${picks.len() / 3}")
   }
   let sched = if picks.is_empty() { "" } else { ", ${picks.len() / 3} scheduling decisions" }
+  // a crash bundle's replay: the same fault or error (replay.go
+  // sameFailure), said as replay.go says it
+  let crash = meta().get(3) ?? ""
+  if !crash.is_empty() {
+    let fault = meta().get(4) ?? ""
+    let got = if !fault.is_empty() { fault } else if !e.is_empty() { "error: ${e}" } else { "" }
+    if got != crash {
+      set_mode(MODE_REPLAY)
+      diverge("the program ended with ${if got.is_empty() { "no crash" } else { got }}, exit status ${code}; the recording ended with ${crash}")
+    }
+    stdio.eprint_real("xo replay: reproduced the crash: ${got}, exit status ${code} (${i} effects${sched})\n")
+    return
+  }
   stdio.eprint_real("xo replay: identical run: ${how}exit status ${code} (${i} effects${sched})\n")
 }
 

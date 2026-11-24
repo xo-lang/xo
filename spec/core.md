@@ -4170,9 +4170,15 @@ and which `xo clean -cache` does not empty. Native builds on Linux and
 macOS **[in progress, task #738]** write the bundle for a fault reaching
 `main` and an error from `main`: the same file name, place and stderr
 line, and the keys `args`, `kind`, `error` and `frames` or `fault`,
-`code`, `location`, `detail` and `stack`, `target` and `time`; the task
-tree, the build record, the effect trace and an isolated server fault's
-bundle are not written there yet, nor any bundle on Windows or WASI.
+`code`, `location`, `detail` and `stack`, `target` and `time`, and for
+a recorded run (11.3, `XO_RECORD`) `trace`: the trace's lines up to the
+crash, redacted, and its end, so `xo replay FILE.xocrash` (or
+`XO_REPLAY=FILE.xocrash`) replays to the same crash and ends with `xo
+replay: reproduced the crash: fault: CODE: TEXT at FILE:LINE:COL, exit
+status 70 (K effects)` (`error: TEXT, exit status 1` for an error), or
+diverges with status 3; a bundle with no trace is refused with status 3.
+The task tree, the ring buffers (`XO_RING`), an isolated server fault's
+bundle and any bundle on Windows or WASI are not written there yet.
 
 ### 11.3 Record and replay [P2]
 
@@ -4289,9 +4295,9 @@ call and its result, plus scheduler decisions.
   on (its interfaces and addresses, host name, paths, a command's
   output): treat it as that machine's data. With no backend given a recording
   is native on linux and darwin and the Go backend's elsewhere
-  (decision 0350 stage 5); a native program's crash bundle holds no
-  effect trace yet (11.2): `--backend=go --record` records with the Go
-  backend.
+  (decision 0350 stage 5); a native recording's crash bundle holds its
+  effect trace (11.2), but a native run keeps no ring buffers
+  (`XO_RING`) yet: `--backend=go` keeps them.
 - Calls into C (`use c`, 4.5) are recorded at the boundary in a native
   recording (decision 0093): a call whose arguments and results are boundary values
   (integers, Bools, floats, text, bytes, a struct of those as the

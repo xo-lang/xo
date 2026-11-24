@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Feature (native backends; task #738 stage 2, core 11.2 and 11.3): a recorded native run (`xo run --record`, `XO_RECORD`) that crashes writes its effect trace into the crash bundle, and `xo replay FILE.xocrash` replays a native bundle to the same crash, ending with `xo replay: reproduced the crash: ...` as the Go backend's replay does; a bundle of a run that was not recorded is refused with status 3. XO_RING's ring buffers are still the Go backend's.
 - Faster (std/region; task #788): `u16_le` to `f64_le` read a value in place from its mapped piece instead of through a `bytes` view and `binary`; host 1 `xo bench --ab` of bench/perf/region scalar: 0.573 of the time before.
 - Faster (std/float16; task #788): `bf16_bits` rounds a normal value with integer steps on its bits; host 1 `xo bench --ab` of bench/perf/float16 bf16_narrow: 0.912 of the time before.
 - Changed (std/adler32, std/deque tests; decision 0764 stage D, task #816): their fuzz harnesses are property tests in the module (`xo test --std-module=adler32 --fuzz --ref`, `--std-module=deque --fuzz`); the Go harnesses internal/stdtest/adler32fuzz_test.go and dequefuzz_test.go are removed and their corpora frozen.
