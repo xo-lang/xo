@@ -141,7 +141,7 @@ var harnesses = map[string][]harness{
 	"toml":         {{"std/toml_test.xo", ""}},
 	"regexp":       {{"std/regexp_test.xo", ""}},
 	"template":     {{"std/template_test.xo", ""}},
-	"xmlcodec":     {{"TestXmlcodecFuzz", "XO_XMLCODECFUZZ"}},
+	"xmlcodec":     {{"std/xmlcodec_test.xo", ""}, {"std/testing_test.xo", ""}},
 	"log":          {{"std/testing_test.xo", ""}},
 	"tabwriter":    {{"std/tabwriter_test.xo", ""}},
 	"textproto":    {{"TestTextprotoFuzz", "XO_TEXTPROTOFUZZ"}},

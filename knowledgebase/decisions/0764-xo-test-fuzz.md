@@ -796,6 +796,26 @@ long, with hostile values, and keeps what fails.
   printf's MISSING) failed it at cases 397, 204, 269, 44, 1214, 613 and
   133 of 3,000. templatefuzz_test.go and the generator are removed, the
   corpus frozen.
+
+  Stage F, xmlcodec (2026-11-24, task #816): std/xmlcodec_test.xo's
+  property test draws what scripts/stdcorpus/xmlcodec.go generated
+  (documents for parse_root, attr_of and direct_text, build rows of
+  paths, leaves, character data and comments, checked against the
+  Writer too, strings for int_of, float_of and bool_of, floats for
+  float_text, the hostile numbers and depths). derive Xml cannot be
+  tested inside std/xmlcodec (the code derive generates imports it back,
+  XO0604), so std/testing_test.xo's second test draws xmlderive.go's
+  XBasic documents, cut or hostile, for decode and encode_value; a
+  document Go's Decoder rejects is kind derive_bad (the syntax error
+  wins, std.md 34). Both ask internal/goref/xmlcodec (new). Planted bugs
+  (the printer's parent stack trimmed to one, leaf text not escaped,
+  "True" refused, the digit 9 refused, float_text's ".0" kept, prefixed
+  attributes skipped, direct text trimmed) failed the helpers test at
+  cases 8, 8, 1089, 45, 1, 98 and 110 of 3,000, and the derive test at
+  151, 3, 4 and 4 for the four it reaches. xmlcodecfuzz_test.go and the
+  xmlcodec, xmlderive and xml generators are removed (the xml decoder
+  part was ported in the xml stage; xoFloat moves to strconv.go), both
+  corpora frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -907,7 +927,7 @@ counts in its own row above):
 | wsfuzz | 571 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | x509fuzz | 598 | Go ref | Go package crypto/ecdsa, crypto/ed25519, crypto/elliptic, crypto/rsa, crypto/x509, crypto/x509/pkix, encoding/asn1, encoding/pem, math/big, net, net/netip, net/url | F |
 | xmlfuzz | 372 | Go ref | Go package encoding/xml | F (done) |
-| xmlcodecfuzz | 52 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| xmlcodecfuzz | 52 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | yamlfuzz | 40 | Go ref | oracle program yamloracle (scripts/stdcorpus) shrinks to a reference program | G |
 | gofuzz | 389 | Go backend | std/go is Go backend only (0248): stays with the Go backend | none (ends with std/go) |
 

@@ -480,3 +480,13 @@ test "an Int displays as Go's FormatInt(n, 10)" {
 `)
 	return o.String()
 }
+
+// xoFloat is Xo's text of a Float: Go's shortest 'g' text, with ".0" when
+// it reads as an integer.
+func xoFloat(f float64) string {
+	s := strconv.FormatFloat(f, 'g', -1, 64)
+	if !strings.ContainsAny(s, ".eEIN") {
+		s += ".0"
+	}
+	return s
+}

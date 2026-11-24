@@ -12,6 +12,7 @@ use std/task
 use std/time
 use std/url
 use std/x509
+use std/xml
 
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
@@ -2393,4 +2394,156 @@ test "std/big's BigInt is Go's math/big" for g: Gen {
   } else {
     bg_op(g)
   }
+}
+
+// derive Xml against Go (decision 0764 stage F): the property test draws
+// the XBasic documents the removed scripts/stdcorpus/xmlderive.go
+// generated (fields in any order, repeated, missing and unknown, comments,
+// CDATA, bad values, cuts, the hostile dictionary's numbers) and asks
+// internal/goref/xmlcodec for Go's Unmarshal, Marshal and MarshalIndent.
+// It lives here because the code derive Xml generates imports
+// std/xmlcodec, so std/xmlcodec's own tests cannot derive it.
+
+struct XInner {
+  name: Str
+  n xml "n,attr": Int
+} derive Xml
+
+struct XBasic {
+  id xml "id,attr": Int
+  title: Str
+  score: Float
+  ok: Bool
+  note xml "note,omitempty": Str?
+  tags xml "tags>tag": List[Str]
+  count xml "count,omitempty": Int
+  lang xml "lang,attr,omitempty": Str
+  inner: XInner
+  items xml "item": List[XInner]
+  opt: XInner?
+  skip xml "-": Str
+  text xml ",chardata": Str
+} derive Xml
+
+fn xd_inner(v: XInner) -> Str { "I{${v.name.quote()} ${v.n}}" }
+
+fn xd_show(v: XBasic) -> Str {
+  let note = match v.note {
+    Some(s) => s.quote()
+    None => "nil"
+  }
+  let opt = match v.opt {
+    Some(i) => xd_inner(i)
+    None => "nil"
+  }
+  let tags = v.tags.map(fn(t) { t.quote() }).join(",")
+  let items = v.items.map(xd_inner).join(",")
+  "B{id=${v.id} title=${v.title.quote()} score=${v.score} ok=${v.ok} note=${note} tags=[${tags}] count=${v.count} lang=${v.lang.quote()} inner=${xd_inner(v.inner)} items=[${items}] opt=${opt} skip=${v.skip.quote()} text=${v.text.quote()}}"
+}
+
+fn xd_inner_doc(g: Gen, name: Str) -> Str {
+  var s = "<" + name
+  if !g.chance(4) {
+    s = s + " n=" + g.pick(["\"1\"", "\"22\"", "\"x\"", "\"\"", "\" 3 \"", "\"99999999999999999999\""])
+  }
+  s = s + ">"
+  if !g.chance(4) {
+    s = s + "<name>" + g.pick(["ann", "bo&lt;b", "", "é日", " sp "]) + "</name>"
+  }
+  s + "</" + name + ">"
+}
+
+/// An XBasic document: fields in a random order, repeated, missing,
+/// unknown, with comments, CDATA and bad values; one in twenty holds the
+/// hostile dictionary's numbers.
+fn xd_doc(g: Gen) -> Str {
+  if g.chance(20) {
+    var ns: List[Str] = hostile_ints().map(fn(v) { "${v}" })
+    ns = ns + hostile_digits()
+    return "<XBasic id=\"" + g.pick(ns) + "\"><count>" + g.pick(ns) + "</count><score>" + g.pick(ns) + "</score><title>t</title></XBasic>"
+  }
+  let root = g.pick(["XBasic", "XBasic", "XBasic", "Other"])
+  var b = "<" + root
+  if !g.chance(3) {
+    b = b + " id=" + g.pick(["\"7\"", "\"-3\"", "' 12 '", "\"\"", "\"abc\"", "\"99999999999999999999\"", "\"1.5\"", "\"0\""])
+  }
+  if g.chance(3) {
+    b = b + " lang=" + g.pick(["\"en\"", "\"\"", "'fr'", "\"a&amp;b\""])
+  }
+  if g.chance(6) {
+    b = b + " extra=\"x\""
+  }
+  b = b + ">"
+  for _ in 0..g.int_in(0, 11) {
+    let k = g.int_in(0, 13)
+    if k == 0 {
+      b = b + "<title>" + g.pick(["Hello", "a &amp; b", "", "<![CDATA[<raw>]]>", "x<!-- c -->y", "é", "t<b>nested</b>u"]) + "</title>"
+    } else if k == 1 {
+      b = b + "<score>" + g.pick(["1.5", "2", "-0.25", "1e3", "abc", "", " 3 ", "0.1", "1e400", "NaN", "-Inf"]) + "</score>"
+    } else if k == 2 {
+      b = b + "<ok>" + g.pick(["true", "false", "1", "0", "t", "", "yes", " TRUE ", "True", "False", "F"]) + "</ok>"
+    } else if k == 3 {
+      b = b + "<note>" + g.pick(["n", "", "a&lt;b"]) + "</note>"
+    } else if k == 4 {
+      b = b + "<tags>"
+      for _ in 0..g.int_in(0, 3) {
+        b = b + "<tag>" + g.pick(["x", "y", "", "z&amp;"]) + "</tag>"
+      }
+      b = b + "</tags>"
+    } else if k == 5 {
+      b = b + "<count>" + g.pick(["5", "0", "-1", "z", ""]) + "</count>"
+    } else if k == 6 {
+      b = b + xd_inner_doc(g, "inner")
+    } else if k == 7 {
+      b = b + xd_inner_doc(g, "item")
+    } else if k == 8 {
+      b = b + xd_inner_doc(g, "opt")
+    } else if k == 9 {
+      b = b + "<skip>ignored</skip>"
+    } else if k == 10 {
+      b = b + g.pick(["text", " ", "\n  ", "a &amp; b", "<![CDATA[cd]]>"])
+    } else if k == 11 {
+      b = b + g.pick(["<!-- c -->", "<?pi x?>", "<unknown a=\"1\"><deep/></unknown>"])
+    } else if k == 12 {
+      b = b + "<tags><tag>" + g.pick(["p", "q"]) + "</tag></tags>"
+    } else {
+      b = b + "<title/>"
+    }
+  }
+  if !g.chance(30) {
+    b = b + "</" + root + ">"
+  }
+  if g.chance(25) {
+    let bs = b.bytes()
+    return bs[..g.int_in(0, bs.len() - 1)].to_str_lossy()
+  }
+  b
+}
+
+test "derive Xml decodes and encodes as Go's Unmarshal and Marshal" for g: Gen {
+  reference("xmlcodec")
+  let doc = xd_doc(g)
+  let got = match xml.decode[XBasic](doc) {
+    Ok(v) => {
+      let m = match xml.encode_value(v) {
+        Ok(s) => s
+        Err(e) => "err ${e}"
+      }
+      let mi = match xml.encode_value(v, indent: "  ") {
+        Ok(s) => s
+        Err(e) => "err ${e}"
+      }
+      "ok ${xd_show(v)}\u{0}${m}\u{0}${mi}"
+    }
+    Err(e) => "err ${e}\u{0}\u{0}"
+  }
+  // Go decodes while it reads, so a value error before a later syntax
+  // error wins there; std reads the document first and the syntax error
+  // wins (spec std 34): a document the strict decoder refuses asks for
+  // the decoder's first error when Go's Unmarshal fails on a value
+  let kind = match xml.tokens(doc) {
+    Ok(_) => "derive"
+    Err(_) => "derive_bad"
+  }
+  g.expect(kind, doc.bytes(), got.bytes().to_hex())
 }

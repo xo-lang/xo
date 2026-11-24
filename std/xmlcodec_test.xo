@@ -5,6 +5,7 @@
 // (build and Writer), Unmarshal's root, depth limit, attribute and
 // character data lookups, the strconv texts of int_of, float_of, bool_of
 // and float_text, and many tasks building at once.
+use std/testing
 use std/xml
 
 // Go: struct t {ID attr; A p>a; B p>b; chardata; C p>q>c; D r>d;
@@ -133,4 +134,392 @@ test "many tasks build and write at once" {
     total
   }
   expect(n) == 1600
+}
+
+// xmlcodec's helpers against Go (decision 0764 stage F): the property
+// test draws what the removed scripts/stdcorpus/xmlcodec.go generated
+// (documents for parse_root, attr_of, direct_text and the number and
+// boolean readers, build rows of paths, leaves, character data and
+// comments, strings and floats for int_of, float_of, bool_of and
+// float_text, the hostile dictionary's numbers and depths) and asks
+// internal/goref/xmlcodec for Go's encoding/xml and strconv answers.
+// With std/testing_test.xo's derive Xml test it replaces
+// internal/stdtest/xmlcodecfuzz_test.go; the frozen corpora in
+// internal/stdtest/testdata/corpus/xmlcodec and xml still run in
+// TestStdCorpora.
+
+const XC_FIXED: List[Str] = [
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?><b x:y=\"&lt;\"><![CDATA[x<b xmlns:ns= x:y=&lt;>]]></b><ns:el xmlns:ns='v'><xml:lang></x></xml:lang><?xml version=\"1.0\"?></ns:el></b> <x/>",
+  "<a/><b><c></d></b>",
+  "<a/>text<b></c>",
+  "<root id=\"7\" class=\"a&amp;b\">text</root>",
+  "<r><a><b>deep</b></a><a/><empty></empty></r>",
+  "<r>a &amp; b &lt;x&gt; &#233; &quot;q&quot; &apos;p&apos;</r>",
+  "<r><!-- c -->x<!-- d --></r>",
+  "<r><![CDATA[<raw> & ]]></r>",
+  "<ns:r xmlns:ns=\"urn:x\" ns:id=\"1\"><ns:c>x</ns:c></ns:r>",
+  "<v> 42 </v>",
+  "<v>-3</v>",
+  "<v>1e3</v>",
+  "<v>0.1</v>",
+  "<v>99999999999999999999</v>",
+  "<b>true</b>",
+  "<b> FALSE </b>",
+  "<b>1</b>",
+  "<b>yes</b>",
+  "<r/>",
+  "<r id=\"1\" id=\"2\">x</r>",
+  "<r a=\"&#x42;\">&#x1F600;</r>",
+  "<r>line1\nline2</r>",
+  "<r>",
+  "<r></x>",
+  "<r a=1>",
+  "<r>&bogus;</r>",
+  "<a/><b/>",
+  "<r>text</r>tail",
+  "text",
+  "",
+  "<!-- c -->",
+  "<?pi x?>",
+  "<!DOCTYPE html>",
+  "\n",
+]
+
+fn xc_name(g: testing.Gen) -> Str {
+  if g.chance(12) {
+    return g.pick(["1bad", "", "a b", "xmlns", "p:q:r"])
+  }
+  g.pick(["a", "b", "item", "x:y", "ns:el", "p:q", "Root", "é", "_n", "a.b-c", "xml:lang", "list", "row"])
+}
+
+/// An element of up to depth levels below it: attributes in every quote,
+/// entities, character references, comments, CDATA, processing
+/// instructions, stray markup and a mismatched end tag one time in 25.
+fn xc_elem(g: testing.Gen, depth: Int) -> Str {
+  let name = xc_name(g)
+  var b = "<" + name
+  for _ in 0..g.int_in(0, 2) {
+    let an = g.pick(["id", "x:y", "xmlns", "xmlns:x", "xmlns:ns", "xmlns:p", "a", "b", "class", "id", "xml:lang"])
+    let q = g.pick(["\"", "\"", "\"", "'", "'", "\"", "\"", "\"", "\"", ""])
+    var v = g.pick(["1", "http://e.com/ns", "urn:x", "a&amp;b", "&lt;", "x\ty\nz", "", "é", "&#65;", "&#x42;", "v", "2", "http://e.com/ns"])
+    if g.chance(10) {
+      v = g.pick(["a&b", "&#xZZ;", "&nbsp;", "a\"b", "a<b"])
+    }
+    b = b + " " + an + "=" + q + v + q
+  }
+  let shape = g.int_in(0, 5)
+  if shape == 0 {
+    return b + "/>"
+  }
+  if shape == 1 {
+    return b + " />"
+  }
+  b = b + ">"
+  for _ in 0..g.int_in(0, 3) {
+    let k = g.int_in(0, 9)
+    if k < 3 {
+      b = b + g.pick(["text", " ", "\n  ", "a &amp; b", "&lt;x&gt;", "&quot;&apos;", "&#233;", "&#x1F600;", "é日", "\r\n", "word", "]]>", " 42 ", "-7", "1.5e3", "true", "1_000"])
+      if g.chance(12) {
+        b = b + g.pick(["&bogus;", "a & b", "&#0;", "&nbsp;"])
+      }
+    } else if k < 6 && depth > 0 {
+      b = b + xc_elem(g, depth - 1)
+    } else if k == 6 {
+      b = b + g.pick(["<!-- c -->", "<!---->", "<!-- a--b -->", "<!-- x -- -->"])
+    } else if k == 7 {
+      b = b + g.pick(["<![CDATA[<raw> & ]]>", "<![CDATA[]]>", "<![CDATA[a]]b]]>", "<![CDATA[x", "<![CDATA[ 12 ]]>"])
+    } else if k == 8 {
+      b = b + g.pick(["<?pi data?>", "<?target?>", "<?xml-stylesheet href='a'?>", "<?xml version=\"1.0\"?>"])
+    } else if g.chance(3) {
+      b = b + g.pick(["<br>", "</x>", "<", "&", "<p>unclosed"])
+    }
+  }
+  if g.chance(25) {
+    return b + "</" + xc_name(g) + ">"
+  }
+  b + "</" + name + ">"
+}
+
+/// The hostile documents: nesting a thousand deep, a long attribute run,
+/// and the digit runs as attribute values and text.
+fn xc_hostile_doc(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 5)
+  if k == 0 {
+    return "<r>" + testing.hostile_nest("<a>", "</a>", testing.hostile_depths()[0]) + "</r>"
+  }
+  if k == 1 {
+    return "<r id=\"" + "9".repeat(testing.hostile_depths()[1]) + "\"/>"
+  }
+  let s = g.pick(testing.hostile_digits())
+  "<r id=\"" + s + "\" x=\"" + s + "\">" + s + "</r>"
+}
+
+fn xc_doc(g: testing.Gen) -> Str {
+  if g.chance(8) {
+    return g.pick(XC_FIXED)
+  }
+  if g.chance(40) {
+    return xc_hostile_doc(g)
+  }
+  var s = ""
+  if g.chance(3) {
+    s = g.pick(["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<?xml version=\"1.0\"?>\n", "<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<!DOCTYPE html>\n", "<!-- head -->", "<?xml version=\"1.1\"?>", "<?xml version=\"1.0\" encoding=\"latin1\"?>"])
+  }
+  s = s + xc_elem(g, 3)
+  if g.chance(5) {
+    s = s + g.pick(["\n", " <x/>", "tail", "<!-- t -->"])
+  }
+  if g.chance(12) && !s.is_empty() {
+    let b = s.bytes()
+    return b[..g.int_in(0, b.len() - 1)].to_str_lossy()
+  }
+  s
+}
+
+fn xc_err(e: xml.XmlErr) -> Str { "err ${e.line} ${e.msg}" }
+
+fn xc_opt(v: Str?) -> Str {
+  match v {
+    Some(s) => "some:${s}"
+    None => "none"
+  }
+}
+
+fn xc_parse3(s: Str) -> Str {
+  let i = match int_of(s) {
+    Ok(n) => "ok ${n}"
+    Err(e) => "err ${e.msg}"
+  }
+  let f = match float_of(s) {
+    Ok(x) => "ok ${float_text(x)}"
+    Err(e) => "err ${e.msg}"
+  }
+  let b = match bool_of(s) {
+    Ok(v) => "ok ${v}"
+    Err(e) => "err ${e.msg}"
+  }
+  "i=${i} f=${f} b=${b}"
+}
+
+/// parse_root's element encoded with two-space indent (or the error),
+/// attr_of for id, class, lang and x, direct_text, and the number and
+/// boolean readers of that text, NUL separated.
+fn xc_root(doc: Str) -> Str {
+  let r = parse_root(doc)
+  let root = match r {
+    Ok(e) => match e.encode(indent: "  ") {
+      Ok(s) => "ok ${s}"
+      Err(x) => xc_err(x)
+    }
+    Err(x) => xc_err(x)
+  }
+  match r {
+    Ok(e) => {
+      let attrs = ["id", "class", "lang", "x"].map(fn(n) { "${n}=${xc_opt(attr_of(e, n))}" }).join(" ")
+      let d = direct_text(e)
+      "${root}\u{0}${attrs}\u{0}${d}\u{0}${xc_parse3(d)}"
+    }
+    Err(..) => "${root}\u{0}\u{0}\u{0}"
+  }
+}
+
+fn xc_nm(n: xml.Name) -> Str { "${n.space}:${n.local}" }
+
+fn xc_tok(t: xml.Token) -> Str {
+  match t {
+    xml.Token.Start(name, attrs) => "S(${xc_nm(name)}[${attrs.map(fn(a) { "${xc_nm(a.name)}=${a.value}" }).join(",")}])"
+    xml.Token.End(name) => "E(${xc_nm(name)})"
+    xml.Token.Text(s) => "T(${s})"
+    xml.Token.Comment(s) => "C(${s})"
+    xml.Token.ProcInst(target, inst) => "P(${target},${inst})"
+    xml.Token.Directive(s) => "D(${s})"
+  }
+}
+
+/// build's element encoded without indent and read back as tokens.
+fn xc_built(e: xml.Element) -> Str {
+  match e.encode() {
+    Ok(s) => match xml.tokens(s) {
+      Ok(ts) => ts.map(xc_tok).join(" ")
+      Err(x) => xc_err(x)
+    }
+    Err(x) => xc_err(x)
+  }
+}
+
+const XC_PATHS: List[List[Str]] = [[], ["a"], ["a", "b"], ["a", "b", "c"], ["x"], ["x", "y"], ["a", "z"]]
+
+fn xc_text(g: testing.Gen) -> Str { g.pick(["", "hi", "a & b", "<x>", "é日", "\n  ", "a\"b", "]]>", "x\ty", "\r", "--"]) }
+
+/// A build row: the root, its attributes, and pieces whose parents share
+/// and drop prefixes, with leaves, character data and comments between.
+fn xc_row(g: testing.Gen) -> (Str, List[(Str, Str)], List[Piece]) {
+  if g.chance(10) {
+    return g.pick(xc_fixed_rows())
+  }
+  let root = g.pick(["Root", "r", "a.b-c"])
+  var attrs: List[(Str, Str)] = []
+  for _ in 0..g.int_in(0, 2) {
+    attrs.push((g.pick(["id", "class", "x"]), g.pick(["7", "a&amp;b", "", "a\"b", "é", "<\t\n>"])))
+  }
+  var ps: List[Piece] = []
+  for _ in 0..g.int_in(1, 8) {
+    let k = g.int_in(0, 11)
+    if k < 5 {
+      ps.push(open_path(g.pick(XC_PATHS)))
+    } else if k < 11 {
+      ps.push(leaf(g.pick(XC_PATHS), g.pick(["v", "w", "text", "a.b-c", "é", "item"]), xc_text(g)))
+    } else if g.bool() {
+      ps.push(chardata(xc_text(g)))
+    } else {
+      ps.push(comment(g.pick(["c", " ", "two words", "-->", "a-->b"])))
+    }
+  }
+  (root, attrs, ps)
+}
+
+fn xc_fixed_rows() -> List[(Str, List[(Str, Str)], List[Piece])] {
+  [
+    ("r", [("id", "7")], [leaf(["a"], "b", "t")]),
+    ("r", [], [chardata("lead"), leaf([], "v", "x"), chardata("a & b")]),
+    ("r", [], [comment("-->")]),
+    ("r", [], [comment("two words")]),
+    ("r", [("a", "x\"y&z<"), ("b", "é")], [leaf(["p", "q"], "v", "<&>"), leaf(["p"], "w", ""), leaf(["p", "q"], "v", "again")]),
+    ("r", [], [open_path(["a", "b"]), open_path(["a"]), leaf(["a", "b"], "v", "deep")]),
+  ]
+}
+
+/// The row as the reference reads it: NUL separated fields, the counts
+/// before the lists.
+fn xc_row_input(root: Str, attrs: List[(Str, Str)], ps: List[Piece]) -> Str {
+  var f: List[Str] = [root, "${attrs.len()}"]
+  for (n, v) in attrs {
+    f.push(n)
+    f.push(v)
+  }
+  for p in ps {
+    f.push("${p.kind}")
+    f.push("${p.parents.len()}")
+    for x in p.parents {
+      f.push(x)
+    }
+    f.push(p.name)
+    f.push(p.text)
+  }
+  f.join("\u{0}")
+}
+
+/// A text for int_of, float_of and bool_of: a listed shape, the hostile
+/// dictionary's numbers, or pieces of numbers run together.
+fn xc_num_text(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 5)
+  if k == 0 {
+    return g.pick(xc_strings())
+  }
+  if k == 1 {
+    let h = g.int_in(0, 3)
+    if h == 0 {
+      return "${g.pick(testing.hostile_ints())}"
+    }
+    if h == 1 {
+      return "${UInt64.from_bits(g.pick(testing.hostile_uints()))}"
+    }
+    if h == 2 {
+      return g.pick(testing.hostile_digits())
+    }
+    return "0x" + g.pick(testing.hostile_hex())
+  }
+  var s = ""
+  for _ in 0..g.int_in(1, 6) {
+    s = s + g.pick(["0", "1", "7", "9", "12", "-", "+", ".", "e", "E", "_", "x", "p", "inf", "Inf", "nan", "NaN", " ", "a", "1e308", "\t", "\u{85}", "\u{a0}", "t", "F", "rue", "alse", "True", "False", "TRUE", "f"])
+  }
+  s
+}
+
+fn xc_strings() -> List[Str] {
+  [
+    "", " ", "\t\n", "12", " 42 ", "-3", "+3", "007", "-0", "0",
+    "1_000", "12a", "abc", "1.5", "0x10", "١٢",
+    "9223372036854775807", "-9223372036854775808", "9223372036854775808",
+    "-9223372036854775809", "99999999999999999999", "123456789012345678",
+    "1e3", "0.1", ".5", "5.", "1e-400", "Inf", "NaN",
+    "infinity", "+Inf", "-Inf", "0x1p-2", "1,5", "1 000",
+    "1e308", "1e309", "-1e309", " 1e309 ", "1.7976931348623157e308",
+    "1.7976931348623159e308", "1e-309", "1e100000", "1e-100000",
+    "0x1p1023", "0x1p1024", "0x1.fffffffffffff8p1023", "9".repeat(400),
+    "0.1" + "0".repeat(320) + "1",
+    "1e999999999999999999999", "-1e999999999999999999999",
+    "1e-999999999999999999999", "0x1p99999999999999999999",
+    "1__0", "1_", "_1", "1_.5", "1._5", "1_0.5", "1e", "1e+", "1e-",
+    "1e_1", "1e1_", "1e1_0", "1E+3", "0x", "0x1", "0X1P", "0x1p", "0x1p+",
+    "0x_1p0", "0x1.8p1", "0x1P-2", "0x1p1_0", "infinityy", "in", "nana",
+    "-nan", "+nan", "1e309x", "++1", "1.2.3", "1e 3", "nan(1)",
+    "true", "TRUE", " True ", "t", "T", "1", "0", "yes", "false", "F",
+    "FALSE", "TRUEs", "2", "\r\n7\r\n", "１２", "18446744073709551615",
+  ]
+}
+
+/// A Float for float_text: the listed edges, any bits, or a short
+/// decimal.
+fn xc_float(g: testing.Gen) -> Float {
+  let k = g.int_in(0, 3)
+  if k == 0 {
+    return g.pick([0.0, 1.0, -1.0, 1.5, 2.25, -0.5, 100.0, 1234567.0, 1e6, 1e21, 1e-7, 0.1, 1.0 / 3.0, 123456789.5, 3.0, 2e-10, 1.7976931348623157e308, 5e-324, Float.from_bits(Int.min), 1e20, 1e-5, 42.0])
+  }
+  if k == 1 {
+    return Float.from_bits(g.int())
+  }
+  Float(g.int_in(-1000000, 1000000)) / g.pick([1.0, 10.0, 1000.0, 1e7, 1e21])
+}
+
+test "std/xmlcodec's helpers are Go's encoding/xml and strconv" for g: testing.Gen {
+  testing.reference("xmlcodec")
+  let k = g.int_in(0, 9)
+  if k < 4 {
+    let doc = xc_doc(g)
+    g.expect("root", doc.bytes(), xc_root(doc).bytes().to_hex())
+    return
+  }
+  if k < 7 {
+    let (root, attrs, ps) = xc_row(g)
+    let xattrs = attrs.map(fn(a) { attr(a.0, a.1) })
+    let el = build(root, xattrs, ps)
+    g.expect("build", xc_row_input(root, attrs, ps).bytes(), xc_built(el).bytes().to_hex())
+    // a Writer given the same pieces writes the text the tree encodes to
+    var has_comment = false
+    for p in ps {
+      if p.kind == 4 {
+        has_comment = true
+      }
+    }
+    if !has_comment {
+      for indent in ["", "  "] {
+        let want = match el.encode(indent) {
+          Ok(s) => s
+          Err(x) => xc_err(x)
+        }
+        var w = writer(indent)
+        write_start(w, root, xattrs)
+        for p in ps {
+          if p.kind == 0 {
+            write_open(w, p.parents)
+          } else if p.kind == 1 {
+            write_leaf(w, p.parents, p.name, p.text)
+          } else if p.kind == 3 {
+            write_chardata(w, p.text)
+          }
+        }
+        write_end(w, root)
+        expect(written(w)) == want
+      }
+    }
+    return
+  }
+  if k < 9 {
+    let s = xc_num_text(g)
+    g.expect("parse", s.bytes(), xc_parse3(s).bytes().to_hex())
+    return
+  }
+  let f = xc_float(g)
+  g.expect("float", "${f.to_bits()}".bytes(), float_text(f).bytes().to_hex())
 }
