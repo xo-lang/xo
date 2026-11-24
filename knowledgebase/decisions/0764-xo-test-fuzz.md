@@ -516,6 +516,20 @@ long, with hostile values, and keeps what fails.
   last slot skipped, ENTITY2's search from 1) failed it at cases 856,
   8, 52, 118 and 225 of 3,000. htmlentfuzz_test.go (275 lines) is
   removed, its seed 1 corpus frozen.
+
+  Stage F, heap (2026-11-24, task #816): std/heap_test.xo (new) ports
+  the harness's initial lists (equal keys common, Int's edges one in
+  seven in the widest range) and up to 120 pushes, pops, removes,
+  fixes and peeks, asking internal/goref/heap (new) for Go's answers
+  and final order from heap.Init; a tracked heap given the same
+  operations must report every element's last position as where it
+  is. Planted bugs (from_list's first sift one short, the larger child
+  taken, remove never sifting up, fix never sifting down, the right
+  child read past the end, swap reporting the wrong element) failed it
+  at cases 6, 1, 3, 2, 2 and 1 of 3,000; one, down swapping equal
+  keys, is equivalent (only equal keys trade places, and the skipped
+  sift up would need a child below its parent). heapfuzz_test.go (298
+  lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -579,7 +593,7 @@ counts in its own row above):
 | grpcfuzz | 417 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpchealthfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpcreflectfuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
-| heapfuzz | 298 | Go ref | Go package container/heap | F |
+| heapfuzz | 298 | Go ref | Go package container/heap | F (done) |
 | hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F |
 | htmlfuzz | 224 | Go ref | Go package html | F (done) |
 | htmlentfuzz | 275 | Go ref | Go package html | F (done) |

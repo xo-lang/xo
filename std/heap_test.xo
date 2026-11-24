@@ -1,0 +1,108 @@
+use std/testing
+
+// The Go reference property test (decision 0764 stage F, task #816; it
+// replaces internal/stdtest/heapfuzz_test.go, whose seed 1 cases are the
+// frozen corpus internal/stdtest/testdata/corpus/heapfuzz). Each case is
+// an initial list (empty, short or up to 200 values, from a small range so
+// equal keys are common; in the widest range one value in seven an edge of
+// Int, where an ordering by subtraction overflows) and up to 120
+// operations (push a third of the time or more, pop, remove at an index,
+// fix at an index with a new value, peek). std/heap from from_list must
+// give Go's container/heap values and leave its exact element order; a
+// tracked heap given the same operations must report every element's
+// last position as where it is.
+
+const HP_SPANS: List[Int] = [3, 10, 100, 1048576]
+
+fn hp_value(g: testing.Gen, span: Int) -> Int {
+  if span == 1048576 && g.chance(7) {
+    return g.pick(testing.hostile_ints())
+  }
+  g.int_in(0, span - 1) - span / 4
+}
+
+fn hp_less(a: (Int, Int), b: (Int, Int)) -> Bool { a.0 < b.0 }
+
+fn hp_join(xs: List[Int]) -> Str { xs.map(fn(x: Int) -> Str { "${x}" }).join(" ") }
+
+/// The operations on h: the values pop, remove and peek gave (-999999 for
+/// None), and the final elements; each element carries the id it was
+/// pushed or fixed with.
+fn hp_replay(h0: Heap[(Int, Int)], ops: List[List[Int]]) -> (List[Int], List[(Int, Int)]) {
+  var h = h0
+  var got: List[Int] = []
+  var id = 1000000
+  for op in ops {
+    match op[0] {
+      0 => {
+        h.push((op[1], id))
+        id += 1
+      }
+      1 => got.push(h.pop().map(fn(x: (Int, Int)) -> Int { x.0 }) ?? -999999)
+      2 => got.push(h.remove(op[1]).map(fn(x: (Int, Int)) -> Int { x.0 }) ?? -999998)
+      3 => {
+        h.fix(op[1], (op[2], id))
+        id += 1
+      }
+      _ => got.push(h.peek().map(fn(x: (Int, Int)) -> Int { x.0 }) ?? -999999)
+    }
+  }
+  (got, h.to_list())
+}
+
+test "std/heap's order and answers are Go's container/heap" for g: testing.Gen {
+  testing.reference("heap")
+  let span = g.pick(HP_SPANS)
+  let n = match g.int_in(0, 3) {
+    0 => 0
+    1 => 1 + g.int_in(0, 7)
+    _ => g.int_in(0, 200)
+  }
+  var init: List[(Int, Int)] = []
+  for i in 0..n {
+    init.push((hp_value(g, span), i))
+  }
+  var ops: List[List[Int]] = []
+  var size = n
+  for _ in 0..g.int_in(0, 120) {
+    var code = g.int_in(0, 4)
+    if g.chance(3) {
+      code = 0
+    }
+    if code == 0 {
+      ops.push([0, hp_value(g, span)])
+      size += 1
+    } else if code == 1 || code == 4 {
+      ops.push([code])
+      if code == 1 && size > 0 {
+        size -= 1
+      }
+    } else if size > 0 {
+      let i = g.int_in(0, size - 1)
+      if code == 2 {
+        ops.push([2, i])
+        size -= 1
+      } else {
+        ops.push([3, i, hp_value(g, span)])
+      }
+    }
+  }
+  let (got, end) = hp_replay(from_list(init, hp_less), ops)
+  let ops_s = ops.map(fn(op: List[Int]) -> Str { hp_join(op).replace(" ", ",") }).join(" ")
+  let input = hp_join(init.map(fn(x: (Int, Int)) -> Int { x.0 })) + "\n" + ops_s
+  let mine = hp_join(got) + "|" + hp_join(end.map(fn(x: (Int, Int)) -> Int { x.0 }))
+  g.expect("ops", input.bytes(), mine.bytes().to_hex())
+
+  // a tracked heap, pushed one at a time (so its order differs from
+  // from_list's): every element's last reported position is where it is
+  let at = Mutex[Map[Int, Int]].new({})
+  var h = tracked(hp_less, fn(x: (Int, Int), i: Int) { at.with(fn(var m: Map[Int, Int]) { m[x.1] = i }) })
+  for x in init {
+    h.push(x)
+  }
+  let (tgot, items) = hp_replay(h, ops)
+  for i in 0..items.len() {
+    expect(at.with_read(fn(m: Map[Int, Int]) -> Int { m.get(items[i].1) ?? -1 })) == i
+  }
+  expect(tgot.len()) == got.len()
+}
