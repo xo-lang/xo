@@ -140,7 +140,9 @@
 #            TestFieldGeneratorsInSync for scripts/gen or a file holding a
 #            generated block (its table; "fieldgen", lead, 2026-11-08),
 #            `xo test compiler/...` for a compiler/ .xo change ("xounit",
-#            lead, 2026-11-12),
+#            lead, 2026-11-12), `xo test` of compiler/macho or
+#            compiler/wasm for a change there, outside xo's closure
+#            ("xounitoff", #826),
 #            printing the PUSHQ_RAN
 #            value to push with (XO_GATE_PUSHQ=0 skips them; lead,
 #            2026-11-06)
@@ -1206,7 +1208,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|stdfast|stdwasmnew|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -1865,6 +1867,24 @@ prove_checkall() {
 # hourly.sh ran); a few seconds
 # (no --count=1 since #251: xo's run cache keys on what each test build
 # read, so an unchanged package replays)
+# xounitoff: `xo test` of compiler/macho and compiler/wasm, the ones the
+# change touches (both when none can be told), the compiler packages
+# outside xo's closure (#826)
+prove_xounitoff() {
+  local dirs d bad=""
+  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  dirs=$({ git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -oE '^compiler/(macho|wasm)/' | sort -u | sed 's#/$##')
+  [ -n "$dirs" ] || dirs="compiler/macho compiler/wasm"
+  : >"$logs/xounitoff.txt"
+  for d in $dirs; do
+    "$XO_CLI" test --count=1 "$d" >>"$logs/xounitoff.txt" 2>&1 || bad="$bad $d"
+  done
+  if [ -z "$bad" ]; then
+    echo "xounitoff: $(echo $dirs): $(tail -1 "$logs/xounitoff.txt")"; ran="$ran xounitoff"
+  else
+    failed=1; echo "xounitoff: FAIL in$bad ($logs/xounitoff.txt: $(grep -m1 -- '--- FAIL' "$logs/xounitoff.txt"))"
+  fi
+}
 prove_xounit() {
   if "$XO_CLI" test compiler/... >"$logs/xounit.txt" 2>&1; then
     echo "xounit: $(tail -1 "$logs/xounit.txt")"; ran="$ran xounit"
