@@ -191,6 +191,7 @@ struct XKernels {
   xqmm64h7: Int
   xqmm64h8: Int
   xqmm64ha: Int
+  xqmm64hau: Int
   xcsave: Int
   xqmm64gu: Int
   xqmm64hg: Int
@@ -365,6 +366,7 @@ struct Moe {
   vn8: Int,
   nb2: Int,
   sg8: Int,
+  uq: Int,
   sb8: Int,
   qw: Int,
   // (XO_METAL_CONC, 4 by default: the concurrent encoder's level for
@@ -756,6 +758,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     xqmm64h7: mk_kernel(src, "xqmm64h7")?,
     xqmm64h8: mk_kernel(src, "xqmm64h8")?,
     xqmm64ha: mk_kernel(src, "xqmm64ha")?,
+    xqmm64hau: mk_kernel(src, "xqmm64hau")?,
     xcsave: mk_kernel(src, "xcsave")?,
     xqmm64gu: mk_kernel(src, "xqmm64gu")?,
     xqmm64hg: mk_kernel(src, "xqmm64hg")?,
@@ -936,6 +939,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     vn8: 0,
     nb2: 0,
     sg8: 0,
+    uq: 0,
     sb8: 0,
     qw: 0,
     cc: 4,
@@ -1080,7 +1084,7 @@ fn (m: Moe) vn(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: In
 fn (m: Moe) xprod(mix: Bool, xq: Int, a: Int, w: QP, c: Int, rows: Int, k: Int, prow: Int, tiles: Int, xtw: Int, big: Int, hf: Bool, tf: Bool, bfa: Bool) {
   let ks = m.ks
   if !mix && (m.w2 == 5 || m.w2 == 7 || m.w2 == 8 || m.w2 == 10) && xq == ks.xqmm64hb {
-    let _p = mg.xg_add(if m.w2 == 10 { ks.xqmm64ha } else if m.w2 == 8 { ks.xqmm64h8 } else if m.w2 == 7 { ks.xqmm64h7 } else { ks.xqmm64h5 }, view_of([a, w.w, w.s, w.b, c, m.g_texp, m.g_tot, m.g_off, m.g_cnt]), ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, view_of([u(prow), u(rows), u(k)]))
+    let _p = mg.xg_add(if m.w2 == 10 { if m.uq == 1 { ks.xqmm64hau } else { ks.xqmm64ha } } else if m.w2 == 8 { ks.xqmm64h8 } else if m.w2 == 7 { ks.xqmm64h7 } else { ks.xqmm64h5 }, view_of([a, w.w, w.s, w.b, c, m.g_texp, m.g_tot, m.g_off, m.g_cnt]), ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, view_of([u(prow), u(rows), u(k)]))
     return
   }
   if !mix && m.w2 == 1 && xq == ks.xqmm64hb {
@@ -1931,6 +1935,7 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
@@ -2103,6 +2108,7 @@ fn moe_mm(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
@@ -2206,6 +2212,7 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
@@ -2562,6 +2569,7 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4

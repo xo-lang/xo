@@ -2928,6 +2928,69 @@ kernel void xqmm64ha(device bfloat *a [[buffer(0)]], device const uint *w [[buff
   if (v0) { auto o0 = C.slice(row0 + tn, r0); c0.store(o0); }
   if (v1) { auto o1 = C.slice(row0 + tn, r1); c1.store(o1); }
 }
+// xqmm64hau (XO_MOE_UQ=1, the default; task #861): xqmm64ha with xw_unpackq: a
+// thread's 4 words are one row's, so its scale and bias are read once.
+// The same arithmetic.
+static inline void xw_unpackq(threadgroup ushort *wt, device const uint *w, device const ushort *s,
+                             device const ushort *b, uint wrow0, uint k, uint kk, uint lid) {
+  uint r = lid / 2, wc0 = (lid % 2) * 4;
+  uint grp = (wrow0 + r) * (k / 64) + kk / 64;
+  float sc = bf(s[grp]), bi = bf(b[grp]);
+  uint4 v = *(device const packed_uint4 *)(w + (wrow0 + r) * (k / 8) + kk / 8 + wc0);
+  threadgroup packed_ushort4 *o = (threadgroup packed_ushort4 *)(wt + r * 72 + wc0 * 8);
+  o[0] = ushort4((as_type<uint4>(nib4(v.x) * sc + bi) + 0x8000u) >> 16);
+  o[1] = ushort4((as_type<uint4>(nib4(v.x >> 16) * sc + bi) + 0x8000u) >> 16);
+  o[2] = ushort4((as_type<uint4>(nib4(v.y) * sc + bi) + 0x8000u) >> 16);
+  o[3] = ushort4((as_type<uint4>(nib4(v.y >> 16) * sc + bi) + 0x8000u) >> 16);
+  o[4] = ushort4((as_type<uint4>(nib4(v.z) * sc + bi) + 0x8000u) >> 16);
+  o[5] = ushort4((as_type<uint4>(nib4(v.z >> 16) * sc + bi) + 0x8000u) >> 16);
+  o[6] = ushort4((as_type<uint4>(nib4(v.w) * sc + bi) + 0x8000u) >> 16);
+  o[7] = ushort4((as_type<uint4>(nib4(v.w >> 16) * sc + bi) + 0x8000u) >> 16);
+}
+kernel void xqmm64hau(device bfloat *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                device bfloat *c [[buffer(4)]], device const uint *texp [[buffer(5)]],
+                device const uint *ptot [[buffer(6)]], device const uint *poff [[buffer(7)]],
+                device const uint *cnt [[buffer(8)]], constant uint *p [[buffer(30)]],
+                uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]],
+                uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup ushort wt[2 * 64 * 72];
+  uint t0 = tg.y * 2;
+  if (t0 * 64 >= ptot[0]) return;
+  bool two = (t0 + 1) * 64 < ptot[0];
+  uint e0 = texp[t0], e1 = two ? texp[t0 + 1] : e0;
+  bool same = e0 == e1;
+  uint tm = 32 * (sg / 2), tn = 32 * (sg % 2);
+  uint r0 = t0 * 64 + tm, r1 = r0 + 64;
+  bool v0 = poff[e0] + cnt[e0] > r0;
+  bool v1 = two && poff[e1] + cnt[e1] > r1;
+  uint k = p[2], row0 = tg.x * 64;
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));
+  tensor<threadgroup bfloat, dextents<int32_t, 2>, tensor_inline> B((threadgroup bfloat *)wt, dextents<int32_t, 2>(64, 64), array<int32_t, 2>({1, 72}));
+  tensor<threadgroup bfloat, dextents<int32_t, 2>, tensor_inline> B1((threadgroup bfloat *)(wt + (same ? 0 : 64 * 72)), dextents<int32_t, 2>(64, 64), array<int32_t, 2>({1, 72}));
+  auto bq1 = B1.slice(0, tn);
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(p[1], p[0]));
+  constexpr auto desc = matmul2d_descriptor(32, 32, 64, false, true, true, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroup> op;
+  auto a0 = A.slice(0, r0);
+  auto bq = B.slice(0, tn);
+  auto c0 = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(bq)>, bfloat>();
+  auto c1 = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(bq)>, bfloat>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < c0.get_capacity(); ++i) { if (c0.is_valid_element(i)) { c0[i] = 0; c1[i] = 0; } }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    xw_unpackq(wt, w, s, b, e0 * p[1] + row0, k, kk, lid);
+    if (two && !same) xw_unpackq(wt + 64 * 72, w, s, b, e1 * p[1] + row0, k, kk, lid);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto m0 = A.slice(kk, r0);
+    if (v0) op.run(m0, bq, c0);
+    auto m1 = A.slice(kk, r1);
+    if (v1) op.run(m1, bq1, c1);
+  }
+  if (v0) { auto o0 = C.slice(row0 + tn, r0); c0.store(o0); }
+  if (v1) { auto o1 = C.slice(row0 + tn, r1); c1.store(o1); }
+}
 // xqmm64hd (XO_MOE_DB=1, task #811): xqmm64hb with two W tiles: the
 // next step's 4 bit words read before this step's product and unpacked
 // into the other tile after it, one barrier a step. The same arithmetic.

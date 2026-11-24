@@ -327,3 +327,11 @@ The 8000 read, 3 rounds, load average 6.2 to 10.1; the default nat 962, 957, 955
 - XO_MOE_SB8=2 (the softmax's reordered sum, closed by its ids, 4436ff0d): nat 964, 956, 953, rep 930, 929, 934: no gain unprofiled.
 
 The rep ids stay 960be773 even with the unpack or the multiply skipped, so the rep read's ids do not check the expert products; the nat ids do.
+
+## s378, s379: expert padding, a cheaper W unpack, the attention side's ceilings (2026-11-24, task #861)
+
+Padding, from s341's per layer expert counts (the nat read, a 2560 batch, 30 layers): 614,400 pairs, 3,163 experts used; rounding each expert's rows to the 32 the product computes pads 57,024 rows (9.3%), to 16 25,888 (4.2%); rep 28,576 (4.7%) and 13,088. A 16 row tail could spare about 5% of the expert multiply (243 ms at s377), 12 ms at most, and only if a SIMD group that ends early frees its cores while its threadgroup's others run on. Not built.
+
+Kept, XO_MOE_UQ=1 (the default): xqmm64hau, xqmm64ha with xw_unpackq: a thread's 4 words of a W tile are one row's, so it reads the row's scale and bias once and the 4 words as one vector. Same ids (nat 97ed2331, rep 960be773). s379, 4 rounds, load average 33 falling to 10: nat 945, 948, 947, 947 ms against 950, 949, 951, 950; rep 925, 925, 922, 923 against 925, 926, 924, 929. s378 (load 14 to 57): nat 974, 979, 963 against 985, 980, 972. About 3 ms.
+
+Attention ceilings by leaving a pass out (s379, nat, timing only): no xvnt8 945, 946, 945, 946 ms against 950 (5 ms at most). The others do not size their pass: with no scores product (XO_MOE_AP=1) or no xvnt8p the read takes 686 to 689 and 639 to 642 ms with one output (168cacce), so the values downstream collapse and the experts' routing with them; no softmax (AP=2) reads slower, 968 to 971; no mix product (AP=4) 923 to 924. For those the profile's figures stand (a batch: gmmnb4 32, gmmfs 29, rq8 14.5, xsoftb8 13, xvnt8p 10 ms).
