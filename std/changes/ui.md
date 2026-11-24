@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-11-24: feature: Server.forget drops a client id, and a forgotten client starts again under a new id
+
+- Kind: feature
+- Commit: this push
+- Found by: Lang 1's std/ui evaluation (task #888, split from #870): every client id stayed in last_seq and owners for good, about 27 MB per 10,000 ids
+- Go reference: none (std/ui is Xo's)
+- Test: std/ui_test.xo "forget drops what the server keeps per client id", "a forgotten client is told so", "receive_as answers a forgotten id"
+- Shipped in: not yet released
+
+The owner chose option (a) (decision #388): an additive `Server.forget(client)` that the host calls when it decides (an idle time, a signed out session). It drops the id's last seq, its principal and its seq at the log's base; `compact` does not add it back. A sync from a forgotten id whose first Msg is past seq 1 gets a reply with `Down.forgotten` set and nothing applied (and receive_as binds no principal); the client takes a new id with `Replica.renew`, which numbers its pending Msgs again from 1. A client with Msgs in flight that the server applied before forgetting it sends them again under its new id, so forget only clients with nothing in flight. `Server.clients()` counts the ids kept. Host, whose state persists through its store, does not forget ids yet (task #919).
+
 ## 2026-11-24: feature: a page script can hold live views with data-xo-hold
 
 - Kind: feature

@@ -12461,7 +12461,7 @@ pub struct Envelope[E] { pub seq: Int, pub msg: E }                        // de
 pub struct Entry[E] { pub ver: Int, pub client: Str, pub seq: Int, pub msg: E, pub refused: Bool = false }
 pub struct Up[E] { pub client: Str, pub ver: Int, pub msgs: List[Envelope[E]], pub seen: Str = "", pub query: Str = "" }
 pub struct Snapshot[M] { pub ver: Int, pub model: M, pub applied: Int }
-pub struct Down[M, E] { pub acked: Int, pub reset: Snapshot[M]?, pub entries: List[Entry[E]], pub refused: Int = 0 }
+pub struct Down[M, E] { pub acked: Int, pub reset: Snapshot[M]?, pub entries: List[Entry[E]], pub refused: Int = 0, pub forgotten: Bool = false }
 pub struct PageState[M] { pub ver: Int, pub model: M }
 
 pub fn server[M, E](app: App[M, E], max_batch: Int = 256) -> Server[M, E]
@@ -12473,6 +12473,8 @@ fn (var s: Server[M, E]) apply(msg: E)
 fn (var s: Server[M, E]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]?   // None: another principal's client
 fn (s: Server[M, E]) reply(client: Str, ver: Int) -> Down[M, E]
 fn (var s: Server[M, E]) compact(keep: Int)
+fn (var s: Server[M, E]) forget(client: Str)   // drops the id's seq, principal and base seq; never SERVER_CLIENT (task #888)
+fn (s: Server[M, E]) clients() -> Int          // the client ids the server keeps a seq for
 
 pub fn replica[M, E](app: App[M, E], client: Str, model: M, ver: Int) -> Replica[M, E]
 fn (var r: Replica[M, E]) send(msg: E)
@@ -12483,6 +12485,8 @@ fn (r: Replica[M, E]) version() -> Int
 fn (r: Replica[M, E]) pending() -> Int
 fn (r: Replica[M, E]) outbox() -> Up[E]     // the Msgs the server has not acknowledged
 fn (var r: Replica[M, E]) receive(d: Down[M, E])
+fn (r: Replica[M, E]) forgotten() -> Bool    // the last reply had forgotten set: renew
+fn (var r: Replica[M, E]) renew(client: Str) // a new id, pending Msgs numbered again from 1
 
 pub struct Sync[M, E] { pub down: Down[M, E], pub ver: Int, pub html: Str, pub model: M? = None, pub same: Bool = false, pub build: Str = "", pub seen: Str = "" }   // derive Json
 pub fn host[M: Json, E: Json, cx: Effects](app: App[M, E], title: Str = "", css: Str = "", max_batch: Int = 256, client: Bytes = b"",

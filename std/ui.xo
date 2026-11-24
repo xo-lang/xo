@@ -379,6 +379,11 @@ pub struct Down[M, E] {
   /// Msgs of this sync the server refused (`allow`, decision 0664):
   /// acknowledged, so the client stops sending them, and not applied.
   pub refused: Int = 0
+  /// The server does not know this client id (Server.forget, task #888)
+  /// and the sync's Msgs carry on a seq it did not see: none was applied.
+  /// The client takes a new id and sends its pending Msgs again, numbered
+  /// from 1 (Replica.renew).
+  pub forgotten: Bool = false
 } derive Json
 
 /// The authority: the model, the log, and each client's last seq.
@@ -421,8 +426,13 @@ pub fn (s: Server[M, E, sx]) applied(client: Str) -> Int {
 
 /// Applies the client's next Msgs (each seq once, in order: a duplicate
 /// or one after a gap is skipped, and the client sends it again) and
-/// returns the reply.
+/// returns the reply. A client id the server does not know whose first
+/// Msg is not seq 1 (forget dropped it) gets a reply with forgotten set
+/// and nothing applied.
 pub fn (var s: Server[M, E, sx]) receive(up: Up[E]) -> Down[M, E] uses sx {
+  if s.is_forgotten(up) {
+    return s.reply(up.client, up.ver) with {forgotten: true}
+  }
   for e in up.msgs {
     let last = s.last_seq.get(up.client) ?? 0
     if e.seq == last + 1 {
@@ -439,6 +449,9 @@ pub fn (var s: Server[M, E, sx]) receive(up: Up[E]) -> Down[M, E] uses sx {
 /// principal using it. Each next Msg that allow refuses is acknowledged,
 /// counted in the reply's refused and logged as refused, not applied.
 pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn(M, Str, E) -> Bool) -> Down[M, E]? uses sx {
+  if s.is_forgotten(up) {
+    return Some(s.reply(up.client, up.ver) with {forgotten: true})
+  }
   match s.owners.get(up.client) {
     Some(o) => if o != principal { return None }
     None => s.owners.put(up.client, principal)
@@ -459,6 +472,42 @@ pub fn (var s: Server[M, E, sx]) receive_as(up: Up[E], principal: Str, allow: fn
     }
   }
   Some(s.reply(up.client, up.ver) with {refused: refused})
+}
+
+/// Whether up comes from a client id the server forgot (or never knew)
+/// that carries on past seq 1.
+fn (s: Server[M, E, sx]) is_forgotten(up: Up[E]) -> Bool {
+  if s.last_seq.contains(up.client) {
+    return false
+  }
+  match up.msgs.first() {
+    Some(e) => e.seq > 1
+    None => false
+  }
+}
+
+/// Forgets a client id (task #888, decision #388): its last seq, its
+/// principal and its seq at the log's base, so the server keeps nothing
+/// per id for clients that left; the host decides when (an idle time, a
+/// signed out session). The log's entries of the client stay until
+/// compact drops them. The id's next sync with Msgs past seq 1 gets a
+/// reply with forgotten set, and the client starts again under a new id;
+/// a client still waiting on Msgs the server applied sends them again
+/// under that id, so forget a client only once it has nothing in flight.
+/// SERVER_CLIENT is never forgotten.
+pub fn (var s: Server[M, E, sx]) forget(client: Str) {
+  if client == SERVER_CLIENT {
+    return
+  }
+  s.last_seq.remove(client)
+  s.owners.remove(client)
+  s.base_seqs.remove(client)
+}
+
+/// The number of client ids the server keeps a seq for (SERVER_CLIENT's
+/// too, once it applied a Msg).
+pub fn (s: Server[M, E, sx]) clients() -> Int {
+  s.last_seq.len()
 }
 
 /// The client id of the Msgs the server applies itself (Server.apply,
@@ -503,7 +552,10 @@ pub fn (var s: Server[M, E, sx]) compact(keep: Int) uses sx {
     if !e.refused {
       s.base_model = s.app.step(s.base_model, e.msg)
     }
-    s.base_seqs.put(e.client, e.seq)
+    // a client forget dropped stays dropped
+    if s.last_seq.contains(e.client) {
+      s.base_seqs.put(e.client, e.seq)
+    }
   }
   s.base = s.base + drop
   s.log = s.log[drop..].clone()
@@ -1343,6 +1395,8 @@ pub struct Replica[M, E] {
   pending: List[Envelope[E]]
   next_seq: Int
   acked: Int
+  // the server forgot client (Down.forgotten) and renew has not run
+  lost: Bool = false
 }
 
 /// A replica for client starting from model at log version ver (the
@@ -1398,6 +1452,9 @@ pub fn (r: Replica[M, E]) outbox() -> Up[E] {
 /// follow the confirmed version (others are skipped); confirmed Msgs of
 /// this client leave pending.
 pub fn (var r: Replica[M, E]) receive(d: Down[M, E]) {
+  if d.forgotten {
+    r.lost = true
+  }
   if d.acked > r.acked {
     r.acked = d.acked
   }
@@ -1417,6 +1474,27 @@ pub fn (var r: Replica[M, E]) receive(d: Down[M, E]) {
       }
     }
   }
+}
+
+/// Whether the server's last reply said it forgot this client's id
+/// (Down.forgotten): the replica waits for renew.
+pub fn (r: Replica[M, E]) forgotten() -> Bool {
+  r.lost
+}
+
+/// Takes client as the replica's new id after the server forgot the old
+/// one: the pending Msgs are numbered again from 1 and sent with the
+/// next outbox.
+pub fn (var r: Replica[M, E]) renew(client: Str) {
+  r.client = client
+  var renumbered: List[Envelope[E]] = []
+  for e in r.pending {
+    renumbered.push(Envelope{seq: renumbered.len() + 1, msg: e.msg})
+  }
+  r.next_seq = renumbered.len() + 1
+  r.pending = renumbered
+  r.acked = 0
+  r.lost = false
 }
 
 fn (var r: Replica[M, E]) drop_through(seq: Int) {
@@ -2681,7 +2759,7 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
     let m = shown(m0, p, up.query)
     // with redact a log entry may hold what this principal must not see,
     // and with a subset what this page did not subscribe to
-    let down = if req.query("thin") == Some("1") || shaped { Down{acked: d.acked, reset: None, entries: [], refused: d.refused} } else { d }
+    let down = if req.query("thin") == Some("1") || shaped { Down{acked: d.acked, reset: None, entries: [], refused: d.refused, forgotten: d.forgotten} } else { d }
     let with_model = if req.query("model") == Some("1") { Some(m) } else { None }
     let seen = hh.digest(m0, p, q: up.query)
     let user_same = match ud {

@@ -1571,6 +1571,75 @@ test "receive_as binds a client to its principal and refuses others" {
   expect(s.model().todos.len()) == 1
 }
 
+test "forget drops what the server keeps per client id: 10,000 forgotten ids leave it as it was (task #888)" {
+  var s = server(todo_app())
+  s.apply(Msg.Add(id: "x", title: "milk"))
+  let all = fn(m: Model, p: Str, e: Msg) -> Bool { true }
+  for i in 0..10000 {
+    let up = Up{client: "c${i}", ver: s.version(), msgs: [Envelope{seq: 1, msg: Msg.Star(id: "x")}, Envelope{seq: 2, msg: Msg.Star(id: "x")}]}
+    s.receive_as(up, "p${i % 7}", all)?
+    if i % 100 == 99 {
+      s.compact(50)
+    }
+  }
+  expect(s.clients()) == 10001
+  for i in 0..10000 {
+    s.forget("c${i}")
+  }
+  s.compact(0)
+  // only SERVER_CLIENT's seq is left, and forget never drops it
+  s.forget(SERVER_CLIENT)
+  expect(s.clients()) == 1
+  expect(s.owners.len()) == 0
+  expect(s.base_seqs.keys().filter(fn(k) { k != SERVER_CLIENT }).len()) == 0
+  expect(s.model().todos.get("x")?.stars) == 20000
+  s.apply(Msg.Star(id: "x"))
+  expect(s.applied(SERVER_CLIENT)) == 2
+}
+
+test "a forgotten client is told so, applies nothing, and recovers under a new id (task #888)" {
+  let app = todo_app()
+  var s = server(app)
+  var r = replica(app, "a", app.init, 0)
+  r.send(Msg.Add(id: "x", title: "milk"))
+  r.receive(s.receive(r.outbox()))
+  expect(r.forgotten()) == false
+  s.forget("a")
+  // a sync without Msgs cannot tell; the next Msg (seq 2) can
+  r.receive(s.receive(r.outbox()))
+  expect(r.forgotten()) == false
+  r.send(Msg.Star(id: "x"))
+  r.send(Msg.Star(id: "x"))
+  let d = s.receive(r.outbox())
+  expect(d.forgotten) == true
+  expect(s.version()) == 1
+  expect(s.clients()) == 0
+  r.receive(d)
+  expect(r.forgotten()) == true
+  expect(r.pending()) == 2
+  r.renew("a2")
+  expect(r.forgotten()) == false
+  expect(r.outbox().msgs.map(fn(e) { e.seq })) == [1, 2]
+  r.receive(s.receive(r.outbox()))
+  expect(r.pending()) == 0
+  expect(r.model()) == s.model()
+  expect(s.model().todos.get("x")?.stars) == 2
+  expect(s.applied("a2")) == 2
+  // a new client's first sync (seq 1) is never taken for a forgotten one
+  expect(s.receive(Up{client: "b", ver: 0, msgs: [Envelope{seq: 1, msg: Msg.Star(id: "x")}]}).forgotten) == false
+}
+
+test "receive_as answers a forgotten id without binding it to the caller (task #888)" {
+  var s = server(todo_app())
+  let all = fn(m: Model, p: Str, e: Msg) -> Bool { true }
+  s.receive_as(Up{client: "c1", ver: 0, msgs: [Envelope{seq: 1, msg: Msg.Add(id: "x", title: "milk")}]}, "ann", all)?
+  s.forget("c1")
+  let d = s.receive_as(Up{client: "c1", ver: 1, msgs: [Envelope{seq: 2, msg: Msg.Remove(id: "x")}]}, "bob", all)?
+  expect(d.forgotten) == true
+  expect(s.owners.len()) == 0
+  expect(s.model().todos.len()) == 1
+}
+
 test "a refused Msg is acknowledged, counted and not applied" {
   var s = server(todo_app())
   // only ann may remove

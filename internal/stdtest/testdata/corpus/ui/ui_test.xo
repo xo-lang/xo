@@ -75,6 +75,26 @@ test "receive_as refuses a Msg its principal may not send" {
   expect(s.model().who.len()) == 0
 }
 
+test "a forgotten client renews under a new id and its pending Msgs apply once (task #888)" {
+  var s = ui.server(counter())
+  var r = ui.replica(counter(), "a", counter().init, 0)
+  r.send(Act.Inc(by: 1))
+  r.receive(s.receive(r.outbox()))
+  expect(s.clients()) == 1
+  r.send(Act.Inc(by: 2))
+  s.forget("a")
+  expect(s.clients()) == 0
+  r.receive(s.receive(r.outbox()))
+  expect(r.forgotten()) == true
+  expect(s.model().n) == 1
+  r.renew("a2")
+  expect(r.forgotten()) == false
+  r.receive(s.receive(r.outbox()))
+  expect(r.pending()) == 0
+  expect(s.model().n) == 3
+  expect(s.clients()) == 1
+}
+
 test "predict renders pending Msgs over the confirmed model" {
   let out = ui.predict(counter(), ui.ClientIn{model: Count{n: 1, who: []}, pending: [Act.Inc(by: 3)]})
   expect(out.html.contains("n=4")) == true
