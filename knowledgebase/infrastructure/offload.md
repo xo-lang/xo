@@ -161,7 +161,12 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   while its status named itself as the aged gate and plain steps started;
   heavyd lanes.go ExclHold, TestLaneDecide,
   TestLaneExclusiveHoldsPlainStream). Runs with no lane (OFF_NO_LANE=1)
-  start outside heavyd, so an exclusive lease waiting for them could wait
+  hold one host slot each (the host wrapper queues them like any run),
+  so heavyd grants a lane's plain leases at most its slots minus the
+  live no-lane runs on its host file (task #824, 2026-11-23: with 3 on
+  host 2 it granted pass2's 3 slots and a prewarm waited at the host,
+  silent, until its 50-minute bound; TestLaneDecideNoLaneHoldsSlots).
+  They start outside heavyd, so an exclusive lease waiting for them could wait
   for good while new ones kept starting (task #321, 2026-11-18: Lang 2's
   timings waited 2h07m+ on the amd64 machine): an exclusive lease waits
   for the no-lane runs of every host file on its machine (the same
@@ -1210,10 +1215,13 @@ exclusive leases). Before this, the guard was opt-in (#265), and on
 2026-11-17 a gate rerouted to host 1 as a memory lease held its 3 slots
 for 1h15m while a `--ab` waited and host 3 had free slots.
 Since #823 (owner 2026-11-23) heavyd may still place a plain gate (no
-memory steps, -max 45 minutes or less) on host 1 when every pass host
-that takes it is full and no timing runs or waits there (agent-tools.md
-"Overflow to host 1"); offload-gate.sh runs such a gate. Naming host 1
-stays refused. Last verified: 2026-11-23.
+memory steps, -max 60 minutes or less: HEAVYD_OVERFLOW_MAX_MIN, #825)
+on host 1 when every pass host that takes it is full and no timing runs
+or waits there (agent-tools.md "Overflow to host 1"); offload-gate.sh
+runs such a gate. A timing that arrives behind an overflowed lease
+waits at most 60 minutes (was 45, the plain cap of #379, which still
+holds for a plain lease named to host 1). Naming host 1 stays refused.
+Last verified: 2026-11-23.
 
 ## Proven evidence on the amd64 host (ADR 0708, task #297, 2026-11-17)
 

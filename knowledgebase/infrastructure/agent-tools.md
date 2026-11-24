@@ -1811,13 +1811,19 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   (any but OFF_PIN=1, a tier step with OFF_CONT set, exclusive, memory,
   half or -parent; #786 made it default-on) that has waited 2 minutes
   (HEAVYD_OVERFLOW_MIN, 0 off), that pass2 takes, and that every lane
-  taking it leaves waiting (all slots busy, or the host DOWN) may start
+  taking it leaves waiting (all slots busy, counting one per live
+  OFF_NO_LANE run on that host file, #824; or the host DOWN) may start
   on host 1's arm64 lane (offload.env); heavyd's log says "overflow from
   SPEC to arm64". A gate whose spec has host 3 too goes to host 3 while
   it has room. Timing keeps priority: an exclusive or half lease running
   or waiting on host 1 (ab-host.sh) blocks it, so no new overflow starts
-  while a timing waits, and host 1's 45-minute cap on a plain lease's
-  -max (#379) applies; offload-gate.sh runs a gate heavyd placed there
+  while a timing waits. An overflowed lease may carry -max up to 60
+  minutes (HEAVYD_OVERFLOW_MAX_MIN, lead 2026-11-23, #825: at host 1's
+  45-minute plain cap, #379, no cold gate overflowed, since
+  offload-gate's formula gives 49 to 52), so a timing that arrives
+  behind one waits at most 60 minutes (was 45); a lease over 60 stays
+  on pass2 and its --status why ends "no overflow: timing lane arm64
+  refuses -max N ..."; offload-gate.sh runs a gate heavyd placed there
   (OFFGATE_IN_LEASE), and host 1's disk caps are unchanged. A moved run finds its caller's files: offload.sh --put
   records each file in a puts ledger (~/xo-lead/locks/puts/PGID, the
   caller's process group, kept a day), and a run heavyd started on
