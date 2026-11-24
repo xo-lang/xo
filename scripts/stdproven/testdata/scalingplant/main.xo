@@ -1,21 +1,24 @@
-// The scale kind's own test program (task #351): "linear" sums its input
-// once, "quadratic" is the planted bug (each byte rescans what came
-// before, as json's stream did before 47918b573), "stream" feeds a linear
-// sum one write or 1-byte writes.
+// The scaling kind's own test program (task #873, from task #351's scale
+// plant): "linear" sums its input 50 times, "quadratic" is the planted bug
+// (each byte rescans what came before, as json's stream did before
+// 47918b573), "stream" feeds the same sums one write or 1-byte writes.
+// Each n makes the n run take at least 10 ms (decision 0769).
 //
 //   main list | main NAME N one|bytes
 
 fn linear(d: Bytes) -> Int {
   var s = 0
-  for i in 0..d.len() {
-    s = s + Int(d[i])
+  for r in 0..50 {
+    for i in 0..d.len() {
+      s = s + (Int(d[i]) ^ r)
+    }
   }
   s
 }
 
 /// One byte into a running sum: a stream decoder's per-write step.
-fn step(s: Int, b: UInt8) -> Int {
-  s + Int(b)
+fn step(s: Int, b: UInt8, r: Int) -> Int {
+  s + (Int(b) ^ r)
 }
 
 fn quadratic(d: Bytes) -> Int {
@@ -31,9 +34,9 @@ fn quadratic(d: Bytes) -> Int {
 fn main(os: Os) {
   let args = os.env.args()
   if args.len() == 1 && args[0] == "list" {
-    os.stdio.println("linear n=200000 mem=4")
-    os.stdio.println("quadratic n=3000 mem=4")
-    os.stdio.println("stream n=200000 mem=4 stream")
+    os.stdio.println("linear n=2000000 guard")
+    os.stdio.println("quadratic n=12000")
+    os.stdio.println("stream n=2000000 stream")
     return
   }
   let n = Int.parse(args[1]) ?? 0
@@ -44,8 +47,10 @@ fn main(os: Os) {
   if args[0] == "quadratic" {
     s = quadratic(d)
   } else if args[0] == "stream" && args[2] == "bytes" {
-    for i in 0..n {
-      s = step(s, d[i])
+    for r in 0..50 {
+      for i in 0..n {
+        s = step(s, d[i], r)
+      }
     }
   } else {
     s = linear(d)

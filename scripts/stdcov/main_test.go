@@ -151,7 +151,7 @@ func TestMissing(t *testing.T) {
 	got := missing("zzpart", mark{level: "Solid"}, mark{level: "Early"}, mark{level: "Early", text: "x"})
 	want := map[string][]string{
 		"features":    {"1 partial Go rows", "1 rows without a symbol audit (decision 0655)", "2 open map.txt gaps: csv.Reader.FieldPos, csv.Writer.UseCRLF"},
-		"testing":     {"race evidence", "stress evidence", "fuzz evidence"},
+		"testing":     {"race evidence", "stress evidence", "fuzz evidence", "interop evidence", "scaling evidence"},
 		"performance": {"no committed row against Go: a Go twin and a timing row"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -266,6 +266,7 @@ func TestPerfEvidenceHosts(t *testing.T) {
 func TestGotestsEvidence(t *testing.T) {
 	old, oldCache, oldCorpus, oldDiff, oldParsers := repo, evCache, corpus, godiff, parsers
 	defer func() { repo, evCache, corpus, godiff, parsers = old, oldCache, oldCorpus, oldDiff, oldParsers }()
+	inWindow0769(t, "zzg", "zzf", "zzn", "zze")
 	repo = t.TempDir()
 	corpus, godiff, parsers = map[string]bool{}, map[string]evText{}, map[string]bool{}
 	for _, m := range []string{"zzg", "zzf", "zze"} {
@@ -289,8 +290,8 @@ func TestGotestsEvidence(t *testing.T) {
 	zzg["gotests"] = gt
 	evCache = map[string]map[string]evFile{"zzg": zzg, "zzf": base(), "zzn": base(), "zze": {"gotests": gt}}
 	for _, c := range []struct{ mod, level, text string }{
-		{"zzg", "Proven", "Proven evidence (race, stress, fuzz, gotests; decision 0616): fz; Go test tables: 307 cases from 10 tables"},
-		{"zzn", "Proven", "Proven evidence (race, stress, fuzz; decision 0616): fz"},
+		{"zzg", "Proven", "Proven evidence (race, stress, fuzz, gotests; decision 0616): fz; Go test tables: 307 cases from 10 tables; decision 0769 backfill by the 0.57 tag: interop, scaling"},
+		{"zzn", "Proven", "Proven evidence (race, stress, fuzz; decision 0616): fz; decision 0769 backfill by the 0.57 tag: interop, scaling"},
 		{"zze", "Solid", "Go test tables: 307 cases from 10 tables"},
 	} {
 		if g := test(c.mod); g.level != c.level || g.text != c.text {

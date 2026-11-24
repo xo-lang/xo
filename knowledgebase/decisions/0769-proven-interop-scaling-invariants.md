@@ -58,7 +58,37 @@ modules Proven today keep the grade and backfill by the 0.57 tag; the std
 coverage page marks a module still missing them. Item 3 applies from the
 first tag after the stages are in the repo.
 
-## Consequences
+## Implementation
+
+- Stage 1 (xw-1, task #873, 2026-11-24): the tooling.
+  - `go run ./scripts/stdproven scaling [-host H] MODULE` (it replaces
+    0616's unused `scale` kind) builds std/evidence/MODULE/scaling/main.xo
+    on the native backend. The program answers `list` with one line a
+    case (`NAME n=N [stream] [guard]`) and `NAME N one|bytes` with
+    `input=BYTES work_ns=T`. Each case runs at n and 10n, best of 3, and
+    fails when the n run is under 10 ms, the 10n time or peak resident
+    set is over 15 times the n run's, or a stream case's 1-byte writes
+    take over 4 times its one write. At least one case is marked
+    `guard`, and each guard case needs a test in the module's tests
+    whose name contains `scaling guard: NAME`.
+    TestScalingPlantedQuadraticFails: a planted quadratic case fails at
+    93.6x while two linear cases pass at 10.1x (Mac, 2026-11-24).
+  - `stdproven interop [-host H] MODULE` and `stdproven invariants [-host
+    H] MODULE` run std/evidence/MODULE/KIND/run.sh from the checkout's
+    root with `XO_CLI` and `MODULE` set. Exit 0 is a pass; the script
+    prints one `measure: WHAT WAS CHECKED` line (a pass without it
+    fails); the last 40 lines of output are the body.
+    `stdproven interop -na REASON MODULE` writes `result: n/a` with the
+    reason as its measure.
+  - scripts/stdcov: a module newly graded Proven needs interop.md and
+    scaling.md, plus invariants.md when it has one or is listed in
+    invariantModules (ui). The 100 modules Proven when the kinds landed
+    (scripts/stdcov/proven-0769.txt) keep the grade, and the page names
+    the kinds each still lacks ("decision 0769 backfill by the 0.57
+    tag: ..."). From a v0.57.0 tag, or a `-release -minor` of v0.56.0 or
+    later, every module needs them, so the release check holds 0.57
+    for a module that has not backfilled.
+
 
 - More evidence per module; interop stages need peers on a host
   (MySQL, grpc-go), run on the offload hosts, never the OCI host.

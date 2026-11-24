@@ -1254,6 +1254,15 @@ section 3, amended 2026-11-14); the prelude's own hash is that runtime (std/prel
 [std-security-checklist.md](std-security-checklist.md). Last verified:
 2026-11-14.
 
+Decision 0769's kinds (task #873, 2026-11-24): `go run ./scripts/stdproven
+scaling MODULE` times each case of std/evidence/MODULE/scaling/main.xo at
+n and 10n (fail: the n run under 10 ms, time or peak memory over 15x, no
+`scaling guard: NAME` test for a guard case); `stdproven interop MODULE`
+and `stdproven invariants MODULE` run std/evidence/MODULE/KIND/run.sh
+(exit 0 and a `measure: ...` line); `stdproven interop -na REASON MODULE`
+for a module that ports nothing. The protocols are in decision 0769's
+Implementation section. Last verified: 2026-11-24.
+
 ## Measuring
 
 - Worker count (decision 0638 step 2, 2026-11-14): the offload hosts

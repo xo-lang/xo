@@ -229,8 +229,10 @@ func main() {
 		err = perf(os.Args[2:])
 	case "gotests":
 		err = goTests(os.Args[2:])
-	case "scale":
-		err = scale(os.Args[2:])
+	case "scaling":
+		err = scaling(os.Args[2:])
+	case "interop", "invariants":
+		err = runKind(os.Args[1], os.Args[2:])
 	case "serverperf":
 		err = serverPerf(os.Args[2:])
 	default:
@@ -243,7 +245,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scale [-host H] MODULE")
+	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE")
 	os.Exit(2)
 }
 

@@ -754,7 +754,7 @@ func evidence(m string) map[string]evFile {
 		return out
 	}
 	cur, have := "", false
-	for _, k := range []string{"race", "stress", "fuzz", "review", "perf", "gotests"} {
+	for _, k := range append([]string{"race", "stress", "fuzz", "review", "perf", "gotests"}, kinds0769...) {
 		data, err := os.ReadFile(filepath.Join(d, k+".md"))
 		if err != nil {
 			continue
@@ -786,7 +786,7 @@ func evidence(m string) map[string]evFile {
 // timing over 1.05, which is still the module's committed row against Go
 // (Solid or Early by its worst case, perf below), not a missing one.
 func evCounts(kind string, hdr map[string]string) bool {
-	if hdr["result"] == "pass" {
+	if hdr["result"] == "pass" || evCounts0769(kind, hdr) {
 		return true
 	}
 	return kind == "perf" && hdr["result"] == "fail" && reWorst.MatchString(hdr["measure"])
@@ -877,6 +877,9 @@ func testNeed(m string) []string {
 	if gotestsRequired || has("gotests") {
 		need = append(need, "gotests")
 	}
+	if !grandfathered0769(m) {
+		need = append(need, need0769(m)...)
+	}
 	return need
 }
 
@@ -906,7 +909,7 @@ func test(m string) mark {
 		}
 	}
 	if all {
-		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decision 0616): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)),
+		return mark{"Proven", fmt.Sprintf("Proven evidence (%s; decision 0616): %s%s", strings.Join(need, ", "), e["fuzz"].hdr["measure"], gotestsNote(m)+owedNote(m)),
 			"std/evidence/" + m}
 	}
 	hasCorpus := corpus[m]
@@ -1240,6 +1243,7 @@ func main() {
 	relMode := flag.String("mode", "own", "with -release: own (the default; owner 2026-11-23, task #793: no code of the module's own changed since its evidence, and every used module Proven) or hash (the whole closure hash equal, task #789)")
 	minor := flag.String("minor", "", "with -release, at a 0.N.0 cut: the previous minor's release `TAG` (v0.(N-1).0); evidence that TAG contains is short (task #793)")
 	flag.Parse()
+	releaseMinor = *minor
 	var err error
 	if repo, err = os.Getwd(); err != nil {
 		die("%v", err)
@@ -1414,7 +1418,7 @@ func main() {
 	w("%s", "| Axis | "+pill("Early", "", "", "")+" | "+pill("Solid", "", "", "")+" | "+pill("Proven", "", "", "")+" |")
 	w("|---|---|---|---|")
 	w("| Features, against Go's package or the domain | core uses | common uses, gaps listed | near full parity, or beyond Go |")
-	w("| Testing | own tests | Go's tests ported or a Go differential; parsers fuzzed | also `--race` and load stress clean, long fuzz runs, security reviewed where it applies (crypto, tls, http, x509) |")
+	w("| Testing | own tests | Go's tests ported or a Go differential; parsers fuzzed | also `--race` and load stress clean, long fuzz runs, security reviewed where it applies (crypto, tls, http, x509); since decision 0769, also interop with the real peer library, time and memory at n and 10n, and whole-program security invariants where the spec states one (modules Proven before it backfill these by the 0.57 tag) |")
 	w("| Performance | not measured, or measured and above 2x Go | measured against Go, within 2x | at or better than Go on its benchmark |")
 	w("")
 	w("How a mark is read here: *Features* from the rows of the coverage table that name the module (all done and no open function level gap of their Go packages in the audit, `scripts/stdaudit/map.txt`, is Proven; any partial row or open gap is Solid; a module no Go package maps to is Proven when its feature audit, `std/evidence/MODULE/features.md`, lists every feature with a test and none open, and Solid otherwise, decision 0691). *Testing* from the committed corpus of Go's tests under `internal/stdtest/testdata/corpus`, Go differential tests, and fuzz tests for modules that parse untrusted input. *Performance* from a committed result file with a Go twin; an internal helper module (htmlent, uniclass, protowire) takes the lowest performance mark among the modules that use it. A mark with no committed evidence is Early, so a missing result is the gap to close, not a hidden number. The dates are those of the result files, which can be older than this page; a re-run can only move a mark if the file is replaced. Proven testing evidence (`std/evidence/MODULE`) counts while the module's source hash matches the one it ran at, or for 90 days and one minor release: the hash covers the module's own files (`std/MODULE.xo`, `std/native/MODULE.xo`, `std/native/MODULE_native.xo` and the module specific `std/native/llrt` files they reach), the same files of every std module it uses, and `std/internal.xo`, but not the shared runtime (the allocator, scheduler, I/O and OS layer and the prelude), which its own tests, the fixed point and the full tier cover (decision 0616 section 3).")

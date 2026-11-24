@@ -16,9 +16,16 @@ import (
 // row (perfRows), which needs none.
 func TestReleaseCheck(t *testing.T) {
 	saveRepo, saveHash := repo, curHash
-	defer func() { repo, curHash = saveRepo, saveHash }()
+	saveSet, saveMinor, saveOverSet, saveOverRead := proven0769Set, releaseMinor, backfillOverSet, backfillOverRead
+	defer func() {
+		repo, curHash = saveRepo, saveHash
+		proven0769Set, releaseMinor, backfillOverSet, backfillOverRead = saveSet, saveMinor, saveOverSet, saveOverRead
+	}()
 	repo = t.TempDir()
 	curHash = func(m string) string { return "cur-" + m }
+	// Decision 0769's window open, no module in it: every module needs
+	// interop and scaling (task #873).
+	proven0769Set, releaseMinor, backfillOverSet, backfillOverRead = map[string]bool{}, "", false, true
 	perfRows["zzrow"] = perfRow{"Proven", "bench/results/x.md", "x"}
 	defer delete(perfRows, "zzrow")
 
@@ -44,7 +51,7 @@ func TestReleaseCheck(t *testing.T) {
 	write("std/zzok_test.xo", "")
 	write("std/internal.xo", "")
 	write("std/prelude.xo", "")
-	all := []string{"race", "stress", "fuzz", "perf"}
+	all := []string{"race", "stress", "fuzz", "perf", "interop", "scaling"}
 	for _, k := range all {
 		ev("zzok", k, "pass", "cur-zzok")
 		ev("zzstale", k, "pass", "cur-zzstale")
@@ -54,7 +61,9 @@ func TestReleaseCheck(t *testing.T) {
 	ev("zzfail", "race", "fail", "cur-zzfail")
 	ev("zzmiss", "race", "pass", "cur-zzmiss")
 	ev("zzmiss", "fuzz", "pass", "cur-zzmiss")
-	for _, k := range []string{"race", "stress", "fuzz"} {
+	ev("zzmiss", "interop", "n/a", "cur-zzmiss")
+	ev("zzmiss", "scaling", "pass", "cur-zzmiss")
+	for _, k := range []string{"race", "stress", "fuzz", "interop", "scaling"} {
 		ev("zzrow", k, "pass", "cur-zzrow")
 	}
 
@@ -81,5 +90,22 @@ func TestReleaseCheck(t *testing.T) {
 	}
 	if n := releaseCheck([]string{"zzok", "zzrow"}); n != 0 {
 		t.Errorf("releaseCheck of the Proven modules = %d short, want 0", n)
+	}
+
+	// Decision 0769 (task #873): a module without scaling.md is short,
+	// unless it was Proven when the kinds landed and 0.57 is not cut yet.
+	if err := os.Remove(filepath.Join(repo, "std/evidence/zzok/scaling.md")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(releaseShort("zzok"), "|"); got != "no std/evidence/zzok/scaling.md" {
+		t.Errorf("zzok without scaling.md: %q", got)
+	}
+	proven0769Set = map[string]bool{"zzok": true}
+	if got := releaseShort("zzok"); got != nil {
+		t.Errorf("zzok in 0769's backfill window: %q, want nil", got)
+	}
+	releaseMinor = "v0.56.0"
+	if got := strings.Join(releaseShort("zzok"), "|"); got != "no std/evidence/zzok/scaling.md" {
+		t.Errorf("zzok at the 0.57 cut: %q", got)
 	}
 }

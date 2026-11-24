@@ -18,6 +18,7 @@ import (
 func TestReleaseOwn(t *testing.T) {
 	saveRepo, saveCl := repo, closureFiles
 	defer func() { repo, closureFiles = saveRepo, saveCl }()
+	inWindow0769(t, "zzafter", "zzcode", "zztest", "zzuser")
 	repo = t.TempDir()
 	run := func(args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
