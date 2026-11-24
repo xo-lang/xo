@@ -1,7 +1,9 @@
-# 0763: XO_HEAPDBG=maps, every live mapping by owner
+# 0763: XO_HEAPSTATS=maps, every live mapping by owner
 
-Status: Proposed (Xo Lang 1, 2026-11-23, task #817; design for review,
-nothing built). Asked for by the owner on 2026-11-23 from the agent
+Status: Accepted (owner, 2026-11-24, xw decision #386, ask #382: as a
+mode of the existing report, `XO_HEAPSTATS=maps`, not a new variable;
+task #817 builds it). Proposed by Xo Lang 1 on 2026-11-23 as
+`XO_HEAPDBG=maps`; asked for by the owner on 2026-11-23 from the agent
 survey.
 
 ## Context
@@ -21,7 +23,7 @@ of each range.
 
 ## Decision
 
-`XO_HEAPDBG=maps` (native backends; linux and darwin first, then
+`XO_HEAPSTATS=maps` (native backends; linux and darwin first, then
 freebsd) prints every live mapping of the process with its size and
 owner, and the totals per owner, on stderr:
 
@@ -59,7 +61,7 @@ Xo site mapped: the C allocator and `use c` code), `other`.
 ### Report
 
 ```
-xo heapdbg maps: 41 mappings, 312.4 MiB mapped, 188.0 MiB resident
+xo heapstats maps: 41 mappings, 312.4 MiB mapped, 188.0 MiB resident
   owner    mappings  mapped     resident
   heap           12  256.0 MiB  160.2 MiB
   list            9   32.0 MiB   18.1 MiB
@@ -72,14 +74,14 @@ xo heapdbg maps: 41 mappings, 312.4 MiB mapped, 188.0 MiB resident
 
 Resident sizes come from `/proc/self/smaps` (linux) and the region
 info's resident pages (darwin); `--json` style output is
-`XO_HEAPDBG=maps,json` (one object per mapping, then the totals), for
+`XO_HEAPSTATS=maps,json` (one object per mapping, then the totals), for
 agents.
 
 ### Tests
 
 - A golden program (internal/arm64 and internal/llvm goldens, linux
   and darwin) that allocates a large List, spawns tasks and maps a
-  file, run with `XO_HEAPDBG=maps,json`: every owner it used appears,
+  file, run with `XO_HEAPSTATS=maps,json`: every owner it used appears,
   and the totals equal the sum of the rows.
 - A `use c` golden whose C code mallocs 64 MiB: the `c` row holds it.
 - A unit test of the table (record, remove, full) in std/native/llrt.
@@ -96,9 +98,10 @@ agents.
 
 ## Alternatives
 
-- `XO_HEAPSTATS=maps`, a mode of the existing variable (its report
-  already runs at exit): the task names `XO_HEAPDBG`; the owner chooses
-  the name when this is reviewed.
+- `XO_HEAPDBG=maps`, a variable of its own (the task's first name, and
+  this record's until 2026-11-24): rejected by the owner for a mode of
+  `XO_HEAPSTATS`, whose report already runs at exit, so there is one
+  variable for the heap's reports.
 - Only `/proc/self/maps` with no runtime table: no owners for Xo's own
   anonymous mappings, which are the ones in question.
 - Wrapping mmap itself (one choke point): the sites call the system
