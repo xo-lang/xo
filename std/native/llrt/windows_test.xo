@@ -1,0 +1,69 @@
+// Tests of windows.xo's batch file command line (task #872), which is
+// plain text code and runs on every host: `xo test
+// --std-module=native/llrt/windows`. The argument cases are those of Rust's
+// tests/ui/std/windows-bat-args.rs (Rust 1.83.0; Copyright the Rust
+// Project Developers, MIT or Apache-2.0), here against the text
+// append_bat_arg writes; cmd/xo's TestWindowsBatArgs runs them through
+// cmd.exe and back on Windows.
+
+test "bat_ext: .bat and .cmd in either case, nothing else" {
+  expect(bat_ext("a.bat")) == true
+  expect(bat_ext("C:\\x\\RUN.CMD")) == true
+  expect(bat_ext("a.Bat")) == true
+  expect(bat_ext("a.exe")) == false
+  expect(bat_ext("bat")) == false
+  expect(bat_ext("a.bat ")) == false
+  expect(bat_ext("xbat")) == false
+}
+
+test "bat_arg: safe characters stay bare, everything else is quoted" {
+  expect(bat_arg("a")) == "a"
+  expect(bat_arg("whoami.exe")) == "whoami.exe"
+  expect(bat_arg("C:\\dir\\f-1_2.txt")) == "C:\\dir\\f-1_2.txt"
+  expect(bat_arg("")) == "\"\""
+  expect(bat_arg("c is for cat")) == "\"c is for cat\""
+  expect(bat_arg(">file.txt")) == "\">file.txt\""
+  expect(bat_arg("&a.exe")) == "\"&a.exe\""
+  expect(bat_arg("&echo hello ")) == "\"&echo hello \""
+  expect(bat_arg("!TMP!")) == "\"!TMP!\""
+  expect(bat_arg("key=value")) == "\"key=value\""
+  expect(bat_arg("key\\=value")) == "\"key\\=value\""
+  // U+0085, a control character outside ASCII
+  expect(bat_arg("a\u{85}b")) == "\"a\u{85}b\""
+  expect(bat_arg("h\u{e9}")) == "h\u{e9}"
+}
+
+test "bat_arg: a quote is doubled with its backslashes, a trailing backslash too" {
+  expect(bat_arg("\"")) == "\"\"\"\""
+  expect(bat_arg(" \"")) == "\" \"\"\""
+  expect(bat_arg("\\")) == "\"\\\\\""
+  expect(bat_arg("a\\\"b")) == "\"a\\\\\"\"b\""
+  expect(bat_arg("abc\"&echo hello")) == "\"abc\"\"&echo hello\""
+  expect(bat_arg("\"&echo hello&whoami.exe")) == "\"\"\"&echo hello&whoami.exe\""
+  expect(bat_arg("hello^\"world")) == "\"hello^\"\"world\""
+  expect(bat_arg("key=[\"value\"]")) == "\"key=[\"\"value\"\"]\""
+}
+
+test "bat_arg: a percent sign is written so that cmd.exe expands no variable" {
+  expect(bat_arg("%hello")) == "\"%%cd:~,%hello\""
+  expect(bat_arg("%PATH%")) == "\"%%cd:~,%PATH%%cd:~,%\""
+  expect(bat_arg("%%cd:~,%")) == "\"%%cd:~,%%%cd:~,%cd:~,%%cd:~,%\""
+}
+
+test "bat_cmd_line: cmd.exe's flags, the script and the arguments in one more pair of quotes" {
+  let (cl, why) = bat_cmd_line("C:\\t\\a.bat", ["a", "b c", "\"&calc.exe"])
+  expect(why) == ""
+  expect(cl) == "cmd.exe /e:ON /v:OFF /d /c \"\"C:\\t\\a.bat\" a \"b c\" \"\"\"&calc.exe\"\""
+  let (c0, w0) = bat_cmd_line("a.cmd", [])
+  expect(w0) == ""
+  expect(c0) == "cmd.exe /e:ON /v:OFF /d /c \"\"a.cmd\"\""
+}
+
+test "bat_cmd_line refuses what it cannot pass safely: a line end or NUL in an argument, a quote in the script name" {
+  expect(bat_cmd_line("a.bat", ["\n"]).1) == "batch file arguments are invalid"
+  expect(bat_cmd_line("a.bat", ["ok", "x\ry"]).1) == "batch file arguments are invalid"
+  expect(bat_cmd_line("a.bat", ["x\u{0}y"]).1) == "batch file arguments are invalid"
+  expect(bat_cmd_line("a.bat", ["\n"]).0) == ""
+  expect(bat_cmd_line("a\"b.bat", []).1) == "Windows file names may not contain `\"` or end with `\\`"
+  expect(bat_cmd_line("dir\\", []).1) == "Windows file names may not contain `\"` or end with `\\`"
+}

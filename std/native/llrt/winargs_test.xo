@@ -1,0 +1,106 @@
+// Tests of winargs.xo (task #872): `xo test --std-module=native/llrt/winargs`,
+// on every host (the splitter reads and writes memory, no system call).
+// The cases are Rust's library/std/src/sys/pal/windows/args/tests.rs (Rust
+// 1.83.0; Copyright the Rust Project Developers, MIT or Apache-2.0), the
+// ASCII ones, plus the forms windows.xo's bat_arg writes.
+use native/llrt/raw
+use native/rt
+
+/// The arguments of the command line cmd (ASCII), as split reads them.
+fn args(cmd: Str) -> List[Str] {
+  let b = cmd.bytes()
+  let n = b.len()
+  let src = raw.bytes_buf(2 * n + 2)
+  let sa = raw.bytes_addr(src)
+  for i in 0..n {
+    rt.mem_store(sa, 2 * i, Int(b[i]), 2)
+  }
+  rt.mem_store(sa, 2 * n, 0, 2)
+  let dst = raw.bytes_buf(2 * (2 * n + 4))
+  let offs = raw.bytes_buf(8 * (n + 3))
+  let da = raw.bytes_addr(dst)
+  let oa = raw.bytes_addr(offs)
+  let k = split(sa, da, oa)
+  var out: List[Str] = []
+  for a in 0..k {
+    var s = BytesBuilder.new()
+    var j = rt.mem_load(oa, 8 * a, 8)
+    while rt.mem_load(da, 2 * j, 2) != 0 {
+      s.write_byte(UInt8(rt.mem_load(da, 2 * j, 2)))
+      j += 1
+    }
+    out.push(s.freeze().to_str_lossy())
+  }
+  out
+}
+
+test "an empty command line has no arguments (the caller keeps main's argv)" {
+  expect(args("")) == []
+}
+
+test "single words" {
+  expect(args("EXE one_word")) == ["EXE", "one_word"]
+  expect(args("EXE a")) == ["EXE", "a"]
+}
+
+test "official examples" {
+  expect(args("EXE \"abc\" d e")) == ["EXE", "abc", "d", "e"]
+  expect(args("EXE a\\\\\\b d\"e f\"g h")) == ["EXE", "a\\\\\\b", "de fg", "h"]
+  expect(args("EXE a\\\\\\\"b c d")) == ["EXE", "a\\\"b", "c", "d"]
+  expect(args("EXE a\\\\\\\\\"b c\" d e")) == ["EXE", "a\\\\b c", "d", "e"]
+}
+
+test "whitespace" {
+  expect(args(" test")) == ["", "test"]
+  expect(args("  test")) == ["", "test"]
+  expect(args(" test test2")) == ["", "test", "test2"]
+  expect(args(" test  test2")) == ["", "test", "test2"]
+  expect(args("test test2 ")) == ["test", "test2"]
+  expect(args("test  test2 ")) == ["test", "test2"]
+  expect(args("test ")) == ["test"]
+  expect(args("EXE a\tb")) == ["EXE", "a", "b"]
+}
+
+test "quotes: two quotes inside a quoted part are one quote and stay inside it; the program name has no escapes" {
+  expect(args("EXE \"\" \"\"")) == ["EXE", "", ""]
+  expect(args("EXE \"\" \"\"\"")) == ["EXE", "", "\""]
+  expect(args("EXE \"this is \"\"\"all\"\"\" in the same argument\"")) == ["EXE", "this is \"all\" in the same argument"]
+  expect(args("EXE \"a\"\"\"")) == ["EXE", "a\""]
+  expect(args("EXE \"a\"\" a")) == ["EXE", "a\" a"]
+  expect(args("\"EXE\" check")) == ["EXE", "check"]
+  expect(args("\"EXE check\"")) == ["EXE check"]
+  expect(args("\"EXE \"\"\"for\"\"\" check")) == ["EXE for check"]
+  expect(args("\"EXE \\\"for\\\" check")) == ["EXE \\for\\ check"]
+  expect(args("\"EXE \\\" for \\\" check")) == ["EXE \\", "for", "\"", "check"]
+  expect(args("E\"X\"E test")) == ["EXE", "test"]
+  expect(args("EX\"\"E test")) == ["EXE", "test"]
+}
+
+test "the C runtime's rules since 2008 (daviddeley.com's examples)" {
+  expect(args("EXE CallMeIshmael")) == ["EXE", "CallMeIshmael"]
+  expect(args("EXE \"Call Me Ishmael\"")) == ["EXE", "Call Me Ishmael"]
+  expect(args("EXE Cal\"l Me I\"shmael")) == ["EXE", "Call Me Ishmael"]
+  expect(args("EXE CallMe\\\"Ishmael")) == ["EXE", "CallMe\"Ishmael"]
+  expect(args("EXE \"CallMe\\\"Ishmael\"")) == ["EXE", "CallMe\"Ishmael"]
+  expect(args("EXE \"Call Me Ishmael\\\\\"")) == ["EXE", "Call Me Ishmael\\"]
+  expect(args("EXE \"CallMe\\\\\\\"Ishmael\"")) == ["EXE", "CallMe\\\"Ishmael"]
+  expect(args("EXE a\\\\\\b")) == ["EXE", "a\\\\\\b"]
+  expect(args("EXE \"a\\\\\\b\"")) == ["EXE", "a\\\\\\b"]
+  expect(args("EXE \"\\\"Call Me Ishmael\\\"\"")) == ["EXE", "\"Call Me Ishmael\""]
+  expect(args("EXE \"C:\\TEST A\\\\\"")) == ["EXE", "C:\\TEST A\\"]
+  expect(args("EXE \"\\\"C:\\TEST A\\\\\\\"\"")) == ["EXE", "\"C:\\TEST A\\\""]
+  expect(args("EXE \"a b c\"  d  e")) == ["EXE", "a b c", "d", "e"]
+  expect(args("EXE \"ab\\\"c\"  \"\\\\\"  d")) == ["EXE", "ab\"c", "\\", "d"]
+  expect(args("EXE \"a b c\"\"\"")) == ["EXE", "a b c\""]
+  expect(args("EXE \"\"\"CallMeIshmael\"\"\"  b  c")) == ["EXE", "\"CallMeIshmael\"", "b", "c"]
+  expect(args("EXE \"\"\"Call Me Ishmael\"\"\"")) == ["EXE", "\"Call Me Ishmael\""]
+  expect(args("EXE \"\"\"\"Call Me Ishmael\"\" b c")) == ["EXE", "\"Call", "Me", "Ishmael", "b", "c"]
+}
+
+test "what windows.xo bat_arg writes comes back as the argument" {
+  expect(args("a.exe \"key=\"\"foo bar\"\"\"")) == ["a.exe", "key=\"foo bar\""]
+  expect(args("a.exe \"\"\"\" \" \"\"\"")) == ["a.exe", "\"", " \""]
+  expect(args("a.exe \"abc\"\"&echo hello\"")) == ["a.exe", "abc\"&echo hello"]
+  expect(args("a.exe \"a\\\\\"\"b\"")) == ["a.exe", "a\\\"b"]
+  expect(args("a.exe \"\\\\\"")) == ["a.exe", "\\"]
+}

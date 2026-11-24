@@ -14,6 +14,33 @@ tasks, and of each accepted connection, in memory (std/native/llrt/fxring.xo) an
 bundle as a trace with `"mode":"ring"`, which `xo replay` runs in a deterministic build. A binary built without
 `--ring` prints that XO_RING is set but no effects are kept.
 
+## 2026-11-24: security: arguments of a .bat or .cmd file are quoted for cmd.exe (Windows)
+
+- Kind: security (behavior: an argument with a line end is now an error)
+- Commit: this push
+- Found by: the owner's v0.55.1 Windows evaluation (owner decision 2026-11-24, ask #377; task #872)
+- Go reference: none (Go's os/exec has the same hole). Ported from Rust 1.83.0
+  library/std/src/sys/pal/windows/args.rs make_bat_command_line and append_bat_arg, the fix of CVE-2024-24576
+  (Copyright the Rust Project Developers, MIT or Apache-2.0), with its test cases (tests/ui/std/windows-bat-args.rs)
+- Test: std/native/llrt/windows_test.xo (the command line text, every host); cmd/xo TestWindowsBatArgs
+  (windows/amd64: 33 argument lists through 5 batch files and back; before, `x" & echo INJECTED > file.txt & rem "`
+  wrote file.txt and `%OS%` arrived as `Windows_NT`)
+- Shipped in: not yet released
+
+`Proc.run`, `Cmd` and `spawn` of a program that resolves to a `.bat` or `.cmd` file passed the arguments quoted
+for CommandLineToArgvW, which is not how cmd.exe reads its command line: an argument with a `"` and an `&` ran a
+second command, and `%VAR%` in an argument was expanded. Such a program now runs as `cmd.exe /e:ON /v:OFF /d /c`
+(cmd.exe from the system directory) with each argument quoted for cmd.exe (std/native/llrt/windows.xo
+bat_cmd_line), and an argument with a line end or a NUL is `ProcErr.Io("...: batch file arguments are invalid")`:
+no quoting passes it safely.
+
+A quote inside such an argument is written as two quotes, the only form cmd.exe keeps inside its own quotes.
+So that an Xo program reads it back, a Windows program's arguments (`Env.args`) are now split by the
+Microsoft C runtime's rules (2008 and later; std/native/llrt/winargs.xo, a port of Rust's parse_lp_cmd_line
+with its tests, std/native/llrt/winargs_test.xo) where they came from CommandLineToArgvW. The two differ only
+for two quotes inside a quoted argument: one quote, and the quoted part goes on (it ended before), so an
+argument `key="foo bar"` passed through a batch file arrives as one argument, as a C or Rust program reads it.
+
 ## 2026-11-23: feature: the native report of a testing.Gen property test's choices
 
 - Kind: feature

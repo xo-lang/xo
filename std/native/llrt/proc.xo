@@ -688,9 +688,32 @@ fn launch_windows(c: Spec, inf: Int, outf: Int, errf: Int) -> (Str, Int, Str) {
     }
     cl = parts.join(" ")
   }
+  var prog = file
+  if windows.is_batch(file) {
+    // a .bat or .cmd file runs in cmd.exe, which reads its command line
+    // by its own rules: the line is quoted for it, and an argument that
+    // cannot be passed safely is an error (task #872, Rust's fix of
+    // CVE-2024-24576; windows.xo bat_cmd_line)
+    var rest: List[Str] = []
+    var ai = 1
+    while ai < c.argv.len() {
+      rest.push(c.argv[ai])
+      ai += 1
+    }
+    let (bl, why) = windows.bat_cmd_line(file, rest)
+    if !why.is_empty() {
+      return ("2", 0, "fork/exec ${file}: ${why}")
+    }
+    let sd = windows.system_dir()
+    if sd.is_empty() {
+      return ("2", 0, "fork/exec ${file}: no system directory for cmd.exe")
+    }
+    prog = sd + "\\cmd.exe"
+    cl = bl
+  }
   // a ConPTY's HPCON in the pty slave's place (ptyos.xo)
   let pc = ctty_of(c)
-  let (h, e) = windows.spawn(file, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 })
+  let (h, e) = windows.spawn(prog, cl, c.dir, c.env, (c.flags & 1) != 0, [inf, outf, errf], if pc > 0 { pc } else { 0 })
   if e == 0 {
     return ("0", h, "")
   }

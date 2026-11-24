@@ -1736,6 +1736,21 @@ separated) with the extensions of `PATHEXT`, as Go's exec.LookPath; the
 arguments are quoted for the command line as Go's syscall.EscapeArg
 does, and also when they hold a line end or another space character
 (the MSYS2 and Cygwin runtimes split there).
+A program that resolves to a `.bat` or `.cmd` file (either case; the name
+Windows opens, so `a.bat .. ` is one) runs as `cmd.exe /e:ON /v:OFF /d /c`
+from the system directory with a command line quoted for cmd.exe (task
+#872, Rust's fix of CVE-2024-24576): every argument reaches the batch
+file's program as written, a `"`, `&`, `|`, `<`, `>` or `^` in it runs
+nothing, and `%VAR%` is not expanded (`!VAR!` neither: delayed expansion
+is off). An argument with a line end or a NUL, which cmd.exe cannot be
+given safely, is `ProcErr.Io` ("batch file arguments are invalid") and
+nothing runs. A `"` in an argument is written as two, which the Microsoft
+C runtime (2008 and later) reads back as one inside a quoted argument; a
+program that splits its command line by the older rule
+(CommandLineToArgvW, a Go program) can see such an argument split.
+An Xo program on Windows splits its own command line (`Env.args`) by the C
+runtime's rules: two quotes inside a quoted part are one quote and the
+quoted part goes on (it was CommandLineToArgvW's rule, where it ended).
 
 Returning `Err` from `main` prints the error with its frames to standard error
 and exits with status 1. Prefer that over `exit` for failures.

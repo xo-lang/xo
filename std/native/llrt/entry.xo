@@ -37,6 +37,7 @@ use native/llrt/stdio
 use native/llrt/stop
 use native/llrt/trace
 use native/llrt/tracerec
+use native/llrt/winargs
 use native/rt
 use native/sys_darwin
 use native/sys_windows
@@ -514,24 +515,37 @@ fn freebsd_sig(sig: Int, h: Int, flags: Int) {
 }
 
 /// Windows' start: UTF-8 console output and the arguments as UTF-8 from
-/// CommandLineToArgvW, in malloc'd strings kept for the program's life
-/// (main's argv when that fails). UNTESTED on windows.
+/// GetCommandLineW, split by the C runtime's rules (winargs.xo; it was
+/// CommandLineToArgvW, whose older rule for two quotes inside a quoted
+/// argument split what a batch file's quoting passes, task #872), in
+/// strings kept for the program's life (main's argv for an empty command
+/// line).
 fn win_start(argc: Int, argv: Int, envp: Int) {
   let _cp = sys_windows.SetConsoleOutputCP(CP_UTF8)
-  let np = rt.heap_large(8)
-  rt.mem_store(np, 0, 0, 8)
-  let w = sys_windows.CommandLineToArgvW(sys_windows.GetCommandLineW(), np)
-  if w == 0 {
-    release(np)
+  let line = sys_windows.GetCommandLineW()
+  var len = 0
+  if line != 0 {
+    while rt.mem_load(line, 2 * len, 2) != 0 {
+      len += 1
+    }
+  }
+  if len == 0 {
     process.start(argc, argv, envp)
     return
   }
-  let n = rt.mem_load(np, 0, 4)
-  release(np)
+  let w = rt.heap_large(2 * (2 * len + 4))
+  let offs = rt.heap_large(8 * (len + 3))
+  let n = winargs.split(line, w, offs)
+  if n == 0 {
+    release(w)
+    release(offs)
+    process.start(argc, argv, envp)
+    return
+  }
   let v = rt.heap_large(8 * (n + 1))
   rt.mem_store(v, 8 * n, 0, 8)
   for i in 0..n {
-    let wi = rt.mem_load(w, 8 * i, 8)
+    let wi = w + 2 * rt.mem_load(offs, 8 * i, 8)
     let k = Int(sys_windows.WideCharToMultiByte(CP_UTF8, 0, wi, -1, 0, 0, 0, 0))
     let s = rt.heap_large(if k > 0 { k } else { 1 })
     rt.mem_store(s, 0, 0, 1)
@@ -540,7 +554,8 @@ fn win_start(argc: Int, argv: Int, envp: Int) {
     }
     rt.mem_store(v, 8 * i, s, 8)
   }
-  let _f = sys_windows.LocalFree(w)
+  release(w)
+  release(offs)
   process.start(n, v, envp)
 }
 
