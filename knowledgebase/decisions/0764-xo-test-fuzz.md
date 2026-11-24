@@ -855,6 +855,25 @@ long, with hostile values, and keeps what fails.
   3,000. multipartfuzz_test.go (517 lines) and its Xo side
   scripts/multipartdiff are removed; the harness kept no corpus.
 
+
+  Stage F, ui (2026-11-24, task #816): std/ui_test.xo's property test
+  ports the harness's generator (views to depth 3 of text and elements
+  over 19 tags, void ones among them, whose text and attribute values
+  join 0 to 5 hostile pieces: markup, quotes, entities, schemes in every
+  case, tabs and newlines inside "javascript", C0 controls, Unicode
+  spaces, ':' '/' '?' '#'; schedules of 2 or 3 clients over a server
+  with max_batch 1 to 5: sends, syncs, replies lost, reloads,
+  compactions, a sent value 1 in 4 a hostile int) and asks
+  internal/goref/ui (new) for the HTML Go's html.EscapeString and std/ui's
+  URL rule give, the rule itself checked against the scheme a browser
+  reads (WHATWG: C0 and space trimmed, tabs and newlines removed), and
+  for the model replaying every client's Msgs once in the order the
+  server took them. Planted bugs in std/ui.xo (javascript allowed,
+  the '/?#' before ':' test flipped, no trim before the scheme, br not
+  void, text unescaped, the server's next-seq check loosened, compaction
+  counting one entry short) failed it at cases 717, 91, 294, 105, 8, 1
+  and 1 of 3,000. A plain test renders views nested to
+  testing.hostile_depths(). uifuzz_test.go is removed; it had no corpus.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -959,7 +978,7 @@ counts in its own row above):
 | tlsfuzz | 652 | Go ref | Go package crypto/ecdsa, crypto/elliptic, crypto/tls, crypto/x509, crypto/x509/pkix, encoding/binary, encoding/pem, math/big, net, syscall | H (peer) |
 | tlsfuzz_dial | 49 | Go ref | Go package net, syscall | H (peer) |
 | udpfuzz | 271 | Go ref | Go package net | H (peer) |
-| uifuzz | 333 | Go ref | Go package html | F |
+| uifuzz | 333 | Go ref | Go package html | F (done) |
 | urlfuzz | 393 | Go ref | Go package net/url | F (done) |
 | urltypefuzz | 337 | Go ref | Go package net/url | F (done) |
 | uuidfuzz | 37 | Go ref | oracle program uuidoracle (scripts/stdcorpus) shrinks to a reference program | G |

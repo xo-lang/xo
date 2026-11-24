@@ -4,6 +4,7 @@ use std/html
 use std/http
 use std/json
 use std/sql
+use std/testing
 use std/url
 use std/websocket
 
@@ -2481,4 +2482,181 @@ test "server fields never reach a page, a sync or its model; the server keeps th
   expect(h.model().secret) == "s3cr3t-key"
   expect(h.model().hits) == 1
   expect(h.model().label) == "b"
+}
+
+// The property test that replaced internal/stdtest/uifuzz_test.go
+// (decision 0764 stage F): views of text and elements whose text and
+// attribute values join hostile pieces (markup, quotes, '&', schemes in
+// every case, tabs, newlines, C0 controls, Unicode spaces, ':' '/' '?'
+// '#') render as internal/goref/ui computes with Go's html.EscapeString
+// and std/ui's URL rule, which Go also checks against how a browser reads
+// a scheme; and schedules of 2 or 3 clients over a Server with a small
+// max_batch (Msgs sent, syncs, replies lost, reloads, compactions) end on
+// the model Go replays, each Msg once in the order the server took it.
+
+const UF_PIECES: List[Str] = ["", "x", "a b", "javascript", "JavaScript", "JAVASCRIPT", "java\tscript", "jav\nascript", "vbscript", "data", "DATA", "http", "HTTP", "https", "mailto", "tel", "ftp", "file", "blob", ":", ":", ":", "/", "//", "?", "#", " ", "\t", "\n", "\r", "\u{1}", "\u{0}", "\u{7f}", "\u{a0}", "\u{3000}", "&", "&amp;", "&#58;", "&colon;", "<", ">", "\"", "'", "`", "=", "alert(1)", "\u{e9}", "\u{65e5}\u{672c}", "\u{1f600}", "evil.com", "%3a", "\\", "$", "{x}", "<script>", "</a>", "-->", "<!--", "javascript:", "http:", "data:text/html,", "\u{ff1a}"]
+const UF_TAGS: List[Str] = ["div", "p", "span", "a", "form", "button", "ul", "li", "h1", "img", "br", "input", "hr", "link", "meta", "source", "td", "x-y", "h2"]
+const UF_ATTRS: List[Str] = ["href", "src", "action", "formaction", "class", "id", "title", "data-x", "value", "alt", "name", "hreff", "srcset", "data-href", "style"]
+
+fn uf_str(g: testing.Gen) -> Str {
+  var s = ""
+  for _ in 0..g.int_in(0, 5) {
+    s = s + g.pick(UF_PIECES)
+  }
+  s
+}
+
+fn uf_x(s: Str) -> Str { "x" + s.bytes().to_hex() }
+
+/// A view and its tokens for internal/goref/ui.
+fn uf_view(g: testing.Gen, depth: Int) -> (Html, Str) {
+  if depth == 0 || g.chance(3) {
+    let s = uf_str(g)
+    return (text(s), "T ${uf_x(s)}")
+  }
+  let tag = g.pick(UF_TAGS)
+  var attrs: List[Attr] = []
+  var t = "E ${uf_x(tag)}"
+  let na = g.int_in(0, 3)
+  t = t + " ${na}"
+  for _ in 0..na {
+    let name = g.pick(UF_ATTRS)
+    let v = uf_str(g)
+    attrs.push(attr(name, v))
+    t = t + " ${uf_x(name)} ${uf_x(v)}"
+  }
+  var kids: List[Html] = []
+  let nk = g.int_in(0, 3)
+  t = t + " ${nk}"
+  for _ in 0..nk {
+    let (k, kt) = uf_view(g, depth - 1)
+    kids.push(k)
+    t = t + " " + kt
+  }
+  (el(tag, attrs: attrs, kids: kids), t)
+}
+
+fn uf_app() -> App[List[Int], Int] {
+  app([], fn(m: List[Int], e: Int) -> List[Int] { var n = m.clone(); n.push(e); n }, fn(_m) { text("") })
+}
+
+fn uf_join(m: List[Int]) -> Str {
+  m.map(fn(x) { "${x}" }).join(",")
+}
+
+fn uf_sync(var s: Server[List[Int], Int, ()], var r: Replica[List[Int], Int], lost: Bool) {
+  let d = s.receive(r.outbox())
+  if !lost {
+    r.receive(d)
+  }
+}
+
+/// Runs one schedule; the server's final model joined, or what failed.
+fn uf_run(clients: Int, batch: Int, ops: List[(Int, Int, Int)]) -> Str {
+  let app = uf_app()
+  var s = server(app, max_batch: batch)
+  var r0 = replica(app, "c0", [], 0)
+  var r1 = replica(app, "c1", [], 0)
+  var r2 = replica(app, "c2", [], 0)
+  var reloads = 0
+  for (c, op, arg) in ops {
+    match op {
+      0 => match c { 0 => r0.send(arg); 1 => r1.send(arg); _ => r2.send(arg) }
+      1 | 2 => match c { 0 => uf_sync(s, r0, op == 2); 1 => uf_sync(s, r1, op == 2); _ => uf_sync(s, r2, op == 2) }
+      3 => {
+        reloads += 1
+        let r = replica(app, "c${c}r${reloads}", [], 0)
+        match c { 0 => r0 = r; 1 => r1 = r; _ => r2 = r }
+      }
+      _ => s.compact(arg)
+    }
+    if r0.version() > s.version() || r1.version() > s.version() || r2.version() > s.version() {
+      return "fail: a replica is past the server"
+    }
+  }
+  var rounds = 0
+  while r0.pending() > 0 || r0.version() < s.version() {
+    uf_sync(s, r0, false)
+    rounds += 1
+  }
+  while clients > 1 && (r1.pending() > 0 || r1.version() < s.version()) {
+    uf_sync(s, r1, false)
+    rounds += 1
+  }
+  while clients > 2 && (r2.pending() > 0 || r2.version() < s.version()) {
+    uf_sync(s, r2, false)
+    rounds += 1
+  }
+  // the first drains may leave earlier clients behind the later ones' Msgs
+  while r0.version() < s.version() || (clients > 1 && r1.version() < s.version()) {
+    uf_sync(s, r0, false)
+    uf_sync(s, r1, false)
+    rounds += 1
+    if rounds > 100000 {
+      return "fail: no convergence"
+    }
+  }
+  let got = uf_join(s.model())
+  for (i, r) in [r0, r1, r2].indexed() {
+    if i < clients && (uf_join(r.model()) != got || uf_join(r.confirmed()) != got) {
+      return "fail: replica ${i} model ${uf_join(r.model()).quote()} confirmed ${uf_join(r.confirmed()).quote()}, server ${got.quote()}"
+    }
+  }
+  got
+}
+
+/// A schedule (ops: 0 send arg, 1 sync, 2 sync with the reply lost, 3
+/// reload, 4 compact to arg entries) and its tokens for internal/goref/ui.
+fn uf_schedule(g: testing.Gen, clients: Int) -> (List[(Int, Int, Int)], Str) {
+  var ops: List[(Int, Int, Int)] = []
+  var t = "${clients}"
+  var next = 1
+  for _ in 0..g.int_in(5, 44) {
+    let c = g.int_in(0, clients - 1)
+    let k = g.int_in(0, 19)
+    var op = 0
+    var arg = 0
+    if k < 9 {
+      arg = c * 100000 + next
+      next += 1
+      if g.chance(4) {
+        arg = g.pick(testing.hostile_ints())
+      }
+    } else if k < 14 {
+      op = 1
+    } else if k < 17 {
+      op = 2
+    } else if k < 18 {
+      op = 3
+    } else {
+      op = 4
+      arg = g.int_in(0, 5)
+    }
+    ops.push((c, op, arg))
+    t = t + " ${c} ${op} ${arg}"
+  }
+  (ops, t)
+}
+
+test "std/ui renders views and converges replicas as Go computes" for g: testing.Gen {
+  testing.reference("ui")
+  if g.bool() {
+    let (v, t) = uf_view(g, g.int_in(1, 3))
+    g.expect("render", t.bytes(), render(v).bytes().to_hex())
+  } else {
+    let clients = g.int_in(2, 3)
+    let batch = g.int_in(1, 5)
+    let (ops, t) = uf_schedule(g, clients)
+    g.expect("sync", t.bytes(), uf_run(clients, batch, ops).bytes().to_hex())
+  }
+}
+
+test "std/ui renders views nested to the hostile depths" {
+  for d in testing.hostile_depths() {
+    var v = text("x")
+    for _ in 0..d {
+      v = el("b", kids: [v])
+    }
+    expect(render(v) == testing.hostile_nest("<b>", "", d) + "x" + testing.hostile_nest("", "</b>", d)) == true
+  }
 }
