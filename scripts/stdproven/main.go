@@ -148,7 +148,7 @@ var harnesses = map[string][]harness{
 	"archive":      {{"TestArchiveFuzz", "XO_ARCHIVEFUZZ"}},
 	"timego":       {{"std/timego_test.xo", ""}},
 	"xml":          {{"std/xml_test.xo", ""}},
-	"big":          {{"TestBigFuzz", "XO_BIGFUZZ"}},
+	"big":          {{"std/testing_test.xo", ""}},
 	"image":        {{"std/image_test.xo", ""}},
 	"brotli":       {{"TestBrotliFuzz", "XO_BROTLIFUZZ"}},
 	"cbor":         {{"TestCborFuzz", "XO_CBORFUZZ"}},

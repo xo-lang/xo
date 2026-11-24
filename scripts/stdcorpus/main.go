@@ -42,7 +42,6 @@ var generators = map[string]func() string{
 	"base32":       base32Corpus,
 	"base64":       base64Corpus,
 	"bufio":        bufioCorpus,
-	"big":          bigCorpus,
 	"bigfloat":     bfCorpus,
 	"bigrat":       brCorpus,
 	"binary":       binaryCorpus,

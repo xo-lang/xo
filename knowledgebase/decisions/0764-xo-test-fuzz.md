@@ -763,6 +763,23 @@ long, with hostile values, and keeps what fails.
   57, 1, 340, 1601, 1089, 1 and 37 of 3,000. imagefuzz_test.go, the
   generator (1,252 lines) and its map entry are removed, the corpus
   frozen.
+
+  Stage F, big (2026-11-24, task #816): std/testing_test.xo's property
+  test (std/testing imports std/big, so the test lives on that side, as
+  mime's) draws what scripts/stdcorpus/big.go generated: operands of up
+  to 1,500 bits with runs of ones and zeros and both signs for every
+  BigInt operation, primes and products of two, operands shifted past
+  Karatsuba's 40 words (with only the generator's sizes, a planted
+  Karatsuba bug survived 3,000 cases), consecutive Fibonacci numbers and
+  shared factors for gcd, moduli of 1 and 2 and zero operands, parse on
+  the corpus texts, the hostile digits and hex and refused bases, and
+  jacobi. It asks internal/goref/big (new). Planted bugs (a negative
+  rsh not rounded down, jacobi's sign for a negative modulus, mod_inverse
+  of 0 modulo 1, exp's sign for an odd exponent, Karatsuba's low half,
+  base 63 accepted, the Lucas parameter search cut short) failed it at
+  cases 342, 118, 2251, 121, 404, 2443 and 124 of 3,000. bigfuzz_test.go
+  and the big generator are removed (bigRand stays for bigfloat and
+  bigrat), the corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -810,7 +827,7 @@ counts in its own row above):
 | base32fuzz | 123 | Go ref | Go package encoding/base32 | F (done) |
 | base64fuzz | 327 | Go ref | Go package encoding/base64 | F (done) |
 | bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | binaryfuzz | 277 | Go ref | Go package encoding/binary | F (done) |
 | cborfuzz | 567 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | compressfuzz | 585 | Go ref | Go package compress/flate, compress/gzip, compress/zlib, encoding/binary, hash/adler32, hash/crc32 | F |
