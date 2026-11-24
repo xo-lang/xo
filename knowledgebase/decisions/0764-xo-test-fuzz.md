@@ -444,6 +444,25 @@ long, with hostile values, and keeps what fails.
   crlf, a leading space unquoted, trim inverted, the quote error's
   text) failed it at cases 5, 24, 32, 15, 15 and 12 of 3,000.
   csvfuzz_test.go (283 lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, base64 and base32 (2026-11-24, task #816): a property test
+  in std/base64_test.xo and in std/base32_test.xo ports the shared
+  generator (0 to 300 bytes from runs, text and 0x00 0xff pairs, and
+  a text near their encoding: newlines put in, cut, a byte replaced,
+  padding dropped or added, two encodings joined, a random string
+  over the alphabet; for base32 one case in fifty at a hostile depth)
+  and asks internal/goref/base64 and internal/goref/base32 (new) for
+  EncodeToString and DecodeString's bytes or error text; for Std,
+  Bytes.to_base64 and Bytes.from_base64 are checked too. Planted
+  bugs (base64: a stray symbol's offset, padding left off, the offset
+  of a missing second pad; base32: one pad short, \r kept, two error
+  offsets) failed it at cases 2, 1, 51, 1, 9, 13 and 2 of 3,000. Its
+  byte generator pushes at least one byte a run: with zero allowed,
+  shrinking (whose draws past the recording are 0) looped to 53 GB
+  (gotchas/property-gen-loop-stalls-on-zero.md, task #848).
+  base64fuzz_test.go (327 lines) and base32fuzz_test.go (123 lines)
+  are removed, their seed 1 corpora frozen; bxCorpusCurrent, which the
+  remaining harnesses share, moves to corpuscurrent_test.go.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -488,8 +507,8 @@ counts in its own row above):
 | amqpfuzz | 155 | Go ref | oracle program amqporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | archivefuzz | 581 | Go ref | Go package archive/tar, archive/zip, compress/gzip, encoding/binary | F |
 | asn1fuzz | 43 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
-| base32fuzz | 123 | Go ref | Go package encoding/base32 | F |
-| base64fuzz | 327 | Go ref | Go package encoding/base64 | F |
+| base32fuzz | 123 | Go ref | Go package encoding/base32 | F (done) |
+| base64fuzz | 327 | Go ref | Go package encoding/base64 | F (done) |
 | bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | binaryfuzz | 277 | Go ref | Go package encoding/binary | F |
