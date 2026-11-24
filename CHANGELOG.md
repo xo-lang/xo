@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (x86-64 backend; decision 0758 stage 5, task #713): a `List[Int]` min or max loop runs an AVX2 body, 16 elements a trip, where the CPU and the OS have AVX2 (checked at run time; otherwise the SSE4.2 loop, or the scalar one, as before). veckern max_int, `xo bench --ab` on linux/amd64: wall 182.7 to 92.14 ms, B/A 0.504 (0.503 to 0.505). `XO_PASSES=-vec_loops` turns the loop off.
 - Faster (x86-64 backend; decision 0758 stage 5, task #713): store loops (`out[i] = xs[i] * a + 0.5`, Int and Float expressions of lists loaded at i) run an AVX2 body, 8 elements a trip, where the CPU and the OS have AVX2 (checked at run time; otherwise the SSE2 loop as before). veckern map_float, `xo bench --ab` on linux/amd64: wall 248.0 to 107.9 ms, B/A 0.435 (0.428 to 0.44). `XO_PASSES=-vec_loops` turns the loop off.
 - Feature (native backends; decision 0758 stage 5, task #713): `XO_CPU_HW_MASK=<digits>` clears CPU feature bits (64 AVX2, 512 SSE4.2; std/native/llrt cpu.xo's list) for one run, so the code an older CPU takes can be tested on a newer one. It never turns a feature on.
 - Faster (x86-64 backend; decision 0758 stage 5, task #713): List[Int] reduction loops with wrapping_add, &, | and ^ run an AVX2 body, 16 elements a trip, where the CPU and the OS have AVX2 (checked at run time; otherwise the SSE2 loop as before). veckern sum_wrap, `xo bench --ab` on linux/amd64: wall 119.0 to 64.42 ms, B/A 0.541 (0.538 to 0.545). `XO_PASSES=-vec_loops` turns the loop off.

@@ -620,6 +620,28 @@ Costs and how they are held:
   Still SSE only on x86-64: a min or max, the checked sum, Bytes
   loops, the Int32 store loop, the Float sum in order.
 
+- Stage 5 AVX2 min and max, 2026-11-24 (Xo Lang 1, task #713): a
+  List[Int] min or max gets the AVX2 body the other reductions have
+  (four ymm accumulators, 16 elements a trip), each step vpcmpgtq's
+  mask in ymm10 and vblendvpd; the encoder gains both (vblendvpd's
+  mask register is the trailing byte's high four bits). The high
+  halves come down to xmm8 to xmm11 and are folded with the SSE4.2
+  step, the fourth accumulator first: that step takes its value in
+  xmm11, where the fourth's high half is. The first cut folded in
+  index order and overwrote it; xo built with that cut crashed building
+  std on linux/amd64 (TestLoopVecSameOutput failed at its first build,
+  amd64-run l713q-amd1), and passes with the order fixed (l713q-amd2).
+  linux/amd64 `xo bench --ab` (ab-host s5d2-maxint-amd, 3 rounds and a
+  warmup) of veckern max_int, the SSE4.2 loop (an unpublished commit) against the
+  AVX2 body in front of it (an unpublished commit): wall_ms 182.7 to 92.14, B/A
+  0.504 (0.503 to 0.505), cpu_ms 180.1 to 90.5, B/A 0.502 (0.493 to
+  0.514). Tests: TestLoopVecSameOutput's loopvec on linux/amd64 (with
+  AVX2, and masked with XO_CPU_HW_MASK=576); test/codegen/loopvec's
+  amd64 patterns (vpcmpgtq with its sources each way, vblendvpd,
+  vzeroupper); the encoder's survey rows. Still SSE only on x86-64:
+  the checked sum, Bytes loops, the Int32 store loop, the Float sum in
+  order.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

@@ -322,7 +322,7 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
       if rd.param == q {
         let nm = if csum { "rt.vloop_addc" } else if bytes { vloop_name(rd.op).replace("rt.vloop_", "rt.vloop_b_") } else { vloop_name(rd.op) }
         var rargs = [start, vi, list, args[k]]
-        if hw >= 0 && rd.op is ssa.RedOp.WrapAdd | ssa.RedOp.And | ssa.RedOp.Or | ssa.RedOp.Xor {
+        if hw >= 0 && rd.op is ssa.RedOp.WrapAdd | ssa.RedOp.And | ssa.RedOp.Or | ssa.RedOp.Xor | ssa.RedOp.Min | ssa.RedOp.Max {
           rargs.push(hw)
         }
         nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: if nm.is_empty() { "rt.vloop_b_add" } else { nm }), rargs)
@@ -2449,13 +2449,20 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
   // one step of two vectors can be left); xmm11 holds each load
   var t = StrBuilder.new()
   t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\n")
-  // stage 5's AVX2 body, in front of the SSE2 loop, where cpu.hw's word
+  if vop.is_empty() {
+    // a min or max (stage 5): pcmpgtq is SSE4.2's, so with no trip (a
+    // CPU without it: vloop_ivh) nothing of the loop runs, its folds
+    // included
+    t.write("cmpq %r10, %r9\nje 4f\n")
+  }
+  // stage 5's AVX2 body, in front of the SSE loop, where cpu.hw's word
   // (the call's fifth argument) has HW_AVX2: four ymm accumulators, 16
   // elements a trip. Their high halves come down to xmm8 to xmm11
   // before vzeroupper (legacy SSE on a register with a dirty upper half
-  // waits on it), and are folded into the xmm accumulators the SSE2
-  // loop goes on with for what is left
-  let avx = x.args.len() == 5 && !vop.is_empty()
+  // waits on it), and are folded into the xmm accumulators the SSE loop
+  // goes on with for what is left. A min or max step is vpcmpgtq's mask
+  // in ymm10 and vblendvpd
+  let avx = x.args.len() == 5
   if avx {
     us.push(g.real(g.word(g.f.arg(x.args, 4))))
     let bits = VEC_HW_KNOWN | VEC_HW_AVX2
@@ -2473,23 +2480,38 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
     }
     t.write("7:\n")
     for k in 0..4 {
-      t.write("vmovdqu ${if k == 0 { "" } else { "${32 * k}" }}(%r9), %ymm11\nv${vop} %ymm11, %ymm${12 + k}, %ymm${12 + k}\n")
+      t.write("vmovdqu ${if k == 0 { "" } else { "${32 * k}" }}(%r9), %ymm11\n")
+      if !vop.is_empty() {
+        t.write("v${vop} %ymm11, %ymm${12 + k}, %ymm${12 + k}\n")
+      } else if op == "rt.vloop_max" {
+        // ymm10 = ymm11 > acc
+        t.write("vpcmpgtq %ymm${12 + k}, %ymm11, %ymm10\nvblendvpd %ymm10, %ymm11, %ymm${12 + k}, %ymm${12 + k}\n")
+      } else {
+        // ymm10 = acc > ymm11
+        t.write("vpcmpgtq %ymm11, %ymm${12 + k}, %ymm10\nvblendvpd %ymm10, %ymm11, %ymm${12 + k}, %ymm${12 + k}\n")
+      }
     }
     t.write("addq $128, %r9\ncmpq %r11, %r9\njne 7b\n")
     for k in 0..4 {
       t.write("vextracti128 $1, %ymm${12 + k}, %xmm${8 + k}\n")
     }
     t.write("vzeroupper\n")
-    for k in 0..4 {
-      t.write("${vop} %xmm${8 + k}, %xmm${12 + k}\n")
+    // a min or max step takes its value in xmm11, which is also where
+    // the fourth accumulator's high half came down: that one is folded
+    // first, in place, before xmm11 carries the others (folded last, as
+    // the loop's index went, it was overwritten: xo itself, built with
+    // this loop, faulted on the amd64 host, 2026-11-24)
+    for k in [3, 0, 1, 2] {
+      if vop.is_empty() {
+        if k != 3 {
+          t.write("movdqa %xmm${8 + k}, %xmm11\n")
+        }
+        t.write(x86_red_step(op, vop, 12 + k))
+      } else {
+        t.write("${vop} %xmm${8 + k}, %xmm${12 + k}\n")
+      }
     }
     t.write("jmp 8f\n6:\n")
-  }
-  if vop.is_empty() {
-    // a min or max (stage 5): pcmpgtq is SSE4.2's, so with no trip (a
-    // CPU without it: vloop_ivh) nothing of the loop runs, its folds
-    // included
-    t.write("cmpq %r10, %r9\nje 4f\n")
   }
   if op is "rt.vloop_add" | "rt.vloop_xor" {
     t.write("pxor %xmm12, %xmm12\npxor %xmm13, %xmm13\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\n")

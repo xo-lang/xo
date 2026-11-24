@@ -26,6 +26,7 @@ fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
 fn max_int(xs: List[Int], m0: Int) -> Int {
   // arm64: "cmgt v31\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n\tbsl v31\.16b"
   // amd64: "andq \$516, %r11\n" "pcmpgtq %xmm12, %xmm0\n" "blendvpd %xmm11, %xmm12\n"
+  // amd64: "vpcmpgtq %ymm12, %ymm11, %ymm10\n" "vblendvpd %ymm10, %ymm11, %ymm12, %ymm12\n" "vzeroupper\n"
   var m = m0
   for x in xs {
     if x > m {
@@ -37,6 +38,7 @@ fn max_int(xs: List[Int], m0: Int) -> Int {
 
 fn min_int(xs: List[Int], m0: Int) -> Int {
   // amd64: "movdqa %xmm12, %xmm0\n" "pcmpgtq %xmm11, %xmm0\n" "blendvpd %xmm11, %xmm12\n"
+  // amd64: "vpcmpgtq %ymm11, %ymm12, %ymm10\n"
   var m = m0
   for x in xs {
     if x < m {
