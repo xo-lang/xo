@@ -139,7 +139,7 @@ var harnesses = map[string][]harness{
 	"rate":         {{"TestRateFuzz", "XO_RATEFUZZ"}},
 	"cli":          {{"std/cli_test.xo", ""}},
 	"toml":         {{"std/toml_test.xo", ""}},
-	"regexp":       {{"TestRegexpFuzz", "XO_REGEXPFUZZ"}},
+	"regexp":       {{"std/regexp_test.xo", ""}},
 	"template":     {{"TestTemplateFuzz", "XO_TEMPLATEFUZZ"}},
 	"xmlcodec":     {{"TestXmlcodecFuzz", "XO_XMLCODECFUZZ"}},
 	"log":          {{"std/testing_test.xo", ""}},

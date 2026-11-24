@@ -487,6 +487,20 @@ long, with hostile values, and keeps what fails.
   Planted bugs (U+009F not replaced, &#0; kept as NUL, a three byte reference consumed, hex F not a digit, a legacy name one shorter, escape_string's fast scan missing >) failed it at cases 6, 5, 1, 6, 6 and 2 of 3,000.
   tabwriterfuzz_test.go (191 lines) and htmlfuzz_test.go (224 lines)
   are removed, their seed 1 corpora frozen.
+
+  Stage F, regexp (2026-11-24, task #816): std/regexp_test.xo gains a
+  property test porting the harness's patterns (RE2 pieces to depth 3,
+  one in eight with a mistake put in at a rune boundary, now also a
+  count past 1000 as min or max) and four inputs each, asking
+  internal/goref/regexp (new) for the error code and expression or the
+  first match, every match's submatch indexes, the split and the
+  replacement. Planted bugs (split dropping an empty first match, the
+  tail kept one short, lazy repeats greedy, {2,1} accepted, a repeat
+  error's expression cut, _ not a word character) failed it at cases
+  1, 1, 15, 82, 5 and 25 of 3,000; one planted bug, a min of 1001
+  let through the parser's first check, is equivalent (the repeat's
+  own check rejects it with the same error). regexpfuzz_test.go (253
+  lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -581,7 +595,7 @@ counts in its own row above):
 | protojsonfuzz | 49 | Go ref | oracle program protojsonoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | protowirefuzz | 65 | Go ref | oracle program protowireoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | ratefuzz | 38 | Go ref | oracle program rateoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| regexpfuzz | 253 | Go ref | Go package regexp/syntax | F |
+| regexpfuzz | 253 | Go ref | Go package regexp/syntax | F (done) |
 | rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F |
 | smtpfuzz | 731 | Go ref | Go package encoding/base64, net, net/smtp | H (peer) |
 | tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F (done) |
