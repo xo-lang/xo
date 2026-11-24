@@ -6,6 +6,7 @@
 // retry() and last_event_id(); reconnection timing is std/sse.Source's.
 
 use std/http
+use std/testing
 
 /// The body message.py serves for message m.
 fn served(m: Str, newline: Bool) -> Bytes { (if newline { m + "\n\n\n" } else { m + "\n" }).bytes() }
@@ -196,4 +197,337 @@ test "a reconnection asks after the last dispatched event, not after an id the b
     lids.push(r.header("Last-Event-ID") ?? "-")
   }
   expect(lids) == ["-", "1", "5", "5"]
+}
+
+// The parser against the standard, as a property test (decision 0764
+// stage E; was internal/stdtest TestSseFuzz). The model is the HTML
+// Living Standard's event stream interpretation (9.2.6) over the whole
+// stream: UTF-8 decoded with one U+FFFD per maximal subpart, one leading
+// BOM stripped, lines split at CRLF, LF and CR, each complete line
+// processed, what follows the last line end and an event without its
+// blank line discarded. Random streams are fed to a Parser in random
+// chunk sizes, so a CRLF, a BOM or a UTF-8 sequence is split across
+// chunks; the events, the retry and the last event ID must be the
+// model's whatever the chunking. A line longer than the parser's limit is
+// an error after a prefix of the model's events. encode's text, read by
+// the model, gives back the event (its data's CR and CRLF read as LF).
+// Xo's choice kept: a retry past Int's range is ignored.
+
+struct SsEv {
+  event: Str
+  data: Str
+  id: Str
+}
+
+/// The WHATWG UTF-8 decode: one U+FFFD per maximal subpart.
+fn ss_decode(b: Bytes) -> Str {
+  var out: List[UInt8] = []
+  let bad = "\u{fffd}".bytes()
+  var i = 0
+  while i < b.len() {
+    let c = Int(b[i])
+    if c < 0x80 {
+      out.push(b[i])
+      i += 1
+      continue
+    }
+    var need = 0
+    var lo = 0x80
+    var hi = 0xbf
+    if c >= 0xc2 && c <= 0xdf {
+      need = 1
+    } else if c >= 0xe0 && c <= 0xef {
+      need = 2
+      if c == 0xe0 {
+        lo = 0xa0
+      }
+      if c == 0xed {
+        hi = 0x9f
+      }
+    } else if c >= 0xf0 && c <= 0xf4 {
+      need = 3
+      if c == 0xf0 {
+        lo = 0x90
+      }
+      if c == 0xf4 {
+        hi = 0x8f
+      }
+    }
+    if need == 0 {
+      for x in bad {
+        out.push(x)
+      }
+      i += 1
+      continue
+    }
+    var j = i + 1
+    var ok = true
+    while j - i <= need {
+      if j >= b.len() || Int(b[j]) < lo || Int(b[j]) > hi {
+        ok = false
+        break
+      }
+      lo = 0x80
+      hi = 0xbf
+      j += 1
+    }
+    if ok {
+      for x in b[i..j] {
+        out.push(x)
+      }
+    } else {
+      for x in bad {
+        out.push(x)
+      }
+    }
+    i = j
+  }
+  Bytes.from_list(out).to_str() ?? ""
+}
+
+struct SsState {
+  evs: List[SsEv] = []
+  retry: Int = -1
+  last: Str = ""
+  typ: Str = ""
+  data: Str = ""
+  have: Bool = false
+  longest: Int = 0
+}
+
+fn (var s: SsState) line(l: Bytes) {
+  if l.len() > s.longest {
+    s.longest = l.len()
+  }
+  if l.len() == 0 {
+    if !s.have {
+      s.typ = ""
+      return
+    }
+    let d = if s.data.ends_with("\n") { s.data[0..s.data.len() - 1] } else { s.data }
+    s.evs.push(SsEv{event: if s.typ == "" { "message" } else { s.typ }, data: d, id: s.last})
+    s.data = ""
+    s.have = false
+    s.typ = ""
+    return
+  }
+  if l[0] == 58 {
+    return
+  }
+  var name = l
+  var value = b""
+  match l.find(b":") {
+    Some(k) => {
+      name = l[0..k]
+      value = l[k + 1..]
+      if value.len() > 0 && value[0] == 32 {
+        value = value[1..]
+      }
+    }
+    None => {}
+  }
+  let n = ss_decode(name)
+  if n == "event" {
+    s.typ = ss_decode(value)
+  } else if n == "data" {
+    s.data = s.data + ss_decode(value) + "\n"
+    s.have = true
+  } else if n == "id" {
+    if value.find(b"\x00") == None {
+      s.last = ss_decode(value)
+    }
+  } else if n == "retry" {
+    var digits = value.len() > 0
+    for c in value {
+      if c < 48 || c > 57 {
+        digits = false
+      }
+    }
+    if digits {
+      match Int.parse(ss_decode(value)) {
+        Some(v) => s.retry = v
+        None => {}
+      }
+    }
+  }
+}
+
+/// The standard's algorithm over the whole stream.
+fn ss_ref(stream: Bytes) -> SsState {
+  var b = stream
+  if b.len() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
+    b = b[3..]
+  }
+  var s = SsState{}
+  var start = 0
+  var i = 0
+  while i < b.len() {
+    if b[i] == 10 || b[i] == 13 {
+      s.line(b[start..i])
+      if b[i] == 13 && i + 1 < b.len() && b[i + 1] == 10 {
+        i += 1
+      }
+      start = i + 1
+    }
+    i += 1
+  }
+  if b.len() - start > s.longest {
+    s.longest = b.len() - start
+  }
+  s
+}
+
+fn ss_hex(s: Str) -> Str { s.bytes().to_hex() }
+
+fn ss_events(evs: List[SsEv]) -> Str {
+  var sb = StrBuilder.new()
+  for e in evs {
+    sb.write("ev ${ss_hex(e.event)} ${ss_hex(e.data)} ${ss_hex(e.id)}\n")
+  }
+  sb.freeze()
+}
+
+fn ss_got(stream: Bytes, sizes: List[Int], max: Int) -> Str {
+  var p = parser(max)
+  var sb = StrBuilder.new()
+  var at = 0
+  var k = 0
+  while at < stream.len() {
+    let n = sizes[k.min(sizes.len() - 1)]
+    let end = (at + n).min(stream.len())
+    match p.feed(stream[at..end]) {
+      Ok(evs) => {
+        for e in evs {
+          sb.write("ev ${ss_hex(e.event)} ${ss_hex(e.data)} ${ss_hex(e.id)}\n")
+        }
+      }
+      Err(_) => {
+        sb.write("err toolong\n")
+        return sb.freeze()
+      }
+    }
+    at = end
+    k += 1
+  }
+  let r = match p.retry() {
+    Some(n) => "${n}"
+    None => "none"
+  }
+  sb.write("end ${r} ${ss_hex(p.last_event_id())}\n")
+  sb.freeze()
+}
+
+fn ss_value(g: testing.Gen) -> Bytes {
+  if g.chance(6) {
+    // the hostile dictionary (task #352): digit runs past Int, Int's
+    // edges, and UTF-8 cut inside a rune
+    let k = g.int_in(0, 2)
+    if k == 0 {
+      return g.pick(testing.hostile_digits()).bytes()
+    }
+    if k == 1 {
+      return "${g.pick(testing.hostile_ints())}".bytes()
+    }
+    return g.pick(testing.hostile_utf8() + testing.hostile_cut_utf8("é日😀"))
+  }
+  g.pick([b"", b"x", b" lead", b"  two", b"a:b", "日本".bytes(), b"\xff", b"\xe2\x80", b"\xf0\x9f\x98", b"\xef\xbb\xbf", b"a\x00b", b"123",
+    b"007", b"99999999999999999999999", b"-5", b"1 2", "😀".bytes(), b"\xc3", b"\xed\xa0\x80", b"\xf4\x90\x80\x80"])
+}
+
+fn ss_field(g: testing.Gen) -> Bytes {
+  let k = g.int_in(0, 11)
+  if k == 0 {
+    return b":" + ss_value(g)
+  }
+  if k == 1 {
+    return g.pick([b"data", b"event", b"id", b"retry", b"dat", b"Data", b"data ", b""])
+  }
+  if k == 2 {
+    return g.pick([b"data", b"event", b"id", b"retry", b"foo", b"da\xffta"]) + b":" + ss_value(g)
+  }
+  if k <= 5 {
+    return b"data" + g.pick([b":", b": ", b":  "]) + ss_value(g)
+  }
+  if k == 6 {
+    return b"event" + g.pick([b":", b": "]) + ss_value(g)
+  }
+  if k == 7 {
+    return b"id" + g.pick([b":", b": "]) + ss_value(g)
+  }
+  if k == 8 {
+    return b"retry" + g.pick([b":", b": "]) + g.pick(["1000", "0", "x", "", "18446744073709551616", "9223372036854775807", g.pick(testing.hostile_digits()), "${g.pick(testing.hostile_uints())}"]).bytes()
+  }
+  b"data: " + g.pick([b"ab", "é".bytes(), b"\xe2"]).repeat(g.int_in(0, 19))
+}
+
+fn ss_end(g: testing.Gen) -> Bytes { g.pick([b"\n", b"\n", b"\r\n", b"\r"]) }
+
+fn ss_stream(g: testing.Gen) -> Bytes {
+  var b = b""
+  if g.chance(5) {
+    b = b + b"\xef\xbb\xbf"
+  }
+  if g.chance(20) {
+    b = b + b"\xef\xbb\xbf"
+  }
+  for _ in 0..g.int_in(0, 13) {
+    for _ in 0..g.int_in(1, 4) {
+      b = b + ss_field(g) + ss_end(g)
+    }
+    if !g.chance(6) {
+      b = b + ss_end(g)
+    }
+  }
+  if g.chance(3) {
+    b = b + ss_field(g)
+  }
+  b
+}
+
+// TestSseFuzz's cases: streams of fields (comments, names with and
+// without a colon and a space, ids with NUL, retries of digits and not,
+// bytes that are not UTF-8, BOMs, every line end, an unfinished last
+// event or line) fed in chunks of 1 to 40 bytes, a fifth of the time
+// with a line limit of 1 to 30; and encode of an event a sixth of the
+// time.
+test "std/sse's Parser reads a stream in any chunking as the WHATWG algorithm" for g: testing.Gen {
+  let s = ss_stream(g)
+  var sizes: List[Int] = []
+  for _ in 0..g.int_in(1, 4) {
+    sizes.push(1 + g.int_in(0, g.int_in(0, 40)))
+  }
+  let max = if g.chance(5) { g.int_in(1, 30) } else { 1048576 }
+  let got = ss_got(s, sizes, max)
+  let m = ss_ref(s)
+  let pre = ss_events(m.evs)
+  let at = "${s.to_hex()} in ${sizes.debug()}, max ${max}"
+  if m.longest > max {
+    let body = got.trim_suffix("err toolong\n")
+    expect("${at}: ${got.ends_with("err toolong\n") && pre.starts_with(body)}") == "${at}: true"
+    return
+  }
+  let r = if m.retry >= 0 { "${m.retry}" } else { "none" }
+  expect("${at}:\n${got}") == "${at}:\n${pre}end ${r} ${ss_hex(m.last)}\n"
+}
+
+test "std/sse's encode reads back as the event it was given" for g: testing.Gen {
+  let event = g.pick(["", "message", "update", "é x", " sp"])
+  let id = g.pick(["", "1", "abc", " x", "-"])
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 4) {
+    sb.write(g.pick(["a", "", " b", "日本", ":c", "data: x"]))
+    if !g.chance(3) {
+      sb.write(g.pick(["\n", "\r\n", "\r"]))
+    }
+  }
+  let data = sb.freeze()
+  let retry: Int? = if g.bool() { Some(g.int_in(0, 99999)) } else { None }
+  let text = encode(data, event: event, id: if id == "-" { None } else { Some(id) }, retry: retry)
+  let m = ss_ref(text.bytes())
+  let want = SsEv{event: if event == "" { "message" } else { event }, data: data.replace("\r\n", "\n").replace("\r", "\n"), id: if id == "-" { "" } else { id }}
+  let wr = match retry {
+    Some(n) => n
+    None => -1
+  }
+  expect("${text.quote()}: ${ss_events(m.evs)}retry ${m.retry} last ${ss_hex(m.last)}") == "${text.quote()}: ${ss_events([want])}retry ${wr} last ${ss_hex(want.id)}"
 }

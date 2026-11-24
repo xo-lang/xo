@@ -306,6 +306,17 @@ long, with hostile values, and keeps what fails.
   removed and its corpus frozen. Planted model bugs (< unescaped, keys
   unsorted, no .0 on a whole Float, a replaced field moved to the end, e+0N
   trimmed) failed it at cases 1, 1, 3, 7 and 67.
+
+  Stage E, sse (2026-11-24, task #816): std/sse_test.xo's targets feed
+  random streams (BOMs, every line end, comments, ids with NUL, retries of
+  digits and not, bytes that are not UTF-8, an unfinished last event) to a
+  Parser in random chunks, a fifth of the time with a line limit, against
+  an Xo model of the WHATWG event stream interpretation (9.2.6) over the
+  whole stream, and read encode's text back through the model.
+  ssefuzz_test.go (441 lines) and its Xo side scripts/ssediff are removed;
+  it had no corpus. Planted model bugs (U+D800 range decoded, CR not a
+  line end, BOM kept, an id with NUL taken, CR in encode's data kept)
+  failed it at cases 11, 1, 5, 36 and 5.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -343,7 +354,7 @@ counts in its own row above):
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
 | regionfuzz | 290 | Xo | byte reads via std/binary | E (done) |
 | safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
-| ssefuzz | 441 | Xo | a model of the event stream rules | E |
+| ssefuzz | 441 | Xo | a model of the event stream rules | | E (done) |
 | taskfuzz | 305 | Xo | a scheduler model | E (done) |
 | timefuzz | 346 | Xo | calendar arithmetic model | E |
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
