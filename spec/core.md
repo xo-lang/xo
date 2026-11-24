@@ -1145,6 +1145,24 @@ pub interface Store {
   well, the call writes the updated value back into the interface value,
   and copies of the interface value are unaffected, as for any value
   (5.1), also through a value converted from another interface.
+- An interface method may declare type parameters of its own (decision
+  0768). Such an interface is a generic bound only, never a value, as a
+  Rust trait with a generic method is not object safe: a call through a
+  bound instantiates the type's method for each use, and a conversion to
+  the interface (a call argument, a return, a `let`, a list element) or a
+  call of a method through a value of it is `XO0442`. A type implements
+  such a method with a method that declares the same type parameters.
+  The prelude's `Rand` keeps its generic `shuffle` as a value (decision
+  0307). To pass implementations as values, put the type parameter on
+  the interface (`interface Shuffler[T]`) and implement it with
+  non-generic methods.
+  ```
+  interface Shuffler {
+    fn shuffle[T](self, xs: List[T]) -> List[T]
+  }
+  fn run[S: Shuffler](s: S) -> Int { s.shuffle([1, 2]).len() }  // ok
+  fn bad(s: Shuffler) -> Int { s.shuffle([1, 2]).len() }        // XO0442
+  ```
 
 ### 2.5 Optionals
 
@@ -3986,6 +4004,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0438` | warning | checker | an argument of a `log.debug`, `log.info`, `log.warn` or `log.error` call (or a Logger's) performs an effect other than `log`; it runs only when the record is at or above the configured level (decision 0558, std.md 6) |
 | `XO0440` | error | checker | a field left out of a derive with `-` (decision 0622) has no default and its type no zero value (a struct, an enum, a function); add a default, or write `-,` for the key `-` (core 2.2) |
 | `XO0441` | error | checker | a `server` field (decision 0719) has no default: a client's copy of the value holds the default in its place |
+| `XO0442` | error | checker | a value converts to an interface with a generic method (one with type parameters of its own), or such a method is called through a value of it: the interface is a generic bound only (decision 0768) |
 | `XO0439` | error | checker | a type's `var` method where an interface's method of its name takes a plain `self`: the type does not implement the interface, since a call through it would lose the update; declare the interface method `var self` or make the method plain (core 2.4, decision 0613) |
 | `XO0501` | error | checker | var method called on a non var binding (core 3.4) |
 | `XO0502` | error | checker | assignment to an immutable binding, to a captured variable, or to an element of `Bytes` (core 5.2, 3.3) |

@@ -753,6 +753,45 @@ test "a user type with a generic method implements an interface's generic method
   // f's Rev converts; g's Bad, with no type parameter, does not
   expect(errs.len()) == 1
   expect(errs[0].contains("\"line\":15,") && errs[0].contains("found `Bad`")) == true
+  // Shuf is a bound only (decision 0768): f's conversion is XO0442
+  let bo = lines(out).filter(fn(l) { l.contains("XO0442") })
+  expect(bo.len()) == 1
+  expect(bo[0].contains("\"line\":13,")) == true
+}
+
+test "an interface with a generic method is a generic bound only (decision 0768, task #856)" {
+  let src = """
+    interface Shuf {
+      fn shuffle[T](self, xs: List[T]) -> List[T]
+      fn size(self) -> Int
+    }
+
+    struct Rev {}
+
+    fn (r: Rev) shuffle[T](xs: List[T]) -> List[T] { xs.reverse() }
+
+    fn (r: Rev) size() -> Int { 0 }
+
+    fn by_bound[S: Shuf](s: S) -> Int { s.shuffle([1, 2]).len() + s.size() }
+
+    fn by_value(s: Shuf) -> Int { s.shuffle([1, 2]).len() + s.size() }
+
+    fn main() {
+      let n = by_bound(Rev{})
+      let m = by_value(Rev{})
+      let xs: List[Shuf] = [Rev{}]
+    }
+
+    """
+  let out = check_files(os, "m", [("m/main.xo", src)])?
+  let bo = lines(out).filter(fn(l) { l.contains("XO0442") })
+  // by_value's shuffle call (line 14; size is not generic), its argument
+  // (line 18) and the list element (line 19); the bound passes
+  expect(bo.len()) == 3
+  expect(bo.any(fn(l) { l.contains("\"line\":14,") && l.contains("cannot be called through a value") })) == true
+  expect(bo.any(fn(l) { l.contains("\"line\":18,") && l.contains("cannot convert") })) == true
+  expect(bo.any(fn(l) { l.contains("\"line\":19,") })) == true
+  expect(lines(out).filter(fn(l) { l.contains("XO0401") }).len()) == 0
 }
 
 test "link_view keeps the build's settings, which the cleanup cache's key reads after the lowering" {

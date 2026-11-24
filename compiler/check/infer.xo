@@ -192,10 +192,46 @@ fn (var c: Checker) assignable(src0: Int, dst0: Int, sp: Span) -> Bool {
       return false
     }
     if c.implements(src, dst, sp) {
+      c.bound_only_value(dst, sp)
       return true
     }
   }
   false
+}
+
+/// The first method of the interface io that declares type parameters of
+/// its own (`fn shuffle[T]`), or "" (decision 0768). The prelude's Rand
+/// keeps its shuffle[T] (decision 0307's special case).
+fn (c: Checker) generic_method_of(io: Int) -> Str {
+  if c.objs[io].tkind != "interface" || c.objs[io].module == c.prelude {
+    return ""
+  }
+  let rps = c.objs[io].tparams
+  var best = ""
+  for m in c.objs[io].iface_meths {
+    for p in c.objs[m].tparams {
+      if !c.objs[p].flags.effect() && !rps.contains(p) {
+        let n = text(c.objs[m].name)
+        if best.is_empty() || n < best {
+          best = n
+        }
+      }
+    }
+  }
+  best
+}
+
+/// XO0442 when a value converts to the interface dst, which a method with
+/// its own type parameters makes a generic bound only (decision 0768).
+fn (var c: Checker) bound_only_value(dst: Int, sp: Span) {
+  let io = c.tys[dst].obj
+  let gm = c.generic_method_of(io)
+  if gm.is_empty() || sp.start.line <= 0 {
+    return
+  }
+  let iname = text(c.objs[io].name)
+  let d = c.error("XO0442", sp, "`${iname}` has a generic method `${gm}`, so it is only a generic bound, never a value: a value cannot convert to it (decision 0768)")
+  c.note(d, "take the value through a bound: `fn f[S: ${iname}](s: S)`, or put the type parameter on the interface")
 }
 
 /// Subsumption of function values (core 6.2): the same parameters, an

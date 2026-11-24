@@ -1335,6 +1335,14 @@ fn (var c: Checker) call_method(bt: Int, sspan: Span, x: Expr, sel: Ident, targs
   }
   var pre: Subst = {}
   if c.objs[m].flags.iface() {
+    if is_named && c.objs[c.tys[r].obj].tkind == "interface" && !c.generic_method_of(c.tys[r].obj).is_empty() && c.objs[m].tparams.any(fn(p) { !c.objs[p].flags.effect() && !c.objs[c.objs[m].recv].tparams.contains(p) }) {
+      // a generic method through a value of the interface (decision 0768)
+      let iname = text(c.objs[c.tys[r].obj].name)
+      let d = c.error("XO0442", sel.span, "`${iname}` has a generic method `${text(name)}`, so it is only a generic bound, never a value: it cannot be called through a value of `${iname}` (decision 0768)")
+      c.note(d, "take the value through a bound: `fn f[S: ${iname}](s: S)`, or put the type parameter on the interface")
+      c.infer_args(args)
+      return c.bad_ty
+    }
     if is_named {
       let rargs = c.tys[r].args
       for (i, p) in c.objs[c.objs[m].recv].tparams.indexed() {

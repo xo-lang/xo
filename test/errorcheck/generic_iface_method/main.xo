@@ -1,6 +1,8 @@
 // A generic method on a user interface, called through the interface
-// value: the Go backend has no generic Go interface methods, so it
-// dispatches with a type switch over the module's implementing types.
+// value: the interface is a generic bound only (decision 0768, task #856),
+// so each call through the value and each conversion to it is XO0442.
+// The Go backend ran this program with a type switch; through a bound it
+// runs (golden generic_iface_method_bound).
 
 interface Shuffler {
   fn shuffle[T](self, xs: List[T]) -> List[T]
@@ -45,12 +47,12 @@ fn (r: Rot) pair[A, B](a: A, b: B) -> Str {
 }
 
 fn run(s: Shuffler) -> Str {
-  let a = s.shuffle([1, 2, 3, 4])
-  let b = s.shuffle(["x", "y", "z"])
-  "${a[0]}${a[3]} ${b[0]}${b[2]} ${s.pair(1, "k")}"
+  let a = s.shuffle([1, 2, 3, 4]) // ERROR XO0442
+  let b = s.shuffle(["x", "y", "z"]) // ERROR XO0442
+  "${a[0]}${a[3]} ${b[0]}${b[2]} ${s.pair(1, "k")}" // ERROR XO0442
 }
 
 fn main(os: Os) {
-  os.stdio.println(run(Rev{}))
-  os.stdio.println(run(Rot{by: 1}))
+  os.stdio.println(run(Rev{})) // ERROR XO0442
+  os.stdio.println(run(Rot{by: 1})) // ERROR XO0442
 }
