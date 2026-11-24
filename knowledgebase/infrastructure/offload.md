@@ -1209,7 +1209,11 @@ through ab-host.sh and `SP_EXCLUSIVE=1` stdproven perf runs (offload.sh
 exclusive leases). Before this, the guard was opt-in (#265), and on
 2026-11-17 a gate rerouted to host 1 as a memory lease held its 3 slots
 for 1h15m while a `--ab` waited and host 3 had free slots.
-Last verified: 2026-11-17.
+Since #823 (owner 2026-11-23) heavyd may still place a plain gate (no
+memory steps, -max 45 minutes or less) on host 1 when every pass host
+that takes it is full and no timing runs or waits there (agent-tools.md
+"Overflow to host 1"); offload-gate.sh runs such a gate. Naming host 1
+stays refused. Last verified: 2026-11-23.
 
 ## Proven evidence on the amd64 host (ADR 0708, task #297, 2026-11-17)
 
