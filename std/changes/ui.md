@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-11-24: feature: a page script can hold live views with data-xo-hold
+
+- Kind: feature
+- Commit: this push
+- Found by: the owner on xw's board (task #890): a live update during a drag replaced the dragged row and its gap
+- Go reference: none
+- Test: internal/uiruntime TestHoldAttributeHoldsView (fails before: the reply replaced the view while data-xo-hold was set)
+- Shipped in: not yet released
+
+A view that arrived during a press was held for at most a second, so a drag longer than that had the rows under it replaced. While a page script sets `data-xo-hold` on the html element, the runtime now holds views however long, and shows the last one at the next pointerup, or with the next view once the attribute is gone.
+
 ## 2026-11-24: security: server fields of a with_user state no longer reach the browser, and a client can no longer set a server field
 
 - Kind: security

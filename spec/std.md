@@ -12571,7 +12571,11 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   backoff from 1 s to 30 s, and replaces the view when the server's changed (not while a
   non-empty input or textarea in it has focus). The html element carries
   `data-xo-pending` while Msgs wait and `data-xo-offline` after a failed
-  sync, for the app's CSS.
+  sync, for the app's CSS. A view that arrives while the pointer is down
+  waits until it is up (at most 1 s), and while a page script has set
+  `data-xo-hold` on the html element (a drag that moves rows itself) it
+  waits however long: the last one shows at the next pointerup or the
+  next view after the attribute is gone.
 - The predicting client (decision 0659 stage 3): an App's client program
   is a `main` that calls `client_main(os.stdio, app)`, built with
   `--targets=wasip1/wasm` and passed to `host(client: bytes)`: built with

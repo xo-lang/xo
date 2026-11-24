@@ -162,6 +162,20 @@ func TestReplaceWaitsForPointerUp(t *testing.T) {
 	}
 }
 
+// A page script that moves the view itself (xw's board while a row is
+// dragged, task #890) sets data-xo-hold on the html element: a sync reply
+// waits while it is set, with no pointer down and so past the one second
+// a press holds a view, and shows once it is gone and the pointer is up.
+func TestHoldAttributeHoldsView(t *testing.T) {
+	r := run(t, "hold")
+	if r.During != r.Before || r.AfterUp != r.Before {
+		t.Errorf("view replaced while data-xo-hold was set: before %q, during %q, at pointerup %q", r.Before, r.During, r.AfterUp)
+	}
+	if r.After != "<p>1</p>" {
+		t.Errorf("held view not shown after the hold ended: %q", r.After)
+	}
+}
+
 // TestMorphKeepsNodes runs the runtime's morph over a fake DOM: a new view
 // is patched into the live one, so a keyed item, the focused input (and
 // what was typed in it), an open <details> and a scrolled box are the same

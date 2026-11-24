@@ -284,6 +284,22 @@ if (scenario === "pointer") {
   a.flush();
   extra = { before, during, afterUp, after: a.view() };
 }
+if (scenario === "hold") {
+  // a page script sets data-xo-hold (xw's board during a drag, task
+  // #890): a sync reply waits, with no pointer down and past a second,
+  // until the attribute is gone and the pointer is up
+  const a = tab(); await settle(); a.flush();
+  const before = a.view();
+  a.attrs["data-xo-hold"] = "";
+  await click(a, "a1");
+  a.flush();
+  const during = a.view();
+  delete a.attrs["data-xo-hold"];
+  a.pointer("up");
+  const afterUp = a.view();
+  a.flush();
+  extra = { before, during, afterUp, after: a.view() };
+}
 if (scenario === "user") {
   // acts on the principal's own state (on_user): sent apart from shared
   // Msgs with their own seqs, once each; a "u<n>" from the live socket

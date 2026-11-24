@@ -3029,7 +3029,10 @@ function boot(){
   }
   // a replace between pointerdown and pointerup removes the element under
   // the pointer, so its click never fires: hold it until the click is done
-  // (at most a second: a pointerup outside the window may never arrive)
+  // (at most a second: a pointerup outside the window may never arrive).
+  // A page script that moves the view itself (a drag) sets data-xo-hold
+  // on the html element: views wait while it is there, however long, and
+  // the last one shows at the next pointerup or view after it is gone.
   var down=false,downAt=0,held=null;
   on(document,"pointerdown",function(){down=true;downAt=Date.now();},true);
   function release(){down=false;if(held!==null){setTimeout(function(){if(!down&&held!==null){var h=held;held=null;show(h);}},0);}}
@@ -3037,7 +3040,8 @@ function boot(){
   on(document,"pointercancel",release,true);
   function show(html){
     if(stopped||html===last)return;
-    if(down&&Date.now()-downAt<1000){held=html;return;}
+    var hd=document.documentElement;
+    if(down&&Date.now()-downAt<1000||hd&&hd.hasAttribute&&hd.hasAttribute("data-xo-hold")){held=html;return;}
     held=null;
     if(document.createElement){
       var t=document.createElement("template");t.innerHTML=html;
