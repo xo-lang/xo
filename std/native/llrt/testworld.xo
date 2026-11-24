@@ -781,9 +781,13 @@ pub fn gen_prop() -> Int {
     // past the recording every draw is 0, so a generator loop that needs
     // a nonzero draw to end would run on and record forever (task #848):
     // while shrinking a case drawing more than the best is not smaller,
-    // else REPLAY_PAST draws past the recording fail the case
+    // else REPLAY_PAST draws past the recording fail the case. A serving
+    // binary lets the case draw REPLAY_PAST past the best, so a case whose
+    // inputs end skips its body and the binary serves the next run
+    // (not_smaller_exit); only a loop that does not end quits it
+    // (TestNoGCTestLeaks/prop: every not smaller case ended the server)
     let lim = match env_var(V_BEST) {
-      Some(b) => choices(b).len()
+      Some(b) => choices(b).len() + (if serving() { REPLAY_PAST } else { 0 })
       None => n + REPLAY_PAST
     }
     rt.mem_store(g, G_LIMIT, lim, 8)
@@ -854,8 +858,9 @@ pub fn gen_draw(g: Int, n: Int) -> Int {
 
 /// Ends a replay of generator g that drew all G_LIMIT draws: while
 /// shrinking the case is not smaller than the best (exit 3, as
-/// report.xo's not_smaller_exit; a serving binary does not survive it
-/// and the harness runs the case alone), else it fails.
+/// report.xo's not_smaller_exit; a serving binary reaches it only for a
+/// generator loop that does not end, and the harness runs the case
+/// alone), else it fails.
 fn gen_over(g: Int) {
   if let Some(_b) = env_var(V_BEST) {
     write_real("XO-PROP-NOT-SMALLER\n")
