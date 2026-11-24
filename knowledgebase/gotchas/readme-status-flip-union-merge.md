@@ -36,3 +36,10 @@ beside the Accepted one, so main failed TestDecisionNumbersUnique until
 a93cff8d41's follow-up removed them. After a status flip push, check
 `git show origin/main:knowledgebase/decisions/README.md | grep -c NNNN-`
 is 1.
+
+Why pushq's repair missed it (task #815, 2026-11-24): adr-dedup.py only
+matched `- [NNNN](...)` links, but most of the README (525 of 744 lines)
+links `- [NNNN-slug.md](...)`, so a doubled slug-form line was never seen
+and the push went through. adr-dedup.py now matches both forms;
+adr-dedup_test.sh replays 0757's and 0758's lines from 5792bbe466 (4 FAIL
+with the old pattern).
