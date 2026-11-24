@@ -1,5 +1,25 @@
 # std/tls changes
 
+## 2026-11-24: fix: the server reads ClientHello records as Go (b102)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b102 (task #871)
+- Go reference: Go 1.26.11 crypto/tls conn.go (readRecordOrCCS: the SSLv2 check, the version check once haveVers, the first record check until then)
+- Test: std/tls_test.xo "the server reads ClientHello records as Go's readRecordOrCCS (b102)", failing before
+- Shipped in: not yet released
+
+Three ClientHello inputs Go's server reads differently: a TLS 1.2
+ClientHello with another handshake message in its record now gives Go's
+"unexpected handshake message" (alert 10) instead of reading the message
+as a record header; every record before the version is chosen gets the
+first record's check, so a second hello record with version 0x9101 is
+"first record does not look like a TLS handshake" instead of answered;
+and an SSLv2 hello gets Go's "unsupported SSLv2 handshake received" and
+a protocol_version alert instead of closing silently. Once the version
+is chosen, a TLS 1.3 server refuses a record version other than 0x0303,
+as Go.
+
 ## 2026-11-24: fix: a server that verifies client certificates resumes sessions (b100)
 
 - Kind: fix

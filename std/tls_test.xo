@@ -108,3 +108,50 @@ test "a server that verifies client certificates resumes their sessions, as Go's
     expect(run(ServerConfig{certificates: [pair(server)], client_auth: ClientAuth.VerifyIfGiven, client_cas: Some(croots), max_version: v}, none)) == "false, then true"
   }
 }
+
+const B102_HELLO: Str = "16030100dc010000d8030336b5f36631db12a41182a126e5eb068e11e1256e9623d89dbc766837d51cf6a9208a1ccdf59d9e712133b60fc35cf25f49302cb6e0ad883593cfe6d59be0070e2a0014c02bc02fc02cc030cca9cca8c009c013c00ac0140100007b0000000e000c0000096c6f63616c686f7374000b00020100ff010001000017000000120000000500050100000000000a000a0008001d001700180019000d0016001408040403080708050806040105010601050306030032001a0018080404030807080508060401050106010503060302010203002b0003020303"
+
+test "the server reads ClientHello records as Go's readRecordOrCCS (b102)" uses (net, clock, rand) {
+  let (cp, kp) = x509.self_signed(os.rand, ["localhost"], os.clock.now()).or_fault("cert")
+  let crt = cert(cp, kp).or_fault("pair")
+  let u16 = fn(n: Int) -> Bytes { Bytes.from_list([UInt8((n >> 8) & 255), UInt8(n & 255)]) }
+  // the server's handshake error and the first alert it wrote
+  let probe = fn(data: Bytes) -> Str uses net, clock {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: [crt]}).or_fault("listen")
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    c.write(data).or_fault("write")
+    c.close_write().ignore_err("half close")
+    let s = l.accept().or_fault("accept")
+    let err = match s.handshake() {
+      Ok(_) => "ok"
+      Err(e) => "${e}"
+    }
+    s.close()
+    var got = b""
+    c.set_deadline(os.clock, Some(os.clock.now() + 2s))
+    while let Ok(Some(b)) = c.read(4096) {
+      got = got + b
+    }
+    c.close()
+    l.close()
+    var alert = if got.is_empty() { "nothing written" } else { "no alert" }
+    var at = 0
+    while at + 5 <= got.len() {
+      let n = Int(got[at + 3]) * 256 + Int(got[at + 4])
+      if got[at] == 21 && at + 6 < got.len() {
+        alert = "alert ${got[at + 6]}"
+        break
+      }
+      at += 5 + n
+    }
+    "${err} | ${alert}"
+  }
+  let body = (Bytes.from_hex(B102_HELLO) ?? b"")[5..]
+  // a TLS 1.2 ClientHello and a Finished in one record
+  let extra = (Bytes.from_hex("14000020") ?? b"") + b"\x00".repeat(32)
+  expect(probe((Bytes.from_hex("160301") ?? b"") + u16(body.len() + extra.len()) + body + extra)) == "tls: received unexpected handshake message of type *tls.finishedMsg when waiting for *tls.clientKeyExchangeMsg | alert 10"
+  // the ClientHello in two records, the second with version 0x9101
+  expect(probe((Bytes.from_hex("160301") ?? b"") + u16(40) + body[0..40] + (Bytes.from_hex("169101") ?? b"") + u16(body.len() - 40) + body[40..])) == "tls: first record does not look like a TLS handshake | nothing written"
+  // an SSLv2 ClientHello
+  expect(probe(Bytes.from_hex("802e010301001500000010") ?? b"")) == "tls: unsupported SSLv2 handshake received | alert 70"
+}
