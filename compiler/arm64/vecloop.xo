@@ -49,7 +49,7 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
       } else if p.vf == 4 {
         mapn_apply(f, types, p)
       } else {
-        map_apply(f, types, p)
+        map_apply(f, types, p, x86)
       }
       ch = true
     }
@@ -360,7 +360,7 @@ fn vec_entry(var f: ssa.Func, p: ssa.LoopPlan) -> (Int, List[Int]) {
 /// it): vi = rt.vloop_iv(start, bound, every list), then
 /// rt.vloop_map(start, vi, nlists, nprog, lists..., prog..., leaves...)
 /// stores [start, vi) and gives vi, the scalar loop's start.
-fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
+fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) {
   let (vp, args) = vec_entry(f, p)
   let h = p.header
   let hps = f.blocks[h].params
@@ -396,7 +396,17 @@ fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
     margs.push(f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: t), []))
   }
   margs = margs + leaves
-  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_map"), margs)
+  // x86-64: cpu.hw's word as a last argument, for the AVX2 body in
+  // front of the SSE2 loop (rt.vloop_mapx; decision 0758 stage 5)
+  var mname = "rt.vloop_map"
+  if x86 {
+    let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
+    let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
+    let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
+    margs.push(f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight]))
+    mname = "rt.vloop_mapx"
+  }
+  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: mname), margs)
   var nargs: List[Int] = []
   for (k, q) in hps.indexed() {
     nargs.push(if q == p.iv { m } else { args[k] })
@@ -2190,23 +2200,42 @@ fn (var g: G) vloop_map_x86(v: Int) -> Bool {
   if !ok1 || !ok2 {
     return false
   }
-  // $u0 start, $u1 end, then the lists, then the leaves
+  // rt.vloop_mapx: cpu.hw's word is the last argument
+  let hwarg = g.f.name_is(x, "rt.vloop_mapx")
+  let nargs = if hwarg { x.args.len() - 1 } else { x.args.len() }
+  // $u0 start, $u1 end, then the lists, then the leaves (then the word)
   var us = [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))]
   for k in 0..nl {
     us.push(g.real(g.word(g.f.arg(x.args, 4 + k))))
   }
   var fleaf: List[Bool] = []
-  for j in 4 + nl + np..x.args.len() {
+  for j in 4 + nl + np..nargs {
     let lv = g.f.arg(x.args, j)
     fleaf.push(g.vkind(lv) == ssa.Kind.Float)
     us.push(g.real(g.word(lv)))
   }
+  var prog: List[Int] = []
+  for j in 0..np {
+    let (o, _ok) = g.const_int(g.f.arg(x.args, 4 + nl + j))
+    prog.push(o)
+  }
   var t = StrBuilder.new()
-  t.write("movq $u0, %r9\ncmpq $u1, %r9\nje 2f\n1:\n")
+  t.write("movq $u0, %r9\n")
+  if hwarg && us.len() < 9 {
+    let body = map_avx_body(prog, fleaf, nl)
+    if !body.is_empty() {
+      us.push(g.real(g.word(g.f.arg(x.args, x.args.len() - 1))))
+      let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+      t.write("movq $u${us.len() - 1}, %r11\nandq $${bits}, %r11\ncmpq $${bits}, %r11\njne 6f\n")
+      t.write("movq $u1, %r11\nsubq %r9, %r11\nshrq $3, %r11\nshlq $3, %r11\njz 6f\naddq %r9, %r11\n")
+      t.write(body)
+      t.write("6:\n")
+    }
+  }
+  t.write("cmpq $u1, %r9\nje 2f\n1:\n")
   for h in [0, 1] {
     var sp = 8 + h
-    for j in 0..np {
-      let (o, _ok) = g.const_int(g.f.arg(x.args, 4 + nl + j))
+    for o in prog {
       if o >= MAP_ARG {
         if sp > 15 {
           return false
@@ -2241,6 +2270,110 @@ fn (var g: G) vloop_map_x86(v: Int) -> Bool {
   let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: cl})
   g.set(v, [d])
   true
+}
+
+/// The AVX2 body of a store loop of words (stage 5): the text from the
+/// leaves' setup to vzeroupper, r9 the index and r11 its end (a multiple
+/// of 8 elements), two ymm vectors a trip; "" when the program does not
+/// fit ymm8 to ymm15. Each leaf is in every lane of a register from
+/// ymm15 down, made once in front of the loop; the program's values take
+/// the registers below them, and VEX's three operands write a value's
+/// own register or a new one, never a leaf's. The first vector's result
+/// is held while the second is computed, and both load before either
+/// stores, as the SSE2 loop.
+fn map_avx_body(prog: List[Int], fleaf: List[Bool], nl: Int) -> Str {
+  let nleaf = fleaf.len()
+  let top = 15 - nleaf
+  var t = StrBuilder.new()
+  for (j, fl) in fleaf.indexed() {
+    let r = 15 - j
+    let mv = if fl { "movdqa" } else { "movq" }
+    t.write("${mv} $u${2 + nl + j}, %xmm${r}\npunpcklqdq %xmm${r}, %xmm${r}\nvinserti128 $1, %xmm${r}, %ymm${r}, %ymm${r}\n")
+  }
+  t.write("7:\n")
+  var held = -1
+  var outs: List[Int] = []
+  for h in [0, 1] {
+    // the registers free for this vector's values
+    var free: List[Int] = []
+    var r = top
+    while r >= 8 {
+      if r != held {
+        free.push(r)
+      }
+      r -= 1
+    }
+    var st: List[Int] = []
+    for o in prog {
+      if o >= MAP_ARG {
+        st.push(15 - (o - MAP_ARG))
+      } else if o >= MAP_LOAD {
+        let d = free.pop() ?? -1
+        if d < 0 {
+          return ""
+        }
+        t.write("vmovdqu ${LIST_HDR + 32 * h}($u${2 + o - MAP_LOAD},%r9,8), %ymm${d}\n")
+        st.push(d)
+      } else {
+        let b = st.pop() ?? -1
+        let a = st.pop() ?? -1
+        if a < 0 || b < 0 {
+          return ""
+        }
+        var d = -1
+        if a <= top {
+          d = a
+        } else if b <= top {
+          d = b
+        } else {
+          d = free.pop() ?? -1
+          if d < 0 {
+            return ""
+          }
+        }
+        t.write("${map_text_avx(o)} %ymm${b}, %ymm${a}, %ymm${d}\n")
+        // a value's register that is not the result's is free again
+        if a <= top && a != d {
+          free.push(a)
+        }
+        if b <= top && b != d {
+          free.push(b)
+        }
+        st.push(d)
+      }
+    }
+    var res = st.pop() ?? -1
+    if res < 0 || !st.is_empty() {
+      return ""
+    }
+    if res > top {
+      // the store's value is a leaf itself (out[i] = k): its own copy
+      let d = free.pop() ?? -1
+      if d < 0 {
+        return ""
+      }
+      t.write("vmovdqu %ymm${res}, %ymm${d}\n")
+      res = d
+    }
+    held = res
+    outs.push(res)
+  }
+  t.write("vmovdqu %ymm${outs[0]}, ${LIST_HDR}($u2,%r9,8)\nvmovdqu %ymm${outs[1]}, ${LIST_HDR + 32}($u2,%r9,8)\naddq $8, %r9\ncmpq %r11, %r9\njne 7b\nvzeroupper\n")
+  t.freeze()
+}
+
+/// The AVX2 instruction of map program operation t (map_text's lanes).
+fn map_text_avx(t: Int) -> Str {
+  match t {
+    1 => "vpaddq"
+    2 => "vpsubq"
+    3 => "vpand"
+    4 => "vpor"
+    5 => "vpxor"
+    6 => "vaddpd"
+    7 => "vsubpd"
+    _ => "vmulpd"
+  }
 }
 
 /// cpu.hw's word and bits (std/native/llrt/cpu.xo W_HW, HW_KNOWN,

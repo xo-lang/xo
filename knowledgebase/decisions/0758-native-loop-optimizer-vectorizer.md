@@ -595,6 +595,31 @@ Costs and how they are held:
   gated loop ran): the mask shows the gate's logic, and the gate reads
   the same word.
 
+- Stage 5 AVX2 store loops, 2026-11-24 (Xo Lang 1, task #713): the
+  store loops of words (Int and Float expressions of lists loaded at
+  i) get an AVX2 body on x86-64 in front of the SSE2 loop, where
+  cpu.hw's word has HW_AVX2 (vecloop.xo map_avx_body; the store call
+  is rt.vloop_mapx there, with the word as its last argument): two ymm
+  vectors a trip, 8 elements. Each value made before the loop is in
+  every lane of a register from ymm15 down, made once in front of the
+  loop; the program's values take the registers below, and VEX's three
+  operands write a value's own register or a new one, never a leaf's.
+  A program that does not fit ymm8 to ymm15 keeps the SSE2 loop alone.
+  The encoder gains vaddpd, vsubpd, vmulpd and vpsubq, with their
+  sources on their sides (the integer commutative ones may swap for the
+  shorter prefix; a difference, and a Float sum or product, whose NaN
+  is the first source's, do not). linux/amd64 `xo bench --ab` (ab-host
+  s5c-mapfloat-amd, 3 rounds and a warmup) of veckern map_float, the
+  SSE2 loop (an unpublished commit) against the AVX2 body in front of it
+  (an unpublished commit): wall_ms 248.0 to 107.9, B/A 0.435 (0.428 to 0.44),
+  cpu_ms 245.2 to 106.0, B/A 0.433 (0.428 to 0.434). Tests:
+  TestLoopVecSameOutput's loopstore on linux/amd64, with AVX2 and with
+  XO_CPU_HW_MASK=576 (the SSE2 loop alone), against the pass off;
+  test/codegen/loopstore's amd64 patterns (the bit test, vmulpd, the
+  second vector's store, vzeroupper); the encoder's survey rows.
+  Still SSE only on x86-64: a min or max, the checked sum, Bytes
+  loops, the Int32 store loop, the Float sum in order.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std
