@@ -1,0 +1,93 @@
+// The archive reader of the C side of a WebAssembly build (task #794,
+// decision 0759): a static library (`libc.a`, a package's `.a`) is a
+// Unix ar archive of wasm32 objects. Both layouts are read: BSD (macOS
+// ar, llvm-ar --format=darwin), where a long name is `#1/N` with the name
+// in the first N bytes of the data, and GNU (Linux ar, llvm-ar, the
+// archives wasi-sdk ships), where the `//` member holds the long names
+// and a member named `/N` starts at offset N of it. Symbol tables
+// (`/`, `/SYM64/`, `__.SYMDEF*`) are skipped: link_objs builds its own
+// from the objects. Thin archives (`!<thin>`) hold no member data and
+// are refused.
+
+const AR_MAGIC = "!<arch>\n"
+const AR_THIN = "!<thin>\n"
+const AR_HDR = 60
+
+/// The members of the archive at path (its bytes b) in order, each as
+/// (name, data), without the symbol tables and the long-name table.
+pub fn read_archive(path: Str, b: Bytes) -> Result[List[(Str, Bytes)], Str] {
+  if b.len() >= 8 && ar_text(b[0..8]) == AR_THIN {
+    return Err("${path}: a thin archive (its members are separate files); make it with ar rc, not ar rcT")
+  }
+  if b.len() < 8 || ar_text(b[0..8]) != AR_MAGIC {
+    return Err("${path}: not an ar archive (no !<arch> header)")
+  }
+  var out: List[(Str, Bytes)] = []
+  var longnames = "".bytes()
+  var off = 8
+  while off < b.len() {
+    if b[off] == '\n' && off + 1 == b.len() {
+      break
+    }
+    if off + AR_HDR > b.len() {
+      return Err("${path}: member header at ${off} is cut short")
+    }
+    if b[off + 58] != '`' || b[off + 59] != '\n' {
+      return Err("${path}: bad member header at ${off}")
+    }
+    let raw = ar_text(b[off..off + 16]).trim()
+    let size = Int.parse(ar_text(b[off + 48..off + 58]).trim()) ?? -1
+    let start = off + AR_HDR
+    if size < 0 || start + size > b.len() {
+      return Err("${path}: member at ${off} has a bad size")
+    }
+    var data = b[start..start + size]
+    var name = ""
+    var keep = true
+    if raw == "/" || raw == "/SYM64/" || raw.starts_with("__.SYMDEF") {
+      keep = false
+    } else if raw == "//" {
+      longnames = data
+      keep = false
+    } else if raw.starts_with("#1/") {
+      let n = Int.parse(raw[3..raw.len()]) ?? -1
+      if n < 0 || n > size {
+        return Err("${path}: member at ${off} has a bad BSD name length")
+      }
+      // the name is NUL padded to a multiple of 4 or 8
+      var e = 0
+      while e < n && data[e] != 0 {
+        e += 1
+      }
+      name = ar_text(data[0..e])
+      data = data[n..size]
+      if name.starts_with("__.SYMDEF") {
+        keep = false
+      }
+    } else if raw.len() > 1 && raw.starts_with("/") {
+      let k = Int.parse(raw[1..raw.len()]) ?? -1
+      if k < 0 || k >= longnames.len() {
+        return Err("${path}: member at ${off} names offset ${raw[1..raw.len()]} past the long-name table")
+      }
+      var e = k
+      while e < longnames.len() && longnames[e] != '\n' {
+        e += 1
+      }
+      name = ar_text(longnames[k..e]).trim_suffix("/")
+    } else {
+      name = raw.trim_suffix("/")
+    }
+    if keep {
+      out.push((name, data))
+    }
+    off = start + size
+    if off % 2 == 1 {
+      off += 1
+    }
+  }
+  Ok(out)
+}
+
+fn ar_text(b: Bytes) -> Str {
+  b.to_str() ?? ""
+}

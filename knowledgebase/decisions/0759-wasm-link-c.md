@@ -86,9 +86,12 @@ so their indices are fixed only when `encode` runs.
    others a library needs come from a small C file compiled with the
    adapters. std/sqlite on wasm builds with `SQLITE_OS_OTHER` and a VFS
    written for Xo's file runtime (journal_mode=DELETE, no locking: one
-   process). A prebuilt wasi-libc (an archive read by item 3) is the
-   step after, for libraries that need more of libc; it is an install,
-   which the owner decides.
+   process). wasi-libc (an archive read by item 3) is the step after,
+   for libraries that need more of libc. Owner, 2026-11-23 (xw ask
+   #340, decision #343): xo builds wasi-libc itself from a pinned
+   source tag with clang, and the archive is cached like other build
+   inputs, so the build is reproducible and the user installs nothing
+   (no prebuilt sysroot, no system package).
 8. **The `use c` ABI on wasm32.** The adapters stay as they are: their
    parameters are `int64_t` and `double` words, which are Xo's i64 and
    f64, and pointers pass through `intptr_t` (i32 on wasm32). The SSA
@@ -163,7 +166,8 @@ so their indices are fixed only when `encode` runs.
    (native_sqlite), 2,220,907 (math), 2,477,512 (file). The link now
    names every C function before resolving any call
    (gotchas/wasm-c-link-name-order.md).
-4. Archives and a prebuilt wasi-libc (owner decides the install).
+4. Archives, and wasi-libc built by xo from a pinned source tag with
+   clang and cached (owner, 2026-11-23, decision #343).
 5. wasip2 and the browser.
 
 ## Alternatives
