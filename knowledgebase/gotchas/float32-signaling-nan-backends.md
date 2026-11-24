@@ -46,13 +46,14 @@ convert through `Float32(...)` where the bits must survive.
 ## The oracle quiets, not Xo (2026-11-17)
 
 The generator's quiet bit cannot go after all: the protobuf oracle
-(internal/stdtest/protoref) decodes into dynamicpb, which holds a float32
+(internal/stdtest/protoref, now internal/goref/protobuf) decodes into dynamicpb, which holds a float32
 as a float64, so a signaling NaN comes back from Go quieted, while Go's
 generated code and std/protobuf keep its bits. `stdproven fuzz protobuf`
 seed 3 hit it on an unmarshal (sunmsg) input: field 8 `0xffa18e1c` was
-written back as `0xffe18e1c` by the oracle. scripts/stdcorpus now quiets
-a field-8 signaling NaN in sunmsg inputs too (protoQuietFl,
-TestProtoQuietFl); the seed 0 corpus is unchanged.
+written back as `0xffe18e1c` by the oracle. The generator quiets a
+field-8 signaling NaN in sunmsg inputs too: pb_quiet_fl in
+std/native/protobuf_test.xo since decision 0764 stage F (2026-11-24; it
+was scripts/stdcorpus's protoQuietFl and TestProtoQuietFl).
 
 ## Packed memory (2026-11-23, task #788, decision 0767)
 

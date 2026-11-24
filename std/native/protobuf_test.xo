@@ -1,5 +1,6 @@
 // Vectors from google.golang.org/protobuf/encoding/protowire's wire_test.go and the protobuf encoding guide.
 use std/protobuf
+use std/testing
 
 test "varints: the guide's examples and the extremes, round trip" {
   let cases: List[(UInt64, Bytes)] = [
@@ -93,4 +94,793 @@ test "valid_number is protowire's Number.IsValid at every boundary" {
     expect((n, protobuf.valid_number(n))) == (n, want)
   }
   expect((protobuf.MIN_VALID_NUMBER, protobuf.MAX_VALID_NUMBER, protobuf.FIRST_RESERVED_NUMBER, protobuf.LAST_RESERVED_NUMBER)) == (1, (1 << 29) - 1, 19000, 19999)
+}
+
+// The property test (decision 0764 stage F, task #816): it replaces
+// internal/stdtest/protobuffuzz_test.go, scripts/stdcorpus/protobuf.go's
+// generator ported, and asks internal/goref/protobuf for Go's answers
+// (google.golang.org/protobuf's protowire, and dynamicpb messages for the
+// derive Proto types below).
+
+struct In {
+  a proto "1": Int
+} derive Proto
+
+struct R {
+  id proto "1": Int
+  nums proto "2": List[Int]
+  tags proto "3": List[Str]
+  maybe proto "4": Int?
+  inner proto "5": In
+  inners proto "6": List[In]
+  mo proto "7": In?
+  ds proto "8": List[Float]
+  ms proto "9": Map[Str, Int]
+  mn proto "10": Map[Int, In]
+  mb proto "11": Map[Bool, Str]
+} derive Proto
+
+enum Choice {
+  Circle as "2"(r: Int)
+  Sq as "3"(side: Float)
+  Lbl as "4"(text: Str)
+  Inn as "5"(v: In)
+} derive Proto
+
+struct O {
+  id proto "1": Int
+  ch proto "oneof": Choice?
+  tail proto "6": Str
+} derive Proto
+
+struct S {
+  i32 proto "1": Int32
+  u32 proto "2": UInt32
+  u64 proto "3": UInt64
+  s32 proto "4,zigzag": Int32
+  f32 proto "5,fixed": UInt32
+  sf32 proto "6,fixed": Int32
+  f64 proto "7,fixed": UInt64
+  fl proto "8": Float32
+  rest proto "unknown": Bytes
+} derive Proto
+
+struct M {
+  id proto "1": Int
+  name proto "2": Str
+  z proto "3,zigzag": Int
+  ok proto "4": Bool
+  f proto "5": Float
+  raw proto "6": Bytes
+} derive Proto
+
+fn err_kind(e: protobuf.ProtoErr) -> Str {
+  match e {
+    Truncated => "Truncated"
+    Overflow => "Overflow"
+    BadTag => "BadTag"
+    BadWire(_) => "BadWire"
+    EndGroup => "EndGroup"
+    Recursion => "Recursion"
+    BadLength => "BadLength"
+    Utf8 => "Utf8"
+    _ => "other"
+  }
+}
+
+fn show[T: Display](r: Result[(T, Int), protobuf.ProtoErr]) -> Str {
+  match r {
+    Ok((v, n)) => "ok ${v} ${n}"
+    Err(e) => "err ${err_kind(e)}"
+  }
+}
+
+fn num_of(data: Bytes) -> Int { Int.parse(data.to_str_lossy()) ?? 0 }
+
+/// The bits of an unsigned decimal up to 2^64-1.
+fn ubits_of(data: Bytes) -> Int {
+  var acc = 0
+  for c in data {
+    acc = acc.wrapping_mul(10).wrapping_add(Int(c) - 48)
+  }
+  acc
+}
+
+fn unhex(s: Str) -> Bytes { if s == "-" { b"" } else { Bytes.from_hex(s) ?? b"" } }
+
+/// What this module answers for one case, as internal/goref/protobuf
+/// writes Go's: `ok VALUE N` or `err KIND`.
+fn run(op: Str, data: Bytes) -> Str {
+  if op == "varint" {
+    return show(protobuf.read_varint(data, 0))
+  }
+  if op == "tag" {
+    return match protobuf.read_tag(data, 0) {
+      Ok((num, wire, n)) => "ok ${num} ${wire} ${n}"
+      Err(e) => "err ${err_kind(e)}"
+    }
+  }
+  if op == "fixed32" {
+    return show(protobuf.read_fixed32(data, 0))
+  }
+  if op == "fixed64" {
+    return show(protobuf.read_fixed64(data, 0))
+  }
+  if op == "bytes" {
+    return match protobuf.read_bytes(data, 0) {
+      Ok((v, n)) => "ok ${v.to_hex()} ${n}"
+      Err(e) => "err ${err_kind(e)}"
+    }
+  }
+  if op == "field" {
+    return match protobuf.read_tag(data, 0) {
+      Err(e) => "err ${err_kind(e)}"
+      Ok((num, wire, n)) => {
+        match protobuf.skip_field(data, n, num, wire) {
+          Ok(end) => "ok ${num} ${wire} ${end}"
+          Err(e) => "err ${err_kind(e)}"
+        }
+      }
+    }
+  }
+  if op == "encvarint" {
+    let v = UInt64.from_bits(ubits_of(data))
+    let b = protobuf.append_varint(b"", v)
+    return "ok ${b.to_hex()} ${protobuf.size_varint(v)}"
+  }
+  if op == "appfixed32" {
+    return "ok ${protobuf.append_fixed32(b"", UInt32.wrapping_from(num_of(data))).to_hex()} 0"
+  }
+  if op == "appfixed64" {
+    return "ok ${protobuf.append_fixed64(b"", UInt64.from_bits(ubits_of(data))).to_hex()} 0"
+  }
+  if op == "apptag" {
+    let p = data.to_str_lossy().split(" ")
+    return "ok ${protobuf.append_tag(b"", Int.parse(p[0]) ?? 0, Int.parse(p[1]) ?? 0).to_hex()} 0"
+  }
+  if op == "appbytes" {
+    return "ok ${protobuf.append_bytes(b"", data).to_hex()} 0"
+  }
+  if op == "validnum" {
+    return "ok ${protobuf.valid_number(num_of(data))} 0"
+  }
+  if op == "zigzag" {
+    let z = protobuf.encode_zigzag(num_of(data))
+    return "ok ${z} ${protobuf.decode_zigzag(z)}"
+  }
+  if op == "msg" {
+    let f = data.to_str_lossy().split(" ")
+    let m = M{id: Int.parse(f[0]) ?? 0, name: unhex(f[1]).to_str_lossy(), z: Int.parse(f[2]) ?? 0, ok: f[3] == "1", f: Float.from_bits(ubits_of(f[4].bytes())), raw: unhex(f[5])}
+    return "ok ${protobuf.marshal(m).to_hex()} 0"
+  }
+  if op == "smsg" {
+    let f = data.to_str_lossy().split(" ")
+    let s = S{i32: Int32.wrapping_from(Int.parse(f[0]) ?? 0), u32: UInt32.wrapping_from(Int.parse(f[1]) ?? 0), u64: UInt64.from_bits(ubits_of(f[2].bytes())), s32: Int32.wrapping_from(Int.parse(f[3]) ?? 0), f32: UInt32.wrapping_from(Int.parse(f[4]) ?? 0), sf32: Int32.wrapping_from(Int.parse(f[5]) ?? 0), f64: UInt64.from_bits(ubits_of(f[6].bytes())), fl: Float32.from_bits(UInt32.wrapping_from(Int.parse(f[7]) ?? 0)), rest: b""}
+    return "ok ${protobuf.marshal(s).to_hex()} 0"
+  }
+  if op == "sunmsg" {
+    return match protobuf.unmarshal[S](data) {
+      Ok(r) => "ok ${r.i32} ${r.u32} ${r.u64} ${r.s32} ${r.f32} ${r.sf32} ${r.f64} ${protobuf.marshal(r).to_hex()} 0"
+      Err(_) => "err err"
+    }
+  }
+  if op == "unmsg" {
+    return match protobuf.unmarshal[M](data) {
+      Ok(r) => "ok ${r.id} ${r.name.bytes().to_hex()} ${r.z} ${r.ok} ${UInt64.from_bits(r.f.to_bits())} ${r.raw.to_hex()} 0"
+      Err(_) => "err err"
+    }
+  }
+  if op == "rmsg" {
+    let f = data.to_str_lossy().split(" ")
+    var r = R{id: Int.parse(f[0]) ?? 0, nums: [], tags: [], maybe: None, inner: In{a: Int.parse(f[4]) ?? 0}, inners: [], mo: None, ds: [], ms: {}, mn: {}, mb: {}}
+    if f[1] != "-" {
+      for x in f[1].split(",") { r.nums.push(Int.parse(x) ?? 0) }
+    }
+    if f[2] != "-" {
+      for x in f[2].split(",") { r.tags.push(if x == "~" { "" } else { unhex(x).to_str_lossy() }) }
+    }
+    if f[3] != "n" { r.maybe = Some(Int.parse(f[3]) ?? 0) }
+    if f[5] != "-" {
+      for x in f[5].split(",") { r.inners.push(In{a: Int.parse(x) ?? 0}) }
+    }
+    if f[6] != "n" { r.mo = Some(In{a: Int.parse(f[6]) ?? 0}) }
+    if f[7] != "-" {
+      for x in f[7].split(",") { r.ds.push(Float.from_bits(ubits_of(x.bytes()))) }
+    }
+    if f[8] != "-" {
+      for kv in f[8].split(",") {
+        let p = kv.split("=")
+        r.ms[p[0]] = Int.parse(p[1]) ?? 0
+      }
+    }
+    if f[9] != "-" {
+      for kv in f[9].split(",") {
+        let p = kv.split("=")
+        r.mn[Int.parse(p[0]) ?? 0] = In{a: Int.parse(p[1]) ?? 0}
+      }
+    }
+    if f[10] != "-" {
+      for kv in f[10].split(",") {
+        let p = kv.split("=")
+        r.mb[p[0] == "true"] = if p[1] == "~" { "" } else { unhex(p[1]).to_str_lossy() }
+      }
+    }
+    return "ok ${protobuf.marshal(r).to_hex()} 0"
+  }
+  if op == "runmsg" {
+    return match protobuf.unmarshal[R](data) {
+      Ok(r) => "ok ${show_rep(r)} 0"
+      Err(_) => "err err"
+    }
+  }
+  if op == "omsg" {
+    let f = data.to_str_lossy().split(" ")
+    var ch: Choice? = None
+    if f[1] == "c" { ch = Some(Choice.Circle(Int.parse(f[2]) ?? 0)) }
+    if f[1] == "s" { ch = Some(Choice.Sq(Float.from_bits(ubits_of(f[2].bytes())))) }
+    if f[1] == "l" { ch = Some(Choice.Lbl(if f[2] == "~" { "" } else { unhex(f[2]).to_str_lossy() })) }
+    if f[1] == "i" { ch = Some(Choice.Inn(In{a: Int.parse(f[2]) ?? 0})) }
+    let o = O{id: Int.parse(f[0]) ?? 0, ch: ch, tail: if f[3] == "~" { "" } else { unhex(f[3]).to_str_lossy() }}
+    return "ok ${protobuf.marshal(o).to_hex()} 0"
+  }
+  if op == "ounmsg" {
+    return match protobuf.unmarshal[O](data) {
+      Ok(o) => "ok ${show_one(o)} 0"
+      Err(_) => "err err"
+    }
+  }
+  fault("unknown op ${op}")
+}
+
+fn show_one(o: O) -> Str {
+  var kind = "n"
+  var val = "-"
+  if let Some(c) = o.ch {
+    match c {
+      Circle(r) => {
+        kind = "c"
+        val = "${r}"
+      }
+      Sq(s) => {
+        kind = "s"
+        val = "${UInt64.from_bits(s.to_bits())}"
+      }
+      Lbl(t) => {
+        kind = "l"
+        val = if t.is_empty() { "~" } else { t.bytes().to_hex() }
+      }
+      Inn(i) => {
+        kind = "i"
+        val = "${i.a}"
+      }
+    }
+  }
+  "${o.id} ${kind} ${val} ${if o.tail.is_empty() { "~" } else { o.tail.bytes().to_hex() }}"
+}
+
+fn dash(p: List[Str]) -> Str { if p.is_empty() { "-" } else { p.join(",") } }
+
+fn show_rep(r: R) -> Str {
+  var nums: List[Str] = []
+  for x in r.nums { nums.push("${x}") }
+  var tags: List[Str] = []
+  for t in r.tags { tags.push(if t.is_empty() { "~" } else { t.bytes().to_hex() }) }
+  var inners: List[Str] = []
+  for i in r.inners { inners.push("${i.a}") }
+  var ds: List[Str] = []
+  for d in r.ds { ds.push("${UInt64.from_bits(d.to_bits())}") }
+  let maybe = if let Some(m) = r.maybe { "${m}" } else { "n" }
+  let mo = if let Some(m) = r.mo { "${m.a}" } else { "n" }
+  var ms: List[Str] = []
+  for (k, v) in r.ms.entries() { ms.push("${k}=${v}") }
+  var mn: List[Str] = []
+  for (k, v) in r.mn.entries() { mn.push("${k}=${v.a}") }
+  var mb: List[Str] = []
+  for (k, v) in r.mb.entries() { mb.push("${k}=${if v.is_empty() { "~" } else { v.bytes().to_hex() }}") }
+  "${r.id} ${dash(nums)} ${dash(tags)} ${maybe} ${r.inner.a} ${dash(inners)} ${mo} ${dash(ds)} ${dash(ms.sort())} ${dash(mn.sort())} ${dash(mb.sort())}"
+}
+
+// The generator, ported from the removed scripts/stdcorpus/protobuf.go.
+
+fn pb_b(xs: List[Int]) -> Bytes {
+  var b: List[UInt8] = []
+  for x in xs {
+    b.push(UInt8(x & 255))
+  }
+  Bytes.from_list(b)
+}
+
+/// n random bytes.
+fn pb_rand(g: testing.Gen, n: Int) -> Bytes {
+  var xs: List[Int] = []
+  for _ in 0..n {
+    xs.push(g.int_in(0, 255))
+  }
+  pb_b(xs)
+}
+
+/// 64 random bits shifted right by 0 to 63, as Go's r.Uint64() >> r.Intn(64).
+fn pb_u64(g: testing.Gen) -> Int { g.int().shr_logical(g.int_in(0, 63)) }
+
+/// v (64 bits, unsigned) as a varint, padded with pad redundant
+/// continuation bytes while it is under ten bytes.
+fn pb_varint(v: Int, pad: Int) -> Bytes {
+  var xs: List[Int] = []
+  var x = v
+  while x < 0 || x >= 128 {
+    xs.push((x & 127) | 128)
+    x = x.shr_logical(7)
+  }
+  xs.push(x)
+  var i = 0
+  while i < pad && xs.len() < 10 {
+    xs[xs.len() - 1] = xs[xs.len() - 1] | 128
+    xs.push(0)
+    i += 1
+  }
+  pb_b(xs)
+}
+
+/// A hostile length: the top bit set, 2^64 - 1, past Int, around a byte
+/// width (the harness's hostile.Lengths(64) and (32), its every fifth
+/// length).
+fn pb_hostile_len(g: testing.Gen) -> Int {
+  g.pick(testing.hostile_ints() + [4294967295, 4294967296, 2147483648, 12, 13, 100])
+}
+
+/// One random field: a tag, then a value of its wire type (a group nests
+/// fields to depth 3 and its end is wrong one time in 8).
+fn pb_field(g: testing.Gen, depth: Int) -> Bytes {
+  var num = 1 + g.int_in(0, 19)
+  if g.chance(30) {
+    num = g.int_in(0, (1 << 33) - 1)
+  }
+  var wire = g.int_in(0, 7)
+  if !g.chance(4) {
+    wire = g.pick([0, 1, 2, 5, 3])
+  }
+  let b = pb_varint((num << 3) | wire, 0)
+  match wire {
+    0 => b + pb_varint(pb_u64(g), if g.chance(3) { 1 } else { 0 })
+    1 => b + pb_rand(g, 8)
+    5 => b + pb_rand(g, 4)
+    2 => {
+      let n = g.int_in(0, 11)
+      let ln = if g.chance(5) { pb_hostile_len(g) } else { n }
+      b + pb_varint(ln, 0) + pb_rand(g, n)
+    }
+    3 => {
+      var out = b
+      if depth < 3 {
+        for _ in 0..g.int_in(0, 2) {
+          out = out + pb_field(g, depth + 1)
+        }
+      }
+      let end = if g.chance(8) { num + 1 } else { num }
+      out + pb_varint((end << 3) | 4, 0)
+    }
+    _ => b
+  }
+}
+
+/// b with a few bytes changed, or cut.
+fn pb_mutate(g: testing.Gen, b: Bytes) -> Bytes {
+  if b.is_empty() {
+    return b
+  }
+  let i = g.int_in(0, b.len() - 1)
+  match g.int_in(0, 3) {
+    0 => b[..i]
+    1 => b[..i] + pb_b([g.int_in(0, 255)]) + b[i + 1..]
+    2 => b[..i] + pb_b([Int(b[i]) | 128]) + b[i + 1..]
+    _ => b + pb_b([g.int_in(0, 255)])
+  }
+}
+
+/// A varint read as the harness's protoQuietFl reads one: the value's low
+/// 56 bits, the index after it (-1 when it does not end within ten bytes),
+/// and whether a bit above 56 is set.
+fn pb_uvarint(b: List[Int], at: Int) -> (Int, Int, Bool) {
+  var v = 0
+  var big = false
+  var i = at
+  var s = 0
+  while i < b.len() && s < 64 {
+    let c = b[i]
+    i += 1
+    if s < 56 {
+      v = v | ((c & 127) << s)
+    } else if c & 127 != 0 {
+      big = true
+    }
+    if c < 128 {
+      return (v, i, big)
+    }
+    s += 7
+  }
+  (0, -1, false)
+}
+
+/// b with the quiet bit set in every signaling NaN a field 8 (S.fl) with
+/// wire type 5 holds: the oracle's dynamicpb holds a float32 as a float64
+/// and widening quiets a signaling NaN, where std/protobuf keeps its bits
+/// (gotchas/float32-signaling-nan-backends.md). It reads tags until one
+/// does not parse.
+fn pb_quiet_fl(src: Bytes) -> Bytes {
+  var b: List[Int] = []
+  for c in src {
+    b.push(Int(c))
+  }
+  var i = 0
+  while i < b.len() {
+    let (tag, j0, tbig) = pb_uvarint(b, i)
+    if j0 < 0 {
+      break
+    }
+    var j = j0
+    let w = tag & 7
+    if w == 0 {
+      let (_, k, _) = pb_uvarint(b, j)
+      if k < 0 {
+        break
+      }
+      j = k
+    } else if w == 1 {
+      j += 8
+    } else if w == 2 {
+      let (n, k, nbig) = pb_uvarint(b, j)
+      if k < 0 || nbig || n > b.len() {
+        break
+      }
+      j = k + n
+    } else if w == 5 {
+      if !tbig && tag >> 3 == 8 && j + 4 <= b.len() {
+        let x = b[j] | (b[j + 1] << 8) | (b[j + 2] << 16) | (b[j + 3] << 24)
+        if x & 0x7f800000 == 0x7f800000 && x & 0x007fffff != 0 {
+          b[j + 2] = b[j + 2] | 0x40
+        }
+      }
+      j += 4
+    } else if w != 3 && w != 4 {
+      break
+    }
+    i = j
+  }
+  pb_b(b)
+}
+
+fn pb_neg(g: testing.Gen, v: Int) -> Int { if g.bool() { 0.wrapping_sub(v) } else { v } }
+
+fn pb_letters(g: testing.Gen, n: Int, k: Int) -> Bytes {
+  var xs: List[Int] = []
+  for _ in 0..n {
+    xs.push(97 + g.int_in(0, k - 1))
+  }
+  pb_b(xs)
+}
+
+fn pb_hexdash(b: Bytes) -> Str { if b.is_empty() { "-" } else { b.to_hex() } }
+
+fn pb_ubits(v: Int) -> Str { "${UInt64.from_bits(v)}" }
+
+/// msg: an M to marshal, as `ID NAMEHEX Z OK FBITS RAWHEX`.
+fn pb_msg(g: testing.Gen) -> Str {
+  let id = if g.chance(3) { 0 } else { pb_neg(g, pb_u64(g)) }
+  let name = if g.chance(3) { b"" } else { pb_letters(g, g.int_in(0, 19), 26) }
+  let z = if g.chance(3) { 0 } else { pb_neg(g, pb_u64(g)) }
+  let ok = if g.bool() { 1 } else { 0 }
+  var fb = 0
+  if !g.chance(3) {
+    fb = if g.bool() { (Float(g.int_in(-1000, 999)) / 8.0).to_bits() } else { g.int() }
+  }
+  let raw = if g.chance(3) { b"" } else { pb_rand(g, g.int_in(0, 19)) }
+  "${id} ${pb_hexdash(name)} ${z} ${ok} ${pb_ubits(fb)} ${pb_hexdash(raw)}"
+}
+
+/// Up to bits random bits, 0 one time in 3.
+fn pb_bits(g: testing.Gen, bits: Int) -> Int {
+  if g.chance(3) {
+    return 0
+  }
+  g.int().shr_logical(64 - bits + g.int_in(0, bits - 1))
+}
+
+/// v as an Int32, negated half the time.
+fn pb_i32(g: testing.Gen, v: Int) -> Int {
+  let x = Int(Int32.wrapping_from(v))
+  if g.bool() { Int(Int32.wrapping_from(0 - x)) } else { x }
+}
+
+/// smsg: an S to marshal, as `I32 U32 U64 S32 F32 SF32 F64 FLBITS`.
+fn pb_smsg(g: testing.Gen) -> Str {
+  var fl = 0
+  if !g.chance(3) {
+    fl = Int((Float32(g.int_in(-1000, 999)) / Float32(8)).to_bits())
+    if g.chance(3) {
+      fl = g.int_in(0, 4294967295)
+      // a signaling NaN is quieted going through dynamicpb's double
+      if fl & 0x7f800000 == 0x7f800000 && fl & 0x007fffff != 0 {
+        fl = fl | 0x00400000
+      }
+    }
+  }
+  "${pb_i32(g, pb_bits(g, 32))} ${pb_bits(g, 32)} ${pb_ubits(pb_bits(g, 64))} ${pb_i32(g, pb_bits(g, 32))} ${pb_bits(g, 32)} ${pb_i32(g, pb_bits(g, 32))} ${pb_ubits(pb_bits(g, 64))} ${fl}"
+}
+
+/// sunmsg: random fields, half of them S's with its own wire type.
+fn pb_sunmsg(g: testing.Gen) -> Bytes {
+  var b = b""
+  for _ in 0..g.int_in(0, 7) {
+    var f = pb_field(g, 0)
+    if g.bool() {
+      let num = g.int_in(1, 9)
+      var wire = [0, 0, 0, 0, 5, 5, 1, 5, 0][num - 1]
+      if num == 9 || g.chance(10) {
+        wire = g.int_in(0, 2)
+      }
+      f = pb_varint((num << 3) | wire, 0)
+      if wire == 0 {
+        f = f + pb_varint(pb_u64(g), 0)
+      } else if wire == 1 {
+        f = f + pb_rand(g, 8)
+      } else if wire == 2 {
+        let n = g.int_in(0, 5)
+        f = f + pb_varint(n, 0) + pb_rand(g, n)
+      } else if wire == 5 {
+        f = f + pb_rand(g, 4)
+      }
+    }
+    b = b + f
+  }
+  if g.chance(4) {
+    b = pb_mutate(g, b)
+  }
+  pb_quiet_fl(b)
+}
+
+fn pb_join(p: List[Str]) -> Str { if p.is_empty() { "-" } else { p.join(",") } }
+
+/// rmsg: an R to marshal, in show_rep's form.
+fn pb_rmsg(g: testing.Gen) -> Str {
+  var nums: List[Str] = []
+  for _ in 0..g.int_in(0, 4) {
+    let v = pb_u64(g)
+    nums.push("${if g.chance(3) { 0.wrapping_sub(v) } else { v }}")
+  }
+  var tags: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    let t = pb_letters(g, g.int_in(0, 5), 26)
+    tags.push(if t.is_empty() { "~" } else { t.to_hex() })
+  }
+  var inners: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    inners.push("${g.int_in(-2, 2)}")
+  }
+  var ds: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    ds.push(pb_ubits((Float(g.int_in(0, 99)) / 4.0).to_bits()))
+  }
+  let maybe = if g.bool() { "${g.int_in(0, 2)}" } else { "n" }
+  let mo = if g.bool() { "${g.int_in(0, 2)}" } else { "n" }
+  let id = g.int_in(0, 2)
+  var ms: List[Str] = []
+  var seen: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    let k = pb_letters(g, 1, 5).to_str_lossy()
+    if !seen.contains("s${k}") {
+      seen.push("s${k}")
+      ms.push("${k}=${g.int_in(-2, 2)}")
+    }
+  }
+  var mn: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    let k = g.int_in(-3, 3)
+    if !seen.contains("n${k}") {
+      seen.push("n${k}")
+      mn.push("${k}=${g.int_in(0, 2)}")
+    }
+  }
+  var mb: List[Str] = []
+  for k in ["false", "true"] {
+    if g.bool() {
+      mb.push("${k}=${if g.bool() { "7a" } else { "~" }}")
+    }
+  }
+  "${id} ${pb_join(nums)} ${pb_join(tags)} ${maybe} ${g.int_in(0, 2)} ${pb_join(inners)} ${mo} ${pb_join(ds)} ${pb_join(ms)} ${pb_join(mn)} ${pb_join(mb)}"
+}
+
+/// An In's fields: up to two, each a random field or `a`.
+fn pb_in(g: testing.Gen) -> Bytes {
+  var x = b""
+  for _ in 0..g.int_in(0, 2) {
+    x = x + (if g.chance(3) { pb_field(g, 0) } else { pb_b([8]) + pb_varint(g.int_in(0, 3), 0) })
+  }
+  x
+}
+
+fn pb_len(num: Int, body: Bytes) -> Bytes { pb_varint((num << 3) | 2, 0) + pb_varint(body.len(), 0) + body }
+
+/// runmsg: 1 to 7 fields of R, each with its own wire type, packed or not,
+/// map entries with any of their fields, cut or changed one time in 6.
+fn pb_runmsg(g: testing.Gen) -> Bytes {
+  var b = b""
+  for _ in 0..g.int_in(1, 7) {
+    let num = g.int_in(1, 11)
+    if num >= 9 {
+      var ent = b""
+      for _ in 0..g.int_in(0, 3) {
+        let en = g.int_in(1, 2)
+        if (num == 9 && en == 1) || (num == 11 && en == 2) {
+          ent = ent + pb_len(en, pb_letters(g, 1, 3))
+        } else if num == 10 && en == 2 {
+          ent = ent + pb_len(en, pb_in(g))
+        } else {
+          ent = ent + pb_varint(en << 3, 0) + pb_varint(g.int_in(0, 3), 0)
+        }
+      }
+      b = b + pb_len(num, ent)
+    } else if num == 1 || num == 4 {
+      b = b + pb_varint(num << 3, 0) + pb_varint(pb_u64(g), 0)
+    } else if num == 2 || num == 8 {
+      if g.bool() {
+        var p = b""
+        for _ in 0..g.int_in(0, 3) {
+          p = p + (if num == 2 { pb_varint(pb_u64(g), 0) } else { pb_rand(g, 8) })
+        }
+        b = b + pb_len(num, p)
+      } else if num == 2 {
+        b = b + pb_varint(num << 3, 0) + pb_varint(pb_u64(g), 0)
+      } else {
+        b = b + pb_varint((num << 3) | 1, 0) + pb_rand(g, 8)
+      }
+    } else if num == 3 {
+      var t = pb_letters(g, g.int_in(0, 4), 26)
+      if g.chance(10) && !t.is_empty() {
+        t = pb_b([255]) + t[1..]
+      }
+      b = b + pb_len(num, t)
+    } else {
+      b = b + pb_len(num, pb_in(g))
+    }
+  }
+  if g.chance(6) {
+    b = pb_mutate(g, b)
+  }
+  b
+}
+
+/// omsg: an O to marshal, as `ID KIND VAL TAIL`.
+fn pb_omsg(g: testing.Gen) -> Str {
+  let kind = g.pick(["n", "c", "s", "l", "i"])
+  let val = match kind {
+    "c" => "${g.int_in(0, 2)}"
+    "s" => pb_ubits(Float(g.int_in(0, 2)).to_bits())
+    "l" => g.pick(["~", "7a", "6162"])
+    "i" => "${g.int_in(0, 2)}"
+    _ => "-"
+  }
+  "${g.int_in(0, 2)} ${kind} ${val} ${g.pick(["~", "7a"])}"
+}
+
+/// ounmsg: 1 to 6 fields of O, so later oneof members replace earlier ones.
+fn pb_ounmsg(g: testing.Gen) -> Bytes {
+  var b = b""
+  for _ in 0..g.int_in(1, 6) {
+    let num = g.int_in(1, 6)
+    if num <= 2 {
+      b = b + pb_varint(num << 3, 0) + pb_varint(g.int_in(0, 2), 0)
+    } else if num == 3 {
+      b = b + pb_varint((3 << 3) | 1, 0) + pb_b([0, 0, 0, 0, 0, 0, 0, g.int_in(0, 1)])
+    } else if num == 4 || num == 6 {
+      b = b + pb_len(num, pb_letters(g, g.int_in(0, 2), 3))
+    } else {
+      b = b + pb_len(5, if g.chance(3) { b"" } else { pb_b([8, g.int_in(0, 2)]) })
+    }
+  }
+  if g.chance(6) {
+    b = pb_mutate(g, b)
+  }
+  b
+}
+
+/// A varint of 1 to 11 bytes, most of them continuing.
+fn pb_varint_bytes(g: testing.Gen) -> Bytes {
+  let n = g.int_in(1, 11)
+  var xs: List[Int] = []
+  for j in 0..n {
+    let c = g.int_in(0, 255)
+    xs.push(if j < n - 1 && !g.chance(3) { c | 128 } else { c })
+  }
+  pb_b(xs)
+}
+
+/// The harness's hand made wire cases.
+const PB_CURATED: List[(Str, Str)] = [
+  ("varint", ""), ("varint", "00"), ("varint", "7f"), ("varint", "8001"), ("varint", "9601"), ("varint", "808001"),
+  ("varint", "80"), ("varint", "ff"), ("varint", "ffffffffffffffffff01"), ("varint", "ffffffffffffffffff02"),
+  ("varint", "8080808080808080808001"), ("varint", "80808080808080808001"), ("varint", "ffffffffffffffffff7f"),
+  ("varint", "e58e26"), ("tag", "00"), ("tag", "08"), ("tag", "0f"), ("tag", "f8ffffff0f"), ("tag", "f8ffffff07"),
+  ("tag", "f8ffffff1f"), ("tag", "ffffffffff01"), ("tag", "8001"), ("field", "0e00"), ("field", "0f00"),
+  ("field", "0b0c"), ("field", "0b100c"), ("field", "0b130c"), ("field", "0b0d"), ("field", "0c"),
+  ("field", "0b0b0c0c"), ("field", "08ff01"), ("field", "09010203040506070809"), ("bytes", "0568656c6c6f"),
+  ("bytes", "05686c6c6f"), ("bytes", "ffffffffffffffffff01"), ("bytes", "ffffffffffffffff7f"),
+  ("fixed32", "010203"), ("fixed32", "01020304ff"), ("fixed64", "00000000000000"), ("fixed64", "0000000000000000"),
+]
+
+/// A chain of n start groups and n end groups (field 1): the recursion
+/// limit is 10000.
+fn pb_deep(n: Int) -> Bytes {
+  var o = BytesBuilder.new()
+  for _ in 0..n {
+    o.write_byte(0x0b)
+  }
+  for _ in 0..n {
+    o.write_byte(0x0c)
+  }
+  o.freeze()
+}
+
+fn pb_case(g: testing.Gen) -> (Str, Bytes) {
+  match g.int_in(0, 19) {
+    0 => {
+      let (op, h) = g.pick(PB_CURATED)
+      (op, unhex(h))
+    }
+    1 => ("field", pb_deep(g.pick([9999, 10000, 10001, 10002])))
+    2 => ("msg", pb_msg(g).bytes())
+    3 => {
+      var b = b""
+      for _ in 0..g.int_in(0, 5) {
+        b = b + pb_field(g, 0)
+      }
+      ("unmsg", if g.chance(4) { pb_mutate(g, b) } else { b })
+    }
+    4 => ("smsg", pb_smsg(g).bytes())
+    5 => ("sunmsg", pb_sunmsg(g))
+    6 => ("rmsg", pb_rmsg(g).bytes())
+    7 => ("runmsg", pb_runmsg(g))
+    8 => ("omsg", pb_omsg(g).bytes())
+    9 => ("ounmsg", pb_ounmsg(g))
+    10 => match g.int_in(0, 6) {
+      0 => ("appfixed32", "${g.pick([0, 1, 255, 2147483648, 4294967295, g.int_in(0, 4294967295)])}".bytes())
+      1 => ("appfixed64", pb_ubits(g.pick([0, 1, 4294967296, Int.min + 5, -1, g.int()])).bytes())
+      2 => ("apptag", "${g.pick([1, 2, 15, 16, 2047, 536870911, 19000, g.int_in(1, 536870911)])} ${g.int_in(0, 5)}".bytes())
+      3 => ("appbytes", pb_rand(g, g.int_in(0, 299)))
+      4 => ("encvarint", pb_ubits(if g.bool() { g.pick(testing.hostile_ints() + [127, 128, 300, 16383, 16384]) } else { pb_u64(g) }).bytes())
+      5 => ("zigzag", "${if g.bool() { g.pick(testing.hostile_ints()) } else { pb_neg(g, pb_u64(g)) }}".bytes())
+      _ => ("validnum", "${g.pick([-1, 0, 1, 2, 18999, 19000, 19500, 19999, 20000, 536870910, 536870911, 536870912, 2147483648, -2147483648, g.int_in(-5, 1 << 31)])}".bytes())
+    }
+    11 => ("varint", pb_varint_bytes(g))
+    12 => ("tag", pb_mutate(g, pb_field(g, 0)))
+    13 => ("bytes", pb_mutate(g, pb_field(g, 0)))
+    14 => ("fixed32", pb_rand(g, g.int_in(0, 6)))
+    15 => ("fixed64", pb_rand(g, g.int_in(0, 10)))
+    16 => ("field", pb_mutate(g, pb_field(g, 0)))
+    _ => ("field", pb_field(g, 0))
+  }
+}
+
+test "std/protobuf reads and writes the wire and derive Proto messages as google.golang.org/protobuf" for g: testing.Gen {
+  testing.reference("protobuf")
+  let (op, data) = pb_case(g)
+  g.expect(op, data, run(op, data).bytes().to_hex())
+}
+
+// TestProtoQuietFl's cases (the removed scripts/stdcorpus/protoquiet_test.go;
+// stdproven fuzz protobuf seed 3, 2026-11-17: field 8 float 0xffa18e1c is a
+// signaling NaN, which dynamicpb writes back quieted as 0xffe18e1c).
+test "pb_quiet_fl quiets field 8's signaling NaNs only" {
+  let cases = [
+    ("0806451c8ea1ff7b7c10db9fc8e4c5054344", "0806451c8ee1ff7b7c10db9fc8e4c5054344"),
+    ("451c8ee1ff", "451c8ee1ff"),
+    ("450000803f", "450000803f"),
+    ("2d1c8ea1ff", "2d1c8ea1ff"),
+    ("0a05451c8ea1ff451c8ea1ff", "0a05451c8ea1ff451c8ee1ff"),
+    ("45ff", "45ff"),
+  ]
+  for (i, w) in cases {
+    let b = Bytes.from_hex(i) ?? fault("hex")
+    expect(pb_quiet_fl(b).to_hex()) == w
+    expect(b.to_hex()) == i
+  }
 }

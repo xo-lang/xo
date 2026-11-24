@@ -8,8 +8,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
+
+// protoFuzzSeed is XO_PROTOFUZZ_SEED (default 0, the committed corpora):
+// added to the grpc and otlp generators' random seeds so a fresh run makes
+// new cases. It outlived the removed protobuf generator (decision 0764
+// stage F).
+func protoFuzzSeed() int64 {
+	n, _ := strconv.ParseInt(os.Getenv("XO_PROTOFUZZ_SEED"), 10, 64)
+	return n
+}
 
 // grpcOracle runs internal/stdtest/grpcref (grpc-go observed on the wire) over the lines of in.
 func grpcOracle(in string) []string {

@@ -1,12 +1,17 @@
-// Command protoref is the differential oracle for std/protobuf (decision 0530): google.golang.org/protobuf's protowire
-// (and, as the module grows, its proto package) over the inputs scripts/stdcorpus sends. One line in per case, "OP hex
-// [args]", one JSON line out.
+// Command protobuf is std/protobuf's reference program (decision 0764 item 7,
+// its own go.mod for google.golang.org/protobuf): each `ID KIND HEX` line in,
+// Go's answer out as `ID ANSWER`, the answer the hex of `ok V N` or `err
+// KIND`. KIND is an op of std/protobuf_test.xo's run: varint, tag, fixed32,
+// fixed64, bytes and field read the input with protowire; unmsg, sunmsg,
+// runmsg and ounmsg unmarshal it into a dynamicpb message; encvarint,
+// appfixed32, appfixed64, apptag, validnum, zigzag, msg, smsg, rmsg and omsg
+// take space separated arguments as the input's text. It is the removed
+// internal/stdtest/protoref oracle in this form.
 package main
 
 import (
 	"bufio"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -266,9 +271,9 @@ func showS(m *dynamicpb.Message) string {
 }
 
 type ans struct {
-	Err string `json:"err,omitempty"`
-	V   string `json:"v,omitempty"`
-	N   int    `json:"n"`
+	Err string
+	V   string
+	N   int
 }
 
 func kind(n int) string {
@@ -289,18 +294,50 @@ func kind(n int) string {
 	return fmt.Sprintf("code%d", n)
 }
 
+// String is the answer's text: `ok V N` or `err KIND`.
+func (a ans) String() string {
+	if a.Err != "" {
+		return "err " + a.Err
+	}
+	return fmt.Sprintf("ok %s %d", a.V, a.N)
+}
+
+// argOps take their arguments as text (the input is the arguments,
+// space separated); the other ops take the input bytes.
+var argOps = map[string]bool{"encvarint": true, "appfixed32": true, "appfixed64": true, "apptag": true,
+	"validnum": true, "zigzag": true, "msg": true, "smsg": true, "rmsg": true, "omsg": true}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 1<<24)
-	enc := json.NewEncoder(os.Stdout)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
 	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		op := f[0]
-		var b []byte
-		if len(f) > 1 && f[1] != "-" {
-			b, _ = hex.DecodeString(f[1])
+		l := strings.Fields(sc.Text())
+		if len(l) < 2 {
+			continue
 		}
-		var a ans
+		h := ""
+		if len(l) > 2 {
+			h = l[2]
+		}
+		in, err := hex.DecodeString(h)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "protobuf: bad line %q\n", sc.Text())
+			os.Exit(2)
+		}
+		f, b := []string{l[1]}, in
+		if argOps[l[1]] {
+			f, b = append(f, strings.Fields(string(in))...), nil
+		}
+		fmt.Fprintf(w, "%s %s\n", l[0], hex.EncodeToString([]byte(answer(f, b).String())))
+	}
+}
+
+func answer(f []string, b []byte) ans {
+	op := f[0]
+	var a ans
+	{
 		switch op {
 		case "varint":
 			v, n := protowire.ConsumeVarint(b)
@@ -360,10 +397,9 @@ func main() {
 			u, _ := strconv.ParseUint(f[1], 10, 64)
 			a = ans{V: hex.EncodeToString(protowire.AppendFixed64(nil, u))}
 		case "apptag":
-			// apptag NUM:WIRE
-			p := strings.SplitN(f[1], ":", 2)
-			n, _ := strconv.ParseInt(p[0], 10, 32)
-			w, _ := strconv.ParseInt(p[1], 10, 32)
+			// apptag NUM WIRE
+			n, _ := strconv.ParseInt(f[1], 10, 32)
+			w, _ := strconv.ParseInt(f[2], 10, 32)
 			a = ans{V: hex.EncodeToString(protowire.AppendTag(nil, protowire.Number(n), protowire.Type(w)))}
 		case "appbytes":
 			a = ans{V: hex.EncodeToString(protowire.AppendBytes(nil, b))}
@@ -576,8 +612,9 @@ func main() {
 				a = ans{V: showOne(m)}
 			}
 		default:
-			a = ans{Err: "unknown op " + op}
+			fmt.Fprintf(os.Stderr, "protobuf: unknown kind %q\n", op)
+			os.Exit(2)
 		}
-		enc.Encode(a)
 	}
+	return a
 }

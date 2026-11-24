@@ -1,0 +1,3 @@
+xo fuzz v1
+0,9
+want varint ffffffffffffffffff02 657272204f766572666c6f77

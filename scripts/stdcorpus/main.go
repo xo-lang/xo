@@ -111,7 +111,6 @@ var generators = map[string]func() string{
 	"netip":        netipCorpus,
 	"path":         pathCorpus,
 	"cbor":         cborCorpus,
-	"protobuf":     protobufCorpus,
 	"protoparse":   protoparseCorpus,
 
 	// the protoparse fuzz corpus (task #152), here so gatelib.sh's

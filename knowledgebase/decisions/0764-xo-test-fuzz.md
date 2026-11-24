@@ -723,6 +723,20 @@ long, with hostile values, and keeps what fails.
   cases 311, 228, 6, 28, 185, 2188, 143 and 252 of 3,000.
   asn1fuzz_test.go, the generator and its map entry are removed, the
   corpus frozen.
+
+  Stage F, protobuf (2026-11-24, task #816): std/native/protobuf_test.xo
+  ports scripts/stdcorpus/protobuf.go's generator (wire fields with padded
+  varints, hostile lengths and groups to depth 3, cut or changed bytes,
+  group chains around the 10,000 recursion limit, the curated wire cases,
+  M, S, R and O messages both ways with S.fl's signaling NaNs quieted as
+  dynamicpb does, the append, size, zigzag and field number checks) and
+  asks internal/goref/protobuf (internal/stdtest/protoref moved, reading
+  `ID KIND HEX` lines) for Go's protowire and dynamicpb answers. Planted
+  bugs (a tenth varint byte of 2, field number 0 accepted, the recursion
+  limit one deeper, a length one past the end, zigzag without the
+  negation, a fixed32 of three bytes) failed it at cases 1457, 943, 5, 68,
+  38 and 522 of 3,000. protobuffuzz_test.go (41 lines) and the generator
+  are removed, the seed 0 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -813,7 +827,7 @@ counts in its own row above):
 | pemfuzz | 293 | Go ref | Go package crypto/ed25519, crypto/x509, crypto/x509/pkix, encoding/base64, encoding/pem, math/big | F (done) |
 | pgfuzz | 641 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | pngfuzz | 489 | Go ref | Go package compress/zlib, encoding/binary, hash/crc32, image, image/color, image/png |  F (done) |
-| protobuffuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| protobuffuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | protojsonfuzz | 49 | Go ref | oracle program protojsonoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | protowirefuzz | 65 | Go ref | oracle program protowireoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | ratefuzz | 38 | Go ref | oracle program rateoracle (scripts/stdcorpus) shrinks to a reference program | G |

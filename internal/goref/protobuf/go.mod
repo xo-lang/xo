@@ -1,4 +1,4 @@
-module protoref
+module protobufref
 
 go 1.26
 

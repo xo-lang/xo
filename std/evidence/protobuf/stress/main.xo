@@ -1,7 +1,7 @@
 // protobuf stress program (decision 0616 section 2): 64 tasks run every
 // case of the protobuf corpus (internal/stdtest/testdata/corpus/protobuf,
 // made by scripts/stdcorpus from google.golang.org/protobuf's protowire
-// and derive Proto round trips against internal/stdtest/protoref,
+// and derive Proto round trips against internal/goref/protobuf,
 // go1.26.11) at once, each checking std/protobuf's answer against Go's,
 // plus the put_ and put_key_ builder forms against the append_ forms, for
 // a fixed time. A background task samples the resident set every 10 s
