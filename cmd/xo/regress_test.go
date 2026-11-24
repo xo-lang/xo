@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/xo-lang/xo/internal/xotool"
 )
 
 // TestRegressionWritten checks that a shrunk contract fuzz failure becomes a
@@ -46,7 +49,7 @@ func TestRegressionWritten(t *testing.T) {
 }
 
 // TestRegressionCrossBackend: contract fuzzing (decision 0250) on two
-// native backends (arm64 and LLVM; it was the Go backend and a native one
+// native backends (arm64 or amd64, and LLVM; it was the Go backend and a native one
 // until the Go backend was removed, decision 0746 stage 4) writes the
 // same regression test for the same failure, and a regression recorded
 // by one backend fails when the other replays it.
@@ -56,6 +59,16 @@ func TestRegressionCrossBackend(t *testing.T) {
 		t.Skip("builds and runs test binaries on two backends")
 	}
 	bs := hostNativeBackends()
+	// an x86-64 host has two as well, the amd64 backend and LLVM:
+	// hostNativeBackends names only LLVM there, so this test skipped on
+	// darwin/amd64 and linux/amd64 and the regression replay's fault
+	// path, which faulted on an Intel Mac in 0.55.0, was not run there
+	// (task #910)
+	if runtime.GOARCH == "amd64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		if _, err := xotool.CC(); err == nil {
+			bs = append([]string{"amd64"}, bs...)
+		}
+	}
 	if len(bs) < 2 {
 		t.Skip("records on one backend and replays on the other: fewer than two native backends build here")
 	}
