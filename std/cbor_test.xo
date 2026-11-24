@@ -6,6 +6,7 @@
 // Origin: fxamacker (THIRD_PARTY_NOTICES)
 
 use std/big
+use std/testing
 
 fn hx(s: Str) -> Bytes { Bytes.from_hex(s).or_fault("hex") }
 
@@ -296,4 +297,367 @@ test "TestDiagnose: indefinite lengths keep their marks, bignum tags need bytes"
   }
   expect(diagnose(Bytes.from_hex("c201") ?? b"")) == Err(CborErr.Type(msg: "tag number 2 must be followed by byte string, got positive integer"))
   expect(diagnose(Bytes.from_hex("0000") ?? b"") is Err(_)) == true
+}
+
+// The property test of decision 0764 stage F (was
+// internal/stdtest/cborfuzz_test.go, its seed 1 corpus frozen in
+// internal/stdtest/testdata/corpus/cborfuzz): item trees built byte by byte
+// (heads one time in four wider than the shortest, indefinite lengths,
+// floats of every width with their specials, tags, simple values,
+// repeated map keys, text that is not UTF-8), one in three then mutated,
+// and the hostile lengths and depths; internal/goref/cbor checks what
+// std/cbor makes of each against fxamacker/cbor/v2.
+
+fn cg_byte(var b: BytesBuilder, x: Int) { b.write_byte(UInt8(x & 255)) }
+
+/// A head of major type major and argument n (n's 64 bits unsigned), in
+/// the shortest form or (one time in four) a longer one.
+fn cg_head(g: testing.Gen, var b: BytesBuilder, major: Int, n: Int) {
+  let m = major << 5
+  let least = if n < 0 { 4 } else if n < 24 { 0 } else if n < 256 { 1 } else if n < 65536 { 2 } else if n < 1 << 32 { 3 } else { 4 }
+  var form = least
+  if least < 4 && g.chance(4) {
+    form = least + 1 + g.int_in(0, 3 - least)
+  }
+  match form {
+    0 => cg_byte(b, m | n)
+    1 => {
+      cg_byte(b, m | 24)
+      cg_byte(b, n)
+    }
+    2 => {
+      cg_byte(b, m | 25)
+      cg_byte(b, n >> 8)
+      cg_byte(b, n)
+    }
+    3 => {
+      cg_byte(b, m | 26)
+      for k in 0..4 {
+        cg_byte(b, n >> (24 - 8 * k))
+      }
+    }
+    _ => {
+      cg_byte(b, m | 27)
+      for k in 0..8 {
+        cg_byte(b, n >> (56 - 8 * k))
+      }
+    }
+  }
+}
+
+/// An argument: small, each width's range, any 64 bits, the top values,
+/// powers of two and one below, the hostile values.
+fn cg_uint(g: testing.Gen) -> Int {
+  match g.int_in(0, 7) {
+    0 => g.int_in(0, 23)
+    1 => g.int_in(0, 255)
+    2 => g.int_in(0, 65535)
+    3 => g.int_in(0, 4294967295)
+    4 => g.int_in(-2147483648, 2147483647) * 4294967296 + g.int_in(0, 4294967295)
+    5 => -1 - g.int_in(0, 2)
+    6 => {
+      let k = g.int_in(0, 63)
+      if k == 63 { g.pick([-9223372036854775807 - 1, 9223372036854775807]) } else { (1 << k) - g.int_in(0, 1) }
+    }
+    _ => if g.chance(3) { g.pick(testing.hostile_uints()) } else { g.int_in(0, 999) }
+  }
+}
+
+fn cg_text(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 9) {
+    0 => return b""
+    1 => return "\u{fc}\u{6c34}\u{10151} \"\\\n\t\u{1}\u{7f}".bytes()
+    2 => {
+      if g.chance(5) {
+        return g.bytes(4) + b"\x80" // often not UTF-8
+      }
+    }
+    3 => return b"a"
+    _ => {}
+  }
+  var b = BytesBuilder.new()
+  for _ in 0..g.int_in(0, 11) {
+    match g.int_in(0, 7) {
+      0 => b.write_rune(Rune.try(0x80 + g.int_in(0, 0x6ff)) ?? 'x')
+      1 => b.write_rune(Rune.try(0x1f600 + g.int_in(0, 63)) ?? 'x')
+      _ => cg_byte(b, 32 + g.int_in(0, 94))
+    }
+  }
+  b.freeze()
+}
+
+const CG_DOUBLES: List[Int] = [0, -9223372036854775807 - 1, 0x3ff0000000000000, 0x3ff199999999999a, 0x7ff0000000000000, -4503599627370496, 0x7ff8000000000000,
+  0x7e37e43c8800759c, 0x3e70000000000000, 0x3810000000000000, 0x47efffffe0000000, 0x7fefffffffffffff, 1]
+const CG_SCALES: List[Float] = [1e-20, 1e-12, 1e-6, 1e-3, 0.1, 1.0, 10.0, 1e3, 1e6, 1e12, 1e20]
+
+fn cg_float(g: testing.Gen, var b: BytesBuilder) {
+  match g.int_in(0, 5) {
+    0 => {
+      // half
+      cg_byte(b, 0xf9)
+      let h = g.int_in(0, 65535)
+      cg_byte(b, h >> 8)
+      cg_byte(b, h)
+    }
+    1 => {
+      // single
+      cg_byte(b, 0xfa)
+      let s = if g.bool() { Int(Float32(Float(g.int_in(-100000, 100000)) / 1000.0).to_bits()) } else { g.int_in(0, 4294967295) }
+      for k in 0..4 {
+        cg_byte(b, s >> (24 - 8 * k))
+      }
+    }
+    _ => {
+      cg_byte(b, 0xfb)
+      let d = match g.int_in(0, 2) {
+        0 => g.pick(CG_DOUBLES)
+        1 => (Float(g.int_in(-1000000, 1000000)) / 100000.0 * g.pick(CG_SCALES)).to_bits()
+        _ => (Float(g.int_in(-1000, 999)) / Float(1 + g.int_in(0, 7))).to_bits()
+      }
+      for k in 0..8 {
+        cg_byte(b, d >> (56 - 8 * k))
+      }
+    }
+  }
+}
+
+fn cg_item(g: testing.Gen, var b: BytesBuilder, depth: Int) {
+  var k = g.int_in(0, 15)
+  if depth > 6 && k >= 6 && k <= 12 {
+    k = g.int_in(0, 5)
+  }
+  match k {
+    0 | 1 => cg_head(g, b, 0, cg_uint(g))
+    2 => cg_head(g, b, 1, cg_uint(g))
+    3 => {
+      let x = g.bytes(9)
+      cg_head(g, b, 2, x.len())
+      b.write(x)
+    }
+    4 => {
+      let t = cg_text(g)
+      cg_head(g, b, 3, t.len())
+      b.write(t)
+    }
+    5 => cg_float(g, b)
+    6 | 7 => cg_array(g, b, depth)
+    8 | 9 => cg_map(g, b, depth)
+    10 => cg_tag(g, b, depth)
+    11 => cg_chunks(g, b, 2)
+    12 => cg_chunks(g, b, 3)
+    13 => cg_byte(b, g.pick([0xf4, 0xf5, 0xf6, 0xf7]))
+    14 => {
+      if g.bool() {
+        cg_byte(b, 0xe0 | g.int_in(0, 19))
+      } else {
+        cg_byte(b, 0xf8)
+        cg_byte(b, 32 + g.int_in(0, 223))
+      }
+    }
+    _ => cg_head(g, b, 0, g.int_in(0, 29))
+  }
+}
+
+fn cg_array(g: testing.Gen, var b: BytesBuilder, depth: Int) {
+  let n = g.int_in(0, 4)
+  let indef = g.chance(4)
+  if indef {
+    cg_byte(b, 0x9f)
+  } else {
+    cg_head(g, b, 4, n)
+  }
+  for _ in 0..n {
+    cg_item(g, b, depth + 1)
+  }
+  if indef {
+    cg_byte(b, 0xff)
+  }
+}
+
+fn cg_map(g: testing.Gen, var b: BytesBuilder, depth: Int) {
+  let n = g.int_in(0, 4)
+  let indef = g.chance(4)
+  if indef {
+    cg_byte(b, 0xbf)
+  } else {
+    cg_head(g, b, 5, n)
+  }
+  var keys: List[Bytes] = []
+  for _ in 0..n {
+    if !keys.is_empty() && g.chance(6) {
+      b.write(g.pick(keys)) // a repeated key
+    } else {
+      var kb = BytesBuilder.new()
+      if g.chance(3) {
+        cg_item(g, kb, depth + 1)
+      } else if g.bool() {
+        cg_head(g, kb, 0, g.int_in(0, 299))
+      } else {
+        let t = cg_text(g)
+        cg_head(g, kb, 3, t.len())
+        kb.write(t)
+      }
+      let key = kb.freeze()
+      b.write(key)
+      keys.push(key)
+    }
+    cg_item(g, b, depth + 1)
+  }
+  if indef {
+    cg_byte(b, 0xff)
+  }
+}
+
+fn cg_tag(g: testing.Gen, var b: BytesBuilder, depth: Int) {
+  let n = if g.chance(3) { g.int_in(0, 39) } else { g.pick([0, 1, 2, 3, 4, 5, 21, 22, 23, 24, 32, 55799, 1 << 32, -1]) }
+  cg_head(g, b, 6, n)
+  if (n == 2 || n == 3) && !g.chance(4) {
+    let x = g.bytes(9)
+    cg_head(g, b, 2, x.len())
+    b.write(x)
+    return
+  }
+  cg_item(g, b, depth + 1)
+}
+
+/// An indefinite length byte (major 2) or text (3) string.
+fn cg_chunks(g: testing.Gen, var b: BytesBuilder, major: Int) {
+  cg_byte(b, major << 5 | 31)
+  for _ in 0..g.int_in(0, 3) {
+    let c = if major == 2 { g.bytes(9) } else { cg_text(g) }
+    cg_head(g, b, major, c.len())
+    b.write(c)
+  }
+  cg_byte(b, 0xff)
+}
+
+fn cg_mutate(g: testing.Gen, d: Bytes) -> Bytes {
+  let n = d.len()
+  // one byte in three a head with a reserved (28 to 30) or indefinite (31)
+  // additional information, of every major type
+  let x = if g.chance(3) { g.int_in(0, 7) << 5 | g.int_in(28, 31) } else { g.int_in(0, 255) }
+  let one = Bytes.from_list([UInt8(x)])
+  match g.int_in(0, 6) {
+    0 => {
+      if n == 0 {
+        return d
+      }
+      let i = g.int_in(0, n - 1)
+      d[..i] + Bytes.from_list([d[i] ^ UInt8(1 << g.int_in(0, 7))]) + d[i + 1..]
+    }
+    1 => if n == 0 { d } else { d[..g.int_in(0, n - 1)] }
+    2 => {
+      let i = g.int_in(0, n)
+      d[..i] + one + d[i..]
+    }
+    3 => {
+      if n == 0 {
+        return d
+      }
+      let i = g.int_in(0, n - 1)
+      d[..i] + d[i + 1..]
+    }
+    4 => d + one
+    5 => {
+      if n < 2 {
+        return d
+      }
+      var i = g.int_in(0, n - 1)
+      var j = g.int_in(0, n - 1)
+      if i > j {
+        let t = i
+        i = j
+        j = t
+      }
+      d[..j] + d[i..j] + d[j..]
+    }
+    _ => {
+      if n == 0 {
+        return d
+      }
+      let i = g.int_in(0, n - 1)
+      d[..i] + one + d[i + 1..]
+    }
+  }
+}
+
+fn cg_input(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  match g.int_in(0, 39) {
+    0 => {
+      // a byte or text string, array or map head of a hostile length
+      // over a few bytes
+      cg_head(g, b, 2 + g.int_in(0, 3), g.pick(testing.hostile_lengths(64)))
+      b.write(b"\x01\x02\x03")
+    }
+    1 => {
+      // arrays of one nested to a hostile depth (fxamacker refuses past
+      // 128 levels here), or cut short of the innermost item
+      let k = g.pick(testing.hostile_depths()).min(10000)
+      for _ in 0..k {
+        cg_byte(b, 0x81)
+      }
+      if g.bool() {
+        cg_byte(b, 0)
+      }
+    }
+    2 | 3 => {
+      // a head with a reserved (28 to 30) or indefinite (31) additional
+      // information, of every major type, alone or before an item or a
+      // break
+      cg_byte(b, g.int_in(0, 7) << 5 | g.int_in(28, 31))
+      if g.bool() {
+        cg_item(g, b, 1)
+      }
+      if g.bool() {
+        cg_byte(b, 0xff)
+      }
+    }
+    _ => cg_item(g, b, 0)
+  }
+  var d = b.freeze()
+  if g.chance(3) {
+    d = cg_mutate(g, d)
+    if g.chance(4) {
+      d = cg_mutate(g, d)
+    }
+  }
+  d
+}
+
+/// What std/cbor makes of d, as internal/goref/cbor reads it, and the
+/// round trip of what it decodes: "ok", or how encode then decode lost it.
+fn cg_claims(d: Bytes) -> (Str, Str) {
+  let wf = if well_formed(d) { "1" } else { "0" }
+  match decode(d) {
+    Err(_) => ("${wf} 0 - - -", "ok")
+    Ok(v) => {
+      let diag = v.diagnostic()
+      let (dup, canon) = match decode(d, reject_dup_keys: true) {
+        Err(_) => ("1", "-")
+        Ok(_) => ("0", match encode(v, deterministic: true) {
+          Ok(e) => e.to_hex()
+          Err(_) => "E"
+        })
+      }
+      let rt = match encode(v) {
+        Ok(e) => match decode(e) {
+          Ok(w) => if w.diagnostic() == diag { "ok" } else { "round trip ${w.diagnostic()}" }
+          Err(x) => "round trip decode ${x.display()}"
+        }
+        Err(x) => "round trip encode ${x.display()}"
+      }
+      ("${wf} 1 ${diag.bytes().to_hex()} ${dup} ${canon}", rt)
+    }
+  }
+}
+
+test "std/cbor reads, checks and re-encodes items as fxamacker/cbor" for g: testing.Gen {
+  testing.reference("cbor")
+  let d = cg_input(g)
+  if d.is_empty() {
+    return
+  }
+  let (claims, rt) = cg_claims(d)
+  g.expect("check", claims.bytes() + b"\n" + d, rt.bytes().to_hex())
 }

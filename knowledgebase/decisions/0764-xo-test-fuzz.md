@@ -874,6 +874,26 @@ long, with hostile values, and keeps what fails.
   counting one entry short) failed it at cases 717, 91, 294, 105, 8, 1
   and 1 of 3,000. A plain test renders views nested to
   testing.hostile_depths(). uifuzz_test.go is removed; it had no corpus.
+
+  Stage F, cbor (2026-11-24, task #816): std/cbor_test.xo's property test
+  ports the harness's byte level generator (heads one time in four wider
+  than the shortest, indefinite lengths, floats of every width with their
+  specials, tags, simple values, repeated map keys, text that is not
+  UTF-8; one in three mutated; the hostile lengths and depths) plus lone
+  heads with a reserved or indefinite additional information of every
+  major type, which the harness reached only by chance. fxamacker's
+  answers are not all exact (no diagnostic for an indefinite item, no
+  deterministic encoding when a tag, undefined or NaN changes meaning, no
+  repeated key answer for such keys), so internal/goref/cbor (new, its
+  own module for fxamacker/cbor/v2) takes std's answers with the item and
+  checks them by the harness's rules; the round trip is std's own check.
+  internal/stdtest/cborref stays for scripts/stdcorpus. Planted bugs
+  (0x3f well formed, repeated keys not refused, text not checked as
+  UTF-8, Infinity's sign swapped, trailing bytes taken by well_formed, a
+  head of 23 not in its shortest form) failed it at cases 496, 108, 136,
+  140, 8 and 39 of 3,000. cborfuzz_test.go (567 lines) is removed, its
+  seed 1 corpus frozen.
+
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -923,7 +943,7 @@ counts in its own row above):
 | bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | binaryfuzz | 277 | Go ref | Go package encoding/binary | F (done) |
-| cborfuzz | 567 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| cborfuzz | 567 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | compressfuzz | 585 | Go ref | Go package compress/flate, compress/gzip, compress/zlib, encoding/binary, hash/adler32, hash/crc32 | F |
 | cookiejarfuzz | 45 | Go ref | oracle program psloracle (scripts/stdcorpus) shrinks to a reference program | G |
 | corpusfuzz | 134 | Go ref | oracle program brotlioracle,charsetoracle,embedoracle,fakenetoracle,htmlparseoracle,htmltokoracle,metricsoracle,migrateoracle,protodescoracle,protoparseoracle,prototextoracle,protowktoracle,psloracle,sqliteoracle,termoracle (scripts/stdcorpus) shrinks to a reference program | G |
