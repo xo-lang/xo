@@ -249,6 +249,16 @@ long, with hostile values, and keeps what fails.
   pathfuzz_test.go (179 lines) is removed and its corpus frozen. It
   caught two planted model bugs (Rel without its `..` check, `*` across
   `/`) within 50 cases.
+
+
+  Stage E, region (2026-11-24, task #816): std/region_test.xo's target
+  maps a file of a hostile length, slices it twice and reads one value
+  near an edge (u8 to f64_le, bytes, View[Float32] with its quiet NaN
+  bit, View[Int], len) against an Xo model that assembles the little
+  endian value from the file's bytes by shifts, over regionfuzz's
+  generator; regionfuzz_test.go (302 lines) is removed and its corpus
+  frozen. Two planted model bugs (no quiet bit, i32's sign at the wrong
+  bit) failed it at cases 2734 and 8.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -284,7 +294,7 @@ counts in its own row above):
 | logfuzz | 329 | Xo | records read back with std/json | E |
 | pathfuzz | 179 | Xo | a model of the documented rules | E (done) |
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
-| regionfuzz | 290 | Xo | byte reads via std/binary | E |
+| regionfuzz | 290 | Xo | byte reads via std/binary | E (done) |
 | safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
 | ssefuzz | 441 | Xo | a model of the event stream rules | E |
 | taskfuzz | 305 | Xo | a scheduler model | E |
