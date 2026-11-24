@@ -1,5 +1,18 @@
 # std/grpc changes
 
+## 2026-11-24: perf: a large message is read in linear time
+
+- Kind: perf
+- Commit: this commit
+- Found by: decision 0769's scaling evidence (std/evidence/grpc/scaling, task #874): a 40 MB unary message took 1.43 s, 72 times a 4 MB one's
+- Go reference: grpc-go rpc_util.go parser.recvMsg (reads the header, then the whole message in one io.ReadFull)
+- Test: std/grpc module test "one large message is read in linear time (scaling guard: unary_big)", failing before
+- Shipped in: not yet released
+
+The message reader joined its unread bytes with each body piece, copying
+a large message once a piece (n^2). Once a frame's header is in, it now
+reads to the frame's end and joins once.
+
 ## 2026-11-24: fix: an unknown grpc-encoding is Unimplemented (b75)
 
 - Kind: fix

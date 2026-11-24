@@ -2641,9 +2641,32 @@ fn pull[fx: Effects](st: RecvState, max: Int, more: fn() -> Bytes? ! Status uses
         }
         match more()? {
           Some(d) => {
-            var b = BytesBuilder.with_capacity(s.buf.len() - s.at + d.len())
+            // a frame whose header is in: read on until all of it is,
+            // then join once. Joining the rest with each piece copied a
+            // large message once a piece, n^2 (a 40 MB message took 1.4
+            // s, decision 0769 scaling, task #874)
+            let have = s.buf.len() - s.at
+            var need = 0
+            if have >= 5 {
+              let h = s.at
+              need = 5 + ((Int(s.buf[h + 1]) << 24) | (Int(s.buf[h + 2]) << 16) | (Int(s.buf[h + 3]) << 8) | Int(s.buf[h + 4]))
+            }
+            var b = BytesBuilder.with_capacity(have + d.len())
             b.write(s.buf[s.at..])
             b.write(d)
+            var got = have + d.len()
+            while got < need {
+              match more()? {
+                Some(d2) => {
+                  b.write(d2)
+                  got += d2.len()
+                }
+                None => {
+                  s.done = true
+                  break
+                }
+              }
+            }
             s.buf = b.freeze()
             s.at = 0
           }

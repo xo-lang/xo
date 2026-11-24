@@ -4924,7 +4924,12 @@ fn trailer_args(req: Request) -> TrailerArgs {
 /// The pieces a duplex request body's feeder task pulled and the
 /// consumer has not taken (poll_source).
 struct PolledBody {
+  /// the queue: items from head on are not taken yet (a take moves head;
+  /// remove_at(0) shifted the whole queue a take, n^2 when the feeder
+  /// outran the pump: 200,000 one byte gRPC messages took 2 s, decision
+  /// 0769 scaling, task #874)
   items: List[http1.BodyPart] = []
+  head: Int = 0
   started: Bool = false
   /// the bytes of the pieces queued so far
   pushed: Int = 0
@@ -4946,8 +4951,9 @@ fn poll_source(f: fn(Int) -> http1.BodyPart uses sync, spawn: fn(fn() -> () uses
       // -2 disarms
       let tok = if max == -2 { 0 } else { -3 - max }
       let queued = q.with(fn(var s: PolledBody) -> Bool {
-        s.armed = if s.items.is_empty() { tok } else { 0 }
-        !s.items.is_empty()
+        let empty = s.head == s.items.len()
+        s.armed = if empty { tok } else { 0 }
+        !empty
       })
       return http1.BodyPart{data: "", end: false, err: "", wait: !queued}
     }
@@ -4955,10 +4961,24 @@ fn poll_source(f: fn(Int) -> http1.BodyPart uses sync, spawn: fn(fn() -> () uses
     let (first, piece, pushed) = q.with(fn(var s: PolledBody) -> (Bool, http1.BodyPart, Int) {
       let was = s.started
       s.started = true
-      if s.items.is_empty() {
+      if s.head == s.items.len() {
         return (!was, http1.BodyPart{data: "", end: false, err: "", wait: true}, s.pushed)
       }
-      (!was, s.items.remove_at(0), s.pushed)
+      let p = s.items[s.head]
+      s.head += 1
+      if s.head == s.items.len() {
+        s.items = []
+        s.head = 0
+      } else if s.head >= 64 && 2 * s.head >= s.items.len() {
+        // drop the taken pieces (their data) once they are half the queue
+        var rest: List[http1.BodyPart] = []
+        for i in s.head..s.items.len() {
+          rest.push(s.items[i])
+        }
+        s.items = rest
+        s.head = 0
+      }
+      (!was, p, s.pushed)
     })
     if first {
       spawn(fn() {

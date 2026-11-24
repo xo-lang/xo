@@ -1,0 +1,130 @@
+// std/grpc's scaling evidence (decision 0769, task #874): each case times
+// one main operation at n, and `stdproven scaling grpc` runs it again at
+// 10n. Hostile shapes: a body of n empty frames, a message that is all
+// escapes, a client stream of n one byte messages over a loopback HTTP/2
+// server and one message of n bytes (the guards: both were n^2 before
+// task #874, in http's request body queue and grpc's pull).
+//
+//   main list | main NAME N one|bytes
+
+use std/base64
+use std/grpc
+use std/http
+
+/// n frames of one byte payloads, read back with unframe.
+fn unframe_many(n: Int) -> Int {
+  var b = BytesBuilder.with_capacity(6 * n)
+  for _ in 0..n {
+    b.write(grpc.frame(Bytes.zeroed(1)))
+  }
+  let d = b.freeze()
+  var at = 0
+  var c = 0
+  while at < d.len() {
+    match grpc.unframe(d, at) {
+      Ok((_, p, next)) => {
+        c += p.len()
+        at = next
+      }
+      Err(_) => fault("unframe")
+    }
+  }
+  c
+}
+
+/// n copies of byte v.
+fn filled(n: Int, v: UInt8) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  for _ in 0..n {
+    b.write_byte(v)
+  }
+  b.freeze()
+}
+
+fn main(os: Os) uses (net, clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("unframe_many n=1000000")
+    os.stdio.println("message_decode n=2000000")
+    os.stdio.println("message_encode n=2000000")
+    os.stdio.println("bin_decode n=4000000")
+    os.stdio.println("client_stream n=20000 guard")
+    os.stdio.println("unary_big n=24000000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let clock = os.clock
+  if name == "unframe_many" || name == "message_decode" || name == "message_encode" || name == "bin_decode" {
+    // inputs built before the clock starts, but for unframe_many, whose
+    // framing is part of the work
+    let esc = "%41".repeat(n / 3)
+    let raw = filled(n, 255)
+    let b64 = base64.encode(filled(n / 4 * 3, 7), enc: base64.Base64.RawStd)
+    let start = clock.now()
+    var s = 0
+    // the fast ones run 20 passes, so the n run passes 10 ms with inputs
+    // of a few MB
+    if name == "unframe_many" {
+      s = unframe_many(n)
+    } else if name == "message_decode" {
+      for _ in 0..20 {
+        s += grpc.decode_message_bytes(esc).len()
+      }
+    } else if name == "message_encode" {
+      for _ in 0..20 {
+        s += grpc.encode_message_bytes(raw).len()
+      }
+    } else {
+      for _ in 0..20 {
+        s += (grpc.bin_decode(b64) ?? fault("bin_decode")).len()
+      }
+    }
+    let t = clock.now() - start
+    os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+    return
+  }
+  var srv = grpc.server(os.clock).with_max_recv(1 << 30).with_max_send(1 << 30)
+  srv.stream("/s.S/Count", fn(_call, recv, send) -> () ! grpc.Status {
+    var c = 0
+    while true {
+      match recv.next()? {
+        Some(m) => c += m.len()
+        None => break
+      }
+    }
+    send.send("${c}".bytes())?
+  })
+  srv.unary("/s.S/Len", fn(_call, req) -> Bytes ! grpc.Status { Ok("${req.len()}".bytes()) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope sc {
+    sc.spawn_background(fn() {
+      hs.serve().ignore_err("the program ends the server")
+    })
+    let c = grpc.client(http.client(os.net, timeout: 120s), "http://${hs.addr()}").with_max_recv(1 << 30).with_max_send(1 << 30)
+    // one call first, so the connection's set up is not in the time
+    c.unary("/s.S/Len", b"x").or_fault("warm up")
+    let payload = Bytes.zeroed(n)
+    let start = clock.now()
+    var got = ""
+    if name == "client_stream" {
+      let one = b"x"
+      got = c.call("/s.S/Count", {}, None, fn(cc) -> Str ! grpc.Status {
+        for _ in 0..n {
+          cc.send(one)?
+        }
+        cc.close_send()
+        let m = cc.recv()? ?? b""
+        Ok(m.to_str() ?? "?")
+      }).or_fault("client_stream")
+    } else {
+      got = (c.unary("/s.S/Len", payload).or_fault("unary_big")).to_str() ?? "?"
+    }
+    let t = clock.now() - start
+    if got != "${n}" {
+      fault("${name}: the server counted ${got}, not ${n}")
+    }
+    os.stdio.println("input=${n} work_ns=${t.nanos()}")
+  }
+}

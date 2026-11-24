@@ -1566,3 +1566,72 @@ test "an unknown grpc-encoding is Unimplemented, as grpc-go (b75)" uses (net, cl
     ]
   }
 }
+
+/// The time of one call on a loopback server: client_stream sends n one
+/// byte messages, unary_big one message of n bytes (the scaling evidence's
+/// cases, std/evidence/grpc/scaling).
+fn scaling_call(net: Net, clock: Clock[clock], name: Str, n: Int) -> Duration uses (net, clock) {
+  var srv = server(clock).with_max_recv(1 << 30).with_max_send(1 << 30)
+  srv.stream("/s.S/Count", fn(_call, recv, send) -> () ! Status {
+    var c = 0
+    while true {
+      match recv.next()? {
+        Some(m) => c += m.len()
+        None => break
+      }
+    }
+    send.send("${c}".bytes())?
+  })
+  srv.unary("/s.S/Len", fn(_call, req) -> Bytes ! Status { Ok("${req.len()}".bytes()) })
+  let l = net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  var took = 0s
+  scope s {
+    s.spawn_background(fn() {
+      hs.serve().ignore_err("the test ends the server")
+    })
+    let c = client(http.client(net, timeout: 60s), "http://${hs.addr()}").with_max_recv(1 << 30).with_max_send(1 << 30)
+    c.unary("/s.S/Len", b"x").or_fault("warm up")
+    let payload = Bytes.zeroed(n)
+    let start = clock.now()
+    var got = ""
+    if name == "client_stream" {
+      got = c.call("/s.S/Count", {}, None, fn(cc) -> Str ! Status {
+        for _ in 0..n {
+          cc.send(b"x")?
+        }
+        cc.close_send()
+        let m = cc.recv()? ?? b""
+        Ok(m.to_str() ?? "?")
+      }).or_fault("client_stream")
+    } else {
+      got = c.unary("/s.S/Len", payload).or_fault("unary_big").to_str() ?? "?"
+    }
+    took = clock.now() - start
+    expect(got) == "${n}"
+  }
+  took
+}
+
+// Task #874 (decision 0769 scaling): a request stream's pieces were queued
+// in a List taken with remove_at(0) (std/native/http.xo poll_source), so a
+// client whose sends outran the HTTP/2 pump paid n^2: 200,000 one byte
+// messages took 2 s, 117 times 20,000's. 100,000 now take at most 15 times
+// 10,000 (a 10 ms floor).
+test "a client stream of many small messages stays linear (scaling guard: client_stream)" uses (net, clock) {
+  let small = scaling_call(os.net, os.clock, "client_stream", 10000)
+  let big = scaling_call(os.net, os.clock, "client_stream", 100000)
+  let floor = if small < 10ms { 10ms } else { small }
+  expect(big < floor * 15) == true
+}
+
+// Task #874: pull joined the unread rest with each body piece, copying a
+// large message once a piece (a 40 MB message took 1.4 s, 72 times 4
+// MB's). It reads a frame whose header is in to its end and joins once:
+// 20 MB take at most 15 times 2 MB (a 10 ms floor).
+test "one large message is read in linear time (scaling guard: unary_big)" uses (net, clock) {
+  let small = scaling_call(os.net, os.clock, "unary_big", 2000000)
+  let big = scaling_call(os.net, os.clock, "unary_big", 20000000)
+  let floor = if small < 10ms { 10ms } else { small }
+  expect(big < floor * 15) == true
+}

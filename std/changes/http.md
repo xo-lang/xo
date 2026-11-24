@@ -1,5 +1,18 @@
 # std/http changes
 
+## 2026-11-24: perf: a streamed request body's pieces are taken in constant time
+
+- Kind: perf
+- Commit: this commit
+- Found by: decision 0769's scaling evidence for std/grpc (task #874): 200,000 one byte gRPC client stream messages took 1.97 s, 117 times 20,000's
+- Go reference: none (Go's http2 client writes a request body through a pipe buffer)
+- Test: std/grpc module test "a client stream of many small messages stays linear (scaling guard: client_stream)", failing before
+- Shipped in: not yet released
+
+An HTTP/2 client's duplex request body queued its pieces in a list taken
+with remove_at(0), so a sender that outran the connection paid n^2. The
+queue takes from a head index and drops taken pieces in bulk.
+
 ## 2026-11-24: fix: a request body over the cap is 413, chunked or not, default cap or with_max_body
 
 - Kind: fix (behavior: a body over the default cap was cut and handled with 200)
