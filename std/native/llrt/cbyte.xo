@@ -1,4 +1,4 @@
-// owner: rt
+// owner: x509
 // DER reading as Go's golang.org/x/crypto/cryptobyte (the zero-C audit's
 // B31, decision 0202): what x509.xo's parser reads certificates with, so
 // that it accepts exactly what Go's crypto/x509 does. A Win is a window

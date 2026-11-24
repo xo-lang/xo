@@ -1,4 +1,4 @@
-// owner: rt
+// owner: crypto
 // Ed25519 (RFC 8032, decision 0189) on the native backends, as Go's
 // crypto/ed25519, in constant time Xo (decision 0222; the zero-C audit's
 // B09 step 3; it was std/llrt/xo_crypto.c): a 32 byte seed is the

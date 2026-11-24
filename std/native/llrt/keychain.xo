@@ -2,12 +2,12 @@
 // The macOS login keychain's generic passwords (decision 0584 stage D):
 // Security.framework's SecItem calls with CoreFoundation dictionaries, as
 // keybase/go-keychain makes them. The framework is loaded at the first
-// call (tlscert.fw: dlopen of Security, which loads CoreFoundation), not
+// call (secfw.fw: dlopen of Security, which loads CoreFoundation), not
 // linked, so a program that reads no keychain does not load it.
 
 use native/llrt/heapblk
 use native/llrt/raw
-use native/llrt/tlscert
+use native/llrt/secfw
 use native/rt
 
 /// kCFStringEncodingUTF8.
@@ -24,7 +24,7 @@ const ERR_NO_FRAMEWORK = -4
 /// Whether the target has the keychain.
 pub fn available() -> Bool { target.os == TargetOs.Darwin }
 
-fn sym(name: Str) -> Int { tlscert.fw(name) }
+fn sym(name: Str) -> Int { secfw.fw(name) }
 
 /// The value of the framework's global constant name (a CFTypeRef).
 fn gval(name: Str) -> Int {

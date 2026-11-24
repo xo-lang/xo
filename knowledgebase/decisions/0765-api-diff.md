@@ -159,3 +159,16 @@ type and const are surface as a whole.
 - A checker based diff (resolved types, so an alias rename is seen as
   equal): slower and needs both revisions to type check; parsed
   signatures are enough for the two consumers.
+
+Step 4a follow up (task #840, lead decision xw #369 on #837, 2026-11-24):
+the crypto and x509 llrt files were `// owner: rt` because the prelude
+reached them (prelude, userfs.xo, keychain.xo, tlscert.xo, x509cert.xo),
+only for keychain's dlopen of the Security framework (tlscert.fw). That
+lookup moved to std/native/llrt/secfw.xo (owner rt), so the prelude no
+longer reaches them, and 17 files took the lowest module that reaches
+them: crypto (asn1, digest, digest_tables, ed25519, nistec, nistec_g256,
+nistec_gtab, rsa, sha1, sha256, x25519, x25519_btab) and x509 (cbyte,
+http1_tables, neturl, tlscert, x509cert). A change to them now resets
+crypto's or x509's evidence and the modules that use those, not every
+module's. repotest TestPreludeReachesOnlyRT keeps every llrt file the
+prelude reaches owned by rt.

@@ -1,4 +1,4 @@
-// owner: rt
+// owner: crypto
 // X25519 (RFC 7748) for TLS's key exchange (work item B31, decision
 // 0202), as Go's crypto/ecdh X25519: the scalar is clamped, the u
 // coordinate's top bit ignored and a value of p or more taken modulo p.

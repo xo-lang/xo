@@ -1,4 +1,4 @@
-// owner: rt
+// owner: x509
 // net/url's parsing in Xo (the URL parser of std/http's server and
 // client, moved out of http1.xo on 2026-10-15 so x509.xo can parse a
 // certificate's URI names as Go's url.Parse without importing the HTTP

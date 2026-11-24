@@ -1,4 +1,4 @@
-// owner: rt
+// owner: x509
 // X.509 certificates (RFC 5280) for TLS (the zero-C audit's B31, decision
 // 0202: Go's crypto/x509 parser in Xo, replacing Mbed TLS's x509_crt):
 // the fields chain building and verification use (names as their raw

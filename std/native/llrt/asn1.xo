@@ -1,4 +1,4 @@
-// owner: rt
+// owner: crypto
 // DER (ITU-T X.690) for TLS (the zero-C audit's B31, decision 0202:
 // Go's x/crypto/cryptobyte and encoding/asn1 designs in Xo, replacing
 // Mbed TLS's asn1parse and asn1write): reading the elements of a

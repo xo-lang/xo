@@ -1,4 +1,4 @@
-// owner: rt
+// owner: crypto
 // SHA-1 (FIPS 180-4) and HMAC-SHA1 (RFC 2104) for the TLS 1.2 CBC
 // suites' record MAC (decision 0202; tls12.xo), as Go's crypto/sha1 and
 // crypto/hmac: incremental (write, a sum that does not consume the

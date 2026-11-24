@@ -1,0 +1,37 @@
+// owner: rt
+// The Security framework's functions, found at run time (macOS). Split from
+// tlscert.xo (task #840) so keychain.xo, which the prelude reaches through
+// userfs.xo, does not pull x509 and crypto's llrt files into every module's
+// closure.
+
+use native/rt
+use native/sys_darwin
+
+/// A function of the Security or CoreFoundation framework, found at run
+/// time: the frameworks are loaded at the first verification (dlopen of
+/// Security, which loads CoreFoundation), not linked, so a program that
+/// verifies nothing does not load them at start (about 14M instructions
+/// of its launch, bench/results/zero-c-perf-sweep-2026-10-15.md).
+pub fn fw(name: Str) -> Int {
+  let h = security()
+  if h == 0 {
+    return 0
+  }
+  sys_darwin.dlsym(h, "${name}\x00".bytes())
+}
+
+/// The Security framework's handle, opened once a process (static word
+/// 14; 0 when it did not load). Its symbols, and CoreFoundation's it
+/// depends on, are looked up through it: dlsym(RTLD_DEFAULT) searches
+/// every image, 40 to 51 us a symbol against about 0.5 us through the
+/// handle (2026-10-21, Mac), and a handshake looks up a dozen. Two first
+/// calls at once both open it, which dlopen counts.
+fn security() -> Int {
+  let w = rt.static_word(14)
+  var h = rt.slot_load(w, 0, 1)
+  if h == 0 {
+    h = sys_darwin.dlopen("/System/Library/Frameworks/Security.framework/Security\x00".bytes(), 9)
+    rt.slot_store(w, 0, if h == 0 { -1 } else { h }, 2)
+  }
+  if h == -1 { 0 } else { h }
+}

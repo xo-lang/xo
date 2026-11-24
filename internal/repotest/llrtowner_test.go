@@ -94,3 +94,57 @@ func TestLLRTOwners(t *testing.T) {
 		t.Errorf("only %d files checked; the walk missed std/native/llrt", len(files))
 	}
 }
+
+// TestPreludeReachesOnlyRT: every std/native/llrt file the prelude reaches
+// through `use native/...` is `// owner: rt`. The prelude is in every
+// module's closure, so a module's file it reaches makes every module use
+// that module (task #840: keychain.xo's use of tlscert.xo for the Security
+// framework's dlopen pulled x509's and crypto's llrt files into every
+// closure; secfw.xo holds that now).
+func TestPreludeReachesOnlyRT(t *testing.T) {
+	seen := map[string]string{}
+	queue := []string{filepath.Join("std", "native", "prelude.xo")}
+	seen[queue[0]] = ""
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		b, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			u, ok := strings.CutPrefix(l, "use native/")
+			if !ok {
+				continue
+			}
+			u, _, _ = strings.Cut(u, " ")
+			if strings.Count(u, "/") > 1 {
+				continue
+			}
+			q := filepath.Join("std", "native", filepath.FromSlash(u)+".xo")
+			if _, ok := seen[q]; ok {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, q)); err != nil {
+				continue
+			}
+			seen[q] = p
+			queue = append(queue, q)
+		}
+	}
+	n := 0
+	for q, from := range seen {
+		if !strings.HasPrefix(q, filepath.Join("std", "native", "llrt")+string(filepath.Separator)) {
+			continue
+		}
+		n++
+		b, _ := os.ReadFile(filepath.Join(root, q))
+		first, _, _ := strings.Cut(string(b), "\n")
+		if first != "// owner: rt" {
+			t.Errorf("the prelude reaches %s (from %s), whose first line is %q: every module would use its owner; move what the runtime needs to an rt file", q, from, first)
+		}
+	}
+	if n < 20 {
+		t.Errorf("only %d llrt files reached from the prelude; the walk is broken", n)
+	}
+}
