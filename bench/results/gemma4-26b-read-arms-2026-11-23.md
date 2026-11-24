@@ -281,3 +281,19 @@ xcnt ran one SIMD group an expert (128 a layer), each reading all 20,480 picks; 
 ## s364, s365: the score softmax 8 rows a threadgroup (2026-11-24, XO_MOE_SB8=3 now the default; task #836)
 
 xsoftb8 is xsoftb2 with 8 rows a threadgroup of 256. SB8=1 keeps each lane's scalar columns: the 8000 read nat 941 to 949 ms against 942 to 954, no gain. SB8=2 reads and writes 4 columns a lane (packed_ushort4): profiled 12.5 ms a batch against 17.7, but the row's sum adds in another order and the nat ids change (4436ff0d against 97ed2331); not kept. SB8=3 keeps the vector loads and stores and passes each 128 column chunk through threadgroup memory, so each lane adds columns lane, lane + 32, lane + 64, lane + 96 as xsoftb2 does: profiled 13.3 ms; the read nat 941, 936, 939, 944 against 947, 943, 947, 949, rep 915, 915, 918, 927 against 953, 923, 924, 932, same ids (97ed2331, 960be773); KCHECK PASS, 872 kernels. A row whose column count is not a multiple of 4 takes the SB8=1 path.
+
+## s366: the router product 128 positions a tile (XO_MOE_RQ=3, not kept)
+
+rq8m: rq8 (64 experts by 64 positions, W's 8 bit values unpacked into threadgroup memory each k step) with 128 positions a tile, so each unpacked W tile serves twice the positions, the same k order. Profiled 17.6 ms a batch (30 runs) against rq8's 14.5: slower, the larger tile halves the threadgroups (40 by 2 at 2560 positions) and the unpack was not the cost. Not kept; the code is not in the tree.
+
+## s367: mlx gather_qmm on the expert products (2026-11-24, task #836)
+
+~/xo-ai/mlxexpert.py: mlx 0.32.4 gather_qmm, 4 bit, group 64, bfloat16, sorted indices (mlx-lm's prefill path), 2560 positions by top 8 of 128 experts. gate 704 x 2816 1.239 ms (65.5 TFLOPS), up 1.214 ms (66.9), down 2816 x 704 2.477 ms (32.8); the 30 layers 147.9 ms a batch. xo's xqmm64ha (gate, up and down, 90 runs) 108.1 ms a batch at s363: 0.73 of mlx's time. With the dense products (108 against mlx's 123.9, s335), the products are about 291 of the 357 ms a profiled batch.
+
+## s368 to s370: the expert products split, gate and up fused again (2026-11-24, task #836; none kept)
+
+s368 (diagnostic, not in the tree): the down product given its own copy of xqmm64ha so the profile splits it. Gate and up 76.1 ms a batch (60 runs, 1.27 ms a run against mlx's 1.24), down 31.6 ms (30 runs, 1.05 ms against mlx's 2.48). The gate and up products are where xo is level with mlx.
+
+s369: XO_MOE_GU=1 (xqmm64gu) and GU=2 (xqmm64hg, geglu in the up product's epilogue on xqmm64hb's one-expert tile), timed again against today's default (W2=10, xqmm64ha): nat GU 0 939, 935; GU 1 1038, 1038; GU 2 958, 956; rep 912, 910 against 1008, 1009 and 932, 932; same ids. Still slower.
+
+s370: GU=3, xqmm64hag: xqmm64ha (two experts' W tiles a step) with xqmm64hg's geglu epilogue. nat 952, 953, 953, 953 against 944, 940, 935, 935, with other ids (d6da0ade against 97ed2331); rep 939, 927, 928, 928 against 912, 911, 911, 913. KCHECK PASS, 874 kernels. Not kept; the code is not in the tree.
