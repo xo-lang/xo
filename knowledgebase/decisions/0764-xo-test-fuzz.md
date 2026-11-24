@@ -816,6 +816,24 @@ long, with hostile values, and keeps what fails.
   xmlcodec, xmlderive and xml generators are removed (the xml decoder
   part was ported in the xml stage; xoFloat moves to strconv.go), both
   corpora frozen.
+
+  Stage F, rsa (2026-11-24, task #816): std/native/crypto_test.xo's
+  property test builds what rsafuzz_test.go built (no generator or corpus
+  in scripts/stdcorpus) for a fixed 2048-bit key held by the test and by
+  internal/goref/rsa (new): every ciphertext length from 0 to k + 2, OAEP
+  (SHA-1, SHA-256, SHA-512, labels) and PKCS #1 v1.5 blocks made by hand
+  with std/big, valid then changed or broken at each padding check, and
+  ciphertexts at and around the modulus, plus a valid ciphertext plus the
+  modulus. The harness drew a fresh key and Go's own randomized
+  ciphertexts; the property test makes every valid ciphertext by hand
+  from Gen draws so a failure replays. Planted bugs in
+  native/llrt/rsa.xo (OAEP's first byte check, its label hash check, a
+  nonzero byte before the separator, the message offset, the eight byte
+  PKCS #1 padding minimum, the 0x02 head, the first zero) failed it at
+  cases 18, 104, 19, 7, 306, 44 and 1 of 3,000. Two planted bugs are
+  equivalent and pass: dropping ciphertext_in's below-the-modulus check
+  (private_op's m^e = c check refuses it) and allowing one byte past k
+  (bigmod.from_bytes refuses it). rsafuzz_test.go is removed.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -911,7 +929,7 @@ counts in its own row above):
 | protowirefuzz | 65 | Go ref | oracle program protowireoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | ratefuzz | 38 | Go ref | oracle program rateoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | regexpfuzz | 253 | Go ref | Go package regexp/syntax | F (done) |
-| rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F |
+| rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F (done) |
 | smtpfuzz | 731 | Go ref | Go package encoding/base64, net, net/smtp | H (peer) |
 | tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F (done) |
 | templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |

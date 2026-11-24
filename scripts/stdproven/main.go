@@ -81,7 +81,7 @@ func (h harness) module() string {
 // input gets a harness first, its Solid requirement).
 var harnesses = map[string][]harness{
 	"compress":     {{"TestCompressFuzz", "XO_COMPRESSFUZZ"}, {"std/testing_test.xo", ""}},
-	"crypto":       {{"TestRsaFuzz", "XO_RSAFUZZ"}},
+	"crypto":       {{"std/native/crypto_test.xo", ""}},
 	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"TestHttpproxyFuzz", "XO_HTTPPROXYFUZZ"}},
 	"mail":         {{"std/mail_test.xo", ""}},

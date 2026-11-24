@@ -1,5 +1,7 @@
 use std/base64
+use std/big
 use std/crypto
+use std/testing
 use native/llrt/cpu
 use native/llrt/rsa
 
@@ -3301,4 +3303,228 @@ test "ChaCha20-Poly1305 seals and opens every length to 200 as Go's" {
     expect(k.open(nonce, bad.freeze(), aad).ok()) == None
   }
   expect(digest(crypto.Hash.Sha256, all.freeze()).to_hex()) == "51da9b9c7dcf1240520fef63bd32272875d886e1feac3f6a222de9230e9a95f8"
+}
+
+// RSA decryption against Go (decision 0764 stage F): the property test
+// draws what internal/stdtest/rsafuzz_test.go built (decision 0618) for a
+// fixed 2048-bit key: every ciphertext length from 0 to k + 2, OAEP
+// blocks with SHA-1, SHA-256 and SHA-512 and labels and PKCS #1 v1.5
+// blocks made by hand and raised to e (valid ones of every message
+// length, then changed: a flipped, dropped or added byte, zeros before;
+// or broken: a nonzero first byte, a wrong label hash, no 0x01
+// separator, a nonzero byte in PS, a wrong head, no zero, fewer than eight
+// padding bytes), and ciphertexts at and around the modulus, and a valid
+// ciphertext plus the modulus (a planted bug dropping ciphertext_in's
+// below-the-modulus check still answers Go's error: private_op's m^e = c
+// check refuses it too). It asks
+// internal/goref/rsa for Go's crypto/rsa answer (the message or the error
+// text); that program holds RSA_KEY too. It replaces
+// internal/stdtest/rsafuzz_test.go.
+
+/// The test's key, PKCS #8 (generated once with Go's rsa.GenerateKey,
+/// 2026-11-24; internal/goref/rsa's KEY is the same).
+const RSA_KEY: Str = "308204bd020100300d06092a864886f70d0101010500048204a7308204a30201000282010100b42fe5c6b8cac45f77e67ffb9d2632d0527c25b4fbab468750a2b833cf2ebeab017be4279bd3944863d54ee647bd8bd714cf2fcc85423af86d5260f3ddf14a02be5a03188c6e176a316c1aa3c4ffb83ef1d3782e0bc29db3cdf2d4061353af2119cd06c73ba264222ee062555c89f5b8ba96340b1f407488725391e7d19c6153b83762a4b8a924f63733bd3f2b525c03e41e6ca695497ec4dfa9c5dc095a46cc13840de30468331a8fa069802ff2cee78e6118ee6f1a4d3c4b7d3606281133f666e6e4b2c4ba2d70e144c5859a671f60d37ccdb17bc5116e7b6e1b84d8b46967f33ee017f0bd87d952544e11ef93e9845032835bbc9198ebbfd11a8dfb45700d02030100010282010014a8b135999655f18433bf54bfedd341a3536c97558b8ba8940c34066ca8b55fb1e9dc7cd616ea176aaad842fad2b6a7d050f8f0000f59e785d13e2077bfe4767010adee309ba6bf9c2f02d6e80d51b895cd6328145d19ebb59f33c4068f3fb311dc39fcb9cfa29f70b47551c82c6129eeeaadc8e0aa693203b9a52ee90f7ef1031bea9de16a13c19a86fd827215e55e707090d4940a70b39b521ab1d93914577297ae273b625c0b8003e0a6520ed4a8c33e35fb13cf275a5a65c3023cbb71307488be52aa6d86ead8d3964a6566c61d3514985098e1339c367f559f1b4fba11dd4682da67db977729bb025267b49e56b0334f0decbb753cff893656b3f2a59902818100d590f941749a69e1b22b84e8e08e02e23336be5d4d5c6c48cfbdc61868e39c5151b4ce78d80800a09cc33bb9412674a9b4c7dbfd7923f2c9846775f9e6ad7652795ba29406771a4f2332a3bbb67411e82206fc3ed5a1251016af255dd148a8dae09620e5948c314d6e29cd76e9622ab4e340313982973a9815a85418c7fe1e5702818100d7fd182c23d43a2bd04e55968fb665ee2f2219e85b6116a3b7f6b24a8bb7af927012686753c638ae8ce1617cfa34daa15642ba34b2d649c55f0835eddfc1b531cdc009842d641398962055c7958c965d42ac13e94ea7f5ff10106257c8fa0c677b71e3e48547ea50b4994b9cee60f6e9a4124dbb1211bdc6512975fceca3de3b0281803c115f9a0272dfef040eeb7e1892b8cae87eb0424bdcfff3e6c248b25ae611f46957c26f08cc0f691d4e6840edcb242b0b56df5046bf4ead51594c3c729e3d566b1dd3f7706e156f46c61a79549306ea548fc468e3eb4422674ef1e29657aa6e8d968c40266cdbfd1c4c13a72b7359f1b0ad406b1d88ed8913265a28f22f4e57028181008ff8b8352c08da61bc2f8b239a5625e9b7e74e47b129ad72a23cc229a8aa5f51087d6cb47b8624e04d2e2ad2a8e1b45e58e68fc272f71e237f2e34ec83fb563185899d8e4ac76bbc894db28020729f04395e04c3bed77cc5714aca92e377b1ef04bd2d0075cb33286ac9c83a2a37de3e6d4c7a1dd97494006eb7695b97cdbf630281804207eaded02d82d84208d5553d12601652691e510217a8f06ced65d495c6cba8d16c959260d761ed930fb5ee3eb071efc97d41a0467af469ae6f6689b123c3c10d4d5e386ff1c94aadca1cb1a4444e1ca5fc4a88e1bb4eb6f8cc6e8361f6b9750014c55d62e5b9f808294e720fe2754b3835d4e9b77c312147963a63cfe1544b"
+
+/// RSA_KEY's modulus; its exponent is 65537.
+const RSA_N: Str = "b42fe5c6b8cac45f77e67ffb9d2632d0527c25b4fbab468750a2b833cf2ebeab017be4279bd3944863d54ee647bd8bd714cf2fcc85423af86d5260f3ddf14a02be5a03188c6e176a316c1aa3c4ffb83ef1d3782e0bc29db3cdf2d4061353af2119cd06c73ba264222ee062555c89f5b8ba96340b1f407488725391e7d19c6153b83762a4b8a924f63733bd3f2b525c03e41e6ca695497ec4dfa9c5dc095a46cc13840de30468331a8fa069802ff2cee78e6118ee6f1a4d3c4b7d3606281133f666e6e4b2c4ba2d70e144c5859a671f60d37ccdb17bc5116e7b6e1b84d8b46967f33ee017f0bd87d952544e11ef93e9845032835bbc9198ebbfd11a8dfb45700d"
+
+const RS_K: Int = 256
+
+fn rs_byte(v: Int) -> Bytes { Bytes.from_list([UInt8(v)]) }
+
+/// n bytes drawn by g.
+fn rs_rand(g: testing.Gen, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  for _ in 0..n {
+    b.write_byte(UInt8(g.int_in(0, 255)))
+  }
+  b.freeze()
+}
+
+/// n bytes drawn by g, none zero.
+fn rs_nonzero(g: testing.Gen, n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  for _ in 0..n {
+    b.write_byte(UInt8(g.int_in(1, 255)))
+  }
+  b.freeze()
+}
+
+fn rs_set(b: Bytes, i: Int, v: Int) -> Bytes { b[..i] + rs_byte(v) + b[i + 1..] }
+
+fn rs_xor(a: Bytes, b: Bytes) -> Bytes {
+  var o = BytesBuilder.with_capacity(a.len())
+  for i in 0..a.len() {
+    o.write_byte(a[i] ^ b[i])
+  }
+  o.freeze()
+}
+
+/// MGF1 with h (RFC 8017 B.2.1).
+fn rs_mgf1(h: crypto.Hash, seed: Bytes, n: Int) -> Bytes {
+  var out = b""
+  var i = 0
+  while out.len() < n {
+    out = out + crypto.digest(h, seed + rs_byte((i >> 24) & 255) + rs_byte((i >> 16) & 255) + rs_byte((i >> 8) & 255) + rs_byte(i & 255))
+    i += 1
+  }
+  out[..n]
+}
+
+/// em^e mod n as k bytes: a ciphertext whose decryption is em.
+fn rs_raw(em: Bytes) -> Bytes {
+  let n = big.from_bytes(Bytes.from_hex(RSA_N) ?? b"")
+  big.from_bytes(em).exp(big.from_int(65537), Some(n)).fill_bytes(RS_K)
+}
+
+/// An OAEP encoded block of k bytes from its parts (the first byte, the
+/// label hash, PS and the separator as given, the message), the seed drawn.
+fn rs_oaep_block(g: testing.Gen, h: crypto.Hash, hl: Int, first: Int, lhash: Bytes, mid: Bytes, msg: Bytes) -> Bytes? {
+  let db = lhash + mid + msg
+  if db.len() != RS_K - hl - 1 {
+    return None
+  }
+  let seed = rs_rand(g, hl)
+  let mdb = rs_xor(db, rs_mgf1(h, seed, db.len()))
+  let ms = rs_xor(seed, rs_mgf1(h, mdb, hl))
+  Some(rs_byte(first) + ms + mdb)
+}
+
+/// c unchanged (a third of the time) or changed: a flipped byte, a byte
+/// dropped or added, or a prefix of zeros.
+fn rs_mutate(g: testing.Gen, c: Bytes) -> Bytes {
+  let k = g.int_in(0, 5)
+  if k <= 1 || c.is_empty() {
+    return c
+  }
+  if k == 2 {
+    let i = g.int_in(0, c.len() - 1)
+    return rs_set(c, i, Int(c[i]) ^ g.int_in(1, 255))
+  }
+  if k == 3 {
+    let i = g.int_in(0, c.len() - 1)
+    return c[..i] + c[i + 1..]
+  }
+  if k == 4 {
+    let i = g.int_in(0, c.len())
+    return c[..i] + rs_byte(g.int_in(0, 255)) + c[i..]
+  }
+  Bytes.zeroed(g.int_in(1, 2)) + c
+}
+
+/// A valid PKCS #1 v1.5 block of msg (padding drawn).
+fn rs_pkcs_block(g: testing.Gen, msg: Bytes) -> Bytes {
+  b"\x00\x02" + rs_nonzero(g, RS_K - 3 - msg.len()) + b"\x00" + msg
+}
+
+/// (scheme, hash name, label, ciphertext) for one case.
+fn rs_case(g: testing.Gen) -> (Str, Str, Str, Bytes) {
+  let hs: List[(Str, crypto.Hash, Int)] = [("Sha1", crypto.Hash.Sha1, 20), ("Sha256", crypto.Hash.Sha256, 32), ("Sha512", crypto.Hash.Sha512, 64)]
+  let (hn, h, hl) = g.pick(hs)
+  let label = g.pick(["", "l", "a longer label"])
+  let lhash = crypto.digest(h, label.bytes())
+  let max_oaep = RS_K - 2 * hl - 2
+  if g.chance(10) {
+    // a ciphertext of any length from 0 to k + 2, bytes at random
+    let c = rs_rand(g, g.int_in(0, RS_K + 2))
+    return if g.bool() { ("oaep", "Sha256", "", c) } else { ("pkcs1v15", "Sha256", "", c) }
+  }
+  let k = g.int_in(0, 9)
+  if k <= 1 {
+    // a valid OAEP ciphertext, maybe changed
+    let msg = rs_rand(g, g.int_in(0, max_oaep))
+    let mid = Bytes.zeroed(RS_K - 2 * hl - 2 - msg.len()) + b"\x01"
+    let em = rs_oaep_block(g, h, hl, 0, lhash, mid, msg) ?? fault("oaep block")
+    return ("oaep", hn, label, rs_mutate(g, rs_raw(em)))
+  }
+  if k == 2 {
+    // a valid PKCS #1 v1.5 ciphertext, maybe changed
+    let msg = rs_rand(g, g.int_in(0, RS_K - 11))
+    return ("pkcs1v15", "Sha256", "", rs_mutate(g, rs_raw(rs_pkcs_block(g, msg))))
+  }
+  if k <= 5 {
+    // a hand made OAEP block
+    let first = if g.chance(6) { g.int_in(1, 255) } else { 0 }
+    var lhb = lhash
+    if g.chance(6) {
+      let i = g.int_in(0, hl - 1)
+      lhb = rs_set(lhb, i, Int(lhb[i]) ^ g.int_in(1, 255))
+    }
+    let mlen = g.int_in(0, max_oaep)
+    var mid = Bytes.zeroed(RS_K - hl - 1 - hl - mlen)
+    if mid.len() > 0 {
+      mid = rs_set(mid, mid.len() - 1, 1)
+      let w = g.int_in(0, 5)
+      if w == 0 {
+        mid = rs_set(mid, mid.len() - 1, 0)
+      } else if w == 1 {
+        mid = rs_set(mid, g.int_in(0, mid.len() - 1), g.int_in(2, 255))
+      } else if w == 2 {
+        mid = rs_set(mid, g.int_in(0, mid.len() - 1), 1)
+      }
+    }
+    var msg = rs_rand(g, mlen)
+    if mlen > 0 && g.chance(4) {
+      msg = rs_set(msg, 0, g.int_in(0, 1))
+    }
+    let em = rs_oaep_block(g, h, hl, first, lhb, mid, msg) ?? fault("oaep parts")
+    return ("oaep", hn, label, rs_raw(em))
+  }
+  if k <= 8 {
+    // a hand made PKCS #1 v1.5 block: a zero after 0 to 13 bytes of
+    // padding (the edge), anywhere, or none
+    var em = b"\x00\x02" + rs_nonzero(g, RS_K - 2)
+    let head = g.int_in(0, 7)
+    if head == 0 {
+      em = rs_set(em, 0, g.int_in(1, 255))
+    } else if head == 1 {
+      em = rs_set(em, 1, g.int_in(0, 255))
+    }
+    let z = if g.chance(3) { g.int_in(2, RS_K - 1) } else { g.int_in(2, 15) }
+    if !g.chance(10) {
+      em = em[..z] + b"\x00" + rs_rand(g, RS_K - z - 1)
+    }
+    return ("pkcs1v15", "Sha256", "", rs_raw(em))
+  }
+  // bytes at and around the modulus and k
+  let n = Bytes.from_hex(RSA_N) ?? b""
+  let w = g.int_in(0, 4)
+  if w == 4 {
+    // a valid ciphertext plus n when that fits in k bytes: below the
+    // modulus it would decrypt
+    let v = big.from_bytes(rs_raw(rs_pkcs_block(g, rs_rand(g, g.int_in(0, 16))))).add(big.from_bytes(n))
+    let c = if v.bytes().len() <= RS_K { v.fill_bytes(RS_K) } else { v.bytes() }
+    return ("pkcs1v15", "Sha256", "", c)
+  }
+  let c = if w == 0 {
+    if g.bool() { rs_set(n, RS_K - 1, (Int(n[RS_K - 1]) + 1) & 255) } else { n }
+  } else if w == 1 {
+    rs_rand(g, g.int_in(0, RS_K + 2))
+  } else if w == 2 {
+    rs_byte(g.int_in(0, 255)).repeat(RS_K)
+  } else {
+    big.from_bytes(n).sub(big.from_int(g.int_in(1, 3))).fill_bytes(RS_K)
+  }
+  if g.bool() { ("oaep", hn, label, c) } else { ("pkcs1v15", "Sha256", "", c) }
+}
+
+fn rs_hash(n: Str) -> crypto.Hash {
+  match n {
+    "Sha1" => crypto.Hash.Sha1
+    "Sha512" => crypto.Hash.Sha512
+    _ => crypto.Hash.Sha256
+  }
+}
+
+test "std/crypto's RSA decryption is Go's crypto/rsa" for g: testing.Gen {
+  testing.reference("rsa")
+  let k = crypto.parse_private_key(Bytes.from_hex(RSA_KEY) ?? b"").or_fault("RSA_KEY")
+  let (scheme, hn, label, c) = rs_case(g)
+  let got = if scheme == "oaep" { crypto.decrypt_oaep(k, rs_hash(hn), c, label.bytes()) } else { crypto.decrypt_pkcs1v15(k, c) }
+  let answer = match got {
+    Ok(m) => "ok:${m.to_hex()}"
+    Err(e) => "err:${e.msg}"
+  }
+  let input = if scheme == "oaep" { hn.bytes() + b"\x00" + label.bytes() + b"\x00" + c } else { c }
+  g.expect(scheme, input, answer.bytes().to_hex())
 }
