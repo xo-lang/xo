@@ -4981,3 +4981,13 @@ IPv6 answer's bytes: 38.6.71.0 is the start of 2606:4700::, 192.12.0.28 a
 name pointer and TYPE 28. Off a host whose resolver answers both within a
 fraction of a millisecond it rarely showed. Each address is copied out of
 the message now.
+
+## 2026-11-24: perf: Float32.to_bits narrows in hardware
+
+- Kind: perf
+- Commit: this push
+- Found by: task #788's std/region view gap (task #835: to_bits ran prelude's software narrowing on every call)
+- Go reference: math.Float32bits(float32(x)) (Go's conversion is the CPU's narrowing convert)
+- Change: Float32.to_bits of a value that is not a NaN is rt.f32_narrow_bits (arm64 fcvt and fmov, x86-64 cvtsd2ss and movd, LLVM fptrunc and bitcast, wasm f32.demote_f64 and i32.reinterpret_f32); a NaN keeps the software path (float32_nan_bits), so a signaling NaN keeps its bits (decision 0767)
+- Measured: no speed claim
+- Test: internal/llvm golden f32_to_bits_edges (edges, NaNs, 200,000 doubles, 100,000 products against an integer reference; arm64 and LLVM), test/codegen/f32tobits

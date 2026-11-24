@@ -108,6 +108,8 @@ const ENCODINGS: List[(Str, Int)] = [
   ("fmov d9, x9", 0x9e670129),
   ("fmov d8, xzr", 0x9e6703e8),
   ("fmov x0, d11", 0x9e660160),
+  ("fmov w9, s16", 0x1e260209),
+  ("fmov s3, w7", 0x1e2700e3),
   ("fmul d8, d16, d9", 0x1e690a08),
   ("fneg d14, d13", 0x1e6141ae),
   ("frinta d0, d11", 0x1e664160),

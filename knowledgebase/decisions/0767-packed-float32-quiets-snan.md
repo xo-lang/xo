@@ -48,6 +48,17 @@ NaN's bits, so there is no convert to quiet it. The spec says so; the
 rule above is the widening backends' behavior, still with no code
 generation change.
 
+## Addendum (2026-11-24, Xo Lang 1, task #835)
+
+A scalar's `to_bits` keeps its rule (the bits are exact, a signaling NaN's
+too) and is now fast: a value that is not a NaN goes through the CPU's
+narrowing convert (`rt.f32_narrow_bits`: arm64 `fcvt` then `fmov w, s`,
+x86-64 `cvtsd2ss` then `movd`, LLVM `fptrunc` and `bitcast`, wasm
+`f32.demote_f64` and `i32.reinterpret_f32`), which is exact for every such
+value; only a NaN takes prelude's software narrowing (`float32_nan_bits`),
+which keeps the payload and the signaling bit. The golden
+f32_to_bits_edges checks it against an integer reference.
+
 ## Alternatives
 
 - Keep the bits through packed memory (task #795's compiler fix): every

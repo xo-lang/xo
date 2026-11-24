@@ -801,6 +801,10 @@ fn (var g: G) x86_line(inst: Inst, var x: XT, m: Str, ops: List[Str], single: Bo
       let sfp = g.tok_fp(inst, ops[1])
       if dfp && sfp {
         x.lines.push("movapd ${xop(ops[1], 8)}, ${xop(ops[0], 8)}")
+      } else if sfp && is_w(ops[0]) {
+        // fmov wN, sM: the single's 32 bits, zero extended (movq would
+        // carry the register's upper half; task #835)
+        x.lines.push("movd ${xop(ops[1], 8)}, ${xop(ops[0], 4)}")
       } else {
         x.lines.push("movq ${xop(ops[1], 8)}, ${xop(ops[0], 8)}")
       }

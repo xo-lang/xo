@@ -2724,6 +2724,9 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     "rt.float_bits" => g.set(v, [g.def1(false, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
     "rt.float_from_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0", [g.word(g.f.arg(x.args, 0))])])
     "rt.f32_widen_bits" => g.set(v, [g.def1(true, "fmov $d0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
+    // the single form (fcvt, or the one a Float32 operation left), then
+    // its 32 bits zero extended (task #835)
+    "rt.f32_narrow_bits" => g.set(v, [g.def1(false, "fmov $wd0, $wu0", [g.f32_single(g.f.arg(x.args, 0))])])
     "rt.bytes_word" => {
       let ws = g.words(g.f.arg(x.args, 0))
       let d = g.str_base_heap(ws)

@@ -2281,6 +2281,12 @@ fn rt2_text(var g: Gen) -> Str {
       local.get $b
       f64.reinterpret_i64)
 
+    (func $f32_narrow_bits (param $f f64) (result i64)
+      local.get $f
+      f32.demote_f64
+      i32.reinterpret_f32
+      i64.extend_i32_u)
+
     (func $f32_widen_bits (param $b i64) (result f64)
       local.get $b
       i32.wrap_i64
@@ -2902,5 +2908,5 @@ fn rt2_text(var g: Gen) -> Str {
 /// The runtime functions of rt2.xo called with the operands' leaves under
 /// their std/llrt names (rt.<name> is $<name>).
 fn rt2_direct(name: Str) -> Bool {
-  name is "rs_append_time" | "bytes_hex_ok" | "bytes_from_hex" | "floor_div" | "int_wrap" | "int_fits" | "crypto_b64" | "realtime_program" | "realtime_enter" | "realtime_exit" | "rand_int" | "rand_float" | "rand_bool" | "rand_bytes" | "duration_parse_ok" | "duration_parse" | "str_byte" | "bytes_span" | "rs_append_bytes" | "rune_is_space" | "utf8_valid" | "bytes_decode" | "bytes_rune_count" | "int_parse_ok" | "int_parse" | "str_of_byte" | "str_replace" | "b64_encode" | "b64_ok" | "b64_decode" | "u64_mul_hi" | "u64_divc" | "float_bits" | "float_from_bits" | "f32_widen_bits" | "bytes_word" | "mem_load" | "mem_store" | "mem_copy" | "mem_copy_block" | "mem_move" | "mem_set" | "mem_cmp" | "popcount" | "ctz" | "clz" | "ct_barrier" | "bytes_eq16" | "bytes_high16" | "bytes_eq16_bits" | "bytes_high16_bits" | "bytes_any_eq32" | "bytes_any_stop32" | "bytes_count_eq32" | "bytes_count_below32" | "bytes_skip32" | "bytes_any_high32" | "mem_ne32" | "mem_ne64" | "mem_any_eq32" | "case_fold16" | "rs_put_word" | "rs_put_u32" | "rs_set_len"
+  name is "rs_append_time" | "bytes_hex_ok" | "bytes_from_hex" | "floor_div" | "int_wrap" | "int_fits" | "crypto_b64" | "realtime_program" | "realtime_enter" | "realtime_exit" | "rand_int" | "rand_float" | "rand_bool" | "rand_bytes" | "duration_parse_ok" | "duration_parse" | "str_byte" | "bytes_span" | "rs_append_bytes" | "rune_is_space" | "utf8_valid" | "bytes_decode" | "bytes_rune_count" | "int_parse_ok" | "int_parse" | "str_of_byte" | "str_replace" | "b64_encode" | "b64_ok" | "b64_decode" | "u64_mul_hi" | "u64_divc" | "float_bits" | "float_from_bits" | "f32_widen_bits" | "f32_narrow_bits" | "bytes_word" | "mem_load" | "mem_store" | "mem_copy" | "mem_copy_block" | "mem_move" | "mem_set" | "mem_cmp" | "popcount" | "ctz" | "clz" | "ct_barrier" | "bytes_eq16" | "bytes_high16" | "bytes_eq16_bits" | "bytes_high16_bits" | "bytes_any_eq32" | "bytes_any_stop32" | "bytes_count_eq32" | "bytes_count_below32" | "bytes_skip32" | "bytes_any_high32" | "mem_ne32" | "mem_ne64" | "mem_any_eq32" | "case_fold16" | "rs_put_word" | "rs_put_u32" | "rs_set_len"
 }

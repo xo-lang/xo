@@ -1,0 +1,141 @@
+// Float32.to_bits and Float to Float32 narrowing at their edges (task #835:
+// to_bits is the CPU's narrowing convert for a value that is not a NaN, the
+// software path for a NaN, which keeps a signaling NaN's bits, #143 and
+// decision 0767). Every result is checked against ref, a narrowing written
+// with Int arithmetic alone: round to nearest, ties to even, subnormals,
+// overflow to infinity. The sweep covers random doubles across binary32's
+// range and the products of two Float32 values (exact as doubles, so the
+// single precision product is ref of the double one).
+
+fn hex(n: Int) -> Str {
+  let digits = "0123456789abcdef"
+  var s = ""
+  for k in 0..8 {
+    let d = n.shr_logical(28 - 4 * k) & 15
+    s = s + digits[d..d + 1]
+  }
+  s
+}
+
+/// The binary32 bits of the double with bits db, rounded to nearest, ties
+/// to even (db is not a NaN).
+fn ref(db: Int) -> Int {
+  let sign = db.shr_logical(63) << 31
+  let e = db.shr_logical(52) & 0x7FF
+  let m = db & 0xFFFFFFFFFFFFF
+  if e == 0x7FF {
+    return sign | 0x7F800000
+  }
+  if e == 0 {
+    // a double subnormal (or zero) is below half binary32's least subnormal
+    return sign
+  }
+  var x = e - 1023
+  let mm = 0x10000000000000 | m
+  var shift = 29
+  if x < -126 {
+    shift = 29 + (-126 - x)
+  }
+  if shift > 60 {
+    return sign
+  }
+  var q = mm.shr_logical(shift)
+  let r = mm & ((1 << shift) - 1)
+  let half = 1 << (shift - 1)
+  if r > half || r == half && (q & 1) == 1 {
+    q += 1
+  }
+  if x < -126 {
+    // q may reach 1 << 23: the least normal, whose bits are q as they are
+    return sign | q
+  }
+  if q == 1 << 24 {
+    q = q >> 1
+    x += 1
+  }
+  if x > 127 {
+    return sign | 0x7F800000
+  }
+  sign | ((x + 127) << 23) | (q & 0x7FFFFF)
+}
+
+fn bits_of(d: Float) -> Int { Int(Float32(d).to_bits()) }
+
+fn main(os: Os) {
+  let io = os.stdio
+  // doubles at the edges: ties at 1, at the largest finite value, in the
+  // subnormals, half the least subnormal, the overflow boundary
+  let top = (1).wrapping_shl(63)
+  let edges = [
+    0x0000000000000000, top, 0x3FF0000000000000,
+    0x3FF0000010000000, // 1 + 2^-24: a tie, to even (1)
+    0x3FF0000030000000, // 1 + 3 * 2^-24: a tie, to even (up)
+    0x3FF0000010000001, // just past the tie: up
+    0x47EFFFFFE0000000, // the largest finite Float32
+    0x47EFFFFFF0000000, // half an ulp past it: a tie, to even (infinity)
+    0x47EFFFFFEFFFFFFF, // just under that tie: the largest finite
+    0x36A0000000000000, // 2^-149, the least subnormal
+    0x3690000000000000, // 2^-150: a tie, to even (0)
+    0x3690000000000001, // just past: the least subnormal
+    0x36A8000000000000, // 1.5 * 2^-149: a tie, to even (2 * 2^-149)
+    0x380FFFFFC0000000, // the largest subnormal
+    0x380FFFFFE0000000, // a tie between it and the least normal: to even (normal)
+    0x3810000000000000, // 2^-126, the least normal
+    0x7FF0000000000000, top | 0x7FF0000000000000, // infinities
+    0x0000000000000001, // a double subnormal: 0
+    top | 0x400921FB54442D18, // -pi
+  ]
+  var bad = 0
+  for db in edges {
+    let got = bits_of(Float.from_bits(db))
+    let want = ref(db)
+    if got != want {
+      bad += 1
+    }
+    io.println("${hex(db.shr_logical(32))}${hex(db & 0xFFFFFFFF)} -> ${hex(got)}${if got == want { "" } else { " want ${hex(want)}" }}")
+  }
+  // NaNs through from_bits keep every bit: signaling, quiet, payloads, signs
+  for b in [0x7F800001, 0x7F810000, 0x7FBFFFFF, 0xFF800001, 0x7FC00000, 0x7FC00001, 0xFFFFFFFF, 0x7FFFFFFF] {
+    let got = Int(Float32.from_bits(UInt32(b)).to_bits())
+    if got != b {
+      bad += 1
+    }
+    io.println("nan ${hex(b)} -> ${hex(got)}")
+  }
+  // a sweep: random doubles from 2^-160 to 2^130, either sign
+  var s = 0x2545F4914F6CDD1D
+  var n = 0
+  for _ in 0..200000 {
+    s = s ^ s.wrapping_shl(13)
+    s = s ^ s.shr_logical(7)
+    s = s ^ s.wrapping_shl(17)
+    let e = 1023 - 160 + (s.shr_logical(20) & 0x1FF) % 291
+    let db = (s & (top | 0xFFFFFFFFFFFFF)) | (e << 52)
+    if bits_of(Float.from_bits(db)) != ref(db) {
+      if n < 5 {
+        io.println("sweep ${hex(db.shr_logical(32))}${hex(db & 0xFFFFFFFF)}: ${hex(bits_of(Float.from_bits(db)))} want ${hex(ref(db))}")
+      }
+      n += 1
+    }
+  }
+  // products of two Float32 values, made in single precision
+  var p = 0
+  for _ in 0..100000 {
+    s = s ^ s.wrapping_shl(13)
+    s = s ^ s.shr_logical(7)
+    s = s ^ s.wrapping_shl(17)
+    let a = Float32.from_bits(UInt32((s & 0x807FFFFF) | ((((s.shr_logical(32) & 0xFF) % 160) + 48) << 23)))
+    let c = Float32.from_bits(UInt32((s.shr_logical(23) & 0x807FFFFF) | ((((s.shr_logical(40) & 0xFF) % 160) + 48) << 23)))
+    let prod = a * c
+    let want = ref((Float(a) * Float(c)).to_bits())
+    if Int(prod.to_bits()) != want {
+      if p < 5 {
+        io.println("product ${hex(Int(a.to_bits()))} * ${hex(Int(c.to_bits()))}: ${hex(Int(prod.to_bits()))} want ${hex(want)}")
+      }
+      p += 1
+    }
+  }
+  io.println("edges and NaNs wrong: ${bad}")
+  io.println("sweep wrong: ${n} of 200000")
+  io.println("products wrong: ${p} of 100000")
+}

@@ -1,0 +1,21 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): Float32.to_bits is
+// the CPU's narrowing convert and a move (task #835), with the software
+// narrowing only behind the NaN test, not a call of prelude's
+// float32_to_bits for every value. A Float32 product's bits come from the
+// single the fmul left, with no second fcvt. The bits are checked by the
+// golden f32_to_bits_edges.
+
+fn bits(x: Float32) -> UInt32 {
+  // arm64: "fcvt s[0-9]+, d[0-9]+" "fmov w[0-9]+, s[0-9]+" -"bl [^\n]*float32_to_bits"
+  x.to_bits()
+}
+
+fn prod_bits(a: Float32, b: Float32) -> UInt32 {
+  // arm64: "fmul s" "fmov w[0-9]+, s[0-9]+" -"bl [^\n]*float32_to_bits"
+  (a * b).to_bits()
+}
+
+fn main(os: Os) {
+  let k: Float32 = if os.env.args().len() > 5 { 2.0 } else { 1.25 }
+  os.stdio.println("${bits(k)} ${prod_bits(k, 3.5)}")
+}

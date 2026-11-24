@@ -8907,12 +8907,22 @@ fn float_to_bits(f: Float) -> Int { rt.float_bits(f) }
 
 fn float_from_bits(b: Int) -> Float { rt.float_from_bits(b) }
 
-/// The binary32 bits of f (Float32frombits' inverse) from its widened
-/// double, which is exact: the exponent rebiased, the mantissa cut to 23
-/// bits, a double below the binary32 normal range shifted into a
-/// subnormal; infinities and NaNs keep their top payload bits and quiet
-/// bit.
+/// The binary32 bits of f (Float32frombits' inverse): the CPU's narrowing
+/// convert for every value but a NaN (exact, one instruction and a move;
+/// task #835), the software narrowing below for a NaN, whose quiet bit
+/// the convert would set (#143).
 fn float32_to_bits(f: Float32) -> UInt32 {
+  if f == f {
+    return UInt32.wrapping_from(rt.f32_narrow_bits(f))
+  }
+  float32_nan_bits(f)
+}
+
+/// The binary32 bits of f from its widened double, which is exact: the
+/// exponent rebiased, the mantissa cut to 23 bits, a double below the
+/// binary32 normal range shifted into a subnormal; infinities and NaNs
+/// keep their top payload bits and quiet bit.
+fn float32_nan_bits(f: Float32) -> UInt32 {
   // f's double as it is: a signaling NaN keeps its quiet bit clear (#143)
   let d = rt.f32_double_bits(f)
   let sign = (d >> 63) & 1

@@ -1613,6 +1613,10 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
     "rt.u64_to_f32" => g.set(v, "fpext float ${g.def("uitofp i64 ${g.op(g.f.arg(x.args, 0))} to float")} to double")
     "rt.float_bits" => g.set(v, "bitcast double ${g.op(g.f.arg(x.args, 0))} to i64")
     "rt.float_from_bits" => g.set(v, "bitcast i64 ${g.op(g.f.arg(x.args, 0))} to double")
+    "rt.f32_narrow_bits" => {
+      let w = g.def("bitcast float ${g.def("fptrunc double ${g.op(g.f.arg(x.args, 0))} to float")} to i32")
+      g.set(v, "zext i32 ${w} to i64")
+    }
     "rt.f32_widen_bits" => {
       let lo = g.def("trunc i64 ${g.op(g.f.arg(x.args, 0))} to i32")
       g.set(v, "fpext float ${g.def("bitcast i32 ${lo} to float")} to double")

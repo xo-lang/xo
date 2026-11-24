@@ -157,6 +157,13 @@ fn f32_from_double_bits(b: Int) -> Float32
 /// signaling NaN comes out quiet (Float32.from_bits keeps it, in Xo).
 fn f32_widen_bits(b: Int) -> Float32
 
+/// The binary32 bits of f, zero extended, by the CPU's narrowing convert
+/// (lowered inline: fcvt and fmov on arm64, cvtsd2ss and movd on x86_64,
+/// fptrunc and a bitcast on LLVM, demote and reinterpret on wasm); exact
+/// for every value but a NaN, which the convert may quiet (task #835:
+/// Float32.to_bits takes it only for a value that is not a NaN).
+fn f32_narrow_bits(f: Float32) -> Int
+
 /// The bits of f's double, float_bits typed from Float32 (no widening).
 fn f32_double_bits(f: Float32) -> Int
 

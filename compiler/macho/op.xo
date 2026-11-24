@@ -1211,7 +1211,7 @@ fn fp_word(m: Str, o: List[Operand]) -> Int {
       0x1e600400 | (y * 0x10000) | (c * 0x1000) | (x * 32) | e | nzcv
     }
     _ => {
-      // fmov between d registers, or a d and an x register
+      // fmov between d registers, a d and an x register, or an s and a w
       if n != 2 {
         return -1
       }
@@ -1223,6 +1223,11 @@ fn fp_word(m: Str, o: List[Operand]) -> Int {
         0x9e670000 | (s * 32) | d
       } else if kd == RX && ks == RD {
         0x9e660000 | (s * 32) | d
+      } else if kd == RW && ks == RS {
+        // a single's 32 bits to a w register, zero extended (task #835)
+        0x1e260000 | (s * 32) | d
+      } else if kd == RS && ks == RW {
+        0x1e270000 | (s * 32) | d
       } else {
         -1
       }
