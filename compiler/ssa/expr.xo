@@ -798,6 +798,20 @@ fn (var b: Builder) target_test(e: Expr) -> Bool? {
     // a deterministic run's scheduler (decision 0350)
     return Some(b.m.det)
   }
+  // fxrec's questions are false where their build flag is: recording()
+  // and replaying() are `det.built() && ...`, keeping() adds the --ring
+  // build's rings, and a call of them that is not inlined kept each
+  // effect's recording arm, and through it the recorder, in every program
+  // (the ui-todo wasm client grew 276 KB to 333 KB with record and
+  // replay, crash bundles and --ring; cmd/xo TestUIClientSize)
+  if !b.m.det {
+    if b.llrt_flag_call(e, "native/llrt/fxrec", "recording") || b.llrt_flag_call(e, "native/llrt/fxrec", "replaying") {
+      return Some(false)
+    }
+    if !b.c.ring && b.llrt_flag_call(e, "native/llrt/fxrec", "keeping") {
+      return Some(false)
+    }
+  }
   if b.llrt_flag_call(e, "native/llrt/concflag", "built") {
     // the scheduler, poller and monitor: in a program that can use
     // concurrency, and in every development build (`xo dump` and the signal
