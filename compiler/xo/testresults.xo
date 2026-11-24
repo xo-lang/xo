@@ -43,7 +43,7 @@ fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std:
     if !t.prop {
       continue
     }
-    let dir = "${t.dir}/${corpus_dir(t.name)}"
+    let dir = "${corpus_base(t)}/${corpus_dir(t.name)}"
     for e in os.fs.read_dir(dir).ok() ?? [] {
       k.str(e.name)
       k.data(os.fs.read("${dir}/${e.name}").ok() ?? b"")

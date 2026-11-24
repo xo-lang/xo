@@ -228,6 +228,18 @@ long, with hostile values, and keeps what fails.
   test named "a List" no longer drops the L into a run of `_`.
 - **E** the other 17 property harnesses and toml (its toml-test cases
   become corpus files with stored answers; no reference program).
+  Stage E first batch (2026-11-24, task #816): debug (the profile
+  routing rules), backoff (cenkalti/backoff's NextBackOff arithmetic as
+  an Xo model) and cli (an Xo model of Go's FlagSet.parseOne over the
+  generator's value pools) are property targets in std/debug_test.xo,
+  std/backoff_test.xo and std/cli_test.xo; debugfuzz_test.go (123 lines),
+  backofffuzz_test.go (203) and clifuzz_test.go (292) are removed, and
+  the backoff and cli corpus files under internal/stdtest/testdata/corpus
+  are frozen (they still run). Each target caught a planted bug in its
+  model (backoff's delay off by 2 ns, cli's 30s one nanosecond long) and
+  saved the failure under the module's testdata/fuzz. A std module's
+  saved failures now land in std/testdata/fuzz/NAME, where plain `xo
+  test --std-module` replays them.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -253,10 +265,10 @@ counts in its own row above):
 | Harness (internal/stdtest) | Go lines | Kind | Expected values from | Stage |
 |---|---|---|---|---|
 | amqptestfuzz | 453 | Xo | invariants of the fake broker | E |
-| backofffuzz | 203 | Xo | a model of the documented delays | E |
+| backofffuzz | 203 | Xo | a model of the documented delays | E (done) |
 | bufiofuzz | 366 | Xo | a model reader written in the harness | E |
-| clifuzz | 292 | Xo | parse invariants and a model | E |
-| debugfuzz | 123 | Xo | the documented profile routing rules | E |
+| clifuzz | 292 | Xo | parse invariants and a model | E (done) |
+| debugfuzz | 123 | Xo | the documented profile routing rules | E (done) |
 | dequefuzz | 240 | Xo | a List model | D (proof) |
 | float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | E |
 | gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |

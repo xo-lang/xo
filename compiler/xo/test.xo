@@ -37,6 +37,15 @@ struct TestInfo {
   skip: Str = ""
   /// a generated contract fuzz test (decision 0250): its regression data
   fuzz: FuzzMeta? = None
+  /// the directory a property test's testdata/fuzz is in (decision 0764
+  /// item 3, beside the module): the module's own, the std sources for a
+  /// std module (whose test runs in the working directory); "" is dir
+  corpus: Str = ""
+}
+
+/// Where test t's corpus directory is: t.corpus, else t.dir.
+fn corpus_base(t: TestInfo) -> Str {
+  if t.corpus.is_empty() { t.dir } else { t.corpus }
 }
 
 /// The skip reason of a contract fuzz test in a native test binary:
@@ -45,7 +54,7 @@ const FUZZ_SKIP = "contract fuzzing needs --backend=go"
 
 /// testInfos: the test blocks of the root modules in the order the test
 /// binary numbers them (module, file, declaration).
-fn test_infos(c: check.Checker, root: Str, wd: Str, fz: FuzzSet) -> List[TestInfo] {
+fn test_infos(c: check.Checker, root: Str, wd: Str, std: Str, fz: FuzzSet) -> List[TestInfo] {
   // the generated contract fuzz tests by name (decision 0250)
   var gens: Map[Str, FuzzMeta] = {}
   for g in fz.gens {
@@ -95,7 +104,7 @@ fn test_infos(c: check.Checker, root: Str, wd: Str, fz: FuzzSet) -> List[TestInf
               name.write(p.text.to_str() ?? "")
             }
           }
-          var ti = TestInfo{index: i, name: name.freeze(), module: c.mods[m].path, dir: test_dir(c, m, wd), loc: "${c.files[f].path.trim_prefix(root + "/")}:${td.span.start.line}:${td.span.start.col}", prop: !td.params.is_empty()}
+          var ti = TestInfo{index: i, name: name.freeze(), module: c.mods[m].path, dir: test_dir(c, m, wd), corpus: if c.mods[m].is_std { abs_path(wd, std) } else { "" }, loc: "${c.files[f].path.trim_prefix(root + "/")}:${td.span.start.line}:${td.span.start.col}", prop: !td.params.is_empty()}
           if is_fuzz_path(c.files[f].path) {
             if let Some(meta) = gens.get(ti.name) {
               // reported at the target, not the generated file; listed
@@ -1133,7 +1142,7 @@ fn run_fuzz(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, o: TestOp
 fn save_corpus(os: Os, t: TestInfo, cs: List[Int], wants: List[Str]) -> Str {
   let text = join_choices(cs)
   let rel = "${corpus_dir(t.name)}/${crypto.sha256(text.bytes()).to_hex()[0..16]}"
-  match os.fs.create_dir_all("${t.dir}/${corpus_dir(t.name)}") {
+  match os.fs.create_dir_all("${corpus_base(t)}/${corpus_dir(t.name)}") {
     Ok(_) => {}
     Err(e) => return "the input could not be saved: ${e}"
   }
@@ -1141,7 +1150,7 @@ fn save_corpus(os: Os, t: TestInfo, cs: List[Int], wants: List[Str]) -> Str {
   for w in wants {
     body = "${body}${w}\n"
   }
-  match os.fs.write("${t.dir}/${rel}", body.bytes()) {
+  match os.fs.write("${corpus_base(t)}/${rel}", body.bytes()) {
     Ok(_) => "saved to ${rel}: plain `xo test` replays it"
     Err(e) => "the input could not be saved to ${rel}: ${e}"
   }
@@ -1212,7 +1221,7 @@ fn corpus_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single
     return None
   }
   let rel = corpus_dir(t.name)
-  let entries = match os.fs.read_dir("${t.dir}/${rel}") {
+  let entries = match os.fs.read_dir("${corpus_base(t)}/${rel}") {
     Ok(es) => es
     Err(_) => return None
   }
@@ -1221,7 +1230,7 @@ fn corpus_case(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single
       continue
     }
     let p = "${rel}/${e.name}"
-    let text = match os.fs.read("${t.dir}/${p}") {
+    let text = match os.fs.read("${corpus_base(t)}/${p}") {
       Ok(b) => b.to_str() ?? ""
       Err(err) => return Some(Outcome{status: "fail", msg: "corpus file ${p}: ${err}\n"})
     }

@@ -107,7 +107,7 @@ fn (s: FixedFloat) bool() -> Bool uses rand { fault("bool") }
 fn (s: FixedFloat) bytes(n: Int) -> Bytes uses rand { fault("bytes") }
 fn (s: FixedFloat) shuffle[T](xs: List[T]) -> List[T] uses rand { fault("shuffle") }
 
-// found by internal/stdtest TestBackoffFuzz with the hostile dictionary
+// found by internal/stdtest TestBackoffFuzz (removed, decision 0764 stage E) with the hostile dictionary
 // (task #352): an interval near Int's largest randomizes past it, and Go's
 // time.Duration(float64) on arm64 gives Int's largest (it faulted)
 test "a randomized interval past Int's largest is Int's largest, as cenkalti/backoff's on arm64" {
@@ -115,4 +115,86 @@ test "a randomized interval past Int's largest is Int's largest, as cenkalti/bac
   expect(b.delay(0, FixedFloat{f: 0.99}).nanos()) == Int.max
   expect(b.delay(3, FixedFloat{f: 0.99}).nanos()) == Int.max
   expect(b.delay(0, FixedFloat{f: 0.0}).nanos()) == 4611686018427387904
+}
+
+// The fuzz target (decision 0764 stage E, task #816; it replaces
+// internal/stdtest/backofffuzz_test.go): a schedule (initial from 1ns to
+// 10s, a multiplier from 0 to 5 with 1 and below-1 values, a
+// randomization factor from 0 to 1, a max interval from 1ns to 1h, Int
+// edges from the hostile list) and a run of retries, each with a float
+// (0, values near 1, uniform ones). delay(k, r) must be the k-th
+// NextBackOff of a fresh cenkalti/backoff v4 ExponentialBackOff (Copyright
+// (c) 2014 Cenk Altı, MIT license): its current interval randomized by
+// getRandomValueFromInterval, then grown by incrementCurrentInterval, the
+// model below walking that state one retry at a time, with Go's
+// time.Duration(float64) as arm64 converts (Int's ends past them, 0 for
+// NaN). The committed corpus internal/stdtest/testdata/corpus/backofffuzz
+// keeps the Go harness's seed 1 cases.
+
+/// Go's time.Duration(x) on arm64, in nanoseconds.
+fn go_duration(x: Float) -> Int {
+  if x.is_nan() {
+    0
+  } else if x >= 9223372036854775807.0 {
+    Int.max
+  } else if x <= -9223372036854775808.0 {
+    Int.min
+  } else {
+    Int(x)
+  }
+}
+
+/// getRandomValueFromInterval(rf, r, ci) in nanoseconds.
+fn go_random(rf: Float, r: Float, ci: Int) -> Int {
+  if rf == 0.0 {
+    return ci
+  }
+  let delta = rf * Float(ci)
+  let lo = Float(ci) - delta
+  let hi = Float(ci) + delta
+  go_duration(lo + r * (hi - lo + 1.0))
+}
+
+/// A uniform Float in [0, 1), as Go's rand.Float64.
+fn fuzz_unit(g: testing.Gen) -> Float {
+  Float(g.int_in(0, 9007199254740991)) / 9007199254740992.0
+}
+
+/// A duration from 1ns to max nanoseconds, small values, round ones and
+/// Int edges preferred.
+fn fuzz_nanos(g: testing.Gen, max: Int) -> Int {
+  let k = g.int_in(0, 3)
+  if k == 0 {
+    return g.int_in(1, 1000)
+  }
+  if k == 1 {
+    return g.pick([1, 1000000, 500000000, 1000000000, 60000000000, max])
+  }
+  if k == 2 && g.chance(3) {
+    let v = g.pick(testing.hostile_ints())
+    if v > 0 {
+      return v
+    }
+  }
+  g.int_in(1, max)
+}
+
+test "backoff's delays are cenkalti/backoff's NextBackOff" for g: testing.Gen {
+  let initial = fuzz_nanos(g, 10000000000)
+  let max = fuzz_nanos(g, 3600000000000)
+  let mult = if g.chance(5) { g.pick([0.0, 0.5, 1.0, 1.5, 2.0, 1.0000001, 0.999]) } else { fuzz_unit(g) * 5.0 }
+  let rf = if g.chance(4) { g.pick([0.0, 0.5, 1.0, 0.1]) } else { fuzz_unit(g) }
+  let b = Backoff{initial: Duration.from_nanos(initial), multiplier: mult, randomization: rf, max_interval: Duration.from_nanos(max)}
+  var cur = initial
+  let n = g.int_in(1, 40)
+  for k in 0..n {
+    let r = if g.chance(5) { g.pick([0.0, 0.5, 1.0 - 1e-9, 0.9999999999999999, 1e-300]) } else { fuzz_unit(g) }
+    let got = b.delay(k, FixedFloat{f: r}).nanos()
+    let want = go_random(rf, r, cur)
+    if got != want {
+      expect("initial ${initial} max ${max} mult ${mult.to_bits()} rf ${rf.to_bits()} retry ${k} r ${r.to_bits()}: ${got}") == "... ${want}"
+      break
+    }
+    cur = if Float(cur) >= Float(max) / mult { max } else { go_duration(Float(cur) * mult) }
+  }
 }

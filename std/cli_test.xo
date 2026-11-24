@@ -1,0 +1,229 @@
+// std/cli against Go's flag package (decision 0764 stage E, task #816):
+// with single_dash_long and stop_at_positional a command parses as Go's
+// flag.FlagSet does. The model below is FlagSet.parseOne (Go 1.24
+// src/flag/flag.go, BSD license) over the value pools the generator
+// draws from, each value's Go result taken from strconv.ParseBool,
+// strconv.ParseInt (base 0), time.ParseDuration and strconv.ParseFloat.
+// It replaces internal/stdtest's TestCliFuzz (removed); its frozen corpus,
+// internal/stdtest/testdata/corpus/clifuzz, still runs.
+
+use std/testing
+
+const KINDS: List[Str] = ["bool", "str", "int", "dur", "float", "strs"]
+const NAMES: List[Str] = ["verbose", "out", "count", "timeout", "ratio", "tag", "x64", "name", "dry-run", "level"]
+
+/// A value of a flag of kind, from clifuzz's pools.
+fn pool_value(g: testing.Gen, kind: Str) -> Str {
+  match kind {
+    "bool" => g.pick(["true", "false", "1", "0", "yes", ""])
+    "int" => g.pick(["0", "5", "-3", "123456789", "two", "1.5", "", "-0", "9223372036854775807"])
+    "dur" => g.pick(["30s", "1m30s", "0", "-5ms", "1h", "5", "x", "", "1.5h", "300ms"])
+    "float" => g.pick(["1.5", "2e-3", "-0", "inf", "-Inf", "nan", "x", "", "1e10", "7"])
+    _ => g.pick(["a", "word", "-x", "--y", "", "a=b", "日本", "-", "--"])
+  }
+}
+
+/// Go's value of a pool value v for a flag of kind, as the answer
+/// writes it (a float as its bits, NaN as nan), or None when Go's Set
+/// refuses it.
+fn go_value(kind: Str, v: Str) -> Str? {
+  match kind {
+    "bool" => match v {
+      "true" | "1" => Some("true")
+      "false" | "0" => Some("false")
+      _ => None
+    }
+    "int" => match v {
+      "0" | "-0" => Some("0")
+      "5" | "-3" | "123456789" | "9223372036854775807" => Some(v)
+      _ => None
+    }
+    "dur" => match v {
+      "30s" => Some("30000000000")
+      "1m30s" => Some("90000000000")
+      "0" => Some("0")
+      "-5ms" => Some("-5000000")
+      "1h" => Some("3600000000000")
+      "1.5h" => Some("5400000000000")
+      "300ms" => Some("300000000")
+      _ => None
+    }
+    "float" => match v {
+      "1.5" => Some("4609434218613702656")
+      "2e-3" => Some("4566758108544739836")
+      "-0" => Some("-9223372036854775808")
+      "inf" => Some("9218868437227405312")
+      "-Inf" => Some("-4503599627370496")
+      "nan" => Some("nan")
+      "1e10" => Some("4756540486875873280")
+      "7" => Some("4619567317775286272")
+      _ => None
+    }
+    _ => Some(v)
+  }
+}
+
+/// clifuzz's argument generator.
+fn gen_args(g: testing.Gen, flags: List[(Str, Str)]) -> List[Str] {
+  var args: List[Str] = []
+  var k = g.int_in(0, 10)
+  while k > 0 {
+    k -= 1
+    let c = g.int_in(0, 11)
+    if c < 6 {
+      let (name, kind) = g.pick(flags)
+      let dash = g.pick(["-", "--"])
+      if kind == "bool" && g.int_in(0, 2) != 0 {
+        args.push("${dash}${name}")
+      } else if g.bool() {
+        args.push("${dash}${name}=${pool_value(g, kind)}")
+      } else {
+        args.push("${dash}${name}")
+        args.push(pool_value(g, kind))
+      }
+    } else if c < 7 {
+      args.push(g.pick(["-nope", "--nope", "-v", "---x", "-=x", "-", "--"]))
+    } else if c < 8 && g.chance(4) {
+      args.push(g.pick(["-h", "-help", "--help"]))
+    } else {
+      args.push(g.pick(["file", "a b", "x=1", "", "-"]))
+    }
+  }
+  args
+}
+
+/// Go's answer: help, usage, or ok with each flag's value and the rest,
+/// joined by U+001F (a strs flag's values by U+001E).
+fn go_answer(flags: List[(Str, Str)], args: List[Str]) -> Str {
+  var vals: Map[Str, Str] = {}
+  for (name, kind) in flags {
+    vals[name] = match kind {
+      "bool" => "false"
+      "int" | "dur" | "float" => "0"
+      _ => ""
+    }
+  }
+  // the strs flags given so far (Go's Set appends)
+  var given: List[Str] = []
+  var i = 0
+  while i < args.len() {
+    let s = args[i]
+    if s.len() < 2 || !s.starts_with("-") {
+      break
+    }
+    var minus = 1
+    if s.starts_with("--") {
+      minus = 2
+      if s.len() == 2 {
+        i += 1
+        break
+      }
+    }
+    var name = s[minus..]
+    if name.is_empty() || name.starts_with("-") || name.starts_with("=") {
+      return "usage"
+    }
+    i += 1
+    var has = false
+    var value = ""
+    if let Some(e) = name[1..].find("=") {
+      value = name[e + 2..]
+      has = true
+      name = name[0..e + 1]
+    }
+    let kind = match flags.find(fn(f: (Str, Str)) { f.0 == name }) {
+      Some(f) => f.1
+      None => return if name == "help" || name == "h" { "help" } else { "usage" }
+    }
+    if kind != "bool" && !has {
+      if i >= args.len() {
+        return "usage"
+      }
+      value = args[i]
+      has = true
+      i += 1
+    }
+    let v = if kind == "bool" && !has { "true" } else {
+      match go_value(kind, value) {
+        Some(x) => x
+        None => return "usage"
+      }
+    }
+    if kind == "strs" {
+      vals[name] = if given.contains(name) { "${vals.get_or_fault(name, "a declared flag")}\u{1e}${v}" } else { v }
+      given.push(name)
+    } else {
+      vals[name] = v
+    }
+  }
+  var parts = ["ok"]
+  for (name, _) in flags {
+    parts.push("${name}=${vals.get_or_fault(name, "a declared flag")}")
+  }
+  parts.push("rest=${args[i..].join("\u{1e}")}")
+  parts.join("\u{1f}")
+}
+
+/// std/cli's answer, written as go_answer writes Go's.
+fn cli_answer(flags: List[(Str, Str)], args: List[Str], env: Env) -> Str uses env {
+  let fs: List[Flag] = flags.map(fn(f: (Str, Str)) -> Flag {
+    let (name, kind) = f
+    match kind {
+      "bool" => bool_flag(name, "b")
+      "str" => str_flag(name, "s")
+      "int" => int_flag(name, "i")
+      "dur" => duration_flag(name, "d")
+      "float" => float_flag(name, "f")
+      _ => strs_flag(name, "r")
+    }
+  })
+  let cmd = command("t", "a tool", flags: fs, args: [rest("args", "the rest")], single_dash_long: true, stop_at_positional: true)
+  match parse(cmd, args, env) {
+    Ok(p) => {
+      var parts = ["ok"]
+      for (name, kind) in flags {
+        let v = match kind {
+          "bool" => "${p.bool(name)}"
+          "str" => p.str(name)
+          "int" => "${p.int(name)}"
+          "dur" => "${p.duration(name).nanos()}"
+          "float" => if p.float(name).is_nan() { "nan" } else { "${p.float(name).to_bits()}" }
+          _ => p.strs(name).join("\u{1e}")
+        }
+        parts.push("${name}=${v}")
+      }
+      parts.push("rest=${p.rest("args").join("\u{1e}")}")
+      parts.join("\u{1f}")
+    }
+    Err(CliErr.Help(_)) => "help"
+    Err(_) => "usage"
+  }
+}
+
+test "the model is Go's flag on hand cases" {
+  let f = [("count", "int"), ("verbose", "bool"), ("tag", "strs")]
+  expect(go_answer(f, ["-count", "5", "--verbose", "file", "-tag=a"])) == "ok\u{1f}count=5\u{1f}verbose=true\u{1f}tag=\u{1f}rest=file\u{1e}-tag=a"
+  expect(go_answer(f, ["-tag", "", "-tag=b", "--", "-x"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=\u{1e}b\u{1f}rest=-x"
+  expect(go_answer(f, ["-count"])) == "usage"
+  expect(go_answer(f, ["-count=two"])) == "usage"
+  expect(go_answer(f, ["-verbose=yes"])) == "usage"
+  expect(go_answer(f, ["--help"])) == "help"
+  expect(go_answer(f, ["-nope"])) == "usage"
+  expect(go_answer(f, ["---x"])) == "usage"
+  expect(go_answer(f, ["-", "-count=1"])) == "ok\u{1f}count=0\u{1f}verbose=false\u{1f}tag=\u{1f}rest=-\u{1e}-count=1"
+}
+
+test "std/cli with single_dash_long and stop_at_positional parses as Go's flag" for g: testing.Gen {
+  var flags: List[(Str, Str)] = []
+  var k = g.int_in(1, 6)
+  while k > 0 {
+    k -= 1
+    let name = g.pick(NAMES)
+    if flags.any(fn(f: (Str, Str)) { f.0 == name }) {
+      continue
+    }
+    flags.push((name, g.pick(KINDS)))
+  }
+  let args = gen_args(g, flags)
+  expect(cli_answer(flags, args, os.env)) == go_answer(flags, args)
+}

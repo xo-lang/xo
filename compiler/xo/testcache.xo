@@ -395,9 +395,9 @@ fn run_fetch(os: Os, ctx: Ctx, key: Str) -> RunHit? {
         return None
       }
       sides.push((unhex_field(f[1]), sp))
-    } else if f[0] == "test" && f.len() == 10 {
+    } else if f[0] == "test" && f.len() == 11 {
       let eff = unhex_field(f[7])
-      tests.push(TestInfo{index: Int.parse(f[2]) ?? -1, name: unhex_field(f[1]), module: unhex_field(f[3]), dir: unhex_field(f[4]), loc: unhex_field(f[5]), seed: Int.parse(f[6]) ?? 0, effects: if eff.is_empty() { [] } else { eff.split(",") }, prop: f[8] == "1", skip: unhex_field(f[9])})
+      tests.push(TestInfo{index: Int.parse(f[2]) ?? -1, name: unhex_field(f[1]), module: unhex_field(f[3]), dir: unhex_field(f[4]), loc: unhex_field(f[5]), seed: Int.parse(f[6]) ?? 0, effects: if eff.is_empty() { [] } else { eff.split(",") }, prop: f[8] == "1", skip: unhex_field(f[9]), corpus: unhex_field(f[10])})
     } else {
       return None
     }
@@ -615,7 +615,7 @@ fn run_store(os: Os, ctx: Ctx, key: Str, c: check.Checker, std: Str, wd: Str, bi
     b.write("side ${hex_field(suf)}\n")
   }
   for t in tests {
-    b.write("test ${hex_field(t.name)} ${t.index} ${hex_field(t.module)} ${hex_field(t.dir)} ${hex_field(t.loc)} ${t.seed} ${hex_field(t.effects.join(","))} ${if t.prop { "1" } else { "0" }} ${hex_field(t.skip)}\n")
+    b.write("test ${hex_field(t.name)} ${t.index} ${hex_field(t.module)} ${hex_field(t.dir)} ${hex_field(t.loc)} ${t.seed} ${hex_field(t.effects.join(","))} ${if t.prop { "1" } else { "0" }} ${hex_field(t.skip)} ${hex_field(t.corpus)}\n")
   }
   let entry = run_entry(ctx, key)
   match os.fs.create_dir_all(dir_name(entry)) {

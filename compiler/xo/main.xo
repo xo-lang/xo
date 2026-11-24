@@ -1492,7 +1492,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // the modules, which link_view keeps
   var ts: List[TestInfo] = []
   if tests {
-    ts = test_infos(c, root, o.wd, fz)
+    ts = test_infos(c, root, o.wd, o.std, fz)
     if backend == "wasm" {
       // the std tests a WASI module skips, each with its reason
       // (wasmskip.xo); a module the wasm backend cannot build has no
@@ -1601,7 +1601,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     c.sep_depth = sep_depth
     lo = lower(os, o, c, false, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
     if tests {
-      ts = test_infos(c, root, o.wd, fz)
+      ts = test_infos(c, root, o.wd, o.std, fz)
     }
   }
   t = lo.t

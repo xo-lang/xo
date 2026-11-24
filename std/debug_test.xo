@@ -1,5 +1,8 @@
 // std/debug's memory counts under concurrent allocation.
 
+use std/http
+use std/testing
+
 test "mem_peak is never below a mem_mapped read before it, with tasks mapping at once" {
   // the debug stress program, 2026-11-18: mem_peak 89,949,856 under a
   // mem_mapped of 90,269,624 read just before; the peak was raised with
@@ -32,4 +35,144 @@ test "mem_peak is never below a mem_mapped read before it, with tasks mapping at
     n
   }
   expect(bad) == 0
+}
+
+// std/debug's profile route as a property test (decision 0764 stage E; it
+// replaces internal/stdtest/debugfuzz_test.go): random query strings
+// (escapes, '+', signs, repeated and near miss keys, ';', bad escapes,
+// long and non-ASCII digits) on GET /profile?... The profile's length is
+// the first sleep the handler asks for, and it must be what Go's net/http
+// reads (url.ParseQuery's first value of "seconds", then strconv.ParseInt
+// base 10, 30 when that fails) clamped to 1 to 300 seconds; the model
+// below writes those rules out. A request auth refuses is 403 with no
+// sleep.
+
+/// A hex digit's value, -1 for any other byte.
+fn hex_digit(c: Int) -> Int {
+  if c >= 48 && c <= 57 { c - 48 } else if c >= 65 && c <= 70 { c - 55 } else if c >= 97 && c <= 102 { c - 87 } else { -1 }
+}
+
+/// url.QueryUnescape: %XX is a byte, '+' a space; None on a bad escape.
+fn query_unescape(s: Str) -> Bytes? {
+  let b = s.bytes()
+  var out = BytesBuilder.new()
+  var i = 0
+  while i < b.len() {
+    let c = Int(b[i])
+    if c == 37 {
+      if i + 2 >= b.len() { return None }
+      let h = hex_digit(Int(b[i + 1]))
+      let l = hex_digit(Int(b[i + 2]))
+      if h < 0 || l < 0 { return None }
+      out.write_byte(UInt8(h * 16 + l))
+      i += 3
+    } else {
+      out.write_byte(if c == 43 { UInt8(32) } else { b[i] })
+      i += 1
+    }
+  }
+  Some(out.freeze())
+}
+
+/// strconv.ParseInt(s, 10, 64): an optional sign, then one or more ASCII
+/// digits, in range; None otherwise.
+fn parse_int10(b: Bytes) -> Int? {
+  var i = 0
+  var neg = false
+  if b.len() > 0 && (b[0] == 43 || b[0] == 45) {
+    neg = b[0] == 45
+    i = 1
+  }
+  if i == b.len() { return None }
+  for k in i..b.len() {
+    if b[k] < 48 || b[k] > 57 { return None }
+  }
+  // past leading zeros, compare the digits with the range's ends as text
+  while i < b.len() - 1 && b[i] == 48 { i += 1 }
+  let digits = b[i..b.len()].to_str().or_fault("ascii")
+  let limit = if neg { "9223372036854775808" } else { "9223372036854775807" }
+  if digits.len() > 19 || (digits.len() == 19 && digits > limit) { return None }
+  if neg && digits == limit { return Some(Int.min) }
+  var n = 0
+  for c in digits.bytes() { n = n * 10 + (Int(c) - 48) }
+  Some(if neg { -n } else { n })
+}
+
+/// The profile's seconds Go's net/http reads from raw, clamped as
+/// std/debug clamps them.
+fn want_seconds(raw: Str) -> Int {
+  var first: Bytes? = None
+  for part in raw.split("&") {
+    // url.ParseQuery: a part with ';' is an error and skipped, as is an
+    // empty part or one whose key or value does not unescape
+    if part.contains(";") || part == "" { continue }
+    let (k, v) = part.cut("=") ?? (part, "")
+    match (query_unescape(k), query_unescape(v)) {
+      (Some(key), Some(value)) => if first == None && key == "seconds".bytes() { first = Some(value) }
+      _ => {}
+    }
+  }
+  let n = parse_int10(first ?? "".bytes()) ?? 30
+  n.max(1).min(300)
+}
+
+/// A random value for a query parameter, raw (as it goes on the wire).
+fn fuzz_value(g: testing.Gen) -> Str {
+  let pool = ["", "0", "1", "5", "30", "299", "300", "301", "-1", "-0", "+5", "+", "-", "007", "1e2", "0x10",
+    "1_0", "5.0", "5.", " 5", "5 ", "%205", "5%20", "+5+", "%2B5", "%2D3", "%35", "%3", "%zz", "5%", "abc", "9223372036854775807",
+    "9223372036854775808", "-9223372036854775808", "99999999999999999999999", "%D9%A3", "\u{663}", "%00", "5%005", "\u{ff11}"]
+  match g.int_in(0, 3) {
+    0 => "${g.int_in(-200, 499)}"
+    1 => g.pick(pool) + g.pick(pool)
+    _ => g.pick(pool)
+  }
+}
+
+/// A random raw query naming seconds and hz zero or more times.
+fn fuzz_query(g: testing.Gen) -> Str {
+  let keys = ["seconds", "seconds", "seconds", "hz", "hz", "Seconds", "second", "secondss", "sec%6Fnds", "seconds%00",
+    "seconds+", "%73econds", "x", "", "seconds[]"]
+  let seps = ["&", "&", "&", ";", "&&"]
+  var q = ""
+  for i in 0..g.int_in(0, 4) {
+    let k = g.pick(keys)
+    let part = match g.int_in(0, 5) {
+      0 => k
+      1 => k + "="
+      _ => k + "=" + fuzz_value(g)
+    }
+    q = if i == 0 { part } else { q + g.pick(seps) + part }
+  }
+  q
+}
+
+test "the model reads seconds as Go's net/http does" {
+  expect(want_seconds("seconds=5")) == 5
+  expect(want_seconds("seconds=5&seconds=7")) == 5
+  expect(want_seconds("sec%6Fnds=%35")) == 5
+  expect(want_seconds("seconds=+5")) == 30   // "+" is a space in a query
+  expect(want_seconds("seconds=%2B5")) == 5
+  expect(want_seconds("seconds=5;x")) == 30
+  expect(want_seconds("seconds=%zz&seconds=9")) == 9
+  expect(want_seconds("seconds=-0")) == 1
+  expect(want_seconds("seconds=9223372036854775808")) == 30
+  expect(want_seconds("seconds=-9223372036854775808")) == 1
+  expect(want_seconds("seconds=007")) == 7
+  expect(want_seconds("seconds=1_0")) == 30
+  expect(want_seconds("seconds=%D9%A3")) == 30
+  expect(want_seconds("seconds=5&&hz=3")) == 5
+  expect(want_seconds("seconds")) == 30
+  expect(want_seconds("seconds=1000")) == 300
+}
+
+test "debug's profile route reads seconds as Go's net/http does" for g: testing.Gen {
+  let q = fuzz_query(g)
+  let auth = !g.chance(12)
+  let r = router(os.clock, fn(_r) { auth })
+  let before = os.clock.sleeps().len()
+  let got = r.call(http.new_request("GET", "/profile?" + q)).status
+  let s = os.clock.sleeps()
+  let slept = if s.len() > before { s[before].millis() / 1000 } else { 0 }
+  let (status, secs) = if auth { (200, want_seconds(q)) } else { (403, 0) }
+  expect("${q.quote()} ${got} ${slept}") == "${q.quote()} ${status} ${secs}"
 }
