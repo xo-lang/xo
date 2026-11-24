@@ -1,0 +1,61 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): loop versioning
+// (decision 0758 stage 1, the optional pass version_loops, task #713).
+// An inner loop indexing b with a's index is copied under b.len() >=
+// a.len(): in the copy the two loads have no bounds check between them.
+// passes: +version_loops
+
+fn first_diff(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
+  // arm64: "ldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n\tldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n"
+  var total = 0
+  for r in 0..rounds {
+    let b = bs[r % bs.len()]
+    var i = 0
+    while i < a.len() && a[i] == b[i] {
+      i += 1
+    }
+    total += i
+  }
+  total
+}
+
+/// first_diff's loop inlined into a caller: every instruction of the
+/// inlined body lands on the call's landing pad, which is outside the
+/// loop and shared by both copies (veckern's first_diff inlined in main).
+fn diffs_inlined(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
+  // arm64: "ldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n\tldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n"
+  // a list it owns, released if the call faults: the call gets a landing
+  // pad, as veckern's main does around its kernels
+  var own: List[Bytes] = []
+  for x in bs {
+    own.push(x)
+  }
+  let t = diff_total(a, own, rounds)
+  // enough work of its own that main does not inline it
+  var w = 0
+  for x in bs {
+    for k in 0..x.len() {
+      w = w * 31 + Int(x[k]) + rounds
+    }
+  }
+  t + w % 1000
+}
+
+fn diff_total(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
+  var total = 0
+  for r in 0..rounds {
+    let b = bs[r % bs.len()]
+    var i = 0
+    while i < a.len() && a[i] == b[i] {
+      i += 1
+    }
+    total += i
+  }
+  total
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 27
+  os.stdio.println("${first_diff(b"abcdef", [b"abcxyz", b"abcdef", b"zz"], n)}")
+  os.stdio.println("${diffs_inlined(b"abcdef", [b"abcxyz", b"zz"], n)}")
+  os.stdio.println("${diffs_inlined(b"xyz", [b"xyq"], n + 1)}")
+}

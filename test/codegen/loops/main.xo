@@ -90,11 +90,29 @@ fn probes(var b: BytesBuilder, ds: List[Int], cur: Int, mask: Int, lim: Int, max
   best
 }
 
+// Two Bytes read in an inner loop (task #713): a's and b's lengths and
+// a's data address took hoist_invariants' old budget of 4, so b's data
+// address (b is let in the outer body) was made in every iteration before
+// its ldrb; with arm64's budget of 8 it is made once per outer step.
+fn first_diff(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
+  // arm64: "ldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]" -"#16\n(?:[^\n]*:\n)*\tldrb w"
+  var total = 0
+  for r in 0..rounds {
+    let b = bs[r % bs.len()]
+    var i = 0
+    while i < a.len() && a[i] == b[i] {
+      i += 1
+    }
+    total += i
+  }
+  total
+}
+
 fn main(os: Os) {
   let n = os.env.args().len() + 27
   var bb = BytesBuilder.new()
   for i in 0..n {
     bb.write_byte(UInt8.wrapping_from(i / 3))
   }
-  os.stdio.println("${collatz(n)} ${latch_call(n)} ${byte_runs(bb, n)} ${probes(bb, [1, 2, 3, 4, 5, 6, 7, 8], n - 1, 31, n, 20, 9)}")
+  os.stdio.println("${collatz(n)} ${latch_call(n)} ${byte_runs(bb, n)} ${probes(bb, [1, 2, 3, 4, 5, 6, 7, 8], n - 1, 31, n, 20, 9)} ${first_diff(b"abcdef", [b"abcxyz", b"abcdef", b"zz"], n)}")
 }

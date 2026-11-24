@@ -1,0 +1,268 @@
+// loop_plans (loopplan.xo, decision 0758 stage 2): the plans of the
+// veckern kernels' loop shapes, built by hand, and the loops that stay
+// scalar with the reason.
+
+/// The types the tests use.
+struct LTypes {
+  it: Int
+  bt: Int
+  ft: Int
+  lt: Int
+}
+
+fn ltypes(var m: Module) -> LTypes {
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let ft = m.intern(SType{kind: Kind.Float, name: "Float"})
+  let lt = m.intern(SType{kind: Kind.List, name: "List[Int]", elems: [it]})
+  LTypes{it: it, bt: bt, ft: ft, lt: lt}
+}
+
+/// f(xs) = for x in xs { s = s.wrapping_add(x) } (veckern sum_wrap); the
+/// module and the reduction's parameter.
+fn sum_wrap_loop() -> (Module, Int) {
+  var m = Module{}
+  let t = ltypes(m)
+  let fi = m.new_func("f", [t.lt], [t.it])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let n = f.add(0, Op.Call, t.it, Aux.S(s: "list.len"), [xs])
+  let z0 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let z1 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, t.it)
+  let s = f.add_param(h, t.it)
+  let _j0 = f.jump(0, h, [z0, z1])
+  let lt = f.add(h, Op.Lt, t.bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let x = f.add(body, Op.Call, t.it, Aux.S(s: "list.index"), [xs, i])
+  let c0 = f.add(body, Op.Const, t.it, Aux.I(n: 0), [])
+  let s2 = f.add(body, Op.Call, t.it, Aux.S(s: "rt.int_wrap"), [c0, s, x])
+  let one = f.add(body, Op.Const, t.it, Aux.I(n: 1), [])
+  let i1 = f.add(body, Op.Add, t.it, Aux.None, [i, one])
+  let _j1 = f.jump(body, h, [i1, s2])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
+  m.funcs[fi] = f
+  (m, s)
+}
+
+test "a wrapping sum over a List[Int] is planned: one load, a wrapping_add reduction, 2 lanes" {
+  let (m, s) = sum_wrap_loop()
+  let f = m.funcs[0]
+  let ps = loop_plans(f, m.types)
+  expect(ps.len()) == 1
+  let p = ps[0]
+  expect(p.why) == ""
+  expect(p.step) == 1
+  expect(p.vf) == 2
+  expect(p.refs.len()) == 1
+  expect(p.refs[0].store) == false
+  expect(p.refs[0].offset) == 0
+  expect(p.refs[0].bytes) == 8
+  expect(p.refs[0].checked) == false
+  expect(p.reds.len()) == 1
+  expect(p.reds[0].param) == s
+  expect(red_name(p.reds[0].op)) == "wrapping_add"
+  expect(p.checks.is_empty()) == true
+  expect(p.overflow.is_empty()) == true
+  let txt = plan_text(f, m.types, p)
+  expect(txt.contains("vf 2, tail scalar")) == true
+  expect(txt.contains("reduce v${s} wrapping_add")) == true
+}
+
+/// f(xs) = for x in xs { if x CMP m { m = x } } (veckern max_int with
+/// Gt): the compare's op, and which side takes x.
+fn minmax_loop(cmp: Op) -> Module {
+  var m = Module{}
+  let t = ltypes(m)
+  let fi = m.new_func("f", [t.lt], [t.it])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let n = f.add(0, Op.Call, t.it, Aux.S(s: "list.len"), [xs])
+  let z0 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let z1 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, t.it)
+  let mx = f.add_param(h, t.it)
+  let _j0 = f.jump(0, h, [z0, z1])
+  let lt = f.add(h, Op.Lt, t.bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let x = f.add(body, Op.Call, t.it, Aux.S(s: "list.index"), [xs, i])
+  let c = f.add(body, Op.Gt, t.bt, Aux.None, [x, mx])
+  f.values[c].op = cmp
+  let yb = f.new_block()
+  let nb = f.new_block()
+  let _b2 = f.branch(body, c, yb, nb)
+  let j = f.new_block()
+  let mm = f.add_param(j, t.it)
+  let _u1 = f.add(yb, Op.Tuple, -1, Aux.None, [])
+  let _j1 = f.jump(yb, j, [x])
+  let _u2 = f.add(nb, Op.Tuple, -1, Aux.None, [])
+  let _j2 = f.jump(nb, j, [mx])
+  let one = f.add(j, Op.Const, t.it, Aux.I(n: 1), [])
+  let i1 = f.add(j, Op.Add, t.it, Aux.None, [i, one])
+  let _j3 = f.jump(j, h, [i1, mm])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [mx])
+  m.funcs[fi] = f
+  m
+}
+
+test "if x > m { m = x } is a max reduction, if x < m a min, its branch allowed" {
+  let mg = minmax_loop(Op.Gt)
+  let pg = loop_plans(mg.funcs[0], mg.types)
+  expect(pg.len()) == 1
+  expect(pg[0].why) == ""
+  expect(pg[0].reds.len()) == 1
+  expect(red_name(pg[0].reds[0].op)) == "max"
+  let ml = minmax_loop(Op.Lt)
+  let pl = loop_plans(ml.funcs[0], ml.types)
+  expect(pl[0].why) == ""
+  expect(red_name(pl[0].reds[0].op)) == "min"
+}
+
+/// f(xs, ys) = for i in 0..xs.len() { ys[i] = ys[i OFF] + k * xs[i] }
+/// (veckern axpy_int), every element access, the multiply and the add
+/// checked; with call set, the body also calls it.
+fn axpy_loop(off: Int, call: Str) -> (Module, Int, Int, Int) {
+  var m = Module{}
+  let t = ltypes(m)
+  let fi = m.new_func("f", [t.lt, t.lt, t.it], [t.lt])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let ys0 = f.blocks[0].params[1]
+  let k = f.blocks[0].params[2]
+  let n = f.add(0, Op.Call, t.it, Aux.S(s: "list.len"), [xs])
+  let z0 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, t.it)
+  let ys = f.add_param(h, t.lt)
+  let _j0 = f.jump(0, h, [z0, ys0])
+  let lt = f.add(h, Op.Lt, t.bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  var at = i
+  if off != 0 {
+    let c = f.add(body, Op.Const, t.it, Aux.I(n: off), [])
+    at = f.add(body, Op.Add, t.it, Aux.None, [i, c])
+  }
+  let a = f.add(body, Op.Call, t.it, Aux.S(s: "list.index"), [ys, at])
+  f.set_pos(a, "main.xo:3:15")
+  let b = f.add(body, Op.Call, t.it, Aux.S(s: "list.index"), [xs, i])
+  f.set_pos(b, "main.xo:3:27")
+  let kb = f.add(body, Op.Mul, t.it, Aux.None, [k, b])
+  f.set_pos(kb, "main.xo:3:23")
+  let sum = f.add(body, Op.Add, t.it, Aux.None, [a, kb])
+  f.set_pos(sum, "main.xo:3:15")
+  if !call.is_empty() {
+    let _c = f.add(body, Op.Call, -1, Aux.S(s: call), [])
+  }
+  let ys2 = f.add(body, Op.Call, t.lt, Aux.S(s: "list.set"), [ys, i, sum])
+  f.set_pos(ys2, "main.xo:3:7")
+  let one = f.add(body, Op.Const, t.it, Aux.I(n: 1), [])
+  let i1 = f.add(body, Op.Add, t.it, Aux.None, [i, one])
+  let _j1 = f.jump(body, h, [i1, ys2])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [ys])
+  m.funcs[fi] = f
+  (m, ys, kb, sum)
+}
+
+test "an in place update ys[i] = ys[i] + k * xs[i] is planned with its checks and its overflow" {
+  let (m, ys, kb, sum) = axpy_loop(0, "")
+  let f = m.funcs[0]
+  let ps = loop_plans(f, m.types)
+  expect(ps.len()) == 1
+  let p = ps[0]
+  expect(p.why) == ""
+  expect(p.updated) == [ys]
+  expect(p.refs.len()) == 3
+  var stores = 0
+  for r in p.refs {
+    expect(r.checked) == true
+    if r.store {
+      stores += 1
+    }
+  }
+  expect(stores) == 1
+  // xs's and ys's lengths, and ys held once
+  expect(p.checks.len()) == 3
+  expect(p.checks[p.checks.len() - 1].contains("held once")) == true
+  expect(p.overflow) == [kb, sum]
+}
+
+test "a load of ys[i + 1] after the store of ys[i] keeps the loop scalar (a dependence)" {
+  let (m, _, _, _) = axpy_loop(1, "")
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps.len()) == 1
+  expect(ps[0].why.contains("a dependence across trips")) == true
+}
+
+test "a call in the body keeps the loop scalar, naming the callee" {
+  let (m, _, _, _) = axpy_loop(0, "g")
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps[0].why.ends_with("a call to g")) == true
+}
+
+test "a Float sum keeps its order: scalar (decision 0287)" {
+  var m = Module{}
+  let t = ltypes(m)
+  let fl = m.intern(SType{kind: Kind.List, name: "List[Float]", elems: [t.ft]})
+  let fi = m.new_func("f", [fl], [t.ft])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let n = f.add(0, Op.Call, t.it, Aux.S(s: "list.len"), [xs])
+  let z0 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let z1 = f.add(0, Op.Const, t.ft, Aux.F(f: 0.0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, t.it)
+  let s = f.add_param(h, t.ft)
+  let _j0 = f.jump(0, h, [z0, z1])
+  let lt = f.add(h, Op.Lt, t.bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let x = f.add(body, Op.Call, t.ft, Aux.S(s: "list.index"), [xs, i])
+  let s2 = f.add(body, Op.Add, t.ft, Aux.None, [s, x])
+  let one = f.add(body, Op.Const, t.it, Aux.I(n: 1), [])
+  let i1 = f.add(body, Op.Add, t.it, Aux.None, [i, one])
+  let _j1 = f.jump(body, h, [i1, s2])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
+  m.funcs[fi] = f
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps.len()) == 1
+  expect(ps[0].why.contains("Float reduction")) == true
+}
+
+test "a function with no loop has no plans" {
+  var m = Module{}
+  let t = ltypes(m)
+  let fi = m.new_func("f", [t.it], [t.it])
+  var f = m.funcs[fi]
+  let x = f.blocks[0].params[0]
+  let _r = f.add(0, Op.Return, -1, Aux.None, [x])
+  m.funcs[fi] = f
+  expect(loop_plans(m.funcs[0], m.types).len()) == 0
+}
+
+test "an inlined body's i + 1 has its caller's landing pad and no test: planned; one with a source position is not" {
+  // instruction selection tests an Int add for overflow by its source
+  // position only (arm64 add_sub); veckern's kernels inlined in main
+  // had every loop scalar as "i's step can overflow" before
+  var (m, _s) = sum_wrap_loop()
+  var f = m.funcs[0]
+  var k = -1
+  for (j, x) in f.values.indexed() {
+    if x.op == Op.Add {
+      k = j
+    }
+  }
+  expect(k >= 0) == true
+  f.values[k].pi = pack_pi(3, -1)
+  expect(loop_plans(f, m.types)[0].why) == ""
+  f.values[k].lp = pack_lp(1, 7)
+  expect(loop_plans(f, m.types)[0].why) == "i's step can overflow"
+}

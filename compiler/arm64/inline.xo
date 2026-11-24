@@ -152,7 +152,7 @@ fn inline_builtin(n: Str) -> Bool {
 }
 
 fn inline_intrinsic(n: Str) -> Bool {
-  n is "rt.prefetch" | "rt.static_word" | "rt.mem_copy" | "rt.mem_copy_block" | "rt.mem_load" | "rt.mem_store" | "rt.int_wrap" | "rt.u64_divc" | "rt.slot_load" | "rt.slot_store" | "rt.slot_swap" | "rt.slot_cas" | "rt.slot_add" | "rt.fence" | "rt.spin_hint" | "rt.preempt_poll" | "rt.ct_barrier" | "rt.u64_adc" | "rt.u64_adc_carry" | "rt.u64_carry" | "rt.u64_borrow" | "rt.rl_empty" | "rt.h_zero" ||
+  n is "rt.vloop_iv" | "rt.vloop_add" | "rt.vloop_and" | "rt.vloop_or" | "rt.vloop_xor" | "rt.vloop_min" | "rt.vloop_max" | "rt.prefetch" | "rt.static_word" | "rt.mem_copy" | "rt.mem_copy_block" | "rt.mem_load" | "rt.mem_store" | "rt.int_wrap" | "rt.u64_divc" | "rt.slot_load" | "rt.slot_store" | "rt.slot_swap" | "rt.slot_cas" | "rt.slot_add" | "rt.fence" | "rt.spin_hint" | "rt.preempt_poll" | "rt.ct_barrier" | "rt.u64_adc" | "rt.u64_adc_carry" | "rt.u64_carry" | "rt.u64_borrow" | "rt.rl_empty" | "rt.h_zero" ||
     // instructions alone too (calls.xo; 2026-10-25: missing, a function
     // calling one counted as a non-leaf and paid for its constants, as
     // DS-1 found for unicode in_ranges' rt.bytes_word); internal/repotest
@@ -908,6 +908,13 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
     // only it reaches: join them, so a loop body's loads are one
     // block for cluster_mem
     let _k = ssa.merge_straight(f, m, block_calls_inline(f))
+  }
+  // decision 0758 stage 1: a loop whose index is under one Str's length
+  // and indexes another gets a copy under `b.len() >= a.len()`
+  // (version.xo), before cse joins the lengths the guard and the loop
+  // take
+  if m.goarch == "arm64" && m.passes_on.contains("version_loops") && version_loops(f) {
+    ch = true
   }
   // an inlined body repeats its caller's arithmetic (j + 1 tested,
   // then indexed with): computed once

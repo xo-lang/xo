@@ -1,0 +1,758 @@
+// The loop analysis of the vectorizer (decision 0758 stage 2, task #713):
+// for each innermost loop of a function, after inlining, a plan the
+// lowering of stages 3 to 6 reads, or why the loop stays scalar. It
+// changes nothing; XO_DUMP_FN prints the plans beside the function's IR
+// (`== loops`, compiler/arm64 irdump.xo).
+//
+// A loop is planned when:
+// - it is innermost, with one way in and one back edge;
+// - its header tests `i < n` or `i <= n` of a header parameter i that
+//   steps by a constant in the loop and cannot overflow, n made before
+//   the loop;
+// - every other header parameter is a reduction (Int wrapping add, a
+//   checked add, and, or, xor, min, max; never Float, whose order is kept,
+//   decision 0287) or a List or Bytes the loop updates in place;
+// - its body only computes (no calls but element loads and stores,
+//   rt.int_wrap and lengths, no division, no reference counting), and
+//   branches only for a min or max reduction or a landing check;
+// - every element it reads or writes is at i + c, and a stored container
+//   is read only at the element it is stored at (no dependence across
+//   trips: Xo values do not alias, decision 0322).
+//
+// The plan holds the lanes in 128 bits (vf, from the widest element),
+// the runtime checks before the vector loop (lengths that let the bounds
+// checks go, an in place update's single owner), and the checked Int
+// operations (overflow) that only stage 6 may put in a vector body. The
+// trips left over (trips % vf) run in the scalar loop, which is kept.
+
+/// A reduction's operation.
+pub enum RedOp {
+  /// Int.wrapping_add, or an add that cannot overflow.
+  WrapAdd
+  /// A checked Int add (faults on overflow: stage 6).
+  Add
+  And
+  Or
+  Xor
+  Min
+  Max
+}
+
+/// A header parameter folded once a trip: param op= elem.
+pub struct LoopRed {
+  pub param: Int
+  pub op: RedOp
+  /// The value folded in each trip.
+  pub elem: Int
+}
+
+/// An element load (`list.index`, `bytes.index`) or store (`list.set`,
+/// `bytes.set`) at i + offset.
+pub struct LoopRef {
+  pub call: Int
+  /// The container: made before the loop, or a header parameter the loop
+  /// updates.
+  pub list: Int
+  pub offset: Int
+  /// The element's size.
+  pub bytes: Int
+  pub store: Bool
+  /// It checks its bounds (a fault or a landing check).
+  pub checked: Bool
+}
+
+/// The plan of one loop (see the top of the file).
+pub struct LoopPlan {
+  pub header: Int
+  pub blocks: List[Int] = []
+  /// The induction variable (a header parameter), its start (a value
+  /// passed into the loop), step and bound.
+  pub iv: Int = -1
+  pub start: Int = -1
+  pub step: Int = 0
+  pub bound: Int = -1
+  /// Whether the header tests i <= bound (else i < bound).
+  pub inclusive: Bool = false
+  pub refs: List[LoopRef] = []
+  pub reds: List[LoopRed] = []
+  /// The header parameters the loop updates in place (stores).
+  pub updated: List[Int] = []
+  /// Lanes in 128 bits.
+  pub vf: Int = 0
+  pub checks: List[Str] = []
+  /// Checked Int operations other than the bounds checks (stage 6).
+  pub overflow: List[Int] = []
+  /// Why the loop stays scalar ("" when planned).
+  pub why: Str = ""
+}
+
+/// The plans of f's innermost loops, in header order; types are the
+/// module's.
+pub fn loop_plans(f: Func, types: List[SType]) -> List[LoopPlan] {
+  if f.blocks.is_empty() {
+    return []
+  }
+  let idom = dominators(f)
+  let n = f.blocks.len()
+  // each header's back edges and body
+  var heads: List[Int] = []
+  var bodies: List[List[Bool]] = []
+  var latches: List[List[Int]] = []
+  for h in 0..n {
+    if idom[h] < 0 {
+      continue
+    }
+    var back: List[Int] = []
+    for e in f.blocks[h].preds {
+      let t = f.edges[e].from
+      if t >= 0 && idom[t] >= 0 && dominates(idom, h, t) {
+        back.push(e)
+      }
+    }
+    if back.is_empty() {
+      continue
+    }
+    var body: List[Bool] = []
+    for _ in 0..n {
+      body.push(false)
+    }
+    body[h] = true
+    var work: List[Int] = []
+    for e in back {
+      let t = f.edges[e].from
+      if !body[t] {
+        body[t] = true
+        work.push(t)
+      }
+    }
+    while !work.is_empty() {
+      let b = work.pop() ?? -1
+      for e in f.blocks[b].preds {
+        let p = f.edges[e].from
+        if p >= 0 && idom[p] >= 0 && !body[p] {
+          body[p] = true
+          work.push(p)
+        }
+      }
+    }
+    heads.push(h)
+    bodies.push(body)
+    latches.push(back)
+  }
+  var out: List[LoopPlan] = []
+  for (k, h) in heads.indexed() {
+    // innermost: no other header in the body
+    var inner = true
+    for h2 in heads {
+      if h2 != h && bodies[k][h2] {
+        inner = false
+      }
+    }
+    if inner {
+      out.push(plan_loop(f, types, h, bodies[k], latches[k]))
+    }
+  }
+  out
+}
+
+fn in_loop(body: List[Bool], b: Int) -> Bool {
+  b >= 0 && b < body.len() && body[b]
+}
+
+/// Whether value v can fault: a source position or a landing check.
+fn checks_v(x: Value) -> Bool {
+  has_pos(x.lp) || pad_of(x.pi) >= 0
+}
+
+/// Whether Int arithmetic x tests for overflow: a source position only,
+/// as instruction selection decides (an inlined body's add has its
+/// caller's landing pad and no test; veckern's kernels inlined in main)
+fn arith_checked(x: Value) -> Bool {
+  has_pos(x.lp)
+}
+
+/// The size of a value of type t (8 for a word, 0 for a type no lane
+/// holds).
+fn lane_bytes(types: List[SType], t: Int) -> Int {
+  if t < 0 || t >= types.len() {
+    return 0
+  }
+  let st = types[t]
+  if st.kind == Kind.Int {
+    return if st.bits == 0 { 8 } else { (st.bits + 7) / 8 }
+  }
+  if st.kind == Kind.Float {
+    return if st.bits == 32 { 4 } else { 8 }
+  }
+  if st.kind == Kind.Bool {
+    return 1
+  }
+  0
+}
+
+fn is_float(types: List[SType], t: Int) -> Bool {
+  t >= 0 && t < types.len() && types[t].kind == Kind.Float
+}
+
+/// A planned loop's plan, or why it stays scalar (plan_loop's checks, in
+/// the order of the top of the file).
+fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[Int]) -> LoopPlan {
+  var p = LoopPlan{header: h}
+  for (b, inb) in body.indexed() {
+    if inb {
+      p.blocks.push(b)
+    }
+  }
+  if back.len() != 1 {
+    p.why = "${back.len()} back edges"
+    return p
+  }
+  let latch = back[0]
+  let hb = f.blocks[h]
+  var entry = -1
+  for e in hb.preds {
+    if e != latch {
+      if entry >= 0 {
+        p.why = "more than one way in"
+        return p
+      }
+      entry = e
+    }
+  }
+  if entry < 0 {
+    p.why = "no way in"
+    return p
+  }
+  // the header's test
+  let t = f.term(h)
+  if t < 0 || f.values[t].op != Op.Branch || succ_n(f.values[t]) != 2 || f.values[t].args.len() != 1 {
+    p.why = "the header does not branch"
+    return p
+  }
+  let tv = f.values[t]
+  let yes = f.edges[succ(tv, 0)].to
+  let no = f.edges[succ(tv, 1)].to
+  if !in_loop(body, yes) || in_loop(body, no) {
+    p.why = "the header's test does not leave the loop when false"
+    return p
+  }
+  let cmp = f.arg(tv.args, 0)
+  let cv = f.values[cmp]
+  if (cv.op != Op.Lt && cv.op != Op.Le) || cv.args.len() != 2 || block_of(cv.tb) != h {
+    p.why = "the header tests no i < n"
+    return p
+  }
+  let iv = f.arg(cv.args, 0)
+  let pi = hb.params.index_of(iv) ?? -1
+  if pi < 0 {
+    p.why = "the header's test is not of a header parameter"
+    return p
+  }
+  let bound = f.arg(cv.args, 1)
+  if in_loop(body, block_of(f.values[bound].tb)) {
+    p.why = "the bound v${bound} is made in the loop"
+    return p
+  }
+  p.iv = iv
+  p.inclusive = cv.op == Op.Le
+  p.bound = bound
+  p.start = f.edges[entry].args[pi]
+  let stepv = f.edges[latch].args[pi]
+  let sx = f.values[stepv]
+  if sx.op != Op.Add || sx.args.len() != 2 || f.arg(sx.args, 0) != iv {
+    p.why = "i does not step by a constant"
+    return p
+  }
+  p.step = match const_word(f, f.arg(sx.args, 1)) {
+    Some(c) => c
+    None => {
+      p.why = "i does not step by a constant"
+      return p
+    }
+  }
+  if arith_checked(sx) {
+    p.why = "i's step can overflow"
+    return p
+  }
+  if p.step != 1 {
+    p.why = "a step of ${p.step}"
+    return p
+  }
+  // the other header parameters, and the branches a min or max uses
+  var red_branches: List[Int] = []
+  for (k, hp) in hb.params.indexed() {
+    if k == pi {
+      continue
+    }
+    let tk = ty_of(f.values[hp].tb)
+    if tk >= 0 && tk < types.len() && (types[tk].kind == Kind.List || types[tk].kind == Kind.Str) {
+      p.updated.push(hp)
+      continue
+    }
+    if is_float(types, tk) {
+      p.why = "a Float reduction v${hp} keeps its order (decision 0287)"
+      return p
+    }
+    match red_of(f, body, hp, f.edges[latch].args[k]) {
+      Some((op, elem, br)) => {
+        p.reds.push(LoopRed{param: hp, op: op, elem: elem})
+        if br >= 0 {
+          red_branches.push(br)
+        }
+      }
+      None => {
+        p.why = "v${hp} is not a reduction"
+        return p
+      }
+    }
+  }
+  // the body's values
+  var bytes = 0
+  for b in p.blocks {
+    for v in f.blocks[b].instrs {
+      let x = f.values[v]
+      let why = body_value(f, types, v, x, t, red_branches)
+      if !why.is_empty() {
+        p.why = why
+        return p
+      }
+      if x.op == Op.Call && (f.name_is(x, "list.index") || f.name_is(x, "bytes.index") || f.name_is(x, "list.set") || f.name_is(x, "bytes.set")) {
+        let store = f.name_is(x, "list.set") || f.name_is(x, "bytes.set")
+        let want = if store { 3 } else { 2 }
+        if x.args.len() != want {
+          p.why = "v${v}: ${f.name_of(x)} of ${x.args.len()} arguments"
+          return p
+        }
+        let l = f.arg(x.args, 0)
+        let off = match iv_offset(f, iv, f.arg(x.args, 1)) {
+          Some(o) => o
+          None => {
+            p.why = "v${v}: the index v${f.arg(x.args, 1)} is not i + c"
+            return p
+          }
+        }
+        let eb = lane_bytes(types, if store { ty_of(f.values[f.arg(x.args, 2)].tb) } else { ty_of(x.tb) })
+        if eb == 0 {
+          p.why = "v${v}: an element no lane holds"
+          return p
+        }
+        if eb > bytes {
+          bytes = eb
+        }
+        p.refs.push(LoopRef{call: v, list: l, offset: off, bytes: eb, store: store, checked: checks_v(x)})
+      }
+    }
+  }
+  // the containers: made before the loop, or updated in place
+  for r in p.refs {
+    let root = list_root(f, body, p.updated, r.list)
+    if root < 0 {
+      p.why = "v${r.call}: the container v${r.list} is made in the loop"
+      return p
+    }
+  }
+  for r in p.refs {
+    if !r.store {
+      continue
+    }
+    let root = list_root(f, body, p.updated, r.list)
+    if !p.updated.contains(root) {
+      p.why = "v${r.call}: a store into v${root}, which the loop does not pass on"
+      return p
+    }
+    for r2 in p.refs {
+      if !r2.store && list_root(f, body, p.updated, r2.list) == root && r2.offset != r.offset {
+        p.why = "v${r2.call} reads v${root} at i + ${r2.offset}, stored at i + ${r.offset} (a dependence across trips)"
+        return p
+      }
+    }
+  }
+  if bytes == 0 {
+    for rd in p.reds {
+      let eb = lane_bytes(types, ty_of(f.values[rd.param].tb))
+      if eb > bytes {
+        bytes = eb
+      }
+    }
+  }
+  if bytes == 0 {
+    bytes = 8
+  }
+  p.vf = 16 / bytes
+  // the runtime checks before the vector loop
+  let plus = if p.inclusive { 1 } else { 0 }
+  for r in p.refs {
+    if r.checked {
+      let root = list_root(f, body, p.updated, r.list)
+      let c = "len(v${root}) >= v${p.bound} + ${r.offset + plus}"
+      if !p.checks.contains(c) {
+        p.checks.push(c)
+      }
+    }
+  }
+  for u in p.updated {
+    p.checks.push("v${u} held once (updated in place, decision 0322)")
+  }
+  p.overflow = plan_overflow(f, types, p)
+  p
+}
+
+/// Why value v of the loop's body stays scalar, "" when it can be a lane
+/// operation (plan_loop). t is the header's branch.
+fn body_value(f: Func, types: List[SType], v: Int, x: Value, t: Int, red_branches: List[Int]) -> Str {
+  let o = x.op
+  if o == Op.Const || o == Op.Tuple || o == Op.Jump || o == Op.Param {
+    return ""
+  }
+  if o == Op.Div || o == Op.Rem {
+    return "v${v}: a division"
+  }
+  if o == Op.Add || o == Op.Sub || o == Op.Mul || o == Op.Neg {
+    // a checked Int one goes in plan.overflow (plan_overflow)
+    return ""
+  }
+  if o == Op.And || o == Op.Or || o == Op.Xor || o == Op.Not || o == Op.Shl || o == Op.Shr || o == Op.Eq || o == Op.Ne || o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge || o == Op.IntConv || o == Op.IntToFloat || o == Op.FloatToInt {
+    if arith_checked(x) {
+      return "v${v}: a ${op_name(o)} that can fault"
+    }
+    return ""
+  }
+  if o == Op.Call {
+    if f.name_is(x, "list.index") || f.name_is(x, "bytes.index") || f.name_is(x, "list.set") || f.name_is(x, "bytes.set") || f.name_is(x, "rt.landing") {
+      return ""
+    }
+    if f.name_is(x, "list.len") || f.name_is(x, "bytes.len") || f.name_is(x, "Str.len") {
+      return ""
+    }
+    if f.name_is(x, "rt.int_wrap") {
+      let code = if x.args.is_empty() { None } else { const_word(f, f.arg(x.args, 0)) }
+      return match code {
+        Some(c) => if c >= 0 && c <= 4 { "" } else { "v${v}: rt.int_wrap ${c}" }
+        None => "v${v}: rt.int_wrap of no constant operation"
+      }
+    }
+    return "v${v}: a call to ${f.name_of(x)}"
+  }
+  if o == Op.Branch {
+    if v == t || red_branches.contains(v) {
+      return ""
+    }
+    if x.args.len() == 1 {
+      let c = f.values[f.arg(x.args, 0)]
+      if c.op == Op.Call && f.name_is(c, "rt.landing") {
+        return ""
+      }
+    }
+    return "v${v}: a branch in the body"
+  }
+  if o == Op.Retain || o == Op.Release || o == Op.Drop || o == Op.Share || o == Op.ShareIn || o == Op.Reuse {
+    return "v${v}: reference counting in the body"
+  }
+  "v${v}: ${op_name(o)}"
+}
+
+/// The checked Int operations of the plan's body other than its loads and
+/// stores (stage 6 puts them in a vector body), in block order.
+pub fn plan_overflow(f: Func, types: List[SType], p: LoopPlan) -> List[Int] {
+  var out: List[Int] = []
+  for b in p.blocks {
+    for v in f.blocks[b].instrs {
+      let x = f.values[v]
+      if (x.op == Op.Add || x.op == Op.Sub || x.op == Op.Mul || x.op == Op.Neg) && arith_checked(x) && !is_float(types, ty_of(x.tb)) {
+        out.push(v)
+      }
+    }
+  }
+  out
+}
+
+/// c when index x is i + c (or i itself, c 0) with no overflow check.
+fn iv_offset(f: Func, iv: Int, x: Int) -> Int? {
+  if x == iv {
+    return Some(0)
+  }
+  let xv = f.values[x]
+  if xv.op == Op.Add && xv.args.len() == 2 && !arith_checked(xv) {
+    if f.arg(xv.args, 0) == iv {
+      return const_word(f, f.arg(xv.args, 1))
+    }
+    if f.arg(xv.args, 1) == iv {
+      return const_word(f, f.arg(xv.args, 0))
+    }
+  }
+  None
+}
+
+/// The container value l stands for: the header parameter of updated it
+/// comes from through the loop's stores, l itself when it is made before
+/// the loop, -1 when it is made in the loop some other way.
+fn list_root(f: Func, body: List[Bool], updated: List[Int], l0: Int) -> Int {
+  var l = l0
+  var n = 0
+  while n < 1000 {
+    if updated.contains(l) {
+      return l
+    }
+    let x = f.values[l]
+    if !in_loop(body, block_of(x.tb)) {
+      return l
+    }
+    if x.op == Op.Call && (f.name_is(x, "list.set") || f.name_is(x, "bytes.set")) && x.args.len() == 3 {
+      l = f.arg(x.args, 0)
+    } else {
+      return -1
+    }
+    n += 1
+  }
+  -1
+}
+
+/// The reduction a header parameter hp is, from the value the back edge
+/// passes it (a): its operation, the value folded in, and the branch a
+/// min or max chooses by (-1 for none).
+fn red_of(f: Func, body: List[Bool], hp: Int, a: Int) -> (RedOp, Int, Int)? {
+  let x = f.values[a]
+  if !in_loop(body, block_of(x.tb)) {
+    return None
+  }
+  if x.op == Op.Param {
+    return minmax_of(f, body, hp, a)
+  }
+  var op = RedOp.WrapAdd
+  var l = -1
+  var r = -1
+  if x.op == Op.Call && f.name_is(x, "rt.int_wrap") && x.args.len() == 3 && const_word(f, f.arg(x.args, 0)) == Some(0) {
+    l = f.arg(x.args, 1)
+    r = f.arg(x.args, 2)
+  } else if (x.op == Op.Add || x.op == Op.And || x.op == Op.Or || x.op == Op.Xor) && x.args.len() == 2 {
+    op = if x.op == Op.And {
+      RedOp.And
+    } else if x.op == Op.Or {
+      RedOp.Or
+    } else if x.op == Op.Xor {
+      RedOp.Xor
+    } else if arith_checked(x) {
+      RedOp.Add
+    } else {
+      RedOp.WrapAdd
+    }
+    l = f.arg(x.args, 0)
+    r = f.arg(x.args, 1)
+  } else {
+    return None
+  }
+  let elem = if l == hp { r } else if r == hp { l } else { -1 }
+  if elem < 0 || reads(f, body, elem, hp) || used_more(f, body, hp, [a]) {
+    return None
+  }
+  Some((op, elem, -1))
+}
+
+/// A min or max: a is a parameter of a block in the loop that two edges
+/// enter, from the two ways of a branch on a compare of hp and some e,
+/// one passing hp and the other e.
+fn minmax_of(f: Func, body: List[Bool], hp: Int, a: Int) -> (RedOp, Int, Int)? {
+  let j = block_of(f.values[a].tb)
+  let jb = f.blocks[j]
+  let k = jb.params.index_of(a) ?? -1
+  if k < 0 || jb.preds.len() != 2 {
+    return None
+  }
+  // for each way: the branch, which side, the value passed
+  var br = -1
+  var side_val: List[Int] = [-1, -1]
+  for e in jb.preds {
+    let (b, s) = match branch_side(f, e) {
+      Some(z) => z
+      None => return None
+    }
+    if br >= 0 && b != br {
+      return None
+    }
+    br = b
+    side_val[s] = f.edges[e].args[k]
+  }
+  if br < 0 || side_val[0] < 0 || side_val[1] < 0 {
+    return None
+  }
+  let bv = f.values[br]
+  let c = f.values[f.arg(bv.args, 0)]
+  if c.args.len() != 2 {
+    return None
+  }
+  let ca = f.arg(c.args, 0)
+  let cb = f.arg(c.args, 1)
+  let elem = if ca == hp { cb } else if cb == hp { ca } else { -1 }
+  if elem < 0 {
+    return None
+  }
+  let tt = side_val[0]
+  let ff = side_val[1]
+  if !((tt == hp && ff == elem) || (tt == elem && ff == hp)) {
+    return None
+  }
+  // a > b (or >=) taken picks the larger when tt is a
+  let greater = c.op == Op.Gt || c.op == Op.Ge
+  if !greater && c.op != Op.Lt && c.op != Op.Le {
+    return None
+  }
+  let picks_a = tt == ca
+  let op = if greater == picks_a { RedOp.Max } else { RedOp.Min }
+  let cmpv = f.arg(bv.args, 0)
+  if reads(f, body, elem, hp) || used_more(f, body, hp, [cmpv, f.edges[jb.preds[0]].args[k], f.edges[jb.preds[1]].args[k]]) {
+    return None
+  }
+  Some((op, elem, br))
+}
+
+/// The branch edge e comes from, directly or through a block of nothing
+/// but a jump (and units), and the branch's side (0 taken, 1 not).
+fn branch_side(f: Func, e: Int) -> (Int, Int)? {
+  let s = f.edges[e].from
+  let t = f.term(s)
+  if t < 0 {
+    return None
+  }
+  let tv = f.values[t]
+  if tv.op == Op.Branch && succ_n(tv) == 2 {
+    if succ(tv, 0) == e {
+      return Some((t, 0))
+    }
+    if succ(tv, 1) == e {
+      return Some((t, 1))
+    }
+    return None
+  }
+  if tv.op != Op.Jump {
+    return None
+  }
+  let sb = f.blocks[s]
+  if sb.preds.len() != 1 || !sb.params.is_empty() {
+    return None
+  }
+  for v in sb.instrs {
+    let o = f.values[v].op
+    if v != t && o != Op.Tuple && o != Op.Const {
+      return None
+    }
+  }
+  let pe = sb.preds[0]
+  let pt = f.term(f.edges[pe].from)
+  if pt < 0 {
+    return None
+  }
+  let pv = f.values[pt]
+  if pv.op != Op.Branch || succ_n(pv) != 2 {
+    return None
+  }
+  if succ(pv, 0) == pe {
+    return Some((pt, 0))
+  }
+  if succ(pv, 1) == pe {
+    return Some((pt, 1))
+  }
+  None
+}
+
+/// Whether value v, made in the loop, reads header parameter hp (through
+/// the loop's values).
+fn reads(f: Func, body: List[Bool], v: Int, hp: Int) -> Bool {
+  var seen: Map[Int, Bool] = {}
+  var work: List[Int] = [v]
+  while !work.is_empty() {
+    let x = work.pop() ?? -1
+    if x == hp {
+      return true
+    }
+    if seen.contains(x) {
+      continue
+    }
+    seen[x] = true
+    let xv = f.values[x]
+    if !in_loop(body, block_of(xv.tb)) || xv.op == Op.Param {
+      continue
+    }
+    let (sp, ep) = f.args_span(xv.args)
+    for ak in sp..ep {
+      work.push(f.argpool[ak])
+    }
+  }
+  false
+}
+
+/// Whether a value of the loop other than those of ok uses hp, or an
+/// edge in the loop passes it other than the ones ok names.
+fn used_more(f: Func, body: List[Bool], hp: Int, ok: List[Int]) -> Bool {
+  for (b, inb) in body.indexed() {
+    if !inb {
+      continue
+    }
+    for v in f.blocks[b].instrs {
+      if ok.contains(v) {
+        continue
+      }
+      let xv = f.values[v]
+      let (sp, ep) = f.args_span(xv.args)
+      for ak in sp..ep {
+        if f.argpool[ak] == hp {
+          return true
+        }
+      }
+      for s in 0..succ_n(xv) {
+        let e = succ(xv, s)
+        if in_loop(body, f.edges[e].to) && f.edges[e].to != block_of(f.values[hp].tb) {
+          for a in f.edges[e].args {
+            if a == hp && !ok.contains(hp) {
+              return true
+            }
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+/// The plan as text: one line, then its references, reductions, checks.
+pub fn plan_text(f: Func, types: List[SType], p: LoopPlan) -> Str {
+  var b = StrBuilder.new()
+  var bl: List[Str] = []
+  for x in p.blocks {
+    bl.push("b${x}")
+  }
+  b.write("loop b${p.header} (${bl.join(" ")})")
+  if !p.why.is_empty() {
+    b.write(": scalar: ${p.why}\n")
+    return b.freeze()
+  }
+  b.write(": i v${p.iv} from v${p.start} step ${p.step} ${if p.inclusive { "<=" } else { "<" }} v${p.bound}, vf ${p.vf}, tail scalar\n")
+  for r in p.refs {
+    b.write("  ${if r.store { "store" } else { "load" }} v${r.call} v${r.list}[i + ${r.offset}] ${r.bytes} bytes${if r.checked { " checked" } else { "" }}\n")
+  }
+  for r in p.reds {
+    b.write("  reduce v${r.param} ${red_name(r.op)} v${r.elem}\n")
+  }
+  for c in p.checks {
+    b.write("  check ${c}\n")
+  }
+  if !p.overflow.is_empty() {
+    var s: List[Str] = []
+    for v in p.overflow {
+      s.push("v${v}")
+    }
+    b.write("  overflow ${s.join(" ")} (stage 6)\n")
+  }
+  b.freeze()
+}
+
+pub fn red_name(o: RedOp) -> Str {
+  match o {
+    WrapAdd => "wrapping_add"
+    Add => "add"
+    And => "and"
+    Or => "or"
+    Xor => "xor"
+    Min => "min"
+    Max => "max"
+  }
+}

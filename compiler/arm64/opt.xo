@@ -2443,7 +2443,7 @@ fn pure_mnemonic(m: Str) -> Bool {
 /// pure_mnemonic whose one definition is its register's only one and
 /// whose every use is defined only outside the loop (or by an
 /// instruction already moved). Only from the loop's hot blocks, at most
-/// HOIST_MAX a loop (each lives across the loop: a register), and not
+/// hoist_max a loop (each lives across the loop: a register), and not
 /// in loops that call on their hot path (hoist_consts' rule). nbody's
 /// inner loop recomputed bs[i]'s address each step (2026-10-17,
 /// bench/results/amd64-vs-llvm-2026-10-17.md).
@@ -2528,21 +2528,22 @@ fn (var g: G) hoist_invariants() {
     }
     var hoisted: List[Inst] = []
     var outside: Map[Int, Bool] = {}
+    let hmax = g.hoist_max()
     var again = true
-    while again && hoisted.len() < HOIST_MAX {
+    while again && hoisted.len() < hmax {
       again = false
       for b in blocks {
-        if !body[b] || g.blocks[b].cold || g.blocks[b].faults || hoisted.len() >= HOIST_MAX {
+        if !body[b] || g.blocks[b].cold || g.blocks[b].faults || hoisted.len() >= hmax {
           continue
         }
         var out: List[Inst] = []
         var any = false
         for inst in g.blocks[b].insts {
-          if hoisted.len() < HOIST_MAX && g.hoistable(inst, body, ndef, defb, outside) {
+          if hoisted.len() < hmax && g.hoistable(inst, body, ndef, defb, outside) {
             // one this loop already hoisted, with the same text and uses,
             // is read in its place and leaves the budget alone (task #450:
             // two inlined BytesBuilder.at copies each unpacked the length
-            // and made the data address, four of HOIST_MAX's four)
+            // and made the data address, four of the old budget's four)
             let us = canon_regs(inst.us, same)
             var hit = -1
             for h in hoisted {
@@ -2710,7 +2711,12 @@ fn (g: G) mir_idoms(blocks: List[Int], preds: List[List[Int]]) -> List[Int] {
   idom
 }
 
-const HOIST_MAX = 4
+/// The most instructions hoist_invariants moves out of one loop: each
+/// lives in a register across it. arm64 has 31 general registers, room
+/// for 8 (task #713: first_diff's inner loop used 4 on a's and b's
+/// lengths and a's data address, and made b's address each step);
+/// x86-64 has 16, and keeps 4.
+fn (g: G) hoist_max() -> Int { if g.x86 { 4 } else { 8 } }
 
 /// Whether inst may move to the preheader of the loop body
 /// (hoist_invariants' rule).

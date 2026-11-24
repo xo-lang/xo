@@ -1,0 +1,11 @@
+exit 70
+--- stdout
+3 3 2943
+3 3 2943
+6 6 5976
+0 0 0
+0 0 0
+0 0 0
+2
+--- stderr
+fault: index 2 out of range for Bytes of length 2 at main.xo:18:32

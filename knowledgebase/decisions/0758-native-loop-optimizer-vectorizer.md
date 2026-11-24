@@ -178,6 +178,59 @@ Costs and how they are held:
   plain code only when the vectorizer matches or beats it on that path's
   own timing row.
 
+## Progress
+
+- Stage 1, 2026-11-24 (Xo Lang 1, task #713): hoist_invariants' budget
+  is 8 values a loop on arm64 (4 on x86-64, where registers are fewer;
+  opt.xo `hoist_max`), on by default. veckern first_diff's inner loop
+  spent the old 4 on a's and b's lengths and a's address, so b's data
+  address was made each iteration (test/codegen/loops first_diff).
+  Loop versioning is compiler/arm64/version.xo, the optional pass
+  `version_loops`: an inner loop that indexes a second Bytes with the
+  first's bounded index is copied under `b.len() >= a.len()`, and the
+  copy's index needs no bounds check (FACT_LE). It is off unless
+  `XO_PASSES=+version_loops` (this ADR's `XO_LOOPVEC=1` for stage 1)
+  until its host 1 `--ab` and the full suites; test/codegen/loopversion
+  pins the copy's loads, and internal/llvm golden loop_version_bytes
+  checks results and the fault position (its output with the pass on
+  was the same, run by hand 2026-11-24). Host 1 `xo bench --ab`
+  (2026-11-24, 4 rounds, A 44be0acd46 with the pass off, B the same tree
+  with it on): veckern first_diff wall_ms 766.6 to 388.7, B/A 0.507
+  (0.506 to 0.508). It turns on by default in its own push, after the
+  self build bar (2%) and the arm64 and llvm suites with it on.
+- Stage 2, 2026-11-24 (Xo Lang 1, task #713): the shared loop analysis
+  is compiler/ssa/loopplan.xo, `loop_plans(f, types)`: one plan per
+  innermost natural loop (induction variable, step, bound, every
+  element load and store with its offset and width, reductions
+  wrapping_add, add, and, or, xor, min and max, the checks the vector
+  entry needs, the checked arithmetic stage 6 handles) or the reason it
+  stays scalar (a call, a dependence across trips, a Float reduction
+  under decision 0287, an early exit). It changes no code yet; the IR
+  dump (`XO_DUMP_FN`) prints the plans under `== loops`. On veckern
+  with `XO_PASSES=-inline` sum_wrap, max_int, sum_bytes, axpy_int and
+  map_float are planned and first_diff is scalar (an early exit);
+  compiler/ssa/loopplan_test.xo pins the shapes and the rejections.
+- Stage 3 first cut, 2026-11-24 (Xo Lang 1, task #713): the optional
+  pass `vec_loops` (compiler/arm64/vecloop.xo, off unless
+  `XO_PASSES=+vec_loops` until its host 1 `--ab` and the full suites)
+  lowers a planned List[Int] reduction (wrapping_add, and, or, xor, min,
+  max; one load at i, the list and bound made before the loop) to a
+  NEON loop of two 2d accumulators, 4 elements a trip, put on the
+  loop's entry edge before instruction selection; the scalar loop runs
+  the tail from where it stopped, and the whole loop when start < 0 or
+  the bound passes the list's length, so a bounds fault is at the same
+  element. Loop plans now count Int arithmetic as checked by its source
+  position only, as instruction selection does: an inlined body's add
+  carries its caller's landing pad but no test, and every veckern
+  kernel inlined in main had been "i's step can overflow". Mac, best of
+  5, pass off against on: veckern sum_wrap 391 to 176 ms, max_int 778
+  to 365 ms, same checksums. Tests: internal/arm64 TestLoopVecSameOutput
+  (test/codegen/loopvec prints the same with the pass on and off, every
+  range of lists of length 0 to 37), test/codegen/loopvec's NEON
+  patterns, and loopplan_test's inlined add case. Still to come in
+  stage 3: the narrower lanes (16b, 8h, 4s: sum_bytes), stores (axpy),
+  Float lanes in order, and `addv`-style reductions.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

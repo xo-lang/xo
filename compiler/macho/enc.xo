@@ -495,8 +495,9 @@ fn ldst_word(m: Str, t: Int, kt: Int, mo: Mem) -> Int {
   }
   // a q register: a register offset, an unsigned offset in 16 byte
   // units (the unrolled AES rounds of decision 0231), or a pre or post
-  // index (a SIMD loop's step); no shifted register offset
-  if !mo.ok || (kt == RQ && mo.mode == 3 && mo.sh >= 0) {
+  // index (a SIMD loop's step); a register offset shifted by 4 (lsl #4,
+  // a vectorized loop's index in 16 byte units, decision 0758 stage 3)
+  if !mo.ok || (kt == RQ && mo.mode == 3 && mo.sh >= 0 && mo.sh != 4) {
     return -1
   }
   let head = (size * 0x40000000) | 0x38000000 | (v * 0x4000000)
@@ -505,7 +506,9 @@ fn ldst_word(m: Str, t: Int, kt: Int, mo: Mem) -> Int {
   if mo.mode == 3 {
     // register offset, lsl #0 or #size (S)
     var s = 0
-    if mo.sh >= 0 {
+    if kt == RQ && mo.sh == 4 {
+      s = 1
+    } else if mo.sh >= 0 {
       if mo.sh == size {
         s = 1
       } else if mo.sh != 0 {

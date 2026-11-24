@@ -1,0 +1,461 @@
+// Loop versioning (decision 0758 stage 1, task #713): an index b[i] in a
+// loop whose i is kept below a.len() by the loop's own test, but not below
+// b.len(), keeps a bounds check every iteration (first_diff's
+// `while i < a.len() && a[i] == b[i]`). version_loops puts one test before
+// the loop, `b.len() < a.len()`, and copies the loop: the original runs
+// when the test holds (the checks stay, and fault where they did), the
+// copy when it does not. In the copy i < a.len() <= b.len(), which the
+// proof (fieldlicm.xo at_most's dominating FACT_LE) reads from the edge
+// into the copy's own preheader, so isel's bounds_check drops b[i]'s
+// compare. Both lengths are of Str or Bytes values defined before the
+// loop: their lengths cannot change inside it.
+//
+// Only loops the copy is safe for: innermost, one way in, no landing pad
+// made inside the loop (one outside it is shared) and no terminator but
+// jumps and branches, at most VERSION_MAX_INSTRS
+// instructions, and a value made in the loop and used after it only when
+// every exit goes to one block (that block takes the value as a
+// parameter from both copies).
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// The most loops one function versions.
+const VERSION_MAX = 4
+
+/// The largest loop (in instructions) copied.
+const VERSION_MAX_INSTRS = 48
+
+/// A loop to version: header h, its blocks, the edge into it, the
+/// indexed container l, the other container a whose length bounds the
+/// index there, and the length call that bounds it (for its aux and type).
+struct VCand {
+  h: Int
+  body: List[Bool]
+  e0: Int
+  l: Int
+  a: Int
+  lenw: Int
+}
+
+/// Versions the loops of f that version_one finds; whether any changed.
+fn version_loops(var f: ssa.Func) -> Bool {
+  if f.blocks.len() < 2 || f.blocks.len() > 4096 {
+    return false
+  }
+  var changed = false
+  var done: List[Int] = []
+  for _ in 0..VERSION_MAX {
+    if !version_one(f, done) {
+      break
+    }
+    changed = true
+  }
+  changed
+}
+
+fn in_body(body: List[Bool], b: Int) -> Bool {
+  b >= 0 && b < body.len() && body[b]
+}
+
+/// The block value v is made in (a parameter's block too).
+fn def_block(f: ssa.Func, v: Int) -> Int {
+  ssa.block_of(f.values[v].tb)
+}
+
+/// Whether x is a one argument `Str.len` call; its argument, else -1.
+fn str_len_arg(f: ssa.Func, v: Int) -> Int {
+  let x = f.values[v]
+  if x.op == ssa.Op.Call && x.args.len() == 1 && f.name_is(x, "Str.len") {
+    return f.arg(x.args, 0)
+  }
+  -1
+}
+
+/// Whether the edge e0 into a loop comes from a guard version_one made for
+/// containers l and a: a branch on `Str.len(l) < Str.len(a)`, directly
+/// (the original loop) or through the copy's preheader.
+fn versioned_by(f: ssa.Func, e0: Int, l: Int, a: Int) -> Bool {
+  var p = f.edges[e0].from
+  let t = f.term(p)
+  if t >= 0 && f.values[t].op == ssa.Op.Jump && f.blocks[p].preds.len() == 1 {
+    p = f.edges[f.blocks[p].preds[0]].from
+  }
+  let bt = f.term(p)
+  if bt < 0 || f.values[bt].op != ssa.Op.Branch || f.values[bt].args.is_empty() {
+    return false
+  }
+  let c = f.values[f.arg(f.values[bt].args, 0)]
+  if c.op != ssa.Op.Lt || c.args.len() != 2 {
+    return false
+  }
+  str_len_arg(f, f.arg(c.args, 0)) == l && str_len_arg(f, f.arg(c.args, 1)) == a
+}
+
+/// Whether the loop (h, body) can be copied: innermost (no other header
+/// inside), small, no landing pads, only jumps and branches end its
+/// blocks; and the one edge into it from outside, else -1.
+fn copyable(f: ssa.Func, h: Int, body: List[Bool], loops: List[(Int, List[Bool])]) -> Int {
+  for l in loops {
+    if l.0 != h && in_body(body, l.0) {
+      return -1
+    }
+  }
+  var n = 0
+  for b in 0..body.len() {
+    if !body[b] {
+      continue
+    }
+    if b == 0 {
+      return -1
+    }
+    for v in f.blocks[b].instrs {
+      let x = f.values[v]
+      n += 1
+      // a landing pad outside the loop (an inlined body's instructions
+      // take the call's, veckern's first_diff in main) is shared by both
+      // copies: it takes no value of the loop; one inside is not copied
+      let pd = ssa.pad_of(x.pi)
+      if pd >= 0 && in_body(body, def_block(f, pd)) {
+        return -1
+      }
+      if x.op == ssa.Op.Return {
+        return -1
+      }
+      if ssa.succ_n(x) > 0 && !(x.op is ssa.Op.Jump | ssa.Op.Branch) {
+        return -1
+      }
+    }
+  }
+  if n > VERSION_MAX_INSTRS {
+    return -1
+  }
+  var e0 = -1
+  for e in f.blocks[h].preds {
+    if !in_body(body, f.edges[e].from) {
+      if e0 >= 0 {
+        return -1
+      }
+      e0 = e
+    }
+  }
+  e0
+}
+
+/// The first loop of f worth versioning (see the top of the file).
+fn version_find(f: ssa.Func, var done: List[Int]) -> VCand? {
+  let rpo = rpo_of(f)
+  let pr = new_proof(f, rpo)
+  let loops = natural_loops(f, rpo, pr.idom, pr.entry)
+  for (h, body) in loops {
+    let e0 = copyable(f, h, body, loops)
+    if e0 < 0 {
+      continue
+    }
+    for b in 0..body.len() {
+      if !body[b] {
+        continue
+      }
+      for v in f.blocks[b].instrs {
+        let x = f.values[v]
+        if x.op != ssa.Op.Call || x.args.len() != 2 || !f.name_is(x, "bytes.index") || done.contains(v) {
+          continue
+        }
+        let l = f.arg(x.args, 0)
+        let i = f.arg(x.args, 1)
+        if in_body(body, def_block(f, l)) || pr.proven(f, b, i, l) {
+          continue
+        }
+        for n in pr.bounds(b, i) {
+          let a = str_len_arg(f, n)
+          if a < 0 || a == l || in_body(body, def_block(f, a)) {
+            continue
+          }
+          if !pr.proven(f, b, i, a) || versioned_by(f, e0, l, a) {
+            continue
+          }
+          done.push(v)
+          return Some(VCand{h: h, body: body, e0: e0, l: l, a: a, lenw: n})
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The loop's values used outside it, when every such use can take a
+/// parameter of the one exit block instead; none when one cannot.
+fn version_outs(f: ssa.Func, c: VCand) -> (List[Int], Int)? {
+  let rpo = rpo_of(f)
+  let idom = dominators_of(f, rpo)
+  let entry = rpo[0]
+  var used: List[Int] = []
+  for b in 0..f.blocks.len() {
+    if in_body(c.body, b) {
+      continue
+    }
+    for v in f.blocks[b].instrs {
+      let x = f.values[v]
+      for a in f.args_copy(x.args) {
+        if in_body(c.body, def_block(f, a)) && !used.contains(a) {
+          used.push(a)
+        }
+      }
+      for e in x.succs() {
+        for a in f.edges[e].args {
+          if a >= 0 && in_body(c.body, def_block(f, a)) && !used.contains(a) {
+            used.push(a)
+          }
+        }
+      }
+    }
+  }
+  // the exits
+  var exit = -1
+  var exits: List[Int] = []
+  for b in 0..c.body.len() {
+    if !c.body[b] {
+      continue
+    }
+    for e in f.values[f.term(b)].succs() {
+      let to = f.edges[e].to
+      if in_body(c.body, to) {
+        continue
+      }
+      exits.push(e)
+      if exit >= 0 && exit != to {
+        exit = -2
+      } else if exit != -2 {
+        exit = to
+      }
+    }
+  }
+  if used.is_empty() {
+    return Some((used, -1))
+  }
+  if exit < 0 {
+    return None
+  }
+  for e in f.blocks[exit].preds {
+    if !in_body(c.body, f.edges[e].from) {
+      return None
+    }
+  }
+  for d in used {
+    let db = def_block(f, d)
+    for e in exits {
+      if !dominates_b(idom, entry, db, f.edges[e].from) {
+        return None
+      }
+    }
+    // every use outside the loop is where the exit block dominates
+    for b in 0..f.blocks.len() {
+      if in_body(c.body, b) || dominates_b(idom, entry, exit, b) {
+        continue
+      }
+      for v in f.blocks[b].instrs {
+        let x = f.values[v]
+        if f.args_copy(x.args).contains(d) {
+          return None
+        }
+        for e in x.succs() {
+          if f.edges[e].args.contains(d) {
+            return None
+          }
+        }
+      }
+    }
+  }
+  Some((used, exit))
+}
+
+/// One loop versioned, if version_find finds one the copy is safe for.
+fn version_one(var f: ssa.Func, var done: List[Int]) -> Bool {
+  if let Some(c) = version_find(f, done) {
+    if let Some(o) = version_outs(f, c) {
+      return version_apply(f, c, o.0, o.1)
+    }
+  }
+  false
+}
+
+/// Versions loop c (version_one); used are its values used after it,
+/// which exit takes as parameters.
+fn version_apply(var f: ssa.Func, c: VCand, used: List[Int], exit: Int) -> Bool {
+  // the Bool type, from a compare the loop makes
+  var bty = -1
+  for v in f.values {
+    if v.op == ssa.Op.Lt {
+      bty = ssa.ty_of(v.tb)
+      break
+    }
+  }
+  if bty < 0 {
+    return false
+  }
+  let nb0 = f.blocks.len()
+  let h = c.h
+  // the guard: e0 now enters it, with the header's parameters
+  let g = f.new_block()
+  var gps: List[Int] = []
+  for p in f.blocks[h].params {
+    gps.push(f.add_param(g, ssa.ty_of(f.values[p].tb)))
+  }
+  var hp: List[Int] = []
+  for e in f.blocks[h].preds {
+    if e != c.e0 {
+      hp.push(e)
+    }
+  }
+  f.blocks[h].preds = hp
+  f.edges[c.e0].to = g
+  f.blocks[g].preds.push(c.e0)
+  // the copy's preheader (one way in, so the guard's fact holds there)
+  let q = f.new_block()
+  var qps: List[Int] = []
+  for p in f.blocks[h].params {
+    qps.push(f.add_param(q, ssa.ty_of(f.values[p].tb)))
+  }
+  let lw = f.values[c.lenw]
+  let lty = ssa.ty_of(lw.tb)
+  let la = f.add(g, ssa.Op.Call, lty, f.aux(lw), [c.a])
+  let lb = f.add(g, ssa.Op.Call, lty, f.aux(lw), [c.l])
+  let lt = f.add(g, ssa.Op.Lt, bty, ssa.Aux.None, [lb, la])
+  let gt = f.branch(g, lt, h, q)
+  f.edges[ssa.succ(f.values[gt], 0)].args = gps
+  f.edges[ssa.succ(f.values[gt], 1)].args = gps
+  // the copy, in reverse postorder so a value's copy is made before its
+  // uses (a parameter's first)
+  var bm: Map[Int, Int] = {}
+  var vm: Map[Int, Int] = {}
+  let order = rpo_of(f)
+  for b in order {
+    if !in_body(c.body, b) {
+      continue
+    }
+    let nb = f.new_block()
+    bm[b] = nb
+    for p in f.blocks[b].params {
+      vm[p] = f.add_param(nb, ssa.ty_of(f.values[p].tb))
+    }
+  }
+  let _qj = f.jump(q, bm.get(h) ?? -1, qps)
+  var pend: List[(Int, List[Int])] = []
+  var cexits: List[Int] = []
+  for b in order {
+    if !in_body(c.body, b) {
+      continue
+    }
+    let nb = bm.get(b) ?? -1
+    for v in f.blocks[b].instrs {
+      let x = f.values[v]
+      if x.op == ssa.Op.Jump {
+        let e = ssa.succ(x, 0)
+        let to = f.edges[e].to
+        let t = f.jump(nb, bm.get(to) ?? to, [])
+        let ne = ssa.succ(f.values[t], 0)
+        pend.push((ne, f.edges[e].args))
+        if !in_body(c.body, to) {
+          cexits.push(ne)
+        }
+        continue
+      }
+      if x.op == ssa.Op.Branch {
+        let e1 = ssa.succ(x, 0)
+        let e2 = ssa.succ(x, 1)
+        let t1 = f.edges[e1].to
+        let t2 = f.edges[e2].to
+        let cv = f.arg(x.args, 0)
+        let t = f.branch(nb, vm.get(cv) ?? cv, bm.get(t1) ?? t1, bm.get(t2) ?? t2)
+        let n1 = ssa.succ(f.values[t], 0)
+        let n2 = ssa.succ(f.values[t], 1)
+        pend.push((n1, f.edges[e1].args))
+        pend.push((n2, f.edges[e2].args))
+        if !in_body(c.body, t1) {
+          cexits.push(n1)
+        }
+        if !in_body(c.body, t2) {
+          cexits.push(n2)
+        }
+        continue
+      }
+      if v == c.lenw {
+        // the copy's bound is the guard's own length of a: cse keeps a
+        // call with a landing pad (an inlined loop's) apart from the
+        // guard's, and the guard's fact is about its value (a Str or
+        // Bytes defined before the loop: the same length, no fault)
+        vm[v] = la
+        continue
+      }
+      var args: List[Int] = if x.args.is_empty() { [] } else { List.with_capacity(x.args.len()) }
+      for a in f.args_copy(x.args) {
+        args.push(vm.get(a) ?? a)
+      }
+      let nv = f.add(nb, x.op, ssa.ty_of(x.tb), f.aux(x), args)
+      f.values[nv].lp = x.lp
+      f.values[nv].pi = x.pi
+      if f.moved.contains(v) {
+        f.moved[nv] = true
+      }
+      vm[v] = nv
+    }
+  }
+  for (e, eas) in pend {
+    var args: List[Int] = if eas.is_empty() { [] } else { List.with_capacity(eas.len()) }
+    for a in eas {
+      args.push(if a >= 0 { vm.get(a) ?? a } else { a })
+    }
+    f.edges[e].args = args
+  }
+  // the loop's values used after it: a parameter of the exit block each,
+  // from both copies' exit edges
+  if !used.is_empty() {
+    var oexits: List[Int] = []
+    for e in f.blocks[exit].preds {
+      if !cexits.contains(e) {
+        oexits.push(e)
+      }
+    }
+    var pm: Map[Int, Int] = {}
+    for d in used {
+      let p = f.add_param(exit, ssa.ty_of(f.values[d].tb))
+      pm[d] = p
+      for e in oexits {
+        f.edges[e].args.push(d)
+      }
+      for e in cexits {
+        f.edges[e].args.push(vm.get(d) ?? d)
+      }
+    }
+    for b in 0..nb0 {
+      if in_body(c.body, b) {
+        continue
+      }
+      for v in f.blocks[b].instrs {
+        for k in 0..f.values[v].args.len() {
+          if let Some(p) = pm.get(f.arg(f.values[v].args, k)) {
+            f.set_arg(v, k, p)
+          }
+        }
+        for e in f.values[v].succs() {
+          if cexits.contains(e) || oexits.contains(e) {
+            continue
+          }
+          for k in 0..f.edges[e].args.len() {
+            if let Some(p) = pm.get(f.edges[e].args[k]) {
+              f.edges[e].args[k] = p
+            }
+          }
+        }
+      }
+    }
+  }
+  // the copy's binding records (decision 0252), beside the original's
+  let nd = f.dbinds.len()
+  for k in 0..nd {
+    let d = f.dbinds[k]
+    if let Some(nv) = vm.get(d.value) {
+      f.dbinds.push(ssa.DBind{dvar: d.dvar, value: nv, line: d.line})
+    }
+  }
+  true
+}

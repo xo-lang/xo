@@ -1,0 +1,38 @@
+// Decision 0758 stage 1 (task #713): loop versioning. Each loop indexes b
+// at an i kept below a.len(): with b at least as long the copy without
+// b's bounds check runs, else the original, whose check faults where the
+// source says.
+
+fn first_diff(a: Bytes, b: Bytes) -> Int {
+  var i = 0
+  while i < a.len() && a[i] == b[i] {
+    i += 1
+  }
+  i
+}
+
+// the index and a sum made in the loop, both used after it
+fn diff_sum(a: Bytes, b: Bytes) -> (Int, Int) {
+  var i = 0
+  var s = 0
+  while i < a.len() && a[i] == b[i] {
+    s += Int(b[i])
+    i += 1
+  }
+  (i, s * 10 + i)
+}
+
+fn main(os: Os) {
+  let k = os.env.args().len()
+  let cases = [(b"abcdef", b"abcxyz"), (b"abc", b"abcdef"), (b"abcdef", b"abcdef"), (b"", b""), (b"", b"q"), (b"abc", b"xbc")]
+  for (a, b) in cases {
+    let (i, s) = diff_sum(a, b)
+    os.stdio.println("${first_diff(a, b)} ${i} ${s}")
+  }
+  // a longer a whose b is shorter but differs first: no fault
+  os.stdio.println("${first_diff(b"abcdef", b"abX")}")
+  // the original's check: b runs out while a and b agree (diff_sum
+  // reads b[2] of "ab"), the fault where the source says
+  let a2 = if k > 100 { b"zz" } else { b"abc" }
+  os.stdio.println("${diff_sum(a2, b"ab").0}")
+}

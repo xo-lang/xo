@@ -4,6 +4,8 @@
 // registers allocation gave), which the driver writes to a file when the
 // backend fails on the function (G.fail) or $XO_DUMP_FN names it.
 
+use github.com/xo-lang/xo/compiler/ssa
+
 /// Records the current function's IR once (G.dumps).
 fn (var g: G) dump_ir() {
   let name = g.f.name
@@ -35,6 +37,19 @@ fn (g: G) ir_text() -> Str {
     b.write("func ${g.f.name}: no blocks\n")
   } else {
     g.m.write_func(b, g.f)
+    // the vectorizer's loop plans (decision 0758 stage 2)
+    let plans = ssa.loop_plans(g.f, g.m.types)
+    if !plans.is_empty() {
+      b.write("\n== loops\n")
+      for pl in plans {
+        b.write(ssa.plan_text(g.f, g.m.types, pl))
+        if !g.x86 && pl.why.is_empty() {
+          // stage 3 (vecloop.xo): whether a vector loop lowers it
+          let vw = vec_why(g.f, g.m.types, pl)
+          b.write("  vector: ${if vw.is_empty() { "yes" } else { vw }}\n")
+        }
+      }
+    }
   }
   if !g.tm_notes.is_empty() {
     b.write("\n== tail merge\n")

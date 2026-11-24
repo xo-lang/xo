@@ -167,6 +167,14 @@ pub fn passes() -> List[Str] {
     // accumulators, so their checked adds lose the overflow test; off
     // unless XO_PASSES=+acc_range
     "acc_range",
+    // version.xo (decision 0758 stage 1): a loop copied under a length
+    // test so an index loses its bounds check; off unless
+    // XO_PASSES=+version_loops until its --ab and the full suites
+    "version_loops",
+    // vecloop.xo (decision 0758 stage 3): a NEON loop in front of a
+    // planned List[Int] reduction; off unless XO_PASSES=+vec_loops until
+    // its --ab and the full suites
+    "vec_loops",
     // x86emit.xo (decision 0579, an experiment): loop heads aligned to 16
     // or 32 bytes, 32 at innermost heads only (32i), or 32 with at most 10
     // bytes of padding (32c); off unless named in XO_PASSES with a `+`

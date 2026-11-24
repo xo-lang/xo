@@ -1,0 +1,88 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's first NEON lowering (decision 0758 stage 3, the optional
+// pass vec_loops, task #713). A List[Int] reduction gets a vector loop of
+// two 2d accumulators in front of its scalar loop, which runs the tail.
+// main prints every reduction over every range of lists of length 0 to
+// 37: the output is the same with the pass off
+// (internal/arm64 TestLoopVecSameOutput).
+// passes: +vec_loops
+
+fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
+  // arm64: "add v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // arm64: "addp|umov x[0-9]+, v[0-9]+\.d\[1\]"
+  var s = 0
+  for i in a..b {
+    s = s.wrapping_add(xs[i])
+  }
+  s
+}
+
+fn max_int(xs: List[Int], m0: Int) -> Int {
+  // arm64: "cmgt v31\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n\tbsl v31\.16b"
+  var m = m0
+  for x in xs {
+    if x > m {
+      m = x
+    }
+  }
+  m
+}
+
+fn min_int(xs: List[Int], m0: Int) -> Int {
+  var m = m0
+  for x in xs {
+    if x < m {
+      m = x
+    }
+  }
+  m
+}
+
+fn xor_all(xs: List[Int], a: Int, b: Int) -> Int {
+  // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var s = 0
+  for i in a..b {
+    s = s ^ xs[i]
+  }
+  s
+}
+
+fn or_all(xs: List[Int]) -> Int {
+  var s = 0
+  for x in xs {
+    s = s | x
+  }
+  s
+}
+
+fn and_all(xs: List[Int]) -> Int {
+  var s = -1
+  for x in xs {
+    s = s & x
+  }
+  s
+}
+
+fn main(os: Os) {
+  let seed = os.env.args().len() + 7
+  var h = 0
+  for n in 0..38 {
+    var xs: List[Int] = []
+    var v = seed * 1000003 + n
+    for k in 0..n {
+      v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      // large values (wrapping sums), negatives, and repeats
+      xs.push(if k % 5 == 0 { v } else { v >> (k % 61) })
+    }
+    for a in 0..n + 1 {
+      for b in a..n + 1 {
+        h = h.wrapping_mul(31).wrapping_add(sum_wrap(xs, a, b))
+        h = h.wrapping_mul(31).wrapping_add(xor_all(xs, a, b))
+      }
+    }
+    let mx = max_int(xs, -5)
+    let mn = min_int(xs, 5)
+    os.stdio.println("${n} ${mx} ${mn} ${or_all(xs)} ${and_all(xs)} ${sum_wrap(xs, 0, n)}")
+  }
+  os.stdio.println("${h}")
+}

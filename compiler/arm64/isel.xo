@@ -25,6 +25,14 @@ fn (var g: G) function(fi: Int) {
   g.sb_loop_size = []
   g.dbound_made = false
   g.dbound_vals = {}
+  // decision 0758 stage 3: vector loops in front of planned loops
+  // (vecloop.xo), on the SSA before it is read
+  if !g.x86 && g.m.passes_on.contains("vec_loops") {
+    var vf = g.bodies.get(fi) ?? g.m.funcs[fi]
+    if vec_loops(vf, g.m.types) {
+      g.bodies[fi] = vf
+    }
+  }
   g.begin_func(fi)
   // a function this large passes the ldr reach anyway (its spills), so
   // the outgoing area's wide results would only cost the second lowering
