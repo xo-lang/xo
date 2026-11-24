@@ -221,7 +221,7 @@ fn date_parts(s: Str) -> (Int, Int, Int) ! MailErr {
   }
   var p = P{s: date0}
   p.skip_space()
-  var date = date0
+  var db = date0.bytes()
   let b = p.s.bytes()
   var ind = 0
   while ind < b.len() && b[ind] != '+' && b[ind] != '-' {
@@ -231,8 +231,11 @@ fn date_parts(s: Str) -> (Int, Int, Int) ! MailErr {
     ind = -1
   }
   if ind != -1 && b.len() >= ind + 5 {
-    date = p.s[0..ind + 5]
-    p.s = p.s[ind + 5..]
+    // a byte count, as Go's p.s[:ind+5]: a non-ASCII character after the
+    // sign is cut there (a Str slice faulted, b78), and the date then
+    // matches no layout
+    db = b[0..ind + 5]
+    p.s = b[ind + 5..].to_str_lossy()
   } else {
     var t = p.s.find("T") ?? -1
     if t == 0 {
@@ -242,14 +245,13 @@ fn date_parts(s: Str) -> (Int, Int, Int) ! MailErr {
       }
     }
     if t != -1 && b.len() >= t + 5 {
-      date = p.s[0..t + 1]
+      db = p.s[0..t + 1].bytes()
       p.s = p.s[t + 1..]
     }
   }
   if !p.skip_cfws() {
     return Err(fail("mail: misformatted parenthetical comment"))
   }
-  let db = date.bytes()
   for dow in [false, true] {
     for day2 in FALSE_TRUE {
       for year4 in TRUE_FALSE {

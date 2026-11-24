@@ -260,7 +260,9 @@ pub fn (u: Uuid) time() -> Int {
 
 /// The time as Unix seconds and nanoseconds (google/uuid's Time.UnixTime).
 pub fn (u: Uuid) unix_time() -> (Int, Int) {
-  let t = u.time() - G1582
+  // Go's int64 subtraction wraps: a version 6 time below Int.min + G1582
+  // (first byte 0x80 or 0x81) faulted here (b87)
+  let t = u.time().wrapping_sub(G1582)
   (t / 10000000, (t % 10000000) * 100)
 }
 

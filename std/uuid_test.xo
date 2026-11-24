@@ -198,3 +198,13 @@ test "JSON: a string of the canonical text, as google/uuid and pgx write it" {
   expect(json.decode_str[Uuid]("\"x\"").err().map(fn(e) { e.display() })) == Some("at $: invalid UUID length: 1")
   expect(json.decode_str[Uuid]("12").is_err()) == true
 }
+
+// b87 (task #867, the owner's v0.55.1 evaluation): unix_time of a version 6
+// UUID whose first byte is 0x80 or 0x81 overflowed; google/uuid v1.6.0's
+// int64 arithmetic wraps (go1.26.11's answers).
+test "unix_time wraps as google/uuid's on a version 6 time near Int.min" {
+  let u = parse("81706a2a-ff13-676c-6c0e-1ec932053380").or_fault("parse")
+  expect(u.version()) == 6
+  expect(u.time()) == -9119672512524621972
+  expect(u.unix_time()) == (920487863318, 492964400)
+}

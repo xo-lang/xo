@@ -1,5 +1,16 @@
 # std/big changes
 
+## 2026-11-24: fix: BigFloat.sqrt of a long mantissa at a small precision no longer faults
+
+- Kind: fix
+- Commit: this push
+- Found by: task #867, the owner's v0.55.1 evaluation (decision #380)
+- Go reference: Go 1.26 math/big (sqrt.go sqrtInverse)
+- Test: std/big_test.xo ("sqrt of a long mantissa at 53 bits answers as Go's math/big"): 3^400 at precision 1000, its root at 53 bits, Go's text; it faulted before the fix
+- Shipped in: not yet released
+
+`x.sqrt(prec: 53)` of an operand whose mantissa is longer than the fixed width path's words indexed past them (repro b56). Such an operand takes the general path, which gives Go's 0x.feac31e1f58238p+317.
+
 ## 2026-11-19: perf: parse of a power-of-two base is linear
 
 - Kind: perf, security (denial of service)

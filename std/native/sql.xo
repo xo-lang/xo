@@ -2305,7 +2305,12 @@ fn date_time(s: Str) -> Time? {
 fn (r: Row) unix_time(name: Str, n: Int) -> Time? {
   for i in 0..r.cols.len() {
     if r.cols[i] == name && i < r.types.len() && (r.types[i].database_type is "DATE" | "DATETIME" | "TIMESTAMP") {
-      return Some(if n > 1000000000000 || n < -1000000000000 { Time.from_unix_millis(n) } else { Time.from_unix(n) })
+      // a value past Time's range (Int nanoseconds) is no time: Mismatch,
+      // where the conversion faulted (b94; mattn wraps)
+      if n > 1000000000000 || n < -1000000000000 {
+        return if n > Int.max / 1000000 || n < Int.min / 1000000 { None } else { Some(Time.from_unix_millis(n)) }
+      }
+      return if n > Int.max / 1000000000 || n < Int.min / 1000000000 { None } else { Some(Time.from_unix(n)) }
     }
   }
   None

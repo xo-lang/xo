@@ -4455,6 +4455,8 @@ fn ml_dates() -> List[Str] {
     "Mon, 02 Jan 2006 15:04:05 ChST",
     // not in the Go harness: two digit years at the 1969/2068 pivot
     "2 Jan 68 15:04 GMT", "2 Jan 69 15:04 GMT", "2 Jan 70 15:04 GMT",
+    // b78 (task #867): a non-ASCII character within the zone's 5 bytes
+    "1 Jan 2020 00:00 +000\u{e9}", "1 Jan 2020 00:00 -1\u{e9}",
   ]
 }
 
@@ -4613,4 +4615,17 @@ test "std/mail parses addresses, lists, messages and dates as Go's net/mail" for
     ("date", ml_mutate(g, g.pick(ml_dates())))
   }
   g.expect(kind, s.bytes(), ml_answer(kind, s).bytes().to_hex())
+}
+
+// b78 (task #867, the owner's v0.55.1 evaluation): a non-ASCII character
+// within the 4 bytes after the zone's sign faulted (a Str slice that split
+// it); Go's net/mail cuts the bytes and the date matches no layout.
+test "a non-ASCII character after the zone sign is an error, as Go's ParseDate" {
+  for s in ["1 Jan 2020 00:00 +000\u{e9}", "1 Jan 2020 00:00 -1\u{e9}", "Mon, 1 Jan 2020 00:00 +\u{1f600}"] {
+    match parse_date(s) {
+      Ok(_) => fault("parsed ${s.debug()}")
+      Err(e) => expect(e.display()) == "mail: header could not be parsed"
+    }
+    expect(parse_date_civil(s).is_err()) == true
+  }
 }

@@ -76,3 +76,12 @@ test "parse_float reports exponent overflow before trailing text, as Go (b47 of 
   expect(msg("0e812830353317p5")) == "expected end of string, found 'p'"
   expect(msg("1.5p3")) == "ok"
 }
+
+// b56 (task #867, the owner's v0.55.1 evaluation): sqrt of an operand with
+// a mantissa past the fixed width path (3^400, 634 bits) at a small
+// precision indexed past its words; Go's math/big (*Float).Sqrt answers.
+test "sqrt of a long mantissa at 53 bits answers as Go's math/big" {
+  let r = from_int(3).exp(from_int(200))
+  let x = r.mul(r).to_big_float().with_prec(1000)
+  expect(x.sqrt(prec: 53).text('p', 0)) == "0x.feac31e1f58238p+317"
+}

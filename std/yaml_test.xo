@@ -155,3 +155,22 @@ test "to_json writes an integer past Int that fits uint64 as its exact digits" {
     expect("case ${i}: ${got}") == "case ${i}: ${want}"
   }
 }
+
+// b58 (task #867, the owner's v0.55.1 evaluation): a byte order mark inside
+// a scalar that ends the input's last line faulted the scanner (it read
+// past the bytes for a BOM). yaml.v3 keeps the BOM in the text.
+test "a BOM inside a scalar on the last line stays in the text, as yaml.v3's" {
+  // gopkg.in/yaml.v3 v3.0.1's Unmarshal into a Node: the scalar's value
+  let cases: List[(Str, Str)] = [
+    ("\"\u{feff}\"\n", "efbbbf"),
+    ("a: \u{feff}1\n", "efbbbf31"),
+    ("\u{feff}\"\u{feff}\"\n", "efbbbf"),
+    ("\"\u{feff}\"", "efbbbf"),
+  ]
+  for (text, want) in cases {
+    let n = parse(text) ?? e => fault("parse ${text.quote()}: ${e}")
+    let c = n.content[0]
+    let v = if c.content.is_empty() { c } else { c.content[1] }
+    expect(v.value.bytes().to_hex()) == want
+  }
+}

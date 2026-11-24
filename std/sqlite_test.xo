@@ -317,3 +317,23 @@ test "a transaction's first write beside busy writers gets its turn before its b
   }
   os.fs.remove_all(dir).or_fault("remove")
 }
+
+// b94 (task #867, the owner's v0.55.1 evaluation): Row.time of an INTEGER
+// in a DATETIME column past Time's range (Int nanoseconds) overflowed; a
+// value Row.time cannot read is Mismatch (core 10.4).
+test "Row.time of an integer past Time's range is Mismatch, not a fault" {
+  let db = sql.open_driver(os.net, driver(os.fs), ":memory:", max_open: 1).or_fault("open")
+  db.exec("CREATE TABLE t (i INTEGER, c DATETIME)").or_fault("create")
+  for (i, n) in [(1, "9223372036854775807"), (2, "1000000000000"), (3, "-9223372036854775808"), (4, "9223372036855"), (5, "9223372036")] {
+    db.exec("INSERT INTO t VALUES (${i}, ${n})").or_fault("insert")
+  }
+  for i in 1..5 {
+    let row = db.query_one("SELECT c FROM t WHERE i = ${i}").or_fault("query")
+    match row.time("c") {
+      Err(Mismatch(..)) => {}
+      r => fault("row ${i}: ${r:?}")
+    }
+  }
+  let ok = db.query_one("SELECT c FROM t WHERE i = 5").or_fault("query")
+  expect(ok.time("c").or_fault("time").unix()) == 9223372036
+}

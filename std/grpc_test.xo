@@ -30,6 +30,13 @@ test "timeouts" {
   expect(decode_timeout("123456789S")) == None
   expect(decode_timeout("5x")) == None
   expect(decode_timeout("")) == None
+  // grpc-go v1.79.2's decodeTimeout clamps past Int.max; 99999999H faulted
+  // (b70, task #867)
+  expect(decode_timeout("99999999S")) == Some(99999999000000000)
+  expect(decode_timeout("99999999M")) == Some(5999999940000000000)
+  expect(decode_timeout("99999999H")) == Some(Int.max)
+  expect(decode_timeout("2562048H")) == Some(Int.max)
+  expect(decode_timeout("2562047H")) == Some(2562047 * 3600000000000)
 }
 
 test "codes" {

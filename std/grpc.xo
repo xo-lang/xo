@@ -139,15 +139,21 @@ pub fn decode_timeout(s: Str) -> Int? {
     v = v * 10 + c - 48
     i += 1
   }
-  match Int(b[b.len() - 1]) {
-    110 => Some(v)
-    117 => Some(v * 1000)
-    109 => Some(v * 1000000)
-    83 => Some(v * 1000000000)
-    77 => Some(v * 60000000000)
-    72 => Some(v * 3600000000000)
-    _ => None
+  let unit = match Int(b[b.len() - 1]) {
+    110 => 1
+    117 => 1000
+    109 => 1000000
+    83 => 1000000000
+    77 => 60000000000
+    72 => 3600000000000
+    _ => return None
   }
+  // grpc-go's decodeTimeout clamps a timeout past Int.max ("This timeout
+  // would overflow math.MaxInt64; clamp it"); 99999999H faulted (b70)
+  if v > Int.max / unit {
+    return Some(Int.max)
+  }
+  Some(v * unit)
 }
 
 /// `grpc-message` encoding: bytes outside 0x20 to 0x7e and `%` are written as `%XX` (upper case hex).

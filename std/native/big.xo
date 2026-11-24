@@ -2954,6 +2954,11 @@ fn fw_sqrt_inverse(x: big.BigFloat, ux: UFloat, xf: Float, half: Int) -> big.Big
   // x in Go's form
   let bx = nat_bit_len(ux.m)
   let nx = (bx + 63) / 64
+  // a mantissa longer than the fixed width (3^400 at precision 1000, its
+  // root at 53 bits) takes the general path; it indexed past xw (b56)
+  if nx > FW_WORDS {
+    return None
+  }
   let sx = 64 * nx - bx
   for i in 0..nx {
     let lo = if sx == 0 { ux.m[i] } else { ux.m[i].wrapping_shl(sx) | (if i > 0 { ux.m[i - 1].shr_logical(64 - sx) } else { 0 }) }

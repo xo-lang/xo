@@ -1,5 +1,16 @@
 # std/grpc changes
 
+## 2026-11-24: fix: decode_timeout clamps a timeout past Int.max, as grpc-go
+
+- Kind: fix
+- Commit: this push
+- Found by: task #867, the owner's v0.55.1 evaluation (decision #380)
+- Go reference: google.golang.org/grpc v1.79.2 (internal/transport/http_util.go decodeTimeout)
+- Test: std/grpc_test.xo ("timeouts"): 99999999H and 2562048H give Int.max, 2562047H its product; it faulted before the fix
+- Shipped in: not yet released
+
+`decode_timeout("99999999H")` overflowed (repro b70). A value whose nanoseconds pass Int.max is Int.max, grpc-go's clamp.
+
 ## 2026-11-18: feature: Call.done closes when the call's client is gone
 
 - Kind: feature

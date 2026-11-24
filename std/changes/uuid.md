@@ -1,5 +1,16 @@
 # std/uuid changes
 
+## 2026-11-24: fix: unix_time of a version 6 UUID near Int.min wraps as google/uuid's
+
+- Kind: fix
+- Commit: this push
+- Found by: task #867, the owner's v0.55.1 evaluation (decision #380)
+- Go reference: github.com/google/uuid v1.6.0 (time.go Time.UnixTime)
+- Test: std/uuid_test.xo ("unix_time wraps as google/uuid's on a version 6 time near Int.min"): google/uuid's answer; it faulted before the fix
+- Shipped in: not yet released
+
+`unix_time()` of a version 6 UUID whose first byte is 0x80 or 0x81 overflowed subtracting the 1582 epoch (repro b87). The subtraction wraps, as Go's int64 does: 81706a2a-ff13-676c-6c0e-1ec932053380 gives (920487863318, 492964400).
+
 ## 2026-11-16: feature: Uuid implements Json
 
 - Kind: feature

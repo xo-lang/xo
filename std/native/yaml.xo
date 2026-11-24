@@ -1028,8 +1028,10 @@ fn scan_to_next_token(var p: Parser) -> Bool {
     }
     // yaml.v3's is_bom(parser.buffer, parser.buffer_pos) ignores the index
     // and reads buffer[0]: a BOM later in the stream stays in the text, and a
-    // second leading BOM skips the first character of each line it reaches
-    if p.mark.column == 0 && is_bom_at(p.b[p.buf0..], 0) {
+    // second leading BOM skips the first character of each line it reaches.
+    // At the end of the input buf0 is past the bytes (Go's buffer reads its
+    // NUL padding there): no BOM (b58, a fault before)
+    if p.mark.column == 0 && p.buf0 < p.b.len() && is_bom_at(p.b[p.buf0..], 0) {
       skip(p)
     }
     if p.unread < 1 && !update_buffer(p, 1) {

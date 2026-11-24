@@ -1,5 +1,16 @@
 # std/yaml changes
 
+## 2026-11-24: fix: a BOM inside a scalar at the end of the input no longer faults
+
+- Kind: fix
+- Commit: this push
+- Found by: task #867, the owner's v0.55.1 evaluation (decision #380)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 (scannerc.go yaml_parser_scan_to_next_token)
+- Test: std/yaml_test.xo ("a BOM inside a scalar on the last line stays in the text, as yaml.v3's"): four texts and yaml.v3's scalar values; it faulted before the fix
+- Shipped in: not yet released
+
+`parse("\"\u{feff}\"\n")` and `a: \u{feff}1` read past the input when checking for a byte order mark at column 0 on the last line (repro b58). The scanner now checks the buffer's end first; the BOM stays in the scalar's text, as yaml.v3 keeps it.
+
 ## 2026-11-20: behavior: to_json escapes <, >, & and U+2028/U+2029
 
 - Kind: behavior

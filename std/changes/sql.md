@@ -1,5 +1,16 @@
 # std/sql changes
 
+## 2026-11-24: fix: Row.time of an integer past Time's range is Mismatch
+
+- Kind: fix
+- Commit: this push
+- Found by: task #867, the owner's v0.55.1 evaluation (decision #380)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.32 (sqlite3.go, DATE/DATETIME/TIMESTAMP integers as Unix seconds or milliseconds)
+- Test: std/sqlite_test.xo ("Row.time of an integer past Time's range is Mismatch, not a fault", --real): five DATETIME integers; it faulted before the fix
+- Shipped in: not yet released
+
+`row.time("c")` of a DATE, DATETIME or TIMESTAMP integer whose seconds or milliseconds pass Time's Int nanoseconds overflowed (repro b94). It is `Mismatch` (mattn wraps into a wrong time); an integer within the range reads as before.
+
 ## 2026-11-19: fix: the Go backend's mixed aggregate error matches native
 
 - Kind: fix
