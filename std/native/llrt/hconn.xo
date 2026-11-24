@@ -108,7 +108,11 @@ pub const HC_NOLINGER = 192
 /// fewer bytes than asked): the next read waits for readiness first when
 /// no edge came since, instead of a read that finds nothing (recv_raw)
 pub const HC_DRAINED = 200
-pub const HC_SIZE = 208
+/// The connection's XO_RING ring (fxring.xo, a --ring build; task #844):
+/// one reference, made by hserve.xo hc_new, dropped by hc_free; 0 for a
+/// stream's connection (its handlers' tasks take their spawner's)
+pub const HC_RING = 208
+pub const HC_SIZE = 216
 
 /// The longest address text kept (INET6_ADDRSTRLEN less its zero byte).
 const IP_MAX = 45
@@ -533,7 +537,7 @@ fn recv_raw(hc: Int, p: Int, cap: Int, idle: Bool, deadline: Int) -> Int {
     return n
   }
   let r = recv_raw_real(hc, p, cap, idle, deadline)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fxrec.add("hc.read", "[${cap}]", fxrec.j_read(if r > 0 { raw.str_at(p, r).bytes() } else { b"" }, if r < 0 { 0 - r } else { 0 }, ""), "")
   }
   r
@@ -627,7 +631,7 @@ pub fn past(dl: Int, write: Bool) -> Bool {
     return fxrec.r_int(fxrec.next("hc.past", a, "")) != 0
   }
   let p = dl <= poll.now()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("hc.past", a, if p { "1" } else { "0" }, "")
   }
   p
@@ -642,7 +646,7 @@ pub fn send_at(h: rthttp.HConn, p: Int, n: Int) -> Bool {
     return fxrec.r_int(fxrec.next("hc.write", "[${n}]", "")) == 0
   }
   let ok = send_at_real(h, p, n)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fxrec.add("hc.write", "[${n}]", if ok { "0" } else { "-1" }, "")
   }
   ok
@@ -698,7 +702,7 @@ pub fn send_until(h: rthttp.HConn, p: Int, n: Int, deadline: Int) -> Int {
     return fxrec.r_int(fxrec.next("hc.write", "[${n}]", ""))
   }
   let r = send_until_real(h, p, n, deadline)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fxrec.add("hc.write", "[${n}]", "${r}", "")
   }
   r
@@ -868,7 +872,7 @@ pub fn h2_read(h: rthttp.HConn, p: Int, cap: Int) -> Int {
     return n
   }
   let got = h2_read_io(hc, p, cap)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fxrec.add("hc.h2read", "[${cap}]", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, if got < 0 { 0 - got } else { 0 }, ""), "")
   }
   got

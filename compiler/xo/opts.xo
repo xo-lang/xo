@@ -109,6 +109,8 @@ struct Opts {
   no_gc: Bool = false
   holes: Bool = false
   race: Bool = false
+  /// `xo build --ring` (core 11.3, task #844): the binary honors XO_RING
+  ring: Bool = false
   /// --profile: the sampling profiles run and test take (decision 0238:
   /// "cpu", "heap", or "cpu,heap"; XO_PROF for the program), "" for none.
   profile: Str = ""
@@ -205,7 +207,7 @@ fn value_flags() -> List[Str] {
 
 /// The boolean flags.
 fn bool_flags() -> List[Str] {
-  ["json", "ci", "release", "error-args", "mono", "no-mono", "no-preempt", "no-gc", "holes", "race", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
+  ["json", "ci", "release", "error-args", "mono", "no-mono", "no-preempt", "no-gc", "holes", "race", "ring", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
 }
 
 /// The usage of xo1's hidden commands (asm, keys) and of an unknown one;
@@ -848,6 +850,8 @@ fn set_bool(os: Os, var o: Opts, name: Str, on: Bool) {
     o.holes = on
   } else if name == "race" {
     o.race = on
+  } else if name == "ring" {
+    o.ring = on
   } else if name == "v" {
     o.topts.verbose = on
   } else if name == "real" {

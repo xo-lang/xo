@@ -1,0 +1,11 @@
+// A --ring program that reads the clock and random bytes, then faults
+// (task #844, core 11.3): its ring keeps clock.now and rand.bytes,
+// so the crash bundle replays.
+fn main(os: Os) {
+  let xs = [10, 20, 30]
+  let now = os.clock.now()
+  let b = os.rand.bytes(4)
+  let d = os.clock.since(now)
+  os.stdio.println("year ok: ${now.unix_nanos() > 0}, bytes: ${b.len()}, elapsed ok: ${d.nanos() >= 0}")
+  os.stdio.println("${xs[b.len() + 5]}")
+}

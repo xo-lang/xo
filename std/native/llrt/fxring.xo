@@ -1,0 +1,233 @@
+// owner: rt
+// The effect rings of a `xo build --ring` binary run with XO_RING=N
+// (core 11.3, task #844; std/rt replay.go's ring before decision 0746
+// stage 4): each ring keeps the trace lines of the last N effects of
+// main and its tasks (ring 0) or of one accepted connection, its serve
+// task and their children (hserve.xo hc_new makes it, hc_free drops its
+// reference). A crash bundle carries ring 0 and the ring of the task
+// that failed (fxrec.xo bundle_trace).
+//
+// Effects are made by tasks on every thread at once, so the rings live
+// in the C library's memory (libcmem) under one lock (pool.lock), never
+// in Xo objects. A ring is a block of RING_SIZE bytes: its number, its
+// references, how many effects it was given, and its N slots, three
+// words each (a line's bytes' address, their length, the effect's
+// number). A task holds a reference to its spawner's ring (tasks.xo
+// spawn, task_free), a running context its task's (ctx C_RING), and a
+// connection its own.
+use native/llrt/libcmem
+use native/llrt/pool
+use native/llrt/raw
+use native/rt
+
+/// rt.static_word: the lock of every ring, N (0 when XO_RING is off),
+/// ring 0's block, the effects' last number, the last ring number, and
+/// the Secret values' block (count, capacity, then the address and the
+/// length of each value's JSON string text, copied).
+const W_LOCK = 130
+const W_N = 131
+const W_RING0 = 132
+const W_SEQ = 133
+const W_IDS = 134
+const W_SECRETS = 135
+
+/// A ring's block: its number, references, effects given, the slots'
+/// address.
+const R_ID = 0
+const R_REFS = 8
+const R_TOTAL = 16
+const R_SLOTS = 24
+const RING_SIZE = 32
+
+/// A slot's bytes: the line's address, its length, the effect's number.
+const SLOT = 24
+
+/// One kept effect: its number and its trace line.
+pub struct Kept {
+  n: Int
+  line: Str
+}
+
+fn lk() -> Int { rt.static_word(W_LOCK) }
+
+/// N, the effects a ring keeps; 0 when no ring was started.
+pub fn cap() -> Int { rt.mem_load(rt.static_word(W_N), 0, 8) }
+
+/// Starts the rings with n effects each and makes ring 0 (fxrec.xo
+/// start_ring, before the program runs).
+pub fn start(n: Int) {
+  rt.mem_store(rt.static_word(W_N), 0, n, 8)
+  rt.mem_store(rt.static_word(W_RING0), 0, block(0), 8)
+}
+
+fn block(id: Int) -> Int {
+  let b = libcmem.malloc(RING_SIZE)
+  rt.mem_store(b, R_ID, id, 8)
+  rt.mem_store(b, R_REFS, 1, 8)
+  rt.mem_store(b, R_TOTAL, 0, 8)
+  let s = libcmem.malloc(cap() * SLOT)
+  rt.mem_set(s, 0, cap() * SLOT)
+  rt.mem_store(b, R_SLOTS, s, 8)
+  b
+}
+
+/// A new ring with one reference (the connection's), 0 when no ring
+/// was started.
+pub fn ring_new() -> Int {
+  if cap() == 0 {
+    return 0
+  }
+  pool.lock(lk())
+  let id = rt.mem_load(rt.static_word(W_IDS), 0, 8) + 1
+  rt.mem_store(rt.static_word(W_IDS), 0, id, 8)
+  pool.unlock(lk())
+  block(id)
+}
+
+/// Takes one more reference to ring b (0 is none).
+pub fn retain(b: Int) {
+  if b == 0 {
+    return
+  }
+  pool.lock(lk())
+  rt.mem_store(b, R_REFS, rt.mem_load(b, R_REFS, 8) + 1, 8)
+  pool.unlock(lk())
+}
+
+/// Drops a reference to ring b (0 is none); the last frees it and its
+/// lines.
+pub fn release(b: Int) {
+  if b == 0 {
+    return
+  }
+  pool.lock(lk())
+  let r = rt.mem_load(b, R_REFS, 8) - 1
+  rt.mem_store(b, R_REFS, r, 8)
+  pool.unlock(lk())
+  if r != 0 {
+    return
+  }
+  let s = rt.mem_load(b, R_SLOTS, 8)
+  for i in 0..cap() {
+    let p = rt.mem_load(s, i * SLOT, 8)
+    if p != 0 {
+      libcmem.free(p)
+    }
+  }
+  libcmem.free(s)
+  libcmem.free(b)
+}
+
+/// Ring b, or ring 0 for 0.
+pub fn or_main(b: Int) -> Int {
+  if b != 0 { b } else { rt.mem_load(rt.static_word(W_RING0), 0, 8) }
+}
+
+/// The ring's number (0 for main's).
+pub fn id(b: Int) -> Int { rt.mem_load(b, R_ID, 8) }
+
+/// The next effect's number, from 1.
+pub fn next_n() -> Int {
+  pool.lock(lk())
+  let n = rt.mem_load(rt.static_word(W_SEQ), 0, 8) + 1
+  rt.mem_store(rt.static_word(W_SEQ), 0, n, 8)
+  pool.unlock(lk())
+  n
+}
+
+/// Puts effect n's line into ring b, over its oldest when full.
+pub fn push(b: Int, n: Int, line: Str) {
+  let len = line.len()
+  let p = libcmem.malloc(if len == 0 { 1 } else { len })
+  rt.mem_copy(p, raw.data(line), len)
+  pool.lock(lk())
+  let t = rt.mem_load(b, R_TOTAL, 8)
+  rt.mem_store(b, R_TOTAL, t + 1, 8)
+  let slot = rt.mem_load(b, R_SLOTS, 8) + (t % cap()) * SLOT
+  let old = rt.mem_load(slot, 0, 8)
+  rt.mem_store(slot, 0, p, 8)
+  rt.mem_store(slot, 8, len, 8)
+  rt.mem_store(slot, 16, n, 8)
+  pool.unlock(lk())
+  if old != 0 {
+    libcmem.free(old)
+  }
+}
+
+/// How many of ring b's effects it no longer holds.
+pub fn dropped(b: Int) -> Int {
+  pool.lock(lk())
+  let t = rt.mem_load(b, R_TOTAL, 8)
+  pool.unlock(lk())
+  if t > cap() { t - cap() } else { 0 }
+}
+
+/// Ring b's effects, oldest first by slot (the bundle orders them by
+/// number).
+pub fn kept(b: Int) -> List[Kept] {
+  var out: List[Kept] = []
+  pool.lock(lk())
+  let t = rt.mem_load(b, R_TOTAL, 8)
+  let s = rt.mem_load(b, R_SLOTS, 8)
+  let k = if t < cap() { t } else { cap() }
+  for i in 0..k {
+    let slot = s + ((t - k + i) % cap()) * SLOT
+    out.push(Kept{n: rt.mem_load(slot, 16, 8), line: raw.str_at(rt.mem_load(slot, 0, 8), rt.mem_load(slot, 8, 8))})
+  }
+  pool.unlock(lk())
+  out
+}
+
+/// Notes a Secret's value (its JSON string text without the quotes):
+/// its number from 1, or 0 when it was noted before.
+pub fn secret_add(inner: Str) -> Int {
+  let w = rt.static_word(W_SECRETS)
+  pool.lock(lk())
+  var v = rt.mem_load(w, 0, 8)
+  if v == 0 {
+    v = libcmem.malloc(16 + 8 * 16)
+    rt.mem_store(v, 0, 0, 8)
+    rt.mem_store(v, 8, 8, 8)
+    rt.mem_store(w, 0, v, 8)
+  }
+  let n = rt.mem_load(v, 0, 8)
+  for i in 0..n {
+    let e = v + 16 + i * 16
+    if rt.mem_load(e, 8, 8) == inner.len() && raw.str_at(rt.mem_load(e, 0, 8), inner.len()) == inner {
+      pool.unlock(lk())
+      return 0
+    }
+  }
+  if n == rt.mem_load(v, 8, 8) {
+    let c2 = n * 2
+    let v2 = libcmem.malloc(16 + c2 * 16)
+    rt.mem_copy(v2, v, 16 + n * 16)
+    rt.mem_store(v2, 8, c2, 8)
+    libcmem.free(v)
+    v = v2
+    rt.mem_store(w, 0, v, 8)
+  }
+  let p = libcmem.malloc(if inner.is_empty() { 1 } else { inner.len() })
+  rt.mem_copy(p, raw.data(inner), inner.len())
+  let e = v + 16 + n * 16
+  rt.mem_store(e, 0, p, 8)
+  rt.mem_store(e, 8, inner.len(), 8)
+  rt.mem_store(v, 0, n + 1, 8)
+  pool.unlock(lk())
+  n + 1
+}
+
+/// The Secret values noted, in order.
+pub fn secrets() -> List[Str] {
+  var out: List[Str] = []
+  pool.lock(lk())
+  let v = rt.mem_load(rt.static_word(W_SECRETS), 0, 8)
+  if v != 0 {
+    for i in 0..rt.mem_load(v, 0, 8) {
+      let e = v + 16 + i * 16
+      out.push(raw.str_at(rt.mem_load(e, 0, 8), rt.mem_load(e, 8, 8)))
+    }
+  }
+  pool.unlock(lk())
+  out
+}

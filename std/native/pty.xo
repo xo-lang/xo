@@ -51,7 +51,7 @@ pub fn open(p: Proc) -> (Pty, Str) ! ProcErr uses proc {
     return Ok((Pty{h: h2, path: rp}, rp))
   }
   let (h, path, e) = ptyos.open()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("pty.open", "", fxrec.j_texts(["${e}", path]), "")
   }
   if e != 0 {
@@ -86,7 +86,7 @@ pub fn spawn(p: Pty, cmd: Cmd, attach: pty.Attach = pty.Attach.All, size: pty.Si
     return rr
   }
   let fd = ptyos.take_slave(p.h, p.path)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("pty.slave", "", "${if fd < 0 { -fd } else { 0 }}", "")
   }
   if fd < 0 {
@@ -138,7 +138,7 @@ pub fn (p: Pty) read(max: Int) -> Bytes? ! ProcErr uses proc {
     buf = raw.bytes_buf(max)
     n = ptyos.read(p.h, raw.bytes_addr(buf), max)
     raw.alive(buf)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("pty.read", "[${max}]", fxrec.j_read(if n > 0 { buf[0..n] } else { b"" }, if n < 0 { 0 - n } else { 0 }, ""), "")
     }
   }
@@ -164,7 +164,7 @@ pub fn (p: Pty) write(data: Bytes) -> () ! ProcErr uses proc {
   } else {
     e = ptyos.write(p.h, raw.bytes_addr(data), data.len())
     raw.alive(data)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("pty.write", "[${data.len()}]", "${e}", "")
     }
   }
@@ -199,7 +199,7 @@ pub fn (p: Pty) set_size(s: pty.Size) -> () ! ProcErr uses proc {
     e = fxrec.r_int(fxrec.next("pty.set_size", fa, ""))
   } else {
     e = ptyos.set_size(p.h, s.rows, s.cols, s.x_pixels, s.y_pixels)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("pty.set_size", fa, "${e}", "")
     }
   }
@@ -216,7 +216,7 @@ pub fn (p: Pty) set_raw(on: Bool) -> () ! ProcErr uses proc {
     e = fxrec.r_int(fxrec.next("pty.set_raw", fa, ""))
   } else {
     e = ptyos.set_raw(p.h, on)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("pty.set_raw", fa, "${e}", "")
     }
   }
@@ -237,7 +237,7 @@ fn size_fx(op: Str, fd: Int, p: Pty) -> (Int, Int, Int, Int, Int) {
     return (v.get(0) ?? 0, v.get(1) ?? 0, v.get(2) ?? 0, v.get(3) ?? 0, v.get(4) ?? 0)
   }
   let (r, c, x, y, e) = if fd < 0 { ptyos.size(p.h) } else { ptyos.fd_size(fd) }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add(op, "[${fd}]", "[${r},${c},${x},${y},${e}]", "")
   }
   (r, c, x, y, e)

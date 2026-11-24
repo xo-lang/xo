@@ -1,0 +1,35 @@
+// A --ring server that faults in main after one request (task #844,
+// core 11.3): the connection's effects (its reads, the handler's
+// clock) go into the connection's ring, so the crash bundle, which
+// carries main's ring (main and the client), holds none of them.
+use std/http
+
+fn main(os: Os) {
+  let xs = [10, 20, 30]
+  let l = match os.net.listen("127.0.0.1:0") {
+    Ok(l) => l
+    Err(e) => {
+      os.stdio.println("listen failed: ${e}")
+      return
+    }
+  }
+  var r = http.router()
+  let clk = os.clock
+  r.handle("/", fn(req) { http.text(200, "t=${clk.now().unix_nanos() > 0}") })
+  let srv = http.server(l, r)
+  let c = http.client(os.net)
+  var n = 0
+  scope s {
+    s.spawn_background(fn() {
+      let _ = srv.serve().ignore_err("ends with the process")
+    })
+    match c.get("http://${srv.addr()}/") {
+      Ok(resp) => {
+        os.stdio.println("got: ${resp.body.to_str() ?? "?"}")
+        n = resp.body.len() + os.rand.int(3, 4)
+      }
+      Err(e) => os.stdio.println("get failed: ${e}")
+    }
+    os.stdio.println("${xs[n]}")
+  }
+}

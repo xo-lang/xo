@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-11-24: feature: XO_RING effect rings in a binary built with xo build --ring
+
+- Kind: feature (behavior: XO_RING without --ring prints a notice and keeps nothing)
+- Commit: this push
+- Found by: task #844 (split from #738; spec core 11.3)
+- Go reference: none (std/rt's effect rings on the removed Go backend)
+- Measured: no speed claim
+- Test: internal/stdtest TestNativeCrashBundleRing (arm64 and LLVM: a --ring binary's crash bundle replays in a --seed build; a ring of one effect drops the first ones; a server's connection ring)
+
+A native binary built with `xo build --ring` and run with `XO_RING=N` keeps the last N effects of main and its
+tasks, and of each accepted connection, in memory (std/native/llrt/fxring.xo) and writes them into its crash
+bundle as a trace with `"mode":"ring"`, which `xo replay` runs in a deterministic build. A binary built without
+`--ring` prints that XO_RING is set but no effects are kept.
+
 ## 2026-11-23: feature: the native report of a testing.Gen property test's choices
 
 - Kind: feature

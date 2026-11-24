@@ -74,7 +74,7 @@ fn hosts_fx() -> Bytes? {
     return Some(fxrec.r_read(r))
   }
   let h = ldns.hosts_text_now()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("dns.hosts", "", fxrec.j_read(h ?? b"", if h.is_none() { 1 } else { 0 }, ""), "")
   }
   h

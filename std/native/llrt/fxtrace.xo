@@ -9,6 +9,7 @@
 //	              "foreign":1,"mode":"full","seed":N,"target":"os/arch",
 //	              "xotrace":1}
 //	an effect    {"n":N,"t":T,"op":"fs.read","a":[...],"r":...,"at":"f.xo:L"}
+//	             (a ring's effect has "q":Q, its ring, after "t")
 //	the picks    {"s":"1*5 2 t3"}  (at most 512 tokens a line)
 //	the end      {"end":{"code":N,"error":"..."}}
 //
@@ -42,6 +43,9 @@ pub struct Effect {
   /// argument"): the status alone does not carry it, and FsErr.Io shows
   /// it. "" for none.
   m: Str = ""
+  /// the ring the effect was kept in (fxring.xo; 0 main's, and every
+  /// effect of a recording)
+  q: Int = 0
 }
 
 /// A trace read back: the header's line, the effects in order, the pick
@@ -86,9 +90,39 @@ pub fn header_line(args: List[Str], build: Str, seed: Int, target: Str) -> Str {
   out + ",\"xotrace\":1}"
 }
 
+/// A crash bundle's header in ring mode (fxrec.xo bundle_trace; std/rt
+/// replay.go lines): not complete, N, and the rings whose first effects
+/// were dropped (`"0":K` for main's, `"Q":K` for ring Q), each ring
+/// number with its count.
+pub fn ring_header_line(args: List[Str], build: Str, n: Int, dropped: List[(Int, Int)], target: Str) -> Str {
+  var out = "{\"args\":["
+  for i in 0..args.len() {
+    if i > 0 {
+      out += ","
+    }
+    out = jsontext.append_str(out, args[i])
+  }
+  out += "]"
+  if !build.is_empty() {
+    out += ",\"build\":${build}"
+  }
+  out += ",\"complete\":false,\"dropped\":{"
+  for (i, d) in dropped.indexed() {
+    let (q, k) = d
+    out += "${if i > 0 { "," } else { "" }}\"${q}\":${k}"
+  }
+  out += "},\"foreign\":1,\"mode\":\"ring\",${REDACTED.trim()},\"ring\":${n},\"seed\":0,\"target\":"
+  out = jsontext.append_str(out, target)
+  out + ",\"xotrace\":1}"
+}
+
 /// An effect's line.
 pub fn effect_line(e: Effect) -> Str {
-  var out = "{\"n\":${e.n},\"t\":${e.t},\"op\":"
+  var out = "{\"n\":${e.n},\"t\":${e.t},"
+  if e.q != 0 {
+    out += "\"q\":${e.q},"
+  }
+  out += "\"op\":"
   out = jsontext.append_str(out, e.op)
   if !e.a.is_empty() && e.a != "[]" {
     out += ",\"a\":${e.a}"
@@ -272,6 +306,19 @@ pub fn unquote(lit: Str) -> Str {
   jsontext.str_at(src, tape, 0)
 }
 
+/// Why a ring's trace cannot be replayed, from its header's members: a
+/// ring that dropped its first effects (std/rt replay.go loadReplay's
+/// text). None when nothing was dropped.
+fn ring_dropped(ms: List[Str]) -> Str? {
+  let d = members(member(ms, "dropped")) ?? []
+  if d.len() < 2 {
+    return None
+  }
+  let who = if d[0] == "0" { "main" } else { "connection ${d[0]}" }
+  let n = member(ms, "ring")
+  Some("the ring buffer of ${who} dropped its first ${d[1]} effects (XO_RING=${n} keeps the last ${n}); a replay needs all of them: raise XO_RING or record the run with xo run --record")
+}
+
 /// A trace's text read back, or what is wrong with it.
 pub fn read(src: Str) -> Trace ! Str {
   var header = ""
@@ -280,6 +327,11 @@ pub fn read(src: Str) -> Trace ! Str {
   var picks: List[Int] = []
   var end = ""
   var ln = 0
+  // a ring's effects (a --ring crash bundle) are main's and one
+  // connection's: a gap in their numbers is effects another
+  // connection's ring kept, which the bundle does not carry, and a
+  // deterministic replay runs every task, so it needs them (task #844)
+  var ring = false
   for line in src.split("\n") {
     ln += 1
     if line.trim().is_empty() {
@@ -294,13 +346,21 @@ pub fn read(src: Str) -> Trace ! Str {
         return Err("line ${ln}: not a trace's header (no \"xotrace\": 1)")
       }
       header = line
+      ring = member(ms, "mode") == "\"ring\""
+      if ring {
+        if let Some(e) = ring_dropped(ms) {
+          return Err(e)
+        }
+      }
       continue
     }
     let op = member(ms, "op")
     if !op.is_empty() {
       let n = text.parse_int(member(ms, "n")) ?? 0
       let t = text.parse_int(member(ms, "t")) ?? 0
-      if n != effects.len() + 1 {
+      if ring && n > effects.len() + 1 {
+        return Err("effects ${effects.len() + 1} to ${n - 1} of this run are in the ring of another connection, which a crash bundle does not carry; a replay needs every effect of the run: record it with xo run --record")
+      } else if n != effects.len() + 1 {
         return Err("line ${ln}: effect ${n} where effect ${effects.len() + 1} is expected")
       }
       effects.push(Effect{n: n, t: t, op: unquote(op), a: member(ms, "a"), r: member(ms, "r"), at: unquote(member(ms, "at")), m: unquote(member(ms, "m"))})

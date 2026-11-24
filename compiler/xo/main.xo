@@ -300,6 +300,11 @@ fn main(os0: Os) ! {
     os.stdio.eprintln("xo ${what}: --backend=go: the Go backend was removed in Xo 0.56 (decision 0746); build with the native backend (the default) or --backend=llvm")
     os.proc.exit(2)
   }
+  // --ring (core 11.3, task #844): a built binary's effect rings
+  if o.ring && (o.cmd != "build" || backend == "go" || backend == "wasm" || o.topts.seed != 0) {
+    os.stdio.eprintln("xo ${what}: --ring is a flag of xo build for the native backends (arm64, amd64, llvm), not with --seed; xo run --record records a whole run")
+    os.proc.exit(2)
+  }
   // --check (decision 0638): the checks each backend has
   if let Some(why) = check_refusal(o, backend) {
     os.stdio.eprintln("xo ${what}: ${why}")
@@ -921,6 +926,8 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   // --check (decision 0638): xo build embeds free and leak as the binary's
   // defaults; run and test set the variables for the program instead
   c.check_free = o.cmd == "build" && o.check_free
+  // --ring (core 11.3, task #844): XO_RING's effect rings, xo build only
+  c.ring = o.cmd == "build" && o.ring && !c.det
   c.check_leak = o.cmd == "build" && o.check_leak
   // decision 0318: SIGURG's preemption instead of loop polls
   c.async_preempt_ok = (o.backend is "arm64" | "amd64" | "llvm") && !o.race && (os.env.get("XO_ASYNC_PREEMPT") ?? "") != "0"

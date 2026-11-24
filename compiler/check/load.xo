@@ -285,6 +285,10 @@ pub struct Checker {
   /// declares std/native/llrt/cabi_race.xo's exports, the functions the
   /// instrumented code calls
   pub race: Bool = false
+  /// `xo build --ring` (core 11.3, task #844): a call of
+  /// native/llrt/ringdef.built() is this, so the binary keeps XO_RING's
+  /// effect rings
+  pub ring: Bool = false
   /// `xo build --check=free` and `--check=leak` (decision 0638): a call
   /// of native/llrt/checkdef.free() (leak()) is this, so the binary runs
   /// the check when its environment does not set the variable
@@ -2381,6 +2385,7 @@ pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
   v.inline_str = c.inline_str
   v.det = c.det
   v.race = c.race
+  v.ring = c.ring
   // a library's link (no hollowing, decision 0574)
   v.clib = c.clib
   v.clib_static = c.clib_static

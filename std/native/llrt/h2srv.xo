@@ -1731,7 +1731,7 @@ fn (h: H2Conn) wait(x: Int) -> Bool {
     ok = fxrec.r_int(fxrec.next("hc.h2wait", "", "")) != 0
   } else {
     ok = poll.pd_wait_or_signal(hconn.pd(h.h), x, until)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("hc.h2wait", "", if ok { "1" } else { "0" }, "")
     }
   }

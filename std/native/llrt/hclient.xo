@@ -176,7 +176,7 @@ pub fn fill(c: Int) -> Int {
     return code
   }
   let res = fill_tail(c, p, n, cap)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     let got = ld(c, C_N) - n
     fxrec.add("hc.fill", "", fxrec.j_read(if got > 0 { raw.str_at(p, got).bytes() } else { b"" }, res, ""), "")
   }
@@ -251,7 +251,7 @@ fn recv_at(c: Int, p: Int, room: Int) -> Int {
     return fx_read("hc.recv", p, room)
   }
   let res = recv_at_real(c, p, room)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fx_keep("hc.recv", p, room, res)
   }
   res
@@ -392,7 +392,7 @@ pub fn send(c: Int, p: Int, n: Int) -> Int {
     return fxrec.r_int(fxrec.next("hc.send", "[${n}]", ""))
   }
   let res = send_real(c, p, n)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fxrec.add("hc.send", "[${n}]", "${res}", "")
   }
   res
@@ -712,7 +712,7 @@ pub fn read_direct(r: rthttp.CResp, p: Int, n: Int) -> Int {
     return k
   }
   let res = read_direct_real(r, p, n)
-  if plain && fxrec.recording() {
+  if plain && fxrec.keeping() {
     fx_keep("hc.direct", p, n, res)
   }
   res
@@ -1403,7 +1403,7 @@ fn idle_ok(c: Int) -> Bool {
   let r = sock.recv(rt.mem_load(c, C_FD, 4), t, 1, MSG_PEEK)
   rt.heap_release(t)
   let quiet = r < 0 && would_block(r)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("hc.idle", "", if quiet { "1" } else { "0" }, "")
   }
   quiet

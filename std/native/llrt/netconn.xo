@@ -564,7 +564,7 @@ pub fn deadline_passed(cn: Int, write: Bool) -> Bool {
     return fxrec.r_int(fxrec.next("conn.past", "[${if write { 1 } else { 0 }}]", "")) != 0
   }
   let p = passed(cn, w)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("conn.past", "[${if write { 1 } else { 0 }}]", if p { "1" } else { "0" }, "")
   }
   p
@@ -681,7 +681,7 @@ pub fn listen(lists: Str, addr: Str) -> Int {
     return ph
   }
   let l = listen_real(lists, addr)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     // the address it got (a port 0 asks for any) goes with the outcome
     let got = if l == 0 { "" } else { str_of(ld(l, L_ADDR)) }
     if l == 0 {
@@ -877,7 +877,7 @@ pub fn listener_accept(l: Int) -> Int {
     return fx_stand_in_conn()
   }
   let cn = listener_accept_real(l)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fx_outcome("net.accept", "[${fxrec.j_str(str_of(ld(l, L_ADDR)))}]")
   }
   cn
@@ -1038,7 +1038,7 @@ pub fn lookup_records(lists: Str, subject: Str, name: Str, qtype: Int, server: S
     return fxrec.r_read(r)
   }
   let m = lookup_records_real(lists, subject, name, qtype, server)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     let c = ctx.cur()
     let st = ld(c, ctx.C_NET_STATUS)
     let mm = ld(c, ctx.C_NET_MSG)
@@ -1332,7 +1332,7 @@ fn trace_connect(tr: List[fn(Int, Str) uses sync], k: Int, sa: Int, e: Int) {
 /// `net.trace` so a replay, which dials nothing, delivers it again
 /// before the dial's own effect.
 fn tr_emit(tr: List[fn(Int, Str) uses sync], k: Int, f: Str) {
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("net.trace", "[${k},${fxrec.j_str(f)}]", "", "")
   }
   tr[0](k, f)
@@ -1358,7 +1358,7 @@ pub fn dial_timeout(addr: Str, d: Int, timeout_tag: Int = 4, tr: List[fn(Int, St
     return fx_stand_in_conn()
   }
   let cn = dial_timeout_real(addr, d, timeout_tag, tr)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fx_outcome("net.dial", "[${fxrec.j_str(addr)}]")
   }
   cn
@@ -1562,7 +1562,7 @@ pub fn conn_read(cn: Int, max0: Int, np: Int) -> Int {
     let b = chunks[0]
     return list_of(rt.rs_append_bytes("", b, 0, b.len(), 0), np)
   }
-  if !fxrec.recording() {
+  if !fxrec.keeping() {
     return conn_read_real(cn, max0, np)
   }
   let n0 = fxrec.made()
@@ -1697,7 +1697,7 @@ fn read_list(buf: Bytes, r: Int, np: Int) -> Int {
   }
   // a recording keeps the bytes (fxrec.xo; decision 0350 stage 4): the
   // one place a read's data passes
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("conn.read", "", fxrec.j_chunks([t.bytes()], 0), "")
   }
   list_of(t, np)
@@ -1784,7 +1784,7 @@ pub fn conn_write(cn: Int, p: Int, n: Int) {
     return
   }
   conn_write_real(cn, p, n)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fx_outcome("conn.write", "[${n}]")
   }
 }
@@ -1941,7 +1941,7 @@ pub fn udp_open(lists: Str, addr0: Str, dial: Bool) -> Int {
     return fx_stand_in_conn()
   }
   let cn = udp_open_real(lists, addr0, dial)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fx_outcome("udp.open", fa)
   }
   cn
@@ -2045,7 +2045,7 @@ pub fn udp_read(cn: Int, max0: Int) -> UdpIn {
     return UdpIn{data: fxrec.r_read(r), from: fxrec.r_read_msg(r)}
   }
   let got = udp_read_real(cn, max0)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     let c = ctx.cur()
     let s = ld(c, ctx.C_NET_STATUS)
     let m = ld(c, ctx.C_NET_MSG)
@@ -2118,7 +2118,7 @@ pub fn udp_write(lists: Str, cn: Int, data: Bytes, addr: Str) {
     return
   }
   udp_write_real(lists, cn, data, addr)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fx_outcome("udp.write", "[${data.len()},${fxrec.j_str(addr)}]")
   }
 }
@@ -2202,7 +2202,7 @@ pub fn udp_local_addr(cn: Int) -> Str {
     return fxrec.r_str(fxrec.next("udp.addr", "", ""))
   }
   let a = udp_local_addr_real(cn)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("udp.addr", "", fxrec.j_str(a), "")
   }
   a

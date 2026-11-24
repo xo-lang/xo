@@ -106,6 +106,7 @@ struct BinfoView {
   no_mono: Bool = false
   no_arenas: Bool = false
   race: Bool = false
+  ring: Bool = false
   tzdata: Str = ""
   settings: BinfoSettings? = None
   stamps: Map[Str, Str] = {}
@@ -182,7 +183,7 @@ fn version_m(os: Os, args: List[Str]) -> Int {
         b.write("\tbuild\topt=${st.opt}\n")
       }
     }
-    for (flag, on) in [("holes", v.holes), ("no-mono", v.no_mono), ("no-arenas", v.no_arenas), ("race", v.race)] {
+    for (flag, on) in [("holes", v.holes), ("no-mono", v.no_mono), ("no-arenas", v.no_arenas), ("race", v.race), ("ring", v.ring)] {
       if on {
         b.write("\tbuild\t${flag}\n")
       }

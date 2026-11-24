@@ -1630,3 +1630,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [gate-selftest-runs-path-steps.md](gate-selftest-runs-path-steps.md): gate.sh selftests run the branch's path steps (chkcache etc.) unless XO_GATE_BASE=HEAD; TestLeadShell timed out on compiler/check branches
 - [fecache-test-generic-instance-misses.md](fecache-test-generic-instance-misses.md): a runtime body making a new generic instance is never cached; the front cache test counts them with XO_FE_STATS
 - [moved-goldens-carry-old-runner-rules.md](moved-goldens-carry-old-runner-rules.md): goldens moved from internal/gen kept Go frames in want.txt and were in no wasm limit list; run every reading runner, split frames.txt
+- [ring-bundle-replay-limits.md](ring-bundle-replay-limits.md): Observed 2026-11-24: a `--ring` crash bundle replays only when it holds every effect of the run (no other connection's, none dropped); fxrec's own clock and rand sites must ask keeping()

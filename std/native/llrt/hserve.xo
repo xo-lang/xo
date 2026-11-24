@@ -25,6 +25,7 @@
 // The Windows arms are UNTESTED on windows: written on macOS and checked
 // by the cross build only.
 use native/llrt/fxrec
+use native/llrt/fxring
 use native/llrt/heapblk
 use native/llrt/layout
 use std/task
@@ -39,6 +40,7 @@ use native/llrt/poll
 use native/llrt/pool
 use native/llrt/raw
 use native/llrt/rc
+use native/llrt/ringdef
 use native/llrt/sanhook
 use native/llrt/sysio
 use native/llrt/stop
@@ -701,6 +703,9 @@ pub fn hc_new(s: rthttp.Srv, c: ServerConn) -> rthttp.HConn {
   rc.inc(cn)
   st(hc, hconn.HC_SRV, a)
   st(hc, hconn.HC_CONN, cn)
+  if ringdef.built() {
+    st(hc, hconn.HC_RING, fxring.ring_new())
+  }
   // on wasm R1's connection (no poll descriptor, decision 0447 R2a); a
   // test world's in memory connection has none either (task #120)
   let me = hconn.conn_me(hc)
@@ -716,7 +721,7 @@ pub fn hc_new(s: rthttp.Srv, c: ServerConn) -> rthttp.HConn {
       hconn.set_ip(hc, fxrec.r_str(fxrec.next("hc.peer", "", "")))
     } else {
       let ip = hconn.peer_ip(rt.mem_load(pd, 8, 4))
-      if fxrec.recording() {
+      if fxrec.keeping() {
         fxrec.add("hc.peer", "", fxrec.j_str(ip), "")
       }
       hconn.set_ip(hc, ip)
@@ -825,6 +830,25 @@ pub fn hc_close(h: rthttp.HConn) {
   hconn.unregister(hc)
 }
 
+/// Puts the running context's effects into connection h's XO_RING ring
+/// (a --ring build; task #844): the serve task of h (std/native/http.xo
+/// serve_conn and the parked resumes) and the tasks it spawns keep their
+/// effects there, and a crash bundle of a failing request carries it.
+pub fn hc_ring(h: rthttp.HConn) {
+  if !ringdef.built() {
+    return
+  }
+  let b = ld(hconn.rec(h), hconn.HC_RING)
+  let c = ctx.cur()
+  let old = ld(c, ctx.C_RING)
+  if b == old {
+    return
+  }
+  fxring.retain(b)
+  st(c, ctx.C_RING, b)
+  fxring.release(old)
+}
+
 /// Frees connection record hc (its last reference went; cabi_http.xo
 /// hc_free).
 pub fn hc_free(hc: Int) {
@@ -846,6 +870,9 @@ pub fn hc_free(hc: Int) {
     obj.free_rec(hc)
     tasks.h_release(owner)
     return
+  }
+  if ringdef.built() {
+    fxring.release(ld(hc, hconn.HC_RING))
   }
   hconn.unregister(hc)
   let h2 = ld(hc, hconn.HC_H2)

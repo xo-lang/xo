@@ -3,7 +3,7 @@ usage: xo build [--targets=all|os/arch,...] [--backend=native|go|llvm|arm64|amd6
                 [--release] [--debug-contracts=on|off] [--dbg=on|off]
                 [--error-args=on|off] [--debug-info=on|off|split]
                 [--profile-support=on|off] [--trace-support=on|off] [--opt=O0..O3]
-                [--trimpath=on|off] [-s] [--dsym] [--ld=macho|cc] [--race]
+                [--trimpath=on|off] [-s] [--dsym] [--ld=macho|cc] [--race] [--ring]
                 [--stamp NAME=VALUE]... [--entitlement=KEY]... [--pack-lists=on|off]
                 [--versioninfo=FILE.json] [--icon=FILE.ico]... [--manifest=FILE]
                 [--inline-str] [--check=free,guard,leak|all] [--lib=shared|static]
@@ -55,7 +55,12 @@ build id and .gnu_debuglink) on linux (decision 0355). Native builds carry DWARF
 also writes NAME.dSYM); -s leaves them and the local symbols out.
 --ld picks the native
 linker: macho (Xo's own; the default on darwin/arm64) or cc. --race (also
-on run and test) builds with ThreadSanitizer on the LLVM backend. --stamp (repeatable, also on run)
+on run and test) builds with ThreadSanitizer on the LLVM backend. --ring
+(core 11.3) builds a binary that honors XO_RING=N on linux and darwin:
+it keeps the last N effects of main and of each accepted connection in
+memory and puts main's and the failing connection's into its crash
+bundle; a binary built without it says so on standard error when XO_RING
+is set. --stamp (repeatable, also on run)
 sets a `const NAME: Str` of the main module for this build (XO1501
 otherwise). A windows build's version information, icons and manifest
 (decision 0560): --versioninfo=FILE.json reads goversioninfo's JSON (its

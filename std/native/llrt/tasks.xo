@@ -17,12 +17,14 @@ use native/llrt/budget
 use native/llrt/ctx
 use native/llrt/det
 use native/llrt/fault
+use native/llrt/fxring
 use native/llrt/obj
 use native/llrt/poll
 use native/llrt/pool
 use native/llrt/poolsetup
 use native/llrt/raw
 use native/llrt/rc
+use native/llrt/ringdef
 use native/llrt/rtstats
 use native/llrt/sanhook
 use native/llrt/sched
@@ -74,7 +76,10 @@ const T_TSAN = 248
 /// the spawner's C_TASK_DL (decision 0430), which the task's context
 /// takes when it runs
 const T_DEADLINE = 256
-const T_SIZE = 264
+/// the spawner's XO_RING ring (fxring.xo, a --ring build): one
+/// reference, handed to the task's context when it runs (C_RING)
+const T_RING = 264
+const T_SIZE = 272
 const T_DONE = 2
 
 /// xo_scope (472 bytes): the body's node, the lock of the list and the
@@ -626,6 +631,11 @@ fn spawn(s: Int, fl: Int, env: Int, run: Int, drop: Int, flags: Int, site: Int, 
   st(t, T_BUD, bud)
   st(t, T_DEADLINE, ld(cur, ctx.C_TASK_DL))
   budget.retain(bud)
+  if ringdef.built() {
+    let rg = ld(cur, ctx.C_RING)
+    fxring.retain(rg)
+    st(t, T_RING, rg)
+  }
   tsan(RT_TSAN_RELEASE, t)
   // its own ThreadSanitizer context (a --race build): made here, so what
   // the spawner did before the spawn happens before the task, and nothing
@@ -636,6 +646,9 @@ fn spawn(s: Int, fl: Int, env: Int, run: Int, drop: Int, flags: Int, site: Int, 
   let r = pool.scope_add_at(pl, s, t, w, own)
   if r == -1 {
     budget.release(bud)
+    if ringdef.built() {
+      fxring.release(ld(t, T_RING))
+    }
     sanhook.task_gone(ld(t, T_TSAN))
     obj.free_obj(t)
     env_release(env)
@@ -857,6 +870,9 @@ pub fn task_free(t: Int) {
   // ThreadSanitizer context
   sanhook.task_gone(ld(t, T_TSAN))
   budget.release(ld(t, T_BUD))
+  if ringdef.built() {
+    fxring.release(ld(t, T_RING))
+  }
   list_release(ld(t, T_RESULT), ld(t, T_DROP))
   mfree(ld(t, T_FAULT_MSG))
   mfree(ld(t, T_FAULT_LOC))
@@ -1013,6 +1029,10 @@ pub fn run_claimed(t: Int, units: Int) {
   st(c, ctx.C_BUD, b)
   st(t, T_BUD, 0)
   st(c, ctx.C_TASK_DL, ld(t, T_DEADLINE))
+  if ringdef.built() {
+    st(c, ctx.C_RING, ld(t, T_RING))
+    st(t, T_RING, 0)
+  }
   if b != 0 {
     st(c, ctx.C_BUD_Q, budget.QUANTUM)
     st(c, ctx.C_BUD_LEFT, budget.QUANTUM)
@@ -1046,6 +1066,9 @@ pub fn run_claimed(t: Int, units: Int) {
   budget.resume(saved)
   mfree(ld(c, ctx.C_HELD))
   mfree(ld(c, ctx.C_NET_MSG))
+  if ringdef.built() {
+    fxring.release(ld(c, ctx.C_RING))
+  }
   fault.clear(c)
   // a waker that signaled this task takes and drops the park lock; taking
   // it once more here waits for one still inside and orders every earlier

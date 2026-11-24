@@ -1038,7 +1038,7 @@ fn send_all(var c: Conn, b: Bytes) -> Bool {
     return st == 0
   }
   let ok = send_all_real(c, b)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("tls.out", "[${b.len()}]", if ok { "0" } else { "${if c.status == 0 { CC_ERR } else { c.status }}" }, "")
   }
   ok
@@ -1111,7 +1111,7 @@ fn fill(var c: Conn, nb: Bool) -> Bool {
     return false
   }
   let ok = fill_real(c, nb)
-  if fxrec.recording() && !ok {
+  if fxrec.keeping() && !ok {
     fxrec.add("tls.in", "[${if nb { 1 } else { 0 }}]", fxrec.j_read(b"", if c.eof { 1 } else { 100 + c.status }, ""), "")
   }
   ok
@@ -1137,7 +1137,7 @@ fn fill_real(var c: Conn, nb: Bool) -> Bool {
   while true {
     let r = sock.read(fd, raw.bytes_addr(buf), 16352)
     if r > 0 {
-      if fxrec.recording() {
+      if fxrec.keeping() {
         fxrec.add("tls.in", "[${if nb { 1 } else { 0 }}]", fxrec.j_read(raw.str_at(raw.bytes_addr(buf), r).bytes(), 0, ""), "")
       }
       took(c, buf, r)

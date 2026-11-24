@@ -1,0 +1,10 @@
+// owner: rt
+// Whether the build keeps an effect ring (`xo build --ring`, core 11.3,
+// task #844): such a binary honors XO_RING=N and keeps the last N
+// effects of main and of each accepted connection in memory for its
+// crash bundle (fxrec.xo, fxring.xo). The SSA builders fold a call of
+// built() to the build's answer (compiler/ssa expr.xo target_test, the
+// Checker's ring), so another build keeps none of the ring's code.
+
+/// Whether the build keeps an effect ring (`xo build --ring`).
+pub fn built() -> Bool { false }

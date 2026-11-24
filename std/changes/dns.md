@@ -1,5 +1,18 @@
 # std/dns changes
 
+## 2026-11-24: feature: effects kept in a --ring binary's effect ring
+
+- Kind: feature
+- Commit: this push
+- Found by: task #844 (spec core 11.3)
+- Go reference: none
+- Measured: no speed claim
+- Test: internal/stdtest TestNativeCrashBundleRing
+
+In a binary built with `xo build --ring` and run with `XO_RING=N`, lookups are kept in the effect ring as a
+recording keeps them (fxrec.keeping where the module asked fxrec.recording); std/changes/prelude.md has the
+feature. No change without `--ring`.
+
 ## 2026-11-16: feature: std/dns, Go's LookupCNAME, LookupNS and Resolver.LookupHost
 
 - Kind: feature

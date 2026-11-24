@@ -4146,7 +4146,7 @@ fn fs_stat_fx(p: Str, follow: Bool, x: Str) -> sysio.Info {
     return sysio.Info{st: v[0], is_dir: v[1] != 0, is_link: v[2] != 0, size: v[3], modified: v[4]}
   }
   let i = sysio.fs_stat(p, follow, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.stat", "[${fxrec.j_str(x)},${follow}]", "[${i.st},${if i.is_dir { 1 } else { 0 }},${if i.is_link { 1 } else { 0 }},${i.size},${i.modified}]", "")
   }
   i
@@ -4160,7 +4160,7 @@ fn fs_names_fx(p: Str, x: Str) -> (List[Str], Int) {
   }
   let l = fsops.names(p, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.read_dir", "[${fxrec.j_str(x)}]", fxrec.j_list(l, st), "")
   }
   (l, st)
@@ -4175,7 +4175,7 @@ fn fs_entries_fx(p: Str, x: Str) -> (List[Str], Int) {
   }
   let l = fsops.entries(p, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.read_dir_entries", "[${fxrec.j_str(x)}]", fxrec.j_list(l, st), "")
   }
   (l, st)
@@ -4233,7 +4233,7 @@ fn fs_disk_usage(f: Fs, p: Str) -> DiskUsage ! FsErr {
     v = rv
     st = rst
     msg = rmsg
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.disk_usage", "[${fxrec.j_str(p)}]", "{\"st\":${st},\"n\":${fxrec.j_ints(v)},\"msg\":${fxrec.j_str(msg)}}", "")
     }
   }
@@ -4451,12 +4451,12 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read {
   let l = sysio.fs_read_mapped(op)
   if l.len() == 0 {
     let st = sysio.status()
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.read_mapped", "[${fxrec.j_str(path)}]", fxrec.j_read(b"", st, ""), "")
     }
     return Err(fs_err(st, path))
   }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.read_mapped", "[${fxrec.j_str(path)}]", fxrec.j_read(l[0], 0, ""), "")
   }
   l[0]
@@ -4887,7 +4887,7 @@ fn hard_link(fs: Fs, existing: Str, link: Str) -> () ! FsErr uses fs.write {
     st = fxrec.next_st("fs.hard_link", fa)
   } else {
     st = fsops.link(ot, ol, link)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add_st("fs.hard_link", fa, st)
     }
   }
@@ -4937,7 +4937,7 @@ fn file_id_fx(op: Str, x: Str) -> (List[Int], Int) {
   }
   let id = fsops.file_id(op, x)
   let st = if id.len() == 0 { sysio.status() } else { 0 }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.file_id", "[${fxrec.j_str(x)}]", if id.len() < 2 { "[${st}]" } else { "[0,${id[0]},${id[1]}]" }, "")
   }
   (id, st)
@@ -5042,7 +5042,7 @@ fn create_temp_dir(fs: Fs, dir: Str, prefix: Str) -> Str ! FsErr uses fs {
   } else {
     name = fspath.create_temp_dir(op, prefix, dir)
     nst = if name == "" { sysio.status() } else { 0 }
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.create_temp_dir", fa, fxrec.j_list(if name == "" { [] } else { [name] }, nst), "")
     }
   }
@@ -5103,7 +5103,7 @@ fn fs_sync_path(f: Fs, p: Str, dir: Bool) -> () ! FsErr {
     st = fxrec.next_st("fs.sync_path", fa)
   } else {
     st = fsops.sync_path(op, dir)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add_st("fs.sync_path", fa, st)
     }
   }
@@ -5133,12 +5133,12 @@ fn fs_read(f: Fs, p: Str) -> Bytes ! FsErr {
   let l = sysio.fs_read(op)
   if l.len() == 0 {
     let st = sysio.status()
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.read", "[${fxrec.j_str(p)}]", fxrec.j_status(st), "")
     }
     return Err(fs_err(st, p))
   }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.read", "[${fxrec.j_str(p)}]", fxrec.j_ok_bytes(l[0]), "")
   }
   // a trailing separator names a directory: the WASI hosts open
@@ -5265,7 +5265,7 @@ fn fs_write(f: Fs, p: Str, data: Bytes) -> () ! FsErr {
     return Ok(())
   }
   let st = sysio.fs_write(op, data, p)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.write", "[${fxrec.j_str(p)},${data.len()}]", if st != 0 { fxrec.j_status(st) } else { fxrec.j_ok() }, "")
   }
   if st != 0 {
@@ -5288,7 +5288,7 @@ fn fs_create_temp(f: Fs, dir: Str, prefix: Str) -> Str ! FsErr {
   } else {
     name = fspath.create_temp(op, prefix, dir)
     tst = if name == "" { sysio.status() } else { 0 }
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.create_temp", "[${fxrec.j_str(dir)},${fxrec.j_str(prefix)}]", fxrec.j_list(if name == "" { [] } else { [name] }, tst), "")
     }
   }
@@ -5318,7 +5318,7 @@ fn fs_rename(f: Fs, from: Str, to: Str) -> () ! FsErr {
     return Ok(())
   }
   let st = fsops.rename(a, b, from)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.rename", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]", st)
   }
   if st != 0 {
@@ -5340,7 +5340,7 @@ fn fs_remove(f: Fs, p: Str) -> () ! FsErr {
     return Ok(())
   }
   let st = fsops.remove(op, p)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.remove", "[${fxrec.j_str(p)}]", st)
   }
   if st != 0 {
@@ -5362,7 +5362,7 @@ fn fs_remove_all(f: Fs, p: Str) -> () ! FsErr {
     return Ok(())
   }
   let st = fspath.remove_all(op, p)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.remove_all", "[${fxrec.j_str(p)}]", st)
   }
   if st != 0 {
@@ -5384,7 +5384,7 @@ fn fs_create_dir_all(f: Fs, dir: Str) -> () ! FsErr {
     return Ok(())
   }
   let st = fspath.mkdir_all(op, dir)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.create_dir_all", "[${fxrec.j_str(dir)}]", st)
   }
   if st != 0 {
@@ -5407,7 +5407,7 @@ fn fs_set_modified(f: Fs, p: Str, t: Time) -> () ! FsErr {
     return Ok(())
   }
   let st = fsops.chtimes(op, ns, p)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.set_modified", "[${fxrec.j_str(p)},${ns}]", st)
   }
   if st != 0 {
@@ -5491,7 +5491,7 @@ fn file_open_fx(p: Str, mode: Int, x: Str) -> (rt.FsFile, Int) {
   }
   let h = fsops.open_file(p, mode, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.open", "[${fxrec.j_str(x)},${mode}]", st)
   }
   (h, st)
@@ -5504,7 +5504,7 @@ fn file_read_fx(h: rt.FsFile, max: Int, x: Str) -> (List[Bytes], Int) {
   }
   let l = fsops.file_read(h, max, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("file.read", "[${fxrec.j_str(x)},${max}]", fxrec.j_chunks(l, st), "")
   }
   (l, st)
@@ -5517,7 +5517,7 @@ fn file_read_at_fx(h: rt.FsFile, offset: Int, max: Int, x: Str) -> (List[Bytes],
   }
   let l = fsops.file_read_at(h, offset, max, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("file.read_at", "[${fxrec.j_str(x)},${offset},${max}]", fxrec.j_chunks(l, st), "")
   }
   (l, st)
@@ -5534,7 +5534,7 @@ fn file_read_line_fx(h: rt.FsFile, x: Str) -> (List[Str], Int) {
   }
   let l = fsops.file_read_line(h, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     var bs: List[Bytes] = []
     for t in l {
       bs.push(t.bytes())
@@ -5551,7 +5551,7 @@ fn file_seek_fx(h: rt.FsFile, offset: Int, whence: Int, x: Str) -> (List[Int], I
   }
   let l = fsops.file_seek(h, offset, whence, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("file.seek", "[${fxrec.j_str(x)},${offset},${whence}]", "{\"st\":${st},\"n\":${fxrec.j_ints(l)}}", "")
   }
   (l, st)
@@ -5564,7 +5564,7 @@ fn file_stat_fx(h: rt.FsFile, x: Str) -> (List[Int], Int) {
   }
   let l = fsops.file_stat(h, x)
   let st = sysio.status()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("file.stat", "[${fxrec.j_str(x)}]", "{\"st\":${st},\"n\":${fxrec.j_ints(l)}}", "")
   }
   (l, st)
@@ -5575,7 +5575,7 @@ fn file_write_fx(h: rt.FsFile, data: Bytes, x: Str) -> Int {
     return fxrec.next_st("file.write", "[${fxrec.j_str(x)},${data.len()}]")
   }
   let st = fsops.file_write(h, data, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("file.write", "[${fxrec.j_str(x)},${data.len()}]", st)
   }
   st
@@ -5586,7 +5586,7 @@ fn file_write_at_fx(h: rt.FsFile, offset: Int, data: Bytes, x: Str) -> Int {
     return fxrec.next_st("file.write_at", "[${fxrec.j_str(x)},${offset},${data.len()}]")
   }
   let st = fsops.file_write_at(h, offset, data, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("file.write_at", "[${fxrec.j_str(x)},${offset},${data.len()}]", st)
   }
   st
@@ -5597,7 +5597,7 @@ fn file_truncate_fx(h: rt.FsFile, size: Int, x: Str) -> Int {
     return fxrec.next_st("file.truncate", "[${fxrec.j_str(x)},${size}]")
   }
   let st = fsops.file_truncate(h, size, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("file.truncate", "[${fxrec.j_str(x)},${size}]", st)
   }
   st
@@ -5608,7 +5608,7 @@ fn file_sync_fx(h: rt.FsFile, x: Str) -> Int {
     return fxrec.next_st("file.sync", "[${fxrec.j_str(x)}]")
   }
   let st = fsops.file_sync(h, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("file.sync", "[${fxrec.j_str(x)}]", st)
   }
   st
@@ -5621,7 +5621,7 @@ fn file_close_fx(h: rt.FsFile, x: Str) -> Int {
     return fxrec.next_st("file.close", "[${fxrec.j_str(x)}]")
   }
   let st = fsops.file_close(h, x)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("file.close", "[${fxrec.j_str(x)}]", st)
   }
   st
@@ -5957,7 +5957,7 @@ fn fs_copy(f: Fs, from: Str, to: Str) -> () ! FsErr {
       // the path the failure is about (the source or the destination)
       which = sysio.msg()[0]
     }
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.copy", "[${fxrec.j_str(from)},${fxrec.j_str(to)}]", fxrec.j_list(if st != 0 { [which] } else { [] }, st), "")
     }
   }
@@ -5981,7 +5981,7 @@ fn fs_mode(f: Fs, p: Str) -> Int ! FsErr {
   }
   let m = fsops.perm(op, p)
   let mst = if m < 0 { sysio.status() } else { 0 }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.mode", "[${fxrec.j_str(p)}]", "[${m},${mst}]", "")
   }
   if m < 0 {
@@ -6004,7 +6004,7 @@ fn fs_set_mode(f: Fs, p: Str, mode: Int) -> () ! FsErr {
     return Ok(())
   }
   let st = fsops.set_perm(op, mode, p)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.set_mode", "[${fxrec.j_str(p)},${mode}]", st)
   }
   if st != 0 {
@@ -6076,7 +6076,7 @@ fn fs_symlink(f: Fs, target: Str, link: Str) -> () ! FsErr {
     return Ok(())
   }
   let st = fsops.symlink(target, op, link)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add_st("fs.symlink", "[${fxrec.j_str(target)},${fxrec.j_str(link)}]", st)
   }
   if st != 0 {
@@ -6099,7 +6099,7 @@ fn fs_read_link(f: Fs, p: Str) -> Str? ! FsErr {
   } else {
     l = fsops.read_link(op, p)
     st = sysio.status()
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("fs.read_link", "[${fxrec.j_str(p)}]", fxrec.j_list(l, st), "")
     }
   }
@@ -6130,7 +6130,7 @@ fn fs_lock_wait(f: Fs, p: Str, wait: Bool) -> FileLock? ! FsErr {
   let h = fsops.lock(op, wait, p, false)
   let held = fsops.lock_held(h)
   let st = if held { 0 } else { sysio.status() }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("fs.lock", "[${fxrec.j_str(p)},${wait}]", "[${if held { 1 } else { 0 }},${st}]", "")
   }
   if held {
@@ -6522,7 +6522,7 @@ fn proc_run(p: Proc, cmd: Str, args: List[Str]) -> ProcOutput ! ProcErr {
       r = fxrec.r_texts(fxrec.next("proc.run", fa, ""))
     } else {
       r = proc.run(cmd, args)
-      if fxrec.recording() {
+      if fxrec.keeping() {
         fxrec.add("proc.run", fa, fxrec.j_texts(r), "")
       }
     }
@@ -6635,7 +6635,7 @@ fn proc_id_fx(op: Str, parent: Bool) -> Int {
     return fxrec.r_int(fxrec.next(op, "", ""))
   }
   let id = if parent { procid.ppid() } else { procid.pid() }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add(op, "", "${id}", "")
   }
   id
@@ -6649,7 +6649,7 @@ fn proc_usage_fx(children: Bool) -> List[Int] {
     return fxrec.r_ints(fxrec.next(op, "", ""))
   }
   let v = procid.usage(children)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add(op, "", fxrec.j_ints(v), "")
   }
   v
@@ -6740,7 +6740,7 @@ fn proc_kill(p: Proc, pid: Int, signal: Str = "TERM") -> () ! ProcErr uses proc 
     kr = fxrec.r_texts(fxrec.next("proc.kill", "[${pid},${sig}]", ""))
   } else {
     kr = proc.kill(pid, sig)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("proc.kill", "[${pid},${sig}]", fxrec.j_texts(kr), "")
     }
   }
@@ -6833,7 +6833,7 @@ fn conn_addr_of(cn: Int, peer: Bool) -> Str {
     return fxrec.r_str(fxrec.next("conn.addr", "[${peer}]", ""))
   }
   let a = netconn.conn_addr(cn, peer)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("conn.addr", "[${peer}]", fxrec.j_str(a), "")
   }
   a
@@ -6845,7 +6845,7 @@ fn conn_shut(cn: Int) -> () ! NetErr {
     e = fxrec.r_str(fxrec.next("conn.close_write", "", ""))
   } else {
     e = if target.arch == TargetArch.Wasm32 { netwasi.conn_close_write(rt.obj_at[Conn](cn)) } else { netconn.conn_close_write(cn) }
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("conn.close_write", "", fxrec.j_str(e), "")
     }
   }
@@ -6905,7 +6905,7 @@ fn net_lookup_host(n: Net, host: Str) -> List[Str] ! NetErr uses net.dial {
     return Ok(fxrec.r_list(r))
   }
   let addrs = netconn.lookup_host(rt.net_lists(n), host)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     let s = netconn.status()
     fxrec.add("net.lookup_host", "[${fxrec.j_str(host)}]", fxrec.j_list_msg(if s == 0 { addrs } else { [] }, s, if s == 0 { "" } else { netconn.last_msg() }), "")
   }
@@ -6980,7 +6980,7 @@ fn net_interfaces(n: Net) -> List[NetInterface] ! NetErr uses net.listen {
   }
   let (xs, err) = ifaces.interfaces()
   if !err.is_empty() {
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("net.interfaces", "", fxrec.j_rows([], err), "")
     }
     return Err(NetErr.Io(msg: err))
@@ -6991,7 +6991,7 @@ fn net_interfaces(n: Net) -> List[NetInterface] ! NetErr uses net.listen {
   for x in xs {
     let f = x.flags
     out.push(NetInterface{index: x.index, name: x.name, mtu: x.mtu, hardware_addr: x.hardware_addr, flags: InterfaceFlags{up: f.up, broadcast: f.broadcast, loopback: f.loopback, point_to_point: f.point_to_point, multicast: f.multicast, running: f.running}, addrs: x.addrs})
-    if fxrec.recording() {
+    if fxrec.keeping() {
       var row = ["${x.index}", x.name, "${x.mtu}", x.hardware_addr, bit01(f.up), bit01(f.broadcast), bit01(f.loopback), bit01(f.point_to_point), bit01(f.multicast), bit01(f.running)]
       for a in x.addrs {
         row.push(a)
@@ -6999,7 +6999,7 @@ fn net_interfaces(n: Net) -> List[NetInterface] ! NetErr uses net.listen {
       rows.push(row)
     }
   }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("net.interfaces", "", fxrec.j_rows(rows, ""), "")
   }
   Ok(out)
@@ -7303,7 +7303,7 @@ fn proc_exec(spec: List[Str], input: Bytes, has_input: Bool, mode: Int) -> List[
     }
     // std/native/llrt/proc.xo (work item B25)
     let r = proc.exec(spec, input, has_input, mode)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("proc.exec", "[${proc_fx_spec(spec)},${input.len()},${mode}]", fxrec.j_texts(r), "")
     }
     return r
@@ -7362,7 +7362,7 @@ fn cmd_spawn(c: Cmd) -> Child ! ProcErr uses proc {
   // std/native/llrt/proc.xo's children (work item B25)
   let h = proc.spawn(spec, c.input, c.has_input)
   let r = proc.child_start(h)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("proc.spawn", "[${proc_fx_spec(spec)},${c.input.len()}]", fxrec.j_texts(r), "")
   }
   let st = r.get(0) ?? "2"
@@ -7400,7 +7400,7 @@ fn child_pid(c: Child) -> Int {
     return fxrec.r_int(fxrec.next("child.pid", "", ""))
   }
   let pid = proc.child_pid(c.h)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("child.pid", "", "${pid}", "")
   }
   pid
@@ -7435,7 +7435,7 @@ fn child_fx(op: Str, a: Str, c: Child, which: Int, data: Bytes, err: Bool, max: 
     3 => proc.child_read_line(c.h)
     _ => proc.child_wait(c.h)
   }
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add(op, a, fxrec.j_texts(r), "")
   }
   r
@@ -7529,7 +7529,7 @@ fn child_kill_group(c: Child, signal: Str = "TERM") -> () ! ProcErr uses proc {
     kg = fxrec.r_texts(fxrec.next("child.kill_group", "[${sig}]", ""))
   } else {
     kg = proc.child_kill_group(c.h, sig)
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("child.kill_group", "[${sig}]", fxrec.j_texts(kg), "")
     }
   }
@@ -7548,7 +7548,7 @@ fn stdin_read_fx(all: Bool) -> (Str, Int, Str) {
     return (fxrec.r_read_text(r), fxrec.r_read_st(r), fxrec.r_read_msg(r))
   }
   let (v, st, msg) = stdinrt.read(all)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add(op, "", fxrec.j_read(v.bytes(), st, msg), "")
   }
   (v, st, msg)
@@ -7561,7 +7561,7 @@ fn stdin_read_bytes_fx(max: Int) -> (Bytes, Int, Str) {
     return (fxrec.r_read(r), fxrec.r_read_st(r), fxrec.r_read_msg(r))
   }
   let (v, st, msg) = stdinrt.read_bytes(max)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("stdio.read_bytes", "[${max}]", fxrec.j_read(v, st, msg), "")
   }
   (v, st, msg)
@@ -7646,7 +7646,7 @@ fn env_hostname(e: Env) -> Str uses env {
     return fxrec.r_str(fxrec.next("env.hostname", "", ""))
   }
   let h = host.hostname()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("env.hostname", "", fxrec.j_str(h), "")
   }
   h
@@ -7675,7 +7675,7 @@ fn stdio_tty_fx(fd: Int) -> Bool {
     return fxrec.r_int(fxrec.next("stdio.is_tty", "[${fd}]", "")) != 0
   }
   let t = stdinrt.isatty(fd)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("stdio.is_tty", "[${fd}]", if t { "1" } else { "0" }, "")
   }
   t
@@ -7691,7 +7691,7 @@ fn stdio_raw_input(_s: Stdio, on: Bool) -> Bool {
     return fxrec.r_int(fxrec.next("stdio.raw_input", fa, "")) != 0
   }
   let r = stdinrt.raw(!on)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("stdio.raw_input", fa, if r { "1" } else { "0" }, "")
   }
   r
@@ -7707,7 +7707,7 @@ fn stdio_width(_s: Stdio) -> Int? {
     w = fxrec.r_int(fxrec.next("stdio.width", "", ""))
   } else {
     w = stdinrt.term_width()
-    if fxrec.recording() {
+    if fxrec.keeping() {
       fxrec.add("stdio.width", "", "${w}", "")
     }
   }
@@ -7883,7 +7883,7 @@ fn llrt_clock_now() -> Int {
     return fxrec.r_int(fxrec.next("clock.now", "", ""))
   }
   let t = sysio.clock_now()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("clock.now", "", "${t}", "")
   }
   t
@@ -8128,7 +8128,7 @@ fn llrt_env_args() -> List[Str] {
     return fxrec.r_strs(fxrec.next("env.args", "", ""))
   }
   let l = texts(process.args())
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("env.args", "", fxrec.j_strs(l), "")
   }
   l
@@ -8139,7 +8139,7 @@ fn llrt_env_program() -> List[Str] {
     return fxrec.r_strs(fxrec.next("env.program", "", ""))
   }
   let l = [scan.text(process.program())]
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("env.program", "", fxrec.j_strs(l), "")
   }
   l
@@ -8150,7 +8150,7 @@ fn llrt_env_get(name: Str) -> List[Str] {
     return fxrec.r_opt(fxrec.next("env.get", "[${fxrec.j_str(name)}]", ""))
   }
   let l = texts(process.env_get(name))
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("env.get", "[${fxrec.j_str(name)}]", fxrec.j_opt(l), "")
   }
   l
@@ -8161,7 +8161,7 @@ fn llrt_env_vars() -> List[Str] {
     return fxrec.r_strs(fxrec.next("env.vars", "", ""))
   }
   let l = texts(process.env_vars())
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("env.vars", "", fxrec.j_strs(l), "")
   }
   l
@@ -8288,7 +8288,7 @@ fn llrt_rand_int(lo: Int, hi: Int, at: Str) -> Int {
     return fxrec.r_int(fxrec.next("rand.int", "[${lo},${hi}]", at))
   }
   let n = rand.next_int(lo, hi, at)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("rand.int", "[${lo},${hi}]", "${n}", at)
   }
   n
@@ -8299,7 +8299,7 @@ fn llrt_rand_float() -> Float {
     return fxrec.r_float(fxrec.next("rand.float", "", ""))
   }
   let f = rand.next_float()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("rand.float", "", fxrec.j_float(f), "")
   }
   f
@@ -8310,7 +8310,7 @@ fn llrt_rand_bool() -> Bool {
     return fxrec.next("rand.bool", "", "") == "true"
   }
   let b = rand.next_bool()
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("rand.bool", "", if b { "true" } else { "false" }, "")
   }
   b
@@ -8321,7 +8321,7 @@ fn llrt_rand_bytes(n: Int) -> Bytes {
     return fxrec.r_b64(fxrec.next("rand.bytes", "[${n}]", ""))
   }
   let b = rand.next_bytes(n)
-  if fxrec.recording() {
+  if fxrec.keeping() {
     fxrec.add("rand.bytes", "[${n}]", fxrec.j_b64(b), "")
   }
   b

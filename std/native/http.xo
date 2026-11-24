@@ -3901,6 +3901,7 @@ fn park_ns(hc: rthttp.HConn, lim: http1.Limits) -> Int {
 
 /// Serves the requests of one connection until it closes.
 fn serve_conn(hc: rthttp.HConn, r: Router, serve_h2: fn(rthttp.HConn, Int, Router) -> Bool, lim: http1.Limits) {
+  hserve.hc_ring(hc)
   var parked = false
   defer {
     if !parked {
@@ -3923,6 +3924,7 @@ fn serve_conn(hc: rthttp.HConn, r: Router, serve_h2: fn(rthttp.HConn, Int, Route
 /// the connection when it ends unless it parks once more, with a fault
 /// ending that connection only (serve_conn_isolated).
 fn serve_conn_resume(hc: rthttp.HConn, r: Router, serve_h2: fn(rthttp.HConn, Int, Router) -> Bool, lim: http1.Limits) {
+  hserve.hc_ring(hc)
   var parked = false
   defer {
     if !parked {
@@ -4009,6 +4011,7 @@ fn h2_loop(hp0: h2srv.H2Conn, r: Router) -> Bool {
 /// A parked HTTP/2 connection's task (hserve.hc_park): the loop again,
 /// closing the connection when it ends unless it parks once more.
 fn serve_h2_resume(hc: rthttp.HConn, h2: Int, r: Router, hp: h2srv.H2Conn) {
+  hserve.hc_ring(hc)
   var parked = false
   defer {
     if !parked {

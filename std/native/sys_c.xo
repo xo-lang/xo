@@ -51,6 +51,9 @@ fn weak_xo_tsan_runtime() -> Int
 /// the object compiler/xo binfo.xo links into every native program;
 /// the crash report prints it (crash.xo w_build)
 fn weak_xo_buildinfo_line() -> Int
+/// The build information's JSON (the xo_buildinfo symbol), from the same
+/// object: a --ring binary's crash bundle carries it (fxrec.xo ring_build)
+fn weak_xo_buildinfo_json() -> Int
 
 /// ThreadSanitizer's Go flavor (windows/amd64 --race, decision 0273's
 /// Windows addendum: race_windows_amd64.syso): every call names a

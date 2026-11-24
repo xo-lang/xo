@@ -15,7 +15,17 @@
 // The state is process wide, in words of rt.static_word (rt.xo's
 // table), and not locked: a deterministic run has one task running at a
 // time, and effects are made by tasks.
+//
+// A `xo build --ring` binary run with XO_RING=N (ringdef.built, task
+// #844) keeps effects too, on every thread at once and without a file:
+// keeping() is true, recording() stays false (the scheduler is the
+// normal one), and add puts each effect's line into the ring of the
+// running context (fxring.xo); a crash bundle carries main's ring and
+// the failing connection's (bundle_trace).
 use native/llrt/cpu
+use native/llrt/ctx
+use native/llrt/fxring
+use native/llrt/ringdef
 use native/llrt/darwin
 use native/llrt/det
 use native/llrt/fxtrace
@@ -28,6 +38,7 @@ use native/llrt/rc
 use native/llrt/stdio
 use native/llrt/sysio
 use native/llrt/text
+use native/sys_c
 use native/rt
 
 /// rt.static_word: 0 off, MODE_RECORD, or MODE_REPLAY.
@@ -91,6 +102,8 @@ const DIVERGED = 3
 
 pub const MODE_RECORD = 1
 pub const MODE_REPLAY = 2
+/// XO_RING's effect rings (a --ring build)
+pub const MODE_RING = 3
 
 // rt.static_word takes a constant word, so one pair of functions a word.
 fn mode() -> Int { rt.mem_load(rt.static_word(W_MODE), 0, 8) }
@@ -175,7 +188,7 @@ fn kept_at() -> Str {
 /// Keeps the error main returned (`error: TEXT` as printed; the text
 /// alone is kept) for the end line of a recording and a replay's check.
 pub fn main_error(msg: Str) {
-  if !det.built() || mode() == 0 {
+  if !(det.built() || ringdef.built()) || mode() == 0 {
     return
   }
   let l = [msg.cut_prefix("error: ") ?? msg]
@@ -519,6 +532,9 @@ pub fn j_net(st: Int, msg: Str) -> Str {
 /// a read that ended with the stream's end, a failure or a cancel after
 /// such a wait: no effect was written for it).
 pub fn made() -> Int {
+  if ringing() {
+    return rt.mem_load(ctx.cur(), ctx.C_RING_N, 8)
+  }
   if !det.built() || mode() == 0 {
     return 0
   }
@@ -642,6 +658,116 @@ pub fn r_bytes(r: Str) -> Bytes { jsontext.b64_decode(fxtrace.unquote(fxtrace.me
 /// XO_RECORD naming a file that opened.
 pub fn recording() -> Bool { det.built() && mode() == MODE_RECORD }
 
+/// Whether effects are kept: recorded, or put into XO_RING's rings (a
+/// --ring build). The effects' native implementations ask this; what
+/// steers the deterministic scheduler asks recording().
+pub fn keeping() -> Bool { recording() || ringing() }
+
+/// Whether effects go into XO_RING's rings.
+fn ringing() -> Bool { ringdef.built() && mode() == MODE_RING }
+
+/// Starts XO_RING's rings (poolsetup.xo, a --ring build): N a positive
+/// number of effects, else said on standard error as std/rt said it and
+/// nothing kept. Linux and macOS, where crash bundles are written.
+pub fn start_ring() {
+  if !ringdef.built() || mode() != 0 {
+    return
+  }
+  match target.os {
+    TargetOs.Linux | TargetOs.Darwin => {}
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => return
+  }
+  let p = process.env_real_at("XO_RING")
+  if p == 0 {
+    return
+  }
+  let v = raw.str_at(p, raw.cstr_len(p))
+  process.env_hide("XO_RING")
+  let n = text.parse_int(v) ?? 0
+  if n <= 0 {
+    stdio.eprint_real("xo: XO_RING must be a positive number of effects, got ${jsontext.append_str("", v)}\n")
+    return
+  }
+  fxring.start(n)
+  set_mode(MODE_RING)
+}
+
+/// XO_RING set for a binary not built with --ring (poolsetup.xo): one
+/// line on standard error, so the variable is not silently ignored.
+pub fn ring_unbuilt() {
+  match target.os {
+    TargetOs.Linux | TargetOs.Darwin => {}
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => return
+  }
+  if process.env_real_at("XO_RING") != 0 {
+    stdio.eprint_real("xo: XO_RING is set but this program was not built with xo build --ring; no effects are kept\n")
+  }
+}
+
+/// One effect into the running context's ring.
+fn ring_add(op: Str, a: Str, r: Str, at: Str) {
+  let c = ctx.cur()
+  rt.mem_store(c, ctx.C_RING_N, rt.mem_load(c, ctx.C_RING_N, 8) + 1, 8)
+  let b = fxring.or_main(rt.mem_load(c, ctx.C_RING, 8))
+  let n = fxring.next_n()
+  let m = if (op.starts_with("fs.") || op.starts_with("file.")) && r.contains("7") && sysio.status() == 7 { sysio.msg()[1] } else { "" }
+  fxring.push(b, n, fxtrace.effect_line(fxtrace.Effect{n: n, t: 1, q: fxring.id(b), op: op, a: a, r: r, at: at, m: m}))
+}
+
+/// The build information's JSON the binary carries (binfo.xo), "" when
+/// its link has none.
+fn ring_build() -> Str {
+  if !rt.sym_present("xo_buildinfo_json") {
+    return ""
+  }
+  let p = sys_c.weak_xo_buildinfo_json()
+  if p == 0 { "" } else { raw.str_at(p, raw.cstr_len(p)) }
+}
+
+/// A crash bundle's trace in ring mode: main's ring and the running
+/// context's (the failing connection's), merged by effect number, the
+/// Secret values redacted, then the end.
+fn ring_trace(code: Int) -> List[Str] {
+  let r0 = fxring.or_main(0)
+  let own = rt.mem_load(ctx.cur(), ctx.C_RING, 8)
+  var es = fxring.kept(r0)
+  var dropped: List[(Int, Int)] = []
+  let d0 = fxring.dropped(r0)
+  if d0 > 0 {
+    dropped.push((0, d0))
+  }
+  if own != 0 {
+    let d = fxring.dropped(own)
+    if d > 0 {
+      dropped.push((fxring.id(own), d))
+    }
+    let mine = fxring.kept(own)
+    var all: List[fxring.Kept] = []
+    var i = 0
+    var j = 0
+    while i < es.len() || j < mine.len() {
+      if j >= mine.len() || (i < es.len() && es[i].n < mine[j].n) {
+        all.push(es[i])
+        i += 1
+      } else {
+        all.push(mine[j])
+        j += 1
+      }
+    }
+    es = all
+  }
+  let secrets = fxring.secrets()
+  var out = [fxtrace.ring_header_line(process.args(), ring_build(), fxring.cap(), dropped, target_text())]
+  for k in 0..secrets.len() {
+    out.push("{\"secret\":${k + 1}}")
+  }
+  for e in es {
+    out.push(redact(e.line, secrets))
+  }
+  out.push(redact(fxtrace.end_line(code, kept_error()), secrets))
+  out
+}
+
 /// Starts a recording when XO_RECORD names a file (poolsetup.xo, after
 /// det.start, with the run's seed): the file is created or emptied and
 /// the header written. A file that does not open is said on standard
@@ -694,6 +820,10 @@ pub fn start(seed: Int) {
 /// none), its result (a JSON text, "" for none), and the Xo location of
 /// the call ("" when not known).
 pub fn add(op: Str, a: Str, r: Str, at: Str) {
+  if ringing() {
+    ring_add(op, a, r, at)
+    return
+  }
   if !recording() {
     return
   }
@@ -788,7 +918,7 @@ pub fn clock_now() -> Int {
     return r_int(next("clock.now", "", ""))
   }
   let t = sysio.clock_now()
-  if recording() {
+  if keeping() {
     add("clock.now", "", "${t}", "")
   }
   t
@@ -804,7 +934,7 @@ pub fn mono_ns() -> Int {
     return r_int(next("clock.mono", "", ""))
   }
   let t = sysio.mono_ns()
-  if recording() {
+  if keeping() {
     add("clock.mono", "", "${t}", "")
   }
   t
@@ -823,7 +953,7 @@ pub fn rand_bytes(n: Int) -> Bytes {
     return r_b64(next("rand.bytes", "[${n}]", ""))
   }
   let b = rand.next_bytes(n)
-  if recording() {
+  if keeping() {
     add("rand.bytes", "[${n}]", j_b64(b), "")
   }
   b
@@ -836,6 +966,11 @@ pub fn rand_bytes(n: Int) -> Bytes {
 /// environment variable, and at its end redacts the lines written before
 /// (finish). A replay needs the value again (start_replay).
 pub fn secret(v: Str) {
+  if ringing() && !v.is_empty() {
+    let q = jsontext.append_str("", v)
+    let _k = fxring.secret_add(q[1..q.len() - 1])
+    return
+  }
   if !recording() || v.is_empty() {
     return
   }
@@ -1245,6 +1380,9 @@ fn picked() -> Int { rt.mem_load(rt.static_word(W_PICKED), 0, 8) }
 /// exit status code and the error main returned; empty when it is not.
 /// The recording goes on (finish ends it after the bundle).
 pub fn bundle_trace(code: Int) -> List[Str] {
+  if ringing() {
+    return ring_trace(code)
+  }
   if !recording() {
     return []
   }

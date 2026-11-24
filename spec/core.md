@@ -4195,8 +4195,9 @@ crash, redacted, and its end, so `xo replay FILE.xocrash` (or
 replay: reproduced the crash: fault: CODE: TEXT at FILE:LINE:COL, exit
 status 70 (K effects)` (`error: TEXT, exit status 1` for an error), or
 diverges with status 3; a bundle with no trace is refused with status 3.
-The task tree, the ring buffers (`XO_RING`), an isolated server fault's
-bundle and any bundle on Windows or WASI are not written there yet.
+A `--ring` binary's bundle carries its effect rings (11.3). The task
+tree, an isolated server fault's bundle and any bundle on Windows or WASI
+are not written there yet.
 
 ### 11.3 Record and replay [P2]
 
@@ -4313,9 +4314,8 @@ call and its result, plus scheduler decisions.
   on (its interfaces and addresses, host name, paths, a command's
   output): treat it as that machine's data. A recording is native on linux and
   darwin (decision 0350 stage 5); a native recording's crash bundle holds
-  its effect trace (11.2), but a native run keeps no ring buffers
-  (`XO_RING`) yet (task #844). A trace a Go backend build recorded no
-  longer replays (decision 0746 stage 4).
+  its effect trace (11.2). A trace a Go backend build recorded no longer
+  replays (decision 0746 stage 4).
 - Calls into C (`use c`, 4.5) are recorded at the boundary in a native
   recording (decision 0093): a call whose arguments and results are boundary values
   (integers, Bools, floats, text, bytes, a struct of those as the
@@ -4323,8 +4323,21 @@ call and its result, plus scheduler decisions.
   hash>)`, and one that passes or returns a C handle runs again (it is
   not written to the trace). Each binding's doc comment already says which applies
   (`/// Replay: by value` or `/// Replay: a C handle crosses`).
-- In production, a per request ring buffer (`XO_RING=N` requests) is kept and
-  attached to crash bundles.
+- In production, effect rings: a binary built with `xo build --ring`
+  (native backends, linux and darwin; not with `--seed`) and run with
+  `XO_RING=N` keeps the trace lines of the last N effects of main and its
+  tasks, and of each accepted connection with its tasks (one ring each),
+  in memory, and a crash bundle carries main's ring and the failing
+  task's, header `"mode":"ring"`, Secret values redacted. A binary built
+  without `--ring` keeps none: with `XO_RING` set it prints `xo: XO_RING
+  is set but this program was not built with xo build --ring; no effects
+  are kept` and runs on; a value that is not a positive number is named
+  and the program runs without a ring. Such a bundle replays (`xo replay
+  FILE.xocrash`, a `--seed` build with `XO_REPLAY`) only when it holds
+  every effect of the run: one whose ring dropped its first effects
+  (`"dropped"` in the header) or whose effect numbers skip those another
+  connection's ring kept is refused with status 3 and the reason. To
+  replay any run, record it whole (`xo run --record`).
 - `xo replay trace.xotrace` (or a `.xocrash`) re executes the program offline
   with identical effect results and interleavings.
 - **[later]** `xo debug --replay trace.xotrace` steps backward (11.5's `xo debug` runs forward only).

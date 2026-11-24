@@ -226,9 +226,16 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   let bin = join(temp_dir(os), "xo-replay-${os.rand.int(0, 1000000000)}${if hostpath.windows() { ".exe" } else { "" }}")
   // a native recording (std/native/llrt fxrec.xo; decision 0350 stage
   // 4) replays in a native deterministic build: --seed makes one, and the
-  // picks come from the trace
-  if jstr_of(h.build, "backend") != "native" {
+  // picks come from the trace. A --ring binary's crash bundle (core 11.3,
+  // task #844) carries the binary's own build information, whose backend
+  // is arm64, amd64 or llvm and which names no directory.
+  let be = jstr_of(h.build, "backend")
+  if be == "go" || be.is_empty() {
     os.stdio.eprintln("xo replay: the trace was recorded by a Go backend build, which Xo 0.56 removed (decision 0746): record it again with a native build")
+    return 2
+  }
+  if src.is_empty() {
+    os.stdio.eprintln("xo replay: the trace's build names no directory (a --ring binary's build information has none); give the program's with --dir=DIR")
     return 2
   }
   let cl = ["build", "--seed=1"] + stamp_flags(h.build) + ["-o", bin, src]
@@ -257,7 +264,9 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   let nh = core.source_hashes(os, abs_path(os, src))
   let now = parse("{\"id\":\"${core.sources_id(nh)}\",\"sources\":${nh}}").ok() ?? J.Null
   // a trace of parts 1 to 5 has no hashes: nothing to compare
-  let changed = if get(h.build, "sources").is_none() { [] } else { source_changes(h.build, now) }
+  // a --ring binary's build information keys its sources from the
+  // directory it was built in, not the program's, so they are not compared
+  let changed = if get(h.build, "sources").is_none() || jstr_of(h.build, "dir").is_empty() { [] } else { source_changes(h.build, now) }
   if !changed.is_empty() {
     os.stdio.eprintln("xo replay: warning: the sources changed since the recording (build ${jstr_of(h.build, "id")}, now ${jstr_of(now, "id")}):")
     for ch in changed {

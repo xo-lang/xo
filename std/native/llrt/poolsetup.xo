@@ -16,6 +16,7 @@ use native/llrt/obj
 use native/llrt/pool
 use native/llrt/process
 use native/llrt/raw
+use native/llrt/ringdef
 use native/llrt/rtstats
 use native/llrt/sanhook
 use native/rt
@@ -82,6 +83,12 @@ fn setup(p: Int) {
     det.start(seed)
     // `xo run --record` (XO_RECORD, fxrec.xo; decision 0350 stage 4)
     fxrec.start(if seed == 0 { 1 } else { seed })
+  } else if ringdef.built() {
+    // `xo build --ring`'s effect rings (XO_RING, fxring.xo; task #844)
+    fxrec.start_ring()
+  } else {
+    // XO_RING for a binary that keeps no ring: said, not ignored
+    fxrec.ring_unbuilt()
   }
   var n = cpu_count()
   // a container's CPU quota (cgroup cpu.max, decision 0638 step 2: 28

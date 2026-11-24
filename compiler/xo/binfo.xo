@@ -38,7 +38,7 @@ fn build_info(os: Os, sources: Map[Str, Str], dir: Str, wd: Str, std_dir: Str, o
   }
   let release = o.release
   h.write("backend=${backend} target=${target}\n")
-  h.write("holes=${o.holes} mono=${!o.no_mono} race=${o.race}\n")
+  h.write("holes=${o.holes} mono=${!o.no_mono} race=${o.race} ring=${o.ring}\n")
   if !o.tzdata.is_empty() {
     h.write("tzdata=${o.tzdata}\n")
   }
@@ -75,6 +75,9 @@ fn build_info(os: Os, sources: Map[Str, Str], dir: Str, wd: Str, std_dir: Str, o
   }
   if o.race {
     j = j + ",\"race\":true"
+  }
+  if o.ring {
+    j = j + ",\"ring\":true"
   }
   if !o.tzdata.is_empty() {
     j = j + ",\"tzdata\":${json_str(o.tzdata)}"
@@ -141,6 +144,8 @@ fn binfo_object(os: Os, dir: Str, info: (Str, Str), goos: Str, goarch: Str, no_c
     b.write_str(";\nstatic const char xo_buildinfo_ln[] =\n")
     c_bytes(b, line.bytes())
     b.write_str(";\nconst char *xo_buildinfo_line(void) { return xo_buildinfo_ln; }\n")
+    // the JSON, for a --ring binary's crash bundle (fxrec.xo ring_build)
+    b.write_str("const char *xo_buildinfo_json(void) { return xo_buildinfo; }\n")
     let path = "${dir}/xo_buildinfo.c"
     os.fs.write(path, b.freeze())?
     return Ok(path)
@@ -170,13 +175,18 @@ fn binfo_object(os: Os, dir: Str, info: (Str, Str), goos: Str, goarch: Str, no_c
   } else {
     b.write_str("\t.text\n")
   }
-  b.write_str("\t.globl ${fsym}\n\t.p2align ${if amd64 { 4 } else { 2 }}\n${fsym}:\n")
-  if amd64 {
-    b.write_str("\tleaq ${lbl}(%rip), %rax\n\tretq\n")
-  } else if goos == "darwin" {
-    b.write_str("\tadrp x0, ${lbl}@PAGE\n\tadd x0, x0, ${lbl}@PAGEOFF\n\tret\n")
-  } else {
-    b.write_str("\tadrp x0, ${lbl}\n\tadd x0, x0, :lo12:${lbl}\n\tret\n")
+  // xo_buildinfo_line, and xo_buildinfo_json for a --ring binary's crash
+  // bundle (fxrec.xo ring_build)
+  let jfsym = if goos == "darwin" { "_xo_buildinfo_json" } else { "xo_buildinfo_json" }
+  for (f, l) in [(fsym, lbl), (jfsym, sym)] {
+    b.write_str("\t.globl ${f}\n\t.p2align ${if amd64 { 4 } else { 2 }}\n${f}:\n")
+    if amd64 {
+      b.write_str("\tleaq ${l}(%rip), %rax\n\tretq\n")
+    } else if goos == "darwin" {
+      b.write_str("\tadrp x0, ${l}@PAGE\n\tadd x0, x0, ${l}@PAGEOFF\n\tret\n")
+    } else {
+      b.write_str("\tadrp x0, ${l}\n\tadd x0, x0, :lo12:${l}\n\tret\n")
+    }
   }
   let src = b.freeze()
   if goos == "windows" && !amd64 {

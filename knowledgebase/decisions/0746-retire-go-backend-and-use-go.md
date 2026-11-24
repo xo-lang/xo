@@ -88,6 +88,12 @@ users do) and the website's documentation in the same change.
   Left: XO_RING's ring buffers and an isolated server fault's bundle,
   which the native recorder cannot keep without request boundaries
   (the Go recorder's per request rings).
+  XO_RING (task #844, 2026-11-24): a native binary keeps rings only
+  when built with `xo build --ring` (core 11.3), one for main and one
+  per accepted connection (the Go recorder's were per request); stage
+  4 (task #821) lands with XO_RING still open, and #844 closes it
+  before the release tag (lead decision #370). Left: an isolated
+  server fault's bundle.
 - Stage 2, part 1 (task #820): `use go` is XO1108 in the checker
   (compiler/check load.xo, cimport.xo go_removed; check_test.xo), the
   spec's section 4.4 says it was removed in 0.56, and the repository's
