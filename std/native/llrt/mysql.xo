@@ -24,7 +24,6 @@ use std/sql
 use std/time
 use std/tls
 use native/llrt/mysqlwire as w
-use native/llrt/num
 use native/llrt/mysqlauth as auth
 use native/llrt/rsa
 use native/llrt/netconn
@@ -901,9 +900,9 @@ pub fn text_value(c: w.Column, v: Bytes?, parse_time: Bool, z: time.Zone = time.
         if Float(x).is_inf() && !f.is_inf() {
           return Err(strconv_err("ParseFloat", s, true))
         }
-        // the Float of the float32's shortest text, as decision 0648
-        // item 8 reads go-sql-driver's float32
-        sql.SqlValue.Real(f: num.parse_float(num.append_json_float32("", Float(x))) ?? Float(x))
+        // the float32 widened, as go-sql-driver's float32(d) read back
+        // as a float64 (b95; the Float of its shortest text differed)
+        sql.SqlValue.Real(f: Float(x))
       }
       None => return Err(strconv_err("ParseFloat", s, float_out_of_range(s)))
     }

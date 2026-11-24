@@ -1,5 +1,19 @@
 # std/sql changes
 
+## 2026-11-24: fix: a MySQL FLOAT column reads as its float32 widened (b95)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b95 (task #871)
+- Go reference: go-sql-driver/mysql v1.10.1 packets.go readRow (float32(ParseFloat(s, 32))) and binaryRows (math.Float32frombits)
+- Test: native/llrt/mysql module test "a FLOAT reads as its float32 widened, as go-sql-driver, by text and binary rows (b95)", failing before
+- Shipped in: not yet released
+
+A FLOAT column read as the Float nearest the float32's shortest text
+(0.1 as 0.1), where go-sql-driver and spec 10.10 widen the float32
+(0.1 as 0.100000001490116...). Text and binary rows now both give the
+widened float32.
+
 ## 2026-11-24: fix: Row.time of an integer past Time's range is Mismatch
 
 - Kind: fix

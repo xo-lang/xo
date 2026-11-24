@@ -78,8 +78,8 @@ test "text values convert as go-sql-driver's" {
   expect(text_value(col(8, 63, 32), Some(b"-1"), false)) == Err("strconv.ParseUint: parsing \"-1\": invalid syntax")
   expect(text_value(col(8, 63, 32), Some(b"18446744073709551616"), false)) == Err("strconv.ParseUint: parsing \"18446744073709551616\": value out of range")
   expect(text_value(col(8, 63, 32), Some(b"018446744073709551615"), false)) == Ok(sql.SqlValue.Text(s: "18446744073709551615"))
-  expect(text_value(col(4, 63, 0), Some(b"0.1"), false)) == Ok(sql.SqlValue.Real(f: 0.1))
-  expect(text_value(col(4, 63, 0), Some(b"0.123456789"), false)) == Ok(sql.SqlValue.Real(f: 0.12345679))
+  expect(text_value(col(4, 63, 0), Some(b"0.1"), false)) == Ok(sql.SqlValue.Real(f: Float(Float32(0.1))))
+  expect(text_value(col(4, 63, 0), Some(b"0.123456789"), false)) == Ok(sql.SqlValue.Real(f: Float(Float32(0.12345679))))
   expect(text_value(col(4, 63, 0), Some(b"1e39"), false)) == Err("strconv.ParseFloat: parsing \"1e39\": value out of range")
   expect(text_value(col(5, 63, 0), Some(b"1e999"), false)) == Err("strconv.ParseFloat: parsing \"1e999\": value out of range")
   expect(text_value(col(5, 63, 0), Some(b"abc"), false)) == Err("strconv.ParseFloat: parsing \"abc\": invalid syntax")
@@ -852,4 +852,14 @@ test "a fake server: compress=true, the compressed protocol after authentication
   }
   expect(config("u@tcp(h:1)/db?compress=true").or_fault("dsn").compress) == true
   expect(config("u@tcp(h:1)/db?compress=maybe").is_err()) == true
+}
+
+test "a FLOAT reads as its float32 widened, as go-sql-driver, by text and binary rows (b95)" {
+  // go-sql-driver v1.10.1's bits for the eval's 0.1 and 216350601563751316
+  expect(text_value(col(4, 63, 0), Some(b"0.1"), false)) == Ok(sql.SqlValue.Real(f: Float.from_bits(4591870180174331904)))
+  for bits in [4591870180174331904, 4866144953987760128, 4866144966872662016] {
+    let f = Float.from_bits(bits)
+    let t = w.float32_text(Float32(f))
+    expect(text_value(col(4, 63, 0), Some(t.bytes()), false)) == Ok(sql.SqlValue.Real(f: f))
+  }
 }
