@@ -1,3 +1,4 @@
+// owner: rt
 // A child's start on Linux and FreeBSD (proc.xo spawn_linux, task #705):
 // the code between the clone or fork and the execve, which makes system
 // calls only over addresses spawn_linux prepared. On Linux it runs on a

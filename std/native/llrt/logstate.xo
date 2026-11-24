@@ -1,3 +1,4 @@
+// owner: rt
 // The state of std/log on the native backends (std.md 6; the zero-C
 // audit's work item B02): log.configure's level, format, and output are
 // process globals (rt.static_word, decision 0207's design), the

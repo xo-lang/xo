@@ -1,3 +1,4 @@
+// owner: rt
 // The runtime statistics (decision 0077; xo_rt.c st and rtstats until
 // decision 0233 step 2): XO_RTSTATS=1 prints counts of the scheduler's
 // events to stderr at exit (entry.xo rt_stats, through the addresses the

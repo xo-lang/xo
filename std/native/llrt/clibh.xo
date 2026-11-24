@@ -1,3 +1,4 @@
+// owner: rt
 // C library handles (decision 0574 stage 2): a value of a type C cannot
 // hold (a struct, an enum, a List, ...) crosses to C as an XoHandle, a
 // slot of one table per library that keeps the value as an rt.Any with

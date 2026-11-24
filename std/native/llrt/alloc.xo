@@ -1,3 +1,4 @@
+// owner: rt
 // The native heap in Xo (decision 0207 stage 3): the size classes, the
 // free lists, the bump chunk, the leak and budget counters, and the
 // magazines that move free lists between threads through the central

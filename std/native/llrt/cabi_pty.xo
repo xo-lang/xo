@@ -1,3 +1,4 @@
+// owner: pty
 // The C ABI export of pseudo-terminals (std/pty, decision 0740): like
 // cabi_proc.xo, every top level function here is called by the C runtime
 // as xo_x_<name>. Only std/native/pty.xo imports it, so programs without

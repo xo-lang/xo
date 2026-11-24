@@ -1,3 +1,4 @@
+// owner: tls
 // Session tickets of the native backends' TLS servers (the zero-C
 // audit's B31, decision 0202), as Go's crypto/tls ticket.go and
 // common.go: a session's state (SessionState.Bytes and

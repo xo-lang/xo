@@ -1,3 +1,4 @@
+// owner: rt
 // The host name resolver of the native runtime on Linux, written in Xo
 // (decision 0206 stage 3, decision 0203): getaddrinfo's job for the C
 // runtime's listen and dial (std/llrt/xo_rt.c), with no C library. Its

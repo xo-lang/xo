@@ -1,3 +1,4 @@
+// owner: rt
 // The recording of a run (core 11.3; decision 0350 stage 4, decision
 // 0746 stage 3): `xo run --record=FILE` builds the program as a
 // deterministic run (det.xo) and sets XO_RECORD, and every effect's

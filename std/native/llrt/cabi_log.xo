@@ -1,3 +1,4 @@
+// owner: log
 // The C ABI export of log.configure_handler (decision 0617 C): log_free
 // releases the handler at exit (entry.xo, through atexit.xo), when
 // log.configure replaces it, and between a batch's tests (logstate.xo

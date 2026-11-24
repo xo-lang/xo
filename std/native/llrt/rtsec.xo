@@ -1,3 +1,4 @@
+// owner: rt
 // Real-time sections (core 6.5, decision 0133) in Xo (the zero-C audit's
 // memory block; they were std/llrt/xo_rt.c's). A call from code that is
 // not real-time to a function declared `uses realtime` is bracketed by

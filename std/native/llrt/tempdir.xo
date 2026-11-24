@@ -1,3 +1,4 @@
+// owner: rt
 // Go's os.TempDir rule for a program (the prelude's temp_dir, task
 // #231): the variables to read, in order, and the directory their values
 // give. The prelude's temp_dir reads them through the program's Env

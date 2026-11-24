@@ -1,3 +1,4 @@
+// owner: rt
 // Runtime record layouts that more than one module uses (decision
 // 0341): declared once here, a leaf module that imports nothing, so any
 // module can use them without the import cycle that made copies of them.

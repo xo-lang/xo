@@ -1,3 +1,4 @@
+// owner: rt
 // `xo dump` and SIGQUIT for native programs (decision 0251; the Go
 // backend's std/rt sched.go dumpText): the task tree of the running
 // program, each scope and its tasks with what each task is blocked on and

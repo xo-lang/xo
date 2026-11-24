@@ -1,3 +1,4 @@
+// owner: rt
 // The Rand capability on the native backends (decision 0083), written in
 // Xo (the zero-C audit's B08; it was std/llrt/xo_crypto.c): the
 // operating system's generator, as Go's crypto/rand (getrandom on Linux,

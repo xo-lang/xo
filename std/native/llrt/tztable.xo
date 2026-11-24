@@ -1,3 +1,4 @@
+// owner: time
 // The zone data compiled into a std/time program (decision 0193 step 5,
 // work item B27; moved out of tzhost.xo on 2026-10-15 so that a module
 // needing only the host's zones does not link it): the TZif data of each

@@ -1,3 +1,4 @@
+// owner: x509
 // DES and Triple DES (FIPS 46-3), for PKCS #12's pbeWithSHAAnd3-KeyTripleDES-CBC.
 // A port of Go's crypto/des (BSD, Copyright 2010 The Go Authors): the tables are
 // its const.go, the block function its cryptBlock and feistel, written bit by

@@ -1,3 +1,4 @@
+// owner: rt
 // Files and the clock over the system layer of each OS (decisions 0206
 // and 0213, decision 0193's mechanism): os.fs.read, write, and stat make
 // their calls from Xo, with the C runtime's semantics

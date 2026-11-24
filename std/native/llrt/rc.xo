@@ -1,3 +1,4 @@
+// owner: rt
 // Reference counts in Xo (decision 0207 stage 2, decisions 0046 and
 // 0058): retain, release, claim, and mark of the count word at the start
 // of every counted object, over the raw memory intrinsics and the slot

@@ -1,3 +1,4 @@
+// owner: tls
 // What a TLS handshake negotiated, as a request's tls_state reads it
 // (std/native/http.xo, Go's ConnectionState). A leaf module: tlssrv.xo
 // fills one, and http.xo names only this type when it reads it through

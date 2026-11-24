@@ -1,3 +1,4 @@
+// owner: rt
 // select (core 7.3; the zero-C audit's B19, decision 0229's rules): arms
 // are added in source order, then wait performs the first arm that can
 // proceed, or waits for one (a cancellation point that unwinds). While

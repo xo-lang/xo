@@ -1,3 +1,4 @@
+// owner: rt
 // The number and time text of the native runtime, written in Xo
 // (decision 0193, step 1): strconv.ParseInt of an Int, a Duration's text
 // (time.Duration.String) and its parse (time.ParseDuration), a Time's

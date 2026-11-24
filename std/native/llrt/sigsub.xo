@@ -1,3 +1,4 @@
+// owner: rt
 // Proc.notify's subscriptions (decision 0407): a table of (channel,
 // signal mask) entries in the poller's ev record (poll.xo EV_SUBTAB, its
 // length EV_SUBN, under the lock word EV_SUBMU), the mask of every

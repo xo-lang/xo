@@ -1,3 +1,4 @@
+// owner: rt
 // Tasks and scopes (core 7.1; the zero-C audit's B18, decision 0212
 // stage 3, decision 0229's rules): the task's end, `t.await`, a scope's
 // failed task and group handle, a task's fault raised where its scope

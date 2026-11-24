@@ -1,3 +1,4 @@
+// owner: rt
 // Mutex[T] (core 5.4, std.md 2.7; the zero-C audit's B19, decision
 // 0229's rules): a readers and writer lock with writers preferred,
 // holding its value in a shared list of one. The record is the C's

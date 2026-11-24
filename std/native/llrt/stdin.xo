@@ -1,3 +1,4 @@
+// owner: rt
 // Standard input (std.md 3.6, decisions 0088, 0102, 0162) in Xo (the
 // zero-C audit's work item B24): read_line, read_all, lines, and
 // read_bytes over a buffer of what was read and not delivered yet. A read

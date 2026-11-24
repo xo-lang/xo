@@ -1,3 +1,4 @@
+// owner: rt
 // The C library and sanitizer runtime functions the native runtime calls
 // from Xo on every native OS (decision 0232): a declaration file like
 // sys_darwin.xo, imported only by runtime modules (decision 0074). Each

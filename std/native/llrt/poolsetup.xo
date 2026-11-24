@@ -1,3 +1,4 @@
+// owner: rt
 // The worker pool's setup and the root threads' worker records (the
 // zero-C audit's B20; xo_rt.c pool_init and root_worker until then):
 // the settings of the environment (as the C's getenv read them, never

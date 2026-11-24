@@ -1,3 +1,4 @@
+// owner: rt
 // The C library's rounding functions and fmod for a program linked with
 // no C library (XO_NOLIBC=1), exported under their C names by
 // std/native/llrt/cabi_libc.xo: LLVM lowers Float's trunc, floor, ceil,

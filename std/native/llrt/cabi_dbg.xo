@@ -1,3 +1,4 @@
+// owner: internal
 // The C ABI export of `xo debug`'s Linux process control (decisions 0204,
 // 0207, 0253 stage 6): like cabi.xo, every top level function here is
 // xo_x_<name>. std/native/llrt/dbglinux.xo imports this module, so only a

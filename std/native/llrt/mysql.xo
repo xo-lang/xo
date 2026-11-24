@@ -1,3 +1,4 @@
+// owner: sql
 // std/sql's MySQL driver (decision 0648): a sql.Driver over the packets of
 // mysqlwire.xo and the scrambles of mysqlauth.xo, dialing through the Net
 // it is given. Written from MySQL's protocol documentation (route (a),

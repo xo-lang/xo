@@ -1,3 +1,4 @@
+// owner: rt
 // The Linux system call layer of the native runtime, written in Xo
 // (decision 0206, stage 1 of decision 0203): raw system calls through
 // rt.sys6, which the emitters lower inline (`svc #0` on arm64, `syscall`

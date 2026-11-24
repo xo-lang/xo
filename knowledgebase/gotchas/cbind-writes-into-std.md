@@ -49,3 +49,9 @@ build` of a std/sqlite program with XO_CBIND_DIR="" and no binary cache;
 needs clang, else one line on stderr), so no later process writes it; and
 cmd/xo's TestMain fails the package when its tests add any path under the
 std tree, naming the paths.
+
+Observed 2026-11-23 (task #829): a check that walks std/native with
+`filepath.Glob("*.xo")` also matches the git-ignored `std/native/.xo`
+cache directory (Go's `*` matches a dot name), so TestLLRTOwners failed
+with "read ../../std/native/.xo: is a directory" in a gate's repo step.
+Skip directories and dot names in any std/native walk.

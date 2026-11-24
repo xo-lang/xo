@@ -1,3 +1,4 @@
+// owner: rt
 // The Str operations of the native runtime that decide something per
 // rune or per match, written in Xo (decision 0193, step 2): Str.replace,
 // its counted form, and the trims (Unicode white space). They were C (std/llrt/xo_std.c);

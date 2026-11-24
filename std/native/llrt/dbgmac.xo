@@ -1,3 +1,4 @@
+// owner: internal
 // `xo debug`'s process control on macOS arm64 and amd64 (decision 0253 stage 2,
 // point 1, with only the calls its "New OS capabilities" list approves):
 // a program started suspended (posix_spawn with START_SUSPENDED and ASLR

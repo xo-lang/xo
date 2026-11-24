@@ -1,3 +1,4 @@
+// owner: crypto
 // AES (FIPS 197) and AES-GCM (NIST SP 800-38D) for TLS (work item B31,
 // decision 0202), as Go's crypto/aes and crypto/cipher's GCM with a 12
 // byte nonce and a 16 byte tag (Seal appends the tag). Constant time

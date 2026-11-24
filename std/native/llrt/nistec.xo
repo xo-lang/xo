@@ -1,3 +1,4 @@
+// owner: rt
 // The NIST curves P-256, P-384 and P-521, and P-224 for signatures
 // (FIPS 186-5, SEC 1) for TLS (the zero-C
 // audit's B31, decision 0202: Go's crypto/internal/fips140/nistec and

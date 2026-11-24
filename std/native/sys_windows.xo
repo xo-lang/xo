@@ -1,3 +1,4 @@
+// owner: rt
 // The Windows API functions the native runtime calls from Xo (decision
 // 0213, decision 0195 prerequisite 3). A declaration file like rt.xo and
 // sys_darwin.xo, imported only by runtime modules (`use

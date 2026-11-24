@@ -1,3 +1,4 @@
+// owner: rt
 // The path policy of the native Fs operations, written in Xo (decision
 // 0193 step 6): the walks of os.MkdirAll (a missing parent first, a
 // directory that appears meanwhile is fine) and os.RemoveAll (children

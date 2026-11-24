@@ -1,3 +1,4 @@
+// owner: rt
 // The C library functions a `use c` binding's C commonly calls beyond
 // cabi_libc.xo's, for a program linked with no C library that binds C:
 // FreeBSD's (decision 0573, `use c` stage 2), whose binding C is compiled

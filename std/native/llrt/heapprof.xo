@@ -1,3 +1,4 @@
+// owner: rt
 // The heap profile's sampler (decision 0238 item 4): XO_PROF=heap.
 // Allocations are sampled by bytes, as Go's runtime.MemProfileRate: each
 // heap record counts down the bytes to its next sample, an exponential

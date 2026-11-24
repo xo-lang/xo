@@ -1,3 +1,4 @@
+// owner: crypto
 // SHA-3 (FIPS 202) for ML-KEM (the zero-C audit's B31, decision 0202):
 // Keccak-f[1600] on 25 lanes of 64 bits, the sponge, SHA3-256 and
 // SHA3-512, and the extendable output functions SHAKE128 and SHAKE256

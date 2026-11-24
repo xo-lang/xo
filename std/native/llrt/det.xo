@@ -1,3 +1,4 @@
+// owner: rt
 // The deterministic scheduler's state (decision 0350): the ready list a
 // deterministic run picks from, in arrival order, and its seeded
 // generator. pool.xo's det branches (push, rq_put, inject_add, find_work,

@@ -1,3 +1,4 @@
+// owner: sql
 // Origin: MySQL's client/server protocol documentation (dev.mysql.com,
 // "MySQL: Client/Server Protocol" of the MySQL Source Code Documentation:
 // page_protocol_basic_packets, page_protocol_basic_dt_integers,

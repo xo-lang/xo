@@ -1,3 +1,4 @@
+// owner: rt
 // The macOS layer of the native runtime, written in Xo (decision 0213,
 // decision 0195 prerequisite 3): libSystem's functions called with the C
 // ABI through std/native/sys_darwin.xo (the kernel interface of macOS is

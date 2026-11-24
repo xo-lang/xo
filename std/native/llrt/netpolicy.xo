@@ -1,3 +1,4 @@
+// owner: rt
 // The address policy of Net.only (decisions 0156, 0175, 0190; std/rt
 // attenuate.go onlyNet), formerly xo_rt.c's (decision 0207): a Net is
 // the lists of its attenuations in one string ("" for none), each list

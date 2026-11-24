@@ -1,3 +1,4 @@
+// owner: rt
 // List objects in Xo (zero-C audit item B13, decision 0195; decision
 // 0207's raw memory): a new list, the copy of a list that is not unique,
 // a full list's growth, the release of a list's elements, and the

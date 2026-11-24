@@ -1,3 +1,4 @@
+// owner: rt
 // The text of a trace (core 11.3; decision 0350 stage 4, decision 0746
 // stage 3): the lines `xo run --record` writes and `xo replay` reads on
 // the native backends, in the layout std/rt's replay.go gave them, so one

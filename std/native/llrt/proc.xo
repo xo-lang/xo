@@ -1,3 +1,4 @@
+// owner: rt
 // The processes of the native runtime, written in Xo (work item B25 of
 // bench/results/zero-c-audit-refresh-2026-10-13.md; they were
 // std/llrt/xo_proc.c): Proc.kill and the signals a test's FakeProc.kill

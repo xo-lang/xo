@@ -1,3 +1,4 @@
+// owner: rt
 // The argument and environment building of the native processes, written
 // in Xo (decision 0193 step 6): os/exec's environment of a command (the
 // program's, or the one set, with PWD for a directory, the variables

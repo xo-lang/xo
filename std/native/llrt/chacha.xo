@@ -1,3 +1,4 @@
+// owner: crypto
 // ChaCha20, Poly1305, and the ChaCha20-Poly1305 AEAD (RFC 8439) for TLS
 // (work item B31, decision 0202), as golang.org/x/crypto's chacha20poly1305
 // (12 byte nonce, 16 byte tag; seal appends the tag), and HChaCha20 for

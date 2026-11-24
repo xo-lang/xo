@@ -14,7 +14,9 @@ package main
 // be one TAG does not contain, so each minor reruns all evidence.
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -31,7 +33,13 @@ var closureFiles = func(m string) (string, []string) {
 	return strings.TrimSpace(out[0]), files
 }
 
-// ownerOf: the std module a closure file belongs to, "" for none.
+// ownerOf: the std module a closure file belongs to, "" for none: std/M.xo,
+// std/native/M.xo and std/native/M_native.xo are M's; another std/native
+// file (std/native/llrt above all) is the module its first line names,
+// `// owner: M` (decision 0765 step 4a, task #829; repotest
+// TestLLRTOwners keeps it on every file). `// owner: rt` is runtime every
+// module shares, so it counts as the own code of each module whose closure
+// holds it, as does a file with no header.
 func ownerOf(p string, mods map[string]bool) string {
 	b := strings.TrimSuffix(filepath.Base(p), ".xo")
 	switch filepath.Dir(p) {
@@ -39,12 +47,33 @@ func ownerOf(p string, mods map[string]bool) string {
 	case filepath.Join("std", "native"):
 		b = strings.TrimSuffix(b, "_native")
 	default:
-		return ""
+		if !strings.HasPrefix(p, filepath.Join("std", "native")+string(filepath.Separator)) {
+			return ""
+		}
+		b = ""
 	}
 	if mods[b] {
 		return b
 	}
+	if o := headerOwner(filepath.Join(repo, p)); mods[o] {
+		return o
+	}
 	return ""
+}
+
+// headerOwner: the M of a file's first line `// owner: M`, "" for none.
+func headerOwner(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	line, _ := bufio.NewReader(f).ReadString('\n')
+	o, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "// owner: ")
+	if !ok {
+		return ""
+	}
+	return o
 }
 
 func git(args ...string) ([]byte, error) {
@@ -59,6 +88,9 @@ func changedSince(commit string, files []string) bool {
 	if commit == "" {
 		return true
 	}
+	if len(files) == 0 {
+		return false
+	}
 	out, err := git(append([]string{"diff", "--name-only", commit, "HEAD", "--"}, files...)...)
 	if err != nil {
 		return true
@@ -71,6 +103,52 @@ func changedSince(commit string, files []string) bool {
 		}
 	}
 	return false
+}
+
+// apiDiff: the exit status of `xo api-diff std/M COMMIT HEAD` (decision
+// 0765: 0 no change, 1 body, 2 surface, else it could not tell), with
+// $XO_CLI, else the checkout's bin/xo. A variable for tests.
+var apiDiff = func(m, commit string) int {
+	xo := os.Getenv("XO_CLI")
+	if xo == "" {
+		xo = filepath.Join(repo, "bin", "xo")
+	}
+	cmd := exec.Command(xo, "api-diff", "std/"+m, commit, "HEAD")
+	cmd.Dir = repo
+	if err := cmd.Run(); err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return e.ExitCode()
+		}
+		return -1
+	}
+	return 0
+}
+
+// ownChanged: whether module m's own code (own, its closure files no other
+// module owns) changed between commit and HEAD (task #829, decision 0765
+// step 4a). m's own files (std/m.xo, its std/native files and the llrt
+// files whose header names it) are unchanged when xo api-diff exits 0, so
+// a doc edit, a reformat or a moved declaration is no change; the shared
+// files (`// owner: rt`, std/m/ helpers) go through changedSince. An
+// api-diff that cannot tell (exit 3, no xo) falls back to changedSince on
+// all of own.
+func ownChanged(m, commit string, own []string, mods map[string]bool) bool {
+	if commit == "" {
+		return true
+	}
+	var shared []string
+	for _, f := range own {
+		if ownerOf(f, mods) != m {
+			shared = append(shared, f)
+		}
+	}
+	switch apiDiff(m, commit) {
+	case 0:
+		return changedSince(commit, shared)
+	case 1, 2:
+		return true
+	}
+	return changedSince(commit, own)
 }
 
 // stripComments: src without // comments (outside string literals), trailing
@@ -158,7 +236,7 @@ func releaseOwn(mods []string, minor string) (map[string][]string, int) {
 				why = append(why, "no "+rel)
 			case !evCounts(k, hdr):
 				why = append(why, fmt.Sprintf("%s result %q", rel, hdr["result"]))
-			case hdr["source"] != cur && changedSince(hdr["commit"], own):
+			case hdr["source"] != cur && ownChanged(m, hdr["commit"], own, set):
 				why = append(why, fmt.Sprintf("%s: own code changed since %s (%d lines; rerun)", rel, hdr["commit"], codeLines(hdr["commit"], own)))
 			case minor != "" && inTag(hdr["commit"], minor):
 				why = append(why, fmt.Sprintf("%s: commit %s is in %s (a minor reruns all evidence)", rel, hdr["commit"], minor))

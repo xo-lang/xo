@@ -1,3 +1,4 @@
+// owner: rt
 // The context record (decision 0229; the zero-C audit's B17, decision
 // 0212 stage 3): a running context, the program's main or a task, is the
 // C runtime's xo_ctx (std/llrt/xo_rt.c), whose fields both the C and Xo

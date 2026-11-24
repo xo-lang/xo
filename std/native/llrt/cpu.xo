@@ -1,3 +1,4 @@
+// owner: rt
 // Instructions of the CPU that Xo cannot name, as functions with a
 // portable body (decision 0231): the native emitters (arm64 and LLVM)
 // lower a call of each to its instruction (compiler/ssa cpu_call); a wasm

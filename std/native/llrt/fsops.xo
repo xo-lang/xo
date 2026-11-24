@@ -1,3 +1,4 @@
+// owner: rt
 // The Fs operations past read, write, and stat (std.md 3.1, decisions
 // 0102, 0163, 0172, 0193, 0214) over the system layer of each OS, written
 // in Xo (work item B16 of bench/results/zero-c-audit-refresh-2026-10-13.md):

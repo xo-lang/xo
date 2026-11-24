@@ -1,3 +1,4 @@
+// owner: rt
 // Constant time code in the native runtime (decision 0222; decision 0195
 // prerequisite 5, the zero-C audit's B09). A mask is 0 or -1 (every bit
 // set). Secret values go only through bitwise operations, rt.int_wrap

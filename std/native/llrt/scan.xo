@@ -1,3 +1,4 @@
+// owner: rt
 // The bulk byte scans of the native runtime, written in Xo over the scan
 // intrinsics of decision 0201 (decision 0195 prerequisite 4): searches
 // for a byte and for a text, comparisons of ranges, the count of UTF-8

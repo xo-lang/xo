@@ -1,3 +1,4 @@
+// owner: rt
 // The runtime's records by the address rt.heap_large returned (task #354,
 // class guard 5 of 2026-11-18): rt.heap_release and rt.heap_large_resize
 // take the block's prefix, 8 bytes before that address, and five fixes

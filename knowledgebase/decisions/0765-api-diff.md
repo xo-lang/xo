@@ -90,6 +90,35 @@ revision against the work tree for `xo test --since`.
    so api-diff misses it) and gif, mail, otp and otlp (llrt code of a
    used module, so codeLines charges them for it). Step 4a waits on an
    owner for each llrt file that both tools read.
+4a. Owner header (lead, task #829, 2026-11-23): every non-test
+   std/native/llrt file, and every std/native file that is no module's
+   own file (rt.xo, rttest.xo, rthttp.xo, sys_*.xo), starts with
+   `// owner: M`: the std module whose code it is, or `rt` for runtime
+   the prelude reaches or that no single module owns. The owners were set
+   from the `use native/llrt/X` graph: a file the prelude reaches is rt; a
+   file one module reaches is that module's; a file several reach is the
+   lowest of them (the one in every other's closure; std/internal only
+   when nothing else reaches it), else rt; by hand, tzhost and tzrules
+   are time's and flate is compress's (217 files with the std/native
+   ones: 146 rt, 17 tls, 15 http, 10 crypto, 7 internal, 6 sql, 6 time,
+   4 x509, the rest 1 or 2 each). api-diff reads the files
+   owned by M as M's implementation (`git grep` of the header at the
+   revision); stdcov's ownerOf charges a file owned by another module to
+   that module (a used module, not own code), and an rt file stays the
+   own code of every module whose closure holds it. repotest
+   TestLLRTOwners fails a file with no header or an owner that is not rt
+   or a std module, so a new file cannot be silently unowned. The
+   generators of digest_tables, hpack tables, http1 tables, num tables
+   and unicode_tables write the header.
+   With the headers in, stdcov's own code bar (release_own.go
+   ownChanged) asks `xo api-diff std/M EVIDENCE_COMMIT HEAD` about M's own
+   files (std/M.xo, its std/native files, the llrt files it owns): exit 0
+   is unchanged, so a doc edit, a reformat or a moved declaration no
+   longer makes evidence stale; exit 1 or 2 is changed. The closure's
+   shared files (`// owner: rt`, std/M/ helpers) still go through
+   changedSince's comment-blind compare, and an api-diff that cannot tell
+   (exit 3, no xo) falls back to it for every file. codeLines stays as
+   the line count in the reason text.
 
 Built with one addition (2026-11-23): std's export rule (the checker's
 exports_all). A std module std/merged.txt does not list (decision 0588)

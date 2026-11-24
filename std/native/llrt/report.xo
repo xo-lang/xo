@@ -1,3 +1,4 @@
+// owner: rt
 // The report text of native test binaries, written in Xo (decision 0193
 // step 5): what a property test's case tells the harness before its body
 // runs (std/llrt/xo_testing.c's xo_prop_report). A test binary runs one

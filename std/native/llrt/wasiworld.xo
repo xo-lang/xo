@@ -1,3 +1,4 @@
+// owner: http
 // Whether a wasip2/wasm build is a wasi:http component (decision 0447
 // R2b): the compiler folds a call of this to the builder's wasi_comp,
 // which is true when the program calls http.serve_component (the wasm

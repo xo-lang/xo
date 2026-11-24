@@ -1,3 +1,4 @@
+// owner: http
 // The response writer of the native HTTP/1.1 server, written in Xo (the
 // zero-C audit's B12, decision 0195): the status text (net/http's
 // StatusText), DetectContentType, the Date header (http.TimeFormat), and

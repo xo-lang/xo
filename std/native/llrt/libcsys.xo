@@ -1,3 +1,4 @@
+// owner: rt
 // The system call functions of the C library of an XO_NOLIBC build
 // (open, read, stat, mmap, getrandom, gmtime_r, sysconf, ...; the zero-C
 // audit's B04 stage (d), decision 0230): std/native/llrt/cabi_libc.xo

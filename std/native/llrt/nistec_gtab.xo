@@ -1,3 +1,4 @@
+// owner: rt
 // The fixed base tables of P-384 and P-521 (nistec.xo pt_mul_g_n), made
 // on first use, once per process: the table of each curve lives in a
 // static word (rt.xo's table: 44 P-384's, 45 P-521's), published with a

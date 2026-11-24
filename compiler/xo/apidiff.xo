@@ -233,9 +233,27 @@ fn api_status(cs: List[ApiChange]) -> Int {
   st
 }
 
+/// The std/native files at rev ("" for the work tree) whose header names
+/// std module m (`// owner: m`, decision 0765 step 4a; repotest
+/// TestLLRTOwners keeps the header on every llrt file): m's implementation,
+/// so their changes are m's body changes.
+fn api_owned(os: Os, top: Str, rev: Str, m: Str) -> List[Str] {
+  let pat = "^// owner: ${m}$"
+  let args = if rev.is_empty() { ["grep", "-l", "--untracked", "-e", pat, "--", "std/native"] } else { ["grep", "-l", "-e", pat, rev, "--", "std/native"] }
+  var out: List[Str] = []
+  for l in (git_out(os, top, args) ?? "").split("\n") {
+    let f = if rev.is_empty() { l } else { l.trim_prefix("${rev}:") }
+    if f.ends_with(".xo") && !f.ends_with("_test.xo") {
+      out.push(f)
+    }
+  }
+  out
+}
+
 /// The repo relative source files of module rel (std when is_std) at rev
 /// ("" for the work tree): a std module's MODULE.xo, its directory's own
-/// files, native/MODULE.xo and native/MODULE_native.xo; a module
+/// files, native/MODULE.xo, native/MODULE_native.xo and the std/native
+/// files whose owner header names it; a module
 /// directory's .xo files below it. Never tests or testdata.
 fn api_files(os: Os, top: Str, rev: Str, rel: Str, is_std: Bool) -> List[Str] {
   var all: List[Str] = []
@@ -245,6 +263,11 @@ fn api_files(os: Os, top: Str, rev: Str, rel: Str, is_std: Bool) -> List[Str] {
     var singles = ["${rel}.xo"]
     if !m.starts_with("native/") {
       singles = singles + ["std/native/${m}.xo", "std/native/${m}_native.xo"]
+      for f in api_owned(os, top, rev, m) {
+        if !singles.contains(f) {
+          singles.push(f)
+        }
+      }
     }
     if rev.is_empty() {
       for s in singles {

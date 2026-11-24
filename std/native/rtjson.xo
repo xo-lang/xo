@@ -1,3 +1,4 @@
+// owner: json
 // JSON intrinsics of the native backends (decision 0074), like
 // native/rt.xo: imported only by the implementation modules as
 // `use native/rtjson`. json_enc and json_dec are lowered by internal/ssa

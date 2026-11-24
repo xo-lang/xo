@@ -1,3 +1,4 @@
+// owner: rt
 // The network of std.md 3.2 in Xo (the zero-C audit's B22 and B23
 // remnants, formerly xo_rt.c's): Net.listen and Net.dial (TCP and
 // "unix:PATH", decision 0190), Listener.accept, addr and close, and

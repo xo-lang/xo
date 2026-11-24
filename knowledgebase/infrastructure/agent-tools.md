@@ -785,7 +785,9 @@ yourself.
   0760, tasks #789 and #793): the release Proven check; each std module
   short of Proven at this commit (missing kind, failed result, own code
   changed since the evidence's `commit:` with comment, test and doc
-  edits ignored, or a used module short; `-mode=hash`: any `source:`
+  edits ignored (the module's own files by `xo api-diff` exit 0 with
+  `$XO_CLI` or bin/xo, the `// owner: rt` files it uses by a comment-blind
+  diff; decision 0765 step 4a, task #829), or a used module short; `-mode=hash`: any `source:`
   hash other than `go run ./scripts/stdproven hash MODULE`; `-minor=TAG`:
   evidence the previous minor's tag contains), exit 1 while any remain.
   No 90-day grace as on the stdcov page.

@@ -1,3 +1,4 @@
+// owner: rt
 // The sanitizers' view of the scheduler (decision 0232: xo_rt.c's
 // xo_sched_hook, tsan_worker, the ThreadSanitizer edges, and the Linux C
 // library's threads and fiber stacks, the zero-C audit's "GLUE: needs ADR

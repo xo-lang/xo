@@ -1,3 +1,4 @@
+// owner: rt
 // The C ABI exports of the runtime (decisions 0204, 0207): every top
 // level function of this module is a global symbol xo_x_<name> with the
 // C calling convention, which generated code calls (the emitters' runtime

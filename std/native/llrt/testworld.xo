@@ -1,3 +1,4 @@
+// owner: rt
 // The test world of native test binaries (decision 0083), part 1, in Xo
 // (the zero-C audit's B14; it was std/llrt/xo_testing.c, xo_stdin.c's
 // FakeStdio input, and xo_proc.c's FakeProc outputs): the switches of

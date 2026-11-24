@@ -1,3 +1,4 @@
+// owner: time
 // std/time's zones on the native backends (decision 0193 step 5): the
 // rules are tzrules.xo's; this file adds the program's own zone data
 // (tztable.xo, which std/time programs link) to the host's database.

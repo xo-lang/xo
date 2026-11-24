@@ -1,3 +1,4 @@
+// owner: rt
 // The name checks of a TLS client and server (crypto/x509's
 // VerifyHostname and HostnameError, net.ParseIP and net.IP.String),
 // formerly xo_tls.c's dns_match, valid_hostname, match_exactly, host_ok,

@@ -1,3 +1,4 @@
+// owner: rt
 // SHA-224, SHA-256, SHA-384, and SHA-512 (FIPS 180-4) for TLS (work item
 // B31, decision 0202) and std/crypto's Hash (decision 0279; SHA-224 is
 // SHA-256 with its own initial state, cut to 28 bytes): one shot (sum) and incremental (Hasher: write, a sum that does

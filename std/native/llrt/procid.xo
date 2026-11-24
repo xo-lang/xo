@@ -1,3 +1,4 @@
+// owner: rt
 // Process IDs (decision 0410): Proc.pid and Proc.ppid. Windows finds the
 // parent in a process snapshot, as Go's os.Getppid does; WASI answers 0
 // for both (no process model).

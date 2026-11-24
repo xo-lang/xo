@@ -1,3 +1,4 @@
+// owner: rt
 // The macOS platform library functions the native runtime calls from Xo
 // (decision 0213, decision 0195 prerequisite 3). A declaration file like
 // rt.xo, imported only by runtime modules (`use native/sys_darwin`,

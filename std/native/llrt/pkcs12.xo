@@ -1,3 +1,4 @@
+// owner: x509
 // PKCS #12 (RFC 7292) files: the certificates and the private key of a .pfx or
 // .p12. A port of golang.org/x/crypto/pkcs12 (BSD, Copyright 2015 The Go
 // Authors): the key derivation of its pbkdf.go, the MAC check of mac.go, the

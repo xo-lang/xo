@@ -1,3 +1,4 @@
+// owner: rt
 // The native sampling profiler (decision 0238): XO_PROF=cpu samples
 // XO_PROF_HZ times a second of CPU time (100 by default). On Linux it
 // arms ITIMER_PROF; on macOS, whose SIGPROF arrives far less often than

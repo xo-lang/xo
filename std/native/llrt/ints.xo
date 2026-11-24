@@ -1,3 +1,4 @@
+// owner: rt
 // The integer operations of generated code that were C calls, written in
 // Xo (decision 0193, the zero-C audit's "(0) portable now" group,
 // decision 0195): the faults of sized integer arithmetic and

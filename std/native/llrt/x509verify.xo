@@ -1,3 +1,4 @@
+// owner: x509
 // X.509 chain verification (RFC 5280 6, as Go's crypto/x509 Verify: the
 // zero-C audit's B31, decision 0202, replacing Mbed TLS's
 // x509_crt_verify): chains from the leaf through the intermediates to a

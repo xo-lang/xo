@@ -1,3 +1,4 @@
+// owner: crypto
 // RSA key generation (decision 0285), Go's crypto/internal/fips140/rsa
 // keygen.go in Xo (FIPS 186-5 A.1.1 and A.1.3, B.3.1): two random primes
 // of half the key's size from the caller's byte source, a modulus of

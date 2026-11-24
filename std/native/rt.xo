@@ -1,3 +1,4 @@
+// owner: rt
 // Intrinsics of the native backends (decision 0074). A declaration file
 // like std/*.xo, imported only by the implementation modules in this
 // directory as `use native/rt`. internal/ssa lowers a call of a function

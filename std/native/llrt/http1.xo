@@ -1,3 +1,4 @@
+// owner: http
 // The request parsing of the native HTTP/1.1 server, written in Xo
 // (decision 0193 step 6): the request line and the MIME header with
 // continuation lines and Go's checks (net/http's readRequest and

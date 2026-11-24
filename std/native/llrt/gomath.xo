@@ -1,3 +1,4 @@
+// owner: rt
 // Go's math (decision 0287): the pure Go algorithms of go1.26's math
 // package (exp.go, log.go, log1p.go, expm1.go, pow.go, sin.go, tan.go,
 // trig_reduce.go, asin.go, atan.go, atan2.go, sinh.go, tanh.go, cbrt.go,

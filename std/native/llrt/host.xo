@@ -1,3 +1,4 @@
+// owner: rt
 // Host facts (decision 0410): the host name. uname's nodename on Linux,
 // gethostname(3) on macOS, GetComputerNameExW on Windows (decision
 // 0426), sysctl kern.hostname on FreeBSD; "" under WASI, which has no such call.

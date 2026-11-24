@@ -1,3 +1,4 @@
+// owner: rt
 // The C runtime of a windows/amd64 program linked with no C runtime
 // (decision 0254 stage 6b, step 4: Xo's PE linker, the default with no
 // `use c`; XO_WIN_NOCRT=0 for the C runtime): the

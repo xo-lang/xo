@@ -1,3 +1,4 @@
+// owner: rt
 // The scalar values of property tests and testing.gen (decision 0120) on
 // the native backends, written in Xo (decisions 0193 and 0195; they were
 // std/llrt/xo_testing.c xo_gen_int and friends): std/rt's genInt,

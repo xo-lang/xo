@@ -1,3 +1,4 @@
+// owner: tls
 // The C ABI exports of std/tls (decision 0281): like cabi_http.xo, every
 // top level function here is an export, carried by the programs that
 // use std/tls (std/native/tls.xo imports this module; cabi_tls.xo is the

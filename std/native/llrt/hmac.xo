@@ -1,3 +1,4 @@
+// owner: crypto
 // HMAC (RFC 2104, FIPS 198-1) over SHA-256 and SHA-384 for TLS (work item
 // B31, decision 0202), as Go's crypto/hmac: one shot (mac) and keyed
 // state (new, then write and sum per message, which TLS 1.2's PRF reuses).

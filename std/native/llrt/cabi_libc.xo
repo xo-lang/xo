@@ -1,3 +1,4 @@
+// owner: rt
 // The C library of a program linked with no C library (XO_NOLIBC=1,
 // decision 0206 stage 2), written in Xo (the zero-C audit's B04,
 // decision 0230): every top level function here is exported under its

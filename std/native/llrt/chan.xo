@@ -1,3 +1,4 @@
+// owner: rt
 // Channels (core 7.3; the zero-C audit's B19, decision 0229's rules):
 // `Chan.new`, send, recv, try_send, try_recv, close, len. The record is
 // the C's xo_chan (asserted, `chan.xo CH_*`), a handle whose free

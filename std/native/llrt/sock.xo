@@ -1,3 +1,4 @@
+// owner: rt
 // The socket system calls of the native runtime, written in Xo (decision
 // 0206 stage 3; macOS through libSystem, the zero-C audit's B23): on
 // Linux raw system calls through rt.sys6, as

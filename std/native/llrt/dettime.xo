@@ -1,3 +1,4 @@
+// owner: rt
 // The static words of a recording's and a replay's timers (decision
 // 0350, task #768), in a module of their own since rt.xo's table gives
 // each module one range (poll.xo has 40-43, pool.xo 75-77). poll.xo and

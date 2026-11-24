@@ -1,3 +1,4 @@
+// owner: crypto
 // BLAKE2b (RFC 7693) and BLAKE2Xb as golang.org/x/crypto v0.58.0's
 // blake2b package computes them (blake2b.go, blake2x.go; Copyright 2016
 // and 2017 The Go Authors, BSD-style license): a streaming digest of 1

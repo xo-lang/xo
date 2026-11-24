@@ -1,3 +1,4 @@
+// owner: http
 // The native HTTP/2 server (RFC 9113, decision 0121) in Xo: the zero-C
 // audit's B28 part 2 (2026-10-14), xo_h2.c's server until then. HTTP/2
 // is spoken over TLS when ALPN agrees on "h2"; cleartext stays HTTP/1.1.

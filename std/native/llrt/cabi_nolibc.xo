@@ -1,3 +1,4 @@
+// owner: rt
 // The C ABI exports of programs linked with no C library (XO_NOLIBC=1,
 // decision 0206 stage 2; decisions 0204 and 0207's export mechanism),
 // as xo_x_<name>: the process start that std/llrt/xo_nolibc.c's _start

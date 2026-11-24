@@ -1,3 +1,4 @@
+// owner: log
 // log.configure_handler's handler list (decision 0617 C): counted reads
 // of logstate.xo's word and the giving back of a count (cabi_log.xo's
 // log_free, std/native/log.xo).

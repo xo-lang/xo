@@ -1,3 +1,4 @@
+// owner: rt
 // The process start, environment, stream, and directory functions of the
 // C library of an XO_NOLIBC build (getenv, getauxval, FILE, opendir; the
 // zero-C audit's B04, decision 0230): std/native/llrt/cabi_libc.xo

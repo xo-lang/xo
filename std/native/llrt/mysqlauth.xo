@@ -1,3 +1,4 @@
+// owner: sql
 // Origin: MySQL's documentation of its authentication methods (dev.mysql.com,
 // MySQL Source Code Documentation: page_protocol_connection_phase_authentication_methods,
 // page_caching_sha2_authentication_exchanges, and the reference manual's

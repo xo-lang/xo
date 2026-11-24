@@ -1,3 +1,4 @@
+// owner: rt
 // The CPU quota of the process's cgroup on Linux (decision 0638 step 2),
 // as Go 1.25's runtime reads it for GOMAXPROCS (internal/runtime/cgroup):
 // the process's cgroup from /proc/self/cgroup, the cgroup file system's

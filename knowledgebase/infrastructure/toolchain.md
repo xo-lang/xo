@@ -2602,6 +2602,14 @@ std/native/llrt/        the native runtime written in Xo (decision 0180): unicod
                         \p{...} classes), both generated from Go's unicode and strconv tables:
                         `go test ./internal/llvm -run TestUnicodeTables -golden-update`; imported as
                         `use native/llrt/<name>` by std/native only.
+                        Owner header (decision 0765 step 4a, task #829): every non-test llrt file,
+                        and every std/native file that is no std module's own (rt.xo, rthttp.xo,
+                        sys_*.xo), starts with `// owner: M`, the std module whose code it is, or
+                        `// owner: rt` for runtime the prelude reaches or several modules share.
+                        xo api-diff counts an owned file as M's implementation; stdcov's release
+                        check charges it to M only (rt: to every module whose closure holds it).
+                        repotest TestLLRTOwners fails a file with no header or an owner that is not
+                        rt or a std module. A generator writing an llrt file writes the header.
                         text.xo (Int parse, Duration and Time text, Debug quoting) and
                         strings.xo (replace, trims), decision 0193,
                         with C path text_c.xo; num.xo (Int and Float text,

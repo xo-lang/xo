@@ -1,3 +1,4 @@
+// owner: rt
 // XO_CRASH_FILE (decision 0520 section 4): a native program's reports of
 // a fault nothing caught (fault.xo exit, cabi.xo fault_traceback) and of
 // a hardware fault (crash.xo) go to standard error and, when the

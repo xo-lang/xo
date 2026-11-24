@@ -1,3 +1,4 @@
+// owner: rt
 // The C ABI exports a --race build's functions call at their entry and
 // exit (decision 0273: compiler/arm64 race.xo race_func_hooks), for
 // ThreadSanitizer's stacks: the C flavor's __tsan_func_entry and

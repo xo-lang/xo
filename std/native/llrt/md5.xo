@@ -1,3 +1,4 @@
+// owner: crypto
 // MD5 (RFC 1321) for std/crypto's Hash (decision 0279; Postgres MD5
 // authentication, Content-MD5), following Go's crypto/md5 (md5.go and
 // md5block.go of go1.26): the same state, padding, and rounds, written

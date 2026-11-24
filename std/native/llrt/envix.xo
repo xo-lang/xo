@@ -1,3 +1,4 @@
+// owner: rt
 // The static word of the environment's index (process.xo env_index), in
 // a module of its own since rt.xo's table gives each module one range
 // (process.xo has 7-9). process.xo reads and writes it.

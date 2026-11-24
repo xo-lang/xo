@@ -1,3 +1,4 @@
+// owner: rt
 // Two phase shutdown in Xo (core 7.5, decision 0042; the zero-C audit's
 // work item B26, part 1): the first SIGINT or SIGTERM requests a stop
 // (task.stop_requested, task.stopping's channel closes, the grace timer

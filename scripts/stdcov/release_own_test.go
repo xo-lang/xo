@@ -112,3 +112,112 @@ func TestStripComments(t *testing.T) {
 		t.Error("a // inside a string was taken as a comment")
 	}
 }
+
+// TestOwnerOfHeader: a std/native file that is no module's own file
+// belongs to the std module its `// owner: M` first line names (decision
+// 0765 step 4a, task #829: gif, mail, otp and otlp were charged with a used
+// module's llrt code); `// owner: rt`, an unknown owner or no header is
+// nobody's, so it counts as own code.
+func TestOwnerOfHeader(t *testing.T) {
+	saveRepo := repo
+	defer func() { repo = saveRepo }()
+	repo = t.TempDir()
+	for rel, text := range map[string]string{
+		"std/native/llrt/tlsio.xo":   "// owner: tls\npub fn f() {}\n",
+		"std/native/llrt/netconn.xo": "// owner: rt\npub fn f() {}\n",
+		"std/native/llrt/odd.xo":     "// owner: nosuch\n",
+		"std/native/llrt/bare.xo":    "pub fn f() {}\n",
+		"std/native/rthttp.xo":       "// owner: http\n",
+		"std/other/tlsx.xo":          "// owner: tls\n",
+	} {
+		p := filepath.Join(repo, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mods := map[string]bool{"tls": true, "http": true, "gif": true}
+	for _, c := range []struct{ p, want string }{
+		{"std/tls.xo", "tls"},
+		{"std/native/gif_native.xo", "gif"},
+		{"std/native/llrt/tlsio.xo", "tls"},
+		{"std/native/llrt/netconn.xo", ""},
+		{"std/native/llrt/odd.xo", ""},
+		{"std/native/llrt/bare.xo", ""},
+		{"std/native/llrt/missing.xo", ""},
+		{"std/native/rthttp.xo", "http"},
+		{"std/other/tlsx.xo", ""},
+	} {
+		if got := ownerOf(c.p, mods); got != c.want {
+			t.Errorf("ownerOf(%s) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
+
+// TestOwnChanged: the own code bar asks xo api-diff about the module's own
+// files (task #829, decision 0765 step 4a): exit 0 is unchanged even when a
+// reformat changed their code lines, exit 1 or 2 is changed, and a shared
+// (`// owner: rt`) file in the closure is still compared by changedSince.
+// An api-diff that cannot tell falls back to changedSince on every file.
+func TestOwnChanged(t *testing.T) {
+	saveRepo, saveAD := repo, apiDiff
+	defer func() { repo, apiDiff = saveRepo, saveAD }()
+	repo = t.TempDir()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(rel, text string) {
+		p := filepath.Join(repo, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	write("std/m.xo", "pub fn f() -> Int { 1 }\n")
+	write("std/native/llrt/mcore.xo", "// owner: m\npub fn g() -> Int { 2 }\n")
+	write("std/native/llrt/shared.xo", "// owner: rt\npub fn h() -> Int { 3 }\n")
+	run("add", "-A")
+	run("commit", "-q", "-m", "c1")
+	c1 := run("rev-parse", "HEAD")
+	own := []string{"std/m.xo", "std/native/llrt/mcore.xo", "std/native/llrt/shared.xo"}
+	mods := map[string]bool{"m": true}
+	// a reformat of m's own files: code lines differ, the API does not
+	write("std/m.xo", "pub fn f() -> Int {\n  1\n}\n")
+	write("std/native/llrt/mcore.xo", "// owner: m\npub fn g() -> Int {\n  2\n}\n")
+	run("commit", "-q", "-am", "c2")
+	c2 := run("rev-parse", "HEAD")
+	code := 0
+	apiDiff = func(m, commit string) int { return code }
+	for _, c := range []struct {
+		code   int
+		commit string
+		want   bool
+	}{
+		{0, c1, false}, // api-diff: no change; shared.xo untouched
+		{1, c1, true},
+		{2, c1, true},
+		{3, c1, true}, // cannot tell: changedSince sees the reformat
+	} {
+		code = c.code
+		if got := ownChanged("m", c.commit, own, mods); got != c.want {
+			t.Errorf("api-diff exit %d since c1: ownChanged = %v, want %v", c.code, got, c.want)
+		}
+	}
+	// the shared rt file's code changes: changed even with api-diff 0
+	write("std/native/llrt/shared.xo", "// owner: rt\npub fn h() -> Int { 4 }\n")
+	run("commit", "-q", "-am", "c3")
+	code = 0
+	if !ownChanged("m", c2, own, mods) {
+		t.Errorf("shared rt file changed since c2, api-diff 0: ownChanged = false, want true")
+	}
+	if ownChanged("m", c2, own[:2], mods) {
+		t.Errorf("no shared file in own, api-diff 0: ownChanged = true, want false (an empty diff list is no change)")
+	}
+}

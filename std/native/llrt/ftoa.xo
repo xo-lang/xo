@@ -1,3 +1,4 @@
+// owner: rt
 // Float text with a precision (decision 0410): strconv.FormatFloat(f, 'e',
 // 'f' or 'g', prec, 64) for prec >= 0, and the shortest digits (prec < 0)
 // laid out as Go lays them out. The digits of a finite Float are found

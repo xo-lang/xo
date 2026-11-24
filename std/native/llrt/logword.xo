@@ -1,3 +1,4 @@
+// owner: rt
 // The static words of log.configure_handler (decision 0617 C), in a
 // module of their own since rt.xo's table gives each module one range
 // (logstate.xo has 0-2). logstate.xo reads and writes them.

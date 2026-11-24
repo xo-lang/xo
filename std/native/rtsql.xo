@@ -1,3 +1,4 @@
+// owner: sql
 // Intrinsics of std/sql on the native backends (decision 0083), imported
 // by std/native/sql.xo as `use native/rtsql`. Lowered by internal/ssa
 // (build_sql.go), not by the C runtime.

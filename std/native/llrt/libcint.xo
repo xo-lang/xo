@@ -1,3 +1,4 @@
+// owner: rt
 // 128-bit integer division for a link with no C library (decision 0206):
 // the LLVM emitter's code calls libgcc's __udivti3 and __umodti3 (its loop
 // trip counts widen to 128 bits; latch's sieve on linux/arm64 failed to

@@ -1,3 +1,4 @@
+// owner: rt
 // The event loop's poller in Xo (the zero-C audit's work item B22,
 // decision 0069's design): the timer heap, the readiness of the
 // descriptors, the event loop's start, and the poller thread's loop over
