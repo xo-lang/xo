@@ -35,11 +35,11 @@
 use github.com/xo-lang/xo/compiler/ssa
 
 /// The vector loops added to f's planned loops; whether any was.
-fn vec_loops(var f: ssa.Func, types: List[ssa.SType]) -> Bool {
+fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
   let plans = ssa.loop_plans(f, types)
   var ch = false
   for p in plans {
-    if vec_why(f, types, p).is_empty() {
+    if vec_why(f, types, p, x86).is_empty() {
       if p.updated.is_empty() {
         vec_apply(f, p)
       } else {
@@ -66,9 +66,21 @@ fn vloop_name(o: ssa.RedOp) -> Str {
 }
 
 /// Why plan p gets no vector loop here ("" when it does).
-fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
+fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> Str {
   if !p.why.is_empty() {
     return p.why
+  }
+  // x86-64 (stage 4, SSE2): the List[Int] reductions add, and, or and
+  // xor (min and max need SSE4.2's pcmpgtq) and every Bytes reduction
+  if x86 && !p.updated.is_empty() {
+    return "a store loop (not on x86-64 yet)"
+  }
+  if x86 && p.vf != 16 {
+    for rd in p.reds {
+      if rd.op is ssa.RedOp.Min | ssa.RedOp.Max {
+        return "a min or max (not on x86-64 yet)"
+      }
+    }
   }
   if !p.updated.is_empty() {
     return map_why(f, types, p)
@@ -333,6 +345,9 @@ fn (var g: G) vloop_iv(v: Int) -> Bool {
   let x = g.f.values[v]
   let s = g.word(g.f.arg(x.args, 0))
   let b = g.word(g.f.arg(x.args, 1))
+  if g.x86 {
+    return g.vloop_iv_x86(v)
+  }
   let d0 = g.def1(false, "sub $d0, $u0, $u1", [b, s])
   var d1 = d0
   for k in 2..x.args.len() {
@@ -378,6 +393,9 @@ fn (var g: G) vloop_scalar(op: Str, a: Int, b: Int) -> Int {
 /// list[start..end] (end - start a multiple of 4, in bounds: vloop_iv),
 /// two 2d accumulators over 32 bytes a trip.
 fn (var g: G) vloop_red(v: Int) -> Bool {
+  if g.x86 {
+    return g.vloop_red_x86(v)
+  }
   let x = g.f.values[v]
   let op = g.f.name_of(x)
   let s = g.word(g.f.arg(x.args, 0))
@@ -429,6 +447,9 @@ fn (var g: G) vloop_red(v: Int) -> Bool {
 /// bound > bytes.len(), or a sum from init could pass Int.MAX in them:
 /// init > Int.MAX - 255 * trips).
 fn (var g: G) vloop_ivb(v: Int) -> Bool {
+  if g.x86 {
+    return g.vloop_ivb_x86(v)
+  }
   let x = g.f.values[v]
   let s = g.word(g.f.arg(x.args, 0))
   let b = g.word(g.f.arg(x.args, 1))
@@ -476,6 +497,9 @@ fn vloop_b_text(op: Str) -> Str {
 /// bytes[start..end] (end - start a multiple of 32, in bounds and, for a
 /// sum, unable to overflow: vloop_ivb), two accumulators a trip.
 fn (var g: G) vloop_red_b(v: Int) -> Bool {
+  if g.x86 {
+    return g.vloop_red_b_x86(v)
+  }
   let x = g.f.values[v]
   let op = g.f.name_of(x)
   let s = g.word(g.f.arg(x.args, 0))
@@ -812,5 +836,142 @@ fn (var g: G) vloop_map(v: Int) -> Bool {
   g.cur = done
   g.inherit(before)
   g.set(v, [g.def1(false, "mov $d0, $u0", [e])])
+  true
+}
+
+/// vloop_iv on x86-64 (stage 4): one template, start when the trips are
+/// none (start < 0, bound past a list's length, or bound <= start), else
+/// start plus the trips rounded down to a multiple of 4.
+fn (var g: G) vloop_iv_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  var us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1))]
+  var t = StrBuilder.new()
+  for k in 2..x.args.len() {
+    us.push(g.list_len(g.word(g.f.arg(x.args, k))))
+    t.write("cmpq $u${k}, $u1\njg 1f\n")
+  }
+  t.write("testq $u0, $u0\njs 1f\nmovq $u1, %r11\nsubq $u0, %r11\njle 1f\nandq $-4, %r11\naddq $u0, %r11\nmovq %r11, $d0\njmp 2f\n1:\nmovq $u0, $d0\n2:")
+  var rs: List[Int] = []
+  for u in us {
+    rs.push(g.real(u))
+  }
+  let d = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: rs, fl: IF_X86 | IF_EARLY})
+  g.set(v, [d])
+  true
+}
+
+/// vloop_red on x86-64 (stage 4, SSE2): init op every element of
+/// list[start..end] as one template, two xmm accumulators over 32 bytes
+/// a trip (r9 the pointer, r10 the end, xmm12 to xmm15 its own).
+fn (var g: G) vloop_red_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let op = g.f.name_of(x)
+  let (vop, sop) = match op {
+    "rt.vloop_add" => ("paddq", "addq")
+    "rt.vloop_and" => ("pand", "andq")
+    "rt.vloop_or" => ("por", "orq")
+    _ => ("pxor", "xorq")
+  }
+  var us: List[Int] = []
+  for k in [2, 0, 1, 3] {
+    us.push(g.real(g.word(g.f.arg(x.args, k))))
+  }
+  // the accumulators start at the identity (0 for add and xor), or at
+  // init in both lanes where op(init, init) is init. No IF_CLOB_MID: $u3
+  // is read after r9 and r10 are written, so no use may sit in a clobber
+  let init = if op is "rt.vloop_add" | "rt.vloop_xor" { "pxor %xmm14, %xmm14\npxor %xmm15, %xmm15" } else { "movq $u3, %xmm14\npunpcklqdq %xmm14, %xmm14\nmovdqa %xmm14, %xmm15" }
+  let t = "leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\n${init}\ncmpq %r10, %r9\nje 2f\n1:\nmovdqu (%r9), %xmm12\n${vop} %xmm12, %xmm14\nmovdqu 16(%r9), %xmm13\n${vop} %xmm13, %xmm15\naddq $32, %r9\ncmpq %r10, %r9\njne 1b\n2:\n${vop} %xmm15, %xmm14\npshufd $0xee, %xmm14, %xmm15\n${vop} %xmm15, %xmm14\nmovq %xmm14, %r11\n${sop} $u3, %r11\nmovq %r11, $d0"
+  let d = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t, defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  g.set(v, [d])
+  true
+}
+
+/// vloop_ivb on x86-64 (stage 4): start when the trips are none (start <
+/// 0, bound past the Bytes' length, or bound <= start), else start plus
+/// the trips rounded down to a multiple of 32; with a sum's init, none
+/// too when init + 255 * trips passes Int.MAX (jo), as NEON's guard.
+fn (var g: G) vloop_ivb_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  var us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.str_len(g.words(g.f.arg(x.args, 2)))]
+  var t = StrBuilder.new()
+  t.write("cmpq $u2, $u1\njg 1f\ntestq $u0, $u0\njs 1f\nmovq $u1, %r11\nsubq $u0, %r11\njle 1f\nandq $-32, %r11\n")
+  if x.args.len() == 4 {
+    us.push(g.word(g.f.arg(x.args, 3)))
+    // $d0 (IF_EARLY: no use's register) holds 255 * trips, then init + it
+    t.write("movq %r11, $d0\nshlq $8, $d0\nsubq %r11, $d0\naddq $u3, $d0\njo 1f\n")
+  }
+  t.write("addq $u0, %r11\nmovq %r11, $d0\njmp 2f\n1:\nmovq $u0, $d0\n2:")
+  var rs: List[Int] = []
+  for u in us {
+    rs.push(g.real(u))
+  }
+  let d = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: rs, fl: IF_X86 | IF_EARLY})
+  g.set(v, [d])
+  true
+}
+
+/// vloop_red_b on x86-64 (stage 4, SSE2): init op every byte of
+/// bytes[start..end] as one template, two xmm accumulators over 32 bytes
+/// a trip (r9 the pointer, r10 the end, xmm11 to xmm15 its own): pand,
+/// por, pxor, pmaxub, pminub a 16 byte step, and for a sum psadbw against
+/// zero (xmm11), which adds each 8 bytes into a 64-bit lane. No
+/// IF_CLOB_MID: $u3 is read after r9 and r10 are written.
+fn (var g: G) vloop_red_b_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let op = g.f.name_of(x)
+  let vop = match op {
+    "rt.vloop_b_add" => "paddq"
+    "rt.vloop_b_and" => "pand"
+    "rt.vloop_b_or" => "por"
+    "rt.vloop_b_xor" => "pxor"
+    "rt.vloop_b_max" => "pmaxub"
+    _ => "pminub"
+  }
+  let us = [g.real(g.str_data(g.words(g.f.arg(x.args, 2)))), g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1))), g.real(g.word(g.f.arg(x.args, 3)))]
+  var t = StrBuilder.new()
+  t.write("leaq ($u0,$u1), %r9\nleaq ($u0,$u2), %r10\n")
+  // the accumulators start at the identity (0 for a sum and ^), or at
+  // init in every byte where op(init, init) is init
+  if op is "rt.vloop_b_add" | "rt.vloop_b_xor" {
+    t.write("pxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm11, %xmm11\n")
+  } else {
+    t.write("movq $u3, %xmm14\npunpcklbw %xmm14, %xmm14\npshuflw $0, %xmm14, %xmm14\npshufd $0, %xmm14, %xmm14\nmovdqa %xmm14, %xmm15\n")
+  }
+  t.write("cmpq %r10, %r9\nje 2f\n1:\n")
+  for (off, tr, acc) in [("", "%xmm12", "%xmm14"), ("16", "%xmm13", "%xmm15")] {
+    t.write("movdqu ${off}(%r9), ${tr}\n")
+    if op == "rt.vloop_b_add" {
+      t.write("psadbw %xmm11, ${tr}\n")
+    }
+    t.write("${vop} ${tr}, ${acc}\n")
+  }
+  t.write("addq $32, %r9\ncmpq %r10, %r9\njne 1b\n2:\n${vop} %xmm15, %xmm14\n")
+  if op == "rt.vloop_b_add" {
+    t.write("pshufd $0xee, %xmm14, %xmm15\npaddq %xmm15, %xmm14\nmovq %xmm14, %r11\naddq $u3, %r11\n")
+  } else if op is "rt.vloop_b_max" | "rt.vloop_b_min" {
+    for sh in [8, 4, 2, 1] {
+      t.write("movdqa %xmm14, %xmm15\npsrldq $${sh}, %xmm15\n${vop} %xmm15, %xmm14\n")
+    }
+    let cm = if op == "rt.vloop_b_max" { "cmovbq" } else { "cmovaq" }
+    t.write("movq %xmm14, %r11\nmovzbl %r11b, %r11d\ncmpq $u3, %r11\n${cm} $u3, %r11\n")
+  } else {
+    let sop = match op {
+      "rt.vloop_b_and" => "andq"
+      "rt.vloop_b_or" => "orq"
+      _ => "xorq"
+    }
+    t.write("pshufd $0xee, %xmm14, %xmm15\n${vop} %xmm15, %xmm14\nmovq %xmm14, %r11\n")
+    for sh in [32, 16, 8] {
+      t.write("movq %r11, %r9\nshrq $${sh}, %r9\n${sop} %r9, %r11\n")
+    }
+    t.write("movzbl %r11b, %r11d\n${sop} $u3, %r11\n")
+  }
+  t.write("movq %r11, $d0")
+  let d = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  g.set(v, [d])
   true
 }

@@ -266,6 +266,28 @@ Costs and how they are held:
   NEON patterns. Still to come in stage 3: 8h and 4s lanes (UInt16,
   Int32 elements); Float reductions stay scalar (this decision keeps
   their order).
+- Stage 4 first cut, 2026-11-24 (Xo Lang 1, task #713): `vec_loops`
+  runs on x86-64 too, for List[Int] reductions with wrapping_add, &, |
+  and ^: an SSE2 loop of two 2-lane accumulators (xmm14, xmm15; paddq,
+  pand, por, pxor), 4 elements a trip from movdqu loads, folded with
+  pshufd and finished in a general register, in front of the scalar loop,
+  which runs the tail; the trip bound is the same guarded template as
+  NEON's (vloop_iv_x86). Still scalar on x86-64: min and max (SSE2 has
+  no 64-bit compare; pcmpgtq is SSE4.2, stage 5) and store loops.
+  Bytes reductions (all six: checked sum, &, |, ^, min, max) run 32 bytes
+  a trip in two 16-byte accumulators (vloop_red_b_x86): pand, por, pxor,
+  pmaxub, pminub, and for a sum psadbw against zero, which adds each 8
+  bytes into a 64-bit lane, then paddq; the fold is psrldq for min and
+  max and general register shifts for the rest. The trip bound
+  (vloop_ivb_x86) rounds to 32 and, for a sum, leaves the loop to the
+  scalar one when init + 255 * trips overflows (jo), as NEON's guard.
+  Tests: test/codegen/loopvec and loopvecb amd64 patterns,
+  TestLoopVecSameOutput's loopvec and loopvecb (with "overflow") on
+  linux/amd64. linux/amd64 `xo bench --ab` (ab-host, 3 rounds) of
+  bench/perf/veckern sum_wrap, vec_loops off (43903fecf2) against on
+  (timing branch b3dc3fbd10): cpu_ms 335.0 to 158.8, B/A 0.474 (0.473
+  to 0.475); sum_bytes, off (b0d929058) against on (1d53828c3): cpu_ms
+  334.8 to 17.21, B/A 0.051 (0.049 to 0.054), wall_ms 337.0 to 19.93.
 
 ## Alternatives
 

@@ -12,6 +12,7 @@
 fn sum_bytes(bs: Bytes, a: Int, b: Int, s0: Int) -> Int {
   // arm64: "uaddlp v[0-9]+\.8h, v[0-9]+\.16b\n"
   // arm64: "uadalp v[0-9]+\.2d, v[0-9]+\.4s\n"
+  // amd64: "psadbw %xmm11, %xmm12\n" "paddq %xmm12, %xmm14\n"
   var s = s0
   for i in a..b {
     s += Int(bs[i])
@@ -21,6 +22,7 @@ fn sum_bytes(bs: Bytes, a: Int, b: Int, s0: Int) -> Int {
 
 fn xor_bytes(bs: Bytes, a: Int, b: Int) -> UInt8 {
   // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "pxor %xmm13, %xmm15\n"
   var s: UInt8 = 0
   for i in a..b {
     s = s ^ bs[i]
@@ -30,6 +32,7 @@ fn xor_bytes(bs: Bytes, a: Int, b: Int) -> UInt8 {
 
 fn or_bytes(bs: Bytes) -> UInt8 {
   // arm64: "orr v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "por %xmm12, %xmm14\n"
   var s: UInt8 = 0
   for i in 0..bs.len() {
     s = s | bs[i]
@@ -39,6 +42,7 @@ fn or_bytes(bs: Bytes) -> UInt8 {
 
 fn and_bytes(bs: Bytes) -> UInt8 {
   // arm64: "and v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "punpcklbw %xmm14, %xmm14\n" "pand %xmm12, %xmm14\n"
   var s: UInt8 = 255
   for i in 0..bs.len() {
     s = s & bs[i]
@@ -48,6 +52,7 @@ fn and_bytes(bs: Bytes) -> UInt8 {
 
 fn max_bytes(bs: Bytes, m0: UInt8) -> UInt8 {
   // arm64: "umaxv b31, v[0-9]+\.16b\n"
+  // amd64: "pmaxub %xmm12, %xmm14\n" "psrldq \$1, %xmm15\n"
   var m = m0
   for i in 0..bs.len() {
     if bs[i] > m {
@@ -59,6 +64,7 @@ fn max_bytes(bs: Bytes, m0: UInt8) -> UInt8 {
 
 fn min_bytes(bs: Bytes, m0: UInt8) -> UInt8 {
   // arm64: "uminv b31, v[0-9]+\.16b\n"
+  // amd64: "pminub %xmm12, %xmm14\n" "cmovaq "
   var m = m0
   for i in 0..bs.len() {
     if bs[i] < m {

@@ -45,7 +45,7 @@ fn (g: G) ir_text() -> Str {
         b.write(ssa.plan_text(g.f, g.m.types, pl))
         if !g.x86 && pl.why.is_empty() {
           // stage 3 (vecloop.xo): whether a vector loop lowers it
-          let vw = vec_why(g.f, g.m.types, pl)
+          let vw = vec_why(g.f, g.m.types, pl, false)
           b.write("  vector: ${if vw.is_empty() { "yes" } else { vw }}\n")
         }
       }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/xo-lang/xo/internal/xotool"
@@ -23,29 +24,39 @@ import (
 // every store loop (Int and Float expressions, a list stored and loaded
 // at i) over every range of lists of length 0 to 29, and run with
 // "bounds" stores past a list's end: the fault and stdout match. xo dev
-// codegen checks the NEON patterns.
+// codegen checks the NEON patterns. On linux/amd64 (stage 4) it runs
+// loopvec and loopvecb with --backend=amd64: their reductions get SSE2
+// loops (store loops stay scalar there).
 func TestLoopVecSameOutput(t *testing.T) {
 	t.Parallel()
-	if !native() {
-		t.Skip("arm64 hosts only")
+	amd64 := runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
+	if !native() && !amd64 {
+		t.Skip("arm64 hosts and linux/amd64 only")
 	}
 	if testing.Short() {
 		t.Skip("builds a program twice")
 	}
-	for _, c := range []struct {
+	cases := []struct {
 		name string
 		args [][]string
 	}{
 		{"loopvec", [][]string{nil}},
 		{"loopvecb", [][]string{nil, {"overflow"}}},
 		{"loopstore", [][]string{nil, {"bounds"}}},
-	} {
+	}
+	backend := xotool.BackendArm64
+	if amd64 {
+		backend = "amd64"
+		// stage 4 (SSE2) vectorizes the reductions, no store loop yet
+		cases = cases[:2]
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join("..", "..", "test", "codegen", c.name)
 			build := func(env ...string) ([]byte, string) {
 				t.Helper()
-				res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendArm64, Env: append([]string{"XO_BACKEND_CACHE=off", "XO_BIN_CACHE=off"}, env...)})
+				res, err := xotool.Build([]string{dir}, xotool.Options{Backend: backend, Env: append([]string{"XO_BACKEND_CACHE=off", "XO_BIN_CACHE=off"}, env...)})
 				if err != nil {
 					t.Fatalf("build %v: %v", env, err)
 				}
