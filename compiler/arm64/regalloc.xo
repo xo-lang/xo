@@ -1125,19 +1125,13 @@ fn (var g: G) regalloc() {
         if wide {
           // two slots, the first even (16 bytes; q_mem copes with any
           // alignment of the area)
-          // (the last slot of an odd count is looked at too: `k + 1 <
-          // slot_occ.len()` as the loop's test left it out, so with one
-          // slot in use a wide value took slots 0 and 1 whatever slot 0
-          // held, task #909)
-          while k < slot_occ.len() && k < SLOT_SCAN_MAX && (overlaps_sorted(slot_occ[k], ranges[v]) || (k + 1 < slot_occ.len() && overlaps_sorted(slot_occ[k + 1], ranges[v]))) {
-            k += 2
-          }
-          if k >= SLOT_SCAN_MAX && k < slot_occ.len() {
-            k = slot_occ.len() + slot_occ.len() % 2
-          }
+          k = wide_slot(slot_occ, ranges[v], SLOT_SCAN_MAX)
           while slot_occ.len() < k + 2 {
             slot_occ.push([])
             g.slots += 1
+          }
+          if overlaps_sorted(slot_occ[k], ranges[v]) || overlaps_sorted(slot_occ[k + 1], ranges[v]) {
+            g.fail("regalloc: slots ${k} and ${k + 1} given to wide v${v} are held over its ranges")
           }
           insert_ranges(slot_occ, k + 1, ranges[v])
         } else {
@@ -1169,6 +1163,13 @@ fn (var g: G) regalloc() {
             slot_occ.push([])
             g.slots += 1
           }
+        }
+        // no two values hold a slot at once: said here, where a wrong
+        // choice is one test away, and not by the program that reads a
+        // stale slot (task #909: a wide value took slots 0 and 1 over a
+        // live list, and xo faulted in every wasm build)
+        if !wide && overlaps_sorted(slot_occ[k], ranges[v]) {
+          g.fail("regalloc: slot ${k} given to v${v} is held over its ranges")
         }
         insert_ranges(slot_occ, k, ranges[v])
         g.loc[v] = Loc{reg: -1, slot: k}
@@ -1502,6 +1503,24 @@ fn covers(rs: List[Int], c: Int) -> Bool {
     }
   }
   lo < rs.len() && rng_s(rs[lo]) <= c
+}
+
+/// The first slot of a free pair for a wide value with ranges rs: the
+/// lowest even k where slot k and slot k + 1 (each when it exists) hold
+/// no value over rs, or the first even index past the slots when none of
+/// the first max is free. The last slot of an odd count is looked at:
+/// the loop's test was `k + 1 < slot_occ.len()`, which left it out, so
+/// with one slot in use the pair was 0 and 1 whatever slot 0 held (task
+/// #909).
+fn wide_slot(slot_occ: List[List[Int]], rs: List[Int], max: Int) -> Int {
+  var k = 0
+  while k < slot_occ.len() && k < max && (overlaps_sorted(slot_occ[k], rs) || (k + 1 < slot_occ.len() && overlaps_sorted(slot_occ[k + 1], rs))) {
+    k += 2
+  }
+  if k >= max && k < slot_occ.len() {
+    k = slot_occ.len() + slot_occ.len() % 2
+  }
+  k
 }
 
 /// Whether a range of rs overlaps one of occ, both disjoint and sorted

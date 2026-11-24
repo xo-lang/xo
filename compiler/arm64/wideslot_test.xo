@@ -1,0 +1,53 @@
+// Tests of regalloc.xo's wide_slot: the pair of spill slots a wide (V
+// register) value takes (decision 0323; task #909).
+
+test "wide_slot: with no slot yet the pair is 0 and 1" {
+  let occ: List[List[Int]] = []
+  expect(wide_slot(occ, [rng(10, 20)], 512)) == 0
+}
+
+test "wide_slot: one slot in use over the value's range is not taken (task #909)" {
+  // the loop's test was `k + 1 < slot_occ.len()`: with one slot the
+  // search ended before it looked, and the pair was 0 and 1 over the
+  // live value in slot 0 (wasm.Gen.coalesce_locals' list `out`)
+  let occ = [[rng(5, 40)]]
+  expect(wide_slot(occ, [rng(10, 20)], 512)) == 2
+}
+
+test "wide_slot: one slot in use at another time is taken" {
+  let occ = [[rng(30, 40)]]
+  expect(wide_slot(occ, [rng(10, 20)], 512)) == 0
+}
+
+test "wide_slot: the last slot of an odd count is looked at" {
+  // slots 0 and 1 are busy, slot 2 (the last) is busy too: the pair
+  // starts past it, at 4
+  let occ = [[rng(0, 99)], [rng(0, 99)], [rng(15, 16)]]
+  expect(wide_slot(occ, [rng(10, 20)], 512)) == 4
+  // slot 2 free over the range: the pair is 2 and 3
+  let free = [[rng(0, 99)], [rng(0, 99)], [rng(50, 60)]]
+  expect(wide_slot(free, [rng(10, 20)], 512)) == 2
+}
+
+test "wide_slot: either slot of a pair busy moves on" {
+  let occ = [[], [rng(12, 13)], [], []]
+  expect(wide_slot(occ, [rng(10, 20)], 512)) == 2
+  let second = [[rng(12, 13)], [], [], [rng(18, 30)], [], []]
+  expect(wide_slot(second, [rng(10, 20)], 512)) == 4
+}
+
+test "wide_slot: past the scan limit the pair is new, at an even index" {
+  // five slots, all busy, a limit of 4: the search stops at 4 and takes
+  // the first even index past the slots
+  let busy = [rng(0, 99)]
+  let occ = [busy, busy, busy, busy, busy]
+  expect(wide_slot(occ, [rng(10, 20)], 4)) == 6
+  let six = [busy, busy, busy, busy, busy, busy]
+  expect(wide_slot(six, [rng(10, 20)], 4)) == 6
+}
+
+test "wide_slot: a value of several ranges fits between a slot's ranges" {
+  let occ = [[rng(0, 5), rng(30, 35)], []]
+  expect(wide_slot(occ, [rng(10, 12), rng(20, 25)], 512)) == 0
+  expect(wide_slot(occ, [rng(10, 12), rng(33, 40)], 512)) == 2
+}
