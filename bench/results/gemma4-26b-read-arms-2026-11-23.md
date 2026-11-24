@@ -297,3 +297,7 @@ s368 (diagnostic, not in the tree): the down product given its own copy of xqmm6
 s369: XO_MOE_GU=1 (xqmm64gu) and GU=2 (xqmm64hg, geglu in the up product's epilogue on xqmm64hb's one-expert tile), timed again against today's default (W2=10, xqmm64ha): nat GU 0 939, 935; GU 1 1038, 1038; GU 2 958, 956; rep 912, 910 against 1008, 1009 and 932, 932; same ids. Still slower.
 
 s370: GU=3, xqmm64hag: xqmm64ha (two experts' W tiles a step) with xqmm64hg's geglu epilogue. nat 952, 953, 953, 953 against 944, 940, 935, 935, with other ids (d6da0ade against 97ed2331); rep 939, 927, 928, 928 against 912, 911, 911, 913. KCHECK PASS, 874 kernels. Not kept; the code is not in the tree.
+
+## Correction to s367 (2026-11-24)
+
+s367's mlxexpert.py spreads 20,480 picks evenly at random over the 128 experts; the read's real routing is uneven, and mlxexp.py (s34x) runs gather_qmm on the read's own counts: 107.2 ms a batch nat, 101.2 rep. Set against that, xo's expert products (108.1 ms nat at s363, plus about 2.5 ms of geglub) are level with mlx, not 0.73 of its time; the s368 split (down far faster, gate and up level) was likewise against the even spread.
