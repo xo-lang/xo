@@ -109,35 +109,35 @@ POST /USERS -> 405 {"error":"method not allowed"}
 POST /users/-3 -> 405 {"error":"method not allowed"}
 POST /users/99999999999999999999 -> 405 {"error":"method not allowed"}
 POST /a/1/b/2/3 -> 405 {"error":"method not allowed"}
-get / -> 200 root
+get / -> 405 {"error":"method not allowed"}
 get  -> 307 
 get // -> 307 
-get /users -> 200 list
-get /users/ -> 200 root
+get /users -> 405 {"error":"method not allowed"}
+get /users/ -> 405 {"error":"method not allowed"}
 get //users// -> 307 
-get /users/7 -> 200 user 7
-get /users/07 -> 200 user 7
-get /users/x -> 400 {"error":"path segment `id` must be an Int"}
-get /users/me -> 200 me
-get /users/7/extra -> 200 root
-get /a/1/b/2 -> 200 ab [1] [2] no z
+get /users/7 -> 405 {"error":"method not allowed"}
+get /users/07 -> 405 {"error":"method not allowed"}
+get /users/x -> 405 {"error":"method not allowed"}
+get /users/me -> 405 {"error":"method not allowed"}
+get /users/7/extra -> 405 {"error":"method not allowed"}
+get /a/1/b/2 -> 405 {"error":"method not allowed"}
 get /a//b/2 -> 307 
-get /a/1/b/ -> 200 root
-get /a/1/b -> 200 root
-get /a/%41/b/%2F -> 200 ab [%41] [%2F] no z
-get /files -> 307 
-get /files/ -> 200 files []
+get /a/1/b/ -> 405 {"error":"method not allowed"}
+get /a/1/b -> 405 {"error":"method not allowed"}
+get /a/%41/b/%2F -> 405 {"error":"method not allowed"}
+get /files -> 405 {"error":"method not allowed"}
+get /files/ -> 405 {"error":"method not allowed"}
 get /files/a/b//c/ -> 307 
-get /files/a%2Fb/c -> 200 files [a%2Fb/c]
-get /any/q -> 200 any get [q]
-get /any/ -> 200 root
-get /any -> 200 root
+get /files/a%2Fb/c -> 405 {"error":"method not allowed"}
+get /any/q -> 405 {"error":"method not allowed"}
+get /any/ -> 405 {"error":"method not allowed"}
+get /any -> 405 {"error":"method not allowed"}
 get /x//y -> 307 
-get /x/y -> 200 xy
+get /x/y -> 405 {"error":"method not allowed"}
 get /x///y -> 307 
-get /users/%37 -> 400 {"error":"path segment `id` must be an Int"}
-get /USERS -> 200 root
-get /users/-3 -> 200 user -3
-get /users/99999999999999999999 -> 400 {"error":"path segment `id` must be an Int"}
-get /a/1/b/2/3 -> 200 root
+get /users/%37 -> 405 {"error":"method not allowed"}
+get /USERS -> 405 {"error":"method not allowed"}
+get /users/-3 -> 405 {"error":"method not allowed"}
+get /users/99999999999999999999 -> 405 {"error":"method not allowed"}
+get /a/1/b/2/3 -> 405 {"error":"method not allowed"}
 --- stderr
