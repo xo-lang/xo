@@ -1,3 +1,6 @@
+use std/jpeg
+use std/testing
+
 // std/image's divide helpers against `/` at every quotient boundary of
 // their ranges (draw_px: a sample times an alpha, times 257 for 65535),
 // and draw's inlined row loops against draw_px.
@@ -98,4 +101,348 @@ test "an image drawn onto itself reads its samples as they were" {
   var im = Image{width: 4, height: 1, model: Model.RGBA, pix: b"\x01\x01\x01\xff\x02\x02\x02\xff\x03\x03\x03\xff\x04\x04\x04\xff"}
   im.draw(Rect{x0: 1, y0: 0, x1: 4, y1: 1}, im, 0, 0, Op.Src)
   expect(im.pix) == b"\x01\x01\x01\xff\x01\x01\x01\xff\x02\x02\x02\xff\x03\x03\x03\xff"
+}
+
+// The property tests below ask internal/goref/image (Go's image,
+// image/color and image/draw) and internal/goref/imagescale
+// (golang.org/x/image/draw) for their answers (decision 0764 stage F;
+// they replace internal/stdtest/imagefuzz_test.go and the generator
+// scripts/stdcorpus/image.go). An image goes to the reference as
+// `MODEL/W/H/PIX/PALETTE` or `YCbCr/W/H/RATIO/Y/CB/CR`.
+
+/// DRAW_PAL of the frozen corpus: the palette Go's Paletted models use
+/// in the reference's convert answer.
+const IR_DRAW_PAL: List[Int] = [10 << 24 | 20 << 16 | 30 << 8 | 255, 200 << 24 | 100 << 16 | 50 << 8 | 128, 0, 255 << 24 | 255 << 16 | 255 << 8 | 255]
+
+fn ir_models() -> List[Model] {
+  [Model.Gray, Model.Gray16, Model.Paletted, Model.RGBA, Model.NRGBA, Model.RGBA64, Model.NRGBA64, Model.CMYK]
+}
+
+fn ir_bpp(m: Model) -> Int {
+  match m {
+    Model.Gray => 1
+    Model.Paletted => 1
+    Model.Gray16 => 2
+    Model.RGBA64 => 8
+    Model.NRGBA64 => 8
+    Model.RGBA => 4
+    Model.NRGBA => 4
+    Model.CMYK => 4
+    Model.YCbCr => 4
+  }
+}
+
+fn ir_join(p: List[Int]) -> Str { p.map(fn(v) { "${v}" }).join(",") }
+
+fn ir_rgba(c: Color) -> Str { "${c.r} ${c.g} ${c.b} ${c.a}" }
+
+/// A sample of `bits` bits, often an edge.
+fn ir_v(g: testing.Gen, bits: Int) -> Int {
+  let top = (1 << bits) - 1
+  if g.chance(4) {
+    return g.pick([0, 1, top / 2, top / 2 + 1, top - 1, top])
+  }
+  g.int_in(0, top)
+}
+
+/// A premultiplied color (r, g and b at most a).
+fn ir_color(g: testing.Gen) -> Color {
+  let a = if g.chance(5) { 65535 } else { ir_v(g, 16) }
+  if g.chance(6) {
+    return Color{r: a, g: a / 3, b: a / 2, a: a}
+  }
+  Color{r: g.int_in(0, a), g: g.int_in(0, a), b: g.int_in(0, a), a: a}
+}
+
+/// A palette of 1 to 6 entries (0xRRGGBBAA), repeats included, or DRAW_PAL.
+fn ir_pal(g: testing.Gen) -> List[Int] {
+  if g.chance(3) {
+    return IR_DRAW_PAL
+  }
+  var p: List[Int] = []
+  for j in 0..g.int_in(1, 6) {
+    if j > 0 && g.chance(5) {
+      p.push(p[g.int_in(0, j - 1)])
+    } else {
+      p.push(g.int_in(0, 255) << 24 | g.int_in(0, 255) << 16 | g.int_in(0, 255) << 8 | g.pick([0, 128, 255, 255, g.int_in(0, 255)]))
+    }
+  }
+  p
+}
+
+/// n random samples of model m: RGBA and RGBA64 channels at most alpha,
+/// Paletted indexes below np.
+fn ir_pix(g: testing.Gen, m: Model, n: Int, np: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n * ir_bpp(m))
+  for _ in 0..n {
+    match m {
+      Model.RGBA => {
+        let a = ir_v(g, 8)
+        b.write_be(g.int_in(0, a), 1)
+        b.write_be(g.int_in(0, a), 1)
+        b.write_be(g.int_in(0, a), 1)
+        b.write_be(a, 1)
+      }
+      Model.RGBA64 => {
+        let a = ir_v(g, 16)
+        b.write_be(g.int_in(0, a), 2)
+        b.write_be(g.int_in(0, a), 2)
+        b.write_be(g.int_in(0, a), 2)
+        b.write_be(a, 2)
+      }
+      Model.Paletted => b.write_be(g.int_in(0, np - 1), 1)
+      Model.Gray | Model.Gray16 | Model.NRGBA | Model.NRGBA64 | Model.CMYK | Model.YCbCr => {
+        for _ in 0..ir_bpp(m) {
+          b.write_be(ir_v(g, 8), 1)
+        }
+      }
+    }
+  }
+  b.freeze()
+}
+
+fn ir_ratio(g: testing.Gen) -> jpeg.Subsample {
+  g.pick([jpeg.Subsample.S444, jpeg.Subsample.S422, jpeg.Subsample.S420, jpeg.Subsample.S440, jpeg.Subsample.S411, jpeg.Subsample.S410])
+}
+
+/// A w by h image of model m (YCbCr with random planes) and its field.
+fn ir_img(g: testing.Gen, m: Model, w: Int, h: Int) -> (Image, Str) {
+  if m == Model.YCbCr {
+    let ss = ir_ratio(g)
+    let cw = match ss {
+      jpeg.Subsample.S444 => w
+      jpeg.Subsample.S440 => w
+      jpeg.Subsample.S411 => (w + 3) / 4
+      jpeg.Subsample.S410 => (w + 3) / 4
+      _ => (w + 1) / 2
+    }
+    let ch = match ss {
+      jpeg.Subsample.S420 => (h + 1) / 2
+      jpeg.Subsample.S440 => (h + 1) / 2
+      jpeg.Subsample.S410 => (h + 1) / 2
+      _ => h
+    }
+    let yp = ir_pix(g, Model.Gray, w * h, 0)
+    let cbp = ir_pix(g, Model.Gray, cw * ch, 0)
+    let crp = ir_pix(g, Model.Gray, cw * ch, 0)
+    let im = Image{width: w, height: h, model: Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: ss}
+    return (im, "YCbCr/${w}/${h}/${ss}/${yp.to_hex()}/${cbp.to_hex()}/${crp.to_hex()}")
+  }
+  let pal = if m == Model.Paletted { ir_pal(g) } else { [] }
+  let pix = ir_pix(g, m, w * h, pal.len())
+  let im = Image{width: w, height: h, model: m, pix: pix, palette: pal}
+  (im, "${m}/${w}/${h}/${pix.to_hex()}/${ir_join(pal)}")
+}
+
+/// An image of a random model (YCbCr when ycc) and size.
+fn ir_any(g: testing.Gen, ycc: Bool) -> (Image, Str) {
+  let ms = if ycc { ir_models() + [Model.YCbCr] } else { ir_models() }
+  ir_img(g, g.pick(ms), g.int_in(1, 6), g.int_in(1, 5))
+}
+
+/// At over (x0, y0) to (x1, y1) and a pixel around it, as the reference
+/// writes it.
+fn ir_probes(im: Image, x0: Int, y0: Int, x1: Int, y1: Int) -> Str {
+  var ps: List[Str] = []
+  for y in y0 - 1..y1 + 1 {
+    for x in x0 - 1..x1 + 1 {
+      ps.push(ir_rgba(im.at(x, y)))
+    }
+  }
+  ps.join(",")
+}
+
+/// A rectangle around a w by h image: inside, clipped, outside, empty or
+/// inverted, now and then with hostile corners when hostile.
+fn ir_rect(g: testing.Gen, w: Int, h: Int, hostile: Bool) -> Rect {
+  if hostile && g.chance(10) {
+    let e = testing.hostile_ints()
+    if g.bool() {
+      return Rect{x0: -g.pick([1, 1000, 9223372036854775807]), y0: -g.pick([1, 7, 9223372036854775807]), x1: g.pick([3, 1 << 40, 9223372036854775807]), y1: g.pick([2, 1 << 33, 9223372036854775807])}
+    }
+    return Rect{x0: g.pick(e), y0: g.pick(e), x1: g.pick(e), y1: g.pick(e)}
+  }
+  if g.bool() {
+    // inside the image, so that the draw reaches pixels
+    let x0 = g.int_in(0, w - 1)
+    let y0 = g.int_in(0, h - 1)
+    return Rect{x0: x0, y0: y0, x1: g.int_in(x0 + 1, w), y1: g.int_in(y0 + 1, h)}
+  }
+  Rect{x0: g.int_in(-3, w + 2), y0: g.int_in(-3, h + 2), x1: g.int_in(-2, w + 3), y1: g.int_in(-2, h + 3)}
+}
+
+fn ir_rect_text(r: Rect) -> Str { "${r.x0} ${r.y0} ${r.x1} ${r.y1}" }
+
+/// A source or mask offset: 0 half the time, else -3 to 4.
+fn ir_off(g: testing.Gen) -> Int { if g.bool() { 0 } else { g.int_in(-3, 4) } }
+
+fn ir_op(g: testing.Gen) -> (Op, Int) { if g.bool() { (Op.Over, 0) } else { (Op.Src, 1) } }
+
+test "std/image's colors, models, images and draws are Go's image, image/color and image/draw" for g: testing.Gen {
+  testing.reference("image")
+  match g.int_in(0, 13) {
+    0 => {
+      let c = ir_color(g)
+      let (r8, g8, b8, a8) = c.rgba()
+      let (nr, ng, nb, na) = c.nrgba64()
+      let (cc, cm, cy, ck) = c.cmyk()
+      let (y, cb, cr) = c.ycbcr()
+      let (ny, ncb, ncr, nya) = c.nycbcra()
+      g.expect("color", ir_rgba(c).bytes(), "${c.gray()} ${c.gray16()} ${c.nrgba()} | ${c.alpha()} ${c.alpha16()} | ${r8} ${g8} ${b8} ${a8} | ${nr} ${ng} ${nb} ${na} | ${cc} ${cm} ${cy} ${ck} | ${y} ${cb} ${cr} | ${ny} ${ncb} ${ncr} ${nya}".bytes().to_hex())
+    }
+    1 => {
+      let (a, b, c, d) = (ir_v(g, 8), ir_v(g, 8), ir_v(g, 8), ir_v(g, 8))
+      let (e, f, gg, h) = (ir_v(g, 16), ir_v(g, 16), ir_v(g, 16), ir_v(g, 16))
+      let got = [from_gray(a), from_gray16(e), from_alpha(a), from_alpha16(e), from_rgba(a, b, c, d), from_rgba64(e, f, gg, h), from_nrgba64(e, f, gg, h), from_cmyk(a, b, c, d), from_ycbcr(a, b, c), from_nycbcra(a, b, c, d)]
+      g.expect("types", "${a} ${b} ${c} ${d} ${e} ${f} ${gg} ${h}".bytes(), got.map(ir_rgba).join(";").bytes().to_hex())
+    }
+    2 => {
+      let (a, b, c, d) = (ir_v(g, 8), ir_v(g, 8), ir_v(g, 8), ir_v(g, 8))
+      var v = g.int_in(0, 0xffffffff)
+      if g.chance(5) {
+        v = v | 255
+      } else if g.chance(5) {
+        v = v - (v & 255)
+      }
+      let (y, cb, cr) = rgb_to_ycbcr(a, b, c)
+      let (r1, g1, b1) = ycbcr_to_rgb(a, b, c)
+      let (kc, km, ky, kk) = rgb_to_cmyk(a, b, c)
+      let (r2, g2, b2) = cmyk_to_rgb(a, b, c, d)
+      g.expect("chan", "${a} ${b} ${c} ${d} ${v}".bytes(), "${y} ${cb} ${cr} ; ${r1} ${g1} ${b1} ; ${kc} ${km} ${ky} ${kk} ; ${r2} ${g2} ${b2} ; ${ir_rgba(from_nrgba(v))}".bytes().to_hex())
+    }
+    3 => {
+      let pal = if g.chance(6) { [] } else { ir_pal(g) }
+      var c = ir_color(g)
+      if pal.len() > 0 && g.chance(4) {
+        c = from_nrgba(g.pick(pal))
+      }
+      let idx = if pal.is_empty() { 0 } else { palette_index(pal, c) }
+      let conv = palette_convert(pal, c).map(ir_rgba) ?? "nil"
+      let pt = if pal.is_empty() { "-" } else { ir_join(pal) }
+      g.expect("palette", "${pt} ${ir_rgba(c)}".bytes(), "${idx} ${conv}".bytes().to_hex())
+    }
+    4 => {
+      let m = g.pick(ir_models() + [Model.YCbCr])
+      let c = ir_color(g)
+      let im = Image{width: 1, height: 1, model: m, pix: b"", palette: IR_DRAW_PAL}
+      g.expect("convert", "${m} ${ir_rgba(c)}".bytes(), ir_rgba(im.convert(c)).bytes().to_hex())
+    }
+    5 => {
+      let (im, f) = ir_any(g, true)
+      g.expect("at", f.bytes(), ir_probes(im, 0, 0, im.width, im.height).bytes().to_hex())
+    }
+    6 => {
+      let (im0, f) = ir_any(g, false)
+      var im = im0
+      var sets = ""
+      for k in 0..g.int_in(1, 5) {
+        let x = g.int_in(-1, im.width)
+        let y = g.int_in(-1, im.height)
+        var c = ir_color(g)
+        if k == 0 && g.bool() {
+          c = Color{r: c.r, g: c.g, b: c.b, a: 65535}
+        }
+        im.set(x, y, c)
+        sets = sets + " ${x} ${y} ${ir_rgba(c)}"
+      }
+      g.expect("set", "${f}${sets}".bytes(), im.pix.to_hex().bytes().to_hex())
+    }
+    7 => {
+      let (im, f) = ir_any(g, true)
+      let rc = ir_rect(g, im.width, im.height, true)
+      let sub = im.sub_image(rc)
+      let crop = im.crop(rc)
+      var want = "${sub.width} ${sub.height}"
+      if sub.width > 0 && sub.height > 0 {
+        let (x0, y0, x1, y1) = (sub.min_x, sub.min_y, sub.min_x + sub.width, sub.min_y + sub.height)
+        let ps = ir_probes(sub, x0, y0, x1, y1)
+        want = if im.model == Model.YCbCr { "${want} ${x0} ${y0} ; ${ps}" } else { "${want} ${x0} ${y0} ${sub.stride} ${sub.pix.to_hex()} ; ${ps}" }
+        var cps: List[Str] = []
+        var sps: List[Str] = []
+        for y in y0..y1 {
+          for x in x0..x1 {
+            cps.push(ir_rgba(crop.at(x, y)))
+            sps.push(ir_rgba(sub.at(x, y)))
+          }
+        }
+        expect(cps) == sps
+      }
+      expect((crop.width, crop.height)) == (sub.width, sub.height)
+      g.expect("sub", "${f} ${ir_rect_text(rc)}".bytes(), want.bytes().to_hex())
+    }
+    8 => {
+      let (im, f) = ir_any(g, true)
+      let a = im.to_rgba()
+      let b = im.to_nrgba()
+      expect((a.model, a.width, a.height, b.model, b.width, b.height)) == (Model.RGBA, im.width, im.height, Model.NRGBA, im.width, im.height)
+      g.expect("conv", f.bytes(), "${a.pix.to_hex()} ${b.pix.to_hex()}".bytes().to_hex())
+    }
+    9 => {
+      let (dst0, df) = ir_any(g, false)
+      var dst = dst0
+      let (src, sf) = ir_any(g, true)
+      let rc = ir_rect(g, dst.width, dst.height, false)
+      let (spx, spy) = (ir_off(g), ir_off(g))
+      let (op, opi) = ir_op(g)
+      dst.draw(rc, src, spx, spy, op)
+      g.expect("draw", "${df} ${sf} ${ir_rect_text(rc)} ${spx} ${spy} ${opi}".bytes(), dst.pix.to_hex().bytes().to_hex())
+    }
+    10 => {
+      let (dst0, df) = ir_any(g, false)
+      var dst = dst0
+      let (src, sf) = ir_any(g, false)
+      let (mask, mf) = ir_any(g, false)
+      let rc = ir_rect(g, dst.width, dst.height, false)
+      let (spx, spy) = (ir_off(g), ir_off(g))
+      let (mpx, mpy) = (ir_off(g), ir_off(g))
+      let (op, opi) = ir_op(g)
+      dst.draw_mask(rc, src, spx, spy, mask, mpx, mpy, op)
+      g.expect("mask", "${df} ${sf} ${mf} ${ir_rect_text(rc)} ${spx} ${spy} ${mpx} ${mpy} ${opi}".bytes(), dst.pix.to_hex().bytes().to_hex())
+    }
+    11 => {
+      let (dst0, df) = ir_any(g, false)
+      var dst = dst0
+      let c = ir_color(g)
+      let rc = ir_rect(g, dst.width, dst.height, false)
+      let (op, opi) = ir_op(g)
+      dst.fill(rc, c, op)
+      g.expect("fill", "${df} ${ir_rgba(c)} ${ir_rect_text(rc)} ${opi}".bytes(), dst.pix.to_hex().bytes().to_hex())
+    }
+    12 => {
+      let (w, h) = (g.int_in(1, 6), g.int_in(1, 5))
+      let (src, sf) = ir_any(g, true)
+      let rc = ir_rect(g, w, h, false)
+      let (spx, spy) = (ir_off(g), ir_off(g))
+      var dst = Image{width: w, height: h, model: Model.Paletted, pix: Bytes.zeroed(w * h), palette: web_safe()}
+      dst.floyd_steinberg(rc, src, spx, spy)
+      g.expect("fs", "${w} ${h} ${sf} ${ir_rect_text(rc)} ${spx} ${spy}".bytes(), dst.pix.to_hex().bytes().to_hex())
+    }
+    _ => {
+      g.expect("named", b"", "${ir_join(web_safe())} ; ${ir_join(plan9())}".bytes().to_hex())
+    }
+  }
+}
+
+test "Image.scale is golang.org/x/image/draw's Scale" for g: testing.Gen {
+  testing.reference("imagescale")
+  let ki = g.int_in(0, 3)
+  let kernel = match ki {
+    0 => Kernel.NearestNeighbor
+    1 => Kernel.BiLinear
+    2 => Kernel.CatmullRom
+    _ => Kernel.ApproxBiLinear
+  }
+  let (dst0, df) = ir_img(g, g.pick(ir_models()), g.int_in(1, 7), g.int_in(1, 6))
+  var dst = dst0
+  let (src, sf) = ir_any(g, false)
+  let dr = if g.chance(4) { Rect{x0: 0, y0: 0, x1: dst.width, y1: dst.height} } else { Rect{x0: g.int_in(-2, dst.width), y0: g.int_in(-2, dst.height), x1: g.int_in(-1, dst.width + 3), y1: g.int_in(-1, dst.height + 3)} }
+  var sr = Rect{x0: 0, y0: 0, x1: src.width, y1: src.height}
+  if g.chance(2) {
+    let x0 = g.int_in(0, src.width - 1)
+    let y0 = g.int_in(0, src.height - 1)
+    sr = Rect{x0: x0, y0: y0, x1: g.int_in(x0 + 1, src.width), y1: g.int_in(y0 + 1, src.height)}
+  }
+  let (op, opi) = ir_op(g)
+  dst.scale(dr, src, sr, op, kernel)
+  g.expect("scale", "${ki} ${df} ${sf} ${ir_rect_text(dr)} ${ir_rect_text(sr)} ${opi}".bytes(), dst.pix.to_hex().bytes().to_hex())
 }

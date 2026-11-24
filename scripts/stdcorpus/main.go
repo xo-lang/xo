@@ -118,7 +118,6 @@ var generators = map[string]func() string{
 	// column of the names above
 	"protoparsefuzz": protoparsefuzzCorpus,
 
-	"image":        imageCorpus,
 	"jpeg":         jpegCorpus,
 	"jpegenc":      jpegencCorpus,
 	"png":          pngCorpus,

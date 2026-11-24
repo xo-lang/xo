@@ -737,6 +737,32 @@ long, with hostile values, and keeps what fails.
   negation, a fixed32 of three bytes) failed it at cases 1457, 943, 5, 68,
   38 and 522 of 3,000. protobuffuzz_test.go (41 lines) and the generator
   are removed, the seed 0 corpus frozen.
+
+  Stage F, image (2026-11-24, task #816): std/image_test.xo's two
+  property tests replace scripts/stdcorpus/image.go's fixed tables with
+  drawn ones: colors (premultiplied, edges often) through every model
+  and conversion, the color types, the channel functions, palettes with
+  repeats, and images of every model (YCbCr in all six ratios) of 1 to 6
+  by 1 to 5 pixels for At, Set, SubImage (with Xo's crop checked against
+  it), the RGBA and NRGBA conversions, Draw, DrawMask, Uniform fills and
+  Floyd-Steinberg over rectangles inside, clipped, inverted or hostile,
+  plus Image.scale with each of the four kernels. They ask
+  internal/goref/image (new: image, image/color and image/draw) and
+  internal/goref/imagescale (scripts/stdcorpus/imagescaleoracle moved,
+  still its own module for golang.org/x/image v0.46.0). Both build
+  rectangles as given, not with image.Rect, which swaps inverted corners
+  where std/image's Rect is empty; x/image's kernel scalers panic on a
+  negative size, where std/image leaves the destination unchanged, so
+  imagescale answers that. Half the draw rectangles fall inside the
+  image and half the offsets are 0: with only random ones, Floyd-Steinberg
+  disabled outright first failed at case 251. Planted bugs (gray's
+  rounding at 1 << 14, YCbCr to RGB's cr factor, palette ties to the
+  last entry, an empty SubImage not empty, the Floyd-Steinberg right
+  weight 6, DrawMask Over's divisor 65536, nearest neighbor sampling off
+  the pixel center, the CatmullRom kernel) failed them at cases 1730,
+  57, 1, 340, 1601, 1089, 1 and 37 of 3,000. imagefuzz_test.go, the
+  generator (1,252 lines) and its map entry are removed, the corpus
+  frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -809,7 +835,7 @@ counts in its own row above):
 | httprespfuzz | 280 | Go ref | Go package net/http, net/textproto | F |
 | httpurlfuzz | 377 | Go ref | Go package net/url | F |
 | idnafuzz | 35 | Go ref | oracle program idnaoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| imagefuzz | 44 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| imagefuzz | 44 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | jpegfuzz | 559 | Go ref | Go package hash/crc32, image, image/color, image/draw, image/jpeg | F |
 | jpegencfuzz | 205 | Go ref | Go package hash/crc32, image, image/jpeg | F (done) |
 | jsonfuzz | 737 | Go ref | Go package encoding/base64, encoding/json | F |

@@ -1,4 +1,4 @@
-module stdcorpus/imagescaleoracle
+module goref/imagescale
 
 go 1.26.0
 
