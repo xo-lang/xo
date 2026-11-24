@@ -38,3 +38,13 @@ The experts' kernels find a pick's slot themselves (qwxmlp8 and qwxdown8 take a 
 - q22, with qwrms1 (the layer's two norms a threadgroup of 1,024, a lane's sum in qwrms's order through threadgroup memory: the same scale): 169.5 and 171.9 tokens a second, the same output (f6dc58f9), the first 23 of 40 picks mlx-lm's.
 
 A 64 GB pool for the 235B was not run: the lead left the limit over 32 GB a job to the owner (question #397).
+
+## Pools of 64 and 48 GB (the owner's window, decision #398, 18:10 to 18:30)
+
+Qwen3-235B-A22B at 2dfc541f1c, the essay prompt (30 tokens) and 200 tokens, one job at a time with the lead's slot limit raised for it, the watchdog on (the run stopped if memory_pressure's free falls under 15 GB).
+
+- q25, a pool of 64,000 MB (6,320 slots): the prompt in 12.0 s, then 14.2 tokens a second (the slowest 0.19 s); 162,487 picks found in the pool and 10,473 read in (106 GB), 6.1% of the picks; the job's tree 64.5 GB at its peak. The watchdog fired as the run ended (free under 15 GB): the output is whole (201 tokens), but 64 GB is the edge of this machine, the system's wired pages running about 15 GB over the pool.
+- q26, a pool of 48,000 MB (4,740 slots): the prompt in 10.8 s, then 9.8 tokens a second (the slowest 0.28 s); 18,049 read in (183 GB), 10.4% of the picks; the job's tree 48.1 GB, the system's wired pages 64.3 GB, memory_pressure's free 30 GB during the run.
+- The same output from both (ee1891bc). After 200 tokens 7,417 of the 12,032 expert places had been picked (61%).
+- With q17, q18 and q23: 4.1 tokens a second at a 16 GB pool (44% of picks read), 5.4 to 5.5 at 24 GB (30%), 4.9 at 28 GB (26%), 9.8 at 48 GB (10%), 14.2 at 64 GB (6%). The trace's least-recently-used pool had said 7% at 48 GB and 3% at 64 GB for its last 40 of 110 tokens; over 230 tokens with the pool's sampled choice it is 10% and 6%.
+- heavy.sh admits a job by its declared size against the Mac's 96 GB less 8: `max_gb=85` waited ("11.5 GB in use + 85.0 GB over 88") until stopped, so the runs declared 72 and 56.
