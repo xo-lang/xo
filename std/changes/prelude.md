@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-11-23: feature: native crash bundles for an error or fault from main
+
+- Kind: feature
+- Commit: this push
+- Found by: task #738 (core 11.2: native builds wrote no crash bundle)
+- Go reference: std/rt/main.go writeCrashBundle, crashDir, pruneCrashBundles
+- Change: on Linux and macOS an uncaught error from main (main's wrapper through llrt_crash_error) and a fault reaching main (fault.xo exit through cabi.xo crash_fault) write std/native/llrt/crashbundle.xo's JSON bundle with std/rt's keys for those fields (args, kind, error and frames, or fault, code, location, detail and stack, target, time) into $XO_CRASH_DIR or <user cache>/xo/crash (pruned to 100), and print "crash bundle: PATH"; none under a replay
+- Measured: no speed claim
+- Test: internal/stdtest TestNativeCrashBundle (each native backend's bundle against the Go backend's)
+
 ## 2026-11-22: perf: a child's wait parks on its exit event
 
 - Kind: perf

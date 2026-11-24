@@ -5,6 +5,7 @@
 // declaration in std/prelude.xo, in order. Semantics are std/rt's.
 use native/llrt/atomic
 use native/llrt/cabi
+use native/llrt/crashbundle
 use native/llrt/heapos
 use native/llrt/chan
 use native/llrt/cpu
@@ -5446,6 +5447,10 @@ fn llrt_fx_at(at: Str) { fxrec.at(at) }
 /// recording's end line (compiler/ssa build.xo calls it in a
 /// deterministic build, before the exit).
 fn llrt_fx_main_error(msg: Str) { fxrec.main_error(msg) }
+
+/// An uncaught error's crash bundle (core 11.2, crashbundle.xo): main's
+/// wrapper calls it with the error line and its trace's frames.
+fn llrt_crash_error(msg: Str, frames: Str) { crashbundle.on_error(msg, frames) }
 
 /// A Secret made of a Str or Bytes (compiler/ssa call.xo calls it in a
 /// deterministic build): a recording redacts the value (fxrec.xo).

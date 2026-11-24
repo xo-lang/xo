@@ -750,7 +750,17 @@ fn (var b: Builder) rune_count(s: Int) -> Int {
 
 /// Writes the frames of trace tr to standard error (printTrace).
 fn (var b: Builder) print_trace(tr: Int) {
+  let _t = b.print_trace_keep(tr, false)
+}
+
+/// print_trace, and when keep the frames' text (a line each, every one
+/// ended by a newline) for a crash bundle (task #738); else -1.
+fn (var b: Builder) print_trace_keep(tr: Int, keep: Bool) -> Int {
   let st = b.str_t()
+  let acc = b.local()
+  if keep {
+    b.write_var(acc, b.const_str(""))
+  }
   let it = b.int_t()
   let bt = b.bool_t()
   let lt = b.m.types[b.vty(tr)].fields[0].ty
@@ -779,8 +789,14 @@ fn (var b: Builder) print_trace(tr: Int) {
   b.if_then_end(no, join)
   let out = b.call("str.concat", st, "", [b.read(line), b.const_str(" ")])
   let loc = b.add(Op.Field, st, Aux.I(n: 1), [fr])
-  b.eprintln_rt(b.call("str.concat", st, "", [out, loc]))
+  let text = b.call("str.concat", st, "", [out, loc])
+  b.eprintln_rt(text)
+  if keep {
+    let a1 = b.call("str.concat", st, "", [b.read(acc), text])
+    b.write_var(acc, b.call("str.concat", st, "", [a1, b.const_str("\n")]))
+  }
   b.for_up_to_end(i, iv, head, exit)
+  if keep { b.read(acc) } else { -1 }
 }
 
 // ---------------------------------------------------------------------------

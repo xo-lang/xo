@@ -287,6 +287,9 @@ pub fn exit(c: Int) {
   // cabi.xo): left out, a faulting run's trace had no end and its header
   // still said "redacted": false, and a replay could not say the run was
   // the same
+  // the crash bundle (core 11.2, crashbundle.xo through cabi.xo
+  // crash_fault): t is the trace block taken out of the context above
+  let _cb = rt.call_c2(rt.fn_addr("crash_fault"), c, t)
   fx_end()
   process.os_exit(70)
 }

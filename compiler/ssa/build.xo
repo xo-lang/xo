@@ -3897,7 +3897,14 @@ fn (var b: Builder) main_wrapper(mf: Int, et: Int) {
   if b.m.det && b.prelude_impl("llrt_fx_main_error") >= 0 {
     b.llrt("fx_main_error", b.unit_t(), [msg])
   }
-  b.print_trace(b.err_trace(r, ei))
+  // a crash bundle (core 11.2) on the native backends (task #738): the
+  // error and its frames' text
+  if b.prelude_impl("llrt_crash_error") >= 0 {
+    let ft = b.print_trace_keep(b.err_trace(r, ei), true)
+    b.llrt("crash_error", b.unit_t(), [msg, ft])
+  } else {
+    b.print_trace(b.err_trace(r, ei))
+  }
   b.exit_rt(b.cint(1))
   if !b.is_dead() {
     b.jump(join, [])

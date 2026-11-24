@@ -21,6 +21,7 @@ use native/llrt/dump
 use native/llrt/chan
 use native/llrt/consts
 use native/llrt/crash
+use native/llrt/crashbundle
 use native/llrt/crashfile
 use native/llrt/ctx
 use native/llrt/entry
@@ -28,6 +29,7 @@ use native/llrt/fault
 use native/llrt/fsops
 use native/llrt/heapos
 use native/llrt/heapprof
+use native/llrt/layout
 use native/llrt/libcmem
 use native/llrt/libcstr
 use native/llrt/mutex
@@ -847,6 +849,27 @@ fn fxrec_pick(id: Int, _b: Int) { fxrec.pick(id) }
 /// Ends a recording with the exit status (process.xo exit, entry.xo
 /// finish; fxrec.xo).
 fn fxrec_finish(code: Int, _b: Int) { fxrec.finish(code, "") }
+
+/// A fault's crash bundle (fault.xo exit, core 11.2): the context c's
+/// message, location and detail, and the stack from the trace block t
+/// (the text kept at the fault, else its frames now; none when t is 0).
+fn crash_fault(c: Int, t: Int) {
+  let m = rt.mem_load(c, layout.C_FAULT_MSG, 8)
+  let l = rt.mem_load(c, 96, 8)
+  let d = rt.mem_load(c, 104, 8)
+  let msg = if m == 0 { "fault" } else { raw.str_at(m, raw.cstr_len(m)) }
+  let loc = if l == 0 { "?" } else { raw.str_at(l, raw.cstr_len(l)) }
+  let det = if d == 0 { "" } else { raw.str_at(d, raw.cstr_len(d)) }
+  var stack = ""
+  if t != 0 {
+    stack = if rt.mem_load(t, 16, 8) > 0 {
+      raw.str_at(rt.mem_load(t, 16, 8), rt.mem_load(t, 24, 8))
+    } else {
+      prof.trace_text(fault.trace_pcs(t))
+    }
+  }
+  crashbundle.on_fault(msg, loc, det, stack)
+}
 
 /// XO_HEAPSTATS' report at os.proc.exit (process.xo exit): the report
 /// otherwise runs only when main returns (entry.xo finish).

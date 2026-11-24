@@ -1,0 +1,239 @@
+// Crash bundles on the native backends (core 11.2, task #738 stage 1):
+// a program that ends with an uncaught error or a fault writes
+// `<name>-<time>.xocrash`, the JSON std/rt's writeCrashBundle writes for
+// the Go backend, into $XO_CRASH_DIR or <user cache>/xo/crash, and says
+// where on stderr. Stage 1 writes the error or fault with its frames or
+// stack, the arguments, the target and the time; the task tree, the
+// build record and the effect trace are later stages.
+//
+// Linux and macOS only; a replay (`xo replay`) writes none, as on Go.
+
+use native/llrt/fsops
+use native/llrt/fspath
+use native/llrt/fxrec
+use native/llrt/jsontext
+use native/llrt/process
+use native/llrt/prof
+use native/llrt/stdio
+use native/llrt/sysio
+use native/llrt/tempdir
+use native/llrt/text
+
+/// Bundles kept in the default directory (std/rt maxCrashBundles).
+const MAX_BUNDLES = 100
+
+/// An uncaught error: msg is its first line ("error: ..."), frames the
+/// trace lines after it, one per line.
+pub fn on_error(msg: Str, frames: Str) {
+  var fs: List[Str] = []
+  for l in frames.split("\n") {
+    if !l.is_empty() {
+      fs.push(l)
+    }
+  }
+  var o = "{\n"
+  o = field_list(o, "args", all_args())
+  // std/rt keeps the line without its "error: " (the error's text)
+  let e = if msg.starts_with("error: ") { msg[7..msg.len()] } else { msg }
+  o = field_str(o, "error", e)
+  o = field_list(o, "frames", fs)
+  o = field_str(o, "kind", "error")
+  write(o)
+}
+
+/// A fault: its message, the source location, the detail lines ("" for
+/// none) and the stack (one frame per line).
+pub fn on_fault(msg: Str, loc: Str, detail: Str, stack: Str) {
+  var o = "{\n"
+  o = field_list(o, "args", all_args())
+  let code = fault_code(msg)
+  o = field_str(o, "code", code)
+  if !detail.is_empty() {
+    o = field_list(o, "detail", detail.split("\n"))
+  }
+  // std/rt's Msg is the text after the code ("XO-F001: ")
+  let text = if !code.is_empty() && msg.starts_with("${code}: ") { msg[code.len() + 2..msg.len()] } else { msg }
+  o = field_str(o, "fault", text)
+  o = field_str(o, "kind", "fault")
+  o = field_str(o, "location", loc)
+  var st: List[Str] = []
+  for l in stack.split("\n") {
+    if !l.is_empty() && l != "traceback:" {
+      st.push(l)
+    }
+  }
+  o = field_list(o, "stack", st)
+  write(o)
+}
+
+/// The fault's code: "XO-Fnnn" when the message starts with one, else "".
+fn fault_code(msg: Str) -> Str {
+  if msg.len() >= 7 && msg.starts_with("XO-F") {
+    let c = msg[0..7]
+    var ok = true
+    for b in c[4..7].bytes() {
+      if b < 48 || b > 57 {
+        ok = false
+      }
+    }
+    if ok {
+      return c
+    }
+  }
+  ""
+}
+
+/// os.Args: the program's name, then its arguments.
+fn all_args() -> List[Str] {
+  var a = [process.program()]
+  for x in process.args() {
+    a.push(x)
+  }
+  a
+}
+
+fn field_str(o: Str, k: Str, v: Str) -> Str {
+  jsontext.append_str(jsontext.append_str(o + "  ", k) + ": ", v) + ",\n"
+}
+
+fn field_list(o: Str, k: Str, vs: List[Str]) -> Str {
+  var s = jsontext.append_str(o + "  ", k) + ": "
+  if vs.is_empty() {
+    return s + "[],\n"
+  }
+  s = s + "[\n"
+  for (i, v) in vs.indexed() {
+    s = jsontext.append_str(s + "    ", v)
+    s = s + if i + 1 < vs.len() { ",\n" } else { "\n" }
+  }
+  s + "  ],\n"
+}
+
+/// Ends the object with the target and the time, writes it and says
+/// where. Nothing is written when replaying or on another OS.
+fn write(head: Str) {
+  match target.os {
+    TargetOs.Linux | TargetOs.Darwin => {}
+    _ => return
+  }
+  if fxrec.replaying() {
+    return
+  }
+  let now = text.append_time("", sysio.clock_now())
+  var o = field_str(head, "target", target_name())
+  o = jsontext.append_str(o + "  \"time\": ", now) + "\n}"
+  let dir = bundle_dir()
+  if dir.is_empty() {
+    return
+  }
+  let path = "${dir}/${base_name(process.program())}-${compact_time(now)}.xocrash"
+  if prof.write_file(path, o.bytes()) {
+    stdio.eprint_real("crash bundle: ${path}\n")
+  }
+}
+
+/// $XO_CRASH_DIR, else <user cache>/xo/crash (made, and pruned to the
+/// newest MAX_BUNDLES - 1 so this one is the hundredth), else the
+/// temporary directory.
+fn bundle_dir() -> Str {
+  let e = process.real_env_get("XO_CRASH_DIR")
+  if !e.is_empty() && !e[0].is_empty() {
+    return e[0]
+  }
+  let base = cache_base()
+  if !base.is_empty() {
+    let d = "${base}/xo/crash"
+    if fspath.mkdir_all(d, d) == 0 {
+      prune(d, MAX_BUNDLES - 1)
+      return d
+    }
+  }
+  // os.TempDir's rule (tempdir.xo: TMPDIR, else /tmp; TMP, TEMP,
+  // USERPROFILE on Windows)
+  let win = target.os == TargetOs.Windows
+  var vals: List[Str] = []
+  for n in tempdir.names(win) {
+    let v = process.real_env_get(n)
+    vals.push(if v.is_empty() { "" } else { v[0] })
+  }
+  tempdir.choose(win, vals).trim_suffix("/")
+}
+
+/// os.UserCacheDir: $XDG_CACHE_HOME or $HOME/.cache on Linux,
+/// $HOME/Library/Caches on macOS; "" when neither is set.
+fn cache_base() -> Str {
+  if target.os == TargetOs.Linux {
+    let x = process.real_env_get("XDG_CACHE_HOME")
+    if !x.is_empty() && x[0].starts_with("/") {
+      return x[0]
+    }
+  }
+  let h = process.real_env_get("HOME")
+  if h.is_empty() || h[0].is_empty() {
+    return ""
+  }
+  if target.os == TargetOs.Darwin { "${h[0]}/Library/Caches" } else { "${h[0]}/.cache" }
+}
+
+/// Removes the oldest *.xocrash files of dir past keep. A name ends with
+/// its time (compact_time), so the part after the last "-" orders them.
+fn prune(dir: Str, keep: Int) {
+  let (ns, err) = fsops.raw_names(dir)
+  if err != 0 {
+    return
+  }
+  var ks: List[Str] = []
+  for n in ns {
+    if n.ends_with(".xocrash") {
+      let i = n.rfind("-") ?? -1
+      ks.push("${n[i + 1..n.len()]}/${n}")
+    }
+  }
+  if ks.len() <= keep {
+    return
+  }
+  ks = ks.sort()
+  for i in 0..ks.len() - keep {
+    let k = ks[i]
+    let j = k.find("/") ?? 0
+    fsops.raw_unlink("${dir}/${k[j + 1..k.len()]}")
+  }
+}
+
+/// filepath.Base of argv[0].
+fn base_name(p: Str) -> Str {
+  let q = p.trim_suffix("/")
+  let i = q.rfind("/") ?? -1
+  let b = q[i + 1..q.len()]
+  if b.is_empty() { "xo" } else { b }
+}
+
+/// The RFC 3339 time as Go's "20060102T150405.000000000".
+fn compact_time(t: Str) -> Str {
+  var s = t.trim_suffix("Z").replace("-", "").replace(":", "")
+  let i = s.find(".") ?? -1
+  if i < 0 {
+    return s + ".000000000"
+  }
+  while s.len() - i - 1 < 9 {
+    s = s + "0"
+  }
+  s
+}
+
+fn target_name() -> Str {
+  let os = match target.os {
+    TargetOs.Linux => "linux"
+    TargetOs.Darwin => "darwin"
+    TargetOs.Windows => "windows"
+    TargetOs.Wasi => "wasi"
+    TargetOs.FreeBSD => "freebsd"
+  }
+  let arch = match target.arch {
+    TargetArch.Arm64 => "arm64"
+    TargetArch.Amd64 => "amd64"
+    TargetArch.Wasm32 => "wasm32"
+    TargetArch.Riscv64 => "riscv64"
+  }
+  "${os}/${arch}"
+}

@@ -4408,8 +4408,13 @@ error or fault with frames, the task tree, build id, source hashes, target, and
 **[P2]** the effect trace for the failing request, and prints its path on
 standard error (`crash bundle: PATH`). Bundles go to `$XO_CRASH_DIR`, else
 `<user cache>/xo/crash`, which keeps the newest 100 (owner, 2026-10-22)
-and which `xo clean -cache` does not empty. Native builds (`--no-gc`)
-write none yet (decision 0085).
+and which `xo clean -cache` does not empty. Native builds on Linux and
+macOS **[in progress, task #738]** write the bundle for a fault reaching
+`main` and an error from `main`: the same file name, place and stderr
+line, and the keys `args`, `kind`, `error` and `frames` or `fault`,
+`code`, `location`, `detail` and `stack`, `target` and `time`; the task
+tree, the build record, the effect trace and an isolated server fault's
+bundle are not written there yet, nor any bundle on Windows or WASI.
 
 ### 11.3 Record and replay [P2]
 
@@ -4526,9 +4531,9 @@ call and its result, plus scheduler decisions.
   on (its interfaces and addresses, host name, paths, a command's
   output): treat it as that machine's data. With no backend given a recording
   is native on linux and darwin and the Go backend's elsewhere and for
-  a program with `use go` (decision 0350 stage 5); a native program
-  writes no crash bundle yet (11.2): `--backend=go --record` records
-  with the Go backend.
+  a program with `use go` (decision 0350 stage 5); a native program's
+  crash bundle holds no effect trace yet (11.2): `--backend=go
+  --record` records with the Go backend.
 - Calls into Go packages (`use go`, 4.4) are recorded at the boundary
   (decision 0093). A call whose arguments and results are all boundary
   values (scalars, `Str`, `Bytes`, `Time`, `Duration`, lists and maps of

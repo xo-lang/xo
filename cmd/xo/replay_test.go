@@ -40,7 +40,8 @@ func TestRecordReplayCLI(t *testing.T) {
 	var out, errOut bytes.Buffer
 	// the Go backend by name: a recording with no backend given is native
 	// on linux and darwin (decision 0350 stage 5), and the crash bundle
-	// this test reads is the Go backend's until task #738
+	// this test reads is the Go backend's: a native bundle holds no
+	// effect trace before task #738 stage 2
 	if code := run(t, []string{"run", "--backend=go", "--record=" + trace, src, "--", "a", "b"}, &out, &errOut); code != 1 {
 		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
 	}
