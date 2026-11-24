@@ -389,7 +389,7 @@ fn (var c: Checker) check_exhaustive(mspan: Span, subject: Expr, rows: List[IPat
   }
 }
 
-/// XO0306 (decision 0649; a warning in 0.52, an error after): a match
+/// XO0306 (decision 0649; a warning from 0.52 to 0.55, an error since 0.56, task #869): a match
 /// that covers every variant of an open enum of another package but has
 /// no arm for the variants its owner may add.
 fn (var c: Checker) check_open_enums(mspan: Span, subject: Expr, rows: List[IPat], st: Int) {
@@ -408,11 +408,11 @@ fn (var c: Checker) check_open_enums(mspan: Span, subject: Expr, rows: List[IPat
     Some(x) => c.witness_string(x[0])
     None => return
   }
-  let d = c.warn("XO0306", parser.expr_span(subject), "match on `${c.show(st)}` needs an arm for the variants `${text(c.objs[oe].name)}` may add (missing `${ws}`): it is an open enum of `${c.mods[c.objs[oe].module].path}`")
+  let d = c.error("XO0306", parser.expr_span(subject), "match on `${c.show(st)}` needs an arm for the variants `${text(c.objs[oe].name)}` may add (missing `${ws}`): it is an open enum of `${c.mods[c.objs[oe].module].path}`")
   if d < 0 {
     return
   }
-  c.note(d, "add a `_ =>` arm: the owner of an open enum adds variants in minor releases (core 3.5, decision 0649); an error from the release after 0.52")
+  c.note(d, "add a `_ =>` arm: the owner of an open enum adds variants in minor releases (core 3.5, decision 0649)")
   let end = parser.Pos{offset: mspan.end.offset - 1, line: mspan.end.line, col: mspan.end.col - 1}
   let indent = " ".repeat(0.max(end.col - 1))
   c.fix(d, "add a `_` arm as a hole", [c.insert_edit(end, "  _ => ???\n${indent}")])

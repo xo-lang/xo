@@ -1,0 +1,40 @@
+// A map field keeps the encoding of its key and of its value (task #869, b68):
+// sint keys and values are zigzag, fixed and sfixed ones fixed width, and a map
+// is keyed by any integer type, Str or Bool. The bytes are the ones Go's
+// proto.Marshal writes for the same message (deterministic).
+use std/protobuf
+
+fn hex(b: Bytes) -> Str {
+  var o = ""
+  for x in b { o = o + "0123456789abcdef"[Int(x) >> 4..(Int(x) >> 4) + 1] + "0123456789abcdef"[Int(x) & 15..(Int(x) & 15) + 1] }
+  o
+}
+
+fn main(os: Os) {
+  var m = M{a: {}, b: {}, c: {}, d: {}, e: {}, f: {}, g: {}}
+  m.a[-1] = "x"
+  m.b["k"] = Int32.wrapping_from(-2)
+  m.c[UInt32.wrapping_from(1)] = UInt64.from_bits(2)
+  m.d[Int32.wrapping_from(-1)] = 3
+  m.e[UInt64.from_bits(7)] = Int32.wrapping_from(-1)
+  m.f[true] = UInt32.wrapping_from(9)
+  m.g[-3] = -4
+  let b = protobuf.marshal(m)
+  os.stdio.println(hex(b))
+  let r = protobuf.unmarshal[M](b)
+  match r {
+    Ok(v) => os.stdio.println("${v == m}")
+    Err(_) => os.stdio.println("err")
+  }
+}
+
+pub struct M {
+  pub a proto "1,keyzigzag": Map[Int, Str]
+  pub b proto "2,zigzag": Map[Str, Int32]
+  pub c proto "3,fixed,keyfixed": Map[UInt32, UInt64]
+  pub d proto "4": Map[Int32, Int]
+  pub e proto "5,fixed": Map[UInt64, Int32]
+  pub f proto "6": Map[Bool, UInt32]
+  pub g proto "7,zigzag,keyfixed": Map[Int, Int]
+} derive Proto
+

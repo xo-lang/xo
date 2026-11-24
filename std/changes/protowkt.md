@@ -1,5 +1,22 @@
 # std/protowkt changes
 
+## 2026-11-24: fix: Struct, Value and ListValue as fields of a derive Proto struct; a recursion limit
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bug b73; task #869)
+- Go reference: protobuf-go structpb (merge rules, protowire's DefaultRecursionLimit)
+- Test: golden proto_wkt_fields (15 XO0601 errors in the derived code before); std/protowkt_test.xo "Value,
+  Struct and ListValue stop at the recursion limit and merge as protobuf-go does"
+- Shipped in: not yet released
+
+A `derive Proto` struct with a `protowkt.Struct`, `Value` or `ListValue` field (what `xo proto gen` writes for
+the google.protobuf types) did not compile: the three keep hand written codecs and had none of the functions
+`derive Proto` calls on a message field's type. They now have them (`proto_zero__Value`, `proto_csize__Value`,
+`proto_mergedepth__Value`, the descriptor and the rest), written by hand over `encode_NAME`. `decode_value`,
+`decode_struct` and `decode_list_value` now return `ProtoErr.Recursion` past 10000 nested messages (they
+recursed without a limit), and a Value's struct or list member read twice merges, as protobuf-go's.
+
 ## 2026-11-17: fix: a field number over 536870911 fails to decode
 
 - Kind: fix

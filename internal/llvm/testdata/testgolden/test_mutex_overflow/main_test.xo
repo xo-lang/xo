@@ -1,0 +1,19 @@
+use std/task
+
+fn msg[T](r: Result[T, task.Isolated[()]]) -> Str {
+  match r {
+    Ok(_) => "no fault"
+    Err(task.Isolated.Faulted(info: f)) => f.msg.split(";")[0]
+    Err(task.Isolated.Failed(_)) => "failed"
+  }
+}
+
+test "an overflow in a call-free with closure poisons the mutex" {
+  let m = Mutex.new(9223372036854775807)
+  let a = msg(task.isolate(fn() -> () ! () { m.with(fn(var c) { c += 1 }) }))
+  expect(a) == "integer overflow: 9223372036854775807 + 1 does not fit Int"
+  let b = msg(task.isolate(fn() -> Int ! () { m.with_read(fn(c) { c }) }))
+  expect(b) == "XO-F010: Mutex.with_read on a mutex poisoned by a fault inside an earlier Mutex.with"
+  m.reset(1)
+  expect(msg(task.isolate(fn() -> Int ! () { m.with(fn(var c) { c }) }))) == "no fault"
+}

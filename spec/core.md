@@ -15,6 +15,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 - `Float16` and `BFloat16` (decision 0755): 16 bit float storage types, section 2.1. No arithmetic; explicit conversions to and from `Float32` and `Float`.
 - `View[T]`, `NumBuf[T]` and the `Packed` bound (decision 0754): typed windows and buffers of numbers, section 2.1 and spec/std.md 2.2a. A `(const T *, n)` pair in `use c` binds as a `View[T]` (section 4.5).
 - Every target is little endian, and a `View` reads elements in that order (decision 0754).
+- `XO0306` is an error (decision 0649; a warning from 0.52 to 0.55): outside its package a `match` on an open enum needs a `_` or binding arm, section 2.3.
 
 ## Changes in 0.55
 
@@ -988,8 +989,8 @@ pub enum LoadErr {
   (std as a whole, else the xo.mod root that holds the module) matches on E
   are checked as on any enum. Outside it, a `match` whose arms name every
   variant still needs an arm for the ones not yet written, a `_` or a
-  binding, at E's position in the subject (`Some(_)` for an `E?`): warning
-  `XO0306` in 0.52, an error from the release after. Adding a variant to an
+  binding, at E's position in the subject (`Some(_)` for an `E?`): error
+  `XO0306` (a warning from 0.52 to 0.55, an error since 0.56). Adding a variant to an
   open enum is therefore not a breaking change (13). Most std error enums
   are open (std.md marks them).
 
@@ -1390,7 +1391,9 @@ pub struct User { ... } derive Display, Ord, Json, OpenApi
   (`protobuf.message_name` and `descriptor`, decision 0683; without it the
   module path and the type name, where a module without an xo.mod takes its
   directory's name, the same from any working directory). Every field carries its number as a `proto` tag, `name proto "N": T`, with
-  the options `zigzag` (sint32, sint64), `fixed` (fixed and sfixed types) and
+  the options `zigzag` (sint32, sint64), `fixed` (fixed and sfixed types; on a
+  Map field the two name the value's encoding, and `keyzigzag` and `keyfixed`
+  the key's, task #869) and
   `unpacked` (a List of numbers, Bools or enums written one key per element,
   proto2's default `repeated` form) and `group` (a message field, alone, in
   an Option or in a List, written as a proto2 group or an editions
@@ -1401,7 +1404,7 @@ pub struct User { ... } derive Display, Ord, Json, OpenApi
   functions are m's, so a struct of another package is `pub`) maps to the
   scalar or message of that name; an Option is a
   field with explicit presence, a List is repeated (numbers and Bool packed
-  unless `unpacked`; the reader accepts both forms), and a Map keyed by Int, Str or Bool is a
+  unless `unpacked`; the reader accepts both forms), and a Map keyed by Int, Int32, UInt32, UInt64, Str or Bool is a
   map field. An enum with one payload field per variant (`Circle as "2"(r: Int)`)
   is a oneof, held in a field tagged `proto "oneof"` of type `Enum?`. One
   `Bytes` field tagged `proto "unknown"` keeps the fields the reader did not
@@ -3964,7 +3967,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0303` | error | checker | refutable pattern where an irrefutable one is required (core 3.5), and an assignment's list target other than `[..]` (core 5.2, decision 0538) |
 | `XO0304` | error | checker | alternatives of an or pattern bind different names or types (core 3.5) |
 | `XO0305` | warning | checker | `_` arm hides variants of an enum declared in this module (core 3.5) |
-| `XO0306` | warning | checker | match on an open enum of another package has no `_` arm for the variants its owner may add (core 2.3; an error after 0.52, decision 0649) |
+| `XO0306` | error | checker | match on an open enum of another package has no `_` arm for the variants its owner may add (core 2.3; a warning from 0.52 to 0.55, decision 0649) |
 | `XO0307` | error | checker | `open` on an enum that is not `pub` (core 2.3, decision 0649) |
 | `XO0308` | warning | vet | with `xo vet --open-enums`: a `_` arm on an open enum of another package hides variants the match does not name (Swift's `@unknown default`; decision 0649) |
 | `XO0401` | error | checker | value of the wrong type; only three implicit conversions exist (core 2.10) |

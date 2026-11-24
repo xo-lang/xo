@@ -1,6 +1,6 @@
 # 0649: Open enums: a marker under which code outside the package must have a wildcard arm
 
-Status: Accepted (owner, 2026-11-15, through the lead: in 0.52 with XO0306 at warning level, an error in the release after). Drafted by Lang 3 at the lead's request. Build order (seed rule): the parser and checker land first; the `open` keyword stays out of compiler/, std/native and the llrt files the seed imports until Lang 2 cuts a seed that parses it; enums in those files are marked open in a second step after that seed.
+Status: Accepted (owner, 2026-11-15, through the lead: in 0.52 with XO0306 at warning level, an error in the release after; it stayed a warning through 0.55.1 and is the error since 0.56, task #869, 2026-11-24). Drafted by Lang 3 at the lead's request. Build order (seed rule): the parser and checker land first; the `open` keyword stays out of compiler/, std/native and the llrt files the seed imports until Lang 2 cuts a seed that parses it; enums in those files are marked open in a second step after that seed.
 
 ## Context
 

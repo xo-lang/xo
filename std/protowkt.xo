@@ -151,25 +151,7 @@ pub fn encode_value(m: Value) -> Bytes {
   o.freeze()
 }
 
-pub fn decode_value(b: Bytes) -> Value ! protobuf.ProtoErr {
-  var m = Value.Unset
-  for f in pw.fields(b)? {
-    if f.num == 1 && pw.is_v(f) {
-      m = Value.Null
-    } else if f.num == 2 && f.wire == 1 {
-      m = Value.Number(Float.from_bits(f.v))
-    } else if f.num == 3 && pw.is_s(f) {
-      m = Value.Text(pw.text(f)?)
-    } else if f.num == 4 && pw.is_v(f) {
-      m = Value.Flag(f.v != 0)
-    } else if f.num == 5 && pw.is_s(f) {
-      m = Value.Object(decode_struct(f.data)?)
-    } else if f.num == 6 && pw.is_s(f) {
-      m = Value.Array(decode_list_value(f.data)?)
-    }
-  }
-  Ok(m)
-}
+pub fn decode_value(b: Bytes) -> Value ! protobuf.ProtoErr { proto_mergedepth__Value(Value.Unset, b, 10000, false) }
 
 pub fn encode_struct(m: Struct) -> Bytes {
   var o = BytesBuilder.new()
@@ -183,24 +165,7 @@ pub fn encode_struct(m: Struct) -> Bytes {
   o.freeze()
 }
 
-pub fn decode_struct(b: Bytes) -> Struct ! protobuf.ProtoErr {
-  var m = Struct{fields: {}}
-  for f in pw.fields(b)? {
-    if f.num == 1 && pw.is_s(f) {
-      var key = ""
-      var val = Value.Unset
-      for g in pw.fields(f.data)? {
-        if g.num == 1 && pw.is_s(g) {
-          key = pw.text(g)?
-        } else if g.num == 2 && pw.is_s(g) {
-          val = decode_value(g.data)?
-        }
-      }
-      m.fields.put(key, val)
-    }
-  }
-  Ok(m)
-}
+pub fn decode_struct(b: Bytes) -> Struct ! protobuf.ProtoErr { proto_mergedepth__Struct(Struct{fields: {}}, b, 10000, false) }
 
 pub fn encode_list_value(m: ListValue) -> Bytes {
   var o = BytesBuilder.new()
@@ -210,14 +175,198 @@ pub fn encode_list_value(m: ListValue) -> Bytes {
   o.freeze()
 }
 
-pub fn decode_list_value(b: Bytes) -> ListValue ! protobuf.ProtoErr {
-  var m = ListValue{values: []}
-  for f in pw.fields(b)? {
-    if f.num == 1 && pw.is_s(f) {
-      m.values.push(decode_value(f.data)?)
+pub fn decode_list_value(b: Bytes) -> ListValue ! protobuf.ProtoErr { proto_mergedepth__ListValue(ListValue{values: []}, b, 10000, false) }
+
+// The functions derive Proto generates for a message type, written by hand for Value, Struct and
+// ListValue (task #869, b73), so a derive Proto struct holds them as fields (what xo proto gen
+// writes for google.protobuf.Struct, Value and ListValue) and protobuf.marshal, unmarshal, size,
+// merge_from and descriptor take them. The readers merge as protobuf-go does (a Value's struct or
+// list member read twice merges, a Struct's entry replaces, a ListValue appends) and stop at the
+// recursion limit with ProtoErr.Recursion, which decode_value, decode_struct and
+// decode_list_value now do too (10000 messages deep, protowire's default).
+
+pub fn proto_mergedepth__Value(r0: Value, data: Bytes, d__: Int, du__: Bool) -> Value ! protobuf.ProtoErr {
+  if d__ < 0 { return Err(protobuf.ProtoErr.Recursion) }
+  var m = r0
+  for f in pw.fields(data)? {
+    if f.num == 1 && pw.is_v(f) {
+      m = Value.Null
+    } else if f.num == 2 && f.wire == 1 {
+      m = Value.Number(Float.from_bits(f.v))
+    } else if f.num == 3 && pw.is_s(f) {
+      m = Value.Text(pw.text(f)?)
+    } else if f.num == 4 && pw.is_v(f) {
+      m = Value.Flag(f.v != 0)
+    } else if f.num == 5 && pw.is_s(f) {
+      let cur = match m {
+        Object(x) => x
+        Unset | Null | Number(_) | Text(_) | Flag(_) | Array(_) => Struct{fields: {}}
+      }
+      m = Value.Object(proto_mergedepth__Struct(cur, f.data, d__ - 1, du__)?)
+    } else if f.num == 6 && pw.is_s(f) {
+      let cur = match m {
+        Array(x) => x
+        Unset | Null | Number(_) | Text(_) | Flag(_) | Object(_) => ListValue{values: []}
+      }
+      m = Value.Array(proto_mergedepth__ListValue(cur, f.data, d__ - 1, du__)?)
     }
   }
   Ok(m)
+}
+
+pub fn proto_mergedepth__Struct(r0: Struct, data: Bytes, d__: Int, du__: Bool) -> Struct ! protobuf.ProtoErr {
+  if d__ < 0 { return Err(protobuf.ProtoErr.Recursion) }
+  var m = r0
+  for f in pw.fields(data)? {
+    if f.num == 1 && pw.is_s(f) {
+      var key = ""
+      var val = Value.Unset
+      for g in pw.fields(f.data)? {
+        if g.num == 1 && pw.is_s(g) {
+          key = pw.text(g)?
+        } else if g.num == 2 && pw.is_s(g) {
+          val = proto_mergedepth__Value(val, g.data, d__ - 1, du__)?
+        }
+      }
+      m.fields.put(key, val)
+    }
+  }
+  Ok(m)
+}
+
+pub fn proto_mergedepth__ListValue(r0: ListValue, data: Bytes, d__: Int, du__: Bool) -> ListValue ! protobuf.ProtoErr {
+  if d__ < 0 { return Err(protobuf.ProtoErr.Recursion) }
+  var m = r0
+  for f in pw.fields(data)? {
+    if f.num == 1 && pw.is_s(f) {
+      m.values.push(proto_mergedepth__Value(Value.Unset, f.data, d__ - 1, du__)?)
+    }
+  }
+  Ok(m)
+}
+
+pub fn proto_zero__Value() -> Value { Value.Unset }
+// the bytes are written by encode_value, so the size pass keeps one slot per Value (its length) and the
+// writer takes none below it
+pub fn proto_sizes__Value(v: Value, sz__: List[Int]) -> Int {
+  let _ = sz__.len()
+  encode_value(v).len()
+}
+pub fn proto_size__Value(v: Value) -> Int { encode_value(v).len() }
+pub fn proto_csize__Value(v: Value, var sz__: List[Int]) -> Int {
+  let n = encode_value(v).len()
+  sz__.push(n)
+  protobuf.size_varint(UInt64.wrapping_from(n)) + n
+}
+pub fn proto_write__Value(b0: BytesBuilder, v: Value, sz__: List[Int], at__: Int) -> BytesBuilder {
+  let _ = sz__.len() + at__
+  var b = b0
+  b.write(encode_value(v))
+  b
+}
+pub fn proto_cwrite__Value(b: BytesBuilder, v: Value, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__Value(protobuf.put_varint(b, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_kwrite__Value(b: BytesBuilder, key: Int, v: Value, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__Value(protobuf.put_key_varint(b, key, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_marshal__Value(v: Value) -> Bytes { encode_value(v) }
+pub fn proto_unmarshal__Value(data: Bytes) -> Value ! protobuf.ProtoErr { proto_mergedepth__Value(proto_zero__Value(), data, 10000, false) }
+pub fn proto_unmarshal_with__Value(data: Bytes, o: protobuf.UnmarshalOptions) -> Value ! protobuf.ProtoErr { proto_mergedepth__Value(proto_zero__Value(), data, o.recursion_limit, o.discard_unknown) }
+pub fn proto_merge__Value(r0: Value, data: Bytes) -> Value ! protobuf.ProtoErr { proto_mergedepth__Value(r0, data, 10000, false) }
+pub fn proto_merge_from__Value(dst: Value, src: Value) -> Value { proto_merge__Value(dst, encode_value(src)).or_fault("protobuf.merge_from: marshal's own bytes did not parse") }
+pub fn proto_desc__Value() -> protobuf.MessageDesc {
+  protobuf.MessageDesc{full_name: "google.protobuf.Value", fields: [wkt_fd("null_value", "nullValue", 1, protobuf.FieldKind.Enum, protobuf.Cardinality.Optional, Some("kind"), None), wkt_fd("number_value", "numberValue", 2, protobuf.FieldKind.Double, protobuf.Cardinality.Optional, Some("kind"), None), wkt_fd("string_value", "stringValue", 3, protobuf.FieldKind.String, protobuf.Cardinality.Optional, Some("kind"), None), wkt_fd("bool_value", "boolValue", 4, protobuf.FieldKind.Bool, protobuf.Cardinality.Optional, Some("kind"), None), wkt_fd("struct_value", "structValue", 5, protobuf.FieldKind.Message, protobuf.Cardinality.Optional, Some("kind"), Some(proto_desc__Struct)), wkt_fd("list_value", "listValue", 6, protobuf.FieldKind.Message, protobuf.Cardinality.Optional, Some("kind"), Some(proto_desc__ListValue))]}
+}
+pub fn proto_descriptor__Value() -> protobuf.MessageDesc { proto_desc__Value() }
+pub fn proto_message_name__Value() -> Str { "google.protobuf.Value" }
+
+pub fn proto_zero__Struct() -> Struct { Struct{fields: {}} }
+// the bytes are written by encode_struct, so the size pass keeps one slot per Struct (its length) and the
+// writer takes none below it
+pub fn proto_sizes__Struct(v: Struct, sz__: List[Int]) -> Int {
+  let _ = sz__.len()
+  encode_struct(v).len()
+}
+pub fn proto_size__Struct(v: Struct) -> Int { encode_struct(v).len() }
+pub fn proto_csize__Struct(v: Struct, var sz__: List[Int]) -> Int {
+  let n = encode_struct(v).len()
+  sz__.push(n)
+  protobuf.size_varint(UInt64.wrapping_from(n)) + n
+}
+pub fn proto_write__Struct(b0: BytesBuilder, v: Struct, sz__: List[Int], at__: Int) -> BytesBuilder {
+  let _ = sz__.len() + at__
+  var b = b0
+  b.write(encode_struct(v))
+  b
+}
+pub fn proto_cwrite__Struct(b: BytesBuilder, v: Struct, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__Struct(protobuf.put_varint(b, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_kwrite__Struct(b: BytesBuilder, key: Int, v: Struct, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__Struct(protobuf.put_key_varint(b, key, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_marshal__Struct(v: Struct) -> Bytes { encode_struct(v) }
+pub fn proto_unmarshal__Struct(data: Bytes) -> Struct ! protobuf.ProtoErr { proto_mergedepth__Struct(proto_zero__Struct(), data, 10000, false) }
+pub fn proto_unmarshal_with__Struct(data: Bytes, o: protobuf.UnmarshalOptions) -> Struct ! protobuf.ProtoErr { proto_mergedepth__Struct(proto_zero__Struct(), data, o.recursion_limit, o.discard_unknown) }
+pub fn proto_merge__Struct(r0: Struct, data: Bytes) -> Struct ! protobuf.ProtoErr { proto_mergedepth__Struct(r0, data, 10000, false) }
+pub fn proto_merge_from__Struct(dst: Struct, src: Struct) -> Struct { proto_merge__Struct(dst, encode_struct(src)).or_fault("protobuf.merge_from: marshal's own bytes did not parse") }
+pub fn proto_desc__Struct() -> protobuf.MessageDesc {
+  protobuf.MessageDesc{full_name: "google.protobuf.Struct", fields: [wkt_fd("fields", "fields", 1, protobuf.FieldKind.Message, protobuf.Cardinality.Map, None, Some(proto_desc__Value))]}
+}
+pub fn proto_descriptor__Struct() -> protobuf.MessageDesc { proto_desc__Struct() }
+pub fn proto_message_name__Struct() -> Str { "google.protobuf.Struct" }
+
+pub fn proto_zero__ListValue() -> ListValue { ListValue{values: []} }
+// the bytes are written by encode_list_value, so the size pass keeps one slot per ListValue (its length) and the
+// writer takes none below it
+pub fn proto_sizes__ListValue(v: ListValue, sz__: List[Int]) -> Int {
+  let _ = sz__.len()
+  encode_list_value(v).len()
+}
+pub fn proto_size__ListValue(v: ListValue) -> Int { encode_list_value(v).len() }
+pub fn proto_csize__ListValue(v: ListValue, var sz__: List[Int]) -> Int {
+  let n = encode_list_value(v).len()
+  sz__.push(n)
+  protobuf.size_varint(UInt64.wrapping_from(n)) + n
+}
+pub fn proto_write__ListValue(b0: BytesBuilder, v: ListValue, sz__: List[Int], at__: Int) -> BytesBuilder {
+  let _ = sz__.len() + at__
+  var b = b0
+  b.write(encode_list_value(v))
+  b
+}
+pub fn proto_cwrite__ListValue(b: BytesBuilder, v: ListValue, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__ListValue(protobuf.put_varint(b, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_kwrite__ListValue(b: BytesBuilder, key: Int, v: ListValue, sz__: List[Int], var at__: Int) -> BytesBuilder {
+  let n = sz__[at__]
+  at__ += 1
+  proto_write__ListValue(protobuf.put_key_varint(b, key, UInt64.wrapping_from(n)), v, sz__, at__)
+}
+pub fn proto_marshal__ListValue(v: ListValue) -> Bytes { encode_list_value(v) }
+pub fn proto_unmarshal__ListValue(data: Bytes) -> ListValue ! protobuf.ProtoErr { proto_mergedepth__ListValue(proto_zero__ListValue(), data, 10000, false) }
+pub fn proto_unmarshal_with__ListValue(data: Bytes, o: protobuf.UnmarshalOptions) -> ListValue ! protobuf.ProtoErr { proto_mergedepth__ListValue(proto_zero__ListValue(), data, o.recursion_limit, o.discard_unknown) }
+pub fn proto_merge__ListValue(r0: ListValue, data: Bytes) -> ListValue ! protobuf.ProtoErr { proto_mergedepth__ListValue(r0, data, 10000, false) }
+pub fn proto_merge_from__ListValue(dst: ListValue, src: ListValue) -> ListValue { proto_merge__ListValue(dst, encode_list_value(src)).or_fault("protobuf.merge_from: marshal's own bytes did not parse") }
+pub fn proto_desc__ListValue() -> protobuf.MessageDesc {
+  protobuf.MessageDesc{full_name: "google.protobuf.ListValue", fields: [wkt_fd("values", "values", 1, protobuf.FieldKind.Message, protobuf.Cardinality.Repeated, None, Some(proto_desc__Value))]}
+}
+pub fn proto_descriptor__ListValue() -> protobuf.MessageDesc { proto_desc__ListValue() }
+pub fn proto_message_name__ListValue() -> Str { "google.protobuf.ListValue" }
+
+fn wkt_fd(name: Str, json_name: Str, number: Int, kind: protobuf.FieldKind, card: protobuf.Cardinality, oneof: Str?, message: (fn() -> protobuf.MessageDesc)?) -> protobuf.FieldDesc {
+  protobuf.FieldDesc{name: name, json_name: json_name, number: number, kind: kind, cardinality: card, oneof: oneof, message: message}
 }
 
 fn wfix64(var o: BytesBuilder, num: Int, v: Int) {

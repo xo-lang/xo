@@ -1,0 +1,52 @@
+// A derive Proto struct holds std/protowkt's Struct, Value and ListValue as fields, alone, in a
+// List, as a map value and in a oneof (task #869, b73: what xo proto gen writes for
+// google.protobuf.Struct, Value and ListValue did not compile), and an unset message field
+// (None) is not written (b72).
+use std/protobuf
+use std/protowkt
+
+fn hex(b: Bytes) -> Str {
+  var o = ""
+  for x in b { o = o + "0123456789abcdef"[Int(x) >> 4..(Int(x) >> 4) + 1] + "0123456789abcdef"[Int(x) & 15..(Int(x) & 15) + 1] }
+  o
+}
+
+fn main(os: Os) {
+  var st = protowkt.Struct{fields: {}}
+  st.fields["a"] = protowkt.Value.Number(1.5)
+  st.fields["b"] = protowkt.Value.Array(protowkt.ListValue{values: [protowkt.Value.Text("x"), protowkt.Value.Null]})
+  let m = M{s: st, v: protowkt.Value.Flag(true), l: protowkt.ListValue{values: [protowkt.Value.Object(st)]}, t: protowkt.Timestamp{seconds: 5}, inn: In{x: Int32.wrapping_from(0)}, o: None, vs: [protowkt.Value.Text("q")], vm: {"k": protowkt.Value.Null}, w: protowkt.Int32Value{}, k: Some(MK.Kv(protowkt.Value.Number(2.0)))}
+  let b = protobuf.marshal(m)
+  os.stdio.println(hex(b))
+  os.stdio.println("${protobuf.size(m) == b.len()}")
+  match protobuf.unmarshal[M](b) {
+    Ok(r) => os.stdio.println("${hex(protobuf.marshal(r)) == hex(b)}")
+    Err(_) => os.stdio.println("err")
+  }
+  os.stdio.println(hex(protowkt.encode_struct(st)))
+  let d = protobuf.descriptor[M]()
+  os.stdio.println("${d.fields.len()}")
+}
+
+pub struct In {
+  pub x proto "1": Int32
+} derive Proto
+
+pub enum MK {
+  Kv as "10"(v: protowkt.Value)
+  Ki as "11"(v: In)
+} derive Proto
+
+pub struct M {
+  pub s proto "1": protowkt.Struct?
+  pub v proto "2": protowkt.Value?
+  pub l proto "3": protowkt.ListValue?
+  pub t proto "4": protowkt.Timestamp?
+  pub inn proto "5": In?
+  pub o proto "6": Int32?
+  pub vs proto "7": List[protowkt.Value]
+  pub vm proto "8": Map[Str, protowkt.Value]
+  pub w proto "9": protowkt.Int32Value?
+  pub k proto "oneof": MK?
+} derive Proto
+

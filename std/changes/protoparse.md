@@ -1,5 +1,27 @@
 # std/protoparse changes
 
+## 2026-11-24: fix: gen keeps a map's key and value encodings, and a proto3 message field's presence
+
+- Kind: fix (behavior: generated source changes)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bugs b68, High, and b72; task #869)
+- Go reference: protoc's encoding; protobuf-go's deterministic Marshal of the same messages
+- Test: std/protoparse_test.xo "gen keeps a map's key and value encodings" (plain `proto "N"` tags before);
+  golden proto_map_keys (the bytes protobuf-go writes; did not compile before); cmd/xo TestProtoGenBuilds (an
+  unset message field wrote an empty message before)
+- Shipped in: not yet released
+
+`gen` wrote `map<sint64, string>` as `proto "1": Map[Int, Str]`, dropping the key's zigzag encoding (and a
+value's zigzag or fixed one), so the bytes were plain varints no other protobuf implementation reads as the
+same value; a key of type int32, uint32, uint64, sint32, fixed32, fixed64 or sfixed32 gave a Map `derive Proto`
+refused (XO0425). gen now writes the value's `zigzag` or `fixed` and the key's `keyzigzag` or `keyfixed` in the
+tag, and `derive Proto` takes them and maps keyed by Int32, UInt32 and UInt64 (spec core 2.9).
+
+A proto3 singular message field is now `T?` (proto2 `optional` and editions EXPLICIT already were): unset is
+`None` and is not written. As a plain struct it was always written, so a round trip of `08 05` gave
+`08 05 12 00 1a 00`. Code that reads such a field handles the Option (`m.inner ?? Inner{...}`); a literal
+`M{inner: Inner{...}}` still builds.
+
 ## 2026-11-18: fix: an extension field cannot be required
 
 - Kind: fix

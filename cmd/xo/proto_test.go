@@ -57,12 +57,14 @@ func TestProtoGenBuilds(t *testing.T) {
 		"p/b.proto": "syntax = \"proto3\";\npackage p.b;\nimport \"p/a.proto\";\nmessage B { p.a.A a = 1; repeated p.a.A more = 2; p.a.H h = 3; }\n",
 		"gen/main.xo": "use std/protobuf\n\nfn main(os: Os) {\n  let b = B{a: A{v: 7}, more: [A{v: 8}], h: H{k: K.One}}\n" +
 			"  let back = protobuf.unmarshal[B](protobuf.marshal(b)).or_fault(\"unmarshal\")\n" +
-			"  os.stdio.println(\"${back.a.v} ${back.more[0].v} ${back.h.k == K.One}\")\n}\n",
+			"  let a = back.a ?? A{v: 0}\n  let h = back.h ?? H{k: K.Z}\n" +
+			// a proto3 message field has presence (task #869, b72): unset is None, not an empty message
+			"  os.stdio.println(\"${a.v} ${back.more[0].v} ${h.k == K.One} ${protobuf.marshal(B{a: None, more: [], h: None}).len()}\")\n}\n",
 	})
 	out := filepath.Join(dir, "gen")
 	xo(t, "proto", "gen", "--out="+out, filepath.Join(dir, "p", "a.proto"), filepath.Join(dir, "p", "b.proto")).want(0)
 	r := xo(t, "run", out).want(0)
-	if r.out != "7 8 true\n" {
+	if r.out != "7 8 true 0\n" {
 		t.Fatalf("got %q\n%s", r.out, r.err)
 	}
 	// alone, b.proto's import is not in the set
@@ -82,7 +84,7 @@ func TestProtoGenWellKnownEnumsUnpacked(t *testing.T) {
 		"p/c.proto": "syntax = \"proto2\";\npackage p.c;\nmessage C { repeated int32 n = 1; }\n",
 		"gen/main.xo": "use std/protobuf\nuse std/protowkt\n\nfn main(os: Os) {\n  let b = B{k: K.One, at: protowkt.Timestamp{seconds: 5, nanos: 6}}\n" +
 			"  let back = protobuf.unmarshal[B](protobuf.marshal(b)).or_fault(\"unmarshal\")\n" +
-			"  let at = back.at\n" +
+			"  let at = back.at ?? protowkt.Timestamp{}\n" +
 			"  let c = protobuf.marshal(C{n: [1, 2]})\n" +
 			"  os.stdio.println(\"${back.k == K.One} ${at.seconds} ${at.nanos} ${c.to_hex()}\")\n}\n",
 	})

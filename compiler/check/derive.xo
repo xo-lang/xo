@@ -1863,6 +1863,10 @@ struct ProtoOpts {
   /// a message field written as a proto2 group (START_GROUP, its fields, END_GROUP; editions'
   /// DELIMITED message encoding), not length prefixed
   group: Bool = false
+  /// a map field's key written zigzag (sint32, sint64) or fixed width (fixed32, fixed64,
+  /// sfixed32, sfixed64); zigzag and fixed name the map's value (task #869)
+  key_zigzag: Bool = false
+  key_fixed: Bool = false
   bad: Str
 }
 
@@ -1881,6 +1885,10 @@ fn proto_opts(fl: parser.Field) -> ProtoOpts {
           o.unpacked = true
         } else if opt == "group" {
           o.group = true
+        } else if opt == "keyzigzag" {
+          o.key_zigzag = true
+        } else if opt == "keyfixed" {
+          o.key_fixed = true
         } else if o.bad.is_empty() {
           o.bad = opt
         }
@@ -2089,13 +2097,14 @@ fn proto_elem(tx: Str, po: ProtoOpts, enums: Map[Str, Str]) -> ProtoElem? {
   None
 }
 
-/// The text of a field type for derive Proto: yaml_type_text, and a Map keyed by Int, Str or Bool.
+/// The text of a field type for derive Proto: yaml_type_text, and a Map keyed by an integer type
+/// (Int, Int32, UInt32, UInt64), Str or Bool, the key types of a protobuf map.
 fn proto_type_text(t: parser.Type) -> Str? {
   match t {
     NamedType(_, path, args) => {
       if path.len() == 1 && args.len() == 2 && text(path[0].name) == "Map" {
         let k = yaml_type_text(args[0]) ?? return None
-        if !(k is "Int" | "Str" | "Bool") {
+        if !(k is "Int" | "Int32" | "UInt32" | "UInt64" | "Str" | "Bool") {
           return None
         }
         let v = yaml_type_text(args[1]) ?? return None
@@ -2220,7 +2229,7 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
       continue
     }
     if !po.bad.is_empty() {
-      c.error_at(file, "XO0422", fl.name.span, "unknown proto option `${po.bad}` of field `${f}`; the options are zigzag, fixed, unpacked and group (decision 0530)")
+      c.error_at(file, "XO0422", fl.name.span, "unknown proto option `${po.bad}` of field `${f}`; the options are zigzag, fixed, unpacked, group, keyzigzag and keyfixed (decision 0530)")
       ok = false
       continue
     }
@@ -2240,6 +2249,11 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
     } else if tx.starts_with("List[") && tx.ends_with("]") {
       kind = 2
       tx = tx[5..tx.len() - 1]
+    }
+    if (po.key_zigzag || po.key_fixed) && !(kind == 0 && tx.starts_with("Map[")) {
+      c.error_at(file, "XO0422", fl.name.span, "proto option `${if po.key_zigzag { "keyzigzag" } else { "keyfixed" }}` of field `${f}` is for a map field's key (decision 0530)")
+      ok = false
+      continue
     }
     if po.group && (po.num == -1 || tx.starts_with("Map[")) {
       c.error_at(file, "XO0422", fl.name.span, "proto option `group` of field `${f}` is for a message field, alone, in an Option or in a List, not a oneof or a map (decision 0530)")
@@ -2320,11 +2334,11 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
     let k = po.num
     if kind == 0 && tx.starts_with("Map[") && tx.ends_with("]") {
       let kv = tx[4..tx.len() - 1].split(", ")
-      let kel = if kv.len() == 2 { proto_elem(kv[0], ProtoOpts{num: 0, zigzag: false, fixed: false, bad: ""}, enums) } else { None }
+      let kel = if kv.len() == 2 { proto_elem(kv[0], ProtoOpts{num: 0, zigzag: po.key_zigzag, fixed: po.key_fixed, bad: ""}, enums) } else { None }
       let vel = if kv.len() == 2 && !kv[1].contains("[") { proto_elem(kv[1], po, enums) } else { None }
       if let Some(ke) = kel {
         if let Some(ve) = vel {
-          if kv[0] == "Int" || kv[0] == "Str" || kv[0] == "Bool" {
+          if kv[0] is "Int" | "Int32" | "UInt32" | "UInt64" | "Str" | "Bool" {
             zeros.push("${f}: {}")
             desc.push(proto_field_desc(f, k, kv[1], po, enums, "Map", ""))
             // an entry is written in place after its size, as a nested message is

@@ -1,6 +1,7 @@
 // Hand written cases for std/protowkt (decision 0546); the differential against protobuf-go's well known types is
 // internal/stdtest/testdata/corpus/protowkt.
 use std/json
+use std/protobuf
 use std/protodesc
 use std/protowire as pw
 
@@ -346,4 +347,32 @@ test "decode_value, decode_struct and decode_list_value fail a field number over
   expect(decode_list_value(bad).is_ok()) == false
   // decode_timestamp (the derived decoder) already failed it
   expect(decode_timestamp(bad).is_ok()) == false
+}
+
+test "Value, Struct and ListValue stop at the recursion limit and merge as protobuf-go does (task #869)" {
+  // a list in a list in a list: 6 messages deep (each Value and each ListValue is one)
+  let deep = Value.Array(ListValue{values: [Value.Array(ListValue{values: [Value.Array(ListValue{values: [Value.Text("x")]})]})]})
+  let b = encode_value(deep)
+  expect(proto_unmarshal_with__Value(b, protobuf.UnmarshalOptions{recursion_limit: 6}).is_ok()) == true
+  expect(proto_unmarshal_with__Value(b, protobuf.UnmarshalOptions{recursion_limit: 5}).err()) == Some(protobuf.ProtoErr.Recursion)
+  expect(encode_value(decode_value(b).or_fault("decode"))) == b
+  // a struct member read twice merges its entries; a list member appends; another kind replaces
+  var s1 = Struct{fields: {}}
+  s1.fields["a"] = Value.Number(1.0)
+  var s2 = Struct{fields: {}}
+  s2.fields["b"] = Value.Flag(true)
+  var both = BytesBuilder.new()
+  both.write(encode_value(Value.Object(s1)))
+  both.write(encode_value(Value.Object(s2)))
+  let m = decode_value(both.freeze()).or_fault("merge")
+  let n = match m {
+    Object(st) => st.fields.len()
+    Unset | Null | Number(_) | Text(_) | Flag(_) | Array(_) => -1
+  }
+  expect(n) == 2
+  let l = proto_merge_from__ListValue(ListValue{values: [Value.Null]}, ListValue{values: [Value.Text("y")]})
+  expect(l.values.len()) == 2
+  expect(proto_size__Struct(s1)) == encode_struct(s1).len()
+  expect(proto_desc__Value().full_name) == "google.protobuf.Value"
+  expect(proto_desc__Struct().fields[0].cardinality == protobuf.Cardinality.Map) == true
 }

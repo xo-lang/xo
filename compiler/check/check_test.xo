@@ -1059,7 +1059,8 @@ test "an open enum needs a `_` arm outside its package (XO0306), not inside it; 
   expect(w.len()) == 2
   expect(w.any(fn(l) { l.contains("missing `_`") })) == true
   expect(w.any(fn(l) { l.contains("missing `Some(_)`") })) == true
-  expect(c.diags.filter(fn(d) { d.code == "XO0306" }).all(fn(d) { d.warning })) == true
+  // an error since 0.56 (a warning from 0.52 to 0.55; task #869)
+  expect(c.diags.filter(fn(d) { d.code == "XO0306" }).all(fn(d) { !d.warning })) == true
   let e = out.filter(fn(l) { l.contains("\"XO0307\"") })
   expect(e.len()) == 1
   expect(e[0].contains("`Hidden`")) == true

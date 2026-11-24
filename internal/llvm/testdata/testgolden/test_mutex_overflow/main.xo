@@ -1,0 +1,6 @@
+// A fault inside Mutex.with poisons the mutex whatever faulted (core 5.4,
+// decision 0482): an integer overflow in a closure that makes no call left
+// it held under xo test on x86-64 (task #869, b52).
+fn main(os: Os) {
+  os.stdio.println("see main_test.xo")
+}

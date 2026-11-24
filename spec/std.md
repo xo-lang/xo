@@ -10558,7 +10558,8 @@ struct Options { algs: List[Alg], now: Time, leeway: Duration = 0s, issuer: Str?
                  all_audiences: List[Str] = [], subject: Str? = None, require_exp: Bool = true,
                  require_nbf: Bool = false, check_iat: Bool = false, max_age: Duration? = None, max_size: Int = 16384 }
 open enum JwtErr { Malformed(msg: Str), Alg(msg: Str), Signature, Expired(at: Time), NotYetValid(at: Time), Issuer,
-              Audience, Subject, Claim(msg: Str), Key(msg: Str) }
+              Audience, Subject, Claim(msg: Str), Key(msg: Str),
+              Decrypt }  // Decrypt (0.55, JWE): a token that does not decrypt, whichever check failed
 fn (e: JwtErr) display() -> Str
 fn sign[T: Json](r: Rand, alg: Alg, key: Key, claims: T, kid: Str? = None, header: Map[Str, Str] = {}, x5c: List[Str] = []) -> Str ! JwtErr uses rand
 fn verify_with[T: Json](token: Str, key: Key, opts: Options) -> T ! JwtErr
@@ -11461,7 +11462,11 @@ has its message among the messages of the scope the block is in (the file's or t
   bool or string type, a field number has no sign, a group's name starts with a capital letter, and digits
   run into letters (`31reserved`) are no number; syntax errors read as protocompile's (`syntax error:
   unexpected '='`, `unexpected identifier, expecting '='`). `gen` maps
-  `required` to a plain field and proto2 `optional` to an Option, and in an editions file a singular field to an
+  `required` to a plain field and proto2 `optional` to an Option, a proto3 singular message field to an Option
+  (it has presence: unset is `None` and is not written, where a plain struct field wrote an empty message; task
+  #869), a map to a `Map` whose tag keeps the encodings (`map<sint64, fixed32>` is
+  `proto "N,fixed,keyzigzag": Map[Int, UInt32]`: `zigzag` and `fixed` are the value's, `keyzigzag` and
+  `keyfixed` the key's), and in an editions file a singular field to an
   Option unless its `features.field_presence` (the field's, else the file's; EXPLICIT by default) is IMPLICIT or
   LEGACY_REQUIRED; a repeated number, Bool or enum is written `proto "N,unpacked"` in a proto2 file unless
   `[packed = true]`, in proto3 with `[packed = false]`, and in an editions file when its repeated_field_encoding is
@@ -11616,7 +11621,11 @@ are protobuf-go's: `Timestamp.nanos`, `Duration.nanos` and `Int32Value.value` ar
 `UInt32`, so a wider varint keeps its low 32 bits. Every type but `Struct`, `Value` and `ListValue` derives `Proto`
 (decision 0549: `derive` expands in std modules too), so `protobuf.marshal` and `protobuf.unmarshal` read and write them
 as `encode_NAME` and `decode_NAME` do; `Value` is a oneof enum holding `Struct` and `ListValue`, and those three keep
-codecs written by hand. Checked against protobuf-go's types marshaled for fixed and seeded random values and against
+codecs written by hand, with the functions `derive Proto` generates for a message written by hand too (task #869), so a
+`derive Proto` struct holds them as fields (alone, in an Option or a List, as a map's value, in a oneof), which is what
+`xo proto gen` writes for `google.protobuf.Struct`, `Value` and `ListValue`; `protobuf.marshal` itself does not take the
+three (they do not implement `Proto`: use `encode_NAME`). Their readers stop at the recursion limit (`ProtoErr.Recursion`
+past 10000 messages, or `UnmarshalOptions.recursion_limit` under a struct) and merge as protobuf-go does. Checked against protobuf-go's types marshaled for fixed and seeded random values and against
 wire it never writes (wide 32 bit varints, `Empty` with unknown fields) (testdata/corpus/protowkt, byte for byte, and
 the decoded values).
 

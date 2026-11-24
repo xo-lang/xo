@@ -114,6 +114,18 @@ test "gen writes proto2 repeated numbers, Bools and enums unpacked, as protoc do
   expect(g3.contains("pub b proto \"2\": List[Int]")) == true
 }
 
+test "gen keeps a map's key and value encodings: sint is zigzag, fixed and sfixed fixed width (task #869)" {
+  let f = parse("syntax = \"proto3\";\nmessage M {\n  map<sint64, string> a = 1;\n  map<string, sint32> b = 2;\n  map<fixed32, fixed64> c = 3;\n  map<int32, int64> d = 4;\n  map<uint64, sfixed32> e = 5;\n  map<bool, uint32> f = 6;\n  map<sfixed64, sint64> g = 7;\n}\n")?
+  let g = gen(f)?
+  expect(g.contains("pub a proto \"1,keyzigzag\": Map[Int, Str]")) == true
+  expect(g.contains("pub b proto \"2,zigzag\": Map[Str, Int32]")) == true
+  expect(g.contains("pub c proto \"3,fixed,keyfixed\": Map[UInt32, UInt64]")) == true
+  expect(g.contains("pub d proto \"4\": Map[Int32, Int]")) == true
+  expect(g.contains("pub e proto \"5,fixed\": Map[UInt64, Int32]")) == true
+  expect(g.contains("pub f proto \"6\": Map[Bool, UInt32]")) == true
+  expect(g.contains("pub g proto \"7,zigzag,keyfixed\": Map[Int, Int]")) == true
+}
+
 test "editions: edition = \"2023\" parses; gen follows field_presence and repeated_field_encoding, file level and per field" {
   let f = must("edition = \"2023\";\npackage e;\noption features.repeated_field_encoding = EXPANDED;\nmessage M {\n  int32 a = 1;\n  int32 b = 2 [features.field_presence = IMPLICIT];\n  int64 c = 3 [features.field_presence = LEGACY_REQUIRED];\n  repeated int32 d = 4;\n  repeated int32 e = 5 [features.repeated_field_encoding = PACKED];\n  M m = 6;\n  reserved x, y;\n}\n")
   expect(f.syntax) == "editions"
