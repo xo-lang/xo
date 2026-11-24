@@ -94,6 +94,20 @@ users do) and the website's documentation in the same change.
   binding: internal/gobind, cmd/xo-gobind, `xo bind`'s Go form, the
   release scripts' gobind step and the checker's dead `use go` code
   (vet's XO1103 among it).
+- Stage 2, part 2 (task #820): the binding is gone. internal/gobind and
+  cmd/xo-gobind are deleted; `xo bind` without `--c` is a usage error
+  (exit 2) naming `--c` and this decision (cmd/xo TestBindGoRemoved);
+  compiler/cli/bind's Go helper (gobind_helper, helper_source_key,
+  bind_go_package) and the checker's binding reader (goimport.xo down to
+  go_target, go_pure_package and go_bind_root; bindmiss.xo's Go branch,
+  go_miss, go_skipped) and vet's XO1103 report are removed. The release
+  archives carry no bin/xo-gobind or its source (release.sh,
+  release-verify.sh, ci/release-smoke.sh, releaseverify_test.go), and
+  scripts/docker-newest-go.sh, its tier.sh step and go-version-check.sh's
+  usego step are gone. What still reads a module's go_path or the
+  checker's gobind_dir (goany.xo's XO1107, the ssa guards, the Go
+  backend's gen) is never set now and is removed with the Go backend at
+  stage 4 (task #821).
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

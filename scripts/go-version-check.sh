@@ -20,15 +20,11 @@
 #   goldens  the Go backend goldens (TestGolden, TestGoldenNoMono,
 #            TestGeneratedGoVets) and the Go timers link (runtime linkname)
 #            at the toolchain's own language version (XO_GO_LINE)
-#   usego    `use go`: TestGoBindingSignatures, TestReplayGoCalls,
-#            TestReplayGoCallback, internal/gobind, cmd/xo TestBind, and
-#            the checker's TestGoInterop, with bindings regenerated from
-#            scratch (a fresh XO_GOBIND_DIR)
 #
 # Builds use a Go cache, an Xo Go cache, and a binding cache under a
 # temporary directory that is removed at the end (--keep keeps it), so
 # a new toolchain does not grow the user's caches. -n prints the
-# commands without running them. The goldens, gen-min, and usego steps
+# commands without running them. The goldens and gen-min steps
 # are heavy (minutes; run one at a time on a shared machine).
 set -u
 
@@ -49,7 +45,7 @@ for a in "$@"; do
 	*) steps="$steps $a" ;;
 	esac
 done
-[ -n "$steps" ] || steps="version unit rt-min gen-min goldens usego"
+[ -n "$steps" ] || steps="version unit rt-min gen-min goldens"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
@@ -119,13 +115,6 @@ for s in $steps; do
 		l=$(lang)
 		run env XO_GO_LINE="$l" go test -count=1 -timeout 90m ./internal/gen -run 'TestGolden$|TestGoldenNoMono$|TestGeneratedGoVets$'
 		run env XO_GO_LINE="$l" go test -count=1 ./internal/build -run 'GoTimers|TestGoTooOld|TestGoCommandsUseXoCache'
-		;;
-	usego)
-		l=$(lang)
-		run env XO_GO_LINE="$l" go test -count=1 -timeout 60m ./internal/gen -run 'TestGoBindingSignatures|TestReplayGoCalls|TestReplayGoCallback'
-		run env XO_GO_LINE="$l" go test -count=1 ./internal/gobind ./internal/gotool
-		run env XO_GO_LINE="$l" go test -count=1 ./internal/check -run 'TestGoInterop'
-		run env XO_GO_LINE="$l" go test -count=1 ./cmd/xo -run 'TestBind$'
 		;;
 	*)
 		echo "unknown step $s" >&2

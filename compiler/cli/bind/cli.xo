@@ -1,14 +1,11 @@
-// `xo bind` (cmd/xo bind.go, decision 0178 stage 6): `--c` binds C
-// headers with the binder in this package; Go packages are bound by the
-// helper xo-gobind (cmd/xo-gobind), which stays Go because it reads Go's
-// export data, so the self hosted `xo` execs it with the same flags and
-// passes its output and status through. compiler/check uses the same
-// helpers to bind a `use go` package or a `use c` header missing from
-// the binding cache (check_dirs_bound).
+// `xo bind --c` (decision 0178 stage 6) binds C headers with the binder
+// in this package; compiler/check uses it to bind a `use c` header
+// missing from the binding cache (check_dirs_bound). Go packages were
+// bound by the helper xo-gobind until `use go` was removed in 0.56
+// (decision 0746 stage 2).
 
 use github.com/xo-lang/xo/compiler/cli/cmdhelp
 use github.com/xo-lang/xo/compiler/hostpath
-use std/crypto
 
 /// Runs `xo bind <args>` (args[0] is "bind") and returns the exit status,
 /// with the std directory $XO_STD, else "std" in the working directory
@@ -18,14 +15,11 @@ pub fn run(os: Os, args: List[Str]) -> Int uses (fs, proc, env, stdio) {
   run_std(os, args, if std.is_empty() { "std" } else { std })
 }
 
-/// run with the std directory std_dir, whose parent is where
-/// gobind_helper looks for xo-gobind or its sources. xo passes the std
-/// it found beside its binary (check.std_dir): with "std" in the working
-/// directory, `xo bind` outside the repository found no helper and no
-/// sources to build it from (gotchas/xo-bind-std-from-wd.md).
+/// run with the std directory std_dir, the std xo found beside its
+/// binary (check.std_dir), which the C binder reads.
 pub fn run_std(os: Os, args: List[Str], std_dir: Str) -> Int uses (fs, proc, env, stdio) {
   var fl = Flags{}
-  fl.def("c", "bool", "", "bind C headers for `use c` (native builds, decision 0116) instead of Go packages")
+  fl.def("c", "bool", "", "bind C headers for `use c` (native builds, decision 0116)")
   fl.def("dir", "str", ".", "a directory of the Xo project (its xo.mod root holds the cache)")
   fl.def("json", "bool", "", "print the coverage of each package as JSON")
   fl.def("link", "list", "", "with --c: a `link` library or file (repeatable)")
@@ -39,35 +33,10 @@ pub fn run_std(os: Os, args: List[Str], std_dir: Str) -> Int uses (fs, proc, env
   if fl.get("c") == "true" {
     return run_bind_c(os, wd, fl.args, dir, fl.lists.get("link") ?? [], fl.get("uses"), as_json)
   }
-  if fl.args.is_empty() {
-    os.stdio.eprintln("xo bind: no Go import paths given")
-    return 2
-  }
-  let (helper, temp) = match gobind_helper(os, std_dir, wd) {
-    Ok(h) => h
-    Err(e) => {
-      os.stdio.eprintln("xo bind: ${e}")
-      return 2
-    }
-  }
-  var hargs = ["--dir", dir]
-  if as_json {
-    hargs.push("--json")
-  }
-  for a in fl.args {
-    hargs.push(a)
-  }
-  let r = os.proc.cmd(helper, hargs).inherit().run()
-  if temp {
-    os.fs.remove(helper).ok()
-  }
-  match r {
-    Ok(code) => code
-    Err(e) => {
-      os.stdio.eprintln("xo bind: ${helper}: ${e}")
-      2
-    }
-  }
+  // Go packages were bound for `use go`, removed in 0.56 (decision 0746
+  // stage 2): a Go path is a usage error that names what to do instead
+  os.stdio.eprintln("xo bind: binding Go packages was removed with `use go` in Xo 0.56 (decision 0746); `xo bind --c HEADER` binds a C header for `use c`")
+  2
 }
 
 /// projectRoot: the directory of the nearest xo.mod at or above dir, or
@@ -323,233 +292,4 @@ fn (f: Flags) usage(os: Os) uses stdio {
     b.write("\n")
   }
   os.stdio.eprint(b.freeze())
-}
-
-// ---------------------------------------------------------------------------
-// The Go binder: the helper xo-gobind
-
-/// The helper that binds Go packages, xo-gobind (cmd/xo-gobind, decision
-/// 0178 stage 6), and whether it is a temporary build to remove after
-/// use: $XO_GOBIND; else xo-gobind beside this program, in the bin directory of a release
-/// layout (<prefix>/bin beside <prefix>/lib/xo/std), beside the std
-/// directory, or on $PATH; else built with `go build` ($XO_GO, else go)
-/// from the repository holding the std directory, into a temporary file.
-pub fn gobind_helper(os: Os, std_dir: Str, wd: Str) -> (Str, Bool) ! Str uses (fs, proc, env) {
-  let named = os.env.get("XO_GOBIND") ?? ""
-  if !named.is_empty() {
-    return Ok((named, false))
-  }
-  // beside this program (a release ships them together), then the std
-  // directory's repository or release layout; a prebuilt helper older
-  // than the installed Go is rebuilt with it (decision 0393)
-  let win = hostpath.windows()
-  let up = hostpath.dir_w(if wd.is_empty() { std_dir } else { hostpath.abs_w(wd, std_dir, win) }, win)
-  for cand in gobind_candidates_w(os.env.program(), std_dir, wd, win) {
-    if is_file(os, cand) {
-      return Ok((helper_for_go(os, cand, up)?, false))
-    }
-  }
-  let on_path = look_path(os, "xo-gobind${if win { ".exe" } else { "" }}")
-  if !on_path.is_empty() {
-    return Ok((on_path, false))
-  }
-  if !is_file(os, join(up, "cmd/xo-gobind/main.go")) {
-    return Err("xo-gobind not found: set XO_GOBIND, put xo-gobind on PATH or beside xo, or build it with `go build github.com/xo-lang/xo/cmd/xo-gobind`")
-  }
-  let tmp0 = match os.fs.create_temp(hostpath.temp_dir(os.env), "xo-gobind-") {
-    Ok(t) => t
-    Err(e) => return Err("building xo-gobind: ${e}")
-  }
-  // Windows runs only a name ending in .exe, and `go build -o` writes the
-  // name it is given (every `use go` test failed with "executable file
-  // not found" on the winarm VM, 2026-11-09)
-  let tmp = if win { "${tmp0}.exe" } else { tmp0 }
-  if win {
-    os.fs.remove(tmp0).ok()
-  }
-  var go = os.env.get("XO_GO") ?? ""
-  if go.is_empty() {
-    go = "go"
-  }
-  match os.proc.cmd(go, ["build", "-o", tmp, "./cmd/xo-gobind"]).dir(up).output() {
-    Ok(o) => {
-      if o.code != 0 {
-        os.fs.remove(tmp).ok()
-        return Err("building xo-gobind: ${(o.stderr.to_str() ?? "").trim()}")
-      }
-    }
-    Err(e) => {
-      os.fs.remove(tmp).ok()
-      return Err("building xo-gobind: ${e}")
-    }
-  }
-  Ok((tmp, true))
-}
-
-/// The paths gobind_helper tries for xo-gobind, in order, by the host's
-/// path rules (win: Windows', testable on any host): beside the program
-/// prog when its path names a directory, then up from the std directory
-/// std_dir (against wd when relative): a release's bin/, the repository.
-/// (Windows tester, 0.33.0, bug 13: the name had no .exe, and only a
-/// program or std path holding `/`, or starting with it, counted.)
-pub fn gobind_candidates_w(prog0: Str, std_dir: Str, wd: Str, win: Bool) -> List[Str] {
-  let name = "xo-gobind${if win { ".exe" } else { "" }}"
-  let prog = if win { prog0.replace("\\", "/") } else { prog0 }
-  var out: List[Str] = []
-  if prog.contains("/") {
-    out.push(hostpath.join_w(hostpath.dir_w(prog, win), name, win))
-  }
-  let std = if wd.is_empty() { std_dir } else { hostpath.abs_w(wd, std_dir, win) }
-  let up = hostpath.dir_w(std, win)
-  for rel in ["../../bin/${name}", name, "bin/${name}"] {
-    out.push(hostpath.join_w(up, rel, win))
-  }
-  out
-}
-
-/// The go command xo-gobind runs: $XO_GO, else go.
-fn go_command(os: Os) -> Str uses env {
-  let g = os.env.get("XO_GO") ?? ""
-  if g.is_empty() { "go" } else { g }
-}
-
-/// The trimmed standard output of go with args, or "" when it fails.
-fn go_output(os: Os, go: Str, args: List[Str]) -> Str uses proc {
-  match os.proc.cmd(go, args).output() {
-    Ok(o) => if o.code == 0 { (o.stdout.to_str() ?? "").trim() } else { "" }
-    Err(_) => ""
-  }
-}
-
-/// The language version (major, minor) of a Go version text
-/// ("go1.27.0", "go1.27rc1", "devel go1.28-abc ..."), or (0, 0).
-fn go_lang(v0: Str) -> (Int, Int) {
-  var v = v0.trim()
-  if v.starts_with("devel ") {
-    v = v[6..]
-  }
-  if !v.starts_with("go") {
-    return (0, 0)
-  }
-  let parts = v[2..].split(".")
-  if parts.len() < 2 {
-    return (0, 0)
-  }
-  let maj = Int.parse(parts[0]) ?? 0
-  let b = parts[1].bytes()
-  var n = 0
-  while n < b.len() && b[n] >= 48 && b[n] <= 57 {
-    n += 1
-  }
-  (maj, Int.parse(parts[1][0..n]) ?? 0)
-}
-
-/// The sha256 of the helper's source under src (go.mod and the .go files
-/// of cmd/xo-gobind, internal/gobind and internal/gotool, tests left out),
-/// in hex: the cache key of a local build.
-fn helper_source_key(os: Os, src: Str) -> Str uses fs.read {
-  var b = BytesBuilder.new()
-  b.write((os.fs.read(join(src, "go.mod")).ok() ?? b""))
-  for d in ["cmd/xo-gobind", "internal/gobind", "internal/gotool"] {
-    let entries = os.fs.read_dir(join(src, d)).ok() ?? []
-    for name in entries.map(fn(e) { e.name }).sort() {
-      if !name.ends_with(".go") || name.ends_with("_test.go") {
-        continue
-      }
-      b.write_str("\n${d}/${name}\n")
-      b.write(os.fs.read(join(src, "${d}/${name}")).ok() ?? b"")
-    }
-  }
-  crypto.sha256(b.freeze()).to_hex()
-}
-
-/// The helper to run in place of the prebuilt one at helper (decision
-/// 0393): when the installed go command is a newer Go than the helper
-/// was built with, whose export data the helper cannot read, and the
-/// helper's source is under src (a release's lib/xo, or a checkout), a
-/// build of that source with the installed Go, made once into <user
-/// cache>/xo/gobind/<source key>-<go version>/; else helper.
-/// XO_GOBIND_LOCAL=1 makes that build whatever the versions.
-fn helper_for_go(os: Os, helper: Str, src: Str) -> Str ! Str uses (fs, proc, env) {
-  if !is_file(os, join(src, "cmd/xo-gobind/main.go")) {
-    return Ok(helper)
-  }
-  let go = go_command(os)
-  let local = go_output(os, go, ["env", "GOVERSION"])
-  // `go version FILE` prints "FILE: go1.26.1"
-  let built_line = go_output(os, go, ["version", helper])
-  let built = built_line[(built_line.rfind(" ") ?? -1) + 1..]
-  let (lmaj, lmin) = go_lang(local)
-  let (bmaj, bmin) = go_lang(built)
-  // XO_GOBIND_LOCAL=1 builds it with the installed Go whatever the
-  // versions (the release smoke runs this path on a runner whose Go is
-  // the helper's)
-  let force = (os.env.get("XO_GOBIND_LOCAL") ?? "") == "1"
-  if !force && (lmaj == 0 || bmaj == 0 || lmaj < bmaj || (lmaj == bmaj && lmin <= bmin)) {
-    return Ok(helper)
-  }
-  let cache = hostpath.user_cache_dir(os.env)
-  if cache.is_empty() {
-    return Err("xo-gobind was built with ${built} and cannot read ${local}'s export data, and there is no user cache directory to build it into (HOME, or LocalAppData on Windows): set XO_GOBIND to an xo-gobind built with ${local}")
-  }
-  let dir = "${cache}/xo/gobind/${helper_source_key(os, src)[0..16]}-${local}"
-  let out = join(dir, "xo-gobind${if hostpath.windows() { ".exe" } else { "" }}")
-  if is_file(os, out) {
-    return Ok(out)
-  }
-  os.fs.create_dir_all(dir).ok()
-  // built beside its name and renamed, so a concurrent bind never runs
-  // a half written helper
-  let tmp = match os.fs.create_temp(dir, "xo-gobind-") {
-    Ok(t) => t
-    Err(e) => return Err("building xo-gobind with ${local}: ${e}")
-  }
-  // only the unique name: the build makes the file, executable (the
-  // temporary one is not)
-  os.fs.remove(tmp).ok()
-  match os.proc.cmd(go, ["build", "-o", tmp, "./cmd/xo-gobind"]).dir(src).output() {
-    Ok(o) => {
-      if o.code != 0 {
-        os.fs.remove(tmp).ok()
-        return Err("building xo-gobind with ${local} (decision 0393; the shipped one is ${built}): ${(o.stderr.to_str() ?? "").trim()}")
-      }
-    }
-    Err(e) => {
-      os.fs.remove(tmp).ok()
-      return Err("building xo-gobind with ${local}: ${e}")
-    }
-  }
-  match os.fs.rename(tmp, out) {
-    Ok(_) => Ok(out)
-    Err(e) => {
-      os.fs.remove(tmp).ok()
-      if is_file(os, out) { Ok(out) } else { Err("building xo-gobind with ${local}: ${e}") }
-    }
-  }
-}
-
-/// Binds Go package gopath into the binding cache of the project at root
-/// with xo-gobind (`xo bind --dir root gopath`): the helper's path, or
-/// the binder's reason (gobind.Error's Msg) or why the helper did not run.
-pub fn bind_go_package(os: Os, std_dir: Str, wd: Str, root: Str, gopath: Str) -> Str ! Str uses (fs, proc, env) {
-  let (helper, temp) = gobind_helper(os, std_dir, wd)?
-  let r = os.proc.cmd(helper, ["--dir", root, gopath]).output()
-  if temp {
-    os.fs.remove(helper).ok()
-  }
-  let out = match r {
-    Ok(o) => o
-    Err(e) => return Err("xo-gobind: ${e}")
-  }
-  if out.code == 0 {
-    return Ok(if temp { "a temporary build of cmd/xo-gobind" } else { helper })
-  }
-  var msg = (out.stderr.to_str() ?? "").trim()
-  let pre = "xo bind: cannot bind Go package ${go_quote(gopath)}: "
-  if msg.starts_with(pre) {
-    msg = msg.trim_prefix(pre)
-  } else if msg.is_empty() {
-    msg = "xo-gobind exited with status ${out.code}"
-  }
-  Err(msg)
 }

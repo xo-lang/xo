@@ -124,8 +124,7 @@ the LLVM, Go and WebAssembly backends. The targets and flags are in the
 | `spec/core.md`, `spec/std.md` | The language specification and standard library surface (source of truth) |
 | `compiler/` | The compiler and toolchain in Xo: `lexer`, `parser`, `check`, `ssa`, backends (`arm64`, `llvm`, `gen` for Go, `wasm`), `macho` (assembler and linkers), `cli`, `xo` (the driver) |
 | `std/` | The standard library: declarations, `std/native` and `std/llrt` (native runtime), `std/rt` (the Go backend's runtime) |
-| `cmd/xo`, `internal/`, `test/` | Go test drivers that run the `xo` binary, Go support code (`xotool`, `gobind`, `progen`), compiler test inputs |
-| `cmd/xo-gobind` | The Go binder helper for `use go` |
+| `cmd/xo`, `internal/`, `test/` | Go test drivers that run the `xo` binary, Go support code (`xotool`, `progen`), compiler test inputs |
 | `bench/` | Benchmark tasks, Go and Xo solutions, planted bugs, results |
 | `examples/` | Realistic programs (`notes-service`: HTTP JSON, std/sql, auth middleware, background job, graceful shutdown) |
 | `knowledgebase/` | Decisions (ADRs), gotchas, infrastructure notes |

@@ -10,6 +10,24 @@ import (
 	"testing"
 )
 
+// TestBindGoRemoved: `xo bind` without --c bound Go packages for `use
+// go`, removed in 0.56 (decision 0746 stage 2): it is a usage error (exit
+// 2) that names --c and the decision, and binds nothing.
+func TestBindGoRemoved(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, map[string]string{"xo.mod": "module ex\n"})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"bind", "--dir", dir, "strconv"}, &out, &errOut); code != 2 {
+		t.Fatalf("exit %d, want 2\nstdout %q\nstderr %q", code, out.String(), errOut.String())
+	}
+	if e := errOut.String(); !strings.Contains(e, "decision 0746") || !strings.Contains(e, "xo bind --c") || out.Len() != 0 {
+		t.Errorf("stdout %q stderr %q", out.String(), e)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".xo")); err == nil {
+		t.Errorf("xo bind wrote %s", filepath.Join(dir, ".xo"))
+	}
+}
+
 // TestBindC runs `xo bind --c` (decision 0116): the binding of a header
 // of the module lands in the project's .xo/cbind, with its coverage;
 // `xo check` says `use c` needs --no-gc and `xo check --no-gc` accepts it.

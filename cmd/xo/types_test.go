@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-
-	"github.com/xo-lang/xo/internal/gobind"
 )
 
 // The JSON shapes the tests read from xo's output. They were the Go
@@ -25,10 +23,6 @@ type diagnostic struct {
 	Notes []json.RawMessage `json:"notes"`
 	Fixes []json.RawMessage `json:"fixes"`
 }
-
-// bindResult is one package of `xo bind --json` (the helper xo-gobind's
-// result, internal/gobind).
-type bindResult = gobind.CLIResult
 
 // cBindResult is one header of `xo bind --c --json`.
 type cBindResult struct {

@@ -338,8 +338,7 @@ Update the knowledgebase in the same change as the work, not later:
   `go-compiler-final`, 87873aa5): `xo` is built from compiler/xo, and
   compiler/, std/ and the spec are the source of truth. Every compiler
   change lands in compiler/. Still in Go: std/rt (the Go backend's
-  runtime), internal/gobind and cmd/xo-gobind (`use go`),
-  internal/gotool, the test infrastructure (internal/xotool, progen,
+  runtime), internal/gotool, the test infrastructure (internal/xotool, progen,
   testtmp, mod/modtest), and test-only packages (cmd/xo, internal/llvm,
   gen, arm64, selfhost, repotest) that drive the xo binary.
 - The xo the Go tests and scripts run: `$XO_CLI`, else the checkout's

@@ -7,9 +7,7 @@
 # Run from a checkout of the commit the archive was built from (the cmd/xo
 # tests come from it). OUTDIR defaults to .tools/release-verify. Steps:
 #
-#   1. unpack ARCHIVE into OUTDIR (a clean layout: bin/xo, lib/xo/...),
-#      and check that xo-gobind's source under lib/xo builds with this
-#      machine's Go (decision 0393).
+#   1. unpack ARCHIVE into OUTDIR (a clean layout: bin/xo, lib/xo/...).
 #   2. without Go: every directory holding `go` is dropped from PATH,
 #      GOROOT unset, XO_GO pointing at nothing, empty caches. `xo
 #      version`, `xo check`, and a hello program
@@ -33,8 +31,7 @@
 #      And decision 0388's first use: a first build goes whole program and
 #      starts std's variant in the background, and a later edit links
 #      through it (sepcomp-first-use; UNSUPPORTED until the default is on).
-#   3. with Go: a hello program on the Go backend, a `use go` program
-#      (bin/xo-gobind), then cmd/xo's whole suite (no -short) with XO_CLI
+#   3. with Go: a hello program on the Go backend, then cmd/xo's whole suite (no -short) with XO_CLI
 #      = the archive's bin/xo, no XO_STD (the switch point B gate; since
 #      decision 0215 cmd/xo holds only these tests: there is no Go xo to
 #      compare with); and on arm64 with 5 GB free, internal/arm64
@@ -42,15 +39,15 @@
 #
 # Also, without Go: `xo version --json` names the commit this checkout is
 # at (release.sh stamps it; a release is built from the published tree),
-# and on darwin bin/xo and bin/xo-gobind carry a Developer ID signature
+# and on darwin bin/xo carries a Developer ID signature
 # that codesign --verify --strict accepts and spctl calls notarized
 # (XO_VERIFY_UNSIGNED=1 reports these as UNSUPPORTED, for trial archives).
 # The native checks use the host's backend (arm64, or amd64 on an Intel
 # Mac and linux/amd64).
 #
 # A windows archive is checked on any host for what does not need
-# Windows: its layout and the Authenticode signatures of bin/xo.exe and
-# bin/xo-gobind.exe (scripts/verify-windows-sig.sh: osslsigncode against
+# Windows: its layout and the Authenticode signature of bin/xo.exe
+# (scripts/verify-windows-sig.sh: osslsigncode against
 # Microsoft's roots, the timestamp, XO_WIN_SIGNER when set;
 # XO_VERIFY_UNSIGNED=1 reports them as UNSUPPORTED). Running it is
 # scripts/ci/release-smoke.sh's job on the Windows runner.
@@ -66,7 +63,7 @@ root=$(pwd)
 out=${2:-.tools/release-verify}
 case "$out" in /*) ;; *) out=$root/$out ;; esac
 rm -rf "$out"
-mkdir -p "$out/unpack" "$out/shim" "$out/hello" "$out/usego/app" "$out/tz" "$out/civil" "$out/race" "$out/all" "$out/noclang"
+mkdir -p "$out/unpack" "$out/shim" "$out/hello" "$out/tz" "$out/civil" "$out/race" "$out/all" "$out/noclang"
 cp internal/gen/testdata/golden/time_zones/main.xo "$out/tz/main.xo"
 cp internal/gen/testdata/golden/time_civil/main.xo "$out/civil/main.xo"
 tar -xzf "$archive" -C "$out/unpack" || { echo "FAIL unpack"; exit 1; }
@@ -96,7 +93,7 @@ for sqo in "$rel"/lib/xo/sqlite/*/sqlite.o "$rel"/lib/xo/sqlite/*/sqlite.obj; do
 done
 case "$(basename "$archive")" in
   *-windows-*)
-    for f in xo.exe xo-gobind.exe; do
+    for f in xo.exe; do
       if [ -f "$rel/bin/$f" ]; then pass "layout-$f"; else fail "layout-$f"; continue; fi
       if [ "${XO_VERIFY_UNSIGNED:-}" = 1 ]; then
         echo "UNSUPPORTED signed-$f (XO_VERIFY_UNSIGNED=1)"
@@ -104,7 +101,7 @@ case "$(basename "$archive")" in
         pass "signed-$f ($(sed -n 's/.*: ok //p' "$out/sign-$f.txt"))"
       else fail "signed-$f"; sed 's/^/  /' "$out/sign-$f.txt"; fi
     done
-    for f in lib/xo/std/prelude.xo lib/xo/go.mod lib/xo/cmd/xo-gobind/main.go LICENSE THIRD_PARTY_NOTICES; do
+    for f in lib/xo/std/prelude.xo LICENSE THIRD_PARTY_NOTICES; do
       if [ -f "$rel/$f" ]; then pass "layout-$f"; else fail "layout-$f"; fi
     done
     # std/sqlite's prebuilt object (decision 0534 stage 2), which a
@@ -143,16 +140,7 @@ case "$(basename "$archive")" in
     exit
     ;;
 esac
-# xo-gobind's source (decision 0393): there, and it builds with this Go
-for f in lib/xo/go.mod lib/xo/cmd/xo-gobind/main.go lib/xo/internal/gobind/gobind.go lib/xo/internal/gotool/gotool.go; do
-  if [ -f "$rel/$f" ]; then pass "layout-$f"; else fail "layout-$f"; fi
-done
-if (cd "$rel/lib/xo" && go build -o "$out/xo-gobind-local" ./cmd/xo-gobind) > "$out/gobind-source.txt" 2>&1; then
-  pass "gobind-source-builds ($(go env GOVERSION))"
-else fail "gobind-source-builds"; tail -5 "$out/gobind-source.txt" | sed 's/^/  /'; fi
 printf 'fn main(os: Os) uses (stdio) {\n  os.stdio.println("hello from the released xo")\n}\n' > "$out/hello/main.xo"
-printf 'module ex\n' > "$out/usego/xo.mod"
-printf 'use go "strings"\n\nfn main(os: Os) uses (stdio, go) {\n  os.stdio.println(strings.to_upper("hello from use go"))\n}\n' > "$out/usego/app/main.xo"
 
 # 2. without Go
 gopath_env=$PATH
@@ -185,7 +173,7 @@ done
   if [ -n "$commit" ] && [ "$commit" = "$head" ]; then pass "stamp-commit ($commit)"
   else fail "stamp-commit: xo version --json says '${commit}', this checkout is $head"; fi
   if [ "${host%/*}" = darwin ]; then
-    for f in "$xo" "$rel/bin/xo-gobind"; do
+    for f in "$xo"; do
       b=$(basename "$f")
       if [ "${XO_VERIFY_UNSIGNED:-}" = 1 ]; then
         echo "UNSUPPORTED signed-$b (XO_VERIFY_UNSIGNED=1)"
@@ -314,8 +302,7 @@ export PATH=$gopath_env
 unset XO_STD XO_RTPACK XO_CLI XO_GO
 if command -v go >/dev/null 2>&1; then
   check go-backend-run "$xo" run --backend=go "$out/hello"
-  check use-go-run "$xo" run --backend=go "$out/usego/app"
-  grep -h "hello" "$out/go-backend-run.txt" "$out/use-go-run.txt" 2>/dev/null | sed 's/^/  /'
+  grep -h "hello" "$out/go-backend-run.txt" 2>/dev/null | sed 's/^/  /'
   export XO_NO_SERVE=1 GOMAXPROCS=${GOMAXPROCS:-4}
   ( cd "$root" && XO_CLI="$xo" go test -count=1 -p 1 -parallel 2 -timeout 120m ./cmd/xo -v ) > "$out/cmdxo.log" 2>&1
   grep -E '^(--- |ok|FAIL|panic)' "$out/cmdxo.log" > "$out/cmdxo.txt"

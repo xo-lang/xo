@@ -41,9 +41,6 @@ LICENSE and std/LICENSE.
    and mime/quotedprintable's decoder and encoder, time zone rules, and
    the Unicode tables; and the Go backend's runtime in std/rt.
 
-   Built with Go: the release archives' bin/xo-gobind (cmd/xo-gobind,
-   `use go`), which links Go's runtime and standard library.
-
    License:
 
    Copyright 2009 The Go Authors.

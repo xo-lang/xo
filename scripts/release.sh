@@ -36,13 +36,12 @@
 #                clang's /winsysroot layout, made by `xwin --accept-license
 #                splat --use-winsysroot-style --preserve-ms-arch-notation`,
 #                which accepts Microsoft's license for the build tools);
-#                bin/xo.exe and bin/xo-gobind.exe. Not published yet: the
+#                bin/xo.exe. Not published yet: the
 #                archive is built for trying.
 #
 # Each archive holds
 #
 #   xo-<version>-<os>-<arch>/bin/xo                      xo1
-#   xo-<version>-<os>-<arch>/bin/xo-gobind               the Go binder helper (`use go`)
 #   xo-<version>-<os>-<arch>/lib/xo/std/                 std (with llrt and rt, and
 #                                                        std/tzdata: the IANA zone
 #                                                        database std/time embeds,
@@ -58,7 +57,7 @@
 #                                                        carry Go's and musl's code, whose
 #                                                        licenses ask for their notices)
 #
-# xo1 finds std and xo-gobind beside itself (bin/../lib/xo), so
+# xo1 finds std beside itself (bin/../lib/xo), so
 # bin/xo does not work copied alone (gotchas/xo1-outside-release-layout.md).
 # Every xo1 is stamped (decision 0264, `xo version -v` and `--json`)
 # with the commit it was built from, so a release is built from the
@@ -67,7 +66,7 @@
 # ones. A private checkout (it has scripts/lead) is refused unless
 # XO_RELEASE_PRIVATE=1 (trials; its archives name a private commit).
 #
-# The darwin executables (bin/xo, bin/xo-gobind, the race dylib) are
+# The darwin executables (bin/xo, the race dylib) are
 # signed with the Developer ID whose identity (a SHA-1 hash or the full
 # name) is in $XO_SIGN_ID, never in this file, and notarized in one
 # submission: with the keychain profile $XO_NOTARY_PROFILE (made once by
@@ -78,7 +77,7 @@
 # online on first run. XO_RELEASE_UNSIGNED=1 skips signing (trials), and
 # XO_RELEASE_NO_NOTARIZE=1 signs without notarizing.
 #
-# The windows executables (bin/xo.exe, bin/xo-gobind.exe) are signed
+# The windows executables (bin/xo.exe) are signed
 # with Azure Artifact Signing (scripts/sign-windows.sh, code-signing.md
 # "Windows"; each signature is billed): the five AZURE_* settings come
 # from the environment or the mode 600 file $XO_AZURE_ENV (default
@@ -96,7 +95,8 @@
 #
 # Compilers: the host's Apple clang (run this script on a Mac; no C
 # runtime is compiled since decision 0234, so no zig for linux/arm64)
-# and Go (xo-gobind, and building the seed when there is no xo yet).
+# and Go (building the seed when there is no xo yet). bin/xo-gobind,
+# the `use go` binder, went with `use go` in 0.56 (decision 0746).
 #
 # ThreadSanitizer's runtime (decision 0273 part 3) is built first, from
 # the pinned LLVM sources, into the checkout's lib/xo/race (git ignored):
@@ -318,28 +318,18 @@ run bash scripts/sqlite-prebuilt.sh "$repo" "$host_xo" $sq_plats >&2
 
 stage_of() { echo "$dist/xo-$version-${1%/*}-${1#*/}"; }
 
-# the layout around bin/xo: lib/xo (the tracked files of std),
-# bin/xo-gobind, the docs
+# the layout around bin/xo: lib/xo (the tracked files of std), the docs
 layout() {
 	local target=$1 stage
 	stage=$(stage_of "$target")
 	if [ "$dry" = 1 ]; then
-		echo "+ layout $stage: lib/xo/std (git ls-files std), bin/xo-gobind (go build ./cmd/xo-gobind for $target), lib/xo/{go.mod,cmd/xo-gobind,internal/gobind,internal/gotool} (its source, decision 0393), README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES, lib/xo/race/${target%/*}-${target#*/} when built, lib/xo/sqlite/{${target%/*}-${target#*/},windows-amd64} when built, then scripts/release-licenses.sh (decision 0302)" >&2
+		echo "+ layout $stage: lib/xo/std (git ls-files std), README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES, lib/xo/race/${target%/*}-${target#*/} when built, lib/xo/sqlite/{${target%/*}-${target#*/},windows-amd64} when built, then scripts/release-licenses.sh (decision 0302)" >&2
 		return
 	fi
 	mkdir -p "$stage/bin" "$stage/lib/xo"
 	git ls-files -z std | rsync -a --from0 --files-from=- ./ "$stage/lib/xo/"
 	# the zone database std/time embeds is std/tzdata/zoneinfo.zip, a
 	# tracked file of std (decision 0094's addendum), copied above
-	local exe=""
-	[ "${target%/*}" = windows ] && exe=.exe
-	GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 \
-		go build -trimpath -o "$stage/bin/xo-gobind$exe" ./cmd/xo-gobind
-	# the helper's source (decision 0393): xo builds xo-gobind with the
-	# installed Go when that Go is newer than the one that built
-	# bin/xo-gobind, whose export data the shipped helper cannot read
-	git ls-files -z -- go.mod cmd/xo-gobind internal/gobind internal/gotool ':!:*_test.go' ':!:*/testdata/*' |
-		rsync -a --from0 --files-from=- ./ "$stage/lib/xo/"
 	cp CHANGELOG.md LICENSE THIRD_PARTY_NOTICES "$stage/"
 	# the archive's README: getting started for this archive
 	# (scripts/release-readme.md, plain text that reads as Markdown too),
@@ -386,7 +376,7 @@ done
 # xo built for wasip1/wasm (decision 0405), shipped with XO_RELEASE_WASI=1
 # once its module loads (a function over V8's 7,654,321 bytes did not
 # until Lang 1's wide values): a launcher for Node, the runner it uses,
-# std, and the docs. No xo-gobind, no race runtime, no stdstore here
+# std, and the docs. No race runtime, no stdstore here
 # (a WASI build uses a release's stores from the native archives' build
 # only through the whole program build; see the decision's Consequences).
 wasi=${XO_RELEASE_WASI:-0}
@@ -555,7 +545,7 @@ fi
 if [ "$sign" = 1 ]; then
 	signed=()
 	for st in "$darwin" "$darwin_amd64"; do
-		signed+=("$st/bin/xo" "$st/bin/xo-gobind")
+		signed+=("$st/bin/xo")
 		for d in "$st"/lib/xo/race/darwin-*/*.dylib; do
 			[ -e "$d" ] && signed+=("$d")
 		done
@@ -569,10 +559,10 @@ fi
 # they are archived; sign-windows.sh checks each signature it made
 if [ "$winsign" = 1 ]; then
 	wsigned=()
-	[ "$win" != 0 ] && wsigned+=("$(stage_of windows/amd64)/bin/xo.exe" "$(stage_of windows/amd64)/bin/xo-gobind.exe")
-	[ "$winarm" = 1 ] && wsigned+=("$(stage_of windows/arm64)/bin/xo.exe" "$(stage_of windows/arm64)/bin/xo-gobind.exe")
+	[ "$win" != 0 ] && wsigned+=("$(stage_of windows/amd64)/bin/xo.exe")
+	[ "$winarm" = 1 ] && wsigned+=("$(stage_of windows/arm64)/bin/xo.exe")
 	if [ ${#wsigned[@]} -gt 0 ]; then
-		echo "== windows: sign ${#wsigned[@]} executables, bin/xo.exe and bin/xo-gobind.exe of each windows archive (Azure Artifact Signing)" >&2
+		echo "== windows: sign ${#wsigned[@]} executables, bin/xo.exe of each windows archive (Azure Artifact Signing)" >&2
 		run win_sign "${wsigned[@]}" >&2
 	fi
 fi

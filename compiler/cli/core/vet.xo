@@ -1,8 +1,7 @@
 // `xo vet` (cmd/xo tools.go runVet, internal/vet): advisory checks over a
 // checked program, never errors: the warnings of check, unused declared
 // effects (XO0703), `x ?? [].f()` (XO0207), every `.ignore_err` reason
-// (XO0208), `use go` per module (XO1103), `dbg(...)` left in code
-// (XO0901), an I/O error defaulted away (XO0903).
+// (XO0208), `dbg(...)` left in code (XO0901), an I/O error defaulted away (XO0903).
 
 use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/lexer
@@ -361,9 +360,6 @@ fn vet_module(c: check.Checker, m: Int) -> List[Diag] {
     out = out + unused_effects(c, fo)
   }
   out = out + store_only_params(c, m)
-  if let Some(d) = go_report(c, m) {
-    out.push(d)
-  }
   out
 }
 
@@ -1833,51 +1829,6 @@ fn task_captures(c: check.Checker, f: Int, file: Str, call: parser.Expr, args: L
     }
   }
   out
-}
-
-/// XO1103: the Go packages module m imports with `use go` and the
-/// functions that perform `go`, one note per module.
-fn go_report(c: check.Checker, m: Int) -> Diag? {
-  var gouses: List[(Str, Str, parser.Span)] = []
-  var seen: List[Str] = []
-  for f in c.mods[m].files {
-    for u in c.files[f].ast.imports {
-      let p = text_of(u.path)
-      if u.go && !seen.contains(p) {
-        seen.push(p)
-        gouses.push((p, c.files[f].path, u.span))
-      }
-    }
-  }
-  var fns: List[(Str, Str, parser.Span)] = []
-  for fo in c.funcs_of(m) {
-    for (eff, is_param) in c.performed_of(fo) {
-      if eff == "go" && !is_param && !c.objs[fo].fn_decl.is_empty() {
-        fns.push((c.display_name(fo), c.objs[fo].file, c.objs[fo].fn_decl[0].name.span))
-      }
-    }
-  }
-  if gouses.is_empty() && fns.is_empty() {
-    return None
-  }
-  var pkgs: List[Str] = []
-  for (p, _, _) in gouses {
-    pkgs.push(p)
-  }
-  pkgs = pkgs.sort()
-  let (_, file, sp) = if !gouses.is_empty() { gouses[0] } else { fns[0] }
-  var names: List[Str] = []
-  for (n, _, _) in fns {
-    names.push(n)
-  }
-  var d = vdiag("XO1103", true, file, sp, "module `${c.mods[m].path}` uses Go packages [${pkgs.join(", ")}]; ${fns.len()} function(s) perform `go`: [${names.join(", ")}]")
-  for (p, ufile, usp) in gouses {
-    d.notes.push(check.DNote{message: "use go ${go_quote(p)}", span: Some(jspan(ufile, usp))})
-  }
-  for (n, ffile, fsp) in fns {
-    d.notes.push(check.DNote{message: "`${n}` performs `go`", span: Some(jspan(ffile, fsp))})
-  }
-  Some(d)
 }
 
 fn text_of(b: Bytes) -> Str {

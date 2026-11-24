@@ -23,7 +23,7 @@ func TestReleaseVerifyWindowsSqlite(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("release-verify.sh checks archives on the release host (darwin, linux)")
 	}
-	base := []string{"bin/xo.exe", "bin/xo-gobind.exe", "lib/xo/std/prelude.xo", "lib/xo/go.mod", "lib/xo/cmd/xo-gobind/main.go", "LICENSE", "THIRD_PARTY_NOTICES"}
+	base := []string{"bin/xo.exe", "lib/xo/std/prelude.xo", "LICENSE", "THIRD_PARTY_NOTICES"}
 	sq := []string{"lib/xo/sqlite/windows-amd64/sqlite.obj", "lib/xo/sqlite/windows-amd64/sqlite.obj.key", "lib/xo/sqlite/windows-amd64/sqlite.obj.sha256"}
 	verify := func(files []string, env ...string) (string, error) {
 		dir := t.TempDir()

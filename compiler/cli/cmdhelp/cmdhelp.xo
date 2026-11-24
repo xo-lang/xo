@@ -41,7 +41,7 @@ pub fn commands() -> List[Command] {
     Command{name: "api-diff", purpose: "a module's surface and body changes since a git revision"},
     Command{name: "audit", purpose: "supply chain report of the dependencies"},
     Command{name: "vuln", purpose: "known vulnerabilities in the toolchain, std and dependencies"},
-    Command{name: "bind", purpose: "bind Go packages (use go) or C headers (use c)"},
+    Command{name: "bind", purpose: "bind C headers (use c)"},
     Command{name: "proto", purpose: "generate Xo derive Proto structs from .proto files (gen)"},
     Command{name: "dump", purpose: "print the task tree of a running Xo program"},
     Command{name: "replay", purpose: "rerun a recorded trace or crash bundle offline"},
@@ -807,14 +807,13 @@ database cannot be read (XO1323), 2 for a usage or load error.
 
 fn bind_text() -> Str {
   """
-usage: xo bind [--dir=<project dir>] [--json] <go import paths...>
-       xo bind --c [--dir=<module dir>] [--link=<lib>]... [--uses=none|<effects>] [--json] <headers...>
+usage: xo bind --c [--dir=<module dir>] [--link=<lib>]... [--uses=none|<effects>] [--json] <headers...>
 
-Bind Go packages for use go "<path>" (decision 0041), or with --c C
-headers for use c "<header>" on native builds (decision 0116): write
-the Xo declaration file and the adapter into the binding cache and print
-how much mapped. check, build, and test bind missing packages on their
-own.
+Bind C headers for use c "<header>" on native builds (decision 0116):
+write the Xo declaration file into the binding cache and print how much
+mapped. check, build, and test bind missing headers on their own. Go
+packages are no longer bound: use go was removed in 0.56 (decision
+0746).
 """
 }
 

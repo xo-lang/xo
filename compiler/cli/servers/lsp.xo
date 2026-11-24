@@ -650,7 +650,7 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
     }
   }
   for bm in c.bind_misses {
-    let d = if !bm.mod_dir.is_empty() { bm.mod_dir } else { bm.root }
+    let d = bm.mod_dir
     if !d.is_empty() && !v.stopped_dirs.contains(d) {
       v.stopped_dirs.push(d)
     }
