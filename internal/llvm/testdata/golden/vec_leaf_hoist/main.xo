@@ -1,0 +1,80 @@
+// Task #909: a store loop's leaf vector (`out[k] = 0`) hoisted out of an
+// outer loop with calls was spilled over a live slot.
+
+fn mix(a: Int, b: Int) -> Int {
+  var x = a.wrapping_mul(31).wrapping_add(b)
+  var n = 0
+  while n < 3 {
+    x = x ^ (x >> 7)
+    n += 1
+  }
+  x
+}
+
+fn flow(nb: Int, w: Int, succ: List[List[Int]], gen: List[Int], kill: List[Int]) -> Int {
+  var lin: List[Int] = []
+  for _ in 0..nb * w {
+    lin.push(0)
+  }
+  var inq: List[Bool] = []
+  var work: List[Int] = []
+  for b in 0..nb {
+    inq.push(true)
+    work.push(b)
+  }
+  var out: List[Int] = []
+  for _ in 0..w {
+    out.push(0)
+  }
+  var rounds = 0
+  while let Some(b) = work.pop() {
+    inq[b] = false
+    for k in 0..w {
+      out[k] = 0
+    }
+    for s in succ[b] {
+      for k in 0..w {
+        out[k] = out[k] | lin[s * w + k]
+      }
+    }
+    var changed = false
+    for k in 0..w {
+      let v = gen[b * w + k] | (out[k] & ~kill[b * w + k])
+      if v != lin[b * w + k] {
+        lin[b * w + k] = v
+        changed = true
+      }
+    }
+    if changed {
+      for p in 0..nb {
+        if succ[p].contains(b) && !inq[p] {
+          inq[p] = true
+          work.push(p)
+        }
+      }
+    }
+    rounds = mix(rounds, b)
+  }
+  var h = rounds
+  for x in lin {
+    h = mix(h, x)
+  }
+  h
+}
+
+fn main(os: Os) {
+  let nb = 9 + os.env.args().len()
+  for w in [1, 3, 4, 5, 8, 9, 16, 17] {
+    var succ: List[List[Int]] = []
+    var gen: List[Int] = []
+    var kill: List[Int] = []
+    for b in 0..nb {
+      succ.push([(b + 1) % nb, (b * 5 + 2) % nb])
+      for k in 0..w {
+        gen.push(mix(b, k) & 0xffff)
+        kill.push(mix(k, b) & 0xff0)
+      }
+    }
+    os.stdio.println("${w} ${flow(nb, w, succ, gen, kill)}")
+  }
+}
