@@ -7,12 +7,13 @@
 // 37: the output is the same with the pass off
 // (internal/arm64 TestLoopVecSameOutput). On x86-64 (stage 4) the sums,
 // xor, or and and get SSE2 loops of four xmm accumulators; min and max
-// stay scalar.
+// (stage 5) use SSE4.2's pcmpgtq and SSE4.1's blendvpd and run no trip on a CPU without it
+// (cpu.hw's bit, read each time the loop is entered).
 
 fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
   // arm64: "add v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
   // arm64: "addp|umov x[0-9]+, v[0-9]+\.d\[1\]"
-  // amd64: "paddq %xmm11, %xmm14\n" "pshufd \$0xee, %xmm12, %xmm13\n"
+  // amd64: "paddq %xmm11, %xmm14\n" "pshufd \$0xee, %xmm12, %xmm11\n"
   var s = 0
   for i in a..b {
     s = s.wrapping_add(xs[i])
@@ -22,6 +23,7 @@ fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
 
 fn max_int(xs: List[Int], m0: Int) -> Int {
   // arm64: "cmgt v31\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n\tbsl v31\.16b"
+  // amd64: "andq \$516, %r11\n" "pcmpgtq %xmm12, %xmm0\n" "blendvpd %xmm11, %xmm12\n"
   var m = m0
   for x in xs {
     if x > m {
@@ -32,6 +34,7 @@ fn max_int(xs: List[Int], m0: Int) -> Int {
 }
 
 fn min_int(xs: List[Int], m0: Int) -> Int {
+  // amd64: "movdqa %xmm12, %xmm0\n" "pcmpgtq %xmm11, %xmm0\n" "blendvpd %xmm11, %xmm12\n"
   var m = m0
   for x in xs {
     if x < m {

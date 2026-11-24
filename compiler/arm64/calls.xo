@@ -1814,6 +1814,7 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     "rt.vloop_add" | "rt.vloop_and" | "rt.vloop_or" | "rt.vloop_xor" | "rt.vloop_min" | "rt.vloop_max" => g.vloop_red(v)
     "rt.vloop_ivb" => g.vloop_ivb(v)
     "rt.vloop_ivc" => g.vloop_ivc(v)
+    "rt.vloop_ivh" => g.vloop_ivh(v)
     "rt.vloop_ivm" => g.vloop_ivm(v)
     "rt.vloop_mapn" => g.vloop_mapn(v)
     "rt.vloop_fsum" => g.vloop_fsum(v)

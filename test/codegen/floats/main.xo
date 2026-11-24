@@ -1,10 +1,13 @@
 // Codegen patterns (decision 0217, `xo dev codegen`): Float operations.
 
 // x.fma(y, z) is one fused multiply-add on arm64, with no call (decision
-// 0385 stage 2).
+// 0385 stage 2). On x86-64 it is prelude's float_fma, FMA3's vfmadd231sd
+// behind cpu.hw's bit: a call of it, or its body inlined (since the
+// runtime's start calls cpu.hw, decision 0758 stage 5, it is inlined
+// here).
 fn fused(x: Float, y: Float, z: Float) -> Float {
   // arm64: "fmadd d[0-9]+, d[0-9]+, d[0-9]+, d[0-9]+" -"\tbl "
-  // amd64: "_xo_f_prelude_2efloat__fma"
+  // amd64: "_xo_f_prelude_2efloat__fma|vfmadd231sd"
   // llvm: "@llvm.fma.f64\(double"
   x.fma(y, z)
 }

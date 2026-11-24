@@ -526,6 +526,36 @@ Costs and how they are held:
   expression of more than one operation, a checked product, a narrow
   reduction.
 
+- Stage 5 first cut, 2026-11-24 (Xo Lang 1, task #713): a List[Int]
+  min or max gets a vector loop on x86-64 too, with SSE4.2's pcmpgtq
+  (x86-64's baseline is SSE2, which has no 64-bit signed compare), and
+  the run time check item 5 asks for. The check is cpu.hw's word
+  (std/native/llrt/cpu.xo: HW_CRC32C is CPUID.1 ECX bit 20, SSE4.2):
+  the runtime's start now calls cpu.hw() on x86-64 (entry.xo; it was
+  computed at std's first use), and the vector loop's trip count,
+  rt.vloop_ivh(start, bound, hw, bits, list), is no trip unless the
+  word has HW_KNOWN and the bit, so a CPU without SSE4.2, or a program
+  whose start did not run, keeps the scalar loop. The reduction's
+  template runs none of its code, folds included, when there is no
+  trip. A step is a mask (pcmpgtq into xmm0) and SSE4.1's blendvpd;
+  four accumulators, 8 elements a trip, as the other reductions. A
+  first cut blended with pand, pandn and por and gained 6% (linux/amd64
+  `--ab` of veckern max_int, 7a65c68405 against b2d540eab3: B/A 0.943,
+  0.941 to 0.947): six operations a vector.
+  compiler/arm64 vecloop.xo holds its own copy of the word's number
+  and bits; internal/repotest TestVecHwBits keeps it to cpu.xo's.
+  linux/amd64 `xo bench --ab` (ab-host s5a-maxint-amd2, 3 rounds and a warmup) of veckern max_int, before (7a65c68405) against after (d79c6f293d): wall_ms 359.1 to 183.3, B/A 0.51 (0.507 to 0.526), cpu_ms 359.0 to 181.4, B/A 0.505 (0.503 to 0.51). The start's cost is three CPUID leaves and an
+  XGETBV, once a process. Since entry.xo references cpu.hw, prelude's
+  float_fma is inlined where it was called on x86-64
+  (test/codegen/floats' pattern takes either form). Tests:
+  TestLoopVecSameOutput's loopvec on linux/amd64 (the max and min of
+  every list of length 0 to 37 against the pass off), its amd64
+  patterns (the bit test `andq $516`, pcmpgtq, blendvpd), the
+  encoder's pcmpgtq and blendvpd rows, TestVecHwBits. Not run: a CPU
+  without SSE4.2 (none at hand; the path is the scalar loop every
+  x86-64 build took before).
+  Still to come in stage 5: AVX2 bodies behind HW_AVX2.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

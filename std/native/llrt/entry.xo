@@ -15,6 +15,7 @@
 use native/llrt/alloc
 use native/llrt/atexit
 use native/llrt/concflag
+use native/llrt/cpu
 use native/llrt/crash
 use native/llrt/crashfile
 use native/llrt/ctx
@@ -247,6 +248,13 @@ pub fn start(argc: Int, argv: Int, envp: Int) {
   match target.os {
     TargetOs.Windows => win_start(argc, argv, envp)
     _ => process.start(argc, argv, envp)
+  }
+  // x86-64: the CPU's features, once, before the program runs: a
+  // vector loop the compiler made for SSE4.2 or AVX2 reads hw's word
+  // and runs no trip while it is unset (decision 0758 stage 5; three
+  // CPUID leaves and XGETBV)
+  if target.arch == TargetArch.Amd64 {
+    let _hw = cpu.hw()
   }
   // the Str hash's seed (decision 0545), before any map is built:
   // XO_HASH_SEED's digits (a run to reproduce, a profile), else the

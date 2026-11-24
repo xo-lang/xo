@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-11-24: perf: x86-64 programs read the CPU's features once at start
+
+- Kind: perf (runtime start; decision 0758 stage 5, task #713)
+- Commit: this push
+- Found by: the loop vectorizer's stage 5 (a List[Int] min or max needs SSE4.2's pcmpgtq, which x86-64's baseline lacks)
+- Go reference: none (Go's runtime does the same in internal/cpu at start)
+- Measured: the start cost is three CPUID leaves and XGETBV; veckern max_int's row is in ADR 0758's stage 5 entry
+- Test: internal/arm64 TestLoopVecSameOutput's loopvec on linux/amd64; internal/repotest TestVecHwBits
+
+On x86-64 the runtime calls `cpu.hw()` in its start (std/native/llrt entry.xo), where it was computed at the
+first use by std's crypto and CRC code. A vector loop the compiler makes for an instruction past the baseline
+reads the word and runs no trip while the word is unset or lacks the bit, so a program on an older CPU keeps
+its scalar loop. Nothing changes on arm64.
+
 ## 2026-11-24: fix: an uncaught fault with XO_TRACEBACK=0 no longer loops in the crash bundle's writer
 
 - Kind: fix (a regression of 2026-11-23's native crash bundles)

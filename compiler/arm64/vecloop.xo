@@ -43,7 +43,7 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
       if p.reds.len() == 1 && p.reds[0].op == ssa.RedOp.FAdd {
         fsum_apply(f, p)
       } else if p.updated.is_empty() {
-        vec_apply(f, p)
+        vec_apply(f, p, x86)
       } else if p.vf == 16 {
         mapb_apply(f, p)
       } else if p.vf == 4 {
@@ -76,15 +76,6 @@ fn vloop_name(o: ssa.RedOp) -> Str {
 fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> Str {
   if !p.why.is_empty() {
     return p.why
-  }
-  // x86-64 (stage 4, SSE2): the List[Int] reductions add, and, or and
-  // xor (min and max need SSE4.2's pcmpgtq) and every Bytes reduction
-  if x86 && p.vf != 16 {
-    for rd in p.reds {
-      if rd.op is ssa.RedOp.Min | ssa.RedOp.Max {
-        return "a min or max (not on x86-64 yet)"
-      }
-    }
   }
   if !p.updated.is_empty() && p.vf == 16 {
     return mapb_why(f, types, p, x86)
@@ -264,7 +255,7 @@ fn carried_why(f: ssa.Func, p: ssa.LoopPlan) -> Str {
 }
 
 /// Puts p's vector loop on its entry edge (vec_why accepted it).
-fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
+fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
   let (vp, args) = vec_entry(f, p)
   let h = p.header
   let hps = f.blocks[h].params
@@ -294,7 +285,27 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
       }
     }
   }
-  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: if bytes { "rt.vloop_ivb" } else if csum { "rt.vloop_ivc" } else { "rt.vloop_iv" }), ivargs)
+  // x86-64, a List[Int] min or max: SSE4.2's pcmpgtq, which the
+  // baseline lacks. The trips are none unless cpu.hw's word (the
+  // runtime sets it at start, entry.xo) has the bit: rt.vloop_ivh(start,
+  // bound, hw, bits, list) (decision 0758 stage 5)
+  var gated = false
+  if x86 && !bytes {
+    for rd in p.reds {
+      gated = gated || rd.op is ssa.RedOp.Min | ssa.RedOp.Max
+    }
+  }
+  var vi = -1
+  if gated {
+    let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
+    let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
+    let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
+    let hw = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight])
+    let bits = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_HW_KNOWN | VEC_HW_SSE42), [])
+    vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_ivh"), [start, p.bound, hw, bits, list])
+  } else {
+    vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: if bytes { "rt.vloop_ivb" } else if csum { "rt.vloop_ivc" } else { "rt.vloop_iv" }), ivargs)
+  }
   for (k, q) in hps.indexed() {
     if q == p.iv {
       nargs[k] = vi
@@ -2221,6 +2232,32 @@ fn (var g: G) vloop_map_x86(v: Int) -> Bool {
   true
 }
 
+/// cpu.hw's word and bits (std/native/llrt/cpu.xo W_HW, HW_KNOWN,
+/// HW_CRC32C: CPUID.1 ECX bit 20 is SSE4.2, HW_AVX2), as the runtime
+/// keeps them; internal/repotest TestVecHwBits holds the two files
+/// together.
+const VEC_W_HW = 30
+const VEC_HW_KNOWN = 4
+const VEC_HW_SSE42 = 512
+const VEC_HW_AVX2 = 64
+
+/// rt.vloop_ivh(start, bound, hw, bits, list) on x86-64: vloop_iv's
+/// trips, and none unless hw has every bit of bits (a constant): the
+/// vector loop behind it uses instructions the baseline lacks.
+fn (var g: G) vloop_ivh(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let (bits, ok) = g.const_int(g.f.arg(x.args, 3))
+  if !g.x86 || !ok || x.args.len() != 5 {
+    return false
+  }
+  let us = [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1))), g.real(g.word(g.f.arg(x.args, 2))), g.real(g.list_len(g.word(g.f.arg(x.args, 4))))]
+  let t = "movq $u2, %r11\nandq $${bits}, %r11\ncmpq $${bits}, %r11\njne 1f\ncmpq $u3, $u1\njg 1f\ntestq $u0, $u0\njs 1f\nmovq $u1, %r11\nsubq $u0, %r11\njle 1f\nandq $-4, %r11\naddq $u0, %r11\nmovq %r11, $d0\njmp 2f\n1:\nmovq $u0, $d0\n2:"
+  let d = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t, defs: [d], us: us, fl: IF_X86 | IF_EARLY})
+  g.set(v, [d])
+  true
+}
+
 /// vloop_iv on x86-64 (stage 4): one template, start when the trips are
 /// none (start < 0, bound past a list's length, or bound <= start), else
 /// start plus the trips rounded down to a multiple of 4.
@@ -2253,7 +2290,8 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
     "rt.vloop_add" => ("paddq", "addq")
     "rt.vloop_and" => ("pand", "andq")
     "rt.vloop_or" => ("por", "orq")
-    _ => ("pxor", "xorq")
+    "rt.vloop_xor" => ("pxor", "xorq")
+    _ => ("", "")
   }
   var us: List[Int] = []
   for k in [2, 0, 1, 3] {
@@ -2266,7 +2304,14 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
   // loop: r11 ends the trips of 8, r10 the range (a multiple of 4, so
   // one step of two vectors can be left); xmm11 holds each load
   var t = StrBuilder.new()
-  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\nmovq $u2, %r11\nsubq $u1, %r11\nshrq $3, %r11\nshlq $6, %r11\naddq %r9, %r11\n")
+  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\n")
+  if vop.is_empty() {
+    // a min or max (stage 5): pcmpgtq is SSE4.2's, so with no trip (a
+    // CPU without it: vloop_ivh) nothing of the loop runs, its folds
+    // included
+    t.write("cmpq %r10, %r9\nje 4f\n")
+  }
+  t.write("movq $u2, %r11\nsubq $u1, %r11\nshrq $3, %r11\nshlq $6, %r11\naddq %r9, %r11\n")
   if op is "rt.vloop_add" | "rt.vloop_xor" {
     t.write("pxor %xmm12, %xmm12\npxor %xmm13, %xmm13\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\n")
   } else {
@@ -2274,15 +2319,41 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
   }
   t.write("cmpq %r11, %r9\nje 3f\n1:\n")
   for k in 0..4 {
-    t.write("movdqu ${if k == 0 { "" } else { "${16 * k}" }}(%r9), %xmm11\n${vop} %xmm11, %xmm${12 + k}\n")
+    t.write("movdqu ${if k == 0 { "" } else { "${16 * k}" }}(%r9), %xmm11\n${x86_red_step(op, vop, 12 + k)}")
   }
   t.write("addq $64, %r9\ncmpq %r11, %r9\njne 1b\n3:\ncmpq %r10, %r9\nje 2f\n")
-  t.write("movdqu (%r9), %xmm11\n${vop} %xmm11, %xmm12\nmovdqu 16(%r9), %xmm11\n${vop} %xmm11, %xmm13\n2:\n")
-  t.write("${vop} %xmm13, %xmm12\n${vop} %xmm15, %xmm14\n${vop} %xmm14, %xmm12\npshufd $0xee, %xmm12, %xmm13\n${vop} %xmm13, %xmm12\nmovq %xmm12, %r11\n${sop} $u3, %r11\nmovq %r11, $d0")
+  t.write("movdqu (%r9), %xmm11\n${x86_red_step(op, vop, 12)}movdqu 16(%r9), %xmm11\n${x86_red_step(op, vop, 13)}2:\n")
+  // the accumulators into xmm12, then its two lanes
+  t.write("movdqa %xmm13, %xmm11\n${x86_red_step(op, vop, 12)}movdqa %xmm15, %xmm11\n${x86_red_step(op, vop, 14)}movdqa %xmm14, %xmm11\n${x86_red_step(op, vop, 12)}")
+  t.write("pshufd $0xee, %xmm12, %xmm11\n${x86_red_step(op, vop, 12)}movq %xmm12, %r11\n")
+  if vop.is_empty() {
+    // the accumulators began at init: the lanes' result holds it
+    t.write("movq %r11, $d0\njmp 5f\n4:\nmovq $u3, $d0\n5:")
+  } else {
+    t.write("${sop} $u3, %r11\nmovq %r11, $d0")
+  }
   let d = g.new_vreg(false)
-  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 0, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
   g.set(v, [d])
   true
+}
+
+/// One step of an x86-64 reduction: accumulator xmm<acc> = it op xmm11.
+/// vop is the operation's SSE2 instruction, "" for a min or max: the
+/// mask of the lanes where xmm11 is the result in xmm0 (pcmpgtq, SSE4.2),
+/// then SSE4.1's blendvpd, which selects by xmm0's sign bits. A blend of
+/// pand, pandn and por in its place gained 6% on veckern max_int
+/// (linux/amd64 `--ab`, B/A 0.943): six operations a vector.
+fn x86_red_step(op: Str, vop: Str, acc: Int) -> Str {
+  if !vop.is_empty() {
+    return "${vop} %xmm11, %xmm${acc}\n"
+  }
+  if op == "rt.vloop_max" {
+    // xmm0 = xmm11 > acc
+    return "movdqa %xmm11, %xmm0\npcmpgtq %xmm${acc}, %xmm0\nblendvpd %xmm11, %xmm${acc}\n"
+  }
+  // xmm0 = acc > xmm11
+  "movdqa %xmm${acc}, %xmm0\npcmpgtq %xmm11, %xmm0\nblendvpd %xmm11, %xmm${acc}\n"
 }
 
 /// vloop_ivb on x86-64 (stage 4): start when the trips are none (start <

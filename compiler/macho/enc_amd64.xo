@@ -662,6 +662,12 @@ fn sse_map(s: Str) -> (Int, Int, Int, Bool)? {
     "aeskeygenassist" => Some((0x3a, 0xdf, 0x66, true))
     "pclmulqdq" => Some((0x3a, 0x44, 0x66, true))
     "pshufb" => Some((0x38, 0x00, 0x66, false))
+    // SSE4.2's 64-bit signed compare: a List[Int] min or max in lanes
+    // (decision 0758 stage 5, behind cpu.hw's bit)
+    "pcmpgtq" => Some((0x38, 0x37, 0x66, false))
+    // SSE4.1's blend by xmm0's sign bits (the mask is implicit): the
+    // select of a lane min or max
+    "blendvpd" => Some((0x38, 0x15, 0x66, false))
     "sha256rnds2" => Some((0x38, 0xcb, 0, false))
     "sha256msg1" => Some((0x38, 0xcc, 0, false))
     "sha256msg2" => Some((0x38, 0xcd, 0, false))
