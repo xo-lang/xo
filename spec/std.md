@@ -7222,7 +7222,12 @@ fn pg_tls(os: Os, addr: Str, host: Str) -> tls.TlsConn ! Error uses net.dial {
   encrypts and every key decrypts (rotation by order, Go's
   SetSessionTicketKeys); with none, a `TlsListener` makes its own keys,
   rotated daily and kept a week, shared by its connections, and a bare
-  `server` issues no tickets. A client resumes through `session_cache`
+  `server` issues no tickets. A ticket carries the client's
+  certificates and verified chains; a server resumes it as Go's
+  checkForResumption does: a `client_auth` that requires a certificate
+  only a session with one, `NoClientCert` only one without, the leaf not
+  expired, and under `VerifyIfGiven` or `RequireAndVerify` a chain still
+  valid that ends in one of `client_cas`. A client resumes through `session_cache`
   (keyed by `server_name`, else the remote address) unless its
   `session_tickets_disabled`; a cached session is offered only when Go's
   client would (its version offered, the leaf not expired, the name and

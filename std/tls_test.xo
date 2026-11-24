@@ -50,3 +50,61 @@ test "the server serves the first certificate the client supports, as Go's getCe
   expect(served([ec, rs], VERSION_TLS12, [])) == "ok ecdsa"
   expect(served([rs, ec], VERSION_TLS13, [])) == "ok rsa"
 }
+
+test "a server that verifies client certificates resumes their sessions, as Go's checkForResumption (b100)" uses (net, clock, rand) {
+  let issue = fn(name: Str, parent: (x509.Certificate, crypto.PrivateKey)?, ca: Bool, eku: List[x509.ExtKeyUsage]) -> (x509.Certificate, crypto.PrivateKey) uses rand, clock {
+    let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+    let now = os.clock.now()
+    let usage = if ca { [x509.KeyUsage.CertSign, x509.KeyUsage.DigitalSignature] } else { [x509.KeyUsage.DigitalSignature] }
+    let ips = if ca { [] } else { [netip.parse_addr("127.0.0.1").or_fault("ip")] }
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: ips, is_ca: ca, key_usage: usage, ext_key_usage: eku}
+    let (pc, pk) = match parent {
+      Some(p) => (Some(p.0), p.1)
+      None => (None, key)
+    }
+    (x509.create_certificate(os.rand, t, key.public_key(), pc, pk).or_fault("cert"), key)
+  }
+  let pair = fn(i: (x509.Certificate, crypto.PrivateKey)) -> TlsCert {
+    cert(i.0.pem(), "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(i.1))}\n-----END PRIVATE KEY-----\n".bytes()).or_fault("pair")
+  }
+  let run = fn(cfg: ServerConfig, cc: ClientConfig) -> Str uses net, sync, clock {
+    let l = listen(os.net, "127.0.0.1:0", cfg).or_fault("listen")
+    var got: List[Str] = []
+    scope s {
+      s.spawn_background(fn() uses net, sync {
+        while let Ok(c) = l.accept() {
+          if c.handshake() is Ok(_) {
+            c.write(b"hi\n").ignore_err("gone")
+            c.read(16).ignore_err("gone")
+          }
+          c.close()
+        }
+      })
+      for _ in 0..2 {
+        match dial_config(os.net, l.addr(), cc, timeout: Some(5s)) {
+          Ok(c) => {
+            c.read(16).ignore_err("gone")
+            got.push("${c.state().did_resume}")
+            c.close()
+          }
+          Err(e) => got.push("${e}")
+        }
+      }
+    }
+    l.close()
+    "${got[0]}, then ${got[1]}"
+  }
+  let ca = issue("CA", None, true, [])
+  let server = issue("server", Some(ca), false, [x509.ExtKeyUsage.ServerAuth])
+  let cca = issue("Client CA", None, true, [])
+  let client = issue("client", Some(cca), false, [x509.ExtKeyUsage.ClientAuth])
+  let roots = roots_of([ca.0]).or_fault("roots")
+  let croots = roots_of([cca.0]).or_fault("client roots")
+  // Go 1.26.11 crypto/tls's answers
+  for v in [VERSION_TLS13, VERSION_TLS12] {
+    let cc = ClientConfig{server_name: "127.0.0.1", roots: Some(roots), certificates: [pair(client)], session_cache: Some(lru_session_cache(0))}
+    expect(run(ServerConfig{certificates: [pair(server)], client_auth: ClientAuth.RequireAndVerify, client_cas: Some(croots), max_version: v}, cc)) == "false, then true"
+    let none = ClientConfig{server_name: "127.0.0.1", roots: Some(roots), session_cache: Some(lru_session_cache(0))}
+    expect(run(ServerConfig{certificates: [pair(server)], client_auth: ClientAuth.VerifyIfGiven, client_cas: Some(croots), max_version: v}, none)) == "false, then true"
+  }
+}

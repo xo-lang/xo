@@ -275,6 +275,10 @@ pub struct Server {
   /// the handshake's hash while a client's certificate is awaited
   hsh: Int = 0
   cauth: Bool = false
+  /// the master secret while a client's certificate is awaited, for the
+  /// ticket sent after it (Go's sendSessionTickets from
+  /// readClientCertificate)
+  res_ms: Bytes = b""
   /// the client's certificates (DER, the leaf first), none when it sent none
   pub peer: List[Bytes] = []
   /// the verified chains (each DER, the leaf first) when the mode verifies
@@ -1217,6 +1221,8 @@ fn respond(var s: Server, h: Hello) {
           }
           psk = st.secret
           chosen = i
+          s.peer = st.certs
+          s.verified = st.chains
           if s.conf.quic && h.early && i == 0 && st.early && st.suite == s.suite && st.alpn == s.alpn {
             // Go's 0-RTT: the client's early traffic secret over its
             // ClientHello, given to the transport (the Early level has
@@ -1406,6 +1412,9 @@ fn ee_flight(var s: Server, h: Hello, chosen: Int, hash: Int, hs_secret: Bytes, 
   if auth {
     s.hsh = hash
     s.cauth = true
+    if s.tickets {
+      s.res_ms = master
+    }
     s.state = WAIT_CCERT
   } else {
     s.state = WAIT_FIN
@@ -1467,6 +1476,7 @@ fn client_cert(var s: Server, msg: Bytes) {
     }
     s.tr = tls13.cat2(s.tr, msg)
     s.state = WAIT_FIN
+    auth_ticket(s)
     return
   }
   var certs: List[x509.Cert] = []
@@ -1572,6 +1582,26 @@ fn client_verify(var s: Server, msg: Bytes) {
   }
   s.tr = tls13.cat2(s.tr, msg)
   s.state = WAIT_FIN
+  auth_ticket(s)
+}
+
+/// Go's sendSessionTickets after client authentication: the resumption
+/// secret over the transcript with the client's Finished it expects, then
+/// one ticket carrying the client's certificates.
+fn auth_ticket(var s: Server) {
+  if s.res_ms.is_empty() {
+    return
+  }
+  let l = sha256.size(s.hsh)
+  let cf = tls13.message(HS_FINISHED, tls13.finished_mac(s.hsh, s.c_hs, tr_hash(s, s.hsh)))
+  let res = hkdf.expand_label(s.hsh, s.res_ms, "res master", tr_hash_with(s, s.hsh, cf), l)
+  let psk2 = hkdf.expand_label(s.hsh, res, "resumption", b"", l)
+  s.res_ms = b""
+  if s.conf.quic {
+    s.ticket_psk = psk2
+  } else {
+    s.out = tls13.cat2(s.out, tlsrec.seal(s.wk, tlsrec.CT_HANDSHAKE, ticket_msg(s, psk2), 0x0303))
+  }
 }
 
 /// Certificate and CertificateVerify, added to the transcript (FAILED
@@ -1624,11 +1654,8 @@ fn session(s: Server, id: Bytes, hash: Int) -> tlsticket.State? {
   if !tlsrec.suite_ok(st.suite) || tlsrec.suite_hash(st.suite) != hash {
     return None
   }
-  // Go's needClientCerts && !sessionHasClientCerts: a ticket carries no
-  // client certificates (none is issued after client authentication), so
-  // a configuration that requires one never resumes; a ticket from
-  // another configuration with the same keys would skip it (GO-2026-4337)
-  if s.conf.client_auth == AUTH_REQUIRE_ANY || s.conf.client_auth == AUTH_REQUIRE_AND_VERIFY {
+  // the client's certificates in the session against this configuration
+  if !tlsticket.client_ok(st, s.conf.client_auth, s.conf.now, s.conf.client_roots) {
     return None
   }
   Some(st)
@@ -1642,7 +1669,7 @@ fn session(s: Server, id: Bytes, hash: Int) -> tlsticket.State? {
 fn ticket_msg(s: Server, psk: Bytes, early: Bool = false, extra: List[Bytes] = []) -> Bytes {
   let r = if s.conf.age_add.len() == 4 { s.conf.age_add } else { fxrec.rand_bytes(4) }
   let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { fxrec.rand_bytes(16) }
-  let st = tlsticket.state(0x0304, s.suite, s.conf.now, psk, false, 0, early: early, alpn: s.alpn, extra: extra)
+  let st = tlsticket.state(0x0304, s.suite, s.conf.now, psk, false, 0, early: early, alpn: s.alpn, extra: extra, certs: s.peer, chains: s.verified)
   let label = tlsticket.seal(s.conf.ticket_keys[0], st, iv)
   let exts = if early { tls13.ext(EXT_EARLY_DATA, b"\xff\xff\xff\xff") } else { b"" }
   let body = asn1.cat([tls13.u16(tlsticket.LIFETIME >> 16), tls13.u16(tlsticket.LIFETIME & 65535), r[3..4], r[2..3], r[1..2], r[0..1], b"\x00", tls13.vec16(label), tls13.vec16(exts)])

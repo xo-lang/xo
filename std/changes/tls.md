@@ -1,5 +1,24 @@
 # std/tls changes
 
+## 2026-11-24: fix: a server that verifies client certificates resumes sessions (b100)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b100 (task #871)
+- Go reference: Go 1.26.11 crypto/tls SessionState.Bytes and ParseSessionState (peer certificates, verified chains), checkForResumption in handshake_server.go and handshake_server_tls13.go, anyValidVerifiedChain (GO-2026-4337)
+- Test: std/tls module test "a server that verifies client certificates resumes their sessions, as Go's checkForResumption (b100)" (xo test --real), failing before
+- Shipped in: not yet released
+
+A server with `client_auth` RequireAny or RequireAndVerify never resumed
+a session, and a TLS 1.3 server asking for a certificate sent no ticket,
+so every mutual TLS reconnect paid a full handshake. Tickets now carry the
+client's certificates and verified chains, a TLS 1.3 server sends its
+ticket after the client's certificate, and a server resumes a session
+when Go's would: a certificate in it when one is required, none when
+none is asked for, the leaf not expired and, when the server verifies, a
+chain still valid that ends in one of its client CAs. A resumed
+connection reports the session's client certificates.
+
 ## 2026-11-24: fix: the server serves the first certificate the client supports (b99)
 
 - Kind: fix

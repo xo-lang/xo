@@ -1122,13 +1122,6 @@ fn resumable(var s: Server, h: Hello, ecdhe_ok: Bool, ec_key: Bool) -> tlsticket
   if cf.ticket_keys.is_empty() || !h.has_ticket {
     return None
   }
-  // Go's needClientCerts && !sessionHasClientCerts: a ticket carries no
-  // client certificates, so a configuration that requires one never
-  // resumes (else a ticket from a configuration sharing the keys, or
-  // from before client_auth was set, skips it; GO-2026-4337)
-  if cf.client_auth == AUTH_REQUIRE_ANY || cf.client_auth == AUTH_REQUIRE_AND_VERIFY {
-    return None
-  }
   let plain = match tlsticket.open(h.ticket, cf.ticket_keys) {
     Some(p) => p
     None => return None
@@ -1141,6 +1134,10 @@ fn resumable(var s: Server, h: Hello, ecdhe_ok: Bool, ec_key: Bool) -> tlsticket
     return None
   }
   if !tls12.has(h.suites, st.suite) || !tls12.has(cf.suites, st.suite) || !ecdhe_ok || !(if tls12.suite_rsa(st.suite) { cf.key_alg == x509.KEY_RSA } else { ec_key }) {
+    return None
+  }
+  // the client's certificates in the session against this configuration
+  if !tlsticket.client_ok(st, cf.client_auth, cf.now, cf.client_roots) {
     return None
   }
   if !st.ems && h.ems {
@@ -1166,6 +1163,8 @@ fn resume_session(var s: Server, h: Hello, st: tlsticket.State) {
   s.ems = st.ems
   s.created = st.created
   s.master = st.secret
+  s.peer = st.certs
+  s.verified = st.chains
   write(s, server_hello(s, h, h.sid))
   // Go's doResumeHandshake: VerifyConnection after the ServerHello
   if !conn_hook(s) {
@@ -1191,7 +1190,7 @@ fn resume_session(var s: Server, h: Hello, st: tlsticket.State) {
 /// session keeps its creation time).
 fn new_ticket(s: Server) -> Bytes {
   let created = if s.resumed { s.created } else { s.conf.now }
-  let state = tlsticket.state(0x0303, s.suite, created, s.master, s.ems, s.group)
+  let state = tlsticket.state(0x0303, s.suite, created, s.master, s.ems, s.group, certs: s.peer, chains: s.verified)
   let iv = if s.conf.ticket_iv.len() == 16 { s.conf.ticket_iv } else { fxrec.rand_bytes(16) }
   let t = tlsticket.seal(s.conf.ticket_keys[0], state, iv)
   tls12.message(tls12.HS_NEW_SESSION_TICKET, asn1.cat([tls12.u16(0), tls12.u16(0), tls12.vec16(t)]))
