@@ -92,7 +92,6 @@ var generators = map[string]func() string{
 	"mime":         mimeCorpus,
 	"qp":           qpCorpus,
 	"multipart":    multipartCorpus,
-	"template":     templateCorpus,
 	"strconv":      strconvCorpus,
 	"time":         timeCorpus,
 	"url":          urlCorpus,

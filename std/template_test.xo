@@ -6,6 +6,7 @@
 // custom delimiters, html contexts and trusted content, and many tasks
 // rendering one set at once.
 use std/json
+use std/testing
 
 const DATA: Str = "{\"name\":\"ann\",\"items\":[\"a\",\"b\",\"c\"],\"empty\":[],\"n\":3,\"t\":true,\"m\":{\"k\":\"v\"},\"html\":\"<b>&'\\\"\",\"q\":\"a b&c\",\"bad\":\"javascript:alert(1)\",\"good\":\"https://x.test/p?a=1\"}"
 
@@ -175,4 +176,188 @@ test "many tasks render one set at once" {
     total
   }
   expect(n) == 1600
+}
+
+// Templates against Go's text/template (decision 0764 stage F): the
+// property test draws what the removed scripts/stdcorpus/template.go
+// generated (pipelines, builtin functions, if, with, range with break and
+// continue, variables, trim markers, define, block, template and bad
+// syntax, the hostile dictionary's numbers as literals) and named sets for
+// render_named, and asks internal/goref/template for Go's output or error
+// over the same data. It replaces internal/stdtest/templatefuzz_test.go;
+// the frozen corpus in internal/stdtest/testdata/corpus/template still
+// runs in TestStdCorpora.
+
+const TP_DATA: Str = "{\"s\":\"hello\",\"e\":\"\",\"i\":17,\"neg\":-3,\"z\":0,\"f\":3.25,\"big\":1e21,\"small\":0.0001,\"t\":true,\"fa\":false,\"n\":null,\"list\":[1,2,3],\"strs\":[\"a\",\"b\",\"c\"],\"empty\":[],\"mixed\":[1,\"x\",null,true,2.5],\"m\":{\"one\":1,\"two\":2,\"three\":3},\"em\":{},\"nested\":{\"a\":{\"b\":{\"c\":\"deep\"}},\"arr\":[{\"k\":\"v1\"},{\"k\":\"v2\"}]},\"html\":\"<b>\\\"x\\\" & 'y'</b>\",\"uni\":\"héllo wörld\",\"num_str\":\"42\",\"url\":\"a b&c=d/é\"}"
+
+const TP_FIELDS: List[Str] = [".s", ".e", ".i", ".neg", ".z", ".f", ".big", ".small", ".t", ".fa", ".n", ".list", ".strs", ".empty", ".mixed", ".m", ".em", ".nested.a.b.c", ".nested.arr", ".html", ".uni", ".num_str", ".url", ".missing", ".m.one", ".m.four", ".s.x", ".", "$", "$.i", ".nested.a"]
+
+const TP_LITS: List[Str] = ["1", "0", "-2", "3.5", "1e3", "0x1F", "'a'", "\"x\"", "`raw`", "true", "false", "nil", "2i"]
+
+const TP_BAD: List[Str] = ["{{/* c */}}", "{{- /* c */ -}}", "{{.s}", "{{end}}", "{{", "{{else}}", "{{range}}", "{{template \"u\"}}", "{{block \"b\" .}}B{{end}}", "{{define \"d\"}}D{{end}}{{template \"d\" .}}", "{{$}}", "{{.Method 1}}", "{{nil}}", "{{len 3}}", "{{index .list 5}}", "{{index .m \"two\"}}", "{{and}}", "{{call .s}}"]
+
+/// The hostile dictionary's numbers as template literals: digit runs past
+/// Int, long hex, Int's edges.
+fn tp_hostile(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 2)
+  if k == 0 {
+    g.pick(testing.hostile_digits())
+  } else if k == 1 {
+    "0x" + g.pick(testing.hostile_hex())
+  } else {
+    "${g.pick(testing.hostile_ints())}"
+  }
+}
+
+/// An operand: a field, a literal, or a variable. No hostile literal where
+/// it can reach range (range over an Int counts to it) or a variable.
+fn tp_arg(g: testing.Gen, vars: List[Str], wild: Bool) -> Str {
+  let k = g.int_in(0, 5)
+  if k == 0 {
+    if wild && g.chance(39) {
+      return tp_hostile(g)
+    }
+    return g.pick(TP_LITS)
+  }
+  if k == 1 && !vars.is_empty() {
+    return g.pick(vars)
+  }
+  g.pick(TP_FIELDS)
+}
+
+/// A pipeline: an operand, a function call, or a chain.
+fn tp_pipe(g: testing.Gen, vars: List[Str], depth: Int, wild: Bool) -> Str {
+  let k = g.int_in(0, 8)
+  if k <= 2 {
+    return tp_arg(g, vars, wild)
+  }
+  if k == 3 {
+    return g.pick(["len", "not", "html", "js", "urlquery", "print", "println"]) + " " + tp_arg(g, vars, wild)
+  }
+  if k == 4 {
+    // equal operands one time in four: the comparisons' edges
+    let x = tp_arg(g, vars, wild)
+    let y = if g.chance(4) { x } else { tp_arg(g, vars, wild) }
+    var s = g.pick(["eq", "ne", "lt", "le", "gt", "ge", "and", "or", "index", "print"]) + " " + x + " " + y
+    if g.chance(3) {
+      s = s + " " + tp_arg(g, vars, wild)
+    }
+    return s
+  }
+  if k == 5 {
+    // one to three arguments: missing and extra ones too
+    var s = "printf " + g.pick(["\"%v\"", "\"%d\"", "\"%s-%q\"", "\"%5.2f\"", "\"%x\"", "\"%T\"", "\"%v %v\"", "\"%%\""]) + " " + tp_arg(g, vars, wild)
+    for _ in 0..g.int_in(0, 2) {
+      s = s + " " + tp_arg(g, vars, wild)
+    }
+    return s
+  }
+  if k == 6 {
+    return "slice " + tp_arg(g, vars, wild) + " " + g.pick(["1", "0", "2", "5"])
+  }
+  if k == 7 && depth > 0 {
+    return "(" + tp_pipe(g, vars, depth - 1, wild) + ")"
+  }
+  tp_arg(g, vars, wild) + " | " + g.pick(["len", "print", "html", "printf \"%v\"", "not", "urlquery"])
+}
+
+fn tp_open(g: testing.Gen) -> Str { if g.chance(6) { "{{- " } else { "{{" } }
+
+fn tp_close(g: testing.Gen) -> Str { if g.chance(6) { " -}}" } else { "}}" } }
+
+/// A random template body.
+fn tp_body(g: testing.Gen, outer: List[Str], depth: Int, in_range: Bool) -> Str {
+  var vars = outer
+  var b = ""
+  for _ in 0..g.int_in(1, 4) {
+    let k = g.int_in(0, 11)
+    if k < 3 {
+      b = b + g.pick(["x", " ", "\n", "a b", "<", "é", "  \n  "])
+    } else if k < 6 {
+      b = b + tp_open(g) + tp_pipe(g, vars, 2, true) + tp_close(g)
+    } else if k == 6 {
+      let v = "$v${vars.len()}"
+      b = b + "{{" + v + " := " + tp_pipe(g, vars, 1, false) + "}}"
+      vars.push(v)
+    } else if k == 7 && depth > 0 {
+      let kw = g.pick(["if", "with"])
+      b = b + "{{" + kw + " " + tp_pipe(g, vars, 1, true) + "}}" + tp_body(g, vars, depth - 1, in_range)
+      if g.bool() {
+        b = b + if g.bool() { "{{else " + kw + " " + tp_pipe(g, vars, 1, true) + "}}" } else { "{{else}}" }
+        b = b + tp_body(g, vars, depth - 1, in_range)
+      }
+      b = b + "{{end}}"
+    } else if k == 8 && depth > 0 {
+      var rv = vars
+      let r = g.int_in(0, 2)
+      if r == 0 {
+        b = b + "{{range " + tp_arg(g, vars, false) + "}}"
+      } else if r == 1 {
+        b = b + "{{range $k, $e := " + tp_arg(g, vars, false) + "}}"
+        rv = vars + ["$k", "$e"]
+      } else {
+        b = b + "{{range " + g.pick(["3", "0", "-1", ".i"]) + "}}"
+      }
+      b = b + tp_body(g, rv, depth - 1, true)
+      if g.chance(3) {
+        b = b + "{{else}}" + tp_body(g, vars, depth - 1, in_range)
+      }
+      b = b + "{{end}}"
+    } else if k == 9 && in_range {
+      b = b + g.pick(["{{break}}", "{{continue}}"])
+    } else if k == 10 {
+      b = b + g.pick(TP_BAD)
+    } else {
+      b = b + "{{" + tp_pipe(g, vars, 2, true) + "}}"
+    }
+  }
+  b
+}
+
+fn tp_data() -> json.Value { json.decode_str(TP_DATA).or_fault("TP_DATA") }
+
+fn tp_result(r: Result[Str, TemplateErr]) -> Str {
+  match r {
+    Ok(s) => s
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+/// The set render_named runs: kind 1 adds a sub template, 2 adds a calling
+/// b.
+fn tp_set(kind: Int, main: Str) -> Template ! TemplateErr {
+  let base = parse("main", main)?
+  if kind == 1 {
+    return base.add("sub", "s:{{.s}}")?
+  }
+  if kind == 2 {
+    return base.add("a", "[{{template \"b\" .}}]")?.add("b", "B{{.i}}")?
+  }
+  base
+}
+
+const TP_MAINS: List[Str] = ["A{{.s}}B", "{{define \"d\"}}D{{.i}}{{end}}M", "M", "{{.missing}}", "A{{template \"sub\" .}}B", "{{template \"a\" .}}", "X", "{{block \"sub\" .}}K{{end}}{{template \"b\" .}}"]
+
+test "std/template parses and renders as Go's text/template" for g: testing.Gen {
+  testing.reference("template")
+  let missing = g.chance(8)
+  let m = if missing { "1" } else { "0" }
+  if g.chance(6) {
+    // render_named on a set
+    let kind = g.int_in(0, 2)
+    let main = if g.bool() { g.pick(TP_MAINS) } else { tp_body(g, [], 2, false) }
+    let name = g.pick(["main", "sub", "a", "b", "d", "nope", ""])
+    let got = match tp_set(kind, main) {
+      Ok(t) => tp_result(t.missing_key(missing).render_named(name, tp_data()))
+      Err(e) => "err ${e.display()}"
+    }
+    g.expect("named", "${kind}\u{0}${m}\u{0}${name}\u{0}${main}".bytes(), got.bytes().to_hex())
+    return
+  }
+  let src = tp_body(g, [], 3, false)
+  let got = match parse("t", src) {
+    Ok(t) => tp_result(t.missing_key(missing).render(tp_data()))
+    Err(e) => "err ${e.display()}"
+  }
+  g.expect("tmpl", "${m}\u{0}${src}".bytes(), got.bytes().to_hex())
 }

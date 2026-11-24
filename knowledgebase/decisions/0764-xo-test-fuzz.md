@@ -780,6 +780,22 @@ long, with hostile values, and keeps what fails.
   cases 342, 118, 2251, 121, 404, 2443 and 124 of 3,000. bigfuzz_test.go
   and the big generator are removed (bigRand stays for bigfloat and
   bigrat), the corpus frozen.
+
+  Stage F, template (2026-11-24, task #816): std/template_test.xo's
+  property test draws what scripts/stdcorpus/template.go generated
+  (pipelines, builtin functions, if, with, range with break and continue,
+  variables, trim markers, define, block, template, bad syntax, the
+  hostile dictionary's numbers as literals but never where range or a
+  variable can reach them) and named sets for render_named, and asks
+  internal/goref/template (new; the generator's data conversion and its
+  slice that keeps a Str valid move there). Two biases came from planted
+  bugs that survived 3,000 cases: printf takes one to three arguments
+  (MISSING and EXTRA), and a comparison repeats its operand one time in
+  four (lt on equal Ints). Planted bugs (Int truth, the index bound, the
+  left trim marker, missingkey=error on a map, lt, html's quote escape,
+  printf's MISSING) failed it at cases 397, 204, 269, 44, 1214, 613 and
+  133 of 3,000. templatefuzz_test.go and the generator are removed, the
+  corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -878,7 +894,7 @@ counts in its own row above):
 | rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F |
 | smtpfuzz | 731 | Go ref | Go package encoding/base64, net, net/smtp | H (peer) |
 | tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F (done) |
-| templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
 | textprotofuzz | 470 | Go ref | Go package net/textproto | H (peer) |
 | timegofuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers |  F (done) |
 | tlsfuzz | 652 | Go ref | Go package crypto/ecdsa, crypto/elliptic, crypto/tls, crypto/x509, crypto/x509/pkix, encoding/binary, encoding/pem, math/big, net, syscall | H (peer) |
