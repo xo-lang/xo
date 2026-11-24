@@ -7350,8 +7350,8 @@ fn (a: HardwareAddr) display() -> Str         // 00:00:5e:00:53:01 (Go's Hardwar
   allocation. A program that read `a.ip` reads `a.bytes()` (4 bytes for
   IPv4, 16 for IPv6, Go's `AsSlice`; `ip` was always 16) and builds an
   address from bytes with `netip.addr_from_bytes(b)`.
-- `parse_mac` takes Go's forms: pairs separated by ':' or '-', or groups
-  of four separated by '.', for an EUI-48, EUI-64 or 20 byte InfiniBand
+- `parse_mac` takes Go's forms: pairs separated by ':' or '-', groups
+  of four separated by '.', or pairs with no separator (go1.26), for an EUI-48, EUI-64 or 20 byte InfiniBand
   address; anything else is `ParseErr` "address S: invalid MAC address".
   `display` is lower case pairs with ':' ("" for no bytes).
 - A typical use, the client address behind trusted proxies:

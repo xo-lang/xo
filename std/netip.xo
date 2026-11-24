@@ -1044,12 +1044,13 @@ pub struct HardwareAddr {
 
 /// Go's net.ParseMAC: an IEEE 802 MAC-48, EUI-48, EUI-64 or 20 byte
 /// InfiniBand address as `00:00:5e:00:53:01`, `00-00-5e-00-53-01` or
-/// `0000.5e00.5301` (either case). The error is Go's AddrError text:
-/// `address 01:23: invalid MAC address`.
+/// `0000.5e00.5301` (either case), or with no separator (`00005e005301`,
+/// new in Go 1.26). The error is Go's AddrError text: `address 01:23:
+/// invalid MAC address`.
 pub fn parse_mac(s: Str) -> HardwareAddr ! ParseErr {
   let b = s.bytes()
   let bad = ParseErr{what: "address", input: s, msg: "invalid MAC address"}
-  if b.len() < 14 {
+  if b.len() < 12 {
     return Err(bad)
   }
   var out = BytesBuilder.with_capacity(20)
@@ -1089,7 +1090,21 @@ pub fn parse_mac(s: Str) -> HardwareAddr ! ParseErr {
       x += 5
     }
   } else {
-    return Err(bad)
+    // go1.26: pairs of hex digits with no separator (b91)
+    if b.len() % 2 != 0 {
+      return Err(bad)
+    }
+    let n = b.len() / 2
+    if n != 6 && n != 8 && n != 20 {
+      return Err(bad)
+    }
+    for i in 0..n {
+      let v = mac_xtoi2(b[(2 * i)..(2 * i + 2)], 0, 0)
+      if v < 0 {
+        return Err(bad)
+      }
+      out.write_byte(UInt8(v))
+    }
   }
   Ok(HardwareAddr{bytes: out.freeze()})
 }

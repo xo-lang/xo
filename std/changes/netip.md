@@ -1,5 +1,17 @@
 # std/netip changes
 
+## 2026-11-24: fix: parse_mac takes a MAC address with no separator (b91)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b91 (task #871)
+- Go reference: go1.26 net.ParseMAC (its last branch) and net/mac_test.go's rows
+- Test: std/netip module test "parse_mac takes go1.26's form with no separator (b91)", failing before
+- Shipped in: not yet released
+
+`parse_mac` reads 12, 16 or 40 hex digits with no separator
+(`00005e005301`), as Go 1.26's ParseMAC does, where it refused them.
+
 ## 2026-11-16: feature: std/netip, Go's net.HardwareAddr and ParseMAC
 
 - Kind: feature

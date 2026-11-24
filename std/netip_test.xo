@@ -3410,6 +3410,21 @@ test "parse_mac and HardwareAddr.display follow Go's ParseMAC and String" {
     expect(h.bytes) == want
     expect(parse_mac(h.display()).or_fault("round trip").bytes) == want
   }
+}
+
+test "parse_mac takes go1.26's form with no separator (b91)" {
+  let ok = [
+    ("00005e005301", b"\x00\x00\x5e\x00\x53\x01"),
+    ("02005e1000000001", b"\x02\x00\x5e\x10\x00\x00\x00\x01"),
+    ("00000000fe8000000000000002005e1000000001", b"\x00\x00\x00\x00\xfe\x80\x00\x00\x00\x00\x00\x00\x02\x00\x5e\x10\x00\x00\x00\x01"),
+    ("b23789525808", b"\xb2\x37\x89\x52\x58\x08"),
+    ("0123456789ABcdef", b"\x01\x23\x45\x67\x89\xab\xcd\xef"),
+  ]
+  for (s, want) in ok {
+    let h = parse_mac(s).or_fault(s)
+    expect(h.bytes) == want
+    expect(parse_mac(h.display()).or_fault("round trip").bytes) == want
+  }
   expect(parse_mac("00-00-5e-00-53-01").or_fault("dash").display()) == "00:00:5e:00:53:01"
   expect(parse_mac("0000.5e00.5301").or_fault("dot").display()) == "00:00:5e:00:53:01"
   expect(parse_mac("AB:cd:EF:01:23:45").or_fault("case").display()) == "ab:cd:ef:01:23:45"
@@ -3419,6 +3434,7 @@ test "parse_mac and HardwareAddr.display follow Go's ParseMAC and String" {
     "01:02003:04:05:06", "01:02:03004:05:06", "01:02:03:04005:06", "01:02:03:04:05006",
     "01-02:03:04:05:06", "01:02-03-04-05-06", "0123:4567:89AF", "0123-4567-89AF",
     "01:02:03:04:05", "0000.5e00.53", "01:02:03:04:05:06:07", "", "00:00:5e:00:53:0g",
+    "0123456789AF0", "0123456789abcd", "0123456789a", "00005e00530g", "00005e0053:1",
   ]
   for s in bad {
     match parse_mac(s) {
