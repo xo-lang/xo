@@ -1,0 +1,271 @@
+// std/sql's scaling evidence (decision 0769, task #874): each case times
+// one main operation at n, and `stdproven scaling sql` runs it again at
+// 10n. The Postgres driver reads from a fake server in this program (the
+// messages a PostgreSQL 17 sends, as std/native/llrt/pg_test.xo's fk_
+// helpers): n rows, one text value of n bytes and one int4[] of n
+// elements (a row's column count is 16 bits, and Postgres allows 1,664,
+// so a wide row is no scaling case). The memory driver inserts n rows
+// into a table with a UNIQUE column and scans them; named rewrites a
+// query of n parameters; parse_numeric reads n values of 30 digits (one
+// value's digits cost as math/big's nat.scan, n^2 in Go too, so past
+// Postgres's 147,455 digits a value is refused: the guard, native/sql's
+// test "scaling guard: parse_numeric ...") and parse_composite n fields. Cases under
+// 10 ms at n run their operation several passes.
+//
+//   main list | main NAME N one|bytes
+
+use std/sql
+
+fn be32(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(4)
+  for k in 0..4 {
+    b.write_byte(UInt8((n >> (24 - 8 * k)) & 255))
+  }
+  b.freeze()
+}
+
+fn be16(n: Int) -> Bytes { be32(n)[2..] }
+
+fn get32(b: Bytes, at: Int) -> Int {
+  var n = 0
+  for k in 0..4 {
+    n = n * 256 + Int(b[at + k])
+  }
+  n
+}
+
+fn msg(kind: Str, body: Bytes) -> Bytes { kind.bytes() + be32(body.len() + 4) + body }
+
+fn cs(s: Str) -> Bytes { s.bytes() + b"\x00" }
+
+fn ready() -> Bytes { msg("Z", b"I") }
+
+fn hello() -> Bytes { msg("R", be32(0)) + msg("K", be32(77) + be32(1234)) + ready() }
+
+/// RowDescription with each column's name and type OID.
+fn row_desc(cols: List[(Str, Int)]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(be16(cols.len()))
+  for (name, oid) in cols {
+    b.write(cs(name) + be32(0) + be16(0) + be32(oid) + be16(-1) + be32(-1) + be16(0))
+  }
+  msg("T", b.freeze())
+}
+
+fn data_row(vals: List[Bytes]) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write(be16(vals.len()))
+  for v in vals {
+    b.write(be32(v.len()))
+    b.write(v)
+  }
+  msg("D", b.freeze())
+}
+
+/// The server's answer to the case's one query, built before the clock
+/// starts.
+fn answer(name: Str, n: Int) -> Bytes {
+  var b = BytesBuilder.new()
+  if name == "pg_rows" {
+    b.write(row_desc([("id", 23), ("name", 25)]))
+    for i in 0..n {
+      b.write(data_row(["${i}".bytes(), "name${i % 1000}".bytes()]))
+    }
+  } else if name == "pg_wide_text" {
+    b.write(row_desc([("t", 25)]))
+    b.write(data_row(["x".repeat(n).bytes()]))
+  } else if name == "pg_int_array" {
+    var a = BytesBuilder.with_capacity(6 * n + 2)
+    a.write_byte(123)
+    for i in 0..n {
+      if i > 0 {
+        a.write_byte(44)
+      }
+      a.write("${i % 100000}".bytes())
+    }
+    a.write_byte(125)
+    b.write(row_desc([("a", 1007)]))
+    b.write(data_row([a.freeze()]))
+  } else {
+    fault("unknown case ${name}")
+  }
+  b.write(msg("C", cs("SELECT ${n}")))
+  b.write(ready())
+  b.freeze()
+}
+
+/// One frontend message (or the startup packet when untyped): its kind,
+/// its body and the bytes after it.
+fn read_msg(c: ServerConn, var buf: Bytes, untyped: Bool) -> (Str, Bytes, Bytes) ! NetErr {
+  while {
+    let need = if untyped { 4 } else { 5 }
+    if buf.len() >= need {
+      let n = if untyped { get32(buf, 0) } else { 1 + get32(buf, 1) }
+      if buf.len() >= n {
+        let kind = if untyped { "" } else { buf[0..1].to_str() ?? "?" }
+        let body = if untyped { buf[4..n] } else { buf[5..n] }
+        return (kind, body, buf[n..])
+      }
+    }
+    match c.read(65536)? {
+      Some(b) => buf = buf + b
+      None => return ("", b"", b"")
+    }
+  }
+  ("", b"", b"")
+}
+
+/// The fake server: a query "-- ping" gets an empty result, any other the
+/// case's answer.
+fn serve(l: Listener, out: Bytes) -> () ! NetErr {
+  while let Ok(c) = l.accept() {
+    var buf = b""
+    let (_, _, rest) = read_msg(c, buf, true)?
+    buf = rest
+    c.write(hello())?
+    while {
+      let (kind, body, rest2) = read_msg(c, buf, false)?
+      buf = rest2
+      if kind.is_empty() || kind == "X" {
+        break
+      }
+      if kind != "Q" {
+        continue
+      }
+      if (body.to_str() ?? "").starts_with("-- ping") {
+        c.write(msg("C", cs("SELECT 0")) + ready())?
+      } else {
+        c.write(out)?
+      }
+    }
+    c.close()
+  }
+}
+
+fn pg_case(os: Os, name: Str, n: Int) uses (net, clock, stdio) {
+  let out = answer(name, n)
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let addr = l.addr()
+  scope sc {
+    sc.spawn_background(fn() {
+      serve(l, out).ignore_err("the program ends the server")
+    })
+    let db = sql.open(os.net, "postgres", "postgres://app@${addr}/app?sslmode=disable", max_open: 1).or_fault("open")
+    // one query first, so the connection's set up is not in the time
+    db.exec("-- ping").or_fault("ping")
+    let passes = if name == "pg_rows" { 1 } else { 4 }
+    let start = os.clock.now()
+    var s = 0
+    for _ in 0..passes {
+      let rows = db.query("SELECT x").or_fault(name)
+      s += rows.len()
+      if name == "pg_wide_text" {
+        s += rows[0].str("t").or_fault("t").len()
+      } else if name == "pg_int_array" {
+        match rows[0].values()[0] {
+          sql.SqlValue.Array(items) => s += items.len()
+          _ => fault("pg_int_array: not an array")
+        }
+      } else {
+        s += rows[rows.len() - 1].int("id").or_fault("id")
+      }
+    }
+    let t = os.clock.now() - start
+    os.stdio.println("input=${out.len()} work_ns=${t.nanos()} sum=${s}")
+    sc.cancel()
+  }
+}
+
+fn main(os: Os) uses (net, clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("pg_rows n=100000")
+    os.stdio.println("pg_wide_text n=20000000")
+    os.stdio.println("pg_int_array n=300000")
+    os.stdio.println("memory_insert n=20000")
+    os.stdio.println("memory_scan n=100000")
+    os.stdio.println("named_params n=100000")
+    os.stdio.println("parse_numeric n=100000 guard")
+    os.stdio.println("parse_composite n=300000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  if name.starts_with("pg_") {
+    pg_case(os, name, n)
+    return
+  }
+  // inputs built before the clock starts
+  var q = ""
+  var params: Map[Str, sql.SqlValue] = {}
+  var text = ""
+  var nums: List[Str] = []
+  var db = sql.memory("CREATE TABLE t (id SERIAL, name TEXT NOT NULL UNIQUE, n INT)").or_fault("memory")
+  if name == "memory_scan" {
+    for i in 0..n {
+      db.exec("INSERT INTO t (name, n) VALUES ($1, $2)", [sql.str("k${i}"), sql.int(i % 10)]).or_fault("fill")
+    }
+  } else if name == "named_params" {
+    var b = StrBuilder.new()
+    b.write("SELECT ")
+    for i in 0..n {
+      if i > 0 {
+        b.write(", ")
+      }
+      b.write(":p${i % 1000}")
+    }
+    q = b.freeze()
+    for i in 0..1000 {
+      params["p${i}"] = sql.int(i)
+    }
+  } else if name == "parse_numeric" {
+    for i in 0..n {
+      nums.push("${100000000000000 + i}.${100000000000000 + i % 997}")
+    }
+  } else if name == "parse_composite" {
+    var b = StrBuilder.new()
+    b.write("(")
+    for i in 0..n {
+      if i > 0 {
+        b.write(",")
+      }
+      if i % 3 == 0 {
+        b.write("\"a,b\"\"c\"")
+      } else if i % 3 == 1 {
+        b.write("")
+      } else {
+        b.write("${i}")
+      }
+    }
+    b.write(")")
+    text = b.freeze()
+  } else if name != "memory_insert" {
+    fault("unknown case ${name}")
+  }
+  let start = os.clock.now()
+  var s = 0
+  if name == "memory_insert" {
+    for i in 0..n {
+      s += db.exec("INSERT INTO t (name, n) VALUES ($1, $2)", [sql.str("k${i}"), sql.int(i % 10)]).or_fault("insert").rows_affected
+    }
+  } else if name == "memory_scan" {
+    for k in 0..6 {
+      s += db.query("SELECT id, name FROM t WHERE n = $1", [sql.int(k)]).or_fault("scan").len()
+    }
+  } else if name == "named_params" {
+    for _ in 0..20 {
+      let (out, vals) = sql.named(q, params).or_fault("named")
+      s += out.len() + vals.len()
+    }
+  } else if name == "parse_numeric" {
+    for x in nums {
+      s += sql.parse_numeric(x).or_fault("parse_numeric").display().len()
+    }
+  } else {
+    for _ in 0..16 {
+      s += sql.parse_composite(text).or_fault("parse_composite").len()
+    }
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

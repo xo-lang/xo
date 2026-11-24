@@ -1,5 +1,22 @@
 # std/sql changes
 
+## 2026-11-24: fix: a numeric past Postgres's 147,455 digits is refused before its digits are read
+
+- Kind: fix, security
+- Commit: this commit
+- Found by: decision 0769's scaling evidence (task #874): parse_numeric of 1,000,000 digits did not finish
+- Go reference: none (pgx's pgtype.Numeric reads any length through math/big's SetString, n^2 in the digits); the bound is Postgres's numeric (131,072 digits before the point, 16,383 after)
+- Test: native/sql module test "scaling guard: parse_numeric refuses more digits than Postgres's numeric holds", failing before
+- Shipped in: not yet released
+
+parse_numeric, and a numeric or numeric range column read from a
+server, counted no digits, and math/big's read of n digits costs n^2,
+so a value of 10 million digits held a client for minutes. A text of
+more than 147,455 digits (Postgres's most) is now a Syntax error,
+"numeric text of N digits is past Postgres's 147455", found in one
+linear pass. Every value Postgres can send still reads, the longest in
+well under a second.
+
 ## 2026-11-24: fix: a MySQL DATE, DATETIME or TIMESTAMP column's kind is At with parseTime (b96)
 
 - Kind: fix

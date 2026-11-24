@@ -362,6 +362,25 @@ test "parse_numeric's errors name the text, as pgx's ScanScientific" {
   }
 }
 
+// task #874 (decision 0769): a numeric's digits cost n^2 to read (math/big's nat.scan, Go's too), and nothing
+// bounded them, so a hostile server's value of 10 million digits held a client for minutes. Postgres's numeric
+// holds at most 131,072 digits before the point and 16,383 after; past 147,455 digits is a Syntax error, read in
+// linear time, and the longest Postgres value stays inside a time budget.
+test "scaling guard: parse_numeric refuses more digits than Postgres's numeric holds" uses clock {
+  let most = "9".repeat(131072) + "." + "1".repeat(16383)
+  let start = os.clock.now()
+  expect(sql.parse_numeric(most).is_ok()) == true
+  expect(os.clock.now() - start < 2000ms) == true
+  for s in ["9".repeat(147456), "-" + "9".repeat(100000) + "." + "1".repeat(47456), "1".repeat(147456) + "e-5"] {
+    let t = os.clock.now()
+    expect(nparts(s)) == "error: syntax error: numeric text of 147456 digits is past Postgres's 147455"
+    expect(os.clock.now() - t < 100ms) == true
+  }
+  let t = os.clock.now()
+  expect(sql.parse_numeric("7".repeat(10000000)).is_err()) == true
+  expect(os.clock.now() - t < 1000ms) == true
+}
+
 test "a Numeric's display is Postgres's text and round trips, as pgx's encodeText" {
   let huge = "4237234789234789289347892374324872138321894178943189043890124832108934.43219085471578891547854892438945012347981"
   let tiny = "0." + "0".repeat(180) + "123"

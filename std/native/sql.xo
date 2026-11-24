@@ -5916,8 +5916,15 @@ fn num_plain(s: Str) -> sql.Numeric? {
   }
 }
 
+/// The most digits a Postgres numeric holds: 131,072 before the point
+/// and 16,383 after.
+const NUM_MAX_DIGITS: Int = 147455
+
 /// A numeric's text as pgx's text scan and ScanScientific read it, or
-/// the reason it is not one.
+/// the reason it is not one. Past NUM_MAX_DIGITS digits it is refused
+/// before math/big reads them (task #874): that read is n^2, as Go's
+/// nat.scan, and pgx has no bound, so a hostile value of 10 million
+/// digits held a client for minutes.
 fn num_parse(s: Str) -> sql.Numeric ! Str {
   match s {
     "NaN" => return sql.Numeric.NaN
@@ -5927,10 +5934,17 @@ fn num_parse(s: Str) -> sql.Numeric ! Str {
   }
   let b = s.bytes()
   var e = -1
+  var digits = 0
   for i in 0..b.len() {
     if e < 0 && (b[i] == 101 || b[i] == 69) {
       e = i
     }
+    if e < 0 && b[i] >= 48 && b[i] <= 57 {
+      digits += 1
+    }
+  }
+  if digits > NUM_MAX_DIGITS {
+    return Err("numeric text of ${digits} digits is past Postgres's ${NUM_MAX_DIGITS}")
   }
   if e < 0 {
     return num_plain(s).or_err("${s} is not a number")
