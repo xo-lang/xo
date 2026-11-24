@@ -4,9 +4,11 @@
 // did with them.
 
 use std/adler32
+use std/base64
 use std/big
 use std/compress
 use std/crc32
+use std/json
 use std/log
 use std/mime
 use std/multipart
@@ -3243,5 +3245,505 @@ test "std/compress gzip, DEFLATE and zlib read and write as Go's compress packag
     }
   } else if !st.starts_with("err ") {
     fault("stream read ${f} chunk ${chunk}: got ${st}, one shot ${one}")
+  }
+}
+
+// std/json, here because std/testing uses std/json through std/http (a
+// std/json test of Gen would cycle): the property test below replaces
+// internal/stdtest/jsonfuzz_test.go (decision 0764 stage F, task #816),
+// its generator ported, asking internal/goref/json for Go's
+// encoding/json answers: decode into a json.Value, compact, typed decode
+// (a record of optional fields, a record of one, a map of ints, most with
+// a duplicate key) and a record of Time, Bytes and Duration fields. Its
+// seed 1 cases stay in the frozen corpus
+// internal/stdtest/testdata/corpus/jsonfuzz.
+
+fn jf_bytes(xs: List[Str]) -> List[Bytes] {
+  xs.map(fn(s) { s.bytes() })
+}
+
+/// Numbers at and past the range of Int and Float.
+fn jf_numbers() -> List[Str] {
+  [
+    "0", "-0", "1", "-1", "12", "0.5", "-0.25E-2", "1e3", "1E+2", "1e-2",
+    "3.5", "100", "123456789012", "9007199254740993", "9223372036854775807",
+    "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+    "18446744073709551616", "1e400", "-1e400", "1e-400", "4.9e-324",
+    "5e-324", "2.2250738585072014e-308", "1.7976931348623157e308",
+    "1.7976931348623159e308", "0.1", "1.0", "-0.0", "0e0", "0E-0",
+  ]
+}
+
+/// Numbers JSON does not have.
+fn jf_bad_numbers() -> List[Str] {
+  [
+    "01", "1.", "-", ".5", "+1", "0x10", "1e", "1e+", "--1", "NaN",
+    "Infinity", "-Infinity", "1_0", "00", "-01", "1.e2",
+  ]
+}
+
+/// String pieces: every escape, lone and paired surrogates, U+2028.
+fn jf_str_pieces() -> List[Bytes] {
+  jf_bytes([
+    "a", "Z", " ", "\u{e9}", "\u{65e5}", "\u{1F600}", "\\n", "\\\"", "\\\\",
+    "\\/", "\\b", "\\f", "\\r", "\\t", "\\u0041", "\\u00e9", "\\u0000",
+    "\\u001f", "\\u007f", "\\u2028", "\\ud800", "\\udc00", "\\ud83d\\ude00",
+    "\\ud800\\u0041", "\\uD834\\uDD1E", "\\udbff\\udfff", "\\ud800\\ud800",
+    "\u{2028}", "\u{7f}",
+  ])
+}
+
+/// Escapes JSON does not have, raw bytes it does not allow in a string,
+/// and bytes that are not UTF-8 (Go reads those as U+FFFD).
+fn jf_bad_str_pieces() -> List[Bytes] {
+  var l = jf_bytes([
+    "\\u12", "\\u12g4", "\\x41", "\\'", "\\a", "\t", "\u{1}", "\u{1f}",
+    "\u{0}",
+  ])
+  for b in hostile_utf8() {
+    l.push(b)
+  }
+  for b in hostile_cut_utf8("\u{e9}\u{65e5}\u{1F600}") {
+    l.push(b)
+  }
+  l
+}
+
+fn jf_space() -> List[Bytes] {
+  jf_bytes(["", "", "", " ", "\t", "\n", "\r\n", "  "])
+}
+
+/// White space JSON does not allow.
+fn jf_bad_space() -> List[Bytes] {
+  jf_bytes(["\u{b}", "\u{c}", "\u{a0}"])
+}
+
+/// From good, and from bad one time in n: most of a value stays valid,
+/// so the cases reach past the first error.
+fn jf_mix(g: Gen, good: List[Bytes], bad: List[Bytes], n: Int) -> Bytes {
+  if g.chance(n) { g.pick(bad) } else { g.pick(good) }
+}
+
+fn jf_sp(g: Gen) -> Bytes {
+  jf_mix(g, jf_space(), jf_bad_space(), 30)
+}
+
+/// A quoted string of 0 to 5 pieces; one in forty is left open.
+fn jf_string(g: Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_str("\"")
+  for _ in 0..g.int_in(0, 5) {
+    b.write(jf_mix(g, jf_str_pieces(), jf_bad_str_pieces(), 12))
+  }
+  if !g.chance(40) {
+    b.write_str("\"")
+  }
+  b.freeze()
+}
+
+/// A value of up to depth levels of lists and objects.
+fn jf_value(g: Gen, depth: Int) -> Bytes {
+  var k = g.int_in(0, 9)
+  if depth <= 0 && k >= 6 {
+    k = g.int_in(0, 5)
+  }
+  if k < 2 {
+    if g.chance(16) {
+      // a run of digits past Int (task #352)
+      return g.pick(hostile_digits()).bytes()
+    }
+    return jf_mix(g, jf_bytes(jf_numbers()), jf_bytes(jf_bad_numbers()), 8)
+  }
+  if k < 4 {
+    return jf_string(g)
+  }
+  if k < 6 {
+    return jf_mix(g, jf_bytes(["true", "false", "null"]), jf_bytes(["tru", "nul", "True", "NULL", "fals", "nulll", "t"]), 10)
+  }
+  let list = k < 8
+  var b = BytesBuilder.new()
+  b.write_str(if list { "[" } else { "{" })
+  b.write(jf_sp(g))
+  for i in 0..g.int_in(0, 3) {
+    if i > 0 {
+      b.write(jf_sp(g))
+      b.write_str(",")
+      b.write(jf_sp(g))
+    }
+    if !list {
+      if g.bool() {
+        b.write_str(g.pick(["\"a\"", "\"b\"", "\"a\"", "\"\"", "\"\\u0061\""]))
+      } else {
+        b.write(jf_string(g))
+      }
+      b.write(jf_sp(g))
+      b.write_str(":")
+      b.write(jf_sp(g))
+    }
+    b.write(jf_value(g, depth - 1))
+  }
+  if g.chance(40) {
+    b.write_str(",")
+  }
+  b.write(jf_sp(g))
+  b.write_str(if list { "]" } else { "}" })
+  b.freeze()
+}
+
+/// A value with space around it; one in forty nested 30 to 120 deep, one
+/// in sixty at a hostile depth (Go's limit is 10000 levels); one in ten
+/// cut short, one in ten with a byte changed, one in sixteen with
+/// something after the value.
+fn jf_case(g: Gen) -> Bytes {
+  var s = jf_sp(g) + jf_value(g, 4) + jf_sp(g)
+  if g.chance(40) {
+    let d = g.int_in(30, 120)
+    if g.bool() {
+      s = "[".repeat(d).bytes() + jf_value(g, 1) + "]".repeat(d).bytes()
+    } else {
+      s = "{\"k\":".repeat(d).bytes() + jf_value(g, 1) + "}".repeat(d).bytes()
+    }
+  } else if g.chance(60) {
+    var ds = hostile_depths()
+    ds.push(9999)
+    ds.push(10001)
+    s = hostile_nest("[", "]", g.pick(ds)).bytes()
+  }
+  let m = g.int_in(0, 9)
+  if m == 0 && s.len() > 0 {
+    s = s[0..g.int_in(0, s.len() - 1)]
+  } else if m == 1 && s.len() > 0 {
+    let i = g.int_in(0, s.len() - 1)
+    // [ ] { } " , : \ space 0 e - . and 0xff
+    let x = g.pick([91, 93, 123, 125, 34, 44, 58, 92, 32, 48, 101, 45, 46, 255])
+    s = s[0..i] + Bytes.from_list([UInt8(x)]) + s[i + 1..s.len()]
+  }
+  if g.chance(16) {
+    s = s + g.pick(["x", "]", " 1", "\u{0}", "{}", " "]).bytes()
+  }
+  s
+}
+
+/// A json.Value as internal/goref/json renders Go's: object fields
+/// sorted, strings as hex, Int or the Float's bits.
+fn jf_r(v: json.Value) -> Str {
+  match v {
+    Null => "n"
+    Bool(b) => if b { "t" } else { "f" }
+    Int(n) => "i${n}"
+    Num(f) => "d${f.to_bits()}"
+    Str(s) => "s${s.bytes().to_hex()}"
+    List(items) => {
+      var parts: List[Str] = []
+      for x in items {
+        parts.push(jf_r(x))
+      }
+      "[" + parts.join(",") + "]"
+    }
+    Object(fields) => {
+      var parts: List[Str] = []
+      for (k, x) in fields {
+        parts.push("${k.bytes().to_hex()}:${jf_r(x)}")
+      }
+      "{" + parts.sort().join(",") + "}"
+    }
+    _ => "trusted"
+  }
+}
+
+fn jf_decode(raw: Bytes) -> Str {
+  match json.decode[json.Value](raw) {
+    Ok(v) => "ok " + jf_r(v)
+    Err(_) => "err"
+  }
+}
+
+fn jf_compact(text: Str) -> Str {
+  match json.compact(text) {
+    Ok(s) => "ok " + s.bytes().to_hex()
+    Err(_) => "err"
+  }
+}
+
+struct JfRec {
+  a: Int?
+  b: Float?
+  s: Str?
+} derive Json
+
+struct JfOne {
+  a: Int?
+} derive Json
+
+fn jf_oi(o: Int?) -> Str {
+  match o {
+    Some(n) => "${n}"
+    None => "none"
+  }
+}
+
+fn jf_rec(raw: Bytes) -> Str {
+  match json.decode[JfRec](raw) {
+    Ok(r) => {
+      let b = match r.b {
+        Some(f) => "${f.to_bits()}"
+        None => "none"
+      }
+      "a=${jf_oi(r.a)}|b=${b}|s=${r.s ?? "none"}"
+    }
+    Err(_) => "err"
+  }
+}
+
+fn jf_one(raw: Bytes) -> Str {
+  match json.decode[JfOne](raw) {
+    Ok(r) => "a=${jf_oi(r.a)}"
+    Err(_) => "err"
+  }
+}
+
+/// Map[Str, Int] by decode_go (decision 0553: a null value is 0, as
+/// Go's), or by the strict decode, which refuses a null Int.
+fn jf_map(raw: Bytes, go: Bool) -> Str {
+  let r = if go { json.decode_go[Map[Str, Int]](raw) } else { json.decode[Map[Str, Int]](raw) }
+  match r {
+    Ok(m) => {
+      var parts: List[Str] = []
+      for (k, v) in m {
+        parts.push("${k}=${v}")
+      }
+      parts.sort().join(",")
+    }
+    Err(_) => "err"
+  }
+}
+
+/// Typed decode inputs, most with a duplicate key: Go's decoder reads
+/// every member, so a value a later duplicate replaces still fails the
+/// decode when it does not fit, and a replaced value that fits leaves the
+/// last one. The harness's list, or a record of its keys built here.
+fn jf_typed(g: Gen) -> Bytes {
+  if g.chance(3) {
+    return g.pick([
+      "{\"a\": 1, \"a\": 2}", "{\"a\": \"x\", \"a\": 1}", "{\"a\": 1, \"a\": \"x\"}",
+      "{\"a\": 1.5, \"a\": 1}", "{\"b\": 1e400, \"b\": 1}", "{\"b\": 1, \"b\": 1e400}",
+      "{\"s\": 1, \"s\": \"t\"}", "{\"s\": \"t\", \"s\": null}", "{\"a\": null, \"a\": 3}",
+      "{\"a\": 1, \"b\": 2.5, \"s\": \"x\", \"a\": 4}", "{\"z\": \"x\", \"z\": 1, \"a\": 1}",
+      "{\"a\": [1], \"a\": 1}", "{\"a\": {}, \"a\": 1}", "{\"b\": true, \"b\": 0.5}",
+      "{\"a\": 9223372036854775808, \"a\": 1}", "{\"a\": 1, \"b\": 2, \"a\": 3, \"b\": \"q\"}",
+      "{\"\\u0061\": \"x\", \"a\": 1}", "{\"a\": 1}", "{}",
+    ]).bytes()
+  }
+  var b = BytesBuilder.new()
+  b.write_str("{")
+  for i in 0..g.int_in(0, 4) {
+    if i > 0 {
+      b.write_str(",")
+    }
+    // exact keys: derive Json matches a key's case only with
+    // `match: fold` (decision 0550; internal/stdtest/jsonfold_test.go)
+    b.write_str(g.pick(["\"a\"", "\"b\"", "\"s\"", "\"z\"", "\"\\u0061\""]))
+    b.write_str(":")
+    if g.chance(3) {
+      b.write(jf_value(g, 1))
+    } else {
+      b.write_str(g.pick([
+        "1", "2", "-3", "0", "1.5", "1e2", "1e400", "-0", "9223372036854775807",
+        "9223372036854775808", "\"x\"", "\"t\"", "null", "true", "0.5", "[1]", "{}",
+      ]))
+    }
+  }
+  b.write_str("}")
+  b.freeze()
+}
+
+fn jf_pad(n: Int, w: Int) -> Str {
+  let s = "${n}"
+  if s.len() >= w { s } else { "0".repeat(w - s.len()) + s }
+}
+
+/// A JSON string of s (ASCII text with `"`, `\` and newlines escaped).
+fn jf_quote(s: Bytes) -> Bytes {
+  var b = BytesBuilder.new()
+  b.write_str("\"")
+  for i in 0..s.len() {
+    let c = s[i]
+    if c == UInt8(34) || c == UInt8(92) {
+      b.write_str("\\")
+      b.write_byte(c)
+    } else if c == UInt8(10) {
+      b.write_str("\\n")
+    } else {
+      b.write_byte(c)
+    }
+  }
+  b.write_str("\"")
+  b.freeze()
+}
+
+/// A field's text: null, left out (empty), valid, or valid changed the
+/// way a hostile body would (a byte replaced, deleted, inserted, cut).
+fn jf_field(g: Gen, valid: Str, alpha: Str) -> Bytes {
+  let k = g.int_in(0, 7)
+  if k == 0 {
+    return "null".bytes()
+  }
+  if k == 1 {
+    return b""
+  }
+  var v = valid.bytes()
+  if k < 4 && v.len() > 0 {
+    let a = alpha.bytes()
+    let c = Bytes.from_list([a[g.int_in(0, a.len() - 1)]])
+    let m = g.int_in(0, 3)
+    if m == 0 {
+      let i = g.int_in(0, v.len() - 1)
+      v = v[0..i] + c + v[i + 1..v.len()]
+    } else if m == 1 {
+      let i = g.int_in(0, v.len() - 1)
+      v = v[0..i] + v[i + 1..v.len()]
+    } else if m == 2 {
+      let i = g.int_in(0, v.len())
+      v = v[0..i] + c + v[i..v.len()]
+    } else {
+      v = v[0..g.int_in(0, v.len() - 1)]
+    }
+  }
+  jf_quote(v)
+}
+
+/// RFC 3339 text: years past what a Time holds (1678 to 2261, decision
+/// 0364), months, days, hours and seconds just past their ranges, 0 to
+/// 9 fraction digits, offsets up to 23:59. The harness printed Go Times
+/// (1700 to 2200); building the text reaches dates no Time prints.
+fn jf_when(g: Gen) -> Str {
+  let y = if g.chance(10) { g.pick([1, 1677, 1678, 2261, 2262, 9999]) } else { g.int_in(1700, 2200) }
+  let mo = if g.chance(20) { g.pick([0, 13]) } else { g.int_in(1, 12) }
+  let d = if g.chance(8) { g.int_in(29, 32) } else { g.int_in(1, 28) }
+  let h = if g.chance(20) { 24 } else { g.int_in(0, 23) }
+  let mi = g.int_in(0, 59)
+  let s = if g.chance(30) { 60 } else { g.int_in(0, 59) }
+  var t = "${jf_pad(y, 4)}-${jf_pad(mo, 2)}-${jf_pad(d, 2)}T${jf_pad(h, 2)}:${jf_pad(mi, 2)}:${jf_pad(s, 2)}"
+  let f = g.int_in(0, 3)
+  if f > 0 {
+    var frac = ""
+    for _ in 0..g.int_in(1, 9) {
+      frac = frac + "${g.int_in(0, 9)}"
+    }
+    t = t + "." + frac
+  }
+  t + g.pick(["Z", "Z", "+00:00", "+01:00", "-05:00", "+05:30", "-09:30", "+12:45", "+23:59", "-23:59", "+24:00", "-00:60"])
+}
+
+/// Duration text: the harness's fixed list, or 1 to 3 parts of a number
+/// (some at the edge of Int nanoseconds) and a unit.
+fn jf_dur(g: Gen) -> Str {
+  if g.chance(3) {
+    return g.pick([
+      "1.5h", "300ms", "-2h45m", "1us", "2\u{b5}s", "0", "1h1m1.000000001s",
+      "9223372036854775807ns", "9223372036854775808ns", "-9223372036854775808ns",
+      "2562047h47m16.854775807s", "2562048h",
+    ])
+  }
+  var t = g.pick(["", "", "-", "+"])
+  for _ in 0..g.int_in(1, 3) {
+    let n = if g.chance(6) { g.pick([0, 59, 999, 2562047, 2562048, 9223372036]) } else { g.int_in(0, 999999) }
+    t = t + "${n}"
+    if g.chance(4) {
+      t = t + "." + jf_pad(g.int_in(0, 999), g.int_in(1, 3))
+    }
+    // both micro signs Go takes (U+00B5 and U+03BC), and units it refuses
+    t = t + g.pick(["ns", "us", "\u{b5}s", "\u{3bc}s", "ms", "s", "m", "h", "d", "mss", ""])
+  }
+  t
+}
+
+/// A record of a Time, a Bytes and a Duration field, in any order.
+fn jf_fields_text(g: Gen) -> Bytes {
+  let raw = g.bytes(11)
+  let data = if g.chance(6) { base64.encode(raw, enc: base64.Base64.RawStd) } else { base64.encode(raw) }
+  var parts: List[Bytes] = []
+  let fs = [
+    ("when", jf_field(g, jf_when(g), "0123456789:-+ZT.zt ")),
+    ("data", jf_field(g, data, "AZaz09+/=-_\n ")),
+    ("dur", jf_field(g, jf_dur(g), "0123456789.hmsun-+ ")),
+  ]
+  for (k, v) in fs {
+    if v.len() > 0 {
+      parts.push("\"${k}\":".bytes() + v)
+    }
+  }
+  // shuffled: a random rotation, maybe reversed
+  let r = g.int_in(0, 2)
+  var out: List[Bytes] = []
+  for i in 0..parts.len() {
+    out.push(parts[(i + r) % parts.len()])
+  }
+  if g.bool() {
+    out = out.reverse()
+  }
+  var b = BytesBuilder.new()
+  b.write_str("{")
+  for i in 0..out.len() {
+    if i > 0 {
+      b.write_str(",")
+    }
+    b.write(out[i])
+  }
+  b.write_str("}")
+  b.freeze()
+}
+
+struct JfFields {
+  when: Time?
+  data: Bytes?
+  dur: Duration?
+} derive Json
+
+fn jf_fields(raw: Bytes) -> Str {
+  match json.decode[JfFields](raw) {
+    Ok(r) => {
+      let w = match r.when {
+        Some(t) => "${t.unix_nanos()}"
+        None => "none"
+      }
+      let d = match r.data {
+        Some(b) => b.to_hex()
+        None => "none"
+      }
+      let u = match r.dur {
+        Some(x) => "${x.nanos()}"
+        None => "none"
+      }
+      "when=${w}|data=${d}|dur=${u}"
+    }
+    Err(_) => "err"
+  }
+}
+
+test "std/json decodes, compacts and decodes typed records as Go's encoding/json" for g: Gen {
+  reference("json")
+  let k = g.int_in(0, 9)
+  if k < 7 {
+    let s = jf_case(g)
+    g.expect("decode", s, jf_decode(s).bytes().to_hex())
+    match s.to_str() {
+      Some(t) => g.expect("compact", s, jf_compact(t).bytes().to_hex())
+      None => {}
+    }
+  } else if k < 9 {
+    let s = jf_typed(g)
+    g.expect("rec", s, jf_rec(s).bytes().to_hex())
+    g.expect("one", s, jf_one(s).bytes().to_hex())
+    let m = jf_map(s, true)
+    g.expect("map", s, m.bytes().to_hex())
+    // the strict decode differs from Go's rules only at a null
+    let strict = jf_map(s, false)
+    if !s.to_str_lossy().contains("null") && strict != m {
+      fault("strict decode of the map: got ${strict}, decode_go ${m}")
+    }
+  } else {
+    let s = jf_fields_text(g)
+    g.expect("fields", s, jf_fields(s).bytes().to_hex())
   }
 }

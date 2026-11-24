@@ -97,7 +97,7 @@ var harnesses = map[string][]harness{
 	"dns":          {{"TestDnsFuzz", "XO_DNSFUZZ"}},
 	"tls":          {{"TestTlsFuzz", "XO_TLSFUZZ"}, {"std/testing_test.xo", ""}},
 	"sse":          {{"std/sse_test.xo", ""}},
-	"json":         {{"TestJsonFuzz", "XO_JSONFUZZ"}},
+	"json":         {{"std/testing_test.xo", ""}},
 	"otp":          {{"TestOtpFuzz", "XO_OTPFUZZ"}},
 	"jsonrpc":      {{"TestJsonrpcFuzz", "XO_JSONRPCFUZZ"}},
 	"grpc":         {{"TestGrpcFuzz", "XO_GRPCFUZZ"}},

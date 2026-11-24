@@ -933,6 +933,30 @@ long, with hostile values, and keeps what fails.
   equivalent). jpegfuzz_test.go (559 lines) is removed, its seed 1 corpus
   frozen.
 
+  Stage F, json (2026-11-24, task #816): std/testing_test.xo's json test
+  (there, as std/testing reaches std/json through std/http) ports the
+  harness's generator (numbers, strings with escapes, surrogates and
+  hostile UTF-8, white space, nesting to 120 and the hostile depths
+  around 10,000, cut, a byte changed, trailing data), its typed records
+  (a record of three Option fields, one of one, Map[Str, Int]) and its
+  Time, Bytes and Duration record, and asks internal/goref/json (new) for
+  encoding/json's Unmarshal, Compact and typed answers. The typed checks
+  use decode_go, Go's null and missing field rules (decision 0553); the
+  strict decode must agree wherever the text holds no null. Two fixes to
+  the reference came out of the port: an upper case key is left out of
+  the typed keys (exact match is the default, decision 0550, covered by
+  jsonfold_test.go), and the Time range is Int nanoseconds to the
+  nanosecond (decision 0364), not the harness's 1678 to 2261 years,
+  which a 1677-10-01 time fell outside. The duration units gained U+03BC
+  and refused units. Planted bugs (control byte 31 taken in a string, the
+  depth limit two over, a low surrogate's end, `\/` refused, -2^63 - 1
+  read as an Int, an hour of one nanosecond more, U+03BC refused) failed
+  it at cases 2399, 58, 85, 43, 27, 155 and 393 of 3,000; a lone low
+  surrogate's U+FFFD is equivalent (push_rune maps every surrogate). The
+  harness's coverage floors (jfCoverage) have no property test form.
+  jsonfuzz_test.go (737 lines) is removed (runFuzzDir and jfPick moved to
+  fuzzdir_test.go), its seed 1 corpus frozen.
+
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
