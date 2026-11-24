@@ -905,8 +905,8 @@ fn url_host(u: Str) -> (Str, Str)? {
   Some((host, name))
 }
 
-/// gorilla's checkSameOrigin (the host names compared: a Request keeps
-/// no port of its Host field), or an allowed host.
+/// gorilla's checkSameOrigin (the Origin's host and port against the
+/// request's Host, as sent), or an allowed host.
 fn origin_ok(req: http.Request, allowed: List[Str]) -> Bool {
   let origin = req.header_values("Origin")
   if origin.is_empty() {
@@ -919,7 +919,9 @@ fn origin_ok(req: http.Request, allowed: List[Str]) -> Bool {
           return true
         }
       }
-      name.to_lower() == req.url.host.to_lower()
+      // gorilla's equalASCIIFold(u.Host, r.Host): the port counts, so a
+      // page on another port of the same host is refused (b112)
+      host.to_lower() == req.host().to_lower()
     }
     None => false
   }

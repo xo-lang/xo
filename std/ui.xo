@@ -61,6 +61,24 @@ struct UserPart[M, E] {
   init: Str
   step: fn(M, Str, Str) -> (Str, List[E])?
   view: fn(M, Str, url.Values) -> Html
+  // the state's text as it leaves the server: its public encoding, every
+  // `server` field left out (spec/std.md 86, decision 0719)
+  public: fn(Str) -> Str
+}
+
+// v, decoded from what a client sent, as a client's copy holds it:
+// every `server` field at its default (decision 0719), so a client cannot
+// set a value only the server holds (a Msg's, an act's, a room input's).
+fn from_client[T: Json](v: T) -> T ! json.DecodeErr {
+  json.decode_str[T](json.encode_str(v, public: true))
+}
+
+// u (the JSON text of a with_user state) as a client may see it.
+fn (a: App[M, E, sx]) public_user(u: Str) -> Str {
+  match a.user {
+    Some(part) => if u == "" { u } else { (part.public)(u) }
+    None => u
+  }
 }
 
 /// The same App with serve run after update for each Msg the server
@@ -112,12 +130,15 @@ pub fn (a: App[M, E, sx]) with_user[U: Json, UA: Json](init: U, update: fn(M, U,
     init: json.encode_str(init),
     step: fn(m: M, u: Str, ua: Str) -> (Str, List[E])? {
       let cur = json.decode_str[U](u).ok() ?? return None
-      let act = json.decode_str[UA](ua).ok() ?? return None
+      let act = from_client(json.decode_str[UA](ua).ok() ?? return None).ok() ?? return None
       let (next, msgs) = update(m, cur, act)
       Some((json.encode_str(next), msgs))
     },
     view: fn(m: M, u: Str, q: url.Values) -> Html {
       view(m, json.decode_str[U](u).ok() ?? init, q)
+    },
+    public: fn(u: Str) -> Str {
+      json.encode_str(json.decode_str[U](u).ok() ?? init, public: true)
     },
   }
   App{init: a.init, update: a.update, view: a.view, url_view: a.url_view, confirm: a.confirm, user: Some(part), serve: a.serve}
@@ -1472,7 +1493,7 @@ pub fn page[M: Json, E, sx: Effects](app: App[M, E, sx], model: M, ver: Int, tit
   // encode_str does not escape HTML; html_escape writes the JSON's
   // angle brackets and ampersands as escapes, so a model's text cannot
   // end the element.
-  b.write_str(json.html_escape(json.encode_str(PageState{ver: ver, model: model, user: user, uver: uver}, public: true)))
+  b.write_str(json.html_escape(json.encode_str(PageState{ver: ver, model: model, user: app.public_user(user), uver: uver}, public: true)))
   b.write_str("</script>")
   if runtime_src != "" {
     let src = if safe_url(runtime_src) { runtime_src } else { "about:invalid#xo-unsafe" }
@@ -2561,7 +2582,12 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
     if !ct.starts_with("application/json") {
       return http.text(415, "std/ui: sync takes application/json")
     }
-    let up = match req.json[Up[E]]() {
+    let up0 = match req.json[Up[E]]() {
+      Ok(u) => u
+      Err(e) => return http.text(400, "std/ui: bad sync: ${e}")
+    }
+    // a client's Msgs carry no server field values (b111)
+    let up = match from_client(up0) {
       Ok(u) => u
       Err(e) => return http.text(400, "std/ui: bad sync: ${e}")
     }
@@ -2663,12 +2689,12 @@ pub fn (h: Host[M, E, fx, bx, lx, cx, sx]) mount(var r: http.Router, prefix: Str
       None => true
     }
     if up.msgs.is_empty() && user_same && (up.ver == v || (seen != "" && up.seen == seen)) {
-      return public_json(200, Sync{down: down, ver: v, html: "", model: None, same: true, build: build, seen: seen, user: ud})
+      return public_json(200, Sync{down: down, ver: v, html: "", model: None, same: true, build: build, seen: seen, user: ud.map(fn(u) { u with {state: app.public_user(u.state)} })})
     }
     // a wasm client that has its module asks for the model only (view=0):
     // it renders the view itself, so the reply leaves the render out
     let html = if with_model.is_some() && req.query("view") == Some("0") { "" } else { render(app.show(m, up.query, user: ud.map(fn(u) { u.state }))) }
-    public_json(200, Sync{down: down, ver: v, html: html, model: with_model, build: build, seen: seen, user: ud})
+    public_json(200, Sync{down: down, ver: v, html: html, model: with_model, build: build, seen: seen, user: ud.map(fn(u) { u with {state: app.public_user(u.state)} })})
   })
   if !client.is_empty() {
     let gz = h.client_gz
@@ -3691,7 +3717,7 @@ fn serve_room[S: Json, I: Json, fx: Effects](r: Rooms[S, I, fx], conn: websocket
     while true {
       let m = conn.read().ok() ?? break
       let t = m.data.to_str() ?? continue
-      let u = json.decode_str[RoomUp[I]](t).ok() ?? continue
+      let u = from_client(json.decode_str[RoomUp[I]](t).ok() ?? continue).ok() ?? continue
       room.inbox.with(fn(var b) {
         b.events.push(RoomEvent.Input(player: player, input: u.i))
         b.seqs.put(id, u.s)

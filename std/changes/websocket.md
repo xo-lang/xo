@@ -1,5 +1,16 @@
 # std/websocket changes
 
+## 2026-11-24: security: upgrade refuses an Origin on another port of the request's host
+
+- Kind: security
+- Commit: this push
+- Found by: the owner's darwin/amd64 v0.55.1 evaluation, bug b112 (task #866)
+- Go reference: gorilla/websocket v1.5.3 checkSameOrigin (`equalASCIIFold(u.Host, r.Host)`)
+- Behavior difference: the Origin's host and port are compared with the request's Host as sent (`req.host()`, case folded), where host names alone were: a page served from another port of the same host (cookies are not scoped by port) gets 403, as from gorilla. std/ui's live socket and rooms rely on it. `origins` is unchanged
+- Test: std/websocket_test.xo "an Origin on another port of the same host is refused, as gorilla's checkSameOrigin" (port 1 upgraded before, refused after)
+- Timing: none
+- Shipped in: not yet released
+
 ## 2026-11-23: fix: a server's passed deadline is recorded, so such a run replays
 
 - Kind: fix

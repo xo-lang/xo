@@ -39,6 +39,35 @@ test "a websocket client on FakeNet reaches http.server's upgrade route" {
   }
 }
 
+// b112 (task #866, the owner's v0.55.1 evaluation): the Origin check
+// compared host names only, so a page on another port of the same host
+// (cookies are not scoped by port) opened the socket; gorilla v1.5.3
+// compares the Origin's host and port to r.Host and answers 403.
+test "an Origin on another port of the same host is refused, as gorilla's checkSameOrigin" {
+  var r = http.router()
+  r.handle("GET /ws", fn(req) { upgrade(req, echo) })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let srv = http.server(l, r)
+  let addr = srv.addr()
+  let probe = fn(origin: Str) -> Str uses net.dial {
+    match dial(os.net, "ws://${addr}/ws", headers: {"Origin": origin}) {
+      Ok(c) => {
+        c.close().ignore_err("probe")
+        "upgraded"
+      }
+      Err(_) => "refused"
+    }
+  }
+  scope s {
+    s.spawn_background(fn() { srv.serve().or_fault("serve") })
+    expect(probe("http://${addr}")) == "upgraded"
+    expect(probe("http://${addr.to_upper()}")) == "upgraded"
+    expect(probe("http://127.0.0.1:1")) == "refused"
+    expect(probe("http://127.0.0.1")) == "refused"
+    expect(probe("http://evil.example")) == "refused"
+  }
+}
+
 // A raw client: the handshake by hand (the RFC's sample key), then the
 // server's frames as bytes.
 fn raw_open(n: Net, addr: Str, path: Str, extra: Str = "") -> (Conn, Bytes) uses net.dial {

@@ -129,8 +129,9 @@ fn is_upgrade(req: http.Request) -> Bool
 /// The response that upgrades req to a WebSocket and runs f with it (the
 /// connection closes when f returns), as gorilla's Upgrader: GET,
 /// `Connection: upgrade`, `Upgrade: websocket`, `Sec-WebSocket-Version:
-/// 13`, a key of 16 bytes, and an `Origin` whose host is the request's
-/// (or one of origins; `["*"]` allows any); else 400, 405, or 403 with
+/// 13`, a key of 16 bytes, and an `Origin` whose host and port are the
+/// request's Host (or one of origins; `["*"]` allows any); else 400, 405,
+/// or 403 with
 /// the status text. The first of protocols the client offers is the
 /// subprotocol. compress (gorilla's EnableCompression) answers a client's
 /// permessage-deflate offer (RFC 7692) with no context takeover either

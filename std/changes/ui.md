@@ -1,5 +1,16 @@
 # std/ui changes
 
+## 2026-11-24: security: server fields of a with_user state no longer reach the browser, and a client can no longer set a server field
+
+- Kind: security
+- Commit: this push
+- Found by: the owner's darwin/amd64 v0.55.1 evaluation, bugs b110 and b111 (task #866, decision 0719)
+- Go reference: none (std/ui is Xo's; decision 0719's rule)
+- Behavior difference: the page's `xo-state` and each sync's `user.state` carry the with_user state's public encoding (every `server` field left out), where the full JSON went out; the server's copy still keeps them. A sync's Msgs, a user act and a room input are decoded as a client's copy, so a `server` field a client names holds its default: only `Host.apply` sets one
+- Test: std/ui_test.xo "a with_user state's server fields never reach the page or a sync; the server keeps them (b110)" (the page held ZQUSERTOKEN before) and "a client cannot set a server field of a Msg or a user act (b111)" (forged 2 before, 0 after)
+- Timing: one more encode and decode of each client Msg, act and room input, and of the user state on each page and sync
+- Shipped in: not yet released
+
 ## 2026-11-22: feature: a cold start with no network shows the last state the server confirmed
 
 - Kind: feature

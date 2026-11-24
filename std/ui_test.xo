@@ -2660,3 +2660,83 @@ test "std/ui renders views nested to the hostile depths" {
     expect(render(v) == testing.hostile_nest("<b>", "", d) + "x" + testing.hostile_nest("", "</b>", d)) == true
   }
 }
+
+// ---- hostile clients and server fields (task #866, owner's v0.55.1
+// evaluation b110 and b111, decision 0719) ----
+
+struct SxDraft {
+  text: Str
+  server token: Str = ""
+} derive Eq, Json, Debug
+
+struct SxTag {
+  name: Str
+  server trusted: Bool = false
+} derive Eq, Json, Debug
+
+enum SxAct {
+  Set(text: Str)
+  Mark(t: SxTag)
+} derive Eq, Json, Debug
+
+struct SxM {
+  forged: Int
+} derive Eq, Json, Debug
+
+enum SxE {
+  Tag(t: SxTag)
+} derive Eq, Json, Debug
+
+fn sx_step(m: SxM, d: SxDraft, a: SxAct) -> (SxDraft, List[SxE]) {
+  match a {
+    Set(t) => (d with {text: t}, [])
+    // the act's tag goes on as a shared Msg, which serve reads
+    Mark(t) => (d with {text: "marked"}, [SxE.Tag(t: t)])
+  }
+}
+
+fn sx_serve(m: SxM, e: SxE) -> SxM uses server {
+  match e {
+    Tag(t) => if t.trusted { SxM{forged: m.forged + 1} } else { m }
+  }
+}
+
+fn sx_app() -> App[SxM, SxE, server] uses server {
+  app(SxM{forged: 0}, fn(m: SxM, e: SxE) { m }, fn(m: SxM) { text("") }).with_user(SxDraft{text: "", token: "ZQUSERTOKEN"}, sx_step, fn(m: SxM, d: SxDraft, q: url.Values) { text(d.text) }).with_server(sx_serve)
+}
+
+fn sx_sync(r: http.Router, body: Str) -> http.Response {
+  r.call(http.new_request("POST", "/_xo/sync", headers: {"Content-Type": "application/json"}, body: body.bytes()))
+}
+
+// b110: with_user's state went out with plain json.encode, so its server
+// fields reached the principal in the page and in every sync.
+test "a with_user state's server fields never reach the page or a sync; the server keeps them (b110)" {
+  let h = host(sx_app(), auth: Some(fn(_req: http.Request) -> Str? { Some("alice") }))
+  var r = http.router()
+  h.mount(r)
+  let page = r.call(http.new_request("GET", "/")).text() ?? ""
+  expect(page.contains("ZQUSERTOKEN")) == false
+  let s = sx_sync(r, "{\"client\":\"c1\",\"ver\":0,\"msgs\":[],\"user\":{\"ver\":0,\"msgs\":[{\"seq\":1,\"msg\":\"{\\\"Set\\\":{\\\"text\\\":\\\"hi\\\"}}\"}]}}")
+  expect(s.status) == 200
+  let body = s.text() ?? ""
+  expect(body.contains("ZQUSERTOKEN")) == false
+  expect(body.contains("\\\"text\\\":\\\"hi\\\"")) == true
+  // the server's copy keeps the field across the act
+  expect(h.user_state("alice").0.contains("ZQUSERTOKEN")) == true
+}
+
+// b111: a client's sync was decoded with the full decoder, so a Msg (or a
+// user act) naming a server field's key set it.
+test "a client cannot set a server field of a Msg or a user act (b111)" {
+  let h = host(sx_app(), auth: Some(fn(_req: http.Request) -> Str? { Some("alice") }))
+  var r = http.router()
+  h.mount(r)
+  let s = sx_sync(r, "{\"client\":\"c1\",\"ver\":0,\"msgs\":[{\"seq\":1,\"msg\":{\"Tag\":{\"t\":{\"name\":\"x\",\"trusted\":true}}}}],\"user\":{\"ver\":0,\"msgs\":[{\"seq\":1,\"msg\":\"{\\\"Mark\\\":{\\\"t\\\":{\\\"name\\\":\\\"x\\\",\\\"trusted\\\":true}}}\"}]}}")
+  expect(s.status) == 200
+  expect((s.text() ?? "").contains("marked")) == true
+  expect(h.model().forged) == 0
+  // the server's own Msgs still set it
+  h.apply(SxE.Tag(t: SxTag{name: "y", trusted: true}))
+  expect(h.model().forged) == 1
+}

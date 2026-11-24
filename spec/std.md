@@ -8951,9 +8951,11 @@ pub fn dial(net: Net, url: Str, headers: Map[Str, Str] = {}, protocols: List[Str
   websocket` tokens (else 400), GET (405), `Sec-WebSocket-Version: 13`
   (400), the `Origin` (403), and a key of 16 bytes in base64 (400); a
   refusal is the status text with `Sec-Websocket-Version: 13`. The
-  `Origin` passes when absent, when its host name is the request's
-  (`req.url.host`; ports are not compared, a Request keeps none), or when
-  `origins` lists its host (with or without the port) or `"*"`. The
+  `Origin` passes when absent, when its host and port are the request's
+  Host as sent (`req.host()`, ASCII case folded, gorilla's
+  `equalASCIIFold(u.Host, r.Host)`: a page on another port of the same
+  host is refused), or when `origins` lists its host (with or without the
+  port) or `"*"`. The
   subprotocol is the first of `protocols` that the client offers.
 - An accepted upgrade is a 101 response that hands the connection over
   (std.md 4.3): the server writes gorilla's 101 (with
@@ -12719,7 +12721,12 @@ pub fn room_view(last: Bytes, frame: Bytes) -> (Int, Int, Bytes)?
   live pushes, replayed Msgs, event attributes and predict carry the
   public encoding (`json.encode(v, public: true)`, every server field
   left out at every depth; a client decodes it with the defaults), and
-  the store keeps the full encoding. update and view are pure, so they
+  the store keeps the full encoding. A `with_user` state goes out the same
+  way (the page's state and each sync's), while the server's copy keeps
+  its server fields across acts. What a client sends (a sync's Msgs, a
+  user act, a room input) is read as a client's copy: a server field it
+  names is left at its default, so only the server's own Msgs (`apply`)
+  set one. update and view are pure, so they
   cannot read or write a server field; `with_server(serve)` runs
   `serve(model, msg)` after update for each Msg the server applies
   (receive, apply, compaction and replay alike), never in a client or
