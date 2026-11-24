@@ -271,7 +271,7 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
   // several names: each one's answer or error, in order; exit 1 when one
   // failed
   var batch_failed = false
-  let out = match cmd {
+  var out = match cmd {
     "def" => s.agent_def(os, a.target, false)
     "doc" => s.agent_def(os, a.target, true)
     "refs" if !a.more.is_empty() => {
@@ -290,6 +290,36 @@ pub fn run_agent(os: Os, cmd: Str, args: List[Str]) -> Int uses (stdio, fs, env)
     "refs" => s.agent_refs(os, a.target)
     "type" => s.agent_type(os, a.target)
     _ => s.agent_symbols(os, dir, a.pub_only, if a.file.is_empty() { "" } else { abs_of(cwd, a.file) }, a.module)
+  }
+  // a bare name the program does not declare but std modules do (task
+  // #834: `encode`, std/base32's and std/base64's): check again with
+  // those modules loaded and answer with every declaration, each with
+  // its module and file
+  if (cmd is "def" | "doc" | "refs") && a.more.is_empty() && position_of(a.target).is_none() {
+    if let Err(e) = out {
+      if e.starts_with("no declaration named ") {
+        var extra = preload
+        for p in semantic.std_modules_declaring(os, std, a.target) {
+          if !extra.contains(p) {
+            extra.push(p)
+          }
+        }
+        if extra.len() > preload.len() {
+          if let Ok(s1) = agent_session_named(os, dir, std, extra, a.testdata, words, decls_only, named) {
+            var s2 = s1
+            let again = match cmd {
+              "def" => s2.agent_def(os, a.target, false)
+              "doc" => s2.agent_def(os, a.target, true)
+              _ => s2.agent_refs_each(os, a.target)
+            }
+            if again.is_ok() {
+              s = s2
+              out = again
+            }
+          }
+        }
+      }
+    }
   }
   // the modules left out of a root's check, named
   var shown: List[Str] = []
@@ -1169,7 +1199,24 @@ fn (var s: Session) agent_refs(os: Os, target: Str) -> J ! Str {
     }
     return Err("${target} names ${founds.len()} declarations: give Type.member or a position (${encode(jarr(names), false)})")
   }
-  let tg = founds[0].tg
+  s.refs_of(target, founds[0])
+}
+
+/// `xo refs NAME` for a bare name several std modules declare (task #834):
+/// each declaration's references, as `results` (the shape of `xo refs A
+/// B`), rather than the error that asks for Type.member.
+fn (var s: Session) agent_refs_each(os: Os, target: Str) -> J ! Str {
+  let founds = s.targets(os, target)?
+  var rs: List[J] = []
+  for f in founds {
+    rs.push(s.refs_of(target, f)?)
+  }
+  Ok(jobj(["results"], [jarr(rs)]))
+}
+
+fn (var s: Session) refs_of(target: Str, found: Found) -> J ! Str {
+  let founds = [found]
+  let tg = found.tg
   if tg.obj.is_empty() && tg.def_file.is_empty() {
     return Err("${target}: nothing to find references of")
   }

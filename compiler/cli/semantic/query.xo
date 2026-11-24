@@ -345,6 +345,58 @@ pub fn std_suggestions(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.rea
   out
 }
 
+/// The std modules (`std/X`) that declare name at their top level as a
+/// public function, type or constant, for a bare name the program does
+/// not declare (task #834: `encode` is std/base32's and std/base64's,
+/// among others): a scan of each std file's lines, at most 32, so the
+/// lookup loads them and answers with every one. A `use c` module is
+/// left out (its binding may not exist, check.uses_c).
+pub fn std_modules_declaring(os: Os, std_dir: Str, name: Str) -> List[Str] uses fs.read {
+  if name.is_empty() || std_dir.is_empty() || name.contains(".") || name.contains("/") {
+    return []
+  }
+  let entries = match os.fs.read_dir(std_dir) {
+    Ok(es) => es
+    Err(_) => return []
+  }
+  var out: List[Str] = []
+  for fi in entries {
+    if fi.is_dir || !fi.name.ends_with(".xo") || fi.name.ends_with("_test.xo") || fi.name.ends_with("_c.xo") {
+      continue
+    }
+    // xo:allow XO0903 a file it cannot read is left out, as a missing one
+    let b = os.fs.read("${std_dir}/${fi.name}").ok() ?? b""
+    if !check.spells_ident(b, name) || check.uses_c(b) {
+      continue
+    }
+    let src = b.to_str() ?? ""
+    for l in src.split("\n") {
+      if !l.starts_with("pub ") {
+        continue
+      }
+      let t = l.trim_prefix("pub ")
+      var found = false
+      for kw in ["fn ", "struct ", "enum ", "type ", "const ", "trait "] {
+        if t.starts_with(kw) {
+          let r = t[kw.len()..]
+          if r.starts_with(name) {
+            let rest = r[name.len()..]
+            found = rest.is_empty() || rest.starts_with("(") || rest.starts_with("[") || rest.starts_with(" ") || rest.starts_with(":") || rest.starts_with("{")
+          }
+        }
+      }
+      if found {
+        out.push("std/${fi.name.trim_suffix(".xo")}")
+        break
+      }
+    }
+    if out.len() >= 32 {
+      break
+    }
+  }
+  out
+}
+
 /// The std declaration files: $XO_STD, else lib/xo/std of a release
 /// layout beside the binary Env.program names (check.std_dir).
 fn std_dir_of(os: Os) -> Str uses env, fs.read {

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (`xo def`, `xo doc`, `xo refs`; task #834): a bare name the program does not declare but std modules do (`encode`: std/base32, std/base64 and others) is answered with every std declaration, each with its module and file, instead of "no declaration named encode; did you mean ..." with exit 1. `MODULE.NAME` (`base64.encode`) still names one.
 - Fixed (WebAssembly; task #821): a lone task that polls `task.is_canceled()` in a loop now sees its `task.with_timeout` deadline pass; before, wasm ran its timers only when a task yielded to another, so such a loop spun for ever. `task.is_canceled()` also only reports now, as on the native backends: on wasm it started unwinding the task, so the next cancellation point (a file read, an http body read) never got to return `Err(Canceled)`.
 - Fixed (std/png; task #816): an RGBA64 image with a channel larger than its alpha (not a valid premultiplied color) no longer makes `encode` fault, and `Image.at` no longer carries into the next channel; both keep Go's low bits (uint16 when encoding, uint8 in `At`'s NRGBA), as image/png does.
 - Fixed (std/timego; task #816): `parse` names a zone offset's hour, minute or second out of range even when the sign before it is bad (`x2500` with layout `-0700`), as Go's `time.Parse` does; it said "expected time zone offset".
