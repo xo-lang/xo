@@ -48,3 +48,17 @@ passes. The wrapper now ends with `run "$@"; exit $?` (lease_share_test.sh
 checks the last line). stdproven-offload.sh now fails a run that returns rc
 0 with no evidence file (every kind except hash writes one;
 stdproven_offload_test.sh mode noev).
+
+Observed 2026-11-24 (task #822): two more runs from that window passed
+on the host's rc alone. Gate l738-an unpublished commit printed "repo: FAIL" and
+FAIL-FAST and was recorded as a pass, and ev788fzrg-3 printed "stdproven
+batch: rc=1 ... region" and was recorded as a pass too. #812's evidence
+file check did not catch the second one, because the batch's other
+modules returned their files. Both started before #812's install and
+ended after the first audit, which skipped runs still going. Fix: a rc 0
+run is also read for the failures its own lines name
+(scripts/lead/verdict.sh). offload-gate.sh fails a gate with a `STEP:
+FAIL`, FAIL-FAST or unknown step line before GATE-DONE, or with no
+GATE-DONE at all, and stdproven-offload.sh fails a run with a nonzero
+`stdproven batch|par: rc=` line. To audit, read every log from the
+window by its end time, not its start time.
