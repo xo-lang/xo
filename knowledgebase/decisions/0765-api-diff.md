@@ -1,0 +1,100 @@
+# 0765: xo api-diff, a module's surface and body change since a revision
+
+Status: Proposed (xw-1, 2026-11-24, task #818; design for review, nothing
+built). Asked for by the owner on 2026-11-23 (agent survey item 5).
+
+## Context
+
+Two checks need to know whether a module's code changed in a way that
+matters, and both now guess from line diffs:
+
+- Std evidence currency (decision 0760 as amended, xw ask #335):
+  `scripts/stdcov -release` calls a module's evidence current while none
+  of its own code changed since the evidence commit. release_own.go
+  counts `git diff -w -U0` lines that are not blank or `//` comments. A
+  `///` doc edit, a moved declaration, a reflowed signature or a
+  renamed local all count as code. Classifying #789 to #791 took hand
+  stripping of such diffs.
+- The std/changes rule (decision 0276) wants an entry for a user
+  visible change. Nothing tells an agent whether a diff touched the
+  public surface (needs an entry, maybe a CHANGELOG Breaking line) or
+  only bodies (a fix or perf entry) or neither (docs, formatting).
+
+The compiler already has the pieces: `parser.parse_file` gives each
+top level declaration with its span, `pub` marks what is exported (spec/core.md:
+"Exported names are marked with `pub`, not by capitalization"), and
+compiler/xo/since.xo (decision 0701) already hashes declarations at a git
+revision against the work tree for `xo test --since`.
+
+## Decision
+
+1. `xo api-diff MODULE REV [REV2]` compares MODULE at the git revision
+   REV with REV2 (default: the work tree). MODULE is a std module
+   (`std/json`, its own files as `xo test --std-module` and stdcov
+   count them: MODULE.xo, its directory, native/MODULE.xo and
+   native/MODULE_native.xo, never `_test.xo` or testdata) or a module
+   directory with an xo.mod (every `.xo` file below it but tests).
+2. Each top level declaration is keyed by kind and name (a method by
+   its receiver type too). For each key on either side it reports:
+   - surface: the declaration is `pub` on either side and its
+     signature differs: added, removed, `pub` gained or lost, a
+     changed function signature (parameters, result, `uses`, generic
+     bounds), a struct's `pub` fields, an enum's variants (an added
+     variant of a `pub open enum` is marked additive, decision 0567),
+     an interface's methods, a type alias target, a `pub const`'s type
+     or value;
+   - behavioral: the signature is the same but the token stream of
+     the body differs;
+   - nothing: the token streams are equal.
+   Token streams come from compiler/lexer with comments (`//`, `///`,
+   `/* */`) and whitespace dropped, so docs, formatting and moving a
+   declaration within or between the module's files are no change. A
+   private declaration is only ever behavioral (its change reaches the
+   surface only through `pub` code, which is then reported itself).
+3. Output: one line per changed declaration, `surface KIND NAME: WHAT`
+   or `body KIND NAME`, sorted by file and name; `--json` gives
+   `{module, rev, rev2, surface: [...], body: [...]}` with each entry's
+   old and new signature text. Exit 0: no change; 1: behavioral only;
+   2: a surface change; 3: a usage or git error (a revision or module
+   that does not exist), the error on stderr.
+4. Consumers, each in its own task after this is built:
+   - stdcov's own code bar uses `xo api-diff std/M EVIDENCE_COMMIT HEAD`
+     exit 0 for "unchanged" in place of codeLines, so a doc edit no
+     longer makes evidence stale;
+   - TestStdChecks (or pushq's std check) asks for a std/changes entry
+     when api-diff of a pushed std module exits 1 or 2 against the
+     merge base, and a CHANGELOG line when it exits 2 with a removal
+     or a changed signature.
+5. Proof before it replaces codeLines: rerun the #789 to #791
+   classification (82 modules with real changes since their evidence on
+   06c3521b21) with api-diff and list each module where the two
+   disagree, with the reason, in the task's note.
+
+## Consequences
+
+- Evidence goes stale only on token changes to a module's own code, so
+  comment and doc work stops forcing evidence reruns.
+- A renamed private helper with the same body still counts as a body
+  change (two keys change). A rename map is out of scope; the result
+  errs toward "changed", which is the safe side for both consumers.
+- Token equality is not semantic equality: a change in a used std
+  module or in the compiler can change behavior with no token change.
+  0760's closure rule (every used module itself Proven) still covers the
+  first; compiler changes stay outside what evidence currency checks.
+- Signature comparison needs parsed types, not text, so two spellings
+  of one signature (a reflowed parameter list) compare equal; the parser
+  gives them, no checker run is needed, and api-diff stays fast (two
+  parses of one module).
+
+## Alternatives
+
+- Keep line diffs and widen the strip list (`///`, block comments):
+  still counts moves and reflows, and cannot tell surface from body.
+- Hash each declaration's text (since.xo's DeclSum): counts doc and
+  whitespace edits as changes; api-diff reuses its git and parse
+  plumbing but compares tokens.
+- Compare `xo doc` output for the surface: doc text changes would look
+  like surface changes, and bodies are not covered.
+- A checker based diff (resolved types, so an alias rename is seen as
+  equal): slower and needs both revisions to type check; parsed
+  signatures are enough for the two consumers.
