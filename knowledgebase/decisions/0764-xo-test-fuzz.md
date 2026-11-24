@@ -331,6 +331,18 @@ long, with hostile values, and keeps what fails.
   four, a fraction's trailing zeros kept, a day checked against 31 only,
   hour 12 without the modulo, a 1 digit day needing 2) failed it at
   cases 4, 7, 5383, 151 and 2.
+
+  Stage E, trace (2026-11-24, task #816): std/trace_test.xo's target
+  drives a Ring and a Recorder with a scripted clock and random source
+  (draws all zero, zero at the ends, short and long; clocks that go
+  back; caps from -1 to 7; ends twice and changes after an end) against
+  an Xo model of the module's docs and OpenTelemetry Go's rules, and
+  checks each span's JSON keys and its decode back. tracefuzz_test.go
+  (646 lines) and its Xo side scripts/tracediff are removed; it had no
+  corpus. Planted model bugs (no second draw for an all zero id, a span
+  of exactly min left out, an attribute key appended instead of
+  replaced, Ok not final, an end before the start kept) failed it at
+  cases 12, 1, 58, 58 and 94.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -372,7 +384,7 @@ counts in its own row above):
 | taskfuzz | 305 | Xo | a scheduler model | E (done) |
 | timefuzz | 346 | Xo | calendar arithmetic model | E (done) |
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
-| tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E |
+| tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E (done) |
 | uniclassfuzz | 300 | Xo | Unicode tables already in std | E (done) |
 | tomlfuzz | 510 | data | the official toml-test suite is data: its cases become corpus files, no Go program | E |
 | adler32fuzz | 230 | Go ref | Go package encoding, encoding/binary, hash/adler32 | D (proof) |

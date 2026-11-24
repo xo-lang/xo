@@ -13,6 +13,5 @@ jpegfuzz_test.go
 otlpfuzz_test.go
 rsafuzz_test.go
 tlsfuzz_test.go
-tracefuzz_test.go
 udpfuzz_test.go
 x509fuzz_test.go

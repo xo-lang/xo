@@ -1,4 +1,5 @@
 use std/json
+use std/testing
 test "a Span that sets none of the OpenTelemetry fields reads and writes as before" {
   let s = Span{id: "r1", name: "request", start_ms: 5, micros: 7, status: 200}
   let text = json.encode_str(s)
@@ -81,4 +82,291 @@ test "a ring past its cap keeps the newest spans, newest first, through many wra
   expect(r.spans(Duration.from_nanos(2000), 0).map(fn(s: Span) -> Str { s.id })) == ["s9", "s7"]
   r.record("t", "w", t0, Duration.from_nanos(1000))
   expect(r.spans(Duration.from_nanos(0), 0).map(fn(s: Span) -> Str { s.id })) == ["t", "s9", "s8"]
+}
+
+// std/trace against an Xo model of its documented behaviour, as a
+// property test (decision 0764 stage E; was internal/stdtest
+// TestTraceFuzz). std/trace has no Go counterpart, so the model is its
+// doc comments and OpenTelemetry Go's rules: a Ring keeps the last cap
+// spans (cap at least 1) and spans gives them newest first, at most n (all
+// for n <= 0) at least min long; a Recorder's span takes its trace and
+// span ids from the random source (the trace id's 16 bytes then the span
+// id's 8 for a new trace, 8 for a child, as 32 bit words from Rand.int; an
+// id that is all zero is drawn once more, and all zero again gives
+// 0...01), its times from the clock (end never before start);
+// set_attributes replaces a key in place (last value wins); set_status
+// follows OpenTelemetry Go (Unset changes nothing, Ok is final and drops
+// the message, Error keeps its message until an Ok); end records the span
+// once. Each span's JSON has the required fields and exactly the optional
+// ones that are set, and decodes back equal. A scripted clock and random
+// source drive it: draws all zero, zero at the ends, short and long,
+// clocks that go back, negative and zero durations, caps from -1 to 7,
+// ends twice and changes after an end.
+
+struct TrClock {
+  ns: Mutex[Int]
+}
+
+fn (c: TrClock) now() -> Time uses clock { Time.from_unix_nanos(c.ns.with_read(fn(n: Int) -> Int { n })) }
+fn (c: TrClock) sleep(d: Duration) uses clock {}
+fn (c: TrClock) sleep_or_cancel(d: Duration) -> () ! ClockErr uses clock { Ok(()) }
+fn (c: TrClock) since(t: Time) -> Duration uses clock { c.now() - t }
+
+struct TrRand {
+  stream: Mutex[Bytes]
+}
+
+/// The next n bytes of the stream, zero past its end.
+fn (r: TrRand) take(n: Int) -> Bytes {
+  let b = r.stream.with(fn(var s: Bytes) -> Bytes {
+    let m = if s.len() < n { s.len() } else { n }
+    let x = s[0..m]
+    s = s[m..]
+    x
+  })
+  if b.len() >= n { b } else { b + Bytes.zeroed(n - b.len()) }
+}
+
+fn (r: TrRand) int(lo: Int, hi: Int) -> Int uses rand {
+  let b = r.take(4)
+  let w = (Int(b[0]) << 24) | (Int(b[1]) << 16) | (Int(b[2]) << 8) | Int(b[3])
+  lo + w % (hi - lo)
+}
+fn (r: TrRand) float() -> Float uses rand { 0.0 }
+fn (r: TrRand) bool() -> Bool uses rand { false }
+fn (r: TrRand) bytes(n: Int) -> Bytes uses rand { r.take(n) }
+fn (r: TrRand) shuffle[T](xs: List[T]) -> List[T] uses rand { xs }
+
+/// The model's state: the ring's spans in order, the clock, the stream, the spans in progress.
+struct TrModel {
+  cap: Int
+  buf: List[Span] = []
+  clock: Int = 0
+  stream: Bytes = b""
+  act: List[Span] = []
+  done: List[Bool] = []
+}
+
+fn (var m: TrModel) push(s: Span) {
+  m.buf.push(s)
+  if m.buf.len() > m.cap {
+    m.buf = m.buf[m.buf.len() - m.cap..]
+  }
+}
+
+fn (m: TrModel) spans(min_ns: Int, n: Int) -> List[Span] {
+  var out: List[Span] = []
+  var i = m.buf.len() - 1
+  while i >= 0 {
+    if m.buf[i].micros * 1000 >= min_ns {
+      out.push(m.buf[i])
+      if n > 0 && out.len() >= n {
+        break
+      }
+    }
+    i -= 1
+  }
+  out
+}
+
+/// n bytes of the stream as hex; all zero is drawn once more, and all zero again gives 0...01.
+fn (var m: TrModel) id(n: Int) -> Str {
+  for _ in 0..2 {
+    let k = if m.stream.len() < n { m.stream.len() } else { n }
+    let b = m.stream[0..k] + Bytes.zeroed(n - k)
+    m.stream = m.stream[k..]
+    for c in b {
+      if c != 0 {
+        return b.to_hex()
+      }
+    }
+  }
+  "0".repeat(2 * n - 1) + "1"
+}
+
+fn tr_name(g: testing.Gen) -> Str { g.pick(["", "request", "db", "x y", "café", "\"q\"", "a\\b", "☃", "<&>", "\t", "long-" + "n".repeat(40)]) }
+
+fn tr_draw(g: testing.Gen) -> Bytes {
+  let n = g.pick([0, 1, 4, 8, 16, 24, 30])
+  let k = g.int_in(0, 4)
+  if k == 0 {
+    return Bytes.zeroed(n)
+  }
+  let b = g.bytes(n) + Bytes.zeroed(n)
+  let r = b[0..n]
+  if k == 1 && n >= 2 {
+    return b"\x00" + r[1..n - 1] + b"\x00"
+  }
+  if k == 1 && n == 1 {
+    return b"\x00"
+  }
+  r
+}
+
+fn tr_kind(k: Int) -> SpanKind { [SpanKind.Unspecified, SpanKind.Internal, SpanKind.Server, SpanKind.Client, SpanKind.Producer, SpanKind.Consumer][k] }
+
+/// The JSON keys a span's text must have: the required ones and the optional ones that are set.
+fn tr_keys(s: Span) -> List[Str] {
+  var ks = ["id", "name", "start_ms", "micros", "status"]
+  let opt = [("trace_id", s.trace_id != ""), ("span_id", s.span_id != ""), ("parent_id", s.parent_id != ""), ("kind", s.kind != None),
+    ("attributes", !s.attributes.is_empty()), ("events", !s.events.is_empty()), ("status_code", s.status_code != None),
+    ("status_message", s.status_message != ""), ("start_ns", s.start_ns != 0), ("end_ns", s.end_ns != 0), ("scope", s.scope != ""),
+    ("scope_version", s.scope_version != ""), ("schema_url", s.schema_url != "")]
+  for (k, set) in opt {
+    if set {
+      ks.push(k)
+    }
+  }
+  ks.sort()
+}
+
+test "std/trace's Ring and Recorder do what their docs say, and spans read back from JSON" for g: testing.Gen {
+  let cap = g.int_in(-1, 7)
+  let clock = TrClock{ns: Mutex[Int].new(0)}
+  let rnd = TrRand{stream: Mutex[Bytes].new(b"")}
+  let rg = ring(cap: cap)
+  let rec = recorder(rg, clock, rnd)
+  var m = TrModel{cap: if cap < 1 { 1 } else { cap }}
+  var acts: List[Active] = []
+  var log = ""
+  var t = g.int_in(0, 2) * 850000000000000000
+  clock.ns.with(fn(var n: Int) { n = t })
+  m.clock = t
+  for _ in 0..g.int_in(5, 64) {
+    let k = g.int_in(0, 19)
+    if k < 3 {
+      let us = if g.chance(8) { -g.int_in(0, 19) } else { g.int_in(0, 2999) }
+      let id = tr_name(g)
+      let name = tr_name(g)
+      let ms = g.int_in(0, 2199023255551)
+      log = log + "rec ${us}\n"
+      rg.record(id, name, Time.from_unix_millis(ms), Duration.from_nanos(us * 1000))
+      m.push(Span{id: id, name: name, start_ms: ms, micros: us, status: 0})
+    } else if k < 5 {
+      let min = g.int_in(-5, 2994)
+      let n = g.int_in(-1, 8)
+      log = log + "spans ${min} ${n}\n"
+      let got = rg.spans(Duration.from_nanos(min * 1000), n)
+      let want = m.spans(min * 1000, n)
+      if !(got == want) {
+        expect("${log}got ${got.debug()}\nwant ${want.debug()}") == ""
+      }
+    } else if k < 7 {
+      t += if g.chance(6) { -g.int_in(0, 999999) } else { g.int_in(0, 4999999) }
+      log = log + "clock ${t}\n"
+      clock.ns.with(fn(var n: Int) { n = t })
+      m.clock = t
+    } else if k < 9 {
+      let b = tr_draw(g)
+      log = log + "rand ${b.to_hex()}\n"
+      rnd.stream.with(fn(var s: Bytes) { s = s + b })
+      m.stream = m.stream + b
+    } else if k < 12 || acts.is_empty() {
+      let name = tr_name(g)
+      let kind = g.int_in(0, 5)
+      let parent: (Str, Str)? = if g.bool() { None } else { Some((g.bytes(16).to_hex(), g.bytes(8).to_hex())) }
+      log = log + "start ${acts.len()} ${parent.debug()} ${kind}\n"
+      let a = rec.start(name, parent: parent, kind: tr_kind(kind))
+      var tid = ""
+      var sid = ""
+      var pid = "root"
+      match parent {
+        Some((pt, ps)) => {
+          tid = pt
+          pid = ps
+          sid = m.id(8)
+        }
+        None => {
+          tid = m.id(16)
+          sid = m.id(8)
+        }
+      }
+      if !(a.ids() == (tid, sid)) {
+        expect("${log}ids ${a.ids().debug()} want ${(tid, sid).debug()}") == ""
+      }
+      acts.push(a)
+      m.act.push(Span{id: tid, name: name, start_ms: m.clock / 1000000, micros: 0, status: 0, trace_id: tid, span_id: sid, parent_id: pid, kind: Some(tr_kind(kind)), start_ns: m.clock, end_ns: m.clock})
+      m.done.push(false)
+    } else {
+      let i = g.int_in(0, acts.len() - 1)
+      var s = m.act[i]
+      if k < 15 {
+        let key = g.pick(["k", "http.method", "a", "é", ""])
+        let v = match g.int_in(0, 3) {
+          0 => AttrValue.Str(tr_name(g))
+          1 => AttrValue.Int(g.int())
+          2 => AttrValue.Bool(g.bool())
+          _ => AttrValue.Float(Float(g.int_in(-1000000, 999999)) / 1000.0)
+        }
+        log = log + "attr ${i} ${key.quote()} ${v.debug()}\n"
+        acts[i].set_attributes([Attr{key: key, value: v}])
+        var attrs = s.attributes
+        var at = -1
+        for (j, o) in attrs.indexed() {
+          if o.key == key {
+            at = j
+          }
+        }
+        if at >= 0 {
+          attrs[at] = Attr{key: key, value: v}
+        } else {
+          attrs.push(Attr{key: key, value: v})
+        }
+        s = s with {attributes: attrs}
+      } else if k < 16 {
+        let name = tr_name(g)
+        log = log + "event ${i}\n"
+        acts[i].add_event(name)
+        var evs = s.events
+        evs.push(Event{name: name, time_ns: m.clock})
+        s = s with {events: evs}
+      } else if k < 18 {
+        let code = g.int_in(0, 2)
+        let msg = tr_name(g)
+        log = log + "status ${i} ${code} ${msg.quote()}\n"
+        acts[i].set_status([StatusCode.Unset, StatusCode.Ok, StatusCode.Error][code], message: msg)
+        if s.status_code != Some(StatusCode.Ok) {
+          if code == 1 {
+            s = s with {status_code: Some(StatusCode.Ok), status_message: ""}
+          } else if code == 2 {
+            s = s with {status_code: Some(StatusCode.Error), status_message: msg}
+          }
+        }
+      } else {
+        log = log + "end ${i}\n"
+        acts[i].end()
+        if !m.done[i] {
+          m.done[i] = true
+          let end = if m.clock < s.start_ns { s.start_ns } else { m.clock }
+          s = s with {end_ns: end, micros: (end - s.start_ns) / 1000}
+          m.push(s)
+        }
+      }
+      m.act[i] = s
+    }
+  }
+  let got = rg.spans(Duration.from_nanos(0), 0)
+  if !(got == m.spans(0, 0)) {
+    expect("${log}spans 0 0: got ${got.debug()}\nwant ${m.spans(0, 0).debug()}") == ""
+  }
+  for s in got {
+    let j = json.encode_str(s)
+    var keys: List[Str] = []
+    match json.parse_value(j) {
+      Ok(json.Value.Object(fields)) => {
+        for (k, _) in fields {
+          keys.push(k)
+        }
+      }
+      _ => {}
+    }
+    keys = keys.sort()
+    if !(keys == tr_keys(s)) {
+      expect("${j}: keys ${keys.debug()} want ${tr_keys(s).debug()}") == ""
+    }
+    let back = json.decode_str[Span](j)
+    if !(back == Ok(s)) {
+      expect("${j}: decoded back as ${back.debug()}") == ""
+    }
+  }
 }
