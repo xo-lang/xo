@@ -70,6 +70,9 @@ struct XKernels {
   scoresm: Int
   attend8m: Int
   qkvnormm: Int
+  scores4m: Int
+  ssoftm: Int
+  attend3m: Int
   attend: Int
   xattend8: Int
   rms1: Int
@@ -651,6 +654,9 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     scoresm: mk_kernel(src, "xscoresm")?,
     attend8m: mk_kernel(src, "xattend8m")?,
     qkvnormm: mk_kernel(src, "xqkvnormm")?,
+    scores4m: mk_kernel(src, "xscores4m")?,
+    ssoftm: mk_kernel(src, "xssoftm")?,
+    attend3m: mk_kernel(src, "xattend3m")?,
     attend: mk_kernel(src, "xattend")?,
     xattend8: mk_kernel(src, "xattend8")?,
     rms1: mk_kernel(src, "rms1")?,
@@ -1479,6 +1485,8 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       }
       if m.nop / 1000 % 2 == 1 {
         // (a probe: no scores)
+      } else if multi {
+        run(ks.scores4m, [m.q, ly.keys, m.sc], n * m.heads * ((seen + 31) / 32), attn + rp)
       } else if m.grp {
         run(ks.scoresg, [m.q, ly.keys, m.sc], n * ly.kvh * ((seen + 31) / 32), attn)
       } else if m.sl > 1 {
@@ -1489,6 +1497,8 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         run(ks.scores, [m.q, ly.keys, m.sc], n * m.heads * seen, attn)
       }
       if m.nop / 2000 % 2 == 1 {
+      } else if multi {
+        let _r = mg.xg_add(ks.ssoftm, view_of([m.sc]), 256, n * m.heads, 256, view_of(attn + rp))
       } else if m.ss8 {
         let _r = mg.xg_add(ks.xssoft, view_of([m.sc]), 256, n * m.heads, 256, view_of(attn))
       } else {
@@ -1497,7 +1507,9 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       var t0 = 0
       while t0 < n && m.nop / 4000 % 2 == 0 {
         let g = if n - t0 < grp { n - t0 } else { grp }
-        if m.grp {
+        if multi {
+          run(ks.attend3m, [m.sc, ly.values, m.part], g * m.heads * chunks, attn + [u(chunks), u(m.per), u(t0 * m.heads)] + rp)
+        } else if m.grp {
           run(ks.attend3g, [m.sc, ly.values, m.part], g * ly.kvh * chunks, attn + [u(chunks), u(m.per), u(t0 * m.heads)])
         } else {
           run(ks.attend3, [m.sc, ly.values, m.part], g * m.heads * chunks, attn + [u(chunks), u(m.per), u(t0 * m.heads)])

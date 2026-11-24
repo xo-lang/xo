@@ -651,7 +651,7 @@ fn main(os: Os) {
     return
   }
   if (args.get(0) ?? "") == "moemulti" {
-    match xlm_multi_check(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "4") ?? 4, Int.parse(args.get(3) ?? "50") ?? 50) {
+    match xlm_multi_check(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "4") ?? 4, Int.parse(args.get(3) ?? "50") ?? 50, Int.parse(args.get(4) ?? "0") ?? 0, Int.parse(args.get(5) ?? "0") ?? 0, Int.parse(args.get(6) ?? "1") ?? 1) {
       Ok(_) => {}
       Err(e) => os.stdio.println("moemulti: ${e}")
     }

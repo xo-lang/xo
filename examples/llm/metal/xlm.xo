@@ -324,40 +324,155 @@ fn (n: XLm) key() -> Int {
   key
 }
 
-// The conversations' next positions as one batch (task #902): a row a
-// conversation, each with its own slot and position (moe.xo's rows).
-// Only where every conversation holds keys and none is at the position
-// the attention changes kernels at (the short path's kernels have the
-// rows' forms); nothing otherwise, and the caller steps each.
-fn (n: XLm) multi_batch(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
-  let none: List[Int] = []
+// How many of toks a batch for this conversation runs (ahead's rules:
+// the certain token alone without guesses, at most 32, none past the
+// cache's end or across the position the attention changes kernels at).
+fn (n: XLm) ahead_k(toks: List[Int], c: Cache) -> Int {
+  var k = toks.len()
+  if c.keys.is_empty() || k == 0 || c.len >= n.m.max_pos {
+    return 0
+  }
+  if !n.guess {
+    k = 1
+  }
+  if k > 32 {
+    k = 32
+  }
+  if c.len + k > n.m.max_pos {
+    k = n.m.max_pos - c.len
+  }
+  let edge = n.m.rows_from - 1 - c.len
+  if n.m.rows_from > 0 && edge > 0 && k > edge {
+    k = edge
+  }
+  k
+}
+
+// Conversations' next positions as one batch (tasks #902, #904): a row
+// a position, each with its own slot and position (moe.xo's rows); a
+// conversation's rows are its certain token and the guesses after it,
+// at consecutive positions (ahead_k of them, cut beforehand). The rows
+// must lie on one side of the position the attention changes kernels
+// at (a batch takes one path). Nothing on failure.
+fn (n: XLm) multi_batch(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  let none: List[List[Int]] = []
   var rows: List[Int] = []
+  var flat: List[Int] = []
   var last = 0
-  for c in caches {
-    if c.keys.is_empty() || c.len < 1 || c.len + 2 > n.m.rows_from || c.len >= n.m.max_pos {
+  var short = 0
+  for (i, c) in caches.indexed() {
+    let k = toks[i].len()
+    if c.keys.is_empty() || c.len < 1 || k < 1 || c.len + k > n.m.max_pos {
       return (none, caches)
     }
-    rows.push(c.keys[0])
-    rows.push(c.len)
-    if c.len > last {
-      last = c.len
+    if c.len + k + 1 <= n.m.rows_from {
+      short = short + 1
+    } else if c.len + 1 < n.m.rows_from {
+      return (none, caches)
     }
+    for (j, t) in toks[i].indexed() {
+      rows.push(c.keys[0])
+      rows.push(c.len + j)
+      flat.push(t)
+    }
+    if c.len + k - 1 > last {
+      last = c.len + k - 1
+    }
+  }
+  if short != 0 && short != caches.len() {
+    return (none, caches)
   }
   n.bind(0)
   var m = n.m
   m.rows = rows
-  let (picks, _) = moe_runp(m, toks, last, true)
-  if picks.len() != toks.len() {
+  let (picks, _) = moe_runp(m, flat, last, true)
+  if picks.len() != flat.len() {
     return (none, caches)
   }
   n.lastn.with(fn(var k) {
-    k = toks.len()
+    k = flat.len()
   })
+  var outs: List[List[Int]] = []
+  var next: List[Cache] = []
+  var at = 0
+  for (i, c) in caches.indexed() {
+    let k = toks[i].len()
+    outs.push(picks[at..at + k])
+    at = at + k
+    next.push(Cache{keys: c.keys, values: [], len: c.len + k})
+  }
+  (outs, next)
+}
+
+// multi_batch for conversations on both sides of that position: the
+// short ones and the long ones a batch each where there are XO_MOE_MULTI
+// of them and at most 16 rows (more rows a batch gain nothing over a
+// batch a conversation, s420), a batch each conversation otherwise.
+// Nothing where a conversation holds no keys yet or a batch fails.
+fn (n: XLm) multi_groups(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  let none: List[List[Int]] = []
+  var si: List[Int] = []
+  var li: List[Int] = []
+  var cut: List[List[Int]] = []
+  for (i, c) in caches.indexed() {
+    let k = n.ahead_k(toks[i], c)
+    if k < 1 || c.len < 1 {
+      return (none, caches)
+    }
+    cut.push(toks[i][0..k])
+    if c.len + k + 1 <= n.m.rows_from {
+      si.push(i)
+    } else {
+      li.push(i)
+    }
+  }
+  var outs: List[List[Int]] = []
   var next: List[Cache] = []
   for c in caches {
-    next.push(Cache{keys: c.keys, values: [], len: c.len + 1})
+    outs.push([])
+    next.push(c)
   }
-  (picks, next)
+  for g in [si, li] {
+    var total = 0
+    for i in g {
+      total = total + cut[i].len()
+    }
+    if g.len() >= n.mfrom && total <= 16 {
+      var gt: List[List[Int]] = []
+      var gc: List[Cache] = []
+      for i in g {
+        gt.push(cut[i])
+        gc.push(caches[i])
+      }
+      let (o, c2) = n.multi_batch(gt, gc)
+      if o.is_empty() {
+        return (none, caches)
+      }
+      for (j, i) in g.indexed() {
+        outs[i] = o[j]
+        next[i] = c2[j]
+      }
+    } else {
+      for i in g {
+        if cut[i].len() == 1 && toks[i].len() == 1 {
+          let (o, c2) = n.read(cut[i], caches[i])
+          if o < 0 {
+            return (none, caches)
+          }
+          outs[i] = [o]
+          next[i] = c2
+        } else {
+          let (o, c2) = n.ahead(toks[i], caches[i])
+          if o.is_empty() {
+            return (none, caches)
+          }
+          outs[i] = o
+          next[i] = c2
+        }
+      }
+    }
+  }
+  (outs, next)
 }
 
 fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
@@ -370,10 +485,18 @@ fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cach
     return ([t], [c])
   }
   n.settle()
-  if n.mfrom > 1 && toks.len() >= n.mfrom && toks.len() <= 32 {
-    let (o, c) = n.multi_batch(toks, caches)
+  if n.mfrom > 1 && toks.len() >= n.mfrom {
+    var each: List[List[Int]] = []
+    for t in toks {
+      each.push([t])
+    }
+    let (o, c) = n.multi_groups(each, caches)
     if !o.is_empty() {
-      return (o, c)
+      var flat: List[Int] = []
+      for x in o {
+        flat.push(x[0])
+      }
+      return (flat, c)
     }
   }
   var outs: List[Int] = []
@@ -422,24 +545,12 @@ fn (n: XLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
 
 fn (n: XLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
   n.settle()
-  // (no conversation with guesses to run: their certain tokens as one
-  // batch, multi_batch)
-  if n.mfrom > 1 && toks.len() >= n.mfrom && toks.len() <= 32 {
-    var one: List[Int] = []
-    for t in toks {
-      if t.len() == 1 {
-        one.push(t[0])
-      }
-    }
-    if one.len() == toks.len() {
-      let (o, c) = n.multi_batch(one, caches)
-      if !o.is_empty() {
-        var each: List[List[Int]] = []
-        for x in o {
-          each.push([x])
-        }
-        return (each, c)
-      }
+  // (four or more conversations: their rows as a batch a side of the
+  // position the attention changes kernels at, multi_groups)
+  if n.mfrom > 1 && toks.len() >= n.mfrom {
+    let (o, c) = n.multi_groups(toks, caches)
+    if !o.is_empty() {
+      return (o, c)
     }
   }
   var outs: List[List[Int]] = []
@@ -529,7 +640,7 @@ fn (n: XLm) room() -> Int { n.m.max_pos }
 // in ROWS other slots from the same prompts, a step each: the picks
 // compared turn by turn and both timed. With XO_MOE_STEP=identical the
 // step's kernels are the batch's and every pick must agree.
-fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int) -> () ! Str {
+fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int, base: Int, spread: Int, per: Int) -> () ! Str {
   var n = load_xlm(os, dir, 2 * rows)?
   var ca: List[Cache] = []
   var cb: List[Cache] = []
@@ -537,7 +648,10 @@ fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int) -> () ! Str {
   var tb: List[Int] = []
   for r in 0..rows {
     var ids: List[Int] = [2]
-    for i in 0..(12 + 7 * r) {
+    // (base 0: short prompts of 12, 19, ... tokens; else base + spread
+    // * r tokens, to put conversations beyond or about the position
+    // the attention changes kernels at)
+    for i in 0..(if base > 0 { base + spread * r } else { 12 + 7 * r }) {
       ids.push([818, 5279, 529, 7001, 563, 9079, 236761, 108, 1018, 669][(i * (r + 3) + r) % 10])
     }
     let (t1, c1) = n.read(ids, Cache{keys: [], values: [], len: 0})
@@ -557,14 +671,48 @@ fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int) -> () ! Str {
   var us_b = 0
   let keep = n.mfrom
   for s in 0..steps {
+    // (per > 1: each conversation's token and per - 1 made up guesses
+    // after it, through multi_ahead; the last pick is the next turn's)
+    var la: List[List[Int]] = []
+    var lb: List[List[Int]] = []
+    for r in 0..rows {
+      var xa = [ta[r]]
+      var xb = [tb[r]]
+      for j in 1..per {
+        xa.push([108, 818, 5279, 529][(s + r + j) % 4])
+        xb.push([108, 818, 5279, 529][(s + r + j) % 4])
+      }
+      la.push(xa)
+      lb.push(xb)
+    }
     n.mfrom = 2
     let t0 = os.clock.now()
-    let (oa, na) = n.multi(ta, ca)
+    let (pa, na) = n.multi_ahead(la, ca)
     us_a = us_a + os.clock.since(t0).micros()
     n.mfrom = 0
     let t1 = os.clock.now()
-    let (ob, nb) = n.multi(tb, cb)
+    let (pb, nb) = n.multi_ahead(lb, cb)
     us_b = us_b + os.clock.since(t1).micros()
+    if pa.len() != rows || pb.len() != rows {
+      return Err("a turn gave no picks at step ${s}: ${mg.xg_last_error()}")
+    }
+    var oa: List[Int] = []
+    var ob: List[Int] = []
+    for r in 0..rows {
+      if pa[r].len() != pb[r].len() || na[r].len != nb[r].len {
+        return Err("conversation ${r} ran ${pa[r].len()} rows as a batch and ${pb[r].len()} alone at turn ${s}")
+      }
+      for j in 0..pa[r].len() - 1 {
+        total = total + 1
+        if pa[r][j] == pb[r][j] {
+          agree = agree + 1
+        } else if first < 0 {
+          first = s
+        }
+      }
+      oa.push(pa[r][pa[r].len() - 1])
+      ob.push(pb[r][pb[r].len() - 1])
+    }
     if oa.len() != rows || ob.len() != rows {
       return Err("a turn gave no picks at step ${s}: ${mg.xg_last_error()}")
     }
