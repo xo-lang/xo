@@ -100,7 +100,9 @@ func root(doc string) string {
 			}
 		case xml.CharData:
 			if depth == 0 {
-				if strings.TrimLeft(string(v), " \t\r\n") != "" {
+				// Unmarshal skips text before the root (b86); after it
+				// Go stops reading, where parse_root is xml.parse's error
+				if roots > 0 && strings.TrimLeft(string(v), " \t\r\n") != "" {
 					return "err 0 xml: text outside the root element\x00\x00\x00"
 				}
 				continue

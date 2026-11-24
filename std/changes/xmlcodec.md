@@ -1,5 +1,21 @@
 # std/xmlcodec changes
 
+## 2026-11-24: fix: derive Xml's decode skips text before the root element (b86)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b86 (task #871)
+- Go reference: go1.26 encoding/xml read.go Decoder.DecodeElement (reads tokens to the first StartElement)
+- Test: std/xmlcodec_test.xo "parse_root skips text before the root element, as Go's Unmarshal (b86)" (fails before); the property test against Go (internal/goref/xmlcodec root now skips that text too)
+- Timing: none
+
+`parse_root`, which derive Xml's decoder calls, refused a document with
+text before its root element (`junk<Doc>...</Doc>` was "xml: text outside
+the root element") where Go's Unmarshal skips it; a text with no element
+(`junk`) is now `EOF`, as Go's. Text after the root and a second root are
+still errors, and `xml.parse` itself is unchanged. The frozen corpus row
+and stress evidence row for `text` are `EOF` now.
+
 ## 2026-11-16: fix: character data and comments close the open parents, as Go's Marshal
 
 - Kind: fix

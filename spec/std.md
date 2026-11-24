@@ -7858,7 +7858,9 @@ pub fn decode[T: Xml](text: Str) -> T ! XmlErr                         // Go's U
     (`strconv.ParseInt` and `strconv.ParseFloat`: `parsing "x": invalid
     syntax`, or `value out of range` for an integer or a float that
     overflows); unknown elements
-    and attributes are ignored; a text with no element is `EOF`.
+    and attributes are ignored; text before the root element is skipped,
+    as Unmarshal reads to the first start element; a text with no
+    element is `EOF`.
   - Not as Go: the document is read whole before fields are set, so a
     syntax error anywhere wins over a value error before it, and text
     after the root element is a syntax error where Go stops reading;

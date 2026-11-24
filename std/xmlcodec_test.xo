@@ -523,3 +523,29 @@ test "std/xmlcodec's helpers are Go's encoding/xml and strconv" for g: testing.G
   let f = xc_float(g)
   g.expect("float", "${f.to_bits()}".bytes(), float_text(f).bytes().to_hex())
 }
+
+test "parse_root skips text before the root element, as Go's Unmarshal (b86)" {
+  let r = parse_root("junk<Doc><title>x</title></Doc>") ?? _e => xml.Element{name: nm("error"), attrs: [], children: []}
+  expect(r.name.local) == "Doc"
+  expect((r.child("title") ?? r).text()) == "x"
+  let p = parse_root("<?xml version=\"1.0\"?>junk<!--c-->more &amp; <a k=\"v\">t</a>\n") ?? _e => xml.Element{name: nm("error"), attrs: [], children: []}
+  expect("${p.name.local} ${p.attr("k") ?? ""} ${p.text()}") == "a v t"
+  // no element: Go's EOF
+  for s in ["junk", "", "<!--c--> x "] {
+    match parse_root(s) {
+      Ok(_) => expect("ok") == "EOF"
+      Err(e) => expect(e.msg) == "EOF"
+    }
+  }
+  // after the root it is xml.parse, and xml.parse itself stays strict
+  for (s, want) in [("<a/>junk", "xml: text outside the root element"), ("<a/><b/>", "xml: more than one root element"), ("junk<a>", "XML syntax error on line 1: unexpected EOF")] {
+    match parse_root(s) {
+      Ok(_) => expect("ok") == want
+      Err(e) => expect(e.display()) == want
+    }
+  }
+  match xml.parse("junk<a/>") {
+    Ok(_) => expect("ok") == "xml: text outside the root element"
+    Err(e) => expect(e.msg) == "xml: text outside the root element"
+  }
+}

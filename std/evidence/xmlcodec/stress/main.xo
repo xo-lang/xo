@@ -129,7 +129,7 @@ const ROOT_DOCS: List[(Str, Str, Str, Str, Str)] = [
   ("<r>&bogus;</r>", "err 1 invalid character entity &bogus;", "", "", ""),
   ("<a/><b/>", "err 0 xml: more than one root element", "", "", ""),
   ("<r>text</r>tail", "err 0 xml: text outside the root element", "", "", ""),
-  ("text", "err 0 xml: text outside the root element", "", "", ""),
+  ("text", "err 0 EOF", "", "", ""),
   ("", "err 0 EOF", "", "", ""),
   ("<!-- c -->", "err 0 EOF", "", "", ""),
   ("<?pi x?>", "err 0 EOF", "", "", ""),

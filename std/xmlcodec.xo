@@ -159,13 +159,76 @@ pub fn write_end(var w: Writer, name: Str) {
 /// The text written.
 pub fn written(var w: Writer) -> Str { w.out.freeze() }
 
-/// The root element of text, as Go's Unmarshal finds it: a text with no
-/// element is `EOF`.
+/// The root element of text, as Go's Unmarshal finds it: text before it
+/// is skipped (Unmarshal reads tokens to the first start element, b86 of
+/// the owner's v0.55.1 evaluation), and a text with no element is `EOF`.
+/// After the root element it is xml.parse: text there, or a second root,
+/// is xml.parse's error.
 pub fn parse_root(text: Str) -> xml.Element ! xml.XmlErr {
-  match xml.parse(text) {
-    Ok(e) => e
-    Err(x) => if x.msg == "xml: no root element" { Err(fail("EOF")) } else { Err(x) }
+  // xml.parse's tree, token by token (std/native/xml.xo parse), except
+  // that text before the root is not an error
+  var rd = xml.reader(text)
+  var stack: List[OpenEl] = []
+  var root: xml.Element? = None
+  while let Some(t) = rd.next()? {
+    var node = xml.Node.Text(s: "")
+    match t {
+      xml.Token.Start(name, attrs) => {
+        if stack.is_empty() && root.is_some() {
+          return Err(fail("xml: more than one root element"))
+        }
+        stack.push(OpenEl{name: name, attrs: attrs})
+        continue
+      }
+      xml.Token.End(_) => {
+        let o = stack.pop() ?? OpenEl{name: xml.Name{space: "", local: ""}, attrs: []}
+        let e = xml.Element{name: o.name, attrs: o.attrs, children: o.children}
+        if stack.is_empty() {
+          root = Some(e)
+        } else {
+          var p = stack.pop() ?? o
+          p.children.push(xml.Node.Elem(e: e))
+          stack.push(p)
+        }
+        continue
+      }
+      xml.Token.Text(s) => {
+        if stack.is_empty() {
+          if root.is_some() && !blank_text(s) {
+            return Err(fail("xml: text outside the root element"))
+          }
+          continue
+        }
+        node = xml.Node.Text(s: s)
+      }
+      xml.Token.Comment(s) => node = xml.Node.Comment(s: s)
+      xml.Token.ProcInst(target, inst) => node = xml.Node.ProcInst(target: target, inst: inst)
+      xml.Token.Directive(s) => node = xml.Node.Directive(s: s)
+    }
+    if !stack.is_empty() {
+      var p = stack.pop() ?? OpenEl{name: xml.Name{space: "", local: ""}, attrs: []}
+      p.children.push(node)
+      stack.push(p)
+    }
   }
+  root.or_err(fail("EOF"))
+}
+
+/// An element parse_root has opened: its start and the children so far.
+struct OpenEl {
+  name: xml.Name
+  attrs: List[xml.Attr]
+  children: List[xml.Node] = []
+}
+
+/// Only space, tab, CR, and LF (xml.parse's blank text).
+fn blank_text(s: Str) -> Bool {
+  for c in s.bytes() {
+    if !(c == 32 || c == 9 || c == 13 || c == 10) {
+      return false
+    }
+  }
+  true
 }
 
 /// Go's maxUnmarshalDepth (encoding/xml read.go): an element nested this
