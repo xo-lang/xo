@@ -1035,6 +1035,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
     }
     // EXPERIMENT (task #712): std functions built from source
     c.sep_depth = Int.parse(os.env.get("XO_SEP_DEPTH") ?? "1") ?? 1
+    c.sep_inline = (os.env.get("XO_SEP_INLINE") ?? "") == "1"
     for n in (os.env.get("XO_SEP_BUILD") ?? "").split(",") {
       if !n.trim().is_empty() {
         c.sep_fns.add(n.trim())
@@ -1552,9 +1553,11 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     // default one in the same cache built no std function from source)
     let sep_fns = c.sep_fns
     let sep_depth = c.sep_depth
+    let sep_inline = c.sep_inline
     c = check_program(os, o, true)
     c.sep_fns = sep_fns
     c.sep_depth = sep_depth
+    c.sep_inline = sep_inline
     lo = lower(os, o, c, false, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
     if tests {
       ts = test_infos(c, root, o.wd, o.std, fz)
@@ -3304,6 +3307,28 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
       os.stdio.eprintln("phase std_trees_rebuild (a std body outside the facts: every tree joined, built again)")
       os.stdio.eprintln("std_trees_rebuild first body: ${b0_fn}")
     }
+  }
+  // decision 0762 stage 1: the marked std functions met with their
+  // trees pending, joined, and the front end built again to pull them;
+  // again until no marked tree is left pending, since a pulled body
+  // reaches marked callees of its own (prelude's str_cut_prefix reaches
+  // llrt's scan and raw functions: one round pulled 44 of the text row's
+  // 94 after a default build left std's trees pending, task #813)
+  var rounds = 0
+  while !b.trees_missing && !b.mark_pending.is_empty() && rounds < 16 {
+    rounds = rounds + 1
+    let n = b.mark_pending.len()
+    for fo in b.mark_pending {
+      c.need_tree(fo)
+    }
+    b = fe_cached_build(os, c, root, tests, release, tests && o.real, tgoos, tgoarch, wasm, !wasm && nolibc(os, o, c, tgoos), prof, trace_support_eff(o, release), soft_cpu, heap_guard, o.phases, o.stamps)
+    if o.phases {
+      os.stdio.eprintln("phase sep_inline_rebuild (round ${rounds}: ${n} marked trees joined, built again)")
+    }
+  }
+  if c.sep_inline {
+    // marked functions the last build met with their trees still pending
+    b.fe_stats["sep.mark_left"] = b.mark_pending.len()
   }
   b.imm_rc = o.backend != "llvm"
   b.m.nolibc_start = !wasm && nolibc(os, o, c, tgoos)

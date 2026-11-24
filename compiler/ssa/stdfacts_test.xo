@@ -56,3 +56,41 @@ test "two std facts sets compare: conventions must match, conservative facts are
   let bad = diff_std_facts(want, [StdFact{name: "a", borrowed: [false], faults: false}])
   expect(bad.errors.len()) == 1
 }
+
+test "inline_mark: small bodies are marked, large, many-block and closure bodies are not (decision 0762)" {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let fi = m.new_func("f", [it], [it])
+  var f = m.funcs[fi]
+  for _ in 0..SEP_INLINE_MAX_INSTRS - 1 {
+    let _x = f.add(0, Op.Fault, -1, Aux.None, [])
+  }
+  let n0 = f.blocks[0].instrs.len()
+  expect(n0 <= SEP_INLINE_MAX_INSTRS) == true
+  expect(inline_mark(f)) == b"\x01"
+  // one instruction past the limit
+  var big = f
+  for _ in 0..SEP_INLINE_MAX_INSTRS - n0 + 1 {
+    let _x = big.add(0, Op.Fault, -1, Aux.None, [])
+  }
+  expect(inline_mark(big)) == b""
+  // a closure anywhere
+  var clo = m.funcs[fi]
+  let _c = clo.add(0, Op.Closure, it, Aux.S(s: "g"), [])
+  expect(inline_mark(clo)) == b""
+  // too many blocks
+  var many = m.funcs[fi]
+  for _ in 0..SEP_INLINE_MAX_BLOCKS {
+    let _b = many.new_block()
+  }
+  expect(inline_mark(many)) == b""
+  // exported (a C symbol) or an entry: one strong definition only
+  var ex = m.funcs[fi]
+  ex.export = "main"
+  expect(inline_mark(ex)) == b""
+  var en = m.funcs[fi]
+  en.entry = true
+  expect(inline_mark(en)) == b""
+  // no body: an extern
+  expect(inline_mark(Func{name: "e"})) == b""
+}

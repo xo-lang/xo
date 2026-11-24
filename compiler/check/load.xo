@@ -64,6 +64,10 @@ pub struct Checker {
   /// how deep the callees of a sep_fns function come from source too
   /// (XO_SEP_DEPTH; 1 for the named functions alone)
   pub sep_depth: Int = 1
+  /// decision 0762 stage 1 (XO_SEP_INLINE=1): the std functions std's
+  /// facts mark small (StdFact.inline) are built from source too, at
+  /// depth 1, for the program's inliner
+  pub sep_inline: Bool = false
   pub std_export_key: Str = ""
   pub std_export_in: Bytes = b""
   /// stage 2 piece 2: the fingerprint of std_export_in's header when its
@@ -2503,6 +2507,7 @@ pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
   // function from source)
   v.sep_fns = c.sep_fns
   v.sep_depth = c.sep_depth
+  v.sep_inline = c.sep_inline
   if keep_parse {
     v.parse_cache = c.parse_cache
   }

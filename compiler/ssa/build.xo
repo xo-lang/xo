@@ -217,6 +217,10 @@ pub struct Builder {
   /// the checker's record (trees_lazy, decision 0388 stage 2): the
   /// build is made again with every tree joined (build_program_fe)
   pub trees_missing: Bool = false
+  /// the marked std functions (decision 0762 stage 1) this build met
+  /// with their trees pending: not pulled; the driver joins their trees
+  /// and builds again (compiler/xo lower)
+  pub mark_pending: List[Int] = []
   pub trees_missing_fn: Str = ""
   /// the functions whose own body needs concurrency (set_flag 1, a front
   /// end cache entry's flag), for std's facts (StdFact.conc)
@@ -1954,14 +1958,68 @@ fn (b: Builder) spec_reports() -> Str {
 /// EXPERIMENT (task #712): how deep std function fi and its callees
 /// come from source: XO_SEP_BUILD names it, or a function built from
 /// source called it (sep_pull); 0 for std's object's.
-fn (b: Builder) pull_depth(fi: Int) -> Int {
-  if b.c.sep_fns.is_empty() {
+/// mark: fi is a std function with no substitution, which decision
+/// 0762's marks (XO_SEP_INLINE=1) may pull; never the program's own
+/// function of the same name (its main is std's cmd's "main")
+fn (var b: Builder) pull_depth(fi: Int, mark: Bool) -> Int {
+  if b.c.sep_fns.is_empty() && !b.c.sep_inline {
     return 0
   }
-  if b.c.sep_fns.contains(b.m.funcs[fi].name) {
+  let name = b.m.funcs[fi].name
+  if b.c.sep_fns.contains(name) {
     return b.c.sep_depth
   }
-  b.sep_pull.get(fi) ?? 0
+  let d = b.sep_pull.get(fi) ?? 0
+  // decision 0762 stage 1: a function std's facts mark small, at depth 1
+  if mark && b.c.sep_inline && d == 0 && !b.c.sepcomp_facts.is_empty() {
+    b.read_sep()
+    if let Some(x) = b.sep.get(name) {
+      // not one that needs concurrency: pulling it would build the
+      // whole program again with it on (build_program_fe; the text row's
+      // ssa phase went from 12 to 100 ms, task #813)
+      if !x.inline.is_empty() && x.inline[0] == 1 && !x.conc {
+        return 1
+      }
+    }
+  }
+  d
+}
+
+/// Whether a marked std function may be pulled (decision 0762 stage 1):
+/// not one whose tree std's record left pending, which would build the
+/// whole program again with every tree joined (main.xo lower,
+/// trees_missing; task #813)
+fn (var b: Builder) mark_ok(fo: Int, fi: Int) -> Bool {
+  if b.c.tree_pending.contains(fo) && !b.c.join_in_build {
+    if b.c.sep_inline {
+      b.fe_stats["sep.inline_pending"] = (b.fe_stats.get("sep.inline_pending") ?? 0) + 1
+      b.read_sep()
+      if let Some(x) = b.sep.get(b.m.funcs[fi].name) {
+        if !x.inline.is_empty() && x.inline[0] == 1 && !x.conc && !b.mark_pending.contains(fo) {
+          b.mark_pending.push(fo)
+        }
+      }
+    }
+    return false
+  }
+  true
+}
+
+/// Reads std's facts into b.sep, once.
+fn (var b: Builder) read_sep() {
+  if b.sep_read {
+    return
+  }
+  b.sep_read = true
+  // std's variant for this builder's concurrency (a program that
+  // spawns is built again with it on, build_program_fe)
+  // the lazy checks copy c.objs at their first write (the driver
+  // holds it): before this read, which would otherwise take the
+  // freed block that copy reuses (decision 0448 case (c))
+  b.c.own_objs()
+  for x in decode_std_facts(b.c.read_sepcomp_facts(b.conc)) ?? [] {
+    b.sep[x.name] = x
+  }
 }
 
 fn (var b: Builder) run_job(j: Job) {
@@ -1969,19 +2027,8 @@ fn (var b: Builder) run_job(j: Job) {
   // exports is an extern; its body is std's object's
   if !b.c.sepcomp_facts.is_empty() {
     if let Body(fo, fi, sub) = j {
-      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(fo)].path) && b.pull_depth(fi) == 0 {
-        if !b.sep_read {
-          b.sep_read = true
-          // std's variant for this builder's concurrency (a program that
-          // spawns is built again with it on, build_program_fe)
-          // the lazy checks copy c.objs at their first write (the driver
-          // holds it): before this read, which would otherwise take the
-          // freed block that copy reuses (decision 0448 case (c))
-          b.c.own_objs()
-          for x in decode_std_facts(b.c.read_sepcomp_facts(b.conc)) ?? [] {
-            b.sep[x.name] = x
-          }
-        }
+      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(fo)].path) && b.pull_depth(fi, b.mark_ok(fo, fi)) == 0 {
+        b.read_sep()
         if let Some(x) = b.sep.get(b.m.funcs[fi].name) {
           b.m.mark_extern(fi, x)
           // a std function that needs concurrency: the program is built
@@ -1996,19 +2043,17 @@ fn (var b: Builder) run_job(j: Job) {
   }
   let was_pull = b.cur_pull
   b.cur_pull = 0
-  if let Body(_fo, pfi, _sub) = j {
-    b.cur_pull = b.pull_depth(pfi)
+  if let Body(pfo, pfi, psub) = j {
+    let mark = psub.is_empty() && b.c.mods[b.obj_mod(pfo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(pfo)].path) && b.mark_ok(pfo, pfi)
+    b.cur_pull = b.pull_depth(pfi, mark)
     if b.cur_pull > 0 {
       b.fe_stats["sep.pull"] = (b.fe_stats.get("sep.pull") ?? 0) + 1
+      if mark && b.c.sep_inline && !b.c.sep_fns.contains(b.m.funcs[pfi].name) && (b.sep_pull.get(pfi) ?? 0) == 0 {
+        b.fe_stats["sep.inline"] = (b.fe_stats.get("sep.inline") ?? 0) + 1
+      }
       b.m.pulled.add(b.m.funcs[pfi].name)
       if !b.c.sepcomp_facts.is_empty() {
-        if !b.sep_read {
-          b.sep_read = true
-          b.c.own_objs()
-          for x in decode_std_facts(b.c.read_sepcomp_facts(b.conc)) ?? [] {
-            b.sep[x.name] = x
-          }
-        }
+        b.read_sep()
         if let Some(x) = b.sep.get(b.m.funcs[pfi].name) {
           b.m.pinned[b.m.funcs[pfi].name] = x.without_views(b.m.funcs[pfi].name)
           if x.conc {

@@ -1,8 +1,9 @@
 # 0762: Small std bodies in the std store, inlined across modules with no profile
 
-Status: Proposed (Xo Lang 1, 2026-11-23, task #813; design for the
-owner's review, nothing built). Asked for by the owner on 2026-11-23 after
-decision 0757.
+Status: Accepted (owner, 2026-11-24, ask #374, xw decision #376; stage 1
+opt in, default on only by a later decision against this ADR's limits).
+Proposed by Xo Lang 1, 2026-11-23, task #813; stage 1 built opt in, see
+Progress. Asked for by the owner on 2026-11-23 after decision 0757.
 
 ## Context
 
@@ -82,6 +83,26 @@ of stage 1) on the self build: its wall time against the default xo's.
 Limits for a default: no row slower beyond noise; build time at most 5%
 over the default (build_json, build_http, the self build); xo's `__text`
 at most 2% larger.
+
+## Progress
+
+- Stage 1 (task #813, 2026-11-24), opt in with `XO_SEP_INLINE=1`: std's
+  store marks its small functions and a program's build pulls them from
+  source as 0757's weak copies. The pull runs to a fixed point: a build
+  that followed a default build of the same program (one backend cache)
+  pulled 44 of text cut_prefix's 94 marked callees and left
+  `sep.mark_left` at -1, since the default build's cached facts hid the
+  rest (internal/arm64 TestSepInlineAfterDefaultBuild fails before the
+  fix with 44 against 94 and passes after).
+- First run time row, host 1 (linux/arm64, `xo bench --ab`, 4 rounds,
+  none loaded; ~/xo-lead/notes/xo-lang-1/p813/ab813c.out), text
+  cut_prefix scaled to about 0.7 s, default built first: `XO_SEP_INLINE=1`
+  pulls and inlines 94 of 94 (mark_left 0) and runs at 0.754 of the
+  default (0.699 to 0.796); before the fixed point it was 0.987, within
+  noise. `XO_SEP_PGO=1` with the row's layout is 0.436 (0.409 to 0.444).
+  Binary size: default 3,997,864 bytes, stage 1 3,952,352, PGO 4,003,080.
+- Left before a default: the other rows, build time and `__text` per
+  backend as listed above.
 
 ## Consequences
 

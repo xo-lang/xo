@@ -39,6 +39,38 @@ pub struct StdFact {
 /// The facts of every function of m, after the passes a program's build
 /// runs before the emit: plan is the borrow inference's, and b kept the
 /// unwind facts by name (keep_unwind_names).
+/// Decision 0762 stage 1: the most SSA instructions and blocks of a std
+/// function a separately compiled program builds from source for its
+/// inliner (XO_SEP_INLINE=1), the arm64 inliner's unconditional limits
+/// (compiler/arm64/inline.xo INLINE_MAX_INSTRS, INLINE_MAX_BLOCKS)
+const SEP_INLINE_MAX_INSTRS = 40
+const SEP_INLINE_MAX_BLOCKS = 12
+
+/// StdFact.inline's mark for f: b"\x01" (built from source by a program
+/// with XO_SEP_INLINE=1) when its body is within SEP_INLINE_MAX_INSTRS
+/// and SEP_INLINE_MAX_BLOCKS, makes no closure and is neither exported
+/// nor an entry, else empty.
+pub fn inline_mark(f: Func) -> Bytes {
+  // an exported or entry function keeps its one strong symbol (a copy
+  // of std's C-exported entry defined _main twice, task #813)
+  if f.blocks.is_empty() || f.blocks.len() > SEP_INLINE_MAX_BLOCKS || !f.export.is_empty() || f.entry {
+    return b""
+  }
+  var n = 0
+  for bl in f.blocks {
+    n += bl.instrs.len()
+    if n > SEP_INLINE_MAX_INSTRS {
+      return b""
+    }
+    for i in bl.instrs {
+      if f.values[i].op == Op.Closure {
+        return b""
+      }
+    }
+  }
+  b"\x01"
+}
+
 pub fn std_facts(m: Module, b: Builder, plan: RcPlan) -> List[StdFact] {
   var out: List[StdFact] = []
   for (fi, f) in m.funcs.indexed() {
@@ -46,6 +78,7 @@ pub fn std_facts(m: Module, b: Builder, plan: RcPlan) -> List[StdFact] {
     if !f.blocks.is_empty() {
       x.body = encode_facts(m, body_facts(f, m.types)) ?? b""
       x.known = known_result(f) ?? Aux.None
+      x.inline = inline_mark(f)
     } else if let Some(bf) = m.facts.get(fi) {
       // an undecoded cache hit (decision 0283 B): its body's facts
       x.body = encode_facts(m, bf) ?? b""
