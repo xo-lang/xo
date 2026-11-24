@@ -188,9 +188,10 @@ Costs and how they are held:
   Loop versioning is compiler/arm64/version.xo, the optional pass
   `version_loops`: an inner loop that indexes a second Bytes with the
   first's bounded index is copied under `b.len() >= a.len()`, and the
-  copy's index needs no bounds check (FACT_LE). It is off unless
+  copy's index needs no bounds check (FACT_LE). It was off unless
   `XO_PASSES=+version_loops` (this ADR's `XO_LOOPVEC=1` for stage 1)
-  until its host 1 `--ab` and the full suites; test/codegen/loopversion
+  until its host 1 `--ab` and the full suites (`XO_PASSES=-version_loops`
+  turns it off now); test/codegen/loopversion
   pins the copy's loads, and internal/llvm golden loop_version_bytes
   checks results and the fault position (its output with the pass on
   was the same, run by hand 2026-11-24). Host 1 `xo bench --ab`
@@ -198,6 +199,10 @@ Costs and how they are held:
   with it on): veckern first_diff wall_ms 766.6 to 388.7, B/A 0.507
   (0.506 to 0.508). It turns on by default in its own push, after the
   self build bar (2%) and the arm64 and llvm suites with it on.
+  On by default since 2026-11-24 (task #713): the self build `--ab` on
+  a linux/arm64 offload host, 12 CPUs (ab-host vl-self, 4 rounds, A 7ee4abe378 with it off, B
+  an unpublished commit with it on) is wall_ms 35889 to 36066, B/A 1.005 (0.996 to
+  1.012, within noise), cpu_ms B/A 0.998.
 - Stage 2, 2026-11-24 (Xo Lang 1, task #713): the shared loop analysis
   is compiler/ssa/loopplan.xo, `loop_plans(f, types)`: one plan per
   innermost natural loop (induction variable, step, bound, every

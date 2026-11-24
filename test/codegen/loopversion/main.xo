@@ -1,8 +1,7 @@
 // Codegen patterns (decision 0217, `xo dev codegen`): loop versioning
-// (decision 0758 stage 1, the optional pass version_loops, task #713).
+// (decision 0758 stage 1, the pass version_loops, task #713).
 // An inner loop indexing b with a's index is copied under b.len() >=
 // a.len(): in the copy the two loads have no bounds check between them.
-// passes: +version_loops
 
 fn first_diff(a: Bytes, bs: List[Bytes], rounds: Int) -> Int {
   // arm64: "ldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n\tldrb w[0-9]+, \[x[0-9]+, x[0-9]+\]\n"

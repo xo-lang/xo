@@ -913,7 +913,7 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
   // and indexes another gets a copy under `b.len() >= a.len()`
   // (version.xo), before cse joins the lengths the guard and the loop
   // take
-  if m.goarch == "arm64" && m.passes_on.contains("version_loops") && version_loops(f) {
+  if m.goarch == "arm64" && pass_on(m, "version_loops") && version_loops(f) {
     ch = true
   }
   // an inlined body repeats its caller's arithmetic (j + 1 tested,

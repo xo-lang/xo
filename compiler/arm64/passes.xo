@@ -120,6 +120,10 @@ pub fn passes() -> List[Str] {
     "slp_carry",
     "hoist_consts",
     "hoist_invariants",
+    // version.xo (decision 0758 stage 1): a loop copied under a length
+    // test so an index loses its bounds check; on by default since its
+    // host 1 --ab and the full suites (2026-11-24)
+    "version_loops",
     // isel.xo: blocks only on the way to a fault (fault_only: an inlined
     // bounds message) are laid out and allocated as cold code (task #450)
     "fault_cold",
@@ -167,10 +171,6 @@ pub fn passes() -> List[Str] {
     // accumulators, so their checked adds lose the overflow test; off
     // unless XO_PASSES=+acc_range
     "acc_range",
-    // version.xo (decision 0758 stage 1): a loop copied under a length
-    // test so an index loses its bounds check; off unless
-    // XO_PASSES=+version_loops until its --ab and the full suites
-    "version_loops",
     // vecloop.xo (decision 0758 stage 3): a NEON loop in front of a
     // planned List[Int] reduction; off unless XO_PASSES=+vec_loops until
     // its --ab and the full suites
