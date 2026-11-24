@@ -1,9 +1,10 @@
 # 0764: xo test --fuzz: fuzz targets in Xo, Go references as data, removing the Go fuzz code
 
-Status: Proposed (xo-4c, 2026-11-23, task #816; owner's agent survey
-item 1, notes/lead/survey-2026-11-23/SUMMARY.md; revised 2026-11-23 for
-the owner's amendment: the goal is removing the Go fuzz code). Nothing
-built yet; staged below.
+Status: Accepted (the lead for the owner, who delegated decisions
+overnight, 2026-11-23, xw #368 answering ask #363; proposed by xo-4c,
+task #816; owner's agent survey item 1,
+notes/lead/survey-2026-11-23/SUMMARY.md; revised 2026-11-23 for the
+owner's amendment: the goal is removing the Go fuzz code). Staged below.
 
 ## Context
 
