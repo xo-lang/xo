@@ -417,7 +417,8 @@ func TestFrontCacheInterfaceEdits(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(gen(s.v)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		on, log := build(t, "on", "XO_BACKEND_CACHE=on")
+		// XO_FE_STATS names why a body was not recorded (stderr only)
+		on, log := build(t, "on", "XO_BACKEND_CACHE=on", "XO_FE_STATS=1")
 		off, _ := build(t, "off", "XO_BACKEND_CACHE=off")
 		if !bytes.Equal(on, off) {
 			t.Errorf("%s: the build through the front end cache differs from the build with XO_BACKEND_CACHE=off", s.v.name)
@@ -431,8 +432,18 @@ func TestFrontCacheInterfaceEdits(t *testing.T) {
 		switch s.want {
 		case "all":
 			full = h
-			if h < n-8 {
-				t.Errorf("%s: %d of %d bodies from the cache, want nearly all", s.v.name, h, n)
+			// a body that makes a new generic instance is never recorded
+			// (fecache.xo, skip.gen): gen_a and the runtime's (7 before
+			// 4345e67cc5, 8 after: crashbundle.prune's sort). Those are
+			// by design; any other miss beyond checked's (a contract,
+			// skip.queue) and one more is a lost entry. A fixed n-8 failed
+			// once the runtime grew one such body (task #850).
+			gen := feStat(log, "skip.gen")
+			if gen > 16 {
+				t.Errorf("%s: %d bodies made a new generic instance, want at most 16 (instances no longer found by key?)\n%s", s.v.name, gen, log)
+			}
+			if h < n-gen-2 {
+				t.Errorf("%s: %d of %d bodies from the cache, want at least %d (all but the %d that made a generic instance and 2)\n%s", s.v.name, h, n, n-gen-2, gen, log)
 			}
 		case "some":
 			if h >= full || h < full-8 {
@@ -4379,4 +4390,15 @@ func TestFrontCacheVerifyAcrossPrograms(t *testing.T) {
 			}
 		})
 	}
+}
+
+// feStat reads one XO_FE_STATS counter ("fe NAME N") from a build log; 0
+// when the build printed none.
+func feStat(log, name string) int {
+	m := regexp.MustCompile(`(?m)^fe ` + regexp.QuoteMeta(name) + ` (\d+)$`).FindStringSubmatch(log)
+	if m == nil {
+		return 0
+	}
+	v, _ := strconv.Atoi(m[1])
+	return v
 }
