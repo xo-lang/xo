@@ -702,7 +702,7 @@ pub fn new_checker(fs: Fs, std_dir: Str) -> Checker {
 
 /// Whether std module n's native file has a `use c` line (decision 0534).
 fn (c: Checker) std_uses_c(n: Str) -> Bool uses fs.read {
-  let b = c.fs.read("${c.std_dir}/native/${n}.xo").ok() ?? return false
+  let b = c.read_std("native/${n}.xo") ?? return false
   uses_c(b)
 }
 
@@ -952,7 +952,7 @@ fn (var c: Checker) load_std_tests(m: Int, file: Str) uses fs.read {
     return
   }
   let name = "${file.trim_suffix(".xo").trim_suffix("_c")}_test.xo"
-  if let Some(src) = c.fs.read("${c.std_dir}/${name.trim_prefix("std/")}").ok() {
+  if let Some(src) = c.read_std(name.trim_prefix("std/")) {
     c.parse_into(m, name, src, false)
     c.expand_embeds(m)
   }
@@ -1218,13 +1218,26 @@ fn (c: Checker) prelude_missing() -> Str {
   "std library ${c.std_dir} does not match this xo: its prelude.xo lacks ${lacks.join(", ")} (${hint})"
 }
 
+/// The std file at rel (below std_dir), from the overlay when the
+/// editor holds it open: xo lsp checks an open std file as its module
+/// with the editor's text (task #898).
+fn (c: Checker) read_std(rel: Str) -> Bytes? uses fs.read {
+  let p = "${c.std_dir}/${rel}"
+  if !c.overlay.is_empty() {
+    if let Some(src) = c.overlay.get(c.abs(p)) {
+      return Some(src)
+    }
+  }
+  c.fs.read(p).ok()
+}
+
 /// Loads std/<name>.xo, or returns -1 when there is none.
 fn (var c: Checker) load_std(name: Str) -> Int {
   let path = "std/${name}"
   if let Some(m) = c.mod_index.get(path) {
     return m
   }
-  let src = c.fs.read("${c.std_dir}/${name}.xo").ok() ?? None
+  let src = c.read_std("${name}.xo")
   let data = match src {
     Some(b) => b
     None => return -1
@@ -1253,7 +1266,7 @@ fn (c: Checker) merged_std() -> List[Str] {
 /// The lines of std/NAME but blank ones and `#` comments, trimmed; [] when
 /// it is missing.
 fn (c: Checker) std_list(name: Str) -> List[Str] {
-  let data = c.fs.read("${c.std_dir}/${name}").ok() ?? None
+  let data = c.read_std(name)
   let text = match data {
     Some(b) => b.to_str() ?? ""
     None => return []
@@ -1319,7 +1332,7 @@ fn (var c: Checker) load_impl(path: Str) -> Int {
   if let Some(m) = c.mod_index.get("native/${name}") {
     return m
   }
-  let src = c.fs.read("${c.std_dir}/native/${name}.xo").ok() ?? None
+  let src = c.read_std("native/${name}.xo")
   let data = match src {
     Some(b) => b
     None => return -1
@@ -1354,13 +1367,13 @@ fn (var c: Checker) load_runtime_module(path: Str) -> Int {
   if c.llrt_c.contains(name) || c.llrt_c.contains("all") {
     // the C path of a ported part of the runtime, kept selectable until
     // the Xo one meets the bar (decisions 0180, 0193)
-    src = c.fs.read("${c.std_dir}/${path}_c.xo").ok()
+    src = c.read_std("${path}_c.xo")
     if src.is_some() {
       file = "${path}_c.xo"
     }
   }
   if src.is_none() {
-    src = c.fs.read("${c.std_dir}/${file}").ok()
+    src = c.read_std(file)
   }
   let data = match src {
     Some(b) => b
@@ -1385,7 +1398,7 @@ fn (var c: Checker) load_native_rt(path: Str) -> Int {
   if let Some(m) = c.mod_index.get(path) {
     return m
   }
-  let src = c.fs.read("${c.std_dir}/${path}.xo").ok() ?? None
+  let src = c.read_std("${path}.xo")
   let data = match src {
     Some(b) => b
     None => return -1

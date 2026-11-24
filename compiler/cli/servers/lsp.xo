@@ -660,6 +660,40 @@ fn check_view_walk(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], dirs
   v
 }
 
+/// check_std_view: checks std module m (check.Checker.std_test, as `xo
+/// test --std-module` does: with its test file and implementation) with
+/// the open std files as the overlay, for their diagnostics (task #898).
+/// Requests never read it (check_key: a std file's are answered by ALL),
+/// so it keeps no resolution.
+fn check_std_view(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], m: Str) -> View uses (fs, env) {
+  var v = View{}
+  var c = new_lsp_checker(os, std_dir, wd, overlay, true)
+  c.std_test = m
+  c.runtime_files = true
+  c.view_only = true
+  match c.check_dirs([]) {
+    Ok(_) => {}
+    Err(e) => {
+      v.err = e
+      return v
+    }
+  }
+  for f in c.files {
+    let p = std_abs(std_dir, wd, f.path)
+    v.files[p] = overlay.get(p) ?? f.src
+  }
+  for d in c.diags {
+    v.diags.update(std_abs(std_dir, wd, d.file), [], fn(var l) { l.push(d) })
+  }
+  v
+}
+
+/// The absolute path of a file a std module's check names: `std/...` is
+/// below std_dir, others below wd.
+fn std_abs(std_dir: Str, wd: Str, p: Str) -> Str {
+  if p.starts_with("std/") { "${std_dir}/${p.trim_prefix("std/")}" } else { abs_of(wd, p) }
+}
+
 /// use_view: answer requests from v.
 fn (var s: Session) use_view(v: View) {
   s.dirty = false
@@ -811,6 +845,12 @@ fn (var s: Session) changed(d: Str) {
       s.need[g] = s.gen
     }
   }
+  // a std file changed: every open std module's check reads std
+  if !std_key(s.std_dir, d + "/x.xo").is_empty() {
+    for g in s.std_groups() {
+      s.need[g] = s.gen
+    }
+  }
 }
 
 /// A notification: documents opened, changed, closed, or saved. It
@@ -866,6 +906,17 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
       s.views.remove(d)
       s.need.remove(d)
     }
+    let sg = s.std_groups()
+    var gone: List[Str] = []
+    for (k, _) in s.views {
+      if k.starts_with(STD_VIEW) && !sg.contains(k) {
+        gone.push(k)
+      }
+    }
+    for k in gone {
+      s.views.remove(k)
+      s.need.remove(k)
+    }
     // the file is read from disk again
     s.changed(d)
     return "now"
@@ -873,7 +924,7 @@ fn (var s: Session) notification(os: Os, method: Str, params: J) -> Str uses fs.
     // a file on disk changed: any check may have read it
     s.dirty = true
     s.gen += 1
-    for g in s.groups() {
+    for g in s.groups() + s.std_groups() {
       s.need[g] = s.gen
     }
     return "now"
@@ -1134,6 +1185,9 @@ fn (var s: Session) request(os: Os, method: Str, params: J, has_params: Bool) ->
 /// and requests in std copies).
 const ALL = "*"
 
+/// The view key prefix of an open std module's check (std_groups).
+const STD_VIEW = "std:"
+
 /// A request waiting for the check of key at generation gen or later.
 struct Waiting {
   id: jsonrpc.Id
@@ -1293,6 +1347,19 @@ fn (var s: Session) merge(os: Os) uses (stdio, fs) {
       }
     }
   }
+  // the open std modules' checks: their std files' diagnostics
+  for g in s.std_groups() {
+    if let Some(v) = s.views.get(g) {
+      for (p, l) in v.diags {
+        if !diags.contains(p) {
+          diags[p] = l
+          if let Some(src) = v.files.get(p) {
+            files[p] = src
+          }
+        }
+      }
+    }
+  }
   s.diags = diags
   s.dfiles = files
   s.publish(os)
@@ -1331,6 +1398,13 @@ fn (var s: Session) pump(os: Os, jobs: Chan[Job]) uses (stdio, fs, env) {
       return
     }
   }
+  for g in s.std_groups() {
+    if !s.fresh_view(g, s.need_of(g)) {
+      s.busy = g
+      jobs.send(Job{key: g, gen: s.gen, overlay: s.std_overlay(), dirs: []})
+      return
+    }
+  }
 }
 
 pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str)) -> Int uses (stdio, proc, env, fs, clock) {
@@ -1354,7 +1428,7 @@ pub fn run_lsp(os: Os, ex: Exec, version: Str, args: List[Str], chk: (Str, Str))
         if j.patched {
           events.send(Ev.Patched(Pre{path: j.path, text: j.text, res: patched_check(os, std, wd, j.overlay, j.dirs, j.path)}))
         } else {
-          events.send(Ev.Checked(key: j.key, gen: j.gen, v: if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }))
+          events.send(Ev.Checked(key: j.key, gen: j.gen, v: if j.key == ALL { check_view(os, std, wd, j.overlay, j.dirs, [], true) } else if j.key.starts_with(STD_VIEW) { check_std_view(os, std, wd, j.overlay, j.key.trim_prefix(STD_VIEW)) } else { check_view_cached(os, std, wd, j.overlay, j.dirs, chk) }))
         }
       }
     })

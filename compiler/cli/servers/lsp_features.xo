@@ -71,6 +71,53 @@ fn (s: Session) toolchain_std_key(path: Str) -> Str {
   if k.is_empty() { "" } else { "std/" + k }
 }
 
+/// The std module an open file of the checker's std belongs to, named as
+/// `xo test --std-module` names it (check.Checker.std_test): `std/NAME`
+/// for std/NAME.xo and NAME_test.xo, `native/...` for an implementation
+/// file; "" for any other file, the prelude, or a headless session
+/// (toolchain_std_key). xo lsp checks such a file as that module and
+/// publishes its diagnostics (task #898).
+fn (s: Session) std_module_of(path: Str) -> Str {
+  let k = s.toolchain_std_key(path)
+  if !k.ends_with(".xo") {
+    return ""
+  }
+  var n = k.trim_prefix("std/").trim_suffix(".xo").trim_suffix("_test")
+  if n.starts_with("native/llrt/") {
+    n = n.trim_suffix("_c")
+  } else if n.contains("/") && !n.starts_with("native/") || n.ends_with("/") {
+    return ""
+  }
+  if n == "prelude" || n == "native/prelude" {
+    return ""
+  }
+  if n.starts_with("native/") { n } else { "std/${n}" }
+}
+
+/// The view keys of the std modules of the open std files
+/// (std_module_of), sorted.
+fn (s: Session) std_groups() -> List[Str] {
+  var out: List[Str] = []
+  for (p, _) in s.docs {
+    let m = s.std_module_of(p)
+    if !m.is_empty() && !out.contains(STD_VIEW + m) {
+      out.push(STD_VIEW + m)
+    }
+  }
+  out.sort()
+}
+
+/// The open std files the std modules' checks read (std_module_of).
+fn (s: Session) std_overlay() -> Map[Str, Bytes] {
+  var out: Map[Str, Bytes] = {}
+  for (p, src) in s.docs {
+    if !s.std_module_of(p).is_empty() {
+      out[p] = src
+    }
+  }
+  out
+}
+
 /// The root of the std tree path is in, else "": the nearest directory at
 /// or above path's that holds prelude.xo and VERSION, with no xo.mod in
 /// it or below it on the way (an xo.mod first makes path user code).

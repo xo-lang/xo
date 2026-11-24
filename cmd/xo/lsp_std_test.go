@@ -191,3 +191,88 @@ func splitStdModule(t *testing.T, std string) string {
 	t.Skip("no split std module left")
 	return ""
 }
+
+// TestLSPStdModuleDiagnostics: a file of the checker's own std, open in
+// the editor, is checked as the std module it belongs to (as `xo test
+// --std-module` checks it, with its test file) and its diagnostics are
+// published, so an agent editing std sees its errors (task #898). Before,
+// an open std file was only a std copy: never checked, no diagnostics.
+// The planted error in std/uuid.xo (a merged module, decision 0588) and
+// in the native implementation file of a split module each get a
+// diagnostic on their own line; restoring uuid.xo's text clears its.
+func TestLSPStdModuleDiagnostics(t *testing.T) {
+	t.Parallel()
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := filepath.Join(root, "std")
+	split := splitStdModule(t, std)
+	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspstdmod\nedition preview\n", "main.xo": "fn main(os: Os) {\n  os.stdio.println(\"ok\")\n}\n"})
+	c := startLSP(t, dir)
+	c.request("initialize", map[string]any{"processId": nil, "rootUri": fileURL(dir), "capabilities": map[string]any{}})
+	c.notify("initialized", map[string]any{})
+	bad := "\nfn xw898_bad() -> Int {\n  \"not an int\"\n}\n"
+	type doc struct {
+		uri  string
+		orig string
+		line int
+	}
+	var docs []doc
+	for _, f := range []string{"uuid.xo", filepath.Join("native", split+".xo")} {
+		b, err := os.ReadFile(filepath.Join(std, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b) + bad
+		d := doc{uri: fileURL(filepath.Join(std, f)), orig: string(b), line: strings.Count(string(b), "\n") + 1}
+		docs = append(docs, d)
+		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": d.uri, "languageId": "xo", "version": 1, "text": text}})
+	}
+	last := map[string][]any{}
+	// wait until cond holds of the last diagnostics of each uri
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		timeout := time.After(3 * time.Minute)
+		for !cond() {
+			select {
+			case msg, ok := <-c.msgs:
+				if !ok {
+					t.Fatal("server closed its output")
+				}
+				if msg["method"] != "textDocument/publishDiagnostics" {
+					continue
+				}
+				p, _ := msg["params"].(map[string]any)
+				ds, _ := p["diagnostics"].([]any)
+				last[fmt.Sprint(p["uri"])] = ds
+			case <-timeout:
+				t.Fatalf("%s: timed out; last diagnostics %v", what, last)
+			}
+		}
+	}
+	onLine := func(d doc) bool {
+		for _, x := range last[d.uri] {
+			m, _ := x.(map[string]any)
+			r, _ := m["range"].(map[string]any)
+			s, _ := r["start"].(map[string]any)
+			if l, ok := s["line"].(float64); ok && (int(l) == d.line || int(l) == d.line+1) {
+				return true
+			}
+		}
+		return false
+	}
+	wait("the planted errors", func() bool { return onLine(docs[0]) && onLine(docs[1]) })
+	for _, d := range docs {
+		for _, x := range last[d.uri] {
+			m, _ := x.(map[string]any)
+			r, _ := m["range"].(map[string]any)
+			s, _ := r["start"].(map[string]any)
+			if l, _ := s["line"].(float64); int(l) != d.line && int(l) != d.line+1 {
+				t.Errorf("%s: a diagnostic off the planted lines %d and %d+1: %v", d.uri, d.line, d.line, m)
+			}
+		}
+	}
+	c.notify("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": docs[0].uri, "version": 2}, "contentChanges": []any{map[string]any{"text": docs[0].orig}}})
+	wait("uuid.xo restored", func() bool { d, ok := last[docs[0].uri]; return ok && len(d) == 0 })
+}
