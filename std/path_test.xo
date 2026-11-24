@@ -1,6 +1,8 @@
-// Samples of std/path on the native backends. The full differential, on
-// Go's results for every input of Go's path tests and seeded random
-// paths, is internal/stdtest/testdata/corpus/path (every backend).
+// Samples of std/path on the native backends. Go's results for every
+// input of Go's path tests and the frozen seeded random paths are
+// internal/stdtest/testdata/corpus/path and corpus/pathfuzz (every backend).
+
+use std/testing
 
 test "path samples" {
   expect(clean("a//b/../c/") == "a/c")
@@ -29,4 +31,323 @@ test "path samples" {
     Err(_) => true
   }
   expect(bad)
+}
+
+// The differential, as a property test (decision 0764 stage E; was
+// internal/stdtest TestPathFuzz). The model below is Go's documented rules
+// written by components and by a set of pattern positions, not std/path's
+// port of Go's scans: Clean's four rules, Split, Dir, Base, Ext, IsAbs,
+// Join, filepath.Rel and IsLocal on Unix, and Match's syntax (a bad pattern
+// is an error whatever the name; `*` never crosses `/`; `?` and a class
+// read one UTF-8 sequence, a bad byte as U+FFFD; `*` steps by bytes).
+
+fn m_sub(p: Str, a: Int, b: Int) -> Str {
+  match p.bytes()[a..b].to_str() {
+    Some(s) => s
+    None => "\u{fffd}"
+  }
+}
+
+fn m_last(p: Str, sep: Str) -> Int {
+  match p.rfind(sep) {
+    Some(i) => i
+    None => -1
+  }
+}
+
+fn m_comps(p: Str) -> List[Str] {
+  var out: List[Str] = []
+  for c in p.split("/") {
+    if c != "" {
+      out.push(c)
+    }
+  }
+  out
+}
+
+fn m_clean(p: Str) -> Str {
+  if p == "" {
+    return "."
+  }
+  let rooted = p.starts_with("/")
+  var st: List[Str] = []
+  for part in m_comps(p) {
+    if part == "." {
+      continue
+    }
+    if part == ".." && st.len() > 0 && st[st.len() - 1] != ".." {
+      let _ = st.pop()
+      continue
+    }
+    if part == ".." && rooted {
+      continue
+    }
+    st.push(part)
+  }
+  let body = st.join("/")
+  if rooted {
+    return "/" + body
+  }
+  if body == "" { "." } else { body }
+}
+
+fn m_split(p: Str) -> (Str, Str) {
+  let i = m_last(p, "/")
+  (m_sub(p, 0, i + 1), m_sub(p, i + 1, p.len()))
+}
+
+fn m_base(p: Str) -> Str {
+  if p == "" {
+    return "."
+  }
+  let cs = m_comps(p)
+  if cs.len() == 0 { "/" } else { cs[cs.len() - 1] }
+}
+
+fn m_dir(p: Str) -> Str {
+  let (d, _) = m_split(p)
+  m_clean(d)
+}
+
+fn m_ext(p: Str) -> Str {
+  let (_, f) = m_split(p)
+  let i = m_last(f, ".")
+  if i < 0 { "" } else { m_sub(f, i, f.len()) }
+}
+
+fn m_join(a: Str, b: Str) -> Str {
+  var es: List[Str] = []
+  for e in [a, b] {
+    if e != "" {
+      es.push(e)
+    }
+  }
+  if es.len() == 0 { "" } else { m_clean(es.join("/")) }
+}
+
+fn m_rel(base: Str, targ: Str) -> Str {
+  let bc0 = m_clean(base)
+  let t = m_clean(targ)
+  if t == bc0 {
+    return "."
+  }
+  let b = if bc0 == "." { "" } else { bc0 }
+  if b.starts_with("/") != t.starts_with("/") {
+    return "err"
+  }
+  let bc = m_comps(b)
+  let tc = m_comps(t)
+  var k = 0
+  while k < bc.len() && k < tc.len() && bc[k] == tc[k] {
+    k += 1
+  }
+  var out: List[Str] = []
+  for i in k..bc.len() {
+    if bc[i] == ".." {
+      return "err"
+    }
+    out.push("..")
+  }
+  for i in k..tc.len() {
+    out.push(tc[i])
+  }
+  m_clean(out.join("/"))
+}
+
+fn m_local(p: Str) -> Bool {
+  if p == "" || p.starts_with("/") {
+    return false
+  }
+  let c = m_clean(p)
+  !(c == ".." || c.starts_with("../"))
+}
+
+// One class character at i (after `\`, any byte): ok, the index after it,
+// its rune. Not ok at the end, at an unescaped `-` or `]`, at a bad UTF-8
+// sequence, or when nothing follows it (the class is never closed).
+fn m_esc(p: Bytes, i: Int) -> (Bool, Int, Int) {
+  if i >= p.len() || p[i] == 45 || p[i] == 93 {
+    return (false, i, 0)
+  }
+  var j = i
+  if p[j] == 92 {
+    j += 1
+    if j >= p.len() {
+      return (false, j, 0)
+    }
+  }
+  let (r, n) = p.decode_rune(j)
+  if (Int(r) == 65533 && n == 1) || j + n >= p.len() {
+    return (false, j, 0)
+  }
+  (true, j + n, Int(r))
+}
+
+// The class at i (p[i] is `[`): ok, the index after its `]`, and whether r
+// is in it.
+fn m_class(p: Bytes, i0: Int, r: Int) -> (Bool, Int, Bool) {
+  var i = i0 + 1
+  var neg = false
+  if i < p.len() && p[i] == 94 {
+    neg = true
+    i += 1
+  }
+  var hit = false
+  var n = 0
+  while !(i < p.len() && p[i] == 93 && n > 0) {
+    let (ok, j, lo) = m_esc(p, i)
+    if !ok {
+      return (false, j, false)
+    }
+    var hi = lo
+    i = j
+    if p[i] == 45 {
+      let (ok2, j2, h) = m_esc(p, i + 1)
+      if !ok2 {
+        return (false, j2, false)
+      }
+      hi = h
+      i = j2
+    }
+    hit = hit || (lo <= r && r <= hi)
+    n += 1
+  }
+  (true, i + 1, hit != neg)
+}
+
+fn m_valid(p: Bytes) -> Bool {
+  var i = 0
+  while i < p.len() {
+    if p[i] == 92 {
+      if i + 1 >= p.len() {
+        return false
+      }
+      i += 2
+    } else if p[i] == 91 {
+      let (ok, j, _) = m_class(p, i, -1)
+      if !ok {
+        return false
+      }
+      i = j
+    } else {
+      i += 1
+    }
+  }
+  true
+}
+
+fn m_match(pattern: Str, name: Str) -> Str {
+  let p = pattern.bytes()
+  if !m_valid(p) {
+    return "err"
+  }
+  let s = name.bytes()
+  let sn = s.len()
+  // cur[k]: the pattern read so far matches s[0..k]
+  var cur = List.filled(sn + 1, false)
+  cur[0] = true
+  var i = 0
+  while i < p.len() {
+    let c = p[i]
+    var next = List.filled(sn + 1, false)
+    var end = i + 1
+    if c == 42 {
+      for k in 0..sn + 1 {
+        if cur[k] {
+          next[k] = true
+          var j = k
+          while j < sn && s[j] != 47 {
+            j += 1
+            next[j] = true
+          }
+        }
+      }
+    } else {
+      if c == 91 {
+        let (_, e, _) = m_class(p, i, -1)
+        end = e
+      } else if c == 92 {
+        end = i + 2
+      }
+      for k in 0..sn {
+        if cur[k] {
+          let (r, n) = s.decode_rune(k)
+          if c == 63 {
+            if s[k] != 47 {
+              next[k + n] = true
+            }
+          } else if c == 91 {
+            let (_, _, hit) = m_class(p, i, Int(r))
+            if hit {
+              next[k + n] = true
+            }
+          } else {
+            let lit = if c == 92 { p[i + 1] } else { c }
+            if s[k] == lit {
+              next[k + 1] = true
+            }
+          }
+        }
+      }
+    }
+    cur = next
+    i = end
+  }
+  if cur[sn] { "true" } else { "false" }
+}
+
+fn pt_pieces() -> List[Str] { ["/", "/", "//", ".", "..", "a", "b", "abc", "x.y", ".z", "a.b.c", "", "日本", "é.go", "-", "a b"] }
+
+fn pt_pat_pieces() -> List[Str] { ["*", "?", "[a-c]", "[^x]", "[]a]", "[", "]", "\\", "\\*", "[a-]", "[-z]", "[\\]]", "^", "[!a]", "**", "[a", "\\"] }
+
+// TestPathFuzz's paths: up to 6 pieces, each then `/` half the time, a
+// third of a pattern's pieces from the pattern syntax, and the hostile
+// `../` nesting (task #352) when the length is 3 mod 17.
+fn pt_path(g: testing.Gen, pattern: Bool) -> Str {
+  var sb = StrBuilder.new()
+  for _ in 0..g.int_in(0, 6) {
+    if pattern && g.chance(3) {
+      sb.write(g.pick(pt_pat_pieces()))
+    } else {
+      sb.write(g.pick(pt_pieces()))
+    }
+    if g.bool() {
+      sb.write("/")
+    }
+  }
+  var s = sb.freeze()
+  if s.len() % 17 == 3 {
+    let ds = testing.hostile_depths()
+    s = s + testing.hostile_nest("../", "", ds[s.len() % ds.len()] / 1000)
+  }
+  s
+}
+
+fn pt_got(a: Str, b: Str) -> Str {
+  let (d, f) = split(a)
+  let r = match rel(a, b) {
+    Some(x) => x
+    None => "err"
+  }
+  let m = match is_match(a, b) {
+    Ok(v) => "${v}"
+    Err(_) => "err"
+  }
+  [clean(a), dir(a), base(a), ext(a), d, f, "${is_abs(a)}", join(a, b), r, "${is_local(a)}", m].join("\u{1}")
+}
+
+fn pt_want(a: Str, b: Str) -> Str {
+  let (d, f) = m_split(a)
+  [m_clean(a), m_dir(a), m_base(a), m_ext(a), d, f, "${a.starts_with("/")}", m_join(a, b), m_rel(a, b), "${m_local(a)}", m_match(a, b)].join("\u{1}")
+}
+
+test "std/path answers as Go's path and path/filepath on Unix" for g: testing.Gen {
+  let pat = g.chance(3)
+  let a = pt_path(g, pat)
+  var b = pt_path(g, false)
+  if pat && g.bool() {
+    // a name the pattern may match: the pattern's literal bytes kept
+    b = a.replace("*", "xx").replace("?", "q").replace("[a-c]", "b").replace("[^x]", "y").replace("\\", "")
+  }
+  expect("${a.quote()} ${b.quote()}: ${pt_got(a, b)}") == "${a.quote()} ${b.quote()}: ${pt_want(a, b)}"
 }

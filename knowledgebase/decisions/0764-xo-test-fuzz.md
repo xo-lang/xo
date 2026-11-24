@@ -240,6 +240,15 @@ long, with hostile values, and keeps what fails.
   saved the failure under the module's testdata/fuzz. A std module's
   saved failures now land in std/testdata/fuzz/NAME, where plain `xo
   test --std-module` replays them.
+  Stage E second batch, path (2026-11-24, task #816): std/path_test.xo's
+  target compares std/path with an Xo model of the documented rules
+  written by components (Clean's four rules, Split, Dir, Base, Ext,
+  Join, filepath.Rel and IsLocal on Unix) and by a set of pattern
+  positions for Match (a bad pattern is an error whatever the name, `*`
+  steps by bytes and never crosses `/`), over pathfuzz's generator;
+  pathfuzz_test.go (179 lines) is removed and its corpus frozen. It
+  caught two planted model bugs (Rel without its `..` check, `*` across
+  `/`) within 50 cases.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -273,7 +282,7 @@ counts in its own row above):
 | float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | E |
 | gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |
 | logfuzz | 329 | Xo | records read back with std/json | E |
-| pathfuzz | 179 | Xo | a model of the documented rules | E |
+| pathfuzz | 179 | Xo | a model of the documented rules | E (done) |
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
 | regionfuzz | 290 | Xo | byte reads via std/binary | E |
 | safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
