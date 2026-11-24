@@ -1,8 +1,8 @@
 // XO_PROF=cpu (decision 0238) takes about XO_PROF_HZ samples per second
 // of CPU on every native target: the program runs itself again with
 // XO_PROF=cpu at 100 Hz, the child spends its CPU in fib on one thread,
-// and the child's sample count is compared with its CPU time (its
-// ProcOutput.usage). Task #646: on a Windows host with thousands of
+// and the child's sample count is compared with the CPU time its profile
+// covered. Task #646: on a Windows host with thousands of
 // threads the sampler's Toolhelp snapshot listed every thread of the
 // system, a tick took about 100 ms, and a run of 350 ms had 2 to 6
 // samples (a ratio near 0.06); the sampler now lists the process's own.
@@ -10,7 +10,11 @@
 // unmeasured; any other target saying so fails (task #636: windows/arm64
 // said so, and passed unmeasured, until its sampler walked arm64 frames).
 // A thread that wakes often but uses little CPU must not raise the rate
-// (task #755).
+// (task #755). The CPU compared is the span the profile ran ("over N ms
+// of CPU" on the child's line), not the child's whole usage: task #787,
+// on a loaded linux/arm64 host the child's start, exit and the profile's
+// own symbolizing at exit, which no sample covers, took the child from
+// about 110 to 220 ms for the same 8 to 10 samples (rate 0.39 and 0.43).
 
 fn fib(n: Int) -> Int {
   if n < 2 {
@@ -74,7 +78,13 @@ fn main(os: Os) ! {
     let head = if at < 0 { "" } else { err[0..at] }
     let words = head.split(" ")
     n += words.last().map(fn(w) { Int.parse(w) ?? 0 }) ?? 0
-    cpu += (out.usage.user + out.usage.system).millis()
+    let o = err.find("(over ") ?? -1
+    let e = err.find(" ms of CPU") ?? -1
+    if o < 0 || e < o {
+      os.stdio.println("child: no CPU span: ${err}")
+      return
+    }
+    cpu += Int.parse(err[o + 6..e]) ?? 0
     if cpu >= 300 {
       break
     }

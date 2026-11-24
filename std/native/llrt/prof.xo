@@ -104,7 +104,15 @@ const R_RUN = 152
 /// past whole periods (WT bytes per pool record), so a sample counts the
 /// periods its thread used since the last one (weight).
 const R_WTS = 160
-const R_SIZE = 168
+/// The process's CPU time when the profile started and the CPU it used
+/// until the profile stopped (cpu_ns), the span its samples stand for: the
+/// line at exit says it (task #787: a child's whole CPU also counts its
+/// start, its exit and the profile's own symbolizing, which no sample
+/// covers). R_CPUBUF is cpu_ns's scratch (32 bytes).
+const R_CPU0 = 168
+const R_CPU = 176
+const R_CPUBUF = 184
+const R_SIZE = 216
 const WT = 32
 
 /// The deepest stack a sample keeps, and a slot's bytes: the frame count,
@@ -306,6 +314,8 @@ fn make_record(hz: Int) -> Int {
   st(r, R_THI, hi)
   st(r, R_HZ, hz)
   st(r, R_T0, sysio.mono_ns())
+  st(r, R_CPU0, cpu_ns(r))
+  st(r, R_CPU, 0)
   r
 }
 
@@ -354,6 +364,8 @@ pub fn profile_begin(hz: Int) -> Int {
     st(r, R_DUR, 0)
     st(r, R_HZ, hz)
     st(r, R_T0, sysio.mono_ns())
+  st(r, R_CPU0, cpu_ns(r))
+  st(r, R_CPU, 0)
   }
   st(r, R_LIVE, 1)
   next_run(r)
@@ -374,7 +386,33 @@ pub fn profile_stop() -> Bool {
   }
   disarm()
   st(r, R_DUR, sysio.mono_ns() - ld(r, R_T0))
+  st(r, R_CPU, cpu_ns(r) - ld(r, R_CPU0))
   true
+}
+
+/// The process's CPU time (user and system) in nanoseconds, 0 where the
+/// system cannot say: clock_gettime's CLOCK_PROCESS_CPUTIME_ID (Linux 2,
+/// FreeBSD's id mapped by linux.clock_gettime, macOS 12) or Windows'
+/// GetProcessTimes, read into the record r's scratch (no allocation).
+fn cpu_ns(r: Int) -> Int {
+  let b = r + R_CPUBUF
+  match target.os {
+    TargetOs.Linux | TargetOs.FreeBSD => {
+      if linux.clock_gettime(2, b) != 0 {
+        return 0
+      }
+      ld(b, 0) * 1000000000 + ld(b, 8)
+    }
+    TargetOs.Darwin => sys_darwin.clock_gettime_nsec_np(12)
+    TargetOs.Windows => {
+      // creation, exit, kernel and user FILETIMEs (100 ns units)
+      if Int(sys_windows.GetProcessTimes(sys_windows.GetCurrentProcess(), b, b + 8, b + 16, b + 24)) == 0 {
+        return 0
+      }
+      (ld(b, 16) + ld(b, 24)) * 100
+    }
+    TargetOs.Wasi => 0
+  }
 }
 
 /// Signal handlers that are inside a sample now: profile_stop's caller
@@ -757,6 +795,7 @@ pub fn finish() {
   // the CPU samples the full buffer dropped, read before build_raw
   let dropped = if rc != 0 { ld(rc, R_LOST) } else { 0 }
   let cap = if rc != 0 { ld(rc, R_CAP) } else { 0 }
+  let cpu = if rc != 0 { ld(rc, R_CPU) } else { 0 }
   let raw = build_raw(rc, rh)
   let nh = raw.nh
   let nc = raw.nc
@@ -783,7 +822,9 @@ pub fn finish() {
     if rh != 0 {
       what = if what.is_empty() { "${nh} heap samples" } else { "${what} and ${nh} heap samples" }
     }
-    stdio.eprint("xo profile: ${what} in ${out} (`xo prof ${out}` writes the pprof files and summaries)", true)
+    // the CPU the samples stand for: XO_PROF_HZ of them a second of it
+    let span = if cpu > 0 { "over ${cpu / 1000000} ms of CPU; " } else { "" }
+    stdio.eprint("xo profile: ${what} in ${out} (${span}`xo prof ${out}` writes the pprof files and summaries)", true)
   }
 }
 
@@ -865,6 +906,7 @@ fn stop_cpu() -> Int {
     disarm()
   }
   st(r, R_DUR, sysio.mono_ns() - ld(r, R_T0))
+  st(r, R_CPU, cpu_ns(r) - ld(r, R_CPU0))
   r
 }
 
