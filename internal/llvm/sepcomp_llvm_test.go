@@ -186,7 +186,8 @@ func TestSepcompLLVM(t *testing.T) {
 	// gave a fault report whose traceback named every frame `?`. The
 	// objects' bytes differ by design (each names its .dwo file in its
 	// cache), so the executable sections and the symbol names are
-	// compared
+	// compared. The first build's objects are also checked for the
+	// bindings a program's link needs (checkStdObjBindings, task #808)
 	t.Run("std objects reproducible", func(t *testing.T) {
 		if runtime.GOOS != "linux" {
 			t.Skip("ELF only: the ThinLTO objects")
@@ -214,6 +215,9 @@ func TestSepcompLLVM(t *testing.T) {
 			for _, o := range objs {
 				rel, _ := filepath.Rel(filepath.Join(cache, "std"), o)
 				sums[i][rel] = elfCodeSum(t, o)
+				if i == 0 {
+					checkStdObjBindings(t, rel, o)
+				}
 			}
 		}
 		if len(sums[0]) != len(sums[1]) {
@@ -348,4 +352,102 @@ func elfCodeSum(t *testing.T, path string) string {
 		fmt.Fprintf(h, "symbol %s\n", s.Name)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil))[:16]
+}
+
+// checkStdObjBindings fails the test for each binding problem of the
+// std object at path (stdObjBindingProblems), at most 20 an object.
+func checkStdObjBindings(t *testing.T, rel, path string) {
+	t.Helper()
+	f, err := elf.Open(path)
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	defer f.Close()
+	syms, err := f.Symbols()
+	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+		t.Fatalf("%s: symbols: %v", path, err)
+	}
+	bad := stdObjBindingProblems(syms)
+	for i, b := range bad {
+		if i == 20 {
+			t.Errorf("%s: %d more", rel, len(bad)-20)
+			break
+		}
+		t.Errorf("%s: %s", rel, b)
+	}
+}
+
+// stdObjBindingProblems lists the defined symbols of one of std's LLVM
+// objects whose binding breaks a program linked against it (task #808,
+// gotchas/llvm-std-objects-roots-and-named-section.md symptoms 5, 7 and
+// 8): a local function or data symbol, which a function a program
+// imports from std through ThinLTO names as a promoted NAME.llvm.HASH
+// that std's object never defines ("undefined hidden symbol"); and a
+// strong definition of a function every program defines for itself too
+// (x.main, generic instances, xo.* support, zero values: split.xo
+// shared_sym), a "duplicate symbol" at the link. Section, file and
+// untyped symbols are not checked.
+func stdObjBindingProblems(syms []elf.Symbol) []string {
+	var bad []string
+	for _, s := range syms {
+		if s.Section == elf.SHN_UNDEF || s.Name == "" {
+			continue
+		}
+		typ, bind := elf.ST_TYPE(s.Info), elf.ST_BIND(s.Info)
+		if typ != elf.STT_FUNC && typ != elf.STT_OBJECT {
+			continue
+		}
+		switch {
+		case bind == elf.STB_LOCAL:
+			bad = append(bad, fmt.Sprintf("%s is local (%s): a program's ThinLTO import names it NAME.llvm.HASH, which no std object defines", s.Name, typ))
+		case bind == elf.STB_GLOBAL && programAlsoDefines(s.Name):
+			bad = append(bad, fmt.Sprintf("%s is a strong definition: a program defines it too (duplicate symbol); weak_odr or weak", s.Name))
+		}
+	}
+	return bad
+}
+
+// programAlsoDefines reports whether the symbol name is one a program's
+// own object defines as well as std's (split.xo shared_sym, and the
+// stdobj stub's x.main).
+func programAlsoDefines(name string) bool {
+	f, ok := strings.CutPrefix(name, "x.")
+	if !ok {
+		return false
+	}
+	return f == "main" || strings.Contains(f, "[") || strings.HasPrefix(f, "xo.") || strings.HasPrefix(f, "zero.") || strings.HasPrefix(f, "zero_val.") || strings.HasSuffix(f, ".value")
+}
+
+// TestStdObjBindingProblems: the check above finds each shape the
+// gotcha's symptoms had, and passes the bindings std's build now writes.
+func TestStdObjBindingProblems(t *testing.T) {
+	sym := func(name string, bind elf.SymBind, typ elf.SymType) elf.Symbol {
+		return elf.Symbol{Name: name, Info: elf.ST_INFO(bind, typ), Section: 1}
+	}
+	cases := []struct {
+		name string
+		s    elf.Symbol
+		bad  bool
+	}{
+		{"private constant (symptom 5)", sym(".rs.6211", elf.STB_LOCAL, elf.STT_OBJECT), true},
+		{"internal helper (symptom 7)", sym("xo.dropp.native.time.Item", elf.STB_LOCAL, elf.STT_FUNC), true},
+		{"strong x.main (symptom 8)", sym("x.main", elf.STB_GLOBAL, elf.STT_FUNC), true},
+		{"strong generic instance (symptom 8)", sym("x.xo.debug[Int]", elf.STB_GLOBAL, elf.STT_FUNC), true},
+		{"strong xo support (symptom 8)", sym("x.xo.neterr", elf.STB_GLOBAL, elf.STT_FUNC), true},
+		{"strong zero value", sym("x.zero_val.time.Time", elf.STB_GLOBAL, elf.STT_FUNC), true},
+		{"strong .value", sym("x.json.Json.value", elf.STB_GLOBAL, elf.STT_FUNC), true},
+		{"weak x.main", sym("x.main", elf.STB_WEAK, elf.STT_FUNC), false},
+		{"weak_odr generic instance", sym("x.xo.debug[Int]", elf.STB_WEAK, elf.STT_FUNC), false},
+		{"hidden std function in its one home", sym("x.prelude.llrt_println", elf.STB_GLOBAL, elf.STT_FUNC), false},
+		{"linkonce_odr constant", sym(".rs.6211", elf.STB_WEAK, elf.STT_OBJECT), false},
+		{"section symbol", sym(".text.x.f", elf.STB_LOCAL, elf.STT_SECTION), false},
+		{"file symbol", sym("std.json.o", elf.STB_LOCAL, elf.STT_FILE), false},
+		{"undefined local", elf.Symbol{Name: "x.main", Info: elf.ST_INFO(elf.STB_GLOBAL, elf.STT_FUNC)}, false},
+	}
+	for _, c := range cases {
+		got := len(stdObjBindingProblems([]elf.Symbol{c.s})) > 0
+		if got != c.bad {
+			t.Errorf("%s: problem %v, want %v", c.name, got, c.bad)
+		}
+	}
 }

@@ -135,3 +135,13 @@ Fix: store_linkage follows the native backends' shared_name rule
 x.main is `weak hidden`, so the program's own wins; the rest stay
 `hidden`. Test: split_test.xo "std's LLVM store keeps the functions a
 program also defines weak (task #773)".
+
+Check (task #808, rule-gap alert 118082: this gotcha was raised 6
+times in 7 days): symptoms 5, 7 and 8 are bindings, and a few programs
+linking proves nothing about them, so TestSepcompLLVM's "std objects
+reproducible" (ELF) reads every std object's symbol table
+(checkStdObjBindings) and fails on a local function or data symbol and
+on a strong definition of a name a program defines too
+(programAlsoDefines, split.xo shared_sym's rule). A new kind of symbol
+std's build writes either follows those bindings or the subtest names
+it. agent-rules.md lists the rule.
