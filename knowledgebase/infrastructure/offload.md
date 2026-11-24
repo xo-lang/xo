@@ -119,7 +119,15 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   for the next 60 minutes (OFF_PRUNE_DRY_MIN) jobs skip the walk unless
   free space fell by 1 GB (OFF_PRUNE_DRY_MB) since, and only files it
   removed count toward a pass's goal
-  (gotchas/offload-prune-unreachable-target-walks-every-job.md).
+  (gotchas/offload-prune-unreachable-target-walks-every-job.md). Since
+  2026-11-23 (#809) no pass removes a file of a cache entry
+  (`~/.cache/xo/NAME/ENTRY`, `~/.cache/NAME/ENTRY`) a running process
+  works in or holds open, nor of a build entry where anything changed
+  within the floor, and every removed path is logged as `TIME PASS PATH`
+  in `~/.cache/xo/prune.log` (OFF_PRUNE_LOG; trimmed past 20,000 lines)
+  (gotchas/go-cache-trim-races-builds.md). The test runs without Docker on
+  a Linux host with `PRUNE_TEST_UNSHARE=1` (a user and mount namespace;
+  case 6 skipped).
   Last verified: 2026-11-16.
   The arm64 container runs 2 jobs at once (OFF_SLOTS=2 in offload.env;
   owner, 2026-10-30): slot 1 is `/work/offload.lock`, slot 2

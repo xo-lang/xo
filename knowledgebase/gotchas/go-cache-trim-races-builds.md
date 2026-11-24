@@ -67,3 +67,19 @@ S + 60 minutes (Go's hourly refresh). OFF_PRUNE_GO_FLOOR_MIN still sets
 a fixed floor. offload-prune_test.sh: a 30 minute go process keeps a 90
 minute file and frees a 200 minute one; with none running, 90 minutes
 goes and 40 minutes stays.
+
+Observed again 2026-11-23 (#804 host-2 trace, task #809), on xo's build
+cache: a split LLVM build at XO_LLVM_JOBS=1 failed with `clang: error: no
+such file or directory: 'prog.13.ll'`. Its 17 modules are written at the
+start and each is read only at its turn, so over an hour the unread ones
+passed the 60 minute floor; another lease's job started with "pruned least
+recently used cache files" from 21 to 39 GB during it. The prune logged no
+paths, so the link is likely, not proven. Fix: lru() skips every file of
+a cache entry a running process works in (/proc/PID/cwd; each module's
+clang runs in its directory) or holds open, and of a `~/.cache/xo/build`
+entry where anything changed within the floor (the build writes each
+object beside its module), and every pass logs each removed path to
+`~/.cache/xo/prune.log`, so the next case is provable.
+offload-prune_test.sh case 7: an old module of a build a process works in
+and one beside a fresh object stay, an idle build's goes, and the log
+names each removed path (9 FAIL on the old script, 0 now, host 2).
