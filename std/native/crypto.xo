@@ -2346,9 +2346,64 @@ fn ecdsa_private_key(alg: crypto.KeyAlg, d: Bytes) -> PrivateKey ! crypto.KeyErr
   }
   let p = nistec.public_key(c, d)
   if p.is_empty() {
-    return Err(key_err("ecdsa: invalid public key encoding"))
+    // Go: ScalarBaseMult takes any scalar, so a multiple of n (0, n, and
+    // for P-521 up to 127 n) is the identity, whose encoding NewPublicKey
+    // refuses; any other d at or above n is bigmod's SetBytes refusal
+    // (task #871 b104)
+    if multiple_of_order(alg, d) {
+      return Err(key_err("ecdsa: invalid public key encoding"))
+    }
+    return Err(key_err("input overflows the modulus"))
   }
   Ok(PrivateKey{kind: alg, rsa: no_rsa(), d: d, public: PublicKey{kind: alg, n: b"", e: 0, key: p}})
+}
+
+/// The curve's order n, big endian as long as a scalar (Go's
+/// fips140/ecdsa p224Order and the others).
+fn ecdsa_order(alg: crypto.KeyAlg) -> Bytes {
+  let h = match alg {
+    EcdsaP224 => "ffffffffffffffffffffffffffff16a2e0b8f03e13dd29455c5c2a3d"
+    EcdsaP256 => "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+    EcdsaP384 => "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+    _ => "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409"
+  }
+  Bytes.from_hex(h) ?? b""
+}
+
+/// True when the scalar d (as long as the order) is k n for some k >= 0
+/// that fits: the scalars whose point is the identity. Variable time, on
+/// a refused key only.
+fn multiple_of_order(alg: crypto.KeyAlg, d: Bytes) -> Bool {
+  let n = ecdsa_order(alg)
+  var acc: List[Int] = []
+  for _ in 0..n.len() {
+    acc.push(0)
+  }
+  while {
+    var same = true
+    for i in 0..n.len() {
+      if acc[i] != Int(d[i]) {
+        same = false
+        break
+      }
+    }
+    if same {
+      return true
+    }
+    // acc += n; a carry out of the top byte ends the multiples
+    var carry = 0
+    var i = n.len() - 1
+    while i >= 0 {
+      let v = acc[i] + Int(n[i]) + carry
+      acc[i] = v & 255
+      carry = v >> 8
+      i -= 1
+    }
+    if carry != 0 {
+      return false
+    }
+  }
+  false
 }
 
 /// Go's ecdsa.ParseUncompressedPublicKey: the 0x04 form first, then the

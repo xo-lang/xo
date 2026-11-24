@@ -2845,6 +2845,26 @@ test "ecdsa_private_key: Go's public points, and sign then verify" {
   }
 }
 
+test "ecdsa_private_key: d above the order is bigmod's overflow, as Go 1.26.11 (b104)" {
+  let go = fn(alg: crypto.KeyAlg, h: Str) -> Str {
+    match crypto.ecdsa_private_key(alg, Bytes.from_hex(h) ?? b"") {
+      Ok(_) => "ok"
+      Err(e) => e.display()
+    }
+  }
+  let p256 = crypto.KeyAlg.EcdsaP256
+  expect(go(p256, "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550")) == "ok"
+  expect(go(p256, "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")) == "ecdsa: invalid public key encoding"
+  expect(go(p256, "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632552")) == "input overflows the modulus"
+  expect(go(p256, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")) == "input overflows the modulus"
+  expect(go(crypto.KeyAlg.EcdsaP384, "ff".repeat(48))) == "input overflows the modulus"
+  expect(go(crypto.KeyAlg.EcdsaP224, "ff".repeat(28))) == "input overflows the modulus"
+  // P-521: 2 n fits 66 bytes and is the identity under Go's ScalarBaseMult
+  expect(go(crypto.KeyAlg.EcdsaP521, "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409")) == "ecdsa: invalid public key encoding"
+  expect(go(crypto.KeyAlg.EcdsaP521, "03fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff4a30d0f077e5f2cd6ff980291ee134ba0776b937113388f5d76df6e3d2270c812")) == "ecdsa: invalid public key encoding"
+  expect(go(crypto.KeyAlg.EcdsaP521, "ff".repeat(66))) == "input overflows the modulus"
+}
+
 test "ecdsa_private_key: Go's refusals" {
   let zero32 = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
   // zero

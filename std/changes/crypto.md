@@ -1,5 +1,20 @@
 # std/crypto changes
 
+## 2026-11-24: fix: an ECDSA scalar above the order gives Go's text (b104)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b104 (task #871)
+- Go reference: Go 1.26.11 crypto/ecdsa parseRawPrivateKey (ScalarBaseMult, then fips140/ecdsa NewPrivateKey: NewPublicKey, then bigmod SetBytes)
+- Test: std/native/crypto_test.xo "ecdsa_private_key: d above the order is bigmod's overflow, as Go 1.26.11 (b104)" (rows checked against Go 1.26.11), failing before
+- Shipped in: not yet released
+
+`ecdsa_private_key` with a scalar above the curve's order (n + 1, 2^256
+- 1) now fails with Go's "input overflows the modulus" instead of
+"ecdsa: invalid public key encoding", which Go gives only for a multiple
+of the order (0, n, and for P-521, whose 66 bytes hold them, 2 n and
+up). The key is refused either way.
+
 ## 2026-11-20: startup: a Go backend program using std/crypto but not std/x509 no longer links Go's crypto/x509
 
 - Kind: perf
