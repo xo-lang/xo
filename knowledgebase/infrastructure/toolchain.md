@@ -4737,7 +4737,17 @@ has its own bundle and laptop log, `~/xo-ci/logs/<commit>-<run>.log`
 (before, two runs at once shared `<commit>.log` and the bundle).
 TestIntelMacTestLock (internal/repotest) runs the script against a fake
 laptop.
-Last verified: 2026-11-21.
+Go tests that drive xo (cmd/xo and the like) on the laptop (task #907,
+2026-11-24): never build xo there. Cross-build it here
+(`bin/xo build --backend=amd64 --target=darwin/amd64 -o KIT/xo
+./compiler/xo` in a worktree of COMMIT), copy only that binary to a new
+directory under `~/xo-ci`, and run CMD as `XO_STD=$PWD/std
+XO_CLI=$PWD/../DIR/xo go test ...`, so the xo checks the laptop
+checkout's own std. The 0.55.0 kit shipped its own std beside the
+binary, so TestXoTestStdModuleNames saw a std file outside xo's std and
+failed. Since 0.56 there is no xo-gobind to ship (decision 0746 stage 2,
+0409e45836). 19 cmd/xo tests ran this way in 267 s at f7a5525c8e.
+Last verified: 2026-11-24.
 
 ## Windows runs (windows/amd64, decisions 0196 and 0197)
 
