@@ -186,3 +186,165 @@ test "std/html escapes and unescapes as Go's html package" for g: testing.Gen {
   g.expect("esc", s.bytes(), escape_string(s).bytes().to_hex())
   g.expect("unesc", s.bytes(), unescape_string(s).bytes().to_hex())
 }
+
+// htmlentfuzz_test.go's text part (decision 0764 stage F, task #816; its
+// lookups are std/htmlent_test.xo's property test, its seed 1 cases the
+// frozen corpus internal/stdtest/testdata/corpus/htmlentfuzz): text full
+// of references (names, or names changed: cut short, a letter's case
+// flipped, a byte added, the ; dropped or added, or random letters; the
+// legacy names without ; followed by letters, digits or =; numeric
+// references in decimal and hex with leading zeros, past 0x10FFFF,
+// surrogates, 0x80 to 0x9F and 0; hostile digit runs), unescaped and
+// escaped as Go's html package. std/htmlent's tables are its own, so the
+// names are every legacy name with and without ;, every two rune name
+// and one in forty of the rest, written out here. (The harness's text cut
+// inside a rune is not ported: a Str is UTF-8.)
+const HE_NAMES: List[Str] = [
+  "AElig", "AMP", "Aacute", "Acirc", "Agrave", "Aring", "Atilde", "Auml",
+  "COPY", "Ccedil", "ETH", "Eacute", "Ecirc", "Egrave", "Euml", "GT",
+  "Iacute", "Icirc", "Igrave", "Iuml", "LT", "Ntilde", "Oacute", "Ocirc",
+  "Ograve", "Oslash", "Otilde", "Ouml", "QUOT", "REG", "THORN", "Uacute",
+  "Ucirc", "Ugrave", "Uuml", "Yacute", "aacute", "acirc", "acute", "aelig",
+  "agrave", "amp", "aring", "atilde", "auml", "brvbar", "ccedil", "cedil",
+  "cent", "copy", "curren", "deg", "divide", "eacute", "ecirc", "egrave",
+  "eth", "euml", "frac12", "frac14", "frac34", "gt", "iacute", "icirc",
+  "iexcl", "igrave", "iquest", "iuml", "laquo", "lt", "macr", "micro",
+  "middot", "nbsp", "not", "ntilde", "oacute", "ocirc", "ograve", "ordf",
+  "ordm", "oslash", "otilde", "ouml", "para", "plusmn", "pound", "quot",
+  "raquo", "reg", "sect", "shy", "sup1", "sup2", "sup3", "szlig", "thorn",
+  "times", "uacute", "ucirc", "ugrave", "uml", "uuml", "yacute", "yen",
+  "yuml", "AElig;", "AMP;", "Aacute;", "Acirc;", "Agrave;", "Aring;",
+  "Atilde;", "Auml;", "COPY;", "Ccedil;", "ETH;", "Eacute;", "Ecirc;",
+  "Egrave;", "Euml;", "GT;", "Iacute;", "Icirc;", "Igrave;", "Iuml;", "LT;",
+  "Ntilde;", "Oacute;", "Ocirc;", "Ograve;", "Oslash;", "Otilde;", "Ouml;",
+  "QUOT;", "REG;", "THORN;", "Uacute;", "Ucirc;", "Ugrave;", "Uuml;",
+  "Yacute;", "aacute;", "acirc;", "acute;", "aelig;", "agrave;", "amp;",
+  "aring;", "atilde;", "auml;", "brvbar;", "ccedil;", "cedil;", "cent;",
+  "copy;", "curren;", "deg;", "divide;", "eacute;", "ecirc;", "egrave;",
+  "eth;", "euml;", "frac12;", "frac14;", "frac34;", "gt;", "iacute;",
+  "icirc;", "iexcl;", "igrave;", "iquest;", "iuml;", "laquo;", "lt;",
+  "macr;", "micro;", "middot;", "nbsp;", "not;", "ntilde;", "oacute;",
+  "ocirc;", "ograve;", "ordf;", "ordm;", "oslash;", "otilde;", "ouml;",
+  "para;", "plusmn;", "pound;", "quot;", "raquo;", "reg;", "sect;", "shy;",
+  "sup1;", "sup2;", "sup3;", "szlig;", "thorn;", "times;", "uacute;",
+  "ucirc;", "ugrave;", "uml;", "uuml;", "yacute;", "yen;", "yuml;",
+  "NotEqualTilde;", "NotGreaterFullEqual;", "NotGreaterGreater;",
+  "NotGreaterSlantEqual;", "NotHumpDownHump;", "NotHumpEqual;",
+  "NotLeftTriangleBar;", "NotLessLess;", "NotLessSlantEqual;",
+  "NotNestedGreaterGreater;", "NotNestedLessLess;", "NotPrecedesEqual;",
+  "NotRightTriangleBar;", "NotSquareSubset;", "NotSquareSuperset;",
+  "NotSubset;", "NotSucceedsEqual;", "NotSucceedsTilde;", "NotSuperset;",
+  "ThickSpace;", "acE;", "bne;", "bnequiv;", "caps;", "cups;", "fjlig;",
+  "gesl;", "gvertneqq;", "gvnE;", "lates;", "lesg;", "lvertneqq;", "lvnE;",
+  "nGg;", "nGtv;", "nLl;", "nLtv;", "nang;", "napE;", "napid;", "nbump;",
+  "nbumpe;", "ncongdot;", "nedot;", "nesim;", "ngE;", "ngeqq;", "ngeqslant;",
+  "nges;", "nlE;", "nleqq;", "nleqslant;", "nles;", "notinE;", "notindot;",
+  "nparsl;", "npart;", "npre;", "npreceq;", "nrarrc;", "nrarrw;", "nsce;",
+  "nsubE;", "nsubset;", "nsubseteqq;", "nsucceq;", "nsupE;", "nsupset;",
+  "nsupseteqq;", "nvap;", "nvge;", "nvgt;", "nvle;", "nvlt;", "nvltrie;",
+  "nvrtrie;", "nvsim;", "race;", "smtes;", "sqcaps;", "sqcups;",
+  "varsubsetneq;", "varsubsetneqq;", "varsupsetneq;", "varsupsetneqq;",
+  "vnsub;", "vnsup;", "vsubnE;", "vsubne;", "vsupnE;", "vsupne;", "Abreve;",
+  "ClockwiseContourIntegral;", "DoubleDot;", "Epsilon;", "Hcirc;", "Kcedil;",
+  "LessEqualGreater;", "NegativeVeryThinSpace;", "NotVerticalBar;", "Qopf;",
+  "RoundImplies;", "Sum;", "Uopf;", "Xi;", "angle;", "barwedge;", "bnot;",
+  "boxul;", "centerdot;", "cscr;", "dcaron;", "drcrop;", "ensp;", "fltns;",
+  "gesdoto;", "hamilt;", "imath;", "kcy;", "lbrkslu;", "lfloor;", "lozenge;",
+  "mapstoleft;", "ncap;", "nltri;", "nsupe;", "olarr;", "phi;", "prod;",
+  "rarrpl;", "rightharpoonup;", "sbquo;", "simeq;", "ssetmn;", "supe;",
+  "thksim;", "ubreve;", "vBarv;", "wscr;", "zhcy;",
+]
+
+fn he_hex(v: Int) -> Str {
+  if v == 0 {
+    return "0"
+  }
+  let digits = "0123456789abcdef"
+  var s = ""
+  var x = v
+  while x > 0 {
+    let d = x % 16
+    s = digits[d..d + 1] + s
+    x = x / 16
+  }
+  s
+}
+
+fn he_mutate(g: testing.Gen, n: Str) -> Str {
+  let k = g.int_in(0, 6)
+  if k == 0 && n.len() > 1 {
+    return n[0..g.int_in(1, n.len() - 1)]
+  }
+  if k == 1 {
+    let i = g.int_in(0, n.len() - 1)
+    var c = n.bytes()[i]
+    if c >= 97 && c <= 122 {
+      c -= 32
+    } else if c >= 65 && c <= 90 {
+      c += 32
+    }
+    return n[0..i] + (Bytes.from_list([c]).to_str() ?? "") + n[i + 1..n.len()]
+  }
+  if k == 2 {
+    let i = g.int_in(0, n.len())
+    return n[0..i] + g.pick(["a", "Z", "9", ";", "x"]) + n[i..n.len()]
+  }
+  if k == 3 {
+    return if n.ends_with(";") { n[0..n.len() - 1] } else { n + ";" }
+  }
+  if k == 4 {
+    let letters = "abcdefghijklmnopqrstuvwxyzAELMNQ"
+    var s = ""
+    for _ in 0..1 + g.int_in(0, 7) {
+      let j = g.int_in(0, 31)
+      s = s + letters[j..j + 1]
+    }
+    return if g.bool() { s + ";" } else { s }
+  }
+  n
+}
+
+fn he_ref(g: testing.Gen) -> Str {
+  let k = g.int_in(0, 5)
+  if k <= 1 {
+    return "&" + he_mutate(g, g.pick(HE_NAMES))
+  }
+  if k == 2 {
+    let n = g.pick(HE_NAMES)
+    let m = if n.ends_with(";") { n[0..n.len() - 1] } else { n }
+    return "&" + m + g.pick(["", "x", "9", "=", ";", " "])
+  }
+  if k == 3 {
+    var v = g.pick([0, 9, 0x80, 0x85, 0x9f, 0xd800, 0xdfff, 0x10ffff, 0x110000, 0xfffffff, 65, 0x1f600])
+    if g.chance(3) {
+      v = g.int_in(0, 0x11ffff)
+    }
+    let z = "0".repeat(g.int_in(0, 2))
+    let semi = g.pick([";", "", "x"])
+    if g.bool() {
+      return "&#${z}${v}${semi}"
+    }
+    return "&#" + g.pick(["x", "X"]) + z + he_hex(v) + semi
+  }
+  if k == 4 {
+    let j = g.int_in(0, 3)
+    if j == 0 {
+      return "&#" + g.pick(testing.hostile_digits()) + g.pick([";", ""])
+    }
+    if j == 1 {
+      return "&#x" + g.pick(testing.hostile_hex()) + g.pick([";", ""])
+    }
+    return g.pick(["&", "&#", "&#x", "&#;", "&;", "&&amp", "&#x;", "&#99999999999999999999;"])
+  }
+  g.pick(["a", " ", "<", ">", "\"", "'", "\u{65e5}\u{672c}", "\u{e9}", "\t"])
+}
+
+test "std/html unescapes text of entity references as Go's html package" for g: testing.Gen {
+  testing.reference("html")
+  var s = ""
+  for _ in 0..1 + g.int_in(0, 7) {
+    s = s + he_ref(g)
+  }
+  g.expect("unesc", s.bytes(), unescape_string(s).bytes().to_hex())
+  g.expect("esc", s.bytes(), escape_string(s).bytes().to_hex())
+}

@@ -501,6 +501,21 @@ long, with hostile values, and keeps what fails.
   let through the parser's first check, is equivalent (the repeat's
   own check rejects it with the same error). regexpfuzz_test.go (253
   lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, htmlent (2026-11-24, task #816): std/htmlent_test.xo gains a
+  property test over the tables' names and changed names (cut short, a
+  letter's case flipped, a byte added, the ; dropped or added, random
+  letters), asking internal/goref/html's new kind ent for what Go's
+  UnescapeString makes of & and the name, and "" outside the tables.
+  The harness's text of references moves to std/html_test.xo (std/html
+  imports std/htmlent, so htmlent's tests cannot use it): the legacy
+  names, every two rune name and one in forty of the rest, numeric
+  references in decimal and hex with hostile digits, unescaped and
+  escaped as Go's. Planted bugs (nbsp; as a space, the longest name
+  without ; one short, a first byte range cut, the binary search's
+  last slot skipped, ENTITY2's search from 1) failed it at cases 856,
+  8, 52, 118 and 225 of 3,000. htmlentfuzz_test.go (275 lines) is
+  removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -567,7 +582,7 @@ counts in its own row above):
 | heapfuzz | 298 | Go ref | Go package container/heap | F |
 | hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F |
 | htmlfuzz | 224 | Go ref | Go package html | F (done) |
-| htmlentfuzz | 275 | Go ref | Go package html | F |
+| htmlentfuzz | 275 | Go ref | Go package html | F (done) |
 | httpheadfuzz | 257 | Go ref | Go package net/http | F |
 | httpproxyfuzz | 124 | Go ref | oracle program httpproxyoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | httprespfuzz | 280 | Go ref | Go package net/http, net/textproto | F |

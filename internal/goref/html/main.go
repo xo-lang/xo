@@ -1,6 +1,7 @@
 // Command html is std/html's reference program (decision 0764 item 7):
 // each `ID KIND HEX` line in, Go's html package answer out as `ID ANSWER`,
 // the hex of EscapeString (KIND esc) or UnescapeString (KIND unesc) of
+// the input, or (KIND ent, for std/htmlent) of UnescapeString of "&" and
 // the input.
 package main
 
@@ -19,6 +20,8 @@ func answer(kind string, in []byte) (string, bool) {
 		return hex.EncodeToString([]byte(html.EscapeString(string(in)))), true
 	case "unesc":
 		return hex.EncodeToString([]byte(html.UnescapeString(string(in)))), true
+	case "ent":
+		return hex.EncodeToString([]byte(html.UnescapeString("&" + string(in)))), true
 	}
 	return "", false
 }

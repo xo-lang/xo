@@ -1,3 +1,5 @@
+use std/testing
+
 test "ENTITY and ENTITY2 are sorted for their binary searches, ENTITY2's names end with ;" {
   for i in 1..ENTITY.len() {
     expect(ENTITY[i - 1].0 < ENTITY[i].0) == true
@@ -77,4 +79,77 @@ test "nLt; and nGt; are not entities, as in Go's table (commented out there)" {
 test "bsol; is one backslash, as Go's U+005C" {
   expect(entity_of("bsol;")) == "\\"
   expect(entity_of("bsol;").len()) == 1
+}
+
+// The property test (decision 0764 stage F, task #816; it replaces
+// internal/stdtest/htmlentfuzz_test.go, whose seed 1 cases stay in the
+// frozen corpus internal/stdtest/testdata/corpus/htmlentfuzz). Names come
+// from the tables themselves (Go's are not exported), every value from
+// Go's html package (reference internal/goref/html, asked by `xo test
+// --fuzz --ref`):
+//
+//   - a name (a table name, or one changed: cut short, a letter's case
+//     flipped, a byte added, its ; dropped or added, or random letters):
+//     entity_of and entity2_of of a table name give Go's
+//     UnescapeString("&" + name), of any other name "";
+//   - the harness's text of references is std/html_test.xo's "std/html
+//     unescapes text of entity references" (std/html imports this module).
+const HE_TABLES: List[List[(Str, Str)]] = [ENTITY, LEGACY, ENTITY2]
+
+fn he_name(g: testing.Gen) -> Str {
+  let t = g.pick(HE_TABLES)
+  g.pick(t).0
+}
+
+fn he_in_tables(x: Str) -> Bool {
+  HE_TABLES.any(fn(t: List[(Str, Str)]) -> Bool { t.any(fn(e: (Str, Str)) -> Bool { e.0 == x }) })
+}
+
+fn he_mutate(g: testing.Gen, n: Str) -> Str {
+  let k = g.int_in(0, 6)
+  if k == 0 && n.len() > 1 {
+    return n[0..g.int_in(1, n.len() - 1)]
+  }
+  if k == 1 {
+    let i = g.int_in(0, n.len() - 1)
+    var c = n.bytes()[i]
+    if c >= 97 && c <= 122 {
+      c -= 32
+    } else if c >= 65 && c <= 90 {
+      c += 32
+    }
+    return n[0..i] + (Bytes.from_list([c]).to_str() ?? "") + n[i + 1..n.len()]
+  }
+  if k == 2 {
+    let i = g.int_in(0, n.len())
+    return n[0..i] + g.pick(["a", "Z", "9", ";", "x"]) + n[i..n.len()]
+  }
+  if k == 3 {
+    return if n.ends_with(";") { n[0..n.len() - 1] } else { n + ";" }
+  }
+  if k == 4 {
+    let letters = "abcdefghijklmnopqrstuvwxyzAELMNQ"
+    var s = ""
+    for _ in 0..1 + g.int_in(0, 7) {
+      let j = g.int_in(0, 31)
+      s = s + letters[j..j + 1]
+    }
+    return if g.bool() { s + ";" } else { s }
+  }
+  n
+}
+
+test "std/htmlent's lookups are Go's html entities" for g: testing.Gen {
+  testing.reference("html")
+  var x = he_name(g)
+  if g.bool() {
+    x = he_mutate(g, x)
+  }
+  let one = entity_of(x)
+  let got = if one != "" { one } else { entity2_of(x) }
+  if he_in_tables(x) {
+    g.expect("ent", x.bytes(), got.bytes().to_hex())
+  } else {
+    expect(got) == ""
+  }
 }
