@@ -1594,6 +1594,7 @@ fn age_check(p: Int, w: Int) {
   let last = rt.slot_load(p, P_AGE_AT_I, RELAXED)
   let central = now.wrapping_sub(last) >= SCAV_EVERY_NS && rt.slot_cas(p, P_AGE_AT_I, last, now, RELAXED)
   let k = rt.heap_grow(if central { 1 } else { 0 }, HEAP_AGE)
+  fiber_age(p, w)
   rt.mem_store(w, W_AGE_MORE, if k & 4294967295 > 0 { 1 } else { 0 }, 8)
   if k.shr_logical(32) > 0 {
     let _g = rt.slot_add(p, P_AGE_BYTES_I, k.shr_logical(32).wrapping_shl(14), RELAXED)
@@ -2778,6 +2779,63 @@ fn fiber_unmap(f: Int) {
   rtstats.fiber_counted(-1)
   unmap_stack(rt.mem_load(f, F_MEM, 8), rt.mem_load(f, F_SIZE, 8), rt.mem_load(f, F_HOOKS, 8))
   heapblk.release(f)
+}
+
+/// The top of an ended fiber's stack an age pass leaves resident: a
+/// whole page on any Linux page size (4 to 64 KiB), what most tasks'
+/// frames take, so the next task on the fiber faults in nothing.
+const STACK_KEEP = 65536
+
+/// An age pass on worker w (age_check): gives back the stack pages of the
+/// ended fibers waiting in w's cache and the shared one, below their top
+/// STACK_KEEP bytes (task #763). A fiber's stack keeps every page its
+/// deepest call touched while the fiber is cached (heapidlelists' idle:
+/// two 1 MiB stacks with 708 KiB and more resident, most of a 3.6 MB
+/// residue on Linux), and fiber_new builds the next task's first frame
+/// at the top, so nothing below it is read again before it is written.
+/// Linux only: MADV_DONTNEED drops the pages at once there (FreeBSD's is
+/// a hint; darwin's idle trim is heapos.xo's). The shared list is walked
+/// under its lock, so no fiber is taken while its stack is advised; w's
+/// own cache is this thread's.
+fn fiber_age(p: Int, w: Int) {
+  if layer() != 1 {
+    return
+  }
+  let fs = rt.mem_load(p, P_FIBERS, 8)
+  let page = rt.mem_load(fs, FS_PAGE, 8)
+  let nc = rt.mem_load(w, W_NFCACHE, 8)
+  var i = 0
+  while i < nc {
+    stack_advise(rt.mem_load(w, W_FCACHE.wrapping_add(i.wrapping_shl(3)), 8), page)
+    i = i.wrapping_add(1)
+  }
+  if rt.slot_load(fs, FS_LIST, RELAXED) == 0 {
+    return
+  }
+  if !rt.slot_cas(fs, 0, 0, 1, ACQUIRE) {
+    lock_slow(fs)
+  }
+  held(1)
+  var f = rt.mem_load(fs, FS_LIST_AT, 8)
+  while f != 0 {
+    stack_advise(f, page)
+    f = rt.mem_load(f, F_NEXT, 8)
+  }
+  unlock(fs)
+}
+
+/// madvise(MADV_DONTNEED) of ended fiber f's stack from past its guard
+/// page (page bytes) to STACK_KEEP below its top; a ThreadSanitizer
+/// fiber's stack is the sanitizer's (sanhook.stack_map) and is left.
+fn stack_advise(f: Int, page: Int) {
+  if rt.mem_load(f, F_HOOKS, 8) != 0 {
+    return
+  }
+  let lo = rt.mem_load(f, F_MEM, 8).wrapping_add(page)
+  let hi = rt.mem_load(f, F_MEM, 8).wrapping_add(rt.mem_load(f, F_SIZE, 8)).wrapping_sub(STACK_KEEP)
+  if hi > lo {
+    let _a = rt.sys6(if layer_arch() == 1 { 233 } else { 28 }, lo, hi.wrapping_sub(lo), 4, 0, 0, 0)
+  }
 }
 
 /// Unmaps the shared cache's stacks past FIBER_KEEP when no fiber was

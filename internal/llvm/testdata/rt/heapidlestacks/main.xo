@@ -1,0 +1,51 @@
+// heapidlestacks (task #763): sixteen tasks at once each recurse deep
+// enough to touch a few hundred KiB of their fiber's stack, sleep at the
+// bottom (so the sixteen fibers are alive together), and return; then
+// the program idles past two age pass periods (pool.xo SCAV_EVERY_NS,
+// 30 s). The ended fibers wait in the caches with their stacks' touched
+// pages resident: before task #763 nothing gave them back on Linux (1
+// MiB fiber stacks 700 KiB resident in heapidlelists' idle). Prints
+// `before KIB`, `peak KIB` and `after KIB` (Linux VmRSS), then `deep 27`;
+// TestRuntimeHeapIdleStacks judges them.
+
+fn rss_kib(os: Os) -> Int {
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+/// Recurses n deep (not a tail call), sleeping at the bottom.
+fn deep(os: Os, n: Int) -> Int {
+  if n == 0 {
+    os.clock.sleep(Duration.from_millis(300))
+    return 0
+  }
+  deep(os, n - 1) + n % 7
+}
+
+fn main(os: Os) {
+  scope s {
+    let t = s.spawn(fn() {})
+    t.await
+  }
+  let before = rss_kib(os)
+  os.stdio.println("before ${before}")
+  let depth = Int.parse(os.env.args().get(1) ?? "") ?? 12000
+  var peak = 0
+  scope s {
+    for _k in 0..16 {
+      let _t = s.spawn(fn() -> Int { deep(os, depth) })
+    }
+    os.clock.sleep(Duration.from_millis(150))
+    peak = rss_kib(os)
+  }
+  os.stdio.println("peak ${peak}")
+  let secs = Int.parse(os.env.args().get(0) ?? "") ?? 70
+  os.clock.sleep(Duration.from_secs(Float(secs)))
+  os.stdio.println("after ${rss_kib(os)}")
+  os.stdio.println("deep ${deep(os, 10)}")
+}

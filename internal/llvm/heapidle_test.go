@@ -157,6 +157,75 @@ func TestRuntimeHeapIdleLists(t *testing.T) {
 	}
 }
 
+// TestRuntimeHeapIdleStacks runs testdata/rt/heapidlestacks: sixteen
+// tasks each recurse 30000 frames deep (about a MiB of stack), sleep and
+// end, then the program idles 70 s with nothing live. The ended fibers
+// stay cached with their stacks' touched pages; the age passes must give
+// them back (task #763): the resident set comes back to within 4 MiB of
+// its value before the tasks. Before the fix it stayed about 15.6 MiB
+// over (linux/amd64: before 1228, peak 16724, after 16816 KiB; fixed:
+// before 1228, peak 17420, after 3500). Linux only: VmRSS.
+func TestRuntimeHeapIdleStacks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("idles for 70 s")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc/self/status")
+	}
+	if runtime.NumCPU() < 8 {
+		t.Skip("needs 8 workers for the tasks' fibers to stay cached on several")
+	}
+	dir := filepath.Join("testdata", "rt", "heapidlestacks")
+	for _, be := range []string{xotool.BackendArm64, xotool.BackendLLVM} {
+		be := be
+		t.Run(be, func(t *testing.T) {
+			if be == xotool.BackendArm64 && runtime.GOARCH != "arm64" {
+				t.Skip("the arm64 backend runs on arm64 hosts")
+			}
+			t.Parallel()
+			res, err := xotool.Build([]string{dir}, xotool.Options{Backend: be, Env: libcEnv()})
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			if res.Dir != "" {
+				defer os.RemoveAll(res.Dir)
+			}
+			if res.Failed {
+				t.Fatalf("build failed:\n%s", res.Output)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			cmd := testtmp.Guard(exec.CommandContext(ctx, res.Binaries[xotool.Host()], "70", "30000"))
+			cmd.Env = os.Environ()
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+			get := func(k string) int {
+				m := regexp.MustCompile(`(?m)^` + k + ` (\d+)$`).FindStringSubmatch(string(out))
+				if m == nil {
+					t.Fatalf("no %q line:\n%s", k, out)
+				}
+				n, _ := strconv.Atoi(m[1])
+				return n
+			}
+			before, peak, after := get("before"), get("peak"), get("after")
+			t.Logf("VmRSS before %d KiB, peak %d KiB, after %d KiB", before, peak, after)
+			if !regexp.MustCompile(`(?m)^deep 27$`).MatchString(string(out)) {
+				t.Errorf("the recursion read wrong:\n%s", out)
+			}
+			// the stacks must have been touched: 16 tasks at 30000 frames
+			// added about 16 MiB; 8 MiB still spans several stacks
+			if peak-before < 8*1024 {
+				t.Fatalf("the tasks added only %d KiB: it no longer measures the fiber stacks", peak-before)
+			}
+			if after-before > 4*1024 {
+				t.Errorf("after the idle VmRSS is %d KiB over its value before the tasks (want at most 4096): the cached fibers kept their stack pages", after-before)
+			}
+		})
+	}
+}
+
 // TestRuntimeHeapIdleTHP runs testdata/rt/heapidlethp under XO_THP=dense
 // (decision 0676): about 64 MB of 40 KiB and 200 KiB strings made and
 // freed, then 150 s idle. The scavenger gives the blocks' pages back
