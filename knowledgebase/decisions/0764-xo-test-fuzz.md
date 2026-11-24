@@ -611,6 +611,24 @@ long, with hostile values, and keeps what fails.
   error) failed it at cases 2, 46, 24, 26, 191 and 159 of 3,000.
   mailfuzz_test.go (430 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, xml (2026-11-24, task #816): std/xml_test.xo's property test
+  ports the harness's tables and generator (a prolog and a root of up to
+  three levels from good and bad names, attributes and text, a second
+  root one in ten; cut, a byte changed, a hostile character reference or
+  elements nested 1 to 100 deep) plus U+FFFE and U+FFFF in text, which
+  the harness lacked, and asks internal/goref/xml (new) for Go's
+  Decoder.Token, Token with Strict false and HTML's autoclose and
+  entities, and RawToken; each mode is also read through a Reader, which
+  must agree and repeat its error. The harness's coverage check (each
+  decoder part reached) is not kept. Planted bugs in std/native/xml.xo
+  (U+FFFE taken as a Char, U+0001 taken, a character reference past
+  U+10FFFF taken, HTML entities in strict mode, an unquoted attribute
+  value in strict mode, the mismatched end tag's error text) failed it at
+  cases 23, 50, 38, 174, 57 and 37 of 3,000. Two other planted bugs (the
+  surrogate range, \r out of range) cannot fail: a Str holds no
+  surrogate and \r becomes \n before the check. xmlfuzz_test.go (372
+  lines) is removed, its seed 1 corpus frozen.
+
   Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
   test ports the harness's generator (values small, near a power of two,
   the hostile Ints and varint edges, or any word shifted down, negated or
@@ -729,7 +747,7 @@ counts in its own row above):
 | uuidfuzz | 37 | Go ref | oracle program uuidoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | wsfuzz | 571 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | x509fuzz | 598 | Go ref | Go package crypto/ecdsa, crypto/ed25519, crypto/elliptic, crypto/rsa, crypto/x509, crypto/x509/pkix, encoding/asn1, encoding/pem, math/big, net, net/netip, net/url | F |
-| xmlfuzz | 372 | Go ref | Go package encoding/xml | F |
+| xmlfuzz | 372 | Go ref | Go package encoding/xml | F (done) |
 | xmlcodecfuzz | 52 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | yamlfuzz | 40 | Go ref | oracle program yamloracle (scripts/stdcorpus) shrinks to a reference program | G |
 | gofuzz | 389 | Go backend | std/go is Go backend only (0248): stays with the Go backend | none (ends with std/go) |

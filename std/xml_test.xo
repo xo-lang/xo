@@ -1,0 +1,203 @@
+// std/xml module tests. The property test below replaces
+// internal/stdtest/xmlfuzz_test.go (decision 0764 stage F, task #816),
+// its generator ported, asking internal/goref/xml for Go's encoding/xml
+// answers: tokens (Decoder.Token), tokens not strict (Strict false,
+// HTMLAutoClose, HTMLEntity) and raw_tokens (RawToken), each also read
+// through a Reader, which must give the same tokens and repeat its error.
+// Its seed 1 cases stay in the frozen corpus
+// internal/stdtest/testdata/corpus/xmlfuzz.
+use std/testing
+
+/// Prologs: XML declarations of another version or an encoding with no
+/// charset reader, DOCTYPEs with an internal subset, one not closed.
+fn xf_prologs() -> List[Str] {
+  [
+    "", "", "", "<?xml version=\"1.0\"?>",
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+    "<?xml version=\"1.0\" encoding=\"latin1\"?>",
+    "<?xml version=\"2.0\"?>", "<?xml?>", "<!DOCTYPE html>",
+    "<!DOCTYPE a [<!ENTITY x \"y\">]>", "<!DOCTYPE a [<!ELEMENT a ANY>",
+  ]
+}
+
+fn xf_names() -> List[Str] {
+  [
+    "a", "b", "a", "b", "x:y", "p:a", "_a", "a-b", "a.b", "\u{e9}",
+  ]
+}
+
+/// Names a name cannot be: a digit or dash first, empty, two colons.
+fn xf_bad_names() -> List[Str] {
+  [
+    "1a", "xmlns", "", "-a", "a:b:c", ":a",
+  ]
+}
+
+fn xf_attrs() -> List[Str] {
+  [
+    "k=\"v\"", "k='v'", "k=\"1\" j=\"2\"", "xmlns=\"urn:x\"",
+    "xmlns:p=\"urn:p\"", "p:k=\"1\"", "k=\"&amp;\"", "k=\"a&#10;b\"",
+    "k=\"\t\n\"", "k=\"\"", "k=\"&lt;&gt;\"",
+  ]
+}
+
+/// Attributes unquoted, bare, duplicated, with an unknown entity or a <.
+fn xf_bad_attrs() -> List[Str] {
+  [
+    "k=v", "k", "k=\"&bogus;\"", "k=\"<\"", "k=\"1\" k=\"2\"", "k=\"&\"",
+    "=\"v\"",
+  ]
+}
+
+fn xf_texts() -> List[Str] {
+  [
+    "t", "hello world", " ", "\n", "\u{d}\n", "&amp;", "&lt;", "&gt;",
+    "&quot;", "&apos;", "&#65;", "&#x41;", "<![CDATA[x<y]]>", "<!-- c -->",
+    "<!---->", "<?pi x?>", "\t", "\u{e9}", "]]",
+  ]
+}
+
+/// Entities unknown, numeric at a surrogate, zero or past Unicode, HTML's;
+/// CDATA open, "--" in a comment, a control byte or a noncharacter, a
+/// stray <.
+fn xf_bad_texts() -> List[Str] {
+  [
+    "&#xD800;", "&#0;", "&#x110000;", "&nbsp;", "&copy;", "&bogus;", "&",
+    "&#;", "&amp", "]]>", "<![CDATA[", "<!-- a--b -->", "<?xml x?>",
+    "\u{1}", "<", "<!x>", "<!DOCTYPE a>",
+    // not in the Go harness: U+FFFE and U+FFFF, outside XML's Char range
+    "\u{fffe}", "a\u{ffff}",
+  ]
+}
+
+/// good, or bad one time in n.
+fn xf_mix(g: testing.Gen, good: List[Str], bad: List[Str], n: Int) -> Str {
+  if g.chance(n) { g.pick(bad) } else { g.pick(good) }
+}
+
+/// An element of up to depth levels: 0 to 2 attributes, empty one in
+/// five, else 0 to 3 children (elements or text), closed one in ten
+/// wrongly (not at all, another name, a space before >).
+fn xf_elem(g: testing.Gen, depth: Int) -> Str {
+  let name = xf_mix(g, xf_names(), xf_bad_names(), 20)
+  var s = "<" + name
+  for _ in 0..g.int_in(0, 2) {
+    s = s + " " + xf_mix(g, xf_attrs(), xf_bad_attrs(), 12)
+  }
+  if g.chance(5) {
+    return s + g.pick(["/>", " />"])
+  }
+  s = s + ">"
+  for _ in 0..g.int_in(0, 3) {
+    if depth > 0 && g.bool() {
+      s = s + xf_elem(g, depth - 1)
+    } else {
+      s = s + xf_mix(g, xf_texts(), xf_bad_texts(), 10)
+    }
+  }
+  match g.int_in(0, 29) {
+    0 => s
+    1 => s + "</" + xf_mix(g, xf_names(), xf_bad_names(), 20) + ">"
+    2 => s + "</" + name + " >"
+    _ => s + "</" + name + ">"
+  }
+}
+
+/// A prolog and a root, one in ten with a second root or text after it;
+/// one in ten cut short, one in ten a byte changed (dropped when that
+/// leaves it not UTF-8), one in ten a hostile one: a character reference
+/// of a hostile digit or hex run, or elements nested 1, 10 or 100 deep.
+fn xf_doc(g: testing.Gen) -> Str {
+  var s = g.pick(xf_prologs()) + xf_elem(g, 3)
+  if g.chance(10) {
+    s = s + g.pick([xf_elem(g, 1), "t", " ", "\n", "<!-- c -->", "<?pi?>"])
+  }
+  let b = s.bytes()
+  match g.int_in(0, 9) {
+    0 => (b[..g.int_in(0, b.len())]).to_str() ?? s
+    1 => {
+      if b.is_empty() {
+        return s
+      }
+      let i = g.int_in(0, b.len() - 1)
+      let mb = "<>/=\"'&;!?[]- a:".bytes()
+      let j = g.int_in(0, mb.len() - 1)
+      (b[..i] + mb[j..j + 1] + b[i + 1..]).to_str() ?? s
+    }
+    2 => match g.int_in(0, 2) {
+      0 => "<r>&#" + g.pick(testing.hostile_digits()) + ";</r>"
+      1 => "<r>&#x" + g.pick(testing.hostile_hex()) + ";</r>"
+      _ => testing.hostile_nest("<a>", "</a>", g.pick(testing.hostile_depths()) / 1000)
+    }
+    _ => s
+  }
+}
+
+fn xf_n(n: Name) -> Str {
+  "${n.space.bytes().to_hex()}:${n.local.bytes().to_hex()}"
+}
+
+fn xf_tok(t: Token) -> Str {
+  match t {
+    Start(name, attrs) => {
+      var s = "S" + xf_n(name)
+      for a in attrs {
+        s = s + " " + xf_n(a.name) + "=" + a.value.bytes().to_hex()
+      }
+      s
+    }
+    End(name) => "E" + xf_n(name)
+    Text(s) => "T" + s.bytes().to_hex()
+    Comment(s) => "C" + s.bytes().to_hex()
+    ProcInst(target, inst) => "P" + target.bytes().to_hex() + "|" + inst.bytes().to_hex()
+    Directive(s) => "D" + s.bytes().to_hex()
+  }
+}
+
+/// mode 0 tokens, 1 tokens not strict, 2 raw_tokens; a Reader in the same
+/// mode must give the same tokens, then the same error twice.
+fn xf_line(doc: Str, mode: Int) -> Str {
+  let r = if mode == 0 { tokens(doc) } else if mode == 1 { tokens(doc, strict: false) } else { raw_tokens(doc) }
+  let want = match r {
+    Ok(ts) => {
+      var parts: List[Str] = []
+      for t in ts {
+        parts.push(xf_tok(t))
+      }
+      "ok " + parts.join(",")
+    }
+    Err(e) => "err " + e.display()
+  }
+  var rd = if mode == 0 { reader(doc) } else if mode == 1 { reader(doc, strict: false) } else { raw_reader(doc) }
+  var parts: List[Str] = []
+  var got = ""
+  while true {
+    match rd.next() {
+      Ok(Some(t)) => parts.push(xf_tok(t))
+      Ok(None) => {
+        got = "ok " + parts.join(",")
+        break
+      }
+      Err(e) => {
+        let again = match rd.next() {
+          Err(e2) => e2.display() == e.display()
+          _ => false
+        }
+        got = if again { "err " + e.display() } else { "error not repeated" }
+        break
+      }
+    }
+  }
+  if got != want {
+    return "reader differs: " + got
+  }
+  want
+}
+
+test "std/xml tokenizes as Go's encoding/xml, strict, HTML and raw" for g: testing.Gen {
+  testing.reference("xml")
+  let doc = xf_doc(g)
+  g.expect("strict", doc.bytes(), xf_line(doc, 0).bytes().to_hex())
+  g.expect("html", doc.bytes(), xf_line(doc, 1).bytes().to_hex())
+  g.expect("raw", doc.bytes(), xf_line(doc, 2).bytes().to_hex())
+}
