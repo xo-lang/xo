@@ -198,6 +198,34 @@ kernel void xattend(device const float *sc [[buffer(0)]], device const KVT *v [[
   acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = acc / sum;
 }
+// xattend8 (XO_MOE_AT=8, the default; task #889): xattend with a SIMD
+// group 8 of a head's values (xattend: one), so a key's exponential is
+// made for 8 values at once (xattend made it for each: 1.0 ms of a
+// token at 384 positions held). Each value's terms are added in
+// xattend's order: the same output. p as xattend.
+kernel void xattend8(device const float *sc [[buffer(0)]], device const KVT *v [[buffer(1)]],
+                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[2], q8 = hd / 8, hq = t.y / q8, d = (t.y % q8) * 8, pos = p[3] + hq / p[1];
+  uint lo = (p[4] > 0 && pos + 1 > p[4]) ? pos + 1 - p[4] : 0;
+  const device float *row = sc + hq * p[0];
+  const device KVT *vh = v + (((hq % p[1]) / (p[1] / p[5])) * p[6] + lo) * hd + d;
+  float m = -INFINITY;
+  for (uint i = t.x; lo + i <= pos; i += 32) m = max(m, row[i]);
+  m = simd_max(m);
+  float sum = 0;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; lo + i <= pos; i += 32) {
+    float e = exp(row[i] - m);
+    sum += e;
+    a0 += e * kvl4(vh + i * hd);
+    a1 += e * kvl4(vh + i * hd + 4);
+  }
+  sum = simd_sum(sum);
+  a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
+  a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
+  if (t.x == 0) { *(device packed_float4 *)(out + hq * hd + d) = a0 / sum; *(device packed_float4 *)(out + hq * hd + d + 4) = a1 / sum; }
+}
 // gemma.xo's attend3 on this cache: the values read a key's row at
 // a time, a SIMD group p[8] keys of a head and each lane hd / 32
 // of the head's values, after ssoft made the scores probabilities;
