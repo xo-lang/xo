@@ -28,6 +28,17 @@ no further than the cap.
 - Affected: a route set where a general route came first; programs sending lower case methods; conflict messages
 - Shipped in: not yet released
 
+## 2026-11-24: fix: an HTTP/2 stream reset (CANCEL) read once the request's deadline passed is the timeout
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b71 (task #868): grpc-go's server resets a call at its propagated deadline; when the reset was read before the client's own timer fired, the call failed with the stream error (grpc Internal) instead of DeadlineExceeded, 32 of 500 calls against grpc-go's server
+- Go reference: grpc-go http2_client.go handleRSTStream (a CANCEL after the deadline is DeadlineExceeded)
+- Change: the h2 client reads such a reset as ClientErr.Timeout (reset_is_deadline)
+- Test: std/native/llrt/http1_test.xo "a CANCEL reset read once the request's deadline passed is the deadline"; the b71 repro against grpc-go v1.79.2: 500 of 500 DeadlineExceeded after
+- Affected: HTTP/2 requests with a timeout whose server resets them at the deadline
+- Shipped in: not yet released
+
 ## 2026-11-24: feature: effects kept in a --ring binary's effect ring
 
 - Kind: feature

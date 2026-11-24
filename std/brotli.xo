@@ -132,7 +132,13 @@ fn pump(var z: Decompressor, more: Bool) -> Bytes ! BrotliErr {
   if z.pending.len() > 0 {
     let p = z.pending
     z.pending = BytesBuilder.new()
+    let had = z.d.data.len()
     z.d.data = z.d.data + p.freeze()
+    // restore's reload counted zeros for the bytes past the old end (b114,
+    // task #868: a retry read them as the stream's and failed CL_SPACE)
+    if z.d.next > had {
+      bits_at(z.d)
+    }
   }
   z.d.more = more
   // the output of the meta-blocks done: d.out holds only the current
@@ -236,6 +242,11 @@ fn restore(var d: Dec, snap: Dec) {
   d.undo = []
   d.undo_at = -1
   // the accumulator may hold zeros for bytes that had not arrived
+  bits_at(d)
+}
+
+/// The accumulator loaded again from bitpos, any bit within a byte.
+fn bits_at(var d: Dec) {
   d.acc = 0
   d.acc_n = 0
   d.next = d.bitpos >> 3

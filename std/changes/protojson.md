@@ -1,5 +1,16 @@
 # std/protojson changes
 
+## 2026-11-24: fix: marshal refuses a wire nested past the recursion limit, and a map key or Any type_url that is not UTF-8
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b69 and b74 (task #868): 100,000 nested messages overflowed the Go backend's stack; a map's string key and an Any's type_url that are not UTF-8 were written with U+FFFD
+- Go reference: protobuf-go proto.Unmarshal (its recursion limit, 10,000) and its UTF-8 check of strings
+- Change: msg_to counts each message against Opts.recursion_limit (10,000 when 0) and fails "proto: exceeded maximum recursion depth"; key_text and the Any reader refuse invalid UTF-8 ("field NAME: contains invalid UTF-8", "google.protobuf.Any.type_url: contains invalid UTF-8")
+- Test: std/prototext_test.xo "a map key or an Any type_url that is not UTF-8 is refused, as protobuf-go's" and "a wire nested past 10,000 messages is refused by protojson as by prototext"
+- Affected: a wire that was written lossily or nested past the limit is now an error, as protobuf-go's
+- Shipped in: not yet released
+
 ## 2026-11-18: fix: a Duration may leave out its integer part or its fraction's digits
 
 - Kind: fix

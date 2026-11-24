@@ -1,4 +1,5 @@
 use std/protodesc
+use std/protobuf
 use std/protojson
 test "g_fast gives g_text's answer wherever it gives one" {
   var cases: List[Float] = [0.0, -0.0, 3.0, -3.0, 1.5, 100.0, 123456.0, 999999.0, 999999.5, 1000000.0, 0.1, 0.0001,
@@ -55,4 +56,60 @@ fn over_max_reg() -> protojson.Registry {
 
 test "marshal fails a field number over 536870911, as proto.Unmarshal does first" {
   expect(marshal(over_max_reg(), "p.M", b"\xca\xc7\xa3\xe8\x22\x00").is_ok()) == false
+}
+
+// b74 and b69 (task #868, the owner's v0.55.1 evaluation): a map's string
+// key or an Any's type_url that is not UTF-8, and a wire nested past
+// 10,000 messages. protobuf-go v1.36.12's proto.Unmarshal refuses each
+// message, so its protojson and prototext never write them; Xo's protojson
+// wrote U+FFFD and walked any depth (the Go backend's stack overflowed).
+fn b74_reg() -> protojson.Registry {
+  let any = protodesc.MessageDesc{name: "Any", field: [
+    protodesc.FieldDesc{name: "type_url", number: 1, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "value", number: 2, label: 1, kind: 12},
+  ]}
+  let entry = protodesc.MessageDesc{name: "MEntry", options: b"\x38\x01", options_set: true, field: [
+    protodesc.FieldDesc{name: "key", number: 1, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "value", number: 2, label: 1, kind: 5},
+  ]}
+  let inner = protodesc.MessageDesc{name: "Inner", field: [
+    protodesc.FieldDesc{name: "s", number: 2, label: 1, kind: 9},
+    protodesc.FieldDesc{name: "kids", number: 3, label: 3, kind: 11, type_name: ".t.Inner"},
+  ]}
+  let m = protodesc.MessageDesc{name: "M", nested_type: [entry], field: [
+    protodesc.FieldDesc{name: "m", number: 1, label: 3, kind: 11, type_name: ".t.M.MEntry"},
+    protodesc.FieldDesc{name: "a", number: 2, label: 3, kind: 11, type_name: ".google.protobuf.Any"},
+  ]}
+  protojson.registry([
+    protodesc.FileDesc{name: "any.proto", package: "google.protobuf", syntax: "proto3", message_type: [any]},
+    protodesc.FileDesc{name: "t.proto", package: "t", syntax: "proto3", dependency: ["any.proto"], message_type: [inner, m]},
+  ])
+}
+
+test "a map key or an Any type_url that is not UTF-8 is refused, as protobuf-go's" {
+  let r = b74_reg()
+  let ld = fn(num: Int, b: Bytes) -> Bytes { protobuf.append_bytes(protobuf.append_tag(b"", num, 2), b) }
+  let any = fn(url: Bytes) -> Bytes { ld(2, ld(1, url) + ld(2, b"")) }
+  for wire in [ld(1, ld(1, b"\xff")), any(b"\xff"), any(b"type.googleapi\xf3.com/t.Inner")] {
+    expect(protojson.marshal(r, "t.M", wire).is_err()) == true
+    expect(marshal(r, "t.M", wire).is_err()) == true
+  }
+  // the same messages with valid bytes are written
+  expect(protojson.marshal(r, "t.M", ld(1, ld(1, b"a"))).or_fault("key")) == "{\"m\":{\"a\":0}}"
+  expect(protojson.marshal(r, "t.M", any(b"type.googleapis.com/t.Inner")).or_fault("any")) == "{\"a\":[{\"@type\":\"type.googleapis.com/t.Inner\"}]}"
+}
+
+test "a wire nested past 10,000 messages is refused by protojson as by prototext" {
+  let r = b74_reg()
+  for (depth, ok) in [(9998, true), (10000, true), (10001, false), (100000, false)] {
+    var w = b""
+    for _ in 0..depth {
+      w = protobuf.append_bytes(protobuf.append_tag(b"", 3, 2), w)
+    }
+    expect(protojson.marshal(r, "t.Inner", w).is_ok()) == ok
+    expect(marshal(r, "t.Inner", w).is_ok()) == ok
+    if !ok {
+      expect(protojson.marshal(r, "t.Inner", w).err().map(fn(e) { e.text }) ?? "") == "proto: exceeded maximum recursion depth"
+    }
+  }
 }

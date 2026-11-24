@@ -11,6 +11,17 @@
 
 `row.time("c")` of a DATE, DATETIME or TIMESTAMP integer whose seconds or milliseconds pass Time's Int nanoseconds overflowed (repro b94). It is `Mismatch` (mattn wraps into a wrong time); an integer within the range reads as before.
 
+## 2026-11-24: fix: MySQL interpolate_params sends bytes as they are and a Real as Go writes it
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b93 (task #868): with interpolate_params a Blob that was not UTF-8 reached the server changed, since the query was built as a Str, and a Real was written in another form than go-sql-driver/mysql's
+- Go reference: go-sql-driver/mysql connection.go interpolateParams (strconv.AppendFloat 'g', -1; _binary'...' with escaped bytes)
+- Change: native/llrt/mysql builds the interpolated query, and copy_from's batches, as Bytes (interpolate_bytes, run_bytes) and writes a Real with Float.to_general(-1)
+- Test: std/native/llrt/mysql_test.xo "literals and interpolation" (interpolate_bytes of a Blob with 0x00, 0xff and 0x80, and -0.0, 2.5, 1e21 and 1e-7)
+- Affected: queries with Blob or Real arguments under interpolate_params
+- Shipped in: not yet released
+
 ## 2026-11-19: fix: the Go backend's mixed aggregate error matches native
 
 - Kind: fix

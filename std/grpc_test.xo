@@ -1492,3 +1492,36 @@ test "with_idle_keepalive pings with no call open; a server without permit_witho
     expect(conns.get()) == 2
   }
 }
+
+// b67 (task #868): a handler that sets a trailer and ends before a message
+// sent its status in the head without END_STREAM and the trailer alone in
+// a second HEADERS frame, which grpc-go reads as trailers without
+// grpc-status: Unknown "". grpc-go's Trailers-Only is one HEADERS frame.
+test "a trailers-only response carries the handler's trailers in its head, as grpc-go's" uses (net, clock) {
+  var srv = server(os.clock)
+  srv.stream("/t.S/Fail", fn(_call, _recv, send) -> () ! Status {
+    send.set_trailer("x-t", "tv")
+    Err(Status{code: Code.NotFound, message: "no such thing", details: b""})
+  }, client_stream: false, server_stream: false)
+  srv.stream("/t.S/Empty", fn(_call, _recv, send) -> () ! Status {
+    send.set_trailer("x-t", "ok")
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let c = client(http.client(os.net, timeout: 10s), "http://${hs.addr()}")
+    for (method, code, tv) in [("/t.S/Fail", "5", "tv"), ("/t.S/Empty", "0", "ok")] {
+      let r = http.new_request("POST", "${c.base}${method}", call_headers({}, None, false), frame_msg(b"", false))
+      let (st, _peer) = open_call(c, r).or_fault("open")
+      let head = st.head()
+      expect(head.headers.get("Grpc-Status")) == Some(code)
+      expect(head.headers.get("X-T")) == Some(tv)
+      expect(st.read_all().or_fault("body")) == b""
+      expect(st.trailers().get("X-T")) == None
+      st.close()
+    }
+    // and the client reads the status and the metadata
+    expect(c.unary("/t.S/Fail", b"")) == Err(status_new(Code.NotFound, "no such thing"))
+  }
+}

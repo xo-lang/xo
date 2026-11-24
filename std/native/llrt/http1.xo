@@ -2954,6 +2954,13 @@ fn (var x: H2X) flush(r: rthttp.CResp) -> Bool {
   x.res == CC_OK
 }
 
+/// Whether a stream error why read at now (ns, cl_deadline's clock) is the
+/// request's deadline dl (0: none) instead: a reset (CANCEL) from the peer
+/// once dl has passed, as grpc-go's handleRSTStream (b71, task #868).
+fn reset_is_deadline(why: Str, dl: Int, now: Int) -> Bool {
+  why.ends_with("; CANCEL; received from peer") && dl != 0 && now >= dl
+}
+
 /// Fails the request with why (with a body read failure's mark once the
 /// response header came, as net/http reports it from the body's Read).
 fn (var x: H2X) fail(had: Bool, why: Str) {
@@ -3601,6 +3608,14 @@ pub fn h2_pump(r: rthttp.CResp, var x: H2X, stop: Int) {
     let had = x.headers
     let (ok, m) = x.frame(r, f)
     if !ok {
+      // a reset (CANCEL) after the request's deadline passed is the
+      // deadline (grpc-go's handleRSTStream): a server ending the call at
+      // the propagated deadline can beat the client's own timer (b71,
+      // task #868: read as a stream error, grpc Internal)
+      if reset_is_deadline(m, hclient.get_deadline(r), hclient.cl_deadline(0)) {
+        x.res = hclient.CC_TIMEOUT
+        break
+      }
       x.fail(had, m)
       break
     }

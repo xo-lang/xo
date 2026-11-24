@@ -1,5 +1,16 @@
 # std/prototext changes
 
+## 2026-11-24: fix: an Any whose type_url is not UTF-8 is refused
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b74 (task #868): the type_url was written with U+FFFD
+- Go reference: protobuf-go prototext and proto.Unmarshal's UTF-8 check of strings
+- Change: an Any whose type_url is not UTF-8 is written as its plain fields, whose proto3 string check refuses it as protobuf-go does
+- Test: std/prototext_test.xo "a map key or an Any type_url that is not UTF-8 is refused, as protobuf-go's"
+- Affected: such an Any is an error instead of lossy text
+- Shipped in: not yet released
+
 ## 2026-11-17: fix: a field number over 536870911 fails to decode
 
 - Kind: fix

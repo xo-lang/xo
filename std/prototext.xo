@@ -806,7 +806,9 @@ fn any_out(var e: Enc, r: protojson.Registry, data: Bytes, depth: Int) -> Bool {
   var value = b""
   for f in fl {
     if f.num == 1 && f.wire == 2 {
-      url = f.data.to_str_lossy()
+      // a type_url that is not UTF-8 is written as the plain fields, whose
+      // proto3 string check refuses it as protobuf-go does (b74)
+      url = f.data.to_str() ?? return false
     } else if f.num == 2 && f.wire == 2 {
       value = f.data
     }

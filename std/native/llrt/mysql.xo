@@ -1027,6 +1027,13 @@ pub fn wall_in(naive: Time, z: time.Zone) -> Time {
 /// NO_BACKSLASH_ESCAPES mode only the quote doubled.
 pub fn quote_bytes(b: Bytes, no_backslash: Bool) -> Str {
   var o = BytesBuilder.with_capacity(b.len() + 2)
+  quote_to(o, b, no_backslash)
+  o.freeze().to_str_lossy()
+}
+
+/// quote_bytes written into o as bytes: a Blob's bytes that are not UTF-8
+/// reach the server as they are (b93, task #868: they went as U+FFFD).
+fn quote_to(var o: BytesBuilder, b: Bytes, no_backslash: Bool) {
   o.write_byte(39)
   for c in b {
     if no_backslash {
@@ -1049,7 +1056,6 @@ pub fn quote_bytes(b: Bytes, no_backslash: Bool) -> Str {
     }
   }
   o.write_byte(39)
-  o.freeze().to_str_lossy()
 }
 
 /// t truncated to a multiple of d since Go's zero time, January 1 of year 1 UTC (Go's Time.Truncate, which
@@ -1095,24 +1101,38 @@ pub fn truncated(a: sql.SqlValue, d: Duration) -> sql.SqlValue {
   }
 }
 
-/// A value as SQL text.
+/// A value as SQL text (a Blob's bytes that are not UTF-8 shown as U+FFFD;
+/// the driver sends literal_to's bytes).
 pub fn literal(v: sql.SqlValue, no_backslash: Bool, z: time.Zone = time.utc()) -> Str ! sql.SqlErr {
+  var o = BytesBuilder.new()
+  literal_to(o, v, no_backslash, z)?
+  o.freeze().to_str_lossy()
+}
+
+/// A value as SQL text written into o, as go-sql-driver's
+/// interpolateParams writes it.
+fn literal_to(var o: BytesBuilder, v: sql.SqlValue, no_backslash: Bool, z: time.Zone) -> () ! sql.SqlErr {
   match v {
-    Null => Ok("NULL")
-    Integer(n) => Ok("${n}")
-    Text(s) => Ok(quote_bytes(s.bytes(), no_backslash))
+    Null => o.write_str("NULL")
+    Integer(n) => o.write_str("${n}")
+    Text(s) => quote_to(o, s.bytes(), no_backslash)
     Real(f) => {
       if f.is_nan() || f.is_inf() {
         return Err(param_err("MySQL has no ${f}"))
       }
-      Ok("${f}")
+      // strconv.AppendFloat(buf, v, 'g', -1, 64), as go-sql-driver and the
+      // prepared path store it: 1.0 is "1" (b93: it was "1.0")
+      o.write_str(f.to_general(-1))
     }
-    Flag(b) => Ok(if b { "1" } else { "0" })
-    At(t) => Ok(quote_bytes(datetime_text(t, z).bytes(), no_backslash))
+    Flag(b) => o.write_str(if b { "1" } else { "0" })
+    At(t) => quote_to(o, datetime_text(t, z).bytes(), no_backslash)
     // _binary keeps the bytes out of the connection's character set
-    Blob(b) => Ok("_binary" + quote_bytes(b, no_backslash))
-    JsonText(s) => Ok(quote_bytes(s.bytes(), no_backslash))
-    Array(_) => Err(param_err("MySQL has no array type"))
+    Blob(b) => {
+      o.write_str("_binary")
+      quote_to(o, b, no_backslash)
+    }
+    JsonText(s) => quote_to(o, s.bytes(), no_backslash)
+    Array(_) => return Err(param_err("MySQL has no array type"))
   }
 }
 
@@ -1133,8 +1153,14 @@ pub fn datetime_text(t: Time, z: time.Zone = time.utc()) -> Str {
 }
 
 /// q with each ? outside quotes and comments replaced by an argument's
-/// literal; Param when the counts differ.
+/// literal; Param when the counts differ. A Blob's bytes that are not UTF-8
+/// show as U+FFFD here; the driver sends interpolate_bytes's.
 pub fn interpolate(q: Str, args: List[sql.SqlValue], no_backslash: Bool, z: time.Zone = time.utc()) -> Str ! sql.SqlErr {
+  interpolate_bytes(q, args, no_backslash, z)?.to_str_lossy()
+}
+
+/// interpolate as the bytes of the statement.
+pub fn interpolate_bytes(q: Str, args: List[sql.SqlValue], no_backslash: Bool, z: time.Zone = time.utc()) -> Bytes ! sql.SqlErr {
   let b = q.bytes()
   var o = BytesBuilder.with_capacity(b.len() + 16 * args.len())
   var n = 0
@@ -1185,7 +1211,7 @@ pub fn interpolate(q: Str, args: List[sql.SqlValue], no_backslash: Bool, z: time
       if n >= args.len() {
         return Err(param_err("the statement has more ? placeholders than the ${args.len()} arguments"))
       }
-      o.write_str(literal(args[n], no_backslash, z)?)
+      literal_to(o, args[n], no_backslash, z)?
       n += 1
       i += 1
       continue
@@ -1196,7 +1222,7 @@ pub fn interpolate(q: Str, args: List[sql.SqlValue], no_backslash: Bool, z: time
   if n != args.len() {
     return Err(param_err("${args.len()} arguments for ${n} ? placeholders"))
   }
-  Ok(o.freeze().to_str_lossy())
+  Ok(o.freeze())
 }
 
 // ---------------------------------------------------------------------------
@@ -1211,13 +1237,16 @@ struct Result1 {
 }
 
 /// Every result of one COM_QUERY, in order.
-fn run(p: MyConn, q: Str) -> List[Result1] ! sql.SqlErr uses net.dial {
+fn run(p: MyConn, q: Str) -> List[Result1] ! sql.SqlErr uses net.dial { run_bytes(p, q.bytes()) }
+
+/// run with the statement's bytes (an interpolated Blob's may not be UTF-8).
+fn run_bytes(p: MyConn, q: Bytes) -> List[Result1] ! sql.SqlErr uses net.dial {
   if p.broken.get() {
     return Err(conn_err("the connection is broken"))
   }
   p.seq.set(0)
   p.zseq.set(0)
-  p.send(w.command(w.COM_QUERY, q.bytes()))?
+  p.send(w.command(w.COM_QUERY, q))?
   results(p, false)
 }
 
@@ -1451,7 +1480,7 @@ fn run_prepared(p: MyConn, q: Str, args: List[sql.SqlValue]) -> List[Result1] ! 
 /// interpolateParams=true (or no arguments) as text.
 fn run_args(p: MyConn, q: Str, args: List[sql.SqlValue]) -> List[Result1] ! sql.SqlErr uses net.dial {
   if args.is_empty() || p.cfg.interpolate {
-    return run(p, text_of(p, q, args)?)
+    return run_bytes(p, text_of(p, q, args)?)
   }
   run_prepared(p, q, args)
 }
@@ -1460,11 +1489,11 @@ fn run_args(p: MyConn, q: Str, args: List[sql.SqlValue]) -> List[Result1] ! sql.
 fn no_backslash(p: MyConn) -> Bool { p.status.get() & 512 != 0 }
 
 /// q with its arguments in the text (interpolateParams=true).
-fn text_of(p: MyConn, q: Str, args: List[sql.SqlValue]) -> Str ! sql.SqlErr {
+fn text_of(p: MyConn, q: Str, args: List[sql.SqlValue]) -> Bytes ! sql.SqlErr {
   if args.is_empty() {
-    return Ok(q)
+    return Ok(q.bytes())
   }
-  interpolate(q, args.map(fn(a: sql.SqlValue) -> sql.SqlValue { truncated(a, p.cfg.time_truncate) }), no_backslash(p), p.cfg.zone)
+  interpolate_bytes(q, args.map(fn(a: sql.SqlValue) -> sql.SqlValue { truncated(a, p.cfg.time_truncate) }), no_backslash(p), p.cfg.zone)
 }
 
 fn col_name(p: MyConn, c: w.Column) -> Str {
@@ -1555,27 +1584,32 @@ fn (p: MyConn) copy_from(table: Str, columns: List[Str], rows: fn() -> List[sql.
         if vals.len() != columns.len() {
           return Err(param_err("a row of ${vals.len()} values for ${columns.len()} columns"))
         }
-        var t: List[Str] = []
+        var one = BytesBuilder.new()
+        one.write_byte(40)
         for v in vals {
-          t.push(literal(truncated(v, p.cfg.time_truncate), no_backslash(p), p.cfg.zone)?)
+          if one.len() > 1 {
+            one.write_str(", ")
+          }
+          literal_to(one, truncated(v, p.cfg.time_truncate), no_backslash(p), p.cfg.zone)?
         }
-        let one = "(${t.join(", ")})"
-        if in_batch > 0 && batch.len() + one.len() + 2 > limit {
-          total += p.exec(head + batch.freeze().to_str_lossy(), [])?.rows_affected
+        one.write_byte(41)
+        let ob = one.freeze()
+        if in_batch > 0 && batch.len() + ob.len() + 2 > limit {
+          total += exec_result(run_bytes(p, head.bytes() + batch.freeze())?).rows_affected
           batch = BytesBuilder.new()
           in_batch = 0
         }
         if in_batch > 0 {
           batch.write_str(", ")
         }
-        batch.write_str(one)
+        batch.write(ob)
         in_batch += 1
       }
       None => break
     }
   }
   if in_batch > 0 {
-    total += p.exec(head + batch.freeze().to_str_lossy(), [])?.rows_affected
+    total += exec_result(run_bytes(p, head.bytes() + batch.freeze())?).rows_affected
   }
   Ok(total)
 }

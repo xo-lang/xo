@@ -479,6 +479,9 @@ pub struct Send {
   method: Str = ""
   md: Mutex[Map[Str, Str]] = Mutex[Map[Str, Str]].new({})
   trl: Mutex[Map[Str, Str]] = Mutex[Map[Str, Str]].new({})
+  /// set_trailer's metadata, sent when the handler ends: as trailers, or in
+  /// the head of a trailers-only response
+  late: Mutex[List[(Str, Str)]] = Mutex[List[(Str, Str)]].new([])
 }
 
 /// The head is going out now: OutHeader with the header metadata set.
@@ -597,7 +600,7 @@ fn send_framed(s: Send, f: Bytes, prefix: Str) -> () ! Status {
 
 /// A trailer sent after the last message, next to `grpc-status` and `grpc-message`.
 pub fn (s: Send) set_trailer(name: Str, value: Str) {
-  s.w.set_trailer(name, value)
+  s.late.with(fn(var l: List[(Str, Str)]) { l.push((name, value)) })
   if s.tr.on() {
     s.trl.with(fn(var m: Map[Str, Str]) { m[name.to_lower()] = value })
   }
@@ -2714,7 +2717,18 @@ fn serve_call[fx: Effects](f: fn(Call, Recv, Send) -> () ! Status uses fx, clock
       sent = true
       e
     })
-    if !early || !head_status_fields(w, st) {
+    let late = send.late.with(fn(var l: List[(Str, Str)]) -> List[(Str, Str)] { l })
+    if early && head_status_fields(w, st) {
+      // the handler's trailer metadata in the same HEADERS frame, with
+      // END_STREAM, as grpc-go's Trailers-Only (b67, task #868: a second
+      // HEADERS frame read as trailers without grpc-status, Unknown "")
+      for (k, v) in late {
+        let _h = w.set_header(k, v)
+      }
+    } else {
+      for (k, v) in late {
+        w.set_trailer(k, v)
+      }
       finish(w, st)
     }
     if begin.is_some() {

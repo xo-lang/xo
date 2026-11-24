@@ -11,6 +11,17 @@
 
 `decode_timeout("99999999H")` overflowed (repro b70). A value whose nanoseconds pass Int.max is Int.max, grpc-go's clamp.
 
+## 2026-11-24: fix: a trailers-only response carries the handler's trailer metadata in its one HEADERS frame
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b67 (task #868): a handler that set a trailer and ended before sending a message sent the status in the head and the trailer in a second HEADERS frame, which grpc-go's client read as trailers without grpc-status (Unknown, "")
+- Go reference: grpc-go http2_server.go WriteStatus (Trailers-Only)
+- Change: Send.set_trailer records the metadata; at the end it goes in the head of a trailers-only response, else in the trailers
+- Test: std/grpc_test.xo "a trailers-only response carries the handler's trailers in its head, as grpc-go's"
+- Affected: handlers that set trailers and end before a message
+- Shipped in: not yet released
+
 ## 2026-11-18: feature: Call.done closes when the call's client is gone
 
 - Kind: feature

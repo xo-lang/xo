@@ -2434,3 +2434,50 @@ test "update_nodes' packed distance cache tables match Z_DC_INDEX and Z_DC_OFFSE
     expect(((Z_DC_OFFSET_BITS >> (3 * j)) & 7) - 3) == Z_DC_OFFSET[j]
   }
 }
+
+test "a meta-block that starts within 8 bytes of a write's end decodes once the rest arrives (b114)" {
+  // up to 32 KiB that no encoder shrinks, then zeros, whose meta-blocks
+  // are about 27 bytes each and not byte aligned; over the prefix lengths
+  // one starts within 8 bytes of the first 32 KiB piece's end. A first
+  // write ending there had the retry read zeros for the bytes that came
+  // next: CL_SPACE at finish (b114, task #868: the owner's 1390 MiB
+  // stream in 32 KiB writes)
+  var noise = BytesBuilder.new()
+  var x = 12345
+  for _ in 0..32768 {
+    x = (x * 1103515245 + 12345) & 2147483647
+    noise.write_byte(UInt8(x >> 16 & 255))
+  }
+  let rnd = noise.freeze()
+  let zeros = List[UInt8].filled(2097152, 0)
+  var bad: List[Str] = []
+  for p in 32500..32768 {
+    var raw = BytesBuilder.new()
+    raw.write(rnd[0..p])
+    raw.write_list(zeros, 0, zeros.len())
+    let plain = raw.freeze()
+    let s = encode(plain, quality: 1, window: 24)
+    expect(s.len() > 32800) == true
+    for k in 32768..32772 {
+      var z = decompressor()
+      var n = 0
+      var err = ""
+      match z.write(s[0..k]) {
+        Ok(o) => n += o.len()
+        Err(e) => err = e.msg
+      }
+      match z.write(s[k..]) {
+        Ok(o) => n += o.len()
+        Err(e) => err = e.msg
+      }
+      match z.finish() {
+        Ok(o) => n += o.len()
+        Err(e) => err = e.msg
+      }
+      if n != plain.len() || err != "" {
+        bad.push("${p}/${k}: ${err}")
+      }
+    }
+  }
+  expect(bad) == []
+}

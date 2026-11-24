@@ -1,5 +1,16 @@
 # std/brotli changes
 
+## 2026-11-24: fix: the Decompressor decodes a meta-block that starts in the last bytes of a write
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, b114 (task #868): a stream written in pieces failed or decoded wrongly when a meta-block's header began within 8 bytes of a piece's end, while the whole stream at once decoded
+- Go reference: andybalholm/brotli reader.go (a suspended decode resumes with the bits it had read)
+- Change: a suspended decode's bit reader had loaded zeros for the bytes past the input; when the next write's bytes arrive under the reader's position, the reader is reloaded from its bit position (bits_at)
+- Test: std/brotli_test.xo "a meta-block that starts within 8 bytes of a write's end decodes once the rest arrives (b114)"
+- Affected: streaming decodes (Decompressor) of such streams
+- Shipped in: not yet released
+
 ## 2026-11-20: perf: qualities 5 to 9 store a range of positions in one loop over the tables
 
 - Kind: perf

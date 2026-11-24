@@ -154,3 +154,20 @@ test "XO_HTTP_MAX_BODY's digits past Int are Int's largest, as atoll saturates (
   expect(leading_digits("1048576k")) == 1048576
   expect(leading_digits("x")) == 0
 }
+
+// b71 (task #868): grpc-go's server resets a stream (CANCEL) at the
+// propagated deadline, and when the reset is read in the same wake as the
+// client's own deadline it read as a stream error (grpc Internal); grpc-go's
+// client (handleRSTStream) reports it as the deadline. Against grpc-go's
+// server 32 of 500 calls read Internal before, none after
+// (the owner's v0.55.1 evaluation repro b71); the race does not
+// reproduce here, so the rule is tested.
+test "a CANCEL reset read once the request's deadline passed is the deadline" {
+  let rst = "stream error: stream ID 3; CANCEL; received from peer"
+  expect(reset_is_deadline(rst, 1000, 1000)) == true
+  expect(reset_is_deadline(rst, 1000, 2000)) == true
+  expect(reset_is_deadline(rst, 1000, 999)) == false
+  expect(reset_is_deadline(rst, 0, 2000)) == false
+  expect(reset_is_deadline("stream error: stream ID 3; PROTOCOL_ERROR; received from peer", 1000, 2000)) == false
+  expect(reset_is_deadline("stream error: stream ID 3; CANCEL", 1000, 2000)) == false
+}

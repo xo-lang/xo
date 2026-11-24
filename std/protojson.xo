@@ -35,7 +35,8 @@ pub fn (e: JsonErr) display() -> Str { e.text }
 /// (a message field, a proto2 scalar); unset oneof members, proto3 `optional` fields among them, stay out.
 /// `allow_partial` (AllowPartial) lets a message miss proto2 required fields in both directions.
 /// `recursion_limit` (UnmarshalOptions.RecursionLimit; 0 is protowire's default, 10000) is how deeply messages may
-/// nest when reading: the top message counts one, an Any and the message in it one each.
+/// nest when reading: the top message counts one, an Any and the message in it one each. `marshal`
+/// refuses a wire nested deeper than the limit as protobuf-go's proto.Unmarshal does.
 /// `multiline` writes one member per line indented by `indent` (Multiline, Indent; two spaces when
 /// indent is empty, and a non-empty indent is multiline too).
 pub struct Opts {
@@ -158,8 +159,14 @@ pub fn marshal(r: Registry, name: Str, wire: Bytes, o: Opts = Opts{}) -> Str ! J
       return Err(jerr("indent may only be composed of space or tab characters"))
     }
   }
+  // the wire's message nesting is limited as protobuf-go's proto.Unmarshal
+  // limits it before Marshal sees the message (b69, task #868: 100,000
+  // levels overflowed the Go backend's stack); msg_to counts one per
+  // message, the top one included, so the top starts one above the limit
+  var mo = o
+  mo.recursion_limit = (if o.recursion_limit == 0 { 10000 } else { o.recursion_limit }) + 1
   let text = match r.msgs.get(name) {
-    Some(info) => msg_json(r, info, wire, o, "")?
+    Some(info) => msg_json(r, info, wire, mo, "")?
     None => return Err(jerr("unknown message ${name}"))
   }
   if indent.is_empty() { Ok(text) } else { Ok(reindent(text, indent)) }
@@ -575,7 +582,12 @@ fn msg_json(r: Registry, info: MsgInfo, wire: Bytes, o: Opts, first: Str) -> Str
 /// where building each one's text and joining it into its parent's copied
 /// the bytes once per level (task #87, 2026-11-16: bench/perf/protojson
 /// marshal 1.64 of Go on host 1; Go's encoder writes one buffer too).
-fn msg_to(var out: StrBuilder, r: Registry, info: MsgInfo, wire: Bytes, o: Opts, first: Str) -> () ! JsonErr {
+fn msg_to(var out: StrBuilder, r: Registry, info: MsgInfo, wire: Bytes, o0: Opts, first: Str) -> () ! JsonErr {
+  var o = o0
+  o.recursion_limit = o0.recursion_limit - 1
+  if o.recursion_limit < 0 {
+    return Err(jerr("proto: exceeded maximum recursion depth"))
+  }
   if first.is_empty() {
     match wkt_json(r, info, wire, o)? {
       Some(t) => {
@@ -1031,7 +1043,7 @@ fn map_text(r: Registry, entry: MsgInfo, occ: List[pw.Fld], o: Opts) -> Str ! Js
         }
       }
     }
-    let kt = key_text(kfd, kf)
+    let kt = key_text(kfd, kf)?
     let vt = if vfd.kind == protodesc.TYPE_MESSAGE { single_text(r, vfd, vdata, vf, o)? } else { scalar_text(r, vfd, vf, o)? }
     rows.put(kt.0, (kt.1, vt))
   }
@@ -1046,10 +1058,12 @@ fn map_text(r: Registry, entry: MsgInfo, occ: List[pw.Fld], o: Opts) -> Str ! Js
 
 /// A map key's sort key and its JSON name: integers sort numerically (16 hex digits of the value, a signed
 /// one with its sign bit flipped), bool false before true, strings bytewise.
-fn key_text(kfd: protodesc.FieldDesc, f: pw.Fld) -> (Str, Str) {
+fn key_text(kfd: protodesc.FieldDesc, f: pw.Fld) -> (Str, Str) ! JsonErr {
   let k = kfd.kind
   if k == protodesc.TYPE_STRING {
-    let s = f.data.to_str_lossy()
+    // protobuf-go's Unmarshal refuses a key that is not UTF-8 ("field
+    // ...Entry.key contains invalid UTF-8"); it was written as U+FFFD (b74)
+    let s = f.data.to_str() ?? return Err(jerr("field ${kfd.name}: contains invalid UTF-8"))
     return (s, s)
   }
   if k == protodesc.TYPE_BOOL {
@@ -1298,7 +1312,8 @@ fn wkt_json(r: Registry, info: MsgInfo, wire: Bytes, o: Opts) -> Str? ! JsonErr 
     var value = b""
     for f in fl {
       if f.num == 1 && f.wire == 2 {
-        url = f.data.to_str_lossy()
+        // protobuf-go refuses a type_url that is not UTF-8 (b74)
+        url = f.data.to_str() ?? return Err(jerr("google.protobuf.Any.type_url: contains invalid UTF-8"))
       } else if f.num == 2 && f.wire == 2 {
         value = f.data
       }
