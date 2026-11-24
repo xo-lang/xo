@@ -1,0 +1,30 @@
+# Qwen3 MoE on the Metal kernels, and a model larger than memory by need (2026-11-24, task #916)
+
+Mac Studio, Apple M5 Ultra, 103 GB of memory. examples/llm/metal/qwen.xo and kernels/qwen.metal (a token at a time, plain float32 kernels), MLX's 4 bit files (mlx-community/Qwen3-30B-A3B-4bit, 17.2 GB; mlx-community/Qwen3-235B-A22B-4bit, 132.3 GB, 26 files) copied with 64 byte aligned tensors (mlxgen align) and read in place. The prompt is the chat form of "What is the capital of France? Answer in one sentence." (24 tokens, thinking off; ~/xo-ai/mlxqwen.py makes mlx-lm's reference).
+
+## Qwen3-30B-A3B (fits in memory)
+
+- q5, the first run: "The capital of France is Paris." and the first 23 of 40 greedy picks are mlx-lm's (they part after the end token, float32 here against mlx-lm's bfloat16); 30.9 tokens a second for mlx-lm's 99.7.
+- q7: the router as one thread an expert walking all 128 for each of the top 8 was 2,634,451 of 3,392,403 us over 100 tokens. q8, as two SIMD group runs (qwrank, qwsoft): 162.9 tokens a second (136.0 profiled); qwlin 325,884 us of 791,588 over 100 tokens, qwrms 150,273, qwxmlp 99,777, qwxdown 75,255.
+- q6, XO_QWEN_STAT: of the 6,144 (layer, expert) places a reply picks 384 (6%) after 1 token, 1,931 (31%) after 10, 3,419 (55%) after 50, 3,757 (61%) after 100, 4,049 (65%) after 200, 4,379 (71%) after 400.
+
+## What the GPU's reads do to memory
+
+- q11 (30B, 300 tokens): the process's own resident size stays 0.05 GB while the system's wired pages go from 8.7 GB to 12.5 GB during the run and 25.8 GB at its end: the pages the GPU reads through a buffer made over the mapped file (newBufferWithBytesNoCopy) are wired, and are not the process's.
+- q10 (235B, every tensor a buffer at load, 2 tokens asked): the load did not finish in 300 s; the system paged in about 143 GB and its free pages fell from 4.0 GB to 0.3 GB with the process at 77 MB resident. A model larger than memory cannot be held that way.
+
+## The experts by need
+
+An expert's nine tensors' parts (gate, up and down: words, scales, biases; 2.7 MB an expert on the 30B, 10.6 MB on the 235B) get buffers when the router picks the expert, and are freed oldest first once the live ones pass a budget (XO_QWEN_XMB). The step commits after each layer's router to read its picks; the experts' kernels run once an expert. xometal.m's xg_free now lets go of a freed in-place buffer (its warm list held every one).
+
+- q14, 30B, 200 tokens, the same output at every budget (f6dc58f9): no budget 35.3 tokens a second (4,379 experts made, 11,084 MB alive); 4,096 MB 33.2 (24,208 made, 22,590 freed); 1,024 MB 21.4 (53,533 made); 256 MB 14.9 (85,610 made; a token alone needs 972 MB). The commit a layer and the 16 runs a layer are what the 163 tokens a second of the whole-tensor buffers became 35.
+- q15, 235B, 16,000 MB of experts alive, the 24 token prompt and 16 picks: the output is the 30B's ("The capital of France is Paris." and the end tokens: 785, 6722, 315, 9625, 374, 12095, 13, 151645); the prompt took 40.6 s and the 16 tokens ran at 0.2 a second (the slowest 9.7 s); 16,125 experts made and 14,545 freed for about 30,080 picks. The system paged in about 80 GB in 115 s (0.7 GB a second); wired pages stayed between 9.5 and 23.2 GB; free pages were 0.1 to 0.8 GB for most of the run (memory_pressure's free 33% to 89%) and 63.2 GB right after. After 10 tokens 3,872 of the 12,032 expert places had been picked (32%).
+
+## The pool: experts read into memory of the process's own
+
+The experts live in a pool: buffers of ordinary memory cut into slots of one expert (its nine parts end to end; at most 4 GB a buffer), filled by reads from the files (xometal.m's xg_fread_add and xg_fread_run: pread on the system's threads) when the router picks an expert with no slot; a full pool gives up the least lately used of 24 slots looked at. The 8 picked experts are one kernel again (qwxmlp8, qwxdown8), a slot's first word a parameter. No buffer is made or freed after the load, and the memory is in the process's resident size (the job's tree in heavy.sh).
+
+- q16, 30B, 200 tokens: the whole-tensor form's output at every pool size (f6dc58f9); 63.1 and 62.9 tokens a second with a slot for every expert (4,379 read in), 48.3 with 4,096 MB (21,194 read in, 53.6 GB), 33.0 and 33.6 with 1,024 MB (61,641 read in, 156 GB); 162.1 for the whole-tensor form in the same run. What is left between 63 and 162 is the commit a layer.
+- q17, 235B, a pool of 16,000 MB, an essay prompt (30 tokens) and 80 tokens: the reply is an essay ("**The History of Lighthouses: From Antiquity to Automation** Lighthouses have long stood as sentinels along the world's coastlines, ..."); the prompt in 11.6 s, then 4.1 tokens a second (the slowest 0.34 s); 46,036 picks found in the pool and 36,684 read in (371 GB), 44% of the picks; the job's tree 16.4 GB at its peak. q15's 0.2 tokens a second was the per-expert buffers over the mapped file.
+- q18, 120 tokens: a pool of 24,000 MB 5.4 tokens a second (34,288 of 112,800 picks read in, 30%; prompt 10.9 s; the job's tree 23.5 GB, the system's wired pages 38.9 GB); 28,000 MB 4.9 (29,459 read in, 26%; prompt 17.2 s; 27.4 GB and 43.7 GB wired). The same output from both (68ea5c18). After 100 tokens 6,635 of the 12,032 expert places had been picked (55%).
+- Pool sizes tried on q17's picks (110 tokens, 752 picks a token, a true least-recently-used pool; the last 40 tokens): 8 GB misses 427 picks a token (57%, 4.2 GB read); 16 GB 312 (41%, 3.1 GB); 24 GB 203 (27%, 2.0 GB); 32 GB 134 (18%, 1.3 GB); 48 GB 51 (7%, 0.5 GB); 64 GB 22 (3%, 0.2 GB); 80 GB 15 (2%). The 110 tokens picked 7,914 places in all, 78 GB of experts. Pools over 28 GB were not run: heavy.sh's slot limit is 32 GB.

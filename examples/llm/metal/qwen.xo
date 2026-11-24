@@ -1,0 +1,560 @@
+// Qwen3 MoE (Qwen3-30B-A3B, Qwen3-235B-A22B; task #916) on the Metal
+// kernels: MLX's 4 bit files read in place, a token at a time, the
+// plain forms first (kernels/qwen.metal). The model as mlx-lm's
+// qwen3_moe.py has it: a layer is h = x + attention(norm(x)), then
+// h + experts(norm(h)); the attention norms the queries' and the keys'
+// heads, ropes them and scales the queries by head_dim^-0.5; the
+// router's softmax keeps its top 8 of 128 experts, renormed, and an
+// expert is down(silu(gate(x)) * up(x)).
+use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
+use std/region
+use std/safetensors
+
+const K_QWEN: Str = embed("kernels/qwen.metal")
+
+struct QwKernels {
+  emb: Int
+  rms: Int
+  lin: Int
+  qk: Int
+  vals: Int
+  scores: Int
+  attend: Int
+  add: Int
+  rank: Int
+  soft: Int
+  xmlp: Int
+  xdown: Int
+}
+
+struct QwLayer {
+  n1: Int
+  n2: Int
+  q: QP
+  k: QP
+  v: QP
+  o: QP
+  qn: Int
+  kn: Int
+  gate: QP
+  // where the experts' nine tensors lie in the files, in a slot's
+  // order (gate's words, up's, down's, then gate's scales and biases,
+  // up's, down's; each expert after expert): the file and the byte
+  // there. An expert is read into the pool when picked (Qw.expert).
+  xfile: List[Int]
+  xoff: List[Int]
+  keys: Int
+  values: Int
+}
+
+struct Qw {
+  hidden: Int
+  heads: Int
+  kvh: Int
+  hd: Int
+  inter: Int
+  experts: Int
+  top_k: Int
+  vocab: Int
+  max_pos: Int
+  eps: Float
+  theta: Float
+  ks: QwKernels
+  emb: QP
+  norm: Int
+  head: QP
+  layers: List[QwLayer]
+  keep: List[Bytes]
+  bytes: Int
+  x: Int
+  xn: Int
+  qraw: Int
+  kraw: Int
+  vraw: Int
+  q: Int
+  sc: Int
+  att: Int
+  o: Int
+  h: Int
+  hn: Int
+  rsc: Int
+  sel_i: Int
+  sel_w: Int
+  ff: Int
+  logits: Int
+  // The experts by need (task #916). The pages the GPU reads through a
+  // buffer made over a mapped file are wired while the buffer lives
+  // (q11), so a model larger than memory cannot hold every expert that
+  // way, and they come by page faults (0.7 GB a second, q15). So the
+  // experts live in a pool: buffers of the process's own memory cut
+  // into slots of one expert each (xbytes; `per` slots a buffer),
+  // filled by reads from the files when the router picks an expert that
+  // has no slot. xslot is an expert place's slot (-1 for none), owner a
+  // slot's place; a full pool gives up the least lately used of a few
+  // slots looked at (never one of the layer being run).
+  pools: List[Int]
+  per: Int
+  slots: Int
+  used: Int
+  xslot: List[Int]
+  owner: List[Int]
+  xuse: List[Int]
+  xsize: List[Int]
+  xbytes: Int
+  paths: List[Str]
+  fstart: List[Int]
+  tick: Int
+  rng: Int
+  made: Int
+  evicted: Int
+  hits: Int
+}
+
+fn qw_pad5(n: Int) -> Str {
+  var s = "${n}"
+  while s.len() < 5 {
+    s = "0" + s
+  }
+  s
+}
+
+// The model's files (model.safetensors, or model-PPPPP-of-TTTTT), their
+// paths and where each one's data starts (8 bytes of length and the
+// header before it: a tensor's offset is from there).
+fn qw_files(fs: Fs, dir: Str) -> (List[safetensors.File], List[Str], List[Int]) ! Str {
+  var paths: List[Str] = []
+  if fs.exists("${dir}/model.safetensors").ok() ?? false {
+    paths.push("${dir}/model.safetensors")
+  } else {
+    var total = 0
+    for t in 1..200 {
+      if total == 0 && (fs.exists("${dir}/model-00001-of-${qw_pad5(t)}.safetensors").ok() ?? false) {
+        total = t
+      }
+    }
+    if total == 0 {
+      return Err("no model.safetensors in ${dir}")
+    }
+    for part in 1..total + 1 {
+      paths.push("${dir}/model-${qw_pad5(part)}-of-${qw_pad5(total)}.safetensors")
+    }
+  }
+  var files: List[safetensors.File] = []
+  var starts: List[Int] = []
+  for path in paths {
+    let f = safetensors.load(fs, path) ?? e => return Err("${e}")
+    let r = region.map(fs, path) ?? e => return Err("${e}")
+    starts.push(8 + r.u64_le(0))
+    files.push(f)
+  }
+  Ok((files, paths, starts))
+}
+
+// Which file holds a tensor and the byte its data starts at there.
+fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: Str) -> (Int, Int) ! Str {
+  for (i, f) in files.indexed() {
+    match f.get(name) {
+      Some(t) => {
+        if t.dtype != dtype {
+          return Err("${name} is ${t.dtype}, not ${dtype}")
+        }
+        return Ok((i, starts[i] + t.offset))
+      }
+      None => {}
+    }
+  }
+  Err("no tensor named ${name}")
+}
+
+// The model with a cache of max_pos positions (4 key heads of
+// head_dim floats a position a layer, twice: 0.2 MB a position on
+// Qwen3-30B-A3B, 0.39 on Qwen3-235B-A22B) and a pool of pool_mb
+// megabytes of experts (0: room for every expert).
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  let n = Int(num(c, "num_hidden_layers")?)
+  let h = Int(num(c, "hidden_size")?)
+  let heads = Int(num(c, "num_attention_heads")?)
+  let kvh = Int(num(c, "num_key_value_heads")?)
+  let hd = Int(num(c, "head_dim")?)
+  let inter = Int(num(c, "moe_intermediate_size")?)
+  let experts = Int(num(c, "num_experts")?)
+  let top_k = Int(num(c, "num_experts_per_tok")?)
+  let vocab = Int(num(c, "vocab_size")?)
+  if h % 64 != 0 || inter % 64 != 0 || hd % 8 != 0 || heads % kvh != 0 {
+    return Err("config.json: sizes the kernels do not take")
+  }
+  if top_k != 8 {
+    return Err("config.json: the experts' kernels take 8 picks, not ${top_k}")
+  }
+  let (files, paths, starts) = qw_files(fs, dir)?
+  var l = XLoader{fs: fs, files: files, keep: [], bytes: 0}
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", [])
+  let ks = QwKernels{
+    emb: mk_kernel(src, "qwemb")?,
+    rms: mk_kernel(src, "qwrms")?,
+    lin: mk_kernel(src, "qwlin")?,
+    qk: mk_kernel(src, "qwqk")?,
+    vals: mk_kernel(src, "qwvals")?,
+    scores: mk_kernel(src, "qwscores")?,
+    attend: mk_kernel(src, "qwattend")?,
+    add: mk_kernel(src, "qwadd")?,
+    rank: mk_kernel(src, "qwrank")?,
+    soft: mk_kernel(src, "qwsoft")?,
+    xmlp: mk_kernel(src, "qwxmlp8")?,
+    xdown: mk_kernel(src, "qwxdown8")?,
+  }
+  var layers: List[QwLayer] = []
+  for i in 0..n {
+    let p = "model.layers.${i}."
+    var xfile: List[Int] = []
+    var xoff: List[Int] = []
+    for (nm, dt) in [("gate_proj.weight", "U32"), ("up_proj.weight", "U32"), ("down_proj.weight", "U32"), ("gate_proj.scales", "BF16"), ("gate_proj.biases", "BF16"), ("up_proj.scales", "BF16"), ("up_proj.biases", "BF16"), ("down_proj.scales", "BF16"), ("down_proj.biases", "BF16")] {
+      let (fi, fo) = qw_where(files, starts, p + "mlp.switch_mlp." + nm, dt)?
+      xfile.push(fi)
+      xoff.push(fo)
+    }
+    layers.push(QwLayer{
+      n1: l.buf(p + "input_layernorm.weight", "BF16")?,
+      n2: l.buf(p + "post_attention_layernorm.weight", "BF16")?,
+      q: l.qp(p + "self_attn.q_proj")?,
+      k: l.qp(p + "self_attn.k_proj")?,
+      v: l.qp(p + "self_attn.v_proj")?,
+      o: l.qp(p + "self_attn.o_proj")?,
+      qn: l.buf(p + "self_attn.q_norm.weight", "BF16")?,
+      kn: l.buf(p + "self_attn.k_norm.weight", "BF16")?,
+      gate: l.qp(p + "mlp.gate")?,
+      xfile: xfile,
+      xoff: xoff,
+      keys: scratch(kvh * max_pos * hd)?,
+      values: scratch(kvh * max_pos * hd)?,
+    })
+  }
+  // the pool: a slot is an expert's nine parts end to end
+  let xsize = [inter * (h / 8) * 4, inter * (h / 8) * 4, h * (inter / 8) * 4, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, h * (inter / 64) * 2, h * (inter / 64) * 2]
+  var xbytes = 0
+  for z in xsize {
+    xbytes = xbytes + z
+  }
+  let all = n * experts
+  var slots = if pool_mb > 0 { pool_mb * 1048576 / xbytes } else { all }
+  if slots > all {
+    slots = all
+  }
+  if slots < 2 * top_k {
+    slots = 2 * top_k
+  }
+  // (a buffer of at most 4 GB of slots: a slot's first word fits 32 bits)
+  let per = 4000000000 / xbytes
+  var pools: List[Int] = []
+  var left = slots
+  while left > 0 {
+    let take = if left < per { left } else { per }
+    let pb = mg.xg_alloc(take * xbytes)
+    if pb == 0 {
+      return Err("the experts' pool: ${mg.xg_last_error()}")
+    }
+    pools.push(pb)
+    left = left - take
+  }
+  var xslot: List[Int] = []
+  var xuse: List[Int] = []
+  for _i in 0..all {
+    xslot.push(-1)
+    xuse.push(-1)
+  }
+  var owner: List[Int] = []
+  for _i in 0..slots {
+    owner.push(-1)
+  }
+  Ok(Qw{
+    hidden: h,
+    heads: heads,
+    kvh: kvh,
+    hd: hd,
+    inter: inter,
+    experts: experts,
+    top_k: top_k,
+    vocab: vocab,
+    max_pos: max_pos,
+    eps: num(c, "rms_norm_eps")?,
+    theta: num(c, "rope_theta")?,
+    ks: ks,
+    emb: l.qp("model.embed_tokens")?,
+    norm: l.buf("model.norm.weight", "BF16")?,
+    head: l.qp("lm_head")?,
+    layers: layers,
+    keep: l.keep,
+    bytes: l.bytes,
+    x: scratch(h)?,
+    xn: scratch(h)?,
+    qraw: scratch(heads * hd)?,
+    kraw: scratch(kvh * hd)?,
+    vraw: scratch(kvh * hd)?,
+    q: scratch(heads * hd)?,
+    sc: scratch(heads * max_pos)?,
+    att: scratch(heads * hd)?,
+    o: scratch(h)?,
+    h: scratch(h)?,
+    hn: scratch(h)?,
+    rsc: scratch(experts)?,
+    sel_i: scratch(n * top_k)?,
+    sel_w: scratch(top_k)?,
+    ff: scratch(top_k * inter)?,
+    logits: scratch(vocab)?,
+    pools: pools,
+    per: per,
+    slots: slots,
+    used: 0,
+    xslot: xslot,
+    owner: owner,
+    xuse: xuse,
+    xsize: xsize,
+    xbytes: xbytes,
+    paths: paths,
+    fstart: starts,
+    tick: 0,
+    rng: 12345,
+    made: 0,
+    evicted: 0,
+    hits: 0,
+  })
+}
+
+// Expert e of layer li's slot in the pool, its reads queued when it had
+// none (xg_fread_run makes them, once for a layer's picks); -1 on failure.
+fn (var m: Qw) expert(li: Int, e: Int) -> Int {
+  let place = li * m.experts + e
+  m.xuse[place] = m.tick
+  if m.xslot[place] >= 0 {
+    m.hits = m.hits + 1
+    return m.xslot[place]
+  }
+  var slot = -1
+  if m.used < m.slots {
+    slot = m.used
+    m.used = m.used + 1
+  } else {
+    // the least lately used of 24 slots looked at, none of this layer's
+    var best = -1
+    var tries = 0
+    while tries < 24 || (slot < 0 && tries < 4096) {
+      m.rng = (m.rng * 1103515245 + 12345) % 2147483648
+      let c = m.rng % m.slots
+      let o = m.owner[c]
+      if o / m.experts != li || m.xuse[o] != m.tick {
+        if slot < 0 || m.xuse[o] < best {
+          slot = c
+          best = m.xuse[o]
+        }
+      }
+      tries = tries + 1
+    }
+    if slot < 0 {
+      return -1
+    }
+    m.xslot[m.owner[slot]] = -1
+    m.evicted = m.evicted + 1
+  }
+  m.owner[slot] = place
+  m.xslot[place] = slot
+  m.made = m.made + 1
+  let ly = m.layers[li]
+  let pb = m.pools[slot / m.per]
+  var at = (slot % m.per) * m.xbytes
+  for (k, z) in m.xsize.indexed() {
+    mg.xg_fread_add(pb, at, m.paths[ly.xfile[k]], ly.xoff[k] + e * z, z)
+    at = at + z
+  }
+  slot
+}
+
+// One token at position pos (the cache holds pos positions): the most
+// likely next token, or -1 (the text in xg_last_error). The batch is
+// committed after each layer's router, whose picks say which experts'
+// buffers the layer needs.
+fn (var m: Qw) step(id: Int, pos: Int) -> Int {
+  if pos >= m.max_pos {
+    return -1
+  }
+  let ks = m.ks
+  let h = m.hidden
+  let hd = m.hd
+  let qw = m.heads * hd
+  let kw = m.kvh * hd
+  let eps = fbits(m.eps)
+  let held = pos + 1
+  let none: List[UInt32] = []
+  m.tick = m.tick + 1
+  mg.xg_begin()
+  run_plain(ks.emb, [m.emb.w, m.emb.s, m.emb.b, m.x], h, [u(h), u(id)])
+  for li in 0..m.layers.len() {
+    let ly = m.layers[li]
+    let at = u(li * m.top_k)
+    run(ks.rms, [m.x, ly.n1, m.xn], 1, [u(h), eps])
+    run(ks.lin, [ly.q.w, ly.q.s, ly.q.b, m.xn, m.qraw], qw, [u(h)])
+    run(ks.lin, [ly.k.w, ly.k.s, ly.k.b, m.xn, m.kraw], kw, [u(h)])
+    run(ks.lin, [ly.v.w, ly.v.s, ly.v.b, m.xn, m.vraw], kw, [u(h)])
+    run(ks.qk, [m.qraw, m.kraw, ly.qn, ly.kn, m.q, ly.keys], m.heads + m.kvh, [u(hd), u(m.heads), eps, u(pos), fbits(m.theta), u(m.kvh), u(m.max_pos), fbits(1.0 / Float(hd).sqrt())])
+    run_plain(ks.vals, [m.vraw, ly.values], kw, [u(hd), u(pos), u(m.max_pos)])
+    let attn = [u(held), u(m.heads), u(hd), u(m.kvh), u(m.max_pos)]
+    run(ks.scores, [m.q, ly.keys, m.sc], m.heads * held, attn)
+    run(ks.attend, [m.sc, ly.values, m.att], qw / 8, attn)
+    run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o], h, [u(qw)])
+    run_plain(ks.add, [m.x, m.o, m.h], h, none)
+    run(ks.rms, [m.h, ly.n2, m.hn], 1, [u(h), eps])
+    run(ks.lin, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc], m.experts, [u(h)])
+    run(ks.rank, [m.rsc, m.sel_i, m.sel_w], m.experts, [u(m.experts), u(m.top_k), at])
+    run(ks.soft, [m.sel_w], 1, [u(m.top_k)])
+    if mg.xg_commit() < 0 {
+      return -1
+    }
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    var eb: List[Int] = []
+    var ps: List[UInt32] = [u(m.inter), u(h)]
+    var pd: List[UInt32] = [u(h), u(m.inter)]
+    for j in 0..m.top_k {
+      let slot = m.expert(li, Int(pv[li * m.top_k + j]))
+      if slot < 0 {
+        return -1
+      }
+      eb.push(m.pools[slot / m.per])
+      ps.push(u((slot % m.per) * (m.xbytes / 4)))
+      pd.push(u((slot % m.per) * (m.xbytes / 4)))
+    }
+    if mg.xg_fread_run() < 0 {
+      return -1
+    }
+    mg.xg_begin()
+    run(ks.xmlp, eb + [m.hn, m.ff], m.top_k * m.inter, ps)
+    run(ks.xdown, eb + [m.ff, m.sel_w, m.h, m.x], h, pd)
+  }
+  run(ks.rms, [m.x, m.norm, m.xn], 1, [u(h), eps])
+  run(ks.lin, [m.head.w, m.head.s, m.head.b, m.xn, m.logits], m.vocab, [u(h)])
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  let lv = mg.xg_read(m.logits).view[Float32]()
+  var best = 0
+  var top = Float(lv[0])
+  for i in 1..m.vocab {
+    let v = Float(lv[i])
+    if v > top {
+      top = v
+      best = i
+    }
+  }
+  best
+}
+
+// qwen DIR IDS [N]: the prompt's ids a token at a time, then N tokens
+// (the greedy pick); the ids generated and the rates.
+fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
+  let t0 = os.clock.now()
+  let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
+  // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0)?
+  // XO_QWEN_SPIN=1: a commit watched until done in place of slept on
+  // (the step commits a layer)
+  if os.env.get("XO_QWEN_SPIN").is_some() {
+    mg.xg_batch_spin(1)
+  }
+  let load_ms = os.clock.since(t0).millis()
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    ids.push(Int.parse(part.trim()) ?? return Err("not an id: ${part}"))
+  }
+  if ids.is_empty() {
+    return Err("no prompt ids")
+  }
+  // XO_QWEN_TRACE=FILE: every token's picks (a byte an expert, a
+  // layer after another), to try pool sizes on afterwards
+  let trace = os.env.get("XO_QWEN_TRACE") ?? ""
+  var tb = BytesBuilder.with_capacity(1024)
+  let t1 = os.clock.now()
+  var tok = -1
+  for (i, id) in ids.indexed() {
+    tok = m.step(id, i)
+    if tok < 0 {
+      return Err(mg.xg_last_error())
+    }
+    if trace != "" {
+      let pv = mg.xg_read(m.sel_i).view[UInt32]()
+      for k in 0..m.layers.len() * m.top_k {
+        tb.write_le(Int(pv[k]), 1)
+      }
+    }
+  }
+  let prompt_ms = os.clock.since(t1).millis()
+  // XO_QWEN_STAT=1: which experts the generated tokens pick, a layer:
+  // what a run touches of the experts' weights
+  let stat = os.env.get("XO_QWEN_STAT").is_some()
+  var seen: List[Int] = []
+  if stat {
+    for _i in 0..m.layers.len() * m.experts {
+      seen.push(0)
+    }
+  }
+  var out: List[Int] = [tok]
+  // XO_METAL_PROF=1: every kernel's own GPU time over the generated tokens
+  let prof = os.env.get("XO_METAL_PROF").is_some() && mg.xg_prof(1) >= 0
+  let t2 = os.clock.now()
+  var first_us = 0
+  var slowest = 0
+  var pos = ids.len()
+  while out.len() < max_tokens && pos < m.max_pos {
+    let ts = os.clock.now()
+    tok = m.step(tok, pos)
+    if tok < 0 {
+      return Err(mg.xg_last_error())
+    }
+    let us = os.clock.since(ts).micros()
+    if first_us == 0 {
+      first_us = us
+    }
+    if us > slowest {
+      slowest = us
+    }
+    out.push(tok)
+    pos = pos + 1
+    if trace != "" {
+      let pv = mg.xg_read(m.sel_i).view[UInt32]()
+      for k in 0..m.layers.len() * m.top_k {
+        tb.write_le(Int(pv[k]), 1)
+      }
+    }
+    if stat {
+      let pv = mg.xg_read(m.sel_i).view[UInt32]()
+      for li in 0..m.layers.len() {
+        for j in 0..m.top_k {
+          let e = Int(pv[li * m.top_k + j])
+          seen[li * m.experts + e] = seen[li * m.experts + e] + 1
+        }
+      }
+      if out.len() == 2 || out.len() == 11 || out.len() == 51 || out.len() == 101 || out.len() == 201 || out.len() == 401 {
+        var used = 0
+        for x in seen {
+          if x > 0 {
+            used = used + 1
+          }
+        }
+        os.stdio.println("QWSTAT after ${out.len() - 1} tokens: ${used} of ${seen.len()} expert places picked (${used * 100 / seen.len()}%)")
+      }
+    }
+  }
+  let gen_us = os.clock.since(t2).micros()
+  let made = out.len() - 1
+  if trace != "" {
+    os.fs.write(trace, tb.freeze()) ?? e => return Err("${e}")
+  }
+  if prof {
+    os.stdio.println("QWPROF over ${made} tokens:\n${mg.xg_prof_report()}")
+    let _o = mg.xg_prof(0)
+  }
+  os.stdio.println("load ${load_ms} ms, ${m.bytes / 1048576} MB of weights mapped; prompt ${ids.len()} tokens in ${prompt_ms} ms, ${made} tokens at ${if gen_us > 0 { Float(made) * 1000000.0 / Float(gen_us) } else { 0.0 }:.1f} tok/s (the slowest ${slowest} us)")
+  os.stdio.println("experts: ${m.hits} picks found in the pool, ${m.made} read in (${m.made * (m.xbytes / 1024) / 1024} MB), ${m.evicted} given up; the pool ${m.slots} slots of ${m.xbytes / 1024} KB (${m.slots * (m.xbytes / 1024) / 1024} MB) for ${m.experts * m.layers.len()} experts")
+  os.stdio.println("OUT ${out}")
+  Ok(())
+}

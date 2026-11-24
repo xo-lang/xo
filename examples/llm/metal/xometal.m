@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <mach/mach_time.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include "xometal.h"
 
 static id<MTLDevice> dev;
@@ -191,7 +192,10 @@ int64_t xg_wire(const unsigned char *data, int64_t n) {
 // once (a 16 byte blit) from N threads, a command buffer each, so the
 // GPU's mapping of the weights is made on several threads at once and
 // not buffer by buffer inside the first prompt (a probe, step 88).
-static NSMutableArray *inplace;
+// (a set: xg_free takes a freed buffer out, or it would stay alive, and
+// its pages wired, for the life of the process: qwen.xo frees the
+// buffers of experts it no longer holds)
+static NSMutableSet *inplace;
 static void warm_inplace(void) {
   static int done = 0;
   if (done) return;
@@ -201,7 +205,7 @@ static void warm_inplace(void) {
   if (groups <= 0) return;
   NSArray *bs;
   [lock lock];
-  bs = [inplace copy];
+  bs = [inplace allObjects];
   [lock unlock];
   if (bs.count == 0) return;
   dispatch_apply((size_t)groups, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t g) {
@@ -278,7 +282,7 @@ int64_t xg_buffer_in_place(const unsigned char *data, int64_t n) {
   int64_t h = keep(b);
   prefault((void *)((uintptr_t)data - off), (size_t)len);
   [lock lock];
-  if (!inplace) inplace = [NSMutableArray array];
+  if (!inplace) inplace = [NSMutableSet set];
   [inplace addObject:b];
   [lock unlock];
   [lock lock];
@@ -574,6 +578,58 @@ void xg_write_at(int64_t buffer, int64_t offset, const unsigned char *data, int6
   memcpy((char *)b.contents + offset, data, (size_t)n);
 }
 
+// File ranges read straight into a buffer's memory, several at once
+// (qwen.xo's pool of experts: a mapped file's pages read through a
+// buffer made over them come by page faults, 0.7 GB a second, and stay
+// wired; these are ordinary reads into memory that is the process's
+// own). xg_fread_add queues a read, xg_fread_run makes the queued ones
+// on the system's threads: 0, or -1 when a read or a queued range failed.
+typedef struct { void *dst; int fd; off_t off; size_t n; } fread_job;
+static fread_job *fr_jobs;
+static size_t fr_n, fr_cap;
+static int fr_bad;
+static NSMutableDictionary *fr_fds;
+int64_t xg_max_buffer(void) { if (!ready()) return 0; return (int64_t)dev.maxBufferLength; }
+void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off, int64_t n) {
+  id<MTLBuffer> b = get(buffer);
+  if (!b || !path || at < 0 || n <= 0 || (NSUInteger)(at + n) > b.length) { fr_bad = 1; return; }
+  NSString *key = [NSString stringWithUTF8String:path];
+  if (!fr_fds) fr_fds = [NSMutableDictionary dictionary];
+  NSNumber *have = fr_fds[key];
+  int fd;
+  if (have) {
+    fd = have.intValue;
+  } else {
+    fd = open(path, O_RDONLY);
+    if (fd < 0) { fr_bad = 1; return; }
+    // (not through the file cache: the pool is the copy kept)
+    fcntl(fd, F_NOCACHE, 1);
+    fr_fds[key] = @(fd);
+  }
+  if (fr_n == fr_cap) {
+    fr_cap = fr_cap ? fr_cap * 2 : 256;
+    fr_jobs = realloc(fr_jobs, fr_cap * sizeof(fread_job));
+  }
+  fr_jobs[fr_n++] = (fread_job){(char *)b.contents + at, fd, (off_t)file_off, (size_t)n};
+}
+int64_t xg_fread_run(void) {
+  size_t n = fr_n;
+  fr_n = 0;
+  __block int bad = fr_bad;
+  fr_bad = 0;
+  if (n == 0) return bad ? -1 : 0;
+  fread_job *jobs = fr_jobs;
+  dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+    size_t done = 0;
+    while (done < jobs[i].n) {
+      ssize_t r = pread(jobs[i].fd, (char *)jobs[i].dst + done, jobs[i].n - done, jobs[i].off + (off_t)done);
+      if (r <= 0) { bad = 1; break; }
+      done += (size_t)r;
+    }
+  });
+  return bad ? -1 : 0;
+}
+
 xg_bytes xg_read(int64_t buffer) {
   xg_bytes out = {0, 0};
   id<MTLBuffer> b = get(buffer);
@@ -640,6 +696,8 @@ void xg_zero(int64_t buffer) {
 
 void xg_free(int64_t handle) {
   [lock lock];
+  id gone = objs[@(handle)];
+  if (gone && inplace) [inplace removeObject:gone];
   [objs removeObjectForKey:@(handle)];
   [offs removeObjectForKey:@(handle)];
   [aliases removeObjectForKey:@(handle)];

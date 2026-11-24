@@ -59,6 +59,10 @@ void xg_free_more3(void);
 int64_t xg_conc(void);
 void xg_conc_set(int64_t level);
 // The buffer's bytes; valid until it is freed (Xo copies).
+// File ranges read into a buffer's memory, several at once (xometal.m).
+int64_t xg_max_buffer(void);
+void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off, int64_t n);
+int64_t xg_fread_run(void);
 xg_bytes xg_read(int64_t buffer);
 // The GPU's own time for the last xg_run or xg_run_groups, microseconds
 // (the wall time those return also holds the hand-off and the wait).

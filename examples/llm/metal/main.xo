@@ -652,6 +652,14 @@ fn main(os: Os) {
     }
     return
   }
+  if (args.get(0) ?? "") == "qwen" {
+    // qwen DIR IDS [N]: Qwen3 MoE (qwen.xo) from prompt ids
+    match qwen_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("qwen: ${e}")
+    }
+    return
+  }
   if (args.get(0) ?? "") == "moegrow" {
     match xlm_grow_check(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "0") ?? 0) {
       Ok(_) => {}
