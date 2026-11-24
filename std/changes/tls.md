@@ -1,5 +1,22 @@
 # std/tls changes
 
+## 2026-11-24: fix: the server serves the first certificate the client supports (b99)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b99 (task #871)
+- Go reference: Go 1.26.11 crypto/tls Config.getCertificate and ClientHelloInfo.SupportsCertificate
+- Test: std/tls module test "the server serves the first certificate the client supports, as Go's getCertificate (b99)" (xo test --real), failing before
+- Shipped in: not yet released
+
+A server with several certificates chose among them by the client's
+server name only, so with [ECDSA, RSA] a TLS 1.2 client offering only
+ECDHE-RSA suites failed ("no cipher suite supported by both client and
+server"), as did [RSA, ECDSA] with only ECDHE-ECDSA suites, and a TLS 1.3
+client lacking the first certificate's signature schemes. The server now
+serves the first certificate the client supports, as Go does, also when
+the client sends no server name.
+
 ## 2026-11-19: security: a TLS 1.2 CBC record is checked under Arm's DIT bit
 
 - Kind: security

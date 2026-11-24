@@ -7135,8 +7135,9 @@ fn pg_tls(os: Os, addr: Str, host: Str) -> tls.TlsConn ! Error uses net.dial {
   `handshake` (Go's lazy handshake, so one slow client does not hold up
   `accept`), bounded by the connection's deadlines and a cancellation
   point. `ServerConfig` holds Go's Config fields for a server:
-  `certificates` (the first is served, or when the client's SNI names a
-  host the first does not cover, the first that covers it; none is `Io("tls: no
+  `certificates` (Go's getCertificate: the first the client supports is
+  served, by its server name, signature schemes, curves and suites as
+  `ClientHelloInfo.supports_certificate` checks, else the first; none is `Io("tls: no
   certificates configured")` at the handshake, and `listen` refuses it
   with Go's "tls: neither Certificates, GetCertificate, nor
   GetConfigForClient set in Config"), `next_protos` (ALPN, the server's

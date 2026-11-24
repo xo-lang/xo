@@ -23,7 +23,6 @@ use native/llrt/rsa
 use native/llrt/sock
 use native/llrt/sysio
 use native/llrt/tasks
-use native/llrt/tls12
 use native/llrt/tls12srv
 use native/llrt/tls13srv
 use native/llrt/tlsticket
@@ -33,7 +32,6 @@ use native/llrt/tlsneg
 use native/llrt/twflags
 use native/llrt/twrun
 use native/llrt/x509cert as x509
-use native/llrt/x509verify
 use native/llrt/asn1
 use native/rt
 use native/rthttp
@@ -970,27 +968,12 @@ fn feed(var c: Conn, data: Bytes) {
   tls13srv.feed(c.s, data)
   if c.s.state == tls13srv.HANDOFF {
     // a TLS 1.2 client: xo-fa's server, with the certificate Go's
-    // getCertificate picks for its server name
-    let h = tls12srv.parse_hello(c.s.hello)
-    var certs = c.s.conf.certs
-    var key = c.s.conf.key
-    var ocsp = c.s.conf.ocsp
-    var scts = c.s.conf.scts
-    if h.sni != "" {
-      for a in c.s.conf.alts {
-        if !a.certs.is_empty() && certs == c.s.conf.certs {
-          let p = x509.parse(a.certs[0])
-          let first = x509.parse(c.s.conf.certs[0])
-          let first_ok = first.err == "" && tlsname.host_ok(x509verify.names(first.cert), h.sni)
-          if !first_ok && p.err == "" && tlsname.host_ok(x509verify.names(p.cert), h.sni) {
-            certs = a.certs
-            key = a.key
-            ocsp = a.ocsp
-            scts = a.scts
-          }
-        }
-      }
-    }
+    // getCertificate picked
+    // tls13srv.pick chose among the chains before HANDOFF (b99)
+    let certs = c.s.conf.certs
+    let key = c.s.conf.key
+    let ocsp = c.s.conf.ocsp
+    let scts = c.s.conf.scts
     var cf = tls12srv.conf(certs, key)
     cf.ocsp = ocsp
     cf.scts = scts
@@ -1276,110 +1259,8 @@ fn wait_res(w: Int) -> Int {
 }
 
 /// Go's ClientHelloInfo.SupportsCertificate under Go's default Config
-/// (decision 0644 T5): "" when the chain certs with key can serve the
-/// ClientHello h, else Go's reason. Xo has none of Go's RSA key exchange
-/// suites, so its RSA fallback never applies.
+/// (decision 0644 T5; tls13srv.chi_supports).
 pub fn chi_supports(h: tlsneg.HelloInfo, certs: List[Bytes], key: Bytes) -> Str {
-  let vers = if has_int(h.versions, 0x0304) { 0x0304 } else if has_int(h.versions, 0x0303) { 0x0303 } else { 0 }
-  if vers == 0 {
-    return "no mutually supported protocol versions"
-  }
-  if certs.is_empty() {
-    return "failed to parse certificate: x509: malformed certificate"
-  }
-  let p = x509.parse(certs[0])
-  if p.err != "" {
-    return "failed to parse certificate: ${p.err}"
-  }
-  let leaf = p.cert
-  if h.server_name != "" && !tlsname.host_ok(x509verify.names(leaf), h.server_name) {
-    return "certificate is not valid for requested server name: ${tlsname.hostname_msg(x509verify.names(leaf), leaf.has_san, leaf.cn, h.server_name)}"
-  }
-  let alg = leaf.key_alg
-  if !h.schemes.is_empty() {
-    // Go's signatureSchemesForCertificate: TLS 1.3 binds ECDSA to the
-    // key's curve and RSA to PSS; SHA-1 is off (Go 1.26)
-    let mine = if alg == x509.KEY_ED25519 {
-      [0x0807]
-    } else if x509.is_ec(alg) && vers == 0x0303 {
-      [0x0403, 0x0503, 0x0603]
-    } else if alg == x509.KEY_P256 {
-      [0x0403]
-    } else if alg == x509.KEY_P384 {
-      [0x0503]
-    } else if alg == x509.KEY_P521 {
-      [0x0603]
-    } else if alg == x509.KEY_RSA && vers == 0x0304 {
-      [0x0804, 0x0805, 0x0806]
-    } else if alg == x509.KEY_RSA {
-      [0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
-    } else {
-      []
-    }
-    var ok = false
-    for sc in mine {
-      if has_int(h.schemes, sc) {
-        ok = true
-      }
-    }
-    if !ok {
-      return "tls: peer doesn't support any of the certificate's signature algorithms"
-    }
-  }
-  if vers == 0x0304 {
-    return ""
-  }
-  // Go's supportsECDHE
-  var curve_ok = false
-  for g in h.curves {
-    if g is 23 | 24 | 25 | 29 {
-      curve_ok = true
-    }
-  }
-  var uncompressed = false
-  var other = false
-  for f in h.points {
-    if f == 0 {
-      uncompressed = true
-    } else {
-      other = true
-    }
-  }
-  if other && !uncompressed {
-    return "tls: client offered only incompatible point formats"
-  }
-  if !curve_ok {
-    return "client doesn't support ECDHE, can only use legacy RSA key exchange"
-  }
-  var ec = false
-  if x509.is_ec(alg) {
-    let want = if alg == x509.KEY_P256 { 23 } else if alg == x509.KEY_P384 { 24 } else if alg == x509.KEY_P521 { 25 } else { 0 }
-    if want == 0 {
-      return "tls: unsupported certificate curve (P-224)"
-    }
-    if !has_int(h.curves, want) {
-      return "client doesn't support certificate curve"
-    }
-    ec = true
-  } else if alg == x509.KEY_ED25519 {
-    if h.schemes.is_empty() {
-      return "connection doesn't support Ed25519"
-    }
-    ec = true
-  }
-  for id in h.suites {
-    if has_int(tls12.default_suites(), id) && (id is 0xc02b | 0xc02c | 0xcca9 | 0xc009 | 0xc00a | 0xc023) == ec {
-      return ""
-    }
-  }
-  "client doesn't support any cipher suites compatible with the certificate"
+  tls13srv.chi_supports(h, certs, key, [], false)
 }
 
-fn has_int(xs: List[Int], x: Int) -> Bool {
-  for y in xs {
-    if y == x {
-      return true
-    }
-  }
-  false
-}

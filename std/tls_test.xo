@@ -1,0 +1,52 @@
+// std/tls's server against Go's crypto/tls (task #871): a real TLS
+// handshake, so each test uses net and runs with xo test --real.
+
+use std/base64
+use std/crypto
+use std/netip
+use std/x509
+
+test "the server serves the first certificate the client supports, as Go's getCertificate (b99)" uses (net, clock, rand) {
+  let pair = fn(name: Str, alg: crypto.KeyAlg) -> (TlsCert, x509.Certificate) uses rand, clock {
+    let key = crypto.generate_key(os.rand, alg).or_fault("key")
+    let now = os.clock.now()
+    let t = x509.Template{subject: x509.Name{common_name: name}, not_before: now - 1h, not_after: now + 24h, ip_addresses: [netip.parse_addr("127.0.0.1").or_fault("ip")], dns_names: ["localhost"], key_usage: [x509.KeyUsage.DigitalSignature, x509.KeyUsage.KeyEncipherment], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+    let c = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("cert")
+    let pem = "-----BEGIN PRIVATE KEY-----\n${base64.encode(crypto.marshal_private_key(key))}\n-----END PRIVATE KEY-----\n".bytes()
+    (cert(c.pem(), pem).or_fault("pair"), c)
+  }
+  let (ec, ecc) = pair("ecdsa", crypto.KeyAlg.EcdsaP256)
+  let (rs, rsc) = pair("rsa", crypto.KeyAlg.Rsa)
+  let roots = roots_of([ecc, rsc]).or_fault("roots")
+  let served = fn(certs: List[TlsCert], max: Int, suites: List[Int]) -> Str uses net, sync {
+    let l = listen(os.net, "127.0.0.1:0", ServerConfig{certificates: certs}).or_fault("listen")
+    var line = ""
+    scope s {
+      s.spawn_background(fn() uses net, sync {
+        while let Ok(c) = l.accept() {
+          c.handshake().ignore_err("the client reports it")
+          c.close()
+        }
+      })
+      line = match dial(os.net, l.addr(), server_name: "localhost", roots: Some(roots), max_version: max, cipher_suites: suites) {
+        Ok(c) => {
+          let r = match c.handshake() {
+            Ok(_) => if c.peer_certificates().is_empty() { "no peer certificates" } else { "ok ${c.peer_certificates()[0].subject.common_name}" }
+            Err(e) => "${e}"
+          }
+          c.close()
+          r
+        }
+        Err(e) => "${e}"
+      }
+    }
+    l.close()
+    line
+  }
+  // Go 1.26.11 crypto/tls's answers
+  expect(served([ec, rs], VERSION_TLS12, [TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256])) == "ok rsa"
+  expect(served([rs, ec], VERSION_TLS12, [TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256])) == "ok ecdsa"
+  // both supported: the first
+  expect(served([ec, rs], VERSION_TLS12, [])) == "ok ecdsa"
+  expect(served([rs, ec], VERSION_TLS13, [])) == "ok rsa"
+}

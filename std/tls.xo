@@ -369,8 +369,9 @@ fn curve_name(id: Int) -> Str
 /// decision 0644). A plain value: each tls.server call reads the one it
 /// is given.
 struct ServerConfig {
-  /// the chains with their keys; the first unless SNI names another's
-  /// certificate (Go's Certificates)
+  /// the chains with their keys; the first the client supports (its
+  /// server name, signature schemes, curves and suites), else the first
+  /// (Go's Certificates and getCertificate)
   certificates: List[TlsCert]
   /// the ALPN protocols offered, most preferred first (Go's NextProtos);
   /// [] negotiates none
