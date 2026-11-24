@@ -296,11 +296,18 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
     }
   }
   var vi = -1
-  if gated {
+  // x86-64, a List[Int] reduction: cpu.hw's word, for the trip count of
+  // a min or max and for the AVX2 body of the others (stage 5: 16
+  // elements a trip where the CPU and the OS have AVX2, in front of the
+  // SSE2 loop)
+  var hw = -1
+  if x86 && !bytes && !csum {
     let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
     let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
     let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
-    let hw = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight])
+    hw = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight])
+  }
+  if gated {
     let bits = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_HW_KNOWN | VEC_HW_SSE42), [])
     vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_ivh"), [start, p.bound, hw, bits, list])
   } else {
@@ -314,7 +321,11 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
     for rd in p.reds {
       if rd.param == q {
         let nm = if csum { "rt.vloop_addc" } else if bytes { vloop_name(rd.op).replace("rt.vloop_", "rt.vloop_b_") } else { vloop_name(rd.op) }
-        nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: if nm.is_empty() { "rt.vloop_b_add" } else { nm }), [start, vi, list, args[k]])
+        var rargs = [start, vi, list, args[k]]
+        if hw >= 0 && rd.op is ssa.RedOp.WrapAdd | ssa.RedOp.And | ssa.RedOp.Or | ssa.RedOp.Xor {
+          rargs.push(hw)
+        }
+        nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: if nm.is_empty() { "rt.vloop_b_add" } else { nm }), rargs)
       }
     }
   }
@@ -2305,18 +2316,58 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
   // one step of two vectors can be left); xmm11 holds each load
   var t = StrBuilder.new()
   t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\n")
+  // stage 5's AVX2 body, in front of the SSE2 loop, where cpu.hw's word
+  // (the call's fifth argument) has HW_AVX2: four ymm accumulators, 16
+  // elements a trip. Their high halves come down to xmm8 to xmm11
+  // before vzeroupper (legacy SSE on a register with a dirty upper half
+  // waits on it), and are folded into the xmm accumulators the SSE2
+  // loop goes on with for what is left
+  let avx = x.args.len() == 5 && !vop.is_empty()
+  if avx {
+    us.push(g.real(g.word(g.f.arg(x.args, 4))))
+    let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+    t.write("movq $u4, %r11\nandq $${bits}, %r11\ncmpq $${bits}, %r11\njne 6f\n")
+    t.write("movq $u2, %r11\nsubq $u1, %r11\nshrq $4, %r11\nshlq $7, %r11\njz 6f\naddq %r9, %r11\n")
+    if op is "rt.vloop_add" | "rt.vloop_xor" {
+      for k in 12..16 {
+        t.write("vpxor %ymm${k}, %ymm${k}, %ymm${k}\n")
+      }
+    } else {
+      t.write("movq $u3, %xmm12\npunpcklqdq %xmm12, %xmm12\nvinserti128 $1, %xmm12, %ymm12, %ymm12\n")
+      for k in 13..16 {
+        t.write("vmovdqu %ymm12, %ymm${k}\n")
+      }
+    }
+    t.write("7:\n")
+    for k in 0..4 {
+      t.write("vmovdqu ${if k == 0 { "" } else { "${32 * k}" }}(%r9), %ymm11\nv${vop} %ymm11, %ymm${12 + k}, %ymm${12 + k}\n")
+    }
+    t.write("addq $128, %r9\ncmpq %r11, %r9\njne 7b\n")
+    for k in 0..4 {
+      t.write("vextracti128 $1, %ymm${12 + k}, %xmm${8 + k}\n")
+    }
+    t.write("vzeroupper\n")
+    for k in 0..4 {
+      t.write("${vop} %xmm${8 + k}, %xmm${12 + k}\n")
+    }
+    t.write("jmp 8f\n6:\n")
+  }
   if vop.is_empty() {
     // a min or max (stage 5): pcmpgtq is SSE4.2's, so with no trip (a
     // CPU without it: vloop_ivh) nothing of the loop runs, its folds
     // included
     t.write("cmpq %r10, %r9\nje 4f\n")
   }
-  t.write("movq $u2, %r11\nsubq $u1, %r11\nshrq $3, %r11\nshlq $6, %r11\naddq %r9, %r11\n")
   if op is "rt.vloop_add" | "rt.vloop_xor" {
     t.write("pxor %xmm12, %xmm12\npxor %xmm13, %xmm13\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\n")
   } else {
     t.write("movq $u3, %xmm12\npunpcklqdq %xmm12, %xmm12\nmovdqa %xmm12, %xmm13\nmovdqa %xmm12, %xmm14\nmovdqa %xmm12, %xmm15\n")
   }
+  if avx {
+    t.write("8:\n")
+  }
+  // r11 ends the trips of 8 from where the pointer is now
+  t.write("movq %r10, %r11\nsubq %r9, %r11\nshrq $6, %r11\nshlq $6, %r11\naddq %r9, %r11\n")
   t.write("cmpq %r11, %r9\nje 3f\n1:\n")
   for k in 0..4 {
     t.write("movdqu ${if k == 0 { "" } else { "${16 * k}" }}(%r9), %xmm11\n${x86_red_step(op, vop, 12 + k)}")
@@ -2333,7 +2384,7 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
     t.write("${sop} $u3, %r11\nmovq %r11, $d0")
   }
   let d = g.new_vreg(false)
-  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 0, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 0, FP_BASE + 8, FP_BASE + 9, FP_BASE + 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
   g.set(v, [d])
   true
 }

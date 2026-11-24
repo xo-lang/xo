@@ -556,6 +556,32 @@ Costs and how they are held:
   x86-64 build took before).
   Still to come in stage 5: AVX2 bodies behind HW_AVX2.
 
+- Stage 5 AVX2, 2026-11-24 (Xo Lang 1, task #713): the List[Int]
+  reductions add, and, or and xor get an AVX2 body on x86-64, in front
+  of the SSE2 loop, where cpu.hw's word has HW_AVX2 (the CPU's AVX2
+  with the OS saving the ymm state): four ymm accumulators, 16 elements
+  a trip (vecloop.xo vloop_red_x86; the word is the reduction call's
+  fifth argument, read in the loop's entry block). It is item 5's
+  "second loop body chosen once per call, the SSE2 body the fallback",
+  as a prefix: after the trips of 16 the accumulators' high halves come
+  down to xmm8 to xmm11 (vextracti128), vzeroupper ends the 256 bit
+  code, the halves are folded into the xmm accumulators, and the SSE2
+  loop runs what is left (its trips of 8, its step of two vectors) and
+  the folds as before. Without the bit the SSE2 loop runs alone. The
+  encoder gains vpaddq and vpand. linux/amd64 `xo bench --ab` (ab-host
+  s5b-sumwrap-amd, 3 rounds and a warmup) of veckern sum_wrap, the
+  SSE2 loop of four accumulators (bf67f8ec17) against the AVX2 body in
+  front of it (an unpublished commit): wall_ms 119.0 to 64.42, B/A 0.541 (0.538
+  to 0.545), cpu_ms 115.7 to 63.75, B/A 0.551 (0.524 to 0.561). Tests:
+  TestLoopVecSameOutput on linux/amd64, whose host has AVX2 (loopvec:
+  every reduction over every range of lists of length 0 to 37, so no
+  trip of 16, trips of 16 with each remainder, against the pass off),
+  test/codegen/loopvec's amd64 patterns (the bit test `andq $68`,
+  vpaddq, vextracti128, vzeroupper), the encoder's survey rows. Not
+  run: a CPU or an OS without AVX2 (none at hand: that path is the
+  SSE2 loop as it landed). Still SSE only: a min or max (vpcmpgtq and
+  vblendvpd), the checked sum, store loops, Bytes loops.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

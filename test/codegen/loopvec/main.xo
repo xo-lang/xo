@@ -6,7 +6,8 @@
 // main prints every reduction over every range of lists of length 0 to
 // 37: the output is the same with the pass off
 // (internal/arm64 TestLoopVecSameOutput). On x86-64 (stage 4) the sums,
-// xor, or and and get SSE2 loops of four xmm accumulators; min and max
+// xor, or and and get SSE2 loops of four xmm accumulators, behind an AVX2
+// loop of four ymm ones (16 elements a trip) where cpu.hw has AVX2; min and max
 // (stage 5) use SSE4.2's pcmpgtq and SSE4.1's blendvpd and run no trip on a CPU without it
 // (cpu.hw's bit, read each time the loop is entered).
 
@@ -14,6 +15,7 @@ fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
   // arm64: "add v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
   // arm64: "addp|umov x[0-9]+, v[0-9]+\.d\[1\]"
   // amd64: "paddq %xmm11, %xmm14\n" "pshufd \$0xee, %xmm12, %xmm11\n"
+  // amd64: "andq \$68, %r11\n" "vpaddq %ymm11, %ymm12, %ymm12\n" "vextracti128 \$1, %ymm15, %xmm11\n" "vzeroupper\n"
   var s = 0
   for i in a..b {
     s = s.wrapping_add(xs[i])
