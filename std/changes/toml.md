@@ -1,5 +1,20 @@
 # std/toml changes
 
+## 2026-11-24: fix: a TOML error names go-toml's line (b83)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b83 (task #871)
+- Go reference: go-toml v2.4.3 DecodeError.Position
+- Test: std/toml module test "an error names go-toml's line: a key defined twice its key's, the end of the text its last line (b83)", failing before
+- Shipped in: not yet released
+
+A key defined twice is reported on the key's line, not the line where
+its value ends (a multi-line array or string). An error at the end of a
+text that ends with a line break (an array, an inline table or a
+multi-line string not closed) names the last line, not the empty line
+after it.
+
 ## 2026-11-24: perf: a strict decode is linear in the unknown keys (b82)
 
 - Kind: perf

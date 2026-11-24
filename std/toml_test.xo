@@ -92,7 +92,7 @@ test "keys keep document order" {
 }
 
 test "a bad document is a TomlErr with its line" {
-  for (doc, line) in [("a = ", 1), ("a = 1\nb = = 2\n", 2), ("a = 1\na = 2\n", 2), ("[t]\nx = 1\n[t]\n", 3), ("a = \"open\n", 1), ("a = 1\n\n\nb = [1,\n", 5)] {
+  for (doc, line) in [("a = ", 1), ("a = 1\nb = = 2\n", 2), ("a = 1\na = 2\n", 2), ("[t]\nx = 1\n[t]\n", 3), ("a = \"open\n", 1), ("a = 1\n\n\nb = [1,\n", 4)] {
     match to_json(doc) {
       Ok(j) => fault("${doc.quote()}: decoded as ${j}")
       Err(e) => {
@@ -604,4 +604,23 @@ test "strict: a document of 8,000 unknown keys is decoded in linear time (b82)" 
   // known keys among unknown ones, a table's keys probed together
   let mixed = "a = 1\ntitle = \"x\"\nb = 2\n[t]\nn = 1\nc = 3\n\n[u]\nd = 4\n"
   expect(strict_errs[B82](mixed).map(fn(e: StrictErr) -> Str { "${e.line} ${e.key.join(".")} ${e.msg}" })) == ["1 a unknown field", "3 b unknown field", "4 t missing table", "8 u missing table"]
+}
+
+test "an error names go-toml's line: a key defined twice its key's, the end of the text its last line (b83)" {
+  var got: List[Str] = []
+  for s in ["a = 1\na = [\n1,\n2]\n", "a = 1\na = \"\"\"\nx\"\"\"\n", "t = {a = 1, a = [\n1]}\n", "a = [\n1,\n", "a = 1\nb = \"\"\"\nx\n", "a = [\n1,", "a = 1\na = 2"] {
+    match to_json(s) {
+      Ok(j) => got.push("ok ${j}")
+      Err(e) => got.push(e.display())
+    }
+  }
+  expect(got) == [
+    "toml: line 2: key \"a\" is already defined",
+    "toml: line 2: key \"a\" is already defined",
+    "toml: line 1: key \"a\" is already defined",
+    "toml: line 2: expected a value",
+    "toml: line 3: multi-line string not closed",
+    "toml: line 2: expected a value",
+    "toml: line 2: key \"a\" is already defined",
+  ]
 }

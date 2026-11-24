@@ -72,7 +72,15 @@ fn decodeerr_display(e: toml.DecodeErr) -> Str {
 
 fn stricterr_display(e: toml.StrictErr) -> Str { "toml: line ${e.line}: ${e.msg} ${e.key.join(".")}" }
 
-fn (p: TomlParser) err(msg: Str) -> toml.TomlErr { toml.TomlErr{line: p.line, msg: msg} }
+/// An error on the current line; at the end of a text that ends with a
+/// line break, the last line, as go-toml names it, not the empty one after
+/// it (b83).
+fn (p: TomlParser) err(msg: Str) -> toml.TomlErr {
+  if p.i >= p.s.len() && p.line > 1 && p.s.len() > 0 && raw.str_byte(p.s, p.s.len() - 1) == 10 {
+    return toml.TomlErr{line: p.line - 1, msg: msg}
+  }
+  toml.TomlErr{line: p.line, msg: msg}
+}
 
 fn (p: TomlParser) eof() -> Bool { p.i >= p.s.len() }
 
@@ -846,6 +854,7 @@ fn (var p: TomlParser) inline_table() -> TomlVal ! toml.TomlErr {
     return Ok(TomlVal.Tab(id: t))
   }
   while {
+    let kl = p.line
     let k = p.key()?
     let (ks, ke) = (p.ks, p.ke)
     p.ws()
@@ -856,7 +865,12 @@ fn (var p: TomlParser) inline_table() -> TomlVal ! toml.TomlErr {
     let v = p.value()?
     p.ks = ks
     p.ke = ke
+    // a key defined twice is an error on the key's line (go-toml's
+    // Position), not the line its value ends on (b83)
+    let vl = p.line
+    p.line = kl
     p.assign(t, k, v)?
+    p.line = vl
     p.blank()?
     if p.peek() == 44 {
       p.i += 1
@@ -1006,6 +1020,7 @@ fn (var p: TomlParser) document() -> () ! toml.TomlErr {
     }
     // a single bare key (the usual line) is read as one Str, with no
     // list of parts; anything else goes through key()
+    let kl = p.line
     let one = p.bare_key_alone()
     let k = if one == "" { p.key()? } else { [] }
     let (ks, ke) = (p.ks, p.ke)
@@ -1021,11 +1036,15 @@ fn (var p: TomlParser) document() -> () ! toml.TomlErr {
     let v = p.value()?
     p.ks = ks
     p.ke = ke
+    // the key's line, as in the inline table above (b83)
+    let vl = p.line
+    p.line = kl
     if one == "" {
       p.assign(cur, k, v)?
     } else {
       p.assign_one(cur, one, v)?
     }
+    p.line = vl
     p.eol()?
   }
 }
