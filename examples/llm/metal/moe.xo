@@ -143,6 +143,7 @@ struct XKernels {
   qpermfb: Int
   xsoftb: Int
   xasum4: Int
+  xasum16: Int
   xdowns: Int
   mlpnr8: Int
   mlpnr4: Int
@@ -367,6 +368,7 @@ struct Moe {
   vn8: Int,
   nb2: Int,
   sg8: Int,
+  asn: Int,
   at: Int,
   uq: Int,
   sb8: Int,
@@ -712,6 +714,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     qpermfb: mk_kernel(src, "qpermfb")?,
     xsoftb: mk_kernel(src, "xsoftb")?,
     xasum4: mk_kernel(src, "xasum4")?,
+    xasum16: mk_kernel(src, "xasum16")?,
     xdowns: mk_kernel(src, "xdowns")?,
     mlpnr8: mk_kernel(src, "mlpnr8")?,
     mlpnr4: mk_kernel(src, "mlpnr4")?,
@@ -942,6 +945,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     vn8: 0,
     nb2: 0,
     sg8: 0,
+    asn: 0,
     at: 0,
     uq: 0,
     sb8: 0,
@@ -1472,7 +1476,8 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         if m.nop / 262144000 % 2 == 1 {
           // (a probe: the chunks left unsummed)
         } else if n == 1 && m.fast1 && !m.grp && m.nop / 524288000 % 2 == 0 {
-          run(ks.xasum4, [m.part, m.att], g * qw / 4, [u(hd), u(chunks), u(t0 * m.heads)])
+          if m.asn == 16 && hd % 16 == 0 { run(ks.xasum16, [m.part, m.att], g * qw / 16, [u(hd), u(chunks), u(t0 * m.heads)]) } else {
+          run(ks.xasum4, [m.part, m.att], g * qw / 4, [u(hd), u(chunks), u(t0 * m.heads)]) }
         } else {
           run_plain(ks.asum, [m.part, m.att], g * qw, [u(hd), u(chunks), u(t0 * m.heads)])
         }
@@ -1943,6 +1948,7 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
@@ -2117,6 +2123,7 @@ fn moe_mm(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
@@ -2222,6 +2229,7 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3
@@ -2580,6 +2588,7 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
   m.sb8 = Int.parse(os.env.get("XO_MOE_SB8") ?? "3") ?? 3

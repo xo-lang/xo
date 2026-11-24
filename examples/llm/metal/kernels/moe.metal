@@ -1327,6 +1327,22 @@ kernel void xasum4(device const float *part [[buffer(0)]], device float *out [[b
   s = float4(simd_sum(s.x), simd_sum(s.y), simd_sum(s.z), simd_sum(s.w));
   if (t.x == 0) *(device packed_float4 *)(out + p[2] * hd + i) = s;
 }
+// xasum16 (XO_MOE_AS=16, the default; task #894): xasum4 with a SIMD group 16 of a
+// head's values (a quarter of the groups); each value's chunks are
+// added in xasum4's order. hd a multiple of 16.
+kernel void xasum16(device const float *part [[buffer(0)]], device float *out [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], C = p[1], i = t.y * 16, hq = i / hd, d = i % hd;
+  float4 s[4] = {float4(0), float4(0), float4(0), float4(0)};
+  for (uint c = t.x; c < C; c += 32) {
+    const device float *r = part + (hq * C + c) * hd + d;
+    for (uint j = 0; j < 4; j++) s[j] += ld4(r + 4 * j);
+  }
+  for (uint j = 0; j < 4; j++) {
+    float4 v = float4(simd_sum(s[j].x), simd_sum(s[j].y), simd_sum(s[j].z), simd_sum(s[j].w));
+    if (t.x == 0) *(device packed_float4 *)(out + p[2] * hd + i + 4 * j) = v;
+  }
+}
 // xfinal for one position in one threadgroup of 1024 (XO_MOE_MG
 // bit 64): each thread takes up to three values, the sums of a
 // norm go across the group through its memory, and the scales are
