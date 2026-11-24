@@ -26,13 +26,6 @@ pub struct Checker {
   /// Where the std declaration files are read from.
   std_dir: Str
   pub objs: List[Obj] = []
-  /// The Go backend's std/go_proto_free.txt (decision 0542), read with
-  /// go_compiled.
-  pub go_proto_free: Map[Str, Bool] = {}
-  /// The Go backend's std/go_optional.txt (task #467 lever C), read with
-  /// go_compiled: the std modules whose std/rt Go builds under the tag
-  /// xo_no_M, which a program that does not reach std/M is built with.
-  pub go_optional: Map[Str, Bool] = {}
   /// The std tree's block in objs, tys, esets and evars (Checker.run,
   /// decision 0388): what std_export records
   pub std_block: StdBlock = StdBlock{}
@@ -413,9 +406,6 @@ pub struct Checker {
   /// $XO_CBIND_DIR: where C bindings are cached (cimport.xo), "" for
   /// `<module root>/.xo/cbind`.
   pub cbind_dir: Str = ""
-  /// $XO_GOBIND_DIR: the `use go` binding cache, when set; else
-  /// `<module root>/.xo/gobind`.
-  pub gobind_dir: Str = ""
   /// The platform a `use go` binding must be made for (go_target), ""
   /// for any.
   pub go_target: Str = ""
@@ -885,10 +875,6 @@ pub fn (var c: Checker) check_dirs(dirs: List[Str]) -> () ! Str uses fs.read {
   }
   if c.native {
     c.load_native()
-  } else {
-    c.load_go_compiled()
-    c.go_proto_free = c.read_std_set("go_proto_free.txt")
-    c.go_optional = c.read_std_set("go_optional.txt")
   }
   if c.unsupported.is_empty() {
     c.run()?
@@ -939,10 +925,6 @@ fn (var c: Checker) check_std_test() -> () ! Str uses fs.read {
   }
   if c.native {
     c.load_native()
-  } else {
-    c.load_go_compiled()
-    c.go_proto_free = c.read_std_set("go_proto_free.txt")
-    c.go_optional = c.read_std_set("go_optional.txt")
   }
   let m = match c.mod_index.get(p) {
     Some(m) => m
@@ -1255,25 +1237,6 @@ fn (var c: Checker) load_std(name: Str) -> Int {
   m
 }
 
-/// The std modules the Go backend compiles from their native
-/// implementation (decision 0312): std/go_compiled.txt, one name a line
-/// (`path`), `#` comments.
-fn (c: Checker) go_compiled() -> List[Str] {
-  let data = c.fs.read("${c.std_dir}/go_compiled.txt").ok() ?? None
-  let text = match data {
-    Some(b) => b.to_str() ?? ""
-    None => return []
-  }
-  var out: List[Str] = []
-  for l in text.split("\n") {
-    let t = l.trim()
-    if !t.is_empty() && !t.starts_with("#") {
-      out.push(t)
-    }
-  }
-  out
-}
-
 /// The std modules merged with their implementations (decision 0588):
 /// std/merged.txt, one `std/name` a line, `#` comments.
 fn (c: Checker) merged_std() -> List[Str] {
@@ -1296,79 +1259,6 @@ fn (c: Checker) std_list(name: Str) -> List[Str] {
     }
   }
   out
-}
-
-/// The lines of the std list file std/name, `#` comments and blank lines
-/// left out: std/go_proto_free.txt, the std generic functions whose Go
-/// never compares or hashes a type parameter's value (decision 0542), one
-/// `module.name` a line; std/go_optional.txt, one `std/M` a line.
-fn (c: Checker) read_std_set(name: Str) -> Map[Str, Bool] {
-  let data = c.fs.read("${c.std_dir}/${name}").ok() ?? None
-  let text = match data {
-    Some(b) => b.to_str() ?? ""
-    None => return {}
-  }
-  var out: Map[Str, Bool] = {}
-  for l in text.split("\n") {
-    let t = l.trim()
-    if !t.is_empty() && !t.starts_with("#") {
-      out[t] = true
-    }
-  }
-  out
-}
-
-/// load_native for the Go backend: the implementations of the std
-/// modules in go_compiled only, until no new one appears (decision 0312).
-fn (var c: Checker) load_go_compiled() {
-  let names = c.go_compiled()
-  if names.is_empty() {
-    return
-  }
-  var done: Map[Str, Bool] = {}
-  while {
-    var todo: List[Str] = []
-    for m in c.mods {
-      if m.is_std && !done.contains(m.path) && m.path.starts_with("std/") && names.contains(m.path.trim_prefix("std/")) {
-        todo.push(m.path)
-      }
-    }
-    if todo.is_empty() {
-      return
-    }
-    for path in todo.sort() {
-      done[path] = true
-      let _m = c.load_go_impl(path)
-    }
-  }
-}
-
-/// The implementation module of the go_compiled std module `path` for the Go backend, loaded once; -1 when there is none.
-/// A go_compiled implementation's `use native/<name>` of another go_compiled module loads it here at once (Xo Lang 3,
-/// 2026-11-07: without it the import was an intrinsics module and its functions were `rt.Name_f` calls the Go runtime lacks).
-fn (var c: Checker) load_go_impl(path: Str) -> Int {
-  let name = path.trim_prefix("std/")
-  if let Some(m) = c.mod_index.get("native/${name}") {
-    return m
-  }
-  let src = c.fs.read("${c.std_dir}/native/${name}.xo").ok() ?? None
-  let data = match src {
-    Some(b) => b
-    None => return -1
-  }
-  if c.skip_impl(data) {
-    return -1
-  }
-  let m = c.new_module("native/${name}", name, "std/native", false)
-  c.mods[m].std_tree = true
-  c.mods[m].native = true
-  c.mods[m].implements = path
-  c.parse_into(m, "std/native/${name}.xo", data, false)
-  c.mods[m].state = 1
-  c.load_imports(m)
-  c.mods[m].state = 2
-  c.order.push(m)
-  m
 }
 
 /// Loads the implementation modules of the native backends (load.go
@@ -2100,9 +1990,6 @@ fn (var c: Checker) load_imports_from(m: Int, from: Int) {
             // another std module's implementation (decision 0319), with
             // the std module it implements
             dep = c.load_impl("std/${name}")
-          } else if !c.native && c.mods[m].native && c.go_compiled().contains(name) && c.load_std(name) >= 0 {
-            // the same on the Go backend, between go_compiled modules
-            dep = c.load_go_impl("std/${name}")
           }
           if dep < 0 {
             dep = c.load_native_rt(p)

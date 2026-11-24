@@ -76,17 +76,8 @@ pub fn edges_of(os: Os, dir: Str, impls: Bool, preload: List[Str]) -> Edges ! St
     e.own = e.own + iown
     e.std = e.std + istd
   }
-  var go = false
-  var c = false
-  for m in s.res[0].c.mods {
-    if !m.go_path.is_empty() {
-      go = true
-    }
-    if !m.c_prefix.is_empty() {
-      c = true
-    }
-  }
-  e.bindings = if go && c { "go,c" } else if go { "go" } else if c { "c" } else { "none" }
+  let c = s.res[0].c.mods.any(fn(m) { !m.c_prefix.is_empty() })
+  e.bindings = if c { "c" } else { "none" }
   // The std modules the program's own files import: the roots of the
   // preload closure (closure_preload follows the std files' own uses).
   let cm = s.res[0].c

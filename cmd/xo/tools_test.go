@@ -2192,38 +2192,6 @@ func TestDevGoldensBuildKilled(t *testing.T) {
 	}
 }
 
-// goCompiledDeclType is a module of std's go_compiled.txt that is not
-// merged (std/merged.txt) and a struct its declaration file declares.
-func goCompiledDeclType(t *testing.T, std string) (string, string) {
-	t.Helper()
-	gc, err := os.ReadFile(filepath.Join(std, "go_compiled.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	merged, _ := os.ReadFile(filepath.Join(std, "merged.txt"))
-	isMerged := map[string]bool{}
-	for _, l := range strings.Split(string(merged), "\n") {
-		isMerged[strings.TrimPrefix(strings.TrimSpace(l), "std/")] = true
-	}
-	for _, l := range strings.Split(string(gc), "\n") {
-		m := strings.TrimSpace(l)
-		if m == "" || strings.HasPrefix(m, "#") || isMerged[m] {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(std, m+".xo"))
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(src), "\n") {
-			if f := strings.Fields(line); len(f) >= 2 && f[0] == "struct" && f[1] != "" && f[1][0] >= 'A' && f[1][0] <= 'Z' {
-				return m, strings.TrimRight(f[1], "{[")
-			}
-		}
-	}
-	t.Skip("no unmerged module of std/go_compiled.txt declares a struct")
-	return "", ""
-}
-
 // TestWasmToolRejectedText: the wasm tool (compiler/wasm) prints the
 // checker's first error after `== rejected`, so a rejected run says why
 // (owner, from the 2026-10-21 poll).

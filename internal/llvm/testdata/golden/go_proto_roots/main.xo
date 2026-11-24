@@ -142,8 +142,8 @@ struct Bag[T] {
 }
 
 // passed only to a generic that hands it to json.encode_str, a std
-// function std/go_proto_free.txt lists as comparing nothing: it keeps no
-// XoEq (internal/gen TestGoProtoNotKept), and under --no-mono that
+// function that compares nothing (the Go backend's go_proto_free.txt
+// listed it, decision 0746): it keeps no XoEq, and under --no-mono that
 // generic's form runs without keeping every type's (Unused keeps none)
 struct Sent {
   s: Int

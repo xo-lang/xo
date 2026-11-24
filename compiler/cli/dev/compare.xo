@@ -11,16 +11,12 @@
 // scripts' (internal/llvm stableStderr, scripts/selfhost-goldens.py):
 // timestamps become <time>, indented lines (frames) and the
 // `crash bundle:` line are dropped, and on the native backends the
-// `xo leakcheck:` line too (it is checked separately). The Go backend's
-// filter keeps the `  at ` frame lines and drops Go frame pairs from
-// both sides before comparing (internal/gen dropGoFrames).
+// `xo leakcheck:` line too (it is checked separately).
 
 use std/regexp
 
 /// The comparison rules of a backend.
 pub struct Rules {
-  /// Keep `  at ` lines and drop Go frame pairs (the Go backend).
-  pub go_frames: Bool = false
   /// Drop the `xo leakcheck:` line (native backends).
   pub drop_leak: Bool = true
 }
@@ -31,11 +27,6 @@ pub fn stable(s: Str, r: Rules) -> Str {
   let t = regexp.must("[0-9]{4}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\\.[0-9]+)?Z").replace_all_literal(s, "<time>")
   var out = StrBuilder.new()
   for l in t.split("\n") {
-    if r.go_frames && l.starts_with("  at ") {
-      out.write(l)
-      out.write("\n")
-      continue
-    }
     // the traceback's header too: its frames are indented, and the
     // native backends print it by default since 2026-10-22
     if l.is_empty() || l.starts_with(" ") || l.starts_with("\t") || l.starts_with("crash bundle:") || l == "traceback:" {
@@ -64,21 +55,8 @@ pub fn layout(code: Int, stdout: Bytes, stderr: Bytes, r: Rules) -> Bytes {
   b.freeze()
 }
 
-/// drop_go_frames removes the Go frame pairs (`  x_name` then `  file.xo:N`)
-/// of a Go backend run.
-fn drop_go_frames(b: Bytes) -> Bytes {
-  match b.to_str() {
-    Some(s) => regexp.must("(?m)^ +x_[^ \\n]+\\n +[^ \\n]+\\.xo:[0-9]+\\n").replace_all_literal(s, "").bytes()
-    None => b
-  }
-}
-
-/// same reports whether a run's layout matches want.txt byte for byte
-/// (Go frame pairs dropped from both for the Go backend).
+/// same reports whether a run's layout matches want.txt byte for byte.
 pub fn same(got: Bytes, want: Bytes, r: Rules) -> Bool {
-  if r.go_frames {
-    return drop_go_frames(got) == drop_go_frames(want)
-  }
   got == want
 }
 

@@ -36,7 +36,6 @@ Each module's change log is `std/changes/MODULE.md` (decision 0276 item
 | std/sql | 10 | `std/changes/sql.md` |
 | std/sqlite | 65 | `std/changes/sqlite.md` |
 | std/crypto | 11 | `std/changes/crypto.md` |
-| std/go | 12 | `std/changes/go.md` |
 | std/time | 13 | `std/changes/time.md` |
 | std/cli | 14 | `std/changes/cli.md` |
 | std/term | 15 | `std/changes/term.md` |
@@ -365,7 +364,7 @@ encryption (OAEP and PKCS #1 v1.5, row 30's group) and HPKE (row 2).
 | JSON-RPC 2.0 | modelcontextprotocol/go-sdk jsonrpc | std/jsonrpc | done | Messages, batches, line and header framing, a Conn with calls, notifications and cancellation (decision 0603). Symbol audit (decision 0655): go-sdk v1.8.0 jsonrpc in scripts/stdaudit/map.txt. Last verified: 2026-11-15. |
 | Protobuf wire format | google.golang.org/protobuf/encoding/protowire | std/protowire (internal) | done | The wire reader and writers std/protodesc, std/protowkt and std/protojson share; the field number range and Number.IsValid are std/protobuf's (2026-11-15). Symbol audit (decision 0655): protobuf-go v1.36.12 protowire in scripts/stdaudit/map.txt. Last verified: 2026-11-15. |
 | Server-sent events | none (WHATWG HTML 9.2.6) | std/sse | done | Parser, Reader, Source with reconnection, and the writer side (decision 0603). No Go reference: spec/std.md 79 and a behavior checklist in scripts/stdaudit/map.txt (decision 0655). Missing: a run of the web-platform-tests eventsource cases. Last verified: 2026-11-15. |
-| Go interop values | none (use go) | std/go | done | Error, Any, Out and Recv across the Go boundary (decision 0041). No Go reference: spec/std.md 12 and a behavior checklist (decision 0655). Last verified: 2026-11-15. |
+| Go interop values | none (use go) | std/go | removed | Deleted in 0.56 with `use go` (decision 0746 stage 4, task #838). Last verified: 2026-11-24. |
 | AMQP test broker | none (Azure Service Bus behavior) | std/amqptest | done | An in-process broker for std/amqp's tests (decision 0521). No Go reference: spec/std.md 64.6 and a behavior checklist (decision 0655). Missing: subscription rules (SQL and correlation filters). Last verified: 2026-11-15. |
 | Double ended queue | container/list as a queue | std/deque | done | A ring buffer deque (section 47; container/list itself is not planned). No Go reference: spec/std.md 47 and a behavior checklist (decision 0655). Last verified: 2026-11-15. |
 

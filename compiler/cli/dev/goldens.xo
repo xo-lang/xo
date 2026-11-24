@@ -265,9 +265,6 @@ fn harness(fs: Fs, d: Str) -> Harness uses fs.read {
 }
 
 fn rules(backend: Str) -> Rules {
-  if backend == "go" {
-    return Rules{go_frames: true, drop_leak: false}
-  }
   Rules{}
 }
 
@@ -292,9 +289,7 @@ fn one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
   }
   let bin = bin_path(cfg, p)
   os.fs.remove(bin).ok()
-  let test_prog = cfg.backend == "go" && p.name.starts_with("test_")
-  let cmd = if test_prog { "test" } else { "build" }
-  var args = [cmd, "--backend=${cfg.backend}"]
+  var args = ["build", "--backend=${cfg.backend}"]
   for f in cfg.flags {
     args.push(f)
   }
@@ -315,8 +310,7 @@ fn one(os: Os, cfg: Config, key: Str, p: Prog) -> Outcome {
   let fail = fn(why: Str) -> Outcome { Outcome{name: p.name, dir: p.dir, status: "fail", why: why, build_ms: build_ms} }
   match b {
     Ok(out) => {
-      let built = os.fs.exists(bin).ok() ?? false
-      if out.code != 0 && !(test_prog && built) {
+      if out.code != 0 {
         return fail(build_why(out.code, last_msg(out.stderr.to_str() ?? "")))
       }
     }
@@ -398,9 +392,7 @@ fn finish(os: Os, cfg: Config, key: Str, p: Prog, build_ms: Int) -> Outcome {
     }
   }
   var c = os.proc.cmd(exe, exe_args).dir(p.dir).stdin(h.stdin)
-  if cfg.backend == "go" {
-    c = c.env(os.env.only(os.env.vars().keys().filter(fn(k: Str) { !(k is "GOGC" | "GOMEMLIMIT" | "XO_GC_MIN_HEAP") })))
-  } else if cfg.backend != "wasm" {
+  if cfg.backend != "wasm" {
     // (judge checks no leaks of a wasm run: its exit line would only add noise)
     c = c.set_env("XO_LEAKCHECK", "1")
   }
@@ -428,7 +420,7 @@ fn judge(os: Os, cfg: Config, key: Str, p: Prog, out: ProcOutput, build_ms: Int,
   if !same(got, want, rl) {
     return Outcome{name: p.name, dir: p.dir, status: "fail", why: "differs: ${first_diff(got, want)}", build_ms: build_ms, run_ms: run_ms}
   }
-  if cfg.backend != "go" && cfg.backend != "wasm" && out.code == 0 {
+  if cfg.backend != "wasm" && out.code == 0 {
     let lp = leak_problem(out.stderr)
     if !lp.is_empty() {
       return Outcome{name: p.name, dir: p.dir, status: "fail", why: lp, build_ms: build_ms, run_ms: run_ms}
@@ -511,15 +503,6 @@ pub fn run_goldens(os: Os, cfg0: Config, dirs: List[Str]) -> List[Outcome] uses 
     progs = progs.map(fn(p: Prog) {
       let ww = "${p.dir}/want_wasm.txt"
       if os.fs.exists(ww).ok() ?? false { p with {want: ww} } else { p }
-    })
-  }
-  if cfg.backend == "go" {
-    // a golden whose Go backend output differs (native-only std, such as
-    // the Postgres driver) has want_go.txt beside want.txt, as
-    // internal/llvm's TestGoldenGoParity reads it
-    progs = progs.map(fn(p: Prog) {
-      let wg = "${p.dir}/want_go.txt"
-      if os.fs.exists(wg).ok() ?? false { p with {want: wg} } else { p }
     })
   }
   if !cfg.only.is_empty() {

@@ -747,62 +747,6 @@ func TestCheckFailureNamesModuleAndTrap(t *testing.T) {
 	}
 }
 
-// TestGoOnlyModule: std/go alone builds its evidence with the Go backend
-// (decision 0041); a module or a stress program that imports a Go package
-// is no longer sent there (#152's path, removed with `use go` by decision
-// 0746 stage 2, task #820). With a built bin/xo it also checks every
-// backend refuses `use go` with XO1108, the premise of the removal (the
-// test expected the native backend's XO1201 before, and failed on main
-// from 9c0a7b6879).
-func TestGoOnlyModule(t *testing.T) {
-	root := t.TempDir()
-	write := func(p, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, p), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("std/plantgo.xo", "// planted\nuse go \"strings\"\n\npub fn index(s: Str, sub: Str) -> Int { strings.index(s, sub) }\n")
-	write("std/stressgo.xo", "pub fn one() -> Int { 1 }\n")
-	write("std/evidence/stressgo/stress/main.xo", "use go \"strconv\"\n\nfn main(os: Os) { os.stdio.println(strconv.itoa(1)) }\n")
-	for _, c := range []struct {
-		module, want string
-	}{
-		{"go", "go"},
-		{"plantgo", "arm64,llvm"},
-		{"stressgo", "arm64,llvm"},
-		{"missing", "arm64,llvm"},
-	} {
-		if got := moduleBackends(root, c.module, "arm64"); got != c.want {
-			t.Errorf("moduleBackends(%s) = %q, want %q", c.module, got, c.want)
-		}
-	}
-	if got := moduleBackends(".", "heap", "amd64"); got != "amd64,llvm" {
-		t.Errorf("moduleBackends(heap) = %q, want amd64,llvm", got)
-	}
-	xo, err := filepath.Abs(filepath.Join("bin", "xo"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(xo); err != nil {
-		t.Skip("no bin/xo: the refusal of use go is not checked")
-	}
-	prog := filepath.Join(root, "prog")
-	if err := os.MkdirAll(prog, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write("prog/main.xo", "use go \"strings\"\n\nfn main(os: Os) { os.stdio.println(\"${strings.index(\"abc\", \"c\")}\") }\n")
-	for _, be := range []string{nativeBackend(runtime.GOARCH), "llvm"} {
-		out, err := exec.Command(xo, "build", "--backend="+be, "-o", filepath.Join(root, "p-"+be), prog).CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "XO1108") {
-			t.Errorf("--backend=%s did not refuse a `use go` program with XO1108 (err %v); goOnly's premise (decision 0746 stage 2) no longer holds:\n%s", be, err, out)
-		}
-	}
-}
-
 // TestPerfRef: a case whose Go side adds "pkg" is package math's reference
 // time beside the portable baseline's row (decision 0721); other cases with
 // their own Go arguments are judged rows.

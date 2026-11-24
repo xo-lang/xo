@@ -40,11 +40,6 @@ internal.list_swap_both  a swap at two list lengths, for the codegen pattern
 # files), so no corpus or golden can state what they are.
 x509.system_roots  reads the host's root store, which differs per machine
 
-# go.Any (decision 0412) exists only at the `use go` boundary, which only
-# the Go backend builds; the corpora and the LLVM and arm64 goldens are
-# native. cmd/xo TestUseGoAny, TestUseGoAnyNoGoValue and TestUseGoAnyReplay
-# call every method.
-go.Any.*  a use go value: needs the Go backend, covered by cmd/xo TestUseGoAny*
 http.serve_component  a wasi:http component runs under a host, not as a program: needs the wasm backend and a host, covered by internal/selfhost TestWasmComponentHTTP
 
 # xo debug's process control (decision 0253): reached only by xo debug,
@@ -66,13 +61,6 @@ internal.SharedLock.unlock	the Go build cache lock compiler/xo gobackend.xo hold
 # A test's `expect(x) == y` is the checker's builtin (compiler/check call.xo),
 # so no program's call resolves to the declaration that documents it.
 testing.expect	the checker's builtin in a test (compiler/check call.xo); every corpus uses it
-
-# std/go's handles need a Go module that hands Xo a channel or calls an Xo
-# callback; cmd/xo's tests build those from testdata/goproxy's synthetic
-# modules, which a program directory cannot require.
-go.Recv.each	cmd/xo TestUseGoChannels (example.com/chans)
-go.Recv.recv	cmd/xo TestUseGoChannels (example.com/chans)
-go.Recv.try_recv	cmd/xo TestUseGoChannels (example.com/chans)
 
 # std/ui's wasm client entry reads the browser runtime's input on stdin; a
 # corpus test has no browser (examples/ui-todo/client calls it).

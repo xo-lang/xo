@@ -13,8 +13,7 @@ point (decision 0350). --record writes every
 effect (clock, rand, env, stdin, fs, net, http client responses, server
 requests, signals) and every scheduling decision into the trace (core
 11.3) for xo replay. --holes allows holes (???), which fault when
-evaluated. --record records natively on linux and darwin, and with
-the Go backend elsewhere. --profile=cpu
+evaluated. --record records on linux and darwin. --profile=cpu
 samples the program's CPU time (a native backend, the host's by default)
 into xo-cpu.pprof (go tool pprof reads it) and a text summary,
 xo-cpu.txt, in the working directory; --profile=heap samples its
@@ -29,7 +28,7 @@ status 70 (XO_FREE_CHECK); guard builds the runtime's records against a
 guard page, so an overrun faults (XO_HEAP_GUARD); leak reports the
 blocks still live when main returns and then exits 1 if any are
 (XO_LEAKCHECK=fail). They need the arm64 or amd64 backend (LLVM: leak
-only; wasm: leak only; the Go backend has a garbage collector); free is
+only; wasm: leak only); free is
 refused with --race.
 --watch rebuilds after a change to the module's sources and
 restarts the program only when the built binary changed (an edit to a

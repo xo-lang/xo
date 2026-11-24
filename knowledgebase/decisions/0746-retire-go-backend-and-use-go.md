@@ -134,6 +134,19 @@ users do) and the website's documentation in the same change.
   what only the Go backend read: the checker's non-native mode
   (go_compiled.txt, go_optional.txt, go_proto_free.txt, std/go.xo),
   goany.xo and the go_path guards.
+- Stage 4, part 2 (task #838): std/go, std/go_compiled.txt,
+  go_optional.txt, go_proto_free.txt, compiler/check goany.xo and
+  goreads.xo are deleted, with the Go backend's text in `xo help` (clean,
+  build, run, test) and `xo check --backend`. The checker's non-native
+  mode stays under a new meaning: it no longer applies any Go backend
+  rule, it only leaves the std implementation modules (std/native)
+  unloaded, which the lookups (xo def, refs, the agent) need so they name
+  no std/native declaration (2a2c8f9ab); `xo check` and builds check
+  natively as before. Removing it, as part 2's list above first said,
+  was declined (xw decision #373, lead for the owner, 2026-11-24): its
+  last user is the lookups, not the Go backend, and without it every
+  lookup also loads and checks std/native, so lookups get slower and
+  name std/native declarations.
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

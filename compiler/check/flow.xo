@@ -2010,3 +2010,21 @@ pub fn twice_ok(b: Block, max: Int) -> Bool {
   pre_block(b, false, nodes)
   nodes.len() <= max
 }
+
+/// Whether the line of sp, or the line above it, says `xo:allow CODE
+/// <reason>` (the reason required, as vet's allow comments).
+fn (c: Checker) allowed_here(sp: Span, code: Str) -> Bool {
+  let lines = (c.files[c.cur_file].src.to_str() ?? "").split("\n")
+  let tag = "xo:allow ${code} "
+  for l in [sp.start.line - 1, sp.start.line - 2] {
+    if l < 0 || l >= lines.len() {
+      continue
+    }
+    if let Some(i) = lines[l].find(tag) {
+      if !lines[l][i + tag.len()..].trim().is_empty() {
+        return true
+      }
+    }
+  }
+  false
+}

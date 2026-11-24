@@ -1,5 +1,19 @@
 # std/go changes
 
+## 2026-11-24: removed: std/go is deleted with `use go`
+
+- Kind: behavior
+- Commit: this commit
+- Found by: decision 0746 stage 4 (task #838)
+- Go reference: none
+- Test: none (the module is gone; `use std/go` reports an unknown module)
+- Decision: 0746
+
+`use go` was removed in 0.56 (decision 0746), and std/go held only the
+values that crossed that boundary, so the module is deleted. What users
+do: drop `use std/go`; code that named `go.Error` or `go.Any` called Go
+packages, which Xo no longer does.
+
 ## 2026-10-30: behavior: a Go library records the Xo line as its caller
 
 - Kind: behavior

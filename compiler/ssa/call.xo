@@ -120,10 +120,6 @@ fn (var b: Builder) call_expr(x: Expr) -> Int {
       return b.rt(w, if w == "rand_bytes" { b.str_t() } else { b.nat_of(x) }, vs)
     }
   }
-  if fm >= 0 && !b.c.mods[fm].go_path.is_empty() {
-    b.impossible("`${b.c.mods[fm].name}.${b.c.display_name(fo)}` of the Go package `${b.c.mods[fm].go_path}` (`use go`)")
-    return b.undef(b.nat_of(x))
-  }
   if fm >= 0 && !b.c.mods[fm].c_prefix.is_empty() && !b.derived_in_c(fm, fo) {
     return b.c_call(x, ci)
   }

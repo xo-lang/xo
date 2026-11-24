@@ -100,9 +100,9 @@ fn pure_marker(ctx: Ctx, run_key: Str) -> Str { "${run_entry(ctx, run_key)}.pure
 fn result_file(ctx: Ctx, rkey: Str) -> Str { "${run_entry(ctx, rkey)}.result" }
 
 /// Whether the checked program links no binding (decision 0439): no
-/// module bound from Go or C.
+/// module bound from C.
 fn program_pure(c: check.Checker) -> Bool {
-  !c.mods.any(fn(m) { !m.go_path.is_empty() || !m.c_header.is_empty() })
+  !c.mods.any(fn(m) { !m.c_header.is_empty() })
 }
 
 /// A report as stored: "XO-RESULT v1 CODE\n" then each print as its

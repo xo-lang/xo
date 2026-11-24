@@ -564,7 +564,7 @@ fn wait_pdbs(os: Os, what: Str, ch: Chan[Str]?) {
 }
 
 /// Why --check cannot run on backend (decision 0638), None when it can:
-/// the Go backend has a garbage collector, wasm has no page blocks or
+/// wasm has no page blocks or
 /// guard pages, a --race build has no page blocks, and LLVM builds take
 /// leak only until its goldens pass under free and guard.
 fn check_refusal(o: Opts, backend: Str) -> Str? {
@@ -906,8 +906,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   c.set_trace = o.trace_support
   // dwline.built(): the DWARF readers are in a program that has DWARF
   // (xo asm prints assembly and keeps them)
-  // the native and LLVM backends; the Go backend's lists are Go slices (packed
-  // already) and wasm keeps its own
+  // the native and LLVM backends; wasm keeps its own
   c.pack_lists = o.pack_lists && (o.backend.is_empty() || o.backend == "arm64" || o.backend == "amd64" || o.backend == "llvm")
   // the prototype is arm64's only (decision 0370)
   c.inline_str = o.inline_str && (o.backend == "arm64" || (o.backend.is_empty() && host_arch() == "arm64"))
@@ -1072,7 +1071,6 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   }
   c.set_mod_env(o.wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? "", offline, work)
   c.cbind_dir = os.env.get("XO_CBIND_DIR") ?? ""
-  c.gobind_dir = os.env.get("XO_GOBIND_DIR") ?? ""
   c.go_target = check.go_target(os.env.get("GOOS") ?? "", os.env.get("GOARCH") ?? "")
   c.walk = o.walk
   // binds a `use go` or `use c` missing from the cache first, as the
@@ -1658,7 +1656,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
         }
         if o.backend_auto {
           // the default backend on this host (decision 0248)
-          fail(os, "the LLVM backend (the default on this host) needs clang: install it (xcode-select --install on macOS, your distribution's clang package on Linux) or set XO_CLANG, or build with --backend=go")
+          fail(os, "the LLVM backend (the default on this host) needs clang: install it (xcode-select --install on macOS, your distribution's clang package on Linux) or set XO_CLANG")
         }
         fail(os, "the LLVM backend needs clang: install it or set XO_CLANG")
       }

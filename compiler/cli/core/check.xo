@@ -190,9 +190,11 @@ pub fn load_with(os: Os, ctx: Ctx, dirs: List[Str], exact: Bool, overlay: Map[St
   load_mode(os, ctx, dirs, exact, overlay, preload, false)
 }
 
-/// load_with under the native backends' checker rules when native (as
-/// `xo check` checks by default, owner 2026-10-23: `use c` is valid), else
-/// the Go backend's.
+/// load_with, with the std implementation modules (std/native) loaded
+/// and checked when native, as `xo check` and a build check; without
+/// them for the lookups (xo def, refs, the agent), which then name no
+/// std/native declaration (decision 0746 stage 4 kept this mode when the
+/// Go backend that also used it went).
 fn load_mode(os: Os, ctx: Ctx, dirs: List[Str], exact: Bool, overlay: Map[Str, Bytes], preload: List[Str], native: Bool) -> Session ! Str uses fs, proc, net, rand, env, clock, stdio {
   load_mode_cached(os, ctx, dirs, exact, overlay, preload, native, false)
 }
@@ -606,7 +608,7 @@ fn store_check_entries(os: Os, c: check.Checker) uses fs, rand {
 fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) -> List[Diag] uses (clock, env, fs, proc, rand, stdio)) -> Int {
   var fl = new_flags("check")
   fl.bool_flag("json", "print diagnostics as JSON")
-  fl.str_flag("backend", "", "the build backend whose rules to check by (go for the Go backend's; default the native backends', as xo build builds)")
+  fl.str_flag("backend", "", "the build backend whose rules to check by (default the native backends', as xo build builds)")
   fl.opt_bool_flag("support", "the native backends' support check (XO1201: what they cannot build yet), which lowers every function of the checked modules: on by default, except for a walk (DIR/...), about 10 times the plain check there; --support turns it on for every walked module, --support=false skips it (decision 0523)")
   fl.bool_flag("no-gc", "the same as --support (its old name)")
   fl.bool_flag("support-all", "run the support check on every module of the workspace, not only on the named directories and the walked (DIR/...) ones")
@@ -659,7 +661,7 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
     Some(x) => x
     None => fl.get_bool("no-gc") || lctx.support_all || lctx.walk.is_empty()
   }
-  var s = match load_check(os, lctx, targets, support, false, support_fn) {
+  var s = match load_check(os, lctx, targets, support, support_fn) {
     Ok(x) => x
     Err(e) => {
       os.stdio.eprintln("xo check: ${e}")
@@ -704,8 +706,7 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
 
 /// The check of `xo check` (owner, 2026-10-23, field report 0.26.0 b08):
 /// the workspace's modules under the native backends' checker rules, as a
-/// build checks them (go_rules, the Go backend's, is always false since
-/// decision 0746 stage 4); with
+/// build checks them; with
 /// support, when the check reports no error, the XO1201 diagnostics of the
 /// SSA builder too, lowering every function of the root modules (a
 /// library's too): what the native backends cannot build yet (decision
@@ -732,10 +733,7 @@ fn std_target(ctx: Ctx, targets: List[Str]) -> Str? {
   None
 }
 
-fn load_check(os: Os, ctx: Ctx, dirs: List[Str], support: Bool, go_rules: Bool, support_fn: fn(check.Checker) -> List[Diag] uses (clock, env, fs, proc, rand, stdio)) -> Session ! Str uses fs, proc, net, rand, env, clock, stdio {
-  if go_rules {
-    return load(os, ctx, dirs, false, {})
-  }
+fn load_check(os: Os, ctx: Ctx, dirs: List[Str], support: Bool, support_fn: fn(check.Checker) -> List[Diag] uses (clock, env, fs, proc, rand, stdio)) -> Session ! Str uses fs, proc, net, rand, env, clock, stdio {
   // --support keeps the module check cache and the lazy runtime: the SSA
   // builder checks the runtime bodies it reaches (check_lazy) as a build
   // does, and a skipped module's diagnostics come from its entry. A check

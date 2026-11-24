@@ -4,7 +4,7 @@
 test "stable drops frames and fixes times" {
   let s = "fault: boom at 2026-10-13T01:02:03.5Z\n  at main.xo:3\n\tframe\ncrash bundle: /x\nxo leakcheck: 0 live of 3 allocations\ndone\n"
   expect(stable(s, Rules{}) == "fault: boom at <time>\ndone\n")
-  expect(stable(s, Rules{go_frames: true, drop_leak: false}) == "fault: boom at <time>\n  at main.xo:3\nxo leakcheck: 0 live of 3 allocations\ndone\n")
+  expect(stable(s, Rules{drop_leak: false}) == "fault: boom at <time>\nxo leakcheck: 0 live of 3 allocations\ndone\n")
   expect(stable("", Rules{}) == "")
   // a native fault's traceback (by default since 2026-10-22): the header
   // and its indented frames are dropped
@@ -18,8 +18,6 @@ test "layout" {
 test "same is byte exact" {
   expect(same("a\r\n".bytes(), "a\r\n".bytes(), Rules{}))
   expect(!same("a\r\n".bytes(), "a\n\n".bytes(), Rules{}))
-  let g = "exit 2\n--- stdout\n--- stderr\nfault\n  x_main\n  main.xo:3\n".bytes()
-  expect(same(g, "exit 2\n--- stdout\n--- stderr\nfault\n".bytes(), Rules{go_frames: true}))
 }
 
 test "leak_problem" {

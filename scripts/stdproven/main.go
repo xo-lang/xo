@@ -168,7 +168,6 @@ var harnesses = map[string][]harness{
 	"embed":        {{"TestEmbedFuzz", "XO_EMBEDFUZZ"}},
 	"backoff":      {{"std/backoff_test.xo", ""}},
 	"task":         {{"std/testing_test.xo", ""}},
-	"go":           {{"TestGoFuzz", "XO_GOFUZZ"}},
 	"protowire":    {{"TestProtowireFuzz", "XO_PROTOWIREFUZZ"}},
 	"smtp":         {{"TestSmtpFuzz", "XO_SMTPFUZZ"}},
 	"trace":        {{"std/trace_test.xo", ""}},
@@ -1248,12 +1247,6 @@ func stress(args []string) error {
 	if !flagSet(fs, "backends") {
 		*backends = moduleBackends(".", module, runtime.GOARCH)
 	}
-	if *backends == "go" && *checkMin > 0 {
-		// --check=all is the native backends' memory check (decision
-		// 0638); a Go backend program is Go's memory safe code
-		fmt.Println("stdproven stress: no --check=all run: " + module + " builds only with the Go backend")
-		*checkMin = 0
-	}
 	if *checkOnly {
 		host := *hostLabel
 		if host == "" {
@@ -1894,24 +1887,11 @@ func defaultBackends(goarch string) string {
 	return nativeBackend(goarch) + ",llvm"
 }
 
-// goOnly reports whether module's evidence builds only with the Go
-// backend: module is std/go, the declarations of the Go interop boundary
-// (decision 0041). A module or stress program that imports a Go package
-// (`use go "..."`) was one too (decision 0248; #152) until `use go` was
-// removed (decision 0746 stage 2, task #820): every backend refuses it
-// with XO1108, so such a module's evidence cannot build at all and is no
-// longer sent to the Go backend.
-func goOnly(module string) bool {
-	return module == "go"
-}
-
 // moduleBackends is the backends a fuzz or stress run of module takes when
-// -backends is not given: "go" for a goOnly module, else the host's native
-// backend and llvm.
+// -backends is not given: the host's native backend and llvm (a module
+// whose evidence imported a Go package once took the Go backend, #152,
+// gone with the Go backend, task #838).
 func moduleBackends(root, module, goarch string) string {
-	if goOnly(module) {
-		return "go"
-	}
 	return defaultBackends(goarch)
 }
 

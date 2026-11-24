@@ -54,7 +54,7 @@ fn c_inputs(os: Os, c: check.Checker, dir: Str, std: Str, tgoos: Str, tgoarch: S
     let adapter = "${m.c_decl.trim_suffix(".xo")}.c"
     let data0 = match os.fs.read(adapter) {
       Ok(d) => d
-      Err(e) => return CInputs{err: "the adapter of `use c \"${m.c_header}\"`: ${e} (a Go build or `xo bind --c` writes it)"}
+      Err(e) => return CInputs{err: "the adapter of `use c \"${m.c_header}\"`: ${e} (`xo bind --c` writes it)"}
     }
     // a std binding's adapter names its header relative to the module
     // (bind.std_key, decision 0534 stage 2): this build's copy names it

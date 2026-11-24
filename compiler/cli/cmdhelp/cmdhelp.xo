@@ -250,7 +250,7 @@ usage: xo clean -cache [-n]
 
 -cache removes every cache xo and its tests keep under the user cache
 directory (<user cache>/xo: build directories, the native back end's
-cache, the Go backend's GOCACHE, test binaries, watch builds, xo dev
+cache, test binaries, watch builds, xo dev
 outputs, checkout builds, the Go tests' caches) and prints the bytes
 freed per cache. -n prints what it would remove, and its size, and
 removes nothing. Nothing outside <user cache>/xo is touched: not
@@ -311,7 +311,7 @@ runtime's XO_PROF) and --trace-support (XO_TRACE's recorder), and sets
 explicit flag wins over the preset (a bare flag means on; on|off and
 true|false both work). --error-args=off drops parameter values from
 error frames. --opt applies to the LLVM backend (a usage error on arm64
-and amd64; the Go backend ignores it). --trimpath (on) records the DWARF compile and std directories
+and amd64). --trimpath (on) records the DWARF compile and std directories
 relative to the working directory, so a binary carries no path of the machine
 that built it (a debugger started in that directory finds the sources);
 --trimpath=off keeps absolute paths. --debug-info=split keeps the
@@ -367,8 +367,7 @@ point (decision 0350). --record writes every
 effect (clock, rand, env, stdin, fs, net, http client responses, server
 requests, signals) and every scheduling decision into the trace (core
 11.3) for xo replay. --holes allows holes (???), which fault when
-evaluated. --record records natively on linux and darwin, and with
-the Go backend elsewhere. --profile=cpu
+evaluated. --record records on linux and darwin. --profile=cpu
 samples the program's CPU time (a native backend, the host's by default)
 into xo-cpu.pprof (go tool pprof reads it) and a text summary,
 xo-cpu.txt, in the working directory; --profile=heap samples its
@@ -383,7 +382,7 @@ status 70 (XO_FREE_CHECK); guard builds the runtime's records against a
 guard page, so an overrun faults (XO_HEAP_GUARD); leak reports the
 blocks still live when main returns and then exits 1 if any are
 (XO_LEAKCHECK=fail). They need the arm64 or amd64 backend (LLVM: leak
-only; wasm: leak only; the Go backend has a garbage collector); free is
+only; wasm: leak only); free is
 refused with --race.
 --watch rebuilds after a change to the module's sources and
 restarts the program only when the built binary changed (an edit to a

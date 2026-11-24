@@ -348,15 +348,6 @@ fn (var c: Checker) run() -> () ! Str {
       // a std type's own JSON form (decision 0478) is part of its
       // signature: importers encode it through `to` and `from`
       c.check_std_json_via(m)
-      if !c.native {
-        // the Go backend lowers a std declaration's default values itself
-        // (gen std_default): a call or other expression there needs its
-        // types and calls (DS-2's metrics corpus, 2026-10-26: `buckets:
-        // List[Float] = latency_buckets()` was "unsupported std default
-        // value"); the native backends read the implementation module's
-        // (unchanged here)
-        c.check_std_defaults(m)
-      }
     }
   }
   if c.mod_skip_auto && !c.mod_skip.is_empty() {

@@ -1629,3 +1629,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [stdcov-release-host-thin-history.md](stdcov-release-host-thin-history.md): Observed 2026-11-24: stdcov -release on a host worktree from a thin bundle reports "(0 lines)" reasons because the evidence commits are missing; run it on the Mac or fetch a full bundle.
 - [gate-selftest-runs-path-steps.md](gate-selftest-runs-path-steps.md): gate.sh selftests run the branch's path steps (chkcache etc.) unless XO_GATE_BASE=HEAD; TestLeadShell timed out on compiler/check branches
 - [fecache-test-generic-instance-misses.md](fecache-test-generic-instance-misses.md): a runtime body making a new generic instance is never cached; the front cache test counts them with XO_FE_STATS
+- [moved-goldens-carry-old-runner-rules.md](moved-goldens-carry-old-runner-rules.md): goldens moved from internal/gen kept Go frames in want.txt and were in no wasm limit list; run every reading runner, split frames.txt

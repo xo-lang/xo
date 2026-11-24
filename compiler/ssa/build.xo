@@ -2346,8 +2346,8 @@ fn (var b: Builder) unsupported(what: Str) {
   b.unsupported_kind(what, false)
 }
 
-/// Records a construct no native backend can support, such as a call into
-/// a `use go` package (build.go impossible).
+/// Records a construct no native backend can support (build.go
+/// impossible): a closure's front end cache replay without the cache.
 fn (var b: Builder) impossible(what: Str) {
   b.unsupported_kind(what, true)
 }
@@ -2660,10 +2660,6 @@ fn (var b: Builder) named_type(t: Int) -> Int {
   }
   let impl_t = b.impl_named(t)
   let name = b.type_name(impl_t)
-  if om >= 0 && !b.c.mods[om].go_path.is_empty() {
-    b.impossible("the type `${name}` of the Go package `${b.c.mods[om].go_path}` (`use go`)")
-    return b.unit_t()
-  }
   if om >= 0 && !b.c.mods[om].c_prefix.is_empty() && b.c.objs[obj].flags.opaque() {
     // a C handle of `use c`: the pointer in a word, never reference
     // counted (decision 0116)
