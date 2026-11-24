@@ -353,6 +353,16 @@ long, with hostile values, and keeps what fails.
   version 3 refused, an alignment not a power of two kept, an offset
   past its place kept, a part block row kept, a repeated key kept)
   failed it at cases 1, 1, 1730, 57, 5 and 423.
+
+  Stage E, safetensors (2026-11-24, task #816): std/safetensors_test.xo's
+  target writes and loads a structured file, that file with one hostile
+  header fault, or a mutated file (invariants only); st_eval, the port
+  of stzEval, gives the structured answers. The header is written by
+  hand (st_quote), not with std/json. safetensorsfuzz_test.go (573
+  lines) is removed and its corpus frozen. Planted reference bugs
+  (every file refused, part bytes kept, overlapping ranges kept, a
+  negative dimension kept, a name not UTF-8 kept, data left after
+  kept) failed it at cases 1, 935, 109, 877, 14 and 183.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -389,7 +399,7 @@ counts in its own row above):
 | pathfuzz | 179 | Xo | a model of the documented rules | E (done) |
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
 | regionfuzz | 290 | Xo | byte reads via std/binary | E (done) |
-| safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
+| safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E (done) |
 | ssefuzz | 441 | Xo | a model of the event stream rules | | E (done) |
 | taskfuzz | 305 | Xo | a scheduler model | E (done) |
 | timefuzz | 346 | Xo | calendar arithmetic model | E (done) |

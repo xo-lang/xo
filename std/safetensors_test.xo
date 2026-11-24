@@ -2,6 +2,7 @@
 // 8 byte little endian header length, the JSON header, the tensor data.
 
 use std/binary
+use std/testing
 
 fn file_of(header: Str, data: Bytes) -> Bytes {
   Bytes.join([binary.u64_le(header.bytes().len()), header.bytes(), data], "".bytes())
@@ -145,4 +146,452 @@ test "every dtype of the reference loads, sized in bits, and null metadata is no
     Ok(_) => fault("12 bits of F4 loaded")
     Err(e) => expect("${e}".contains("not whole bytes")) == true
   }
+}
+
+// std/safetensors against a reference reader, as a property test
+// (decision 0764 stage E; was internal/stdtest TestSafetensorsFuzz, whose
+// seed 1 cases stay as the frozen corpus testdata/corpus/safetensorsfuzz).
+// Each case is a whole file written to the test's file system and loaded:
+//   - a structured file: 0 to 4 tensors of every dtype with small shapes,
+//     in any header order, their bytes in sequence (1 in 30 with a gap or
+//     data left after, which the format refuses), metadata, the header
+//     padded with spaces as writers pad it; or that file with one fault:
+//     an unknown dtype, a shape entry or offset from testing.hostile_ints
+//     and hostile_uints, a size off by one, a missing field, a shape entry
+//     that is not an integer, a header that is not an object, metadata
+//     that is not strings, a name that is not UTF-8. st_eval (the
+//     module's documented checks: dtype known, dimensions not negative,
+//     0 <= begin <= end <= data length, element bits times the shape with
+//     Int's checked steps, whole bytes and equal to end - begin, the
+//     ranges in order covering the data with no gap or overlap) gives the
+//     answer: an error, or every tensor's name, dtype, shape, range and
+//     bytes, and the metadata;
+//   - a mutated file: a byte flipped, inserted or cut, a header length
+//     from testing.hostile_lengths(64), or a number in the header replaced
+//     by testing.hostile_digits. Any answer goes, but load must not fault,
+//     and a file it loads keeps its invariants: every tensor's region is
+//     its size, get finds it, its bytes read.
+
+const ST_DTYPES: List[(Str, Int)] = [
+  ("BOOL", 8), ("F4", 4), ("F6_E2M3", 6), ("F6_E3M2", 6), ("U8", 8), ("I8", 8),
+  ("F8_E5M2", 8), ("F8_E4M3", 8), ("F8_E8M0", 8), ("F8_E4M3FNUZ", 8), ("F8_E5M2FNUZ", 8),
+  ("U16", 16), ("I16", 16), ("F16", 16), ("BF16", 16),
+  ("U32", 32), ("I32", 32), ("F32", 32), ("C64", 64), ("U64", 64), ("I64", 64), ("F64", 64),
+]
+
+const ST_NAMES: List[Str] = ["w", "model.layers.0.mlp.up_proj.weight", "", "a\"b", "back\\slash", "tab\there", "\u{1}ctl", "ünï", "日本", "😀", "$x", "<&>", "lm_head", "b"]
+
+fn st_bits(dtype: Str) -> Int? {
+  for (n, b) in ST_DTYPES {
+    if n == dtype {
+      return Some(b)
+    }
+  }
+  None
+}
+
+/// s as a JSON string.
+fn st_quote(s: Str) -> Str {
+  var o = "\""
+  for r in s.runes() {
+    let c = Int(r)
+    if r == '"' {
+      o = o + "\\\""
+    } else if r == '\\' {
+      o = o + "\\\\"
+    } else if c < 32 {
+      o = o + "\\u00" + (if c < 16 { "0" } else { "1" }) + "0123456789abcdef"[c % 16..c % 16 + 1]
+    } else {
+      o = o + "${r}"
+    }
+  }
+  o + "\""
+}
+
+/// One tensor as its JSON writes it: numbers as literals (a hostile one
+/// may be past Int).
+struct StT {
+  name: Str
+  dtype: Str
+  shape: List[Str]
+  offsets: List[Str]
+  no_dtype: Bool = false
+  no_shape: Bool = false
+  no_offsets: Bool = false
+}
+
+struct StF {
+  tensors: List[StT] = []
+  meta: List[(Str, Str)] = []
+  meta_at: Int = -1
+  pad: Int = 0
+  not_obj: Str = ""
+  bad_utf8: Bool = false
+  bad_meta: Str = ""
+  data: Bytes = b""
+}
+
+fn st_meta(f: StF) -> Str {
+  var kv: List[Str] = []
+  for (k, v) in f.meta {
+    kv.push(st_quote(k) + ":" + st_quote(v))
+  }
+  if f.bad_meta.starts_with("{") {
+    return "\"__metadata__\":" + f.bad_meta
+  }
+  if f.bad_meta != "" {
+    kv.push("\"bad\":" + f.bad_meta)
+  }
+  "\"__metadata__\":{" + kv.join(",") + "}"
+}
+
+fn st_header(f: StF) -> Bytes {
+  if f.not_obj != "" {
+    return f.not_obj.bytes()
+  }
+  var parts: List[Bytes] = []
+  for (i, t) in f.tensors.indexed() {
+    if i == f.meta_at {
+      parts.push(st_meta(f).bytes())
+    }
+    var fs: List[Str] = []
+    if !t.no_dtype {
+      fs.push("\"dtype\":" + st_quote(t.dtype))
+    }
+    if !t.no_shape {
+      fs.push("\"shape\":[" + t.shape.join(",") + "]")
+    }
+    if !t.no_offsets {
+      fs.push("\"data_offsets\":[" + t.offsets.join(",") + "]")
+    }
+    var name = st_quote(t.name).bytes()
+    if i == 0 && f.bad_utf8 {
+      name = "\"".bytes() + t.name.bytes() + Bytes.from_list([UInt8(255)]) + "\"".bytes()
+    }
+    parts.push(name + ":{".bytes() + fs.join(",").bytes() + "}".bytes())
+  }
+  if f.meta_at >= f.tensors.len() {
+    parts.push(st_meta(f).bytes())
+  }
+  "{".bytes() + Bytes.join(parts, ",".bytes()) + "}".bytes() + " ".repeat(f.pad).bytes()
+}
+
+fn st_file(f: StF) -> Bytes {
+  let h = st_header(f)
+  binary.u64_le(h.len()) + h + f.data
+}
+
+/// "err", or the summary st_summary prints.
+fn st_eval(f: StF) -> Str {
+  if f.not_obj != "" || f.bad_utf8 || f.bad_meta != "" {
+    return "err"
+  }
+  let limit = f.data.len()
+  var s = ""
+  var rs: List[(Int, Int)] = []
+  for t in f.tensors {
+    if t.no_dtype || t.no_shape || t.no_offsets {
+      return "err"
+    }
+    let es = st_bits(t.dtype) ?? return "err"
+    var dims: List[Int] = []
+    for x in t.shape {
+      let d = Int.parse(x) ?? return "err"
+      if d < 0 {
+        return "err"
+      }
+      dims.push(d)
+    }
+    if t.offsets.len() != 2 {
+      return "err"
+    }
+    let a = Int.parse(t.offsets[0]) ?? return "err"
+    let b = Int.parse(t.offsets[1]) ?? return "err"
+    if a < 0 || b < a || b > limit {
+      return "err"
+    }
+    var n = es
+    for d in dims {
+      n = n.checked_mul(d) ?? return "err"
+    }
+    // sized in bits: whole bytes only
+    if n % 8 != 0 || n / 8 != b - a {
+      return "err"
+    }
+    var ds = ""
+    for d in dims {
+      ds = ds + "${d},"
+    }
+    s = s + "${t.name.bytes().to_hex()} ${t.dtype} ${ds} ${a} ${b - a} ${f.data[a..b].to_hex()};"
+    rs.push((a, b - a))
+  }
+  // ordered by range, the tensors cover the data from 0 to its end
+  var end = 0
+  for (a, n) in rs.sort() {
+    if a != end {
+      return "err"
+    }
+    end = a + n
+  }
+  if end != limit {
+    return "err"
+  }
+  if f.meta_at >= 0 {
+    var keys: Map[Str, Str] = {}
+    for (k, v) in f.meta {
+      keys.put(k, v)
+    }
+    for k in keys.keys().sort() {
+      s = s + "${k.bytes().to_hex()}=${(keys.get(k) ?? "").bytes().to_hex()};"
+    }
+  }
+  s
+}
+
+/// Every tensor in header order (name, dtype, shape, begin, size, bytes),
+/// then the metadata by key; get finds each tensor, floats reads each
+/// float tensor's count, mapped reads the first tensor's bytes.
+fn st_summary(fs: Fs, f: File) -> Str uses fs.read {
+  if !f.tensors.is_empty() {
+    let t = f.tensors[0]
+    let m = f.mapped(fs, t) ?? e => fault("mapped ${t.name}: ${e}")
+    if m.to_hex() != f.region(t).bytes(0, t.size).to_hex() {
+      fault("mapped ${t.name} differs from its region")
+    }
+  }
+  var s = ""
+  for t in f.tensors {
+    let g = f.get(t.name) ?? fault("get ${t.name} found nothing")
+    if g.offset != t.offset || g.size != t.size {
+      fault("get ${t.name} gave another tensor")
+    }
+    if t.dtype == "F32" || t.dtype == "F16" || t.dtype == "BF16" {
+      let fl = f.floats(t) ?? e => fault("floats ${t.name}: ${e}")
+      if fl.len() != t.count() {
+        fault("floats ${t.name}: ${fl.len()} values for ${t.count()}")
+      }
+    }
+    var dims = ""
+    for d in t.shape {
+      dims = dims + "${d},"
+    }
+    s = s + "${t.name.bytes().to_hex()} ${t.dtype} ${dims} ${t.offset} ${t.size} ${f.region(t).bytes(0, t.size).to_hex()};"
+  }
+  for k in f.metadata.keys().sort() {
+    let v = f.metadata.get(k) ?? ""
+    s = s + "${k.bytes().to_hex()}=${v.bytes().to_hex()};"
+  }
+  s
+}
+
+/// A loaded file's invariants, whatever its bytes.
+fn st_check(f: File) -> Str {
+  for t in f.tensors {
+    if t.offset < 0 || t.size < 0 || f.region(t).len() != t.size {
+      fault("${t.name}: region of ${f.region(t).len()} for ${t.size} bytes at ${t.offset}")
+    }
+    if f.region(t).bytes(0, t.size).len() != t.size {
+      fault("${t.name}: bytes of its region")
+    }
+    match f.get(t.name) {
+      None => fault("get ${t.name} found nothing")
+      Some(_) => {}
+    }
+  }
+  "any"
+}
+
+/// The names in a random order.
+fn st_perm(g: testing.Gen) -> List[Str] {
+  var pool = ST_NAMES
+  var out: List[Str] = []
+  while !pool.is_empty() {
+    let i = g.int_in(0, pool.len() - 1)
+    out.push(pool[i])
+    pool = pool[0..i] + pool[i + 1..]
+  }
+  out
+}
+
+/// A file load accepts (but for 1 in 30 gaps, part bytes or data left).
+fn st_valid(g: testing.Gen) -> StF {
+  var f = StF{}
+  let nt = g.int_in(0, 4)
+  let names = st_perm(g)
+  var pos = 0
+  for i in 0..nt {
+    let (dt, bits) = g.pick(ST_DTYPES)
+    var shape: List[Str] = []
+    var n = bits
+    for _ in 0..g.int_in(0, 3) {
+      let x = g.int_in(0, 3)
+      n = n * x
+      shape.push("${x}")
+    }
+    if n % 8 != 0 && !g.chance(30) {
+      // F4 and F6 fill whole bytes
+      n = n * 4
+      shape.push("4")
+    }
+    n = n / 8
+    if g.chance(30) {
+      pos += g.int_in(0, 2)
+    }
+    f.tensors.push(StT{name: names[i], dtype: dt, shape: shape, offsets: ["${pos}", "${pos + n}"]})
+    pos += n
+  }
+  // header order need not be byte order
+  if g.bool() {
+    var ts = f.tensors
+    var out: List[StT] = []
+    while !ts.is_empty() {
+      let i = g.int_in(0, ts.len() - 1)
+      out.push(ts[i])
+      ts = ts[0..i] + ts[i + 1..]
+    }
+    f.tensors = out
+  }
+  if g.bool() {
+    f.meta_at = g.int_in(0, nt)
+    let mp = st_perm(g)
+    for k in 0..g.int_in(0, 3) {
+      f.meta.push((mp[k + 1], g.pick(ST_NAMES)))
+    }
+  }
+  if g.chance(3) {
+    f.pad = g.int_in(0, 7)
+  }
+  let extra = if g.chance(30) { g.int_in(0, 3) } else { 0 }
+  f.data = (g.bytes(pos + extra) + Bytes.zeroed(pos + extra))[0..pos + extra]
+  f
+}
+
+fn st_hostile(g: testing.Gen) -> Str {
+  if g.bool() {
+    return "${g.pick(testing.hostile_ints())}"
+  }
+  "${UInt64.from_bits(g.pick(testing.hostile_uints()))}"
+}
+
+/// f with one fault of a hostile header (f has a tensor).
+fn st_fault(g: testing.Gen, f0: StF) -> StF {
+  var f = f0
+  var i = g.int_in(0, f.tensors.len() - 1)
+  var t = f.tensors[i]
+  let k = g.int_in(0, 9)
+  if k == 0 {
+    t.dtype = g.pick(["F8", "f32", "", "I128", "F32 ", "F4 "])
+  } else if k == 1 {
+    if t.shape.is_empty() {
+      t.shape.push("1")
+    }
+    t.shape[g.int_in(0, t.shape.len() - 1)] = st_hostile(g)
+    // a second dimension makes the product's overflow likelier
+    if g.bool() {
+      t.shape.push(st_hostile(g))
+    }
+  } else if k == 2 {
+    t.offsets[g.int_in(0, 1)] = st_hostile(g)
+  } else if k == 3 {
+    let b = Int.parse(t.offsets[1]) ?? fault("offset")
+    t.offsets[1] = "${b + g.int_in(0, 1) * 2 - 1}"
+  } else if k == 4 {
+    let m = g.int_in(0, 2)
+    if m == 0 {
+      t.no_dtype = true
+    } else if m == 1 {
+      t.no_shape = true
+    } else {
+      t.no_offsets = true
+    }
+  } else if k == 5 {
+    t.shape.push(g.pick(["null", "\"2\"", "1.5", "[]", "true"]))
+  } else if k == 6 {
+    if g.bool() {
+      t.offsets = t.offsets[0..g.int_in(0, 1)]
+    } else {
+      t.offsets.push(t.offsets[1])
+    }
+  } else if k == 7 {
+    f.not_obj = g.pick(["[]", "\"x\"", "null", "1", "[{}]"])
+  } else if k == 8 {
+    if f.meta_at < 0 {
+      f.meta_at = 0
+    }
+    f.bad_meta = g.pick(["1", "null", "true", "[]", "{\"a\":\"b\"}", "{}"])
+    if f.bad_meta.starts_with("{") {
+      // an object as a value: not a string
+      f.bad_meta = "{\"x\":" + f.bad_meta + "}"
+    }
+  } else {
+    f.bad_utf8 = true
+    i = 0
+    t = f.tensors[0]
+  }
+  f.tensors[i] = t
+  f
+}
+
+fn st_digit(c: UInt8) -> Bool { c >= UInt8(48) && c <= UInt8(57) }
+
+/// f's bytes changed; the answer is open.
+fn st_mutate(g: testing.Gen, f: StF) -> Bytes {
+  let b = st_file(f)
+  let hl = st_header(f).len()
+  let k = g.int_in(0, 4)
+  if k == 0 {
+    let i = g.int_in(0, b.len() - 1)
+    return b[0..i] + Bytes.from_list([UInt8.wrapping_from(Int(b[i]) ^ g.int_in(1, 255))]) + b[i + 1..]
+  }
+  if k == 1 {
+    let i = g.int_in(0, b.len())
+    return b[0..i] + Bytes.from_list([UInt8.wrapping_from(g.int_in(0, 255))]) + b[i..]
+  }
+  if k == 2 {
+    return b[0..g.int_in(0, b.len())]
+  }
+  if k == 3 {
+    return binary.u64_le(g.pick(testing.hostile_lengths(64))) + b[8..]
+  }
+  // a number of the header replaced by a hostile run of digits
+  let h = b[8..8 + hl]
+  var at: List[Int] = []
+  for i in 0..h.len() {
+    if st_digit(h[i]) && (i == 0 || !st_digit(h[i - 1])) {
+      at.push(i)
+    }
+  }
+  if at.is_empty() {
+    return b
+  }
+  let s = g.pick(at)
+  var e = s
+  while e < h.len() && st_digit(h[e]) {
+    e += 1
+  }
+  let nh = h[0..s] + g.pick(testing.hostile_digits()).bytes() + h[e..]
+  binary.u64_le(nh.len()) + nh + b[8 + hl..]
+}
+
+test "std/safetensors loads a file as the format's rules say, and a hostile one without a fault" for g: testing.Gen {
+  let f = st_valid(g)
+  let k = g.int_in(0, 9)
+  var b = b""
+  var want = "any"
+  if k < 3 {
+    b = st_file(f)
+    want = st_eval(f)
+  } else if k < 7 && !f.tensors.is_empty() {
+    let ff = st_fault(g, f)
+    b = st_file(ff)
+    want = st_eval(ff)
+  } else {
+    b = st_mutate(g, f)
+  }
+  os.fs.write("st.safetensors", b) ?? e => fault("${e}")
+  let got = match load(os.fs, "st.safetensors") {
+    Ok(x) => if want == "any" { st_check(x) } else { st_summary(os.fs, x) }
+    Err(_) => if want == "any" { "any" } else { "err" }
+  }
+  expect("${b.to_hex()}: ${got}") == "${b.to_hex()}: ${want}"
 }
