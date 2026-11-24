@@ -14,7 +14,19 @@
 pub fn half_bits(x: Float) -> UInt16 { UInt16(narrow(x, 10, 15)) }
 
 /// x as the nearest bfloat16, as its bits.
-pub fn bf16_bits(x: Float) -> UInt16 { UInt16(narrow(x, 7, 127)) }
+pub fn bf16_bits(x: Float) -> UInt16 {
+  let b = x.to_bits()
+  let e = (b >> 52) & 2047
+  // a normal bfloat16 (as Go's twin does on the binary32 bits): round
+  // the fraction to 7 bits, nearest even, a carry stepping the exponent
+  // up to the infinity; narrow handles the rest
+  if e >= 897 && e <= 1150 {
+    let m = b & 4503599627370495
+    let v = ((e - 896) << 7) + ((m + 17592186044415 + ((m >> 45) & 1)) >> 45)
+    return UInt16((((b >> 63) & 1) << 15) | v.min(32640))
+  }
+  UInt16(narrow(x, 7, 127))
+}
 
 /// A bfloat16's value (exact): its bits are the Float32's high half.
 pub fn bf16_value(b: UInt16) -> Float32 { Float32.from_bits(UInt32(Int(b) << 16)) }

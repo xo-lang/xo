@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Faster (std/region; task #788): `u16_le` to `f64_le` read a value in place from its mapped piece instead of through a `bytes` view and `binary`; host 1 `xo bench --ab` of bench/perf/region scalar: 0.573 of the time before.
+- Faster (std/float16; task #788): `bf16_bits` rounds a normal value with integer steps on its bits; host 1 `xo bench --ab` of bench/perf/float16 bf16_narrow: 0.912 of the time before.
 - Added (xo test; decision 0764 item 8, task #816): `xo test --fuzz --ref` checks a property test's `g.expect(kind, input, answer)` calls with its Go reference program (`testing.reference("M")`, `internal/goref/M`), fails and shrinks a case Go answers otherwise, and saves Go's answers as `want` lines, which plain `xo test` compares without Go.
 - Added (xo test; decision 0764 stage C, task #816): `xo test --fuzz[=PATTERN] [--fuzztime=D] [--cases=N]` fuzzes the property tests whose name matches PATTERN (all without one) for D (default 1m) or N cases each, on every backend; a target's first failure is shrunk and saved as `testdata/fuzz/NAME/<hash>`, which plain `xo test` replays. The test result cache now keys on those corpus files, so adding one reruns the tests.
 - Added (xo test; decision 0764 stage B, task #816): plain `xo test` replays each file of a property test's `testdata/fuzz/NAME/` directory (`xo fuzz v1`, then the choices) as a case before the generated ones, on every backend, and names the file in a failure's report.

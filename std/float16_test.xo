@@ -68,3 +68,24 @@ test "a List of either type packs 2 bytes an element" {
   expect(Float32(v.at(1))) == Float32(-2.0)
   expect(size_of[BFloat16]()) == 2
 }
+
+test "bf16_bits rounds as narrow does, ties and carries included" {
+  // binary32 bit patterns stepping through every exponent, with the low
+  // 16 bits at ties, just under and over them, and all ones
+  let lows = [0, 1, 32767, 32768, 32769, 65535, 98304 & 65535, 12345]
+  var n = 0
+  for hi in 0..65536 {
+    for lo in lows {
+      let x = Float(Float32.from_bits(UInt32((hi << 16) | lo)))
+      if !x.is_nan() {
+        expect(Int(bf16_bits(x))) == narrow(x, 7, 127)
+        n += 1
+      }
+    }
+  }
+  expect(n > 500000) == true
+  // Float values between binary32 ones round once, from the Float
+  for v in [1.0 + 1.0 / 256.0, 1.0 + 3.0 / 256.0, 3.3895313892515355e38, 1.1754943508222875e-38, -2.5e-30] {
+    expect(Int(bf16_bits(v))) == narrow(v, 7, 127)
+  }
+}
