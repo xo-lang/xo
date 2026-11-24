@@ -44,10 +44,29 @@ func TestMain(m *testing.M) {
 	// module caches on the second build; a whole-build hit (decision 0360,
 	// default on) would skip them
 	os.Setenv("XO_WHOLE_BUILD", "off")
+	// the faulting test programs' crash bundles go with the test's
+	// directory, not into the user's cache (100 are kept there)
+	os.MkdirAll(filepath.Join(dir, "crash"), 0o755)
+	os.Setenv("XO_CRASH_DIR", filepath.Join(dir, "crash"))
 	code := m.Run()
 	xotool.CleanupTemp() // the builds without an output path (xotool.TempDir)
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// noBundle is a faulting program's standard error without the line that
+// names its crash bundle (`crash bundle: PATH`, core 11.2; llrt
+// crashbundle.xo): the path has the time in it. The TestTraceback tests
+// compared the whole text and failed on main from 4345e67cc5 (task #738
+// stage 1, which made every native fault write a bundle) until this.
+func noBundle(s string) string {
+	var keep []string
+	for _, l := range strings.SplitAfter(s, "\n") {
+		if !strings.HasPrefix(l, "crash bundle: ") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "")
 }
 
 // native reports whether binaries of the arm64 backend run here.

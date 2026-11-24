@@ -1,0 +1,29 @@
+# A new line on standard error breaks tests that compare the whole text, in suites a push's gate does not run
+
+Status: Observed 2026-11-24 (task #738's follow-up, found by task #713's gate)
+
+## Symptom
+
+internal/arm64's TestTraceback, TestTracebackContract, TestTracebackInlined,
+TestTracebackNoSymbols, TestTracebackSeparate, TestTracebackLocalsTypes and
+TestCrashFileFault failed on main for a day: each got one more line,
+`crash bundle: PATH`, after the traceback it compares.
+
+## Cause
+
+38e69ee63c (native crash bundles, stage 1) made every native program that
+ends in a fault write a bundle and name it on standard error. Its gate was
+selfbuild, seedbuild and its own tests (the Std Proven push rule); the
+arm64 suite, where the tests that compare a fault's whole standard error
+live, runs on main every 12 hours and in a gate only for a changed
+default. The same programs also filled the user's cache with bundles (100
+are kept).
+
+## Fix and how to avoid it
+
+The tests drop the line (`noBundle`, internal/arm64/arm64_test.go), and
+the package's TestMain points `XO_CRASH_DIR` at its own directory. Before
+a push that adds or changes a line every faulting (or every) program
+prints, grep the Go tests for comparisons of whole standard error
+(`errb.String() != want`, `HasSuffix(errb.String()`) and run those tests:
+`git grep -n -E 'Stderr = &|errb\.String\(\)' -- 'internal/*/*_test.go'`.

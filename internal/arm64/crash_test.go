@@ -264,7 +264,8 @@ func TestCrashFileFault(t *testing.T) {
 	cf := filepath.Join(dir, "fault.txt")
 	got := run("XO_CRASH_FILE="+cf, "XO_TRACEBACK=1")
 	b, err := os.ReadFile(cf)
-	if err != nil || string(b) != got || !strings.HasPrefix(got, "fault: integer overflow: abs(") || !strings.Contains(got, "main (main.xo:") {
+	// (standard error also names the crash bundle, which the file does not)
+	if err != nil || string(b) != noBundle(got) || !strings.HasPrefix(got, "fault: integer overflow: abs(") || !strings.Contains(got, "main (main.xo:") {
 		t.Errorf("XO_CRASH_FILE: %v; the file:\n%s\nstderr:\n%s", err, b, got)
 	}
 	_ = run()

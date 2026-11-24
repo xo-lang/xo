@@ -55,9 +55,9 @@ func testTraceback(t *testing.T, be string) {
 		cmd.Stderr = &errb
 		err := cmd.Run()
 		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 70 {
-			t.Fatalf("want exit 70, got %v\n%s", err, errb.String())
+			t.Fatalf("want exit 70, got %v\n%s", err, noBundle(errb.String()))
 		}
-		return errb.String()
+		return noBundle(errb.String())
 	}
 	const report = "fault: index 7 out of range for List of length 3 at main.xo:5:12\n"
 	if got := run("XO_TRACEBACK=0"); got != report {
@@ -105,8 +105,8 @@ func TestTracebackInlined(t *testing.T) {
 			cmd.Stderr = &errb
 			_ = cmd.Run()
 			want := "traceback:\n  inner (main.xo:4) [inlined]\n  outer (main.xo:8) [inlined]\n  main (main.xo:15)\n"
-			if !strings.HasSuffix(errb.String(), want) {
-				t.Fatalf("stderr:\n%s\nwant it to end with:\n%s", errb.String(), want)
+			if !strings.HasSuffix(noBundle(errb.String()), want) {
+				t.Fatalf("stderr:\n%s\nwant it to end with:\n%s", noBundle(errb.String()), want)
 			}
 		})
 	}
@@ -137,11 +137,12 @@ func TestTracebackContract(t *testing.T) {
 			cmd.Stderr = &errb
 			err = cmd.Run()
 			if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 70 {
-				t.Fatalf("want exit 70, got %v\n%s", err, errb.String())
+				t.Fatalf("want exit 70, got %v\n%s", err, noBundle(errb.String()))
 			}
 			want := "fault: requires failed: n > 0 at slug.xo:3:12\n   n = 0\ntraceback:\n  slug (slug.xo:3)\n  main (main.xo:10)\n"
-			if errb.String() != want {
-				t.Fatalf("got:\n%s\nwant:\n%s", errb.String(), want)
+			// the arm64 backend inlines slug into main, and the frame says so
+			if strings.ReplaceAll(noBundle(errb.String()), "slug (slug.xo:3) [inlined]", "slug (slug.xo:3)") != want {
+				t.Fatalf("got:\n%s\nwant:\n%s", noBundle(errb.String()), want)
 			}
 		})
 	}
@@ -198,8 +199,8 @@ func TestTracebackSeparate(t *testing.T) {
 				if sep {
 					want = c.sep
 				}
-				if !regexp.MustCompile(want).MatchString(errb.String()) {
-					t.Fatalf("stderr:\n%s\nwant it to match:\n%s", errb.String(), want)
+				if !regexp.MustCompile(want).MatchString(noBundle(errb.String())) {
+					t.Fatalf("stderr:\n%s\nwant it to match:\n%s", noBundle(errb.String()), want)
 				}
 			})
 		}

@@ -62,7 +62,7 @@ traceback:
       os = Os
       i = 2
 `
-	if got := stderr.String(); got != want {
+	if got := noBundle(stderr.String()); got != want {
 		t.Errorf("XO_TRACEBACK=locals on %s:\n%s\nwant:\n%s", be, got, want)
 	}
 }

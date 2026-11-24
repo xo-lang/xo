@@ -24,7 +24,7 @@ func runFault(t *testing.T, bin string) string {
 	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 70 {
 		t.Fatalf("want exit 70, got %v\n%s", err, errb.String())
 	}
-	return errb.String()
+	return noBundle(errb.String())
 }
 
 // TestReleaseSymbols: a --release link keeps the local function symbols
