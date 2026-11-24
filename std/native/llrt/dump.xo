@@ -41,6 +41,14 @@ const S_BODY = 16
 const T_STATE = 80
 /// A park record's parked fiber (pool.xo PK_FIBER).
 const PK_FIBER = layout.PK_FIBER
+/// A task's wait list (tasks.xo T_WAITERS) and a wait list's first entry,
+/// an entry's park and next (tasks.xo WL_*, E_*).
+const T_WAITERS = 152
+/// A Mutex's wait list (mutex.xo M_WAITERS).
+const M_WAITERS = 72
+const WL_FIRST = layout.WL_FIRST
+const E_PARK = layout.E_PARK
+const E_NEXT = layout.E_NEXT
 /// The frames looked at for a blocked task's location.
 const MAX_FRAMES = 64
 
@@ -55,12 +63,26 @@ struct Dump {
   rec: Int = 0
   task_free: Int = 0
   scope_free: Int = 0
+  /// deadlock_report's blocked contexts and the tasks in walk order
+  /// (task k is number k + 2, as the Go backend numbers its threads)
+  blks: List[Blk] = []
+  tnodes: List[Int] = []
 }
 
-/// Writes the task tree (cabi.xo dump_now, on the poller's thread).
-pub fn write() {
+/// A context in fault XO-F001's report: its label (`task 2 (spawned at
+/// main.xo:9)`, `main`), its short label (`task 2`), the context and its
+/// task (0 for the root).
+struct Blk {
+  label: Str = ""
+  short: Str = ""
+  c: Int = 0
+  task: Int = 0
+}
+
+/// A walk's state with the line tables loaded (rec: the profiler record
+/// write and deadlock_report release).
+fn new_dump(rec: Int) -> Dump {
   var d = Dump{task_free: rt.fn_addr("task_free"), scope_free: rt.fn_addr("scope_free")}
-  let rec = rt.heap_large(unwind.PROF_RECORD)
   rt.mem_set(rec, 0, unwind.PROF_RECORD)
   if unwind.prof_init(rec) {
     d.rec = rec
@@ -69,6 +91,13 @@ pub fn write() {
     d.hi = hi
     d.lt = dwline.load(lo, hi)
   }
+  d
+}
+
+/// Writes the task tree (cabi.xo dump_now, on the poller's thread).
+pub fn write() {
+  let rec = rt.heap_large(unwind.PROF_RECORD)
+  var d = new_dump(rec)
   let r = ctx.roots()
   if r != 0 {
     let n = rt.slot_load[Int](r, 0, 1).min(ctx.ROOTS_MAX)
@@ -203,7 +232,7 @@ fn (var d: Dump) state(n: Int, c: Int, body: Bool) -> Str {
   if loc.is_empty() {
     // a wait no fiber holds (a root thread's, or a task run inline on
     // one): the frame pointers from the park's caller
-    loc = d.fp_loc(rt.mem_load(c, ctx.C_PARK_FP, 8))
+    loc = d.fp_loc(rt.mem_load(c, ctx.C_PARK_FP, 8), rt.mem_load(c, ctx.C_PARK_PC, 8))
   }
   if !loc.is_empty() {
     s = "${s} at ${loc}"
@@ -275,7 +304,7 @@ fn (var d: Dump) user_loc(saved: Int) -> Str {
 /// The first frame of the program's own code following the frame
 /// pointers from fp (each frame record: the caller's frame pointer, then
 /// the return address): `file:line`, or "".
-fn (var d: Dump) fp_loc(fp0: Int) -> Str {
+fn (var d: Dump) fp_loc(fp0: Int, pc0: Int) -> Str {
   var fp = fp0
   var k = 0
   while fp != 0 && (fp & 7) == 0 && k < MAX_FRAMES {
@@ -295,7 +324,18 @@ fn (var d: Dump) fp_loc(fp0: Int) -> Str {
     fp = next
     k += 1
   }
-  ""
+  // a caller without a frame record (LLVM's code keeps none): the unwind
+  // tables from the first record
+  let out = rt.heap_large(8 * MAX_FRAMES)
+  let n = unwind.frame_walk(d.rec, fp0, pc0, out, MAX_FRAMES, d.lo, d.hi)
+  var loc = ""
+  for i in 0..n {
+    if loc.is_empty() {
+      loc = d.pc_loc(rt.mem_load(out, 8 * i, 8))
+    }
+  }
+  heapblk.release(out)
+  loc
 }
 
 /// The program's own code (not std's) at return address pc, innermost
@@ -390,4 +430,351 @@ fn write_file(text: Str) {
 fn env1(name: Str) -> Str {
   let vs = process.env_real(name)
   if vs.is_empty() { "" } else { vs[0] }
+}
+
+/// Fault XO-F001's whole text (its line, then the report's detail; the
+/// message without a cycle is `deadlock: ` and none).
+pub fn deadlock_text(none: Str) -> Str {
+  let (msg, loc, detail) = deadlock_report(none)
+  let at = if loc.is_empty() { "" } else { " at ${loc}" }
+  if detail.is_empty() { "fault: XO-F001: ${msg}${at}\n" } else { "fault: XO-F001: ${msg}${at}\n${detail}\n" }
+}
+
+/// Fault XO-F001's report when every task is blocked (core 11.4; std/rt
+/// sched.go deadlockFault, task #842): the fault's message (`deadlock: `
+/// and none, or the wait cycle it found), its location (the cycle's
+/// first task's place, else the first blocked one's) and the detail: a
+/// line per blocked task with what it waits in, where, and on what (the
+/// tasks a scope end or an await waits for, a Mutex's holder and where it
+/// took it, a channel no task can complete). The channels' and Mutexes'
+/// creation sites are not kept natively, so `made at` is left out. Every
+/// task is blocked, so the tree holds still while it is read.
+pub fn deadlock_report(none: Str) -> (Str, Str, Str) {
+  let rec = rt.heap_large(unwind.PROF_RECORD)
+  var d = new_dump(rec)
+  let root_name = if process.env_real_at("XO_TEST") != 0 { "test" } else { "main" }
+  let r = ctx.roots()
+  if r != 0 {
+    let n = rt.slot_load[Int](r, 0, 1).min(ctx.ROOTS_MAX)
+    for k in 0..n {
+      let c = rt.slot_load[Int](r + 8 * (k + 1), 0, 1)
+      if c == 0 {
+        continue
+      }
+      var top = rt.mem_load(c, ctx.C_NODE, 8)
+      var guard = 0
+      while top != 0 && rt.mem_load(top, N_PARENT, 8) != 0 && guard < 10000 {
+        top = rt.mem_load(top, N_PARENT, 8)
+        guard += 1
+      }
+      if top == 0 {
+        continue
+      }
+      if k == 0 {
+        d.blks.push(Blk{label: root_name, short: root_name, c: c})
+      }
+      d.gather(top)
+    }
+  }
+  var descs: List[Str] = []
+  var locs: List[Str] = []
+  var edges: List[List[Int]] = []
+  for b in d.blks {
+    let (desc, loc, on) = d.blocked_desc(b)
+    descs.push(desc)
+    locs.push(loc)
+    edges.push(on)
+  }
+  heapblk.release(rec)
+  var keep: List[Int] = []
+  for (i, x) in descs.indexed() {
+    if !x.is_empty() {
+      keep.push(i)
+    }
+  }
+  let cycle = find_cycle(edges, descs)
+  var msg = "deadlock: ${none}"
+  var loc = ""
+  var b = StrBuilder.new()
+  if !cycle.is_empty() {
+    msg = if cycle.len() == 1 { "deadlock: a task waits for itself" } else { "deadlock: a wait cycle of ${cycle.len()} tasks" }
+    b.write("wait cycle:")
+    for i in cycle {
+      b.write("\n${descs[i]}")
+    }
+    loc = locs[cycle[0]]
+    var first = true
+    for i in keep {
+      if cycle.contains(i) {
+        continue
+      }
+      if first {
+        b.write("\nalso blocked:")
+        first = false
+      }
+      b.write("\n${descs[i]}")
+    }
+  } else {
+    if !keep.is_empty() {
+      b.write("blocked:")
+      for i in keep {
+        b.write("\n${descs[i]}")
+      }
+      loc = locs[keep[0]]
+    }
+  }
+  (msg, loc, b.freeze())
+}
+
+/// The tasks below node n in walk order (the oldest first), each one
+/// that has not finished numbered and, when it has a context, kept.
+fn (var d: Dump) gather(n: Int) {
+  for k in d.kids(n) {
+    let free = rt.mem_load(k - 16, H_FREE, 8)
+    if free == d.task_free {
+      let t = k - T_NODE
+      if rt.slot_load[Int](t + T_STATE, 0, 1) == 2 {
+        continue
+      }
+      d.tnodes.push(t)
+      let short = "task ${d.tnodes.len() + 1}"
+      var label = short
+      let lp = rt.mem_load(t, tasks.T_LOC_P, 8)
+      let ln = rt.mem_load(t, tasks.T_LOC_N, 8)
+      if lp != 0 && ln > 0 {
+        label = "${label} (spawned at ${raw.str_at(lp, ln)})"
+      }
+      let tc = rt.slot_load[Int](t + tasks.T_CTX, 0, 1)
+      if tc != 0 {
+        d.blks.push(Blk{label: label, short: short, c: tc, task: t})
+      }
+    }
+    d.gather(k)
+  }
+}
+
+/// The children of node n, the oldest first.
+fn (var d: Dump) kids(n: Int) -> List[Int] {
+  var ks: List[Int] = []
+  pool.lock(n + N_MU)
+  var k = rt.mem_load(n, N_CHILD, 8)
+  while k != 0 && ks.len() < 100000 {
+    ks.push(k)
+    k = rt.mem_load(k, N_NEXT, 8)
+  }
+  pool.unlock(n + N_MU)
+  var out: List[Int] = []
+  var i = ks.len() - 1
+  while i >= 0 {
+    out.push(ks[i])
+    i -= 1
+  }
+  out
+}
+
+/// The unfinished tasks of the scope whose node is n (through the nodes
+/// that only hold others, not into the tasks' own children).
+fn (var d: Dump) scope_tasks(n: Int) -> List[Int] {
+  var out: List[Int] = []
+  for k in d.kids(n) {
+    let free = rt.mem_load(k - 16, H_FREE, 8)
+    if free == d.task_free {
+      let t = k - T_NODE
+      if rt.slot_load[Int](t + T_STATE, 0, 1) != 2 {
+        out.push(t)
+      }
+    } else if free != d.scope_free {
+      for t in d.scope_tasks(k) {
+        out.push(t)
+      }
+    }
+  }
+  out
+}
+
+/// The index in d.blks of task t's entry, or -1.
+fn (d: Dump) blk_of_task(t: Int) -> Int {
+  for (i, b) in d.blks.indexed() {
+    if b.task == t {
+      return i
+    }
+  }
+  -1
+}
+
+/// The short label of task t (`task N`).
+fn (d: Dump) task_short(t: Int) -> Str {
+  for (i, x) in d.tnodes.indexed() {
+    if x == t {
+      return "task ${i + 2}"
+    }
+  }
+  "a task"
+}
+
+/// Whether context c's park is on the wait list at l (tasks.xo E_*).
+fn on_list(l: Int, c: Int) -> Bool {
+  var e = rt.mem_load(l, WL_FIRST, 8)
+  var g = 0
+  while e != 0 && g < 100000 {
+    if rt.mem_load(e, E_PARK, 8) == c + ctx.C_PARK {
+      return true
+    }
+    e = rt.mem_load(e, E_NEXT, 8)
+    g += 1
+  }
+  false
+}
+
+/// A Mutex entry's place (mutex.xo held_add's lp, ln) as `file:line`.
+fn held_loc(e: Int) -> Str {
+  let lp = rt.mem_load(e, 8, 8)
+  let ln = rt.mem_load(e, 16, 8)
+  if lp == 0 || ln <= 0 {
+    return ""
+  }
+  let s = base(raw.str_at(lp, ln))
+  let parts = s.split(":")
+  if parts.len() >= 3 { "${parts[0]}:${parts[1]}" } else { s }
+}
+
+/// What the entry b waits in: its line ("" when it is not blocked), its
+/// place and the entries it waits for (std/rt waitSnap describe and
+/// waitDesc).
+fn (var d: Dump) blocked_desc(b: Blk) -> (Str, Str, List[Int]) {
+  let c = b.c
+  let cur = rt.mem_load(c, ctx.C_NODE, 8)
+  let f = rt.slot_load[Int](c + ctx.C_PARK + PK_FIBER, 0, 1)
+  let why = rt.mem_load(c, ctx.C_WHY, 8)
+  if f == 0 && why == 0 {
+    return ("", "", [])
+  }
+  var loc = ""
+  if f != 0 && d.rec != 0 {
+    loc = d.user_loc(rt.mem_load(f, 0, 8))
+  }
+  if loc.is_empty() {
+    loc = d.fp_loc(rt.mem_load(c, ctx.C_PARK_FP, 8), rt.mem_load(c, ctx.C_PARK_PC, 8))
+  }
+  let in_scope = cur != 0 && rt.mem_load(cur - 16, H_FREE, 8) == d.scope_free
+  let awaited = rt.mem_load(c, ctx.C_AWAIT, 8)
+  let scope_end = why == tracerec.WHY_JOIN && in_scope && awaited == 0
+  let op = if scope_end { "scope end" } else { op_name(why) }
+  var s = "${b.label} blocked in ${op}"
+  if !loc.is_empty() {
+    s = "${s} at ${loc}"
+  }
+  var on: List[Int] = []
+  if why == tracerec.WHY_JOIN {
+    var ts: List[Int] = []
+    if scope_end {
+      ts = d.scope_tasks(cur)
+    } else if awaited != 0 {
+      ts.push(awaited)
+    } else {
+      for t in d.tnodes {
+        if on_list(t + T_WAITERS, c) {
+          ts.push(t)
+        }
+      }
+    }
+    var names: List[Str] = []
+    for t in ts {
+      names.push(d.task_short(t))
+      let j = d.blk_of_task(t)
+      if j >= 0 {
+        on.push(j)
+      }
+    }
+    if !names.is_empty() {
+      s = "${s} for ${names.join(", ")}"
+    }
+  } else if why == tracerec.WHY_MUTEX {
+    s = "${s} on a mutex"
+    // the Mutex it waits for is its last held entry (mutex.xo adds it
+    // before it waits); a holder is another context with it held and not
+    // waiting for it
+    let nh = rt.mem_load(c, ctx.C_NHELD, 4) & 4294967295
+    if nh > 0 {
+      let m = rt.mem_load(rt.mem_load(c, ctx.C_HELD, 8) + 24 * (nh - 1), 0, 8)
+      for (j, o) in d.blks.indexed() {
+        if o.c == c {
+          continue
+        }
+        // a context waiting for m has it as an entry too (held_add
+        // first): only one not on m's wait list holds it
+        if on_list(m + M_WAITERS, o.c) {
+          continue
+        }
+        let n2 = rt.mem_load(o.c, ctx.C_NHELD, 4) & 4294967295
+        let a = rt.mem_load(o.c, ctx.C_HELD, 8)
+        for i in 0..n2 {
+          let e = a + 24 * i
+          if rt.mem_load(e, 0, 8) == m {
+            s = "${s}, held by ${o.short}"
+            let hl = held_loc(e)
+            if !hl.is_empty() {
+              s = "${s} since ${hl}"
+            }
+            on.push(j)
+          }
+        }
+      }
+    }
+  } else if why == tracerec.WHY_RECV {
+    s = "${s} on a channel that no task can send on"
+  } else if why == tracerec.WHY_SEND {
+    s = "${s} on a channel that no task can receive from"
+  }
+  (s, loc, on)
+}
+
+/// The first wait cycle in index order (std/rt sched.go findCycle) among
+/// the blocked entries, or [].
+fn find_cycle(edges: List[List[Int]], descs: List[Str]) -> List[Int] {
+  // 0 white, 1 grey, 2 black
+  var color: List[Int] = []
+  for _ in edges {
+    color.push(0)
+  }
+  for v in 0..edges.len() {
+    if color[v] != 0 || descs[v].is_empty() {
+      continue
+    }
+    // an iterative depth first search: the path and each vertex's next edge
+    var path = [v]
+    var next = [0]
+    color[v] = 1
+    while !path.is_empty() {
+      let x = path[path.len() - 1]
+      let i = next[next.len() - 1]
+      if i >= edges[x].len() {
+        color[x] = 2
+        path.pop()
+        next.pop()
+        continue
+      }
+      next[next.len() - 1] = i + 1
+      let u = edges[x][i]
+      if color[u] == 1 {
+        var out: List[Int] = []
+        var on = false
+        for p in path {
+          if p == u {
+            on = true
+          }
+          if on {
+            out.push(p)
+          }
+        }
+        return out
+      }
+      if color[u] == 0 && !descs[u].is_empty() {
+        color[u] = 1
+        path.push(u)
+        next.push(0)
+      }
+    }
+  }
+  []
 }

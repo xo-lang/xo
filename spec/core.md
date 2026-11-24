@@ -4368,8 +4368,10 @@ call and its result, plus scheduler decisions.
   signals, and I/O do not. In test worlds the report is immediate; real runs
   report after 200 ms with no progress. Native builds (decision 0068), which
   have no timers, I/O, or signals, report at once when every task is blocked
-  and none is queued, with the fault's first line only (no location or list
-  of blocked tasks yet).
+  and none is queued, with a report of who waits: the wait cycle through
+  `await`, scope ends and mutex holders (`held by task 3 since main.xo:8`),
+  else every blocked task, at the first one's location; channels and
+  mutexes are not named by the place that made them (task #842).
 - `dbg(expr)` prints the expression source and its `Debug` value, returns the
   value, and is rejected by `xo build --ci` (decision 0265). It prints one
   line on standard error, `[file.xo:LINE:COL] expr = value`, on every

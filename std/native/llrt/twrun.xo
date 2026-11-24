@@ -22,6 +22,7 @@ use native/llrt/heapblk
 use native/llrt/layout
 use native/llrt/atexit
 use native/llrt/ctx
+use native/llrt/dump
 use native/llrt/det
 use native/llrt/poll
 use native/llrt/pool
@@ -1255,7 +1256,7 @@ fn kick_once() -> Bool {
     pool.unlock(mu)
     // std/rt's test world names the timers too; straight to the
     // descriptor, as the C did (not the test world's fake)
-    let m = "fault: XO-F001: deadlock: every task is blocked and no timer is pending\n"
+    let m = dump.deadlock_text("every task is blocked and no timer is pending")
     stdio.write_all(2, raw.data(m), m.len())
     process.os_exit(70)
   }

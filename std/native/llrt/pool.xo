@@ -142,6 +142,7 @@ const C_TRACE = layout.C_TRACE
 /// ctx.xo C_WHY, C_PARK_FP (`xo dump`, decision 0251)
 const C_WHY = layout.C_WHY
 const C_PARK_FP = layout.C_PARK_FP
+const C_PARK_PC = layout.C_PARK_PC
 const FCACHE = 8
 
 /// xo_runq: head (word 0), tail (word 16).
@@ -3788,6 +3789,11 @@ fn scope_prune(s: Int) -> Int {
   dead
 }
 
+/// A return address in the calling function (this function's frame
+/// record's): where the unwind tables' walk of a parked context starts
+/// (C_PARK_PC; dump.xo fp_loc, task #842). Never inlined (frame_addr).
+fn ret_pc() -> Int { rt.mem_load(rt.frame_addr(), 8, 8) & 281474976710655 }
+
 /// The close of scope s by context c after its tasks were canceled as
 /// the mode asks: runs the tasks that have not started on this thread
 /// (tasks spawned meanwhile go to the head of the list: it looks again
@@ -3801,6 +3807,7 @@ pub fn scope_join(pl: Int, s: Int, c: Int, f: Int, rw: Int) {
   // decision 0251; ctx.xo C_WHY, C_PARK_FP)
   rt.mem_store(c, C_WHY, tracerec.WHY_JOIN, 8)
   rt.mem_store(c, C_PARK_FP, rt.frame_addr(), 8)
+  rt.mem_store(c, C_PARK_PC, ret_pc(), 8)
   let m = s.wrapping_add(S_MU)
   // first the scope's tasks at the heads of this thread's own ring and
   // of the inject queue (where a full ring moved its older half): each
@@ -3873,6 +3880,7 @@ pub fn scope_join(pl: Int, s: Int, c: Int, f: Int, rw: Int) {
   }
   rt.mem_store(c, C_WHY, 0, 8)
   rt.mem_store(c, C_PARK_FP, 0, 8)
+  rt.mem_store(c, C_PARK_PC, 0, 8)
 }
 
 // ---------------------------------------------------------------------------

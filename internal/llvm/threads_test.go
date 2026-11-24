@@ -368,6 +368,16 @@ func usesStdC(t *testing.T, src []byte) bool {
 // TSan (the race check is what TestGoldenTasks is for), but its bound is
 // for the uninstrumented scheduler, which TestGolden and the native
 // goldens still check.
+// tsanNoLines are the goldens whose report names source lines that a
+// TestGoldenTasks binary does not: its deadlock report has no
+// "at FILE:LINE" (task #842, 2026-11-24; the binary is clang's link of the
+// instrumented runtime's IR, not xo's, and `xo build --race` of the same
+// program names every line). Both sides are compared with the locations dropped;
+// TestGolden and TestDeadlock check the full text.
+var tsanNoLines = map[string]bool{"deadlock_real": true}
+
+var srcLocRE = regexp.MustCompile(` at [A-Za-z0-9_./-]+\.xo:[0-9]+`)
+
 var tsanTimingSkips = map[string]string{
 	"busy_timers": "the 200 ms wake bound is for the uninstrumented scheduler (natively 0 to 36 ms late at 2 threads); TestGolden and the native goldens check it",
 	"fair_pairs":  "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
@@ -443,7 +453,11 @@ func TestGoldenTasks(t *testing.T) {
 					}
 				}
 				got := runResult{exit: code, stdout: stdout.String(), stderr: stableStderr(strings.Join(keep, "\n"))}
-				if got.String() != string(want) {
+				gs, ws := got.String(), string(want)
+				if tsanNoLines[filepath.Base(dir)] {
+					gs, ws = srcLocRE.ReplaceAllString(gs, ""), srcLocRE.ReplaceAllString(ws, "")
+				}
+				if gs != ws {
 					t.Errorf("XO_THREADS=%q: output differs from want.txt\n--- want\n%s\n--- got\n%s", threads, want, got)
 				}
 				if code == 0 {
@@ -461,9 +475,11 @@ func TestGoldenTasks(t *testing.T) {
 
 // TestDeadlock builds internal/gen's deadlock_real (read only) with the
 // native backends: when every task is blocked the runtime faults with
-// XO-F001 (exit 70) instead of hanging. The native report has the first
-// line of the Go backend's, without the location and the list of
-// blocked tasks.
+// XO-F001 (exit 70) instead of hanging, with the Go backend's report:
+// the fault's location and each blocked task, what it waits in and for
+// (task #842; without Go's "made at" site of the channel). The same text
+// on both backends: LLVM's code keeps no frame records, and the parked
+// main's location comes from the unwind tables.
 func TestDeadlock(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a program")
@@ -491,7 +507,11 @@ func TestDeadlock(t *testing.T) {
 		if !errors.As(err, &ee) || ee.ExitCode() != 70 {
 			t.Fatalf("%s: want exit status 70, got %v\n%s", bk, err, stderr.String())
 		}
-		if stdout.String() != "start\n" || !strings.HasPrefix(stderr.String(), "fault: XO-F001: deadlock: every task is blocked\n") {
+		want := "fault: XO-F001: deadlock: every task is blocked at main.xo:8\n" +
+			"blocked:\n" +
+			"main blocked in scope end at main.xo:8 for task 2\n" +
+			"task 2 (spawned at main.xo:9) blocked in send at main.xo:9 on a channel that no task can receive from\n"
+		if stdout.String() != "start\n" || stderr.String() != want {
 			t.Errorf("%s: stdout %q stderr %q", bk, stdout.String(), stderr.String())
 		}
 	}

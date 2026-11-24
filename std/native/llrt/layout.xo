@@ -90,6 +90,11 @@ pub const C_TASK_DL = 376
 /// std/pty's slave for this context's next spawn (proc.xo pty_next,
 /// decision 0740): 0 none, else 1 + 2 * (fd << 1 | all)
 pub const C_PTY = 384
+/// the task this context awaits (tasks.xo task_await, in a build with the
+/// recorder), also while it runs it inline: fault XO-F001's report
+/// (dump.xo deadlock_report, task #842) names it, and an await in a scope
+/// body is not its scope end; 0 otherwise
+pub const C_AWAIT = 392
 /// XO_RING's ring of this context's effects (fxring.xo; a --ring build,
 /// task #844): its block, holding one reference, 0 for main's; a task's
 /// run takes its task's (tasks.xo), a connection's serve task its
@@ -97,7 +102,12 @@ pub const C_PTY = 384
 pub const C_RING = 400
 /// the effects this context's run has made into a ring (fxrec.xo made)
 pub const C_RING_N = 408
-pub const C_SIZE = 416
+/// a return address in the function that set C_PARK_FP (tasks.xo park_mark):
+/// the unwind tables' walk of the deadlock report starts there, since a
+/// frame record's place in its frame differs by platform (dump.xo fp_loc,
+/// task #842); 0 with C_PARK_FP
+pub const C_PARK_PC = 416
+pub const C_SIZE = 424
 
 /// The deadlock counts record (the pool record's P_DLK word; pool.xo, ctx.xo
 /// init makes it and never frees it; xo_rt.c's static `dlk` before): word

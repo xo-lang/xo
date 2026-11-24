@@ -142,6 +142,11 @@ const ACQ_REL = 3
 
 const ACQUIRE = 1
 
+/// A return address in the calling function (this function's frame
+/// record's): where the unwind tables' walk of a parked context starts
+/// (C_PARK_PC; dump.xo fp_loc, task #842). Never inlined (frame_addr).
+fn ret_pc() -> Int { rt.mem_load(rt.frame_addr(), 8, 8) & 281474976710655 }
+
 fn ld(p: Int, off: Int) -> Int { rt.mem_load(p, off, 8) }
 
 fn st(p: Int, off: Int, v: Int) { rt.mem_store(p, off, v, 8) }
@@ -194,9 +199,11 @@ pub fn park_wait_n(c: Int, cancelable: Bool, counted: Bool) {
   // where the wait is, for `xo dump` (decision 0251) when no fiber holds
   // it
   st(c, ctx.C_PARK_FP, rt.frame_addr())
+  st(c, ctx.C_PARK_PC, ret_pc())
   pool.park_wait(pl, c, if cancelable { 1 } else { 0 }, if counts { 1 } else { 0 }, f, rw)
   // the reason and place hold while parked (`xo dump` reads them)
   st(c, ctx.C_PARK_FP, 0)
+  st(c, ctx.C_PARK_PC, 0)
   st(c, ctx.C_WHY, 0)
   if tracerec.built() && tr {
     tracerec.ev(tracerec.K_RESUME, 0, c, 0)
@@ -412,9 +419,24 @@ pub fn task_await(t: Int, lp: Int, ln: Int) -> Int {
     // not started yet: run it here (its spawn released it for
     // ThreadSanitizer: the queues are Xo, not instrumented)
     sanhook.acquire(t)
+    if tracerec.built() {
+      st(c, ctx.C_AWAIT, t)
+    }
     if sched.task_claim(t) != 0 {
       tsan(RT_TSAN_ACQUIRE, t)
+      if tracerec.built() {
+        // waiting for t while it runs here: a deadlock in it shows this
+        // context in an await at its place (dump.xo deadlock_report)
+        st(c, ctx.C_WHY, tracerec.WHY_JOIN)
+        st(c, ctx.C_PARK_FP, rt.frame_addr())
+        st(c, ctx.C_PARK_PC, ret_pc())
+      }
       run_claimed(t, 2)
+      if tracerec.built() {
+        st(c, ctx.C_WHY, 0)
+        st(c, ctx.C_PARK_FP, 0)
+        st(c, ctx.C_PARK_PC, 0)
+      }
     }
     pool.lock_k(t + T_MU, pool.ST_LOCK_TASK)
     while rt.slot_load[Int](t + T_STATE, 0, ACQUIRE) != T_DONE {
@@ -423,11 +445,17 @@ pub fn task_await(t: Int, lp: Int, ln: Int) -> Int {
       }
       if !wl_wait(c, t + T_MU, t + T_WAITERS, true) {
         pool.unlock(t + T_MU)
+        if tracerec.built() {
+          st(c, ctx.C_AWAIT, 0)
+        }
         st4(c, ctx.C_UNWINDING, 1)
         return empty_list()
       }
     }
     pool.unlock(t + T_MU)
+    if tracerec.built() {
+      st(c, ctx.C_AWAIT, 0)
+    }
   }
   // the task's end happens before what follows its await (finished
   // before, or waited for)

@@ -1301,7 +1301,7 @@ fn obj_rl_not_unique(l: Int) {
 fn deadlock() {
   stdio.flush()
   // straight to the descriptor, as the C did (not the test world's fake)
-  let m = "fault: XO-F001: deadlock: every task is blocked\n"
+  let m = dump.deadlock_text("every task is blocked")
   stdio.write_all(2, raw.data(m), m.len())
   raw.alive_str(m)
   fxrec.finish(70, "")
