@@ -110,6 +110,9 @@ struct Route {
   h: fn(Request) -> http.Response
   /// a handle_stream route (decision 0310)
   stream: Bool = false
+  /// the pattern as written, for a conflict's message (Go's
+  /// pattern.String; "" for a mounted route, rebuilt from segs)
+  text: Str = ""
 }
 
 struct Seg {
@@ -680,8 +683,13 @@ fn compare_paths(a: List[Seg], b: List[Seg]) -> Int {
   3
 }
 
-/// The route's pattern as written (the method upper case).
+/// The route's pattern as written (Go's pattern.String, b64, task #871:
+/// it was rebuilt from the parse, so `/x%20y` read `/x y`); a mounted
+/// route's rebuilt from its segments.
 fn route_text(route: Route) -> Str {
+  if !route.text.is_empty() {
+    return route.text
+  }
   var t = if route.method.is_empty() { "" } else { route.method + " " }
   for s in route.segs {
     t = t + "/"
@@ -718,7 +726,8 @@ fn common_path(a: List[Seg], b: List[Seg]) -> Str {
   var t = ""
   var i = 0
   while i < a.len() && i < b.len() {
-    t = t + if seg_wild(a[i]) { write_seg(b[i]) } else { write_seg(a[i]) }
+    // Go's s1.wild, a {x...} or a trailing slash too (b64, task #871)
+    t = t + if seg_wild(a[i]) || seg_multi(a[i]) { write_seg(b[i]) } else { write_seg(a[i]) }
     i += 1
   }
   t + if i < a.len() { write_rest(a, i) } else { write_rest(b, i) }
@@ -779,8 +788,8 @@ fn check_conflicts(r: Router, nr: Route) {
 }
 
 fn parse_pattern(pattern: Str) -> (Str, List[Seg]) {
-  let (m0, p) = pattern_method(pattern)
-  let method = m0.to_upper()
+  // the method as written: Go's ServeMux is case-sensitive (b61, task #871)
+  let (method, p) = pattern_method(pattern)
   var segs: List[Seg] = []
   // the pieces after the leading slash, a trailing slash kept as an empty
   // last piece: Go 1.22's pattern forms (a trailing slash is the subtree
@@ -791,6 +800,12 @@ fn parse_pattern(pattern: Str) -> (Str, List[Seg]) {
     if s.is_empty() {
       if last {
         segs.push(Seg{lit: "", param: "", is_int: false, rest: true})
+      } else {
+        // an empty segment (`/a//b`, a pattern without a method): Go's
+        // parsePattern takes it as the literal "", which its routing tree
+        // files as the one-segment wildcard child (b62, task #871: it was
+        // dropped, so `/a//b` was `/a/b`)
+        segs.push(Seg{lit: "", param: "", is_int: false, rest: false})
       }
       continue
     }
@@ -824,7 +839,7 @@ fn (var r: Router) handle[E: Error, fx: Effects](pattern: Str, h: fn(Request) ->
       Err(e) => error_response(e)
     }
   }
-  let nr = Route{method: method, segs: segs, h: rt.launder1(g)}
+  let nr = Route{method: method, segs: segs, h: rt.launder1(g), text: pattern}
   check_conflicts(r, nr)
   r.routes.push(nr)
 }
@@ -838,7 +853,7 @@ fn (var r: Router) handle_stream[E: Error, fx: Effects](pattern: Str, h: fn(Requ
       Err(e) => error_response(e)
     }
   }
-  let nr = Route{method: method, segs: segs, h: rt.launder1(g), stream: true}
+  let nr = Route{method: method, segs: segs, h: rt.launder1(g), stream: true, text: pattern}
   check_conflicts(r, nr)
   r.routes.push(nr)
   r.streamed = true
@@ -1053,7 +1068,7 @@ fn body_read(var s: BodyState, max: Int) -> Bytes? ! IoErr {
 /// whose request then had an empty body).
 fn route_streams(r: Router, method: Str, raw: Str) -> Bool {
   let rp = target_path(raw)
-  let pk = pick(r, clean_request_path(http1.escaped_path(http1.path_unescape(rp), rp)), method.to_upper())
+  let pk = pick(r, clean_request_path(http1.escaped_path(http1.path_unescape(rp), rp)), method)
   pk.best >= 0 && pk.bad.is_empty() && r.routes[pk.best].stream
 }
 
@@ -1364,7 +1379,7 @@ fn handler_fault(msg: Str, location: Str) -> http.Response {
 fn literals(rt: Route) -> Int {
   var n = 0
   for s in rt.segs {
-    if s.param.is_empty() && !s.rest && !s.dollar {
+    if s.param.is_empty() && !s.rest && !s.dollar && !s.lit.is_empty() {
       n += 1
     }
   }
@@ -1393,7 +1408,7 @@ fn match_parts(route: Route, uparts: List[Str]) -> (Bool, Str) {
       }
       continue
     }
-    if s.param.is_empty() {
+    if s.param.is_empty() && !s.lit.is_empty() {
       if part != s.lit {
         return (false, "")
       }
@@ -1454,7 +1469,7 @@ fn match_in(route: Route, p: Str, sb: List[Int]) -> (Bool, Str) {
       if k != n - 1 || e != a {
         return (false, "")
       }
-    } else if s.param.is_empty() {
+    } else if s.param.is_empty() && !s.lit.is_empty() {
       if e - a != s.lit.len() || !raw.mem_eq(raw.data(p) + a, raw.data(s.lit), e - a) {
         return (false, "")
       }
@@ -1547,7 +1562,11 @@ fn takes_method(rm: Str, m: Str) -> Bool {
 /// method: a route of the method before a GET route for HEAD before one of
 /// any method (Go's ServeMux), then the one with the most literal
 /// segments, a route without a rest before one with it, the first
-/// registered among equals.
+/// registered among equals. Within a tier the more specific of two routes
+/// wins first (Go's ServeMux; b60, task #871: `GET /` registered before
+/// `GET /{id}/` took /42/): the registration check leaves every two routes
+/// of one method that match a path one more specific than the other, a
+/// mounted pair aside.
 fn pick(r: Router, path: Str, method: Str) -> Pick {
   // a path without escapes is matched where it is (match_in); one with
   // them as its unescaped parts, unescaped once for every route
@@ -1581,7 +1600,14 @@ fn pick(r: Router, path: Str, method: Str) -> Pick {
     // score orders routes of one tier
     let tier = if route.method == method { 2 } else if !route.method.is_empty() { 1 } else { 0 }
     let sc = tier * 1048576 + literals(route) * 2 + if has_rest(route) { 0 } else { 1 }
-    if best < 0 || sc > best_score {
+    var better = best < 0 || sc > best_score
+    if best >= 0 && sc / 1048576 == best_score / 1048576 {
+      let rel = compare_paths(route.segs, r.routes[best].segs)
+      if rel == 2 || rel == 1 {
+        better = rel == 2
+      }
+    }
+    if better {
       best = i
       best_score = sc
       best_bad = bad
@@ -1636,7 +1662,7 @@ fn dispatch(r: Router, req: Request) -> http.Response {
     // answers before the Router) is 400, Connection: close
     return http.Response{status: 400, headers: {"Connection": "close"}, body: b""}
   }
-  let method = req.method.to_upper()
+  let method = req.method
   let ep = request_escaped_path(req)
   let cp = clean_request_path(ep)
   let pk = pick(r, cp, method)
@@ -2013,6 +2039,16 @@ fn request_escaped_path(r: Request) -> Str { http1.escaped_path(r.path, r.raw_pa
 /// Go's Redirect (server.go): the Location, resolved for a relative url.
 fn status_text(code: Int) -> Str { http1w.status_text(code) }
 
+/// Whether url.Parse gives u a host: `//` and an authority before the
+/// next `/`, `?` or `#` that is not empty.
+fn redirect_has_host(u: Str) -> Bool {
+  if !u.starts_with("//") || u.len() == 2 {
+    return false
+  }
+  let c = u.bytes()[2]
+  c != 47 && c != 63 && c != 35
+}
+
 fn redirect(req: http.Request, url0: Str, status: Int) -> http.Response {
   var u = url0
   // a url with no scheme and no host is relative to the request's path
@@ -2020,8 +2056,10 @@ fn redirect(req: http.Request, url0: Str, status: Int) -> http.Response {
     Some(i) => !u[0..i].contains("/") && i > 0
     None => false
   }
-  // url.Parse: `//host/x` has a host, `///x` an empty one (resolved)
-  if !has_scheme && !(u.starts_with("//") && !u.starts_with("///")) {
+  // url.Parse: `//host/x` has a host; `///x`, `//` and `//?q=1` an
+  // empty one, so they are cleaned as paths (b63, task #871: `//` was
+  // sent as it was, a network-path reference with no host)
+  if !has_scheme && !redirect_has_host(u) {
     var oldpath = request_escaped_path(rt.cast[http.Request, Request](req))
     if oldpath.is_empty() {
       oldpath = "/"
@@ -2260,7 +2298,8 @@ fn new_request(method: Str, url: Str, headers: Map[Str, Str] = {}, body: Bytes =
   let raw = if parts.is_empty() { "" } else { parts[4] }
   // the path as written when escaping the decoded one differs (Go's RawPath)
   let raw_path = if parts.is_empty() { "" } else { parts[6] }
-  Request{method: method.to_upper(), path: path, url: u, headers: h, body: body, remote_ip: "127.0.0.1", raw_query: raw, raw_path: raw_path}
+  // the method as given (Go's NewRequest; b61, task #871); "" is GET
+  Request{method: if method.is_empty() { "GET" } else { method }, path: path, url: u, headers: h, body: body, remote_ip: "127.0.0.1", raw_query: raw, raw_path: raw_path}
 }
 
 fn parse_url(s: Str) -> http.Url ! http.UrlErr {
@@ -2348,6 +2387,15 @@ fn fsrv_serve(fs: Fs, strip: Str, req: http.Request) -> http.Response uses fs.re
     if let Ok(Some(i)) = fs.stat(index) {
       d = i
       p = index
+      // a directory named index.html is what Go's serveFile lists then
+      // (its f is the index; b54, task #871: the outer directory was
+      // listed)
+      if i.is_dir {
+        listed = match fs.read_dir(index) {
+          Ok(l) => Some(l)
+          Err(_) => None
+        }
+      }
     }
   }
   if d.is_dir {
@@ -6702,7 +6750,9 @@ fn printable_ascii(s: Str) -> Bool {
   true
 }
 
-fn go_quote_s(s: Str) -> Str { "\"" + s + "\"" }
+/// Go's %q (strconv.Quote; b64, task #871: a tab in a pattern was
+/// written as it was)
+fn go_quote_s(s: Str) -> Str { http1.go_quote(s) }
 
 /// A 101 from the target (httputil's handleUpgradeResponse): the
 /// protocol must be the one asked for (else 502); the client's

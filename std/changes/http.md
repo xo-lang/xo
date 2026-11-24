@@ -17,6 +17,17 @@ whole whatever the cap, so the cap did not bound memory. Every body over the cap
 `413 http: request body too large` with the connection closed, before the handler runs; a chunked body is read
 no further than the cap.
 
+## 2026-11-24: fix: the Router and file_server as Go's ServeMux and FileServer (b54, b60 to b64)
+
+- Kind: fix (behavior: methods are case-sensitive; new_request keeps the method's case)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, bugs b54, b60, b61, b62, b63, b64 (task #871)
+- Go reference: Go 1.26 net/http ServeMux (routing tree, pattern.go conflictsWith, commonPath), http.Redirect, FileServer's serveFile, NewRequest
+- Change: among the routes of one method the most specific wins (`GET /` registered before `GET /{id}/` took /42/, and /42 was not redirected); methods are case-sensitive (`get /a` and `GET /a` are two routes; new_request no longer upper-cases); an empty pattern segment (`/a//b`) is Go's one-segment wildcard, not dropped; a trailing slash redirect to `//` (from `/%2e%2e`) is cleaned to `/`; a conflict names each pattern as written, quoted as Go's %q, and its common path takes the other segment at a `{x...}` or trailing slash; file_server lists a directory named index.html in place of the outer one
+- Test: std/native/http_test.xo, six tests (the router's b60 to b64 and file_server's b54), each failing before
+- Affected: a route set where a general route came first; programs sending lower case methods; conflict messages
+- Shipped in: not yet released
+
 ## 2026-11-24: feature: effects kept in a --ring binary's effect ring
 
 - Kind: feature

@@ -1928,8 +1928,13 @@ type Next = fn(Request) -> Response
   Go 1.22's ServeMux (std/changes/http.md
   2026-11-10): a route of the request's method wins over a `GET` route
   for a `HEAD` request, which wins over a route of any method; among
-  those, the route with the most literal segments wins, a route without
-  a rest before one with, the first registered among equals. A request
+  those, the most specific route wins (`GET /{id}/` over `GET /`, in
+  either order). Methods are case-sensitive, as Go's: `get /a` and
+  `GET /a` are two routes, and `new_request` keeps the method it is
+  given. An empty segment in a pattern without a method (`/a//b`) is
+  Go's reading of it, a segment matching any one non-empty segment
+  (`/a/x/b`, not `/a/b`). A conflict's message names each pattern as it
+  was written. A request
   target `*` is 400 with `Connection: close` (the server answers
   `OPTIONS *` itself, before the Router). Registering a route that
   conflicts with one already registered faults, as Go's `Handle`

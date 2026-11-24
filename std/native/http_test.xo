@@ -2194,3 +2194,69 @@ test "the router refuses conflicting patterns, as Go" {
   expect(conflict("/a/{$}", "/a/{x}")) == "ok"
   expect(conflict("/", "/{$}")) == "ok"
 }
+
+// task #871 (the owner's v0.55.1 evaluation, b60 to b64): the Router as Go's
+// ServeMux, Go 1.26's answers. A route's answer (status, body of a 200,
+// Location) or a registration's fault.
+fn mux_t871(patterns: List[Str], method: Str, target: Str) -> Str {
+  match task.isolate(fn() -> Str ! () {
+    var r = http.router()
+    for p in patterns {
+      r.handle(p, fn(_req) { http.text(200, p) })
+    }
+    let resp = r.call(http.new_request(method, "http://h.test" + target))
+    var s = "${resp.status}"
+    if resp.status == 200 {
+      s = s + " " + (resp.body.to_str() ?? "")
+    }
+    if let Some(l) = resp.headers.get("Location") {
+      s = s + " Location: " + l
+    }
+    s
+  }) {
+    Ok(s) => s
+    Err(task.Isolated.Faulted(info)) => info.msg
+    Err(_) => "other"
+  }
+}
+
+test "the router takes the most specific route of a method, as Go (b60)" {
+  expect(mux_t871(["GET /", "GET /{id}/"], "GET", "/42/")) == "200 GET /{id}/"
+  expect(mux_t871(["GET /", "GET /{id}/"], "GET", "/42")) == "307 Location: /42/"
+  expect(mux_t871(["GET /", "GET /{id}/"], "GET", "/")) == "200 GET /"
+  expect(mux_t871(["GET /{id}/", "GET /"], "GET", "/42/")) == "200 GET /{id}/"
+  expect(mux_t871(["/a/", "/a/{x}/", "/a/b/"], "GET", "/a/b/c")) == "200 /a/b/"
+  expect(mux_t871(["/a/", "/a/b/", "/a/{x}/"], "GET", "/a/q/c")) == "200 /a/{x}/"
+}
+
+test "router methods are case-sensitive, as Go (b61)" {
+  expect(mux_t871(["get /a", "GET /a"], "GET", "/a")) == "200 GET /a"
+  expect(mux_t871(["get /a", "GET /a"], "get", "/a")) == "200 get /a"
+  expect(http.new_request("get", "http://h.test/").method) == "get"
+  expect(http.new_request("", "http://h.test/").method) == "GET"
+}
+
+test "an empty pattern segment is Go's one-segment wildcard (b62)" {
+  expect(mux_t871(["/a//b"], "GET", "/a/b")) == "404"
+  expect(mux_t871(["/a//b"], "GET", "/a/x/b")) == "200 /a//b"
+}
+
+test "a trailing slash redirect to // is cleaned to /, as Go's Redirect (b63)" {
+  expect(mux_t871(["GET /{c}/"], "GET", "/%2e%2e")) == "307 Location: /"
+  expect(mux_t871(["GET /{c}/"], "GET", "/%2e%2e?q=1")) == "307 Location: /?q=1"
+}
+
+test "a conflict names the patterns as written and Go's common path (b64)" {
+  expect(mux_t871(["/x%20y", "/x%20y"], "GET", "/")) == "http: pattern \"/x%20y\" conflicts with pattern \"/x%20y\":\n/x%20y matches the same requests as /x%20y"
+  expect(mux_t871(["POST  /a", "POST /a"], "GET", "/")) == "http: pattern \"POST /a\" conflicts with pattern \"POST  /a\":\nPOST /a matches the same requests as POST  /a"
+  expect(mux_t871(["GET\t/b", "GET /b"], "GET", "/")) == "http: pattern \"GET /b\" conflicts with pattern \"GET\\t/b\":\nGET /b matches the same requests as GET\t/b"
+  expect(mux_t871(["/{id}/{c}/b", "/a/{r...}"], "GET", "/")) == "http: pattern \"/a/{r...}\" conflicts with pattern \"/{id}/{c}/b\":\n/a/{r...} and /{id}/{c}/b both match some paths, like \"/a/c/b\".\nBut neither is more specific than the other.\n/a/{r...} matches \"/a/\", but /{id}/{c}/b doesn't.\n/{id}/{c}/b matches \"/id/c/b\", but /a/{r...} doesn't."
+}
+
+test "file_server lists a directory named index.html, as Go's serveFile (b54)" {
+  os.fs.create_dir_all("site/d/index.html")?
+  os.fs.write("site/d/index.html/x", b"x")?
+  let resp = http.file_server(os.fs.sub("site"))(http.new_request("GET", "/d/"))
+  let links = (resp.body.to_str() ?? "").split("\n").filter(fn(l) { l.starts_with("<a ") })
+  expect((resp.status, links)) == (200, ["<a href=\"x\">x</a>"])
+}
