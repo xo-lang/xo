@@ -1,0 +1,238 @@
+# Gemma 4 26B, the 8000 token read: arms against mlx-lm (task #811)
+
+Date: 2026-11-23. Mac Studio (M3 Ultra), bf16 mode, 2 byte cache
+(XO_MOE_WARM=1 XO_MOE_KV=bf16 XO_MOE_MODE=bf16 XO_MOE_STEP=fast
+XO_MOE_AHEAD=1). Prompts: nat8000 (spec/core.md, 8000 ids, 1,480
+distinct) and rep8000 (42 distinct). "out" is the md5 of the 40
+generated tokens' lines; an arm is kept only with the same out.
+Profiles: moetimes, a batch of 2560 at 5120 held, XO_MOE_TIDS natural
+ids, XO_METAL_PROF=1.
+
+Baseline (s297): Xo nat 1146 to 1148 ms, rep 1116 to 1117; mlx-lm
+bfloat16 nat 1069 to 1081, rep 1051 to 1073 (second pass).
+
+| Arm | Run | nat ms (r1, r2) | rep ms (r1, r2) | out | Kept |
+|---|---|---|---|---|---|
+| default | s300 | 1146, 1155 | 1137, 1122 | 97ed2331, 960be773 | |
+| XO_MOE_XT=128 (xqmm128hb) | s300 | 1207, 1204 | 1172, 1172 | changed | no |
+| XO_MOE_GU=1 (gate, up, geglu one run) | s301 | 1261, 1268 | 1231, 1227 | same | no |
+| XO_MOE_AB=128 | s302 | 1159, 1160 | 1132, 1130 | same | no |
+| XO_MOE_AB=512 (default 256: 1147, 1153; 1117, 1119) | s302 | 1142, 1145 | 1115, 1116 | same | noise |
+| default | s305 | 1145, 1146 | 1119, 1117 | 97ed2331, 960be773 | |
+| XO_MOE_QP=1 (xvnt1p) | s305 | 1135, 1132 | 1107, 1104 | same | yes |
+| XO_MOE_NP=1 (gmmnbp) | s305 | 1136, 1136 | 1107, 1106 | same | yes |
+| XO_MOE_QP=1 XO_MOE_NP=1 | s305 | 1125, 1122 | 1094, 1095 | same | yes |
+
+Profile, a batch (s305): default xvnt1 24.6 ms (90 runs), qpermfb 4.2,
+qpermbs 2.9, gmmnb 51.0; QP+NP xvnt1p 13.9 + xvnt1 11.0, gmmnbp 51.0,
+no qpermfb or qpermbs. The expert product (xqmm64hb 125 ms) and the
+attention products (gmmfb 45, gmmnb 51, xsoftb2 16) lead.
+
+Why the losers lose: the 128 row tile (s300) 144.7 ms against 124.9 for
+the expert product; the fused gate and up (s301) holds two W tiles and
+two accumulators (occupancy), 129 ms for 30 runs against about 83 for
+the 60 runs it replaces. A float4 xvnt1p (s304) changed nat's out and
+saved 2 ms.
+
+## One run attention, xfattb (s306, s307)
+
+XO_MOE_FA runs the scores, the softmax and the mix of a key head's 32
+query rows in one threadgroup (8 SIMD groups, 64 keys a step), the
+output divided and stored in position order. All with XO_MOE_QP=1.
+
+| Arm | Run | nat ms (r1, r2) | rep ms (r1, r2) | out | Kept |
+|---|---|---|---|---|---|
+| NP=1 (reference) | s307 | 1123, 1121 | 1091, 1091 | 97ed2331, 960be773 | |
+| FA=1, online softmax | s306 | 1105, 1109 | 1076, 1077 | nat 4bffd465 | no (out) |
+| FA=1, keys from the tile's first | s307 | 1109, 1109 | 1080, 1081 | nat 1a41f016 | no (out) |
+| FA=2, exact (a max pass, xsoftb2's lane sums) | s307 | 1170, 1168 | 1154, 1147 | nat 1c57e0e4, 4c62277e | no |
+| FA=4, exact on the sliding layers, NP=1 on the global | s307 | 1141, 1139 | 1110, 1110 | same | no (slower) |
+
+Profiles (a batch of 2560 at 5120): the reference's attention products
+112 ms (gmmfb 45.2, gmmnbp 50.7, xsoftb2 15.8; the 5 global layers 79.7
+of it, the 25 sliding about 32). Online xfattb256 23.6 ms for the 25
+sliding layers, xfattb512 75.3 for the 5 global; exact xfattb256 34.5
+(the max pass repeats the scores), xfattb512 100.4. FA=4 keeps the ids
+on both prompts and both rounds, so the exact form reproduces xsoftb2
+and gmmnb's arithmetic on the 256 wide heads; FA=2's nat out differs
+between rounds, so the 512 wide form has a race or an order that
+changes run to run (open).
+
+## Expert product and router (s308, s309)
+
+All with XO_MOE_QP=1 XO_MOE_NP=1; ids equal in every row.
+
+| Arm | Run | nat ms (r1, r2) | rep ms (r1, r2) | Profiled kernel |
+|---|---|---|---|---|
+| reference | s308 | 1123, 1123 | 1093, 1093 | xqmm64hb 124.6 ms, 90 runs |
+| XO_MOE_DB=1 (xqmm64hd, two W tiles, one barrier a step) | s308 | 1130, 1131 | 1102, 1105 | xqmm64hd 127.7 |
+| reference | s309 | 1138, 1151 | 1109, 1108 | rq8 13.8 ms, 30 runs |
+| XO_MOE_RQ=1 (rq8t, 32 positions a tile, 160 threadgroups) | s309 | 1133, 1143 | 1107, 1114 | rq8t 13.9 |
+
+The expert products run 7.3 TFLOP a batch (2560 positions, 8 experts,
+3 products of 2816 by 704, 30 layers) in 124.6 ms: 59 TFLOPS, near the
+tile's 70, so overlapping the W loads gains nothing. The router's float
+product is not short of threadgroups either. s309's reference is 15 ms
+above s308's: the Mac was busier, so only same run pairs compare.
+
+| XO_MOE_XM=1 (expert tiles of 64 and 32 rows; reference XM=2: nat 1141, 1139, rep 1112, 1107) | s310 | 1143, 1137 | 1122, 1120 | ids same | no |
+| XO_MOE_QW=1 (qmmwa, qmmwb: dense tiles of 128 positions by 128 W rows, 8 SIMD groups; reference nat 1147, 1139, rep 1105, 1105) | s311 | 1281, 1280 | 1247, 1246 | ids same; qmmwa 111.3 ms against qmm128ha 79.3, qmmwb 47.7 against 37.4 | no |
+| XO_METAL_CONC=1 (concurrent encoder, a buffer barrier before each run except q/k/v, gate/up and expert gate/up pairs; reference nat 1174, 1161, rep 1134, 1130) | s312 | 1150, 1147 | 1111, 1117 | ids same; about 15 to 20 ms; profile unchanged (per-run times) | yes, opt in |
+| XO_METAL_CONC=2 (CONC=1 plus q/k/v norms and the router norm beside the dense down; reference CONC=1 nat 1123, 1137, rep 1092, 1093) | s313 | 1117, 1115 | 1079, 1081 | ids same | yes, opt in |
+| XO_METAL_CONC=3 (CONC=2 plus soft8 with the expert norm and xcnt, xbits beside xoff; reference CONC=2 nat 1115, 1111, rep 1080, 1080) | s314 | 1119, 1108 | 1073, 1071 | ids same; rep about 8 ms, nat within noise | marginal, opt in |
+| XO_METAL_CONC=4 (CONC=3 plus attention sub-blocks in two score buffers, a sub-block's gmmfb beside the one before's gmmnbp; reference CONC=3 nat 1108, 1107, rep 1084, 1073) | s315 | 1095, 1096 | 1061, 1067 | ids same; batch unprofiled 377.9 against 387.6 ms | yes, opt in |
+| XO_METAL_CONC=5 (CONC=4 plus a three-stage attention pipeline over three score buffers; reference CONC=4 nat 1101, 1100, rep 1063, 1064) | s316 | 1123, 1124 | 1085, 1088 | ids same; three large runs at once are slower | no |
+| XO_METAL_CONC=6 (CONC=4 plus the router's norm beside the dense gate/up and its product beside the dense down; reference CONC=4 nat 1094, 1094, rep 1056, 1058) | s317 | 1094, 1098 | 1061, 1061 | ids same; no change | no |
+
+## s318: same run against mlx-lm (2026-11-23)
+
+Xo bf16 mode, 2 byte cache, XO_MOE_STEP=fast; mlx-lm bfloat16 (mlx26nat.py, the second of 2 passes). Each cell is rounds 1, 2.
+
+| arm | nat 8000 ms | rep 8000 ms | out |
+|---|---|---|---|
+| Xo default | 1146, 1146 | 1117, 1116 | 97ed2331, 960be773 |
+| Xo QP+NP | 1124, 1123 | 1093, 1094 | same |
+| Xo QP+NP+XO_METAL_CONC=4 | 1081, 1078 | 1044, 1044 | same |
+| mlx-lm bfloat16 | 1063, 1060 | 1049, 1038 | |
+
+The repeated-ids read is level with mlx-lm; natural text is 18 ms behind (from 85 ms at the default).
+
+## s319, s320: batch size (2026-11-23)
+
+X_CHUNK (the largest batch) raised from 2560 to 4096; the default batch stays 2560. QP+NP+XO_METAL_CONC=4. Each cell is rounds 1, 2.
+
+| XO_MOE_CHUNK | nat 8000 ms | rep 8000 ms | nat out | rep out |
+|---|---|---|---|---|
+| 2560 | 1080, 1079 | 1048, 1045 | 97ed2331 | 960be773 |
+| 2667 | 1033, 1033 | 1012, 1011 | fe48b47d | 960be773 |
+| 4000 | 1003, 1001 | 987, 985 | 7cef5283 | 960be773 |
+| mlx-lm bfloat16, same run | 1082, 1079 | 1064, 1060 | | |
+
+s320: the natural read's 40 greedy ids depend on the batch size on the default path as well (arms off: chunk 2560 and 4000 differ from the fourth id); at each size the arms' ids equal the default path's. All Xo runs share the first id with mlx-lm and differ from the second on (mlx-lm 236779,712,...; Xo 236779,4764,...). A default chunk of 4000 changes the natural text's greedy ids, so it waits on the owner (xw ask).
+
+## s321: the new defaults (2026-11-23)
+
+QP and NP on, XO_METAL_CONC 4 for batches of 512 or more (single steps and short batches take the serial encoder), against the old defaults (XO_MOE_QP=0 XO_MOE_NP=0 XO_METAL_CONC=0).
+
+| | nat 8000 ms | rep 8000 ms | decode tok/s | 300 id prompt | out |
+|---|---|---|---|---|---|
+| new | 1087, 1084 | 1052, 1055 | 169.7 to 172.1 | 95 ms | same |
+| old | 1148, 1145 | 1118, 1116 | 163.8 to 171.4 | 95 ms | same |
+
+## s323: XO_MOE_FA on the new defaults (2026-11-23, decision #354)
+
+| | nat 8000 ms | rep 8000 ms | nat out | rep out |
+|---|---|---|---|---|
+| FA 0 (default) | 1085, 1083 | 1051, 1053 | 97ed2331 | 960be773 |
+| FA 1 | 1084, 1082 | 1050, 1050 | 1a41f016 (other ids) | 960be773 |
+| FA 2 | 1157, 1169 | 1119, 1121 | 97ed2331 | 960be773 |
+
+With the concurrent encoder and NP on, FA 1 is no faster and changes the natural text's ids, so it stays opt-in as it is, with no tolerance check built. (XO_MOE_SAVE writes only on moeprec's path, so no scores were compared.)
+
+## s324, s325: where the natural read's extra time goes (2026-11-23)
+
+s324, XO_METAL_PROF on a 2560 batch at 2560 held (new defaults, 4 batches): natural ids 348.0 ms unprofiled against repeated 341.5. The only kernel that differs is the expert product xqmm64hb, 124.3 against 115.6 ms (90 runs). Every other kernel is within 0.2 ms (qmm128ha 78.2, gmmnbp 51.7, gmmfb 45.3, qmm128hb 37.1, xsoftb2 17.4).
+
+s325, the 8000 read, expert tiles, rounds 1 and 2:
+
+| | nat ms | rep ms | out |
+|---|---|---|---|
+| 64 row tiles (default) | 1082, 1084 | 1050, 1052 | same |
+| XO_MOE_XM=1 (64 and 32) | 1092, 1089 | 1060, 1059 | same |
+| XO_MOE_XT=32 | 1136, 1135 | 1111, 1106 | same |
+
+Smaller tiles lose more in the kernel's rate than they save in padding, so the natural text's xqmm64hb cost is not won back by tile size.
+
+## s326: XO_MOE_GU=1, gate and up fused (2026-11-23)
+
+xqmm64gu: the expert gate and up products in one run (two W tiles a step, two accumulators over one A tile) with geglub's arithmetic in the epilogue. Same outputs (nat 97ed2331, rep 960be773) and KCHECK PASS (836 kernels), but slower: nat 1147 and 1148 ms against 1085 and 1085, rep 1118 and 1116 against 1051 and 1051. Two causes are likely. The run holds 16 KB of threadgroup memory and two accumulators, so fewer groups fit. And it loses the overlap XO_METAL_CONC gives the two separate products. The arm stays opt-in (XO_MOE_GU, off).
+
+## s327: XO_MOE_GU=2, geglu in the up product's epilogue (2026-11-23)
+
+xqmm64hg: the up product loads the gate's finished tile (g_a) as a second cooperative tensor and stores geglu's result, so no geglub pass runs. It uses one W tile, as xqmm64hb does. Same outputs and KCHECK PASS (838 kernels), but slower: nat 1102 and 1105 ms against 1091 and 1086, rep 1057 and 1080 against 1055 and 1072. The up product now waits on the gate, and losing XO_METAL_CONC's gate/up overlap costs more than the 4.9 ms a batch geglub took. Opt-in, off.
+
+## s328: 128 position expert tiles (2026-11-23, not kept)
+
+xqmm128hb (xqmmhb_n<128>, XO_MOE_XT=128, expert scratch padded to 128 rows): a W tile is unpacked once for 128 positions. It is slower and the outputs change: nat 1143 and 1142 ms against 1093 and 1092 (13c330e1 against 97ed2331), rep 1097 and 1099 against 1055 and 1055 (3ed1a9ae against 960be773). The change was reverted; only this row stays.
+
+## s329, s330: XO_MOE_W2=1, a W tile for two position tiles (2026-11-23, now the default)
+
+xqmm64h2: each threadgroup takes tiles 2y and 2y+1. When both belong to one expert, each 64-wide W tile is unpacked into threadgroup memory once for both products; when they don't, the second expert's W tile is unpacked after the first product. The matmul2d shape and each tile's arithmetic are xqmm64hb's, so the outputs are the same (97ed2331, 960be773; KCHECK PASS, 840 kernels). Over s329b and s330 it won 10 of 12 pairs and tied 2. s330's 4 rounds averaged: nat 1083.8 against 1087.5 ms, rep 1048.3 against 1052.8. The default is now XO_MOE_W2=1 (0 restores xqmm64hb).
+
+## s331: four position tiles a group (2026-11-23, not kept)
+
+xqmm64h4 (W2=4): xqmm64h2 with four tiles a threadgroup. The outputs are the same, but it is slower in every round: nat 1129 to 1160 ms against 1080 to 1105 for W2=1, rep 1091 to 1112 against 1049 to 1069. A quarter as many threadgroups leaves the GPU underfilled. The change was reverted.
+
+## s332: dense two tile W reuse (2026-11-23, not kept)
+
+qmm128h2 (DW2=1): qmm128ha with two 128 position tiles a threadgroup sharing one unpacked W tile. The outputs are the same, but it is slower in all 4 rounds: nat 1102 to 1122 ms against 1079 to 1086, rep 1069 to 1071 against 1047 to 1050. The dense grid has half the threadgroups with twice the float accumulators each, which costs more than the halved unpack saves. The expert products gain from W2 because their tiles are padded and per expert. The change was reverted.
+
+## s333: double buffered W tiles in xqmm64h2 (2026-11-23, not kept)
+
+xqmm64h3 (W2=3): two W buffer pairs (32 KB of threadgroup memory), with the next k step unpacked while this step's products run, one barrier a step. The outputs are the same, but it is much slower: nat 1180 to 1192 ms against 1080 to 1093, rep 1141 to 1163 against 1048 to 1063. Four times the threadgroup memory cuts the threadgroups resident per core, which costs more than the barriers it removes. The change was reverted.
+
+## s334: expert runs padded to 128 rows for xqmm64h2's pairs (2026-11-23, not kept)
+
+xoffp (PA=1): each expert's run is padded to two 64-row tiles, so no tile pair spans two experts. The outputs are the same, but it is slower: nat 1152 to 1165 ms against 1085 to 1103, rep 1093 to 1119 against 1061 to 1066. At 2560 positions top 8 (20480 pairs over 128 experts), about 64 more padded rows an expert is about 8000 extra rows, roughly 40% more expert work, which costs far more than the second W unpack it removes. The change was reverted.
+
+## s335: mlx dense products at 2560 positions (2026-11-23)
+
+~/xo-ai/mlxdense.py: mx.quantized_matmul (4 bit, group 64, bfloat16) on the 26B dense shapes (25 sliding layers: q 4096, k 2048, v 2048, o from 4096; 5 full: q 8192, k 1024, v 1024, o from 8192; 30 shared MLP: gate and up 2112, down from 2112; k 2816). 30 layers sum to 123.9 ms a 2560 batch (48 to 87 TFLOPS a shape). xo's dense products (qmm128ha 78 + qmm128hb 37, s324) are about 115 ms, so the dense side is not behind mlx. The natural read's gap is the expert product: xqmm64hb 124.3 ms a batch on natural text against mlx's 111.6 (s324), about 12.7 ms over 3.1 batches, roughly the 36 ms nat gap to mlx-lm's 1048.
+
+## s336: XO_METAL_PROF with W2=1 the default (2026-11-23)
+
+A 2560 batch at 2560 held: xqmm64h2 126.2 ms nat and 115.5 rep (90 runs). qmm128ha 78.6 and 78.4, qmm128hb 37.2 and 37.2, geglub 5.2 and 5.3. The profiler serializes the kernels, so W2's gain (seen only unprofiled, s330) does not show. The extra 10.7 ms on natural text is in the expert product alone, with the same pair count, so the likely cause is more partly filled 64-row tiles (more experts touched a layer). The next step is to count them.
+
+## s337 to s339: padding is the natural text cost; half tail tiles (2026-11-23, W2=5 now the default)
+
+- s337 (XO_MOE_TSTAT=1, xcsave: each layer's expert counts read back by moetimes), a 2560 batch, 30 layers, 614400 pairs both ways. Natural text: 3163 experts used, 11487 tiles of 64, 120768 padded rows. Repeated: 1785 used, 10568 tiles, 61952 padded rows. 8.7% more tiles, 9.3% more xqmm64h2 time (126.1 against 115.3 ms).
+- s338: the two size path (XM=1) does not help. xv64hb 103.4 + xv32hb 22.3 = 125.7 ms nat, since each 32 row tail tile still unpacks a W tile of its own.
+- s339 (W2=5, xqmm64h5): xqmm64h2 where a tile whose expert's rows end in its first 32 (poff + cnt) runs a 32 row matmul2d on the W tile it already has. Profiled: 122.1 ms nat, 114.5 rep. Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 844 kernels): nat 1071 to 1075 ms against 1079 to 1084 (average 1073.3 against 1080.8), rep 1046 to 1047 against 1047 to 1048. W2=5 is the default.
+
+## s340: 16 row tail products too (2026-11-23, not kept)
+
+xqmm64h6 (W2=6): xqmm64h5 plus a 16 row matmul2d for tails of at most 16 rows. The outputs are the same, but it is slower: profiled 123.3 ms nat against h5's 122.1. Unprofiled nat 1075 to 1076 ms against 1071 to 1073, rep 1050 to 1052 against 1044 to 1047. The third pair of accumulators costs more than the 16 row tails save. The change was reverted.
+
+## s341: mlx gather_qmm on xo's own expert counts (2026-11-23)
+
+XO_MOE_TSTAT=1 now also prints each layer's 128 expert counts (TCNT). ~/xo-ai/mlxexp.py runs mlx's gather_qmm (4 bit, group 64, bf16, sorted indices; gate, up, gelu times up, down) on those counts, a 2560 batch, 30 layers. mlx takes 107.2 ms nat and 101.2 rep. xo, profiled, takes xqmm64h5 + geglub = 122.2 + 5.0 = 127.2 nat and 114.6 + 5.0 = 119.6 rep. That is about 20 ms a batch, roughly 60 ms an 8000 read: the whole remaining gap. mlx's kernel (affine_gather_qmm_rhs_nax, bm 32 or 64, bn 64, bk 64, wm 2 wn 2) masks rows past an expert's end instead of padding, pads its threadgroup W tile to BK + 8, and accumulates in float.
+
+## s342: W tile rows padded to 72 (2026-11-23, W2=7 now the default)
+
+xqmm64h7: xqmm64h5 with the threadgroup W tile 64 x 72 (strided tensor), as mlx's BK + 8 padding. The arithmetic is the same. Profiled: 120.5 ms nat (h5 122.2), 113.2 rep (114.6). Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 846 kernels): nat 1067 to 1070 ms against 1072 to 1073 (average 1068.3 against 1072.3), rep 1040 to 1042 against 1044 to 1045 (1040.8 against 1044.3). W2=7 is the default; the repeated read is now below mlx-lm's 1048 best.
+
+## s343: dense W tile padded to 72 (2026-11-23, not kept)
+
+XO_MOE_DPAD=1 (qmm128hap and qmm128hbp: qmmha_n and qmmhb_n with the W tile rows 72 wide, as s342). Profiled nat: qmm128hap 77.96 ms against qmm128ha 78.58, qmm128hbp 37.25 against 37.05; rep about the same. Under half a millisecond a batch, inside noise, so no unprofiled run. The dense kernels' 128 row A tiles keep the W loads from being the bound (8 simdgroups share one W tile). Reverted.
+
+## s344: one matmul per simdgroup (2026-11-23, W2=8 now the default; both reads below mlx-lm)
+
+xqmm64h8: xqmm64h7 where each of the 4 simdgroups runs its own 32 x 32 x 64 matmul2d (execution_simdgroup, as mlx's NAX tiles) on its quarter of the 64 x 64 tile, instead of one matmul2d over execution_simdgroups<4>. A simdgroup whose 32 rows are past its expert's end skips its product and store, so h5's 32 row tail case needs no second set of accumulators. Profiled: 111.0 ms nat (h7 120.5), 104.7 rep (113.2). Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 848 kernels): nat 1037 to 1038 ms against 1067 (average 1037.8 against 1067.0), rep 1014 to 1015 against 1041 to 1042 (1014.8 against 1041.5). mlx-lm's best is 1048: xo is now 10 ms faster on the natural read and 33 ms faster on the repeated one.
+
+## s345: one matmul per simdgroup in the dense products (2026-11-23, XO_MOE_DSG=1 now the default)
+
+qmm128sa and qmm128sb (qmms_n): qmm128ha and qmm128hb with each of the 8 simdgroups running its own 32 x 32 x 64 matmul2d (execution_simdgroup) on its piece of the 128 x 64 tile, the W tile 72 wide. Profiled nat: qmm128sa 69.9 ms (qmm128ha 78.6), qmm128sb 38.0 (qmm128hb 37.0); rep the same. Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 852 kernels): nat 1019 to 1024 ms against 1036 to 1040 (average 1021.0 against 1037.8), rep 996 to 1002 against 1014 to 1017 (999.3 against 1015.0). Against mlx-lm's 1048 best: 27 ms faster natural, 49 ms faster repeated.
+
+## s346: per simdgroup dense split for the float output only (2026-11-23, no change)
+
+XO_MOE_DSG=2: qmm128sa for the float output, qmm128hb kept for the bf16 output. Same outputs. nat 1020 to 1025 ms (one 1040 outlier) against DSG=1's 1018 to 1024, rep 996 to 998 against 993 to 1000: level. DSG=1 stays the default; DSG=2 remains selectable.
+
+## s347: one matmul per simdgroup in the batch attention (2026-11-23, XO_MOE_ASG=1 now the default)
+
+gmmfs and gmmnbs: gmmfb (scores) and gmmnbp (the mix, with its softmax sum and position order epilogue) with each of the 4 simdgroups running its own 16 x 32 matmul2d (execution_simdgroup, K dynamic) on its quarter of the 32 x 64 tile. Profiled nat: gmmfs 29.4 ms (gmmfb 45.3), gmmnbs 38.5 (gmmnbp 51.6); rep the same. Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 856 kernels): nat 980 to 990 ms against 1020 to 1022 (average 982.8 against 1021.0), rep 958 to 968 against 997 to 1002 (962.3 against 999.8). Against mlx-lm's 1048 best: 65 ms faster natural, 86 ms faster repeated.
+
+## s348: two tiles at once in the expert product (2026-11-23, not kept)
+
+xqmm64h9 (W2=9): xqmm64h8 with 8 simdgroups (256 threads), 0 to 3 on tile 2y and 4 to 7 on tile 2y + 1 at once, with two W tiles when the experts differ. Profiled 111.9 ms nat, 105.8 rep, against h8's 111.2 and 104.7: no gain, no unprofiled run. Reverted.
+
+## s349: 128 x 128 dense tile with one matmul per simdgroup (2026-11-23, not kept)
+
+qmmwsa/qmmwsb (QW=2): qmmw_n's 128 positions by 128 rows, each of 8 simdgroups a 32 x 64 piece, W tile rows 72 wide. Profiled nat: qmmwsa 80.1 ms (qmm128sa 70.1), qmmwsb 41.8 (qmm128sb 37.9); rep the same. Slower, no unprofiled run. Reverted.
+
+## s350: softmax writes only the mix tile's keys (2026-11-23, not kept)
+
+XO_MOE_STR=1: xsoftb2 writes a row's keys only in the range gmmnbs's 32-row tile reads (k0 to k1 with XO_MOE_ASKIP), not all S. Profiled xsoftb2 17.1 ms nat, 16.7 rep, against 17.6: under 1 ms a batch, too small to move the unprofiled read. Reverted.
+
+## s351: a W tile for each expert in the expert product (2026-11-23, XO_MOE_W2=10 now the default)
+
+xqmm64ha: xqmm64h8 with two W tiles; when tiles 2y and 2y + 1 have different experts both are unpacked between one pair of barriers a step (h8 unpacked them in turn, four barriers). Profiled 107.9 ms nat, 102.3 rep, against 111.2 and 104.7. Unprofiled 4 rounds, same outputs (97ed2331, 960be773; KCHECK PASS, 858 kernels): nat 971 to 975 ms against 977 to 980 (average 972.3 against 978.3), rep 947 against 955 to 956 (947.0 against 955.5). Against mlx-lm's 1048 best: 76 ms faster natural, 101 ms faster repeated.

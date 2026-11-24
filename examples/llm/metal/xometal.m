@@ -367,11 +367,30 @@ void xg_batch_chunk(int64_t runs) { batch_chunk = runs < 0 ? 0 : runs; }
 static int batch_spin;
 void xg_batch_spin(int64_t on) { batch_spin = on != 0; }
 
+// XO_METAL_CONC=1 (task #811): the batch's encoders dispatch
+// concurrently, with a buffer barrier before every run but one that
+// xg_free_next marks as independent of the run before it.
+static int conc_on = -1, free_next;
+static id<MTLComputeCommandEncoder> new_enc(id<MTLCommandBuffer> cb) {
+  if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '6' ? e[0] - '0' : 0; }
+  return conc_on > 0 ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent] : [cb computeCommandEncoder];
+}
+void xg_free_next(void) { free_next = 1; }
+// (XO_METAL_CONC=2 only: the norms' marks)
+void xg_free_more(void) { if (conc_on >= 2) free_next = 1; }
+// (XO_METAL_CONC=3 only: the expert setup's marks)
+void xg_free_more3(void) { if (conc_on >= 3) free_next = 1; }
+// Sets the level for the batches begun after it (over XO_METAL_CONC).
+void xg_conc_set(int64_t level) { conc_on = level < 0 ? 0 : level > 6 ? 6 : (int)level; }
+// The XO_METAL_CONC level (0 when off).
+int64_t xg_conc(void) { if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '6' ? e[0] - '0' : 0; } return conc_on; }
+
 void xg_begin(void) {
   if (!ready()) return;
   batch_t0 = mach_absolute_time();
   batch_cb = [queue commandBuffer];
-  batch_enc = [batch_cb computeCommandEncoder];
+  batch_enc = new_enc(batch_cb);
+  free_next = 0;
   batch_bad = 0;
   batch_runs = 0;
   batch_sent = [NSMutableArray array];
@@ -430,6 +449,8 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   if (group_width > 0) { w = (NSUInteger)group_width; h = (NSUInteger)group_rows; }
   if (w > (NSUInteger)gx) w = (NSUInteger)gx;
   if (h > (NSUInteger)gy) h = (NSUInteger)gy;
+  if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+  free_next = 0;
   [batch_enc dispatchThreads:MTLSizeMake((NSUInteger)gx, (NSUInteger)gy, 1) threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
   batch_runs++;
   // the first part goes after 4 runs, so the GPU starts at once
@@ -438,7 +459,7 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     [batch_cb commit];
     [batch_sent addObject:batch_cb];
     batch_cb = [queue commandBuffer];
-    batch_enc = [batch_cb computeCommandEncoder];
+    batch_enc = new_enc(batch_cb);
   }
   return 0;
 }

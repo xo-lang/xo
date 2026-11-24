@@ -1,0 +1,122 @@
+// The kernels moved to .metal files (decision 0766): each file declares
+// exactly the kernels its loader asks for, and every one compiles in
+// every mode the loader builds it in (an error names the .metal file's
+// line, through metal_src's #line).
+
+const LLAMA_XO: Str = embed("llama.xo")
+const MOE_XO: Str = embed("moe.xo")
+const GEMMA_XO: Str = embed("gemma.xo")
+
+// The names `mk_kernel(src, "NAME")` asks for in a loader's text.
+fn asked_names(text: Str) -> List[Str] {
+  var out: List[Str] = []
+  let parts = text.split("mk_kernel(src, \"")
+  for (i, part) in parts.indexed() {
+    if i > 0 {
+      out.push(part.split("\"")[0])
+    }
+  }
+  out
+}
+
+test "llama.metal declares the kernels llama.xo loads, and no others" {
+  expect(kernel_names(K_LLAMA).sort()) == asked_names(LLAMA_XO).sort()
+}
+
+// The names in `want` that are not in `have`.
+fn missing(want: List[Str], have: List[Str]) -> List[Str] {
+  var set: Map[Str, Bool] = {}
+  for h in have {
+    set[h] = true
+  }
+  var out: List[Str] = []
+  for w in want {
+    if !set.contains(w) {
+      out.push(w)
+    }
+  }
+  out
+}
+
+test "moe.xo's kernels are all in its library, and moe.metal has none unused" {
+  let src = gemma_src(false, 0) + "\n" + kv_defs(false) + "\n" + moe_src()
+  expect(missing(asked_names(MOE_XO), kernel_names(src))) == []
+  expect(missing(kernel_names(K_MOE), asked_names(MOE_XO + GEMMA_XO))) == []
+}
+
+test "every llama.metal kernel compiles, exact and fast" {
+  for fast in [false, true] {
+    let src = kernel_src(fast)
+    for name in kernel_names(src) {
+      match mk_kernel(src, name) {
+        Ok(_) => {}
+        Err(e) => expect(e) == ""
+      }
+    }
+  }
+}
+
+test "metal_src keeps the file's line numbers" {
+  let s = metal_src("a\nb\n", "f.metal", ["X 1", "Y 2"])
+  expect(s) == "#define X 1\n#define Y 2\n#line 1 \"f.metal\"\na\nb\n"
+}
+
+test "kernel_names takes host names of template instantiations" {
+  let src = "template <typename K>\nkernel void mm(device K *a) {}\ntemplate [[host_name(\"mmf\")]] kernel void mm<float>(device float *a);\nkernel void plain(device float *a) {}\n"
+  expect(kernel_names(src)) == ["mmf", "plain"]
+}
+
+test "every moe kernel compiles, float and 2 byte cache" {
+  for kv16 in [false, true] {
+    let src = gemma_src(false, 0) + "\n" + kv_defs(kv16) + "\n" + moe_src()
+    for name in kernel_names(K_MOE) {
+      match mk_kernel(src, name) {
+        Ok(_) => {}
+        Err(e) => expect(e) == ""
+      }
+    }
+  }
+}
+
+test "gemma.xo's kernels are all in gemma.metal, and it has none unused" {
+  let have = kernel_names(K_GEMMA)
+  var set: Map[Str, Bool] = {}
+  for h in have {
+    set[h] = true
+  }
+  var asked: Map[Str, Bool] = {}
+  for n in asked_names(GEMMA_XO) {
+    asked[n] = true
+    expect(set.contains(n)) == true
+  }
+  for h in have {
+    if !asked.contains(h) {
+      expect(h) == "asked for by gemma.xo"
+    }
+  }
+}
+
+test "every gemma kernel compiles, exact, fast and a probe tile" {
+  for (fast, probe) in [(false, 0), (true, 0), (false, 165)] {
+    let src = gemma_src(fast, probe)
+    for name in kernel_names(src) {
+      match mk_kernel(src, name) {
+        Ok(_) => {}
+        Err(e) => expect(e) == ""
+      }
+    }
+  }
+}
+
+test "every demo.metal kernel compiles, the matmul2d shapes main.xo runs among them" {
+  let src = demo_src()
+  let names = kernel_names(src)
+  expect(names.contains("matmul_mpp_true_128_128_8")) == true
+  expect(names.len()) == 12
+  for name in names {
+    match mk_kernel(src, name) {
+      Ok(_) => {}
+      Err(e) => expect(e) == ""
+    }
+  }
+}

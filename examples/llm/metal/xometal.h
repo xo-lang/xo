@@ -51,6 +51,13 @@ void xg_begin(void);
 int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
                int64_t gx, int64_t gy, int64_t group_width, const uint32_t *params, int64_t count);
 int64_t xg_commit(void);
+// The next xg_add runs without a barrier after the one before it
+// (XO_METAL_CONC=1 only).
+void xg_free_next(void);
+void xg_free_more(void);
+void xg_free_more3(void);
+int64_t xg_conc(void);
+void xg_conc_set(int64_t level);
 // The buffer's bytes; valid until it is freed (Xo copies).
 xg_bytes xg_read(int64_t buffer);
 // The GPU's own time for the last xg_run or xg_run_groups, microseconds

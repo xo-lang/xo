@@ -1,7 +1,9 @@
 # 0766: Checked GPU kernels (Metal sources in .metal files, checked at build)
 
-Status: Proposed (xo-ai, 2026-11-23, task #819: the owner's agent
-survey item 3; design for review, nothing built)
+Status: Accepted (the owner, 2026-11-23, xw ask #362; task #819: the
+owner's agent survey item 3). Stage 1 (kernels in .metal files, checked
+by kernels_test.xo) is built; stage 2 (the build-time metal check through
+DEVELOPER_DIR, decision #353) follows.
 
 ## Context
 
@@ -32,7 +34,7 @@ developer directory is the Command Line Tools, which have no `metal`.
 The shim (xometal.m) compiles with `newLibraryWithSource` at language
 version 4.0, so the runtime compiler works without the toolchain.
 
-## Decision (proposed)
+## Decision
 
 1. **Kernels live in .metal files.** `examples/llm/metal/kernels/`
    holds plain MSL (`common.metal` with the shared helpers such as `bf`
@@ -78,6 +80,39 @@ version 4.0, so the runtime compiler works without the toolchain.
    in compiler/ (needs the toolchain on the Mac). Stage 3: delete
    `kcheck` once the test and the build check cover it.
 
+## Stage 1 as built (2026-11-23, branches xo-ai-k and xo-ai-k2)
+
+- Four files: `kernels/llama.metal`, `moe.metal`, `gemma.metal`,
+  `demo.metal` (main.xo's matmul and linear kernels). No `common.metal`:
+  each area kept the helpers it had, and one file is one library, so a
+  shared file would be a second embed concatenated per library. No MSL
+  text is left in the .xo files.
+- Mode flags are `#define` lines that `metal_src(text, file, defines)`
+  (llama.xo) puts before the file's text, followed by `#line 1
+  "FILE.metal"`, so a runtime compile error names the .metal line
+  (checked: a broken line 45 reported `llama.metal:45:66`). No new shim
+  entry was needed; `xg_lib(src, macros)` is not built. The macros:
+  XO_FAST (llama, gemma: `#if XO_FAST` hunks), XO_PM and XO_PS (gemma's
+  qmmp probe tile, defaults 32 and 4).
+- Kernels that differed only in Xo-computed constants were folded into
+  `template <int T0, ...>` kernels with `host_name` instantiations
+  (moe: 48 kernels into 18 templates; gemma: 40 into 14). Names are
+  unchanged.
+- The registry is `kernel_names(src)` (llama.xo: each `kernel void
+  NAME(`, and the host name of each instantiation) checked against the
+  `mk_kernel(src, "NAME")` calls by kernels_test.xo, both ways, for
+  llama, moe and gemma; every kernel of every file is compiled in every
+  mode its loader uses (9 tests). Pipelines are still made by
+  `mk_kernel(src, name)` at load; `Lib.kernel(name)` is not built.
+- Evidence: kcheck 818 kernels PASS; SmolLM2 output unchanged; the 26B
+  regression (sv26: ids, bit identity in 5 modes, the server's digests,
+  sampling) PASS; E2B and E4B gbatch at 16 and 64 and exact and fast
+  runs give the same ids as before; the demo's matmul errors against the
+  CPU are equal to before.
+- Trap: a folded template kernel needs `op.template
+  get_..._cooperative_tensor<...>()`
+  (gotchas/metal-template-kernel-dependent-names.md).
+
 ## Consequences
 
 - A new kernel is one edit in one file; a misspelled or missing one
@@ -113,3 +148,7 @@ version 4.0, so the runtime compiler works without the toolchain.
 - **Precompile to .metallib at build time.** Faster load, but needs the
   toolchain on every machine that builds, and the shim would need a
   second load path; left for later.
+
+## Stage 2 (2026-11-23, task #819; owner decision #353)
+
+The build-time check is `examples/llm/metal/kcheck.sh PROGRAM`. The built program's `ksrc DIR` writes the 6 sources kcheck compiles (llama and gemma, exact and fast; 26B with the float cache and the 2 byte cache) as .metal files. The script compiles each one with the Metal Toolchain's `metal -std=metal4.0`. It finds metal through xcrun, and falls back to Xcode's developer directory when the Command Line Tools are active (gotchas/metal-toolchain-needs-xcode-developer-dir.md). Errors carry the .metal file's line. s322 (2026-11-23): all 6 compile, and a planted unknown type in llama.metal fails as `llama.metal:344:32` with exit 1.
