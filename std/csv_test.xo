@@ -1,0 +1,115 @@
+// std/csv's property test (decision 0764 stage F, task #816; it replaces
+// internal/stdtest/csvfuzz_test.go, whose seed 1 cases stay in the frozen
+// corpus internal/stdtest/testdata/corpus/csvfuzz). Each case is a text
+// built from the fields a hostile upload carries (quoted and bare, a
+// quote inside a bare field, a quote run on after a closing quote, line
+// breaks inside quotes, \r alone, \r\n, a separator inside quotes, empty
+// fields and lines, leading space, comment lines, a multi-byte
+// separator, a long run of escaped quotes, a hostile digit run), one in
+// ten cut short and one in ten with a byte changed, read under options
+// drawn at random. Go's encoding/csv (reference internal/goref/csv,
+// asked by `xo test --fuzz --ref`) answers:
+//
+//   - read: parse against ReadAll, the error's text exactly or every
+//     field's bytes;
+//   - format: when the read succeeds, format of those records against
+//     csv.Writer byte for byte, except for a record that is one empty
+//     field, which std/csv quotes on purpose (so it reads back as a
+//     record).
+use std/testing
+
+/// Fields that read cleanly under some options (`\.` is one the
+/// writer quotes, a line Postgres reads as the end of data).
+const FIELDS: List[Str] = ["a", "b", "", "", "1", " a", "  x", "a b", "\u{e9}", "\"q\"", "\"\"", "\"a\"\"b\"", "\"a,b\"", "\"a;b\"", "\"a\nb\"", "\"a\r\nb\"", "\"", "\\."]
+
+/// Fields that break a strict read.
+const BAD_FIELDS: List[Str] = ["a\"b", "\"a\"b", "\"a\" ", "\"a", "a\rb", "\"\"x", " \"a\"", "\"a\r\"", "\u{0}"]
+
+/// 0 to 5 records of 0 to 4 fields, with comment lines, empty lines and
+/// line ends drawn at random.
+fn cf_text(g: testing.Gen, sep: Rune, comment: Rune) -> Str {
+  var s = ""
+  let n = g.int_in(0, 5)
+  for i in 0..n {
+    let k = g.int_in(0, 11)
+    if k == 0 {
+      if comment != '\0' {
+        s = s + "${comment} note"
+      }
+    } else if k != 1 {
+      for j in 0..g.int_in(0, 4) {
+        if j > 0 {
+          s = s + "${sep}"
+        }
+        var f = g.pick(FIELDS)
+        if g.chance(10) {
+          f = g.pick(BAD_FIELDS)
+        }
+        let h = g.int_in(0, 39)
+        if h == 0 {
+          f = "\"" + "\"\"".repeat(g.pick(testing.hostile_depths()) / 1000) + "\""
+        } else if h == 1 {
+          f = g.pick(testing.hostile_digits())
+        }
+        s = s + f.replace(",", "${sep}")
+      }
+    }
+    if i < n - 1 || g.bool() {
+      s = s + g.pick(["\n", "\n", "\r\n", "\r"])
+    }
+  }
+  s
+}
+
+fn cf_flag(b: Bool) -> Str { if b { "1" } else { "0" } }
+
+test "std/csv parses and formats as Go's encoding/csv" for g: testing.Gen {
+  testing.reference("csv")
+  let sep = g.pick([',', ',', ',', ';', '\t', '|', '\u{e9}'])
+  let fields = g.pick([-1, -1, 0, 2])
+  let comment = if g.chance(3) { '#' } else { '\0' }
+  let lazy = g.chance(4)
+  let trim = g.chance(4)
+  let crlf = g.bool()
+  var s = cf_text(g, sep, comment)
+  if !s.is_empty() {
+    let raw = s.bytes()
+    let i = g.int_in(0, raw.len() - 1)
+    let k = g.int_in(0, 9)
+    let cut = if k == 0 {
+      raw[..i].to_str()
+    } else if k == 1 {
+      let m = ",;\"\n\r #a".bytes()
+      let j = g.int_in(0, m.len() - 1)
+      (raw[..i] + m[j..j + 1] + raw[i + 1..]).to_str()
+    } else {
+      None
+    }
+    match cut {
+      Some(t) => s = t
+      None => {}
+    }
+  }
+  let input = ("${Int(sep)} ${Int(comment)} ${fields} ${cf_flag(lazy)} ${cf_flag(trim)} ${cf_flag(crlf)}\n" + s).bytes()
+  match parse(s, sep: sep, comment: comment, fields: fields, lazy_quotes: lazy, trim_leading_space: trim) {
+    Ok(recs) => {
+      var out = "ok "
+      var single_empty = false
+      for rec in recs {
+        var fs: List[Str] = []
+        for f in rec {
+          fs.push(f.bytes().to_hex())
+        }
+        out = out + "[" + fs.join(",") + "]"
+        if rec.len() == 1 && rec[0] == "" {
+          single_empty = true
+        }
+      }
+      g.expect("read", input, out.bytes().to_hex())
+      if !single_empty {
+        g.expect("format", input, format(recs, sep: sep, crlf: crlf).bytes().to_hex().bytes().to_hex())
+      }
+    }
+    Err(e) => g.expect("read", input, "err ${e.display()}".bytes().to_hex())
+  }
+}

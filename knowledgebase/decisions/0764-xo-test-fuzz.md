@@ -430,6 +430,20 @@ long, with hostile values, and keeps what fails.
   resolve_path losing the base's last `/`, join_path unescaping `%2F`,
   port dropping leading zeros) failed it at cases 2, 51, 9, 234, 36
   and 106.
+
+  Stage F, csv (2026-11-24, task #816): std/csv_test.xo (new) ports
+  csvfuzz_test.go's generator (0 to 5 records of clean and breaking
+  fields, comment and empty lines, every line end, a long quote run
+  or hostile digits, one in ten cut and one in ten changed by a byte,
+  options drawn at random) and asks internal/goref/csv (new; the
+  options a header line of the input) for ReadAll's records or error
+  text and, after a read, Writer's text. The generator gains the
+  field `\.` (which the writer quotes): planting `\.` unquoted
+  passed 3,000 cases without it. Planted bugs in std/native/csv.xo
+  (the field count error's line, `\.` unquoted, \r written under
+  crlf, a leading space unquoted, trim inverted, the quote error's
+  text) failed it at cases 5, 24, 32, 15, 15 and 12 of 3,000.
+  csvfuzz_test.go (283 lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -486,7 +500,7 @@ counts in its own row above):
 | crc32fuzz | 240 | Go ref | Go package hash/crc32 | F |
 | crc64fuzz | 223 | Go ref | Go package hash/crc64 | F |
 | cronfuzz | 41 | Go ref | oracle program cronoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| csvfuzz | 283 | Go ref | Go package encoding/csv | F |
+| csvfuzz | 283 | Go ref | Go package encoding/csv | F (done) |
 | dnsfuzz | 728 | Go ref | Go package encoding/binary, net | H (peer) |
 | fnvfuzz | 283 | Go ref | Go package encoding, encoding/binary, hash | F |
 | giffuzz | 407 | Go ref | Go package image, image/color, image/gif | F |
