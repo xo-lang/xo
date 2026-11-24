@@ -1,0 +1,48 @@
+// Tests of pool.xo: `xo test --std-module=native/llrt/pool`, run by
+// internal/stdtest.
+
+use native/llrt/layout
+use native/rt
+
+/// A pool record and its deadlock record, zeroed: no workers' rings, no
+/// injected work. One root asleep in a counted wait, one worker alive
+/// and in the network poller.
+fn dl_fake() -> (Int, Int) {
+  let p = rt.heap_large(layout.P_SIZE)
+  rt.mem_set(p, 0, layout.P_SIZE)
+  let d = rt.heap_large(layout.DLK_SIZE)
+  rt.mem_set(d, 0, layout.DLK_SIZE)
+  rt.mem_store(p, P_DLK, d, 8)
+  rt.slot_store(d, DLK_ROOTS, 1, SEQ_CST)
+  rt.slot_store(d, DLK_BLOCKED, 1, SEQ_CST)
+  rt.slot_store(p, P_ALIVE, 1, SEQ_CST)
+  rt.slot_store(d, DLK_NPBLK, 1, SEQ_CST)
+  (p, d)
+}
+
+test "the deadlock check's counts see every worker idle or in the poller" {
+  let (p, d) = dl_fake()
+  let e = dl_counts(p, d)
+  expect(e) == 0
+  expect(dl_quiet(p, d, e)) == true
+  rt.slot_store(d, DLK_BLOCKED, 0, SEQ_CST)
+  expect(dl_counts(p, d)) == -1
+}
+
+test "a worker that left the poller after the counts stops the verdict (task #805)" {
+  // the check read the poller's count with the worker in it; the worker's
+  // poll readied a fiber parked on a descriptor, the worker left the
+  // count and ran the fiber, whose uncounted wait ended (DLK_UNCOUNTED 0)
+  // before the check's later reads: no deadlock, a worker is running
+  let (p, d) = dl_fake()
+  let e = dl_counts(p, d)
+  expect(e) == 0
+  np_leave(d)
+  expect(rt.slot_load(d, DLK_NPBLK, SEQ_CST)) == 0
+  expect(dl_quiet(p, d, e)) == false
+  // the worker idles and checks again: counts and quiet agree
+  rt.slot_store(p, P_NIDLE, 1, SEQ_CST)
+  let e2 = dl_counts(p, d)
+  expect(e2) == 1
+  expect(dl_quiet(p, d, e2)) == true
+}

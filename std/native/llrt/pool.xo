@@ -848,14 +848,14 @@ fn np_block(p: Int, w: Int, mf: Int) -> Int {
   // a push (or main's end) before the count went up broke no wait: look
   let aw = any_work(p)
   if aw == 1 || mf != 0 && rt.slot_load(mf, F_ENDED_I, SEQ_CST) != 0 {
-    rt.slot_add(dlk, DLK_NPBLK, -1, SEQ_CST)
+    np_leave(dlk)
     return 0
   }
   if aw == 2 && layer() == 3 {
     // Windows: a timed wait rounds up to the system timer (15.6 ms by
     // default), so the grace is spun out instead (grace_spin)
     grace_spin(p)
-    rt.slot_add(dlk, DLK_NPBLK, -1, SEQ_CST)
+    np_leave(dlk)
     return 0
   }
   plock(p)
@@ -869,8 +869,18 @@ fn np_block(p: Int, w: Int, mf: Int) -> Int {
   // a worker whose age pass marked blocks waits at most a period, so the
   // next pass runs (age_check)
   let n = np_poll(p, w, if aw == 2 { NEXT_GRACE_NS } else if rt.mem_load(w, W_AGE_MORE, 8) != 0 { SCAV_EVERY_NS } else { -1 })
-  rt.slot_add(dlk, DLK_NPBLK, -1, SEQ_CST)
+  np_leave(dlk)
   n
+}
+
+/// w leaves the poller's count: DLK_NPBLK down, then DLK_NPEXIT up, in
+/// that order. A check that read DLK_NPBLK before the decrement reads the
+/// exit count before it too, and a fiber this worker's poll readied can
+/// end its uncounted wait only after both, so the check's later read of
+/// DLK_NPEXIT sees the change (dl_quiet).
+fn np_leave(dlk: Int) {
+  rt.slot_add(dlk, DLK_NPBLK, -1, SEQ_CST)
+  rt.slot_add(dlk, DLK_NPEXIT, 1, SEQ_CST)
 }
 
 /// Work in the pool or main's end, read after a worker took the poll token
@@ -2824,6 +2834,7 @@ const DLK_THREADED = layout.DLK_THREADED
 const DLK_MAINF = layout.DLK_MAINF
 pub const DLK_NOPREEMPT = layout.DLK_NOPREEMPT
 const DLK_NPBLK = layout.DLK_NPBLK
+const DLK_NPEXIT = layout.DLK_NPEXIT
 pub const DLK_MNOYIELD = layout.DLK_MNOYIELD
 pub const DLK_NODIRECT = layout.DLK_NODIRECT
 
@@ -2975,14 +2986,8 @@ pub fn dl_check(p: Int) {
   // since then makes this check's verdict stale (tw_kick_once)
   let epoch = if tw == 0 { 0 } else { rt.slot_load[Int](tw + TW_VEPOCH, 0, SEQ_CST) }
   let dlk = rt.mem_load(p, P_DLK, 8)
-  let roots = rt.slot_load(dlk, DLK_ROOTS, SEQ_CST)
-  if roots <= 0 || rt.slot_load(dlk, DLK_BLOCKED, SEQ_CST) != roots {
-    return
-  }
-  if rt.slot_load(p, P_NIDLE, SEQ_CST).wrapping_add(rt.slot_load(dlk, DLK_NPBLK, SEQ_CST)) != rt.slot_load(p, P_ALIVE, SEQ_CST) {
-    return
-  }
-  if rt.slot_load(dlk, DLK_UNCOUNTED, SEQ_CST) != 0 || any_work(p) != 0 {
+  let e = dl_counts(p, dlk)
+  if e < 0 || !dl_quiet(p, dlk, e) {
     return
   }
   if tw != 0 {
@@ -2991,6 +2996,38 @@ pub fn dl_check(p: Int) {
   }
   // flushes standard output, says so and exits with 70 (cabi.xo deadlock)
   let _d = rt.call_c2(rt.fn_addr("deadlock"), 0, 0)
+}
+
+/// dl_check's counts: every root asleep in a counted wait and every worker
+/// idle or in the poller; the exit count (DLK_NPEXIT) read before them, or
+/// -1 when they show a root or a worker awake.
+fn dl_counts(p: Int, dlk: Int) -> Int {
+  let roots = rt.slot_load(dlk, DLK_ROOTS, SEQ_CST)
+  if roots <= 0 || rt.slot_load(dlk, DLK_BLOCKED, SEQ_CST) != roots {
+    return -1
+  }
+  let e = rt.slot_load(dlk, DLK_NPEXIT, SEQ_CST)
+  if rt.slot_load(p, P_NIDLE, SEQ_CST).wrapping_add(rt.slot_load(dlk, DLK_NPBLK, SEQ_CST)) != rt.slot_load(p, P_ALIVE, SEQ_CST) {
+    return -1
+  }
+  e
+}
+
+/// After dl_counts (its exit count e): no wait a timer, the network or a
+/// signal can end, no work queued, and no worker left the poller since
+/// the counts. The idle count is stable under the caller's plock, the
+/// poller's is not: a worker counted there whose poll readied a fiber
+/// parked on a descriptor leaves the count, runs the fiber, and the
+/// fiber's uncounted wait ends, all between the count's read and these,
+/// so the check saw every wait counted and no work (XO-F001 'every task
+/// is blocked' with that worker running the fiber: std/grpc's fuzz on
+/// amd64, 1 to 5 runs in 1536, task #805). That worker checks again when
+/// it idles.
+fn dl_quiet(p: Int, dlk: Int, e: Int) -> Bool {
+  if rt.slot_load(dlk, DLK_UNCOUNTED, SEQ_CST) != 0 || any_work(p) != 0 {
+    return false
+  }
+  rt.slot_load(dlk, DLK_NPEXIT, SEQ_CST) == e
 }
 
 /// xo_node's layout is layout.xo's (decision 0341): N_CANCELED_W is its

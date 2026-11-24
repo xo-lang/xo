@@ -123,10 +123,13 @@ pub const DLK_NPBLK = 8
 /// mutex.xo wake), 1 under XO_MUTEX_YIELD=0 (never), 2 under
 /// XO_MUTEX_YIELD=1 (always).
 pub const DLK_MNOYIELD = 9
-/// the record's bytes (ten words)
 /// 1 when XO_DIRECT=0: a park goes through the scheduler (decision 0394).
 pub const DLK_NODIRECT = 10
-pub const DLK_SIZE = 88
+/// The times a worker left the network poller's count (DLK_NPBLK), raised
+/// after its decrement: the deadlock check reads it before and after its
+/// counts and gives no verdict when it moved (pool.xo dl_quiet, task #805).
+pub const DLK_NPEXIT = 11
+pub const DLK_SIZE = 96
 
 /// The pool record (pool.xo; made by ctx.xo init; word indexes for the slot atomics and
 /// byte offsets for loads): its lock (pool.mu: the idle list,
