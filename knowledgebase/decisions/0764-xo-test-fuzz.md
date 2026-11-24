@@ -585,6 +585,26 @@ long, with hostile values, and keeps what fails.
   written wrong) failed it at cases 2, 4, 11, 75, 1 and 5 of 3,000.
   compressfuzz_test.go (585 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, archive (2026-11-24, task #816): the untar and unzip property
+  test is std/archive_test.xo. It ports the harness's generator and
+  mutations (hand-built tar headers with hostile numeric fields, every
+  magic and type flag, PAX and GNU long name records, a prefix, a bad
+  checksum; tar cut, a header byte changed with the checksum recomputed,
+  hostile base-256 sizes, trailing bytes, no end; zip cut, bit flips,
+  central directory, local header and end record fields, a prefix) and
+  asks internal/goref/archive (new, archiveref_test.go's reference moved)
+  for Go's archive/tar and archive/zip answers. The harness's archives
+  came from Go's tar.Writer and zip.Writer; here they come from
+  archive.tar and archive.zip, with hand-built headers for what those do
+  not write (GNU, link and device entries), Unix modes written into the
+  central directory and the data descriptor flag toggled with a wrong
+  CRC. Planted bugs (a `../` path kept, the reader's mode masked to
+  0o777, base-256 sign bits ignored, the zip CRC unchecked without a data
+  descriptor, the not-a-file message changed, the checksum field read one
+  byte off) failed it at cases 29, 4, 30, 172, the first and 710 of
+  3,000. archivefuzz_test.go and archiveref_test.go (730 lines) are
+  removed, the seed 1 corpus frozen.
+
   Stage F, pem (2026-11-24, task #816): the property test is in
   std/testing_test.xo, since std/testing uses std/x509 through std/tls.
   It ports the harness's generator (one to three blocks of four Ed25519

@@ -1,0 +1,470 @@
+use std/testing
+
+// std/archive's untar and unzip against Go's archive/tar and archive/zip
+// (decision 0764 stage F; was internal/stdtest/archivefuzz_test.go, whose
+// seed 1 corpus stays frozen in
+// internal/stdtest/testdata/corpus/archivefuzz). The reference
+// (internal/goref/archive) is Go's readers with std's entry rules: a path
+// that is empty, absolute, holds a zero byte or leaves the root through
+// `..` is an error, and so is an entry that is not a file or a directory;
+// a PAX global header is skipped. Each answer is the entries (path, mode,
+// directory flag, time in milliseconds, data) or the error's text.
+//
+// Tar cases are archives tar writes (USTAR, PAX for long names,
+// sub-second times; hostile names among the paths) and headers built by
+// hand (octal fields with spaces, zeros, no terminator, base-256 numbers,
+// a sign bit, junk; every magic; regular, directory, link, symlink,
+// device, FIFO, PAX, PAX global and GNU long name and link entries; a
+// ustar prefix; a bad checksum); then cut short, given a header byte
+// changed with the checksum recomputed (so the field parsers see it) or
+// not, a size field rewritten (hostile base-256 sizes, task #352),
+// trailing bytes or a missing end. Zip cases are archives zip
+// writes (stored and deflated, directories, a comment, a stub before the
+// archive with its offset), then cut short, given a byte changed anywhere
+// or in a local header, central directory or end record field (method,
+// sizes, CRC, the data descriptor flag, name length, offset, Unix mode,
+// entry count), or a prefix.
+// Go's tar.Writer and zip.Writer wrote the harness's archives; the hand
+// built headers stand in for the formats tar does not write (GNU,
+// PAX records Go chose, link and device entries).
+
+fn ar_names() -> List[Str] {
+  ["a.txt", "dir/b.txt", "dir/", "x", "é/ü.txt", "a/../b", "./c", "back\\slash", "sp ace", "long/".repeat(30) + "f", "n".repeat(120), "a//b", "trail/"]
+}
+
+fn ar_bad_names() -> List[Str] {
+  ["../up", "/abs", "C:/win", "dir/../../out", ".", ""]
+}
+
+/// An entry name; one in twelve leaves the 
+fn ar_name(g: testing.Gen) -> Str {
+  if g.chance(12) {
+    return g.pick(ar_bad_names())
+  }
+  g.pick(ar_names())
+}
+
+fn ar_data(g: testing.Gen) -> Bytes {
+  let k = g.int_in(0, 3)
+  if k == 0 {
+    return b""
+  }
+  if k == 1 {
+    return b"ab".repeat(g.int_in(0, 299))
+  }
+  var l: List[UInt8] = []
+  for _ in 0..g.int_in(0, 59) {
+    l.push(UInt8(97 + g.int_in(0, 25)))
+  }
+  Bytes.from_list(l)
+}
+
+const AR_TIME: Int = 1700000000
+
+fn ar_list(b: Bytes) -> List[UInt8] {
+  var l: List[UInt8] = []
+  for i in 0..b.len() {
+    l.push(b[i])
+  }
+  l
+}
+
+fn ar_zeros(n: Int) -> List[UInt8] {
+  var l: List[UInt8] = []
+  for _ in 0..n {
+    l.push(UInt8(0))
+  }
+  l
+}
+
+fn ar_put(var b: List[UInt8], at: Int, d: Bytes) {
+  for i in 0..d.len() {
+    if at + i < b.len() {
+      b[at + i] = d[i]
+    }
+  }
+}
+
+fn ar_put_le(var b: List[UInt8], at: Int, v: Int, n: Int) {
+  for i in 0..n {
+    if at + i < b.len() {
+      b[at + i] = UInt8((v >> (8 * i)) & 255)
+    }
+  }
+}
+
+fn ar_put_be(var b: List[UInt8], at: Int, v: Int, n: Int) {
+  for i in 0..n {
+    if at + i < b.len() {
+      b[at + i] = UInt8((v >> (8 * (n - 1 - i))) & 255)
+    }
+  }
+}
+
+/// v in octal, padded on the left to width with pad.
+fn ar_oct(v: Int, width: Int, pad: Str) -> Str {
+  var s = ""
+  var x = v
+  if x == 0 {
+    s = "0"
+  }
+  while x > 0 {
+    s = "${x & 7}" + s
+    x = x >> 3
+  }
+  while s.len() < width {
+    s = pad + s
+  }
+  s
+}
+
+/// A numeric field of width n as hostile writers fill it.
+fn ar_field(g: testing.Gen, v: Int, n: Int) -> List[UInt8] {
+  var f = ar_zeros(n)
+  let k = g.int_in(0, 7)
+  if k == 0 {
+    // spaces before, NUL after
+    ar_put(f, 0, ar_oct(v, n - 1, " ").bytes())
+  } else if k == 1 {
+    // no terminator
+    ar_put(f, 0, ar_oct(v % (1 << (3 * n)), n, "0").bytes())
+  } else if k == 2 {
+    // base-256
+    f[0] = UInt8(128)
+    ar_put_be(f, n - 8, v, 8)
+  } else if k == 3 {
+    // a negative base-256 number
+    for i in 0..n {
+      f[i] = UInt8(255)
+    }
+  } else if k == 4 {
+    for i in 0..n {
+      f[i] = UInt8(g.int_in(0, 255))
+    }
+  } else if k == 5 {
+    // empty
+  } else {
+    ar_put(f, 0, ar_oct(v, n - 1, "0").bytes())
+  }
+  f
+}
+
+/// Writes the header checksum of the block at at.
+fn ar_sum(var b: List[UInt8], at: Int) {
+  for i in 148..156 {
+    b[at + i] = UInt8(32)
+  }
+  var sum = 0
+  for i in 0..512 {
+    sum += Int(b[at + i])
+  }
+  ar_put(b, at + 148, (ar_oct(sum, 6, "0") + "\x00 ").bytes())
+}
+
+/// A PAX record, its length counting itself.
+fn ar_pax(key: Str, val: Str) -> Str {
+  let body = " ${key}=${val}\n"
+  var n = body.len() + 1
+  while "${n}".len() + body.len() != n {
+    n = "${n}".len() + body.len()
+  }
+  "${n}${body}"
+}
+
+/// Hand-built headers and their data, then the end blocks.
+fn ar_raw_tar(g: testing.Gen) -> Bytes {
+  var out: List[UInt8] = []
+  for _ in 0..g.int_in(1, 3) {
+    var h = ar_zeros(512)
+    ar_put(h, 0, ar_name_field(g))
+    ar_put(h, 100, Bytes.from_list(ar_field(g, 420, 8)))
+    ar_put(h, 108, Bytes.from_list(ar_field(g, 0, 8)))
+    ar_put(h, 116, Bytes.from_list(ar_field(g, 0, 8)))
+    let flag = g.pick(["0", "0", "0", "0", "0", "\x00", "2", "5", "x", "g", "K", "L", "A", "S", "7", "1", "3", "4", "6"])
+    var data = ar_data(g)
+    if flag == "x" || flag == "g" {
+      let k = g.int_in(0, 5)
+      if k == 0 {
+        data = ar_pax("path", ar_name(g)).bytes()
+      } else if k == 1 {
+        data = ar_pax("mtime", g.pick(["1700000000.5", "-1.25", "x", "99999999999999999999"])).bytes()
+      } else if k == 2 {
+        data = ar_pax("size", g.pick(["0", "5", "-1", "9223372036854775808"])).bytes()
+      } else if k == 3 {
+        data = (ar_pax("comment", "git") + ar_pax("linkpath", "t")).bytes()
+      } else if k == 4 {
+        data = "12 path=a\n".bytes()
+      }
+    } else if flag == "L" || flag == "K" {
+      data = (ar_name(g) + "\x00").bytes()
+    }
+    var size = data.len()
+    if g.chance(8) {
+      size += g.int_in(0, 999)
+    }
+    ar_put(h, 124, Bytes.from_list(ar_field(g, size, 12)))
+    ar_put(h, 136, Bytes.from_list(ar_field(g, AR_TIME, 12)))
+    h[156] = flag.bytes()[0]
+    let m = g.int_in(0, 3)
+    if m == 0 {
+      ar_put(h, 257, "ustar\x0000".bytes())
+    } else if m == 1 {
+      ar_put(h, 257, "ustar  \x00".bytes())
+    } else if m == 2 {
+      ar_put(h, 257, "ustar\x00xx".bytes())
+    }
+    if g.chance(5) {
+      ar_put(h, 345, "prefix/dir".bytes())
+    }
+    ar_sum(h, 0)
+    if g.chance(10) {
+      h[148] = UInt8(Int(h[148]) ^ 1)
+    }
+    for x in h {
+      out.push(x)
+    }
+    for i in 0..data.len() {
+      out.push(data[i])
+    }
+    if data.len() % 512 != 0 {
+      for _ in 0..512 - data.len() % 512 {
+        out.push(UInt8(0))
+      }
+    }
+  }
+  Bytes.from_list(out) + Bytes.from_list(ar_zeros(1024))
+}
+
+/// A name field's bytes: the name, or one with a zero byte in it.
+fn ar_name_field(g: testing.Gen) -> Bytes {
+  if g.chance(20) {
+    return "a\x00b".bytes()
+  }
+  let n = ar_name(g).bytes()
+  if n.len() > 100 {
+    return n[0..100]
+  }
+  n
+}
+
+fn ar_entries(g: testing.Gen, is_zip: Bool) -> List[Entry] {
+  var es: List[Entry] = []
+  for _ in 0..g.int_in(0, 5) {
+    var t = Time.from_unix(AR_TIME + g.int_in(0, 99999))
+    if !is_zip && g.chance(6) {
+      t = Time.from_unix_nanos(g.int_in(0, 1048575) * 1000000000 + g.int_in(0, 999999999))
+    }
+    if g.int_in(0, 24) < 17 {
+      es.push(Entry{path: ar_name(g), data: ar_data(g), mode: g.int_in(0, if is_zip { 511 } else { 4095 }), is_dir: false, modified: t})
+    } else {
+      es.push(Entry{path: ar_name(g), data: b"", mode: 493, is_dir: true, modified: t})
+    }
+  }
+  es
+}
+
+/// An archive tar writes; entries it refuses leave the rest.
+fn ar_std_tar(g: testing.Gen) -> Bytes {
+  var es: List[Entry] = []
+  for e in ar_entries(g, false) {
+    if tar([e]).is_ok() {
+      es.push(e)
+    }
+  }
+  tar(es).ok() ?? b""
+}
+
+fn ar_hostile_sizes() -> List[Int] {
+  [9223372036854775807, -1, -9223372036854775807 - 1, 4294967296, 1 << 40, 513, 0]
+}
+
+/// Breaks a tar archive the ways a hostile one is broken.
+fn ar_tar_mutate(g: testing.Gen, s: Bytes) -> Bytes {
+  if s.len() == 0 {
+    return s
+  }
+  var b = ar_list(s)
+  let k = g.int_in(0, 7)
+  if k == 0 {
+    return s[0..g.int_in(0, s.len() - 1)]
+  } else if k == 1 || k == 2 {
+    // a header byte changed, the checksum recomputed
+    let blk = 512 * g.int_in(0, (b.len() + 511) / 512 - 1)
+    if blk + 512 <= b.len() {
+      let i = blk + g.pick([g.int_in(0, 99), 100 + g.int_in(0, 55), 156, 257 + g.int_in(0, 7), 345 + g.int_in(0, 154), g.int_in(0, 511)])
+      b[i] = "0789 \x00/.a".bytes()[g.int_in(0, 8)]
+      if g.chance(10) {
+        b[i] = UInt8(255)
+      }
+      ar_sum(b, blk)
+    }
+  } else if k == 3 {
+    let i = g.int_in(0, b.len() - 1)
+    b[i] = UInt8(Int(b[i]) ^ (1 << g.int_in(0, 7)))
+  } else if k == 4 {
+    // a size field rewritten
+    if b.len() >= 512 {
+      ar_put(b, 124, (ar_oct(g.int_in(0, 4095), 11, "0") + "\x00").bytes())
+      if g.bool() {
+        // a hostile base-256 size (task #352)
+        for i in 124..136 {
+          b[i] = UInt8(0)
+        }
+        b[124] = UInt8(128)
+        ar_put_be(b, 128, g.pick(ar_hostile_sizes()), 8)
+      }
+      ar_sum(b, 0)
+    }
+  } else if k == 5 {
+    return s + ar_data(g)
+  } else if k == 6 {
+    // no end blocks
+    if s.len() >= 1024 {
+      return s[0..s.len() - 1024]
+    }
+  }
+  Bytes.from_list(b)
+}
+
+/// An archive zip writes, maybe after a stub.
+fn ar_std_zip(g: testing.Gen) -> Bytes {
+  let stub = if g.chance(10) { "#!/bin/sh stub\n".bytes() } else { b"" }
+  var es: List[Entry] = []
+  for e in ar_entries(g, true) {
+    if zip([e]).is_ok() {
+      es.push(e)
+    }
+  }
+  let comment = if g.chance(5) { "archive comment" } else { "" }
+  let method = if g.bool() { ZipMethod.Store } else { ZipMethod.Deflate }
+  stub + (zip(es, comment: comment, method: method, offset: stub.len()).ok() ?? b"")
+}
+
+/// The offsets of sig in b.
+fn ar_at(b: List[UInt8], sig: Bytes) -> List[Int] {
+  var o: List[Int] = []
+  var i = 0
+  while i + 4 <= b.len() {
+    if b[i] == sig[0] && b[i + 1] == sig[1] && b[i + 2] == sig[2] && b[i + 3] == sig[3] {
+      o.push(i)
+    }
+    i += 1
+  }
+  o
+}
+
+/// Breaks a zip archive in a field Go's reader checks.
+fn ar_zip_mutate(g: testing.Gen, s: Bytes) -> Bytes {
+  if s.len() == 0 {
+    return s
+  }
+  var b = ar_list(s)
+  let k = g.int_in(0, 8)
+  if k == 0 {
+    return s[0..g.int_in(0, s.len() - 1)]
+  } else if k == 1 || k == 2 {
+    let i = g.int_in(0, b.len() - 1)
+    b[i] = UInt8(Int(b[i]) ^ (1 << g.int_in(0, 7)))
+  } else if k == 3 {
+    // a central directory field
+    let cds = ar_at(b, "PK\x01\x02".bytes())
+    if cds.len() > 0 {
+      let c = g.pick(cds)
+      let f = g.int_in(0, 6)
+      if f == 6 {
+        // the data descriptor flag toggled: without one Go checks the CRC here
+        b[c + 8] = UInt8(Int(b[c + 8]) ^ 8)
+        if g.bool() {
+          ar_put_le(b, c + 16, g.int_in(1, 4294967295), 4) // and a wrong CRC
+        }
+      } else if f == 0 {
+        ar_put_le(b, c + 10, g.int_in(0, 99), 2) // method
+      } else if f == 1 {
+        ar_put_le(b, c + 16, g.int_in(0, 4294967295), 4) // CRC
+      } else if f == 2 {
+        // sizes, sometimes hostile (task #352)
+        let v = if g.bool() { g.int_in(0, 65535) } else { g.pick([4294967295, 4294967294, 2147483648, 2147483647, 65536]) }
+        ar_put_le(b, c + 20 + 4 * g.int_in(0, 1), v, 4)
+      } else if f == 3 {
+        ar_put_le(b, c + 28, g.int_in(0, 299), 2) // name length
+      } else if f == 4 {
+        // a Unix mode: symlink, device, FIFO, socket or an unknown type
+        ar_put_le(b, c + 38, g.pick([0o120777, 0o20600, 0o60600, 0o10644, 0o140755, 0o170644, 0o100644, 0o40755]) << 16, 4)
+      } else {
+        ar_put_le(b, c + 42, g.int_in(0, b.len() + 99), 4) // local header offset
+      }
+    }
+  } else if k == 4 {
+    // a local header field
+    let ls = ar_at(b, "PK\x03\x04".bytes())
+    if ls.len() > 0 {
+      let l = g.pick(ls)
+      let f = g.int_in(0, 2)
+      if f == 0 {
+        ar_put_le(b, l + 26, g.int_in(0, 299), 2) // name length
+      } else if f == 1 {
+        ar_put_le(b, l + 28, g.int_in(0, 299), 2) // extra length
+      } else {
+        ar_put_le(b, l + 8, g.int_in(0, 99), 2) // method
+      }
+    }
+  } else if k == 5 {
+    // the end record
+    let es = ar_at(b, "PK\x05\x06".bytes())
+    if es.len() > 0 {
+      let e = es[es.len() - 1]
+      let f = g.int_in(0, 2)
+      if f == 0 {
+        ar_put_le(b, e + 10, g.int_in(0, 9), 2) // entries
+      } else if f == 1 {
+        ar_put_le(b, e + 16, g.int_in(0, b.len() + 99), 4) // directory offset
+      } else {
+        ar_put_le(b, e + 20, g.int_in(0, 99), 2) // comment length
+      }
+    }
+  } else if k == 6 {
+    return ar_data(g) + s
+  } else if k == 7 {
+    return s + ar_data(g)
+  }
+  Bytes.from_list(b)
+}
+
+fn ar_render(es: List[Entry]) -> Str {
+  var out = "ok "
+  for e in es {
+    out = out + "${e.path.bytes().to_hex()}:${e.mode}:${e.is_dir}:${e.modified.unix_millis()}:${e.data.to_hex()};"
+  }
+  out
+}
+
+fn ar_untar(b: Bytes) -> Str {
+  match untar(b) {
+    Ok(es) => ar_render(es)
+    Err(e) => "err " + e.display()
+  }
+}
+
+fn ar_unzip(b: Bytes) -> Str {
+  match unzip(b) {
+    Ok(es) => ar_render(es)
+    Err(e) => "err " + e.display()
+  }
+}
+
+test "std/archive untar and unzip read archives as Go's archive/tar and archive/zip" for g: testing.Gen {
+  testing.reference("archive")
+  if g.bool() {
+    var b = if g.chance(4) { ar_raw_tar(g) } else { ar_std_tar(g) }
+    if !g.chance(3) {
+      b = ar_tar_mutate(g, b)
+    }
+    g.expect("untar", b, ar_untar(b).bytes().to_hex())
+  } else {
+    var b = ar_std_zip(g)
+    if !g.chance(3) {
+      b = ar_zip_mutate(g, b)
+    }
+    g.expect("unzip", b, ar_unzip(b).bytes().to_hex())
+  }
+}
