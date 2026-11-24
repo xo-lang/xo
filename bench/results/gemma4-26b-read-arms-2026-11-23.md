@@ -379,3 +379,11 @@ The 26B default is 2560 from task #884 (owner, 2026-11-24, question #381). With 
 | 2560 (the 26B default) | 1346, 1317 | 16, 15 | 11, 323 (319) | 12782, 12947 |
 
 So at 2560 A's longest wait is about 320 ms for 250 at 256 (whose last turn is the long one), B is answered 2.5 s sooner and A's own reply ends 2.3 s sooner. In the second after B, A runs at 177 to 191 pieces a second (5.2 to 5.6 ms), below its rate before B: not looked into here.
+
+## s389, s390: the generation step's attention at 8000 positions held (2026-11-24, task #885; no change)
+
+Ceilings (s389: moetimes, XO_MOE_TN=1, XO_MOE_TPOS=8000, a pass left out with XO_MOE_NOP, the unprofiled step, 3 rounds; timing only): whole 5551, 5923, 5775 us; no softmax (xssoft) 5456, 5462, 5393; the mix's chunks unsummed (no xasum4) 5492, 5392, 5384; neither 5255, 5763, 5382; no scores 5058, 4933, 5068; no mix 4636, 4554, 4786. The whole step varies by about 370 us between rounds, so the softmax and the chunk sum are each worth at most 0.1 to 0.4 ms of a 5.7 ms token, the scores about 0.7 and the mix about 1.1.
+
+The shapes the tree already has for the scores and the mix (s390: `moe`, 200 tokens after the 8000 token nat prompt, 3 rounds): the default 174.8, 175.5, 175.3 tokens a second; a key head at a time (XO_MOE_G=1) 119.2, 119.4, 119.2; 128 keys a chunk of the mix (XO_MOE_PER=128) 143.8, 143.5, 143.5; 32 keys a chunk 174.0, 174.2, 173.3 (other output, the chunk being part of the arithmetic); a key's dot over 2 lanes (XO_MOE_SL=2) 157.0, 157.1, 153.5. A fusion of the softmax or the chunk sum into a neighbour needs a threadgroup a head, so longer loops a lane, which is what the slower shapes have; not built.
+
+The short step's largest kernel, xmdh (0.89 ms a token: the 8 chosen experts' gate and up, the dense down and the experts' softmax in one run), has no unpack to split: it takes the 4 bit words' dot directly. By the tensors' sizes in the model's files a token's step reads about 0.94 GB of dense weights, 8 of 128 of the experts' 12.8 GB (0.80 GB) and the 0.47 GB output table: about 2.2 GB in 4.3 ms, about 500 GB a second (an estimate from tensor names, not a measured figure).
