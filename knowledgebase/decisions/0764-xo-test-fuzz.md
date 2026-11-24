@@ -655,6 +655,24 @@ long, with hostile values, and keeps what fails.
   internal/goref/binary (new) for Go's puts in both orders, AppendUvarint,
   AppendVarint, the reads ("-" past the end), Uvarint and Varint. Planted bugs (a tenth byte of 2 accepted, an 11 byte varint read, the encoder's loop signed, varint's zig-zag a logical shift, get_varint's sign flip wrong, get_i16_le sign extended at bit 15, a read that fits at the end refused) failed it at cases 165, 68, 4, 4, 11, 1 and 23 of 3,000.
   binaryfuzz_test.go (277 lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, gif (2026-11-24, task #816): std/gif_test.xo's property test
+  ports the harness's generator (1 to 3 frames written by encode_all with
+  global or local palettes, delays, disposal methods and loop counts,
+  mutated 3 in 4: a bit flipped, a byte set, cut, a block length marked,
+  bytes inserted, a header field set; the version headers Go quotes; a
+  hostile screen, offset or size) plus a one frame stream written by hand
+  at the edges Go's encoder never writes (the frame one pixel past the
+  screen, interlaced, pixels one past the palette, a literal width of 1
+  to 12), which the harness lacked, and asks internal/goref/gif (new) for
+  Go's DecodeAll, Decode and DecodeConfig and, new, EncodeAll of what
+  DecodeAll gave against encode_all. Planted bugs in std/native/gif.xo
+  (the disposal mask, frame bounds one past the screen, a pixel equal to
+  the palette length, the interlace pass steps, the loop count's high
+  byte, a literal width of 9, a missing image's error text) failed it at
+  cases 674, 116, 15, 298, 35, 392 and 221 of 3,000; without the hand
+  written streams three of them passed. giffuzz_test.go (407 lines) is
+  removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -714,7 +732,7 @@ counts in its own row above):
 | csvfuzz | 283 | Go ref | Go package encoding/csv | F (done) |
 | dnsfuzz | 728 | Go ref | Go package encoding/binary, net | H (peer) |
 | fnvfuzz | 283 | Go ref | Go package encoding, encoding/binary, hash | F (done) |
-| giffuzz | 407 | Go ref | Go package image, image/color, image/gif | F |
+| giffuzz | 407 | Go ref | Go package image, image/color, image/gif | F (done) |
 | grpcfuzz | 417 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpchealthfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpcreflectfuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |

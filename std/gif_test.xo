@@ -1,0 +1,259 @@
+// std/gif's property test (decision 0764 stage F, task #816): it replaces
+// internal/stdtest/giffuzz_test.go, its generator ported, and asks
+// internal/goref/gif for Go's image/gif answers.
+use std/compress
+use std/image
+use std/testing
+
+fn gt_hexs(v: List[Int]) -> Str {
+  var parts: List[Str] = []
+  for x in v {
+    parts.push(x.to_str_width(8, 16, true))
+  }
+  parts.join(",")
+}
+
+fn gt_frame(m: image.Image, delay: Int, disposal: Int) -> Str {
+  "|${m.min_x},${m.min_y},${m.width},${m.height},d${delay},p${disposal},[${gt_hexs(m.palette)}],${m.pix.to_hex()}"
+}
+
+/// decode_all's summary and encode_all of what it gave.
+fn gt_all(data: Bytes) -> (Str, Str) {
+  match decode_all(data) {
+    Ok(g) => {
+      var s = "${g.width}x${g.height} loop=${g.loop_count} bg=${g.background_index} gpal=[${gt_hexs(g.palette)}] frames=${g.frames.len()}"
+      var i = 0
+      for f in g.frames {
+        s = s + gt_frame(f, g.delay[i], if g.disposal.is_empty() { 0 } else { g.disposal[i] })
+        i += 1
+      }
+      let enc = match encode_all(g) {
+        Ok(b) => b.to_hex()
+        Err(e) => "ERR ${e.msg}"
+      }
+      (s, enc)
+    }
+    Err(e) => ("ERR ${e.msg}", "-")
+  }
+}
+
+/// The four lines internal/goref/gif writes: decode_all, decode,
+/// decode_config, and encode_all of decode_all's result.
+fn gt_answer(data: Bytes) -> Str {
+  let (all, enc) = gt_all(data)
+  let first = match decode(data) {
+    Ok(m) => gt_frame(m, 0, 0)
+    Err(e) => "ERR ${e.msg}"
+  }
+  let cfg = match decode_config(data) {
+    Ok(c) => "${c.width}x${c.height} gpal=[${gt_hexs(c.palette)}]"
+    Err(e) => "ERR ${e.msg}"
+  }
+  "${all}\n${first}\n${cfg}\n${enc}"
+}
+
+fn gt_byte(v: Int) -> Bytes {
+  Bytes.from_list([UInt8(v & 255)])
+}
+
+/// b with byte i set to v.
+fn gt_set(b: Bytes, i: Int, v: Int) -> Bytes {
+  b[..i] + gt_byte(v) + b[i + 1..]
+}
+
+/// A palette of 1 to 256 opaque entries, one in three with one entry
+/// transparent black.
+fn gt_palette(g: testing.Gen) -> List[Int] {
+  var n = g.pick([1, 2, 3, 4, 7, 16, 17, 255, 256])
+  if g.bool() {
+    n = g.int_in(1, 8)
+  }
+  var p: List[Int] = []
+  for _ in 0..n {
+    p.push((g.int_in(0, 255) << 24) | (g.int_in(0, 255) << 16) | (g.int_in(0, 255) << 8) | 255)
+  }
+  if g.chance(3) {
+    p[g.int_in(0, n - 1)] = 0
+  }
+  p
+}
+
+/// encode_all of 1 to 3 frames of up to 12 by 12 pixels at random offsets on
+/// a screen of up to 16 by 16, a global palette or local ones, delays,
+/// disposal methods and loop counts; None when it is refused.
+fn gt_stream(g: testing.Gen) -> Bytes? {
+  let sw = g.int_in(1, 16)
+  let sh = g.int_in(1, 16)
+  let global: List[Int] = if g.bool() { gt_palette(g) } else { [] }
+  let loop_count = g.pick([-1, 0, 1, 5, 65535])
+  let bg = if global.is_empty() { 0 } else { g.int_in(0, global.len() - 1) }
+  let disposal = g.bool()
+  var frames: List[image.Image] = []
+  var delays: List[Int] = []
+  var disp: List[Int] = []
+  for _ in 0..g.int_in(1, 3) {
+    var p = global
+    if p.is_empty() || g.chance(3) {
+      p = gt_palette(g)
+    }
+    let x = g.int_in(0, sw - 1)
+    let y = g.int_in(0, sh - 1)
+    let w = g.int_in(1, (sw - x).min(12))
+    let h = g.int_in(1, (sh - y).min(12))
+    var pix: List[UInt8] = []
+    for i in 0..w * h {
+      if i > 0 && g.chance(3) {
+        pix.push(pix[i - 1])
+      } else {
+        pix.push(UInt8(g.int_in(0, p.len() - 1)))
+      }
+    }
+    frames.push(image.Image{width: w, height: h, model: image.Model.Paletted, pix: Bytes.from_list(pix), stride: w, palette: p, min_x: x, min_y: y})
+    delays.push(g.pick([0, 1, 10, 100, 65535]))
+    if disposal {
+      disp.push(g.int_in(0, 3))
+    }
+  }
+  let a = Gif{frames: frames, delay: delays, disposal: disp, loop_count: loop_count, width: sw, height: sh, palette: global, background_index: bg}
+  match encode_all(a) {
+    Ok(b) => Some(b)
+    Err(_) => None
+  }
+}
+
+/// d changed in one to three ways: a bit flipped, a byte set, cut short, a
+/// likely block length or descriptor byte marked, bytes inserted, or a
+/// header field set.
+fn gt_mutate(g: testing.Gen, d: Bytes) -> Bytes {
+  var c = d
+  for _ in 0..g.int_in(1, 3) {
+    if c.is_empty() {
+      break
+    }
+    var i = g.int_in(0, c.len() - 1)
+    match g.int_in(0, 5) {
+      0 => c = gt_set(c, i, Int(c[i]) ^ (1 << g.int_in(0, 7)))
+      1 => c = gt_set(c, i, g.int_in(0, 255))
+      2 => c = c[..i]
+      3 => {
+        if i < 13 {
+          i = 13 + g.int_in(0, (c.len() - 13).max(1) - 1)
+        }
+        if i < c.len() {
+          c = gt_set(c, i, g.pick([0, 1, 2, 33, 44, 59, 255]))
+        }
+      }
+      4 => c = c[..i] + g.bytes(3) + gt_byte(g.int_in(0, 255)) + c[i..]
+      _ => {
+        let j = 6 + g.int_in(0, (c.len() - 6).max(1).min(7) - 1)
+        if j < c.len() {
+          c = gt_set(c, j, g.int_in(0, 255))
+        }
+      }
+    }
+  }
+  c
+}
+
+/// A header Go quotes with its own escapes (strconv.Quote; std/gif wrote
+/// \x07 for \a and escaped printable UTF-8, seed 7 2026-11-15), on a 1 by 1
+/// screen with no frames.
+fn gt_version(g: testing.Gen) -> Bytes {
+  let v = g.pick([b"\x07IF89a", b"GIF\x08\x0c\x0b", b"GIF\xc3\xa9a", b"GIF\xff\x7f\x00", b"GI\"\\\t\n", b"GIF87b", b"GIF89a", b"GIF87a"])
+  v + Bytes.from_list([1, 0, 1, 0, 0, 0, 0, 59])
+}
+
+/// A 2 by 2 frame (task #352) whose screen size, frame offset or frame
+/// size is set to a hostile 16 bit length. Frame bounds past a small
+/// screen are an error before any pixels are allocated.
+fn gt_hostile(g: testing.Gen) -> Bytes {
+  let m = image.Image{width: 2, height: 2, model: image.Model.Paletted, pix: Bytes.from_list([0, 1, 1, 0]), stride: 2, palette: [255, 4294967295]}
+  var d = encode_all(Gif{frames: [m], delay: [0], disposal: [], loop_count: -1, width: 0, height: 0, palette: [], background_index: 0}).or_fault("encode")
+  let v = g.pick(testing.hostile_lengths(16)) & 65535
+  // the image descriptor: after the header, the global palette and any
+  // extension blocks
+  var at = 13
+  if (Int(d[10]) & 128) != 0 {
+    at += 3 << ((Int(d[10]) & 7) + 1)
+  }
+  while Int(d[at]) == 33 {
+    at += 2
+    while Int(d[at]) != 0 {
+      at += Int(d[at]) + 1
+    }
+    at += 1
+  }
+  let put = match g.int_in(0, 2) {
+    0 => [6, 8]
+    1 => [at + 1, at + 3]
+    _ => [at + 5, at + 7]
+  }
+  for i in put {
+    d = gt_set(gt_set(d, i, v), i + 1, v >> 8)
+  }
+  d
+}
+
+fn gt_u16(v: Int) -> Bytes {
+  gt_byte(v) + gt_byte(v >> 8)
+}
+
+/// A one frame GIF written by hand at the edges Go's encoder never writes:
+/// the frame up to one pixel past the screen, interlaced one in three, pixels up to the palette's
+/// length (one past its last entry), and a literal width of 1 to 12 in the
+/// image data header (the codes themselves at a width that fits).
+fn gt_raw(g: testing.Gen) -> Bytes {
+  let sw = g.int_in(1, 8)
+  let sh = g.int_in(1, 12)
+  let k = g.int_in(0, 3)
+  let size = 2 << k
+  var d = b"GIF89a" + gt_u16(sw) + gt_u16(sh) + gt_byte(128 | k) + gt_byte(0) + gt_byte(0)
+  for _ in 0..size {
+    d = d + gt_byte(g.int_in(0, 255)) + gt_byte(g.int_in(0, 255)) + gt_byte(g.int_in(0, 255))
+  }
+  let w = g.int_in(1, sw.min(4))
+  let h = g.int_in(1, sh.min(8))
+  let x = (sw - w + g.pick([-1, 0, 0, 1])).max(0)
+  let y = (sh - h + g.pick([-1, 0, 0, 1])).max(0)
+  d = d + gt_byte(44) + gt_u16(x) + gt_u16(y) + gt_u16(w) + gt_u16(h) + gt_byte(if g.chance(3) { 64 } else { 0 })
+  var pix: List[UInt8] = []
+  for _ in 0..w * h {
+    pix.push(UInt8(if g.chance(4) { size - g.int_in(0, 1) } else { g.int_in(0, size - 1) }))
+  }
+  let lit = if g.chance(3) { g.pick([1, 2, 8, 9, 12]) } else { (k + 1).max(2) }
+  var code = (k + 2).max(2)
+  if lit >= 2 && lit <= 8 && lit > code {
+    code = lit
+  }
+  let data = compress.lzw_encode(Bytes.from_list(pix), compress.LzwOrder.LSB, code).or_fault("lzw")
+  d = d + gt_byte(lit)
+  var i = 0
+  while i < data.len() {
+    let n = (data.len() - i).min(255)
+    d = d + gt_byte(n) + data[i..i + n]
+    i += n
+  }
+  d + gt_byte(0) + gt_byte(59)
+}
+
+test "std/gif decodes written and mutated GIFs as Go's image/gif" for g: testing.Gen {
+  testing.reference("gif")
+  var d = b""
+  if g.chance(25) {
+    d = gt_hostile(g)
+  } else if g.chance(30) {
+    d = gt_version(g)
+  } else if g.chance(5) {
+    d = gt_raw(g)
+  } else {
+    var s: Bytes? = None
+    while s == None {
+      s = gt_stream(g)
+    }
+    d = s ?? b""
+    if !g.chance(4) {
+      d = gt_mutate(g, d)
+    }
+  }
+  g.expect("gif", d, gt_answer(d).bytes().to_hex())
+}
