@@ -81,3 +81,31 @@ test "a NumBuf is written in place and freezes to a view" {
   again.set(1, Float32(9.0))
   expect(again.at(1)) == Float32(9.0)
 }
+
+test "every accessor at every offset reads what binary reads from the bytes" {
+  // high bits set (a negative i32, a u64 from 2^63 up) and offsets up to
+  // the last whole value, in the region and in a slice (task #788)
+  var b = BytesBuilder.with_capacity(40)
+  for i in 0..40 {
+    b.write_byte(UInt8((i * 37 + 200) & 255))
+  }
+  let data = b.freeze()
+  os.fs.write("region_every.bin", data) ?? e => fault("${e}")
+  let whole = map(os.fs, "region_every.bin") ?? e => fault("${e}")
+  for base in [0, 3] {
+    let r = whole.slice(base, 40 - base)
+    let d = data[base..40]
+    for i in 0..r.len() {
+      if i + 2 <= r.len() { expect(r.u16_le(i)) == binary.get_u16_le(d, i) }
+      if i + 4 <= r.len() {
+        expect(r.u32_le(i)) == binary.get_u32_le(d, i)
+        expect(r.i32_le(i)) == binary.get_i32_le(d, i)
+        expect(r.f32_le(i).to_bits()) == Float32.from_bits(UInt32(binary.get_u32_le(d, i))).to_bits()
+      }
+      if i + 8 <= r.len() {
+        expect(r.u64_le(i)) == binary.get_u64_le(d, i)
+        expect(r.f64_le(i).to_bits()) == binary.get_u64_le(d, i)
+      }
+    }
+  }
+}
