@@ -650,6 +650,13 @@ fn main(os: Os) {
     }
     return
   }
+  if (args.get(0) ?? "") == "moemulti" {
+    match xlm_multi_check(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "4") ?? 4, Int.parse(args.get(3) ?? "50") ?? 50) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moemulti: ${e}")
+    }
+    return
+  }
   if (args.get(0) ?? "") == "moeprec" {
     match moe_prec(os, args.get(1) ?? ".", args.get(2) ?? "") {
       Ok(_) => {}

@@ -226,6 +226,70 @@ kernel void xattend8(device const float *sc [[buffer(0)]], device const KVT *v [
   a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
   if (t.x == 0) { *(device packed_float4 *)(out + hq * hd + d) = a0 / sum; *(device packed_float4 *)(out + hq * hd + d + 4) = a1 / sum; }
 }
+// xqkvnormm, xscoresm and xattend8m (task #902): xqkvnorm, xscores and
+// xattend8 for a batch whose rows are different conversations' next
+// positions: row t's slot and position follow the kernel's own p (slot
+// s's key head kh lies at ((s * kvh + kh) * MP + position) * hd of the
+// whole cache). The same arithmetic a row.
+kernel void xqkvnormm(device const float *in [[buffer(0)]], device const ushort *wq [[buffer(1)]],
+                     device const ushort *wk [[buffer(2)]], device float *q [[buffer(3)]],
+                     device KVT *keys [[buffer(4)]], device KVT *values [[buffer(5)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], hf = hd / 2, qw = p[1] * hd, kw = p[7] * hd, per = qw + (p[3] ? 2 * kw : 0);
+  uint inper = p[3] == 2 ? qw + kw : per;
+  uint tt = t.y / per, e = t.y % per, j = e % hd, i = j % hf;
+  uint src = (p[3] == 2 && e >= qw + kw) ? e - kw : e;
+  const device float *v = in + tt * inper + (src - j);
+  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
+  if (t.x != 0) return;
+  uint slot = p[9 + 2 * tt], pos = p[10 + 2 * tt];
+  if (e >= qw + kw) { kvs(values + ((slot * p[7] + (e - qw - kw) / hd) * p[8] + pos) * hd + j, v[j] * r); return; }
+  bool isq = e < qw;
+  float a = v[i] * r, b = v[i + hf] * r;
+  if (isq) { a *= bf(wq[i]); b *= bf(wq[i + hf]); } else { a *= bf(wk[i]); b *= bf(wk[i + hf]); }
+  float ang = (2 * i < p[5]) ? float(pos) * pow(as_type<float>(p[6]), -2.0f * float(i) / float(hd)) : 0.0f;
+  float c = cos(ang), sn = sin(ang);
+  float val = j < hf ? a * c - b * sn : a * sn + b * c;
+  if (isq) q[tt * qw + e] = val; else kvs(keys + ((slot * p[7] + (e - qw) / hd) * p[8] + pos) * hd + j, val);
+}
+kernel void xscoresm(device const float *q [[buffer(0)]], device const KVT *k [[buffer(1)]],
+                    device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint sr = t.y % p[0], hq = t.y / p[0], tq = hq / p[1];
+  uint slot = p[7 + 2 * tq], pos = p[8 + 2 * tq];
+  uint s = ((p[4] > 0 && pos + 1 > p[4]) ? pos + 1 - p[4] : 0) + sr;
+  if (s > pos) return;
+  const device float *qh = q + hq * p[2];
+  const device KVT *kr = k + ((slot * p[5] + (hq % p[1]) / (p[1] / p[5])) * p[6] + s) * p[2];
+  float d = 0;
+  for (uint i = t.x; i < p[2]; i += 32) d += qh[i] * kvl(kr + i);
+  d = simd_sum(d);
+  if (t.x == 0) sc[t.y] = d;
+}
+kernel void xattend8m(device const float *sc [[buffer(0)]], device const KVT *v [[buffer(1)]],
+                     device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[2], q8 = hd / 8, hq = t.y / q8, d = (t.y % q8) * 8, tq = hq / p[1];
+  uint slot = p[7 + 2 * tq], pos = p[8 + 2 * tq];
+  uint lo = (p[4] > 0 && pos + 1 > p[4]) ? pos + 1 - p[4] : 0;
+  const device float *row = sc + hq * p[0];
+  const device KVT *vh = v + ((slot * p[5] + (hq % p[1]) / (p[1] / p[5])) * p[6] + lo) * hd + d;
+  float m = -INFINITY;
+  for (uint i = t.x; lo + i <= pos; i += 32) m = max(m, row[i]);
+  m = simd_max(m);
+  float sum = 0;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; lo + i <= pos; i += 32) {
+    float e = exp(row[i] - m);
+    sum += e;
+    a0 += e * kvl4(vh + i * hd);
+    a1 += e * kvl4(vh + i * hd + 4);
+  }
+  sum = simd_sum(sum);
+  a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
+  a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
+  if (t.x == 0) { *(device packed_float4 *)(out + hq * hd + d) = a0 / sum; *(device packed_float4 *)(out + hq * hd + d + 4) = a1 / sum; }
+}
 // gemma.xo's attend3 on this cache: the values read a key's row at
 // a time, a SIMD group p[8] keys of a head and each lane hd / 32
 // of the head's values, after ssoft made the scores probabilities;

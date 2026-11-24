@@ -17,6 +17,10 @@ struct XLm {
   flight: Bool
   // the size of the last read's last batch (where its scores are)
   lastn: Mutex[Int]
+  // conversations stepping together from this many take one batch
+  // (XO_MOE_MULTI, 4; 0 for a step each): by s420 a batch of 2 rows
+  // costs more than 2 steps and one of 4 about three quarters of 4
+  mfrom: Int
 }
 
 fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
@@ -71,7 +75,7 @@ fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
     all.push(m.slots - 1 - i)
   }
   let none: List[Int] = []
-  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0)})
+  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0), mfrom: Int.parse(os.env.get("XO_MOE_MULTI") ?? "4") ?? 4})
 }
 
 fn (n: XLm) ensure(c: Cache) -> Cache {
@@ -320,6 +324,42 @@ fn (n: XLm) key() -> Int {
   key
 }
 
+// The conversations' next positions as one batch (task #902): a row a
+// conversation, each with its own slot and position (moe.xo's rows).
+// Only where every conversation holds keys and none is at the position
+// the attention changes kernels at (the short path's kernels have the
+// rows' forms); nothing otherwise, and the caller steps each.
+fn (n: XLm) multi_batch(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  let none: List[Int] = []
+  var rows: List[Int] = []
+  var last = 0
+  for c in caches {
+    if c.keys.is_empty() || c.len < 1 || c.len + 2 > n.m.rows_from || c.len >= n.m.max_pos {
+      return (none, caches)
+    }
+    rows.push(c.keys[0])
+    rows.push(c.len)
+    if c.len > last {
+      last = c.len
+    }
+  }
+  n.bind(0)
+  var m = n.m
+  m.rows = rows
+  let (picks, _) = moe_runp(m, toks, last, true)
+  if picks.len() != toks.len() {
+    return (none, caches)
+  }
+  n.lastn.with(fn(var k) {
+    k = toks.len()
+  })
+  var next: List[Cache] = []
+  for c in caches {
+    next.push(Cache{keys: c.keys, values: [], len: c.len + 1})
+  }
+  (picks, next)
+}
+
 fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
   if toks.len() == 1 {
     // one conversation: the step, which keeps the one after in flight
@@ -330,6 +370,12 @@ fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cach
     return ([t], [c])
   }
   n.settle()
+  if n.mfrom > 1 && toks.len() >= n.mfrom && toks.len() <= 32 {
+    let (o, c) = n.multi_batch(toks, caches)
+    if !o.is_empty() {
+      return (o, c)
+    }
+  }
   var outs: List[Int] = []
   var next: List[Cache] = []
   for (t, tok) in toks.indexed() {
@@ -376,6 +422,26 @@ fn (n: XLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
 
 fn (n: XLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
   n.settle()
+  // (no conversation with guesses to run: their certain tokens as one
+  // batch, multi_batch)
+  if n.mfrom > 1 && toks.len() >= n.mfrom && toks.len() <= 32 {
+    var one: List[Int] = []
+    for t in toks {
+      if t.len() == 1 {
+        one.push(t[0])
+      }
+    }
+    if one.len() == toks.len() {
+      let (o, c) = n.multi_batch(one, caches)
+      if !o.is_empty() {
+        var each: List[List[Int]] = []
+        for x in o {
+          each.push([x])
+        }
+        return (each, c)
+      }
+    }
+  }
   var outs: List[List[Int]] = []
   var next: List[Cache] = []
   for (c, t) in toks.indexed() {
@@ -457,3 +523,65 @@ fn (n: XLm) warm() -> Int {
 }
 
 fn (n: XLm) room() -> Int { n.m.max_pos }
+
+// moemulti DIR ROWS STEPS (a check, task #902): ROWS conversations of
+// different prompts stepped together as one batch a turn (multi) and,
+// in ROWS other slots from the same prompts, a step each: the picks
+// compared turn by turn and both timed. With XO_MOE_STEP=identical the
+// step's kernels are the batch's and every pick must agree.
+fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int) -> () ! Str {
+  var n = load_xlm(os, dir, 2 * rows)?
+  var ca: List[Cache] = []
+  var cb: List[Cache] = []
+  var ta: List[Int] = []
+  var tb: List[Int] = []
+  for r in 0..rows {
+    var ids: List[Int] = [2]
+    for i in 0..(12 + 7 * r) {
+      ids.push([818, 5279, 529, 7001, 563, 9079, 236761, 108, 1018, 669][(i * (r + 3) + r) % 10])
+    }
+    let (t1, c1) = n.read(ids, Cache{keys: [], values: [], len: 0})
+    let (t2, c2) = n.read(ids, Cache{keys: [], values: [], len: 0})
+    if t1 < 0 || t2 < 0 {
+      return Err("no slot: ${mg.xg_last_error()}")
+    }
+    ca.push(c1)
+    cb.push(c2)
+    ta.push(t1)
+    tb.push(t2)
+  }
+  var agree = 0
+  var total = 0
+  var first = -1
+  var us_a = 0
+  var us_b = 0
+  let keep = n.mfrom
+  for s in 0..steps {
+    n.mfrom = 2
+    let t0 = os.clock.now()
+    let (oa, na) = n.multi(ta, ca)
+    us_a = us_a + os.clock.since(t0).micros()
+    n.mfrom = 0
+    let t1 = os.clock.now()
+    let (ob, nb) = n.multi(tb, cb)
+    us_b = us_b + os.clock.since(t1).micros()
+    if oa.len() != rows || ob.len() != rows {
+      return Err("a turn gave no picks at step ${s}: ${mg.xg_last_error()}")
+    }
+    for r in 0..rows {
+      total = total + 1
+      if oa[r] == ob[r] {
+        agree = agree + 1
+      } else if first < 0 {
+        first = s
+      }
+    }
+    ta = oa
+    tb = ob
+    ca = na
+    cb = nb
+  }
+  n.mfrom = keep
+  os.stdio.println("MOEMULTI ${rows} conversations, ${steps} turns: ${agree} of ${total} picks agree (first difference at turn ${first}); a batch a turn ${us_a / steps} us, a step each ${us_b / steps} us; last picks ${ta}")
+  Ok(())
+}

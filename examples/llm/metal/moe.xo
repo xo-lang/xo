@@ -67,6 +67,9 @@ struct XKernels {
   qlin: Int
   vnorm: Int
   scores: Int
+  scoresm: Int
+  attend8m: Int
+  qkvnormm: Int
   attend: Int
   xattend8: Int
   rms1: Int
@@ -368,6 +371,9 @@ struct Moe {
   vn8: Int,
   nb2: Int,
   sg8: Int,
+  // a batch of different conversations' next positions (xlm.xo's
+  // multi, task #902): each row's slot and position; empty otherwise
+  rows: List[Int],
   // the positions from which a batch takes the bf16 mode's bfloat
   // path (XO_MOE_BFN; 512 until task #900: a read of 256 to 511
   // positions is about a fifth faster, with other rounding)
@@ -642,6 +648,9 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     qlin: mk_kernel(src, "qlin")?,
     vnorm: mk_kernel(src, "vnorm")?,
     scores: mk_kernel(src, "xscores")?,
+    scoresm: mk_kernel(src, "xscoresm")?,
+    attend8m: mk_kernel(src, "xattend8m")?,
+    qkvnormm: mk_kernel(src, "xqkvnormm")?,
     attend: mk_kernel(src, "xattend")?,
     xattend8: mk_kernel(src, "xattend8")?,
     rms1: mk_kernel(src, "rms1")?,
@@ -952,6 +961,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     vn8: 1,
     nb2: 2,
     sg8: 1,
+    rows: [],
     bfn: 256,
     asn: 16,
     at: 8,
@@ -1209,7 +1219,13 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
   let ks = m.ks
   let h = m.hidden
   let eps = fbits(m.eps)
-  let held = pos + n
+  // (rows of different conversations: pos is the last of their positions)
+  let multi = !m.rows.is_empty()
+  let held = if multi { pos + 1 } else { pos + n }
+  var rp: List[UInt32] = []
+  for x in m.rows {
+    rp.push(u(x))
+  }
   // (bit 256: the batch kernels for one position too, so a batch and
   // a token at a time take the same kernels and stay bit for bit)
   let wd = if n > 1 || (m.wide / 256) % 2 == 1 { m.wide } else { 0 }
@@ -1326,6 +1342,8 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
     if m.on(1) && wd % 2 == 0 {
       if n == 1 && (m.mg / 256) % 2 == 1 {
         run(ks.xqkvn1, [m.qraw, ly.q_norm, ly.k_norm, m.q, ly.keys, ly.values], m.heads + 2 * ly.kvh, [u(hd), u(m.heads), eps, u(if ly.has_v { 1 } else { 2 }), u(pos), u(rot), theta, u(ly.kvh), u(m.max_pos)])
+      } else if multi {
+        run(ks.qkvnormm, [m.qraw, ly.q_norm, ly.k_norm, m.q, ly.keys, ly.values], n * (qw + 2 * kw), [u(hd), u(m.heads), eps, u(if ly.has_v { 1 } else { 2 }), u(pos), u(rot), theta, u(ly.kvh), u(m.max_pos)] + rp)
       } else {
         run(ks.qkvnorm, [m.qraw, ly.q_norm, ly.k_norm, m.q, ly.keys, ly.values], n * (qw + 2 * kw), [u(hd), u(m.heads), eps, u(if ly.has_v { 1 } else { 2 }), u(pos), u(rot), theta, u(ly.kvh), u(m.max_pos)])
       }
@@ -1494,6 +1512,9 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         }
         t0 = t0 + g
       }
+    } else if m.on(2) && multi {
+      run(ks.scoresm, [m.q, ly.keys, m.sc], n * m.heads * seen, attn + rp)
+      run(ks.attend8m, [m.sc, ly.values, m.att], n * qw / 8, attn + rp)
     } else if m.on(2) {
       run(ks.scores, [m.q, ly.keys, m.sc], n * m.heads * seen, attn)
       if m.at == 8 && hd % 8 == 0 {
