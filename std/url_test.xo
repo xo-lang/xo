@@ -3715,3 +3715,17 @@ test "resolve_reference and join_path stay linear on long dot segments (GO-2026-
   expect(join_path("https://go.dev/", ["a/../".repeat(100000) + "b"])) == Ok("https://go.dev/b")
   expect(join_path("rel", ["../../x"])) == Ok("x")
 }
+
+test "a `..` before an empty element leaves one leading slash, as go1.26.8 does (b90)" {
+  let rows = [
+    ("https://app.example/a/b", "..//evil.example/x", "https://app.example/evil.example/x"),
+    ("https://h/a/b/c", "../..//x", "https://h/x"),
+    ("https://h/a/b", "..//", "https://h/"),
+    ("https://h/a/b", "../x//y", "https://h/x//y"),
+    ("https://h//a/b", "../c", "https://h//c"),
+  ]
+  for (b, r, want) in rows {
+    let u = parse(b).or_fault(b)
+    expect(u.parse_ref(r).or_fault(r).display()) == want
+  }
+}

@@ -1221,7 +1221,6 @@ fn resolve_path(base: Str, r: Str) -> Str {
   // `..`: Go's `first`), and a `/` after a last `.` or `..`
   var out = BytesBuilder.with_capacity(size)
   out.write_byte(47)
-  var any = false
   var prev = 0
   var e = 0
   var from = 0
@@ -1232,11 +1231,13 @@ fn resolve_path(base: Str, r: Str) -> Str {
     }
     let k = elem_kind(b, from, i - from)
     if fl[cnt - 1 - e] == 1 {
-      if any || !(e == 0 || prev == 2) {
+      // go1.26.8's resolvePath: after a `..` the next name is bare only
+      // when the buffer is `/` alone again (first = len(dst) == 1), so a
+      // kept empty first element does not count (b90)
+      if out.len() > 1 || !(e == 0 || prev == 2) {
         out.write_byte(47)
       }
       out.write(b[from..i])
-      any = true
     }
     prev = k
     e += 1

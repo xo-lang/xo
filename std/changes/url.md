@@ -1,5 +1,19 @@
 # std/url changes
 
+## 2026-11-24: fix: a `..` before an empty path element leaves one leading slash (b90)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b90 (task #871)
+- Go reference: go1.26.8 net/url resolvePath (first = len(dst) == 1 after a `..`)
+- Test: std/url module test "a `..` before an empty element leaves one leading slash, as go1.26.8 does (b90)", failing before
+- Shipped in: not yet released
+
+`parse_ref` and `resolve_reference` with base `https://app.example/a/b`
+and reference `..//evil.example/x` gave the path `//evil.example/x`, which
+reads as a protocol relative host; Go gives `/evil.example/x`, and so does
+Xo now.
+
 ## 2026-11-15: perf: display joins fewer pieces; first_escape eight bytes a step
 
 - Kind: perf
