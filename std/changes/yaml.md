@@ -1,5 +1,18 @@
 # std/yaml changes
 
+## 2026-11-24: fix: a Duration field under any tag yaml.v3 does not resolve (b59)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b59 (task #871)
+- Go reference: gopkg.in/yaml.v3 v3.0.1 resolve.go resolvableTag and decode.go's durationType case
+- Test: the yaml corpus (scripts/stdcorpus/yamloracle) rows `d: !!sr 5s`, `d: !!foo 1m`, `d: !!binary MXM=`, `d: !!timestamp 5s` and `d: !!merge 2s`, failing before
+- Shipped in: not yet released
+
+A Duration field refused a `!!` tag that is not a core tag (`!!sr 5s`,
+`!!foo 1m`) and a `!!binary`, where yaml.v3 leaves the first as text and
+decodes the second from base64 before ParseDuration reads it.
+
 ## 2026-11-24: fix: a BOM inside a scalar at the end of the input no longer faults
 
 - Kind: fix

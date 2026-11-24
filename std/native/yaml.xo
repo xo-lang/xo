@@ -6115,10 +6115,18 @@ fn to_duration_body(d: yaml.Doc, i0: Int, var st: yaml.Dec) -> (Bool, Duration) 
   if n.tag == "!!null" {
     return Ok((false, Duration.from_nanos(0)))
   }
-  // yaml.v3's resolve leaves a scalar with a tag of its own (`!custom 1s`)
-  // a string, which ParseDuration reads as it reads a !!str
-  if (n.tag == "!!str" || !n.tag.starts_with("!!")) && n.value.trim() == n.value {
-    if let Ok(v) = Duration.parse(n.value) {
+  // yaml.v3's resolve leaves a scalar with a tag it does not resolve
+  // (`!custom 1s`, and `!!sr 5s` too: resolvableTag is "", !!str, !!bool,
+  // !!int, !!float, !!null and !!timestamp; b59, task #871) a string,
+  // which ParseDuration reads as it reads a !!str; a !!binary is that
+  // string once decoded from base64 (`!!binary MXM=` is 1s).
+  var text = n.value
+  if n.tag == "!!binary" {
+    let (_, t) = to_str_body(d, i, st)?
+    text = t
+  }
+  if !(n.tag is "!!bool" | "!!int" | "!!float" | "!!timestamp") && text.trim() == text {
+    if let Ok(v) = Duration.parse(text) {
       return Ok((true, v))
     }
   }
