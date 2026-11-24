@@ -1,0 +1,166 @@
+// wasi-libc for a wasip1/wasm build that links C (decision 0759 step 4,
+// owner decisions #343 and #358): xo compiles libc.a's objects from the
+// vendored tag (std/native/wasilibc, its MANIFEST) with clang's wasm32
+// target, once per tree and clang, into the user cache, and the link
+// takes the members a module's C still needs (wasm.select_members).
+
+
+use std/crypto
+
+/// The source directory of the vendored wasi-libc under std root std.
+fn wasilibc_dir(std: Str) -> Str {
+  "${std.trim_suffix("/")}/native/wasilibc"
+}
+
+/// One object of a MANIFEST archive: its source (relative to src/) and
+/// its flags, the common ones and its group's.
+struct LibcSrc {
+  src: Str
+  flags: List[Str]
+}
+
+/// The sources of archive arch in MANIFEST text man, in order, with their
+/// flags; skip names sources left out (by their path).
+fn manifest_srcs(man: Str, arch: Str, skip: List[Str]) -> List[LibcSrc] {
+  var common: List[Str] = []
+  var group: List[Str] = []
+  var cur = ""
+  var out: List[LibcSrc] = []
+  for line in man.split("\n") {
+    if line.is_empty() || line.starts_with("#") {
+      continue
+    }
+    let f = line.split("\t")
+    match f[0] {
+      "flags" => common = f[1..f.len()]
+      "archive" => cur = if f.len() > 1 { f[1] } else { "" }
+      "group" => group = if f.len() > 2 { f[2..f.len()] } else { [] }
+      "src" => {
+        if cur == arch && f.len() > 1 && !skip.contains(f[1]) {
+          out.push(LibcSrc{src: f[1], flags: common + group})
+        }
+      }
+      _ => {}
+    }
+  }
+  out
+}
+
+/// dlmalloc: the heap of a module with Xo is Xo's, and the runtime file's
+/// malloc family allocates from it (wasmc.xo WASM_C_RUNTIME).
+const WASILIBC_SKIP = ["dlmalloc/src/dlmalloc.c"]
+
+/// libc.a's objects, each as (name, bytes), in MANIFEST's order: compiled
+/// with cc into the user cache unless the cache holds them for this
+/// MANIFEST, VERSION and cc (`cc --version`); the error of the first
+/// compile that fails.
+fn wasi_libc(os: Os, cc: Str, std: Str) -> Result[List[(Str, Bytes)], Str] {
+  let root = wasilibc_dir(std)
+  let man = match os.fs.read_text("${root}/MANIFEST") {
+    Ok(t) => t
+    Err(e) => return Err("${root}/MANIFEST: ${e} (wasi-libc's vendored source, std/native/wasilibc)")
+  }
+  // xo:allow XO0903 VERSION only names the tag in the key
+  let ver = os.fs.read_text("${root}/VERSION").ok() ?? ""
+  let (ccv, cerr) = combined(os, cc, ["--version"])
+  if !cerr.is_empty() {
+    return Err("${cc} --version: ${cerr}")
+  }
+  let srcs = manifest_srcs(man, "c", WASILIBC_SKIP)
+  if srcs.is_empty() {
+    return Err("${root}/MANIFEST: no sources for archive c")
+  }
+  let key = crypto.sha256("wasilibc v1\n${ccv}\n${ver}\n${WASILIBC_SKIP.join(" ")}\n${man}".bytes()).to_hex()[0..16]
+  let base = "${user_cache_dir(os, host_os(os))}/xo/wasilibc"
+  let dir = "${base}/${key}"
+  var names: List[Str] = []
+  for s in srcs {
+    names.push("${s.src.replace("/", "_").trim_suffix(".c")}.o")
+  }
+  // xo:allow XO0903 a cache entry that is not there is built
+  if !(os.fs.exists("${dir}/ok").ok() ?? false) {
+    let tmp = "${dir}.tmp-${os.rand.bytes(6).to_hex()}"
+    match os.fs.create_dir_all(tmp) {
+      Ok(_) => {}
+      Err(e) => return Err("${tmp}: ${e}")
+    }
+    var jobs: List[List[Str]] = []
+    for (i, s) in srcs.indexed() {
+      jobs.push(s.flags + ["-isystem", "${root}/include", "-w", "-c", s.src, "-o", "${tmp}/${names[i]}"])
+    }
+    let why = cc_run_all(os, cc, jobs, "${root}/src", ncores(os))
+    if !why.is_empty() {
+      // xo:allow XO0903 the partial entry is removed; a failure leaves it for the next build to replace
+      os.fs.remove_all(tmp).ok()
+      return Err("wasi-libc (std/native/wasilibc): ${why}")
+    }
+    match os.fs.write("${tmp}/ok", ver.bytes()) {
+      Ok(_) => {}
+      Err(e) => return Err("${tmp}/ok: ${e}")
+    }
+    // another build may have finished the same entry first: its is kept
+    match os.fs.rename(tmp, dir) {
+      Ok(_) => {}
+      Err(_) => {
+        // xo:allow XO0903 the losing entry is removed
+        os.fs.remove_all(tmp).ok()
+        // xo:allow XO0903 checked below
+        if !(os.fs.exists("${dir}/ok").ok() ?? false) {
+          return Err("${dir}: the compiled wasi-libc could not be stored")
+        }
+      }
+    }
+  }
+  var out: List[(Str, Bytes)] = []
+  for n in names {
+    match os.fs.read("${dir}/${n}") {
+      Ok(b) => out.push((n, b))
+      Err(e) => return Err("${dir}/${n}: ${e}")
+    }
+  }
+  Ok(out)
+}
+
+/// Runs cc with each argument list of jobs in directory dir, at most n at
+/// once: the output of the first that fails ("" when none failed).
+fn cc_run_all(os: Os, cc: Str, jobs: List[List[Str]], dir: Str, n: Int) -> Str {
+  var next = 0
+  var running: List[(Int, Child)] = []
+  var fails: List[Str] = []
+  while next < jobs.len() || !running.is_empty() {
+    while next < jobs.len() && running.len() < n.max(1) && fails.is_empty() {
+      match os.proc.cmd(cc, jobs[next]).dir(dir).merge_stderr().spawn() {
+        Ok(ch) => running.push((next, ch))
+        Err(e) => fails.push("${cc}: ${e}\n")
+      }
+      next += 1
+    }
+    if running.is_empty() {
+      break
+    }
+    // the oldest first: its output, then its status
+    let (k, ch) = running[0]
+    running = running[1..running.len()]
+    var outb = BytesBuilder.new()
+    var reading = true
+    while reading {
+      match ch.read(65536) {
+        Ok(Some(data)) => outb.write(data)
+        _ => reading = false
+      }
+    }
+    match ch.wait() {
+      Ok(code) => {
+        if code != 0 {
+          fails.push("${cc} ${jobs[k].join(" ")}: exit status ${code}\n${outb.freeze().to_str() ?? ""}")
+        }
+      }
+      Err(e) => fails.push("${cc}: ${e}\n")
+    }
+    if !fails.is_empty() {
+      // no new compiles after a failure; the running ones finish
+      next = jobs.len()
+    }
+  }
+  if fails.is_empty() { "" } else { fails[0] }
+}

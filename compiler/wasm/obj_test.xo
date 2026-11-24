@@ -70,6 +70,36 @@ const C4_OBJ: Str =
   "726563742d6f7665726c6f6e672b0a6d756c746976616c75652b0f6d757461626c652d676c6f62616c732b136e6f6e74" +
   "72617070696e672d6670746f696e742b0f7265666572656e63652d74797065732b087369676e2d657874"
 
+// C5_OBJ defines a function under two names, as musl's weak_alias does
+// (langinfo.c: __nl_langinfo_l and nl_langinfo_l); C6_OBJ calls both:
+//
+//   int real_f(int a) { return a + 3; }
+//   extern int alias_f(int) __attribute__((weak, alias("real_f")));
+//
+//   extern int real_f(int);
+//   extern int alias_f(int);
+//   int both(int x) { return real_f(x) * 10 + alias_f(x); }
+const C5_OBJ: Str =
+  "0061736d010000000186808080000160017f017f02ba808080000203656e760f5f5f6c696e6561725f6d656d6f727902" +
+  "000003656e76195f5f696e6469726563745f66756e6374696f6e5f7461626c650170000003828080800001000a898080" +
+  "8000010700200041036a0b00a980808000076c696e6b696e6702089a8080800003000400067265616c5f660005000761" +
+  "6c6961735f660590010000bf808080000970726f647563657273010c70726f6365737365642d6279010b4170706c6520" +
+  "636c616e671932312e302e302028636c616e672d323130302e342e312e31290094818080000f7461726765745f666561" +
+  "7475726573082b0b62756c6b2d6d656d6f72792b0f62756c6b2d6d656d6f72792d6f70742b1663616c6c2d696e646972" +
+  "6563742d6f7665726c6f6e672b0a6d756c746976616c75652b0f6d757461626c652d676c6f62616c732b136e6f6e7472" +
+  "617070696e672d6670746f696e742b0f7265666572656e63652d74797065732b087369676e2d657874"
+
+const C6_OBJ: Str =
+  "0061736d010000000186808080000160017f017f02b3808080000303656e760f5f5f6c696e6561725f6d656d6f727902" +
+  "000003656e76067265616c5f66000003656e7607616c6961735f66000003828080800001000a98808080000116002000" +
+  "108080808000410a6c20001081808080006a0b009e80808000076c696e6b696e6702088f808080000300040204626f74" +
+  "680010000010010093808080000a72656c6f632e434f4445030200060100110200bf808080000970726f647563657273" +
+  "010c70726f6365737365642d6279010b4170706c6520636c616e671932312e302e302028636c616e672d323130302e34" +
+  "2e312e31290094818080000f7461726765745f6665617475726573082b0b62756c6b2d6d656d6f72792b0f62756c6b2d" +
+  "6d656d6f72792d6f70742b1663616c6c2d696e6469726563742d6f7665726c6f6e672b0a6d756c746976616c75652b0f" +
+  "6d757461626c652d676c6f62616c732b136e6f6e7472617070696e672d6670746f696e742b0f7265666572656e63652d" +
+  "74797065732b087369676e2d657874"
+
 // add(5, 7) is helper(5) + 7 + twice(7) + xo_cb(1) = 109 + 7 + 14 + 101
 const C2_WAT: Str = "(module\n" +
   "  (import \"wasi_snapshot_preview1\" \"proc_exit\" (func $proc_exit (param i32)))\n" +
@@ -205,4 +235,28 @@ test "a C function with a frame gets the linker's stack pointer, at the top of t
   let body = a.obj_body(a.func_at.get("$framed") ?? 0)
   expect(a.err) == ""
   expect(has_run(body, [0x23] + uleb5(sp))) == true
+}
+
+test "both names of a C function with an alias reach it from another object" {
+  // the function took its last symbol's name (alias_f) while calls of
+  // real_f looked for $real_f: wasi-libc's strftime called function 0
+  // for __nl_langinfo_l, and wasmtime refused the module (task #794)
+  var a = linked(C2_WAT, [("c6.o", unhex(C6_OBJ)), ("c5.o", unhex(C5_OBJ)), ("c2.o", unhex(C2_OBJ))])
+  expect(a.err) == ""
+  let f = a.func_at.get("$real_f") ?? -1
+  expect(f > 0) == true
+  let body = a.obj_body(a.func_at.get("$both") ?? 0)
+  expect(a.err) == ""
+  let call = [0x10] + uleb5(f)
+  var n = 0
+  var i = 0
+  while i + call.len() <= body.len() {
+    if body[i..i + call.len()] == call {
+      n += 1
+    }
+    i += 1
+  }
+  expect(n) == 2
+  let (_, err) = assemble_with(C2_WAT, [("c6.o", unhex(C6_OBJ)), ("c5.o", unhex(C5_OBJ)), ("c2.o", unhex(C2_OBJ))], C_STACK)
+  expect(err) == ""
 }

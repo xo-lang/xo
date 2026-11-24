@@ -180,11 +180,26 @@ so their indices are fixed only when `encode` runs.
    (bits/alltypes.h and wasi/version.h generated as CMake does). The
    tag's build needs cmake and ninja, which no host has; the tool
    needs only Go and sed. All 871 compile with Apple clang 21's
-   wasm32-wasip1 target from the vendored tree alone. Part 3: xo
-   compiles MANIFEST's objects with `$XO_CLANG`, archives and caches
-   them by the tree's key, and links libc.a when a module's C needs
-   more than the runtime file gives (compiler-rt's wasm32 builtins,
-   which Apple clang lacks, come with it or from Xo's own).
+   wasm32-wasip1 target from the vendored tree alone. Part 3 done
+   2026-11-23: when a module's C leaves a name undefined
+   (`wasm.undefined_c`, Xo's C exports and `wasm_c` functions counted
+   as defined), xo compiles libc's MANIFEST objects (dlmalloc left out:
+   the heap is Xo's) with the wasm clang into
+   `<user cache>/xo/wasilibc/KEY` (KEY from `clang --version`, VERSION,
+   MANIFEST and the skip list; about 2.6 s on the Mac with every core,
+   built in a temporary directory and renamed into place) and the link
+   takes the members the C needs, transitively, in archive order
+   (`wasm.select_members`). The program's C sees wasi-libc's headers
+   after two shims: stdio.h (printf's family stays fbsdstdio.xo's,
+   unbuffered) and assert.h. The runtime file's struct tm has
+   wasi-libc's layout. The linker defines `__global_base` (1024, as
+   wasm-ld does) and gives every global name of an aliased function
+   (musl's `weak_alias`) the same function
+   (gotchas/wasm-c-alias-names.md). internal/selfhost TestWasmWasiLibc
+   runs strftime, gmtime_r, strtod with errno, bsearch, strtok_r and
+   strcasecmp under wasmtime (a 96,322 byte module). Not yet: a symbol
+   index cached with the objects (every link reads all 862), and
+   compiler-rt's builtins (none needed so far).
 5. wasip2 and the browser.
 
 ## Alternatives

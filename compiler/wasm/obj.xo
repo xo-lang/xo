@@ -481,10 +481,21 @@ fn (var a: Asm) link_objs(objs: List[(Str, Bytes)], stack: Int) {
   // references still reach it (resolve_c_func). Named in the loop below,
   // an object linked before the definer reached the Xo function: sqlite's
   // free called the runtime's $free with the shim's pointer (task #724)
+  // A function with several global names (wasi-libc's weak_alias:
+  // __nl_langinfo_l and nl_langinfo_l) takes its first, and every name
+  // maps to it (strftime's calls of __nl_langinfo_l found no function,
+  // task #794)
   for (name, d) in defs {
     let (po, ps) = d
     if os[po].syms[ps].kind == 0 {
-      a.cnames[name] = if a.func_at.contains("$${name}") { "$c${po}.${name}" } else { "$${name}" }
+      var canon = name
+      for (sj, sy) in os[po].syms.indexed() {
+        if sy.kind == 0 && (sy.flags & (SYM_UNDEFINED | SYM_LOCAL)) == 0 && sy.index == os[po].syms[ps].index && is_def(defs, sy.name, po, sj) {
+          canon = sy.name
+          break
+        }
+      }
+      a.cnames[name] = if a.func_at.contains("$${canon}") { "$c${po}.${canon}" } else { "$${canon}" }
     }
   }
   var maps: List[OMap] = []
@@ -608,6 +619,10 @@ fn (var a: Asm) link_objs(objs: List[(Str, Bytes)], stack: Int) {
         v = stack_low
       } else if sy.name == "__stack_high" {
         v = stack_top
+      } else if sy.name == "__global_base" {
+        // wasm-ld's default start of data; wasi-libc's __init_tls compares
+        // the stack pointer with it (the stack is above the data here)
+        v = 1024
       }
       if v < 0 {
         a.lfail("${o.name}: undefined C data symbol ${sy.name}")
@@ -795,6 +810,19 @@ fn put_sleb5(var b: List[Int], p: Int, v: Int) {
   }
 }
 
+/// The index of function name, the target of a call relocation in C
+/// function fname of object oname; a name no function has fails the link
+/// (it encoded index 0, a call of the first import: gotchas/wasm-c-alias-names.md).
+fn (var a: Asm) reloc_func(name: Str, oname: Str, fname: Str) -> Int {
+  if let Some(fi) = a.func_at.get(name) {
+    return fi
+  }
+  if a.err.is_empty() {
+    a.lfail("${oname}: ${fname} calls ${if name.is_empty() { "an unnamed function" } else { name }}, which no function is")
+  }
+  0
+}
+
 /// The body of linked C function fi with its relocations applied against
 /// the final indices.
 fn (var a: Asm) obj_body(fi: Int) -> List[Int] {
@@ -808,8 +836,8 @@ fn (var a: Asm) obj_body(fi: Int) -> List[Int] {
     let rl = o.rcode[k]
     let p = rl.off - s
     match rl.ty {
-      R_FUNCTION_INDEX_LEB => put_uleb5(out, p, a.func_at.get(m.fsym[rl.index]) ?? 0)
-      R_FUNCTION_INDEX_I32 => put32(out, p, a.func_at.get(m.fsym[rl.index]) ?? 0)
+      R_FUNCTION_INDEX_LEB => put_uleb5(out, p, a.reloc_func(m.fsym[rl.index], o.name, f.name))
+      R_FUNCTION_INDEX_I32 => put32(out, p, a.reloc_func(m.fsym[rl.index], o.name, f.name))
       R_TYPE_INDEX_LEB => put_uleb5(out, p, m.types[rl.index])
       R_GLOBAL_INDEX_LEB => put_uleb5(out, p, a.global_at.get(m.gsym[rl.index]) ?? 0)
       R_MEMORY_ADDR_LEB => put_uleb5(out, p, m.dsym[rl.index] + rl.addend)

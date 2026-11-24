@@ -1649,7 +1649,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       wout = "${wdir.trim_suffix("/")}/${prog_name(o.wd, o.dirs)}.test.wasm"
     }
     // `use c`'s objects compiled for wasm32 (decision 0759)
-    let cobjs = wasm_c_objects(os, ctx, o, c, if p2 { wtarget } else if !o.lib.is_empty() { "--lib" } else { "" })
+    let cobjs = wasm_c_objects(os, ctx, o, c, if p2 { wtarget } else if !o.lib.is_empty() { "--lib" } else { "" }, wasm_xo_c_names(b.m))
     let why = build_wasm(os, ctx, b.m, wout, o.wd, o.dirs[0], tzsel.tz_select(os, ctx.std, tu, o.tzdata, "wasip1"), o.skip_unsupported, p2, p3, lib: !o.lib.is_empty(), cobjs: cobjs)
     if !why.is_empty() {
       return Native{skipped: why}

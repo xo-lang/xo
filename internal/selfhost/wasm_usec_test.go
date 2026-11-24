@@ -46,6 +46,31 @@ func TestWasmUseCGoldens(t *testing.T) {
 	}
 }
 
+// TestWasmWasiLibc builds testdata/wasm_wasilibc for wasip1/wasm and runs
+// it under wasmtime (decision 0759 step 4, task #794): its C calls
+// strftime, gmtime_r, strtod, bsearch, strtok_r, strcasecmp and errno,
+// which wasmc.xo's runtime file does not define, so xo compiles
+// wasi-libc from std/native/wasilibc into the user cache and links the
+// members the C needs. Before the link gave every name of an aliased
+// function (musl's weak_alias) one function, strftime called function 0
+// for __nl_langinfo_l and wasmtime refused the module. Only wasm runs it:
+// C's printf is unbuffered there, so its line comes first.
+func TestWasmWasiLibc(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	needWasmTools(t, "clang", "wasmtime")
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := repoRoot(t)
+	env := append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "XO_BIN_CACHE=off")
+	if msg := useCWasmGolden(t, xo, env, filepath.Join(root, "internal", "selfhost", "testdata", "wasm_wasilibc"), false); msg != "" {
+		t.Error(msg)
+	}
+}
+
 // TestWasmSqliteGoldens builds the std/sqlite goldens for wasip1/wasm
 // (decision 0759 step 3: the amalgamation with SQLITE_OS_OTHER, the VFS
 // in compiler/xo/wasmc.xo over WASI's files, no WAL) and runs each under

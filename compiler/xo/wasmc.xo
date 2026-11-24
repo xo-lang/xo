@@ -7,18 +7,20 @@
 // of libc (the string functions so far; malloc on Xo's heap is step 3).
 
 use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/ssa
+use github.com/xo-lang/xo/compiler/wasm
 
 /// The headers of the wasm32 C compile (`-isystem`): stdint.h, stddef.h,
-/// stdbool.h and the like are clang's own; these declare the libc subset
-/// the runtime file defines.
+/// The headers a wasm32 binding's C sees before wasi-libc's (decision
+/// 0759 step 4: std/native/wasilibc/include): stdio.h for printf's family
+/// (fbsdstdio.xo, unbuffered through the runtime's write, so C's output
+/// and Xo's keep their order) and assert.h (a trap, no stdio). The
+/// rest is wasi-libc's; the runtime file defines what it shares with it
+/// (malloc's family, the str and mem functions, strtol's, qsort, time,
+/// gmtime) with the same declarations and wasi-libc's struct tm.
 const WASM_C_HEADERS: List[(Str, Str)] = [
   ("stdio.h", "#ifndef XO_WASM_STDIO_H\n#define XO_WASM_STDIO_H\n#include <stdarg.h>\n#include <stddef.h>\ntypedef void FILE;\nextern void *__stdoutp;\nextern void *__stderrp;\n#define stdout __stdoutp\n#define stderr __stderrp\n#define EOF (-1)\nint printf(const char *f, ...);\nint fprintf(FILE *fp, const char *f, ...);\nint sprintf(char *out, const char *f, ...);\nint snprintf(char *out, size_t cap, const char *f, ...);\nint vprintf(const char *f, va_list ap);\nint vfprintf(FILE *fp, const char *f, va_list ap);\nint vsnprintf(char *out, size_t cap, const char *f, va_list ap);\nint puts(const char *s);\nint putchar(int c);\nint fputs(const char *s, FILE *fp);\nint fflush(FILE *fp);\n#endif\n"),
-  ("stdlib.h", "#ifndef XO_WASM_STDLIB_H\n#define XO_WASM_STDLIB_H\n#include <stddef.h>\nvoid *malloc(size_t n);\nvoid *calloc(size_t n, size_t m);\nvoid *realloc(void *p, size_t n);\nvoid free(void *p);\n_Noreturn void abort(void);\nlong strtol(const char *s, char **end, int base);\nlong long strtoll(const char *s, char **end, int base);\nunsigned long strtoul(const char *s, char **end, int base);\nunsigned long long strtoull(const char *s, char **end, int base);\nint atoi(const char *s);\nlong atol(const char *s);\nlong long atoll(const char *s);\nint abs(int x);\nlong labs(long x);\nlong long llabs(long long x);\nvoid qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));\n#endif\n"),
-  ("string.h", "#ifndef XO_WASM_STRING_H\n#define XO_WASM_STRING_H\n#include <stddef.h>\nvoid *memcpy(void *d, const void *s, size_t n);\nvoid *memmove(void *d, const void *s, size_t n);\nvoid *memset(void *d, int c, size_t n);\nint memcmp(const void *a, const void *b, size_t n);\nvoid *memchr(const void *s, int c, size_t n);\nsize_t strlen(const char *s);\nsize_t strnlen(const char *s, size_t n);\nint strcmp(const char *a, const char *b);\nint strncmp(const char *a, const char *b, size_t n);\nchar *strchr(const char *s, int c);\nchar *strrchr(const char *s, int c);\nsize_t strspn(const char *s, const char *set);\nsize_t strcspn(const char *s, const char *set);\nchar *strstr(const char *h, const char *n);\nchar *strcpy(char *d, const char *s);\nchar *strncpy(char *d, const char *s, size_t n);\nchar *strcat(char *d, const char *s);\nchar *strdup(const char *s);\n#endif\n"),
-  ("ctype.h", "#ifndef XO_WASM_CTYPE_H\n#define XO_WASM_CTYPE_H\nstatic inline int isdigit(int c) { return c >= '0' && c <= '9'; }\nstatic inline int isalpha(int c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }\nstatic inline int isalnum(int c) { return isdigit(c) || isalpha(c); }\nstatic inline int isspace(int c) { return c == ' ' || (c >= '\\t' && c <= '\\r'); }\nstatic inline int isupper(int c) { return c >= 'A' && c <= 'Z'; }\nstatic inline int islower(int c) { return c >= 'a' && c <= 'z'; }\nstatic inline int isxdigit(int c) { return isdigit(c) || ((c | 32) >= 'a' && (c | 32) <= 'f'); }\nstatic inline int isprint(int c) { return c >= 0x20 && c < 0x7f; }\nstatic inline int isgraph(int c) { return c > 0x20 && c < 0x7f; }\nstatic inline int ispunct(int c) { return isgraph(c) && !isalnum(c); }\nstatic inline int iscntrl(int c) { return (c >= 0 && c < 0x20) || c == 0x7f; }\nstatic inline int isblank(int c) { return c == ' ' || c == '\\t'; }\nstatic inline int toupper(int c) { return islower(c) ? c - 32 : c; }\nstatic inline int tolower(int c) { return isupper(c) ? c + 32 : c; }\n#endif\n"),
   ("assert.h", "#ifndef XO_WASM_ASSERT_H\n#define XO_WASM_ASSERT_H\n#endif\n#undef assert\n#ifdef NDEBUG\n#define assert(x) ((void)0)\n#else\n#define assert(x) ((x) ? (void)0 : __builtin_trap())\n#endif\n#ifndef static_assert\n#define static_assert _Static_assert\n#endif\n"),
-  ("math.h", "#ifndef XO_WASM_MATH_H\n#define XO_WASM_MATH_H\n#define HUGE_VAL __builtin_huge_val()\n#define INFINITY __builtin_inff()\n#define NAN __builtin_nanf(\"\")\n#define isnan(x) __builtin_isnan(x)\n#define isinf(x) __builtin_isinf(x)\n#define isfinite(x) __builtin_isfinite(x)\n#define signbit(x) __builtin_signbit(x)\nstatic inline double fabs(double x) { return __builtin_fabs(x); }\ndouble acos(double x);\ndouble acosh(double x);\ndouble asin(double x);\ndouble asinh(double x);\ndouble atan(double x);\ndouble atan2(double y, double x);\ndouble atanh(double x);\ndouble ceil(double x);\ndouble cos(double x);\ndouble cosh(double x);\ndouble exp(double x);\ndouble floor(double x);\ndouble fmod(double x, double y);\ndouble log(double x);\ndouble log10(double x);\ndouble log2(double x);\ndouble pow(double x, double y);\ndouble sin(double x);\ndouble sinh(double x);\ndouble sqrt(double x);\ndouble tan(double x);\ndouble tanh(double x);\ndouble trunc(double x);\n#endif\n"),
-  ("time.h", "#ifndef XO_WASM_TIME_H\n#define XO_WASM_TIME_H\n#include <stddef.h>\ntypedef long long time_t;\ntypedef long long clock_t;\nstruct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };\ntime_t time(time_t *t);\nstruct tm *gmtime(const time_t *t);\nstruct tm *localtime(const time_t *t);\n#endif\n"),
 ]
 
 /// The runtime file: the adapters' xo_tlocal (the native runtime's
@@ -362,7 +364,9 @@ __attribute__((import_module("wasi_snapshot_preview1"), import_name("clock_time_
 int32_t xo_wasi_clock_time_get(int32_t id, int64_t precision, int64_t *out);
 
 typedef long long time_t;
-struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };
+// wasi-libc's layout (its __struct_tm.h): a program's C sees that
+// header's struct tm (decision 0759 step 4)
+struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst, __tm_gmtoff; const char *__tm_zone; int __tm_nsec; };
 
 time_t time(time_t *t) {
 	int64_t ns = 0;
@@ -407,6 +411,9 @@ struct tm *gmtime(const time_t *t) {
 	xo_tm.tm_mday = (int)d;
 	xo_tm.tm_yday = before[m - 1] + (int)d - 1 + (leap && m > 2 ? 1 : 0);
 	xo_tm.tm_isdst = 0;
+	xo_tm.__tm_gmtoff = 0;
+	xo_tm.__tm_zone = "UTC";
+	xo_tm.__tm_nsec = 0;
 	return &xo_tm;
 }
 
@@ -694,8 +701,9 @@ fn sqlite_wasm_defines() -> List[Str] {
 /// The C objects of a wasip1/wasm build's `use c` bindings, by file name
 /// with their bytes, [] for a program with none. other names a target or
 /// mode that cannot link C yet ("" for a wasip1 command or test module);
-/// any failure ends the build.
-fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str) -> List[(Str, Bytes)] {
+/// any failure ends the build. xo: the C names the module's Xo defines
+/// (wasm_xo_c_names).
+fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str, xo: Set[Str]) -> List[(Str, Bytes)] {
   if !c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
     return []
   }
@@ -717,7 +725,9 @@ fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str) -> Li
   if cc.is_empty() {
     fail(os, "`use c` on wasip1/wasm compiles its C with clang's wasm32 target: no clang ($XO_CLANG, else clang on PATH)")
   }
-  let inc = "${dir.trim_suffix("/")}/cffi/wasm-include"
+  // not wasm-include, whose earlier headers (stdlib.h, time.h) would
+  // hide wasi-libc's
+  let inc = "${dir.trim_suffix("/")}/cffi/wasm-sys"
   match os.fs.create_dir_all(inc) {
     Ok(_) => {}
     Err(e) => fail(os, "${e}")
@@ -730,7 +740,7 @@ fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str) -> Li
   let rtio = "${dir.trim_suffix("/")}/cffi/xo_wasm_stdio.c"
   write_if_changed(os, rtio, wasm_c_stdio().bytes())
   var srcs = ci.srcs + [rt, rtio]
-  var flags = ["--target=wasm32-wasip1", "-isystem", inc, "-D_Thread_local="]
+  var flags = ["--target=wasm32-wasip1", "-isystem", inc, "-isystem", "${wasilibc_dir(o.std)}/include", "-D_Thread_local="]
   for sc in ci.srcs {
     if sc.ends_with("/native/sqlite/sqlite3.c") {
       // std/sqlite: its OS layer (WASM_SQLITE_VFS) beside sqlite3.h
@@ -747,13 +757,52 @@ fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str) -> Li
     fail(os, err)
   }
   var out: List[(Str, Bytes)] = []
+  // a package's archives: their members as a library, before libc's
+  var lib: List[(Str, Bytes)] = []
   for p in objs {
-    if !p.ends_with(".o") {
-      fail(os, "`use c` on wasip1/wasm links C sources and objects, not ${base_name(p)} (archives: decision 0759 step 4)")
-    }
-    match os.fs.read(p) {
-      Ok(b) => out.push((base_name(p), b))
+    let b = match os.fs.read(p) {
+      Ok(b) => b
       Err(e) => fail(os, "${p}: ${e}")
+    }
+    if p.ends_with(".a") {
+      match wasm.read_archive(p, b) {
+        Ok(ms) => lib = lib + ms
+        Err(e) => fail(os, e)
+      }
+    } else if p.ends_with(".o") {
+      out.push((base_name(p), b))
+    } else {
+      fail(os, "`use c` on wasip1/wasm links C sources, objects and archives, not ${base_name(p)}")
+    }
+  }
+  // what the objects still need comes from the archives, then wasi-libc
+  // (decision 0759 step 4); a module whose C needs nothing more builds
+  // no libc
+  let need = match wasm.undefined_c(out, xo) {
+    Ok(us) => us
+    Err(e) => fail(os, e)
+  }
+  if need.is_empty() {
+    return out
+  }
+  match wasi_libc(os, cc, o.std) {
+    Ok(ms) => lib = lib + ms
+    Err(e) => fail(os, e)
+  }
+  match wasm.select_members(out, lib, xo) {
+    Ok(ms) => out + ms
+    Err(e) => fail(os, e)
+  }
+}
+
+/// The C names a wasip1/wasm module's Xo defines for its C (no library
+/// member is taken for them): the runtime's exports (gen.xo
+/// C_EXPORTS_TEXT) and the C math Xo gives (ssa declare_wasm_c_math).
+fn wasm_xo_c_names(m: ssa.Module) -> Set[Str] {
+  var out: Set[Str] = #{"xo_wasm_alloc", "xo_wasm_free", "xo_wasm_write", "xo_x_cffi_str"}
+  for f in m.funcs {
+    if f.wasm_c {
+      out.add(f.export)
     }
   }
   out

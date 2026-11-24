@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+strftime 2023-11-14 22:13:20 Tue 318
+len 27
+strtod 325.006 -0.496
+bsearch 5 -1
+tokens 2314
+casecmp 0 -1
+errno 11
+--- stderr

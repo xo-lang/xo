@@ -1,0 +1,14 @@
+// A wasip1 `use c` binding whose C calls wasi-libc functions the runtime
+// file does not define (strftime, gmtime_r, strtod, bsearch, strtok_r,
+// strcasecmp, errno): xo compiles wasi-libc from std/native/wasilibc and
+// links the members the C needs (decision 0759 step 4, task #794).
+use c "wl.h" link "wl.c"
+
+fn main(os: Os) {
+  os.stdio.println("len ${wl.wl_strftime(1700000000)}")
+  os.stdio.println("strtod ${wl.wl_strtod("3.25e2xyz")} ${wl.wl_strtod("-0.5")}")
+  os.stdio.println("bsearch ${wl.wl_bsearch(13)} ${wl.wl_bsearch(4)}")
+  os.stdio.println("tokens ${wl.wl_tokens("ab, cde,,f  ghij")}")
+  os.stdio.println("casecmp ${wl.wl_casecmp("Hello", "hELLO")} ${wl.wl_casecmp("abc", "ABD")}")
+  os.stdio.println("errno ${wl.wl_errno()}")
+}

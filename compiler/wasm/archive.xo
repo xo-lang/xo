@@ -91,3 +91,144 @@ pub fn read_archive(path: Str, b: Bytes) -> Result[List[(Str, Bytes)], Str] {
 fn ar_text(b: Bytes) -> Str {
   b.to_str() ?? ""
 }
+
+/// The members of the archive lib (its members as read_archive gives
+/// them) that the objects objs need, in the archive's order: a member is
+/// taken when it defines a symbol that objs, or a member already taken,
+/// leaves undefined, as a Unix linker resolves a static library. A weak
+/// reference takes no member; a function imported from a module other
+/// than "env" (wasi_snapshot_preview1's) is not undefined. What no
+/// member defines stays undefined for link_objs to report (or resolve to
+/// an Xo function). have: the names Xo defines for C (they take no
+/// member). The error of the first object or member that cannot be read.
+pub fn select_members(objs: List[(Str, Bytes)], lib: List[(Str, Bytes)], have: Set[Str]) -> Result[List[(Str, Bytes)], Str] {
+  var defined = have
+  var want: List[Str] = []
+  for (n, b) in objs {
+    let (o, err) = read_obj(n, obj_ints(b))
+    if !err.is_empty() {
+      return Err(err)
+    }
+    let (ds, us) = obj_names(o)
+    for d in ds {
+      defined.add(d)
+    }
+    want = want + us
+  }
+  // each name's first defining member
+  var mems: List[WObj] = []
+  var by: Map[Str, Int] = {}
+  for (mi, (n, b)) in lib.indexed() {
+    let (o, err) = read_obj(n, obj_ints(b))
+    if !err.is_empty() {
+      return Err(err)
+    }
+    let (ds, _) = obj_names(o)
+    for d in ds {
+      if !by.contains(d) {
+        by[d] = mi
+      }
+    }
+    mems.push(o)
+  }
+  var taken: Set[Int] = #{}
+  var k = 0
+  while k < want.len() {
+    let nm = want[k]
+    k += 1
+    if defined.contains(nm) {
+      continue
+    }
+    if let Some(mi) = by.get(nm) {
+      if !taken.contains(mi) {
+        taken.add(mi)
+        let (ds, us) = obj_names(mems[mi])
+        for d in ds {
+          defined.add(d)
+        }
+        want = want + us
+      }
+    }
+  }
+  var out: List[(Str, Bytes)] = []
+  for (mi, m) in lib.indexed() {
+    if taken.contains(mi) {
+      out.push(m)
+    }
+  }
+  Ok(out)
+}
+
+/// The names the objects objs need (as select_members reads them) that
+/// none of them defines and have does not hold, sorted: [] when the
+/// objects link without a library.
+pub fn undefined_c(objs: List[(Str, Bytes)], have: Set[Str]) -> Result[List[Str], Str] {
+  var defined = have
+  var want: List[Str] = []
+  for (n, b) in objs {
+    let (o, err) = read_obj(n, obj_ints(b))
+    if !err.is_empty() {
+      return Err(err)
+    }
+    let (ds, us) = obj_names(o)
+    for d in ds {
+      defined.add(d)
+    }
+    want = want + us
+  }
+  var out: Set[Str] = #{}
+  for u in want {
+    if !defined.contains(u) {
+      out.add(u)
+    }
+  }
+  Ok(out.to_list().sort())
+}
+
+/// The global function and data symbols object o defines, and the ones it
+/// needs (undefined, not weak, not imported from another module).
+fn obj_names(o: WObj) -> (List[Str], List[Str]) {
+  var fims: List[WImp] = []
+  for im in o.imps {
+    if im.kind == 0 {
+      fims.push(im)
+    }
+  }
+  var ds: List[Str] = []
+  var us: List[Str] = []
+  for sy in o.syms {
+    if sy.kind > 1 || (sy.flags & SYM_LOCAL) != 0 {
+      continue
+    }
+    if (sy.flags & SYM_UNDEFINED) == 0 {
+      if !sy.name.is_empty() {
+        ds.push(sy.name)
+      }
+      continue
+    }
+    if (sy.flags & SYM_WEAK) != 0 {
+      continue
+    }
+    var nm = sy.name
+    if sy.kind == 0 && sy.index < fims.len() {
+      if fims[sy.index].module != "env" {
+        continue
+      }
+      if nm.is_empty() {
+        nm = fims[sy.index].field
+      }
+    }
+    if !nm.is_empty() {
+      us.push(nm)
+    }
+  }
+  (ds, us)
+}
+
+fn obj_ints(b: Bytes) -> List[Int] {
+  var xs: List[Int] = []
+  for c in b {
+    xs.push(Int(c))
+  }
+  xs
+}
