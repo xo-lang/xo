@@ -1,5 +1,19 @@
 # std/cron changes
 
+## 2026-11-24: fix: `TZ=` with an empty name is UTC, and an unknown zone's text is Go's (b92)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b92 (task #871)
+- Go reference: robfig/cron v3.0.1 ParseStandard, which calls go1.26.11 time.LoadLocation
+- Test: std/cron module test "a TZ= prefix loads its zone as robfig's time.LoadLocation: empty is UTC, an unknown name unquoted (b92)", failing before
+- Shipped in: not yet released
+
+`TZ= 0 3 * * *` (and `CRON_TZ=`) is a schedule in UTC, as robfig's, where
+it was refused. An unknown zone reads `provided bad location
+Nowhere/City: unknown time zone Nowhere/City`, without the quotes Xo
+added. Both `parse` and `Parser.parse`.
+
 ## 2026-11-18: fix: a step near Int's largest no longer overflows
 
 - Kind: fix

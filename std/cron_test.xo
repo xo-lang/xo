@@ -35,3 +35,21 @@ test "a step near Int's largest sets the range's first bit only, as robfig's uin
   expect(bits(0, 6, 2)) == 85
   expect(parse("1-59/9223372036854775807 * * * *").is_ok()) == true
 }
+
+test "a TZ= prefix loads its zone as robfig's time.LoadLocation: empty is UTC, an unknown name unquoted (b92)" {
+  let start = Time.UNIX_EPOCH + Duration.from_secs_int(1735689600)
+  for spec in ["TZ= 0 3 * * *", "CRON_TZ= 0 3 * * *"] {
+    let s = parse(spec).or_fault(spec)
+    expect(s.next(start).map(fn(t) { t.unix() })) == Some(1735700400)
+  }
+  for spec in ["TZ=Nowhere/City 0 3 * * *", "CRON_TZ=Nowhere/City 0 3 * * *"] {
+    match parse(spec) {
+      Ok(_) => fault("parsed ${spec}")
+      Err(e) => expect(e.display()) == "provided bad location Nowhere/City: unknown time zone Nowhere/City"
+    }
+    match parser(MINUTE | HOUR | DOM | MONTH | DOW).parse(spec) {
+      Ok(_) => fault("parsed ${spec}")
+      Err(e) => expect(e.display()) == "provided bad location Nowhere/City: unknown time zone Nowhere/City"
+    }
+  }
+}

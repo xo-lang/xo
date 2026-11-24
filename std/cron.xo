@@ -42,6 +42,19 @@ pub struct Schedule {
 /// `TZ=Name ` or `CRON_TZ=Name ` (the zone of the schedule; `zone` is the
 /// default). Day of month and day of week both restricted: either matches;
 /// either starred: both must.
+/// robfig's time.LoadLocation of a `TZ=` name: the empty name is UTC, and
+/// an unknown one's text is Go's, the name not quoted (b92).
+fn load_location(name: Str) -> time.Zone ! CronErr {
+  if name == "" {
+    return Ok(time.utc())
+  }
+  match time.zone(name) {
+    Ok(x) => Ok(x)
+    Err(time.ZoneErr.Unknown(n)) => Err(err_of("provided bad location ${name}: unknown time zone ${n}"))
+    Err(e) => Err(err_of("provided bad location ${name}: ${e.display()}"))
+  }
+}
+
 pub fn parse(spec: Str, zone: time.Zone = time.utc()) -> Schedule ! CronErr {
   if spec.len() == 0 {
     return Err(err_of("empty spec string"))
@@ -55,10 +68,7 @@ pub fn parse(spec: Str, zone: time.Zone = time.utc()) -> Schedule ! CronErr {
       return Err(err_of("provided bad location ${spec1[eq + 1..]}: missing space after the time zone"))
     }
     let name = spec1[eq + 1..i]
-    z = match time.zone(name) {
-      Ok(x) => x
-      Err(e) => return Err(err_of("provided bad location ${name}: ${e.display()}"))
-    }
+    z = load_location(name)?
     spec1 = spec1[i..].trim()
   }
   if spec1.starts_with("@") {
@@ -118,10 +128,7 @@ pub fn (p: Parser) parse(spec: Str, zone: time.Zone = time.utc()) -> Schedule ! 
       return Err(err_of("provided bad location ${spec1[eq + 1..]}: missing space after the time zone"))
     }
     let name = spec1[eq + 1..i]
-    z = match time.zone(name) {
-      Ok(x) => x
-      Err(e) => return Err(err_of("provided bad location ${name}: ${e.display()}"))
-    }
+    z = load_location(name)?
     spec1 = spec1[i..].trim()
   }
   if spec1.starts_with("@") {

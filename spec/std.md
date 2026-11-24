@@ -10512,7 +10512,7 @@ fn (p: Parser) parse(spec: Str, zone: time.Zone = time.utc()) -> Schedule ! Cron
 - The spec is robfig's ParseStandard: five fields (minute 0-59, hour 0-23, day of month 1-31, month 1-12 or
   jan-dec, day of week 0-6 or sun-sat), each a comma list of `*`, `?`, a number or name, `a-b`, `a-b/n`, `*/n`,
   `a/n`; or `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`, `@every DURATION`
-  (at least a second, rounded down to whole seconds); led by `TZ=Name ` or `CRON_TZ=Name ` for the schedule's zone
+  (at least a second, rounded down to whole seconds); led by `TZ=Name ` or `CRON_TZ=Name ` for the schedule's zone (an empty name is UTC, as Go's time.LoadLocation)
   (else `zone`, UTC by default; there is no "local" zone). Both day of month and day of week restricted: either
   matches; either starred: both must.
 - `next` is robfig's SpecSchedule.Next loop for loop, so a time in a daylight saving gap or overlap, and midnight
