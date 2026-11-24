@@ -1772,6 +1772,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   xo-ai's sv26 at 17.4 GB); N over the slot limit (HEAVY_SLOT_MAX_GB, 32,
   raised by the lead only for an agent whose cap rule allows more) is
   refused at start with exit 2.
+  The cap and the `peak` line count GPU wired memory too (task #923,
+  2026-11-24): a job whose tree holds a Metal client (ioreg's
+  IOGPUDeviceUserClient) is charged the system's wired growth since its
+  first client appeared, split between such jobs; the stop line says
+  "(N MB of it wired for the GPU)". The figure is approximate: other wired
+  growth while it runs (a VM starting) is charged to it too
+  (gotchas/metal-wired-invisible-to-rss.md).
   A bulk run waits while its agent (the Claude session above it) runs 2
   bulk slot runs (HEAVY_BULK_PER_AGENT, 0 off; task #781, 2026-11-23: one
   agent's three bulk runs held every slot and the owner's xo-ai run waited
