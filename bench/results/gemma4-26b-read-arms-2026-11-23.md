@@ -305,3 +305,11 @@ s367's mlxexpert.py spreads 20,480 picks evenly at random over the 128 experts; 
 ## s371: Xo against mlx-lm, back to back (2026-11-24)
 
 The 8000 read as s297, Xo built at 6c03b091bc (today's defaults) and mlx-lm bfloat16 (~/xo-ai/mlx26nat.py, its second pass), alternating, 3 rounds, load average 6.7 to 9.6. Xo nat 952, 953, 958 ms, rep 926, 930, 931; then 40 tokens at 164.7 to 169.3 tok/s. mlx-lm nat 1086, 1088, 1099 ms, rep 1078, 1077, 1091 (first pass 1206 to 1250); then 118.4 to 133.6 tok/s; peak 16.1 GB. Xo's read takes 0.87 of mlx-lm's time on natural text (953 against 1088, the medians) and 0.86 on repeated ids (930 against 1078); generation is about 1.3 times mlx-lm's rate.
+
+## s372 to s375: the expert side's gather, combine and activation passes (2026-11-24, task #857)
+
+Ceilings first (s372, the nat 8000 read unprofiled at 6c03b091bc, a pass skipped with XO_MOE_NOP, 3 rounds): all passes 963, 960, 959 ms; no gather (xgatherb) 940, 933, 935; no combine (xcombb) 941, 932, 935; neither 922, 920, 922; no activation (geglub) 933, 936, 943. So a fold could save at most about 25, 25 and 20 ms of 960.
+
+Not kept, s374: the three passes with a threadgroup of 256 for 8 rows (the launch nrm8 and xsoftb8 gained from; XO_MOE_GC8 bits 1, 2, 4). Ids unchanged (nat 97ed2331, rep 960be773); nat 948 to 954 ms with none, 949 to 951 with the gather, 952 to 953 the combine, 950 to 952 the activation, 953 to 954 all three; rep 926 to 927 against 929 to 938. The passes are bound by the 115 MB they move a layer, not by their launch.
+
+Not built, s375: the gather folded into the gate and up products needs their input copied to threadgroup memory a step (rows of one expert are not adjacent in position order). A probe of that copy alone (xqmm64has: xqmm64ha with both position tiles' 64 by 64 of a staged from the gathered buffer, W tiles 64 wide to fit 32 KB; same ids) reads nat in 1162 to 1166 ms against 948 to 953 and rep in 1127 to 1129 against 927 to 930: about 210 ms more for a pass whose ceiling is 25. The combine cannot fold into the down product's store: tiles of different experts would add into one position's row at once, and in no fixed order.
