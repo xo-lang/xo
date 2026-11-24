@@ -1625,3 +1625,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [metal-toolchain-needs-xcode-developer-dir.md](metal-toolchain-needs-xcode-developer-dir.md): xcrun finds no metal under the Command Line Tools even with the Metal Toolchain installed; set DEVELOPER_DIR to Xcode's (Observed)
 - [df-bg-rounds-up-free-space.md](df-bg-rounds-up-free-space.md): Observed 2026-11-24: GNU `df -BG` rounds free space up, so 11.2 GB passed a 12 GB check; compare megabytes (`df -BM`).
 - [stdcov-release-host-thin-history.md](stdcov-release-host-thin-history.md): Observed 2026-11-24: stdcov -release on a host worktree from a thin bundle reports "(0 lines)" reasons because the evidence commits are missing; run it on the Mac or fetch a full bundle.
+- [gate-selftest-runs-path-steps.md](gate-selftest-runs-path-steps.md): gate.sh selftests run the branch's path steps (chkcache etc.) unless XO_GATE_BASE=HEAD; TestLeadShell timed out on compiler/check branches
