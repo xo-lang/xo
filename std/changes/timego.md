@@ -1,5 +1,19 @@
 # std/timego changes
 
+## 2026-11-24: fix: a zone offset out of range wins over a bad sign, as in Go
+
+- Kind: fix
+- Commit: this commit
+- Found by: std/timego_test.xo's property test against Go's time package (task #816, decision 0764 stage F): a digit run of a `-0700` text set to 25
+- Go reference: time.parse's stdNumTZ branch (the hour, minute and second read and checked before the sign; go1.26.1)
+- Test: std/timego_test.xo "a zone offset out of range wins over a bad sign, as in Go's Parse" (failed before on arm64)
+- Shipped in: not yet released
+
+`parse` checked a numeric zone offset's sign before its fields, so
+`x2500` read as "expected time zone offset". Go reads the hour, minute
+and second first and names the last one out of range ("time zone offset
+hour out of range"); std/timego now does the same.
+
 ## 2026-11-19: fix: MST writes the zone's abbreviation, and a zone name parses as Go's does
 
 - Kind: fix

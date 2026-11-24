@@ -468,11 +468,24 @@ pub fn (l: Layout) parse(s: Str, z: time.Zone) -> Time ! time.ParseErr {
           }
         }
         let sign = if v.len() - p >= 1 { Int(v[p]) } else { 0 }
-        if hh < 0 || mm < 0 || ss < 0 || (sign != 43 && sign != 45) {
+        // Go reads the hour, minute and second in turn (a failed read stops
+        // it), names the last part out of range, and checks the sign after:
+        // a range error wins over a bad sign ("x2500" is an hour out of
+        // range, timego property test 2026-11-24)
+        var rng = ""
+        if hh > 24 {
+          rng = "hour"
+        }
+        if hh >= 0 && mm > 60 {
+          rng = "minute"
+        }
+        if hh >= 0 && mm >= 0 && ss > 60 {
+          rng = "second"
+        }
+        if rng != "" {
+          bad = "time zone offset ${rng} out of range"
+        } else if hh < 0 || mm < 0 || ss < 0 || (sign != 43 && sign != 45) {
           bad = "expected time zone offset"
-        } else if hh > 24 || mm > 60 || ss > 60 {
-          // Go names the last part out of range
-          bad = if ss > 60 { "time zone offset second out of range" } else if mm > 60 { "time zone offset minute out of range" } else { "time zone offset hour out of range" }
         } else {
           off = (hh * 60 + mm) * 60 + ss
           if sign == 45 {

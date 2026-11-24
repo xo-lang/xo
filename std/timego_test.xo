@@ -1,5 +1,6 @@
 // Go's reference layouts (time/format.go constants) against the Go output for 2026-11-06 14:05:09.123456789 UTC.
 use std/time
+use std/testing
 fn sample() -> Time {
   let d = time.date(2026, 11, 6).or_fault("date")
   time.instant(d, time.ClockTime{hour: 14, minute: 5, second: 9, nanos: 123456789}, time.utc()).or_fault("instant")
@@ -114,4 +115,153 @@ test "Civil.format years -1 to -999 and offsets under a minute match Go (b45 of 
   expect(at(2026, -3600).format("{zone}")) == "-0100"
   expect(at(2026, 59).format("{zone}")) == "+0000"
   expect(at(2026, 60).format("{zone}")) == "+0001"
+}
+
+// The property test (decision 0764 stage F, task #816): it replaces
+// internal/stdtest/timegofuzz_test.go and scripts/stdcorpus/timego.go, its
+// generator ported, and asks internal/goref/timego for Go's time.Format
+// and time.Parse answers.
+
+/// Go layouts covering every element of Go's layout language and the
+/// constants of time/format.go (the generator's list).
+const TG_LAYOUTS: List[Str] = [
+  "-07:00", "Z07", "-07", "Z0700", "-070000", "Z07:00:00", "-07:00:00", "2006-01-02T15:04:05.999Z07:00",
+  "2006-01-02T15:04:05,000", "Jan _2 15:04:05", "Mon Jan _2 15:04:05 2006", "Mon Jan _2 15:04:05 MST 2006",
+  "02 Jan 06 15:04 MST", "02 Jan 06 15:04 -0700", "Monday, 02-Jan-06 15:04:05 MST", "Mon, 02 Jan 2006 15:04:05 -0700",
+  "3:04PM", "3:04:05 pm", "06-1-2", "2006 002", "2006 __2", "06 15 4 5", "2006-01-02T15:04:05.999999999Z07:00",
+  "15:04:05.999999", "Jan 2 15:04:05.000", "2006/01/02 03:04:05.00 PM -07", "2006-01-02T15:04:05Z0700",
+  "2006-01-02 15:04:05 Z07:00:00",
+  "2006-01-02", "2006-01-02T15:04:05Z07:00", "2006-01-02 15:04:05", "Mon Jan 2 15:04:05 MST 2006",
+  "Monday, 02-Jan-2006", "Jan 2, 2006 at 03:04PM (MST)", "02/01/2006", "15:04:05.000", "15:04:05.000000000",
+  "2006-01-02T15:04:05-0700", "2006-01-02T15:04:05Z07:00 MST", "Mon, 02 Jan 2006 15:04:05 MST", "03:04:05PM",
+  "January 2, 2006", "1/2/2006", "20060102T150405", "2006-01-02 15:04:05.000 -0700",
+]
+
+fn tg_zone(off: Int) -> time.Zone {
+  if off == 0 { time.utc() } else { time.fixed("ZZ", Duration.from_secs_int(off)) }
+}
+
+/// What parse gives, as internal/goref/timego writes Go's: `ok` and the
+/// Unix nanoseconds (a Time keeps no offset), `range` for a text outside
+/// what a Time holds (1678 to 2261), or `err` and Go's error text.
+fn tg_parse(layout: Str, text: Str) -> Str {
+  match parse(text, layout, time.utc()) {
+    Ok(t) => {
+      let c = time.civil(t, time.utc())
+      "ok ${t.unix() * 1000000000 + c.time.nanos}"
+    }
+    Err(e) => if e.go_kind == 0 { "range" } else { "err ${go_text(e)}" }
+  }
+}
+
+/// s changed the way a bad input would be: a run of digits set to a field's
+/// bound or made hostile (past Int, leading zeros, a far year or a huge
+/// fraction), a character
+/// replaced, deleted or inserted, or the text cut.
+fn tg_mutate(g: testing.Gen, s: Str) -> Str {
+  let b = s.bytes()
+  if b.is_empty() {
+    return s
+  }
+  let alpha = "0123456789:-+ZTJanuMoeWdy,. ".bytes()
+  let ch = alpha[g.int_in(0, alpha.len() - 1)..][..1]
+  let out = match g.int_in(0, 4) {
+    4 => {
+      var runs: List[(Int, Int)] = []
+      var i = 0
+      while i < b.len() {
+        var j = i
+        while j < b.len() && b[j] >= 48 && b[j] <= 57 {
+          j += 1
+        }
+        if j > i {
+          runs.push((i, j))
+          i = j
+        } else {
+          i += 1
+        }
+      }
+      if runs.is_empty() {
+        b[..g.int_in(0, b.len() - 1)]
+      } else {
+        let (a, z) = g.pick(runs)
+        // half the time a field at its bounds (hour 24, minute 60, day 32,
+        // day of year 367), else a hostile run
+        var d = g.pick(["0", "00", "12", "13", "23", "24", "29", "30", "31", "32", "59", "60", "61", "99", "365", "366", "367"])
+        if g.bool() {
+          d = g.pick(testing.hostile_digits())
+        }
+        while d.starts_with("+") || d.starts_with("-") {
+          d = d[1..]
+        }
+        b[..a] + d.bytes() + b[z..]
+      }
+    }
+    0 => {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + ch + b[i + 1..]
+    }
+    1 => {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + b[i + 1..]
+    }
+    2 => {
+      let i = g.int_in(0, b.len())
+      b[..i] + ch + b[i..]
+    }
+    _ => b[..g.int_in(0, b.len() - 1)]
+  }
+  out.to_str() ?? ""
+}
+
+test "a zone offset out of range wins over a bad sign, as in Go's Parse" {
+  // Go reads the offset's hour, minute and second before it checks the
+  // sign (internal/goref/timego's answers, go1.26)
+  let cases = [
+    ("x2500", "parsing time \"x2500\": time zone offset hour out of range"),
+    ("47400", "parsing time \"47400\": time zone offset hour out of range"),
+    ("+2500", "parsing time \"+2500\": time zone offset hour out of range"),
+    ("x0061", "parsing time \"x0061\": time zone offset minute out of range"),
+    ("-0a61", "parsing time \"-0a61\" as \"-0700\": cannot parse \"-0a61\" as \"-0700\""),
+  ]
+  for (text, want) in cases {
+    let got = match parse(text, "-0700", time.utc()) {
+      Ok(_) => "ok"
+      Err(e) => go_text(e)
+    }
+    expect(got) == want
+  }
+}
+
+test "the RFC 3339 fast path leaves a field out of range to the general parser, as Go's Parse" {
+  // internal/goref/timego's answers (go1.26): Go's fast path fails and the
+  // general parser names the field; an offset hour of 24 is accepted
+  let layout = "2006-01-02T15:04:05Z07:00"
+  let cases = [
+    ("2006-01-02T15:60:05Z", "err parsing time \"2006-01-02T15:60:05Z\": minute out of range"),
+    ("2006-01-02T15:59:60Z", "err parsing time \"2006-01-02T15:59:60Z\": second out of range"),
+    ("2006-01-02T24:00:00Z", "err parsing time \"2006-01-02T24:00:00Z\": hour out of range"),
+    ("2006-01-02T15:04:05+24:00", "ok 1136127845000000000"),
+  ]
+  for (text, want) in cases {
+    expect(tg_parse(layout, text)) == want
+  }
+}
+
+test "std/timego formats and parses as Go's time package" for g: testing.Gen {
+  testing.reference("timego")
+  let layout = g.pick(TG_LAYOUTS)
+  // 1970 to 2100, one in three moved up to 40 years earlier, any nanosecond
+  var secs = g.int_in(0, 130 * 365 * 86400 - 1)
+  if g.chance(3) {
+    secs -= g.int_in(0, 40 * 365 * 86400 - 1)
+  }
+  let nanos = g.int_in(0, 999999999)
+  let off = g.pick([0, 3600, -18000, 19800, -34200, 45900])
+  let t = Time.from_unix(secs) + Duration.from_nanos(nanos)
+  let text = format(t, tg_zone(off), layout)
+  g.expect("fmt", "${layout}\t${secs * 1000000000 + nanos}\t${off}".bytes(), text.bytes().to_hex())
+  // the formatted text parsed back, one in three changed first
+  let p = if g.chance(3) { tg_mutate(g, text) } else { text }
+  g.expect("parse", "${layout}\t${p}".bytes(), tg_parse(layout, p).bytes().to_hex())
 }

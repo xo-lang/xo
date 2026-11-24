@@ -689,6 +689,22 @@ long, with hostile values, and keeps what fails.
   bit depth allows, a 257 byte tRNS, a filter method error's text, the
   uint16 wrap widened) failed it at cases 23, 1, 13, 403, 400, 71 and 8 of
   3,000. pngfuzz_test.go (489 lines) is removed, its seed 1 corpus frozen.
+  Stage F, timego (2026-11-24, task #816): std/timego_test.xo's property
+  test ports scripts/stdcorpus/timego.go's generator (its 45 layouts, an
+  instant from 1677 to 2262 or near a boundary, UTC or a fixed zone, the
+  formatted text parsed back, changed one time in three: a digit run set
+  to a field's bound or made hostile, a byte replaced, deleted or
+  inserted, or cut) and asks internal/goref/timego (the removed
+  internal/stdtest/timeref oracle) for Go's Format and Parse. It found a
+  bug: a zone offset out of range behind a bad sign ("x2500") read as
+  "expected time zone offset", where Go names the field out of range;
+  fixed, with a unit test. Planted bugs (the two digit year pivot at 70,
+  hour 24 accepted, 12 AM as 13, PM from hour 13, the year not taken
+  mod 100, yday padded with spaces) failed it at cases 837, 167, 390,
+  541, 87 and 295 of 3,000; the RFC 3339 fast path accepting minute 60
+  is caught by a unit test (the generator reaches it too rarely).
+  timegofuzz_test.go, the generator and its map entry are removed, the
+  corpus frozen (stdcorpus -check no longer regenerates it).
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -789,7 +805,7 @@ counts in its own row above):
 | tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F (done) |
 | templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | textprotofuzz | 470 | Go ref | Go package net/textproto | H (peer) |
-| timegofuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| timegofuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers |  F (done) |
 | tlsfuzz | 652 | Go ref | Go package crypto/ecdsa, crypto/elliptic, crypto/tls, crypto/x509, crypto/x509/pkix, encoding/binary, encoding/pem, math/big, net, syscall | H (peer) |
 | tlsfuzz_dial | 49 | Go ref | Go package net, syscall | H (peer) |
 | udpfuzz | 271 | Go ref | Go package net | H (peer) |
