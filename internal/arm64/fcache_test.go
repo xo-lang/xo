@@ -2342,8 +2342,12 @@ func TestFrontCacheStdTestEdit(t *testing.T) {
 	if i < 0 || j < 0 {
 		t.Fatal("no test block in path_test.xo")
 	}
-	at := i + j + 2
-	if err := os.WriteFile(tf, []byte(s[:at]+"  let _edit = 1\n"+s[at:]), 0o644); err != nil {
+	// the edit on the body's first line, so no body after it moves: a
+	// property test's body after it (path_test.xo's, 3db7bb4c2c) makes
+	// closures and is pinned to its line (ssa fecache.xo), so one line
+	// more above it missed it too
+	at := i + j + 1
+	if err := os.WriteFile(tf, []byte(s[:at]+" let _edit = 1"+s[at:]), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	eh, en := run()
