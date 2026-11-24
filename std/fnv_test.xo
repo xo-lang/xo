@@ -1,0 +1,77 @@
+// std/fnv's property test (decision 0764 stage F, task #816; it replaces
+// internal/stdtest/fnvfuzz_test.go, whose seed 1 cases stay in the frozen
+// corpus internal/stdtest/testdata/corpus/fnvfuzz). Each case is random
+// bytes (0 to 600 of them, a quarter 0 to 8, from runs of one byte, text
+// and 0x00 0xff pairs, so the multiply chains see every byte class) and a
+// split point. Go's hash/fnv (reference internal/goref/fnv, asked by `xo
+// test --fuzz --ref`) answers New32, New32a, New64, New64a, New128 and
+// New128a's sums, and one case in eight also each Write from a hostile
+// state (Int's edges, whose high bits the 32 bit sums drop, and 128 bit
+// states with the top bit set). Each update continued from the sum of the
+// bytes before the split gives the sum of the whole.
+use std/testing
+
+fn fv_data(g: testing.Gen, n: Int) -> Bytes {
+  let text = "the quick brown fox \u{e9} \u{65e5}\u{672c} ".bytes()
+  var b: List[UInt8] = []
+  while b.len() < n {
+    let k = g.int_in(0, 4)
+    if k == 0 {
+      // at least one byte: shrinking replays its draws as 0
+      let c = UInt8(g.int_in(0, 255))
+      for _ in 0..g.int_in(1, 40) {
+        b.push(c)
+      }
+    } else if k == 1 {
+      for c in text[..g.int_in(1, 20)] {
+        b.push(c)
+      }
+    } else if k == 2 {
+      b.push(UInt8(0))
+      b.push(UInt8(255))
+    } else {
+      b.push(UInt8(g.int_in(0, 255)))
+    }
+  }
+  Bytes.from_list(b)[..n]
+}
+
+/// x's 64 bits, big endian.
+fn fv_be8(x: Int) -> Bytes {
+  var b: List[UInt8] = []
+  for i in 0..8 {
+    b.push(UInt8(x.shr_logical(56 - 8 * i) & 255))
+  }
+  Bytes.from_list(b)
+}
+
+test "std/fnv sums and updates as Go's hash/fnv" for g: testing.Gen {
+  testing.reference("fnv")
+  var n = g.int_in(0, 600)
+  if g.chance(4) {
+    n = g.int_in(0, 8)
+  }
+  let d = fv_data(g, n)
+  let s32 = sum32(d)
+  let s32a = sum32a(d)
+  let s64 = sum64(d)
+  let s64a = sum64a(d)
+  let s128 = sum128(d)
+  let s128a = sum128a(d)
+  g.expect("sums", d, "${s32} ${s32a} ${s64} ${s64a} ${s128.to_hex()} ${s128a.to_hex()}".bytes().to_hex())
+  let k = g.int_in(0, n)
+  let a = d[0..k]
+  let b = d[k..n]
+  expect(update32(sum32(a), b)) == s32
+  expect(update32a(sum32a(a), b)) == s32a
+  expect(update64(sum64(a), b)) == s64
+  expect(update64a(sum64a(a), b)) == s64a
+  expect(update128(sum128(a), b).to_hex()) == s128.to_hex()
+  expect(update128a(sum128a(a), b).to_hex()) == s128a.to_hex()
+  if g.chance(8) {
+    let start = g.pick(testing.hostile_ints() + [4294967295, 2147483648, 2147483647])
+    let st = fv_be8(g.pick(testing.hostile_uints())) + fv_be8(start)
+    let got = "${update32(start, d)} ${update32a(start, d)} ${update64(start, d)} ${update64a(start, d)} ${update128(st, d).to_hex()} ${update128a(st, d).to_hex()}"
+    g.expect("from", fv_be8(start) + st + d, got.bytes().to_hex())
+  }
+}

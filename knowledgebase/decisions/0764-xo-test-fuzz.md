@@ -549,6 +549,14 @@ long, with hostile values, and keeps what fails.
   Go test), and asks internal/goref/hpke (new) for Go's NewRecipient,
   both Opens, Export and NewPublicKey. Planted bugs (the nonce's sequence shift, the HKDF length limit one over, the one stage key schedule's info length, the ChaCha20 error text taken for AES-128, a long hybrid public key accepted, the info hash cut) failed it at cases 13, 8, 13, 4, 10 and 4 of 3,000.
   hpkefuzz_test.go (249 lines) is removed; it had no corpus.
+
+  Stage F, fnv (2026-11-24, task #816): std/fnv_test.xo (new) ports the
+  harness's generator (0 to 600 bytes, a quarter 0 to 8, from runs,
+  text and 0x00 0xff pairs; a split point; one case in eight a hostile
+  start and 128 bit state) and asks internal/goref/fnv (new) for the six
+  sums and Go's Write on each hash restored to the state; each update
+  from the split is checked against the sum. Planted bugs (the 128 bit prime's shift one short, FNV-1a's 64 bit step on 7 bit bytes, a 128 bit state read as 7 bit bytes, FNV-1's 32 bit step adding the byte, FNV-1's 128 bit step or-ing it, the high product's input losing its top bit) failed it at case 1 of 3,000 each.
+  fnvfuzz_test.go (283 lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -607,7 +615,7 @@ counts in its own row above):
 | cronfuzz | 41 | Go ref | oracle program cronoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | csvfuzz | 283 | Go ref | Go package encoding/csv | F (done) |
 | dnsfuzz | 728 | Go ref | Go package encoding/binary, net | H (peer) |
-| fnvfuzz | 283 | Go ref | Go package encoding, encoding/binary, hash | F |
+| fnvfuzz | 283 | Go ref | Go package encoding, encoding/binary, hash | F (done) |
 | giffuzz | 407 | Go ref | Go package image, image/color, image/gif | F |
 | grpcfuzz | 417 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpchealthfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |

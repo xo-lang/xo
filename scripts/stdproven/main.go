@@ -110,7 +110,7 @@ var harnesses = map[string][]harness{
 	"html":         {{"std/html_test.xo", ""}},
 	"grpcreflect":  {{"TestGrpcReflectFuzz", "XO_GRPCREFLECTFUZZ"}},
 	"grpchealth":   {{"TestGrpcHealthFuzz", "XO_GRPCHEALTHFUZZ"}},
-	"fnv":          {{"TestFnvFuzz", "XO_FNVFUZZ"}},
+	"fnv":          {{"std/fnv_test.xo", ""}},
 	"uuid":         {{"TestUuidFuzz", "XO_UUIDFUZZ"}},
 	"norm":         {{"TestNormFuzz", "XO_NORMFUZZ"}},
 	"idna":         {{"TestIdnaFuzz", "XO_IDNAFUZZ"}},
