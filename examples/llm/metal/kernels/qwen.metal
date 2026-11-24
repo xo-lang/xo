@@ -22,6 +22,30 @@ kernel void qwrms(device const float *x [[buffer(0)]], device const ushort *w [[
   float r = rsqrt(simd_sum(sq(v, H, t.x)) / float(H) + as_type<float>(p[1]));
   for (uint i = t.x * 4; i < H; i += 128) *(device packed_float4 *)(out + t.y * H + i) = packed_float4(ld4(v + i) * r * qwbf4(w + i));
 }
+// qwrms for one position as a threadgroup of 1,024 (qwrms is one SIMD
+// group walking H / 128 turns a lane: 15 us a run, a fifth of a token):
+// a thread 4 values; a lane's sum is made of its turns in qwrms's order
+// through threadgroup memory, so the scale is qwrms's. H at most 4,096.
+// p: H, eps
+kernel void qwrms1(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]],
+                   device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float d[1024];
+  threadgroup float rr[1];
+  uint H = p[0];
+  bool in = lid * 4 < H;
+  float4 v = in ? ld4(x + lid * 4) : float4(0);
+  d[lid] = dot(v, v);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid < 32) {
+    float s = 0;
+    for (uint i = lid; i * 4 < H; i += 32) s += d[i];
+    s = simd_sum(s);
+    if (lid == 0) rr[0] = rsqrt(s / float(H) + as_type<float>(p[1]));
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (in) *(device packed_float4 *)(out + lid * 4) = packed_float4(v * rr[0] * qwbf4(w + lid * 4));
+}
 // out[row] = W[row] . x, a SIMD group a row. p: k (x's width)
 kernel void qwlin(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
                   device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
@@ -143,17 +167,34 @@ kernel void qwsoft(device float *wt [[buffer(0)]], constant uint *p [[buffer(30)
 }
 // The 8 picked experts' gate and up rows on x: ff[j * I + r] =
 // silu(gate) * up, a SIMD group a row. An expert's weights are a slot of
-// qwen.xo's pool (the pool's part e_j, from word p[2 + j]): its gate's
-// words, up's, down's, then gate's scales and biases, up's, down's.
-// p: I, H, the 8 slots' first words
-kernel void qwxmlp8(device const uint *e0 [[buffer(0)]], device const uint *e1 [[buffer(1)]], device const uint *e2 [[buffer(2)]],
-                    device const uint *e3 [[buffer(3)]], device const uint *e4 [[buffer(4)]], device const uint *e5 [[buffer(5)]],
-                    device const uint *e6 [[buffer(6)]], device const uint *e7 [[buffer(7)]],
-                    device const float *x [[buffer(8)]], device float *ff [[buffer(9)]],
+// qwen.xo's pool: its gate's words, up's, down's, then gate's scales and
+// biases, up's, down's. The kernel finds the slot itself: tab holds
+// every expert place's slot (0xffffffff for none), the pool is up to 22
+// buffers (the shim binds 29 a kernel) of `per` slots each. A pick with no slot marks miss[layer] and
+// gives 0: qwen.xo then runs the token again a layer at a time, reading
+// the experts in. p: I, H, the picks' place, the layer's first place in
+// tab, per, a slot's words, the layer
+#define QW_POOL(n0) \
+  device const uint *c0 [[buffer(n0)]], device const uint *c1 [[buffer(n0 + 1)]], device const uint *c2 [[buffer(n0 + 2)]], \
+  device const uint *c3 [[buffer(n0 + 3)]], device const uint *c4 [[buffer(n0 + 4)]], device const uint *c5 [[buffer(n0 + 5)]], \
+  device const uint *c6 [[buffer(n0 + 6)]], device const uint *c7 [[buffer(n0 + 7)]], device const uint *c8 [[buffer(n0 + 8)]], \
+  device const uint *c9 [[buffer(n0 + 9)]], device const uint *c10 [[buffer(n0 + 10)]], device const uint *c11 [[buffer(n0 + 11)]], \
+  device const uint *c12 [[buffer(n0 + 12)]], device const uint *c13 [[buffer(n0 + 13)]], device const uint *c14 [[buffer(n0 + 14)]], \
+  device const uint *c15 [[buffer(n0 + 15)]], device const uint *c16 [[buffer(n0 + 16)]], device const uint *c17 [[buffer(n0 + 17)]], \
+  device const uint *c18 [[buffer(n0 + 18)]], device const uint *c19 [[buffer(n0 + 19)]], device const uint *c20 [[buffer(n0 + 20)]], \
+  device const uint *c21 [[buffer(n0 + 21)]]
+#define QW_POOLS {c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, c20, c21}
+kernel void qwxmlp8(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                    device const float *x [[buffer(24)]], device float *ff [[buffer(25)]], device uint *miss [[buffer(26)]],
                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], words = H / 8, grp = H / 64, j = t.y / I, row = t.y % I;
-  const device uint *es[8] = {e0, e1, e2, e3, e4, e5, e6, e7};
-  const device uint *wg = es[j] + p[2 + j];
+  uint slot = tab[p[3] + idx[p[2] + j]];
+  if (slot == 0xffffffffu) {
+    if (t.x == 0) { ff[t.y] = 0; if (row == 0) miss[p[6]] = 1; }
+    return;
+  }
+  const device uint *cs[22] = QW_POOLS;
+  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
   const device uint *wu = wg + I * words;
   const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
   const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
@@ -162,18 +203,20 @@ kernel void qwxmlp8(device const uint *e0 [[buffer(0)]], device const uint *e1 [
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
 }
 // out[g] = h[g] + sum over the 8 picked experts of wt[j] * (their down
-// row g . ff[j]), a SIMD group a row. p: H, I, the 8 slots' first words
-kernel void qwxdown8(device const uint *e0 [[buffer(0)]], device const uint *e1 [[buffer(1)]], device const uint *e2 [[buffer(2)]],
-                     device const uint *e3 [[buffer(3)]], device const uint *e4 [[buffer(4)]], device const uint *e5 [[buffer(5)]],
-                     device const uint *e6 [[buffer(6)]], device const uint *e7 [[buffer(7)]],
-                     device const float *ff [[buffer(8)]], device const float *wt [[buffer(9)]],
-                     device const float *h [[buffer(10)]], device float *out [[buffer(11)]],
+// row g . ff[j]), a SIMD group a row; a pick with no slot adds nothing
+// (qwxmlp8 has marked it). p: H, I, the picks' place, the layer's first
+// place in tab, per, a slot's words
+kernel void qwxdown8(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
+                     device const float *h [[buffer(26)]], device float *out [[buffer(27)]],
                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint H = p[0], I = p[1], words = I / 8, grp = I / 64, gw = H / 8, gg = H / 64;
-  const device uint *es[8] = {e0, e1, e2, e3, e4, e5, e6, e7};
+  const device uint *cs[22] = QW_POOLS;
   float acc = 0;
   for (uint j = 0; j < 8; j++) {
-    const device uint *w = es[j] + p[2 + j] + 2 * I * gw;
+    uint slot = tab[p[3] + idx[p[2] + j]];
+    if (slot == 0xffffffffu) continue;
+    const device uint *w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
     const device ushort *s = (const device ushort *)(w + H * words) + 4 * I * gg;
     const device ushort *b = s + H * grp;
     acc += wt[j] * qdot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);

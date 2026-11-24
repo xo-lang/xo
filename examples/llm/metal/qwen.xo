@@ -16,6 +16,7 @@ const K_QWEN: Str = embed("kernels/qwen.metal")
 struct QwKernels {
   emb: Int
   rms: Int
+  rms1: Int
   lin: Int
   qk: Int
   vals: Int
@@ -94,6 +95,23 @@ struct Qw {
   // slot's place; a full pool gives up the least lately used of a few
   // slots looked at (never one of the layer being run).
   pools: List[Int]
+  // the pool's buffers as the kernels take them (22: the first again
+  // for those there are not), every expert place's slot for the GPU
+  // (tab, 0xffffffff for none), a layer's flag for a pick with none
+  pool24: List[Int]
+  tab: Int
+  miss: Int
+  // whether the last token found every pick in the pool: the next is
+  // then run with no commit a layer, and again a layer at a time only
+  // if a pick had no slot after all
+  sure: Bool
+  // (tokens a layer at a time that read nothing, in a row, and how many
+  // of them it takes to try one batch again: doubled each time a one
+  // batch token had to be run again, 2 to 64)
+  calm: Int
+  need: Int
+  fast_tokens: Int
+  redone: Int
   per: Int
   slots: Int
   used: Int
@@ -195,6 +213,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
   let ks = QwKernels{
     emb: mk_kernel(src, "qwemb")?,
     rms: mk_kernel(src, "qwrms")?,
+    rms1: mk_kernel(src, "qwrms1")?,
     lin: mk_kernel(src, "qwlin")?,
     qk: mk_kernel(src, "qwqk")?,
     vals: mk_kernel(src, "qwvals")?,
@@ -248,6 +267,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
   }
   // (a buffer of at most 4 GB of slots: a slot's first word fits 32 bits)
   let per = 4000000000 / xbytes
+  if (slots + per - 1) / per > 22 {
+    return Err("the experts' pool: more than 22 buffers of 4 GB")
+  }
   var pools: List[Int] = []
   var left = slots
   while left > 0 {
@@ -269,6 +291,16 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
   for _i in 0..slots {
     owner.push(-1)
   }
+  var pool24: List[Int] = []
+  for i in 0..22 {
+    pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
+  }
+  let tab = scratch(all)?
+  var none4 = BytesBuilder.with_capacity(all * 4)
+  for _i in 0..all {
+    none4.write_le(4294967295, 4)
+  }
+  mg.xg_write_at(tab, 0, none4.freeze())
   Ok(Qw{
     hidden: h,
     heads: heads,
@@ -305,6 +337,14 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     ff: scratch(top_k * inter)?,
     logits: scratch(vocab)?,
     pools: pools,
+    pool24: pool24,
+    tab: tab,
+    miss: scratch(n)?,
+    sure: false,
+    calm: 0,
+    need: 2,
+    fast_tokens: 0,
+    redone: 0,
     per: per,
     slots: slots,
     used: 0,
@@ -356,10 +396,16 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
       return -1
     }
     m.xslot[m.owner[slot]] = -1
+    var gone = BytesBuilder.with_capacity(4)
+    gone.write_le(4294967295, 4)
+    mg.xg_write_at(m.tab, m.owner[slot] * 4, gone.freeze())
     m.evicted = m.evicted + 1
   }
   m.owner[slot] = place
   m.xslot[place] = slot
+  var here = BytesBuilder.with_capacity(4)
+  here.write_le(slot, 4)
+  mg.xg_write_at(m.tab, place * 4, here.freeze())
   m.made = m.made + 1
   let ly = m.layers[li]
   let pb = m.pools[slot / m.per]
@@ -372,13 +418,69 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
 }
 
 // One token at position pos (the cache holds pos positions): the most
-// likely next token, or -1 (the text in xg_last_error). The batch is
-// committed after each layer's router, whose picks say which experts'
-// buffers the layer needs.
+// likely next token, or -1 (the text in xg_last_error). When the last
+// token found every pick in the pool this one is one batch (run(false));
+// a pick with no slot after all, or a token after one that read experts
+// in, is run a layer at a time (run(true)): the batch committed after
+// each layer's router, the picks read, the experts they lack read in.
 fn (var m: Qw) step(id: Int, pos: Int) -> Int {
   if pos >= m.max_pos {
     return -1
   }
+  m.tick = m.tick + 1
+  if m.sure {
+    let t = m.run(id, pos, false)
+    if t != -2 {
+      m.fast_tokens = m.fast_tokens + 1
+      return t
+    }
+    m.redone = m.redone + 1
+    m.sure = false
+    m.calm = 0
+    m.need = if m.need < 64 { m.need * 2 } else { 64 }
+  }
+  let before = m.made
+  let t = m.run(id, pos, true)
+  m.calm = if m.made == before { m.calm + 1 } else { 0 }
+  m.sure = m.calm >= m.need
+  t
+}
+
+// Every expert read into the pool (a pool with a slot for each: a model
+// that fits): no pick misses afterwards and every token is one batch.
+// False on a failed read.
+fn (var m: Qw) preload() -> Bool {
+  if m.slots < m.layers.len() * m.experts {
+    return false
+  }
+  for li in 0..m.layers.len() {
+    for e in 0..m.experts {
+      if m.expert(li, e) < 0 {
+        return false
+      }
+    }
+    if mg.xg_fread_run() < 0 {
+      return false
+    }
+  }
+  m.hits = 0
+  m.sure = true
+  true
+}
+
+// One position's RMSNorm: the threadgroup form where the width allows.
+fn (m: Qw) norm1(x: Int, w: Int, out: Int) {
+  if m.hidden <= 4096 {
+    let _r = mg.xg_add(m.ks.rms1, view_of([x, w, out]), 1024, 1, 1024, view_of([u(m.hidden), fbits(m.eps)]))
+  } else {
+    run(m.ks.rms, [x, w, out], 1, [u(m.hidden), fbits(m.eps)])
+  }
+}
+
+// step's token: `sync` for a layer at a time. -2 when a pick had no slot
+// (sync false only: nothing is kept of the token but its cache rows,
+// which the next run writes again).
+fn (var m: Qw) run(id: Int, pos: Int, sync: Bool) -> Int {
   let ks = m.ks
   let h = m.hidden
   let hd = m.hd
@@ -387,13 +489,19 @@ fn (var m: Qw) step(id: Int, pos: Int) -> Int {
   let eps = fbits(m.eps)
   let held = pos + 1
   let none: List[UInt32] = []
-  m.tick = m.tick + 1
+  if !sync {
+    var zero = BytesBuilder.with_capacity(m.layers.len() * 4)
+    for _i in 0..m.layers.len() {
+      zero.write_le(0, 4)
+    }
+    mg.xg_write_at(m.miss, 0, zero.freeze())
+  }
   mg.xg_begin()
   run_plain(ks.emb, [m.emb.w, m.emb.s, m.emb.b, m.x], h, [u(h), u(id)])
   for li in 0..m.layers.len() {
     let ly = m.layers[li]
     let at = u(li * m.top_k)
-    run(ks.rms, [m.x, ly.n1, m.xn], 1, [u(h), eps])
+    m.norm1(m.x, ly.n1, m.xn)
     run(ks.lin, [ly.q.w, ly.q.s, ly.q.b, m.xn, m.qraw], qw, [u(h)])
     run(ks.lin, [ly.k.w, ly.k.s, ly.k.b, m.xn, m.kraw], kw, [u(h)])
     run(ks.lin, [ly.v.w, ly.v.s, ly.v.b, m.xn, m.vraw], kw, [u(h)])
@@ -404,37 +512,49 @@ fn (var m: Qw) step(id: Int, pos: Int) -> Int {
     run(ks.attend, [m.sc, ly.values, m.att], qw / 8, attn)
     run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o], h, [u(qw)])
     run_plain(ks.add, [m.x, m.o, m.h], h, none)
-    run(ks.rms, [m.h, ly.n2, m.hn], 1, [u(h), eps])
+    m.norm1(m.h, ly.n2, m.hn)
     run(ks.lin, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc], m.experts, [u(h)])
     run(ks.rank, [m.rsc, m.sel_i, m.sel_w], m.experts, [u(m.experts), u(m.top_k), at])
     run(ks.soft, [m.sel_w], 1, [u(m.top_k)])
-    if mg.xg_commit() < 0 {
-      return -1
-    }
-    let pv = mg.xg_read(m.sel_i).view[UInt32]()
-    var eb: List[Int] = []
-    var ps: List[UInt32] = [u(m.inter), u(h)]
-    var pd: List[UInt32] = [u(h), u(m.inter)]
-    for j in 0..m.top_k {
-      let slot = m.expert(li, Int(pv[li * m.top_k + j]))
-      if slot < 0 {
+    if sync {
+      if mg.xg_commit() < 0 {
         return -1
       }
-      eb.push(m.pools[slot / m.per])
-      ps.push(u((slot % m.per) * (m.xbytes / 4)))
-      pd.push(u((slot % m.per) * (m.xbytes / 4)))
+      let pv = mg.xg_read(m.sel_i).view[UInt32]()
+      for j in 0..m.top_k {
+        if m.expert(li, Int(pv[li * m.top_k + j])) < 0 {
+          return -1
+        }
+      }
+      if mg.xg_fread_run() < 0 {
+        return -1
+      }
+      mg.xg_begin()
     }
-    if mg.xg_fread_run() < 0 {
-      return -1
-    }
-    mg.xg_begin()
-    run(ks.xmlp, eb + [m.hn, m.ff], m.top_k * m.inter, ps)
-    run(ks.xdown, eb + [m.ff, m.sel_w, m.h, m.x], h, pd)
+    let xp = [u(m.inter), u(h), at, u(li * m.experts), u(m.per), u(m.xbytes / 4), u(li)]
+    run(ks.xmlp, m.pool24 + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
+    run(ks.xdown, m.pool24 + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.per), u(m.xbytes / 4)])
   }
-  run(ks.rms, [m.x, m.norm, m.xn], 1, [u(h), eps])
+  m.norm1(m.x, m.norm, m.xn)
   run(ks.lin, [m.head.w, m.head.s, m.head.b, m.xn, m.logits], m.vocab, [u(h)])
   if mg.xg_commit() < 0 {
     return -1
+  }
+  if !sync {
+    let mv = mg.xg_read(m.miss).view[UInt32]()
+    for li in 0..m.layers.len() {
+      if Int(mv[li]) != 0 {
+        return -2
+      }
+    }
+    // (every pick had its slot: they count as used)
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    for li in 0..m.layers.len() {
+      for j in 0..m.top_k {
+        m.xuse[li * m.experts + Int(pv[li * m.top_k + j])] = m.tick
+      }
+    }
+    m.hits = m.hits + m.layers.len() * m.top_k
   }
   let lv = mg.xg_read(m.logits).view[Float32]()
   var best = 0
@@ -456,6 +576,16 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
   var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0)?
+  // (a pool that holds every expert is filled before the prompt;
+  // XO_QWEN_PRELOAD=0 for by need there too)
+  var pre_ms = 0
+  if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
+    let tp = os.clock.now()
+    if !m.preload() {
+      return Err("preload: ${mg.xg_last_error()}")
+    }
+    pre_ms = os.clock.since(tp).millis()
+  }
   // XO_QWEN_SPIN=1: a commit watched until done in place of slept on
   // (the step commits a layer)
   if os.env.get("XO_QWEN_SPIN").is_some() {
@@ -554,6 +684,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     let _o = mg.xg_prof(0)
   }
   os.stdio.println("load ${load_ms} ms, ${m.bytes / 1048576} MB of weights mapped; prompt ${ids.len()} tokens in ${prompt_ms} ms, ${made} tokens at ${if gen_us > 0 { Float(made) * 1000000.0 / Float(gen_us) } else { 0.0 }:.1f} tok/s (the slowest ${slowest} us)")
+  os.stdio.println("tokens: ${m.fast_tokens} in one batch, ${m.redone} more tried so and run again a layer at a time; every expert read in before the prompt in ${pre_ms} ms")
   os.stdio.println("experts: ${m.hits} picks found in the pool, ${m.made} read in (${m.made * (m.xbytes / 1024) / 1024} MB), ${m.evicted} given up; the pool ${m.slots} slots of ${m.xbytes / 1024} KB (${m.slots * (m.xbytes / 1024) / 1024} MB) for ${m.experts * m.layers.len()} experts")
   os.stdio.println("OUT ${out}")
   Ok(())
