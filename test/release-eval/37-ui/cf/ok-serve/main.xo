@@ -1,0 +1,28 @@
+// EXPECT: OK
+// Control: serve (with_server) may read and write a server field.
+use std/ui
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+fn serve(m: M, e: E) -> M uses server {
+  m with {key: m.key + "x"}
+}
+
+fn main() {
+  let _a = ui.app(M{n: 0}, upd, vw).with_server(serve)
+}

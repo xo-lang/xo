@@ -315,6 +315,11 @@ and runs `gh release create`. The order:
    e0f436271, a testdata fix made off main, so xotool refused the 0.44.0
    seed and a clean Mac fell back to 0.43.0, which cannot build main;
    gotchas/off-main-release-seed-skipped.md);
+1a. the release evaluation on the version commit (decision 0769 item 3,
+   task #875): `OFFGATE_AGENT=NAME OFF_MAX_MIN=240 HEAVYD_STALL_MIN=60
+   ~/xo-lead/agents/offload-gate.sh WORKTREE releaseeval` on host 2
+   (release-eval.md); a FAIL line that is a High or security bug holds
+   the tag, and the lead records the summary in OWNER-TAG.md;
 2. tag `vX.Y.Z`;
 3. `publish.sh prepare`;
 3a. on the Mac, in the version commit's tree with its bin/xo:

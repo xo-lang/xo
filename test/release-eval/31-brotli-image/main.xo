@@ -1,0 +1,459 @@
+// std/brotli (spec/std.md 87), std/png (48), std/jpeg (49), std/gif (76)
+// and std/image (75) against Go (compare/):
+//   brimg file CASES FIRST LAST OUT  answer cases FIRST..LAST of CASES (`ID
+//                                    KIND args`) as `ID answer`, the lines
+//                                    compare/ writes to expect.txt; encode
+//                                    cases also write their output to OUT/ID
+//   brimg bomb KIND FILE [MAX]       one bomb file (run.sh times it)
+//   brimg serve PORT                 an HTTP server with brotli.responses()
+//                                    inside http.gzip_responses()
+// compare/main.go describes the answers.
+use std/brotli
+use std/crypto
+use std/gif
+use std/http
+use std/image
+use std/jpeg
+use std/png
+
+fn sh(b: Bytes) -> Str {
+  crypto.sha256(b).to_hex()[0..16]
+}
+
+fn int(s: Str) -> Int {
+  Int.parse(s) ?? fault("not an Int: ${s}")
+}
+
+fn hex8(v: Int) -> Str {
+  let s = "00000000${v.to_str_base(16)}"
+  s[s.len() - 8..s.len()]
+}
+
+fn pal_text(p: List[Int]) -> Str {
+  p.map(fn(v) { hex8(v) }).join(",")
+}
+
+fn pal_hash(p: List[Int]) -> Str {
+  if p.is_empty() { "-" } else { sh(pal_text(p).bytes()) }
+}
+
+fn ints(xs: List[Int]) -> Str {
+  if xs.is_empty() { "-" } else { xs.map(fn(x) { "${x}" }).join(",") }
+}
+
+fn concat(parts: List[Bytes]) -> Bytes {
+  var b = BytesBuilder.new()
+  for p in parts {
+    b.write(p)
+  }
+  b.freeze()
+}
+
+// ---- brotli
+
+fn benc(data: Bytes, q: Int, w: Int) -> Bytes {
+  brotli.encode(data, q, w)
+}
+
+/// Write/Flush/Close as ops say (`wN` the next N bytes, `f` flush); the
+/// SHA of the output so far at each flush, then the whole output.
+fn bstream(data: Bytes, q: Int, w: Int, ops: Str) -> (Str, Bytes) {
+  var c = brotli.compressor(q, w)
+  var parts: List[Bytes] = []
+  var flushes: List[Str] = []
+  var pos = 0
+  for op in ops.split(",") {
+    if op == "f" {
+      parts.push(c.flush())
+      flushes.push(sh(concat(parts)))
+    } else {
+      let n = int(op[1..op.len()])
+      parts.push(c.write(data[pos..pos + n]))
+      pos += n
+    }
+  }
+  parts.push(c.finish())
+  let fl = if flushes.is_empty() { "-" } else { flushes.join(",") }
+  (fl, concat(parts))
+}
+
+fn bdec(data: Bytes, max: Int) -> Str {
+  match brotli.decode(data, max) {
+    Ok(out) => "OK ${sh(out)} ${out.len()}"
+    Err(e) => "E ${e}"
+  }
+}
+
+fn bpieces(data: Bytes, max: Int, sizes: List[Int]) -> Str {
+  var z = brotli.decompressor(max)
+  var parts: List[Bytes] = []
+  var pos = 0
+  var k = 0
+  while pos < data.len() {
+    let n = sizes[k % sizes.len()].min(data.len() - pos)
+    k += 1
+    match z.write(data[pos..pos + n]) {
+      Ok(out) => parts.push(out)
+      Err(e) => return "E ${e}"
+    }
+    pos += n
+  }
+  match z.finish() {
+    Ok(out) => parts.push(out)
+    Err(e) => return "E ${e}"
+  }
+  let all = concat(parts)
+  "OK ${sh(all)} ${all.len()}"
+}
+
+// ---- images
+
+fn png_answer(data: Bytes) -> Str {
+  let a = match png.decode(data) {
+    Ok(m) => "OK ${m.model} ${m.width} ${m.height} ${sh(m.pix)} ${pal_hash(m.palette)}"
+    Err(e) => "E ${e}"
+  }
+  let c = match png.decode_config(data) {
+    Ok(cf) => "C ${cf.model} ${cf.width} ${cf.height}"
+    Err(e) => "CE ${e}"
+  }
+  "${a} | ${c}"
+}
+
+fn jpeg_answer(data: Bytes) -> Str {
+  let a = match jpeg.decode(data) {
+    Ok(m) => "OK ${m.model} ${m.subsample} ${m.width} ${m.height} ${sh(m.pix)} ${sh(m.y)} ${sh(m.cb)} ${sh(m.cr)} ${sh(m.to_rgba())}"
+    Err(e) => "E ${e}"
+  }
+  let c = match jpeg.decode_config(data) {
+    Ok(cf) => "C ${cf.model} ${cf.width} ${cf.height}"
+    Err(e) => "CE ${e}"
+  }
+  "${a} | ${c}"
+}
+
+/// A frame's pixels with tight rows.
+fn tight(m: image.Image) -> Bytes {
+  if m.stride == 0 || m.stride == m.width {
+    return m.pix[0..m.width * m.height]
+  }
+  var b = BytesBuilder.new()
+  for y in 0..m.height {
+    b.write(m.pix[y * m.stride..y * m.stride + m.width])
+  }
+  b.freeze()
+}
+
+fn frame_text(m: image.Image) -> Str {
+  "${m.min_x},${m.min_y},${m.width},${m.height},${pal_hash(m.palette)},${sh(tight(m))}"
+}
+
+fn gif_answer(data: Bytes) -> Str {
+  let a = match gif.decode_all(data) {
+    Ok(g) => {
+      let fr = g.frames.map(fn(m) { frame_text(m) }).join(" ")
+      "OK ${g.frames.len()} ${g.width} ${g.height} ${g.background_index} ${g.loop_count} ${pal_hash(g.palette)} ${ints(g.delay)} ${ints(g.disposal)} ${fr}"
+    }
+    Err(e) => "E ${e}"
+  }
+  let d = match gif.decode(data) {
+    Ok(m) => "D ${frame_text(m)}"
+    Err(e) => "DE ${e}"
+  }
+  let c = match gif.decode_config(data) {
+    Ok(cf) => "C ${cf.width} ${cf.height} ${pal_hash(cf.palette)}"
+    Err(e) => "CE ${e}"
+  }
+  "${a} | ${d} | ${c}"
+}
+
+// ---- raw records (compare/enc.go): a header line, then its blobs
+
+struct Rec {
+  f: Map[Str, Str]
+  blobs: List[Bytes]
+}
+
+fn records(data: Bytes) -> List[Rec] {
+  var out: List[Rec] = []
+  var pos = 0
+  while pos < data.len() {
+    let nl = data[pos..data.len()].find(b"\n") ?? fault("no header line")
+    let head = data[pos..pos + nl].to_str() ?? fault("header not UTF-8")
+    pos += nl + 1
+    var f: Map[Str, Str] = {}
+    for kv in head.split(" ") {
+      let p = kv.split_n("=", 2)
+      f[p[0]] = p[1]
+    }
+    var blobs: List[Bytes] = []
+    let lens = f.get("lens") ?? "-"
+    if lens != "-" {
+      for l in lens.split(",") {
+        let n = int(l)
+        blobs.push(data[pos..pos + n])
+        pos += n
+      }
+    }
+    out.push(Rec{f: f, blobs: blobs})
+  }
+  out
+}
+
+fn field(r: Rec, k: Str) -> Str {
+  r.f.get(k) ?? fault("no field ${k}")
+}
+
+fn pal_of(s: Str) -> List[Int] {
+  if s == "-" { [] } else { s.split(",").map(fn(h) { Int.parse_base(h, 16) ?? fault("bad palette entry ${h}") }) }
+}
+
+fn list_of(s: Str) -> List[Int] {
+  if s == "-" { [] } else { s.split(",").map(fn(x) { int(x) }) }
+}
+
+fn png_model(s: Str) -> png.Model {
+  match s {
+    "Gray" => png.Model.Gray
+    "Gray16" => png.Model.Gray16
+    "Paletted" => png.Model.Paletted
+    "RGBA" => png.Model.RGBA
+    "NRGBA" => png.Model.NRGBA
+    "RGBA64" => png.Model.RGBA64
+    "NRGBA64" => png.Model.NRGBA64
+    _ => fault("png model ${s}")
+  }
+}
+
+fn image_model(s: Str) -> image.Model {
+  match s {
+    "Gray" => image.Model.Gray
+    "Gray16" => image.Model.Gray16
+    "Paletted" => image.Model.Paletted
+    "RGBA" => image.Model.RGBA
+    "NRGBA" => image.Model.NRGBA
+    "RGBA64" => image.Model.RGBA64
+    "NRGBA64" => image.Model.NRGBA64
+    "CMYK" => image.Model.CMYK
+    _ => fault("image model ${s}")
+  }
+}
+
+fn jpeg_sub(s: Str) -> jpeg.Subsample {
+  match s {
+    "S444" => jpeg.Subsample.S444
+    "S440" => jpeg.Subsample.S440
+    "S422" => jpeg.Subsample.S422
+    "S420" => jpeg.Subsample.S420
+    "S411" => jpeg.Subsample.S411
+    "S410" => jpeg.Subsample.S410
+    _ => fault("subsample ${s}")
+  }
+}
+
+fn png_image(r: Rec) -> png.Image {
+  png.Image{width: int(field(r, "w")), height: int(field(r, "h")), model: png_model(field(r, "model")), pix: r.blobs[0], palette: pal_of(field(r, "pal"))}
+}
+
+fn jpeg_image(r: Rec) -> jpeg.Image {
+  let w = int(field(r, "w"))
+  let h = int(field(r, "h"))
+  match field(r, "model") {
+    "YCbCr" => jpeg.Image{width: w, height: h, model: jpeg.Model.YCbCr, subsample: jpeg_sub(field(r, "sub")), y: r.blobs[1], cb: r.blobs[2], cr: r.blobs[3]}
+    "Gray" => jpeg.Image{width: w, height: h, model: jpeg.Model.Gray, pix: r.blobs[0]}
+    "RGBA" => jpeg.Image{width: w, height: h, model: jpeg.Model.RGBA, pix: r.blobs[0]}
+    "CMYK" => jpeg.Image{width: w, height: h, model: jpeg.Model.CMYK, pix: r.blobs[0]}
+    m => fault("jpeg model ${m}")
+  }
+}
+
+fn std_image(r: Rec) -> image.Image {
+  image.Image{
+    width: int(field(r, "w")),
+    height: int(field(r, "h")),
+    model: image_model(field(r, "model")),
+    pix: r.blobs[0],
+    palette: pal_of(field(r, "pal")),
+    min_x: int(field(r, "minx")),
+    min_y: int(field(r, "miny")),
+  }
+}
+
+fn gif_of(recs: List[Rec]) -> gif.Gif {
+  let h = recs[0]
+  gif.Gif{
+    frames: recs[1..recs.len()].map(fn(r) { std_image(r) }),
+    delay: list_of(field(h, "delay")),
+    disposal: list_of(field(h, "disp")),
+    loop_count: int(field(h, "loop")),
+    width: int(field(h, "w")),
+    height: int(field(h, "h")),
+    palette: pal_of(field(h, "pal")),
+    background_index: int(field(h, "bg")),
+  }
+}
+
+fn png_level(s: Str) -> png.Compression {
+  match s {
+    "Default" => png.Compression.Default
+    "None" => png.Compression.None
+    "Speed" => png.Compression.Speed
+    "Best" => png.Compression.Best
+    _ => fault("level ${s}")
+  }
+}
+
+// ---- cases
+
+fn answer(os: Os, out_dir: Str, id: Str, kind: Str, args: List[Str]) -> Str ! {
+  let put = fn(b: Bytes) -> Str ! uses fs.write {
+    os.fs.write("${out_dir}/${id}", b)?
+    "${sh(b)} ${b.len()}"
+  }
+  let enc_answer = fn(r: Result[Bytes, Str]) -> Str ! uses fs.write {
+    match r {
+      Ok(b) => "OK ${put(b)?}"
+      Err(e) => "E ${e}"
+    }
+  }
+  match kind {
+    "benc" => put(benc(os.fs.read(args[0])?, int(args[1]), int(args[2])))
+    "bstream" => {
+      let (fl, out) = bstream(os.fs.read(args[0])?, int(args[1]), int(args[2]), args[3])
+      Ok("${fl} ${put(out)?}")
+    }
+    "bdec" => Ok(bdec(os.fs.read(args[0])?, int(args[1])))
+    "bpieces" => Ok(bpieces(os.fs.read(args[0])?, int(args[1]), list_of(args[2])))
+    "png" => Ok(png_answer(os.fs.read(args[0])?))
+    "jpeg" => Ok(jpeg_answer(os.fs.read(args[0])?))
+    "gif" => Ok(gif_answer(os.fs.read(args[0])?))
+    "pngenc" => {
+      let r = records(os.fs.read(args[0])?)
+      enc_answer(png.encode(png_image(r[0]), png_level(args[1])).map_err(fn(e) { "${e}" }))
+    }
+    "jpegenc" => {
+      let r = records(os.fs.read(args[0])?)
+      enc_answer(jpeg.encode(jpeg_image(r[0]), int(args[1])).map_err(fn(e) { "${e}" }))
+    }
+    "gifenc" => {
+      let r = records(os.fs.read(args[0])?)
+      enc_answer(gif.encode(std_image(r[0]), int(args[1])).map_err(fn(e) { "${e}" }))
+    }
+    "gifall" => {
+      let r = records(os.fs.read(args[0])?)
+      enc_answer(gif.encode_all(gif_of(r)).map_err(fn(e) { "${e}" }))
+    }
+    _ => fault("unknown kind ${kind}")
+  }
+}
+
+fn file(os: Os, cases: Str, first: Int, last: Int, out_dir: Str) ! {
+  let lines = (os.fs.read(cases)?.to_str() ?? fault("cases not UTF-8")).lines()
+  for i in first - 1..last {
+    let p = lines[i].split(" ")
+    let a = answer(os, out_dir, p[0], p[1], p[2..p.len()])?
+    os.stdio.println("${p[0]} ${a}")
+  }
+}
+
+// ---- bombs
+
+fn bomb(os: Os, kind: Str, path: Str, max: Int) ! {
+  let data = os.fs.read(path)?
+  let line = match kind {
+    "brdec" => match brotli.decode(data, max) {
+      Ok(out) => "OK ${out.len()}"
+      Err(e) => "E ${e}"
+    }
+    "brstream" => {
+      // 64 KiB writes, the output counted and dropped
+      var z = brotli.decompressor(max)
+      var n = 0
+      var pos = 0
+      var err = ""
+      while pos < data.len() && err.is_empty() {
+        let k = (data.len() - pos).min(65536)
+        match z.write(data[pos..pos + k]) {
+          Ok(out) => n += out.len()
+          Err(e) => err = "E ${e}"
+        }
+        pos += k
+      }
+      if err.is_empty() {
+        match z.finish() {
+          Ok(out) => "OK ${n + out.len()}"
+          Err(e) => "E ${e}"
+        }
+      } else {
+        err
+      }
+    }
+    "png" => match png.decode(data, max) {
+      Ok(m) => "OK ${m.width} ${m.height}"
+      Err(e) => "E ${e}"
+    }
+    "pngcfg" => match png.decode_config(data) {
+      Ok(m) => "OK ${m.width} ${m.height}"
+      Err(e) => "E ${e}"
+    }
+    "jpeg" => match jpeg.decode(data, max) {
+      Ok(m) => "OK ${m.width} ${m.height}"
+      Err(e) => "E ${e}"
+    }
+    "gif" => match gif.decode(data, max) {
+      Ok(m) => "OK ${m.width} ${m.height}"
+      Err(e) => "E ${e}"
+    }
+    "gifall" => match gif.decode_all(data, max) {
+      Ok(g) => "OK ${g.width} ${g.height}"
+      Err(e) => "E ${e}"
+    }
+    _ => fault("unknown bomb kind ${kind}")
+  }
+  os.stdio.println(line)
+}
+
+// ---- HTTP
+
+fn http_text() -> Str {
+  var b = StrBuilder.new()
+  for i in 0..3000 {
+    b.write("line ${i}: the quick brown fox jumps over the lazy dog\n")
+  }
+  b.freeze()
+}
+
+fn serve(os: Os, port: Int) ! {
+  let text = http_text()
+  var r = http.router()
+  r.handle("GET /text", fn(req) { http.text(200, text) })
+  r.handle("GET /small", fn(req) { http.text(200, "x".repeat(100)) })
+  r.handle("GET /png", fn(req) { http.text(200, "p".repeat(5000)).with_header("Content-Type", "image/png") })
+  r.handle("GET /encoded", fn(req) { http.text(200, "e".repeat(5000)).with_header("Content-Encoding", "x-custom") })
+  r.handle("GET /etag", fn(req) { http.text(200, text).with_header("ETag", "\"v1\"") })
+  r.handle("GET /notype", fn(req) { http.text(200, "<html>${"y".repeat(5000)}").without_header("Content-Type") })
+  let clock = os.clock
+  r.handle("GET /stream", fn(req) {
+    http.stream(200, fn(w) {
+      w.write("part one. ".repeat(500).bytes())?
+      w.flush()?
+      clock.sleep(Duration.from_millis(600))
+      w.write("part two! ".repeat(500).bytes())?
+    }).with_header("Content-Type", "text/plain; charset=utf-8")
+  })
+  r.wrap(http.gzip_responses())
+  r.wrap(brotli.responses())
+  let s = http.server(os.net.listen("127.0.0.1:${port}")?, r)
+  os.stdio.println("serving on ${port}")
+  s.serve()?
+}
+
+fn main(os: Os) ! {
+  let a = os.env.args()
+  match a[0] {
+    "file" => file(os, a[1], int(a[2]), int(a[3]), a[4])?
+    "bomb" => bomb(os, a[1], a[2], if a.len() > 3 { int(a[3]) } else { 100000000 })?
+    "serve" => serve(os, int(a[1]))?
+    _ => fault("usage: brimg file|bomb|serve ...")
+  }
+}

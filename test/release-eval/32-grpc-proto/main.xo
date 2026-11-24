@@ -1,0 +1,678 @@
+// std/grpc, std/grpchealth, std/grpcreflect (spec/std.md 68, 89, 90) and the
+// protobuf codecs (65, 72-74) against grpc-go and protobuf-go (compare/):
+//   grpctest serve tcp|tls|unix ADDR CERTDIR DESCDIR   the Interop service of
+//        proto/interop.proto (stubs from `xo proto gen`, interop.xo), health
+//        and reflection; prints the address
+//   grpctest client tcp|tls|unix ADDR CERTDIR TAG      the scenarios, one line
+//        each, as compare/'s `client` prints them
+//   grpctest proto CASES DESCDIR [FIRST LAST]          the protobuf cases
+//        (proto.xo)
+use std/crypto
+use std/grpc
+use std/grpchealth
+use std/grpcreflect
+use std/http
+use std/protobuf
+use std/protodesc
+use std/protoparse
+
+// ---- shared helpers
+
+/// Go's %q of the bytes, simplified alike on both sides: printable ASCII
+/// as is, every other byte \xNN.
+fn qb(b: Bytes) -> Str {
+  var out = StrBuilder.new()
+  out.write("\"")
+  for c in b {
+    let n = Int(c)
+    if n == 34 || n == 92 {
+      out.write("\\")
+      out.write(Bytes.from_list([UInt8(n)]).to_str() ?? "?")
+    } else if n >= 32 && n < 127 {
+      out.write(Bytes.from_list([UInt8(n)]).to_str() ?? "?")
+    } else {
+      out.write("\\x")
+      let h = n.to_str_base(16)
+      if h.len() < 2 {
+        out.write("0")
+      }
+      out.write(h)
+    }
+  }
+  out.write("\"")
+  out.freeze()
+}
+
+fn q(s: Str) -> Str { qb(s.bytes()) }
+
+fn sum8(b: Bytes) -> Str { crypto.sha256(b)[0..4].to_hex() }
+
+fn show(e: grpc.Status) -> Str {
+  let d = if e.details.is_empty() { "-" } else { e.details.to_hex() }
+  "err ${e.code.number()} ${q(e.message)} details=${d}"
+}
+
+fn show_md(md: Map[Str, Str]) -> Str {
+  var parts: List[Str] = []
+  for k in md.keys().sort() {
+    if !k.starts_with("x-") {
+      continue
+    }
+    let v = md.get(k) ?? ""
+    if k.ends_with("-bin") {
+      // several values of a -bin key come joined with ",", each base64
+      let vs = v.split(",").map(fn(p) { (grpc.bin_decode(p.trim()) ?? b"?").to_hex() })
+      parts.push("${k}=${vs.join("")}")
+    } else {
+      parts.push("${k}=${v}")
+    }
+  }
+  "[${parts.join(" ")}]"
+}
+
+// ---- the server
+
+struct St {
+  ended: Mutex[Map[Str, Str]]
+  flaky: Mutex[Map[Str, Int]]
+}
+
+fn (s: St) mark(k: Str, v: Str) {
+  s.ended.with(fn(var m) {
+    if m.get(k) == None {
+      m.put(k, v)
+    }
+  })
+}
+
+fn status_of(r: Req) -> grpc.Status {
+  let code = grpc.code_from(r.n) ?? grpc.Code.Unknown
+  var d = b""
+  if !r.details.is_empty() {
+    // google.rpc.Status{code, message, details: [Any{type_url, value}]}
+    var any = protobuf.append_tag(b"", 1, 2)
+    any = protobuf.append_bytes(any, "type.googleapis.com/interop.Inner".bytes())
+    any = protobuf.append_tag(any, 2, 2)
+    any = protobuf.append_bytes(any, r.details)
+    d = protobuf.append_tag(d, 1, 0)
+    d = protobuf.append_varint(d, UInt64(r.n))
+    if !r.msg.is_empty() {
+      d = protobuf.append_tag(d, 2, 2)
+      d = protobuf.append_bytes(d, r.msg.bytes())
+    }
+    d = protobuf.append_tag(d, 3, 2)
+    d = protobuf.append_bytes(d, any)
+  }
+  grpc.Status{code: code, message: r.msg, details: d}
+}
+
+fn md_info(md: Map[Str, Str]) -> Str {
+  var parts: List[Str] = []
+  for k in md.keys().sort() {
+    if !k.starts_with("x-") {
+      continue
+    }
+    let v = md.get(k) ?? ""
+    if k.ends_with("-bin") {
+      let vs = v.split(",").map(fn(p) { (grpc.bin_decode(p.trim()) ?? b"?").to_hex() })
+      parts.push("${k}=${vs.join("")}")
+    } else {
+      parts.push("${k}=${v}")
+    }
+  }
+  parts.join(" ")
+}
+
+fn is_unary(call: grpc.Call) -> Bool { !call.client_stream && !call.server_stream }
+
+fn handlers(clock: Clock[clock], st: St) -> grpc.Server {
+  var srv = grpc.server(clock)
+  // Xo runs stream interceptors around unary calls too (spec 68, "Unary
+  // interceptors run inside the stream ones"); grpc-go runs one kind per
+  // method, so this one tells the kinds apart to give grpc-go's trailers.
+  srv.intercept(fn(call, recv, send, next) -> () ! grpc.Status {
+    if call.metadata.get("x-deny") != None {
+      return Err(grpc.Status{code: grpc.Code.PermissionDenied, message: "denied by interceptor"})
+    }
+    send.set_trailer("x-server-int", if is_unary(call) { "unary" } else { "stream" })
+    next(call, recv, send)
+  })
+  let logic = fn(call: grpc.Call, r: Req) -> Resp ! grpc.Status {
+    match r.mode {
+      "echo" => Ok(Resp{payload: r.payload, n: r.payload.len(), info: ""})
+      "big" => Ok(Resp{payload: "b".repeat(r.n).bytes(), n: r.n, info: ""})
+      "status" => Err(status_of(r))
+      "sleep" => {
+        let key = r.msg
+        defer {
+          st.mark(key, "canceled")
+        }
+        select {
+          _ = call.done().recv() => {
+            st.mark(key, "canceled")
+            return Err(grpc.Status{code: grpc.Code.Canceled, message: "canceled"})
+          }
+          after Duration.from_millis(r.n) => st.mark(key, "done")
+        }
+        Ok(Resp{payload: b"", n: 0, info: "slept"})
+      }
+      "query" => {
+        var v = "unset"
+        for _ in 0..100 {
+          let got = st.ended.with_read(fn(m) { m.get(r.msg) })
+          if let Some(x) = got {
+            v = x
+            break
+          }
+          clock.sleep(20ms)
+        }
+        Ok(Resp{payload: b"", n: 0, info: v})
+      }
+      "md" => Ok(Resp{payload: b"", n: 0, info: md_info(call.metadata)})
+      "deadline" => {
+        let within = match call.timeout {
+          Some(d) => d > 0s && d <= Duration.from_millis(r.n)
+          None => false
+        }
+        Ok(Resp{payload: b"", n: 0, info: "deadline=${call.timeout != None} within=${within}"})
+      }
+      "flaky" => {
+        let c = st.flaky.with(fn(var m) -> Int {
+          let c = (m.get(r.msg) ?? 0) + 1
+          m.put(r.msg, c)
+          c
+        })
+        if c <= r.n {
+          return Err(grpc.Status{code: grpc.Code.Unavailable, message: "flaky ${c}"})
+        }
+        Ok(Resp{payload: b"", n: c, info: ""})
+      }
+      "count" => Ok(Resp{payload: b"", n: st.flaky.with_read(fn(m) { m.get(r.msg) ?? 0 }), info: ""})
+      _ => Err(grpc.Status{code: grpc.Code.InvalidArgument, message: "unknown mode ${r.mode}"})
+    }
+  }
+  // Unary is registered raw (the stub's handler gets no Send, which the md
+  // mode needs for its header and trailer); the other methods use the stubs
+  srv.stream(INTEROP_UNARY, fn(call, recv, send) -> () ! grpc.Status {
+    let m = recv.next()? ?? return Err(grpc.Status{code: grpc.Code.Internal, message: "grpc: client sent no request message"})
+    let r = protobuf.unmarshal[Req](m).map_err(fn(e) { grpc.Status{code: grpc.Code.Internal, message: "grpc: error unmarshalling request: ${e}"} })?
+    if r.mode == "md" {
+      send.set_header("x-h", "hv")?
+      send.set_header("x-hb-bin", grpc.bin_encode(b"\x00\x01\xff"))?
+      send.set_trailer("x-t", "tv")
+      send.set_trailer("x-tb-bin", grpc.bin_encode(b"\xfe\x00"))
+    }
+    send.send(protobuf.marshal(logic(call, r)?))
+  }, client_stream: false, server_stream: false)
+  handle_interop_server_stream(srv, fn(call, r, send) -> () ! grpc.Status {
+    match r.mode {
+      "count" => {
+        for i in 0..r.n {
+          send.send(Resp{payload: b"", n: i, info: ""})?
+        }
+        Ok(())
+      }
+      "status" => {
+        for i in 0..3 {
+          send.send(Resp{payload: b"", n: i, info: ""})?
+        }
+        Err(status_of(r))
+      }
+      "tick" => {
+        let key = r.msg
+        defer {
+          st.mark(key, "canceled")
+        }
+        for i in 0..200 {
+          if let Err(e) = send.send(Resp{payload: b"", n: i, info: ""}) {
+            st.mark(key, "canceled")
+            return Err(e)
+          }
+          select {
+            _ = call.done().recv() => {
+              st.mark(key, "canceled")
+              return Err(grpc.Status{code: grpc.Code.Canceled, message: "canceled"})
+            }
+            after 20ms => ()
+          }
+        }
+        st.mark(key, "done")
+        Ok(())
+      }
+      "md" => {
+        send.s.set_header("x-h", "hv")?
+        send.s.set_trailer("x-t", "tv")
+        send.send(Resp{payload: b"", n: 0, info: md_info(call.metadata)})
+      }
+      "big" => {
+        for _ in 0..3 {
+          send.send(Resp{payload: "s".repeat(r.n).bytes(), n: r.n, info: ""})?
+        }
+        Ok(())
+      }
+      _ => Err(grpc.Status{code: grpc.Code.InvalidArgument, message: "unknown mode ${r.mode}"})
+    }
+  })
+  handle_interop_client_stream(srv, fn(_call, recv) -> Resp ! grpc.Status {
+    var sum = 0
+    var count = 0
+    var nbytes = 0
+    while let Some(r) = recv.next()? {
+      if r.mode == "status" {
+        return Err(status_of(r))
+      }
+      sum += r.n
+      count += 1
+      nbytes += r.payload.len()
+    }
+    Ok(Resp{payload: b"", n: sum, info: "count=${count} bytes=${nbytes}"})
+  })
+  handle_interop_bidi(srv, fn(_call, recv, send) -> () ! grpc.Status {
+    while let Some(r) = recv.next()? {
+      if r.mode == "status" {
+        return Err(status_of(r))
+      }
+      send.send(Resp{payload: r.payload, n: r.n * 2, info: ""})?
+    }
+    Ok(())
+  })
+  srv
+}
+
+fn read_descs(os: Os, dir: Str) -> List[protodesc.FileDesc] {
+  // the imports as protoc-gen-go registered them (compare/ desc), and
+  // interop.proto as std/protodesc builds it from the source
+  var deps: List[protodesc.FileDesc] = []
+  var i = 0
+  while let Ok(b) = os.fs.read("${dir}/wkt-${i}.pb") {
+    deps.push(protodesc.decode(b).or_fault("decode wkt-${i}.pb"))
+    i += 1
+  }
+  let src = os.fs.read("proto/interop.proto").or_fault("read proto/interop.proto").to_str() ?? fault("utf8")
+  let f = protoparse.parse(src).or_fault("parse interop.proto")
+  let fd = protodesc.build(f, "interop.proto", deps).or_fault("build interop.proto")
+  [fd] + deps
+}
+
+fn serve(os: Os, netw: Str, addr: Str, cert_dir: Str, desc_dir: Str) {
+  let st = St{ended: Mutex[Map[Str, Str]].new({}), flaky: Mutex[Map[Str, Int]].new({})}
+  var srv = handlers(os.clock, st)
+  let h = grpchealth.new()
+  h.set_serving_status("interop.Interop", grpchealth.ServingStatus.Serving)
+  h.set_serving_status("down", grpchealth.ServingStatus.NotServing)
+  h.register(srv)
+  grpcreflect.register(srv, read_descs(os, desc_dir))
+  let laddr = if netw == "unix" { "unix:${addr}" } else { addr }
+  if netw == "unix" {
+    os.fs.remove(addr).ignore_err("may not exist")
+  }
+  let l = os.net.listen(laddr).or_fault("listen ${laddr}")
+  var hs = http.server(l, srv.router())
+  if netw == "tls" {
+    let read = fn(name: Str) -> Bytes { os.fs.read("${cert_dir}/${name}").or_fault("read ${name}") }
+    hs = hs.with_tls([http.tls_cert(read("server.pem"), read("server.key")).or_fault("server pair")])
+  } else {
+    hs = hs.with_protocols(#{http.Protocol.UnencryptedHttp2})
+  }
+  hs = grpc.keepalive_server(hs, grpc.ServerKeepalive{time: 1s, timeout: 1s})
+  os.stdio.println(if netw == "unix" { addr } else { hs.addr() })
+  hs.serve().ignore_err("the test kills the process")
+}
+
+// ---- the client
+
+const RETRY_CONFIG: Str = "{\"methodConfig\":[{\"name\":[{\"service\":\"interop.Interop\",\"method\":\"Unary\"}],\"retryPolicy\":{\"maxAttempts\":4,\"initialBackoff\":\"0.01s\",\"maxBackoff\":\"0.05s\",\"backoffMultiplier\":2,\"retryableStatusCodes\":[\"UNAVAILABLE\"]}}]}"
+
+fn base_client(os: Os, netw: Str, addr: Str, cert_dir: Str) -> grpc.Client {
+  var hc = http.client(os.net, timeout: 60s)
+  var base = "http://${addr}"
+  if netw == "unix" {
+    base = "unix://${addr}"
+  } else if netw == "tls" {
+    hc = hc.with_roots(os.fs.read("${cert_dir}/ca.pem").or_fault("read ca.pem")).or_fault("roots")
+    let port = addr.split(":").last() ?? fault("port")
+    base = "https://localhost:${port}"
+  }
+  grpc.client(hc, base).with_keepalive(grpc.ClientKeepalive{time: 10s, timeout: 2s})
+}
+
+fn req(mode: Str, payload: Bytes = b"", n: Int = 0, msg: Str = "", details: Bytes = b"") -> Req {
+  Req{mode: mode, payload: payload, n: n, msg: msg, details: details}
+}
+
+fn show_resp(r: Result[Resp, grpc.Status]) -> Str {
+  match r {
+    Ok(o) => "ok n=${o.n} len=${o.payload.len()} sum=${sum8(o.payload)} info=${q(o.info)}"
+    Err(e) => show(e)
+  }
+}
+
+// a raw unary call (the stubs give no header or trailer)
+fn raw_unary(c: grpc.Client, r: Req, md: Map[Str, Str]) -> (Resp, Map[Str, Str], Map[Str, Str]) ! grpc.Status {
+  c.call(INTEROP_UNARY, md, None, fn(cc) -> (Resp, Map[Str, Str], Map[Str, Str]) ! grpc.Status {
+    cc.send(protobuf.marshal(r))?
+    cc.close_send()
+    let m = cc.recv()? ?? return Err(grpc.Status{code: grpc.Code.Internal, message: "no message"})
+    let _end = cc.recv()?
+    let o = protobuf.unmarshal[Resp](m).map_err(fn(e) { grpc.Status{code: grpc.Code.Internal, message: "${e}"} })?
+    Ok((o, cc.header()?, cc.trailer()))
+  })
+}
+
+fn list_ns(ns: List[Str]) -> Str {
+  if ns.len() > 20 {
+    "count=${ns.len()} sum=${ns.fold(0, fn(a, x) { a + (Int.parse(x) ?? 0) })}"
+  } else {
+    ns.join(",")
+  }
+}
+
+fn client(os: Os, netw: Str, addr: Str, cert_dir: Str, tag: Str) {
+  let c0 = base_client(os, netw, addr, cert_dir)
+  let c = new_interop_client(c0)
+  let p = fn(name: Str, res: Str) { os.stdio.println("${name}: ${res}") }
+  let max = 4194304
+  p("unary.empty", show_resp(c.unary(req("echo"))))
+  p("unary.small", show_resp(c.unary(req("echo", payload: b"hello \x00\xff"))))
+  p("unary.near_max", show_resp(c.unary(req("echo", payload: "x".repeat(max - 16).bytes()))))
+  p("unary.over_max", show_resp(c.unary(req("echo", payload: "x".repeat(max + 16).bytes()))))
+  p("unary.resp_over_max", show_resp(c.unary(req("big", n: max + 100))))
+  p("unary.resp_limit", show_resp(new_interop_client(c0.with_max_recv(1000)).unary(req("big", n: 2000))))
+  p("unary.send_limit", show_resp(new_interop_client(c0.with_max_send(1000)).unary(req("echo", payload: "y".repeat(2000).bytes()))))
+  let gz = new_interop_client(c0.with_gzip())
+  p("unary.gzip", show_resp(gz.unary(req("echo", payload: "compress me ".repeat(50000).bytes()))))
+  p("unary.gzip_over_max", show_resp(gz.unary(req("echo", payload: "z".repeat(max + 16).bytes()))))
+  for code in 1..17 {
+    let d = if code % 3 == 0 { Bytes.from_list([UInt8(8), UInt8(code), UInt8(18), UInt8(2), UInt8(104), UInt8(105)]) } else { b"" }
+    p("status.${code}", show_resp(c.unary(req("status", n: code, msg: "fail ${code}: caf\u{e9} 100% \u{1} \n end", details: d))))
+  }
+  p("status.unknown_code", show_resp(c.unary(req("status", n: 42, msg: "code past the enum"))))
+  p("status.empty_msg", show_resp(c.unary(req("status", n: 5))))
+  match c.unary(req("status", n: 9, msg: "long message ".repeat(500))) {
+    Ok(_) => p("status.long_msg", "ok")
+    Err(e) => p("status.long_msg", "err ${e.code.number()} len=${e.message.len()} sum=${sum8(e.message.bytes())}")
+  }
+
+  // deadlines and cancellation
+  let dl = c.unary(req("sleep", n: 3000, msg: "${tag}-dl"), timeout: Some(300ms))
+  let q1 = c.unary(req("query", msg: "${tag}-dl"))
+  p("deadline.unary", "${show_resp(dl)} server=${q1.map(fn(o) { o.info }).ok() ?? "?"}")
+  match c.unary(req("deadline", n: 1500), timeout: Some(1500ms)) {
+    Ok(o) => p("deadline.propagated", o.info)
+    Err(e) => p("deadline.propagated", show(e))
+  }
+  match c.unary(req("deadline", n: 1500)) {
+    Ok(o) => p("deadline.none", o.info)
+    Err(e) => p("deadline.none", show(e))
+  }
+  let got = Atomic[Int].new(0)
+  let cr = c.server_stream(req("tick", msg: "${tag}-cancel"), fn(_o) -> Bool {
+    got.add(1)
+    got.get() < 2
+  })
+  let qc = c.unary(req("query", msg: "${tag}-cancel"))
+  cr.ignore_err("returning false ends the call OK")
+  p("cancel.stream", "got=${got.get()} server=${qc.map(fn(o) { o.info }).ok() ?? "?"}")
+  let got2 = Atomic[Int].new(0)
+  let sdl = c.server_stream(req("tick", msg: "${tag}-sdl"), fn(_o) -> Bool {
+    got2.add(1)
+    true
+  }, timeout: Some(200ms))
+  let qs = c.unary(req("query", msg: "${tag}-sdl"))
+  let sdl_s = match sdl {
+    Ok(_) => "ok"
+    Err(e) => show(e)
+  }
+  p("deadline.stream", "${sdl_s} some=${got2.get() > 0} server=${qs.map(fn(o) { o.info }).ok() ?? "?"}")
+
+  // metadata
+  match raw_unary(c0, req("md"), {"x-a": "1", "x-b-bin": grpc.bin_encode(b"\x00\xff\x10")}) {
+    Ok((o, h, t)) => p("md.unary", "info=${q(o.info)} header=${show_md(h)} trailer=${show_md(t)}")
+    Err(e) => p("md.unary", show(e))
+  }
+  match c.unary(req("md"), metadata: {"x-multi": "one,two"}) {
+    Ok(o) => p("md.multi", "info=${q(o.info)}")
+    Err(e) => p("md.multi", show(e))
+  }
+  let mds = c0.call(INTEROP_SERVER_STREAM, {"x-s": "sv"}, None, fn(cc) -> Str ! grpc.Status {
+    cc.send(protobuf.marshal(req("md")))?
+    cc.close_send()
+    let h = cc.header()?
+    let m = cc.recv()?
+    let e2 = cc.recv()?
+    let o = protobuf.unmarshal[Resp](m ?? b"").map_err(fn(e) { grpc.Status{code: grpc.Code.Internal, message: "${e}"} })?
+    Ok("info=${q(o.info)} header=${show_md(h)} trailer=${show_md(cc.trailer())} end=${e2 == None}")
+  })
+  match mds {
+    Ok(s) => p("md.stream", s)
+    Err(e) => p("md.stream", show(e))
+  }
+  p("intercept.deny", show_resp(c.unary(req("echo"), metadata: {"x-deny": "1"})))
+
+  // streams
+  let ss = fn(name: Str, cl: InteropClient, r: Req) {
+    let ns = Mutex[List[Str]].new([])
+    let res = cl.server_stream(r, fn(o) -> Bool uses sync {
+      ns.with(fn(var l) { l.push("${o.n}") })
+      true
+    })
+    let l = ns.with_read(fn(l) { l })
+    match res {
+      Ok(_) => p(name, "${list_ns(l)} end")
+      Err(e) => p(name, "${list_ns(l)} ${show(e)}")
+    }
+  }
+  ss("sstream.count", c, req("count", n: 5))
+  ss("sstream.zero", c, req("count", n: 0))
+  ss("sstream.many", c, req("count", n: 1000))
+  ss("sstream.status", c, req("status", n: 10, msg: "aborted after 3"))
+  ss("sstream.big", c, req("big", n: 3 * 1048576))
+  ss("sstream.big_over", c, req("big", n: max + 1))
+  ss("sstream.gzip", gz, req("count", n: 3))
+  let cs = fn(name: Str, cl: InteropClient, rs: List[Req]) {
+    match cl.client_stream(rs) {
+      Ok(o) => p(name, "ok n=${o.n} info=${q(o.info)}")
+      Err(e) => p(name, show(e))
+    }
+  }
+  var five: List[Req] = []
+  for i in 1..6 {
+    five.push(req("add", n: i, payload: "p".repeat(i * 100).bytes()))
+  }
+  cs("cstream.sum", c, five)
+  cs("cstream.empty", c, [])
+  cs("cstream.status", c, five[0..2] + [req("status", n: 3, msg: "bad item")])
+  cs("cstream.gzip", gz, five)
+  var many: List[Req] = []
+  for _ in 0..500 {
+    many.push(req("add", n: 1, payload: "q".repeat(10000).bytes()))
+  }
+  cs("cstream.many", c, many)
+  let bd = fn(name: Str, cl: InteropClient, rs: List[Req]) {
+    let r = cl.bidi(fn(s) -> Str ! grpc.Status {
+      var ns: List[Str] = []
+      var failed = false
+      for x in rs {
+        if s.send(x) is Err(_) {
+          break
+        }
+        match s.recv() {
+          Ok(Some(o)) => ns.push("${o.n}")
+          Ok(None) => {
+            ns.push("eof")
+            failed = true
+            break
+          }
+          Err(e) => {
+            ns.push(show(e))
+            failed = true
+            break
+          }
+        }
+      }
+      s.close_send()
+      let end = match s.recv() {
+        Ok(None) => "end"
+        Ok(Some(_)) => "extra"
+        Err(e) => show(e)
+      }
+      let _f = failed
+      Ok("${ns.join(",")} ${end}")
+    })
+    match r {
+      Ok(s) => p(name, s)
+      Err(e) => p(name, "call ${show(e)}")
+    }
+  }
+  bd("bidi.pingpong", c, five)
+  bd("bidi.status", c, five[0..2] + [req("status", n: 7, msg: "no"), req("", n: 9)])
+  bd("bidi.gzip", gz, five)
+  bd("bidi.none", c, [])
+
+  // unknown methods
+  match c0.unary("/interop.Interop/Nope", protobuf.marshal(req(""))) {
+    Ok(_) => p("unimpl.method", "ok")
+    Err(e) => p("unimpl.method", show(e))
+  }
+  match c0.unary("/other.Svc/X", protobuf.marshal(req(""))) {
+    Ok(_) => p("unimpl.service", "ok")
+    Err(e) => p("unimpl.service", show(e))
+  }
+
+  // health
+  for svc in ["", "interop.Interop", "down", "nope"] {
+    match grpchealth.check(c0, svc) {
+      Ok(s) => p("health.check.${svc}", s.name())
+      Err(e) => p("health.check.${svc}", show(e))
+    }
+  }
+  match grpchealth.list(c0) {
+    Ok(m) => {
+      var ks: List[Str] = []
+      for k in m.keys() {
+        ks.push("${q(k)}=${(m.get(k) ?? grpchealth.ServingStatus.Unknown).name()}")
+      }
+      p("health.list", ks.sort().join(" "))
+    }
+    Err(e) => p("health.list", show(e))
+  }
+  for svc in ["interop.Interop", "nope"] {
+    let first = Mutex[Str].new("none")
+    let w = grpchealth.watch(c0, svc, fn(s) -> Bool uses sync {
+      first.with(fn(var f) { f = s.name() })
+      false
+    })
+    match w {
+      Ok(_) => p("health.watch.${svc}", first.with_read(fn(f) { f }))
+      Err(e) => p("health.watch.${svc}", show(e))
+    }
+  }
+
+  // reflection
+  // every question on one stream, as grpc-go's client asks them
+  // (grpcreflect.ask opens a stream per question, spec 90)
+  let qs2 = [("reflect.list", grpcreflect.Request.ListServices), ("reflect.symbol", grpcreflect.Request.FileContainingSymbol(symbol: "interop.Interop")), ("reflect.symbol_again", grpcreflect.Request.FileContainingSymbol(symbol: "interop.All.f_inner")), ("reflect.file", grpcreflect.Request.FileByFilename(name: "google/protobuf/any.proto")), ("reflect.missing", grpcreflect.Request.FileContainingSymbol(symbol: "no.Such"))]
+  let rr = c0.call(grpcreflect.METHOD, {}, None, fn(cc) -> List[Str] ! grpc.Status {
+    var out: List[Str] = []
+    for (name, r) in qs2 {
+      cc.send(grpcreflect.encode_request("", r))?
+      let b = cc.recv()? ?? return Ok(out + ["${name}: eof"])
+      let line = match grpcreflect.decode_answer(b) {
+        Ok(grpcreflect.Answer.Services(names: ns)) => ns.join(" ")
+        Ok(grpcreflect.Answer.Files(files: fs)) => fs.map(fn(f) { "${(protodesc.decode(f).map(fn(d) { d.name }).ok() ?? "?")}@${sum8(f)}" }).join(" ")
+        Ok(grpcreflect.Answer.Error(code: code, message: m)) => "error ${code} ${q(m)}"
+        Ok(a) => "other ${a:?}"
+        Err(e) => show(e)
+      }
+      out.push("${name}: ${line}")
+    }
+    cc.close_send()
+    Ok(out)
+  })
+  match rr {
+    Ok(ls) => {
+      for l in ls {
+        os.stdio.println(l)
+      }
+    }
+    Err(e) => p("reflect", show(e))
+  }
+
+  // retries per service config
+  let cfg = grpc.service_config_json(RETRY_CONFIG).or_fault("service config")
+  let rc = new_interop_client(base_client(os, netw, addr, cert_dir).with_service_config(cfg, os.clock, os.rand))
+  match rc.unary(req("flaky", n: 2, msg: "${tag}-r1")) {
+    Ok(o) => p("retry.recovers", "ok attempts=${o.n}")
+    Err(e) => p("retry.recovers", show(e))
+  }
+  let g2 = rc.unary(req("flaky", n: 10, msg: "${tag}-r2"))
+  let n2 = rc.unary(req("count", msg: "${tag}-r2")).map(fn(o) { o.n }).ok() ?? -1
+  p("retry.gives_up", "${show_resp(g2)} attempts=${n2}")
+  let g3 = c.unary(req("flaky", n: 1, msg: "${tag}-r3"))
+  let n3 = c.unary(req("count", msg: "${tag}-r3")).map(fn(o) { o.n }).ok() ?? -1
+  p("retry.none", "${show_resp(g3)} attempts=${n3}")
+
+  // client interceptors
+  let ic0 = base_client(os, netw, addr, cert_dir).with_unary_interceptor(fn(m, b, o, inv) -> Bytes ! grpc.Status {
+    var md = o.metadata
+    md.put("x-client-int", "u")
+    inv(m, b, o with {metadata: md})
+  }).with_stream_interceptor(fn(_m, o) -> grpc.CallOpts ! grpc.Status {
+    var md = o.metadata
+    md.put("x-client-int", "s")
+    Ok(o with {metadata: md})
+  })
+  match new_interop_client(ic0).unary(req("md")) {
+    Ok(o) => p("intercept.unary", "info=${q(o.info)}")
+    Err(e) => p("intercept.unary", show(e))
+  }
+  let ist = ic0.call(INTEROP_SERVER_STREAM, {}, None, fn(cc) -> Str ! grpc.Status {
+    cc.send(protobuf.marshal(req("md")))?
+    cc.close_send()
+    let m = cc.recv()?
+    let _e = cc.recv()?
+    let o = protobuf.unmarshal[Resp](m ?? b"").map_err(fn(e) { grpc.Status{code: grpc.Code.Internal, message: "${e}"} })?
+    Ok("info=${q(o.info)} trailer=${show_md(cc.trailer())}")
+  })
+  match ist {
+    Ok(s) => p("intercept.stream", s)
+    Err(e) => p("intercept.stream", show(e))
+  }
+
+  // keepalive: the server pings every second; a call outlives several pings
+  match c.unary(req("sleep", n: 2500, msg: "${tag}-ka")) {
+    Ok(o) => p("keepalive.call", "ok ${o.info}")
+    Err(e) => p("keepalive.call", show(e))
+  }
+
+  // concurrency: 64 calls at once
+  let okc = Atomic[Int].new(0)
+  scope sc {
+    for i in 0..64 {
+      sc.spawn(fn() {
+        match c.unary(req("echo", payload: "c".repeat(i * 1000).bytes())) {
+          Ok(o) => if o.payload.len() == i * 1000 {
+            okc.add(1)
+          }
+          Err(_) => ()
+        }
+      })
+    }
+  }
+  p("concurrent.64", "ok=${okc.get()}")
+}
+
+fn main(os: Os) {
+  let a = os.env.args()
+  if a.len() < 1 {
+    os.stdio.println("usage: see main.xo")
+    return
+  }
+  match a[0] {
+    "serve" => serve(os, a[1], a[2], a[3], a[4])
+    "client" => client(os, a[1], a[2], a[3], a[4])
+    "proto" => proto_main(os, a)
+    "proto-desc" => proto_desc(os, a[1])
+    _ => os.stdio.println("unknown command ${a[0]}")
+  }
+}

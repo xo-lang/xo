@@ -1,0 +1,121 @@
+// The protobuf cases of compare/proto.go (its header describes them):
+//   grpctest proto CASES DESCDIR [FIRST LAST]
+// answers each line FIRST..LAST (1 based, all by default) as `ID.CHECK ok
+// HEX` or `ID.CHECK err HEX(error text)`.
+use std/protobuf
+use std/protodesc
+use std/protojson
+use std/prototext
+
+fn hx(b: Bytes) -> Str {
+  if b.is_empty() { "-" } else { b.to_hex() }
+}
+
+fn unhx(s: Str) -> Bytes {
+  if s == "-" {
+    return b""
+  }
+  Bytes.from_hex(s) ?? fault("not hex: ${s}")
+}
+
+fn say(os: Os, id: Str, check: Str, r: Result[Bytes, Str]) {
+  match r {
+    Ok(b) => os.stdio.println("${id}.${check} ok ${hx(b)}")
+    Err(e) => os.stdio.println("${id}.${check} err ${hx(e.bytes())}")
+  }
+}
+
+fn walk(b: Bytes) -> Str {
+  var out: List[Str] = []
+  var at = 0
+  while at < b.len() {
+    match protobuf.read_tag(b, at) {
+      Ok((num, wire, next)) => match protobuf.skip_field(b, next, num, wire) {
+        Ok(end) => {
+          out.push("${num}:${wire}:${end - at}")
+          at = end
+        }
+        Err(e) => {
+          out.push("err ${"${e:?}".split("(")[0]}")
+          return out.join(" ")
+        }
+      }
+      Err(e) => {
+        out.push("err ${"${e:?}".split("(")[0]}")
+        return out.join(" ")
+      }
+    }
+  }
+  out.join(" ")
+}
+
+fn opts(o: Int) -> protojson.Opts {
+  protojson.Opts{proto_names: o % 2 == 1, emit_defaults: (o / 2) % 2 == 1, enum_numbers: (o / 4) % 2 == 1}
+}
+
+fn wire_checks(os: Os, reg: protojson.Registry, id: Str, name: Str, full: Str, wire: Bytes, o: Int) {
+  if name == "All" {
+    let rt = match protobuf.unmarshal[All](wire) {
+      Ok(m) => Ok(protobuf.marshal(m))
+      Err(e) => Err("${e:?}")
+    }
+    say(os, id, "rt", rt)
+  }
+  say(os, id, "json", protojson.marshal(reg, full, wire, opts(o)).map(fn(s) { s.bytes() }).map_err(fn(e) { e.text }))
+  say(os, id, "text", prototext.marshal(reg, full, wire).map(fn(s) { s.bytes() }).map_err(fn(e) { e.text }))
+}
+
+fn proto_main(os: Os, a: List[Str]) {
+  let lines = (os.fs.read(a[1]).or_fault("read cases").to_str() ?? fault("cases utf8")).split("\n")
+  let set = os.fs.read("${a[2]}/set.pb").or_fault("read set.pb")
+  let reg = protojson.registry_from_set(set).or_fault("registry")
+  let first = if a.len() > 3 { Int.parse(a[3]) ?? 1 } else { 1 }
+  let last = if a.len() > 4 { Int.parse(a[4]) ?? lines.len() } else { lines.len() }
+  for i in first..(last + 1) {
+    if i < 1 || i > lines.len() || lines[i - 1].is_empty() {
+      continue
+    }
+    let p = lines[i - 1].split(" ")
+    let id = p[0]
+    let kind = p[1]
+    let name = p[2]
+    let full = "interop.${name}"
+    let o = Int.parse(p[3]) ?? 0
+    let input = unhx(p[4])
+    match kind {
+      "wire" => wire_checks(os, reg, id, name, full, input, o)
+      "mwire" => {
+        wire_checks(os, reg, id, name, full, input, o)
+        say(os, id, "walk", Ok(walk(input).bytes()))
+      }
+      "json" | "mjson" => {
+        let r = match input.to_str() {
+          Some(s) => protojson.unmarshal(reg, full, s).map_err(fn(e) { e.text })
+          None => Err("input is not UTF-8")
+        }
+        say(os, id, "jin", r)
+      }
+      "text" | "mtext" => say(os, id, "tin", prototext.unmarshal_bytes(reg, full, input).map_err(fn(e) { e.text }))
+      _ => fault("unknown kind ${kind}")
+    }
+  }
+}
+
+/// protodesc.build of interop.proto against compare/'s descriptor (protoc's
+/// rules), and decode/encode of the imports protoc-gen-go registered.
+fn proto_desc(os: Os, dir: Str) {
+  let descs = read_descs(os, dir)
+  let want = os.fs.read("${dir}/interop.pb").or_fault("read interop.pb")
+  let got = protodesc.encode(descs[0])
+  let b = if got == want { "build same" } else { "build differs: go ${want.to_hex()} xo ${got.to_hex()}" }
+  var w = "wkt same"
+  var i = 0
+  while let Ok(raw) = os.fs.read("${dir}/wkt-${i}.pb") {
+    let back = protodesc.encode(protodesc.decode(raw).or_fault("decode"))
+    if back != raw {
+      w = "wkt-${i} differs"
+    }
+    i += 1
+  }
+  os.stdio.println("${b}; ${w}")
+}

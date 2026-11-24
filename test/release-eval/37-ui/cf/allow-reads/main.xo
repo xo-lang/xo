@@ -1,0 +1,28 @@
+// EXPECT: XO0701
+// allow is pure: it cannot read a server field.
+use std/ui
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+fn bad_allow(m: M, p: Str, e: E) -> Bool {
+  m.key == p
+}
+
+fn main() {
+  let _h = ui.host(ui.app(M{n: 0}, upd, vw), allow: Some(bad_allow))
+}

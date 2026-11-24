@@ -1,0 +1,345 @@
+// std/regexp (spec/std.md 17) against Go's regexp (compare/):
+//   rxtest file CASES [FIRST LAST]  answer each case line (`id pattern
+//                                   subject repl`, hex) as the `id.fn
+//                                   answer` lines compare/ writes to
+//                                   expect.txt (compare/main.go lists them)
+//   rxtest time NAME                one timed operation, printing the digest
+//                                   compare/'s `time NAME` prints
+//   rxtest ucd CASES DIR [FIRST LAST]  the ucd.txt cases (compare/'s
+//                                   cmdUcd), with DIR's ucd-cand.txt and
+//                                   ucd-bnd.txt subjects
+//   rxtest must                     must() on a good and a bad pattern
+use std/crypto
+use std/regexp
+use std/task
+
+fn unhex(h: Str) -> Str {
+  if h == "-" {
+    return ""
+  }
+  Bytes.from_hex(h).and_then(fn(b) { b.to_str() }) ?? fault("not hex of UTF-8: ${h}")
+}
+
+fn hex(s: Str) -> Str {
+  if s.is_empty() { "-" } else { s.bytes().to_hex() }
+}
+
+fn list(xs: List[Str]) -> Str {
+  "[${xs.join(",")}]"
+}
+
+fn span(p: (Int, Int)) -> Str {
+  "${p.0}:${p.1}"
+}
+
+fn opt_span(p: (Int, Int)?) -> Str {
+  match p {
+    Some(x) => span(x)
+    None => "~"
+  }
+}
+
+fn opt_hex(s: Str?) -> Str {
+  match s {
+    Some(x) => hex(x)
+    None => "~"
+  }
+}
+
+fn spans(m: List[(Int, Int)?]) -> Str {
+  list(m.map(opt_span))
+}
+
+fn groups(m: List[Str?]) -> Str {
+  list(m.map(opt_hex))
+}
+
+fn answer(id: Str, pat: Str, subj: Str, repl: Str) -> Str {
+  var w = StrBuilder.new()
+  let re = match regexp.compile(pat) {
+    Ok(r) => r
+    Err(e) => {
+      w.write("${id}.c E ${hex(e.msg)}\n")
+      w.write("${id}.cd ${hex("${e}")}\n")
+      return w.freeze()
+    }
+  }
+  // a long subject's answers are hashed, as compare/ hashes them
+  let long = subj.len() > 1000
+  let p = fn(fname: Str, a: Str) -> Str { "${id}.${fname} ${if long && fname != "c" { sha(a) } else { a }}\n" }
+  let caps = re.captures(subj)
+  w.write(p("c", "OK"))
+  w.write(p("pat", hex(re.pattern())))
+  w.write(p("im", if re.is_match(subj) { "1" } else { "0" }))
+  w.write(p("f", opt_hex(re.find(subj))))
+  w.write(p("fi", opt_span(re.find_index(subj))))
+  w.write(p("fa", list(re.find_all(subj).map(hex))))
+  w.write(p("fai", list(re.find_all_index(subj).map(span))))
+  w.write(p("cap", match caps {
+    Some(c) => groups(c)
+    None => "~"
+  }))
+  w.write(p("capi", match re.captures_index(subj) {
+    Some(c) => spans(c)
+    None => "~"
+  }))
+  w.write(p("capa", list(re.captures_all(subj).map(groups))))
+  w.write(p("capai", list(re.captures_all_index(subj).map(spans))))
+  w.write(p("nm", match re.named(subj) {
+    Some(m) => list(m.keys().sort().map(fn(k) { "${hex(k)}=${hex(m.get(k) ?? "?")}" }))
+    None => "~"
+  }))
+  w.write(p("ra", hex(re.replace_all(subj, repl))))
+  w.write(p("rl", hex(re.replace_all_literal(subj, repl))))
+  w.write(p("rw", hex(re.replace_all_with(subj, fn(m) { "<${m}>" }))))
+  w.write(p("sp", list(re.split(subj).map(hex))))
+  let q = regexp.quote(subj)
+  let qi = match regexp.compile(q) {
+    Ok(qr) => match qr.captures_index(subj) {
+      Some(c) => spans(c)
+      None => "~"
+    }
+    Err(e) => "E${hex(e.msg)}"
+  }
+  w.write(p("q", "${hex(q)} ${qi}"))
+  w.freeze()
+}
+
+fn file(os: Os, path: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  var w = StrBuilder.new()
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last || line.is_empty() {
+      continue
+    }
+    let a = line.split(" ")
+    let got = match task.isolate(fn() -> Str ! () { answer(a[0], unhex(a[1]), unhex(a[2]), unhex(a[3])) }) {
+      Ok(s) => s
+      Err(task.Isolated.Faulted(info: f)) => "${a[0]}.c F ${hex(f.msg)}\n"
+      Err(_) => "${a[0]}.c F\n"
+    }
+    w.write(got)
+  }
+  os.stdio.print(w.freeze())
+}
+
+// ---------------------------------------------------------------------------
+// ucd: Unicode classes and case folding (compare/'s cmdUcd)
+
+fn utf8(var b: BytesBuilder, r: Int) {
+  if r >= 0xd800 && r <= 0xdfff || r < 0 || r > 0x10ffff {
+    return
+  }
+  if r < 0x80 {
+    b.write_byte(UInt8(r))
+  } else if r < 0x800 {
+    b.write_byte(UInt8(0xc0 | r >> 6))
+    b.write_byte(UInt8(0x80 | r & 63))
+  } else if r < 0x10000 {
+    b.write_byte(UInt8(0xe0 | r >> 12))
+    b.write_byte(UInt8(0x80 | r >> 6 & 63))
+    b.write_byte(UInt8(0x80 | r & 63))
+  } else {
+    b.write_byte(UInt8(0xf0 | r >> 18))
+    b.write_byte(UInt8(0x80 | r >> 12 & 63))
+    b.write_byte(UInt8(0x80 | r >> 6 & 63))
+    b.write_byte(UInt8(0x80 | r & 63))
+  }
+}
+
+fn ucd(os: Os, path: Str, subj_dir: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  let cand = os.fs.read("${subj_dir}/ucd-cand.txt")?.to_str() ?? fault("cand")
+  let bnd = os.fs.read("${subj_dir}/ucd-bnd.txt")?.to_str() ?? fault("bnd")
+  var ab = BytesBuilder.new()
+  for r in 0..0x110000 {
+    utf8(ab, r)
+  }
+  let all = ab.freeze().to_str() ?? fault("all")
+  var w = StrBuilder.new()
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last || line.is_empty() {
+      continue
+    }
+    let a = line.split(" ")
+    let subj = if a[2] == "all" {
+      all
+    } else if a[2] == "bnd" {
+      bnd
+    } else {
+      let lo = Int.parse(a[2][2..a[2].len()]) ?? 0
+      var b = BytesBuilder.new()
+      b.write(cand.bytes())
+      for r in lo..lo + 256 {
+        utf8(b, r)
+      }
+      b.freeze().to_str() ?? fault("blk")
+    }
+    let got = match task.isolate(fn() -> Str ! () {
+      match regexp.compile(unhex(a[1])) {
+        Ok(re) => {
+          let m = re.find_all_index(subj)
+          "${m.len()} ${sha(m.map(span).join(","))}"
+        }
+        Err(e) => "E ${hex(e.msg)}"
+      }
+    }) {
+      Ok(s) => s
+      Err(task.Isolated.Faulted(info: f)) => "F ${hex(f.msg)}"
+      Err(_) => "F"
+    }
+    w.write("${a[0]} ${got}\n")
+  }
+  os.stdio.print(w.freeze())
+}
+
+// ---------------------------------------------------------------------------
+// timing: the operations compare/'s `time NAME` runs
+
+fn lcg(n: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(n)
+  var x = 25
+  for _ in 0..n {
+    x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    b.write_byte(UInt8((x >> 56) & 255))
+  }
+  b.freeze()
+}
+
+fn text(n: Int, alpha: List[Str]) -> Str {
+  var b = StrBuilder.new()
+  for c in lcg(n) {
+    b.write(alpha[Int(c) % alpha.len()])
+  }
+  b.freeze()
+}
+
+fn sha(s: Str) -> Str {
+  crypto.sha256(s.bytes()).to_hex()[0..16]
+}
+
+fn words(n: Int) -> List[Str] {
+  var ws: List[Str] = []
+  for i in 0..n {
+    ws.push("w${i * 7919 % 100003}q${i}")
+  }
+  ws
+}
+
+fn idx(re: regexp.Regex, s: Str) -> Str {
+  let m = re.find_all_index(s)
+  let last = match m.last() {
+    Some(x) => span(x)
+    None => "~"
+  }
+  "${m.len()} ${last}"
+}
+
+/// Go's fmt.Sprint of [][]int, for "caps"
+fn go_ints(m: List[List[(Int, Int)?]]) -> Str {
+  var b = StrBuilder.new()
+  b.write("[")
+  for (i, g) in m.indexed() {
+    if i > 0 {
+      b.write(" ")
+    }
+    b.write("[")
+    for (j, x) in g.indexed() {
+      if j > 0 {
+        b.write(" ")
+      }
+      match x {
+        Some(p) => b.write("${p.0} ${p.1}")
+        None => b.write("-1 -1")
+      }
+    }
+    b.write("]")
+  }
+  b.write("]")
+  b.freeze()
+}
+
+fn timed(name: Str) -> Str {
+  var base = name
+  var size = 0
+  match name.rfind("_") {
+    Some(i) => {
+      base = name[0..i]
+      size = Int.parse(name[i + 1..name.len()]) ?? 0
+    }
+    None => {}
+  }
+  match base {
+    "nested" => {
+      let re = regexp.must(r"(a*)*b")
+      let s = "a".repeat(size)
+      let c = match re.captures_index(s) {
+        Some(x) => spans(x)
+        None => "~"
+      }
+      "${re.is_match(s)} ${c}"
+    }
+    "altrep" => "${regexp.must(r"(a|aa)*c").is_match("a".repeat(size))}"
+    "xplus" => idx(regexp.must(r"(x+x+)+y"), "x".repeat(size))
+    "caps" => sha(go_ints(regexp.must(r"(a+)(b+)?(c*)").captures_all_index(text(size, ["a", "b", "c", "d"]))))
+    "rep1000" => idx(regexp.must(r"a{1000}"), "${"a".repeat(size)}b")
+    "bigalt" => {
+      let re = regexp.must("\\b(?:${words(2000).join("|")})\\b")
+      let ws = words(4000)
+      var b = StrBuilder.new()
+      for c in lcg(size / 8) {
+        b.write(ws[Int(c) * 16 % ws.len()])
+        b.write(" ")
+      }
+      idx(re, b.freeze())
+    }
+    "unicode" => idx(regexp.must(r"\p{Greek}+\pL*"), text(size, ["α", "b", "日", " ", "Ж", "Ω", "😀", "1"]))
+    "fold" => idx(regexp.must(r"(?i)σ+k"), text(size, ["σ", "Σ", "ς", "k", "K", "\u{212a}", "x"]))
+    "empty" => {
+      let re = regexp.must(r"a*?")
+      let s = text(size, ["a", "b", "é"])
+      "${idx(re, s)} ${sha(re.split(s).join("|"))}"
+    }
+    "replace" => sha(regexp.must(r"(\w+)@(\w+)").replace_all(text(size, ["a", "b", "@", " ", "1"]), r"${2}:$1"))
+    "prefix" => idx(regexp.must("a"), "ab".repeat(size / 2))
+    "dotstar" => "${regexp.must(r".*.*=.*;").is_match("x=".repeat(size / 2))}"
+    "compile1m" => match regexp.compile(r"(?:[a-c]{1000})".repeat(300)) {
+      Ok(re) => "${re.is_match("ab")}"
+      Err(_) => "E"
+    }
+    "toolarge" => "${regexp.compile(r"((a{1000}){1000}){1000}").is_err()}"
+    "deep" => "${regexp.compile("${"(".repeat(1000)}a${")".repeat(1000)}").is_ok()}"
+    "runes" => "${regexp.compile(r"\pL".repeat(26000)).is_err()}"
+    "longpat" => {
+      let re = regexp.must(words(size).join("|"))
+      idx(re, words(size).join(" "))
+    }
+    _ => "unknown ${name}"
+  }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  match args.first() ?? "" {
+    "time" => os.stdio.println(timed(args.get(1) ?? fault("usage: rxtest time NAME")))
+    "file" => {
+      let first = args.get(2).and_then(fn(n) { Int.parse(n) }) ?? 1
+      let last = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+      file(os, args.get(1) ?? fault("usage: rxtest file CASES"), first, last)?
+    }
+    "ucd" => {
+      let first = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1
+      let last = args.get(4).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+      ucd(os, args.get(1) ?? fault("usage: rxtest ucd CASES DIR"), args.get(2) ?? fault("usage"), first, last)?
+    }
+    "must" => {
+      os.stdio.println("ok ${regexp.must(r"a(b)c").captures("xabc").map(groups) ?? "~"}")
+      match task.isolate(fn() -> Str ! () { regexp.must("(a").pattern() }) {
+        Ok(s) => os.stdio.println("no fault ${s}")
+        Err(task.Isolated.Faulted(info: f)) => os.stdio.println("fault ${f.msg}")
+        Err(_) => os.stdio.println("other")
+      }
+    }
+    _ => fault("usage: rxtest file CASES [FIRST LAST] | rxtest time NAME | rxtest must")
+  }
+}

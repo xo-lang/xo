@@ -1,0 +1,551 @@
+// std/x509 (spec/std.md 41) against Go's crypto/x509 (compare/):
+//   x509test file CASES [FIRST LAST]  answer each case line (`KIND id
+//                                     args`) as `id answer`, written as
+//                                     compare/ writes expect.txt
+// Kinds: cert, csr, crl (parse a DER: `OK k=v ...` summary or `E hex`),
+// certs and pem (parse_certificates, parse_pem), csig, rsig, lsig (the
+// signature checks), ver (Certificate.verify), host (verify_hostname),
+// oid, key (the key encodings), mkcert, mkcsr, mkcrl (create_* from a
+// template: the DER in hex, or `E hex`). A fault is `F:msg`. Strings are
+// hex ("-" empty); lists comma-joined ("-" empty). compare/summary.go has
+// the same fields in the same order.
+use std/crypto
+use std/netip
+use std/task
+use std/x509
+
+fn hx(b: Bytes) -> Str {
+  if b.is_empty() { "-" } else { b.to_hex() }
+}
+
+fn hs(s: Str) -> Str { hx(s.bytes()) }
+
+fn unhexb(h: Str) -> Bytes {
+  if h == "-" {
+    return b""
+  }
+  Bytes.from_hex(h) ?? fault("not hex: ${h}")
+}
+
+fn unhex(h: Str) -> Str { unhexb(h).to_str() ?? fault("not UTF-8: ${h}") }
+
+fn sha8(b: Bytes) -> Str { crypto.sha256(b)[0..8].to_hex() }
+
+fn list(xs: List[Str]) -> Str {
+  if xs.is_empty() { "-" } else { xs.join(",") }
+}
+
+fn items(s: Str) -> List[Str] {
+  if s == "-" || s.is_empty() { [] } else { s.split(",") }
+}
+
+fn hexs(xs: List[Str]) -> Str { list(xs.map(fn(x) { hs(x) })) }
+
+fn b01(b: Bool) -> Str { if b { "1" } else { "0" } }
+
+fn int(s: Str) -> Int { Int.parse(s) ?? fault("not an Int: ${s}") }
+
+fn at(unix: Int) -> Time { Time.UNIX_EPOCH + Duration.from_secs_int(unix) }
+
+/// Unix seconds; "MIN" and "MAX" at the ends a Time holds (compare/util.go).
+fn tm(t: Time) -> Str {
+  let u = t.unix()
+  if u <= -9223372030 {
+    "MIN"
+  } else if u >= 9223372030 {
+    "MAX"
+  } else {
+    "${u}"
+  }
+}
+
+fn opt(v: Int?) -> Str {
+  match v {
+    Some(n) => "${n}"
+    None => "-"
+  }
+}
+
+const KU: List[Str] = ["DigitalSignature", "ContentCommitment", "KeyEncipherment", "DataEncipherment", "KeyAgreement", "CertSign", "CrlSign", "EncipherOnly", "DecipherOnly"]
+
+fn ku_name(k: x509.KeyUsage) -> Str {
+  match k {
+    DigitalSignature => "DigitalSignature"
+    ContentCommitment => "ContentCommitment"
+    KeyEncipherment => "KeyEncipherment"
+    DataEncipherment => "DataEncipherment"
+    KeyAgreement => "KeyAgreement"
+    CertSign => "CertSign"
+    CrlSign => "CrlSign"
+    EncipherOnly => "EncipherOnly"
+    DecipherOnly => "DecipherOnly"
+  }
+}
+
+fn ku_of(name: Str) -> x509.KeyUsage {
+  match name {
+    "DigitalSignature" => x509.KeyUsage.DigitalSignature
+    "ContentCommitment" => x509.KeyUsage.ContentCommitment
+    "KeyEncipherment" => x509.KeyUsage.KeyEncipherment
+    "DataEncipherment" => x509.KeyUsage.DataEncipherment
+    "KeyAgreement" => x509.KeyUsage.KeyAgreement
+    "CertSign" => x509.KeyUsage.CertSign
+    "CrlSign" => x509.KeyUsage.CrlSign
+    "EncipherOnly" => x509.KeyUsage.EncipherOnly
+    _ => x509.KeyUsage.DecipherOnly
+  }
+}
+
+fn ku_list(ks: List[x509.KeyUsage]) -> Str {
+  var o: List[Str] = []
+  for n in KU {
+    if ks.any(fn(k) { ku_name(k) == n }) {
+      o.push(n)
+    }
+  }
+  list(o)
+}
+
+fn eku_name(e: x509.ExtKeyUsage) -> Str {
+  match e {
+    Any => "Any"
+    ServerAuth => "ServerAuth"
+    ClientAuth => "ClientAuth"
+    CodeSigning => "CodeSigning"
+    EmailProtection => "EmailProtection"
+    TimeStamping => "TimeStamping"
+    OcspSigning => "OcspSigning"
+    Other(oid: o) => o
+  }
+}
+
+fn eku_of(n: Str) -> x509.ExtKeyUsage {
+  match n {
+    "Any" => x509.ExtKeyUsage.Any
+    "ServerAuth" => x509.ExtKeyUsage.ServerAuth
+    "ClientAuth" => x509.ExtKeyUsage.ClientAuth
+    "CodeSigning" => x509.ExtKeyUsage.CodeSigning
+    "EmailProtection" => x509.ExtKeyUsage.EmailProtection
+    "TimeStamping" => x509.ExtKeyUsage.TimeStamping
+    "OcspSigning" => x509.ExtKeyUsage.OcspSigning
+    _ => x509.ExtKeyUsage.Other(oid: n)
+  }
+}
+
+fn ext_list(es: List[x509.Extension]) -> Str {
+  list(es.map(fn(e) { "${e.oid}:${b01(e.critical)}:${sha8(e.value)}" }))
+}
+
+fn pk_sum(k: crypto.PublicKey?) -> Str {
+  match k {
+    Some(p) => sha8(crypto.marshal_public_key(p))
+    None => "none"
+  }
+}
+
+fn addrs(xs: List[netip.Addr]) -> Str { list(xs.map(fn(a) { a.display() })) }
+
+fn prefixes(xs: List[netip.Prefix]) -> Str { list(xs.map(fn(a) { a.display() })) }
+
+fn cert_summary(c: x509.Certificate) -> Str {
+  let w = [
+    "v=${c.version}",
+    "sn=${hx(c.serial)}",
+    "sa=${c.signature_algorithm}",
+    "iss=${hs(c.issuer.display())}",
+    "sub=${hs(c.subject.display())}",
+    "subraw=${sha8(c.subject.raw)}",
+    "cn=${hs(c.subject.common_name)}",
+    "nb=${tm(c.not_before)}",
+    "na=${tm(c.not_after)}",
+    "pka=${c.public_key_algorithm}",
+    "pk=${pk_sum(c.public_key)}",
+    "dns=${hexs(c.dns_names)}",
+    "em=${hexs(c.email_addresses)}",
+    "ip=${addrs(c.ip_addresses)}",
+    "uri=${hexs(c.uris)}",
+    "ca=${b01(c.is_ca)}",
+    "bcv=${b01(c.basic_constraints_valid)}",
+    "mpl=${opt(c.max_path_len)}",
+    "ku=${ku_list(c.key_usage)}",
+    "eku=${list(c.ext_key_usage.map(fn(e) { eku_name(e) }).sort())}",
+    "ski=${hx(c.subject_key_id)}",
+    "aki=${hx(c.authority_key_id)}",
+    "ext=${ext_list(c.extensions)}",
+    "ocsp=${hexs(c.ocsp_servers)}",
+    "iurl=${hexs(c.issuing_certificate_urls)}",
+    "crldp=${hexs(c.crl_distribution_points)}",
+    "pdc=${b01(c.permitted_dns_domains_critical)}",
+    "pdns=${hexs(c.permitted_dns_domains)}",
+    "edns=${hexs(c.excluded_dns_domains)}",
+    "pip=${prefixes(c.permitted_ip_ranges)}",
+    "eip=${prefixes(c.excluded_ip_ranges)}",
+    "pem=${hexs(c.permitted_email_addresses)}",
+    "eem=${hexs(c.excluded_email_addresses)}",
+    "puri=${hexs(c.permitted_uri_domains)}",
+    "euri=${hexs(c.excluded_uri_domains)}",
+    "pol=${list(c.policies)}",
+    "pm=${list(c.policy_mappings.map(fn(m) { "${m.issuer_domain_policy}>${m.subject_domain_policy}" }))}",
+    "iap=${opt(c.inhibit_any_policy)}",
+    "ipm=${opt(c.inhibit_policy_mapping)}",
+    "rep=${opt(c.require_explicit_policy)}",
+    "unh=${list(c.unhandled_critical_extensions)}",
+    "tbs=${sha8(c.raw_tbs_certificate)}",
+    "spki=${sha8(c.raw_subject_public_key_info)}",
+    "sig=${sha8(c.signature)}",
+  ]
+  "OK " + w.join(" ")
+}
+
+fn csr_summary(c: x509.CertificateRequest) -> Str {
+  let w = [
+    "v=${c.version}",
+    "sa=${c.signature_algorithm}",
+    "sub=${hs(c.subject.display())}",
+    "subraw=${sha8(c.subject.raw)}",
+    "pk=${pk_sum(c.public_key)}",
+    "dns=${hexs(c.dns_names)}",
+    "em=${hexs(c.email_addresses)}",
+    "ip=${addrs(c.ip_addresses)}",
+    "uri=${hexs(c.uris)}",
+    "ext=${ext_list(c.extensions)}",
+    "attr=${list(c.attributes.map(fn(a) { "${a.oid}:${a.values.map(fn(v) { sha8(v) }).join(";")}" }))}",
+    "raw=${sha8(c.raw)}",
+  ]
+  "OK " + w.join(" ")
+}
+
+fn crl_summary(l: x509.RevocationList) -> Str {
+  let nu = match l.next_update {
+    Some(t) => tm(t)
+    None => "-"
+  }
+  let rev = l.revoked.map(fn(e) { "${hx(e.serial)}/${tm(e.revoked_at)}/${e.reason}/${e.extensions.map(fn(x) { x.oid }).join(";")}" })
+  let w = [
+    "sa=${l.signature_algorithm}",
+    "iss=${hs(l.issuer.display())}",
+    "num=${hx(l.number)}",
+    "tu=${tm(l.this_update)}",
+    "nu=${nu}",
+    "rev=${list(rev)}",
+    "aki=${hx(l.authority_key_id)}",
+    "ext=${ext_list(l.extensions)}",
+    "raw=${sha8(l.raw)}",
+  ]
+  "OK " + w.join(" ")
+}
+
+fn reason_idx(r: x509.InvalidReason) -> Int {
+  match r {
+    NotAuthorizedToSign => 0
+    Expired => 1
+    CaNotAuthorizedForThisName => 2
+    TooManyIntermediates => 3
+    IncompatibleUsage => 4
+    NameMismatch => 5
+    NameConstraintsWithoutSans => 6
+    UnconstrainedName => 7
+    TooManyConstraints => 8
+    CaNotAuthorizedForExtKeyUsage => 9
+    NoValidChains => 10
+  }
+}
+
+fn kind_of(e: x509.CertErr) -> Str {
+  match e.kind {
+    Other => "O"
+    CertificateInvalid(reason: r, detail: d) => "CI:${reason_idx(r)}:${hs(d)}"
+    Hostname(host: h) => "HN:${hs(h)}"
+    UnknownAuthority => "UA"
+    InsecureAlgorithm(algorithm: a) => "IA:${a}"
+    ConstraintViolation => "CV"
+    UnhandledCriticalExtension => "UCE"
+  }
+}
+
+fn e_ans(e: x509.CertErr) -> Str { "E ${hs(e.msg)}" }
+
+fn ek_ans(e: x509.CertErr) -> Str { "E ${kind_of(e)} ${hs(e.msg)}" }
+
+fn ok_or(r: Result[(), x509.CertErr]) -> Str {
+  match r {
+    Ok(_) => "OK"
+    Err(e) => ek_ans(e)
+  }
+}
+
+/// A certificate Go parsed; a fault when Xo cannot (that is a parse
+/// difference, reported by the parse cases).
+fn cert(h: Str) -> x509.Certificate {
+  match x509.parse(unhexb(h)) {
+    Ok(c) => c
+    Err(e) => fault("xo cannot parse a certificate Go parsed: ${e.msg}")
+  }
+}
+
+fn certs(h: Str) -> List[x509.Certificate] { items(h).map(fn(x) { cert(x) }) }
+
+fn label(c: x509.Certificate) -> Str { "${c.subject.common_name}:${sha8(c.raw)[0..4]}" }
+
+fn certs_ans(r: Result[List[x509.Certificate], x509.CertErr]) -> Str {
+  match r {
+    Ok(cs) => "OK ${cs.len()} ${list(cs.map(fn(c) { sha8(c.raw) }))}"
+    Err(e) => e_ans(e)
+  }
+}
+
+fn verify(a: List[Str]) -> Str {
+  let leaf = cert(a[2])
+  let opts = x509.VerifyOptions{roots: certs(a[3]), intermediates: certs(a[4]), dns_name: unhex(a[5]), at: at(int(a[6])), key_usages: items(a[7]).map(fn(n) { eku_of(n) }), certificate_policies: items(a[8]).map(fn(p) { x509.parse_oid(p).ok() ?? fault("oid") })}
+  match leaf.verify(opts) {
+    Ok(chains) => {
+      let ls = chains.map(fn(ch) { ch.map(fn(c) { label(c) }).join(">") }).sort()
+      "OK ${ls.len()} ${hs(ls.join("|"))}"
+    }
+    Err(e) => ek_ans(e)
+  }
+}
+
+fn u64(s: Str) -> UInt64 {
+  var v: UInt64 = 0
+  for c in s.bytes() {
+    v = v * 10 + (UInt64.try(Int(c) - 48) ?? fault("digit"))
+  }
+  v
+}
+
+fn oid_ans(r: Result[x509.Oid, x509.CertErr]) -> Str {
+  match r {
+    Ok(o) => {
+      let a = match o.to_asn1_oid() {
+        Some(l) => l.map(fn(x) { "${x}" }).join(".")
+        None => "-"
+      }
+      "OK ${hx(o.der)} ${hs(o.display())} ${a}"
+    }
+    Err(e) => e_ans(e)
+  }
+}
+
+fn oid(a: List[Str]) -> Str {
+  match a[2] {
+    "P" => oid_ans(x509.parse_oid(unhex(a[3])))
+    "I" => oid_ans(x509.oid_from_ints(items(a[3]).map(fn(s) { u64(s) })))
+    "A" => oid_ans(x509.oid_from_asn1_oid(items(a[3]).map(fn(s) { int(s) })))
+    _ => oid_ans(x509.oid_from_binary(unhexb(a[3])))
+  }
+}
+
+fn alg_name(k: crypto.KeyAlg) -> Str {
+  match k {
+    Rsa => "Rsa"
+    EcdsaP224 => "EcdsaP224"
+    EcdsaP256 => "EcdsaP256"
+    EcdsaP384 => "EcdsaP384"
+    EcdsaP521 => "EcdsaP521"
+    Ed25519 => "Ed25519"
+  }
+}
+
+fn key_of(f: Str, d: Bytes) -> Str ! x509.CertErr {
+  match f {
+    "pkcs1priv" => {
+      let k = x509.parse_pkcs1_private_key(d)?
+      Ok("OK ${alg_name(k.alg())} ${sha8(x509.marshal_pkcs1_private_key(k)?)}")
+    }
+    "ecpriv" => {
+      let k = x509.parse_ec_private_key(d)?
+      Ok("OK ${alg_name(k.alg())} ${sha8(x509.marshal_ec_private_key(k)?)}")
+    }
+    "pkcs8priv" => {
+      let k = x509.parse_pkcs8_private_key(d)?
+      Ok("OK ${alg_name(k.alg())} ${sha8(crypto.marshal_private_key(k))}")
+    }
+    "pkcs1pub" => {
+      let k = x509.parse_pkcs1_public_key(d)?
+      Ok("OK ${alg_name(k.alg())} ${sha8(x509.marshal_pkcs1_public_key(k)?)}")
+    }
+    _ => {
+      let k = x509.parse_pkix_public_key(d)?
+      Ok("OK ${alg_name(k.alg())} ${sha8(crypto.marshal_public_key(k))}")
+    }
+  }
+}
+
+fn key(a: List[Str]) -> Str {
+  match key_of(a[2], unhexb(a[3])) {
+    Ok(s) => s
+    Err(e) => e_ans(e)
+  }
+}
+
+// ---- templates: `k=v;k=v` (compare/mk.go) ----
+
+fn fields(t: Str) -> Map[Str, Str] {
+  var m: Map[Str, Str] = {}
+  if t == "-" {
+    return m
+  }
+  for p in t.split(";") {
+    let kv = p.split_n("=", 2)
+    m[kv[0]] = kv[1]
+  }
+  m
+}
+
+fn get(m: Map[Str, Str], k: Str) -> Str { m.get(k) ?? "-" }
+
+fn strs(m: Map[Str, Str], k: Str) -> List[Str] { items(get(m, k)).map(fn(x) { unhex(x) }) }
+
+fn name_of(m: Map[Str, Str]) -> x509.Name {
+  x509.Name{country: strs(m, "c"), organization: strs(m, "o"), organizational_unit: strs(m, "ou"), locality: strs(m, "l"), province: strs(m, "st"), street_address: strs(m, "street"), postal_code: strs(m, "pc"), serial_number: unhex(get(m, "snm")), common_name: unhex(get(m, "cn"))}
+}
+
+fn ips_of(m: Map[Str, Str], k: Str) -> List[netip.Addr] { strs(m, k).map(fn(s) { netip.parse_addr(s).ok() ?? fault("addr ${s}") }) }
+
+fn nets_of(m: Map[Str, Str], k: Str) -> List[netip.Prefix] { strs(m, k).map(fn(s) { netip.parse_prefix(s).ok() ?? fault("prefix ${s}") }) }
+
+fn exts_of(s: Str) -> List[x509.Extension] {
+  items(s).map(fn(x) {
+    let p = x.split(":")
+    x509.Extension{oid: p[0], critical: p[1] == "1", value: unhexb(p[2])}
+  })
+}
+
+fn priv(h: Str) -> crypto.PrivateKey {
+  match crypto.parse_private_key(unhexb(h)) {
+    Ok(k) => k
+    Err(e) => fault("key: ${e}")
+  }
+}
+
+fn mkcert(r: Rand, a: List[Str]) -> Str uses rand {
+  let k = priv(a[2])
+  let m = fields(a[5])
+  let mpl = if get(m, "mpl") == "-" { None } else { Some(int(get(m, "mpl"))) }
+  let t = x509.Template{
+    serial: unhexb(get(m, "sn")),
+    subject: name_of(m),
+    not_before: at(int(get(m, "nb"))),
+    not_after: at(int(get(m, "na"))),
+    dns_names: strs(m, "dns"),
+    ip_addresses: ips_of(m, "ip"),
+    email_addresses: strs(m, "em"),
+    uris: strs(m, "uri"),
+    is_ca: get(m, "ca") == "1",
+    max_path_len: mpl,
+    basic_constraints_valid: get(m, "bcv") == "1",
+    key_usage: items(get(m, "ku")).map(fn(n) { ku_of(n) }),
+    ext_key_usage: items(get(m, "eku")).map(fn(n) { eku_of(n) }),
+    subject_key_id: unhexb(get(m, "ski")),
+    ocsp_servers: strs(m, "ocsp"),
+    issuing_certificate_urls: strs(m, "iurl"),
+    crl_distribution_points: strs(m, "crldp"),
+    permitted_dns_domains_critical: get(m, "pdc") == "1",
+    permitted_dns_domains: strs(m, "pdns"),
+    excluded_dns_domains: strs(m, "edns"),
+    permitted_ip_ranges: nets_of(m, "pip"),
+    excluded_ip_ranges: nets_of(m, "eip"),
+    permitted_email_addresses: strs(m, "pem"),
+    excluded_email_addresses: strs(m, "eem"),
+    permitted_uri_domains: strs(m, "puri"),
+    excluded_uri_domains: strs(m, "euri"),
+    policies: items(get(m, "pol")),
+    signature_algorithm: if get(m, "sa") == "-" { "" } else { get(m, "sa") },
+    extra_extensions: exts_of(get(m, "xext")),
+  }
+  let (parent, signer) = if a[3] == "-" { (None, k) } else { (Some(cert(a[3])), priv(a[4])) }
+  match x509.create_certificate(r, t, k.public_key(), parent, signer) {
+    Ok(c) => c.raw.to_hex()
+    Err(e) => e_ans(e)
+  }
+}
+
+fn mkcsr(r: Rand, a: List[Str]) -> Str uses rand {
+  let m = fields(a[3])
+  let t = x509.RequestTemplate{subject: name_of(m), dns_names: strs(m, "dns"), ip_addresses: ips_of(m, "ip"), email_addresses: strs(m, "em"), uris: strs(m, "uri"), extra_extensions: exts_of(get(m, "xext"))}
+  match x509.create_request(r, t, priv(a[2])) {
+    Ok(q) => q.raw.to_hex()
+    Err(e) => e_ans(e)
+  }
+}
+
+fn mkcrl(r: Rand, a: List[Str]) -> Str uses rand {
+  let m = fields(a[4])
+  let rev = items(get(m, "rev")).map(fn(x) {
+    let p = x.split("/")
+    let es = if p[3] == "-" { [] } else { exts_of(p[3].replace("+", ",")) }
+    x509.RevokedCertificate{serial: unhexb(p[0]), revoked_at: at(int(p[1])), reason: int(p[2]), extensions: es}
+  })
+  let t = x509.RevocationListTemplate{number: unhexb(get(m, "num")), this_update: at(int(get(m, "tu"))), next_update: at(int(get(m, "nu"))), revoked: rev, extra_extensions: exts_of(get(m, "xext")), signature_algorithm: if get(m, "sa") == "-" { "" } else { get(m, "sa") }}
+  match x509.create_revocation_list(r, t, cert(a[2]), priv(a[3])) {
+    Ok(l) => l.raw.to_hex()
+    Err(e) => e_ans(e)
+  }
+}
+
+fn answer(r: Rand, a: List[Str]) -> Str uses rand {
+  match a[0] {
+    "cert" => match x509.parse(unhexb(a[2])) {
+      Ok(c) => cert_summary(c)
+      Err(e) => e_ans(e)
+    }
+    "csr" => match x509.parse_request(unhexb(a[2])) {
+      Ok(c) => csr_summary(c)
+      Err(e) => e_ans(e)
+    }
+    "crl" => match x509.parse_revocation_list(unhexb(a[2])) {
+      Ok(c) => crl_summary(c)
+      Err(e) => e_ans(e)
+    }
+    "certs" => certs_ans(x509.parse_certificates(unhexb(a[2])))
+    "pem" => certs_ans(x509.parse_pem(unhexb(a[2])))
+    "csig" => ok_or(cert(a[2]).check_signature_from(cert(a[3])))
+    "rsig" => match x509.parse_request(unhexb(a[2])) {
+      Ok(q) => ok_or(q.check_signature())
+      Err(e) => "P ${hs(e.msg)}"
+    }
+    "lsig" => match x509.parse_revocation_list(unhexb(a[2])) {
+      Ok(l) => ok_or(l.check_signature_from(cert(a[3])))
+      Err(e) => "P ${hs(e.msg)}"
+    }
+    "ver" => verify(a)
+    "host" => ok_or(cert(a[2]).verify_hostname(unhex(a[3])))
+    "oid" => oid(a)
+    "key" => key(a)
+    "mkcert" => mkcert(r, a)
+    "mkcsr" => mkcsr(r, a)
+    "mkcrl" => mkcrl(r, a)
+    _ => fault("unknown kind ${a[0]}")
+  }
+}
+
+fn file(os: Os, path: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  var w = StrBuilder.new()
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last || line.is_empty() {
+      continue
+    }
+    let a = line.split(" ")
+    let got = match task.isolate(fn() -> Str ! () { answer(os.rand, a) }) {
+      Ok(s) => s
+      Err(task.Isolated.Faulted(info: f)) => "F:${f.msg}"
+      Err(_) => "F"
+    }
+    w.write("${a[1]} ${got}\n")
+  }
+  os.stdio.print(w.freeze())
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  match args.first() ?? "" {
+    "file" => {
+      let first = args.get(2).and_then(fn(n) { Int.parse(n) }) ?? 1
+      let last = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+      file(os, args.get(1) ?? fault("usage: x509test file CASES"), first, last)?
+    }
+    _ => fault("usage: x509test file CASES [FIRST LAST]")
+  }
+}

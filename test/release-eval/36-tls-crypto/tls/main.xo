@@ -1,0 +1,183 @@
+// std/tls's server side (0.55.0, spec/std.md 27, decision 0644) for the
+// differential driver in compare/, which runs a Go crypto/tls server with
+// the same settings as the control:
+//   tlstest serve DIR CONFIG    listen on 127.0.0.1:0, print `addr A`, then
+//                               handshake every connection; per connection
+//                               print `R REMOTE OK STATE` or `R REMOTE ERR
+//                               HEX(text) KIND` and write `S STATE\n` to the
+//                               client after a handshake
+//   tlstest client DIR CONFIG ADDR   one client handshake to ADDR (a Go
+//                               server): `C OK STATE` or `C ERR HEX KIND`
+// CONFIG is `key=value;...` (compare/main.go's xoConfig writes it): certs
+// (names of DIR/NAME.pem and DIR/NAME.key), min, max, suites, curves
+// (decimal lists), alpn (hex list), auth (ClientAuth's index), cas (a PEM
+// in DIR), tickets (auto, off, or hex keys), ech (config:key:retry hex
+// triples), and for a client sni, roots, cert, eccl (hex ECHConfigList),
+// cache (connections that share one session cache).
+// STATE is `v=VERSION cs=SUITE curve=ID alpn=HEX sni=HEX resumed=B peer=N
+// pcn=HEX chains=N ech=B`, the same words compare/ prints for Go.
+use std/tls
+
+fn int(s: Str) -> Int {
+  Int.parse(s) ?? fault("not an Int: ${s}")
+}
+
+fn hx(s: Str) -> Str {
+  if s.is_empty() { "-" } else { s.bytes().to_hex() }
+}
+
+fn unhex(s: Str) -> Bytes {
+  if s == "-" {
+    return b""
+  }
+  Bytes.from_hex(s) ?? fault("not hex: ${s}")
+}
+
+fn ints(s: Str) -> List[Int] {
+  if s.is_empty() {
+    return []
+  }
+  s.split(",").map(fn(x: Str) -> Int { int(x) })
+}
+
+fn kv(config: Str) -> Map[Str, Str] {
+  var m: Map[Str, Str] = {}
+  for p in config.split(";") {
+    if p.is_empty() {
+      continue
+    }
+    let kv = p.split_n("=", 2)
+    m[kv[0]] = if kv.len() > 1 { kv[1] } else { "" }
+  }
+  m
+}
+
+fn load(os: Os, dir: Str, name: Str) -> tls.TlsCert uses fs {
+  tls.load_cert(os.fs, "${dir}/${name}.pem", "${dir}/${name}.key").or_fault("cert ${name}")
+}
+
+fn roots(os: Os, dir: Str, name: Str) -> tls.Roots uses fs {
+  let pem = os.fs.read("${dir}/${name}.pem").or_fault("read ${name}")
+  tls.roots(pem).or_fault("roots ${name}")
+}
+
+fn kind(e: tls.TlsErr?) -> Str {
+  match e {
+    Some(t) => match t.kind {
+      tls.TlsErrKind.Other => "Other"
+      tls.TlsErrKind.RecordHeader(header: h) => "RecordHeader:${if h.is_empty() { "-" } else { h.to_hex() }}"
+      tls.TlsErrKind.CertificateVerification(certs: c, cause: _) => "CertificateVerification:${c.len()}"
+      tls.TlsErrKind.EchRejection(retry_config_list: r) => "EchRejection:${r.len()}"
+      tls.TlsErrKind.Alert(code: c) => "Alert:${c}"
+    }
+    None => "None"
+  }
+}
+
+fn state(st: tls.ConnState) -> Str {
+  let pcn = if st.peer_certificates.is_empty() { "" } else { st.peer_certificates[0].subject.common_name }
+  "v=${st.version} cs=${st.cipher_suite} curve=${st.curve_id} alpn=${hx(st.negotiated_protocol)} sni=${hx(st.server_name)} resumed=${st.did_resume} peer=${st.peer_certificates.len()} pcn=${hx(pcn)} chains=${st.verified_chains.len()} ech=${st.ech_accepted}"
+}
+
+fn server_config(os: Os, dir: Str, m: Map[Str, Str]) -> tls.ServerConfig uses fs {
+  let certs = (m.get("certs") ?? "").split(",").filter(fn(n: Str) -> Bool { !n.is_empty() }).map(fn(n: Str) -> tls.TlsCert { load(os, dir, n) })
+  let auth = [tls.ClientAuth.None, tls.ClientAuth.Request, tls.ClientAuth.RequireAny, tls.ClientAuth.VerifyIfGiven, tls.ClientAuth.RequireAndVerify][int(m.get("auth") ?? "0")]
+  let cas = match m.get("cas") {
+    Some(n) => Some(roots(os, dir, n))
+    None => None
+  }
+  let alpn = (m.get("alpn") ?? "").split(",").filter(fn(n: Str) -> Bool { !n.is_empty() }).map(fn(n: Str) -> Str { unhex(n).to_str() ?? fault("alpn") })
+  let tickets = m.get("tickets") ?? "auto"
+  let keys = if tickets == "auto" || tickets == "off" { [] } else { tickets.split(",").map(fn(k: Str) -> tls.TicketKey { tls.ticket_key(unhex(k)).or_fault("ticket key") }) }
+  let ech = (m.get("ech") ?? "").split(",").filter(fn(n: Str) -> Bool { !n.is_empty() }).map(fn(t: Str) -> tls.EchKey {
+    let p = t.split(":")
+    tls.EchKey{config: unhex(p[0]), private_key: unhex(p[1]), send_as_retry: p[2] == "1"}
+  })
+  tls.ServerConfig{certificates: certs, next_protos: alpn, client_auth: auth, client_cas: cas, min_version: int(m.get("min") ?? "0"), max_version: int(m.get("max") ?? "0"), cipher_suites: ints(m.get("suites") ?? ""), curve_preferences: ints(m.get("curves") ?? ""), session_tickets_disabled: tickets == "off", session_ticket_keys: keys, encrypted_client_hello_keys: ech}
+}
+
+fn serve(os: Os, dir: Str, config: Str) uses fs, net, stdio {
+  let cfg = server_config(os, dir, kv(config))
+  let l = tls.listen(os.net, "127.0.0.1:0", cfg).or_fault("listen")
+  os.stdio.println("addr ${l.addr()}")
+  let out = Mutex[Int].new(0)
+  scope s {
+    s.spawn_background(fn() uses net, stdio, sync {
+      while let Ok(c) = l.accept() {
+        s.spawn_background(fn() uses net, stdio, sync {
+          let remote = c.remote_addr()
+          let line = match c.handshake() {
+            Ok(_) => {
+              let st = state(c.state())
+              c.write("S ${st}\n".bytes()).ignore_err("the client may be gone")
+              // wait for the client to finish (it closes), so tickets and
+              // the line reach it
+              match c.read(64) {
+                _ => {}
+              }
+              "R ${remote} OK ${st}"
+            }
+            Err(e) => "R ${remote} ERR ${hx("${e}")} ${kind(c.err())}"
+          }
+          c.close()
+          out.with(fn(var n: Int) uses stdio {
+            n += 1
+            os.stdio.println(line)
+          })
+        })
+      }
+    })
+    // until the driver closes standard input
+    for _ in os.stdio.lines().or_fault("stdin") {
+    }
+  }
+  l.close()
+}
+
+fn client(os: Os, dir: Str, config: Str, addr: Str) uses fs, net, stdio, clock {
+  let m = kv(config)
+  let cert = match m.get("cert") {
+    Some(n) => [load(os, dir, n)]
+    None => []
+  }
+  let rts = match m.get("roots") {
+    Some(n) => Some(roots(os, dir, n))
+    None => None
+  }
+  let alpn = (m.get("alpn") ?? "").split(",").filter(fn(n: Str) -> Bool { !n.is_empty() }).map(fn(n: Str) -> Str { unhex(n).to_str() ?? fault("alpn") })
+  let eccl = match m.get("eccl") {
+    Some(h) => Some(unhex(h))
+    None => None
+  }
+  let cache = tls.lru_session_cache(0)
+  let n = int(m.get("cache") ?? "1")
+  let cc = tls.ClientConfig{server_name: unhex(m.get("sni") ?? "-").to_str() ?? "", roots: rts, next_protos: alpn, certificates: cert, min_version: int(m.get("min") ?? "0"), max_version: int(m.get("max") ?? "0"), cipher_suites: ints(m.get("suites") ?? ""), curve_preferences: ints(m.get("curves") ?? ""), session_cache: Some(cache), encrypted_client_hello_config_list: eccl}
+  for _ in 0..n {
+    let c = tls.client_conn(os.net.dial(addr).or_fault("dial"), cc)
+    c.set_deadline(os.clock, Some(os.clock.now() + 10s))
+    match c.handshake() {
+      Ok(_) => {
+        // the server's line, so TLS 1.3 tickets arrive before the next
+        var got = b""
+        while !got.contains(b"\n") {
+          match c.read(4096) {
+            Ok(Some(b)) => got = got + b
+            _ => break
+          }
+        }
+        os.stdio.println("C OK ${state(c.state())}")
+      }
+      Err(e) => os.stdio.println("C ERR ${hx("${e}")} ${kind(c.err())}")
+    }
+    c.close()
+  }
+}
+
+fn main(os: Os) uses fs, net, stdio, clock, env {
+  let args = os.env.args()
+  match args[0] {
+    "serve" => serve(os, args[1], args[2])
+    "client" => client(os, args[1], args[2], args[3])
+    _ => fault("usage: tlstest serve DIR CONFIG | client DIR CONFIG ADDR")
+  }
+}

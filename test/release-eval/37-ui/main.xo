@@ -1,0 +1,398 @@
+// A small multi-user std/ui app (0.55.0, decision 0659) for hostile-client
+// tests: a shared counter and chat, a private note per user (redact), a
+// limited seat booking (confirm), admin Msgs (allow), `server` fields that
+// serve() writes on every Msg (decision 0719), a user state with a server
+// field (with_user), and a room (decision 0695). client/ drives it over
+// HTTP and websockets as a hostile client would.
+//
+//   ui37 PORT main               one instance, memory store
+//   ui37 PORT dir DIR            a directory store, polled (several instances)
+//   ui37 PORT user               App.with_user, U with a server field
+//   ui37 PORT open               no auth, no allow (client ids trusted)
+//   ui37 selftest                Replica/predict/confirm checks, no server
+//
+// Every server field value starts with "ZQ", so a client can search every
+// byte it receives for it.
+use std/http
+use std/json
+use std/ui
+use std/url
+
+pub struct Line {
+  pub user: Str
+  pub text: Str
+} derive Eq, Json
+
+pub struct Link {
+  pub user: Str
+  pub href: Str
+} derive Eq, Json
+
+/// A nested struct with a server field.
+pub struct Vault {
+  pub label: Str
+  server pin: Str = ""
+} derive Eq, Json
+
+/// A Msg payload with a server field: a client must not be able to set it.
+pub struct Tagged {
+  pub name: Str
+  server trusted: Bool = false
+} derive Eq, Json
+
+pub struct Model {
+  pub count: Int
+  pub chat: List[Line]
+  pub links: List[Link]
+  pub notes: Map[Str, List[Str]]
+  pub seats: Int
+  pub holders: List[Str]
+  pub admins: List[Str]
+  pub forged: Int
+  pub vault: Vault
+  pub boxes: Map[Str, Vault]
+  server secret: Str = ""
+  server audit: Int = 0
+} derive Eq, Json
+
+pub enum Msg {
+  Inc(by: Int)
+  Say(user: Str, text: Str)
+  Note(user: Str, text: Str)
+  Href(user: Str, href: Str)
+  Book(user: Str)
+  Grant(user: Str)
+  Reset
+  Tag(t: Tagged)
+} derive Eq, Json
+
+fn init() -> Model {
+  Model{count: 0, chat: [], links: [], notes: {}, seats: 3, holders: [], admins: ["root"], forged: 0, vault: Vault{label: "v", pin: "ZQPIN-init"}, boxes: {}, secret: "ZQSECRET-init", audit: 0}
+}
+
+pub fn update(m: Model, msg: Msg) -> Model {
+  var n = m
+  match msg {
+    Inc(by) => {
+      if by >= 1 && by <= 10 {
+        n.count = n.count + by
+      }
+    }
+    Say(user, text) => {
+      if text.len() <= 500 {
+        n.chat.push(Line{user: user, text: text})
+      }
+    }
+    Note(user, text) => {
+      var l = n.notes.get(user) ?? []
+      l.push(text)
+      n.notes.put(user, l)
+    }
+    Href(user, href) => n.links.push(Link{user: user, href: href})
+    Book(user) => {
+      if n.seats > 0 && !n.holders.contains(user) {
+        n.seats = n.seats - 1
+        n.holders.push(user)
+      }
+    }
+    Grant(user) => {
+      if !n.admins.contains(user) {
+        n.admins.push(user)
+      }
+    }
+    Reset => {
+      n.count = 0
+    }
+    Tag(_) => {}
+  }
+  n
+}
+
+// Runs on the server only, after update: it writes every server field.
+fn serve(m: Model, msg: Msg) -> Model uses server {
+  var n = m
+  n.audit = m.audit + 1
+  n.secret = "ZQSECRET-${n.audit}"
+  n.vault = Vault{label: m.vault.label, pin: "ZQPIN-${n.audit}"}
+  match msg {
+    Say(user, _) => n.boxes.put(user, Vault{label: user, pin: "ZQBOX-${user}-${n.audit}"})
+    Tag(t) => {
+      if t.trusted {
+        n.forged = n.forged + 1
+      }
+    }
+    Inc(_) | Note(_, _) | Href(_, _) | Book(_) | Grant(_) | Reset => {}
+  }
+  n
+}
+
+pub fn redact(m: Model, p: Str) -> Model {
+  var n = m
+  n.notes = {}
+  n.notes.put(p, m.notes.get(p) ?? [])
+  n
+}
+
+pub fn allow(m: Model, p: Str, msg: Msg) -> Bool {
+  match msg {
+    Inc(_) => true
+    Say(user, _) => user == p
+    Note(user, _) => user == p
+    Href(user, _) => user == p
+    Book(user) => user == p
+    Grant(_) => m.admins.contains(p)
+    Reset => m.admins.contains(p)
+    Tag(_) => true
+  }
+}
+
+fn waits(msg: Msg) -> Bool {
+  match msg {
+    Book(_) => true
+    Inc(_) | Say(_, _) | Note(_, _) | Href(_, _) | Grant(_) | Reset | Tag(_) => false
+  }
+}
+
+pub fn view(m: Model) -> ui.Html {
+  var lines: List[ui.Html] = []
+  for l in m.chat {
+    lines.push(ui.el("li", [ui.attr("title", l.text), ui.attr("data-user", l.user)], [
+      ui.el("b", [], [ui.text(l.user)]),
+      ui.text(": "),
+      ui.text(l.text),
+      ui.el("button", [ui.on("click", Msg.Say(user: l.user, text: l.text))], [ui.text("again")]),
+    ]))
+  }
+  var links: List[ui.Html] = []
+  for l in m.links {
+    links.push(ui.el("li", [], [ui.el("a", [ui.attr("href", l.href)], [ui.text(l.href)]), ui.el("img", [ui.attr("src", l.href)])]))
+  }
+  var notes: List[ui.Html] = []
+  for (u, ns) in m.notes {
+    for t in ns {
+      notes.push(ui.el("li", [ui.attr("class", "note")], [ui.text("${u}: ${t}")]))
+    }
+  }
+  ui.el("main", [], [
+    ui.el("p", [ui.attr("id", "count")], [ui.text("count ${m.count}")]),
+    ui.el("p", [ui.attr("id", "seats")], [ui.text("seats ${m.seats} holders ${m.holders.len()} forged ${m.forged} vault ${m.vault.label}")]),
+    ui.el("ul", [ui.attr("id", "chat")], lines),
+    ui.el("ul", [ui.attr("id", "links")], links),
+    ui.el("ul", [ui.attr("id", "notes")], notes),
+    ui.el("form", [ui.on("submit", Msg.Say(user: "x", text: ui.field("t")))], [ui.el("input", [ui.attr("name", "t")])]),
+  ])
+}
+
+fn app() -> ui.App[Model, Msg, server] {
+  ui.app(init(), update, view).confirming(waits).with_server(serve)
+}
+
+// ---- user state with a server field ----
+
+pub struct Draft {
+  pub text: Str
+  server token: Str = ""
+} derive Eq, Json
+
+pub enum DraftAct {
+  Set(text: Str)
+} derive Eq, Json
+
+fn draft_step(m: Model, d: Draft, a: DraftAct) -> (Draft, List[Msg]) {
+  match a {
+    Set(t) => (d with {text: t}, [])
+  }
+}
+
+fn draft_view(m: Model, d: Draft, q: url.Values) -> ui.Html {
+  ui.el("main", [], [ui.el("p", [ui.attr("id", "draft")], [ui.text("draft ${d.text}")]), view(m)])
+}
+
+fn user_app() -> ui.App[Model, Msg, server] {
+  ui.app(init(), update, view).confirming(waits).with_user(Draft{text: "", token: "ZQUSERTOKEN"}, draft_step, draft_view).with_server(serve)
+}
+
+// ---- a room ----
+
+pub struct Arena {
+  pub pos: Map[Str, Int]
+  pub ticks: Int
+  pub inputs: Int
+  server seed: Str = ""
+} derive Eq, Json
+
+fn arena_init(key: Str) -> Arena {
+  Arena{pos: {}, ticks: 0, inputs: 0}
+}
+
+fn arena_step(s: Arena, evs: List[ui.RoomEvent[Int]]) -> Arena {
+  var n = s
+  n.ticks = s.ticks + 1
+  for e in evs {
+    match e {
+      ui.RoomEvent.Join(player: p) => n.pos.put(p, n.pos.get(p) ?? 0)
+      ui.RoomEvent.Leave(player: p) => {
+        let _x = n.pos.remove(p)
+      }
+      ui.RoomEvent.Input(player: p, input: d) => {
+        n.inputs = n.inputs + 1
+        if d >= -5 && d <= 5 {
+          n.pos.put(p, (n.pos.get(p) ?? 0) + d)
+        }
+      }
+    }
+  }
+  n
+}
+
+fn arena_view(s: Arena, p: Str) -> Bytes {
+  "t=${s.ticks};me=${s.pos.get(p) ?? -1};n=${s.pos.len()};in=${s.inputs}".bytes()
+}
+
+// ---- auth ----
+
+fn principal(r: http.Request) -> Str? {
+  var tok = ""
+  if let Some(c) = r.cookie("sid") {
+    tok = c.value
+  }
+  if let Some(h) = r.header("Authorization") {
+    tok = h.cut_prefix("Bearer ") ?? ""
+  }
+  match tok {
+    "tok-alice" => Some("alice")
+    "tok-bob" => Some("bob")
+    "tok-carol" => Some("carol")
+    "tok-root" => Some("root")
+    _ => {
+      // load test users: tok-uN
+      if tok.starts_with("tok-u") && tok.len() <= 12 {
+        return Some(tok[4..])
+      }
+      None
+    }
+  }
+}
+
+fn room_name(name: Str, p: Str) -> Str? {
+  if name == "" || name.len() > 16 {
+    return None
+  }
+  if !name.runes().all(fn(c) { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }) {
+    return None
+  }
+  Some("room-" + name)
+}
+
+// ---- selftest: Replica, predict and confirm without a server ----
+
+fn check(os: Os, name: Str, ok: Bool) {
+  os.stdio.println("${if ok { "PASS" } else { "FAIL" }}  ${name}")
+}
+
+fn selftest(os: Os) ! {
+  let a = app()
+  var s = ui.server(a)
+  var r1 = ui.replica(a, "c1", a.init, 0)
+  // a confirmed Msg is never predicted: model() leaves it out, awaiting() lists it
+  r1.send(Msg.Book(user: "alice"))
+  r1.send(Msg.Inc(by: 2))
+  check(os, "confirm: Book is not predicted", r1.model().seats == 3 && r1.model().holders.len() == 0)
+  check(os, "confirm: Book is awaiting", r1.awaiting() == [Msg.Book(user: "alice")])
+  check(os, "confirm: Inc is predicted", r1.model().count == 2)
+  let out = ui.predict(a, ui.ClientIn{model: a.init, pending: [Msg.Book(user: "alice"), Msg.Inc(by: 2)]})
+  check(os, "predict: awaiting counts the confirmed Msg", out.awaiting == 1)
+  check(os, "predict: html shows Inc, not Book", out.html.contains("count 2") && out.html.contains("seats 3 holders 0"))
+  check(os, "predict: html holds no server value", !out.html.contains("ZQ"))
+  // four clients book three seats offline; the fourth never showed as booked
+  var rs: List[ui.Replica[Model, Msg]] = []
+  for i in 0..4 {
+    var r = ui.replica(a, "b${i}", a.init, 0)
+    r.send(Msg.Book(user: "u${i}"))
+    rs.push(r)
+  }
+  var shown_booked = 0
+  for r in rs {
+    if r.model().holders.len() > 0 {
+      shown_booked += 1
+    }
+  }
+  check(os, "confirm: no replica shows its own booking before the server", shown_booked == 0)
+  var i = 0
+  while i < 4 {
+    var r = rs[i]
+    r.receive(s.receive(r.outbox()))
+    rs[i] = r
+    i += 1
+  }
+  // catch everyone up
+  i = 0
+  while i < 4 {
+    var r = rs[i]
+    r.receive(s.receive(r.outbox()))
+    rs[i] = r
+    i += 1
+  }
+  check(os, "confirm: three seats taken, the fourth refused by update", s.model().seats == 0 && s.model().holders.len() == 3)
+  var same = true
+  for r in rs {
+    if json.encode_str(r.model(), public: true) != json.encode_str(s.model(), public: true) || r.pending() != 0 {
+      same = false
+    }
+  }
+  check(os, "replicas converge to the server after confirmation", same)
+  // r1 catches up too
+  r1.receive(s.receive(r1.outbox()))
+  check(os, "confirm: the late Book was refused by update and dropped", r1.awaiting().len() == 0 && !r1.model().holders.contains("alice") && r1.model().count == 2)
+  // the server's model has server fields; a replica's copy holds what the server
+  // sent it: the Down a Host sends is encoded public
+  check(os, "server: serve ran on the server", s.model().secret != "ZQSECRET-init")
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.get(0) == Some("selftest") {
+    selftest(os)?
+    return
+  }
+  let port = Int.parse(args.get(0) ?? "") ?? fault("usage: ui37 PORT MODE [DIR]")
+  let mode = args.get(1) ?? "main"
+  scope s {
+    var r = http.router()
+    let rs = ui.rooms(ui.game(arena_init, arena_step, arena_view), ui.memory_store(), s.group(), os.clock, hz: 20, snapshot_ms: 1000, idle_ms: 1500, auth: Some(principal), room_of: Some(room_name))
+    rs.mount(r, prefix: "/g")
+    r.handle("GET /stats", fn(_req) -> http.Response ! Never {
+      let st = rs.stats()
+      http.text(200, "open=${st.open} ticks=${st.ticks} late=${st.late} snapshots=${st.snapshots} step_us=${st.step_us}")
+    })
+    if mode == "main" {
+      let h = ui.host(app(), title: "ui37", auth: Some(principal), allow: Some(allow), redact: Some(redact), keep: 500)
+      h.mount(r)
+      r.handle("GET /live-count", fn(_req) { http.text(200, "${h.live()}") })
+    } else if mode == "keepall" {
+      // control for the soak's RSS bound: keep 0 keeps every log entry
+      let h = ui.host(app(), title: "ui37", auth: Some(principal), allow: Some(allow), redact: Some(redact), keep: 0)
+      h.mount(r)
+      r.handle("GET /live-count", fn(_req) { http.text(200, "${h.live()}") })
+    } else if mode == "dir" {
+      let dir = args.get(2) ?? fault("dir mode needs DIR")
+      let h = ui.host_with(app(), ui.dir_store(os.fs, dir), ui.local_bus(), title: "ui37", auth: Some(principal), allow: Some(allow), redact: Some(redact), keep: 500)
+      h.poll_every(s.group(), os.clock, every: 50ms)
+      h.mount(r)
+      r.handle("GET /live-count", fn(_req) { http.text(200, "${h.live()}") })
+    } else if mode == "user" {
+      let h = ui.host(user_app(), title: "ui37", auth: Some(principal), allow: Some(allow), redact: Some(redact), keep: 500)
+      h.mount(r)
+      r.handle("GET /live-count", fn(_req) { http.text(200, "${h.live()}") })
+    } else if mode == "open" {
+      let h = ui.host(app(), title: "ui37", keep: 500)
+      h.mount(r)
+      r.handle("GET /live-count", fn(_req) { http.text(200, "${h.live()}") })
+    } else {
+      fault("unknown mode ${mode}")
+    }
+    let srv = http.server(os.net.listen("127.0.0.1:${port}")?, r)
+    os.stdio.println("listening ${port} ${mode}")
+    srv.serve()?
+  }
+}

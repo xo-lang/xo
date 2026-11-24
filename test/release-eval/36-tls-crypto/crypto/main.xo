@@ -1,0 +1,480 @@
+// std/crypto, std/hpke, std/bcrypt and std/otp against Go (compare/):
+//   cryptotest file CASES [FIRST LAST]  answers each case line (`id KIND
+//                                       args`) as `id answer`, the lines
+//                                       compare/ writes to expect.txt;
+//                                       for the kinds made with
+//                                       randomness, the output compare/'s
+//                                       check verifies with Go
+// Encodings: hex fields, "-" for empty; answers hex, "true"/"false",
+// "E <text>" for an error, "F" (or "F:msg") for a fault.
+use std/bcrypt
+use std/crypto
+use std/hpke
+use std/otp
+use std/task
+
+fn unhex(h: Str) -> Bytes {
+  if h == "-" {
+    return b""
+  }
+  Bytes.from_hex(h) ?? fault("not hex: ${h}")
+}
+
+fn hx(b: Bytes) -> Str {
+  if b.is_empty() { "-" } else { b.to_hex() }
+}
+
+fn ustr(h: Str) -> Str {
+  unhex(h).to_str() ?? fault("not UTF-8: ${h}")
+}
+
+fn int(s: Str) -> Int {
+  Int.parse(s) ?? fault("not an Int: ${s}")
+}
+
+fn tf(b: Bool) -> Str {
+  if b { "true" } else { "false" }
+}
+
+fn hash_of(s: Str) -> crypto.Hash {
+  match s {
+    "Md5" => crypto.Hash.Md5
+    "Sha1" => crypto.Hash.Sha1
+    "Sha224" => crypto.Hash.Sha224
+    "Sha256" => crypto.Hash.Sha256
+    "Sha384" => crypto.Hash.Sha384
+    "Sha512" => crypto.Hash.Sha512
+    "Sha3_256" => crypto.Hash.Sha3_256
+    "Sha3_512" => crypto.Hash.Sha3_512
+    "Sha3_224" => crypto.Hash.Sha3_224
+    "Sha3_384" => crypto.Hash.Sha3_384
+    "Sha512_224" => crypto.Hash.Sha512_224
+    "Sha512_256" => crypto.Hash.Sha512_256
+    "Blake2b_256" => crypto.Hash.Blake2b_256
+    "Blake2b_384" => crypto.Hash.Blake2b_384
+    "Blake2b_512" => crypto.Hash.Blake2b_512
+    "Keccak256" => crypto.Hash.Keccak256
+    "Keccak512" => crypto.Hash.Keccak512
+    _ => fault("hash ${s}")
+  }
+}
+
+fn alg_of(s: Str) -> crypto.KeyAlg {
+  match s {
+    "EcdsaP224" => crypto.KeyAlg.EcdsaP224
+    "EcdsaP256" => crypto.KeyAlg.EcdsaP256
+    "EcdsaP384" => crypto.KeyAlg.EcdsaP384
+    "EcdsaP521" => crypto.KeyAlg.EcdsaP521
+    _ => fault("alg ${s}")
+  }
+}
+
+fn curve_of(s: Str) -> crypto.EcdhCurve {
+  match s {
+    "X25519" => crypto.EcdhCurve.X25519
+    "P256" => crypto.EcdhCurve.P256
+    "P384" => crypto.EcdhCurve.P384
+    "P521" => crypto.EcdhCurve.P521
+    _ => fault("curve ${s}")
+  }
+}
+
+fn mlkem_of(s: Str) -> crypto.MlkemParams {
+  if s == "Mlkem768" { crypto.MlkemParams.Mlkem768 } else { crypto.MlkemParams.Mlkem1024 }
+}
+
+fn kem_of(s: Str) -> hpke.Kem {
+  match s {
+    "DhkemP256" => hpke.Kem.DhkemP256
+    "DhkemP384" => hpke.Kem.DhkemP384
+    "DhkemP521" => hpke.Kem.DhkemP521
+    "DhkemX25519" => hpke.Kem.DhkemX25519
+    "Mlkem768" => hpke.Kem.Mlkem768
+    "Mlkem1024" => hpke.Kem.Mlkem1024
+    "Mlkem768X25519" => hpke.Kem.Mlkem768X25519
+    "Mlkem768P256" => hpke.Kem.Mlkem768P256
+    "Mlkem1024P384" => hpke.Kem.Mlkem1024P384
+    _ => fault("kem ${s}")
+  }
+}
+
+fn kdf_of(s: Str) -> hpke.Kdf {
+  match s {
+    "HkdfSha256" => hpke.Kdf.HkdfSha256
+    "HkdfSha384" => hpke.Kdf.HkdfSha384
+    "HkdfSha512" => hpke.Kdf.HkdfSha512
+    "Shake128" => hpke.Kdf.Shake128
+    "Shake256" => hpke.Kdf.Shake256
+    _ => fault("kdf ${s}")
+  }
+}
+
+fn haead_of(s: Str) -> hpke.Aead {
+  match s {
+    "Aes128Gcm" => hpke.Aead.Aes128Gcm
+    "Aes256Gcm" => hpke.Aead.Aes256Gcm
+    "ChaCha20Poly1305" => hpke.Aead.ChaCha20Poly1305
+    "ExportOnly" => hpke.Aead.ExportOnly
+    _ => fault("aead ${s}")
+  }
+}
+
+fn enc_of(s: Str) -> otp.Encoder {
+  if s == "Steam" { otp.Encoder.Steam } else { otp.Encoder.Decimal }
+}
+
+/// An error's text with its spaces as `_` (one field of a line).
+fn us(s: Str) -> Str {
+  s.replace(" ", "_")
+}
+
+fn aead_key(alg: Str, key: Bytes) -> crypto.AeadKey ! crypto.AeadErr {
+  if alg.starts_with("GcmN") {
+    return crypto.aes_gcm_key_with_nonce_size(key, int(alg[4..alg.len()]))
+  }
+  if alg.starts_with("GcmT") {
+    return crypto.aes_gcm_key_with_tag_size(key, int(alg[4..alg.len()]))
+  }
+  let a = match alg {
+    "AesGcm" => crypto.Aead.AesGcm
+    "ChaCha20Poly1305" => crypto.Aead.ChaCha20Poly1305
+    "XChaCha20Poly1305" => crypto.Aead.XChaCha20Poly1305
+    "Aes128CbcHmacSha256" => crypto.Aead.Aes128CbcHmacSha256
+    _ => fault("aead ${alg}")
+  }
+  crypto.aead_key(a, key)
+}
+
+fn priv(h: Str) -> crypto.PrivateKey {
+  crypto.parse_private_key(unhex(h)).or_fault("private key")
+}
+
+fn pubk(h: Str) -> crypto.PublicKey {
+  crypto.parse_public_key(unhex(h)).or_fault("public key")
+}
+
+fn sizes(s: Str) -> List[Int] {
+  s.split(",").map(fn(p) { int(p) })
+}
+
+/// data written to x in the pieces of splits
+fn feed(h: crypto.Hasher, splits: Str, data: Bytes) -> crypto.Hasher {
+  var x = h
+  var at = 0
+  for k in sizes(splits) {
+    if k > 0 {
+      x.write(data[at..at + k])
+      at += k
+    }
+  }
+  x
+}
+
+fn b(r: Result[Bytes, crypto.KeyErr]) -> Str {
+  match r {
+    Ok(v) => hx(v)
+    Err(e) => "E ${e}"
+  }
+}
+
+fn answer(r: Rand, a: List[Str]) -> Str uses rand {
+  match a[1] {
+    "H" => hx(crypto.digest(hash_of(a[2]), unhex(a[3])))
+    "HM" => hx(crypto.hmac(hash_of(a[2]), unhex(a[3]), unhex(a[4])))
+    "HS" => {
+      let x = feed(crypto.hasher(hash_of(a[2])), a[3], unhex(a[4]))
+      "${hx(x.sum())} ${x.written()} ${x.block_size()} ${x.size()}"
+    }
+    "HMS" => hx(feed(crypto.hmac_hasher(hash_of(a[2]), unhex(a[3])), a[4], unhex(a[5])).sum())
+    "B2" => match crypto.blake2b_hasher(int(a[2]), unhex(a[3])) {
+      Ok(x) => {
+        var y = x
+        y.write(unhex(a[4]))
+        hx(y.sum())
+      }
+      Err(e) => "E ${e}"
+    }
+    "BX" => match crypto.blake2b_xof(int(a[2]), unhex(a[3])) {
+      Ok(x) => {
+        var y = x
+        y.write(unhex(a[5]))
+        var out: List[Str] = []
+        for k in sizes(a[4]) {
+          out.push(match y.read(k) {
+            Ok(v) => hx(v)
+            Err(e) => "${e}"
+          })
+        }
+        out.join(",")
+      }
+      Err(e) => "E ${e}"
+    }
+    "SH" => {
+      var x = if a[2] == "128" { crypto.cshake128(unhex(a[3]), unhex(a[4])) } else { crypto.cshake256(unhex(a[3]), unhex(a[4])) }
+      x.write(unhex(a[6]))
+      var out: List[Str] = []
+      for k in sizes(a[5]) {
+        out.push(hx(x.read(k)))
+      }
+      out.join(",")
+    }
+    "SS" => hx(if a[2] == "128" { crypto.sum_shake128(unhex(a[4]), int(a[3])) } else { crypto.sum_shake256(unhex(a[4]), int(a[3])) })
+    "AK" => match aead_key(a[2], unhex(a[3])) {
+      Ok(_) => "ok"
+      Err(e) => "E ${e}"
+    }
+    "AS" => match aead_key(a[2], unhex(a[3])) {
+      Ok(k) => hx(k.seal(unhex(a[4]), unhex(a[6]), unhex(a[5])))
+      Err(e) => "E ${e}"
+    }
+    "AO" => match aead_key(a[2], unhex(a[3])) {
+      Ok(k) => match k.open(unhex(a[4]), unhex(a[6]), unhex(a[5])) {
+        Ok(p) => hx(p)
+        Err(e) => "E ${e}"
+      }
+      Err(e) => "E ${e}"
+    }
+    "PB" => b(crypto.pbkdf2(hash_of(a[2]), unhex(a[3]), unhex(a[4]), int(a[5]), int(a[6])))
+    "HE" => hx(crypto.hkdf_extract(hash_of(a[2]), unhex(a[3]), unhex(a[4])))
+    "HX" => hx(crypto.hkdf_expand(hash_of(a[2]), unhex(a[3]), unhex(a[4]), int(a[5])))
+    "HK" => hx(crypto.hkdf(hash_of(a[2]), unhex(a[3]), unhex(a[4]), unhex(a[5]), int(a[6])))
+    "E0" => hx(crypto.ed25519_sign(unhex(a[2]), unhex(a[3])))
+    "E0K" => "${hx(crypto.ed25519_public_key(unhex(a[2])))} ${hx(crypto.ed25519_private_key(unhex(a[2])))}"
+    "EV0" => tf(crypto.ed25519_verify(unhex(a[2]), unhex(a[3]), unhex(a[4])))
+    "ES" => b(crypto.ed25519_sign_with(unhex(a[2]), unhex(a[3]), prehashed: a[4] == "true", context: unhex(a[5])))
+    "EV" => match crypto.ed25519_verify_with(unhex(a[2]), unhex(a[3]), unhex(a[4]), prehashed: a[5] == "true", context: unhex(a[6])) {
+      Ok(v) => tf(v)
+      Err(e) => "E ${e}"
+    }
+    "DH" => {
+      let c = curve_of(a[2])
+      match crypto.ecdh_private_key(c, unhex(a[3])) {
+        Err(e) => "E ${e}"
+        Ok(k) => match crypto.ecdh_public_key(c, unhex(a[4])) {
+          Err(e) => "E ${e}"
+          Ok(p) => match k.ecdh(p) {
+            Ok(s) => "${hx(s)} ${hx(k.public_key().bytes())}"
+            Err(e) => "E ${e}"
+          }
+        }
+      }
+    }
+    "MK" => {
+      let dk = crypto.mlkem_decapsulation_key(mlkem_of(a[2]), unhex(a[3])).or_fault("seed")
+      "${hx(dk.encapsulation_key().bytes())} ${b(dk.decapsulate(unhex(a[4])))}"
+    }
+    "MKE" => {
+      let dk = crypto.mlkem_decapsulation_key(mlkem_of(a[2]), unhex(a[3])).or_fault("seed")
+      let (ss, ct) = dk.encapsulation_key().encapsulate(r)
+      "${hx(ss)} ${hx(ct)}"
+    }
+    "MEK" => match crypto.mlkem_encapsulation_key(mlkem_of(a[2]), unhex(a[3])) {
+      Ok(_) => "ok"
+      Err(e) => "E ${e}"
+    }
+    "RS1" => b(crypto.sign(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
+    "RV1" => tf(crypto.verify(pubk(a[2]), hash_of(a[3]), unhex(a[4]), unhex(a[5])))
+    "RSD" => b(crypto.sign_pkcs1v15_digest(priv(a[2]), if a[3] == "-" { None } else { Some(hash_of(a[3])) }, unhex(a[4])))
+    "RVD" => tf(crypto.verify_pkcs1v15_digest(pubk(a[2]), Some(hash_of(a[3])), unhex(a[4]), unhex(a[5])))
+    "RVP" => tf(crypto.verify_pss(pubk(a[2]), hash_of(a[3]), unhex(a[4]), unhex(a[5])))
+    "RVPD" => tf(crypto.verify_pss_digest(pubk(a[2]), hash_of(a[3]), unhex(a[4]), unhex(a[5]), salt_len: int(a[6])))
+    "RSP" => b(crypto.sign_pss(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
+    "RSPD" => b(crypto.sign_pss_digest(r, priv(a[2]), hash_of(a[3]), unhex(a[4]), salt_len: int(a[5])))
+    "RDO" => b(crypto.decrypt_oaep(priv(a[2]), hash_of(a[3]), unhex(a[4]), label: unhex(a[5]), mgf_hash: Some(hash_of(a[6]))))
+    "REO" => b(crypto.encrypt_oaep(r, pubk(a[3]), hash_of(a[4]), unhex(a[5]), label: unhex(a[6]), mgf_hash: Some(hash_of(a[7]))))
+    "RD1" => b(crypto.decrypt_pkcs1v15(priv(a[2]), unhex(a[3])))
+    "RE1" => b(crypto.encrypt_pkcs1v15(r, pubk(a[3]), unhex(a[4])))
+    "CV" => tf(crypto.verify(pubk(a[2]), hash_of(a[3]), unhex(a[4]), unhex(a[5])))
+    "CVD" => tf(crypto.ecdsa_verify_digest(pubk(a[2]), unhex(a[3]), unhex(a[4])))
+    "CVR" => tf(crypto.verify_raw_ecdsa(pubk(a[2]), hash_of(a[3]), unhex(a[4]), unhex(a[5])))
+    "CS" => b(crypto.sign(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
+    "CSR" => b(crypto.sign_raw_ecdsa(r, priv(a[2]), hash_of(a[3]), unhex(a[4])))
+    "CSD" => b(crypto.ecdsa_sign_digest(r, priv(a[2]), unhex(a[3])))
+    "HP" | "HPT" | "HPE" | "HPO" | "HPS" => hpke_case(r, a)
+    "BC" => {
+      let h = unhex(a[2]).to_str() ?? fault("hash not UTF-8")
+      match bcrypt.compare(h, unhex(a[3])) {
+        Ok(_) => "ok"
+        Err(e) => "E ${e}"
+      }
+    }
+    "BCC" => match bcrypt.cost(unhex(a[2]).to_str() ?? fault("hash not UTF-8")) {
+      Ok(c) => "${c}"
+      Err(e) => "E ${e}"
+    }
+    "BH" => match bcrypt.hash(unhex(a[2]), r, cost: int(a[3])) {
+      Ok(h) => hx(h.bytes())
+      Err(e) => "E ${e}"
+    }
+    "HO" => otp.hotp(unhex(a[2]), int(a[3]), digits: int(a[4]), algo: hash_of(a[5]), encoder: enc_of(a[6]))
+    "TO" => otp.totp(unhex(a[2]), int(a[3]), period: int(a[4]), digits: int(a[5]), algo: hash_of(a[6]), encoder: enc_of(a[7]))
+    "TV" => {
+      let code = if a[3] == "-" { "" } else { a[3] }
+      tf(otp.verify(unhex(a[2]), code, int(a[4]), period: int(a[5]), digits: int(a[6]), algo: hash_of(a[7]), skew: int(a[8]), encoder: enc_of(a[9])) != None)
+    }
+    "UR" => hx(otp.uri(ustr(a[2]), ustr(a[3]), unhex(a[4]), period: int(a[5]), digits: int(a[6]), algo: hash_of(a[7])).bytes())
+    "URH" => hx(otp.hotp_uri(ustr(a[2]), ustr(a[3]), unhex(a[4]), digits: int(a[5]), algo: hash_of(a[6])).bytes())
+    "PU" => match otp.parse_uri(ustr(a[2])) {
+      Err(e) => "E ${e.msg}"
+      Ok(k) => {
+        let alg = match k.algo {
+          Sha256 => "Sha256"
+          Sha512 => "Sha512"
+          Md5 => "Md5"
+          _ => "Sha1"
+        }
+        let sb = match k.secret_bytes() {
+          Ok(v) => hx(v)
+          Err(_) => "E"
+        }
+        let enc = if k.encoder is Steam { "Steam" } else { "Decimal" }
+        "${hx(k.kind.bytes())} ${hx(k.issuer.bytes())} ${hx(k.account.bytes())} ${hx(k.secret.bytes())} ${k.period} ${k.digits} ${alg} ${enc} ${sb}"
+      }
+    }
+    "MB" => {
+      var x = crypto.hasher(hash_of(a[2]))
+      x.write(unhex(a[3]))
+      match x.marshal_binary() {
+        Ok(v) => hx(v)
+        Err(e) => "E ${e}"
+      }
+    }
+    "UB" => match crypto.hasher(hash_of(a[2])).unmarshal_binary(unhex(a[3])) {
+      Ok(y) => {
+        var z = y
+        z.write(unhex(a[4]))
+        hx(z.sum())
+      }
+      Err(e) => "E ${e}"
+    }
+    "MBK" => match crypto.blake2b_hasher(32, unhex(a[2])).or_fault("blake2b").marshal_binary() {
+      Ok(v) => hx(v)
+      Err(e) => "E ${e}"
+    }
+    "AB" => hx(crypto.aes_block(unhex(a[2])).or_fault("aes").encrypt_block(unhex(a[3])))
+    "ABK" => match crypto.aes_block(unhex(a[2])) {
+      Ok(_) => "ok"
+      Err(e) => "E ${e}"
+    }
+    "CBC" => {
+      let blk = crypto.aes_block(unhex(a[2])).or_fault("aes")
+      "${hx(crypto.cbc_encrypt(blk, unhex(a[3]), unhex(a[4])))} ${hx(crypto.cbc_decrypt(blk, unhex(a[3]), unhex(a[5])))}"
+    }
+    "CTR" => {
+      var c = crypto.ctr(crypto.aes_block(unhex(a[2])).or_fault("aes"), unhex(a[3]))
+      let data = unhex(a[5])
+      var out = BytesBuilder.new()
+      var at = 0
+      for k in sizes(a[4]) {
+        if k > 0 {
+          out.write(c.xor(data[at..at + k]))
+          at += k
+        }
+      }
+      hx(out.freeze())
+    }
+    "ECK" => match crypto.ecdsa_private_key(alg_of(a[2]), unhex(a[3])) {
+      Ok(k) => b(k.public_key().bytes())
+      Err(e) => "E ${e}"
+    }
+    "ECP" => match crypto.ecdsa_public_key(alg_of(a[2]), unhex(a[3])) {
+      Ok(_) => "ok"
+      Err(e) => "E ${e}"
+    }
+    _ => fault("kind ${a[1]}")
+  }
+}
+
+fn he(r: Result[Bytes, hpke.HpkeErr]) -> Str {
+  match r {
+    Ok(v) => hx(v)
+    Err(e) => "E ${e}"
+  }
+}
+
+fn hpke_case(rnd: Rand, a: List[Str]) -> Str uses rand {
+  let kem = kem_of(a[2])
+  let kdf = kdf_of(a[3])
+  let aead = haead_of(a[4])
+  let k = kem.derive_key_pair(unhex(a[5])).or_fault("derive_key_pair")
+  let info = unhex(a[6])
+  match a[1] {
+    "HP" => {
+      let pb = match k.bytes() {
+        Ok(v) => hx(v)
+        Err(e) => "E ${e}"
+      }
+      var r = hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info).or_fault("new_recipient")
+      let p1 = he(r.open(unhex(a[8]), unhex(a[9])))
+      let p2 = he(r.open(b"", unhex(a[10])))
+      let ex = he(r.export(unhex(a[11]), int(a[12])))
+      "${hx(k.public_key().bytes())} ${pb} ${us(p1)} ${us(p2)} ${us(ex)}"
+    }
+    "HPT" => {
+      var r = hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info).or_fault("new_recipient")
+      r.open(unhex(a[8]), unhex(a[9])).ignore_err("the first message moves the sequence on")
+      match r.open(b"", unhex(a[10])) {
+        Ok(_) => "-"
+        Err(e) => "E ${e}"
+      }
+    }
+    "HPE" => match hpke.new_recipient(unhex(a[7]), k, kdf, aead, info: info) {
+      Err(e) => "E ${e}"
+      Ok(r0) => {
+        var r = r0
+        if aead == hpke.Aead.ExportOnly {
+          "ok"
+        } else {
+          match r.open(unhex(a[8]), unhex(a[9])) {
+            Ok(_) => "-"
+            Err(e) => "E ${e}"
+          }
+        }
+      }
+    }
+    "HPO" => he(hpke.open(k, kdf, aead, info, unhex(a[7])))
+    "HPS" => {
+      var s = hpke.new_sender(rnd, k.public_key(), kdf, aead, info: info).or_fault("new_sender")
+      let enc = s.enc()
+      var c1 = "-"
+      var c2 = "-"
+      if aead != hpke.Aead.ExportOnly {
+        c1 = hx(s.seal(unhex(a[7]), unhex(a[8])).or_fault("seal"))
+        c2 = hx(s.seal(b"", unhex(a[9])).or_fault("seal"))
+      }
+      "${hx(enc)} ${c1} ${c2} ${he(s.export(unhex(a[10]), int(a[11])))}"
+    }
+    _ => fault("hpke kind")
+  }
+}
+
+fn file(os: Os, path: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  var w = StrBuilder.new()
+  let r = os.rand
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last || line.is_empty() {
+      continue
+    }
+    let a = line.split(" ")
+    let got = match task.isolate(fn() -> Str ! () { Ok(answer(r, a)) }) {
+      Ok(s) => s
+      Err(task.Isolated.Faulted(info: f)) => "FAULT:${f.msg.replace(" ", "_").replace("\n", "_")}"
+      Err(_) => "FAULT"
+    }
+    w.write("${a[0]} ${got}\n")
+  }
+  os.stdio.print(w.freeze())
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  match args.first() ?? "" {
+    "file" => {
+      let first = args.get(2).and_then(fn(n) { Int.parse(n) }) ?? 1
+      let last = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+      file(os, args.get(1) ?? fault("usage: cryptotest file CASES"), first, last)?
+    }
+    _ => fault("usage: cryptotest file CASES [FIRST LAST]")
+  }
+}

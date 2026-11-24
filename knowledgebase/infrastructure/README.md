@@ -21,4 +21,5 @@
 - [amqp-interop.md](amqp-interop.md): the opt-in std/amqp test against a local Artemis broker in Docker: command, image digest, what passed, what is not covered
 - [offload.md](offload.md): the offload host (a Linux arm64 container on the owner's network): which tier steps run there, scripts/lead/offload.sh and offload-tier.sh, the host's setup, the 2026-10-29 findings
 - [tree-sitter-xo.md](tree-sitter-xo.md): the tree-sitter grammar for Xo (grammar, scanner, queries, tests, bindings), where it lives, how to check it against the repo's .xo files; on npm and crates.io since 2026-11-09
+- [release-eval.md](release-eval.md): the release evaluation (decision 0769 item 3): the owner's stages 30 to 37 in test/release-eval, scripts/release-eval.sh, gate.sh's releaseeval step on host 2, what holds a tag
 - [outside-registrations.md](outside-registrations.md): every registration and PR outside the xo-lang org (packages, editor PRs, parser lists): link, status, date, follow-up owner, what it waits on, pins to bump

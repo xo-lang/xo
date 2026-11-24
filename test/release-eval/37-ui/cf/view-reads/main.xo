@@ -1,0 +1,28 @@
+// EXPECT: XO0701
+// A view is pure: it cannot read a server field (decision 0719).
+use std/ui
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+fn bad_view(m: M) -> ui.Html {
+  ui.text(m.key)
+}
+
+fn main() {
+  let _a = ui.app(M{n: 0}, upd, bad_view)
+}

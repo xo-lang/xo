@@ -1,0 +1,1042 @@
+// Xo side of tests/35-sql-more (run.sh drives it; compare/ is Go's side).
+// Every value is printed in compare/main.go's canonical text: N, I:<int>,
+// R:<float bits>, T:<hex>, B:<hex>, F:<bool>, @:<unix nanos>, J:<hex>,
+// and an accessor as ok:<value> or err:<SqlErr variant>.
+use std/sql
+use std/sqlite
+use std/task
+use std/time
+use std/crypto
+use std/migrate
+
+fn hexs(s: Str) -> Str {
+  s.bytes().to_hex()
+}
+
+fn fcanon(f: Float) -> Str {
+  if f.is_nan() { "R:NaN" } else { "R:${f.to_bits()}" }
+}
+
+fn canon(v: sql.SqlValue) -> Str {
+  match v {
+    Null => "N"
+    Integer(n) => "I:${n}"
+    Real(f) => fcanon(f)
+    Text(s) => "T:${hexs(s)}"
+    Blob(b) => "B:${b.to_hex()}"
+    Flag(b) => "F:${b}"
+    At(t) => "@:${t.unix_nanos()}"
+    JsonText(s) => "J:${hexs(s)}"
+    Array(items) => "A:[${items.map(fn(i) { canon(i) }).join(",")}]"
+  }
+}
+
+fn ename(e: sql.SqlErr) -> Str {
+  let d = "${e:?}"
+  d.split_n("(", 2).first() ?? d
+}
+
+fn res[T](r: Result[T, sql.SqlErr], f: fn(T) -> Str) -> Str {
+  match r {
+    Ok(v) => "ok:${f(v)}"
+    Err(e) => "err:${ename(e)}"
+  }
+}
+
+fn unhex(p: Str) -> Bytes {
+  Bytes.from_hex(p) ?? fault("bad hex ${p}")
+}
+
+/// A canonical argument as a parameter; X (invalid UTF-8 text) binds its
+/// bytes, which the statement casts to TEXT.
+fn arg(a: Str) -> sql.SqlValue {
+  if a == "N" {
+    return sql.null()
+  }
+  let p = a.split_n(":", 2)
+  let k = p.first() ?? ""
+  let v = p.last() ?? ""
+  match k {
+    "I" => sql.int(Int.parse(v) ?? fault("int ${v}"))
+    "R" => sql.float(if v == "NaN" { Float.nan } else { Float.from_bits(Int.parse(v) ?? fault("bits ${v}")) })
+    "T" => sql.str(unhex(v).to_str() ?? fault("text ${v}"))
+    "X" => sql.bytes(unhex(v))
+    "B" => sql.bytes(unhex(v))
+    "F" => sql.bool(v == "true")
+    "@" => sql.time(Time.from_unix_nanos(Int.parse(v) ?? fault("time ${v}")))
+    _ => fault("arg ${a}")
+  }
+}
+
+struct Case {
+  id: Int
+  table: Int
+  kind: Str
+  arg: Str
+}
+
+fn cases(os: Os, path: Str, first: Int, last: Int) -> List[Case] ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  var out: List[Case] = []
+  for line in text.lines() {
+    let f = line.split(" ")
+    if f.len() != 4 || line.starts_with("#") {
+      continue
+    }
+    let id = Int.parse(f[0]) ?? fault("id ${f[0]}")
+    if id < first || id > last {
+      continue
+    }
+    out.push(Case{id: id, table: Int.parse(f[1]) ?? 0, kind: f[2], arg: f[3]})
+  }
+  Ok(out)
+}
+
+const SQ_DECLS = ["INTEGER", "REAL", "TEXT", "BLOB", "BOOLEAN", "BOOL", "DATETIME", "DATE", "TIMESTAMP", "NUMERIC", ""]
+
+// sqwrite CASES DB A B: insert cases A..B into DB (a path relative to the
+// working directory: the driver's Fs refuses absolute paths).
+fn sq_write(os: Os, path: Str, db_path: Str, first: Int, last: Int) ! {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), db_path)?
+  for (i, d) in SQ_DECLS.indexed() {
+    db.exec("CREATE TABLE IF NOT EXISTS t${i} (id INTEGER PRIMARY KEY, c ${d})")?
+  }
+  let tx = db.begin()?
+  for c in cases(os, path, first, last)? {
+    let q = if c.arg.starts_with("X:") {
+      "INSERT INTO t${c.table} (id, c) VALUES ($1, CAST($2 AS TEXT))"
+    } else {
+      "INSERT INTO t${c.table} (id, c) VALUES ($1, $2)"
+    }
+    match tx.exec(q, [sql.int(c.id), arg(c.arg)]) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("# ${c.id} insert: ${e}")
+    }
+  }
+  tx.commit()?
+  db.close()?
+}
+
+// sqread CASES DB A B: values() and each accessor of cases A..B.
+fn sq_read(os: Os, path: Str, db_path: Str, first: Int, last: Int) ! {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), db_path)?
+  for c in cases(os, path, first, last)? {
+    match db.query_one("SELECT c FROM t${c.table} WHERE id = $1", [sql.int(c.id)]) {
+      Err(e) => os.stdio.println("${c.id} V err ${ename(e)}")
+      Ok(row) => {
+        os.stdio.println("${c.id} V ${canon(row.values()[0])}")
+        let i = res(row.int("c"), fn(n) { "I:${n}" })
+        let f = res(row.float("c"), fn(x) { fcanon(x) })
+        let s = res(row.str("c"), fn(x) { "T:${hexs(x)}" })
+        let b = res(row.bool("c"), fn(x) { "F:${x}" })
+        let y = res(row.bytes("c"), fn(x) { "B:${x.to_hex()}" })
+        let t = res(row.time("c"), fn(x) { "@:${x.unix_nanos()}" })
+        os.stdio.println("${c.id} A int=${i} float=${f} str=${s} bool=${b} bytes=${y} time=${t}")
+      }
+    }
+  }
+  db.close()?
+}
+
+fn row_canon(r: sql.Row) -> Str {
+  r.values().map(fn(v) { canon(v) }).join(",")
+}
+
+fn rows_canon(r: Result[List[sql.Row], sql.SqlErr]) -> Str {
+  match r {
+    Ok(rows) => "ok ${rows.map(fn(x) { row_canon(x) }).join(";")}"
+    Err(_) => "err"
+  }
+}
+
+// sqfeat SETUP QUERIES: each query's rows, as compare's sqFeat prints them.
+fn sq_feat(os: Os, setup: Str, queries: Str) ! {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), ":memory:", max_open: 1)?
+  db.exec(os.fs.read(setup)?.to_str() ?? fault("setup"))?
+  let text = os.fs.read(queries)?.to_str() ?? fault("queries")
+  for (i, q) in text.lines().indexed() {
+    if q != "" {
+      os.stdio.println("${i + 1} ${rows_canon(db.query(q))}")
+    }
+  }
+}
+
+struct Report {
+  failed: Int = 0
+}
+
+fn check(os: Os, var rep: Report, name: Str, ok: Bool, detail: Str) {
+  if ok {
+    os.stdio.println("PASS  ${name}")
+  } else {
+    rep.failed += 1
+    os.stdio.println("FAIL  ${name}: ${detail}")
+  }
+}
+
+fn is_err(r: Str, variant: Str) -> Bool {
+  r.starts_with("Err(${variant}")
+}
+
+struct Person {
+  id: Int
+  name: Str
+  age: Int?
+  score: Float
+  ok: Bool
+} derive SqlRow
+
+// sqmisc DIR: transactions, savepoints, prepared statements, typed scans,
+// errors, batches and cursors on a file database, then concurrent writers.
+fn sq_misc(os: Os, conc_out: Str) ! {
+  var rep = Report{}
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), "file:misc.db?_fk=1&_journal_mode=wal")?
+  db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, age INTEGER, score REAL CHECK (score >= 0), ok BOOLEAN NOT NULL DEFAULT 0, parent INTEGER REFERENCES p(id))")?
+  let r1 = db.exec("INSERT INTO p (name, age, score, ok) VALUES ($1, $2, $3, $4)", [sql.str("ann"), sql.int(30), sql.float(1.5), sql.bool(true)])?
+  check(os, rep, "sqlite: exec gives last_insert_id and rows_affected", r1.last_insert_id == 1 && r1.rows_affected == 1, "${r1:?}")
+  // transactions
+  let tx = db.begin()?
+  tx.exec("INSERT INTO p (name, score) VALUES ('bob', 2)")?
+  let inside = tx.query_one("SELECT count(*) AS n FROM p")?.int("n")?
+  tx.rollback()?
+  let after = db.query_one("SELECT count(*) AS n FROM p")?.int("n")?
+  check(os, rep, "sqlite: rollback undoes, the tx sees its own write", inside == 2 && after == 1, "${inside} ${after}")
+  let tx2 = db.begin()?
+  tx2.exec("INSERT INTO p (name, score) VALUES ('bob', 2)")?
+  let sp = tx2.begin()?
+  sp.exec("INSERT INTO p (name, score) VALUES ('cy', 3)")?
+  sp.rollback()?
+  let sp2 = tx2.begin()?
+  sp2.exec("INSERT INTO p (name, score) VALUES ('di', 4)")?
+  sp2.commit()?
+  tx2.commit()?
+  let names = db.query("SELECT name FROM p ORDER BY id")?.map(fn(r) { r.str("name").ok() ?? "?" }).join(",")
+  check(os, rep, "sqlite: savepoints (rolled back one, released one)", names == "ann,bob,di", names)
+  let again = "${tx2.commit():?}"
+  check(os, rep, "sqlite: commit twice is TxDone", is_err(again, "TxDone"), again)
+  check(os, rep, "sqlite: rollback after commit succeeds", tx2.rollback() is Ok(_), "")
+  let ro = db.begin(read_only: true)?
+  let w = "${ro.exec("INSERT INTO p (name, score) VALUES ('ro', 1)"):?}"
+  ro.rollback()?
+  check(os, rep, "sqlite: a read only transaction refuses a write", w.starts_with("Err("), w)
+  let w2 = "${db.exec("INSERT INTO p (name, score) VALUES ('rw', 1)"):?}"
+  check(os, rep, "sqlite: query_only ends with the read only transaction", w2.starts_with("Ok("), w2)
+  // constraint and other errors
+  let e_uniq = "${db.exec("INSERT INTO p (name, score) VALUES ('ann', 1)"):?}"
+  let e_null = "${db.exec("INSERT INTO p (name, score) VALUES (NULL, 1)"):?}"
+  let e_check = "${db.exec("INSERT INTO p (name, score) VALUES ('neg', -1)"):?}"
+  let e_fk = "${db.exec("INSERT INTO p (name, score, parent) VALUES ('orphan', 1, 999)"):?}"
+  let e_tab = "${db.query("SELECT * FROM nope"):?}"
+  let e_syn = "${db.query("SELEC 1"):?}"
+  check(os, rep, "sqlite: UNIQUE is Constraint 23505", e_uniq.contains("Constraint(") && e_uniq.contains("23505"), e_uniq)
+  check(os, rep, "sqlite: NOT NULL is Constraint 23502", e_null.contains("Constraint(") && e_null.contains("23502"), e_null)
+  check(os, rep, "sqlite: CHECK is Constraint 23514", e_check.contains("Constraint(") && e_check.contains("23514"), e_check)
+  check(os, rep, "sqlite: FOREIGN KEY (_fk=1) is Constraint 23503", e_fk.contains("Constraint(") && e_fk.contains("23503"), e_fk)
+  check(os, rep, "sqlite: a missing table is NoTable", is_err(e_tab, "NoTable"), e_tab)
+  check(os, rep, "sqlite: a parse error is Syntax", is_err(e_syn, "Syntax"), e_syn)
+  // placeholders
+  let named = "${db.query("SELECT :a", [sql.int(1)]):?}"
+  check(os, rep, "sqlite: a named placeholder is Param", is_err(named, "Param"), named)
+  let count = "${db.query("SELECT $1, $2", [sql.int(1)]):?}"
+  check(os, rep, "sqlite: too few arguments is Param", is_err(count, "Param"), count)
+  // SQLite numbers a bare ? after ?2 as 3 (mattn: "expected 3 arguments, got 2")
+  let qm = "${db.query_one("SELECT ?2 AS b, ? AS a", [sql.int(1), sql.int(2)]):?}"
+  check(os, rep, "sqlite: ? after ?2 is placeholder 3, as SQLite numbers it", is_err(qm, "Param"), qm)
+  let qm2 = "${db.query_one("SELECT ? AS a, ?1 AS b, $2 AS c", [sql.int(1), sql.int(2)]):?}"
+  check(os, rep, "sqlite: ?, ?1 and $2 bind by position", qm2 == "Ok(Row(a: 1, b: 1, c: 2))", qm2)
+  let arr = "${db.query("SELECT $1", [sql.array([sql.int(1)])]):?}"
+  check(os, rep, "sqlite: an Array argument is Param", is_err(arr, "Param"), arr)
+  // prepared statements
+  let st = db.prepare("INSERT INTO p (name, score, age) VALUES ($1, $2, $3)")?
+  for i in 0..200 {
+    st.exec([sql.str("s${i}"), sql.float(Float(i)), if i % 3 == 0 { sql.null() } else { sql.int(i) }])?
+  }
+  let stq = db.prepare("SELECT count(*) AS n FROM p WHERE name LIKE $1")?
+  let n200 = stq.query_one([sql.str("s%")])?.int("n")?
+  check(os, rep, "sqlite: a prepared statement run 200 times", n200 == 200, "${n200}")
+  let bad = "${stq.query([]):?}"
+  check(os, rep, "sqlite: a prepared statement with too few arguments is Param", is_err(bad, "Param"), bad)
+  st.close()
+  let closed = "${st.exec([sql.str("x"), sql.float(1.0), sql.null()]):?}"
+  check(os, rep, "sqlite: a closed statement is Closed", is_err(closed, "Closed"), closed)
+  let tx3 = db.begin()?
+  let tst = tx3.prepare("SELECT 1 AS one")?
+  tx3.commit()?
+  let done = "${tst.query([]):?}"
+  check(os, rep, "sqlite: a Tx statement after commit is TxDone", is_err(done, "TxDone"), done)
+  // typed scans
+  let people = db.query_as[Person]("SELECT id, name, age, score, ok FROM p WHERE name LIKE 's%' ORDER BY id")?
+  check(os, rep, "sqlite: query_as decodes 200 rows (NULL age as None, BOOLEAN as Bool)", people.len() == 200 && people[0].age is None && people[1].age == Some(1) && !people[0].ok, "${people.first():?}")
+  let mis = "${db.query_as[Person]("SELECT id, name, age, name AS score, ok FROM p"):?}"
+  check(os, rep, "sqlite: a Text into a Float field is Mismatch", is_err(mis, "Mismatch"), mis)
+  let nocol = "${db.query_as[Person]("SELECT id, name FROM p"):?}"
+  check(os, rep, "sqlite: a missing column is NoColumn", is_err(nocol, "NoColumn"), nocol)
+  let nul = "${db.query_as[Person]("SELECT id, name, age, NULL AS score, ok FROM p"):?}"
+  check(os, rep, "sqlite: NULL into a non optional field is Mismatch", is_err(nul, "Mismatch"), nul)
+  let okb = db.query_one("SELECT ok FROM p WHERE name = 'ann'")?
+  check(os, rep, "sqlite: BOOLEAN column reads as Flag (0.55.1)", "${okb.values():?}" == "[Flag(b: true)]" && okb.bool("ok") == Ok(true), "${okb.values():?}")
+  let ct = db.query("SELECT id, name, age + 1 AS x FROM p LIMIT 1")?[0].column_types()
+  check(os, rep, "sqlite: column_types are the declared types (\"\" for an expression)", ct.map(fn(c) { c.database_type }).join(",") == "INTEGER,TEXT,", "${ct:?}")
+  // batch: atomic outside a transaction
+  let before = db.query_one("SELECT count(*) AS n FROM p")?.int("n")?
+  let b = "${db.batch([sql.BatchQuery{query: "INSERT INTO p (name, score) VALUES ('b1', 1)"}, sql.BatchQuery{query: "INSERT INTO p (name, score) VALUES ('ann', 1)"}]):?}"
+  let after_b = db.query_one("SELECT count(*) AS n FROM p")?.int("n")?
+  check(os, rep, "sqlite: a failed batch rolls back the queries before it", b.starts_with("Err(") && before == after_b, "${b} ${before} ${after_b}")
+  let bok = db.batch([sql.BatchQuery{query: "INSERT INTO p (name, score) VALUES ($1, 1)", args: [sql.str("b2")]}, sql.BatchQuery{query: "SELECT name FROM p WHERE name = 'b2'"}])?
+  check(os, rep, "sqlite: a batch gives a set per query", bok.len() == 2 && bok[1].rows().len() == 1 && bok[0].rows_affected() == 1, "${bok.len()}")
+  // cursor
+  let cur = db.rows("SELECT id FROM p ORDER BY id")?
+  var seen = 0
+  while seen < 3 {
+    match cur.next()? {
+      Some(_) => seen += 1
+      None => break
+    }
+  }
+  cur.close()
+  let still = db.query_one("SELECT count(*) AS n FROM p")?.int("n")?
+  check(os, rep, "sqlite: a cursor closed early frees its connection", seen == 3 && still > 3, "${seen} ${still}")
+  let copied = db.copy_from("p", ["name", "score"], {
+    let k = Atomic.new(0)
+    fn() -> List[sql.SqlValue]? ! sql.SqlErr uses sync {
+      let i = k.add(1)
+      if i > 50 { Ok(None) } else { Ok(Some([sql.str("c${i}"), sql.float(1.0)])) }
+    }
+  })
+  check(os, rep, "sqlite: copy_from inserts 50 rows", copied == Ok(50), "${copied:?}")
+  let cto = "${db.copy_to("SELECT 1", fn(b) { Ok(()) }):?}"
+  check(os, rep, "sqlite: copy_to is Driver (spec 10.3)", is_err(cto, "Driver"), cto)
+  db.close()?
+  // a writer holding the lock: another connection with a short busy
+  // timeout gives up with SQLITE_BUSY after about that long
+  let a = sql.open_driver(os.net, sqlite.driver(os.fs), "file:busy.db?_busy_timeout=200", max_open: 1)?
+  a.exec("CREATE TABLE b (x INTEGER)")?
+  let hold = a.begin()?
+  hold.exec("INSERT INTO b VALUES (1)")?
+  let c = sql.open_driver(os.net, sqlite.driver(os.fs), "file:busy.db?_busy_timeout=200", max_open: 1)?
+  let t0 = os.clock.now()
+  let busy = "${c.exec("INSERT INTO b VALUES (2)"):?}"
+  let waited = os.clock.now() - t0
+  check(os, rep, "sqlite: a locked database is Server SQLITE_BUSY after _busy_timeout", busy.contains("SQLITE_BUSY") && waited >= 150ms && waited < 3s, "${busy} after ${waited}")
+  hold.commit()?
+  check(os, rep, "sqlite: the write goes through once the lock is free", c.exec("INSERT INTO b VALUES (2)") is Ok(_), "")
+  // concurrent writers: 8 tasks, 50 transactions each, one WAL file
+  let cw = sql.open_driver(os.net, sqlite.driver(os.fs), "file:${conc_out}?_busy_timeout=5000&_journal_mode=wal", max_open: 16)?
+  cw.exec("CREATE TABLE w (k INTEGER, n INTEGER)")?
+  let errs = Atomic.new(0)
+  let first = Mutex.new("")
+  scope s {
+    for k in 0..8 {
+      s.spawn(fn() {
+        for n in 0..50 {
+          let r = fn() -> () ! sql.SqlErr {
+            let tx = cw.begin()?
+            tx.exec("INSERT INTO w VALUES ($1, $2)", [sql.int(k), sql.int(n)])?
+            tx.commit()
+          }
+          match r() {
+            Ok(_) => {}
+            Err(e) => {
+              errs.add(1)
+              first.with(fn(var f) { if f == "" { f = "${e:?}" } })
+            }
+          }
+        }
+      })
+    }
+  }
+  let total = cw.query_one("SELECT count(*) AS n FROM w")?.int("n")?
+  os.stdio.println("conc rows=${total} errors=${errs.get()}")
+  if errs.get() > 0 {
+    os.stdio.println("      first error: ${first.with_read(fn(f) { f })}")
+  }
+  if rep.failed > 0 {
+    return Err("${rep.failed} failed")
+  }
+}
+
+fn myerr(e: sql.SqlErr) -> Str {
+  let m = "${e}"
+  match m.find("Error ") {
+    Some(i) => {
+      let num = m[i + 6..].split_n(" ", 2).first() ?? ""
+      if Int.parse(num) is Some(_) { "err:${num}" } else { "err:${ename(e)}" }
+    }
+    None => "err:${ename(e)}"
+  }
+}
+
+const MY_MODES = ["parseTime=true", "parseTime=true&interpolateParams=true", "parseTime=true&interpolateParams=true&sql_mode=%27NO_BACKSLASH_ESCAPES,STRICT_TRANS_TABLES%27", "parseTime=true&sql_mode=%27%27", "sql_mode=%27%27"]
+
+fn my_one(os: Os, db: sql.Db, c: Case) {
+  let ins = db.exec("INSERT INTO t${c.table} (id, c) VALUES (?, ?)", [sql.int(c.id), arg(c.arg)])
+  let istr = match ins {
+    Ok(_) => "ok"
+    Err(e) => myerr(e)
+  }
+  os.stdio.println("${c.id} I ${istr}")
+  for proto in ["T", "B"] {
+    let r = if proto == "T" {
+      db.query("SELECT c FROM t${c.table} WHERE id = ${c.id}")
+    } else {
+      db.query("SELECT c FROM t${c.table} WHERE id = ?", [sql.int(c.id)])
+    }
+    let got = match r {
+      Ok(rows) => if rows.is_empty() { "none" } else { canon(rows[0].values()[0]) }
+      Err(e) => myerr(e)
+    }
+    os.stdio.println("${c.id} ${proto} ${got}")
+  }
+}
+
+// myrun BASE CASES A B: cases A..B on database xx, one connection pool per
+// DSN mode (compare/mysql.go myModes); the case line's fifth field is it.
+fn my_run(os: Os, base: Str, path: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path}")
+  var by_mode: List[List[Case]] = [[], [], [], [], []]
+  for line in text.lines() {
+    let f = line.split(" ")
+    if f.len() != 5 {
+      continue
+    }
+    let id = Int.parse(f[0]) ?? 0
+    if id >= first && id <= last {
+      let m = Int.parse(f[4]) ?? 0
+      by_mode[m].push(Case{id: id, table: Int.parse(f[1]) ?? 0, kind: f[2], arg: f[3]})
+    }
+  }
+  for (m, cs) in by_mode.indexed() {
+    if cs.is_empty() {
+      continue
+    }
+    let db = sql.open(os.net, "mysql", "${base}xx?tls=skip-verify&${MY_MODES[m]}", max_idle: 1)?
+    for c in cs {
+      my_one(os, db, c)
+    }
+    db.close()?
+  }
+}
+
+fn sets_canon(r: Result[List[sql.ResultSet], sql.SqlErr]) -> Str {
+  match r {
+    Ok(sets) => sets.map(fn(set) { "[${set.columns().join(",")}:${set.rows().map(fn(x) { row_canon(x) }).join(";")}]" }).join("")
+    Err(e) => myerr(e)
+  }
+}
+
+fn one_bytes(db: sql.Db, q: Str, args: List[sql.SqlValue]) -> Bytes ! sql.SqlErr uses net.dial {
+  db.query_one(q, args)?.bytes("b")
+}
+
+fn one_str(db: sql.Db, q: Str) -> Str ! sql.SqlErr uses net.dial {
+  db.query_one(q)?.str("Value")
+}
+
+fn count(db: sql.Db, q: Str) -> Int ! sql.SqlErr uses net.dial {
+  db.query_one(q)?.int("n")
+}
+
+const MY_TYPES = ["TINYINT", "SMALLINT", "INT", "BIGINT", "BIGINT UNSIGNED", "TINYINT UNSIGNED", "FLOAT", "DOUBLE", "DECIMAL(65,30)", "DECIMAL(10,2)", "BIT(1)", "BIT(64)", "CHAR(10)", "VARCHAR(300)", "TEXT", "BINARY(8)", "VARBINARY(300)", "BLOB", "JSON", "DATE", "DATETIME", "DATETIME(6)", "TIMESTAMP(6)", "TIME(6)", "YEAR", "ENUM('a','b','it''s')", "SET('x','y')", "MEDIUMBLOB", "TINYINT(1)", "VARCHAR(50) CHARACTER SET latin1"]
+
+const HOSTILE = ["'", "''", "\\", "\\'", "\\\\'", "' OR '1'='1", "'; DROP TABLE h; -- ", "\u{0}", "a\u{0}' OR 1=1 -- ", "\"", "`", "?", "/*", "\u{1a}", "%' OR 's' LIKE '%", "\\0", "\u{5c}\u{27}", "😀'"]
+
+// mymisc BASE PUB CA: result sets, batches, prepared statements,
+// cancellation, hostile values, packets near max_allowed_packet, TLS and
+// authentication. Lines "info ..." are compared with compare's mymisc.
+fn my_misc(os: Os, base: Str, pub_pem: Str, ca_pem: Str) ! {
+  var rep = Report{}
+  let opts = "tls=skip-verify&parseTime=true&multiStatements=true"
+  let db = sql.open(os.net, "mysql", "${base}xo?${opts}", max_open: 4)?
+  // column types, as go-sql-driver's DatabaseTypeName, DecimalSize, Nullable
+  db.exec("DROP TABLE IF EXISTS ct")?
+  db.exec("CREATE TABLE ct (${MY_TYPES.indexed().map(fn(p) { "c${p.0} ${p.1}${if p.0 % 2 == 0 { " NOT NULL" } else { "" }}" }).join(", ")})")?
+  let cts = db.rows("SELECT * FROM ct")?
+  for c in cts.column_types() {
+    os.stdio.println("info colt ${c.name} ${c.database_type} ${c.precision ?? -1}/${c.scale ?? -1} ${c.nullable ?? false}")
+  }
+  cts.close()
+  // several result sets
+  db.exec("DROP TABLE IF EXISTS ms; CREATE TABLE ms (id INT PRIMARY KEY AUTO_INCREMENT, v VARCHAR(10))")?
+  let script = "SELECT 1 AS a; SELECT 'x' AS b, NULL AS c UNION ALL SELECT 'y', 2; INSERT INTO ms (v) VALUES ('q'); SELECT v FROM ms WHERE 0; DO 0; SELECT COUNT(*) AS n FROM ms"
+  os.stdio.println("info sets ${sets_canon(db.query_all(script))}")
+  os.stdio.println("info first ${rows_canon(db.query("SELECT 5 AS a; SELECT 6 AS b"))}")
+  let bad2 = db.query("SELECT 1 AS a; SELECT * FROM no_such")
+  check(os, rep, "mysql: an error in a later result set is the call's (spec 10.10)", bad2 is Err(NoTable(_)), "${bad2:?}")
+  let ex = db.exec("INSERT INTO ms (v) VALUES ('r')")?
+  check(os, rep, "mysql: last_insert_id is the AUTO_INCREMENT value", ex.last_insert_id == 2 && ex.rows_affected == 1, "${ex:?}")
+  // batches
+  db.exec("DROP TABLE IF EXISTS bt; CREATE TABLE bt (id INT PRIMARY KEY)")?
+  let b1 = db.batch([sql.BatchQuery{query: "INSERT INTO bt VALUES (?)", args: [sql.int(1)]}, sql.BatchQuery{query: "INSERT INTO bt VALUES (?)", args: [sql.int(1)]}])
+  check(os, rep, "mysql: a failing batch rolls back (atomic, spec 10.13)", b1 is Err(Constraint(..)) && count(db, "SELECT COUNT(*) AS n FROM bt")? == 0, "${b1:?}")
+  let b2 = db.batch([sql.BatchQuery{query: "INSERT INTO bt VALUES (?), (?)", args: [sql.int(1), sql.int(2)]}, sql.BatchQuery{query: "SELECT id FROM bt ORDER BY id"}])?
+  check(os, rep, "mysql: a batch gives each query's set and count", b2.len() == 2 && b2[0].rows_affected() == 2 && b2[1].rows().len() == 2, "${b2.len()}")
+  let pl = db.pipeline([[sql.BatchQuery{query: "INSERT INTO bt VALUES (3)"}], [sql.BatchQuery{query: "INSERT INTO bt VALUES (3)"}], [sql.BatchQuery{query: "INSERT INTO bt VALUES (4)"}]])?
+  check(os, rep, "mysql: a failed pipeline batch does not stop the next", pl.len() == 3 && pl[0] is Ok(_) && pl[1] is Err(_) && pl[2] is Ok(_), "${pl:?}")
+  // prepared statements, and no statement left open on the server
+  let before = db.query_one("SHOW GLOBAL STATUS LIKE 'Prepared_stmt_count'")?.str("Value")?
+  let st = db.prepare("SELECT ? + ? AS s")?
+  var sum = 0
+  for i in 0..200 {
+    sum += st.query_one([sql.int(i), sql.int(1)])?.int("s")?
+  }
+  check(os, rep, "mysql: a prepared statement run 200 times", sum == 20100, "${sum}")
+  let wrong = "${st.query([sql.int(1)]):?}"
+  check(os, rep, "mysql: a wrong argument count is Param before sending", is_err(wrong, "Param") && wrong.contains("2 placeholders"), wrong)
+  st.close()
+  check(os, rep, "mysql: a closed statement is Closed", is_err("${st.query([sql.int(1), sql.int(2)]):?}", "Closed"), "")
+  for i in 0..100 {
+    db.query("SELECT ? AS x", [sql.int(i)])?
+  }
+  let after = db.query_one("SHOW GLOBAL STATUS LIKE 'Prepared_stmt_count'")?.str("Value")?
+  check(os, rep, "mysql: no prepared statement left on the server (COM_STMT_CLOSE)", before == after, "${before} -> ${after}")
+  // hostile values: no injection through parameters, in three modes
+  for mode in ["", "&interpolateParams=true", "&interpolateParams=true&sql_mode=%27NO_BACKSLASH_ESCAPES%27"] {
+    let hd = sql.open(os.net, "mysql", "${base}xo?tls=skip-verify${mode}", max_open: 1)?
+    hd.exec("DROP TABLE IF EXISTS h")?
+    hd.exec("CREATE TABLE h (id INT, s VARCHAR(100))")?
+    var bad: List[Str] = []
+    for (i, v) in HOSTILE.indexed() {
+      hd.exec("INSERT INTO h VALUES (?, ?)", [sql.int(i), sql.str(v)])?
+      let back = hd.query_one("SELECT s, (SELECT COUNT(*) FROM h WHERE s = ?) AS n FROM h WHERE id = ?", [sql.str(v), sql.int(i)])?
+      if back.str("s")? != v || back.int("n")? != 1 {
+        bad.push("${v:?}")
+      }
+    }
+    let n = count(hd, "SELECT COUNT(*) AS n FROM h")?
+    check(os, rep, "mysql: hostile values round trip, no injection (mode${mode})", bad.is_empty() && n == HOSTILE.len(), "${bad} rows=${n}")
+    hd.close()?
+  }
+  // cancellation: KILL QUERY on a second connection (spec 10.10)
+  let t0 = os.clock.now()
+  let slow = task.with_timeout(os.clock, 1s, fn() { db.query("SELECT SLEEP(10) AS z") })
+  let took = os.clock.now() - t0
+  check(os, rep, "mysql: with_timeout cancels SELECT SLEEP(10) (about 1 s)", slow is Err(TimedOut) && took < 4s, "${slow:?} after ${took}")
+  os.clock.sleep(500ms)
+  let running = count(db, "SELECT COUNT(*) AS n FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP(10)%'")?
+  check(os, rep, "mysql: the server stopped the query (KILL QUERY)", running == 0, "${running} still running")
+  check(os, rep, "mysql: the pool is usable after a cancel", count(db, "SELECT 1 AS n")? == 1, "")
+  // packets around 16 MiB (one packet's limit) and max_allowed_packet (32M)
+  db.exec("DROP TABLE IF EXISTS big; CREATE TABLE big (id INT PRIMARY KEY, b LONGBLOB)")?
+  for (i, size) in [16777200, 16777210, 16777211, 16777215, 16777216, 16777220, 25000000].indexed() {
+    let data = b"\x00\x01\xff'\\".repeat(size / 5 + 1)[0..size]
+    let r = db.exec("INSERT INTO big VALUES (?, ?)", [sql.int(i), sql.bytes(data)])
+    let back = one_bytes(db, "SELECT b FROM big WHERE id = ?", [sql.int(i)])
+    let back_text = one_bytes(db, "SELECT b FROM big WHERE id = ${i}", [])
+    check(os, rep, "mysql: a ${size} byte blob round trips (prepared and text reads)", r is Ok(_) && back == Ok(data) && back_text == Ok(data), "${r:?} ${back.map(fn(b) { b.len() }):?} ${back_text.map(fn(b) { b.len() }):?}")
+  }
+  let idb = sql.open(os.net, "mysql", "${base}xo?tls=skip-verify&interpolateParams=true", max_open: 1)?
+  let data = b"\x00'\\\"\x1a".repeat(4000000)
+  let ri = idb.exec("INSERT INTO big VALUES (?, ?)", [sql.int(100), sql.bytes(data)])
+  let bi = one_bytes(idb, "SELECT b FROM big WHERE id = 100", [])
+  check(os, rep, "mysql: a 20 MB blob of quotes and backslashes, interpolated", ri is Ok(_) && bi == Ok(data), "${ri:?} ${bi.map(fn(b) { b.len() }):?}")
+  let huge = db.exec("INSERT INTO big VALUES (?, ?)", [sql.int(99), sql.bytes(Bytes.zeroed(33554432 + 100))])
+  let hs = match huge {
+    Ok(_) => "ok"
+    Err(e) => myerr(e)
+  }
+  os.stdio.println("info over-max-allowed-packet ${hs}")
+  check(os, rep, "mysql: a blob over max_allowed_packet is an error, the pool still works", huge is Err(_) && count(db, "SELECT 1 AS n")? == 1, "${huge:?}")
+  // copy_from: batched multi row INSERTs
+  db.exec("DROP TABLE IF EXISTS cf; CREATE TABLE cf (id INT, s TEXT)")?
+  let k = Atomic.new(0)
+  let copied = db.copy_from("cf", ["id", "s"], fn() -> List[sql.SqlValue]? ! sql.SqlErr uses sync {
+    let i = k.add(1)
+    if i > 20000 { Ok(None) } else { Ok(Some([sql.int(i), sql.str("v'\\${i}")])) }
+  })
+  check(os, rep, "mysql: copy_from 20000 rows", copied == Ok(20000) && count(db, "SELECT COUNT(*) AS n FROM cf WHERE s LIKE 'v''\\\\\\\\%'")? == 20000, "${copied:?}")
+  check(os, rep, "mysql: copy_to is Driver (spec 10.3)", is_err("${db.copy_to("SELECT 1", fn(b) { Ok(()) }):?}", "Driver"), "")
+  check(os, rep, "mysql: LISTEN is Driver", is_err("${db.conn()?.listen("x"):?}", "Driver"), "")
+  // TLS
+  let cipher = fn(dsn: Str) -> Str {
+    match sql.open(os.net, "mysql", dsn, roots: os.fs.read(ca_pem).ok() ?? b"") {
+      Ok(d) => {
+        let r = one_str(d, "SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+        d.close().ignore_err("closing")
+        match r {
+          Ok(c) => if c == "" { "plain" } else { "tls" }
+          Err(e) => myerr(e)
+        }
+      }
+      Err(e) => "open ${ename(e)}"
+    }
+  }
+  let skip = cipher("${base}xo?tls=skip-verify")
+  let pref = cipher("${base}xo?tls=preferred")
+  let off = cipher("${base}xo?tls=false&allowPublicKeyRetrieval=true")
+  let ver = cipher("${base}xo")
+  let cus = cipher("${base}xo?tls=custom")
+  check(os, rep, "mysql: tls=skip-verify and preferred use TLS, tls=false does not", skip == "tls" && pref == "tls" && off == "plain", "${skip} ${pref} ${off}")
+  check(os, rep, "mysql: tls=true (default) and custom refuse the auto generated certificate (no host name)", ver == "open Conn" && cus == "open Conn", "${ver} ${cus}")
+  // authentication (run.sh made the users and flushed the sha2 cache)
+  let pubkey = os.fs.read(pub_pem)?
+  let auth = fn(user: Str, pw: Str, q: Str, key: Bytes) -> Str {
+    match sql.open(os.net, "mysql", "${user}:${pw}@${base.split_n("@", 2).last() ?? ""}xo?${q}", server_pub_key: key) {
+      Ok(d) => {
+        let r = d.query_one("SELECT CURRENT_USER() AS u")
+        d.close().ignore_err("closing")
+        if r is Ok(_) { "ok" } else { "query failed" }
+      }
+      Err(e) => "${ename(e)}: ${e}"
+    }
+  }
+  let a1 = auth("sha2", "pw2", "tls=false", b"")
+  check(os, rep, "mysql: caching_sha2 full auth over plain TCP without a key fails naming both options", a1.starts_with("Conn") && a1.contains("allowPublicKeyRetrieval") && a1.contains("server_pub_key"), a1)
+  let a2 = auth("sha2", "pw2", "tls=false&serverPubKey=k", pubkey)
+  check(os, rep, "mysql: caching_sha2 full auth with server_pub_key (RSA-OAEP)", a2 == "ok", a2)
+  let a3 = auth("sha2b", "pw2b", "tls=false&allowPublicKeyRetrieval=true", b"")
+  check(os, rep, "mysql: caching_sha2 full auth with allowPublicKeyRetrieval", a3 == "ok", a3)
+  let a4 = auth("sha2c", "pw2c", "tls=skip-verify", b"")
+  check(os, rep, "mysql: caching_sha2 full auth over TLS", a4 == "ok", a4)
+  let a5 = auth("sha2c", "pw2c", "tls=false", b"")
+  check(os, rep, "mysql: caching_sha2 fast auth (cached) over plain TCP", a5 == "ok", a5)
+  let a6 = auth("sha2", "wrong", "tls=skip-verify", b"")
+  check(os, rep, "mysql: a wrong password is error 1045 and is not echoed", a6.contains("1045") && !a6.contains("wrong"), a6)
+  let a7 = auth("native", "pwn", "tls=false", b"")
+  check(os, rep, "mysql: mysql_native_password", a7 == "ok", a7)
+  let a8 = auth("native", "pwn", "tls=false&allowNativePasswords=false", b"")
+  check(os, rep, "mysql: allowNativePasswords=false refuses it", a8.starts_with("Conn") || a8.starts_with("Driver"), a8)
+  let a9 = auth("sha256", "pw256", "tls=false&allowPublicKeyRetrieval=true", b"")
+  check(os, rep, "mysql: sha256_password over plain TCP with the server's key", a9 == "ok", a9)
+  let a10 = auth("sha256", "pw256", "tls=skip-verify", b"")
+  check(os, rep, "mysql: sha256_password over TLS", a10 == "ok", a10)
+  let a11 = auth("sha2", "pw2", "tls=false&allowOldPasswords=true", b"")
+  check(os, rep, "mysql: allowOldPasswords is refused", a11 != "ok", a11)
+  if rep.failed > 0 {
+    return Err("${rep.failed} failed")
+  }
+}
+
+// ---------------------------------------------------------------- Postgres
+
+fn tok(s: Str) -> Str {
+  "T:${hexs(s)}"
+}
+
+fn untok(t: Str) -> Str? {
+  if t == "N" { None } else { Some(unhex(t[2..]).to_str() ?? fault("untok ${t}")) }
+}
+
+fn otok(s: Str?) -> Str {
+  match s {
+    Some(v) => tok(v)
+    None => "N"
+  }
+}
+
+fn pgcode(e: sql.SqlErr) -> Str {
+  match e {
+    Server(code, ..) => code
+    Constraint(code, ..) => code
+    Syntax(..) => "42601"
+    NoTable(..) => "42P01"
+    _ => "driver"
+  }
+}
+
+fn edge[T](e: sql.Edge[T], f: fn(T) -> Str) -> Str {
+  match e {
+    Inclusive(v) => "[${f(v)}"
+    Exclusive(v) => "(${f(v)}"
+    Unbounded => "U"
+  }
+}
+
+fn range_canon[T](r: sql.Range[T], f: fn(T) -> Str) -> Str {
+  match r {
+    Empty => "empty"
+    Span(lower, upper) => "${edge(lower, f)},${edge(upper, f)}"
+  }
+}
+
+fn pdate(s: Str) -> time.Date {
+  let neg = s.starts_with("-")
+  let p = (if neg { s[1..] } else { s }).split("-")
+  let y = Int.parse(p[0]) ?? 0
+  // time.date takes years 1 to 9999; a BC date (year 1 - n) is built as a
+  // literal, as Row.date reads one (spec 10.9)
+  time.Date{year: if neg { -y } else { y }, month: Int.parse(p[1]) ?? 0, day: Int.parse(p[2]) ?? 0}
+}
+
+fn dcanon(d: time.Date) -> Str {
+  "${d.year}-${if d.month < 10 { "0" } else { "" }}${d.month}-${if d.day < 10 { "0" } else { "" }}${d.day}"
+}
+
+fn pnum(s: Str) -> sql.Numeric {
+  sql.parse_numeric(s).ok() ?? fault("numeric ${s}")
+}
+
+fn mk_edge[T](t: Str, v: T) -> sql.Edge[T] {
+  match t {
+    "I" => sql.Edge.Inclusive(v)
+    "E" => sql.Edge.Exclusive(v)
+    _ => sql.Edge.Unbounded
+  }
+}
+
+fn mk_range[T](f: List[Str], conv: fn(Str) -> T) -> sql.Range[T] {
+  if f[3] == "empty" {
+    return sql.Range.Empty
+  }
+  sql.Range.Span(lower: mk_edge(f[5], conv(f[3])), upper: mk_edge(f[6], conv(f[4])))
+}
+
+fn tnanos(s: Str) -> Time {
+  Time.from_unix_nanos(Int.parse(s) ?? 0)
+}
+
+fn pg_range(db: sql.Db, f: List[Str]) -> Str ! sql.SqlErr uses net.dial {
+  let typ = f[2]
+  let st = match typ {
+    "int4" => "int4range"
+    "int8" => "int8range"
+    "num" => "numrange"
+    "date" => "daterange"
+    "ts" => "tsrange"
+    _ => "tstzrange"
+  }
+  let q = "SELECT $1::${st}::text AS s, $1::${st} AS r"
+  let (arg, read) = match typ {
+    "int4" | "int8" => (sql.range_int(mk_range(f, fn(x) { Int.parse(x) ?? 0 })), fn(row: sql.Row) -> Str ! sql.SqlErr { Ok(range_canon(row.range_int("r")?, fn(v) { "${v}" })) })
+    "num" => (sql.range_num(mk_range(f, fn(x) { pnum(x) })), fn(row: sql.Row) -> Str ! sql.SqlErr { Ok(range_canon(row.range_num("r")?, fn(v) { v.display() })) })
+    "date" => (sql.range_date(mk_range(f, fn(x) { pdate(x) })), fn(row: sql.Row) -> Str ! sql.SqlErr { Ok(range_canon(row.range_date("r")?, fn(v) { dcanon(v) })) })
+    _ => (sql.range_time(mk_range(f, fn(x) { tnanos(x) })), fn(row: sql.Row) -> Str ! sql.SqlErr { Ok(range_canon(row.range_time("r")?, fn(v) { "${v.unix_nanos()}" })) })
+  }
+  let row = db.query_one(q, [arg])?
+  Ok("srv=${tok(row.str("s")?)} back=${read(row)?}")
+}
+
+fn pg_arr(db: sql.Db, f: List[Str]) -> Str ! sql.SqlErr uses net.dial {
+  let typ = f[2]
+  let items: List[sql.SqlValue] = f[4..].map(fn(t) {
+    if typ == "bytea" {
+      return if t == "N" { sql.null() } else { sql.bytes(unhex(t[2..])) }
+    }
+    match untok(t) {
+      None => sql.null()
+      Some(v) => match typ {
+        "text" => sql.str(v)
+        "int8" => sql.int(Int.parse(v) ?? 0)
+        "numeric" => sql.numeric(pnum(v))
+        "date" => sql.date(pdate(v))
+        _ => sql.bytes(v.bytes())
+      }
+    }
+  })
+  let row = db.query_one("SELECT $1::${typ}[]::text AS s, $1::${typ}[] AS a", [sql.array(items)])?
+  var out: List[Str] = []
+  for e in row.elements("a")? {
+    out.push(match typ {
+      "text" => otok(e.str_opt("a")?)
+      "int8" => match e.int_opt("a")? {
+        Some(n) => "I:${n}"
+        None => "N"
+      }
+      "numeric" => match e.numeric_opt("a")? {
+        Some(n) => n.display()
+        None => "N"
+      }
+      "date" => match e.date_opt("a")? {
+        Some(d) => dcanon(d)
+        None => "N"
+      }
+      _ => match e.bytes_opt("a")? {
+        Some(b) => "B:${b.to_hex()}"
+        None => "N"
+      }
+    })
+  }
+  Ok("srv=${tok(row.str("s")?)} back=${out.join(",")}")
+}
+
+fn pg_comp(db: sql.Db, f: List[Str]) -> (Str, Str) ! sql.SqlErr uses net.dial {
+  let row = db.query_one("SELECT (x).a::text AS a, (x).b AS b, (x).c::text AS c, (x).d::text AS d, x FROM (SELECT $1::comp AS x) s", [sql.composite(f[2..].map(fn(t) { untok(t) }))])?
+  let c = [otok(row.str_opt("a")?), otok(row.str_opt("b")?), otok(row.str_opt("c")?), otok(row.str_opt("d")?)].join(",")
+  let fl = row.fields("x")?.map(fn(v) { otok(v) }).join(",")
+  Ok((c, fl))
+}
+
+fn pg_named(f: List[Str]) -> Str {
+  var m: Map[Str, sql.SqlValue] = {}
+  for kv in f[5..] {
+    let p = kv.split_n("=", 2)
+    m[p[0]] = sql.int(Int.parse(p[1]) ?? 0)
+  }
+  match sql.named(untok(f[3]) ?? "", m, strict: f[2] == "true") {
+    Ok((q, args)) => "${tok(q)} ${args.map(fn(a) { canon(a) }).join(",")}"
+    Err(_) => "err"
+  }
+}
+
+fn pg_lo(db: sql.Db, ops: Str) -> Str ! sql.SqlErr uses net.dial {
+  let tx = db.begin()?
+  defer { tx.rollback().ignore_err("the test never commits") }
+  let oid = tx.lo_create()?
+  let o = tx.lo_open(oid)?
+  var out: List[Str] = []
+  for op in ops.split(";") {
+    let arg = op[1..]
+    let res = match op[0..1] {
+      "w" => match tx.lo_write(o, unhex(arg)) {
+        Ok(n) => "w${n}"
+        Err(e) => "w0:${pgcode(e)}"
+      }
+      "s" => {
+        let p = arg.split(",")
+        match tx.lo_seek(o, Int.parse(p[0]) ?? 0, whence: Int.parse(p[1]) ?? 0) {
+          Ok(n) => "s${n}"
+          Err(e) => "s:${pgcode(e)}"
+        }
+      }
+      "r" => match tx.lo_read(o, Int.parse(arg) ?? 0) {
+        Ok(b) => "r${b.len()}:${crypto.sha256(b)[0..6].to_hex()}"
+        Err(e) => "r0:${pgcode(e)}"
+      }
+      "t" => match tx.lo_truncate(o, Int.parse(arg) ?? 0) {
+        Ok(_) => "t"
+        Err(e) => "t:${pgcode(e)}"
+      }
+      _ => match tx.lo_tell(o) {
+        Ok(n) => "T${n}"
+        Err(e) => "T:${pgcode(e)}"
+      }
+    }
+    out.push(res)
+    if res.contains(":") && !res.starts_with("r") {
+      break
+    }
+  }
+  Ok(out.join(";"))
+}
+
+// pgrun DSN CASES A B: the Postgres cases (compare/pg.go pgGen) A..B.
+fn pg_run(os: Os, dsn: Str, path: Str, first: Int, last: Int) ! {
+  let db = sql.open(os.net, "postgres", dsn, max_open: 2)?
+  let text = os.fs.read(path)?.to_str() ?? fault(path)
+  for line in text.lines() {
+    let f = line.split(" ")
+    let id = Int.parse(f[0]) ?? 0
+    if id < first || id > last {
+      continue
+    }
+    let out = match f[1] {
+      "num" => match sql.parse_numeric(untok(f[2]) ?? "") {
+        Err(_) => "N parse=err"
+        Ok(n) => {
+          let r = db.query_one("SELECT $1::numeric::text AS s, $1::numeric AS n", [sql.numeric(n)])
+          let srv = match r {
+            Ok(row) => row.str("s").ok() ?? "err"
+            Err(_) => "err"
+          }
+          let back = match r {
+            Ok(row) => match row.numeric("n") {
+              Ok(b) => b.display()
+              Err(_) => "err"
+            }
+            Err(_) => "null"
+          }
+          let iv = match n.to_int() {
+            Some(i) => "${i}"
+            None => "none"
+          }
+          "N parse=${n.display()} srv=${srv} back=${back} f=${fcanon(n.to_float())} i=${iv}"
+        }
+      }
+      "range" => match pg_range(db, f) {
+        Ok(s) => "R ${s}"
+        Err(e) => "R err:${pgcode(e)}"
+      }
+      "arr" => match pg_arr(db, f) {
+        Ok(s) => "A ${s}"
+        Err(e) => "A err:${pgcode(e)}"
+      }
+      "comp" => match pg_comp(db, f) {
+        Ok((c, fl)) => "C ${c}\n${id} F ${fl}"
+        Err(_) => "C err"
+      }
+      "named" => "Q ${pg_named(f)}"
+      _ => match pg_lo(db, f[2]) {
+        Ok(s) => "L ${s}"
+        Err(_) => "L begin-err"
+      }
+    }
+    os.stdio.println("${id} ${out}")
+  }
+}
+
+// pgcopy DSN QUERIES: COPY TO of each query (compare's pgFeat prints the same).
+fn pg_copy(os: Os, dsn: Str, path: Str) ! {
+  let db = sql.open(os.net, "postgres", dsn)?
+  for q in (os.fs.read(path)?.to_str() ?? fault(path)).lines() {
+    if q == "" { continue }
+    let empty: List[Bytes] = []
+    let got = Mutex.new(empty)
+    let r = db.copy_to(q, fn(b: Bytes) -> () ! sql.SqlErr uses sync {
+      got.with(fn(var l: List[Bytes]) -> () ! sql.SqlErr {
+        l.push(b)
+        Ok(())
+      })
+    })
+    let all = Bytes.join(got.with_read(fn(l) { l }), b"")
+    match r {
+      Ok(n) => os.stdio.println("copy ${tok(q)} rows=${n} len=${all.len()} sha=${crypto.sha256(all)[0..8].to_hex()}")
+      Err(e) => os.stdio.println("copy ${tok(q)} err:${pgcode(e)} len=${all.len()}")
+    }
+  }
+}
+
+// ---------------------------------------------------------------- migrate
+
+// goose's text: MigrateErr.display() adds "migrate: " before it
+fn mg_text(e: migrate.MigrateErr) -> Str {
+  let d = e.display()
+  if d.starts_with("migrate: ") { d[9..] } else { d }
+}
+
+fn mg_err(e: migrate.MigrateErr) -> Str {
+  match e {
+    NoMigrations => "err NoMigrations"
+    NoNext => "err NoNext"
+    Failed(version, ..) => "err Failed:${version}"
+    Missing(..) => "err Missing:${tok(mg_text(e))}"
+    Duplicate(..) => "err Duplicate"
+    _ => "err other:${tok(mg_text(e))}"
+  }
+}
+
+fn mg_load(os: Os, dir: Str) -> List[migrate.Migration] ! {
+  var out: List[migrate.Migration] = []
+  for f in os.fs.read_dir(dir)? {
+    if f.name.ends_with(".sql") {
+      out.push(migrate.parse(f.name, os.fs.read_text("${dir}/${f.name}")?)?)
+    }
+  }
+  Ok(out.sort_by(fn(m) { m.version }))
+}
+
+fn mg_op(os: Os, db: sql.Db, ms: List[migrate.Migration], op: Str, allow: Bool, dialect: migrate.Dialect) -> Str {
+  let t = "goose_db_version"
+  let l = migrate.Layout.Goose
+  let vs = ms.map(fn(m) { m.version })
+  let vers = fn(r: List[Int]) -> Str { "[${r.map(fn(v) { "${v}" }).join(",")}]" }
+  if op == "version" {
+    // goose checks the migrations when the Provider is made, so its
+    // GetDBVersion fails on none or a duplicate; db_version takes no
+    // migrations: the same checks here
+    if ms.is_empty() {
+      return "err NoMigrations"
+    }
+    for (i, v) in vs.indexed() {
+      if i > 0 && vs[i - 1] == v {
+        return "err Duplicate"
+      }
+    }
+    return match migrate.db_version(db, table: t, dialect: dialect, layout: l) {
+      Ok(v) => "ok ${v}"
+      Err(e) => mg_err(e)
+    }
+  }
+  if op == "up" || op.starts_with("up_to:") {
+    let to = if op == "up" { Int.max } else { Int.parse(op[6..]) ?? 0 }
+    return match migrate.up_list(db, ms, os.clock, table: t, dialect: dialect, layout: l, allow_missing: allow, to: to) {
+      Ok(r) => "ok ${vers(r)}"
+      Err(e) => mg_err(e)
+    }
+  }
+  if op == "up_by_one" {
+    return match migrate.up_by_one_list(db, ms, os.clock, table: t, dialect: dialect, layout: l, allow_missing: allow) {
+      Ok(v) => "ok ${v}"
+      Err(e) => mg_err(e)
+    }
+  }
+  if op == "has_pending" {
+    return match migrate.has_pending_list(db, ms, table: t, dialect: dialect, layout: l, allow_missing: allow) {
+      Ok(b) => "ok ${b}"
+      Err(e) => mg_err(e)
+    }
+  }
+  match migrate.status_list(db, ms, table: t, dialect: dialect, layout: l) {
+    Ok(ss) => "ok [${ss.map(fn(st) { "${st.version}:${st.applied_at is Some(_)}" }).join(",")}]"
+    Err(e) => mg_err(e)
+  }
+}
+
+// is_applied is an INTEGER in goose's SQLite table and a boolean in Postgres
+fn applied(r: sql.Row) -> Bool {
+  match r.value("is_applied") {
+    Ok(Flag(b)) => b
+    Ok(Integer(n)) => n != 0
+    _ => false
+  }
+}
+
+fn mg_dump(db: sql.Db, pg: Bool) -> Str uses net.dial {
+  var out: List[Str] = []
+  match db.query("SELECT version_id, is_applied FROM goose_db_version ORDER BY id") {
+    Ok(rows) => out.push("[${rows.map(fn(r) { "${r.int("version_id") ?? _e => -1}:${applied(r)}" }).join(",")}]")
+    Err(_) => out.push("no-version-table")
+  }
+  let q = if pg {
+    "SELECT table_name::text AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 't%' ORDER BY table_name"
+  } else {
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 't%' ORDER BY name"
+  }
+  for r in db.query(q) ?? _e => [] {
+    let name = r.str("name") ?? _e => "?"
+    let n = match db.query_one("SELECT count(*) AS n FROM ${name}") {
+      Ok(c) => c.int("n") ?? _e => -1
+      Err(_) => -1
+    }
+    out.push("${name}=${n}")
+  }
+  out.join(" ")
+}
+
+// mgrun DIR [PGDSN]: the scenarios under DIR/mg (compare/migrate.go), each
+// on its own SQLite file mg_scK.db, or with PGDSN on Postgres schema scK.
+fn mg_run(os: Os, dir: Str, pgdsn: Str) ! {
+  let pg = pgdsn != ""
+  var ks: List[Int] = []
+  for f in os.fs.read_dir("${dir}/mg")? {
+    ks.push(Int.parse(f.name[2..]) ?? 0)
+  }
+  for k in ks.sort() {
+    let sc = "${dir}/mg/sc${k}"
+    if pg {
+      mg_plan(os, sql.open(os.net, "postgres", "${pgdsn}&search_path=xsc${k}", max_open: 1)?, sc, k, true)?
+    } else {
+      mg_plan(os, sql.open_driver(os.net, sqlite.driver(os.fs), "mg_sc${k}.db", max_open: 1)?, sc, k, false)?
+    }
+  }
+}
+
+fn mg_plan(os: Os, db: sql.Db, sc: Str, k: Int, pg: Bool) ! {
+  let plan = os.fs.read_text("${sc}/plan")?
+  for (i, line) in plan.lines().filter(fn(l) { l != "" }).indexed() {
+    let f = line.split(" ")
+    let res = match mg_load(os, "${sc}/${f[0]}") {
+      Ok(ms) => mg_op(os, db, ms, f[1], f[2] == "true", if pg { migrate.Dialect.Postgres } else { migrate.Dialect.Sqlite })
+      Err(e) => "err load:${tok("${e}")}"
+    }
+    os.stdio.println("${k} ${i} ${f[0]} ${f[1]} => ${res}")
+    os.stdio.println("${k} ${i} db ${mg_dump(db, pg)}")
+  }
+  db.close()?
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let n = fn(i: Int) -> Int { args.get(i).and_then(fn(s) { Int.parse(s) }) ?? 0 }
+  let s = fn(i: Int) -> Str { args.get(i) ?? fault("missing argument ${i}") }
+  match args.first() ?? "" {
+    "sqwrite" => sq_write(os, s(1), s(2), n(3), n(4))?
+    "sqread" => sq_read(os, s(1), s(2), n(3), n(4))?
+    "sqfeat" => sq_feat(os, s(1), s(2))?
+    "sqmisc" => sq_misc(os, s(1))?
+    "myrun" => my_run(os, s(1), s(2), n(3), n(4))?
+    "mymisc" => my_misc(os, s(1), s(2), s(3))?
+    "pgrun" => pg_run(os, s(1), s(2), n(3), n(4))?
+    "pgcopy" => pg_copy(os, s(1), s(2))?
+    "mgrun" => mg_run(os, s(1), args.get(2) ?? "")?
+    _ => fault("usage: sqlmore sqwrite|sqread ...")
+  }
+}

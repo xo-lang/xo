@@ -1,0 +1,28 @@
+// EXPECT: XO0701
+// redact is pure: it cannot read a server field to decide what to show.
+use std/ui
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+fn bad_redact(m: M, p: Str) -> M {
+  if m.key == p { m } else { m with {n: 0} }
+}
+
+fn main() {
+  let _h = ui.host(ui.app(M{n: 0}, upd, vw), redact: Some(bad_redact))
+}

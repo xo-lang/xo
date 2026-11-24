@@ -1,0 +1,24 @@
+// EXPECT: XO0701
+// A room's view is pure: it cannot read a server field.
+use std/ui
+
+struct S {
+  n: Int
+  server seed: Str = ""
+} derive Json
+
+fn init(k: Str) -> S {
+  S{n: 0}
+}
+
+fn step(s: S, evs: List[ui.RoomEvent[Int]]) -> S {
+  s
+}
+
+fn bad_view(s: S, p: Str) -> Bytes {
+  s.seed.bytes()
+}
+
+fn main() {
+  let _g = ui.game(init, step, bad_view)
+}

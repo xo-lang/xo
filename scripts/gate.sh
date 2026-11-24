@@ -1238,6 +1238,26 @@ for step in "$@"; do
     # printed on a failure, which hourly.sh reads as its .short file
     if bash scripts/lead/hourly-short.sh "$logs/hourly"; then echo "hourly: pass"; grep ': passes alone in ' "$logs/hourly.short" | head -10
     else failed=1; echo "hourly: FAIL"; cat "$logs/hourly.short"; fi ;;
+  releaseeval)
+    # decision 0769 item 3 (task #875): the owner's release evaluation
+    # stages against this tree's xo with default settings (the gate's
+    # cache-off and strict-inline settings left out), each stage's log in
+    # $logs/releaseeval/; the summary is printed either way.
+    # XO_GATE_EVAL_STAGES=36,37 runs only those stages, and
+    # XO_GATE_SOAK_ROUNDS=N sets stage 37's soak rounds (default 6), for a
+    # diagnostic run (offload-gate's OFFGATE_GATE_ENV passes XO_GATE_ knobs)
+    # shellcheck disable=SC2086 # the stage list is words
+    eval_stages=${XO_GATE_EVAL_STAGES:-}
+    if env -u XO_BACKEND_CACHE -u XO_INLINE_STRICT ${XO_GATE_SOAK_ROUNDS:+SOAK_ROUNDS=$XO_GATE_SOAK_ROUNDS} XO_CLI="$wt/bin/xo" bash scripts/release-eval.sh --out "$logs/releaseeval" ${eval_stages//,/ } >"$logs/releaseeval.txt" 2>&1; then echo "releaseeval: pass"
+    else failed=1; echo "releaseeval: FAIL"; fi
+    if grep -q '^release-eval: summary' "$logs/releaseeval.txt"; then sed -n '/^release-eval: summary/,$p' "$logs/releaseeval.txt" | head -120
+    else tail -5 "$logs/releaseeval.txt"; fi
+    # the host's logs go with the gate: each failed stage's last lines here
+    for f in $(sed -nE 's/^([0-9]{2}-[a-z0-9-]+) +(FAIL|TIMEOUT) .*/\1/p' "$logs/releaseeval.txt"); do
+      # its FAIL lines with the detail a stage prints after them (36's
+      # matrix lists each differing scenario there), then its last lines
+      [ -f "$logs/releaseeval/$f.log" ] && { echo "--- releaseeval $f (FAIL lines, 8 after each)"; grep -v 'fmahash\|bisect-match' "$logs/releaseeval/$f.log" | grep -E -A8 '^ *FAIL' | head -150 | cut -c1-400; echo "--- releaseeval $f (last 15 lines)"; tail -15 "$logs/releaseeval/$f.log" | cut -c1-400; }
+    done ;;
   short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm)
     [ "$step" = chkcache ] && chkcache_ran=1
     [ "$step" = warmseq ] && warmseq_ran=1

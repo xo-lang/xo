@@ -1,0 +1,106 @@
+// The part of tests/35-sql-more both backends build: std/migrate's parser
+// against goose's, sql.named and sql.parse_numeric against pgx, and which
+// drivers sql.open knows (spec 10: the Go backend reports an unknown
+// driver for postgres and mysql). Output as compare/ prints it.
+use std/sql
+use std/migrate
+
+fn tok(s: Str) -> Str {
+  "T:${s.bytes().to_hex()}"
+}
+
+fn untok(t: Str) -> Str {
+  (Bytes.from_hex(t[2..]) ?? fault("hex ${t}")).to_str() ?? fault("utf8 ${t}")
+}
+
+fn canon(v: sql.SqlValue) -> Str {
+  match v {
+    Null => "N"
+    Integer(n) => "I:${n}"
+    _ => "?${v:?}"
+  }
+}
+
+fn fcanon(f: Float) -> Str {
+  if f.is_nan() { "R:NaN" } else { "R:${f.to_bits()}" }
+}
+
+// mgparse LIST: each file of LIST through migrate.parse (no ENVSUB
+// variables, as goose run with an empty environment).
+fn mg_parse(os: Os, list: Str) ! {
+  for path in os.fs.read_text(list)?.lines() {
+    if path == "" {
+      continue
+    }
+    let name = path.split("/").last() ?? path
+    let text = os.fs.read(path)?.to_str() ?? fault("utf8 ${path}")
+    match migrate.parse(name, text) {
+      Ok(m) => os.stdio.println("${name} ok tx=${m.tx} up=[${m.up.map(fn(s) { tok(s) }).join(",")}] down=[${m.down.map(fn(s) { tok(s) }).join(",")}]")
+      Err(_) => os.stdio.println("${name} err")
+    }
+  }
+}
+
+// pgpure CASES: the named and num cases of compare's pg_cases.txt.
+fn pg_pure(os: Os, path: Str) ! {
+  for line in os.fs.read_text(path)?.lines() {
+    let f = line.split(" ")
+    if f.len() < 3 {
+      continue
+    }
+    if f[1] == "named" {
+      var m: Map[Str, sql.SqlValue] = {}
+      for kv in f[5..] {
+        let p = kv.split_n("=", 2)
+        m[p[0]] = sql.int(Int.parse(p[1]) ?? 0)
+      }
+      let out = match sql.named(untok(f[3]), m, strict: f[2] == "true") {
+        Ok((q, args)) => "${tok(q)} ${args.map(fn(a) { canon(a) }).join(",")}"
+        Err(_) => "err"
+      }
+      os.stdio.println("${f[0]} Q ${out}")
+    } else if f[1] == "num" {
+      match sql.parse_numeric(untok(f[2])) {
+        Ok(n) => {
+          let iv = match n.to_int() {
+            Some(i) => "${i}"
+            None => "none"
+          }
+          os.stdio.println("${f[0]} P ${n.display()} f=${fcanon(n.to_float())} i=${iv}")
+        }
+        Err(_) => os.stdio.println("${f[0]} P err")
+      }
+    }
+  }
+}
+
+// drivers PGDSN MYDSN: what sql.open answers for each driver name.
+fn drivers(os: Os, pg: Str, my: Str) {
+  for (d, dsn) in [("postgres", pg), ("mysql", my), ("sqlite", "x.db"), ("nope", "")] {
+    match sql.open(os.net, d, dsn) {
+      Ok(db) => {
+        os.stdio.println("open ${d} ok")
+        db.close().ignore_err("closing")
+      }
+      Err(e) => os.stdio.println("open ${d} err ${e:?}")
+    }
+  }
+  // the in memory driver works everywhere
+  let m = sql.memory("CREATE TABLE t (id INT, s TEXT)")
+  let r = match m {
+    Ok(db) => "${db.exec("INSERT INTO t VALUES ($1, $2)", [sql.int(1), sql.str("a")]):?}"
+    Err(e) => "${e:?}"
+  }
+  os.stdio.println("memory ${r}")
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let a = fn(i: Int) -> Str { args.get(i) ?? "" }
+  match a(0) {
+    "mgparse" => mg_parse(os, a(1))?
+    "pgpure" => pg_pure(os, a(1))?
+    "drivers" => drivers(os, a(1), a(2))
+    _ => fault("usage: mgparse LIST | pgpure CASES | drivers PGDSN MYDSN")
+  }
+}

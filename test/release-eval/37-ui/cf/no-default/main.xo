@@ -1,0 +1,10 @@
+// EXPECT: XO0441
+// A server field needs a default (decision 0719).
+struct M {
+  n: Int
+  server key: Str
+}
+
+fn main() {
+  let _m = M{n: 1}
+}

@@ -1,0 +1,38 @@
+// EXPECT: XO0701
+// with_user's update is pure: it cannot write the state's server field.
+use std/ui
+use std/url
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+struct U {
+  t: Str
+  server tok: Str = ""
+} derive Eq, Json
+
+fn ustep(m: M, u: U, a: Str) -> (U, List[E]) {
+  (u with {tok: a}, [])
+}
+
+fn uview(m: M, u: U, q: url.Values) -> ui.Html {
+  ui.text(u.t)
+}
+
+fn main() {
+  let _a = ui.app(M{n: 0}, upd, vw).with_user(U{t: ""}, ustep, uview)
+}

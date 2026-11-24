@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package interop;
+
+import "interop.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/wrappers.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/empty.proto";
+
+// The messages std/protojson and std/prototext read by descriptor only:
+// `xo proto gen` output for Struct, Value and ListValue fields does not
+// compile (see bugs/b73-proto-gen-struct-value-fields).
+message Wkt {
+  All all = 1;
+  google.protobuf.Struct w_struct = 2;
+  google.protobuf.Value w_value = 3;
+  google.protobuf.ListValue w_list = 4;
+  map<string, google.protobuf.Value> w_vals = 5;
+  repeated google.protobuf.Any w_anys = 6;
+  google.protobuf.Int64Value w_i64 = 7;
+  google.protobuf.UInt32Value w_u32 = 8;
+  google.protobuf.BytesValue w_bytes = 9;
+  google.protobuf.StringValue w_str = 10;
+  google.protobuf.DoubleValue w_dbl = 11;
+  google.protobuf.BoolValue w_bool = 12;
+  google.protobuf.FieldMask w_mask = 13;
+  google.protobuf.Empty w_empty = 14;
+  google.protobuf.NullValue w_null = 15;
+}

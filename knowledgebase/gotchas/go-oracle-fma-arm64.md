@@ -51,6 +51,11 @@ same flag. internal/goref/math (task #865, 2026-11-24) rebuilds and runs
 itself with the flag (noFMA in main.go), since `xo test --ref` builds a
 reference program with a plain `go build`: on arm64 Go's erfinv of
 0x3fefffffffffffff was 4017744f8f74e94a fused and 4017744f8f74e949
-unfused, Xo's answer. See also
+unfused, Xo's answer. The release evaluation's stages (task #875, 2026-11-24) are Go
+oracles too: stage 34's cenkalti/backoff delays were one off in 13 of
+2000 cases on host 2 (`min + r*span` fused to FMADD), and
+stage 34's run.sh now builds its reference with the flag. Set in GOFLAGS
+for every stage, the "fmahash triggered" lines it prints failed stage
+36 on host 2, so pass it to the one build that needs it. See also
 go-backend-fma-contraction.md and go-backend-fused-float.md (the same
 fusion in the Go backend's output).

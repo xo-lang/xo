@@ -1,0 +1,764 @@
+// Small parsers on security boundaries against Go (compare/):
+//   netparse file CASES [FIRST LAST]  answer each case line (`KIND id
+//                                     args...`, args hex) as `id fields...`
+//                                     (fields hex, "-" empty), the lines
+//                                     compare/ writes to expect.txt; a case
+//                                     that faults is `id FAULT msg`
+//   netparse time NAME                one large operation, printing the
+//                                     digest compare/'s `time NAME` prints
+// std/url, std/netip, std/uuid, std/publicsuffix, std/httpproxy,
+// std/cookiejar, std/cron, std/rate and std/backoff.
+use std/backoff
+use std/cookiejar
+use std/cron
+use std/http
+use std/httpproxy
+use std/netip
+use std/publicsuffix
+use std/rate
+use std/task
+use std/time
+use std/url
+use std/uuid
+
+fn unhex(h: Str) -> Str {
+  if h == "-" {
+    return ""
+  }
+  Bytes.from_hex(h).and_then(fn(b) { b.to_str() }) ?? fault("not hex of UTF-8: ${h}")
+}
+
+fn hex(s: Str) -> Str {
+  if s.is_empty() { "-" } else { s.bytes().to_hex() }
+}
+
+fn int(s: Str) -> Int {
+  Int.parse(s) ?? fault("not an Int: ${s}")
+}
+
+fn b(x: Bool) -> Str {
+  if x { "1" } else { "0" }
+}
+
+fn bytes_str(x: Bytes) -> Str {
+  x.to_str() ?? "<bytes ${x.to_hex()}>"
+}
+
+// ---------------------------------------------------------------------------
+// std/url
+
+fn url_fields(u: url.Url) -> List[Str] {
+  let (has_user, uname, pwset, pw) = match u.user {
+    Some(ui) => match ui.password {
+      Some(p) => ("1", ui.username, "1", p)
+      None => ("1", ui.username, "0", "")
+    }
+    None => ("0", "", "0", "")
+  }
+  [
+    "OK",
+    u.scheme,
+    u.opaque,
+    has_user,
+    uname,
+    pwset,
+    pw,
+    u.host,
+    u.path,
+    u.raw_path,
+    b(u.omit_host),
+    b(u.force_query),
+    u.raw_query,
+    u.fragment,
+    u.raw_fragment,
+    u.display(),
+    u.redacted(),
+    u.escaped_path(),
+    u.escaped_fragment(),
+    u.hostname(),
+    u.port(),
+    u.request_uri(),
+    b(u.is_abs()),
+    u.query().encode(),
+  ]
+}
+
+fn url_result(r: Result[url.Url, url.UrlErr]) -> List[Str] {
+  match r {
+    Ok(u) => url_fields(u)
+    Err(e) => ["E", e.display()]
+  }
+}
+
+fn values_fields(v: url.Values) -> List[Str] {
+  var keys = v.keys()
+  keys = keys.sort()
+  var all: List[Str] = []
+  for k in keys {
+    let vs = v.all(k).map(fn(x) { x.quote() }).join(" ")
+    all.push("${k.quote()}=[${vs}]")
+  }
+  [v.encode(), all.join("\n")]
+}
+
+fn unesc(r: Result[Str, url.EscapeErr]) -> List[Str] {
+  match r {
+    Ok(s) => ["OK", s]
+    Err(e) => ["E", e.display()]
+  }
+}
+
+fn url_values(probe: Str, ops: Str) -> List[Str] {
+  var v = url.values()
+  let p = ops.split("\u{1f}")
+  var i = 0
+  while i + 2 < p.len() {
+    match p[i] {
+      "a" => v.add(p[i + 1], p[i + 2])
+      "s" => v.set(p[i + 1], p[i + 2])
+      "r" => v.remove(p[i + 1])
+      _ => fault("bad op ${p[i]}")
+    }
+    i += 3
+  }
+  var f = values_fields(v)
+  let first = match v.get(probe) {
+    Some(x) => "S" + x
+    None => ""
+  }
+  f.push(b(v.has(probe)))
+  f.push(first)
+  f.push(v.all(probe).join(","))
+  f
+}
+
+// ---------------------------------------------------------------------------
+// std/netip
+
+fn addr_fields(a: netip.Addr) -> List[Str] {
+  let next = match a.next() {
+    Some(x) => x.display()
+    None => "N"
+  }
+  let prev = match a.prev() {
+    Some(x) => x.display()
+    None => "N"
+  }
+  [
+    "OK",
+    a.display(),
+    b(a.is_4()),
+    b(a.is_6()),
+    b(a.is_4in6()),
+    a.unmap().display(),
+    b(a.is_loopback()),
+    b(a.is_private()),
+    b(a.is_unspecified()),
+    b(a.is_link_local_unicast()),
+    b(a.is_multicast()),
+    a.bytes().to_hex(),
+    next,
+    prev,
+    a.zone,
+    a.with_zone("z1").display(),
+  ]
+}
+
+fn prefix_fields(s: Str, other: Str, other_p: Str) -> List[Str] {
+  match netip.parse_prefix(s) {
+    Err(e) => ["E", e.display()]
+    Ok(p) => {
+      var f = ["OK", p.display(), p.masked().display(), "${p.bits()}", b(p.is_single_ip())]
+      f.push(match netip.parse_addr(other) {
+        Ok(a) => b(p.contains(a))
+        Err(_) => "-"
+      })
+      f.push(match netip.parse_prefix(other_p) {
+        Ok(q) => b(p.overlaps(q))
+        Err(_) => "-"
+      })
+      f
+    }
+  }
+}
+
+fn addrport_fields(s: Str) -> List[Str] {
+  var f: List[Str] = match netip.parse_addr_port(s) {
+    Ok(ap) => ["OK", ap.display()]
+    Err(e) => ["E", e.display()]
+  }
+  match netip.split_host_port(s) {
+    Ok((h, p)) => {
+      f.push("OK")
+      f.push(h)
+      f.push(p)
+    }
+    Err(e) => {
+      f.push("E")
+      f.push(e.display())
+      f.push(e.msg)
+    }
+  }
+  f
+}
+
+// ---------------------------------------------------------------------------
+// std/uuid
+
+fn uuid_fields(r: Result[uuid.Uuid, uuid.UuidErr]) -> List[Str] {
+  match r {
+    Err(e) => ["E", e.display()]
+    Ok(u) => {
+      let (sec, nsec) = u.unix_time()
+      [
+        "OK",
+        u.display(),
+        "${u.version()}",
+        u.variant().display(),
+        u.urn(),
+        "${u.time()}",
+        "${sec}",
+        "${nsec}",
+        "${u.clock_sequence()}",
+        u.node_id().to_hex(),
+      ]
+    }
+  }
+}
+
+fn namespace(s: Str) -> uuid.Uuid {
+  match s {
+    "dns" => uuid.NAMESPACE_DNS
+    "url" => uuid.NAMESPACE_URL
+    "oid" => uuid.NAMESPACE_OID
+    _ => uuid.NAMESPACE_X500
+  }
+}
+
+// ---------------------------------------------------------------------------
+// std/httpproxy
+
+fn proxy_fields(hp: Str, hsp: Str, np: Str, req: Str) -> List[Str] {
+  let c = httpproxy.Config{http_proxy: hp, https_proxy: hsp, no_proxy: np}
+  let u = match http.parse_url(req) {
+    Ok(u) => u
+    Err(e) => return ["BADURL", e.msg]
+  }
+  match c.proxy_func()(u) {
+    None => ["D"]
+    Some(p) => {
+      var host = p.host
+      if host.starts_with("[") && host.ends_with("]") {
+        host = host[1..host.len() - 1]
+      }
+      let port = match p.port {
+        Some(n) => "${n}"
+        None => ""
+      }
+      ["P", p.scheme.to_lower(), host, port, p.user]
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// std/cookiejar
+
+fn at_ms(ms: Int) -> Time { Time.UNIX_EPOCH + Duration.from_nanos(ms * 1000000) }
+
+fn jar_fields(psl: Bool, ops: Str) -> List[Str] {
+  let j = if psl { cookiejar.new_with(psl: true) } else { cookiejar.new() }
+  var out: List[Str] = []
+  for op in ops.split("\u{1e}") {
+    let f = op.split("\u{1f}")
+    let now = at_ms(int(f[2]))
+    let u = match http.parse_url(f[1]) {
+      Ok(u) => Some(u)
+      Err(_) => None
+    }
+    if f[0] == "S" {
+      var cs: List[http.Cookie] = []
+      var i = 3
+      while i + 8 < f.len() {
+        cs.push(http.Cookie{
+          name: f[i],
+          value: f[i + 1],
+          quoted: f[i + 2] == "1",
+          path: f[i + 3],
+          domain: f[i + 4],
+          expires: if f[i + 5].is_empty() { None } else { Some(at_ms(int(f[i + 5]))) },
+          max_age: int(f[i + 6]),
+          secure: f[i + 7] == "1",
+          http_only: f[i + 8] == "1",
+        })
+        i += 9
+      }
+      if let Some(x) = u {
+        j.set_cookies(x, cs, now)
+      }
+    } else {
+      match u {
+        Some(x) => {
+          let got = j.cookies(x, now).map(fn(c) { "${c.name}=${c.value} q=${if c.quoted { "true" } else { "false" }}" })
+          out.push(got.join("\n"))
+        }
+        None => out.push("BADURL ${f[1]}")
+      }
+    }
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// std/cron
+
+fn zone_of(name: Str) -> time.Zone {
+  // every zone named as a constant, for the Go backend's zone data
+  match name {
+    "UTC" => time.utc()
+    "America/New_York" => time.zone("America/New_York").ok() ?? fault("zone")
+    "Europe/London" => time.zone("Europe/London").ok() ?? fault("zone")
+    "America/Sao_Paulo" => time.zone("America/Sao_Paulo").ok() ?? fault("zone")
+    "Australia/Lord_Howe" => time.zone("Australia/Lord_Howe").ok() ?? fault("zone")
+    "Asia/Kolkata" => time.zone("Asia/Kolkata").ok() ?? fault("zone")
+    "Pacific/Chatham" => time.zone("Pacific/Chatham").ok() ?? fault("zone")
+    "America/Santiago" => time.zone("America/Santiago").ok() ?? fault("zone")
+    "Europe/Berlin" => time.zone("Europe/Berlin").ok() ?? fault("zone")
+    "Asia/Tehran" => time.zone("Asia/Tehran").ok() ?? fault("zone")
+    "America/St_Johns" => time.zone("America/St_Johns").ok() ?? fault("zone")
+    "Pacific/Apia" => time.zone("Pacific/Apia").ok() ?? fault("zone")
+    _ => fault("unknown zone ${name}")
+  }
+}
+
+fn cron_fields(spec: Str, zone: Str, bits: Int, start: Int) -> List[Str] {
+  let z = zone_of(zone)
+  let r = if bits < 0 { cron.parse(spec, z) } else { cron.parser(bits).parse(spec, z) }
+  match r {
+    Err(e) => ["E", e.display()]
+    Ok(s) => {
+      var f = ["OK"]
+      var t = Time.UNIX_EPOCH + Duration.from_secs_int(start)
+      for _ in 0..6 {
+        match s.next(t) {
+          Some(n) => {
+            f.push("${n.unix()}")
+            t = n
+          }
+          None => {
+            f.push("none")
+            break
+          }
+        }
+      }
+      f
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// std/rate
+
+fn fl(s: Str) -> Float { Float.from_bits(int(s)) }
+
+fn fb(x: Float) -> Str { "${x.to_bits()}" }
+
+fn rate_fields(lim: Str, burst: Str, ops: Str) -> List[Str] {
+  let clock = time.virtual(Time.UNIX_EPOCH + Duration.from_secs_int(1700000000))
+  let l = rate.new(fl(lim), int(burst), clock)
+  var res: List[rate.Reservation] = []
+  var out: List[Str] = []
+  for op in ops.split(";") {
+    let p = op.split(" ")
+    clock.advance(Duration.from_nanos(int(p[1])))
+    match p[0] {
+      "A" => out.push(b(l.allow_n(int(p[2]))))
+      "R" => {
+        let r = l.reserve_n(int(p[2]))
+        res.push(r)
+        out.push("${b(r.ok())} ${r.delay().nanos()}")
+      }
+      "C" => {
+        res[int(p[2])].cancel()
+        out.push(fb(l.tokens()))
+      }
+      "D" => out.push("${res[int(p[2])].delay().nanos()}")
+      "T" => out.push(fb(l.tokens()))
+      "L" => {
+        l.set_limit(fl(p[2]))
+        out.push(fb(l.tokens()))
+      }
+      "B" => {
+        l.set_burst(int(p[2]))
+        out.push(fb(l.tokens()))
+      }
+      _ => fault("bad rate op ${op}")
+    }
+  }
+  out
+}
+
+// ---------------------------------------------------------------------------
+// std/backoff
+
+/// A Rand that answers the given floats in turn (float), then faults.
+struct Script {
+  st: Mutex[(List[Float], Int)]
+}
+
+fn script(fs: List[Float]) -> Script { Script{st: Mutex[(List[Float], Int)].new((fs, 0))} }
+
+fn (s: Script) float() -> Float {
+  s.st.with(fn(var st: (List[Float], Int)) -> Float {
+    let (xs, at) = st
+    if at >= xs.len() {
+      fault("script: no float ${at}")
+    }
+    st = (xs, at + 1)
+    xs[at]
+  })
+}
+
+fn (s: Script) int(lo: Int, hi: Int) -> Int { fault("script: int(${lo}, ${hi})") }
+
+fn (s: Script) bool() -> Bool { fault("script: bool") }
+
+fn (s: Script) bytes(n: Int) -> Bytes { fault("script: bytes(${n})") }
+
+fn (s: Script) shuffle[T](xs: List[T]) -> List[T] { fault("script: shuffle") }
+
+fn backoff_fields(ini: Str, mul: Str, rf: Str, mi: Str, floats: Str) -> List[Str] {
+  let bo = backoff.Backoff{
+    initial: Duration.from_nanos(int(ini)),
+    multiplier: fl(mul),
+    randomization: fl(rf),
+    max_interval: Duration.from_nanos(int(mi)),
+    max_elapsed: Duration.from_nanos(0),
+  }
+  var out: List[Str] = []
+  for (k, x) in floats.split(",").indexed() {
+    out.push("${bo.delay(k, script([fl(x)])).nanos()}")
+  }
+  out
+}
+
+fn retry_fields(ini: Str, rf: Str, max_el: Str, max_tries: Str, ok_at: Str, floats: Str) -> List[Str] {
+  let bo = backoff.Backoff{
+    initial: Duration.from_nanos(int(ini)),
+    multiplier: 1.5,
+    randomization: fl(rf),
+    max_interval: Duration.from_secs_int(4),
+    max_elapsed: Duration.from_nanos(int(max_el)),
+    max_tries: int(max_tries),
+  }
+  let start = Time.UNIX_EPOCH + Duration.from_secs_int(1700000000)
+  let clock = time.virtual(start)
+  let calls = Atomic[Int].new(0)
+  let notes = Mutex[List[Str]].new([])
+  let okn = int(ok_at)
+  let r = backoff.retry_notify(bo, clock, script(floats.split(",").map(fl)), fn() -> Int ! Str {
+    let c = calls.add(1)
+    if okn > 0 && c >= okn {
+      return Ok(c)
+    }
+    Err("fail")
+  }, backoff.always(), fn(e: Str, d: Duration) {
+    notes.with(fn(var l: List[Str]) { l.push("${d.nanos()}") })
+  })
+  let ok = match r {
+    Ok(_) => "1"
+    Err(_) => "0"
+  }
+  ["${calls.get()}", notes.with_read(fn(l: List[Str]) { l.join(",") }), ok, "${clock.since(start).nanos()}"]
+}
+
+// ---------------------------------------------------------------------------
+
+fn answer(a: List[Str]) -> List[Str] {
+  let x = a[2..].map(unhex)
+  match a[0] {
+    "url" => url_result(url.parse(x[0]))
+    "urlreq" => url_result(url.parse_request_uri(x[0]))
+    "urlref" => match url.parse(x[0]) {
+      Ok(base) => url_result(base.parse_ref(x[1]))
+      Err(e) => ["BASE", e.display()]
+    }
+    "urlesc" => {
+      [url.query_escape(x[0]), url.path_escape(x[0])] + unesc(url.query_unescape(x[0])) +
+        unesc(url.path_unescape(x[0]))
+    }
+    "urlquery" => match url.parse_query(x[0]) {
+      Ok(v) => ["OK"] + values_fields(v)
+      Err(e) => ["E", e.display()]
+    }
+    "urlvalues" => url_values(x[0], x[1])
+    "urljoin" => {
+      let elems = if x[1].is_empty() { [] } else { x[1].split("\u{1f}") }
+      let f = match url.join_path(x[0], elems) {
+        Ok(r) => ["OK", r]
+        Err(e) => ["E", e.display()]
+      }
+      match url.parse(x[0]) {
+        Ok(u) => f + url_fields(u.join_path(elems))
+        Err(_) => f + ["BASE"]
+      }
+    }
+    "addr" => match netip.parse_addr(x[0]) {
+      Ok(ad) => addr_fields(ad)
+      Err(e) => ["E", e.display(), e.input, e.msg, bytes_str(e.at)]
+    }
+    "prefix" => prefix_fields(x[0], x[1], x[2])
+    "addrprefix" => match netip.parse_addr(x[0]) {
+      Ok(ad) => match ad.prefix(int(x[1])) {
+        Ok(p) => ["OK", p.display()]
+        Err(e) => ["E", e.display()]
+      }
+      Err(e) => ["ADDR", e.display()]
+    }
+    "addrport" => addrport_fields(x[0])
+    "join" => [netip.join_host_port(x[0], x[1])]
+    "mac" => match netip.parse_mac(x[0]) {
+      Ok(m) => ["OK", m.display()]
+      Err(e) => ["E", e.display()]
+    }
+    "uuid" => uuid_fields(uuid.parse(x[0]))
+    "uuidbytes" => uuid_fields(uuid.from_bytes(Bytes.from_hex(x[0]) ?? fault("hex")))
+    "uuidname" => {
+      let ns = namespace(x[0])
+      [uuid.v3(ns, x[1].bytes()).display(), uuid.v5(ns, x[1].bytes()).display()]
+    }
+    "psl" => {
+      let (ps, icann) = publicsuffix.public_suffix(x[0])
+      var f = [ps, b(icann)]
+      match publicsuffix.effective_tld_plus_one(x[0]) {
+        Ok(e) => {
+          f.push("OK")
+          f.push(e)
+        }
+        Err(e) => {
+          f.push("E")
+          f.push(e.display())
+        }
+      }
+      f
+    }
+    "proxy" => proxy_fields(x[0], x[1], x[2], x[3])
+    "jar" => jar_fields(x[0] == "1", x[1])
+    "cron" => cron_fields(x[0], x[1], int(x[2]), int(x[3]))
+    "rate" => rate_fields(x[0], x[1], x[2])
+    "rateevery" => [fb(rate.every(Duration.from_nanos(int(x[0]))))]
+    "backoff" => backoff_fields(x[0], x[1], x[2], x[3], x[4])
+    "retry" => retry_fields(x[0], x[1], x[2], x[3], x[4], x[5])
+    k => fault("unknown kind ${k}")
+  }
+}
+
+fn file(os: Os, path: Str, first: Int, last: Int) ! {
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  var w = StrBuilder.new()
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last || line.is_empty() {
+      continue
+    }
+    let a = line.split(" ")
+    let got = match task.isolate(fn() -> List[Str] ! () { Ok(answer(a)) }) {
+      Ok(f) => f.map(hex).join(" ")
+      Err(task.Isolated.Faulted(info: f)) => "FAULT ${hex(f.msg)}"
+      Err(_) => "FAULT -"
+    }
+    w.write("${a[1]} ${got}\n")
+  }
+  os.stdio.print(w.freeze())
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  match args.first() ?? "" {
+    "time" => os.stdio.println(timed(args.get(1) ?? fault("usage: netparse time NAME")))
+    "file" => {
+      let first = args.get(2).and_then(fn(n) { Int.parse(n) }) ?? 1
+      let last = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+      file(os, args.get(1) ?? fault("usage: netparse file CASES"), first, last)?
+    }
+    _ => fault("usage: netparse file CASES [FIRST LAST] | netparse time NAME")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// timing: the operations compare/'s `time NAME` runs (NAME_s, and NAME_l
+// with 10x the input)
+
+fn digest(s: Str) -> Str {
+  let b = s.bytes()
+  if b.len() > 60 {
+    let head = b[0..30].to_str() ?? "?"
+    let tail = b[b.len() - 30..].to_str() ?? "?"
+    return "${b.len()} ${head}...${tail}"
+  }
+  "${b.len()} ${s}"
+}
+
+fn hexw(n: Int, w: Int) -> Str {
+  var s = n.to_str_base(16)
+  while s.len() < w {
+    s = "0" + s
+  }
+  s
+}
+
+fn size(name: Str) -> Int {
+  let base = name[0..name.len() - 2]
+  let n = match base {
+    "values_add" => 20000
+    "query_parse" => 1000
+    "query_unescape" => 100000
+    "url_parse" => 100000
+    "url_ref_dots" => 10000
+    "addr_parse" => 20000
+    "uuid_parse" => 20000
+    "psl_lookup" => 20000
+    "psl_long" => 10000
+    "proxy_noproxy" => 300
+    "jar_cookies" => 300
+    "cron_rare" => 20
+    _ => fault("unknown ${name}")
+  }
+  if name.ends_with("_l") { n * 10 } else { n }
+}
+
+fn timed(name: Str) -> Str {
+  let n = size(name)
+  match name[0..name.len() - 2] {
+    "values_add" => {
+      var v = url.values()
+      for i in 0..n {
+        v.add("k${i}", "v${i}")
+      }
+      var c = 0
+      var i = 0
+      while i < n {
+        if (v.get("k${i}") ?? "") != "" {
+          c += 1
+        }
+        i += 7
+      }
+      "${c} ${digest(v.encode())}"
+    }
+    "query_parse" => {
+      var parts: List[Str] = []
+      for i in 0..n {
+        parts.push("k${i}=%41${i}")
+      }
+      var total = 0
+      var i = 0
+      while i < parts.len() {
+        let j = (i + 10000).min(parts.len())
+        match url.parse_query(parts[i..j].join("&")) {
+          Ok(v) => total += v.keys().len()
+          Err(e) => return "E ${e.display()}"
+        }
+        i += 10000
+      }
+      "${total}"
+    }
+    "query_unescape" => match url.query_unescape("a%41+%e2%82%ac".repeat(n)) {
+      Ok(v) => digest(v)
+      Err(e) => "E ${e.display()}"
+    }
+    "url_parse" => {
+      let s = "http://u:p@host:80/" + "a%2Fb/".repeat(n) + "?" + "q=1&".repeat(n) + "#f"
+      match url.parse(s) {
+        Ok(u) => "${digest(u.display())} ${u.path.bytes().len()}"
+        Err(e) => "E ${e.display()}"
+      }
+    }
+    "url_ref_dots" => {
+      let b0 = url.parse("http://h/" + "d/".repeat(n)) ?? e => fault(e.display())
+      match b0.parse_ref("../".repeat(n / 2) + "./x/".repeat(n / 2)) {
+        Ok(u) => digest(u.display())
+        Err(e) => "E ${e.display()}"
+      }
+    }
+    "addr_parse" => {
+      var c = 0
+      for i in 0..n {
+        let s = "2001:db8:${(i % 65536).to_str_base(16)}::${(i / 7 % 65536).to_str_base(16)}:${i % 256}.${i / 3 % 256}.${i / 5 % 256}.${i / 11 % 256}"
+        if let Ok(a) = netip.parse_addr(s) {
+          if !a.is_private() {
+            c += a.display().bytes().len()
+          }
+        }
+      }
+      "${c}"
+    }
+    "uuid_parse" => {
+      var c = 0
+      for i in 0..n {
+        let s = "${hexw(i, 8)}-${hexw(i % 65536, 4)}-4${hexw(i % 4096, 3)}-8${hexw(i / 3 % 4096, 3)}-${hexw(i * 7919, 12)}"
+        if let Ok(u) = uuid.parse(s) {
+          c += Int(u.bytes()[15])
+        }
+      }
+      "${c}"
+    }
+    "psl_lookup" => {
+      let tlds = ["com", "co.uk", "ck", "kawasaki.jp", "github.io", "zz", "s3.amazonaws.com"]
+      var c = 0
+      for i in 0..n {
+        let (s, _) = publicsuffix.public_suffix("a${i}.b${i % 13}.${tlds[i % tlds.len()]}")
+        c += s.bytes().len()
+      }
+      "${c}"
+    }
+    "psl_long" => {
+      let d = "a.".repeat(n) + "co.uk"
+      let (s, _) = publicsuffix.public_suffix(d)
+      match publicsuffix.effective_tld_plus_one(d) {
+        Ok(e) => "${e} ${s}"
+        Err(e) => "E ${e.display()}"
+      }
+    }
+    "proxy_noproxy" => {
+      var toks: List[Str] = []
+      for i in 0..n {
+        toks.push(".d${i}.example")
+        toks.push("10.${i / 256 % 256}.${i % 256}.0/24")
+      }
+      let f = httpproxy.Config{http_proxy: "http://p:3128", no_proxy: toks.join(",")}.proxy_func()
+      var c = 0
+      for i in 0..1000 {
+        let u = http.parse_url("http://x.d${i * 7 % (2 * n)}.example/") ?? e => fault(e.msg)
+        if f(u) == None {
+          c += 1
+        }
+      }
+      "${c}"
+    }
+    "jar_cookies" => {
+      let j = cookiejar.new()
+      let now = at_ms(1750000000000)
+      let u = http.parse_url("http://www.example.com/a/b") ?? e => fault(e.msg)
+      for i in 0..n {
+        j.set_cookies(u, [http.Cookie{name: "c${i}", value: "v", path: ["/", "/a", "/a/b"][i % 3]}], now)
+      }
+      var c = 0
+      for i in 0..100 {
+        c += j.cookies(u, now + Duration.from_secs_int(i)).len()
+      }
+      "${c}"
+    }
+    "cron_rare" => {
+      var c = 0
+      let t = Time.UNIX_EPOCH + Duration.from_secs_int(1700000000)
+      for spec in ["0 0 29 2 1", "0 0 30 2 *"] {
+        let s = cron.parse(spec) ?? e => fault(e.display())
+        for i in 0..n {
+          if let Some(nx) = s.next(t + Duration.from_secs_int(i * 3600)) {
+            c += nx.unix() % 1000
+          }
+        }
+      }
+      "${c}"
+    }
+    _ => fault("unknown ${name}")
+  }
+}

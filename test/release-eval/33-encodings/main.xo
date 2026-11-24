@@ -1,0 +1,824 @@
+// The data formats against the Go packages std ports (compare/main.go):
+// the same lines, which run.sh compares.
+//   encxo file CORPUS [FIRST LAST [TAGS]]
+// CORPUS has one case a line, `MOD HEX` (gen.py): the module and the hex
+// of the input bytes. For each case one or more results `TAG ID O HEX` (the
+// hex of a canonical dump of the value) or `TAG ID E HEX` (the hex of the
+// error text). TAGS (default all) is a comma list of the tags to run:
+// run.sh reruns a case that faults one tag at a time.
+use std/base32
+use std/base64
+use std/cbor
+use std/csv
+use std/mail
+use std/mime
+use std/multipart
+use std/textproto
+use std/toml
+use std/xml
+
+// ---- output ----
+
+struct Out {
+  w: StrBuilder
+  id: Str
+  tags: List[Str]
+}
+
+fn (o: Out) on(tag: Str) -> Bool { o.tags.contains("all") || o.tags.contains(tag) || o.tags.contains(tag.split(".")[0]) }
+
+fn ok(var o: Out, tag: Str, s: Str) {
+  o.w.write("${tag} ${o.id} O ${s.bytes().to_hex()}\n")
+}
+
+fn bad(var o: Out, tag: Str, s: Str) {
+  o.w.write("${tag} ${o.id} E ${s.bytes().to_hex()}\n")
+}
+
+// a string with its length, so dumps are unambiguous
+fn q(s: Str) -> Str { "${s.bytes().len()}:${s}" }
+
+fn qb(b: Bytes) -> Str { "${b.len()}:${b.to_hex()}" }
+
+// ---- base64 and base32 ----
+
+fn b64(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  let names = ["std", "url", "rawstd", "rawurl"]
+  let encs = [base64.Base64.Std, base64.Base64.Url, base64.Base64.RawStd, base64.Base64.RawUrl]
+  for (i, e) in encs.indexed() {
+    let tag = "B64.${names[i]}"
+    if o.on(tag) {
+      match base64.decode(s, e) {
+        Ok(b) => ok(o, tag, b.to_hex())
+        Err(x) => bad(o, tag, x.display())
+      }
+    }
+    let tag2 = "B64.${names[i]}.strict"
+    if o.on(tag2) {
+      match base64.of(e).strict().decode(s) {
+        Ok(b) => ok(o, tag2, b.to_hex())
+        Err(x) => bad(o, tag2, x.display())
+      }
+    }
+  }
+  if o.on("B64.custom") {
+    let c = base64.custom("ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba9876543210._", padding: "@")
+    match c.decode(s) {
+      Ok(b) => ok(o, "B64.custom", b.to_hex())
+      Err(x) => bad(o, "B64.custom", x.display())
+    }
+  }
+  // the input as data
+  if o.on("B64.enc") {
+    var t = StrBuilder.new()
+    for e in encs {
+      t.write(base64.encode(input, e))
+      t.write("\n")
+    }
+    ok(o, "B64.enc", t.freeze())
+  }
+}
+
+fn b32(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  let names = ["std", "hex", "rawstd", "rawhex"]
+  let encs = [base32.Base32.Std, base32.Base32.Hex, base32.Base32.RawStd, base32.Base32.RawHex]
+  for (i, e) in encs.indexed() {
+    let tag = "B32.${names[i]}"
+    if o.on(tag) {
+      match base32.decode(s, e) {
+        Ok(b) => ok(o, tag, b.to_hex())
+        Err(x) => bad(o, tag, x.display())
+      }
+    }
+  }
+  if o.on("B32.custom") {
+    let c = base32.custom("ybndrfg8ejkmcpqxot1uwisza345h769", padding: "@")
+    match c.decode(s) {
+      Ok(b) => ok(o, "B32.custom", b.to_hex())
+      Err(x) => bad(o, "B32.custom", x.display())
+    }
+  }
+  if o.on("B32.enc") {
+    var t = StrBuilder.new()
+    for e in encs {
+      t.write(base32.encode(input, e))
+      t.write("\n")
+    }
+    t.write(base32.custom("ybndrfg8ejkmcpqxot1uwisza345h769", padding: "").encode(input))
+    ok(o, "B32.enc", t.freeze())
+  }
+}
+
+// ---- csv ----
+
+fn records(rs: List[List[Str]]) -> Str {
+  var t = StrBuilder.new()
+  for r in rs {
+    t.write("[")
+    for f in r {
+      t.write(" ${q(f)}")
+    }
+    t.write(" ]\n")
+  }
+  t.freeze()
+}
+
+struct CsvOpts {
+  sep: Rune
+  comment: Rune
+  fields: Int
+  lazy: Bool
+  trim: Bool
+}
+
+fn csv_sets() -> List[CsvOpts] {
+  [
+    CsvOpts{sep: ',', comment: '\0', fields: -1, lazy: false, trim: false},
+    CsvOpts{sep: ';', comment: '#', fields: -1, lazy: false, trim: false},
+    CsvOpts{sep: ',', comment: '\0', fields: 0, lazy: true, trim: false},
+    CsvOpts{sep: ',', comment: '#', fields: -1, lazy: true, trim: true},
+    CsvOpts{sep: '\t', comment: '\0', fields: 3, lazy: false, trim: false},
+    CsvOpts{sep: 'é', comment: '\0', fields: -1, lazy: false, trim: true},
+    CsvOpts{sep: ',', comment: '#', fields: 0, lazy: false, trim: true},
+    CsvOpts{sep: '|', comment: ';', fields: 2, lazy: true, trim: false},
+  ]
+}
+
+fn csv_case(var o: Out, input: Bytes) {
+  let text = input.to_str_lossy()
+  for (k, c) in csv_sets().indexed() {
+    let tag = "CSV.${k}"
+    if !o.on(tag) {
+      continue
+    }
+    match csv.parse(text, sep: c.sep, comment: c.comment, fields: c.fields, lazy_quotes: c.lazy, trim_leading_space: c.trim) {
+      Ok(rs) => {
+        ok(o, tag, records(rs))
+        ok(o, "CSVF.${k}", csv.format(rs, sep: c.sep, crlf: k % 2 == 1))
+      }
+      Err(e) => bad(o, tag, "${e.display()} | ${e.start_line} ${e.line} ${e.column}")
+    }
+  }
+}
+
+// rows from the input: records split at 0x1e, fields at 0x1f
+fn csv_write(var o: Out, input: Bytes) {
+  let text = input.to_str_lossy()
+  var rows: List[List[Str]] = []
+  for r in text.split("\u{1e}") {
+    rows.push(r.split("\u{1f}"))
+  }
+  let seps: List[Rune] = [',', ';', '\t', 'é']
+  for (k, s) in seps.indexed() {
+    let tag = "CSVW.${k}"
+    if o.on(tag) {
+      ok(o, tag, csv.format(rows, sep: s, crlf: k % 2 == 1))
+    }
+  }
+}
+
+// a file read with csv.reader: records, each field's position, the offset
+fn csv_reader(var o: Out, fs: Fs, path: Str) ! {
+  for k in [0, 3] {
+    let tag = "CSVR.${k}"
+    if !o.on(tag) {
+      continue
+    }
+    let c = csv_sets()[k]
+    let f = fs.open(path)?
+    var r = csv.reader(f, sep: c.sep, comment: c.comment, fields: c.fields, lazy_quotes: c.lazy, trim_leading_space: c.trim)
+    var t = StrBuilder.new()
+    var rows: List[List[Str]] = []
+    while {
+      match r.read() {
+        Ok(Some(rec)) => {
+          rows.push(rec)
+          t.write("[")
+          for (i, fl) in rec.indexed() {
+            let (l, col) = r.field_pos(i)
+            t.write(" ${l}.${col}:${q(fl)}")
+          }
+          t.write(" ] ${r.input_offset()}\n")
+        }
+        Ok(None) => break
+        Err(e) => {
+          t.write("! ${e.display()}\n")
+          break
+        }
+      }
+    }
+    ok(o, tag, t.freeze())
+    ok(o, "CSVRF.${k}", csv.format(rows, sep: c.sep))
+  }
+}
+
+// ---- mail ----
+
+fn addr(a: mail.Address) -> Str { "${q(a.name)} ${q(a.address)} ${q(a.display())}" }
+
+fn mail_case(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("MA.addr") {
+    match mail.parse_address(s) {
+      Ok(a) => ok(o, "MA.addr", addr(a))
+      Err(e) => bad(o, "MA.addr", e.display())
+    }
+  }
+  if o.on("MA.list") {
+    match mail.parse_address_list(s) {
+      Ok(l) => {
+        var t = StrBuilder.new()
+        for a in l {
+          t.write("${addr(a)}\n")
+        }
+        ok(o, "MA.list", t.freeze())
+      }
+      Err(e) => bad(o, "MA.list", e.display())
+    }
+  }
+}
+
+fn mail_date(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("MD.time") {
+    match mail.parse_date(s) {
+      Ok(t) => ok(o, "MD.time", "${t.unix_nanos()}")
+      Err(e) => bad(o, "MD.time", e.display())
+    }
+  }
+  if o.on("MD.civil") {
+    match mail.parse_date_civil(s) {
+      Ok(c) => ok(o, "MD.civil", "${c.unix()} ${c.time.nanos} ${c.offset.nanos() / 1000000000}")
+      Err(e) => bad(o, "MD.civil", e.display())
+    }
+  }
+}
+
+fn mail_msg(var o: Out, input: Bytes) {
+  if o.on("MM") {
+    match mail.read_message(input) {
+      Ok(m) => {
+        // Go's Header is a map: compare the fields by name (stable)
+        let hs = m.headers.sort_by(fn(p: (Str, Str)) -> Str { p.0 })
+        var t = StrBuilder.new()
+        for (k, v) in hs {
+          t.write("${q(k)} ${q(v)}\n")
+        }
+        t.write("body ${qb(m.body)}")
+        ok(o, "MM", t.freeze())
+      }
+      Err(e) => bad(o, "MM", e.display())
+    }
+  }
+}
+
+// ---- textproto ----
+
+fn hdr(h: textproto.Header) -> Str {
+  var t = StrBuilder.new()
+  for k in h.keys().sort() {
+    t.write(q(k))
+    for v in h.values(k) {
+      t.write(" ${q(v)}")
+    }
+    t.write("\n")
+  }
+  t.freeze()
+}
+
+fn tp_case(var o: Out, input: Bytes) {
+  if o.on("TP.header") {
+    var r = textproto.reader(input)
+    match r.read_header() {
+      Ok(h) => ok(o, "TP.header", "${hdr(h)}trunc ${r.header_truncated()} rest ${qb(r.rest())}")
+      Err(e) => bad(o, "TP.header", e.display())
+    }
+  }
+  if o.on("TP.lines") {
+    // continued lines until an error
+    var r = textproto.reader(input)
+    var t = StrBuilder.new()
+    var n = 0
+    while n < 50 {
+      n += 1
+      match r.read_continued_line() {
+        Ok(l) => t.write("${q(l)}\n")
+        Err(e) => {
+          t.write("! ${e.display()}")
+          break
+        }
+      }
+    }
+    ok(o, "TP.lines", t.freeze())
+  }
+  if o.on("TP.dot") {
+    var r = textproto.reader(input)
+    match r.read_dot_bytes() {
+      Ok(b) => ok(o, "TP.dot", "${qb(b)} rest ${qb(r.rest())}")
+      Err(e) => bad(o, "TP.dot", e.display())
+    }
+  }
+  if o.on("TP.dotlines") {
+    var r = textproto.reader(input)
+    match r.read_dot_lines() {
+      Ok(ls) => {
+        var t = StrBuilder.new()
+        for l in ls {
+          t.write("${q(l)}\n")
+        }
+        ok(o, "TP.dotlines", t.freeze())
+      }
+      Err(e) => bad(o, "TP.dotlines", e.display())
+    }
+  }
+  for expect in [0, 2, 25, 250] {
+    let tag = "TP.resp${expect}"
+    if o.on(tag) {
+      var r = textproto.reader(input)
+      match r.read_response(expect) {
+        Ok((c, m)) => ok(o, tag, "${c} ${q(m)}")
+        Err(e) => bad(o, tag, e.display())
+      }
+    }
+  }
+  if o.on("TP.code") {
+    var r = textproto.reader(input)
+    match r.read_code_line(0) {
+      Ok((c, m)) => ok(o, "TP.code", "${c} ${q(m)}")
+      Err(e) => bad(o, "TP.code", e.display())
+    }
+  }
+  if o.on("TP.enc") {
+    ok(o, "TP.enc", textproto.dot_encode(input).to_hex())
+  }
+  if o.on("TP.key") {
+    let s = input.to_str_lossy()
+    ok(o, "TP.key", "${q(textproto.canonical_key(s))} ${q(textproto.trim(s))}")
+  }
+}
+
+// ---- mime ----
+
+fn params(m: Map[Str, Str]) -> Str {
+  var t = StrBuilder.new()
+  for k in m.keys().sort() {
+    t.write(" ${q(k)}=${q(m.get(k) ?? "")}")
+  }
+  t.freeze()
+}
+
+fn mime_type(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("MT.parse") {
+    match mime.parse_media_type(s) {
+      Ok(m) => {
+        ok(o, "MT.parse", "${q(m.kind)}${params(m.params)}")
+        ok(o, "MT.format", mime.format_media_type(m.kind, m.params))
+      }
+      Err(e) => bad(o, "MT.parse", e.display())
+    }
+  }
+}
+
+fn mime_word(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("MW.word") {
+    match mime.decode_word(s) {
+      Ok(r) => ok(o, "MW.word", r)
+      Err(e) => bad(o, "MW.word", e.display())
+    }
+  }
+  if o.on("MW.header") {
+    match mime.decode_header(s) {
+      Ok(r) => ok(o, "MW.header", r)
+      Err(e) => bad(o, "MW.header", e.display())
+    }
+  }
+  if o.on("MW.enc") {
+    let t = "${mime.encode_word(s)}\n${mime.encode_word(s, encoding: mime.WordEncoding.B)}\n${mime.encode_word(s, charset: "iso-8859-1")}"
+    ok(o, "MW.enc", t)
+  }
+}
+
+fn mime_qp(var o: Out, input: Bytes) {
+  if o.on("QP.dec") {
+    match mime.qp_decode(input) {
+      Ok(b) => ok(o, "QP.dec", b.to_hex())
+      Err(e) => bad(o, "QP.dec", e.display())
+    }
+  }
+  if o.on("QP.enc") {
+    ok(o, "QP.enc", "${mime.qp_encode(input).to_hex()} ${mime.qp_encode(input, binary: true).to_hex()}")
+  }
+  if o.on("SN") {
+    ok(o, "SN", mime.detect_content_type(input))
+  }
+}
+
+// ---- xml ----
+
+struct Item {
+  id xml "id,attr": Int
+  name xml "name": Str
+  price: Float
+  tags xml "tags>tag": List[Str]
+} derive Xml
+
+struct Doc {
+  version xml "version,attr": Str
+  lang xml "lang,attr,omitempty": Str
+  title: Str
+  count: Int
+  ratio: Float
+  ok: Bool
+  note xml "note,omitempty": Str?
+  opt: Int?
+  items xml "items>item": List[Item]
+  text xml ",chardata": Str
+  skip xml "-": Str
+  nums xml "n": List[Int]
+  inner: Item?
+  deep xml "a>b>c": Str
+} derive Xml
+
+fn xname(n: xml.Name) -> Str { "${q(n.space)} ${q(n.local)}" }
+
+fn xtokens(ts: List[xml.Token]) -> Str {
+  var t = StrBuilder.new()
+  for tok in ts {
+    match tok {
+      xml.Token.Start(name, attrs) => {
+        t.write("S ${xname(name)}")
+        for a in attrs {
+          t.write(" ${xname(a.name)}=${q(a.value)}")
+        }
+      }
+      xml.Token.End(name) => t.write("E ${xname(name)}")
+      xml.Token.Text(s) => t.write("T ${q(s)}")
+      xml.Token.Comment(s) => t.write("C ${q(s)}")
+      xml.Token.ProcInst(target, inst) => t.write("P ${q(target)} ${q(inst)}")
+      xml.Token.Directive(s) => t.write("D ${q(s)}")
+    }
+    t.write("\n")
+  }
+  t.freeze()
+}
+
+fn xres(var o: Out, tag: Str, r: Result[List[xml.Token], xml.XmlErr]) {
+  match r {
+    Ok(ts) => ok(o, tag, xtokens(ts))
+    Err(e) => bad(o, tag, e.display())
+  }
+}
+
+fn xml_case(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("XT") {
+    xres(o, "XT", xml.tokens(s))
+  }
+  if o.on("XN") {
+    xres(o, "XN", xml.tokens(s, strict: false))
+  }
+  if o.on("XR") {
+    xres(o, "XR", xml.raw_tokens(s))
+  }
+  if o.on("XP") {
+    match xml.parse(s) {
+      Ok(e) => {
+        match e.encode() {
+          Ok(t) => ok(o, "XP", t)
+          Err(x) => bad(o, "XP", "encode: ${x.display()}")
+        }
+        match e.encode(indent: "  ") {
+          Ok(t) => ok(o, "XP.indent", t)
+          Err(x) => bad(o, "XP.indent", "encode: ${x.display()}")
+        }
+      }
+      Err(x) => bad(o, "XP", x.display())
+    }
+  }
+  if o.on("XD") {
+    match xml.decode[Doc](s) {
+      Ok(d) => {
+        match xml.encode_value(d) {
+          Ok(t) => ok(o, "XD", t)
+          Err(x) => bad(o, "XD", "encode: ${x.display()}")
+        }
+        match xml.encode_value(d, indent: "\t") {
+          Ok(t) => ok(o, "XD.indent", t)
+          Err(x) => bad(o, "XD.indent", "encode: ${x.display()}")
+        }
+      }
+      Err(x) => bad(o, "XD", x.display())
+    }
+  }
+  if o.on("XE") {
+    ok(o, "XE", xml.escape(s))
+  }
+}
+
+// ---- toml ----
+
+// every field has a default: a missing key takes it (std.md 5), as Go's
+// zero value
+struct Server {
+  host: Str = ""
+  port: Int = 0
+  tags: List[Str] = []
+  on: Bool = false
+} derive Json
+
+struct Conf {
+  title: Str = ""
+  n: Int = 0
+  on: Bool = false
+  list: List[Int] = []
+  names: List[Str] = []
+  owner: Server = Server{}
+  servers: List[Server] = []
+  labels: Map[Str, Str] = {}
+  opt: Str?
+  nested: List[List[Int]] = []
+  quoted as "quoted key": Str = ""
+} derive Json
+
+fn terr(e: toml.TomlErr) -> Str { "line ${e.line}: ${e.msg}" }
+
+fn toml_case(var o: Out, input: Bytes) {
+  let s = input.to_str_lossy()
+  if o.on("TJ") {
+    match toml.to_json(s) {
+      Ok(j) => ok(o, "TJ", j)
+      Err(e) => bad(o, "TJ", terr(e))
+    }
+  }
+  if o.on("TD") {
+    match toml.decode[Conf](s) {
+      Ok(c) => {
+        match toml.encode(c) {
+          Ok(t) => ok(o, "TD", t)
+          Err(e) => bad(o, "TD", "encode ${terr(e)}")
+        }
+        match toml.encode_with(c, toml.EncodeOptions{tables_inline: true}) {
+          Ok(t) => ok(o, "TD.inline", t)
+          Err(e) => bad(o, "TD.inline", "encode ${terr(e)}")
+        }
+        match toml.encode_with(c, toml.EncodeOptions{arrays_multiline: true, indent_tables: true, indent: "\t"}) {
+          Ok(t) => ok(o, "TD.multi", t)
+          Err(e) => bad(o, "TD.multi", "encode ${terr(e)}")
+        }
+      }
+      Err(e) => match e {
+        toml.DecodeErr.Syntax(x) => bad(o, "TD", "syntax ${terr(x)}")
+        toml.DecodeErr.Value(_) => bad(o, "TD", "value")
+        toml.DecodeErr.Strict(_) => bad(o, "TD", "strict?")
+        _ => bad(o, "TD", "other")
+      }
+    }
+  }
+  if o.on("TS") {
+    match toml.decode[Conf](s, strict: true) {
+      Ok(_) => ok(o, "TS", "ok")
+      Err(e) => match e {
+        toml.DecodeErr.Syntax(x) => bad(o, "TS", "syntax ${terr(x)}")
+        toml.DecodeErr.Value(_) => bad(o, "TS", "value")
+        toml.DecodeErr.Strict(es) => {
+          var t = StrBuilder.new()
+          t.write("${e.display()}\n")
+          for x in es {
+            t.write("${x.line}:${x.column} ${x.key.join(".")} ${q(x.msg)} ${q(x.display())}\n${x.context}\n---\n")
+          }
+          bad(o, "TS", t.freeze())
+        }
+        _ => bad(o, "TS", "other")
+      }
+    }
+  }
+}
+
+// ---- cbor ----
+
+// fxamacker's DecOptions of compare/cborref.go's optSet(k)
+fn cbor_opts(k: Int) -> cbor.DecodeOptions {
+  cbor.DecodeOptions{
+    max_array_elements: if k == 0 || k == 7 { 16 } else { 0 },
+    max_map_pairs: if k == 1 || k == 7 { 16 } else { 0 },
+    reject_indefinite: k == 2 || k == 7,
+    reject_tags: k == 3 || k == 7,
+    reject_nan: k == 4 || k == 7,
+    reject_inf: k == 5 || k == 7,
+    rejected_simple: if k == 6 || k == 7 { [0, 20, 255] } else { [] },
+    reject_bignum: k == 8,
+  }
+}
+
+fn cbor_case(var o: Out, input: Bytes) {
+  if o.on("CW") {
+    ok(o, "CW", if cbor.well_formed(input) { "1" } else { "0" })
+  }
+  if o.on("CG") {
+    match cbor.diagnose(input) {
+      Ok(t) => ok(o, "CG", t)
+      Err(e) => bad(o, "CG", e.display())
+    }
+  }
+  let dv = cbor.decode(input)
+  if o.on("CV") {
+    match dv {
+      Ok(v) => ok(o, "CV", v.diagnostic())
+      Err(e) => bad(o, "CV", e.display())
+    }
+  }
+  if o.on("CE") {
+    if let Ok(v) = dv {
+      match cbor.encode(v, deterministic: true) {
+        Ok(b) => ok(o, "CE", b.to_hex())
+        Err(e) => bad(o, "CE", e.display())
+      }
+    }
+  }
+  if o.on("CK") {
+    match cbor.decode(input, reject_dup_keys: true) {
+      Ok(_) => ok(o, "CK", "")
+      Err(e) => bad(o, "CK", e.display())
+    }
+  }
+  for k in 0..9 {
+    let tag = "CO.${k}"
+    if o.on(tag) {
+      match cbor.decode_with(input, cbor_opts(k)) {
+        Ok(_) => ok(o, tag, "")
+        Err(e) => bad(o, tag, e.display())
+      }
+    }
+  }
+  if o.on("CB") {
+    if let Ok(v) = dv {
+      match v.to_big() {
+        Some(n) => ok(o, "CB", n.display())
+        None => ok(o, "CB", "none")
+      }
+    }
+  }
+  if o.on("CT") {
+    if let Ok(v) = dv {
+      match v.to_time() {
+        Ok(t) => ok(o, "CT", "${t.unix_nanos()}")
+        Err(e) => bad(o, "CT", e.display())
+      }
+    }
+  }
+}
+
+// ---- multipart ----
+
+fn mp_head(name: Str, filename: Str?, headers: Map[Str, Str]) -> Str {
+  var t = StrBuilder.new()
+  t.write("part ${q(name)} ${q(filename ?? "")}\n")
+  for k in headers.keys().sort() {
+    t.write("  ${q(k)}: ${q(headers.get(k) ?? "")}\n")
+  }
+  t.freeze()
+}
+
+fn mp_parts(ps: List[multipart.Part]) -> Str {
+  var t = StrBuilder.new()
+  for p in ps {
+    t.write(mp_head(p.name, p.filename, p.headers))
+    t.write("  data ${qb(p.data)}\n")
+  }
+  t.freeze()
+}
+
+fn mp_case(var o: Out, input: Bytes) {
+  // the boundary, a NUL, the body
+  let at = input.find(Bytes.from_hex("00") ?? fault("hex")) ?? 0
+  let boundary = input[0..at].to_str_lossy()
+  let body = if input.is_empty() { input } else { input[at + 1..] }
+  if o.on("MP") {
+    match multipart.parse(body, boundary) {
+      Ok(ps) => {
+        ok(o, "MP", mp_parts(ps))
+        ok(o, "MP.write", multipart.write(ps, "b0und").to_hex())
+      }
+      Err(e) => bad(o, "MP", e.display())
+    }
+  }
+  if o.on("MPF") {
+    match multipart.parse_form(body, boundary) {
+      Ok(f) => {
+        var t = StrBuilder.new()
+        for k in f.values.keys().sort() {
+          t.write("value ${q(k)}")
+          for v in f.values.all(k) {
+            t.write(" ${q(v)}")
+          }
+          t.write("\n")
+        }
+        for k in f.files.keys().sort() {
+          t.write("file ${q(k)}\n")
+          t.write(mp_parts(f.files.get(k) ?? []))
+        }
+        ok(o, "MPF", t.freeze())
+      }
+      Err(e) => bad(o, "MPF", e.display())
+    }
+  }
+  if o.on("MPR") {
+    // the streaming reader, the body given a few bytes a call
+    let step = (Int.parse(o.id) ?? 1) % 13 + 1
+    let pos = Atomic.new(0)
+    var r = multipart.reader(fn() -> Bytes? ! Str {
+      let a = pos.get()
+      if a >= body.len() {
+        return None
+      }
+      let b = (a + step).min(body.len())
+      pos.set(b)
+      Some(body[a..b])
+    }, boundary)
+    var t = StrBuilder.new()
+    var failed: Str? = None
+    while failed.is_none() {
+      match r.next_part() {
+        Ok(Some(h)) => {
+          t.write(mp_head(h.name, h.filename, h.headers))
+          var data = BytesBuilder.new()
+          while {
+            match r.read(max: 5) {
+              Ok(Some(b)) => data.write(b)
+              Ok(None) => break
+              Err(e) => {
+                failed = Some(e.display())
+                break
+              }
+            }
+          }
+          if failed.is_none() {
+            t.write("  data ${qb(data.freeze())}\n")
+          }
+        }
+        Ok(None) => break
+        Err(e) => failed = Some(e.display())
+      }
+    }
+    match failed {
+      Some(e) => bad(o, "MPR", e)
+      None => ok(o, "MPR", t.freeze())
+    }
+  }
+}
+
+// ---- dispatch ----
+
+fn one(var o: Out, kind: Str, input: Bytes) {
+  match kind {
+    "b64" => b64(o, input)
+    "b32" => b32(o, input)
+    "csv" => csv_case(o, input)
+    "csvw" => csv_write(o, input)
+    "maddr" => mail_case(o, input)
+    "mdate" => mail_date(o, input)
+    "mmsg" => mail_msg(o, input)
+    "tp" => tp_case(o, input)
+    "mtype" => mime_type(o, input)
+    "mword" => mime_word(o, input)
+    "qp" => mime_qp(o, input)
+    "xml" => xml_case(o, input)
+    "toml" => toml_case(o, input)
+    "cbor" => cbor_case(o, input)
+    "mp" => mp_case(o, input)
+    _ => fault("unknown kind ${kind}")
+  }
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.first() != Some("file") {
+    fault("usage: encxo file CORPUS [FIRST LAST [TAGS]]")
+  }
+  let path = args.get(1) ?? fault("usage: encxo file CORPUS")
+  let first = args.get(2).and_then(fn(n) { Int.parse(n) }) ?? 1
+  let last = args.get(3).and_then(fn(n) { Int.parse(n) }) ?? 1000000000
+  let tags = (args.get(4) ?? "all").split(",")
+  let text = os.fs.read(path)?.to_str() ?? fault("${path} is not UTF-8")
+  for (i, line) in text.lines().indexed() {
+    if i + 1 < first || i + 1 > last {
+      continue
+    }
+    let f = line.split(" ")
+    let input = Bytes.from_hex(f.get(1) ?? "") ?? fault("line ${i + 1} is not hex")
+    var o = Out{w: StrBuilder.new(), id: "${i + 1}", tags: tags}
+    if f[0] == "csvr" {
+      let tmp = "${path}.${i + 1}.csv"
+      os.fs.write(tmp, input)?
+      csv_reader(o, os.fs, tmp)?
+      os.fs.remove(tmp)?
+    } else {
+      one(o, f[0], input)
+    }
+    os.stdio.print(o.w.freeze())
+  }
+}

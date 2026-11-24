@@ -1,0 +1,28 @@
+// EXPECT: XO0701
+// A pub function that reads a server field declares uses server.
+use std/ui
+
+struct M {
+  n: Int
+  server key: Str = ""
+} derive Eq, Json
+
+enum E {
+  Inc
+} derive Eq, Json
+
+fn upd(m: M, e: E) -> M {
+  m with {n: m.n + 1}
+}
+
+fn vw(m: M) -> ui.Html {
+  ui.text("${m.n}")
+}
+
+pub fn key_of(m: M) -> Str {
+  m.key
+}
+
+fn main() {
+  let _k = key_of(M{n: 0})
+}
