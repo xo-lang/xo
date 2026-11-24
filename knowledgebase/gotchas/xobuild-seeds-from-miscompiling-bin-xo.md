@@ -30,3 +30,14 @@ seed (the newest cached build of an ancestor) and failed. Setting
 in xobuild's order), after removing the bad entry by its literal path
 under `<user cache>/xo/checkout/`. A WIP commit that changes code
 generation is built with `XO_SEED` set from the start.
+
+Observed again (2026-11-24, tasks #909 and #913): every xo built since
+a6f0fb672e (vec_loops on by default) miscompiled compiler/wasm through
+the regalloc wide-slot loop, so the first bin/xo built after the fix,
+by one of those cached builders, still faulted on every wasm build.
+Since #913 xobuild reads `internal/xotool/badbuilders.txt` (lines `FROM
+FIXED WHY`): a builder whose recorded commit is in [FROM, FIXED) of a
+checkout that has FIXED builds compiler/xo once, and the xo it built
+builds it again (the second stage of a bootstrap), so one `go run
+./scripts/xobuild` gives a good xo. The next fix of a compiler that
+miscompiles itself adds its line there.

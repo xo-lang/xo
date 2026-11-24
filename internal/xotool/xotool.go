@@ -711,7 +711,14 @@ func buildLockedForce(root, out string, log io.Writer, force bool) error {
 		// second stage does (Windows CI 39772751654: a cached build 214
 		// commits back made an xo that refused all of std/native with
 		// XO1201, gotchas/xobuild-ancestor-older-semantics.md)
-		if err := SecondHop(root, s.Path, s.Why, out, log); err != nil {
+		// a known bad builder (badbuilders.txt, task #913) always gets a
+		// second stage: its direct output is miscompiled however near HEAD
+		// it is
+		hop := func() error { return SecondHop(root, s.Path, s.Why, out, log) }
+		if why := badBuilder(root, s.Path, BadBuilders(badBuildersText)); why != "" {
+			hop = func() error { return rehop(root, s.Why+" "+why, out, log) }
+		}
+		if err := hop(); err != nil {
 			fmt.Fprintf(log, "xotool: the second hop from %s failed (%s); trying the next seed\n", s.Why, summary(err))
 			errs = append(errs, s.Why+" (second hop): "+err.Error())
 			continue

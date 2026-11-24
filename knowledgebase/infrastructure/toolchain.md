@@ -5274,7 +5274,12 @@ gotchas/off-main-release-seed-skipped.md), walking first parents over
 up to 20 commits off main that change only release files or tests,
 testdata and docs (seedBase, 2026-11-09: 0.44.0 on the testdata fix
 e0f436271). A seed that fails, or whose
-built xo does not run `xo version`, is reported and the next one tried, and the log names the path taken ("xotool: building
+built xo does not run `xo version`, is reported and the next one tried. A seed built from a
+commit in a known bad builder range of `internal/xotool/badbuilders.txt`
+(`FROM FIXED WHY`: its xo miscompiles the compiler's own sources) builds
+compiler/xo once and the xo it built builds it again, when HEAD has FIXED
+(task #913, 2026-11-24; the log says "the builder was built from ...:
+building again"). The log names the path taken ("xotool: building
 xo ... with the prebuilt seed of s3://..."). When none builds, xobuild
 exits non-zero with every cause, the bucket path, and the opt in (owner,
 2026-10-13: the chain costs 25 to 37 minutes and hid fetch failures).

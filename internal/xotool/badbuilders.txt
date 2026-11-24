@@ -1,0 +1,5 @@
+# Known bad builders of compiler/xo (task #913; internal/xotool/badbuilders.go):
+# FROM FIXED WHY. An xo built from a commit in [FROM, FIXED) builds the
+# fixed sources into an xo that is itself miscompiled, so xobuild builds
+# once more with the xo it built. FIXED "-" until the fix lands.
+0afef03454 933b3543cd vec_loops plus the regalloc wide-slot loop miscompile compiler/wasm (spilled vector value took two slots), task #909
