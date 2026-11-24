@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Changed default (native backends; task #738, named here as a default change): since stage 1 a native program on Linux or macOS that ends in a fault or an uncaught error from `main` writes a crash bundle and prints `crash bundle: PATH` on standard error. Bundles go to `$XO_CRASH_DIR`, else `<user cache>/xo/crash`, which keeps the newest 100; the new `XO_CRASH_DIR=off` writes none and prints no line (a program whose standard error is compared or parsed sets it, or reads past the line).
 - Feature (std/ui; task #890): a page script that moves the view itself (a drag) sets `data-xo-hold` on the html element, and the runtime holds live views while it is set instead of for at most a second of a press; the last one shows at the next pointerup or view after the attribute is gone.
 - Breaking (std/http server; task #870, owner's evaluation b113): a request body over the server's cap is `413 Content Too Large`, whether it has a Content-Length or is chunked, under the default cap (64 MB, `XO_HTTP_MAX_BODY`) as under `with_max_body`. A body over the default cap used to reach the handler cut to the cap with status 200, and a chunked body was not capped at all. A server that takes larger uploads sets `with_max_body(n)` or reads the body as a stream.
 - Fixed, security (std/xml; task #870, b79): text or an attribute value with numeric character references (`&#65;`) is read in linear time (280 KB took 9 s of CPU on the evaluation machine; quadratic).

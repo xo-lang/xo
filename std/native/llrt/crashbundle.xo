@@ -150,11 +150,16 @@ fn write(head: Str, code: Int) {
   }
 }
 
+/// "" for XO_CRASH_DIR=off (write then writes nothing), else
 /// $XO_CRASH_DIR, else <user cache>/xo/crash (made, and pruned to the
 /// newest MAX_BUNDLES - 1 so this one is the hundredth), else the
 /// temporary directory.
 fn bundle_dir() -> Str {
   let e = process.real_env_get("XO_CRASH_DIR")
+  if !e.is_empty() && e[0] == "off" {
+    // no bundle and no line on standard error (task #738 follow-up)
+    return ""
+  }
   if !e.is_empty() && !e[0].is_empty() {
     return e[0]
   }

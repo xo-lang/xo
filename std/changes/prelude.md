@@ -1,5 +1,18 @@
 # prelude changes
 
+## 2026-11-24: feature: XO_CRASH_DIR=off writes no crash bundle
+
+- Kind: feature
+- Commit: this push
+- Found by: task #738's follow-up (lead, 2026-11-24: a bundle per fault is a changed default and needs an off switch)
+- Go reference: none
+- Measured: no speed claim
+- Test: internal/arm64 TestCrashFileFault (XO_CRASH_DIR=DIR puts the bundle there and names it; off writes none and prints no line)
+
+A native program that ends in a fault or an uncaught error writes a crash bundle to `$XO_CRASH_DIR`, else
+`<user cache>/xo/crash` (the newest 100 kept), and names it on standard error. `XO_CRASH_DIR=off` now turns both
+off (std/native/llrt/crashbundle.xo bundle_dir).
+
 ## 2026-11-24: fix: Float.nan, Float.parse("nan"), tanh, asin, acos and mod give Go's NaN bits
 
 - Kind: fix

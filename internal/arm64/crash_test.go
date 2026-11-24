@@ -268,6 +268,21 @@ func TestCrashFileFault(t *testing.T) {
 	if err != nil || string(b) != noBundle(got) || !strings.HasPrefix(got, "fault: integer overflow: abs(") || !strings.Contains(got, "main (main.xo:") {
 		t.Errorf("XO_CRASH_FILE: %v; the file:\n%s\nstderr:\n%s", err, b, got)
 	}
+	// XO_CRASH_DIR names where the crash bundle goes (core 11.2), and
+	// XO_CRASH_DIR=off writes none and prints no line (task #738 follow-up:
+	// a bundle per fault is the default, so there is a way to turn it off)
+	bd := t.TempDir()
+	got = run("XO_CRASH_DIR=" + bd)
+	if m, _ := filepath.Glob(filepath.Join(bd, "*.xocrash")); len(m) != 1 || !strings.Contains(got, "crash bundle: "+m[0]+"\n") {
+		t.Errorf("XO_CRASH_DIR=%s: bundles %v, stderr:\n%s", bd, m, got)
+	}
+	got = run("XO_CRASH_DIR=off")
+	if strings.Contains(got, "crash bundle:") {
+		t.Errorf("XO_CRASH_DIR=off: stderr names a bundle:\n%s", got)
+	}
+	if m, _ := filepath.Glob(filepath.Join(bd, "*.xocrash")); len(m) != 1 {
+		t.Errorf("XO_CRASH_DIR=off: a bundle was written: %v", m)
+	}
 	_ = run()
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
 		t.Errorf("unset XO_CRASH_FILE made a file: %v", ents)

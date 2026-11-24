@@ -4189,7 +4189,8 @@ error or fault with frames, the task tree, build id, source hashes, target, and
 **[P2]** the effect trace for the failing request, and prints its path on
 standard error (`crash bundle: PATH`). Bundles go to `$XO_CRASH_DIR`, else
 `<user cache>/xo/crash`, which keeps the newest 100 (owner, 2026-10-22)
-and which `xo clean -cache` does not empty. Native builds on Linux and
+and which `xo clean -cache` does not empty; `XO_CRASH_DIR=off` writes no
+bundle and prints no line. Native builds on Linux and
 macOS **[in progress, task #738]** write the bundle for a fault reaching
 `main` and an error from `main`: the same file name, place and stderr
 line, and the keys `args`, `kind`, `error` and `frames` or `fault`,
