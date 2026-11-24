@@ -22,7 +22,8 @@ func TestPropertyFuzz(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("50000"))
 	rel := "testdata/fuzz/fuzz_big/" + hex.EncodeToString(sum[:])[:16]
-	for _, be := range append([]string{"go"}, nativeBackends(t)...) {
+	// (the Go backend, the first of these until decision 0746 removed it, is gone)
+	for _, be := range nativeBackends(t) {
 		dir := filepath.Join(t.TempDir(), "propfuzz")
 		if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "propfuzz"))); err != nil {
 			t.Fatal(err)

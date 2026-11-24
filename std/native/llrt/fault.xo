@@ -293,7 +293,16 @@ pub fn exit(c: Int) {
   // still said "redacted": false, and a replay could not say the run was
   // the same
   // the crash bundle (core 11.2, crashbundle.xo through cabi.xo
-  // crash_fault): t is the trace block taken out of the context above
+  // crash_fault): t is the trace block taken out of the context above.
+  // The context no longer unwinds, whether or not the traceback printer
+  // above ran and said so: with XO_TRACEBACK=0 (or no trace block) the
+  // bundle's code met the pending fault at its first check after a call
+  // and handed it on to this function again, without end (a faulting
+  // test of a program with tasks ran to xo test's one minute timeout,
+  // cmd/xo TestNoGCTests/native, 2026-11-24)
+  rt.mem_store(c, C_FAULT_TRACE, 0, 8)
+  rt.mem_store(c, C_UNWINDING, 0, 4)
+  rt.mem_store(c, C_FAULTING, 0, 4)
   let _cb = rt.call_c2(rt.fn_addr("crash_fault"), c, t)
   fx_end()
   process.os_exit(70)

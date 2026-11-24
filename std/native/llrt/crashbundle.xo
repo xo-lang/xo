@@ -20,6 +20,7 @@ use native/llrt/stdio
 use native/llrt/sysio
 use native/llrt/tempdir
 use native/llrt/text
+use native/llrt/twflags
 
 /// Bundles kept in the default directory (std/rt maxCrashBundles).
 const MAX_BUNDLES = 100
@@ -128,6 +129,13 @@ fn write(head: Str, code: Int) {
     _ => return
   }
   if fxrec.replaying() {
+    return
+  }
+  // a test's fault or error is the test's report (xo test prints it): no
+  // bundle, whose line stood in the report of a faulting test of a
+  // program with tasks and whose file went to the user's cache under
+  // the test world's clock (test-20260101T000000.000000000.xocrash)
+  if twflags.on() {
     return
   }
   let now = text.append_time("", sysio.clock_now())

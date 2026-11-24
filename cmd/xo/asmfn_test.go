@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,25 @@ import (
 // literal is packed by the build (the dump's own pipeline left it
 // unpacked, and read no XO_PASSES). sq, not main: --fn=main also
 // names std's cabi_c.main (ssa.named_in, as dump ssa --fn).
+var asmPartLabel = regexp.MustCompile(`\.?L(p[A-Za-z0-9]+_)?f[0-9]+_|\.?Lxo_p[A-Za-z0-9]+_`)
+
+// asmNoPartNames is assembly text with each function's local label prefix
+// (Lf1_, LpGL1jtk_f2_, .Lf1_) and each part's data label prefix
+// (Lxo_pGL1jtk_loc0 for Lxo_loc0) made one name and without the directives
+// that only a separately compiled part has (.globl, .private_extern,
+// .hidden).
+func asmNoPartNames(s string) string {
+	var keep []string
+	for _, l := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, ".globl ") || strings.HasPrefix(t, ".private_extern ") || strings.HasPrefix(t, ".hidden ") {
+			continue
+		}
+		keep = append(keep, strings.ReplaceAll(asmPartLabel.ReplaceAllString(l, "Lf_"), "Lxo_", "Lf_"))
+	}
+	return strings.Join(keep, "\n")
+}
+
 func TestDumpAsmFnIsBuildCode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program")
@@ -28,7 +48,13 @@ func TestDumpAsmFnIsBuildCode(t *testing.T) {
 	if !strings.HasPrefix(one, "// func sq\n") || strings.Count(one, "// func ") != 1 {
 		t.Fatalf("xo asm --fn=sq is not sq alone:\n%s", firstLines(one, 5))
 	}
-	if !strings.Contains(whole, one) {
+	// the same code: a separately compiled build names a part's local
+	// labels by the part (LpGL1jtk_f2_b0 for Lf1_b0) and marks its
+	// functions global for the other parts, which a dump of one function
+	// (a whole program build of it) does not; which of the two xo asm
+	// prints depends on what the caches hold, so the labels' names are
+	// left out of the comparison (it failed on a warm cache, 2026-11-24)
+	if !strings.Contains(asmNoPartNames(whole), asmNoPartNames(one)) {
 		t.Errorf("xo asm --fn=sq is not a section of xo asm:\n%s", firstLines(one, 5))
 	}
 	if dump != one {

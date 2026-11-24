@@ -1,5 +1,21 @@
 # prelude changes
 
+## 2026-11-24: fix: an uncaught fault with XO_TRACEBACK=0 no longer loops in the crash bundle's writer
+
+- Kind: fix (a regression of 2026-11-23's native crash bundles)
+- Commit: this push
+- Found by: the full cmd/xo suite run for task #738's follow-up (TestNoGCTests/native ran to xo test's one minute timeout)
+- Go reference: none
+- Test: cmd/xo TestNoGCTests/native (it sets XO_TRACEBACK=0: the faulting test of its fixture, a program with tasks, never ended before)
+- Shipped in: not yet released
+
+A native program with tasks that ended in a fault while `XO_TRACEBACK=0` (or with no trace block) printed its
+fault line without end and never exited: the crash bundle's code ran with the context still marked as
+unwinding, so its first check after a call handed the same fault to the exit path again (fault.xo exit; the
+traceback printer cleared the marks, and only ran with tracebacks on). The marks are cleared before the bundle
+is written. A test binary (the test world) now writes no crash bundle: its faults are the test's report, and
+the bundle's line stood inside the report of a faulting test of a program with tasks.
+
 ## 2026-11-24: feature: XO_CRASH_DIR=off writes no crash bundle
 
 - Kind: feature

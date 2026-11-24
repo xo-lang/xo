@@ -24,7 +24,8 @@ func TestPropertyRef(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte("2,0,255"))
 	rel := "testdata/fuzz/ref_hibits/" + hex.EncodeToString(sum[:])[:16]
-	for _, be := range append([]string{"go"}, nativeBackends(t)...) {
+	// (the Go backend, the first of these until decision 0746 removed it, is gone)
+	for _, be := range nativeBackends(t) {
 		dir := filepath.Join(t.TempDir(), "propref")
 		if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", "propref"))); err != nil {
 			t.Fatal(err)

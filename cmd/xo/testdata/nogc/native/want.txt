@@ -4,7 +4,9 @@
 --- FAIL: fault (main.xo:38:1)
     fault: index 3 out of range for List of length 0 at main.xo:40:10
 --- FAIL: deadlock (main.xo:43:1)
-    fault: XO-F001: deadlock: every task is blocked and no timer is pending
+    fault: XO-F001: deadlock: every task is blocked and no timer is pending at main.xo:45
+    blocked:
+    test blocked in receive at main.xo:45 on a channel that no task can send on
 --- PASS: exit ends the test
 --- PASS: run_main
 --- FAIL: a failing os.tasks task (main.xo:61:1)

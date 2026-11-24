@@ -46,8 +46,8 @@ func TestStdioRawInput(t *testing.T) {
 		out, _ := c.CombinedOutput()
 		return strings.ReplaceAll(string(out), "\r", "")
 	}
-	// the default (native) backend and the Go backend
-	for _, be := range []string{"", "go"} {
+	// the default (native) backend (the Go backend ran here too until decision 0746 removed it)
+	for _, be := range []string{""} {
 		flags := []string{"build"}
 		if be != "" {
 			flags = append(flags, "--backend="+be)
