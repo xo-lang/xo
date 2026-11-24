@@ -368,6 +368,10 @@ struct Moe {
   vn8: Int,
   nb2: Int,
   sg8: Int,
+  // the positions from which a batch takes the bf16 mode's bfloat
+  // path (XO_MOE_BFN; 512 until task #900: a read of 256 to 511
+  // positions is about a fifth faster, with other rounding)
+  bfn: Int,
   asn: Int,
   at: Int,
   uq: Int,
@@ -948,6 +952,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     vn8: 1,
     nb2: 2,
     sg8: 1,
+    bfn: 256,
     asn: 16,
     at: 8,
     uq: 1,
@@ -1067,12 +1072,15 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
       let _t1 = mg.xg_add(k1, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * 256, (n + 127) / 128, 256, view_of([u(n), u(rows), u(k)]))
       return
     }
-    let tm = if n >= 256 { 64 } else { 16 }
+    // (a or c as bfloat: the 64 position bfloat tiles whatever the
+    // batch; the 16 position tiles read float)
+    let big = n >= 256 || abf != 0
+    let tm = if big { 64 } else { 16 }
     // (the bfloat tile of 64 positions runs 4 SIMD groups, as in gemma.xo)
-    let tw = if n >= 256 && !hf { 256 } else { 128 }
+    let tw = if big && !hf { 256 } else { 128 }
     // (bit 16384: float32 tiles with the reduced product, MLX's TF32)
     let tf = (m.wide / 16384) % 2 == 1
-    let _t = mg.xg_add(if n >= 256 { if hf { if abf == 1 { m.ks.qmm64ha } else if abf == 2 { m.ks.qmm64hb } else { m.ks.qmm64h } } else if tf { m.ks.qmm64t } else { m.ks.qmm64 } } else { if hf { m.ks.qmm16h } else if tf { m.ks.qmm16t } else { m.ks.qmm16 } }, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + tm - 1) / tm, tw, view_of([u(n), u(rows), u(k)]))
+    let _t = mg.xg_add(if big { if hf { if abf == 1 { m.ks.qmm64ha } else if abf == 2 { m.ks.qmm64hb } else { m.ks.qmm64h } } else if tf { m.ks.qmm64t } else { m.ks.qmm64 } } else { if hf { m.ks.qmm16h } else if tf { m.ks.qmm16t } else { m.ks.qmm16 } }, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + tm - 1) / tm, tw, view_of([u(n), u(rows), u(k)]))
     return
   }
   let _r = mg.xg_add(m.ks.wq1, view_of([w.w, w.s, w.b, a, c]), 64 * ((n + 3) / 4), (rows + 7) / 8, 64, view_of([u(n), u(rows), u(k)]))
@@ -1218,7 +1226,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
   let mg_xd = n == 1 && (m.mg / 2) % 2 == 1 && (wd / 8) % 2 == 0 && (wd / 16) % 2 == 0 && vv == 0 && m.on(16) && m.on(64)
   // (512: the experts on xnr1's normed input, soft8 in their grid)
   let mg_h = mg_xd && mg_rt && (m.mg / 128) % 2 == 1 && (m.mg / 512) % 2 == 1 && h <= 3072 && !m.rs1 && (wd / 32) % 2 == 0 && m.on(32) && m.on(128) && m.on(8)
-  let bfa = (m.wide / 32768) % 2 == 1 && (m.wide / 8192) % 2 == 1 && (m.wide / 2048) % 2 == 1 && (m.wide / 4096) % 2 == 1 && (m.wide / 64) % 2 == 1 && n >= 512
+  let bfa = (m.wide / 32768) % 2 == 1 && (m.wide / 8192) % 2 == 1 && (m.wide / 2048) % 2 == 1 && (m.wide / 4096) % 2 == 1 && (m.wide / 64) % 2 == 1 && n >= m.bfn
   let vi = if vv == 8 { 2 } else if vv == 4 { 1 } else { 0 }
   let ng = if vv > 0 { (n + vv - 1) / vv } else { n }
   var e1 = [u(h), fbits(Float(h).sqrt())]
@@ -1628,12 +1636,12 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       // (the exact tile is better at 32 rows: 980 to 960 ms at 2500
       // positions, 344 to 307 at 700; 48 rows was no better anywhere)
       let red2 = (m.wide / 8192) % 2 == 1 || (m.wide / 16384) % 2 == 1
-      let bm = if m.xt > 0 { m.xt } else if n >= 512 { if red2 && !(bfa && n < 1024) { 64 } else { 32 } } else { 16 }
+      let bm = if m.xt > 0 { m.xt } else if n >= m.bfn { if red2 && !(bfa && n < 1024) { 64 } else { 32 } } else { 16 }
       // XO_MOE_XM=1: tiles of two sizes (the exact mode 32 and 16 rows,
       // the reduced modes 64 and 32): a run is padded to the half
       // (by default in the float modes: exact 300 to 296 ms at 700
       // positions, the 32 mode 163 to 160; the bfloat mode 116 to 118)
-      let mix = (m.xm == 1 || m.xm == 2 && (m.wide / 8192) % 2 == 0) && n >= 512 && m.xt == 0
+      let mix = (m.xm == 1 || m.xm == 2 && (m.wide / 8192) % 2 == 0) && n >= m.bfn && m.xt == 0
       let big = if red2 { 64 } else { 32 }
       let lay = if mix { big / 2 } else { bm }
       let prow = ((pairs + m.experts * (lay - 1)) / lay + 1) * lay
@@ -1951,6 +1959,7 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.bfn = Int.parse(os.env.get("XO_MOE_BFN") ?? "256") ?? 256
   m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
@@ -2126,6 +2135,7 @@ fn moe_mm(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.bfn = Int.parse(os.env.get("XO_MOE_BFN") ?? "256") ?? 256
   m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
@@ -2232,6 +2242,7 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.bfn = Int.parse(os.env.get("XO_MOE_BFN") ?? "256") ?? 256
   m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
@@ -2591,6 +2602,7 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
   m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
+  m.bfn = Int.parse(os.env.get("XO_MOE_BFN") ?? "256") ?? 256
   m.asn = Int.parse(os.env.get("XO_MOE_AS") ?? "16") ?? 16
   m.at = Int.parse(os.env.get("XO_MOE_AT") ?? "8") ?? 8
   m.uq = Int.parse(os.env.get("XO_MOE_UQ") ?? "1") ?? 1
