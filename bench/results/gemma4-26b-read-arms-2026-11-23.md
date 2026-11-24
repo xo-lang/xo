@@ -337,3 +337,21 @@ Kept, XO_MOE_UQ=1 (the default): xqmm64hau, xqmm64ha with xw_unpackq: a thread's
 Attention ceilings by leaving a pass out (s379, nat, timing only): no xvnt8 945, 946, 945, 946 ms against 950 (5 ms at most). The others do not size their pass: with no scores product (XO_MOE_AP=1) or no xvnt8p the read takes 686 to 689 and 639 to 642 ms with one output (168cacce), so the values downstream collapse and the experts' routing with them; no softmax (AP=2) reads slower, 968 to 971; no mix product (AP=4) 923 to 924. For those the profile's figures stand (a batch: gmmnb4 32, gmmfs 29, rq8 14.5, xsoftb8 13, xvnt8p 10 ms).
 
 Not kept, s380: the same unpack for the dense products (qmm128ua and qmm128ub, XO_MOE_DUQ=1: a thread's 2 words as one vector, scale and bias once). Same ids; 4 rounds, load average 13 to 18: nat 966, 959, 966, 959 ms against 954, 957, 964, 957; rep 936, 937, 933, 933 against 946, 946, 932, 936. No gain on nat.
+
+## s381, s382: the server's prefix reuse and its read's piece (2026-11-24, task #876)
+
+`metal serve` on Gemma 4 26B at 8e20dc6564, the server's defaults, a chat request of 9,821 prompt tokens (30,000 characters of spec/core.md and a question, ~/xo-ai/pre26.py), 8 tokens generated, two rounds, load average 10 to 14; times from the server's log line.
+
+Prefix reuse (serve.xo take_session): the same request again runs 1 token in 6.1 to 6.4 ms (9,820 from cache, "cut"), 58 to 62 ms for the whole request at the client; another question after the same document runs 12 tokens in 31 to 33 ms (9,805 from cache); the first question again 16 tokens in 40 ms.
+
+The cold read by PIECE (serve's fifth argument, the positions read a turn so other conversations generate between turns; the default is 256):
+
+| PIECE | cold read of 9,821 tokens, ms | the last turn, ms |
+|---|---|---|
+| 256 (the default) | 3604, 3473 | 226, 221 |
+| 1024 | 1462, 1409 | 115, 115 |
+| 2560 | 1221, 1176 | 288, 289 |
+| 5120 | 1260, 1198 | |
+| 16384 (one turn) | 1203, 1166 | |
+
+At the default a served cold prompt reads at about 2,800 tokens a second, a third of the 2560 batch's rate: the batch path's kernels start at 512 positions and its tiles fill at 2560. A turn holds other conversations for about 94 ms at 256 (3.5 s over 38 turns), about 150 at 1024, 290 to 310 at 2560.
