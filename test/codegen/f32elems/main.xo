@@ -22,6 +22,17 @@ fn scale(var a: List[Float32], k: Float32) -> List[Float32] {
   a
 }
 
+fn widen(a: List[Float32]) -> Int {
+  // a loaded element widened to Float is the load's own widen, with no
+  // narrow and widen again (task #788, rt.f32_round of an f32w word)
+  // arm64: "ldr s" -"fcvt s[0-9]+, d[0-9]+\n\tfcvt d"
+  var n = 0
+  for x in a {
+    n += Float(x).to_bits() & 65535
+  }
+  n
+}
+
 fn main(os: Os) {
   var a: List[Float32] = []
   var b: List[Float32] = []
@@ -30,5 +41,5 @@ fn main(os: Os) {
     b.push(Float32(100 - i) / 7.0)
   }
   let k: Float32 = if os.env.args().len() > 5 { 2.0 } else { 1.25 }
-  os.stdio.println("${dot(a, b)} ${scale(a, k)[7]}")
+  os.stdio.println("${dot(a, b)} ${scale(a, k)[7]} ${widen(a)}")
 }

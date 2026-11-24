@@ -94,6 +94,14 @@ fn main(os: Os) {
     h = (h ^ bits(r)).wrapping_mul(1099511628211)
   }
   io.println("scale ${hex(h)} ${s[999]}")
+  // each element widened straight from its load (task #788: the
+  // widen's double, with no narrow and widen again), a NaN by its flag
+  var hw = 1469598103934665603
+  for x in w {
+    let f = Float(x)
+    hw = (hw ^ if f.is_nan() { 1 } else { f.to_bits() }).wrapping_mul(1099511628211)
+  }
+  io.println("widen ${hex(hw)}")
   for (i, j) in [(4, 5), (6, 7), (9, 2), (16, 17), (18, 19), (11, 0)] {
     let c = chain(v, i, j)
     io.println("chain ${i} ${j} ${hex(bits(c))} ${c}")

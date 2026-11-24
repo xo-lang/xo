@@ -2707,6 +2707,13 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     "rt.f32_round" => {
       if g.f32_lazy(g.f.arg(x.args, 0)) {
         g.f32_op(v, g.f.arg(x.args, 0))
+      } else if g.f32w.contains(g.word(g.f.arg(x.args, 0))) {
+        // the double is a single's widen (an element load, a Float32
+        // operation), exact and already quiet: narrowing and widening
+        // it again gives the same bits (task #788: Float(xs[i]) was
+        // `fcvt s, d; fcvt d, s` after the load's widen, 1.08 of Go's
+        // time in std/float16's bf16_list on linux/amd64)
+        g.set(v, [g.word(g.f.arg(x.args, 0))])
       } else {
         g.set(v, [g.def1(true, "fcvt $wd0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
       }
