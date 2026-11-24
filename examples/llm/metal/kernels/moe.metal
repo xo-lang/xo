@@ -1815,6 +1815,69 @@ template [[host_name("xv32hb")]] kernel void xvhb_n<32>(device bfloat *a [[buffe
                 uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]);
 static inline ushort tob(float v) { return ushort((as_type<uint>(v) + 0x8000u) >> 16); }
 static inline ushort4 tob4(float4 v) { return ushort4((as_type<uint4>(v) + 0x8000u) >> 16); }
+// xsoftb8 (XO_MOE_SB8=1; 3, the default, below; task #836): xsoftb2 with 8 rows a threadgroup
+// of 256 (p[8]: rows), each lane the same columns in the same order.
+// XO_MOE_SB8=2: each lane 4 columns side by side (packed_ushort4), so
+// the row's sum adds in another order.
+kernel void xsoftb8(device ushort *sc [[buffer(0)]], device float *sums [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint2 g [[threadgroup_position_in_grid]],
+                    uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup ushort chunk[1024];
+  uint2 t = uint2(lid % 32, g.y * 8 + lid / 32);
+  if (t.y >= p[8]) return;
+  uint S = p[0], hpg = p[1], blk = p[4] * hpg, pos = p[2] + (t.y % blk) / hpg;
+  uint lo = (p[3] > 0 && pos + 1 > p[3]) ? pos + 1 - p[3] : 0;
+  uint c0 = lo - p[5], c1 = pos - p[5];
+  device ushort *row = sc + t.y * S;
+  float m = -INFINITY;
+  float sum = 0;
+  if (p[9] == 3) {
+    // the row's sum in xsoftb2's order: a 128 column chunk's values go
+    // through threadgroup memory so each lane adds columns lane, lane +
+    // 32, lane + 64, lane + 96 as the scalar loop does.
+    threadgroup ushort *ch = chunk + (lid / 32) * 128;
+    for (uint c = c0 / 4 * 4 + t.x * 4; c <= c1; c += 128) {
+      float4 v = bf4(row + c);
+      for (uint q = 0; q < 4; q++) if (c + q >= c0 && c + q <= c1) m = max(m, v[q]);
+    }
+    m = simd_max(m);
+    for (uint c = 0; c < S; c += 128) {
+      uint cc = c + t.x * 4;
+      if (cc < S) {
+        float4 v = bf4(row + cc);
+        ushort4 e;
+        for (uint q = 0; q < 4; q++) e[q] = (cc + q >= c0 && cc + q <= c1) ? tob(exp(v[q] - m)) : ushort(0);
+        *(device packed_ushort4 *)(row + cc) = packed_ushort4(e);
+        *(threadgroup packed_ushort4 *)(ch + t.x * 4) = packed_ushort4(e);
+      }
+      simdgroup_barrier(mem_flags::mem_threadgroup);
+      for (uint j = 0; j < 4; j++) if (c + t.x + 32 * j < S) sum += bf(ch[t.x + 32 * j]);
+      simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+  } else if (p[9] == 2) {
+    for (uint c = c0 / 4 * 4 + t.x * 4; c <= c1; c += 128) {
+      float4 v = bf4(row + c);
+      for (uint q = 0; q < 4; q++) if (c + q >= c0 && c + q <= c1) m = max(m, v[q]);
+    }
+    m = simd_max(m);
+    for (uint c = t.x * 4; c < S; c += 128) {
+      float4 v = bf4(row + c);
+      ushort4 e;
+      for (uint q = 0; q < 4; q++) { e[q] = (c + q >= c0 && c + q <= c1) ? tob(exp(v[q] - m)) : ushort(0); sum += bf(e[q]); }
+      *(device packed_ushort4 *)(row + c) = packed_ushort4(e);
+    }
+  } else {
+    for (uint c = c0 + t.x; c <= c1; c += 32) m = max(m, bf(row[c]));
+    m = simd_max(m);
+    for (uint c = t.x; c < S; c += 32) {
+      ushort e = (c >= c0 && c <= c1) ? tob(exp(bf(row[c]) - m)) : ushort(0);
+      row[c] = e;
+      sum += bf(e);
+    }
+  }
+  sum = simd_sum(sum);
+  if (t.x == 0) sums[(t.y / blk) * p[7] + p[6] + t.y % blk] = sum;
+}
 // The batch path's values in 2 bytes (XO_MOE_W bit 32768, with bit
 // 8192, from 512 positions): what the products read and write as
 // bfloat (the tile makes 70 TFLOPS that way for 58, and the passes
