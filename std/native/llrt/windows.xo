@@ -75,7 +75,7 @@ pub fn open_write(path: Str) -> Int { open(path, GENERIC_WRITE, CREATE_ALWAYS, F
 /// xo_w_open does.
 fn open(path: Str, access: Int, disposition: Int, attr: Int) -> Int {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   // a new file only (Fs.create_new, O_EXCL): a symbolic link at the path
   // is there even when it dangles, so it is not followed (its target is
   // not created); GetFileAttributesW reads the link itself too (Wine
@@ -342,7 +342,7 @@ pub fn file_size(h: Int) -> Int {
 /// xo_win.c's xo_w_stat_path: the facts and 0, or the errno.
 pub fn stat(path: Str, follow: Bool) -> (Stat, Int) {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
   let link = if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT }
   var h = sys_windows.CreateFileW(w, FILE_READ_ATTRIBUTES, share, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | link, 0)
@@ -381,7 +381,7 @@ pub fn statfs(path: Str) -> (List[Int], Int) {
     }
   }
   let p = cpath(dir)
-  let w = wide(p)
+  let w = wpath(p)
   let buf = raw.bytes_buf(24)
   let a = raw.bytes_addr(buf)
   rt.mem_set(a, 0, 24)
@@ -500,6 +500,108 @@ fn unit(var s: BytesBuilder, u: Int) {
   s.write_byte(UInt8(u >> 8))
 }
 
+// Long paths (task #864). A Win32 file call takes at most MAX_PATH (260)
+// characters, a directory 248, unless the path is in the extended form
+// `\\?\C:\...` (`\\?\UNC\server\share\...`), which must be absolute and
+// normalized. wpath is Go's fixLongPath (os/path_windows.go
+// addExtendedPrefix, Go 1.23; Copyright The Go Authors, BSD license): a
+// path that is, with the working directory when relative, 248 bytes or
+// more is made absolute by GetFullPathNameW and given the prefix.
+// create_dir_all failed at 249 characters before ("input/output error").
+
+/// Whether byte c is a path separator.
+fn is_sep(c: UInt8) -> Bool { c == 92 || c == 47 }
+
+/// Whether the path p (its NUL not counted in n) is absolute: a drive
+/// letter, a colon and a separator, or two separators (UNC, device).
+fn path_is_abs(p: Bytes, n: Int) -> Bool {
+  if n >= 2 && is_sep(p[0]) && is_sep(p[1]) {
+    return true
+  }
+  n >= 3 && p[1] == 58 && is_sep(p[2])
+}
+
+/// What wpath does with the n byte path p when the working directory is
+/// cwd bytes long: 0 nothing (short, already extended with `\\?\` or
+/// `\??\`, or a device path `\\.\`, which a prefix would change the
+/// meaning of), 1 the prefix `\\?\`, 2 the prefix `\\?\UNC\` in place of
+/// the path's leading `\\`.
+pub fn long_kind(p: Bytes, n: Int, cwd: Int) -> Int {
+  if n >= 4 {
+    if p[0] == 92 && p[1] == 63 && p[2] == 63 && p[3] == 92 {
+      return 0
+    }
+    if is_sep(p[0]) && is_sep(p[1]) && p[2] == 63 && is_sep(p[3]) {
+      return 0
+    }
+  }
+  var len = n
+  if !path_is_abs(p, n) {
+    len += cwd + 1
+  }
+  if len < 248 {
+    return 0
+  }
+  if n >= 2 && is_sep(p[0]) && is_sep(p[1]) {
+    if n >= 4 && p[2] == 46 && is_sep(p[3]) {
+      return 0
+    }
+    return 2
+  }
+  1
+}
+
+/// The extended form of the absolute path full (UTF-16, k units, as
+/// GetFullPathNameW wrote it) for long_kind kind 1 or 2, with its NUL.
+pub fn long_form(full: Bytes, k: Int, kind: Int) -> Bytes {
+  var s = BytesBuilder.with_capacity(2 * k + 18)
+  for c in [92, 92, 63, 92] {
+    unit(s, c)
+  }
+  var from = 0
+  if kind == 2 {
+    for c in [85, 78, 67, 92] {
+      unit(s, c)
+    }
+    // the path's leading `\\`
+    from = 2
+  }
+  s.write(full[2 * from..2 * k])
+  unit(s, 0)
+  s.freeze()
+}
+
+/// The UTF-16 of path p (with its NUL) for a file call: wide(p), in the
+/// extended form when the path is long (above).
+fn wpath(p: Bytes) -> Bytes {
+  let w = wide(p)
+  var n = 0
+  while n < p.len() && p[n] != 0 {
+    n += 1
+  }
+  // the working directory's length, with its NUL (0 when it fails)
+  let cwd = if path_is_abs(p, n) { 0 } else { Int(sys_windows.GetCurrentDirectoryW(0, 0)) }
+  let kind = long_kind(p, n, if cwd > 0 { cwd - 1 } else { 0 })
+  if kind == 0 {
+    return w
+  }
+  var size = n + cwd + 2
+  var tries = 0
+  while tries < 4 {
+    let out = raw.bytes_buf(2 * size + 2)
+    let k = Int(sys_windows.GetFullPathNameW(w, size, raw.bytes_addr(out), 0))
+    if k == 0 {
+      return w
+    }
+    if k < size {
+      return long_form(out, k, kind)
+    }
+    size = k + 1
+    tries += 1
+  }
+  w
+}
+
 /// r, after b (whose address a call used) is known alive up to here.
 fn keep(b: Bytes, r: Int) -> Int {
   if b.len() < 0 {
@@ -510,7 +612,7 @@ fn keep(b: Bytes, r: Int) -> Int {
 
 /// The attributes of the UTF-8 path p (NUL terminated), or
 /// INVALID_FILE_ATTRIBUTES.
-fn attrs(p: Bytes) -> Int { Int(sys_windows.GetFileAttributesW(wide(p))) }
+fn attrs(p: Bytes) -> Int { Int(sys_windows.GetFileAttributesW(wpath(p))) }
 
 /// xo_win.c's xo_w_fix: the errno e of a call on path p as POSIX reports
 /// it: EISDIR for an open of a directory refused with EACCES (open), and
@@ -837,7 +939,7 @@ pub fn fstat_mode(h: Int) -> (Int, Int) {
 /// removed (the link only) by RemoveDirectoryW; the first error stands.
 pub fn unlink(path: Str, dir: Bool) -> Int {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   let ok = if dir { sys_windows.RemoveDirectoryW(w) } else { sys_windows.DeleteFileW(w) }
   let r = path_result(p, w, Int(ok))
   if r == 0 || dir {
@@ -853,7 +955,7 @@ pub fn unlink(path: Str, dir: Bool) -> Int {
 /// CreateDirectoryW: 0, or the negative errno.
 pub fn mkdir(path: Str) -> Int {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   path_result(p, w, Int(sys_windows.CreateDirectoryW(w, 0)))
 }
 
@@ -871,8 +973,8 @@ fn path_result(p: Bytes, w: Bytes, ok: Int) -> Int {
 /// errno (refined on a).
 pub fn rename(a: Str, b: Str) -> Int {
   let pa = cpath(a)
-  let wa = wide(pa)
-  let wb = wide(cpath(b))
+  let wa = wpath(pa)
+  let wb = wpath(cpath(b))
   let ok = Int(sys_windows.MoveFileExW(wa, wb, MOVEFILE_REPLACE_EXISTING))
   let e = keep(wa, keep(wb, if ok == 0 { Int(sys_windows.GetLastError()) } else { 0 }))
   if ok == 0 {
@@ -884,7 +986,7 @@ pub fn rename(a: Str, b: Str) -> Int {
 /// xo_w_chmod: Windows keeps only the read-only attribute (the owner's
 /// write bit), as Go's os.Chmod. 0, or the negative errno.
 pub fn chmod(path: Str, mode: Int) -> Int {
-  let w = wide(cpath(path))
+  let w = wpath(cpath(path))
   var a = Int(sys_windows.GetFileAttributesW(w))
   var ok = a != INVALID_FILE_ATTRIBUTES
   if ok {
@@ -917,7 +1019,7 @@ pub fn utimens(path: Str, s: Int, ns: Int) -> Int {
 /// follow is opened itself, as stat): the handle, or the negative errno.
 fn open_meta(path: Str, access: Int, follow: Bool) -> Int {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
   let link = if follow { 0 } else { FILE_FLAG_OPEN_REPARSE_POINT }
   var h = sys_windows.CreateFileW(w, access, share, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | link, 0)
@@ -966,7 +1068,7 @@ pub fn hostname() -> Str {
 /// os.Symlink does; / made \): 0, or the negative errno.
 pub fn symlink(target: Str, path: Str) -> Int {
   let wt = wide(cpath(target))
-  let wp = wide(cpath(path))
+  let wp = wpath(cpath(path))
   var flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
   let wc = wide(cpath(link_target(target, path)))
   let a = Int(keep(wc, Int(sys_windows.GetFileAttributesW(wc))))
@@ -982,8 +1084,8 @@ pub fn symlink(target: Str, path: Str) -> Int {
 /// CreateHardLinkW: a hard link at path to target: 0, or the negative
 /// errno.
 pub fn link(target: Str, path: Str) -> Int {
-  let wt = wide(cpath(target))
-  let wp = wide(cpath(path))
+  let wt = wpath(cpath(target))
+  let wp = wpath(cpath(path))
   let ok = Int(sys_windows.CreateHardLinkW(wp, wt, 0))
   let e = keep(wp, keep(wt, if ok == 0 { Int(sys_windows.GetLastError()) } else { 0 }))
   if ok == 0 { -shim_errno(e) } else { 0 }
@@ -995,7 +1097,7 @@ pub fn link(target: Str, path: Str) -> Int {
 /// the errno.
 pub fn file_id(path: Str) -> (Int, Int, Int) {
   let p = cpath(path)
-  let w = wide(p)
+  let w = wpath(p)
   let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
   let h = sys_windows.CreateFileW(w, FILE_READ_ATTRIBUTES, share, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
   let e = keep(w, Int(sys_windows.GetLastError()))
@@ -1224,7 +1326,7 @@ pub fn names(path: Str) -> (List[Str], Int) {
   s.write_byte(UInt8(92))
   s.write_byte(UInt8(42))
   s.write_byte(UInt8(0))
-  let w = wide(s.freeze())
+  let w = wpath(s.freeze())
   // WIN32_FIND_DATAW (592 bytes): cFileName at 44
   let fd = raw.bytes_buf(592)
   let fa = raw.bytes_addr(fd)
@@ -1276,7 +1378,7 @@ pub fn entries(path: Str) -> (List[Str], Int) {
   s.write_byte(UInt8(92))
   s.write_byte(UInt8(42))
   s.write_byte(UInt8(0))
-  let w = wide(s.freeze())
+  let w = wpath(s.freeze())
   // WIN32_FIND_DATAW (592 bytes): cFileName at 44
   let fd = raw.bytes_buf(592)
   let fa = raw.bytes_addr(fd)

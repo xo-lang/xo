@@ -957,6 +957,13 @@ fn create_dir_all_mode(fs: Fs, dir: Str, mode: Int) -> () ! FsErr uses fs  // ma
 fn (f: Fs) set_modified(path: Str, t: Time) -> () ! FsErr uses fs.write
 ```
 
+On Windows a path of 248 bytes or more (with the working directory when it
+is relative) is passed to the system in the extended form (`\\?\C:\...`,
+`\\?\UNC\server\share\...`) after GetFullPathNameW made it absolute, as Go's
+os package does (fixLongPath; task #864), so file calls are not limited to
+MAX_PATH (260 characters; 248 for a directory). A path already in that form
+or a device path (`\\.\`) is passed as written.
+
 `disk_usage(path)` (decision 0426; Go's `syscall.Statfs`, and
 `GetDiskFreeSpaceEx` on Windows) is the space of the file system that
 holds `path`, a file or a directory resolved inside the Fs like `stat`:

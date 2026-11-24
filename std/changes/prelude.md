@@ -40,6 +40,23 @@ Microsoft C runtime's rules (2008 and later; std/native/llrt/winargs.xo, a port 
 with its tests, std/native/llrt/winargs_test.xo) where they came from CommandLineToArgvW. The two differ only
 for two quotes inside a quoted argument: one quote, and the quoted part goes on (it ended before), so an
 argument `key="foo bar"` passed through a batch file arrives as one argument, as a C or Rust program reads it.
+## 2026-11-24: fix: Windows file calls take paths longer than MAX_PATH
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 Windows evaluation (bug 25; task #864)
+- Go reference: os/path_windows.go fixLongPath and addExtendedPrefix (Go 1.23), ported
+- Test: std/native/llrt/windows_test.xo (the path form, every host); cmd/xo TestWindowsLongPaths
+  (windows/amd64: 300 and 454 character paths, relative and absolute, made, written, read, listed, renamed
+  and removed; before, create_dir_all failed past 248 characters with "input/output error")
+- Shipped in: not yet released
+
+`Fs.create_dir_all` failed at 249 characters and every other file call at 260, where Go handles a 454
+character path on the same machine. A path of 248 bytes or more (counting the working directory for a
+relative one) is now made absolute and passed with the `\\?\` prefix (`\\?\UNC\` for a UNC path) to
+CreateFileW, CreateDirectoryW, DeleteFileW, RemoveDirectoryW, MoveFileExW, FindFirstFileExW,
+GetFileAttributesW, CreateHardLinkW and CreateSymbolicLinkW (std/native/llrt/windows.xo wpath). Paths
+already extended and device paths (`\\.\`) are unchanged.
 
 ## 2026-11-23: feature: the native report of a testing.Gen property test's choices
 

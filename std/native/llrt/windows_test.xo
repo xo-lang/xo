@@ -67,3 +67,49 @@ test "bat_cmd_line refuses what it cannot pass safely: a line end or NUL in an a
   expect(bat_cmd_line("a\"b.bat", []).1) == "Windows file names may not contain `\"` or end with `\\`"
   expect(bat_cmd_line("dir\\", []).1) == "Windows file names may not contain `\"` or end with `\\`"
 }
+
+// Tests of windows.xo's long path form (task #864), which is plain text
+// code and runs on every host: `xo test --std-module=native/llrt/windows`.
+// cmd/xo's TestWindowsLongPaths makes, lists and removes 300 and 454
+// character paths on Windows.
+
+/// The UTF-16 of the ASCII text s, without a NUL.
+fn u16(s: Str) -> Bytes {
+  var b = BytesBuilder.new()
+  for x in s.bytes() {
+    b.write_byte(x)
+    b.write_byte(UInt8(0))
+  }
+  b.freeze()
+}
+
+fn kind(p: Str, cwd: Int) -> Int { long_kind(p.bytes(), p.len(), cwd) }
+
+test "long_kind: a short path is left alone; the working directory counts for a relative one" {
+  expect(kind("C:\\a\\b.txt", 0)) == 0
+  expect(kind("a\\b.txt", 20)) == 0
+  let long = "C:\\" + "d".repeat(244)
+  expect(long.len()) == 247
+  expect(kind(long, 0)) == 0
+  expect(kind(long + "e", 0)) == 1
+  // relative: 200 + 1 + 47 is 248
+  expect(kind("r".repeat(47), 200)) == 1
+  expect(kind("r".repeat(46), 200)) == 0
+  expect(kind("C:/" + "d".repeat(300), 0)) == 1
+}
+
+test "long_kind: UNC paths take the UNC prefix; extended and device paths are left alone" {
+  expect(kind("\\\\srv\\share\\" + "d".repeat(300), 0)) == 2
+  expect(kind("//srv/share/" + "d".repeat(300), 0)) == 2
+  expect(kind("\\\\?\\C:\\" + "d".repeat(300), 0)) == 0
+  expect(kind("\\??\\C:\\" + "d".repeat(300), 0)) == 0
+  expect(kind("//?/C:/" + "d".repeat(300), 0)) == 0
+  expect(kind("\\\\.\\pipe\\" + "d".repeat(300), 0)) == 0
+}
+
+test "long_form: the prefix, and UNC in place of a UNC path's two backslashes" {
+  let a = u16("C:\\x\\y")
+  expect(long_form(a, 6, 1)) == u16("\\\\?\\C:\\x\\y\u{0}")
+  let b = u16("\\\\srv\\share\\y")
+  expect(long_form(b, 13, 2)) == u16("\\\\?\\UNC\\srv\\share\\y\u{0}")
+}
