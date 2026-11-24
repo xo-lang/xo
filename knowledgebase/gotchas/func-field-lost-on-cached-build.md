@@ -28,3 +28,8 @@ entry codec and keys of rccache.xo (with keyfunc_test.xo's reference
 key). Test a change like it with a cold build and then a warm build into
 one fresh `XO_BACKEND_CACHE_DIR` under `XO_INLINE_STRICT=1`; a cold build
 alone never reads the shells.
+
+Seen again 2026-11-23 (task #724): `Func.wasm_c` was missing from the
+rc cache codec (flag bit 32, cache v16), and a warm wasm build of a
+`use c` program calling math failed with "undefined C function log"
+([wasm-c-link-name-order.md](wasm-c-link-name-order.md)).

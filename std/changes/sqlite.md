@@ -1,5 +1,20 @@
 # std/sqlite changes
 
+## 2026-11-23: feature: wasip1/wasm
+
+- Kind: feature
+- Commit: this push
+- Found by: task #724, decision 0759 step 3
+- Go reference: none (mattn/go-sqlite3 needs cgo, which has no wasm target)
+- Test: internal/selfhost TestWasmSqliteGoldens (native_sqlite, native_sqlite_math and
+  native_sqlite_file under wasmtime, and a warm-cache rebuild); compiler/wasm obj_test.xo's
+  link-order test, which failed before the linker fix
+- Shipped in: not yet released
+
+std/sqlite builds for wasip1/wasm. The amalgamation is compiled with `SQLITE_OS_OTHER` and a VFS
+over WASI's files, with no threads, no WAL (`journal_mode=wal` answers `delete`) and temp tables in
+memory. Modules are about 2.2 to 2.5 MB.
+
 ## 2026-11-21: fix: the math functions on windows, which links no C runtime
 
 - Kind: fix

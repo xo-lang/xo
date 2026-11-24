@@ -1,0 +1,788 @@
+// `use c` on wasip1/wasm (decision 0759 step 2): each binding's adapter,
+// its `link` sources and a small runtime file compiled by clang for
+// wasm32 (`--target=wasm32-wasip1`), then linked into the module by
+// compiler/wasm's assembler (obj.xo). No wasi-libc sysroot: the headers
+// the adapters include come from the small set here, and the runtime
+// file defines what the adapters and the C code reach of the runtime and
+// of libc (the string functions so far; malloc on Xo's heap is step 3).
+
+use github.com/xo-lang/xo/compiler/check
+
+/// The headers of the wasm32 C compile (`-isystem`): stdint.h, stddef.h,
+/// stdbool.h and the like are clang's own; these declare the libc subset
+/// the runtime file defines.
+const WASM_C_HEADERS: List[(Str, Str)] = [
+  ("stdio.h", "#ifndef XO_WASM_STDIO_H\n#define XO_WASM_STDIO_H\n#include <stdarg.h>\n#include <stddef.h>\ntypedef void FILE;\nextern void *__stdoutp;\nextern void *__stderrp;\n#define stdout __stdoutp\n#define stderr __stderrp\n#define EOF (-1)\nint printf(const char *f, ...);\nint fprintf(FILE *fp, const char *f, ...);\nint sprintf(char *out, const char *f, ...);\nint snprintf(char *out, size_t cap, const char *f, ...);\nint vprintf(const char *f, va_list ap);\nint vfprintf(FILE *fp, const char *f, va_list ap);\nint vsnprintf(char *out, size_t cap, const char *f, va_list ap);\nint puts(const char *s);\nint putchar(int c);\nint fputs(const char *s, FILE *fp);\nint fflush(FILE *fp);\n#endif\n"),
+  ("stdlib.h", "#ifndef XO_WASM_STDLIB_H\n#define XO_WASM_STDLIB_H\n#include <stddef.h>\nvoid *malloc(size_t n);\nvoid *calloc(size_t n, size_t m);\nvoid *realloc(void *p, size_t n);\nvoid free(void *p);\n_Noreturn void abort(void);\nlong strtol(const char *s, char **end, int base);\nlong long strtoll(const char *s, char **end, int base);\nunsigned long strtoul(const char *s, char **end, int base);\nunsigned long long strtoull(const char *s, char **end, int base);\nint atoi(const char *s);\nlong atol(const char *s);\nlong long atoll(const char *s);\nint abs(int x);\nlong labs(long x);\nlong long llabs(long long x);\nvoid qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));\n#endif\n"),
+  ("string.h", "#ifndef XO_WASM_STRING_H\n#define XO_WASM_STRING_H\n#include <stddef.h>\nvoid *memcpy(void *d, const void *s, size_t n);\nvoid *memmove(void *d, const void *s, size_t n);\nvoid *memset(void *d, int c, size_t n);\nint memcmp(const void *a, const void *b, size_t n);\nvoid *memchr(const void *s, int c, size_t n);\nsize_t strlen(const char *s);\nsize_t strnlen(const char *s, size_t n);\nint strcmp(const char *a, const char *b);\nint strncmp(const char *a, const char *b, size_t n);\nchar *strchr(const char *s, int c);\nchar *strrchr(const char *s, int c);\nsize_t strspn(const char *s, const char *set);\nsize_t strcspn(const char *s, const char *set);\nchar *strstr(const char *h, const char *n);\nchar *strcpy(char *d, const char *s);\nchar *strncpy(char *d, const char *s, size_t n);\nchar *strcat(char *d, const char *s);\nchar *strdup(const char *s);\n#endif\n"),
+  ("ctype.h", "#ifndef XO_WASM_CTYPE_H\n#define XO_WASM_CTYPE_H\nstatic inline int isdigit(int c) { return c >= '0' && c <= '9'; }\nstatic inline int isalpha(int c) { return (c | 32) >= 'a' && (c | 32) <= 'z'; }\nstatic inline int isalnum(int c) { return isdigit(c) || isalpha(c); }\nstatic inline int isspace(int c) { return c == ' ' || (c >= '\\t' && c <= '\\r'); }\nstatic inline int isupper(int c) { return c >= 'A' && c <= 'Z'; }\nstatic inline int islower(int c) { return c >= 'a' && c <= 'z'; }\nstatic inline int isxdigit(int c) { return isdigit(c) || ((c | 32) >= 'a' && (c | 32) <= 'f'); }\nstatic inline int isprint(int c) { return c >= 0x20 && c < 0x7f; }\nstatic inline int isgraph(int c) { return c > 0x20 && c < 0x7f; }\nstatic inline int ispunct(int c) { return isgraph(c) && !isalnum(c); }\nstatic inline int iscntrl(int c) { return (c >= 0 && c < 0x20) || c == 0x7f; }\nstatic inline int isblank(int c) { return c == ' ' || c == '\\t'; }\nstatic inline int toupper(int c) { return islower(c) ? c - 32 : c; }\nstatic inline int tolower(int c) { return isupper(c) ? c + 32 : c; }\n#endif\n"),
+  ("assert.h", "#ifndef XO_WASM_ASSERT_H\n#define XO_WASM_ASSERT_H\n#endif\n#undef assert\n#ifdef NDEBUG\n#define assert(x) ((void)0)\n#else\n#define assert(x) ((x) ? (void)0 : __builtin_trap())\n#endif\n#ifndef static_assert\n#define static_assert _Static_assert\n#endif\n"),
+  ("math.h", "#ifndef XO_WASM_MATH_H\n#define XO_WASM_MATH_H\n#define HUGE_VAL __builtin_huge_val()\n#define INFINITY __builtin_inff()\n#define NAN __builtin_nanf(\"\")\n#define isnan(x) __builtin_isnan(x)\n#define isinf(x) __builtin_isinf(x)\n#define isfinite(x) __builtin_isfinite(x)\n#define signbit(x) __builtin_signbit(x)\nstatic inline double fabs(double x) { return __builtin_fabs(x); }\ndouble acos(double x);\ndouble acosh(double x);\ndouble asin(double x);\ndouble asinh(double x);\ndouble atan(double x);\ndouble atan2(double y, double x);\ndouble atanh(double x);\ndouble ceil(double x);\ndouble cos(double x);\ndouble cosh(double x);\ndouble exp(double x);\ndouble floor(double x);\ndouble fmod(double x, double y);\ndouble log(double x);\ndouble log10(double x);\ndouble log2(double x);\ndouble pow(double x, double y);\ndouble sin(double x);\ndouble sinh(double x);\ndouble sqrt(double x);\ndouble tan(double x);\ndouble tanh(double x);\ndouble trunc(double x);\n#endif\n"),
+  ("time.h", "#ifndef XO_WASM_TIME_H\n#define XO_WASM_TIME_H\n#include <stddef.h>\ntypedef long long time_t;\ntypedef long long clock_t;\nstruct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };\ntime_t time(time_t *t);\nstruct tm *gmtime(const time_t *t);\nstruct tm *localtime(const time_t *t);\n#endif\n"),
+]
+
+/// The runtime file: the adapters' xo_tlocal (the native runtime's
+/// thread slots; zero here, so xo_c_enter and xo_c_leave do nothing on a
+/// single threaded module), abort as a trap, and the string functions
+/// (memcpy, memmove and memset as bulk memory instructions, the rest as
+/// loops that clang must not turn back into calls of themselves).
+const WASM_C_RUNTIME = r"""
+// Written by xo for `use c` on wasip1/wasm (decision 0759).
+#include <stdint.h>
+#include <stddef.h>
+
+int64_t xo_tlocal[16];
+
+_Noreturn void abort(void) {
+	__builtin_trap();
+}
+
+void *memcpy(void *d, const void *s, size_t n) {
+	__builtin_memcpy(d, s, n);
+	return d;
+}
+
+void *memmove(void *d, const void *s, size_t n) {
+	__builtin_memmove(d, s, n);
+	return d;
+}
+
+void *memset(void *d, int c, size_t n) {
+	__builtin_memset(d, c, n);
+	return d;
+}
+
+__attribute__((no_builtin)) int memcmp(const void *a, const void *b, size_t n) {
+	const unsigned char *x = a, *y = b;
+	for (size_t i = 0; i < n; i++) {
+		if (x[i] != y[i]) {
+			return x[i] < y[i] ? -1 : 1;
+		}
+	}
+	return 0;
+}
+
+__attribute__((no_builtin)) size_t strlen(const char *s) {
+	size_t n = 0;
+	while (s[n]) {
+		n++;
+	}
+	return n;
+}
+
+__attribute__((no_builtin)) int strncmp(const char *a, const char *b, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
+		if (x != y) {
+			return x < y ? -1 : 1;
+		}
+		if (x == 0) {
+			return 0;
+		}
+	}
+	return 0;
+}
+
+__attribute__((no_builtin)) int strcmp(const char *a, const char *b) {
+	return strncmp(a, b, (size_t)-1);
+}
+
+// one heap (decision 0759 item 6): each block is the Xo runtime's, with
+// its size in the 8 bytes before it for realloc
+extern void *xo_wasm_alloc(size_t n);
+extern void xo_wasm_free(void *p);
+extern void xo_wasm_write(int fd, const void *p, size_t n);
+
+// printf's family (wasm_c_stdio) writes through the Xo runtime's own
+// unbuffered output, so C's and Xo's lines keep their order
+long write(int fd, const void *p, unsigned long n) {
+	xo_wasm_write(fd, p, n);
+	return (long)n;
+}
+
+void *malloc(size_t n) {
+	size_t *p = xo_wasm_alloc(n + 8);
+	if (!p) {
+		return 0;
+	}
+	p[0] = n;
+	return (char *)p + 8;
+}
+
+void free(void *p) {
+	if (p) {
+		xo_wasm_free((char *)p - 8);
+	}
+}
+
+void *calloc(size_t n, size_t m) {
+	if (m && n > (size_t)-1 / m) {
+		return 0;
+	}
+	void *p = malloc(n * m);
+	if (p) {
+		__builtin_memset(p, 0, n * m);
+	}
+	return p;
+}
+
+void *realloc(void *p, size_t n) {
+	if (!p) {
+		return malloc(n);
+	}
+	size_t old = *(size_t *)((char *)p - 8);
+	void *q = malloc(n);
+	if (q) {
+		__builtin_memcpy(q, p, old < n ? old : n);
+		free(p);
+	}
+	return q;
+}
+
+__attribute__((no_builtin)) void *memchr(const void *s, int c, size_t n) {
+	const unsigned char *p = s;
+	for (size_t i = 0; i < n; i++) {
+		if (p[i] == (unsigned char)c) {
+			return (void *)(p + i);
+		}
+	}
+	return 0;
+}
+
+__attribute__((no_builtin)) size_t strnlen(const char *s, size_t n) {
+	size_t i = 0;
+	while (i < n && s[i]) {
+		i++;
+	}
+	return i;
+}
+
+__attribute__((no_builtin)) char *strchr(const char *s, int c) {
+	for (;; s++) {
+		if (*s == (char)c) {
+			return (char *)s;
+		}
+		if (!*s) {
+			return 0;
+		}
+	}
+}
+
+__attribute__((no_builtin)) char *strrchr(const char *s, int c) {
+	const char *r = 0;
+	for (;; s++) {
+		if (*s == (char)c) {
+			r = s;
+		}
+		if (!*s) {
+			return (char *)r;
+		}
+	}
+}
+
+static int xo_in_set(char c, const char *set) {
+	for (; *set; set++) {
+		if (*set == c) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+__attribute__((no_builtin)) size_t strspn(const char *s, const char *set) {
+	size_t n = 0;
+	while (s[n] && xo_in_set(s[n], set)) {
+		n++;
+	}
+	return n;
+}
+
+__attribute__((no_builtin)) size_t strcspn(const char *s, const char *set) {
+	size_t n = 0;
+	while (s[n] && !xo_in_set(s[n], set)) {
+		n++;
+	}
+	return n;
+}
+
+__attribute__((no_builtin)) char *strstr(const char *h, const char *n) {
+	size_t k = strlen(n);
+	for (; *h; h++) {
+		if (strncmp(h, n, k) == 0) {
+			return (char *)h;
+		}
+	}
+	return k ? 0 : (char *)h;
+}
+
+__attribute__((no_builtin)) char *strcpy(char *d, const char *s) {
+	__builtin_memcpy(d, s, strlen(s) + 1);
+	return d;
+}
+
+__attribute__((no_builtin)) char *strncpy(char *d, const char *s, size_t n) {
+	size_t k = strnlen(s, n);
+	__builtin_memcpy(d, s, k);
+	__builtin_memset(d + k, 0, n - k);
+	return d;
+}
+
+__attribute__((no_builtin)) char *strcat(char *d, const char *s) {
+	strcpy(d + strlen(d), s);
+	return d;
+}
+
+char *strdup(const char *s) {
+	size_t n = strlen(s) + 1;
+	char *d = malloc(n);
+	if (d) {
+		__builtin_memcpy(d, s, n);
+	}
+	return d;
+}
+
+// strtoull's digits, with C's rules: leading space, a sign, base 0 (0x,
+// 0 or decimal) or 16 with an optional 0x; *neg and *any report the sign
+// and whether a digit was read, and the result saturates at max
+static unsigned long long xo_strtox(const char *s, char **end, int base, int *neg, unsigned long long max, int *over) {
+	const char *p = s;
+	*neg = 0;
+	*over = 0;
+	while (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+		p++;
+	}
+	if (*p == '-' || *p == '+') {
+		*neg = *p == '-';
+		p++;
+	}
+	if ((base == 0 || base == 16) && p[0] == '0' && (p[1] | 32) == 'x' && ((p[2] >= '0' && p[2] <= '9') || ((p[2] | 32) >= 'a' && (p[2] | 32) <= 'f'))) {
+		p += 2;
+		base = 16;
+	} else if (base == 0) {
+		base = p[0] == '0' ? 8 : 10;
+	}
+	unsigned long long v = 0;
+	const char *d0 = p;
+	for (;; p++) {
+		int c = *p, k;
+		if (c >= '0' && c <= '9') {
+			k = c - '0';
+		} else if ((c | 32) >= 'a' && (c | 32) <= 'z') {
+			k = (c | 32) - 'a' + 10;
+		} else {
+			break;
+		}
+		if (k >= base) {
+			break;
+		}
+		if (v > (max - (unsigned long long)k) / (unsigned long long)base) {
+			*over = 1;
+			v = max;
+		} else if (!*over) {
+			v = v * (unsigned long long)base + (unsigned long long)k;
+		}
+	}
+	if (p == d0) {
+		p = s;
+	}
+	if (end) {
+		*end = (char *)p;
+	}
+	return v;
+}
+
+long long strtoll(const char *s, char **end, int base) {
+	int neg, over;
+	unsigned long long v = xo_strtox(s, end, base, &neg, (unsigned long long)__LONG_LONG_MAX__ + 1, &over);
+	if (neg) {
+		return (long long)(0 - v);
+	}
+	return v > (unsigned long long)__LONG_LONG_MAX__ ? __LONG_LONG_MAX__ : (long long)v;
+}
+
+long strtol(const char *s, char **end, int base) {
+	long long v = strtoll(s, end, base);
+	return v > __LONG_MAX__ ? __LONG_MAX__ : v < -__LONG_MAX__ - 1 ? -__LONG_MAX__ - 1 : (long)v;
+}
+
+unsigned long long strtoull(const char *s, char **end, int base) {
+	int neg, over;
+	unsigned long long v = xo_strtox(s, end, base, &neg, (unsigned long long)-1, &over);
+	return neg && !over ? 0 - v : v;
+}
+
+unsigned long strtoul(const char *s, char **end, int base) {
+	unsigned long long v = strtoull(s, end, base);
+	return v > (unsigned long)-1 ? (unsigned long)-1 : (unsigned long)v;
+}
+
+int atoi(const char *s) {
+	return (int)strtol(s, 0, 10);
+}
+
+long atol(const char *s) {
+	return strtol(s, 0, 10);
+}
+
+long long atoll(const char *s) {
+	return strtoll(s, 0, 10);
+}
+
+int abs(int x) {
+	return x < 0 ? -x : x;
+}
+
+long labs(long x) {
+	return x < 0 ? -x : x;
+}
+
+long long llabs(long long x) {
+	return x < 0 ? -x : x;
+}
+
+// an insertion sort: small inputs, no recursion on the C stack
+void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *)) {
+	char *b = base;
+	char t[256];
+	if (size > sizeof t) {
+		abort();
+	}
+	for (size_t i = 1; i < n; i++) {
+		__builtin_memcpy(t, b + i * size, size);
+		size_t j = i;
+		while (j > 0 && cmp(b + (j - 1) * size, t) > 0) {
+			__builtin_memcpy(b + j * size, b + (j - 1) * size, size);
+			j--;
+		}
+		__builtin_memcpy(b + j * size, t, size);
+	}
+}
+// time.h: WASI has no time zone, so localtime is gmtime (UTC)
+__attribute__((import_module("wasi_snapshot_preview1"), import_name("clock_time_get")))
+int32_t xo_wasi_clock_time_get(int32_t id, int64_t precision, int64_t *out);
+
+typedef long long time_t;
+struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; };
+
+time_t time(time_t *t) {
+	int64_t ns = 0;
+	xo_wasi_clock_time_get(0, 1, &ns);
+	time_t s = (time_t)(ns / 1000000000);
+	if (t) {
+		*t = s;
+	}
+	return s;
+}
+
+static struct tm xo_tm;
+
+// Howard Hinnant's civil_from_days
+struct tm *gmtime(const time_t *t) {
+	long long s = *t;
+	long long days = s / 86400, rem = s % 86400;
+	if (rem < 0) {
+		rem += 86400;
+		days--;
+	}
+	xo_tm.tm_hour = (int)(rem / 3600);
+	xo_tm.tm_min = (int)(rem % 3600 / 60);
+	xo_tm.tm_sec = (int)(rem % 60);
+	xo_tm.tm_wday = (int)((days % 7 + 11) % 7);
+	long long z = days + 719468;
+	long long era = (z >= 0 ? z : z - 146096) / 146097;
+	long long doe = z - era * 146097;
+	long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+	long long y = yoe + era * 400;
+	long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+	long long mp = (5 * doy + 2) / 153;
+	long long d = doy - (153 * mp + 2) / 5 + 1;
+	long long m = mp < 10 ? mp + 3 : mp - 9;
+	if (m <= 2) {
+		y++;
+	}
+	int leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+	static const int before[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+	xo_tm.tm_year = (int)(y - 1900);
+	xo_tm.tm_mon = (int)(m - 1);
+	xo_tm.tm_mday = (int)d;
+	xo_tm.tm_yday = before[m - 1] + (int)d - 1 + (leap && m > 2 ? 1 : 0);
+	xo_tm.tm_isdst = 0;
+	return &xo_tm;
+}
+
+struct tm *localtime(const time_t *t) {
+	return gmtime(t);
+}
+"""
+
+/// std/sqlite's OS layer on wasip1 (decision 0759 step 3): sqlite3.c is
+/// compiled with SQLITE_OS_OTHER (sqlite_wasm_defines) and this file is
+/// its VFS, calling WASI preview1 directly. A relative path opens under
+/// the first preopen (fd 3, the working directory), an absolute one under
+/// the second (fd 4, `/`), as the wasm runtime's own files do (rt4.xo).
+/// A module is one thread and WASI has no advisory locks: the locks
+/// always succeed (one process per database, like SQLITE_OS_OTHER's
+/// demo VFS), and WAL, which needs shared memory, is not offered.
+const WASM_SQLITE_VFS = r"""
+// Written by xo for std/sqlite on wasip1/wasm (decision 0759).
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include "sqlite3.h"
+
+#define XO_WASI(n) __attribute__((import_module("wasi_snapshot_preview1"), import_name(#n)))
+XO_WASI(path_open) int32_t xo_wasi_path_open(int32_t fd, int32_t dirflags, const char *p, int32_t n, int32_t oflags, int64_t rb, int64_t ri, int32_t fdflags, int32_t *out);
+XO_WASI(fd_pread) int32_t xo_wasi_fd_pread(int32_t fd, const void *iovs, int32_t n, int64_t off, int32_t *got);
+XO_WASI(fd_pwrite) int32_t xo_wasi_fd_pwrite(int32_t fd, const void *iovs, int32_t n, int64_t off, int32_t *put);
+XO_WASI(fd_close) int32_t xo_wasi_fd_close(int32_t fd);
+XO_WASI(fd_sync) int32_t xo_wasi_fd_sync(int32_t fd);
+XO_WASI(fd_filestat_get) int32_t xo_wasi_fd_filestat_get(int32_t fd, void *st);
+XO_WASI(fd_filestat_set_size) int32_t xo_wasi_fd_filestat_set_size(int32_t fd, int64_t size);
+XO_WASI(path_unlink_file) int32_t xo_wasi_path_unlink_file(int32_t fd, const char *p, int32_t n);
+XO_WASI(path_filestat_get) int32_t xo_wasi_path_filestat_get(int32_t fd, int32_t flags, const char *p, int32_t n, void *st);
+XO_WASI(clock_time_get) int32_t xo_wasi_clock_time_get(int32_t id, int64_t precision, int64_t *out);
+XO_WASI(random_get) int32_t xo_wasi_random_get(void *p, int32_t n);
+
+#define XO_ENOENT 44
+// fd_datasync, fd_read, fd_seek, fd_sync, fd_tell, fd_write,
+// fd_filestat_get, fd_filestat_set_size
+#define XO_RIGHTS_RW 0x600077LL
+// fd_read, fd_seek, fd_tell, fd_filestat_get
+#define XO_RIGHTS_RO 0x200026LL
+
+typedef struct {
+	sqlite3_file base;
+	int32_t fd;
+	char *unlink; // a DELETEONCLOSE file's name
+} XoFile;
+
+typedef struct {
+	uint32_t p;
+	uint32_t n;
+} XoIov;
+
+// the preopen a path resolves under and the path below it
+static int32_t xo_dir(const char **p) {
+	if (**p == '/') {
+		while (**p == '/') {
+			(*p)++;
+		}
+		if (**p == 0) {
+			*p = ".";
+		}
+		return 4;
+	}
+	return 3;
+}
+
+static int xo_close(sqlite3_file *f) {
+	XoFile *x = (XoFile *)f;
+	xo_wasi_fd_close(x->fd);
+	if (x->unlink) {
+		const char *p = x->unlink;
+		int32_t d = xo_dir(&p);
+		xo_wasi_path_unlink_file(d, p, (int32_t)strlen(p));
+		sqlite3_free(x->unlink);
+		x->unlink = 0;
+	}
+	return SQLITE_OK;
+}
+
+static int xo_read(sqlite3_file *f, void *buf, int amt, sqlite3_int64 off) {
+	XoFile *x = (XoFile *)f;
+	int done = 0;
+	while (done < amt) {
+		XoIov v = {(uint32_t)(uintptr_t)((char *)buf + done), (uint32_t)(amt - done)};
+		int32_t got = 0;
+		if (xo_wasi_fd_pread(x->fd, &v, 1, off + done, &got) != 0) {
+			return SQLITE_IOERR_READ;
+		}
+		if (got == 0) {
+			memset((char *)buf + done, 0, (size_t)(amt - done));
+			return SQLITE_IOERR_SHORT_READ;
+		}
+		done += got;
+	}
+	return SQLITE_OK;
+}
+
+static int xo_write(sqlite3_file *f, const void *buf, int amt, sqlite3_int64 off) {
+	XoFile *x = (XoFile *)f;
+	int done = 0;
+	while (done < amt) {
+		XoIov v = {(uint32_t)(uintptr_t)((const char *)buf + done), (uint32_t)(amt - done)};
+		int32_t put = 0;
+		if (xo_wasi_fd_pwrite(x->fd, &v, 1, off + done, &put) != 0 || put <= 0) {
+			return SQLITE_IOERR_WRITE;
+		}
+		done += put;
+	}
+	return SQLITE_OK;
+}
+
+static int xo_truncate(sqlite3_file *f, sqlite3_int64 size) {
+	return xo_wasi_fd_filestat_set_size(((XoFile *)f)->fd, size) == 0 ? SQLITE_OK : SQLITE_IOERR_TRUNCATE;
+}
+
+static int xo_sync(sqlite3_file *f, int flags) {
+	(void)flags;
+	return xo_wasi_fd_sync(((XoFile *)f)->fd) == 0 ? SQLITE_OK : SQLITE_IOERR_FSYNC;
+}
+
+static int xo_file_size(sqlite3_file *f, sqlite3_int64 *size) {
+	// filestat: dev, ino, filetype (8 with padding), nlink, size, times
+	uint64_t st[8];
+	if (xo_wasi_fd_filestat_get(((XoFile *)f)->fd, st) != 0) {
+		return SQLITE_IOERR_FSTAT;
+	}
+	*size = (sqlite3_int64)st[4];
+	return SQLITE_OK;
+}
+
+static int xo_lock(sqlite3_file *f, int level) {
+	(void)f;
+	(void)level;
+	return SQLITE_OK;
+}
+
+static int xo_check_reserved(sqlite3_file *f, int *out) {
+	(void)f;
+	*out = 0;
+	return SQLITE_OK;
+}
+
+static int xo_file_control(sqlite3_file *f, int op, void *arg) {
+	(void)f;
+	(void)op;
+	(void)arg;
+	return SQLITE_NOTFOUND;
+}
+
+static int xo_sector_size(sqlite3_file *f) {
+	(void)f;
+	return 512;
+}
+
+static int xo_device(sqlite3_file *f) {
+	(void)f;
+	return 0;
+}
+
+static const sqlite3_io_methods xo_io = {
+	1, xo_close, xo_read, xo_write, xo_truncate, xo_sync, xo_file_size,
+	xo_lock, xo_lock, xo_check_reserved, xo_file_control, xo_sector_size, xo_device,
+};
+
+static int xo_tmp_n;
+
+static int xo_open(sqlite3_vfs *vfs, const char *name, sqlite3_file *f, int flags, int *out_flags) {
+	(void)vfs;
+	XoFile *x = (XoFile *)f;
+	memset(x, 0, sizeof *x);
+	char tmp[48];
+	if (!name) {
+		// a temporary file: a name in the working directory, removed on close
+		sqlite3_uint64 r = 0;
+		xo_wasi_random_get(&r, sizeof r);
+		sqlite3_snprintf(sizeof tmp, tmp, ".xo-sqlite-%llx-%d", r, ++xo_tmp_n);
+		name = tmp;
+		flags |= SQLITE_OPEN_CREATE | SQLITE_OPEN_DELETEONCLOSE;
+	}
+	int32_t oflags = 0;
+	if (flags & SQLITE_OPEN_CREATE) {
+		oflags |= 1;
+	}
+	if (flags & SQLITE_OPEN_EXCLUSIVE) {
+		oflags |= 4;
+	}
+	int ro = (flags & SQLITE_OPEN_READONLY) != 0;
+	const char *p = name;
+	int32_t d = xo_dir(&p);
+	int32_t fd = -1;
+	int32_t e = xo_wasi_path_open(d, 1, p, (int32_t)strlen(p), oflags, ro ? XO_RIGHTS_RO : XO_RIGHTS_RW, 0, 0, &fd);
+	if (e != 0) {
+		return SQLITE_CANTOPEN;
+	}
+	x->fd = fd;
+	if (flags & SQLITE_OPEN_DELETEONCLOSE) {
+		x->unlink = sqlite3_mprintf("%s", name);
+	}
+	x->base.pMethods = &xo_io;
+	if (out_flags) {
+		*out_flags = flags;
+	}
+	return SQLITE_OK;
+}
+
+static int xo_delete(sqlite3_vfs *vfs, const char *name, int sync_dir) {
+	(void)vfs;
+	(void)sync_dir;
+	const char *p = name;
+	int32_t d = xo_dir(&p);
+	int32_t e = xo_wasi_path_unlink_file(d, p, (int32_t)strlen(p));
+	if (e == XO_ENOENT) {
+		return SQLITE_IOERR_DELETE_NOENT;
+	}
+	return e == 0 ? SQLITE_OK : SQLITE_IOERR_DELETE;
+}
+
+static int xo_access(sqlite3_vfs *vfs, const char *name, int flags, int *out) {
+	(void)vfs;
+	(void)flags;
+	uint64_t st[8];
+	const char *p = name;
+	int32_t d = xo_dir(&p);
+	*out = xo_wasi_path_filestat_get(d, 1, p, (int32_t)strlen(p), st) == 0;
+	return SQLITE_OK;
+}
+
+static int xo_full_pathname(sqlite3_vfs *vfs, const char *name, int n, char *out) {
+	(void)vfs;
+	sqlite3_snprintf(n, out, "%s", name);
+	return SQLITE_OK;
+}
+
+static int xo_randomness(sqlite3_vfs *vfs, int n, char *out) {
+	(void)vfs;
+	xo_wasi_random_get(out, n);
+	return n;
+}
+
+static int xo_sleep(sqlite3_vfs *vfs, int us) {
+	(void)vfs;
+	return us;
+}
+
+static int xo_current_time(sqlite3_vfs *vfs, double *out) {
+	(void)vfs;
+	int64_t ns = 0;
+	xo_wasi_clock_time_get(0, 1000, &ns);
+	*out = 2440587.5 + (double)ns / 86400e9;
+	return SQLITE_OK;
+}
+
+static int xo_last_error(sqlite3_vfs *vfs, int n, char *out) {
+	(void)vfs;
+	(void)n;
+	(void)out;
+	return 0;
+}
+
+static sqlite3_vfs xo_vfs = {
+	1, sizeof(XoFile), 512, 0, "xo-wasi", 0,
+	xo_open, xo_delete, xo_access, xo_full_pathname,
+	0, 0, 0, 0, xo_randomness, xo_sleep, xo_current_time, xo_last_error,
+};
+
+int sqlite3_os_init(void) {
+	return sqlite3_vfs_register(&xo_vfs, 1);
+}
+
+int sqlite3_os_end(void) {
+	return SQLITE_OK;
+}
+"""
+
+/// The defines std/sqlite's amalgamation is compiled with on wasip1, past
+/// sqlite_feature_defines: WASM_SQLITE_VFS as its OS layer, one thread
+/// (the mutex API stays, as no-ops: xo_sqlite.c calls it), temporary
+/// tables in memory.
+fn sqlite_wasm_defines() -> List[Str] {
+  ["-DSQLITE_OS_OTHER=1", "-DSQLITE_THREADSAFE=1", "-DSQLITE_MUTEX_NOOP", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_MAX_WORKER_THREADS=0", "-DSQLITE_TEMP_STORE=3", "-DSQLITE_OMIT_WAL"]
+}
+
+/// The C objects of a wasip1/wasm build's `use c` bindings, by file name
+/// with their bytes, [] for a program with none. other names a target or
+/// mode that cannot link C yet ("" for a wasip1 command or test module);
+/// any failure ends the build.
+fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str) -> List[(Str, Bytes)] {
+  if !c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
+    return []
+  }
+  if !other.is_empty() {
+    fail(os, "`use c` reaches wasip1/wasm commands so far (decision 0759 step 2): ${other} is a later step")
+  }
+  let dir = match build_dir(os, ctx, o.wd, o.dirs, 0, false, false, false, ["wasm-c"]) {
+    Ok(d) => d
+    Err(e) => fail(os, "${e}")
+  }
+  let ci = c_inputs(os, c, dir, o.std, "wasip1", "wasm")
+  if !ci.err.is_empty() {
+    fail(os, ci.err)
+  }
+  if !ci.flags.is_empty() {
+    fail(os, "`use c` on wasip1/wasm links no libraries yet (${ci.flags.join(" ")}; decision 0759 step 4)")
+  }
+  let cc = wasm_clang(os)
+  if cc.is_empty() {
+    fail(os, "`use c` on wasip1/wasm compiles its C with clang's wasm32 target: no clang ($XO_CLANG, else clang on PATH)")
+  }
+  let inc = "${dir.trim_suffix("/")}/cffi/wasm-include"
+  match os.fs.create_dir_all(inc) {
+    Ok(_) => {}
+    Err(e) => fail(os, "${e}")
+  }
+  for (n, text) in WASM_C_HEADERS {
+    write_if_changed(os, "${inc}/${n}", text.bytes())
+  }
+  let rt = "${dir.trim_suffix("/")}/cffi/xo_wasm_rt.c"
+  write_if_changed(os, rt, WASM_C_RUNTIME.bytes())
+  let rtio = "${dir.trim_suffix("/")}/cffi/xo_wasm_stdio.c"
+  write_if_changed(os, rtio, wasm_c_stdio().bytes())
+  var srcs = ci.srcs + [rt, rtio]
+  var flags = ["--target=wasm32-wasip1", "-isystem", inc, "-D_Thread_local="]
+  for sc in ci.srcs {
+    if sc.ends_with("/native/sqlite/sqlite3.c") {
+      // std/sqlite: its OS layer (WASM_SQLITE_VFS) beside sqlite3.h
+      let vfs = "${dir.trim_suffix("/")}/cffi/xo_wasm_sqlite.c"
+      write_if_changed(os, vfs, WASM_SQLITE_VFS.bytes())
+      srcs.push(vfs)
+      flags = flags + ["-I", dir_name(sc)] + sqlite_wasm_defines()
+    }
+  }
+  // a wasip1 module is one thread (decision 0759 item 8): the adapters'
+  // thread slots are plain globals, not __tls_base relative
+  let (objs, err) = c_objects(os, cc, flags, srcs, dir, trimpath_eff(o))
+  if !err.is_empty() {
+    fail(os, err)
+  }
+  var out: List[(Str, Bytes)] = []
+  for p in objs {
+    if !p.ends_with(".o") {
+      fail(os, "`use c` on wasip1/wasm links C sources and objects, not ${base_name(p)} (archives: decision 0759 step 4)")
+    }
+    match os.fs.read(p) {
+      Ok(b) => out.push((base_name(p), b))
+      Err(e) => fail(os, "${p}: ${e}")
+    }
+  }
+  out
+}
+
+/// printf's family for a wasm32 binding: the freestanding part of
+/// FreeBSD's (fbsdstdio.xo, decision 0573), before its <ctype.h> tables
+/// (wasm's ctype.h is inline); write is the runtime file's.
+fn wasm_c_stdio() -> Str {
+  let k = FBSD_STDIO_C.find("/* <ctype.h> for the C locale") ?? FBSD_STDIO_C.len()
+  FBSD_STDIO_C[0..k]
+}
+
+/// The clang a wasm32 C compile runs: $XO_CLANG, else clang on PATH ("" for
+/// none); cc is not asked, since gcc has no wasm32 target.
+fn wasm_clang(os: Os) -> Str {
+  let c = os.env.get("XO_CLANG") ?? ""
+  look_path(os, if c.is_empty() { "clang" } else { c })
+}
+
+/// Writes data to p unless p holds it already (a build's C objects are
+/// keyed by their source's bytes, and an unchanged file keeps its time).
+fn write_if_changed(os: Os, p: Str, data: Bytes) {
+  // xo:allow XO0903 a file that cannot be read is written
+  if (os.fs.read(p).ok() ?? b"") == data {
+    return
+  }
+  match os.fs.write(p, data) {
+    Ok(_) => {}
+    Err(e) => fail(os, "${p}: ${e}")
+  }
+}

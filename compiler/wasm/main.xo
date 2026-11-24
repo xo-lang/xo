@@ -31,6 +31,9 @@ use github.com/xo-lang/xo/compiler/tzsel
 
 fn main(os: Os) ! {
   var asm_in = ""
+  // --obj=FILE: a C relocatable object linked into the --asm module
+  // (decision 0759)
+  var objs: List[Str] = []
   var out = ""
   var out_dir = ""
   var each = false
@@ -46,6 +49,8 @@ fn main(os: Os) ! {
     let a = args[i]
     if a.starts_with("--asm=") {
       asm_in = a.trim_prefix("--asm=")
+    } else if a.starts_with("--obj=") {
+      objs.push(a.trim_prefix("--obj="))
     } else if a == "-o" && i + 1 < args.len() {
       out = args[i + 1]
       i += 1
@@ -83,7 +88,11 @@ fn main(os: Os) ! {
     os.proc.exit(2)
   }
   if !asm_in.is_empty() {
-    let (bin, err) = assemble(os.fs.read_text(asm_in)?)
+    var ob: List[(Str, Bytes)] = []
+    for p in objs {
+      ob.push((p, os.fs.read(p)?))
+    }
+    let (bin, err) = assemble_with(os.fs.read_text(asm_in)?, ob, C_STACK)
     if !err.is_empty() {
       os.stdio.eprintln(err)
       os.proc.exit(1)
@@ -92,7 +101,7 @@ fn main(os: Os) ! {
     return
   }
   if dirs.is_empty() {
-    os.stdio.eprintln("usage: wasm [--std=DIR] [--wd=DIR] [--each] [--out=DIR] <dirs...> | --asm=IN.wat -o OUT.wasm")
+    os.stdio.eprintln("usage: wasm [--std=DIR] [--wd=DIR] [--each] [--out=DIR] <dirs...> | --asm=IN.wat [--obj=C.o]... -o OUT.wasm")
     os.proc.exit(2)
   }
   var runs: List[List[Str]] = [dirs]

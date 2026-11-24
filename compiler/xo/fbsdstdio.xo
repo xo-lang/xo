@@ -131,21 +131,24 @@ int vsnprintf(char *out, size_t cap, const char *f, va_list ap) {
       if (*f == '*') { prec = va_arg(ap, int); f++; }
       else while (*f >= '0' && *f <= '9') prec = prec * 10 + (*f++ - '0');
     }
-    int lng = 0; /* 0 int, 1 long, 2 long long, -1 short, -2 char, 3 size_t/intmax/ptrdiff */
+    int lng = 0; /* 0 int, 1 long, 2 long long or intmax, -1 short, -2 char, 3 size_t or ptrdiff */
     for (;; f++) {
       if (*f == 'l') lng = lng == 1 ? 2 : 1;
       else if (*f == 'h') lng = lng == -1 ? -2 : -1;
-      else if (*f == 'z' || *f == 'j' || *f == 't') lng = 3;
+      else if (*f == 'j') lng = 2;
+      else if (*f == 'z' || *f == 't') lng = 3;
       else break;
     }
     char c = *f;
     if (c == 0) break;
+    /* long and size_t are 32 bits on wasm32 (wasmc.xo shares this file) */
+    int w64 = lng == 2 || (lng == 1 && sizeof(long) == 8) || (lng == 3 && sizeof(size_t) == 8);
     if (c == 'd' || c == 'i') {
-      int64_t v = lng >= 1 ? va_arg(ap, int64_t) : (int64_t)va_arg(ap, int);
+      int64_t v = w64 ? va_arg(ap, int64_t) : lng >= 1 ? (int64_t)va_arg(ap, int32_t) : (int64_t)va_arg(ap, int);
       if (lng == -1) v = (short)v; else if (lng == -2) v = (signed char)v;
       fmt_int(&b, v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v, v < 0, 10, 0, width, prec, left, zero, plus, space, 0);
     } else if (c == 'u' || c == 'x' || c == 'X' || c == 'o') {
-      uint64_t v = lng >= 1 ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
+      uint64_t v = w64 ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned);
       if (lng == -1) v = (unsigned short)v; else if (lng == -2) v = (unsigned char)v;
       int base = c == 'o' ? 8 : c == 'u' ? 10 : 16;
       fmt_int(&b, v, 0, base, c == 'X', width, prec, left, zero, 0, 0, alt);

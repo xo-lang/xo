@@ -18,6 +18,11 @@ std/native/llrt/cabi_winmath.xo	// the rest of its C library): std/sqlite's preb
 std/native/llrt/cabi_winmath.xo	// (scripts/sqlite-prebuilt.sh, decision 0534 stage 2), compiled with
 compiler/xo/cffi.xo	/// program linked with no C runtime (decision 0534 stage 2): SQLite's
 compiler/xo/cffi.xo	/// as scripts/sqlite-prebuilt.sh's windows recipes.
+compiler/wasm/obj.xo	// an object linked before the definer reached the Xo function: sqlite's
+compiler/xo/wasmc.xo	/// std/sqlite's OS layer on wasip1 (decision 0759 step 3): sqlite3.c is
+compiler/xo/wasmc.xo	// Written by xo for std/sqlite on wasip1/wasm (decision 0759).
+compiler/xo/wasmc.xo	/// The defines std/sqlite's amalgamation is compiled with on wasip1, past
+compiler/xo/wasmc.xo	// std/sqlite: its OS layer (WASM_SQLITE_VFS) beside sqlite3.h
 compiler/xo/cffi.xo	/// The SQLite features std/sqlite's amalgamation is compiled with on every
 compiler/xo/cffi.xo	/// scripts/sqlite-prebuilt.sh compiles its objects with the same list,
 compiler/xo/fbsdstdio.xo	/// locale; and (stage 4, std/sqlite's needs) pthread's mutexes on

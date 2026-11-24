@@ -3,7 +3,7 @@
 Status: Accepted (owner 2026-11-23, xw decision #338: the libc subset
 first, steps 1 to 3 with std/sqlite on wasip1 as the proof; step 4,
 full wasi-libc, is task #794). Task #724; design written 2026-11-23,
-Xo Lang 1; not yet built.
+Xo Lang 1; steps 1 to 3 built (std/sqlite on wasip1 2026-11-23).
 
 ## Context
 
@@ -117,14 +117,52 @@ so their indices are fixed only when `encode` runs.
 
 ## Steps
 
-1. A test helper links a hand compiled `add.o` (and the c2.c above: a
-   call, a static, a function pointer, an Xo callback) into a two
-   function Xo module and runs it under wasmtime.
-2. `use c` with C sources on wasip1: cbind adapters and `link` sources
-   compiled with `--target=wasm32-wasip1`, merged, the internal/cbind
-   tiny.h test on wasm.
+1. Done 2026-11-23: compiler/wasm/obj.xo reads the objects and
+   `assemble_with` links them (the wasm tool's `--asm=IN.wat --obj=C.o`);
+   obj_test.xo links two clang objects (a call, a static, a constant, a
+   function pointer through the table, a frame on `__stack_pointer`, a
+   callback into Xo) and checks the merged indices, and the linked
+   module exits with the expected 76 under wasmtime.
+2. Done 2026-11-23 (Int and Float parameters and results): `xo build
+   --target=wasip1/wasm` of a program with `use c` compiles its cbind
+   adapters, its `link` sources and a runtime file (compiler/xo/wasmc.xo:
+   `xo_tlocal`, `abort`, the string functions; headers stdlib.h and
+   string.h) with clang's wasm32 target and links them; an `rt.c_*` call
+   whose adapter C defines calls it (compiler/wasm/call.xo
+   c_adapter_call, which fails on a signature that differs from the
+   adapter's). A C function named as an Xo function (the runtime's
+   `$strlen`) takes its object's name; C's calls still reach it. DWARF's
+   relocations are dropped with the debug sections. The golden
+   use_c_add prints its "42 42" and "task 2" under wasmtime. Not yet:
+   wasip2, reactors (`--lib`), Str, Bytes and pointer parameters (step
+   3, they need malloc), libraries (step 4).
 3. The libc subset and the malloc shim; std/sqlite on wasip1 with its
-   VFS, its test suite under wasmtime, and the module size.
+   VFS, its test suite under wasmtime, and the module size. Built
+   2026-11-23 (all but sqlite): wasmc.xo's runtime file adds malloc,
+   calloc, realloc and free over `$alloc` and `$free` (a size word before
+   each block), the str and mem functions, strtol's family, abs, qsort,
+   and headers stdlib.h, string.h, ctype.h and stdio.h; printf's family
+   is FreeBSD's freestanding one (fbsdstdio.xo, decision 0573, its `l`
+   and `z` lengths now read by `sizeof`), writing through the runtime's
+   unbuffered `$write`. gen.xo exports `xo_wasm_alloc`, `xo_wasm_free`,
+   `xo_wasm_write` and `xo_x_cffi_str` (C_EXPORTS_TEXT) when a module
+   has C. call.xo passes a Str or Bytes as (pointer, i64 length) and
+   takes one back from the adapter's pointer plus `$cffi_n`. The thread
+   slots compile as plain globals (`-D_Thread_local=`). All 7 `use_c_*`
+   goldens run under wasmtime (internal/selfhost TestWasmUseCGoldens;
+   use_c_libc and use_c_stdio have a want_wasm.txt for 32 bit `long`).
+   std/sqlite on wasip1 (2026-11-23): the amalgamation builds with
+   `SQLITE_OS_OTHER`, `SQLITE_MUTEX_NOOP`, `SQLITE_OMIT_WAL`,
+   `SQLITE_TEMP_STORE=3` and no worker threads, and a VFS in wasmc.xo
+   (WASM_SQLITE_VFS) over WASI's files; the C math it calls comes from
+   cabi_winmath and cabi_wincrt's fmod (build.xo declare_wasm_c_math,
+   `Func.wasm_c`). The goldens native_sqlite, native_sqlite_math and
+   native_sqlite_file run under wasmtime (internal/selfhost
+   TestWasmSqliteGoldens; native_sqlite_file's want_wasm.txt has
+   journal_mode wal answer delete). Modules: 2,498,607 bytes
+   (native_sqlite), 2,220,907 (math), 2,477,512 (file). The link now
+   names every C function before resolving any call
+   (gotchas/wasm-c-link-name-order.md).
 4. Archives and a prebuilt wasi-libc (owner decides the install).
 5. wasip2 and the browser.
 

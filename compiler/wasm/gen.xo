@@ -239,6 +239,10 @@ pub struct Gen {
   /// live_in, memoized per value.
   livein: Map[Int, List[Bool]] = {}
   inedge: List[Bool] = []
+  /// The functions of the C objects linked into the module (decision
+  /// 0759): a call `rt.NAME` whose adapter `xo_NAME` is one of them calls
+  /// it (call.xo).
+  cfuncs: Map[Str, Sig] = {}
 }
 
 /// Lowers module m (after the passes and InsertRC).
@@ -280,8 +284,23 @@ pub fn generate_reactor(m: ssa.Module, tz: tzsel.TZSel) -> Program {
   gen_module(m, false, false, false, [tz], false, reactor: true)
 }
 
-fn gen_module(m: ssa.Module, all: Bool, lax: Bool, annotate: Bool, tz: List[tzsel.TZSel], p2: Bool, p3: Bool = false, reactor: Bool = false) -> Program {
+/// Lowers module m for wasip1/wasm with the C objects cobjs linked into
+/// it (`use c`, decision 0759): its calls of `use c` functions call their
+/// adapters in the objects, and the objects' own undefined functions
+/// resolve against each other, Xo's functions and WASI.
+pub fn generate_c(m: ssa.Module, tz: tzsel.TZSel, cobjs: List[(Str, Bytes)]) -> Program {
+  gen_module(m, false, false, false, [tz], false, cobjs: cobjs)
+}
+
+fn gen_module(m: ssa.Module, all: Bool, lax: Bool, annotate: Bool, tz: List[tzsel.TZSel], p2: Bool, p3: Bool = false, reactor: Bool = false, cobjs: List[(Str, Bytes)] = []) -> Program {
   var g = Gen{m: atomics_to_runtime(m), all: all, lax: lax, annotate: annotate, reactor: reactor}
+  if !cobjs.is_empty() {
+    let (cf, cerr) = c_funcs(cobjs)
+    if !cerr.is_empty() {
+      return Program{err: "the C objects: ${cerr}"}
+    }
+    g.cfuncs = cf
+  }
   for _ in 0..m.types.len() {
     g.leaf_memo.push([])
     g.leaf_done.push(false)
@@ -327,7 +346,7 @@ fn gen_module(m: ssa.Module, all: Bool, lax: Bool, annotate: Bool, tz: List[tzse
   if !g.err.is_empty() {
     return Program{err: g.err}
   }
-  let (bin, aerr) = assemble(wat)
+  let (bin, aerr) = if cobjs.is_empty() { assemble(wat) } else { assemble_with(wat, cobjs, C_STACK) }
   if !aerr.is_empty() {
     return Program{wat: wat, err: "the assembler: ${aerr}"}
   }
@@ -1858,6 +1877,9 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   if g.handles {
     rt = rt + handle_text(g)
   }
+  if !g.cfuncs.is_empty() {
+    rt = rt + "\n" + C_EXPORTS_TEXT
+  }
   g.compute_homes(main)
   if g.conc {
     let t3 = rt3_text(g, main, main_res, main_args)
@@ -2032,6 +2054,12 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
       rt = rt[0..fr + c70] + "unreachable)" + rt[fr + px + "call $proc_exit)".len()..rt.len()]
     }
   }
+  if !g.cfuncs.is_empty() {
+    // the C objects call these; no Xo code does (C_EXPORTS_TEXT)
+    for n in ["$xo_wasm_alloc", "$xo_wasm_free", "$xo_wasm_write", "$xo_x_cffi_str"] {
+      roots.push(n)
+    }
+  }
   b.write(strip_runtime(rt, roots))
   for h in g.helpers {
     b.write(h)
@@ -2039,6 +2067,7 @@ fn (var g: Gen) module_text(tz: List[tzsel.TZSel]) -> Str {
   for f in g.funcs {
     b.write(f)
   }
+  b.write(g.wasm_c_text())
   if g.p3 {
     // a WASI 0.3 component's async handle export (rt10.xo)
     b.write(rt10_handle(g, start))
@@ -2302,6 +2331,37 @@ fn ls_text() -> Str {
 """
 }
 
+/// The functions the linked C calls by their C names (decision 0759:
+/// ssa declare_wasm_c_math): Int and Float leaves, no host export.
+fn (var g: Gen) wasm_c_text() -> Str {
+  var b = ""
+  for (fi, f) in g.m.funcs.indexed() {
+    if !f.wasm_c {
+      continue
+    }
+    // a function the linked C calls by its C name (decision 0759): Int
+    // and Float leaves, no host export
+    var cps = ""
+    var cgets = ""
+    var ck = 0
+    for p in f.blocks[0].params {
+      for l in g.leaves(ssa.ty_of(f.values[p].tb)) {
+        cps = cps + " (param ${l})"
+        cgets = cgets + "    local.get ${ck}\n"
+        ck += 1
+      }
+    }
+    var crs = ""
+    for r in f.results {
+      for l in g.leaves(r) {
+        crs = crs + " (result ${l})"
+      }
+    }
+    b = b + ("  (func $${f.export}${cps}${crs}\n${cgets}    call $f${fi})\n")
+  }
+  b
+}
+
 /// A reactor's exports (decision 0688): _initialize runs what _start
 /// would before main's code (a library's main is empty: the packages'
 /// initialization), and each `as c` function is exported by its C name.
@@ -2332,7 +2392,7 @@ fn (var g: Gen) reactor_text(start: List[Str]) -> Str {
   }
   b.write("    global.get $faulting\n    if\n      call $fault_report\n      unreachable\n    end)\n")
   for (fi, f) in g.m.funcs.indexed() {
-    if f.export.is_empty() {
+    if f.export.is_empty() || f.wasm_c {
       continue
     }
     var params = ""
@@ -2395,3 +2455,50 @@ fn (var g: Gen) reactor_text(start: List[Str]) -> Str {
   }
   b.freeze()
 }
+
+/// What the C objects of `use c` call in the Xo runtime (decision 0759
+/// items 2 and 6): the allocator and output, under the names the malloc shim
+/// (compiler/xo/wasmc.xo) imports, and the adapters' Str and Bytes
+/// results (native: std/native/llrt/cabi.xo cffi_str), a new string of
+/// the n bytes at p, its length in `$cffi_n` and at lenp unless lenp is
+/// 0 (c_adapter_call passes 0). A pointer is an i32
+/// widened to the adapters' int64_t.
+const C_EXPORTS_TEXT = r"""
+    (func $xo_wasm_alloc (param $n i32) (result i32)
+      local.get $n
+      call $alloc)
+    (func $xo_wasm_free (param $p i32)
+      local.get $p
+      call $free)
+    (func $xo_wasm_write (param $fd i32) (param $p i32) (param $n i32)
+      local.get $fd
+      local.get $p
+      local.get $n
+      call $write)
+    (global $cffi_n (mut i64) (i64.const 0))
+    (func $xo_x_cffi_str (param $p i64) (param $n i64) (param $lenp i64) (result i64) (local $o i32)
+      local.get $n
+      global.set $cffi_n
+      local.get $lenp
+      i64.eqz
+      if
+      else
+        local.get $lenp
+        i32.wrap_i64
+        local.get $n
+        i64.store
+      end
+      local.get $n
+      i32.wrap_i64
+      call $rs_new
+      local.tee $o
+      i32.const 8
+      i32.add
+      local.get $p
+      i32.wrap_i64
+      local.get $n
+      i32.wrap_i64
+      memory.copy
+      local.get $o
+      i64.extend_i32_u)
+"""

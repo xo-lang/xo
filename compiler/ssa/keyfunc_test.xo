@@ -14,7 +14,7 @@ fn tkey_ref(tk: List[Str], var seen: Map[Int, Int], t: Int) -> Str {
 
 fn key_func_ref(var b: BytesBuilder, f: Func, tk: List[Str]) {
   var seen: Map[Int, Int] = {}
-  b.write_str("func ${f.name.len()}:${f.name} indirect=${f.indirect} entry=${f.entry} export=${f.export.len()}:${f.export} catches=${f.catches} lazy=${f.lazy_lands} unwind=${f.unwind_exit} skip=${f.skip.len()}:${f.skip} file=${f.file.len()}:${f.file} var=[${ints_line(f.var_params)}] borrowed=${bools_text(f.borrowed)} rv=${f.ret_view}\n")
+  b.write_str("func ${f.name.len()}:${f.name} indirect=${f.indirect} entry=${f.entry} export=${f.export.len()}:${f.export} catches=${f.catches} lazy=${f.lazy_lands} wasm_c=${f.wasm_c} unwind=${f.unwind_exit} skip=${f.skip.len()}:${f.skip} file=${f.file.len()}:${f.file} var=[${ints_line(f.var_params)}] borrowed=${bools_text(f.borrowed)} rv=${f.ret_view}\n")
   b.write_str("results")
   for t in f.results {
     let k = tkey_ref(tk, seen, t)
@@ -82,6 +82,7 @@ test "key_func writes the bytes of the interpolating version" {
   f.set_pos(c, "x.xo:12:34")
   f.values[c].pi = with_pad(f.values[c].pi, 17)
   f.var_params = [1]
+  f.wasm_c = true
   f.captures = [st, 99]
   f.results = [it, -1]
   m.funcs[fi] = f

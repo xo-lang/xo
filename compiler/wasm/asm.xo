@@ -43,6 +43,10 @@ struct AFunc {
   /// The names of its params and locals (by index), "" when numbered.
   local_names: Map[Str, Int] = {}
   locals: List[Int] = []
+  /// a linked C function (obj.xo): its object and its index among the
+  /// object's defined functions
+  obj: Int = -1
+  ofn: Int = -1
 }
 
 struct AGlobal {
@@ -83,15 +87,30 @@ pub struct Asm {
   mem_pages: Int = -1
   table_size: Int = -1
   elems: List[Str] = []
+  /// linked C objects and what the link decided for each (obj.xo)
+  objs: List[WObj] = []
+  omaps: List[OMap] = []
+  /// each global C function's name in the module, by its C name
+  cnames: Map[Str, Str] = {}
   pub err: Str = ""
 }
 
 /// The binary module of WAT text src, or the first error.
 pub fn assemble(src: Str) -> (Bytes, Str) {
+  assemble_with(src, [], C_STACK)
+}
+
+/// The binary module of WAT text src with the C relocatable objects objs
+/// (a name and the object's bytes) linked in (decision 0759) and a C stack
+/// of stack bytes, or the first error.
+pub fn assemble_with(src: Str, objs: List[(Str, Bytes)], stack: Int) -> (Bytes, Str) {
   var a = Asm{}
   a.tokenize(src.bytes())
   if a.err.is_empty() {
     a.parse_module()
+  }
+  if a.err.is_empty() && !objs.is_empty() {
+    a.link_objs(objs, stack)
   }
   if !a.err.is_empty() {
     return (b"", a.err)
@@ -684,7 +703,7 @@ fn (var a: Asm) encode() -> List[Int] {
     if a.funcs[fi].imported {
       continue
     }
-    let body = a.encode_body(fi)
+    let body = if a.funcs[fi].obj >= 0 { a.obj_body(fi) } else { a.encode_body(fi) }
     // V8 (so Node and the browsers) and the other engines refuse a body
     // over 7654321 bytes: name the function that grew past it (xo's own
     // build_native did, 12.4 MB, in the WASI build, decision 0405)

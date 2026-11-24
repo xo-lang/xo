@@ -1,0 +1,828 @@
+// The C side of a WebAssembly build (decision 0759): a reader for the
+// relocatable objects clang writes for wasm32 (`--target=wasm32-wasip1
+// -c`: the standard sections plus the custom sections `linking` and
+// `reloc.*`, tool-conventions Linking.md), and the merge of those objects
+// into the Asm between parse_module and encode. Every relocated operand in
+// a code body is a 5 byte padded LEB (or a 4 byte word), so a body is
+// copied as it is and its relocations rewritten in place at encode time,
+// against the final indices.
+
+/// A symbol of an object's `linking` symbol table.
+struct WSym {
+  /// 0 function, 1 data, 2 global, 3 section, 4 tag, 5 table
+  kind: Int
+  flags: Int
+  name: Str = ""
+  /// function, global or table index (imports first); -1 for data
+  index: Int = -1
+  /// a defined data symbol: its segment, offset and size
+  seg: Int = -1
+  off: Int = 0
+  size: Int = 0
+}
+
+/// A relocation: its type, its offset in the section's payload, the
+/// symbol (or type) index, and an addend.
+struct WReloc {
+  ty: Int
+  off: Int
+  index: Int
+  addend: Int = 0
+}
+
+/// An import of an object.
+struct WImp {
+  module: Str
+  field: Str
+  /// 0 function, 1 table, 2 memory, 3 global
+  kind: Int
+  /// a function import's type index
+  ty: Int = -1
+}
+
+/// A data segment: its bytes, where they start in the data section's
+/// payload (for reloc.DATA), and its alignment (log 2).
+struct WSeg {
+  bytes: List[Int]
+  at: Int
+  align: Int = 0
+  name: Str = ""
+}
+
+/// A relocatable object.
+struct WObj {
+  name: Str
+  sigs: List[Sig] = []
+  imps: List[WImp] = []
+  /// function imports, then defined functions' type indices
+  nfimp: Int = 0
+  ngimp: Int = 0
+  ftypes: List[Int] = []
+  /// each defined function's body (its locals and code, without the size
+  /// prefix) as a range of `code`
+  bodies: List[(Int, Int)] = []
+  code: List[Int] = []
+  segs: List[WSeg] = []
+  syms: List[WSym] = []
+  rcode: List[WReloc] = []
+  rdata: List[WReloc] = []
+}
+
+// symbol flags (Linking.md)
+const SYM_WEAK = 1
+const SYM_LOCAL = 2
+const SYM_UNDEFINED = 0x10
+const SYM_EXPLICIT_NAME = 0x40
+
+// relocation types used by clang's wasm32 objects
+const R_FUNCTION_INDEX_LEB = 0
+const R_TABLE_INDEX_SLEB = 1
+const R_TABLE_INDEX_I32 = 2
+const R_MEMORY_ADDR_LEB = 3
+const R_MEMORY_ADDR_SLEB = 4
+const R_MEMORY_ADDR_I32 = 5
+const R_TYPE_INDEX_LEB = 6
+const R_GLOBAL_INDEX_LEB = 7
+const R_TABLE_NUMBER_LEB = 20
+const R_FUNCTION_INDEX_I32 = 26
+
+/// A cursor over bytes; the first error stops it.
+struct ORd {
+  b: List[Int]
+  pos: Int = 0
+  end: Int = 0
+  err: Str = ""
+}
+
+fn (var r: ORd) byte() -> Int {
+  if r.pos >= r.end {
+    if r.err.is_empty() {
+      r.err = "truncated at byte ${r.pos}"
+    }
+    return 0
+  }
+  let c = r.b[r.pos]
+  r.pos += 1
+  c
+}
+
+fn (var r: ORd) uleb() -> Int {
+  var v = 0
+  var shift = 0
+  while r.err.is_empty() {
+    let c = r.byte()
+    v = v | ((c & 0x7F) << shift)
+    shift += 7
+    if (c & 0x80) == 0 || shift > 63 {
+      break
+    }
+  }
+  v
+}
+
+fn (var r: ORd) sleb() -> Int {
+  var v = 0
+  var shift = 0
+  var c = 0x80
+  while r.err.is_empty() && (c & 0x80) != 0 {
+    c = r.byte()
+    v = v | ((c & 0x7F) << shift)
+    shift += 7
+  }
+  if shift < 64 && (c & 0x40) != 0 {
+    v = v | (-1 << shift)
+  }
+  v
+}
+
+fn (var r: ORd) name() -> Str {
+  let n = r.uleb()
+  if r.pos + n > r.end {
+    r.err = "a name runs past its section at byte ${r.pos}"
+    return ""
+  }
+  var bb = BytesBuilder.with_capacity(n)
+  for i in r.pos..r.pos + n {
+    bb.write_byte(UInt8(r.b[i]))
+  }
+  r.pos += n
+  bb.freeze().to_str() ?? ""
+}
+
+fn (var r: ORd) valtypes() -> List[Int] {
+  var out: List[Int] = []
+  let n = r.uleb()
+  for _ in 0..n {
+    out.push(r.byte())
+  }
+  out
+}
+
+fn (var r: ORd) limits() {
+  let fl = r.byte()
+  r.uleb()
+  if (fl & 1) != 0 {
+    r.uleb()
+  }
+}
+
+/// The relocatable object in bytes b (name for messages), or why it
+/// cannot be read.
+fn read_obj(name: Str, b: List[Int]) -> (WObj, Str) {
+  var o = WObj{name: name}
+  if b.len() < 8 || b[0] != 0 || b[1] != 0x61 || b[2] != 0x73 || b[3] != 0x6D || b[4] != 1 {
+    return (o, "${name}: not a WebAssembly object")
+  }
+  var r = ORd{b: b, pos: 8, end: b.len()}
+  // the index of each section (reloc.* names its target by it)
+  var sec = 0
+  var code_sec = -1
+  var data_sec = -1
+  // reloc sections wait until both targets are known
+  var relocs: List[(Int, Int, Int)] = []
+  // the custom sections by index: their relocations (DWARF's, under -g)
+  // are dropped with them, since the linked module keeps no C debug
+  // information yet
+  var customs: Set[Int] = #{}
+  while r.err.is_empty() && r.pos < b.len() {
+    let id = r.byte()
+    let size = r.uleb()
+    let start = r.pos
+    let stop = start + size
+    if stop > b.len() {
+      return (o, "${name}: section ${id} runs past the end")
+    }
+    var s = ORd{b: b, pos: start, end: stop}
+    match id {
+      0 => {
+        let cname = s.name()
+        customs.add(sec)
+        if cname == "linking" {
+          read_linking(o, s)
+        } else if cname.starts_with("reloc.") {
+          relocs.push((s.pos, stop, sec))
+        }
+      }
+      1 => {
+        let n = s.uleb()
+        for _ in 0..n {
+          if s.byte() != 0x60 {
+            s.err = "a type that is not a function type"
+            break
+          }
+          let ps = s.valtypes()
+          let rs = s.valtypes()
+          o.sigs.push(Sig{params: ps, results: rs})
+        }
+      }
+      2 => {
+        let n = s.uleb()
+        for _ in 0..n {
+          let m = s.name()
+          let f = s.name()
+          let k = s.byte()
+          var im = WImp{module: m, field: f, kind: k}
+          match k {
+            0 => {
+              im.ty = s.uleb()
+              o.nfimp += 1
+            }
+            1 => {
+              s.byte()
+              s.limits()
+            }
+            2 => s.limits()
+            3 => {
+              s.byte()
+              s.byte()
+              o.ngimp += 1
+            }
+            _ => s.err = "an import of kind ${k}"
+          }
+          o.imps.push(im)
+        }
+      }
+      3 => {
+        let n = s.uleb()
+        for _ in 0..n {
+          o.ftypes.push(s.uleb())
+        }
+      }
+      6 => s.err = "a defined global (only __stack_pointer, imported, is linked)"
+      10 => {
+        code_sec = sec
+        let n = s.uleb()
+        for _ in 0..n {
+          let sz = s.uleb()
+          o.bodies.push((s.pos - start, s.pos - start + sz))
+          s.pos += sz
+        }
+        o.code = b[start..stop]
+      }
+      11 => {
+        data_sec = sec
+        let n = s.uleb()
+        for _ in 0..n {
+          let fl = s.uleb()
+          if fl != 0 {
+            s.err = "a data segment of flags ${fl} (only active segments in memory 0)"
+            break
+          }
+          // the offset expression: i32.const N end
+          s.byte()
+          s.sleb()
+          s.byte()
+          let len = s.uleb()
+          let at = s.pos - start
+          o.segs.push(WSeg{bytes: b[s.pos..s.pos + len], at: at})
+          s.pos += len
+        }
+      }
+      _ => {}
+    }
+    if !s.err.is_empty() {
+      return (o, "${name}: section ${id}: ${s.err}")
+    }
+    r.pos = stop
+    sec += 1
+  }
+  if !r.err.is_empty() {
+    return (o, "${name}: ${r.err}")
+  }
+  for (p, stop, _) in relocs {
+    var s = ORd{b: b, pos: p, end: stop}
+    let target = s.uleb()
+    let n = s.uleb()
+    var list: List[WReloc] = []
+    for _ in 0..n {
+      let ty = s.byte()
+      let off = s.uleb()
+      let idx = s.uleb()
+      var add = 0
+      // the types with an addend (tool-conventions Linking.md)
+      if ty is R_MEMORY_ADDR_LEB | R_MEMORY_ADDR_SLEB | R_MEMORY_ADDR_I32 | 8 | 9 | 11 | 14 | 15 | 16 | 17 | 21 | 22 | 23 | 25 {
+        add = s.sleb()
+      }
+      list.push(WReloc{ty: ty, off: off, index: idx, addend: add})
+    }
+    if !s.err.is_empty() {
+      return (o, "${name}: a reloc section: ${s.err}")
+    }
+    if target == code_sec {
+      o.rcode = list
+    } else if target == data_sec {
+      o.rdata = list
+    } else if !list.is_empty() && !customs.contains(target) {
+      return (o, "${name}: relocations of section ${target} (only code and data are linked)")
+    }
+  }
+  (o, "")
+}
+
+/// Reads the `linking` section's symbol table and segment info into o.
+fn read_linking(var o: WObj, var s: ORd) {
+  let ver = s.uleb()
+  if ver != 2 {
+    s.err = "linking version ${ver}, not 2"
+    return
+  }
+  while s.err.is_empty() && s.pos < s.end {
+    let ty = s.byte()
+    let size = s.uleb()
+    let stop = s.pos + size
+    match ty {
+      // WASM_SEGMENT_INFO
+      5 => {
+        let n = s.uleb()
+        for i in 0..n {
+          let nm = s.name()
+          let al = s.uleb()
+          s.uleb()
+          if i < o.segs.len() {
+            o.segs[i].align = al
+            o.segs[i].name = nm
+          } else {
+            o.segs.push(WSeg{bytes: [], at: -1, align: al, name: nm})
+          }
+        }
+      }
+      // WASM_SYMBOL_TABLE
+      8 => {
+        let n = s.uleb()
+        for _ in 0..n {
+          let kind = s.byte()
+          let fl = s.uleb()
+          var sy = WSym{kind: kind, flags: fl}
+          match kind {
+            0 | 2 | 4 | 5 => {
+              sy.index = s.uleb()
+              let undef = (fl & SYM_UNDEFINED) != 0
+              if !undef || (fl & SYM_EXPLICIT_NAME) != 0 {
+                sy.name = s.name()
+              }
+            }
+            1 => {
+              sy.name = s.name()
+              if (fl & SYM_UNDEFINED) == 0 {
+                sy.seg = s.uleb()
+                sy.off = s.uleb()
+                sy.size = s.uleb()
+              }
+            }
+            3 => sy.index = s.uleb()
+            _ => s.err = "a symbol of kind ${kind}"
+          }
+          o.syms.push(sy)
+        }
+      }
+      _ => {}
+    }
+    s.pos = stop
+  }
+}
+
+/// What the link decided for one object, for encode: the name of the
+/// function each function symbol is (func_at gives its final index),
+/// the name of each global symbol's global, each data symbol's address,
+/// each type's merged index, and each defined function's relocations
+/// (a range of rcode, sorted by offset).
+struct OMap {
+  fsym: List[Str] = []
+  gsym: List[Str] = []
+  dsym: List[Int] = []
+  types: List[Int] = []
+  rr: List[(Int, Int)] = []
+}
+
+/// The C stack a linked module gets unless the caller says otherwise.
+pub const C_STACK = 65536
+
+/// Merges the relocatable objects objs (a name and the object's bytes)
+/// into the parsed module (decision 0759): their functions after Xo's,
+/// their new imports after Xo's imports, their data and a C stack of
+/// stack bytes between Xo's data and the heap ($hp), their address taken
+/// functions into the table. Code relocations are applied by encode.
+/// The functions objs define for other objects and Xo (global, not
+/// local), by name, with their WebAssembly signatures: what the code
+/// generator may call (gen.xo's calls of `use c` adapters); the error of
+/// the first object that cannot be read.
+pub fn c_funcs(objs: List[(Str, Bytes)]) -> (Map[Str, Sig], Str) {
+  var out: Map[Str, Sig] = {}
+  for (n, b) in objs {
+    var xs: List[Int] = []
+    for c in b {
+      xs.push(Int(c))
+    }
+    let (o, err) = read_obj(n, xs)
+    if !err.is_empty() {
+      return ({}, err)
+    }
+    for sy in o.syms {
+      if sy.kind != 0 || (sy.flags & (SYM_UNDEFINED | SYM_LOCAL)) != 0 || sy.index < o.nfimp {
+        continue
+      }
+      let k = sy.index - o.nfimp
+      if k < o.ftypes.len() && o.ftypes[k] < o.sigs.len() {
+        out[sy.name] = o.sigs[o.ftypes[k]]
+      }
+    }
+  }
+  (out, "")
+}
+
+/// A WebAssembly value type's text name (0x7f i32, 0x7e i64, 0x7d f32,
+/// 0x7c f64).
+fn valtype_name(t: Int) -> Str {
+  match t {
+    0x7f => "i32"
+    0x7e => "i64"
+    0x7d => "f32"
+    0x7c => "f64"
+    _ => "type ${t}"
+  }
+}
+
+fn (var a: Asm) link_objs(objs: List[(Str, Bytes)], stack: Int) {
+  var os: List[WObj] = []
+  for (n, b) in objs {
+    var xs: List[Int] = []
+    for c in b {
+      xs.push(Int(c))
+    }
+    let (o, err) = read_obj(n, xs)
+    if !err.is_empty() {
+      a.lfail(err)
+      return
+    }
+    os.push(o)
+  }
+  // the defining symbol of each global name: a strong one wins over weak
+  var defs: Map[Str, (Int, Int)] = {}
+  for (oi, o) in os.indexed() {
+    for (si, sy) in o.syms.indexed() {
+      if (sy.flags & (SYM_UNDEFINED | SYM_LOCAL)) != 0 || sy.kind > 1 {
+        continue
+      }
+      if let Some((po, ps)) = defs.get(sy.name) {
+        if (sy.flags & SYM_WEAK) != 0 {
+          continue
+        }
+        if (os[po].syms[ps].flags & SYM_WEAK) == 0 {
+          a.lfail("C symbol ${sy.name} is defined in ${os[po].name} and ${o.name}")
+          return
+        }
+      }
+      defs[sy.name] = (oi, si)
+    }
+  }
+  // each global C function's name, before any object's references are
+  // resolved: by its C name, unless an Xo function has that name (the
+  // runtime's own $strlen or $free, say): then by its object's, and C's
+  // references still reach it (resolve_c_func). Named in the loop below,
+  // an object linked before the definer reached the Xo function: sqlite's
+  // free called the runtime's $free with the shim's pointer (task #724)
+  for (name, d) in defs {
+    let (po, ps) = d
+    if os[po].syms[ps].kind == 0 {
+      a.cnames[name] = if a.func_at.contains("$${name}") { "$c${po}.${name}" } else { "$${name}" }
+    }
+  }
+  var maps: List[OMap] = []
+  // defined functions: global ones by their C name, the rest numbered
+  for (oi, o) in os.indexed() {
+    var m = OMap{}
+    for sg in o.sigs {
+      m.types.push(a.sig_index(sg))
+    }
+    var own: List[Str] = []
+    for i in 0..o.ftypes.len() {
+      own.push("$c${oi}.f${i}")
+    }
+    for (si, sy) in o.syms.indexed() {
+      if sy.kind != 0 || (sy.flags & SYM_UNDEFINED) != 0 {
+        continue
+      }
+      let di = sy.index - o.nfimp
+      if (sy.flags & SYM_LOCAL) == 0 && is_def(defs, sy.name, oi, si) {
+        // the name given above
+        own[di] = a.cnames.get(sy.name) ?? "$c${oi}.${sy.name}"
+      } else {
+        own[di] = "$c${oi}.${sy.name}"
+      }
+    }
+    for (i, t) in o.ftypes.indexed() {
+      let fi = a.funcs.len()
+      a.funcs.push(AFunc{name: own[i], ty: m.types[t], obj: oi, ofn: i})
+      a.name_once(own[i])
+      a.func_at[own[i]] = fi
+    }
+    // each defined function's relocations
+    var rs = o.rcode.sort_by(fn(x) { x.off })
+    var k = 0
+    for (s, e) in o.bodies {
+      while k < rs.len() && rs[k].off < s {
+        k += 1
+      }
+      let k0 = k
+      while k < rs.len() && rs[k].off < e {
+        k += 1
+      }
+      m.rr.push((k0, k))
+    }
+    os[oi].rcode = rs
+    // function symbols: own definitions, else resolved by name
+    var fims: List[WImp] = []
+    for im in o.imps {
+      if im.kind == 0 {
+        fims.push(im)
+      }
+    }
+    for (si, sy) in o.syms.indexed() {
+      if sy.kind != 0 {
+        m.fsym.push("")
+        continue
+      }
+      if (sy.flags & SYM_UNDEFINED) == 0 && sy.index >= o.nfimp {
+        let own_name = own[sy.index - o.nfimp]
+        if (sy.flags & SYM_LOCAL) != 0 || is_def(defs, sy.name, oi, si) {
+          m.fsym.push(own_name)
+          continue
+        }
+      }
+      var nm = sy.name
+      var im = WImp{module: "env", field: nm, kind: 0}
+      if (sy.flags & SYM_UNDEFINED) != 0 && sy.index < fims.len() {
+        im = fims[sy.index]
+        if nm.is_empty() {
+          nm = im.field
+        }
+      }
+      m.fsym.push(a.resolve_c_func(os, defs, nm, im, if im.ty >= 0 { m.types[im.ty] } else { -1 }, o.name))
+      if !a.err.is_empty() {
+        return
+      }
+    }
+    maps.push(m)
+  }
+  // memory: C's data above Xo's data and the heap start, then the stack
+  var end = 0
+  for d in a.datas {
+    end = end.max(d.offset + d.bytes.len())
+  }
+  if let Some(hi) = a.global_at.get("$hp") {
+    end = end.max(a.globals[hi].init)
+  }
+  var seg_at: List[List[Int]] = []
+  for o in os {
+    var at: List[Int] = []
+    for sg in o.segs {
+      let al = 1 << sg.align
+      end = (end + al - 1) / al * al
+      at.push(end)
+      end += sg.bytes.len()
+    }
+    seg_at.push(at)
+  }
+  let data_end = end
+  let stack_low = (end + 15) / 16 * 16
+  let stack_top = stack_low + (stack + 15) / 16 * 16
+  // data symbols: defined ones first, then the rest by name
+  for (oi, o) in os.indexed() {
+    for sy in o.syms {
+      maps[oi].dsym.push(if sy.kind == 1 && sy.seg >= 0 { seg_at[oi][sy.seg] + sy.off } else { -1 })
+    }
+  }
+  for (oi, o) in os.indexed() {
+    for (si, sy) in o.syms.indexed() {
+      if sy.kind != 1 || sy.seg >= 0 {
+        continue
+      }
+      var v = -1
+      if let Some((po, ps)) = defs.get(sy.name) {
+        v = maps[po].dsym[ps]
+      } else if sy.name == "__heap_base" {
+        v = stack_top
+      } else if sy.name == "__data_end" {
+        v = data_end
+      } else if sy.name == "__stack_low" {
+        v = stack_low
+      } else if sy.name == "__stack_high" {
+        v = stack_top
+      }
+      if v < 0 {
+        a.lfail("${o.name}: undefined C data symbol ${sy.name}")
+        return
+      }
+      maps[oi].dsym[si] = v
+    }
+  }
+  // globals: __stack_pointer is the linker's
+  for (oi, o) in os.indexed() {
+    for sy in o.syms {
+      if sy.kind != 2 {
+        maps[oi].gsym.push("")
+        continue
+      }
+      var nm = sy.name
+      if nm.is_empty() {
+        var gi = 0
+        for im in o.imps {
+          if im.kind == 3 {
+            if gi == sy.index {
+              nm = im.field
+            }
+            gi += 1
+          }
+        }
+      }
+      if nm != "__stack_pointer" || (sy.flags & SYM_UNDEFINED) == 0 {
+        a.lfail("${o.name}: C global ${nm} (only __stack_pointer is linked)")
+        return
+      }
+      if !a.global_at.contains("$__stack_pointer") {
+        a.global_at["$__stack_pointer"] = a.globals.len()
+        a.globals.push(AGlobal{name: "$__stack_pointer", ty: 0x7F, mutable: true, init: stack_top})
+      }
+      maps[oi].gsym.push("$__stack_pointer")
+    }
+  }
+  // table slots of the functions whose address is taken
+  for (oi, o) in os.indexed() {
+    for rl in o.rcode + o.rdata {
+      if rl.ty is R_TABLE_INDEX_SLEB | R_TABLE_INDEX_I32 {
+        a.slot_of(maps[oi].fsym[rl.index])
+      }
+    }
+  }
+  // data, with its relocations applied
+  for (oi, o) in os.indexed() {
+    for (gi, sg) in o.segs.indexed() {
+      var bytes = sg.bytes
+      for rl in o.rdata {
+        if rl.off < sg.at || rl.off >= sg.at + bytes.len() {
+          continue
+        }
+        let p = rl.off - sg.at
+        match rl.ty {
+          R_MEMORY_ADDR_I32 => put32(bytes, p, maps[oi].dsym[rl.index] + rl.addend)
+          R_TABLE_INDEX_I32 => put32(bytes, p, a.slot_of(maps[oi].fsym[rl.index]))
+          _ => {
+            a.lfail("${o.name}: data relocation type ${rl.ty}")
+            return
+          }
+        }
+      }
+      var zero = true
+      for x in bytes {
+        if x != 0 {
+          zero = false
+          break
+        }
+      }
+      if !zero {
+        a.datas.push(AData{offset: seg_at[oi][gi], bytes: bytes})
+      }
+    }
+  }
+  // the heap starts above the stack
+  if let Some(hi) = a.global_at.get("$hp") {
+    a.globals[hi].init = stack_top
+  }
+  a.mem_pages = a.mem_pages.max(stack_top / 65536 + 2)
+  if !a.elems.is_empty() {
+    a.table_size = a.table_size.max(a.elems.len())
+  }
+  a.objs = os
+  a.omaps = maps
+}
+
+/// Whether symbol si of object oi is the definition of name.
+fn is_def(defs: Map[Str, (Int, Int)], name: Str, oi: Int, si: Int) -> Bool {
+  if let Some((po, ps)) = defs.get(name) {
+    return po == oi && ps == si
+  }
+  false
+}
+
+/// Fails the link with msg (no token position: the text is parsed).
+fn (var a: Asm) lfail(msg: Str) {
+  if a.err.is_empty() {
+    a.err = msg
+  }
+}
+
+/// The table slot of function name, given one on first use.
+fn (var a: Asm) slot_of(name: Str) -> Int {
+  for (i, e) in a.elems.indexed() {
+    if e == name {
+      return i
+    }
+  }
+  a.elems.push(name)
+  a.elems.len() - 1
+}
+
+/// The function a C reference to name resolves to: a C definition, an
+/// Xo function (of the same signature), an import Xo already has, or a
+/// new import (any module but "env").
+fn (var a: Asm) resolve_c_func(os: List[WObj], defs: Map[Str, (Int, Int)], name: Str, im: WImp, ty: Int, from: Str) -> Str {
+  if let Some((po, ps)) = defs.get(name) {
+    if os[po].syms[ps].kind == 0 {
+      return a.cnames.get(name) ?? "$${name}"
+    }
+  }
+  if im.module == "env" {
+    if let Some(fi) = a.func_at.get("$${name}") {
+      if ty >= 0 && a.funcs[fi].ty != ty {
+        a.lfail("${from}: C declares ${name} with another signature than the Xo function")
+      }
+      return "$${name}"
+    }
+    a.lfail("${from}: undefined C function ${name}")
+    return ""
+  }
+  for f in a.funcs {
+    if f.imported && f.module == im.module && f.field == im.field {
+      return f.name
+    }
+  }
+  // a new import goes after the others: every later index moves up one
+  var at = 0
+  while at < a.funcs.len() && a.funcs[at].imported {
+    at += 1
+  }
+  let nm = "$${im.module}.${im.field}"
+  a.funcs.insert(at, AFunc{name: nm, ty: ty, imported: true, module: im.module, field: im.field})
+  a.func_at = {}
+  for (i, f) in a.funcs.indexed() {
+    if !f.name.is_empty() {
+      a.func_at[f.name] = i
+    }
+  }
+  for (i, e) in a.exports.indexed() {
+    if e.kind == 0 && e.index >= at {
+      a.exports[i].index = e.index + 1
+    }
+  }
+  nm
+}
+
+fn put32(var b: List[Int], p: Int, v: Int) {
+  for i in 0..4 {
+    b[p + i] = (v >> (8 * i)) & 0xFF
+  }
+}
+
+/// Writes v as a 5 byte padded unsigned LEB at p.
+fn put_uleb5(var b: List[Int], p: Int, v: Int) {
+  for i in 0..5 {
+    var c = (v >> (7 * i)) & 0x7F
+    if i < 4 {
+      c = c | 0x80
+    }
+    b[p + i] = c
+  }
+}
+
+/// Writes v as a 5 byte padded signed LEB at p.
+fn put_sleb5(var b: List[Int], p: Int, v: Int) {
+  for i in 0..5 {
+    var c = (v >> (7 * i)) & 0x7F
+    if i < 4 {
+      c = c | 0x80
+    }
+    b[p + i] = c
+  }
+}
+
+/// The body of linked C function fi with its relocations applied against
+/// the final indices.
+fn (var a: Asm) obj_body(fi: Int) -> List[Int] {
+  let f = a.funcs[fi]
+  let o = a.objs[f.obj]
+  let m = a.omaps[f.obj]
+  let (s, e) = o.bodies[f.ofn]
+  var out = o.code[s..e]
+  let (k0, k1) = m.rr[f.ofn]
+  for k in k0..k1 {
+    let rl = o.rcode[k]
+    let p = rl.off - s
+    match rl.ty {
+      R_FUNCTION_INDEX_LEB => put_uleb5(out, p, a.func_at.get(m.fsym[rl.index]) ?? 0)
+      R_FUNCTION_INDEX_I32 => put32(out, p, a.func_at.get(m.fsym[rl.index]) ?? 0)
+      R_TYPE_INDEX_LEB => put_uleb5(out, p, m.types[rl.index])
+      R_GLOBAL_INDEX_LEB => put_uleb5(out, p, a.global_at.get(m.gsym[rl.index]) ?? 0)
+      R_MEMORY_ADDR_LEB => put_uleb5(out, p, m.dsym[rl.index] + rl.addend)
+      R_MEMORY_ADDR_SLEB => put_sleb5(out, p, m.dsym[rl.index] + rl.addend)
+      R_MEMORY_ADDR_I32 => put32(out, p, m.dsym[rl.index] + rl.addend)
+      R_TABLE_INDEX_SLEB => put_sleb5(out, p, a.slot_of(m.fsym[rl.index]))
+      R_TABLE_INDEX_I32 => put32(out, p, a.slot_of(m.fsym[rl.index]))
+      R_TABLE_NUMBER_LEB => put_uleb5(out, p, 0)
+      _ => {
+        a.lfail("${o.name}: code relocation type ${rl.ty} in ${f.name}")
+        return []
+      }
+    }
+  }
+  out
+}

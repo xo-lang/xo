@@ -498,6 +498,10 @@ fn (var g: Gen) call(v: Int) {
         }
         return
       }
+      if name.starts_with("rt.") && g.cfuncs.contains("xo_${name.trim_prefix("rt.")}") {
+        g.c_adapter_call(v, name.trim_prefix("rt."))
+        return
+      }
       if name.starts_with("rt.") && g.conc && rt3_direct(name.trim_prefix("rt.")) {
         g.rt3_call(v, name)
         return
@@ -1187,4 +1191,115 @@ fn (var g: Gen) slot_op(v: Int) {
       g.def(v)
     }
   }
+}
+
+/// A call of `use c` adapter xo_NAME (decision 0759 item 8), a function
+/// of the C objects linked into the module. The adapter's words are C's
+/// on wasm32: an int64_t is Int's i64 and a double Float's f64, so those
+/// pass as they are; a Str or Bytes argument passes its bytes' address
+/// (the object plus 8) and its length as an int64_t; a pointer word (a
+/// handle) is an i32 widened to or narrowed from the adapter's int64_t. A
+/// Str or Bytes result comes back as the object xo_x_cffi_str made
+/// (C_EXPORTS_TEXT), with the length that call left in `$cffi_n`; the
+/// adapter's trailing `int64_t *xo_len` gets 0. A value whose words still
+/// differ from the adapter's fails the build, naming both.
+fn (var g: Gen) c_adapter_bad(name: Str, c_params: List[Str], c_results: List[Str], xo_params: List[Str], xo_results: List[Str]) {
+  g.fail("the wasm backend: the C adapter xo_${name} takes (${c_params.join(" ")}) and returns (${c_results.join(" ")}), where the Xo call passes (${xo_params.join(" ")}) and wants (${xo_results.join(" ")})")
+}
+
+fn (var g: Gen) c_adapter_call(v: Int, name: Str) {
+  let sig = g.cfuncs.get("xo_${name}") ?? Sig{}
+  let c_params = sig.params.map(fn(t) { valtype_name(t) })
+  let c_results = sig.results.map(fn(t) { valtype_name(t) })
+  var xo_params: List[Str] = []
+  let (sp, ep) = g.f.args_span(g.f.values[v].args)
+  for ak in sp..ep {
+    for l in g.leaves(g.vty(g.f.argpool[ak])) {
+      xo_params.push(l)
+    }
+  }
+  let rt = g.vty(v)
+  let xo_results = g.leaves(rt)
+  let str_res = rt >= 0 && g.kind(rt) == ssa.Kind.Str
+  // the words the adapter takes, as the arguments' leaves convert to them
+  var ops: List[(Int, Int, Str)] = []
+  var ci = 0
+  for ak in sp..ep {
+    let a = g.f.argpool[ak]
+    let at = g.vty(a)
+    if at >= 0 && g.kind(at) == ssa.Kind.Str {
+      if ci + 2 > c_params.len() || c_params[ci] != "i32" || c_params[ci + 1] != "i64" {
+        g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+        return
+      }
+      ops.push((a, -1, ""))
+      ci = ci + 2
+      continue
+    }
+    let ls = g.leaves(at)
+    for k in 0..ls.len() {
+      if ci >= c_params.len() {
+        g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+        return
+      }
+      let (x, c) = (ls[k], c_params[ci])
+      let conv = if x == c { "" } else if x == "i32" && c == "i64" { "i64.extend_i32_u" } else if x == "i64" && c == "i32" { "i32.wrap_i64" } else { "?" }
+      if conv == "?" {
+        g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+        return
+      }
+      ops.push((a, k, conv))
+      ci = ci + 1
+    }
+  }
+  // a Str or Bytes result: an i32 object and a trailing xo_len pointer
+  let lenp = str_res && ci + 1 == c_params.len() && c_params[ci] == "i32"
+  if lenp {
+    ci = ci + 1
+  }
+  if ci != c_params.len() {
+    g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+    return
+  }
+  var rconv = ""
+  if str_res {
+    if c_results != ["i32"] || xo_results != ["i32", "i32"] || !lenp {
+      g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+      return
+    }
+  } else if c_results != xo_results {
+    if c_results.len() == 1 && xo_results.len() == 1 && c_results[0] == "i64" && xo_results[0] == "i32" {
+      rconv = "i32.wrap_i64"
+    } else if c_results.len() == 1 && xo_results.len() == 1 && c_results[0] == "i32" && xo_results[0] == "i64" {
+      rconv = "i64.extend_i32_u"
+    } else {
+      g.c_adapter_bad(name, c_params, c_results, xo_params, xo_results)
+      return
+    }
+  }
+  for (a, k, conv) in ops {
+    if k < 0 {
+      g.push_part(a, 0, 1)
+      g.e("i32.const 8")
+      g.e("i32.add")
+      g.push_part(a, 1, 2)
+      g.e("i64.extend_i32_u")
+    } else {
+      g.push_part(a, k, k + 1)
+      if conv != "" {
+        g.e(conv)
+      }
+    }
+  }
+  if lenp {
+    g.e("i32.const 0")
+  }
+  g.e("call $xo_${name}")
+  if str_res {
+    g.e("global.get $cffi_n")
+    g.e("i32.wrap_i64")
+  } else if rconv != "" {
+    g.e(rconv)
+  }
+  g.def(v)
 }

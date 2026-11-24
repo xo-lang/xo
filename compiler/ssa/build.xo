@@ -773,9 +773,11 @@ fn (var b: Builder) declare_dump_roots() {
 /// program loaded (native/llrt/cabi and native/llrt/cabi_<feature>), in
 /// the order of their paths and then of their names, as roots of the
 /// build: the C runtime calls them as xo_x_<name> (decision 0207,
-/// declareExports). Not for the wasm backend, which links no C.
+/// declareExports). On wasm, only the C math library a `use c` program's
+/// linked C calls (decision 0759).
 fn (var b: Builder) declare_exports() {
   if b.wasm {
+    b.declare_wasm_c_math()
     return
   }
   var paths: List[Str] = []
@@ -885,6 +887,40 @@ fn (var b: Builder) importer_built(mi: Int) -> Bool {
     }
   }
   false
+}
+
+/// declare_wasm_c_math: on wasm, a program with a `use c` binding gets
+/// C's math library from Xo (decision 0759): cabi_winmath's functions
+/// and cabi_wincrt's fmod, Go's math as on a Windows program with no C
+/// runtime, each a function under its bare C name that the linker resolves the C's calls to
+/// (compiler/wasm/obj.xo resolve_c_func) and no module export.
+fn (var b: Builder) declare_wasm_c_math() {
+  if !b.c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
+    return
+  }
+  var mods: List[Int] = []
+  for (i, m) in b.c.mods.indexed() {
+    if m.path == "native/llrt/cabi_winmath" {
+      b.declare_exports_of(i, true)
+      mods.push(i)
+    } else if m.path == "native/llrt/cabi_wincrt" {
+      b.declare_exports_of_only(i, true, ["fmod"], [])
+      mods.push(i)
+    }
+  }
+  var names: Set[Str] = #{}
+  for mi in mods {
+    for (n, o) in b.c.mods[mi].members {
+      if b.c.objs[o].kind == check.ObjKind.Func {
+        names.add(n.to_str() ?? "")
+      }
+    }
+  }
+  for (fi, f) in b.m.funcs.indexed() {
+    if !f.export.is_empty() && names.contains(f.export) {
+      b.m.funcs[fi].wasm_c = true
+    }
+  }
 }
 
 /// declare_exports_of declares module mi's functions as C ABI exports:
@@ -3691,7 +3727,7 @@ fn (var b: Builder) begin(fi: Int, file: Int) -> S {
   for p in ps {
     pvals.push(f.values[p])
   }
-  b.m.funcs[fi] = Func{name: f.name, results: f.results, var_params: f.var_params, indirect: f.indirect, captures: f.captures, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_i32: f.wasm_i32, catches: f.catches, reader: f.reader, blocks: [Block{params: ps}], values: pvals}
+  b.m.funcs[fi] = Func{name: f.name, results: f.results, var_params: f.var_params, indirect: f.indirect, captures: f.captures, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_c: f.wasm_c, wasm_i32: f.wasm_i32, catches: f.catches, reader: f.reader, blocks: [Block{params: ps}], values: pvals}
   var s = S{f: f, fi: fi, file: file}
   if file >= 0 {
     s.f.file = b.file_name(file)

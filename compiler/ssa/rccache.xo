@@ -10,7 +10,7 @@
 use std/crypto
 
 /// The version of the entries and keys.
-const RC_CACHE_VERSION = "xo rc cache v15"
+const RC_CACHE_VERSION = "xo rc cache v16"
 
 /// What insert_rc_plan computed for the cache: the key of each function
 /// ("" for one not cached), and the pass's state after borrow inference.
@@ -49,7 +49,7 @@ pub struct LazyFn {
 /// inliner must see it without decoding the body (a build without debug
 /// information keeps the readers' stubs this way, 2026-10-25).
 fn lazy_shell(f: Func, key: Str, borrowed: List[Bool], rv: Int) -> Func {
-  Func{name: f.name, file: f.file, results: f.results, var_params: f.var_params, indirect: f.indirect, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_i32: f.wasm_i32, catches: f.catches, reader: f.reader, borrowed: borrowed, ret_view: rv, ckey: "rc ${key}"}
+  Func{name: f.name, file: f.file, results: f.results, var_params: f.var_params, indirect: f.indirect, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_c: f.wasm_c, wasm_i32: f.wasm_i32, catches: f.catches, reader: f.reader, borrowed: borrowed, ret_view: rv, ckey: "rc ${key}"}
 }
 
 /// Decodes the lazy functions idx of m (all of them for idx []) in
@@ -363,7 +363,7 @@ fn tkey_w(var b: BytesBuilder, tk: List[Str], var seen: Map[Int, Int], t: Int) {
 fn key_head(var b: BytesBuilder, f: Func, tk: List[Str], var seen: Map[Int, Int]) {
   b.write_str("func ")
   write_int(b, f.name.len())
-  b.write_str(":${f.name} indirect=${f.indirect} entry=${f.entry} export=${f.export.len()}:${f.export} catches=${f.catches} lazy=${f.lazy_lands} unwind=${f.unwind_exit} skip=${f.skip.len()}:${f.skip} file=${f.file.len()}:${f.file} var=[")
+  b.write_str(":${f.name} indirect=${f.indirect} entry=${f.entry} export=${f.export.len()}:${f.export} catches=${f.catches} lazy=${f.lazy_lands} wasm_c=${f.wasm_c} unwind=${f.unwind_exit} skip=${f.skip.len()}:${f.skip} file=${f.file.len()}:${f.file} var=[")
   write_ints(b, f.var_params)
   b.write_str("] borrowed=${bools_text(f.borrowed)} rv=${f.ret_view}\n")
   b.write_str("results")
@@ -690,7 +690,7 @@ fn encode_func(m: Module, f: Func) -> Option[Bytes] {
   e.str(f.name)
   e.types(m, f.results)
   e.ints(f.var_params)
-  e.uv((if f.indirect { 1 } else { 0 }) + (if f.entry { 2 } else { 0 }) + (if f.catches { 4 } else { 0 }) + (if f.reader { 8 } else { 0 }) + (if f.lazy_lands { 16 } else { 0 }))
+  e.uv((if f.indirect { 1 } else { 0 }) + (if f.entry { 2 } else { 0 }) + (if f.catches { 4 } else { 0 }) + (if f.reader { 8 } else { 0 }) + (if f.lazy_lands { 16 } else { 0 }) + (if f.wasm_c { 32 } else { 0 }))
   e.sv(f.unwind_exit)
   e.types(m, f.captures)
   e.uv(f.cap_borrowed.len())
@@ -946,6 +946,7 @@ fn decode_func_at(m: Module, d: Bytes, ops: Map[Str, Op], head_only: Bool) -> Op
   f.catches = fl & 4 != 0
   f.lazy_lands = fl & 16 != 0
   f.reader = fl & 8 != 0
+  f.wasm_c = fl & 32 != 0
   f.unwind_exit = r.sv()
   f.captures = r.types()
   let ncb = r.uv()

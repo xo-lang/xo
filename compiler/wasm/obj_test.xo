@@ -1,0 +1,208 @@
+// Tests of the C object linker (obj.xo, decision 0759).
+
+// C2_OBJ is the object clang writes for this C (Apple clang 21,
+// `clang --target=wasm32-wasip1 -O2 -c c2.c`): a call, a static, a
+// constant, a function pointer and a callback into Xo.
+//
+//   static int counter;
+//   const char msg[] = "hi";
+//   extern int xo_cb(int);
+//   static int twice(int x) { return 2 * x; }
+//   int (*fp)(int) = twice;
+//   __attribute__((noinline)) int helper(int a) { counter++; return a + msg[0]; }
+//   int add(int a, int b) { return helper(a) + b + fp(b) + xo_cb(counter); }
+const C2_OBJ: Str =
+  "0061736d01000000018c808080000260017f017f60027f7f017f02c6808080000303656e760f5f5f6c696e6561725f6d" +
+  "656d6f727902000103656e76195f5f696e6469726563745f66756e6374696f6e5f7461626c650170000103656e760578" +
+  "6f5f6362000003848080800003000001098780808000010041010b01010c8180808000030adc80808000030700200041" +
+  "01740b1d00410041002802888080800041016a36028880808000200041e8006a0b3400200010828080800020016a2001" +
+  "41002802848080800011808080800080808080006a4100280288808080001080808080006a0b0b9b8080800003004100" +
+  "0b036869000041040b04010000000041080b040000000000fe80808000076c696e6b696e670208c08080800008000201" +
+  "0574776963650004020668656c706572010207636f756e74657202000400040303616464010402667001000405900100" +
+  "0010000104036d736700000305a980808000030b2e726f646174612e6d73670000082e646174612e667002000c2e6273" +
+  "732e636f756e746572020000a9808080000a72656c6f632e434f4445050803110200031b0200002c01033a0400064000" +
+  "144505034f02000055060090808080000a72656c6f632e444154410601020e0000bf808080000970726f647563657273" +
+  "010c70726f6365737365642d6279010b4170706c6520636c616e671932312e302e302028636c616e672d323130302e34" +
+  "2e312e31290094818080000f7461726765745f6665617475726573082b0b62756c6b2d6d656d6f72792b0f62756c6b2d" +
+  "6d656d6f72792d6f70742b1663616c6c2d696e6469726563742d6f7665726c6f6e672b0a6d756c746976616c75652b0f" +
+  "6d757461626c652d676c6f62616c732b136e6f6e7472617070696e672d6670746f696e742b0f7265666572656e63652d" +
+  "74797065732b087369676e2d657874"
+
+// C3_OBJ: a function with a frame (it names __stack_pointer), from
+//
+//   extern int xo_cb(int);
+//   static int sum(const int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }
+//   __attribute__((noinline)) static void fill(volatile int *p, int n) { for (int i = 0; i < n; i++) p[i] = i; }
+//   int framed(int n) { int buf[64]; fill(buf, 64); return sum(buf, n < 64 ? n : 64) + xo_cb(n); }
+//
+// Linked with c2 under C2_WAT's main changed to exit with add(5, 7) -
+// framed(10), wasmtime exits 76 (231 - 155), 2026-11-23.
+const C3_OBJ: Str =
+  "0061736d01000000018a808080000260017f017f60017f0002bb808080000303656e760f5f5f6c696e6561725f6d656d" +
+  "6f727902000003656e760f5f5f737461636b5f706f696e746572037f0103656e7605786f5f6362000003838080800002" +
+  "00010af78280800002f10101067f2380808080004180026b220124808080800020011082808080000240024020004101" +
+  "4e0d00410021020c010b200041c000200041c000481b2203410371210402400240200041044e0d004100210541002102" +
+  "0c010b200341fc0071210641002105200121034100210203402003410c6a280200200341086a280200200341046a2802" +
+  "00200328020020026a6a6a6a2102200341106a21032006200541046a2205470d000b0b2004450d00200120054102746a" +
+  "21030340200328020020026a2102200341046a21032004417f6a22040d000b0b2000108080808000210320014180026a" +
+  "248080808000200320026a0b810101017f41002101034020002001360200200041046a200141016a360200200041086a" +
+  "200141026a3602002000410c6a200141036a360200200041106a200141046a360200200041146a200141056a36020020" +
+  "0041186a200141066a3602002000411c6a200141076a360200200041206a2100200141086a220141c000470d000b0b00" +
+  "a880808000076c696e6b696e670208998080800004000401066672616d65640210000002020466696c6c001000009e80" +
+  "8080000a72656c6f632e434f44450305070701071301001b0200db010307e9010100bf808080000970726f6475636572" +
+  "73010c70726f6365737365642d6279010b4170706c6520636c616e671932312e302e302028636c616e672d323130302e" +
+  "342e312e31290094818080000f7461726765745f6665617475726573082b0b62756c6b2d6d656d6f72792b0f62756c6b" +
+  "2d6d656d6f72792d6f70742b1663616c6c2d696e6469726563742d6f7665726c6f6e672b0a6d756c746976616c75652b" +
+  "0f6d757461626c652d676c6f62616c732b136e6f6e7472617070696e672d6670746f696e742b0f7265666572656e6365" +
+  "2d74797065732b087369676e2d657874"
+
+// C4_OBJ: a call to a C function another object defines, from
+//
+//   extern int helper(int);
+//   int calls_helper(int x) { return helper(x) + 1; }
+const C4_OBJ: Str =
+  "0061736d010000000186808080000160017f017f02a5808080000203656e760f5f5f6c696e6561725f6d656d6f727902" +
+  "000003656e760668656c706572000003828080800001000a8f80808000010d00200010808080800041016a0b00a38080" +
+  "8000076c696e6b696e6702089480808000020004010c63616c6c735f68656c7065720010000090808080000a72656c6f" +
+  "632e434f4445030100060100bf808080000970726f647563657273010c70726f6365737365642d6279010b4170706c65" +
+  "20636c616e671932312e302e302028636c616e672d323130302e342e312e31290094818080000f7461726765745f6665" +
+  "617475726573082b0b62756c6b2d6d656d6f72792b0f62756c6b2d6d656d6f72792d6f70742b1663616c6c2d696e6469" +
+  "726563742d6f7665726c6f6e672b0a6d756c746976616c75652b0f6d757461626c652d676c6f62616c732b136e6f6e74" +
+  "72617070696e672d6670746f696e742b0f7265666572656e63652d74797065732b087369676e2d657874"
+
+// add(5, 7) is helper(5) + 7 + twice(7) + xo_cb(1) = 109 + 7 + 14 + 101
+const C2_WAT: Str = "(module\n" +
+  "  (import \"wasi_snapshot_preview1\" \"proc_exit\" (func $proc_exit (param i32)))\n" +
+  "  (func $xo_cb (param i32) (result i32)\n    local.get 0\n    i32.const 100\n    i32.add\n  )\n" +
+  "  (func $main (export \"_start\")\n    i32.const 5\n    i32.const 7\n    call $add\n    call $proc_exit\n  )\n" +
+  "  (table 0 funcref)\n" +
+  "  (memory (export \"memory\") 1)\n" +
+  "  (global $hp (mut i32) (i32.const 4096))\n" +
+  "  (data (i32.const 2048) \"xo\")\n" +
+  ")\n"
+
+fn unhex(h: Str) -> Bytes {
+  var bb = BytesBuilder.with_capacity(h.len() / 2)
+  let b = h.bytes()
+  var i = 0
+  while i + 1 < b.len() {
+    bb.write_byte(UInt8(hex_val(Int(b[i])) * 16 + hex_val(Int(b[i + 1]))))
+    i += 2
+  }
+  bb.freeze()
+}
+
+fn linked(wat: Str, objs: List[(Str, Bytes)]) -> Asm {
+  var a = Asm{}
+  a.tokenize(wat.bytes())
+  a.parse_module()
+  a.link_objs(objs, C_STACK)
+  a
+}
+
+/// Whether xs holds ys at some position.
+fn has_run(xs: List[Int], ys: List[Int]) -> Bool {
+  var i = 0
+  while i + ys.len() <= xs.len() {
+    if xs[i..i + ys.len()] == ys {
+      return true
+    }
+    i += 1
+  }
+  false
+}
+
+fn uleb5(v: Int) -> List[Int] {
+  var out = [0, 0, 0, 0, 0]
+  put_uleb5(out, 0, v)
+  out
+}
+
+test "a C object's functions, data, stack and table merge into the module" {
+  var a = linked(C2_WAT, [("c2.o", unhex(C2_OBJ))])
+  expect(a.err) == ""
+  let add = a.func_at.get("$add") ?? -1
+  let helper = a.func_at.get("$helper") ?? -1
+  let cb = a.func_at.get("$xo_cb") ?? -1
+  expect(add > 0 && helper > 0 && cb > 0) == true
+  // the static function is the object's own, its address in the table
+  expect(a.func_at.contains("$c0.twice")) == true
+  expect(a.elems) == ["$c0.twice"]
+  expect(a.table_size) == 1
+  // the calls in add name the final indices
+  let body = a.obj_body(add)
+  expect(a.err) == ""
+  expect(has_run(body, [0x10] + uleb5(helper))) == true
+  expect(has_run(body, [0x10] + uleb5(cb))) == true
+  // C's data sits above the heap start Xo had, then the stack, then the heap
+  // (c2's functions keep no frame, so it names no __stack_pointer)
+  expect(a.global_at.contains("$__stack_pointer")) == false
+  let top = a.globals[a.global_at.get("$hp") ?? 0].init
+  expect(top >= 4096 + C_STACK) == true
+  expect(top % 16) == 0
+  // fp's word holds twice's table slot, 0; msg is "hi"
+  var found = false
+  for d in a.datas {
+    if d.offset >= 4096 && has_run(d.bytes, [0x68, 0x69, 0]) {
+      found = true
+    }
+  }
+  expect(found) == true
+  let (bin, err) = assemble_with(C2_WAT, [("c2.o", unhex(C2_OBJ))], C_STACK)
+  expect(err) == ""
+  expect(bin.len() > 100) == true
+}
+
+test "a C function nothing defines, or one defined twice, fails the link" {
+  let nocb = C2_WAT.replace("(func $xo_cb (param i32) (result i32)\n    local.get 0\n    i32.const 100\n    i32.add\n  )\n", "")
+  let (_, e1) = assemble_with(nocb, [("c2.o", unhex(C2_OBJ))], C_STACK)
+  expect(e1) == "c2.o: undefined C function xo_cb"
+  let (_, e2) = assemble_with(C2_WAT, [("a.o", unhex(C2_OBJ)), ("b.o", unhex(C2_OBJ))], C_STACK)
+  expect(e2.contains("is defined in a.o and b.o")) == true
+  let (_, e3) = assemble_with(C2_WAT, [("x.o", "not wasm".bytes())], C_STACK)
+  expect(e3) == "x.o: not a WebAssembly object"
+}
+
+test "a C function named as an Xo function is renamed, and C's calls still reach C's" {
+  // the runtime has its own $strlen; libc's, in C, must not collide with it
+  let wat = C2_WAT.replace("  (table 0 funcref)\n", "  (func $helper (param i32) (result i32)\n    i32.const 0\n  )\n  (table 0 funcref)\n")
+  var a = linked(wat, [("c2.o", unhex(C2_OBJ))])
+  expect(a.err) == ""
+  let mine = a.func_at.get("$c0.helper") ?? -1
+  let xo = a.func_at.get("$helper") ?? -1
+  expect(mine > 0 && xo > 0 && mine != xo) == true
+  let body = a.obj_body(a.func_at.get("$add") ?? 0)
+  expect(has_run(body, [0x10] + uleb5(mine))) == true
+  let (_, err) = assemble_with(wat, [("c2.o", unhex(C2_OBJ))], C_STACK)
+  expect(err) == ""
+}
+
+test "a C call reaches the renamed C function when its object links before the definer's" {
+  // c4.o, linked first, calls helper, which c2.o defines and Xo has too:
+  // its call reached Xo's $helper (sqlite's free called the runtime's
+  // $free with the malloc shim's pointer, task #724)
+  let wat = C2_WAT.replace("  (table 0 funcref)\n", "  (func $helper (param i32) (result i32)\n    i32.const 0\n  )\n  (table 0 funcref)\n")
+  var a = linked(wat, [("c4.o", unhex(C4_OBJ)), ("c2.o", unhex(C2_OBJ))])
+  expect(a.err) == ""
+  let mine = a.func_at.get("$c1.helper") ?? -1
+  let xo = a.func_at.get("$helper") ?? -1
+  expect(mine > 0 && xo > 0 && mine != xo) == true
+  let body = a.obj_body(a.func_at.get("$calls_helper") ?? 0)
+  expect(a.err) == ""
+  expect(has_run(body, [0x10] + uleb5(mine))) == true
+  expect(has_run(body, [0x10] + uleb5(xo))) == false
+}
+
+test "a C function with a frame gets the linker's stack pointer, at the top of the C stack" {
+  var a = linked(C2_WAT, [("c2.o", unhex(C2_OBJ)), ("c3.o", unhex(C3_OBJ))])
+  expect(a.err) == ""
+  let sp = a.global_at.get("$__stack_pointer") ?? -1
+  expect(sp >= 0) == true
+  expect(a.globals[sp].mutable) == true
+  // the heap starts where the stack's top is
+  expect(a.globals[sp].init) == a.globals[a.global_at.get("$hp") ?? 0].init
+  // framed's prologue reads the global by its final index
+  let body = a.obj_body(a.func_at.get("$framed") ?? 0)
+  expect(a.err) == ""
+  expect(has_run(body, [0x23] + uleb5(sp))) == true
+}
