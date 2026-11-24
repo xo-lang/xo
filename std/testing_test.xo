@@ -3,6 +3,8 @@
 // moves only when told, FakeEnv, FakeStdio and FakeProc record what code
 // did with them.
 
+use std/task
+
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
   os.fs.write("a/x.txt", b"hello") ?? e => fault("${e}")
@@ -227,4 +229,147 @@ test "Gen draws a hand built input in its ranges" for g: Gen {
   same(g.str(0) == "", "g.str(0)")
   same(["a", "b"].contains(g.pick(["a", "b"])) == true, "['a', 'b'].contains(g.pick(['a', 'b']))")
   same(g.chance(0) == true, "g.chance(0)")
+}
+
+// std/task's map_concurrent, Semaphore and Once as a property test
+// (decision 0764 stage E; was internal/stdtest TestTaskFuzz; here because
+// std/testing imports std/task, so a std/task test of Gen would cycle). Each case
+// is map_concurrent over 0 to 40 items (an Int, a fail flag, a spin
+// count) with a limit of 1 to 45, a Semaphore of 1 to 8 permits that 1 to
+// 40 concurrent callers go through, a Once that 1 to 40 callers get, or a
+// limit or permit count of 0 or below. The model: each item's result is
+// its own work in input order (Ok(mix(x)) or Err(x / 2 + 7)), never more
+// than the limit in flight, a Once runs f exactly once and every caller
+// sees its result, and a bad count faults with its message. x is from the
+// hostile dictionary in a quarter of the items.
+
+fn tk_mix(x: Int) -> Int { (x % 1000003) * 2654435761 % 1000003 }
+
+/// An item's work: spin, then Err(x / 2 + 7) when it fails, else Ok(mix(x)).
+fn tk_work(x: Int, fail: Bool, spin: Int) -> Int ! Int {
+  var acc = 0
+  for k in 0..spin {
+    acc += k
+  }
+  if fail {
+    return Err(x / 2 + 7 + acc * 0)
+  }
+  tk_mix(x) + acc * 0
+}
+
+fn tk_want(x: Int, fail: Bool) -> (Bool, Int) {
+  if fail { (false, x / 2 + 7) } else { (true, tk_mix(x)) }
+}
+
+fn tk_flat(rs: List[Result[Int, Int]]) -> List[(Bool, Int)] {
+  var out: List[(Bool, Int)] = []
+  for r in rs {
+    match r {
+      Ok(v) => out.push((true, v))
+      Err(e) => out.push((false, e))
+    }
+  }
+  out
+}
+
+/// A case's results, the most items in flight at once, and how many times
+/// a Once ran f.
+fn tk_run(kind: Int, limit: Int, items: List[(Int, Bool, Int)]) -> (List[(Bool, Int)], Int, Int) {
+  let live = Mutex[(Int, Int)].new((0, 0))
+  let runs = Mutex[Int].new(0)
+  let all = items.len().max(1)
+  var rs: List[Result[Int, Int]] = []
+  if kind == 0 {
+    rs = task.map_concurrent(items, limit, fn(it: (Int, Bool, Int)) -> Int ! Int {
+      live.with(fn(var p: (Int, Int)) { p = (p.0 + 1, p.1.max(p.0 + 1)) })
+      defer live.with(fn(var p: (Int, Int)) { p = (p.0 - 1, p.1) })
+      tk_work(it.0, it.1, it.2)
+    })
+  } else if kind == 1 {
+    let sem = task.semaphore(limit)
+    rs = task.map_concurrent(items, all, fn(it: (Int, Bool, Int)) -> Int ! Int {
+      sem.with(fn() -> Int ! Int {
+        live.with(fn(var p: (Int, Int)) { p = (p.0 + 1, p.1.max(p.0 + 1)) })
+        defer live.with(fn(var p: (Int, Int)) { p = (p.0 - 1, p.1) })
+        tk_work(it.0, it.1, it.2)
+      })
+    })
+  } else {
+    let o: task.Once[Int, Int] = task.once()
+    let first = items[0]
+    rs = task.map_concurrent(items, all, fn(it: (Int, Bool, Int)) -> Int ! Int {
+      o.get(fn() -> Int ! Int {
+        runs.with(fn(var n: Int) { n += 1 })
+        tk_work(first.0, first.1, it.2)
+      })
+    })
+  }
+  (tk_flat(rs), live.with_read(fn(p: (Int, Int)) -> Int { p.1 }), runs.with_read(fn(n: Int) -> Int { n }))
+}
+
+/// The fault a limit or permit count of n raises, caught by isolate.
+fn tk_fault(kind: Int, n: Int) -> Str {
+  let r = task.isolate(fn() -> Int ! Never {
+    if kind == 3 {
+      let _ = task.map_concurrent([1], n, fn(x: Int) -> Int ! Never { x })
+    } else {
+      let _ = task.semaphore(n)
+    }
+    0
+  })
+  match r {
+    Err(task.Isolated.Faulted(f)) => f.msg
+    _ => "no fault"
+  }
+}
+
+fn tk_items(g: Gen, n: Int) -> List[(Int, Bool, Int)] {
+  var its: List[(Int, Bool, Int)] = []
+  for _ in 0..n {
+    let x = if g.chance(4) { g.pick(hostile_ints()) } else { g.int_in(-1000000, 1000000) }
+    its.push((x, g.chance(4), g.pick([0, 0, 10, 200, 2000])))
+  }
+  its
+}
+
+// a limit or permit count of 0 or below: a small one or a hostile
+// negative (the most negative Int among them)
+fn tk_bad(g: Gen) -> Int {
+  if g.bool() {
+    var neg: List[Int] = []
+    for v in hostile_ints() {
+      if v <= 0 {
+        neg.push(v)
+      }
+    }
+    return g.pick(neg)
+  }
+  -g.int_in(0, 4)
+}
+
+test "std/task's map_concurrent, Semaphore and Once give each item's result within their limits" for g: Gen {
+  let k = g.int_in(0, 19)
+  if k >= 18 {
+    let kind = if k == 18 { 3 } else { 4 }
+    let n = tk_bad(g)
+    let want = if kind == 3 { "map_concurrent needs a positive limit, got ${n}" } else { "a semaphore needs at least one permit, got ${n}" }
+    let got = tk_fault(kind, n)
+    same(got == want, "kind ${kind} ${n}: fault ${got.quote()}, want ${want.quote()}")
+    return
+  }
+  let kind = if k < 9 { 0 } else if k < 14 { 1 } else { 2 }
+  let items = tk_items(g, if kind == 0 { g.int_in(0, 40) } else { g.int_in(1, 40) })
+  let limit = if kind == 0 { if g.chance(4) { 1 } else { g.int_in(1, 45) } } else if kind == 1 { g.int_in(1, 8) } else { 0 }
+  var want: List[(Bool, Int)] = []
+  for it in items {
+    want.push(if kind == 2 { tk_want(items[0].0, items[0].1) } else { tk_want(it.0, it.1) })
+  }
+  let (got, most, runs) = tk_run(kind, limit, items)
+  let at = "kind ${kind} limit ${limit} items ${items.debug()}"
+  same(got == want, "${at}: ${got.debug()}, want ${want.debug()}")
+  if kind < 2 {
+    same(most <= limit, "${at}: ${most} in flight")
+  } else {
+    same(runs == 1, "${at}: f ran ${runs} times")
+  }
 }

@@ -259,6 +259,15 @@ long, with hostile values, and keeps what fails.
   generator; regionfuzz_test.go (302 lines) is removed and its corpus
   frozen. Two planted model bugs (no quiet bit, i32's sign at the wrong
   bit) failed it at cases 2734 and 8.
+
+  Stage E, task (2026-11-24, task #816): std/testing_test.xo's target
+  (std/testing imports std/task, so a std/task test of Gen would cycle)
+  runs map_concurrent, a Semaphore, a Once or a bad limit over
+  taskfuzz's generator against a model: each item's own result in input
+  order, never more than the limit in flight, f run once, the fault
+  message. taskfuzz_test.go (305 lines) is removed and its corpus
+  frozen. Two planted model bugs (Err(x / 2 + 8), a Once caller's own
+  item) failed it at cases 1 and 7.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -297,7 +306,7 @@ counts in its own row above):
 | regionfuzz | 290 | Xo | byte reads via std/binary | E (done) |
 | safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
 | ssefuzz | 441 | Xo | a model of the event stream rules | E |
-| taskfuzz | 305 | Xo | a scheduler model | E |
+| taskfuzz | 305 | Xo | a scheduler model | E (done) |
 | timefuzz | 346 | Xo | calendar arithmetic model | E |
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
 | tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E |
