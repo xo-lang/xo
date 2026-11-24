@@ -450,3 +450,24 @@ test "an IPv4-mapped template address is written as its IPv4 one, as Go 1.27.4 (
   let q = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "x"}, ip_addresses: [ip]}, k).or_fault("request")
   expect(q.ip_addresses.map(fn(a) { a.display() })) == ["1.2.3.4"]
 }
+
+// task #874 (x509 scaling): asn1.enc wrote a 3 byte length for every body
+// of 65,536 bytes or more, so a body of 2^24 or more lost its top byte and
+// create_certificate failed with "x509: malformed algorithm identifier";
+// Go's encoding/asn1 writes the length in the fewest bytes that hold it
+test "a certificate over 16 MiB is written with a 4 byte DER length and parses, as Go's encoding/asn1" uses (rand, clock) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.EcdsaP256).or_fault("key")
+  let now = os.clock.now()
+  var names: List[Str] = []
+  for i in 0..900000 {
+    names.push("h${i}.example.com")
+  }
+  let t = x509.Template{serial: b"\x07", subject: x509.Name{common_name: "wide"}, not_before: now - 1h, not_after: now + 24h, dns_names: names, is_ca: true, basic_constraints_valid: true, key_usage: [x509.KeyUsage.CertSign]}
+  let c = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("create")
+  expect(c.raw[1]) == UInt8(0x84)
+  expect(c.raw.len() > 16777216) == true
+  let back = x509.parse(c.raw).or_fault("parse")
+  expect(back.dns_names.len()) == 900000
+  expect(back.dns_names[899999]) == "h899999.example.com"
+  back.check_signature_from(back).or_fault("signature")
+}
