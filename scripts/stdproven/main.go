@@ -80,7 +80,7 @@ func (h harness) module() string {
 // none has no fuzz evidence to run (decision 0461: a parser of untrusted
 // input gets a harness first, its Solid requirement).
 var harnesses = map[string][]harness{
-	"compress":     {{"TestCompressFuzz", "XO_COMPRESSFUZZ"}, {"TestLzwFuzz", "XO_LZWFUZZ"}},
+	"compress":     {{"TestCompressFuzz", "XO_COMPRESSFUZZ"}, {"std/testing_test.xo", ""}},
 	"crypto":       {{"TestRsaFuzz", "XO_RSAFUZZ"}},
 	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"TestHttpproxyFuzz", "XO_HTTPPROXYFUZZ"}},

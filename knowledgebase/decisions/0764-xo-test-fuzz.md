@@ -557,6 +557,17 @@ long, with hostile values, and keeps what fails.
   sums and Go's Write on each hash restored to the state; each update
   from the split is checked against the sum. Planted bugs (the 128 bit prime's shift one short, FNV-1a's 64 bit step on 7 bit bytes, a 128 bit state read as 7 bit bytes, FNV-1's 32 bit step adding the byte, FNV-1's 128 bit step or-ing it, the high product's input losing its top bit) failed it at case 1 of 3,000 each.
   fnvfuzz_test.go (283 lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, lzw (2026-11-24, task #816): the property test is in
+  std/testing_test.xo, since std/testing uses std/compress through
+  std/http (a std/compress test of Gen would cycle). It ports the
+  harness's generator (an order, a literal width with Go's range errors,
+  data up to 9,000 bytes that fills and resets the code table, a byte too
+  large, half the time the first past the width; the stream unchanged, cut, a bit flipped, bytes after the end
+  code, or random; one case in 40 a hostile width or depth) and asks
+  internal/goref/lzw (new) for Go's encoding and decoding; a stream that
+  decodes is checked with max_size one byte short. Planted bugs (the MSB and the LSB encoders' table reset one code early, a byte one past the width accepted, the decoder's KwKwK code refused, the code width stopping at 11 bits, max_size one byte over) failed it at cases 112, 54, 32, 2, 8 and 2 of 3,000.
+  lzwfuzz_test.go (335 lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -635,7 +646,7 @@ counts in its own row above):
 | jsonfuzz | 737 | Go ref | Go package encoding/base64, encoding/json | F |
 | jsonrpcfuzz | 336 | Go ref | oracle program jsonrpcoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | jwtfuzz | 32 | Go ref | oracle program jwtoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| lzwfuzz | 335 | Go ref | Go package compress/lzw | F |
+| lzwfuzz | 335 | Go ref | Go package compress/lzw | F (done) |
 | mailfuzz | 430 | Go ref | Go package net/mail | F |
 | mimefuzz | 332 | Go ref | Go package mime, net/http | F |
 | multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
