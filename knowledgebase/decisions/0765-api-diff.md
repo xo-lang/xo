@@ -70,6 +70,15 @@ revision against the work tree for `xo test --since`.
    classification (82 modules with real changes since their evidence on
    06c3521b21) with api-diff and list each module where the two
    disagree, with the reason, in the task's note.
+   Result (task #828, 2026-11-23): of the 309 (module, evidence commit)
+   rows, api-diff exits 0 on 72, 1 on 111 and 2 on 126, with no false
+   alarm (every exit 1 or 2 row changes the module's own files). Every
+   exit 0 row changes only std/native/llrt files, which codeLines
+   charges to every module whose closure holds them and api-diff reads
+   for none. 7 modules disagree: tls, udp and pty (their own llrt code,
+   so api-diff misses it) and gif, mail, otp and otlp (llrt code of a
+   used module, so codeLines charges them for it). Step 4a waits on an
+   owner for each llrt file that both tools read.
 
 Built with one addition (2026-11-23): std's export rule (the checker's
 exports_all). A std module std/merged.txt does not list (decision 0588)
