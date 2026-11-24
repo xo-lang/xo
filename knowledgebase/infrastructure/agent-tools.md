@@ -2246,6 +2246,11 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     its tool (xwhook.sh xw_task_bind, xw_task_of, xw_task_mark; tested
     by xwhook_test.sh and pushq_prelane_test.sh). Agents call only `xw
     task ack` and `xw task block` (and `done` for a task with no push).
+    A block on the owner names its open owner ask (#915, workstream
+    96c0c3b): `xw task block ID --ask N REASON`, or `--ask new` to file
+    one from the reason; a reason naming the owner without --ask is
+    refused. No task-blocked alert while the ask is open; `xw digest`
+    lists it first under "Waiting on the owner". Last verified: 2026-11-24.
   - ccguard refuses a status-only command (a `--status` of heavy.sh,
     pushq.sh or offload-gate.sh, `xw status|jobs|sessions`, tail, cat or
     head of a .log, .out, .output or .result file) repeated within 10
