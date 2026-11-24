@@ -113,7 +113,12 @@ users do) and the website's documentation in the same change.
   usego step are gone. What still reads a module's go_path or the
   checker's gobind_dir (goany.xo's XO1107, the ssa guards, the Go
   backend's gen) is never set now and is removed with the Go backend at
-  stage 4 (task #821).
+  stage 4 (task #821). scripts/stdproven no longer sends a module whose
+  source or stress program has a `use go` line to the Go backend (#152's
+  goOnly path under decision 0248): every backend refuses `use go` with
+  XO1108, so only std/go is Go-only; TestGoOnlyModule checks the XO1108
+  refusal (it expected the native XO1201 and failed on main from
+  0409e45836 with a bin/xo present, 2026-11-24).
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

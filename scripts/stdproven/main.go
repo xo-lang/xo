@@ -1895,38 +1895,21 @@ func defaultBackends(goarch string) string {
 }
 
 // goOnly reports whether module's evidence builds only with the Go
-// backend: module is std/go (the `use go` interop module) or its source or
-// stress program imports a Go package (`use go "..."`), which the native
-// backends refuse (decision 0248; #152, lead 2026-11-18: the runner builds
-// such a module's stress and fuzz evidence with the Go backend rather than
-// lowering 0616's bar). root is the repository root.
-func goOnly(root, module string) bool {
-	if module == "go" {
-		return true
-	}
-	files := []string{filepath.Join(root, "std", module+".xo"), filepath.Join(root, "std", "native", module+".xo")}
-	if ms, _ := filepath.Glob(filepath.Join(root, "std", "evidence", module, "stress", "*.xo")); len(ms) > 0 {
-		files = append(files, ms...)
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "use go \"") {
-				return true
-			}
-		}
-	}
-	return false
+// backend: module is std/go, the declarations of the Go interop boundary
+// (decision 0041). A module or stress program that imports a Go package
+// (`use go "..."`) was one too (decision 0248; #152) until `use go` was
+// removed (decision 0746 stage 2, task #820): every backend refuses it
+// with XO1108, so such a module's evidence cannot build at all and is no
+// longer sent to the Go backend.
+func goOnly(module string) bool {
+	return module == "go"
 }
 
 // moduleBackends is the backends a fuzz or stress run of module takes when
 // -backends is not given: "go" for a goOnly module, else the host's native
 // backend and llvm.
 func moduleBackends(root, module, goarch string) string {
-	if goOnly(root, module) {
+	if goOnly(module) {
 		return "go"
 	}
 	return defaultBackends(goarch)

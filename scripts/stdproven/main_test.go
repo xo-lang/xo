@@ -747,11 +747,13 @@ func TestCheckFailureNamesModuleAndTrap(t *testing.T) {
 	}
 }
 
-// TestGoOnlyModule: a planted module whose source imports a Go package
-// builds its evidence with the Go backend (#152), and a native module and
-// a module whose stress program alone imports Go are told apart. With a
-// built bin/xo it also checks the planted program is one the native
-// backend refuses.
+// TestGoOnlyModule: std/go alone builds its evidence with the Go backend
+// (decision 0041); a module or a stress program that imports a Go package
+// is no longer sent there (#152's path, removed with `use go` by decision
+// 0746 stage 2, task #820). With a built bin/xo it also checks every
+// backend refuses `use go` with XO1108, the premise of the removal (the
+// test expected the native backend's XO1201 before, and failed on main
+// from 9c0a7b6879).
 func TestGoOnlyModule(t *testing.T) {
 	root := t.TempDir()
 	write := func(p, text string) {
@@ -764,16 +766,14 @@ func TestGoOnlyModule(t *testing.T) {
 		}
 	}
 	write("std/plantgo.xo", "// planted\nuse go \"strings\"\n\npub fn index(s: Str, sub: Str) -> Int { strings.index(s, sub) }\n")
-	write("std/plainmod.xo", "// use go \"strings\" in a comment is not an import\npub fn one() -> Int { 1 }\n")
 	write("std/stressgo.xo", "pub fn one() -> Int { 1 }\n")
 	write("std/evidence/stressgo/stress/main.xo", "use go \"strconv\"\n\nfn main(os: Os) { os.stdio.println(strconv.itoa(1)) }\n")
 	for _, c := range []struct {
 		module, want string
 	}{
-		{"plantgo", "go"},
 		{"go", "go"},
-		{"stressgo", "go"},
-		{"plainmod", "arm64,llvm"},
+		{"plantgo", "arm64,llvm"},
+		{"stressgo", "arm64,llvm"},
 		{"missing", "arm64,llvm"},
 	} {
 		if got := moduleBackends(root, c.module, "arm64"); got != c.want {
@@ -788,16 +788,18 @@ func TestGoOnlyModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(xo); err != nil {
-		t.Skip("no bin/xo: the native refusal is not checked")
+		t.Skip("no bin/xo: the refusal of use go is not checked")
 	}
 	prog := filepath.Join(root, "prog")
 	if err := os.MkdirAll(prog, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write("prog/main.xo", "use go \"strings\"\n\nfn main(os: Os) { os.stdio.println(\"${strings.index(\"abc\", \"c\")}\") }\n")
-	out, err := exec.Command(xo, "build", "--backend="+nativeBackend(runtime.GOARCH), "-o", filepath.Join(root, "p"), prog).CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "XO1201") {
-		t.Fatalf("the native backend did not refuse a `use go` program with XO1201 (err %v); goOnly's premise (decision 0248) no longer holds:\n%s", err, out)
+	for _, be := range []string{nativeBackend(runtime.GOARCH), "llvm"} {
+		out, err := exec.Command(xo, "build", "--backend="+be, "-o", filepath.Join(root, "p-"+be), prog).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "XO1108") {
+			t.Errorf("--backend=%s did not refuse a `use go` program with XO1108 (err %v); goOnly's premise (decision 0746 stage 2) no longer holds:\n%s", be, err, out)
+		}
 	}
 }
 
