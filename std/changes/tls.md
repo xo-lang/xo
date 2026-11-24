@@ -1,5 +1,20 @@
 # std/tls changes
 
+## 2026-11-24: fix: an ECH client with max_version TLS 1.2 gives Go's text (b103)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b103 (task #871)
+- Go reference: Go 1.26.11 crypto/tls handshake_client.go (makeClientHello: supportedVersions before the ECH checks), common.go (supportedVersions drops versions below TLS 1.3 for an ECH client)
+- Test: std/tls_test.xo "an ECH client's version limits give Go's makeClientHello texts (b103)", failing before
+- Shipped in: not yet released
+
+A client with an ECH config list and a max_version below TLS 1.3 now
+fails with Go's "tls: no supported versions satisfy MinVersion and
+MaxVersion" instead of "MaxVersion must be >= VersionTLS13 ...", a text
+Go's client cannot reach. A min_version below TLS 1.3 keeps Go's
+"MinVersion must be ..." text.
+
 ## 2026-11-24: fix: the server reads ClientHello records as Go (b102)
 
 - Kind: fix

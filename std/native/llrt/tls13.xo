@@ -801,7 +801,8 @@ fn with_psk(c: Client, head: Bytes, exts0: List[Bytes], prefix: Bytes) -> Bytes 
 /// outer; false, the connection failed, when there is none to use.
 fn ech_setup(var c: Client, list: Bytes) -> Bool {
   if c.conf.no13 {
-    fail(c, -1, "tls: MaxVersion must be >= VersionTLS13 if EncryptedClientHelloConfigList is populated")
+    // Go's supportedVersions with ECH: TLS 1.3 alone (task #871 b103)
+    fail(c, -1, "tls: no supported versions satisfy MinVersion and MaxVersion")
     return false
   }
   let (cfgs, e) = tlsech.parse_list(list)

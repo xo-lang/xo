@@ -155,3 +155,21 @@ test "the server reads ClientHello records as Go's readRecordOrCCS (b102)" uses 
   // an SSLv2 ClientHello
   expect(probe(Bytes.from_hex("802e010301001500000010") ?? b"")) == "tls: unsupported SSLv2 handshake received | alert 70"
 }
+
+test "an ECH client's version limits give Go's makeClientHello texts (b103)" uses net {
+  let cfg = Bytes.from_hex("fe0d003d0100200020db0ed69a6cbe1386ed32d93caf2b74ec954b44827cc38bfd2c524acb2afb1462000400010001200e7075626c69632e6578616d706c650000") ?? b""
+  let list = Bytes.from_list([UInt8(0), UInt8(cfg.len())]) + cfg
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  var got: List[Str] = []
+  for (min, max) in [(0, VERSION_TLS12), (VERSION_TLS12, 0)] {
+    let c = os.net.dial(l.addr()).or_fault("dial")
+    got.push(match client_config(c, ClientConfig{server_name: "secret.example", encrypted_client_hello_config_list: Some(list), min_version: min, max_version: max}) {
+      Ok(_) => "ok"
+      Err(e) => "${e}"
+    })
+  }
+  l.close()
+  // Go 1.26.11: with ECH a client offers TLS 1.3 alone, so a max of 1.2
+  // leaves no version (its MaxVersion text cannot be reached)
+  expect(got) == ["tls: no supported versions satisfy MinVersion and MaxVersion", "tls: MinVersion must be >= VersionTLS13 if EncryptedClientHelloConfigList is populated"]
+}

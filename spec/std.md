@@ -7261,8 +7261,9 @@ fn pg_tls(os: Os, addr: Str, host: Str) -> tls.TlsConn ! Error uses net.dial {
   (DHKEM P-256, P-384, P-521, X25519; HPKE through std/hpke's
   algorithms) and suite it supports, sends the real hello encrypted in
   an outer hello named for the config's public name, and offers TLS 1.3
-  alone; a malformed list is Go's "tls: malformed ECHConfigList", and a
-  min_version or max_version that rules out TLS 1.3 Go's
+  alone; a malformed list is Go's "tls: malformed ECHConfigList", a
+  max_version below TLS 1.3 Go's "tls: no supported versions satisfy
+  MinVersion and MaxVersion", and a min_version below it Go's
   "MinVersion must be >= VersionTLS13 if EncryptedClientHelloConfigList
   is populated". A server accepts it with a key of
   `encrypted_client_hello_keys` (or `get_encrypted_client_hello_keys`'s)
