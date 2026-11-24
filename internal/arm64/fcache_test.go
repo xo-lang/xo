@@ -1011,6 +1011,28 @@ func TestFrontCacheEntryDoesNotReplay(t *testing.T) {
 	}
 }
 
+// chkautoSlow: goldens TestModuleCheckAuto builds only under
+// XO_SELFHOST_TIER=full or XO_CHKCACHE_SLOW=1 (scripts/gate.sh sets it
+// when the branch changes std/sqlite, the compiler's C build and link
+// code or the module check cache: chkcache_slow_files). native_sqlite
+// took 137 of the test's 139 s alone on host 1 (cc on sqlite3.c in each
+// of its builds, outside the cache the test checks; lead, 2026-11-24,
+// task #854).
+var chkautoSlow = map[string]bool{"native_sqlite": true}
+
+// chkautoSampled: whether TestModuleCheckAuto builds the golden NAME, the
+// I-th of goldenDirs: every golden under the full tier, else every 8th
+// and the fixed cases, a slow golden only when SLOW is "1".
+func chkautoSampled(i int, name string, fixed map[string]bool, tier, slow string) bool {
+	if tier == "full" {
+		return true
+	}
+	if chkautoSlow[name] && slow != "1" {
+		return false
+	}
+	return i%8 == 0 || fixed[name]
+}
+
 // TestModuleCheckAuto: XO_CHK_CACHE=auto skips a module's check only when
 // every body of it has a front end cache entry, so no pass misses a body
 // built from source (gotchas/module-check-cache-skips-whole-program-
@@ -1054,9 +1076,11 @@ func TestModuleCheckAuto(t *testing.T) {
 	// (grpc_health_watch, #557)
 	fixed := map[string]bool{"grpc_calls": true, "tls_errors": true, "websocket": true, "grpc_health_watch": true}
 	for i, d := range goldenDirs(t) {
-		if _, err := os.Stat(filepath.Join(d, "main.xo")); err == nil && (os.Getenv("XO_SELFHOST_TIER") == "full" || i%8 == 0 || fixed[filepath.Base(d)]) {
+		if _, err := os.Stat(filepath.Join(d, "main.xo")); err == nil && chkautoSampled(i, filepath.Base(d), fixed, os.Getenv("XO_SELFHOST_TIER"), os.Getenv("XO_CHKCACHE_SLOW")) {
 			dirs = append(dirs, d)
 			delete(fixed, filepath.Base(d))
+		} else if chkautoSlow[filepath.Base(d)] {
+			t.Logf("%s: left to XO_SELFHOST_TIER=full or XO_CHKCACHE_SLOW=1 (task #854)", filepath.Base(d))
 		}
 	}
 	for n := range fixed {
@@ -4401,4 +4425,31 @@ func feStat(log, name string) int {
 	}
 	v, _ := strconv.Atoi(m[1])
 	return v
+}
+
+// TestChkautoSampled: TestModuleCheckAuto's sample leaves native_sqlite
+// out of a gate unless XO_CHKCACHE_SLOW=1 and builds it under the full
+// tier (task #854); the 8th goldens and the fixed cases stay in.
+func TestChkautoSampled(t *testing.T) {
+	fixed := map[string]bool{"grpc_calls": true}
+	for _, c := range []struct {
+		i          int
+		name       string
+		tier, slow string
+		want       bool
+	}{
+		{8, "native_sqlite", "", "", false},
+		{8, "native_sqlite", "merge", "", false},
+		{8, "native_sqlite", "", "1", true},
+		{3, "native_sqlite", "", "1", false},
+		{3, "native_sqlite", "full", "", true},
+		{16, "ret_bounds", "", "", true},
+		{5, "ret_bounds", "", "", false},
+		{5, "grpc_calls", "", "", true},
+		{5, "ret_bounds", "full", "", true},
+	} {
+		if got := chkautoSampled(c.i, c.name, fixed, c.tier, c.slow); got != c.want {
+			t.Errorf("chkautoSampled(%d, %s, tier %q, slow %q) = %v, want %v", c.i, c.name, c.tier, c.slow, got, c.want)
+		}
+	}
 }

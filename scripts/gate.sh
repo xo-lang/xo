@@ -476,6 +476,22 @@ check_change() {
   base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
   { git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; } | grep -q -E '^compiler/(check|ssa|xo)/'
 }
+# chkcache_slow_files FILES: true when the changed FILES (one a line) are
+# ones the chkcache step's slow goldens (native_sqlite: about 137 s of cc
+# on sqlite3.c in each build) stand for, so the step runs them
+# (XO_CHKCACHE_SLOW=1); else they wait for the 12 h tier's
+# XO_SELFHOST_TIER=full (lead, 2026-11-24, task #854): std/sqlite, the
+# compiler code that builds or links C (use c, cc flags) and the module
+# check cache. scripts/lead/gate_chkcache_slow_test.sh holds the cases.
+chkcache_slow_files() {
+  echo "$1" | grep -q -E '^std/(sqlite\.xo|sqlite_test\.xo|native/sqlite)|^compiler/xo/(cffi|clang|link|ld|cache|opts|tools|bcache|main)\.xo$|^compiler/check/(cimport|modcache|load|derive)\.xo$|^compiler/ssa/build\.xo$'
+}
+# chkcache_slow: 1 when the branch's files make chkcache run its slow
+# goldens, else empty
+chkcache_slow() {
+  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  chkcache_slow_files "$({ git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-; })" && echo 1
+}
 chkcache_ran=0
 # the cross step (internal/arm64 TestAmd64CrossBuilds) runs when the
 # branch changes the native backend (compiler/arm64 holds the amd64
@@ -1657,7 +1673,7 @@ run_step_body() {
     git worktree remove --force "$pw/tree" >/dev/null 2>&1
     rm -rf "${pw:?}" ;;
   chkcache)
-    XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$' ;;
+    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$' ;;
   warmseq)
     XO_WARMSEQ_KEEP=$gate_keep/warmseq-keep full warmseq ./internal/arm64 -run '^(TestWarmBuildSequence|TestFrontCacheVerifyAcrossPrograms|TestWarmHelperOrder)$' ;;
   stdwasm)
@@ -1693,7 +1709,10 @@ run_step_body() {
 after_steps() {
   ir_first_wait after
   if [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && check_change; then
-    XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$'
+    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$'
+  elif [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && [ "$(chkcache_slow)" = 1 ]; then
+    # a std/sqlite change outside check_change: the slow goldens alone
+    XO_CHKCACHE_SLOW=1 XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto$/^programs$/^native_sqlite$'
   fi
   if [ "$warmseq_ran" = 0 ] && [ "${XO_GATE_WARMSEQ:-1}" != 0 ] && warmseq_change; then
     XO_WARMSEQ_KEEP=$gate_keep/warmseq-keep full warmseq ./internal/arm64 -run '^(TestWarmBuildSequence|TestFrontCacheVerifyAcrossPrograms|TestWarmHelperOrder)$'

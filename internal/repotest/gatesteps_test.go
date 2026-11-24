@@ -38,6 +38,20 @@ func TestGateLLVMTouchAll(t *testing.T) {
 	}
 }
 
+// TestGateChkcacheSlow: scripts/gate.sh's chkcache_slow_files, the check
+// that makes the chkcache step build its slow goldens (native_sqlite) for
+// std/sqlite, C build and link, and module check cache changes (task
+// #854). scripts/lead/gate_chkcache_slow_test.sh holds the cases.
+func TestGateChkcacheSlow(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "gate_chkcache_slow_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gate_chkcache_slow_test.sh: %v\n%s", err, out)
+	}
+}
+
 // TestGateGoldenTrace: scripts/gate.sh's golden_trace_select picks the
 // goldens of the changed compiler functions from a stand-in trace and
 // selects all whenever the trace cannot answer (decision 0737 step 3,
