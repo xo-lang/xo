@@ -834,6 +834,27 @@ long, with hostile values, and keeps what fails.
   equivalent and pass: dropping ciphertext_in's below-the-modulus check
   (private_op's m^e = c check refuses it) and allowing one byte past k
   (bigmod.from_bytes refuses it). rsafuzz_test.go is removed.
+
+  Stage F, multipart (2026-11-24, task #816): the property test is in
+  std/testing_test.xo, since std/testing uses std/multipart and a
+  multipart test cannot use std/testing (XO0604). It ports the harness's
+  generator (boundaries, a preamble, 0 to 4 parts of odd, folded,
+  repeated or broken headers in LF or CRLF with dispositions, names and
+  file names plain, quoted, RFC 2231 encoded or hostile, quoted-printable
+  and plain data around the 4,096 byte buffer, an epilogue, cut or a byte
+  changed) and TestMultipartSkipQP's body, plus forms of 999 to 1,002
+  parts in one newline (either side of ReadForm's limit), header values
+  ending in tabs and file names ending in a slash, which the harness
+  lacked, and asks internal/goref/multipart (new) for Go's
+  Reader.NextPart and ReadForm answers; a form whose disposition is not
+  UTF-8 goes as a parse (Go's FormName keeps the bytes, std/mime drops
+  the value). Planted bugs (1,001 parts accepted, tabs not trimmed from
+  a header value, quoted-printable matched by case, trailing slashes kept
+  in a file name, every disposition taken as form-data, a 4,095 byte
+  buffer) failed it at cases 1535 (of 20,000), 18, 2, 21, 2 and 258 of
+  3,000. multipartfuzz_test.go (517 lines) and its Xo side
+  scripts/multipartdiff are removed; the harness kept no corpus.
+
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -915,7 +936,7 @@ counts in its own row above):
 | lzwfuzz | 335 | Go ref | Go package compress/lzw | F (done) |
 | mailfuzz | 430 | Go ref | Go package net/mail | F (done) |
 | mimefuzz | 332 | Go ref | Go package mime, net/http | F (done) |
-| multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
+| multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F (done) |
 | mysqlfuzz | 771 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | netipfuzz | 437 | Go ref | Go package net, net/netip | F (done) |
 | normfuzz | 34 | Go ref | oracle program normoracle (scripts/stdcorpus) shrinks to a reference program | G |

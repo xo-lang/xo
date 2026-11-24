@@ -7,6 +7,7 @@ use std/big
 use std/compress
 use std/log
 use std/mime
+use std/multipart
 use std/netip
 use std/task
 use std/time
@@ -2546,4 +2547,277 @@ test "derive Xml decodes and encodes as Go's Unmarshal and Marshal" for g: Gen {
     Err(_) => "derive_bad"
   }
   g.expect(kind, doc.bytes(), got.bytes().to_hex())
+}
+
+// Bodies against Go's mime/multipart (decision 0764 stage F): the
+// property test draws what internal/stdtest/multipartfuzz_test.go
+// generated (task #90): an optional preamble (lines that look like the
+// boundary and are not), parts and an optional final boundary and
+// epilogue. A delimiter ends with CRLF or LF, after spaces and tabs now
+// and then. A part has headers (Content-Disposition form-data or not,
+// names quoted and bare, file names with directories, RFC 2231 file names
+// and the hostile dictionary's continuation indexes, Content-Type,
+// quoted-printable transfer encoding, other headers, folded lines, lines
+// without a colon, bytes that are not UTF-8, repeated headers, values
+// ending in tabs, none; file names ending in a slash) and
+// data (text, binary, the boundary inside a line or after CR alone, lines
+// that start like the boundary, quoted-printable soft breaks and bad
+// escapes, sometimes past the 4,096 byte buffer, a boundary straddling
+// it). A quarter of the bodies are then cut short or have a byte changed,
+// one in 100 has 999 to 1,002 parts (either side of parse_form's limit), and one in 50
+// is the nameless quoted-printable part past 4,096 bytes that
+// TestMultipartSkipQP held (seed 4 case 15785). Each is read by multipart.parse or
+// parse_form and internal/goref/multipart answers Go's NextPart or
+// ReadForm reading. A form whose Content-Disposition line is not UTF-8 is
+// read by parse only, and so is one whose Content-Disposition line has a
+// % (an RFC 2231 escape that may decode to bytes that are not UTF-8):
+// std/mime leaves out a parameter value that is not UTF-8, which changes which parts a form keeps (Go's answer is "skip" for
+// such a form, so one sent fails).
+
+const MP_BOUNDARIES: List[Str] = ["b", "XyZ", "----WebKitFormBoundary7MA4YWxkTrZu0gW", "a b", "=_=", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "--", "q.r"]
+
+fn mp_nl(g: Gen) -> Str { if g.chance(6) { "\n" } else { "\r\n" } }
+
+fn mp_disposition(g: Gen) -> Str {
+  let names = ["\"f\"", "\"field 2\"", "f3", "\"\"", "\"caf\\u00e9\"", "\"café\"", "\"a\\\"b\"", "\"x"]
+  let files = ["\"a.txt\"", "\"dir/sub/b.bin\"", "\"C:\\\\win\\\\c.txt\"", "\"\"", "\"/\"", "\".\"", "\"..\\\\..\\\\x\"", "\"\\u00fc.txt\"", "\"ü.txt\"", "\"dir/\"", "\"a//\""]
+  var d = g.pick(["form-data", "form-data", "form-data", "attachment", "FORM-DATA", "inline"])
+  if !g.chance(8) {
+    d = d + "; name=" + g.pick(names)
+  }
+  let k = g.int_in(0, 4)
+  if k <= 1 {
+    d = d + "; filename=" + g.pick(files)
+  } else if k == 2 {
+    d = d + "; filename*=UTF-8''%e2%82%ac%20rates.txt"
+  } else if k == 3 {
+    // RFC 2231 continuation indexes past Int and at its edges
+    let idx = if g.bool() { g.pick(hostile_digits()) } else { "${g.pick(hostile_ints())}" }
+    d = d + "; filename*0=a; filename*" + idx + "=b"
+  }
+  if g.chance(20) {
+    d = d + "; name=dup"
+  }
+  d
+}
+
+fn mp_qp(g: Gen) -> Bytes {
+  let pieces = ["plain text", "=41=42", "=\r\n", "=\n", "=ZZ", "=4", "caf=C3=A9", "trailing   ", "=3D", "a=\r\nb", "\r\n", "line\n"]
+  var b = ""
+  for _ in 0..g.int_in(1, 8) {
+    b = b + g.pick(pieces)
+  }
+  b.bytes()
+}
+
+const MP_FILL: Str = "0123456789abcdefghijklmnopqrstuvwxyz\r\n"
+
+fn mp_data(g: Gen, boundary: Str) -> Bytes {
+  let k = g.int_in(0, 9)
+  if k == 0 {
+    // past the 4,096 byte buffer, the boundary near it
+    return MP_FILL.bytes().repeat(114)[..g.int_in(4000, 4299)]
+  }
+  if k == 1 {
+    var r = BytesBuilder.with_capacity(64)
+    for _ in 0..64 {
+      r.write_byte(UInt8(g.int_in(0, 255)))
+    }
+    return r.freeze()
+  }
+  let pieces = ["hello".bytes(), b"", b"\r", b"\n", b"\r\n", "--${boundary}x".bytes(), "x--${boundary}".bytes(), "\r--${boundary}".bytes(), "\n--${boundary}--x".bytes(), b"\xff\xfe", "café".bytes(), b"-", b"--", " --${boundary}".bytes()]
+  var b = b""
+  for _ in 0..g.int_in(0, 6) {
+    b = b + g.pick(pieces)
+  }
+  b
+}
+
+/// A part's header lines, and whether one asks for a transfer encoding.
+fn mp_headers(g: Gen, nl: Str) -> (Bytes, Bool) {
+  var hs: List[Bytes] = []
+  var qp = false
+  if !g.chance(10) {
+    hs.push("Content-Disposition: ${mp_disposition(g)}".bytes())
+  }
+  for _ in 0..g.int_in(0, 3) {
+    let k = g.int_in(0, 9)
+    if k == 0 {
+      hs.push(("Content-Type: " + g.pick(["text/plain", "application/octet-stream", "text/plain; charset=utf-8", "image/png"])).bytes())
+    } else if k == 1 {
+      hs.push(g.pick(["Content-Transfer-Encoding: quoted-printable", "content-transfer-encoding: QUOTED-PRINTABLE", "Content-Transfer-Encoding: base64"]).bytes())
+      qp = true
+    } else if k == 2 {
+      hs.push("X-Folded: first${nl} second${nl}\tthird".bytes())
+    } else if k == 3 {
+      hs.push(b"nocolon")
+    } else if k == 4 {
+      hs.push(b"X-Bin: \xff\xfe v")
+    } else if k == 5 {
+      hs.push(b"x-lower: v")
+      hs.push(b"X-LOWER: w")
+    } else if k == 6 {
+      hs.push(b"Bad Key: v")
+    } else if k == 7 {
+      hs.push(b"X-Empty:")
+    } else if k == 8 {
+      hs.push(b" leading: space")
+    } else {
+      hs.push(g.pick(["X-A: ${g.int_in(0, 99)}", "X-Tab: v\t", "X-Tab2:\t\tw \t"]).bytes())
+    }
+  }
+  var b = b""
+  for h in hs {
+    b = b + h + nl.bytes()
+  }
+  (b, qp)
+}
+
+/// A body for boundary, before it is cut or changed.
+fn mp_body(g: Gen, bd: Str) -> Bytes {
+  var b = b""
+  if g.chance(4) {
+    b = b + g.pick(["preamble\r\n", "--${bd}x\r\n", "-${bd}\r\n", "\r\n", "--${bd} junk\r\n"]).bytes()
+  }
+  var parts = g.int_in(1, 4)
+  if g.chance(10) {
+    parts = 0
+  }
+  if g.chance(100) {
+    // either side of parse_form's 1,000 part limit
+    parts = g.int_in(999, 1002)
+  }
+  // a many-part body keeps one newline: Go's Reader takes it from the
+  // first boundary line, so a part with the other one joins the one before
+  let nl0 = mp_nl(g)
+  for k in 0..parts {
+    let nl = if parts >= 999 { nl0 } else { mp_nl(g) }
+    if k > 0 {
+      b = b + nl.bytes()
+    }
+    b = b + "--${bd}".bytes()
+    if parts < 999 && g.chance(10) {
+      b = b + g.pick([" ", "\t", "  \t"]).bytes()
+    }
+    b = b + nl.bytes()
+    if parts >= 999 {
+      b = b + "Content-Disposition: form-data; name=\"p${k}\"${nl}${nl}${k}".bytes()
+      continue
+    }
+    let (hs, qp) = mp_headers(g, nl)
+    b = b + hs + nl.bytes()
+    b = b + if qp && !g.chance(3) { mp_qp(g) } else { mp_data(g, bd) }
+  }
+  if !g.chance(8) {
+    b = b + "${mp_nl(g)}--${bd}--".bytes()
+    let k = g.int_in(0, 3)
+    if k == 0 {
+      b = b + b"\r\nepilogue\r\n"
+    } else if k == 1 {
+      b = b + b"\r\n"
+    } else if k == 2 {
+      b = b + " \t\r\n--${bd}\r\nX: y\r\n\r\nafter".bytes()
+    }
+  }
+  if g.chance(4) && b.len() > 0 {
+    if g.bool() {
+      b = b[..g.int_in(0, b.len() - 1)]
+    } else {
+      let i = g.int_in(0, b.len() - 1)
+      b = b[..i] + g.pick([b"\r", b"\n", b"-", b":", b" ", b"\xff", b"=", b"x"]) + b[i + 1..]
+    }
+  }
+  b
+}
+
+/// TestMultipartSkipQP's body: a nameless quoted-printable part whose bad
+/// byte is inside Go's first 4,096 bytes, then a named part.
+fn mp_skip_qp() -> Bytes {
+  var data = "ok\r\n\u{1}bad\r\n"
+  while data.len() < 6000 {
+    data = data + MP_FILL
+  }
+  "--b\r\nContent-Disposition: form-data; name=\"\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${data}\r\n--b\r\nContent-Disposition: form-data; name=\"after\"\r\n\r\nv\r\n--b--\r\n".bytes()
+}
+
+/// Whether a line of body names a Content-Disposition and is not UTF-8,
+/// or has a % (an RFC 2231 value's escapes may decode to bytes that are
+/// not UTF-8).
+fn mp_bad_disposition(body: Bytes) -> Bool {
+  var start = 0
+  while start <= body.len() {
+    let end = match body[start..].find(b"\n") {
+      Some(i) => start + i
+      None => body.len()
+    }
+    let line = body[start..end]
+    let text = line.to_str_lossy()
+    if (line.to_str() == None || text.contains("%")) && text.to_lower().contains("disposition") {
+      return true
+    }
+    start = end + 1
+  }
+  false
+}
+
+fn mp_part(tag: Str, p: multipart.Part) -> Str {
+  let f = match p.filename {
+    Some(x) => x.quote()
+    None => "-"
+  }
+  var s = "${tag} ${p.name.quote()} ${f}\n"
+  for k in p.headers.keys().sort() {
+    s = s + "h ${k}: ${(p.headers.get(k) ?? "").quote()}\n"
+  }
+  s + "data ${p.data.to_hex()}\n"
+}
+
+fn mp_answer(form: Bool, body: Bytes, boundary: Str) -> Str {
+  if !form {
+    return match multipart.parse(body, boundary) {
+      Ok(ps) => {
+        var s = "parts ${ps.len()}\n"
+        for p in ps {
+          s = s + mp_part("part", p)
+        }
+        s
+      }
+      Err(e) => "error ${e.msg}\n"
+    }
+  }
+  match multipart.parse_form(body, boundary) {
+    Ok(f) => {
+      var s = ""
+      for k in f.values.keys().sort() {
+        for v in f.values.all(k) {
+          s = s + "v ${k.quote()} ${v.quote()}\n"
+        }
+      }
+      for k in f.files.keys().sort() {
+        for p in f.files.get(k) ?? [] {
+          s = s + mp_part("f ${k.quote()}", p)
+        }
+      }
+      s
+    }
+    Err(e) => "error ${e.msg}\n"
+  }
+}
+
+test "std/multipart reads bodies as Go's mime/multipart" for g: Gen {
+  reference("multipart")
+  var form = g.bool()
+  var boundary = g.pick(MP_BOUNDARIES)
+  var body = b""
+  if g.chance(50) {
+    boundary = "b"
+    body = mp_skip_qp()
+  } else {
+    body = mp_body(g, boundary)
+  }
+  if form && mp_bad_disposition(body) {
+    form = false
+  }
+  let kind = if form { "form" } else { "parse" }
+  g.expect(kind, boundary.bytes() + b"\x00" + body, mp_answer(form, body, boundary).bytes().to_hex())
 }
