@@ -39,3 +39,12 @@ A failed `lease_env` call now stops the job with exit 97 and the line
 `offload: lease_env failed (rc N): the wrapper is broken, the job did not
 run` instead of running it unsized (lead, 2026-11-23); the test runs each
 call line with no function and expects 97.
+
+Observed 2026-11-23 (task #812): the same misplaced function also hid
+failures. The wrapper ended with `run "$@"`, so the function definition
+after it was the wrapper's last command, and it exited 0. Two stdproven fuzz
+runs ended with `exit status 1` and `OFFLOAD-RC=0`, and xw recorded them as
+passes. The wrapper now ends with `run "$@"; exit $?` (lease_share_test.sh
+checks the last line). stdproven-offload.sh now fails a run that returns rc
+0 with no evidence file (every kind except hash writes one;
+stdproven_offload_test.sh mode noev).
