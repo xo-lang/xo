@@ -18,8 +18,9 @@ struct XLm {
   // the size of the last read's last batch (where its scores are)
   lastn: Mutex[Int]
   // conversations stepping together from this many take one batch
-  // (XO_MOE_MULTI, 4; 0 for a step each): by s420 a batch of 2 rows
-  // costs more than 2 steps and one of 4 about three quarters of 4
+  // (XO_MOE_MULTI, 3; 0 for a step each): by s435 a batch of 2 rows
+  // costs what 2 steps do (9.2 ms for 9.0), one of 3 10.4 ms for 12.8
+  // and one of 4 11.5 for 17.4
   mfrom: Int
 }
 
@@ -75,7 +76,7 @@ fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
     all.push(m.slots - 1 - i)
   }
   let none: List[Int] = []
-  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0), mfrom: Int.parse(os.env.get("XO_MOE_MULTI") ?? "4") ?? 4})
+  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0), mfrom: Int.parse(os.env.get("XO_MOE_MULTI") ?? "3") ?? 3})
 }
 
 fn (n: XLm) ensure(c: Cache) -> Cache {

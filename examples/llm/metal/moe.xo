@@ -96,6 +96,7 @@ struct XKernels {
   qlinpv: List[Int]
   mlp8v: List[Int]
   wq1: Int
+  wq9: Int
   p4: Int
   put1: Int
   xcnt: Int
@@ -680,6 +681,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     qlinpv: [mk_kernel(src, "qlinpv2")?, mk_kernel(src, "qlinpv4")?, mk_kernel(src, "qlinpv8")?],
     mlp8v: [mk_kernel(src, "mlp8v2")?, mk_kernel(src, "mlp8v4")?, mk_kernel(src, "mlp8v8")?],
     wq1: mk_kernel(src, "wq1")?,
+    wq9: mk_kernel(src, "wq9")?,
     p4: mk_kernel(src, "p4")?,
     put1: mk_kernel(src, "put1")?,
     xcnt: mk_kernel(src, "xcnt")?,
@@ -1099,7 +1101,12 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
     let _t = mg.xg_add(if big { if hf { if abf == 1 { m.ks.qmm64ha } else if abf == 2 { m.ks.qmm64hb } else { m.ks.qmm64h } } else if tf { m.ks.qmm64t } else { m.ks.qmm64 } } else { if hf { m.ks.qmm16h } else if tf { m.ks.qmm16t } else { m.ks.qmm16 } }, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + tm - 1) / tm, tw, view_of([u(n), u(rows), u(k)]))
     return
   }
-  let _r = mg.xg_add(m.ks.wq1, view_of([w.w, w.s, w.b, a, c]), 64 * ((n + 3) / 4), (rows + 7) / 8, 64, view_of([u(n), u(rows), u(k)]))
+  // (wq1 works 4 positions out a thread whatever the batch: 2 take the
+  // 2 position form, task #906; a position's sums are the same in
+  // each. The 8 position form for 5 to 8 was slower: 8,046 us a batch
+  // for 6,895 at 6 positions, 9,074 for 7,728 at 8, s435)
+  let tv = if n <= 2 { 2 } else { 4 }
+  let _r = mg.xg_add(if tv == 2 { m.ks.wq9 } else { m.ks.wq1 }, view_of([w.w, w.s, w.b, a, c]), 64 * ((n + tv - 1) / tv), (rows + 7) / 8, 64, view_of([u(n), u(rows), u(k)]))
 }
 
 // gemma.xo's vn: a norm a vector of hd values, by flags its weights
