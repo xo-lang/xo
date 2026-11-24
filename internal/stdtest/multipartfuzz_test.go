@@ -260,7 +260,7 @@ func mpfPart(b *strings.Builder, tag, name, filename string, h map[string][]stri
 // mpfNames: the part's form name and file name as std/multipart has
 // them. Its headers are text (each byte of an invalid sequence U+FFFD,
 // decision 0259), and std/mime leaves out a parameter value that is not
-// UTF-8 (one RFC 2231 decodes so; TestMimeFuzz), so a name or file name
+// UTF-8 (one RFC 2231 decodes so; std/testing_test.xo's mime property test), so a name or file name
 // is Go's of the header as text, "" when the value is not UTF-8; ok is
 // false when that is not Go's.
 func mpfNames(p *multipart.Part) (string, string, bool) {

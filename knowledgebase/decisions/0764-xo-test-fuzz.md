@@ -579,6 +579,24 @@ long, with hostile values, and keeps what fails.
   x509.ParseCertificate. Six bugs planted in pem_next (BEGIN off a line start, a header count, text after END, the padding count, tab white space, a digit after padding) fail at cases 161, 1715, 20, 1, 6 and 469 of 3000 on arm64.
   pemfuzz_test.go (293 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, mime (2026-11-24, task #816): the property test is in
+  std/testing_test.xo, since std/testing uses std/mime through std/http.
+  It ports the harness's tables and generator (a Content-Type of a type
+  and 0 to 3 parameters, cut, a byte changed or a hostile continuation
+  index; format_media_type's names and values, plus one non-ASCII value
+  with ' * % that the harness lacked; a sniffing signature with text or
+  binary filler, cut; an extension) and asks internal/goref/mime (new)
+  for Go's mime and net/http answers. The old harness took
+  parse_media_type's and type_by_extension's answers from the Go
+  backend's std/rt, so this is the first check of them against Go. A
+  header whose RFC 2231 escapes decode to bytes that are not UTF-8 is not
+  asked (std/mime leaves such a value out; Go keeps it). Planted bugs
+  (content after the subtype accepted, a duplicate parameter accepted,
+  the RFC 2231 encoder not escaping ', the GIF89a signature changed,
+  newline not leading space when sniffing, upper case extensions not
+  lowered) failed it at cases 25, 36, 16, 129, 178 and 8 of 3,000.
+  mimefuzz_test.go (332 lines) is removed, its seed 1 corpus frozen.
+
   Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
   test ports the harness's generator (values small, near a power of two,
   the hostile Ints and varint edges, or any word shifted down, negated or
@@ -667,7 +685,7 @@ counts in its own row above):
 | jwtfuzz | 32 | Go ref | oracle program jwtoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | lzwfuzz | 335 | Go ref | Go package compress/lzw | F (done) |
 | mailfuzz | 430 | Go ref | Go package net/mail | F |
-| mimefuzz | 332 | Go ref | Go package mime, net/http | F |
+| mimefuzz | 332 | Go ref | Go package mime, net/http | F (done) |
 | multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
 | mysqlfuzz | 771 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | netipfuzz | 437 | Go ref | Go package net, net/netip | F |

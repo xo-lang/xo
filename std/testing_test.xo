@@ -5,6 +5,7 @@
 
 use std/compress
 use std/log
+use std/mime
 use std/task
 use std/time
 use std/url
@@ -1665,4 +1666,213 @@ test "std/x509 parse_pem finds the certificate blocks Go's encoding/pem finds" f
     Err(e) => "error: ${e.display()}"
   }
   g.expect("pem", text, got.bytes().to_hex())
+}
+
+// std/mime, here because std/testing uses std/mime through std/http (a
+// std/mime test of Gen would cycle): the property test below replaces
+// internal/stdtest/mimefuzz_test.go (decision 0764 stage F, task #816),
+// its generator ported, asking internal/goref/mime for Go's mime and
+// net/http answers (the old harness took parse_media_type's and
+// type_by_extension's from the Go backend's own std/rt, so this is the
+// first check of them against Go). Its seed 1 cases stay in the frozen
+// corpus internal/stdtest/testdata/corpus/mimefuzz.
+
+/// Media types with and without case, missing halves, extra slashes,
+/// spaces and non-ASCII.
+fn mz_types() -> List[Str] {
+  [
+    "text/html", "TEXT/Plain", "multipart/form-data", "application/json",
+    "image/svg+xml", "x-y/z.w-v", "message/rfc822", "a/b/c", "", "text",
+    "text/", "/html", "t\u{eb}xt/html", "text /html", "text/ html",
+    " text/html", "text/html ", "*/*", "form-data", "attachment", "inline",
+  ]
+}
+
+/// Parameters quoted and bare, with escapes, duplicated in either case,
+/// RFC 2231 charsets, languages and percent escapes, continuations in and
+/// out of order or with a gap, empty names and values, stray semicolons.
+fn mz_params() -> List[Str] {
+  [
+    "; charset=utf-8", ";charset=\"utf-8\"", "; charset=UTF-8",
+    "; boundary=----x", "; boundary=\"a b\"", "; name=\"a\\\"b\"",
+    "; name=\"a\\\\b\"", "; name=\"a\\b\"", "; a=1; A=2", "; a=1; a=1",
+    "; Q=v", "; title*=us-ascii'en-us'This%20is%20%2A%2A%2Afun%2A%2A%2A",
+    "; title*=UTF-8''%e2%82%ac%20rates", "; title*=iso-8859-1''%a3",
+    "; title*=utf-8''%zz", "; title*=''plain", "; title*=bad",
+    "; t*0=\"a\"; t*1=\"b\"", "; t*0*=utf-8''%41; t*1=b", "; t*1=b",
+    "; t*0=a; t*2=c", "; t*1=b; t*0=a", "; t*0=a; t=z", ";", "; ", "; =x",
+    "; a", "; a=", "; a=\"unterminated", "; a=b c", "; a = b", "; a=\"\"",
+    "; a=\u{e9}", "; \u{e9}=a", "; a=\u{1}",
+    "; filename=\"C:\\\\dir\\\\f.txt\"", "; filename=f.txt",
+    "; filename*=UTF-8''%C3%A9.txt",
+  ]
+}
+
+/// format_media_type's names (some not tokens) and values (spaces,
+/// quotes, backslashes, control bytes, non-ASCII).
+fn mz_names() -> List[Str] {
+  [
+    "charset", "boundary", "name", "Title", "a", "a b", "\u{e9}", "", "x-y",
+    "a*", "a=b",
+  ]
+}
+
+fn mz_values() -> List[Str] {
+  [
+    "utf-8", "a b", "a\"b", "a\\b", "\u{e9}", "\u{20ac} rates", "", "\u{1}",
+    "tab\there", "plain", "line\nbreak", "semi;colon",
+    // not in the Go harness: the RFC 2231 form's escapes of ' * %
+    "\u{e9}'*%",
+  ]
+}
+
+/// Signatures DetectContentType knows (net/http/sniff.go), some after the
+/// whitespace its HTML patterns skip, as hex.
+fn mz_sigs() -> List[Str] {
+  [
+    "3c21444f43545950452048544d4c", "203c21646f63747970652068746d6c3e",
+    "090a3c48544d4c", "3c48454144", "3c534352495054", "3c494652414d45",
+    "3c4831", "3c444956", "3c464f4e54", "3c5441424c45", "3c41",
+    "3c5354594c45", "3c5449544c45", "3c42", "3c424f4459", "3c4252", "3c50",
+    "3c212d2d", "3c3f786d6c", "255044462d", "252150532d41646f62652d",
+    "feff", "fffe", "efbbbf", "474946383761", "474946383961",
+    "89504e470d0a1a0a", "ffd8ff", "424d", "5249464600000000574542505650",
+    "00000100", "00000200", "464f524d0000000041494646", "494433",
+    "4f67675300", "4d54686400000006", "524946460000000041564920",
+    "524946460000000057415645", "00000018667479706d703432",
+    "0000001466747970", "1a45dfa3", "000001ba", "000001b3", "774f4646",
+    "774f4632", "4f54544f", "00010000", "74746366", "504b0304", "1f8b08",
+    "526172211a0700", "526172211a070100", "0061736d",
+    "000000000000000000000000000000000000000000000000000000000000000000004c50",
+    "", "706c61696e2074657874", "7b226a736f6e223a20317d",
+  ]
+}
+
+fn mz_exts() -> List[Str] {
+  [
+    ".png", ".PNG", ".Html", ".htm", ".js", ".mjs", ".json", ".css", ".svg",
+    ".wasm", ".pdf", ".xml", ".avif", ".webp", ".unknown", "", "png", ".",
+    ".JPEG", ".jpg", ".gif",
+  ]
+}
+
+/// A Content-Type header: a type and 0 to 3 parameters, one in ten cut,
+/// one in ten a byte changed (dropped when that leaves it not UTF-8), one
+/// in ten a continuation index from the hostile dictionary after a first
+/// section.
+fn mz_header(g: Gen) -> Str {
+  var s = g.pick(mz_types())
+  for _ in 0..g.int_in(0, 3) {
+    s = s + g.pick(mz_params())
+  }
+  let raw = s.bytes()
+  match g.int_in(0, 9) {
+    0 => (raw[..g.int_in(0, raw.len())]).to_str() ?? s
+    1 => {
+      if raw.is_empty() {
+        return s
+      }
+      let i = g.int_in(0, raw.len() - 1)
+      let mb = "; =\"'*%\\ /".bytes()
+      let j = g.int_in(0, mb.len() - 1)
+      (raw[..i] + mb[j..j + 1] + raw[i + 1..]).to_str() ?? s
+    }
+    2 => {
+      let idx = if g.bool() { g.pick(hostile_digits()) } else { "${g.pick(hostile_ints())}" }
+      s + "; t*0=a; t*" + idx + "=b"
+    }
+    _ => s
+  }
+}
+
+/// Whether every run of %XX escapes in s decodes to UTF-8 on its own.
+/// std/mime leaves out an RFC 2231 value that decodes to bytes that are
+/// not UTF-8 (a Str holds text); Go keeps it, so such a header is not
+/// asked.
+fn mz_escapes_utf8(s: Str) -> Bool {
+  let b = s.bytes()
+  var run: List[UInt8] = []
+  var i = 0
+  while i <= b.len() {
+    let esc = i + 2 < b.len() && b[i] == 37 && mz_hex(b[i + 1]) && mz_hex(b[i + 2])
+    if esc {
+      let h = (b[i + 1..i + 3]).to_str() ?? "00"
+      run.push(UInt8(Int.parse_base(h, 16) ?? 0))
+      i = i + 3
+      continue
+    }
+    if !run.is_empty() {
+      if Bytes.from_list(run).to_str() == None {
+        return false
+      }
+      run = []
+    }
+    i = i + 1
+  }
+  true
+}
+
+fn mz_hex(c: UInt8) -> Bool { c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102 }
+
+/// Data to sniff: a signature, then text or binary filler (0 to 39
+/// bytes, one in 12 past 500), one in five cut at any length.
+fn mz_data(g: Gen) -> Bytes {
+  var out: List[UInt8] = []
+  for c in Bytes.from_hex(g.pick(mz_sigs())) ?? Bytes.from_list([]) {
+    out.push(c)
+  }
+  let n = if g.chance(12) { 500 + g.int_in(0, 39) } else { g.int_in(0, 39) }
+  let bin = g.chance(3)
+  let text = " >abc\n".bytes()
+  for _ in 0..n {
+    if bin {
+      out.push(UInt8(g.int_in(0, 255)))
+    } else {
+      out.push(text[g.int_in(0, text.len() - 1)])
+    }
+  }
+  let d = Bytes.from_list(out)
+  if g.chance(5) { d[..g.int_in(0, d.len())] } else { d }
+}
+
+fn mz_hexs(s: Str) -> Str { s.bytes().to_hex() }
+
+test "std/mime parses, formats, sniffs and looks up types as Go's mime and net/http" for g: Gen {
+  reference("mime")
+  let h = mz_header(g)
+  if mz_escapes_utf8(h) {
+    let a = match mime.parse_media_type(h) {
+      Ok(m) => {
+        var keys: List[Str] = []
+        for (k, _) in m.params {
+          keys.push(k)
+        }
+        var out = "ok " + mz_hexs(m.kind)
+        for k in keys.sort() {
+          out = out + ";" + mz_hexs(k) + "=" + mz_hexs(m.params.get(k) ?? "")
+        }
+        out
+      }
+      Err(e) => "err " + e.display()
+    }
+    g.expect("parse", h.bytes(), mz_hexs(a))
+  }
+  let kind = g.pick(mz_types())
+  var m: Map[Str, Str] = {}
+  var input = kind + "\u{0}"
+  for _ in 0..g.int_in(0, 3) {
+    let n = g.pick(mz_names())
+    let v = g.pick(mz_values())
+    m.put(n, v)
+    input = input + n + "\u{0}" + v + "\u{0}"
+  }
+  g.expect("format", input.bytes(), mz_hexs(mime.format_media_type(kind, m)))
+  let d = mz_data(g)
+  g.expect("detect", d, mz_hexs(mime.detect_content_type(d)))
+  let e = g.pick(mz_exts())
+  let t = match mime.type_by_extension(e) {
+    Some(x) => "some " + x
+    None => "none"
+  }
+  g.expect("ext", e.bytes(), mz_hexs(t))
 }
