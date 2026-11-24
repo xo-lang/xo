@@ -54,11 +54,12 @@ fn main(os: Os) ! {
   // until the children's CPU adds up to 300 ms
   for i in 0..4 {
     let out = os.proc.cmd(prog).set_env("XO_PROF", "cpu").set_env("XO_PROF_HZ", "100").set_env("XO_PROF_OUT", "${top}/p${i}.xoraw").set_env("XO_PROF_GOLDEN_CHILD", "1").output()?
+    let err = out.stderr.to_str() ?? ""
     if out.code != 0 {
-      os.stdio.println("child exit ${out.code}")
+      // the child's stderr says why (a sanitizer report, an abort reason)
+      os.stdio.println("child exit ${out.code}: ${if err.len() > 2000 { err[err.len() - 2000..] } else { err }}")
       return
     }
-    let err = out.stderr.to_str() ?? ""
     if err.contains(" is not supported on ") {
       let skip = match target.os {
         TargetOs.FreeBSD => true

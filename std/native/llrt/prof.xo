@@ -2104,7 +2104,19 @@ fn mac_sample(r: Int, d: Int, t: Int, gen: Int) {
       // fiber or its own pthread stack, which the sampler cannot tell, and
       // sp + PROF_SPAN from near a stack's top read the guard page above
       // it (2 in 20 runs of a profiled protojson marshal at 5000 Hz)
-      fill(r, k0, k, mac_walk(d, p + 8, ld(r, R_TLO), ld(r, R_THI)))
+      // the walk reads the suspended thread's stack, which that thread
+      // wrote with no order the sanitizer can see: under the runtime's
+      // own race tests (TestGoldenTasks, decision 0273 mode 1) the child
+      // of native_prof_rate died in unwind.step against run_main_fiber's
+      // stores (task #880). Benign: the walk runs only between
+      // thread_suspend and thread_resume, after thread_get_state, which
+      // (XNU thread_stop) returns once the thread is off its CPU, so the
+      // kernel's switch orders every store it made before the reads;
+      // ThreadSanitizer does not model a Mach suspend
+      sanhook.ignore_racy_reads(true)
+      let walked = mac_walk(d, p + 8, ld(r, R_TLO), ld(r, R_THI))
+      sanhook.ignore_racy_reads(false)
+      fill(r, k0, k, walked)
     }
   }
   let _r = sys_darwin.thread_resume(t)
