@@ -85,10 +85,7 @@ def by_inputs(root, d):
     for p in sys.stdin.read().split():
         if p.endswith(".md") or p.endswith("_test.xo"):
             continue
-        # std/rt is the Go backend's runtime (Go and assembly): no LLVM IR
-        # reads it, and TestGolden runs LLVM alone (#275: a std/rt/http.go
-        # edit made a 119 golden scope "all", 1,354 s to select)
-        if p.startswith("std/changes/") or p.startswith("std/evidence/") or p.startswith("std/rt/"):
+        if p.startswith("std/changes/") or p.startswith("std/evidence/"):
             continue
         if p.startswith("compiler/wasm/") or p.startswith("compiler/macho/"):
             continue
@@ -157,10 +154,7 @@ def main():
     for p in sys.stdin.read().split():
         if p.endswith(".md") or p.endswith("_test.xo"):
             continue
-        # std/rt is the Go backend's runtime (Go and assembly): no LLVM IR
-        # reads it, and TestGolden runs LLVM alone (#275: a std/rt/http.go
-        # edit made a 119 golden scope "all", 1,354 s to select)
-        if p.startswith("std/changes/") or p.startswith("std/evidence/") or p.startswith("std/rt/"):
+        if p.startswith("std/changes/") or p.startswith("std/evidence/"):
             continue
         if p.startswith("compiler/wasm/") or p.startswith("compiler/macho/"):
             continue

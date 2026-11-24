@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+requests 60 bad 0 kept 60 errors 20
+--- stderr
+error: Rejected(id: 3)

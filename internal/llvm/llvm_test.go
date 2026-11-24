@@ -11,9 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/xo-lang/xo/internal/testtmp"
@@ -272,15 +270,15 @@ var leakRE = regexp.MustCompile(`xo leakcheck: (\d+) live of (\d+) allocations`)
 
 // TestGolden builds every program under testdata/golden with the LLVM
 // backend and requires want.txt's exit status, stdout, and fault
-// messages; with -golden-update it builds each with the Go backend too,
-// requires the same, and writes that as want.txt (2026-10-18: building
-// the Go reference on every run cost a Go backend build a program while
-// want.txt pins the output already). Programs that exit normally run
+// messages; -golden-update writes the LLVM run as want.txt (LLVM is the
+// reference since the Go backend was removed, decision 0746 stage 4;
+// arm64's TestGoldenRun holds the arm64 backend to the same want.txt).
+// Programs that exit normally run
 // again with XO_LEAKCHECK=1 and must free every allocation. Programs
 // build at -O1 with no LTO (goldenEnv) but for o2Goldens.
 // shortGoldens are the golden programs TestGolden runs under -short too
 // (about a second each): native parity checked on every commit for the
-// cases with no Go backend golden of their own.
+// cases with no golden of their own on the other tests.
 var shortGoldens = map[string]bool{"crypto_prims": true, "tls_x509": true, "fault_defer_chain": true, "request_eq": true}
 
 // o2Goldens are the golden programs TestGolden and TestGoldenSplit build
@@ -339,19 +337,7 @@ func TestGolden(t *testing.T) {
 			llRes, _ := buildRunPass(t, dir, xotool.Options{Backend: xotool.BackendLLVM, Env: goldenEnv(dir)}, true, !*updateGolden)
 			wantPath := filepath.Join(dir, "want.txt")
 			if *updateGolden {
-				if _, err := os.Stat(filepath.Join(dir, "want_go.txt")); err == nil {
-					// a known Go backend gap: want.txt is the native
-					// output, want_go.txt the Go backend's
-					if err := os.WriteFile(wantPath, []byte(llRes.String()), 0o644); err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-				goRes := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo})
-				if goRes.String() != llRes.String() {
-					t.Errorf("LLVM backend differs from the Go backend\n--- go\n%s\n--- llvm\n%s", goRes, llRes)
-				}
-				if err := os.WriteFile(wantPath, []byte(goRes.String()), 0o644); err != nil {
+				if err := os.WriteFile(wantPath, []byte(llRes.String()), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				return
@@ -364,92 +350,6 @@ func TestGolden(t *testing.T) {
 				t.Errorf("output differs from want.txt\n--- want\n%s\n--- got\n%s", want, llRes)
 			}
 		})
-	}
-}
-
-// TestGoldenGoParity builds every program under testdata/golden with the
-// Go backend and requires want.txt (want_go.txt when a golden has one: a
-// known gap of the Go backend, such as decision 0278's Postgres driver):
-// for most of them (157 of 179 on
-// 2026-10-18) the only check that the Go backend still builds and runs
-// them, since TestGolden no longer builds the Go reference. Skipped
-// unless XO_TEST_GO_PARITY=1: scripts/gate.sh's llvm step sets it for a
-// change to compiler/gen or std/rt, and the batch full tier always.
-// goParitySkip names the goldens TestGoldenGoParity leaves out, with the
-// reason. fair_pairs: 96M channel round trips that test xo's native
-// scheduler (decision 0394), not Go's; the Go backend takes 42.6 s alone
-// on host 3 (LLVM 2.2 s) and passed the 2 minute program limit inside the
-// tier's llvm suite (ctier 77354814f, 2026-11-15). Fewer rounds would stop
-// the golden catching the starvation it was written for.
-var goParitySkip = map[string]string{
-	"native_prof_rate":   "it tests the native CPU sampler (XO_PROF=cpu, decision 0238); the Go backend has no XO_PROF (its profile is XO_CPUPROFILE, Go's pprof), so the child prints no sample count and the rate reads 0 on every run (task #674)",
-	"native_trace_raw":   "it tests the native recorder's raw XO_TRACE file (decision 0240); the Go backend's XO_TRACE writes Go's runtime/trace, not the XORAW header the golden checks (task #674)",
-	"fair_pairs":         "the Go backend runs its 96M channel round trips in 40 s or more, past the program limit under a loaded suite; it tests xo's native scheduler (decision 0394)",
-	"fault_isolate_leak": "it tests the native runtime's fault records (a leaked block a fault, task #199) by peak RSS under 2 MiB over 100,000 faults; on the Go backend the peak follows Go's GC pacing (a 4 MB minimum heap goal) and passed 2 MiB in the tier (2212 KiB, ctier c36c812d6, task #276)",
-}
-
-func TestGoldenGoParity(t *testing.T) {
-	if os.Getenv("XO_TEST_GO_PARITY") != "1" {
-		t.Skip("XO_TEST_GO_PARITY=1 runs it (scripts/gate.sh for compiler/gen, std/rt)")
-	}
-	dirs, err := filepath.Glob(filepath.Join("testdata", "golden", "*"))
-	if err != nil || len(dirs) == 0 {
-		t.Fatalf("no golden programs: %v", err)
-	}
-	// XO_GO_PARITY_SAMPLE=N also runs every Nth golden (sorted), beside
-	// XO_LLVM_GOLDENS: the gate's selection follows the LLVM IR, which a
-	// Go backend change does not touch, so it named none (2026-11-06)
-	sample, _ := strconv.Atoi(os.Getenv("XO_GO_PARITY_SAMPLE"))
-	// a run with no golden built passes while checking nothing: it fails
-	// instead, unless -run names no golden at all
-	var ran, matched atomic.Int64
-	t.Cleanup(func() {
-		if matched.Load() > 0 && ran.Load() == 0 {
-			t.Errorf("TestGoldenGoParity ran no golden program on the Go backend (%d matched, every one skipped: XO_LLVM_GOLDENS=%q, XO_GO_PARITY_SAMPLE=%q)", matched.Load(), os.Getenv("XO_LLVM_GOLDENS"), os.Getenv("XO_GO_PARITY_SAMPLE"))
-		}
-	})
-	for i, dir := range dirs {
-		dir := dir
-		inSample := sample > 0 && i%sample == 0
-		t.Run(filepath.Base(dir), func(t *testing.T) {
-			matched.Add(1)
-			if why, ok := goParitySkip[filepath.Base(dir)]; ok {
-				t.Skip(why)
-			}
-			if !inSample {
-				skipUnselected(t, dir)
-			}
-			t.Parallel()
-			res := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo})
-			ran.Add(1)
-			name := "want_go.txt"
-			want, err := os.ReadFile(filepath.Join(dir, name))
-			if os.IsNotExist(err) {
-				name = "want.txt"
-				want, err = os.ReadFile(filepath.Join(dir, name))
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(want) != res.String() {
-				t.Errorf("Go backend differs from %s\n--- want\n%s\n--- got\n%s", name, want, res)
-			}
-		})
-	}
-}
-
-// TestGoParitySkipNamed: every golden goParitySkip leaves out of
-// TestGoldenGoParity exists and gives its reason, so a renamed or removed
-// golden does not leave a stale entry, and an entry cannot drop one
-// silently.
-func TestGoParitySkipNamed(t *testing.T) {
-	for name, why := range goParitySkip {
-		if _, err := os.Stat(filepath.Join("testdata", "golden", name, "main.xo")); err != nil {
-			t.Errorf("goParitySkip names %s, which is not a golden program: %v", name, err)
-		}
-		if len(why) < 20 {
-			t.Errorf("goParitySkip[%s]: the reason %q is too short to say why", name, why)
-		}
 	}
 }
 

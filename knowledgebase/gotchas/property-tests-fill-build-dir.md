@@ -4,7 +4,7 @@ Status: Observed and fixed (Xo Lang 2, 2026-10-18).
 
 ## Symptom
 
-`XO_COMPILE_PROPS=3000 XO_COMPILE_PROP_LLVM=1 go test ./internal/gen -run
+`XO_COMPILE_PROPS=3000 go test ./internal/progen -run
 TestCompileProperty` wrote about 1 GB a minute into the package's
 temporary directory (`$TMPDIR/xo-gen-test-*`): 18 GB in 17 minutes,
 and free disk fell to 23 GB before it was stopped. The same day the

@@ -183,22 +183,22 @@ func prebuildFull() {
 	if f := flag.Lookup("test.run"); f != nil && f.Value.String() != "" {
 		return
 	}
-	backends := []string{"go"}
+	var backends []string
 	for _, b := range []string{"llvm", "arm64"} {
 		if nativeSkip(b) == "" {
 			backends = append(backends, b)
 		}
 	}
-	// the file order of the tests: arm64, check, gen, lexer, llvm,
+	// the file order of the tests: arm64, check, lexer, llvm,
 	// parser, ssa, wasm; the native backends first within each (the
 	// slow builds)
 	var keys [][2]string
-	for _, c := range []string{"arm64", "check", "gen", "lexer", "llvm", "parser", "ssa"} {
+	for _, c := range []string{"arm64", "check", "lexer", "llvm", "parser", "ssa"} {
 		for i := len(backends) - 1; i >= 0; i-- {
 			keys = append(keys, [2]string{c, backends[i]})
 		}
 	}
-	keys = append(keys, [2]string{"wasm", "go"})
+	keys = append(keys, [2]string{"wasm", refBackend()})
 	go func() {
 		for _, k := range keys {
 			e := binEntryFor(k[0], k[1])

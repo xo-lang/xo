@@ -39,8 +39,8 @@ func TestCrossUseCFailsLoudly(t *testing.T) {
 	}
 	t.Parallel()
 	dir := crossDir(t, "usec", map[string]string{
-		"addc.h": "int addc_add(int a, int b);\n",
-		"addc.c": "#include \"addc.h\"\nint addc_add(int a, int b) { return a + b; }\n",
+		"addc.h":  "int addc_add(int a, int b);\n",
+		"addc.c":  "#include \"addc.h\"\nint addc_add(int a, int b) { return a + b; }\n",
 		"main.xo": "use c \"addc.h\" link \"addc.c\"\n\nfn main(os: Os) {\n  os.stdio.println(\"${addc.addc_add(40, 2)}\")\n}\n",
 	})
 	tg := "linux/amd64"

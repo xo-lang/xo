@@ -88,7 +88,7 @@ func TestFakeNetDeadlineWakes(t *testing.T) {
 		t.Fatal(err)
 	}
 	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
-	for _, be := range append([]string{"go"}, nativeBackends(t)...) {
+	for _, be := range nativeBackends(t) {
 		if code, out := xoTest(t, "--backend="+be, "-v", dir); code != 0 {
 			t.Errorf("%s: exit %d\n%s", be, code, out)
 		}

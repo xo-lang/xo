@@ -158,7 +158,7 @@ func TestBuildDevNull(t *testing.T) {
 		"app/xo.mod":  "module app\n",
 		"app/main.xo": "fn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n",
 	})
-	for _, be := range []string{"", "--backend=go"} {
+	for _, be := range []string{""} {
 		args := []string{"build", "-o", "/dev/null"}
 		if be != "" {
 			args = append(args, be)

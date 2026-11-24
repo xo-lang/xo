@@ -1,7 +1,7 @@
 // A differential of the two native AEAD kernels, AES-GCM
 // (std/native/llrt/aesgcm.xo) and ChaCha20-Poly1305
-// (std/native/llrt/chacha.xo), against Go (decision 0202's B31: std/rt's
-// internal_crypto.go is Go's reference for the native TLS primitives).
+// (std/native/llrt/chacha.xo), against Go (decision 0202's B31: Go is the reference for the native
+// TLS primitives; internal/goref/chacha.go was std/rt's internal_crypto.go).
 //
 // The golden it generates, testdata/golden/aead_diff, is a self-checking
 // program: the case table carries Go's expected sealed text as a
@@ -13,10 +13,9 @@
 //
 // The oracle differs by area and the program says so. AES-GCM is
 // crypto/cipher's GCM with crypto/aes, Go's own. ChaCha20-Poly1305 is
-// std/rt's Go twin, because Go's standard library has no
-// ChaCha20-Poly1305; to keep the twin honest every AES case also seals
-// through it and requires crypto/cipher's answer, so a drift between the
-// two Go implementations fails here rather than being recorded.
+// internal/goref's Go copy (std/rt's until the Go backend was removed,
+// decision 0746 stage 4), because Go's standard library has no
+// ChaCha20-Poly1305; aeadRFCVectors anchors it to RFC 8439.
 //
 // The cases are every plaintext length from 0 to 4096 that the kernels
 // switch paths on: the 16 byte block, aesgcm.xo's 64 byte chunk, the 128
@@ -42,7 +41,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xo-lang/xo/std/rt"
+	"github.com/xo-lang/xo/internal/goref"
 )
 
 // updateAead rewrites the aead_diff golden's main.xo from the Go oracle.
@@ -95,7 +94,7 @@ func aeadSeal(alg aeadAlg, key, nonce, pt, aad []byte) []byte {
 		}
 		return g.Seal(nil, nonce, pt, aad)
 	}
-	return []byte(rt.Internal_crypto_op(nil, "chacha.seal", rt.Bytes(key), rt.Bytes(nonce), rt.Bytes(pt), rt.Bytes(aad)))
+	return goref.ChachaSeal(key, nonce, pt, aad)
 }
 
 // aeadOpen is Go's open: the plaintext and true, or nil and false.
@@ -112,11 +111,7 @@ func aeadOpen(alg aeadAlg, key, nonce, sealed, aad []byte) ([]byte, bool) {
 		pt, err := g.Open(nil, nonce, sealed, aad)
 		return pt, err == nil
 	}
-	r := rt.Internal_crypto_op(nil, "chacha.open", rt.Bytes(key), rt.Bytes(nonce), rt.Bytes(sealed), rt.Bytes(aad))
-	if len(r) == 0 || r[0] != 1 {
-		return nil, false
-	}
-	return []byte(r[1:]), true
+	return goref.ChachaOpen(key, nonce, sealed, aad)
 }
 
 // aeadFlip is sealed with one bit of byte i flipped.
@@ -126,13 +121,12 @@ func aeadFlip(sealed []byte, i int) []byte {
 	return out
 }
 
-// aeadRFCVectors pins std/rt's ChaCha20-Poly1305, the corpus's oracle for
+// aeadRFCVectors pins internal/goref's ChaCha20-Poly1305, the corpus's oracle for
 // the area, to RFC 8439's published vectors: section 2.8.2's seal (the
 // "Ladies and Gentlemen" plaintext, key 80..9f, nonce 070000004041424344454647,
 // AAD 50515253c0c1c2c3c4c5c6c7) and appendix A.5's open. Without this the
-// table would be Go code agreeing with Go code; with it the Go twin is
-// anchored to an outside source, the way the AES cases anchor it to
-// crypto/cipher. A mismatch panics: generation fails instead of recording
+// table would be Go code agreeing with Go code; with it the Go copy is
+// anchored to an outside source. A mismatch panics: generation fails instead of recording
 // an oracle nothing outside the repo ever confirmed.
 func aeadRFCVectors() {
 	unhex := func(s string) []byte {
@@ -154,7 +148,7 @@ func aeadRFCVectors() {
 		"1ae10b594f09e26a7e902ecbd0600691")
 	alg := aeadAlg{"chacha", 256, 32}
 	if got := aeadSeal(alg, key, nonce, pt, aad); !bytes.Equal(got, want) {
-		panic("aead rfc vectors: std/rt's ChaCha20-Poly1305 does not give RFC 8439 section 2.8.2")
+		panic("aead rfc vectors: goref's ChaCha20-Poly1305 does not give RFC 8439 section 2.8.2")
 	}
 	// RFC 8439 A.5
 	key5 := unhex("1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0")
@@ -180,7 +174,7 @@ func aeadRFCVectors() {
 		"6d206f74686572207468616e206173202fe2809c776f726b20696e2070726f67" +
 		"726573732e2fe2809d")
 	if got, ok := aeadOpen(alg, key5, nonce5, sealed5, aad5); !ok || !bytes.Equal(got, plain5) {
-		panic("aead rfc vectors: std/rt's ChaCha20-Poly1305 does not open RFC 8439 appendix A.5")
+		panic("aead rfc vectors: goref's ChaCha20-Poly1305 does not open RFC 8439 appendix A.5")
 	}
 }
 
@@ -226,14 +220,6 @@ func aeadCases() []aeadCase {
 			wrong[11] ^= 1
 			if _, ok := aeadOpen(alg, key, wrong, sealed, aad); ok {
 				panic(fmt.Sprintf("%s %d bytes: Go opens a seal with a changed nonce", name, size))
-			}
-			if alg.area == "aes" {
-				// std/rt's Go twin must agree with crypto/cipher, so the two
-				// Go implementations cannot drift apart behind the corpus
-				twin := rt.Internal_crypto_op(nil, "aes.seal", rt.Bytes(key), rt.Bytes(nonce), rt.Bytes(pt), rt.Bytes(aad))
-				if !bytes.Equal([]byte(twin), sealed) {
-					panic(fmt.Sprintf("%s %d bytes: std/rt's Go AES-GCM and crypto/cipher disagree", name, size))
-				}
 			}
 			cases = append(cases, aeadCase{name, hx(key), hx(nonce), hx(aad), hx(pt), hx(sealed)})
 		}

@@ -128,7 +128,7 @@ fi
 # files, processes, signals, the clock, method values)
 for g in internal/llvm/testdata/golden/conc_channels internal/llvm/testdata/golden/conc_mutex \
   internal/llvm/testdata/golden/conc_scopes internal/llvm/testdata/golden/conc_rwlock_handoff \
-  internal/gen/testdata/golden/time_zones \
+  internal/llvm/testdata/golden/time_zones \
   internal/llvm/testdata/golden/env_dirs internal/llvm/testdata/golden/fs_files \
   internal/llvm/testdata/golden/fs_ops_edges internal/llvm/testdata/golden/method_values \
   internal/llvm/testdata/golden/proc_cmd internal/llvm/testdata/golden/sys_files_clock \

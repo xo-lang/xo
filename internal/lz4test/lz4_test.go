@@ -1,6 +1,6 @@
 // Package lz4test checks the native LZ4 block codec (std/internal's
 // lz4_compress and lz4_decompress, std/native/llrt/lz4.xo; decision 0365)
-// against std/rt's Go copy (internal_lz4.go) and, when it is installed,
+// against the Go copy (internal/goref/lz4.go, once std/rt's) and, when it is installed,
 // the lz4 command line tool, the reference implementation.
 package lz4test
 
@@ -18,8 +18,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/xo-lang/xo/internal/goref"
 	"github.com/xo-lang/xo/internal/xotool"
-	"github.com/xo-lang/xo/std/rt"
 )
 
 // tools are the built testdata/tool by backend: one build each for the
@@ -110,7 +110,7 @@ func corpus(t *testing.T) map[string][]byte {
 		sb.WriteByte(" \n"[r.Intn(2)])
 	}
 	c["words"] = []byte(sb.String())
-	for _, glob := range []string{"../../compiler/check/*.xo", "../../std/native/llrt/flate.xo", "../../std/rt/*.go"} {
+	for _, glob := range []string{"../../compiler/check/*.xo", "../../std/native/llrt/flate.xo", "../../internal/goref/*.go"} {
 		ms, _ := filepath.Glob(glob)
 		sort.Strings(ms)
 		var all []byte
@@ -146,10 +146,10 @@ func run(t *testing.T, bin string, args ...string) {
 // the Go decompressor reads them back, and the native decompressor reads
 // the Go copy's blocks; on damaged blocks (cut short, a byte changed)
 // both decompressors agree on each: the same bytes, or both None. On the
-// native backend (xo's own), LLVM, and the Go backend (std/rt's copy
-// through the generated code).
+// native backend (xo's own) and LLVM (the Go backend ran it too until it
+// was removed, decision 0746 stage 4).
 func TestNativeMatchesGo(t *testing.T) {
-	for _, b := range []string{xotool.NativeBackend(), xotool.BackendLLVM, xotool.BackendGo} {
+	for _, b := range []string{xotool.NativeBackend(), xotool.BackendLLVM} {
 		t.Run(b, func(t *testing.T) { matchesGo(t, tool(t, b)) })
 	}
 }
@@ -175,7 +175,7 @@ func matchesGo(t *testing.T, bin string) {
 			t.Fatal(err)
 		}
 		dlist = append(dlist, fmt.Sprintf("%s %d", name, n))
-		d, ok := rt.LZ4DecompressBlock(block, n)
+		d, ok := goref.LZ4DecompressBlock(block, n)
 		if ok {
 			want[name] = d
 		}
@@ -186,7 +186,7 @@ func matchesGo(t *testing.T, bin string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gob := rt.LZ4CompressBlock(src)
+		gob := goref.LZ4CompressBlock(src)
 		if !bytes.Equal(got, gob) {
 			t.Errorf("%s (%d bytes): native block of %d bytes differs from Go's of %d", name, len(src), len(got), len(gob))
 			continue
@@ -194,7 +194,7 @@ func matchesGo(t *testing.T, bin string) {
 		if len(got) > len(src)+len(src)/255+16 {
 			t.Errorf("%s: block of %d bytes over the bound for %d", name, len(got), len(src))
 		}
-		if d, ok := rt.LZ4DecompressBlock(got, len(src)); !ok || !bytes.Equal(d, src) {
+		if d, ok := goref.LZ4DecompressBlock(got, len(src)); !ok || !bytes.Equal(d, src) {
 			t.Errorf("%s: Go cannot read the native block back", name)
 		}
 		addCase(name+".lz4", got, len(src))

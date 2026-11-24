@@ -43,14 +43,6 @@ const dumpProg = `fn main(os: Os) {
 }
 `
 
-// wantDump is the stable part of the dump: everything but the pid.
-const wantDump = `main: blocked in scope end at main.xo:5 for task 2, task 3
-  scope at main.xo:5: waiting for its tasks
-    task 2 (spawned at main.xo:6): blocked in sleep at main.xo:9
-    task 3 (spawned at main.xo:13): blocked in Mutex.with at main.xo:15 on a mutex made at main.xo:2, held by task 2 since main.xo:7
-end of xo dump
-`
-
 // wantDumpNative is the native runtime's (decision 0251): the same tree
 // and waits in the Go backend's words, without the Go backend's scope
 // sites, main's own wait, and the mutex's holder (follow ups).
@@ -102,7 +94,6 @@ func TestDump(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGQUIT on windows")
 	}
-	t.Run("go", func(t *testing.T) { testDump(t, "--backend=go", nil, wantDump) })
 	// the native runtime's dump (decision 0251): the poller's thread writes
 	// it, so it comes with one worker (XO_THREADS=1) too
 	native := "--backend=" + xotool.NativeBackend()

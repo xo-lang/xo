@@ -1,8 +1,6 @@
 // Package stdsync regenerates every file that the std declarations derive,
 // so one command keeps a std/prelude.xo change whole:
 //
-//   - std/rt's generated declarations and signature checks
-//     (internal/stdgen: std_gen_M.go and std_sigs_M.go),
 //   - spec/std.md's Appendix A prelude index (internal/stdindex),
 //   - the habit goldens, whose want.json text and fixed.xo name prelude
 //     methods (cmd/xo's TestHabitGolden -update-habits), when the prelude's
@@ -12,8 +10,8 @@
 // Check mode reports every artifact that is out of date and writes
 // nothing; it names the one command that fixes them all.
 // scripts/stdsync runs it, and the failure messages of the tests that
-// watch one artifact (internal/repotest TestStdIndexCurrent, stdgen
-// -check) name that command too, so a stale generated file tells the
+// watch one artifact (internal/repotest TestStdIndexCurrent) name that
+// command too, so a stale generated file tells the
 // reader what to type.
 package stdsync
 
@@ -56,9 +54,6 @@ func (s Stale) String() string { return s.Artifact + " " + s.Detail }
 type Options struct {
 	// Root is the repository root.
 	Root string
-	// StdGen regenerates std/rt's generated files (stdgen.Run); its
-	// result is the list of stale or written paths.
-	StdGen func(root string, check bool) ([]string, error)
 	// Habits regenerates the habit goldens (cmd/xo TestHabitGolden
 	// -update-habits). It runs only when the stamp is not current.
 	Habits func(root string) error
@@ -66,7 +61,7 @@ type Options struct {
 
 // Run regenerates every step of o, or with check reports every artifact
 // that is out of date and writes nothing. The steps run in a fixed order
-// (the index, then the habit stamp, then stdgen) so output is stable.
+// (the index, then the habit stamp) so output is stable.
 func Run(o Options, check bool) (stale []Stale, err error) {
 	indexStale, err := syncIndex(o.Root, check)
 	if err != nil {
@@ -81,15 +76,6 @@ func Run(o Options, check bool) (stale []Stale, err error) {
 	}
 	if stampStale != nil {
 		stale = append(stale, *stampStale)
-	}
-	if o.StdGen != nil {
-		paths, err := o.StdGen(o.Root, check)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range paths {
-			stale = append(stale, Stale{p, "is stale"})
-		}
 	}
 	return stale, nil
 }

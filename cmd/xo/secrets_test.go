@@ -25,8 +25,6 @@ func TestFakeSecrets(t *testing.T) {
 			t.Errorf("%s: exit %d\n%s", name, code, out)
 		}
 	}
-	code, out := xoTest(t, "--backend=go", dir)
-	check("go", code, out)
 	for _, be := range nativeBackends(t) {
 		code, out := xoTest(t, "--backend="+be, dir)
 		check(be, code, out)

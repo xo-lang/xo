@@ -262,7 +262,7 @@ func TestX509VerifyDiff(t *testing.T) {
 		seed = v
 	}
 	lines := x509Chains(n, seed)
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -304,7 +304,7 @@ func TestX509VerifyDiff(t *testing.T) {
 			}
 			got, _ := hex.DecodeString(outs[b][i])
 			if bad < 10 {
-				t.Errorf("chain %d: %s differs\ngo:   %s\n%s: %s", i, backends[b], ref, backends[b], got)
+				t.Errorf("chain %d: %s differs\nllvm:   %s\n%s: %s", i, backends[b], ref, backends[b], got)
 			}
 			bad++
 		}

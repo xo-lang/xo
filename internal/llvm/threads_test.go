@@ -471,7 +471,7 @@ func TestDeadlock(t *testing.T) {
 	if _, err := xotool.Clang(); err != nil {
 		t.Skip("clang not found")
 	}
-	dir := filepath.Join("..", "gen", "testdata", "golden", "deadlock_real")
+	dir := filepath.Join("testdata", "golden", "deadlock_real")
 	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
 		backends = append(backends, xotool.BackendArm64)

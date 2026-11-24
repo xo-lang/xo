@@ -29,12 +29,11 @@ job() {
 	rm -rf "$HOME/cache/$name"
 }
 
-jobs="${*:-short full race sanitizers}"
+jobs="${*:-short full sanitizers}"
 for j in $jobs; do
 	case "$j" in
 	short) job short "go vet $PKGS && go test -count=1 -short -timeout 30m $PKGS" ;;
 	full) job full "go test -count=1 -timeout 60m $PKGS" ;;
-	race) job race "go test -count=1 -race -timeout 30m ./std/rt" ;;
 	sanitizers) job sanitizers "go test -count=1 -v -timeout 30m -run 'Runtime|GoldenThreads|GoldenTasks|Deadlock|ASan|NativeSignal' ./internal/llvm" ;;
 	*) echo "unknown job $j" >&2 ;;
 	esac

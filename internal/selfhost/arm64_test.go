@@ -109,7 +109,7 @@ func TestSelfhostArm64Mutations(t *testing.T) {
 		fmt.Sscan(v, &seed)
 	}
 	root := repoRoot(t)
-	backend := "go"
+	backend := refBackend()
 	if v := os.Getenv("XO_SELFHOST_BACKEND"); v != "" {
 		backend = v
 	}
@@ -569,4 +569,14 @@ func arm64Pieces(text string) asmPieces {
 	}
 	p.entry = rename(entry)
 	return p
+}
+
+// sortedKeys are m's keys in order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

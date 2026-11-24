@@ -213,7 +213,7 @@ func corpusDirs() []string {
 		filepath.Join("internal", "stdtest", "testdata", "corpus"),
 		filepath.Join("internal", "llvm", "testdata", "golden"),
 		filepath.Join("internal", "arm64", "testdata"),
-		filepath.Join("internal", "gen", "testdata"),
+		filepath.Join("internal", "llvm", "testdata", "testgolden"),
 		filepath.Join(xoDir, "testdata"),
 		filepath.Join("bench", "perf"),
 		"scripts",

@@ -1,0 +1,18 @@
+exit 1
+--- stdout
+--- FAIL: contract fuzz: ..bad_abs (main.xo:11:1, seed 1)
+    property failed on case 1; shrunk in 13 steps to
+    n = -501
+    fault: ensures failed: result >= 0 at main.xo:12:11
+       result = -501
+    traceback:
+--- FAIL: contract fuzz: ..first_letters (main.xo:28:1, seed 1)
+    property failed on case 39; shrunk in 16 steps to
+    words = ["", "éaaa"]
+    n = 1
+    fault: slice 0..1 of Str splits a UTF-8 sequence at main.xo:31:39
+    traceback:
+xo test: wrote "regression: ..bad_abs (seed 1)" to regressions_test.xo
+xo test: wrote "regression: ..first_letters (seed 1)" to regressions_test.xo
+FAIL: 1 passed, 0 failed, 0 skipped (contract fuzz: 5 functions: 3 ok, 2 failed)
+--- stderr

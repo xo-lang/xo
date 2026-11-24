@@ -1,6 +1,5 @@
 // The Go reference half of `xo test --fuzz --ref` (decision 0764 items 7
-// and 8) for the native backends; std/rt/testing_ref.go does the same for
-// the Go backend. An expect is the `KIND HEX ANSWER` text of a case's
+// and 8). An expect is the `KIND HEX ANSWER` text of a case's
 // XO-PROP-EXPECT line (testing.Gen.expect).
 
 use github.com/xo-lang/xo/compiler/hostpath

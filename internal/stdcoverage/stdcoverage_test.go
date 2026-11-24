@@ -26,7 +26,7 @@ func TestUncoveredResolvedCrossesImplementationBodies(t *testing.T) {
 		"internal/stdtest/testdata/corpus",
 		"internal/llvm/testdata/golden",
 		"internal/arm64/testdata",
-		"internal/gen/testdata",
+		"internal/llvm/testdata/testgolden",
 		"cmd/xo/testdata",
 		"bench/perf",
 		"scripts",

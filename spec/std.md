@@ -9,6 +9,11 @@ Everything here joins the compatibility promise with the first frozen
 edition, named at 1.0 (core 13); until then the only edition is `preview`
 (decision 0155), which may still change.
 
+The Go backend (std/rt) was removed in 0.56 (decision 0746 stage 4,
+2026-11-23). What this document says about it, std/rt or
+`std/go_compiled.txt` records how a module was built before then, not
+a backend a program can choose now.
+
 ## 0. Conventions
 
 - **Capabilities and fakes are handles.** Copying a `Net`, `Fs`, `Clock`, ...

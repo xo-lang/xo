@@ -30,16 +30,14 @@ import (
 // as for the lexer.
 func TestSelfhostParserDifferential(t *testing.T) {
 	skipDumpReplay(t)
-	for _, backend := range []string{"go", "arm64", "llvm"} {
+	for _, backend := range []string{"arm64", "llvm"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			if backend != "go" {
-				if goldensRecording() {
-					t.Skip("XO_SELFHOST_GOLDENS=record: the go backend's run records")
-				}
-				if why := nativeSkip(backend); why != "" {
-					t.Skip(why)
-				}
+			if why := nativeSkip(backend); why != "" {
+				t.Skip(why)
+			}
+			if backend != refBackend() && goldensRecording() {
+				t.Skip("XO_SELFHOST_GOLDENS=record: the reference backend's run records")
 			}
 			bin, err := selfhostBinary("parser", backend)
 			if err != nil {
@@ -89,7 +87,7 @@ func parserDifferential(t *testing.T, bin, backend string) {
 	})
 	progs := byTier(t, 24, 150, 150)
 	fuzz := byTier(t, 300, 2000, 2000)
-	if backend != "go" && selfhostTier(t) == tierMerge {
+	if backend != refBackend() && selfhostTier(t) == tierMerge {
 		// the native smoke test of the merge tier: -short's sizes
 		progs, fuzz = 24, 300
 	}

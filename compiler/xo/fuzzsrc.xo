@@ -1,12 +1,11 @@
-// Native contract fuzzing (decision 0250): each contract fuzz target of
-// the Go backend (gen.contract_fuzz_targets) as a property test in a
+// Native contract fuzzing (decision 0250): each contract fuzz target
+// (fuzztargets.xo contract_fuzz_targets) as a property test in a
 // generated test file beside its source file, held in the checker's
 // overlay (never written): `test "contract fuzz: F" for p: T, ... {
 // if !(REQUIRES) { return } F(p, ...) }`. The native test binary then
 // runs it as any property test: generated inputs, cases, shrinking.
 
 use github.com/xo-lang/xo/compiler/check
-use github.com/xo-lang/xo/compiler/gen
 use github.com/xo-lang/xo/compiler/parser
 
 /// A contract fuzz test's regression data (rt.RegressRecord's call,
@@ -59,7 +58,7 @@ fn fuzz_sources(c: check.Checker, wd: Str, skip: Map[Str, Bool], var why: Map[St
   var files: Map[Str, Str] = {}
   var lines: Map[Str, Int] = {}
   var gens: List[FuzzGen] = []
-  for ft in gen.contract_fuzz_targets(c) {
+  for ft in contract_fuzz_targets(c) {
     if skip.contains(ft.name) {
       continue
     }

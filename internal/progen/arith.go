@@ -7,7 +7,7 @@ import (
 )
 
 // Arith writes the arithmetic program of seed, for differential testing
-// of the backends (internal/gen's TestArithProperty): code every backend
+// of the backends (internal/progen's TestArithProperty): code every backend
 // compiles (--no-gc included), so the comparison is of values, where
 // Program covers syntax. Functions of Int parameters with let bindings,
 // a mutable accumulator, if and match (as statements and expressions),

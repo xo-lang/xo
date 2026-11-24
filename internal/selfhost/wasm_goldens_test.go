@@ -139,6 +139,15 @@ var componentGoldens = []struct {
 // a connection, TLS, HTTP/2 or a raw socket, which the wasi:http handler has
 // no way to reach or leaves to the host.
 var componentGoldensNotRun = map[string]string{
+	// moved from internal/gen with the Go backend (task #821)
+	"arena_escape":                  "it listens on a socket of its own for its client tasks to call (the arena escapes under load), which a component cannot",
+	"arena_frames":                  "it listens on a socket of its own for the client to call, which a component cannot",
+	"arena_holes":                   "it listens on a socket of its own for its client tasks to call (and drives an inner Router.call), which a component cannot",
+	"http_real":                     "it listens on a socket of its own for the client to call, which a component cannot; TestWasmComponentClient runs the client",
+	"http_router":                   "it drives the router in process with Router.call and prints each response from main; a component only serves requests",
+	"http_scoped":                   "it drives the router in process with Router.call and prints each response from main; a component only serves requests",
+	"websocket_deflate":             "a WebSocket client and server on its own sockets (permessage-deflate on the wire), which a component cannot open",
+	"websocket_join":                "a WebSocket client and server on its own socket, which a component cannot open",
 	"http_set_header":               "it listens on a socket of its own for its HTTP/1.1 and HTTP/2 clients to call (and drives Router.call from main), which a component cannot; set_header itself is plain std/http",
 	"http_idle_pings":               "it serves on a native socket behind a proxy and measures the client's idle HTTP/2 pings; a component has no h2 client pool and no idle pinger (with_idle_pings is native only)",
 	"http_idle_ping_dead":           "it serves on a native socket behind a proxy that stops answering the client's idle HTTP/2 PING; a component has no h2 client pool",

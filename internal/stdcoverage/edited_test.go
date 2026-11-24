@@ -19,7 +19,6 @@ func TestModuleOfStdFile(t *testing.T) {
 		{"std/native/prelude.xo", "prelude"},
 		{"std/toml_test.xo", ""},
 		{"std/native/llrt/scan.xo", ""},
-		{"std/rt/toml.go", ""},
 		{"std/changes/toml.md", ""},
 		{"compiler/xo/main.xo", ""},
 	} {

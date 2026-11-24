@@ -9,13 +9,14 @@ import (
 )
 
 // TestGoldensHaveWant: every program golden (a directory with a main.xo
-// under internal/gen or internal/llvm testdata/golden) has its want.txt.
+// under internal/llvm testdata/golden or testdata/testgolden) has its
+// want.txt.
 // dbcaeaf97 added internal/gen's test_fakenet_tls without one; the push
 // passed, and the 2026-11-07 09:06 main check failed on "missing want.txt".
 // internal/check (want.json) and internal/ssa keep other layouts.
 func TestGoldensHaveWant(t *testing.T) {
 	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--",
-		"internal/gen/testdata/golden", "internal/llvm/testdata/golden").Output()
+		"internal/llvm/testdata/golden", "internal/llvm/testdata/testgolden").Output()
 	if err != nil {
 		t.Skipf("git ls-files: %v", err)
 	}
@@ -25,7 +26,7 @@ func TestGoldensHaveWant(t *testing.T) {
 		n := string(name)
 		dir, file := path.Split(n)
 		dir = strings.TrimSuffix(dir, "/")
-		if path.Dir(dir) != "internal/gen/testdata/golden" && path.Dir(dir) != "internal/llvm/testdata/golden" {
+		if path.Dir(dir) != "internal/llvm/testdata/golden" && path.Dir(dir) != "internal/llvm/testdata/testgolden" {
 			continue
 		}
 		switch file {

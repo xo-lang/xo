@@ -46,7 +46,7 @@ func TestSelfhostCheckerModuleMutations(t *testing.T) {
 		fmt.Sscan(v, &seed)
 	}
 	root := repoRoot(t)
-	backend := "go"
+	backend := refBackend()
 	if v := os.Getenv("XO_SELFHOST_BACKEND"); v != "" {
 		backend = v
 	}

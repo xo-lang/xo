@@ -3,13 +3,12 @@
 // was recorded with and runs it with XO_REPLAY set, so every effect
 // result and interleaving comes from the trace.
 //
-// The Go command builds in process and reads the new build's information
-// (build.Info) from the result. Here the build is `xo build --backend=go`
-// run as a child, and the information is read back from the binary: the
-// generated program passes it to rt.SetBuildInfo as one string constant,
-// `{"id":"<24 hex>","dir":"<the directory>",...}` (build.Info ID, the
-// first 24 hex digits of a SHA-256), which is found by its
-// prefix and parsed.
+// The build is a native deterministic `xo build --seed=1` run as a
+// child, and the build information is read back from the binary as one
+// string constant, `{"id":"<24 hex>","dir":"<the directory>",...}`
+// (the first 24 hex digits of a SHA-256), found by its prefix and
+// parsed. A trace a Go backend build recorded cannot be replayed since
+// that backend went (decision 0746 stage 4).
 
 /// The length of a build ID (internal/build: hex of SHA-256, [:24]).
 use github.com/xo-lang/xo/compiler/cli/core
@@ -114,52 +113,6 @@ fn jstr_of(v: J, key: Str) -> Str {
   }
 }
 
-/// The `xo build` flags that rebuild the recorded program.
-fn build_flags(info: J) -> List[Str] {
-  var out: List[Str] = []
-  if jbool_of(info, "holes") {
-    out.push("--holes")
-  }
-  if jbool_of(info, "no_mono") {
-    out.push("--no-mono")
-  }
-  if jbool_of(info, "no_arenas") {
-    out.push("--no-arenas")
-  }
-  if jbool_of(info, "race") {
-    out.push("--race")
-  }
-  let tz = jstr_of(info, "tzdata")
-  if !tz.is_empty() {
-    out.push("--tzdata=" + tz)
-  }
-  if jbool_of(info, "release") {
-    out.push("--release")
-  }
-  match get(info, "settings") {
-    Some(J.Obj(keys, vals, _)) => {
-      // the effective settings (decision 0354 stage 2), each given
-      // explicitly, so the replaying xo's defaults do not matter; the
-      // Go backend replays, so debug info, the native profiler and trace
-      // recorder, and the LLVM level do not apply
-      for (k, key) in keys.indexed() {
-        if key is "debug_contracts" | "dbg" | "error_args" {
-          if let J.Bool(on) = vals[k] {
-            out.push("--${key.replace("_", "-")}=${if on { "on" } else { "off" }}")
-          }
-        }
-      }
-    }
-    _ => {
-      // an older build's information
-      if jbool_of(info, "release") && jbool_of(info, "no_error_args") {
-        out.push("--error-args=false")
-      }
-    }
-  }
-  out + stamp_flags(info)
-}
-
 /// The --stamp flags of the build information info (a native recording
 /// keeps the stamps alone of a build's flags).
 fn stamp_flags(info: J) -> List[Str] {
@@ -176,18 +129,6 @@ fn stamp_flags(info: J) -> List[Str] {
     _ => {}
   }
   out
-}
-
-/// The build information embedded in a binary built from dir (see the
-/// top of this file; core.find_build_info), or J.Null.
-fn embedded_info(os: Os, bin: Str, dir: Str) -> J uses fs {
-  // xo:allow XO0903 an unreadable binary has no build information
-  let data = os.fs.read(bin).ok() ?? b""
-  let text = core.find_build_info(data, dir)
-  if text.is_empty() {
-    return J.Null
-  }
-  parse(text).ok() ?? J.Null
 }
 
 /// sourceChanges: the differences between two source hash maps, sorted.
@@ -286,8 +227,11 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   // a native recording (std/native/llrt fxrec.xo; decision 0350 stage
   // 4) replays in a native deterministic build: --seed makes one, and the
   // picks come from the trace
-  let native = jstr_of(h.build, "backend") == "native"
-  let cl = if native { ["build", "--seed=1"] + stamp_flags(h.build) + ["-o", bin, src] } else { ["build", "--backend=go"] + build_flags(h.build) + ["-o", bin, src] }
+  if jstr_of(h.build, "backend") != "native" {
+    os.stdio.eprintln("xo replay: the trace was recorded by a Go backend build, which Xo 0.56 removed (decision 0746): record it again with a native build")
+    return 2
+  }
+  let cl = ["build", "--seed=1"] + stamp_flags(h.build) + ["-o", bin, src]
   var c = os.proc.cmd(ex.program, cl)
   for (k, v) in ex.env {
     c = c.set_env(k, v)
@@ -310,10 +254,10 @@ pub fn run_replay(os: Os, ex: Exec, args: List[Str]) -> Int uses (stdio, proc, e
   }
   // a native program carries no build information: its sources are
   // hashed again here, as `xo run --record` hashed them
-  let nh = if native { core.source_hashes(os, abs_path(os, src)) } else { "" }
-  let now = if native { parse("{\"id\":\"${core.sources_id(nh)}\",\"sources\":${nh}}").ok() ?? J.Null } else { embedded_info(os, bin, abs_path(os, src)) }
+  let nh = core.source_hashes(os, abs_path(os, src))
+  let now = parse("{\"id\":\"${core.sources_id(nh)}\",\"sources\":${nh}}").ok() ?? J.Null
   // a trace of parts 1 to 5 has no hashes: nothing to compare
-  let changed = if native && get(h.build, "sources").is_none() { [] } else { source_changes(h.build, now) }
+  let changed = if get(h.build, "sources").is_none() { [] } else { source_changes(h.build, now) }
   if !changed.is_empty() {
     os.stdio.eprintln("xo replay: warning: the sources changed since the recording (build ${jstr_of(h.build, "id")}, now ${jstr_of(now, "id")}):")
     for ch in changed {

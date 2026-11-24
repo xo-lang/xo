@@ -100,8 +100,8 @@ scripts/bootstrap-xo.sh                         # the self rebuild fixed point
 ## Backends
 
 Builds are native by default (arm64 and amd64, with Xo's own assemblers
-and linkers); `--backend=llvm`, `--backend=go` and `--backend=wasm` select
-the LLVM, Go and WebAssembly backends. The targets and flags are in the
+and linkers); `--backend=llvm` and `--backend=wasm` select
+the LLVM and WebAssembly backends. The targets and flags are in the
 [documentation](https://xolang.dev/docs/).
 
 ## Commands
@@ -123,7 +123,7 @@ the LLVM, Go and WebAssembly backends. The targets and flags are in the
 |---|---|
 | `spec/core.md`, `spec/std.md` | The language specification and standard library surface (source of truth) |
 | `compiler/` | The compiler and toolchain in Xo: `lexer`, `parser`, `check`, `ssa`, backends (`arm64`, `llvm`, `gen` for Go, `wasm`), `macho` (assembler and linkers), `cli`, `xo` (the driver) |
-| `std/` | The standard library: declarations, `std/native` and `std/llrt` (native runtime), `std/rt` (the Go backend's runtime) |
+| `std/` | The standard library: declarations, `std/native` and `std/llrt` (native runtime) |
 | `cmd/xo`, `internal/`, `test/` | Go test drivers that run the `xo` binary, Go support code (`xotool`, `progen`), compiler test inputs |
 | `bench/` | Benchmark tasks, Go and Xo solutions, planted bugs, results |
 | `examples/` | Realistic programs (`notes-service`: HTTP JSON, std/sql, auth middleware, background job, graceful shutdown) |

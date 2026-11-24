@@ -72,7 +72,7 @@ func TestDepLazyBodies(t *testing.T) {
 
 // TestDepLazyFlow (decision 0517): a dependency's reached body gets the
 // flow checks too. A lost update in it (`var j = xs[0]; j += 1`, never
-// stored) built natively and failed only with --backend=go or an eager
+// stored) built natively and failed only on the Go backend or with an eager
 // check (task #75, 2026-11-15): check_lazy ran no flow pass.
 func TestDepLazyFlow(t *testing.T) {
 	ws := t.TempDir()

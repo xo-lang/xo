@@ -155,23 +155,15 @@ func TestRunReportsEveryStale(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, HabitsStamp)); err != nil {
 		t.Fatal(err)
 	}
-	checkRan := true
-	o := Options{Root: root, StdGen: func(root string, check bool) ([]string, error) {
-		checkRan = check
-		return []string{"std/rt/std_gen_prelude.go"}, nil
-	}}
-	stale, err := Run(o, true)
+	stale, err := Run(Options{Root: root}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !checkRan {
-		t.Errorf("StdGen was not told it runs in check mode")
-	}
-	if len(stale) != 3 {
-		t.Fatalf("check reported %v, want the index, the stamp and stdgen's file", stale)
+	if len(stale) != 2 {
+		t.Fatalf("check reported %v, want the index and the stamp", stale)
 	}
 	report := Report(stale)
-	for _, want := range []string{SpecPath + " is stale", HabitsStamp, "std/rt/std_gen_prelude.go is stale", Command} {
+	for _, want := range []string{SpecPath + " is stale", HabitsStamp, Command} {
 		if !strings.Contains(report, want) {
 			t.Errorf("Report lacks %q:\n%s", want, report)
 		}

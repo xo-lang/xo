@@ -15,7 +15,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/xo-first-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 echo "$("$xo" rtpack --status)"
-for p in internal/arm64/testdata/run/boxes internal/gen/testdata/golden/time_zones bench/perf/http/xo; do
+for p in internal/arm64/testdata/run/boxes internal/llvm/testdata/golden/time_zones bench/perf/http/xo; do
 	for mode in off pack; do
 		for i in $(seq 1 "$runs"); do
 			rm -rf "$work/m"

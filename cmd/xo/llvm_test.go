@@ -72,8 +72,7 @@ func TestBuildRunLLVM(t *testing.T) {
 
 // TestNoGC drives `--no-gc` (decision 0083): the host's native backend
 // builds and runs a program, `xo build --json` and `xo check --no-gc`
-// report what it cannot build as XO1201 at the site, and --backend=go
-// is rejected.
+// report what it cannot build as XO1201 at the site.
 func TestNoGC(t *testing.T) {
 	t.Parallel()
 	if xotool.NativeBackend() == xotool.BackendLLVM {
@@ -136,9 +135,5 @@ func TestNoGC(t *testing.T) {
 	errOut.Reset()
 	if code := run(t, []string{"check", "--support=false", src}, &out, &errOut); code != 0 {
 		t.Errorf("check --support=false: exit %d stderr %s", code, errOut.String())
-	}
-	errOut.Reset()
-	if code := run(t, []string{"build", "--no-gc", "--backend=go", src}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "native backend") {
-		t.Errorf("--backend=go: exit %d stderr %s", code, errOut.String())
 	}
 }

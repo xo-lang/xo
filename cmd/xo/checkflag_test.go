@@ -90,7 +90,6 @@ func TestCheckFlag(t *testing.T) {
 		want string
 	}{
 		{[]string{"--check=bogus"}, `invalid value "bogus" for flag -check`},
-		{[]string{"--backend=go", "--check=leak"}, "--check=leak: native backends only; the Go backend has a garbage collector"},
 		{[]string{"--backend=llvm", "--check=free"}, "--check=free: the arm64 and amd64 backends only for now"},
 		{[]string{"--backend=llvm", "--check=guard"}, "--check=guard: the arm64 and amd64 backends only for now"},
 		{[]string{"--race", "--check=free"}, "--check=free: not with --race"},

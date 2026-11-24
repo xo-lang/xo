@@ -27,7 +27,7 @@ func TestWasmMapHybrid(t *testing.T) {
 	if err != nil {
 		t.Skip("node not found: the wasm goldens run under Node's WASI")
 	}
-	bin, err := selfhostBinary("wasm", "go")
+	bin, err := selfhostBinary("wasm", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,7 @@
 // `-name` or `--name`, `--name=value` or `--name value` for a flag with
 // a value, `--name` or `--name=false` for a boolean; parsing stops at the
 // first argument that is not a flag or after `--`. xo1's own flags
-// (--std, --wd, --cc, --asm, --go-tree, --phase-times, --target) are
+// (--std, --wd, --cc, --asm, --phase-times, --target) are
 // parsed the same way.
 
 use github.com/xo-lang/xo/compiler/check
@@ -45,7 +45,6 @@ struct Opts {
   /// --backend=native: the default native backend, named (decision 0438);
   /// o.backend stays "" so every default path applies
   backend_native: Bool = false
-  go_tree: Str = ""
   /// --as and --ld (decision 0182): cc, or macho (compiler/macho; --ld=macho
   /// implies --as=macho); "" when not given: main.xo default_ld picks
   /// macho for a darwin/arm64 host link the pack covers, else cc.
@@ -105,7 +104,6 @@ struct Opts {
   /// taken by build_native before lowering releases the checker.
   binfo_sources: Map[Str, Str] = {}
   no_mono: Bool = false
-  no_arenas: Bool = false
   /// --no-preempt: loops without preemption polls (decision 0286 step 3)
   no_preempt: Bool = false
   no_gc: Bool = false
@@ -202,19 +200,19 @@ fn takes_next_arg(vals: List[Str], flag: Str) -> Bool {
 }
 
 fn value_flags() -> List[Str] {
-  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "std", "wd", "cc", "asm", "go-tree", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
+  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "std", "wd", "cc", "asm", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
 }
 
 /// The boolean flags.
 fn bool_flags() -> List[Str] {
-  ["json", "ci", "release", "error-args", "mono", "no-mono", "arenas", "no-arenas", "no-preempt", "no-gc", "holes", "race", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
+  ["json", "ci", "release", "error-args", "mono", "no-mono", "no-preempt", "no-gc", "holes", "race", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
 }
 
 /// The usage of xo1's hidden commands (asm, keys) and of an unknown one;
 /// build, run, and test print `xo`'s usage (compiler/cli/cmdhelp), which
 /// leaves out xo1's own flags.
 fn usage_line() -> Str {
-  "usage: xo1 build|run|test|asm|keys [flags] [dir ...] (run: [dir] [--] [args]); flags: --std=DIR --wd=DIR --cc=CC --tzdata=embedded|system --targets=OS/ARCH,... --fn=NAME (asm: that function only) --backend=native|arm64|amd64|llvm|go|wasm --go-tree=DIR --as=cc|macho --ld=cc|macho --lib=shared|static -o OUT --asm=PATH --json --ci --release --error-args=false --profile-support --stamp NAME=VALUE --versioninfo=FILE.json --icon=FILE.ico --manifest=FILE --entitlement=KEY --no-mono --no-arenas --no-preempt --no-gc --holes --race --profile=cpu|heap|cpu,heap --check=free,guard,leak|all --seed=N --explore=N --record=FILE --run=SUB --cases=N --fuzz[=PATTERN] --fuzztime=D --ref --timeout=D --real --std-module=MODULE -v --phase-times"
+  "usage: xo1 build|run|test|asm|keys [flags] [dir ...] (run: [dir] [--] [args]); flags: --std=DIR --wd=DIR --cc=CC --tzdata=embedded|system --targets=OS/ARCH,... --fn=NAME (asm: that function only) --backend=native|arm64|amd64|llvm|wasm --as=cc|macho --ld=cc|macho --lib=shared|static -o OUT --asm=PATH --json --ci --release --error-args=false --profile-support --stamp NAME=VALUE --versioninfo=FILE.json --icon=FILE.ico --manifest=FILE --entitlement=KEY --no-mono --no-preempt --no-gc --holes --race --profile=cpu|heap|cpu,heap --check=free,guard,leak|all --seed=N --explore=N --record=FILE --run=SUB --cases=N --fuzz[=PATTERN] --fuzztime=D --ref --timeout=D --real --std-module=MODULE -v --phase-times"
 }
 
 /// usage prints why and the usage of the command cmd on standard error
@@ -346,7 +344,7 @@ fn front(os: Os, args: List[Str]) -> Front {
 
 /// The value flags that name a file or directory.
 fn path_flags() -> List[Str] {
-  ["o", "std", "wd", "tzdata", "record", "cc", "asm", "go-tree", "workspace", "as", "ld"]
+  ["o", "std", "wd", "tzdata", "record", "cc", "asm", "workspace", "as", "ld"]
 }
 
 /// A path argument as the rest of xo takes it: on Windows `\` is a
@@ -789,8 +787,6 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
     if v == "macho" {
       o.assembler = "macho"
     }
-  } else if name == "go-tree" {
-    o.go_tree = v
   } else if name == "workspace" {
     // cmd/xo moduleFlags: XO_WORK for this run
     if v == "off" {
@@ -842,10 +838,6 @@ fn set_bool(os: Os, var o: Opts, name: Str, on: Bool) {
     o.no_mono = o.no_mono || !on
   } else if name == "no-mono" {
     o.no_mono = on
-  } else if name == "arenas" {
-    o.no_arenas = o.no_arenas || !on
-  } else if name == "no-arenas" {
-    o.no_arenas = on
   } else if name == "no-preempt" {
     o.no_preempt = on
   } else if name == "binfo-stable" {

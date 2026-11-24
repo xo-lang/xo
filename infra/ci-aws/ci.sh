@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the Xo CI matrix on fresh EC2 machines and always tear them down.
 #
-#   infra/ci-aws/ci.sh [jobs...]     (jobs: short full race sanitizers; default all)
+#   infra/ci-aws/ci.sh [jobs...]     (jobs: short full sanitizers; default all)
 #
 # Creates the instances with Terraform, copies the working tree with rsync,
 # installs the host's Go version plus clang and lld, runs the jobs on every

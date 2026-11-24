@@ -62,7 +62,7 @@ func TestH2Diff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(h2DiffProgram(pki, peer)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -79,7 +79,7 @@ func TestH2Diff(t *testing.T) {
 				if res.Failed {
 					t.Fatalf("build (%s) failed: %v", be, res.Output)
 				}
-				outs[i], _ = runH2Diff(t, res.Binaries[xotool.Host()], pki, be != xotool.BackendGo)
+				outs[i], _ = runH2Diff(t, res.Binaries[xotool.Host()], pki, true)
 				outs[i] = resetRace(rejectRace(outs[i]))
 			})
 		}
@@ -88,10 +88,10 @@ func TestH2Diff(t *testing.T) {
 		return
 	}
 	want := h2Intended(outs[0])
-	t.Logf("go backend:\n%s", outs[0])
+	t.Logf("llvm backend:\n%s", outs[0])
 	for i, be := range backends[1:] {
 		if got := outs[i+1]; got != want {
-			t.Errorf("%s backend differs from the Go backend\n%s", be, lineDiff(want, got))
+			t.Errorf("%s backend differs from LLVM\n%s", be, lineDiff(want, got))
 		}
 	}
 }

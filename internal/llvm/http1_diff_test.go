@@ -465,7 +465,7 @@ func TestHTTP1ParseDiff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(http1DiffProgram), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}

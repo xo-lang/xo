@@ -3,6 +3,7 @@ package llvm
 import (
 	"bufio"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 // The two phase shutdown (core 7.5) on the native backends (decision
 // 0069): testdata/signal is built with each native backend and sent
 // SIGTERM (on Windows a Ctrl-Break to its own process group,
-// signal_windows_test.go), as internal/gen's TestSignal* do with the Go
+// signal_windows_test.go), as internal/gen's TestSignal* did with the Go
 // backend. Only this test's own child is ever signaled, by the PID exec
 // gave it.
 
@@ -30,6 +31,11 @@ func nativeBackends() []string {
 	}
 	return bs
 }
+
+// checkedBackends are the native backends a diff test holds to the LLVM
+// backend's run, its reference since the Go backend was removed
+// (decision 0746 stage 4): arm64 on an arm64 host, none elsewhere.
+func checkedBackends() []string { return nativeBackends()[1:] }
 
 var signalBins sync.Map // backend and testdata directory -> func() (string, error)
 
@@ -58,6 +64,8 @@ type nativeChild struct {
 	lines chan string
 	out   strings.Builder
 	done  chan struct{}
+	// stdin is the child's standard input when env holds STDIN=pipe
+	stdin io.WriteCloser
 }
 
 func startNative(t *testing.T, backend string, env ...string) *nativeChild {
@@ -75,6 +83,16 @@ func startNativeIn(t *testing.T, backend, dir string, env ...string) *nativeChil
 	cmd := testtmp.Guard(exec.Command(bin))
 	cmd.Env = append(os.Environ(), env...)
 	stopAttr(cmd)
+	var stdinW io.WriteCloser
+	for _, e := range env {
+		if e == "STDIN=pipe" {
+			w, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdinW = w
+		}
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +100,7 @@ func startNativeIn(t *testing.T, backend, dir string, env ...string) *nativeChil
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	c := &nativeChild{t: t, cmd: cmd, lines: make(chan string, 100), done: make(chan struct{})}
+	c := &nativeChild{t: t, cmd: cmd, lines: make(chan string, 100), done: make(chan struct{}), stdin: stdinW}
 	go func() {
 		defer close(c.lines)
 		r := bufio.NewReader(stdout)

@@ -1,0 +1,10 @@
+exit 1
+--- stdout
+--- FAIL: two tasks lock in opposite order (main_test.xo:1:1)
+    fault: XO-F001: deadlock: every task is blocked and no timer is pending
+--- FAIL: a channel nobody sends on (main_test.xo:10:1)
+    fault: XO-F001: deadlock: every task is blocked and no timer is pending
+--- FAIL: a task awaits itself through a channel (main_test.xo:19:1)
+    fault: XO-F001: deadlock: every task is blocked and no timer is pending
+FAIL: 1 passed, 3 failed, 0 skipped
+--- stderr

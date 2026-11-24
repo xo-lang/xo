@@ -46,8 +46,6 @@ func TestPropertyGen(t *testing.T) {
 			t.Errorf("%s: the range test failed\n%s", name, out)
 		}
 	}
-	code, out := xoTest(t, "--backend=go", dir)
-	check("go", code, out)
 	for _, be := range nativeBackends(t) {
 		code, out := xoTest(t, "--backend="+be, dir)
 		check(be, code, out)

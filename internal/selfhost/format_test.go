@@ -17,7 +17,7 @@ import (
 // until decision 0215): the same formatted text, or a syntax error.
 func TestSelfhostFormat(t *testing.T) {
 	skipDumpReplay(t)
-	bin, err := selfhostBinary("cli/core/format", "go")
+	bin, err := selfhostBinary("cli/core/format", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

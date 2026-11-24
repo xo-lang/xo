@@ -21,9 +21,10 @@ import (
 
 // TestNativeCrashBundle (task #738 stage 1, core 11.2): a native program
 // that ends with an uncaught error or a fault writes a crash bundle into
-// $XO_CRASH_DIR and names it on stderr, as the Go backend does. The
-// bundle's stage 1 fields (kind, error or fault, code, location, detail,
-// the arguments after the name, target) are the Go backend's; frames and
+// $XO_CRASH_DIR and names it on stderr. The bundle's stage 1 fields
+// (kind, error or fault, code, location, detail, the arguments after the
+// name, target) are LLVM's on each backend (the Go backend's until it was
+// removed, decision 0746 stage 4); frames and
 // stack are each backend's own and only checked to be there; time parses
 // as RFC 3339 and the file's name ends with it.
 func TestNativeCrashBundle(t *testing.T) {
@@ -33,14 +34,10 @@ func TestNativeCrashBundle(t *testing.T) {
 	xotool.EnableTestBinCache()
 	for _, name := range []string{"error", "fault"} {
 		dir := filepath.Join("testdata", "crashbundle", name)
-		var want map[string]any
-		if _, err := exec.LookPath("go"); err == nil {
-			want, _ = runCrashCase(t, dir, xotool.BackendGo)
-		}
+		// LLVM's stage 1 fields are the reference (the Go backend's were
+		// until it was removed, decision 0746 stage 4)
+		want, _ := runCrashCase(t, dir, xotool.BackendLLVM)
 		for _, be := range backends() {
-			if be == xotool.BackendGo {
-				continue
-			}
 			t.Run(be+"/"+name, func(t *testing.T) {
 				if why := xotool.Arm64Skip(be); why != "" {
 					t.Skip(why)
@@ -72,13 +69,13 @@ func TestNativeCrashBundle(t *testing.T) {
 				}
 				for _, k := range []string{"kind", "error", "fault", "code", "location", "detail", "target"} {
 					if !reflect.DeepEqual(got[k], want[k]) {
-						t.Errorf("%s = %#v, the Go backend's %#v", k, got[k], want[k])
+						t.Errorf("%s = %#v, LLVM's %#v", k, got[k], want[k])
 					}
 				}
 				ga, _ := got["args"].([]any)
 				wa, _ := want["args"].([]any)
 				if len(ga) == 0 || len(wa) == 0 || !reflect.DeepEqual(ga[1:], wa[1:]) {
-					t.Errorf("args %v, the Go backend's %v", ga, wa)
+					t.Errorf("args %v, LLVM's %v", ga, wa)
 				}
 				lines := "frames"
 				if name == "fault" {
@@ -169,9 +166,6 @@ func TestNativeCrashBundleReplay(t *testing.T) {
 		code int
 	}{{"rfault", 70}, {"rerror", 1}} {
 		for _, be := range backends() {
-			if be == xotool.BackendGo {
-				continue
-			}
 			t.Run(be+"/"+c.name, func(t *testing.T) {
 				if why := xotool.Arm64Skip(be); why != "" {
 					t.Skip(why)

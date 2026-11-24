@@ -31,7 +31,7 @@
 #      And decision 0388's first use: a first build goes whole program and
 #      starts std's variant in the background, and a later edit links
 #      through it (sepcomp-first-use; UNSUPPORTED until the default is on).
-#   3. with Go: a hello program on the Go backend, then cmd/xo's whole suite (no -short) with XO_CLI
+#   3. with Go: cmd/xo's whole suite (no -short) with XO_CLI
 #      = the archive's bin/xo, no XO_STD (the switch point B gate; since
 #      decision 0215 cmd/xo holds only these tests: there is no Go xo to
 #      compare with); and on arm64 with 5 GB free, internal/arm64
@@ -64,8 +64,8 @@ out=${2:-.tools/release-verify}
 case "$out" in /*) ;; *) out=$root/$out ;; esac
 rm -rf "$out"
 mkdir -p "$out/unpack" "$out/shim" "$out/hello" "$out/tz" "$out/civil" "$out/race" "$out/all" "$out/noclang"
-cp internal/gen/testdata/golden/time_zones/main.xo "$out/tz/main.xo"
-cp internal/gen/testdata/golden/time_civil/main.xo "$out/civil/main.xo"
+cp internal/llvm/testdata/golden/time_zones/main.xo "$out/tz/main.xo"
+cp internal/llvm/testdata/golden/time_civil/main.xo "$out/civil/main.xo"
 tar -xzf "$archive" -C "$out/unpack" || { echo "FAIL unpack"; exit 1; }
 rel=$(echo "$out"/unpack/*)
 xo=$rel/bin/xo
@@ -195,7 +195,7 @@ done
   check native-$nb-tz-run "$xo" build --backend=$nb -o "$out/tz/tz" "$out/tz"
   if [ "$native" = 1 ]; then
     # want.txt is "exit 0", "--- stdout", the output, "--- stderr"
-    sed -n '/^--- stdout$/,/^--- stderr$/p' internal/gen/testdata/golden/time_zones/want.txt | sed '1d;$d' > "$out/tz/want.txt"
+    sed -n '/^--- stdout$/,/^--- stderr$/p' internal/llvm/testdata/golden/time_zones/want.txt | sed '1d;$d' > "$out/tz/want.txt"
     "$out/tz/tz" > "$out/tz/got.txt" 2>&1
     if cmp -s "$out/tz/got.txt" "$out/tz/want.txt"; then
       pass native-$nb-tz-output
@@ -206,7 +206,7 @@ done
   # the time_civil golden: daylight saving gaps and overlaps
   check native-$nb-civil-run "$xo" build --backend=$nb -o "$out/civil/civil" "$out/civil"
   if [ "$native" = 1 ]; then
-    sed -n '/^--- stdout$/,/^--- stderr$/p' internal/gen/testdata/golden/time_civil/want.txt | sed '1d;$d' > "$out/civil/want.txt"
+    sed -n '/^--- stdout$/,/^--- stderr$/p' internal/llvm/testdata/golden/time_civil/want.txt | sed '1d;$d' > "$out/civil/want.txt"
     "$out/civil/civil" > "$out/civil/got.txt" 2>&1
     if cmp -s "$out/civil/got.txt" "$out/civil/want.txt"; then pass native-$nb-civil-output
     else fail native-$nb-civil-output; diff "$out/civil/got.txt" "$out/civil/want.txt" | head -5 | sed 's/^/  /'; fi
@@ -284,15 +284,6 @@ done
   for f in native-$nb-run native-$nb-ld-cc-run native-$nb-ld-macho-run native-llvm-run; do
     grep -q "hello from the released xo" "$out/$f.txt" 2>/dev/null && echo "  $f: $(head -1 "$out/$f.txt")"
   done
-  # the Go backend with no Go must say so, not crash (native has been the
-  # default backend since 2026-10-20)
-  if "$xo" build --backend=go -o "$out/hello-go" "$out/hello" > "$out/go-missing.txt" 2>&1; then
-    fail go-missing-reported
-  elif grep -qi "go" "$out/go-missing.txt" && ! grep -qi "fault\|panic" "$out/go-missing.txt"; then
-    pass go-missing-reported; sed 's/^/  /' "$out/go-missing.txt" | head -3
-  else
-    fail go-missing-reported; sed 's/^/  /' "$out/go-missing.txt" | head -5
-  fi
   exit $fails
 )
 fails=$((fails + $?))
@@ -301,8 +292,6 @@ fails=$((fails + $?))
 export PATH=$gopath_env
 unset XO_STD XO_RTPACK XO_CLI XO_GO
 if command -v go >/dev/null 2>&1; then
-  check go-backend-run "$xo" run --backend=go "$out/hello"
-  grep -h "hello" "$out/go-backend-run.txt" 2>/dev/null | sed 's/^/  /'
   export XO_NO_SERVE=1 GOMAXPROCS=${GOMAXPROCS:-4}
   ( cd "$root" && XO_CLI="$xo" go test -count=1 -p 1 -parallel 2 -timeout 120m ./cmd/xo -v ) > "$out/cmdxo.log" 2>&1
   grep -E '^(--- |ok|FAIL|panic)' "$out/cmdxo.log" > "$out/cmdxo.txt"
@@ -328,7 +317,7 @@ if command -v go >/dev/null 2>&1; then
     if grep -q '^ok' "$out/bigstr.txt"; then pass str-view-past-2gib; else fail str-view-past-2gib; tail -5 "$out/bigstr.txt" | sed 's/^/  /'; fi
   fi
 else
-  echo "no go on PATH: the Go backend checks and cmd/xo's tests are not run"
+  echo "no go on PATH: cmd/xo's tests are not run"
   fail go-present
 fi
 echo "release-verify: $fails failed"

@@ -57,12 +57,6 @@ note "the clean PATH: $CLEAN (env there: $(PATH=$CLEAN command -v env || echo no
 PATH=$CLEAN "$xo" dev stdcache --conc=0 > "$w/sc0.txt" 2> "$o/stdcache-conc0.err" || { note "FAIL xo dev stdcache --conc=0: $(tail -3 "$o/stdcache-conc0.err")"; exit 1; }
 PATH=$CLEAN "$xo" dev stdcache --conc=1 > "$w/sc1.txt" 2> "$o/stdcache-conc1.err" || { note "FAIL xo dev stdcache --conc=1: $(tail -3 "$o/stdcache-conc1.err")"; exit 1; }
 note "ok   xo dev stdcache with no env program on PATH"
-# the Go backend, the same way (0.33.1's go_build spawned env(1) too)
-gp="$w/goprog"; mkdir -p "$gp"
-printf 'module goprog\nedition preview\n' > "$gp/xo.mod"
-printf 'fn main(os: Os) {\n  os.stdio.println("go backend ${[1, 2, 3].len()}")\n}\n' > "$gp/main.xo"
-got=$(cd "$gp" && PATH=$CLEAN "$xo" run --backend=go . 2> "$o/goback.err" | tr -d '\r')
-[ "$got" = "go backend 3" ]; check "xo run --backend=go with no env program on PATH" $? "got '$got': $(tail -3 "$o/goback.err")"
 ST0=$(sed -n 1p "$w/sc0.txt" | tr -d '\r'); FA0=$(sed -n 2p "$w/sc0.txt" | tr -d '\r')
 ST1=$(sed -n 1p "$w/sc1.txt" | tr -d '\r'); FA1=$(sed -n 2p "$w/sc1.txt" | tr -d '\r')
 note "std store conc0 $ST0 ($(wc -c < "$(up "$ST0")") bytes), conc1 $ST1"

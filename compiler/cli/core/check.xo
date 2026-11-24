@@ -642,8 +642,12 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
     }
   }
   let be = fl.get_str("backend")
-  if !(be is "" | "go" | "native" | "arm64" | "amd64" | "llvm") {
-    os.stdio.eprintln("xo check: --backend=${be}: want go, arm64, amd64 or llvm")
+  if be == "go" {
+    os.stdio.eprintln("xo check: --backend=go: the Go backend was removed in Xo 0.56 (decision 0746); check with the native backends' rules (the default)")
+    return 2
+  }
+  if !(be is "" | "native" | "arm64" | "amd64" | "llvm") {
+    os.stdio.eprintln("xo check: --backend=${be}: want arm64, amd64 or llvm")
     return 2
   }
   var lctx = ctx
@@ -655,7 +659,7 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
     Some(x) => x
     None => fl.get_bool("no-gc") || lctx.support_all || lctx.walk.is_empty()
   }
-  var s = match load_check(os, lctx, targets, support, be == "go", support_fn) {
+  var s = match load_check(os, lctx, targets, support, false, support_fn) {
     Ok(x) => x
     Err(e) => {
       os.stdio.eprintln("xo check: ${e}")
@@ -700,7 +704,8 @@ fn run_check(os: Os, ctx: Ctx, args: List[Str], support_fn: fn(check.Checker) ->
 
 /// The check of `xo check` (owner, 2026-10-23, field report 0.26.0 b08):
 /// the workspace's modules under the native backends' checker rules, as a
-/// build checks them, or the Go backend's with go_rules (--backend=go); with
+/// build checks them (go_rules, the Go backend's, is always false since
+/// decision 0746 stage 4); with
 /// support, when the check reports no error, the XO1201 diagnostics of the
 /// SSA builder too, lowering every function of the root modules (a
 /// library's too): what the native backends cannot build yet (decision

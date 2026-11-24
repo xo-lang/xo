@@ -139,7 +139,7 @@ func TestAmqpFuzz(t *testing.T) {
 		}
 		bad := 0
 		for i := range cases {
-			if got[i] == want[i] || (be != "go" && got[i] == amfQuiet(want[i])) {
+			if got[i] == want[i] || got[i] == amfQuiet(want[i]) {
 				continue
 			}
 			if bad < show {

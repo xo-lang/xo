@@ -30,7 +30,7 @@ func TestStdinNative(t *testing.T) {
 		t.Skip("builds a program three times")
 	}
 	dir := filepath.Join("testdata", "stdin", "reads")
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -93,13 +93,13 @@ func TestStdinNative(t *testing.T) {
 				code = ee.ExitCode()
 			}
 			got := out.String() + "exit " + string(rune('0'+code%10)) + "\n" + stableStderr(stderr.String())
-			if be == xotool.BackendGo {
+			if be == xotool.BackendLLVM {
 				want = got
 				t.Logf("%s:\n%s", c.mode, got)
 				continue
 			}
 			if got != want {
-				t.Errorf("%s %s differs from the Go backend\n--- go\n%s--- %s\n%s", c.mode, be, want, be, got)
+				t.Errorf("%s %s differs from LLVM\n--- llvm\n%s--- %s\n%s", c.mode, be, want, be, got)
 			}
 		}
 	}

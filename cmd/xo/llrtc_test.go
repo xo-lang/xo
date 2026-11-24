@@ -28,7 +28,7 @@ func TestLLRTCUnknownName(t *testing.T) {
 	}
 	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
 	setenv(t, "XO_LLRT_C", "rc")
-	for _, be := range []string{"go", "arm64", "llvm"} {
+	for _, be := range []string{"arm64", "llvm"} {
 		var out, errOut bytes.Buffer
 		code := run(t, []string{"build", "--backend=" + be, "-o", filepath.Join(dir, "bin-"+be), dir}, &out, &errOut)
 		msg := errOut.String()

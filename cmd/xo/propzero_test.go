@@ -31,8 +31,6 @@ func TestPropertyGenZeroDraws(t *testing.T) {
 			t.Errorf("%s: a replay ran away\n%s", name, out)
 		}
 	}
-	code, out := xoTest(t, "--backend=go", "--timeout=10s", dir)
-	check("go", code, out)
 	for _, be := range nativeBackends(t) {
 		code, out := xoTest(t, "--backend="+be, "--timeout=10s", dir)
 		check(be, code, out)

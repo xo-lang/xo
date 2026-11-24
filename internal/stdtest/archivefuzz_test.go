@@ -2,13 +2,14 @@
 // 0461: a parser of untrusted input is Early on testing until it is
 // fuzzed).
 //
-// The Go backend's untar and unzip (std/rt/archive.go) are Go's
-// archive/tar and archive/zip readers with std's entry rules (a path that
+// The reference untar and unzip (archiveref_test.go afUntar and
+// afUnzip, std/rt/archive.go's until the Go backend was removed, decision
+// 0746 stage 4) are Go's archive/tar and archive/zip readers with std's entry rules (a path that
 // is empty, absolute, holds a zero byte or leaves the root through `..` is
 // an error, and so is an entry that is not a file or a directory; a PAX
 // global header is skipped). The native reader (std/native/archive.xo) is
 // a port that must give the same entries and the same errors, so the
-// answers here come from calling std/rt's functions directly.
+// answers here come from calling the reference directly.
 //
 // Tar cases are archives Go's tar.Writer writes (USTAR, PAX and GNU
 // formats; files, directories, symlinks, hard links, devices, FIFOs, PAX
@@ -28,7 +29,7 @@
 // fuzz covers gunzip), which keeps tar's 512 byte blocks small; the test
 // unpacks it with archive.gunzip and compares untar or unzip's rendering
 // (each entry's path, mode, directory flag, time in milliseconds and data,
-// or the error's text) with std/rt's.
+// or the error's text) with the reference's.
 //
 // The cases from seed 1, and the later seeds' cases in afRegress, are the
 // committed corpus
@@ -56,10 +57,9 @@ import (
 	"time"
 
 	"github.com/xo-lang/xo/internal/hostile"
-	"github.com/xo-lang/xo/std/rt"
 )
 
-// afCase is one archive and std/rt's answer for it.
+// afCase is one archive and the reference's answer for it.
 type afCase struct {
 	zip  bool
 	data []byte
@@ -388,19 +388,19 @@ func afZipMutate(r *rand.Rand, b []byte) []byte {
 }
 
 // afRender is the answer as the generated test renders it.
-func afRender(res rt.Result[rt.List[rt.Archive_Entry], rt.Archive_ArchiveErr]) string {
-	if !res.Ok {
-		return "err " + res.E.M_display(nil)
+func afRender(entries []afEntry, err error) string {
+	if err != nil {
+		return "err archive: " + err.Error()
 	}
 	var o strings.Builder
 	o.WriteString("ok ")
-	for _, e := range rt.List_Slice(res.V) {
-		ns := int64(e.F_modified)
+	for _, e := range entries {
+		ns := e.modified
 		ms := ns / 1e6
 		if ns%1e6 < 0 {
 			ms--
 		}
-		fmt.Fprintf(&o, "%x:%d:%t:%d:%x;", e.F_path, e.F_mode, e.F_is_dir, ms, string(e.F_data))
+		fmt.Fprintf(&o, "%x:%d:%t:%d:%x;", e.path, e.mode, e.isDir, ms, string(e.data))
 	}
 	return o.String()
 }
@@ -414,7 +414,7 @@ func afCases(r *rand.Rand, n int) []afCase {
 			if r.Intn(3) != 0 {
 				c.data = afZipMutate(r, c.data)
 			}
-			c.want = afRender(rt.Archive_unzip(nil, rt.Bytes(c.data), 1<<30))
+			c.want = afRender(afUnzip(c.data, 1<<30))
 		} else {
 			if r.Intn(4) == 0 {
 				c.data = afRawTar(r)
@@ -424,7 +424,7 @@ func afCases(r *rand.Rand, n int) []afCase {
 			if r.Intn(3) != 0 {
 				c.data = afTarMutate(r, c.data)
 			}
-			c.want = afRender(rt.Archive_untar(nil, rt.Bytes(c.data)))
+			c.want = afRender(afUntar(c.data))
 		}
 		cases = append(cases, c)
 	}
@@ -562,7 +562,7 @@ func TestArchiveFuzzCorpusCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(have) != text {
-		t.Fatalf("%s is not what seed 1 writes (Go's archive packages, std/rt or the generator changed): XO_ARCHIVEFUZZ_WRITE=1 go test ./internal/stdtest -run TestArchiveFuzzCorpusCurrent", afCorpus)
+		t.Fatalf("%s is not what seed 1 writes (Go's archive packages or the generator changed): XO_ARCHIVEFUZZ_WRITE=1 go test ./internal/stdtest -run TestArchiveFuzzCorpusCurrent", afCorpus)
 	}
 }
 

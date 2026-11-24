@@ -19,7 +19,6 @@
 // does not finish is not stopped (the native Proc has no timeout yet).
 
 use github.com/xo-lang/xo/compiler/check
-use github.com/xo-lang/xo/compiler/gen
 use github.com/xo-lang/xo/compiler/hostpath
 use std/crypto
 
@@ -48,9 +47,9 @@ fn corpus_base(t: TestInfo) -> Str {
   if t.corpus.is_empty() { t.dir } else { t.corpus }
 }
 
-/// The skip reason of a contract fuzz test in a native test binary:
-/// contract fuzzing is the Go backend's (native fuzzing is planned).
-const FUZZ_SKIP = "contract fuzzing needs --backend=go"
+/// The skip reason of a contract fuzz test whose generated test does not
+/// check (the Go backend that fuzzed it went in decision 0746 stage 4).
+const FUZZ_SKIP = "its generated contract fuzz test does not check"
 
 /// testInfos: the test blocks of the root modules in the order the test
 /// binary numbers them (module, file, declaration).
@@ -62,14 +61,14 @@ fn test_infos(c: check.Checker, root: Str, wd: Str, std: Str, fz: FuzzSet) -> Li
   }
   var out: List[TestInfo] = []
   var i = 0
-  // the contract fuzz tests the Go backend runs (core 9.1) are listed
+  // the contract fuzz tests (core 9.1) are listed
   // where it lists them, before the test blocks of their file that follow
   // them, as skipped
   var fuzz_at: Map[Int, List[TestInfo]] = {}
-  for ft in gen.contract_fuzz_targets(c) {
+  for ft in contract_fuzz_targets(c) {
     if gens.contains(ft.name) {
       // a generated property test runs it: listed here (index -2, a
-      // place holder) as the Go backend lists it, filled in below
+      // place holder), filled in below
       var l = fuzz_at.get(ft.fo) ?? []
       l.push(TestInfo{index: -2, name: ft.name, module: "", dir: "", loc: ""})
       fuzz_at[ft.fo] = l
@@ -479,7 +478,7 @@ fn run_tests(os: Os, bin: Str, tests: List[TestInfo], o: TestOpts) -> Int {
   if !o.json {
     for m in unfuzzed.keys().sort() {
       let n = unfuzzed.get(m) ?? 0
-      os.stdio.println("${m}: contract fuzzing needs --backend=go: ${n} ${if n == 1 { "contract" } else { "contracts" }} not fuzzed")
+      os.stdio.println("${m}: contract fuzzing skipped: ${n} ${if n == 1 { "contract" } else { "contracts" }} not fuzzed (their generated tests do not check)")
     }
     let status = if failed > 0 || cfail > 0 { "FAIL" } else { "ok" }
     os.stdio.println("${status}: ${pass} passed, ${failed} failed, ${skip} skipped${skip_summary(skipped_why, skipped_uses, skipped_fx)}${contract_summary(cpass, cfail, cskip)}")

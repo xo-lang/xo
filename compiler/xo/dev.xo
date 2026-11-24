@@ -3,7 +3,7 @@
 // process, and the rest (goldens, errorcheck, codegen) are
 // compiler/cli/dev's (`rtpack` went with the C runtime, decision 0234).
 //
-//   xo dev dump lex|ast|types|ssa|asm|llvm|go [flags] PATH...
+//   xo dev dump lex|ast|types|ssa|asm|llvm [flags] PATH...
 //   xo dev edges [--out=FILE] [--impls] DIR (the resolved references of a program; edgecache.xo)
 //   xo dev goldens|errorcheck|codegen [flags] DIR...
 
@@ -13,7 +13,6 @@ use github.com/xo-lang/xo/compiler/check
 use github.com/xo-lang/xo/compiler/ssa
 use github.com/xo-lang/xo/compiler/arm64
 use github.com/xo-lang/xo/compiler/llvm
-use github.com/xo-lang/xo/compiler/gen
 use github.com/xo-lang/xo/compiler/cli/dev
 
 fn dev_cmd(os: Os, args: List[Str]) -> Int {
@@ -302,7 +301,7 @@ fn dump_asm_fn(os: Os, args: List[Str]) -> Int {
 /// with --std of this xo unless args name one.
 fn dump_cmd(os: Os, args: List[Str]) -> Int {
   if args.is_empty() {
-    os.stdio.eprintln("usage: xo dev dump lex|ast|types|ssa|asm|llvm|go [flags] PATH...")
+    os.stdio.eprintln("usage: xo dev dump lex|ast|types|ssa|asm|llvm [flags] PATH...")
     return 2
   }
   var rest = args[1..]
@@ -316,9 +315,8 @@ fn dump_cmd(os: Os, args: List[Str]) -> Int {
     "ssa" => ssa.dump_main(os, rest)
     "asm" => if rest.any(fn(a: Str) { a.starts_with("--fn=") }) && !rest.any(fn(a: Str) { a.starts_with("--ssa=") }) { dump_asm_fn(os, rest) } else { arm64.dump_main(os, rest) }
     "llvm" => llvm.dump_main(os, rest)
-    "go" => gen.dump_main(os, rest)
     _ => {
-      os.stdio.eprintln("xo dev dump: unknown kind ${args[0].quote()} (lex, ast, types, ssa, asm, llvm, go)")
+      os.stdio.eprintln("xo dev dump: unknown kind ${args[0].quote()} (lex, ast, types, ssa, asm, llvm)")
       2
     }
   }

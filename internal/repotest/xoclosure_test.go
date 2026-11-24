@@ -41,7 +41,7 @@ func TestXoClosureCurrent(t *testing.T) {
 		// it then changes when a top-level std module enters the closure, not
 		// with each new llrt file (2026-11-15: tlscache, tlsech and tlsquic
 		// in one hour)
-		if strings.HasPrefix(l, "std/") && !strings.HasPrefix(l, "std/native/") && !strings.HasPrefix(l, "std/llrt/") && !strings.HasPrefix(l, "std/rt/") {
+		if strings.HasPrefix(l, "std/") && !strings.HasPrefix(l, "std/native/") && !strings.HasPrefix(l, "std/llrt/") {
 			want = append(want, l)
 		}
 	}

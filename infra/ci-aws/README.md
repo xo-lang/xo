@@ -26,7 +26,7 @@ gitignored).
 
 ```
 infra/ci-aws/ci.sh                 # all jobs
-infra/ci-aws/ci.sh sanitizers      # some jobs: short full race sanitizers
+infra/ci-aws/ci.sh sanitizers      # some jobs: short full sanitizers
 ```
 
 Requires terraform, the AWS CLI with credentials for the allowed account,
@@ -44,7 +44,6 @@ Jobs (each with its own cold `GOCACHE`, like separate CI runners):
 |---|---|
 | short | `go vet $PKGS && go test -short $PKGS` |
 | full | `go test $PKGS` |
-| race | `go test -race ./std/rt` |
 | sanitizers | `go test -v -run 'Runtime\|GoldenThreads\|GoldenTasks\|Deadlock\|ASan\|NativeSignal' ./internal/llvm` |
 
 `PKGS` is `go list -e ./... | grep -v /runs/`.

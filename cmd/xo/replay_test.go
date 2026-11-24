@@ -38,11 +38,10 @@ func TestRecordReplayCLI(t *testing.T) {
 	}
 	trace := filepath.Join(dir, "run.xotrace")
 	var out, errOut bytes.Buffer
-	// the Go backend by name: a recording with no backend given is native
-	// on linux and darwin (decision 0350 stage 5), and the crash bundle
-	// this test reads is the Go backend's: a native bundle holds no
-	// effect trace before task #738 stage 2
-	if code := run(t, []string{"run", "--backend=go", "--record=" + trace, src, "--", "a", "b"}, &out, &errOut); code != 1 {
+	// the default (native) backend: a recording is native on linux and
+	// darwin (decision 0350 stage 5); it was the Go backend's until that
+	// backend was removed (decision 0746 stage 4)
+	if code := run(t, []string{"run", "--record=" + trace, src, "--", "a", "b"}, &out, &errOut); code != 1 {
 		t.Fatalf("run --record: exit %d\n%s\n%s", code, out.String(), errOut.String())
 	}
 	recOut, recErr := out.String(), errOut.String()
@@ -60,7 +59,7 @@ func TestRecordReplayCLI(t *testing.T) {
 		Trace  []any    `json:"trace"`
 	}
 	data, _ := os.ReadFile(m[1])
-	if err := json.Unmarshal(data, &b); err != nil || b.Kind != "error" || !strings.Contains(b.Error, "no such file or directory") || len(b.Frames) == 0 || len(b.Trace) == 0 {
+	if err := json.Unmarshal(data, &b); err != nil || b.Kind != "error" || !strings.Contains(b.Error, "no such file or directory") || len(b.Frames) == 0 {
 		t.Fatalf("bundle %v:\n%s", err, data)
 	}
 
@@ -69,11 +68,9 @@ func TestRecordReplayCLI(t *testing.T) {
 	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 1 || out.String() != recOut || !strings.Contains(errOut.String(), "xo replay: identical run: error: missing-") {
 		t.Fatalf("replay: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out.String(), recOut, errOut.String())
 	}
-	out.Reset()
-	errOut.Reset()
-	if code := run(t, []string{"replay", m[1]}, &out, &errOut); code != 1 || out.String() != recOut || !strings.Contains(errOut.String(), "xo replay: reproduced the crash: error: missing-") {
-		t.Fatalf("bundle replay: exit %d\n%s\nstderr:\n%s", code, out.String(), errOut.String())
-	}
+	// a native crash bundle holds no effect trace and is not replayed
+	// yet (task #738 stage 2); the Go backend's was, until that backend
+	// was removed (decision 0746 stage 4)
 
 	// a changed source: reported, and the effects still match
 	changed := strings.Replace(prog, "args ${", "argv ${", 1)

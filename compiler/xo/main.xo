@@ -11,13 +11,13 @@
 //   xo1 keys [--std=DIR] [--cc=CC]       the cache keys, to compare
 //
 // The flags are `xo build|run|test`'s with Go's flag rules (opts.xo):
-// --backend=native|arm64|amd64|llvm|go|wasm (the default is native,
+// --backend=native|arm64|amd64|llvm|wasm (the default is native,
 // decisions 0248 and 0270, which `native` names, decision 0438; arm64
 // for asm),
 // --targets, -o, --json, --release, --error-args, --no-mono,
-// --no-arenas, --no-gc, --holes, --race, --tzdata, --seed, --explore,
+// --no-gc, --holes, --race, --tzdata, --seed, --explore,
 // --record, --run, --cases, -v, --real, --offline, --workspace; and
-// xo1's own: --std=DIR --wd=DIR --cc=CC --asm=PATH --go-tree=DIR
+// xo1's own: --std=DIR --wd=DIR --cc=CC --asm=PATH
 // --phase-times (the wall clock of each phase on standard error as
 // `phase NAME MS ms` lines).
 //
@@ -39,10 +39,8 @@
 // --target=linux/arm64 an ELF executable for glibc, from any host; a
 // macho build does not use the binary cache.
 //
-// --backend=go (decision 0167) checks and generates Go with compiler/gen
-// and builds it with the Go toolchain (gobackend.xo); the build tree
-// (generated packages, runtime, build information) is the build
-// directory, or --go-tree.
+// --backend=go (decision 0167) was removed with compiler/gen and std/rt
+// in 0.56 (decision 0746 stage 4): it is a usage error.
 //
 // The runtime sources are read from DIR/llrt (DIR the std directory,
 // default std). A link takes the runtime from a prebuilt pack or the
@@ -281,40 +279,25 @@ fn main(os0: Os) ! {
   // build (--error-args=false needed --release before)
   // the default backend is the native one (decisions 0248 and 0270):
   // arm64 or amd64 by the targets' architecture, else the host's
-  // (native_backend); asm prints the arm64 assembly. The flag only the
-  // Go backend has (xo run --record) chooses it (xo run --seed,
-  // xo test --seed and --explore run natively, decision 0350); --holes builds natively too (2026-10-22). --race takes the native backend where a
+  // (native_backend); asm prints the arm64 assembly. --record, --seed
+  // and --explore run natively (decision 0350); --holes builds natively
+  // too (2026-10-22). --race takes the native backend where a
   // ThreadSanitizer runtime ships for the target, else llvm
   // (race_backend, decision 0273 addendum).
   var backend = o.backend
   if backend.is_empty() {
-    // xo run --record records natively where the native recorder runs
-    // (decision 0350 stage 5; owner 2026-11-23, xw decision #321): on
-    // linux and darwin, for a program with no `use go`. Elsewhere and
-    // for a program that uses Go packages it still chooses the Go
-    // backend (crash bundles and XO_RING are that backend's until task
-    // #738: `--backend=go --record` asks for them)
-    let native_rec = match target.os {
-      TargetOs.Linux | TargetOs.Darwin => !core.uses_go(os, abs_of(o.wd, o.dirs.get(0) ?? "."))
-      TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => false
-    }
-    let go_only = o.cmd == "run" && !o.record.is_empty() && !native_rec
     if o.cmd == "asm" {
       backend = "arm64"
-    } else if go_only && !o.backend_native {
-      backend = "go"
     } else if o.race {
       backend = race_backend(os, ctx, o)
     } else {
       backend = native_backend(o)
     }
   }
-  if !o.trace.is_empty() && backend == "go" {
-    os.stdio.eprintln("xo ${what}: --trace needs a native backend (arm64, amd64, or llvm); a Go backend program traces with runtime/trace")
-    os.proc.exit(2)
-  }
-  if !o.profile.is_empty() && backend == "go" {
-    os.stdio.eprintln("xo ${what}: --profile needs a native backend (arm64, amd64, or llvm); a Go backend program profiles with runtime/pprof")
+  if backend == "go" {
+    // the Go backend (compiler/gen, std/rt) was removed in 0.56
+    // (decision 0746 stage 4)
+    os.stdio.eprintln("xo ${what}: --backend=go: the Go backend was removed in Xo 0.56 (decision 0746); build with the native backend (the default) or --backend=llvm")
     os.proc.exit(2)
   }
   // --check (decision 0638): the checks each backend has
@@ -332,13 +315,6 @@ fn main(os0: Os) ! {
     os.stdio.eprintln("xo ${what}: --opt=${o.opt}: the ${backend} backend has no optimization levels (--opt is for --backend=llvm)")
     os.proc.exit(2)
   }
-  if !o.opt.is_empty() && backend == "go" {
-    os.stdio.eprintln("xo ${what}: note: --opt=${o.opt} is for --backend=llvm; the Go backend builds as go build does")
-  }
-  if o.no_gc && backend == "go" {
-    os.stdio.eprintln("xo ${what}: --no-gc needs a native backend (arm64, amd64, or llvm), not go")
-    os.proc.exit(1)
-  }
   if o.cmd == "build" && (o.ci || o.release) {
     // cmd/xo runBuild: a release (or --ci) build fails while a workspace
     // overrides a required module, then --ci fails on an unformatted
@@ -355,15 +331,8 @@ fn main(os0: Os) ! {
       }
     }
   }
-  if backend == "go" && !o.std_module.is_empty() {
-    fail(os, "--std-module needs a native backend (arm64, amd64, or llvm): the Go backend's std is std/rt, in Go")
-  }
-  if backend == "go" && (o.cmd == "build" || o.cmd == "test" || o.cmd == "run") {
-    build_go(os, ctx, o)?
-    return
-  }
   if !(backend is "arm64" | "amd64" | "llvm") && !(backend == "wasm" && (o.cmd == "build" || o.cmd == "test")) {
-    fail(os, "--backend=${backend}: want native, arm64, amd64, llvm, or go for build, run, and test, or wasm for build and test")
+    fail(os, "--backend=${backend}: want native, arm64, amd64, or llvm for build, run, and test, or wasm for build and test")
   }
   if backend == "wasm" && o.cmd == "test" && (os.env.get("XO_TEST_EXEC") ?? "").fields().is_empty() {
     // the test module runs under a WASI runner, as `go test -exec` names
@@ -381,7 +350,7 @@ fn main(os0: Os) ! {
   // race_runtime finds; amd64's on darwin, Linux and Windows (Go's
   // race_windows_amd64.syso)
   if o.race && !(backend is "llvm" | "arm64" | "amd64") {
-    fail(os, "the ${backend} backend does not support --race: use --backend=llvm (ThreadSanitizer) or --backend=go (Go's race detector)")
+    fail(os, "the ${backend} backend does not support --race: use --backend=llvm (ThreadSanitizer)")
   }
   if o.holes && backend == "wasm" {
     fail(os, "the wasm backend does not support --holes")
@@ -603,9 +572,6 @@ fn check_refusal(o: Opts, backend: Str) -> Str? {
   if name.is_empty() {
     return None
   }
-  if backend == "go" {
-    return Some("--check=${name}: native backends only; the Go backend has a garbage collector")
-  }
   if backend == "wasm" && (o.check_free || o.check_guard) {
     let n = if o.check_free { "free" } else { "guard" }
     return Some("--check=${n}: native backends only (arm64, amd64, llvm); wasm has leak")
@@ -744,8 +710,8 @@ fn backend_groups(targets: List[Str]) -> List[(Str, List[Str])] {
 /// darwin/arm64 and linux/arm64, not linux/amd64"): each backend's
 /// targets as one build_native, then one report of every binary; a
 /// target no native backend builds (windows/arm64, when named:
-/// --targets=all leaves it out) is an error naming --backend=go, after
-/// the others are built (linux/riscv64: --backend=llvm).
+/// --targets=all leaves it out) is an error naming --backend=llvm,
+/// after the others are built.
 fn build_by_backend(os: Os, ctx: Ctx, o: Opts, groups: List[(Str, List[Str])]) {
   var bins: List[(Str, Str)] = []
   var none: List[Str] = []
@@ -783,9 +749,9 @@ fn build_by_backend(os: Os, ctx: Ctx, o: Opts, groups: List[(Str, List[Str])]) {
   if !none.is_empty() {
     // linux/riscv64 builds with the LLVM backend only (decision 0571)
     let llvm_only = none.filter(fn(t) { t == "linux/riscv64" })
-    let go_only = none.filter(fn(t) { t != "linux/riscv64" })
-    if !go_only.is_empty() {
-      os.stdio.eprintln("xo build: no native backend builds ${go_only.join(", ")}: build it with --backend=go (the other targets are built)")
+    let other = none.filter(fn(t) { t != "linux/riscv64" })
+    if !other.is_empty() {
+      os.stdio.eprintln("xo build: no native backend builds ${other.join(", ")}: build it with --backend=llvm (the other targets are built)")
     }
     if !llvm_only.is_empty() {
       os.stdio.eprintln("xo build: no native backend builds ${llvm_only.join(", ")}: build it with --backend=llvm (the other targets are built)")
@@ -1445,16 +1411,6 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // (decision 0388): the caller builds the whole program
   if !sepcomp_facts_path(os).is_empty() && c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
     return Native{whole: true}
-  }
-  if o.backend_auto {
-    // a program with `use go` builds only with the Go backend: say so,
-    // rather than the native build's errors on each Go use (decision 0248)
-    for m in c.mods {
-      if !m.go_path.is_empty() {
-        os.stdio.eprintln("xo ${o.cmd}: this program uses the Go package \"${m.go_path}\" (`use go`), which needs the Go backend: add --backend=go (the default backend is native, decision 0248)")
-        os.proc.exit(2)
-      }
-    }
   }
   var uses_time = false
   for m in c.mods {
@@ -3713,6 +3669,19 @@ fn keys(os: Os, ctx: Ctx, _cc: Str) -> () ! FsErr {
 /// The directory fault positions are relative to (internal/build
 /// lineRoot): the nearest directory holding xo.mod at or above dir, else
 /// dir itself, absolute.
+/// The directory //line paths are relative to (internal/build lineRoot),
+/// absolute.
+fn abs_line_root(os: Os, wd: Str, dir: Str) -> Str {
+  let rel = line_root(os, wd, dir)
+  if is_abs_path(rel) {
+    return rel
+  }
+  if rel == "." || rel.is_empty() {
+    return wd
+  }
+  "${wd}/${rel.trim_prefix("./")}"
+}
+
 fn line_root(os: Os, wd: Str, dir: Str) -> Str {
   var abs = dir.trim_suffix("/")
   if abs.starts_with("./") {
@@ -4342,7 +4311,7 @@ fn rel_workers(os: Os) -> Int {
 /// the check loaded it, so the list may hold a file whose code the
 /// build then drops (a superset, for a cache or a dependency rule).
 fn list_inputs(os: Os, o: Opts, backend: Str) {
-  let c = check_program(os, o, backend != "go")
+  let c = check_program(os, o, true)
   var rows: List[(Str, Str, Bool, Bool)] = []
   var seen: Map[Str, Bool] = {}
   for f in c.files {

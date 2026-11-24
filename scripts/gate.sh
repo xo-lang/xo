@@ -31,7 +31,6 @@
 #            HEAD's LLVM IR manifest alone, into the manifest cache, a clean
 #            tree only (scripts/lead/irman.sh runs it for main's commits and
 #            shares it with every offload host; no repo run before it)
-#   gen      the full tests of internal/gen (-parallel 8, XO_GEN_PARALLEL)
 #   fuzz     the private-module parser differentials of internal/stdtest
 #            against Go's own parsers: http1's raw request head, its
 #            response head, the request smuggling framing table, and
@@ -1239,7 +1238,7 @@ for step in "$@"; do
     # printed on a failure, which hourly.sh reads as its .short file
     if bash scripts/lead/hourly-short.sh "$logs/hourly"; then echo "hourly: pass"; grep ': passes alone in ' "$logs/hourly.short" | head -10
     else failed=1; echo "hourly: FAIL"; cat "$logs/hourly.short"; fi ;;
-  short|arm64|llvm|irmanifest|corpora|cmd|gen|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm)
+  short|arm64|llvm|irmanifest|corpora|cmd|fuzz|corpora-all|corpuscheck|alloff|fp|warm|chkcache|warmseq|stdwasm|devllvm)
     [ "$step" = chkcache ] && chkcache_ran=1
     [ "$step" = warmseq ] && warmseq_ran=1
     steps="$steps $step" ;;
@@ -1589,12 +1588,6 @@ run_step_body() {
     sk=$(gate_skip cmd/xo)
     [ -s "$logs/cmd-xo-areas.txt" ] && echo "cmd areas: $(cat "$logs/cmd-xo-areas.txt")"
     full cmd ./cmd/xo ${sk:+-skip "$sk"} ;;
-  # -parallel capped (2026-11-12, aws-43's tier): uncapped it is the
-  # machine's CPU count, and internal/gen's tests each build a Go program
-  # (about 1.3 GB apiece), so the Mac's 30 cores peaked at 39 GB; at 8 the
-  # step took 336 s and 13.3 GB on the Mac (hosts with 12 to 18 CPUs: 242
-  # to 469 s, 11 to 18 GB). XO_GEN_PARALLEL sets it.
-  gen) full gen ./internal/gen -parallel "${XO_GEN_PARALLEL:-8}" ;;
   fuzz)
     # the private-module probes only (the http parsers and neturl), at
     # their default counts, non -short: they skip under -short. 20 s alone,

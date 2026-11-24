@@ -219,8 +219,8 @@ func wasmLimits(t *testing.T, path, target string) map[string]string {
 		area, _, ok2 := strings.Cut(why, ":")
 		area = strings.TrimSpace(area)
 		ts := strings.Fields(targets)
-		if !ok || !ok2 || len(ts) == 0 || !(area == "network" || area == "processes" || area == "files" || area == "c") {
-			t.Fatalf("%s: line %q: want `NAME # TARGETS # AREA: REASON` (TARGETS wasip1 and/or wasip2; AREA network, processes, files or c)", path, name+" # "+rest)
+		if !ok || !ok2 || len(ts) == 0 || !(area == "network" || area == "processes" || area == "files" || area == "c" || area == "native") {
+			t.Fatalf("%s: line %q: want `NAME # TARGETS # AREA: REASON` (TARGETS wasip1 and/or wasip2; AREA network, processes, files, c or native)", path, name+" # "+rest)
 		}
 		for _, x := range ts {
 			if x != "wasip1" && x != "wasip2" {

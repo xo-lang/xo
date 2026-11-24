@@ -65,7 +65,7 @@ func TestTLSDiff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(tlsDiffProgram(pki, peers)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -85,7 +85,7 @@ func TestTLSDiff(t *testing.T) {
 				if res.Failed {
 					t.Fatalf("build (%s) failed: %v", be, res.Output)
 				}
-				outs[i] = abruptClose(runTLSDiff(t, res.Binaries[xotool.Host()], pki, be != xotool.BackendGo))
+				outs[i] = abruptClose(runTLSDiff(t, res.Binaries[xotool.Host()], pki, true))
 			})
 		}
 	})
@@ -93,10 +93,10 @@ func TestTLSDiff(t *testing.T) {
 		return
 	}
 	want := outs[0]
-	t.Logf("go backend:\n%s", want)
+	t.Logf("llvm backend:\n%s", want)
 	for i, be := range backends[1:] {
 		if got := outs[i+1]; got != want {
-			t.Errorf("%s backend differs from the Go backend\n--- go\n%s\n--- %s\n%s", be, want, be, got)
+			t.Errorf("%s backend differs from LLVM\n--- go\n%s\n--- %s\n%s", be, want, be, got)
 		}
 	}
 }

@@ -270,14 +270,6 @@ func TestDevGoldensLLVM(t *testing.T) {
 	devGoldens(t, "--backend=llvm", "--timeout=480", "--timeout-load=4", "internal/llvm/testdata/golden", "internal/arm64/testdata/run")
 }
 
-// TestDevGoldensGo is scripts/selfhost-gogoldens.py.
-func TestDevGoldensGo(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("no Go toolchain")
-	}
-	devGoldens(t, "--backend=go", "internal/gen/testdata/golden")
-}
-
 // TestDevGoldensELF is scripts/elf-goldens.py on a linux/arm64 host: the
 // programs linked by compiler/macho with no C toolchain (and, since
 // decision 0234, no C runtime), run directly.

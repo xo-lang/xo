@@ -1042,17 +1042,6 @@ yourself.
   with `scripts/gate.sh WT llvm corpora` so the Go backend is checked
   before the push, not on main an hour later (0579a7513's json fix
   turned TestGenGoldensNative/json_fast red that way).
-- `go run ./scripts/stdgen` after changing a std type (a struct, enum,
-  newtype, or interface in std/*.xo) or a std function's signature:
-  regenerates std/rt/std_gen_M.go, the Go backend's declarations of
-  module M's std types, and std_sigs_M.go, which makes `go vet ./std/rt`
-  name a hand written function whose signature drifted (toolchain.md),
-  one pair per module since 2026-10-21, so two pushes that change
-  different modules do not conflict there. Until 2026-11-22 the -short
-  `TestStdGenCurrent` failed until it was run; decision 0746 stage 1
-  removed that test with the rule (std no longer needs a Go backend
-  version), so the generated files may now fall behind std. Never edit
-  those files by hand, and resolve a conflict in one by regenerating.
 - `heavy.sh NAME CMD...` prints the last 20 lines of NAME-cmd.log (they end with `=== ... exit N`) to stdout when the job ends and exits with the job's status; `HEAVY_QUIET=1` keeps the old silence (lead, 2026-11-08: a call piped through `tail` showed nothing and a failed check read as passed). Read a result from the `exit N` line, never from a piped `$?`.
 - `tier.sh`: a linux offload step (llvm, cmd) that finds no slot in 20 minutes is retried once at the end with OFF_WAIT_MIN=45 and reported `SKIPPED after retry` only if that finds none either.
 - The 12-hour tier (tier.sh) runs the full fixed point (offload-tier.sh fp, a step tier-plan.sh places like the others, in its own lease) and the Docker LLVM smoke (scripts/docker-llvm-smoke.sh with the tier's xo, heavy job lead-tierN-llvmsmoke, at most TIER_DOCKER_SMOKE_MAX_MIN=30 minutes) since task #733 (owner, 2026-11-22); hourly.sh runs them only with HOURLY_FP=1 and HOURLY_DOCKER_SMOKE=1. tier-check.py reports both. Last verified: 2026-11-22.
@@ -1659,9 +1648,6 @@ section 3, amended 2026-11-14); the prelude's own hash is that runtime (std/prel
   `scripts/std-identity.sh XO REV_A REV_B` runs it over every
   internal/llvm golden and the compiler with std at two revisions (heavy
   lock, about 25 minutes).
-- `python3 scripts/gen-rt-sized.py std/rt/sized.go`: rewrites the Go
-  backend's checked sized integer helpers (gotchas/checked-arith-inline-budget.md);
-  std/rt's TestSizedHelpersMatchGeneric checks them.
 - `scripts/fieldcheck.py [--quick]`: after regenerating x25519.xo or
   nistec.xo's field code, interprets the generated Xo against Python big
   integers and checks that a planted dropped carry is caught. The

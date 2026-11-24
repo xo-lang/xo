@@ -356,7 +356,7 @@ func TestTLSServerReplayDiff(t *testing.T) {
 		in.WriteString(strings.Join([]string{tr.op, hex.EncodeToString(a), hex.EncodeToString(b), hex.EncodeToString(c), hex.EncodeToString(d)}, " ") + "\n")
 		cases = append(cases, tr.name)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -397,12 +397,12 @@ func TestTLSServerReplayDiff(t *testing.T) {
 			if tlsSrvErrText.ReplaceAllString(string(got), "ERR") == tlsSrvErrText.ReplaceAllString(string(ref), "ERR") {
 				texts++
 				if testing.Verbose() && texts <= 20 {
-					t.Logf("case %d (%s): %s text differs\ngo: %s\n%s: %s", i, cases[i], backends[b], tlsSrvDiffState(string(ref)), backends[b], tlsSrvDiffState(string(got)))
+					t.Logf("case %d (%s): %s text differs\nllvm: %s\n%s: %s", i, cases[i], backends[b], tlsSrvDiffState(string(ref)), backends[b], tlsSrvDiffState(string(got)))
 				}
 				continue
 			}
 			if bad < 5 {
-				t.Errorf("case %d (%s): %s differs from go\ngo:\n%s\n%s:\n%s", i, cases[i], backends[b], ref, backends[b], got)
+				t.Errorf("case %d (%s): %s differs from llvm\nllvm:\n%s\n%s:\n%s", i, cases[i], backends[b], ref, backends[b], got)
 			}
 			if dump := os.Getenv("XO_TLSSRV_DIFF_DUMP"); dump != "" {
 				f, _ := os.OpenFile(dump, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)

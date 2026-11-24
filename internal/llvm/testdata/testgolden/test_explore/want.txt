@@ -1,0 +1,14 @@
+exit 1
+--- stdout
+--- FAIL: lost update (main_test.xo:1:1, seed 3)
+    explored seeds 1 to 3: seed 3 fails; reproduce with `xo test --seed=3 --run='lost update'`, or pin it with `test "lost update" seed 3`
+    expect failed: expect(balance.with(fn(v) { v })) == 30 at main_test.xo:7:3
+          left:  10
+          right: 30
+--- FAIL: lost update, passing seed (main_test.xo:30:1, seed 3)
+    expect failed: expect(balance.with(fn(v) { v })) == 30 at main_test.xo:36:3
+          left:  10
+          right: 30
+FAIL: 2 passed, 2 failed, 0 skipped
+--- stderr
+main.xo:9:26: warning XO0804: `seen` was read in an earlier `m.with`; another task may have changed it since

@@ -1,6 +1,6 @@
 #!/bin/bash
 # docker-goldens.sh: every golden on Linux in Docker with a Linux xo of
-# this checkout (cross built here with the Go backend): the linux/arm64 or
+# this checkout (cross built here natively with --target=linux/ARCH): the linux/arm64 or
 # linux/amd64 run CI did before decision 0225's CI was turned off.
 #
 #   scripts/docker-goldens.sh DARWIN_XO ARCH BACKEND WORK [NAME|FILE...]
@@ -58,7 +58,7 @@ mkdir -p "$work"
 work=$(cd "$work" && pwd)
 rm -rf "$work/xo" "$work/goldens"
 mkdir -p "$work/xo/bin"
-(cd "$root" && XO_STD="$root/std" "$xo" build --backend=go --targets="linux/$arch" --std=std -o "$work/xo/bin/xo" compiler/xo > "$work/xo-build.txt" 2>&1) || { tail -5 "$work/xo-build.txt"; exit 1; }
+(cd "$root/compiler/xo" && XO_STD="$root/std" "$xo" build --target="linux/$arch" -o "$work/xo/bin/xo" . > "$work/xo-build.txt" 2>&1) || { tail -5 "$work/xo-build.txt"; exit 1; }
 cp -R "$root/std" "$work/xo/std"
 cc=""
 if [ "$arch" = amd64 ]; then

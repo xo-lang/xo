@@ -1,5 +1,0 @@
-exit 70
---- stdout
-in range: 0
---- stderr
-fault: index 3 out of range for List of length 3 at main.xo:19

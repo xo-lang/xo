@@ -1,8 +1,0 @@
-exit 0
---- stdout
-inserted
-1 charge 7 ada
-2 refund -1 -
-cased: no such column: createdAt
-missing: no such column: kind
---- stderr

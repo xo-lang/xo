@@ -17,8 +17,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/xo-lang/xo/internal/goref"
 	"github.com/xo-lang/xo/internal/xotool"
-	"github.com/xo-lang/xo/std/rt"
 )
 
 // digestTablesPath is the generated table module of the native runtime's
@@ -409,10 +409,10 @@ fn main(os: Os) {
 `
 
 // digestCorpus is the input of digestDiffProg and the lines Go's crypto
-// packages and std/rt's verify_password give: SHA-256 and HMAC of random
+// packages and internal/goref's verify_password give: SHA-256 and HMAC of random
 // data (keys longer and shorter than a block, data across the padding
 // boundaries), and verify_password on the x/crypto Argon2id outputs of
-// std/rt/testdata/argon2id_xcrypto.txt and PBKDF2 hashes of Go's
+// internal/goref/testdata/argon2id_xcrypto.txt and PBKDF2 hashes of Go's
 // crypto/pbkdf2 (keys of one to four blocks), each also mutated.
 func digestCorpus(t *testing.T) (string, []string) {
 	r := rand.New(rand.NewSource(3))
@@ -455,7 +455,7 @@ func digestCorpus(t *testing.T) (string, []string) {
 		want = append(want, hex.EncodeToString(m.Sum(nil)))
 	}
 	var hashes [][2]string
-	f, err := os.Open(filepath.Join("..", "..", "std", "rt", "testdata", "argon2id_xcrypto.txt"))
+	f, err := os.Open(filepath.Join("..", "goref", "testdata", "argon2id_xcrypto.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +487,7 @@ func digestCorpus(t *testing.T) (string, []string) {
 	alphabet := []byte("$=,\n\r+-0123456789aZ/_mtpv")
 	verify := func(pw, h string) {
 		in.WriteString("v " + hex.EncodeToString([]byte(pw)) + " " + hex.EncodeToString([]byte(h)) + "\n")
-		want = append(want, strconv.FormatBool(rt.Crypto_verify_password(nil, pw, h)))
+		want = append(want, strconv.FormatBool(goref.VerifyPassword(pw, h)))
 	}
 	for _, h := range hashes {
 		verify(h[0], h[1])

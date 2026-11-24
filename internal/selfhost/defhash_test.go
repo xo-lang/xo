@@ -15,7 +15,7 @@ import (
 
 // defhashCorpus are the trees whose directories TestSelfhostDefhash
 // hashes: every directory holding .xo files or an xo.mod is one module.
-var defhashCorpus = []string{"bench/xo", "bench/paper", "internal/check/testdata", "internal/gen/testdata", "internal/arm64/testdata", "compiler", "std", "examples"}
+var defhashCorpus = []string{"bench/xo", "bench/paper", "internal/check/testdata", "internal/arm64/testdata", "compiler", "std", "examples"}
 
 // TestSelfhostDefhash compares the definition hashes of the Xo port
 // (compiler/cli/semantic, `semantic defhash`) with the recording
@@ -71,7 +71,7 @@ func TestSelfhostDefhash(t *testing.T) {
 	}
 	sort.Strings(args)
 	sort.Strings(mods)
-	bin, err := selfhostBinary("cli/semantic", "go")
+	bin, err := selfhostBinary("cli/semantic", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

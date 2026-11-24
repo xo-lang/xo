@@ -384,7 +384,7 @@ func TestTLS13ReplayDiff(t *testing.T) {
 		cases = append(cases, tr.name)
 		in.WriteString(line + "\n")
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -426,12 +426,12 @@ func TestTLS13ReplayDiff(t *testing.T) {
 			if tls13DiffClass(string(got)) == tls13DiffClass(string(ref)) {
 				texts++
 				if testing.Verbose() && texts <= 20 {
-					t.Logf("case %d (%s): %s text differs\ngo: %s\n%s: %s", i, cases[i], backends[b], tls13DiffErr(string(ref)), backends[b], tls13DiffErr(string(got)))
+					t.Logf("case %d (%s): %s text differs\nllvm: %s\n%s: %s", i, cases[i], backends[b], tls13DiffErr(string(ref)), backends[b], tls13DiffErr(string(got)))
 				}
 				continue
 			}
 			if bad < 5 {
-				t.Errorf("case %d (%s): %s differs from go\ngo:\n%s\n%s:\n%s", i, cases[i], backends[b], ref, backends[b], got)
+				t.Errorf("case %d (%s): %s differs from llvm\nllvm:\n%s\n%s:\n%s", i, cases[i], backends[b], ref, backends[b], got)
 			}
 			bad++
 		}

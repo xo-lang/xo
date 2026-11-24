@@ -1,7 +1,7 @@
 // The std gaps OpenAI Codex hit writing the benchmark tasks (decision
 // 0088): Duration.parse, JSON for tuples, and Clock.sleep_or_cancel, which
 // returns cancellation as an error a retry API can return. The same
-// program is a Go golden (internal/gen/testdata/golden/codex_gaps).
+// program is a Go golden (gen_codex_gaps, internal/gen's copy before decision 0746 stage 4).
 use std/json
 
 enum FetchErr { Cancelled, Failed(msg: Str) } derive Display

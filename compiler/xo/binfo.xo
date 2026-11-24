@@ -38,7 +38,7 @@ fn build_info(os: Os, sources: Map[Str, Str], dir: Str, wd: Str, std_dir: Str, o
   }
   let release = o.release
   h.write("backend=${backend} target=${target}\n")
-  h.write("holes=${o.holes} mono=${!o.no_mono} arenas=${!o.no_arenas} race=${o.race}\n")
+  h.write("holes=${o.holes} mono=${!o.no_mono} race=${o.race}\n")
   if !o.tzdata.is_empty() {
     h.write("tzdata=${o.tzdata}\n")
   }
@@ -72,9 +72,6 @@ fn build_info(os: Os, sources: Map[Str, Str], dir: Str, wd: Str, std_dir: Str, o
   }
   if o.no_mono {
     j = j + ",\"no_mono\":true"
-  }
-  if o.no_arenas {
-    j = j + ",\"no_arenas\":true"
   }
   if o.race {
     j = j + ",\"race\":true"

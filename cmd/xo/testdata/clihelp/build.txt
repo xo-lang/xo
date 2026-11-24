@@ -19,7 +19,7 @@ linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64
 NAME-OS-ARCH (.exe, .wasm) in -o's directory; -o NAME for windows writes
 NAME.exe. freebsd/amd64 and freebsd/arm64 (decision 0573) build natively
 when named; linux/riscv64 (decision 0571) only with --backend=llvm.
---backend=go builds through the Go toolchain. A linux/arm64 target links with Xo's own linker, from any host
+A linux/arm64 target links with Xo's own linker, from any host
 (decision 0243). --lib=shared or --lib=static (decision 0574) builds the
 root package as a C library with NAME.h beside it, its `pub fn ... as c
 "name"` functions the exports; a windows --lib=shared writes NAME.dll and

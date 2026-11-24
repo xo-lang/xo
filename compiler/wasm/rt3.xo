@@ -96,6 +96,8 @@ fn rt3_globals() -> Str {
     ;; with_timeout deadline ($mono ns, 0 none); a task's word 200
     (global $tdl (mut i64) (i64.const 0))
     (global $quantum (mut i32) (i32.const 64))
+    ;; is_canceled's calls until it runs $timers again (every 64th)
+    (global $tpoll (mut i32) (i32.const 64))
     (global $bud (mut i32) (i32.const 0))
     (global $budq (mut i64) (i64.const 0))
     (global $budleft (mut i64) (i64.const 0))
@@ -251,7 +253,25 @@ fn rt3_text(var g: Gen, main: Int, main_res: List[Str], main_args: Str) -> Str {
         i32.const 0
         return
       end
-      call $canceled)
+      ;; a lone task polling its cancel never yields ($nact < 2), so the
+      ;; scheduler never runs $timers and a with_timeout deadline never
+      ;; cancels it (golden cancellation spun for ever, task #821): every
+      ;; 64th call runs the due timers itself
+      global.get $tpoll
+      i32.const 1
+      i32.sub
+      global.set $tpoll
+      global.get $tpoll
+      i32.eqz
+      if
+        i32.const 64
+        global.set $tpoll
+        call $timers
+      end
+      ;; reports only (core 7.2): $canceled would also start the unwind,
+      ;; so the task ended before its next cancellation point could
+      ;; return Err(Canceled) (golden cancellation's read, task #821)
+      call $ctx_canceled)
 
     (func $wake
       global.get $events

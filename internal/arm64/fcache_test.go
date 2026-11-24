@@ -1065,7 +1065,7 @@ func TestModuleCheckAuto(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(work)
-	dirs := []string{filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")}
+	dirs := []string{filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")}
 	// fixed cases, whatever the sample below holds (every 8th golden: a
 	// new golden moves it, and grpc_calls, whose owner body was built
 	// from source in every warm build since b7b3b4abe, entered the sample
@@ -1683,7 +1683,7 @@ func TestPruneBudget(t *testing.T) {
 		es, _ := os.ReadDir(stale)
 		return len(es)
 	}
-	dir := filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")
+	dir := filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")
 	build := func() time.Duration {
 		t.Helper()
 		t0 := time.Now()
@@ -2273,7 +2273,7 @@ func TestPruneDetached(t *testing.T) {
 	if err := os.Chtimes(stamp, old, old); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")
+	dir := filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")
 	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", filepath.Join(work, progExe), "."))
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "XO_BACKEND_CACHE_DIR="+cache, "XO_BACKEND_CACHE=on", "XO_PRUNE_DETACH=", "XO_BACKEND_CACHE_MAX=1")
@@ -2497,7 +2497,7 @@ func TestPruneVersionGuard(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(cache, "prune-stamp"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")
+	dir := filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")
 	cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", filepath.Join(work, progExe), "."))
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "XO_BACKEND_CACHE_DIR="+cache, "XO_BACKEND_CACHE=on", "XO_PRUNE_DETACH=off", "XO_BACKEND_CACHE_MAX=1")
@@ -2539,7 +2539,7 @@ func TestBuildSweepsStaleAsm(t *testing.T) {
 	// XO_BUILD_DIR is the base: a build's directory is <base>/<hash>
 	bd := filepath.Join(work, "bd")
 	old := time.Now().Add(-time.Hour)
-	dir := filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")
+	dir := filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")
 	build := func(env ...string) {
 		t.Helper()
 		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", filepath.Join(work, progExe), "."))
@@ -3586,7 +3586,7 @@ func TestFrontCacheClosureReadMadeType(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(work)
-	gen := filepath.Join("..", "gen", "testdata", "golden")
+	gen := filepath.Join("..", "llvm", "testdata", "testgolden")
 	for _, g := range []string{"test_fakenet_tls", "test_smtp", "test_fakenet_raw"} {
 		cmd := testtmp.Guard(exec.Command(xo, "test", "--no-gc", "--backend=arm64", "-v", filepath.Join(gen, g)))
 		cmd.Env = append(os.Environ(), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BACKEND_CACHE=on", "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_BUILD_DIR="+filepath.Join(work, "build"), "XO_TRACEBACK=0", "XO_FE_KEEP_DIR="+filepath.Join(work, "kept"))
@@ -4220,7 +4220,7 @@ func TestHollowWholeHitTexts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(work)
-	dir := filepath.Join(root, "internal", "gen", "testdata", "golden", "os_tasks")
+	dir := filepath.Join(root, "internal", "llvm", "testdata", "golden", "os_tasks")
 	// build in cache name, a build directory per call; the kept text
 	build := func(name, bd string, env ...string) string {
 		t.Helper()

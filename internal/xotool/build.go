@@ -19,7 +19,6 @@ import (
 
 // The backends of `xo build --backend=` and the modes of Build.
 const (
-	BackendGo    = "go"
 	BackendArm64 = "arm64"
 	BackendLLVM  = "llvm"
 	BackendWasm  = "wasm"
@@ -36,9 +35,9 @@ type Options struct {
 	// test`, which builds the test binary and runs it; the binary stays
 	// at Out).
 	Mode string
-	// Backend: "" is the Go backend, named explicitly (xo's own default
-	// is native since decision 0248; these tests were written for Go),
-	// or the native one with NoGC
+	// Backend: "" is xo's default, the host's native backend (decision
+	// 0248; it was the Go backend, named explicitly, until that was
+	// removed, decision 0746 stage 4)
 	Backend string
 	NoGC    bool
 	// Out is the binary's path; "" is a fresh file in a temporary
@@ -48,10 +47,9 @@ type Options struct {
 	Targets string
 	// TZData is --tzdata (embedded or system).
 	TZData string
-	// Release, NoErrorArgs, Race, NoArenas, NoMono, and Holes
-	// are --release, --error-args=false, --race, --no-arenas,
-	// --no-mono, and --holes.
-	Release, NoErrorArgs, Race, NoArenas, NoMono, Holes bool
+	// Release, NoErrorArgs, Race, NoMono, and Holes are --release,
+	// --error-args=false, --race, --no-mono, and --holes.
+	Release, NoErrorArgs, Race, NoMono, Holes bool
 	// Flags are more flags.
 	Flags []string
 	// Env are more NAME=VALUE environment entries of the xo process.
@@ -173,15 +171,13 @@ func Build(dirs []string, o Options) (*Result, error) {
 	args = append(args, mode)
 	if o.Backend != "" {
 		args = append(args, "--backend="+o.Backend)
-	} else if !o.NoGC {
-		args = append(args, "--backend="+BackendGo)
 	}
 	for _, f := range []struct {
 		on   bool
 		flag string
 	}{
 		{o.NoGC, "--no-gc"}, {o.Targets != "", "--targets=" + o.Targets}, {o.TZData != "", "--tzdata=" + o.TZData},
-		{o.Release, "--release"}, {o.NoErrorArgs, "--error-args=false"}, {o.Race, "--race"}, {o.NoArenas, "--no-arenas"},
+		{o.Release, "--release"}, {o.NoErrorArgs, "--error-args=false"}, {o.Race, "--race"},
 		{o.NoMono, "--no-mono"}, {o.Holes, "--holes"},
 	} {
 		if f.on {

@@ -1,0 +1,443 @@
+// Contract fuzz targets (decision 0250): the functions with contracts
+// `xo test` fuzzes as generated property tests (fuzzsrc.xo), found as the
+// Go backend found them (compiler/gen fuzz.xo, internal/gen fuzz.go) until
+// it was removed (decision 0746 stage 4).
+
+use github.com/xo-lang/xo/compiler/check
+use github.com/xo-lang/xo/compiler/parser
+
+/// A function `xo test` fuzzes: the test's name and the function's object.
+struct FuzzTarget {
+  name: Str
+  fo: Int
+}
+
+/// The contract fuzz tests of the root modules' functions, in declaration
+/// order.
+fn contract_fuzz_targets(c0: check.Checker) -> List[FuzzTarget] {
+  var c = c0
+  var out: List[FuzzTarget] = []
+  for m in c.order {
+    if !c.mods[m].root || c.mods[m].is_std {
+      continue
+    }
+    for fi in c.mods[m].files {
+      let file = c.files[fi]
+      if file.is_test {
+        continue
+      }
+      for (di, d) in file.ast.decls.indexed() {
+        let o = if di < file.decl_objs.len() { file.decl_objs[di] } else { -1 }
+        if let FnDecl(fd) = d {
+          if o >= 0 && c.objs[o].kind == check.ObjKind.Func && fd.body != None && fz_fuzzable(c, o) {
+            out.push(FuzzTarget{name: "contract fuzz: " + fz_frame_name(c, o), fo: o})
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+fn fz_frame_name(c: check.Checker, fo: Int) -> Str {
+  let o = c.objs[fo]
+  let mname = c.mods[o.module].name
+  if o.recv >= 0 {
+    return "${mname}.${fz_oname(c, o.recv)}.${fz_oname(c, fo)}"
+  }
+  "${mname}.${fz_oname(c, fo)}"
+}
+
+fn fz_nobj(c: check.Checker, t: Int) -> Int {
+  if t < 0 {
+    return -1
+  }
+  let r = c.resolve(t)
+  if c.tys[r].kind == check.TyKind.Named {
+    return c.tys[r].obj
+  }
+  -1
+}
+
+fn fz_oprelude(c: check.Checker, o: Int) -> Bool {
+  let m = c.objs[o].module
+  m >= 0 && c.mods[m].is_prelude
+}
+
+fn fz_ostd(c: check.Checker, o: Int) -> Bool {
+  let m = c.objs[o].module
+  m >= 0 && c.mods[m].is_std && (!c.mods[m].merged || c.mods[m].rt_hosted)
+}
+
+fn fz_oname(c: check.Checker, o: Int) -> Str {
+  check.text(c.objs[o].name)
+}
+
+fn fz_tkind(c: check.Checker, o: Int) -> Str {
+  c.objs[o].tkind
+}
+
+fn fz_type_args(c: check.Checker, t: Int) -> List[Int] {
+  let x = c.tys[c.resolve(t)]
+  let tps = c.objs[x.obj].tparams
+  var out: List[Int] = []
+  for (i, a) in x.args.indexed() {
+    if c.tys[c.resolve(a)].kind == check.TyKind.EffArg {
+      continue
+    }
+    if i < tps.len() && c.objs[tps[i]].flags.effect() {
+      continue
+    }
+    out.push(a)
+  }
+  out
+}
+
+fn fz_subst_of(c: check.Checker, o: Int, n: Int) -> Map[Int, Int] {
+  let args = if n < 0 { [] } else { c.tys[c.resolve(n)].args }
+  c.args_subst(c.objs[o].tparams, args)
+}
+
+fn fz_sub_apply(var c: check.Checker, t: Int, s: Map[Int, Int]) -> Int {
+  if t < 0 {
+    return t
+  }
+  c.subst(t, s)
+}
+
+fn fz_type_params(c: check.Checker, ps: List[Int]) -> List[Int] {
+  var out: List[Int] = []
+  for p in ps {
+    if !c.objs[p].flags.effect() {
+      out.push(p)
+    }
+  }
+  out
+}
+
+fn fz_recv_var(c: check.Checker, fo: Int) -> Int {
+  c.recv_var.get(fo) ?? -1
+}
+
+fn fz_param_vars(c: check.Checker, fo: Int) -> List[Int] {
+  c.param_vars.get(fo) ?? []
+}
+
+/// The TestOs field that provides a capability parameter, "" for none,
+/// "os" for Os (capField).
+fn fz_cap_field(c: check.Checker, t: Int) -> Str {
+  let o = fz_nobj(c, t)
+  if o < 0 || !fz_oprelude(c, o) {
+    return ""
+  }
+  let n = fz_oname(c, o)
+  if n is "Net" | "Fs" | "Clock" | "Rand" | "Env" | "Proc" | "Stdio" {
+    return "F_" + fz_lower_first(n)
+  }
+  if n == "Os" {
+    return "os"
+  }
+  ""
+}
+
+fn fz_lower_first(s: Str) -> Str {
+  let bs = s.bytes()
+  if bs.is_empty() {
+    return s
+  }
+  var b = BytesBuilder.new()
+  b.write_byte(bs[0] + 32)
+  b.write(bs[1..bs.len()])
+  b.freeze().to_str() ?? s
+}
+
+
+/// Whether rt.Gen can make values of type t (generatable).
+fn fz_generatable(var c: check.Checker, t0: Int, var seen: Map[Int, Bool]) -> Bool {
+  if t0 < 0 {
+    return false
+  }
+  let t = c.resolve(t0)
+  let x = c.tys[t]
+  match x.kind {
+    Tuple => {
+      if x.args.len() > 4 {
+        return false
+      }
+      for e in x.args {
+        if !fz_generatable(c, e, seen) {
+          return false
+        }
+      }
+      true
+    }
+    Named => {
+      let o = x.obj
+      let args = fz_type_args(c, t)
+      if fz_oprelude(c, o) {
+        let n = fz_oname(c, o)
+        if n is "Int" | "Int8" | "Int16" | "Int32" | "Int64" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float" | "Float32" | "Bool" | "Str" | "Bytes" | "Rune" | "Duration" | "Time" {
+          return true
+        }
+        if n is "List" | "Set" | "Option" | "Secret" | "Map" | "Result" {
+          for a in args {
+            if !fz_generatable(c, a, seen) {
+              return false
+            }
+          }
+          return true
+        }
+        return false
+      }
+      if fz_ostd(c, o) {
+        return false
+      }
+      if seen.contains(o) {
+        return true
+      }
+      seen[o] = true
+      let s = fz_subst_of(c, o, t)
+      let k = fz_tkind(c, o)
+      if k == "struct" {
+        for f in c.objs[o].fields {
+          if !fz_generatable(c, fz_sub_apply(c, f.ty, s), seen) {
+            return false
+          }
+        }
+        return true
+      }
+      if k == "enum" {
+        for v in c.objs[o].variants {
+          for f in v.fields {
+            if !fz_generatable(c, fz_sub_apply(c, f.ty, s), seen) {
+              return false
+            }
+          }
+        }
+        return true
+      }
+      if k == "newtype" {
+        return fz_generatable(c, fz_sub_apply(c, c.objs[o].target, s), seen)
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+/// Whether fo gets a contract fuzz test (fuzzable).
+fn fz_fuzzable(var c: check.Checker, fo: Int) -> Bool {
+  let o = c.objs[fo]
+  let fd = o.fn_decl[0]
+  var has_contract = false
+  for cl in fd.clauses {
+    match cl {
+      RequiresClause(..) | EnsuresClause(..) => has_contract = true
+      _ => {}
+    }
+  }
+  if !has_contract {
+    if let Some(body) = fd.body {
+      // a loop bound is a contract too (core 3.5, decision 0133)
+      let ns = fz_flatten(FzNode.E(parser.Expr.Block(body)))
+      var i = 0
+      while i < ns.len() && !has_contract {
+        match ns[i].node {
+          S(s) => {
+            match s {
+              ForStmt(bound: bound, ..) => has_contract = has_contract || !bound.is_empty()
+              WhileStmt(bound: bound, ..) => has_contract = has_contract || !bound.is_empty()
+              _ => {}
+            }
+          }
+          E(e) => {
+            if let FnLit(..) = e {
+              i = ns[i].end
+              continue
+            }
+          }
+          N => {}
+        }
+        i += 1
+      }
+    }
+  }
+  if !has_contract || !fz_type_params(c, o.tparams).is_empty() || o.flags.is_static() {
+    return false
+  }
+  var ts: List[Int] = []
+  if fz_recv_var(c, fo) >= 0 {
+    ts.push(o.recv_ty)
+  }
+  for i in 0..fz_param_vars(c, fo).len() {
+    ts.push(o.params[i].ty)
+  }
+  for t in ts {
+    var seen: Map[Int, Bool] = {}
+    if fz_cap_field(c, t).is_empty() && !fz_generatable(c, t, seen) {
+      return false
+    }
+  }
+  true
+}
+
+/// A node the walk visits: an expression or a statement (None for nil).
+enum FzNode {
+  E(e: parser.Expr)
+  S(s: parser.Stmt)
+  N
+}
+
+/// A node of a walk in preorder; end is the index after its subtree.
+struct FzNE {
+  node: FzNode
+  end: Int
+}
+
+/// The nodes under n in preorder (inspectNode): expressions, statements,
+/// and blocks, closures included. A visitor skips a subtree by going on
+/// at its end.
+fn fz_flatten(n: FzNode) -> List[FzNE] {
+  var out: List[FzNE] = []
+  fz_walk_into(out, n)
+  out
+}
+
+fn fz_walk_into(var out: List[FzNE], n: FzNode) {
+  let i = out.len()
+  out.push(FzNE{node: n, end: 0})
+  match n {
+    E(e) => fz_walk_expr_kids(out, e)
+    S(s) => fz_walk_stmt_kids(out, s)
+    N => {}
+  }
+  out[i] = FzNE{node: n, end: out.len()}
+}
+
+fn fz_walk_opt(var out: List[FzNE], e: parser.Expr?) {
+  if let Some(x) = e {
+    fz_walk_into(out, FzNode.E(x))
+  }
+}
+
+fn fz_walk_expr_kids(var out: List[FzNE], e: parser.Expr) {
+  match e {
+    Block(b) => {
+      for s in b.stmts {
+        fz_walk_into(out, FzNode.S(s))
+      }
+    }
+    ParenExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    TupleExpr(elems: elems, ..) | ListLit(elems: elems, ..) | SetLit(elems: elems, ..) => {
+      for x in elems {
+        fz_walk_into(out, FzNode.E(x))
+      }
+    }
+    MapLit(entries: entries, ..) => {
+      for en in entries {
+        fz_walk_into(out, FzNode.E(en.key))
+        fz_walk_into(out, FzNode.E(en.value))
+      }
+    }
+    StructLit(fields: fields, ..) => {
+      for fi in fields {
+        fz_walk_into(out, FzNode.E(fi.value))
+      }
+    }
+    WithExpr(x: x, fields: fields, ..) => {
+      fz_walk_into(out, FzNode.E(x))
+      for fi in fields {
+        fz_walk_into(out, FzNode.E(fi.value))
+      }
+    }
+    StringLit(s) => {
+      for p in s.parts {
+        fz_walk_opt(out, p.expr)
+      }
+    }
+    UnaryExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    BinaryExpr(x: x, y: y, ..) => {
+      fz_walk_into(out, FzNode.E(x))
+      fz_walk_into(out, FzNode.E(y))
+    }
+    IsExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    RangeExpr(lo: lo, hi: hi, ..) => {
+      fz_walk_opt(out, lo)
+      fz_walk_opt(out, hi)
+    }
+    SelectorExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    CallExpr(fun: fun, args: args, ..) => {
+      fz_walk_into(out, FzNode.E(fun))
+      for a in args {
+        fz_walk_into(out, FzNode.E(a.value))
+      }
+    }
+    TypeArgsExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    IndexExpr(x: x, index: index, ..) => {
+      fz_walk_into(out, FzNode.E(x))
+      fz_walk_into(out, FzNode.E(index))
+    }
+    TryExpr(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    IfExpr(x) => {
+      fz_walk_opt(out, x.cond)
+      fz_walk_opt(out, x.value)
+      fz_walk_into(out, FzNode.E(parser.Expr.Block(x.then)))
+      fz_walk_opt(out, x.els)
+    }
+    MatchExpr(subject: subject, arms: arms, ..) => {
+      fz_walk_into(out, FzNode.E(subject))
+      for arm in arms {
+        fz_walk_opt(out, arm.guard)
+        if let Some(b) = arm.body {
+          fz_walk_into(out, FzNode.S(b))
+        }
+      }
+    }
+    ScopeExpr(body: body, ..) => fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
+    SelectExpr(arms: arms, ..) => {
+      for arm in arms {
+        fz_walk_opt(out, arm.op)
+        fz_walk_opt(out, arm.after)
+        if let Some(b) = arm.body {
+          fz_walk_into(out, FzNode.S(b))
+        }
+      }
+    }
+    FnLit(f) => fz_walk_into(out, FzNode.E(parser.Expr.Block(f.body)))
+    WhileExpr(body: body, ..) => fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
+    _ => {}
+  }
+}
+
+fn fz_walk_stmt_kids(var out: List[FzNE], s: parser.Stmt) {
+  match s {
+    ExprStmt(x: x, ..) => fz_walk_into(out, FzNode.E(x))
+    LetStmt(value: value, ..) => fz_walk_into(out, FzNode.E(value))
+    VarStmt(value: value, ..) => fz_walk_into(out, FzNode.E(value))
+    ConstDecl(d) => fz_walk_into(out, FzNode.E(d.value))
+    AssignStmt(target: target, value: value, ..) => {
+      fz_walk_into(out, FzNode.E(target))
+      fz_walk_into(out, FzNode.E(value))
+    }
+    DeferStmt(body: body, ..) => fz_walk_into(out, FzNode.S(body))
+    ReturnStmt(value: value, ..) => fz_walk_opt(out, value)
+    ForStmt(iter: iter, bound: bound, body: body, ..) => {
+      fz_walk_into(out, FzNode.E(iter))
+      for b in bound {
+        fz_walk_into(out, FzNode.E(b))
+      }
+      fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
+    }
+    WhileStmt(cond: cond, value: value, bound: bound, body: body, ..) => {
+      fz_walk_opt(out, cond)
+      for v in value {
+        fz_walk_into(out, FzNode.E(v))
+      }
+      for b in bound {
+        fz_walk_into(out, FzNode.E(b))
+      }
+      fz_walk_into(out, FzNode.E(parser.Expr.Block(body)))
+    }
+    _ => {}
+  }
+}

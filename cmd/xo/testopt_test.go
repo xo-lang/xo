@@ -46,8 +46,6 @@ func TestOptionTryInTests(t *testing.T) {
 			}
 		}
 	}
-	code, out := xoTest(t, "--backend=go", dir)
-	check("go", code, out)
 	for _, be := range nativeBackends(t) {
 		code, out := xoTest(t, "--backend="+be, dir)
 		check(be, code, out)

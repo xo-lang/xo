@@ -211,16 +211,16 @@ func TestJSONTextDiff(t *testing.T) {
 	}
 	inLines := strings.Split(strings.TrimSuffix(in, "\n"), "\n")
 	t.Logf("%d input lines", len(inLines))
-	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo})
+	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendLLVM})
 	if ref.exit != 0 {
-		t.Fatalf("go backend: exit %d: %s", ref.exit, ref.stderr)
+		t.Fatalf("llvm backend: exit %d: %s", ref.exit, ref.stderr)
 	}
 	want := strings.Split(strings.TrimSuffix(ref.stdout, "\n"), "\n")
 	if len(want) != len(inLines) {
-		t.Fatalf("go backend: %d lines for %d inputs", len(want), len(inLines))
+		t.Fatalf("llvm backend: %d lines for %d inputs", len(want), len(inLines))
 	}
 	for _, path := range []string{"xo"} {
-		for _, be := range []string{xotool.BackendArm64, xotool.BackendLLVM} {
+		for _, be := range checkedBackends() {
 			t.Run(path+"/"+be, func(t *testing.T) {
 				r, res := buildRun(t, dir, xotool.Options{Backend: be})
 				if r.exit != 0 {

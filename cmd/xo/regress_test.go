@@ -24,9 +24,8 @@ func TestRegressionWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
-	// contract fuzzing is the Go backend's (decision 0248: named, since
-	// the default is native, where it is skipped)
-	if code := runTest(t, []string{"--backend=go", dir}, &out, &errb); code == 0 {
+	// the default backend's contract fuzzing (decision 0250)
+	if code := runTest(t, []string{dir}, &out, &errb); code == 0 {
 		t.Fatalf("want the contract fuzz to fail\n%s%s", out.String(), errb.String())
 	}
 	got, err := os.ReadFile(filepath.Join(dir, regressFile))
@@ -46,23 +45,24 @@ func TestRegressionWritten(t *testing.T) {
 	}
 }
 
-// TestRegressionCrossBackend: contract fuzzing on the native backend
-// (decision 0250) and on the Go backend write the same regression test
-// for the same failure, and a regression recorded by one backend fails
-// when the other replays it.
+// TestRegressionCrossBackend: contract fuzzing (decision 0250) on two
+// native backends (arm64 and LLVM; it was the Go backend and a native one
+// until the Go backend was removed, decision 0746 stage 4) writes the
+// same regression test for the same failure, and a regression recorded
+// by one backend fails when the other replays it.
 func TestRegressionCrossBackend(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds and runs test binaries on two backends")
 	}
-	be := nativeLeg(t)
-	if be == "" {
-		t.Skip("records on one backend and replays on the other: no native backend builds here")
+	bs := hostNativeBackends()
+	if len(bs) < 2 {
+		t.Skip("records on one backend and replays on the other: fewer than two native backends build here")
 	}
-	native := "--backend=" + be
+	one, two := "--backend="+bs[0], "--backend="+bs[1]
 	src := "fn half(n: Int) -> Int\n  ensures result * 2 == n\n{\n  n / 2\n}\n\npub fn twice(n: Int) -> Int { half(n) * 4 }\n"
 	files := map[string]string{}
-	for _, c := range []struct{ rec, replay string }{{"--backend=go", native}, {native, "--backend=go"}} {
+	for _, c := range []struct{ rec, replay string }{{one, two}, {two, one}} {
 		dir := filepath.Join(t.TempDir(), "halver")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -84,8 +84,8 @@ func TestRegressionCrossBackend(t *testing.T) {
 			t.Fatalf("%s replaying %s's regression: want it to fail\n%s%s", c.replay, c.rec, out.String(), errb.String())
 		}
 	}
-	if files["--backend=go"] != files[native] {
-		t.Fatalf("the backends wrote different regression files:\n--- go\n%s--- %s\n%s", files["--backend=go"], native, files[native])
+	if files[one] != files[two] {
+		t.Fatalf("the backends wrote different regression files:\n--- %s\n%s--- %s\n%s", one, files[one], two, files[two])
 	}
 }
 
@@ -100,8 +100,8 @@ func TestContractFuzzSmallInts(t *testing.T) {
 		t.Skip("builds and runs test binaries on two backends")
 	}
 	src := "struct Account {\n  owner: Str\n  balance: Int\n}\n\nfn (var a: Account) deposit(amount: Int)\n  requires amount > 0\n{\n  a.balance += amount\n}\n"
-	bes := []string{"--backend=go"}
-	if be := nativeLeg(t); be != "" {
+	var bes []string
+	for _, be := range nativeBackends(t) {
 		bes = append(bes, "--backend="+be)
 	}
 	for _, be := range bes {

@@ -90,7 +90,7 @@ if want 3; then
 fi
 
 if want 4; then
-  g=internal/gen/testdata/golden
+  g=internal/llvm/testdata/testgolden
   same=0
   differ=0
   for d in cmd/xo/testdata/nogc/same cmd/xo/testdata/nogc/prop examples/notes-service $g/test_stdin_stop $g/test_signal_after $g/test_fakes $g/test_map_until $g/test_run_main_void $g/test_once $g/test_logs $g/test_shutdown $g/test_cli $g/test_term $g/test_proc_cmd $g/test_net_only $g/test_unix_kill; do

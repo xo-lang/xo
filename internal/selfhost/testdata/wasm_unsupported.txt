@@ -6,7 +6,9 @@
 #
 # A line: NAME # TARGETS # AREA: REASON. TARGETS is `wasip1` (preview 1
 # lacks it, the wasip2 component runs it) or `wasip1 wasip2`; AREA is one of
-# network, processes, files, c.
+# network, processes, files, c, or native: a construct every native backend
+# also refuses with XO1201 (a language gap, not a wasm one; internal/llvm's
+# goldens skip such a build the same way), listed so that it cannot hide.
 #
 # TestSelfhostWasm (wasip1/wasm, Node) and TestWasmCommandGoldens
 # (wasip2/wasm components, wasmtime, decision 0447 stage 3) each expect to
@@ -181,3 +183,17 @@ http_request_guards # wasip1 # network: the network (`rt.net_status`): WASI prev
 http_max_idle # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 http_router_escaped_serve # wasip1 # network: WASI preview1 has no sockets
 proc_group # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.spawn)
+arena_escape # wasip1 # network: WASI preview1 has no sockets
+arena_frames # wasip1 # network: WASI preview1 has no sockets
+arena_holes # wasip1 # network: WASI preview1 has no sockets
+cap_attenuation # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run); preview1 has no sockets either
+http_real # wasip1 # network: WASI preview1 has no sockets
+http_scoped # wasip1 # network: WASI preview1 has no sockets
+websocket_deflate # wasip1 # network: WASI preview1 has no sockets
+websocket_join # wasip1 # network: WASI preview1 has no sockets
+audit_second_pass # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)
+gen_proc_cmd # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.exec)
+gen_fs_files # wasip1 wasip2 # files: WASI has no file modes or locks (tool.sh's mode)
+http_router # wasip1 # network: the network (`rt.wasi_sock_deadline`): WASI preview1 has no sockets
+sql_basic # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
+generic_iface_method # wasip1 wasip2 # native: a generic interface method through an interface value is XO1201 on every native backend (decision 0100)

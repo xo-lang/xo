@@ -6,7 +6,7 @@
 #   auto         short, then the touched Go packages' full tests (a
 #                changed file belongs to its nearest directory with .go
 #                files), the internal/selfhost merge tier when compiler/ or
-#                std/ changed, internal/gen, llvm, and arm64 when std/
+#                std/ changed, internal/llvm and arm64 when std/
 #                changed, and the fixed point when the change touches what
 #                the self build compiles (the CLAUDE.md test policy)
 #   short        go vet and go test -short over every package but runs/
@@ -39,8 +39,8 @@
 #                point)
 #
 # auto's full tests: the touched packages, ./internal/selfhost and
-# ./cmd/xo when compiler/ or std/ changed, ./internal/gen, llvm, and
-# arm64 when std/ changed, and PACKAGE... (the workflow's packages input)
+# ./cmd/xo when compiler/ or std/ changed, ./internal/llvm and arm64
+# when std/ changed, and PACKAGE... (the workflow's packages input)
 # on top.
 #
 # "Touched" means changed between $XO_CI_BASE (default origin/main) and
@@ -117,7 +117,7 @@ auto_pkgs() {
   pkgs="$(touched_pkgs) $*"
   if has '^(selfhost|std)/'; then pkgs="$pkgs ./internal/selfhost ./cmd/xo"; fi
   # std/ changes reach every backend's program output goldens
-  if has '^std/'; then pkgs="$pkgs ./internal/gen ./internal/llvm ./internal/arm64"; fi
+  if has '^std/'; then pkgs="$pkgs ./internal/llvm ./internal/arm64"; fi
   echo $pkgs | tr ' ' '\n' | grep . | sort -u | tr '\n' ' '
 }
 
@@ -126,7 +126,7 @@ auto_pkgs() {
 weight() {
   case "$1" in
     ./internal/llvm) echo 320 ;; ./internal/selfhost) echo 190 ;;
-    ./cmd/xo) echo 100 ;; ./internal/gen | ./internal/arm64) echo 90 ;;
+    ./cmd/xo) echo 100 ;; ./internal/arm64) echo 90 ;;
     ./internal/xotool) echo 45 ;; *) echo 30 ;;
   esac
 }

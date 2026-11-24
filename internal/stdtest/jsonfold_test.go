@@ -206,5 +206,5 @@ func TestJsonFoldDiff(t *testing.T) {
 	if errs < n/10 || errs > n*9/10 {
 		t.Fatalf("%d of %d cases are errors; the generator should make both", errs, n)
 	}
-	runFuzzDir(t, "jsonfold_test.xo", content, envBackends("XO_JSONFOLD_BACKENDS", []string{"arm64", "llvm", "go"}), n)
+	runFuzzDir(t, "jsonfold_test.xo", content, envBackends("XO_JSONFOLD_BACKENDS", []string{"arm64", "llvm"}), n)
 }

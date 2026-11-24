@@ -1,5 +1,5 @@
 #!/bin/sh
-# go-version-check.sh: run the Go backend's version sensitive tests with
+# go-version-check.sh: run the repository's Go version sensitive tests with
 # another Go toolchain (decision 0176, toolchain.md "Go versions").
 #
 #   GOTOOLCHAIN=go1.27rc1 scripts/go-version-check.sh [--download] [--keep] [-n] [step...]
@@ -13,19 +13,17 @@
 # Steps (default: all, in this order):
 #   version  the go command's version and GOROOT
 #   unit     go test -short over the repo (runs/ excluded)
-#   rt-min   go vet -stdversion of std/rt with a go.mod at gotool.MinGo, for
-#            darwin, linux, windows, and wasip1 and every rt build tag
-#   gen-min  TestGeneratedGoVets with XO_GO_LINE=MinGo: the generated Go of
-#            every golden program vets (language and std API) at MinGo
-#   goldens  the Go backend goldens (TestGolden, TestGoldenNoMono,
-#            TestGeneratedGoVets) and the Go timers link (runtime linkname)
-#            at the toolchain's own language version (XO_GO_LINE)
+#   goldens  internal/build's Go toolchain checks (the Go timers link,
+#            the minimum Go, the Xo Go cache) at the toolchain's own
+#            language version (XO_GO_LINE)
+#
+# The Go backend's steps (rt-min, gen-min and its goldens) went with it
+# (decision 0746 stage 4).
 #
 # Builds use a Go cache, an Xo Go cache, and a binding cache under a
 # temporary directory that is removed at the end (--keep keeps it), so
 # a new toolchain does not grow the user's caches. -n prints the
-# commands without running them. The goldens and gen-min steps
-# are heavy (minutes; run one at a time on a shared machine).
+# commands without running them.
 set -u
 
 download=0 keep=0 dry=0 steps=""
@@ -45,7 +43,7 @@ for a in "$@"; do
 	*) steps="$steps $a" ;;
 	esac
 done
-[ -n "$steps" ] || steps="version unit rt-min gen-min goldens"
+[ -n "$steps" ] || steps="version unit goldens"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
@@ -59,7 +57,6 @@ fi
 export GOCACHE="$work/go-build" XO_GOCACHE="$work/xo-gocache" XO_GOBIND_DIR="$work/gobind"
 export GOWORK=off GOMAXPROCS=${GOMAXPROCS:-4}
 
-min=$(sed -n 's/^const MinGo = "\(.*\)"$/\1/p' internal/gotool/gotool.go)
 fail=0
 
 run() {
@@ -76,24 +73,6 @@ lang() {
 	go env GOVERSION | sed -n 's/^\(devel \)\{0,1\}go\([0-9]*\.[0-9]*\).*/\2/p'
 }
 
-rtmin() {
-	m="$work/rtmin"
-	mkdir -p "$m/rt"
-	for f in std/rt/*.go std/rt/*.s; do
-		case "$f" in *_test.go) ;; *) cp "$f" "$m/rt/" ;; esac
-	done
-	printf 'module xortmin\n\ngo %s\n' "$min" >"$m/go.mod"
-	for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 wasip1/wasm; do
-		for tags in "" xo_gotimers xo_pure xo_nohttp; do
-			(cd "$m" && CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go vet -stdversion -tags="$tags" ./rt) ||
-				{
-					echo "FAIL: rt at go $min, $t, tags '$tags'" >&2
-					fail=1
-				}
-		done
-	done
-}
-
 for s in $steps; do
 	echo "== $s (GOTOOLCHAIN=$GOTOOLCHAIN)"
 	case "$s" in
@@ -105,15 +84,8 @@ for s in $steps; do
 		pkgs=$(go list ./... | grep -v /runs/)
 		run go test -short -count=1 -p 2 -parallel 2 $pkgs
 		;;
-	rt-min)
-		if [ "$dry" = 1 ]; then echo "+ go vet -stdversion std/rt at go $min for each target and tag"; else rtmin; fi
-		;;
-	gen-min)
-		run env XO_GO_LINE="$min" go test -count=1 -timeout 60m ./internal/gen -run 'TestGeneratedGoVets$'
-		;;
 	goldens)
 		l=$(lang)
-		run env XO_GO_LINE="$l" go test -count=1 -timeout 90m ./internal/gen -run 'TestGolden$|TestGoldenNoMono$|TestGeneratedGoVets$'
 		run env XO_GO_LINE="$l" go test -count=1 ./internal/build -run 'GoTimers|TestGoTooOld|TestGoCommandsUseXoCache'
 		;;
 	*)

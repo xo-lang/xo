@@ -346,31 +346,6 @@ fn macho_bin_key(os: Os, ctx: Ctx, dir: Str, tgoos: Str, flags: List[Str], srcs:
   k.sum()
 }
 
-/// goBinKey: the cache key of a go build in dir with args (without the
-/// output) for target t: the go command's identity, the arguments, the
-/// target, the race detector's C toolchain, and every file of dir but the
-/// binaries and the native backends' directories.
-fn go_bin_key(os: Os, ctx: Ctx, gocmd: Str, dir: Str, args: List[Str], t: Str, race: Bool) -> Str {
-  if ctx.bin_cache.is_empty() {
-    return ""
-  }
-  var k = new_key("go")
-  k.str(tool_id_memo(os, ctx, gocmd, ["env", "GOVERSION", "GOROOT", "GOEXPERIMENT", "GOARM64", "GOAMD64", "GOARM", "GODEBUG", "GOTOOLCHAIN"]))
-  k.strs(args)
-  k.str(t)
-  if race {
-    k.str("race")
-    for v in ["CC", "CGO_CFLAGS", "CGO_LDFLAGS", "CGO_CPPFLAGS"] {
-      k.str("${v}=${os.env.get(v) ?? ""}")
-    }
-    k.str(tool_id_memo(os, ctx, "cc", ["--version"]))
-  }
-  if !key_tree(os, k, dir, ["bin", SPILL_DIR, TEXT_SPILL_DIR, "llvm*", "arm64*"], {}) {
-    return ""
-  }
-  k.sum()
-}
-
 /// withBinCache, first half: when the cache holds the binary of key, bin
 /// becomes a copy of it and the result is true. The entry path of key
 /// for bin is returned for store_bin ("" when the cache is off).

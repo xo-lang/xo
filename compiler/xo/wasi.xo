@@ -30,7 +30,7 @@ fn wasi_unavailable(args: List[Str]) -> Str {
   }
   if cmd is "build" | "asm" {
     for a in args[i + 1..] {
-      if a is "--backend=llvm" | "--backend=go" | "--watch" | "--race" || a.starts_with("--ld=system") {
+      if a is "--backend=llvm" | "--watch" | "--race" || a.starts_with("--ld=system") {
         return "${cmd} ${a}"
       }
     }

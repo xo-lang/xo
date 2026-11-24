@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/xo-lang/xo/std/rt"
+	"github.com/xo-lang/xo/internal/goref"
 )
 
 // The API this corpus covers: x509.parse_pkcs12 and x509.pkcs12_to_pem (golang.org/x/crypto/pkcs12 v0.58.0, vendored as
-// std/rt/xcrypto_pkcs12.go for the Go backend). The inputs are the three .pfx files of its
+// internal/goref/pkcs12.go, once std/rt's). The inputs are the three .pfx files of its
 // pkcs12_test.go (3DES and 40 bit RC2 bags, null and empty passwords), each with the right
 // password, a wrong one, truncated and bit-flipped copies. Go's result is summarized (the leaf's
 // common name, the CA count; for ToPEM each block's type, headers, length and SHA-256 prefix) or
@@ -58,36 +58,36 @@ func p12Fixtures() map[string][]byte {
 
 // p12Summary is what the Xo test prints for a result.
 func p12Summary(data []byte, pw string) string {
-	r := rt.X509_parse_pkcs12(nil, rt.Bytes(data), pw)
-	if !r.Ok {
-		msg := r.E.F_msg
+	r, err := goref.ParsePkcs12(data, pw)
+	if err != nil {
+		msg := err.Error()
 		if strings.Contains(msg, "asn1:") || strings.Contains(msg, "x509:") {
 			return "ERR asn1"
 		}
 		return "ERR " + msg
 	}
-	return fmt.Sprintf("OK cn=%s ca=%d", r.V.F_certificate.F_subject.F_common_name, rt.List_len(nil, r.V.F_ca))
+	return fmt.Sprintf("OK cn=%s ca=%d", r.CommonName, r.CA)
 }
 
-// p12PemSummary is what the Xo test prints for pkcs12_to_pem: Go's ToPEM through the Go
-// backend's binding, which keeps the bag's attribute order.
+// p12PemSummary is what the Xo test prints for pkcs12_to_pem: Go's ToPEM, keeping the bag's
+// attribute order.
 func p12PemSummary(data []byte, pw string) string {
-	r := rt.X509_pkcs12_to_pem(nil, rt.Bytes(data), pw)
-	if !r.Ok {
-		msg := r.E.F_msg
+	r, err := goref.Pkcs12ToPEM(data, pw)
+	if err != nil {
+		msg := err.Error()
 		if strings.Contains(msg, "asn1:") || strings.Contains(msg, "x509:") {
 			return "ERR asn1"
 		}
 		return "ERR " + msg
 	}
 	var parts []string
-	for _, b := range rt.List_Slice(r.V) {
+	for _, b := range r {
 		var hs []string
-		for k, v := range rt.Map_All(b.F_headers) {
-			hs = append(hs, k+"="+v)
+		for _, kv := range b.Headers {
+			hs = append(hs, kv[0]+"="+kv[1])
 		}
-		sum := sha256.Sum256([]byte(b.F_bytes))
-		parts = append(parts, fmt.Sprintf("%s [%s] %d %s", b.F_kind, strings.Join(hs, ","), len(b.F_bytes), hex.EncodeToString(sum[:8])))
+		sum := sha256.Sum256(b.Bytes)
+		parts = append(parts, fmt.Sprintf("%s [%s] %d %s", b.Kind, strings.Join(hs, ","), len(b.Bytes), hex.EncodeToString(sum[:8])))
 	}
 	return "OK " + strings.Join(parts, " | ")
 }

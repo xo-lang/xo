@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+nested err too big 6
+locked 10
+--- stderr
+error: too big 17

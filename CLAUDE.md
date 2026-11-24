@@ -332,15 +332,17 @@ Update the knowledgebase in the same change as the work, not later:
 
 - Write the language name as **Xo** in prose; lowercase `xo` only for the
   CLI, the `.xo` extension, `xo.mod`/`xo.lock`, and the `xo-lang` namespace.
-- Go code that remains (test drivers, scripts, std/rt): standard library
+- Go code that remains (test drivers, scripts, internal/goref): standard library
   preferred, `gofmt`, table driven and golden file tests under `testdata/`.
 - The Go compiler is gone (decision 0215; last commit tagged
   `go-compiler-final`, 87873aa5): `xo` is built from compiler/xo, and
   compiler/, std/ and the spec are the source of truth. Every compiler
-  change lands in compiler/. Still in Go: std/rt (the Go backend's
-  runtime), internal/gotool, the test infrastructure (internal/xotool, progen,
-  testtmp, mod/modtest), and test-only packages (cmd/xo, internal/llvm,
-  gen, arm64, selfhost, repotest) that drive the xo binary.
+  change lands in compiler/. Still in Go: internal/goref (Go reference
+  code the tests compare std against; the Go backend and std/rt went in
+  decision 0746 stage 4), internal/gotool, the test infrastructure
+  (internal/xotool, progen, testtmp, mod/modtest), and test-only packages
+  (cmd/xo, internal/llvm, arm64, selfhost, repotest) that drive the xo
+  binary.
 - The xo the Go tests and scripts run: `$XO_CLI`, else the checkout's
   `bin/xo`, which `go run ./scripts/xobuild` (and any Go test that needs
   it) rebuilds when compiler/ or a std module it uses changed, cached per

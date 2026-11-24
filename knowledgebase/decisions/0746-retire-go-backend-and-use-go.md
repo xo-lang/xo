@@ -119,6 +119,21 @@ users do) and the website's documentation in the same change.
   XO1108, so only std/go is Go-only; TestGoOnlyModule checks the XO1108
   refusal (it expected the native XO1201 and failed on main from
   0409e45836 with a bin/xo present, 2026-11-24).
+- Stage 4, part 1 (task #821): the Go backend is gone. compiler/gen,
+  std/rt, internal/gen, internal/stdgen, scripts/stdgen, scripts/gentuples,
+  scripts/gomath, scripts/gen-rt-sized.py and scripts/golden-rt-strings.py
+  are deleted, with repotest's std/rt checks (rttags, rtproto, tuples,
+  stdgen, the outside_bytes rows) and gate.sh's `gen` step.
+  `--backend=go` on build, run, test and check is a usage error (exit 2)
+  naming this decision; `xo replay` refuses a trace a Go backend build
+  recorded. LLVM (or the host's native backend) is the reference of the
+  diff tests that compared against Go; the Go references the tests still
+  need (Argon2id, BLAKE2b and pkcs12 vendored from x/crypto, ChaCha20-
+  Poly1305, verify_password, the LZ4 block codec) moved to internal/goref,
+  and the archive fuzz's reference to internal/stdtest. Part 2 removes
+  what only the Go backend read: the checker's non-native mode
+  (go_compiled.txt, go_optional.txt, go_proto_free.txt, std/go.xo),
+  goany.xo and the go_path guards.
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

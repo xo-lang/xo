@@ -8,7 +8,7 @@ fuzzing. Phase 1 builds the starter app and the harness.
   (journal.xo: a snapshot and an append log, replayed at start), the starter
   app. `NOTES_DATA=DIR` keeps notes in DIR; `NOTES_FSYNC=1` fsyncs each change
   before the response. Tests: `xo test stability/notes` (also with
-  `--backend=go` and `--backend=llvm`).
+  `--backend=llvm`).
 - [shortener/](shortener/): a URL shortener written blind from the spec
   (decision 0520 phase 2): links with hit counts, an append log with a
   snapshot past 1 MiB, batched hit flushes; NOTES.md lists the spec gaps the

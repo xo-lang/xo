@@ -15,7 +15,7 @@ that still
   * builds with both backends,
   * exits with the same status on each backend as IN.xo did, and
   * prints something different: standard output, or standard error
-    normalized like runProp in internal/gen (frames, crash bundle paths,
+    normalized like runProp in internal/progen (frames, crash bundle paths,
     and the deadlock's location and blocked list are dropped, decision
     0083).
 
@@ -45,7 +45,7 @@ import tempfile
 
 
 def norm_stderr(s):
-    """The Python twin of normStderr in internal/gen/compileprop_test.go."""
+    """The Python twin of normStderr in internal/progen/compileprop_test.go."""
     out = []
     frames = deadlock = blocked = False
     for line in s.splitlines(keepends=True):

@@ -49,7 +49,7 @@ func TestSelfhostCheckerMutations(t *testing.T) {
 		fmt.Sscan(v, &seed)
 	}
 	root := repoRoot(t)
-	backend := "go"
+	backend := refBackend()
 	if v := os.Getenv("XO_SELFHOST_BACKEND"); v != "" {
 		backend = v
 	}
@@ -236,7 +236,7 @@ func mutationSources(t *testing.T, root string) []mutationSource {
 		cands = append(cands, d)
 		srcs[d] = src
 	}
-	bin, err := selfhostBinary("check", "go")
+	bin, err := selfhostBinary("check", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

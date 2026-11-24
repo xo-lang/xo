@@ -84,9 +84,9 @@ func TestTimeDiff(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			goRes := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo})
+			goRes := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendLLVM})
 			if goRes.exit != 0 {
-				t.Fatalf("the Go backend's run failed:\n%s", goRes)
+				t.Fatalf("the LLVM run failed:\n%s", goRes)
 			}
 			if out := os.Getenv("XO_TIMEDIFF_OUT"); out != "" {
 				// keep the program and its output for a look by hand
@@ -96,7 +96,7 @@ func TestTimeDiff(t *testing.T) {
 			for _, be := range backends {
 				res, b := buildRun(t, dir, xotool.Options{Backend: be})
 				if goRes.String() != res.String() {
-					t.Errorf("%s backend differs from the Go backend:\n%s", be, firstDiff(goRes.String(), res.String()))
+					t.Errorf("%s backend differs from LLVM:\n%s", be, firstDiff(goRes.String(), res.String()))
 				}
 				leakCheck(t, b.Binaries[xotool.Host()], dir)
 			}

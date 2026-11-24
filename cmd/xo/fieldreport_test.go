@@ -134,27 +134,10 @@ func TestFieldEnsuresResult(t *testing.T) {
 		"app/main.xo": "fn ok(s: Str) -> Bool { s.len() < 3 }\n\nfn name(n: Int) -> Str\n  ensures(ok(result))\n{\n  \"x\".repeat(n)\n}\n\nfn main(os: Os) {\n  os.stdio.println(name(5))\n}\n",
 	})
 	app := filepath.Join(dir, "app")
-	for _, be := range append([]string{"go"}, nativeBackends(t)...) {
+	for _, be := range nativeBackends(t) {
 		if code, out := xoOut(t, "run", "--backend="+be, app); code == 0 || !strings.Contains(out, `result = "xxxxx"`) {
 			t.Errorf("%s: exit %d, no result value\n%s", be, code, out)
 		}
-	}
-}
-
-// TestFieldWasiNetGo: the Go backend refuses a network program for
-// wasip1/wasm, as the wasm backend does.
-func TestFieldWasiNetGo(t *testing.T) {
-	t.Parallel()
-	if testing.Short() {
-		t.Skip("runs the Go generator")
-	}
-	dir := writeFiles(t, map[string]string{
-		"app/xo.mod":  "module app\n",
-		"app/main.xo": "fn main(os: Os) ! {\n  let l = os.net.listen(\":0\")?\n  os.stdio.println(l.addr())\n}\n",
-	})
-	code, out := xoOut(t, "build", "--backend=go", "--targets=wasip1/wasm", "-o", filepath.Join(t.TempDir(), "x.wasm"), filepath.Join(dir, "app"))
-	if code == 0 || !strings.Contains(out, "WASI preview1 has no sockets") {
-		t.Errorf("exit %d\n%s", code, out)
 	}
 }
 

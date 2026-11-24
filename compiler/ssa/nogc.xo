@@ -241,7 +241,7 @@ fn go_use_diag(b: Builder, file: Str, gp: Str, n: Int, types: List[Str], std_not
     what.push("its types ${types.join(", ")}")
   }
   let msg = "not available on the native backends (arm64, amd64, LLVM): the Go package `${gp}` (`use go`, ${what.join("; ")}) (impossible: Go code needs Go's runtime)"
-  var notes = [check.DNote{message: "support: impossible; build with --backend=go to use it"}]
+  var notes = [check.DNote{message: "support: impossible (the Go backend went in decision 0746)"}]
   if !std_note.is_empty() {
     notes.push(check.DNote{message: std_note})
   }
@@ -285,9 +285,9 @@ fn nogc_diag(e: BuildErr) -> check.Diag {
   // names them, not --no-gc, which the build may not have been given
   // (field report 0.26.0)
   let note = if e.impossible {
-    "support: impossible; build with --backend=go to use it"
+    "support: impossible (the Go backend that built it went in decision 0746)"
   } else {
-    "support: planned; build with --backend=go to use it until then"
+    "support: planned"
   }
   check.Diag{code: "XO1201", file: e.file, line: e.span.start.line, col: e.span.start.col, end_line: e.span.end.line, end_col: e.span.end.col, message: msg, notes: [check.DNote{message: note}]}
 }

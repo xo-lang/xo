@@ -14,7 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // wasmMinPass is the number of LLVM goldens the WebAssembly backend must
@@ -59,7 +61,7 @@ func TestSelfhostWasm(t *testing.T) {
 	if err != nil {
 		t.Skip("node not found: the wasm goldens run under Node's WASI")
 	}
-	bin, err := selfhostBinary("wasm", "go")
+	bin, err := selfhostBinary("wasm", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +170,16 @@ func TestSelfhostWasm(t *testing.T) {
 				failed++
 				return
 			}
+			// a main error's frames (decisions 0092, 0104), which want.txt
+			// leaves out: frames.txt is the native run (internal/llvm
+			// TestErrorTracesNative), and wasm prints the same lines
+			if fr, err := os.ReadFile(filepath.Join(dir, "frames.txt")); err == nil {
+				if full := got.full(); full != string(fr) {
+					t.Errorf("%s: the wasm module's error frames differ from frames.txt\n--- got\n%s--- want\n%s", name, full, fr)
+					failed++
+					return
+				}
+			}
 			if got.exit == 0 {
 				lk := runWasm(t, node, runner, wasm, dir, true)
 				if m := wasmLeakRE.FindStringSubmatch(lk.rawStderr); m == nil || m[1] != "0" {
@@ -267,7 +279,7 @@ func TestSelfhostWasmFsWrite(t *testing.T) {
 	if err != nil {
 		t.Skip("node not found: the wasm goldens run under Node's WASI")
 	}
-	bin, err := selfhostBinary("wasm", "go")
+	bin, err := selfhostBinary("wasm", refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,6 +407,22 @@ func (r wasmRun) String() string {
 	return fmt.Sprintf("exit %d\n--- stdout\n%s--- stderr\n%s", r.exit, r.stdout, r.stderr)
 }
 
+// full is the run as internal/llvm's fullRun shows it: the whole stderr,
+// frames included, without crash bundle and leak check lines.
+func (r wasmRun) full() string {
+	var keep []string
+	for _, l := range strings.Split(r.rawStderr, "\n") {
+		if !strings.HasPrefix(l, "crash bundle:") && !strings.HasPrefix(l, "xo leakcheck:") {
+			keep = append(keep, l)
+		}
+	}
+	return fmt.Sprintf("exit %d\n--- stdout\n%s--- stderr\n%s", r.exit, r.stdout, strings.Join(keep, "\n"))
+}
+
+// wasmRunTimeout bounds one module's run under Node: the slowest golden
+// took seconds (TestSelfhostWasm's node runs were 256 s for 686 goldens).
+const wasmRunTimeout = 2 * time.Minute
+
 // runWasm runs module wasm under Node in dir with the golden's args.txt,
 // env.txt, and stdin.txt, as internal/llvm's golden test runs a binary.
 func runWasm(t *testing.T, node, runner, wasm, dir string, leak bool) wasmRun {
@@ -423,7 +451,24 @@ func runWasm(t *testing.T, node, runner, wasm, dir string, leak bool) wasmRun {
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	// a golden that never ends (cancellation's busy wait on its task's
+	// cancel, which one WASI thread never delivers; task #821) fails as
+	// itself after wasmRunTimeout, its stderr saying so, instead of
+	// holding the whole test to go test's -timeout
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var hung atomic.Bool
+	timer := time.AfterFunc(wasmRunTimeout, func() {
+		hung.Store(true)
+		_ = cmd.Process.Kill()
+	})
+	err := cmd.Wait()
+	timer.Stop()
+	if hung.Load() {
+		msg := fmt.Sprintf("xo test: the wasm run did not end in %v (node killed)\n", wasmRunTimeout)
+		return wasmRun{exit: -1, stdout: stdout.String(), stderr: msg, rawStderr: stderr.String() + msg}
+	}
 	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

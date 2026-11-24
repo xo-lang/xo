@@ -54,7 +54,7 @@ fn main(os: Os) {
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -71,14 +71,14 @@ fn main(os: Os) {
 				if res.Failed {
 					t.Fatalf("build (%s) failed: %v", be, res.Output)
 				}
-				outs[i] = runH2ExtConnect(t, res.Binaries[xotool.Host()], pki, be != xotool.BackendGo)
+				outs[i] = runH2ExtConnect(t, res.Binaries[xotool.Host()], pki, true)
 			})
 		}
 	})
 	if t.Failed() {
 		return
 	}
-	t.Logf("go backend:\n%s", outs[0])
+	t.Logf("llvm backend:\n%s", outs[0])
 	// the Go backend's answers, as RFC 8441 and Go's server give them
 	for _, want := range []string{
 		"settings: ENABLE_CONNECT_PROTOCOL=1",
@@ -89,12 +89,12 @@ fn main(os: Os) {
 		"get without :protocol: 200 hello protocol=\n",
 	} {
 		if !strings.Contains(outs[0], want) {
-			t.Errorf("go backend: no %q", want)
+			t.Errorf("llvm backend: no %q", want)
 		}
 	}
 	for i, be := range backends[1:] {
 		if got := outs[i+1]; got != outs[0] {
-			t.Errorf("%s backend differs from the Go backend\n%s", be, lineDiff(outs[0], got))
+			t.Errorf("%s backend differs from LLVM\n%s", be, lineDiff(outs[0], got))
 		}
 	}
 }

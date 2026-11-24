@@ -102,8 +102,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// lexerBinary builds compiler/lexer with backend ("go", "arm64", or
-// "llvm"; decision 0081) once.
+// lexerBinary builds compiler/lexer with backend ("arm64" or "llvm";
+// decision 0081) once.
 func lexerBinary(backend string) (string, error) { return selfhostBinary("lexer", backend) }
 
 // selfhostBinary builds compiler/<component> with backend once, in a
@@ -171,7 +171,7 @@ func selfhostBinaries(t *testing.T, component string, backends []string) map[str
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, b := range backends {
-		if b != "go" {
+		if b != refBackend() {
 			if why := nativeSkip(b); why != "" {
 				t.Logf("%s: %s", b, why)
 				continue
@@ -492,16 +492,14 @@ func compare(t *testing.T, bin, root string, paths []string) {
 // lexers in the merge tier (their native smoke test; tier_test.go).
 func TestSelfhostDifferential(t *testing.T) {
 	skipDumpReplay(t)
-	for _, backend := range []string{"go", "arm64", "llvm"} {
+	for _, backend := range []string{"arm64", "llvm"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
-			if backend != "go" {
-				if goldensRecording() {
-					t.Skip("XO_SELFHOST_GOLDENS=record: the go backend's run records")
-				}
-				if why := nativeSkip(backend); why != "" {
-					t.Skip(why)
-				}
+			if why := nativeSkip(backend); why != "" {
+				t.Skip(why)
+			}
+			if backend != refBackend() && goldensRecording() {
+				t.Skip("XO_SELFHOST_GOLDENS=record: the reference backend's run records")
 			}
 			bin, err := lexerBinary(backend)
 			if err != nil {
@@ -537,7 +535,7 @@ func differential(t *testing.T, bin, backend string) {
 		compare(t, bin, root, spec)
 	})
 	n := byTier(t, 300, 3000, 3000)
-	if backend != "go" && selfhostTier(t) == tierMerge {
+	if backend != refBackend() && selfhostTier(t) == tierMerge {
 		n = 300
 	}
 	if v := os.Getenv("XO_SELFHOST_FUZZ"); v != "" {

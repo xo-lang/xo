@@ -203,7 +203,7 @@ func TestTestExploreNative(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds programs")
 	}
-	dir := filepath.Join("..", "..", "internal", "gen", "testdata", "golden", "test_explore")
+	dir := filepath.Join("..", "..", "internal", "llvm", "testdata", "testgolden", "test_explore")
 	xoTest := func(args ...string) (int, string) {
 		t.Helper()
 		var out, errOut bytes.Buffer
@@ -269,9 +269,9 @@ func TestTestSeedFakeClock(t *testing.T) {
 
 // TestExploreFirstSeedCommand: a test that fails on --explore's first
 // seed prints the exact command that reproduces it, as a later seed's
-// failure does, on the Go backend and natively, and that command fails
-// the test again (field report 0.26.0: the Go backend said only "seed 1",
-// and `xo test --seed=1` without --backend=go built natively and passed).
+// failure does, and that command fails the test again (field report
+// 0.26.0: the Go backend said only "seed 1", and `xo test --seed=1`
+// without --backend=go built natively and passed).
 func TestExploreFirstSeedCommand(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -293,7 +293,7 @@ func TestExploreFirstSeedCommand(t *testing.T) {
 		return code, out.String() + errOut.String()
 	}
 	cmdRE := regexp.MustCompile("reproduce with `xo test ([^`]*)`")
-	for _, backend := range []string{"go", ""} {
+	for _, backend := range []string{""} {
 		args := []string{"--explore=3"}
 		if backend != "" {
 			args = append(args, "--backend="+backend)

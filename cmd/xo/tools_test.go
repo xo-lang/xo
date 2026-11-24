@@ -2192,46 +2192,6 @@ func TestDevGoldensBuildKilled(t *testing.T) {
 	}
 }
 
-// TestGoCompiledMethodRouting: on the Go backend, a static, var, or
-// generic method of a std module compiled from its Xo implementation
-// (std/go_compiled.txt, decision 0312) is a build error naming it, not
-// a silent call of std/rt's Go version (owner, 2026-10-21). A copy of std
-// gives a type of such a module a static method that a program calls; the
-// module is one still split into declarations and std/native (a merged
-// one, decision 0588, has bodies in std/M.xo, where a bodyless method is a
-// parse error).
-func TestGoCompiledMethodRouting(t *testing.T) {
-	t.Parallel()
-	if testing.Short() {
-		t.Skip("copies std and builds")
-	}
-	std := filepath.Join(t.TempDir(), "std")
-	if err := os.CopyFS(std, os.DirFS(filepath.Join("..", "..", "std"))); err != nil {
-		t.Fatal(err)
-	}
-	mod, typ := goCompiledDeclType(t, std)
-	f, err := os.OpenFile(filepath.Join(std, mod+".xo"), os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.WriteString("\n/// a test's static method\nfn (static: " + typ + ") xo_test_zero() -> Int\n")
-	f.Close()
-	dir := writeFiles(t, map[string]string{
-		"main.xo": "use std/" + mod + "\n\nfn main(os: Os) {\n  os.stdio.println(\"${" + mod + "." + typ + ".xo_test_zero()}\")\n}\n",
-	})
-	cli, err := xoCommand()
-	if err != nil {
-		t.Skip(err)
-	}
-	cmd := testtmp.Guard(exec.Command(cli[0], append(cli[1:], "build", "--backend=go", "--std="+std, "-o", filepath.Join(dir, "p"), dir)...))
-	cmd.Env = append(os.Environ(), "XO_BIN_CACHE=off")
-	out, err := cmd.CombinedOutput()
-	want := mod + "." + typ + ".xo_test_zero`: a static method"
-	if err == nil || !strings.Contains(string(out), want) {
-		t.Errorf("want a build error naming %s.%s.xo_test_zero, got (err %v):\n%s", mod, typ, err, out)
-	}
-}
-
 // goCompiledDeclType is a module of std's go_compiled.txt that is not
 // merged (std/merged.txt) and a struct its declaration file declares.
 func goCompiledDeclType(t *testing.T, std string) (string, string) {

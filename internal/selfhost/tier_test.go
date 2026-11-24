@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/xo-lang/xo/internal/xotool"
 )
 
 // The test tiers of the package (knowledgebase/infrastructure/toolchain.md,
@@ -96,12 +98,25 @@ func mergeHeavy(d string) bool {
 }
 
 // tierBackends are the backends a differential of the parser, checker,
-// or SSA builder compares: go, except in the full tier (a recording run
-// records the go backend build's output).
+// or SSA builder compares: the reference backend (refBackend), except in
+// the full tier, every native backend that builds here (a recording run
+// records the reference backend build's output).
 func tierBackends(t testing.TB) []string {
 	t.Helper()
 	if selfhostTier(t) == tierFull && !goldensRecording() {
-		return []string{"go", "arm64", "llvm"}
+		var bs []string
+		for _, b := range []string{"arm64", "llvm"} {
+			if nativeSkip(b) == "" {
+				bs = append(bs, b)
+			}
+		}
+		return bs
 	}
-	return []string{"go"}
+	return []string{refBackend()}
 }
+
+// refBackend is the backend the selfhost tests build a component with
+// when they build it once: the host's native backend (arm64 on an arm64
+// host, else LLVM). It was the Go backend until that backend was removed
+// (decision 0746 stage 4).
+func refBackend() string { return xotool.NativeBackend() }

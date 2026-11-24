@@ -47,8 +47,8 @@ func TestSliceFaults(t *testing.T) {
 					t.Skip(why)
 				}
 				if *faultUpdate {
-					if be != xotool.BackendGo {
-						t.Skip("only the Go backend records want.txt")
+					if be != xotool.BackendLLVM {
+						t.Skip("LLVM records want.txt, the reference since the Go backend was removed (decision 0746 stage 4)")
 					}
 					t.Parallel()
 					sem <- struct{}{}

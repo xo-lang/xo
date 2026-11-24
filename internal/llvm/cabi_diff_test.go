@@ -196,13 +196,13 @@ func TestCABIDiff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "stdin.txt"), []byte(in), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo})
+	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendLLVM})
 	if ref.exit != 0 {
-		t.Fatalf("go backend: exit %d: %s", ref.exit, ref.stderr)
+		t.Fatalf("llvm backend: exit %d: %s", ref.exit, ref.stderr)
 	}
 	want := strings.Split(strings.TrimSuffix(ref.stdout, "\n"), "\n")
 	t.Logf("%d input lines, %d output lines", strings.Count(in, "\n"), len(want))
-	for _, be := range []string{xotool.BackendArm64, xotool.BackendLLVM} {
+	for _, be := range checkedBackends() {
 		t.Run(be, func(t *testing.T) {
 			r := buildAndRun(t, dir, xotool.Options{Backend: be})
 			if r.exit != 0 {

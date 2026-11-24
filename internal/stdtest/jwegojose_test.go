@@ -51,7 +51,7 @@ func TestJweGoJoseDecrypts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "main.xo"), prog, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range envBackends("XO_JWEGOJOSE_BACKENDS", []string{"arm64", "llvm", "go"}) {
+	for _, b := range envBackends("XO_JWEGOJOSE_BACKENDS", []string{"arm64", "llvm"}) {
 		t.Run(b, func(t *testing.T) {
 			run := testtmp.Guard(exec.Command(xo, "run", "--backend="+b, work))
 			run.Env = append(os.Environ(), "XO_STD="+filepath.Join(root, "std"))

@@ -85,27 +85,10 @@ func backends() []string {
 	return []string{"llvm", native}
 }
 
-// corporaBackends are the backends the corpora run on: backends(), and the
-// Go backend where the go command exists (std/rt is its runtime, which the
-// std module tests do not reach; before 2026-10-23 a -run with /go/ matched
-// nothing). XO_STDTEST_BACKENDS names them exactly instead.
-func corporaBackends() []string {
-	bs := backends()
-	if os.Getenv("XO_STDTEST_BACKENDS") != "" {
-		return bs
-	}
-	if _, err := exec.LookPath("go"); err == nil {
-		bs = append(bs, "go")
-	}
-	return bs
-}
-
-// nativeOnlyCorpora are the corpora whose module calls C, which the Go
-// backend refuses (XO1201): the reason each skips there.
-var nativeOnlyCorpora = map[string]string{
-	"sqlite": "std/sqlite calls SQLite's C code, which the Go backend refuses (XO1201)",
-}
-
+// corporaBackends are the backends the corpora run on: backends() (the
+// Go backend ran them too until it was removed, decision 0746 stage 4).
+// XO_STDTEST_BACKENDS names them exactly instead.
+func corporaBackends() []string { return backends() }
 
 // jobs is how many xo test processes run at once.
 func jobs() int {
@@ -200,9 +183,6 @@ func TestStdCorpora(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Run(b+"/"+filepath.Base(d), func(t *testing.T) {
-				if why, ok := nativeOnlyCorpora[filepath.Base(d)]; ok && b == "go" {
-					t.Skip(why)
-				}
 				t.Parallel()
 				sem <- struct{}{}
 				defer func() { <-sem }()

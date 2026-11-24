@@ -6,13 +6,9 @@
 //
 // The steps are spec/std.md's prelude index (internal/stdindex), the habit
 // goldens' stamp and their generated files when std/prelude.xo's
-// declarations changed (cmd/xo TestHabitGolden -update-habits), and
-// std/rt's generated declarations and signature checks (internal/stdgen).
-// The tests that watch one artifact (internal/repotest TestStdIndexCurrent,
-// stdgen -check) and their failure messages name this command.
-//
-// It runs the xo the tests run (internal/xotool: $XO_CLI, else the
-// checkout's bin/xo, built when stale).
+// declarations changed (cmd/xo TestHabitGolden -update-habits). The test
+// that watches one artifact (internal/repotest TestStdIndexCurrent) and its
+// failure message name this command.
 package main
 
 import (
@@ -21,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/xo-lang/xo/internal/stdgen"
 	"github.com/xo-lang/xo/internal/stdsync"
 	"github.com/xo-lang/xo/internal/xotool"
 )
@@ -40,15 +35,8 @@ func run(check bool) error {
 	if err != nil {
 		return err
 	}
-	xo, err := xotool.Command()
-	if err != nil {
-		return err
-	}
 	o := stdsync.Options{
 		Root: root,
-		StdGen: func(root string, check bool) ([]string, error) {
-			return stdgen.Run(root, xo, check)
-		},
 		Habits: func(root string) error {
 			// the goldens are the shipped xo's diagnostics and fixes
 			cmd := exec.Command("go", "test", "-count=1", "./cmd/xo", "-run", "TestHabitGolden", "-update-habits")

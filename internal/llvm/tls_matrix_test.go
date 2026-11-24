@@ -317,7 +317,7 @@ func TestTLSInteropMatrix(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(matrixProgram(caPEM, certs, peers)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -332,7 +332,7 @@ func TestTLSInteropMatrix(t *testing.T) {
 		}
 		outs[i] = runMatrix(t, res.Binaries[xotool.Host()], certs, roots)
 	}
-	t.Logf("go backend:\n%s", outs[0])
+	t.Logf("llvm backend:\n%s", outs[0])
 	// X25519MLKEM768, Go's default: the Xo server takes it (mlkem.xo)
 	// and the Xo client offers it first (tls13.xo, B31 part 17)
 	want := strings.Split(outs[0], "\n")

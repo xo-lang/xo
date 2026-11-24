@@ -203,16 +203,16 @@ func TestTZDiff(t *testing.T) {
 
 // tzDiff is TestTZDiff with the zone data tzdata.
 func tzDiff(t *testing.T, dir, in, tzdata string) {
-	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendGo, TZData: tzdata})
+	ref := buildAndRun(t, dir, xotool.Options{Backend: xotool.BackendLLVM, TZData: tzdata})
 	if ref.exit != 0 {
-		t.Fatalf("go backend: exit %d: %s", ref.exit, ref.stderr)
+		t.Fatalf("llvm backend: exit %d: %s", ref.exit, ref.stderr)
 	}
 	want := strings.Split(strings.TrimSuffix(ref.stdout, "\n"), "\n")
 	inLines := strings.Split(in, "\n")
 	unknown := strings.Count(ref.stdout, "unknown time zone")
 	t.Logf("%d input lines, %d output lines, %d unknown zones; a sample:\n%s", len(inLines), len(want), unknown, strings.Join(want[len(want)/2:len(want)/2+8], "\n"))
 	for _, path := range []string{"xo"} {
-		for _, be := range []string{xotool.BackendArm64, xotool.BackendLLVM} {
+		for _, be := range checkedBackends() {
 			t.Run(path+"/"+be, func(t *testing.T) {
 				r := buildAndRun(t, dir, xotool.Options{Backend: be, TZData: tzdata})
 				if r.exit != 0 {

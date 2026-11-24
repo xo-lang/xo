@@ -48,7 +48,7 @@ func TestSelfhostLLVMEndToEnd(t *testing.T) {
 		t.Fatalf("XO_SELFHOST_E2E=%s: want lexer, parser, check, ssa, or llvm", comp)
 	}
 	root := repoRoot(t)
-	backend := "go"
+	backend := refBackend()
 	if v := os.Getenv("XO_SELFHOST_BACKEND"); v != "" {
 		backend = v
 	}
@@ -56,7 +56,7 @@ func TestSelfhostLLVMEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, err := selfhostBinary(comp, "go")
+	ref, err := selfhostBinary(comp, refBackend())
 	if err != nil {
 		t.Fatal(err)
 	}

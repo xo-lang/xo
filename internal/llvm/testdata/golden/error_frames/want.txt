@@ -1,0 +1,5 @@
+exit 1
+--- stdout
+a: user3
+--- stderr
+error: NotFound(id: 42)

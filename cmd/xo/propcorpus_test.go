@@ -40,8 +40,6 @@ func TestPropertyCorpus(t *testing.T) {
 			t.Errorf("%s: corpus pass failed\n%s", name, out)
 		}
 	}
-	code, out := xoTest(t, "--backend=go", dir)
-	check("go", code, out)
 	for _, be := range nativeBackends(t) {
 		code, out := xoTest(t, "--backend="+be, dir)
 		check(be, code, out)

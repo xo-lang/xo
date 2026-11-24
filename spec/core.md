@@ -2340,8 +2340,8 @@ fn main(os: Os) {
   decision 0086 does for a dependency. That claim counts only in the
   module's own code: in a required module the consuming module's `vouch`
   line decides the binding's effects (4.2, decision 0156).
-- `use c` is impossible on the Go backend: `xo check`, `build`, `run`, and
-  `test` with `--backend=go` report `XO1201` on the line. The native
+- `use c` builds on every backend (the Go backend, which reported
+  `XO1201` on the line, went in decision 0746 stage 4). The native
   default needs no flag (`--no-gc` is accepted and changes nothing
   there).
 - A C crash is not recoverable: it ends the process (8).
@@ -2655,9 +2655,9 @@ no pauses. Values cannot form cycles, since Xo has no mutable references; a
 cycle can form only through a shared handle (a `Mutex`, an `Atomic`, or a
 std handle such as a WebSocket connection) that stores a closure capturing
 the handle itself, and such a cycle is never freed, so the owner drops what
-it stored when nothing can call it again (conventions.md 6.1). The Go
-backend (`--backend=go`) uses Go's tracing garbage collector, plus request
-scoped arenas (decision 0066; on by default, off with `--no-arenas`). An arena is memory owned by one HTTP request served by
+it stored when nothing can call it again (conventions.md 6.1). Request
+scoped arenas (decision 0066; on by default, off with `--no-arenas`) hold
+an HTTP request's memory. An arena is memory owned by one HTTP request served by
 `http.server` (std.md 4.4) and reused by a later request once the handler has
 returned and the response is written. The compiler and the runtime place in it
 only memory that provably cannot outlive the request: the request's header,
@@ -3153,7 +3153,7 @@ be pinned with `test "x" seed 8812`.
 
 `xo test --explore=N` reruns each concurrent test that passed under N further
 seeds and reports the first failing seed. `xo run --seed=N` (or `XO_SEED=N` for
-a binary the Go backend built, or a native one built with `--seed`) uses
+a native binary built with `--seed`) uses
 the same scheduler with the real clock; interleavings
 are then reproducible as long as timer and I/O timing does not decide them.
 
@@ -3171,11 +3171,10 @@ built without `--seed` ignores `XO_SEED`. Native `xo test` uses the
 deterministic scheduler when given `--seed=N` or `--explore=N`, or when a test
 pins its seed (`test "x" seed N`): each test runs with its own seed, else
 `--seed`'s, else 1, and `--explore=N` runs a test without its own seed under
-seeds 1 to N until one fails, reporting how to reproduce and pin it. The
-seeds that expose a race differ from the Go backend's (its generator and
-scheduling points differ). Other native tests still run on the thread pool
+seeds 1 to N until one fails, reporting how to reproduce and pin it. Other native tests still run on the thread pool
 until decision 0350's stage 3; `xo run --record` records natively on
-linux and darwin, and with the Go backend elsewhere (11.3).
+linux and darwin (11.3; the Go backend that recorded elsewhere went in
+decision 0746 stage 4).
 The rest of core 7 means the same on every backend.
 
 The pool's size (decision 0638), as Go's GOMAXPROCS: a native program
@@ -3373,14 +3372,14 @@ marked `requires(debug)` or `ensures(debug)`.
   and every fault check stays. The other settings change what a build
   records or which diagnostic tools it carries, never what a program
   computes. `--opt` applies to the LLVM backend; with arm64 or amd64 it
-  is a usage error, and the Go backend ignores it with a note.
+  is a usage error.
   `--debug-info=split` (decision 0355) writes the debug information
   beside the program instead of in it: PROG.dSYM on darwin (matched by
   the Mach-O UUID), PROG.debug on linux (Xo's ELF linker: a GNU build id
   in both files and a `.gnu_debuglink` in the program); tracebacks,
   `xo dev symbolize`, debuggers and symbolizers find it there. It is an
   error on linux with a cc or clang link (`use c`, `--ld=cc`, the LLVM
-  backend), on wasip1, and with the Go backend. A release build fails while an xo.work workspace
+  backend) and on wasip1. A release build fails while an xo.work workspace
   overrides a required module (`XO1308`, 4.2); no flag overrides that.
 - Every other build is a debug build: `xo build` without `--release`,
   `xo run`, `xo test` (whose contract fuzzing checks the debug clauses
@@ -3561,7 +3560,7 @@ test "retries after 503" {
 | `xo build [--targets=all\|os/arch,...] [--no-gc] [--tzdata=embedded\|system] [--ci] [--release] [--debug-contracts\|--dbg\|--error-args\|--profile-support\|--trace-support=on\|off] [--debug-info=on\|off\|split] [--opt=O0..O3] [--stamp NAME=VALUE]...` | Build static binaries; `--stamp` (repeatable, also `xo run`) sets a `const NAME: Str = "..."` of the main module to VALUE for this build, else `XO1501`, and is recorded in the build information so `xo replay` rebuilds the same program (decision 0165); `--no-gc` on a native backend without a garbage collector (below); `--tzdata=system` reads time zones from the host instead of embedding the ones the program uses (std.md 13); `--ci` fails before building on an unformatted file (10.5) or a `dbg` left in code (11.4); `--release` is the release preset (8, decision 0354): `requires(debug)` and `ensures(debug)` compiled out, `dbg` off, no debug information, the native runtime's profiler and execution trace recorder left out, `--opt=O2`; each of those settings has its own flag, in any build, that wins over the preset; `--error-args=off` drops parameter values from error frames (11.1); `-s` leaves debug information and local symbols out of a native binary. Builds are debug builds otherwise, and `xo run` and `xo test` always are |
 | `xo run [DIR]` | Build and run for the host the program in exactly DIR (default `.`), never one below it (decision 0345); `--profile=cpu\|heap\|cpu,heap` (XO_PROF, decision 0238) and `--trace=FILE` (XO_TRACE, decision 0240) on a native backend; `--check=free,guard,leak\|all` the memory checks (5.5, decision 0638); `--watch [--grace=D]` rebuilds after a source change and restarts the program only when the built binary changed (its builds record no source digests in the build information, so an edit that changes no code, such as a comment that moves no line, leaves it running; `xo version -m` of such a binary shows `-` for each source; a restart sends SIGTERM, up to `--grace`, default 5s, then SIGKILL; decision 0267). The signals that end `xo run` are sent on to the program, so it does not outlive `xo run`: SIGHUP as SIGHUP, SIGTERM as SIGTERM, and SIGINT as SIGTERM when standard input is not a terminal; on a terminal, Ctrl-C reaches the program through the process group (SIGALRM and SIGKILL still end `xo run` alone) |
 | `xo trace FILE [--json OUT] [--text]` | The execution trace a native program wrote under XO_TRACE as Chrome trace event JSON (Perfetto) and a summary (decision 0240) |
-| `xo check [--backend=go] [--support[=false]] [--support-all] [--fix]` | Parse and type check all targets, no codegen, by the rules of the backend a build uses: the native backends' by default (`use c` is valid), the Go backend's with `--backend=go`; when the check finds no error, the native backends' support check (XO1201) follows by default, lowering every function of the named directories' modules, a library's too, so a `use go` program fails it as a native build would (decision 0523); a walk (`DIR/...`) runs it only with `--support` (then on every walked module), `--support=false` skips it, `--support-all` runs it on every module of the workspace; `--fix` first applies the machine fixes (below) |
+| `xo check [--support[=false]] [--support-all] [--fix]` | Parse and type check all targets, no codegen, by the rules of the native backends (`use c` is valid); when the check finds no error, the native backends' support check (XO1201) follows by default, lowering every function of the named directories' modules, a library's too (decision 0523); a walk (`DIR/...`) runs it only with `--support` (then on every walked module), `--support=false` skips it, `--support-all` runs it on every module of the workspace; `--fix` first applies the machine fixes (below) |
 | `xo test [--seed=N] [--explore=N] [--cases=N] [--fuzz[=PATTERN]] [--fuzztime=D] [--ref] [--timeout=D] [--real] [--watch]` | Tests, contract fuzzing, property tests (`--cases` per property test and fuzzed function, default 100; `--timeout` the real time each test may take, default 60s, 0 for none, 9.2); deterministic scheduling. `--fuzz` runs only the property tests whose name matches PATTERN (all without one), each for `--fuzztime` (default 1m) or `--cases` cases, and saves each one's first failure, shrunk, to `testdata/fuzz/NAME/` beside the module, which plain `xo test` replays (decision 0764); `--ref` also checks the tests' `testing.Gen.expect` answers with their Go reference programs and stores Go's answers in the saved file (std 8.5); a `--fuzz` run is never cached, and the test result cache keys on the corpus files. `--watch` reruns, after each change, only the tests the change reaches (decision 0267). Doc comment examples are [P2] (1.2) |
 | `xo dump <pid>` | Task tree of a running program (11.4) |
 | `xo mcp` | Model Context Protocol server over stdio: `check` (with an optional `fix`), `query`, `edit`, `explain`, `fmt`, `test`, `build` tools returning compact JSON |
@@ -3653,9 +3652,9 @@ diagnostic with an exact fix never costs a run (decision 0096). The MCP
 
 **Backends.** `xo build`, `run`, and `test` compile natively by default
 (decision 0248): the arm64 backend on arm64 hosts, the LLVM backend (which
-needs clang) otherwise. `--backend=go` compiles through the Go toolchain. The flag only the Go backend
-has (`xo run --record`) chooses it when no backend is
-given; `xo run --seed`, `xo test --seed` and `xo test --explore` build
+needs clang) otherwise. The Go backend (`--backend=go`, decision 0167) was
+removed in Xo 0.56 (decision 0746 stage 4): `--backend=go` is a usage
+error naming the removal. `xo run --seed`, `xo test --seed` and `xo test --explore` build
 natively for the deterministic scheduler (7.4, decision 0350). `--race` keeps the
 native backend where a ThreadSanitizer runtime ships for the target
 (darwin/arm64, darwin/amd64, linux/arm64, linux/amd64, windows/amd64)
@@ -3668,8 +3667,9 @@ detector leaves cgo's C: a race inside it is not reported (decision 0715). Contr
 (decision 0250): the same targets, cases, and seeds, the same tests named
 `contract fuzz: MODULE.F` (which `--run` matches like any test name), and
 the same regression tests; a target whose generated native test does not
-check is skipped and counted per module (`MODULE: contract fuzzing needs
---backend=go: N contracts not fuzzed`, the reason under `-v`). `xo dump`
+check is skipped and counted per module (`MODULE: contract fuzzing
+skipped: N contracts not fuzzed (their generated tests do not check)`,
+the reason under `-v`). `xo dump`
 (11.4) works on every backend (decision 0251).
 `xo test --backend=wasm` builds the tests as a WASI preview 1 module and
 runs each in its own process under the runner `XO_TEST_EXEC` names (a
@@ -3686,16 +3686,15 @@ says the same explicitly. `xo build --no-gc` (also `xo run`,
 reference counted instead of collected: arm64 on darwin/arm64 and
 linux/arm64 hosts, LLVM otherwise; `--backend=llvm`, `--backend=arm64`, or
 `--backend=amd64` (Xo's own x86_64 backend for linux/amd64, decision 0254)
-picks one, and `--backend=go` with `--no-gc` is a usage error. After type
+picks one. After type
 checking and before any code generation, a check reports every construct,
 std API, or effect the native backends do not support as error `XO1201` at
-its site, naming the feature and saying whether support is *planned* (build
-with `--backend=go` until then) or *impossible*. A program the check accepts builds; the check is
+its site, naming the feature and saying whether support is *planned* or *impossible*. A program the check accepts builds; the check is
 derived from the native code generator itself, so the two cannot disagree.
 `xo check` runs the same check without building, by default (decision
 0523; every function and test block of the named modules, a library's too). Native builds have their own
 deterministic scheduler for `--seed` and `--explore` (7.4, decision 0350);
-recording (`--record`) is native by default on linux and darwin, and the Go backend's elsewhere and with `--backend=go` (decision 0350 stage 5; 11.3 lists the effects). `xo test --no-gc` builds a
+recording (`--record`) is native on linux and darwin (decision 0350 stage 5; 11.3 lists the effects). `xo test --no-gc` builds a
 native test binary and runs each test in a process of its own against the
 fakes of 9.2 (virtual clock, seeded `Rand`, fake environment, streams, and
 network, MemFs, FakeProc, `os.tasks`) with the same report as the Go
@@ -4054,7 +4053,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1106` | error | checker | a value with no Go value passed to Go as `any`: `go.any(x)`'s argument or an element of a list literal for a `...any` parameter (decision 0412) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1108` | error | checker | `use go`, removed in 0.56 (decision 0746 stage 2): port the package to Xo, run it as a separate program or a service, or use a C library with `use c` (4.4) |
-| `XO1201` | error | no GC check, checker (`use c` with `--backend=go`) | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
+| `XO1201` | error | no GC check | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |
 | `XO1302` | error | modules | module version cannot be fetched from git or a module proxy (XO_PROXY): repository, tag, or version missing, or its xo.mod declares another path |
 | `XO1303` | error | modules | module version is not in the module cache and the build is offline (XO_OFFLINE, --offline) |
@@ -4084,8 +4083,8 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1404` | error | checker | recursion among real-time functions |
 | `XO1405` | error | checker | blocking operation (channel, Mutex, scope, select, task) or capability effect in a real-time function |
 | `XO1501` | error | build | `--stamp NAME=VALUE` names no `const NAME: Str = "..."` (a plain string literal) of the main module (decision 0165) |
-| `XO1502` | error | build | the go command the Go backend runs (`$XO_GO`, else `go` on PATH) is older than Go 1.24, the oldest Go that builds generated programs and the runtime (decision 0176) |
-| `XO1503` | error | build | the Go backend finds no go command: `$XO_GO` is not an executable file, or there is no `go` on PATH; the native backends need none (decision 0176) |
+| `XO1502` | error | build | the go command the Go backend runs (`$XO_GO`, else `go` on PATH) is older than Go 1.24, the oldest Go that builds generated programs and the runtime (decision 0176) Retired with the Go backend (decision 0746 stage 4): no build reports it. |
+| `XO1503` | error | build | the Go backend finds no go command: `$XO_GO` is not an executable file, or there is no `go` on PATH; the native backends need none (decision 0176) Retired with the Go backend (decision 0746 stage 4): no build reports it. |
 | `XO1504` | error | build | the program uses a std API the native runtime does not support on the build's target yet: reported by no build since stage 2 of decision 0197 (2026-10-12; stage 1 left out processes on Windows), and Windows builds default to the amd64 backend (decisions 0254, 0270); the message would name them, and the Go backend builds the program |
 | `XO1505` | error | build | the LLVM backend's clang (`$XO_CLANG`, else `clang`, or `--cc`) is an LLVM clang older than 16, whose LLVM lacks llvm.threadlocal.address; Apple's clang (numbered apart) is not checked (gotchas/llvm-thread-local-constant.md) |
 | `XO1506` | error | checker | `embed("...")` names no file, more than one for a `Str` or `Bytes` constant, a file that cannot be read, or more than an embed may hold (64 MiB each, 256 MiB a program; decision 0304) |
@@ -4293,11 +4292,11 @@ call and its result, plus scheduler decisions.
   files and of xo.mod; `xo replay` names the files changed, added or
   removed since. A trace holds what the program saw of the machine it ran
   on (its interfaces and addresses, host name, paths, a command's
-  output): treat it as that machine's data. With no backend given a recording
-  is native on linux and darwin and the Go backend's elsewhere
-  (decision 0350 stage 5); a native recording's crash bundle holds its
-  effect trace (11.2), but a native run keeps no ring buffers
-  (`XO_RING`) yet: `--backend=go` keeps them.
+  output): treat it as that machine's data. A recording is native on linux and
+  darwin (decision 0350 stage 5); a native recording's crash bundle holds
+  its effect trace (11.2), but a native run keeps no ring buffers
+  (`XO_RING`) yet (task #844). A trace a Go backend build recorded no
+  longer replays (decision 0746 stage 4).
 - Calls into C (`use c`, 4.5) are recorded at the boundary in a native
   recording (decision 0093): a call whose arguments and results are boundary values
   (integers, Bools, floats, text, bytes, a struct of those as the

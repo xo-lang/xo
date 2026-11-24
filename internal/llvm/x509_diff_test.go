@@ -522,7 +522,7 @@ func TestX509ParseDiff(t *testing.T) {
 	for _, c := range cases {
 		in.WriteString(hex.EncodeToString(c) + "\n")
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}

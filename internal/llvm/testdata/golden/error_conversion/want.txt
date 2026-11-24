@@ -1,0 +1,9 @@
+exit 1
+--- stdout
+ok 20
+parse failed: not a number: x
+load failed: Missing(id: 9)
+open 17
+open 99 failed true
+--- stderr
+error: parse failed: not a number: abc

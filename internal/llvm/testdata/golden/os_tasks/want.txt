@@ -1,0 +1,8 @@
+exit 1
+--- stdout
+first 42
+awaited 5
+main returns
+hits 7
+--- stderr
+error: not a number: x

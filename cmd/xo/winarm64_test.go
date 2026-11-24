@@ -18,8 +18,7 @@ import (
 // and no write of x18 (the TEB); xo build links an ARM64 PE (machine
 // 0xAA64) from Xo's own COFF objects (stage 3) with Xo's PE linker, and
 // where clang is on PATH the image from clang's objects (--as=cc) is the
-// same bytes. The default build still names --backend=go
-// (TestTargetsAllNative).
+// same bytes.
 func TestWindowsArm64Assembly(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program")

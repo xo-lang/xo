@@ -12,15 +12,14 @@ import (
 // boundary where outside bytes (a request, a response, a file, the
 // environment, standard input, a child's output, an archive) become a Str
 // goes through the rule's helper, scan.xo's text_at, text_of, text,
-// url_text_at, url_text on the native backends and text.go's textOf and
-// urlTextOf on the Go backend (std/rt). Each boundary below must call one
+// url_text_at, url_text (the Go backend's std/rt used textOf and urlTextOf
+// until it was removed, decision 0746 stage 4). Each boundary below must call one
 // of them; a boundary rewritten without it fails here. A new conversion
 // with rt.cast[Bytes, Str] in std/native fails too unless the file's count
 // below is raised with a reason: that cast is how unvalidated bytes
 // became Str before (prelude.xo's fs_read_text).
 func TestOutsideBytesValidated(t *testing.T) {
 	native := []string{"scan.text_at(", "scan.text_of(", "scan.text(", "scan.url_text_at(", "scan.url_text(", "texts("}
-	goRT := []string{"textOf(", "urlTextOf(", "textsOf("}
 	boundaries := []struct {
 		file, fn string
 		helpers  []string
@@ -45,27 +44,7 @@ func TestOutsideBytesValidated(t *testing.T) {
 		{"std/native/archive.xo", "parse_cstr", native},
 		{"std/native/archive.xo", "parse_pax", native},
 		{"std/native/archive.xo", "zip_dir_header", native},
-		{"std/rt/caps.go", "M_read_text", goRT},
-		{"std/rt/caps.go", "M_cwd_path", goRT},
-		{"std/rt/caps.go", "readDir", goRT},
-		{"std/rt/caps.go", "M_get", goRT},
-		{"std/rt/caps.go", "vars", goRT},
-		{"std/rt/caps.go", "M_args", goRT},
-		{"std/rt/caps.go", "M_program", goRT},
-		{"std/rt/caps.go", "M_home", goRT},
-		{"std/rt/caps.go", "readLine", goRT},
-		{"std/rt/caps.go", "readAll", goRT},
 		{"std/native/csv.xo", "field_str", native},
-		{"std/rt/csv.go", "M_read", goRT},
-		{"std/rt/fsfile.go", "M_read_line", goRT},
-		{"std/rt/fsfile.go", "M_read_link", goRT},
-		{"std/rt/fsfile.go", "fsGlob", goRT},
-		{"std/rt/proccmd.go", "M_read_line", goRT},
-		{"std/rt/http.go", "urlOf", goRT},
-		{"std/rt/http_net.go", "serve", goRT},
-		{"std/rt/http_net.go", "responseFields", goRT}, // send and do read the header through it
-		{"std/rt/archive.go", "Archive_untar", goRT},
-		{"std/rt/archive.go", "Archive_unzip", goRT},
 	}
 	for _, b := range boundaries {
 		src, err := os.ReadFile(filepath.Join(root, b.file))

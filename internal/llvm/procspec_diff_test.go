@@ -60,7 +60,7 @@ func TestProcSpecDiff(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(run, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	backends := []string{xotool.BackendGo, xotool.BackendLLVM}
+	backends := []string{xotool.BackendLLVM}
 	if runtime.GOARCH == "arm64" {
 		backends = append(backends, xotool.BackendArm64)
 	}
@@ -82,10 +82,10 @@ func TestProcSpecDiff(t *testing.T) {
 		}
 		outs[i] = string(out)
 	}
-	t.Logf("go backend:\n%s", outs[0])
+	t.Logf("llvm backend:\n%s", outs[0])
 	for i, be := range backends[1:] {
 		if outs[i+1] != outs[0] {
-			t.Errorf("%s backend differs from the Go backend\n%s", be, lineDiff(outs[0], outs[i+1]))
+			t.Errorf("%s backend differs from LLVM\n%s", be, lineDiff(outs[0], outs[i+1]))
 		}
 	}
 }

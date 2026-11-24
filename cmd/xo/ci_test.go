@@ -249,7 +249,6 @@ func TestVersionM(t *testing.T) {
 	}{
 		{"native", nil, []string{"\tbuild\tmode=debug\n", "\tbuild\tdebug-contracts=on\n", "\tbuild\tdebug-info=on\n", "\tsource\tmain.xo\t", "\tsource\t<std>\t"}},
 		{"release", []string{"--release", "--dbg=on"}, []string{"\tbuild\tmode=release\n", "\tbuild\tdebug-contracts=off\n", "\tbuild\tdbg=on\n", "\tbuild\tprofile-support=off\n", "\tbuild\tdebug-info=off\n"}},
-		{"go", []string{"--backend=go"}, []string{"\tbackend\tgo\n", "\tbuild\terror-args=on\n", "\tdir\t"}},
 	} {
 		bin := hostExe(filepath.Join(dir, c.name))
 		var out, errOut bytes.Buffer
@@ -272,10 +271,9 @@ func TestVersionM(t *testing.T) {
 				t.Errorf("%s: version -m lacks %q:\n%s", c.name, w, got)
 			}
 		}
-		// a native binary carries no path of the build (Go's -trimpath:
-		// the directory is the Go backend's, which xo replay rebuilds
-		// from) and one entry for xo's own files, not a line for each
-		if c.name != "go" {
+		// a native binary carries no path of the build (Go's -trimpath)
+		// and one entry for xo's own files, not a line for each
+		{
 			data, err := os.ReadFile(bin)
 			if err != nil {
 				t.Fatal(err)

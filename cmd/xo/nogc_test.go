@@ -34,8 +34,7 @@ func nativeBackends(t *testing.T) []string {
 }
 
 // hostNativeBackends is nativeBackends without the skip: none on a host
-// with neither (windows/amd64 without clang), for a test whose Go backend
-// part still runs.
+// with neither (windows/amd64 without clang).
 func hostNativeBackends() []string {
 	var out []string
 	if runtime.GOARCH == "arm64" && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
@@ -90,7 +89,7 @@ func TestNoGCTests(t *testing.T) {
 	// LLVM's darwin builds have no line tables, and the Go backend prints
 	// none; TestTraceback checks it)
 	setenv(t, "XO_TRACEBACK", "0")
-	gen := filepath.Join("..", "..", "internal", "gen", "testdata", "golden")
+	gen := filepath.Join("..", "..", "internal", "llvm", "testdata", "testgolden")
 	for _, dir := range []string{filepath.Join("testdata", "nogc", "same"), filepath.Join("testdata", "nogc", "prop"), filepath.Join("testdata", "nogc", "userfs"), filepath.Join("..", "..", "examples", "notes-service"), filepath.Join("..", "..", "compiler", "check"), filepath.Join(gen, "test_stdin_stop"), filepath.Join(gen, "test_signal_after"), filepath.Join(gen, "test_fakes"), filepath.Join(gen, "test_map_until"), filepath.Join(gen, "test_run_main_void"), filepath.Join(gen, "test_once"), filepath.Join(gen, "test_logs"), filepath.Join(gen, "test_shutdown"), filepath.Join(gen, "test_cli"), filepath.Join(gen, "test_term"), filepath.Join(gen, "test_proc_cmd"), filepath.Join(gen, "test_net_only"), filepath.Join(gen, "test_fakenet_raw"), filepath.Join(gen, "test_fakenet_tls"), filepath.Join(gen, "test_smtp"), filepath.Join(gen, "test_unix_kill")} {
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			t.Parallel()
@@ -327,8 +326,8 @@ func notesSmoke(t *testing.T, base string) string {
 	return b.String()
 }
 
-// TestNoGCNotesServer builds examples/notes-service with the Go backend
-// and each native backend, serves it on a real socket, drives its API,
+// TestNoGCNotesServer builds examples/notes-service with each native
+// backend (the first one's answers are the reference), serves it on a real socket, drives its API,
 // stops it with SIGTERM, and requires the same answers and a clean
 // shutdown (exit 0 after "stopped").
 func TestNoGCNotesServer(t *testing.T) {
@@ -336,12 +335,12 @@ func TestNoGCNotesServer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the service")
 	}
-	backends := append([]string{xotool.BackendGo}, nativeBackends(t)...)
+	backends := nativeBackends(t)
 	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
 	dir := filepath.Join("..", "..", "examples", "notes-service")
 	var want string
 	for _, be := range backends {
-		opts := xotool.Options{Backend: be, NoGC: be != xotool.BackendGo, Out: filepath.Join(t.TempDir(), "notes")}
+		opts := xotool.Options{Backend: be, NoGC: true, Out: filepath.Join(t.TempDir(), "notes")}
 		res, err := xotool.Build([]string{dir}, buildOpts(t, opts))
 		if err != nil || res.Failed {
 			t.Fatalf("%s: %v %s", be, err, res.Output)
@@ -407,10 +406,10 @@ func TestNoGCNotesServer(t *testing.T) {
 				t.Errorf("%s: last log line %q", be, last)
 			}
 		}
-		if be == xotool.BackendGo {
+		if want == "" {
 			want = got
 		} else if got != want {
-			t.Errorf("%s answers differ from the Go backend's\n--- go\n%s--- %s\n%s", be, want, be, got)
+			t.Errorf("%s answers differ from %s's\n--- %s\n%s--- %s\n%s", be, backends[0], backends[0], want, be, got)
 		}
 	}
 }
@@ -656,12 +655,12 @@ fn main(os: Os) {
 	})
 	// the native backends this host builds with (windows/amd64 built an
 	// arm64 program it cannot run, and has no clang for llvm)
-	for _, backend := range append([]string{"go"}, hostNativeBackends()...) {
+	for _, backend := range hostNativeBackends() {
 		cmd := testtmp.Guard(exec.Command(cli[0], append(cli[1:], "run", "--backend="+backend, ".")...))
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
 		if err != nil || string(out) != "int 5\n[2, 3, 1]\n" {
-			t.Errorf("%s: want the Go backend's order from the user's int, got (err %v):\n%s", backend, err, out)
+			t.Errorf("%s: want the order from the user's int, got (err %v):\n%s", backend, err, out)
 		}
 	}
 }
