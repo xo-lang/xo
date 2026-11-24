@@ -569,6 +569,22 @@ long, with hostile values, and keeps what fails.
   decodes is checked with max_size one byte short. Planted bugs (the MSB and the LSB encoders' table reset one code early, a byte one past the width accepted, the decoder's KwKwK code refused, the code width stopping at 11 bits, max_size one byte over) failed it at cases 112, 54, 32, 2, 8 and 2 of 3,000.
   lzwfuzz_test.go (335 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, compress (2026-11-24, task #816): the gzip, DEFLATE and zlib
+  property test is in std/testing_test.xo too. It ports the harness's
+  generator (streams std writes at levels -2 to 9, unchanged, cut or with
+  a bit flipped; a level 6 stream's dynamic header bits changed; one to
+  four hand-built stored, fixed Huffman, random dynamic or reserved
+  blocks with bad LEN and NLEN, reserved symbols and distances, far
+  distances and no end; zlib and gzip wrappers right or wrong in each
+  field, a second member, trailing bytes) and asks
+  internal/goref/compress (new) for Go's write and one-shot read; a
+  Decompressor in chunks, a Compressor in chunks and max_size one byte
+  short are checked locally. Planted bugs (a corrupt input offset one
+  past, the gzip FHCRC and the zlib Adler-32 not checked, a gzip name of
+  5 bytes too long, the max_size text one over, a stored block's NLEN
+  written wrong) failed it at cases 2, 4, 11, 75, 1 and 5 of 3,000.
+  compressfuzz_test.go (585 lines) is removed, its seed 1 corpus frozen.
+
   Stage F, pem (2026-11-24, task #816): the property test is in
   std/testing_test.xo, since std/testing uses std/x509 through std/tls.
   It ports the harness's generator (one to three blocks of four Ed25519

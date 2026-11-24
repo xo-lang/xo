@@ -3,8 +3,10 @@
 // moves only when told, FakeEnv, FakeStdio and FakeProc record what code
 // did with them.
 
+use std/adler32
 use std/big
 use std/compress
+use std/crc32
 use std/log
 use std/mime
 use std/multipart
@@ -2820,4 +2822,426 @@ test "std/multipart reads bodies as Go's mime/multipart" for g: Gen {
   }
   let kind = if form { "form" } else { "parse" }
   g.expect(kind, boundary.bytes() + b"\x00" + body, mp_answer(form, body, boundary).bytes().to_hex())
+}
+
+// The property test below (std/compress's gzip, DEFLATE and zlib, here
+// since std/testing uses std/compress through std/http) replaces
+// internal/stdtest/compressfuzz_test.go (decision 0764 stage F, task
+// #816); its seed 1 cases stay in the frozen corpus
+// internal/stdtest/testdata/corpus/compressfuzz. Each case is a gzip,
+// raw DEFLATE or zlib stream of three kinds: one std writes at a level
+// from -2 to 9 (Go's writer must write the same bytes; a quarter of the
+// cases), left as it is, cut short or with a bit flipped; a DEFLATE level
+// 6 stream with bits of its dynamic header changed, rewrapped; or one to
+// four blocks built bit by bit (stored blocks whose LEN and NLEN disagree
+// or with too few bytes, fixed Huffman blocks with every literal and
+// length symbol, distances back past the start, the reserved length
+// symbols 286 and 287 and distance codes 30 and 31, no end of block,
+// random dynamic headers, the reserved block type 3, no final block). A
+// wrapper may be wrong: a zlib header check, a preset dictionary, a
+// window over 32 KiB, a wrong Adler-32, cut short; a gzip member with
+// FEXTRA, FNAME, FCOMMENT and FHCRC at random, a bad magic, method,
+// reserved flag or header CRC, a wrong CRC-32 or size, a second member,
+// trailing bytes. Go's compress packages (reference internal/goref/
+// compress, asked by `xo test --fuzz --ref`) answer the one-shot read:
+// the same bytes or the same error text. A Decompressor fed in chunks of
+// 1 to 9 bytes gives the same bytes (or an error), a max_size one byte
+// short fails with the max_size error, and a Compressor fed in chunks
+// writes what the one-shot writer does.
+
+struct CzBits {
+  out: List[UInt8]
+  acc: Int
+  nacc: Int
+}
+
+/// DEFLATE's bit order: a value least significant bit first.
+fn (var w: CzBits) bits(v: Int, n: Int) {
+  w.acc = w.acc | (v << w.nacc)
+  w.nacc += n
+  while w.nacc >= 8 {
+    w.out.push(UInt8(w.acc & 255))
+    w.acc = w.acc >> 8
+    w.nacc -= 8
+  }
+}
+
+/// A Huffman code, most significant bit first.
+fn (var w: CzBits) code(c: Int, n: Int) {
+  var r = 0
+  for i in 0..n {
+    r = (r << 1) | ((c >> i) & 1)
+  }
+  w.bits(r, n)
+}
+
+fn (var w: CzBits) align() {
+  if w.nacc > 0 {
+    w.bits(0, 8 - w.nacc)
+  }
+}
+
+/// Symbol s (0 to 287) in the fixed literal/length code.
+fn (var w: CzBits) fixed_lit(s: Int) {
+  if s < 144 {
+    w.code(48 + s, 8)
+  } else if s < 256 {
+    w.code(400 + s - 144, 9)
+  } else if s < 280 {
+    w.code(s - 256, 7)
+  } else {
+    w.code(192 + s - 280, 8)
+  }
+}
+
+fn cz_len_base() -> List[Int] { [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258] }
+fn cz_len_extra() -> List[Int] { [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0] }
+fn cz_dist_base() -> List[Int] { [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577] }
+fn cz_dist_extra() -> List[Int] { [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13] }
+
+/// Data worth compressing: random bytes, a run, or words with repeats.
+fn cz_data(g: Gen) -> Bytes {
+  let k = g.int_in(0, 4)
+  if k == 0 {
+    return lz_bytes(g, g.int_in(0, 63))
+  }
+  if k == 1 {
+    let c = UInt8(97 + g.int_in(0, 2))
+    var b: List[UInt8] = []
+    for _ in 0..g.int_in(0, 399) {
+      b.push(c)
+    }
+    return Bytes.from_list(b)
+  }
+  let words = ["the ", "xo ", "stream ", "abc", "abcabc", "\n", "zz", "0123456789", "é"]
+  var s = ""
+  for _ in 0..g.int_in(0, 39) {
+    s = s + g.pick(words)
+  }
+  s.bytes()
+}
+
+/// Hostile raw DEFLATE: one to four blocks.
+fn cz_raw(g: Gen) -> Bytes {
+  var w = CzBits{out: [], acc: 0, nacc: 0}
+  let lb = cz_len_base()
+  let le = cz_len_extra()
+  let db = cz_dist_base()
+  let de = cz_dist_extra()
+  var written = 0
+  let nblocks = g.int_in(1, 4)
+  for bi in 0..nblocks {
+    // one in 25 final blocks is not marked: the stream never ends
+    let last = bi == nblocks - 1 && !g.chance(25)
+    w.bits(if last { 1 } else { 0 }, 1)
+    let k = g.int_in(0, 19)
+    if k < 6 {
+      // stored
+      w.bits(0, 2)
+      w.align()
+      let n = g.int_in(0, 39)
+      var nlen = n ^ 65535
+      if g.chance(12) {
+        nlen = nlen ^ (1 << g.int_in(0, 15))
+      }
+      w.bits(n, 16)
+      w.bits(nlen, 16)
+      var have = n
+      if g.chance(16) {
+        have = g.int_in(0, n)
+      }
+      for _ in 0..have {
+        w.bits(97 + g.int_in(0, 25), 8)
+      }
+      written += have
+    } else if k < 17 {
+      // fixed Huffman
+      w.bits(1, 2)
+      for _ in 0..g.int_in(0, 29) {
+        let op = g.int_in(0, 3)
+        if op <= 1 {
+          w.fixed_lit(g.int_in(0, 255))
+          written += 1
+        } else if op == 2 {
+          if written == 0 && !g.chance(8) {
+            w.fixed_lit(120)
+            written += 1
+          }
+          var s = 257 + g.int_in(0, 28)
+          if g.chance(50) {
+            s = 286 + g.int_in(0, 1)
+          }
+          w.fixed_lit(s)
+          if s <= 285 {
+            let ext = le[s - 257]
+            let e = g.int_in(0, (1 << ext) - 1)
+            w.bits(e, ext)
+            var d = g.int_in(0, 29)
+            if !g.chance(12) && written > 0 {
+              // a distance that reaches back into the output
+              while d > 0 && db[d] > written {
+                d -= 1
+              }
+            }
+            if g.chance(60) {
+              d = 30 + g.int_in(0, 1)
+            }
+            w.code(d, 5)
+            if d < 30 {
+              w.bits(g.int_in(0, (1 << de[d]) - 1), de[d])
+            }
+            written += lb[s - 257] + e
+          }
+        } else {
+          w.fixed_lit(97 + g.int_in(0, 2))
+          written += 1
+        }
+      }
+      if !g.chance(30) {
+        w.fixed_lit(256)
+      }
+    } else if k < 19 {
+      // dynamic: a random header and a little more
+      w.bits(2, 2)
+      for _ in 0..g.int_in(2, 31) {
+        w.bits(g.int_in(0, 255), 8)
+      }
+    } else {
+      // reserved
+      w.bits(3, 2)
+    }
+  }
+  w.align()
+  Bytes.from_list(w.out)
+}
+
+fn cz_le(var b: List[UInt8], v: Int, n: Int) {
+  for i in 0..n {
+    b.push(UInt8((v >> (8 * i)) & 255))
+  }
+}
+
+fn cz_flip(g: Gen, s: Bytes, i: Int) -> Bytes {
+  s[0..i] + Bytes.from_list([UInt8(Int(s[i]) ^ (1 << g.int_in(0, 7)))]) + s[i + 1..s.len()]
+}
+
+/// Raw DEFLATE in format f's wrapper, sometimes wrong; data is what the
+/// raw stream decodes to.
+fn cz_wrap(g: Gen, f: Str, raw: Bytes, data: Bytes) -> Bytes {
+  if f == "zlib" {
+    var cmf = 120
+    var flg = 156
+    let k = g.int_in(0, 19)
+    if k == 0 {
+      flg += 1 // the header check fails
+    } else if k == 1 {
+      flg = 187 // FDICT, the header check still right
+    } else if k == 2 {
+      cmf = 136 // a window over 32 KiB
+      flg = 31 - (cmf * 256) % 31
+    }
+    var sum = adler32.checksum(data)
+    if g.chance(6) {
+      sum = sum ^ (1 << g.int_in(0, 31))
+    }
+    var t: List[UInt8] = []
+    for i in 0..4 {
+      t.push(UInt8((sum >> (24 - 8 * i)) & 255))
+    }
+    let out = Bytes.from_list([UInt8(cmf), UInt8(flg)]) + raw + Bytes.from_list(t)
+    if g.chance(8) {
+      return out[0..out.len() - g.int_in(0, 4)]
+    }
+    return out
+  }
+  if f != "gzip" {
+    return raw
+  }
+  var h: List[UInt8] = [UInt8(31), UInt8(139), UInt8(8), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(255)]
+  let k = g.int_in(0, 13)
+  if k == 0 {
+    h[1] = UInt8(140)
+  } else if k == 1 {
+    h[2] = UInt8(7)
+  } else if k == 2 {
+    h[3] = UInt8(224) // reserved flags
+  }
+  var flags = g.int_in(0, 15) << 1
+  if g.bool() {
+    flags = 0
+  }
+  h[3] = UInt8(Int(h[3]) | flags)
+  if flags & 4 != 0 {
+    let n = g.int_in(0, 7)
+    h.push(UInt8(n))
+    h.push(UInt8(0))
+    for _ in 0..n {
+      h.push(UInt8(g.int_in(0, 255)))
+    }
+    if g.chance(5) {
+      let cut = g.int_in(0, n)
+      h = h[0..h.len() - cut]
+    }
+  }
+  if flags & 8 != 0 {
+    for c in b"name.txt"[0..g.int_in(0, 8)] {
+      h.push(c)
+    }
+    if !g.chance(6) {
+      h.push(UInt8(0))
+    }
+  }
+  if flags & 16 != 0 {
+    for c in b"a comment"[0..g.int_in(0, 9)] {
+      h.push(c)
+    }
+    if !g.chance(6) {
+      h.push(UInt8(0))
+    }
+  }
+  if flags & 2 != 0 {
+    var hs = crc32.checksum(Bytes.from_list(h)) & 65535
+    if g.chance(4) {
+      hs = hs ^ 1
+    }
+    cz_le(h, hs, 2)
+  }
+  var sum = crc32.checksum(data)
+  var size = data.len() & 4294967295
+  let k2 = g.int_in(0, 9)
+  if k2 == 0 {
+    sum = sum ^ (1 << g.int_in(0, 31))
+  } else if k2 == 1 {
+    size = (size + 1) & 4294967295
+  }
+  var t: List[UInt8] = []
+  cz_le(t, sum, 4)
+  cz_le(t, size, 4)
+  let out = Bytes.from_list(h) + raw + Bytes.from_list(t)
+  let k3 = g.int_in(0, 9)
+  if k3 == 0 {
+    return out[0..out.len() - g.int_in(0, 8)]
+  }
+  if k3 == 1 {
+    return out + compress.gzip(cz_data(g), level: compress.Level.Of(g.int_in(0, 9)))
+  }
+  if k3 == 2 {
+    return out + lz_bytes(g, 2)
+  }
+  out
+}
+
+fn cz_format(f: Str) -> compress.Format {
+  match f {
+    "gzip" => compress.Format.Gzip
+    "deflate" => compress.Format.Deflate
+    _ => compress.Format.Zlib
+  }
+}
+
+fn cz_unpack(f: Str, s: Bytes, max: Int) -> Str {
+  let r = match f {
+    "gzip" => compress.gunzip(s, max_size: max)
+    "deflate" => compress.inflate(s, max_size: max)
+    _ => compress.unzlib(s, max_size: max)
+  }
+  lz_ans(r)
+}
+
+fn cz_stream_unpack(f: Str, s: Bytes, k: Int) -> Str {
+  var d = compress.decompressor(cz_format(f))
+  var out = BytesBuilder.new()
+  var i = 0
+  while i < s.len() {
+    let j = if i + k < s.len() { i + k } else { s.len() }
+    match d.write(s[i..j]) {
+      Ok(b) => out.write(b)
+      Err(e) => return "err ${e.display()}"
+    }
+    i = j
+  }
+  match d.finish() {
+    Ok(b) => out.write(b)
+    Err(e) => return "err ${e.display()}"
+  }
+  "ok ${out.freeze().to_hex()}"
+}
+
+fn cz_pack(f: Str, level: Int, data: Bytes) -> Bytes {
+  match f {
+    "gzip" => compress.gzip(data, level: compress.Level.Of(level))
+    "deflate" => compress.deflate(data, level: compress.Level.Of(level))
+    _ => compress.zlib(data, level: compress.Level.Of(level))
+  }
+}
+
+fn cz_stream_pack(f: Str, level: Int, data: Bytes, k: Int) -> Bytes {
+  var c = compress.compressor(cz_format(f), level: compress.Level.Of(level))
+  var out = BytesBuilder.new()
+  var i = 0
+  while i < data.len() {
+    let j = if i + k < data.len() { i + k } else { data.len() }
+    out.write(c.write(data[i..j]))
+    i = j
+  }
+  out.write(c.finish())
+  out.freeze()
+}
+
+test "std/compress gzip, DEFLATE and zlib read and write as Go's compress packages" for g: Gen {
+  reference("compress")
+  let f = g.pick(["gzip", "deflate", "zlib"])
+  let level = g.int_in(-2, 9)
+  let chunk = g.int_in(1, 9)
+  let k = g.int_in(0, 7)
+  var s = b""
+  if k < 2 {
+    // std-written (Go writes the same bytes), maybe changed
+    let data = cz_data(g)
+    s = cz_pack(f, level, data)
+    g.expect("write", "${f},${level},${data.to_hex()}".bytes(), "ok ${s.to_hex()}".bytes().to_hex())
+    let sp = cz_stream_pack(f, level, data, chunk)
+    if sp != s {
+      fault("stream write ${f} level ${level} chunk ${chunk}: got ${sp.to_hex()}")
+    }
+    let m = g.int_in(0, 2)
+    if m == 1 {
+      s = s[0..g.int_in(0, s.len() - 1)]
+    } else if m == 2 {
+      s = cz_flip(g, s, g.int_in(0, s.len() - 1))
+    }
+  } else if k < 3 {
+    // a dynamic block with header bits changed, rewrapped
+    let data = cz_data(g)
+    var raw = compress.deflate(data, level: compress.Level.Of(6))
+    for _ in 0..g.int_in(1, 3) {
+      if raw.len() > 0 {
+        raw = cz_flip(g, raw, g.int_in(0, (if raw.len() < 12 { raw.len() } else { 12 }) - 1))
+      }
+    }
+    s = cz_wrap(g, f, raw, data)
+  } else {
+    // hand-built blocks; the checksums cover what they decode to
+    let raw = cz_raw(g)
+    s = cz_wrap(g, f, raw, compress.inflate(raw).ok() ?? b"")
+  }
+  let one = cz_unpack(f, s, 1073741824)
+  g.expect("read", "${f},${s.to_hex()}".bytes(), one.bytes().to_hex())
+  let st = cz_stream_unpack(f, s, chunk)
+  if one.starts_with("ok ") {
+    if st != one {
+      fault("stream read ${f} chunk ${chunk}: got ${st}")
+    }
+    let n = (one.len() - 3) / 2
+    if n > 0 {
+      let name = if f == "deflate" { "flate" } else { f }
+      let want = "err ${name}: output exceeds max_size (${n - 1} bytes)"
+      let got = cz_unpack(f, s, n - 1)
+      if got != want {
+        fault("max_size ${n - 1}: got ${got}")
+      }
+    }
+  } else if !st.starts_with("err ") {
+    fault("stream read ${f} chunk ${chunk}: got ${st}, one shot ${one}")
+  }
 }
