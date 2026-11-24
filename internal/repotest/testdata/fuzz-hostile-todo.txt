@@ -3,7 +3,6 @@
 # fails on a harness missing from here that never calls it, and on one
 # listed here that does: convert a harness, then drop its line.
 amqpfuzz_test.go
-amqptestfuzz_test.go
 compressfuzz_test.go
 corpusfuzz_test.go
 grpcfuzz_test.go

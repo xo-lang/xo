@@ -1066,8 +1066,7 @@ TestPgFuzz of stdproven fuzz:sql) and github.com/gorilla/websocket v1.5.3
 requirements, are on all four hosts since 2026-11-16 (`go mod download all`
 in a copy of the module, then a `GOPROXY=off` build of it, per host: the
 fuzz:sql and fuzz:websocket runs before failed on host 2 for want of
-them). A reference that vendors its module (scripts/amqptestdiff/go, go-amqp)
-needs nothing on the host.
+them).
 github.com/go-sql-driver/mysql v1.10.1 with filippo.io/edwards25519
 v1.2.0 (scripts/mysqldiff/gomysql, TestMysqlFuzz of fuzz:sql) and
 golang.org/x/net v0.62.0 (scripts/stdcorpus/httpproxyoracle,

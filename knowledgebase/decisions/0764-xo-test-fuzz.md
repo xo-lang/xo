@@ -363,6 +363,21 @@ long, with hostile values, and keeps what fails.
   (every file refused, part bytes kept, overlapping ranges kept, a
   negative dimension kept, a name not UTF-8 kept, data left after
   kept) failed it at cases 1, 935, 109, 877, 14 and 183.
+
+  Stage E, amqptest (2026-11-24, task #816): std/amqptest_test.xo's
+  target is a script on one queue (sends, peek-lock and receive and
+  delete receivers given credit one at a time, every settle, closes,
+  the broker's clock jumping past the locks, the queue's state) run
+  by std/amqp's client against the broker on the test world's network;
+  AqModel, the port of the harness's model of Service Bus's rules,
+  chooses the steps and gives the answers. go-amqp's driver goes with
+  the harness: amqptestfuzz_test.go (453 lines) and scripts/amqptestdiff
+  (the vendored go-amqp v1.7.0 driver and its broker program) are
+  removed. 30,000 cases take 7 s on the Mac. Planted model bugs (a
+  release counted, a lock run out past the maximum kept, a lost lock
+  settled, delivery-failed read as undeliverable-here, a close counted,
+  a dead letter's description lost, a deferred message delivered)
+  failed it at cases 1, 29, 6, 3, 1, 7 and 2.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -387,7 +402,7 @@ counts in its own row above):
 
 | Harness (internal/stdtest) | Go lines | Kind | Expected values from | Stage |
 |---|---|---|---|---|
-| amqptestfuzz | 453 | Xo | invariants of the fake broker | E |
+| amqptestfuzz | 453 | Xo | invariants of the fake broker | E (done) |
 | backofffuzz | 203 | Xo | a model of the documented delays | E (done) |
 | bufiofuzz | 366 | Xo | a model reader written in the harness | EE (done) |
 | clifuzz | 292 | Xo | parse invariants and a model | E (done) |
