@@ -2031,6 +2031,31 @@ func TestAgentRootStdUseC(t *testing.T) {
 	}
 }
 
+// TestAgentNotFoundSaysWhyCheckStopped: xo def, doc and refs of a name
+// not found in a program whose check stopped before resolving names (here
+// `use c` without its binding) say why, naming the stop, instead of a bare
+// "no declaration" (task #506, e647ba0ec, which restored the reason when a
+// `use go` binding was missing; task #925 owed its test. `use go` is gone
+// since 0.56, XO1108, so the stop that remains is `use c` or a module the
+// cache lacks).
+func TestAgentNotFoundSaysWhyCheckStopped(t *testing.T) {
+	t.Parallel()
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module example.com/c\n",
+		"addc.h":  "int addc_add(int a, int b);\n",
+		"addc.c":  "int addc_add(int a, int b) { return a + b; }\n",
+		"main.xo": "use c \"addc.h\" link \"addc.c\"\n\nfn main(os: Os) {\n  os.stdio.println(\"${addc.addc_add(40, 2)}\")\n}\n",
+	})
+	for _, cmd := range []string{"def", "doc", "refs"} {
+		var out, errOut bytes.Buffer
+		code := run(t, []string{cmd, "--dir=" + dir, "Nope"}, &out, &errOut)
+		got := out.String() + errOut.String()
+		if code == 0 || !strings.Contains(got, "no declaration named Nope: the check stopped before resolving names (use c without the binding of addc.h") {
+			t.Errorf("xo %s --dir=DIR Nope: exit %d, want the stop named\n--- stdout\n%s--- stderr\n%s", cmd, code, out.String(), errOut.String())
+		}
+	}
+}
+
 // TestSymbolsScope: `xo symbols` of one file (--file, or a .xo argument)
 // and of one module by import path (--module), std and runtime ones too;
 // the directory's own declarations stay the default (agent feedback: the
