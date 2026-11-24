@@ -46,6 +46,9 @@ func TestLoopVecSameOutput(t *testing.T) {
 		// stage 6, a checked Int sum (arm64): each "f" case ends in the
 		// overflow fault of the scalar order
 		{"loopsumc", [][]string{nil, {"f1"}, {"f2"}, {"f3"}, {"f4"}, {"f5"}}},
+		// byte store loops with keys at i & (P - 1) (arm64): "short" and
+		// "bounds" end in the scalar loop's fault
+		{"loopstoreb", [][]string{nil, {"short"}, {"bounds"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {

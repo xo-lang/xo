@@ -502,7 +502,7 @@ fn (var g: G) range_of(v: Int) -> (Interval, Bool) {
         // the scalar loop behind them keeps the induction bounds of
         // decision 0577 (accrange's byte_sum had its `b.vs` back with
         // vec_loops on, 2026-11-24)
-        "rt.vloop_iv" | "rt.vloop_ivb" | "rt.vloop_ivc" => {
+        "rt.vloop_iv" | "rt.vloop_ivb" | "rt.vloop_ivc" | "rt.vloop_ivm" => {
           let (st, ok1) = g.range_get(g.f.arg(x.args, 0))
           let (bd, ok2) = g.range_get(g.f.arg(x.args, 1))
           if ok1 && ok2 {

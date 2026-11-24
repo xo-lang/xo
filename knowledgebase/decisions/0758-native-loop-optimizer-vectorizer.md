@@ -410,6 +410,45 @@ Costs and how they are held:
   41 cover no trip of 8, the remainder step alone, and both), on arm64
   and linux/amd64, and their patterns.
 
+- Stage 3 byte store loops, 2026-11-24 (Xo Lang 1, task #713): a loop
+  storing out[i] = an expression of UInt8 loads into a List[UInt8] gets
+  a vector loop of 32 bytes a trip (vecloop.xo mapb_why, mapb_apply,
+  rt.vloop_ivm, rt.vloop_mapb; 16b lanes on arm64, SSE2 on x86-64): &,
+  | and ^ over loads at i of the stored list or of a Bytes or
+  List[UInt8] made before the loop, values made before the loop and
+  constants. The planner (compiler/ssa loopplan.xo) takes a load at
+  `i & (P - 1)` of a container made before the loop, P 2, 4 or 8, as a
+  periodic reference (LoopRef.period): a key or mask applied round and
+  round, `out[i] = b[i] ^ key[i & 3]`. Its lane form is one vector made
+  before the loop, the key's P bytes from the start on (each at
+  (start + j) & (P - 1)) gathered in a general register and put in
+  every lane group of P bytes; a trip moves by 32, a multiple of P, so
+  the vector repeats, and the scalar loop goes on from the vector
+  loop's end with the same indexes. The trip bound runs no trip when
+  the bound passes a container's length or a periodic container is
+  shorter than its period, so the scalar loop faults at its element
+  with its message. A periodic load anywhere else (a reduction, a
+  store loop of words) keeps its loop scalar. UInt8 has no wrapping +
+  or -, so the lanes are the three bitwise operations. On x86-64 what
+  is made before the loop lives from xmm15 down and the program's
+  stack from xmm8 up, so a store with more than about five leaves
+  stays scalar there (mapb_counts). Mac, veckern xor_mask, the pass's
+  byte store loops off against on: 466 to 20.8 ms, same checksum
+  (LLVM: about 395 ms; the row was 1.19 native over LLVM). linux/arm64
+  `xo bench --ab` (ab-host mapb-xormask, 3 rounds and a warmup), before
+  (98fec7ec97) against after (3b61a59b8f): wall_ms 505.0 to 29.64, B/A
+  0.059 (0.054 to 0.061). linux/amd64
+  (ab-host mapb-xormask-amd), 98fec7ec97 against 91b506af5b: wall_ms
+  541.8 to 19.93, B/A 0.037 (0.036 to 0.037).
+  Tests: test/codegen/loopstoreb
+  (five functions: keys of period 2, 4 and 8 from a List and a Bytes,
+  two periodic loads in one store, a store in place with an invariant,
+  three lists; every start of buffers of length 0 to 75, so the key's
+  bytes from each start modulo its period; "short", a key shorter than
+  its period, and "bounds", a store past the end, end in the scalar
+  loop's fault) through TestLoopVecSameOutput on arm64 and
+  linux/amd64, its NEON and SSE2 patterns.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

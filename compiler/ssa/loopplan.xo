@@ -59,6 +59,11 @@ pub struct LoopRef {
   pub store: Bool
   /// It checks its bounds (a fault or a landing check).
   pub checked: Bool
+  /// A load at `i & (period - 1)` of a container made before the loop
+  /// (a mask or key applied round and round: `out[i] = b[i] ^ key[i &
+  /// 3]`); 0 for a reference at i + offset. A vector of its elements
+  /// repeats, so it is one value before the loop.
+  pub period: Int = 0
 }
 
 /// The plan of one loop (see the top of the file).
@@ -324,11 +329,16 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
           return p
         }
         let l = f.arg(x.args, 0)
+        var period = 0
         let off = match iv_offset(f, iv, f.arg(x.args, 1)) {
           Some(o) => o
           None => {
-            p.why = "v${v}: the index v${f.arg(x.args, 1)} is not i + c"
-            return p
+            period = if store { 0 } else { iv_period(f, iv, f.arg(x.args, 1)) }
+            if period == 0 {
+              p.why = "v${v}: the index v${f.arg(x.args, 1)} is not i + c"
+              return p
+            }
+            0
           }
         }
         let eb = lane_bytes(types, if store { ty_of(f.values[f.arg(x.args, 2)].tb) } else { ty_of(x.tb) })
@@ -339,7 +349,7 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
         if eb > bytes {
           bytes = eb
         }
-        p.refs.push(LoopRef{call: v, list: l, offset: off, bytes: eb, store: store, checked: checks_v(x)})
+        p.refs.push(LoopRef{call: v, list: l, offset: off, bytes: eb, store: store, checked: checks_v(x), period: period})
       }
     }
   }
@@ -348,6 +358,10 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
     let root = list_root(f, body, p.updated, r.list)
     if root < 0 {
       p.why = "v${r.call}: the container v${r.list} is made in the loop"
+      return p
+    }
+    if r.period > 0 && p.updated.contains(root) {
+      p.why = "v${r.call}: a load at i & ${r.period - 1} of v${root}, which the loop stores into"
       return p
     }
   }
@@ -384,7 +398,7 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
   for r in p.refs {
     if r.checked {
       let root = list_root(f, body, p.updated, r.list)
-      let c = "len(v${root}) >= v${p.bound} + ${r.offset + plus}"
+      let c = if r.period > 0 { "len(v${root}) >= ${r.period}" } else { "len(v${root}) >= v${p.bound} + ${r.offset + plus}" }
       if !p.checks.contains(c) {
         p.checks.push(c)
       }
@@ -481,6 +495,22 @@ fn iv_offset(f: Func, iv: Int, x: Int) -> Int? {
     }
   }
   None
+}
+
+/// P when index x is `i & (P - 1)`, P a power of two from 2 to 8 (the
+/// elements a general register holds, vecloop.xo's periodic leaf); 0
+/// otherwise.
+fn iv_period(f: Func, iv: Int, x: Int) -> Int {
+  let xv = f.values[x]
+  if xv.op != Op.And || xv.args.len() != 2 {
+    return 0
+  }
+  let (a, b) = (f.arg(xv.args, 0), f.arg(xv.args, 1))
+  let c = if a == iv { const_word(f, b) } else if b == iv { const_word(f, a) } else { None }
+  match c {
+    Some(m) => if m == 1 || m == 3 || m == 7 { m + 1 } else { 0 }
+    None => 0
+  }
 }
 
 /// The container value l stands for: the header parameter of updated it
@@ -727,7 +757,7 @@ pub fn plan_text(f: Func, types: List[SType], p: LoopPlan) -> Str {
   }
   b.write(": i v${p.iv} from v${p.start} step ${p.step} ${if p.inclusive { "<=" } else { "<" }} v${p.bound}, vf ${p.vf}, tail scalar\n")
   for r in p.refs {
-    b.write("  ${if r.store { "store" } else { "load" }} v${r.call} v${r.list}[i + ${r.offset}] ${r.bytes} bytes${if r.checked { " checked" } else { "" }}\n")
+    b.write("  ${if r.store { "store" } else { "load" }} v${r.call} v${r.list}[${if r.period > 0 { "i & ${r.period - 1}" } else { "i + ${r.offset}" }}] ${r.bytes} bytes${if r.checked { " checked" } else { "" }}\n")
   }
   for r in p.reds {
     b.write("  reduce v${r.param} ${red_name(r.op)} v${r.elem}\n")
