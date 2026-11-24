@@ -1,0 +1,6 @@
+# github.com/nlpodyssey/safetensors v0.0.0-20250209183917-bfb01cc25f7c
+## explicit; go 1.20
+github.com/nlpodyssey/safetensors
+# github.com/x448/float16 v0.8.4
+## explicit; go 1.11
+github.com/x448/float16

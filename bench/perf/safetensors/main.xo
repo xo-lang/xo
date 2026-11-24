@@ -1,0 +1,61 @@
+// safetensors: std/safetensors against github.com/nlpodyssey/safetensors
+// (twin.go.txt) over a 200 tensor file: load opens it 200 times (the
+// header parsed and checked, no tensor read); floats opens it once and
+// reads every tensor as Float32s. Usage: `<program> none|load|floats`.
+// Prints `<workload> <checksum>`; the twin prints the same.
+use std/binary
+use std/safetensors
+
+const TENSORS: Int = 200
+const DTYPES: List[Str] = ["F32", "F16", "BF16"]
+
+fn main(os: Os) ! {
+  let w = os.env.args().get(0) ?? "none"
+  var head = StrBuilder.new()
+  head.write("{\"__metadata__\":{\"format\":\"pt\"}")
+  var at = 0
+  for i in 0..TENSORS {
+    let dt = DTYPES[i % 3]
+    let cols = 128 + (i % 7) * 16
+    let n = 64 * cols * (if dt == "F32" { 4 } else { 2 })
+    head.write(",\"t${i}\":{\"dtype\":\"${dt}\",\"shape\":[64,${cols}],\"data_offsets\":[${at},${at + n}]}")
+    at += n
+  }
+  head.write("}")
+  let h = head.freeze()
+  var b = BytesBuilder.with_capacity(8 + h.len() + at)
+  b.write(binary.u64_le(h.len()))
+  b.write(h.bytes())
+  for i in 0..at {
+    let v = (i * 131 + (i >> 8) * 7) & 255
+    // every odd byte (a 16 bit value's high byte, and a Float32's) keeps
+    // the exponent below its top: no NaN, which the two sides need not
+    // widen alike
+    b.write_byte(UInt8(if i % 2 == 1 { v & 63 } else { v }))
+  }
+  let tmp = os.env.get("TMPDIR") ?? "/tmp"
+  let dir = create_temp_dir(os.fs, tmp, "xo-safetensors-bench-")?
+  let path = "${dir}/m.safetensors"
+  os.fs.write(path, b.freeze())?
+  var sum = 0
+  if w == "load" {
+    for _ in 0..200 {
+      let f = safetensors.load(os.fs, path)?
+      for t in f.tensors {
+        sum += t.count() % 1000 + t.size % 1000
+      }
+    }
+  } else if w == "floats" {
+    let f = safetensors.load(os.fs, path)?
+    for t in f.tensors {
+      for v in f.floats(t)? {
+        sum += Int(v.to_bits()) % 1000
+      }
+    }
+  } else {
+    sum = at % 1000
+  }
+  os.fs.remove_all(dir).ignore_err("the temp directory")
+  os.stdio.println("${w} ${sum}")
+  Ok(())
+}

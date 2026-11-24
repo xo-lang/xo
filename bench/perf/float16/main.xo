@@ -1,0 +1,42 @@
+// float16: std/float16 against github.com/x448/float16 (twin.go.txt):
+// 4,000,000 binary16 and bfloat16 values widened to Float32 and 4,000,000
+// Float32s narrowed, through the list functions a model loader uses.
+// Usage: `<program> none|half_widen|half_narrow|bf16_widen|bf16_narrow`.
+// Prints `<workload> <checksum>`; the twin prints the same.
+use std/float16
+
+fn main(os: Os) uses stdio, env {
+  let w = os.env.args().get(0) ?? "none"
+  let n = 4000000
+  var bs: List[UInt16] = List.with_capacity(n)
+  var xs: List[Float32] = List.with_capacity(n)
+  for i in 0..n {
+    // finite bits of either sign (subnormals included; no NaN, whose
+    // payload the two sides need not keep alike)
+    bs.push(UInt16((i % 31744) | ((i & 1) << 15)))
+    xs.push(Float32(Float((i % 200003) - 100000) * 0.0137))
+  }
+  var sum = 0
+  if w == "half_widen" {
+    for v in float16.half_values(bs) {
+      sum += Int(v.to_bits()) % 1000
+    }
+  } else if w == "half_narrow" {
+    for b in float16.half_list(xs) {
+      sum += Int(b) % 1000
+    }
+  } else if w == "bf16_widen" {
+    for v in float16.bf16_values(bs) {
+      sum += Int(v.to_bits()) % 1000
+    }
+  } else if w == "bf16_narrow" {
+    for b in float16.bf16_list(xs) {
+      sum += Int(b) % 1000
+    }
+  } else {
+    for b in bs {
+      sum += Int(b) % 3
+    }
+  }
+  os.stdio.println("${w} ${sum}")
+}

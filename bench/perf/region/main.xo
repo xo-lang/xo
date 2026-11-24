@@ -1,0 +1,48 @@
+// region: std/region against Go's syscall.Mmap with encoding/binary
+// (twin.go.txt) over a 64 MB file: map maps it 64 times and reads its
+// first and last words; scalar reads a u32_le, u16_le and u64_le at every
+// 8th byte; view reads the whole file as a View[Float32]. Usage:
+// `<program> none|map|scalar|view`. Prints `<workload> <checksum>`; the
+// twin prints the same.
+use std/region
+
+const SIZE: Int = 67108864
+
+fn main(os: Os) ! {
+  let w = os.env.args().get(0) ?? "none"
+  var b = BytesBuilder.with_capacity(SIZE)
+  for i in 0..SIZE {
+    let v = (i * 131 + (i >> 8) * 7) & 255
+    // each Float32's top byte keeps its exponent below 255: no NaN, which
+    // a packed Float32 read quiets (decision 0767) and Go's does not
+    b.write_byte(UInt8(if i % 4 == 3 { v & 63 } else { v }))
+  }
+  let tmp = os.env.get("TMPDIR") ?? "/tmp"
+  let dir = create_temp_dir(os.fs, tmp, "xo-region-bench-")?
+  let path = "${dir}/r.bin"
+  os.fs.write(path, b.freeze())?
+  var sum = 0
+  if w == "map" {
+    for _ in 0..64 {
+      let r = region.map(os.fs, path)?
+      sum += r.u32_le(0) % 1000 + r.u32_le(r.len() - 4) % 1000 + r.len() % 1000
+    }
+  } else if w == "scalar" {
+    let r = region.map(os.fs, path)?
+    var i = 0
+    while i + 8 <= r.len() {
+      sum += r.u32_le(i) % 1000 + r.u16_le(i + 1) % 1000 + (r.u64_le(i) & 1023)
+      i += 8
+    }
+  } else if w == "view" {
+    let r = region.map(os.fs, path)?
+    for v in r.view[Float32](0, r.len() / 4) {
+      sum += Int(v.to_bits()) % 1000
+    }
+  } else {
+    sum = SIZE % 1000
+  }
+  os.fs.remove_all(dir).ignore_err("the temp directory")
+  os.stdio.println("${w} ${sum}")
+  Ok(())
+}

@@ -1,0 +1,100 @@
+// gguf: std/gguf against github.com/gpustack/gguf-parser-go
+// (twin.go.txt) over a 300 tensor GGUF v3 file: load opens it 50 times
+// (the metadata, a 32000 string token list among it, and the tensor
+// table parsed and checked); scan opens it once and reads every 8 bytes
+// of every tensor's data. Usage: `<program> none|load|scan`. Prints
+// `<workload> <checksum>`; the twin prints the same.
+use std/binary
+use std/gguf
+
+const TENSORS: Int = 300
+const KINDS: List[Int] = [0, 1, 8]
+const TOKENS: Int = 32000
+
+fn gstr(out: BytesBuilder, s: Str) -> BytesBuilder {
+  var b = out
+  b.write(binary.u64_le(s.len()))
+  b.write(s.bytes())
+  b
+}
+
+fn tensor_size(kind: Int, n: Int) -> Int {
+  if kind == 0 { 4 * n } else if kind == 1 { 2 * n } else { n / 32 * 34 }
+}
+
+fn main(os: Os) ! {
+  let w = os.env.args().get(0) ?? "none"
+  var b = BytesBuilder.new()
+  b.write(binary.u32_le(1179993927))
+  b.write(binary.u32_le(3))
+  b.write(binary.u64_le(TENSORS))
+  b.write(binary.u64_le(44))
+  b = gstr(b, "general.architecture")
+  b.write(binary.u32_le(8))
+  b = gstr(b, "llama")
+  b = gstr(b, "general.alignment")
+  b.write(binary.u32_le(4))
+  b.write(binary.u32_le(32))
+  b = gstr(b, "general.name")
+  b.write(binary.u32_le(8))
+  b = gstr(b, "bench")
+  for i in 0..40 {
+    b = gstr(b, "llama.k${i}")
+    b.write(binary.u32_le(4))
+    b.write(binary.u32_le(i * 1000 + 7))
+  }
+  b = gstr(b, "tokenizer.ggml.tokens")
+  b.write(binary.u32_le(9))
+  b.write(binary.u32_le(8))
+  b.write(binary.u64_le(TOKENS))
+  for i in 0..TOKENS {
+    b = gstr(b, "tok${i}")
+  }
+  var at = 0
+  for i in 0..TENSORS {
+    let kind = KINDS[i % 3]
+    let cols = 256 + (i % 5) * 64
+    b = gstr(b, "blk.${i}.weight")
+    b.write(binary.u32_le(2))
+    b.write(binary.u64_le(cols))
+    b.write(binary.u64_le(64))
+    b.write(binary.u32_le(kind))
+    b.write(binary.u64_le(at))
+    at = (at + tensor_size(kind, cols * 64) + 31) / 32 * 32
+  }
+  while b.len() % 32 != 0 {
+    b.write_byte(0)
+  }
+  for i in 0..at {
+    b.write_byte(UInt8((i * 131 + (i >> 8) * 7) & 255))
+  }
+  let tmp = os.env.get("TMPDIR") ?? "/tmp"
+  let dir = create_temp_dir(os.fs, tmp, "xo-gguf-bench-")?
+  let path = "${dir}/m.gguf"
+  os.fs.write(path, b.freeze())?
+  var sum = 0
+  if w == "load" {
+    for _ in 0..50 {
+      let f = gguf.load(os.fs, path)?
+      sum += f.metadata.len()
+      for t in f.tensors {
+        sum += t.count() % 1000 + t.size % 1000 + t.offset % 1000
+      }
+    }
+  } else if w == "scan" {
+    let f = gguf.load(os.fs, path)?
+    for t in f.tensors {
+      let r = f.region(t)
+      var i = 0
+      while i + 8 <= r.len() {
+        sum += r.u64_le(i) & 1023
+        i += 8
+      }
+    }
+  } else {
+    sum = at % 1000
+  }
+  os.fs.remove_all(dir).ignore_err("the temp directory")
+  os.stdio.println("${w} ${sum}")
+  Ok(())
+}

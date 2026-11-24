@@ -1,0 +1,6 @@
+# twincheck: safetensors: three workloads (none is the setup alone: a 200 tensor file of F32, F16 and BF16, about 7.7 MB, written to a temp directory); Go is github.com/nlpodyssey/safetensors (BSD-2-Clause, a port of Hugging Face's reference) over a syscall.Mmap of the file, its F16 values widened with github.com/x448/float16.
+require github.com/nlpodyssey/safetensors v0.0.0-20250209183917-bfb01cc25f7c
+require github.com/x448/float16 v0.8.4
+- - none
+- - load
+- - floats

@@ -1,0 +1,80 @@
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"syscall"
+	"unsafe"
+)
+
+const size = 67108864
+
+func mapFile(path string) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		panic(err)
+	}
+	m, err := syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	b := make([]byte, size)
+	for i := range b {
+		v := (i*131 + (i>>8)*7) & 255
+		if i%4 == 3 {
+			v &= 63
+		}
+		b[i] = byte(v)
+	}
+	dir, err := os.MkdirTemp("", "go-region-bench-")
+	if err != nil {
+		panic(err)
+	}
+	path := filepath.Join(dir, "r.bin")
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		panic(err)
+	}
+	le := binary.LittleEndian
+	sum := 0
+	switch w {
+	case "map":
+		for k := 0; k < 64; k++ {
+			m := mapFile(path)
+			sum += int(le.Uint32(m))%1000 + int(le.Uint32(m[len(m)-4:]))%1000 + len(m)%1000
+			// Xo's mappings live as long as their Region: the twin keeps
+			// them too
+			_ = m
+		}
+	case "scalar":
+		m := mapFile(path)
+		for i := 0; i+8 <= len(m); i += 8 {
+			sum += int(le.Uint32(m[i:]))%1000 + int(le.Uint16(m[i+1:]))%1000 + int(le.Uint64(m[i:])&1023)
+		}
+	case "view":
+		m := mapFile(path)
+		fs := unsafe.Slice((*float32)(unsafe.Pointer(&m[0])), len(m)/4)
+		for _, v := range fs {
+			sum += int(math.Float32bits(v)) % 1000
+		}
+	default:
+		sum = size % 1000
+	}
+	os.RemoveAll(dir)
+	fmt.Printf("%s %d\n", w, sum)
+}

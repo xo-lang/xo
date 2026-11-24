@@ -1,0 +1,141 @@
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	gguf "github.com/gpustack/gguf-parser-go"
+)
+
+const (
+	tensors = 300
+	tokens  = 32000
+)
+
+var kinds = []uint32{0, 1, 8}
+
+func u32(b []byte, v uint32) []byte { return binary.LittleEndian.AppendUint32(b, v) }
+func u64(b []byte, v uint64) []byte { return binary.LittleEndian.AppendUint64(b, v) }
+func gstr(b []byte, s string) []byte { return append(u64(b, uint64(len(s))), s...) }
+
+func tensorSize(kind uint32, n int) int {
+	switch kind {
+	case 0:
+		return 4 * n
+	case 1:
+		return 2 * n
+	}
+	return n / 32 * 34
+}
+
+func load(path string) *gguf.GGUFFile {
+	f, err := gguf.ParseGGUFFile(path, gguf.UseMMap())
+	if err != nil {
+		panic(err)
+	}
+	return f
+}
+
+func mapFile(path string) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		panic(err)
+	}
+	m, err := syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	var b []byte
+	b = u32(b, 1179993927)
+	b = u32(b, 3)
+	b = u64(b, tensors)
+	b = u64(b, 44)
+	b = gstr(b, "general.architecture")
+	b = u32(b, 8)
+	b = gstr(b, "llama")
+	b = gstr(b, "general.alignment")
+	b = u32(b, 4)
+	b = u32(b, 32)
+	b = gstr(b, "general.name")
+	b = u32(b, 8)
+	b = gstr(b, "bench")
+	for i := 0; i < 40; i++ {
+		b = gstr(b, fmt.Sprintf("llama.k%d", i))
+		b = u32(b, 4)
+		b = u32(b, uint32(i*1000+7))
+	}
+	b = gstr(b, "tokenizer.ggml.tokens")
+	b = u32(b, 9)
+	b = u32(b, 8)
+	b = u64(b, tokens)
+	for i := 0; i < tokens; i++ {
+		b = gstr(b, fmt.Sprintf("tok%d", i))
+	}
+	at := 0
+	for i := 0; i < tensors; i++ {
+		kind := kinds[i%3]
+		cols := 256 + (i%5)*64
+		b = gstr(b, fmt.Sprintf("blk.%d.weight", i))
+		b = u32(b, 2)
+		b = u64(b, uint64(cols))
+		b = u64(b, 64)
+		b = u32(b, kind)
+		b = u64(b, uint64(at))
+		at = (at + tensorSize(kind, cols*64) + 31) / 32 * 32
+	}
+	for len(b)%32 != 0 {
+		b = append(b, 0)
+	}
+	for i := 0; i < at; i++ {
+		b = append(b, byte((i*131+(i>>8)*7)&255))
+	}
+	dir, err := os.MkdirTemp("", "go-gguf-bench-")
+	if err != nil {
+		panic(err)
+	}
+	path := filepath.Join(dir, "m.gguf")
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		panic(err)
+	}
+	sum := 0
+	switch w {
+	case "load":
+		for k := 0; k < 50; k++ {
+			f := load(path)
+			sum += len(f.Header.MetadataKV)
+			for _, t := range f.TensorInfos {
+				sum += int(t.Elements()%1000) + int(t.Bytes()%1000) + int(t.Offset%1000)
+			}
+		}
+	case "scan":
+		f := load(path)
+		m := mapFile(path)
+		start := int(f.TensorDataStartOffset)
+		for _, t := range f.TensorInfos {
+			d := m[start+int(t.Offset) : start+int(t.Offset)+int(t.Bytes())]
+			for i := 0; i+8 <= len(d); i += 8 {
+				sum += int(binary.LittleEndian.Uint64(d[i:]) & 1023)
+			}
+		}
+	default:
+		sum = at % 1000
+	}
+	os.RemoveAll(dir)
+	fmt.Printf("%s %d\n", w, sum)
+}

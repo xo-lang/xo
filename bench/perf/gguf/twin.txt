@@ -1,0 +1,5 @@
+# twincheck: gguf: three workloads (none is the setup alone: a GGUF v3 file of 300 F32, F16 and Q8_0 tensors, about 15 MB, with 44 metadata keys and a 32000 string token list, written to a temp directory); Go is github.com/gpustack/gguf-parser-go (MIT, GPUStack's parser) with UseMMap, its tensor data read from a syscall.Mmap of the file.
+require github.com/gpustack/gguf-parser-go v0.28.4
+- - none
+- - load
+- - scan

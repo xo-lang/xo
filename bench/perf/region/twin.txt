@@ -1,0 +1,5 @@
+# twincheck: region: four workloads (none is the setup alone: a 64 MB file written to a temp directory); Go's twin maps the file with syscall.Mmap and reads it with encoding/binary and unsafe.Slice, what a Go model loader does (Go has no mapped file package).
+- - none
+- - map
+- - scalar
+- - view

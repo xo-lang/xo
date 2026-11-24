@@ -1,0 +1,74 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+
+	"github.com/x448/float16"
+)
+
+// bf16 is a float32 rounded to the nearest bfloat16, ties to even (its
+// high 16 bits); a NaN stays a quiet NaN.
+func bf16(f float32) uint16 {
+	b := math.Float32bits(f)
+	if b&0x7fffffff > 0x7f800000 {
+		return uint16(b>>16) | 0x40
+	}
+	b += 0x7fff + (b>>16)&1
+	return uint16(b >> 16)
+}
+
+func main() {
+	w := "none"
+	if len(os.Args) > 1 {
+		w = os.Args[1]
+	}
+	n := 4000000
+	bs := make([]uint16, 0, n)
+	xs := make([]float32, 0, n)
+	for i := 0; i < n; i++ {
+		bs = append(bs, uint16(i%31744|(i&1)<<15))
+		xs = append(xs, float32(float64(i%200003-100000)*0.0137))
+	}
+	sum := 0
+	switch w {
+	case "half_widen":
+		out := make([]float32, len(bs))
+		for i, b := range bs {
+			out[i] = float16.Frombits(b).Float32()
+		}
+		for _, v := range out {
+			sum += int(math.Float32bits(v)) % 1000
+		}
+	case "half_narrow":
+		out := make([]uint16, len(xs))
+		for i, x := range xs {
+			out[i] = float16.Fromfloat32(x).Bits()
+		}
+		for _, b := range out {
+			sum += int(b) % 1000
+		}
+	case "bf16_widen":
+		out := make([]float32, len(bs))
+		for i, b := range bs {
+			out[i] = math.Float32frombits(uint32(b) << 16)
+		}
+		for _, v := range out {
+			sum += int(math.Float32bits(v)) % 1000
+		}
+	case "bf16_narrow":
+		out := make([]uint16, len(xs))
+		for i, x := range xs {
+			out[i] = bf16(x)
+		}
+		for _, b := range out {
+			sum += int(b) % 1000
+		}
+	default:
+		for _, b := range bs {
+			sum += int(b) % 3
+		}
+	}
+	fmt.Printf("%s %d\n", w, sum)
+}

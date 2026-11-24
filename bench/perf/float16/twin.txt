@@ -1,0 +1,7 @@
+# twincheck: float16: four workloads (none is the setup alone); Go's half side is github.com/x448/float16 (MIT, the binary16 package fxamacker/cbor uses), its bfloat16 side the usual round to nearest even on the float32's bits (Go has no bfloat16 package).
+require github.com/x448/float16 v0.8.4
+- - none
+- - half_widen
+- - half_narrow
+- - bf16_widen
+- - bf16_narrow
