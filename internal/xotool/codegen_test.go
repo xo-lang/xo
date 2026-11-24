@@ -508,7 +508,13 @@ func TestCodegenKeyChanges(t *testing.T) {
 // changes generated code, so separate compilation by default (compiler/xo
 // sepenv.xo, decision 0388) must build the whole program when one is set:
 // each is in sepenv.xo's STD_CODE_ENV, except the separate compilation
-// variables themselves.
+// variables themselves: XO_SEPCOMP and its kin, and XO_SEP_BUILD,
+// XO_SEP_DEPTH, XO_SEP_PGO and XO_SEP_INLINE (decisions 0757 and 0762),
+// which choose the std functions a separate build compiles from source
+// beside std's variants. They leave the variants' code as it is, and in
+// STD_CODE_ENV they would turn the separate build they steer into a
+// whole program one (task #914: listed keyed by 9c30d5ba85 without this
+// exemption, the test was red on main).
 func TestStdCodeEnvListed(t *testing.T) {
 	root := codegenRepoRoot(t)
 	b, err := os.ReadFile(filepath.Join(root, CompilerDir(root), "xo", "sepenv.xo"))
@@ -525,7 +531,7 @@ func TestStdCodeEnvListed(t *testing.T) {
 		t.Fatal("compiler/xo sepenv.xo has no `const STD_CODE_ENV = [` line")
 	}
 	for n, c := range codegenEnv {
-		if (c.class == "keyed" || c.class == "bypass") && !strings.HasPrefix(n, "XO_SEPCOMP") && n != "XO_PASSES" && n != "XO_THREAD_SWITCH" {
+		if (c.class == "keyed" || c.class == "bypass") && !strings.HasPrefix(n, "XO_SEPCOMP") && !strings.HasPrefix(n, "XO_SEP_") && n != "XO_PASSES" && n != "XO_THREAD_SWITCH" {
 			if !strings.Contains(list, `"`+n+`"`) {
 				t.Errorf("%s is classified %s but is not in compiler/xo sepenv.xo's STD_CODE_ENV: separate compilation would link std's default code into a build that changes it", n, c.class)
 			}
