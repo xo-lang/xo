@@ -101,7 +101,12 @@ start $((P + 3)) dir "$W/store" && start $((P + 4)) dir "$W/store" && client 300
 ls "$W/store"/*/*.batch > /dev/null 2>&1; t "the directory store holds batch files" $?
 
 # ---- soak: a fresh instance, 40k Msgs, RSS ----
-start $((P + 5)) main && client 300 soak $((P + 5)) $last
+# XO_THP=off: on Linux the heap's default (XO_THP dense, decisions 0454
+# and 0456) backs partly touched chunks with whole 2 MB pages, 3 to 4 MB
+# of RSS by round 6 that is the kernel's rounding, not std/ui's memory
+# (task #903: host 2 grew 240 to 254 bytes per Msg with huge pages, 116
+# to 171 without; the heap stayed flat)
+XO_THP=off start $((P + 5)) main && client 300 soak $((P + 5)) $last
 
 for f in "$W"/srv-*.log; do
   if grep -q -E 'fault|panic|XO-F' "$f"; then t "no fault in $(basename "$f")" 1 "$(grep -m3 -E 'fault|panic|XO-F' "$f")"; fi

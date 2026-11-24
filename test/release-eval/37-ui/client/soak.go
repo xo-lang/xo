@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,15 +132,8 @@ func soak(port, pid string) {
 	grow := samples[len(samples)-1] - samples[1]
 	per := float64(grow*1024) / float64(total-2*PerRound)
 	name := fmt.Sprintf("soak: RSS from round 2 to %d grew %d KB, %.0f bytes per Msg (< 200)", Rounds, grow, per)
-	if runtime.GOOS == "linux" {
-		// linux/arm64 (host 2, 2026-11-24) grew 212 to 260 bytes per Msg
-		// where the Mac grew 136 with the same xo: counted, not failed,
-		// until task #903 tells a leak from RSS accounting (lead, #875).
-		// The bar stays the owner's 200.
-		known("task #903 linux soak growth", name, per >= 200, samples)
-	} else {
-		t(name, per < 200, samples)
-	}
+	// run.sh starts this server with XO_THP=off (task #903)
+	t(name, per < 200, samples)
 	ok := false
 	for i := 0; i < 50; i++ {
 		r := c.do("GET", "/live-count", "", "", nil, nil)
