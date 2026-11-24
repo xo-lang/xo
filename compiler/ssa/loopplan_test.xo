@@ -284,3 +284,89 @@ test "an inlined body's i + 1 has its caller's landing pad and no test: planned;
   f.values[k].lp = pack_lp(1, 7)
   expect(loop_plans(f, m.types)[0].why) == "i's step can overflow"
 }
+
+/// out[i] = xs[i] + ys[i] over List[Int32] as the builder lowers the
+/// checked add: an Int add of the widened operands, the range test `(sum
+/// + bias) >> bits != 0` that leaves the loop, a narrowing, the store.
+/// bias 0 is the unsigned form; out_in true sends the test's true edge
+/// back into the loop (not a range check). The module and the sum.
+fn narrow_loop(bits: Int, bias: Int, out_in: Bool) -> (Module, Int) {
+  var m = Module{}
+  let t = ltypes(m)
+  let i32 = m.intern(SType{kind: Kind.Int, name: "Int32", bits: 32})
+  let l32 = m.intern(SType{kind: Kind.List, name: "List[Int32]", elems: [i32]})
+  let fi = m.new_func("f", [l32, l32, l32], [l32])
+  var f = m.funcs[fi]
+  let xs = f.blocks[0].params[0]
+  let ys = f.blocks[0].params[1]
+  let out0 = f.blocks[0].params[2]
+  let n = f.add(0, Op.Call, t.it, Aux.S(s: "list.len"), [xs])
+  let z0 = f.add(0, Op.Const, t.it, Aux.I(n: 0), [])
+  let h = f.new_block()
+  let i = f.add_param(h, t.it)
+  let out = f.add_param(h, l32)
+  let _j0 = f.jump(0, h, [z0, out0])
+  let lt = f.add(h, Op.Lt, t.bt, Aux.None, [i, n])
+  let body = f.new_block()
+  let ex = f.new_block()
+  let _b = f.branch(h, lt, body, ex)
+  let x = f.add(body, Op.Call, i32, Aux.S(s: "list.index"), [xs, i])
+  let y = f.add(body, Op.Call, i32, Aux.S(s: "list.index"), [ys, i])
+  let xw = f.add(body, Op.IntConv, t.it, Aux.None, [x])
+  let yw = f.add(body, Op.IntConv, t.it, Aux.None, [y])
+  let sum = f.add(body, Op.Add, t.it, Aux.None, [xw, yw])
+  var tested = sum
+  if bias != 0 {
+    let bc = f.add(body, Op.Const, t.it, Aux.I(n: bias), [])
+    tested = f.add(body, Op.Add, t.it, Aux.None, [sum, bc])
+  }
+  let sc = f.add(body, Op.Const, t.it, Aux.I(n: bits), [])
+  let sh = f.add(body, Op.Shr, t.it, Aux.None, [tested, sc])
+  let zc = f.add(body, Op.Const, t.it, Aux.I(n: 0), [])
+  let ne = f.add(body, Op.Ne, t.bt, Aux.None, [sh, zc])
+  let fault = f.new_block()
+  let keep = f.new_block()
+  let _b2 = if out_in { f.branch(body, ne, keep, fault) } else { f.branch(body, ne, fault, keep) }
+  let _u = f.add(fault, Op.Unreachable, -1, Aux.None, [])
+  let nv = f.add(keep, Op.IntConv, i32, Aux.None, [sum])
+  let st = f.add(keep, Op.Call, l32, Aux.S(s: "list.set"), [out, i, nv])
+  let one = f.add(keep, Op.Const, t.it, Aux.I(n: 1), [])
+  let i1 = f.add(keep, Op.Add, t.it, Aux.None, [i, one])
+  let _j1 = f.jump(keep, h, [i1, st])
+  let _r = f.add(ex, Op.Return, -1, Aux.None, [out])
+  m.funcs[fi] = f
+  (m, sum)
+}
+
+test "a checked Int32 add's range test is a narrow check of the plan, not a branch in the body" {
+  let (m, sum) = narrow_loop(32, 2147483648, false)
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps.len()) == 1
+  expect(ps[0].why) == ""
+  expect(ps[0].vf) == 4
+  expect(ps[0].narrow.len()) == 1
+  expect(ps[0].narrow[0].val) == sum
+  expect(ps[0].narrow[0].bits) == 32
+  expect(ps[0].narrow[0].unsigned) == false
+  expect(plan_text(m.funcs[0], m.types, ps[0]).contains("narrow v${sum} fits Int32")) == true
+}
+
+test "a range test with no bias is the unsigned narrow check" {
+  let (m, sum) = narrow_loop(16, 0, false)
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps[0].why) == ""
+  expect(ps[0].narrow.len()) == 1
+  expect(ps[0].narrow[0].val) == sum
+  expect(ps[0].narrow[0].bits) == 16
+  expect(ps[0].narrow[0].unsigned) == true
+}
+
+test "a shift by another width, or a test whose true edge stays in the loop, is a branch in the body" {
+  let (m, _) = narrow_loop(24, 8388608, false)
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps[0].why.ends_with("a branch in the body")) == true
+  let (m2, _) = narrow_loop(32, 2147483648, true)
+  let ps2 = loop_plans(m2.funcs[0], m2.types)
+  expect(ps2[0].narrow.len()) == 0
+  expect(ps2[0].why.is_empty()) == false
+}

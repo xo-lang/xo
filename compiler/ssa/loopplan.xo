@@ -70,6 +70,18 @@ pub struct LoopRef {
   pub period: Int = 0
 }
 
+/// A narrow integer's range check in the loop: the branch br leaves the
+/// loop (to the fault) when the Int val does not fit bits bits, signed
+/// (`(val + 2^(bits-1)) >> bits != 0`) or unsigned (`val >> bits != 0`).
+/// It is how a checked `Int32 + Int32` reads after lowering: the add is
+/// done in Int and its result tested before it is narrowed.
+pub struct NarrowCheck {
+  pub val: Int
+  pub bits: Int
+  pub unsigned: Bool
+  pub br: Int
+}
+
 /// The plan of one loop (see the top of the file).
 pub struct LoopPlan {
   pub header: Int
@@ -91,6 +103,9 @@ pub struct LoopPlan {
   pub checks: List[Str] = []
   /// Checked Int operations other than the bounds checks (stage 6).
   pub overflow: List[Int] = []
+  /// The narrow range checks of the body (stage 6: a vector body tests
+  /// them a trip and leaves the trip to the scalar loop).
+  pub narrow: List[NarrowCheck] = []
   /// Why the loop stays scalar ("" when planned).
   pub why: Str = ""
 }
@@ -323,6 +338,20 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
       }
     }
   }
+  // the narrow range checks: branches the body may hold
+  for b in p.blocks {
+    let tb = f.term(b)
+    if tb < 0 || b == h {
+      continue
+    }
+    match narrow_of(f, body, tb) {
+      Some(nc) => {
+        p.narrow.push(nc)
+        red_branches.push(tb)
+      }
+      None => {}
+    }
+  }
   // the body's values
   var bytes = 0
   for b in p.blocks {
@@ -475,6 +504,37 @@ fn body_value(f: Func, types: List[SType], v: Int, x: Value, t: Int, red_branche
     return "v${v}: reference counting in the body"
   }
   "v${v}: ${op_name(o)}"
+}
+
+/// The narrow check branch v is: `br ne(shr(x, B), 0), out, in` with out
+/// outside the loop and in inside it, B 8, 16 or 32, and x either
+/// `add(val, 2^(B-1))` (signed) or val itself (unsigned).
+fn narrow_of(f: Func, body: List[Bool], v: Int) -> NarrowCheck? {
+  let x = f.values[v]
+  if x.op != Op.Branch || succ_n(x) != 2 || x.args.len() != 1 {
+    return None
+  }
+  if in_loop(body, f.edges[succ(x, 0)].to) || !in_loop(body, f.edges[succ(x, 1)].to) {
+    return None
+  }
+  let c = f.values[f.arg(x.args, 0)]
+  if c.op != Op.Ne || c.args.len() != 2 || const_word(f, f.arg(c.args, 1)) != Some(0) {
+    return None
+  }
+  let sh = f.values[f.arg(c.args, 0)]
+  if sh.op != Op.Shr || sh.args.len() != 2 {
+    return None
+  }
+  let bits = const_word(f, f.arg(sh.args, 1)) ?? 0
+  if bits != 8 && bits != 16 && bits != 32 {
+    return None
+  }
+  let inner = f.arg(sh.args, 0)
+  let a = f.values[inner]
+  if a.op == Op.Add && a.args.len() == 2 && !arith_checked(a) && const_word(f, f.arg(a.args, 1)) == Some(1 << (bits - 1)) {
+    return Some(NarrowCheck{val: f.arg(a.args, 0), bits: bits, unsigned: false, br: v})
+  }
+  Some(NarrowCheck{val: inner, bits: bits, unsigned: true, br: v})
 }
 
 /// The checked Int operations of the plan's body other than its loads and
@@ -786,6 +846,9 @@ pub fn plan_text(f: Func, types: List[SType], p: LoopPlan) -> Str {
   b.write(": i v${p.iv} from v${p.start} step ${p.step} ${if p.inclusive { "<=" } else { "<" }} v${p.bound}, vf ${p.vf}, tail scalar\n")
   for r in p.refs {
     b.write("  ${if r.store { "store" } else { "load" }} v${r.call} v${r.list}[${if r.period > 0 { "i & ${r.period - 1}" } else { "i + ${r.offset}" }}] ${r.bytes} bytes${if r.checked { " checked" } else { "" }}\n")
+  }
+  for nc in p.narrow {
+    b.write("  narrow v${nc.val} fits ${if nc.unsigned { "UInt" } else { "Int" }}${nc.bits} (branch v${nc.br})\n")
   }
   for r in p.reds {
     b.write("  reduce v${r.param} ${red_name(r.op)} v${r.elem}\n")

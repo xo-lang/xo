@@ -177,7 +177,7 @@ fn mem_text(m: Mem) -> Str {
 /// stay on the text path).
 pub fn encode_op(o: Op) -> Int {
   let n = o.ops.len()
-  if o.m is "abs" | "cnt" | "addv" | "umaxv" | "uminv" | "uaddlp" | "uadalp" | "umax" | "umin" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
+  if o.m is "abs" | "sqadd" | "sqsub" | "cnt" | "addv" | "umaxv" | "uminv" | "uaddlp" | "uadalp" | "umax" | "umin" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
     return simd_word(o.m, o.ops)
   }
   // decision 0373's case fold adds cmhs and bic on whole bytes, the 32
@@ -1731,6 +1731,15 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
       if n != 2 || d < 0 || ad != "16b" || v < 0 || v > 255 { -1 } else { 0x4f00e400 | ((v >> 5) * 0x10000) | ((v & 31) * 32) | d }
     }
     "cnt" => if n != 2 || d < 0 || ad != "8b" || ax != "8b" || x < 0 { -1 } else { 0x0e205800 | (x * 32) | d }
+    // sqadd and sqsub of 4s lanes: a checked Int32 sum or difference
+    // differs from the wrapping one exactly where it overflows (decision
+    // 0758 stage 6's narrow lanes)
+    "sqadd" | "sqsub" => {
+      if n != 3 || d < 0 || x < 0 || y < 0 || ad != "4s" || ax != "4s" || ay != "4s" {
+        return -1
+      }
+      (if m == "sqadd" { 0x4ea00c00 } else { 0x4ea02c00 }) | (y * 0x10000) | (x * 32) | d
+    }
     // abs vD.2d, vN.2d: the magnitudes a checked sum's guard ors
     // (decision 0758 stage 6)
     "abs" => if n != 2 || d < 0 || x < 0 || ad != "2d" || ax != "2d" { -1 } else { 0x4ee0b800 | (x * 32) | d }

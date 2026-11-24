@@ -51,6 +51,9 @@ func TestLoopVecSameOutput(t *testing.T) {
 		{"loopstoreb", [][]string{nil, {"short"}, {"bounds"}}},
 		// Float sums in order (arm64): the sums' bits are printed
 		{"loopfsum", [][]string{nil, {"bounds"}}},
+		// checked Int32 store loops: each "o" case ends in the overflow
+		// fault at one place (a lane of a trip, a later trip, the tail)
+		{"loopaddn", [][]string{nil, {"o0"}, {"o1"}, {"o2"}, {"o3"}, {"o4"}, {"o5"}, {"o6"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {

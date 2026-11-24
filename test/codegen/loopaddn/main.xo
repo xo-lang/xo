@@ -1,0 +1,145 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's checked Int32 store loops (decision 0758 stage 6's narrow
+// lanes, the pass vec_loops, task #713). `out[i] = a[i] + b[i]` over
+// List[Int32] is checked: after lowering, an Int add of the widened
+// operands, a range test that leaves the loop, a narrowing. The vector
+// loop computes four lanes with the wrapping operation and the
+// saturating one, which differ exactly where the Int32 one overflows,
+// tests that before it stores the trip, and leaves a trip with an
+// overflow, whole, to the scalar loop: the stores before the overflow
+// and the fault are the scalar loop's. main prints a hash of every
+// function over every range of lists of length 0 to 37; run with "o0" to
+// "o6" it ends in the overflow fault at one place (each lane of a trip,
+// a later trip, the tail, a difference): the output and the fault are
+// the same with the pass off (internal/arm64 TestLoopVecSameOutput).
+// x86-64 gets the same loop in SSE2 (the overflow from the operands'
+// and the result's signs, movmskps).
+
+fn add32(xs: List[Int32], ys: List[Int32], out: List[Int32], a: Int, b: Int) -> List[Int32] {
+  // arm64: "sqadd v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  // arm64: "add v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  // arm64: "cbnz x[0-9]+, "
+  // amd64: "paddd %xmm13, %xmm14\n" "pand %xmm13, %xmm12\n" "movmskps %xmm12, %r10d\n"
+  var o = out
+  for i in a..b {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn sub32(xs: List[Int32], ys: List[Int32], out: List[Int32]) -> List[Int32] {
+  // arm64: "sqsub v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  // amd64: "psubd %xmm13, %xmm14\n" "pand %xmm15, %xmm12\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn add_k(xs: List[Int32], k: Int32, out: List[Int32]) -> List[Int32] {
+  // arm64: "dup v[0-9]+\.4s, w[0-9]+\n"
+  // amd64: "pshufd \$0, %xmm11, %xmm11\n" "movdqa %xmm11, %xmm13\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + k
+  }
+  o
+}
+
+fn bump(out: List[Int32]) -> List[Int32] {
+  // arm64: "sqadd v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = o[i] + 7
+  }
+  o
+}
+
+fn hash(h0: Int, xs: List[Int32]) -> Int {
+  var h = h0
+  for x in xs {
+    h = h.wrapping_mul(1099511628211) ^ Int(x)
+  }
+  h
+}
+
+fn fill(n: Int, seed: Int) -> List[Int32] {
+  var xs: List[Int32] = []
+  var v = seed
+  for _ in 0..n {
+    v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    // both signs, under 2^29: no sum or difference of two overflows
+    xs.push(Int32((v >> 34) % 1073741824 - 536870912))
+  }
+  xs
+}
+
+fn faults(os: Os, which: Str) {
+  let max: Int32 = 2147483647
+  let min: Int32 = -2147483648
+  var xs = fill(24, 3)
+  var ys = fill(24, 4)
+  // the sums before the overflow are stored by the scalar loop; the
+  // first call shows the lists are sound
+  os.stdio.println("${hash(1, add32(xs, ys, fill(24, 5), 0, 24))}")
+  if which == "o0" {
+    xs[0] = max
+    ys[0] = 1
+  } else if which == "o1" {
+    xs[1] = max
+    ys[1] = max
+  } else if which == "o2" {
+    xs[2] = min
+    ys[2] = -1
+  } else if which == "o3" {
+    xs[3] = 1
+    ys[3] = max
+  } else if which == "o4" {
+    // the third trip
+    xs[9] = min
+    ys[9] = min
+  } else if which == "o5" {
+    // the tail of a range of 23 from 0
+    xs[22] = max
+    ys[22] = 2
+    os.stdio.println("${hash(1, add32(xs, ys, fill(24, 5), 0, 22))}")
+    os.stdio.println("${hash(1, add32(xs, ys, fill(24, 5), 0, 23))}")
+    return
+  } else {
+    // a difference past Int32.MIN, in a lane of the second trip
+    xs[5] = min
+    ys[5] = 1
+    os.stdio.println("${hash(1, sub32(xs, ys, fill(24, 5)))}")
+    return
+  }
+  os.stdio.println("${hash(1, add32(xs, ys, fill(24, 5), 0, 24))}")
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  if args.len() > 0 && args[args.len() - 1].starts_with("o") {
+    faults(os, args[args.len() - 1])
+    return
+  }
+  var h = args.len()
+  for n in 0..38 {
+    let xs = fill(n, n + 3)
+    let ys = fill(n, n + 99)
+    for a in 0..n + 1 {
+      for b in a..n + 1 {
+        h = hash(h, add32(xs, ys, fill(n, 1), a, b))
+      }
+    }
+    h = hash(h, sub32(xs, ys, fill(n, 2)))
+    h = hash(h, add_k(xs, Int32(n * 1000 - 9), fill(n, 3)))
+    h = hash(h, bump(fill(n, 4)))
+    // the edge that fits: Int32.MAX - 7 + 7
+    var edge = fill(n, 6)
+    if n > 0 {
+      edge[n - 1] = 2147483640
+    }
+    h = hash(h, bump(edge))
+    os.stdio.println("${n} ${h}")
+  }
+}

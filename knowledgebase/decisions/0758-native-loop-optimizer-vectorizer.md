@@ -490,6 +490,42 @@ Costs and how they are held:
   does not run. Still scalar: a Float min or max, a sum beside another
   reduction.
 
+- Stage 6 narrow lanes, 2026-11-24 (Xo Lang 1, task #713): a checked
+  Int32 store loop, `out[i] = a[i] + b[i]` or `a[i] - b[i]` over
+  List[Int32] (an operand may be an Int32 made before the loop or a
+  constant), gets a vector loop of four lanes (vecloop.xo mapn_why,
+  mapn_apply, rt.vloop_mapn, vloop_mapn_x86). The planner refused the
+  loop as "a branch in the body": a checked Int32 add reads, after
+  lowering, as an Int add of the widened operands, a range test
+  `(sum + 2^31) >> 32 != 0` that leaves the loop for the fault, and a
+  narrowing. loopplan.xo's narrow_of takes that branch (8, 16 or 32
+  bits, signed or unsigned) as a NarrowCheck of the plan. The lane
+  form is the one item 6 sketched, and here it is exact, because a
+  store loop has no prefix: each element's check is its own. A trip
+  computes the wrapping result and tells whether any lane overflowed
+  (NEON: sqadd or sqsub beside add or sub, which differ exactly in the
+  lanes that overflow, their eor tested through two umovs; SSE2, which
+  has no saturating 32-bit add: the sign of (a ^ r) & (b ^ r) for a
+  sum, of (a ^ b) & (a ^ r) for a difference, through movmskps), and
+  a trip with an overflow is left before its store: the vector loop
+  gives the index it stopped at, and the scalar loop stores the
+  elements before the overflow and faults at it with its message.
+  LLVM leaves the loop scalar. The Mac, best of 3, veckern add_i32:
+  622 to 149.5 ms, same checksum (LLVM 600: the row was 0.97 native
+  over LLVM). linux/arm64 `xo bench --ab` (ab-host mapn-addi32, 3 rounds and a warmup), before (be5a99eb53) against after (3e93bf7c9f): wall_ms 667.6 to 176.2, B/A 0.264 (0.261 to 0.272). linux/amd64 (ab-host mapn-addi32-amd): wall_ms 802.7 to 168.0, B/A 0.209 (0.209 to 0.21). Tests: test/codegen/loopaddn
+  (a sum over every range of lists of length 0 to 37, a difference, an
+  invariant operand, a constant in place, Int32.MAX reached exactly;
+  seven overflow faults: each lane of a trip, a later trip, the tail,
+  a difference past Int32.MIN) through TestLoopVecSameOutput on arm64
+  and linux/amd64, its NEON and SSE2 patterns, compiler/ssa
+  loopplan_test.xo (the signed and the unsigned check; a shift by
+  another width and a test whose true edge stays in the loop are still
+  a branch in the body), compiler/macho's sqadd and sqsub rows. One
+  vector a trip: four elements. Still scalar: Int8, Int16 and the
+  unsigned widths (the plan has their checks; no lane form yet), an
+  expression of more than one operation, a checked product, a narrow
+  reduction.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std
