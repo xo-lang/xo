@@ -705,6 +705,24 @@ long, with hostile values, and keeps what fails.
   is caught by a unit test (the generator reaches it too rarely).
   timegofuzz_test.go, the generator and its map entry are removed, the
   corpus frozen (stdcorpus -check no longer regenerates it).
+
+  Stage F, asn1 (2026-11-24, task #816): std/asn1_test.xo's property
+  test ports scripts/stdcorpus/asn1.go's generator (its 18 kinds of DER
+  value nested to depth 4, changed two times in five: a bit flipped, a
+  byte replaced, cut, or the first length made long form; one in eight a
+  hostile value: SEQUENCEs nested to hostile depths, one past the limit,
+  long form lengths, hostile INTEGERs, base 128 runs maybe unended, a BIT
+  STRING pad of 7 or 8 over zeros) plus UTCTime years from 1950 to 2049,
+  and asks internal/goref/asn1 (new; the generator's tree walk, which
+  applies Go's maxDecodeDepth of 10,000 itself, since Unmarshal into a
+  RawValue does not descend) for Go's Unmarshal and Marshal, BitString,
+  ObjectIdentifier and explicit tags. Planted bugs (a long form length
+  of 127 accepted, a base 128 0x80 lead byte allowed, SET OF unsorted, a
+  negative INTEGER's minimal check dropped, a pad of 8, the UTCTime
+  pivot at 49, the OID first arcs split at 40, depth 10,001) failed it at
+  cases 311, 228, 6, 28, 185, 2188, 143 and 252 of 3,000.
+  asn1fuzz_test.go, the generator and its map entry are removed, the
+  corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -748,7 +766,7 @@ counts in its own row above):
 | adler32fuzz | 230 | Go ref | Go package encoding, encoding/binary, hash/adler32 | D (proof) |
 | amqpfuzz | 155 | Go ref | oracle program amqporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | archivefuzz | 581 | Go ref | Go package archive/tar, archive/zip, compress/gzip, encoding/binary | F |
-| asn1fuzz | 43 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| asn1fuzz | 43 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers ||  F (done) |
 | base32fuzz | 123 | Go ref | Go package encoding/base32 | F (done) |
 | base64fuzz | 327 | Go ref | Go package encoding/base64 | F (done) |
 | bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |

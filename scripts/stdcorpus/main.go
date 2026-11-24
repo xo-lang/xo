@@ -98,7 +98,6 @@ var generators = map[string]func() string{
 	"time":         timeCorpus,
 	"url":          urlCorpus,
 	"textproto":    textprotoCorpus,
-	"asn1":         asn1Corpus,
 	"asn1fields":   asn1fieldsCorpus,
 	"aesmodes":     aesModesCorpus,
 	"ecdh":         ecdhCorpus,

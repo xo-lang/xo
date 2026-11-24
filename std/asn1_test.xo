@@ -1,5 +1,6 @@
 // std/asn1's API beyond the Go corpus (internal/stdtest/testdata/corpus/asn1).
 use std/big
+use std/testing
 use std/time
 
 test "oid parses, displays and encodes dotted" {
@@ -198,4 +199,362 @@ test "printable allows * when asked, as Go's makePrintableString" {
   expect((Value.Printable(s: "*.example").der() ?? e => fault("${e}")).to_hex()) == "13092a2e6578616d706c65"
   expect(Value.Printable(s: "a&b").der().is_ok()) == false
   expect(str_value("*")) == Value.Utf8(s: "*")
+}
+
+// std/asn1's property test (decision 0764 stage F, task #816): it replaces
+// internal/stdtest/asn1fuzz_test.go and scripts/stdcorpus/asn1.go's
+// generator, ported below (DER built tag by tag where the generator used
+// Go's Marshal), and asks internal/goref/asn1 for Go's encoding/asn1
+// answers. The frozen corpus keeps the generator's hand-made cases.
+
+fn a1_class_num(c: Class) -> Int {
+  match c {
+    Class.Universal => 0
+    Class.Application => 1
+    Class.ContextSpecific => 2
+    Class.Private => 3
+  }
+}
+
+fn a1_when(t: Time) -> Str {
+  let s = t.unix()
+  let frac = (t - Time.from_unix(s)) / 1ns
+  let f = "${frac}"
+  "${s}.${"0".repeat(9 - f.len())}${f}"
+}
+
+/// The reference's text of a tree (the removed generator's asn1Node).
+fn a1_text(v: Value) -> Str {
+  match v {
+    Value.Bool(b) => "bool:${b}"
+    Value.Int(n) => "int:${n}"
+    Value.BitString(b, n) => "bits:${b.to_hex()}:${n}"
+    Value.OctetString(b) => "octets:${b.to_hex()}"
+    Value.Null => "null"
+    Value.Oid(o) => "oid:${o}"
+    Value.Enumerated(n) => "enum:${n}"
+    Value.Utf8(s) => "utf8:${s.bytes().to_hex()}"
+    Value.Printable(s) => "printable:${s.bytes().to_hex()}"
+    Value.Ia5(s) => "ia5:${s.bytes().to_hex()}"
+    Value.Numeric(s) => "numeric:${s.bytes().to_hex()}"
+    Value.T61(s) => "t61:${s.bytes().to_hex()}"
+    Value.Bmp(s) => "bmp:${s.bytes().to_hex()}"
+    Value.UtcTime(t) => "utc:${a1_when(t)}"
+    Value.GeneralizedTime(t) => "gen:${a1_when(t)}"
+    Value.WideTime(c, g) => "${if g { "wgen" } else { "wutc" }}:${c.unix()}.${"0".repeat(9 - "${c.time.nanos}".len())}${c.time.nanos}:${c.offset / 1s}"
+    Value.Sequence(items) => "seq(${items.map(a1_text).join(",")})"
+    Value.Set(items) => "set(${items.map(a1_text).join(",")})"
+    Value.Tagged(c, t, e, x) => "tagged:${a1_class_num(c)}:${t}:${e}:${a1_text(x)}"
+    Value.Raw(c, t, k, b) => "raw:${a1_class_num(c)}:${t}:${k}:${b.to_hex()}"
+  }
+}
+
+fn a1_err(e: Asn1Err) -> Str {
+  let t = "${e}"
+  if t.starts_with("asn1: invalid UTCTime") || t.starts_with("asn1: invalid GeneralizedTime") {
+    return "time"
+  }
+  t
+}
+
+fn a1_b(xs: List[Int]) -> Bytes {
+  var b: List[UInt8] = []
+  for x in xs {
+    b.push(UInt8(x & 255))
+  }
+  Bytes.from_list(b)
+}
+
+fn a1_rand(g: testing.Gen, n: Int) -> Bytes {
+  var b: List[Int] = []
+  for _ in 0..n {
+    b.push(g.int_in(0, 255))
+  }
+  a1_b(b)
+}
+
+/// v's 8 bytes, big endian.
+fn a1_u64(v: Int) -> Bytes {
+  var b: List[Int] = []
+  for i in 0..8 {
+    b.push(v >> (56 - 8 * i))
+  }
+  a1_b(b)
+}
+
+/// v in base 128, the high bit set on all but the last byte.
+fn a1_b128(v: Int) -> Bytes {
+  var b: List[Int] = [v & 127]
+  var x = v >> 7
+  while x > 0 {
+    b.insert(0, (x & 127) | 128)
+    x = x >> 7
+  }
+  a1_b(b)
+}
+
+/// A DER length.
+fn a1_len(n: Int) -> Bytes {
+  if n < 128 {
+    return a1_b([n])
+  }
+  var b = a1_u64(n)
+  while b.len() > 1 && Int(b[0]) == 0 {
+    b = b[1..]
+  }
+  a1_b([128 | b.len()]) + b
+}
+
+/// One TLV: the identifier (the high tag form from tag 31), length and content.
+fn a1_tlv(class: Int, compound: Bool, tag: Int, content: Bytes) -> Bytes {
+  let id = (class << 6) | (if compound { 32 } else { 0 })
+  let head = if tag < 31 { a1_b([id | tag]) } else { a1_b([id | 31]) + a1_b128(tag) }
+  head + a1_len(content.len()) + content
+}
+
+/// b as a minimal two's complement INTEGER body (empty is zero).
+fn a1_min(b: Bytes) -> Bytes {
+  var x = if b.len() == 0 { a1_b([0]) } else { b }
+  while x.len() > 1 && ((Int(x[0]) == 0 && Int(x[1]) < 128) || (Int(x[0]) == 255 && Int(x[1]) >= 128)) {
+    x = x[1..]
+  }
+  x
+}
+
+fn a1_pad(n: Int, w: Int) -> Str {
+  let s = "${n}"
+  "${"0".repeat((w - s.len()).max(0))}${s}"
+}
+
+fn a1_utf16(s: Str) -> Bytes {
+  var b: List[Int] = []
+  for r in s.runes() {
+    let c = Int(r)
+    if c >= 65536 {
+      let v = c - 65536
+      let hi = 55296 + (v >> 10)
+      let lo = 56320 + (v & 1023)
+      b.push(hi >> 8)
+      b.push(hi)
+      b.push(lo >> 8)
+      b.push(lo)
+    } else {
+      b.push(c >> 8)
+      b.push(c)
+    }
+  }
+  a1_b(b)
+}
+
+/// A random tree's DER, as Go's Marshal writes it (so valid): every type
+/// std/asn1 reads, context specific values, SEQUENCEs and SETs to depth 4.
+fn a1_gen(g: testing.Gen, depth: Int) -> Bytes {
+  var k = g.int_in(0, 17)
+  if depth > 3 && k >= 15 {
+    k = g.int_in(0, 14)
+  }
+  match k {
+    0 => a1_tlv(0, false, 1, a1_b([if g.bool() { 255 } else { 0 }]))
+    1 => a1_tlv(0, false, 2, a1_min(a1_rand(g, g.int_in(0, 18))))
+    2 => {
+      let n = g.int_in(0, 39)
+      var b = a1_rand(g, (n + 7) / 8)
+      if n % 8 != 0 {
+        b = b[..b.len() - 1] + a1_b([Int(b[b.len() - 1]) & (255 - (255 >> (n % 8)))])
+      }
+      // one in ten a pad byte out of range or with set bits under it
+      let pad = if g.chance(10) { g.int_in(0, 9) } else { (8 - n % 8) % 8 }
+      a1_tlv(0, false, 3, a1_b([pad]) + b)
+    }
+    3 => a1_tlv(0, false, 4, a1_rand(g, g.int_in(0, 19)))
+    4 => a1_b([5, 0])
+    5 => {
+      var body = a1_b128(40 * g.int_in(0, 2) + g.int_in(0, 39))
+      for _ in 0..g.int_in(0, 5) {
+        body = body + a1_b128(g.pick([g.int_in(0, 127), g.int_in(0, 19999), g.int_in(0, 2147483647)]))
+      }
+      a1_tlv(0, false, 6, body)
+    }
+    6 => a1_tlv(0, false, 10, a1_min(a1_u64(g.int_in(-500, 499))))
+    7 => a1_tlv(0, false, 12, g.pick(["", "hello", "héllo", "日本", "a*b", "x&y", "ok 123"]).bytes())
+    8 => a1_tlv(0, false, 19, g.pick(["", "Hello World", "a-b.c", "Q?(x)=1"]).bytes())
+    9 => a1_tlv(0, false, 22, g.pick(["", "user@example.com", "a\tb"]).bytes())
+    10 => a1_tlv(0, false, 18, g.pick(["", "0123", "1 2 3"]).bytes())
+    11 => {
+      // the generator's 1950 to 2026, or any UTCTime year (1950 to 2049)
+      let s = if g.bool() { g.int_in(0, 2399999999) - 600000000 } else { g.int_in(-631152000, 2524607999) }
+      let c = time.civil(Time.from_unix(s), time.utc())
+      let t = "${a1_pad(c.date.year % 100, 2)}${a1_pad(c.date.month, 2)}${a1_pad(c.date.day, 2)}${a1_pad(c.time.hour, 2)}${a1_pad(c.time.minute, 2)}${a1_pad(c.time.second, 2)}Z"
+      a1_tlv(0, false, 23, t.bytes())
+    }
+    12 => {
+      let c = time.civil(Time.from_unix(g.int_in(0, 3999999999) - 2000000000), time.utc())
+      let ns = g.int_in(0, 2) * g.int_in(0, 999999999)
+      var frac = ""
+      if ns > 0 {
+        frac = ".${a1_pad(ns, 9)}"
+        while frac.ends_with("0") {
+          frac = frac[..frac.len() - 1]
+        }
+      }
+      let s = "${a1_pad(c.date.year, 4)}${a1_pad(c.date.month, 2)}${a1_pad(c.date.day, 2)}${a1_pad(c.time.hour, 2)}${a1_pad(c.time.minute, 2)}${a1_pad(c.time.second, 2)}${frac}Z"
+      a1_tlv(0, false, 24, s.bytes())
+    }
+    13 => a1_tlv(2, g.bool(), g.int_in(0, 39), a1_gen(g, depth + 1))
+    14 => a1_tlv(0, false, 30, a1_utf16(g.pick(["", "AB", "é€", "𝄞x"])))
+    _ => {
+      var c = Bytes.zeroed(0)
+      for _ in 0..g.int_in(0, 3) {
+        c = c + a1_gen(g, depth + 1)
+      }
+      a1_tlv(0, true, if k == 17 { 17 } else { 16 }, c)
+    }
+  }
+}
+
+/// The hostile dictionary's edges as DER (task #352): SEQUENCEs nested to
+/// its depths (up to 10^4), cut or not; a long form length of each hostile
+/// 64 bit length, over 8 bytes or cut to 1 to 7; INTEGERs and ENUMERATEDs
+/// at each hostile Int; an OID arc or a high tag number of 1 to 7 base 128
+/// bytes, maybe unended; a BIT STRING pad at 7 or 8 over zeros; a long form
+/// length either side of 128.
+fn a1_hostile(g: testing.Gen) -> Bytes {
+  match g.int_in(0, 5) {
+    5 => {
+      if g.bool() {
+        // a BIT STRING's pad at 7 or 8 over zero bytes
+        a1_tlv(0, false, 3, a1_b([g.pick([7, 8])]) + Bytes.zeroed(g.int_in(0, 2)))
+      } else {
+        // an OCTET STRING of 126 to 128 bytes, its length in long form
+        let n = g.int_in(126, 128)
+        a1_b([4, 129, n]) + Bytes.zeroed(n)
+      }
+    }
+    4 => {
+      var run = Bytes.zeroed(0)
+      for _ in 0..g.pick([0, 1, 2, 4, 5, 5, 6]) {
+        run = run + a1_b([g.pick([128, 129, 255])])
+      }
+      // one in four the run is left unended
+      if !g.chance(4) {
+        run = run + a1_b([g.pick([0, 1, 127])])
+      }
+      if g.bool() { a1_tlv(0, false, 6, a1_b([42]) + run) } else { a1_b([159]) + run + a1_b([0]) }
+    }
+    0 => {
+      var ds: List[Int] = []
+      for d in testing.hostile_depths() {
+        if d <= 10000 {
+          ds.push(d)
+        }
+      }
+      var b = Bytes.zeroed(0)
+      for _ in 0..g.pick(ds) + g.int_in(0, 1) {
+        b = a1_tlv(0, true, 16, b)
+      }
+      if g.bool() && b.len() > 0 { b[..b.len() - 1] } else { b }
+    }
+    1 => {
+      let n = g.pick(testing.hostile_lengths(64))
+      if g.bool() {
+        a1_b([48, 136]) + a1_u64(n) + a1_b([2, 1, 5])
+      } else {
+        let k = g.int_in(1, 7)
+        a1_b([4, 128 | k]) + a1_u64(n)[8 - k..] + b"xyz"
+      }
+    }
+    _ => a1_tlv(0, false, if g.bool() { 2 } else { 10 }, a1_min(a1_u64(g.pick(testing.hostile_ints()))))
+  }
+}
+
+/// b changed two times in five, as the generator did: a bit flipped, cut,
+/// or a byte replaced; or its first length made long form.
+fn a1_mutate(g: testing.Gen, b: Bytes) -> Bytes {
+  if g.chance(10) && b.len() >= 2 && Int(b[0]) & 31 != 31 && Int(b[1]) < 128 {
+    // the first length written in long form (not minimal), with 1 or 2 bytes
+    let l = Int(b[1])
+    return b[..1] + (if g.bool() { a1_b([129, l]) } else { a1_b([130, 0, l]) }) + b[2..]
+  }
+  match g.int_in(0, 4) {
+    2 => if b.len() > 0 {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + a1_b([Int(b[i]) ^ (1 << g.int_in(0, 7))]) + b[i + 1..]
+    } else { b }
+    3 => if b.len() > 1 { b[..g.int_in(0, b.len() - 1)] } else { b }
+    4 => if b.len() > 0 {
+      let i = g.int_in(0, b.len() - 1)
+      b[..i] + a1_b([g.int_in(0, 255)]) + b[i + 1..]
+    } else { b }
+    _ => b
+  }
+}
+
+fn a1_der_answer(der: Bytes) -> Str {
+  match parse(der) {
+    Ok(v) => {
+      let enc = match v.der() {
+        Ok(b) => b.to_hex()
+        Err(_) => "-"
+      }
+      "${a1_text(v)}\n${enc}"
+    }
+    Err(e) => "err ${a1_err(e)}"
+  }
+}
+
+test "std/asn1 reads and writes DER as Go's encoding/asn1" for g: testing.Gen {
+  testing.reference("asn1")
+  match g.int_in(0, 9) {
+    0 => {
+      // bit_at and right_align on any bytes
+      var n = g.int_in(0, 29)
+      let b = a1_rand(g, (n + 7) / 8)
+      if g.chance(3) && n > 0 {
+        n -= g.int_in(0, n - 1)
+      }
+      let v = Value.BitString(bytes: b, bit_len: n)
+      var at = ""
+      for k in -1..n + 1 {
+        if k / 8 < b.len() || k < 0 || k >= n {
+          at = at + "${v.bit_at(k)}"
+        }
+      }
+      g.expect("bits", "${b.to_hex()}\t${n}".bytes(), "${at}\n${right_align(b, n).to_hex()}".bytes().to_hex())
+    }
+    1 => {
+      // oid takes what Go's ObjectIdentifier marshals
+      var arcs: List[Str] = []
+      for _ in 0..g.int_in(0, 6) {
+        arcs.push("${g.pick([g.int_in(0, 3), g.int_in(0, 44), g.int_in(0, 199999), g.int_in(0, 2147483647)])}")
+      }
+      let dotted = arcs.join(".")
+      let got = match oid(dotted) {
+        Ok(o) => match Value.Oid(v: o).der() {
+          Ok(b) => b.to_hex()
+          Err(_) => "-"
+        }
+        Err(_) => "-"
+      }
+      g.expect("oid", dotted.bytes(), got.bytes().to_hex())
+    }
+    2 => {
+      // tagged_as explicit reads the inner value
+      var inner = a1_gen(g, 1)
+      if g.chance(4) && inner.len() > 1 {
+        inner = inner[..g.int_in(0, inner.len() - 1)]
+      }
+      let der = a1_tlv(2, true, g.int_in(0, 4), inner)
+      let raw = parse(der) ?? e => fault("${e}")
+      let got = match raw.tagged_as(true) {
+        Ok(Value.Tagged(_, _, _, x)) => a1_text(x)
+        Ok(_) => "not tagged"
+        Err(e) => "err ${a1_err(e)}"
+      }
+      g.expect("explicit", der, got.bytes().to_hex())
+    }
+    _ => {
+      let der = if g.chance(8) { a1_hostile(g) } else { a1_mutate(g, a1_gen(g, 0)) }
+      g.expect("der", der, a1_der_answer(der).bytes().to_hex())
+    }
+  }
 }
