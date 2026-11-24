@@ -207,7 +207,9 @@ test "a call in the body keeps the loop scalar, naming the callee" {
   expect(ps[0].why.ends_with("a call to g")) == true
 }
 
-test "a Float sum keeps its order: scalar (decision 0287)" {
+/// A loop summing a List[Float] into s, the back edge passing `s + x`
+/// (rev false) or `x + s`.
+fn fsum_loop(rev: Bool) -> Module {
   var m = Module{}
   let t = ltypes(m)
   let fl = m.intern(SType{kind: Kind.List, name: "List[Float]", elems: [t.ft]})
@@ -226,12 +228,28 @@ test "a Float sum keeps its order: scalar (decision 0287)" {
   let ex = f.new_block()
   let _b = f.branch(h, lt, body, ex)
   let x = f.add(body, Op.Call, t.ft, Aux.S(s: "list.index"), [xs, i])
-  let s2 = f.add(body, Op.Add, t.ft, Aux.None, [s, x])
+  let s2 = f.add(body, Op.Add, t.ft, Aux.None, if rev { [x, s] } else { [s, x] })
   let one = f.add(body, Op.Const, t.it, Aux.I(n: 1), [])
   let i1 = f.add(body, Op.Add, t.it, Aux.None, [i, one])
   let _j1 = f.jump(body, h, [i1, s2])
   let _r = f.add(ex, Op.Return, -1, Aux.None, [s])
   m.funcs[fi] = f
+  m
+}
+
+test "a Float sum s + x is a reduction in order (decision 0287 keeps the order)" {
+  let m = fsum_loop(false)
+  let ps = loop_plans(m.funcs[0], m.types)
+  expect(ps.len()) == 1
+  expect(ps[0].why) == ""
+  expect(ps[0].reds.len()) == 1
+  expect(ps[0].reds[0].op == RedOp.FAdd) == true
+  expect(ps[0].vf) == 2
+  expect(plan_text(m.funcs[0], m.types, ps[0]).contains("float add in order")) == true
+}
+
+test "a Float sum x + s stays scalar: the sum is not the first operand" {
+  let m = fsum_loop(true)
   let ps = loop_plans(m.funcs[0], m.types)
   expect(ps.len()) == 1
   expect(ps[0].why.contains("Float reduction")) == true

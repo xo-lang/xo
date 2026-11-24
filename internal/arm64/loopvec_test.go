@@ -49,6 +49,8 @@ func TestLoopVecSameOutput(t *testing.T) {
 		// byte store loops with keys at i & (P - 1) (arm64): "short" and
 		// "bounds" end in the scalar loop's fault
 		{"loopstoreb", [][]string{nil, {"short"}, {"bounds"}}},
+		// Float sums in order (arm64): the sums' bits are printed
+		{"loopfsum", [][]string{nil, {"bounds"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {

@@ -1,0 +1,118 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's Float sums in order (decision 0758, the pass vec_loops,
+// task #713). `s = s + e` over Float lists gets a NEON loop that
+// computes e two lanes at a time and adds the lanes to s one by one in
+// index order, so each add is the scalar loop's, in its order (decision
+// 0287: no reassociation). main prints the bits of every sum over every
+// range of lists of length 0 to 37 whose values make the order matter
+// (1e16 beside 1, both signs, a NaN with a payload, infinities, -0.0);
+// run with "bounds" the second list is short and the scalar loop faults:
+// the output and the fault are the same with the pass off
+// (internal/arm64 TestLoopVecSameOutput). x86-64 gets the same loop in
+// SSE2 (mulpd, then addsd of each lane).
+
+fn dot(xs: List[Float], ys: List[Float], a: Int, b: Int, s0: Float) -> Float {
+  // arm64: "fmul v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // arm64: "fadd v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n" "dup v[0-9]+\.2d, v[0-9]+\.d\[1\]\n"
+  // amd64: "mulpd %xmm9, %xmm8\n" "addsd %xmm8, %xmm15\n" "psrldq \$8, %xmm8\n"
+  var s = s0
+  for i in a..b {
+    s = s + xs[i] * ys[i]
+  }
+  s
+}
+
+fn sum_f(xs: List[Float]) -> Float {
+  // arm64: "dup v[0-9]+\.2d, v[0-9]+\.d\[1\]\n"
+  var s = 0.0
+  for x in xs {
+    s += x
+  }
+  s
+}
+
+fn poly(xs: List[Float], ys: List[Float], k: Float) -> Float {
+  // arm64: "fsub v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  var s = 1.5
+  for i in 0..xs.len() {
+    s = s + ((xs[i] * k - ys[i]) * xs[i] + 0.25)
+  }
+  s
+}
+
+// e + s, the sum the second operand: stays scalar (a NaN's payload is
+// the first operand's)
+fn rsum(xs: List[Float]) -> Float {
+  // arm64: -"dup v[0-9]+\.2d, v[0-9]+\.d\[1\]\n"
+  // amd64: -"psrldq"
+  var s = 0.0
+  for x in xs {
+    s = x + s
+  }
+  s
+}
+
+fn value(v: Int, k: Int) -> Float {
+  let m = k % 11
+  if m == 3 {
+    return 1e16
+  }
+  if m == 4 {
+    return 1.0
+  }
+  if m == 5 {
+    return -1e16
+  }
+  if m == 9 {
+    return -0.0
+  }
+  Float((v >> 40) % 2001 - 1000) / 7.0
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let mode = if args.len() > 0 { args[args.len() - 1] } else { "" }
+  if mode == "bounds" {
+    var xs: List[Float] = []
+    var ys: List[Float] = []
+    for i in 0..40 {
+      xs.push(Float(i))
+      if i < 33 {
+        ys.push(0.5)
+      }
+    }
+    os.stdio.println("${dot(xs, ys, 0, 33, 0.0).to_bits()}")
+    os.stdio.println("${dot(xs, ys, 0, 40, 0.0).to_bits()}")
+    return
+  }
+  var h = args.len()
+  for n in 0..38 {
+    var xs: List[Float] = []
+    var ys: List[Float] = []
+    var v = n * 1000003 + 17
+    for k in 0..n {
+      v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      xs.push(value(v, k))
+      v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      ys.push(value(v, k + 5))
+    }
+    for a in 0..n + 1 {
+      for b in a..n + 1 {
+        h = h.wrapping_mul(31) ^ dot(xs, ys, a, b, Float(a)).to_bits()
+      }
+    }
+    os.stdio.println("${n} ${sum_f(xs).to_bits()} ${poly(xs, ys, 0.75).to_bits()} ${rsum(ys).to_bits()} ${h}")
+  }
+  // a NaN with a payload, and infinities of both signs, at each place
+  let nan = Float.from_bits(0x7ff8000000001234)
+  let inf = Float.from_bits(0x7ff0000000000000)
+  for at in 0..12 {
+    var xs: List[Float] = []
+    var ys: List[Float] = []
+    for k in 0..12 {
+      xs.push(if k == at { nan } else if k == (at + 5) % 12 { inf } else if k == (at + 7) % 12 { -inf } else { Float(k) })
+      ys.push(1.0)
+    }
+    os.stdio.println("nan ${at} ${sum_f(xs).to_bits()} ${dot(xs, ys, 0, 12, 0.0).to_bits()} ${dot(ys, xs, 1, 9, -0.0).to_bits()}")
+  }
+}

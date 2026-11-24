@@ -36,6 +36,10 @@ pub enum RedOp {
   Xor
   Min
   Max
+  /// A Float sum `s = s + e`, folded in the loop's order (decision 0287
+  /// keeps the order: a vector loop may compute e in lanes, and adds
+  /// the lanes one at a time, lowest index first).
+  FAdd
 }
 
 /// A header parameter folded once a trip: param op= elem.
@@ -295,8 +299,16 @@ fn plan_loop(f: Func, types: List[SType], h: Int, body: List[Bool], back: List[I
       continue
     }
     if is_float(types, tk) {
-      p.why = "a Float reduction v${hp} keeps its order (decision 0287)"
-      return p
+      // a sum in order is a reduction a vector loop keeps the order of;
+      // any other Float fold stays scalar
+      match fsum_of(f, body, hp, f.edges[latch].args[k]) {
+        Some(elem) => p.reds.push(LoopRed{param: hp, op: RedOp.FAdd, elem: elem})
+        None => {
+          p.why = "a Float reduction v${hp} keeps its order (decision 0287)"
+          return p
+        }
+      }
+      continue
     }
     match red_of(f, body, hp, f.edges[latch].args[k]) {
       Some((op, elem, br)) => {
@@ -578,6 +590,22 @@ fn red_of(f: Func, body: List[Bool], hp: Int, a: Int) -> (RedOp, Int, Int)? {
   Some((op, elem, -1))
 }
 
+/// The value e when the back edge passes Float header parameter hp as
+/// `hp + e` (hp the first operand: an add of two NaNs gives the first
+/// one's payload, so the operands keep their sides), e not reading hp
+/// and hp not used elsewhere in the loop.
+fn fsum_of(f: Func, body: List[Bool], hp: Int, a: Int) -> Int? {
+  let x = f.values[a]
+  if !in_loop(body, block_of(x.tb)) || x.op != Op.Add || x.args.len() != 2 || f.arg(x.args, 0) != hp {
+    return None
+  }
+  let elem = f.arg(x.args, 1)
+  if elem == hp || reads(f, body, elem, hp) || used_more(f, body, hp, [a]) {
+    return None
+  }
+  Some(elem)
+}
+
 /// A min or max: a is a parameter of a block in the loop that two edges
 /// enter, from the two ways of a branch on a compare of hp and some e,
 /// one passing hp and the other e.
@@ -778,6 +806,7 @@ pub fn plan_text(f: Func, types: List[SType], p: LoopPlan) -> Str {
 pub fn red_name(o: RedOp) -> Str {
   match o {
     WrapAdd => "wrapping_add"
+    FAdd => "float add in order"
     Add => "add"
     And => "and"
     Or => "or"

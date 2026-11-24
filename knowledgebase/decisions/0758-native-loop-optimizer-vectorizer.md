@@ -449,6 +449,47 @@ Costs and how they are held:
   loop's fault) through TestLoopVecSameOutput on arm64 and
   linux/amd64, its NEON and SSE2 patterns.
 
+- Float sums in order, 2026-11-24 (Xo Lang 1, task #713): "Float
+  reductions stay scalar (this decision keeps their order)" above was
+  more than decision 0287 asks. A loop `s = s + e` (the sum the first
+  operand, the loop's only reduction, no store) gets a vector loop
+  (NEON here; SSE2 below) that computes e two lanes at a time (the store loops' Float
+  lanes: +, - and * of loads at i, invariants and constants) and adds
+  the lanes to s one at a time in index order (vecloop.xo fsum_why,
+  fsum_apply, rt.vloop_fsum; the planner's RedOp.FAdd, loopplan.xo
+  fsum_of). Every add is the scalar loop's, with its operands on their
+  sides and in its order, so the sum's bits are the scalar loop's: no
+  reassociation, no FMA. LLVM does the same (its ordered reduction:
+  fmul.2d, then scalar fadds), which is what left veckern's dot_float
+  at 1.17 of LLVM's time on the Mac. Read wrongly first: the scalar
+  loop keeps a bounds check on the second list each trip, but a dot of
+  one list with itself (no such check) took the same time (474 against
+  471 ms, LLVM 398 on both), so the check was not the gap. `x + s`
+  stays scalar (a sum of two NaNs gives the first operand's payload),
+  as does any other Float fold. A scalar `fadd` on the sum in place of
+  the lane form measured no better (840 to 862 against 827 to 835 ms)
+  and was dropped. Mac, best of 3, veckern dot_float: 944 to about
+  830 ms (LLVM about 800). linux/arm64 `xo bench --ab` (ab-host fsum-dot, 3 rounds and a warmup), before (ce2cd78a50) against after (3daee0eecc): wall_ms 1054 to 956.2, B/A 0.907 (0.902 to 0.922). Tests:
+  test/codegen/loopfsum (a dot product over every range of lists of
+  length 0 to 37, a plain sum, a polynomial with an invariant; values
+  where the order shows: 1e16 beside 1, both signs, -0.0, a NaN with a
+  payload and infinities at each place; every sum's bits printed;
+  "bounds" ends in the scalar loop's fault) through
+  TestLoopVecSameOutput, its NEON patterns (with `x + s` kept scalar),
+  compiler/ssa loopplan_test.xo (s + x is a reduction in order, x + s
+  stays scalar). x86-64 has the same loop in SSE2 (vloop_fsum_x86,
+  one template: mulpd, addpd and subpd in xmm8 up, then addsd of lane
+  0, psrldq and addsd of lane 1 into the sum in xmm15; a sum of up to
+  11 nodes there), and gains almost nothing on the amd64 host:
+  linux/amd64 `--ab` (ab-host fsum-dot-amd) of dot_float, ce2cd78a50
+  against 154acdfd64, wall_ms 656.8 to 650.6, B/A 0.991 (0.99 to
+  0.991). Its loop is bound by the addsd chain alone, which the order
+  keeps. It is kept for the two backends to plan the same loops:
+  without it TestLoopVecSameOutput's loopfsum failed on linux/amd64
+  ("vec_loops left the program unchanged"), which the linux/arm64 gate
+  does not run. Still scalar: a Float min or max, a sum beside another
+  reduction.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std
