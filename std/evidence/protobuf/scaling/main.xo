@@ -1,0 +1,121 @@
+// std/protobuf's scaling evidence (decision 0769, task #874): each case
+// times one unmarshal or marshal at n, and `stdproven scaling protobuf`
+// runs it again at 10n. Hostile shapes: n packed values, n repeated
+// strings each under its own key, n unknown fields kept in the unknown
+// bytes, n copies of one scalar field (last wins), n copies of one
+// message field (each merged into the last), one string of n bytes, and
+// the wire reader over n varints.
+//
+//   main list | main NAME N one|bytes
+
+use std/protobuf
+
+struct In {
+  a proto "1": Int
+  b proto "2": Str
+} derive Proto
+
+struct R {
+  id proto "1": Int
+  nums proto "2": List[Int]
+  tags proto "3": List[Str]
+  name proto "4": Str
+  inner proto "5": In?
+  rest proto "unknown": Bytes
+} derive Proto
+
+/// the wire of n copies of field num (wire type 0 with value i, or 2 with
+/// body).
+fn repeated_field(n: Int, num: Int, body: Bytes?) -> Bytes {
+  var b = BytesBuilder.with_capacity(n * 8)
+  for i in 0..n {
+    match body {
+      Some(d) => b.write(protobuf.append_bytes(protobuf.append_tag(b"", num, 2), d))
+      None => b.write(protobuf.append_varint(protobuf.append_tag(b"", num, 0), UInt64.from_bits(i)))
+    }
+  }
+  b.freeze()
+}
+
+fn packed(n: Int) -> Bytes {
+  var body = BytesBuilder.with_capacity(n * 3)
+  for i in 0..n {
+    body.write(protobuf.append_varint(b"", UInt64.from_bits(i % 100000)))
+  }
+  protobuf.append_bytes(protobuf.append_tag(b"", 2, 2), body.freeze())
+}
+
+fn main(os: Os) uses (clock, env, stdio) {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("packed_decode n=4000000")
+    os.stdio.println("repeated_str n=1500000")
+    os.stdio.println("unknown_keep n=1500000 guard")
+    os.stdio.println("scalar_last_wins n=3000000")
+    os.stdio.println("message_merge n=1000000")
+    os.stdio.println("big_string n=20000000")
+    os.stdio.println("marshal_packed n=3000000")
+    os.stdio.println("read_varints n=3000000")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  // inputs built before the clock starts
+  var input = b""
+  var msg = R{id: 0, nums: [], tags: [], name: "", inner: None, rest: b""}
+  if name == "packed_decode" {
+    input = packed(n)
+  } else if name == "repeated_str" {
+    input = repeated_field(n, 3, Some(b"abcdefgh"))
+  } else if name == "unknown_keep" {
+    input = repeated_field(n, 9, None)
+  } else if name == "scalar_last_wins" {
+    input = repeated_field(n, 1, None)
+  } else if name == "message_merge" {
+    // each copy sets a and b; the merge keeps the last of each
+    let one = protobuf.marshal(In{a: 7, b: "xyz"})
+    input = repeated_field(n, 5, Some(one))
+  } else if name == "big_string" {
+    input = protobuf.append_bytes(protobuf.append_tag(b"", 4, 2), Bytes.zeroed(n))
+  } else if name == "marshal_packed" {
+    var nums: List[Int] = []
+    for i in 0..n {
+      nums.push(i % 100000)
+    }
+    msg = msg with {nums: nums}
+  } else if name == "read_varints" {
+    var b = BytesBuilder.with_capacity(n * 3)
+    for i in 0..n {
+      b.write(protobuf.append_varint(b"", UInt64.from_bits(i % 100000)))
+    }
+    input = b.freeze()
+  } else {
+    fault("unknown case ${name}")
+  }
+  let start = os.clock.now()
+  var s = 0
+  if name == "marshal_packed" {
+    s = protobuf.marshal(msg).len()
+  } else if name == "read_varints" {
+    var at = 0
+    while at < input.len() {
+      let (v, next) = protobuf.read_varint(input, at).or_fault("read_varint")
+      s += Int((v & 1))
+      at = next
+    }
+  } else if name == "big_string" {
+    // 50 passes: one string of n bytes reads in well under 10 ms at any
+    // n that fits in memory at 10n
+    for _ in 0..50 {
+      s += protobuf.unmarshal[R](input).or_fault(name).name.len()
+    }
+  } else {
+    let r = protobuf.unmarshal[R](input).or_fault(name)
+    s = r.nums.len() + r.tags.len() + r.name.len() + r.rest.len() + r.id
+    if let Some(x) = r.inner {
+      s += x.a + x.b.len()
+    }
+  }
+  let t = os.clock.now() - start
+  os.stdio.println("input=${input.len()} work_ns=${t.nanos()} sum=${s}")
+}

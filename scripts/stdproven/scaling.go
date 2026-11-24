@@ -228,11 +228,13 @@ func scalingGuards(cs []scalingCase, testSrc string) []string {
 	return fails
 }
 
-// moduleTestSrc: the text of std/MODULE_test.xo and std/MODULE/*_test.xo.
+// moduleTestSrc: the text of std/MODULE_test.xo, std/native/MODULE_test.xo
+// (a native module's tests, std/protobuf's: its guard went unseen, task
+// #874) and std/MODULE/*_test.xo.
 func moduleTestSrc(root, module string) string {
 	var b strings.Builder
 	files, _ := filepath.Glob(filepath.Join(root, "std", module, "*_test.xo"))
-	files = append([]string{filepath.Join(root, "std", module+"_test.xo")}, files...)
+	files = append([]string{filepath.Join(root, "std", module+"_test.xo"), filepath.Join(root, "std", "native", module+"_test.xo")}, files...)
 	for _, f := range files {
 		if data, err := os.ReadFile(f); err == nil {
 			b.Write(data)

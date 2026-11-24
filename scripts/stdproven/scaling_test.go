@@ -108,3 +108,29 @@ func TestScalingPlantedQuadraticFails(t *testing.T) {
 		}
 	}
 }
+
+// TestModuleTestSrcNative: a native module's tests (std/native/MODULE_test.xo)
+// count for the guard check; std/protobuf's guard was reported missing
+// (task #874).
+func TestModuleTestSrcNative(t *testing.T) {
+	root := t.TempDir()
+	for f, text := range map[string]string{
+		"std/m_test.xo":        `test "a (scaling guard: one)" {}`,
+		"std/native/m_test.xo": `test "b (scaling guard: two)" {}`,
+		"std/m/x_test.xo":      `test "c (scaling guard: three)" {}`,
+	} {
+		p := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := moduleTestSrc(root, "m")
+	for _, g := range []string{"one", "two", "three"} {
+		if !strings.Contains(src, "scaling guard: "+g) {
+			t.Errorf("moduleTestSrc misses the guard %q:\n%s", g, src)
+		}
+	}
+}

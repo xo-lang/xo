@@ -1,5 +1,19 @@
 # std/protobuf changes
 
+## 2026-11-24: perf: unknown fields are kept in linear time
+
+- Kind: perf
+- Commit: this commit
+- Found by: decision 0769 scaling evidence (std/evidence/protobuf/scaling, case unknown_keep; task #874)
+- Go reference: protobuf-go v1.36.12 internal/impl (unknown fields appended to one buffer)
+- Test: std/native/protobuf_test.xo "unknown fields are kept in linear time (scaling guard: unknown_keep)", failing before; "unknown fields keep their order and merge after the message's own"
+- Shipped in: not yet released
+
+`derive Proto`'s unmarshal rebuilt a message's `proto "unknown"` bytes for
+each unknown field, so n unknown fields took n^2 time (3,000,000 ran past 9
+minutes). They gather in one builder now: 1,500,000 take 15 ms and 10 times
+as many 10.2 times as long. The bytes and their order are unchanged.
+
 ## 2026-11-24: fix: an enum field reads the varint's low 32 bits (b76)
 
 - Kind: fix

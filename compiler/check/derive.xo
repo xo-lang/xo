@@ -2547,6 +2547,13 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
   e.ln("  if d__ < 0 { return Err(protobuf.ProtoErr.Recursion) }", sp)
   e.ln("  var r = r0", sp)
   e.ln("  var at = 0", sp)
+  if unknown_f != "" {
+    // the unknown fields gather in one builder, frozen once at the end:
+    // rebuilding the field for each one was n^2 (300,000 unknown fields
+    // took seconds, 3,000,000 minutes; decision 0769 scaling, task #874)
+    e.ln("  var ub__ = BytesBuilder.new()", sp)
+    e.ln("  var uk__ = false", sp)
+  }
   e.ln("  while at < data.len() {", sp)
   e.ln("    let t0 = at", sp)
   e.ln("    let (num, wire, nx) = protobuf.read_tag(data, at)?", sp)
@@ -2564,10 +2571,11 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
     e.ln("    at = protobuf.skip_field(data, at, num, wire)?", sp)
     if unknown_f != "" {
       e.ln("    if !du__ {", sp)
-      e.ln("      var ub = BytesBuilder.new()", sp)
-      e.ln("      ub.write(r.${unknown_f})", sp)
-      e.ln("      ub.write(data[t0..at])", sp)
-      e.ln("      r.${unknown_f} = ub.freeze()", sp)
+      e.ln("      if !uk__ {", sp)
+      e.ln("        ub__.write(r.${unknown_f})", sp)
+      e.ln("        uk__ = true", sp)
+      e.ln("      }", sp)
+      e.ln("      ub__.write(data[t0..at])", sp)
       e.ln("    }", sp)
     }
   } else {
@@ -2575,15 +2583,19 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
     e.ln("      at = protobuf.skip_field(data, at, num, wire)?", sp)
     if unknown_f != "" {
       e.ln("      if !du__ {", sp)
-      e.ln("        var ub = BytesBuilder.new()", sp)
-      e.ln("        ub.write(r.${unknown_f})", sp)
-      e.ln("        ub.write(data[t0..at])", sp)
-      e.ln("        r.${unknown_f} = ub.freeze()", sp)
+      e.ln("        if !uk__ {", sp)
+      e.ln("          ub__.write(r.${unknown_f})", sp)
+      e.ln("          uk__ = true", sp)
+      e.ln("        }", sp)
+      e.ln("        ub__.write(data[t0..at])", sp)
       e.ln("      }", sp)
     }
     e.ln("    }", sp)
   }
   e.ln("  }", sp)
+  if unknown_f != "" {
+    e.ln("  if uk__ { r.${unknown_f} = ub__.freeze() }", sp)
+  }
   e.ln("  Ok(r)", sp)
   e.ln("}", sp)
   Some(e)

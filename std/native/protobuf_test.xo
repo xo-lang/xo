@@ -884,3 +884,44 @@ test "pb_quiet_fl quiets field 8's signaling NaNs only" {
     expect(b.to_hex()) == i
   }
 }
+
+/// The time to unmarshal n unknown varint fields (number 99) into an S,
+/// which keeps them in its `proto "unknown"` field.
+fn unknown_time(clock: Clock[clock], n: Int) -> Duration uses clock {
+  var b = BytesBuilder.with_capacity(n * 3)
+  for i in 0..n {
+    b.write(protobuf.append_varint(protobuf.append_tag(b"", 99, 0), UInt64.from_bits(i % 100)))
+  }
+  let data = b.freeze()
+  let start = clock.now()
+  let s = protobuf.unmarshal[S](data).or_fault("unmarshal")
+  let took = clock.now() - start
+  expect(s.rest.len()) == data.len()
+  took
+}
+
+// Task #874 (decision 0769 scaling): derive Proto's unmarshal rebuilt the
+// unknown field bytes for each unknown field, n^2 (3,000,000 unknown fields
+// ran past 9 minutes). They gather in one builder: 200,000 take at most 15
+// times 20,000 (a 10 ms floor).
+test "unknown fields are kept in linear time (scaling guard: unknown_keep)" uses clock {
+  let small = unknown_time(os.clock, 20000)
+  let big = unknown_time(os.clock, 200000)
+  let floor = if small < 10ms { 10ms } else { small }
+  expect(big < floor * 15) == true
+}
+
+test "unknown fields keep their order and merge after the message's own" {
+  let a = protobuf.append_varint(protobuf.append_tag(b"", 99, 0), 5)
+  let c = protobuf.append_bytes(protobuf.append_tag(b"", 98, 2), b"xy")
+  let one = protobuf.append_varint(protobuf.append_tag(b"", 1, 0), 3)
+  var w = BytesBuilder.new()
+  w.write(a)
+  w.write(one)
+  w.write(c)
+  let s = protobuf.unmarshal[S](w.freeze()).or_fault("unmarshal")
+  expect(s.i32) == 3
+  expect(s.rest) == a + c
+  let t = protobuf.merge_from(s, protobuf.unmarshal[S](c).or_fault("second"))
+  expect(t.rest) == a + c + c
+}
