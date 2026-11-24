@@ -1,0 +1,51 @@
+// Packed Float32 memory quiets a signaling NaN (decision 0767; spec/core.md,
+// the float NaN paragraph): through a List[Float32] the quiet bit comes
+// back set, with the sign and the rest of the payload kept, and every other
+// value keeps its bits; a scalar Float32 and the bits held as UInt32 keep a
+// signaling NaN exactly. (Task #795's compiler change, which kept the bits
+// through the list, was dropped for 0767.)
+
+fn hex(n: Int) -> Str {
+  let digits = "0123456789abcdef"
+  var s = ""
+  for k in 0..8 {
+    let d = n.shr_logical(28 - 4 * k) & 15
+    s = s + digits[d..d + 1]
+  }
+  s
+}
+
+fn main(os: Os) {
+  let io = os.stdio
+  let bits = [0x7f810000, 0xff800001, 0x7fbfffff, 0x7f800001, 0x7fc00001, 0x7f800000, 0x3f800000]
+  var xs: List[Float32] = []
+  var us: List[UInt32] = []
+  for b in bits {
+    xs.push(Float32.from_bits(UInt32(b)))
+    us.push(UInt32(b))
+  }
+  for i in 0..xs.len() {
+    io.println("list ${hex(bits[i])} -> ${hex(Int(xs[i].to_bits()))}")
+  }
+  let s = Float32.from_bits(0x7f810000)
+  io.println("scalar ${hex(Int(s.to_bits()))}")
+  var zs: List[Float32] = [0.0, 0.0]
+  zs[1] = s
+  io.println("set ${hex(Int(zs[1].to_bits()))}")
+  var n = 0
+  for x in xs {
+    if x.to_bits() & 0x00400000 == 0 && x != x {
+      n += 1
+    }
+  }
+  io.println("signaling in the list ${n}")
+  var m = 0
+  for u in us {
+    let f = Float32.from_bits(u)
+    if f.to_bits() & 0x00400000 == 0 && f != f {
+      m += 1
+    }
+  }
+  io.println("signaling as UInt32 ${m}")
+  io.println("bits kept ${hex(Int(us[0]))} ${hex(Int(Float32.from_bits(us[1]).to_bits()))}")
+}

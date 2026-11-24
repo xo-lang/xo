@@ -38,6 +38,16 @@ generation change.
 - Loads stay one instruction; a bit-exact store and load would need an
   integer move and a separate widen on every packed read.
 
+## Addendum (2026-11-23, Xo Lang 1)
+
+The golden internal/llvm/testdata/golden/f32_snan_quiet (salvaged from
+task #795) checks the rule on arm64 and LLVM. On wasm the run keeps
+every bit (its want_wasm.txt): the wasm backend holds a `Float32` as an
+f32 and loads and stores it with f32.load and f32.store, which keep a
+NaN's bits, so there is no convert to quiet it. The spec says so; the
+rule above is the widening backends' behavior, still with no code
+generation change.
+
 ## Alternatives
 
 - Keep the bits through packed memory (task #795's compiler fix): every

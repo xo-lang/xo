@@ -1,0 +1,15 @@
+exit 0
+--- stdout
+list 7f810000 -> 7f810000
+list ff800001 -> ff800001
+list 7fbfffff -> 7fbfffff
+list 7f800001 -> 7f800001
+list 7fc00001 -> 7fc00001
+list 7f800000 -> 7f800000
+list 3f800000 -> 3f800000
+scalar 7f810000
+set 7f810000
+signaling in the list 4
+signaling as UInt32 4
+bits kept 7f810000 ff800001
+--- stderr

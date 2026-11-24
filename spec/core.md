@@ -815,9 +815,11 @@ target. Packed `Float32` memory (a `List[Float32]`, a `View[Float32]`, a
 `NumBuf`) is read and written with the CPU's convert between binary32 and
 the widened value (decision 0767): a signaling NaN stored there comes back
 quiet (its quiet bit set, the rest of its payload and its sign kept), and
-every other value comes back with its exact bits. Code that must keep a
-signaling NaN's bits reads them as `UInt32` (a `View[UInt32]`,
-`region.f32_le`, `to_bits` on a scalar).
+every other value comes back with its exact bits. On wasm, which keeps a
+`Float32` as binary32 with no convert, packed memory keeps a signaling
+NaN's bits too. Code that must keep a signaling NaN's bits on every
+target reads them as `UInt32` (a `View[UInt32]`, `region.f32_le`,
+`to_bits` on a scalar).
 
 `Duration` may be negative (`d.abs()` gives the magnitude).
 
