@@ -317,6 +317,20 @@ long, with hostile values, and keeps what fails.
   it had no corpus. Planted model bugs (U+D800 range decoded, CR not a
   line end, BOM kept, an id with NUL taken, CR in encode's data kept)
   failed it at cases 11, 1, 5, 36 and 5.
+
+  Stage E, time (2026-11-24, task #816): std/testing_test.xo's target
+  (std/testing imports std/sql, which uses std/time) builds random
+  layouts from every field of spec/std.md 13.3 (literals, years, months
+  and days of 1 and 2 digits, month and weekday names, hours of 24 and
+  12 with AM/PM, fractions of any and fixed width, offsets, zone names),
+  formats instants across Time's whole range at nine offsets against an
+  Xo model (Hinnant's civil calendar), and parses the text and mutations
+  of it (replaced, deleted, inserted and cut bytes, hostile digit runs)
+  against a strict model of parse. timefuzz_test.go (346 lines) is
+  removed and its corpus frozen. Planted model bugs (the weekday off by
+  four, a fraction's trailing zeros kept, a day checked against 31 only,
+  hour 12 without the modulo, a 1 digit day needing 2) failed it at
+  cases 4, 7, 5383, 151 and 2.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -356,7 +370,7 @@ counts in its own row above):
 | safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
 | ssefuzz | 441 | Xo | a model of the event stream rules | | E (done) |
 | taskfuzz | 305 | Xo | a scheduler model | E (done) |
-| timefuzz | 346 | Xo | calendar arithmetic model | E |
+| timefuzz | 346 | Xo | calendar arithmetic model | E (done) |
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
 | tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E |
 | uniclassfuzz | 300 | Xo | Unicode tables already in std | E (done) |

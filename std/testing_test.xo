@@ -5,6 +5,7 @@
 
 use std/log
 use std/task
+use std/time
 
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
@@ -664,4 +665,450 @@ test "std/log's JSON records are Go's encoding/json of the map, its text records
   let gj = if got.len() > 0 { lg_json_t(got[0]) } else { "(none)" }
   let gt = if got.len() > 1 { lg_text_t(got[1]) } else { "(none)" }
   same(gj == wj && gt == wt, "${gj}\n${gt}\nwant\n${wj}\n${wt}")
+}
+
+
+// std/time's format and parse against an Xo model of spec/std.md 13.3, as
+// a property test (decision 0764 stage E; was internal/stdtest
+// TestTimeFuzz, which compared with Go's time.Format and time.Parse of the
+// twin layout). Here, because std/testing imports std/sql, which imports
+// std/time. Each case is a random layout (a date in one of three orders,
+// an optional weekday, 24 or 12 hour time, an optional fraction, an
+// optional offset or zone), an instant across Time's range and a zone
+// offset. The model gives the civil fields (Hinnant's civil_from_days)
+// and writes each field as 13.3 says (Go's text for the twin layout);
+// format must print it. Parse with time.utc() of that text, or of the text
+// changed as a bad input would be (a byte replaced, deleted or inserted, a
+// digit run swapped for a hostile one, the text cut), must be the model's
+// strict reading of the layout: the same instant, or an error. The
+// model's choices are Xo's where 13.3 says "accepts exactly the layout"
+// and Go is lenient: numbers of the field's own width (1 or 2 digits for
+// {month:1} and {day:1}, 1 to 9 for {frac}), names in their case, an
+// {offset} of Z or +hh:mm with hours to 23; the weekday is read and not
+// checked (as Go); a text outside -9223372035 to 9223372035 seconds is
+// refused. A {zone} layout is formatted, not parsed (an abbreviation is
+// not an offset).
+
+struct TmF {
+  k: Int
+  arg: Str = ""
+  lit: Str = ""
+}
+
+fn tm_xo(fs: List[TmF]) -> Str {
+  var sb = StrBuilder.new()
+  for f in fs {
+    if f.k == 0 {
+      sb.write(f.lit)
+      continue
+    }
+    let name = ["", "year", "month", "day", "weekday", "hour", "hour12", "ampm", "minute", "second", "frac", "offset", "zone"][f.k]
+    sb.write(if f.arg == "" { "{${name}}" } else { "{${name}:${f.arg}}" })
+  }
+  sb.freeze()
+}
+
+/// A random layout and whether it names a zone.
+fn tm_layout(g: Gen) -> (List[TmF], Bool) {
+  var fs: List[TmF] = []
+  if g.chance(4) {
+    fs.push(TmF{k: 4, arg: g.pick(["short", "name"])})
+    fs.push(TmF{k: 0, lit: ", "})
+  }
+  let sep = g.pick(["-", "/", " ", "."])
+  let m = TmF{k: 2, arg: g.pick(["", "1", "short", "name"])}
+  let d = TmF{k: 3, arg: g.pick(["", "1"])}
+  let y = TmF{k: 1}
+  let order = g.int_in(0, 2)
+  let three = if order == 0 { [y, m, d] } else if order == 1 { [d, m, y] } else { [m, d, y] }
+  for (i, f) in three.indexed() {
+    if i > 0 {
+      fs.push(TmF{k: 0, lit: sep})
+    }
+    fs.push(f)
+  }
+  fs.push(TmF{k: 0, lit: g.pick(["T", " ", " at "])})
+  let h12 = g.chance(3)
+  fs.push(TmF{k: if h12 { 6 } else { 5 }})
+  fs.push(TmF{k: 0, lit: ":"})
+  fs.push(TmF{k: 8})
+  fs.push(TmF{k: 0, lit: ":"})
+  fs.push(TmF{k: 9})
+  let fr = g.int_in(0, 2)
+  if fr == 0 {
+    fs.push(TmF{k: 10})
+  } else if fr == 1 {
+    fs.push(TmF{k: 10, arg: "${g.int_in(1, 9)}"})
+  }
+  if h12 {
+    fs.push(TmF{k: 0, lit: " "})
+    fs.push(TmF{k: 7})
+  }
+  let z = g.int_in(0, 3)
+  if z <= 1 {
+    fs.push(TmF{k: 11, arg: g.pick(["", "compact"])})
+  } else if z == 2 {
+    fs.push(TmF{k: 0, lit: " "})
+    fs.push(TmF{k: 12})
+    return (fs, true)
+  }
+  (fs, false)
+}
+
+fn tm_fdiv(a: Int, b: Int) -> Int { if a >= 0 { a / b } else { -((-a + b - 1) / b) } }
+
+fn tm_days_from_civil(y0: Int, m: Int, d: Int) -> Int {
+  let y = if m <= 2 { y0 - 1 } else { y0 }
+  let era = tm_fdiv(y, 400)
+  let yoe = y - era * 400
+  let mp = if m > 2 { m - 3 } else { m + 9 }
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+}
+
+/// (year, month, day) of days since 1970-01-01 (Hinnant's civil_from_days).
+fn tm_civil(days: Int) -> (Int, Int, Int) {
+  let z = days + 719468
+  let era = tm_fdiv(z, 146097)
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let d = doy - (153 * mp + 2) / 5 + 1
+  let m = if mp < 10 { mp + 3 } else { mp - 9 }
+  (if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, m, d)
+}
+
+fn tm_days_in(y: Int, m: Int) -> Int {
+  if m == 2 {
+    return if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 }
+  }
+  if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+
+fn tm_pad(v: Int, w: Int) -> Str {
+  var s = "${v}"
+  while s.len() < w {
+    s = "0" + s
+  }
+  s
+}
+
+fn tm_months() -> List[Str] { ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] }
+
+fn tm_weekdays() -> List[Str] { ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] }
+
+/// The model's text of the instant ns at offset off (seconds).
+fn tm_format(fs: List[TmF], ns: Int, off: Int) -> Str {
+  let secs = tm_fdiv(ns, 1000000000)
+  let nanos = ns - secs * 1000000000
+  let local = secs + off
+  let days = tm_fdiv(local, 86400)
+  let sod = local - days * 86400
+  let (y, mo, d) = tm_civil(days)
+  let h = sod / 3600
+  let mi = sod % 3600 / 60
+  let s = sod % 60
+  let wd = (days % 7 + 10) % 7
+  var sb = StrBuilder.new()
+  for f in fs {
+    let k = f.k
+    if k == 0 {
+      sb.write(f.lit)
+    } else if k == 1 {
+      sb.write(tm_pad(y, 4))
+    } else if k == 2 {
+      sb.write(if f.arg == "" { tm_pad(mo, 2) } else if f.arg == "1" { "${mo}" } else if f.arg == "short" { tm_months()[mo - 1][0..3] } else { tm_months()[mo - 1] })
+    } else if k == 3 {
+      sb.write(if f.arg == "" { tm_pad(d, 2) } else { "${d}" })
+    } else if k == 4 {
+      sb.write(if f.arg == "short" { tm_weekdays()[wd][0..3] } else { tm_weekdays()[wd] })
+    } else if k == 5 {
+      sb.write(tm_pad(h, 2))
+    } else if k == 6 {
+      sb.write(tm_pad(if h % 12 == 0 { 12 } else { h % 12 }, 2))
+    } else if k == 7 {
+      sb.write(if h < 12 { "AM" } else { "PM" })
+    } else if k == 8 {
+      sb.write(tm_pad(mi, 2))
+    } else if k == 9 {
+      sb.write(tm_pad(s, 2))
+    } else if k == 10 {
+      let nine = tm_pad(nanos, 9)
+      if f.arg == "" {
+        var t = nine
+        while t.ends_with("0") {
+          t = t[0..t.len() - 1]
+        }
+        if t != "" {
+          sb.write("." + t)
+        }
+      } else {
+        let w = Int.parse(f.arg) ?? 9
+        sb.write("." + nine[0..w])
+      }
+    } else if k == 11 {
+      if f.arg == "" && off == 0 {
+        sb.write("Z")
+      } else {
+        let a = if off < 0 { -off } else { off }
+        sb.write(if off < 0 { "-" } else { "+" })
+        sb.write(tm_pad(a / 3600, 2))
+        if f.arg == "" {
+          sb.write(":")
+        }
+        sb.write(tm_pad(a % 3600 / 60, 2))
+      }
+    } else {
+      sb.write(if off == 0 { "UTC" } else { "ZZ" })
+    }
+  }
+  sb.freeze()
+}
+
+/// Up to hi digits at pos: (value, count).
+fn tm_digits(b: Bytes, pos: Int, hi: Int) -> (Int, Int) {
+  var v = 0
+  var n = 0
+  while n < hi && pos + n < b.len() && b[pos + n] >= 48 && b[pos + n] <= 57 {
+    v = v * 10 + Int(b[pos + n]) - 48
+    n += 1
+  }
+  (v, n)
+}
+
+/// The longest name at pos, as (index, length), or (-1, 0).
+fn tm_word(s: Str, pos: Int, names: List[Str]) -> (Int, Int) {
+  let rest = s[pos..]
+  var best = -1
+  var len = 0
+  for (i, nm) in names.indexed() {
+    if rest.starts_with(nm) && nm.len() > len {
+      best = i
+      len = nm.len()
+    }
+  }
+  (best, len)
+}
+
+/// The model's strict reading of s with layout fs in UTC: Unix nanoseconds, or None.
+fn tm_parse(fs: List[TmF], s: Str) -> Int? {
+  let b = s.bytes()
+  var pos = 0
+  var y = 1970
+  var mo = 1
+  var d = 1
+  var h = 0
+  var mi = 0
+  var sec = 0
+  var nanos = 0
+  var off = 0
+  var h12 = -1
+  var pm = false
+  for f in fs {
+    let k = f.k
+    if k == 0 {
+      if !s[pos..].starts_with(f.lit) {
+        return None
+      }
+      pos += f.lit.len()
+      continue
+    }
+    if k == 2 && (f.arg == "short" || f.arg == "name") || k == 4 {
+      let names = if k == 2 { tm_months() } else { tm_weekdays() }
+      var i = -1
+      var len = 0
+      if f.arg == "short" {
+        for (j, nm) in names.indexed() {
+          if s[pos..].starts_with(nm[0..3]) {
+            i = j
+            len = 3
+          }
+        }
+      } else {
+        let (j, l) = tm_word(s, pos, names)
+        i = j
+        len = l
+      }
+      if i < 0 {
+        return None
+      }
+      if k == 2 {
+        mo = i + 1
+      }
+      pos += len
+      continue
+    }
+    if k == 7 {
+      if s[pos..].starts_with("PM") {
+        pm = true
+      } else if !s[pos..].starts_with("AM") {
+        return None
+      }
+      pos += 2
+      continue
+    }
+    if k == 10 {
+      let want = Int.parse(f.arg) ?? 0
+      if pos >= b.len() || b[pos] != 46 {
+        if want > 0 {
+          return None
+        }
+        continue
+      }
+      pos += 1
+      let (v, n) = tm_digits(b, pos, if want > 0 { want } else { 9 })
+      if n < (if want > 0 { want } else { 1 }) {
+        return None
+      }
+      pos += n
+      var fv = v
+      for _ in n..9 {
+        fv = fv * 10
+      }
+      nanos = fv
+      continue
+    }
+    if k == 11 {
+      if f.arg == "" && pos < b.len() && b[pos] == 90 {
+        pos += 1
+        off = 0
+        continue
+      }
+      if pos >= b.len() || b[pos] != 43 && b[pos] != 45 {
+        return None
+      }
+      let neg = b[pos] == 45
+      pos += 1
+      let (oh, ohn) = tm_digits(b, pos, 2)
+      if ohn < 2 {
+        return None
+      }
+      pos += 2
+      if f.arg == "" {
+        if pos >= b.len() || b[pos] != 58 {
+          return None
+        }
+        pos += 1
+      }
+      let (om, omn) = tm_digits(b, pos, 2)
+      if omn < 2 || oh > 23 || om > 59 {
+        return None
+      }
+      pos += 2
+      off = if neg { -(oh * 3600 + om * 60) } else { oh * 3600 + om * 60 }
+      continue
+    }
+    // numbers: width lo to hi, range min to max
+    let lo = if k == 1 { 4 } else if f.arg == "1" { 1 } else { 2 }
+    let hi = if k == 1 { 4 } else { 2 }
+    let (v, n) = tm_digits(b, pos, hi)
+    if n < lo {
+      return None
+    }
+    let (min, max) = if k == 1 { (1, 9999) } else if k == 2 || k == 6 { (1, 12) } else if k == 3 { (1, 31) } else if k == 5 { (0, 23) } else { (0, 59) }
+    if v < min || v > max {
+      return None
+    }
+    pos += n
+    if k == 1 {
+      y = v
+    } else if k == 2 {
+      mo = v
+    } else if k == 3 {
+      d = v
+    } else if k == 5 {
+      h = v
+    } else if k == 6 {
+      h12 = v
+    } else if k == 8 {
+      mi = v
+    } else {
+      sec = v
+    }
+  }
+  if pos < b.len() || d > tm_days_in(y, mo) {
+    return None
+  }
+  if h12 >= 0 {
+    h = h12 % 12 + if pm { 12 } else { 0 }
+  }
+  let secs = tm_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - off
+  if secs <= -9223372035 || secs >= 9223372035 {
+    return None
+  }
+  Some(secs * 1000000000 + nanos)
+}
+
+/// The text changed the way a bad input would be (the text is ASCII).
+fn tm_mutate(g: Gen, text: Str) -> Str {
+  let n = text.len()
+  if n == 0 {
+    return text
+  }
+  let alpha = "0123456789:-+/ ,.TZJanFebMonPMAMpmaUC"
+  let ai = g.int_in(0, alpha.len() - 1)
+  let c = alpha[ai..ai + 1]
+  let k = g.int_in(0, 4)
+  if k == 4 {
+    // a run of digits for a hostile one (task #352)
+    let b = text.bytes()
+    var runs: List[(Int, Int)] = []
+    var i = 0
+    while i < n {
+      var j = i
+      while j < n && b[j] >= 48 && b[j] <= 57 {
+        j += 1
+      }
+      if j > i {
+        runs.push((i, j))
+        i = j
+      } else {
+        i += 1
+      }
+    }
+    if runs.len() > 0 {
+      let (a, e) = runs[g.int_in(0, runs.len() - 1)]
+      let d = g.pick(hostile_digits()).trim_prefix("+").trim_prefix("-")
+      return text[0..a] + d + text[e..]
+    }
+    return text[0..g.int_in(0, n - 1)]
+  }
+  let i = g.int_in(0, n - 1)
+  if k == 0 {
+    return text[0..i] + c + text[i + 1..]
+  }
+  if k == 1 {
+    return text[0..i] + text[i + 1..]
+  }
+  if k == 2 {
+    let at = g.int_in(0, n)
+    return text[0..at] + c + text[at..]
+  }
+  text[0..i]
+}
+
+test "std/time formats and parses its layouts as spec/std.md 13.3 says" for g: Gen {
+  let (fs, zone) = tm_layout(g)
+  let layout = tm_xo(fs)
+  let ns = if g.chance(20) { g.pick([-9223372034999999999, 9223372034999999999, 0, -1, 951782400000000000, -2203891200000000001]) } else { g.int_in(-9223372034, 9223372034) * 1000000000 + g.int_in(0, 999999999) }
+  let off = g.pick([0, 0, 3600, -18000, 19800, -34200, 45900, 50400, -43200])
+  let z = if off == 0 { time.utc() } else { time.fixed("ZZ", Duration.from_secs_int(off)) }
+  let text = tm_format(fs, ns, off)
+  let got = time.format(Time.from_unix_nanos(ns), z, layout)
+  same(got == text, "format ${layout} ${ns} ${off}: got ${got.quote()} want ${text.quote()}")
+  if zone {
+    return
+  }
+  let p = if g.bool() { tm_mutate(g, text) } else { text }
+  let want = match tm_parse(fs, p) {
+    Some(v) => "ok ${v}"
+    None => "err"
+  }
+  let pg = match time.parse(p, layout, time.utc()) {
+    Ok(t) => "ok ${t.unix_nanos()}"
+    Err(_) => "err"
+  }
+  same(pg == want, "parse ${p.quote()} with ${layout} (from ${text.quote()}): got ${pg} want ${want}")
 }

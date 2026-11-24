@@ -102,7 +102,7 @@ var harnesses = map[string][]harness{
 	"jsonrpc":      {{"TestJsonrpcFuzz", "XO_JSONRPCFUZZ"}},
 	"grpc":         {{"TestGrpcFuzz", "XO_GRPCFUZZ"}},
 	"amqp":         {{"TestAmqpFuzz", "XO_AMQPFUZZ"}},
-	"time":         {{"TestTimeFuzz", "XO_TIMEFUZZ"}},
+	"time":         {{"std/testing_test.xo", ""}},
 	"multipart":    {{"TestMultipartFuzz", "XO_MULTIPARTFUZZ"}},
 	"http":         {{"TestHttpHeadFuzz", "XO_HEADFUZZ"}, {"TestHttpResponseFuzz", "XO_RESPFUZZ"}, {"TestHttpUrlFuzz", "XO_URLFUZZ"}},
 	"x509":         {{"TestX509Fuzz", "XO_X509FUZZ"}},
