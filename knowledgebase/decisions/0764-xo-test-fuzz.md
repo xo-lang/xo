@@ -568,6 +568,15 @@ long, with hostile values, and keeps what fails.
   internal/goref/lzw (new) for Go's encoding and decoding; a stream that
   decodes is checked with max_size one byte short. Planted bugs (the MSB and the LSB encoders' table reset one code early, a byte one past the width accepted, the decoder's KwKwK code refused, the code width stopping at 11 bits, max_size one byte over) failed it at cases 112, 54, 32, 2, 8 and 2 of 3,000.
   lzwfuzz_test.go (335 lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
+  test ports the harness's generator (values small, near a power of two,
+  the hostile Ints and varint edges, or any word shifted down, negated or
+  not; bytes from Go's varints cut short or not, the 10 byte forms in
+  range and overflowing, runs and random bytes, at an offset) and asks
+  internal/goref/binary (new) for Go's puts in both orders, AppendUvarint,
+  AppendVarint, the reads ("-" past the end), Uvarint and Varint. Planted bugs (a tenth byte of 2 accepted, an 11 byte varint read, the encoder's loop signed, varint's zig-zag a logical shift, get_varint's sign flip wrong, get_i16_le sign extended at bit 15, a read that fits at the end refused) failed it at cases 165, 68, 4, 4, 11, 1 and 23 of 3,000.
+  binaryfuzz_test.go (277 lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -616,7 +625,7 @@ counts in its own row above):
 | base64fuzz | 327 | Go ref | Go package encoding/base64 | F (done) |
 | bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
-| binaryfuzz | 277 | Go ref | Go package encoding/binary | F |
+| binaryfuzz | 277 | Go ref | Go package encoding/binary | F (done) |
 | cborfuzz | 567 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | compressfuzz | 585 | Go ref | Go package compress/flate, compress/gzip, compress/zlib, encoding/binary, hash/adler32, hash/crc32 | F |
 | cookiejarfuzz | 45 | Go ref | oracle program psloracle (scripts/stdcorpus) shrinks to a reference program | G |

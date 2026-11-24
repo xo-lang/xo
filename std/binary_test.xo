@@ -1,3 +1,5 @@
+use std/testing
+
 // Go's encoding/binary (go1.26.1) on a fixed set of values and random
 // buffers: PutUint16/32/64 both orders, AppendUvarint, AppendVarint,
 // Uint16/32/64, the signed reads, Uvarint and Varint (0, 0 for Go's
@@ -255,4 +257,113 @@ test "reads at an offset past a prefix" {
   expect(get_u32_be(b, 2)) == 0x01020304
   expect(get_uvarint(b, 6)) == Some((300, 2))
   expect(get_uvarint(b, 8)) == None
+}
+
+// The property test below replaces internal/stdtest/binaryfuzz_test.go
+// (decision 0764 stage F, task #816); its seed 1 cases stay in the frozen
+// corpus internal/stdtest/testdata/corpus/binaryfuzz. Each case is a value
+// (small, near a power of two, the hostile Ints and varint edges, or any
+// 64 bit word shifted down, negated or not), whose u16/u32/u64 puts in
+// both orders, uvarint and varint must write Go's bytes; or bytes and an
+// offset (Go's varints of drawn values cut short or not, the 10 byte
+// forms in range and overflowing, runs of 0x80, 0xff, 0x00 or 0x7f,
+// random bytes), whose u16/u32/u64 and i16/i32 reads in both orders must
+// give Go's values ("-" past the end) and whose get_uvarint and
+// get_varint Go's Uvarint and Varint value and length, or none where
+// Go's length is 0 or less. Go's encoding/binary answers through the
+// reference program internal/goref/binary (`xo test --fuzz --ref`).
+
+/// Any 64 bit word, as an Int's bits.
+fn bn_word(g: testing.Gen) -> Int {
+  let b = g.bytes(8) + Bytes.zeroed(8)
+  var w = 0
+  for i in 0..8 {
+    w = w.wrapping_shl(8) | Int(b[i])
+  }
+  w
+}
+
+fn bn_value(g: testing.Gen) -> Int {
+  let k = g.int_in(0, 6)
+  if k == 0 {
+    return g.int_in(0, 299) - 150
+  }
+  if k == 1 {
+    return (1).wrapping_shl(g.int_in(0, 63)).wrapping_add(g.int_in(0, 4) - 2)
+  }
+  if k == 2 {
+    return g.pick(testing.hostile_ints() + [127, 128, -64, -65, (-9223372036854775807 - 1) >> 7])
+  }
+  let w = bn_word(g).shr_logical(g.int_in(0, 63))
+  if k == 3 {
+    return (0).wrapping_sub(w)
+  }
+  w
+}
+
+fn bn_bytes(g: testing.Gen) -> Bytes {
+  var b = BytesBuilder.new()
+  for _ in 0..g.int_in(1, 4) {
+    let k = g.int_in(0, 5)
+    if k == 0 {
+      let v = uvarint(bn_value(g))
+      b.write(v[0..g.int_in(1, v.len())])
+    } else if k == 1 {
+      b.write(varint(bn_value(g)))
+    } else if k == 2 {
+      for _ in 0..9 {
+        b.write_byte(UInt8(128 | g.int_in(0, 127)))
+      }
+      if !g.chance(4) {
+        b.write_byte(UInt8(g.int_in(0, 3)))
+      }
+    } else if k == 3 {
+      let c = g.pick([UInt8(128), UInt8(255), UInt8(0), UInt8(127)])
+      for _ in 0..g.int_in(0, 13) {
+        b.write_byte(c)
+      }
+    } else {
+      for _ in 0..g.int_in(0, 11) {
+        b.write_byte(UInt8(g.int_in(0, 255)))
+      }
+    }
+  }
+  b.freeze()
+}
+
+fn bn_var(r: (Int, Int)?) -> Str {
+  match r {
+    Some((v, n)) => "${v}/${n}"
+    None => "none"
+  }
+}
+
+test "std/binary puts, reads and varints as Go's encoding/binary" for g: testing.Gen {
+  testing.reference("binary")
+  if g.bool() {
+    let n = bn_value(g)
+    let got = [u16_be(n), u32_be(n), u64_be(n), u16_le(n), u32_le(n), u64_le(n), uvarint(n), varint(n)].map(fn(b) { b.to_hex() }).join(" ")
+    g.expect("put", "${n}".bytes(), got.bytes().to_hex())
+    return
+  }
+  let b = bn_bytes(g)
+  var at = 0
+  if !b.is_empty() && g.chance(3) {
+    at = g.int_in(0, b.len())
+  }
+  var w: List[Str] = []
+  let fits = fn(sz: Int) -> Bool { at + sz <= b.len() }
+  w.push(if fits(2) { "${get_u16_be(b, at)}" } else { "-" })
+  w.push(if fits(4) { "${get_u32_be(b, at)}" } else { "-" })
+  w.push(if fits(8) { "${get_u64_be(b, at)}" } else { "-" })
+  w.push(if fits(2) { "${get_i16_be(b, at)}" } else { "-" })
+  w.push(if fits(4) { "${get_i32_be(b, at)}" } else { "-" })
+  w.push(if fits(2) { "${get_u16_le(b, at)}" } else { "-" })
+  w.push(if fits(4) { "${get_u32_le(b, at)}" } else { "-" })
+  w.push(if fits(8) { "${get_u64_le(b, at)}" } else { "-" })
+  w.push(if fits(2) { "${get_i16_le(b, at)}" } else { "-" })
+  w.push(if fits(4) { "${get_i32_le(b, at)}" } else { "-" })
+  w.push(bn_var(get_uvarint(b, at)))
+  w.push(bn_var(get_varint(b, at)))
+  g.expect("get", "${at}:".bytes() + b, w.join(" ").bytes().to_hex())
 }

@@ -128,7 +128,7 @@ var harnesses = map[string][]harness{
 	"region":       {{"std/region_test.xo", ""}},
 	"float16":      {{"std/float16_test.xo", ""}},
 	"gif":          {{"TestGifFuzz", "XO_GIFFUZZ"}},
-	"binary":       {{"TestBinaryFuzz", "XO_BINARYFUZZ"}},
+	"binary":       {{"std/binary_test.xo", ""}},
 	"path":         {{"std/path_test.xo", ""}},
 	"htmlent":      {{"std/htmlent_test.xo", ""}},
 	"uniclass":     {{"std/regexp_test.xo", ""}},
