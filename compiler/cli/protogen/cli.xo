@@ -4,6 +4,7 @@
 
 use github.com/xo-lang/xo/compiler/cli/cmdhelp
 use github.com/xo-lang/xo/compiler/cli/core
+use github.com/xo-lang/xo/compiler/cli/core/format
 use github.com/xo-lang/xo/compiler/hostpath
 use std/protoparse
 
@@ -65,7 +66,13 @@ pub fn run(os: Os, args: List[Str]) -> Int uses (fs, stdio) {
   }
   for i in 0..set.len() {
     let file = fl.args[i]
-    let text = "${HEADER}${texts[i]}\n"
+    // the text xo fmt writes, so committed stubs pass `xo build --ci` (b77, task #871: a closure's
+    // `uses (fx, net.dial)` and a blank last line were not fmt's layout)
+    let raw = "${HEADER}${texts[i]}\n"
+    let text = match format.format_source(file, raw.bytes()) {
+      format.Formatted.Ok(t) => t.to_str_lossy()
+      format.Formatted.SyntaxErrors(_) => raw
+    }
     if out.is_empty() {
       os.stdio.print(text)
       continue

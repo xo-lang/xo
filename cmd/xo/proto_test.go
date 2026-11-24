@@ -108,6 +108,13 @@ func TestProtoGenServiceRuns(t *testing.T) {
 	})
 	out := filepath.Join(dir, "gen")
 	xo(t, "proto", "gen", "--out="+out, filepath.Join(dir, "svc.proto")).want(0)
+	// the stubs are what xo fmt writes, so `xo build --ci` takes them (b77, task #871)
+	if r := xo(t, "fmt", "--check", filepath.Join(out, "svc.xo")); r.code != 0 {
+		t.Fatalf("xo fmt --check on the generated stubs: exit %d\n%s%s", r.code, r.out, r.err)
+	}
+	if r := xo(t, "help", "proto").want(0); strings.Contains(r.out+r.err, "Services and imports are not generated") {
+		t.Fatalf("xo help proto still says services are not generated:\n%s", r.out)
+	}
 	r := xo(t, "run", out).want(0)
 	want := "unary: hello xo\nserver stream: [\"c 0\", \"c 1\", \"c 2\"]\nclient stream: a+b\nbidi: [\"echo x\", \"echo y\"]\ndone\n"
 	if r.out != want {

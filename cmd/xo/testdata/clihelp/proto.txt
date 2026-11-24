@@ -3,4 +3,6 @@ usage: xo proto gen [--out=<dir>] <file.proto...>
 Generate Xo source from .proto files (decision 0530): the messages, enums
 and oneofs of proto3 and proto2 files become structs and enums with derive
 Proto, written to <dir>/<name>.xo, or to standard output for one file
-without --out. Services and imports are not generated.
+without --out. A service becomes typed std/grpc client and server stubs,
+and an import resolves to the other files given (google/protobuf types
+are std/protowkt's). The output is what xo fmt writes.
