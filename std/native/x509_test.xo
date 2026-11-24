@@ -1,4 +1,5 @@
 use std/crypto
+use std/netip
 use std/x509
 
 // Chain verification as Go 1.27.4's crypto/x509, found by the decision
@@ -438,4 +439,14 @@ test "a public key with bytes after its BIT STRING keeps its algorithm, as Go 1.
 test "a CRL distribution point that is not UTF-8 keeps its text, U+FFFD for the bad byte (b108)" {
   let c = x509.parse(Bytes.from_hex("3081e5308198a003020102020101300506032b6570300c310a30080603550403130178301e170d3236303130313030303030305a170d3237303130313030303030305a300c310a30080603550403130178302a300506032b657003210053c33b408ff1ed1bfa709610a319bb3d641ab39890bd8905beb2657d2628679da31f301d301b0603551d1f041430123010a00ea00c860a687474703a2f2f612fff300506032b657003410034eb453cd89d35b96ebe5e8d74a24607bc81d06f16a0db8aa1777dfbaa1017dcf156b0880c43920a34339fc0fc4a910dc1e23be9830afcd554e62cac4e56bd01") ?? b"").or_fault("parse")
   expect(c.crl_distribution_points) == ["http://a/\u{FFFD}"]
+}
+
+test "an IPv4-mapped template address is written as its IPv4 one, as Go 1.27.4 (b109)" uses rand {
+  let k = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+  let ip = netip.parse_addr("::ffff:1.2.3.4").or_fault("ip")
+  let t = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "x"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, ip_addresses: [ip]}
+  let c = x509.create_certificate(os.rand, t, k.public_key(), None, k).or_fault("create")
+  expect(c.ip_addresses.map(fn(a) { a.display() })) == ["1.2.3.4"]
+  let q = x509.create_request(os.rand, x509.RequestTemplate{subject: x509.Name{common_name: "x"}, ip_addresses: [ip]}, k).or_fault("request")
+  expect(q.ip_addresses.map(fn(a) { a.display() })) == ["1.2.3.4"]
 }
