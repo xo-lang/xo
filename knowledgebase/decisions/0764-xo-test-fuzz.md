@@ -530,6 +530,15 @@ long, with hostile values, and keeps what fails.
   keys, is equivalent (only equal keys trade places, and the skipped
   sift up would need a child below its parent). heapfuzz_test.go (298
   lines) is removed, its seed 1 corpus frozen.
+
+  Stage F, jpeg encode (2026-11-24, task #816): std/jpeg_test.xo's
+  property test ports the harness's images (gray, RGBA, CMYK and YCbCr
+  of every subsample ratio, at its sizes and 1 in 30 a side of 65,535
+  or 65,536; noise, gradient, flat, checker and, new, flat 16 pixel
+  tiles of saturated colors) at qualities -3 to 106, and asks
+  internal/goref/jpeg (new) for Encode's bytes or error text. Planted bugs (the zero run limit, the 0xff stuffing, the quality clamp, the rounding of a negative coefficient, the Cb clamp, the 4:2:0 average) failed it at cases 37, 2, 2, 2, 89 and 2 of 3,000; the Cb clamp passed until the tile images were added.
+  jpegencfuzz_test.go (205 lines) is removed; its corpus
+  testdata/corpus/jpegenc is stdcorpus's and stays as it is.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -604,7 +613,7 @@ counts in its own row above):
 | idnafuzz | 35 | Go ref | oracle program idnaoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | imagefuzz | 44 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | jpegfuzz | 559 | Go ref | Go package hash/crc32, image, image/color, image/draw, image/jpeg | F |
-| jpegencfuzz | 205 | Go ref | Go package hash/crc32, image, image/jpeg | F |
+| jpegencfuzz | 205 | Go ref | Go package hash/crc32, image, image/jpeg | F (done) |
 | jsonfuzz | 737 | Go ref | Go package encoding/base64, encoding/json | F |
 | jsonrpcfuzz | 336 | Go ref | oracle program jsonrpcoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | jwtfuzz | 32 | Go ref | oracle program jwtoracle (scripts/stdcorpus) shrinks to a reference program | G |

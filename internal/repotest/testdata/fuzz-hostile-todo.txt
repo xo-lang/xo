@@ -7,7 +7,6 @@ compressfuzz_test.go
 corpusfuzz_test.go
 grpcfuzz_test.go
 hpkefuzz_test.go
-jpegencfuzz_test.go
 jpegfuzz_test.go
 otlpfuzz_test.go
 rsafuzz_test.go

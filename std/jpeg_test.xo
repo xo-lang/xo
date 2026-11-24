@@ -1,3 +1,5 @@
+use std/testing
+
 // Go's image/jpeg (go1.26.11) on frame headers that ask for a large image
 // whose scan data runs out: Go's errors. Go's make returns pages the system
 // zeroes on first touch, so such a file costs Go almost nothing; std/jpeg
@@ -46,4 +48,113 @@ test "a frame of height 0 decodes to an empty image, 0 by 0, as Go's SubImage of
   expect("${img.width}x${img.height} ${img.y.len()} ${img.cb.len()} ${img.cr.len()} ${img.to_rgba().len()}") == "0x0 0 0 0 0"
   let c = decode_config(s) ?? e => return expect(e.display()) == "a config"
   expect("${c.width}x${c.height}") == "150x0"
+}
+
+// The Go reference property test for encode (decision 0764 stage F, task
+// #816; it replaces internal/stdtest/jpegencfuzz_test.go): random kinds
+// (gray, YCbCr in six ratios, RGBA, CMYK), sizes (empty, not a multiple of
+// 8 or 16, one in thirty a side of 65,535 or 65,536 with no pixels, at and
+// past Go's limit), pixel modes (noise, a gradient, flat, a checkerboard)
+// and qualities (out of range too), each against Go's whole output from
+// internal/goref/jpeg.
+
+const JE_KINDS: List[Str] = ["gray", "ycbcr:S444", "ycbcr:S440", "ycbcr:S422", "ycbcr:S420", "ycbcr:S411", "ycbcr:S410", "rgba", "cmyk"]
+
+fn je_pix(mode: Int, seed: Int, n: Int, w: Int) -> Bytes {
+  var out = BytesBuilder.with_capacity(n)
+  var s = (seed * 2654435761 + 1) & 4294967295
+  for i in 0..n {
+    s = (s * 1664525 + 1013904223) & 4294967295
+    let v = s >> 24
+    var x = 0
+    var y = 0
+    if w > 0 {
+      x = i % w
+      y = i / w
+    }
+    var b = 0
+    if mode == 0 {
+      b = v
+    } else if mode == 1 {
+      b = (((x * 7 + y * 3) & 255) + (v >> 5)) & 255
+    } else if mode == 2 {
+      b = (128 + (seed & 63)) & 255
+    } else if mode == 4 {
+      let t = x / 64 + (y / 16) * 131
+      b = 255 * ((((t * 2654435761 + (x & 3) * 40503 + seed) & 4294967295) >> 7) & 1)
+    } else {
+      b = ((((x / 4 + y / 4) & 1) * 255) ^ (v >> 6)) & 255
+    }
+    out.write_byte(UInt8(b))
+  }
+  out.freeze()
+}
+
+fn je_subsample(kind: Str) -> Subsample {
+  match kind {
+    "ycbcr:S444" => Subsample.S444
+    "ycbcr:S440" => Subsample.S440
+    "ycbcr:S422" => Subsample.S422
+    "ycbcr:S420" => Subsample.S420
+    "ycbcr:S411" => Subsample.S411
+    _ => Subsample.S410
+  }
+}
+
+fn je_image(kind: Str, w: Int, h: Int, mode: Int, seed: Int) -> Image {
+  if kind == "gray" {
+    return Image{width: w, height: h, model: Model.Gray, pix: je_pix(mode, seed, w * h, w)}
+  } else if kind == "rgba" {
+    return Image{width: w, height: h, model: Model.RGBA, pix: je_pix(mode, seed, w * h * 4, w * 4)}
+  } else if kind == "cmyk" {
+    return Image{width: w, height: h, model: Model.CMYK, pix: je_pix(mode, seed, w * h * 4, w * 4)}
+  }
+  var img = Image{width: w, height: h, model: Model.YCbCr, subsample: je_subsample(kind)}
+  let cw = img.chroma_width()
+  let ch = img.chroma_height()
+  img.y = je_pix(mode, seed, w * h, w)
+  img.cb = je_pix(mode, seed + 1, cw * ch, cw)
+  img.cr = je_pix(mode, seed + 2, cw * ch, cw)
+  img
+}
+
+test "encode gives Go's image/jpeg bytes" for g: testing.Gen {
+  testing.reference("jpeg")
+  let kind = g.pick(JE_KINDS)
+  var w = 0
+  var h = 0
+  if g.chance(30) {
+    let big = g.pick([65535, 65536])
+    let other = 0
+    if g.bool() {
+      w = big
+      h = other
+    } else {
+      w = other
+      h = big
+    }
+  } else {
+    match g.int_in(0, 5) {
+      0 => {
+        w = g.int_in(0, 3)
+        h = g.int_in(0, 3)
+      }
+      1 => {
+        w = 1 + g.int_in(0, 199)
+        h = 1 + g.int_in(0, 19)
+      }
+      _ => {
+        w = 1 + g.int_in(0, 69)
+        h = 1 + g.int_in(0, 69)
+      }
+    }
+  }
+  let mode = g.int_in(0, 4)
+  let seed = g.int_in(0, 1048575)
+  let q = g.int_in(0, 109) - 3
+  let got = match encode(je_image(kind, w, h, mode, seed), q) {
+    Ok(out) => "ok " + out.to_hex()
+    Err(e) => "err " + e.display()
+  }
+  g.expect("enc", "${kind} ${w} ${h} ${mode} ${seed} ${q}".bytes(), got.bytes().to_hex())
 }
