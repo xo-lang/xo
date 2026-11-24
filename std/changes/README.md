@@ -36,6 +36,7 @@ entries yet.
 - [testing.md](testing.md): std/testing (spec/std.md 8)
 - [csv.md](csv.md): std/csv (spec/std.md 16)
 - [regexp.md](regexp.md): std/regexp (spec/std.md 17)
+- [uniclass.md](uniclass.md): std/uniclass, the Unicode class tables std/regexp reads
 - [json.md](json.md): std/json (spec/std.md 5)
 - [smtp.md](smtp.md): std/smtp (spec/std.md 29)
 - [embed.md](embed.md): std/embed (spec/std.md 31)
