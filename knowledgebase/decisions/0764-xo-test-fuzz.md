@@ -1,20 +1,32 @@
-# 0764: xo test --fuzz: fuzz targets in Xo, hostile generators, corpus dirs
+# 0764: xo test --fuzz: fuzz targets in Xo, Go references as data, removing the Go fuzz code
 
 Status: Proposed (xo-4c, 2026-11-23, task #816; owner's agent survey
-item 1, notes/lead/survey-2026-11-23/SUMMARY.md). Nothing built yet;
-staged below.
+item 1, notes/lead/survey-2026-11-23/SUMMARY.md; revised 2026-11-23 for
+the owner's amendment: the goal is removing the Go fuzz code). Nothing
+built yet; staged below.
 
 ## Context
 
-Std's fuzz evidence (decision 0616's fuzz kind) comes from 92 Go files in
-internal/stdtest (`*fuzz_test.go`). Each is a Go generator that writes Xo
-source from a template string, a Go reference that computes the expected
-answer, and a committed corpus (`testdata/corpus/MODULEfuzz/`) rewritten
-by an environment variable. gguffuzz_test.go is 730 lines; the survey
-counts about 500 on average. The hostile values they draw (Int edges,
-invalid UTF-8, huge lengths, deep nesting) live in Go
+Std's fuzz evidence (decision 0616's fuzz kind) is Go code, counted at
+c3dad9607a with wc -l:
+
+| Where | Files | Go lines | What it does |
+|---|---|---|---|
+| internal/stdtest `*fuzz*_test.go` | 94 | 27,714 | harness: generate cases, write an Xo test, compare with an answer |
+| scripts/stdcorpus generators (`*.go`, not oracle dirs) | 130 | 48,938 | Go's answers on Go's test inputs and seeded random ones, written as `_test.xo` corpora (internal/stdtest/testdata/corpus, 183 dirs, 115 MB) |
+| scripts/stdcorpus `*oracle/` | 35 dirs | 20,997 | own-module Go programs for third-party references (yaml, amqp, protobuf, jwt, bcrypt, ...) |
+| scripts/stdfuzz | 3 | 3,185 | backend differential: one program, arm64, llvm and go outputs compared |
+
+About 100,800 lines in all (the amendment's "about 35,000" counted the
+harnesses and part of stdcorpus). The hostile values the harnesses draw
+(Int edges, invalid UTF-8, huge lengths, deep nesting) live in Go
 (internal/hostile), so a user of Xo cannot reach them, and an agent
 writing a harness writes two languages and a template.
+
+The committed corpora already store Go's answers as Xo tests: plain
+`xo test` and TestStdCorpora replay them with no Go. Go runs only when a
+corpus is regenerated or a fresh seed is fuzzed. That split is kept and
+made the only use of Go.
 
 Xo already has most of a fuzzer on the native backends (decision 0120):
 
@@ -28,8 +40,9 @@ Xo already has most of a fuzzer on the native backends (decision 0120):
 
 What is missing: a way for the test itself to draw values (a structured
 file is not a type), hostile values in the stream, a place for inputs
-that once failed, a long run mode, and speed (`run_property` starts one
-process per case; only shrinking uses the serving binary).
+that once failed, a long run mode, speed (`run_property` starts one
+process per case; only shrinking uses the serving binary), and a way to
+ask Go's package for an answer without Go writing the test.
 
 ## Decision
 
@@ -87,23 +100,211 @@ long, with hostile values, and keeps what fails.
 5. **Proven evidence.** A ported module's fuzz kind (0616) runs
    `xo test --std-module=M --fuzz --cases=N` with the seeds of its
    evidence file; scripts/stdproven/run.sh learns the form when the first
-   harness is ported. The Go harnesses stay until each module's port
-   lands; nothing is removed in this ADR.
+   harness is ported. Each stage below removes the Go files of the
+   harnesses it ports in the same push, once the ported target has run
+   the seeds of the module's last fuzz evidence with no new mismatch.
+6. **Two kinds of target.** Every harness is one of:
+   - **moves fully to Xo**: the expected value is a property (round
+     trip, no fault or hang on hostile input, chunked equals one-shot,
+     agrees with a model or reference parser written in Xo, documented
+     rules). The target is one `_test.xo` file; no Go remains.
+   - **keeps a Go reference**: the expected value is what Go's package
+     (standard library or the third-party module std follows) answers.
+     The target is still one `_test.xo` file that generates the input
+     and computes Xo's answer; only the answer comes from Go, through
+     item 7, and only on a fresh run.
+7. **Go reference programs.** `internal/goref/MODULE/main.go`, one per
+   module of the second kind, package main, its own go.mod when it needs
+   a third-party module (as the oracle dirs today). It reads cases from
+   stdin, one per line (`CASEID KIND HEX`, the input bytes in hex, KIND a
+   short word the target chooses), and prints `CASEID ANSWER` per case,
+   ANSWER the canonical text the Xo target prints for the same case (an
+   error as `err ` and Go's class, not its message, where the messages
+   differ by design). It generates nothing, writes no Xo and knows no
+   seed. Size target: at most 150 lines each (most need 40 to 90: a
+   switch on KIND around the package calls); a program past 150 lines is
+   split by KIND or the target's input made simpler. A target names its
+   program with `testing.reference("MODULE")` in a `reference` block, and
+   calls `g.expect(kind, input, answer)` for each answer it wants Go to
+   check.
+8. **Corpora store Go's answers.** Under `--fuzz --ref`, `xo test` runs
+   the target, collects its `expect` calls, pipes them to
+   `go run ./internal/goref/MODULE` once per batch (1,000 cases), and
+   compares. A mismatch is shrunk as any failure (the reference reruns
+   on each shrink step's inputs) and saved as
+   `testdata/fuzz/NAME/<hash>` with the choice list followed by
+   `want KIND HEX ANSWER` lines, Go's answers in order. Plain `xo test`
+   replays the file and compares each `expect` with its stored `want`, so
+   it needs no Go; an `expect` past the stored lines is not checked. The
+   evidence run's seeds go through `--ref`; a seed's case files are kept
+   only for mismatches (the answers of passing cases are not stored, so a
+   corpus stays small). Today's testdata/corpus files stay as they are
+   and keep replaying in TestStdCorpora; their generator is removed when
+   the module's target lands, and the corpus is frozen (its header names
+   the Go version that made it; a module that must refresh one reruns
+   `--fuzz --ref` and stores the mismatches instead).
+9. **Peer references.** A protocol harness (dns, sql's Postgres and
+   MySQL drivers, websocket, grpc, smtp, tls, udp, textproto, httpproxy,
+   jsonrpc, amqp, otlp) compares two clients against one hostile server.
+   The server moves to Xo (std/net's loopback listener, the target draws
+   the bytes it sends); the Go reference program gets KIND `client`:
+   it dials the address in the case line, reads to the end, prints what
+   its client returned. Corpus files store the served bytes in the choice
+   list and Go's client's result as `want`, so the replay is again Go
+   free.
+10. **stdfuzz.** The backend differential needs no Go answer: its cases
+   become property targets in the modules they call, and
+   `xo test --fuzz --backend=arm64,llvm` already runs them on both native
+   backends; a mismatch between backends is a failure of one of them
+   against the property or the stored `want`. scripts/stdfuzz is removed
+   at stage F. Its Go backend column ends with ADR 0746 (use go removal)
+   anyway.
 
-Stages: (A) Gen and testing.hostile, with tests; (B) the corpus replay in
-plain `xo test`; (C) `--fuzz` with the serving loop, saving, `--fuzztime`;
-(D) port one #788 harness (std/gguf's mutated half and its invariants,
-then the structured half with an Xo reference) and compare lines and
-cases per second with gguffuzz_test.go on arm64 and llvm; the result goes
-in this ADR. The wasm backend runs property tests through its own driver
-and gets the corpus replay only (no `--fuzz`) until a task asks.
+## Stages and the migration of every harness
+
+- **A** Gen and testing.hostile, with tests.
+- **B** the corpus replay in plain `xo test` (choice files, `want` lines).
+- **C** `--fuzz` with the serving loop, saving, `--fuzztime`, and `--ref`
+  with item 7's protocol.
+- **D (proof)** port adler32 (Go reference: `internal/goref/adler32`,
+  hash/adler32) and deque (property: a List model). Report Go lines
+  removed, Xo lines added, cases per second against the old harness on
+  arm64 and llvm (old: XO_ADLER32FUZZ_N and XO_DEQUEFUZZ_N cases timed
+  by go test; new: `--cases=N` timed by xo test). The result goes in this
+  ADR.
+- **E** the other 17 property harnesses and toml (its toml-test cases
+  become corpus files with stored answers; no reference program).
+- **F** Go standard library references on pure functions (43 harnesses),
+  one module per push, in the order of decision 0461 (parsers of
+  untrusted input first); the stdcorpus generator of each module and
+  scripts/stdfuzz go with them.
+- **G** third-party references (13 harnesses whose oracle dir is in
+  scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
+  program within item 7's target, the generation half moves to the Xo
+  target.
+- **H** peer references (17 harnesses, item 9), after std/net's loopback
+  listener serves drawn bytes.
+- std/go's harness (gofuzz) is not ported: std/go builds only on the Go
+  backend (0248) and goes with ADR 0746.
+
+At the end, of the about 100,800 lines above, the Go left is the
+reference programs: at most 150 lines for each of about 70 modules
+(10,500 at most), plus internal/hostile until stage H removes its last
+user.
+
+Every harness (Go lines at c3dad9607a; "Go package" lists the imports
+the harness compares against; an oracle or generator in scripts/stdcorpus
+counts in its own row above):
+
+| Harness (internal/stdtest) | Go lines | Kind | Expected values from | Stage |
+|---|---|---|---|---|
+| amqptestfuzz | 453 | Xo | invariants of the fake broker | E |
+| backofffuzz | 203 | Xo | a model of the documented delays | E |
+| bufiofuzz | 366 | Xo | a model reader written in the harness | E |
+| clifuzz | 292 | Xo | parse invariants and a model | E |
+| debugfuzz | 123 | Xo | the documented profile routing rules | E |
+| dequefuzz | 240 | Xo | a List model | D (proof) |
+| float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | E |
+| gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |
+| logfuzz | 329 | Xo | records read back with std/json | E |
+| pathfuzz | 179 | Xo | a model of the documented rules | E |
+| ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
+| regionfuzz | 290 | Xo | byte reads via std/binary | E |
+| safetensorsfuzz | 573 | Xo | its reference parser ports to Xo (std/json for the header) | E |
+| ssefuzz | 441 | Xo | a model of the event stream rules | E |
+| taskfuzz | 305 | Xo | a scheduler model | E |
+| timefuzz | 346 | Xo | calendar arithmetic model | E |
+| tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
+| tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E |
+| uniclassfuzz | 300 | Xo | Unicode tables already in std | E |
+| tomlfuzz | 510 | data | the official toml-test suite is data: its cases become corpus files, no Go program | E |
+| adler32fuzz | 230 | Go ref | Go package encoding, encoding/binary, hash/adler32 | D (proof) |
+| amqpfuzz | 155 | Go ref | oracle program amqporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
+| archivefuzz | 581 | Go ref | Go package archive/tar, archive/zip, compress/gzip, encoding/binary | F |
+| asn1fuzz | 43 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| base32fuzz | 123 | Go ref | Go package encoding/base32 | F |
+| base64fuzz | 327 | Go ref | Go package encoding/base64 | F |
+| bcryptfuzz | 32 | Go ref | oracle program bcryptoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| bigfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| binaryfuzz | 277 | Go ref | Go package encoding/binary | F |
+| cborfuzz | 567 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| compressfuzz | 585 | Go ref | Go package compress/flate, compress/gzip, compress/zlib, encoding/binary, hash/adler32, hash/crc32 | F |
+| cookiejarfuzz | 45 | Go ref | oracle program psloracle (scripts/stdcorpus) shrinks to a reference program | G |
+| corpusfuzz | 134 | Go ref | oracle program brotlioracle,charsetoracle,embedoracle,fakenetoracle,htmlparseoracle,htmltokoracle,metricsoracle,migrateoracle,protodescoracle,protoparseoracle,prototextoracle,protowktoracle,psloracle,sqliteoracle,termoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| crc32fuzz | 240 | Go ref | Go package hash/crc32 | F |
+| crc64fuzz | 223 | Go ref | Go package hash/crc64 | F |
+| cronfuzz | 41 | Go ref | oracle program cronoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| csvfuzz | 283 | Go ref | Go package encoding/csv | F |
+| dnsfuzz | 728 | Go ref | Go package encoding/binary, net | H (peer) |
+| fnvfuzz | 283 | Go ref | Go package encoding, encoding/binary, hash | F |
+| giffuzz | 407 | Go ref | Go package image, image/color, image/gif | F |
+| grpcfuzz | 417 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| grpchealthfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| grpcreflectfuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| heapfuzz | 298 | Go ref | Go package container/heap | F |
+| hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F |
+| htmlfuzz | 224 | Go ref | Go package html | F |
+| htmlentfuzz | 275 | Go ref | Go package html | F |
+| httpheadfuzz | 257 | Go ref | Go package net/http | F |
+| httpproxyfuzz | 124 | Go ref | oracle program httpproxyoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
+| httprespfuzz | 280 | Go ref | Go package net/http, net/textproto | F |
+| httpurlfuzz | 377 | Go ref | Go package net/url | F |
+| idnafuzz | 35 | Go ref | oracle program idnaoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| imagefuzz | 44 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| jpegfuzz | 559 | Go ref | Go package hash/crc32, image, image/color, image/draw, image/jpeg | F |
+| jpegencfuzz | 205 | Go ref | Go package hash/crc32, image, image/jpeg | F |
+| jsonfuzz | 737 | Go ref | Go package encoding/base64, encoding/json | F |
+| jsonrpcfuzz | 336 | Go ref | oracle program jsonrpcoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
+| jwtfuzz | 32 | Go ref | oracle program jwtoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| lzwfuzz | 335 | Go ref | Go package compress/lzw | F |
+| mailfuzz | 430 | Go ref | Go package net/mail | F |
+| mimefuzz | 332 | Go ref | Go package mime, net/http | F |
+| multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
+| mysqlfuzz | 771 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| netipfuzz | 437 | Go ref | Go package net, net/netip | F |
+| normfuzz | 34 | Go ref | oracle program normoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| otlpfuzz | 120 | Go ref | oracle program otlporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
+| otpfuzz | 126 | Go ref | oracle program otporacle (scripts/stdcorpus) shrinks to a reference program | G |
+| pemfuzz | 293 | Go ref | Go package crypto/ed25519, crypto/x509, crypto/x509/pkix, encoding/base64, encoding/pem, math/big | F |
+| pgfuzz | 641 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| pngfuzz | 489 | Go ref | Go package compress/zlib, encoding/binary, hash/crc32, image, image/color, image/png | F |
+| protobuffuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| protojsonfuzz | 49 | Go ref | oracle program protojsonoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| protowirefuzz | 65 | Go ref | oracle program protowireoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| ratefuzz | 38 | Go ref | oracle program rateoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| regexpfuzz | 253 | Go ref | Go package regexp/syntax | F |
+| rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F |
+| smtpfuzz | 731 | Go ref | Go package encoding/base64, net, net/smtp | H (peer) |
+| tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F |
+| templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| textprotofuzz | 470 | Go ref | Go package net/textproto | H (peer) |
+| timegofuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| tlsfuzz | 652 | Go ref | Go package crypto/ecdsa, crypto/elliptic, crypto/tls, crypto/x509, crypto/x509/pkix, encoding/binary, encoding/pem, math/big, net, syscall | H (peer) |
+| tlsfuzz_dial | 49 | Go ref | Go package net, syscall | H (peer) |
+| udpfuzz | 271 | Go ref | Go package net | H (peer) |
+| uifuzz | 333 | Go ref | Go package html | F |
+| urlfuzz | 393 | Go ref | Go package net/url | F |
+| urltypefuzz | 337 | Go ref | Go package net/url | F |
+| uuidfuzz | 37 | Go ref | oracle program uuidoracle (scripts/stdcorpus) shrinks to a reference program | G |
+| wsfuzz | 571 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
+| x509fuzz | 598 | Go ref | Go package crypto/ecdsa, crypto/ed25519, crypto/elliptic, crypto/rsa, crypto/x509, crypto/x509/pkix, encoding/asn1, encoding/pem, math/big, net, net/netip, net/url | F |
+| xmlfuzz | 372 | Go ref | Go package encoding/xml | F |
+| xmlcodecfuzz | 52 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
+| yamlfuzz | 40 | Go ref | oracle program yamloracle (scripts/stdcorpus) shrinks to a reference program | G |
+| gofuzz | 389 | Go backend | std/go is Go backend only (0248): stays with the Go backend | none (ends with std/go) |
+
+The wasm backend runs property tests through its own driver and gets
+the corpus replay only (no `--fuzz`) until a task asks.
 
 ## Consequences
 
 - A fuzz harness is one `_test.xo` file in one language; the expected
-  answer comes from invariants, round trips, or a reference written in
-  Xo. Harnesses whose reference is Go's own package (a differential test
-  against Go) keep their Go driver.
+  answer comes from invariants, round trips, a reference written in Xo,
+  or Go's package through a reference program of at most 150 lines that
+  only a fresh `--ref` run starts. Plain `xo test` needs no Go.
+- internal/stdtest loses its 94 harnesses, scripts/stdcorpus its
+  generators and oracle dirs, scripts/stdfuzz goes; TestStdCorpora keeps
+  replaying the frozen corpora.
 - Inputs that once failed become permanent cases of plain `xo test`
   without a generated test file, and a shrunk input is replayed by
   copying one file.
@@ -115,6 +316,12 @@ and gets the corpus replay only (no `--fuzz`) until a task asks.
   plain `xo test` is unchanged except for the corpus cases.
 
 ## Alternatives
+
+- Store every case's Go answer (not only mismatches): replays more, but
+  a 1,000,000 case evidence run would commit its answers; the seeds
+  reproduce any of them through `--ref`.
+- Keep the Go harnesses as drivers and move only generation: still two
+  languages per module and the Go test binary per run.
 
 - Keep Go harnesses and share internal/hostile: no user of Xo can fuzz,
   and two languages per harness stays.
