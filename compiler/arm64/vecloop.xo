@@ -413,35 +413,63 @@ fn (var g: G) vloop_ivc(v: Int) -> Bool {
   let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [l])
   let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, s])
   let pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, e])
-  let a0 = g.new_wide()
-  let a1 = g.new_wide()
-  let m0 = g.new_wide()
-  let m1 = g.new_wide()
-  for a in [a0, a1, m0, m1] {
+  // four accumulators and four magnitude ors, 8 elements a trip (as
+  // vloop_red: the lane operations' latency is the loop's chain); the
+  // count is a multiple of 4, so one step of two vectors can be left
+  let n8 = g.def1(false, "lsr $d0, $u0, #3\nlsl $d0, $d0, #6", [cnt])
+  let pe8 = g.def1(false, "add $d0, $u0, $u1", [p0, n8])
+  var acc: List[Int] = []
+  var mags: List[Int] = []
+  for _ in 0..4 {
+    let a = g.new_wide()
+    let m = g.new_wide()
     let _z = g.add(Inst{kind: K_PLAIN, text: "movi $vd0.2d, #0", defs: [a]})
+    let _y = g.add(Inst{kind: K_PLAIN, text: "movi $vd0.2d, #0", defs: [m]})
+    acc.push(a)
+    mags.push(m)
   }
   let p = g.new_vreg(false)
   let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [p], us: [p0]})
   let before = g.m_()
   let body = g.new_block(false)
+  let rest = g.new_block(false)
+  let step = g.new_block(false)
   let done = g.new_block(false)
-  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, body]})
+  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe8], cond: "eq", targets: [rest, body]})
   g.cur = body
   g.inherit(before)
-  let t0 = g.new_wide()
-  let t1 = g.new_wide()
-  let _l0 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0]", defs: [t0], us: [p]})
-  let _l1 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0, #16]", defs: [t1], us: [p]})
-  g.vloop_op("rt.vloop_add", a0, t0)
-  g.vloop_op("rt.vloop_add", a1, t1)
-  let _g0 = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [m0], us: [m0, t0]})
-  let _g1 = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [m1], us: [m1, t1]})
-  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #32", defs: [p], us: [p]})
-  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "ne", targets: [body, done]})
+  for k in 0..4 {
+    let t = g.new_wide()
+    let off = if k == 0 { "" } else { ", #${16 * k}" }
+    let _l = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0${off}]", defs: [t], us: [p]})
+    g.vloop_op("rt.vloop_add", acc[k], t)
+    let _g = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [mags[k]], us: [mags[k], t]})
+  }
+  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #64", defs: [p], us: [p]})
+  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe8], cond: "ne", targets: [body, rest]})
+  g.cur = rest
+  g.inherit(before)
+  let _r = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, step]})
+  g.cur = step
+  g.inherit(before)
+  for k in 0..2 {
+    let t = g.new_wide()
+    let off = if k == 0 { "" } else { ", #16" }
+    let _l = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0${off}]", defs: [t], us: [p]})
+    g.vloop_op("rt.vloop_add", acc[k], t)
+    let _g = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [mags[k]], us: [mags[k], t]})
+  }
+  let _j = g.add(Inst{kind: K_JUMP, targets: [done]})
   g.cur = done
   g.inherit(before)
-  g.vloop_op("rt.vloop_add", a0, a1)
-  g.vloop_op("rt.vloop_or", m0, m1)
+  g.vloop_op("rt.vloop_add", acc[0], acc[1])
+  g.vloop_op("rt.vloop_add", acc[2], acc[3])
+  g.vloop_op("rt.vloop_add", acc[0], acc[2])
+  g.vloop_op("rt.vloop_or", mags[0], mags[1])
+  g.vloop_op("rt.vloop_or", mags[2], mags[3])
+  g.vloop_op("rt.vloop_or", mags[0], mags[2])
+  let a0 = acc[0]
+  let m0 = mags[0]
   let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [a0])
   let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
   let k0 = g.def1(false, "umov $d0, $vu0.d[0]", [m0])
@@ -486,18 +514,30 @@ fn (var g: G) vloop_ivc_x86(v: Int) -> Bool {
   var t = StrBuilder.new()
   t.write("cmpq $u4, $u2\njg 9f\ntestq $u1, $u1\njs 9f\nmovq $u2, %r11\nsubq $u1, %r11\njle 9f\nandq $-4, %r11\njz 9f\n")
   t.write("bsrq %r11, $d0\nmovq $61, %r10\nsubq $d0, %r10\nxorq $d0, $d0\nbtsq %r10, $d0\nmovq $d0, %xmm13\npunpcklqdq %xmm13, %xmm13\n")
-  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq (%r9,%r11,8), $d1\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm10, %xmm10\npxor %xmm11, %xmm11\n1:\n")
+  // four accumulators (xmm8, xmm9, xmm14, xmm15) and two ors, 8
+  // elements a trip, as vloop_red_x86: $d1 ends the trips of 8 first,
+  // then the range, where one step of two vectors can be left (the
+  // count is a multiple of 4)
+  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nmovq %r11, $d1\nshrq $3, $d1\nshlq $6, $d1\naddq %r9, $d1\n")
+  t.write("pxor %xmm8, %xmm8\npxor %xmm9, %xmm9\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm10, %xmm10\npxor %xmm11, %xmm11\ncmpq $d1, %r9\nje 3f\n1:\n")
+  for (off, acc, m) in [("", "%xmm14", "%xmm10"), ("16", "%xmm15", "%xmm11"), ("32", "%xmm8", "%xmm10"), ("48", "%xmm9", "%xmm11")] {
+    t.write("movdqu ${off}(%r9), %xmm12\npaddq %xmm13, %xmm12\npaddq %xmm12, ${acc}\npor %xmm12, ${m}\n")
+  }
+  t.write("addq $64, %r9\ncmpq $d1, %r9\njne 1b\n3:\n")
+  // the range's end: the pointer where the trips of 8 began plus the
+  // count is the list's data at start plus the count
+  t.write("leaq ${LIST_HDR}($u0,$u1,8), $d1\nleaq ($d1,%r11,8), $d1\ncmpq $d1, %r9\nje 4f\n")
   for (off, acc, m) in [("", "%xmm14", "%xmm10"), ("16", "%xmm15", "%xmm11")] {
     t.write("movdqu ${off}(%r9), %xmm12\npaddq %xmm13, %xmm12\npaddq %xmm12, ${acc}\npor %xmm12, ${m}\n")
   }
-  t.write("addq $32, %r9\ncmpq $d1, %r9\njne 1b\n")
+  t.write("4:\npaddq %xmm8, %xmm14\npaddq %xmm9, %xmm15\n")
   t.write("por %xmm10, %xmm11\npshufd $0xee, %xmm11, %xmm12\npor %xmm12, %xmm11\nmovq %xmm11, %r9\naddq $d0, $d0\ncmpq %r9, $d0\njbe 9f\n")
   t.write("movq $u3, %r10\nsarq $63, %r10\nxorq $u3, %r10\nshrq $62, %r10\njnz 9f\n")
   t.write("paddq %xmm15, %xmm14\npshufd $0xee, %xmm14, %xmm15\npaddq %xmm15, %xmm14\nmovq %xmm14, %r9\nshrq $1, $d0\nimulq %r11, $d0\nsubq $d0, %r9\n")
   t.write("addq $u3, %r9\nmovq %r9, $d1\naddq $u1, %r11\nmovq %r11, $d0\njmp 8f\n9:\nmovq $u1, $d0\nmovq $u3, $d1\n8:")
   let d = g.new_vreg(false)
   let sum = g.new_vreg(false)
-  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d, sum], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d, sum], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 8, FP_BASE + 9, FP_BASE + 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
   g.vsum[v] = sum
   g.set(v, [d])
   true
@@ -560,38 +600,63 @@ fn (var g: G) vloop_red(v: Int) -> Bool {
   let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [l])
   let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, s])
   let pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, e])
+  // four accumulators, 8 elements a trip (two left sum_wrap and max_int
+  // at twice LLVM's time, its loop interleaved four: the Mac, native
+  // over LLVM 1.94 and 1.97, 2026-11-24): the lane operation's two
+  // cycles are the loop's chain, so the accumulators are its width.
+  // pe8 ends the trips of 8; vloop_iv's count is a multiple of 4, so at
+  // most one step of two vectors is left for the first two
+  let n8 = g.def1(false, "sub $d0, $u0, $u1\nlsr $d0, $d0, #3\nlsl $d0, $d0, #6", [e, s])
+  let pe8 = g.def1(false, "add $d0, $u0, $u1", [p0, n8])
   // the accumulators start at the identity (0 for add and xor), or at
   // init in both lanes where op(init, init) is init
-  let a0 = g.new_wide()
-  let a1 = g.new_wide()
-  for a in [a0, a1] {
+  var acc: List[Int] = []
+  for _ in 0..4 {
+    let a = g.new_wide()
     if op is "rt.vloop_add" | "rt.vloop_xor" {
       let _z = g.add(Inst{kind: K_PLAIN, text: "movi $vd0.2d, #0", defs: [a]})
     } else {
       let _d = g.add(Inst{kind: K_PLAIN, text: "dup $vd0.2d, $u0", defs: [a], us: [init]})
     }
+    acc.push(a)
   }
   let p = g.new_vreg(false)
   let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [p], us: [p0]})
   let before = g.m_()
   let body = g.new_block(false)
+  let rest = g.new_block(false)
+  let step = g.new_block(false)
   let done = g.new_block(false)
-  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, body]})
+  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe8], cond: "eq", targets: [rest, body]})
   g.cur = body
   g.inherit(before)
-  let t0 = g.new_wide()
-  let t1 = g.new_wide()
-  let _l0 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0]", defs: [t0], us: [p]})
-  let _l1 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0, #16]", defs: [t1], us: [p]})
-  g.vloop_op(op, a0, t0)
-  g.vloop_op(op, a1, t1)
-  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #32", defs: [p], us: [p]})
-  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "ne", targets: [body, done]})
+  for (k, a) in acc.indexed() {
+    let t = g.new_wide()
+    let off = if k == 0 { "" } else { ", #${16 * k}" }
+    let _l = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0${off}]", defs: [t], us: [p]})
+    g.vloop_op(op, a, t)
+  }
+  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #64", defs: [p], us: [p]})
+  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe8], cond: "ne", targets: [body, rest]})
+  g.cur = rest
+  g.inherit(before)
+  let _r = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, step]})
+  g.cur = step
+  g.inherit(before)
+  for k in 0..2 {
+    let t = g.new_wide()
+    let off = if k == 0 { "" } else { ", #16" }
+    let _l = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0${off}]", defs: [t], us: [p]})
+    g.vloop_op(op, acc[k], t)
+  }
+  let _j = g.add(Inst{kind: K_JUMP, targets: [done]})
   g.cur = done
   g.inherit(before)
-  g.vloop_op(op, a0, a1)
-  let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [a0])
-  let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
+  g.vloop_op(op, acc[0], acc[1])
+  g.vloop_op(op, acc[2], acc[3])
+  g.vloop_op(op, acc[0], acc[2])
+  let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [acc[0]])
+  let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [acc[0]])
   let r = g.vloop_scalar(op, r0, r1)
   g.set(v, [g.vloop_scalar(op, init, r)])
   true
@@ -1121,10 +1186,25 @@ fn (var g: G) vloop_red_x86(v: Int) -> Bool {
   // the accumulators start at the identity (0 for add and xor), or at
   // init in both lanes where op(init, init) is init. No IF_CLOB_MID: $u3
   // is read after r9 and r10 are written, so no use may sit in a clobber
-  let init = if op is "rt.vloop_add" | "rt.vloop_xor" { "pxor %xmm14, %xmm14\npxor %xmm15, %xmm15" } else { "movq $u3, %xmm14\npunpcklqdq %xmm14, %xmm14\nmovdqa %xmm14, %xmm15" }
-  let t = "leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\n${init}\ncmpq %r10, %r9\nje 2f\n1:\nmovdqu (%r9), %xmm12\n${vop} %xmm12, %xmm14\nmovdqu 16(%r9), %xmm13\n${vop} %xmm13, %xmm15\naddq $32, %r9\ncmpq %r10, %r9\njne 1b\n2:\n${vop} %xmm15, %xmm14\npshufd $0xee, %xmm14, %xmm15\n${vop} %xmm15, %xmm14\nmovq %xmm14, %r11\n${sop} $u3, %r11\nmovq %r11, $d0"
+  // four accumulators (xmm12 to xmm15), 8 elements a trip, as NEON's
+  // loop: r11 ends the trips of 8, r10 the range (a multiple of 4, so
+  // one step of two vectors can be left); xmm11 holds each load
+  var t = StrBuilder.new()
+  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq ${LIST_HDR}($u0,$u2,8), %r10\nmovq $u2, %r11\nsubq $u1, %r11\nshrq $3, %r11\nshlq $6, %r11\naddq %r9, %r11\n")
+  if op is "rt.vloop_add" | "rt.vloop_xor" {
+    t.write("pxor %xmm12, %xmm12\npxor %xmm13, %xmm13\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\n")
+  } else {
+    t.write("movq $u3, %xmm12\npunpcklqdq %xmm12, %xmm12\nmovdqa %xmm12, %xmm13\nmovdqa %xmm12, %xmm14\nmovdqa %xmm12, %xmm15\n")
+  }
+  t.write("cmpq %r11, %r9\nje 3f\n1:\n")
+  for k in 0..4 {
+    t.write("movdqu ${if k == 0 { "" } else { "${16 * k}" }}(%r9), %xmm11\n${vop} %xmm11, %xmm${12 + k}\n")
+  }
+  t.write("addq $64, %r9\ncmpq %r11, %r9\njne 1b\n3:\ncmpq %r10, %r9\nje 2f\n")
+  t.write("movdqu (%r9), %xmm11\n${vop} %xmm11, %xmm12\nmovdqu 16(%r9), %xmm11\n${vop} %xmm11, %xmm13\n2:\n")
+  t.write("${vop} %xmm13, %xmm12\n${vop} %xmm15, %xmm14\n${vop} %xmm14, %xmm12\npshufd $0xee, %xmm12, %xmm13\n${vop} %xmm13, %xmm12\nmovq %xmm12, %r11\n${sop} $u3, %r11\nmovq %r11, $d0")
   let d = g.new_vreg(false)
-  let _i = g.add(Inst{kind: K_PLAIN, text: t, defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
   g.set(v, [d])
   true
 }

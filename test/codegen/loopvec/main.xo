@@ -1,17 +1,18 @@
 // Codegen patterns (decision 0217, `xo dev codegen`): the loop
-// vectorizer's first NEON lowering (decision 0758 stage 3, the
-// pass vec_loops, on by default, task #713). A List[Int] reduction gets a vector loop of
-// two 2d accumulators in front of its scalar loop, which runs the tail.
+// vectorizer's first NEON lowering (decision 0758 stage 3, the pass
+// vec_loops, on by default, task #713). A List[Int] reduction gets a
+// vector loop of four 2d accumulators (8 elements a trip) in front of
+// its scalar loop, which runs the tail.
 // main prints every reduction over every range of lists of length 0 to
 // 37: the output is the same with the pass off
 // (internal/arm64 TestLoopVecSameOutput). On x86-64 (stage 4) the sums,
-// xor, or and and get SSE2 loops of two xmm accumulators; min and max
+// xor, or and and get SSE2 loops of four xmm accumulators; min and max
 // stay scalar.
 
 fn sum_wrap(xs: List[Int], a: Int, b: Int) -> Int {
   // arm64: "add v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
   // arm64: "addp|umov x[0-9]+, v[0-9]+\.d\[1\]"
-  // amd64: "paddq %xmm12, %xmm14\n" "pshufd \$0xee, %xmm14, %xmm15\n"
+  // amd64: "paddq %xmm11, %xmm14\n" "pshufd \$0xee, %xmm12, %xmm13\n"
   var s = 0
   for i in a..b {
     s = s.wrapping_add(xs[i])
@@ -42,7 +43,7 @@ fn min_int(xs: List[Int], m0: Int) -> Int {
 
 fn xor_all(xs: List[Int], a: Int, b: Int) -> Int {
   // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
-  // amd64: "pxor %xmm13, %xmm15\n"
+  // amd64: "pxor %xmm11, %xmm15\n"
   var s = 0
   for i in a..b {
     s = s ^ xs[i]
@@ -51,7 +52,7 @@ fn xor_all(xs: List[Int], a: Int, b: Int) -> Int {
 }
 
 fn or_all(xs: List[Int]) -> Int {
-  // amd64: "por %xmm12, %xmm14\n"
+  // amd64: "por %xmm11, %xmm14\n"
   var s = 0
   for x in xs {
     s = s | x
@@ -60,7 +61,7 @@ fn or_all(xs: List[Int]) -> Int {
 }
 
 fn and_all(xs: List[Int]) -> Int {
-  // amd64: "punpcklqdq %xmm14, %xmm14\n" "pand %xmm12, %xmm14\n"
+  // amd64: "punpcklqdq %xmm12, %xmm12\n" "pand %xmm11, %xmm14\n"
   var s = -1
   for x in xs {
     s = s & x

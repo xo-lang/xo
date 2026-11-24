@@ -378,6 +378,38 @@ Costs and how they are held:
   run by hand (`xo dev codegen --backend=amd64 test/codegen`, 60
   programs, 352 patterns).
 
+- Four accumulators, 2026-11-24 (Xo Lang 1, task #713): the List[Int]
+  reduction loops (vloop_red, the checked sum's vloop_ivc, and
+  vloop_red_x86) run 8 elements a trip in four accumulators, where two
+  left them at twice LLVM's time: the Mac, veckern native over LLVM,
+  best of 3, sum_wrap 1.94 and max_int 1.97 (LLVM's loop interleaves
+  four vectors). The lane operation's latency is the loop's chain, so
+  the accumulators are its width. vloop_iv's count stays a multiple of
+  4: after the trips of 8, one step of two vectors can be left for the
+  first two accumulators. Mac, best of 3 after: sum_wrap 170 to 88 ms
+  and max_int 347 to 176 ms (LLVM 90 and 177), sum_int 195 to about
+  155. linux/arm64 `xo bench --ab` (ab-host acc4-sumwrap, acc4-maxint,
+  acc4-sumint; 3 rounds and a warmup, a quiet host), two accumulators
+  (d8c555a4f4) against four (5f825f40a4): sum_wrap wall_ms 195.9 to
+  103.5, B/A 0.528 (0.52 to 0.531); max_int cpu_ms 396.2 to 204.5, B/A
+  0.516 (0.503 to 0.521); sum_int wall_ms 207.2 to 159.0, B/A 0.767
+  (0.751 to 0.786: its loop is bound by its eight operations a vector
+  pair, not by the chain). linux/amd64 (ab-host acc4-sumwrap-amd and
+  acc4-sumint-amd): sum_wrap wall_ms 160.4 to 119.1, B/A 0.743 (0.74
+  to 0.746), two accumulators (d8c555a4f4) against four (701cd1795f);
+  sum_int, whose template (vloop_ivc_x86) takes xmm8 and xmm9 as the
+  third and fourth, wall_ms 181.3 to 165.3, B/A 0.911 (0.882 to
+  0.912), 701cd1795f against 0cfd1796eb. The Mac's table of all eleven kernels
+  against LLVM before this change (native over LLVM): sum_bytes 0.06,
+  sum_int 0.48, count_byte 0.85, add_i32 0.97, axpy_int 0.97,
+  first_diff 0.98, map_float 1.05, dot_float 1.16, xor_mask 1.19,
+  sum_wrap 1.94, max_int 1.97. Still behind after it: xor_mask (a
+  Bytes store loop with a mask indexed by `i & 3`, no lane form yet)
+  and dot_float (scalar on both backends, decision 0287). Tests:
+  TestLoopVecSameOutput's loopvec and loopsumc (lists of length 0 to
+  41 cover no trip of 8, the remainder step alone, and both), on arm64
+  and linux/amd64, and their patterns.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std
