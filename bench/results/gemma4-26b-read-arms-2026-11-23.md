@@ -317,3 +317,13 @@ Not built, s375: the gather folded into the gate and up products needs their inp
 ## s376: the expert products' W tiles in device memory (2026-11-24, task #859, not kept)
 
 xqmm64hav (XO_MOE_WD=1, gate and up): xqmm64ha with its two W tiles unpacked into a part of a device buffer of the threadgroup's own, the barriers on device memory, to see whether the primitive reads a device tile faster than a threadgroup one (s375's staged input cost 210 ms). Slower: nat 997 to 1008 ms against 950 to 957, rep 973 to 975 against 931 to 935, and the nat ids differ run to run (4436ff0d, 368cdd36, 2186a4c2 for 97ed2331), so the device barrier does not order the unpack and the product as the threadgroup one does. Threadgroup memory stays the W tile's place.
+
+## s377: the large options sized (2026-11-24, task #860; probes, not in the tree)
+
+The 8000 read, 3 rounds, load average 6.2 to 10.1; the default nat 962, 957, 955 ms (97ed2331), rep 937, 931, 938.
+
+- The expert products split (xqmm64hap, timing only, the values are wrong): no W unpack after a product's first step nat 898, 898, 896, rep 893, 890, 892; no multiply nat 724, 715, 713, rep 697, 698, 700. So of the read's 958 ms the expert products' unpack is at most about 60 and their matmul2d runs about 243.
+- A k step of 128 for gate and up (xqmm64hak: half the steps and barriers, W tiles 64 by 128; the bfloat sums round at other points): nat 1082, 1064, 1063 with other ids (40f57c21), rep 1035, 1036, 1034. About 105 ms slower.
+- XO_MOE_SB8=2 (the softmax's reordered sum, closed by its ids, 4436ff0d): nat 964, 956, 953, rep 930, 929, 934: no gain unprofiled.
+
+The rep ids stay 960be773 even with the unpack or the multiply skipped, so the rep read's ids do not check the expert products; the nat ids do.
