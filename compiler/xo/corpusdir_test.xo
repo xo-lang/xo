@@ -1,0 +1,10 @@
+// A property test's corpus directory (test.xo corpus_dir, decision 0764
+// item 3): capital letters are written lower case, not dropped into a run
+// of _, so "a List" and "a list" share one directory.
+
+test "a corpus directory keeps a capital letter lower case" {
+  expect(corpus_dir("std/deque answers as a List")) == "testdata/fuzz/std_deque_answers_as_a_list"
+  expect(corpus_dir("Go's hash/adler32")) == "testdata/fuzz/go_s_hash_adler32"
+  expect(corpus_dir("ref hibits")) == "testdata/fuzz/ref_hibits"
+  expect(corpus_dir("é x")) == "testdata/fuzz/_x"
+}

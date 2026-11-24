@@ -3511,8 +3511,9 @@ test "retries after 503" {
   reproduces the failure. Shrunk property test failures are reported with
   their seed and input.
 - A property test's corpus (decision 0764): each file of
-  `testdata/fuzz/NAME/` in its module (NAME the test's name with every run
-  of characters other than `[a-z0-9]` written `_`) is replayed as one case,
+  `testdata/fuzz/NAME/` in its module (NAME the test's name with its
+  capital letters lower case and every run of characters other than
+  `[a-z0-9]` written `_`) is replayed as one case,
   in name order, before the generated cases, on every backend. A file is a
   first line `xo fuzz v1`, then the case's choices (decimal uint64s
   separated by commas, spaces or newlines); `want` lines are stored

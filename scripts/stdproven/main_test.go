@@ -840,3 +840,20 @@ func TestPerfDiag(t *testing.T) {
 		}
 	}
 }
+
+// TestNotRunXoTarget: a ported harness (decision 0764 item 5) ran when
+// every backend's xo test says ok with a test passed.
+func TestNotRunXoTarget(t *testing.T) {
+	for _, c := range []struct{ out, want string }{
+		{"== std/deque_test.xo on arm64, seed 2\nok: 1 passed, 0 failed, 0 skipped\n", ""},
+		{"== std/deque_test.xo on arm64, seed 2\nno tests to run in the std module deque\n", "did not run"},
+		{"== std/deque_test.xo on arm64, seed 2\nok: 0 passed, 0 failed, 1 skipped\n", "did not run"},
+	} {
+		if got := notRun("std/deque_test.xo", c.out); got != c.want {
+			t.Errorf("notRun(%q) = %q, want %q", c.out, got, c.want)
+		}
+	}
+	if h := harnesses["deque"]; len(h) != 1 || h[0].module() != "deque" || h[0].env != "" {
+		t.Errorf("deque's harness is %+v, want its property test", h)
+	}
+}

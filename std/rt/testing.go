@@ -462,11 +462,15 @@ func saveCorpus(name string, cs []uint64, wants []string) string {
 
 // CorpusDir is the corpus directory of the property test named name,
 // relative to its module (decision 0764): testdata/fuzz/ and the name
-// with every run of characters other than [a-z0-9] written _.
+// with its capital letters lower case and every run of characters other
+// than [a-z0-9] written _.
 func CorpusDir(name string) string {
 	var b strings.Builder
 	run := false
 	for _, r := range name {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
 			b.WriteRune(r)
 			run = false

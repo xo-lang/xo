@@ -89,8 +89,8 @@ long, with hostile values, and keeps what fails.
    length a hostile length; plain `xo test` keeps today's values, so no
    existing seed's inputs change.
 3. **A corpus dir per target.** `testdata/fuzz/NAME/` beside the module
-   (NAME the test's name with every run of characters other than
-   `[a-z0-9]` written `_`), one file per input: a first line
+   (NAME the test's name with its capital letters lower case and every
+   run of characters other than `[a-z0-9]` written `_`), one file per input: a first line
    `xo fuzz v1`, then the choice list. Plain `xo test` replays every file
    of a target's dir as one case before its generated cases, on every
    backend that runs property tests, with the file name in a failure's
@@ -203,6 +203,29 @@ long, with hostile values, and keeps what fails.
   arm64 and llvm (old: XO_ADLER32FUZZ_N and XO_DEQUEFUZZ_N cases timed
   by go test; new: `--cases=N` timed by xo test). The result goes in this
   ADR.
+
+  Stage D result (2026-11-23, task #816): std/adler32_test.xo (64 lines)
+  and std/deque_test.xo (73) with internal/goref/adler32 (62 lines of Go)
+  replace internal/stdtest/adler32fuzz_test.go (230) and dequefuzz_test.go
+  (240): 470 Go lines removed, 137 Xo and 62 Go added. The frozen corpora
+  keep replaying in TestStdCorpora. scripts/stdproven runs a ported
+  harness (`{"std/M_test.xo", ""}` in its harnesses) as `xo test
+  --std-module=M --backend=B --fuzz --ref --cases=N --seed=S` per backend,
+  and `fuzz -from 2` reruns the Go harness's evidence seeds (2 to 201).
+  Wall time on the Mac, build included (2,000 cases; new targets
+  also at 100,000):
+
+  | target | backend | old, 2,000 | new, 2,000 | new, 100,000 |
+  |---|---|---|---|---|
+  | adler32 | arm64 | 1.48 s | 0.84 s | 8.88 s (11,261 a second) |
+  | adler32 | llvm | 2.02 s | 0.89 s | 12.47 s (8,019 a second) |
+  | deque | arm64 | 1.09 s | 0.84 s | 3.04 s (32,895 a second) |
+  | deque | llvm | 2.01 s | 1.78 s | 4.34 s (23,041 a second) |
+
+  Both targets found a planted bug and shrank it (adler32 wrong past 20
+  bytes: 21 zero bytes; deque's model push_front broken: 68 steps). A
+  corpus directory now writes capital letters lower case (item 3), so a
+  test named "a List" no longer drops the L into a run of `_`.
 - **E** the other 17 property harnesses and toml (its toml-test cases
   become corpus files with stored answers; no reference program).
 - **F** Go standard library references on pure functions (43 harnesses),

@@ -1,0 +1,73 @@
+// std/deque's fuzz target (decision 0764 stage D; it replaces
+// internal/stdtest/dequefuzz_test.go): a List is the model std/deque's
+// doc names. Each case is an initial capacity (0 to 9) and up to 300
+// operations (push_back, push_front, pop_front, pop_back, get at an index
+// from -2 to past the end, front, back, len, and a copy that is written
+// while the original is kept), a phase biased to grow and then one
+// biased to shrink, so the ring grows, wraps and empties; every answer is
+// the model's, and the deque ends with the model's elements.
+use std/testing
+
+/// The model's element at i, None outside it.
+fn at(q: List[Int], i: Int) -> Int? {
+  if i >= 0 && i < q.len() { Some(q[i]) } else { None }
+}
+
+test "std/deque answers as a List used as a double ended queue" for g: testing.Gen {
+  var d: Deque[Int] = new(g.int_in(0, 9))
+  var q: List[Int] = []
+  var push_bias = g.int_in(2, 5)
+  let steps = g.int_in(0, 300)
+  var copied = false
+  for k in 0..steps {
+    if k == steps / 2 {
+      push_bias = g.int_in(0, 2)
+    }
+    var code = g.int_in(0, 7 + push_bias)
+    if code >= 8 {
+      code = g.int_in(0, 1)
+    }
+    let x = if g.chance(50) { g.pick(testing.hostile_ints()) } else { g.int_in(0, 999) }
+    if code == 7 && copied {
+      code = 6
+    }
+    match code {
+      0 => {
+        d.push_back(x)
+        q.push(x)
+      }
+      1 => {
+        d.push_front(x)
+        q = [x] + q
+      }
+      2 => {
+        expect(d.pop_front()) == at(q, 0)
+        if !q.is_empty() { q = q[1..q.len()] }
+      }
+      3 => {
+        expect(d.pop_back()) == at(q, q.len() - 1)
+        if !q.is_empty() { q = q[0..q.len() - 1] }
+      }
+      4 => {
+        let i = g.int_in(-2, q.len() + 2)
+        expect(d.get(i)) == at(q, i)
+      }
+      5 => expect(d.front()) == at(q, 0)
+      6 => expect(d.back()) == at(q, q.len() - 1)
+      _ => {
+        // the copy pushes x at the front and pops its back; the
+        // original must not change
+        copied = true
+        var c = d
+        c.push_front(x)
+        let _ = c.pop_back()
+        var want = [x] + q
+        expect(c.to_list()) == want[0..want.len() - 1]
+        expect(d.len()) == q.len()
+      }
+    }
+    expect(d.len()) == q.len()
+  }
+  expect(d.to_list()) == q
+  expect(d.is_empty()) == q.is_empty()
+}

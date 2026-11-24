@@ -1,0 +1,64 @@
+// std/adler32's fuzz target (decision 0764 stage D; it replaces
+// internal/stdtest/adler32fuzz_test.go). Each case is bytes (up to 16,
+// up to 600, or a tenth up to 12,000, past the 5,552 bytes Go's update
+// adds before it takes the modulus and past std/native's eight byte
+// steps; an eighth of them all 0xff, the sums' fastest growth), a split
+// point and a chunk size:
+//
+//   - checksum is Go's Checksum (Go reference internal/goref/adler32,
+//     asked by `xo test --fuzz --ref`), and update from 1 gives it;
+//   - update continued from the checksum of the bytes before the split,
+//     and update over the bytes in chunks from 1, give it too;
+//   - an eighth of the cases update from a hostile start (Int's edges,
+//     digests whose halves are at or past 65,521), Go's Write on a digest
+//     restored to the start's low 32 bits.
+use std/testing
+
+/// The chunk sizes Go's harness wrote in: around the eight byte steps
+/// and the 5,552 byte block.
+const CHUNKS: List[Int] = [1, 3, 7, 8, 16, 63, 64, 512, 4096, 5552]
+
+/// The 4 bytes of x's low 32 bits, big-endian: an update expect's state.
+fn state(x: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(4)
+  for s in [24, 16, 8, 0] {
+    b.write_byte(UInt8((x >> s) & 255))
+  }
+  b.freeze()
+}
+
+test "std/adler32 checksums and updates as Go's hash/adler32" for g: testing.Gen {
+  testing.reference("adler32")
+  let max = match g.int_in(0, 9) {
+    0 => 12000
+    1 | 2 => 16
+    _ => 600
+  }
+  var d = g.bytes(max)
+  if g.chance(8) {
+    var b = BytesBuilder.with_capacity(d.len())
+    for _ in 0..d.len() {
+      b.write_byte(0xff)
+    }
+    d = b.freeze()
+  }
+  let n = d.len()
+  let sum = checksum(d)
+  g.expect("checksum", d, "${sum}")
+  expect(update(1, d)) == sum
+  let k = g.int_in(0, n)
+  expect(update(checksum(d[0..k]), d[k..n])) == sum
+  let chunk = g.pick(CHUNKS)
+  var c = 1
+  var i = 0
+  while i < n {
+    let e = (i + chunk).min(n)
+    c = update(c, d[i..e])
+    i = e
+  }
+  expect(c) == sum
+  if g.chance(8) {
+    let start = g.pick(testing.hostile_ints() + [0xffff, 0xffff0000, 0xfff1fff1, 0xfff0fff0, 0xffffffff])
+    g.expect("update", state(start) + d, "${update(start, d)}")
+  }
+}

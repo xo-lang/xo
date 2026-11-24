@@ -1148,8 +1148,9 @@ fn save_corpus(os: Os, t: TestInfo, cs: List[Int], wants: List[Str]) -> Str {
 }
 
 /// std/rt's CorpusDir: property test name's corpus directory relative to
-/// its module (decision 0764), testdata/fuzz/ and the name with every
-/// run of characters other than [a-z0-9] written _.
+/// its module (decision 0764), testdata/fuzz/ and the name with its
+/// capital letters lower case and every run of characters other than
+/// [a-z0-9] written _.
 fn corpus_dir(name: Str) -> Str {
   var b = StrBuilder.new()
   var run = false
@@ -1158,6 +1159,9 @@ fn corpus_dir(name: Str) -> Str {
     let c = nb[i]
     if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
       b.write(nb[i..i + 1].to_str() ?? "")
+      run = false
+    } else if c >= 'A' && c <= 'Z' {
+      b.write((nb[i..i + 1].to_str() ?? "").to_lower())
       run = false
     } else if c < 0x80 || c >= 0xC0 {
       // a rune of several bytes is one character: its lead byte counts

@@ -58,9 +58,22 @@ import (
 )
 
 // harness is one fuzz test of internal/stdtest: its test name and the
-// prefix of its XO_<NAME>_SEED, _N and _BACKENDS variables.
+// prefix of its XO_<NAME>_SEED, _N and _BACKENDS variables. A harness
+// ported to a property test (decision 0764 item 5) has no env: its test
+// is the module's std/MODULE_test.xo, and each seed runs
+// `xo test --std-module=MODULE --fuzz --ref --cases=N --seed=S` once per
+// backend.
 type harness struct {
 	test, env string
+}
+
+// module is the std module a ported harness's std/MODULE_test.xo tests,
+// "" for a Go harness.
+func (h harness) module() string {
+	if h.env != "" || !strings.HasSuffix(h.test, "_test.xo") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(h.test, "std/"), "_test.xo")
 }
 
 // harnesses lists, per module, the fuzz tests that name it. A module with
@@ -106,7 +119,7 @@ var harnesses = map[string][]harness{
 	"base32":       {{"TestBase32Fuzz", "XO_BASE32FUZZ"}},
 	"base64":       {{"TestBase64Fuzz", "XO_BASE64FUZZ"}},
 	"crc32":        {{"TestCrc32Fuzz", "XO_CRC32FUZZ"}},
-	"adler32":      {{"TestAdler32Fuzz", "XO_ADLER32FUZZ"}},
+	"adler32":      {{"std/adler32_test.xo", ""}},
 	"crc64":        {{"TestCrc64Fuzz", "XO_CRC64FUZZ"}},
 	"csv":          {{"TestCsvFuzz", "XO_CSVFUZZ"}},
 	"png":          {{"TestPngFuzz", "XO_PNGFUZZ"}},
@@ -121,7 +134,7 @@ var harnesses = map[string][]harness{
 	"uniclass":     {{"TestUniclassFuzz", "XO_UNICLASSFUZZ"}},
 	"cron":         {{"TestCronFuzz", "XO_CRONFUZZ"}},
 	"heap":         {{"TestHeapFuzz", "XO_HEAPFUZZ"}},
-	"deque":        {{"TestDequeFuzz", "XO_DEQUEFUZZ"}},
+	"deque":        {{"std/deque_test.xo", ""}},
 	"bufio":        {{"TestBufioFuzz", "XO_BUFIOFUZZ"}},
 	"rate":         {{"TestRateFuzz", "XO_RATEFUZZ"}},
 	"cli":          {{"TestCliFuzz", "XO_CLIFUZZ"}},
@@ -410,6 +423,13 @@ func killedUnchecked(out string) bool {
 // a -run that matched nothing passes as ok and was counted as cases
 // (2026-11-16).
 func notRun(test, out string) string {
+	if strings.HasSuffix(test, "_test.xo") {
+		// xoTestSeed's runs, one per backend: each says ok with a test passed
+		if !strings.Contains(out, "ok: ") || strings.Contains(out, "ok: 0 passed") {
+			return "did not run"
+		}
+		return ""
+	}
 	switch {
 	case strings.Contains(out, "--- SKIP: "+test):
 		return "skipped"
@@ -427,6 +447,7 @@ func fuzz(args []string) error {
 	batch := fs.Int("batch", 5000, "cases a seed")
 	backends := fs.String("backends", defaultBackends(runtime.GOARCH), "backends, comma separated (default: this host's native backend and llvm; go for a `use go` module)")
 	hostLabel := fs.String("host", "", "the host's name in the evidence (no network names: e.g. \"linux/arm64 host 2\")")
+	from := fs.Int("from", 0, "start at this seed, not after the last evidence's (0: resume); a ported harness reruns its Go harness's seeds (decision 0764 item 5)")
 	fs.Parse(args)
 	if fs.NArg() != 1 {
 		usage()
@@ -452,6 +473,9 @@ func fuzz(args []string) error {
 	}
 	dir := filepath.Join("std", "evidence", module)
 	st := fuzzResume(fuzzPrev(dir), src)
+	if *from > 0 {
+		st = fuzzState{first: *from, seed: *from, ran: map[string]int{}}
+	}
 	if st.shards > 0 {
 		fmt.Printf("stdproven fuzz: resuming %s from seed %d after %d shard(s), %s\n", module, st.first, st.shards, st.prior.Round(time.Second))
 	}
@@ -602,12 +626,49 @@ type fuzzRun struct {
 }
 
 func goTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
+	if h.module() != "" {
+		return xoTestSeed(h, seed, batch, backends)
+	}
 	cmd := exec.Command("go", "test", "./internal/stdtest", "-run", "^"+h.test+"$", "-count=1", "-v", "-timeout", "2h")
 	cmd.Env = append(os.Environ(),
 		fmt.Sprintf("%s_SEED=%d", h.env, seed),
 		fmt.Sprintf("%s_N=%d", h.env, batch),
 		fmt.Sprintf("%s_BACKENDS=%s", h.env, backends))
 	return cmd.CombinedOutput()
+}
+
+// xoCLI is the xo a property test seed runs: $XO_CLI, else the
+// checkout's bin/xo as scripts/xobuild builds it (once a process).
+var xoCLI = sync.OnceValues(func() (string, error) {
+	if x := os.Getenv("XO_CLI"); x != "" {
+		return x, nil
+	}
+	b, err := exec.Command("go", "run", "./scripts/xobuild").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("go run ./scripts/xobuild: %v\n%s", err, b)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1]), nil
+})
+
+// xoTestSeed runs one seed of a ported harness (decision 0764 item 5) on
+// each backend in turn: batch cases, Go's answers asked through --ref.
+func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
+	xo, err := xoCLI()
+	if err != nil {
+		return []byte(err.Error()), err
+	}
+	var out []byte
+	for _, b := range strings.Split(backends, ",") {
+		cmd := exec.Command(xo, "test", "--std-module="+h.module(), "--backend="+b, "--fuzz", "--ref", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
+		o, err := cmd.CombinedOutput()
+		out = append(out, fmt.Sprintf("== %s on %s, seed %d\n", h.test, b, seed)...)
+		out = append(out, o...)
+		if err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // loop runs seeds from st.seed until every harness has its cases (pass), the
