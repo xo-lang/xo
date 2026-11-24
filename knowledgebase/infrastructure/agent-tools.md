@@ -2433,7 +2433,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     (`MAINBISECT-PINNED`, a `note=not run at GOOD: sample shift...` on
     the event), so a commit that only moved the sample is not blamed;
     not run even pinned is an `error=not run at GOOD` event to the lead.
-    A one-commit range
+    A point that does not build prints its build log's last 20 lines
+    (`MAINBISECT-NOBUILD-LOG SHA`, lines prefixed `  | `; the whole log
+    in WORK/mbNAME.logs/SHA.log on the host) and, like a not-run point,
+    is never a bound (#849): one between the last pass and the first
+    fail gives `MAINBISECT-SKIPPED-BETWEEN` and a range, not a commit,
+    and a GOOD that does not build ends with `MAINBISECT-GOOD-NOBUILD`
+    (an `error=` event). A one-commit range
     is confirmed on the host too (no host only with MB_CONFIRM=0). Its
     `bisect.done` event becomes a `bisect`
     alert to the first bad commit's owner (by the push that carried it,
