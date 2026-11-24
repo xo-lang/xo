@@ -1,0 +1,31 @@
+// Tests of the process's start (entry.xo start) seen from here, where
+// both the real environment and cpu.xo are in reach.
+
+use native/llrt/cpu
+use native/rt
+
+/// The digits at a (a variable's value).
+fn digits_at(a: Int) -> Int {
+  var v = 0
+  var i = 0
+  while i < 18 {
+    let c = rt.mem_load(a, i, 1)
+    if c < 48 || c > 57 {
+      return v
+    }
+    v = v * 10 + (c - 48)
+    i += 1
+  }
+  v
+}
+
+test "XO_CPU_HW_MASK's bits are out of cpu.hw's word from the start (cmd/xo TestCPUHwMask sets it)" {
+  let a = env_real_at("XO_CPU_HW_MASK")
+  if a != 0 {
+    let m = digits_at(a)
+    // cleared at the runtime's start, before this test's first hw()
+    expect(cpu.hw() & m) == 0
+    // and the test says something: this CPU has at least one of them
+    expect(cpu.detected() & m) != 0
+  }
+}

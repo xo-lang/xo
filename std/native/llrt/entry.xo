@@ -256,6 +256,12 @@ pub fn start(argc: Int, argv: Int, envp: Int) {
   if target.arch == TargetArch.Amd64 {
     let _hw = cpu.hw()
   }
+  // XO_CPU_HW_MASK's digits: bits of cpu.hw's word cleared for this
+  // process, for a test of what a CPU without them runs
+  let hmask = process.env_real_at("XO_CPU_HW_MASK")
+  if hmask != 0 {
+    cpu.clear(seed_digits(hmask))
+  }
   // the Str hash's seed (decision 0545), before any map is built:
   // XO_HASH_SEED's digits (a run to reproduce, a profile), else the
   // system generator's

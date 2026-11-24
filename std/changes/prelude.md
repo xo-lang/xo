@@ -1,5 +1,17 @@
 # prelude changes
 
+## 2026-11-24: feature: XO_CPU_HW_MASK clears CPU feature bits for a run
+
+- Kind: feature (a test's switch; decision 0758 stage 5, task #713)
+- Commit: this push
+- Found by: the lead, after stage 5: the loops kept for a CPU without SSE4.2 or AVX2 had run on no machine at hand
+- Go reference: none (Go's GODEBUG=cpu.avx2=off is the same idea)
+- Test: std/native/llrt/cpu_test.xo "clear takes bits out of hw's word"; internal/arm64 TestLoopVecSameOutput on linux/amd64 with XO_CPU_HW_MASK=576
+
+`XO_CPU_HW_MASK=<digits>` clears those bits of `cpu.hw()`'s word at the runtime's start (`cpu.clear`), for the
+rest of the process: std's hardware paths (AES, CLMUL, SHA, CRC-32, FMA) take their software bodies, and on
+x86-64 the vector loops the compiler made for SSE4.2 or AVX2 run their baseline form. It never adds a bit.
+
 ## 2026-11-24: perf: x86-64 programs read the CPU's features once at start
 
 - Kind: perf (runtime start; decision 0758 stage 5, task #713)

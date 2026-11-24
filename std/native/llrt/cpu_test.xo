@@ -351,3 +351,14 @@ test "keccak_absorb is its body (the x86-64 kernel XORs the block as it copies t
     }
   }
 }
+
+test "clear takes bits out of hw's word for the rest of the process" {
+  let before = hw()
+  clear(HW_AVX2 | HW_CRC32C | HW_AES)
+  let after = hw()
+  expect(after & (HW_AVX2 | HW_CRC32C | HW_AES)) == 0
+  // the other bits stay, and the word stays known (not computed again)
+  expect(after) == before & ~(HW_AVX2 | HW_CRC32C | HW_AES)
+  clear(0)
+  expect(hw()) == after
+}

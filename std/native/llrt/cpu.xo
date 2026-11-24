@@ -225,6 +225,24 @@ fn detect() -> Int {
   }
 }
 
+/// What this CPU has, whatever hw()'s word says (clear's bits are still
+/// in it): for the test that XO_CPU_HW_MASK took something away.
+pub fn detected() -> Int {
+  if lowered() != 0 { detect() } else { 0 }
+}
+
+/// Clears bits of hw()'s word for the rest of the process: the code a
+/// CPU without them takes then runs on this one (XO_CPU_HW_MASK, read at
+/// the runtime's start, entry.xo; a test's way to the fallbacks: std's
+/// software paths, and the loops the compiler keeps for a CPU without
+/// SSE4.2 or AVX2, decision 0758 stage 5). The word stays known.
+pub fn clear(bits: Int) {
+  let _h = hw()
+  let p = rt.static_word(W_HW)
+  let k = rt.slot_load[Int](p, 0, 0)
+  rt.slot_store[Int](p, 0, (k & ~bits) | HW_KNOWN, 0)
+}
+
 /// Keccak-f[1600]'s 24 rounds on the 25 lanes at st (lane i at st + 8 i),
 /// with the round constants at rc (24 words): arm64's SHA3 extension
 /// (ssa a64keccak.xo), x86-64's general registers (ssa x86keccak.xo).

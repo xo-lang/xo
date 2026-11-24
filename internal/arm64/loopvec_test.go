@@ -84,9 +84,11 @@ func TestLoopVecSameOutput(t *testing.T) {
 				return b, bin
 			}
 			// run gives the exit code and stdout of bin with args
-			run := func(bin string, args []string) (int, string) {
+			run := func(bin string, args []string, env ...string) (int, string) {
 				t.Helper()
-				out, err := exec.Command(bin, args...).Output()
+				cmd := exec.Command(bin, args...)
+				cmd.Env = append(os.Environ(), env...)
+				out, err := cmd.Output()
 				var ee *exec.ExitError
 				if errors.As(err, &ee) {
 					return ee.ExitCode(), string(out)
@@ -101,6 +103,16 @@ func TestLoopVecSameOutput(t *testing.T) {
 			for _, a := range c.args {
 				offCode, offOut := run(off, a)
 				onCode, onOut := run(on, a)
+				if amd64 {
+					// stage 5's loops read cpu.hw's word: with SSE4.2 (512)
+					// and AVX2 (64) cleared at start the program runs what
+					// a CPU without them runs, the scalar min and max and
+					// the SSE2 reductions, and gives the same
+					mCode, mOut := run(on, a, "XO_CPU_HW_MASK=576")
+					if mCode != offCode || mOut != offOut {
+						t.Errorf("args %v: with XO_CPU_HW_MASK=576 exit %d printed\n%s\nwith the pass off exit %d\n%s", a, mCode, mOut, offCode, offOut)
+					}
+				}
 				if onCode != offCode || onOut != offOut {
 					t.Errorf("args %v: with vec_loops (the default) exit %d printed\n%s\nwithout it exit %d\n%s", a, onCode, onOut, offCode, offOut)
 				}

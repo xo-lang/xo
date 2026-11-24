@@ -582,6 +582,19 @@ Costs and how they are held:
   SSE2 loop as it landed). Still SSE only: a min or max (vpcmpgtq and
   vblendvpd), the checked sum, store loops, Bytes loops.
 
+- Stage 5's fallback loops, tested, 2026-11-24 (Xo Lang 1, task #713,
+  the lead's ask): the two stage 5 entries above say "Not run" of a
+  CPU without SSE4.2 or AVX2. `XO_CPU_HW_MASK=<digits>` now clears
+  bits of cpu.hw's word at the runtime's start (entry.xo, cpu.clear),
+  and TestLoopVecSameOutput runs every case on linux/amd64 once more
+  with 576 (SSE4.2 and AVX2 off): the scalar min and max and the SSE2
+  reductions give the pass-off output in all seven cases.
+  std/native/llrt/process_test.xo through cmd/xo TestCPUHwMask shows
+  the variable takes bits away that the CPU has. What stays untested
+  is only a CPU whose instructions are really absent (SIGILL if a
+  gated loop ran): the mask shows the gate's logic, and the gate reads
+  the same word.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std
