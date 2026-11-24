@@ -57,6 +57,18 @@ fn (g: Gen) str(max: Int) -> Str
 fn (g: Gen) pick[T](xs: List[T]) -> T
 /// What a property test's parameter of type T would be.
 fn (g: Gen) value[T]() -> T
+/// An answer the test's Go reference program checks (decision 0764 item
+/// 7): `xo test --fuzz --ref` sends kind and input to it and fails the
+/// case when its answer is not answer; plain `xo test` compares with
+/// the answers a corpus file stores (`want` lines). kind is a word (no
+/// space), answer one line; a fault otherwise.
+fn (g: Gen) expect(kind: Str, input: Bytes, answer: Str)
+
+/// Names the Go reference program of this property test:
+/// internal/goref/MODULE in the module's repository (decision 0764 item
+/// 7), which `xo test --fuzz --ref` builds and asks for the answers of
+/// the test's `g.expect` calls.
+fn reference(module: Str)
 
 /// Hostile values (decision 0764, ported from internal/hostile): the
 /// values that break parsers and arithmetic, each list drawn from with

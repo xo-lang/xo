@@ -1,0 +1,19 @@
+use std/testing
+
+// hibits counts the bytes of b at 0x80 or above but misses 0xff; the
+// reference program (internal/goref/hibits) counts them all
+fn hibits(b: Bytes) -> Int {
+  var n = 0
+  for i in 0..b.len() {
+    if b[i] >= 0x80 && b[i] != 0xff {
+      n += 1
+    }
+  }
+  n
+}
+
+test "ref hibits" for g: testing.Gen {
+  testing.reference("hibits")
+  let b = g.bytes(8)
+  g.expect("hibits", b, "${hibits(b)}")
+}

@@ -188,7 +188,15 @@ long, with hostile values, and keeps what fails.
   TestPropertyFuzz, every backend). Case seeds are seed * 1000003 + i,
   so a fuzz run does not repeat plain `xo test`'s cases. The test result
   cache keys on the corpus files (a new file reruns the tests) and never
-  stores a `--fuzz` run. `--ref` and `g.expect` are next.
+  stores a `--fuzz` run. `--ref` built 2026-11-23 (compiler/xo/testref.xo,
+  std/rt/testing_ref.go; cmd/xo TestPropertyRef, every backend), with
+  three differences from items 7 and 8: the reference is built once per
+  run with `go build` (not `go run` per batch); `testing.reference` is a
+  call in the test body (there is no `reference` block); and stored
+  `want` lines match an expect by kind and input, not by order. On the
+  native backends a passing case reports its choices up to its last
+  expect (no second choices line), so its `(N choices drawn)` counts
+  those.
 - **D (proof)** port adler32 (Go reference: `internal/goref/adler32`,
   hash/adler32) and deque (property: a List model). Report Go lines
   removed, Xo lines added, cases per second against the old harness on

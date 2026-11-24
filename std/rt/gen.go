@@ -29,6 +29,8 @@ type GenRand struct {
 	// late marks a case whose body draws too (a testing.Gen parameter):
 	// its choices are known only after the body ran (decision 0764).
 	late bool
+	// expects are the case's testing.Gen.expect calls (decision 0764)
+	expects []expectCall
 }
 
 // NewGenRand returns a generator seeded with seed.

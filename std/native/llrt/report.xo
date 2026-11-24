@@ -90,6 +90,16 @@ pub fn prop_late(g: Int) {
   not_smaller_exit(rec)
 }
 
+/// testing.Gen.expect (decision 0764 item 7): the choices the case drew
+/// so far, then line (`XO-PROP-EXPECT KIND HEX ANSWER`), which the
+/// harness compares with the reference's answer or a stored `want`.
+pub fn prop_expect(g: Int, line: Str) {
+  let rec = testworld.gen_choices(g)
+  var o = choices_line(rt.rs_with_cap(32 + 20 * rec.len() + line.len()), rec)
+  o = rt.rs_append(o, line)
+  testworld.write_real(o)
+}
+
 /// a < b as UInt64s.
 fn ult(a: Int, b: Int) -> Bool { (a ^ MIN_INT) < (b ^ MIN_INT) }
 

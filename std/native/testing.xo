@@ -14,6 +14,7 @@ use native/llrt/ctx
 use native/llrt/gen
 use native/llrt/glob
 use native/llrt/pool
+use native/llrt/report
 use native/llrt/tasks
 use native/llrt/testworld
 use native/llrt/userfs
@@ -86,6 +87,23 @@ fn (g: Gen) bytes(max: Int) -> Bytes {
 }
 
 fn (g: Gen) str(max: Int) -> Str { gen.str_max(g.h, max) }
+
+fn (g: Gen) expect(kind: Str, input: Bytes, answer: Str) {
+  if kind.is_empty() || kind.contains(" ") || kind.contains("\n") {
+    fault("testing.Gen.expect: kind \"${kind}\" is not a word")
+  }
+  if answer.contains("\n") {
+    fault("testing.Gen.expect: the answer is more than one line")
+  }
+  report.prop_expect(g.h, "XO-PROP-EXPECT ${kind} ${input.to_hex()} ${answer}\n")
+}
+
+fn reference(module: Str) {
+  if module.is_empty() || module.contains(" ") || module.contains("\n") || module.contains("..") {
+    fault("testing.reference: \"${module}\" is not a module name")
+  }
+  testworld.write_real("XO-PROP-REF ${module}\n")
+}
 
 fn (g: Gen) pick[T](xs: List[T]) -> T {
   if xs.is_empty() {

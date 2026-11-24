@@ -1,0 +1,289 @@
+// The Go reference half of `xo test --fuzz --ref` (decision 0764 items 7
+// and 8) for the native backends; std/rt/testing_ref.go does the same for
+// the Go backend. An expect is the `KIND HEX ANSWER` text of a case's
+// XO-PROP-EXPECT line (testing.Gen.expect).
+
+use github.com/xo-lang/xo/compiler/hostpath
+
+/// An expect's kind and input (`KIND HEX`): what the reference is asked.
+fn expect_key(e: Str) -> Str {
+  let f = e.split(" ")
+  if f.len() < 2 {
+    return e
+  }
+  "${f[0]} ${f[1]}"
+}
+
+/// An expect's answer: the text after its kind and input.
+fn expect_answer(e: Str) -> Str {
+  let f = e.split(" ")
+  if f.len() < 3 {
+    return ""
+  }
+  f[2..f.len()].join(" ")
+}
+
+/// std/rt's quoteAnswer (strconv.Quote) for one line of text: quotes,
+/// backslash, quote and the control bytes escaped.
+fn quote_answer(a: Str) -> Str {
+  var b = StrBuilder.new()
+  b.write("\"")
+  let bs = a.bytes()
+  for i in 0..bs.len() {
+    let c = bs[i]
+    if c == '"' {
+      b.write("\\\"")
+    } else if c == '\\' {
+      b.write("\\\\")
+    } else if c == '\t' {
+      b.write("\\t")
+    } else if c == '\r' {
+      b.write("\\r")
+    } else if c < 0x20 || c == 0x7f {
+      b.write("\\x${bs[i..i + 1].to_hex()}")
+    } else {
+      b.write(bs[i..i + 1].to_str() ?? "")
+    }
+  }
+  b.write("\"")
+  b.freeze()
+}
+
+/// std/rt's expectMismatch: the report of the first expect whose answer
+/// is not the one answers holds for its kind and input (one missing is
+/// not checked), "" when none differs. who names the other side.
+fn expect_mismatch(exps: List[Str], answers: Map[Str, Str], who: Str) -> Str {
+  for e in exps {
+    let k = expect_key(e)
+    if let Some(w) = answers.get(k) {
+      let a = expect_answer(e)
+      if w != a {
+        return "expect ${k}: Xo answered ${quote_answer(a)}, ${who} ${quote_answer(w)}\n"
+      }
+    }
+  }
+  ""
+}
+
+/// A corpus file's stored answers (its `want KIND HEX ANSWER` lines,
+/// without `want `) by kind and input.
+fn want_answers(wants: List[Str]) -> Map[Str, Str] {
+  var m: Map[Str, Str] = {}
+  for w in wants {
+    if w.split(" ").len() >= 2 {
+      m.put(expect_key(w), expect_answer(w))
+    }
+  }
+  m
+}
+
+/// The `want` lines of exps answered by answers.
+fn want_lines(exps: List[Str], answers: Map[Str, Str]) -> List[Str] {
+  var out: List[Str] = []
+  for e in exps {
+    let k = expect_key(e)
+    if let Some(a) = answers.get(k) {
+      out.push("want ${k} ${a}")
+    }
+  }
+  out
+}
+
+/// A built reference program (internal/goref/MODULE): its binary, or
+/// why there is none.
+struct GoRef {
+  module: Str = ""
+  bin: Str = ""
+  err: Str = ""
+  dir: Str = ""
+}
+
+/// std/rt's buildRef: internal/goref/module, found in the test's
+/// directory or one above it, built with `go build` into a new temporary
+/// directory (ref_done removes it).
+fn build_ref(os: Os, module: Str, from: Str) -> GoRef {
+  var r = GoRef{module: module}
+  var src = ""
+  var d = from
+  while true {
+    let cand = "${d}/internal/goref/${module}"
+    if (os.fs.stat(cand).ok() ?? None).map(fn(fi) { fi.is_dir }) ?? false {
+      src = cand
+      break
+    }
+    let up = dir_name(d)
+    if up == d || d == "/" || d == "." {
+      break
+    }
+    d = up
+  }
+  if src.is_empty() {
+    r.err = "the reference program internal/goref/${module} is in no directory from ${from} up"
+    return r
+  }
+  r.dir = "${hostpath.temp_dir(os.env)}/xo-goref-${os.rand.bytes(6).to_hex()}"
+  match os.fs.create_dir_all(r.dir) {
+    Ok(_) => {}
+    Err(e) => {
+      r.err = "the reference program's directory: ${e}"
+      return r
+    }
+  }
+  r.bin = "${r.dir}/goref-${module}"
+  match os.proc.cmd("go", ["build", "-o", r.bin, "."]).dir(src).merge_stderr().output() {
+    Ok(po) => {
+      if po.code != 0 {
+        r.err = "go build of ${src}: exit status ${po.code}\n${po.stdout.to_str() ?? ""}"
+      }
+    }
+    Err(e) => r.err = "go build of ${src}: ${e}"
+  }
+  r
+}
+
+/// Removes the reference's temporary directory.
+fn ref_done(os: Os, r: GoRef?) {
+  if let Some(g) = r {
+    if !g.dir.is_empty() {
+      os.fs.remove_all(g.dir).ignore_err("the reference program's directory")
+    }
+  }
+}
+
+/// std/rt's goRef.ask: exps sent to the reference program, one `ID KIND
+/// HEX` line each; its answers (its `ID ANSWER` lines) by kind and
+/// input, or why there are none.
+fn ref_ask(os: Os, r: GoRef, exps: List[Str]) -> Result[Map[Str, Str], Str] {
+  if !r.err.is_empty() {
+    return Err(r.err)
+  }
+  var keys: List[Str] = []
+  var input = StrBuilder.new()
+  for i in 0..exps.len() {
+    let k = expect_key(exps[i])
+    keys.push(k)
+    input.write("${i} ${k}\n")
+  }
+  let po = match os.proc.cmd(r.bin, []).stdin(input.freeze().bytes()).output() {
+    Ok(p) => p
+    Err(e) => return Err("the reference program ${r.module}: ${e}")
+  }
+  if po.code != 0 {
+    return Err("the reference program ${r.module}: exit status ${po.code}\n${po.stderr.to_str() ?? ""}")
+  }
+  var m: Map[Str, Str] = {}
+  for l in (po.stdout.to_str() ?? "").split("\n") {
+    if l.is_empty() {
+      continue
+    }
+    let f = l.split(" ")
+    let id = parse_u64(f[0]) ?? -1
+    if id < 0 || id >= keys.len() {
+      return Err("the reference program ${r.module} printed \"${l}\", not `ID ANSWER`")
+    }
+    m.put(keys[id], f[1..f.len()].join(" "))
+  }
+  for k in keys {
+    if !m.contains(k) {
+      return Err("the reference program ${r.module} gave no answer for ${k}")
+    }
+  }
+  Ok(m)
+}
+
+/// A shrink candidate's reference check: the mismatch of the case's
+/// expects with the reference's answers, "" when they agree or there is
+/// no reference.
+fn ref_check(os: Os, r: GoRef?, pc: PropCase) -> Str {
+  let g = match r {
+    Some(g) => g
+    None => return ""
+  }
+  if pc.expects.is_empty() {
+    return ""
+  }
+  match ref_ask(os, g, pc.expects) {
+    Ok(a) => expect_mismatch(pc.expects, a, "Go answered")
+    Err(_) => ""
+  }
+}
+
+/// The note a testing.Gen case's input ends with (std/rt's drawnNote):
+/// a passing case reports no second choices line (report.xo prop_late),
+/// so its count is of the choices up to its last expect.
+fn drawn_note(pc: PropCase) -> Str { "(${pc.choices.len()} choices drawn)\n" }
+
+/// Whether choices a are shortlex smaller than b: fewer, or the first
+/// that differs smaller (unsigned).
+fn shortlex_less(a: List[Int], b: List[Int]) -> Bool {
+  if a.len() != b.len() {
+    return a.len() < b.len()
+  }
+  for i in 0..a.len() {
+    if a[i] != b[i] {
+      return u64_less(a[i], b[i])
+    }
+  }
+  false
+}
+
+/// shrink's reference check of a candidate the test passed: the
+/// mismatch, or "" when it failed, agrees, or is not smaller than best
+/// (a passing case does not check that itself).
+fn shrink_ref(os: Os, rf: GoRef?, out: Outcome, pc: PropCase, best: List[Int]) -> Str {
+  if rf.is_none() || out.status == "fail" || pc.not_smaller || !shortlex_less(pc.choices, best) {
+    return ""
+  }
+  ref_check(os, rf, pc)
+}
+
+/// A passing case held for the reference: its number and report.
+struct HeldCase {
+  i: Int
+  pc: PropCase
+}
+
+/// Asks the reference rf about the expects of batch: the first case it
+/// answers otherwise, shrunk with the reference asked on each step and
+/// saved with Go's answers for its choices as `want` lines; None when
+/// every answer agrees.
+fn ref_flush(os: Os, bin: Str, limit: Duration, t: TestInfo, seed: Int, single: Bool, cw: List[Str], rf: GoRef?, batch: List[HeldCase]) -> Outcome? {
+  let r = match rf {
+    Some(g) => g
+    None => return None
+  }
+  var exps: List[Str] = []
+  for h in batch {
+    for e in h.pc.expects {
+      exps.push(e)
+    }
+  }
+  if exps.is_empty() {
+    return None
+  }
+  let answers = match ref_ask(os, r, exps) {
+    Ok(a) => a
+    Err(why) => return Some(Outcome{status: "fail", msg: "${why}\n"})
+  }
+  for h in batch {
+    let m = expect_mismatch(h.pc.expects, answers, "Go answered")
+    if m.is_empty() {
+      continue
+    }
+    let (s_in, s_out, steps, s_cs) = shrink(os, bin, limit, t, seed, h.pc.choices, single, cw, rf)
+    var f = if steps > 0 {
+      Outcome{status: "fail", msg: "property failed on case ${h.i + 1}; shrunk in ${steps} steps to\n${s_in}${s_out.msg}", logs: s_out.logs, input: s_in, choices: s_cs}
+    } else {
+      Outcome{status: "fail", msg: "property failed on case ${h.i + 1} with\n${h.pc.input}${drawn_note(h.pc)}${m}", input: h.pc.input, choices: h.pc.choices}
+    }
+    // the saved file stores Go's answers for its choices
+    let (_, rp) = run_test_env(os, bin, limit, t, seed, ["XO_PROP_REPLAY=${join_choices(f.choices)}"] + cw)
+    let wants = match ref_ask(os, r, rp.expects) {
+      Ok(a) => want_lines(rp.expects, a)
+      Err(_) => []
+    }
+    f.msg = "${f.msg.trim_suffix("\n")}\n${save_corpus(os, t, f.choices, wants)}\n"
+    return Some(f)
+  }
+  None
+}

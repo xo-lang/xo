@@ -282,6 +282,9 @@ fn build_go(os: Os, ctx: Ctx, o: Opts) ! {
       if topts.fuzztime > 0s {
         targs = targs + ["-fuzztime", "${topts.fuzztime}"]
       }
+      if topts.fuzz_ref {
+        targs.push("-ref")
+      }
     }
     if topts.timeout != 60s {
       targs = targs + ["-timeout", "${topts.timeout}"]

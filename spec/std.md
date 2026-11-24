@@ -3619,7 +3619,21 @@ fn (g: Gen) bytes(max: Int) -> Bytes        // up to max bytes
 fn (g: Gen) str(max: Int) -> Str            // up to max runes of the generated alphabet
 fn (g: Gen) pick[T](xs: List[T]) -> T       // a fault when xs is empty
 fn (g: Gen) value[T]() -> T                 // what a parameter of type T would be
+fn (g: Gen) expect(kind: Str, input: Bytes, answer: Str) // an answer the Go reference checks
+fn reference(module: Str)                   // names the test's Go reference program
 ```
+
+`g.expect(kind, input, answer)` records an answer for the test's Go
+reference program to check (decision 0764 items 7 and 8): kind is a word
+(no space), answer one line, a fault otherwise. `testing.reference("M")`
+names that program, `internal/goref/M` in the test's directory or one
+above it, a Go package main that reads `ID KIND HEX` lines and prints
+`ID ANSWER`. `xo test --fuzz --ref` builds it once, sends it the expects
+of each batch of 1,000 passing cases, and fails a case whose answer
+differs (shrunk with the reference asked on each step); the saved file
+stores Go's answers as `want KIND HEX ANSWER` lines, and plain `xo test`
+compares the replayed case's expects with them by kind and input, with
+no Go. Without `--ref` an expect is only recorded.
 
 Hostile values for parsers and arithmetic (ported from internal/hostile),
 drawn with `g.pick`:

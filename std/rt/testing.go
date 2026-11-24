@@ -108,6 +108,7 @@ func runTests(args []string, tables [][]TestCase) int {
 	fuzzing := fs.Bool("fuzzing", false, "fuzz the property tests -fuzz matches (decision 0764)")
 	fuzzPat := fs.String("fuzz", "", "with -fuzzing: the property tests to fuzz (all when empty)")
 	fuzztime := fs.Duration("fuzztime", 0, "with -fuzzing: each target's time (0: 1m, none with -cases)")
+	ref := fs.Bool("ref", false, "with -fuzzing: check testing.Gen.expect answers with the Go reference program")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -148,7 +149,7 @@ func runTests(args []string, tables [][]TestCase) int {
 				if budget <= 0 && n == 0 {
 					budget = time.Minute
 				}
-				out = runFuzz(tc, s, n, budget, *timeout, *verbose)
+				out = runFuzz(tc, s, n, budget, *timeout, *verbose, *ref)
 			case tc.Prop != nil && tc.Skip == "":
 				out = runProperty(tc, s, *cases, *timeout)
 			case tc.Skip != "" || tc.Fn == nil:
@@ -271,9 +272,16 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		c := tc
 		c.Fn = fn
 		out := runOneTest(c, seed, limit)
+		takePropRef()
+		if out.status != "fail" && len(cf.wants) > 0 {
+			// the stored answers of Go's reference (decision 0764 item 8)
+			if m := expectMismatch(g.expects, wantAnswers(cf.wants), "the corpus file stores"); m != "" {
+				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on %s with\n%s%s%s", cf.path, input, drawnNote(g), m)}
+			}
+		}
 		if out.status == "fail" {
 			input += drawnNote(g)
-			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit); steps > 0 {
+			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit, nil); steps > 0 {
 				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on %s; shrunk in %d steps to\n%s%s", cf.path, steps, sIn, sOut.msg)}
 			}
 			out.msg = fmt.Sprintf("property failed on %s with\n%s%s", cf.path, input, out.msg)
@@ -288,7 +296,7 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		out := runOneTest(c, seed, limit)
 		if out.status == "fail" {
 			input += drawnNote(g)
-			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit); steps > 0 {
+			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit, nil); steps > 0 {
 				recordRegression(tc, seed, sIn)
 				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", i+1, steps, sIn, sOut.msg)}
 			}
@@ -303,11 +311,77 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 // 4): the corpus first, then cases seed*1000003 + i for i from 0 until
 // budget (0: none) or cases cases (0: none); the first failure is shrunk
 // and saved as CorpusDir/<16 hex digits of the sha256 of its choices>,
-// compiler/xo/test.xo run_fuzz's file. With verbose a pass logs how many
-// cases ran.
-func runFuzz(tc TestCase, seed int64, cases int, budget, limit time.Duration, verbose bool) testOutcome {
+// compiler/xo/test.xo run_fuzz's file. With ref (`--ref`, item 8) the
+// testing.Gen.expect answers of each batch of 1,000 passing cases go to
+// the test's reference program, and a case it answers otherwise fails:
+// shrunk with the reference asked on each step, saved with its `want`
+// lines. With verbose a pass logs how many cases ran.
+func runFuzz(tc TestCase, seed int64, cases int, budget, limit time.Duration, verbose, ref bool) testOutcome {
 	if out := runProperty(tc, seed, 0, limit); out.status == "fail" {
 		return out
+	}
+	var r *goRef
+	refDir := ""
+	if ref {
+		var err error
+		if refDir, err = os.MkdirTemp("", "xo-goref-"); err != nil {
+			return testOutcome{status: "fail", msg: err.Error() + "\n"}
+		}
+		defer os.RemoveAll(refDir)
+	}
+	type held struct {
+		i     int
+		input string
+		g     *GenRand
+	}
+	var batch []held
+	// flush asks the reference about the batch: the first case it
+	// answers otherwise, reported
+	flush := func() (testOutcome, bool) {
+		defer func() { batch = batch[:0] }()
+		var calls []expectCall
+		for _, h := range batch {
+			calls = append(calls, h.g.expects...)
+		}
+		if len(calls) == 0 {
+			return testOutcome{}, false
+		}
+		answers, why := r.ask(calls)
+		if why != "" {
+			return testOutcome{status: "fail", msg: why + "\n"}, true
+		}
+		for _, h := range batch {
+			m := expectMismatch(h.g.expects, answers, "Go answered")
+			if m == "" {
+				continue
+			}
+			check := func(g *GenRand) string {
+				a, why := r.ask(g.expects)
+				if why != "" {
+					return ""
+				}
+				return expectMismatch(g.expects, a, "Go answered")
+			}
+			var out testOutcome
+			cs := h.g.rec
+			if sIn, sOut, steps, best := shrinkProperty(tc, h.g, seed, limit, check); steps > 0 {
+				out = testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", h.i+1, steps, sIn, sOut.msg)}
+				cs = best
+			} else {
+				out = testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d with\n%s%s%s", h.i+1, h.input, drawnNote(h.g), m)}
+			}
+			// the saved file stores Go's answers for its choices
+			g := replayGen(cs, false)
+			_, fn := tc.Prop(g)
+			c := tc
+			c.Fn = fn
+			runOneTest(c, seed, limit)
+			takePropRef()
+			a, _ := r.ask(g.expects)
+			out.msg = strings.TrimSuffix(out.msg, "\n") + "\n" + saveCorpus(tc.Name, cs, wantLines(g.expects, a)) + "\n"
+			return out, true
+		}
+		return testOutcome{}, false
 	}
 	start := time.Now()
 	i := 0
@@ -317,19 +391,39 @@ func runFuzz(tc TestCase, seed int64, cases int, budget, limit time.Duration, ve
 		c := tc
 		c.Fn = fn
 		out := runOneTest(c, seed, limit)
+		module := takePropRef()
 		if out.status != "fail" {
+			if ref && len(g.expects) > 0 {
+				if r == nil {
+					if module == "" {
+						return testOutcome{status: "fail", msg: "--ref: the test calls testing.Gen.expect but names no reference program (testing.reference)\n"}
+					}
+					r = buildRef(module, refDir)
+				}
+				batch = append(batch, held{i: i, input: input, g: g})
+				if len(batch) >= 1000 {
+					if o, bad := flush(); bad {
+						return o
+					}
+				}
+			}
 			continue
 		}
 		input += drawnNote(g)
 		cs := g.rec
-		if sIn, sOut, steps, best := shrinkProperty(tc, g, seed, limit); steps > 0 {
+		if sIn, sOut, steps, best := shrinkProperty(tc, g, seed, limit, nil); steps > 0 {
 			out = testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", i+1, steps, sIn, sOut.msg)}
 			cs = best
 		} else {
 			out.msg = fmt.Sprintf("property failed on case %d with\n%s%s", i+1, input, out.msg)
 		}
-		out.msg = strings.TrimSuffix(out.msg, "\n") + "\n" + saveCorpus(tc.Name, cs) + "\n"
+		out.msg = strings.TrimSuffix(out.msg, "\n") + "\n" + saveCorpus(tc.Name, cs, nil) + "\n"
 		return out
+	}
+	if len(batch) > 0 {
+		if o, bad := flush(); bad {
+			return o
+		}
 	}
 	d := time.Since(start)
 	out := testOutcome{status: "pass"}
@@ -342,7 +436,9 @@ func runFuzz(tc TestCase, seed int64, cases int, budget, limit time.Duration, ve
 
 // saveCorpus writes choices cs as a corpus file of the test named name:
 // what a failure's report says about it.
-func saveCorpus(name string, cs []uint64) string {
+//
+// wants are `want` lines stored after the choices (--ref).
+func saveCorpus(name string, cs []uint64, wants []string) string {
 	parts := make([]string, len(cs))
 	for i, c := range cs {
 		parts[i] = strconv.FormatUint(c, 10)
@@ -354,7 +450,11 @@ func saveCorpus(name string, cs []uint64) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "the input could not be saved: " + err.Error()
 	}
-	if err := os.WriteFile(rel, []byte("xo fuzz v1\n"+text+"\n"), 0o644); err != nil {
+	body := "xo fuzz v1\n" + text + "\n"
+	for _, w := range wants {
+		body += w + "\n"
+	}
+	if err := os.WriteFile(rel, []byte(body), 0o644); err != nil {
 		return "the input could not be saved to " + rel + ": " + err.Error()
 	}
 	return "saved to " + rel + ": plain `xo test` replays it"
@@ -383,7 +483,9 @@ func CorpusDir(name string) string {
 type corpusFile struct {
 	path    string
 	choices []uint64
-	err     string
+	// wants are the stored answers (`want KIND HEX ANSWER`, without want)
+	wants []string
+	err   string
 }
 
 // corpusFiles reads the corpus of the property test named name from the
@@ -410,35 +512,38 @@ func corpusFiles(name string) []corpusFile {
 			out = append(out, corpusFile{path: p, err: fmt.Sprintf("corpus file %s: %v", p, err)})
 			continue
 		}
-		cs, why := parseCorpus(string(b))
+		cs, wants, why := parseCorpus(string(b))
 		if why != "" {
 			why = fmt.Sprintf("corpus file %s: %s", p, why)
 		}
-		out = append(out, corpusFile{path: p, choices: cs, err: why})
+		out = append(out, corpusFile{path: p, choices: cs, wants: wants, err: why})
 	}
 	return out
 }
 
-// parseCorpus is a corpus file's choices, or why it is not one.
-func parseCorpus(text string) ([]uint64, string) {
+// parseCorpus is a corpus file's choices and stored answers, or why it
+// is not one.
+func parseCorpus(text string) ([]uint64, []string, string) {
 	lines := strings.Split(text, "\n")
 	if strings.TrimSpace(lines[0]) != "xo fuzz v1" {
-		return nil, "the first line is not `xo fuzz v1`"
+		return nil, nil, "the first line is not `xo fuzz v1`"
 	}
 	cs := []uint64{}
+	var wants []string
 	for _, l := range lines[1:] {
 		if strings.HasPrefix(l, "want ") {
+			wants = append(wants, strings.TrimSuffix(strings.TrimPrefix(l, "want "), "\r"))
 			continue
 		}
 		for _, f := range strings.FieldsFunc(l, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' }) {
 			v, err := strconv.ParseUint(f, 10, 64)
 			if err != nil {
-				return nil, fmt.Sprintf("%q is not a choice (a decimal uint64)", f)
+				return nil, nil, fmt.Sprintf("%q is not a choice (a decimal uint64)", f)
 			}
 			cs = append(cs, v)
 		}
 	}
-	return cs, ""
+	return cs, wants, ""
 }
 
 // drawnNote is a testing.Gen case's count of choices, the input its
@@ -468,7 +573,10 @@ func shortlexLess(a, b []uint64) bool {
 // shrinkProperty edits the recorded choices of a failing case (deleting
 // runs, zeroing, halving, decrementing) and keeps every edit after which
 // the test still fails. It returns the smallest failing input found.
-func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Duration) (string, testOutcome, int, []uint64) {
+//
+// check, when not nil, also fails a candidate the test passes (the
+// reference's answers, decision 0764): its report, "" when it agrees.
+func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Duration, check func(*GenRand) string) (string, testOutcome, int, []uint64) {
 	best := append([]uint64{}, failing.rec...)
 	var bestIn string
 	var bestOut testOutcome
@@ -487,7 +595,14 @@ func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Durati
 		}
 		out := runOneTest(c, seed, limit)
 		if out.status != "fail" {
-			return false
+			if check == nil {
+				return false
+			}
+			m := check(g)
+			if m == "" {
+				return false
+			}
+			out = testOutcome{status: "fail", msg: m}
 		}
 		// a testing.Gen body drew after the check above: its whole
 		// choices must still be smaller (decision 0764)

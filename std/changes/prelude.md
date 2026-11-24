@@ -1,5 +1,15 @@
 # prelude changes
 
+## 2026-11-23: feature: the native report of a testing.Gen property test's choices
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0764 stage A (task #816)
+- Go reference: none (std/rt testing_gen.go, the Go backend's)
+- Change: llrt_prop_report_gen hands a failing or faulting testing.Gen case's choices line to std/native/llrt/report.xo prop_report_gen, so native xo test reports '(N choices drawn)' as the Go backend does; std/changes/testing.md has the user facing entry
+- Measured: no speed claim
+- Test: cmd/xo TestPropertyGen (arm64 and LLVM)
+
 ## 2026-11-23: feature: native crash bundles for an error or fault from main
 
 - Kind: feature
