@@ -22,6 +22,10 @@ import (
 // and raw functions extern (host 2, 2026-11-23). Both binaries run the
 // row's cut_prefix case alike.
 func TestSepInlineAfterDefaultBuild(t *testing.T) {
+	// a whole program tier builds no separate std halves to inline from:
+	// the phase counters the test reads are not printed (it failed there,
+	// sep.mark_left -1, in the arm64 suite of task #713's gate)
+	skipWholeTier(t)
 	t.Parallel()
 	if !native() {
 		t.Skip("the host is not arm64")
