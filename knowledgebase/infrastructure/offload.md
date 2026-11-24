@@ -120,7 +120,19 @@ before. The Mac keeps `short`, `arm64`, `llvm`, `cmd` and `corpora-all`
   free space fell by 1 GB (OFF_PRUNE_DRY_MB) since, and only files it
   removed count toward a pass's goal
   (gotchas/offload-prune-unreachable-target-walks-every-job.md). Since
-  2026-11-23 (#809) no pass removes a file of a cache entry
+  2026-11-24 (#845) every walk, before the dry check and however much is
+  free, first removes this user's /work/gate* trees and /work/ab*.out
+  outputs nothing wrote into for 2 days (OFF_PRUNE_STALE_MIN) that no
+  process works in, and /tmp/xo-* and /tmp/go-build* nothing wrote into
+  for a day (OFF_PRUNE_STALE_TMP_MIN); mtimes only. offload.sh writes each
+  job's OFFLOAD-FREE-MB to `$LEAD/locks/hostfree/ENV` (gates too), and an
+  offload-gate.sh lease carries `-disk=OFFGATE_MIN_FREE_GB` (12): heavyd
+  skips a lane whose host's record is under it and at most 60 minutes old
+  (HEAVYD_DISK_FRESH_MIN), and the lease's why names the host's free
+  space (scripts/lead/heavyd/disk.go, TestDiskSkipsShortHost).
+  `offload.sh --has-free GB` compares megabytes
+  (gotchas/df-bg-rounds-up-free-space.md). Last verified: 2026-11-24.
+  Since 2026-11-23 (#809) no pass removes a file of a cache entry
   (`~/.cache/xo/NAME/ENTRY`, `~/.cache/NAME/ENTRY`) a running process
   works in or holds open, nor of a build entry where anything changed
   within the floor, and every removed path is logged as `TIME PASS PATH`
