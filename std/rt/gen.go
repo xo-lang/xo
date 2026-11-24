@@ -26,6 +26,14 @@ type GenRand struct {
 	rec    []uint64
 	replay []uint64
 	pos    int
+	// limit is the draws a replay may make: past its recording every
+	// draw is 0, so a generator loop that needs a nonzero draw to end
+	// would run on and record forever (task #848). replayGen allows
+	// replayPast more; shrinking allows the best's length (a case
+	// drawing more is not smaller).
+	limit int
+	// over marks a replay that drew past limit
+	over bool
 	// late marks a case whose body draws too (a testing.Gen parameter):
 	// its choices are known only after the body ran (decision 0764).
 	late bool
@@ -38,9 +46,15 @@ func NewGenRand(seed uint64) *GenRand {
 	return &GenRand{r: rand.New(rand.NewPCG(seed, seed^0x2545f4914f6cdd1d))}
 }
 
+// replayPast is the draws a replay may make past its recording.
+const replayPast = 65536
+
+// genOver ends a replay that drew all its limit (GenRand.limit).
+type genOver struct{ past int }
+
 // replayGen returns a generator that makes the given choices (then zeros).
 func replayGen(choices []uint64, small bool) *GenRand {
-	return &GenRand{replay: append([]uint64{}, choices...), Small: small}
+	return &GenRand{replay: append([]uint64{}, choices...), Small: small, limit: len(choices) + replayPast}
 }
 
 // draw returns a choice in [0, n), or any 64 bit value when n is 0.
@@ -48,6 +62,14 @@ func (g *GenRand) draw(n uint64) uint64 {
 	var v uint64
 	switch {
 	case g.replay != nil:
+		if g.pos >= g.limit {
+			g.over = true
+			past := g.limit - len(g.replay)
+			if past > 0 {
+				panic(&expectFail{msg: fmt.Sprintf("property case replay drew %d choices past its recording, each 0: a generator loop must end when every draw is its low bound (task #848)\n", past)})
+			}
+			panic(genOver{past})
+		}
 		if g.pos < len(g.replay) {
 			v = g.replay[g.pos]
 		}

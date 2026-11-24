@@ -3607,7 +3607,12 @@ A property test parameter of type `testing.Gen` is the case's generator
 itself (decision 0764): the body builds its input by hand and every draw
 is one of the case's recorded choices, so it replays, shrinks and is
 reported (`g = testing.Gen`, then `(N choices drawn)`) like a generated
-value. Each draw shrinks toward its first value.
+value. Each draw shrinks toward its first value. A replay draws its
+recorded choices, then the first value of each draw: while shrinking, a
+case that draws more than the smallest failing case so far is not smaller
+and stops there; a saved case replayed with 65,536 draws past its
+choices fails (a loop that ends only on a draw above the first value
+would not end, task #848).
 
 ```
 struct Gen {}

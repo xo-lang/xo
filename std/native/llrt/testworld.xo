@@ -711,7 +711,11 @@ const G_REPLAYING = 72
 const G_RECORDS = 80
 /// small numbers only (contract fuzzing, std/rt's GenRand.Small)
 const G_SMALL = 88
-const G_SIZE = 96
+/// the draws a replay may make (gen_prop): past them it ends (gen_over)
+const G_LIMIT = 96
+const G_SIZE = 104
+/// the draws a replay with no best so far may make past its recording
+const REPLAY_PAST = 65536
 
 fn gen_alloc() -> Int {
   let g = rt.heap_large(G_SIZE)
@@ -774,6 +778,15 @@ pub fn gen_prop() -> Int {
     rt.mem_store(g, G_REPLAY, p, 8)
     rt.mem_store(g, G_NREPLAY, n, 8)
     rt.mem_store(g, G_REPLAYING, 1, 8)
+    // past the recording every draw is 0, so a generator loop that needs
+    // a nonzero draw to end would run on and record forever (task #848):
+    // while shrinking a case drawing more than the best is not smaller,
+    // else REPLAY_PAST draws past the recording fail the case
+    let lim = match env_var(V_BEST) {
+      Some(b) => choices(b).len()
+      None => n + REPLAY_PAST
+    }
+    rt.mem_store(g, G_LIMIT, lim, 8)
     return g
   }
   var seed = 0
@@ -811,6 +824,9 @@ pub fn gen_draw(g: Int, n: Int) -> Int {
   var v = 0
   if rt.mem_load(g, G_REPLAYING, 8) != 0 {
     let pos = rt.mem_load(g, G_POS, 8)
+    if pos >= rt.mem_load(g, G_LIMIT, 8) {
+      gen_over(g)
+    }
     if pos < rt.mem_load(g, G_NREPLAY, 8) {
       v = rt.mem_load(rt.mem_load(g, G_REPLAY, 8), 8 * pos, 8)
     }
@@ -834,6 +850,19 @@ pub fn gen_draw(g: Int, n: Int) -> Int {
   rt.mem_store(rt.mem_load(r, 0, 8), k.wrapping_shl(3), v, 8)
   rt.mem_store(r, 8, k.wrapping_add(1), 8)
   v
+}
+
+/// Ends a replay of generator g that drew all G_LIMIT draws: while
+/// shrinking the case is not smaller than the best (exit 3, as
+/// report.xo's not_smaller_exit; a serving binary does not survive it
+/// and the harness runs the case alone), else it fails.
+fn gen_over(g: Int) {
+  if let Some(_b) = env_var(V_BEST) {
+    write_real("XO-PROP-NOT-SMALLER\n")
+    quit(3)
+  }
+  let past = rt.mem_load(g, G_LIMIT, 8) - rt.mem_load(g, G_NREPLAY, 8)
+  fail("property case replay drew ${past} choices past its recording, each 0: a generator loop must end when every draw is its low bound (task #848)")
 }
 
 /// GenRand.Intn: a choice in [0, n), no choice for n <= 1.

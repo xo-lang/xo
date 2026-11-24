@@ -1,0 +1,11 @@
+fn main() {}
+
+// a loop that ends only on a nonzero draw: shrinking replays the draws
+// past a candidate's choices as 0, so a replay must stop (task #848)
+test "gen loop needs a nonzero draw" for g: testing.Gen {
+  var n = 0
+  while n < 5 {
+    n += g.int_in(0, 3)
+  }
+  expect(n) < 5
+}

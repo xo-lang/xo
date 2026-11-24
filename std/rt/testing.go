@@ -574,6 +574,21 @@ func shortlexLess(a, b []uint64) bool {
 	return false
 }
 
+// propOrOver makes the case of g's choices: false when g drew past its
+// limit (a shrinking replay not smaller than the best, task #848).
+func propOrOver(tc TestCase, g *GenRand) (input string, fn func(*Task, Testing_TestOs) Result[Unit, IError], ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, over := r.(genOver); !over {
+				panic(r)
+			}
+			ok = false
+		}
+	}()
+	input, fn = tc.Prop(g)
+	return input, fn, true
+}
+
 // shrinkProperty edits the recorded choices of a failing case (deleting
 // runs, zeroing, halving, decrementing) and keeps every edit after which
 // the test still fails. It returns the smallest failing input found.
@@ -591,13 +606,22 @@ func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Durati
 		}
 		budget--
 		g := replayGen(cand, failing.Small)
-		input, fn := tc.Prop(g)
+		// a case drawing more than the best is not smaller (task #848)
+		g.limit = len(best)
+		input, fn, ok := propOrOver(tc, g)
+		if !ok {
+			return false
+		}
 		c := tc
 		c.Fn = fn
 		if !shortlexLess(g.rec, best) {
 			return false
 		}
 		out := runOneTest(c, seed, limit)
+		if g.over {
+			// the body drew past the best's length: not smaller
+			return false
+		}
 		if out.status != "fail" {
 			if check == nil {
 				return false
