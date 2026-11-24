@@ -301,3 +301,7 @@ s370: GU=3, xqmm64hag: xqmm64ha (two experts' W tiles a step) with xqmm64hg's ge
 ## Correction to s367 (2026-11-24)
 
 s367's mlxexpert.py spreads 20,480 picks evenly at random over the 128 experts; the read's real routing is uneven, and mlxexp.py (s34x) runs gather_qmm on the read's own counts: 107.2 ms a batch nat, 101.2 rep. Set against that, xo's expert products (108.1 ms nat at s363, plus about 2.5 ms of geglub) are level with mlx, not 0.73 of its time; the s368 split (down far faster, gate and up level) was likewise against the even spread.
+
+## s371: Xo against mlx-lm, back to back (2026-11-24)
+
+The 8000 read as s297, Xo built at 6c03b091bc (today's defaults) and mlx-lm bfloat16 (~/xo-ai/mlx26nat.py, its second pass), alternating, 3 rounds, load average 6.7 to 9.6. Xo nat 952, 953, 958 ms, rep 926, 930, 931; then 40 tokens at 164.7 to 169.3 tok/s. mlx-lm nat 1086, 1088, 1099 ms, rep 1078, 1077, 1091 (first pass 1206 to 1250); then 118.4 to 133.6 tok/s; peak 16.1 GB. Xo's read takes 0.87 of mlx-lm's time on natural text (953 against 1088, the medians) and 0.86 on repeated ids (930 against 1078); generation is about 1.3 times mlx-lm's rate.
