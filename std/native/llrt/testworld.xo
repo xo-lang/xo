@@ -412,8 +412,9 @@ pub fn set_serve(a: Int) {
 pub fn serving() -> Bool { rt.mem_load(st(), S_SERVE, 8) != 0 }
 
 /// The next run a serving binary reads: a line `index/seed`, then
-/// optionally `/r=c1,c2,...` (XO_PROP_REPLAY) and `/b=c1,c2,...`
-/// (XO_PROP_BEST), each set even when empty; the run's state is reset as
+/// optionally `/r=c1,c2,...` (XO_PROP_REPLAY), `/b=c1,c2,...`
+/// (XO_PROP_BEST), each set even when empty, and `/s=N` (XO_PROP_SEED: a
+/// generated case, `xo test --fuzz`, decision 0764); the run's state is reset as
 /// reset_test does and its variables set. The index, or -1 at the end of
 /// input (or an empty line).
 pub fn serve_next() -> Int {
@@ -425,6 +426,7 @@ pub fn serve_next() -> Int {
   reset_test(first_number(f[1]), false, 0)
   setenv(V_REPLAY, 0, -1)
   setenv(V_BEST, 0, -1)
+  setenv(V_PROP_SEED, 0, -1)
   for x in f[2..f.len()] {
     let v = raw.str_slice(x, 2, x.len())
     if x.starts_with("r=") {
@@ -432,6 +434,9 @@ pub fn serve_next() -> Int {
       raw.alive_str(v)
     } else if x.starts_with("b=") {
       setenv(V_BEST, raw.data(v), v.len())
+      raw.alive_str(v)
+    } else if x.starts_with("s=") {
+      setenv(V_PROP_SEED, raw.data(v), v.len())
       raw.alive_str(v)
     }
   }

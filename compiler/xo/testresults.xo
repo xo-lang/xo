@@ -19,8 +19,8 @@ type Printed = List[(Bool, Str)]
 /// run is not cacheable. since > 0 (a build that just stored the entry)
 /// takes the entry only when it was written since then, so a store that
 /// did not happen never pairs this binary with older inputs.
-fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std: Str, since: Int) -> Str {
-  if run_key.is_empty() || o.real || (!std_module.is_empty() && !std_module_fake_only(os, std, std_module)) || o.count == 1 || (os.env.get("XO_TEST_CACHE") ?? "") == "off" || !o.profile.is_empty() || !o.trace.is_empty() || !o.only.is_empty() {
+fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std: Str, since: Int, tests: List[TestInfo]) -> Str {
+  if run_key.is_empty() || o.real || (!std_module.is_empty() && !std_module_fake_only(os, std, std_module)) || o.count == 1 || o.fuzz || (os.env.get("XO_TEST_CACHE") ?? "") == "off" || !o.profile.is_empty() || !o.trace.is_empty() || !o.only.is_empty() {
     return ""
   }
   let m = "${run_entry(ctx, run_key)}.m"
@@ -37,6 +37,18 @@ fn result_key(os: Os, ctx: Ctx, run_key: Str, o: TestOpts, std_module: Str, std:
   var k = new_key("testresult v2")
   k.str(run_key)
   k.data(inputs)
+  // the corpus files the property tests replay (decision 0764): data,
+  // not sources, so the run cache entry does not record them
+  for t in tests {
+    if !t.prop {
+      continue
+    }
+    let dir = "${t.dir}/${corpus_dir(t.name)}"
+    for e in os.fs.read_dir(dir).ok() ?? [] {
+      k.str(e.name)
+      k.data(os.fs.read("${dir}/${e.name}").ok() ?? b"")
+    }
+  }
   k.str("run=${o.run} seed=${o.seed} explore=${o.explore} cases=${o.cases} timeout=${o.timeout.millis()} v=${o.verbose} json=${o.json} fail_empty=${o.fail_empty}")
   k.sum()
 }

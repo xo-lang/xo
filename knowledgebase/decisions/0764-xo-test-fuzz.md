@@ -182,7 +182,13 @@ long, with hostile values, and keeps what fails.
   TestPropertyCorpus, every backend). `want` lines are read and skipped:
   comparing them needs `g.expect`, which lands with stage C's `--ref`.
 - **C** `--fuzz` with the serving loop, saving, `--fuzztime`, and `--ref`
-  with item 7's protocol.
+  with item 7's protocol. `--fuzz` built 2026-11-23 (compiler/xo/test.xo
+  run_fuzz and save_corpus; testworld.serve_next's `s=N` field sets a
+  case's seed; std/rt/testing.go runFuzz for the Go backend; cmd/xo
+  TestPropertyFuzz, every backend). Case seeds are seed * 1000003 + i,
+  so a fuzz run does not repeat plain `xo test`'s cases. The test result
+  cache keys on the corpus files (a new file reruns the tests) and never
+  stores a `--fuzz` run. `--ref` and `g.expect` are next.
 - **D (proof)** port adler32 (Go reference: `internal/goref/adler32`,
   hash/adler32) and deque (property: a List model). Report Go lines
   removed, Xo lines added, cases per second against the old harness on

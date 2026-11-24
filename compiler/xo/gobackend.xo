@@ -277,6 +277,12 @@ fn build_go(os: Os, ctx: Ctx, o: Opts) ! {
     if topts.cases > 0 {
       targs = targs + ["-cases", "${topts.cases}"]
     }
+    if topts.fuzz {
+      targs = targs + ["-fuzzing", "-fuzz", topts.fuzz_pat]
+      if topts.fuzztime > 0s {
+        targs = targs + ["-fuzztime", "${topts.fuzztime}"]
+      }
+    }
     if topts.timeout != 60s {
       targs = targs + ["-timeout", "${topts.timeout}"]
     }

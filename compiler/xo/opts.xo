@@ -198,11 +198,11 @@ struct Opts {
 /// so on Windows `xo test --since C:\x` kept the `\` and selected every
 /// test (cmd/xo TestXoTestSince on the winarm VM, task #605, 2026-11-21).
 fn takes_next_arg(vals: List[Str], flag: Str) -> Bool {
-  vals.contains(flag) && flag != "since"
+  vals.contains(flag) && flag != "since" && flag != "fuzz"
 }
 
 fn value_flags() -> List[Str] {
-  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "std", "wd", "cc", "asm", "go-tree", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since"]
+  ["o", "fn", "trace", "targets", "target", "backend", "tzdata", "layout", "stamp", "versioninfo", "icon", "manifest", "entitlement", "seed", "explore", "record", "run", "cases", "count", "timeout", "std", "wd", "cc", "asm", "go-tree", "workspace", "as", "ld", "lib", "profile", "check", "std-module", "grace", "opt", "since", "fuzz", "fuzztime"]
 }
 
 /// The boolean flags.
@@ -214,7 +214,7 @@ fn bool_flags() -> List[Str] {
 /// build, run, and test print `xo`'s usage (compiler/cli/cmdhelp), which
 /// leaves out xo1's own flags.
 fn usage_line() -> Str {
-  "usage: xo1 build|run|test|asm|keys [flags] [dir ...] (run: [dir] [--] [args]); flags: --std=DIR --wd=DIR --cc=CC --tzdata=embedded|system --targets=OS/ARCH,... --fn=NAME (asm: that function only) --backend=native|arm64|amd64|llvm|go|wasm --go-tree=DIR --as=cc|macho --ld=cc|macho --lib=shared|static -o OUT --asm=PATH --json --ci --release --error-args=false --profile-support --stamp NAME=VALUE --versioninfo=FILE.json --icon=FILE.ico --manifest=FILE --entitlement=KEY --no-mono --no-arenas --no-preempt --no-gc --holes --race --profile=cpu|heap|cpu,heap --check=free,guard,leak|all --seed=N --explore=N --record=FILE --run=SUB --cases=N --timeout=D --real --std-module=MODULE -v --phase-times"
+  "usage: xo1 build|run|test|asm|keys [flags] [dir ...] (run: [dir] [--] [args]); flags: --std=DIR --wd=DIR --cc=CC --tzdata=embedded|system --targets=OS/ARCH,... --fn=NAME (asm: that function only) --backend=native|arm64|amd64|llvm|go|wasm --go-tree=DIR --as=cc|macho --ld=cc|macho --lib=shared|static -o OUT --asm=PATH --json --ci --release --error-args=false --profile-support --stamp NAME=VALUE --versioninfo=FILE.json --icon=FILE.ico --manifest=FILE --entitlement=KEY --no-mono --no-arenas --no-preempt --no-gc --holes --race --profile=cpu|heap|cpu,heap --check=free,guard,leak|all --seed=N --explore=N --record=FILE --run=SUB --cases=N --fuzz[=PATTERN] --fuzztime=D --timeout=D --real --std-module=MODULE -v --phase-times"
 }
 
 /// usage prints why and the usage of the command cmd on standard error
@@ -537,6 +537,9 @@ fn parse_args(os: Os, args: List[Str]) -> Opts {
     if name == "since" && !has_value {
       // a bare --since (decision 0701): the merge base with origin/main
       o.since = "@merge-base"
+    } else if name == "fuzz" && !has_value {
+      // a bare --fuzz (decision 0764): every property test
+      o.topts.fuzz = true
     } else if vals.contains(name) {
       if !has_value {
         if i + 1 >= args.len() {
@@ -708,6 +711,14 @@ fn set_value(os: Os, var o: Opts, name: Str, v: Str) {
     o.topts.explore = o.explore
   } else if name == "cases" {
     o.topts.cases = int_flag(os, o.cmd, name, v)
+  } else if name == "fuzz" {
+    o.topts.fuzz = true
+    o.topts.fuzz_pat = v
+  } else if name == "fuzztime" {
+    o.topts.fuzztime = match Duration.parse(v) {
+      Ok(d) => d
+      Err(_) => usage(os, o.cmd, "invalid value \"${v}\" for flag -${name}: parse error")
+    }
   } else if name == "count" {
     o.topts.count = int_flag(os, o.cmd, name, v)
   } else if name == "timeout" {

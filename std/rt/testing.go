@@ -1,6 +1,8 @@
 package rt
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -103,9 +105,14 @@ func runTests(args []string, tables [][]TestCase) int {
 	timeout := fs.Duration("timeout", 60*time.Second, "real time limit per test (0: none)")
 	real := fs.Bool("real", false, "give tests that declare `uses` real capabilities")
 	cases := fs.Int("cases", 100, "cases per property test")
+	fuzzing := fs.Bool("fuzzing", false, "fuzz the property tests -fuzz matches (decision 0764)")
+	fuzzPat := fs.String("fuzz", "", "with -fuzzing: the property tests to fuzz (all when empty)")
+	fuzztime := fs.Duration("fuzztime", 0, "with -fuzzing: each target's time (0: 1m, none with -cases)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	casesSet := false
+	fs.Visit(func(f *flag.Flag) { casesSet = casesSet || f.Name == "cases" })
 	pass, fail, skip := 0, 0, 0
 	cpass, cfail, cskip := 0, 0, 0
 	// the skips by reason, named in the summary line without -v (decision
@@ -115,6 +122,9 @@ func runTests(args []string, tables [][]TestCase) int {
 	for _, table := range tables {
 		for _, tc := range table {
 			if *run != "" && !runMatches(*run, tc.Name) {
+				continue
+			}
+			if *fuzzing && (tc.Prop == nil || tc.Skip != "" || len(tc.Uses) > 0 || (*fuzzPat != "" && !runMatches(*fuzzPat, tc.Name))) {
 				continue
 			}
 			if tc.Dir != "" {
@@ -129,6 +139,16 @@ func runTests(args []string, tables [][]TestCase) int {
 			}
 			var out testOutcome
 			switch {
+			case tc.Prop != nil && tc.Skip == "" && *fuzzing:
+				n := 0
+				if casesSet {
+					n = *cases
+				}
+				budget := *fuzztime
+				if budget <= 0 && n == 0 {
+					budget = time.Minute
+				}
+				out = runFuzz(tc, s, n, budget, *timeout, *verbose)
 			case tc.Prop != nil && tc.Skip == "":
 				out = runProperty(tc, s, *cases, *timeout)
 			case tc.Skip != "" || tc.Fn == nil:
@@ -253,7 +273,7 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		out := runOneTest(c, seed, limit)
 		if out.status == "fail" {
 			input += drawnNote(g)
-			if sIn, sOut, steps := shrinkProperty(tc, g, seed, limit); steps > 0 {
+			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit); steps > 0 {
 				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on %s; shrunk in %d steps to\n%s%s", cf.path, steps, sIn, sOut.msg)}
 			}
 			out.msg = fmt.Sprintf("property failed on %s with\n%s%s", cf.path, input, out.msg)
@@ -268,7 +288,7 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		out := runOneTest(c, seed, limit)
 		if out.status == "fail" {
 			input += drawnNote(g)
-			if sIn, sOut, steps := shrinkProperty(tc, g, seed, limit); steps > 0 {
+			if sIn, sOut, steps, _ := shrinkProperty(tc, g, seed, limit); steps > 0 {
 				recordRegression(tc, seed, sIn)
 				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", i+1, steps, sIn, sOut.msg)}
 			}
@@ -277,6 +297,67 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		}
 	}
 	return testOutcome{status: "pass"}
+}
+
+// runFuzz is `xo test --fuzz` of property test tc (decision 0764 item
+// 4): the corpus first, then cases seed*1000003 + i for i from 0 until
+// budget (0: none) or cases cases (0: none); the first failure is shrunk
+// and saved as CorpusDir/<16 hex digits of the sha256 of its choices>,
+// compiler/xo/test.xo run_fuzz's file. With verbose a pass logs how many
+// cases ran.
+func runFuzz(tc TestCase, seed int64, cases int, budget, limit time.Duration, verbose bool) testOutcome {
+	if out := runProperty(tc, seed, 0, limit); out.status == "fail" {
+		return out
+	}
+	start := time.Now()
+	i := 0
+	for ; (cases == 0 || i < cases) && (budget == 0 || time.Since(start) < budget); i++ {
+		g := NewGenRand(uint64(seed)*1000003 + uint64(i))
+		input, fn := tc.Prop(g)
+		c := tc
+		c.Fn = fn
+		out := runOneTest(c, seed, limit)
+		if out.status != "fail" {
+			continue
+		}
+		input += drawnNote(g)
+		cs := g.rec
+		if sIn, sOut, steps, best := shrinkProperty(tc, g, seed, limit); steps > 0 {
+			out = testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", i+1, steps, sIn, sOut.msg)}
+			cs = best
+		} else {
+			out.msg = fmt.Sprintf("property failed on case %d with\n%s%s", i+1, input, out.msg)
+		}
+		out.msg = strings.TrimSuffix(out.msg, "\n") + "\n" + saveCorpus(tc.Name, cs) + "\n"
+		return out
+	}
+	d := time.Since(start)
+	out := testOutcome{status: "pass"}
+	if verbose {
+		ms := max(d.Milliseconds(), 1)
+		out.logs = append(out.logs, fmt.Sprintf("fuzz: %d cases in %v (%d/s)", i, d, int64(i)*1000/ms))
+	}
+	return out
+}
+
+// saveCorpus writes choices cs as a corpus file of the test named name:
+// what a failure's report says about it.
+func saveCorpus(name string, cs []uint64) string {
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		parts[i] = strconv.FormatUint(c, 10)
+	}
+	text := strings.Join(parts, ",")
+	sum := sha256.Sum256([]byte(text))
+	dir := CorpusDir(name)
+	rel := dir + "/" + hex.EncodeToString(sum[:])[:16]
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "the input could not be saved: " + err.Error()
+	}
+	if err := os.WriteFile(rel, []byte("xo fuzz v1\n"+text+"\n"), 0o644); err != nil {
+		return "the input could not be saved to " + rel + ": " + err.Error()
+	}
+	return "saved to " + rel + ": plain `xo test` replays it"
 }
 
 // CorpusDir is the corpus directory of the property test named name,
@@ -387,7 +468,7 @@ func shortlexLess(a, b []uint64) bool {
 // shrinkProperty edits the recorded choices of a failing case (deleting
 // runs, zeroing, halving, decrementing) and keeps every edit after which
 // the test still fails. It returns the smallest failing input found.
-func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Duration) (string, testOutcome, int) {
+func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Duration) (string, testOutcome, int, []uint64) {
 	best := append([]uint64{}, failing.rec...)
 	var bestIn string
 	var bestOut testOutcome
@@ -447,7 +528,7 @@ func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Durati
 			}
 		}
 	}
-	return bestIn, bestOut, steps
+	return bestIn, bestOut, steps, best
 }
 
 // runOneTest runs a test in a fresh world: on the deterministic scheduler

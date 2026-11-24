@@ -1,0 +1,16 @@
+use std/testing
+
+test "fuzz big" for g: testing.Gen {
+  let n = g.int_in(0, 99999)
+  if n >= 50000 {
+    fault("big ${n}")
+  }
+}
+
+test "fuzz other" for n: Int {
+  expect(n == n + 1)
+}
+
+test "plain" {
+  expect(1 == 2)
+}

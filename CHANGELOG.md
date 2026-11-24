@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Added (xo test; decision 0764 stage C, task #816): `xo test --fuzz[=PATTERN] [--fuzztime=D] [--cases=N]` fuzzes the property tests whose name matches PATTERN (all without one) for D (default 1m) or N cases each, on every backend; a target's first failure is shrunk and saved as `testdata/fuzz/NAME/<hash>`, which plain `xo test` replays. The test result cache now keys on those corpus files, so adding one reruns the tests.
 - Added (xo test; decision 0764 stage B, task #816): plain `xo test` replays each file of a property test's `testdata/fuzz/NAME/` directory (`xo fuzz v1`, then the choices) as a case before the generated ones, on every backend, and names the file in a failure's report.
 - Fixed (xo test, native backends; task #816): a property case's choice of 2^63 or more (`g.int_in` over every Int, a full range Int draw) was dropped when the harness read the case's choices, so the failure did not shrink; choices now parse and halve as uint64s, as on the Go backend.
 - Added (std/testing; decision 0764 stage A, task #816): a property test parameter of type `testing.Gen` hands the body the case's generator (`int`, `int_in`, `bool`, `chance`, `bytes`, `str`, `pick`, `value[T]`), so an input built by hand replays and shrinks like a generated one; the report adds `(N choices drawn)`. New `testing.hostile_*` lists (ints, uints, lengths, digits, hex, utf8, cut_utf8, depths, nest) ported from internal/hostile.
