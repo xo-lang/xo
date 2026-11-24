@@ -1046,10 +1046,16 @@ fn up_locked[cx: Effects](c: sql.Conn[()], ms: List[Migration], code: Map[Int, C
 }
 
 fn run_up[fx: Effects, cx: Effects](db: sql.Db[fx], migrations: List[Migration], code: Map[Int, CodeStep[cx]], clock: Clock, table: Str, d: Dialect, layout: Layout, allow_missing: Bool, to: Int, how: Int) -> List[MigrationResult] ! MigrateErr uses (net.dial, fx, cx, clock, log) {
+  let ms = prepare(migrations, table)?
+  // goose's UpTo asks HasPending over every version first: nothing
+  // pending is [] whatever `to` is, and a missing version above `to` is
+  // HasPending's error, without the target (b97)
+  if how == ALL && to != Int.max && !has_pending_list(db, ms, table, d, layout, allow_missing)? {
+    return Ok([])
+  }
   if to < 1 {
     return Err(MigrateErr.BadVersion(to))
   }
-  let ms = prepare(migrations, table)?
   if how == ONLY && !ms.any(fn(m) { m.version == to }) {
     return Err(MigrateErr.NotFound(to))
   }
@@ -1072,7 +1078,9 @@ fn run_up[fx: Effects, cx: Effects](db: sql.Db[fx], migrations: List[Migration],
 /// nothing pending. A failure stops at that migration: the ones before it
 /// stay applied (MigrateErr.Failed). A pending version below the newest
 /// applied one is MigrateErr.Missing unless `allow_missing`, which applies
-/// it. A `to` below 1 is MigrateErr.BadVersion.
+/// it. A `to` below 1 is MigrateErr.BadVersion. With `to`, as goose's UpTo,
+/// has_pending over every version comes first: nothing pending is [] for
+/// any `to`, and a missing version is its error, without the target.
 pub fn up[fx: Effects](db: sql.Db[fx], files: embed.Dir, clock: Clock, table: Str = "xo_migrations", dialect: Dialect = Dialect.Postgres, layout: Layout = Layout.Xo, allow_missing: Bool = false, to: Int = Int.max) -> List[Int] ! MigrateErr uses (net.dial, fx, clock, log) {
   up_list(db, collect(files)?, clock, table, dialect, layout, allow_missing, to)
 }

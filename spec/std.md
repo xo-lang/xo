@@ -12389,7 +12389,9 @@ fn version_of(name: Str) -> Int?
   one transaction, or one statement at a time for NO TRANSACTION. It
   answers the versions applied, `[]` when none was pending. With `to`
   (goose's UpTo; `Int.max`, goose's MaxVersion, by default) it applies
-  only pending versions at or below `to` (`BadVersion` below 1).
+  only pending versions at or below `to` (`BadVersion` below 1). As goose's UpTo,
+  `to` first asks `has_pending` over every version: nothing pending is `[]`
+  whatever `to` is, and a missing version is its error, without the target.
 - `up_by_one` applies the first pending migration and answers its
   version (`NoNext` when none is pending). `apply_version` applies one
   chosen version whatever else is pending (`NotFound`, `AlreadyApplied`,

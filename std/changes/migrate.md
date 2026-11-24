@@ -1,5 +1,20 @@
 # std/migrate changes
 
+## 2026-11-24: fix: up with a target checks has_pending first, as goose's UpTo (b97)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b97 (task #871)
+- Go reference: goose v3.27.3 Provider.UpTo (provider.go:291), which calls HasPending before up
+- Test: std/migrate module test "up with a target asks has_pending over every version first, as goose's UpTo (b97)", failing before
+- Shipped in: not yet released
+
+`up` and `up_list` with `to` resolved the pending versions with `to`
+alone: with nothing pending `to: 0` was `BadVersion` (goose: `[]`), and a
+version missing above `to` was not reported (goose: the missing error).
+They now ask `has_pending` over every version first, as goose does; the
+missing error then names no target.
+
 ## 2026-11-24: fix: status refuses two migrations of one version (b98)
 
 - Kind: fix
