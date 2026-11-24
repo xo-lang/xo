@@ -673,6 +673,22 @@ long, with hostile values, and keeps what fails.
   cases 674, 116, 15, 298, 35, 392 and 221 of 3,000; without the hand
   written streams three of them passed. giffuzz_test.go (407 lines) is
   removed, its seed 1 corpus frozen.
+
+  Stage F, png (2026-11-24, task #816): std/png_test.xo (new) ports the
+  harness's generator (files built chunk by chunk with valid CRCs: every
+  color type and bit depth, valid and not, interlace, hostile 32 bit sizes,
+  PLTE and tRNS of any length, IDAT split, cut, padded or a bit flipped,
+  filter bytes out of range, missing IEND or IDAT, trailing bytes) plus
+  images std/png encoded (Gray, NRGBA, RGBA64, Paletted), cut or a bit
+  flipped, and asks internal/goref/png (new) for Go's Decode, DecodeConfig
+  and, new, Encode of the decoded image. The Encode check found a std/png
+  bug: an RGBA64 channel over its alpha made encode fault and `at` carry
+  into the next channel; both now wrap as Go's uint16 and uint8 (a unit
+  test fails before the fix). Planted bugs (Paeth's tie to b, Average's
+  first pixel without the halving, pass 3's y offset, PLTE longer than the
+  bit depth allows, a 257 byte tRNS, a filter method error's text, the
+  uint16 wrap widened) failed it at cases 23, 1, 13, 403, 400, 71 and 8 of
+  3,000. pngfuzz_test.go (489 lines) is removed, its seed 1 corpus frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -762,7 +778,7 @@ counts in its own row above):
 | otpfuzz | 126 | Go ref | oracle program otporacle (scripts/stdcorpus) shrinks to a reference program | G |
 | pemfuzz | 293 | Go ref | Go package crypto/ed25519, crypto/x509, crypto/x509/pkix, encoding/base64, encoding/pem, math/big | F (done) |
 | pgfuzz | 641 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
-| pngfuzz | 489 | Go ref | Go package compress/zlib, encoding/binary, hash/crc32, image, image/color, image/png | F |
+| pngfuzz | 489 | Go ref | Go package compress/zlib, encoding/binary, hash/crc32, image, image/color, image/png |  F (done) |
 | protobuffuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | protojsonfuzz | 49 | Go ref | oracle program protojsonoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | protowirefuzz | 65 | Go ref | oracle program protowireoracle (scripts/stdcorpus) shrinks to a reference program | G |

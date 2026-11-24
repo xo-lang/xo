@@ -1,0 +1,146 @@
+// Command png is std/png's reference program (decision 0764 item 7): each
+// `ID KIND HEX` line in, Go's image/png answer out as `ID ANSWER`, the
+// answer the hex of its text. KIND is png and the input is a PNG file; the
+// text is three lines, as std/png_test.xo's pt_answer writes them:
+//
+//   - Decode: the image type, size, pix (CRC-32 and length) and palette;
+//   - DecodeConfig: the image type and size;
+//   - Encode of what Decode gave, its CRC-32 and length ("-" when Decode
+//     failed).
+//
+// A failure is `err ` and the error's kind and text, as the removed
+// internal/stdtest/pngfuzz_test.go's pfErr wrote it, and any error of the
+// pixel data stream is `err stream` (which comes first depends on the
+// byte where each shows).
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"os"
+	"strings"
+)
+
+func errText(err error) string {
+	s := "err flate"
+	switch e := err.(type) {
+	case png.FormatError:
+		s = "err format " + e.Error()
+	case png.UnsupportedError:
+		s = "err unsupported " + e.Error()
+	}
+	if err == io.ErrUnexpectedEOF {
+		s = "err truncated"
+	}
+	for _, k := range []string{"pixel data", "bad filter type", "zlib:", "flate:", "unexpected EOF"} {
+		if strings.Contains(s, k) {
+			return "err stream"
+		}
+	}
+	if s == "err flate" || s == "err truncated" {
+		return "err stream"
+	}
+	return s
+}
+
+func crc(b []byte) string {
+	return fmt.Sprintf("%d/%d", crc32.ChecksumIEEE(b), len(b))
+}
+
+func model(img image.Image) (string, []byte) {
+	switch m := img.(type) {
+	case *image.Gray:
+		return "Gray", m.Pix
+	case *image.Gray16:
+		return "Gray16", m.Pix
+	case *image.Paletted:
+		return "Paletted", m.Pix
+	case *image.RGBA:
+		return "RGBA", m.Pix
+	case *image.NRGBA:
+		return "NRGBA", m.Pix
+	case *image.RGBA64:
+		return "RGBA64", m.Pix
+	case *image.NRGBA64:
+		return "NRGBA64", m.Pix
+	}
+	return "?", nil
+}
+
+func answer(data []byte) string {
+	all, enc := "", "-"
+	if img, err := png.Decode(bytes.NewReader(data)); err != nil {
+		all = errText(err)
+	} else {
+		name, pix := model(img)
+		var pb []byte
+		n := 0
+		if m, ok := img.(*image.Paletted); ok {
+			for _, c := range m.Palette {
+				v := color.NRGBAModel.Convert(c).(color.NRGBA)
+				pb = append(pb, v.R, v.G, v.B, v.A)
+				n++
+			}
+		}
+		b := img.Bounds()
+		all = fmt.Sprintf("ok %s %dx%d pix=%s pal=%d/%d", name, b.Dx(), b.Dy(), crc(pix), n, crc32.ChecksumIEEE(pb))
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			enc = errText(err)
+		} else {
+			enc = crc(out.Bytes())
+		}
+	}
+	cfgs := ""
+	if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+		cfgs = errText(err)
+	} else {
+		m := "Paletted"
+		switch cfg.ColorModel {
+		case color.GrayModel:
+			m = "Gray"
+		case color.Gray16Model:
+			m = "Gray16"
+		case color.RGBAModel:
+			m = "RGBA"
+		case color.NRGBAModel:
+			m = "NRGBA"
+		case color.RGBA64Model:
+			m = "RGBA64"
+		case color.NRGBA64Model:
+			m = "NRGBA64"
+		}
+		cfgs = fmt.Sprintf("ok %s %dx%d", m, cfg.Width, cfg.Height)
+	}
+	return all + "\n" + cfgs + "\n" + enc
+}
+
+func main() {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(nil, 64<<20)
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) < 2 {
+			continue
+		}
+		h := ""
+		if len(f) > 2 {
+			h = f[2]
+		}
+		b, err := hex.DecodeString(h)
+		if err != nil || f[1] != "png" {
+			fmt.Fprintf(os.Stderr, "png: bad line %q\n", sc.Text())
+			os.Exit(2)
+		}
+		fmt.Fprintf(w, "%s %s\n", f[0], hex.EncodeToString([]byte(answer(b))))
+	}
+}

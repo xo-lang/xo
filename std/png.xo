@@ -155,9 +155,9 @@ pub fn (img: Image) at(x: Int, y: Int) -> Int {
       } else if a == 0 {
         0
       } else {
-        let r = (((Int(pix[at]) << 8) | Int(pix[at + 1])) * 65535 / a) >> 8
-        let g = (((Int(pix[at + 2]) << 8) | Int(pix[at + 3])) * 65535 / a) >> 8
-        let b = (((Int(pix[at + 4]) << 8) | Int(pix[at + 5])) * 65535 / a) >> 8
+        let r = ((((Int(pix[at]) << 8) | Int(pix[at + 1])) * 65535 / a) >> 8) & 255
+        let g = ((((Int(pix[at + 2]) << 8) | Int(pix[at + 3])) * 65535 / a) >> 8) & 255
+        let b = ((((Int(pix[at + 4]) << 8) | Int(pix[at + 5])) * 65535 / a) >> 8) & 255
         (r << 24) | (g << 16) | (b << 8) | (a >> 8)
       }
     }
@@ -1881,7 +1881,9 @@ fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
       }
     } else {
       for k in 0..3 {
-        let v = ((Int(pix[j + 2 * k]) << 8) | Int(pix[j + 2 * k + 1])) * 65535 / a
+        // Go's uint16 of the quotient: a channel over its alpha (not a valid
+        // premultiplied color) wraps
+        let v = (((Int(pix[j + 2 * k]) << 8) | Int(pix[j + 2 * k + 1])) * 65535 / a) & 65535
         c[o + 2 * k] = UInt8(v >> 8)
         c[o + 2 * k + 1] = UInt8(v & 255)
       }

@@ -1,0 +1,293 @@
+// std/png's property test (decision 0764 stage F, task #816): it replaces
+// internal/stdtest/pngfuzz_test.go, its generator ported, and asks
+// internal/goref/png for Go's image/png answers.
+use std/binary
+use std/compress
+use std/crc32
+use std/testing
+
+fn pt_kind(e: PngErr) -> Str {
+  match e {
+    PngErr.Format(_) => "err format ${e.display()}"
+    PngErr.Unsupported(_) => "err unsupported ${e.display()}"
+    PngErr.Truncated => "err truncated"
+    PngErr.Flate(_) => "err flate"
+    _ => "err other ${e.display()}"
+  }
+}
+
+/// An error of the pixel data stream (a flipped byte in the compressed
+/// data, a bad row filter, a cut): which comes first depends on the byte
+/// where each shows, so they are one answer, as the harness had it.
+fn pt_err(e: PngErr) -> Str {
+  let s = pt_kind(e)
+  if s.starts_with("err flate") || s == "err truncated" || s.contains("pixel data") || s.contains("bad filter type") || s.contains("zlib:") || s.contains("flate:") || s.contains("unexpected EOF") {
+    return "err stream"
+  }
+  s
+}
+
+fn pt_crc(b: Bytes) -> Str {
+  "${crc32.checksum(b)}/${b.len()}"
+}
+
+/// The three lines internal/goref/png writes: decode (the image type,
+/// size, pix and palette), decode_config, and encode of what decode gave.
+fn pt_answer(data: Bytes) -> Str {
+  var all = ""
+  var enc = "-"
+  match decode(data) {
+    Ok(img) => {
+      var pb = BytesBuilder.new()
+      for p in img.palette {
+        pb.write(binary.u32_be(p))
+      }
+      all = "ok ${img.model} ${img.width}x${img.height} pix=${pt_crc(img.pix)} pal=${img.palette.len()}/${crc32.checksum(pb.freeze())}"
+      enc = match encode(img) {
+        Ok(b) => pt_crc(b)
+        Err(e) => pt_err(e)
+      }
+    }
+    Err(e) => all = pt_err(e)
+  }
+  let cfg = match decode_config(data) {
+    Ok(c) => "ok ${c.model} ${c.width}x${c.height}"
+    Err(e) => pt_err(e)
+  }
+  "${all}\n${cfg}\n${enc}"
+}
+
+fn pt_byte(v: Int) -> Bytes {
+  Bytes.from_list([UInt8(v & 255)])
+}
+
+/// n random bytes.
+fn pt_rand(g: testing.Gen, n: Int) -> Bytes {
+  var b: List[UInt8] = []
+  for _ in 0..n {
+    b.push(UInt8(g.int_in(0, 255)))
+  }
+  Bytes.from_list(b)
+}
+
+fn pt_chunk(typ: Str, body: Bytes) -> Bytes {
+  let tb = typ.bytes() + body
+  binary.u32_be(body.len()) + tb + binary.u32_be(crc32.checksum(tb))
+}
+
+/// b with byte i set to v.
+fn pt_set(b: Bytes, i: Int, v: Int) -> Bytes {
+  b[..i] + pt_byte(v) + b[i + 1..]
+}
+
+/// A file built chunk by chunk with valid CRCs, so the decoder reaches each
+/// stage: IHDR with every color type and bit depth (valid and not), sizes
+/// 0 to 40, interlace 0 to 2, a bad compression or filter method, a hostile
+/// 32 bit size; PLTE and tRNS of any length; IDAT from zlib of random rows
+/// with random filter bytes, split into one to three chunks, too short or
+/// too long; unknown and ancillary chunks; a missing IEND or IDAT;
+/// trailing bytes.
+fn pt_built(g: testing.Gen) -> Bytes {
+  let valid = [[0, 1], [0, 2], [0, 4], [0, 8], [0, 16], [2, 8], [2, 16], [3, 1], [3, 2], [3, 4], [3, 8], [4, 8], [4, 16], [6, 8], [6, 16]]
+  var ct = g.pick(valid)[0]
+  var depth = g.pick(valid)[1]
+  for v in valid {
+    if v[0] == ct && g.bool() {
+      depth = v[1]
+    }
+  }
+  if g.chance(12) {
+    ct = g.int_in(0, 7)
+    depth = g.pick([0, 1, 3, 8, 16, 32])
+  }
+  var w = g.int_in(0, 40)
+  var h = g.int_in(0, 40)
+  if !g.chance(4) {
+    w = g.int_in(1, 24)
+    h = g.int_in(1, 24)
+  }
+  var il = if g.chance(3) { 1 } else { 0 }
+  if g.chance(40) {
+    il = 2
+  }
+  var hdr = binary.u32_be(w) + binary.u32_be(h) + pt_byte(depth) + pt_byte(ct) + pt_byte(0) + pt_byte(0) + pt_byte(il)
+  if g.chance(16) {
+    // a hostile 32 bit width or height (task #352): the ones with the top
+    // bit set (Go: non-positive dimension) and 0; the rows stay the small
+    // size's. 2^31-1 is left out, since a decoder then allocates a row of
+    // 2 GB before it reads one
+    var hs: List[Int] = []
+    for v in testing.hostile_lengths(32) {
+      if v == 0 || v >= 2147483648 {
+        hs.push(v & 4294967295)
+      }
+    }
+    let at = 4 * g.int_in(0, 1)
+    hdr = hdr[..at] + binary.u32_be(g.pick(hs)) + hdr[at + 4..]
+  }
+  if g.chance(30) {
+    hdr = pt_set(hdr, 10 + g.int_in(0, 1), g.int_in(1, 3))
+  }
+  if g.chance(40) {
+    hdr = hdr[..12]
+  }
+  var f = b"\x89PNG\r\n\x1a\n" + pt_chunk("IHDR", hdr)
+  if g.chance(25) {
+    f = f + pt_chunk(g.pick(["tEXt", "gAMA", "XXXX", "xxxx", "pHYs"]), Bytes.zeroed(g.int_in(0, 19)))
+  }
+  if ct == 3 || g.chance(10) {
+    var n = 3 * g.int_in(1, 1 << depth.min(8))
+    if g.chance(6) {
+      n = g.int_in(0, 259)
+    }
+    let pl = pt_rand(g, n)
+    if !g.chance(25) {
+      f = f + pt_chunk("PLTE", pl)
+    }
+  }
+  if g.chance(3) {
+    var n = match ct {
+      0 => 2
+      2 => 6
+      3 => g.int_in(0, 259)
+      _ => g.int_in(0, 7)
+    }
+    if g.chance(8) {
+      n = g.int_in(0, 9)
+    }
+    var tr: List[UInt8] = []
+    for i in 0..n {
+      tr.push(if (ct == 0 || ct == 2) && i % 2 == 0 { UInt8(0) } else { UInt8(g.int_in(0, 255)) })
+    }
+    f = f + pt_chunk("tRNS", Bytes.from_list(tr))
+  }
+  // the rows
+  let channels = match ct {
+    2 => 3
+    4 => 2
+    6 => 4
+    _ => 1
+  }
+  var raw = BytesBuilder.new()
+  let passes = if il == 1 && w > 0 && h > 0 { [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] } else { [[0, 0, 1, 1]] }
+  for p in passes {
+    let pw = (w - p[0] + p[2] - 1) / p[2]
+    let ph = (h - p[1] + p[3] - 1) / p[3]
+    if pw <= 0 || ph <= 0 {
+      continue
+    }
+    let rb = (pw * channels * depth.max(1) + 7) / 8
+    for y in 0..ph {
+      var ft = g.int_in(0, 4)
+      if g.chance(60) {
+        ft = g.int_in(5, 204)
+      }
+      raw.write(pt_byte(ft))
+      match g.int_in(0, 2) {
+        0 => raw.write(pt_rand(g, rb))
+        1 => {
+          var row: List[UInt8] = []
+          for i in 0..rb {
+            row.push(UInt8((i * 3 + y) & 255))
+          }
+          raw.write(Bytes.from_list(row))
+        }
+        _ => raw.write(Bytes.zeroed(rb))
+      }
+    }
+  }
+  var rows = raw.freeze()
+  match g.int_in(0, 13) {
+    0 => rows = rows[..g.int_in(0, rows.len())]
+    1 => rows = rows + Bytes.zeroed(g.int_in(1, 30))
+    _ => {}
+  }
+  let level = g.pick([compress.Level.NoCompression, compress.Level.BestSpeed, compress.Level.Default, compress.Level.BestCompression])
+  var z = compress.zlib(rows, level)
+  if g.chance(20) && z.len() > 0 {
+    let i = g.int_in(0, z.len() - 1)
+    z = pt_set(z, i, Int(z[i]) ^ (1 << g.int_in(0, 7)))
+  }
+  let k = g.int_in(0, 7)
+  if k == 0 {
+    // no IDAT
+  } else if k < 3 && z.len() > 2 {
+    let a = g.int_in(0, z.len() - 1)
+    let b = a + g.int_in(0, z.len() - a)
+    f = f + pt_chunk("IDAT", z[..a]) + pt_chunk("IDAT", z[a..b]) + pt_chunk("IDAT", z[b..])
+  } else {
+    f = f + pt_chunk("IDAT", z)
+  }
+  if g.chance(25) {
+    f = f + pt_chunk("tEXt", b"k\x00v")
+  }
+  if !g.chance(30) {
+    f = f + pt_chunk("IEND", b"")
+  }
+  if g.chance(30) {
+    f = f + b"\x01\x02\x03"
+  }
+  f
+}
+
+/// An image written by encode (Go's encoder's bytes: Gray, NRGBA, RGBA64
+/// premultiplied, or Paletted of 1 to 20 colors), cut or a bit flipped
+/// two times in three.
+fn pt_encoded(g: testing.Gen) -> Bytes {
+  let w = g.int_in(1, 30)
+  let h = g.int_in(1, 30)
+  var img = match g.int_in(0, 3) {
+    0 => Image{width: w, height: h, model: Model.Gray, pix: pt_rand(g, w * h)}
+    1 => Image{width: w, height: h, model: Model.NRGBA, pix: pt_rand(g, w * h * 4)}
+    2 => {
+      var pix: List[UInt8] = []
+      for _ in 0..w * h {
+        let a = g.int_in(0, 255)
+        for _ in 0..3 {
+          pix.push(UInt8(0))
+          pix.push(UInt8(g.int_in(0, 255)))
+        }
+        pix.push(UInt8(a))
+        pix.push(UInt8(g.int_in(0, 255)))
+      }
+      Image{width: w, height: h, model: Model.RGBA64, pix: Bytes.from_list(pix)}
+    }
+    _ => {
+      var pal: List[Int] = []
+      for _ in 0..g.int_in(1, 20) {
+        pal.push(g.int_in(0, 4294967295))
+      }
+      var pix: List[UInt8] = []
+      for _ in 0..w * h {
+        pix.push(UInt8(g.int_in(0, pal.len() - 1)))
+      }
+      Image{width: w, height: h, model: Model.Paletted, pix: Bytes.from_list(pix), palette: pal}
+    }
+  }
+  var out = encode(img).or_fault("encode")
+  match g.int_in(0, 2) {
+    0 => out = out[..g.int_in(0, out.len() - 1)]
+    1 => {
+      let i = g.int_in(0, out.len() - 1)
+      out = pt_set(out, i, Int(out[i]) ^ (1 << g.int_in(0, 7)))
+    }
+    _ => {}
+  }
+  out
+}
+
+test "an RGBA64 channel over its alpha wraps as Go's" {
+  // red 0x8000 over alpha 0x4000: Go's uint16(0x8000 * 0xffff / 0x4000) is
+  // 0xfffe, and At's NRGBA red is uint8(0x1fffe >> 8), 0xff
+  let img = Image{width: 1, height: 1, model: Model.RGBA64, pix: b"\x80\x00\x00\x00\x00\x00\x40\x00"}
+  expect(img.at(0, 0)) == 0xff000040
+  let back = decode(encode(img).or_fault("encode")).or_fault("decode")
+  expect(back.model) == Model.NRGBA64
+  expect(back.pix) == b"\xff\xfe\x00\x00\x00\x00\x40\x00"
+}
+
+test "std/png decodes built and encoded PNGs as Go's image/png" for g: testing.Gen {
+  testing.reference("png")
+  let d = if g.chance(4) { pt_encoded(g) } else { pt_built(g) }
+  g.expect("png", d, pt_answer(d).bytes().to_hex())
+}

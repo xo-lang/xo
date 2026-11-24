@@ -96,3 +96,14 @@ arm64 and LLVM.
 - Shipped in: not yet released
 
 `at` took the high byte of each 16 bit channel. Go's NRGBAModel goes through `RGBA()`, which premultiplies by alpha (`c * a / 0xffff`), and divides by alpha again, so a channel of a pixel that is not opaque can be one lower. `at` now does the same.
+
+## 2026-11-24: fix: an RGBA64 pixel brighter than its alpha wraps as in Go
+
+- Kind: fix
+- Commit: this commit
+- Found by: std/png_test.xo's property test against Go's image/png (task #816, decision 0764 stage F): an RGBA64 image with random low channel bytes over a small alpha
+- Go reference: image/color nrgba64Model and nrgbaModel, image/png Encoder (go1.26.1)
+- Test: std/png_test.xo "an RGBA64 channel over its alpha wraps as Go's"
+- Shipped in: not yet released
+
+An RGBA64 pixel whose channel is larger than its alpha (not a valid premultiplied color) made `encode` fault (`N is out of range for UInt8`) and `at` carry into the next channel. Go keeps the low 16 bits of `c * 0xffff / a` (uint16) when it encodes and the low 8 bits of its high byte in `At`'s NRGBA; std/png now does the same.

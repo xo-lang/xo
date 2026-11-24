@@ -122,7 +122,7 @@ var harnesses = map[string][]harness{
 	"adler32":      {{"std/adler32_test.xo", ""}},
 	"crc64":        {{"std/crc64_test.xo", ""}},
 	"csv":          {{"std/csv_test.xo", ""}},
-	"png":          {{"TestPngFuzz", "XO_PNGFUZZ"}},
+	"png":          {{"std/png_test.xo", ""}},
 	"gguf":         {{"std/gguf_test.xo", ""}},
 	"safetensors":  {{"std/safetensors_test.xo", ""}},
 	"region":       {{"std/region_test.xo", ""}},
