@@ -138,6 +138,11 @@ pub fn ints_unset(n: Int) -> List[Int] {
   xs
 }
 
+/// The capacity from which u8s_copy_back grows a full unique list in
+/// place (a big block, whose mapping has room) instead of moving it to a
+/// new list of twice the capacity.
+const GROW_IN_PLACE = 4194304
+
 /// Appends length bytes of out starting dist bytes before its end, as a
 /// byte at a time copy would (deflate's back-reference: when dist <
 /// length the copy repeats the last dist bytes). Natively by mem_copy in
@@ -163,6 +168,20 @@ pub fn u8s_copy_back(var out: List[UInt8], dist: Int, length: Int) {
   var a = rt.obj_addr(out)
   // the count as obj.reserve reads it (relaxed; a shared count is never
   // unique here)
+  if rt.slot_load(a, 0, 0) == 1 && rt.mem_load(a, 16, 8) >= GROW_IN_PLACE {
+    // a large unique list that is full grows as a push grows it: a big
+    // block is resized where it is (its mapping has room, heapos.xo
+    // large_resize), where a new list of twice the capacity held the old
+    // and the new bytes at once and left the old block in the large
+    // block cache (task #870, b55: gunzip of 1 GiB peaked at 2.1 GB)
+    while rt.mem_load(a, 16, 8) < n + length {
+      // the length at the capacity, so the push grows the list
+      rt.mem_store(a, 8, rt.mem_load(a, 16, 8), 8)
+      out.push(UInt8(0))
+      a = rt.obj_addr(out)
+      rt.mem_store(a, 8, n, 8)
+    }
+  }
   if rt.slot_load(a, 0, 0) != 1 || rt.mem_load(a, 16, 8) < n + length {
     let cap = rt.mem_load(a, 16, 8)
     let want = if 2 * cap > n + length { 2 * cap } else { n + length }

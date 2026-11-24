@@ -174,6 +174,7 @@ var componentGoldensNotRun = map[string]string{
 	"http_h2_empty_continuation":    "raw HTTP/2 frames to its own socket, which a component cannot open",
 	"http_h2_stream_window":         "an HTTP/2 client and server on one connection (streamed body flow control), which a component cannot open",
 	"http_h2_body_budget":           "an HTTP/2 client and server on one connection (the server's body budget), which a component cannot open",
+	"http_max_body_cap":             "it listens on two sockets of its own (the default cap and with_max_body) for its client to post to, which a component cannot",
 	"http_request_guards":           "raw connections to its own socket (request smuggling and header guards of the native server and client), which a component cannot open",
 	"http_h2_max_header_bytes":      "HTTP/2 frames on the wire, which the host owns",
 	"http_h2_rst_after_trailers":    "HTTP/2 stream resets on the wire, which the host owns",

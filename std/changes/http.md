@@ -1,5 +1,22 @@
 # std/http changes
 
+## 2026-11-24: fix: a request body over the cap is 413, chunked or not, default cap or with_max_body
+
+- Kind: fix (behavior: a body over the default cap was cut and handled with 200)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bug b113; task #870)
+- Go reference: net/http MaxBytesReader (the 413 text); Go has no default cap
+- Test: golden http_max_body_cap (four over the cap cases answer 413, bodies at the cap pass; before: the default
+  cap cut a Content-Length body to the cap with 200, and a chunked body was not capped under either cap)
+- Shipped in: not yet released
+
+The server's body cap (`with_max_body`, else 64 MB or `XO_HTTP_MAX_BODY`) answered 413 only for a
+Content-Length body over an explicit `with_max_body`. A Content-Length body over the default cap reached the
+handler cut to the cap (std/ui read a 70 MB sync as cut JSON and answered 400), and a chunked body was read
+whole whatever the cap, so the cap did not bound memory. Every body over the cap is now
+`413 http: request body too large` with the connection closed, before the handler runs; a chunked body is read
+no further than the cap.
+
 ## 2026-11-24: feature: effects kept in a --ring binary's effect ring
 
 - Kind: feature

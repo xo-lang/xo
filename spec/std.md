@@ -2386,12 +2386,13 @@ enum HttpErr { Io(msg: Str), Canceled }
   connects and sends nothing, or a slow one, cannot hold an HTTPS
   connection past them; a handshake past its deadline closes the
   connection without a reply.
-- A body over `with_max_body` is `413` with MaxBytesReader's text and the
-  connection closes, before the handler runs; a body over the default cap
-  (no `with_max_body`) reaches the handler cut to the cap with the
-  connection closed after the response, as before. The Go backend
-  answers 413 from the Content-Length (a chunked body over the cap is
-  cut by MaxBytesReader).
+- A body over the cap (`with_max_body`'s, else the default: 64 MB, or
+  `XO_HTTP_MAX_BODY` bytes) is `413` with MaxBytesReader's text and the
+  connection closes, before the handler runs, whether the body has a
+  Content-Length or is chunked (a chunked body is read no further than
+  the cap). Until 0.55 a body over the default cap reached the handler
+  cut to the cap with status 200, and a chunked body was not capped at
+  all (task #870).
 
 `serve` runs until its scope is cancelled, then stops accepting, waits for
 in flight requests, and returns `Ok(())`. A connection handed over by a

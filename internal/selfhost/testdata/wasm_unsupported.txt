@@ -84,6 +84,7 @@ http_reverse_proxy # wasip1 # network: the network (`rt.net_listen`): WASI previ
 http_reverse_proxy_retry # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_reverse_proxy_ws # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_server # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
+http_max_body_cap # wasip1 # network: WASI preview1 has no sockets
 http_server_limits # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_server_request # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 http_stream # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets

@@ -201,3 +201,48 @@ test "std/xml tokenizes as Go's encoding/xml, strict, HTML and raw" for g: testi
   g.expect("html", doc.bytes(), xf_line(doc, 1).bytes().to_hex())
   g.expect("raw", doc.bytes(), xf_line(doc, 2).bytes().to_hex())
 }
+
+/// The time tokens takes on a text of n numeric character references,
+/// each after a non-ASCII character, in element text (attr false) or in
+/// an attribute value.
+fn refs_time(clk: Clock, n: Int, attr: Bool) -> Duration uses clock {
+  var b = StrBuilder.new()
+  b.write(if attr { "<a v=\"" } else { "<a>" })
+  for _ in 0..n {
+    b.write("\u{e9}&#65;")
+  }
+  b.write(if attr { "\"></a>" } else { "</a>" })
+  let doc = b.freeze()
+  let t0 = clk.now()
+  let ts = tokens(doc) ?? e => fault(e.display())
+  let took = clk.now() - t0
+  if ts.len() != (if attr { 2 } else { 3 }) {
+    fault("refs_time: ${ts.len()} tokens")
+  }
+  took
+}
+
+// Task #870 (the owner's v0.55.1 evaluation, b79): a numeric character
+// reference took its own bytes off the text read so far by copying all of
+// it, so a text of n references cost n^2 (40,000, 280 KB, took 9 s; Go's
+// encoding/xml 0.05 s). Linear now: decision 0769's scaling guard, the
+// time at 10 n at most 15 times the time at n (and n itself inside 2 s,
+// which the quadratic code missed by minutes).
+test "numeric character references are read in linear time, in text and in attribute values" uses clock {
+  for attr in [false, true] {
+    let small = refs_time(os.clock, 400000, attr)
+    expect(small < 2000ms) == true
+    if small < 2000ms {
+      // the best of three, so one slow run on a loaded host is not a failure
+      var big = refs_time(os.clock, 4000000, attr)
+      for _ in 0..2 {
+        let again = refs_time(os.clock, 4000000, attr)
+        if again < big {
+          big = again
+        }
+      }
+      let floor = if small < 10ms { 10ms } else { small }
+      expect(big < floor * 15) == true
+    }
+  }
+}

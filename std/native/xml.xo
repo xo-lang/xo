@@ -532,7 +532,12 @@ fn (var d: Dec) text(quote: Int, cdata: Bool) -> Str? {
         }
       }
       if have {
-        buf = buf[0..before]
+        // the reference's own bytes come off the end: `buf[0..before]`
+        // copied the whole text for each reference, quadratic in a text
+        // of numeric references (task #870, b79: 280 KB took 9 s)
+        while buf.len() > before {
+          let _ = buf.pop()
+        }
         for c in text.bytes() {
           buf.push(Int(c))
         }
@@ -836,7 +841,7 @@ fn (var d: Dec) raw() -> xml.Token? {
           continue
         }
         // a comment: drop the <, skip to -->, a space for it
-        buf = buf[0..buf.len() - 1]
+        let _ = buf.pop()
         var b0 = 0
         var b1 = 0
         while true {

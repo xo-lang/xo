@@ -170,14 +170,17 @@ pub fn (j: Jar) cookies(url: http.Url, now: Time) -> List[http.Cookie] {
   })
   // by path, descending as strings, then the earliest created (RFC 6265
   // section 5.4, as Go sorts them)
-  var sorted: List[Entry] = []
-  for e in selected {
-    var at = sorted.len()
-    while at > 0 && sends_before(e, sorted[at - 1]) {
-      at -= 1
+  // (a merge sort: the insertion sort this was cost n^2 for a host with
+  // n cookies of differing paths, 3.6 s a lookup at 32,000; task #870, b88)
+  let sorted = selected.sort_with(fn(a: Entry, b: Entry) -> Ordering {
+    if sends_before(a, b) {
+      Ordering.Less
+    } else if sends_before(b, a) {
+      Ordering.Greater
+    } else {
+      Ordering.Equal
     }
-    sorted.insert(at, e)
-  }
+  })
   var out: List[http.Cookie] = []
   for e in sorted {
     out.push(http.Cookie{name: e.name, value: e.value, quoted: e.quoted})

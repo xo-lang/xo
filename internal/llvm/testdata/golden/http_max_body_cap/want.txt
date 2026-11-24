@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+default content-length: 413 http: request body too large
+default chunked: 413 http: request body too large
+explicit content-length: 413 http: request body too large
+explicit chunked: 413 http: request body too large
+default, at the cap: 200 len 1000 and 200 len 1000
+explicit, at the cap: 200 len 1000 and 200 len 1000
+--- stderr

@@ -1,5 +1,21 @@
 # std/compress changes
 
+## 2026-11-24: fix: inflating holds its output once (peak memory)
+
+- Kind: fix (memory: a regression since 0.51.1)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bug b55; task #870)
+- Go reference: none (the native runtime's list growth)
+- Measured: gunzip of 1.1 GB of zeros stopped at the default max_size of 1 GiB: peak resident size 2.15 GB to
+  1.08 GB on the Mac Studio (0.51.1: 1.12 GB); time unchanged (0.56 s to 0.51 s)
+- Test: cmd/xo TestGunzipPeakMemory (a max_size of 256 MiB: peak at most 1.4 times it; 503 MB before, 260 MB after)
+- Shipped in: not yet released
+
+The inflater's match copy (std/native/llrt/raw.xo u8s_copy_back) grew a full output list by moving it to a new
+list of twice the capacity: the old and the new bytes were held together, and the outgrown blocks stayed in the
+large block cache, so `gunzip`, `inflate`, `unzlib` and archive readers held about twice their output at the
+peak. A unique list of 4 MiB or more now grows as a push grows it, in place in its mapping.
+
 ## 2026-11-17: perf: the LSB LZW encoder (std/gif's writer) walks its code table in a small loop of its own
 
 - Kind: perf

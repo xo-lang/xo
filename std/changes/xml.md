@@ -1,5 +1,21 @@
 # std/xml changes
 
+## 2026-11-24: fix: numeric character references are read in linear time
+
+- Kind: fix (security: CPU denial of service on peer input)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bug b79, High; task #870)
+- Go reference: encoding/xml (linear)
+- Measured: 40,000 references (280 KB) 1.96 s to under 0.01 s of CPU on the Mac Studio; 400,000 in 0.01 s
+- Test: std/xml_test.xo "numeric character references are read in linear time, in text and in attribute values"
+  (decision 0769's scaling guard: 10 n at most 15 times n; before, n alone ran for about a minute)
+- Shipped in: not yet released
+
+`tokens`, `parse`, `decode` and `raw_tokens` took time quadratic in a text or attribute value holding numeric
+character references (`&#65;`, `&#x41;`): each reference took its own bytes off the text read so far by copying
+all of it (std/native/xml.xo `buf = buf[0..before]`). They are popped off the end now. A comment inside a
+directive copied the directive read so far the same way and is fixed with it. Named entities were linear.
+
 ## 2026-11-19: security: not affected by GO-2026-6088 (DecodeElement reset the depth counter)
 
 - Kind: security

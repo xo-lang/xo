@@ -2118,6 +2118,11 @@ fn (var r: Reader) read_one() -> Int {
     }
     let max = if xl(x, X_MAX_BODY) > 0 { xl(x, X_MAX_BODY) } else { xl(x, X_MAX) }
     var short_body = false
+    // the body is longer than the cap (with_max_body's, else
+    // XO_HTTP_MAX_BODY's default): 413 below, also for a chunked body and
+    // for the default cap, which cut the body and ran the handler (task
+    // #870, b113; std.md 4.4)
+    var over = false
     while true {
       let have = xl(x, X_N) - xl(x, X_OFF)
       let eof = xl(x, X_EOF) != 0
@@ -2135,9 +2140,17 @@ fn (var r: Reader) read_one() -> Int {
         raw.alive_str(c.body)
         if c.res == HB_OK {
           xs(x, X_OFF, xl(x, X_OFF) + c.used)
+          over = xl(x, X_BODY_N) > max
           break
         }
-        if c.res == HB_ERR || xl(x, X_BODY_N) > max {
+        if c.res != HB_ERR && xl(x, X_BODY_N) > max {
+          // more than the cap has come and the body goes on: no more of
+          // it is read
+          over = true
+          xs(x, X_OFF, xl(x, X_N))
+          break
+        }
+        if c.res == HB_ERR {
           // a sticky error of the chunked reader: net/http closes the
           // connection after the response
           xs(x, X_FLAGS, xl(x, X_FLAGS) | http1w.F_BODY_BAD)
@@ -2151,6 +2164,7 @@ fn (var r: Reader) read_one() -> Int {
           xs(x, X_OFF, xl(x, X_OFF) + want)
           if q.clen > max {
             xs(x, X_FLAGS, xl(x, X_FLAGS) | http1w.F_TOO_BIG)
+            over = true
           }
           break
         }
@@ -2179,9 +2193,9 @@ fn (var r: Reader) read_one() -> Int {
     if q.expect100 && (short_body || (xl(x, X_FLAGS) & http1w.F_BODY_BAD) != 0) {
       xs(x, X_FLAGS, xl(x, X_FLAGS) | http1w.F_EXPECT_UNREAD)
     }
-    if xl(x, X_MAX_BODY) > 0 && (xl(x, X_FLAGS) & http1w.F_TOO_BIG) != 0 {
-      // over with_max_body (std.md 4.4): 413 with MaxBytesReader's text,
-      // the connection closed (the rest of the body is never read)
+    if over || (xl(x, X_MAX_BODY) > 0 && (xl(x, X_FLAGS) & http1w.F_TOO_BIG) != 0) {
+      // over the cap (std.md 4.4): 413 with MaxBytesReader's text, the
+      // connection closed (the rest of the body is never read)
       let d = rt.heap_large(256)
       let n = http1w.error_answer(d, BODY_TOO_BIG, 413, "")
       let _s = send(h, d, n)

@@ -1,5 +1,21 @@
 # std/cookiejar changes
 
+## 2026-11-24: fix: cookies() sorts in n log n time
+
+- Kind: fix (performance: quadratic in the cookies a host has)
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (bug b88; task #870)
+- Go reference: net/http/cookiejar Jar.Cookies (sort.Slice)
+- Measured: one lookup with 32,000 cookies of three paths 717 ms to 5 ms on the Mac Studio (4,000: 10 ms to under 1 ms)
+- Test: std/cookiejar_test.xo "cookies() orders a host's cookies in n log n time" (decision 0769's scaling guard with a
+  bound of 30 times for 10 n, a sort being n log n, and the order; before, 30,000 cookies took over the 500 ms
+  bound)
+- Shipped in: not yet released
+
+`Jar.cookies` ordered its result (longest path first, then the earliest set) with an insertion sort, so a host
+with n cookies of differing paths cost n^2 on every request to it; a server sets as many cookies as it likes.
+It is `List.sort_with` (a stable merge sort) now, with the same order.
+
 ## 2026-11-19: fix: a host that is not ASCII is keyed by its punycode, as Go's
 
 - Kind: fix

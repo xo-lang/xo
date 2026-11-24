@@ -1,0 +1,55 @@
+// A request body over the server's cap is 413 Content Too Large (std.md
+// 4.4), whichever cap it is and however the body is framed (task #870,
+// the owner's v0.55.1 evaluation's b113): the default cap
+// (XO_HTTP_MAX_BODY, 1000 in env.txt) cut a Content-Length body and ran
+// the handler with 200, and a chunked body was not capped at all, under
+// with_max_body either. Each server gets 1001 bytes with a
+// Content-Length, then the same bytes chunked, then 1000 bytes, which
+// pass.
+use std/http
+
+fn post(os: Os, addr: Str, chunked: Bool, n: Int = 1001) -> Str {
+  let c = http.client(os.net)
+  let body = b"x".repeat(n)
+  if !chunked {
+    return match c.send(http.new_request("POST", "http://${addr}/b", body: body)) {
+      Ok(a) => "${a.status} ${a.text() ?? ""}"
+      Err(e) => "error ${e}"
+    }
+  }
+  let (w, rd) = http.pipe()
+  var res = "error"
+  scope g {
+    g.spawn(fn() {
+      w.write(body).ignore_err("pipe")
+      w.close()
+    })
+    res = match c.send(http.new_request("POST", "http://${addr}/b").with_body_reader(rd)) {
+      Ok(a) => "${a.status} ${a.text() ?? ""}"
+      Err(e) => "error ${e}"
+    }
+  }
+  res
+}
+
+fn main(os: Os) ! {
+  var r = http.router()
+  r.handle("POST /b", fn(req) { http.text(200, "len ${req.body.len()}") })
+  let la = os.net.listen("127.0.0.1:0")?
+  let lb = os.net.listen("127.0.0.1:0")?
+  let a = la.addr()
+  let b = lb.addr()
+  let sa = http.server(la, r)
+  let sb = http.server(lb, r).with_max_body(1000)
+  scope s {
+    s.spawn_background(fn() { sa.serve().or_fault("serve") })
+    s.spawn_background(fn() { sb.serve().or_fault("serve") })
+    os.stdio.println("default content-length: ${post(os, a, false)}")
+    os.stdio.println("default chunked: ${post(os, a, true)}")
+    os.stdio.println("explicit content-length: ${post(os, b, false)}")
+    os.stdio.println("explicit chunked: ${post(os, b, true)}")
+    os.stdio.println("default, at the cap: ${post(os, a, false, 1000)} and ${post(os, a, true, 1000)}")
+    os.stdio.println("explicit, at the cap: ${post(os, b, false, 1000)} and ${post(os, b, true, 1000)}")
+    s.cancel()
+  }
+}
