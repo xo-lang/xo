@@ -1204,7 +1204,7 @@ test "cbor.Value.to_time: tags under DecTagMode, byte strings, errors" {
   // DecTagRequired refuses an untagged time; DecTagIgnored skips any tag
   match cbor.from_int(1363896240).to_time(cbor.TagRule.Required) {
     Ok(_) => fault("an untagged time passed Required")
-    Err(e) => expect(e.display()) == "cbor: cannot unmarshal integer into Go value of type time.Time (expect CBOR tag value)"
+    Err(e) => expect(e.display()) == "cbor: cannot unmarshal positive integer into Go value of type time.Time (expect CBOR tag value)"
   }
   let tagged2 = cbor.Value.Tag(num: UInt64.from_bits(2), v: cbor.from_int(1363896240))
   match tagged2.to_time() {

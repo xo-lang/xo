@@ -1,5 +1,23 @@
 # std/cbor changes
 
+## 2026-11-24: fix: decode_with, to_big and to_time give fxamacker's answers (b84)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b84 (task #871)
+- Go reference: fxamacker/cbor v2.9.0 (DecOptions TagsForbidden and IndefLengthForbidden, Unmarshal into big.Int and time.Time)
+- Test: std/cbor module test "fxamacker's answers on refused items, self-described tags and to_time's errors (b84)", failing before; the cbor corpora and the property test against fxamacker pass
+- Shipped in: not yet released
+
+`decode_with` refuses a tag or an indefinite length its options forbid
+when the data is cut short after it, in data order, where it said
+`unexpected EOF`. `to_big` and `to_time` skip self-described CBOR tags
+(55799). `to_time` truncates a float's fraction to the nanosecond, as
+Go's math.Modf conversion does, where it rounded; its errors carry Go's
+texts: the time.Parse reason, `primitives` for a simple value or a bool,
+`positive integer` or `negative integer`, and `(N overflows Go's int64)`
+for an integer past int64.
+
 ## 2026-11-19: feature: diagnose, the notation of the bytes
 
 - Kind: feature

@@ -11,6 +11,8 @@ use std/big
 use std/binary
 use std/cbor
 use std/json
+use std/time
+use std/timego
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -78,7 +80,17 @@ fn from_big(n: big.BigInt, convert: cbor.BigConvert) -> cbor.Value ! cbor.CborEr
   Ok(cbor.Value.Tag(num: UInt64.from_bits(if neg { 3 } else { 2 }), v: cbor.Value.ByteString(b: m.bytes())))
 }
 
-fn value_to_big(v: cbor.Value) -> big.BigInt? {
+/// v without its self-described CBOR tags (55799, RFC 8949 3.4.6), which
+/// fxamacker skips before decoding into any Go value (b84).
+fn strip_self(v: cbor.Value) -> cbor.Value {
+  match v {
+    cbor.Value.Tag(t, inner) => if t.to_bits() == 55799 { strip_self(inner) } else { v }
+    _ => v
+  }
+}
+
+fn value_to_big(v0: cbor.Value) -> big.BigInt? {
+  let v = strip_self(v0)
   match v {
     cbor.Value.Uint(n) => Some(big.from_bytes(be8(n)))
     cbor.Value.Nint(n) => Some(big.from_int(-1).sub(big.from_bytes(be8(n))))
@@ -114,11 +126,36 @@ fn from_time_as(t: Time, format: cbor.TimeFormat, tag: Bool) -> cbor.Value {
   cbor.Value.Tag(num: UInt64.from_bits(if v is cbor.Value.TextString(_) { 0 } else { 1 }), v: v)
 }
 
-fn time_type_err(what: Str) -> cbor.CborErr {
-  cbor.CborErr.Type(msg: "cannot unmarshal ${what} into Go value of type time.Time")
+fn time_type_err(what: Str, why: Str = "") -> cbor.CborErr {
+  let tail = if why == "" { "" } else { " (${why})" }
+  cbor.CborErr.Type(msg: "cannot unmarshal ${what} into Go value of type time.Time${tail}")
 }
 
-fn value_to_time(v0: cbor.Value, rule: cbor.TagRule, bytes: Bool) -> Time ! cbor.CborErr {
+/// fxamacker's name of v's CBOR type (cborType.String) in a time.Time
+/// error: every major type 7 item is "primitives" (b84).
+fn time_kind(v: cbor.Value) -> Str {
+  match v {
+    cbor.Value.Uint(_) => "positive integer"
+    cbor.Value.Nint(_) => "negative integer"
+    cbor.Value.Simple(_) | cbor.Value.Bool(_) | cbor.Value.Null | cbor.Value.Undefined | cbor.Value.Float(_) => "primitives"
+    _ => kind_name(v)
+  }
+}
+
+/// time.Parse(time.RFC3339, s): the time, or Go's error text (b84).
+fn time_parse(s: Str) -> Time ! Str {
+  match Time.parse_rfc3339(s) {
+    Some(t) => return Ok(t)
+    None => {}
+  }
+  match timego.parse(s, timego.RFC3339, time.utc()) {
+    Ok(t) => Ok(t)
+    Err(e) => Err(timego.go_text(e))
+  }
+}
+
+fn value_to_time(v1: cbor.Value, rule: cbor.TagRule, bytes: Bool) -> Time ! cbor.CborErr {
+  let v0 = strip_self(v1)
   var v = v0
   match v0 {
     cbor.Value.Tag(t, inner) => {
@@ -132,23 +169,23 @@ fn value_to_time(v0: cbor.Value, rule: cbor.TagRule, bytes: Bool) -> Time ! cbor
       }
     }
     _ => if rule is cbor.TagRule.Required {
-      return Err(cbor.CborErr.Type(msg: "cannot unmarshal ${kind_name(v0)} into Go value of type time.Time (expect CBOR tag value)"))
+      return Err(cbor.CborErr.Type(msg: "cannot unmarshal ${time_kind(v0)} into Go value of type time.Time (expect CBOR tag value)"))
     }
   }
   match v {
     cbor.Value.Null | cbor.Value.Undefined => Ok(Time.UNIX_EPOCH)
-    cbor.Value.TextString(s) => match Time.parse_rfc3339(s) {
-      Some(t) => Ok(t)
-      None => Err(cbor.CborErr.Type(msg: "cannot set ${s} for time.Time"))
+    cbor.Value.TextString(s) => match time_parse(s) {
+      Ok(t) => Ok(t)
+      Err(why) => Err(cbor.CborErr.Type(msg: "cannot set ${s} for time.Time: ${why}"))
     }
     cbor.Value.ByteString(b) => {
       if !bytes {
         return Err(time_type_err("byte string"))
       }
       let s = b.to_str_lossy()
-      match Time.parse_rfc3339(s) {
-        Some(t) => Ok(t)
-        None => Err(cbor.CborErr.Type(msg: "cannot set ${s.quote()} for time.Time"))
+      match time_parse(s) {
+        Ok(t) => Ok(t)
+        Err(why) => Err(cbor.CborErr.Type(msg: "cannot set ${s.quote()} for time.Time: ${why}"))
       }
     }
     cbor.Value.Float(f) => {
@@ -156,15 +193,25 @@ fn value_to_time(v0: cbor.Value, rule: cbor.TagRule, bytes: Bool) -> Time ! cbor
         return Ok(Time.UNIX_EPOCH)
       }
       if f > -9.0e9 && f < 9.0e9 {
-        let s = f.floor()
-        return Ok(Time.from_unix_nanos(Int(s) * 1000000000 + Int(((f - s) * 1.0e9).round())))
+        // math.Modf, then int64(frac * 1e9): the fraction truncated toward
+        // zero, as fxamacker does, not rounded (b84)
+        let s = f.trunc()
+        return Ok(Time.from_unix_nanos(Int(s) * 1000000000 + Int((f - s) * 1.0e9)))
       }
-      Err(time_type_err("float"))
+      Err(time_type_err("primitives"))
     }
-    _ => match value_to_int(v) {
-      Some(n) => if n > -9000000000 && n < 9000000000 { Ok(Time.from_unix(n)) } else { Err(time_type_err("integer")) }
-      None => Err(time_type_err(kind_name(v)))
+    cbor.Value.Uint(u) => match value_to_int(v) {
+      Some(n) => if n < 9000000000 { Ok(Time.from_unix(n)) } else { Err(time_type_err("positive integer")) }
+      None => Err(time_type_err("positive integer", "${u.display()} overflows Go's int64"))
     }
+    cbor.Value.Nint(u) => match value_to_int(v) {
+      Some(n) => if n > -9000000000 { Ok(Time.from_unix(n)) } else { Err(time_type_err("negative integer")) }
+      None => {
+        let mag = if u.to_bits() == -1 { "18446744073709551616" } else { (u + UInt64.from_bits(1)).display() }
+        Err(time_type_err("negative integer", "-${mag} overflows Go's int64"))
+      }
+    }
+    _ => Err(time_type_err(time_kind(v)))
   }
 }
 
@@ -729,12 +776,18 @@ fn read_item(var d: Dec, depth: Int) -> cbor.Value ! cbor.CborErr {
       if major == 5 && d.max_pairs > 0 && n > d.max_pairs {
         return Err(limit("exceeded max number of key-value pairs ${d.max_pairs} for CBOR map"))
       }
-      // every item takes a byte at least
-      if n < 0 || n > (d.data.len() - d.pos) / per {
+      if n < 0 {
         return Err(cbor.CborErr.Truncated)
       }
-      for _ in 0..(n * per) {
-        items.push(read_item(d, depth + 1)?)
+      // the items are read until the data ends, not refused by count up
+      // front: an item an option refuses before that end is the error, in
+      // data order, as fxamacker's well-formedness pass finds it (b84)
+      var k = 0
+      while k < n {
+        for _ in 0..per {
+          items.push(read_item(d, depth + 1)?)
+        }
+        k += 1
       }
     } else {
       while true {

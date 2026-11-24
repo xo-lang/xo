@@ -71,7 +71,8 @@ fn from_big(n: big.BigInt, convert: BigConvert = BigConvert.Shortest) -> Value !
 
 /// The integer of an unsigned, negative or bignum (tag 2 or 3 on a byte
 /// string) item, of any size (decoding to big.Int, BigIntDecodeValue,
-/// IntDecConvertSignedOrBigInt); None for anything else.
+/// IntDecConvertSignedOrBigInt); None for anything else. Self-described
+/// CBOR tags (55799) around it are skipped, as fxamacker skips them.
 fn (v: Value) to_big() -> big.BigInt?
 
 /// How `from_time_as` writes a Time (fxamacker's TimeMode).
@@ -106,9 +107,12 @@ enum TagRule {
 /// The time of a CBOR time item (decoding into time.Time): RFC 3339 text,
 /// or seconds as an integer or float, under `rule`; `bytes` also reads a
 /// byte string of RFC 3339 text (ByteStringToTimeAllowed). Null is the
-/// epoch, as Go's zero Time. Go's error texts (`wrong tag number for
-/// time.Time, got 2, expect 0 or 1`, `cannot unmarshal byte string into
-/// Go value of type time.Time`).
+/// epoch, as Go's zero Time. Self-described CBOR tags (55799) around it are
+/// skipped; seconds as a float keep the fraction to the nanosecond
+/// truncated, as fxamacker's math.Modf does. Go's error texts (`wrong tag
+/// number for time.Time, got 2, expect 0 or 1`, `cannot unmarshal byte
+/// string into Go value of type time.Time`, `cannot set X for time.Time:
+/// parsing time ...`, `... (N overflows Go's int64)`).
 fn (v: Value) to_time(rule: TagRule = TagRule.Optional, bytes: Bool = false) -> Time ! CborErr
 
 /// The value in a map with a text key; None for a missing key or a value

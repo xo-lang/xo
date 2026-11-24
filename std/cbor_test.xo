@@ -182,7 +182,7 @@ test "Value.to_time: tags under DecTagMode, byte strings, errors" {
   // DecTagRequired refuses an untagged time; DecTagIgnored skips any tag
   match from_int(1363896240).to_time(TagRule.Required) {
     Ok(_) => fault("an untagged time passed Required")
-    Err(e) => expect(e.display()) == "cbor: cannot unmarshal integer into Go value of type time.Time (expect CBOR tag value)"
+    Err(e) => expect(e.display()) == "cbor: cannot unmarshal positive integer into Go value of type time.Time (expect CBOR tag value)"
   }
   let tagged2 = Value.Tag(num: UInt64.from_bits(2), v: from_int(1363896240))
   match tagged2.to_time() {
@@ -660,4 +660,42 @@ test "std/cbor reads, checks and re-encodes items as fxamacker/cbor" for g: test
   }
   let (claims, rt) = cg_claims(d)
   g.expect("check", claims.bytes() + b"\n" + d, rt.bytes().to_hex())
+}
+
+test "fxamacker's answers on refused items, self-described tags and to_time's errors (b84)" {
+  var got: List[Str] = []
+  for (h, o) in [("83c1", DecodeOptions{reject_tags: true}), ("825f", DecodeOptions{reject_indefinite: true}), ("8301", DecodeOptions{})] {
+    match decode_with(hx(h), o) {
+      Ok(_) => got.push("ok")
+      Err(e) => got.push(e.display())
+    }
+  }
+  expect(got) == ["cbor: CBOR tag isn't allowed", "cbor: indefinite-length byte string isn't allowed", "cbor: unexpected EOF"]
+  // 55799(23) and 55799(1363896240): fxamacker skips the self-described tag
+  for (h, n) in [("d9d9f717", 23), ("d9d9f71a514b67b0", 1363896240)] {
+    let v = decode(hx(h)) ?? e => fault(e.display())
+    expect(v.to_big().map(fn(b: big.BigInt) -> Str { b.display() })) == Some("${n}")
+    expect((v.to_time() ?? e => fault(e.display())).unix()) == n
+  }
+  var errs: List[Str] = []
+  for h in ["6461626162", "e0", "3b8000000000000000", "1bffffffffffffffff", "3bffffffffffffffff", "f5"] {
+    match (decode(hx(h)) ?? e => fault(e.display())).to_time() {
+      Ok(t) => errs.push("time ${t.unix()}")
+      Err(e) => errs.push(e.display())
+    }
+  }
+  expect(errs) == [
+    "cbor: cannot set abab for time.Time: parsing time \"abab\" as \"2006-01-02T15:04:05Z07:00\": cannot parse \"abab\" as \"2006\"",
+    "cbor: cannot unmarshal primitives into Go value of type time.Time",
+    "cbor: cannot unmarshal negative integer into Go value of type time.Time (-9223372036854775809 overflows Go's int64)",
+    "cbor: cannot unmarshal positive integer into Go value of type time.Time (18446744073709551615 overflows Go's int64)",
+    "cbor: cannot unmarshal negative integer into Go value of type time.Time (-18446744073709551616 overflows Go's int64)",
+    "cbor: cannot unmarshal primitives into Go value of type time.Time",
+  ]
+  // seconds as a float: the fraction truncated (math.Modf, int64(frac*1e9))
+  var ns: List[Int] = []
+  for h in ["fb3e70000000000000", "fb3ff0000000293b50", "fbbff8000000000000"] {
+    ns.push((decode(hx(h)) ?? e => fault(e.display())).to_time().ok().map(fn(t: Time) -> Int { t.unix_nanos() }) ?? -1)
+  }
+  expect(ns) == [59, 1000000000, -1500000000]
 }
