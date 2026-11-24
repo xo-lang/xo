@@ -496,6 +496,17 @@ const ENCODINGS: List[(Str, Int)] = [
   ("addp d0, v31.2d", 0x5ef1bbe0),
   ("cmgt v30.2d, v28.2d, v29.2d", 0x4efd379e),
   ("cmgt v1.2d, v2.2d, v3.2d", 0x4ee33441),
+  // decision 0758 stage 3's byte lanes (clang -c, objdump -d)
+  ("uaddlp v30.8h, v28.16b", 0x6e202b9e),
+  ("uaddlp v1.4s, v2.8h", 0x6e602841),
+  ("uaddlp v3.2d, v4.4s", 0x6ea02883),
+  ("uadalp v30.2d, v29.4s", 0x6ea06bbe),
+  ("uadalp v1.8h, v2.16b", 0x6e206841),
+  ("umaxv b31, v28.16b", 0x6e30ab9f),
+  ("uminv b31, v1.16b", 0x6e31a83f),
+  ("umax v30.16b, v28.16b, v29.16b", 0x6e3d679e),
+  ("umin v1.16b, v2.16b, v3.16b", 0x6e236c41),
+  ("umov w5, v28.b[0]", 0x0e013f85),
   ("bif v30.16b, v28.16b, v29.16b", 0x6efd1f9e),
   ("bit v30.16b, v28.16b, v29.16b", 0x6ebd1f9e),
   ("bsl v30.16b, v28.16b, v29.16b", 0x6e7d1f9e),
@@ -620,7 +631,7 @@ test "every encoding round trips through Op (decision 0274 step 2)" {
     }
     for x in o.ops {
       if let Operand.Raw(b: r) = x {
-        if !(bstr(r) is "ish" | "ishld" | "nzcv" | "tpidr_el0" | "tpidrro_el0" | "#0.0" | "b30" | "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" | "uxtw") {
+        if !(bstr(r) is "ish" | "ishld" | "nzcv" | "tpidr_el0" | "tpidrro_el0" | "#0.0" | "b30" | "b31" | "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" | "uxtw") {
           raw.push("${ins}: `${bstr(r)}`")
         }
       }

@@ -177,7 +177,7 @@ fn mem_text(m: Mem) -> Str {
 /// stay on the text path).
 pub fn encode_op(o: Op) -> Int {
   let n = o.ops.len()
-  if o.m is "cnt" | "addv" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
+  if o.m is "cnt" | "addv" | "umaxv" | "uminv" | "uaddlp" | "uadalp" | "umax" | "umin" | "addp" | "bif" | "bit" | "bsl" | "dup" | "movi" | "cmeq" | "cmgt" | "cmlt" | "shrn" | "pmull" | "pmull2" | "umov" | "aese" | "aesd" | "aesmc" | "aesimc" | "uzp1" | "ushll" | "ushll2" | "rev32" | "rev64" | "ext" | "sha256h" | "sha256h2" | "sha256su0" | "sha256su1" | "sha1c" | "sha1p" | "sha1m" | "sha1h" | "sha1su0" | "sha1su1" | "sha512h" | "sha512h2" | "sha512su0" | "sha512su1" | "eor3" | "bcax" | "rax1" | "xar" {
     return simd_word(o.m, o.ops)
   }
   // decision 0373's case fold adds cmhs and bic on whole bytes, the 32
@@ -1432,9 +1432,13 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
     }
   }
   if m == "umov" {
-    // umov xD, vN.d[0] or vN.d[1]
+    // umov xD, vN.d[0] or vN.d[1]; umov wD, vN.b[0] (a byte reduction's
+    // lane, decision 0758 stage 3)
     let (x, kx) = rk_of(o[0])
     let (s, sa) = v_of(o[1])
+    if n == 2 && kx == RW && s >= 0 && sa == "b[0]" {
+      return 0x0e013c00 | (s * 32) | x
+    }
     if n != 2 || kx != RX || s < 0 || (sa != "d[0]" && sa != "d[1]") {
       return -1
     }
@@ -1480,6 +1484,19 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
     let (d, kd) = rk_of(o[0])
     let (x, kx) = rk_of(o[1])
     return if n != 2 || kd != RS || kx != RS { -1 } else { 0x5e280800 | (x * 32) | d }
+  }
+  if m is "umaxv" | "uminv" {
+    // umaxv bD, vN.16b and uminv: the largest or smallest of 16 unsigned
+    // bytes (decision 0758 stage 3's byte max and min)
+    let (x, ax) = v_of(o[1])
+    let r = match o[0] {
+      Raw(b) => if b.len() >= 2 && b[0] == 'b' { parse_int(b[1..]) ?? -1 } else { -1 }
+      Reg(..) | VReg(..) | Imm(..) | Shift(..) | MemOp(..) | Cond(..) | Sym(..) => -1
+    }
+    if n != 2 || x < 0 || ax != "16b" || r < 0 || r > 31 {
+      return -1
+    }
+    return (if m == "umaxv" { 0x6e30a800 } else { 0x6e31a800 }) | (x * 32) | r
   }
   if m == "addv" {
     // addv bD, vN.8b or vN.16b (bD a Raw operand; rt.bytes_count_eq32
@@ -1714,6 +1731,19 @@ fn simd_word(m: Str, o: List[Operand]) -> Int {
       if n != 2 || d < 0 || ad != "16b" || v < 0 || v > 255 { -1 } else { 0x4f00e400 | ((v >> 5) * 0x10000) | ((v & 31) * 32) | d }
     }
     "cnt" => if n != 2 || d < 0 || ad != "8b" || ax != "8b" || x < 0 { -1 } else { 0x0e205800 | (x * 32) | d }
+    // decision 0758 stage 3's byte sums: uaddlp (pairs added, widened)
+    // and uadalp (the same, added into d), 16b to 8h, 8h to 4s, 4s to 2d
+    "uaddlp" | "uadalp" => {
+      let size = match ax {
+        "16b" => if ad == "8h" { 0 } else { -1 }
+        "8h" => if ad == "4s" { 1 } else { -1 }
+        "4s" => if ad == "2d" { 2 } else { -1 }
+        _ => -1
+      }
+      if n != 2 || d < 0 || x < 0 || size < 0 { -1 } else { (if m == "uaddlp" { 0x6e202800 } else { 0x6e206800 }) | (size * 0x400000) | (x * 32) | d }
+    }
+    // umax and umin of unsigned bytes (decision 0758 stage 3)
+    "umax" | "umin" => if n != 3 || d < 0 || x < 0 || y < 0 || ad != "16b" || ax != "16b" || ay != "16b" { -1 } else { (if m == "umax" { 0x6e206400 } else { 0x6e206c00 }) | (y * 0x10000) | (x * 32) | d }
     "cmeq" => if d < 0 || x < 0 || y < 0 || ad != "16b" || ax != "16b" || ay != "16b" { -1 } else { 0x6e208c00 | (y * 0x10000) | (x * 32) | d }
     // cmgt vD.2d: signed Int lanes (decision 0758 stage 3's max and min)
     "cmgt" if ad == "2d" => if n != 3 || d < 0 || x < 0 || y < 0 || ax != "2d" || ay != "2d" { -1 } else { 0x4ee03400 | (y * 0x10000) | (x * 32) | d }

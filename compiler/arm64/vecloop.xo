@@ -15,7 +15,20 @@
 //   r  = rt.vloop_OP(start, vi, list, init)   each reduction over [start, vi)
 //
 // and enters the loop with i = vi and each reduction at r. The two calls
-// are lowered here (vloop_iv, vloop_red). Off unless
+// are lowered here (vloop_iv, vloop_red).
+//
+// A loop over a Bytes gets 16 byte lanes (rt.vloop_ivb, rt.vloop_b_OP,
+// 32 bytes a trip): &, |, ^, min and max of the UInt8 element into a
+// UInt8, and a sum of Int(b[i]) into an Int by widening pairwise adds.
+// The sum's add may be checked (s += Int(b[i])): every element is 0 to
+// 255, so the sum only grows, and the vector loop runs only when
+// init <= Int.MAX - 255 * trips (vloop_ivb's fourth argument); otherwise
+// it runs no trip and the scalar loop faults where it did.
+//
+// A loop whose one store is out[i] = an expression of loads at i, values
+// made before the loop and constants (wrapping + and -, &, |, ^ on Int;
+// +, - and * on Float) gets rt.vloop_map (map_why, map_apply), four
+// elements a trip, after rt.vloop_iv checked every list's length. Off unless
 // XO_PASSES=+vec_loops (decision 0758: until its host 1 --ab and the
 // full suites).
 
@@ -27,7 +40,11 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType]) -> Bool {
   var ch = false
   for p in plans {
     if vec_why(f, types, p).is_empty() {
-      vec_apply(f, p)
+      if p.updated.is_empty() {
+        vec_apply(f, p)
+      } else {
+        map_apply(f, types, p)
+      }
       ch = true
     }
   }
@@ -52,6 +69,16 @@ fn vloop_name(o: ssa.RedOp) -> Str {
 fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
   if !p.why.is_empty() {
     return p.why
+  }
+  if !p.updated.is_empty() {
+    return map_why(f, types, p)
+  }
+  if p.step == 1 && !p.inclusive && p.vf == 16 && p.refs.len() == 1 && f.name_is(f.values[p.refs[0].call], "bytes.index") {
+    let why = bytes_why(f, types, p)
+    if !why.is_empty() {
+      return why
+    }
+    return carried_why(f, p)
   }
   if p.step != 1 || p.inclusive || p.vf != 2 {
     return "not a step 1 loop of 2 lanes"
@@ -83,11 +110,89 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
   if in_body(body, def_block(f, r.list)) || in_body(body, def_block(f, p.bound)) {
     return "a list or bound made in the loop"
   }
+  carried_why(f, p)
+}
+
+/// The body of loop p as a set of blocks.
+fn vbody_of(f: ssa.Func, p: ssa.LoopPlan) -> List[Bool] {
+  var body: List[Bool] = []
+  for _ in 0..f.blocks.len() {
+    body.push(false)
+  }
+  for b in p.blocks {
+    body[b] = true
+  }
+  body
+}
+
+/// Whether type t is a UInt8 (unsigned) or Int (signed, 0) of types.
+fn int_ty(types: List[ssa.SType], t: Int, bits: Int) -> Bool {
+  t >= 0 && t < types.len() && types[t].kind == ssa.Kind.Int && types[t].bits == bits && types[t].unsigned == (bits == 8)
+}
+
+/// Why Bytes loop p (one bytes.index, 16 lanes) gets no vector loop: each
+/// reduction is &, |, ^, min or max of the UInt8 element into a UInt8,
+/// or the only reduction, an add of Int(element) into an Int (checked
+/// or wrapping).
+fn bytes_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
+  let r = p.refs[0]
+  let x = f.values[r.call]
+  if r.store || r.offset != 0 || r.bytes != 1 || p.reds.is_empty() || !p.updated.is_empty() {
+    return "not one Bytes load at i and its reductions"
+  }
+  if !int_ty(types, ssa.ty_of(x.tb), 8) {
+    return "not a UInt8 element"
+  }
+  let body = vbody_of(f, p)
+  if in_body(body, def_block(f, r.list)) || in_body(body, def_block(f, p.bound)) {
+    return "a list or bound made in the loop"
+  }
+  var sums = 0
+  for rd in p.reds {
+    let pt = ssa.ty_of(f.values[rd.param].tb)
+    if rd.op is ssa.RedOp.Add | ssa.RedOp.WrapAdd {
+      let e = f.values[rd.elem]
+      if e.op != ssa.Op.IntConv || e.args.len() != 1 || f.arg(e.args, 0) != r.call || !int_ty(types, pt, 0) {
+        return "a sum of another value"
+      }
+      sums += 1
+    } else if rd.elem != r.call || !int_ty(types, pt, 8) {
+      return "a reduction of another value"
+    }
+  }
+  if sums > 0 && p.reds.len() != 1 {
+    return "a sum beside another reduction"
+  }
+  // the only checked operations are the sum's add (the guard covers it)
+  for o in p.overflow {
+    let a = f.values[o]
+    if sums == 0 || a.op != ssa.Op.Add || a.args.len() != 2 {
+      return "a checked operation other than the sum"
+    }
+    let rd = p.reds[0]
+    let (l, rr) = (f.arg(a.args, 0), f.arg(a.args, 1))
+    if !((l == rd.param && rr == rd.elem) || (rr == rd.param && l == rd.elem)) {
+      return "a checked operation other than the sum"
+    }
+  }
+  ""
+}
+
+/// Why loop p carries a value the vector loop does not move (every header
+/// parameter is the index, a reduction or a list it stores into) or has
+/// more than one entry.
+fn carried_why(f: ssa.Func, p: ssa.LoopPlan) -> Str {
+  let body = vbody_of(f, p)
   // every header parameter is the index or a reduction: the vector loop
   // moves only those
   let hps = f.blocks[p.header].params
-  if hps.len() != 1 + p.reds.len() || !hps.contains(p.iv) {
+  if hps.len() != 1 + p.reds.len() + p.updated.len() || !hps.contains(p.iv) {
     return "another value carried"
+  }
+  for u in p.updated {
+    if !hps.contains(u) {
+      return "another value carried"
+    }
   }
   for rd in p.reds {
     if !hps.contains(rd.param) {
@@ -108,30 +213,9 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
 
 /// Puts p's vector loop on its entry edge (vec_why accepted it).
 fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
+  let (vp, args) = vec_entry(f, p)
   let h = p.header
-  var body: List[Bool] = []
-  for _ in 0..f.blocks.len() {
-    body.push(false)
-  }
-  for b in p.blocks {
-    body[b] = true
-  }
-  var e0 = -1
-  var hp: List[Int] = []
-  for e in f.blocks[h].preds {
-    if e0 < 0 && !in_body(body, f.edges[e].from) {
-      e0 = e
-    } else {
-      hp.push(e)
-    }
-  }
   let hps = f.blocks[h].params
-  let args = f.edges[e0].args
-  let vp = f.new_block()
-  f.blocks[h].preds = hp
-  f.edges[e0].to = vp
-  f.edges[e0].args = []
-  f.blocks[vp].preds.push(e0)
   let list = p.refs[0].list
   let ity = ssa.ty_of(f.values[p.iv].tb)
   var nargs: List[Int] = []
@@ -142,7 +226,19 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
       start = args[k]
     }
   }
-  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound, list])
+  let bytes = f.name_is(f.values[p.refs[0].call], "bytes.index")
+  var ivargs = [start, p.bound, list]
+  if bytes {
+    // a sum's start value: the guard of its checked add
+    for (k, q) in hps.indexed() {
+      for rd in p.reds {
+        if rd.param == q && rd.op is ssa.RedOp.Add | ssa.RedOp.WrapAdd {
+          ivargs.push(args[k])
+        }
+      }
+    }
+  }
+  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: if bytes { "rt.vloop_ivb" } else { "rt.vloop_iv" }), ivargs)
   for (k, q) in hps.indexed() {
     if q == p.iv {
       nargs[k] = vi
@@ -150,23 +246,99 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
     }
     for rd in p.reds {
       if rd.param == q {
-        nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: vloop_name(rd.op)), [start, vi, list, args[k]])
+        let nm = if bytes { vloop_name(rd.op).replace("rt.vloop_", "rt.vloop_b_") } else { vloop_name(rd.op) }
+        nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: if nm.is_empty() { "rt.vloop_b_add" } else { nm }), [start, vi, list, args[k]])
       }
     }
   }
   let _j = f.jump(vp, h, nargs)
 }
 
-/// rt.vloop_iv(start, bound, list): start plus the trips the vector loop
-/// runs, a multiple of 4 (none when start < 0 or bound > list.len(), so
-/// the scalar loop's checks fault where they did).
+/// A new block on loop p's entry edge, which the loop no longer takes,
+/// and the arguments the edge passed to the header (vp jumps to the
+/// header itself).
+fn vec_entry(var f: ssa.Func, p: ssa.LoopPlan) -> (Int, List[Int]) {
+  let h = p.header
+  let body = vbody_of(f, p)
+  var e0 = -1
+  var hp: List[Int] = []
+  for e in f.blocks[h].preds {
+    if e0 < 0 && !in_body(body, f.edges[e].from) {
+      e0 = e
+    } else {
+      hp.push(e)
+    }
+  }
+  let args = f.edges[e0].args
+  let vp = f.new_block()
+  f.blocks[h].preds = hp
+  f.edges[e0].to = vp
+  f.edges[e0].args = []
+  f.blocks[vp].preds.push(e0)
+  (vp, args)
+}
+
+/// Puts store loop p's vector loop on its entry edge (map_why accepted
+/// it): vi = rt.vloop_iv(start, bound, every list), then
+/// rt.vloop_map(start, vi, nlists, nprog, lists..., prog..., leaves...)
+/// stores [start, vi) and gives vi, the scalar loop's start.
+fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
+  let (vp, args) = vec_entry(f, p)
+  let h = p.header
+  let hps = f.blocks[h].params
+  let body = vbody_of(f, p)
+  let ity = ssa.ty_of(f.values[p.iv].tb)
+  var start = -1
+  var dst = -1
+  for (k, q) in hps.indexed() {
+    if q == p.iv {
+      start = args[k]
+    }
+    if q == p.updated[0] {
+      dst = args[k]
+    }
+  }
+  var lists = [dst]
+  var root = -1
+  for r in p.refs {
+    if r.store {
+      root = f.arg(f.values[r.call].args, 2)
+    } else if r.list != p.updated[0] && !lists.contains(r.list) {
+      lists.push(r.list)
+    }
+  }
+  let et = ssa.ty_of(f.values[root].tb)
+  let fl = types[et].kind == ssa.Kind.Float
+  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
+  var prog: List[Int] = []
+  var leaves: List[Int] = []
+  map_prog(f, body, p, fl, dst, vp, root, lists, prog, leaves)
+  var margs = [start, vi, f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: lists.len()), []), f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: prog.len()), [])] + lists
+  for t in prog {
+    margs.push(f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: t), []))
+  }
+  margs = margs + leaves
+  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_map"), margs)
+  var nargs: List[Int] = []
+  for (k, q) in hps.indexed() {
+    nargs.push(if q == p.iv { m } else { args[k] })
+  }
+  let _j = f.jump(vp, h, nargs)
+}
+
+/// rt.vloop_iv(start, bound, list...): start plus the trips the vector
+/// loop runs, a multiple of 4 (none when start < 0 or bound > the length
+/// of any list, so the scalar loop's checks fault where they did).
 fn (var g: G) vloop_iv(v: Int) -> Bool {
   let x = g.f.values[v]
   let s = g.word(g.f.arg(x.args, 0))
   let b = g.word(g.f.arg(x.args, 1))
-  let n = g.list_len(g.word(g.f.arg(x.args, 2)))
   let d0 = g.def1(false, "sub $d0, $u0, $u1", [b, s])
-  let d1 = g.def1(false, "cmp $u1, $u2\ncsel $d0, $u0, xzr, le", [d0, b, n])
+  var d1 = d0
+  for k in 2..x.args.len() {
+    let n = g.list_len(g.word(g.f.arg(x.args, k)))
+    d1 = g.def1(false, "cmp $u1, $u2\ncsel $d0, $u0, xzr, le", [d1, b, n])
+  }
   let d2 = g.def1(false, "cmp $u1, #0\ncsel $d0, $u0, xzr, ge", [d1, s])
   let d3 = g.def1(false, "cmp $u0, #0\ncsel $d0, $u0, xzr, gt", [d2])
   let d4 = g.def1(false, "lsr $d0, $u0, #2\nlsl $d0, $d0, #2", [d3])
@@ -249,5 +421,396 @@ fn (var g: G) vloop_red(v: Int) -> Bool {
   let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
   let r = g.vloop_scalar(op, r0, r1)
   g.set(v, [g.vloop_scalar(op, init, r)])
+  true
+}
+
+/// rt.vloop_ivb(start, bound, bytes[, init]): start plus the trips the
+/// vector loop runs over a Bytes, a multiple of 32 (none when start < 0,
+/// bound > bytes.len(), or a sum from init could pass Int.MAX in them:
+/// init > Int.MAX - 255 * trips).
+fn (var g: G) vloop_ivb(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let s = g.word(g.f.arg(x.args, 0))
+  let b = g.word(g.f.arg(x.args, 1))
+  let n = g.str_len(g.words(g.f.arg(x.args, 2)))
+  let d0 = g.def1(false, "sub $d0, $u0, $u1", [b, s])
+  let d1 = g.def1(false, "cmp $u1, $u2\ncsel $d0, $u0, xzr, le", [d0, b, n])
+  let d2 = g.def1(false, "cmp $u1, #0\ncsel $d0, $u0, xzr, ge", [d1, s])
+  let d3 = g.def1(false, "cmp $u0, #0\ncsel $d0, $u0, xzr, gt", [d2])
+  var d4 = g.def1(false, "lsr $d0, $u0, #5\nlsl $d0, $d0, #5", [d3])
+  if x.args.len() == 4 {
+    let init = g.word(g.f.arg(x.args, 3))
+    let t1 = g.def1(false, "lsl $d0, $u0, #8", [d4])
+    let t2 = g.def1(false, "sub $d0, $u0, $u1", [t1, d4])
+    let mx = g.def1(false, "mov $d0, #-1\nlsr $d0, $d0, #1", [])
+    let lim = g.def1(false, "sub $d0, $u0, $u1", [mx, t2])
+    d4 = g.def1(false, "cmp $u1, $u2\ncsel $d0, $u0, xzr, le", [d4, init, lim])
+  }
+  g.set(v, [g.def1(false, "add $d0, $u0, $u1", [s, d4])])
+  true
+}
+
+/// One 16 byte step of Bytes reduction op into acc (t is the bytes).
+fn (var g: G) vloop_b_op(op: Str, acc: Int, t: Int) {
+  if op == "rt.vloop_b_add" {
+    // 16 bytes to two 2d lanes: pairwise widening adds, then accumulate
+    let _w = g.add(Inst{kind: K_PLAIN, text: "uaddlp $vd0.8h, $vu0.16b\nuaddlp $vd0.4s, $vd0.8h", defs: [t], us: [t]})
+    let _a = g.add(Inst{kind: K_PLAIN, text: "uadalp $vd0.2d, $vu1.4s", defs: [acc], us: [acc, t]})
+    return
+  }
+  let _i = g.add(Inst{kind: K_PLAIN, text: vloop_b_text(op), defs: [acc], us: [acc, t]})
+}
+
+/// The 16b lane instruction of a Bytes reduction other than the sum.
+fn vloop_b_text(op: Str) -> Str {
+  match op {
+    "rt.vloop_b_and" => "and $vd0.16b, $vu0.16b, $vu1.16b"
+    "rt.vloop_b_or" => "orr $vd0.16b, $vu0.16b, $vu1.16b"
+    "rt.vloop_b_xor" => "eor $vd0.16b, $vu0.16b, $vu1.16b"
+    "rt.vloop_b_max" => "umax $vd0.16b, $vu0.16b, $vu1.16b"
+    _ => "umin $vd0.16b, $vu0.16b, $vu1.16b"
+  }
+}
+
+/// rt.vloop_b_OP(start, end, bytes, init): init op every byte of
+/// bytes[start..end] (end - start a multiple of 32, in bounds and, for a
+/// sum, unable to overflow: vloop_ivb), two accumulators a trip.
+fn (var g: G) vloop_red_b(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let op = g.f.name_of(x)
+  let s = g.word(g.f.arg(x.args, 0))
+  let e = g.word(g.f.arg(x.args, 1))
+  let base = g.str_data(g.words(g.f.arg(x.args, 2)))
+  let init = g.word(g.f.arg(x.args, 3))
+  let p0 = g.def1(false, "add $d0, $u0, $u1", [base, s])
+  let pe = g.def1(false, "add $d0, $u0, $u1", [base, e])
+  // the accumulators start at the identity (0 for a sum and ^), or at
+  // init in every lane where op(init, init) is init
+  let a0 = g.new_wide()
+  let a1 = g.new_wide()
+  for a in [a0, a1] {
+    if op is "rt.vloop_b_add" | "rt.vloop_b_xor" {
+      let _z = g.add(Inst{kind: K_PLAIN, text: "movi $vd0.2d, #0", defs: [a]})
+    } else {
+      let _d = g.add(Inst{kind: K_PLAIN, text: "dup $vd0.16b, $wu0", defs: [a], us: [init]})
+    }
+  }
+  let p = g.new_vreg(false)
+  let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [p], us: [p0]})
+  let before = g.m_()
+  let body = g.new_block(false)
+  let done = g.new_block(false)
+  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, body]})
+  g.cur = body
+  g.inherit(before)
+  let t0 = g.new_wide()
+  let t1 = g.new_wide()
+  let _l0 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0]", defs: [t0], us: [p]})
+  let _l1 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0, #16]", defs: [t1], us: [p]})
+  g.vloop_b_op(op, a0, t0)
+  g.vloop_b_op(op, a1, t1)
+  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #32", defs: [p], us: [p]})
+  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "ne", targets: [body, done]})
+  g.cur = done
+  g.inherit(before)
+  if op == "rt.vloop_b_add" {
+    let _j = g.add(Inst{kind: K_PLAIN, text: "add $vd0.2d, $vu0.2d, $vu1.2d", defs: [a0], us: [a0, a1]})
+    let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [a0])
+    let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
+    let r = g.def1(false, "add $d0, $u0, $u1", [r0, r1])
+    g.set(v, [g.def1(false, "add $d0, $u0, $u1", [init, r])])
+    return true
+  }
+  let _j = g.add(Inst{kind: K_PLAIN, text: vloop_b_text(op), defs: [a0], us: [a0, a1]})
+  if op is "rt.vloop_b_max" | "rt.vloop_b_min" {
+    // across the lanes through v31 (the emitter's scratch)
+    let ins = if op == "rt.vloop_b_max" { "umaxv" } else { "uminv" }
+    let r = g.def1(false, "${ins} b31, $vu0.16b\numov $wd0, v31.b[0]", [a0])
+    let c = if op == "rt.vloop_b_max" { "hi" } else { "lo" }
+    g.set(v, [g.def1(false, "cmp $u0, $u1\ncsel $d0, $u0, $u1, ${c}", [init, r])])
+    return true
+  }
+  let sop = match op {
+    "rt.vloop_b_and" => "and"
+    "rt.vloop_b_or" => "orr"
+    _ => "eor"
+  }
+  let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [a0])
+  let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
+  var r = g.def1(false, "${sop} $d0, $u0, $u1", [r0, r1])
+  for sh in [32, 16, 8] {
+    r = g.def1(false, "${sop} $d0, $u0, $u0, lsr #${sh}", [r])
+  }
+  let r8 = g.def1(false, "and $d0, $u0, #0xff", [r])
+  g.set(v, [g.def1(false, "${sop} $d0, $u0, $u1", [init, r8])])
+  true
+}
+
+/// Why store loop p (one store into a list it carries) gets no vector
+/// loop: the store is out[i] = an expression of loads at i, values made
+/// before the loop and constants, with Int.wrapping_add and
+/// wrapping_sub, &, |, ^ on Int elements or +, - and * on Float ones,
+/// and every load is at i of the stored list or of a list made before
+/// the loop.
+fn map_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
+  if p.step != 1 || p.inclusive || p.vf != 2 || p.updated.len() != 1 || !p.reds.is_empty() || !p.overflow.is_empty() {
+    return "not a step 1 store loop of 2 lanes"
+  }
+  let body = vbody_of(f, p)
+  let dl = p.updated[0]
+  var st = -1
+  for r in p.refs {
+    if r.offset != 0 || r.bytes != 8 {
+      return "a load or store not at i"
+    }
+    if r.store {
+      if st >= 0 || r.list != dl || !f.name_is(f.values[r.call], "list.set") {
+        return "not one List store"
+      }
+      st = r.call
+    } else if !f.name_is(f.values[r.call], "list.index") {
+      return "not a List load"
+    } else if r.list != dl && in_body(body, def_block(f, r.list)) {
+      return "a list made in the loop"
+    }
+  }
+  if st < 0 {
+    return "not one List store"
+  }
+  if in_body(body, def_block(f, p.bound)) {
+    return "a bound made in the loop"
+  }
+  let sv = f.values[st]
+  if sv.args.len() != 3 {
+    return "not one List store"
+  }
+  let root = f.arg(sv.args, 2)
+  let et = ssa.ty_of(f.values[root].tb)
+  let fl = et >= 0 && et < types.len() && types[et].kind == ssa.Kind.Float && types[et].bits == 0
+  if !fl && !int_ty(types, et, 0) {
+    return "not an Int or Float element"
+  }
+  let why = map_node_why(f, body, p, et, fl, root, 0)
+  if !why.is_empty() {
+    return why
+  }
+  if map_size(f, body, root) > 24 {
+    return "a store of a large expression"
+  }
+  carried_why(f, p)
+}
+
+/// The nodes of a store's expression v (map_node_why accepted it).
+fn map_size(f: ssa.Func, body: List[Bool], v: Int) -> Int {
+  let x = f.values[v]
+  if !in_body(body, def_block(f, v)) || x.op == ssa.Op.Const {
+    return 1
+  }
+  if x.op == ssa.Op.Call {
+    if !f.name_is(x, "rt.int_wrap") {
+      return 1
+    }
+    return 1 + map_size(f, body, f.arg(x.args, 1)) + map_size(f, body, f.arg(x.args, 2))
+  }
+  1 + map_size(f, body, f.arg(x.args, 0)) + map_size(f, body, f.arg(x.args, 1))
+}
+
+/// Why value v of a store's expression has no lane form (map_why), at
+/// depth d (at most 8).
+fn map_node_why(f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, et: Int, fl: Bool, v: Int, d: Int) -> Str {
+  if d > 8 {
+    return "a store of a large expression"
+  }
+  let x = f.values[v]
+  if ssa.ty_of(x.tb) != et {
+    return "v${v}: a store operand of another type"
+  }
+  if !in_body(body, def_block(f, v)) || x.op == ssa.Op.Const {
+    return ""
+  }
+  if x.op == ssa.Op.Call && f.name_is(x, "list.index") {
+    for r in p.refs {
+      if r.call == v && !r.store {
+        return ""
+      }
+    }
+    return "v${v}: a load not planned"
+  }
+  if x.op == ssa.Op.Call && f.name_is(x, "rt.int_wrap") && !fl && x.args.len() == 3 {
+    let c = const_val(f, f.arg(x.args, 0))
+    if c != Some(0) && c != Some(1) {
+      return "v${v}: a wrapping operation other than + and -"
+    }
+    let w = map_node_why(f, body, p, et, fl, f.arg(x.args, 1), d + 1)
+    if !w.is_empty() {
+      return w
+    }
+    return map_node_why(f, body, p, et, fl, f.arg(x.args, 2), d + 1)
+  }
+  let ok = if fl { x.op is ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul } else { x.op is ssa.Op.And | ssa.Op.Or | ssa.Op.Xor | ssa.Op.Add | ssa.Op.Sub }
+  if !ok || x.args.len() != 2 {
+    return "v${v}: a store of another operation"
+  }
+  let w = map_node_why(f, body, p, et, fl, f.arg(x.args, 0), d + 1)
+  if !w.is_empty() {
+    return w
+  }
+  map_node_why(f, body, p, et, fl, f.arg(x.args, 1), d + 1)
+}
+
+/// The Int constant v, if it is one.
+fn const_val(f: ssa.Func, v: Int) -> Int? {
+  let x = f.values[v]
+  if x.op != ssa.Op.Const {
+    return None
+  }
+  if let I(k) = f.aux(x) {
+    return Some(k)
+  }
+  None
+}
+
+/// The lane program of store loops (rt.vloop_map): an operation, or a
+/// load of list K (MAP_LOAD + K) or a value in every lane (MAP_ARG + K).
+const MAP_LOAD = 100
+const MAP_ARG = 200
+
+/// Appends to prog the postfix program of v, a store's expression
+/// (map_why accepted it); lists holds the lists loaded (the stored one
+/// first, as dst) and leaves the values put in every lane (constants of
+/// the body copied into vp).
+fn map_prog(var f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, fl: Bool, dst: Int, vp: Int, v: Int, lists: List[Int], var prog: List[Int], var leaves: List[Int]) {
+  let x = f.values[v]
+  let inb = in_body(body, def_block(f, v))
+  if !inb || x.op == ssa.Op.Const {
+    let a = if inb { f.add(vp, ssa.Op.Const, ssa.ty_of(x.tb), f.aux(x), []) } else { v }
+    prog.push(MAP_ARG + leaves.len())
+    leaves.push(a)
+    return
+  }
+  if x.op == ssa.Op.Call && f.name_is(x, "list.index") {
+    let l0 = f.arg(x.args, 0)
+    let l = if l0 == p.updated[0] { dst } else { l0 }
+    var k = 0
+    for (j, q) in lists.indexed() {
+      if q == l {
+        k = j
+      }
+    }
+    prog.push(MAP_LOAD + k)
+    return
+  }
+  if x.op == ssa.Op.Call {
+    // rt.int_wrap 0 (+) or 1 (-)
+    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, prog, leaves)
+    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 2), lists, prog, leaves)
+    prog.push(if const_val(f, f.arg(x.args, 0)) == Some(0) { 1 } else { 2 })
+    return
+  }
+  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 0), lists, prog, leaves)
+  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, prog, leaves)
+  prog.push(match x.op {
+    And => 3
+    Or => 4
+    Xor => 5
+    Add => if fl { 6 } else { 1 }
+    Sub => if fl { 7 } else { 2 }
+    _ => 8
+  })
+}
+
+/// The 2d lane instruction of map program operation t.
+fn map_text(t: Int) -> Str {
+  match t {
+    1 => "add $vd0.2d, $vu0.2d, $vu1.2d"
+    2 => "sub $vd0.2d, $vu0.2d, $vu1.2d"
+    3 => "and $vd0.16b, $vu0.16b, $vu1.16b"
+    4 => "orr $vd0.16b, $vu0.16b, $vu1.16b"
+    5 => "eor $vd0.16b, $vu0.16b, $vu1.16b"
+    6 => "fadd $vd0.2d, $vu0.2d, $vu1.2d"
+    7 => "fsub $vd0.2d, $vu0.2d, $vu1.2d"
+    _ => "fmul $vd0.2d, $vu0.2d, $vu1.2d"
+  }
+}
+
+/// rt.vloop_map(start, end, nlists, nprog, lists..., prog..., leaves...)
+/// (map_apply): lists[0][i] = the program over lists[k][i] and the leaves
+/// for i in [start, end) (end - start a multiple of 4, every list long
+/// enough: vloop_iv), four elements a trip in two q registers; gives end.
+/// Each trip loads both halves' elements before it stores them, half
+/// by half, so a list loaded and stored at i reads its old values.
+fn (var g: G) vloop_map(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let s = g.word(g.f.arg(x.args, 0))
+  let e = g.word(g.f.arg(x.args, 1))
+  let (nl, ok1) = g.const_int(g.f.arg(x.args, 2))
+  let (np, ok2) = g.const_int(g.f.arg(x.args, 3))
+  if !ok1 || !ok2 {
+    return false
+  }
+  var ps: List[Int] = []
+  var pe = -1
+  for k in 0..nl {
+    let l = g.word(g.f.arg(x.args, 4 + k))
+    let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [l])
+    let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, s])
+    if k == 0 {
+      pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, e])
+    }
+    let pk = g.new_vreg(false)
+    let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [pk], us: [p0]})
+    ps.push(pk)
+  }
+  var prog: List[Int] = []
+  for j in 0..np {
+    let (t, _ok) = g.const_int(g.f.arg(x.args, 4 + nl + j))
+    prog.push(t)
+  }
+  // each leaf in both lanes, before the loop
+  var bc: List[Int] = []
+  for j in 4 + nl + np..x.args.len() {
+    let lv = g.f.arg(x.args, j)
+    let w = g.word(lv)
+    let d = g.new_wide()
+    let text = if g.vkind(lv) == ssa.Kind.Float { "dup $vd0.2d, $vu0.d[0]" } else { "dup $vd0.2d, $u0" }
+    let _d = g.add(Inst{kind: K_PLAIN, text: text, defs: [d], us: [w]})
+    bc.push(d)
+  }
+  let before = g.m_()
+  let body = g.new_block(false)
+  let done = g.new_block(false)
+  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [ps[0], pe], cond: "eq", targets: [done, body]})
+  g.cur = body
+  g.inherit(before)
+  var outs: List[Int] = []
+  for h in [0, 16] {
+    let off = if h == 0 { "" } else { ", #${h}" }
+    var st: List[Int] = []
+    for t in prog {
+      if t >= MAP_ARG {
+        st.push(bc[t - MAP_ARG])
+      } else if t >= MAP_LOAD {
+        let d = g.new_wide()
+        let _l = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0${off}]", defs: [d], us: [ps[t - MAP_LOAD]]})
+        st.push(d)
+      } else {
+        let b = st.pop() ?? 0
+        let a = st.pop() ?? 0
+        let d = g.new_wide()
+        let _o = g.add(Inst{kind: K_PLAIN, text: map_text(t), defs: [d], us: [a, b]})
+        st.push(d)
+      }
+    }
+    outs.push(st.pop() ?? 0)
+  }
+  let _s0 = g.add(Inst{kind: K_PLAIN, text: "str $qu0, [$u1]", us: [outs[0], ps[0]]})
+  let _s1 = g.add(Inst{kind: K_PLAIN, text: "str $qu0, [$u1, #16]", us: [outs[1], ps[0]]})
+  for pk in ps {
+    let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #32", defs: [pk], us: [pk]})
+  }
+  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [ps[0], pe], cond: "ne", targets: [body, done]})
+  g.cur = done
+  g.inherit(before)
+  g.set(v, [g.def1(false, "mov $d0, $u0", [e])])
   true
 }

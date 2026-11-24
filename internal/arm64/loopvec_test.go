@@ -2,6 +2,7 @@ package arm64
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,11 +11,19 @@ import (
 	"github.com/xo-lang/xo/internal/xotool"
 )
 
-// TestLoopVecSameOutput: test/codegen/loopvec (decision 0758 stage 3, task
-// #713) prints every List[Int] reduction (wrapping_add, xor over every
-// range of lists of length 0 to 37, and, or, min, max) the same with
-// XO_PASSES=+vec_loops as without it, and the pass changes the program
-// (its loops got vector loops). xo dev codegen checks the NEON patterns.
+// TestLoopVecSameOutput: test/codegen/loopvec, loopvecb and loopstore (decision 0758
+// stage 3, task #713) print every List[Int] reduction (wrapping_add, xor
+// over every range of lists of length 0 to 37, and, or, min, max) and
+// every Bytes one (a checked sum and xor over every range of Bytes of
+// length 0 to 99, and, or, min, max) the same with XO_PASSES=+vec_loops
+// as without it, and the pass changes the program (its loops got vector
+// loops). loopvecb run with "overflow" sums near Int.MAX until the
+// checked add faults: the exit and stdout match too (the vector loop's
+// guard leaves an overflowing sum to the scalar loop). loopstore prints
+// every store loop (Int and Float expressions, a list stored and loaded
+// at i) over every range of lists of length 0 to 29, and run with
+// "bounds" stores past a list's end: the fault and stdout match. xo dev
+// codegen checks the NEON patterns.
 func TestLoopVecSameOutput(t *testing.T) {
 	t.Parallel()
 	if !native() {
@@ -23,37 +32,67 @@ func TestLoopVecSameOutput(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a program twice")
 	}
-	dir := filepath.Join("..", "..", "test", "codegen", "loopvec")
-	build := func(env ...string) ([]byte, string) {
-		t.Helper()
-		res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendArm64, Env: append([]string{"XO_BACKEND_CACHE=off", "XO_BIN_CACHE=off"}, env...)})
-		if err != nil {
-			t.Fatalf("build %v: %v", env, err)
-		}
-		if res.Dir != "" {
-			d := res.Dir
-			t.Cleanup(func() { os.RemoveAll(d) })
-		}
-		if res.Failed {
-			t.Fatalf("build %v failed:\n%s", env, res.Output)
-		}
-		bin := res.Binaries[xotool.Host()]
-		b, err := os.ReadFile(bin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := exec.Command(bin).CombinedOutput()
-		if err != nil {
-			t.Fatalf("run %v: %v\n%s", env, err, out)
-		}
-		return b, string(out)
-	}
-	offBin, off := build()
-	onBin, on := build("XO_PASSES=+vec_loops")
-	if on != off {
-		t.Errorf("with XO_PASSES=+vec_loops printed\n%s\nwithout it\n%s", on, off)
-	}
-	if bytes.Equal(onBin, offBin) {
-		t.Errorf("XO_PASSES=+vec_loops left the program unchanged: no loop got a vector loop")
+	for _, c := range []struct {
+		name string
+		args [][]string
+	}{
+		{"loopvec", [][]string{nil}},
+		{"loopvecb", [][]string{nil, {"overflow"}}},
+		{"loopstore", [][]string{nil, {"bounds"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join("..", "..", "test", "codegen", c.name)
+			build := func(env ...string) ([]byte, string) {
+				t.Helper()
+				res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendArm64, Env: append([]string{"XO_BACKEND_CACHE=off", "XO_BIN_CACHE=off"}, env...)})
+				if err != nil {
+					t.Fatalf("build %v: %v", env, err)
+				}
+				if res.Dir != "" {
+					d := res.Dir
+					t.Cleanup(func() { os.RemoveAll(d) })
+				}
+				if res.Failed {
+					t.Fatalf("build %v failed:\n%s", env, res.Output)
+				}
+				bin := res.Binaries[xotool.Host()]
+				b, err := os.ReadFile(bin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b, bin
+			}
+			// run gives the exit code and stdout of bin with args
+			run := func(bin string, args []string) (int, string) {
+				t.Helper()
+				out, err := exec.Command(bin, args...).Output()
+				var ee *exec.ExitError
+				if errors.As(err, &ee) {
+					return ee.ExitCode(), string(out)
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				return 0, string(out)
+			}
+			offBin, off := build()
+			onBin, on := build("XO_PASSES=+vec_loops")
+			for _, a := range c.args {
+				offCode, offOut := run(off, a)
+				onCode, onOut := run(on, a)
+				if onCode != offCode || onOut != offOut {
+					t.Errorf("args %v: with XO_PASSES=+vec_loops exit %d printed\n%s\nwithout it exit %d\n%s", a, onCode, onOut, offCode, offOut)
+				}
+				if a == nil && offCode != 0 {
+					t.Errorf("exit %d without args", offCode)
+				}
+				if a != nil && offCode == 0 {
+					t.Errorf("args %v: the program did not fault", a)
+				}
+			}
+			if bytes.Equal(onBin, offBin) {
+				t.Errorf("XO_PASSES=+vec_loops left the program unchanged: no loop got a vector loop")
+			}
+		})
 	}
 }

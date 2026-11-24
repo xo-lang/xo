@@ -227,9 +227,45 @@ Costs and how they are held:
   to 365 ms, same checksums. Tests: internal/arm64 TestLoopVecSameOutput
   (test/codegen/loopvec prints the same with the pass on and off, every
   range of lists of length 0 to 37), test/codegen/loopvec's NEON
-  patterns, and loopplan_test's inlined add case. Still to come in
-  stage 3: the narrower lanes (16b, 8h, 4s: sum_bytes), stores (axpy),
-  Float lanes in order, and `addv`-style reductions.
+  patterns, and loopplan_test's inlined add case.
+- Stage 3 byte lanes, 2026-11-24 (Xo Lang 1, task #713): `vec_loops`
+  also lowers a planned Bytes reduction (one `bytes.index` at i): and,
+  or, xor, min and max of the UInt8 element into a UInt8, and a sum of
+  Int(b[i]) into an Int, as two 16b accumulators, 32 bytes a trip
+  (rt.vloop_ivb, rt.vloop_b_OP). The sum widens by uaddlp 16b to 8h to
+  4s and uadalp into 2d lanes. Its add may be checked (`s += Int(b[i])`):
+  every element is 0 to 255, so the vector loop runs only when
+  init <= Int.MAX - 255 * trips, and otherwise the scalar loop runs the
+  whole range and faults at the same element. The built-in assembler
+  (compiler/macho op.xo) gained uaddlp, uadalp, umaxv, uminv, umax and
+  umin on 16b, and umov wD, vN.b[0] (encodings from clang in
+  macho_test.xo). Mac, best of 3, 1 MiB Bytes summed and xored 2000
+  times, pass off against on: 0.93 to 0.07 s, same checksum. Tests:
+  TestLoopVecSameOutput's loopvecb (every range of Bytes of length 0 to
+  99, and an overflow run whose fault and output match the pass off),
+  test/codegen/loopvecb's NEON patterns.
+- Stage 3 store loops, 2026-11-24 (Xo Lang 1, task #713): `vec_loops`
+  also lowers a planned loop whose one store is out[i] = an expression
+  of loads at i (of out itself or of lists made before the loop),
+  values made before the loop and constants: Int.wrapping_add and
+  wrapping_sub, &, |, ^ on Int elements, +, - and * on Float ones (strict
+  floats: the lanes round as the scalar operations do, no FMA, decision
+  0287). rt.vloop_iv takes every list and runs no trip when the bound
+  passes any list's length; rt.vloop_map carries the expression as a
+  postfix program of constants and runs four elements a trip in two q
+  registers, loading each half before storing it, so out[i] read and
+  written at i keeps the scalar order. The list stored into is held
+  once at the loop's entry already (decision 0322), as the scalar
+  stores assume. Checked Int arithmetic (axpy with + and *) stays
+  scalar until stage 6; NEON has no 2d integer multiply, so a wrapping
+  Int axpy stays scalar too. Mac, best of 3, veckern map_float
+  (`ys[i] = xs[i] * a + 0.5`) pass off against on: 378 to 174 ms, same
+  checksum. Tests: TestLoopVecSameOutput's loopstore (every range of
+  lists of length 0 to 29, out also loaded, and a store past the end
+  whose fault and output match the pass off), test/codegen/loopstore's
+  NEON patterns. Still to come in stage 3: 8h and 4s lanes (UInt16,
+  Int32 elements); Float reductions stay scalar (this decision keeps
+  their order).
 
 ## Alternatives
 

@@ -1,0 +1,107 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's byte lanes (decision 0758 stage 3, the optional pass
+// vec_loops, task #713). A Bytes reduction gets a vector loop of two 16b
+// accumulators, 32 bytes a trip, in front of its scalar loop, which runs
+// the tail. main prints every reduction over every range of Bytes of
+// length 0 to 99: the output is the same with the pass off
+// (internal/arm64 TestLoopVecSameOutput). Run with the argument
+// "overflow", it sums from near Int.MAX until the checked add faults:
+// the exit and what it printed first are the same with the pass off.
+// passes: +vec_loops
+
+fn sum_bytes(bs: Bytes, a: Int, b: Int, s0: Int) -> Int {
+  // arm64: "uaddlp v[0-9]+\.8h, v[0-9]+\.16b\n"
+  // arm64: "uadalp v[0-9]+\.2d, v[0-9]+\.4s\n"
+  var s = s0
+  for i in a..b {
+    s += Int(bs[i])
+  }
+  s
+}
+
+fn xor_bytes(bs: Bytes, a: Int, b: Int) -> UInt8 {
+  // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var s: UInt8 = 0
+  for i in a..b {
+    s = s ^ bs[i]
+  }
+  s
+}
+
+fn or_bytes(bs: Bytes) -> UInt8 {
+  // arm64: "orr v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var s: UInt8 = 0
+  for i in 0..bs.len() {
+    s = s | bs[i]
+  }
+  s
+}
+
+fn and_bytes(bs: Bytes) -> UInt8 {
+  // arm64: "and v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var s: UInt8 = 255
+  for i in 0..bs.len() {
+    s = s & bs[i]
+  }
+  s
+}
+
+fn max_bytes(bs: Bytes, m0: UInt8) -> UInt8 {
+  // arm64: "umaxv b31, v[0-9]+\.16b\n"
+  var m = m0
+  for i in 0..bs.len() {
+    if bs[i] > m {
+      m = bs[i]
+    }
+  }
+  m
+}
+
+fn min_bytes(bs: Bytes, m0: UInt8) -> UInt8 {
+  // arm64: "uminv b31, v[0-9]+\.16b\n"
+  var m = m0
+  for i in 0..bs.len() {
+    if bs[i] < m {
+      m = bs[i]
+    }
+  }
+  m
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let seed = args.len() + 7
+  if args.len() > 0 && args[args.len() - 1] == "overflow" {
+    var b: List[UInt8] = []
+    for _ in 0..200 {
+      b.push(255)
+    }
+    let bs = Bytes.from_list(b)
+    let max = 9223372036854775807
+    // the guard: a sum that cannot pass Int.MAX runs the vector loop
+    os.stdio.println("${sum_bytes(bs, 0, 200, max - 255 * 200)}")
+    os.stdio.println("${sum_bytes(bs, 0, 64, max - 255 * 64 - 1)}")
+    // one that can goes to the scalar loop, which faults at the same i
+    os.stdio.println("${sum_bytes(bs, 0, 200, max - 255 * 100)}")
+    return
+  }
+  var h = 0
+  for n in 0..100 {
+    var xs: List[UInt8] = []
+    var v = seed * 1000003 + n
+    for k in 0..n {
+      v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+      // every byte value, runs of high ones, and repeats
+      xs.push(UInt8(if k % 7 == 0 { 255 } else { (v >> 33) & 255 }))
+    }
+    let bs = Bytes.from_list(xs)
+    for a in 0..n + 1 {
+      for b in a..n + 1 {
+        h = h.wrapping_mul(31).wrapping_add(sum_bytes(bs, a, b, a))
+        h = h.wrapping_mul(31).wrapping_add(Int(xor_bytes(bs, a, b)))
+      }
+    }
+    os.stdio.println("${n} ${max_bytes(bs, 3)} ${min_bytes(bs, 250)} ${or_bytes(bs)} ${and_bytes(bs)} ${sum_bytes(bs, 0, n, -7)}")
+  }
+  os.stdio.println("${h}")
+}

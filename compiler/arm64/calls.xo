@@ -1812,6 +1812,9 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     // decision 0758 stage 3 (vecloop.xo)
     "rt.vloop_iv" => g.vloop_iv(v)
     "rt.vloop_add" | "rt.vloop_and" | "rt.vloop_or" | "rt.vloop_xor" | "rt.vloop_min" | "rt.vloop_max" => g.vloop_red(v)
+    "rt.vloop_ivb" => g.vloop_ivb(v)
+    "rt.vloop_map" => g.vloop_map(v)
+    "rt.vloop_b_add" | "rt.vloop_b_and" | "rt.vloop_b_or" | "rt.vloop_b_xor" | "rt.vloop_b_min" | "rt.vloop_b_max" => g.vloop_red_b(v)
     "rt.int_wrap" => {
       let (op, ok) = g.const_int(g.f.arg(x.args, 0))
       if !ok || op < 0 || op > 7 {
