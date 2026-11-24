@@ -47,3 +47,30 @@ test "windows/amd64 compiles std/sqlite's amalgamation with its feature defines 
   // a library flag is the link's, not the compile's
   expect(cc[0].contains("-lws2_32")) == false
 }
+
+test "a cached C object is keyed by the compiler that built it (task #855)" {
+  // the same flags and source, built by one cc and then by another (an
+  // XO_CC or clang switch, or an upgrade in place): the second build
+  // compiled nothing and linked the first compiler's object
+  os.fs.create_dir_all("/w/b/cffi")?
+  os.fs.write("/w/a.c", b"int a;\n")?
+  os.proc.on_run("cc", ProcOutput{code: 0, stdout: b"cc version 1\n", stderr: b""})
+  testing.run_main(fn(o: Os) -> () ! Error {
+    let flags = ["-O2"]
+    let kargs = flags + ["-g", "-O2", "-c", "/w/a.c"]
+    let id1 = cc_identity(o, "cc")
+    // the object the first compiler left in the cache
+    let obj1 = c_object_name("/w/b/cffi", "/w/a.c", id1, kargs, b"int a;\n")
+    o.fs.write(obj1, b"obj1")?
+    let (o1, e1) = c_objects(o, "cc", flags, ["/w/a.c"], "/w/b", false)
+    expect(e1) == ""
+    expect(o1) == [obj1]
+  }, os)
+  expect(os.proc.runs().filter(fn(r) { r.contains(" -c /w/a.c") }).len()) == 0
+  // the same cc name, another version: a miss, so a compile
+  os.proc.on_run("cc", ProcOutput{code: 0, stdout: b"cc version 2\n", stderr: b""})
+  testing.run_main(fn(o: Os) -> () ! Error {
+    let _ = c_objects(o, "cc", ["-O2"], ["/w/a.c"], "/w/b", false)
+  }, os)
+  expect(os.proc.runs().filter(fn(r) { r.contains(" -c /w/a.c") }).len()) == 1
+}

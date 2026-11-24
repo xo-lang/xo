@@ -155,14 +155,39 @@ fn c_src_flags(s: Str, cflags: List[Str]) -> List[Str] {
   out
 }
 
+/// The C compiler cc as c_objects keys its objects: the path it resolves
+/// to and its `--version` output (an error's text when it does not run),
+/// so another compiler, or the same one upgraded, misses the cache (task
+/// #855). Read once per c_objects call, before its first compile.
+fn cc_identity(os: Os, cc: Str) -> Str {
+  let (out, err) = combined(os, cc, ["--version"])
+  let v = if err.is_empty() { out } else { "error ${err}" }
+  "${look_path(os, cc)}\n${v}"
+}
+
+/// The cached object of source s (its bytes data) in cdir: keyed by the
+/// compiler's identity (cc_identity), the compile's key arguments and the
+/// source.
+fn c_object_name(cdir: Str, s: Str, ccid: Str, kargs: List[Str], data: Bytes) -> Str {
+  let key = crypto.sha256("c_objects v4\n${ccid}\n${kargs.join("\x00")}\n".bytes() + data).to_hex()
+  "${cdir}/${base_name(s).trim_suffix(".c")}-${key[0..16]}.o"
+}
+
 fn c_objects(os: Os, cc: Str, cflags: List[Str], srcs: List[Str], dir: Str, trim: Bool) -> (List[Str], Str) {
   var out: List[Str] = []
   // xo:allow XO0903 the working directory from $PWD when getcwd fails
   let cwd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
+  // which compiler builds the objects, in their key (task #855): an
+  // XO_CC or clang switch, or an upgrade in place, with the same flags
+  // reused the other compiler's cached object
+  var ccid: Str? = None
   for s in srcs {
     if !s.ends_with(".c") {
       out.push(s)
       continue
+    }
+    if ccid.is_none() {
+      ccid = Some(cc_identity(os, cc))
     }
     let data = match os.fs.read(s) {
       Ok(d) => d
@@ -195,8 +220,7 @@ fn c_objects(os: Os, cc: Str, cflags: List[Str], srcs: List[Str], dir: Str, trim
       args = args + ["-ffile-prefix-map=${cwd}=.", "-ffile-prefix-map=${sd}=${rel}"]
       kargs = cf + ["-g", "-O2", "-c", "${rel}/${base_name(s)}", "cwd=."]
     }
-    let key = crypto.sha256("c_objects v3\n${kargs.join("\x00")}\n".bytes() + data).to_hex()
-    let obj = "${cdir}/${base_name(s).trim_suffix(".c")}-${key[0..16]}.o"
+    let obj = c_object_name(cdir, s, ccid ?? "", kargs, data)
     // xo:allow XO0903 an object that is not there is compiled
     if !(os.fs.exists(obj).ok() ?? false) {
       let tmp = "${obj}.tmp"
