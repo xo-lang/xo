@@ -11,7 +11,16 @@
 //     become one text under it (the Xo side asks only for queries whose
 //     keys hold no %);
 //   - edits: lines `KIND KEYHEX VALUEHEX` (0 Add, 1 Set, 2 Del) applied
-//     to an empty url.Values, then Encode.
+//     to an empty url.Values, then Encode;
+//   - parse, preq: Parse and ParseRequestURI, `err TEXT` or `ok` and the
+//     URL's String, Hostname, Port, RequestURI, Redacted, EscapedPath,
+//     EscapedFragment and Query().Encode() joined by ` | `, the host and
+//     userinfo under the same rule (std/url keeps the path's and
+//     fragment's escaped text);
+//   - resolve: lines base, ref: the base's URL.Parse of ref, `ok STRING`
+//     or `err TEXT`;
+//   - join: lines base, then the elements: JoinPath, `ok STRING` or
+//     `err TEXT`.
 package main
 
 import (
@@ -97,6 +106,69 @@ func edits(s string) (string, bool) {
 	return v.Encode(), true
 }
 
+// ruled is u under the rule for decoded bytes that are not UTF-8 (spec
+// std 20.1): the host and the user's name and password hold each such
+// byte as its %XX escape.
+func ruled(u *url.URL) *url.URL {
+	r := *u
+	r.Host = textOf(u.Host)
+	if u.User != nil {
+		if p, ok := u.User.Password(); ok {
+			r.User = url.UserPassword(textOf(u.User.Username()), textOf(p))
+		} else {
+			r.User = url.User(textOf(u.User.Username()))
+		}
+	}
+	return &r
+}
+
+// ruledQuery is Query().Encode() with each key and value under the rule.
+func ruledQuery(u *url.URL) string {
+	v := url.Values{}
+	for k, xs := range u.Query() {
+		for _, x := range xs {
+			v[textOf(k)] = append(v[textOf(k)], textOf(x))
+		}
+	}
+	return v.Encode()
+}
+
+func parsed(u *url.URL, err error) string {
+	if err != nil {
+		return "err " + textOf(err.Error())
+	}
+	r := ruled(u)
+	return "ok " + strings.Join([]string{
+		r.String(), r.Hostname(), r.Port(), u.RequestURI(),
+		r.Redacted(), u.EscapedPath(), u.EscapedFragment(), ruledQuery(u),
+	}, " | ")
+}
+
+func resolve(in string) (string, bool) {
+	f := strings.Split(in, "\n")
+	if len(f) != 2 {
+		return "", false
+	}
+	u, err := url.Parse(f[0])
+	if err != nil {
+		return "", false
+	}
+	ru, err := u.Parse(f[1])
+	if err != nil {
+		return "err " + textOf(err.Error()), true
+	}
+	return "ok " + ruled(ru).String(), true
+}
+
+func join(in string) string {
+	f := strings.Split(in, "\n")
+	if _, err := url.JoinPath(f[0], f[1:]...); err != nil {
+		return "err " + textOf(err.Error())
+	}
+	u, _ := url.Parse(f[0])
+	return "ok " + ruled(u.JoinPath(f[1:]...)).String()
+}
+
 func answer(kind string, in string) (string, bool) {
 	switch kind {
 	case "qesc":
@@ -111,6 +183,14 @@ func answer(kind string, in string) (string, bool) {
 		return query(in), true
 	case "edits":
 		return edits(in)
+	case "parse":
+		return parsed(url.Parse(in)), true
+	case "preq":
+		return parsed(url.ParseRequestURI(in)), true
+	case "resolve":
+		return resolve(in)
+	case "join":
+		return join(in), true
 	}
 	return "", false
 }

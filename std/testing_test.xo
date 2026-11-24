@@ -1220,3 +1220,147 @@ test "std/url escapes, unescapes, parses queries and edits Values as Go's net/ur
   }
   g.expect("edits", ops.bytes(), uf_hex(v.encode()))
 }
+
+// std/url's URL type, here for the same reason: the property test below
+// replaces internal/stdtest/urltypefuzz_test.go (decision 0764 stage F,
+// task #816), its generator ported (the pieces of httpurlfuzz_test.go
+// without the raw bytes that are not UTF-8, which a Str cannot hold and
+// the Go harness drew again), asking internal/goref/url. Its seed 1
+// cases stay in the frozen corpus internal/stdtest/testdata/corpus/urltypefuzz.
+
+/// The parts a structured URL is built from, in order: a scheme or
+/// none, the scheme's end, the authority's start, a userinfo, a host
+/// (IPv4, IPv6 with a port and a zone, a port that is not a number or
+/// past Int, an empty label, multi-byte text), a path, a query and a
+/// fragment.
+fn ut_pieces() -> List[List[Str]] {
+  [
+    ["", "http", "https", "HTTP", "ftp", "a", "x+y", "1a", "mailto", "postgres"],
+    ["://", ":", ""],
+    ["//", "/", "", "///"],
+    ["", "user", "us:er", "%41", "a b", "u:p:q", "u%zz"],
+    ["example.com", "127.0.0.1", "[::1]", "[fe80::1%25eth0]", "h:80", "h:x", "[::1]:8080", "a..b", "\u{e9}", "", "h:", "h:999999999999999999999"],
+    ["/", "/a/b", "/a%20b", "/%zz", "/a b", "/\u{3c0}", "/%2F", "/a%2", "/%ff", ""],
+    ["?a=1", "?", "?a=%zz", "?\u{e9}=1", "?x", "?a=1&b=2", ""],
+    ["#f", "#", ""],
+  ]
+}
+
+/// URL syntax and the bytes that break it, for a fully random case.
+fn ut_alphabet() -> List[Str] {
+  [
+    "a", "Z", "0", "/", ":", "?", "#", "@", "[", "]", "%", "2", "F", "z",
+    ".", "-", "~", "+", "&", "=", ";", " ", "(", ")", "\t", "\u{0}", "\u{7f}",
+    "\u{e9}", "\u{65e5}", "%41", "%zz", "//", "http://", "https://", "mailto:",
+  ]
+}
+
+/// The absolute shape's hosts: every host rule valid and not, and
+/// userinfo with a password and with an escape.
+fn ut_hosts() -> List[Str] {
+  [
+    "example.com", "127.0.0.1", "[::1]", "[fe80::1%25eth0]", "h", "h:80", "h:x",
+    "a..b", "\u{e9}", "", "h:", "h:999999999999999999999", "%41",
+    "us:er@h", "u%41@h", "@h", "u@", "u@h:80", "u@[::1]:8080",
+  ]
+}
+
+/// join_path's elements: names, dot segments, slashes, escapes valid and
+/// not.
+fn ut_elems() -> List[Str] { ["a", "b/", "..", ".", "../..", "/x", "", "c%20d", "%zz", "\u{e9}", "x/../y", "//", "?q"] }
+
+fn ut_tail(g: Gen, p: List[List[Str]]) -> Str { g.pick(p[5]) + g.pick(p[6]) + g.pick(p[7]) }
+
+/// One URL: structured, random or absolute (a port of a hostile digit
+/// run, or a host ending in UTF-8 cut inside a rune and escaped), one in
+/// four then changed by a byte; one that stops being UTF-8 is drawn
+/// again.
+fn ut_raw(g: Gen) -> Str {
+  let p = ut_pieces()
+  while true {
+    var s = ""
+    let k = g.int_in(0, 2)
+    if k == 0 {
+      s = g.pick(p[0]) + g.pick(p[1])
+      if !g.chance(4) {
+        s = s + g.pick(p[2])
+        if g.chance(3) {
+          s = s + g.pick(p[3]) + "@"
+        }
+        s = s + g.pick(p[4])
+      }
+      s = s + ut_tail(g, p)
+    } else if k == 1 {
+      for _ in 0..g.int_in(0, 12) {
+        s = s + g.pick(ut_alphabet())
+      }
+    } else {
+      s = g.pick(["http", "https", "HTTP", "ftp", "a"]) + "://" + g.pick(ut_hosts())
+      let h = g.int_in(0, 5)
+      if h == 0 {
+        s = s + ":" + g.pick(hostile_digits())
+      } else if h == 1 {
+        let d = "0123456789ABCDEF"
+        for c in g.pick(hostile_cut_utf8("\u{e9}\u{65e5}\u{1f600}")) {
+          s = s + "%" + d[Int(c) >> 4..(Int(c) >> 4) + 1] + d[Int(c) & 15..(Int(c) & 15) + 1]
+        }
+      }
+      s = s + ut_tail(g, p)
+    }
+    if s.is_empty() || !g.chance(4) {
+      return s
+    }
+    let mb = "%&=+;a0F /z".bytes()
+    let raw = s.bytes()
+    let i = g.int_in(0, raw.len() - 1)
+    let j = g.int_in(0, mb.len() - 1)
+    let m = mb[j..j + 1]
+    let b = match g.int_in(0, 3) {
+      0 => raw[..i] + m + raw[i + 1..]
+      1 => raw[..i] + raw[i + 1..]
+      2 => raw[..i] + m + raw[i..]
+      _ => raw[..i]
+    }
+    match b.to_str() {
+      Some(t) => return t
+      None => {}
+    }
+  }
+  ""
+}
+
+fn ut_answer(r: Result[url.Url, url.UrlErr]) -> Str {
+  match r {
+    Ok(u) => "ok " + [u.display(), u.hostname(), u.port(), u.request_uri(), u.redacted(), u.escaped_path(), u.escaped_fragment(), u.query().encode()].join(" | ")
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+test "std/url's parse, parse_request_uri, parse_ref and join_path answer as Go's net/url" for g: Gen {
+  reference("url")
+  let s = ut_raw(g)
+  let b = s.bytes()
+  let parsed = url.parse(s)
+  g.expect("parse", b, uf_hex(ut_answer(parsed)))
+  g.expect("preq", b, uf_hex(ut_answer(url.parse_request_uri(s))))
+  let r = ut_raw(g)
+  match parsed {
+    Ok(u) => {
+      let got = match u.parse_ref(r) {
+        Ok(x) => "ok ${x.display()}"
+        Err(e) => "err ${e.display()}"
+      }
+      g.expect("resolve", (s + "\n" + r).bytes(), uf_hex(got))
+    }
+    Err(_) => {}
+  }
+  var elems: List[Str] = []
+  for _ in 0..g.int_in(0, 3) {
+    elems.push(g.pick(ut_elems()))
+  }
+  let joined = match url.join_path(s, elems) {
+    Ok(x) => "ok ${x}"
+    Err(e) => "err ${e.display()}"
+  }
+  g.expect("join", ([s] + elems).join("\n").bytes(), uf_hex(joined))
+}

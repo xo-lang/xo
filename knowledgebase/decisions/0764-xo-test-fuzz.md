@@ -408,11 +408,28 @@ long, with hostile values, and keeps what fails.
   the hex of their text. A query whose decoded keys hold `%` asks no
   query answer (a key that is not UTF-8 keeps its bytes as escapes and
   may become another key's text, which Go keeps apart). urlfuzz_test.go
-  (393 lines) is removed, its seed 1 corpus frozen; urltypefuzz stays
-  for a later push. 3,000 cases on arm64 take under a second. Planted
+  (393 lines) is removed, its seed 1 corpus frozen. 3,000 cases on arm64 take under a second. Planted
   bugs in std/url.xo (`+` a space in paths, not queries; remove finding
   no key; set appending; the escape error's bytes in hex; the semicolon
   error's text) failed it at cases 26, 11, 8, 1 and 2.
+
+  Stage F, url's URL type (2026-11-24, task #816): a second property
+  test in std/testing_test.xo ports urltypefuzz_test.go's generator
+  (httpurlfuzz's structured, random and absolute shapes without the
+  raw bytes that are not UTF-8, a hostile port or cut UTF-8 escape,
+  one in four changed by a byte) and asks internal/goref/url for
+  Parse and ParseRequestURI (String, Hostname, Port, RequestURI,
+  Redacted, EscapedPath, EscapedFragment, Query().Encode(), the host
+  and userinfo under spec std 20.1's rule), the base's Parse of a
+  second case, and JoinPath with 0 to 3 elements. urltypefuzz_test.go
+  (337 lines, with the two helpers urlfuzz's removal moved into it) is
+  removed, its seed 1 corpus frozen; TestUrlTypeFuzz leaves
+  stdproven's url entry. 3,000 cases on arm64 take under a second.
+  Planted bugs in std/url.xo (parse's error naming the URL with its
+  fragment, a shorter redaction, request_uri empty for an empty path,
+  resolve_path losing the base's last `/`, join_path unescaping `%2F`,
+  port dropping leading zeros) failed it at cases 2, 51, 9, 234, 36
+  and 106.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -519,7 +536,7 @@ counts in its own row above):
 | udpfuzz | 271 | Go ref | Go package net | H (peer) |
 | uifuzz | 333 | Go ref | Go package html | F |
 | urlfuzz | 393 | Go ref | Go package net/url | F (done) |
-| urltypefuzz | 337 | Go ref | Go package net/url | F |
+| urltypefuzz | 337 | Go ref | Go package net/url | F (done) |
 | uuidfuzz | 37 | Go ref | oracle program uuidoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | wsfuzz | 571 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | x509fuzz | 598 | Go ref | Go package crypto/ecdsa, crypto/ed25519, crypto/elliptic, crypto/rsa, crypto/x509, crypto/x509/pkix, encoding/asn1, encoding/pem, math/big, net, net/netip, net/url | F |
