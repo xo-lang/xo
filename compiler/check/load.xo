@@ -2039,7 +2039,7 @@ fn (var c: Checker) load_imports_from(m: Int, from: Int) {
         continue
       }
       if u.go {
-        c.load_go_import(m, f, u)
+        c.go_removed(f, u)
         continue
       }
       if u.c {

@@ -4062,9 +4062,9 @@ experiment of its work queue item 6. Results and coverage:
   stuck callback is XO-F001, a sleeping one is not), `test_go_callback_task` (`-explore 40`, also under
   -race: a callback on Go's goroutine holds mutexes beside a test task and
   a request), `cmd/xo/bind_test.go`, `std/rt/gointerop_test.go`,
-  `std/rt/gocallback_test.go`, `internal/gen/replay_gocallback_test.go`,
-  `internal/gen/replay_gocalls_test.go` and `internal/gobind/replay_test.go`
-  (Go calls recorded and replayed, decision 0093)
+  `std/rt/gocallback_test.go` and `internal/gobind/replay_test.go`
+  (Go calls recorded and replayed, decision 0093; the gen replay tests
+  and the `use go` goldens went with `use go` in 0.56, decision 0746)
   (`TestReplayGoCallback`: seeds reproduce foreign callbacks, recordings
   replay them; runs under -short too).
   The golden `go_uuid` needs `github.com/google/uuid@v1.6.0` from the

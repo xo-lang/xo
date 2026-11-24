@@ -247,9 +247,8 @@ func goRunOf(p *goldPieces) *goRun {
 }
 
 // moduleDirs lists every directory under root that holds .xo files,
-// relative to root, skipping dot directories, runs/, output/, std/ (its
-// files are signature mode declarations), and hatchesFixture (checked by
-// TestSelfhostCheckerHatches in a copy).
+// relative to root, skipping dot directories, runs/, output/ and std/ (its
+// files are signature mode declarations).
 func moduleDirs(t testing.TB, root string) []string {
 	seen := map[string]bool{}
 	var dirs []string
@@ -259,7 +258,7 @@ func moduleDirs(t testing.TB, root string) []string {
 		}
 		rel, _ := filepath.Rel(root, p)
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || rel == "std" || rel == "runs" || rel == "output" || rel == "test" || rel == hatchesFixture) {
+		if d.IsDir() && p != root && (strings.HasPrefix(d.Name(), ".") || rel == "std" || rel == "runs" || rel == "output" || rel == "test") {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && strings.HasSuffix(p, ".xo") {

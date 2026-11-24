@@ -193,8 +193,8 @@ says; the changes of those releases are listed together here, and
   dependency's effects (`<path> effects <labels|none>`); an update that
   widens them fails every load with `XO1317` until `xo mod
   accept-effects` (or `xo get --accept-effects`) records them.
-- **Vouches** (4.2, decision 0156): a required module's `use c` lines and
-  `use go` of impure Go packages count only with a `vouch` line in the
+- **Vouches** (4.2, decision 0156): a required module's `use c` lines
+  count only with a `vouch` line in the
   consuming module's xo.mod for that exact version, else `XO1316`; an
   unvouched `use c` binding performs `ffi` whatever its own `uses` says.
 - **`edition preview`** (4.2, 13, decision 0155): until 1.0 the only
@@ -382,7 +382,7 @@ Decisions 0041 (Go packages) and 0042 (two phase shutdown).
   0066): an implementation detail with no observable effect, off with
   `--no-arenas`.
 
-- Go packages with `use go` (4.4).
+- Go packages with `use go` (4.4; removed in 0.56).
 - Two phase shutdown (7.5).
 - `Mutex.with_read`, shared read only access (5.4, std.md 2.7; decision
   0063). A closure parameter declared `var` where the expected function
@@ -421,7 +421,7 @@ Driven by the independent replant of planted safety bugs
   later `with` on the same mutex (5.4).
 - Regression tests for shrunk contract fuzz failures go in the module's
   `regressions_test.xo`, not `testdata/regressions/` (9.2).
-- Go packages with `use go` (4.4), with the `go` effect.
+- Go packages with `use go` (4.4), with the `go` effect (removed in 0.56).
 - `for x in ch` over channels (3.5, 7.3); `task.Once` and
   `task.map_concurrent_until` in std.
 - Two phase shutdown: the first signal requests a stop (`task.stop_requested`,
@@ -1344,8 +1344,7 @@ or `Set` element, and its type cannot `derive Eq`, `Hash`, or `Ord`
 an identifying field instead (`a.id == b.id`). Interface values compare
 through their dynamic value and stay comparable; one whose dynamic value
 holds a handle or a function is equal to nothing, itself included (`==`
-is false, as for a function value), on every backend; the opaque Go values of
-`use go` bindings keep Go's equality (4.4). Automatic `Debug` is
+is false, as for a function value), on every backend. Automatic `Debug` is
 unaffected.
 
 Opt in with `derive` on the declaration:
@@ -1462,7 +1461,7 @@ pub struct User { ... } derive Display, Ord, Json, OpenApi
 
 ### 2.10 Implicit conversions
 
-There are exactly four, and each applies only where the target type is
+There are exactly three, and each applies only where the target type is
 already known:
 
 1. A `T` where a `T?` is expected becomes `Some(T)`.
@@ -1471,10 +1470,8 @@ already known:
    implements it. This includes passing a capability fake where the
    capability interface is expected.
 3. An error at a `?` site converts to the enclosing error type (2.6).
-4. An element of a list literal written as the argument for a
-   `List[go.Any]` parameter of a `use go` function (Go's `...any`)
-   becomes a `go.Any`, as `go.any(x)` would (4.4, decision 0412); a type
-   with no Go value is `XO1106`.
+   (A fourth, a list literal's elements becoming `go.Any` for a `use go`
+   function's `...any`, decision 0412, went with `use go` in 0.56, 4.4.)
 
 An `if` or `match` whose type is already known (an annotated `let`, an
 argument, a field, a return) passes that type to each arm, so each arm
@@ -1953,8 +1950,9 @@ note `XO1315` (decision 0155). Any other name stops the check.
   path is its git location (`github.com/acme/billing` is fetched from
   https://github.com/acme/billing.git; the module is the repository root
   and its xo.mod declares the same path); the version is a tag `vX.Y.Z`
-  (`-prerelease` allowed). A module is required once. `require go
-  <module> <version>` pins a Go module for `use go` instead (4.4).
+  (`-prerelease` allowed). A module is required once. (`require go
+  <module> <version>`, which pinned a Go module for `use go`, went with
+  it in 0.56, 4.4.)
 - A module may live in a subdirectory of its repository, as in Go:
   `github.com/acme/tools/cli` is the directory `cli/` of the repository
   `github.com/acme/tools`, its versions are the tags `cli/vX.Y.Z`, and a
@@ -2079,9 +2077,7 @@ require github.com/acme/geo v2.1.0 uses net.dial, fs.read
   requirement to its latest version.
 
 **[P1]** Vouches (decision 0156): an escape hatch is code whose
-authority the checker cannot see, a `use c` line (4.5) or a `use go` of a
-Go package that is not pure (4.4; the pure ones are the std packages
-marked `replay rerun` by default there). In a module the build gets as a
+authority the checker cannot see, a `use c` line (4.5). In a module the build gets as a
 required version (the module cache or vendor/), each escape hatch needs a
 `vouch` line in the xo.mod of a consuming module: the main module, or a
 module of the active workspace.
@@ -2099,7 +2095,7 @@ vouch github.com/acme/pg v1.0.0 go "github.com/jackc/pgx/v5"
   code, so an upgrade needs a new one). Malformed lines are `XO1301`.
 - A dependency's own vouch lines are ignored: it cannot vouch for itself
   or for its dependencies. The main module's and the workspace modules'
-  own `use c` and `use go` lines need no vouch.
+  own `use c` lines need no vouch.
 - A vouched `use c` binding performs the vouch's `uses` (the consumer's
   word, not the dependency's), or `ffi` without one. An unvouched escape
   hatch, or one vouched for another version, is error `XO1316` on the
@@ -2201,14 +2197,6 @@ its content hash.
   cache or vendor/ and compares them. A mismatch (a moved tag, an edited
   cache or vendor copy) is `XO1304` and nothing builds; a version with no
   entry is `XO1305` (run `xo mod tidy`). Malformed lines are `XO1301`.
-- Pinned Go modules (decision 0356): for each `require go <module>
-  <version>` line, xo.lock records Go's own go.sum hashes, `go <module>
-  <version> h1:<hash>` (the module zip) and `go <module>
-  <version>/go.mod h1:<hash>`, taken from the binding workspace's
-  go.sum. Every check compares them with the binding's go.sum: a
-  different hash is `XO1304`, a missing line `XO1305`; `xo mod tidy`
-  and `xo get` write them, and a rewrite keeps a line no binding has
-  fetched yet.
 - **[P1]** Effect lock (decision 0156): xo.lock also records, for each
   selected module (not workspace modules), the effects its exported API
   can reach: `<module path> effects <labels|none>`
@@ -2276,247 +2264,16 @@ its content hash.
   - A name that does not resolve to a hash fails at once with the nearest real
     names suggested (`XO0601`). APIs cannot be hallucinated silently.
 
-### 4.4 Go packages [P1]
+### 4.4 Go packages (removed in 0.56)
 
-Until Xo has its own ecosystem, Go packages can be used directly (decision
-0041):
-
-```
-use go "regexp"
-use go "github.com/google/uuid" as uuid
-
-fn main(os: Os) ! {
-  let re = regexp.must_compile("[a-z]+")
-  os.stdio.println("${re.find_string("123abc")} ${uuid.new_string()}")
-}
-```
-
-- `xo check`, `build`, `run`, and `test` generate bindings automatically into
-  `.xo/gobind/` (or `$XO_GOBIND_DIR`); `xo bind <path>` does it explicitly.
-  A package outside Go's standard library needs its Go module pinned,
-  `require go <module> <version>` in xo.mod (4.2), or the use is
-  `XO1319` (decision 0356): its fix adds the line with the version Go's
-  module resolution picked, and `xo mod tidy` adds missing pins and
-  records their go.sum hashes in xo.lock from the binding (a pin whose
-  hashes no binding has fetched and xo.lock lacks is `XO1320`: run
-  `xo check` once first). The pin is of the package's own module: a
-  package in a nested Go module (aws-sdk-go-v2's `service/s3`, a module
-  inside `github.com/aws/aws-sdk-go-v2`'s path) needs its own line, and
-  a pin of the enclosing module pins only that module, which the nested
-  one resolves beside. Go's
-  standard library packages need no line; the Go toolchain's version
-  decides them.
-- Names are converted to Xo naming: functions and methods to `snake_case`
-  (`Split` is `split`, `EncodeToString` is `encode_to_string`), types stay
-  `UpperCamel`. A Go type whose name is a prelude type's (`DirEntry`,
-  `File`, `Cmd`, `Mutex`, ...) or another type's in its binding takes its
-  package's name in front: `fs.DirEntry` is `fs.FsDirEntry`, `exec.Cmd` is
-  `exec.ExecCmd`, `os.File` is `os.OsFile` (and `Go` in front of that if
-  it is still taken; a name that stays taken is not bound).
-- Types at the boundary: `(T, error)` becomes `T ! go.Error`; a pointer result
-  that may be nil becomes `T?`; mutable Go objects become opaque handles;
-  a handle keeps Go's equality (2.9): a comparable type the package hands
-  out as a value, `T` in a signature or field (`netip.Addr`, `uuid.UUID`),
-  compares and hashes by value, a struct it passes only as `*T`
-  (`url.Parse`'s `*url.URL`) by pointer, as Go's `==` on the pointers,
-  and an interface by its dynamic value; a named Go type is one Xo type
-  in every binding that uses it, declared by its own package's binding
-  (`net`'s functions take `netip.AddrPort`), which is bound with it
-  even when the program does not name that package (decision 0392); a
-  type of a package a program cannot import (`internal`) is skipped;
-  a parameter of an unexported Go type is skipped; a `[]byte`
-  parameter Go writes into (a `Read*` function's, or one named `dst`,
-  unless a result is a `[]byte`) is an `Int`, the buffer's length,
-  named `max`, and the bytes Go wrote come back in place of the leading
-  `n int` result, or as the whole buffer when there are no results
-  (decision 0445): `r.read(4096) -> Bytes ! go.Error`,
-  `hex.decode(max, src) -> Bytes ! go.Error`; data that comes with
-  `io.EOF` is returned, and the next call gives the EOF; a function with
-  two such buffers (`ReadMsgUDP`) or other results is skipped;
-  slices and maps are copied in and out; Go's `any` (`interface{}`, or a
-  named empty interface) is `go.Any`, an opaque Go value (decision 0412,
-  std.md 12): `go.any(x)` makes one from a value with a Go form, the
-  elements of a list literal for `...any` convert implicitly (2.10),
-  `as_int()`, `as_str()`, ... read one back (None on another Go type),
-  and a Go function that fills a value through `any` (`rows.scan`,
-  `json.unmarshal`) takes `go.out[T]()`'s `.any()`, read with `.get()`
-  after the call; a generic Go function is an Xo generic (decision 0415):
-  `any` is no constraint, `comparable` is `Eq`, `cmp.Ordered` is `Ord`, a
-  `~[]E` or `~map[K]V` type parameter is `List[E]` or `Map[K, V]`, other
-  constraints are skipped, and Go's `slices` and `maps` are not bound
-  (the prelude's List and Map methods cover them); a type argument for
-  `comparable` or `cmp.Ordered` needs a Go value Go can compare or order,
-  else `XO1106`, while one for `any` may be any Xo type, which Go holds
-  without looking inside; a generic Go type is a generic handle
-  (`lru.Cache[K, V]` is `Cache[K: Eq, V]`, its methods bound with `K`
-  and `V`) when its constraints map, and an instance over type
-  parameters or types Go and Xo share (`Str`, `Bool`, a type parameter)
-  is that handle's instance; a constraint interface (one with a type
-  term, such as `interface{ ~int | ~float64 }`) is not a type and is not
-  bound; a `context.Context` parameter is
-  supplied from the current task (deadline and cancellation); a panic becomes
-  a fault.
-- A named Go type over a basic type (`time.Month`, `fs.FileMode`) is that
-  basic type in Xo, and each method it has with a value receiver is a
-  package function named `<type>_<method>` in snake case that takes the
-  value first (decision 0416): `time.month_string(m: Int) -> Str`,
-  `fs.file_mode_is_dir(m: UInt32) -> Bool`. A pointer receiver method is
-  not bound (Xo passes a copy), and neither is one whose name a package
-  function already has.
-- A Go struct's embedded fields are bound as its other fields are
-  (decision 0491 A): an exported embedded field gets a getter and a
-  setter named after it (observer.LoggedEntry's `le.entry()`,
-  `le.set_entry(v)`); an embedded struct held by value is a handle of the
-  outer value's field, so a change through it is the outer value's, as
-  Go's `&le.Entry` is; an embedded `*T` is `T?`, an embedded interface
-  its interface handle. Every field Go's selector reaches through
-  embedded structs gets accessors on the outer handle (`le.message()`,
-  `le.set_message(s)`), by Go's rules: the shallowest name wins, a name
-  two embedded fields have at one depth is ambiguous and not bound, and
-  a method or a shallower field of the name wins. Promoted methods are
-  bound as the type's own.
-- A List, Map or Set given to Go is a copy: a Go function that changes
-  its argument in place (through `any`, an interface, or a slice
-  parameter) changes the copy, and the Xo value stays as it was; take
-  the result Go returns, or use `go.out[T]()` for a function that fills
-  a value. `xo check` warns `XO1107` where one is given as Go's `any`
-  (`go.any(xs)` for an `any` parameter, or an element of a `...any`
-  list), except in a call of a function known only to read it (the
-  reviewed list in compiler/check/goreads.xo: encoding/json and
-  encoding/xml's encoders, fmt's print family, log, log/slog, zap's
-  field constructors, database/sql's query arguments, the templates'
-  `execute`), or with `// xo:allow XO1107 <reason>` on the line or the
-  line above (decision 0491 B).
-- A named Go map type (`jwt.MapClaims`, `map[string]any`) is a handle
-  with `T.of(m)`, which makes one from an Xo Map (copied in), and
-  `to_map()`, which copies it out; its methods and the interfaces it
-  implements (`as_claims()`) are bound as for any handle.
-- An Xo function passed to Go as a callback that Go calls during the Go call,
-  on the calling task's goroutine, runs as the calling task. A call from
-  another goroutine (`sync.WaitGroup.go_`, a timer) runs as a task of its own,
-  a child of the calling task (canceled with it), with its own held mutexes
-  (decision 0067); under the deterministic scheduler such a call waits for
-  a turn like a spawned task and is recorded by `--record` (core 7.4, 11.3).
-- A callback whose Go type ends in an `error` result (`func(int) error`,
-  `func(string) (int, error)`) is an Xo function `-> T ! go.Error` (`-> ()
-  ! go.Error` with no other result; decision 0416): its `Err(e)` is Go's
-  error, the Go error `e` came from when Go made it (so `errors.Is` sees a
-  sentinel such as `io.EOF`), else one with `e`'s text; `go.error(msg)`
-  makes one. A callback with several results (`func() (int, string)`,
-  `func(string) (int, bool, error)`) returns them as a tuple, `-> (Int,
-  Str)`, its error still the `! go.Error`.
-- A variadic of an unnamed Go function type, Go's functional options
-  (`optFns ...func(*s3.Options)`), is a List of Xo functions, each a
-  callback by the rules above, which Go calls in order (decision 0422):
-  `s3.new_from_config(cfg, [fn(o: s3.Options) { o.set_use_path_style(true) }])`,
-  or `[]` for none. A variadic of a named function type (`...EOption`)
-  stays a List of handles, which Go's option helpers return.
-- A struct field or package variable of a Go function type has a setter
-  that takes an Xo function, a callback by the rules above
-  (`s.set_on_error(fn(msg: Str) { log.send(msg) })`, `hook.set_logf(f)`);
-  Go may call it later, from any goroutine.
-- A Go function value Go gives Xo (a result, a field or variable read) is
-  an Xo function `uses go` that calls it, its arguments and results
-  converted as a bound function's are and a final `error` its `! go.Error`
-  (`fnval.adder(2)` is `fn(Int) -> Int uses go`; a value of a named
-  function type, such as a functional option or `http.HandlerFunc`,
-  stays a handle that goes back to Go; in a result it is
-  parenthesized, `-> (fn(Int) -> Int uses go) uses go`). Calling a nil Go
-  function faults; several results are a tuple. It cannot be passed back
-  to Go, and one taking a function is not bound.
-- Go's `error` anywhere but a function's final result (a parameter, a
-  field, a result before the last) is `go.Error?`, `nil` being `None`
-  (`errors.is(err: go.Error?, target: go.Error?) -> Bool`); an `error`
-  that is a function's only result stays `! go.Error` (`nil` is `Ok`);
-  a Go error variable is a function returning it as a `go.Error`
-  (`io.eof()`). A go.Error that came from Go goes back as the same Go
-  error (decision 0416).
-- A Go pointer to a basic type (`*bool`, `*string`, `*int`, `*float64`)
-  is `T?` (decision 0419): `nil` is `None`, otherwise the value it points
-  to. It is a copy, not an alias: Xo reads the value when it crosses the
-  boundary and passes `Some(v)` to Go as a pointer to a fresh copy of
-  `v`, so a write Go makes through the pointer later is not seen (read
-  the field again). A parameter Go writes through (sync/atomic, a `*Var`
-  function such as `flag.int_var`, an output parameter) is not bound.
-- A Go channel Go gives Xo (`<-chan T` or `chan T` as a result, a field or
-  a variable) is `go.Recv[T]` (decision 0421): `recv()` waits for the next
-  value (None once the channel is closed and empty), `try_recv()` does not
-  wait, `each(f)` receives until it is closed. Xo does not send on, close
-  or pass back a Go channel (a send only channel or a channel parameter is
-  not bound), and a nil one is closed. A waiting `recv` is a cancellation
-  point: the task's cancellation or a `task.with_timeout` deadline ends it.
-  Under the deterministic scheduler it gives the task's turn away while it
-  waits; `--record` keeps each received value that holds no handle. Go
-  timer channels (`time.after`, `time.tick`, `Timer.C`) are not bound: Xo's
-  clock is a capability they would bypass.
-- An Xo program implements a Go interface with functions (decision 0416):
-  a binding declares, for each named interface whose methods all map as
-  callbacks, a constructor named after the interface (`implement_` and
-  the name when that is taken) with one function parameter per method,
-  named after it, returning the interface's handle:
-  ```
-  let w = io.writer(write: fn(p: Bytes) -> Int ! go.Error {
-    sink.send(p)
-    p.len()
-  })
-  let h = http.handler(serve_http: fn(w, r) { w.write_header(204) })
-  ```
-  The functions are callbacks (the rules above: the calling task, or a
-  task of its own for a call from another goroutine, with spawn's rules
-  for what they capture). A method that fills a byte buffer (`Read(p
-  []byte) (int, error)`, `ReadAt`) is a function given the buffer's
-  length that returns the bytes (`fn(max: Int) -> Bytes ! go.Error`):
-  they are copied into the buffer, more than it holds is a fault, and
-  none with no error is `io.EOF`.
-- Xo does not convert one handle to another. A handle whose Go type Go
-  would assign to another interface of its package, or to one of io's
-  I/O interfaces (`Reader`, `Writer`, `Closer`, `ReadCloser`,
-  `WriteCloser`, `ReadWriter`, `ReaderAt`, `WriterTo`, `ReaderFrom`,
-  `StringWriter`, `ByteReader`) or `fmt.Stringer` when its package depends
-  on io or fmt, or to another package's interface that its package's
-  signatures name (chi's `Mux.Handle` takes net/http's `Handler`) or that
-  a package it imports exports (aws credentials' providers as
-  `aws.CredentialsProvider`), has a method that gives it as that
-  interface:
-  `io.read_all(resp.body().as_reader())`, `buf.as_writer()`,
-  `httptest.new_server(mux.as_handler())` (decision 0416 and its
-  addendum).
-- A bound call runs its binding's adapter (the argument and result
-  conversions and the panic boundary) in a frame at the Xo call's line
-  (decision 0441: the Go backend pastes the adapter's body at the call
-  under the call's `//line`, 10), so a Go library that records its
-  caller with `runtime.Caller` sees the Xo line: zap's AddCaller logs
-  `"caller":"main.xo:LINE"` with no caller skip (a call through an
-  interface value, or of a generic function, still runs the adapter in
-  Xo's runtime package, `rt/xo_gobind_PKG.go`).
-- Every call into Go performs the effect `go`, which `pub` functions must
-  declare. Go code can reach files and the network without a capability, so
-  `uses go` marks that authority escape in signatures.
-  In a required module, a `use go` of a package that is not pure (the
-  pure std packages listed below) needs the consuming module's `vouch`
-  line (4.2, decision 0156), else `XO1316`.
-- Exported names whose signatures cannot be mapped are skipped and listed at
-  the top of the generated binding; using one is `XO1102`. A package that
-  cannot be bound is `XO1101`.
-- C headers are the native backends' counterpart (4.5).
-- Calls into Go take part in record and replay (11.3, decision 0093): each
-  binding's doc comment says how (`/// Replay: ...`). A pure function can
-  be marked `replay rerun` in xo.mod, so a replay calls it again instead of
-  answering it from the trace and the trace does not record it:
-
-  ```
-  replay rerun go github.com/acme/slug
-  replay rerun go os getpid File.name
-  ```
-
-  The line names a Go import path and optionally the functions (`name`)
-  and methods (`Type.method`) it marks; without names it marks every
-  function of the package. The pure std packages (`strconv`, `strings`,
-  `bytes`, `unicode`, `unicode/utf8`, `unicode/utf16`, `math`,
-  `math/bits`, `regexp`, `regexp/syntax`, `path`, `html`, `net/url`,
-  `encoding/hex`, `encoding/base64`, `encoding/base32`) are marked
-  already, except functions that take or return a handle of another
-  package (`regexp.Regexp.match_reader`).
+`use go "path"` was removed in Xo 0.56 (decision 0746 stage 2, after
+decision 0041 had added it): a `use go` line is `XO1108`, whose note says
+what to do instead. Port the code to Xo (the prelude and std cover most of
+Go's standard library), run the Go code as a separate program (the `proc`
+capability's commands, std.md 3.8) or as a service called over the network
+(std/http), or reach a C library with `use c` (4.5). The codes XO1101 to
+XO1103, XO1106 and XO1107 belonged to `use go` and are no longer reported
+(section 10 keeps their rows).
 
 ### 4.5 C headers [P2, native builds]
 
@@ -2585,8 +2342,7 @@ fn main(os: Os) {
 - `use c` is impossible on the Go backend: `xo check`, `build`, `run`, and
   `test` with `--backend=go` report `XO1201` on the line. The native
   default needs no flag (`--no-gc` is accepted and changes nothing
-  there). (`use go` is
-  likewise `XO1201` on the native backends.)
+  there).
 - A C crash is not recoverable: it ends the process (8).
 
 ---
@@ -2602,8 +2358,7 @@ or by the std module's per-backend implementation file.
 - **Which files.** Only these are declaration files: a std module's
   declaration file (`std/NAME.xo`, and `std/native/NAME.xo` for a module
   imported by that path, such as the native intrinsics `std/native/rt.xo`),
-  and the binding files the toolchain generates into `.xo/gobind/` (4.4)
-  and `.xo/cbind/` (4.5). The native implementation files that back a
+  and the binding files the toolchain generates into `.xo/cbind/` (4.5). The native implementation files that back a
   std module (`std/native/NAME.xo` for `std/NAME`, `std/native/llrt/`)
   are ordinary files: every function in them has a body.
   A program's or library's own files never are: a function without a
@@ -2624,8 +2379,8 @@ or by the std module's per-backend implementation file.
     (`XO0605`; decision 0440).
   - `@static T.name` on a constant: it is the type constant `T.name`
     (`Int.max`), not a name of its module (decision 0587).
-- Generated binding files are rewritten by `xo bind` (Go's begin with
-  `// Code generated by xo bind ... DO NOT EDIT.`) and are never edited.
+- Generated binding files are rewritten by `xo bind --c` and are never
+  edited.
 
 ## 5. Values, mutation, and memory [P1]
 
@@ -3401,15 +3156,6 @@ a binary the Go backend built, or a native one built with `--seed`) uses
 the same scheduler with the real clock; interleavings
 are then reproducible as long as timer and I/O timing does not decide them.
 
-An Xo function that Go calls on a goroutine of its own (`use go`, for
-example `sync.WaitGroup.go_`) runs as a scheduled task: Go's goroutine waits
-until the scheduler admits the call, which happens only at a scheduling
-point after Go's goroutines have settled, in a fixed order (by callback,
-then arguments), so the seed decides how callbacks interleave. Once an Xo
-function has crossed into Go, the return of every Go call is a scheduling
-point. Go code woken by a Go timer or I/O of its own is not reproducible
-(decision 0073).
-
 Native builds (`--backend=arm64`, `amd64` and `llvm`) run tasks on the real
 scheduler, on a pool of threads, so a native program whose output depends on
 how its tasks interleave may print differently from run to run. `xo run
@@ -3428,8 +3174,7 @@ seeds 1 to N until one fails, reporting how to reproduce and pin it. The
 seeds that expose a race differ from the Go backend's (its generator and
 scheduling points differ). Other native tests still run on the thread pool
 until decision 0350's stage 3; `xo run --record` records natively on
-linux and darwin, and with the Go backend elsewhere and for a program
-with `use go` (11.3).
+linux and darwin, and with the Go backend elsewhere (11.3).
 The rest of core 7 means the same on every backend.
 
 The pool's size (decision 0638), as Go's GOMAXPROCS: a native program
@@ -3781,7 +3526,7 @@ test "retries after 503" {
   run with the default seed has only its location (owner, 2026-11-10).
 - A test run sees only the fakes unless `--real` is given, so its result
   depends only on the test binary and the run's flags: a passed native
-  run of a binary that links no `use go` or C binding may be replayed
+  run of a binary that links no C binding may be replayed
   from the cache with ` (cached)` on its summary line, and `--count=1`
   or XO_TEST_CACHE=off runs the tests (decision 0439).
 - Each test, and each case and shrinking step of a property test, may run
@@ -3825,7 +3570,7 @@ test "retries after 503" {
 | `xo init <path>`, `xo publish [--check]` | Start a module (xo.mod, xo.work gitignored); check a release against the previous tag (4.2) |
 | `xo explain <code>` | Long form explanation of a diagnostic |
 | `xo version [--json \| -v]`, `xo version -m [--json] BINARY...` | The toolchain's version and host target; `--json` and `-v` add what xo was built from (decision 0264); `-m` prints the build information a program built by xo carries on every backend (decision 0354): the xo, backend and target, its ID and directory, every effective setting of 8 (and `--opt`), the stamps, and its sources' hashes, as `go version -m` does for Go |
-| `xo bind [--json] <Go path>...`, `xo bind --c [--link x]... [--uses none\|e,...] <header>...` | Generate the bindings of Go packages (`use go`, 4.4) or C headers (`use c`, 4.5) into the project's binding cache |
+| `xo bind --c [--link x]... [--uses none\|e,...] <header>...` | Generate the bindings of C headers (`use c`, 4.5) into the project's binding cache (Go packages' went with `use go` in 0.56, 4.4) |
 
 The commands that report diagnostics or results accept `--json`: `parse`,
 `check`, `build`, `test`, `fmt`, `fix`, `vet`, `query`, `edit` (always
@@ -3895,9 +3640,7 @@ diagnostic with an exact fix never costs a run (decision 0096). The MCP
 
 **Backends.** `xo build`, `run`, and `test` compile natively by default
 (decision 0248): the arm64 backend on arm64 hosts, the LLVM backend (which
-needs clang) otherwise. `--backend=go` compiles through the Go toolchain
-and is required by a program with a `use go` package; with no `--backend`
-such a program is a usage error naming it. The flag only the Go backend
+needs clang) otherwise. `--backend=go` compiles through the Go toolchain. The flag only the Go backend
 has (`xo run --record`) chooses it when no backend is
 given; `xo run --seed`, `xo test --seed` and `xo test --explore` build
 natively for the deterministic scheduler (7.4, decision 0350). `--race` keeps the
@@ -3934,13 +3677,12 @@ picks one, and `--backend=go` with `--no-gc` is a usage error. After type
 checking and before any code generation, a check reports every construct,
 std API, or effect the native backends do not support as error `XO1201` at
 its site, naming the feature and saying whether support is *planned* (build
-with `--backend=go` until then) or *impossible* (code from a `use go` package
-needs Go's runtime). A program the check accepts builds; the check is
+with `--backend=go` until then) or *impossible*. A program the check accepts builds; the check is
 derived from the native code generator itself, so the two cannot disagree.
 `xo check` runs the same check without building, by default (decision
 0523; every function and test block of the named modules, a library's too). Native builds have their own
 deterministic scheduler for `--seed` and `--explore` (7.4, decision 0350);
-recording (`--record`) is native by default on linux and darwin, and the Go backend's elsewhere, for a program with `use go` and with `--backend=go` (decision 0350 stage 5; 11.3 lists the effects). `xo test --no-gc` builds a
+recording (`--record`) is native by default on linux and darwin, and the Go backend's elsewhere and with `--backend=go` (decision 0350 stage 5; 11.3 lists the effects). `xo test --no-gc` builds a
 native test binary and runs each test in a process of its own against the
 fakes of 9.2 (virtual clock, seeded `Rand`, fake environment, streams, and
 network, MemFs, FakeProc, `os.tasks`) with the same report as the Go
@@ -4291,13 +4033,14 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0922` | note | vet | std/json's `encode` output (`encode`, `encode_str`, `encode_indent`, `encode_indent_str`) in a function that writes a `<script` literal, not passed through `json.html_escape`: a value holding `</script>` closes the element (std 5) |
 | `XO0923` | warning | vet | Int `+`, `-`, `*` or `<<` (or the assignment forms) on a value decoded from input (a byte of a Bytes or region.Region, a `get_`/`read_` u16 to u64 reader, a varint) that can reach 64 bits, in a function with no `if` comparing that value: a hostile input faults the program (section 8) instead of returning an error; `checked_*` or a bound first, or `// xo:allow XO0923 REASON` (decision 0761) |
 | `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (core 12.2) |
-| `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) |
-| `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it |
-| `XO1103` | note | vet | per module report of `use go` packages and the functions that perform `go` (decision 0041) |
+| `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) (retired in 0.56 with `use go`, decision 0746) |
+| `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it (retired in 0.56 with `use go`, decision 0746) |
+| `XO1103` | note | vet | per module report of `use go` packages and the functions that perform `go` (decision 0041) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1104` | error | checker | C header cannot be bound (not found, clang cannot read it, a `link` file is missing, or an unknown effect in its `uses`) |
 | `XO1105` | error | checker | C function exists in the header but its signature does not map to Xo, so the binding skipped it |
-| `XO1106` | error | checker | a value with no Go value passed to Go as `any`: `go.any(x)`'s argument or an element of a list literal for a `...any` parameter (decision 0412) |
-| `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) |
+| `XO1106` | error | checker | a value with no Go value passed to Go as `any`: `go.any(x)`'s argument or an element of a list literal for a `...any` parameter (decision 0412) (retired in 0.56 with `use go`, decision 0746) |
+| `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) (retired in 0.56 with `use go`, decision 0746) |
+| `XO1108` | error | checker | `use go`, removed in 0.56 (decision 0746 stage 2): port the package to Xo, run it as a separate program or a service, or use a C library with `use c` (4.4) |
 | `XO1201` | error | no GC check, checker (`use c` with `--backend=go`) | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |
 | `XO1302` | error | modules | module version cannot be fetched from git or a module proxy (XO_PROXY): repository, tag, or version missing, or its xo.mod declares another path |
@@ -4314,11 +4057,11 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1313` | error | modules | a fetched module version disagrees with the checksum log (XO_SUMDB), or the log's signature or proofs do not verify (4.3, decision 0124) |
 | `XO1314` | error | modules | the checksum log cannot be consulted, or XO_PROXY, XO_SUMDB, XO_NOPROXY, or XO_NOSUMDB is malformed (4.2, decisions 0124, 0126) |
 | `XO1315` | note | checker | `edition 2026` in xo.mod (or `xo 2026` in xo.work) is the old name of `edition preview`; the fix rewrites it (13, decision 0155) |
-| `XO1316` | error | checker, xo get | `use c` or `use go` of an impure Go package in a required module without the consumer's `vouch` for that version (4.2, decision 0156) |
+| `XO1316` | error | checker, xo get | `use c` (and, until 0.56, `use go` of an impure Go package) in a required module without the consumer's `vouch` for that version (4.2, decision 0156) |
 | `XO1317` | error | modules | a dependency's effects are wider than its `effects` line in xo.lock (4.3, decision 0156) |
 | `XO1318` | error | modules | a module's tree cannot be read (an I/O error) for its content hash, the effect or escape hatch audit, or `xo mod tidy`'s import scan, so none of them answers from a partial tree (4.3, decision 0156) |
-| `XO1319` | error | modules | a `use go` of a package outside Go's standard library whose Go module has no `require go` line in xo.mod (builds would follow its latest version); the fix adds the line with the version the binding resolved, and `xo mod tidy` adds it too (decision 0356) |
-| `XO1320` | error | modules | `xo mod tidy` with a `require go` pin whose go.sum hashes no binding has fetched yet (a fresh clone: .xo/gobind is not committed) and xo.lock does not hold: nothing is written; run `xo check` once, then tidy again (decision 0356) |
+| `XO1319` | error | modules | a `use go` of a package outside Go's standard library whose Go module has no `require go` line in xo.mod (builds would follow its latest version); the fix adds the line with the version the binding resolved, and `xo mod tidy` adds it too (decision 0356) (retired in 0.56 with `use go`, decision 0746) |
+| `XO1320` | error | modules | `xo mod tidy` with a `require go` pin whose go.sum hashes no binding has fetched yet (a fresh clone: .xo/gobind is not committed) and xo.lock does not hold: nothing is written; run `xo check` once, then tidy again (decision 0356) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1321` | error | modules | `xo vuln`: an entry of the vulnerability database affects this toolchain's version and the program imports a std module it names (or the toolchain itself); the fix is the first release that has the fix (decision 0647) |
 | `XO1322` | error | modules | `xo vuln`: an entry of the vulnerability database affects a module version the program requires (xo.mod, xo.lock); the fix is the first version that has the fix (decision 0647) |
 | `XO1323` | error | modules | `xo vuln`: the vulnerability database (`--db`, `$XO_VULNDB`, else https://vuln.xolang.org) cannot be read or is not OSV; exit 1, nothing is reported as safe (decision 0647) |
@@ -4532,38 +4275,17 @@ call and its result, plus scheduler decisions.
   removed since. A trace holds what the program saw of the machine it ran
   on (its interfaces and addresses, host name, paths, a command's
   output): treat it as that machine's data. With no backend given a recording
-  is native on linux and darwin and the Go backend's elsewhere and for
-  a program with `use go` (decision 0350 stage 5); a native program's
-  crash bundle holds no effect trace yet (11.2): `--backend=go
-  --record` records with the Go backend.
-- Calls into Go packages (`use go`, 4.4) are recorded at the boundary
-  (decision 0093). A call whose arguments and results are all boundary
-  values (scalars, `Str`, `Bytes`, `Time`, `Duration`, lists and maps of
-  those, `go.Error` with its text and Go type) and that takes no callback
-  is an effect `go.call(<name>, <argument hash>)` with its results; `xo
-  replay` checks the name and the hash (a different argument diverges)
-  and returns the recorded results without calling Go. A Go panic is
-  recorded and raised again as the same fault. A call whose result, an
-  argument, or the receiver is a Go handle, or that takes an Xo callback,
-  runs again in the replay: a handle's Go state exists only if the calls
-  that make and change it run (`sync.WaitGroup.wait` must wait for real).
-  The trace marks such a call (`"x": "handle"` or `"callback"`), the
-  replay checks that it comes at the same point, and `xo replay` reports
-  it once per name: ``re executed foreign call `os.open` ``. Functions
-  marked `replay rerun` (4.4) run again and are not recorded. A trace
-  written before decision 0093 (no `"foreign"` field in its header) runs
-  every Go call again, as before.
-- Calls into C (`use c`, 4.5) follow the same rule in a native
-  recording: a call whose arguments and results are boundary values
+  is native on linux and darwin and the Go backend's elsewhere
+  (decision 0350 stage 5); a native program's crash bundle holds no
+  effect trace yet (11.2): `--backend=go --record` records with the Go
+  backend.
+- Calls into C (`use c`, 4.5) are recorded at the boundary in a native
+  recording (decision 0093): a call whose arguments and results are boundary values
   (integers, Bools, floats, text, bytes, a struct of those as the
   result) is answered from the trace as `ffi.call(<name>, <argument
   hash>)`, and one that passes or returns a C handle runs again (it is
   not written to the trace). Each binding's doc comment already says which applies
   (`/// Replay: by value` or `/// Replay: a C handle crosses`).
-- An Xo callback that Go calls on a goroutine of its own is recorded
-  (where the scheduler admitted it, with its arguments) and replayed at
-  the same point, and a replay diverges when Go calls it with other
-  arguments (decision 0073).
 - In production, a per request ring buffer (`XO_RING=N` requests) is kept and
   attached to crash bundles.
 - `xo replay trace.xotrace` (or a `.xocrash`) re executes the program offline
@@ -4591,17 +4313,7 @@ call and its result, plus scheduler decisions.
   counts as blocked when it waits on another task (channel, mutex, semaphore,
   `await`, scope end, `Once`); waits on timers, `after`, `task.stopping()`,
   signals, and I/O do not. In test worlds the report is immediate; real runs
-  report after 200 ms with no progress. A task inside a Go call (`use go`)
-  counts as blocked only while it waits for its own Go callbacks running on
-  goroutines of Go's, those callbacks are blocked in turn, and every
-  goroutine's stack shows that nothing else can move (the Go call parked in
-  a `sync` wait, no goroutine running, sleeping, or in I/O); the report
-  shows the edge as `blocked in Go call sync.(*WaitGroup).Wait at ... for
-  callback 3`. A Go call waiting on a Go channel, select, or timer is never
-  reported, and nothing is reported while any Go runtime timer is pending
-  (a `time.AfterFunc` may release the wait; the check looks again after it
-  fires); builds for targets other than darwin and linux never report it
-  (decision 0073). Native builds (decision 0068), which
+  report after 200 ms with no progress. Native builds (decision 0068), which
   have no timers, I/O, or signals, report at once when every task is blocked
   and none is queued, with the fault's first line only (no location or list
   of blocked tasks yet).

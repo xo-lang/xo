@@ -1984,9 +1984,10 @@ func TestAgentRootSkipsBrokenModule(t *testing.T) {
 }
 
 // TestAgentDirSkipsUseGoDir: xo def --dir=D NAME, where D has its own
-// .xo files (std) and a directory below it has a `use go` without a
-// current binding (std/evidence/go/stress), finds NAME in D instead of
-// stopping on the binding (task #477: `xo def Router --dir=std`).
+// .xo files (std) and a directory below it has a `use go` (XO1108 since
+// 0.56; before it, one without a current binding), finds NAME in D
+// instead of stopping on that directory (task #477: `xo def Router
+// --dir=std`).
 func TestAgentDirSkipsUseGoDir(t *testing.T) {
 	t.Parallel()
 	root := writeFiles(t, map[string]string{

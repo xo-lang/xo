@@ -1030,15 +1030,6 @@ func TestRecordDefaultBackend(t *testing.T) {
 }
 `)
 	if !strings.Contains(header, `"backend":"native"`) || !strings.HasPrefix(rec, "rand ") {
-		t.Errorf("a program with no `use go` is not recorded natively: %s", header)
-	}
-	header, _ = record("usesgo", `use go "strings"
-
-fn main(os: Os) {
-  os.stdio.println("${strings.to_upper("go")} rand ${os.rand.int(0, 1000000)}")
-}
-`)
-	if strings.Contains(header, `"backend":"native"`) {
-		t.Errorf("a program with `use go` was recorded natively: %s", header)
+		t.Errorf("a program is not recorded natively: %s", header)
 	}
 }

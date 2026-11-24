@@ -1624,9 +1624,9 @@ func perf(args []string) error {
 
 // perfDiag reports whether a twincheck time name is a diagnostic case:
 // its first argument starts with "diag_". The row is listed and marked
-// but not judged (owner 2026-11-20, xw decision #207: bench/perf/gobridge
-// keeps the program's startup and Xo's checked adds as rows of their
-// own, beside the judged rows that time the bridge's calls).
+// but not judged (owner 2026-11-20, xw decision #207: bench/perf/gobridge,
+// removed with `use go` in 0.56, kept the program's startup and Xo's
+// checked adds as rows of their own, beside the judged rows).
 func perfDiag(name string) bool {
 	i := strings.LastIndex(name, "/diag_")
 	return i >= 0 && !strings.Contains(name[i+1:], "/")

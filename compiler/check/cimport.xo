@@ -13,6 +13,14 @@ use github.com/xo-lang/xo/compiler/cli/bind
 use github.com/xo-lang/xo/compiler/lexer
 use github.com/xo-lang/xo/compiler/parser
 
+/// `use go` (removed in 0.56, decision 0746 stage 2): XO1108, with what
+/// to do instead.
+fn (var c: Checker) go_removed(f: Int, u: parser.UseDecl) {
+  let gopath = u.path.to_str() ?? ""
+  let d = c.error_at(f, "XO1108", u.span, "`use go \"${gopath}\"` was removed in Xo 0.56: Xo no longer calls Go packages")
+  c.note(d, "port the package to Xo (the prelude and std cover most of Go's standard library), run it as a separate program (the `proc` capability's commands) or a service called over the network (std/http), or reach a C library with `use c` (decision 0746)")
+}
+
 /// Resolves `use c` u of file f of module m (loadCImport).
 fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
   let header = u.path.to_str() ?? ""

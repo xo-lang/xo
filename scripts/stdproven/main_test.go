@@ -829,9 +829,9 @@ func TestPerfDiag(t *testing.T) {
 		name string
 		want bool
 	}{
-		{"bench/perf/gobridge/diag_startup", true},
-		{"bench/perf/gobridge/diag_str_checked", true},
-		{"bench/perf/gobridge/str", false},
+		{"bench/perf/bridge/diag_startup", true},
+		{"bench/perf/bridge/diag_str_checked", true},
+		{"bench/perf/bridge/str", false},
 		{"bench/perf/diag_x/str", false},
 		{"bench/perf/gomath/erf///erf/pkg", false},
 	} {

@@ -14,7 +14,7 @@ effect (clock, rand, env, stdin, fs, net, http client responses, server
 requests, signals) and every scheduling decision into the trace (core
 11.3) for xo replay. --holes allows holes (???), which fault when
 evaluated. --record records natively on linux and darwin, and with
-the Go backend elsewhere and for a program with `use go`. --profile=cpu
+the Go backend elsewhere. --profile=cpu
 samples the program's CPU time (a native backend, the host's by default)
 into xo-cpu.pprof (go tool pprof reads it) and a text summary,
 xo-cpu.txt, in the working directory; --profile=heap samples its

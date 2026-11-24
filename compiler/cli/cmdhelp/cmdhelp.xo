@@ -285,8 +285,7 @@ linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64
 NAME-OS-ARCH (.exe, .wasm) in -o's directory; -o NAME for windows writes
 NAME.exe. freebsd/amd64 and freebsd/arm64 (decision 0573) build natively
 when named; linux/riscv64 (decision 0571) only with --backend=llvm.
---backend=go builds through the Go toolchain, and a program with `use go`
-needs it. A linux/arm64 target links with Xo's own linker, from any host
+--backend=go builds through the Go toolchain. A linux/arm64 target links with Xo's own linker, from any host
 (decision 0243). --lib=shared or --lib=static (decision 0574) builds the
 root package as a C library with NAME.h beside it, its `pub fn ... as c
 "name"` functions the exports; a windows --lib=shared writes NAME.dll and
@@ -369,7 +368,7 @@ effect (clock, rand, env, stdin, fs, net, http client responses, server
 requests, signals) and every scheduling decision into the trace (core
 11.3) for xo replay. --holes allows holes (???), which fault when
 evaluated. --record records natively on linux and darwin, and with
-the Go backend elsewhere and for a program with `use go`. --profile=cpu
+the Go backend elsewhere. --profile=cpu
 samples the program's CPU time (a native backend, the host's by default)
 into xo-cpu.pprof (go tool pprof reads it) and a text summary,
 xo-cpu.txt, in the working directory; --profile=heap samples its
@@ -513,8 +512,7 @@ usage: xo vet [--json] [dirs or .xo files...]
 
 Advisory checks (never errors, exit 0): the warnings of check, unused
 declared effects (XO0703), x ?? [].f() precedence traps (XO0207), every
-.ignore_err reason (XO0208), use go packages and functions that perform
-go per module (XO1103), dbg(...) left in code (XO0901), tls.Verify.None
+.ignore_err reason (XO0208), dbg(...) left in code (XO0901), tls.Verify.None
 (XO0902). Default: .
 
 A .xo file vets its directory and reports that file's findings. A
@@ -784,7 +782,7 @@ usage: xo audit [--dir=<dir>] [--json] [--no-gc] [<dir>]
 
 Supply chain report (decision 0156): per dependency its version, the
 effects its API may reach, its xo.lock effects line, its effect ceiling,
-and its escape hatches (use c, use go of an impure package) with the
+and its escape hatches (use c) with the
 vouch that covers each; this module's attenuations and the capabilities
 it passes into dependencies; and the check's diagnostics. JSON when
 --json or stdout is not a terminal. Exit 1 when the check has errors.

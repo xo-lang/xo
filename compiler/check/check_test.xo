@@ -1042,3 +1042,25 @@ test "an open enum needs a `_` arm outside its package (XO0306), not inside it; 
   expect(e[0].contains("`Hidden`")) == true
   expect(out.any(fn(l) { l.contains("\"XO0301\"") })) == false
 }
+
+test "`use go` is an error that names what to do instead (XO1108)" {
+  // decision 0746 stage 2: Xo 0.56 no longer calls Go packages
+  os.fs.create_dir_all("std")?
+  os.fs.write("std/prelude.xo", PRELUDE.bytes())?
+  os.fs.write("std/testing.xo", b"")?
+  os.fs.create_dir_all("m")?
+  os.fs.write("m/main.xo", """
+    use go "strings"
+
+    fn main() {}
+    """.bytes())?
+  var c = new_checker(os.fs, "std")
+  if let Err(e) = c.check_dirs(["m"]) {
+    fault("check: ${e}")
+  }
+  let ds = c.diags.filter(fn(d) { d.code == "XO1108" })
+  expect(ds.len()) == 1
+  expect(ds[0].message.contains("removed in Xo 0.56")) == true
+  // the note names what to do instead
+  expect(ds[0].notes.any(fn(n) { n.message.contains("port the package to Xo") && n.message.contains("`use c`") })) == true
+}

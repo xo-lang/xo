@@ -82,6 +82,18 @@ users do) and the website's documentation in the same change.
   stage 4: native programs write no crash bundle (core 11.2, decision
   0085), and XO_RING's effect rings, `xo replay FILE.xocrash` and `xo
   why` exist only on the Go backend (task #738).
+- Stage 2, part 1 (task #820): `use go` is XO1108 in the checker
+  (compiler/check load.xo, cimport.xo go_removed; check_test.xo), the
+  spec's section 4.4 says it was removed in 0.56, and the repository's
+  users listed above are gone: bench/usego-workflows with its script,
+  bench/perf/gobridge, std/evidence/go/stress, stdtest's gofuzz corpus,
+  internal/selfhost's hatches fixture, the go-const-called habit,
+  internal/gen's 19 `use go` goldens and its gocallback and gocalls
+  replays, and cmd/xo's tests that built `use go` programs (vouch and
+  audit tests use a `use c` dependency now). Part 2 removes the
+  binding: internal/gobind, cmd/xo-gobind, `xo bind`'s Go form, the
+  release scripts' gobind step and the checker's dead `use go` code
+  (vet's XO1103 among it).
 - The scripts each stage touches are listed by xw-1 in
   ~/xo-lead/notes/xw-1/go-retire-tooling.md (task #726).
 

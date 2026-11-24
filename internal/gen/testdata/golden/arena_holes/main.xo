@@ -1,15 +1,13 @@
 // Request scoped arenas are the default (decision 0066). arena_escape
 // covers a Mutex, a channel, the response, and background tasks; this
 // program covers the other ways a value made during a request can outlive
-// it or be used beside it: a Go callback run on another goroutine (during
-// and after the request), a task.Once filled inside a handler, a streamed
+// it or be used beside it: a task.Once filled inside a handler, a streamed
 // body produced after the handler returned, a fault in the middle of a
 // handler, std/sql, in process dispatch (`r.call`) whose response is kept,
 // closures stored for later, and a client that gives up mid request. Every
 // handler below is confined (its request is arena memory) and builds
 // collection temporaries in the arena. Built with and without
 // `--no-arenas` the output is the same.
-use go "sync" as gosync
 use std/http
 use std/json
 use std/sql
@@ -21,9 +19,6 @@ struct Item {
 } derive Json
 
 struct State {
-  go_bad: Int
-  go_runs: Int
-  late_runs: Int
   once_bad: Int
   inner: Map[Int, http.Response]
   later: List[fn() -> Str]
@@ -88,35 +83,6 @@ fn once_value() -> List[Int] {
 
 fn routes(state: Mutex[State], once: task.Once[List[Int], Never], db: sql.Db, inner: http.Router, clock: Clock) -> http.Router {
   var r = http.router()
-
-  // A Go callback: sync.WaitGroup.Go runs it on a goroutine of its own
-  // while the handler keeps computing; a second callback is not waited
-  // for and runs after the response.
-  r.handle("POST /go/{id:Int}", fn(req) {
-    let id = req.param_int("id")
-    let it = req.json[Item]().ok() ?? Item{name: "?", tags: []}
-    let m = big(id)
-    let other = big(id + 1000)
-    let wg = gosync.WaitGroup.new()
-    wg.go_(fn() {
-      let bad = spin(other, id + 1000, 40)
-      state.with(fn(var s) {
-        s.go_bad += bad
-        s.go_runs += 1
-      })
-    })
-    let mine = spin(m, id, 40)
-    wg.wait()
-    let late = gosync.WaitGroup.new()
-    late.go_(fn() {
-      let bad = spin(other, id + 1000, 40)
-      state.with(fn(var s) {
-        s.go_bad += bad
-        s.late_runs += 1
-      })
-    })
-    http.json(200, {"name": it.name, "bad": "${mine}"})
-  })
 
   // A task.Once filled by the first request that gets here: the value
   // lives for the whole program while later requests reuse the arena.
@@ -265,10 +231,6 @@ fn run_client(client: http.Client, base: Str, c: Int) -> Int ! http.ClientErr {
     let i = c * N + j + 1
     let item = Item{name: name_of(i), tags: ["t${i}"]}
     let body = json.encode_str(item).bytes()
-    let a = client.send(http.new_request("POST", url(base, "/go/${i}"), body: body))?
-    if a.status != 200 || (a.text() ?? "") != json.encode_str({"name": item.name, "bad": "0"}) {
-      bad += 1
-    }
     let b = client.get(url(base, "/once/${i}"))?
     if b.status != 200 || (b.text() ?? "") != json.encode_str({"len": "${SIZE}", "bad": "0"}) {
       bad += 1
@@ -304,7 +266,7 @@ fn run_client(client: http.Client, base: Str, c: Int) -> Int ! http.ClientErr {
 }
 
 fn main(os: Os) ! {
-  let state = Mutex.new(State{go_bad: 0, go_runs: 0, late_runs: 0, once_bad: 0, inner: {}, later: [], slow: {}, cached: {}})
+  let state = Mutex.new(State{once_bad: 0, inner: {}, later: [], slow: {}, cached: {}})
   let once: task.Once[List[Int], Never] = task.once()
   let db = sql.memory("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, tag TEXT NOT NULL);")?
   let client = http.client(os.net, timeout: 5s)
@@ -338,13 +300,8 @@ fn main(os: Os) ! {
         Err(_) => timeouts += 1
       }
     }
-    // the late Go callbacks and the slow handlers finish after their
-    // responses (or the client's timeout); the server stops with the scope
-    var waited = 0
-    while waited < 1000 && state.with(fn(s) { s.late_runs }) < CLIENTS * N {
-      os.clock.sleep(5ms)
-      waited += 1
-    }
+    // the slow handlers finish after their responses (or the client's
+    // timeout); the server stops with the scope
     os.clock.sleep(400ms)
   }
   let total = CLIENTS * N
@@ -387,9 +344,8 @@ fn main(os: Os) ! {
     }
   }
   let ov = once.get(fn() { [] })
-  os.stdio.println("requests ${total * 7 + CLIENTS * 3}")
+  os.stdio.println("requests ${total * 6 + CLIENTS * 3}")
   os.stdio.println("bad responses ${bad_responses}")
-  os.stdio.println("go callbacks ${st.go_runs} late ${st.late_runs} bad ${st.go_bad}")
   os.stdio.println("once ${ov == once_value()} bad ${st.once_bad}")
   os.stdio.println("bad kept ${bad_kept} of ${st.inner.len()}")
   os.stdio.println("bad later ${bad_later} of ${later.len()}")
