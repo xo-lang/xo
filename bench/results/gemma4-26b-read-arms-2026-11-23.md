@@ -367,3 +367,15 @@ At 187f8d7d67, `moe` with the step fast, 2 rounds: after a 28 token prompt 227.1
 The step's kernels (moetimes, XO_MOE_TN=1, XO_METAL_PROF=1, 30 steps, us a step over its 30 layers): at 64 positions held 4384 us unprofiled, 4916 profiled: xmdh 891, qlin3r4 634, xdown 519, mlphr2 457, qlin 453, xw1 400 (1 run), xattend 328, xfin1 266, xscores 241, xnr1 237, xqkvn1 183, rank32 122. At 8000 held 5608 us unprofiled, 6442 profiled: the same but for the attention, xattend3 855, xscores4 704, xasum4 271, xssoft 222 (2052 against 569). So a step is about 11 kernels a layer of 4 to 30 us each, and 8000 held positions add about 1.2 to 1.5 ms of attention.
 
 The 26B default is 2560 from task #884 (owner, 2026-11-24, question #381). With no PIECE argument the same request's cold read takes 1196 and 1164 ms, and the server's reply digest on guess.py's five prompts is sv26's (11acbf39b0c5, twice).
+
+## s387: a generating conversation while the server reads another's cold prompt (2026-11-24, task #885)
+
+~/xo-ai/conc26.py against `metal serve` at c0be62c5f0: conversation A streams a 2,175 token reply; one second after its first piece B sends a cold prompt of 9,826 tokens (8 generated). A's pieces (one a token) are timed at the client. Two rounds a PIECE, load average 8 to 10. Before B, A gets 210 to 217 pieces a second (gaps 4.6 to 4.7 ms).
+
+| PIECE | B's request, ms | A's pieces during B | A's gaps during B, ms: median, largest | A's whole reply, ms |
+|---|---|---|---|---|
+| 256 | 3840, 3805 | 49, 48 | 90, 250 | 15304, 15143 |
+| 1024 | 1605, 1581 | 21, 20 | 121, 165 | 12993, 13019 |
+| 2560 (the 26B default) | 1346, 1317 | 16, 15 | 11, 323 (319) | 12782, 12947 |
+
+So at 2560 A's longest wait is about 320 ms for 250 at 256 (whose last turn is the long one), B is answered 2.5 s sooner and A's own reply ends 2.3 s sooner. In the second after B, A runs at 177 to 191 pieces a second (5.2 to 5.6 ms), below its rate before B: not looked into here.
