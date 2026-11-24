@@ -1867,6 +1867,10 @@ struct ProtoOpts {
   /// sfixed32, sfixed64); zigzag and fixed name the map's value (task #869)
   key_zigzag: Bool = false
   key_fixed: Bool = false
+  /// the field's (or the oneof's) name in the message, when the Xo field
+  /// has another (`name=type` on a field `type_`: a .proto name that is an
+  /// Xo keyword, task #883): the descriptor's name and protojson's key
+  name: Str = ""
   bad: Str
 }
 
@@ -1889,6 +1893,8 @@ fn proto_opts(fl: parser.Field) -> ProtoOpts {
           o.key_zigzag = true
         } else if opt == "keyfixed" {
           o.key_fixed = true
+        } else if opt.starts_with("name=") && opt.len() > 5 {
+          o.name = opt[5..]
         } else if o.bad.is_empty() {
           o.bad = opt
         }
@@ -2229,7 +2235,7 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
       continue
     }
     if !po.bad.is_empty() {
-      c.error_at(file, "XO0422", fl.name.span, "unknown proto option `${po.bad}` of field `${f}`; the options are zigzag, fixed, unpacked, group, keyzigzag and keyfixed (decision 0530)")
+      c.error_at(file, "XO0422", fl.name.span, "unknown proto option `${po.bad}` of field `${f}`; the options are zigzag, fixed, unpacked, group, keyzigzag, keyfixed and name=NAME (decision 0530)")
       ok = false
       continue
     }
@@ -2282,7 +2288,7 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
           continue
         }
         used.push(num)
-        desc.push(proto_field_desc(proto_snake(vn), num, vt, po, enums, "Optional", f))
+        desc.push(proto_field_desc(proto_snake(vn), num, vt, po, enums, "Optional", if po.name.is_empty() { f } else { po.name }))
         if first_zero.is_empty() {
           first_zero = "${tx}.${vn}(${ve.zero})"
         }
@@ -2340,7 +2346,7 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
         if let Some(ve) = vel {
           if kv[0] is "Int" | "Int32" | "UInt32" | "UInt64" | "Str" | "Bool" {
             zeros.push("${f}: {}")
-            desc.push(proto_field_desc(f, k, kv[1], po, enums, "Map", ""))
+            desc.push(proto_field_desc(if po.name.is_empty() { f } else { po.name }, k, kv[1], po, enums, "Map", ""))
             // an entry is written in place after its size, as a nested message is
             // an entry's message value sizes go to a list of its own: the size pass walks the map
             // unsorted, the writer in key order
@@ -2369,7 +2375,7 @@ fn (var c: Checker) proto_codec(sd: parser.StructDecl, em: Emit, file: Int, enum
       ok = false
       continue
     }
-    desc.push(proto_field_desc(f, k, tx, po, enums, if kind == 2 { "Repeated" } else { "Optional" }, ""))
+    desc.push(proto_field_desc(if po.name.is_empty() { f } else { po.name }, k, tx, po, enums, if kind == 2 { "Repeated" } else { "Optional" }, ""))
     if po.group && el.wire != 3 {
       c.error_at(file, "XO0422", fl.name.span, "proto option `group` of field `${f}` is for a struct deriving Proto (decision 0530)")
       ok = false

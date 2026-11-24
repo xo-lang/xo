@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+0a01741002780f8201050a016b100192010165
+type in match fn use let var for if enum struct pub test return type_ while a else plain
+a:select else:select
+t 2 15
+--- stderr

@@ -126,6 +126,19 @@ test "gen keeps a map's key and value encodings: sint is zigzag, fixed and sfixe
   expect(g.contains("pub g proto \"7,zigzag,keyfixed\": Map[Int, Int]")) == true
 }
 
+test "gen renames a field or oneof named with an Xo keyword and keeps the .proto name in the tag (task #883)" {
+  let f = parse("syntax = \"proto3\";\nmessage M {\n  string type = 1;\n  int32 in = 2;\n  int32 type_ = 3;\n  map<string, int32> while = 4;\n  oneof select { int32 a = 5; string else = 6; }\n  repeated sint32 for = 7;\n  int32 plain = 8;\n}\n")?
+  let g = gen(f)?
+  expect(g.contains("pub type__ proto \"1,name=type\": Str")) == true
+  expect(g.contains("pub in_ proto \"2,name=in\": Int32")) == true
+  expect(g.contains("pub type_ proto \"3\": Int32")) == true
+  expect(g.contains("pub while_ proto \"4,name=while\": Map[Str, Int32]")) == true
+  expect(g.contains("pub select_ proto \"oneof,name=select\": MSelect?")) == true
+  expect(g.contains("Else as \"6\"(v: Str)")) == true
+  expect(g.contains("pub for_ proto \"7,zigzag,name=for\": List[Int32]")) == true
+  expect(g.contains("pub plain proto \"8\": Int32")) == true
+}
+
 test "editions: edition = \"2023\" parses; gen follows field_presence and repeated_field_encoding, file level and per field" {
   let f = must("edition = \"2023\";\npackage e;\noption features.repeated_field_encoding = EXPANDED;\nmessage M {\n  int32 a = 1;\n  int32 b = 2 [features.field_presence = IMPLICIT];\n  int64 c = 3 [features.field_presence = LEGACY_REQUIRED];\n  repeated int32 d = 4;\n  repeated int32 e = 5 [features.repeated_field_encoding = PACKED];\n  M m = 6;\n  reserved x, y;\n}\n")
   expect(f.syntax) == "editions"

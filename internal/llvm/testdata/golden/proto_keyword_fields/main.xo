@@ -1,0 +1,48 @@
+// A .proto field or oneof named with an Xo keyword (type, in, match, ...)
+// is generated with a trailing underscore and a `name=` option, so the
+// source compiles and derive Proto's descriptor keeps the .proto names
+// (task #883, owner decision 2026-11-24: xo proto gen wrote the keyword as
+// the field name, XO0160). The struct is what xo proto gen writes for a
+// message with every clashing name; `type_` beside `type` makes the latter
+// `type__`. The bytes are the message's on the wire (names do not travel).
+use std/protobuf
+
+fn main(os: Os) {
+  let m = M{type__: "t", in_: Int32.wrapping_from(2), match_: Int32.wrapping_from(0), fn_: Int32.wrapping_from(0), use_: Int32.wrapping_from(0), let_: Int32.wrapping_from(0), var_: Int32.wrapping_from(0), for_: Int32.wrapping_from(0), if_: Int32.wrapping_from(0), enum_: Int32.wrapping_from(0), struct_: Int32.wrapping_from(0), pub_: Int32.wrapping_from(0), test_: Int32.wrapping_from(0), return_: Int32.wrapping_from(0), type_: Int32.wrapping_from(15), while_: {"k": Int32.wrapping_from(1)}, select_: Some(MSelect.Else("e")), plain: Int32.wrapping_from(0)}
+  let b = protobuf.marshal(m)
+  os.stdio.println(b.to_hex())
+  let d = protobuf.descriptor[M]()
+  os.stdio.println(d.fields.map(fn(f) { f.name }).join(" "))
+  os.stdio.println(d.fields.filter(fn(f) { f.oneof != None }).map(fn(f) { "${f.name}:${f.oneof ?? ""}" }).join(" "))
+  match protobuf.unmarshal[M](b) {
+    Ok(r) => os.stdio.println("${r.type__} ${r.in_} ${r.type_}")
+    Err(_) => os.stdio.println("err")
+  }
+}
+
+pub enum MSelect {
+  A as "17"(v: Int32)
+  Else as "18"(v: Str)
+} derive Proto
+
+pub struct M {
+  pub type__ proto "1,name=type": Str
+  pub in_ proto "2,name=in": Int32
+  pub match_ proto "3,name=match": Int32
+  pub fn_ proto "4,name=fn": Int32
+  pub use_ proto "5,name=use": Int32
+  pub let_ proto "6,name=let": Int32
+  pub var_ proto "7,name=var": Int32
+  pub for_ proto "8,name=for": Int32
+  pub if_ proto "9,name=if": Int32
+  pub enum_ proto "10,name=enum": Int32
+  pub struct_ proto "11,name=struct": Int32
+  pub pub_ proto "12,name=pub": Int32
+  pub test_ proto "13,name=test": Int32
+  pub return_ proto "14,name=return": Int32
+  pub type_ proto "15": Int32
+  pub while_ proto "16,name=while": Map[Str, Int32]
+  pub select_ proto "oneof,name=select": MSelect?
+  pub plain proto "19": Int32
+} derive Proto
+

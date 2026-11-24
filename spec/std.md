@@ -11489,7 +11489,9 @@ has its message among the messages of the scope the block is in (the file's or t
   (it has presence: unset is `None` and is not written, where a plain struct field wrote an empty message; task
   #869), a map to a `Map` whose tag keeps the encodings (`map<sint64, fixed32>` is
   `proto "N,fixed,keyzigzag": Map[Int, UInt32]`: `zigzag` and `fixed` are the value's, `keyzigzag` and
-  `keyfixed` the key's), and in an editions file a singular field to an
+  `keyfixed` the key's), a field or oneof named with an Xo keyword to that
+  name and an underscore with the .proto name kept in the tag (`string type = 1` is
+  `type_ proto "1,name=type": Str`; more underscores while another field has the name; task #883), and in an editions file a singular field to an
   Option unless its `features.field_presence` (the field's, else the file's; EXPLICIT by default) is IMPLICIT or
   LEGACY_REQUIRED; a repeated number, Bool or enum is written `proto "N,unpacked"` in a proto2 file unless
   `[packed = true]`, in proto3 with `[packed = false]`, and in an editions file when its repeated_field_encoding is

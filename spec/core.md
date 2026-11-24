@@ -1393,7 +1393,9 @@ pub struct User { ... } derive Display, Ord, Json, OpenApi
   directory's name, the same from any working directory). Every field carries its number as a `proto` tag, `name proto "N": T`, with
   the options `zigzag` (sint32, sint64), `fixed` (fixed and sfixed types; on a
   Map field the two name the value's encoding, and `keyzigzag` and `keyfixed`
-  the key's, task #869) and
+  the key's, task #869), `name=NAME` (the field's, or after `oneof` the
+  oneof's, name in the message when the Xo field has another: the
+  descriptor's name, task #883) and
   `unpacked` (a List of numbers, Bools or enums written one key per element,
   proto2's default `repeated` form) and `group` (a message field, alone, in
   an Option or in a List, written as a proto2 group or an editions

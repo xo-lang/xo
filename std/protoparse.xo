@@ -1770,6 +1770,36 @@ fn g_is_msg(fl: Field, gtyp: Str, pk: GenPack) -> Bool {
   g_scalar(fl.typ) is None && !pk.enums.contains(gtyp)
 }
 
+/// Xo's keywords (core 1.4): a .proto field or oneof with one of these
+/// names cannot keep it as an Xo field name.
+const XO_KEYWORDS = ["as", "break", "const", "continue", "defer", "else", "ensures", "enum", "fn", "for", "if", "in", "interface", "invariant", "let", "match", "pub", "requires", "return", "select", "struct", "test", "type", "use", "uses", "var", "while"]
+
+/// The Xo field name of the message field (or oneof) name, and the tag's
+/// `,name=NAME` option when they differ: a name that is an Xo keyword
+/// takes a trailing underscore (`type` is `type_`, as protoc's C++
+/// generator does), more while another field of the message has that
+/// name, and derive Proto keeps the .proto name for the descriptor and
+/// protojson (task #883: the keyword went out as written, XO0160).
+fn g_field_name(name: Str, m: Message) -> (Str, Str) {
+  if !XO_KEYWORDS.contains(name) {
+    return (name, "")
+  }
+  var x = name + "_"
+  while true {
+    var taken = m.oneofs.contains(x)
+    for fl in m.fields {
+      if fl.name == x {
+        taken = true
+      }
+    }
+    if !taken {
+      break
+    }
+    x = x + "_"
+  }
+  (x, ",name=${name}")
+}
+
 fn g_message(m: Message, scope: Str, gprefix: Str, names: List[(Str, Str)], pk: GenPack, out: List[Str]) -> List[Str] ! ParseErr {
   var o = out
   let d = "${scope}${m.name}"
@@ -1797,7 +1827,8 @@ fn g_message(m: Message, scope: Str, gprefix: Str, names: List[(Str, Str)], pk: 
     if fl.oneof != "" {
       if done.contains(fl.oneof) { continue }
       done.push(fl.oneof)
-      o.push("  pub ${fl.oneof} proto \"oneof\": ${g}${g_camel(fl.oneof)}?")
+      let (on, oopt) = g_field_name(fl.oneof, m)
+      o.push("  pub ${on} proto \"oneof${oopt}\": ${g}${g_camel(fl.oneof)}?")
       continue
     }
     let ty = g_type(fl.typ, d, names)?
@@ -1830,7 +1861,8 @@ fn g_message(m: Message, scope: Str, gprefix: Str, names: List[(Str, Str)], pk: 
     if fl.repeated && fl.key == "" && g_unpacked(fl, ty.0, pk) {
       opts = "${opts},unpacked"
     }
-    o.push("  pub ${fl.name} proto \"${fl.num}${opts}\": ${tx}")
+    let (fname, nopt) = g_field_name(fl.name, m)
+    o.push("  pub ${fname} proto \"${fl.num}${opts}${nopt}\": ${tx}")
   }
   o.push("} derive Proto")
   o.push("")

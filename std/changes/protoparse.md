@@ -1,5 +1,21 @@
 # std/protoparse changes
 
+## 2026-11-24: fix: gen renames a field named with an Xo keyword
+
+- Kind: fix
+- Commit: this push
+- Found by: task #869's check of the generator (Xo Lang 1, 2026-11-24); owner decision 2026-11-24 (xw #387, ask #384; task #883)
+- Go reference: protoc's C++ generator (a trailing underscore for a keyword)
+- Test: std/protoparse_test.xo "gen renames a field or oneof named with an Xo keyword"; golden proto_keyword_fields
+  (a message with every clashing name compiles, round-trips and keeps the .proto names in its descriptor; XO0160 before)
+- Shipped in: not yet released
+
+`gen` wrote a .proto field or oneof whose name is an Xo keyword (`string type = 1;`, and `in`, `match`, `fn`,
+`use`, `let`, `var`, `for`, `if`, `enum`, `struct`, `pub`, `test`, `return` and the rest of core 1.4's 27) as the
+Xo field name, so the output did not compile. The Xo field is now the name with a trailing underscore (more
+while another field of the message has that name), and the tag carries `name=NAME`, a new `derive Proto` option
+(spec core 2.9) that keeps the .proto name in the descriptor (`protobuf.descriptor`); the wire has no names.
+
 ## 2026-11-24: fix: gen keeps a map's key and value encodings, and a proto3 message field's presence
 
 - Kind: fix (behavior: generated source changes)
