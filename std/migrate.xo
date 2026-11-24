@@ -1221,10 +1221,9 @@ pub fn status[fx: Effects](db: sql.Db[fx], files: embed.Dir, table: Str = "xo_mi
 
 /// `status` over migrations already collected or parsed.
 pub fn status_list[fx: Effects](db: sql.Db[fx], migrations: List[Migration], table: Str = "xo_migrations", dialect: Dialect = Dialect.Postgres, layout: Layout = Layout.Xo) -> List[Status] ! MigrateErr uses (net.dial, fx) {
-  if migrations.len() == 0 {
-    return Err(MigrateErr.NoMigrations)
-  }
-  check_table(table)?
+  // prepare's Duplicate check too, as goose's NewProvider for every
+  // operation (b98)
+  let ms = prepare(migrations, table)?
   let c = match db.conn() {
     Ok(c) => c
     Err(e) => return Err(MigrateErr.Db(e))
@@ -1232,7 +1231,7 @@ pub fn status_list[fx: Effects](db: sql.Db[fx], migrations: List[Migration], tab
   defer c.close()
   create_table(c, table, dialect, layout)?
   let done = applied(c, table, layout)?
-  Ok(migrations.sort_by(fn(m) { m.version }).map(fn(m) { Status{version: m.version, name: m.name, applied_at: done.get(m.version)} }))
+  Ok(ms.map(fn(m) { Status{version: m.version, name: m.name, applied_at: done.get(m.version)} }))
 }
 
 // ---------------------------------------------------------------------------

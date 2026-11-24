@@ -997,3 +997,17 @@ test "up_code logs a code migration as type go" {
   let done = goose_records().filter(fn(r) { r.msg == "migration completed" })
   expect(done.map(fn(r) { (r.fields.get("type"), r.fields.get("state")) })) == [(Some("go"), Some("applied"))]
 }
+
+test "status_list refuses two migrations of one version, as goose's NewProvider and up_list (b98)" {
+  let db = sql.memory() ?? e => fault("${e}")
+  let a = parse("00001_a.sql", "-- +goose Up\nCREATE TABLE a (id INT);\n") ?? e => fault("${e}")
+  let b = parse("00001_b.sql", "-- +goose Up\nCREATE TABLE b (id INT);\n") ?? e => fault("${e}")
+  match status_list(db, [a, b], dialect: Dialect.Memory) {
+    Err(MigrateErr.Duplicate(v, f, s)) => expect((v, f, s)) == (1, "00001_a.sql", "00001_b.sql")
+    other => fault("status_list gave ${other:?}")
+  }
+  match status_list(db, [], dialect: Dialect.Memory) {
+    Err(MigrateErr.NoMigrations) => {}
+    other => fault("status_list of none gave ${other:?}")
+  }
+}

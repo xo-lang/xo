@@ -1,5 +1,18 @@
 # std/migrate changes
 
+## 2026-11-24: fix: status refuses two migrations of one version (b98)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b98 (task #871)
+- Go reference: goose v3.27.3 NewProvider ("found duplicate migration version")
+- Test: std/migrate module test "status_list refuses two migrations of one version, as goose's NewProvider and up_list (b98)", failing before
+- Shipped in: not yet released
+
+`status` and `status_list` listed both migrations of a repeated version;
+they give `Duplicate(version, first, second)` now, as `up_list`,
+`has_pending_list` and goose do.
+
 ## 2026-11-17: feature: goose's verbose records at Debug (SetVerbose, WithVerbose)
 
 - Kind: feature
