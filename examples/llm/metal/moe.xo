@@ -942,13 +942,16 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     fa: 0,
     db: 0,
     rq: 0,
-    vn8: 0,
-    nb2: 0,
-    sg8: 0,
-    asn: 0,
-    at: 0,
-    uq: 0,
-    sb8: 0,
+    // (the kept kernels' settings as the commands' XO_MOE_* defaults
+    // have them: until task #900 these were 0 here, so the server, which
+    // does not read those variables, ran without them)
+    vn8: 1,
+    nb2: 2,
+    sg8: 1,
+    asn: 16,
+    at: 8,
+    uq: 1,
+    sb8: 3,
     qw: 0,
     cc: 4,
     w2: 10,
