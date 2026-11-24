@@ -1,0 +1,4 @@
+tag wasi-sdk-34
+commit 2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13
+url https://github.com/WebAssembly/wasi-libc
+files 1203 sources and headers, 205 sysroot headers

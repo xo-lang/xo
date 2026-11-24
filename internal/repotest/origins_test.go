@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -109,7 +110,7 @@ func TestThirdPartyOrigins(t *testing.T) {
 				used[m[1]] = true
 			}
 		}
-		if !originShipped(f) || vendored[f] {
+		if !originShipped(f) || isVendored(vendored, f) {
 			continue
 		}
 		hash := strings.HasSuffix(f, ".py") || strings.HasSuffix(f, ".sh")
@@ -152,7 +153,8 @@ func TestThirdPartyOrigins(t *testing.T) {
 // originVendored returns the files that README.md files (path to text)
 // name on an `Origin: KEY` line, beside the README: the unchanged copies
 // whose own comments are not scanned. A copy no README's Origin line names
-// is scanned as any file.
+// is scanned as any file. A name ending in / names the directory's whole
+// tree (std/native/wasilibc's src/ and include/).
 func originVendored(readmes map[string]string) map[string]bool {
 	vendored := map[string]bool{}
 	for f, text := range readmes {
@@ -168,6 +170,20 @@ func originVendored(readmes map[string]string) map[string]bool {
 	return vendored
 }
 
+// isVendored reports whether originVendored's set names f or a directory
+// above it.
+func isVendored(vendored map[string]bool, f string) bool {
+	if vendored[f] {
+		return true
+	}
+	for d := path.Dir(f); d != "." && d != "/"; d = path.Dir(d) {
+		if vendored[d+"/"] {
+			return true
+		}
+	}
+	return false
+}
+
 // TestOriginVendored: only a file a README's Origin line names counts as
 // a vendored copy; a file beside it the line does not name, a file in
 // another directory, and a README whose mention is not an Origin line
@@ -176,15 +192,20 @@ func TestOriginVendored(t *testing.T) {
 	v := originVendored(map[string]string{
 		"std/native/lib/README.md":   "# lib\n\nOrigin: sqlite the amalgamation (lib.c, lib.h), copied unchanged\n\n- [extra.c](extra.c): ours\n",
 		"std/native/other/README.md": "# other\n\nCopied from SQLite (other.c), no marker line\n",
+		"std/native/tree/README.md":  "# tree\n\nOrigin: wasilibc the sources (src/, include/), copied unchanged\n",
 	})
 	for f, want := range map[string]bool{
-		"std/native/lib/lib.c":     true,
-		"std/native/lib/lib.h":     true,
-		"std/native/lib/extra.c":   false,
-		"std/native/x/lib.c":       false,
-		"std/native/other/other.c": false,
+		"std/native/lib/lib.c":        true,
+		"std/native/lib/lib.h":        true,
+		"std/native/lib/extra.c":      false,
+		"std/native/x/lib.c":          false,
+		"std/native/other/other.c":    false,
+		"std/native/tree/src/a/b.c":   true,
+		"std/native/tree/include/x.h": true,
+		"std/native/tree/tool.c":      false,
+		"std/native/treesrc/a.c":      false,
 	} {
-		if v[f] != want {
+		if isVendored(v, f) != want {
 			t.Errorf("originVendored: %s = %v, want %v", f, v[f], want)
 		}
 	}

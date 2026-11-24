@@ -334,3 +334,28 @@ LICENSE and std/LICENSE.
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+13. wasi-libc, tag wasi-sdk-34 [wasilibc]
+
+   Copied (vendored): std/native/wasilibc/src and include, the
+   wasm32-wasip1 sources and sysroot headers of
+   https://github.com/WebAssembly/wasi-libc at tag wasi-sdk-34 (commit
+   2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13; decision 0759 step 4, owner
+   decision #358), copied unchanged by scripts/wasilibc, compiled by xo
+   into the C library of wasm32 programs that link C. It holds code of
+   several projects, each under its own license; the full texts are in
+   std/native/wasilibc/LICENSES:
+
+   - wasi-libc's own code: Apache License 2.0 with the LLVM Exception,
+     Apache License 2.0, or MIT, at the user's choice (LICENSE,
+     LICENSE-APACHE-LLVM, LICENSE-APACHE, LICENSE-MIT).
+   - musl libc (libc-top-half/musl): MIT, Copyright (c) 2005-2020 Rich
+     Felker, et al. (libc-top-half_musl_COPYRIGHT; the text of item 5).
+   - cloudlibc (libc-bottom-half/cloudlibc): BSD 2-Clause, Copyright (c)
+     2015-2017 Nuxi (https://nuxi.nl/) and contributors
+     (libc-bottom-half_cloudlibc_LICENSE).
+   - musl-fts (fts/musl-fts): BSD 3-Clause, Copyright (c) 1989, 1993 The Regents
+     of the University of California
+     (fts_musl-fts_COPYING).
+   - dlmalloc (dlmalloc/src): public domain, Doug Lea
+     (http://creativecommons.org/publicdomain/zero/1.0/).

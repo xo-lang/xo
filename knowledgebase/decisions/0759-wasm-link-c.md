@@ -167,7 +167,24 @@ so their indices are fixed only when `encode` runs.
    names every C function before resolving any call
    (gotchas/wasm-c-link-name-order.md).
 4. Archives, and wasi-libc built by xo from a pinned source tag with
-   clang and cached (owner, 2026-11-23, decision #343).
+   clang and cached (owner, 2026-11-23, decision #343). Part 1 done
+   2026-11-23 (d9b5d40f1e): compiler/wasm/archive.xo reads ar archives
+   (GNU and BSD long names, the symbol index skipped) for the link.
+   Part 2 done 2026-11-23: the source is vendored in
+   std/native/wasilibc (owner, decision #358: offline, reviewable,
+   licenses recorded, as std/native/sqlite is), tag wasi-sdk-34 (commit
+   2e6fb9d8ee0c), written by scripts/wasilibc from the tag's
+   CMakeLists.txt rules (wasm32-wasip1, one thread, dlmalloc, Release):
+   871 objects in 7 archives (libc 862, setjmp, the four wasi-emulated
+   ones), their flags in MANIFEST, 205 sysroot headers in include/
+   (bits/alltypes.h and wasi/version.h generated as CMake does). The
+   tag's build needs cmake and ninja, which no host has; the tool
+   needs only Go and sed. All 871 compile with Apple clang 21's
+   wasm32-wasip1 target from the vendored tree alone. Part 3: xo
+   compiles MANIFEST's objects with `$XO_CLANG`, archives and caches
+   them by the tree's key, and links libc.a when a module's C needs
+   more than the runtime file gives (compiler-rt's wasm32 builtins,
+   which Apple clang lacks, come with it or from Xo's own).
 5. wasip2 and the browser.
 
 ## Alternatives
