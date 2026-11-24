@@ -6,6 +6,7 @@
 use std/log
 use std/task
 use std/time
+use std/url
 
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
@@ -1111,4 +1112,111 @@ test "std/time formats and parses its layouts as spec/std.md 13.3 says" for g: G
     Err(_) => "err"
   }
   same(pg == want, "parse ${p.quote()} with ${layout} (from ${text.quote()}): got ${pg} want ${want}")
+}
+
+// The property test below (std/url's, here since std/testing
+// uses std/url) replaces internal/stdtest/urlfuzz_test.go
+// (decision 0764 stage F, task #816): its text generator, ported, asks
+// Go's net/url through the reference program internal/goref/url
+// (`xo test --fuzz --ref`); answers are the hex of their text. Its seed
+// 1 cases stay in the frozen corpus internal/stdtest/testdata/corpus/urlfuzz.
+
+/// What a random text is built from: every byte class the escapers treat
+/// apart (unreserved, the path segment's extra keeps, the rest), escapes
+/// valid and broken, and query syntax.
+fn uf_alphabet() -> List[Str] {
+  [
+    "a", "Z", "0", "9", "-", ".", "_", "~", "$", "&", "+", ":", "=", "@",
+    "/", "?", "#", ";", ",", " ", "%", "!", "*", "'", "(", ")", "\"", "\\",
+    "\t", "\n", "\u{0}", "\u{7f}", "\u{e9}", "\u{65e5}", "\u{1f600}", "%20", "%41", "%2B", "%2b",
+    "%25", "%ff", "%FF", "%C3", "%C3%A9", "%e6%97%a5", "%zz", "%2", "%g0",
+    "%0", "a=1", "&b=", "=x", "k=v&k=w",
+  ]
+}
+
+/// Keys for the Values edits: few, so edits hit the same key often.
+fn uf_keys() -> List[Str] { ["a", "b", "a b", "\u{e9}", "", "k=1", "%"] }
+
+/// A text of 0 to 16 alphabet pieces, sometimes with an escaped UTF-8
+/// sequence cut inside a rune, one in five then changed (a byte
+/// replaced, deleted or inserted, or the text cut; a change that leaves
+/// it not UTF-8 is dropped).
+fn uf_text(g: Gen) -> Str {
+  var s = ""
+  let n = g.int_in(0, 16)
+  for _ in 0..n {
+    s = s + g.pick(uf_alphabet())
+  }
+  if g.chance(9) {
+    for c in g.pick(hostile_cut_utf8("\u{e9}\u{65e5}\u{1f600}")) {
+      let d = "0123456789ABCDEF"
+      s = s + "%" + d[Int(c) >> 4..(Int(c) >> 4) + 1] + d[Int(c) & 15..(Int(c) & 15) + 1]
+    }
+  }
+  if s.is_empty() || !g.chance(5) {
+    return s
+  }
+  let mb = "%&=+;a0F /z".bytes()
+  let raw = s.bytes()
+  let i = g.int_in(0, raw.len() - 1)
+  let j = g.int_in(0, mb.len() - 1)
+  let m = mb[j..j + 1]
+  let b = match g.int_in(0, 3) {
+    0 => raw[..i] + m + raw[i + 1..]
+    1 => raw[..i] + raw[i + 1..]
+    2 => raw[..i] + m + raw[i..]
+    _ => raw[..i]
+  }
+  b.to_str() ?? s
+}
+
+fn uf_hex(s: Str) -> Str { s.bytes().to_hex() }
+
+fn uf_un(r: Result[Str, url.EscapeErr]) -> Str {
+  match r {
+    Ok(s) => "ok ${s}"
+    Err(e) => "err ${e.display()}"
+  }
+}
+
+test "std/url escapes, unescapes, parses queries and edits Values as Go's net/url" for g: Gen {
+  reference("url")
+  let s = uf_text(g)
+  let b = s.bytes()
+  g.expect("qesc", b, uf_hex(url.query_escape(s)))
+  g.expect("pesc", b, uf_hex(url.path_escape(s)))
+  g.expect("qun", b, uf_hex(uf_un(url.query_unescape(s))))
+  g.expect("pun", b, uf_hex(uf_un(url.path_unescape(s))))
+  match url.parse_query(s) {
+    Ok(v) => {
+      // a decoded key that is not UTF-8 keeps its bytes as %XX escapes,
+      // and may then be another key's text: Go keeps the two apart
+      var plain = true
+      for k in v.keys() {
+        if k.contains("%") {
+          plain = false
+        }
+      }
+      if plain {
+        g.expect("query", b, uf_hex("ok ${v.encode()}"))
+      }
+    }
+    Err(e) => g.expect("query", b, uf_hex("err ${e.display()}"))
+  }
+  var v = url.values()
+  var ops = ""
+  for _ in 0..g.int_in(0, 8) {
+    let kind = g.pick([0, 0, 0, 1, 2])
+    let k = g.pick(uf_keys())
+    let x = if kind == 2 { "" } else { uf_text(g) }
+    if kind == 0 {
+      v.add(k, x)
+    } else if kind == 1 {
+      v.set(k, x)
+    } else {
+      v.remove(k)
+    }
+    ops = ops + "${kind} ${uf_hex(k)} ${uf_hex(x)}\n"
+  }
+  g.expect("edits", ops.bytes(), uf_hex(v.encode()))
 }

@@ -335,3 +335,29 @@ func TestUrlTypeFuzz(t *testing.T) {
 	cases := utCases(rand.New(rand.NewSource(seed)), n)
 	runFuzzDir(t, "urltypefuzz_test.xo", utXoFile(seed, cases), envBackends("XO_URLTFUZZ_BACKENDS", []string{"arm64", "llvm"}), len(cases))
 }
+
+// uqMutBytes and uqTextOf came from the removed urlfuzz_test.go (decision
+// 0764 stage F); they go with this harness.
+
+// uqMutBytes are the bytes a mutation puts in (ASCII, so the text stays
+// UTF-8 for an Xo Str literal).
+const uqMutBytes = "%&=+;a0F /z"
+
+// uqTextOf is std/url's rule for decoded bytes: each byte of an invalid
+// UTF-8 sequence as its %XX escape (upper case hex).
+func uqTextOf(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && n == 1 {
+			fmt.Fprintf(&b, "%%%02X", s[i])
+		} else {
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
+}

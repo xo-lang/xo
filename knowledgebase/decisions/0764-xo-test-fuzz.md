@@ -396,6 +396,23 @@ long, with hostile values, and keeps what fails.
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
   scripts/stdfuzz go with them.
+
+  Stage F, url (2026-11-24, task #816): std/url's property test (in
+  std/testing_test.xo, since std/testing uses std/url and std/url's
+  own test file cannot use std/testing back) is the harness's text
+  generator ported (an alphabet of escapes valid and broken, query
+  syntax and multi-byte text, escaped UTF-8 cut inside a rune, one in
+  five changed by a byte), asking internal/goref/url (140 lines of Go,
+  net/url) for QueryEscape, PathEscape, QueryUnescape, PathUnescape,
+  ParseQuery's Encode and a Values edit sequence's Encode, answers as
+  the hex of their text. A query whose decoded keys hold `%` asks no
+  query answer (a key that is not UTF-8 keeps its bytes as escapes and
+  may become another key's text, which Go keeps apart). urlfuzz_test.go
+  (393 lines) is removed, its seed 1 corpus frozen; urltypefuzz stays
+  for a later push. 3,000 cases on arm64 take under a second. Planted
+  bugs in std/url.xo (`+` a space in paths, not queries; remove finding
+  no key; set appending; the escape error's bytes in hex; the semicolon
+  error's text) failed it at cases 26, 11, 8, 1 and 2.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -501,7 +518,7 @@ counts in its own row above):
 | tlsfuzz_dial | 49 | Go ref | Go package net, syscall | H (peer) |
 | udpfuzz | 271 | Go ref | Go package net | H (peer) |
 | uifuzz | 333 | Go ref | Go package html | F |
-| urlfuzz | 393 | Go ref | Go package net/url | F |
+| urlfuzz | 393 | Go ref | Go package net/url | F (done) |
 | urltypefuzz | 337 | Go ref | Go package net/url | F |
 | uuidfuzz | 37 | Go ref | oracle program uuidoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | wsfuzz | 571 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |

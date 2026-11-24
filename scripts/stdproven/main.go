@@ -106,7 +106,7 @@ var harnesses = map[string][]harness{
 	"multipart":    {{"TestMultipartFuzz", "XO_MULTIPARTFUZZ"}},
 	"http":         {{"TestHttpHeadFuzz", "XO_HEADFUZZ"}, {"TestHttpResponseFuzz", "XO_RESPFUZZ"}, {"TestHttpUrlFuzz", "XO_URLFUZZ"}},
 	"x509":         {{"TestX509Fuzz", "XO_X509FUZZ"}},
-	"url":          {{"TestUrlFuzz", "XO_URLQFUZZ"}, {"TestUrlTypeFuzz", "XO_URLTFUZZ"}},
+	"url":          {{"std/testing_test.xo", ""}, {"TestUrlTypeFuzz", "XO_URLTFUZZ"}},
 	"html":         {{"TestHtmlFuzz", "XO_HTMLFUZZ"}},
 	"grpcreflect":  {{"TestGrpcReflectFuzz", "XO_GRPCREFLECTFUZZ"}},
 	"grpchealth":   {{"TestGrpcHealthFuzz", "XO_GRPCHEALTHFUZZ"}},
