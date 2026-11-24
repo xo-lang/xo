@@ -1,0 +1,94 @@
+// Tests of xo api-diff's comparison (apidiff.xo, decision 0765).
+
+fn api_t(files: List[(Str, Str)]) -> List[ApiDecl] {
+  var out: List[ApiDecl] = []
+  for (f, src) in files {
+    match api_decls(f, src.bytes()) {
+      Ok(d) => out = out + d
+      Err(e) => fault(e)
+    }
+  }
+  out
+}
+
+fn api_lines(old: List[(Str, Str)], new: List[(Str, Str)]) -> List[Str] {
+  var out: List[Str] = []
+  for c in api_compare(api_t(old), api_t(new)) {
+    out.push(if c.surface { "surface ${c.kind} ${c.name}: ${c.what}" } else { "body ${c.kind} ${c.name}" })
+  }
+  out
+}
+
+const API_BASE = "/// Parses s.\npub fn parse(s: Str, strict: Bool) -> Int {\n  s.len()\n}\n\nfn helper(x: Int) -> Int { x + 1 }\n\npub struct P {\n  pub a: Int\n  b: Str\n}\n"
+
+test "api-diff: comments, docs, layout and a trailing comma are no change" {
+  let edited = "// a new comment\n/// Parses s, now documented at length.\npub fn parse(\n  s: Str,\n  strict: Bool,\n) -> Int {\n  // why\n  s.len()\n}\n\nfn helper(x: Int) -> Int {\n  x + 1\n}\n\npub struct P {\n  /// the a\n  pub a: Int\n  b: Str\n}\n"
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", edited)])) == []
+  expect(api_status(api_compare(api_t([("m.xo", API_BASE)]), api_t([("m.xo", edited)])))) == 0
+}
+
+test "api-diff: a declaration moved to another file of the module is no change" {
+  let a = "pub fn parse(s: Str, strict: Bool) -> Int {\n  s.len()\n}\n"
+  let b = "fn helper(x: Int) -> Int { x + 1 }\n\npub struct P {\n  pub a: Int\n  b: Str\n}\n"
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", a), ("m/more.xo", b)])) == []
+}
+
+test "api-diff: a body change is behavioral, a pub signature change is surface" {
+  let body = API_BASE.replace("s.len()", "s.len() + 1")
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", body)])) == ["body fn parse"]
+  expect(api_status(api_compare(api_t([("m.xo", API_BASE)]), api_t([("m.xo", body)])))) == 1
+  let sig = API_BASE.replace("strict: Bool", "strict: Bool = false")
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", sig)])) == ["surface fn parse: signature changed"]
+  expect(api_status(api_compare(api_t([("m.xo", API_BASE)]), api_t([("m.xo", sig)])))) == 2
+}
+
+test "api-diff: a private declaration's signature change is behavioral" {
+  let sig = API_BASE.replace("fn helper(x: Int) -> Int", "fn helper(x: Int, y: Int) -> Int")
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", sig)])) == ["body fn helper"]
+}
+
+test "api-diff: a pub struct's private field is behavioral, its pub field surface" {
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", API_BASE.replace("b: Str", "b: Bytes"))])) == ["body struct P"]
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", API_BASE.replace("pub a: Int", "pub a: Int64"))])) == ["surface struct P: signature changed"]
+}
+
+test "api-diff: added, removed and pub gained or lost" {
+  let add = API_BASE + "\npub fn extra() {}\n\nfn quiet() {}\n"
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", add)])) == ["surface fn extra: added", "body fn quiet"]
+  expect(api_lines([("m.xo", add)], [("m.xo", API_BASE)])) == ["surface fn extra: removed", "body fn quiet"]
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", API_BASE.replace("fn helper", "pub fn helper"))])) == ["surface fn helper: now pub"]
+  expect(api_lines([("m.xo", API_BASE)], [("m.xo", API_BASE.replace("pub fn parse", "fn parse"))])) == ["surface fn parse: no longer pub"]
+}
+
+test "api-diff: a method is keyed by its receiver type" {
+  let a = "pub struct T {}\n\npub struct U {}\n\npub fn (t: T) run() -> Int { 1 }\n\npub fn (u: U) run() -> Int { 2 }\n"
+  expect(api_lines([("m.xo", a)], [("m.xo", a.replace("{ 2 }", "{ 3 }"))])) == ["body fn U.run"]
+}
+
+test "api-diff: an added variant of an open enum is additive" {
+  let a = "pub open enum E {\n  A\n  B\n}\n\npub enum F {\n  A\n}\n"
+  let b = "pub open enum E {\n  A\n  B\n  C\n}\n\npub enum F {\n  A\n  B\n}\n"
+  expect(api_lines([("m.xo", a)], [("m.xo", b)])) == ["surface enum E: variant added (additive)", "surface enum F: signature changed"]
+}
+
+test "api-diff: a file with a syntax error is an error, not a change" {
+  expect(api_decls("m.xo", b"pub fn (\n") is Err(_)) == true
+}
+
+test "api-diff: a std module exports every item unless merged; its native file is implementation" {
+  let iface = "fn decode(s: Str) -> Int\n"
+  let native = "fn decode(s: Str) -> Int {\n  s.len()\n}\n"
+  let old = api_std_rule(api_t([("std/m.xo", iface), ("std/native/m.xo", native)]), "std/m", false)
+  let body = api_std_rule(api_t([("std/m.xo", iface), ("std/native/m.xo", native.replace("s.len()", "0"))]), "std/m", false)
+  var lines: List[Str] = []
+  for c in api_compare(old, body) {
+    lines.push("${c.surface} ${c.what} ${c.name}")
+  }
+  expect(lines) == ["false changed decode"]
+  let sig = api_std_rule(api_t([("std/m.xo", "fn decode(s: Str, n: Int) -> Int\n"), ("std/native/m.xo", native)]), "std/m", false)
+  expect(api_status(api_compare(old, sig))) == 2
+  // merged (decision 0588): only pub items export
+  let mo = api_std_rule(api_t([("std/m.xo", "fn helper() -> Int { 1 }\n")]), "std/m", true)
+  let mn = api_std_rule(api_t([("std/m.xo", "fn helper(x: Int) -> Int { 1 }\n")]), "std/m", true)
+  expect(api_status(api_compare(mo, mn))) == 1
+}

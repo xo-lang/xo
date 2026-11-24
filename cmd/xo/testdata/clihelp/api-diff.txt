@@ -1,0 +1,14 @@
+usage: xo api-diff [--json] MODULE REV [REV2]
+
+Which top level declarations of MODULE changed between the git revision
+REV and REV2 (default: the work tree). MODULE is a std module (std/json:
+its own files, MODULE.xo, its directory, native/MODULE.xo and
+native/MODULE_native.xo) or a module directory; tests and testdata are
+left out. Declarations are compared by their tokens, so comments, docs,
+layout and moves between the module's files are no change. A line a
+change: `surface KIND NAME: WHAT` for a pub declaration whose surface
+changed (added, removed, now pub, no longer pub, signature changed,
+variant added (additive) for an open enum), `body KIND NAME` for any
+other change. --json gives {module, rev, rev2, surface, body} with each
+surface entry's old and new signature tokens. Exit status: 0 no change,
+1 body changes only, 2 a surface change, 3 a usage or git error.

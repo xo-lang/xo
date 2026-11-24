@@ -17,7 +17,12 @@ var clihelpDir, _ = filepath.Abs(filepath.Join("testdata", "clihelp"))
 
 // helpCommands are the user commands of spec/core.md 10.1, as
 // compiler/cli/cmdhelp lists them.
-var helpCommands = []string{"build", "run", "test", "check", "parse", "fmt", "fix", "vet", "query", "edit", "doc", "def", "refs", "type", "symbols", "explain", "init", "get", "mod", "vendor", "publish", "audit", "vuln", "bind", "proto", "dump", "replay", "lsp", "mcp", "serve", "version", "debug"}
+var helpCommands = []string{"build", "run", "test", "check", "parse", "fmt", "fix", "vet", "query", "edit", "doc", "def", "refs", "type", "symbols", "explain", "init", "get", "mod", "vendor", "publish", "api-diff", "audit", "vuln", "bind", "proto", "dump", "replay", "lsp", "mcp", "serve", "version", "debug"}
+
+// usageExit is the usage error status of a command whose exit 2 means
+// something else: api-diff's 2 is a surface change, so its usage and git
+// errors exit 3 (decision 0765). Every other command's is 2.
+var usageExit = map[string]int{"api-diff": 3}
 
 // shippedXo is the shipped xo (xo1, decision 0178 switch point B) whose
 // command line the help tests drive: the binary the other tests run
@@ -132,8 +137,12 @@ func TestCLIHelp(t *testing.T) {
 				}
 			}
 			out, stderr, code := xo(c, "--bogus")
-			if code != 2 || out != "" || !strings.HasSuffix(stderr, usage) {
-				t.Errorf("xo %s --bogus: exit %d, stdout %q, stderr %q; want 2 and the usage on stderr", c, code, out, stderr)
+			want := 2
+			if w, ok := usageExit[c]; ok {
+				want = w
+			}
+			if code != want || out != "" || !strings.HasSuffix(stderr, usage) {
+				t.Errorf("xo %s --bogus: exit %d, stdout %q, stderr %q; want %d and the usage on stderr", c, code, out, stderr, want)
 			}
 		})
 	}

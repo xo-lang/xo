@@ -1,7 +1,8 @@
 # 0765: xo api-diff, a module's surface and body change since a revision
 
-Status: Proposed (xw-1, 2026-11-24, task #818; design for review, nothing
-built). Asked for by the owner on 2026-11-23 (agent survey item 5).
+Status: Accepted (owner 2026-11-23, xw ask #347, decision #357; xw-1,
+task #818). Built 2026-11-23 (compiler/xo/apidiff.xo, apidiff_test.xo);
+the consumers in 4 are their own tasks. Asked for by the owner on 2026-11-23 (agent survey item 5).
 
 ## Context
 
@@ -69,6 +70,17 @@ revision against the work tree for `xo test --since`.
    classification (82 modules with real changes since their evidence on
    06c3521b21) with api-diff and list each module where the two
    disagree, with the reason, in the task's note.
+
+Built with one addition (2026-11-23): std's export rule (the checker's
+exports_all). A std module std/merged.txt does not list (decision 0588)
+exports every item of its own files, `pub` or not, so each counts as
+`pub` here; declarations in its std/native files (decision 0074) are
+implementation, never surface, and keyed apart from the interface
+declaration of the same name. Without the rule every std/json change
+read as body only. A function's surface is its tokens before the body,
+contracts included; a struct's is its tokens without its private fields
+(a pub struct's private field is a body change); an enum, interface,
+type and const are surface as a whole.
 
 ## Consequences
 

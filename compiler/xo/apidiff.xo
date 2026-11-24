@@ -1,0 +1,436 @@
+// `xo api-diff MODULE REV [REV2]` (decision 0765, task #818): which of a
+// module's top level declarations changed between two revisions, and
+// whether the change reaches its public surface. Each declaration is
+// compared by its tokens (compiler/lexer; comments and layout dropped),
+// so a doc edit, a reflowed signature or a declaration moved between the
+// module's files is no change.
+
+use github.com/xo-lang/xo/compiler/cli/cmdhelp
+use github.com/xo-lang/xo/compiler/lexer
+use github.com/xo-lang/xo/compiler/parser
+
+/// One top level declaration of a module: its kind and name (a method's
+/// name is RECV.NAME), the file it is in, whether it is `pub`, and its
+/// tokens: sig the surface part, body the rest. An enum keeps its header
+/// and each variant apart, to tell an added variant of an open enum.
+struct ApiDecl {
+  kind: Str
+  name: Str
+  file: Str
+  is_pub: Bool
+  sig: Str
+  body: Str = ""
+  open: Bool = false
+  /// In a std module's implementation file (std/native/): never surface,
+  /// and keyed apart from the interface declaration of the same name.
+  impl: Bool = false
+  head: Str = ""
+  variants: List[Str] = []
+}
+
+/// One changed declaration: surface (a `pub` one whose surface changed)
+/// or body; what says how (added, removed, now pub, no longer pub,
+/// signature changed, variant added (additive), changed), old and new
+/// the surface tokens of each side.
+struct ApiChange {
+  surface: Bool
+  kind: Str
+  name: Str
+  file: Str
+  what: Str
+  old: Str = ""
+  new: Str = ""
+}
+
+fn api_str(b: Bytes) -> Str { b.to_str() ?? "" }
+
+/// The index of the first token at or after offset off.
+fn api_first_tok(toks: List[lexer.Token], off: Int) -> Int {
+  var lo = 0
+  var hi = toks.len()
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if toks[mid].span.start.offset < off {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+/// Whether the next token after i (before offset b) that is not a newline
+/// closes a bracket: a trailing comma there is layout.
+fn api_closes_next(toks: List[lexer.Token], i: Int, b: Int) -> Bool {
+  var j = i
+  while j < toks.len() && toks[j].span.start.offset < b && toks[j].kind == lexer.Kind.Newline {
+    j += 1
+  }
+  if j >= toks.len() || toks[j].span.start.offset >= b {
+    return false
+  }
+  let k = toks[j].kind
+  k == lexer.Kind.RParen || k == lexer.Kind.RBrack || k == lexer.Kind.RBrace
+}
+
+/// The tokens that start in [a, b) but not in a skipped range, without
+/// newlines and trailing commas: each token's text, sep between.
+fn api_tokens(toks: List[lexer.Token], a: Int, b: Int, skips: List[(Int, Int)], sep: Str) -> Str {
+  var out: List[Str] = []
+  var i = api_first_tok(toks, a)
+  while i < toks.len() && toks[i].span.start.offset < b {
+    let t = toks[i]
+    let k = t.kind
+    var skip = k == lexer.Kind.Newline || k == lexer.Kind.Eof
+    if k == lexer.Kind.Comma && api_closes_next(toks, i + 1, b) {
+      skip = true
+    }
+    for (s, e) in skips {
+      if t.span.start.offset >= s && t.span.start.offset < e {
+        skip = true
+      }
+    }
+    if !skip {
+      out.push(api_str(t.text))
+    }
+    i += 1
+  }
+  out.join(sep)
+}
+
+fn api_span(toks: List[lexer.Token], s: parser.Span) -> Str { api_tokens(toks, s.start.offset, s.end.offset, [], " ") }
+
+fn api_fn(file: Str, toks: List[lexer.Token], x: parser.FnDecl) -> ApiDecl {
+  var name = api_str(x.name.name)
+  if let Some(rv) = x.recv {
+    let t = parser.type_span(rv.typ)
+    name = "${api_tokens(toks, t.start.offset, t.end.offset, [], "")}.${name}"
+  }
+  match x.body {
+    Some(b) => ApiDecl{kind: "fn", name: name, file: file, is_pub: x.is_pub, sig: api_tokens(toks, x.span.start.offset, b.span.start.offset, [], " "), body: api_span(toks, b.span)}
+    None => ApiDecl{kind: "fn", name: name, file: file, is_pub: x.is_pub, sig: api_span(toks, x.span)}
+  }
+}
+
+fn api_struct(file: Str, toks: List[lexer.Token], x: parser.StructDecl) -> ApiDecl {
+  // a private field of a pub struct is not surface
+  var priv: List[(Int, Int)] = []
+  var body: List[Str] = []
+  for f in x.fields {
+    if x.is_pub && !f.is_pub {
+      priv.push((f.span.start.offset, f.span.end.offset))
+      body.push(api_span(toks, f.span))
+    }
+  }
+  ApiDecl{kind: "struct", name: api_str(x.name.name), file: file, is_pub: x.is_pub, sig: api_tokens(toks, x.span.start.offset, x.span.end.offset, priv, " "), body: body.join(" ; ")}
+}
+
+fn api_enum(file: Str, toks: List[lexer.Token], x: parser.EnumDecl) -> ApiDecl {
+  var vs: List[Str] = []
+  var spans: List[(Int, Int)] = []
+  for v in x.variants {
+    vs.push(api_span(toks, v.span))
+    spans.push((v.span.start.offset, v.span.end.offset))
+  }
+  ApiDecl{kind: "enum", name: api_str(x.name.name), file: file, is_pub: x.is_pub, sig: api_span(toks, x.span), open: x.is_open, head: api_tokens(toks, x.span.start.offset, x.span.end.offset, spans, " "), variants: vs}
+}
+
+/// The declarations of one source file, or why it cannot be read (a
+/// syntax error).
+fn api_decls(file: Str, src: Bytes) -> List[ApiDecl] ! Str {
+  let r = parser.parse_file(file.bytes(), src, false)
+  if r.hard {
+    return Err("${file}: a syntax error (xo parse shows it)")
+  }
+  let toks = lexer.lex(src).tokens
+  var out: List[ApiDecl] = []
+  for d in r.file.decls {
+    match d {
+      FnDecl(d: x) => out.push(api_fn(file, toks, x))
+      StructDecl(d: x) => out.push(api_struct(file, toks, x))
+      EnumDecl(d: x) => out.push(api_enum(file, toks, x))
+      InterfaceDecl(d: x) => out.push(ApiDecl{kind: "interface", name: api_str(x.name.name), file: file, is_pub: x.is_pub, sig: api_span(toks, x.span)})
+      TypeDecl(d: x) => out.push(ApiDecl{kind: "type", name: api_str(x.name.name), file: file, is_pub: x.is_pub, sig: api_span(toks, x.span)})
+      ConstDecl(d: x) => out.push(ApiDecl{kind: "const", name: api_str(x.name.name), file: file, is_pub: x.is_pub, sig: api_span(toks, x.span)})
+      TestDecl(_) => {}
+      BadDecl(_) => {}
+    }
+  }
+  Ok(out)
+}
+
+/// Each declaration by KIND NAME; a second one of the same key (one per
+/// target file) gets #2, #3 in file order.
+fn api_keyed(ds: List[ApiDecl]) -> Map[Str, ApiDecl] {
+  var m: Map[Str, ApiDecl] = {}
+  for d in ds.sort_by(fn(x) { x.file }) {
+    let base = if d.impl { "${d.kind} ${d.name} @impl" } else { "${d.kind} ${d.name}" }
+    var k = base
+    var n = 1
+    while m.get(k) is Some(_) {
+      n += 1
+      k = "${base}#${n}"
+    }
+    m[k] = d
+  }
+  m
+}
+
+/// Whether n only adds variants to the open enum o.
+fn api_additive(o: ApiDecl, n: ApiDecl) -> Bool {
+  if o.kind != "enum" || !o.open || !n.open || o.head != n.head || n.variants.len() <= o.variants.len() {
+    return false
+  }
+  for v in o.variants {
+    if !n.variants.contains(v) {
+      return false
+    }
+  }
+  true
+}
+
+/// The changes from the declarations old to new, sorted by file and name.
+fn api_compare(old: List[ApiDecl], new: List[ApiDecl]) -> List[ApiChange] {
+  let om = api_keyed(old)
+  let nm = api_keyed(new)
+  var out: List[ApiChange] = []
+  for (k, n) in nm {
+    match om.get(k) {
+      None => out.push(ApiChange{surface: n.is_pub, kind: n.kind, name: n.name, file: n.file, what: "added", new: n.sig})
+      Some(o) => {
+        if o.is_pub || n.is_pub {
+          if o.is_pub != n.is_pub {
+            out.push(ApiChange{surface: true, kind: n.kind, name: n.name, file: n.file, what: if n.is_pub { "now pub" } else { "no longer pub" }, old: o.sig, new: n.sig})
+          } else if o.sig != n.sig {
+            out.push(ApiChange{surface: true, kind: n.kind, name: n.name, file: n.file, what: if api_additive(o, n) { "variant added (additive)" } else { "signature changed" }, old: o.sig, new: n.sig})
+          } else if o.body != n.body {
+            out.push(ApiChange{surface: false, kind: n.kind, name: n.name, file: n.file, what: "changed"})
+          }
+        } else if o.sig != n.sig || o.body != n.body {
+          out.push(ApiChange{surface: false, kind: n.kind, name: n.name, file: n.file, what: "changed"})
+        }
+      }
+    }
+  }
+  for (k, o) in om {
+    if nm.get(k) is None {
+      out.push(ApiChange{surface: o.is_pub, kind: o.kind, name: o.name, file: o.file, what: "removed", old: o.sig})
+    }
+  }
+  out.sort_by(fn(c) { "${c.file}\t${c.name}\t${c.kind}" })
+}
+
+/// api-diff's exit status for changes: 2 a surface change, 1 body only,
+/// 0 none.
+fn api_status(cs: List[ApiChange]) -> Int {
+  var st = 0
+  for c in cs {
+    if c.surface {
+      return 2
+    }
+    st = 1
+  }
+  st
+}
+
+/// The repo relative source files of module rel (std when is_std) at rev
+/// ("" for the work tree): a std module's MODULE.xo, its directory's own
+/// files, native/MODULE.xo and native/MODULE_native.xo; a module
+/// directory's .xo files below it. Never tests or testdata.
+fn api_files(os: Os, top: Str, rev: Str, rel: Str, is_std: Bool) -> List[Str] {
+  var all: List[Str] = []
+  var dir = "${rel}/"
+  if is_std {
+    let m = rel.trim_prefix("std/")
+    var singles = ["${rel}.xo"]
+    if !m.starts_with("native/") {
+      singles = singles + ["std/native/${m}.xo", "std/native/${m}_native.xo"]
+    }
+    if rev.is_empty() {
+      for s in singles {
+        if os.fs.exists("${top}/${s}").ok() ?? false {
+          all.push(s)
+        }
+      }
+      for e in os.fs.read_dir("${top}/${rel}").ok() ?? [] {
+        if !e.is_dir {
+          all.push("${dir}${e.name}")
+        }
+      }
+    } else {
+      for l in (git_out(os, top, ["ls-tree", "-r", "--name-only", rev, "--"] + singles + [dir]) ?? "").split("\n") {
+        if singles.contains(l) || (l.starts_with(dir) && !l.trim_prefix(dir).contains("/")) {
+          all.push(l)
+        }
+      }
+    }
+  } else if rev.is_empty() {
+    // xo:allow XO0903 a tree it cannot walk has no files: api-diff says so
+    for fi in os.fs.walk("${top}/${rel}").ok() ?? [] {
+      if !fi.is_dir {
+        all.push(fi.path.trim_prefix("${top}/"))
+      }
+    }
+  } else {
+    for l in (git_out(os, top, ["ls-tree", "-r", "--name-only", rev, "--", dir]) ?? "").split("\n") {
+      all.push(l)
+    }
+  }
+  var out: List[Str] = []
+  for f in all {
+    if f.ends_with(".xo") && !f.ends_with("_test.xo") && !f.contains("/testdata/") {
+      out.push(f)
+    }
+  }
+  out.sort()
+}
+
+/// Std's export rule on the declarations ds of std module rel (checker
+/// exports_all): a module std/merged.txt does not list (merged, decision
+/// 0588) exports every item of its own files, `pub` or not; its
+/// implementation files (std/native/, decision 0074) are never surface.
+fn api_std_rule(ds: List[ApiDecl], rel: Str, merged: Bool) -> List[ApiDecl] {
+  var out: List[ApiDecl] = []
+  for d0 in ds {
+    var d = d0
+    if !rel.starts_with("std/native/") && d.file.starts_with("std/native/") {
+      d.impl = true
+      d.is_pub = false
+    } else if !merged {
+      d.is_pub = true
+    }
+    out.push(d)
+  }
+  out
+}
+
+/// Whether std/merged.txt at rev ("" for the work tree) lists std module
+/// rel.
+fn api_merged(os: Os, top: Str, rev: Str, rel: Str) -> Bool {
+  let text = if rev.is_empty() {
+    os.fs.read_text("${top}/std/merged.txt").ok() ?? ""
+  } else {
+    git_out(os, top, ["show", "${rev}:std/merged.txt"]) ?? ""
+  }
+  for l in text.split("\n") {
+    if l.trim() == rel {
+      return true
+    }
+  }
+  false
+}
+
+/// The declarations of module rel at rev ("" for the work tree).
+fn api_side(os: Os, top: Str, rev: Str, rel: Str, is_std: Bool) -> List[ApiDecl] ! Str {
+  var out: List[ApiDecl] = []
+  for f in api_files(os, top, rev, rel, is_std) {
+    let src = if rev.is_empty() {
+      os.fs.read("${top}/${f}").ok() ?? b""
+    } else {
+      (git_out(os, top, ["show", "${rev}:${f}"]) ?? "").bytes()
+    }
+    out = out + api_decls(f, src)?
+  }
+  if is_std {
+    return Ok(api_std_rule(out, rel, api_merged(os, top, rev, rel)))
+  }
+  Ok(out)
+}
+
+fn api_json(module: Str, rev: Str, rev2: Str, cs: List[ApiChange]) -> Str {
+  var surf: List[Str] = []
+  var body: List[Str] = []
+  for c in cs {
+    let e = "{\"kind\":${json_str(c.kind)},\"name\":${json_str(c.name)},\"file\":${json_str(c.file)},\"what\":${json_str(c.what)}"
+    if c.surface {
+      surf.push("${e},\"old\":${json_str(c.old)},\"new\":${json_str(c.new)}}")
+    } else {
+      body.push("${e}}")
+    }
+  }
+  "{\"module\":${json_str(module)},\"rev\":${json_str(rev)},\"rev2\":${json_str(rev2)},\"surface\":[${surf.join(",")}],\"body\":[${body.join(",")}]}"
+}
+
+fn api_usage_err(os: Os, msg: Str) -> Int {
+  os.stdio.eprint("xo api-diff: ${msg}\n\n${cmdhelp.usage("api-diff")}")
+  3
+}
+
+/// `xo api-diff [--json] MODULE REV [REV2]`: its exit status (0 no
+/// change, 1 body changes only, 2 a surface change, 3 a usage or git
+/// error).
+fn api_diff_cmd(os: Os, args: List[Str]) -> Int {
+  var json = false
+  var pos: List[Str] = []
+  for a in args {
+    if cmdhelp.is_help_flag(a) {
+      os.stdio.print(cmdhelp.usage("api-diff"))
+      return 0
+    }
+    if a == "--json" {
+      json = true
+    } else if a.starts_with("-") {
+      return api_usage_err(os, "unknown flag ${a}")
+    } else {
+      pos.push(a)
+    }
+  }
+  if pos.len() < 2 || pos.len() > 3 {
+    return api_usage_err(os, "want MODULE REV [REV2]")
+  }
+  // xo:allow XO0903 the working directory from $PWD when getcwd fails
+  let wd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? "."
+  let top = match git_out(os, wd, ["rev-parse", "--show-toplevel"]) {
+    Some(t) => t.trim()
+    None => {
+      os.stdio.eprint("xo api-diff: ${wd} is not in a git work tree\n")
+      return 3
+    }
+  }
+  let module = pos[0].trim_prefix("./").trim_suffix("/")
+  let is_std = module.starts_with("std/")
+  var rel = module
+  if !is_std {
+    let prefix = (git_out(os, wd, ["rev-parse", "--show-prefix"]) ?? "").trim()
+    rel = if module == "." || module.is_empty() { prefix.trim_suffix("/") } else { "${prefix}${module}" }
+  }
+  let rev = pos[1]
+  let rev2 = if pos.len() == 3 { pos[2] } else { "" }
+  for r in [rev, rev2] {
+    if !r.is_empty() && git_out(os, top, ["rev-parse", "--verify", "--quiet", "${r}^{commit}"]) is None {
+      os.stdio.eprint("xo api-diff: no revision ${r}\n")
+      return 3
+    }
+  }
+  let old = match api_side(os, top, rev, rel, is_std) {
+    Ok(d) => d
+    Err(e) => {
+      os.stdio.eprint("xo api-diff: at ${rev}: ${e}\n")
+      return 3
+    }
+  }
+  let new = match api_side(os, top, rev2, rel, is_std) {
+    Ok(d) => d
+    Err(e) => {
+      os.stdio.eprint("xo api-diff: at ${if rev2.is_empty() { "the work tree" } else { rev2 }}: ${e}\n")
+      return 3
+    }
+  }
+  if old.is_empty() && new.is_empty() {
+    os.stdio.eprint("xo api-diff: module ${module} has no source files at either revision\n")
+    return 3
+  }
+  let cs = api_compare(old, new)
+  if json {
+    os.stdio.println(api_json(module, rev, rev2, cs))
+  } else {
+    for c in cs {
+      if c.surface {
+        os.stdio.println("surface ${c.kind} ${c.name}: ${c.what}")
+      } else {
+        os.stdio.println("body ${c.kind} ${c.name}")
+      }
+    }
+  }
+  api_status(cs)
+}

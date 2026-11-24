@@ -38,6 +38,7 @@ pub fn commands() -> List[Command] {
     Command{name: "mod", purpose: "tidy, graph, accept-effects, clean, proxy serve and fill, sumdb"},
     Command{name: "vendor", purpose: "copy every selected module version into vendor/"},
     Command{name: "publish", purpose: "check a release against the previous version tag"},
+    Command{name: "api-diff", purpose: "a module's surface and body changes since a git revision"},
     Command{name: "audit", purpose: "supply chain report of the dependencies"},
     Command{name: "vuln", purpose: "known vulnerabilities in the toolchain, std and dependencies"},
     Command{name: "bind", purpose: "bind Go packages (use go) or C headers (use c)"},
@@ -113,6 +114,7 @@ pub fn usage(name: Str) -> Str {
     "mod" => mod_text()
     "vendor" => vendor_text()
     "publish" => publish_text()
+    "api-diff" => api_diff_text()
     "audit" => audit_text()
     "vuln" => vuln_text()
     "bind" => bind_text()
@@ -640,6 +642,25 @@ usage: xo type [--json] FILE:LINE:COL
 The type of the expression at a position (1 based line and column) and
 the declaration it refers to; FILE's directory is the program checked.
 """ + "\n\n" + LOOKUP_OUT
+}
+
+fn api_diff_text() -> Str {
+  """
+usage: xo api-diff [--json] MODULE REV [REV2]
+
+Which top level declarations of MODULE changed between the git revision
+REV and REV2 (default: the work tree). MODULE is a std module (std/json:
+its own files, MODULE.xo, its directory, native/MODULE.xo and
+native/MODULE_native.xo) or a module directory; tests and testdata are
+left out. Declarations are compared by their tokens, so comments, docs,
+layout and moves between the module's files are no change. A line a
+change: `surface KIND NAME: WHAT` for a pub declaration whose surface
+changed (added, removed, now pub, no longer pub, signature changed,
+variant added (additive) for an open enum), `body KIND NAME` for any
+other change. --json gives {module, rev, rev2, surface, body} with each
+surface entry's old and new signature tokens. Exit status: 0 no change,
+1 body changes only, 2 a surface change, 3 a usage or git error.
+"""
 }
 
 fn symbols_text() -> Str {

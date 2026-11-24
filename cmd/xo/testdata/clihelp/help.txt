@@ -22,6 +22,7 @@ commands:
   mod       tidy, graph, accept-effects, clean, proxy serve and fill, sumdb
   vendor    copy every selected module version into vendor/
   publish   check a release against the previous version tag
+  api-diff  a module's surface and body changes since a git revision
   audit     supply chain report of the dependencies
   vuln      known vulnerabilities in the toolchain, std and dependencies
   bind      bind Go packages (use go) or C headers (use c)

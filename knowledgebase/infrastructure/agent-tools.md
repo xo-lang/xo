@@ -57,6 +57,16 @@ lane's `-max`) says why in its report.
   under the module root or std changes (decision 0283 stage 1,
   2026-11-05); without one each lookup checks from cold (0.2 to 0.7 s
   on compiler/).
+- `xo api-diff [--json] MODULE REV [REV2]` (decision 0765, task #818,
+  2026-11-23): which top level declarations of a std module (`std/json`)
+  or a module directory changed since REV (to REV2, default the work
+  tree), by tokens, so docs, comments, layout and moves are no change.
+  `surface KIND NAME: WHAT` for an exported one whose surface changed,
+  `body KIND NAME` for the rest; exit 0 none, 1 body only, 2 surface,
+  3 error. Std's export rule applies: a std module std/merged.txt does
+  not list exports every item, and std/native files are implementation.
+  Use it to tell whether a std diff needs a std/changes entry or a
+  CHANGELOG Breaking line.
   Use them instead of grep for declarations, callers, types, and to check
   that a method exists before calling it (`Map.update` existed while
   agents guessed `update_or`, 2026-10-18).

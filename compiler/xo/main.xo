@@ -118,6 +118,10 @@ fn main(os0: Os) ! {
   if !args.is_empty() && args[0] is "query" | "edit" {
     os.proc.exit(semantic.run(os, args))
   }
+  if !args.is_empty() && args[0] == "api-diff" {
+    // a module's surface and body changes since a revision (decision 0765)
+    os.proc.exit(api_diff_cmd(os, args[1..]))
+  }
   // agents' lookups (decision 0261): xo def, refs, type, symbols, doc NAME
   if servers.is_agent_command(os, args) {
     os.proc.exit(servers.run_agent(os, args[0], args[1..]))
