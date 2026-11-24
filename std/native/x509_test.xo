@@ -428,3 +428,9 @@ test "PSS parameters are Go 1.27.4's getSignatureAlgorithmFromAI (b106)" {
     }
   }
 }
+
+test "a public key with bytes after its BIT STRING keeps its algorithm, as Go 1.27.4 (b107)" {
+  let c = x509.parse(Bytes.from_hex("3081c53079a003020102020101300506032b6570300c310a30080603550403130178301e170d3236303130313030303030305a170d3237303130313030303030305a300c310a30080603550403130178302c300506032b657003210053c33b408ff1ed1bfa709610a319bb3d641ab39890bd8905beb2657d2628679d0500300506032b657003410025a1b68eef70391c10d0e074066a90b6a76b7ffff82e15b4e488fc1d522cc840170540fbf1d56ad424441cf7e3af6e0db7ae3104fc5ae072dd48a07148a78b0a") ?? b"").or_fault("parse")
+  expect(c.public_key_algorithm) == "Ed25519"
+  expect(c.public_key.is_some()) == true
+}
