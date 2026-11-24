@@ -839,16 +839,24 @@ fn words(s: Str) -> List[Str] {
 /// into bin (decision 0254 6b, the plan's first step): clang
 /// ($XO_CLANG, else clang) assembles with LLVM's assembler and links
 /// with lld-link, the Windows sysroot of a cross build from
-/// $XO_WINSYSROOT, the libraries of sys_link_args. "" when it worked,
-/// else why not.
-fn win_amd64_link(os: Os, srcs: List[Str], bin: Str, flags: List[Str]) -> Str {
+/// $XO_WINSYSROOT, the libraries of sys_link_args. The C sources
+/// (`use c`'s, the zone data) are compiled first through c_objects into
+/// dir/cffi, so each gets the flags of every other target's C compile
+/// (the database amalgamation its feature defines: without them SQL's
+/// math functions were missing on windows/amd64, task #814). ""
+/// when it worked, else why not.
+fn win_amd64_link(os: Os, srcs: List[Str], bin: Str, flags: List[Str], dir: Str, trim: Bool) -> Str {
   let clang = os.env.get("XO_CLANG") ?? "clang"
   let sysroot = os.env.get("XO_WINSYSROOT") ?? ""
   var args = ["--target=x86_64-pc-windows-msvc"]
   if !sysroot.is_empty() {
     args = args + ["-Xmicrosoft-windows-sys-root", sysroot]
   }
-  args = args + flags + srcs + ["-o", bin] + sys_link_args("windows", [])
+  let (objs, cwhy) = c_objects(os, clang, args + asm_cflags(flags), srcs, dir, trim)
+  if !cwhy.is_empty() {
+    return cwhy
+  }
+  args = args + flags + objs + ["-o", bin] + sys_link_args("windows", [])
   let (out, err) = combined(os, clang, args)
   if !err.is_empty() {
     return "${clang}: ${err}\n${out}"

@@ -2675,7 +2675,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       if !ro.is_empty() {
         rsrc.push(ro)
       }
-      let why = win_amd64_link(os, wsrcs + wlk.srcs + rsrc, wst.bin, wlk.flags + wlk.link_only)
+      let why = win_amd64_link(os, wsrcs + wlk.srcs + rsrc, wst.bin, wlk.flags + wlk.link_only, dir, trimpath_eff(o))
       if !why.is_empty() {
         fail_stage(os, wst, why)
       }
