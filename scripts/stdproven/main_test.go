@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -174,6 +175,40 @@ func TestNotRun(t *testing.T) {
 		if got := notRun("TestYamlFuzz", c.out); got != c.want {
 			t.Errorf("notRun(%q) = %q, want %q", c.out, got, c.want)
 		}
+	}
+}
+
+// TestEveryFuzzHasHarness: every fuzz test of internal/stdtest is named by
+// a harness, so a module's fuzz evidence runs it (gguf, safetensors, region
+// and float16 had none: their fuzz runs ran nothing and wrote result [],
+// task #788).
+func TestEveryFuzzHasHarness(t *testing.T) {
+	named := map[string]bool{}
+	for _, hs := range harnesses {
+		for _, h := range hs {
+			named[h.test] = true
+		}
+	}
+	files, err := filepath.Glob("internal/stdtest/*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no internal/stdtest test files: %v", err)
+	}
+	re := regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9]+Fuzz)\(`)
+	n := 0
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllSubmatch(b, -1) {
+			n++
+			if !named[string(m[1])] {
+				t.Errorf("%s (%s) is named by no harness in scripts/stdproven/main.go", m[1], filepath.Base(f))
+			}
+		}
+	}
+	if n < 50 {
+		t.Fatalf("found %d fuzz tests, want at least 50", n)
 	}
 }
 
