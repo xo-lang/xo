@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+Red [] 0 -> 0801
+Zero [Red] 0 -> 120101
+Zero [] 1 -> 1801
+Other(v: -1) [] 0 -> 08ffffffffffffffffff01

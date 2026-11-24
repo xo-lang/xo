@@ -1401,7 +1401,8 @@ pub struct User { ... } derive Display, Ord, Json, OpenApi
   an Option or in a List, written as a proto2 group or an editions
   `DELIMITED` message: a START_GROUP tag, the fields, an END_GROUP tag of the
   same number, no length; its descriptor kind stays `Message`) after a comma. A field of type Int, Int32, UInt32, UInt64, Float, Float32,
-  Bool, Str, Bytes, an Int valued enum, or a struct that derives Proto (of
+  Bool, Str, Bytes, an Int valued enum (an int32 enum: the reader keeps a
+  varint's low 32 bits, as protobuf-go), or a struct that derives Proto (of
   any file of the package, or `m.T` of an imported module: its generated
   functions are m's, so a struct of another package is `pub`) maps to the
   scalar or message of that name; an Option is a

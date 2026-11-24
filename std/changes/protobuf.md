@@ -1,5 +1,19 @@
 # std/protobuf changes
 
+## 2026-11-24: fix: an enum field reads the varint's low 32 bits (b76)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b76 (task #871)
+- Go reference: protobuf-go v1.36.12 internal/impl codec (an enum is int32(v))
+- Test: internal/llvm golden proto_enum_int32 (protobuf-go's answers), failing before
+- Shipped in: not yet released
+
+`derive Proto` read an enum field's varint whole, so 2^33 + 1 was
+`Other(v: 8589934593)` and marshaled back as that, where protobuf-go
+reads `Red` (1). An enum is int32: the reader keeps the low 32 bits, as
+it already did for an Int32 field; 2^32 - 1 is -1.
+
 ## 2026-11-17: feature: groups (`proto "N,group"`) and read_group
 
 - Kind: feature

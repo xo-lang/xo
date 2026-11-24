@@ -1,0 +1,30 @@
+// A protobuf enum field is int32 (b76, task #871): derive Proto keeps the
+// varint's low 32 bits, as protobuf-go and protoc's runtimes do (and as an
+// Int32 field already did). The struct is `xo proto gen`'s output for
+//   enum Color { ZERO = 0; RED = 1; }
+//   message M { Color c = 1; repeated Color r = 2; int32 i = 3; }
+// The answers are protobuf-go v1.36.12's (Unmarshal, then deterministic
+// Marshal): 2^33 + 1 reads as 1, and 2^32 - 1 as -1, marshaled back as the
+// 10 byte varint of -1.
+use std/protobuf
+
+pub enum Color: Int {
+  Zero = 0
+  Red = 1
+  Other(v: Int)
+}
+
+pub struct M {
+  pub c proto "1": Color
+  pub r proto "2": List[Color]
+  pub i proto "3": Int32
+} derive Proto
+
+fn main(os: Os) {
+  for wire in [b"\x08\x81\x80\x80\x80\x20", b"\x12\x05\x81\x80\x80\x80\x20", b"\x18\x81\x80\x80\x80\x20", b"\x08\xff\xff\xff\xff\x0f"] {
+    match protobuf.unmarshal[M](wire) {
+      Ok(m) => os.stdio.println("${m.c:?} ${m.r:?} ${m.i} -> ${protobuf.marshal(m).to_hex()}")
+      Err(e) => os.stdio.println("err ${e:?}")
+    }
+  }
+}

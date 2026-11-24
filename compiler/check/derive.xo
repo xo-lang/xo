@@ -2036,7 +2036,9 @@ fn proto_elem(tx: Str, po: ProtoOpts, enums: Map[Str, Str]) -> ProtoElem? {
   if let Some(first) = enums.get(tx) {
     // an Int valued enum: its value is the number on the wire; a closed enum maps an unknown number to its first variant
     let zero = if first == "open" { "${tx}.from(0)" } else { "(${tx}.from(0) ?? ${tx}.${first})" }
-    let conv = if first == "open" { "${tx}.from($X.to_bits())" } else { "(${tx}.from($X.to_bits()) ?? ${zero})" }
+    // protobuf enums are int32: the varint's low 32 bits, as protobuf-go reads them (b76, task #871)
+    let num = "Int(Int32.wrapping_from($X.to_bits()))"
+    let conv = if first == "open" { "${tx}.from(${num})" } else { "(${tx}.from(${num}) ?? ${zero})" }
     return Some(ProtoElem{wire: 0, enc: "protobuf.put_varint($B, UInt64.from_bits($V.value()))", rd: "protobuf.read_varint", conv: conv, nonzero: "$V.value() != 0", zero: zero, packable: true, merge: "", size: "protobuf.size_varint(UInt64.from_bits($V.value()))"})
   }
   if tx == "Int" {
