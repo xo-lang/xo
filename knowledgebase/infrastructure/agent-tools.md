@@ -2549,6 +2549,18 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   under `HEAVY_CLASS=gate` with no shard limit or `-minutes` of 2 or more;
   shard it to a host or run it as `HEAVY_CLASS=bulk HEAVY_DARWIN=1`
   (scripts/lead/heavy_fuzz_test.sh).
+  heavy.sh exit 68 means "not queued: this run's shape ran past 2 min
+  in the gate class before" (task #918, 2026-11-24; 52 wrong-class alerts
+  in 7 days were such runs): xw predicts the run from the median of the
+  newest 10 gate-class runs of its shape in 14 days (`xw builds --predict
+  SHAPE`; the shape is kind:target:flags from xwhook.sh xw_job_shape, with
+  +short and +run for go test's -short and -run) and refuses at 3 runs or
+  more over 2 min. Gate it with offload-gate.sh, run it on a host with
+  offload.sh, or `HEAVY_CLASS=bulk HEAVY_DARWIN=1` when it needs the Mac;
+  `HEAVY_DARWIN=1` in the gate class and an xw that does not answer in 5 s
+  start the run (scripts/lead/heavy_predict_test.sh). A one-off script
+  has no history, so its first long runs still raise wrong-class.
+  Last verified: 2026-11-24.
   heavy.sh exit 65 means "not queued: a stale xo" (2026-11-07: a stale
   control run waited for a gate slot, then failed in 0.26 s; owner,
   2026-11-08), decided in about a second by `go run ./scripts/xoclicheck
