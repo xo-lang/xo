@@ -1966,6 +1966,15 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   one line saying so (#370, lead 2026-11-18: every amd64 job asked for
   the whole host and runs waited 3 to 4.5 h). A script that times on the
   amd64 host and is not ab-host.sh sets `OFF_TIMING=1`.
+  A low priority job that names its predicted peak with
+  `OFF_MEM_FREE_MB=MB` starts on the host only once that much memory is
+  free (the smaller of MemAvailable and the container's cgroup room),
+  checking every 15 s for up to `OFF_MEM_FREE_WAIT_MIN` (10) minutes,
+  then starts anyway, saying so in its output; the wait comes before the
+  job's OFF_MAX_MIN clock (task #920, 2026-11-24: host 2's 22 GB
+  container OOM-killed the golden trace and xo-prewarm beside mainsmall).
+  golden-trace.sh asks for 6000 MB and xo-prewarm.sh for 10000 MB
+  (`PREWARM_MEM_MB`).
   Hosts 3 and 4 are containers in the Mac's one Docker VM: a job that
   must not share that VM sets `OFF_PARENT=1` (heavyd `lease -parent`,
   #632, 2026-11-21): it waits while the other container host holds a
