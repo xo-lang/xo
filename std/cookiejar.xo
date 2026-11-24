@@ -481,12 +481,16 @@ fn should_send(e: Entry, https: Bool, host: Str, path: Str) -> Bool {
 }
 
 /// The URL's host, port dropped (the Url holds it apart), if the scheme is
-/// http or https.
+/// http or https. Go's URL.Host keeps an IPv6 host's brackets, and
+/// canonicalHost strips them only with a port, so "[::1]" is a host name
+/// and "[::1]:8080" the IP ::1; parse_url strips them always, so they are
+/// put back for an IPv6 host without a port (task #871 b89).
 fn url_host(u: http.Url) -> Str? {
   if u.scheme != "http" && u.scheme != "https" {
     return None
   }
-  canonical_host(u.host, u.port != None)
+  let host = if u.port == None && u.host.contains(":") { "[${u.host}]" } else { u.host }
+  canonical_host(host, u.port != None)
 }
 
 /// Whether a goes before b: the greater path first, then the earlier

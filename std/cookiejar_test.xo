@@ -108,3 +108,29 @@ test "cookies() orders a host's cookies in n log n time" uses clock {
     expect(big < floor * 15) == true
   }
 }
+
+test "an IPv6 host keeps its brackets without a port, as Go's URL.Host and canonicalHost (b89)" {
+  // [::1] is a host name and [::1]:8080 the IP ::1, so their cookies are
+  // apart; results from go1.26.11 net/http/cookiejar (task #871, eval b89)
+  let j = new()
+  for (from, name, value, domain) in [
+    ("http://[::1]/", "a", "1", ""),
+    ("http://[::1]:8080/", "b", "2", "::1"),
+    ("http://[2001:db8::1]/", "c", "3", "[2001:db8::1]"),
+    ("http://[::1]/", "d", "4", "::1"),
+    ("http://127.0.0.1/", "e", "5", "127.0.0.1"),
+  ] {
+    let u = http.parse_url(from).ok() ?? fault("url")
+    j.set_cookies(u, [http.Cookie{name: name, value: value, domain: domain}], t0())
+  }
+  for (url, want) in [
+    ("http://[::1]/", "a=1"),
+    ("http://[::1]:8080/", "b=2"),
+    ("http://[::1]:9/", "b=2"),
+    ("http://[2001:db8::1]/", "c=3"),
+    ("http://[2001:db8::1]:80/", ""),
+    ("http://127.0.0.1:8080/", "e=5"),
+  ] {
+    expect("${url} ${names(j, url)}") == "${url} ${want}"
+  }
+}

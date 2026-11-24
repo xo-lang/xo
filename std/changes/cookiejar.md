@@ -1,5 +1,22 @@
 # std/cookiejar changes
 
+## 2026-11-24: fix: an IPv6 host without a port keeps its brackets (b89)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b89 (task #871)
+- Go reference: go1.26.11 net/http/cookiejar jar.go (canonicalHost, hasPort) and net/url (URL.Host keeps the brackets)
+- Test: std/cookiejar_test.xo "an IPv6 host keeps its brackets without a port, as Go's URL.Host and canonicalHost (b89)", failing before; results from Go's cookiejar
+- Shipped in: not yet released
+
+http.parse_url strips an IPv6 host's brackets, so the jar keyed
+http://[::1]/ and http://[::1]:8080/ as the one IP host ::1. Go strips the
+brackets only with a port: "[::1]" is a host name, "[::1]:8080" the IP
+::1. The jar now puts the brackets back for an IPv6 host without a port,
+as spec/std.md says: the two keep their cookies apart, a Domain=::1 cookie
+from http://[::1]/ is refused and Domain=[2001:db8::1] from
+http://[2001:db8::1]/ is kept.
+
 ## 2026-11-24: perf: cookies() sorts indexes by numbers; the scaling guard is 15 times for 10 n
 
 - Kind: perf
