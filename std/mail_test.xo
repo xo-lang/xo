@@ -1,3 +1,5 @@
+use std/testing
+
 // Go's net/mail (go1.26.1; four error rows go1.26.11's since 2026-11-15) ParseAddress and ParseAddressList on the inputs of
 // message_test.go and random strings of address pieces (encoded words in
 // utf-8, iso-8859-1, and an unsupported charset, groups, comments, domain
@@ -4368,4 +4370,247 @@ test "long and deeply nested comments parse in linear time (GO-2026-4986)" {
   expect(d.is_ok()) == true
   let bad = parse_date("Thu, 20 Nov 1997 09:55:06 " + "T".repeat(n))
   expect(bad.is_err()) == true
+}
+
+// The property test below replaces internal/stdtest/mailfuzz_test.go
+// (decision 0764 stage F, task #816), its generator ported, asking
+// internal/goref/mail for Go's net/mail answers. Its seed 1 cases stay in
+// the frozen corpus internal/stdtest/testdata/corpus/mailfuzz.
+
+/// Display names: plain, quoted and escaped, RFC 2047 words in utf-8,
+/// iso-8859-1, us-ascii, an unsupported charset or malformed, comments,
+/// non-ASCII, empty, and ones that need quoting.
+fn ml_names() -> List[Str] {
+  [
+    "Ann Lee", "\"Lee, Ann\"", "\"Ann \\\"The\\\" Lee\"", "\"a\\\\b\"",
+    "=?utf-8?q?Ann_L=C3=A9e?=", "=?UTF-8?B?QW5uIEzDqWU=?=",
+    "=?iso-8859-1?q?caf=E9?=", "=?us-ascii?q?plain?=", "=?koi8-r?q?x?=",
+    "=?utf-8?x?y?=", "=?utf-8?q?unterminated",
+    "=?utf-8?q?a?= =?utf-8?q?b?=", "Ann (comment) Lee", "Zo\u{eb}", "",
+    "\"\"", "Ann.Lee", "Ann, Lee", "Ann <x",
+  ]
+}
+
+/// Address specs: quoted and dotted local parts, domain literals,
+/// non-ASCII, missing or doubled parts.
+fn ml_specs() -> List[Str] {
+  [
+    "ann@example.com", "a.b+c@sub.example.org", "\"quoted local\"@x.com",
+    "\"a\\\"b\"@x.com", "a@[127.0.0.1]", "a@[bad", "a@", "@b", "a b@c",
+    "a..b@c", ".a@c", "a.@c", "a@b..c", "a@b.c.", "ann@\u{4f8b}\u{3048}.jp",
+    "\u{fc}n\u{ef}@x.com", "a", "a@b@c", "a@b", "a@-b.com",
+    "a@b.c (comment)",
+    // not in the Go harness: tabs where skip_space skips them
+    "a@\tb.c", "Ann\t<a@b.c>", "a\t@b.c",
+  ]
+}
+
+fn ml_good_names() -> List[Str] {
+  [
+    "Ann Lee", "\"Lee, Ann\"", "=?utf-8?q?Ann_L=C3=A9e?=", "Zo\u{eb}",
+    "\"\"",
+  ]
+}
+
+fn ml_good_specs() -> List[Str] {
+  [
+    "ann@example.com", "a.b+c@sub.example.org", "\"quoted local\"@x.com",
+    "a@[127.0.0.1]", "\u{fc}n\u{ef}@x.com",
+  ]
+}
+
+/// Header lines: canonical and odd case names, repeated fields, folded
+/// lines, no colon or a space before it, empty values.
+fn ml_fields() -> List[Str] {
+  [
+    "From: a@b.c", "To: x@y.z", "subject: hi", "SUBJECT: Hello",
+    "X-Custom:  value  ", "x-custom: second",
+    "Content-Type: text/plain; charset=utf-8", "Subject: \u{e9}",
+    "X-Empty:", "X-Empty2: ", "Received: from a\n by b",
+    "Received: from a\n\tby b\n  with c", "bad line", ": no name",
+    "Name : spaced", "Na me: x", "X-\u{dc}: v", "\tleading fold",
+    "Date: Mon, 02 Jan 2006 15:04:05 -0700", "Message-ID: <id@x>", "k:v",
+  ]
+}
+
+/// Dates in the forms parse_date takes and ones it refuses.
+fn ml_dates() -> List[Str] {
+  [
+    "Mon, 02 Jan 2006 15:04:05 -0700", "02 Jan 2006 15:04:05 -0700",
+    "Mon, 2 Jan 2006 15:04:05 +0000 (UTC)", "2 Jan 06 15:04 GMT",
+    "Mon, 02 Jan 2006 15:04 EST", "Tue, 1 Jul 2003 10:52:37 +0200",
+    "Fri, 21 Nov 1997 09:55:06 -0600", "Thu, 13 Feb 1969 23:32:54 -0330",
+    "Mon, 02 Jan 2006 15:04:05.123 -0700", "Mon, 02 Jan 2006 15:04:05 PDT",
+    "Mon, 02 Jan 2006 15:04:05 UT", "Mon, 02 Jan 2006 15:04:05 Z",
+    "Mon, 02 Jan 2006 15:04:05 +2500", "Mon, 32 Jan 2006 15:04:05 -0700",
+    "Mon, 02 Foo 2006 15:04:05 -0700", "Mon, 02 jan 2006 15:04:05 -0700",
+    "  Mon,  02  Jan  2006  15:04:05  -0700  ", "Mon, 02 Jan 2006",
+    "Mon, 02 Jan 2006 25:04:05 -0700", "Mon 02 Jan 2006 15:04:05 -0700", "",
+    "Mon, 02 Jan 2006 15:04:05 -07",
+    "Mon, 02 Jan 2006 15:04:05 -0700 (comment (nested))",
+    "Sat, 29 Feb 2020 00:00:00 +0000", "Sat, 29 Feb 2021 00:00:00 +0000",
+    "Mon, 02 Jan 2006 15:04:05 +3", "Mon, 02 Jan 2006 15:04:05 -23",
+    "Mon, 02 Jan 2006 15:04:05 -24", "Mon, 02 Jan 2006 15:04:05 GMT+3",
+    "Mon, 02 Jan 2006 15:04:05 GMT-24", "Mon, 02 Jan 2006 15:04:05 CEST",
+    "Mon, 02 Jan 2006 15:04:05 ChST",
+    // not in the Go harness: two digit years at the 1969/2068 pivot
+    "2 Jan 68 15:04 GMT", "2 Jan 69 15:04 GMT", "2 Jan 70 15:04 GMT",
+  ]
+}
+
+/// A well-formed address, for most list members.
+fn ml_good_addr(g: testing.Gen) -> Str {
+  if g.bool() {
+    return g.pick(ml_good_specs())
+  }
+  g.pick(ml_good_names()) + " <" + g.pick(ml_good_specs()) + ">"
+}
+
+fn ml_addr(g: testing.Gen) -> Str {
+  match g.int_in(0, 5) {
+    0 => g.pick(ml_specs())
+    1 => g.pick(ml_specs()) + " (" + g.pick(["Ann", "a (nested) c", "", "unterminated"]) + ")"
+    2 => "<" + g.pick(ml_specs()) + ">"
+    _ => g.pick(ml_names()) + g.pick([" ", "", "  "]) + "<" + g.pick(ml_specs()) + ">"
+  }
+}
+
+/// 1 to 3 addresses, one in six not well formed, one in six a group.
+fn ml_list(g: testing.Gen) -> Str {
+  var parts: List[Str] = []
+  for _ in 0..g.int_in(1, 3) {
+    var a = ml_good_addr(g)
+    if g.chance(6) {
+      a = ml_addr(g)
+    }
+    if g.chance(6) {
+      let more = g.pick([", " + ml_good_addr(g), ""])
+      parts.push(g.pick(["team", "Team Name", "\"q\"", ""]) + ": " + a + more + g.pick([";", ";", "", ";;"]))
+    } else {
+      parts.push(a)
+    }
+  }
+  parts.join(g.pick([", ", ", ", ",", " , ", ";", ",,"]))
+}
+
+fn ml_bad_field(f: Str) -> Bool {
+  f.starts_with("bad") || f.starts_with(":") || f.starts_with("\t") || f.contains(" :") || f.starts_with("Na me")
+}
+
+/// A header block of 0 to 5 lines (half well formed) with LF or CRLF,
+/// one in eight with no blank line and body, one in eight a blank line
+/// only, else a body.
+fn ml_message(g: testing.Gen) -> Str {
+  var lines: List[Str] = []
+  for _ in 0..g.int_in(0, 5) {
+    var f = g.pick(ml_fields())
+    if g.bool() {
+      while ml_bad_field(f) {
+        f = g.pick(ml_fields())
+      }
+    }
+    lines.push(f)
+  }
+  let eol = g.pick(["\n", "\n", "\r\n"])
+  var head = lines.join(eol).replace("\n", eol)
+  if eol == "\r\n" {
+    head = head.replace("\r\r\n", "\r\n")
+  }
+  match g.int_in(0, 7) {
+    0 => head
+    1 => head + eol + eol
+    _ => head + eol + eol + g.pick(["body", "line one\nline two\n", "", "From: not a header\n", "\u{e9}\r\n"])
+  }
+}
+
+/// s cut short, a byte changed to an address special (dropped when that
+/// leaves it not UTF-8), or its first digit run a hostile one.
+fn ml_mutate(g: testing.Gen, s: Str) -> Str {
+  let b = s.bytes()
+  match g.int_in(0, 7) {
+    0 => (b[..g.int_in(0, b.len())]).to_str() ?? s
+    1 => {
+      if b.is_empty() {
+        return s
+      }
+      let i = g.int_in(0, b.len() - 1)
+      let sp = "<>@,;:\"()\\. =".bytes()
+      let j = g.int_in(0, sp.len() - 1)
+      (b[..i] + sp[j..j + 1] + b[i + 1..]).to_str() ?? s
+    }
+    2 => {
+      var i = 0
+      while i < b.len() && !(b[i] >= 48 && b[i] <= 57) {
+        i = i + 1
+      }
+      if i == b.len() {
+        return s
+      }
+      var j = i
+      while j < b.len() && b[j] >= 48 && b[j] <= 57 {
+        j = j + 1
+      }
+      s[..i] + g.pick(testing.hostile_digits()) + s[j..]
+    }
+    _ => s
+  }
+}
+
+fn ml_addr_text(a: Address) -> Str {
+  a.name.bytes().to_hex() + "|" + a.address.bytes().to_hex() + "|" + a.display().bytes().to_hex()
+}
+
+fn ml_answer(kind: Str, s: Str) -> Str {
+  match kind {
+    "addr" => match parse_address(s) {
+      Ok(a) => "ok " + ml_addr_text(a)
+      Err(e) => "err " + e.display()
+    }
+    "list" => match parse_address_list(s) {
+      Ok(l) => "ok " + l.map(fn(a) { ml_addr_text(a) }).join(";")
+      Err(e) => "err " + e.display()
+    }
+    "msg" => match read_message(s.bytes()) {
+      Ok(m) => {
+        var keys: List[Str] = []
+        for (k, _) in m.headers {
+          if !keys.contains(k) {
+            keys.push(k)
+          }
+        }
+        var out = "ok "
+        for k in keys.sort() {
+          out = out + k.bytes().to_hex() + "="
+          for (k2, v) in m.headers {
+            if k2 == k {
+              out = out + v.bytes().to_hex() + ","
+            }
+          }
+          out = out + ";"
+        }
+        out + "|" + m.body.to_hex()
+      }
+      Err(e) => "err " + e.display()
+    }
+    _ => match parse_date(s) {
+      Ok(t) => "ok ${t.unix_millis()}"
+      Err(e) => "err " + e.display()
+    }
+  }
+}
+
+test "std/mail parses addresses, lists, messages and dates as Go's net/mail" for g: testing.Gen {
+  testing.reference("mail")
+  let k = g.int_in(0, 9)
+  let (kind, s) = if k < 4 {
+    ("addr", ml_mutate(g, ml_addr(g)))
+  } else if k < 6 {
+    let l = ml_list(g)
+    ("list", if g.chance(3) { ml_mutate(g, l) } else { l })
+  } else if k < 8 {
+    ("msg", ml_message(g))
+  } else {
+    ("date", ml_mutate(g, g.pick(ml_dates())))
+  }
+  g.expect(kind, s.bytes(), ml_answer(kind, s).bytes().to_hex())
 }

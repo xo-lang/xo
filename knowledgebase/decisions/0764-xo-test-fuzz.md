@@ -597,6 +597,20 @@ long, with hostile values, and keeps what fails.
   lowered) failed it at cases 25, 36, 16, 129, 178 and 8 of 3,000.
   mimefuzz_test.go (332 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, mail (2026-11-24, task #816): std/mail_test.xo's property test
+  ports the harness's tables and generator (addresses from display names
+  plain, quoted, RFC 2047 encoded or malformed and specs quoted, dotted,
+  literal or broken, cut, a byte changed or a hostile digit run; lists of
+  1 to 3 with groups; header blocks of odd, folded or broken lines in LF
+  or CRLF; dates Go takes and refuses) plus tabs in addresses and two
+  digit years at the 1969 pivot, which the harness lacked, and asks
+  internal/goref/mail (new; the local zone pinned to UTC, as the
+  harness did) for Go's net/mail answers. Planted bugs (a double dot
+  accepted, iso-8859-1 words not decoded, the year pivot at 70, groups
+  not parsed, a tab not skipped as space, an empty header block not an
+  error) failed it at cases 2, 46, 24, 26, 191 and 159 of 3,000.
+  mailfuzz_test.go (430 lines) is removed, its seed 1 corpus frozen.
+
   Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
   test ports the harness's generator (values small, near a power of two,
   the hostile Ints and varint edges, or any word shifted down, negated or
@@ -684,7 +698,7 @@ counts in its own row above):
 | jsonrpcfuzz | 336 | Go ref | oracle program jsonrpcoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | jwtfuzz | 32 | Go ref | oracle program jwtoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | lzwfuzz | 335 | Go ref | Go package compress/lzw | F (done) |
-| mailfuzz | 430 | Go ref | Go package net/mail | F |
+| mailfuzz | 430 | Go ref | Go package net/mail | F (done) |
 | mimefuzz | 332 | Go ref | Go package mime, net/http | F (done) |
 | multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
 | mysqlfuzz | 771 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |

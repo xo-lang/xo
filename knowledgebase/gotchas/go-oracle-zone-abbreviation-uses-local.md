@@ -21,6 +21,7 @@ depend on the TZ of the machine that wrote the corpus.
 ## Fix
 
 Set `time.Local = time.UTC` while the generator asks Go, and restore it
-after (mailfuzz_test.go's mlCases). Any other oracle that calls
+after (the removed mailfuzz_test.go's mlCases; internal/goref/mail sets it
+at start, 2026-11-24). Any other oracle that calls
 `time.Parse`, `time.ParseInLocation(..., time.Local)` or formats in
 local time needs the same pin.

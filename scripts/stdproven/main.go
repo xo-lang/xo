@@ -84,7 +84,7 @@ var harnesses = map[string][]harness{
 	"crypto":       {{"TestRsaFuzz", "XO_RSAFUZZ"}},
 	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"TestHttpproxyFuzz", "XO_HTTPPROXYFUZZ"}},
-	"mail":         {{"TestMailFuzz", "XO_MAILFUZZ"}},
+	"mail":         {{"std/mail_test.xo", ""}},
 	"mime":         {{"std/testing_test.xo", ""}},
 	"protojson":    {{"TestProtojsonFuzz", "XO_PROTOJSONFUZZ"}},
 	"otlp":         {{"TestOtlpFuzz", "XO_OTLPFUZZ"}},
