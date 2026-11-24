@@ -11,7 +11,9 @@
 
 A native program that ends in a fault or an uncaught error writes a crash bundle to `$XO_CRASH_DIR`, else
 `<user cache>/xo/crash` (the newest 100 kept), and names it on standard error. `XO_CRASH_DIR=off` now turns both
-off (std/native/llrt/crashbundle.xo bundle_dir).
+off (std/native/llrt/crashbundle.xo bundle_dir). A bundle is bounded: a recorded run's effect trace over 1 MiB
+is left out with a `trace_omitted` note (cmd/xo TestCrashBundleTraceCap), so the 100 bundles kept cannot grow
+with the programs' runs.
 
 ## 2026-11-24: fix: Float.nan, Float.parse("nan"), tanh, asin, acos and mod give Go's NaN bits
 

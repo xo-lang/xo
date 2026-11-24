@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -120,5 +122,69 @@ fn main(os: Os) {
 	errOut.Reset()
 	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != recOut {
 		t.Fatalf("replay: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out.String(), recOut, errOut.String())
+	}
+}
+
+// TestCrashBundleTraceCap (task #738 follow-up): a crash bundle is
+// bounded. A recorded run's effect trace over 1 MiB is left out of the
+// bundle with a note (the recording's own file holds it), so the bundle
+// directory, which keeps 100, cannot grow with the programs' runs.
+func TestCrashBundleTraceCap(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds and runs a program")
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native crash bundles are written on Linux and macOS")
+	}
+	dir := t.TempDir()
+	crash := filepath.Join(dir, "crash")
+	os.MkdirAll(crash, 0o755)
+	src := filepath.Join(dir, "app")
+	os.MkdirAll(src, 0o755)
+	// 60,000 recorded effects, then an error from main
+	prog := `fn main(os: Os) ! {
+  var sum = 0
+  for _ in 0..60000 {
+    sum += os.rand.int(0, 1000000)
+  }
+  os.stdio.println("sum ${sum > 0}")
+  let text = os.fs.read_text("missing.txt")?
+  os.stdio.println(text)
+}
+`
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "app.bin")
+	xo(t, "build", "--seed=1", "-o", exe, src).want(0)
+	trace := filepath.Join(dir, "run.xotrace")
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "XO_CRASH_DIR="+crash, "XO_RECORD="+trace)
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	_ = cmd.Run()
+	m := regexp.MustCompile(`(?m)^crash bundle: (.*)$`).FindStringSubmatch(errb.String())
+	if m == nil {
+		t.Fatalf("no crash bundle:\n%s", errb.String())
+	}
+	data, err := os.ReadFile(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b struct {
+		Kind    string `json:"kind"`
+		Trace   []any  `json:"trace"`
+		Omitted string `json:"trace_omitted"`
+	}
+	if err := json.Unmarshal(data, &b); err != nil {
+		t.Fatalf("bundle is not JSON: %v\n%.300s", err, data)
+	}
+	st, _ := os.Stat(trace)
+	if st == nil || st.Size() < 1<<20 {
+		t.Fatalf("the recording is under 1 MiB (%v): the test's program records too little", st)
+	}
+	if b.Kind != "error" || len(b.Trace) != 0 || !strings.Contains(b.Omitted, "over the bundle's 1048576 byte limit") || len(data) > 1<<20 {
+		t.Fatalf("bundle of %d bytes: kind %q, %d trace lines, omitted %q", len(data), b.Kind, len(b.Trace), b.Omitted)
 	}
 }

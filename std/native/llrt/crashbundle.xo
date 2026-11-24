@@ -24,6 +24,9 @@ use native/llrt/text
 /// Bundles kept in the default directory (std/rt maxCrashBundles).
 const MAX_BUNDLES = 100
 
+/// The most bytes of effect trace a bundle carries (write): 1 MiB.
+const MAX_TRACE = 1048576
+
 /// An uncaught error: msg is its first line ("error: ..."), frames the
 /// trace lines after it, one per line.
 pub fn on_error(msg: Str, frames: Str) {
@@ -131,8 +134,18 @@ fn write(head: Str, code: Int) {
   var o = field_str(head, "target", target_name())
   o = jsontext.append_str(o + "  \"time\": ", now)
   let tr = fxrec.bundle_trace(code)
+  // a bundle is bounded: the trace is the one part that grows with the
+  // run, and one over MAX_TRACE bytes is left out with a note (the
+  // recording's own file has it; 100 bundles are kept, crashbundle's
+  // directory cannot grow past about 100 times this)
+  var tbytes = 0
+  for l in tr {
+    tbytes += l.len() + 1
+  }
   if tr.is_empty() {
     o = o + "\n}"
+  } else if tbytes > MAX_TRACE {
+    o = o + ",\n" + jsontext.append_str("  \"trace_omitted\": ", "${tr.len()} lines, ${tbytes} bytes: over the bundle's ${MAX_TRACE} byte limit for a trace; replay the recording's own file") + "\n}\n"
   } else {
     o = o + ",\n  \"trace\": [\n"
     for (i, l) in tr.indexed() {
