@@ -1,5 +1,20 @@
 # std/grpc changes
 
+## 2026-11-24: fix: an unknown grpc-encoding is Unimplemented (b75)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b75 (task #871)
+- Go reference: grpc-go v1.79.2 server.go processUnaryRPC and processStreamingRPC ("grpc: Decompressor is not installed for grpc-encoding %q")
+- Test: std/grpc module test "an unknown grpc-encoding is Unimplemented, as grpc-go (b75)", failing before
+- Shipped in: not yet released
+
+A request with a grpc-encoding other than gzip or identity (`zstd`,
+`Gzip`) was read as uncompressed and answered Internal "compressed
+message received without a grpc-encoding". The server now answers
+Unimplemented before the handler runs, as grpc-go does, so a grpc-go
+client knows to retry uncompressed.
+
 ## 2026-11-24: fix: decode_timeout clamps a timeout past Int.max, as grpc-go
 
 - Kind: fix

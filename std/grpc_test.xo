@@ -1525,3 +1525,44 @@ test "a trailers-only response carries the handler's trailers in its head, as gr
     expect(c.unary("/t.S/Fail", b"")) == Err(status_new(Code.NotFound, "no such thing"))
   }
 }
+
+// A request whose grpc-encoding the server cannot decompress is Unimplemented before the handler runs, as
+// grpc-go's processUnaryRPC and processStreamingRPC answer (b75, task #871): the server read every name but gzip as
+// no encoding and then answered Internal "compressed message received without a grpc-encoding". identity is no
+// compression; the names are exact, so Gzip is unknown too.
+test "an unknown grpc-encoding is Unimplemented, as grpc-go (b75)" uses (net, clock) {
+  var srv = server(os.clock)
+  srv.unary("/t.S/Echo", fn(_call, req) -> Bytes ! Status { Ok(req) })
+  srv.stream("/t.S/Bidi", fn(_call, recv, send) -> () ! Status {
+    while let Some(m) = recv.next()? {
+      send.send(m)?
+    }
+    Ok(())
+  })
+  let l = os.net.listen("127.0.0.1:0").or_fault("listen")
+  let hs = http.server(l, srv.router()).with_protocols(#{http.Protocol.UnencryptedHttp2})
+  scope s {
+    s.spawn_background(fn() { hs.serve().ignore_err("the test ends the server") })
+    let hc = http.client(os.net, timeout: 10s).with_protocols(#{http.Protocol.UnencryptedHttp2})
+    var got: List[Str] = []
+    for (path, enc, flagged) in [("Echo", "zstd", true), ("Bidi", "zstd", true), ("Echo", "Gzip", true), ("Echo", "identity", false), ("Echo", "", false)] {
+      var h = {"content-type": "application/grpc", "te": "trailers"}
+      if !enc.is_empty() {
+        h["grpc-encoding"] = enc
+      }
+      let body = frame(b"hi", compressed: flagged)
+      let r = hc.send(http.new_request("POST", "http://${hs.addr()}/t.S/${path}", h, body)).or_fault("raw")
+      // a trailers-only answer has grpc-status in its head; an answered call's is in the trailers, after the body
+      let st = r.headers.get("Grpc-Status") ?? "body ${r.body.len()}"
+      let msg = r.headers.get("Grpc-Message") ?? ""
+      got.push("${path} ${enc}: ${st} ${msg}")
+    }
+    expect(got) == [
+      "Echo zstd: 12 grpc: Decompressor is not installed for grpc-encoding \"zstd\"",
+      "Bidi zstd: 12 grpc: Decompressor is not installed for grpc-encoding \"zstd\"",
+      "Echo Gzip: 12 grpc: Decompressor is not installed for grpc-encoding \"Gzip\"",
+      "Echo identity: body 7 ",
+      "Echo : body 7 ",
+    ]
+  }
+}

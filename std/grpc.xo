@@ -2668,7 +2668,12 @@ fn serve_call[fx: Effects](f: fn(Call, Recv, Send) -> () ! Status uses fx, clock
   if !ct.starts_with("application/grpc") {
     return http.empty(415)
   }
-  let gz = (req.header("grpc-encoding") ?? "") == "gzip"
+  let enc = req.header("grpc-encoding") ?? ""
+  let gz = enc == "gzip"
+  // an encoding the server has no decompressor for is Unimplemented, as
+  // grpc-go's processUnaryRPC and processStreamingRPC answer before the
+  // handler runs (b75, task #871: it read as no encoding, then Internal)
+  let no_dec = enc != "" && enc != "identity" && !gz
   var timeout: Duration? = None
   if let Some(t) = req.header("grpc-timeout") {
     match decode_timeout(t) {
@@ -2699,7 +2704,7 @@ fn serve_call[fx: Effects](f: fn(Call, Recv, Send) -> () ! Status uses fx, clock
   // the head grpc-go's server writes: content-type, and grpc-encoding only when the responses are compressed
   var resp = http.stream(200, fn(w) -> () ! IoErr {
     let send = Send{w: w, gzip: gz, max_send: max_send, accept: accept, tr: t, method: method}
-    let st = match timeout {
+    let st = if no_dec { status_new(Code.Unimplemented, "grpc: Decompressor is not installed for grpc-encoding ${go_quote(enc)}") } else { match timeout {
       Some(d) => match task.with_timeout(clock, d, fn() -> () ! Status { f(call, recv, send) }) {
         Ok(_) => Status{code: Code.Ok, message: "", details: b""}
         Err(task.Timed.TimedOut) => status_new(Code.DeadlineExceeded, "context deadline exceeded")
@@ -2709,7 +2714,7 @@ fn serve_call[fx: Effects](f: fn(Call, Recv, Send) -> () ! Status uses fx, clock
         Ok(_) => Status{code: Code.Ok, message: "", details: b""}
         Err(e) => e
       }
-    }
+    } }
     // nothing sent: the status goes in the head, a trailers-only response as grpc-go's WriteStatus sends, which a
     // client reads as not committed (decision 0705's retries)
     let early = send.head_sent.with(fn(var sent) -> Bool {
