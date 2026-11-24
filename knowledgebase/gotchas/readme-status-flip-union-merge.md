@@ -29,3 +29,10 @@ Repaired automatically since 2026-11-07 (Xo Lang 1 hit it again on
 which keeps, of a decision's two lines, the one that differs from the
 base (the side that changed it). Two lines that both changed still stop
 the push for a hand fix.
+
+Observed again 2026-11-23 (Xo Lang 1, 0757 in 6d2e365d81 and 0758 in
+5792bbe466): both status flips reached main with the stub line still
+beside the Accepted one, so main failed TestDecisionNumbersUnique until
+a93cff8d41's follow-up removed them. After a status flip push, check
+`git show origin/main:knowledgebase/decisions/README.md | grep -c NNNN-`
+is 1.
