@@ -224,7 +224,7 @@ reasons are in test-policy.md):
   - the amd64 sample on the linux/amd64 host for x86 code generation or a
     change to the C compiler or linker flags xo passes (that host's cc is
     gcc);
-  - `xo dev codegen --backend=arm64,llvm test/codegen` for crypto and
+  - `xo dev codegen --backend=arm64,llvm,amd64 test/codegen` for crypto and
     codegen changes; `TestCodegenInputsClassified` for a new `XO_*`
     variable or a compiler file that reads the file system;
   - a new `rt.*` intrinsic is lowered in the wasm runtime too, with the

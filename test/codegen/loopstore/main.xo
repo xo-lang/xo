@@ -13,6 +13,8 @@ fn mix(ys: List[Int], xs: List[Int], zs: List[Int], a: Int, b: Int) -> List[Int]
   // arm64: "add v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
   // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
   // arm64: "str q[0-9]+, \[x[0-9]+, #16\]"
+  // amd64: "paddq %xmm9, %xmm8\n" "pxor %xmm9, %xmm8\n" "paddq %xmm10, %xmm9\n"
+  // amd64: "movdqu %xmm9, 40\("
   var out = ys
   for i in a..b {
     out[i] = xs[i].wrapping_add(zs[i]) ^ 5
@@ -22,6 +24,7 @@ fn mix(ys: List[Int], xs: List[Int], zs: List[Int], a: Int, b: Int) -> List[Int]
 
 fn shift_in_place(ys: List[Int], k: Int, m: Int) -> List[Int] {
   // arm64: "sub v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // amd64: "psubq %xmm9, %xmm8\n" "punpcklqdq %xmm9, %xmm9\n"
   var out = ys
   for i in 0..out.len() {
     out[i] = (out[i].wrapping_sub(k) & m) | 3

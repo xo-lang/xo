@@ -497,6 +497,8 @@ const ENCODINGS: List[(Str, Int)] = [
   ("cmgt v30.2d, v28.2d, v29.2d", 0x4efd379e),
   ("cmgt v1.2d, v2.2d, v3.2d", 0x4ee33441),
   // decision 0758 stage 3's byte lanes (clang -c, objdump -d)
+  ("abs v31.2d, v16.2d", 0x4ee0ba1f),
+  ("abs v3.2d, v4.2d", 0x4ee0b883),
   ("uaddlp v30.8h, v28.16b", 0x6e202b9e),
   ("uaddlp v1.4s, v2.8h", 0x6e602841),
   ("uaddlp v3.2d, v4.4s", 0x6ea02883),

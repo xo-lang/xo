@@ -5,10 +5,13 @@
 // it inside Int; each case below pins one side of that line.
 // passes: +acc_range
 
-// A byte sum over a Bytes: under 255 * 2^32, no test.
+// A byte sum over a Bytes: under 255 * 2^32, no test. With vec_loops (on
+// by default) the scalar loop behind the vector loop keeps the bound;
+// on x86-64 the vector loop's own guard is a `jo 1f` inside its
+// template, so the pattern names a jump to a fault label.
 fn byte_sum(b: Bytes) -> Int {
   // arm64: -"b\.vs"
-  // amd64: -"\tjo "
+  // amd64: -"\tjo \.?L"
   var s = 0
   for x in b {
     s += Int(x)

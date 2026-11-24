@@ -25,8 +25,8 @@ import (
 // at i) over every range of lists of length 0 to 29, and run with
 // "bounds" stores past a list's end: the fault and stdout match. xo dev
 // codegen checks the NEON patterns. On linux/amd64 (stage 4) it runs
-// loopvec and loopvecb with --backend=amd64: their reductions get SSE2
-// loops (store loops stay scalar there).
+// every case with --backend=amd64: the reductions and store loops get
+// SSE2 loops.
 func TestLoopVecSameOutput(t *testing.T) {
 	t.Parallel()
 	amd64 := runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
@@ -43,12 +43,13 @@ func TestLoopVecSameOutput(t *testing.T) {
 		{"loopvec", [][]string{nil}},
 		{"loopvecb", [][]string{nil, {"overflow"}}},
 		{"loopstore", [][]string{nil, {"bounds"}}},
+		// stage 6, a checked Int sum (arm64): each "f" case ends in the
+		// overflow fault of the scalar order
+		{"loopsumc", [][]string{nil, {"f1"}, {"f2"}, {"f3"}, {"f4"}, {"f5"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {
 		backend = "amd64"
-		// stage 4 (SSE2) vectorizes the reductions, no store loop yet
-		cases = cases[:2]
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

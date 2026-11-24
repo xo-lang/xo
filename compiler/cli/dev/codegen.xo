@@ -14,8 +14,8 @@
 // The function is the nearest `fn name(` line above the comment (a
 // function of the program's root module: its symbol is the bare name).
 // `xo asm --backend=B DIR` prints the code: arm64 functions start at a
-// `// func NAME` line, amd64 ones (AT&T syntax, the host's object
-// format) at `# func NAME` (since 2026-10-27), LLVM ones at `define ... @"x.NAME"(` and end at a
+// `// func NAME` line, amd64 ones (AT&T syntax, macOS's object format
+// on every host, `--targets=darwin/amd64`) at `# func NAME` (since 2026-10-27), LLVM ones at `define ... @"x.NAME"(` and end at a
 // line `}`. A line `// func MOD.NAME` names a function of another
 // module (a std runtime module's) for the patterns below it, and `// func
 // *` the whole program's code, every function the build emits, std's and
@@ -293,6 +293,14 @@ fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str
     var args = ["asm", "--backend=${backend}", "--std=${h.std}"]
     if !tg.is_empty() {
       args.push("--targets=${tg}")
+    } else if backend == "amd64" {
+      // a plain `// amd64:` pattern reads macOS's code on every host:
+      // the patterns name its symbols (`callq _xo_x_...`,
+      // `_getpid@GOTPCREL`), and read as the host's they failed on a
+      // Linux gate host, 16 of them, while a negative one passed there
+      // without looking (2026-11-24, when the gate's codegen step took
+      // amd64 in; `// amd64@linux:` reads Linux's)
+      args.push("--targets=darwin/amd64")
     }
     // only the functions the patterns name are emitted, with what they
     // reach, after the whole program's inlining (decision 0750 step 2,

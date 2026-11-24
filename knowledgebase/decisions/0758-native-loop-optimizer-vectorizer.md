@@ -308,6 +308,76 @@ Costs and how they are held:
   `XO_PASSES=-vec_loops`, and test/codegen's loopvec, loopvecb and
   loopstore patterns run with the default passes.
 
+- Stage 6 first cut, 2026-11-24 (Xo Lang 1, task #713): a checked Int
+  sum over a List[Int] (`s += x`, the only reduction of its loop) gets
+  a NEON loop on arm64 (vecloop.xo vloop_ivc, vloop_addc). Not as item
+  6 sketched it: or-ed lane overflow flags are not enough, because the
+  lanes can stay in range where a prefix of the scalar order overflows
+  (Int.MAX, 1, then a -1 in the same lane as the 1: the scalar loop
+  faults at the second element, no lane and not the total overflows).
+  The loop adds wrapping in two 2d accumulators and ors the elements'
+  magnitudes (`abs`, Int.MIN's is 2^63 as an unsigned word); after it,
+  the sum stands only if every |x| < 2^B, the count < 2^C and
+  B + C <= 62, and |init| <= 2^62, so no prefix of the scalar sum
+  could pass Int's range. Otherwise the vector loop's work is dropped
+  and the scalar loop runs the whole range with its checks: the fault,
+  its message and its element are the scalar loop's own. The cost of a
+  refused guard is one vector pass over the range (elements near 2^57
+  and above over more than a few trips, where a sum is close to
+  overflowing anyway). The measurement item 6 asks for, before the
+  code: a C kernel of the same loop on the Mac, 0.228 to 0.114 ns an
+  element at 64, 4,096 and 1,000,000 elements, 0.481 to 0.336 at 16.
+  As built, Mac, 3 runs each, veckern sum_int with the pass off against
+  on: 0.38 to 0.19 s, same checksum. linux/arm64 `xo bench --ab`
+  (ab-host s6-sumint, 3 rounds and a warmup, a quiet host) of veckern
+  sum_int, vec_loops on without the checked sum (bd49d2a41f) against
+  with it: wall_ms 421.3 to 208.5, B/A 0.495 (0.484 to 0.5), cpu_ms
+  421.3 to 208.1, B/A 0.494 (0.484 to 0.498). Tests: test/codegen/loopsumc (every range of lists of
+  length 0 to 41 in three element sizes: the guard passes, passes for
+  short ranges, never passes; five overflow faults, the lane case
+  among them) through TestLoopVecSameOutput, its NEON patterns, and
+  compiler/macho's `abs vD.2d` encoding rows. Still scalar: a checked
+  sum beside another reduction, checked products and axpy_int.
+  On x86-64 (SSE2, vloop_ivc_x86, one template with two results) the
+  first cut made the magnitudes with a sign mask (pshufd, psrad, pxor:
+  SSE2 has no 64-bit abs) and gained almost nothing: linux/amd64
+  `--ab` of veckern sum_int, wall_ms 333.3 to 325.5, B/A 0.977 (0.975
+  to 0.978). The guard there is a bias instead: with the count under
+  2^(b+1) and k = 61 - b, every element must be in [-2^k, 2^k), which
+  is x + 2^k < 2^(k+1) unsigned, so the loop adds 2^k to each vector,
+  adds that into the accumulators and ors it, and the sum is the
+  accumulators' less count * 2^k (two operations a vector beside the
+  load and the add). `--ab` on the same host (ab-host s6-sumint-amd2, 3
+  rounds and a warmup), without the checked sum (bda2d20aa) against
+  with it (5c646ea35a): wall_ms 332.9 to 181.4, B/A 0.545 (0.544 to
+  0.551), cpu_ms 330.4 to 178.6, B/A 0.541 (0.535 to 0.547). The
+  refusal is a `jbe`: test/codegen/lists reads any `jae` as a bounds
+  check. TestLoopVecSameOutput's loopsumc passes on linux/amd64.
+
+- Stage 4 store loops, 2026-11-24 (Xo Lang 1, task #713): the store
+  loops of stage 3 on x86-64 (vecloop.xo vloop_map_x86, SSE2, one
+  template): r9 the index, each list read through its own register and
+  the index, the program's stack in xmm8 up (paddq, psubq, pand, por,
+  pxor, addpd, subpd, mulpd; a leaf is put in both lanes where the
+  program takes it, movq or movdqa then punpcklqdq). The first half's
+  result stays in xmm8 while the second half computes from xmm9, and
+  both halves load before either stores, as NEON's loop. With eight
+  registers a store's expression has at most 13 nodes there (24 on
+  arm64). compiler/macho's encoder gains addpd, subpd and mulpd.
+  linux/amd64 `xo bench --ab` (ab-host s4-mapfloat-amd, 3 rounds and a
+  warmup) of veckern map_float, before (a0d354450) against after
+  (5c646ea35a): wall_ms 341.0 to 247.8, B/A 0.727 (0.725 to 0.729),
+  cpu_ms 338.3 to 245.1, B/A 0.725 (0.722 to 0.728). Tests:
+  TestLoopVecSameOutput's loopstore on linux/amd64 (with "bounds"),
+  test/codegen/loopstore's amd64 patterns, the encoder's survey rows.
+  Still scalar on x86-64: List[Int] min and max (stage 5, pcmpgtq).
+  test/codegen/accrange's byte_sum on amd64 now forbids a jump to a
+  fault label, not any `jo`: with vec_loops on by default the Bytes
+  sum's own guard is a `jo 1f` inside its template. The gate's codegen
+  step runs the arm64 and LLVM patterns only; the amd64 patterns were
+  run by hand (`xo dev codegen --backend=amd64 test/codegen`, 60
+  programs, 352 patterns).
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

@@ -2080,7 +2080,7 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   sources must name `codegen` in `PUSHQ_RAN`, and one that changes
   std/native/llrt or std/native/rt*.xo must name `wasm` (e.g.
   `PUSHQ_RAN="codegen wasm"`), after its gate ran `xo dev codegen
-  --backend=arm64,llvm test/codegen` and a targeted wasm run,
+  --backend=arm64,llvm,amd64 test/codegen` and a targeted wasm run,
   `XO_WASM_GOLDENS='<the goldens the change touches>,conc_*,atomic_ops,map_*'
   go test ./internal/selfhost -run '^TestSelfhostWasm$'` (a few minutes;
   the unfiltered suite took over an hour on the arm64 host on 2026-11-05

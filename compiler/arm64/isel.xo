@@ -23,6 +23,7 @@ fn (var g: G) function(fi: Int) {
   g.fn_strs = {}
   g.sb_loop = {}
   g.sb_loop_size = []
+  g.vsum = {}
   g.dbound_made = false
   g.dbound_vals = {}
   // decision 0758 stage 3: vector loops in front of planned loops

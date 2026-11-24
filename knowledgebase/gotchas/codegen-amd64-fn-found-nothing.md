@@ -26,3 +26,13 @@ comment as well (test "func_sections reads amd64's # func markers",
 asmfn_test.xo). To check the amd64 patterns, run `xo dev codegen
 --backend=amd64 test/codegen` (Mac, cross emitted). It takes seconds, so
 run it with any x86 codegen change.
+
+Since 2026-11-24 (task #713, the lead's ask) the gate's codegen step
+runs `--backend=arm64,llvm,amd64`: a second amd64 pattern had gone red
+unseen (accrange's byte_sum, when vec_loops became the default and the
+Bytes sum's vector guard put a `jo 1f` in the function). The first
+gate with amd64 in it failed on the Linux host: 16 plain `// amd64:`
+patterns name macOS symbols (`callq _xo_x_fault_raise_bytes_index`,
+`_getpid@GOTPCREL`), and the tool read the host's code. A plain
+`// amd64:` pattern now reads `--targets=darwin/amd64` on every host
+(compiler/cli/dev/codegen.xo); `// amd64@linux:` reads Linux's.

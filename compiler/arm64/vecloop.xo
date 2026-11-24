@@ -72,9 +72,6 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
   }
   // x86-64 (stage 4, SSE2): the List[Int] reductions add, and, or and
   // xor (min and max need SSE4.2's pcmpgtq) and every Bytes reduction
-  if x86 && !p.updated.is_empty() {
-    return "a store loop (not on x86-64 yet)"
-  }
   if x86 && p.vf != 16 {
     for rd in p.reds {
       if rd.op is ssa.RedOp.Min | ssa.RedOp.Max {
@@ -83,7 +80,7 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
     }
   }
   if !p.updated.is_empty() {
-    return map_why(f, types, p)
+    return map_why(f, types, p, x86)
   }
   if p.step == 1 && !p.inclusive && p.vf == 16 && p.refs.len() == 1 && f.name_is(f.values[p.refs[0].call], "bytes.index") {
     let why = bytes_why(f, types, p)
@@ -95,8 +92,22 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
   if p.step != 1 || p.inclusive || p.vf != 2 {
     return "not a step 1 loop of 2 lanes"
   }
-  if p.refs.len() != 1 || p.reds.is_empty() || !p.overflow.is_empty() || !p.updated.is_empty() {
+  if p.refs.len() != 1 || p.reds.is_empty() || !p.updated.is_empty() {
     return "not one load and its reductions"
+  }
+  // stage 6: a checked sum, alone (vloop_ivc): its add is the only
+  // checked operation
+  let csum = p.reds.len() == 1 && p.reds[0].op == ssa.RedOp.Add
+  for o in p.overflow {
+    let a = f.values[o]
+    if !csum || a.op != ssa.Op.Add || a.args.len() != 2 {
+      return "a checked operation other than a lone sum"
+    }
+    let rd = p.reds[0]
+    let (l, rr) = (f.arg(a.args, 0), f.arg(a.args, 1))
+    if !((l == rd.param && rr == rd.elem) || (rr == rd.param && l == rd.elem)) {
+      return "a checked operation other than a lone sum"
+    }
   }
   let r = p.refs[0]
   let x = f.values[r.call]
@@ -108,7 +119,7 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
     return "not an Int element"
   }
   for rd in p.reds {
-    if rd.elem != r.call || vloop_name(rd.op).is_empty() {
+    if rd.elem != r.call || (vloop_name(rd.op).is_empty() && !csum) {
       return "a reduction of another value"
     }
   }
@@ -239,8 +250,12 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
     }
   }
   let bytes = f.name_is(f.values[p.refs[0].call], "bytes.index")
+  // a List[Int]'s checked sum (stage 6): rt.vloop_ivc runs the loop and
+  // decides by the elements whether its sum stands, rt.vloop_addc is
+  // that sum
+  let csum = !bytes && p.reds.len() == 1 && p.reds[0].op == ssa.RedOp.Add
   var ivargs = [start, p.bound, list]
-  if bytes {
+  if bytes || csum {
     // a sum's start value: the guard of its checked add
     for (k, q) in hps.indexed() {
       for rd in p.reds {
@@ -250,7 +265,7 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
       }
     }
   }
-  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: if bytes { "rt.vloop_ivb" } else { "rt.vloop_iv" }), ivargs)
+  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: if bytes { "rt.vloop_ivb" } else if csum { "rt.vloop_ivc" } else { "rt.vloop_iv" }), ivargs)
   for (k, q) in hps.indexed() {
     if q == p.iv {
       nargs[k] = vi
@@ -258,7 +273,7 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan) {
     }
     for rd in p.reds {
       if rd.param == q {
-        let nm = if bytes { vloop_name(rd.op).replace("rt.vloop_", "rt.vloop_b_") } else { vloop_name(rd.op) }
+        let nm = if csum { "rt.vloop_addc" } else if bytes { vloop_name(rd.op).replace("rt.vloop_", "rt.vloop_b_") } else { vloop_name(rd.op) }
         nargs[k] = f.add(vp, ssa.Op.Call, ssa.ty_of(f.values[q].tb), ssa.Aux.S(s: if nm.is_empty() { "rt.vloop_b_add" } else { nm }), [start, vi, list, args[k]])
       }
     }
@@ -359,6 +374,146 @@ fn (var g: G) vloop_iv(v: Int) -> Bool {
   let d4 = g.def1(false, "lsr $d0, $u0, #2\nlsl $d0, $d0, #2", [d3])
   g.set(v, [g.def1(false, "add $d0, $u0, $u1", [s, d4])])
   true
+}
+
+/// rt.vloop_ivc(start, bound, list, init), decision 0758 stage 6: the
+/// vector loop of a checked Int sum and where the scalar loop starts
+/// after it. The loop adds the elements wrapping in two 2d accumulators
+/// and ors their magnitudes (abs: Int.MIN's is 2^63 as an unsigned
+/// word); its sum stands only if no prefix of the scalar sum could have
+/// overflowed, which holds when every |x| < 2^B, the count < 2^C and
+/// B + C <= 62 (so the magnitudes sum under 2^62) and |init| <= 2^62.
+/// Otherwise the value is start and the sum init (vloop_addc reads it
+/// from g.vsum): the scalar loop runs the whole range with its checks
+/// and faults at the element and with the message it always did. Lane
+/// overflow flags would not do: lanes can stay in range where a prefix
+/// of the scalar order overflows. Measured before the code (the ADR's
+/// condition), a C kernel on the Mac: 0.228 to 0.114 ns an element at
+/// 64 elements and more, 0.481 to 0.336 at 16.
+fn (var g: G) vloop_ivc(v: Int) -> Bool {
+  let x = g.f.values[v]
+  if x.args.len() != 4 {
+    return false
+  }
+  if g.x86 {
+    return g.vloop_ivc_x86(v)
+  }
+  let s = g.word(g.f.arg(x.args, 0))
+  let b = g.word(g.f.arg(x.args, 1))
+  let l = g.word(g.f.arg(x.args, 2))
+  let init = g.word(g.f.arg(x.args, 3))
+  // the trips, as vloop_iv: none when start < 0 or bound > the length
+  let n = g.list_len(l)
+  let d0 = g.def1(false, "sub $d0, $u0, $u1", [b, s])
+  let d1 = g.def1(false, "cmp $u1, $u2\ncsel $d0, $u0, xzr, le", [d0, b, n])
+  let d2 = g.def1(false, "cmp $u1, #0\ncsel $d0, $u0, xzr, ge", [d1, s])
+  let d3 = g.def1(false, "cmp $u0, #0\ncsel $d0, $u0, xzr, gt", [d2])
+  let cnt = g.def1(false, "lsr $d0, $u0, #2\nlsl $d0, $d0, #2", [d3])
+  let e = g.def1(false, "add $d0, $u0, $u1", [s, cnt])
+  let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [l])
+  let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, s])
+  let pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, e])
+  let a0 = g.new_wide()
+  let a1 = g.new_wide()
+  let m0 = g.new_wide()
+  let m1 = g.new_wide()
+  for a in [a0, a1, m0, m1] {
+    let _z = g.add(Inst{kind: K_PLAIN, text: "movi $vd0.2d, #0", defs: [a]})
+  }
+  let p = g.new_vreg(false)
+  let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [p], us: [p0]})
+  let before = g.m_()
+  let body = g.new_block(false)
+  let done = g.new_block(false)
+  let _b = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "eq", targets: [done, body]})
+  g.cur = body
+  g.inherit(before)
+  let t0 = g.new_wide()
+  let t1 = g.new_wide()
+  let _l0 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0]", defs: [t0], us: [p]})
+  let _l1 = g.add(Inst{kind: K_PLAIN, text: "ldr $qd0, [$u0, #16]", defs: [t1], us: [p]})
+  g.vloop_op("rt.vloop_add", a0, t0)
+  g.vloop_op("rt.vloop_add", a1, t1)
+  let _g0 = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [m0], us: [m0, t0]})
+  let _g1 = g.add(Inst{kind: K_PLAIN, text: "abs v31.2d, $vu1.2d\norr $vd0.16b, $vu0.16b, v31.16b", defs: [m1], us: [m1, t1]})
+  let _a = g.add(Inst{kind: K_PLAIN, text: "add $d0, $u0, #32", defs: [p], us: [p]})
+  let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [p, pe], cond: "ne", targets: [body, done]})
+  g.cur = done
+  g.inherit(before)
+  g.vloop_op("rt.vloop_add", a0, a1)
+  g.vloop_op("rt.vloop_or", m0, m1)
+  let r0 = g.def1(false, "umov $d0, $vu0.d[0]", [a0])
+  let r1 = g.def1(false, "umov $d0, $vu0.d[1]", [a0])
+  let k0 = g.def1(false, "umov $d0, $vu0.d[0]", [m0])
+  let k1 = g.def1(false, "umov $d0, $vu0.d[1]", [m0])
+  let mag = g.def1(false, "orr $d0, $u0, $u1", [k0, k1])
+  let r = g.def1(false, "add $d0, $u0, $u1", [r0, r1])
+  let sum = g.def1(false, "add $d0, $u0, $u1", [init, r])
+  // clz(magnitudes) + clz(count) >= 66: B + C <= 62; clz(init's
+  // magnitude) >= 2: |init| <= 2^62
+  let c0 = g.def1(false, "clz $d0, $u0", [mag])
+  let c1 = g.def1(false, "clz $d0, $u0", [cnt])
+  let room = g.def1(false, "add $d0, $u0, $u1", [c0, c1])
+  let iroom = g.def1(false, "eor $d0, $u0, $u0, asr #63\nclz $d0, $d0", [init])
+  let pick = "cmp $u0, #66\nccmp $u1, #2, #8, ge\ncsel $d0, $u2, $u3, ge"
+  let vi = g.def1(false, pick, [room, iroom, e, s])
+  g.vsum[v] = g.def1(false, pick, [room, iroom, sum, init])
+  g.set(v, [vi])
+  true
+}
+
+/// vloop_ivc on x86-64 (SSE2), one template with two results: where the
+/// scalar loop starts ($d0) and the sum ($d1, kept in g.vsum). The trips
+/// are vloop_iv_x86's. SSE2 has no 64-bit abs, and a sign mask cost four
+/// operations a vector (linux/amd64 `--ab`, veckern sum_int: B/A 0.977),
+/// so the guard is a bias: with the count under 2^(b+1) (b its bsr) and
+/// k = 61 - b, every element must be in [-2^k, 2^k), which is
+/// x + 2^k < 2^(k+1) unsigned. The loop adds the bias to each vector,
+/// adds that into xmm14 and xmm15 and ors it into xmm10 and xmm11; the
+/// or under 2^(k+1) shows the magnitudes sum under 2^62, and the sum is
+/// the accumulators' less count * 2^k. |init| <= 2^62 as NEON's guard.
+/// r9 the pointer, then the or and the sum; r10 k; r11 the count; $d0
+/// the bias and its double; $d1 the end. The refusal is a jbe (limit
+/// <= or), not a jae: test/codegen's lists patterns read any jae as a
+/// bounds check.
+fn (var g: G) vloop_ivc_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let l = g.word(g.f.arg(x.args, 2))
+  var us: List[Int] = []
+  for u in [l, g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 3)), g.list_len(l)] {
+    us.push(g.real(u))
+  }
+  var t = StrBuilder.new()
+  t.write("cmpq $u4, $u2\njg 9f\ntestq $u1, $u1\njs 9f\nmovq $u2, %r11\nsubq $u1, %r11\njle 9f\nandq $-4, %r11\njz 9f\n")
+  t.write("bsrq %r11, $d0\nmovq $61, %r10\nsubq $d0, %r10\nxorq $d0, $d0\nbtsq %r10, $d0\nmovq $d0, %xmm13\npunpcklqdq %xmm13, %xmm13\n")
+  t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nleaq (%r9,%r11,8), $d1\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm10, %xmm10\npxor %xmm11, %xmm11\n1:\n")
+  for (off, acc, m) in [("", "%xmm14", "%xmm10"), ("16", "%xmm15", "%xmm11")] {
+    t.write("movdqu ${off}(%r9), %xmm12\npaddq %xmm13, %xmm12\npaddq %xmm12, ${acc}\npor %xmm12, ${m}\n")
+  }
+  t.write("addq $32, %r9\ncmpq $d1, %r9\njne 1b\n")
+  t.write("por %xmm10, %xmm11\npshufd $0xee, %xmm11, %xmm12\npor %xmm12, %xmm11\nmovq %xmm11, %r9\naddq $d0, $d0\ncmpq %r9, $d0\njbe 9f\n")
+  t.write("movq $u3, %r10\nsarq $63, %r10\nxorq $u3, %r10\nshrq $62, %r10\njnz 9f\n")
+  t.write("paddq %xmm15, %xmm14\npshufd $0xee, %xmm14, %xmm15\npaddq %xmm15, %xmm14\nmovq %xmm14, %r9\nshrq $1, $d0\nimulq %r11, $d0\nsubq $d0, %r9\n")
+  t.write("addq $u3, %r9\nmovq %r9, $d1\naddq $u1, %r11\nmovq %r11, $d0\njmp 8f\n9:\nmovq $u1, $d0\nmovq $u3, $d1\n8:")
+  let d = g.new_vreg(false)
+  let sum = g.new_vreg(false)
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d, sum], us: us, fl: IF_X86 | IF_EARLY, clobbers: [9, 10, FP_BASE + 10, FP_BASE + 11, FP_BASE + 12, FP_BASE + 13, FP_BASE + 14, FP_BASE + 15]})
+  g.vsum[v] = sum
+  g.set(v, [d])
+  true
+}
+
+/// rt.vloop_addc(start, vi, list, init): the checked sum vloop_ivc's
+/// loop made (init when its guard refused it).
+fn (var g: G) vloop_addc(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.vsum.get(g.f.arg(x.args, 1)) {
+    Some(r) => {
+      g.set(v, [r])
+      true
+    }
+    None => false
+  }
 }
 
 /// One lane step of reduction op: acc = acc op t (2d lanes).
@@ -576,7 +731,7 @@ fn (var g: G) vloop_red_b(v: Int) -> Bool {
 /// wrapping_sub, &, |, ^ on Int elements or +, - and * on Float ones,
 /// and every load is at i of the stored list or of a list made before
 /// the loop.
-fn map_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
+fn map_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> Str {
   if p.step != 1 || p.inclusive || p.vf != 2 || p.updated.len() != 1 || !p.reds.is_empty() || !p.overflow.is_empty() {
     return "not a step 1 store loop of 2 lanes"
   }
@@ -618,7 +773,10 @@ fn map_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> Str {
   if !why.is_empty() {
     return why
   }
-  if map_size(f, body, root) > 24 {
+  // x86-64 computes in xmm8 to xmm15, one a stack slot, the second
+  // half's above the first half's result: at most 7 leaves and loads,
+  // so 13 nodes
+  if map_size(f, body, root) > (if x86 { 13 } else { 24 }) {
     return "a store of a large expression"
   }
   carried_why(f, p)
@@ -764,6 +922,9 @@ fn map_text(t: Int) -> Str {
 /// Each trip loads both halves' elements before it stores them, half
 /// by half, so a list loaded and stored at i reads its old values.
 fn (var g: G) vloop_map(v: Int) -> Bool {
+  if g.x86 {
+    return g.vloop_map_x86(v)
+  }
   let x = g.f.values[v]
   let s = g.word(g.f.arg(x.args, 0))
   let e = g.word(g.f.arg(x.args, 1))
@@ -836,6 +997,86 @@ fn (var g: G) vloop_map(v: Int) -> Bool {
   g.cur = done
   g.inherit(before)
   g.set(v, [g.def1(false, "mov $d0, $u0", [e])])
+  true
+}
+
+/// The SSE2 instruction of map program operation t (map_text's lanes).
+fn map_text_x86(t: Int) -> Str {
+  match t {
+    1 => "paddq"
+    2 => "psubq"
+    3 => "pand"
+    4 => "por"
+    5 => "pxor"
+    6 => "addpd"
+    7 => "subpd"
+    _ => "mulpd"
+  }
+}
+
+/// vloop_map on x86-64 (stage 4, SSE2), one template: r9 the index, the
+/// lists and leaves read from their registers each trip (a leaf is put
+/// in both lanes where the program takes it: movq or movdqa, then
+/// punpcklqdq), the program's stack in xmm8 up. The first half's result
+/// stays in xmm8 while the second half computes from xmm9, and both
+/// halves load before either stores, as NEON's loop.
+fn (var g: G) vloop_map_x86(v: Int) -> Bool {
+  let x = g.f.values[v]
+  let (nl, ok1) = g.const_int(g.f.arg(x.args, 2))
+  let (np, ok2) = g.const_int(g.f.arg(x.args, 3))
+  if !ok1 || !ok2 {
+    return false
+  }
+  // $u0 start, $u1 end, then the lists, then the leaves
+  var us = [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1)))]
+  for k in 0..nl {
+    us.push(g.real(g.word(g.f.arg(x.args, 4 + k))))
+  }
+  var fleaf: List[Bool] = []
+  for j in 4 + nl + np..x.args.len() {
+    let lv = g.f.arg(x.args, j)
+    fleaf.push(g.vkind(lv) == ssa.Kind.Float)
+    us.push(g.real(g.word(lv)))
+  }
+  var t = StrBuilder.new()
+  t.write("movq $u0, %r9\ncmpq $u1, %r9\nje 2f\n1:\n")
+  for h in [0, 1] {
+    var sp = 8 + h
+    for j in 0..np {
+      let (o, _ok) = g.const_int(g.f.arg(x.args, 4 + nl + j))
+      if o >= MAP_ARG {
+        if sp > 15 {
+          return false
+        }
+        let mv = if fleaf[o - MAP_ARG] { "movdqa" } else { "movq" }
+        t.write("${mv} $u${2 + nl + o - MAP_ARG}, %xmm${sp}\npunpcklqdq %xmm${sp}, %xmm${sp}\n")
+        sp += 1
+      } else if o >= MAP_LOAD {
+        if sp > 15 {
+          return false
+        }
+        t.write("movdqu ${LIST_HDR + 16 * h}($u${2 + o - MAP_LOAD},%r9,8), %xmm${sp}\n")
+        sp += 1
+      } else {
+        if sp < 10 + h {
+          return false
+        }
+        t.write("${map_text_x86(o)} %xmm${sp - 1}, %xmm${sp - 2}\n")
+        sp -= 1
+      }
+    }
+    if sp != 9 + h {
+      return false
+    }
+  }
+  t.write("movdqu %xmm8, ${LIST_HDR}($u2,%r9,8)\nmovdqu %xmm9, ${LIST_HDR + 16}($u2,%r9,8)\naddq $4, %r9\ncmpq $u1, %r9\njne 1b\n2:\nmovq $u1, $d0")
+  let d = g.new_vreg(false)
+  var cl = [9]
+  for k in 8..16 {
+    cl.push(FP_BASE + k)
+  }
+  let _i = g.add(Inst{kind: K_PLAIN, text: t.freeze(), defs: [d], us: us, fl: IF_X86 | IF_EARLY, clobbers: cl})
+  g.set(v, [d])
   true
 }
 

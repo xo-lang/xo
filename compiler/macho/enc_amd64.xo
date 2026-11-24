@@ -541,6 +541,10 @@ fn unary_op(s: Str) -> (Int, Int, Int)? {
 /// SSE operations reg <- r/m: (mandatory prefix 0 for none, opcode).
 fn sse_op(s: Str) -> (Int, Int)? {
   match s {
+    // packed doubles: a store loop's Float lanes (decision 0758 stage 4)
+    "addpd" => Some((0x66, 0x58))
+    "mulpd" => Some((0x66, 0x59))
+    "subpd" => Some((0x66, 0x5c))
     "addsd" => Some((0xf2, 0x58))
     "mulsd" => Some((0xf2, 0x59))
     "subsd" => Some((0xf2, 0x5c))
