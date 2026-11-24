@@ -1208,7 +1208,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
