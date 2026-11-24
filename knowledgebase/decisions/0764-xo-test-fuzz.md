@@ -463,6 +463,17 @@ long, with hostile values, and keeps what fails.
   base64fuzz_test.go (327 lines) and base32fuzz_test.go (123 lines)
   are removed, their seed 1 corpora frozen; bxCorpusCurrent, which the
   remaining harnesses share, moves to corpuscurrent_test.go.
+
+  Stage F, crc32 and crc64 (2026-11-24, task #816): a property test in
+  std/crc32_test.xo and in std/crc64_test.xo ports the harnesses'
+  generator (0 to 600 bytes, a fifth 0 to 16, a tenth up to 9,000, from
+  runs, text and 0x00 0xff pairs; a split point, a chunk size, and one
+  case in eight a hostile start) and asks internal/goref/crc32 and
+  internal/goref/crc64 (new) for the checksums and Update from the
+  start; update from a split, from 0 and in chunks is checked against
+  the checksum. Planted bugs (crc32: an IEEE start masked to 31 bits, the three way join unshifted, the last tail byte dropped, the table loop shifting by 7; crc64: an ISO start masked to 32 bits, NVMe summed as ECMA, ECMA's byte loop shifting arithmetically) failed it at cases 1, 2, 4, 1, 1, 1 and 1 of 3,000.
+  crc32fuzz_test.go (240 lines) and crc64fuzz_test.go (223 lines) are
+  removed, their seed 1 corpora frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -516,8 +527,8 @@ counts in its own row above):
 | compressfuzz | 585 | Go ref | Go package compress/flate, compress/gzip, compress/zlib, encoding/binary, hash/adler32, hash/crc32 | F |
 | cookiejarfuzz | 45 | Go ref | oracle program psloracle (scripts/stdcorpus) shrinks to a reference program | G |
 | corpusfuzz | 134 | Go ref | oracle program brotlioracle,charsetoracle,embedoracle,fakenetoracle,htmlparseoracle,htmltokoracle,metricsoracle,migrateoracle,protodescoracle,protoparseoracle,prototextoracle,protowktoracle,psloracle,sqliteoracle,termoracle (scripts/stdcorpus) shrinks to a reference program | G |
-| crc32fuzz | 240 | Go ref | Go package hash/crc32 | F |
-| crc64fuzz | 223 | Go ref | Go package hash/crc64 | F |
+| crc32fuzz | 240 | Go ref | Go package hash/crc32 | F (done) |
+| crc64fuzz | 223 | Go ref | Go package hash/crc64 | F (done) |
 | cronfuzz | 41 | Go ref | oracle program cronoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | csvfuzz | 283 | Go ref | Go package encoding/csv | F (done) |
 | dnsfuzz | 728 | Go ref | Go package encoding/binary, net | H (peer) |

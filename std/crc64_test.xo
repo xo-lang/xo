@@ -1,0 +1,75 @@
+// std/crc64's property test (decision 0764 stage F, task #816; it
+// replaces internal/stdtest/crc64fuzz_test.go, whose seed 1 cases stay in
+// the frozen corpus internal/stdtest/testdata/corpus/crc64fuzz). Each case
+// is random bytes (0 to 600 of them, a fifth 0 to 16, a tenth 600 to
+// 9,000, past std/native's slicing-by-8 words; runs of one byte, text and
+// 0x00 0xff pairs), a split point and a chunk size, each checked with the
+// three polynomials. Go's hash/crc64 (reference internal/goref/crc64,
+// asked by `xo test --fuzz --ref`) answers the checksums (Nvme as
+// MakeTable(0x9a6c9329ac4bc9b5)), and one case in eight also updates from
+// a hostile start. update continued from the checksum of the bytes before
+// the split, from 0, and over the bytes in chunks gives the checksum.
+use std/testing
+
+const CHUNKS: List[Int] = [1, 3, 7, 8, 9, 16, 63, 64, 512, 4096]
+const POLYS: List[(Poly, Str)] = [(Poly.Iso, "iso"), (Poly.Ecma, "ecma"), (Poly.Nvme, "nvme")]
+
+fn c6_data(g: testing.Gen, n: Int) -> Bytes {
+  let text = "the quick brown fox \u{e9} \u{65e5}\u{672c} ".bytes()
+  var b: List[UInt8] = []
+  while b.len() < n {
+    let k = g.int_in(0, 4)
+    if k == 0 {
+      // at least one byte: shrinking replays its draws as 0
+      let c = UInt8(g.int_in(0, 255))
+      for _ in 0..g.int_in(1, 40) {
+        b.push(c)
+      }
+    } else if k == 1 {
+      for c in text[..g.int_in(1, 20)] {
+        b.push(c)
+      }
+    } else if k == 2 {
+      b.push(UInt8(0))
+      b.push(UInt8(255))
+    } else {
+      b.push(UInt8(g.int_in(0, 255)))
+    }
+  }
+  Bytes.from_list(b)[..n]
+}
+
+test "std/crc64 checksums and updates as Go's hash/crc64" for g: testing.Gen {
+  testing.reference("crc64")
+  var n = g.int_in(0, 600)
+  let c = g.int_in(0, 9)
+  if c == 0 {
+    n = g.int_in(600, 9000)
+  } else if c <= 2 {
+    n = g.int_in(0, 16)
+  }
+  let d = c6_data(g, n)
+  let k = g.int_in(0, n)
+  let chunk = g.pick(CHUNKS)
+  let hostile = g.chance(8)
+  let start = g.pick(testing.hostile_ints() + testing.hostile_uints())
+  expect(checksum(d)) == checksum(d, Poly.Iso)
+  expect(update(0, d)) == checksum(d)
+  for (p, name) in POLYS {
+    let sum = checksum(d, p)
+    g.expect(name, d, "${sum}")
+    expect(update(checksum(d[0..k], p), d[k..n], p)) == sum
+    expect(update(0, d, p)) == sum
+    var cc = 0
+    var i = 0
+    while i < n {
+      let e = (i + chunk).min(n)
+      cc = update(cc, d[i..e], p)
+      i = e
+    }
+    expect(cc) == sum
+    if hostile {
+      g.expect("s${name}", "${start}:".bytes() + d, "${update(start, d, p)}")
+    }
+  }
+}

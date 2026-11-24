@@ -1,0 +1,79 @@
+// std/crc32's property test (decision 0764 stage F, task #816; it
+// replaces internal/stdtest/crc32fuzz_test.go, whose seed 1 cases stay in
+// the frozen corpus internal/stdtest/testdata/corpus/crc32fuzz). Each case
+// is random bytes (0 to 600 of them, a fifth 0 to 16, a tenth 600 to
+// 9,000 so Castagnoli's three way paths over 504 and 4,032 bytes run, from
+// runs of one byte, text and 0x00 0xff pairs), a split point and a chunk
+// size. Go's hash/crc32 (reference internal/goref/crc32, asked by `xo test
+// --fuzz --ref`) answers the checksums with Ieee and Castagnoli, and one
+// case in eight also updates from a hostile start (Go's Update from its
+// low 32 bits). update continued from the checksum of the bytes before
+// the split, from 0, and over the bytes in chunks gives the checksum.
+use std/testing
+
+const CHUNKS: List[Int] = [1, 3, 7, 8, 16, 63, 64, 512, 4096]
+
+fn cr_data(g: testing.Gen, n: Int) -> Bytes {
+  let text = "the quick brown fox \u{e9} \u{65e5}\u{672c} ".bytes()
+  var b: List[UInt8] = []
+  while b.len() < n {
+    let k = g.int_in(0, 4)
+    if k == 0 {
+      // at least one byte: shrinking replays its draws as 0
+      let c = UInt8(g.int_in(0, 255))
+      for _ in 0..g.int_in(1, 40) {
+        b.push(c)
+      }
+    } else if k == 1 {
+      for c in text[..g.int_in(1, 20)] {
+        b.push(c)
+      }
+    } else if k == 2 {
+      b.push(UInt8(0))
+      b.push(UInt8(255))
+    } else {
+      b.push(UInt8(g.int_in(0, 255)))
+    }
+  }
+  Bytes.from_list(b)[..n]
+}
+
+test "std/crc32 checksums and updates as Go's hash/crc32" for g: testing.Gen {
+  testing.reference("crc32")
+  var n = g.int_in(0, 600)
+  let c = g.int_in(0, 9)
+  if c == 0 {
+    n = g.int_in(600, 9000)
+  } else if c <= 2 {
+    n = g.int_in(0, 16)
+  }
+  let d = cr_data(g, n)
+  let ieee = checksum(d)
+  let cast = checksum(d, Poly.Castagnoli)
+  g.expect("ieee", d, "${ieee}")
+  g.expect("cast", d, "${cast}")
+  expect(checksum(d, Poly.Ieee)) == ieee
+  let k = g.int_in(0, n)
+  expect(update(checksum(d[0..k]), d[k..n])) == ieee
+  expect(update(checksum(d[0..k], Poly.Castagnoli), d[k..n], Poly.Castagnoli)) == cast
+  expect(update(0, d)) == ieee
+  expect(update(0, d, Poly.Castagnoli)) == cast
+  let chunk = g.pick(CHUNKS)
+  var ci = 0
+  var cc = 0
+  var i = 0
+  while i < n {
+    let e = (i + chunk).min(n)
+    ci = update(ci, d[i..e])
+    cc = update(cc, d[i..e], Poly.Castagnoli)
+    i = e
+  }
+  expect(ci) == ieee
+  expect(cc) == cast
+  if g.chance(8) {
+    let start = g.pick(testing.hostile_ints() + [4294967295, 2147483648, 2147483647])
+    let input = "${start}:".bytes() + d
+    g.expect("sieee", input, "${update(start, d)}")
+    g.expect("scast", input, "${update(start, d, Poly.Castagnoli)}")
+  }
+}
