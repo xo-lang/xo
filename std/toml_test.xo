@@ -5,6 +5,7 @@
 // dates, arrays, tables and arrays of tables, the errors a bad document
 // gives, encode's layout and options, and many tasks decoding at once.
 use std/json
+use std/testing
 
 struct Server {
   host: Str
@@ -360,4 +361,221 @@ test "TOML 1.1: optional seconds, \\e and \\xHH escapes, inline tables over line
   expect(tj("a = {, x = 1}")) == "err: toml: line 1: expected a key, found ','"
   expect(tj("a = {x = 1,,}")) == "err: toml: line 1: expected a key, found ','"
   expect(tj("\u{3bc} = 1").starts_with("err: ")) == true
+}
+
+// The property test below replaces internal/stdtest/tomlfuzz_test.go
+// (decision 0764 stage E, task #816): its document generator, ported,
+// and its invariants (tf_check), which every document holds whatever
+// it is: to_json and decode agree on whether it is TOML, to_json's text
+// is JSON, and a decoded value encodes to a document that decodes to
+// the same value. Its seed 1 documents stay in the frozen corpus
+// internal/stdtest/testdata/corpus/tomlfuzz.
+
+fn tf_keys() -> List[Str] {
+  ["a", "b", "a", "key", "bare-key_1", "\"quoted\"", "\"a\"", "'lit'", "\"\"", "a.b", "a . b", "a.\"b.c\"", "1234", "true", "-"]
+}
+
+fn tf_bad_keys() -> List[Str] {
+  ["a b", "=", "a..b", ".a", "a.", "\u{e9}", "[a]", "#"]
+}
+
+fn tf_values() -> List[Str] {
+  [
+    "\"s\"", "\"\"", "\"a\\nb\"", "\"\\u00e9\"", "\"\\U0001F600\"", "\"tab\\there\"", "'lit\\n'", "\"\"\"multi\nline\"\"\"", "'''raw\n'''", "\"\"\"a\\\n   b\"\"\"",
+    "0", "1", "-1", "+1", "1_000", "0x1F", "0o17", "0b101", "9223372036854775807", "-9223372036854775808",
+    "1.5", "-0.0", "1e10", "6.626e-34", "1_000.5", "inf", "-inf", "nan",
+    "true", "false",
+    "1979-05-27T07:32:00Z", "1979-05-27T00:32:00.999999-07:00", "1979-05-27 07:32:00Z", "1979-05-27T07:32:00",
+    "1979-05-27", "07:32:00", "00:32:00.999999",
+    "[]", "[1, 2, 3]", "[\"a\", 'b']", "[1, \"mixed\"]", "[[1], [2, 3]]", "[\n  1,\n  2,\n]",
+    "{}", "{ x = 1 }", "{ x = 1, y = \"z\" }", "{ a.b = 1 }",
+  ]
+}
+
+fn tf_bad_values() -> List[Str] {
+  [
+    "\"open", "\"\\x\"", "\"\\uD800\"", "01", "1__0", "_1", "1_", "0x", "1.", ".5", "1e", "+0x1", "9223372036854775808",
+    "1979-13-27", "1979-05-27T25:00:00", "07:32", "tru", "[1,,2]", "[1 2]", "{ x = 1, }", "{ x = 1\n}", "",
+    "'''open", "\"\"\"open", "nan1", "infinity",
+  ]
+}
+
+/// One of bad one time in n, else one of good.
+fn tf_mix(g: testing.Gen, good: List[Str], bad: List[Str], n: Int) -> Str {
+  if g.chance(n) {
+    return g.pick(bad)
+  }
+  g.pick(good)
+}
+
+/// A document of 1 to 8 lines: key/value pairs, table headers, array of
+/// tables headers, comments and blank lines, and hostile values (digit
+/// and hex runs past Int, Int's edges, arrays nested up to 10^4 deep).
+fn tf_doc(g: testing.Gen) -> Str {
+  var out = ""
+  let n = g.int_in(1, 8)
+  var i = 0
+  while i < n {
+    let k = g.int_in(0, 10)
+    if k == 0 {
+      out = out + "[" + tf_mix(g, tf_keys(), tf_bad_keys(), 15) + "]"
+    } else if k == 1 {
+      out = out + "[[" + tf_mix(g, tf_keys(), tf_bad_keys(), 15) + "]]"
+    } else if k == 2 {
+      out = out + g.pick(["# comment", "", "  # x = 1", "\t"])
+    } else if k == 3 {
+      let h = g.int_in(0, 19)
+      if h < 9 {
+        out = out + "n = " + g.pick(testing.hostile_digits())
+      } else if h < 18 {
+        out = out + "n = 0x" + g.pick(testing.hostile_hex())
+      } else {
+        var d = g.pick(testing.hostile_depths())
+        if d > 10000 {
+          d = 10000
+        }
+        out = out + "n = " + testing.hostile_nest("[", "]", d)
+      }
+    } else {
+      let sp = [" ", " ", "", "\t"]
+      out = out + tf_mix(g, tf_keys(), tf_bad_keys(), 15) + g.pick(sp) + "=" + g.pick(sp) + tf_mix(g, tf_values(), tf_bad_values(), 12)
+      if g.chance(8) {
+        out = out + " # trailing"
+      }
+    }
+    out = out + g.pick(["\n", "\n", "\r\n"])
+    i += 1
+  }
+  out
+}
+
+/// A document from tf_doc, one time in ten cut short and one in ten with
+/// a byte changed; one that stops being UTF-8 is drawn again.
+fn tf_case(g: testing.Gen) -> Str {
+  while true {
+    let raw = tf_doc(g).bytes()
+    let m = g.int_in(0, 9)
+    var b = raw
+    if m == 0 {
+      b = raw[..g.int_in(0, raw.len())]
+    } else if m == 1 && raw.len() > 0 {
+      let mutate = "=[]{}\"'.#,\n 0_-:".bytes()
+      let j = g.int_in(0, mutate.len() - 1)
+      var w = raw.clone().into_builder()
+      w.put(g.int_in(0, raw.len() - 1), mutate[j..j + 1])
+      b = w.freeze()
+    }
+    match b.to_str() {
+      Some(s) => return s
+      None => {}
+    }
+  }
+  ""
+}
+
+/// "" when text holds the invariants, else what broke.
+fn tf_check(text: Str) -> Str {
+  let j = to_json(text)
+  let d = decode[Map[Str, json.Value]](text)
+  // decode follows json.decode's rules, so a document nested 10^4 deep
+  // is TOML that decode refuses (Go's encoding/json depth; task #352)
+  let deep = match d {
+    Ok(_) => false
+    Err(e) => e.display().contains("exceeded max depth")
+  }
+  if j.is_ok() && deep {
+    return ""
+  }
+  if j.is_ok() != d.is_ok() {
+    return "to_json ok ${j.is_ok()} but decode ok ${d.is_ok()}"
+  }
+  match j {
+    Ok(s) => {
+      if json.parse_value(s).is_err() {
+        return "to_json wrote text that is not JSON: " + s
+      }
+    }
+    Err(_) => return ""
+  }
+  match d {
+    Ok(v) => {
+      let first = tf_r(json.to_value(v))
+      match encode(v) {
+        Ok(doc) => match decode[Map[Str, json.Value]](doc) {
+          Ok(v2) => {
+            let second = tf_r(json.to_value(v2))
+            if second != first {
+              return "round trip changed " + first + " to " + second + " through " + doc
+            }
+          }
+          Err(e) => return "encode wrote a document decode refuses: " + e.display() + " in " + doc
+        }
+        Err(e) => return "encode failed: " + e.display()
+      }
+    }
+    Err(_) => {}
+  }
+  ""
+}
+
+/// v as a canonical line: a table's keys sorted, a whole Num as an Int,
+/// a string's seconds fraction without trailing zeros.
+fn tf_r(v: json.Value) -> Str {
+  match v {
+    json.Value.Null => "null"
+    json.Value.Bool(b) => if b { "t" } else { "f" }
+    json.Value.Int(n) => "n${n}"
+    json.Value.Num(f) => {
+      if f == f.floor() && f.abs() < 9.2e18 {
+        return "n${Int(f)}"
+      }
+      "f${f.to_bits()}"
+    }
+    json.Value.Str(s) => "s${tf_frac(s).bytes().to_hex()}"
+    json.Value.List(items) => {
+      var parts: List[Str] = []
+      for x in items {
+        parts.push(tf_r(x))
+      }
+      "[" + parts.join(",") + "]"
+    }
+    json.Value.Object(fields) => {
+      var parts: List[Str] = []
+      for (k, x) in fields {
+        parts.push("${k.bytes().to_hex()}:${tf_r(x)}")
+      }
+      "{" + parts.sort().join(",") + "}"
+    }
+    _ => "other"
+  }
+}
+
+/// s with the trailing zeros of a seconds fraction dropped (".600" is
+/// ".6", ".000" nothing).
+fn tf_frac(s: Str) -> Str {
+  let b = s.bytes()
+  var i = 3
+  while i < b.len() && !(b[i] == 46 && b[i - 3] == 58) {
+    i += 1
+  }
+  if i >= b.len() {
+    return s
+  }
+  var j = i + 1
+  while j < b.len() && b[j] >= 48 && b[j] <= 57 {
+    j += 1
+  }
+  var k = j
+  while k > i + 1 && b[k - 1] == 48 {
+    k -= 1
+  }
+  if k == i + 1 {
+    k = i
+  }
+  s[..k] + s[j..]
+}
+
+test "every document holds to_json's, decode's and encode's invariants: they agree on what is TOML, to_json writes JSON, encode round trips" for g: testing.Gen {
+  let doc = tf_case(g)
+  expect(tf_check(doc)) == ""
 }

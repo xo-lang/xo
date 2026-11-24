@@ -378,6 +378,20 @@ long, with hostile values, and keeps what fails.
   settled, delivery-failed read as undeliverable-here, a close counted,
   a dead letter's description lost, a deferred message delivered)
   failed it at cases 1, 29, 6, 3, 1, 7 and 2.
+
+  Stage E, toml (2026-11-24, task #816): the toml-test suite's 539
+  documents stay as the frozen corpus tomltest (the suite is data, no
+  program reads it now), and std/toml_test.xo's property test is the
+  harness's document generator (keys, values, headers, comments and
+  hostile numbers and nesting, one in ten cut, one in ten with a byte
+  changed) ported, checked by its invariants (tf_check): to_json and
+  decode agree on what is TOML, to_json writes JSON, encode round
+  trips. tomlfuzz_test.go (510 lines) is removed and its seed 1
+  corpus frozen. Planted bugs in std/native/toml.xo (to_json's strings
+  unescaped, encode's literal strings taking a newline, encode's \n
+  written as \r, a small float's digits shifted, a dotted key written
+  bare, decode ignoring a syntax error) failed it at cases 3, 8, 8,
+  41, 3 and 1.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -421,7 +435,7 @@ counts in its own row above):
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
 | tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E (done) |
 | uniclassfuzz | 300 | Xo | Unicode tables already in std | E (done) |
-| tomlfuzz | 510 | data | the official toml-test suite is data: its cases become corpus files, no Go program | E |
+| tomlfuzz | 510 | data | the official toml-test suite is data: its cases become corpus files, no Go program | E (done) |
 | adler32fuzz | 230 | Go ref | Go package encoding, encoding/binary, hash/adler32 | D (proof) |
 | amqpfuzz | 155 | Go ref | oracle program amqporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | archivefuzz | 581 | Go ref | Go package archive/tar, archive/zip, compress/gzip, encoding/binary | F |

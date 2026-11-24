@@ -6353,8 +6353,9 @@ fn load(fs: Fs) -> Config ! Error uses fs.read {
   go-toml. Defining a key or a table twice, adding
   to an inline table, and mixing a table with an array of tables are
   errors with their line. Conformance: toml-test v1.5.0's TOML 1.1.0
-  documents (internal/stdtest/testdata/toml-test) and an invariant fuzz
-  run on every backend (internal/stdtest/tomlfuzz_test.go).
+  documents (internal/stdtest/testdata/toml-test, frozen in
+  internal/stdtest/testdata/corpus/tomltest) and an invariant property
+  test run on every backend (std/toml_test.xo).
 - `to_json` gives the JSON text, for code that wants to read a document
   without a struct (`json.decode[Map[Str, ...]]`) or print it.
 - `encode(v)` writes a document in the layout of
