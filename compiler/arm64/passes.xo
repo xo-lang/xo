@@ -120,6 +120,10 @@ pub fn passes() -> List[Str] {
     "slp_carry",
     "hoist_consts",
     "hoist_invariants",
+    // vecloop.xo (decision 0758 stages 3 and 4): a NEON or SSE2 loop in
+    // front of a planned reduction or store loop; on by default since its
+    // --ab and the full suites (2026-11-24)
+    "vec_loops",
     // version.xo (decision 0758 stage 1): a loop copied under a length
     // test so an index loses its bounds check; on by default since its
     // host 1 --ab and the full suites (2026-11-24)
@@ -171,10 +175,6 @@ pub fn passes() -> List[Str] {
     // accumulators, so their checked adds lose the overflow test; off
     // unless XO_PASSES=+acc_range
     "acc_range",
-    // vecloop.xo (decision 0758 stage 3): a NEON loop in front of a
-    // planned List[Int] reduction; off unless XO_PASSES=+vec_loops until
-    // its --ab and the full suites
-    "vec_loops",
     // x86emit.xo (decision 0579, an experiment): loop heads aligned to 16
     // or 32 bytes, 32 at innermost heads only (32i), or 32 with at most 10
     // bytes of padding (32c); off unless named in XO_PASSES with a `+`

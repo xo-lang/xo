@@ -7,7 +7,6 @@
 // (internal/arm64 TestLoopVecSameOutput). Run with the argument
 // "overflow", it sums from near Int.MAX until the checked add faults:
 // the exit and what it printed first are the same with the pass off.
-// passes: +vec_loops
 
 fn sum_bytes(bs: Bytes, a: Int, b: Int, s0: Int) -> Int {
   // arm64: "uaddlp v[0-9]+\.8h, v[0-9]+\.16b\n"

@@ -16,7 +16,7 @@ import (
 // stage 3, task #713) print every List[Int] reduction (wrapping_add, xor
 // over every range of lists of length 0 to 37, and, or, min, max) and
 // every Bytes one (a checked sum and xor over every range of Bytes of
-// length 0 to 99, and, or, min, max) the same with XO_PASSES=+vec_loops
+// length 0 to 99, and, or, min, max) the same with vec_loops (on by default)
 // as without it, and the pass changes the program (its loops got vector
 // loops). loopvecb run with "overflow" sums near Int.MAX until the
 // checked add faults: the exit and stdout match too (the vector loop's
@@ -86,13 +86,14 @@ func TestLoopVecSameOutput(t *testing.T) {
 				}
 				return 0, string(out)
 			}
-			offBin, off := build()
-			onBin, on := build("XO_PASSES=+vec_loops")
+			// the pass is on by default (2026-11-24): off is asked for
+			offBin, off := build("XO_PASSES=-vec_loops")
+			onBin, on := build()
 			for _, a := range c.args {
 				offCode, offOut := run(off, a)
 				onCode, onOut := run(on, a)
 				if onCode != offCode || onOut != offOut {
-					t.Errorf("args %v: with XO_PASSES=+vec_loops exit %d printed\n%s\nwithout it exit %d\n%s", a, onCode, onOut, offCode, offOut)
+					t.Errorf("args %v: with vec_loops (the default) exit %d printed\n%s\nwithout it exit %d\n%s", a, onCode, onOut, offCode, offOut)
 				}
 				if a == nil && offCode != 0 {
 					t.Errorf("exit %d without args", offCode)
@@ -102,7 +103,7 @@ func TestLoopVecSameOutput(t *testing.T) {
 				}
 			}
 			if bytes.Equal(onBin, offBin) {
-				t.Errorf("XO_PASSES=+vec_loops left the program unchanged: no loop got a vector loop")
+				t.Errorf("vec_loops left the program unchanged: no loop got a vector loop")
 			}
 		})
 	}

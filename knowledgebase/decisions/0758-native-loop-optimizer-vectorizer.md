@@ -294,6 +294,20 @@ Costs and how they are held:
   to 0.475); sum_bytes, off (b0d929058) against on (1d53828c3): cpu_ms
   334.8 to 17.21, B/A 0.051 (0.049 to 0.054), wall_ms 337.0 to 19.93.
 
+- `vec_loops` on by default, 2026-11-24 (Xo Lang 1, task #713): the
+  NEON (stage 3) and SSE2 (stage 4) vector loops no longer need
+  `XO_PASSES=+vec_loops`; `XO_PASSES=-vec_loops` turns them off. The
+  self build `--ab` on a linux/arm64 offload host, 12 CPUs (ab-host
+  vec-self2, 8 rounds, stage 2 compilers, A 2845c5552c with it off, B
+  77f7670316 with it on): wall_ms 34402 to 34555, B/A 1.004 (0.993 to
+  1.018), cpu_ms B/A 1.004 (0.990 to 1.016), max_rss 1.002, inside the
+  2% bar (the run's "loaded" warning is the self build's own threads).
+  The kernels' own `--ab` rows are in the stage 3 and 4 entries above.
+  The arm64 suite ran with it on in the push's gate;
+  TestLoopVecSameOutput now compares the default against
+  `XO_PASSES=-vec_loops`, and test/codegen's loopvec, loopvecb and
+  loopstore patterns run with the default passes.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

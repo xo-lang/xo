@@ -27,7 +27,7 @@ fn (var g: G) function(fi: Int) {
   g.dbound_vals = {}
   // decision 0758 stage 3: vector loops in front of planned loops
   // (vecloop.xo), on the SSA before it is read
-  if g.m.passes_on.contains("vec_loops") {
+  if pass_on(g.m, "vec_loops") {
     var vf = g.bodies.get(fi) ?? g.m.funcs[fi]
     if vec_loops(vf, g.m.types, g.x86) {
       g.bodies[fi] = vf

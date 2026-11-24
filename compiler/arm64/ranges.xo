@@ -496,6 +496,34 @@ fn (var g: G) range_of(v: Int) -> (Interval, Bool) {
         // bytes in memory (decision 0184): an address space of 2^48
         "Str.len" => (Interval{lo: 0, hi: MAX_STR_LEN}, true)
         "bytes.index" => (Interval{lo: 0, hi: 255}, true)
+        // a vector loop's end (vecloop.xo: start plus its trips, never
+        // past the bound; start itself when it runs none) and a Bytes
+        // sum's vector part (init plus at most 255 a byte of [start, vi)):
+        // the scalar loop behind them keeps the induction bounds of
+        // decision 0577 (accrange's byte_sum had its `b.vs` back with
+        // vec_loops on, 2026-11-24)
+        "rt.vloop_iv" | "rt.vloop_ivb" => {
+          let (st, ok1) = g.range_get(g.f.arg(x.args, 0))
+          let (bd, ok2) = g.range_get(g.f.arg(x.args, 1))
+          if ok1 && ok2 {
+            (Interval{lo: st.lo, hi: imax(st.hi, bd.hi)}, true)
+          } else {
+            none
+          }
+        }
+        "rt.vloop_b_add" => {
+          let (st, ok1) = g.range_get(g.f.arg(x.args, 0))
+          let (vi, ok2) = g.range_get(g.f.arg(x.args, 1))
+          let (init, ok3) = g.range_get(g.f.arg(x.args, 3))
+          if ok1 && ok2 && ok3 && st.lo >= 0 && vi.hi >= st.lo {
+            match (vi.hi - st.lo).checked_mul(255) {
+              Some(m) => (Interval{lo: init.lo, hi: sat_add(init.hi, m)}, true)
+              None => none
+            }
+          } else {
+            none
+          }
+        }
         // a 1, 2 or 4 byte load zero-extends (ldrb, ldrh, ldr w; calls.xo):
         // raw.byte_at's digit tests and sums were checked for overflow a
         // byte at a time (2026-10-30: text.parse_duration's fraction
