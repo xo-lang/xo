@@ -2561,6 +2561,19 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   start the run (scripts/lead/heavy_predict_test.sh). A one-off script
   has no history, so its first long runs still raise wrong-class.
   Last verified: 2026-11-24.
+  offload.sh asks xw about each lease by its name (OFF_NAME or the
+  script's) before heavyd queues it (task #918 part 2, 2026-11-24: 56 of
+  200 lease waits over 30 min in 7 days were behind leases over an hour,
+  22 of them only ran to rc 124): `xw builds --predict NAME --lease`
+  takes heavyd's newest 10 ended leases of that name in 14 days. A median
+  over 60 min at 3 runs or more asks heavyd for `-plong`, and heavyd runs
+  one such lease per lane at a time, so the lane's other slots stay for
+  short leases. A name whose newest 3 leases all ended rc 124 is "not run
+  (exit 2)" with the median and the shape; split the work, or set
+  OFF_MAX_MIN above that median to run it anyway. Names with a commit in
+  them (ctier legs) have no history of their own
+  (scripts/lead/offload_plong_test.sh, heavyd TestLaneDecidePredictedLong).
+  Last verified: 2026-11-24.
   heavy.sh exit 65 means "not queued: a stale xo" (2026-11-07: a stale
   control run waited for a gate slot, then failed in 0.26 s; owner,
   2026-11-08), decided in about a second by `go run ./scripts/xoclicheck
