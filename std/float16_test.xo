@@ -2,6 +2,8 @@
 // 0755): the bits against values worked by hand from IEEE 754 binary16
 // and from bfloat16's definition (the high 16 bits of a binary32).
 
+use std/testing
+
 test "binary16 bits of exact values, the ends of the range and ties" {
   expect(Int(half_bits(0.0))) == 0
   expect(Int(half_bits(1.0))) == 0x3c00
@@ -88,4 +90,157 @@ test "bf16_bits rounds as narrow does, ties and carries included" {
   for v in [1.0 + 1.0 / 256.0, 1.0 + 3.0 / 256.0, 3.3895313892515355e38, 1.1754943508222875e-38, -2.5e-30] {
     expect(Int(bf16_bits(v))) == narrow(v, 7, 127)
   }
+}
+
+// The rounding, as a property test (decision 0764 stage E; was
+// internal/stdtest TestFloat16Fuzz). The model is IEEE 754's round to
+// nearest, ties to even, read off the values: a format's finite
+// non-negative values rise with their bits, so a Float's nearest is found
+// by a binary search over the bits, each value built from its fields by
+// ldexp (half) or as the binary32 of the bits shifted up (bfloat16), with
+// the step past the largest (2^16, 2^128) standing for the infinity. A
+// NaN keeps its sign, becomes quiet and keeps its top payload bits (the
+// module's doc).
+
+/// (the infinity's bits, the step past the largest value, mantissa bits)
+fn f16m_fmt(bf: Bool) -> (Int, Float, Int) {
+  if bf { (0x7f80, 1.0.ldexp(128), 7) } else { (0x7c00, 65536.0, 10) }
+}
+
+fn f16m_half(b: Int) -> Float32 {
+  let sign = b >> 15
+  let exp = (b >> 10) & 31
+  let frac = b & 1023
+  if exp == 31 && frac != 0 {
+    return Float32.from_bits(UInt32((255 << 23) | (frac << 13) | (1 << 22) | (sign << 31)))
+  }
+  let v = if exp == 31 { Float.inf } else if exp == 0 { Float(frac).ldexp(-24) } else { Float(1024 + frac).ldexp(exp - 25) }
+  Float32(if sign == 1 { -v } else { v })
+}
+
+fn f16m_bf(b: Int) -> Float32 { Float32.from_bits(UInt32(b << 16)) }
+
+/// The value of the format's non-negative bits b (b up to the infinity's).
+fn f16m_val(bf: Bool, b: Int) -> Float {
+  let (inf, step, _) = f16m_fmt(bf)
+  if b >= inf {
+    return step
+  }
+  Float(if bf { f16m_bf(b) } else { f16m_half(b) })
+}
+
+fn f16m_narrow(bf: Bool, x: Float) -> Int {
+  let (inf, _, mb) = f16m_fmt(bf)
+  let xb = x.to_bits()
+  let sign = if xb < 0 { 0x8000 } else { 0 }
+  if x.is_nan() {
+    return sign | inf | (1 << (mb - 1)) | ((xb & ((1 << 52) - 1)) >> (52 - mb))
+  }
+  let a = x.abs()
+  if a > f16m_val(bf, inf) {
+    return sign | inf
+  }
+  // the first bits whose value is at least a
+  var lo = 0
+  var hi = inf
+  while lo < hi {
+    let m = (lo + hi) / 2
+    if f16m_val(bf, m) >= a {
+      hi = m
+    } else {
+      lo = m + 1
+    }
+  }
+  let i = lo
+  if f16m_val(bf, i) == a || i == 0 {
+    return sign | i
+  }
+  let below = f16m_val(bf, i - 1)
+  let mid = below + (f16m_val(bf, i) - below) / 2.0
+  if a < mid || (a == mid && (i - 1) & 1 == 0) { sign | (i - 1) } else { sign | i }
+}
+
+fn f16m_pick_float(g: testing.Gen) -> Float {
+  let bf = g.bool()
+  let (inf, _, _) = f16m_fmt(bf)
+  let sign = if g.bool() { -1.0 } else { 1.0 }
+  let k = g.int_in(0, 9)
+  if k == 0 {
+    return sign * f16m_val(bf, g.int_in(0, inf - 1))
+  }
+  if k == 1 || k == 2 {
+    let i = g.int_in(1, inf)
+    let below = f16m_val(bf, i - 1)
+    let mid = below + (f16m_val(bf, i) - below) / 2.0
+    let j = g.int_in(0, 2)
+    return sign * (if j == 0 { mid } else if j == 1 { mid.next_after(0.0) } else { mid.next_after(Float.inf) })
+  }
+  if k == 3 {
+    // the overflow edges and the smallest subnormals' halves
+    return sign * g.pick([65504.0, 65519.99, 65520.0, 65520.01, 65536.0, 1.0.ldexp(-25), 1.0.ldexp(-24), 3.0.ldexp(-26), 1.0.ldexp(-26), Float(Float32.max), 511.0.ldexp(119), 1.0.ldexp(-133), 1.0.ldexp(-134), 3.0.ldexp(-135), Float.max])
+  }
+  if k == 4 {
+    // a Float subnormal, or a value far below either format
+    return sign * Float.from_bits((g.int() & ((1 << 52) - 1)) >> g.int_in(0, 51))
+  }
+  if k == 5 {
+    // a NaN with a payload
+    return Float.from_bits(0x7ff0000000000000 | (g.int() & ((1 << 52) - 1)) | 1 | (if g.bool() { Int.min } else { 0 }))
+  }
+  if k == 6 {
+    return Float.from_bits(g.pick(if g.bool() { testing.hostile_uints() } else { testing.hostile_ints() }))
+  }
+  if k == 7 {
+    return sign * Float.inf
+  }
+  // random bits with an exponent near the formats' ranges
+  sign * Float.from_bits(((1023 - 30 + g.int_in(0, 169)) << 52) | (g.int() & ((1 << 52) - 1)))
+}
+
+fn f16m_pattern(g: testing.Gen) -> Int {
+  if g.chance(4) {
+    return g.pick([0, 0x8000, 1, 0x3ff, 0x400, 0x7bff, 0x7c00, 0x7c01, 0x7dff, 0x7e00, 0x7fff, 0xfc00, 0xffff, 0x7f7f, 0x7f80, 0x7f81, 0xff80, 0x0080, 0x007f])
+  }
+  g.int_in(0, 65535)
+}
+
+// f's bits with a NaN's quiet bit set: a Float32 stored in a List comes
+// back quiet (decision 0767), so the lists are compared up to it.
+fn f16m_quiet(f: Float32) -> Int {
+  let b = Int(f.to_bits())
+  if (b >> 23) & 255 == 255 && b & 8388607 != 0 { b | 4194304 } else { b }
+}
+
+test "std/float16 narrows a Float once to the nearest, ties to even, and widens exactly" for g: testing.Gen {
+  let x = f16m_pick_float(g)
+  let p = f16m_pattern(g)
+  let got = "half ${half_bits(x)} bf16 ${bf16_bits(x)}; ${p}: ${half_value(UInt16(p)).to_bits()} ${bf16_value(UInt16(p)).to_bits()}"
+  let want = "half ${f16m_narrow(false, x)} bf16 ${f16m_narrow(true, x)}; ${p}: ${f16m_half(p).to_bits()} ${f16m_bf(p).to_bits()}"
+  expect("${x} (bits ${x.to_bits()}): ${got}") == "${x} (bits ${x.to_bits()}): ${want}"
+}
+
+test "std/float16's lists give what its scalars give" for g: testing.Gen {
+  var xs: List[Float32] = []
+  var ps: List[UInt16] = []
+  for _ in 0..g.int_in(0, 12) {
+    xs.push(Float32(f16m_pick_float(g)))
+    ps.push(UInt16(f16m_pattern(g)))
+  }
+  let hl = half_list(xs)
+  let bl = bf16_list(xs)
+  let hv = half_values(ps)
+  let bv = bf16_values(ps)
+  var got: List[Int] = []
+  var want: List[Int] = []
+  for i in 0..xs.len() {
+    got.push(Int(hl[i]))
+    got.push(Int(bl[i]))
+    got.push(f16m_quiet(hv[i]))
+    got.push(f16m_quiet(bv[i]))
+    want.push(Int(half_bits(Float(xs[i]))))
+    want.push(Int(bf16_bits(Float(xs[i]))))
+    want.push(f16m_quiet(half_value(ps[i])))
+    want.push(f16m_quiet(bf16_value(ps[i])))
+  }
+  expect("${xs.debug()} ${ps.debug()}: ${got.debug()}") == "${xs.debug()} ${ps.debug()}: ${want.debug()}"
 }

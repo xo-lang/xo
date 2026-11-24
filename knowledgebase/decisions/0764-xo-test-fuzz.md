@@ -288,6 +288,13 @@ long, with hostile values, and keeps what fails.
   uniclassfuzz_test.go (300 lines) is removed and its corpus frozen.
   Three planted model bugs (spaces kept in a name, the sign ignored, no
   fold table) failed it at cases 106, 643 and 188.
+
+  Stage E, float16 (2026-11-24, task #816): std/float16_test.xo narrows
+  a Float against an Xo model of round to nearest, ties to even (a binary
+  search over a format's bits, a NaN quiet with its top payload bits) and
+  widens a 16 bit pattern by its fields; float16fuzz_test.go (352 lines)
+  is removed and its corpus frozen. Planted model bugs (ties to odd, a NaN
+  not made quiet, a half subnormal's scale) failed it at cases 28, 8 and 6.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -318,7 +325,7 @@ counts in its own row above):
 | clifuzz | 292 | Xo | parse invariants and a model | E (done) |
 | debugfuzz | 123 | Xo | the documented profile routing rules | E (done) |
 | dequefuzz | 240 | Xo | a List model | D (proof) |
-| float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | E |
+| float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | EE (done) |
 | gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |
 | logfuzz | 329 | Xo | records read back with std/json | E |
 | pathfuzz | 179 | Xo | a model of the documented rules | E (done) |

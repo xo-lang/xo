@@ -126,7 +126,7 @@ var harnesses = map[string][]harness{
 	"gguf":         {{"TestGgufFuzz", "XO_GGUFFUZZ"}},
 	"safetensors":  {{"TestSafetensorsFuzz", "XO_SAFETENSORSFUZZ"}},
 	"region":       {{"std/region_test.xo", ""}},
-	"float16":      {{"TestFloat16Fuzz", "XO_FLOAT16FUZZ"}},
+	"float16":      {{"std/float16_test.xo", ""}},
 	"gif":          {{"TestGifFuzz", "XO_GIFFUZZ"}},
 	"binary":       {{"TestBinaryFuzz", "XO_BINARYFUZZ"}},
 	"path":         {{"std/path_test.xo", ""}},
