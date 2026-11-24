@@ -82,7 +82,7 @@ func (h harness) module() string {
 var harnesses = map[string][]harness{
 	"compress":     {{"TestCompressFuzz", "XO_COMPRESSFUZZ"}, {"TestLzwFuzz", "XO_LZWFUZZ"}},
 	"crypto":       {{"TestRsaFuzz", "XO_RSAFUZZ"}},
-	"hpke":         {{"TestHpkeFuzz", "XO_HPKEFUZZ"}},
+	"hpke":         {{"std/hpke_test.xo", ""}},
 	"httpproxy":    {{"TestHttpproxyFuzz", "XO_HTTPPROXYFUZZ"}},
 	"mail":         {{"TestMailFuzz", "XO_MAILFUZZ"}},
 	"mime":         {{"TestMimeFuzz", "XO_MIMEFUZZ"}},

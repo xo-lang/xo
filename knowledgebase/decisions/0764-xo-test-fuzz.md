@@ -539,6 +539,16 @@ long, with hostile values, and keeps what fails.
   internal/goref/jpeg (new) for Encode's bytes or error text. Planted bugs (the zero run limit, the 0xff stuffing, the quality clamp, the rounding of a negative coefficient, the Cb clamp, the 4:2:0 average) failed it at cases 37, 2, 2, 2, 89 and 2 of 3,000; the Cb clamp passed until the tile images were added.
   jpegencfuzz_test.go (205 lines) is removed; its corpus
   testdata/corpus/jpegenc is stdcorpus's and stays as it is.
+
+  Stage F, hpke (2026-11-24, task #816): std/hpke_test.xo (new) ports
+  the harness's cases (every KEM, KDF and AEAD identifier, the key pair
+  from drawn IKM, the encapsulated key, a ciphertext, the info or the
+  additional data changed, or the messages swapped; export lengths at
+  either side of the HKDF limits; a changed public key), with std/hpke's
+  Sender on a seeded Rand in place of Go's (testing/cryptotest needs a
+  Go test), and asks internal/goref/hpke (new) for Go's NewRecipient,
+  both Opens, Export and NewPublicKey. Planted bugs (the nonce's sequence shift, the HKDF length limit one over, the one stage key schedule's info length, the ChaCha20 error text taken for AES-128, a long hybrid public key accepted, the info hash cut) failed it at cases 13, 8, 13, 4, 10 and 4 of 3,000.
+  hpkefuzz_test.go (249 lines) is removed; it had no corpus.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -603,7 +613,7 @@ counts in its own row above):
 | grpchealthfuzz | 45 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | grpcreflectfuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | heapfuzz | 298 | Go ref | Go package container/heap | F (done) |
-| hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F |
+| hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F (done) |
 | htmlfuzz | 224 | Go ref | Go package html | F (done) |
 | htmlentfuzz | 275 | Go ref | Go package html | F (done) |
 | httpheadfuzz | 257 | Go ref | Go package net/http | F |
