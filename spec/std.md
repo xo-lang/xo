@@ -6638,7 +6638,9 @@ pub fn qp_decode(data: Bytes) -> Bytes ! MimeErr              // Go's quotedprin
   errors (`mime: invalid RFC 2047 encoded-word`, `illegal base64 data at
   input byte N`, `mime: invalid hex byte 0x..`, `mime: unhandled charset
   "x"`). `decode_header` drops white space between two encoded words and
-  keeps a word that does not decode as written. `decode_word_with` and
+  keeps a word that does not decode as written; adjacent UTF-8 words'
+  bytes join before they become text, as Go's buffer does, so a sequence
+  split across two words decodes. `decode_word_with` and
   `decode_header_with` are the same with Go's `CharsetReader`: a word in
   another charset goes to `reader` with the charset in lower case and
   the word's bytes, and its text or error is the result (std/charset's
@@ -6654,7 +6656,8 @@ pub fn qp_decode(data: Bytes) -> Bytes ! MimeErr              // Go's quotedprin
   name given twice with different values `mime: duplicate parameter
   name`. Go also returns the media type with the first error; Xo returns
   the error alone. A value that decodes to bytes that are not UTF-8 is
-  dropped.
+  dropped (an RFC 2231 continued value whole: its sections' bytes join
+  first, as Go's).
 - `format_media_type` is `mime.FormatMediaType`: lower cased type and
   names, parameters sorted by name, a value written as a token, quoted
   (`\"` and `\\` escaped), or RFC 2231 encoded when it holds a control or

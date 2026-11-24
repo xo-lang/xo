@@ -1,5 +1,22 @@
 # std/mime changes
 
+## 2026-11-24: fix: split UTF-8 sequences join, and a continued value that is not UTF-8 is dropped (b85)
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, bug b85 (task #871)
+- Go reference: mime WordDecoder.DecodeHeader and ParseMediaType's continuation buffer (Go 1.26)
+- Change: `decode_header` writes a UTF-8 word's bytes as they are and makes text of the whole result once; `parse_media_type` joins an RFC 2231 value's sections as bytes, then drops the value if they are not UTF-8
+- Test: std/mime_test.xo "a UTF-8 sequence split across encoded words or RFC 2231 sections joins, and a value that is not UTF-8 is dropped whole (b85)" (fails before, passes after); std/testing's mime property test against Go passes, 3,000 cases
+- Shipped in: not yet released
+
+`=?utf-8?q?=C3?= =?utf-8?q?=A9?=` decoded to two U+FFFD (each word
+was made text alone); it is now "é", as Go's. `title*0*=utf-8''%CA9`
+kept `title` with the bad section left out (empty, or "x" with a
+`title*1=x`); the whole value is now dropped, as the single section
+form `title*=` already was, and as spec std.md says. A sequence split
+across sections (`%C3` then `%A9`) now joins.
+
 ## 2026-11-24: fix: format_media_type is linear in its parameters (b81)
 
 - Kind: fix

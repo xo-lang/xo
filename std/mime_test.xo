@@ -1554,3 +1554,23 @@ test "format_media_type of 160,000 parameters takes linear time, in order (b81)"
   }
   expect(format_media_type("text/plain", few)) == "text/plain; a1=\"x y\"; a=\"x y\"; b=\"x y\"; c=\"x y\""
 }
+
+test "a UTF-8 sequence split across encoded words or RFC 2231 sections joins, and a value that is not UTF-8 is dropped whole (b85)" {
+  // Go 1.26 WordDecoder.DecodeHeader joins adjacent words' bytes
+  expect(decode_header("=?utf-8?q?=C3?= =?utf-8?q?=A9?=") ?? _e => "error") == "é"
+  expect(decode_header("=?UTF-8?b?w6k=?=") ?? _e => "error") == "é"
+  expect(decode_header("a =?utf-8?q?=E2=82?=\t=?utf-8?q?=AC?= b") ?? _e => "error") == "a € b"
+  // a lone byte that is not UTF-8 is one U+FFFD, as before
+  expect(decode_header("=?utf-8?q?=C3?= x") ?? _e => "error") == "\u{FFFD} x"
+  expect(decode_header("=?utf-8?q?=C3?= =?iso-8859-1?q?=E9?=") ?? _e => "error") == "\u{FFFD}é"
+  // RFC 2231: Go keeps "\\xca9" and "\\xca9x", which no Str holds: the
+  // value is dropped, as title*= is (spec std.md, mime)
+  for s in ["text/plain; title*0*=utf-8''%CA9", "text/plain; title*=utf-8''%CA9", "text/plain; title*0*=utf-8''%CA9; title*1=x"] {
+    let m = parse_media_type(s) ?? _e => MediaType{kind: "error", params: {}}
+    expect("${m.kind} ${m.params.len()}") == "text/plain 0"
+  }
+  let m = parse_media_type("text/plain; title*0*=utf-8''%C3; title*1*=%A9; name*0=a; name*1*=%ZZ; name*2=b") ?? _e => MediaType{kind: "error", params: {}}
+  expect(m.params.get("title") ?? "none") == "é"
+  // a bad escape adds nothing, as Go's
+  expect(m.params.get("name") ?? "none") == "ab"
+}

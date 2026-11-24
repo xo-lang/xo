@@ -89,14 +89,18 @@ pub fn parse_media_type(v: Str) -> MediaType ! MimeErr {
       }
       continue
     }
-    var buf = StrBuilder.new()
+    // the sections' bytes joined, as Go's buffer (a bad escape or charset
+    // adds none), then made text once: a UTF-8 sequence split across
+    // sections survives, and a value whose bytes are not UTF-8 is dropped
+    // whole, as the single section form is (b85; Go keeps the bytes)
+    var buf = BytesBuilder.new()
     var valid = false
     var n = 0
     while {
       let simple = "${key}*${n}"
       if let Some(p) = pieces.get(simple) {
         valid = true
-        buf.write(p)
+        buf.write(p.bytes())
         n += 1
         continue
       }
@@ -105,18 +109,20 @@ pub fn parse_media_type(v: Str) -> MediaType ! MimeErr {
         Some(p) => {
           valid = true
           if n == 0 {
-            if let Some(d) = decode_2231(p) {
+            if let Some(d) = decode_2231_bytes(p) {
               buf.write(d)
             }
           } else {
-            buf.write(percent_hex_unescape(p) ?? "")
+            buf.write(percent_hex_bytes(p) ?? b"")
           }
         }
       }
       n += 1
     }
     if valid {
-      params.put(own(key, big), buf.freeze())
+      if let Some(v) = buf.freeze().to_str() {
+        params.put(own(key, big), v)
+      }
     }
   }
   MediaType{kind: kind, params: params}
@@ -452,10 +458,17 @@ fn unhex(c: UInt8) -> Int {
 
 /// percentHexUnescape; None for a bad escape.
 fn percent_hex_unescape(s: Str) -> Str? {
-  let b = s.bytes()
   if !s.contains("%") {
     return Some(s)
   }
+  // bytes that are not UTF-8 cannot be a Str: such a value is dropped as
+  // an undecodable one
+  percent_hex_bytes(s)?.to_str()
+}
+
+/// percentHexUnescape's bytes; None for a bad escape.
+fn percent_hex_bytes(s: Str) -> Bytes? {
+  let b = s.bytes()
   var out = BytesBuilder.with_capacity(b.len())
   var i = 0
   while i < b.len() {
@@ -470,13 +483,16 @@ fn percent_hex_unescape(s: Str) -> Str? {
     out.write_byte(UInt8(unhex(b[i + 1]) * 16 + unhex(b[i + 2])))
     i += 3
   }
-  // bytes that are not UTF-8 cannot be a Str: such a value is dropped as
-  // an undecodable one
-  out.freeze().to_str()
+  Some(out.freeze())
 }
 
 /// decode2231Enc: charset'language'value with utf-8 or us-ascii.
 fn decode_2231(v: Str) -> Str? {
+  decode_2231_bytes(v)?.to_str()
+}
+
+/// decode2231Enc's bytes.
+fn decode_2231_bytes(v: Str) -> Bytes? {
   let q1 = v.find("'")?
   let charset = v[0..q1].to_lower()
   let rest = v[q1 + 1..]
@@ -484,7 +500,7 @@ fn decode_2231(v: Str) -> Str? {
   if !(charset is "us-ascii" | "utf-8") {
     return None
   }
-  percent_hex_unescape(rest[q2 + 1..])
+  percent_hex_bytes(rest[q2 + 1..])
 }
 
 /// A media type longer than this has its tokens copied (Str.clone). The rule
@@ -876,8 +892,11 @@ fn decode_header_by[fx: Effects](header: Str, other: fn(Str, Bytes) -> Str ! Mim
     Some(i) => i
     None => return header
   }
-  var buf = StrBuilder.new()
-  buf.write(header[0..first])
+  // bytes, as Go's buffer: a UTF-8 word writes its bytes as they are, so
+  // a sequence an encoder split across adjacent words joins (b85); bytes
+  // that are not UTF-8 become U+FFFD once, at the end
+  var buf = BytesBuilder.new()
+  buf.write_str(header[0..first])
   // p is where the undecoded rest starts: offsets into header, never a
   // re-sliced tail, since a wasm Str slice copies (decision 0330) and a
   // tail re-sliced per word made this quadratic there (task #559)
@@ -913,24 +932,28 @@ fn decode_header_by[fx: Effects](header: Str, other: fn(Str, Bytes) -> Str ! Mim
     match word_content(enc, text) {
       Ok(content) => {
         if start > p && (!between || has_non_ws(header[p..start])) {
-          buf.write(header[p..start])
+          buf.write_str(header[p..start])
         }
-        buf.write(match known_charset(charset, content) {
-          Some(t) => t
-          None => other(charset, content)?
-        })
+        if charset.to_lower() == "utf-8" {
+          buf.write(content)
+        } else {
+          buf.write_str(match known_charset(charset, content) {
+            Some(t) => t
+            None => other(charset, content)?
+          })
+        }
         p = end
         between = true
       }
       Err(_) => {
         between = false
-        buf.write(header[p..end])
+        buf.write_str(header[p..end])
         p = end
       }
     }
   }
-  buf.write(header[p..])
-  buf.freeze()
+  buf.write_str(header[p..])
+  to_text(buf.freeze())
 }
 
 /// The byte offset of the first sub in s at or after from (Go's
