@@ -1300,14 +1300,25 @@ fn decode_strict[T: Json](text: Str) -> T ! toml.DecodeErr {
   }
   var spots: List[TomlSpot] = []
   for m in misses {
-    spots = spots + strict_missing(p, p.tables[m.t], m.i, m.keys, true)
+    for x in strict_missing(p, p.tables[m.t], m.i, m.keys, true) {
+      spots.push(x)
+    }
   }
   if spots.len() == 0 {
     return Ok(v)
   }
   // in document order, as go-toml reports them
   let order = spots.sort_by(fn(x: TomlSpot) -> Int { x.start })
-  Err(toml.DecodeErr.Strict(errs: order.map(fn(x: TomlSpot) -> toml.StrictErr { strict_err(text, x) })))
+  // the lines and their starts once, not per key (b82: a scan and a split
+  // of the whole document per key was quadratic)
+  let doc_lines = toml_lines(text)
+  var starts: List[Int] = [0]
+  for j in 0..text.len() {
+    if raw.str_byte(text, j) == 10 {
+      starts.push(j + 1)
+    }
+  }
+  Err(toml.DecodeErr.Strict(errs: order.map(fn(x: TomlSpot) -> toml.StrictErr { strict_err(doc_lines, starts, x) })))
 }
 
 /// The keys of table t (at path in doc) T has no field for: got is the
@@ -1315,6 +1326,9 @@ fn decode_strict[T: Json](text: Str) -> T ! toml.DecodeErr {
 fn strict_table[T: Json](p: TomlParser, doc: js.Value, base: Str, t: Int, path: List[TomlStep], keys: List[Str], got: js.Value) -> List[TomlMiss] {
   var out: List[TomlMiss] = []
   let tb = p.tables[t]
+  // the keys T's value lacks, probed together (b82: a decode of the whole
+  // document per key was quadratic)
+  var cands: List[Int] = []
   for i in 0..tb.keys.len() {
     let k = tb.keys[i]
     var kp = path.clone()
@@ -1322,15 +1336,94 @@ fn strict_table[T: Json](p: TomlParser, doc: js.Value, base: Str, t: Int, path: 
     var kk = keys.clone()
     kk.push(k)
     match got.get(k) {
-      Some(g) => out = out + strict_value[T](p, doc, base, tb.vals[i], kp, kk, g)
-      None => {
-        if strict_unknown[T](doc, base, kp) {
-          out.push(TomlMiss{t: t, i: i, keys: kk})
+      Some(g) => {
+        for m in strict_value[T](p, doc, base, tb.vals[i], kp, kk, g) {
+          out.push(m)
+        }
+      }
+      None => cands.push(i)
+    }
+  }
+  if !cands.is_empty() {
+    for i in strict_unknown_keys[T](doc, base, path, tb, cands).sort() {
+      var kk = keys.clone()
+      kk.push(tb.keys[i])
+      out.push(TomlMiss{t: t, i: i, keys: kk})
+    }
+  }
+  out
+}
+
+/// The keys of cands (indexes into tb's keys, all under path) that T
+/// ignores: when the document with all of them replaced
+/// by STRICT_PROBE decodes to the same value they all are, the common
+/// case and one decode; otherwise each half is probed again, down to one
+/// key.
+fn strict_unknown_keys[T: Json](doc: js.Value, base: Str, path: List[TomlStep], tb: TomlTable, cands: List[Int]) -> List[Int] {
+  var names: Map[Str, Bool] = {}
+  for i in cands {
+    names[tb.keys[i]] = true
+  }
+  let d = strict_replace_keys(doc, path, 0, names)
+  let same = match js.decode[T](d.encode().bytes()) {
+    Ok(v) => js.to_value(v).encode() == base
+    Err(_) => false
+  }
+  if same {
+    return cands
+  }
+  if cands.len() == 1 {
+    return []
+  }
+  let h = cands.len() / 2
+  var out = strict_unknown_keys[T](doc, base, path, tb, cands[0..h])
+  for i in strict_unknown_keys[T](doc, base, path, tb, cands[h..cands.len()]) {
+    out.push(i)
+  }
+  out
+}
+
+/// v with the fields named in names of the object at path replaced by
+/// STRICT_PROBE.
+fn strict_replace_keys(v: js.Value, path: List[TomlStep], i: Int, names: Map[Str, Bool]) -> js.Value {
+  if i < path.len() {
+    match path[i] {
+      TomlStep.Key(k) => {
+        match v {
+          js.Value.Object(fields) => {
+            var out: List[(Str, js.Value)] = []
+            for (fk, fv) in fields {
+              out.push((fk, if fk == k { strict_replace_keys(fv, path, i + 1, names) } else { fv }))
+            }
+            return js.Value.Object(fields: out)
+          }
+          _ => return v
+        }
+      }
+      TomlStep.Idx(n) => {
+        match v {
+          js.Value.List(items) => {
+            var out: List[js.Value] = []
+            for j in 0..items.len() {
+              out.push(if j == n { strict_replace_keys(items[j], path, i + 1, names) } else { items[j] })
+            }
+            return js.Value.List(items: out)
+          }
+          _ => return v
         }
       }
     }
   }
-  out
+  match v {
+    js.Value.Object(fields) => {
+      var out: List[(Str, js.Value)] = []
+      for (fk, fv) in fields {
+        out.push((fk, if names.contains(fk) { js.Value.Str(s: STRICT_PROBE) } else { fv }))
+      }
+      js.Value.Object(fields: out)
+    }
+    _ => v
+  }
 }
 
 fn strict_value[T: Json](p: TomlParser, doc: js.Value, base: Str, v: TomlVal, path: List[TomlStep], keys: List[Str], got: js.Value) -> List[TomlMiss] {
@@ -1359,52 +1452,6 @@ fn strict_value[T: Json](p: TomlParser, doc: js.Value, base: Str, v: TomlVal, pa
     TomlVal.Text(_) | TomlVal.Num(_) | TomlVal.Flag(_) => ()
   }
   out
-}
-
-/// Whether T ignores the value at path: the document with it replaced by
-/// STRICT_PROBE decodes to the same value.
-fn strict_unknown[T: Json](doc: js.Value, base: Str, path: List[TomlStep]) -> Bool {
-  let d = strict_replace(doc, path, 0)
-  match js.decode[T](d.encode().bytes()) {
-    Ok(v) => js.to_value(v).encode() == base
-    Err(_) => false
-  }
-}
-
-fn strict_replace(v: js.Value, path: List[TomlStep], i: Int) -> js.Value {
-  if i == path.len() {
-    return js.Value.Str(s: STRICT_PROBE)
-  }
-  match path[i] {
-    TomlStep.Key(k) => {
-      match v {
-        js.Value.Object(fields) => {
-          var out: List[(Str, js.Value)] = []
-          for (fk, fv) in fields {
-            if fk == k {
-              out.push((fk, strict_replace(fv, path, i + 1)))
-            } else {
-              out.push((fk, fv))
-            }
-          }
-          js.Value.Object(fields: out)
-        }
-        _ => v
-      }
-    }
-    TomlStep.Idx(n) => {
-      match v {
-        js.Value.List(items) => {
-          var out: List[js.Value] = []
-          for j in 0..items.len() {
-            out.push(if j == n { strict_replace(items[j], path, i + 1) } else { items[j] })
-          }
-          js.Value.List(items: out)
-        }
-        _ => v
-      }
-    }
-  }
 }
 
 /// Reports tb's key i, which T has no field for, as go-toml does: a key
@@ -1466,28 +1513,37 @@ fn strict_missing_all(p: TomlParser, t: Int, keys: List[Str], kvs: Bool) -> List
   out
 }
 
-/// x as a StrictErr of document s: its line and column, and context.
-fn strict_err(s: Str, x: TomlSpot) -> toml.StrictErr {
-  var line = 1
-  var ls = 0
-  for j in 0..x.start {
-    if raw.str_byte(s, j) == 10 {
-      line += 1
-      ls = j + 1
+/// x as a StrictErr of a document with these lines (toml_lines) and line
+/// starts (byte offsets, the first 0): its line and column, and context.
+fn strict_err(lines: List[Str], starts: List[Int], x: TomlSpot) -> toml.StrictErr {
+  // the last line starting at or before x.start
+  var lo = 0
+  var hi = starts.len() - 1
+  while lo < hi {
+    let mid = (lo + hi + 1) / 2
+    if starts[mid] <= x.start {
+      lo = mid
+    } else {
+      hi = mid - 1
     }
   }
-  let column = x.start - ls + 1
-  toml.StrictErr{line: line, column: column, key: x.keys, msg: x.msg, context: toml_context(s, line - 1, column, x.end - x.start, x.msg)}
+  let column = x.start - starts[lo] + 1
+  toml.StrictErr{line: lo + 1, column: column, key: x.keys, msg: x.msg, context: toml_context(lines, lo, column, x.end - x.start, x.msg)}
+}
+
+/// doc split at "\n", a "\r" ending each line dropped.
+fn toml_lines(doc: Str) -> List[Str] {
+  var lines: List[Str] = []
+  for l in doc.split("\n") {
+    lines.push(if l.ends_with("\r") { l[0..l.len() - 1] } else { l })
+  }
+  lines
 }
 
 /// go-toml's buildHumanContext: up to 3 lines either side of line index
 /// li (empty ones at the window's edges dropped), numbered, the span
 /// underlined with ~ (to the end of its line at most) and msg.
-fn toml_context(doc: Str, li: Int, column: Int, n: Int, msg: Str) -> Str {
-  var lines: List[Str] = []
-  for l in doc.split("\n") {
-    lines.push(if l.ends_with("\r") { l[0..l.len() - 1] } else { l })
-  }
+fn toml_context(lines: List[Str], li: Int, column: Int, n: Int, msg: Str) -> Str {
   var first = if li - 3 < 0 { 0 } else { li - 3 }
   var last = if li + 3 > lines.len() - 1 { lines.len() - 1 } else { li + 3 }
   while first < li && lines[first] == "" {

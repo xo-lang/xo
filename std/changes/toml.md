@@ -1,5 +1,21 @@
 # std/toml changes
 
+## 2026-11-24: perf: a strict decode is linear in the unknown keys (b82)
+
+- Kind: perf
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b82 (task #871)
+- Go reference: pelletier/go-toml v2.4.3 Decoder.DisallowUnknownFields (quadratic there too: 8,000 keys 4.5 s)
+- Test: std/toml_test.xo "strict: a document of 8,000 unknown keys is decoded in linear time (b82)" (fails before on its 2 s budget); the toml, tomltest and tomlfuzz corpora on arm64 and LLVM
+- Timing: the b82 repro, darwin/arm64 user CPU: 8,000 unknown keys 27 s before, 0.00 s after; 32,000 keys 0.02 s
+
+`decode(strict: true)` decoded the whole document once per key its
+struct lacks, and found each key's line and context by scanning and
+splitting the document again, so 8,000 unknown keys (a 100 KB config)
+took 27 s. A table's keys are now probed together in one decode (halved
+only when the group changes the value), and the lines are split once.
+The errors are unchanged.
+
 ## 2026-11-19: feature: TOML 1.1, as go-toml v2.4.3 reads it
 
 - Kind: feature

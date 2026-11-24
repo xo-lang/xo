@@ -579,3 +579,29 @@ test "every document holds to_json's, decode's and encode's invariants: they agr
   let doc = tf_case(g)
   expect(tf_check(doc)) == ""
 }
+
+struct B82 {
+  title: Str = ""
+  n: Int = 0
+} derive Json
+
+test "strict: a document of 8,000 unknown keys is decoded in linear time (b82)" uses clock {
+  var b = StrBuilder.new()
+  b.write("title = \"t\"\n")
+  for i in 0..8000 {
+    b.write("k${i} = ${i}\n")
+  }
+  b.write("n = 3\n")
+  let doc = b.freeze()
+  let t0 = os.clock.now()
+  let errs = strict_errs[B82](doc)
+  let took = os.clock.now() - t0
+  expect(errs.len()) == 8000
+  expect("${errs[0].line}:${errs[0].column} ${errs[0].key.join(".")}") == "2:1 k0"
+  expect("${errs[7999].line}:${errs[7999].column} ${errs[7999].key.join(".")}") == "8001:1 k7999"
+  expect(errs[7999].context) == "7998| k7996 = 7996\n7999| k7997 = 7997\n8000| k7998 = 7998\n8001| k7999 = 7999\n    | ~~~~~ unknown field\n8002| n = 3"
+  expect(took < 2000ms) == true
+  // known keys among unknown ones, a table's keys probed together
+  let mixed = "a = 1\ntitle = \"x\"\nb = 2\n[t]\nn = 1\nc = 3\n\n[u]\nd = 4\n"
+  expect(strict_errs[B82](mixed).map(fn(e: StrictErr) -> Str { "${e.line} ${e.key.join(".")} ${e.msg}" })) == ["1 a unknown field", "3 b unknown field", "4 t missing table", "8 u missing table"]
+}
