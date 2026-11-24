@@ -1,5 +1,21 @@
 # std/mime changes
 
+## 2026-11-24: fix: format_media_type is linear in its parameters (b81)
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation, bug b81 (task #871)
+- Go reference: mime FormatMediaType (Go 1.26), which sorts the attributes
+- Change: past 16 parameters `format_media_type` sorts the (attribute, value) pairs once (`sort_by`) instead of inserting each in order
+- Measured: the eval repro, 40,000 parameters, 0.67 s user before and 0.00 s after (Mac Studio, arm64)
+- Test: std/mime_test.xo "format_media_type of 160,000 parameters takes linear time, in order (b81)" (fails its 2 s budget before, passes after)
+- Shipped in: not yet released
+
+The insertion sort that orders a few parameters without a second map
+lookup was quadratic in their count, so a proxy formatting a peer's
+Content-Type with many parameters spent seconds on it. Output is
+unchanged.
+
 ## 2026-11-20: fix: decode_header is linear on wasm too
 
 - Kind: fix

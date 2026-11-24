@@ -150,15 +150,23 @@ pub fn format_media_type(kind: Str, params: Map[Str, Str]) -> Str {
   }
   let hex = UPPER_HEX.bytes()
   // the (attribute, value) pairs by attribute: one walk of the map and an
-  // insertion sort (a few parameters), where keys().sort() and a lookup a
-  // key hashed each again
+  // insertion sort for a few parameters, where keys().sort() and a lookup
+  // hashed each key again; past 16 a sort, as the insertion sort is
+  // quadratic (40,000 parameters took 4.4 s, b81)
   var ps: List[(Str, Str)] = []
   for (k, v) in params {
+    if params.len() > 16 {
+      ps.push((k, v))
+      continue
+    }
     var at = ps.len()
     while at > 0 && ps[at - 1].0 > k {
       at -= 1
     }
     ps.insert(at, (k, v))
+  }
+  if params.len() > 16 {
+    ps = ps.sort_by(fn(p: (Str, Str)) -> Str { p.0 })
   }
   for (attr, value) in ps {
     b.write("; ")

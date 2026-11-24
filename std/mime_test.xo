@@ -1535,3 +1535,22 @@ test "decode_header on many invalid encoded words is linear (GO-2026-5038)" {
   let got = decode_header(mixed).ok() ?? ""
   expect(got.len()) == n * "a =?utf-8?x?b?= ".len()
 }
+
+test "format_media_type of 160,000 parameters takes linear time, in order (b81)" uses clock {
+  var m: Map[Str, Str] = {}
+  for i in 0..160000 {
+    m["p${i}"] = "v"
+  }
+  let t0 = os.clock.now()
+  let out = format_media_type("text/plain", m)
+  let took = os.clock.now() - t0
+  expect(out.len()) == 1648900
+  expect(out.starts_with("text/plain; p0=v; p1=v; p10=v; p100=v; p1000=v; p10000=v; p100000=v; p100001=v")) == true
+  expect(out.ends_with("; p99998=v; p99999=v")) == true
+  expect(took < 2000ms) == true
+  var few: Map[Str, Str] = {}
+  for k in ["b", "a", "c", "A1"] {
+    few[k] = "x y"
+  }
+  expect(format_media_type("text/plain", few)) == "text/plain; a1=\"x y\"; a=\"x y\"; b=\"x y\"; c=\"x y\""
+}
