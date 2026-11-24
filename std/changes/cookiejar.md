@@ -1,5 +1,25 @@
 # std/cookiejar changes
 
+## 2026-11-24: perf: cookies() sorts indexes by numbers; the scaling guard is 15 times for 10 n
+
+- Kind: perf
+- Commit: this push
+- Found by: the lead's review of task #870's guard (30 times for 10 n would pass a 1.5 power algorithm)
+- Go reference: net/http/cookiejar Jar.Cookies
+- Measured: Mac Studio, the least of 9 lookups: 4,000 cookies 0.44 ms, 40,000 5.6 to 6.2 ms (12.8 to 14.2 times;
+  n log n is 12.8), 400,000 94 to 101 ms (15.2 to 17.0 times from 40,000). Before this change (the merge sort of
+  whole entries): 25,000 4.3 ms, 800,000 437 ms; after: 3.6 ms and 233 to 257 ms
+- Test: std/cookiejar_test.xo "cookies() orders a host's cookies in n log n time": 25 lookups at 40,000 cookies
+  against 25 at 4,000, at most 15 times (decision 0769's bound; it was 30 times at 30,000 and 300,000)
+- Shipped in: not yet released
+
+`Jar.cookies` sorted the entries themselves with a comparison that copied two entries (seven fields with their
+counts each), and wrote each sent cookie's last access with a lookup and a store. It now sorts the entries'
+indexes by three numbers (the rank of the path among the distinct paths, the creation time, the sequence
+number) and writes each entry back with one store. Past about 100,000 cookies the ratio for 10 n is 15 to 17:
+the entries no longer fit the caches (Go's own lookups in the evaluation's figures scale 2.3 to 2.6 times a
+doubling, 16 to 24 times for 10 n), which is not the sort's order.
+
 ## 2026-11-24: fix: cookies() sorts in n log n time
 
 - Kind: fix (performance: quadratic in the cookies a host has)

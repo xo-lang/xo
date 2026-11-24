@@ -55,9 +55,10 @@ test "punycode encodes a label as Go's cookiejar does (punycodeTestCases)" {
   expect(to_ascii("www.bücher.test")) == Some("www.xn--bcher-kva.test")
 }
 
-/// The time one cookies() lookup takes on a host with n cookies whose
-/// paths differ, and the first three names it sends.
-fn lookup_time(clk: Clock, n: Int) -> (Duration, Str) uses clock {
+/// The time reps cookies() lookups take on a host with n cookies whose
+/// paths differ (the least of three such runs, so one slow run on a loaded
+/// host does not count), and the first two and the last names sent.
+fn lookup_time(clk: Clock, n: Int, reps: Int) -> (Duration, Str) uses clock {
   let u = http.parse_url("http://www.example.com/a/b").ok() ?? fault("url")
   let j = new()
   var cs: List[http.Cookie] = []
@@ -65,40 +66,45 @@ fn lookup_time(clk: Clock, n: Int) -> (Duration, Str) uses clock {
     cs.push(http.Cookie{name: "c${i}", value: "v", path: ["/", "/a", "/a/b"][i % 3]})
   }
   j.set_cookies(u, cs, t0())
-  let start = clk.now()
-  let got = j.cookies(u, t0())
-  let took = clk.now() - start
-  if got.len() != n {
-    fault("lookup_time: ${got.len()} of ${n} cookies")
+  var best = 3600s
+  var names = ""
+  for _ in 0..3 {
+    let start = clk.now()
+    for _ in 0..reps {
+      let got = j.cookies(u, t0())
+      if got.len() != n {
+        fault("lookup_time: ${got.len()} of ${n} cookies")
+      }
+      names = "${got[0].name} ${got[1].name} ${got[n - 1].name}"
+    }
+    let took = clk.now() - start
+    if took < best {
+      best = took
+    }
   }
-  (took, "${got[0].name} ${got[1].name} ${got[n - 1].name}")
+  (best, names)
 }
 
 // Task #870 (the owner's v0.55.1 evaluation, b88): cookies() ordered its
 // result with an insertion sort, n^2 for a host with n cookies of
-// differing paths (32,000 took 3.6 s a lookup; Go's sort.Slice 0.1 s). A
-// merge sort now. The guard is decision 0769's shape, the time at 10 n
-// against the time at n, with a bound of 30 times, not the 15 of a linear
-// operation: a sort is n log n (12.2 times from 30,000 to 300,000) and
-// the 300,000 entries no longer fit the caches (the Mac Studio measures
-// 16 to 22 times, the linux/arm64 gate host over 15); the insertion sort
-// was 100 times. The order is unchanged: the longest path first, then
-// the earliest set.
+// differing paths (32,000 took 3.6 s a lookup; Go's sort.Slice 0.1 s). It
+// sorts indexes by three numbers now (n log n). Decision 0769's scaling
+// guard: 25 lookups at 40,000 cookies take at most 15 times 25 lookups at
+// 4,000 (n log n is 12.8 times; the Mac Studio measures 12.8 to 14.2; the
+// insertion sort was 100 times, and its 4,000 alone ran past the 100 ms
+// bound). At 400,000 the ratio from 40,000 is 15 to 17, as Go's own
+// lookups scale in the evaluation's figures (2.3 to 2.6 times a
+// doubling): the entries no longer fit the caches, which is not the
+// sort's order. The order is unchanged: the longest path first, then the
+// earliest set.
 test "cookies() orders a host's cookies in n log n time" uses clock {
-  let (small, first) = lookup_time(os.clock, 30000)
-  // /a/b holds c2, c5, ...; / holds c0, c3, ..., whose last is c29997
-  expect(first) == "c2 c5 c29997"
-  expect(small < 500ms) == true
-  if small < 500ms {
-    // the best of three, so one slow run on a loaded host is not a failure
-    var (big, _) = lookup_time(os.clock, 300000)
-    for _ in 0..2 {
-      let (again, _) = lookup_time(os.clock, 300000)
-      if again < big {
-        big = again
-      }
-    }
+  let (small, first) = lookup_time(os.clock, 4000, 25)
+  // /a/b holds c2, c5, ...; / holds c0, c3, ..., whose last is c3999
+  expect(first) == "c2 c5 c3999"
+  expect(small < 100ms) == true
+  if small < 100ms {
+    let (big, _) = lookup_time(os.clock, 40000, 25)
     let floor = if small < 10ms { 10ms } else { small }
-    expect(big < floor * 30) == true
+    expect(big < floor * 15) == true
   }
 }

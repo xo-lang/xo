@@ -150,16 +150,16 @@ pub fn (j: Jar) cookies(url: http.Url, now: Time) -> List[http.Cookie] {
         if !should_send(e, https, host, path) {
           continue
         }
-        chosen.push(e)
+        // the entry as it is kept from now: one store below, not a
+        // lookup and a store, for each cookie sent
+        chosen.push(e with {last_access: now})
         touched.push(id)
       }
       for id in dead {
         let _old = sub.remove(id)
       }
-      for id in touched {
-        var e = sub.get(id) ?? fault("cookiejar: entry")
-        e.last_access = now
-        sub[id] = e
+      for (k, id) in touched.indexed() {
+        sub[id] = chosen[k]
       }
       (chosen, sub.is_empty())
     })
@@ -170,19 +170,51 @@ pub fn (j: Jar) cookies(url: http.Url, now: Time) -> List[http.Cookie] {
   })
   // by path, descending as strings, then the earliest created (RFC 6265
   // section 5.4, as Go sorts them)
-  // (a merge sort: the insertion sort this was cost n^2 for a host with
-  // n cookies of differing paths, 3.6 s a lookup at 32,000; task #870, b88)
-  let sorted = selected.sort_with(fn(a: Entry, b: Entry) -> Ordering {
-    if sends_before(a, b) {
+  // A merge sort of the entries' indexes by three numbers each: the rank
+  // of its path among the distinct paths, when it was created, and its
+  // sequence number. The insertion sort this was cost n^2 for a host with
+  // n cookies of differing paths (3.6 s a lookup at 32,000; task #870,
+  // b88); comparing numbers, and moving indexes, keeps the sort's steps
+  // off the entries themselves (seven fields with their counts each).
+  var ranks: Map[Str, Int] = {}
+  for e in selected {
+    if !ranks.contains(e.path) {
+      ranks[e.path] = 0
+    }
+  }
+  // the greatest path first
+  let paths = ranks.keys().sort()
+  for (k, p) in paths.indexed() {
+    ranks[p] = paths.len() - 1 - k
+  }
+  var rank: List[Int] = List.with_capacity(selected.len())
+  var made: List[Int] = List.with_capacity(selected.len())
+  var seqs: List[Int] = List.with_capacity(selected.len())
+  var order: List[Int] = List.with_capacity(selected.len())
+  for (i, e) in selected.indexed() {
+    rank.push(ranks.get(e.path) ?? 0)
+    made.push((e.creation - Time.UNIX_EPOCH).nanos())
+    seqs.push(e.seq)
+    order.push(i)
+  }
+  order = order.sort_with(fn(x: Int, y: Int) -> Ordering {
+    if rank[x] != rank[y] {
+      return if rank[x] < rank[y] { Ordering.Less } else { Ordering.Greater }
+    }
+    if made[x] != made[y] {
+      return if made[x] < made[y] { Ordering.Less } else { Ordering.Greater }
+    }
+    if seqs[x] < seqs[y] {
       Ordering.Less
-    } else if sends_before(b, a) {
+    } else if seqs[x] > seqs[y] {
       Ordering.Greater
     } else {
       Ordering.Equal
     }
   })
-  var out: List[http.Cookie] = []
-  for e in sorted {
+  var out: List[http.Cookie] = List.with_capacity(order.len())
+  for i in order {
+    let e = selected[i]
     out.push(http.Cookie{name: e.name, value: e.value, quoted: e.quoted})
   }
   out
