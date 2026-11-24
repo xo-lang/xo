@@ -23,8 +23,9 @@ same from HEAVY_MAX_GB and HEAVY_SLOTS (heavyd client.go leaseEnv). The
 share shows as `LEASE_MEM_GB` and `LEASE_CORES` in the job. Tests:
 scripts/lead/lease_share_test.sh, scripts/lead/heavyd/lease_test.go. A job
 that knows better sets `XO_LLVM_JOBS` itself; trace.sh still sets
-`XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-1}` (scripts/lead/goldtrace_jobs_test.sh,
-task #804). An xo started outside a lease (by hand on a host) still sizes
+`XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-2}` (scripts/lead/goldtrace_jobs_test.sh,
+task #804; 1 until 2026-11-23, when an LLVM_JOBS=2 trial on host 2 at
+1c1d4b7455 peaked at 5918 MB for the job tree, 8239 of 23993 MB host wide). An xo started outside a lease (by hand on a host) still sizes
 to the whole host.
 
 Observed 2026-11-23 (task #810): #807's install (17e217147c) put the
