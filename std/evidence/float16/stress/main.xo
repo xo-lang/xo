@@ -1,0 +1,192 @@
+// float16 stress program (decision 0616 section 2): TASKS tasks, for a
+// fixed time, each take a run of 16 bit encodings from its own offset and
+// check, for binary16 and bfloat16 alike, that every finite encoding
+// round-trips (narrowing its widened value gives it back), that the
+// midpoint of two neighbors rounds to the even one and one ulp either
+// side to the nearer, that an infinity stays one and a NaN stays a NaN,
+// and that the list forms (half_list, half_values, bf16_list,
+// bf16_values) agree with the single forms on the same run. The list
+// forms allocate on every pass, so memory that is not given back shows as
+// growth. A background task samples the resident set every 10 s (Linux
+// /proc/self/status). Pass: no mismatch, no fault, and the resident set
+// at the end within 10% or 4 MB of its sample at 15 minutes.
+//
+//   main [MINUTES (30)] [TASKS (64)]
+use std/float16
+
+/// The encodings a pass checks.
+const RUN: Int = 512
+
+/// An encoding's value, widened.
+fn value(half: Bool, b: Int) -> Float32 {
+  if half { float16.half_value(UInt16(b)) } else { float16.bf16_value(UInt16(b)) }
+}
+
+fn narrow(half: Bool, x: Float) -> Int {
+  if half { Int(float16.half_bits(x)) } else { Int(float16.bf16_bits(x)) }
+}
+
+/// The infinity's encoding.
+fn inf(half: Bool) -> Int { if half { 0x7c00 } else { 0x7f80 } }
+
+/// One format's checks of the encodings from start: the operations done,
+/// or the first mismatch.
+fn check(half: Bool, start: Int) -> Int ! Str {
+  let name = if half { "binary16" } else { "bfloat16" }
+  var ops = 0
+  var bs: List[UInt16] = []
+  var xs: List[Float32] = []
+  var want: List[Int] = []
+  for k in 0..RUN {
+    let b = (start + k * 37) & 0xffff
+    let a = b & 0x7fff
+    let v = value(half, b)
+    bs.push(UInt16(b))
+    xs.push(v)
+    let back = narrow(half, Float(v))
+    want.push(back)
+    if a < inf(half) {
+      if back != b {
+        return Err("${name} ${b}: round trip gives ${back}")
+      }
+      if a + 1 < inf(half) {
+        // the midpoint of b and the next encoding away from zero, exact
+        // in a Float, ties to the even one
+        let lo = Float(value(half, b))
+        let hi = Float(value(half, b + 1))
+        let mid = (lo + hi) / 2.0
+        let even = if b & 1 == 0 { b } else { b + 1 }
+        if narrow(half, mid) != even {
+          return Err("${name} ${b}: the midpoint gives ${narrow(half, mid)}, not ${even}")
+        }
+        let up = Float.from_bits(mid.to_bits() + 1)
+        let down = Float.from_bits(mid.to_bits() - 1)
+        if narrow(half, up) != b + 1 || narrow(half, down) != b {
+          return Err("${name} ${b}: one ulp from the midpoint")
+        }
+        ops += 3
+      }
+    } else if a == inf(half) {
+      if back != b {
+        return Err("${name} ${b}: an infinity gives ${back}")
+      }
+    } else if back & 0x7fff <= inf(half) {
+      return Err("${name} ${b}: a NaN gives ${back}")
+    }
+    ops += 2
+  }
+  // the list forms agree with the single forms
+  let vs = if half { float16.half_values(bs) } else { float16.bf16_values(bs) }
+  let ns = if half { float16.half_list(xs) } else { float16.bf16_list(xs) }
+  if vs.len() != RUN || ns.len() != RUN {
+    return Err("${name}: list lengths")
+  }
+  for k in 0..RUN {
+    let a = Int(bs[k]) & 0x7fff
+    if a <= inf(half) && vs[k].to_bits() != xs[k].to_bits() {
+      return Err("${name} ${bs[k]}: the list widening")
+    }
+    if a <= inf(half) && Int(ns[k]) != want[k] {
+      return Err("${name} ${bs[k]}: the list narrowing")
+    }
+  }
+  ops + 2 * RUN
+}
+
+/// One pass: both formats from offset start.
+fn pass(start: Int) -> Int ! Str {
+  let a = check(true, start)?
+  let b = check(false, start * 7 + 3)?
+  a + b
+}
+
+/// The resident set in KiB (VmRSS), or 0 where /proc is not there.
+fn rss_kib(os: Os) -> Int {
+  // stdproven sets XO_STRESS_CHECK=1 for the --check=all run, whose leak
+  // report judges memory there: the resident set is not sampled
+  if (os.env.get("XO_STRESS_CHECK") ?? "") == "1" { return 0 }
+  let text = os.fs.read_text("/proc/self/status").ok() ?? ""
+  for line in text.lines() {
+    if line.starts_with("VmRSS:") {
+      return Int.parse(line.trim_prefix("VmRSS:").trim().trim_suffix(" kB").trim()) ?? 0
+    }
+  }
+  0
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
+  let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 64 } else { 64 }
+  let clock = os.clock
+  let start = clock.now()
+  let end = start + Duration.from_secs(Float(minutes * 60))
+  let mark_s = if minutes >= 30 { 900 } else { minutes * 30 }   // decision 0717: minute 15 of a 30 minute run
+  let mark = start + Duration.from_secs(Float(mark_s))
+  let none_yet: List[Int] = []
+  let samples = Mutex.new((none_yet, 0))   // (every rss after the mark, peak): decision 0616, medians since 2026-11-17
+  let ops = scope s {
+    s.spawn_background(fn() {
+      var marked = false
+      while true {
+        clock.sleep(10s)
+        let r = rss_kib(os)
+        let now_marked = !marked && clock.now() >= mark
+        let after_mark = marked || now_marked
+        samples.with(fn(var t) {
+          var (m, p) = t
+          if after_mark && r > 0 { m.push(r) }
+          t = (m, if r > p { r } else { p })
+        })
+        if clock.now() >= mark {
+          marked = true
+        }
+      }
+    })
+    var hs: List[Task[Int, Str]] = []
+    for t in 0..tasks {
+      hs.push(s.spawn(fn() -> Int ! Str {
+        var n = 0
+        var i = t
+        while clock.now() < end {
+          n += pass(i * 4099)?
+          i += 1
+        }
+        n
+      }))
+    }
+    var total = 0
+    for h in hs {
+      total += h.await.map_err(fn(e) { "a task: ${e}" })?
+    }
+    total
+  }
+  let (rss_after, peak) = samples.with_read(fn(t) { t })
+  let (at_mark, last) = rss_medians(rss_after)
+  let growth = if at_mark > 0 { Float(last - at_mark) * 100.0 / Float(at_mark) } else { 0.0 }
+  let mem = if at_mark > 0 { "rss ${at_mark / 1024} MB at the mark (median of minutes ${mark_s / 60} to ${mark_s / 60 + 2}), ${last / 1024} MB at the end (median of the last 3 minutes; ${growth.round()}%), peak ${peak / 1024} MB" } else { "rss not sampled" }
+  let ok = at_mark == 0 || growth < 10.0 || last - at_mark < 4096
+  os.stdio.println("float16 stress: ${ops} operations by ${tasks} tasks in ${minutes} min, 0 mismatches, ${mem}, ${if ok { "pass" } else { "FAIL (memory grew)" }}")
+  if !ok {
+    return Err("memory grew ${growth}%")
+  }
+}
+
+/// The resident set early and late, in KiB (decision 0616 as amended
+/// 2026-11-17, owner): the median of the samples in the 2 minutes after
+/// the mark (minutes 15 to 17 of a 30 minute run, decision 0717) and the median of the last
+/// 3 minutes' samples, 10 s apart, so one dip or spike does not decide; a
+/// short run takes a third of its samples each. (0, 0) when none.
+fn rss_medians(xs: List[Int]) -> (Int, Int) {
+  if xs.is_empty() {
+    return (0, 0)
+  }
+  let early = if xs.len() >= 30 { 12 } else { (xs.len() + 2) / 3 }
+  let late = if xs.len() >= 30 { 18 } else { (xs.len() + 2) / 3 }
+  (rss_median(xs[0..early]), rss_median(xs[xs.len() - late..]))
+}
+
+fn rss_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}
