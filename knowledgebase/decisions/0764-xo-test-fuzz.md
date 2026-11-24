@@ -268,6 +268,12 @@ long, with hostile values, and keeps what fails.
   message. taskfuzz_test.go (305 lines) is removed and its corpus
   frozen. Two planted model bugs (Err(x / 2 + 8), a Once caller's own
   item) failed it at cases 1 and 7.
+  Stage E, bufio (2026-11-24, task #816): std/bufio_test.xo runs
+  read_line, read_until, read_exact, peek and read over scripted chunks
+  against an Xo model of Go's bufio.Reader by positions (ReadBytes, Peek,
+  Read, io.ReadFull, the end reported once); bufiofuzz_test.go (366
+  lines) is removed and its corpus frozen. Planted model bugs (Peek keeping
+  the end, a kept \r, an empty rest as Some) failed it at cases 7, 17 and 1.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -294,7 +300,7 @@ counts in its own row above):
 |---|---|---|---|---|
 | amqptestfuzz | 453 | Xo | invariants of the fake broker | E |
 | backofffuzz | 203 | Xo | a model of the documented delays | E (done) |
-| bufiofuzz | 366 | Xo | a model reader written in the harness | E |
+| bufiofuzz | 366 | Xo | a model reader written in the harness | EE (done) |
 | clifuzz | 292 | Xo | parse invariants and a model | E (done) |
 | debugfuzz | 123 | Xo | the documented profile routing rules | E (done) |
 | dequefuzz | 240 | Xo | a List model | D (proof) |

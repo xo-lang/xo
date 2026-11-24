@@ -1,0 +1,266 @@
+// std/bufio's Reader against a model of Go's bufio.Reader (decision 0764
+// stage E; was internal/stdtest TestBufioFuzz). The model is Go's
+// documented reads over a buffer larger than any chunk, written by
+// positions in the data: ReadBytes takes through the delimiter or, at the
+// end, the rest; Peek fills until n bytes or the end; Read takes what is
+// buffered or one chunk; io.ReadFull loops Read; an end recorded by a fill
+// is reported once (readErr). A line drops its \n and a \r before it, and
+// invalid UTF-8 reads as U+FFFD. std/bufio over a stream returning the
+// same chunks must answer the same. Go's own answers are the frozen
+// corpus/bufiofuzz.
+
+use std/testing
+
+/// What a test reads from: data in scripted chunks.
+struct BfChunks {
+  data: Bytes
+  sizes: List[Int]
+  pos: Int = 0
+  k: Int = 0
+}
+
+struct BfFake {
+  st: Mutex[BfChunks]
+}
+
+fn (f: BfFake) read(max: Int) -> Bytes? ! NetErr uses net {
+  f.st.with(fn(var s: BfChunks) -> Bytes? ! NetErr {
+    if s.pos >= s.data.len() {
+      return Ok(None)
+    }
+    var n = s.sizes[s.k % s.sizes.len()]
+    s.k += 1
+    n = n.min(max).min(s.data.len() - s.pos)
+    let out = s.data[s.pos..s.pos + n]
+    s.pos += n
+    Ok(Some(out))
+  })
+}
+
+fn (f: BfFake) write(data: Bytes) -> () ! NetErr uses net { Ok(()) }
+
+fn (f: BfFake) close() {}
+
+fn bf_hex(b: Bytes) -> Str {
+  let digits = "0123456789abcdef"
+  var sb = StrBuilder.new()
+  for c in b {
+    let v = Int(c)
+    sb.write(digits[v >> 4..(v >> 4) + 1])
+    sb.write(digits[v & 15..(v & 15) + 1])
+  }
+  sb.freeze()
+}
+
+fn bf_got(data: Bytes, sizes: List[Int], ops: List[(Int, Int)]) -> List[Str] uses net {
+  var r = reader(BfFake{st: Mutex[BfChunks].new(BfChunks{data: data, sizes: sizes})})
+  var out: List[Str] = []
+  for (kind, n) in ops {
+    if kind == 0 {
+      match r.read_line() {
+        Ok(Some(s)) => out.push("s:" + bf_hex(s.bytes()))
+        Ok(None) => out.push("none")
+        Err(e) => out.push("err " + e.display())
+      }
+    } else if kind == 1 {
+      match r.read_until(UInt8(n)) {
+        Ok(Some(b)) => out.push("b:" + bf_hex(b))
+        Ok(None) => out.push("none")
+        Err(e) => out.push("err " + e.display())
+      }
+    } else if kind == 2 {
+      match r.read_exact(n) {
+        Ok(b) => out.push("b:" + bf_hex(b))
+        Err(_) => out.push("eof")
+      }
+    } else if kind == 3 {
+      match r.peek(n) {
+        Ok(b) => out.push("b:" + bf_hex(b))
+        Err(e) => out.push("err " + e.display())
+      }
+    } else {
+      match r.read(n) {
+        Ok(Some(b)) => out.push("b:" + bf_hex(b))
+        Ok(None) => out.push("none")
+        Err(e) => out.push("err " + e.display())
+      }
+    }
+  }
+  out
+}
+
+/// Go's bufio.Reader over the chunks, by positions: data[r..w] is
+/// buffered, w is where the source is, eof an end a fill recorded.
+struct BfModel {
+  data: Bytes
+  sizes: List[Int]
+  k: Int = 0
+  r: Int = 0
+  w: Int = 0
+  eof: Bool = false
+}
+
+/// One source read into the buffer: a chunk, or the end recorded.
+fn (var m: BfModel) fill() -> Int {
+  if m.w >= m.data.len() {
+    m.eof = true
+    return 0
+  }
+  let n = m.sizes[m.k % m.sizes.len()].min(m.data.len() - m.w)
+  m.k += 1
+  m.w += n
+  n
+}
+
+/// readErr: the recorded end, cleared as it is reported.
+fn (var m: BfModel) take_eof() -> Bool {
+  let e = m.eof
+  m.eof = false
+  e
+}
+
+/// ReadBytes(d): through d, or at the end the rest (None for nothing).
+fn (var m: BfModel) through(d: Int) -> Bytes? {
+  var i = m.r
+  while {
+    while i < m.w {
+      if Int(m.data[i]) == d {
+        let out = m.data[m.r..i + 1]
+        m.r = i + 1
+        return Some(out)
+      }
+      i += 1
+    }
+    if m.eof {
+      let _ = m.take_eof()
+      let out = m.data[m.r..m.w]
+      m.r = m.w
+      return if out.len() == 0 { None } else { Some(out) }
+    }
+    let _ = m.fill()
+  }
+}
+
+/// Read(p) of n bytes: the buffered bytes, or one chunk; None when the
+/// read reports an end.
+fn (var m: BfModel) read(n: Int) -> Bytes? {
+  if n == 0 {
+    if m.w > m.r || !m.take_eof() {
+      return Some(b"")
+    }
+    return None
+  }
+  if m.r == m.w {
+    if m.take_eof() {
+      return None
+    }
+    if m.fill() == 0 {
+      let _ = m.take_eof()
+      return None
+    }
+  }
+  let c = n.min(m.w - m.r)
+  let out = m.data[m.r..m.r + c]
+  m.r += c
+  Some(out)
+}
+
+fn (var m: BfModel) answer(kind: Int, n: Int) -> Str {
+  if kind == 0 || kind == 1 {
+    match m.through(if kind == 0 { 10 } else { n }) {
+      None => "none"
+      Some(b) => {
+        if kind == 1 {
+          return "b:" + bf_hex(b)
+        }
+        var e = b.len()
+        if e > 0 && b[e - 1] == 10 {
+          e -= 1
+          if e > 0 && b[e - 1] == 13 {
+            e -= 1
+          }
+        }
+        "s:" + bf_hex(b[0..e].to_str_lossy().bytes())
+      }
+    }
+  } else if kind == 2 {
+    // io.ReadFull: Read until n bytes or an end; what was read is gone
+    var got = 0
+    while got < n {
+      match m.read(n - got) {
+        Some(b) => got += b.len()
+        None => return "eof"
+      }
+    }
+    "b:" + bf_hex(m.data[m.r - n..m.r])
+  } else if kind == 3 {
+    while m.w - m.r < n && !m.eof {
+      let _ = m.fill()
+    }
+    if m.w - m.r < n {
+      let _ = m.take_eof()
+    }
+    "b:" + bf_hex(m.data[m.r..m.r + n.min(m.w - m.r)])
+  } else {
+    match m.read(n) {
+      Some(b) => "b:" + bf_hex(b)
+      None => "none"
+    }
+  }
+}
+
+fn bf_want(data: Bytes, sizes: List[Int], ops: List[(Int, Int)]) -> List[Str] {
+  var m = BfModel{data: data, sizes: sizes}
+  var out: List[Str] = []
+  for (kind, n) in ops {
+    out.push(m.answer(kind, n))
+  }
+  out
+}
+
+// TestBufioFuzz's cases: 0 to 60 bytes of delimiters, \r, a bad byte and
+// é (a tenth of the time up to 9,000, past the 4,096 byte buffer), a cut
+// UTF-8 sequence at the front when the size is 7 mod 13, chunks of 1 to 9
+// bytes (or up to 4,096 for the long data), and 4 to 40 operations:
+// read_line, read_until a delimiter, read_exact, peek and read of 0 to 14
+// bytes (up to 5,000 for the long data).
+test "std/bufio's Reader answers as Go's bufio.Reader on every chunking" for g: testing.Gen {
+  let alphabet: List[UInt8] = [97, 98, 44, 10, 13, 32, 120, 255, 195, 169]
+  let long = g.chance(10)
+  let size = if long { g.int_in(0, 9000) } else { g.int_in(0, 60) }
+  var bs: List[UInt8] = []
+  for _ in 0..size {
+    bs.push(g.pick(alphabet))
+  }
+  if size % 13 == 7 {
+    let cuts: List[List[UInt8]] = [[195], [230, 151], [240, 159, 152], [169], [151, 165]]
+    let cut = cuts[size % cuts.len()]
+    for (i, c) in cut.indexed() {
+      bs[i] = c
+    }
+  }
+  let data = Bytes.from_list(bs)
+  var sizes: List[Int] = []
+  for _ in 0..g.int_in(1, 4) {
+    sizes.push(if long && g.bool() { g.int_in(1, 4096) } else { g.int_in(1, 9) })
+  }
+  if g.chance(7) {
+    sizes = [1]
+  }
+  let max_n = if long { 5000 } else { 14 }
+  var ops: List[(Int, Int)] = []
+  for _ in 0..g.int_in(4, 40) {
+    let kind = g.int_in(0, 4)
+    ops.push((kind, if kind == 1 { g.pick([44, 10, 120, 32, 255]) } else if kind == 0 { 0 } else { g.int_in(0, max_n) }))
+  }
+  let got = bf_got(data, sizes, ops)
+  let want = bf_want(data, sizes, ops)
+  var i = 0
+  while i < got.len() && i < want.len() && got[i] == want[i] {
+    i += 1
+  }
+  let at = "${data.len()} bytes, chunks ${sizes.debug()}, ops ${ops[0..(i + 1).min(ops.len())].debug()}"
+  let g1 = if i < got.len() { got[i] } else { "(none)" }
+  let w1 = if i < want.len() { want[i] } else { "(none)" }
+  expect("${at}: ${g1[0..g1.len().min(80)]}") == "${at}: ${w1[0..w1.len().min(80)]}"
+}
