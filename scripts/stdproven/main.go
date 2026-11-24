@@ -172,7 +172,7 @@ var harnesses = map[string][]harness{
 	"protowire":    {{"TestProtowireFuzz", "XO_PROTOWIREFUZZ"}},
 	"smtp":         {{"TestSmtpFuzz", "XO_SMTPFUZZ"}},
 	"trace":        {{"std/trace_test.xo", ""}},
-	"netip":        {{"TestNetipFuzz", "XO_NETIPFUZZ"}},
+	"netip":        {{"std/testing_test.xo", ""}},
 	"amqptest":     {{"std/amqptest_test.xo", ""}},
 	"protobuf":     {{"TestProtobufFuzz", "XO_PROTOFUZZ"}},
 	"udp":          {{"TestUdpFuzz", "XO_UDPFUZZ"}},

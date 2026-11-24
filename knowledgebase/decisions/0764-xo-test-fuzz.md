@@ -629,6 +629,24 @@ long, with hostile values, and keeps what fails.
   surrogate and \r becomes \n before the check. xmlfuzz_test.go (372
   lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, netip (2026-11-24, task #816): the property test is in
+  std/testing_test.xo, since std/testing imports std/netip. It ports the
+  harness's generator (IPv4 with 3 to 5 fields, leading zeros, big and
+  empty octets and hostile digits; IPv6 with groups of 0 to 5 hex digits,
+  "::", an embedded IPv4 and a zone; prefixes, host:port forms and 0 to
+  20 raw bytes, each cut or a byte changed) plus whole addresses at the
+  edges of 10/8, 172.16/12, 192.168/16 and 169.254/16, which the harness
+  drew too rarely for 3,000 cases. It asks internal/goref/netip (new)
+  for Go's ParseAddr with every accessor, Prefix, WithZone, Next and
+  Prev, ParsePrefix with Masked, Contains and Overlaps, ParseAddrPort,
+  net's SplitHostPort with JoinHostPort, AddrFromSlice and Compare.
+  Planted bugs in std/netip.xo (172.16/12 masked as /13, fc00::/7 as
+  /8, 169.255 link-local, port 65536 taken, overlaps true across
+  families, a leading zero octet taken, the too-many-colons error text)
+  failed it at cases 233, 971, 309, 451, 93, 9 and 10 of 3,000.
+  netipfuzz_test.go (437 lines) and its Xo client scripts/netipdiff are
+  removed; the harness kept no corpus.
+
   Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
   test ports the harness's generator (values small, near a power of two,
   the hostile Ints and varint edges, or any word shifted down, negated or
@@ -720,7 +738,7 @@ counts in its own row above):
 | mimefuzz | 332 | Go ref | Go package mime, net/http | F (done) |
 | multipartfuzz | 517 | Go ref | Go package mime, mime/multipart | F |
 | mysqlfuzz | 771 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
-| netipfuzz | 437 | Go ref | Go package net, net/netip | F |
+| netipfuzz | 437 | Go ref | Go package net, net/netip | F (done) |
 | normfuzz | 34 | Go ref | oracle program normoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | otlpfuzz | 120 | Go ref | oracle program otlporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | otpfuzz | 126 | Go ref | oracle program otporacle (scripts/stdcorpus) shrinks to a reference program | G |

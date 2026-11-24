@@ -6,6 +6,7 @@
 use std/compress
 use std/log
 use std/mime
+use std/netip
 use std/task
 use std/time
 use std/url
@@ -1875,4 +1876,271 @@ test "std/mime parses, formats, sniffs and looks up types as Go's mime and net/h
     None => "none"
   }
   g.expect("ext", e.bytes(), mz_hexs(t))
+}
+
+// std/netip's property test (decision 0764 stage F, task #816), here
+// since std/testing imports std/netip: it replaces
+// internal/stdtest/netipfuzz_test.go, its generator ported, and asks
+// internal/goref/netip for Go's net/netip and net answers.
+
+fn nf_hex_digits() -> List[Str] {
+  ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+}
+
+/// An IPv4 text: 3 to 5 fields, the first two often at the edges of the
+/// ranges the predicates test; fields with a leading zero, past 255,
+/// empty, signed, or a hostile digit run.
+fn nf_v4(g: Gen) -> Str {
+  var n = 4
+  match g.int_in(0, 11) {
+    0 => n = 3
+    1 => n = 5
+    _ => {}
+  }
+  var f: List[Str] = []
+  var start = 0
+  if g.chance(4) {
+    // the edges of 10/8, 172.16/12, 192.168/16 and 169.254/16
+    let pair = g.pick(["172.15", "172.16", "172.24", "172.31", "172.32", "169.253", "169.254", "169.255", "192.167", "192.168", "192.169", "10.0", "11.0"])
+    if g.bool() {
+      return "${pair}.${g.int_in(0, 255)}.${g.int_in(0, 255)}"
+    }
+    f.push(pair)
+    start = 2
+  }
+  for i in start..n {
+    if i < 2 && g.bool() {
+      if i == 0 {
+        f.push(g.pick(["10", "127", "169", "172", "192", "224", "239", "240", "0", "255", "100", "11", "9"]))
+      } else {
+        f.push(g.pick(["254", "255", "168", "167", "169", "15", "16", "31", "32", "0", "1"]))
+      }
+      continue
+    }
+    f.push(match g.int_in(0, 19) {
+      0 => "0${g.int_in(0, 99)}"
+      1 => "${256 + g.int_in(0, 999)}"
+      2 => ""
+      3 => "+1"
+      4 => "00"
+      5 => g.pick(hostile_digits())
+      _ => "${g.int_in(0, 255)}"
+    })
+  }
+  f.join(".")
+}
+
+/// An IPv6 group: 1 to 4 hex digits (5 one in 25, none one in 30), upper
+/// case one in five, "0" one in four.
+fn nf_group(g: Gen) -> Str {
+  var n = g.int_in(1, 4)
+  if g.chance(25) {
+    n = 5
+  }
+  if g.chance(30) {
+    return ""
+  }
+  var h = ""
+  for _ in 0..n {
+    h = h + g.pick(nf_hex_digits())
+  }
+  if g.chance(5) {
+    h = h.to_upper()
+  }
+  if g.chance(4) {
+    h = "0"
+  }
+  h
+}
+
+fn nf_groups(g: Gen, n: Int) -> List[Str] {
+  var gs: List[Str] = []
+  for _ in 0..n {
+    gs.push(nf_group(g))
+  }
+  gs
+}
+
+/// An IPv6 text: "::" somewhere (or twice), fixed odd forms, an IPv4
+/// tail, 7 to 9 groups; a zone one in six.
+fn nf_v6(g: Gen) -> Str {
+  var s = match g.int_in(0, 5) {
+    0 => {
+      let a = g.int_in(0, 4)
+      let b = g.int_in(0, 4)
+      nf_groups(g, a).join(":") + "::" + nf_groups(g, b).join(":")
+    }
+    1 => g.pick(["::", "::1", "::ffff:", "fe80::", "ff02::", "::0.0.0.0", "1::2::3", ":1::", "1:::2"]) + g.pick(["", "1", "ffff", "1.2.3.4"])
+    2 => nf_groups(g, 6).join(":") + ":" + nf_v4(g)
+    _ => {
+      var n = 8
+      match g.int_in(0, 9) {
+        0 => n = 7
+        1 => n = 9
+        _ => {}
+      }
+      var gs = nf_groups(g, n)
+      if g.bool() {
+        gs[0] = g.pick(["fe80", "febf", "fec0", "fc00", "fdff", "fe00", "ff02", "ff00", "feff", "0", "2001"])
+      }
+      gs.join(":")
+    }
+  }
+  if g.chance(6) {
+    s = s + "%" + g.pick(["eth0", "", "1", "\u{fc}ber", "a/b", "%", "en0 x"])
+  }
+  s
+}
+
+fn nf_addr(g: Gen) -> Str {
+  match g.int_in(0, 9) {
+    0 => g.pick(["", "localhost", "1.2.3", "::ffff:127.0.0.1", "0.0.0.0", "255.255.255.255", "::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::ffff:255.255.255.255", "127.0.0.1", "10.0.0.1", "fc00::1", "169.254.1.1", "fe80::1%eth0", "224.0.0.1", "ff02::1"])
+    1 | 2 | 3 => nf_v4(g)
+    _ => nf_v6(g)
+  }
+}
+
+/// One in three: a byte changed, the text cut, or a byte inserted
+/// (dropped when that leaves it not UTF-8).
+fn nf_change(g: Gen, s: Str) -> Str {
+  if !g.chance(3) || s.is_empty() {
+    return s
+  }
+  let alpha = ["0", "9", "a", "f", "g", "A", ":", ".", "%", "/", "[", "]", " ", "-", "+", "\u{fc}", "x"]
+  let b = s.bytes()
+  let i = g.int_in(0, b.len() - 1)
+  let out = match g.int_in(0, 2) {
+    0 => b[..i] + g.pick(alpha).bytes() + b[i + 1..]
+    1 => b[..i]
+    _ => b[..i] + g.pick(alpha).bytes() + b[i..]
+  }
+  out.to_str() ?? s
+}
+
+fn nf_bits(g: Gen) -> Str {
+  match g.int_in(0, 11) {
+    11 => if g.bool() { "${g.pick(hostile_ints())}" } else { g.pick(hostile_digits()) }
+    0 => "0${g.int_in(0, 9)}"
+    1 => ""
+    2 => "+8"
+    3 => " 8"
+    4 => "-1"
+    _ => "${g.int_in(0, 130)}"
+  }
+}
+
+fn nf_host(g: Gen) -> Str {
+  match g.int_in(0, 4) {
+    0 => g.pick(["example.com", "localhost", "", "a:b", "[::1", "::1]", "[]"])
+    1 => "[" + nf_v6(g) + "]"
+    _ => nf_addr(g)
+  }
+}
+
+fn nf_port(g: Gen) -> Str {
+  g.pick(["80", "0", "65535", "65536", "", "08", "-1", "http", "70000", "1000000", "443", "0x10", " 22"])
+}
+
+fn nf_b01(x: Bool) -> Str { if x { "1" } else { "0" } }
+
+fn nf_opt(a: netip.Addr?) -> Str {
+  match a {
+    Some(x) => "${x}"
+    None => "none"
+  }
+}
+
+fn nf_describe(a: netip.Addr) -> Str {
+  let flags = nf_b01(a.is_4()) + nf_b01(a.is_6()) + nf_b01(a.is_4in6()) + nf_b01(a.is_loopback()) + nf_b01(a.is_private()) + nf_b01(a.is_unspecified()) + nf_b01(a.is_link_local_unicast()) + nf_b01(a.is_multicast())
+  "${a} bits ${a.bits} zone ${a.zone.quote()} bytes ${a.bytes().to_hex()} flags ${flags} unmap ${a.unmap()}"
+}
+
+/// The answer to a case, the lines internal/goref/netip writes for Go.
+fn nf_answer(kind: Str, w: List[Str], raw: Bytes) -> Str {
+  match kind {
+    "addr" => match netip.parse_addr(w[0]) {
+      Ok(a) => {
+        var s = nf_describe(a) + "\n"
+        let b = Int.parse(w[1]) ?? 0
+        s = s + match a.prefix(b) {
+          Ok(p) => "prefix ${b} ${p}\n"
+          Err(e) => "prefix ${b} error ${e}\n"
+        }
+        s = s + "zone ${nf_describe(a.with_zone(w[2]))}\n"
+        s + "next ${nf_opt(a.next())} prev ${nf_opt(a.prev())}\n"
+      }
+      Err(e) => "error ${e}\n"
+    }
+    "prefix" => match netip.parse_prefix(w[0]) {
+      Ok(p) => {
+        var s = "${p} masked ${p.masked()} bits ${p.bits()} single ${nf_b01(p.is_single_ip())}\n"
+        if let Ok(a) = netip.parse_addr(w[1]) {
+          s = s + "contains ${a} ${nf_b01(p.contains(a))}\n"
+        }
+        if let Ok(q) = netip.parse_prefix(w[2]) {
+          s = s + "overlaps ${q} ${nf_b01(p.overlaps(q))}\n"
+        }
+        s
+      }
+      Err(e) => "error ${e}\n"
+    }
+    "addrport" => match netip.parse_addr_port(w[0]) {
+      Ok(ap) => "${ap} addr ${ap.addr} port ${ap.port}\n"
+      Err(e) => "error ${e}\n"
+    }
+    "split" => match netip.split_host_port(w[0]) {
+      Ok((h, p)) => "host ${h.quote()} port ${p.quote()} join ${netip.join_host_port(h, p).quote()}\n"
+      Err(e) => "error ${e}\n"
+    }
+    "from" => match netip.addr_from_bytes(raw) {
+      Some(a) => nf_describe(a) + "\n"
+      None => "none\n"
+    }
+    _ => match (netip.parse_addr(w[0]), netip.parse_addr(w[1])) {
+      (Ok(x), Ok(y)) => "cmp ${if x < y { -1 } else if x > y { 1 } else { 0 }}\n"
+      _ => "cmp skip\n"
+    }
+  }
+}
+
+test "std/netip parses and answers as Go's net/netip and net" for g: Gen {
+  reference("netip")
+  let k = g.int_in(0, 11)
+  var kind = "cmp"
+  var w: List[Str] = []
+  var raw = Bytes.zeroed(0)
+  if k < 4 {
+    kind = "addr"
+    w = [nf_change(g, nf_addr(g)), "${g.int_in(0, 132) - 2}", g.pick(["", "eth0", "z\u{fc}"])]
+  } else if k < 7 {
+    kind = "prefix"
+    w = [nf_change(g, nf_addr(g) + "/" + nf_bits(g)), nf_addr(g), nf_addr(g) + "/${g.int_in(0, 128)}"]
+  } else if k < 8 {
+    kind = "addrport"
+    var h = nf_addr(g)
+    if h.contains(":") && !g.chance(5) || g.chance(10) {
+      h = "[" + h + "]"
+    }
+    w = [nf_change(g, h + ":" + nf_port(g))]
+  } else if k < 10 {
+    kind = "split"
+    w = [nf_change(g, nf_host(g) + g.pick([":", ":", "", "::", "]:"]) + nf_port(g))]
+  } else if k < 11 {
+    kind = "from"
+    var n = g.int_in(0, 17)
+    if g.bool() {
+      n = g.pick([4, 16])
+    }
+    raw = g.bytes(n)
+    while raw.len() < n {
+      raw = raw + Bytes.from_list([UInt8(g.int_in(0, 255))])
+    }
+    if n == 16 && g.chance(3) {
+      raw = Bytes.from_list([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255]) + raw[12..]
+    }
+  } else {
+    w = [nf_addr(g), nf_addr(g)]
+  }
+  let input = if kind == "from" { raw } else { w.join("\n").bytes() }
+  g.expect(kind, input, nf_answer(kind, w, raw).bytes().to_hex())
 }
