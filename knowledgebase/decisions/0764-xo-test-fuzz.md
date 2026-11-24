@@ -894,6 +894,29 @@ long, with hostile values, and keeps what fails.
   140, 8 and 39 of 3,000. cborfuzz_test.go (567 lines) is removed, its
   seed 1 corpus frozen.
 
+  Stage F, jpeg (2026-11-24, task #816): std/jpeg_test.xo's property test
+  ports the harness's segment level mutator (bits flipped, cut, segments
+  dropped, repeated or swapped, frame sampling factors, ids and table
+  selectors, the scan's spectral selection and successive approximation,
+  restart intervals and markers, segment lengths, Huffman counts,
+  quantization entries, Adobe and JFIF bytes, garbage between segments)
+  over Go's image/testdata images and images encode writes as Go does,
+  plus scan component bytes one time in two at the edges of the table
+  selector ranges, and internal/goref/jpeg's new dec kind checks decode
+  and decode_config against Go's Decode and DecodeConfig. The seeds are
+  in std/testdata/jpeg (Go's 26 images, BSD, with Go's LICENSE): std test
+  files could not embed before, as load_std never expanded embed
+  constants, so compiler/check now expands the std module under test's
+  test file's embeds, relative to the std library directory. Planted bugs
+  in std/jpeg.xo (a Huffman table of 257 codes, a Ta of 4, successive
+  approximation Ah past Al + 1, spectral selection to 64, the Adobe
+  transform's test, the restart interval's low byte, repeated component
+  ids) failed it at cases 1756, 2153, 155, 1505, 1068, 1 and 93 of 3,000;
+  without the selector bias the Ta mutant passed. A sampling factor sum
+  of 11 is not reachable past Go's SOF checks (that mutant is
+  equivalent). jpegfuzz_test.go (559 lines) is removed, its seed 1 corpus
+  frozen.
+
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -967,7 +990,7 @@ counts in its own row above):
 | httpurlfuzz | 377 | Go ref | Go package net/url | F |
 | idnafuzz | 35 | Go ref | oracle program idnaoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | imagefuzz | 44 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F (done) |
-| jpegfuzz | 559 | Go ref | Go package hash/crc32, image, image/color, image/draw, image/jpeg | F |
+| jpegfuzz | 559 | Go ref | Go package hash/crc32, image, image/color, image/draw, image/jpeg | F (done) |
 | jpegencfuzz | 205 | Go ref | Go package hash/crc32, image, image/jpeg | F (done) |
 | jsonfuzz | 737 | Go ref | Go package encoding/base64, encoding/json | F |
 | jsonrpcfuzz | 336 | Go ref | oracle program jsonrpcoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |

@@ -4,16 +4,26 @@
 // SEED Q` (KIND gray, rgba, cmyk or ycbcr:S444 to ycbcr:S410), the image
 // of that kind and size whose planes come from pix (the same generator as
 // std/jpeg_test.xo's je_pix), encoded at quality Q; the answer is `ok `
-// and the hex of Go's whole output, or `err ` and its error text.
+// and the hex of Go's whole output, or `err ` and its error text. Kind
+// dec (decision 0764 stage F; was internal/stdtest/jpegfuzz_test.go): the
+// input is std/jpeg's decode answer, a newline, its decode_config answer,
+// a newline, then the file; the answer is "ok" when both are Go's Decode
+// and DecodeConfig answers in the same form (a file Go panics on, or one
+// std refuses as too large, has no answer and is "ok"), else what differed.
 package main
 
 import (
 	"bufio"
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/jpeg"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -101,9 +111,126 @@ func enc(in string) (string, bool) {
 	return "ok " + hex.EncodeToString(buf.Bytes()), true
 }
 
+func crop(pix []byte, stride, w, h, bpp int) []byte {
+	var out []byte
+	for y := 0; y < h; y++ {
+		out = append(out, pix[y*stride:y*stride+w*bpp]...)
+	}
+	return out
+}
+
+func errKind(err error) string {
+	var fe jpeg.FormatError
+	var ue jpeg.UnsupportedError
+	switch {
+	case errors.As(err, &fe):
+		return "format " + err.Error()
+	case errors.As(err, &ue):
+		return "unsupported " + err.Error()
+	case err == io.ErrUnexpectedEOF:
+		return "truncated"
+	}
+	return "other " + err.Error()
+}
+
+var ratioNames = map[image.YCbCrSubsampleRatio]string{
+	image.YCbCrSubsampleRatio444: "S444", image.YCbCrSubsampleRatio440: "S440", image.YCbCrSubsampleRatio422: "S422",
+	image.YCbCrSubsampleRatio420: "S420", image.YCbCrSubsampleRatio411: "S411", image.YCbCrSubsampleRatio410: "S410",
+}
+
+// describe is the removed harness's jxDescribe: Go's Decode and
+// DecodeConfig answers in std's form; ok is false when Go panics or gives
+// an image type std has no model for.
+func describe(data []byte) (desc, cfg string, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			ok = false
+		}
+	}()
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		desc = "err " + errKind(err)
+	} else {
+		b := img.Bounds()
+		w, h := b.Dx(), b.Dy()
+		rgba := image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
+		rc := crc32.ChecksumIEEE(rgba.Pix)
+		switch m := img.(type) {
+		case *image.Gray:
+			p := crop(m.Pix, m.Stride, w, h, 1)
+			desc = fmt.Sprintf("ok Gray %dx%d S444 y=0/0 cb=0 cr=0 pix=%d/%d rgba=%d", w, h, crc32.ChecksumIEEE(p), len(p), rc)
+		case *image.YCbCr:
+			cw, ch := w, h
+			switch m.SubsampleRatio {
+			case image.YCbCrSubsampleRatio440:
+				ch = (h + 1) / 2
+			case image.YCbCrSubsampleRatio422:
+				cw = (w + 1) / 2
+			case image.YCbCrSubsampleRatio420:
+				cw, ch = (w+1)/2, (h+1)/2
+			case image.YCbCrSubsampleRatio411:
+				cw = (w + 3) / 4
+			case image.YCbCrSubsampleRatio410:
+				cw, ch = (w+3)/4, (h+1)/2
+			}
+			yp := crop(m.Y, m.YStride, w, h, 1)
+			cb := crop(m.Cb, m.CStride, cw, ch, 1)
+			cr := crop(m.Cr, m.CStride, cw, ch, 1)
+			desc = fmt.Sprintf("ok YCbCr %dx%d %s y=%d/%d cb=%d cr=%d pix=0/0 rgba=%d", w, h, ratioNames[m.SubsampleRatio], crc32.ChecksumIEEE(yp), len(yp), crc32.ChecksumIEEE(cb), crc32.ChecksumIEEE(cr), rc)
+		case *image.CMYK:
+			p := crop(m.Pix, m.Stride, w, h, 4)
+			desc = fmt.Sprintf("ok CMYK %dx%d S444 y=0/0 cb=0 cr=0 pix=%d/%d rgba=%d", w, h, crc32.ChecksumIEEE(p), len(p), rc)
+		case *image.RGBA:
+			p := crop(m.Pix, m.Stride, w, h, 4)
+			desc = fmt.Sprintf("ok RGBA %dx%d S444 y=0/0 cb=0 cr=0 pix=%d/%d rgba=%d", w, h, crc32.ChecksumIEEE(p), len(p), rc)
+		default:
+			return "", "", false
+		}
+	}
+	c, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		cfg = "err " + errKind(err)
+	} else {
+		m := "YCbCr"
+		switch c.ColorModel {
+		case color.GrayModel:
+			m = "Gray"
+		case color.CMYKModel:
+			m = "CMYK"
+		case color.RGBAModel:
+			m = "RGBA"
+		}
+		cfg = fmt.Sprintf("ok %s %dx%d", m, c.Width, c.Height)
+	}
+	return desc, cfg, true
+}
+
+func dec(in string) (string, bool) {
+	gotDesc, rest, ok1 := strings.Cut(in, "\n")
+	gotCfg, data, ok2 := strings.Cut(rest, "\n")
+	if !ok1 || !ok2 {
+		return "", false
+	}
+	desc, cfg, ok := describe([]byte(data))
+	if !ok {
+		return "ok", true
+	}
+	if gotDesc != desc && !strings.HasSuffix(gotDesc, "image too large") {
+		return "decode " + gotDesc + " want " + desc, true
+	}
+	if gotCfg != cfg && !strings.HasSuffix(gotCfg, "image too large") {
+		return "decode_config " + gotCfg + " want " + cfg, true
+	}
+	return "ok", true
+}
+
 func answer(kind string, in string) (string, bool) {
-	if kind == "enc" {
+	switch kind {
+	case "enc":
 		return enc(in)
+	case "dec":
+		return dec(in)
 	}
 	return "", false
 }

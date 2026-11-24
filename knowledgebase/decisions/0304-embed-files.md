@@ -127,3 +127,4 @@ backends, so whatever embeds must work the same on each.
 ## Notes
 
 - 2026-10-21: `Dir.fs()` landed on top of decision 0307 (a std struct converted to `Fs` on the native backends); `open` on it is `Denied` for now (no stream over embedded bytes), so code that streams a file reads it whole instead.
+- 2026-11-24 (task #816): a std module's test file may embed testdata beside it (std/jpeg_test.xo embeds std/testdata/jpeg). load_std never expanded embed constants, so such a call failed as XO0407 "`embed` is a module and cannot be called"; compiler/check expands the test file's embeds when the module is the one `xo test --std-module` tests, relative to the std library directory. std's sources still embed nothing.

@@ -55,7 +55,7 @@ pub fn (c: Checker) embed_digest(f: Int) -> Str {
 pub fn (c: Checker) embedded_paths() -> List[Str] {
   var out: List[Str] = []
   for (f, es) in c.embeds.entries() {
-    let dir = dir_of_path(c.files[f].path)
+    let dir = c.embed_dir(f)
     for e in es {
       out.push(join(dir, e.rel))
     }
@@ -93,6 +93,17 @@ fn (c: Checker) declares_embed(m: Int) -> Bool {
     }
   }
   false
+}
+
+/// The directory file f's embeds are relative to: its own, read from the
+/// std library directory for a std module's test file (whose path is
+/// `std/...` whatever the library's place).
+fn (c: Checker) embed_dir(f: Int) -> Str {
+  let p = c.files[f].path
+  if c.mods[c.files[f].module].std_tree && p.starts_with("std/") {
+    return dir_of_path("${c.std_dir}/${p.trim_prefix("std/")}")
+  }
+  dir_of_path(p)
 }
 
 /// The pattern of `embed("...")`, if e is such a call: Some(Ok(text)),
@@ -331,7 +342,7 @@ fn (c: Checker) embed_files(f: Int, pattern: Str, many: Bool) -> List[(Str, Byte
   if pat.is_empty() || pat.starts_with("/") || pat.contains("\\") || pat.split("/").any(fn(s) { s == ".." || s == "." || s.is_empty() }) {
     return Err(("XO1507", "embed(\"${pattern}\"): a path is relative to this file's directory, inside the module, with no `..`, `.`, or empty segment and no leading `/`"))
   }
-  let bdir = dir_of_path(c.files[f].path)
+  let bdir = c.embed_dir(f)
   let glob = pat.contains("*") || pat.contains("?") || pat.contains("[")
   var roots: List[Str] = []
   if glob {

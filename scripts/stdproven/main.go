@@ -115,7 +115,7 @@ var harnesses = map[string][]harness{
 	"norm":         {{"TestNormFuzz", "XO_NORMFUZZ"}},
 	"idna":         {{"TestIdnaFuzz", "XO_IDNAFUZZ"}},
 	"yaml":         {{"TestYamlFuzz", "XO_YAMLFUZZ"}},
-	"jpeg":         {{"TestJpegFuzz", "XO_JPEGFUZZ"}, {"std/jpeg_test.xo", ""}},
+	"jpeg":         {{"std/jpeg_test.xo", ""}},
 	"base32":       {{"std/base32_test.xo", ""}},
 	"base64":       {{"std/base64_test.xo", ""}},
 	"crc32":        {{"std/crc32_test.xo", ""}},
