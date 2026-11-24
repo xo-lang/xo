@@ -939,6 +939,14 @@ defaults to none, so it no longer gives up after 10 minutes and bounces
 (rc 77, then a reroute: 40 give-ups on hosts 2 and 3 on 2026-11-15, 4.8 h
 of waiting); `-move` still takes it to another host's lane that starts it
 at once. A plain gate keeps 10.
+A memory lease that waits for an OFF_NO_LANE run on its host never
+drains (task #843, 2026-11-24: on host 2 a gate waited 62 minutes for a
+no-lane stdproven-remote.sh while the drain held five plain runs beside 2
+free slots; the drain cannot end a run heavyd does not hold): plain runs
+take the free slots, and once the memory lease has waited
+`HEAVYD_EXCL_STARVE_MIN` (20) `heavyd nolane` refuses new no-lane runs on
+that machine, as for a starved exclusive lease, so the no-lane runs end
+and the drain then empties the lane for it (drain_nolane_test.go).
 
 Early moves (heavyd, `HEAVYD_MOVE_IDLE`, default 1m, 0 off; xw-1,
 2026-11-15): a `-move=MIN:SPEC` lease (offload-gate.sh's reroute, MIN 5
