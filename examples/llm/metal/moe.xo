@@ -118,6 +118,8 @@ struct XKernels {
   xvnt8: Int
   gmmnb2: Int
   gmmnb4: Int
+  nrm8: Int
+  xcnt8: Int
   gmmnbp: Int
   gmmnbs: Int
   gmmfs: Int
@@ -361,6 +363,7 @@ struct Moe {
   rq: Int,
   vn8: Int,
   nb2: Int,
+  sg8: Int,
   qw: Int,
   // (XO_METAL_CONC, 4 by default: the concurrent encoder's level for
   // batches of 512 or more; single steps take none)
@@ -678,6 +681,8 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     xvnt8: mk_kernel(src, "xvnt8")?,
     gmmnb2: mk_kernel(src, "gmmnb2")?,
     gmmnb4: mk_kernel(src, "gmmnb4")?,
+    nrm8: mk_kernel(src, "nrm8")?,
+    xcnt8: mk_kernel(src, "xcnt8")?,
     gmmnbp: mk_kernel(src, "gmmnbp")?,
     gmmnbs: mk_kernel(src, "gmmnbs")?,
     gmmfs: mk_kernel(src, "gmmfs")?,
@@ -927,6 +932,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
     rq: 0,
     vn8: 0,
     nb2: 0,
+    sg8: 0,
     qw: 0,
     cc: 4,
     w2: 10,
@@ -1496,7 +1502,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       m.wq2(n, ly.up, m.inter, h, m.hb, m.gup, da)
       if early_r {
         mg.xg_free_next()
-        run(ks.nrm1, [m.x1, ly.r_scale, m.g_in], n, [u(h), eps])
+        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.r_scale, m.g_in]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.g_in], n, [u(h), eps]) }
       }
       if bfa {
         run_plain(ks.geglub, [m.graw, m.gup, m.ff], n * m.inter / 4, [u(0)])
@@ -1554,7 +1560,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
             mg.xg_free_next()
           } else {
             if m.on(16) && (wd / 8) % 2 == 1 && bfa { mg.xg_free_more() }
-            run(ks.nrm1, [m.x1, ly.r_scale, m.hb], n, [u(h), eps])
+            if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.r_scale, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.hb], n, [u(h), eps]) }
           }
           let _q = if m.rq == 1 { mg.xg_add(ks.rq8t, view_of([rin, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(m.experts), u(h)])) } else { mg.xg_add(ks.rq8, view_of([rin, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 256, (n + 63) / 64, 256, view_of([u(n), u(m.experts), u(h)])) }
           run_plain(ks.rsk, [m.rsc], n * m.experts, [fbits(1.0 / Float(h).sqrt())])
@@ -1616,13 +1622,13 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       let sf = m.on(32) && !m.rs1 && m.per % 2 == 0 && !mg_soft && !mg_h
       if (m.fuse / 4) % 2 == 1 && n >= 32 {
         if sf { mg.xg_free_more3() }
-        run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps])
+        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.norm_pre_ff2, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
       } else {
         run(ks.rms1, [m.x1, m.rs], n, [u(h), eps])
         run_plain(ks.nscale, [m.x1, m.rs, ly.norm_pre_ff2, m.hb], n * h, [u(h)])
       }
       if sf { mg.xg_free_more3() }
-      run(ks.xcnt, [m.sel_i, m.g_cnt], m.experts, [u(pairs)])
+      if m.sg8 == 1 { let _c = mg.xg_add(ks.xcnt8, view_of([m.sel_i, m.g_cnt]), 256, m.experts, 256, view_of([u(pairs)])) } else { run(ks.xcnt, [m.sel_i, m.g_cnt], m.experts, [u(pairs)]) }
       if m.tstat == 1 {
         run_plain(ks.xcsave, [m.g_cnt, m.g_stat], m.experts, [u(li), u(m.experts)])
       }
@@ -1685,7 +1691,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       }
     } else if m.on(64) && (wd / 16) % 2 == 1 {
       if (m.fuse / 4) % 2 == 1 && n >= 32 {
-        run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps])
+        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.norm_pre_ff2, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
       } else {
         run(ks.rms1, [m.x1, m.rs], n, [u(h), eps])
         run_plain(ks.nscale, [m.x1, m.rs, ly.norm_pre_ff2, m.hb], n * h, [u(h)])
@@ -1920,6 +1926,7 @@ fn moe_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
+  m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2090,6 +2097,7 @@ fn moe_mm(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
+  m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2191,6 +2199,7 @@ fn moe_times(os: Os, dir: Str, rounds: Int) -> () ! Str {
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
+  m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10
@@ -2545,6 +2554,7 @@ fn moe_prec(os: Os, dir: Str, list: Str) -> () ! Str {
   m.rq = Int.parse(os.env.get("XO_MOE_RQ") ?? "0") ?? 0
   m.vn8 = Int.parse(os.env.get("XO_MOE_VN") ?? "1") ?? 1
   m.nb2 = Int.parse(os.env.get("XO_MOE_NB2") ?? "2") ?? 2
+  m.sg8 = Int.parse(os.env.get("XO_MOE_SG8") ?? "1") ?? 1
   m.qw = Int.parse(os.env.get("XO_MOE_QW") ?? "0") ?? 0
   m.cc = Int.parse(os.env.get("XO_METAL_CONC") ?? "4") ?? 4
   m.w2 = Int.parse(os.env.get("XO_MOE_W2") ?? "10") ?? 10

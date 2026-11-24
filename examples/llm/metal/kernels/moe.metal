@@ -1006,6 +1006,32 @@ kernel void xvnt8(device const float *in [[buffer(0)]], device const ushort *w [
     }
   }
 }
+// nrm8 (XO_MOE_SG8=1, the default; task #836): nrm1 with 8 rows a threadgroup of 256
+// and float4 stores (p[2]: rows), the same products in the same order.
+kernel void nrm8(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]], device float *h [[buffer(2)]],
+                 constant uint *p [[buffer(30)]], uint2 g [[threadgroup_position_in_grid]],
+                 uint lid [[thread_index_in_threadgroup]]) {
+  uint2 t = uint2(lid % 32, g.y * 8 + lid / 32);
+  if (t.y >= p[2]) return;
+  uint H = p[0];
+  const device float *v = x + t.y * H;
+  float r = rsqrt(simd_sum(sq(v, H, t.x)) / float(H) + as_type<float>(p[1]));
+  for (uint i = t.x * 4; i < H; i += 128) *(device packed_float4 *)(h + t.y * H + i) = packed_float4(ld4(v + i) * r * bf4(w + i));
+}
+// xcnt8 (XO_MOE_SG8=1, the default; task #836): xcnt with a threadgroup of 256 an
+// expert (xcnt: one SIMD group), the 8 SIMD groups' counts summed.
+kernel void xcnt8(device const uint *idx [[buffer(0)]], device uint *cnt [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint2 g [[threadgroup_position_in_grid]],
+                  uint lid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                  uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup uint part[8];
+  uint c = 0;
+  for (uint q = lid; q < p[0]; q += 256) c += idx[q] == g.y ? 1 : 0;
+  c = simd_sum(c);
+  if (lane == 0) part[sg] = c;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid == 0) { uint s = 0; for (uint j = 0; j < 8; j++) s += part[j]; cnt[g.y] = s; }
+}
 kernel void nrm1(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]], device float *h [[buffer(2)]],
                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint H = p[0];

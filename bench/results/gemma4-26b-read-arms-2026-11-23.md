@@ -273,3 +273,7 @@ gmmnb4: gmmnb2 over a 32 x 256 tile (each simdgroup 16 x 128). Profiled 31.5 ms 
 ## s362: the score product 128 keys a tile (2026-11-23, not kept)
 
 gmmf2 (XO_MOE_FS2=1): gmmfs over a 32 x 128 tile (each simdgroup 16 x 64). Profiled 28.6 ms against 29.4: under 1 ms a batch. Reverted.
+
+## s363: the expert count a threadgroup of 256, the norm 8 rows a threadgroup (2026-11-23, XO_MOE_SG8=1 now the default; task #836)
+
+xcnt ran one SIMD group an expert (128 a layer), each reading all 20,480 picks; xcnt8 gives an expert a threadgroup of 256 and sums its 8 SIMD groups' counts (integers, exact). nrm8: nrm1 with 8 rows a threadgroup of 256 and float4 stores, the same products in the same order. Profiled xcnt8 0.9 ms against 4.8, nrm8 3.8 (60 runs) against 4.0. The 8000 read, 4 rounds: nat 944, 942, 944, 944 ms against 962, 955, 957, 959; rep 919, 920, 921, 920 against 933, 936, 939, 934. Same ids (97ed2331, 960be773); KCHECK PASS, 870 kernels in 6 sources. The read gains more than the kernel times: the count holds up the routing passes after it.
