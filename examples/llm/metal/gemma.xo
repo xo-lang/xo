@@ -165,6 +165,7 @@ struct GKernels {
   scores: Int
   attend: Int
   attend8: Int
+  attendb8: Int
   postadd: Int
   plcomb: Int
 }
@@ -642,6 +643,7 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     scores: mk_kernel(src, "scores")?,
     attend: mk_kernel(src, "attend")?,
     attend8: mk_kernel(src, "attend8")?,
+    attendb8: mk_kernel(src, "attendb8")?,
     postadd: mk_kernel(src, "postadd")?,
     plcomb: mk_kernel(src, "plcomb")?,
   }
@@ -2291,7 +2293,11 @@ fn gemma_verify(g: Gemma, ids: List[Int], pos: Int) -> List[Int] {
 fn (g: Gemma) attend_b(n: Int, from: GLayer, hd: Int, seen: Int, attn: List[UInt32]) {
   let qw = g.heads * hd
   if seen < g.rows_from_b {
-    run(g.ks.attendb, [g.sc, from.values, g.att], n * qw, attn)
+    if g.at == 8 && hd % 8 == 0 {
+      run(g.ks.attendb8, [g.sc, from.values, g.att], n * qw / 8, attn)
+    } else {
+      run(g.ks.attendb, [g.sc, from.values, g.att], n * qw, attn)
+    }
     return
   }
   var per = 64
