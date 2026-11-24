@@ -75,54 +75,15 @@ fn type_name(oid: Str) -> Str? {
   }
 }
 
-/// encoding/asn1's isPrintable as Marshal picks a tag (no asterisk, no
-/// ampersand): PrintableString when every rune is one, else UTF8String.
-fn printable_rune(r: Int) -> Bool {
-  (r >= 97 && r <= 122) || (r >= 65 && r <= 90) || (r >= 48 && r <= 57) || (r >= 39 && r <= 41) || (r >= 43 && r <= 47) || r == 32 || r == 58 || r == 61 || r == 63
-}
-
-/// asn1.Marshal of a Go string: its tag, length and bytes, in hex.
-fn marshal_hex(v: Str) -> Str {
-  var all = true
-  for x in v.bytes() {
-    if !printable_rune(Int(x)) {
-      all = false
-    }
-  }
-  let body = v.bytes()
-  var b = BytesBuilder.with_capacity(body.len() + 6)
-  b.write_byte(if all { 0x13 } else { 0x0c })
-  let n = body.len()
-  if n < 128 {
-    b.write_byte(UInt8(n))
-  } else {
-    var k = 0
-    var m = n
-    while m > 0 {
-      k += 1
-      m = m >> 8
-    }
-    b.write_byte(UInt8(0x80 | k))
-    var i = k - 1
-    while i >= 0 {
-      b.write_byte(UInt8((n >> (8 * i)) & 255))
-      i -= 1
-    }
-  }
-  b.write(body)
-  b.freeze().to_hex()
-}
-
 /// One attribute as RDNSequence.String writes it.
 fn atv_text(oid: Str, value: Str) -> Str {
   // a value that is not a string: its element as it is (marked by a NUL)
   if value.starts_with("\x00#") {
     return "${oid}=${value[1..value.len()]}"
   }
-  let tn = match type_name(oid) {
-    Some(t) => t
-    None => return "${oid}=#${marshal_hex(value)}"
-  }
+  // Go 1.27: an OID without a short name writes a string value as the
+  // string (RFC 2253 2.4 is for other values; task #871 b105)
+  let tn = type_name(oid) ?? oid
   // the escapes are all ASCII, so bytes stand for runes
   let vb = value.bytes()
   var b = BytesBuilder.with_capacity(tn.len() + vb.len() + 8)
@@ -140,6 +101,57 @@ fn atv_text(oid: Str, value: Str) -> Str {
   b.freeze().to_str() ?? ""
 }
 
+/// RDNSequence.String's value for an element that is not a string (Go
+/// 1.27's readASN1Any value, marked by a NUL): asn1.Marshal of it. That
+/// is the element itself but for NULL (nil, which does not marshal, so
+/// Go prints "<nil>" as a string) and a time, which Go re-encodes: a
+/// UTCTime between 1950 and 2049, else a GeneralizedTime, to the second
+/// (a fraction is dropped, a minute precision UTCTime gains "00"), with
+/// "Z" for a zero offset.
+fn remarshal(raw: Bytes) -> Str {
+  let tag = Int(raw[0])
+  if tag == 5 {
+    return "<nil>"
+  }
+  if (tag == 23 || tag == 24) && raw.len() >= 2 && Int(raw[1]) < 128 {
+    let s = raw[2..raw.len()]
+    var k = 0
+    while k < s.len() && Int(s[k]) >= 48 && Int(s[k]) <= 57 {
+      k += 1
+    }
+    var j = k
+    if j < s.len() && Int(s[j]) == 46 {
+      j += 1
+      while j < s.len() && Int(s[j]) >= 48 && Int(s[j]) <= 57 {
+        j += 1
+      }
+    }
+    var zone = s[j..s.len()].to_str() ?? ""
+    if zone == "+0000" || zone == "-0000" {
+      zone = "Z"
+    }
+    let d = s[0..k].to_str() ?? ""
+    var year = 0
+    var rest = ""
+    if tag == 23 {
+      let yy = Int.parse(d[0..2]) ?? 0
+      year = if yy >= 50 { 1900 + yy } else { 2000 + yy }
+      rest = d[2..d.len()]
+    } else {
+      year = Int.parse(d[0..4]) ?? 0
+      rest = d[4..d.len()]
+    }
+    if rest.len() == 8 {
+      rest = "${rest}00"
+    }
+    let y4 = if tag == 23 { "${year}" } else { d[0..4] }
+    let body = if year >= 1950 && year < 2050 { "${y4[2..4]}${rest}${zone}" } else { "${y4}${rest}${zone}" }
+    let t = if year >= 1950 && year < 2050 { "17" } else { "18" }
+    return "\x00#${t}${Bytes.from_list([UInt8(body.len())]).to_hex()}${body.bytes().to_hex()}"
+  }
+  "\x00#${raw.to_hex()}"
+}
+
 fn name_display(n: x509.Name) -> Str {
   // Go's Name.String: the attributes outside the parsed fields first (they
   // print last), then ToRDNSequence's order; then RDNSequence.String,
@@ -149,7 +161,7 @@ fn name_display(n: x509.Name) -> Str {
     if type_name(a.oid).is_some() {
       continue
     }
-    rdns.push([(a.oid, if a.text { a.value } else { "\x00#${a.raw.to_hex()}" })])
+    rdns.push([(a.oid, if a.text { a.value } else { remarshal(a.raw) })])
   }
   for (vs, oid) in [(n.country, "2.5.4.6"), (n.province, "2.5.4.8"), (n.locality, "2.5.4.7"), (n.street_address, "2.5.4.9"), (n.postal_code, "2.5.4.17"), (n.organization, "2.5.4.10"), (n.organizational_unit, "2.5.4.11")] {
     if !vs.is_empty() {

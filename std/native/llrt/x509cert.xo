@@ -459,13 +459,12 @@ fn parse_name(el: cbyte.Win) -> NameRes {
         Some(o) => o
         None => return NameRes{cn: "", org: "", err: "x509: invalid RDNSequence: invalid attribute type"}
       }
-      let v = cbyte.read_any(atav)
-      if !v.ok {
-        return NameRes{cn: "", org: "", err: "x509: invalid RDNSequence: invalid attribute value"}
-      }
-      let s = asn1_string(v.tag, cbyte.bytes(v.body))
+      let s = read_value(atav)
       if s.err != "" {
         return NameRes{cn: "", org: "", err: "x509: invalid RDNSequence: invalid attribute value: ${s.err}"}
+      }
+      if !s.is_text {
+        continue
       }
       if typ == "2.5.4.3" {
         cn = s.text
@@ -484,14 +483,52 @@ struct Text {
   err: Str
 }
 
+/// An attribute value as Go 1.27's readASN1Any reads it: a string's text
+/// (is_text), else the element (raw), which a malformed INTEGER (beyond
+/// int64 too), BIT STRING, OBJECT IDENTIFIER, time or BOOLEAN fails;
+/// any other element is kept as it is.
+struct Value {
+  text: Str
+  is_text: Bool
+  raw: Bytes
+  err: Str
+}
+
+fn read_value(var atav: cbyte.Win) -> Value {
+  let v = cbyte.read_any(atav)
+  if !v.ok {
+    return Value{text: "", is_text: false, raw: b"", err: "invalid ASN.1 element"}
+  }
+  let tg = v.tag
+  let whole = cbyte.bytes(v.whole)
+  var w = cbyte.of(whole)
+  if tg == cbyte.T61_STRING || tg == cbyte.PRINTABLE_STRING || tg == cbyte.UTF8_STRING || tg == cbyte.BMP_STRING || tg == cbyte.IA5_STRING || tg == cbyte.NUMERIC_STRING {
+    let t = asn1_string(tg, cbyte.bytes(v.body))
+    return Value{text: t.text, is_text: t.err == "", raw: b"", err: t.err}
+  }
+  let e = if tg == cbyte.INTEGER {
+    if cbyte.read_int64(w).is_none() { "invalid ASN.1 integer" } else { "" }
+  } else if tg == cbyte.BIT_STRING {
+    if cbyte.read_bits(w).is_none() { "invalid ASN.1 BIT STRING" } else { "" }
+  } else if tg == cbyte.OBJECT_IDENTIFIER {
+    if cbyte.read_oid(w).is_none() { "invalid ASN.1 OBJECT IDENTIFIER" } else { "" }
+  } else if tg == cbyte.UTC_TIME || tg == cbyte.GENERALIZED_TIME {
+    parse_time(w).err
+  } else if tg == cbyte.BOOLEAN {
+    if cbyte.read_bool(w).is_none() { "invalid ASN.1 BOOLEAN" } else { "" }
+  } else {
+    ""
+  }
+  Value{text: "", is_text: false, raw: whole, err: e}
+}
+
 /// One attribute of a Name: its type's OID (dotted) and its value as Go's
 /// parseASN1String reads it.
 pub struct Atv {
   pub oid: Str
   pub value: Str
-  /// false for a value that is not a string (a CSR's subject, which Go
-  /// reads with encoding/asn1, may hold one): value is "" and raw its
-  /// element
+  /// false for a value that is not a string (Go 1.27's readASN1Any keeps
+  /// any element): value is "" and raw its element
   pub text: Bool
   pub raw: Bytes
 }
@@ -507,20 +544,11 @@ pub fn name_atvs(der: Bytes) -> List[Atv]? {
     while !cbyte.empty(set) {
       var atav = cbyte.read(set, cbyte.SEQUENCE)?
       let typ = cbyte.read_oid(atav)?
-      let v = cbyte.read_any(atav)
-      if !v.ok {
+      let v = read_value(atav)
+      if v.err != "" {
         return None
       }
-      let tg = v.tag
-      if !(tg == cbyte.T61_STRING || tg == cbyte.PRINTABLE_STRING || tg == cbyte.UTF8_STRING || tg == cbyte.BMP_STRING || tg == cbyte.IA5_STRING || tg == cbyte.NUMERIC_STRING) {
-        out.push(Atv{oid: typ, value: "", text: false, raw: cbyte.bytes(v.whole)})
-        continue
-      }
-      let t = asn1_string(v.tag, cbyte.bytes(v.body))
-      if t.err != "" {
-        return None
-      }
-      out.push(Atv{oid: typ, value: t.text, text: true, raw: b""})
+      out.push(Atv{oid: typ, value: v.text, text: v.is_text, raw: v.raw})
     }
   }
   Some(out)
@@ -2121,11 +2149,6 @@ pub fn parse_csr(der: Bytes) -> Csr {
     None => return csr_fail(MALFORMED_CSR)
   }
   c.subject = cbyte.bytes(subject)
-  // Go reads a request's subject with encoding/asn1: any value type, and
-  // a name that does not parse is its error
-  if name_atvs(c.subject).is_none() {
-    return csr_fail(MALFORMED_CSR)
-  }
   let spki_el = match cbyte.read_element(tbs, cbyte.SEQUENCE) {
     Some(x) => x
     None => return csr_fail(MALFORMED_CSR)
@@ -2155,6 +2178,11 @@ pub fn parse_csr(der: Bytes) -> Csr {
       return csr_fail(kerr)
     }
     c.has_key = true
+  }
+  // Go 1.27's parseName of the subject, after the key (task #871 b101)
+  let nr = parse_name(cbyte.of(c.subject))
+  if nr.err != "" {
+    return csr_fail(nr.err)
   }
   // attributes: [0] IMPLICIT SET OF Attribute; the extension request's
   // first value is a SEQUENCE OF Extension (parseCSRExtensions skips an
