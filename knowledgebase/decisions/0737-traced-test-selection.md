@@ -139,5 +139,28 @@ to step 3, which must avoid the builds, not the runs.
 
 ## Alternatives
 
-To be filled after step 1: names-only selection (0701, today), whole binary
-keying only (0657), translation validation of changed functions.
+- Names-only selection (0701, today's `xo test --since`): a test reruns
+  when a file whose name its module reaches changed. It is cheap and needs
+  no build, but a change to std/native or the compiler names every test,
+  so it saves nothing on the pushes that cost the most. Step 1's pairs
+  (bench/results/selective-reruns-2026-11-24.md) show how often that is:
+  7 of 9 tier pairs changed std/native or std/llrt, so names alone rerun
+  every golden on them, while their binaries changed every arm64 golden
+  on 6 of 9 pairs and 0.9% to 15.8% of them on the rest
+  (2bd6ca2fa0..e16a72414b changed one std/native file and 136 of 860
+  arm64 goldens). Kept as the first filter; not the selection.
+- Whole binary keying only (0657): rerun a test whose masked binary hash
+  changed. Exact, and step 2 showed it costs nothing to check, but the
+  build it needs is most of the step's time (step 2: 907 of 924 s were
+  builds), so it removes runs, not builds. Step 1 measures its ceiling:
+  a mean of 2323 s of tier time a tier, 1.29 h a day at two full tiers a
+  day. Kept for the steps that are their runs
+  (selfhost, gen, the run half of llvm); not enough alone.
+- Translation validation of changed functions: prove a compiler change
+  leaves a function's output equivalent and skip the tests that reach only
+  such functions. It could remove the builds 0657 cannot, but it needs an
+  equivalence checker for Xo's IR, which does not exist, and a proof
+  failure falls back to the full run. Deferred: step 3 tries the cheaper
+  trace (per-function IR hashes before the backend) first, and translation
+  validation is reconsidered only if traces leave the compiler-change floor
+  (gotchas/gate-fixed-floor.md) above half its size.
