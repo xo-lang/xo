@@ -360,7 +360,7 @@ fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: In
     os.stdio.println("warm-up ${x.warm() / 1000} ms")
     // (a conversation fewer kept than slots: a new one that shares a
     // kept one's start is copied into the free slot)
-    return chat.serve(os, x, tk, dir, addr, if x.m.slots > 1 { x.m.slots - 1 } else { 1 }, piece, kvdir)
+    return chat.serve(os, x, tk, dir, addr, if x.m.slots > 1 { x.m.slots - 1 } else { 1 }, if piece > 0 { piece } else { 2560 }, kvdir)
   }
   // XO_GEMMA_LORA=DIR: a low rank adapter as mlx-lm writes one
   let lora = os.env.get("XO_GEMMA_LORA") ?? ""
@@ -534,9 +534,11 @@ fn main(os: Os) {
     // (SLOTS: conversations kept and active together, 16; each is 0.3
     // GB of footprint on E2B, 0.9 on E4B) chat's
     // OpenAI and Anthropic endpoints on the Metal kernels; PIECE the
-    // positions of a prompt read a turn, KVDIR where long prompts' keys
+    // positions of a prompt read a turn (256; Gemma 4 26B 2560, where its
+    // batch path's tiles fill: a cold 9,821 token prompt reads in 1.2 s
+    // for 3.5, a turn about 300 ms for 94), KVDIR where long prompts' keys
     // and values are saved and loaded
-    match serve_metal(os, args.get(1) ?? ".", args.get(2) ?? "127.0.0.1:8089", (args.get(3) ?? "") == "fast", Int.parse(args.get(4) ?? "4") ?? 4, Int.parse(args.get(5) ?? "256") ?? 256, args.get(6) ?? "", Int.parse(args.get(7) ?? "16") ?? 16) {
+    match serve_metal(os, args.get(1) ?? ".", args.get(2) ?? "127.0.0.1:8089", (args.get(3) ?? "") == "fast", Int.parse(args.get(4) ?? "4") ?? 4, Int.parse(args.get(5) ?? "0") ?? 0, args.get(6) ?? "", Int.parse(args.get(7) ?? "16") ?? 16) {
       Ok(_) => {}
       Err(e) => os.stdio.println("serve: ${e}")
     }

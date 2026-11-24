@@ -365,3 +365,5 @@ gmmfs2 and gmmfs4 (XO_MOE_ASG=2 and 3): gmmfs over 128 and 256 keys a tile (each
 At 187f8d7d67, `moe` with the step fast, 2 rounds: after a 28 token prompt 227.1 to 236.6 tokens a second (4.23 to 4.40 ms a token); after the 8000 token nat prompt 170.5 to 176.7 (5.66 to 5.86 ms). The step in flight ahead (XO_MOE_AHEAD=1) or not makes no difference here.
 
 The step's kernels (moetimes, XO_MOE_TN=1, XO_METAL_PROF=1, 30 steps, us a step over its 30 layers): at 64 positions held 4384 us unprofiled, 4916 profiled: xmdh 891, qlin3r4 634, xdown 519, mlphr2 457, qlin 453, xw1 400 (1 run), xattend 328, xfin1 266, xscores 241, xnr1 237, xqkvn1 183, rank32 122. At 8000 held 5608 us unprofiled, 6442 profiled: the same but for the attention, xattend3 855, xscores4 704, xasum4 271, xssoft 222 (2052 against 569). So a step is about 11 kernels a layer of 4 to 30 us each, and 8000 held positions add about 1.2 to 1.5 ms of attention.
+
+The 26B default is 2560 from task #884 (owner, 2026-11-24, question #381). With no PIECE argument the same request's cold read takes 1196 and 1164 ms, and the server's reply digest on guess.py's five prompts is sv26's (11acbf39b0c5, twice).
