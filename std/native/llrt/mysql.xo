@@ -1514,9 +1514,9 @@ fn driver_rows(p: MyConn, rs: List[Result1]) -> sql.DriverRows {
     }
     let names = r.cols.map(fn(c) { col_name(p, c) })
     if first.is_none() {
-      first = Some(sql.DriverRows{columns: names, rows: r.rows, column_types: column_types(r.cols)})
+      first = Some(sql.DriverRows{columns: names, rows: r.rows, column_types: column_types(r.cols, p.cfg.parse_time)})
     } else {
-      more.push(sql.DriverResult{columns: names, rows: r.rows, column_types: column_types(r.cols)})
+      more.push(sql.DriverResult{columns: names, rows: r.rows, column_types: column_types(r.cols, p.cfg.parse_time)})
     }
   }
   match first {
@@ -1700,7 +1700,7 @@ fn batch_result(p: MyConn, rs: List[Result1]) -> sql.DriverResult {
       if r.cols.is_empty() {
         sql.DriverResult{columns: [], rows: [], rows_affected: r.affected}
       } else {
-        sql.DriverResult{columns: r.cols.map(fn(c) { col_name(p, c) }), rows: r.rows, column_types: column_types(r.cols), rows_affected: r.rows.len()}
+        sql.DriverResult{columns: r.cols.map(fn(c) { col_name(p, c) }), rows: r.rows, column_types: column_types(r.cols, p.cfg.parse_time), rows_affected: r.rows.len()}
       }
     }
     None => sql.DriverResult{columns: [], rows: []}
@@ -1747,8 +1747,14 @@ pub fn type_name(c: w.Column) -> Str {
   if unsigned && (c.kind is 1 | 2 | 3 | 8 | 9) { "UNSIGNED ${base}" } else { base }
 }
 
-fn kind_of(c: w.Column) -> Str {
-  match decode_text(c, Some(b"0"), true) {
+/// The SqlValue variant c decodes to: a DATE, DATETIME or TIMESTAMP is At
+/// with parseTime (b96; its probe text "0" is no date), else the variant
+/// of a probe value.
+fn kind_of(c: w.Column, parse_time: Bool) -> Str {
+  if parse_time && (c.kind is 7 | 10 | 12 | 14) {
+    return "At"
+  }
+  match decode_text(c, Some(b"0"), false) {
     Integer(_) => "Integer"
     Real(_) => "Real"
     Blob(_) => "Blob"
@@ -1758,9 +1764,9 @@ fn kind_of(c: w.Column) -> Str {
   }
 }
 
-pub fn column_types(cols: List[w.Column]) -> List[sql.ColumnType] {
+pub fn column_types(cols: List[w.Column], parse_time: Bool = false) -> List[sql.ColumnType] {
   cols.map(fn(c) {
     let dec = c.kind == 0 || c.kind == 246
-    sql.ColumnType{name: c.name, database_type: type_name(c), precision: if dec { Some(c.length - (if c.decimals > 0 { 1 } else { 0 }) - (if c.flags & w.FLAG_UNSIGNED != 0 { 0 } else { 1 })) } else { None }, scale: if dec { Some(c.decimals) } else { None }, nullable: Some(c.flags & w.FLAG_NOT_NULL == 0), kind: kind_of(c)}
+    sql.ColumnType{name: c.name, database_type: type_name(c), precision: if dec { Some(c.length - (if c.decimals > 0 { 1 } else { 0 }) - (if c.flags & w.FLAG_UNSIGNED != 0 { 0 } else { 1 })) } else { None }, scale: if dec { Some(c.decimals) } else { None }, nullable: Some(c.flags & w.FLAG_NOT_NULL == 0), kind: kind_of(c, parse_time)}
   })
 }

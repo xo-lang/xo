@@ -863,3 +863,13 @@ test "a FLOAT reads as its float32 widened, as go-sql-driver, by text and binary
     expect(text_value(col(4, 63, 0), Some(t.bytes()), false)) == Ok(sql.SqlValue.Real(f: f))
   }
 }
+
+test "a DATE, DATETIME or TIMESTAMP column's kind is At with parseTime, as it decodes (b96)" {
+  for k in [7, 10, 12, 14] {
+    expect(column_types([col(k, 63, 0)], true)[0].kind) == "At"
+    expect(column_types([col(k, 63, 0)], false)[0].kind) == "Text"
+  }
+  expect(column_types([col(3, 63, 0)], true)[0].kind) == "Integer"
+  expect(column_types([col(4, 63, 0)], true)[0].kind) == "Real"
+  expect(column_types([col(11, 63, 0)], true)[0].kind) == "Text"
+}

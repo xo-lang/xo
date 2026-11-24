@@ -1,5 +1,18 @@
 # std/sql changes
 
+## 2026-11-24: fix: a MySQL DATE, DATETIME or TIMESTAMP column's kind is At with parseTime (b96)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b96 (task #871)
+- Go reference: none (spec 10.7: `kind` is the SqlValue variant the column decodes to)
+- Test: native/llrt/mysql module test "a DATE, DATETIME or TIMESTAMP column's kind is At with parseTime, as it decodes (b96)", failing before
+- Shipped in: not yet released
+
+With `parseTime=true` such a column decodes to `At` but its
+`ColumnType.kind` said "Text"; it says "At" now ("Text" without
+parseTime, as before).
+
 ## 2026-11-24: fix: a MySQL FLOAT column reads as its float32 widened (b95)
 
 - Kind: fix
