@@ -820,7 +820,7 @@ pub fn parse_float_at(b: Bytes, lo: Int, hi: Int) -> Float? {
   }
   if ci == 110 {
     if i == lo && n - lo == 3 && prefix_len(b, lo, b"nan") == 3 {
-      return Some(0.0 / 0.0)
+      return Some(rt.float_from_bits(0x7FF8000000000001))
     }
     return None
   }

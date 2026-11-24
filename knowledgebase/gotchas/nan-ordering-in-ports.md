@@ -16,3 +16,10 @@ and `!=` are IEEE in both, so equality tests port unchanged.
 Fix: in ported numeric code, check `is_nan` before an ordering
 comparison a NaN can reach (gomath.xo `is_inf` and `tanh`), and keep a
 differential test whose inputs include NaN in every argument position.
+
+Also mind the payload (task #865, 2026-11-24): when Go's NaN reaches its
+arithmetic (`asin`, `tanh`), Go returns that NaN quieted, so the Xo
+shortcut returns `x + 0.0`, not `x` (a signaling NaN came back
+unchanged from tanh) and not `nan()` (asin and acos gave NaN()'s
+payload). std/native/prelude_test.xo's property test against
+internal/goref/math compares every result's bits, NaNs included.

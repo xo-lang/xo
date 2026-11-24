@@ -47,6 +47,10 @@ it calls compute unfused, and a run built with fusion anyway (a fused
 x*y+z detected) writes no corpus. Every committed corpus was unchanged
 under the flag. scripts/stdcorpus/nofma_test.go keeps the rule
 (agent-rules.md, #147). A Go oracle outside scripts/stdcorpus needs the
-same flag. See also
+same flag. internal/goref/math (task #865, 2026-11-24) rebuilds and runs
+itself with the flag (noFMA in main.go), since `xo test --ref` builds a
+reference program with a plain `go build`: on arm64 Go's erfinv of
+0x3fefffffffffffff was 4017744f8f74e94a fused and 4017744f8f74e949
+unfused, Xo's answer. See also
 go-backend-fma-contraction.md and go-backend-fused-float.md (the same
 fusion in the Go backend's output).

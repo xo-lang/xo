@@ -1,5 +1,16 @@
 # prelude changes
 
+## 2026-11-24: fix: Float.nan, Float.parse("nan"), tanh, asin, acos and mod give Go's NaN bits
+
+- Kind: fix
+- Commit: this push
+- Found by: the owner's v0.55.1 evaluation (task #865): Float.parse("nan") gave the CPU's default NaN (sign bit set on x86_64), tanh returned a signaling NaN unchanged, asin and acos of a NaN returned NaN() instead of the NaN Go's arithmetic carries through, mod returned fmod's NaN
+- Go reference: Go 1.26 math (its portable algorithms with each operation rounded) and strconv.ParseFloat
+- Change: Float.nan and Float.parse's nan are math.NaN()'s bits (0x7FF8000000000001); tanh and asin return a NaN argument quieted (x + 0.0, as Go's arithmetic does: Xo's total order put NaN past their `>` checks); mod takes Go's special cases (y zero, x infinite, a NaN) before fmod
+- Test: std/native/prelude_test.xo "Float's math and parse give Go's bits, NaN payloads and signs included" (a property test against internal/goref/math, Go built with fusion off; it failed at case 1 before: parse "nan" 7ff8000000000000, Go 7ff8000000000001) and "Float.nan and Float.parse(\"nan\") are Go's math.NaN() bits"; 100,000 cases pass on arm64 and LLVM
+- Affected: the bits (to_bits) of these NaNs only; is_nan and comparisons are unchanged
+- Shipped in: not yet released
+
 ## 2026-11-24: feature: XO_RING effect rings in a binary built with xo build --ring
 
 - Kind: feature (behavior: XO_RING without --ring prints a notice and keeps nothing)

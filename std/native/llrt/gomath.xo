@@ -832,6 +832,12 @@ pub fn asin(x0: Float) -> Float {
   if x0 == 0.0 {
     return x0
   }
+  // Go's x > 1 is false for a NaN, which reaches its arithmetic and comes
+  // back with its payload; Xo's total order puts NaN above 1 (core 2.1,
+  // task #865)
+  if is_nan(x0) {
+    return x0 + 0.0
+  }
   var sign = false
   var x = x0
   if x < 0.0 {
@@ -947,8 +953,10 @@ pub fn tanh(x: Float) -> Float {
   let q0 = 112.81167849163293
   let q1 = 2235.4883906010045
   let q2 = 4844.063053251255
+  // Go's z > 0.5*MaxLog is false for a NaN, which comes back through its
+  // arithmetic quiet (a signaling NaN too, task #865)
   if is_nan(x) {
-    return x
+    return x + 0.0
   }
   var z = abs(x)
   if z > 44.014845965556525 {
@@ -1036,7 +1044,14 @@ pub fn hypot(p0: Float, q0: Float) -> Float {
 /// gives Go's bits for every input, NaN cases and signed zeros included;
 /// Go's loop (a frexp and an ldexp each step) was 1.8 times LLVM's on
 /// native amd64, where neither call inlines (task #407, 2026-11-19).
-pub fn mod(x: Float, y: Float) -> Float { libcmath.fmod(x, y) }
+/// Go's special cases come first: every NaN answer is Go's NaN() bits
+/// (task #865; fmod's NaN is the hardware's).
+pub fn mod(x: Float, y: Float) -> Float {
+  if y == 0.0 || is_inf(x, 0) || is_nan(x) || is_nan(y) {
+    return nan()
+  }
+  libcmath.fmod(x, y)
+}
 
 // Fused multiply-add (decision 0385): Go's math/fma.go (Copyright 2019
 // The Go Authors, BSD-style license), line by line. Unsigned 64 bit

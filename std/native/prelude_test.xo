@@ -9,6 +9,7 @@
 
 use native/rt
 use native/llrt/heapos
+use std/testing
 
 // rt.list_swap2 (decision 0374 step 3a) is here for the same reason. Its
 // counting row reads one string's own count (its object's first word,
@@ -4720,4 +4721,126 @@ test "sort, concat and map leave the caller's lists unique" {
   let m = ys.map(fn(v) { v * 2 })
   expect(m[99] == 198)
   expect(count_of(m) == 1)
+}
+
+// Float's math and parse against Go's bits (task #865): every result's
+// IEEE 754 bits, NaN payloads and signs included, are Go's math and
+// strconv.ParseFloat on hostile and random inputs, asked of
+// internal/goref/math. Signaling NaNs, NaNs with a sign or a payload,
+// signed zeros, infinities, subnormals and the edges of each function's
+// domain come first.
+
+const FM_HEX: List[Str] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+
+fn fm_hex(bits: Int) -> Str {
+  var s = ""
+  var i = 15
+  while i >= 0 {
+    s = s + FM_HEX[(bits >> (4 * i)) & 15]
+    i = i - 1
+  }
+  s
+}
+
+const FM_UNARY: List[Str] = ["exp", "exp2", "expm1", "log", "log2", "log10", "log1p", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "cbrt", "asinh", "acosh", "atanh", "erf", "erfc", "erfinv", "erfcinv", "gamma"]
+const FM_BINARY: List[Str] = ["pow", "atan2", "hypot", "mod", "remainder"]
+
+fn fm_special() -> List[Int] {
+  [
+    0x7FF8000000000001, 0x7FF8000000000000, -0x0008000000000000, 0x7FF0000000000001,
+    0x7FF4000000000000, -0x000FFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF,
+    0, -9223372036854775807 - 1, 0x7FF0000000000000, -0x0010000000000000,
+    0x3FF0000000000000, -0x4010000000000000, 0x3FF0000000000001, 0x3FEFFFFFFFFFFFFF,
+    0x4000000000000000, 0x3FE0000000000000, 1, 0x000FFFFFFFFFFFFF, 0x7FEFFFFFFFFFFFFF,
+    0x4086232BDD7ABCD2, 0x40862E42FEFA39EF, 0x400921FB54442D18, 0x3FF921FB54442D18,
+  ]
+}
+
+fn fm_arg(g: testing.Gen) -> Int {
+  match g.int_in(0, 3) {
+    0 => g.pick(fm_special())
+    1 => Float.from_bits(g.pick(fm_special())).to_bits() ^ g.int_in(1, 1 << 20)
+    2 => (Float(g.int_in(-1000, 1000)) / Float(g.int_in(1, 64))).to_bits()
+    _ => g.int()
+  }
+}
+
+fn fm_unary(name: Str, x: Float) -> Float {
+  match name {
+    "exp" => x.exp()
+    "exp2" => x.exp2()
+    "expm1" => x.expm1()
+    "log" => x.log()
+    "log2" => x.log2()
+    "log10" => x.log10()
+    "log1p" => x.log1p()
+    "sin" => x.sin()
+    "cos" => x.cos()
+    "tan" => x.tan()
+    "asin" => x.asin()
+    "acos" => x.acos()
+    "atan" => x.atan()
+    "sinh" => x.sinh()
+    "cosh" => x.cosh()
+    "tanh" => x.tanh()
+    "cbrt" => x.cbrt()
+    "asinh" => x.asinh()
+    "acosh" => x.acosh()
+    "atanh" => x.atanh()
+    "erf" => x.erf()
+    "erfc" => x.erfc()
+    "erfinv" => x.erfinv()
+    "erfcinv" => x.erfcinv()
+    _ => x.gamma()
+  }
+}
+
+fn fm_binary(name: Str, x: Float, y: Float) -> Float {
+  match name {
+    "pow" => x.pow(y)
+    "atan2" => x.atan2(y)
+    "hypot" => x.hypot(y)
+    "mod" => x.mod(y)
+    _ => x.remainder(y)
+  }
+}
+
+const FM_TEXTS: List[Str] = ["nan", "NaN", "NAN", "-nan", "+nan", "nan1", "inf", "-Inf", "+infinity", "INFINITY", "infin", "1e400", "-1e400", "1e-400", "0x1p-1074", "0x1.fffffffffffffp1023", "-0", "1_000.5", "0x1.8p1", ".5e1", ""]
+
+fn fm_text(g: testing.Gen) -> Str {
+  if g.chance(2) {
+    return g.pick(FM_TEXTS)
+  }
+  let f = Float.from_bits(fm_arg(g))
+  if g.chance(3) { g.pick(FM_TEXTS) + "${f}" } else { "${f}" }
+}
+
+test "Float's math and parse give Go's bits, NaN payloads and signs included" for g: testing.Gen {
+  testing.reference("math")
+  match g.int_in(0, 2) {
+    0 => {
+      let s = fm_text(g)
+      let a = match Float.parse(s) {
+        Some(f) => fm_hex(f.to_bits())
+        None => "none"
+      }
+      g.expect("parse", s.bytes(), a)
+    }
+    1 => {
+      let name = g.pick(FM_UNARY)
+      let x = fm_arg(g)
+      g.expect(name, Bytes.from_hex(fm_hex(x)) ?? b"", fm_hex(fm_unary(name, Float.from_bits(x)).to_bits()))
+    }
+    _ => {
+      let name = g.pick(FM_BINARY)
+      let x = fm_arg(g)
+      let y = fm_arg(g)
+      g.expect(name, Bytes.from_hex(fm_hex(x) + fm_hex(y)) ?? b"", fm_hex(fm_binary(name, Float.from_bits(x), Float.from_bits(y)).to_bits()))
+    }
+  }
+}
+
+test "Float.nan and Float.parse(\"nan\") are Go's math.NaN() bits" {
+  expect(fm_hex(Float.nan.to_bits())) == "7ff8000000000001"
+  expect(Float.parse("NaN").map(fn(f) { fm_hex(f.to_bits()) })) == Some("7ff8000000000001")
 }

@@ -248,7 +248,7 @@ const RUNE_MAX_ASCII: Rune = '\u{7F}'
 const FLOAT_INF: Float = 1.0 / 0.0
 /// A NaN (Go's math.NaN()): unequal to every Float, itself too; test one
 /// with `is_nan`. @static Float.nan
-const FLOAT_NAN: Float = 0.0 / 0.0
+const FLOAT_NAN: Float = Float.from_bits(0x7FF8000000000001)
 /// π, the Float nearest it (Go's math.Pi). @static Float.pi
 const FLOAT_PI: Float = 3.141592653589793
 /// e, the Float nearest it (Go's math.E). @static Float.e
