@@ -52,9 +52,11 @@ func TestXoTestStdModuleNames(t *testing.T) {
 	if code, out, errs := xt("--std-module=bas64"); code != 2 || !strings.Contains(errs, "did you mean base64?") {
 		t.Errorf("--std-module=bas64: want exit 2 and a did-you-mean, exit %d:\n%s%s", code, out, errs)
 	}
-	// adler32 has no tests of its own (backoff gained some on 2026-11-15)
-	if code, out, errs := xt("--std-module=adler32"); code != 2 || !strings.Contains(errs, "has no tests") {
-		t.Errorf("--std-module=adler32 (no tests): want exit 2, exit %d:\n%s%s", code, out, errs)
+	// uniclass, a table generated from Go's unicode package, has no tests
+	// of its own; its callers (regexp) test it (backoff gained tests on
+	// 2026-11-15, adler32 on 2026-11-24 with task #816)
+	if code, out, errs := xt("--std-module=uniclass"); code != 2 || !strings.Contains(errs, "has no tests") {
+		t.Errorf("--std-module=uniclass (no tests): want exit 2, exit %d:\n%s%s", code, out, errs)
 	}
 	if code, out, errs := xt(filepath.Join(xoStd(), "native", "json.xo")); code != 2 || !strings.Contains(errs, "--std-module=native/json") {
 		t.Errorf("xo test on std's native/json.xo: want exit 2 naming --std-module=native/json, exit %d:\n%s%s", code, out, errs)
