@@ -19,6 +19,7 @@ fn sum_int(xs: List[Int], a: Int, b: Int, s0: Int) -> Int {
   // arm64: "b\.vs"
   // amd64: "paddq %xmm13, %xmm12\n" "paddq %xmm12, %xmm15\n" "por %xmm12, %xmm11\n"
   // amd64: "btsq %r10, "
+  // amd64: "andq \$68, %r10\n" "vpaddq %ymm13, %ymm12, %ymm12\n" "vpor %ymm12, %ymm11, %ymm11\n" "vextracti128 \$1, %ymm10, %xmm9\n" "vzeroupper\n"
   var s = s0
   for i in a..b {
     s += xs[i]

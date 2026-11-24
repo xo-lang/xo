@@ -642,6 +642,30 @@ Costs and how they are held:
   the checked sum, Bytes loops, the Int32 store loop, the Float sum in
   order.
 
+- Stage 5 AVX2 checked sum, 2026-11-24 (Xo Lang 1, task #713): the
+  checked Int sum's loop (stage 6, vloop_ivc_x86) gets an AVX2 body in
+  front of its SSE2 loop where cpu.hw's word (the fifth argument of
+  rt.vloop_ivc on x86-64) has HW_AVX2: the same four accumulators and
+  two ors as ymm registers, 16 elements a trip, the bias in every lane
+  of ymm13. What it adds and ors is what the SSE2 loop would have, so
+  the guard (the or under twice the bias, the count's bound) and the
+  sum (less count times the bias) read the same totals: the ymm
+  accumulators are added into one and the ors into one, the high
+  halves come down before vzeroupper, and the SSE2 loop goes on from
+  xmm14 and xmm10 with the others zero. vloop_ivc's argument count
+  check admits the fifth argument on x86-64 (it refused the call at
+  first: "used before it is defined" in three amd64 fixtures).
+  linux/amd64 `xo bench --ab` (ab-host s5e-sumint-amd, 3 rounds and a
+  warmup) of veckern sum_int, the SSE2 loop (an unpublished commit) against the
+  AVX2 body in front of it (an unpublished commit): wall_ms 165.5 to 83.55, B/A
+  0.505 (0.501 to 0.509), cpu_ms 163.7 to 81.8, B/A 0.5 (0.487 to
+  0.503). Tests: TestLoopVecSameOutput's loopsumc on linux/amd64 (with
+  AVX2, and masked with XO_CPU_HW_MASK=576: its overflowing and
+  refused cases fault where the scalar loop does); test/codegen/
+  loopsumc's amd64 pattern (the bit test, the biased add, the or, the
+  or's high half, vzeroupper). Still SSE only on x86-64: Bytes loops,
+  the Int32 store loop, the Float sum in order.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

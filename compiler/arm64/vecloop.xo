@@ -301,11 +301,16 @@ fn vec_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
   // elements a trip where the CPU and the OS have AVX2, in front of the
   // SSE2 loop)
   var hw = -1
-  if x86 && !bytes && !csum {
+  if x86 && !bytes {
     let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
     let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
     let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
     hw = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight])
+  }
+  if csum && hw >= 0 {
+    // the checked sum's guard call makes the loop: the word is its
+    // fifth argument (vloop_ivc_x86)
+    ivargs.push(hw)
   }
   if gated {
     let bits = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_HW_KNOWN | VEC_HW_SSE42), [])
@@ -1500,6 +1505,10 @@ fn (var g: G) vloop_iv(v: Int) -> Bool {
 /// 64 elements and more, 0.481 to 0.336 at 16.
 fn (var g: G) vloop_ivc(v: Int) -> Bool {
   let x = g.f.values[v]
+  // x86-64 has cpu.hw's word as a fifth argument (stage 5's AVX2 body)
+  if g.x86 && x.args.len() == 5 {
+    return g.vloop_ivc_x86(v)
+  }
   if x.args.len() != 4 {
     return false
   }
@@ -1627,7 +1636,33 @@ fn (var g: G) vloop_ivc_x86(v: Int) -> Bool {
   // then the range, where one step of two vectors can be left (the
   // count is a multiple of 4)
   t.write("leaq ${LIST_HDR}($u0,$u1,8), %r9\nmovq %r11, $d1\nshrq $3, $d1\nshlq $6, $d1\naddq %r9, $d1\n")
-  t.write("pxor %xmm8, %xmm8\npxor %xmm9, %xmm9\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm10, %xmm10\npxor %xmm11, %xmm11\ncmpq $d1, %r9\nje 3f\n1:\n")
+  // stage 5's AVX2 body in front, where cpu.hw's word (the call's fifth
+  // argument) has HW_AVX2: the same four accumulators and two ors as
+  // ymm registers, 16 elements a trip, r10 its end (k is in the bias by
+  // now). Everything it adds and ors is what the SSE2 loop would have,
+  // so the guard and the sum after it read the same totals: the ymm
+  // accumulators are added into one and the ors into one, their high
+  // halves come down to xmm8 and xmm9 before vzeroupper, and the SSE2
+  // loop goes on from xmm14 and xmm10 with the others zero
+  if x.args.len() == 5 {
+    us.push(g.real(g.word(g.f.arg(x.args, 4))))
+    let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+    t.write("movq $u5, %r10\nandq $${bits}, %r10\ncmpq $${bits}, %r10\njne 6f\n")
+    t.write("movq %r11, %r10\nshrq $4, %r10\nshlq $7, %r10\njz 6f\naddq %r9, %r10\n")
+    t.write("vinserti128 $1, %xmm13, %ymm13, %ymm13\n")
+    for k in [8, 9, 10, 11, 14, 15] {
+      t.write("vpxor %ymm${k}, %ymm${k}, %ymm${k}\n")
+    }
+    t.write("7:\n")
+    for (off, acc, m) in [("", 14, 10), ("32", 15, 11), ("64", 8, 10), ("96", 9, 11)] {
+      t.write("vmovdqu ${off}(%r9), %ymm12\nvpaddq %ymm13, %ymm12, %ymm12\nvpaddq %ymm12, %ymm${acc}, %ymm${acc}\nvpor %ymm12, %ymm${m}, %ymm${m}\n")
+    }
+    t.write("addq $128, %r9\ncmpq %r10, %r9\njne 7b\n")
+    t.write("vpaddq %ymm8, %ymm14, %ymm14\nvpaddq %ymm9, %ymm15, %ymm15\nvpaddq %ymm15, %ymm14, %ymm14\nvpor %ymm11, %ymm10, %ymm10\n")
+    t.write("vextracti128 $1, %ymm14, %xmm8\nvextracti128 $1, %ymm10, %xmm9\nvzeroupper\n")
+    t.write("paddq %xmm8, %xmm14\npor %xmm9, %xmm10\npxor %xmm8, %xmm8\npxor %xmm9, %xmm9\npxor %xmm15, %xmm15\npxor %xmm11, %xmm11\njmp 5f\n6:\n")
+  }
+  t.write("pxor %xmm8, %xmm8\npxor %xmm9, %xmm9\npxor %xmm14, %xmm14\npxor %xmm15, %xmm15\npxor %xmm10, %xmm10\npxor %xmm11, %xmm11\n5:\ncmpq $d1, %r9\nje 3f\n1:\n")
   for (off, acc, m) in [("", "%xmm14", "%xmm10"), ("16", "%xmm15", "%xmm11"), ("32", "%xmm8", "%xmm10"), ("48", "%xmm9", "%xmm11")] {
     t.write("movdqu ${off}(%r9), %xmm12\npaddq %xmm13, %xmm12\npaddq %xmm12, ${acc}\npor %xmm12, ${m}\n")
   }
