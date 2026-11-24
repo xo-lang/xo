@@ -53,3 +53,11 @@ seed 3 hit it on an unmarshal (sunmsg) input: field 8 `0xffa18e1c` was
 written back as `0xffe18e1c` by the oracle. scripts/stdcorpus now quiets
 a field-8 signaling NaN in sunmsg inputs too (protoQuietFl,
 TestProtoQuietFl); the seed 0 corpus is unchanged.
+
+## Packed memory (2026-11-23, task #788, decision 0767)
+
+#143 covers a scalar. A `Float32` read from packed memory (`View[Float32]`,
+`List[Float32]`, `NumBuf`) still comes back quiet: the load widens with the
+CPU's convert. This is specified now (decision 0767), not a bug: a fuzz
+reference for a `view[Float32]` read sets the quiet bit of a signaling NaN
+(regionfuzz_test.go rgQuiet), and bit-exact code reads `UInt32`.

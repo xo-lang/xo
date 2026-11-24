@@ -146,7 +146,7 @@ fn (f: Float) frexp() -> (Float, Int)        // Go's Frexp: frac in [0.5, 1) and
 fn (f: Float) ldexp(exp: Int) -> Float       // Go's Ldexp: f * 2^exp (an exp near Int.max or Int.min as Go's int wraps)
 fn (f: Float) to_bits() -> Int               // the IEEE 754 bits; Float.from_bits(b) back
 fn (f: Float32) to_bits() -> UInt32          // the binary32 bits (Go's Float32bits); Float32.from_bits(b: UInt32) back (Float32frombits).
-                                             // A signaling NaN comes back quiet on the native backends (the Go backend keeps it)
+                                             // keeps a signaling NaN's bits; one loaded from packed Float32 memory (List, View, NumBuf) comes back quiet (core.md, decision 0767)
 ```
 
 Int's word methods (decision 0260) treat an `Int` as a 64 bit word for

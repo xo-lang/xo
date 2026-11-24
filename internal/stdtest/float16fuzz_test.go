@@ -247,9 +247,9 @@ test "std/float16's lists give what its scalars give" {
   }
 }
 
-// f's bits with a NaN's quiet bit set: a Float32 stored in a List is
-// quieted on the native backends (bug task #795), so until it is fixed
-// the lists are compared up to it; float16 is not Proven while it is.
+// f's bits with a NaN's quiet bit set: a Float32 stored in a List comes
+// back quiet (packed Float32 memory is CPU converted, decision 0767), so
+// the lists are compared up to it.
 fn quiet(f: Float32) -> Int {
   let b = Int(f.to_bits())
   if (b >> 23) & 255 == 255 && b & 8388607 != 0 { b | 4194304 } else { b }

@@ -811,7 +811,13 @@ propagate a payload: every NaN that arithmetic returns there
 (linux/riscv64) is the canonical NaN, 0x7FC00000 as a `Float32` and
 0x7FF8000000000000 as a `Float`. Conversions between `Float` and
 `Float32`, and `Float32.from_bits` and `to_bits`, keep a payload on every
-target.
+target. Packed `Float32` memory (a `List[Float32]`, a `View[Float32]`, a
+`NumBuf`) is read and written with the CPU's convert between binary32 and
+the widened value (decision 0767): a signaling NaN stored there comes back
+quiet (its quiet bit set, the rest of its payload and its sign kept), and
+every other value comes back with its exact bits. Code that must keep a
+signaling NaN's bits reads them as `UInt32` (a `View[UInt32]`,
+`region.f32_le`, `to_bits` on a scalar).
 
 `Duration` may be negative (`d.abs()` gives the magnitude).
 

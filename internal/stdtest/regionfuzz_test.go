@@ -90,6 +90,18 @@ func rgLen(r *rand.Rand) int {
 	return hostile.Pick(r, []int{1, 2, 3, 7, 8, 9, 15, 16, 17, 63, 64, 65, 255, 256, 257, 4095, 4096, 4097})
 }
 
+// rgQuiet is a Float32's bits as a load from packed Float32 memory (a
+// View[Float32]'s at) gives them: the CPU's widening convert sets a
+// signaling NaN's quiet bit, every other value keeps its bits (decision
+// #352 of the lead, answer to ask #349; spec/core.md). f32_le reads a
+// scalar and keeps a signaling NaN.
+func rgQuiet(b uint32) uint32 {
+	if b&0x7f800000 == 0x7f800000 && b&0x007fffff != 0 {
+		return b | 0x00400000
+	}
+	return b
+}
+
 func rgRead(s []byte, kind, i, n int) string {
 	le := binary.LittleEndian
 	switch kind {
@@ -117,7 +129,7 @@ func rgRead(s []byte, kind, i, n int) string {
 		parts := make([]string, n)
 		for k := 0; k < n; k++ {
 			if w == 4 {
-				parts[k] = fmt.Sprint(le.Uint32(s[i+4*k:]))
+				parts[k] = fmt.Sprint(rgQuiet(le.Uint32(s[i+4*k:])))
 			} else {
 				parts[k] = fmt.Sprint(int64(le.Uint64(s[i+8*k:])))
 			}
