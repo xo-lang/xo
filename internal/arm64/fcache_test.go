@@ -1022,13 +1022,17 @@ var chkautoSlow = map[string]bool{"native_sqlite": true}
 
 // chkautoSampled: whether TestModuleCheckAuto builds the golden NAME, the
 // I-th of goldenDirs: every golden under the full tier, else every 8th
-// and the fixed cases, a slow golden only when SLOW is "1".
+// and the fixed cases; a slow golden when (and only when) SLOW is "1".
 func chkautoSampled(i int, name string, fixed map[string]bool, tier, slow string) bool {
 	if tier == "full" {
 		return true
 	}
-	if chkautoSlow[name] && slow != "1" {
-		return false
+	// a slow golden runs whenever SLOW is "1", whatever its index: gate.sh
+	// runs it alone for a std/sqlite change (-run .../^native_sqlite$),
+	// and new goldens move its index off the every 8th sample (task
+	// #874: an unpublished commit's gate built nothing and failed "skipped no module")
+	if chkautoSlow[name] {
+		return slow == "1"
 	}
 	return i%8 == 0 || fixed[name]
 }
@@ -4441,7 +4445,7 @@ func TestChkautoSampled(t *testing.T) {
 		{8, "native_sqlite", "", "", false},
 		{8, "native_sqlite", "merge", "", false},
 		{8, "native_sqlite", "", "1", true},
-		{3, "native_sqlite", "", "1", false},
+		{3, "native_sqlite", "", "1", true},
 		{3, "native_sqlite", "full", "", true},
 		{16, "ret_bounds", "", "", true},
 		{5, "ret_bounds", "", "", false},
