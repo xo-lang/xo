@@ -8,6 +8,7 @@ use std/log
 use std/task
 use std/time
 use std/url
+use std/x509
 
 test "MemFs writes, reads, lists and walks as a real file system" {
   os.fs.create_dir_all("a/b/c") ?? e => fault("${e}")
@@ -1514,4 +1515,154 @@ test "std/compress lzw encodes and decodes as Go's compress/lzw" for g: Gen {
     }
     Err(_) => {}
   }
+}
+
+// The property test below (std/x509's PEM reader, here since std/testing
+// uses std/x509 through std/tls) replaces internal/stdtest/pemfuzz_test.go
+// (decision 0764 stage F, task #816); its seed 1 cases stay in the frozen
+// corpus internal/stdtest/testdata/corpus/pemfuzz. Each case is a PEM
+// text of one to three blocks (the certificates below, a PRIVATE KEY
+// block of other bytes, an X509 CERTIFICATE type), each with a line width,
+// CRLF or LF, white space after BEGIN or END, text after END, encryption headers, white
+// space inside a base64 line or a wrong END type, then up to two changes:
+// a byte, a byte removed, the text cut, a BEGIN or END line inserted,
+// padding removed or added, text between blocks, BEGIN off a line start,
+// or a hostile header (UTF-8 cut inside a rune, digit runs). x509.parse_pem
+// must give Go's answer, internal/goref/pem: encoding/pem.Decode's
+// CERTIFICATE blocks through x509.ParseCertificate, as serials, or the
+// first error.
+
+/// Go's x509.CreateCertificate of four Ed25519 certificates (seed byte
+/// i + 1, serial 1000 + i, CN pemI, DNS hI.example), as pemfuzz made them.
+const PZ_CERTS: List[Str] = [
+  "3081e6308199a003020102020203e8300506032b6570300f310d300b0603550403130470656d30301e170d3233313131343232313332305a170d3330303331373137343634305a300f310d300b0603550403130470656d30302a300506032b6570032100cecc1507dc1ddd7295951c290888f095adb9044d1b73d696e6df065d683bd4fca319301730150603551d11040e300c820a68302e6578616d706c65300506032b6570034100101d3d1c07d089de00a4f9a91cbf8b255a4796843edebf5aed88a29565d97f970f1ddd829899aabbcea2786f725afa9758a5e6cd78397076c2490dc847468f08",
+  "3081e6308199a003020102020203e9300506032b6570300f310d300b0603550403130470656d31301e170d3233313131343232313332305a170d3330303331373137343634305a300f310d300b0603550403130470656d31302a300506032b65700321006b79c57e6a095239282c04818e96112f3f03a4001ba97a564c23852a3f1ea5fca319301730150603551d11040e300c820a68312e6578616d706c65300506032b6570034100f2adf50658cb9c34f0307286e2386474720b7669d77ef0fe852cee97eb8ae1db98bf5de08691e1a3ecea71e8bda345ca88bdc195d2a1b65a6fafd71e71a6a901",
+  "3081e6308199a003020102020203ea300506032b6570300f310d300b0603550403130470656d32301e170d3233313131343232313332305a170d3330303331373137343634305a300f310d300b0603550403130470656d32302a300506032b6570032100dadbd184a2d526f1ebdd5c06fdad9359b228759b4d7f79d66689fa254aad8546a319301730150603551d11040e300c820a68322e6578616d706c65300506032b65700341007be6a41375dd2ac403e7496a323ad866012dc8670f2717eebfb2c3920070484be762b9b7e8afd61d0f9a15276d5d3de26321de70684f61d20051bf86f0f36005",
+  "3081e6308199a003020102020203eb300506032b6570300f310d300b0603550403130470656d33301e170d3233313131343232313332305a170d3330303331373137343634305a300f310d300b0603550403130470656d33302a300506032b65700321009be3287795907809407e14439ff198d5bfc7dce6f9bc743cb369146f610b4801a319301730150603551d11040e300c820a68332e6578616d706c65300506032b65700341000f80d7a3bd41e52449862552916e16bde6d1d3097255e7d3f242908ea342ee0cf68c316ea32ac05b49e4d0685deb01c0b63fbbee654a1491ee0836ad5074e60a",
+]
+
+/// b with its first copy of old replaced by new.
+fn pz_rep1(b: Bytes, old: Str, new: Bytes) -> Bytes {
+  match b.find(old.bytes()) {
+    Some(i) => b[0..i] + new + b[i + old.len()..b.len()]
+    None => b
+  }
+}
+
+fn pz_block(g: Gen, typ: Str, der: Bytes) -> Bytes {
+  var b64 = der.to_base64()
+  let width = g.pick([64, 64, 64, 76, 16, 1 << 20])
+  let nl = if g.chance(5) { "\r\n" } else { "\n" }
+  var lines: List[Str] = []
+  while b64.len() > width {
+    lines.push(b64[0..width])
+    b64 = b64[width..b64.len()]
+  }
+  lines.push(b64)
+  var b = StrBuilder.new()
+  b.write("-----BEGIN ${typ}-----")
+  if g.chance(8) {
+    b.write(" \t")
+  }
+  b.write(nl)
+  if g.chance(6) {
+    b.write("Proc-Type: 4,ENCRYPTED${nl}DEK-Info: AES-128-CBC,00${nl}${nl}")
+  }
+  for l in lines {
+    var line = l
+    if g.chance(12) && line.len() > 4 {
+      line = line[0..2] + g.pick([" ", "\t", "\r"]) + line[2..line.len()]
+    }
+    b.write(line + nl)
+  }
+  let end = if g.chance(12) { "OTHER" } else { typ }
+  b.write("-----END ${end}-----")
+  if g.chance(8) {
+    b.write("  ")
+  } else if g.chance(16) {
+    // text after the END line's dashes: Go skips the block
+    b.write(" x")
+  }
+  b.write(nl)
+  b.freeze().bytes()
+}
+
+fn pz_mutate(g: Gen, b: Bytes) -> Bytes {
+  if b.is_empty() {
+    return b
+  }
+  let i = g.int_in(0, b.len() - 1)
+  let k = g.int_in(0, 8)
+  if k == 0 {
+    let alpha = "-=ABz09+/ \n\r:\u{0}".bytes()
+    let c = g.int_in(0, alpha.len() - 1)
+    return b[0..i] + alpha[c..c + 1] + b[i + 1..b.len()]
+  }
+  if k == 1 {
+    return b[0..i] + b[i + 1..b.len()]
+  }
+  if k == 2 {
+    return b[0..i]
+  }
+  if k == 3 {
+    // a BEGIN line without an END
+    return b[0..i] + "\n-----BEGIN CERTIFICATE-----\n".bytes() + b[i..b.len()]
+  }
+  if k == 4 {
+    // padding removed or added
+    if b.contains("=".bytes()) && g.bool() {
+      return pz_rep1(b, "=", b"")
+    }
+    return pz_rep1(b, "\n-----END", "=\n-----END".bytes())
+  }
+  if k == 5 {
+    // an END line early
+    return b[0..i] + "\n-----END CERTIFICATE-----\n".bytes() + b[i..b.len()]
+  }
+  if k == 6 {
+    // text between blocks
+    return b[0..i] + "junk: x\n".bytes() + b[i..b.len()]
+  }
+  if k == 7 {
+    // BEGIN not at a line start
+    return pz_rep1(b, "\n-----BEGIN", "\nx-----BEGIN".bytes())
+  }
+  // a header whose key and value are UTF-8 cut inside a rune, or digit
+  // runs past Int
+  if g.bool() {
+    return b
+  }
+  var h = "X-".bytes() + g.pick(hostile_cut_utf8("é日😀")) + ": ".bytes() + g.pick(hostile_utf8())
+  if g.bool() {
+    h = "DEK-Info: AES-128-CBC,".bytes() + g.pick(hostile_digits()).bytes()
+  }
+  pz_rep1(b, "-----\n", "-----\n".bytes() + h + "\n\n".bytes())
+}
+
+test "std/x509 parse_pem finds the certificate blocks Go's encoding/pem finds" for g: Gen {
+  reference("pem")
+  var text = b""
+  if g.chance(4) {
+    text = "leading text\n".bytes()
+  }
+  for _ in 0..g.int_in(1, 3) {
+    var typ = "CERTIFICATE"
+    var der = Bytes.from_hex(g.pick(PZ_CERTS)) ?? fault("hex")
+    let k = g.int_in(0, 5)
+    if k == 0 {
+      typ = "PRIVATE KEY"
+      der = "not a key, some bytes".bytes()
+    } else if k == 1 {
+      typ = "X509 CERTIFICATE"
+    }
+    text = text + pz_block(g, typ, der)
+  }
+  for _ in 0..g.int_in(0, 2) {
+    text = pz_mutate(g, text)
+  }
+  let got = match x509.parse_pem(text) {
+    Ok(cs) => "serials " + cs.map(fn(c) { c.serial.to_hex() }).join(",")
+    Err(e) => "error: ${e.display()}"
+  }
+  g.expect("pem", text, got.bytes().to_hex())
 }

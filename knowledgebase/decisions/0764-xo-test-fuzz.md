@@ -569,6 +569,16 @@ long, with hostile values, and keeps what fails.
   decodes is checked with max_size one byte short. Planted bugs (the MSB and the LSB encoders' table reset one code early, a byte one past the width accepted, the decoder's KwKwK code refused, the code width stopping at 11 bits, max_size one byte over) failed it at cases 112, 54, 32, 2, 8 and 2 of 3,000.
   lzwfuzz_test.go (335 lines) is removed, its seed 1 corpus frozen.
 
+  Stage F, pem (2026-11-24, task #816): the property test is in
+  std/testing_test.xo, since std/testing uses std/x509 through std/tls.
+  It ports the harness's generator (one to three blocks of four Ed25519
+  certificates Go made, kept as DER constants, other types and bytes,
+  line widths, CRLF, white space, headers, a wrong END; then up to two
+  changes, the hostile headers among them) and asks internal/goref/pem
+  (new) for encoding/pem.Decode's certificates through
+  x509.ParseCertificate. Six bugs planted in pem_next (BEGIN off a line start, a header count, text after END, the padding count, tab white space, a digit after padding) fail at cases 161, 1715, 20, 1, 6 and 469 of 3000 on arm64.
+  pemfuzz_test.go (293 lines) is removed, its seed 1 corpus frozen.
+
   Stage F, binary (2026-11-24, task #816): std/binary_test.xo's property
   test ports the harness's generator (values small, near a power of two,
   the hostile Ints and varint edges, or any word shifted down, negated or
@@ -664,7 +674,7 @@ counts in its own row above):
 | normfuzz | 34 | Go ref | oracle program normoracle (scripts/stdcorpus) shrinks to a reference program | G |
 | otlpfuzz | 120 | Go ref | oracle program otlporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
 | otpfuzz | 126 | Go ref | oracle program otporacle (scripts/stdcorpus) shrinks to a reference program | G |
-| pemfuzz | 293 | Go ref | Go package crypto/ed25519, crypto/x509, crypto/x509/pkix, encoding/base64, encoding/pem, math/big | F |
+| pemfuzz | 293 | Go ref | Go package crypto/ed25519, crypto/x509, crypto/x509/pkix, encoding/base64, encoding/pem, math/big | F (done) |
 | pgfuzz | 641 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | pngfuzz | 489 | Go ref | Go package compress/zlib, encoding/binary, hash/crc32, image, image/color, image/png | F |
 | protobuffuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
