@@ -496,7 +496,7 @@ fn (var b: Builder) iface_show_call(acc: Int, v: Int, debug: Bool) -> Int {
 /// type, an interface value, or a value of a prelude interface lowered as
 /// its text), with args, and adapts the result to want, whose error type
 /// is to_err (methodOn).
-fn (var b: Builder) method_on(name: Str, ct0: Int, recv: Int, args: List[Int], want: Int, to_err: Int, at: Expr?) -> Int {
+fn (var b: Builder) method_on(name: Str, ct0: Int, recv: Int, args: List[Int], want: Int, to_err: Int, at: Expr?, mtargs: List[Int] = []) -> Int {
   let ct = b.c.resolve(ct0)
   let rt = b.vty(recv)
   if b.is_iface(rt) {
@@ -526,8 +526,13 @@ fn (var b: Builder) method_on(name: Str, ct0: Int, recv: Int, args: List[Int], w
   }
   let m = b.method_of(ct, name)
   if m >= 0 {
-    let targs = b.recv_targs(m, ct)
+    // the method's own type arguments (a generic method called through a
+    // bound, task #856) follow the receiver's
+    var targs = b.recv_targs(m, ct)
     let tps = b.type_params(m)
+    if !mtargs.is_empty() && tps.len() == targs.len() + mtargs.len() {
+      targs = targs + mtargs
+    }
     if tps.len() != targs.len() || b.c.objs[m].flags.recv_var() {
       b.unsupported("the method `${b.c.display_name(m)}` of `${b.c.show(ct)}` through an interface")
       return b.undef(want)
@@ -722,7 +727,19 @@ fn (var b: Builder) iface_call(x: Expr, ci: check.CallInfo) -> Int {
     return b.var_iface_call(fname, ct, vt, recv, vals, nt, b.fail_err(to_err), x)
   }
   let rv = if late { b.expr(recv) } else { v }
-  let r = b.method_on(fname, ct, rv, vals, nt, b.fail_err(to_err), Some(x))
+  // a generic method through a bound: the call's own type arguments
+  var mtargs: List[Int] = []
+  if !b.is_iface(vt) {
+    for p in b.own_tparams(fo) {
+      let t = ci.subst.get(p) ?? -1
+      if t < 0 {
+        b.unsupported("a generic call whose type arguments are not inferred")
+        return b.undef(nt)
+      }
+      mtargs.push(b.apply(t))
+    }
+  }
+  let r = b.method_on(fname, ct, rv, vals, nt, b.fail_err(to_err), Some(x), mtargs)
   b.call_result(r, x)
 }
 
@@ -976,13 +993,27 @@ fn (var b: Builder) var_bound_call(m: Int, ct: Int, recv: Expr, args: List[Int],
   b.call_result(b.adapt_result(f0, from_err, want, to_err, Some(x)), x)
 }
 
-/// The type parameters of the interface declaring the method fo mapped to
-/// the type arguments of the call ci (ifaceSubst).
+/// The type parameters of the interface declaring the method fo, and the
+/// method's own (`fn shuffle[T]`, called through a bound; task #856),
+/// mapped to the type arguments of the call ci (ifaceSubst).
 fn (var b: Builder) iface_subst(ci: check.CallInfo, fo: Int) -> Map[Int, Int] {
   var out: Map[Int, Int] = {}
-  for tp in b.c.objs[b.c.objs[fo].recv].tparams {
+  for tp in b.c.objs[b.c.objs[fo].recv].tparams + b.own_tparams(fo) {
     if let Some(a) = ci.subst.get(tp) {
       out[tp] = a
+    }
+  }
+  out
+}
+
+/// The type parameters the interface method fo declares itself (`fn
+/// shuffle[T]`), not its interface's, effect parameters left out.
+fn (var b: Builder) own_tparams(fo: Int) -> List[Int] {
+  let rps = b.c.objs[b.c.objs[fo].recv].tparams
+  var out: List[Int] = []
+  for p in b.type_params(fo) {
+    if !rps.contains(p) {
+      out.push(p)
     }
   }
   out

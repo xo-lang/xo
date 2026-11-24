@@ -1,0 +1,7 @@
+exit 0
+--- stdout
+41 zx rev
+21 yx rot1
+14 xz tag 7
+rot2
+--- stderr
