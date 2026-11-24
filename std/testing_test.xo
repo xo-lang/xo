@@ -193,3 +193,38 @@ fn same(ok: Bool, what: Str) {
     fault("std/testing_test.xo: ${what} does not hold")
   }
 }
+
+test "the hostile lists hold internal/hostile's values (decision 0764)" {
+  let ints = hostile_ints()
+  same(ints.len() == 55, "ints.len()")
+  same(ints.contains(Int.min) && ints.contains(Int.max - 1) == true, "ints.contains(Int.min) && ints.contains(")
+  same(ints.contains((1 << 62) + 1) && ints.contains(0 - (1 << 7) - 1) == true, "ints.contains((1 << 62) + 1) && ints.con")
+  same(hostile_uints().len() == 20, "hostile_uints().len()")
+  same(hostile_lengths(8) == [255, 128, 133, 127, 254, 0], "hostile_lengths(8)")
+  same(hostile_lengths(1) == [1, 1, 5, 0, 0, 0], "hostile_lengths(1)")
+  let l64 = hostile_lengths(64)
+  same(l64[0] == -1, "l64[0]")
+  same(l64[1] == Int.min, "l64[1]")
+  same(l64[3] == Int.max, "l64[3]")
+  same(hostile_digits().len() == 15, "hostile_digits().len()")
+  same(hostile_digits()[5] == "9223372036854775807", "hostile_digits()[5]")
+  same(hostile_hex().len() == 8, "hostile_hex().len()")
+  let u = hostile_utf8()
+  same(u.len() == 18, "u.len()")
+  same(u.all(fn(b: Bytes) -> Bool { b.to_str().is_none() }) == true, "u.all(fn(b: Bytes) -> Bool { b.to_str().")
+  same(hostile_cut_utf8("aé") == [b"a\xc3", b"\xa9"], "hostile_cut_utf8('aé')")
+  same(hostile_cut_utf8("ab") == [], "hostile_cut_utf8('ab')")
+  same(hostile_cut_utf8("😀").len() == 6, "hostile_cut_utf8('😀').len()")
+  same(hostile_depths() == [1000, 10000, 100000], "hostile_depths()")
+  same(hostile_nest("[", "]", 2) == "[[]]", "hostile_nest('[', ']', 2)")
+}
+
+test "Gen draws a hand built input in its ranges" for g: Gen {
+  let k = g.int_in(-3, 3)
+  same(k >= -3 && k <= 3 == true, "k >= -3 && k <= 3")
+  same(g.int_in(7, 7) == 7, "g.int_in(7, 7)")
+  same(g.bytes(4).len() <= 4 == true, "g.bytes(4).len() <= 4")
+  same(g.str(0) == "", "g.str(0)")
+  same(["a", "b"].contains(g.pick(["a", "b"])) == true, "['a', 'b'].contains(g.pick(['a', 'b']))")
+  same(g.chance(0) == true, "g.chance(0)")
+}

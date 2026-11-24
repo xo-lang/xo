@@ -119,6 +119,19 @@ pub fn str(g: Int) -> Str {
   out
 }
 
+/// Up to max runes of the alphabet (testing.Gen.str, decision 0764).
+pub fn str_max(g: Int, max: Int) -> Str {
+  if max <= 0 {
+    return ""
+  }
+  let n = intn(g, max + 1)
+  var out = ""
+  for _ in 0..n {
+    out = raw.push_rune(out, alpha(intn(g, 18)))
+  }
+  out
+}
+
 /// std/rt's Duration: milliseconds of genInt (wrapping as Go's int64).
 pub fn duration(g: Int) -> Int { any_int(g).wrapping_mul(1000000) }
 

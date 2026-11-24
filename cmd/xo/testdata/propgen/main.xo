@@ -1,0 +1,42 @@
+fn main() {}
+
+// a body that draws its input through testing.Gen (decision 0764)
+test "gen expect" for g: testing.Gen {
+  let n = g.int_in(0, 1000)
+  let xs = g.bytes(8)
+  expect(n * 1000 + xs.len()) < 500003
+}
+
+// the body's fault is reported with the choices drawn after the start
+test "gen fault" for g: testing.Gen {
+  let n = g.int_in(0, 100)
+  if n > 50 {
+    fault("big ${n}")
+  }
+}
+
+test "gen draws stay in range" for g: testing.Gen {
+  let k = g.int_in(-3, 3)
+  expect(k >= -3 && k <= 3) == true
+  let _all = g.int_in(Int.min, Int.max)
+  expect(g.int_in(5, 5)) == 5
+  let p = g.pick(testing.hostile_ints())
+  expect(testing.hostile_ints().contains(p)) == true
+  expect(g.str(4).len() <= 16) == true
+  expect(g.bytes(3).len() <= 3) == true
+  expect(g.chance(1)) == true
+  let _b = g.bool()
+  let v: List[Int] = g.value[List[Int]]()
+  expect(v.len() < 100) == true
+  let _i = g.int()
+}
+
+// a's choice is 2^63 or more (any 64 bits): the harness must keep it
+// while shrinking, or b's choice replays as a's
+test "gen wide choice" for g: testing.Gen {
+  let a = g.int_in(Int.min, Int.max)
+  let b = g.int_in(0, 10)
+  if a >= 0 && b >= 5 {
+    fault("a ${a} b ${b}")
+  }
+}

@@ -531,10 +531,21 @@ fn (var b: Builder) mem_fs_call(x: Expr, ci: check.CallInfo) -> Int? {
 fn (var b: Builder) test_call(x: Expr, ci: check.CallInfo) -> Int? {
   let fo = ci.fn_obj
   let fm = b.obj_mod(fo)
-  if fm < 0 || b.c.mods[fm].path != "std/testing" || b.c.objs[fo].recv >= 0 {
+  if fm < 0 || b.c.mods[fm].path != "std/testing" {
     return None
   }
   let n = b.obj_name(fo)
+  if b.c.objs[fo].recv >= 0 {
+    if n == "value" && b.obj_name(b.c.objs[fo].recv) == "Gen" && !ci.recv.is_empty() {
+      // `g.value[T]()` (decision 0764): what a parameter of type T would
+      // be, from the case's generator, the Gen's one field
+      let gv = b.expr(ci.recv[0])
+      let h = b.add(Op.Field, b.int_t(), Aux.I(n: 0), [gv])
+      let f = b.gen_value_func(b.nat_check(x))
+      return Some(b.call(f, b.nat_of(x), "", [h]))
+    }
+    return None
+  }
   if n == "run_main" {
     return Some(b.run_main(x, ci))
   }
@@ -576,19 +587,32 @@ fn (var b: Builder) prop_inputs(params: List[Int], small: Bool) -> List[Int] {
     b.tw_rt("gen_set_small", -1, [g])
   }
   var vals: List[Int] = []
+  // a parameter of type testing.Gen is the generator itself (decision
+  // 0764): its draws go on in the body, so the choices are reported again
+  // when the case fails or faults (report.xo prop_report_gen)
+  var late = false
   for vo in params {
     let ct = b.c.objs[vo].ty
-    let f = b.gen_value_func(ct)
     let t = b.typ(ct)
+    if b.is_testing_gen(ct) {
+      vals.push(b.add(Op.Struct, t, Aux.None, [g]))
+      late = true
+      continue
+    }
+    let f = b.gen_value_func(ct)
     vals.push(b.call(f, t, "", [g]))
   }
   var text = b.const_str("")
   for (k, vo) in params.indexed() {
     text = b.call("str.concat", st, "", [text, b.const_str("${check.text(b.c.objs[vo].name)} = ")])
-    text = b.append_debug(text, vals[k], b.c.objs[vo].ty)
+    if b.is_testing_gen(b.c.objs[vo].ty) {
+      text = b.call("str.concat", st, "", [text, b.const_str("testing.Gen")])
+    } else {
+      text = b.append_debug(text, vals[k], b.c.objs[vo].ty)
+    }
     text = b.call("str.concat", st, "", [text, b.const_str("\n")])
   }
-  let impl = b.prelude_impl("llrt_prop_report")
+  let impl = if late && b.prelude_impl("llrt_prop_report_gen") >= 0 { b.prelude_impl("llrt_prop_report_gen") } else { b.prelude_impl("llrt_prop_report") }
   if impl >= 0 {
     // in Xo (std/native/llrt/report.xo, decision 0193 step 5), unchecked
     // like the C it replaces
@@ -599,6 +623,16 @@ fn (var b: Builder) prop_inputs(params: List[Int], small: Bool) -> List[Int] {
     b.rt("prop_report", -1, [g, text])
   }
   vals
+}
+
+/// Whether ct is std/testing's Gen (decision 0764).
+fn (var b: Builder) is_testing_gen(ct: Int) -> Bool {
+  let o = b.named_obj(ct)
+  if o < 0 {
+    return false
+  }
+  let m = b.obj_mod(o)
+  m >= 0 && b.c.mods[m].path == "std/testing" && b.obj_name(o) == "Gen"
 }
 
 /// `testing.run_main(main, os, args)` (runMain): main runs below a node

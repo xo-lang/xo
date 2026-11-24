@@ -248,6 +248,7 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		c.Fn = fn
 		out := runOneTest(c, seed, limit)
 		if out.status == "fail" {
+			input += drawnNote(g)
 			if sIn, sOut, steps := shrinkProperty(tc, g, seed, limit); steps > 0 {
 				recordRegression(tc, seed, sIn)
 				return testOutcome{status: "fail", msg: fmt.Sprintf("property failed on case %d; shrunk in %d steps to\n%s%s", i+1, steps, sIn, sOut.msg)}
@@ -257,6 +258,15 @@ func runProperty(tc TestCase, seed int64, cases int, limit time.Duration) testOu
 		}
 	}
 	return testOutcome{status: "pass"}
+}
+
+// drawnNote is a testing.Gen case's count of choices, the input its
+// parameter's text does not show (decision 0764); "" for other cases.
+func drawnNote(g *GenRand) string {
+	if !g.late {
+		return ""
+	}
+	return fmt.Sprintf("(%d choices drawn)\n", len(g.rec))
 }
 
 // shortlexLess orders choice sequences: shorter first, then by the first
@@ -298,7 +308,12 @@ func shrinkProperty(tc TestCase, failing *GenRand, seed int64, limit time.Durati
 		if out.status != "fail" {
 			return false
 		}
-		best, bestIn, bestOut = append([]uint64{}, g.rec...), input, out
+		// a testing.Gen body drew after the check above: its whole
+		// choices must still be smaller (decision 0764)
+		if g.late && !shortlexLess(g.rec, best) {
+			return false
+		}
+		best, bestIn, bestOut = append([]uint64{}, g.rec...), input+drawnNote(g), out
 		steps++
 		return true
 	}

@@ -5,6 +5,7 @@
 // them itself when it starts (twrun.xo start: rt.fn_addr, atexit.xo and
 // the record's TW_KICK; decision 0233). The state is testworld.xo's,
 // twrun.xo's and twflags.xo's.
+use native/llrt/report
 use native/llrt/twflags
 use native/llrt/twrun
 
@@ -19,3 +20,7 @@ fn tw_end() {
 /// Moves the virtual clock after a deadlock check (pool.xo kick, while
 /// the clock is virtual).
 fn tw_kick() { twrun.kick() }
+
+/// Reports the choices of a property case with a testing.Gen input at
+/// its end (twflags.prop_end; decision 0764).
+fn tw_prop_end(g: Int, _unused: Int) { report.prop_late(g) }

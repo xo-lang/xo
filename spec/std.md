@@ -3603,6 +3603,39 @@ Property tests (`test "x" for v: T`) generate values for any type built from
 builtin types, structs, and enums. `testing.gen[T](seed: Int) -> T` produces
 one value directly.
 
+A property test parameter of type `testing.Gen` is the case's generator
+itself (decision 0764): the body builds its input by hand and every draw
+is one of the case's recorded choices, so it replays, shrinks and is
+reported (`g = testing.Gen`, then `(N choices drawn)`) like a generated
+value. Each draw shrinks toward its first value.
+
+```
+struct Gen {}
+fn (g: Gen) int() -> Int                    // the property tests' Int (small values and edges)
+fn (g: Gen) int_in(lo: Int, hi: Int) -> Int // lo..=hi; a fault when hi < lo
+fn (g: Gen) bool() -> Bool
+fn (g: Gen) chance(n: Int) -> Bool          // true one time in n (always for n <= 1)
+fn (g: Gen) bytes(max: Int) -> Bytes        // up to max bytes
+fn (g: Gen) str(max: Int) -> Str            // up to max runes of the generated alphabet
+fn (g: Gen) pick[T](xs: List[T]) -> T       // a fault when xs is empty
+fn (g: Gen) value[T]() -> T                 // what a parameter of type T would be
+```
+
+Hostile values for parsers and arithmetic (ported from internal/hostile),
+drawn with `g.pick`:
+
+```
+fn hostile_ints() -> List[Int]              // 0, ±1, the extremes, ±2^b and its neighbors
+fn hostile_uints() -> List[Int]             // unsigned 64 bit edges as Int bit patterns
+fn hostile_lengths(width: Int) -> List[Int] // over-long length prefixes of width (1 to 64) bits
+fn hostile_digits() -> List[Str]            // decimal texts at and past Int's and UInt64's range
+fn hostile_hex() -> List[Str]               // hexadecimal texts at and past 64 bits
+fn hostile_utf8() -> List[Bytes]            // invalid and edge UTF-8
+fn hostile_cut_utf8(s: Str) -> List[Bytes]  // each cut of s inside a rune, both halves
+fn hostile_depths() -> List[Int]            // 1000, 10000, 100000
+fn hostile_nest(open: Str, close: Str, n: Int) -> Str // open n times, then close n times
+```
+
 ### 8.6 Captured logs
 
 ```

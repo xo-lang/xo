@@ -4,7 +4,8 @@ Status: Accepted (the lead for the owner, who delegated decisions
 overnight, 2026-11-23, xw #368 answering ask #363; proposed by xo-4c,
 task #816; owner's agent survey item 1,
 notes/lead/survey-2026-11-23/SUMMARY.md; revised 2026-11-23 for the
-owner's amendment: the goal is removing the Go fuzz code). Staged below.
+owner's amendment: the goal is removing the Go fuzz code).
+Stage A built 2026-11-23; the rest staged below.
 
 ## Context
 
@@ -65,14 +66,23 @@ long, with hostile values, and keeps what fails.
    fn (g: Gen) pick[T](xs: List[T]) -> T
    fn (g: Gen) value[T]() -> T                 // what `for v: T` would generate
    ```
-   The report prints a Gen parameter as its choice count, and the test's
-   own `log` records (8.6) carry the structured input when the author
-   wants it shown.
-2. **Hostile values in std.** `testing.hostile`, ported from
+   The report prints a Gen parameter as `g = testing.Gen` and then
+   `(N choices drawn)`, and the test's own `log` records (8.6) carry the
+   structured input when the author wants it shown. The body draws after
+   the case's input line was written, so the native harness writes a
+   second choices line when the case fails or faults
+   (twflags.prop_end, report.prop_late) and `xo test` keeps the last
+   one; the Go backend counts after the body ran. A shrink candidate
+   counts only if its whole choices, the body's included, are shortlex
+   smaller.
+2. **Hostile values in std.** `testing.hostile_*`, ported from
    internal/hostile (which stays for the Go harnesses until they are
-   ported): `ints()`, `uints()` (as Int bit patterns), `lengths(width)`,
-   `digits()`, `hex()`, `utf8()` (invalid and edge UTF-8 as Bytes),
-   `cut_utf8(s)`, `depths()`, `nest(open, close, n)`. Each returns a
+   ported): `hostile_ints()`, `hostile_uints()` (as Int bit patterns),
+   `hostile_lengths(width)`, `hostile_digits()`, `hostile_hex()`,
+   `hostile_utf8()` (invalid and edge UTF-8 as Bytes),
+   `hostile_cut_utf8(s)`, `hostile_depths()`,
+   `hostile_nest(open, close, n)` (flat names: a module has no nested
+   namespace). Each returns a
    List, drawn with `g.pick`, so they shrink like any choice. Under
    `--fuzz` the type driven generators draw from them too: an Int is a
    hostile Int one time in 8, Bytes is invalid UTF-8 one time in 8, a
@@ -163,7 +173,9 @@ long, with hostile values, and keeps what fails.
 
 ## Stages and the migration of every harness
 
-- **A** Gen and testing.hostile, with tests.
+- **A** Gen and testing.hostile_*, with tests. Built 2026-11-23:
+  std/testing.xo, std/native/testing.xo, std/rt/testing_gen.go;
+  cmd/xo TestPropertyGen (every backend), std/testing_test.xo.
 - **B** the corpus replay in plain `xo test` (choice files, `want` lines).
 - **C** `--fuzz` with the serving loop, saving, `--fuzztime`, and `--ref`
   with item 7's protocol.

@@ -36,6 +36,52 @@ fn expect[T](x: T) -> Expect[T]
 
 fn gen[T](seed: Int) -> T
 
+/// A property test's case generator (decision 0764): a parameter of type
+/// Gen is the case's generator itself, and every draw goes through the
+/// case's recorded choices, so an input built by hand replays, shrinks
+/// and is reported like a generated one. Draws shrink toward the first
+/// value (0, `lo`, false, the empty Bytes and Str, the first element).
+struct Gen {}
+/// The property tests' Int (small values and edges preferred).
+fn (g: Gen) int() -> Int
+/// An Int in lo..=hi; a fault when hi < lo.
+fn (g: Gen) int_in(lo: Int, hi: Int) -> Int
+fn (g: Gen) bool() -> Bool
+/// true one time in n (always for n <= 1); shrinks toward false.
+fn (g: Gen) chance(n: Int) -> Bool
+/// Up to max bytes, any values.
+fn (g: Gen) bytes(max: Int) -> Bytes
+/// Up to max runes of the generated strings' alphabet.
+fn (g: Gen) str(max: Int) -> Str
+/// An element of xs; a fault when xs is empty.
+fn (g: Gen) pick[T](xs: List[T]) -> T
+/// What a property test's parameter of type T would be.
+fn (g: Gen) value[T]() -> T
+
+/// Hostile values (decision 0764, ported from internal/hostile): the
+/// values that break parsers and arithmetic, each list drawn from with
+/// `g.pick`. Integers around every power of two a width check meets.
+fn hostile_ints() -> List[Int]
+/// Unsigned 64 bit edges as Int bit patterns (UInt64.max is -1).
+fn hostile_uints() -> List[Int]
+/// Length prefixes of `width` bits (1 to 64; a fault otherwise) that
+/// claim far more than a buffer holds, as Int bit patterns.
+fn hostile_lengths(width: Int) -> List[Int]
+/// Decimal texts at and past Int's and UInt64's range, and long runs of
+/// zeros.
+fn hostile_digits() -> List[Str]
+/// Hexadecimal texts at and past 64 bits.
+fn hostile_hex() -> List[Str]
+/// Invalid and edge UTF-8: truncated sequences, overlong forms,
+/// surrogates, past U+10FFFF, bytes that never start a rune.
+fn hostile_utf8() -> List[Bytes]
+/// Each cut of s inside a multi-byte rune, as both halves.
+fn hostile_cut_utf8(s: Str) -> List[Bytes]
+/// Nesting depths for recursive decoders.
+fn hostile_depths() -> List[Int]
+/// open n times, then close n times.
+fn hostile_nest(open: Str, close: Str, n: Int) -> Str
+
 /// The records logged so far in the current test, oldest first (std.md 8.6).
 fn logs() -> List[log.Record]
 

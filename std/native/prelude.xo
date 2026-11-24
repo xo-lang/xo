@@ -7955,6 +7955,8 @@ fn llrt_select_take_w(s: Int, i: Int) -> (Int, Bool) { selects.take_w(s, i) }
 
 fn llrt_prop_report(g: Int, input: Str) { report.prop_report(g, input) }
 
+fn llrt_prop_report_gen(g: Int, input: Str) { report.prop_report_gen(g, input) }
+
 // The dependency that writes the next log record (decision 0173), as
 // the SSA builder sets it before a dependency's call of std/log: a
 // thread local word in Xo (std/native/llrt/logstate.xo, work item B02).

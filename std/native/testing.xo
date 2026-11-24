@@ -11,6 +11,7 @@ use std/sql
 use std/tls
 use std/testing
 use native/llrt/ctx
+use native/llrt/gen
 use native/llrt/glob
 use native/llrt/pool
 use native/llrt/tasks
@@ -40,6 +41,141 @@ fn logs() -> List[log.Record] {
 
 /// An in memory database (std.md 10.6), as sql.memory.
 fn fake_db(schema: Str) -> sql.Db ! sql.SqlErr { sql.memory(schema) }
+
+/// testing.Gen (decision 0764): the case's generator (testworld.xo), whose
+/// draws are recorded, replayed and shrunk. The compiler passes it to a
+/// property test's Gen parameter (compiler/ssa testmode.xo prop_inputs)
+/// and lowers `value[T]` (gen_value_func).
+struct Gen {
+  h: Int
+}
+
+fn (g: Gen) int() -> Int { gen.any_int(g.h) }
+
+fn (g: Gen) int_in(lo: Int, hi: Int) -> Int {
+  if hi < lo {
+    fault("testing.Gen.int_in: hi ${hi} is below lo ${lo}")
+  }
+  // the span as a UInt64, 0 for every Int (a draw of any 64 bits)
+  let n = hi.wrapping_sub(lo).wrapping_add(1)
+  if n == 1 {
+    return lo
+  }
+  lo.wrapping_add(testworld.gen_draw(g.h, n))
+}
+
+fn (g: Gen) bool() -> Bool { testworld.gen_intn(g.h, 2) == 1 }
+
+fn (g: Gen) chance(n: Int) -> Bool {
+  if n <= 1 {
+    return true
+  }
+  testworld.gen_intn(g.h, n) == n - 1
+}
+
+fn (g: Gen) bytes(max: Int) -> Bytes {
+  if max <= 0 {
+    return b""
+  }
+  let n = testworld.gen_intn(g.h, max + 1)
+  var out = BytesBuilder.with_capacity(n)
+  for _ in 0..n {
+    out.write_le(testworld.gen_draw(g.h, 256), 1)
+  }
+  out.freeze()
+}
+
+fn (g: Gen) str(max: Int) -> Str { gen.str_max(g.h, max) }
+
+fn (g: Gen) pick[T](xs: List[T]) -> T {
+  if xs.is_empty() {
+    fault("testing.Gen.pick: the list is empty")
+  }
+  xs[testworld.gen_intn(g.h, xs.len())]
+}
+
+fn hostile_ints() -> List[Int] {
+  var out: List[Int] = [0, 1, -1, Int.max, Int.max - 1, Int.min, Int.min + 1]
+  for b in [7, 8, 15, 16, 31, 32, 53, 62] {
+    for v in [1 << b, 0 - (1 << b)] {
+      out.push(v - 1)
+      out.push(v)
+      out.push(v + 1)
+    }
+  }
+  out
+}
+
+fn hostile_uints() -> List[Int] {
+  var out: List[Int] = [0, 1, -1, -2, Int.min, Int.max, Int.min + 1, Int.min | 5]
+  for b in [8, 16, 32] {
+    out.push((1 << b) - 1)
+    out.push(1 << b)
+    out.push(1 << (b - 1))
+    out.push((1 << (b - 1)) | 5)
+  }
+  out
+}
+
+fn hostile_lengths(width: Int) -> List[Int] {
+  if width < 1 || width > 64 {
+    fault("testing.hostile_lengths: width ${width} is not 1 to 64")
+  }
+  let top = (1).wrapping_shl(width - 1)
+  let ones = top | top.wrapping_sub(1)
+  [ones, top, top | 5, top.wrapping_sub(1), ones.wrapping_sub(1), 0]
+}
+
+fn hostile_digits() -> List[Str] {
+  [
+    "9".repeat(19), "9".repeat(20), "9".repeat(40),
+    "1" + "0".repeat(19), "1" + "0".repeat(40),
+    "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+    "-9223372036854775809", "18446744073709551615", "18446744073709551616",
+    "-" + "9".repeat(20), "+" + "9".repeat(20),
+    "0".repeat(40) + "1", "0".repeat(400) + "65",
+  ]
+}
+
+fn hostile_hex() -> List[Str] {
+  [
+    "F".repeat(16), "f".repeat(17), "F".repeat(32),
+    "7FFFFFFFFFFFFFFF", "8000000000000000", "10000000000000000",
+    "0".repeat(40) + "41", "1" + "0".repeat(16),
+  ]
+}
+
+fn hostile_utf8() -> List[Bytes] {
+  [
+    b"\xc3", b"\x80", b"\xbf", b"\xe6\x97", b"\xf0\x9f\x98",
+    b"\xc0\x80", b"\xc0\xaf", b"\xe0\x80\xaf", b"\xf0\x80\x80\xaf",
+    b"\xed\xa0\x80", b"\xed\xbf\xbf", b"\xed\xa0\xbd\xed\xb8\x80",
+    b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80",
+    b"\xc1", b"\xf5", b"\xfe", b"\xff",
+  ]
+}
+
+fn hostile_cut_utf8(s: Str) -> List[Bytes] {
+  let b = s.bytes()
+  let n = b.len()
+  var out: List[Bytes] = []
+  var i = 0
+  while i < n {
+    let c = Int(b[i])
+    // s is UTF-8: its lead byte gives the rune's length
+    let w = if c < 0x80 { 1 } else if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 }
+    for k in 1..w {
+      out.push(b[0..i + k])
+      out.push(b[i + k..n])
+    }
+    i += w
+  }
+  out
+}
+
+fn hostile_depths() -> List[Int] { [1000, 10000, 100000] }
+
+fn hostile_nest(open: Str, close: Str, n: Int) -> Str { open.repeat(n) + close.repeat(n) }
 
 /// "[METHOD ]scheme://host[:port]/path" split into the method (upper
 /// case, "" for any), the prefix ("" for any), and the path pattern

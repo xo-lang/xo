@@ -26,6 +26,9 @@ type GenRand struct {
 	rec    []uint64
 	replay []uint64
 	pos    int
+	// late marks a case whose body draws too (a testing.Gen parameter):
+	// its choices are known only after the body ran (decision 0764).
+	late bool
 }
 
 // NewGenRand returns a generator seeded with seed.

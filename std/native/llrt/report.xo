@@ -13,6 +13,7 @@
 use native/llrt/scan
 use native/llrt/show
 use native/llrt/testworld
+use native/llrt/twflags
 use native/rt
 
 const MIN_INT: Int = Int.min
@@ -22,17 +23,7 @@ const MIN_INT: Int = Int.min
 /// shrinking and the choices are not smaller than the best so far.
 pub fn prop_report(g: Int, input: Str) {
   let rec = testworld.gen_choices(g)
-  var o = rt.rs_append(rt.rs_with_cap(32 + 20 * rec.len() + input.len()), "XO-PROP-CHOICES ")
-  var i = 0
-  while i < rec.len() {
-    if i > 0 {
-      // ,
-      o = rt.rs_push_byte(o, 44)
-    }
-    o = show.append_u64(o, rec[i])
-    i += 1
-  }
-  o = rt.rs_push_byte(o, 10)
+  var o = choices_line(rt.rs_with_cap(32 + 20 * rec.len() + input.len()), rec)
   // a line per input line; a newline at the end starts no line
   let b = input.bytes()
   let n = b.len()
@@ -46,6 +37,30 @@ pub fn prop_report(g: Int, input: Str) {
     start = end + 1
   }
   testworld.write_real(o)
+  // a prefix not smaller than the best is not either once the case draws
+  // more (a testing.Gen input's draws in the body): shortlex
+  not_smaller_exit(rec)
+}
+
+/// o and the XO-PROP-CHOICES line of the choices rec.
+fn choices_line(o0: Str, rec: List[Int]) -> Str {
+  var o = rt.rs_append(o0, "XO-PROP-CHOICES ")
+  var i = 0
+  while i < rec.len() {
+    if i > 0 {
+      // ,
+      o = rt.rs_push_byte(o, 44)
+    }
+    o = show.append_u64(o, rec[i])
+    i += 1
+  }
+  rt.rs_push_byte(o, 10)
+}
+
+/// While shrinking: reports a case whose choices rec are not shortlex
+/// smaller than the best so far and exits 3 (a serving binary skips the
+/// case's body instead).
+fn not_smaller_exit(rec: List[Int]) {
   let best = testworld.prop_best()
   if best.len() > 0 && !shorter(rec, testworld.choices(best[0])) {
     testworld.write_real("XO-PROP-NOT-SMALLER\n")
@@ -53,6 +68,26 @@ pub fn prop_report(g: Int, input: Str) {
       testworld.quit(3)
     }
   }
+}
+
+/// prop_report for a case with a testing.Gen input (decision 0764): the
+/// body draws more, so a failure or a fault reports the choices again
+/// (twflags.prop_end, prop_late).
+pub fn prop_report_gen(g: Int, input: Str) {
+  prop_report(g, input)
+  twflags.set_prop_gen(g)
+}
+
+/// The end of a case with a testing.Gen input: every choice it drew, in
+/// a second XO-PROP-CHOICES line the harness reads in place of the
+/// first, with their count as an input line; exits 3 while shrinking
+/// when they are not smaller than the best.
+pub fn prop_late(g: Int) {
+  let rec = testworld.gen_choices(g)
+  var o = choices_line(rt.rs_with_cap(64 + 20 * rec.len()), rec)
+  o = rt.rs_append(o, "XO-PROP-INPUT (${rec.len()} choices drawn)\n")
+  testworld.write_real(o)
+  not_smaller_exit(rec)
 }
 
 /// a < b as UInt64s.

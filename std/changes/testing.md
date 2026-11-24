@@ -1,5 +1,17 @@
 # std/testing changes
 
+## 2026-11-23: feature: testing.Gen and the hostile value lists
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0764 stage A (task #816)
+- Go reference: none (internal/hostile's lists, ported)
+- Test: cmd/xo TestPropertyGen (Go, arm64, LLVM: shrinks a hand built input to the shortlex smallest, reports an expect failure and a fault with the choices drawn); std/testing_test.xo "the hostile lists hold internal/hostile's values" and "Gen draws a hand built input in its ranges"
+- Timing: none
+- Shipped in: not yet released
+
+A property test parameter of type `testing.Gen` is the case's generator: the body draws with `int`, `int_in`, `bool`, `chance`, `bytes`, `str`, `pick` and `value[T]`, and the draws replay and shrink with the case. `hostile_ints`, `hostile_uints`, `hostile_lengths`, `hostile_digits`, `hostile_hex`, `hostile_utf8`, `hostile_cut_utf8`, `hostile_depths` and `hostile_nest` return the values that break parsers and arithmetic.
+
 ## 2026-11-19: fix: MemFs keeps nothing of a closed file natively
 
 - Kind: fix (memory)

@@ -540,6 +540,7 @@ pub fn reset_test(seed: Int, prop: Bool, case_seed: Int) {
   blk_free(rt.mem_load(s, S_IN, 8))
   rt.mem_store(s, S_IN, 0, 8)
   rt.mem_store(s, S_IN_OFF, 0, 8)
+  twflags.set_prop_gen(0)
   let g = rt.static_word(W_TWRNG)
   rt.mem_store(g, 0, seed, 8)
   rt.mem_store(g, 8, seed ^ -7046029254386353131, 8)
@@ -576,6 +577,9 @@ pub fn fs_real() -> Int {
 /// returned): XO-TEST-FAIL and the message on the real standard output
 /// for the harness, status 1.
 pub fn fail(msg: Str) {
+  // a testing.Gen case's choices first: the harness reads every line
+  // after XO-TEST-FAIL as the message
+  twflags.prop_end()
   write_real("XO-TEST-FAIL\n${msg}\n")
   quit(1)
 }

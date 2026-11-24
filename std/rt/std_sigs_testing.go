@@ -6,6 +6,21 @@ package rt
 // The signatures the Go backend calls the hand written std functions
 // with (compiler/gen stdtypes.xo std_sigs).
 var (
+	_ func(*Testing_Gen, *Task) int64                                                       = (*Testing_Gen).M_int
+	_ func(*Testing_Gen, *Task, int64, int64) int64                                         = (*Testing_Gen).M_int_in
+	_ func(*Testing_Gen, *Task) bool                                                        = (*Testing_Gen).M_bool
+	_ func(*Testing_Gen, *Task, int64) bool                                                 = (*Testing_Gen).M_chance
+	_ func(*Testing_Gen, *Task, int64) Bytes                                                = (*Testing_Gen).M_bytes
+	_ func(*Testing_Gen, *Task, int64) string                                               = (*Testing_Gen).M_str
+	_ func(*Task) List[int64]                                                               = Testing_hostile_ints
+	_ func(*Task) List[int64]                                                               = Testing_hostile_uints
+	_ func(*Task, int64) List[int64]                                                        = Testing_hostile_lengths
+	_ func(*Task) List[string]                                                              = Testing_hostile_digits
+	_ func(*Task) List[string]                                                              = Testing_hostile_hex
+	_ func(*Task) List[Bytes]                                                               = Testing_hostile_utf8
+	_ func(*Task, string) List[Bytes]                                                       = Testing_hostile_cut_utf8
+	_ func(*Task) List[int64]                                                               = Testing_hostile_depths
+	_ func(*Task, string, string, int64) string                                             = Testing_hostile_nest
 	_ func(*Task) List[Log_Record]                                                          = Testing_logs
 	_ func(*Testing_FakeNet, *Task, string) Result[Listener, NetErr]                        = (*Testing_FakeNet).M_listen
 	_ func(*Testing_FakeNet, *Task, string) Result[Conn, NetErr]                            = (*Testing_FakeNet).M_dial

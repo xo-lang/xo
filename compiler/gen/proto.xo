@@ -105,8 +105,9 @@ fn (g: Gen) proto_kept(bit: Int, o: Int) -> Bool {
   g.opts.proto_all || (g.proto_all & bit) != 0 || ((g.proto_need.get(o) ?? 0) & bit) != 0
 }
 
-/// The roots no generated code names: calls of testing.gen[T] (a type
-/// argument that is a type parameter reaches every type).
+/// The roots no generated code names: calls of testing.gen[T] and
+/// testing.Gen.value[T] (decision 0764; std/testing has no other
+/// `value`), a type argument that is a type parameter reaching every type.
 fn (var g: Gen) proto_call_roots() {
   for (fi, file) in g.c.files.indexed() {
     let m = file.module
@@ -123,7 +124,7 @@ fn (var g: Gen) proto_call_roots() {
           if let CallExpr(..) = e {
             if let Some(ci) = g.c.call_in(fi, e) {
               let fo = ci.fn_obj
-              if fo >= 0 && g.omod(fo) >= 0 && g.c.mods[g.omod(fo)].path == "std/testing" && g.oname(fo) == "gen" {
+              if fo >= 0 && g.omod(fo) >= 0 && g.c.mods[g.omod(fo)].path == "std/testing" && g.oname(fo) is "gen" | "value" {
                 for (_, t) in ci.subst {
                   g.proto_root(t, P_GEN)
                 }

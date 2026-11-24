@@ -25,7 +25,12 @@ pub const TW_IN_MAIN = 32
 pub const TW_REAL = 36
 pub const TW_VIRT = 40
 pub const TW_KICK = 48
-const TW_SIZE = 56
+/// A property case with a testing.Gen input (decision 0764): cabi_tw.xo's
+/// tw_prop_end, which twrun.xo start puts here, and the case's generator
+/// while the case runs (report.xo prop_report_gen), else 0.
+pub const TW_PROP_END = 56
+pub const TW_PROP_GEN = 64
+const TW_SIZE = 72
 
 /// The bit of testworld.xo REAL_CLOCK.
 const REAL_CLOCK = 8
@@ -43,6 +48,31 @@ pub fn rec() -> Int { rt.slot_load(rt.static_word(W_ON), 0, ACQUIRE) }
 pub fn vclock() -> Int {
   let w = rec()
   if w != 0 && rt.mem_load(w, TW_VIRT, 4) != 0 { w } else { 0 }
+}
+
+/// The end of a property case with a testing.Gen input: its choices
+/// reported again (tw_prop_end), once; a failure (testworld.fail) and a
+/// fault (fault.exit) call this before they end the case.
+pub fn prop_end() {
+  let w = rec()
+  if w == 0 {
+    return
+  }
+  let g = rt.mem_load(w, TW_PROP_GEN, 8)
+  let f = rt.mem_load(w, TW_PROP_END, 8)
+  if g == 0 || f == 0 {
+    return
+  }
+  rt.mem_store(w, TW_PROP_GEN, 0, 8)
+  let _r = rt.call_c2(f, g, 0)
+}
+
+/// Sets the generator prop_end reports (0: none).
+pub fn set_prop_gen(g: Int) {
+  let w = rec()
+  if w != 0 {
+    rt.mem_store(w, TW_PROP_GEN, g, 8)
+  }
 }
 
 /// Whether testing.run_main runs main.
