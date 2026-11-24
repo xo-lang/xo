@@ -291,3 +291,25 @@ test "std/png decodes built and encoded PNGs as Go's image/png" for g: testing.G
   let d = if g.chance(4) { pt_encoded(g) } else { pt_built(g) }
   g.expect("png", d, pt_answer(d).bytes().to_hex())
 }
+
+test "damaged IDAT chunks give Go's first error: the stream's, then what stopped it (b117)" {
+  // Go's decoder.Read reads a chunk's checksum, a cut and the next
+  // chunk's header only when the inflater needs bytes past the chunk;
+  // texts from Go 1.26.11's png.Decode (task #871, eval b117)
+  let cases = [
+    ("short_bad", "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000001149444154789c62606462fe0f080000ffff011401066e83479b0000000049454e44ae426082", "png: invalid format: not enough pixel data"),
+    ("whole_bad", "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000001549444154789c62606462fecfc2caf61f100000ffff0656021480039ff40000000049454e44ae426082", "png: invalid format: invalid checksum"),
+    ("split_bad", "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000649444154789c62606462b8a406030000000f49444154fecfc2caf61f100000ffff06560214983578f30000000049454e44ae426082", "png: invalid format: invalid checksum"),
+    ("split_end", "89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000649444154789c62606462b8a406020000000049454e44ae426082", "png: invalid format: not enough pixel data"),
+    ("crc", "89504e470d0a1a0a0000000d4948445200000002000000011006000000a4b2a3c90000001d49444154785e629499cb5217ffffffff92fbbb71f1daf59b01010000ffff2cf006aab599770000000149444154", "flate: corrupt input before offset 16"),
+    ("toomuch", "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4898000000049444154789c620a37dc9803080000ffff03cc01a8", "png: invalid format: too much pixel data"),
+    ("double", "89504e470d0a1a0a0000000d494844520000000a00000001080600000190f20fe80000001249444154789c62627079b5e0d9edffdd2c9f361615316fe081100000001249444154fe9fc260e39ac3afc9c0c85013fefc4ba8db749abdba0000001249444154f959bffe1f6298b6de2ef04628200000ffff3b8898cdbffe1f44ae426082", "png: invalid format: png: invalid format: not enough pixel data"),
+  ]
+  for (name, h, want) in cases {
+    let data = Bytes.from_hex(h) ?? fault("hex")
+    match decode(data) {
+      Ok(_) => expect("${name}: ok") == "${name}: ${want}"
+      Err(e) => expect("${name}: ${e}") == "${name}: ${want}"
+    }
+  }
+}

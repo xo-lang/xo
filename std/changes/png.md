@@ -1,5 +1,22 @@
 # std/png changes
 
+## 2026-11-24: fix: damaged IDAT chunks give Go's first error (b117)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b117 (task #871)
+- Go reference: Go 1.26.11 image/png reader.go (decoder.Read, decode, parseIDAT)
+- Test: std/png_test.xo "damaged IDAT chunks give Go's first error: the stream's, then what stopped it (b117)", failing before; texts from Go's png.Decode
+- Shipped in: not yet released
+
+decode read every IDAT chunk's length, data and checksum before it
+inflated, so a bad checksum or a cut in the file came before an error in
+the pixel data stream. Go reads a chunk's checksum, a cut and the next
+chunk's header only when the stream needs bytes past the chunk: now a
+corrupt stream gives its flate error first, a stream that ends inside a
+chunk cut short gives "too much pixel data", and a stream that needs more
+after the last IDAT gives Go's wrapped "not enough pixel data".
+
 ## 2026-11-15: feature: `PngErr` is an open enum (decision 0649)
 
 - Kind: feature

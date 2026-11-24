@@ -1375,6 +1375,15 @@ fn decode_image(d: Dec, zdata: Bytes) -> Image ! PngErr {
   }
 }
 
+/// Whether the zlib stream zdata runs out of data before its end (Go's
+/// inflater would ask for more), not ends or fails on its own.
+fn stream_ran_out(zdata: Bytes, max: Int) -> Bool {
+  match compress.unzlib(zdata, max) {
+    Ok(_) => false
+    Err(e) => e.msg == "unexpected EOF"
+  }
+}
+
 fn decode_rows(d: Dec, raw: Bytes) -> Image ! PngErr {
   let model = model_of(d.cb, d.use_t)
   let mbytes = model_bytes(model)
@@ -1498,36 +1507,40 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, Image?) ! PngE
         if config_only {
           return (d, None)
         }
-        // the consecutive IDAT chunks are one stream; Go reads them as the
-        // decoder asks, so an error in the pixel data comes before the
-        // checksum of the last chunk (and before a cut in the file)
+        // the consecutive IDAT chunks are one stream, and Go reads them as
+        // the inflater asks (decoder.Read): a chunk's checksum, a cut in the
+        // file and the next chunk's header are read only when the stream
+        // needs bytes past the chunk, so an error the stream meets before
+        // then comes first (task #871 b117). The stream is the chunks up to
+        // the first one that stops it, and stop says why: 0 the next chunk
+        // is not an IDAT, 1 a bad checksum, 2 a cut in the data, 3 a cut in
+        // the checksum or the next chunk's header
         var end = pos
         var parts: List[Bytes] = []
-        var cut = false
-        var last_bad = false
+        var stop = 0
         var more = true
         while more {
           if !have(data, end, 8) {
-            cut = true
+            stop = 3
             more = false
           } else if be32(data, end + 4) != 1229209940 {
             more = false
           } else {
             let len2 = be32(data, end)
-            if last_bad {
-              return Err(format_err("invalid checksum"))
-            }
             if !have(data, end + 8, len2) {
               parts.push(data[end + 8..data.len()])
-              cut = true
+              stop = 2
               more = false
             } else if !have(data, end + 8 + len2, 4) {
               parts.push(data[end + 8..end + 8 + len2])
-              cut = true
+              stop = 3
               more = false
             } else {
-              last_bad = be32(data, end + 8 + len2) != crc32.checksum(data[end + 4..end + 8 + len2])
               parts.push(data[end + 8..end + 8 + len2])
+              if be32(data, end + 8 + len2) != crc32.checksum(data[end + 4..end + 8 + len2]) {
+                stop = 1
+                more = false
+              }
               end += 12 + len2
             }
           }
@@ -1543,22 +1556,35 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, Image?) ! PngE
         match decode_image(d, z) {
           Ok(im) => img = Some(im)
           Err(e) => {
-            // the stream ran out inside a chunk whose checksum is bad:
-            // Go meets the checksum first
-            if last_bad && e.display() == "png: invalid format: not enough pixel data" {
+            // the stream needed bytes past its last chunk: Go meets what
+            // stopped it there, in a row (not wrapped) or in the read after
+            // the rows (wrapped by decode); a cut is the stream's own
+            // unexpected EOF. Rows short of a stream that ended cleanly
+            // read nothing more
+            let ds = e.display()
+            let rows_out = ds == "png: invalid format: not enough pixel data" && stream_ran_out(z, expected_size(d) + 2)
+            let tail_out = ds == "png: invalid format: unexpected EOF"
+            if stop == 1 && rows_out {
               return Err(format_err("invalid checksum"))
             }
-            // the same after every row: the trailing read's error is wrapped
-            if last_bad && e.display() == "png: invalid format: unexpected EOF" {
+            if stop == 1 && tail_out {
               return Err(format_err("png: invalid format: invalid checksum"))
+            }
+            if stop == 0 && tail_out {
+              return Err(format_err("png: invalid format: not enough pixel data"))
             }
             return Err(e)
           }
         }
-        if last_bad {
+        if stop == 1 {
           return Err(format_err("invalid checksum"))
         }
-        if cut {
+        if stop == 2 {
+          // the stream ended inside a chunk cut short: decode's check that
+          // the chunk was read to its end (d.idatLength != 0)
+          return Err(format_err("too much pixel data"))
+        }
+        if stop == 3 {
           return Err(PngErr.Truncated)
         }
         pos = end
