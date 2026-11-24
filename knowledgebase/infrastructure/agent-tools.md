@@ -2412,6 +2412,15 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
     copy and the bisect below read the rerun's output (the full run is
     `hourly-short-HHMM-full.log`). Gotcha
     hourly-short-red-under-load.md. Last verified: 2026-11-17.
+  - Main check with no host slot (#851, 2026-11-24): when the -short
+    step's lease gets no slot (offload-gate.sh rc 77), hourly.sh tries it
+    again up to HOURLY_SHORT_TRIES=3 times (a `note:` line each), then
+    writes a `NOT RUN (-short: no host slot ...)` line: no PASS or FAIL,
+    so xw raises no main-check alert, and hourly-last-good stays. Only
+    when no -short has run for HOURLY_NOSLOT_MAX_SEC (3 h, from
+    $LEAD/hourly-last-short) is it a FAIL, `short (first: hourly: -short
+    not run for N h: no host slot ...)`. Test hourly_noslot_test.sh.
+    Last verified: 2026-11-24.
   - Main-failure bisect (#137, owner 2026-11-16): when the hourly main
     check (hourly.sh) or ctier fails a test, it starts `mainbisect.sh
     --from-log LOG GOOD BAD` detached: the first failed top-level test of
