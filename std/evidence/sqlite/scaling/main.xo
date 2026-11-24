@@ -1,0 +1,128 @@
+// std/sqlite's scaling evidence (decision 0769, task #874): each case times
+// one main operation at n, and `stdproven scaling sqlite` runs it again at
+// 10n. On a database file in WAL mode: n rows inserted in one transaction,
+// n rows scanned with a cursor (every storage class, read into SqlValues),
+// the same n rows read whole by query (a List of n rows), n primary key
+// lookups on a table of n rows, one blob and one text of n bytes written
+// and read back, and one statement of n placeholders bound, an IN list (SQLite
+// allows 32,766). config reads a DSN of n driver keys, the guard (std/sqlite's
+// test "scaling guard: config ..."): a DSN is caller or configuration
+// text, so its keys must cost linear time. Cases under 10 ms at n run
+// their operation several passes. The page cache is 200 MB, so a lookup
+// at 10n times the driver and SQLite's B-tree, not pages read again from
+// the file system (the default 2,000 pages hold 3,000 rows' table at n
+// but not 300,000's).
+//
+//   main list | main NAME N one|bytes
+use std/sql
+use std/sqlite
+
+fn open_db(os: Os, dir: Str) -> sql.Db[fs] ! sql.SqlErr uses (net.dial, fs) {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), "file:${dir}/s.db?_journal_mode=WAL&_cache_size=-200000", max_open: 1, max_idle: 1)?
+  db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER, name TEXT, score REAL, data BLOB)", [])?
+  Ok(db)
+}
+
+fn fill(db: sql.Db[fs], n: Int) -> () ! sql.SqlErr uses (net.dial, fs) {
+  let tx = db.begin()?
+  for i in 0..n {
+    tx.exec("INSERT INTO t VALUES ($1, $2, $3, $4, $5)", [sql.int(i), sql.int(i * 7), sql.str("name-${i}"), sql.float(Float(i) / 4.0), sql.bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08")])?
+  }
+  tx.commit()
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  if args.len() == 1 && args[0] == "list" {
+    os.stdio.println("insert n=20000")
+    os.stdio.println("scan n=200000")
+    os.stdio.println("query n=100000")
+    os.stdio.println("lookup n=30000")
+    os.stdio.println("wide_blob n=20000000")
+    os.stdio.println("wide_text n=20000000")
+    os.stdio.println("many_params n=3000")
+    os.stdio.println("config n=100000 guard")
+    return
+  }
+  let name = args[0]
+  let n = Int.parse(args[1]) ?? 0
+  let dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xo-sqlite-scaling-")?
+  // inputs built before the clock starts
+  var dsn = ""
+  var q = ""
+  var params: List[sql.SqlValue] = []
+  var blob = b""
+  var text = ""
+  let db = open_db(os, dir)?
+  if name == "scan" || name == "query" || name == "lookup" {
+    fill(db, n)?
+  } else if name == "config" {
+    var b = StrBuilder.new()
+    b.write("file:app.db?mode=rwc")
+    for i in 0..n {
+      b.write(if i % 3 == 0 { "&_busy_timeout=${i}" } else if i % 3 == 1 { "&_fk=1" } else { "&_sync=normal" })
+    }
+    dsn = b.freeze()
+  } else if name == "many_params" {
+    var b = StrBuilder.new()
+    b.write("SELECT 1 WHERE 0 IN (")
+    for i in 0..n {
+      if i > 0 {
+        b.write(", ")
+      }
+      b.write("?")
+      params.push(sql.int(i))
+    }
+    b.write(")")
+    q = b.freeze()
+  } else if name == "wide_blob" {
+    var b = BytesBuilder.with_capacity(n)
+    for i in 0..n {
+      b.write_byte(UInt8(i % 251))
+    }
+    blob = b.freeze()
+  } else if name == "wide_text" {
+    text = "xo-ñé字".repeat(n / 10 + 1)[0..n]
+  } else if name != "insert" {
+    return Err("unknown case ${name}")
+  }
+  let start = os.clock.now()
+  var s = 0
+  if name == "insert" {
+    fill(db, n)?
+    s = n
+  } else if name == "scan" {
+    let rows = db.rows("SELECT id, v, name, score, data FROM t", [])?
+    while let Some(r) = rows.next()? {
+      s += r.values().len()
+    }
+  } else if name == "query" {
+    for r in db.query("SELECT id, v, name, score, data FROM t", [])? {
+      s += r.values().len()
+    }
+  } else if name == "lookup" {
+    for i in 0..n {
+      s += db.query("SELECT name FROM t WHERE id = $1", [sql.int((i * 7919) % n)])?.len()
+    }
+  } else if name == "wide_blob" {
+    db.exec("INSERT INTO t (id, data) VALUES (1, $1)", [sql.bytes(blob)])?
+    let rows = db.query("SELECT data FROM t WHERE id = 1", [])?
+    s = rows[0].bytes("data")?.len()
+  } else if name == "wide_text" {
+    db.exec("INSERT INTO t (id, name) VALUES (1, $1)", [sql.str(text)])?
+    let rows = db.query("SELECT name FROM t WHERE id = 1", [])?
+    s = rows[0].str("name")?.len()
+  } else if name == "many_params" {
+    for _ in 0..40 {
+      s += db.query(q, params)?.len()
+    }
+  } else {
+    for _ in 0..4 {
+      s += sqlite.config(dsn)?.pragmas.len()
+    }
+  }
+  let t = os.clock.now() - start
+  db.close()?
+  os.fs.remove_all(dir)?
+  os.stdio.println("input=${n} work_ns=${t.nanos()} sum=${s}")
+}

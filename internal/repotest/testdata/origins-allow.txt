@@ -8,6 +8,16 @@
 std/evidence/sqlite/stress/main.xo	// sqlite stress program (decision 0616 section 2): TASKS clients over
 std/evidence/sqlite/stress/main.xo	// TASKS / 8 pools of std/sqlite (4 connections each) on one database
 std/evidence/sqlite/stress/main.xo	// file in WAL mode, so writers wait on SQLite's lock (busy timeout 10 s).
+std/evidence/sqlite/interop/main.xo	// std/sqlite's interop program (decision 0769 item 1, task #874), driven
+std/evidence/sqlite/interop/main.xo	// and 1 MB) are written by std/sqlite (`write`) and by the shell from the
+std/evidence/sqlite/interop/run.sh	# std/sqlite's interop evidence (decision 0769 item 1, task #874), run by
+std/evidence/sqlite/interop/run.sh	# `go run ./scripts/stdproven interop sqlite` from the checkout's root with
+std/evidence/sqlite/interop/run.sh	# SQLite, a separate build from the amalgamation std/sqlite links), both
+std/evidence/sqlite/scaling/main.xo	// std/sqlite's scaling evidence (decision 0769, task #874): each case times
+std/evidence/sqlite/scaling/main.xo	// one main operation at n, and `stdproven scaling sqlite` runs it again at
+std/evidence/sqlite/scaling/main.xo	// and read back, and one statement of n placeholders bound, an IN list (SQLite
+std/evidence/sqlite/scaling/main.xo	// allows 32,766). config reads a DSN of n driver keys, the guard (std/sqlite's
+std/evidence/sqlite/scaling/main.xo	// at 10n times the driver and SQLite's B-tree, not pages read again from
 std/native/sqlite.xo	// SQLite's own busy handler sleeps inside the C call, holding the
 std/migrate.xo	/// Turso (libSQL): SQLite's statements and no lock.
 std/migrate.xo	/// is_applied as goose's drivers store it: a boolean, or 0 and 1 (SQLite).

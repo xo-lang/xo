@@ -1,0 +1,104 @@
+// std/sqlite's interop program (decision 0769 item 1, task #874), driven
+// by run.sh beside it with the sqlite3 command line shell as the peer.
+// The same N rows of every storage class (INTEGER at both 64-bit ends,
+// TEXT with multi-byte runes and a quote, NULL, REAL, BLOB empty, small
+// and 1 MB) are written by std/sqlite (`write`) and by the shell from the
+// SQL text `sql` prints; `check` reads a database, whoever wrote it, and
+// compares every value with the one computed here.
+//
+//   main write DSN N | sql N | check DSN N
+use std/sql
+use std/sqlite
+
+const BIG: Int = 1000000
+
+fn v_of(k: Int) -> Int {
+  if k == 1 { return Int.max }
+  if k == 2 { return Int.min }
+  k * k * 1000003 - 7
+}
+
+fn name_of(k: Int) -> Str? { if k % 5 == 0 { None } else { Some("n-${k}-ñé-字'q") } }
+
+fn score_of(k: Int) -> Float { Float(k) / 8.0 - 100.0 }
+
+fn data_of(k: Int) -> Bytes {
+  let n = if k == 3 { BIG } else if k % 11 == 0 { 0 } else { (k * 37) % 300 }
+  var b = BytesBuilder.with_capacity(n)
+  for j in 0..n {
+    b.write_byte(UInt8((k * 7 + j) % 256))
+  }
+  b.freeze()
+}
+
+fn want_row(k: Int) -> List[sql.SqlValue] {
+  let name = match name_of(k) {
+    Some(s) => sql.SqlValue.Text(s: s)
+    None => sql.SqlValue.Null
+  }
+  [sql.SqlValue.Integer(n: k), sql.SqlValue.Integer(n: v_of(k)), name, sql.SqlValue.Real(f: score_of(k)), sql.SqlValue.Blob(b: data_of(k))]
+}
+
+const SCHEMA: Str = "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL, name TEXT, score REAL, data BLOB)"
+
+fn sql_text(n: Int) -> Str {
+  var b = StrBuilder.new()
+  b.write("BEGIN;\n${SCHEMA};\n")
+  for k in 1..=n {
+    let name = match name_of(k) {
+      Some(s) => "'${s.replace("'", "''")}'"
+      None => "NULL"
+    }
+    b.write("INSERT INTO t VALUES (${k}, ${v_of(k)}, ${name}, ${score_of(k)}, X'${data_of(k).to_hex()}');\n")
+  }
+  b.write("CREATE INDEX t_v ON t (v);\nCOMMIT;\n")
+  b.freeze()
+}
+
+fn main(os: Os) ! {
+  let args = os.env.args()
+  let mode = if args.len() > 0 { args[0] } else { "" }
+  if mode == "sql" && args.len() == 2 {
+    os.stdio.print(sql_text(Int.parse(args[1]) ?? 0))
+    return
+  }
+  if args.len() != 3 || (mode != "write" && mode != "check") {
+    return Err("usage: main write DSN N | sql N | check DSN N")
+  }
+  let n = Int.parse(args[2]) ?? 0
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), args[1])?
+  if mode == "write" {
+    db.exec(SCHEMA, [])?
+    let tx = db.begin()?
+    for k in 1..=n {
+      let name = match name_of(k) {
+        Some(s) => sql.str(s)
+        None => sql.SqlValue.Null
+      }
+      tx.exec("INSERT INTO t (id, v, name, score, data) VALUES ($1, $2, $3, $4, $5)", [sql.int(k), sql.int(v_of(k)), name, sql.float(score_of(k)), sql.bytes(data_of(k))])?
+    }
+    tx.commit()?
+    db.exec("CREATE INDEX t_v ON t (v)", [])?
+    db.close()?
+    os.stdio.println("write: ${n} rows, sqlite ${sqlite.version()}")
+    return
+  }
+  let rows = db.query("SELECT id, v, name, score, data FROM t ORDER BY id", [])?
+  if rows.len() != n {
+    return Err("check: ${rows.len()} rows, want ${n}")
+  }
+  for i in 0..n {
+    let got = rows[i].values()
+    if got != want_row(i + 1) {
+      let d = got.debug()
+      return Err("check: row ${i + 1}: got ${d[0..if d.len() < 300 { d.len() } else { 300 }]}")
+    }
+  }
+  // the index the other side built answers a range query
+  let hit = db.query("SELECT id FROM t WHERE v < $1 ORDER BY v", [sql.int(0)])?
+  if hit.map(fn(r) { r.values() }) != [[sql.SqlValue.Integer(n: 2)]] {
+    return Err("check: index range: got ${hit.map(fn(r) { r.values() }).debug()}")
+  }
+  db.close()?
+  os.stdio.println("check: ${n} rows match")
+}

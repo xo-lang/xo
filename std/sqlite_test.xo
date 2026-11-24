@@ -337,3 +337,19 @@ test "Row.time of an integer past Time's range is Mismatch, not a fault" {
   let ok = db.query_one("SELECT c FROM t WHERE i = 5").or_fault("query")
   expect(ok.time("c").or_fault("time").unix()) == 9223372036
 }
+
+test "scaling guard: config reads a DSN of 1,000,000 driver keys in linear time" uses clock {
+  // a DSN is caller or configuration text (std/evidence/sqlite/scaling's
+  // config case, decision 0769): its keys must not cost n^2
+  var b = StrBuilder.new()
+  b.write("file:app.db?mode=rwc")
+  for i in 0..1000000 {
+    b.write(if i % 3 == 0 { "&_busy_timeout=${i}" } else if i % 3 == 1 { "&_fk=1" } else { "&_sync=normal" })
+  }
+  let dsn = b.freeze()
+  let start = os.clock.now()
+  let c = config(dsn).or_fault("config")
+  expect(os.clock.now() - start < 3000ms) == true
+  expect(c.busy_ms) == 999999
+  expect(c.keys) == ["mode=rwc"]
+}
