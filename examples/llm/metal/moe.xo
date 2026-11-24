@@ -257,7 +257,11 @@ struct XKernels {
 }
 
 struct Moe {
+  // a slot's positions: xlm.xo sets it to the slot's own for a call
+  // where slots differ (task #907); cap_pos is the largest, what the
+  // scratch buffers are sized for
   max_pos: Int,
+  cap_pos: Int,
   // conversations whose keys and values are kept side by side
   slots: Int,
   // from this many positions held (0: never; XO_MOE_ROWS) a position's
@@ -376,7 +380,8 @@ struct Moe {
   nb2: Int,
   sg8: Int,
   // a batch of different conversations' next positions (xlm.xo's
-  // multi, task #902): each row's slot and position; empty otherwise
+  // multi, task #902): each row's slot's start, position and slot's
+  // positions; empty otherwise
   rows: List[Int],
   // the positions from which a batch takes the bf16 mode's bfloat
   // path (XO_MOE_BFN; 512 until task #900: a read of 256 to 511
@@ -573,6 +578,13 @@ fn slot_buf(n: Int) -> Int ! Str {
 // load_moe with the most positions a conversation holds (each is 0.45
 // MB of keys and values, charged when allocated).
 fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! Str {
+  load_moe_t(fs, dir, max_pos, slots, kv16, 0)
+}
+
+// load_moe_k with the cache's positions in all (slots of different
+// sizes, xlm.xo; 0: slots * max_pos), max_pos the largest slot's.
+fn load_moe_t(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool, total: Int) -> Moe ! Str {
+  let tot = if total > 0 { total } else { slots * max_pos }
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let t = c.get("text_config") ?? return Err("config.json: no text_config")
@@ -889,8 +901,8 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
       xgate: l.qp(p + "experts.switch_glu.gate_proj")?,
       xup: l.qp(p + "experts.switch_glu.up_proj")?,
       xdown: l.qp(p + "experts.switch_glu.down_proj")?,
-      keys: slot_buf(slots * max_pos * lkv * lhd / (if kv16 { 2 } else { 1 }) + 4)?,
-      values: slot_buf(slots * max_pos * lkv * lhd / (if kv16 { 2 } else { 1 }) + 4)?,
+      keys: slot_buf(tot * lkv * lhd / (if kv16 { 2 } else { 1 }) + 4)?,
+      values: slot_buf(tot * lkv * lhd / (if kv16 { 2 } else { 1 }) + 4)?,
     })
   }
   let wd = (vocab + 31) / 32
@@ -903,6 +915,7 @@ fn load_moe_k(fs: Fs, dir: Str, max_pos: Int, slots: Int, kv16: Bool) -> Moe ! S
   mg.xg_point_at(sc3, sc_b, 1024 * heads * max_pos)
   Ok(Moe{
     max_pos: max_pos,
+    cap_pos: max_pos,
     slots: slots,
     rows_from: 512,
     s4: true,
@@ -2591,7 +2604,7 @@ fn moe_read2(m: Moe, ids: List[Int], pos: Int) -> (Int, Int) {
     // at a time, so a batch of any size fits: before this an 8000
     // position read fell to batches of 1280 from 5120 held.)
     let sub = if (w / 64) % 2 == 1 && m.ab > 0 { m.ab } else { 0 }
-    while end - at > 1 && (if sub > 0 && sub < end - at { sub } else { end - at }) * (pos + end) > 1024 * m.max_pos {
+    while end - at > 1 && (if sub > 0 && sub < end - at { sub } else { end - at }) * (pos + end) > 1024 * m.cap_pos {
       end = at + (end - at) / 2
     }
     let (next, _) = moe_run(m, ids[at..end], pos + at)

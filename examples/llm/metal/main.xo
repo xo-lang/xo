@@ -351,10 +351,12 @@ fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: In
   let cfg = os.fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   // (E2B and E4B carry the key with null: only a number means experts)
   if cfg.contains("\"num_experts\"") && !cfg.contains("\"num_experts\": null") && !cfg.contains("\"num_experts\":null") {
-    // Gemma 4 26B (moe.xo): one conversation, no saved files
-    // (SLOTS for this model: 2 unless given below 16; a slot is 0.45
-    // MB a position, 7.4 GB at the default 16,384 positions)
-    let xs = if slots < G_SLOTS { slots } else { 2 }
+    // Gemma 4 26B (moe.xo)
+    // (SLOTS for this model, given below 16: that many of XO_MOE_POS
+    // positions, 16,384 unless set; not given: one slot of 16,384
+    // positions and four of 4,096, or two of XO_MOE_POS when that is
+    // set. A slot is 0.24 MB a position with the 2 byte cache, s437.)
+    let xs = if slots < G_SLOTS { slots } else { 0 }
     let x = load_xlm(os, dir, xs)?
     os.stdio.println("mixture of experts: ${x.m.slots} conversation slots, ${x.m.max_pos} positions")
     os.stdio.println("warm-up ${x.warm() / 1000} ms")
@@ -647,6 +649,13 @@ fn main(os: Os) {
     match moe_mm(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "3") ?? 3) {
       Ok(_) => {}
       Err(e) => os.stdio.println("moemm: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "moegrow" {
+    match xlm_grow_check(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "0") ?? 0) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("moegrow: ${e}")
     }
     return
   }

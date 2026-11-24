@@ -22,6 +22,10 @@ struct XLm {
   // costs what 2 steps do (9.2 ms for 9.0), one of 3 10.4 ms for 12.8
   // and one of 4 11.5 for 17.4
   mfrom: Int
+  // each slot's positions and the positions of the slots before it
+  // (task #907: slots of different sizes in one cache)
+  sizes: List[Int]
+  starts: List[Int]
 }
 
 fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
@@ -34,7 +38,30 @@ fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
   // last position's scores against float32 this is 14.5% of their RMS
   // at 700 positions and 9.3% at 2500, where mlx-lm's bfloat16 is
   // 19.8% and 11.2% from its float32 (step 83); the same pick in each.
-  var m = load_moe_k(os.fs, dir, if mp < 256 { 256 } else { mp }, if slots < 1 { 1 } else { slots }, (os.env.get("XO_MOE_KV") ?? "bf16") == "bf16")?
+  // The slots: `slots` of XO_MOE_POS positions each; or, with neither
+  // given (slots 0), one of 16,384 positions and four of 4,096: the
+  // footprint of two of 16,384, for four conversations of which one is
+  // long (s437: 0.24 MB a position).
+  var sizes: List[Int] = []
+  if slots < 1 && os.env.get("XO_MOE_POS").is_none() {
+    sizes = [X_MAX_POS, X_MAX_POS / 4, X_MAX_POS / 4, X_MAX_POS / 4, X_MAX_POS / 4]
+  } else {
+    // (XO_MOE_POS alone: two slots of it, as before the sizes differed)
+    for _i in 0..(if slots < 1 { 2 } else { slots }) {
+      sizes.push(if mp < 256 { 256 } else { mp })
+    }
+  }
+  var starts: List[Int] = []
+  var total = 0
+  var largest = 0
+  for z in sizes {
+    starts.push(total)
+    total = total + z
+    if z > largest {
+      largest = z
+    }
+  }
+  var m = load_moe_t(os.fs, dir, largest, sizes.len(), (os.env.get("XO_MOE_KV") ?? "bf16") == "bf16", total)?
   // Steps, guessed tokens and short reads take the identical kernels
   // (XO_MOE_W, XO_MOE_CHUNK); a read of at least XO_MOE_BIG (256)
   // positions takes XO_MOE_MODE's: bf16 by default (the model's
@@ -76,28 +103,62 @@ fn load_xlm(os: Os, dir: Str, slots: Int) -> XLm ! Str {
     all.push(m.slots - 1 - i)
   }
   let none: List[Int] = []
-  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0), mfrom: Int.parse(os.env.get("XO_MOE_MULTI") ?? "3") ?? 3})
+  Ok(XLm{m: m, open: Mutex.new(all), kv_key: Mutex.new(0), guess: (os.env.get("XO_MOE_GUESS") ?? "1") != "0", spec: Mutex.new(none), flight: (os.env.get("XO_MOE_AHEAD") ?? "1") != "0", lastn: Mutex.new(0), mfrom: Int.parse(os.env.get("XO_MOE_MULTI") ?? "3") ?? 3, sizes: sizes, starts: starts})
 }
 
-fn (n: XLm) ensure(c: Cache) -> Cache {
+fn (n: XLm) ensure(c: Cache, need: Int, big: Bool) -> Cache {
   if !c.keys.is_empty() {
     return c
   }
-  let s = n.take()
+  let s = n.take(need, big)
   if s < 0 {
     return c
   }
   Cache{keys: [s], values: [], len: 0}
 }
 
-// A free slot, or -1.
-fn (n: XLm) take() -> Int {
+// The model with a slot's own positions (the kernels' stride between
+// key heads and the cache's end).
+fn (n: XLm) ms(s: Int) -> Moe {
+  var m = n.m
+  m.max_pos = n.sizes[s]
+  m
+}
+
+// A free slot of at least `need` positions, of the smallest size that
+// holds them (a short conversation never takes a larger slot than it
+// needs: the large one stays for a long prompt or a conversation that
+// outgrows its own); with `big` (a prompt's first part of more to
+// come) the largest free. -1 for none.
+fn (n: XLm) take(need: Int, big: Bool) -> Int {
+  var fit = 0
+  for z in n.sizes {
+    if z >= need && (fit == 0 || z < fit) {
+      fit = z
+    }
+  }
   let got = n.open.with(fn(var l) {
-    if l.is_empty() {
+    var at = -1
+    for (i, s) in l.indexed() {
+      if big {
+        if n.sizes[s] >= need && (at < 0 || n.sizes[s] > n.sizes[l[at]]) {
+          at = i
+        }
+      } else if n.sizes[s] == fit && at < 0 {
+        at = i
+      }
+    }
+    if at < 0 {
       return -1
     }
-    let s = l[l.len() - 1]
-    l = l[0..l.len() - 1]
+    let s = l[at]
+    var rest: List[Int] = []
+    for (i, x) in l.indexed() {
+      if i != at {
+        rest.push(x)
+      }
+    }
+    l = rest
     s
   })
   // a dropped step may still be writing this slot (settle): an empty
@@ -114,6 +175,49 @@ fn (n: XLm) take() -> Int {
     let _w = mg.xg_commit()
   }
   got
+}
+
+// Whether a slot of the largest size is free.
+fn (n: XLm) large_free() -> Bool {
+  n.open.with(fn(var l) {
+    var any = false
+    for s in l {
+      if n.sizes[s] == n.m.cap_pos {
+        any = true
+      }
+    }
+    any
+  })
+}
+
+// A conversation that needs more positions than its slot has, moved to
+// a larger free one (its keys and values copied, the old slot freed);
+// unchanged where it fits or none is free.
+fn (n: XLm) grow(c: Cache, need: Int) -> Cache {
+  if c.keys.is_empty() || need <= n.sizes[c.keys[0]] {
+    return c
+  }
+  n.settle()
+  let a = c.keys[0]
+  let b = n.take(need, false)
+  if b < 0 {
+    return c
+  }
+  for ly in n.m.layers {
+    let row = ly.hd * n.m.kvb
+    let from = n.starts[a] * ly.kvh * row
+    let to = n.starts[b] * ly.kvh * row
+    let kb = mg.xg_target(ly.keys)
+    let vb = mg.xg_target(ly.values)
+    for kh in 0..ly.kvh {
+      mg.xg_copy_at(kb, to + kh * n.sizes[b] * row, kb, from + kh * n.sizes[a] * row, c.len * row)
+      mg.xg_copy_at(vb, to + kh * n.sizes[b] * row, vb, from + kh * n.sizes[a] * row, c.len * row)
+    }
+  }
+  n.open.with(fn(var l) {
+    l.push(a)
+  })
+  Cache{keys: [b], values: [], len: c.len}
 }
 
 // The step in flight, if any, dropped (lm.xo's settle): everything but
@@ -137,6 +241,7 @@ fn (n: XLm) settle() {
 fn (n: XLm) step_ahead(tok: Int, c: Cache) -> (Int, Cache) {
   let slot = c.keys[0]
   let pos = c.len
+  let m = n.ms(slot)
   let sp = n.spec.with(fn(var s) {
     let cur = s
     s = []
@@ -150,15 +255,15 @@ fn (n: XLm) step_ahead(tok: Int, c: Cache) -> (Int, Cache) {
       mg.xg_forget()
     }
     n.bind(slot)
-    if !moe_send(n.m, tok, pos, -1, 0) {
+    if !moe_send(m, tok, pos, -1, 0) {
       return (-1, c)
     }
   }
   var sent = false
-  if pos + 2 <= n.m.max_pos {
-    sent = moe_send(n.m, 0, pos + 1, rs, (rs + 1) % 8)
+  if pos + 2 <= m.max_pos {
+    sent = moe_send(m, 0, pos + 1, rs, (rs + 1) % 8)
   }
-  let t = moe_pick(n.m, rs)
+  let t = moe_pick(m, rs)
   if t < 0 {
     if sent {
       let _w = mg.xg_wait()
@@ -176,7 +281,7 @@ fn (n: XLm) step_ahead(tok: Int, c: Cache) -> (Int, Cache) {
 // Points the kernels' handles at slot s.
 fn (n: XLm) bind(s: Int) {
   for ly in n.m.layers {
-    let off = s * n.m.max_pos * ly.kvh * ly.hd * n.m.kvb
+    let off = n.starts[s] * ly.kvh * ly.hd * n.m.kvb
     mg.xg_point_at(ly.keys, mg.xg_target(ly.keys), off)
     mg.xg_point_at(ly.values, mg.xg_target(ly.values), off)
   }
@@ -184,12 +289,35 @@ fn (n: XLm) bind(s: Int) {
 
 fn (n: XLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
   n.settle()
-  let c = n.ensure(cache)
-  if c.keys.is_empty() {
-    return (-1, c)
+  // (a new conversation: the smallest slot that holds these and one
+  // more, or the largest when this is a first part of the server's
+  // piece and more is to come)
+  // (a first part of more to come while the large slot is held: no
+  // slot at all, so the server makes room before anything is read; a
+  // small slot would take this part and have to give it back)
+  let more = cache.keys.is_empty() && ids.len() >= 2048
+  if more && !n.large_free() {
+    return (-1, cache)
+  }
+  let c0 = n.ensure(cache, ids.len() + 1, more)
+  if c0.keys.is_empty() {
+    return (-1, c0)
+  }
+  let c = n.grow(c0, c0.len + ids.len())
+  if c.len + ids.len() > n.sizes[c.keys[0]] {
+    if c.len + ids.len() > n.m.cap_pos {
+      return (-1, c)
+    }
+    // (it would fit the large slot, which another conversation holds:
+    // this one's slot is given back and it has no keys, so the server
+    // gives up a kept conversation for room and reads the prompt again)
+    n.open.with(fn(var l) {
+      l.push(c.keys[0])
+    })
+    return (-1, Cache{keys: [], values: [], len: 0})
   }
   n.bind(c.keys[0])
-  let (tok, last) = moe_read2(n.m, ids, c.len)
+  let (tok, last) = moe_read2(n.ms(c.keys[0]), ids, c.len)
   n.lastn.with(fn(var k) {
     k = last
   })
@@ -198,9 +326,13 @@ fn (n: XLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
 
 fn (n: XLm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
   if ids.len() == 1 && n.flight {
-    let c = n.ensure(cache)
-    if c.keys.is_empty() {
-      return (-1, c)
+    let c0 = n.ensure(cache, 2, false)
+    if c0.keys.is_empty() {
+      return (-1, c0)
+    }
+    let c = n.grow(c0, c0.len + 1)
+    if c.keys[0] != c0.keys[0] {
+      n.settle()
     }
     return n.step_ahead(ids[0], c)
   }
@@ -224,8 +356,8 @@ fn (n: XLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
   let k = ids.len()
   if part > 0 {
     let ly = n.m.layers[part - 1]
-    let per = n.m.max_pos * ly.hd * n.m.kvb
-    let base = cache.keys[0] * ly.kvh * per
+    let per = n.sizes[cache.keys[0]] * ly.hd * n.m.kvb
+    let base = n.starts[cache.keys[0]] * ly.kvh * ly.hd * n.m.kvb
     var pb = BytesBuilder.with_capacity(k * ly.kvh * ly.hd * 2 * n.m.kvb)
     for buf in [mg.xg_target(ly.keys), mg.xg_target(ly.values)] {
       for kh in 0..ly.kvh {
@@ -266,10 +398,10 @@ fn (n: XLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
     per = per + ly.kvh * ly.hd * 2 * n.m.kvb
   }
   var o = 32 + 8 * nl
-  if k <= 0 || k > n.m.max_pos || b.len() != o + 8 * k + k * per {
+  if k <= 0 || k > n.m.cap_pos || b.len() != o + 8 * k + k * per {
     return ([], none)
   }
-  let s = n.take()
+  let s = n.take(k + 1, false)
   if s < 0 {
     return ([], none)
   }
@@ -279,8 +411,8 @@ fn (n: XLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
   }
   o = o + 8 * k
   for ly in n.m.layers {
-    let blk = n.m.max_pos * ly.hd * n.m.kvb
-    let base = s * ly.kvh * blk
+    let blk = n.sizes[s] * ly.hd * n.m.kvb
+    let base = n.starts[s] * ly.kvh * ly.hd * n.m.kvb
     let nb = k * ly.hd * n.m.kvb
     for buf in [mg.xg_target(ly.keys), mg.xg_target(ly.values)] {
       for kh in 0..ly.kvh {
@@ -330,7 +462,8 @@ fn (n: XLm) key() -> Int {
 // cache's end or across the position the attention changes kernels at).
 fn (n: XLm) ahead_k(toks: List[Int], c: Cache) -> Int {
   var k = toks.len()
-  if c.keys.is_empty() || k == 0 || c.len >= n.m.max_pos {
+  let size = if c.keys.is_empty() { 0 } else { n.sizes[c.keys[0]] }
+  if c.keys.is_empty() || k == 0 || c.len >= size {
     return 0
   }
   if !n.guess {
@@ -339,8 +472,8 @@ fn (n: XLm) ahead_k(toks: List[Int], c: Cache) -> Int {
   if k > 32 {
     k = 32
   }
-  if c.len + k > n.m.max_pos {
-    k = n.m.max_pos - c.len
+  if c.len + k > size {
+    k = size - c.len
   }
   let edge = n.m.rows_from - 1 - c.len
   if n.m.rows_from > 0 && edge > 0 && k > edge {
@@ -363,7 +496,7 @@ fn (n: XLm) multi_batch(toks: List[List[Int]], caches: List[Cache]) -> (List[Lis
   var short = 0
   for (i, c) in caches.indexed() {
     let k = toks[i].len()
-    if c.keys.is_empty() || c.len < 1 || k < 1 || c.len + k > n.m.max_pos {
+    if c.keys.is_empty() || c.len < 1 || k < 1 || c.len + k > n.sizes[c.keys[0]] {
       return (none, caches)
     }
     if c.len + k + 1 <= n.m.rows_from {
@@ -372,8 +505,9 @@ fn (n: XLm) multi_batch(toks: List[List[Int]], caches: List[Cache]) -> (List[Lis
       return (none, caches)
     }
     for (j, t) in toks[i].indexed() {
-      rows.push(c.keys[0])
+      rows.push(n.starts[c.keys[0]])
       rows.push(c.len + j)
+      rows.push(n.sizes[c.keys[0]])
       flat.push(t)
     }
     if c.len + k - 1 > last {
@@ -410,10 +544,16 @@ fn (n: XLm) multi_batch(toks: List[List[Int]], caches: List[Cache]) -> (List[Lis
 // of them and at most 16 rows (more rows a batch gain nothing over a
 // batch a conversation, s420), a batch each conversation otherwise.
 // Nothing where a conversation holds no keys yet or a batch fails.
-fn (n: XLm) multi_groups(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+fn (n: XLm) multi_groups(toks: List[List[Int]], caches0: List[Cache]) -> (List[List[Int]], List[Cache]) {
   let none: List[List[Int]] = []
-  var si: List[Int] = []
-  var li: List[Int] = []
+  // (a conversation at its slot's end moves to a larger one first)
+  var caches: List[Cache] = []
+  for c in caches0 {
+    caches.push(n.grow(c, c.len + 1))
+  }
+  // groups: the conversations of one side
+  var groups: List[List[Int]] = []
+  var gkey: List[Int] = []
   var cut: List[List[Int]] = []
   for (i, c) in caches.indexed() {
     let k = n.ahead_k(toks[i], c)
@@ -421,10 +561,20 @@ fn (n: XLm) multi_groups(toks: List[List[Int]], caches: List[Cache]) -> (List[Li
       return (none, caches)
     }
     cut.push(toks[i][0..k])
-    if c.len + k + 1 <= n.m.rows_from {
-      si.push(i)
+    let key = if c.len + k + 1 <= n.m.rows_from { 0 } else { 1 }
+    var at = -1
+    for (j, x) in gkey.indexed() {
+      if x == key {
+        at = j
+      }
+    }
+    if at < 0 {
+      gkey.push(key)
+      groups.push([i])
     } else {
-      li.push(i)
+      var g = groups[at]
+      g.push(i)
+      groups[at] = g
     }
   }
   var outs: List[List[Int]] = []
@@ -433,7 +583,7 @@ fn (n: XLm) multi_groups(toks: List[List[Int]], caches: List[Cache]) -> (List[Li
     outs.push([])
     next.push(c)
   }
-  for g in [si, li] {
+  for g in groups {
     var total = 0
     for i in g {
       total = total + cut[i].len()
@@ -476,16 +626,19 @@ fn (n: XLm) multi_groups(toks: List[List[Int]], caches: List[Cache]) -> (List[Li
   (outs, next)
 }
 
-fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+fn (n: XLm) multi(toks: List[Int], caches0: List[Cache]) -> (List[Int], List[Cache]) {
   if toks.len() == 1 {
     // one conversation: the step, which keeps the one after in flight
-    let (t, c) = n.step([toks[0]], caches[0])
+    let (t, c) = n.step([toks[0]], caches0[0])
     if t < 0 {
-      return ([], caches)
+      return ([], caches0)
     }
     return ([t], [c])
   }
   n.settle()
+  // (multi_groups may move a conversation to a larger slot before it
+  // fails: its caches are the ones to go on with)
+  var caches = caches0
   if n.mfrom > 1 && toks.len() >= n.mfrom {
     var each: List[List[Int]] = []
     for t in toks {
@@ -499,6 +652,7 @@ fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cach
       }
       return (flat, c)
     }
+    caches = c
   }
   var outs: List[Int] = []
   var next: List[Cache] = []
@@ -518,9 +672,10 @@ fn (n: XLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cach
 // changes kernels at.
 fn (n: XLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
   n.settle()
-  let c = n.ensure(cache)
+  let c = n.grow(n.ensure(cache, toks.len() + 1, false), cache.len + 1)
   var k = toks.len()
-  if c.keys.is_empty() || k == 0 || c.len >= n.m.max_pos {
+  let size = if c.keys.is_empty() { 0 } else { n.sizes[c.keys[0]] }
+  if c.keys.is_empty() || k == 0 || c.len >= size {
     return ([], c)
   }
   if !n.guess {
@@ -529,30 +684,32 @@ fn (n: XLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
   if k > 32 {
     k = 32
   }
-  if c.len + k > n.m.max_pos {
-    k = n.m.max_pos - c.len
+  if c.len + k > size {
+    k = size - c.len
   }
   let edge = n.m.rows_from - 1 - c.len
   if n.m.rows_from > 0 && edge > 0 && k > edge {
     k = edge
   }
   n.bind(c.keys[0])
-  let (picks, _) = moe_runp(n.m, toks[0..k], c.len, true)
+  let (picks, _) = moe_runp(n.ms(c.keys[0]), toks[0..k], c.len, true)
   if picks.is_empty() {
     return ([], c)
   }
   (picks, Cache{keys: c.keys, values: [], len: c.len + k})
 }
 
-fn (n: XLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+fn (n: XLm) multi_ahead(toks: List[List[Int]], caches0: List[Cache]) -> (List[List[Int]], List[Cache]) {
   n.settle()
-  // (four or more conversations: their rows as a batch a side of the
+  var caches = caches0
+  // (three or more conversations: their rows as a batch a side of the
   // position the attention changes kernels at, multi_groups)
   if n.mfrom > 1 && toks.len() >= n.mfrom {
     let (o, c) = n.multi_groups(toks, caches)
     if !o.is_empty() {
       return (o, c)
     }
+    caches = c
   }
   var outs: List[List[Int]] = []
   var next: List[Cache] = []
@@ -588,19 +745,20 @@ fn (n: XLm) truncate(cache: Cache, k: Int) -> Cache {
 // With no slot free it is an empty cache (the prompt is read again).
 fn (n: XLm) fork(cache: Cache, k: Int) -> Cache {
   n.settle()
-  let s = n.take()
+  let s = n.take(k + 1, false)
   if s < 0 || cache.keys.is_empty() {
     return Cache{keys: if s < 0 { [] } else { [s] }, values: [], len: 0}
   }
+  let a = cache.keys[0]
   for ly in n.m.layers {
-    let per = n.m.max_pos * ly.hd * n.m.kvb
-    let from = cache.keys[0] * ly.kvh * per
-    let to = s * ly.kvh * per
+    let row = ly.hd * n.m.kvb
+    let from = n.starts[a] * ly.kvh * row
+    let to = n.starts[s] * ly.kvh * row
     let kb = mg.xg_target(ly.keys)
     let vb = mg.xg_target(ly.values)
     for kh in 0..ly.kvh {
-      mg.xg_copy_at(kb, to + kh * per, kb, from + kh * per, k * ly.hd * n.m.kvb)
-      mg.xg_copy_at(vb, to + kh * per, vb, from + kh * per, k * ly.hd * n.m.kvb)
+      mg.xg_copy_at(kb, to + kh * n.sizes[s] * row, kb, from + kh * n.sizes[a] * row, k * row)
+      mg.xg_copy_at(vb, to + kh * n.sizes[s] * row, vb, from + kh * n.sizes[a] * row, k * row)
     }
   }
   Cache{keys: [s], values: [], len: k}
@@ -630,11 +788,11 @@ fn (n: XLm) id() -> Str { "xo-metal" }
 fn (n: XLm) warm() -> Int {
   n.settle()
   n.bind(0)
-  let (_, us) = moe_step(n.m, 2, 0)
+  let (_, us) = moe_step(n.ms(0), 2, 0)
   us
 }
 
-fn (n: XLm) room() -> Int { n.m.max_pos }
+fn (n: XLm) room() -> Int { n.m.cap_pos }
 
 // moemulti DIR ROWS STEPS (a check, task #902): ROWS conversations of
 // different prompts stepped together as one batch a turn (multi) and,
@@ -732,5 +890,47 @@ fn xlm_multi_check(os: Os, dir: Str, rows: Int, steps: Int, base: Int, spread: I
   }
   n.mfrom = keep
   os.stdio.println("MOEMULTI ${rows} conversations, ${steps} turns: ${agree} of ${total} picks agree (first difference at turn ${first}); a batch a turn ${us_a / steps} us, a step each ${us_b / steps} us; last picks ${ta}")
+  Ok(())
+}
+
+// moegrow DIR SLOTS (a check, task #907): a conversation read 450
+// positions at a time with steps between, past 4,096 positions, then a
+// fork of its first 100: with slots of different sizes (SLOTS 0) it
+// starts in a small slot and moves to the large one, and every pick
+// must be what slots of one size give (SLOTS 2, XO_MOE_POS=8192).
+fn xlm_grow_check(os: Os, dir: Str, slots: Int) -> () ! Str {
+  var n = load_xlm(os, dir, slots)?
+  var c = Cache{keys: [], values: [], len: 0}
+  var out: List[Int] = []
+  var at: List[Int] = []
+  for r in 0..10 {
+    var ids: List[Int] = []
+    for i in 0..450 {
+      ids.push([818, 5279, 529, 7001, 563, 9079, 236761, 108, 1018, 669][(i * 7 + r * 3 + i / 9) % 10])
+    }
+    let (t, c2) = n.read(ids, c)
+    if t < 0 {
+      return Err("no read at round ${r}: ${mg.xg_last_error()}")
+    }
+    let (t2, c3) = n.step([t], c2)
+    if t2 < 0 {
+      return Err("no step at round ${r}: ${mg.xg_last_error()}")
+    }
+    let (t3, c4) = n.ahead([t2, 108, 818], c3)
+    if t3.is_empty() {
+      return Err("no batch at round ${r}: ${mg.xg_last_error()}")
+    }
+    c = c4
+    out.push(t)
+    out.push(t2)
+    for x in t3 {
+      out.push(x)
+    }
+    at.push(c.keys[0])
+  }
+  let f = n.fork(c, 100)
+  let (tf, _) = n.read([818, 5279], f)
+  os.stdio.println("MOEGROW picks ${out} fork ${tf}")
+  os.stdio.println("MOEGROW held ${c.len}, its slot each round ${at}, the slots' sizes ${n.sizes}")
   Ok(())
 }

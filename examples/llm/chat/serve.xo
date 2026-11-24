@@ -429,10 +429,13 @@ fn take_session(m: Engine, var store: Store, ids: List[Int]) -> (Cache, Int, Str
     // a backend may have no room for a second conversation: its fork
     // then holds less than asked, and the prompt is read from the start
     let f = m.fork(s.cache, p)
-    if f.len < p {
-      return (f, 0, "new")
+    if f.len >= p {
+      return (f, p, "fork")
     }
-    return (f, p, "fork")
+    // (no room for a second conversation that long: the kept one is
+    // taken over and cut, as with one place, where the prompt was read
+    // from the start before)
+    m.free(f)
   }
   var rest: List[Session] = []
   for (i, x) in store.sessions.indexed() {
