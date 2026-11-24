@@ -343,6 +343,16 @@ long, with hostile values, and keeps what fails.
   of exactly min left out, an attribute key appended instead of
   replaced, Ok not final, an end before the start kept) failed it at
   cases 12, 1, 58, 58 and 94.
+
+  Stage E, gguf (2026-11-24, task #816): std/gguf_test.xo's target
+  writes a whole file to the test's file system and loads it: a
+  structured file, that file with one hostile fault, or a mutated file
+  (invariants only). gg_parse, the port of ggParse (gguf.cpp's rules),
+  gives the structured answers. gguffuzz_test.go (730 lines) is removed
+  and its corpus frozen. Planted reference bugs (every file refused,
+  version 3 refused, an alignment not a power of two kept, an offset
+  past its place kept, a part block row kept, a repeated key kept)
+  failed it at cases 1, 1, 1730, 57, 5 and 423.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -374,7 +384,7 @@ counts in its own row above):
 | debugfuzz | 123 | Xo | the documented profile routing rules | E (done) |
 | dequefuzz | 240 | Xo | a List model | D (proof) |
 | float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | EE (done) |
-| gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |
+| gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E (done) |
 | logfuzz | 329 | Xo | an Xo model of encoding/json (std/json is the code under test) | E (done) |
 | pathfuzz | 179 | Xo | a model of the documented rules | E (done) |
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
