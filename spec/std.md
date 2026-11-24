@@ -6101,7 +6101,9 @@ their Go backend twins in `std/rt/regexp.go`); since 2026-11-11 the Go
 backend runs the Xo port too, not Go's `regexp` (decision 0164). Every Unicode class
 Go's regexp knows (`\p{Greek}`, `\pN`, `\p{Lu}`, `\p{Assigned}`, the
 category aliases such as `\p{Letter}`) is in native builds too, from
-Go's tables (Unicode 15.0.0), looked up by name as Go does.
+Go's tables (Unicode 15.0.0), looked up by name as Go 1.27 does: a
+script with an underscore is found by any spelling (`\p{Old_Italic}`,
+`\p{OldItalic}`, `\p{old italic}`), which Go 1.25 and 1.26 refused.
 
 ```
 struct Regex {}                          // an immutable compiled value (not a handle, core 2.9)

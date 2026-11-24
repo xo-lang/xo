@@ -1,5 +1,20 @@
 # std/regexp changes
 
+## 2026-11-24: fix: a script with an underscore is a class again (b66)
+
+- Kind: fix
+- Commit: this commit
+- Found by: the owner's v0.55.1 evaluation, bug b66 (task #871)
+- Go reference: Go 1.27 regexp/syntax unicodeTable (aliases.scripts); Go 1.25 and 1.26 refuse these names, Go 1.24 took the exact ones
+- Test: std/regexp module tests "a script with an underscore is found by any spelling" and "Go's regexp on its Unicode classes" (229 rows, Go 1.27's answers on Unicode 15), both failing before
+- Shipped in: not yet released
+
+`\p{Old_Italic}`, `\p{Linear_B}` and the other 43 Unicode scripts with an
+underscore in the name were refused ("invalid character class range"),
+in every spelling: the port of Go 1.25's canonical name lookup drops the
+underscores and then missed the script. std/uniclass now finds a script
+by its canonical name, as Go 1.27 does.
+
 ## 2026-11-19: fix: a group repeated zero times is still a group
 
 - Kind: fix
