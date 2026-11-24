@@ -2139,7 +2139,13 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   since the park drops it with a push.end rc 5 naming why. Commit nothing
   in a parked worktree. `PUSHQ_ADR_OK='<the reason>'` pushes now;
   `PUSHQ_ADR_PARK=0` refuses (exit 4) as before. Tested by
-  scripts/lead/pushq_adrwait_test.sh (about 2 s). And for a change to a corpus, a corpus generator, or a
+  scripts/lead/pushq_adrwait_test.sh (about 2 s). A std module whose
+  code changes (`xo api-diff std/M origin/main HEAD` exits 1 or 2) needs
+  an added std/changes/M.md line, and a removal, lost `pub` or changed
+  signature a CHANGELOG.md line too, or pushq refuses (exit 4; ADR 0765
+  step 4b, task #830, gatelib.sh gate_std_unlogged); an internal change
+  with no user visible effect pushes with `PUSHQ_STDLOG_OK='<the
+  reason>'`. Last verified: 2026-11-23. And for a change to a corpus, a corpus generator, or a
   std module with a corpus, or a rebase that brings one in, it runs
   `go run ./scripts/stdcorpus -check MODS` on the Mac before pushing
   (PUSHQ_CORPUS=0 skips it). It and gate.sh's `corpuscheck` step run the

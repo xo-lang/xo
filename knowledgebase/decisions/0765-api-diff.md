@@ -66,6 +66,17 @@ revision against the work tree for `xo test --since`.
      when api-diff of a pushed std module exits 1 or 2 against the
      merge base, and a CHANGELOG line when it exits 2 with a removal
      or a changed signature.
+     Built (task #830, 2026-11-23) as pushq.sh's content rule
+     gate_std_unlogged (scripts/lead/gatelib.sh): each std module whose
+     own files change (std/M.xo, std/M/, std/native/M.xo and
+     M_native.xo; not tests or testdata) needs an added std/changes/M.md
+     line when api-diff against origin/main exits 1 or 2, a new module
+     its std/changes file, and a `removed`, `no longer pub` or
+     `signature changed` surface line an added CHANGELOG.md line. An
+     internal change passes with `PUSHQ_STDLOG_OK='<the reason>'`, which
+     the push log keeps. Over main's last 300 commits it names 13, every
+     one a std/native record and replay part (decision 0350) that logged
+     only in CHANGELOG.md; none lacked a CHANGELOG line.
 5. Proof before it replaces codeLines: rerun the #789 to #791
    classification (82 modules with real changes since their evidence on
    06c3521b21) with api-diff and list each module where the two
