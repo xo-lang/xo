@@ -1044,6 +1044,38 @@ kernel void attend3b(device const float *sc [[buffer(0)]], device const float *v
   device float *o = part + t.y * hd + t.x * nd;
   for (uint j = 0; j < nd / 4; j++) { o[4 * j] = acc[j].x; o[4 * j + 1] = acc[j].y; o[4 * j + 2] = acc[j].z; o[4 * j + 3] = acc[j].w; }
 }
+// attend8 (XO_GEMMA_AT=8, the default; task #890): attend with a SIMD
+// group 8 of a head's values (attend: one), so a key's exponential is
+// made for 8 values at once, as moe.metal's xattend8. Each value's
+// terms are added in attend's order: the same output. p as attend.
+kernel void attend8(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
+                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[2], q8 = hd / 8, hq = t.y / q8, d = (t.y % q8) * 8, pos = p[3] + hq / p[1];
+  uint lo = (p[4] > 0 && pos + 1 > p[4]) ? pos + 1 - p[4] : 0;
+  const device float *row = sc + hq * p[0];
+  uint kw = p[5] * hd, col = ((hq % p[1]) / (p[1] / p[5])) * hd + d;
+  float m = -INFINITY;
+  for (uint i = t.x; lo + i <= pos; i += 32) m = max(m, row[i]);
+  m = simd_max(m);
+  float sum = 0;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; lo + i <= pos; i += 32) {
+    float e = exp(row[i] - m);
+    sum += e;
+    const device float *vr = v + (lo + i) * kw + col;
+    a0 += e * float4(vr[0], vr[1], vr[2], vr[3]);
+    a1 += e * float4(vr[4], vr[5], vr[6], vr[7]);
+  }
+  sum = simd_sum(sum);
+  a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
+  a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
+  if (t.x == 0) {
+    device float *o = out + hq * hd + d;
+    a0 = a0 / sum; a1 = a1 / sum;
+    o[0] = a0.x; o[1] = a0.y; o[2] = a0.z; o[3] = a0.w; o[4] = a1.x; o[5] = a1.y; o[6] = a1.z; o[7] = a1.w;
+  }
+}
 kernel void attend(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
                    uint2 t [[thread_position_in_grid]]) {

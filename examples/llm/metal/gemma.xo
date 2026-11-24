@@ -164,6 +164,7 @@ struct GKernels {
   vnorm: Int
   scores: Int
   attend: Int
+  attend8: Int
   postadd: Int
   plcomb: Int
 }
@@ -196,6 +197,8 @@ struct Gemma {
   // attend3 and asum for many keys. The fused forms redo the norm's sum
   // in every SIMD group.
   split: Int
+  // 8: the short step's mix by attend8 (XO_GEMMA_AT; 0: attend)
+  at: Int
   // rows a SIMD group in the step's fused MLP (XO_GEMMA_MR: 8, 4, 2, 1)
   mr: Int
   // one position's norms once a threadgroup (XO_GEMMA_N1, a bit a
@@ -638,6 +641,7 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     vnorm: mk_kernel(src, "vnorm")?,
     scores: mk_kernel(src, "scores")?,
     attend: mk_kernel(src, "attend")?,
+    attend8: mk_kernel(src, "attend8")?,
     postadd: mk_kernel(src, "postadd")?,
     plcomb: mk_kernel(src, "plcomb")?,
   }
@@ -741,6 +745,7 @@ fn load_gemma_l(fs: Fs, dir: Str, fast: Bool, copy: Bool, probe: Int, slots0: In
     // and the values read a key's row at a time from 1,024 keys seen
     // (step 53)
     split: 1106048,
+    at: 8,
     mr: 8,
     n1: 15,
     skip: 0,
@@ -1434,6 +1439,8 @@ fn gemma_run(g: Gemma, ids: List[Int], pos: Int, want: Bool, upto: Int) -> (Int,
       run_plain(ks.asum, [g.ub, g.att], qw, [u(hd), u(chunks)])
     } else if g.on(16) && many {
       run(ks.attend2, [g.sc, from.values, g.att], bn * qw, attn)
+    } else if g.on(16) && g.at == 8 && hd % 8 == 0 {
+      run(ks.attend8, [g.sc, from.values, g.att], bn * qw / 8, attn)
     } else if g.on(16) {
       run(ks.attend, [g.sc, from.values, g.att], bn * qw, attn)
     }
