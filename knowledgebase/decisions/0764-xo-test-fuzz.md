@@ -295,6 +295,17 @@ long, with hostile values, and keeps what fails.
   widens a 16 bit pattern by its fields; float16fuzz_test.go (352 lines)
   is removed and its corpus frozen. Planted model bugs (ties to odd, a NaN
   not made quiet, a half subnormal's scale) failed it at cases 28, 8 and 6.
+
+  Stage E, log (2026-11-24, task #816): std/testing_test.xo's target
+  (std/testing imports std/log) writes a record with fields, some on a
+  Logger from with, through json_handler and text_handler, against an Xo
+  model of Go's encoding/json Marshal of the map (keys sorted by bytes,
+  encodeState's escapes with HTML escaping, floatEncoder) and of the text
+  record; the row's "read back with std/json" became a written model, so
+  key order and escaping are checked too. logfuzz_test.go (329 lines) is
+  removed and its corpus frozen. Planted model bugs (< unescaped, keys
+  unsorted, no .0 on a whole Float, a replaced field moved to the end, e+0N
+  trimmed) failed it at cases 1, 1, 3, 7 and 67.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -327,7 +338,7 @@ counts in its own row above):
 | dequefuzz | 240 | Xo | a List model | D (proof) |
 | float16fuzz | 352 | Xo | bit rules from IEEE 754 (std/float16 doc) | EE (done) |
 | gguffuzz | 730 | Xo | its reference parser (ggParse) ports to Xo; mutated half is invariants | E |
-| logfuzz | 329 | Xo | records read back with std/json | E |
+| logfuzz | 329 | Xo | an Xo model of encoding/json (std/json is the code under test) | E (done) |
 | pathfuzz | 179 | Xo | a model of the documented rules | E (done) |
 | ptyfuzz | 267 | Xo | invariants of the fake terminal | E |
 | regionfuzz | 290 | Xo | byte reads via std/binary | E (done) |
