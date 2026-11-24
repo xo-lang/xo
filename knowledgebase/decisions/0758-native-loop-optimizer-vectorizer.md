@@ -666,6 +666,29 @@ Costs and how they are held:
   or's high half, vzeroupper). Still SSE only on x86-64: Bytes loops,
   the Int32 store loop, the Float sum in order.
 
+- Stage 5 AVX2 Int32 store loop, 2026-11-24 (Xo Lang 1, task #713):
+  the checked Int32 store loop (out[i] = a[i] + b[i], or less;
+  vloop_mapn_x86) gets an AVX2 body in front of its SSE2 loop where
+  cpu.hw's word (the ninth argument of rt.vloop_mapn on x86-64) has
+  HW_AVX2: a trip of eight Int32, the overflow test as the SSE2 loop's
+  (the sign of (a ^ r) & (b ^ r), or of (a ^ b) & (a ^ r) for a
+  difference) read by vmovmskps. VEX's three operands leave an operand
+  made before the loop in its register, so nothing is copied. A trip
+  with an overflow is left before its store, through vzeroupper to the
+  SSE2 loop, which stores the four before the overflow when it is in
+  the trip's second half and leaves the rest to the scalar loop, which
+  faults at the element as it always did. The encoder gains vpsubd
+  (its sources kept on their sides) and vmovmskps. linux/amd64 `xo
+  bench --ab` (ab-host s5f-addi32-amd, 3 rounds and a warmup) of
+  veckern add_i32, the SSE2 loop (an unpublished commit) against the AVX2 body in
+  front of it (an unpublished commit): wall_ms 168.3 to 85.87, B/A 0.51 (0.495 to
+  0.514), cpu_ms 165.5 to 84.07, B/A 0.508 (0.504 to 0.511). Tests:
+  TestLoopVecSameOutput's loopaddn on linux/amd64 (with AVX2, and
+  masked with XO_CPU_HW_MASK=576); test/codegen/loopaddn's amd64
+  patterns (the bit test, vpaddd and vpsubd, vmovmskps, vzeroupper);
+  the encoder's survey rows. Still SSE only on x86-64: Bytes loops,
+  the Float sum in order.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

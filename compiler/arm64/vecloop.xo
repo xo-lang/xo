@@ -47,7 +47,7 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
       } else if p.vf == 16 {
         mapb_apply(f, p)
       } else if p.vf == 4 {
-        mapn_apply(f, types, p)
+        mapn_apply(f, types, p, x86)
       } else {
         map_apply(f, types, p, x86)
       }
@@ -776,7 +776,7 @@ fn mapn_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> 
 /// trips of [start, vi) whose sums fit Int32 and gives the index it
 /// stopped at: vi, or the start of the first trip with an overflow, from
 /// where the scalar loop stores up to the overflow and faults at it.
-fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
+fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) {
   let (vp, args) = vec_entry(f, p)
   let h = p.header
   let hps = f.blocks[h].params
@@ -810,7 +810,16 @@ fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
   }
   let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
   let opc = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: if f.values[sum].op == ssa.Op.Add { 0 } else { 1 }), [])
-  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_mapn"), [start, vi, opc] + ops + [dst])
+  var margs = [start, vi, opc] + ops + [dst]
+  if x86 {
+    // cpu.hw's word as a ninth argument, for the AVX2 body in front of
+    // the SSE2 loop (decision 0758 stage 5)
+    let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
+    let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
+    let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
+    margs.push(f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight]))
+  }
+  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_mapn"), margs)
   var nargs: List[Int] = []
   for (k, q) in hps.indexed() {
     nargs.push(if q == p.iv { m } else { args[k] })
@@ -828,7 +837,8 @@ fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) {
 /// and a trip with an overflow is left, whole, to the scalar loop.
 fn (var g: G) vloop_mapn(v: Int) -> Bool {
   let x = g.f.values[v]
-  if x.args.len() != 8 {
+  // x86-64 has cpu.hw's word as a ninth argument (stage 5's AVX2 body)
+  if x.args.len() != 8 && !(g.x86 && x.args.len() == 9) {
     return false
   }
   if g.x86 {
@@ -939,7 +949,43 @@ fn (var g: G) vloop_mapn_x86(v: Int) -> Bool {
       t.write("movq $u${3 + k}, %xmm${10 + k}\npshufd $0, %xmm${10 + k}, %xmm${10 + k}\n")
     }
   }
-  t.write("movq $u0, %r9\ncmpq $u1, %r9\nje 2f\n1:\n")
+  t.write("movq $u0, %r9\n")
+  if x.args.len() == 9 {
+    // stage 5's AVX2 body, where cpu.hw's word has HW_AVX2: a trip of
+    // eight Int32, r11 its end. VEX's three operands leave an operand
+    // made before the loop in its register (ymm10 or ymm11, every
+    // lane), so nothing is copied. A trip with an overflow is left
+    // before its store, as the SSE2 loop's: through vzeroupper to that
+    // loop, which stores the four before the overflow if it is in the
+    // trip's second half and leaves the rest to the scalar loop
+    us.push(g.real(g.word(g.f.arg(x.args, 8))))
+    let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+    t.write("movq $u5, %r10\nandq $${bits}, %r10\ncmpq $${bits}, %r10\njne 6f\n")
+    t.write("movq $u1, %r11\nsubq %r9, %r11\nshrq $3, %r11\nshlq $3, %r11\njz 6f\naddq %r9, %r11\n")
+    var src: List[Int] = []
+    for (k, kind) in [ak, bk].indexed() {
+      if kind != 0 {
+        t.write("vinserti128 $1, %xmm${10 + k}, %ymm${10 + k}, %ymm${10 + k}\n")
+        src.push(10 + k)
+      } else {
+        src.push(12 + k)
+      }
+    }
+    t.write("7:\n")
+    for (k, kind) in [ak, bk].indexed() {
+      if kind == 0 {
+        t.write("vmovdqu ${LIST_HDR}($u${3 + k},%r9,4), %ymm${12 + k}\n")
+      }
+    }
+    let (a, b) = (src[0], src[1])
+    if opc == 0 {
+      t.write("vpaddd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm14, %ymm${a}, %ymm12\nvpxor %ymm14, %ymm${b}, %ymm13\nvpand %ymm13, %ymm12, %ymm12\n")
+    } else {
+      t.write("vpsubd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm${b}, %ymm${a}, %ymm15\nvpxor %ymm14, %ymm${a}, %ymm12\nvpand %ymm15, %ymm12, %ymm12\n")
+    }
+    t.write("vmovmskps %ymm12, %r10d\ntestl %r10d, %r10d\njne 5f\nvmovdqu %ymm14, ${LIST_HDR}($u2,%r9,4)\naddq $8, %r9\ncmpq %r11, %r9\njne 7b\n5:\nvzeroupper\n6:\n")
+  }
+  t.write("cmpq $u1, %r9\nje 2f\n1:\n")
   for (k, kind) in [ak, bk].indexed() {
     if kind == 0 {
       t.write("movdqu ${LIST_HDR}($u${3 + k},%r9,4), %xmm${12 + k}\n")
