@@ -268,12 +268,26 @@ long, with hostile values, and keeps what fails.
   message. taskfuzz_test.go (305 lines) is removed and its corpus
   frozen. Two planted model bugs (Err(x / 2 + 8), a Once caller's own
   item) failed it at cases 1 and 7.
+
   Stage E, bufio (2026-11-24, task #816): std/bufio_test.xo runs
   read_line, read_until, read_exact, peek and read over scripted chunks
   against an Xo model of Go's bufio.Reader by positions (ReadBytes, Peek,
   Read, io.ReadFull, the end reported once); bufiofuzz_test.go (366
   lines) is removed and its corpus frozen. Planted model bugs (Peek keeping
   the end, a kept \r, an empty rest as Some) failed it at cases 7, 17 and 1.
+
+  Stage E, uniclass (2026-11-24, task #816): std/regexp_test.xo's
+  Unicode class target (std/uniclass imports nothing, and a test of it
+  that compiled patterns would import std/regexp back, so it lives with
+  regexp) answers each `\p{...}` pattern over 24 runes from an Xo model:
+  the rune looked up in std/uniclass's TABLES and RANGES directly, the
+  name resolved by Go's unicodeTable rules (canonical spelling without
+  `_`, `-` or spaces; Any and Ascii built in; a sign -1 class inverted;
+  (?i) adds the fold table; a parse tree past 1000 deep is an error),
+  over uniclassfuzz's spellings, forms and hostile names.
+  uniclassfuzz_test.go (300 lines) is removed and its corpus frozen.
+  Three planted model bugs (spaces kept in a name, the sign ignored, no
+  fold table) failed it at cases 106, 643 and 188.
 - **F** Go standard library references on pure functions (43 harnesses),
   one module per push, in the order of decision 0461 (parsers of
   untrusted input first); the stdcorpus generator of each module and
@@ -316,7 +330,7 @@ counts in its own row above):
 | timefuzz | 346 | Xo | calendar arithmetic model | E |
 | tlsfuzz_change | 21 | Go ref | helper of tlsfuzz (goes with it) | H (peer) |
 | tracefuzz | 646 | Xo | a model of the documented ring (no Go counterpart) | E |
-| uniclassfuzz | 300 | Xo | Unicode tables already in std | E |
+| uniclassfuzz | 300 | Xo | Unicode tables already in std | E (done) |
 | tomlfuzz | 510 | data | the official toml-test suite is data: its cases become corpus files, no Go program | E |
 | adler32fuzz | 230 | Go ref | Go package encoding, encoding/binary, hash/adler32 | D (proof) |
 | amqpfuzz | 155 | Go ref | oracle program amqporacle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
