@@ -1,0 +1,79 @@
+// std/tabwriter's property test (decision 0764 stage F, task #816; it
+// replaces internal/stdtest/tabwriterfuzz_test.go, whose seed 1 cases stay
+// in the frozen corpus internal/stdtest/testdata/corpus/tabwriterfuzz).
+// Each case is a writer (min width, tab width, padding, pad byte space,
+// tab, '.' or '-', and any sum of the six flags) and a text of cells:
+// words with UTF-8 and invalid bytes, UTF-8 cut inside a rune, tabs and
+// vertical tabs, newlines and form feeds, escaped runs between 0xff bytes,
+// HTML tags and entities, empty cells and columns, written in random
+// pieces (a piece can end inside a rune, an escape or an entity). Go's
+// text/tabwriter (reference internal/goref/tabwriter, asked by `xo test
+// --fuzz --ref`) answers flush's output: the bytes Go's Writer wrote.
+use std/testing
+
+const WORDS: List[Str] = ["a", "bb", "ccc", "hello", "x y", "\u{e9}", "\u{65e5}\u{672c}\u{8a9e}", "\u{1f642}", "ff", "<b>", "</b>", "&amp;", "&lt;x", "&#39;", "&;", "<", ">", "", "", "12345678", "-", "80", "e697"]
+
+/// WORDS[i] as bytes: "ff", "80" and "e697" are invalid UTF-8 in hex.
+fn tw_word(i: Int) -> Bytes {
+  let w = WORDS[i]
+  if w == "ff" || w == "80" || w == "e697" {
+    return Bytes.from_hex(w).or_fault("hex")
+  }
+  w.bytes()
+}
+
+fn tw_text(g: testing.Gen) -> Bytes {
+  let cuts = testing.hostile_cut_utf8("\u{e9}\u{65e5}\u{1f600}")
+  var b = Bytes.from_list([])
+  var lines = g.int_in(1, 8)
+  while lines > 0 {
+    for _ in 0..g.int_in(0, 4) {
+      for _ in 0..g.int_in(0, 2) {
+        var w = tw_word(g.int_in(0, WORDS.len() - 1))
+        if g.chance(12) {
+          // an escaped run: tabs and line breaks inside pass through
+          w = Bytes.from_hex("ff").or_fault("hex") + w + g.pick(["\t", "\n", "x"]).bytes() + Bytes.from_hex("ff").or_fault("hex")
+        }
+        if g.chance(11) {
+          // UTF-8 cut inside a rune, which a cell's width counts a byte
+          // at a time
+          w = g.pick(cuts) + w
+        }
+        b = b + w
+      }
+      b = b + g.pick(["\t", "\t", "\t", "\u{b}"]).bytes()
+    }
+    if g.bool() {
+      b = b + tw_word(g.int_in(0, WORDS.len() - 1))
+    }
+    if lines > 1 || g.bool() {
+      b = b + g.pick(["\n", "\n", "\n", "\u{c}"]).bytes()
+    }
+    lines -= 1
+  }
+  b
+}
+
+test "std/tabwriter formats as Go's text/tabwriter" for g: testing.Gen {
+  testing.reference("tabwriter")
+  let minw = g.int_in(0, 9)
+  let tabw = g.int_in(0, 8)
+  let pad = g.int_in(0, 3)
+  let padc = g.pick([32, 9, 46, 45])
+  let flags = g.int_in(0, 63)
+  let text = tw_text(g)
+  var w = writer(minw, tabw, pad, pad_char: padc, flags: flags)
+  var head = "${minw} ${tabw} ${pad} ${padc} ${flags}"
+  var i = 0
+  let n = text.len()
+  while i < n {
+    var k = g.int_in(1, n - i)
+    if g.chance(3) {
+      k = n - i
+    }
+    w.write(text[i..i + k])
+    head = head + " ${k}"
+    i += k
+  }
+  g.expect("fmt", (head + "\n").bytes() + text, w.flush().to_hex())
+}

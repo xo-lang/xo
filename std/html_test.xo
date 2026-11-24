@@ -1,4 +1,6 @@
 // std/html: Go's escape_test.go cases (go1.26.1) and the round trip.
+use std/testing
+
 /// (description, html, unescaped): Go's unescapeTests.
 const UNESCAPE: List[(Str, Str, Str)] = [
   ("copy", "A\ttext\nstring", "A\ttext\nstring"),
@@ -109,4 +111,78 @@ test "Go's three byte rule for numeric references" {
   expect(unescape_string("&#9;")) == "\t"
   expect(unescape_string("&#99 ")) == "c "
   expect(unescape_string("&#xg")) == "&#xg"
+}
+
+// The property test (decision 0764 stage F, task #816; it replaces
+// internal/stdtest/htmlfuzz_test.go, whose seed 1 cases stay in the
+// frozen corpus internal/stdtest/testdata/corpus/htmlfuzz). Each case is
+// 0 to 16 pieces of HX_ALPHABET (entity references: named, the legacy
+// names Go accepts without a semicolon, names that are a prefix of a
+// longer one, case variants, decimal and hexadecimal numbers in range,
+// past U+10FFFF, surrogates, the C1 code points browsers replace, zero;
+// the five characters escape_string replaces; plain and multi-byte text),
+// one in twelve a numeric reference of a hostile run of digits, and one
+// text in five then changed (a byte replaced, deleted or inserted, or the
+// text cut; kept only when still UTF-8). Go's html package (reference
+// internal/goref/html, asked by `xo test --fuzz --ref`) answers
+// EscapeString and UnescapeString.
+const HX_ALPHABET: List[Str] = [
+  "a", "Z", "0", "9", " ", ";", "#", "x", "X", "&", "<", ">", "\"", "'",
+  "\u{e9}", "\u{65e5}", "\u{1f600}", "\n",
+  "&amp;", "&amp", "&AMP;", "&AMP", "&Amp;", "&lt;", "&lt", "&gt", "&quot",
+  "&copy", "&copy;", "&COPY", "&nbsp", "&nbsp;", "&notin;", "&notit;",
+  "&not", "&noti", "&gesl;", "&NotNestedLessLess;", "&acE;", "&ampx",
+  "&amp;amp;", "&unknown;", "&;", "&#", "&#;", "&#x", "&#x;", "&#X41;",
+  "&#39;", "&#34", "&#916;", "&#x3bb;", "&#x3BB", "&#0;", "&#128;",
+  "&#x80;", "&#x9F;", "&#150", "&#xD800;", "&#xDFFF;", "&#x10FFFF;",
+  "&#x110000;", "&#1114112;", "&#-1;",
+  "&#65a", "&#x41g",
+]
+const HX_MUT: List[Int] = [38, 35, 59, 120, 48, 97, 57, 70, 60]
+
+fn hx_hostile(g: testing.Gen) -> Str {
+  var r = "&#" + g.pick(testing.hostile_digits())
+  if g.bool() {
+    r = "&#" + g.pick(["x", "X"]) + g.pick(testing.hostile_hex())
+  }
+  if !g.chance(4) {
+    r = r + ";"
+  }
+  r
+}
+
+fn hx_text(g: testing.Gen) -> Str {
+  var s = ""
+  for _ in 0..g.int_in(0, 16) {
+    if g.chance(12) {
+      s = s + hx_hostile(g)
+    } else {
+      s = s + g.pick(HX_ALPHABET)
+    }
+  }
+  if !g.chance(5) || s == "" {
+    return s
+  }
+  let b = s.bytes()
+  let n = b.len()
+  let i = g.int_in(0, n - 1)
+  let k = g.int_in(0, 3)
+  let m = Bytes.from_list([UInt8(g.pick(HX_MUT))])
+  var t = b[0..i]
+  if k == 0 {
+    t = b[0..i] + m + b[i + 1..n]
+  } else if k == 1 {
+    t = b[0..i] + b[i + 1..n]
+  } else if k == 2 {
+    t = b[0..i] + m + b[i..n]
+  }
+  // a change may cut a rune: keep the case only when it is still UTF-8
+  t.to_str() ?? s
+}
+
+test "std/html escapes and unescapes as Go's html package" for g: testing.Gen {
+  testing.reference("html")
+  let s = hx_text(g)
+  g.expect("esc", s.bytes(), escape_string(s).bytes().to_hex())
+  g.expect("unesc", s.bytes(), unescape_string(s).bytes().to_hex())
 }

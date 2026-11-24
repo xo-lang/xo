@@ -474,6 +474,19 @@ long, with hostile values, and keeps what fails.
   the checksum. Planted bugs (crc32: an IEEE start masked to 31 bits, the three way join unshifted, the last tail byte dropped, the table loop shifting by 7; crc64: an ISO start masked to 32 bits, NVMe summed as ECMA, ECMA's byte loop shifting arithmetically) failed it at cases 1, 2, 4, 1, 1, 1 and 1 of 3,000.
   crc32fuzz_test.go (240 lines) and crc64fuzz_test.go (223 lines) are
   removed, their seed 1 corpora frozen.
+
+  Stage F, tabwriter and html (2026-11-24, task #816): std/tabwriter_test.xo
+  (new) ports the harness's writers (every pad byte and flag sum) and
+  texts of cells (UTF-8, invalid and cut runes, escapes, HTML, empty
+  cells) written in random pieces, and asks internal/goref/tabwriter
+  (new; the writer and piece lengths a header line of the input) for
+  what Go's Writer wrote. Planted bugs in std/tabwriter.xo (an empty column with a tab kept discardable, a tab cell width rounded down, the Debug bar skipped before the second cell, UTF-8 counted by bytes, an escape counted one wide, an entity counted zero wide) failed it at cases 1, 5, 5, 1, 22 and 13 of 3,000.
+  std/html_test.xo gains a property test over the harness's entity
+  alphabet, hostile numeric references and changed texts, asking
+  internal/goref/html (new) for EscapeString and UnescapeString.
+  Planted bugs (U+009F not replaced, &#0; kept as NUL, a three byte reference consumed, hex F not a digit, a legacy name one shorter, escape_string's fast scan missing >) failed it at cases 6, 5, 1, 6, 6 and 2 of 3,000.
+  tabwriterfuzz_test.go (191 lines) and htmlfuzz_test.go (224 lines)
+  are removed, their seed 1 corpora frozen.
 - **G** third-party references (13 harnesses whose oracle dir is in
   scripts/stdcorpus): each oracle dir shrinks to an `internal/goref`
   program within item 7's target, the generation half moves to the Xo
@@ -539,7 +552,7 @@ counts in its own row above):
 | grpcreflectfuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | H (peer) |
 | heapfuzz | 298 | Go ref | Go package container/heap | F |
 | hpkefuzz | 249 | Go ref | Go package crypto/hpke, testing/cryptotest | F |
-| htmlfuzz | 224 | Go ref | Go package html | F |
+| htmlfuzz | 224 | Go ref | Go package html | F (done) |
 | htmlentfuzz | 275 | Go ref | Go package html | F |
 | httpheadfuzz | 257 | Go ref | Go package net/http | F |
 | httpproxyfuzz | 124 | Go ref | oracle program httpproxyoracle (scripts/stdcorpus) shrinks to a reference program | H (peer) |
@@ -571,7 +584,7 @@ counts in its own row above):
 | regexpfuzz | 253 | Go ref | Go package regexp/syntax | F |
 | rsafuzz | 315 | Go ref | Go package crypto/rand, crypto/rsa, crypto/sha1, crypto/sha256, crypto/sha512, crypto/x509, hash, math/big | F |
 | smtpfuzz | 731 | Go ref | Go package encoding/base64, net, net/smtp | H (peer) |
-| tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F |
+| tabwriterfuzz | 191 | Go ref | Go package text/tabwriter | F (done) |
 | templatefuzz | 46 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
 | textprotofuzz | 470 | Go ref | Go package net/textproto | H (peer) |
 | timegofuzz | 41 | Go ref | scripts/stdcorpus generator: generation moves to Xo, Go keeps the answers | F |
