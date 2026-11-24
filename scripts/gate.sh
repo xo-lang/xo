@@ -1818,7 +1818,16 @@ prove_selfbuild() {
     if [ -z "$rel" ] || ! printf '%s' "$rel" | grep -q ' 0 threads in region mode' || printf '%s' "$rel" | grep -q 'pooled -1 units'; then
       failed=1; echo "selfbuild: FAIL (the heap region release did not run: ${rel:-no release line}; $logs/selfbuild.txt)"
     else
-      echo "selfbuild: $(($(date +%s) - t1)) s, $(grep -o 'peak [0-9]* MB' "$logs/selfbuild.txt" | sort -k2 -n | tail -1)"; ran="$ran selfbuild"
+      echo "selfbuild: $(($(date +%s) - t1)) s, $(grep -o 'peak [0-9]* MB' "$logs/selfbuild.txt" | sort -k2 -n | tail -1)"
+      # task #911: the self built xo builds a hello world for every target
+      # and backend (8dbc65a163 passed selfbuild and codegen, and its xo
+      # crashed in compiler/wasm on every wasm build)
+      if XO_STD="$PWD/std" scripts/targets-smoke.sh "$logs/selfbuild-xo" "$logs/targets-smoke" >"$logs/targets-smoke.txt" 2>&1; then
+        echo "selfbuild: $(tail -1 "$logs/targets-smoke.txt")"; ran="$ran selfbuild"
+      else
+        failed=1; echo "selfbuild: FAIL (the self built xo's targets smoke; $logs/targets-smoke.txt):"; grep -A3 'FAIL' "$logs/targets-smoke.txt" | head -12
+      fi
+      rm -rf "$logs/targets-smoke"
     fi
   else
     failed=1; echo "selfbuild: FAIL ($logs/selfbuild.txt: $(grep -m1 -E 'memory budget|error' "$logs/selfbuild.txt"))"

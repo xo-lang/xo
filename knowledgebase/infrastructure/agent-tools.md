@@ -2158,7 +2158,14 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   xo build --phase-times -o OUT ./compiler/xo`, which gate.sh runs and
   reports with its wall and the peak heap of its phases (owner,
   2026-11-06: b29c306c8's inliner runaway passed 22 GB building xo and
-  reached main; builders found it, not a gate). The same pushes name
+  reached main; builders found it, not a gate). Then the self built xo
+  runs `scripts/targets-smoke.sh` (task #911, about 12 s on the Mac):
+  a hello world for `--targets=all`, freebsd/amd64 and arm64,
+  wasip2/wasm and the LLVM backend (host, and linux/riscv64 when
+  XO_LINUXSYSROOT names a riscv64 sysroot),
+  failing on any build that does not exit 0 (f7a5525c8e's vec_loops
+  passed selfbuild and codegen, yet its xo crashed in compiler/wasm on
+  every wasm build; logs in `targets-smoke.txt`). The same pushes name
   `seedbuild`: compiler/xo built by the offload host's seed (XO_SEED,
   exported by offload-gate-remote.sh) under XO_INLINE_STRICT=1 with
   caches of its own, the hourly fixed point's s1, so a change the
