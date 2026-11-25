@@ -18,6 +18,9 @@ struct QLm {
   soft_prompt: Bool
   many: Bool
   name: Str
+  // what a saved conversation belongs to (config.json and the weight
+  // files' header sizes), worked out at load
+  kv_key: Int
 }
 
 fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
@@ -32,6 +35,17 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.ahead_fixed = Int.parse(os.env.get("XO_QWEN_AHEAD") ?? "") ?? 0
   let cap = m.max_pos
+  var h1 = 11
+  var h2 = 11
+  for x in (os.fs.read_text("${dir}/config.json").ok() ?? "").bytes() {
+    h1 = (h1 * 131 + Int(x)) % 1000000007
+    h2 = (h2 * 137 + Int(x)) % 998244353
+  }
+  for z in m.fstart {
+    h1 = (h1 * 131 + z) % 1000000007
+    h2 = (h2 * 137 + z) % 998244353
+  }
+  let kv_key = h1 * 1000000007 + h2 + 1
   // (XO_QWEN_THINK=1: the reply may open with the model's reasoning;
   // otherwise serve.xo closes the think block in the prompt)
   // (a model whose chat template writes calls as <function=...> blocks
@@ -39,7 +53,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   // think block)
   let tmpl = (os.fs.read_text("${dir}/chat_template.jinja").ok() ?? "") + (os.fs.read_text("${dir}/tokenizer_config.json").ok() ?? "")
   let name = if tmpl.contains("<function=") { "qwen3-coder" } else { if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" } }
-  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name})
+  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name, kv_key: kv_key})
 }
 
 // ids after the cache's positions, with soft picks or the router's own.
@@ -85,14 +99,79 @@ fn (n: QLm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
   (tok >= 0, c)
 }
 
+// lm.xo's file of a conversation's first positions (XOKV2), a layer a
+// part: each key head's key rows, then each key head's value rows
+// (float32: 0.19 MB a token on Qwen3-30B-A3B). A prompt read once is
+// loaded, not read, after a restart.
 fn (n: QLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
-  BytesBuilder.with_capacity(0).freeze()
+  let k = ids.len()
+  n.cell.with(fn(var m) {
+    let nl = m.layers.len()
+    if cache.keys.is_empty() || k > cache.len || k == 0 || part < 0 || part > nl {
+      return BytesBuilder.with_capacity(0).freeze()
+    }
+    if part > 0 {
+      let ly = m.layers[part - 1]
+      var pb = BytesBuilder.with_capacity(k * m.kvh * m.hd * 8)
+      for buf in [ly.keys, ly.values] {
+        for kh in 0..m.kvh {
+          pb.write(mg.xg_read_at(buf, kh * m.max_pos * m.hd * 4, k * m.hd * 4))
+        }
+      }
+      return pb.freeze()
+    }
+    var bb = BytesBuilder.with_capacity(32 + 8 * nl + 8 * k)
+    bb.write_le(KV_MAGIC, 8)
+    bb.write_le(n.kv_key, 8)
+    bb.write_le(k, 8)
+    bb.write_le(nl, 8)
+    for _i in 0..nl {
+      bb.write_le(m.kvh * m.hd, 8)
+    }
+    for id in ids {
+      bb.write_le(id, 8)
+    }
+    bb.freeze()
+  })
 }
 
-fn (n: QLm) key() -> Int { 0 }
+fn (n: QLm) key() -> Int { n.kv_key }
 
 fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
-  ([], Cache{keys: [], values: [], len: 0})
+  let none = Cache{keys: [], values: [], len: 0}
+  let b = read_mapped(fs, path).ok() ?? return ([], none)
+  n.cell.with(fn(var m) {
+    let nl = m.layers.len()
+    if b.len() < 32 || le64(b, 0) != KV_MAGIC || le64(b, 8) != n.kv_key || le64(b, 24) != nl {
+      return ([], none)
+    }
+    let k = le64(b, 16)
+    for i in 0..nl {
+      if le64(b, 32 + 8 * i) != m.kvh * m.hd {
+        return ([], none)
+      }
+    }
+    var o = 32 + 8 * nl
+    let per = m.kvh * m.hd * 8
+    if k <= 0 || k >= m.max_pos || b.len() != o + 8 * k + k * per * nl {
+      return ([], none)
+    }
+    var ids: List[Int] = []
+    for i in 0..k {
+      ids.push(le64(b, o + 8 * i))
+    }
+    o = o + 8 * k
+    let nb = k * m.hd * 4
+    for ly in m.layers {
+      for buf in [ly.keys, ly.values] {
+        for kh in 0..m.kvh {
+          mg.xg_write_at(buf, kh * m.max_pos * m.hd * 4, b[o..o + nb])
+          o = o + nb
+        }
+      }
+    }
+    (ids, Cache{keys: [0], values: [], len: k})
+  })
 }
 
 fn (n: QLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {

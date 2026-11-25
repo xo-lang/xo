@@ -204,3 +204,12 @@ mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit (17.2 GB, Apache-2.0, model_type
 - qwlin8 and qwlin8b for an 8 bit router: the first 40 picks after mlx-lm's chat prompt are mlx-lm's (40 of 40), at 166.8 tokens a second (mlx-lm 0.32.4 on the same prompt: 140.4).
 - The server: ready 2.6 to 2.7 s after the process starts (the weights mapped, the 6,144 experts read into the pool); "What is the capital of France?" answered in 0.35 s; a 160 token Go function in 1.02 s.
 - A request the size of Claude Code's (q65's driver; 12,164 prompt tokens with this template's tools): 49.2 s for the first, a tool_use block (Bash, {"command": "ls -la /tmp/demo"}); 1.2 s with the tool's result sent back (12,164 of 12,222 tokens kept); 1.2 s for another question.
+
+## The Qwen server's saved conversation (task #927, q78)
+
+qlm.xo's snapshot and load (lm.xo's XOKV2 file: a layer's key rows and value rows a part, float32). Qwen3-Coder-30B-A3B, `metal serve DIR ADDR exact 1 0 KVDIR`, q65's request the size of Claude Code's (12,164 prompt tokens):
+
+- the first process: the prompt read, then saved in 0.49 s of copying (49 turns) and 0.97 s of writing: kv0.bin, 2.39 GB (0.197 MB a token);
+- a second process: ready in 2.3 s ("loaded 12164 positions"), and the same request answered in 1.6 s (12,163 of 12,164 prompt tokens from the file), its tool round trip in 2.6 s.
+
+(The first process's read took 90.5 s in this run where q77's took 49.1 s: another server on the same GPU was answering a request of the owner's at the time. The times above are from the same shared run.)
