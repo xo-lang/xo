@@ -420,8 +420,14 @@ fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: 
 // whole model's case, the 235B's batch buffers were 5 GB more beside a
 // 60 GB pool and its job ran the machine to 14 GB free (q177;
 // qwen_test.xo holds the sizes).
-fn qw_batch_positions(pool_mb: Int) -> Int {
-  if pool_mb > 0 { 2048 } else { Q_CHUNK }
+fn qw_batch_positions(pool_mb: Int, want: Int) -> Int {
+  if pool_mb <= 0 {
+    return Q_CHUNK
+  }
+  // (XO_QWEN_BATCH asks for more beside a pool: a batch reads nearly
+  // every expert of the model once, so fewer batches a prompt are fewer
+  // passes over its files, for the buffers' memory)
+  if want > 2048 && want <= Q_CHUNK { (want / 256) * 256 } else { 2048 }
 }
 
 fn qw_unpack_group(experts: Int, inter: Int, h: Int, pool_mb: Int) -> Int {
@@ -433,7 +439,7 @@ fn qw_unpack_group(experts: Int, inter: Int, h: Int, pool_mb: Int) -> Int {
   g
 }
 
-fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool) -> Qw ! Str {
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool, batch: Int) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
   var dq: List[Int] = []
   var mirrored: List[Int] = []
@@ -659,7 +665,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // batch must find a layer's picks in the pool at once, and whose memory
   // is the pool's: the 235B's batch buffers at 8,192 took 5 GB of a 60 GB
   // pool's room, q177)
-  let qc = qw_batch_positions(pool_mb)
+  let qc = qw_batch_positions(pool_mb, batch)
   var pool24: List[Int] = []
   for i in 0..22 {
     pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
@@ -1786,7 +1792,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0")?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0)?
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0
@@ -1836,7 +1842,8 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
-  // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold)
+  // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold; beside
+  // a pool the buffers are sized by it, qw_batch_positions)
   let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0
   if bn >= 256 && bn < m.chunk {
     m.chunk = (bn / 256) * 256

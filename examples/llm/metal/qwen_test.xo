@@ -7,13 +7,16 @@
 // gate, up and down rows, as load_qwen sizes xw, xg, xgt, xup and xdd.
 fn xbatch_bytes(experts: Int, inter: Int, h: Int, top_k: Int, pool_mb: Int) -> Int {
   let g = qw_unpack_group(experts, inter, h, pool_mb)
-  let n = qw_batch_positions(pool_mb)
+  let n = qw_batch_positions(pool_mb, 0)
   g * 3 * inter * h * 4 + n * top_k * (2 * h + 2 * inter) * 4
 }
 
-test "a batch from a pool smaller than the model is 2,048 positions" {
-  expect(qw_batch_positions(48000)) == 2048
-  expect(qw_batch_positions(0)) == 8192
+test "a batch from a pool smaller than the model is 2,048 positions unless more are asked for" {
+  expect(qw_batch_positions(48000, 0)) == 2048
+  expect(qw_batch_positions(0, 0)) == 8192
+  expect(qw_batch_positions(0, 1024)) == 8192
+  expect(qw_batch_positions(48000, 8192)) == 8192
+  expect(qw_batch_positions(48000, 100000)) == 2048
 }
 
 test "the 235B's experts are unpacked 16 at a time beside a pool, the 30B's all at once" {

@@ -37,7 +37,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
     all.push(slots - 1 - i)
   }
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0")?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0)?
   if ((os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" || m.mapx) && m.slots == m.layers.len() * m.experts {
     let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
     if !ok {
