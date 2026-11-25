@@ -48,3 +48,27 @@ Qwen3-235B-A22B at 2dfc541f1c, the essay prompt (30 tokens) and 200 tokens, one 
 - The same output from both (ee1891bc). After 200 tokens 7,417 of the 12,032 expert places had been picked (61%).
 - With q17, q18 and q23: 4.1 tokens a second at a 16 GB pool (44% of picks read), 5.4 to 5.5 at 24 GB (30%), 4.9 at 28 GB (26%), 9.8 at 48 GB (10%), 14.2 at 64 GB (6%). The trace's least-recently-used pool had said 7% at 48 GB and 3% at 64 GB for its last 40 of 110 tokens; over 230 tokens with the pool's sampled choice it is 10% and 6%.
 - heavy.sh admits a job by its declared size against the Mac's 96 GB less 8: `max_gb=85` waited ("11.5 GB in use + 85.0 GB over 88") until stopped, so the runs declared 72 and 56.
+
+## Soft picks, halted batches and a heat file (task #927, 2026-11-24 evening)
+
+What a token cost before, measured (q27, the 235B at a 28 GB pool, 120 tokens): 163.6 ms, of it the GPU 33.2, encoding 3.0, reads 111.9 (1,837 MB at 16 GB a second), a commit a layer (95). The kernels' own time over 40 tokens (XO_METAL_PROF): qwlin 659 ms, qwxmlp8 577, qwxdown8 388 of 1,874.
+
+Tried and dropped (the 30B, output f6dc58f9 kept): the dense products with 2, 4 or 8 rows a SIMD group (q30: 52.2, 49.7 and 38.3 tokens a second against 50.8 to 58.7 with one); an input's group sums made once for the biases and the experts' gate and up in one walk (q31: the GPU 6.0 ms a token against 5.8); 16 bit floats in the products (6.1 to 6.4 ms, another output).
+
+Kept:
+
+- **Halted batches** (the exact step). A token's batch runs `ahead` layers (doubled after a batch that finished, cut after one that halted; XO_QWEN_AHEAD fixes it); a layer with a pick the pool lacks halts the batch (qwxdown8 writes the layer to `halt`, every later kernel returns at once), its experts are read in and the next batch runs on from that layer's experts. The output is the same (30B f6dc58f9, 235B ee1891bc). The 30B at a 12 GB pool: 77.9 tokens a second against 57.5 with a commit a layer (q33); at 6 and 3 GB pools the same as before (32.7 against 32.5, 16.1 against 16.5). The 235B at a 64 GB pool: 15.3 tokens a second (29.1 batches a token, q37) against 14.2 (95 commits, q25).
+- **A heat file** (XO_QWEN_HEAT_SAVE writes every expert place's picks, XO_QWEN_HEAT reads the most picked into the pool before the prompt, given up coldest first). The 30B at a 12 GB pool heated by its own run: 169.9 tokens a second, every token one batch, the prompt in 338 ms against 2,597 (q32). The pick trace of q25 (230 tokens of the 235B): the 6,472 most picked expert places (64 GB) hold 97.9% of the picks, 4,854 (48 GB) 93.0%, 2,831 (28 GB) 78.1%; choosing what to give up by picks counted in place of last use changes the misses by under half a point.
+- **Soft picks** (XO_QWEN_SOFT=1; not the exact output). The router's kernel picks the top 8 of the experts the pool holds, so a token never lacks an expert and is one batch; the true top 8 go to `want`, and what the pool lacks of them is read in behind the tokens after (xg_fread_start, xg_fread_poll: a token never waits on a read). The prompt is read exactly (it fills the pool). XO_QWEN_FORCE=IDS feeds the exact run's tokens and counts the soft step's picks that agree. XO_QWEN_SOFT_MAX=S (1: always soft) halts a layer whose lacking true picks carry more than S of the true picks' weight and reads them in at once.
+
+| run | pool | exact | soft picks | soft picks, forced: agree | true picks' weight lacking |
+|---|---|---|---|---|---|
+| 30B, 200 tokens (q35, q38) | 6 GB | 32.6 tok/s | 159.5 | 176 to 186 of 199 | 13% |
+| 30B | 3 GB | 16.1 | 160.0 | 134 to 138 of 199 | 44% |
+| 235B, 60 tokens (q36) | 12 GB | 4.0 | 36.4 | 13 of 60 | (67% of picks swapped) |
+| 235B, 60 tokens (q38) | 24 GB | 5.1 | 33.8 | 45 of 60 | 48% |
+| 235B, 200 tokens (q37) | 64 GB | 15.3 | 36.4 | 189 of 200 | 4.1% |
+
+- The 235B at the 64 GB pool with soft picks: 27.4 ms a token, the GPU 26.7 of it, 3.9% of the picks the pool's next best (5,875 of 150,400), 16 experts a token read in behind. With XO_QWEN_SOFT_MAX=0.3: 26.8 tokens a second, 195 of 200 forced picks agree, 2.2% of the weight lacking, one layer a token read in at once. Its free text (no forcing) is a coherent essay that leaves the exact run's wording at its 9th word.
+- XO_QWEN_SOFT_MAX on the 30B at 6 GB (q38): 1: 159.6 tokens a second, 186 of 199; 0.3: 52.9, 188; 0.1: 24.0, 198; 0.03: 17.6, 199 (slower than the exact step's 32.6: a soft batch is every layer, and a halted one's later dispatches and their encoding are paid for).
+- The watchdog (free under 15 GB by memory_pressure) fired at the end of each of q37's four runs (the least free seen 13 to 14 GB), as in q25: a 64 GB pool is over this machine's edge.

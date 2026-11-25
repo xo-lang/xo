@@ -612,9 +612,15 @@ void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off
   }
   fr_jobs[fr_n++] = (fread_job){(char *)b.contents + at, fd, (off_t)file_off, (size_t)n};
 }
+// The microseconds xg_fread_run has taken in all, and the bytes it has read.
+static int64_t fr_us, fr_bytes;
+int64_t xg_fread_us(void) { return fr_us; }
+int64_t xg_fread_bytes(void) { return fr_bytes; }
 int64_t xg_fread_run(void) {
   size_t n = fr_n;
   fr_n = 0;
+  uint64_t fr_t0 = mach_absolute_time();
+  for (size_t i = 0; i < n; i++) fr_bytes += (int64_t)fr_jobs[i].n;
   __block int bad = fr_bad;
   fr_bad = 0;
   if (n == 0) return bad ? -1 : 0;
@@ -627,7 +633,74 @@ int64_t xg_fread_run(void) {
       done += (size_t)r;
     }
   });
+  {
+    mach_timebase_info_data_t tb1;
+    mach_timebase_info(&tb1);
+    fr_us += (int64_t)((mach_absolute_time() - fr_t0) * tb1.numer / tb1.denom / 1000);
+  }
   return bad ? -1 : 0;
+}
+// xg_fread_run's reads made behind the caller: xg_fread_start takes the
+// queued reads and returns at once (-1 when reads it started are still
+// going or a queued range was bad), xg_fread_join waits for them (0, or
+// -1 when one failed). The caller keeps the GPU off the ranges meanwhile
+// (qwen.xo's soft picks: a slot is in no table until its reads are joined).
+static dispatch_semaphore_t fr_sem;
+static int fr_flying, fr_flew_bad;
+// The microseconds xg_fread_join has waited in all.
+static int64_t fr_wait_us;
+int64_t xg_fread_wait_us(void) { return fr_wait_us; }
+int64_t xg_fread_start(void) {
+  if (fr_flying) return -1;
+  size_t n = fr_n;
+  fr_n = 0;
+  int bad0 = fr_bad;
+  fr_bad = 0;
+  if (bad0) return -1;
+  if (n == 0) return 0;
+  fread_job *jobs = malloc(n * sizeof(fread_job));
+  memcpy(jobs, fr_jobs, n * sizeof(fread_job));
+  for (size_t i = 0; i < n; i++) fr_bytes += (int64_t)jobs[i].n;
+  if (!fr_sem) fr_sem = dispatch_semaphore_create(0);
+  fr_flying = 1;
+  fr_flew_bad = 0;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    uint64_t t0 = mach_absolute_time();
+    __block int bad = 0;
+    dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+      size_t done = 0;
+      while (done < jobs[i].n) {
+        ssize_t r = pread(jobs[i].fd, (char *)jobs[i].dst + done, jobs[i].n - done, jobs[i].off + (off_t)done);
+        if (r <= 0) { bad = 1; break; }
+        done += (size_t)r;
+      }
+    });
+    mach_timebase_info_data_t tb1;
+    mach_timebase_info(&tb1);
+    fr_us += (int64_t)((mach_absolute_time() - t0) * tb1.numer / tb1.denom / 1000);
+    fr_flew_bad = bad;
+    free(jobs);
+    dispatch_semaphore_signal(fr_sem);
+  });
+  return 0;
+}
+// 1 when no started reads are still going (they are then joined), 0
+// while they are, -1 when one failed.
+int64_t xg_fread_poll(void) {
+  if (!fr_flying) return 1;
+  if (dispatch_semaphore_wait(fr_sem, DISPATCH_TIME_NOW) != 0) return 0;
+  fr_flying = 0;
+  return fr_flew_bad ? -1 : 1;
+}
+int64_t xg_fread_join(void) {
+  if (!fr_flying) return 0;
+  uint64_t t0 = mach_absolute_time();
+  dispatch_semaphore_wait(fr_sem, DISPATCH_TIME_FOREVER);
+  mach_timebase_info_data_t tb1;
+  mach_timebase_info(&tb1);
+  fr_wait_us += (int64_t)((mach_absolute_time() - t0) * tb1.numer / tb1.denom / 1000);
+  fr_flying = 0;
+  return fr_flew_bad ? -1 : 0;
 }
 
 xg_bytes xg_read(int64_t buffer) {
