@@ -349,6 +349,12 @@ fn gemma_first(os: Os, dir: Str, copy: Bool) -> () ! Str {
 fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: Int, kvdir: Str, slots: Int) -> () ! Str {
   let tk = chat.load_tokenizer(os.fs, dir)?
   let cfg = os.fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  if cfg.contains("qwen3_5_moe") {
+    // Qwen3.5 MoE (qwen35.xo, q35lm.xo): one conversation
+    let q = load_q35lm(os, dir)?
+    os.stdio.println("qwen3.5 mixture of experts: one conversation, ${q.cap} positions")
+    return chat.serve(os, q, tk, dir, addr, 1, if piece > 0 { piece } else { 4096 }, kvdir)
+  }
   if cfg.contains("\"qwen3_moe\"") {
     // Qwen3 MoE (qwen.xo, qlm.xo): one conversation, the experts by need
     let q = load_qlm(os, dir)?

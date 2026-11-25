@@ -1,0 +1,220 @@
+// chat.serve's engine over qwen35.xo (Qwen3.5 mixture of experts, task
+// #943): one conversation. Its gated delta nets hold a state that
+// cannot be cut back to an earlier position as attention's cache can,
+// so the engine keeps the conversation's tokens and a copy of the
+// states at the end of the last prompt read: a cut to a position
+// puts the copy back (or starts over) and reads the tokens between
+// again.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+struct Q35Run {
+  m: Q35
+  // the conversation's tokens so far, and whether its place is taken
+  held: List[Int]
+  taken: Bool
+}
+
+struct Q35Lm {
+  cell: Mutex[Q35Run]
+  eos: List[Int]
+  cap: Int
+  soft: Bool
+  chunk: Int
+  name: Str
+}
+
+fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
+  let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 8192
+  let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
+  var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, true)?
+  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 0.3
+  m.lfu = (os.env.get("XO_Q35_LFU") ?? "") != "0"
+  let c0 = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
+  let chunk = if c0 < 64 { 64 } else { (c0 / 64) * 64 }
+  // (the first run on the GPU pages the weights in)
+  if m.step(0, 0) < 0 {
+    return Err("the first run: ${mg.xg_last_error()}")
+  }
+  m.reset()
+  let cap = m.max_pos
+  let soft = m.pooled && os.env.get("XO_QWEN_SOFT").is_some()
+  let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
+  Ok(Q35Lm{cell: Mutex.new(Q35Run{m: m, held: [], taken: false}), eos: [248046, 248044], cap: cap, soft: soft, chunk: chunk, name: name})
+}
+
+fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
+  let start = cache.len
+  let tok = n.cell.with(fn(var r) {
+    if cache.keys.is_empty() {
+      // (a new conversation: the one place, if it is free)
+      if r.taken {
+        return -1
+      }
+      r.taken = true
+      r.held = []
+      r.m.reset()
+      r.m.mark = -1
+    }
+    if start != r.held.len() {
+      return -1
+    }
+    var t = -1
+    if !reply {
+      if r.m.soft && !r.m.landed() {
+        return -1
+      }
+      r.m.soft = false
+      t = r.m.run_many(ids, start, n.chunk)
+      if t >= 0 {
+        r.m.save_mark(start + ids.len())
+      }
+    } else {
+      r.m.soft = n.soft
+      for (i, id) in ids.indexed() {
+        t = r.m.step(id, start + i)
+        if t < 0 {
+          break
+        }
+      }
+    }
+    if t >= 0 {
+      for id in ids {
+        r.held.push(id)
+      }
+    }
+    t
+  })
+  if tok < 0 && cache.keys.is_empty() {
+    return (-1, cache)
+  }
+  (tok, Cache{keys: [0], values: [], len: start + ids.len()})
+}
+
+fn (n: Q35Lm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, false)
+}
+
+fn (n: Q35Lm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, true)
+}
+
+fn (n: Q35Lm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.read(ids, cache)
+  (tok >= 0, c)
+}
+
+// (no conversation is saved to a file yet)
+fn (n: Q35Lm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  BytesBuilder.with_capacity(0).freeze()
+}
+
+fn (n: Q35Lm) key() -> Int { 0 }
+
+fn (n: Q35Lm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  ([], Cache{keys: [], values: [], len: 0})
+}
+
+fn (n: Q35Lm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  var out: List[Int] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push(tok)
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+fn (n: Q35Lm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  let (tok, c) = n.step([toks[0]], cache)
+  if tok < 0 {
+    return ([], cache)
+  }
+  ([tok], c)
+}
+
+fn (n: Q35Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  var out: List[List[Int]] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t[0]], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push([tok])
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+fn (n: Q35Lm) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+
+// The conversation cut to its first k positions: the states' copy put
+// back when the cut is at or after its mark, the start otherwise, and
+// the tokens from there to k read again.
+fn (n: Q35Lm) truncate(cache: Cache, k: Int) -> Cache {
+  if cache.keys.is_empty() || k >= cache.len {
+    return cache
+  }
+  let ok = n.cell.with(fn(var r) {
+    if k >= r.held.len() {
+      return true
+    }
+    var from = 0
+    if r.m.soft && !r.m.landed() {
+      return false
+    }
+    r.m.soft = false
+    if r.m.mark >= 0 && r.m.mark <= k {
+      r.m.restore_mark()
+      from = r.m.mark
+    } else {
+      r.m.reset()
+      r.m.mark = -1
+    }
+    let keep = r.held[0..k]
+    if k > from {
+      if r.m.run_many(keep[from..k], from, n.chunk) < 0 {
+        r.held = []
+        r.m.reset()
+        r.m.mark = -1
+        return false
+      }
+    }
+    r.held = keep
+    true
+  })
+  Cache{keys: cache.keys, values: [], len: if ok { k } else { 0 }}
+}
+
+// (one conversation: no second cache)
+fn (n: Q35Lm) fork(cache: Cache, k: Int) -> Cache {
+  Cache{keys: [], values: [], len: 0}
+}
+
+fn (n: Q35Lm) free(cache: Cache) {
+  if cache.keys.is_empty() {
+    return
+  }
+  n.cell.with(fn(var r) {
+    r.taken = false
+    r.held = []
+    0
+  })
+}
+
+fn (n: Q35Lm) is_eos(tok: Int) -> Bool { n.eos.contains(tok) }
+
+fn (n: Q35Lm) is_gemma() -> Bool { false }
+
+fn (n: Q35Lm) last_error() -> Str { mg.xg_last_error() }
+
+fn (n: Q35Lm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
+
+fn (n: Q35Lm) id() -> Str { n.name }
+
+fn (n: Q35Lm) room() -> Int { n.cap }

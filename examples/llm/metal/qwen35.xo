@@ -32,6 +32,9 @@ struct Q35Layer {
   // its state [Hv, Dv, Dk] and the three positions before of q, k, v
   state: Int
   cst: Int
+  // a copy of both at a marked position (Q35.save_mark)
+  sstate: Int
+  scst: Int
   // attention's parts (every fourth layer)
   q: QP
   k: QP
@@ -132,6 +135,8 @@ struct Q35 {
   bt: List[Q35B]
   // the last pick's logit over the next best's
   margin: Float
+  // the position the states' copies are of (-1: none)
+  mark: Int
   forced: Int
   loss: Float
   loss_n: Int
@@ -226,7 +231,9 @@ fn (var d: Q35Loader) qp(name: Str) -> QP ! Str {
 // pool_mb: 0 for every expert read where the files are mapped, or the
 // MB of a pool the experts a token picks are read into (a model larger
 // than memory), the least recently picked making room.
-fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Q35 ! Str {
+// marks: room for a copy of the delta nets' states (the server's, which
+// goes back to a marked position).
+fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! Str {
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -308,6 +315,8 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Q35 ! Str {
         outp: d.qp(la + "out_proj")?,
         state: scratch(hv * dv * dk)?,
         cst: scratch(3 * cdim)?,
+        sstate: if marks { scratch(hv * dv * dk)? } else { 0 },
+        scst: if marks { scratch(3 * cdim)? } else { 0 },
         q: q35_none(),
         k: q35_none(),
         v: q35_none(),
@@ -342,6 +351,8 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Q35 ! Str {
         outp: q35_none(),
         state: 0,
         cst: 0,
+        sstate: 0,
+        scst: 0,
         q: d.qp(sa + "q_proj")?,
         k: d.qp(sa + "k_proj")?,
         v: d.qp(sa + "v_proj")?,
@@ -494,6 +505,7 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Q35 ! Str {
     whas: scratch(top_k)?,
     bt: [],
     margin: 0.0,
+    mark: -1,
     forced: -1,
     loss: 0.0,
     loss_n: 0,
@@ -875,6 +887,30 @@ fn (var m: Q35) landed() -> Bool {
   true
 }
 
+// The delta nets' states at position pos copied aside, and put back: a
+// conversation cut to an earlier position goes on from the mark (a
+// state cannot be run backwards as attention's cache can be cut).
+fn (var m: Q35) save_mark(pos: Int) {
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  for ly in m.layers {
+    if ly.linear && ly.sstate != 0 {
+      mg.xg_copy_at(ly.sstate, 0, ly.state, 0, m.hv * m.dv * m.dk * 4)
+      mg.xg_copy_at(ly.scst, 0, ly.cst, 0, 3 * cdim * 4)
+      m.mark = pos
+    }
+  }
+}
+
+fn (m: Q35) restore_mark() {
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  for ly in m.layers {
+    if ly.linear && ly.sstate != 0 {
+      mg.xg_copy_at(ly.state, 0, ly.sstate, 0, m.hv * m.dv * m.dk * 4)
+      mg.xg_copy_at(ly.cst, 0, ly.scst, 0, 3 * cdim * 4)
+    }
+  }
+}
+
 // A new conversation: the delta nets' states and their convolutions'
 // positions before are zero again (attention's caches are written over).
 fn (var m: Q35) reset() {
@@ -915,7 +951,7 @@ fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 4096
   // (XO_QWEN_XMB: the MB of the experts' pool; 0, every expert mapped)
   let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
-  var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb)?
+  var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, false)?
   // (XO_QWEN_BATCH: the positions a piece of a prompt, 4,096 unless set
   // (a piece unpacks every weight once: 12,000 tokens took 1.96 s in
   // pieces of 4,096 and 1.68 s in one, q249); 1 for a token at a time)
@@ -1196,7 +1232,9 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
   if pos0 + ids.len() > m.max_pos {
     return -1
   }
-  if m.bt.is_empty() {
+  if m.bt.is_empty() || (m.bt[m.bt.len() - 1].cap < ids.len() && m.bt[m.bt.len() - 1].cap < chunk) {
+    // (a longer prompt than the buffers were made for: new ones, the
+    // old kept as they are)
     var cap = 64
     while cap < ids.len() && cap < chunk {
       cap = cap * 2
@@ -1206,7 +1244,7 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
       Err(_) => return -1
     }
   }
-  let b = m.bt[0]
+  let b = m.bt[m.bt.len() - 1]
   let h = m.hidden
   let hd = m.hd
   let qw = m.heads * hd
