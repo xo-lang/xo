@@ -94,3 +94,20 @@ Dropped (q40 to q42, both outputs kept where exact):
 - Picks under a weight left out (XO_QWEN_LEAST): the router's top 8 weigh nearly alike. On the 30B with every expert pooled, under 0.05 leaves out 635 of 76,416 picks (167.3 tokens a second against 166.6, 197 of 199 forced picks agree), under 0.08 12,207 (173.7; 186 agree), under 0.11 36,305 (192.8; 171 agree). On the 235B at a 24 GB pool, under 0.05: 1,692 of 45,120.
 - A lacking pick left out with the rest sharing its weight, in place of the pool's next best standing in: 177 of 199 against 184 (the 30B, 6 GB), 45 of 60 against 47 (the 235B, 24 GB).
 - The attention's and the router's weights copied out of the mapped files into the process's own buffers (xg_clone): the 30B 167.2 to 168.7 tokens a second against 167.3 to 167.4, the 235B with soft picks at a 20 GB pool 34.4 to 34.5 against 34.2 to 35.1. (A first run of it, copying from the wrong offset, read 21.0 ms a token for 26.3 with another output: wrong weights, not a gain.)
+
+## Soft picks over 1,000 tokens, and the prompt (task #927, q43 to q47)
+
+Qwen3-235B-A22B, a pool of 60,000 MB, the essay prompt and 1,000 tokens (XO_QWEN_POS=1100), the watchdog quiet (the least free 17 to 18 GB). Repeats: the share of the text's 4 token and 8 token runs that occur before in it.
+
+| run | tokens a second | forced picks that agree | weight lacking | free text: repeated 4 token, 8 token runs |
+|---|---|---|---|---|
+| exact (q44) | 14.2 | | | 1.7%, 0.0% |
+| soft picks (q45) | 33.5 to 33.6 | 933 to 937 of 1,000 | 3.9% | 8.6%, 7.0% (on the subject) |
+| soft picks, the prompt read with them too (q45) | 32.9 | 887 of 1,000 | 8.2% | 0.7%, 0.0%, but the text leaves lighthouses for the history of light |
+| soft picks, layers lacking over 0.3 read at once (q46) | 24.6 to 25.5 | 960 of 1,000 | 2.4% | 1.8%, 0.2% (on the subject) |
+| the same over 0.15 (q46) | 16.0 | 974 of 1,000 | 1.5% | 2.2%, 0.0% |
+
+- Plain soft picks are the fastest and hold for 200 tokens, but over 1,000 the free text repeats itself (or, with a soft prompt, wanders): the 200 token agreement above overstated them. With layers lacking over 0.3 of their weight read at once the text keeps the exact run's repeat rates at 25 tokens a second, 1.8 times the exact step's 14.2.
+- The prompt (30 tokens): exact 11.6 s, of it reads 6.2 (61,084 MB, 6,033 experts), the GPU 4.6, 2,470 batches; with soft picks 6.1 s (28,593 MB read, 131 batches), and at a 24 GB pool 4.0 s against 10.7 (q43). It leaves the pool half as full of what the text wants (8.2% of the weight lacking over the run against 3.9%), so it is not the default.
+- A soft pick that stood in no longer counts as used (only what the router wanted does): 9.6% lacking became 8.2% with a soft prompt, 3.85% stayed 3.9% without.
+- With layers over 0.3 read at once, a batch of 24 layers in place of all 94 (a halted batch's later layers are dispatched in vain): 27.0 tokens a second against 25.6 over 300 tokens (q47: 47 and 32 layers 26.7, 16 26.7, 12 26.3); it is the default under XO_QWEN_SOFT_MAX below 1.

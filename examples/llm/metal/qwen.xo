@@ -612,7 +612,10 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       run_plain(ks.emb, [m.emb.w, m.emb.s, m.emb.b, m.x], h, [u(h), u(id)])
       fresh = false
     }
-    let span = if m.soft { nl } else { if m.ahead_fixed > 0 { m.ahead_fixed } else { m.ahead } }
+    // (soft picks: every layer, or XO_QWEN_AHEAD's count where layers over
+    // soft_max halt often: a halted batch's later layers are dispatched in vain)
+    // (q47, the 235B at soft_max 0.3: 27.0 tokens a second at 24 layers a batch, 25.6 at all 94)
+    let span = if m.ahead_fixed > 0 { m.ahead_fixed } else { if m.soft { if m.soft_max < 1.0 { 24 } else { nl } } else { m.ahead } }
     let to = if from + span < nl { from + span } else { nl }
     for li in from..to {
       let ly = m.layers[li]
@@ -659,8 +662,11 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       if !(mid == 1 && li == from) {
         for j in 0..m.top_k {
           let place = li * m.experts + Int(pv[li * m.top_k + j])
-          m.xuse[place] = m.tick
+          // (a soft pick that stood in is not kept for it: only what the
+          // router wanted counts as used, below; q44: stand-ins kept as
+          // used held their slots and 9.6% of the weight stayed lacking)
           if !m.soft {
+            m.xuse[place] = m.tick
             m.xcount[place] = m.xcount[place] + 1
           }
         }
@@ -828,6 +834,12 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // layer after another), to try pool sizes on afterwards
   let trace = os.env.get("XO_QWEN_TRACE") ?? ""
   var tb = BytesBuilder.with_capacity(1024)
+  // XO_QWEN_SOFT_PROMPT=1: the prompt read with soft picks too (a layer
+  // whose pool holds under K experts is still read in at once)
+  if os.env.get("XO_QWEN_SOFT_PROMPT").is_some() {
+    m.soft = true
+    m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
+  }
   let t1 = os.clock.now()
   var tok = -1
   for (i, id) in ids.indexed() {
@@ -843,6 +855,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
   }
   let prompt_ms = os.clock.since(t1).millis()
+  os.stdio.println("the prompt: ${prompt_ms} ms; the GPU ${m.gpu_us / 1000}, encoding ${m.enc_us / 1000}, reads ${mg.xg_fread_us() / 1000} (${mg.xg_fread_bytes() / 1048576} MB, ${m.made} experts), ${m.commits} batches")
   // XO_QWEN_SOFT=1: the generated tokens with soft picks (the prompt is
   // read with the router's own picks: it fills the pool)
   m.soft = os.env.get("XO_QWEN_SOFT").is_some()
