@@ -230,3 +230,22 @@ qlm.xo now keeps XO_QWEN_SLOTS conversations (3; a layer's key and value buffers
 | A again | 1.5 s | 197, 11,955 |
 
 A slot is 0.197 MB a position on the 30B: 3 slots of 32,768 positions are 19 GB beside the 16 GB of experts.
+
+## mlx-lm's prompt speed on the same GPU, and two arms dropped (task #927, q80 to q82)
+
+Qwen3-Coder-30B-A3B, a repeated paragraph in a system turn, mlx-lm 0.32.4 against qwen.xo at 1f5006f2ee (q80):
+
+| prompt tokens | mlx-lm | qwen.xo's run_many | the tokens after: mlx-lm, qwen.xo |
+|---|---|---|---|
+| 3,006 | 0.6 s (4,948 a second) | 7.3 s | 159.7, 102.4 a second |
+| 11,982 | 1.9 s (6,236) | 47.6 s | 137.9, 49.7 |
+| 15,986 | 2.8 s (5,690) | 75.6 s | 130.1, 40.3 |
+
+The batch's kernels here are about 27 times slower than MLX's on this machine, and the step's at a long context 3 times; at a short one the step is the faster (166.8 tokens a second for 140.4, q75). An earlier line in this file that put the read within twice of the arithmetic's floor was wrong.
+
+Dropped (both keep the outputs: the coder's 40 of 40 mlx-lm picks, the 30B's f6dc58f9):
+
+- A whole row's dot in one thread, a thread a (position, row), in place of a SIMD group of 32 lanes (qwlinb, qwxmlpb, qwxdownb, qwlin8b): 3,006 tokens in 8.1 s for 7.3, 11,982 in 49.9 s for 47.6 (q81). Launching threads is not what costs.
+- The dense products 8 positions a thread, a row's words loaded and unpacked once for the 8, the biases' group sums made once: qwlinb 627 ms for 310 over 320 positions at 4,000 (q82). Reading the weights is not what costs either.
+
+MLX's kernels for a batch (mlx/backend/metal/kernels/quantized.h, MIT) unpack a block of the weights into threadgroup memory and multiply blocks with Metal's SIMD group matrix operations; qwen.metal's multiply a nibble at a time in scalar and float4 code. That is the form to port next.
