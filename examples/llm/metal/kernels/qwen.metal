@@ -1653,3 +1653,345 @@ kernel void qwxscatterh(device const half *dd [[buffer(0)]], device const uint *
   for (uint j = 0; j < 8; j++) acc += wt[pp * 8 + j] * float(dd[plc[pp * 8 + j] * H + g]);
   out[i] = h[i] + acc;
 }
+
+// The experts as 2 bit codes (task #934: a model whose experts are packed
+// 16 codes a word, as MLX packs 2 bit weights, the scales and biases a
+// group of 64 as before; mapped tensors only). q2dot and its forms are
+// qdot's on such rows; qwxmlp8n2, qwxdown82 and qwxdeqh2 are qwxmlp8n,
+// qwxdown8 and qwxdeqh reading them.
+static inline float4 two4(uint v) { return float4((uint4(v) >> uint4(0, 2, 4, 6)) & 3); }
+static inline float q2dot(const device uint *w, const device ushort *s, const device ushort *b,
+                          const device float *y, uint words, uint lane) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float d = 0, t = 0;
+    for (uint q = 0; q < 4; q++) {
+      float4 yy = ld4(y + i * 16 + q * 4);
+      d += dot4(two4(v >> (8 * q)), yy);
+      t += sum4(yy);
+    }
+    acc += bf(s[i / 4]) * d + bf(b[i / 4]) * t;
+  }
+  return acc;
+}
+static inline float q2ndots(const device uint *w, const device ushort *s, const device ushort *b,
+                            const device float *y, const device ushort *nw, uint words, uint lane, thread float &ss) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float d = 0, t = 0;
+    for (uint q = 0; q < 4; q++) {
+      float4 r = ld4(y + i * 16 + q * 4);
+      ss += dot(r, r);
+      float4 yy = r * qwbf4(nw + i * 16 + q * 4);
+      d += dot4(two4(v >> (8 * q)), yy);
+      t += sum4(yy);
+    }
+    acc += bf(s[i / 4]) * d + bf(b[i / 4]) * t;
+  }
+  return acc;
+}
+static inline float q2ndot4(const device uint *w, const device ushort *s, const device ushort *b,
+                            const device float *y, const device ushort *nw, uint words, uint lane) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float d = 0, t = 0;
+    for (uint q = 0; q < 4; q++) {
+      float4 yy = ld4(y + i * 16 + q * 4) * qwbf4(nw + i * 16 + q * 4);
+      d += dot4(two4(v >> (8 * q)), yy);
+      t += sum4(yy);
+    }
+    acc += bf(s[i / 4]) * d + bf(b[i / 4]) * t;
+  }
+  return acc;
+}
+kernel void qwxmlp8n2(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *x [[buffer(24)]], device float *ff [[buffer(25)]], device const uint *halt [[buffer(26)]],
+                     device const ushort *nw [[buffer(27)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint I = p[0], H = p[1], words = H / 16, grp = H / 64, j = t.y / I, row = t.y % I;
+  uint ex = idx[p[2] + j];
+  uint slot = tab[p[3] + ex];
+  if (slot == 0xffffffffu) {
+    if (t.x == 0) ff[t.y] = 0;
+    return;
+  }
+  const device uint *cs[22] = QW_POOLS;
+  // (p[4] 0: no pool, the layer's nine tensors as the model's files
+  // hold them are c0 to c8, an expert's rows at its index, Qw.mapx)
+  const device uint *wg, *wu;
+  const device ushort *sg, *bg, *su, *bu;
+  if (p[4] == 0) {
+    wg = c0 + ex * I * words;
+    wu = c1 + ex * I * words;
+    sg = (const device ushort *)c3 + ex * I * grp;
+    bg = (const device ushort *)c4 + ex * I * grp;
+    su = (const device ushort *)c5 + ex * I * grp;
+    bu = (const device ushort *)c6 + ex * I * grp;
+  } else {
+    wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+    wu = wg + I * words;
+    sg = (const device ushort *)(wu + I * words + H * (I / 16));
+    bg = sg + I * grp;
+    su = bg + I * grp;
+    bu = su + I * grp;
+  }
+  float ss = 0;
+  float a = simd_sum(q2ndots(wg + row * words, sg + row * grp, bg + row * grp, x, nw, words, t.x, ss));
+  float c = simd_sum(q2ndot4(wu + row * words, su + row * grp, bu + row * grp, x, nw, words, t.x));
+  float r = rsqrt(simd_sum(ss) / float(H) + as_type<float>(p[6]));
+  a *= r;
+  c *= r;
+  if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
+}
+kernel void qwxdown82(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
+                     device const float *h [[buffer(26)]], device float *out [[buffer(27)]],
+                     device uint *halt [[buffer(28)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint H = p[0], I = p[1], words = I / 16, grp = I / 64, gw = H / 16, gg = H / 64;
+  for (uint j = 0; j < 8; j++) {
+    if (tab[p[3] + idx[p[2] + j]] == 0xffffffffu) {
+      if (t.x == 0 && t.y == 0) halt[0] = p[6] + 1;
+      return;
+    }
+  }
+  const device uint *cs[22] = QW_POOLS;
+  // (p[7] not 0: wt holds the picks' scores as qwrank left them, and
+  // their softmax is taken here as qwsoft takes it: a run the fewer)
+  float w8[8];
+  if (p[7] != 0) {
+    bool in = t.x < 8;
+    float v = in ? wt[t.x] : -INFINITY;
+    float m = simd_max(v);
+    float ex = in ? exp(v - m) : 0.0f;
+    float sum = simd_sum(ex);
+    for (uint j = 0; j < 8; j++) w8[j] = exp(wt[j] - m) / sum;
+  } else {
+    for (uint j = 0; j < 8; j++) w8[j] = wt[j];
+  }
+  float acc = 0;
+  for (uint j = 0; j < 8; j++) {
+    uint ex = idx[p[2] + j];
+    uint slot = tab[p[3] + ex];
+    const device uint *w;
+    const device ushort *s, *b;
+    if (p[4] == 0) {
+      w = c2 + ex * H * words;
+      s = (const device ushort *)c7 + ex * H * grp;
+      b = (const device ushort *)c8 + ex * H * grp;
+    } else {
+      w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
+      s = (const device ushort *)(w + H * words) + 4 * I * gg;
+      b = s + H * grp;
+    }
+    acc += w8[j] * q2dot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);
+  }
+  acc = simd_sum(acc);
+  if (t.x == 0) out[t.y] = h[t.y] + acc;
+}
+
+kernel void qwxdeqh2(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *tabl [[buffer(23)]],
+                     device half *out [[buffer(24)]], constant uint *p [[buffer(30)]],
+                     uint g [[thread_position_in_grid]]) {
+  uint I = p[0], H = p[1], gw = I * H / 16, gg = I * H / 64;
+  uint nm = p[8], e = p[6] + g / (nm * gw), rr = g % (nm * gw);
+  uint mtx = p[7] + rr / gw, lw = rr % gw;
+  if (tabl[p[5] + e] == 0) return;
+  uint slot = tab[p[2] + e];
+  if (slot == 0xffffffffu) return;
+  const device uint *cs[22] = QW_POOLS;
+  float sc, bi;
+  uint v;
+  if (p[3] == 0) {
+    sc = bf(((const device ushort *)cs[3 + 2 * mtx])[e * gg + lw / 4]);
+    bi = bf(((const device ushort *)cs[4 + 2 * mtx])[e * gg + lw / 4]);
+    v = cs[mtx][e * gw + lw];
+  } else {
+    // (a pool's slot: the three matrices, then their scales and biases)
+    const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
+    const device ushort *sb = (const device ushort *)(base + 3 * gw);
+    sc = bf(sb[(2 * mtx) * gg + lw / 4]);
+    bi = bf(sb[(2 * mtx + 1) * gg + lw / 4]);
+    v = base[mtx * gw + lw];
+  }
+  device packed_half4 *o = (device packed_half4 *)(out + g * 16);
+  o[0] = packed_half4(half4(two4(v) * sc + bi));
+  o[1] = packed_half4(half4(two4(v >> 8) * sc + bi));
+  o[2] = packed_half4(half4(two4(v >> 16) * sc + bi));
+  o[3] = packed_half4(half4(two4(v >> 24) * sc + bi));
+}
+
+// The experts in llama.cpp's K-quant blocks (task #936: Unsloth's
+// UD-Q2_K_XL of Qwen3-235B-A22B, read from its GGUF files: every
+// layer's gate and up matrices are Q2_K, its down matrix Q3_K or Q4_K).
+// A block is 256 weights of a row: Q2_K 84 bytes (16 scales of 4 bits
+// and minima of 4, 64 bytes of 2 bit codes, d, dmin), Q3_K 110 (32 bytes
+// of high bits, 64 of 2 bit codes, 12 of 6 bit scales, d), Q4_K 144 (d,
+// dmin, 12 bytes of 6 bit scales and minima, 128 of 4 bit codes). A
+// SIMD group's lane takes 8 weights of every block, lane * 8 on: they
+// share a scale and lie in 8 bytes one after another. kq2, kq3 and kq4
+// give a lane's 8 values of a block, unscaled, and its scale and minimum.
+static inline float kqh(const device uchar *p) { return float(as_type<half>(ushort(ushort(p[0]) | (ushort(p[1]) << 8)))); }
+static inline void kq2(const device uchar *blk, uint l, thread float4 &v0, thread float4 &v1, thread float &sc, thread float &mn) {
+  uint j = l / 16, jj = (l % 16) / 4, l32 = (l % 4) * 8;
+  const device uchar *q = blk + 16 + 32 * j + l32;
+  uint4 a = uint4(q[0], q[1], q[2], q[3]), b = uint4(q[4], q[5], q[6], q[7]);
+  v0 = float4((a >> (2 * jj)) & 3);
+  v1 = float4((b >> (2 * jj)) & 3);
+  uint s = blk[j * 8 + jj * 2 + ((l % 4) >= 2 ? 1 : 0)];
+  sc = kqh(blk + 80) * float(s & 15);
+  mn = kqh(blk + 82) * float(s >> 4);
+}
+static inline void kq3(const device uchar *blk, uint l, thread float4 &v0, thread float4 &v1, thread float &sc, thread float &mn) {
+  uint j = l / 16, jj = (l % 16) / 4, l32 = (l % 4) * 8;
+  const device uchar *q = blk + 32 + 32 * j + l32;
+  const device uchar *hm = blk + l32;
+  uint4 a = uint4(q[0], q[1], q[2], q[3]), b = uint4(q[4], q[5], q[6], q[7]);
+  uint4 ha = uint4(hm[0], hm[1], hm[2], hm[3]), hb = uint4(hm[4], hm[5], hm[6], hm[7]);
+  uint bit = j * 4 + jj;
+  v0 = float4((a >> (2 * jj)) & 3) - 4.0f * float4(1 - ((ha >> bit) & 1));
+  v1 = float4((b >> (2 * jj)) & 3) - 4.0f * float4(1 - ((hb >> bit) & 1));
+  uint is = j * 8 + jj * 2 + ((l % 4) >= 2 ? 1 : 0);
+  const device uchar *s = blk + 96;
+  uint low = is < 8 ? (s[is] & 15) : (s[is - 8] >> 4);
+  uint high = (s[8 + is % 4] >> (2 * (is / 4))) & 3;
+  sc = kqh(blk + 108) * (float(low | (high << 4)) - 32.0f);
+  mn = 0;
+}
+static inline void kq4(const device uchar *blk, uint l, thread float4 &v0, thread float4 &v1, thread float &sc, thread float &mn) {
+  uint c = l / 8, hf = (l % 8) / 4, l32 = (l % 4) * 8;
+  const device uchar *q = blk + 16 + 32 * c + l32;
+  uint4 a = uint4(q[0], q[1], q[2], q[3]), b = uint4(q[4], q[5], q[6], q[7]);
+  v0 = float4((a >> (4 * hf)) & 15);
+  v1 = float4((b >> (4 * hf)) & 15);
+  uint sb = 2 * c + hf;
+  const device uchar *s = blk + 4;
+  uint s6, m6;
+  if (sb < 4) {
+    s6 = s[sb] & 63;
+    m6 = s[sb + 4] & 63;
+  } else {
+    s6 = (s[sb + 4] & 15) | ((s[sb - 4] >> 6) << 4);
+    m6 = (s[sb + 4] >> 4) | ((s[sb] >> 6) << 4);
+  }
+  sc = kqh(blk) * float(s6);
+  mn = kqh(blk + 2) * float(m6);
+}
+// qwxmlp8n on Q2_K rows. A pool's slot is an expert's gate rows, its
+// up rows p[7] bytes on, its down rows p[7] bytes after those.
+kernel void qwxmlpk(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                    device const float *x [[buffer(24)]], device float *ff [[buffer(25)]], device const uint *halt [[buffer(26)]],
+                    device const ushort *nw [[buffer(27)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint I = p[0], H = p[1], j = t.y / I, row = t.y % I, nb = H / 256;
+  uint slot = tab[p[3] + idx[p[2] + j]];
+  if (slot == 0xffffffffu) {
+    if (t.x == 0) ff[t.y] = 0;
+    return;
+  }
+  const device uint *cs[22] = QW_POOLS;
+  const device uchar *g = (const device uchar *)(cs[slot / p[4]] + (slot % p[4]) * p[5]) + row * nb * 84;
+  const device uchar *u = g + p[7];
+  float ss = 0, a = 0, c = 0;
+  for (uint b = 0; b < nb; b++) {
+    uint at = b * 256 + t.x * 8;
+    float4 r0 = ld4(x + at), r1 = ld4(x + at + 4);
+    ss += dot(r0, r0) + dot(r1, r1);
+    float4 y0 = r0 * qwbf4(nw + at), y1 = r1 * qwbf4(nw + at + 4);
+    float sy = sum4(y0) + sum4(y1);
+    float4 v0, v1;
+    float sc, mn;
+    kq2(g + b * 84, t.x, v0, v1, sc, mn);
+    a += sc * (dot(v0, y0) + dot(v1, y1)) - mn * sy;
+    kq2(u + b * 84, t.x, v0, v1, sc, mn);
+    c += sc * (dot(v0, y0) + dot(v1, y1)) - mn * sy;
+  }
+  a = simd_sum(a);
+  c = simd_sum(c);
+  float r = rsqrt(simd_sum(ss) / float(H) + as_type<float>(p[6]));
+  a *= r;
+  c *= r;
+  if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
+}
+// qwxdown8 on Q3_K (p[9] 0) or Q4_K (p[9] 1) rows, the down rows p[8]
+// bytes into a slot.
+kernel void qwxdownk(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
+                     device const float *h [[buffer(26)]], device float *out [[buffer(27)]],
+                     device uint *halt [[buffer(28)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint I = p[1], nb = I / 256, bs = p[9] != 0 ? 144 : 110;
+  for (uint j = 0; j < 8; j++) {
+    if (tab[p[3] + idx[p[2] + j]] == 0xffffffffu) {
+      if (t.x == 0 && t.y == 0) halt[0] = p[6] + 1;
+      return;
+    }
+  }
+  const device uint *cs[22] = QW_POOLS;
+  float w8[8];
+  if (p[7] != 0) {
+    bool in = t.x < 8;
+    float v = in ? wt[t.x] : -INFINITY;
+    float m = simd_max(v);
+    float ex = in ? exp(v - m) : 0.0f;
+    float sum = simd_sum(ex);
+    for (uint j = 0; j < 8; j++) w8[j] = exp(wt[j] - m) / sum;
+  } else {
+    for (uint j = 0; j < 8; j++) w8[j] = wt[j];
+  }
+  float acc = 0;
+  for (uint j = 0; j < 8; j++) {
+    uint slot = tab[p[3] + idx[p[2] + j]];
+    const device uchar *d = (const device uchar *)(cs[slot / p[4]] + (slot % p[4]) * p[5]) + p[8] + t.y * nb * bs;
+    const device float *y = ff + j * I;
+    float part = 0;
+    for (uint b = 0; b < nb; b++) {
+      uint at = b * 256 + t.x * 8;
+      float4 y0 = ld4(y + at), y1 = ld4(y + at + 4);
+      float4 v0, v1;
+      float sc, mn;
+      if (p[9] != 0) kq4(d + b * bs, t.x, v0, v1, sc, mn);
+      else kq3(d + b * bs, t.x, v0, v1, sc, mn);
+      part += sc * (dot(v0, y0) + dot(v1, y1)) - mn * (sum4(y0) + sum4(y1));
+    }
+    acc += w8[j] * part;
+  }
+  acc = simd_sum(acc);
+  if (t.x == 0) out[t.y] = h[t.y] + acc;
+}
+// qwxdeqh on these rows: a thread 8 weights, to half. p as qwxdeqh's
+// (p[6] the group's first expert, p[7] the first matrix, p[8] their
+// count), p[9] the down rows' kind, p[10] the bytes of a gate matrix.
+kernel void qwxdeqk(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *tabl [[buffer(23)]],
+                    device half *out [[buffer(24)]], constant uint *p [[buffer(30)]],
+                    uint g [[thread_position_in_grid]]) {
+  uint I = p[0], H = p[1], gw = I * H / 8;
+  uint nm = p[8], e = p[6] + g / (nm * gw), rr = g % (nm * gw);
+  uint mtx = p[7] + rr / gw, lw = rr % gw;
+  if (tabl[p[5] + e] == 0) return;
+  uint slot = tab[p[2] + e];
+  if (slot == 0xffffffffu) return;
+  const device uint *cs[22] = QW_POOLS;
+  const device uchar *base = (const device uchar *)(cs[slot / p[3]] + (slot % p[3]) * p[4]);
+  uint K = mtx == 2 ? I : H;
+  uint row = lw / (K / 8), un = lw % (K / 8), b = un / 32, l = un % 32;
+  float4 v0, v1;
+  float sc, mn;
+  if (mtx < 2) {
+    kq2(base + mtx * p[10] + (row * (K / 256) + b) * 84, l, v0, v1, sc, mn);
+  } else if (p[9] != 0) {
+    kq4(base + 2 * p[10] + (row * (K / 256) + b) * 144, l, v0, v1, sc, mn);
+  } else {
+    kq3(base + 2 * p[10] + (row * (K / 256) + b) * 110, l, v0, v1, sc, mn);
+  }
+  device packed_half4 *o = (device packed_half4 *)(out + g * 8);
+  o[0] = packed_half4(half4(v0 * sc - mn));
+  o[1] = packed_half4(half4(v1 * sc - mn));
+}

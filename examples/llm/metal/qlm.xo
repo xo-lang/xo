@@ -37,7 +37,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
     all.push(slots - 1 - i)
   }
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1")?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1", Int.parse(os.env.get("XO_QWEN_MAPMAX") ?? "") ?? 0, os.env.get("XO_QWEN_GGUF") ?? "")?
   if ((os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" || m.mapx) && m.slots == m.layers.len() * m.experts {
     let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
     if !ok {
@@ -50,6 +50,12 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
   m.xgset = Int.parse(os.env.get("XO_QWEN_XGRP") ?? "") ?? 0
   m.xhalf = (os.env.get("XO_QWEN_XHALF") ?? "1") != "0"
+  if m.kq && (os.env.get("XO_QWEN_EXACT").is_some() || !m.fold || (os.env.get("XO_QWEN_HMLP") ?? "1") == "0") {
+    return Err("K-quant experts (XO_QWEN_GGUF) have the default mode's kernels only: without XO_QWEN_EXACT, XO_QWEN_FOLD=0 or XO_QWEN_HMLP=0")
+  }
+  if m.xbits == 2 && os.env.get("XO_QWEN_EXACT").is_some() {
+    return Err("2 bit experts have no exact kernels: without XO_QWEN_EXACT")
+  }
   // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold)
   // (6,144 positions a batch unless asked: at 8,192 the batch's buffers put
   // a 12,008 token prompt over mlx-lm's memory, q201)

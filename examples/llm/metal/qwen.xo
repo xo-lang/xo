@@ -33,6 +33,12 @@ struct QwKernels {
   qperm: Int
   gsoftmax: Int
   embb: Int
+  xmlpk: Int
+  xdownk: Int
+  xdeqk: Int
+  xmlpn2: Int
+  xdown2: Int
+  xdeqh2: Int
   xmmh2: Int
   xacthg2: Int
   xscatterh: Int
@@ -132,6 +138,10 @@ struct QwLayer {
   // up's, down's; each expert after expert): the file and the byte
   // there. An expert is read into the pool when picked (Qw.expert).
   xfile: List[Int]
+  // the bytes of an expert's parts in the files (nine for MLX weights,
+  // three for K-quants), and the down rows' kind there (0 Q3_K, 1 Q4_K)
+  xz: List[Int]
+  xdt: Int
   // mapx: the layer's nine expert tensors mapped, then the first again to 22
   xpool: List[Int]
   xoff: List[Int]
@@ -181,6 +191,12 @@ struct Qw {
   // the routers' weights are 8 bits each (the config's quantization
   // entry for model.layers.0.mlp.gate), not 4
   gate8: Bool
+  // the experts are K-quant rows from a GGUF (XO_QWEN_GGUF); kzg the
+  // bytes of an expert's gate matrix there
+  kq: Bool
+  kzg: Int
+  // the experts' weights are 4 bit codes, or 2 (the default mode's kernels)
+  xbits: Int
   ks: QwKernels
   emb: QP
   norm: Int
@@ -456,8 +472,11 @@ fn qw_unpack_group(experts: Int, inter: Int, h: Int, pool_mb: Int) -> Int {
   g
 }
 
-fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool, batch: Int, keep: Bool) -> Qw ! Str {
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool, batch: Int, keep: Bool, mapmax: Int, kqdir: Str) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
+  let xbits = qw_xbits(fs, dir)
+  // (the experts' packed words a value: 8 codes of 4 bits, 16 of 2)
+  let xw8 = if xbits == 2 { 16 } else { 8 }
   var dq: List[Int] = []
   var mirrored: List[Int] = []
   for _i in 0..(if kslots < 1 { 1 } else { kslots }) {
@@ -487,7 +506,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   let cap0 = if h16 && hd == 128 && heads / kvh <= 32 && max_pos > 256 { 256 } else { max_pos }
   // (mapx: a pool for every expert is not made: the kernels read the
   // experts where the model's files are mapped, up to 24 GB of them)
-  let mapx = mapx0 && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / 2 <= 24000000000
+  // (XO_QWEN_MAPMAX: the GB of experts read mapped, 24 unless set: the
+  // 235B's at 2 bits are 53)
+  let mapx = mapx0 && kqdir == "" && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / (xw8 / 4) <= (if mapmax > 0 { mapmax } else { 24 }) * 1000000000
   let xgrp = qw_unpack_group(experts, inter, h, pool_mb)
   let vocab = Int(num(c, "vocab_size")?)
   if h % 64 != 0 || inter % 64 != 0 || hd % 8 != 0 || heads % kvh != 0 {
@@ -496,7 +517,24 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   if top_k != 8 {
     return Err("config.json: the experts' kernels take 8 picks, not ${top_k}")
   }
-  let (files, paths, starts) = qw_files(fs, dir)?
+  let (files, paths0, starts) = qw_files(fs, dir)?
+  // (XO_QWEN_GGUF: the experts from a GGUF's K-quant tensors, where
+  // gguf_index.py's xo-experts.json says they are; the rest from dir)
+  var paths = paths0
+  var kqi: List[List[Int]] = []
+  if kqdir != "" {
+    let (names, rows) = qw_kq_index(fs, kqdir)?
+    for nm in names {
+      paths.push("${kqdir}/${nm}")
+    }
+    kqi = rows
+    if kqi.len() != n {
+      return Err("${kqdir}/xo-experts.json: ${kqi.len()} layers, the model has ${n}")
+    }
+  }
+  let kq = kqdir != ""
+  // (a Q2_K gate or up matrix of an expert, in bytes; its down matrix as Q3_K or Q4_K)
+  let kzg = inter * (h / 256) * 84
   var l = XLoader{fs: fs, files: files, keep: [], bytes: 0}
   let src = gemma_src(fast, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", [])
   let ks = QwKernels{
@@ -519,6 +557,12 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     qperm: mk_kernel(src, "qperm")?,
     gsoftmax: mk_kernel(src, "gsoftmax")?,
     embb: mk_kernel(src, "qwembb")?,
+    xmlpk: mk_kernel(src, "qwxmlpk")?,
+    xdownk: mk_kernel(src, "qwxdownk")?,
+    xdeqk: mk_kernel(src, "qwxdeqk")?,
+    xmlpn2: mk_kernel(src, "qwxmlp8n2")?,
+    xdown2: mk_kernel(src, "qwxdown82")?,
+    xdeqh2: mk_kernel(src, "qwxdeqh2")?,
     xmmh2: mk_kernel(src, "qwxmmh2")?,
     xacthg2: mk_kernel(src, "qwxacthg2")?,
     xscatterh: mk_kernel(src, "qwxscatterh")?,
@@ -596,10 +640,26 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     let p = "model.layers.${i}."
     var xfile: List[Int] = []
     var xoff: List[Int] = []
-    for (nm, dt) in [("gate_proj.weight", "U32"), ("up_proj.weight", "U32"), ("down_proj.weight", "U32"), ("gate_proj.scales", "BF16"), ("gate_proj.biases", "BF16"), ("up_proj.scales", "BF16"), ("up_proj.biases", "BF16"), ("down_proj.scales", "BF16"), ("down_proj.biases", "BF16")] {
-      let (fi, fo) = qw_where(files, starts, p + "mlp.switch_mlp." + nm, dt)?
-      xfile.push(fi)
-      xoff.push(fo)
+    var xz: List[Int] = []
+    var xdt = 0
+    if kq {
+      let row = kqi[i]
+      if row[2] != 10 || row[5] != 10 || (row[8] != 11 && row[8] != 12) {
+        return Err("layer ${i}: the GGUF's experts are kinds ${row[2]}, ${row[5]}, ${row[8]}; the kernels take Q2_K, Q2_K and Q3_K or Q4_K")
+      }
+      xdt = if row[8] == 12 { 1 } else { 0 }
+      for q in 0..3 {
+        xfile.push(paths0.len() + row[q * 3])
+        xoff.push(row[q * 3 + 1])
+      }
+      xz = [kzg, kzg, h * (inter / 256) * (if xdt == 1 { 144 } else { 110 })]
+    } else {
+      for (nm, dt) in [("gate_proj.weight", "U32"), ("up_proj.weight", "U32"), ("down_proj.weight", "U32"), ("gate_proj.scales", "BF16"), ("gate_proj.biases", "BF16"), ("up_proj.scales", "BF16"), ("up_proj.biases", "BF16"), ("down_proj.scales", "BF16"), ("down_proj.biases", "BF16")] {
+        let (fi, fo) = qw_where(files, starts, p + "mlp.switch_mlp." + nm, dt)?
+        xfile.push(fi)
+        xoff.push(fo)
+      }
+      xz = [inter * (h / xw8) * 4, inter * (h / xw8) * 4, h * (inter / xw8) * 4, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, h * (inter / 64) * 2, h * (inter / 64) * 2]
     }
     var xpool: List[Int] = []
     if mapx {
@@ -637,6 +697,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
       kn: l.buf(p + "self_attn.k_norm.weight", "BF16")?,
       gate: l.qp(p + "mlp.gate")?,
       xfile: xfile,
+      xz: xz,
+      xdt: xdt,
       xpool: xpool,
       xoff: xoff,
       kreal: kreal,
@@ -650,10 +712,14 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     })
   }
   // the pool: a slot is an expert's nine parts end to end
-  let xsize = [inter * (h / 8) * 4, inter * (h / 8) * 4, h * (inter / 8) * 4, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, h * (inter / 64) * 2, h * (inter / 64) * 2]
+  let xsize = [inter * (h / xw8) * 4, inter * (h / xw8) * 4, h * (inter / xw8) * 4, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, h * (inter / 64) * 2, h * (inter / 64) * 2]
   var xbytes = 0
   for z in xsize {
     xbytes = xbytes + z
+  }
+  if kq {
+    // (a slot holds the largest layer's expert: Q4_K down rows)
+    xbytes = 2 * kzg + h * (inter / 256) * 144
   }
   let all = n * experts
   var slots = if pool_mb > 0 { pool_mb * 1048576 / xbytes } else { all }
@@ -757,6 +823,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     eps: num(c, "rms_norm_eps")?,
     theta: num(c, "rope_theta")?,
     gate8: gate8,
+    kq: kq,
+    kzg: kzg,
+    xbits: xbits,
     ks: ks,
     emb: l.qp("model.embed_tokens")?,
     norm: l.buf("model.norm.weight", "BF16")?,
@@ -957,7 +1026,7 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
   let ly = m.layers[li]
   let pb = m.pools[slot / m.per]
   var at = (slot % m.per) * m.xbytes
-  for (k, z) in m.xsize.indexed() {
+  for (k, z) in ly.xz.indexed() {
     mg.xg_fread_add(pb, at, m.paths[ly.xfile[k]], ly.xoff[k] + e * z, z)
     at = at + z
   }
@@ -1131,6 +1200,77 @@ const Q_SEG = 512
 const Q_KEYS = 256
 
 // Whether config.json gives the first layer's router 8 bits.
+// The bits of the experts' weights: 4, or 2 where config.json says so for
+// the first layer's gate_proj (pack2.py's models: task #934).
+fn qw_xbits(fs: Fs, dir: Str) -> Int {
+  let text = fs.read_text("${dir}/config.json").ok() ?? ""
+  match json.parse_value(text) {
+    Ok(c) => match c.get("quantization") {
+      Some(q) => match q.get("model.layers.0.mlp.switch_mlp.gate_proj") {
+        Some(g) => match g.get("bits") {
+          Some(json.Value.Int(n)) => if n == 2 { 2 } else { 4 }
+          _ => 4
+        }
+        None => 4
+      }
+      None => 4
+    }
+    Err(_e) => 4
+  }
+}
+
+// gguf_index.py's xo-experts.json: the GGUF files' names, and a layer's
+// nine numbers (file, byte offset and kind of its gate, up and down
+// expert tensors).
+fn qw_kq_index(fs: Fs, gdir: Str) -> (List[Str], List[List[Int]]) ! Str {
+  let text = fs.read_text("${gdir}/xo-experts.json").ok() ?? return Err("${gdir}/xo-experts.json: not read (gguf_index.py writes it)")
+  let v = json.parse_value(text) ?? e => return Err("${gdir}/xo-experts.json: ${e}")
+  var names: List[Str] = []
+  var rows: List[List[Int]] = []
+  match v.get("files") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match it {
+          json.Value.Str(s) => names.push(s)
+          _ => return Err("xo-experts.json: a file name that is not text")
+        }
+      }
+    }
+    _ => return Err("xo-experts.json: no files")
+  }
+  match v.get("layers") {
+    Some(json.Value.List(items)) => {
+      for layer in items {
+        var row: List[Int] = []
+        match layer {
+          json.Value.List(parts) => {
+            for part in parts {
+              match part {
+                json.Value.List(three) => {
+                  for x in three {
+                    match x {
+                      json.Value.Int(k) => row.push(k)
+                      _ => return Err("xo-experts.json: a number expected")
+                    }
+                  }
+                }
+                _ => return Err("xo-experts.json: a tensor's three numbers expected")
+              }
+            }
+          }
+          _ => return Err("xo-experts.json: a layer's list expected")
+        }
+        if row.len() != 9 {
+          return Err("xo-experts.json: a layer with ${row.len()} numbers, not 9")
+        }
+        rows.push(row)
+      }
+    }
+    _ => return Err("xo-experts.json: no layers")
+  }
+  Ok((names, rows))
+}
+
 fn qw_gate8(fs: Fs, dir: Str) -> Bool {
   let text = fs.read_text("${dir}/config.json").ok() ?? ""
   match json.parse_value(text) {
@@ -1600,12 +1740,13 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         // the experts a group in the same room. An activation a group ran
         // over every pick's rows each time, q203.)
         let ih = m.inter * h
+        let xw8 = if m.xbits == 2 { 16 } else { 8 }
         let dq3 = [u(m.inter), u(h), u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(m.experts)]
         var e0 = 0
         while e0 < m.experts {
           let ge = if m.experts - e0 < m.xgrp { m.experts - e0 } else { m.xgrp }
           let pe = [u(m.experts), u(2 * ih)]
-          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * 2 * (ih / 8), dq3 + [u(e0), u(0), u(2)])
+          run_plain(if m.kq { ks.xdeqk } else { if m.xbits == 2 { ks.xdeqh2 } else { if hx { ks.xdeqh } else { ks.xdeq } } }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * 2 * (ih / xw8), dq3 + [u(e0), u(0), u(2), u(ly.xdt), u(m.kzg)])
           let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
           let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)]))
           e0 = e0 + ge
@@ -1619,7 +1760,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         while e0 < m.experts {
           let ge = if m.experts - e0 < 2 * m.xgrp { m.experts - e0 } else { 2 * m.xgrp }
           let pe = [u(m.experts), u(ih)]
-          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * (ih / 8), dq3 + [u(e0), u(2), u(1)])
+          run_plain(if m.kq { ks.xdeqk } else { if m.xbits == 2 { ks.xdeqh2 } else { if hx { ks.xdeqh } else { ks.xdeq } } }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * (ih / xw8), dq3 + [u(e0), u(2), u(1), u(ly.xdt), u(m.kzg)])
           let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
           e0 = e0 + ge
         }
@@ -1798,11 +1939,11 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       }
       let xp = [u(m.inter), u(h), at, u(li * m.experts), u(m.xper), u(m.xbytes / 4)]
       if fold {
-        run(ks.xmlpn, m.xbufs(li) + [m.tab, m.sel_i, m.h, m.ff, m.miss, ly.n2], m.top_k * m.inter, xp + [eps])
+        run(if m.kq { ks.xmlpk } else { if m.xbits == 2 { ks.xmlpn2 } else { ks.xmlpn } }, m.xbufs(li) + [m.tab, m.sel_i, m.h, m.ff, m.miss, ly.n2], m.top_k * m.inter, xp + [eps, u(m.kzg)])
       } else {
         run(ks.xmlp, m.xbufs(li) + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
       }
-      run(ks.xdown, m.xbufs(li) + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(li), u(if m.soft { 0 } else { 1 })])
+      run(if m.kq { ks.xdownk } else { if m.xbits == 2 { ks.xdown2 } else { ks.xdown } }, m.xbufs(li) + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(li), u(if m.soft { 0 } else { 1 }), u(2 * m.kzg), u(ly.xdt)])
     }
     if to == nl {
       m.norm1(m.x, m.norm, m.xn)
@@ -2000,7 +2141,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1")?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1", Int.parse(os.env.get("XO_QWEN_MAPMAX") ?? "") ?? 0, os.env.get("XO_QWEN_GGUF") ?? "")?
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0
@@ -2052,6 +2193,12 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
   m.xgset = Int.parse(os.env.get("XO_QWEN_XGRP") ?? "") ?? 0
   m.xhalf = (os.env.get("XO_QWEN_XHALF") ?? "1") != "0"
+  if m.kq && (os.env.get("XO_QWEN_EXACT").is_some() || !m.fold || (os.env.get("XO_QWEN_HMLP") ?? "1") == "0") {
+    return Err("K-quant experts (XO_QWEN_GGUF) have the default mode's kernels only: without XO_QWEN_EXACT, XO_QWEN_FOLD=0 or XO_QWEN_HMLP=0")
+  }
+  if m.xbits == 2 && os.env.get("XO_QWEN_EXACT").is_some() {
+    return Err("2 bit experts have no exact kernels: without XO_QWEN_EXACT")
+  }
   if os.env.get("XO_QWEN_PRE").is_some() {
     // (a probe: the buffers made at load)
     let _k = m.kv_room(m.lim, 0)
@@ -2143,6 +2290,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   var agree = 0
   var judged = 0
+  var nll = 0.0
   // XO_QWEN_STAT=1: which experts the generated tokens pick, a layer:
   // what a run touches of the experts' weights
   let stat = os.env.get("XO_QWEN_STAT").is_some()
@@ -2243,6 +2391,21 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       if tok == forced[out.len()] {
         agree = agree + 1
       }
+      // (the forced token's log probability under this step's logits:
+      // the run's perplexity of the forced text, a measure that does not
+      // lean to the model the text came from when the text is no model's)
+      let lg = mg.xg_read(m.logits).view[Float32]()
+      var ltop = Float(lg[0])
+      for i in 1..m.vocab {
+        if Float(lg[i]) > ltop {
+          ltop = Float(lg[i])
+        }
+      }
+      var lsum = 0.0
+      for i in 0..m.vocab {
+        lsum = lsum + (Float(lg[i]) - ltop).exp()
+      }
+      nll = nll + ltop + lsum.log() - Float(lg[forced[out.len()]])
       tok = forced[out.len()]
     }
     if first_us == 0 {
@@ -2298,7 +2461,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("soft picks: ${m.swapped} of ${made * m.layers.len() * m.top_k} were the pool's next best (read in behind the tokens after; ${m.join_us / (if made > 0 { made } else { 1 })} us a token waited on reads, ${m.busy} tokens found reads still going); of the true picks' weight ${if m.lack_n > 0 { m.lack * 100.0 / Float(m.lack_n) } else { 0.0 }:.2f}% was lacking after the layers read in at once (${Float(m.soft_halts) / Float(if made > 0 { made } else { 1 }):.1f} a token, over ${m.soft_max:.2f})")
   }
   if judged > 0 {
-    os.stdio.println("forced: ${agree} of ${judged} picks agree")
+    os.stdio.println("forced: ${agree} of ${judged} picks agree; perplexity ${(nll / Float(judged)).exp():.3f} (mean loss ${nll / Float(judged):.4f})")
   }
   // XO_QWEN_HEAT_SAVE=FILE: every expert place's picks, this run's added
   // to the heat file's it started from

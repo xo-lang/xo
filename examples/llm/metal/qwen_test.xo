@@ -1,3 +1,5 @@
+use c "xometal.h" link "libxometal.dylib" as mg
+
 // The batch's buffers by the pool (task #927, q177): Qwen3-235B-A22B's
 // (128 experts of 1,536 by 4,096, 8 a token) beside a pool smaller than
 // the model stay under 2.5 GB for the experts' part; sized as for a
@@ -28,4 +30,257 @@ test "the 235B's experts are unpacked 16 at a time beside a pool, the 30B's all 
 test "the 235B's batch buffers beside a pool stay under 2.5 GB" {
   expect(xbatch_bytes(128, 1536, 4096, 8, 60000) <= 2500000000) == true
   expect(xbatch_bytes(128, 768, 2048, 8, 0) <= 4000000000) == true
+}
+
+// The K-quant kernels (task #936: a GGUF's Q2_K, Q3_K and Q4_K expert
+// rows). A slot of made-up blocks is unpacked on the GPU (qwxdeqk) and
+// each value is compared with llama.cpp's dequantizing formulas written
+// a weight at a time below; then the step's kernels (qwxmlpk, qwxdownk)
+// against dots of those values.
+
+// A half's bits as a number.
+fn kq_half(bits: Int) -> Float {
+  let e = (bits / 1024) % 32
+  let m = bits % 1024
+  var v = if e == 0 { Float(m) / 1024.0 } else { 1.0 + Float(m) / 1024.0 }
+  var k = if e == 0 { 0 - 14 } else { e - 15 }
+  while k > 0 {
+    v = v * 2.0
+    k = k - 1
+  }
+  while k < 0 {
+    v = v / 2.0
+    k = k + 1
+  }
+  if bits >= 32768 { 0.0 - v } else { v }
+}
+
+// Weight n of a block's 256 (b from at), by kind: 0 Q2_K, 1 Q3_K, 2 Q4_K.
+fn kq_ref(b: List[Int], at: Int, kind: Int, n: Int) -> Float {
+  if kind == 2 {
+    let c = n / 64
+    let hf = (n % 64) / 32
+    let byte = b[at + 16 + 32 * c + n % 32]
+    let v = if hf == 1 { byte / 16 } else { byte % 16 }
+    let sb = 2 * c + hf
+    let s = at + 4
+    var s6 = 0
+    var m6 = 0
+    if sb < 4 {
+      s6 = b[s + sb] % 64
+      m6 = b[s + sb + 4] % 64
+    } else {
+      s6 = b[s + sb + 4] % 16 + (b[s + sb - 4] / 64) * 16
+      m6 = b[s + sb + 4] / 16 + (b[s + sb] / 64) * 16
+    }
+    return kq_half(b[at] + b[at + 1] * 256) * Float(s6) * Float(v) - kq_half(b[at + 2] + b[at + 3] * 256) * Float(m6)
+  }
+  let j = n / 128
+  let jj = (n % 128) / 32
+  let l32 = n % 32
+  let is = j * 8 + jj * 2 + (if l32 >= 16 { 1 } else { 0 })
+  var shift = 1
+  for _i in 0..jj {
+    shift = shift * 4
+  }
+  if kind == 0 {
+    let v = (b[at + 16 + 32 * j + l32] / shift) % 4
+    let s = b[at + is]
+    return kq_half(b[at + 80] + b[at + 81] * 256) * Float(s % 16) * Float(v) - kq_half(b[at + 82] + b[at + 83] * 256) * Float(s / 16)
+  }
+  var bit = 1
+  for _i in 0..(j * 4 + jj) {
+    bit = bit * 2
+  }
+  let high = (b[at + l32] / bit) % 2
+  let v = (b[at + 32 + 32 * j + l32] / shift) % 4 - (if high == 1 { 0 } else { 4 })
+  let low = if is < 8 { b[at + 96 + is] % 16 } else { b[at + 96 + is - 8] / 16 }
+  var sh2 = 1
+  for _i in 0..(is / 4) {
+    sh2 = sh2 * 4
+  }
+  let hi2 = (b[at + 96 + 8 + is % 4] / sh2) % 4
+  kq_half(b[at + 108] + b[at + 109] * 256) * Float(low + hi2 * 16 - 32) * Float(v)
+}
+
+// A slot's bytes for inter = hidden = 256: 256 gate rows and 256 up rows
+// of one Q2_K block, 256 down rows of one Q3_K (kind 0) or Q4_K (1)
+// block; every byte from a generator, the blocks' scales d and dmin
+// set to halves near 0.01.
+fn kq_slot(down: Int) -> List[Int] {
+  var b: List[Int] = []
+  var r = 12345
+  let dbs = if down == 1 { 144 } else { 110 }
+  let total = 2 * 256 * 84 + 256 * dbs
+  for _i in 0..total {
+    r = (r * 1103515245 + 12345) % 2147483648
+    b.push((r / 65536) % 256)
+  }
+  // (0x2140 to 0x217f: 0.0098 to 0.0117)
+  for row in 0..512 {
+    let at = row * 84
+    b[at + 80] = 64 + b[at + 80] % 64
+    b[at + 81] = 33
+    b[at + 82] = 64 + b[at + 82] % 64
+    b[at + 83] = 33
+  }
+  for row in 0..256 {
+    let at = 2 * 256 * 84 + row * dbs
+    if down == 1 {
+      b[at] = 64 + b[at] % 64
+      b[at + 1] = 33
+      b[at + 2] = 64 + b[at + 2] % 64
+      b[at + 3] = 33
+    } else {
+      b[at + 108] = 64 + b[at + 108] % 64
+      b[at + 109] = 33
+    }
+  }
+  b
+}
+
+fn kq_bytes(b: List[Int]) -> Bytes {
+  var bb = BytesBuilder.with_capacity(b.len())
+  for v in b {
+    bb.write_le(v, 1)
+  }
+  bb.freeze()
+}
+
+fn kq_u32s(vs: List[Int]) -> Bytes {
+  var bb = BytesBuilder.with_capacity(vs.len() * 4)
+  for v in vs {
+    bb.write_le(v, 4)
+  }
+  bb.freeze()
+}
+
+fn kq_near(got: Float, want: Float, tol: Float) -> Bool {
+  let d = if got > want { got - want } else { want - got }
+  let w = if want < 0.0 { 0.0 - want } else { want }
+  d <= tol * w + tol
+}
+
+test "the K-quant kernels give llama.cpp's values: unpacked, and in the step's gate, up and down" {
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", [])
+  var ks: List[Int] = []
+  for name in ["qwxdeqk", "qwxmlpk", "qwxdownk"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => expect(e) == ""
+    }
+  }
+  if ks.len() != 3 {
+    return
+  }
+  let kdeq = ks[0]
+  let kmlp = ks[1]
+  let kdown = ks[2]
+  let zg = 256 * 84
+  for down in [0, 1] {
+    let dbs = if down == 1 { 144 } else { 110 }
+    let slot = kq_slot(down)
+    // (a pool of one slot, sized as the largest kind's)
+    let words = (2 * zg + 256 * 144) / 4
+    let pool = mg.xg_alloc(words * 4)
+    mg.xg_write_at(pool, 0, kq_bytes(slot))
+    var p22: List[Int] = []
+    for _i in 0..22 {
+      p22.push(pool)
+    }
+    let tab = mg.xg_alloc(64)
+    mg.xg_write_at(tab, 0, kq_u32s([0]))
+    let tabl = mg.xg_alloc(64)
+    mg.xg_write_at(tabl, 0, kq_u32s([0, 1]))
+    let out = mg.xg_alloc(3 * 65536 * 2)
+    mg.xg_begin()
+    run_plain(kdeq, p22 + [tab, tabl, out], 3 * 65536 / 8, [u(256), u(256), u(0), u(1), u(words), u(1), u(0), u(0), u(3), u(down), u(zg)])
+    expect(mg.xg_commit() >= 0) == true
+    let hv = mg.xg_read_at(out, 0, 3 * 65536 * 2).view[UInt16]()
+    var bad = 0
+    var want: List[Float] = []
+    for mtx in 0..3 {
+      for row in 0..256 {
+        let kind = if mtx < 2 { 0 } else { 1 + down }
+        let at = if mtx < 2 { mtx * zg + row * 84 } else { 2 * zg + row * dbs }
+        for n in 0..256 {
+          let w = kq_ref(slot, at, kind, n)
+          want.push(w)
+          if !kq_near(kq_half(Int(hv[mtx * 65536 + row * 256 + n])), w, 0.002) {
+            bad = bad + 1
+          }
+        }
+      }
+    }
+    expect(bad) == 0
+    // the step: x and the norm's weights (all 1), 8 picks of the one expert
+    var xs: List[Float] = []
+    var xb = BytesBuilder.with_capacity(1024)
+    var ss = 0.0
+    for i in 0..256 {
+      let v = Float((i * 37) % 19 - 9) / 8.0
+      xs.push(v)
+      xb.write_le(Int(Float32(v).to_bits()), 4)
+      ss = ss + v * v
+    }
+    let x = mg.xg_alloc(1024)
+    mg.xg_write_at(x, 0, xb.freeze())
+    var nb = BytesBuilder.with_capacity(512)
+    for _i in 0..256 {
+      nb.write_le(16256, 2)
+    }
+    let nw = mg.xg_alloc(512)
+    mg.xg_write_at(nw, 0, nb.freeze())
+    let idx = mg.xg_alloc(64)
+    mg.xg_write_at(idx, 0, kq_u32s([0, 0, 0, 0, 0, 0, 0, 0]))
+    let ff = mg.xg_alloc(8 * 256 * 4)
+    let halt = mg.xg_alloc(64)
+    mg.xg_write_at(halt, 0, kq_u32s([0]))
+    var wb = BytesBuilder.with_capacity(32)
+    for _j in 0..8 {
+      wb.write_le(Int(Float32(0.125).to_bits()), 4)
+    }
+    let wt = mg.xg_alloc(64)
+    mg.xg_write_at(wt, 0, wb.freeze())
+    let res = mg.xg_alloc(1024)
+    mg.xg_begin()
+    run(kmlp, p22 + [tab, idx, x, ff, halt, nw], 8 * 256, [u(256), u(256), u(0), u(0), u(1), u(words), fbits(0.000001), u(zg)])
+    run(kdown, p22 + [tab, idx, ff, wt, x, res, halt], 256, [u(256), u(256), u(0), u(0), u(1), u(words), u(0), u(0), u(2 * zg), u(down)])
+    expect(mg.xg_commit() >= 0) == true
+    let fv = mg.xg_read_at(ff, 0, 8 * 256 * 4).view[Float32]()
+    let rv = mg.xg_read_at(res, 0, 1024).view[Float32]()
+    let r = 1.0 / (ss / 256.0 + 0.000001).sqrt()
+    var ffw: List[Float] = []
+    var bad2 = 0
+    for row in 0..256 {
+      var a = 0.0
+      var c = 0.0
+      for n in 0..256 {
+        a = a + want[row * 256 + n] * xs[n]
+        c = c + want[65536 + row * 256 + n] * xs[n]
+      }
+      a = a * r
+      c = c * r
+      let f = a / (1.0 + (0.0 - a).exp()) * c
+      ffw.push(f)
+      if !kq_near(Float(fv[row]), f, 0.002) || !kq_near(Float(fv[7 * 256 + row]), f, 0.002) {
+        bad2 = bad2 + 1
+      }
+    }
+    expect(bad2) == 0
+    var bad3 = 0
+    for i in 0..256 {
+      var d = 0.0
+      for n in 0..256 {
+        d = d + want[2 * 65536 + i * 256 + n] * ffw[n]
+      }
+      if !kq_near(Float(rv[i]), xs[i] + d, 0.003) {
+        bad3 = bad3 + 1
+      }
+    }
+    expect(bad3) == 0
+    for b in [pool, tab, tabl, out, x, nw, idx, ff, halt, wt, res] {
+      mg.xg_free(b)
+    }
+  }
 }

@@ -1,0 +1,21 @@
+# bench/qwen-lowbit
+
+The scripts behind `bench/results/qwen3-lowbit-experts-2026-11-25.md`: low bit
+experts for the Qwen3 mixture of experts models that `examples/llm/metal` runs
+(tasks #934 and #936). They need Python 3 and numpy and work on model
+directories outside the repository.
+
+- `requant.py DIR BITS [HEAT KEEP [BITS2 KEEP2]]`: rewrites, in place, the
+  experts of an MLX 4 bit model (work on a clone) as 2 or 3 bit values held in
+  the 4 bit layout, so the unchanged engine scores them. `REQUANT_CLIP=1` fits a
+  range a group; `REQUANT_SLICE=1` takes the top bits; HEAT and KEEP leave the
+  most picked experts at 4 bits; `REQUANT_PART=I/N` splits the layers over N
+  processes.
+- `pack2.py SRC DST`: packs such a 2 bit copy as MLX packs 2 bit weights (the
+  engine reads it when `config.json` marks the experts 2 bit).
+- `gguf2mlx4.py GGUF_DIR MLX_DIR [check]`: decodes a GGUF's Q2_K, Q3_K and
+  Q4_K expert tensors and fits them into an MLX 4 bit clone (a floor for their
+  quality in the unchanged engine); `check` compares a few decoded experts with
+  the MLX model's own values.
+- `gguf_index.py GGUF_DIR`: writes `xo-experts.json`, where each layer's expert
+  tensors lie in the GGUF's files, which `XO_QWEN_GGUF=GGUF_DIR` reads.

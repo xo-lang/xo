@@ -49,3 +49,23 @@ the GPU for one token.
 
 Other `XO_MOE_*` and `XO_GEMMA_*` variables are probes used while
 measuring; their comments in the sources say what each does.
+
+## Settings (Qwen3 mixture of experts, qwen.xo)
+
+- `XO_QWEN_XMB`: the megabytes of a pool for the experts, read in by need
+  (a model larger than memory); without it the experts are read where the
+  model's files are mapped.
+- `XO_QWEN_GGUF=DIR`: the experts from a GGUF's K-quant tensors (gate and
+  up Q2_K, down Q3_K or Q4_K, as Unsloth's UD-Q2_K_XL holds them), the
+  rest from the MLX model. DIR holds the `.gguf` files and
+  `xo-experts.json`, which `bench/qwen-lowbit/gguf_index.py DIR` writes.
+- A model whose `config.json` marks the experts 2 bit
+  (`bench/qwen-lowbit/pack2.py`) is read by the 2 bit kernels.
+- `XO_QWEN_EXACT=1`: float32 arithmetic and cache (4 bit MLX experts only).
+- `XO_QWEN_SOFT=1`, `XO_QWEN_SOFT_MAX`: a pick not in the pool is stood in
+  for by the next best that is, while it is read in behind.
+- `XO_QWEN_FORCE=IDS`: the generated tokens are these; the run prints how
+  many it would have picked and the text's perplexity.
+
+Measurements: `bench/results/qwen3-moe-by-need-2026-11-24.md` and
+`bench/results/qwen3-lowbit-experts-2026-11-25.md`.
