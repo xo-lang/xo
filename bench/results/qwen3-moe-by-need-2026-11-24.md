@@ -201,7 +201,7 @@ The first read's time is the attention's: every position against every earlier o
 
 mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit (17.2 GB, Apache-2.0, model_type qwen3_moe), its files aligned as the others. Two things differ from Qwen3-30B-A3B's files: each layer's router (mlp.gate) is quantised to 8 bits, not 4 (the config's quantization entry; read as 4 bits the picks were noise), and the chat template writes tools as XML function blocks and calls as `<function=NAME><parameter=KEY>` (the model often leaves the opening `<tool_call>` out).
 
-- qwlin8 and qwlin8b for an 8 bit router: the first 40 picks after mlx-lm's chat prompt are mlx-lm's (40 of 40), at 166.8 tokens a second (mlx-lm 0.32.4 on the same prompt: 140.4).
+- qwlin8 and qwlin8b for an 8 bit router: the first 40 picks after mlx-lm's chat prompt are mlx-lm's (40 of 40), at 166.8 tokens a second (mlx-lm 0.32.2 on the same prompt: 140.4).
 - The server: ready 2.6 to 2.7 s after the process starts (the weights mapped, the 6,144 experts read into the pool); "What is the capital of France?" answered in 0.35 s; a 160 token Go function in 1.02 s.
 - A request the size of Claude Code's (q65's driver; 12,164 prompt tokens with this template's tools): 49.2 s for the first, a tool_use block (Bash, {"command": "ls -la /tmp/demo"}); 1.2 s with the tool's result sent back (12,164 of 12,222 tokens kept); 1.2 s for another question.
 
@@ -233,7 +233,7 @@ A slot is 0.197 MB a position on the 30B: 3 slots of 32,768 positions are 19 GB 
 
 ## mlx-lm's prompt speed on the same GPU, and two arms dropped (task #927, q80 to q82)
 
-Qwen3-Coder-30B-A3B, a repeated paragraph in a system turn, mlx-lm 0.32.4 against qwen.xo at 1f5006f2ee (q80):
+Qwen3-Coder-30B-A3B, a repeated paragraph in a system turn, mlx-lm 0.32.2 against qwen.xo at 1f5006f2ee (q80):
 
 | prompt tokens | mlx-lm | qwen.xo's run_many | the tokens after: mlx-lm, qwen.xo |
 |---|---|---|---|
@@ -260,7 +260,7 @@ What closed most of q80's gap is what gemma.xo's long prompts already did: Metal
 - The experts by matmul2d: the batch's picks sorted by expert on the GPU (qwxsort, qwxcount), their inputs gathered, the picked experts unpacked to float32 once a layer (qwxdeq, 2.4 GB of scratch on the 30B: where it is over 3 GB, as on the 235B, the batch keeps qwxmlpb and qwxdownb), a product for each expert's block (qwxmm), the results scattered back with the router's weights: 853 ms over 1,280 positions for 1,635 (q88).
 - 512 positions a batch (q89), against q80:
 
-| prompt tokens | before (32 a batch, a dot a row) | now | mlx-lm 0.32.4 |
+| prompt tokens | before (32 a batch, a dot a row) | now | mlx-lm 0.32.2 |
 |---|---|---|---|
 | 3,974 | 10.5 s | 3.2 s | |
 | 11,982 | 47.6 s | 11.9 s | 1.9 s |
@@ -270,7 +270,7 @@ The outputs are unchanged at every step (the same 20 tokens after each prompt, t
 
 ## The night of 2026-11-25: against mlx-lm on prompt read and long-context generation (task #927, q90 to q142)
 
-Qwen3-Coder-30B-A3B (mlx-community's 4 bit), this Mac, the same token ids to both, a new process each run, the files in the file cache (q142; mlx-lm 0.32.4, its default prefill of 2,048 tokens):
+Qwen3-Coder-30B-A3B (mlx-community's 4 bit), this Mac, the same token ids to both, a new process each run, the files in the file cache (q142; mlx-lm 0.32.2, its default prefill of 2,048 tokens):
 
 | | mlx-lm | qwen.xo |
 |---|---|---|
@@ -327,7 +327,7 @@ Qwen3-235B-A22B from a 48 GB pool, the default mode, a 2,008 token prompt (no ml
 
 A model whose experts all fit (up to 24 GB of them, no XO_QWEN_XMB) has no pool: the kernels read an expert's rows in the layer's nine tensors as the model's files hold them, mapped (Qw.mapx; the pool's 22 buffer places carry the nine, a slot size of 0 tells the kernels; XO_QWEN_MAP=0 for the pool). Nothing is copied at load and the experts' pages are the file cache's. The same tokens in both modes (the plain 30B f6dc58f9 exact and 6f8ba8f5 by default, the coder's 40 picks mlx-lm's, q171).
 
-Qwen3-Coder-30B-A3B against mlx-lm 0.32.4, a new process each run, the same token ids, the files in the file cache (q170 for mlx-lm and the streamed pool, q172 mapped):
+Qwen3-Coder-30B-A3B against mlx-lm 0.32.2, a new process each run, the same token ids, the files in the file cache (q170 for mlx-lm and the streamed pool, q172 mapped):
 
 | | mlx-lm | the pool, streamed | mapped |
 |---|---|---|---|
@@ -401,3 +401,7 @@ The cost is in the prompt read, 8 to 10% (the table's last column): about half o
 ### Note: mlx-lm on the 235B is untested
 
 The sections above have no mlx-lm row for Qwen3-235B-A22B, and an earlier wording said mlx-lm cannot hold it on this Mac. That was not measured. What is known: the 4 bit model's weights are 132 GB and the Mac has 96 GB, and stock mlx-lm keeps a model's weights in memory; whether it fails, or runs from swap and compressed memory at some rate, was never run here. The mlx-moe project (github.com/mu-hashmi/mlx-moe) loads a mixture of experts' experts by need on MLX, so MLX can be made to run such a model in less memory than its size; it was not measured here either.
+
+### Correction: the mlx-lm version
+
+The sections above named the reference "mlx-lm 0.32.4". The installed mlx-lm is 0.32.2 (`mlx_lm.__version__`), running on MLX 0.32.4 (`mlx.core.__version__`); the text now says 0.32.2. The measurements are unchanged.
