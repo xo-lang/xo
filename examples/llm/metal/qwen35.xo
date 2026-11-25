@@ -164,6 +164,11 @@ struct Q35 {
   // the next best expert the pool holds, 1 skipped and the others'
   // weights scaled to sum to 1, 2 skipped and the others' as they were
   miss_mode: Int
+  // a prompt's batch skips as the steps do (the server's, with soft picks):
+  // a lacked pick under the heavy share gets weight 0, one over it is read in
+  batch_skip: Bool
+  bskipped: Int
+  bread: Int
   // (skipping: a lacked pick alone over this share of the weight is waited for; 1.0 for none)
   heavy: Float
   k_softskip: Int
@@ -535,6 +540,9 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! 
     soft: false,
     soft_max: 0.3,
     miss_mode: 0,
+    batch_skip: false,
+    bskipped: 0,
+    bread: 0,
     heavy: 1.0,
     k_softskip: mk_kernel(src, "q35softskip")?,
     direct: false,
@@ -1355,12 +1363,37 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
         }
         m.direct = true
         let pv = mg.xg_read(b.bsel).view[UInt32]()
-        for k in 0..np {
-          m.xuse[li * m.experts + Int(pv[k])] = m.tick
-        }
-        for k in 0..np {
-          if m.expert(li, Int(pv[k])) < 0 {
-            return -1
+        if m.batch_skip {
+          let wv = mg.xg_read_at(b.bselw, 0, np * 4).view[Float32]()
+          var wb = BytesBuilder.with_capacity(np * 4)
+          for k in 0..np {
+            let place = li * m.experts + Int(pv[k])
+            var w = Float(wv[k])
+            if m.xslot[place] < 0 {
+              if w > m.heavy {
+                m.xuse[place] = m.tick
+                if m.expert(li, Int(pv[k])) < 0 {
+                  return -1
+                }
+                m.bread = m.bread + 1
+              } else {
+                w = 0.0
+                m.bskipped = m.bskipped + 1
+              }
+            } else {
+              m.xuse[place] = m.tick
+            }
+            wb.write_le(Int(Float32(w).to_bits()), 4)
+          }
+          mg.xg_write_at(b.bselw, 0, wb.freeze())
+        } else {
+          for k in 0..np {
+            m.xuse[li * m.experts + Int(pv[k])] = m.tick
+          }
+          for k in 0..np {
+            if m.expert(li, Int(pv[k])) < 0 {
+              return -1
+            }
           }
         }
         m.direct = false

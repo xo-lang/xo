@@ -8,6 +8,9 @@
 
 use c "xometal.h" link "libxometal.dylib" as mg
 
+// The tokens before a prompt's end that the states' copy is taken at.
+const Q35_BACK = 8
+
 struct Q35Run {
   m: Q35
   // the conversation's tokens so far, and whether its place is taken
@@ -64,9 +67,24 @@ fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
         return -1
       }
       r.m.soft = false
-      t = r.m.run_many(ids, start, n.chunk)
+      r.m.batch_skip = n.soft
+      // (the states' copy is of a position a few tokens before the
+      // prompt's end: the next turn's prompt shares the conversation up
+      // to this turn's reply header, which a chat template may end
+      // differently in history, as Qwen's drops the thinking block; the
+      // last tokens go a token at a time)
+      let back = if ids.len() > Q35_BACK { Q35_BACK } else { 0 }
+      let first = ids.len() - back
+      t = r.m.run_many(ids[0..first], start, n.chunk)
       if t >= 0 {
-        r.m.save_mark(start + ids.len())
+        r.m.save_mark(start + first)
+        r.m.soft = n.soft
+        for i in first..ids.len() {
+          t = r.m.step(ids[i], start + i)
+          if t < 0 {
+            break
+          }
+        }
       }
     } else {
       r.m.soft = n.soft
@@ -177,7 +195,12 @@ fn (n: Q35Lm) truncate(cache: Cache, k: Int) -> Cache {
     }
     let keep = r.held[0..k]
     if k > from {
-      if r.m.run_many(keep[from..k], from, n.chunk) < 0 {
+      // (as a batch, as a prompt's tokens before its last few are read:
+      // a conversation cut and read on is then the same arithmetic as
+      // the prompt read whole, and the same reply)
+      r.m.batch_skip = n.soft
+      let t = r.m.run_many(keep[from..k], from, n.chunk)
+      if t < 0 {
         r.held = []
         r.m.reset()
         r.m.mark = -1

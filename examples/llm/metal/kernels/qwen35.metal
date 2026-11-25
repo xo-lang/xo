@@ -579,7 +579,8 @@ kernel void q35xscatter(device const float *dd [[buffer(0)]], device const uint 
                         uint i [[thread_position_in_grid]]) {
   uint H = p[0], K = p[1], pp = i / H, g = i % H;
   float acc = 0;
-  for (uint j = 0; j < K; j++) acc += wt[pp * K + j] * dd[plc[pp * K + j] * H + g];
+  // (a pick of weight 0 is one the pool lacks, skipped: its row of dd is not read)
+  for (uint j = 0; j < K; j++) { float w = wt[pp * K + j]; if (w != 0.0f) acc += w * dd[plc[pp * K + j] * H + g]; }
   out[i] = h[i] + acc;
 }
 
