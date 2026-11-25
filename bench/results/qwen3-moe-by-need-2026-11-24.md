@@ -249,3 +249,21 @@ Dropped (both keep the outputs: the coder's 40 of 40 mlx-lm picks, the 30B's f6d
 - The dense products 8 positions a thread, a row's words loaded and unpacked once for the 8, the biases' group sums made once: qwlinb 627 ms for 310 over 320 positions at 4,000 (q82). Reading the weights is not what costs either.
 
 MLX's kernels for a batch (mlx/backend/metal/kernels/quantized.h, MIT) unpack a block of the weights into threadgroup memory and multiply blocks with Metal's SIMD group matrix operations; qwen.metal's multiply a nibble at a time in scalar and float4 code. That is the form to port next.
+
+## The batch by matmul2d (task #927, q83 to q89)
+
+What closed most of q80's gap is what gemma.xo's long prompts already did: MetalPerformancePrimitives' matmul2d (pmmf, pmmn) on batches of hundreds of positions. Qwen3-Coder-30B-A3B, the kernels' own GPU time over a prompt's last positions at about 4,000:
+
+- A block kernel of my own after MLX's steel form (64 by 64 tiles, a word unpacked a thread into threadgroup memory, 8 by 8 simdgroup fragments): 2,094 ms for qwlinb's 382 over 640 positions (q83). Dropped.
+- deq and pmmf for the dense products at 32 positions a batch: 371 ms for 382, and 348 in the relaxed mode (q84, q85): no gain. At 256 positions a batch: 151 ms over 1,280 positions where 32 a batch scales to 742 (q86). The primitive needs the batch.
+- The attention as two products a key head with gsoftmax between (qperm, pmmf, pmmn): with the dense products 530 ms over 1,280 positions where qwscoresb, qwexpb and qwattendb took 1,423 (q87).
+- The experts by matmul2d: the batch's picks sorted by expert on the GPU (qwxsort, qwxcount), their inputs gathered, the picked experts unpacked to float32 once a layer (qwxdeq, 2.4 GB of scratch on the 30B: where it is over 3 GB, as on the 235B, the batch keeps qwxmlpb and qwxdownb), a product for each expert's block (qwxmm), the results scattered back with the router's weights: 853 ms over 1,280 positions for 1,635 (q88).
+- 512 positions a batch (q89), against q80:
+
+| prompt tokens | before (32 a batch, a dot a row) | now | mlx-lm 0.32.4 |
+|---|---|---|---|
+| 3,974 | 10.5 s | 3.2 s | |
+| 11,982 | 47.6 s | 11.9 s | 1.9 s |
+| 15,986 | 75.6 s | 17.6 s | 2.8 s |
+
+The outputs are unchanged at every step (the same 20 tokens after each prompt, the coder's 40 of 40 mlx-lm picks, the 30B's f6dc58f9). The step's rate after a long prompt is unchanged (40.5 tokens a second at 16,000 keys; mlx-lm 130.1).

@@ -36,7 +36,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   for i in 0..slots {
     all.push(slots - 1 - i)
   }
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots)?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some())?
   if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
     if !m.preload() {
       return Err("preload: ${mg.xg_last_error()}")

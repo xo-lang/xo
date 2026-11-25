@@ -543,3 +543,100 @@ kernel void qwlin8b(device const uint *w [[buffer(0)]], device const ushort *s [
   float a = simd_sum(qdot8(w + row * words, s + row * grp, b + row * grp, x + pp * p[0], words, t.x));
   if (t.x == 0) out[t.y] = a;
 }
+
+// The experts for a batch by matmul2d (run_many where an expert's three
+// matrices unpacked for every expert of a layer fit a scratch buffer):
+// the batch's picks are put in expert order (qwxsort, qwxcount), each
+// pick's input gathered so (qwxgather), the picked experts' matrices
+// unpacked to float32 once (qwxdeq), and a product run for each
+// expert's block of picks (qwxmm), as mlx-lm sorts a batch's picks by
+// expert before its gathered product. qwxmlpb and qwxdownb, a dot a
+// (pick, row), were three quarters of a prompt's read once the dense
+// products and the attention went to matmul2d (q87).
+// ord[r]: the pick at sorted place r; plc[i]: pick i's place. p: N (picks)
+kernel void qwxsort(device const uint *sel [[buffer(0)]], device uint *ord [[buffer(1)]],
+                    device uint *plc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint i [[thread_position_in_grid]]) {
+  uint e = sel[i], r = 0;
+  for (uint o = 0; o < p[0]; o++) { uint eo = sel[o]; r += (eo < e || (eo == e && o < i)) ? 1 : 0; }
+  ord[r] = i;
+  plc[i] = r;
+}
+// tabl[e]: the first sorted place of expert e's picks; tabl[E + e]: how many. p: N, E
+kernel void qwxcount(device const uint *sel [[buffer(0)]], device uint *tabl [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+  uint c = 0, st = 0;
+  for (uint o = 0; o < p[0]; o++) { uint eo = sel[o]; c += eo == e ? 1 : 0; st += eo < e ? 1 : 0; }
+  tabl[e] = st;
+  tabl[p[1] + e] = c;
+}
+// xg[r] = x[the position of the pick at place r]. p: H
+kernel void qwxgather(device const float *x [[buffer(0)]], device const uint *ord [[buffer(1)]],
+                      device float *xg [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint i [[thread_position_in_grid]]) {
+  uint H = p[0];
+  xg[i] = x[(ord[i / H] / 8) * H + i % H];
+}
+// Every picked expert's gate, up and down unpacked to float32, an
+// expert after another (gate I by H, up I by H, down H by I), a thread a
+// word. p: I, H, the layer's first place in tab, per, a slot's words, E
+kernel void qwxdeq(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *tabl [[buffer(23)]],
+                   device float *out [[buffer(24)]], constant uint *p [[buffer(30)]],
+                   uint g [[thread_position_in_grid]]) {
+  uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
+  uint e = g / (3 * gw), r = g % (3 * gw);
+  if (tabl[p[5] + e] == 0) return;
+  uint slot = tab[p[2] + e];
+  if (slot == 0xffffffffu) return;
+  const device uint *cs[22] = QW_POOLS;
+  const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
+  const device ushort *sb = (const device ushort *)(base + 3 * gw);
+  uint mtx = r / gw, lw = r % gw;
+  float sc = bf(sb[(2 * mtx) * gg + lw / 8]), bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
+  uint v = base[r];
+  device packed_float4 *o = (device packed_float4 *)(out + g * 8);
+  o[0] = nib4(v) * sc + bi;
+  o[1] = nib4(v >> 16) * sc + bi;
+}
+// c[r][row] = W_e[row] . a[r] for the picks r of each expert e, by
+// matmul2d (gemma.metal's pmmf with an expert's block of a and c and its
+// matrix in w): a threadgroup a (tile of 64 rows, expert, tile of 32 of
+// its picks). Run 128 threads a group, rows / 64 by E * TP groups.
+// p: K, R, E, an expert's floats in w, the matrix's first float there, TP
+kernel void qwxmm(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
+                  device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                  constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
+  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  if (pt * 32 >= cnt) return;
+  uint st = tabl[e];
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
+#if XO_FAST
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, true);
+#else
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, false);
+#endif
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, pt * 32);
+  auto mB = B.slice(0, tg.x * 64);
+  auto mC = C.slice(tg.x * 64, pt * 32);
+  op.run(mA, mB, mC);
+}
+// ff = silu(gate) * up
+kernel void qwxact(device const float *gt [[buffer(0)]], device const float *up [[buffer(1)]],
+                   device float *ff [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint i [[thread_position_in_grid]]) {
+  float a = gt[i];
+  ff[i] = a / (1.0f + exp(-a)) * up[i];
+}
+// out[pp] = h[pp] + sum over its 8 picks of wt * dd[the pick's place]. p: H
+kernel void qwxscatter(device const float *dd [[buffer(0)]], device const uint *plc [[buffer(1)]],
+                       device const float *wt [[buffer(2)]], device const float *h [[buffer(3)]],
+                       device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                       uint i [[thread_position_in_grid]]) {
+  uint H = p[0], pp = i / H, g = i % H;
+  float acc = 0;
+  for (uint j = 0; j < 8; j++) acc += wt[pp * 8 + j] * dd[plc[pp * 8 + j] * H + g];
+  out[i] = h[i] + acc;
+}
