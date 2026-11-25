@@ -412,6 +412,27 @@ fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: 
 // head_dim floats a position a layer, twice: 0.2 MB a position on
 // Qwen3-30B-A3B, 0.39 on Qwen3-235B-A22B) and a pool of pool_mb
 // megabytes of experts (0: room for every expert).
+// The positions a batch (run_many) holds, and the experts of a layer
+// unpacked at a time for its products. From a pool smaller than the
+// model (pool_mb over 0) the batch's buffers share the memory the pool
+// was sized against: 2,048 positions and 1.3 GB of unpacked experts;
+// with every expert held, Q_CHUNK positions and 3 GB. Both sized for the
+// whole model's case, the 235B's batch buffers were 5 GB more beside a
+// 60 GB pool and its job ran the machine to 14 GB free (q177;
+// qwen_test.xo holds the sizes).
+fn qw_batch_positions(pool_mb: Int) -> Int {
+  if pool_mb > 0 { 2048 } else { Q_CHUNK }
+}
+
+fn qw_unpack_group(experts: Int, inter: Int, h: Int, pool_mb: Int) -> Int {
+  let cap = if pool_mb > 0 { 1300000000 } else { 3221225472 }
+  var g = experts
+  while g > 1 && g * 3 * inter * h * 4 > cap {
+    g = (g + 1) / 2
+  }
+  g
+}
+
 fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
   var dq: List[Int] = []
@@ -437,10 +458,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // (mapx: a pool for every expert is not made: the kernels read the
   // experts where the model's files are mapped, up to 24 GB of them)
   let mapx = mapx0 && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / 2 <= 24000000000
-  var xgrp = experts
-  while xgrp > 1 && xgrp * 3 * inter * Int(num(c, "hidden_size")?) * 4 > (if pool_mb > 0 { 1300000000 } else { 3221225472 }) {
-    xgrp = (xgrp + 1) / 2
-  }
+  let xgrp = qw_unpack_group(experts, inter, h, pool_mb)
   let vocab = Int(num(c, "vocab_size")?)
   if h % 64 != 0 || inter % 64 != 0 || hd % 8 != 0 || heads % kvh != 0 {
     return Err("config.json: sizes the kernels do not take")
@@ -641,7 +659,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // batch must find a layer's picks in the pool at once, and whose memory
   // is the pool's: the 235B's batch buffers at 8,192 took 5 GB of a 60 GB
   // pool's room, q177)
-  let qc = if pool_mb > 0 { 2048 } else { Q_CHUNK }
+  let qc = qw_batch_positions(pool_mb)
   var pool24: List[Int] = []
   for i in 0..22 {
     pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
