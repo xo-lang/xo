@@ -179,3 +179,13 @@ Qwen3-235B-A22B, a pool of 60,000 MB, the essay prompt and 1,000 tokens (out 330
 - The drafts agree with the exact picks nine times in ten, so a verify of 8 keeps 7.25 tokens, and the verify's own reads fall to 9.4 experts a token from the step's 25.1 (the drafts' reads behind fetch most of what the exact pass wants). The gain stops at 1.15 times the exact step because every token is paid for twice on the GPU: 27.6 ms as a draft and 16.6 to 17.8 ms as a verify position, against the exact step's 36.1 ms of GPU and 27.7 ms of reads.
 - The 30B (q62, 200 tokens, out f6dc58f9 in every run): at a 6 GB pool 45.8 tokens a second at 4 a verify and 48.6 at 8 against the exact step's 32.4; at 3 GB 18.9 and 15.0 against 16.2; with every expert pooled 121.5 and 122.6 against 168.0 (nothing to wait for, so the drafts are pure cost).
 - The prompt (30 tokens) read 32 positions a batch on the 235B: 8.8 to 9.2 s against 11.6 s a token at a time (95 batches for 2,470).
+
+## A request the size of Claude Code's (task #927, q65)
+
+The 30B behind the server at d164ce20bb (XO_QWEN_POS=32768), /v1/messages with a 30 KB system text and 12 tools (a 47 KB body, 10,905 prompt tokens):
+
+- the first request ("List the files in /tmp/demo using the Bash tool."): 47.1 s, the prompt read at 233 tokens a second, a tool_use block (Bash, {"command": "ls /tmp/demo"});
+- with the tool's result sent back: 0.9 s (10,901 of 10,953 prompt tokens from the kept conversation), the three files named in text;
+- another question on the same system text and tools: 1.1 s (10,883 of 10,902 kept).
+
+The first read's time is the attention's: every position against every earlier one, 32 heads of 128 floats in 48 layers.
