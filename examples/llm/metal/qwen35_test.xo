@@ -203,3 +203,90 @@ test "a gated delta net: positions one at a time, a batch of them, and the rule 
   }
   expect(bad4) == 0
 }
+
+// q35softskip against the rule in plain code (task #935): the picks'
+// softmax, the pool's lacked picks at 0, the lacked share, and the halt
+// when the share or one lacked pick alone is over its limit.
+fn q35t_softskip(k: Int, scores: List[Float], has: List[Int], soft_max: Float, heavy: Float, renorm: Bool) -> (List[Float], Float, Int) ! Str {
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", [])
+  let wt = mg.xg_alloc(64 * 4)
+  mg.xg_write_at(wt, 0, q35t_f32s(scores))
+  let hb = mg.xg_alloc(64 * 4)
+  mg.xg_write_at(hb, 0, kq_u32s(has))
+  let halt = mg.xg_alloc(64)
+  let shr = mg.xg_alloc(64 * 4)
+  mg.xg_begin()
+  run(k, [wt, halt, hb, shr], 1, [u(scores.len()), fbits(soft_max), u(3), u(if renorm { 1 } else { 0 }), fbits(heavy)])
+  if mg.xg_commit() < 0 {
+    return Err(mg.xg_last_error())
+  }
+  let wv = mg.xg_read_at(wt, 0, scores.len() * 4).view[Float32]()
+  var out: List[Float] = []
+  for i in 0..scores.len() {
+    out.push(Float(wv[i]))
+  }
+  let _s = src
+  Ok((out, Float(mg.xg_read_at(shr, 12, 4).view[Float32]()[0]), Int(mg.xg_read_at(halt, 0, 4).view[UInt32]()[0])))
+}
+
+test "soft picks that skip: a lacked pick's weight is 0, the others keep theirs, and a heavy lacked pick or too large a lacked share halts the layer" {
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", [])
+  let k = match mk_kernel(src, "q35softskip") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let scores = [2.0, 1.5, 1.0, 0.5, 0.25, 0.0, -0.5, -1.0, -1.5, -2.0]
+  var sum = 0.0
+  var ps: List[Float] = []
+  for v in scores {
+    sum = sum + (v - 2.0).exp()
+  }
+  for v in scores {
+    ps.push((v - 2.0).exp() / sum)
+  }
+  // picks 3 and 6 lacked: 0.086 and 0.032 of the weight
+  let has = [1, 1, 1, 0, 1, 1, 0, 1, 1, 1]
+  let lack = ps[3] + ps[6]
+  for renorm in [false, true] {
+    match q35t_softskip(k, scores, has, 1.0, 0.2, renorm) {
+      Ok((w, shr, halt)) => {
+        expect(halt) == 0
+        expect(kq_near(shr, lack, 0.0001)) == true
+        var bad = 0
+        for i in 0..10 {
+          let want = if has[i] == 0 { 0.0 } else { if renorm { ps[i] / (1.0 - lack) } else { ps[i] } }
+          if !kq_near(w[i], want, 0.0001) {
+            bad = bad + 1
+          }
+        }
+        expect(bad) == 0
+      }
+      Err(e) => expect(e) == ""
+    }
+  }
+  // the lacked share over its limit: the layer (3) halts, the scores stay
+  match q35t_softskip(k, scores, has, 0.1, 0.2, false) {
+    Ok((w, _shr, halt)) => {
+      expect(halt) == 4
+      expect(kq_near(w[0], 2.0, 0.0001)) == true
+    }
+    Err(e) => expect(e) == ""
+  }
+  // the heaviest pick lacked (0.37 of the weight, over 0.2): a halt, whatever the share allowed
+  match q35t_softskip(k, scores, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1], 1.0, 0.2, false) {
+    Ok((_w, _shr, halt)) => expect(halt) == 4
+    Err(e) => expect(e) == ""
+  }
+  // the same pick under a heavy limit of 0.5: skipped
+  match q35t_softskip(k, scores, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1], 1.0, 0.5, false) {
+    Ok((w, _shr, halt)) => {
+      expect(halt) == 0
+      expect(w[0]) == 0.0
+      expect(kq_near(w[1], ps[1], 0.0001)) == true
+    }
+    Err(e) => expect(e) == ""
+  }
+}

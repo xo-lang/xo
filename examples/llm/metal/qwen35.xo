@@ -160,6 +160,13 @@ struct Q35 {
   // soft picks (qwen.xo's): experts being read behind the tokens
   soft: Bool
   soft_max: Float
+  // what a pick the pool lacks becomes under soft picks (task #935): 0
+  // the next best expert the pool holds, 1 skipped and the others'
+  // weights scaled to sum to 1, 2 skipped and the others' as they were
+  miss_mode: Int
+  // (skipping: a lacked pick alone over this share of the weight is waited for; 1.0 for none)
+  heavy: Float
+  k_softskip: Int
   direct: Bool
   pend: List[Int]
   xfly: List[Int]
@@ -527,6 +534,9 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! 
     evicted: 0,
     soft: false,
     soft_max: 0.3,
+    miss_mode: 0,
+    heavy: 1.0,
+    k_softskip: mk_kernel(src, "q35softskip")?,
     direct: false,
     pend: [],
     xfly: xuse.map(fn(_v) { 0 }),
@@ -683,14 +693,17 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
       }
       // the router's picks, the picked experts, then the shared expert
       if !(mid == 1 && li == from) {
-        run(m.k_rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, soft, u(li * m.experts)])
-        if m.soft {
+        let skip = m.soft && m.miss_mode != 0
+        run(m.k_rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, if skip { u(0) } else { soft }, u(li * m.experts)])
+        if skip {
+          run(m.k_softskip, [m.sel_w, m.miss, m.whas, m.shr], 1, [u(m.top_k), fbits(m.soft_max), u(li), u(if m.miss_mode == 1 { 1 } else { 0 }), fbits(m.heavy)])
+        } else if m.soft {
           run(m.k_soft, [m.sel_w, m.miss, m.wsc, m.whas, m.shr], 1, [u(m.top_k), soft, fbits(m.soft_max), u(li)])
         }
       }
       let xb = if m.pooled { m.pool24 } else { ly.xpool }
       run(m.k_xmlp, xb + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, [u(m.inter), u(h), at, u(li * m.experts), u(xper), u(xb4)])
-      run(m.k_xdown, xb + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(xper), u(xb4), u(li), u(if m.soft { 0 } else { 1 }), u(m.top_k)])
+      run(m.k_xdown, xb + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(xper), u(xb4), u(li), u(if m.soft { 0 } else { 1 }), u(m.top_k), u(if m.soft && m.miss_mode != 0 { 1 } else { 0 })])
       m.lin(ly.sgp, m.hn, m.sgg, m.sinter, h)
       m.lin(ly.sup, m.hn, m.sgu, m.sinter, h)
       run_plain(m.k_act, [m.sgg, m.sgu, m.sff], m.sinter, none)
@@ -745,7 +758,7 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
       for j in 0..m.top_k {
         let place = stop * m.experts + Int(wv[stop * m.top_k + j])
         let lacks = m.xslot[place] < 0 || m.xfly[place] == 1
-        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k) {
+        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k || (m.miss_mode != 0 && pw[j] / sum > m.heavy)) {
           take.push(j)
           lack = lack - pw[j] / sum
           if m.xfly[place] == 1 {
@@ -887,6 +900,25 @@ fn (var m: Q35) landed() -> Bool {
   true
 }
 
+// Soft picks' settings from the environment (task #935; the 397B from a
+// 44 GB pool, bench/results/qwen35-moe-2026-11-26.md). XO_Q35_MISS: what
+// a pick the pool lacks becomes: skipraw (the default: skipped, the
+// others' weights as they were), skip (the others' scaled to sum to 1),
+// next (the next best expert the pool holds, qwen.xo's rule).
+// XO_Q35_HEAVY: skipping, a lacked pick alone over this share of its
+// layer's weight is waited for (0.2: within 1% of exact picks'
+// perplexity at 19 to 21 tokens a second for exact picks' 4; 0.3: 30
+// tokens a second for 1% to 3%). XO_QWEN_SOFT_MAX: the share of a
+// layer's weight that may be lacked in all (1.0 skipping: the heavy
+// band alone decides; 0.3 with next).
+fn (var m: Q35) soft_env(os: Os) {
+  let mm = os.env.get("XO_Q35_MISS") ?? "skipraw"
+  m.miss_mode = if mm == "skip" { 1 } else { if mm == "next" { 0 } else { 2 } }
+  m.heavy = Float.parse(os.env.get("XO_Q35_HEAVY") ?? "") ?? 0.2
+  m.lfu = (os.env.get("XO_Q35_LFU") ?? "") != "0"
+  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? (if m.miss_mode == 0 { 0.3 } else { 1.0 })
+}
+
 // The delta nets' states at position pos copied aside, and put back: a
 // conversation cut to an earlier position goes on from the mark (a
 // state cannot be run backwards as attention's cache can be cut).
@@ -955,10 +987,9 @@ fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_QWEN_BATCH: the positions a piece of a prompt, 4,096 unless set
   // (a piece unpacks every weight once: 12,000 tokens took 1.96 s in
   // pieces of 4,096 and 1.68 s in one, q249); 1 for a token at a time)
-  // (XO_QWEN_SOFT=1: soft picks; XO_QWEN_SOFT_MAX: the weight a layer may lack, 0.3)
+  // (XO_QWEN_SOFT=1: soft picks, soft_env)
   m.soft = m.pooled && (os.env.get("XO_QWEN_SOFT") ?? "") == "1"
-  m.lfu = (os.env.get("XO_Q35_LFU") ?? "") != "0"
-  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 0.3
+  m.soft_env(os)
   let chunk = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
   let load_ms = os.clock.since(t0).millis()
   // (the first run on the GPU pages the mapped weights in: a token's

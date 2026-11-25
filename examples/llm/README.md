@@ -81,7 +81,12 @@ model (q35lm.xo).
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts (a model larger
   than memory; the files as downloaded). Without it every tensor is read
   where the files are mapped, which needs them aligned (`mlx align IN OUT`).
-- `XO_QWEN_SOFT=1`, `XO_QWEN_SOFT_MAX` (0.3): soft picks, as above.
+- `XO_QWEN_SOFT=1`: soft picks. A pick the pool lacks is skipped and
+  read in behind the next tokens, unless it alone carries over
+  `XO_Q35_HEAVY` (0.2) of its layer's weight: that one is waited for.
+  `XO_Q35_MISS=next` stands the next best held expert in for it as
+  qwen.xo does (`XO_QWEN_SOFT_MAX`, 0.3, the share a layer may lack);
+  `skip` scales the others' weights to sum to 1.
 - `XO_QWEN_BATCH`: the positions a piece of a prompt (4,096).
 - `XO_QWEN_POS`: the positions a conversation may reach (4,096; the
   server's 8,192).

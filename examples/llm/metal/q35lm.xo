@@ -28,8 +28,7 @@ fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 8192
   let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
   var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, true)?
-  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 0.3
-  m.lfu = (os.env.get("XO_Q35_LFU") ?? "") != "0"
+  m.soft_env(os)
   let c0 = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
   let chunk = if c0 < 64 { 64 } else { (c0 / 64) * 64 }
   // (the first run on the GPU pages the weights in)

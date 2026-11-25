@@ -507,7 +507,9 @@ kernel void q35xdown(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   if (halt[0] != 0) return;
   uint H = p[0], I = p[1], K = p[8], words = I / 8, grp = I / 64, gw = H / 8, gg = H / 64;
-  for (uint j = 0; j < K; j++) {
+  // (p[9] not 0: a pick the pool lacks is skipped, its weight as
+  // q35softskip left it; 0: it halts the step)
+  for (uint j = 0; j < K && p[9] == 0; j++) {
     if (tab[p[3] + idx[p[2] + j]] == 0xffffffffu) {
       if (t.x == 0 && t.y == 0) halt[0] = p[6] + 1;
       return;
@@ -531,6 +533,7 @@ kernel void q35xdown(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
   for (uint j = 0; j < K; j++) {
     uint ex = idx[p[2] + j];
     uint slot = tab[p[3] + ex];
+    if (slot == 0xffffffffu) continue;
     const device uint *w;
     const device ushort *s, *b;
     if (p[4] == 0) {
@@ -578,4 +581,34 @@ kernel void q35xscatter(device const float *dd [[buffer(0)]], device const uint 
   float acc = 0;
   for (uint j = 0; j < K; j++) acc += wt[pp * K + j] * dd[plc[pp * K + j] * H + g];
   out[i] = h[i] + acc;
+}
+
+// Soft picks that skip (task #935, after HOBBIT's bands by the router's
+// weight): wt holds the true picks' scores and has[j] whether the pool
+// holds pick j. The softmax over the picks; the weight of those the
+// pool lacks goes to shr[layer], and over p[1] of it halts the step at
+// this layer (qwen35.xo reads the heaviest in and runs on). Under it a
+// lacked pick's weight is 0 and the others' are as they were (p[3] 0)
+// or scaled to sum to 1 (p[3] 1). p: K, the share that halts, the
+// layer, renormalise
+kernel void q35softskip(device float *wt [[buffer(0)]], device uint *halt [[buffer(1)]],
+                        device const uint *has [[buffer(2)]], device float *shr [[buffer(3)]],
+                        constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  bool in = t.x < p[0];
+  float v = in ? wt[t.x] : -INFINITY;
+  float m = simd_max(v);
+  float ex = in ? exp(v - m) : 0.0f;
+  float sum = simd_sum(ex);
+  bool held = in && has[t.x] != 0;
+  float lack = simd_sum((in && !held) ? ex : 0.0f) / sum;
+  if (t.x == 0) shr[p[2]] = lack;
+  // (p[4]: one lacked pick alone over this share halts too, the heavy band)
+  float big = simd_max((in && !held) ? ex : 0.0f) / sum;
+  if (lack > as_type<float>(p[1]) || big > as_type<float>(p[4])) {
+    if (t.x == 0) halt[0] = p[2] + 1;
+    return;
+  }
+  float den = p[3] != 0 ? sum * (1.0f - lack) : sum;
+  if (in) wt[t.x] = held ? ex / den : 0.0f;
 }
