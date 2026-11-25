@@ -111,3 +111,16 @@ Qwen3-235B-A22B, a pool of 60,000 MB, the essay prompt and 1,000 tokens (XO_QWEN
 - The prompt (30 tokens): exact 11.6 s, of it reads 6.2 (61,084 MB, 6,033 experts), the GPU 4.6, 2,470 batches; with soft picks 6.1 s (28,593 MB read, 131 batches), and at a 24 GB pool 4.0 s against 10.7 (q43). It leaves the pool half as full of what the text wants (8.2% of the weight lacking over the run against 3.9%), so it is not the default.
 - A soft pick that stood in no longer counts as used (only what the router wanted does): 9.6% lacking became 8.2% with a soft prompt, 3.85% stayed 3.9% without.
 - With layers over 0.3 read at once, a batch of 24 layers in place of all 94 (a halted batch's later layers are dispatched in vain): 27.0 tokens a second against 25.6 over 300 tokens (q47: 47 and 32 layers 26.7, 16 26.7, 12 26.3); it is the default under XO_QWEN_SOFT_MAX below 1.
+
+## A 48 GB pool over 1,000 tokens, and a gate for halted batches dropped (task #927, q48 to q51)
+
+Qwen3-235B-A22B at 3e283ae46c, a pool of 48,000 MB (the job's tree 49.2 GB, the least free 29 GB), the essay prompt and 1,000 tokens (q48):
+
+| run | tokens a second | forced picks that agree | weight lacking | free text: repeated 4 token, 8 token runs |
+|---|---|---|---|---|
+| exact | 9.9 (54.8 batches, 54.8 experts read a token) | | | 1.7%, 0.0% |
+| soft picks, layers lacking over 0.3 read at once | 14.8 to 15.2 (4.0 to 4.3 layers a token) | 940 of 1,000 | 4.7% | 1.2%, 0.0% |
+| soft picks | 33.2 | 890 of 1,000 | 9.7% | not run free |
+
+- Over 300 tokens (q51) the 0.3 setting gave 18.5 tokens a second at 48 GB (286 of 300 agree) and 26.4 at 60 GB (291 of 300); the exact step 14.1 at 60 GB.
+- Dropped: a gate for the batch (xg_gate: each run's threadgroup counts dispatched from a buffer that a halting kernel clears, so a halted batch's later runs launch no threads). A gated run costs more than a plain one: the 30B with every expert pooled and no halts 155.2 tokens a second against 166.9 (q49, q50, with threadgroups one row tall and as tall as divide the rows alike); the exact step at small pools lost (the 30B at 3 GB 14.7 against 15.4). With soft picks over 0.3 and batches of 24 layers it gave 26.2 against 26.4 at 60 GB and 19.1 against 18.5 at 48 GB (q51).
