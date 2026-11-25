@@ -3,10 +3,10 @@
 // positions are held (cutting one back is free; a second cannot be kept
 // beside it). The experts' pool stays filled between requests: a prompt
 // after the first reads in only what it lacks. With XO_QWEN_SOFT set
-// (XO_QWEN_SOFT_MAX as in qwen_ids) the reply's tokens take soft picks,
-// and so does a prompt once the pool is full (XO_QWEN_SOFT_PROMPT=0:
-// never): until then a prompt is read with the router's own picks,
-// which is what fills the pool with what the text wants. No saved
+// (XO_QWEN_SOFT_MAX as in qwen_ids) the reply's tokens take soft picks.
+// A prompt's tokens are read 32 positions a batch with the router's own
+// picks (run_many; XO_QWEN_CHUNK=0: a token at a time, with soft picks
+// once the pool is full unless XO_QWEN_SOFT_PROMPT=0). No saved
 // files, no guessed tokens, no sampling: the greedy pick stands.
 use c "xometal.h" link "libxometal.dylib" as mg
 
@@ -16,6 +16,7 @@ struct QLm {
   cap: Int
   soft: Bool
   soft_prompt: Bool
+  many: Bool
   name: Str
 }
 
@@ -34,7 +35,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   // (XO_QWEN_THINK=1: the reply may open with the model's reasoning;
   // otherwise serve.xo closes the think block in the prompt)
   let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
-  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", name: name})
+  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name})
 }
 
 // ids after the cache's positions, with soft picks or the router's own.
@@ -42,6 +43,9 @@ fn (n: QLm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
   let start = cache.len
   let tok = n.cell.with(fn(var m) {
     var t = -1
+    if !reply && n.many {
+      return m.run_many(ids, start)
+    }
     let soft = n.soft && (reply || (n.soft_prompt && m.used >= m.slots))
     // (from soft picks back to exact ones: the reads still going are
     // joined and their experts entered first)
@@ -136,11 +140,9 @@ fn (n: QLm) is_gemma() -> Bool { false }
 
 fn (n: QLm) last_error() -> Str { mg.xg_last_error() }
 
-fn (n: QLm) stats() -> Str {
-  n.cell.with(fn(var m) {
-    "\"live_handles\":${mg.xg_live()},\"pool_slots\":${m.slots},\"experts_read\":${m.made},\"experts_given_up\":${m.evicted},\"soft_swapped\":${m.swapped},\"batches\":${m.commits}"
-  })
-}
+// (not the pool's counts: they are behind the model's lock, which a
+// prompt being read holds, and /stats must answer meanwhile)
+fn (n: QLm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
 
 fn (n: QLm) id() -> Str { n.name }
 

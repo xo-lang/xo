@@ -285,3 +285,174 @@ kernel void qwxdown8(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
   acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = h[t.y] + acc;
 }
+
+// A prompt's positions together (qwen.xo's run_many): the kernels above
+// with a position count P ahead of their rows, a position's part of each
+// buffer after the one before. Position pp of the batch is the
+// conversation's pos0 + pp; it attends to the keys up to its own.
+// out[pp][row] = W[row] . x[pp]. p: k, the rows
+kernel void qwlinb(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                   device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  uint words = p[0] / 8, grp = p[0] / 64, pp = t.y / p[1], row = t.y % p[1];
+  float a = simd_sum(qdot(w + row * words, s + row * grp, b + row * grp, x + pp * p[0], words, t.x));
+  if (t.x == 0) out[t.y] = a;
+}
+// qwqk for P positions. p: hd, heads, eps, pos0, theta, kvh, MP, scale
+kernel void qwqkb(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
+                  device const ushort *wq [[buffer(2)]], device const ushort *wk [[buffer(3)]],
+                  device float *q [[buffer(4)]], device float *keys [[buffer(5)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], hf = hd / 2, heads = p[1], kvh = p[5], per = heads + kvh;
+  uint pp = t.y / per, g = t.y % per;
+  bool isq = g < heads;
+  uint hi = isq ? g : g - heads;
+  const device float *v = (isq ? qraw + pp * heads * hd : kraw + pp * kvh * hd) + hi * hd;
+  const device ushort *w = isq ? wq : wk;
+  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
+  float pos = float(p[3] + pp), scale = as_type<float>(p[7]);
+  for (uint i = t.x; i < hf; i += 32) {
+    float a = v[i] * r * bf(w[i]), b = v[i + hf] * r * bf(w[i + hf]);
+    float ang = pos * pow(as_type<float>(p[4]), -float(i) / float(hf));
+    float c = cos(ang), sn = sin(ang);
+    float x0 = a * c - b * sn, x1 = a * sn + b * c;
+    if (isq) {
+      q[(pp * heads + hi) * hd + i] = x0 * scale;
+      q[(pp * heads + hi) * hd + i + hf] = x1 * scale;
+    } else {
+      device float *o = keys + (hi * p[6] + p[3] + pp) * hd;
+      o[i] = x0;
+      o[i + hf] = x1;
+    }
+  }
+}
+// qwvals for P positions. p: hd, pos0, MP, kw (kvh * hd)
+kernel void qwvalsb(device const float *vraw [[buffer(0)]], device float *values [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint hd = p[0], pp = i / p[3], j = i % p[3];
+  values[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = vraw[i];
+}
+// sc[(pp * heads + head) * S + s] for the keys s up to pos0 + pp, minus
+// infinity after: a thread a key (grid S by P * heads). qwscores's SIMD
+// group a key is 32 threads for one dot of hd floats: at 10,000 keys a
+// layer's scores were 10 million groups a batch and most of a long
+// prompt's time (q57: 7,705 tokens in 95 s). The sum's order is not
+// qwscores's (the last bits differ). p: S (pos0 + P), heads, hd, kvh,
+// MP, pos0
+kernel void qwscoresb(device const float *q [[buffer(0)]], device const float *k [[buffer(1)]],
+                      device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], heads = p[1], hd = p[2];
+  uint pp = t.y / heads, hq = t.y % heads, s = t.x, kh = hq / (heads / p[3]);
+  if (s > p[5] + pp) {
+    sc[t.y * S + s] = -INFINITY;
+    return;
+  }
+  const device float *qh = q + t.y * hd;
+  const device float *kr = k + (kh * p[4] + s) * hd;
+  float4 acc = 0;
+  for (uint i = 0; i < hd; i += 4) acc += ld4(qh + i) * ld4(kr + i);
+  sc[t.y * S + s] = (acc.x + acc.y) + (acc.z + acc.w);
+}
+// qwattend for P positions (a key after a position scores minus
+// infinity: no weight). p as qwscoresb
+kernel void qwattendb(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
+                      device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], heads = p[1], hd = p[2], q8 = hd / 8;
+  uint pp = t.y / (heads * q8), r = t.y % (heads * q8), hq = r / q8, d = (r % q8) * 8, kh = hq / (heads / p[3]);
+  const device float *row = sc + (pp * heads + hq) * S;
+  const device float *vh = v + kh * p[4] * hd + d;
+  float m = -INFINITY;
+  for (uint i = t.x; i < S; i += 32) m = max(m, row[i]);
+  m = simd_max(m);
+  float sum = 0;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; i < S; i += 32) {
+    float e = exp(row[i] - m);
+    sum += e;
+    a0 += e * ld4(vh + i * hd);
+    a1 += e * ld4(vh + i * hd + 4);
+  }
+  sum = simd_sum(sum);
+  a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
+  a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
+  if (t.x == 0) {
+    device float *o = out + (pp * heads + hq) * hd + d;
+    *(device packed_float4 *)o = packed_float4(a0 / sum);
+    *(device packed_float4 *)(o + 4) = packed_float4(a1 / sum);
+  }
+}
+// The router for P positions: idx[pp * K ..] and wt[pp * K ..]. p: E, K
+kernel void qwrankb(device const float *sc [[buffer(0)]], device uint *idx [[buffer(1)]],
+                    device float *wt [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint E = p[0], pp = t.y / E, e = t.y % E;
+  const device float *row = sc + pp * E;
+  float mine = row[e];
+  uint above = 0;
+  for (uint o = t.x; o < E; o += 32) { float v = row[o]; above += (v > mine || (v == mine && o < e)) ? 1 : 0; }
+  above = simd_sum(above);
+  if (t.x == 0 && above < p[1]) { idx[pp * p[1] + above] = e; wt[pp * p[1] + above] = mine; }
+}
+// p: K
+kernel void qwsoftb(device float *wt [[buffer(0)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  bool in = t.x < p[0];
+  device float *w = wt + t.y * p[0];
+  float v = in ? w[t.x] : -INFINITY;
+  float m = simd_max(v);
+  float ex = in ? exp(v - m) : 0.0f;
+  float sum = simd_sum(ex);
+  if (in) w[t.x] = ex / sum;
+}
+// qwxmlp8 for P positions (every pick has its slot: qwen.xo reads a
+// layer's picks in before this runs). p: I, H, -, the layer's first
+// place in tab, per, a slot's words
+kernel void qwxmlpb(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                    device const float *x [[buffer(24)]], device float *ff [[buffer(25)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint I = p[0], H = p[1], words = H / 8, grp = H / 64;
+  uint pp = t.y / (8 * I), r = t.y % (8 * I), j = r / I, row = r % I;
+  uint slot = tab[p[3] + idx[pp * 8 + j]];
+  if (slot == 0xffffffffu) {
+    if (t.x == 0) ff[t.y] = 0;
+    return;
+  }
+  const device uint *cs[22] = QW_POOLS;
+  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+  const device uint *wu = wg + I * words;
+  const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
+  const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
+  const device float *xp = x + pp * H;
+  float a = simd_sum(qdot(wg + row * words, sg + row * grp, bg + row * grp, xp, words, t.x));
+  float c = simd_sum(qdot(wu + row * words, su + row * grp, bu + row * grp, xp, words, t.x));
+  if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
+}
+// qwxdown8 for P positions. p: H, I, -, the layer's first place in tab,
+// per, a slot's words
+kernel void qwxdownb(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
+                     device const float *h [[buffer(26)]], device float *out [[buffer(27)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], words = I / 8, grp = I / 64, gw = H / 8, gg = H / 64;
+  uint pp = t.y / H, g = t.y % H;
+  const device uint *cs[22] = QW_POOLS;
+  float acc = 0;
+  for (uint j = 0; j < 8; j++) {
+    uint slot = tab[p[3] + idx[pp * 8 + j]];
+    if (slot == 0xffffffffu) continue;
+    const device uint *w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
+    const device ushort *s = (const device ushort *)(w + H * words) + 4 * I * gg;
+    const device ushort *b = s + H * grp;
+    acc += wt[pp * 8 + j] * qdot(w + g * words, s + g * grp, b + g * grp, ff + (pp * 8 + j) * I, words, t.x);
+  }
+  acc = simd_sum(acc);
+  if (t.x == 0) out[t.y] = h[t.y] + acc;
+}
+// out[i] = x[p[0] + i]: one position of a batch's
+kernel void qwpick(device const float *x [[buffer(0)]], device float *out [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  out[i] = x[p[0] + i];
+}

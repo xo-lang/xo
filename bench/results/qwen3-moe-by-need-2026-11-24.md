@@ -139,3 +139,19 @@ Qwen3-235B-A22B at 3e283ae46c, a pool of 48,000 MB (the job's tree 49.2 GB, the 
   A prompt is read with the router's own picks until the pool is full, with soft picks after (XO_QWEN_SOFT_PROMPT=0: never): 17 tokens a second for the follow-up's prompt against 8.8. A prompt is still a token at a time.
 - **The lacking picks by weight**: a layer over XO_QWEN_SOFT_MAX reads in its heaviest lacking picks until what lacks is at most 0.8 of it, not all of them; the rest go on behind. The 235B at 60 GB over 300 forced tokens (q54): 28.0 tokens a second against 27.0, 288 of 300 picks agreeing against 290. With a flight of reads capped at 16 experts (XO_QWEN_FLIGHT): 29.6, 284 of 300; at 48: 28.6, 285. At a 24 GB pool it changes nothing (6.5 against 6.5, 35 layers a token over 0.3).
 - **Dropped: a scout** (the prompt run once with no experts, a layer's output being its attention's, and the experts its routers ask for read in together first): on the 235B's essay prompt it asked for 1,708 experts where the prompt proper reads 8,214, and the prompt took 10.9 s after it against 10.8 (q53). With no shared expert the routers of a run without experts see another text.
+
+## The prompt read 32 positions a batch (task #927, q56 to q58)
+
+The owner's Claude Code request to the 30B's server (a 74 KB body) did not answer in minutes: a prompt was a token at a time, and slower the longer it got (q56, /v1/messages with long system texts): 674 tokens in 5.5 s (122 a second), 1,945 after 649 kept in 21.8 s (89), 7,705 after 2,569 kept in 157.9 s (49).
+
+- **run_many**: a prompt's ids 32 positions a batch through every layer (qwen.metal's kernels for P positions), with the router's own picks. A pool holding every expert runs a batch as one commit; otherwise a layer is committed after its router and the experts all its positions lack are read in together. The outputs are step's (the 30B: 6097c051 for the short prompt, f442392e for one of 544 tokens, at every pool size).
+- **A thread a key for the scores** (qwscoresb, also the step's past 256 keys): a SIMD group a key was 32 threads for one dot of 128 floats, 10 million groups a layer's batch at 10,000 keys.
+
+| the 30B (q58; q57 before the scores' change; q56 a token at a time) | a token at a time | 32 a batch | and a thread a key |
+|---|---|---|---|
+| 544 token prompt, every expert pooled | 3.63 s | 1.44 s | 1.26 s |
+| the same, a 6 GB pool | 7.92 s (5,002 batches) | 3.47 s (833) | 3.27 s |
+| the same, a 1 GB pool | 56.0 s (395 GB read) | 11.4 s (89 GB read) | 10.1 s |
+| the server: 674 tokens | 5.5 s | 1.8 s | 1.6 s |
+| the server: 1,945 tokens after 649 kept | 21.8 s | 8.5 s | 4.8 s |
+| the server: 7,705 tokens after 2,569 kept | 157.9 s | 94.9 s | 36.5 s (211 a second) |
