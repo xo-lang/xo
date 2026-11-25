@@ -508,15 +508,22 @@ fn common_prefix(a: List[Int], b: List[Int]) -> Int {
 }
 
 // ChatML, as SmolLM2's chat template writes it.
-fn chat_prompt(msgs: List[Msg]) -> Str {
+// `kind` is the engine's id: a Qwen3 model ("qwen3...") gets no default
+// system text, and its reply starts after an empty think block unless
+// the id is "qwen3-think".
+fn chat_prompt(msgs: List[Msg], kind: Str) -> Str {
   var sb = StrBuilder.new()
-  if msgs.len() == 0 || msgs[0].role != "system" {
+  let qwen = kind.starts_with("qwen3")
+  if !qwen && (msgs.len() == 0 || msgs[0].role != "system") {
     sb.write("<|im_start|>system\n${DEFAULT_SYSTEM}<|im_end|>\n")
   }
   for m in msgs {
     sb.write("<|im_start|>${m.role}\n${m.content}<|im_end|>\n")
   }
   sb.write("<|im_start|>assistant\n")
+  if kind == "qwen3" {
+    sb.write("<think>\n\n</think>\n\n")
+  }
   sb.freeze()
 }
 
@@ -1128,7 +1135,7 @@ fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> S
   for it in msgs {
     flat.push(Msg{role: str_field(it, "role"), content: text_blocks(it.get("content"), "\n")})
   }
-  chat_prompt(flat)
+  chat_prompt(flat, m.id())
 }
 
 fn read_reply(m: Engine, g: Gen) -> Reply {

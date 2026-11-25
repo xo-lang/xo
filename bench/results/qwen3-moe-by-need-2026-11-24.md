@@ -124,3 +124,18 @@ Qwen3-235B-A22B at 3e283ae46c, a pool of 48,000 MB (the job's tree 49.2 GB, the 
 
 - Over 300 tokens (q51) the 0.3 setting gave 18.5 tokens a second at 48 GB (286 of 300 agree) and 26.4 at 60 GB (291 of 300); the exact step 14.1 at 60 GB.
 - Dropped: a gate for the batch (xg_gate: each run's threadgroup counts dispatched from a buffer that a halting kernel clears, so a halted batch's later runs launch no threads). A gated run costs more than a plain one: the 30B with every expert pooled and no halts 155.2 tokens a second against 166.9 (q49, q50, with threadgroups one row tall and as tall as divide the rows alike); the exact step at small pools lost (the 30B at 3 GB 14.7 against 15.4). With soft picks over 0.3 and batches of 24 layers it gave 26.2 against 26.4 at 60 GB and 19.1 against 18.5 at 48 GB (q51).
+
+## Behind the chat server, the lacking picks read by weight, and a scout dropped (task #927, q53 to q55)
+
+- **The chat server** (`metal serve DIR ADDR` on a qwen3_moe model: qlm.xo; one conversation, the pool kept between requests; the tokenizer's ids for the essay prompt are the reference's). The 30B with every expert pooled: a 60 token reply in 0.45 s. The 235B from a 60 GB pool with XO_QWEN_SOFT=1 XO_QWEN_SOFT_MAX=0.3, 200 token replies, the least free 17 GB (q55; q54 with every prompt read exactly in brackets):
+
+| request | in all | the prompt | the reply |
+|---|---|---|---|
+| the essay (the pool empty) | 19.9 s (19.9) | 30 tokens in 12.3 s | 200 tokens in 7.6 s |
+| a SQL question (another subject) | 15.7 s (19.1) | 32 tokens in 4.6 s (6.0) | 11.1 s |
+| its follow-up (the reply and a second question) | 25.7 s (40.2) | 256 tokens run in 14.9 s (259 in 29.4) | 10.8 s |
+| the essay again | 12.7 s (13.7) | 30 tokens in 5.5 s (6.5) | 7.2 s |
+
+  A prompt is read with the router's own picks until the pool is full, with soft picks after (XO_QWEN_SOFT_PROMPT=0: never): 17 tokens a second for the follow-up's prompt against 8.8. A prompt is still a token at a time.
+- **The lacking picks by weight**: a layer over XO_QWEN_SOFT_MAX reads in its heaviest lacking picks until what lacks is at most 0.8 of it, not all of them; the rest go on behind. The 235B at 60 GB over 300 forced tokens (q54): 28.0 tokens a second against 27.0, 288 of 300 picks agreeing against 290. With a flight of reads capped at 16 experts (XO_QWEN_FLIGHT): 29.6, 284 of 300; at 48: 28.6, 285. At a 24 GB pool it changes nothing (6.5 against 6.5, 35 layers a token over 0.3).
+- **Dropped: a scout** (the prompt run once with no experts, a layer's output being its attention's, and the experts its routers ask for read in together first): on the 235B's essay prompt it asked for 1,708 experts where the prompt proper reads 8,214, and the prompt took 10.9 s after it against 10.8 (q53). With no shared expert the routers of a run without experts see another text.

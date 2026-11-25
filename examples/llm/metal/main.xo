@@ -349,6 +349,12 @@ fn gemma_first(os: Os, dir: Str, copy: Bool) -> () ! Str {
 fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: Int, kvdir: Str, slots: Int) -> () ! Str {
   let tk = chat.load_tokenizer(os.fs, dir)?
   let cfg = os.fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  if cfg.contains("\"qwen3_moe\"") {
+    // Qwen3 MoE (qwen.xo, qlm.xo): one conversation, the experts by need
+    let q = load_qlm(os, dir)?
+    os.stdio.println("qwen3 mixture of experts: 1 conversation, ${q.cap} positions")
+    return chat.serve(os, q, tk, dir, addr, 1, if piece > 0 { piece } else { 64 }, kvdir)
+  }
   // (E2B and E4B carry the key with null: only a number means experts)
   if cfg.contains("\"num_experts\"") && !cfg.contains("\"num_experts\": null") && !cfg.contains("\"num_experts\":null") {
     // Gemma 4 26B (moe.xo)
@@ -649,6 +655,14 @@ fn main(os: Os) {
     match moe_mm(os, args.get(1) ?? ".", Int.parse(args.get(2) ?? "3") ?? 3) {
       Ok(_) => {}
       Err(e) => os.stdio.println("moemm: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") == "qtok" {
+    // qtok DIR TEXT: the tokenizer's ids for TEXT
+    match chat.load_tokenizer(os.fs, args.get(1) ?? "") {
+      Ok(tk) => os.stdio.println("${tk.encode(args.get(2) ?? "")}")
+      Err(e) => os.stdio.println("qtok: ${e}")
     }
     return
   }

@@ -143,6 +143,8 @@ struct Qw {
   // over it the batch halts and the layer's picks are read in at once
   // (`direct` while they are). wsc, whas, shr: qwrank's and qwsoft's.
   soft_max: Float
+  // the most experts one flight of soft picks' reads takes (0: no cap)
+  flight_max: Int
   direct: Bool
   wsc: Int
   whas: Int
@@ -399,6 +401,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     soft_wait: false,
     busy: 0,
     soft_max: 1.0,
+    flight_max: 0,
     direct: false,
     wsc: scratch(64)?,
     whas: scratch(64)?,
@@ -683,19 +686,60 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       // pool holds fewer than K of the layer's: they are read in now)
       m.soft_halts = m.soft_halts + 1
       let wv = mg.xg_read(m.want).view[UInt32]()
-      var flying = false
+      // the layer's lacking picks by weight, heaviest first: read in at
+      // once until what still lacks is at most soft_max (the rest go on
+      // behind, as any soft pick's); all of them where the pool holds
+      // under K of the layer's
+      let ws = mg.xg_read(m.wsc).view[Float32]()
+      var top = Float(ws[0])
+      for j in 1..m.top_k {
+        if Float(ws[j]) > top {
+          top = Float(ws[j])
+        }
+      }
+      var sum = 0.0
+      var pw: List[Float] = []
+      for j in 0..m.top_k {
+        let e = (Float(ws[j]) - top).exp()
+        pw.push(e)
+        sum = sum + e
+      }
+      var lack = 0.0
+      var have = 0
       for j in 0..m.top_k {
         let place = stop * m.experts + Int(wv[stop * m.top_k + j])
         m.xuse[place] = m.tick
-        if m.xfly[place] == 1 {
-          flying = true
+        if m.xslot[place] < 0 || m.xfly[place] == 1 {
+          lack = lack + pw[j] / sum
+        } else {
+          have = have + 1
+        }
+      }
+      var held = 0
+      for e in 0..m.experts {
+        if m.xslot[stop * m.experts + e] >= 0 && m.xfly[stop * m.experts + e] == 0 {
+          held = held + 1
+        }
+      }
+      var take: List[Int] = []
+      var flying = false
+      // (the picks are in rank order: the heaviest lacking comes first)
+      for j in 0..m.top_k {
+        let place = stop * m.experts + Int(wv[stop * m.top_k + j])
+        let lacks = m.xslot[place] < 0 || m.xfly[place] == 1
+        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k) {
+          take.push(j)
+          lack = lack - pw[j] / sum
+          if m.xfly[place] == 1 {
+            flying = true
+          }
         }
       }
       if flying && !m.landed() {
         return -1
       }
       m.direct = true
-      for j in 0..m.top_k {
+      for j in take {
         let e = Int(wv[stop * m.top_k + j])
         if m.xslot[stop * m.experts + e] < 0 && m.expert(stop, e) < 0 {
           m.direct = false
@@ -767,8 +811,10 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       if m.xslot[place] < 0 || m.pend.contains(place) {
         m.swapped = m.swapped + 1
         m.hits = m.hits - 1
-        if room && m.xslot[place] < 0 && m.expert(k / m.top_k, Int(wv[k])) < 0 {
-          room = false
+        if room && m.xslot[place] < 0 {
+          if m.expert(k / m.top_k, Int(wv[k])) < 0 || (m.flight_max > 0 && m.pend.len() >= m.flight_max) {
+            room = false
+          }
         }
       }
     }
@@ -840,6 +886,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     m.soft = true
     m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
   }
+  m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   let t1 = os.clock.now()
   var tok = -1
   for (i, id) in ids.indexed() {

@@ -1,0 +1,147 @@
+// Qwen3 MoE (qwen.xo) behind chat/serve.xo: one conversation, its keys
+// and values in the model's own buffers, so a Cache is how many
+// positions are held (cutting one back is free; a second cannot be kept
+// beside it). The experts' pool stays filled between requests: a prompt
+// after the first reads in only what it lacks. With XO_QWEN_SOFT set
+// (XO_QWEN_SOFT_MAX as in qwen_ids) the reply's tokens take soft picks,
+// and so does a prompt once the pool is full (XO_QWEN_SOFT_PROMPT=0:
+// never): until then a prompt is read with the router's own picks,
+// which is what fills the pool with what the text wants. No saved
+// files, no guessed tokens, no sampling: the greedy pick stands.
+use c "xometal.h" link "libxometal.dylib" as mg
+
+struct QLm {
+  cell: Mutex[Qw]
+  eos: List[Int]
+  cap: Int
+  soft: Bool
+  soft_prompt: Bool
+  name: Str
+}
+
+fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
+  let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 4096
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0)?
+  if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
+    if !m.preload() {
+      return Err("preload: ${mg.xg_last_error()}")
+    }
+  }
+  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
+  m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
+  m.ahead_fixed = Int.parse(os.env.get("XO_QWEN_AHEAD") ?? "") ?? 0
+  let cap = m.max_pos
+  // (XO_QWEN_THINK=1: the reply may open with the model's reasoning;
+  // otherwise serve.xo closes the think block in the prompt)
+  let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
+  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", name: name})
+}
+
+// ids after the cache's positions, with soft picks or the router's own.
+fn (n: QLm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
+  let start = cache.len
+  let tok = n.cell.with(fn(var m) {
+    var t = -1
+    let soft = n.soft && (reply || (n.soft_prompt && m.used >= m.slots))
+    // (from soft picks back to exact ones: the reads still going are
+    // joined and their experts entered first)
+    if m.soft && !soft && !m.landed() {
+      return t
+    }
+    m.soft = soft
+    for (i, id) in ids.indexed() {
+      t = m.step(id, start + i)
+      if t < 0 {
+        break
+      }
+    }
+    t
+  })
+  (tok, Cache{keys: [0], values: [], len: start + ids.len()})
+}
+
+fn (n: QLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, false)
+}
+
+fn (n: QLm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, true)
+}
+
+fn (n: QLm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.read(ids, cache)
+  (tok >= 0, c)
+}
+
+fn (n: QLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  BytesBuilder.with_capacity(0).freeze()
+}
+
+fn (n: QLm) key() -> Int { 0 }
+
+fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  ([], Cache{keys: [], values: [], len: 0})
+}
+
+fn (n: QLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  var out: List[Int] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push(tok)
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+fn (n: QLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  let (tok, c) = n.step([toks[0]], cache)
+  if tok < 0 {
+    return ([], cache)
+  }
+  ([tok], c)
+}
+
+fn (n: QLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  var out: List[List[Int]] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t[0]], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push([tok])
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+fn (n: QLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+
+fn (n: QLm) truncate(cache: Cache, k: Int) -> Cache {
+  Cache{keys: [0], values: [], len: if k < cache.len { k } else { cache.len }}
+}
+
+// (one conversation: the second cache is the first, cut)
+fn (n: QLm) fork(cache: Cache, k: Int) -> Cache { n.truncate(cache, k) }
+
+fn (n: QLm) free(cache: Cache) {}
+
+fn (n: QLm) is_eos(tok: Int) -> Bool { n.eos.contains(tok) }
+
+fn (n: QLm) is_gemma() -> Bool { false }
+
+fn (n: QLm) last_error() -> Str { mg.xg_last_error() }
+
+fn (n: QLm) stats() -> Str {
+  n.cell.with(fn(var m) {
+    "\"live_handles\":${mg.xg_live()},\"pool_slots\":${m.slots},\"experts_read\":${m.made},\"experts_given_up\":${m.evicted},\"soft_swapped\":${m.swapped},\"batches\":${m.commits}"
+  })
+}
+
+fn (n: QLm) id() -> Str { n.name }
+
+fn (n: QLm) room() -> Int { n.cap }
