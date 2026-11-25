@@ -361,3 +361,15 @@ The plain 30B's 200 tokens under the switches (q183, q184): 6f8ba8f5 by default 
 Qwen3-235B-A22B from a 48 GB pool, an 8,008 token prompt (q189): 24.3 s at 2,048 positions a batch (the GPU 12.9, 139 GB of experts read in 10.8), 19.2 s with XO_QWEN_BATCH=8192 (the GPU 10.8, 92 GB read in 8.2), the same 40 tokens after; the job's peak 56.3 GB with the larger batch's buffers. Beside a pool XO_QWEN_BATCH now sizes the batch's buffers up to 8,192 positions (qw_batch_positions); the default stays 2,048.
 
 Tried and not kept (q187): the batch's expert products straight from the 4 bit weights, after MLX's quantized block loaders (qwxmmq: 64 picks by 128 rows a threadgroup, 64 columns a step, the step's inputs copied and its weights unpacked to half in threadgroup memory, the products added in the registers). The same tokens, and slower than unpacking a layer's experts and qwxmmh: the coder's 3,008 token prompt 428 ms for 403, 12,008 tokens 2.20 s for 1.99, 15,986 tokens 3.26 s for 2.95.
+
+### Correction: memory against mlx-lm, measured one way (q192)
+
+The table above set 8.8 GB "of the job's own" and 15.9 GB "with the mapped pages" beside mlx-lm's 18.1 to 19.4 GB. Those were three figures of three kinds from different runs (the job monitor's samples of q172 and of q171's short prompts, and mlx-lm's own counter), and the first leaves the model out. Measured the same way, `/usr/bin/time -l`'s peak memory footprint, the coder, 100 tokens (q192):
+
+| | 20 token prompt | 15,986 token prompt |
+|---|---|---|
+| mlx-lm | 16.6 GB | 19.8 GB |
+| qwen.xo, mapped experts (20,000 positions held) | 8.6 GB | 8.6 GB |
+| qwen.xo, the pool (XO_QWEN_MAP=0) | 23.7 GB | 23.7 GB |
+
+The footprint does not count pages of mapped files. mlx-lm's 19.8 GB holds its copy of the weights; qwen.xo's 8.6 GB holds none, its 16.4 GB of weights being the file cache's pages of the model's files, which must stay in memory while it runs. What has to stay resident is therefore about 25 GB for qwen.xo (8.6 and 16.4) against 19.8 GB for mlx-lm: more, not less. Where qwen.xo is lower is the sum with the file cache: mlx-lm's weights are in memory twice until the cache's copy is given up (19.8 and up to 17 GB), qwen.xo's once. The 8.6 GB is the batch's buffers at 8,192 positions (about 5 GB), the kept matrices (1.8 GB) and the cache of 20,000 positions (2 GB).
