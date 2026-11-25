@@ -31,6 +31,8 @@ struct QwKernels {
   valsb: Int
   scoresb: Int
   attendb: Int
+  attendh: Int
+  expb: Int
   rankb: Int
   softb: Int
   xmlpb: Int
@@ -170,6 +172,7 @@ struct Qw {
   bsel: Int
   bselw: Int
   bff: Int
+  bsum: Int
   // run_many's pick after every position of its last batch (`every`
   // set: the verify pass of XO_QWEN_SPEC), and the scores they are from
   every: Bool
@@ -301,6 +304,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     valsb: mk_kernel(src, "qwvalsb")?,
     scoresb: mk_kernel(src, "qwscoresb")?,
     attendb: mk_kernel(src, "qwattendb")?,
+    attendh: mk_kernel(src, "qwattendh")?,
+    expb: mk_kernel(src, "qwexpb")?,
     rankb: mk_kernel(src, "qwrankb")?,
     softb: mk_kernel(src, "qwsoftb")?,
     xmlpb: mk_kernel(src, "qwxmlpb")?,
@@ -459,6 +464,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     bsel: scratch(Q_CHUNK * top_k)?,
     bselw: scratch(Q_CHUNK * top_k)?,
     bff: scratch(Q_CHUNK * top_k * inter)?,
+    bsum: scratch(Q_CHUNK * heads)?,
     every: false,
     vpicks: [],
     blog: scratch(Q_SPEC * vocab)?,
@@ -692,7 +698,8 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
       let held = p0 + n
       let attn = [u(held), u(m.heads), u(hd), u(m.kvh), u(m.max_pos), u(p0)]
       let _sr = mg.xg_add(ks.scoresb, view_of([m.bq, ly.keys, m.bsc]), held, n * m.heads, 0, view_of(attn))
-      run(ks.attendb, [m.bsc, ly.values, m.batt], n * qw / 8, attn)
+      run(ks.expb, [m.bsc, m.bsum], n * m.heads, [u(held)])
+      run(ks.attendb, [m.bsc, ly.values, m.batt, m.bsum], n * kw / 8, attn)
       run(ks.linb, [ly.o.w, ly.o.s, ly.o.b, m.batt, m.bo], h * n, [u(qw), u(h)])
       run_plain(ks.add, [m.bx, m.bo, m.bh, m.miss], h * n, none)
       run(ks.rms, [m.bh, ly.n2, m.bhn, m.miss], n, [u(h), eps])
@@ -840,10 +847,12 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
           // (a thread a key from here on: the last bits of the scores
           // are not the SIMD group's, so the short prompts' outputs stay)
           let _sr = mg.xg_add(ks.scoresb, view_of([m.q, ly.keys, m.sc]), held, m.heads, 0, view_of(attn + [u(pos)]))
+          run(ks.expb, [m.sc, m.bsum], m.heads, [u(held)])
+          run(ks.attendh, [m.sc, ly.values, m.att, m.bsum], qw / 8, attn + [u(pos)])
         } else {
           run(ks.scores, [m.q, ly.keys, m.sc], m.heads * held, attn)
+          run(ks.attend, [m.sc, ly.values, m.att], qw / 8, attn)
         }
-        run(ks.attend, [m.sc, ly.values, m.att], qw / 8, attn)
         run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o, m.miss], h, [u(qw)])
         run_plain(ks.add, [m.x, m.o, m.h, m.miss], h, none)
         m.norm1(m.h, ly.n2, m.hn)
@@ -1103,7 +1112,25 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // XO_QWEN_CHUNK=0: the prompt a token at a time (step), as the trace
   // and a soft prompt need; otherwise run_many
   let many = (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0" && !m.soft && os.env.get("XO_QWEN_TRACE").is_none()
-  if many {
+  // XO_QWEN_PROMPT_PROF=N: the kernels' own GPU time over the prompt's
+  // last N positions (the ones before them read first, unprofiled)
+  let pp = Int.parse(os.env.get("XO_QWEN_PROMPT_PROF") ?? "") ?? 0
+  if many && pp > 0 && pp < ids.len() {
+    let cut = ids.len() - pp
+    if m.run_many(ids[0..cut], 0) < 0 {
+      return Err("the prompt: ${mg.xg_last_error()}")
+    }
+    let on = mg.xg_prof(1) >= 0
+    let tq = os.clock.now()
+    tok = m.run_many(ids[cut..ids.len()], cut)
+    if tok < 0 {
+      return Err("the prompt: ${mg.xg_last_error()}")
+    }
+    if on {
+      os.stdio.println("QWPROMPTPROF the last ${pp} of ${ids.len()} positions in ${os.clock.since(tq).millis()} ms:\n${mg.xg_prof_report()}")
+      let _o = mg.xg_prof(0)
+    }
+  } else if many {
     tok = m.run_many(ids, 0)
     if tok < 0 {
       return Err("the prompt: ${mg.xg_last_error()}")

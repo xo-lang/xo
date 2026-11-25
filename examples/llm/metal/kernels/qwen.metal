@@ -337,9 +337,11 @@ kernel void qwvalsb(device const float *vraw [[buffer(0)]], device float *values
 // infinity after: a thread a key (grid S by P * heads). qwscores's SIMD
 // group a key is 32 threads for one dot of hd floats: at 10,000 keys a
 // layer's scores were 10 million groups a batch and most of a long
-// prompt's time (q57: 7,705 tokens in 95 s). The sum's order is not
-// qwscores's (the last bits differ). p: S (pos0 + P), heads, hd, kvh,
-// MP, pos0
+// prompt's time (q57). (A thread a (key, key head) scoring the 8 query
+// heads that share the key's row was slower: 438 ms for 327 over 320
+// positions at 12,000 keys, and the step's tokens 17 a second for 50,
+// q69.) The sum's order is not qwscores's (the last bits differ).
+// p: S (pos0 + P), heads, hd, kvh, MP, pos0
 kernel void qwscoresb(device const float *q [[buffer(0)]], device const float *k [[buffer(1)]],
                       device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
                       uint2 t [[thread_position_in_grid]]) {
@@ -355,30 +357,83 @@ kernel void qwscoresb(device const float *q [[buffer(0)]], device const float *k
   for (uint i = 0; i < hd; i += 4) acc += ld4(qh + i) * ld4(kr + i);
   sc[t.y * S + s] = (acc.x + acc.y) + (acc.z + acc.w);
 }
-// qwattend for P positions (a key after a position scores minus
-// infinity: no weight). p as qwscoresb
-kernel void qwattendb(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
-                      device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
-                      uint2 t [[thread_position_in_grid]]) {
-  uint S = p[0], heads = p[1], hd = p[2], q8 = hd / 8;
-  uint pp = t.y / (heads * q8), r = t.y % (heads * q8), hq = r / q8, d = (r % q8) * 8, kh = hq / (heads / p[3]);
-  const device float *row = sc + (pp * heads + hq) * S;
-  const device float *vh = v + kh * p[4] * hd + d;
+// The scores of a (position, head) made its softmax's terms in place:
+// sc[s] = exp(sc[s] - max), and their sum to sums. qwattendb read the
+// scores themselves and took the max and every exp again in each of a
+// head's 16 groups: at 12,000 keys that was 61% of a prompt's read
+// (q67). The terms and the sum's order are qwattendb's of before, so
+// the values are. A SIMD group a (position, head). p: S
+kernel void qwexpb(device float *sc [[buffer(0)]], device float *sums [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0];
+  device float *row = sc + t.y * S;
   float m = -INFINITY;
   for (uint i = t.x; i < S; i += 32) m = max(m, row[i]);
   m = simd_max(m);
   float sum = 0;
-  float4 a0 = 0, a1 = 0;
   for (uint i = t.x; i < S; i += 32) {
     float e = exp(row[i] - m);
+    row[i] = e;
     sum += e;
+  }
+  sum = simd_sum(sum);
+  if (t.x == 0) sums[t.y] = sum;
+}
+// qwattend for P positions, from qwexpb's terms and sums (a key after
+// a position has the term 0): a SIMD group 8 of a (position, key
+// head)'s values, which loads a key's 8 values once for the heads / kvh
+// query heads that share them (at most 16; a group a query head read
+// them again for each: 6 GB a layer's batch at 12,000 keys, q67). Each
+// head's sum is in qwattend's order. p as qwscoresb
+kernel void qwattendb(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
+                      device float *out [[buffer(2)]], device const float *sums [[buffer(3)]],
+                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], heads = p[1], hd = p[2], kvh = p[3], q8 = hd / 8, G = heads / kvh;
+  uint pp = t.y / (kvh * q8), r = t.y % (kvh * q8), kh = r / q8, d = (r % q8) * 8, base = pp * heads + kh * G;
+  const device float *rows = sc + base * S;
+  const device float *vh = v + kh * p[4] * hd + d;
+  float4 a0[16], a1[16];
+  for (uint j = 0; j < G; j++) { a0[j] = 0; a1[j] = 0; }
+  for (uint i = t.x; i < S; i += 32) {
+    float4 v0 = ld4(vh + i * hd), v1 = ld4(vh + i * hd + 4);
+    for (uint j = 0; j < G; j++) {
+      float e = rows[j * S + i];
+      a0[j] += e * v0;
+      a1[j] += e * v1;
+    }
+  }
+  for (uint j = 0; j < G; j++) {
+    float4 s0 = float4(simd_sum(a0[j].x), simd_sum(a0[j].y), simd_sum(a0[j].z), simd_sum(a0[j].w));
+    float4 s1 = float4(simd_sum(a1[j].x), simd_sum(a1[j].y), simd_sum(a1[j].z), simd_sum(a1[j].w));
+    if (t.x == 0) {
+      float sum = sums[base + j];
+      device float *o = out + (base + j) * hd + d;
+      *(device packed_float4 *)o = packed_float4(s0 / sum);
+      *(device packed_float4 *)(o + 4) = packed_float4(s1 / sum);
+    }
+  }
+}
+// qwattendb a SIMD group 8 of a (position, query head)'s values: the
+// step's past 256 keys. One position is 64 groups in qwattendb's form
+// and the GPU is left idle: the step's tokens at 12,000 keys were 17 a
+// second for this form's 50 (q70). p as qwscoresb
+kernel void qwattendh(device const float *sc [[buffer(0)]], device const float *v [[buffer(1)]],
+                      device float *out [[buffer(2)]], device const float *sums [[buffer(3)]],
+                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], heads = p[1], hd = p[2], q8 = hd / 8;
+  uint pp = t.y / (heads * q8), r = t.y % (heads * q8), hq = r / q8, d = (r % q8) * 8, kh = hq / (heads / p[3]);
+  const device float *row = sc + (pp * heads + hq) * S;
+  const device float *vh = v + kh * p[4] * hd + d;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; i < S; i += 32) {
+    float e = row[i];
     a0 += e * ld4(vh + i * hd);
     a1 += e * ld4(vh + i * hd + 4);
   }
-  sum = simd_sum(sum);
   a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
   a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
   if (t.x == 0) {
+    float sum = sums[pp * heads + hq];
     device float *o = out + (pp * heads + hq) * hd + d;
     *(device packed_float4 *)o = packed_float4(a0 / sum);
     *(device packed_float4 *)(o + 4) = packed_float4(a1 / sum);

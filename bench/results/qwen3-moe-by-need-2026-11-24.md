@@ -189,3 +189,10 @@ The 30B behind the server at d164ce20bb (XO_QWEN_POS=32768), /v1/messages with a
 - another question on the same system text and tools: 1.1 s (10,883 of 10,902 kept).
 
 The first read's time is the attention's: every position against every earlier one, 32 heads of 128 floats in 48 layers.
+
+## Claude Code against the 30B's server, and the attention at long context (task #927, q66 to q71)
+
+- **The owner's run** (2026-11-24, from the server's log lines as the owner showed them, the binary of 1e0a03f40a): `claude -p "Explain what a mutex is in two sentences."` with ANTHROPIC_BASE_URL at the 30B's server sent a 73,765 byte body of 2 messages and 12 tools; the server read its 15,686 prompt tokens in 86.7 s (a progress line each 2,048 positions) and generated 60 tokens, and Claude Code printed the two sentences. The same request to the binary before the batched prompt read gave no answer in over a minute and was stopped.
+- **Where a long prompt's read goes** (q67, the 30B, the last 320 positions' kernels' own GPU time): at 3,924 positions 1,119 ms, of it qwattendb 370, the experts' two kernels 419, qwlinb 194, qwscoresb 110; at 11,984 positions 2,513 ms, of it qwattendb 1,538 (61%), qwscoresb 327, the experts' 419, qwlinb 202.
+- **qwexpb** (a head's softmax terms and their sum made once, in place; each of a head's 16 groups took the max and every exp again): qwattendb 1,301 ms and qwexpb 115 for 1,538 (q68). **qwattendb a (position, key head)** (a key's 8 values loaded once for the 8 query heads that share them): 941 ms (q70). The prompt of 11,984 tokens in 47.4 s for 54.2 (q71); the output and the step's rate after it (49.6 tokens a second at 12,000 keys, 94.3 at 4,000) as before.
+- Dropped: the scores a thread a (key, key head) for the query heads sharing the key's row (438 ms for 327, q69); the step's values in the (position, key head) form (one position is 64 groups: 17.5 tokens a second for 49.6, q70; the step keeps a group a query head, qwattendh).
