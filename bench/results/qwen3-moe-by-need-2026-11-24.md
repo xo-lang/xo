@@ -72,3 +72,25 @@ Kept:
 - The 235B at the 64 GB pool with soft picks: 27.4 ms a token, the GPU 26.7 of it, 3.9% of the picks the pool's next best (5,875 of 150,400), 16 experts a token read in behind. With XO_QWEN_SOFT_MAX=0.3: 26.8 tokens a second, 195 of 200 forced picks agree, 2.2% of the weight lacking, one layer a token read in at once. Its free text (no forcing) is a coherent essay that leaves the exact run's wording at its 9th word.
 - XO_QWEN_SOFT_MAX on the 30B at 6 GB (q38): 1: 159.6 tokens a second, 186 of 199; 0.3: 52.9, 188; 0.1: 24.0, 198; 0.03: 17.6, 199 (slower than the exact step's 32.6: a soft batch is every layer, and a halted one's later dispatches and their encoding are paid for).
 - The watchdog (free under 15 GB by memory_pressure) fired at the end of each of q37's four runs (the least free seen 13 to 14 GB), as in q25: a 64 GB pool is over this machine's edge.
+
+## A 60 GB pool, a heat file from other prompts, and three more arms dropped (task #927, q39 to q42)
+
+Qwen3-235B-A22B at 0d6e45bc2e, a pool of 60,000 MB, 200 tokens, the watchdog on (the least free seen 17 to 20 GB: it never fired; at 64 GB it fired at every run's end).
+
+| run (q39) | tokens a second | a token | notes |
+|---|---|---|---|
+| the essay, exact | 14.1 | 70.9 ms: the GPU 34.6, reads 30.1 (27.5 experts), 34.4 batches | out ee1891bc |
+| the essay, exact, the pool heated by two other prompts (SQL, a story) | 13.8 | 72.5 ms, reads 31.5 (27.9 experts) | the same output; the heat's 5,925 experts took 16.0 s to read in |
+| the story, exact, heated by the SQL run | 19.3 | 51.9 ms, reads 15.7 (13.4 experts), 20.0 batches | the SQL run itself: 12.3 |
+| the essay, soft picks, forced | 36.4 | 27.5 ms, the GPU 26.7 | 191 of 200 agree; 5.4% of picks the next best |
+| the essay, soft picks, forced, heated | 36.0 | 27.8 ms | 188 of 200 agree |
+| the essay, soft picks over 0.3 read at once, forced, heated | 24.1 | 41.4 ms, 2.4 batches | 195 of 200 agree |
+
+- Soft picks run at the GPU's own rate whatever the pool: 36 tokens a second at 64 and 60 GB, 33.8 at 24 GB, 36.4 at 12 GB; the pool sets how close the text stays (forced agreement 189 to 191 of 200 at 60 to 64 GB, 45 to 47 of 60 at 24 GB, 13 of 60 at 12 GB).
+- A heat file made by other prompts did not help the essay (27.9 experts a token read against 27.5): which experts a text uses is its own. It helped the story after the SQL prompt (19.3 against 12.3 for the SQL run cold), so it pays for repeated work of a kind, not as a general start.
+
+Dropped (q40 to q42, both outputs kept where exact):
+
+- Picks under a weight left out (XO_QWEN_LEAST): the router's top 8 weigh nearly alike. On the 30B with every expert pooled, under 0.05 leaves out 635 of 76,416 picks (167.3 tokens a second against 166.6, 197 of 199 forced picks agree), under 0.08 12,207 (173.7; 186 agree), under 0.11 36,305 (192.8; 171 agree). On the 235B at a 24 GB pool, under 0.05: 1,692 of 45,120.
+- A lacking pick left out with the rest sharing its weight, in place of the pool's next best standing in: 177 of 199 against 184 (the 30B, 6 GB), 45 of 60 against 47 (the 235B, 24 GB).
+- The attention's and the router's weights copied out of the mapped files into the process's own buffers (xg_clone): the 30B 167.2 to 168.7 tokens a second against 167.3 to 167.4, the 235B with soft picks at a 20 GB pool 34.4 to 34.5 against 34.2 to 35.1. (A first run of it, copying from the wrong offset, read 21.0 ms a token for 26.3 with another output: wrong weights, not a gain.)
