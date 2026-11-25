@@ -1,3 +1,4 @@
+#include <pthread.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <string.h>
@@ -704,6 +705,75 @@ int64_t xg_fread_join(void) {
   fr_wait_us += (int64_t)((mach_absolute_time() - t0) * tb1.numer / tb1.denom / 1000);
   fr_flying = 0;
   return fr_flew_bad ? -1 : 0;
+}
+
+// The queued reads made in stages behind the caller, a stage after
+// another in order (qwen.xo's experts read in a layer at a time while
+// the first prompt already runs): xg_fread_mark ends a stage of the
+// reads queued since the last, xg_fread_chain starts them all,
+// xg_fread_chain_wait(k) returns when stage k is done (0, or -1 when a
+// read in a stage up to it failed).
+static size_t *ch_end;
+static size_t ch_n, ch_cap;
+static fread_job *ch_jobs;
+static pthread_mutex_t ch_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ch_cv = PTHREAD_COND_INITIALIZER;
+static int64_t ch_done;
+static int ch_bad;
+int64_t xg_fread_mark(void) {
+  if (ch_n == ch_cap) {
+    ch_cap = ch_cap ? ch_cap * 2 : 128;
+    ch_end = realloc(ch_end, ch_cap * sizeof(size_t));
+  }
+  ch_end[ch_n++] = fr_n;
+  return (int64_t)ch_n - 1;
+}
+int64_t xg_fread_chain(void) {
+  size_t n = fr_n, stages = ch_n;
+  if (fr_bad) { fr_bad = 0; fr_n = 0; ch_n = 0; return -1; }
+  ch_jobs = malloc((n ? n : 1) * sizeof(fread_job));
+  memcpy(ch_jobs, fr_jobs, n * sizeof(fread_job));
+  for (size_t i = 0; i < n; i++) fr_bytes += (int64_t)ch_jobs[i].n;
+  fr_n = 0;
+  size_t *ends = malloc((stages ? stages : 1) * sizeof(size_t));
+  memcpy(ends, ch_end, stages * sizeof(size_t));
+  ch_n = 0;
+  ch_done = 0;
+  ch_bad = 0;
+  fread_job *jobs = ch_jobs;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    size_t from = 0;
+    for (size_t st = 0; st < stages; st++) {
+      size_t to = ends[st];
+      __block int bad = 0;
+      if (to > from) {
+        dispatch_apply(to - from, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+          fread_job j = jobs[from + i];
+          size_t done = 0;
+          while (done < j.n) {
+            ssize_t r = pread(j.fd, (char *)j.dst + done, j.n - done, j.off + (off_t)done);
+            if (r <= 0) { bad = 1; break; }
+            done += (size_t)r;
+          }
+        });
+      }
+      from = to;
+      pthread_mutex_lock(&ch_mu);
+      if (bad) ch_bad = 1;
+      ch_done = (int64_t)st + 1;
+      pthread_cond_broadcast(&ch_cv);
+      pthread_mutex_unlock(&ch_mu);
+    }
+    free(ends);
+  });
+  return 0;
+}
+int64_t xg_fread_chain_wait(int64_t stage) {
+  pthread_mutex_lock(&ch_mu);
+  while (ch_done <= stage) pthread_cond_wait(&ch_cv, &ch_mu);
+  int bad = ch_bad;
+  pthread_mutex_unlock(&ch_mu);
+  return bad ? -1 : 0;
 }
 
 xg_bytes xg_read(int64_t buffer) {

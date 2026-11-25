@@ -38,15 +38,17 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   }
   var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some())?
   if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
-    if !m.preload() {
+    let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
+    if !ok {
       return Err("preload: ${mg.xg_last_error()}")
     }
   }
   m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
-  let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 512
-  m.seg = if seg0 < 256 { 256 } else { (seg0 / 256) * 256 }
+  m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
+  let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 0
+  m.seg = if seg0 <= 0 { 0 } else { if seg0 < 256 { 256 } else { (seg0 / 256) * 256 } }
   m.fused = (os.env.get("XO_QWEN_FLASH") ?? "1") != "0"
   m.hmlp = (os.env.get("XO_QWEN_HMLP") ?? "1") != "0"
   // (a batch's products are relaxed and its attention half precision,

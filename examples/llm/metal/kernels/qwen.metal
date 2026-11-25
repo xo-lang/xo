@@ -1367,3 +1367,122 @@ kernel void qwtouch(device float *b [[buffer(0)]], constant uint *p [[buffer(30)
                     uint i [[thread_position_in_grid]]) {
   b[i * 4096] = b[i * 4096];
 }
+
+// The default mode's step with the norms inside their readers (a run
+// costs about 10 us whatever it does; not qwrms1's sum to the last
+// bit): a row's SIMD group takes the sum of squares of x as it reads
+// it, x times the norm's weights its operand, the row's dot scaled by
+// the root after. qwlin3n is qwlin3 on the residual, qwlinadd the
+// output projection added to the residual in place of qwadd, qwgaten
+// the router and qwxmlp8n the experts on the residual after attention.
+static inline float qndots(const device uint *w, const device ushort *s, const device ushort *b,
+                           const device float *y, const device ushort *nw, uint words, uint lane, thread float &ss) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float4 r0 = ld4(y + i * 8), r1 = ld4(y + i * 8 + 4);
+    ss += dot(r0, r0) + dot(r1, r1);
+    float4 y0 = r0 * qwbf4(nw + i * 8), y1 = r1 * qwbf4(nw + i * 8 + 4);
+    float d = dot4(nib4(v), y0) + dot4(nib4(v >> 16), y1);
+    acc += bf(s[i / 8]) * d + bf(b[i / 8]) * (sum4(y0) + sum4(y1));
+  }
+  return acc;
+}
+static inline float qndot4(const device uint *w, const device ushort *s, const device ushort *b,
+                           const device float *y, const device ushort *nw, uint words, uint lane) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float4 y0 = ld4(y + i * 8) * qwbf4(nw + i * 8), y1 = ld4(y + i * 8 + 4) * qwbf4(nw + i * 8 + 4);
+    float d = dot4(nib4(v), y0) + dot4(nib4(v >> 16), y1);
+    acc += bf(s[i / 8]) * d + bf(b[i / 8]) * (sum4(y0) + sum4(y1));
+  }
+  return acc;
+}
+kernel void qwlin3n(device const uint *wq [[buffer(0)]], device const ushort *sq [[buffer(1)]], device const ushort *bq [[buffer(2)]],
+                    device const uint *wk [[buffer(3)]], device const ushort *sk [[buffer(4)]], device const ushort *bk [[buffer(5)]],
+                    device const uint *wv [[buffer(6)]], device const ushort *sv [[buffer(7)]], device const ushort *bv [[buffer(8)]],
+                    device const float *x [[buffer(9)]], device float *qraw [[buffer(10)]],
+                    device float *kraw [[buffer(11)]], device float *vraw [[buffer(12)]],
+                    device const uint *halt [[buffer(13)]], device const ushort *nw [[buffer(14)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  float ss = 0, a;
+  if (row < p[1]) {
+    a = qndots(wq + row * words, sq + row * grp, bq + row * grp, x, nw, words, t.x, ss);
+  } else if (row < p[1] + p[2]) {
+    row -= p[1];
+    a = qndots(wk + row * words, sk + row * grp, bk + row * grp, x, nw, words, t.x, ss);
+  } else {
+    row -= p[1] + p[2];
+    a = qndots(wv + row * words, sv + row * grp, bv + row * grp, x, nw, words, t.x, ss);
+  }
+  a = simd_sum(a) * rsqrt(simd_sum(ss) / float(p[0]) + as_type<float>(p[3]));
+  if (t.x == 0) {
+    if (t.y < p[1]) qraw[row] = a;
+    else if (t.y < p[1] + p[2]) kraw[row] = a;
+    else vraw[row] = a;
+  }
+}
+kernel void qwlinadd(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                     device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                     device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+                     device const uint *halt [[buffer(6)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  float a = simd_sum(qdot(w + row * words, s + row * grp, b + row * grp, x, words, t.x));
+  if (t.x == 0) out[row] = res[row] + a;
+}
+kernel void qwgaten(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device float *out [[buffer(4)]], device const uint *halt [[buffer(5)]],
+                    device const ushort *nw [[buffer(6)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint H = p[0], row = t.y;
+  float ss = 0, acc = 0;
+  if (p[2] != 0) {
+    uint words = H / 4, grp = H / 64;
+    const device uint *wr = w + row * words;
+    const device ushort *sr = s + row * grp, *br = b + row * grp;
+    for (uint i = t.x; i < words; i += 32) {
+      uint v = wr[i];
+      float4 r0 = ld4(x + i * 4);
+      ss += dot(r0, r0);
+      float4 y0 = r0 * qwbf4(nw + i * 4);
+      float4 wv = float4(float(v & 255), float((v >> 8) & 255), float((v >> 16) & 255), float(v >> 24));
+      acc += bf(sr[i / 16]) * dot(wv, y0) + bf(br[i / 16]) * ((y0.x + y0.y) + (y0.z + y0.w));
+    }
+  } else {
+    uint words = H / 8, grp = H / 64;
+    acc = qndots(w + row * words, s + row * grp, b + row * grp, x, nw, words, t.x, ss);
+  }
+  float a = simd_sum(acc) * rsqrt(simd_sum(ss) / float(H) + as_type<float>(p[1]));
+  if (t.x == 0) out[row] = a;
+}
+kernel void qwxmlp8n(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *x [[buffer(24)]], device float *ff [[buffer(25)]], device const uint *halt [[buffer(26)]],
+                     device const ushort *nw [[buffer(27)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint I = p[0], H = p[1], words = H / 8, grp = H / 64, j = t.y / I, row = t.y % I;
+  uint slot = tab[p[3] + idx[p[2] + j]];
+  if (slot == 0xffffffffu) {
+    if (t.x == 0) ff[t.y] = 0;
+    return;
+  }
+  const device uint *cs[22] = QW_POOLS;
+  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+  const device uint *wu = wg + I * words;
+  const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
+  const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
+  float ss = 0;
+  float a = simd_sum(qndots(wg + row * words, sg + row * grp, bg + row * grp, x, nw, words, t.x, ss));
+  float c = simd_sum(qndot4(wu + row * words, su + row * grp, bu + row * grp, x, nw, words, t.x));
+  float r = rsqrt(simd_sum(ss) / float(H) + as_type<float>(p[6]));
+  a *= r;
+  c *= r;
+  if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
+}

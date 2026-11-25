@@ -33,6 +33,10 @@ struct QwKernels {
   qperm: Int
   gsoftmax: Int
   embb: Int
+  lin3n: Int
+  linadd: Int
+  gaten: Int
+  xmlpn: Int
   touch: Int
   lin3: Int
   qkv: Int
@@ -141,6 +145,12 @@ struct Qw {
   // the kernels' aliases stand for (bind)
   kslots: Int
   bound: Int
+  // the experts streamed in (preload_start): the layers whose experts
+  // are in the table (every layer when not streaming), and `warm` while
+  // prepare runs its batch without them
+  stream_done: Int
+  warm: Bool
+  fold: Bool
   // the positions of each slot that the half copies hold
   mirrored: List[Int]
   // the keys a segment of the step's fused attention (XO_QWEN_SEG, a multiple of 256)
@@ -438,6 +448,10 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     qperm: mk_kernel(src, "qperm")?,
     gsoftmax: mk_kernel(src, "gsoftmax")?,
     embb: mk_kernel(src, "qwembb")?,
+    lin3n: mk_kernel(src, "qwlin3n")?,
+    linadd: mk_kernel(src, "qwlinadd")?,
+    gaten: mk_kernel(src, "qwgaten")?,
+    xmlpn: mk_kernel(src, "qwxmlp8n")?,
     touch: mk_kernel(src, "qwtouch")?,
     lin3: mk_kernel(src, "qwlin3")?,
     qkv: mk_kernel(src, "qwqkv")?,
@@ -618,8 +632,11 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     max_pos: max_pos,
     kslots: if kslots < 1 { 1 } else { kslots },
     bound: 0,
+    stream_done: n,
+    warm: false,
+    fold: true,
     mirrored: mirrored,
-    seg: Q_SEG,
+    seg: 0,
     fpo: scratch((max_pos / 256 + 2) * heads * hd)?,
     fpm: scratch((max_pos / 256 + 2) * heads)?,
     fps: scratch((max_pos / 256 + 2) * heads)?,
@@ -788,7 +805,10 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
   }
   m.owner[slot] = place
   m.xslot[place] = slot
-  if m.soft && !m.direct {
+  if m.stream_done < 0 {
+    // (preload_start: the table gets the slot when its layer's reads are done)
+    m.xfly[place] = 1
+  } else if m.soft && !m.direct {
     m.pend.push(place)
     m.xfly[place] = 1
   } else {
@@ -811,6 +831,9 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
 // likely next token, or -1 (the text in xg_last_error).
 fn (var m: Qw) step(id: Int, pos: Int) -> Int {
   if pos >= m.max_pos {
+    return -1
+  }
+  if m.stream_done < m.layers.len() && !m.stream_need(m.layers.len() - 1) {
     return -1
   }
   m.tick = m.tick + 1
@@ -888,6 +911,49 @@ fn (var m: Qw) preload() -> Bool {
   true
 }
 
+// preload behind the caller (a pool with a slot for each expert): every
+// expert is given its slot and its reads queued a layer a stage; the
+// reads then run in order while the first prompt already does, and a
+// layer's experts enter the table when a batch reaches it (stream_need).
+// Reading them all before anything ran was 1.7 s of a 2.5 s load on the
+// 30B (q142). False on failure.
+fn (var m: Qw) preload_start() -> Bool {
+  if m.slots < m.layers.len() * m.experts {
+    return false
+  }
+  m.stream_done = 0 - 1
+  for li in 0..m.layers.len() {
+    for e in 0..m.experts {
+      if m.expert(li, e) < 0 {
+        return false
+      }
+    }
+    let _s = mg.xg_fread_mark()
+  }
+  m.stream_done = 0
+  m.hits = 0
+  mg.xg_fread_chain() >= 0
+}
+
+// The experts of the layers up to li in the table, waiting for their
+// reads where they are still going. False on a failed read.
+fn (var m: Qw) stream_need(li: Int) -> Bool {
+  while m.stream_done <= li && m.stream_done < m.layers.len() {
+    if mg.xg_fread_chain_wait(m.stream_done) < 0 {
+      return false
+    }
+    var bb = BytesBuilder.with_capacity(m.experts * 4)
+    for e in 0..m.experts {
+      let place = m.stream_done * m.experts + e
+      bb.write_le(m.xslot[place], 4)
+      m.xfly[place] = 0
+    }
+    mg.xg_write_at(m.tab, m.stream_done * m.experts * 4, bb.freeze())
+    m.stream_done = m.stream_done + 1
+  }
+  true
+}
+
 // One position's RMSNorm: the threadgroup form where the width allows.
 fn (m: Qw) norm1(x: Int, w: Int, out: Int) {
   if m.hidden <= 4096 {
@@ -956,10 +1022,15 @@ fn (var m: Qw) prepare() -> Bool {
   // first prompt writes over. A process's first batch took a quarter of
   // a second more than its work, whatever its size: q128, q129; making
   // the scratch buffers' pages first did not change it, q130.)
-  if m.run_many([0, 0], 0) < 0 {
+  // (while the experts stream in, the batch runs without them, its
+  // results not kept, and the step's first use waits for the first token)
+  m.warm = true
+  let wr = m.run_many([0, 0], 0)
+  m.warm = false
+  if wr < 0 {
     return false
   }
-  if m.step(0, 2) < 0 {
+  if m.stream_done >= m.layers.len() && m.step(0, 2) < 0 {
     return false
   }
   m.mirrored[m.bound] = 0
@@ -1172,6 +1243,20 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
       }
       run_plain(ks.rankb, [m.brsc, m.bsel, m.bselw], m.experts * n, [u(m.experts), u(m.top_k)])
       run(ks.softb, [m.bselw], n, [u(m.top_k)])
+      if full && m.stream_done <= li && !m.warm {
+        // (the layer's experts are still being read in: what is encoded
+        // runs meanwhile)
+        if mg.xg_commit() < 0 {
+          return -1
+        }
+        m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+        m.enc_us = m.enc_us + mg.xg_last_encode_us()
+        m.commits = m.commits + 1
+        if !m.stream_need(li) {
+          return -1
+        }
+        mg.xg_begin()
+      }
       if !full {
         if mg.xg_commit() < 0 {
           return -1
@@ -1307,6 +1392,8 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
   let none: List[UInt32] = []
   let nl = m.layers.len()
   let soft = u(if m.soft { 1 } else { 0 })
+  // (the norms inside their readers: two runs a layer the fewer; XO_QWEN_FOLD=0)
+  let fold = m.relax && m.fold
   var from = 0
   // (1: the batch runs on from layer `from`'s experts; 2: from its router's picks)
   var mid = 0
@@ -1330,9 +1417,13 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       let ly = m.layers[li]
       let at = u(li * m.top_k)
       if !(mid != 0 && li == from) {
-        m.norm1(m.x, ly.n1, m.xn)
         // (q, k and v in one run; the queries', keys' and values' heads in one)
-        run(ks.lin3, [ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, ly.v.w, ly.v.s, ly.v.b, m.xn, m.qraw, m.kraw, m.vraw, m.miss], qw + 2 * kw, [u(h), u(qw), u(kw)])
+        if fold {
+          run(ks.lin3n, [ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, ly.v.w, ly.v.s, ly.v.b, m.x, m.qraw, m.kraw, m.vraw, m.miss, ly.n1], qw + 2 * kw, [u(h), u(qw), u(kw), eps])
+        } else {
+          m.norm1(m.x, ly.n1, m.xn)
+          run(ks.lin3, [ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, ly.v.w, ly.v.s, ly.v.b, m.xn, m.qraw, m.kraw, m.vraw, m.miss], qw + 2 * kw, [u(h), u(qw), u(kw)])
+        }
         run(ks.qkv, [m.qraw, m.kraw, ly.qn, ly.kn, m.q, ly.keys, ly.k16, m.bqp, m.vraw, ly.values, ly.v16], m.heads + 2 * m.kvh, [u(hd), u(m.heads), eps, u(pos), fbits(m.theta), u(m.kvh), u(m.max_pos), fbits(1.0 / Float(hd).sqrt())])
         let attn = [u(held), u(m.heads), u(hd), u(m.kvh), u(m.max_pos)]
         if held > Q_KEYS && m.fused && m.relax && hd == 128 && m.heads / m.kvh <= 32 {
@@ -1345,8 +1436,13 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
             run_plain(ks.mir, [ly.keys, ly.k16], m.kvh * cnt * hd / 4, [u(hd), u(m0), u(cnt), u(m.max_pos), u(m.kvh)])
             run_plain(ks.mir, [ly.values, ly.v16], m.kvh * cnt * hd / 4, [u(hd), u(m0), u(cnt), u(m.max_pos), u(m.kvh)])
           }
-          let segs = pos / m.seg + 1
-          let _f = mg.xg_add(ks.flseg, view_of([m.bqp, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(m.seg), u(m.max_pos * hd), u(segs)]))
+          // (a segment is a group's work one after another, the segments
+          // side by side: 256 keys a segment under 6,144 keys, 512 from
+          // there, q146: 160 tokens a second for 152 at 3,008 keys, 126
+          // for 118 at 15,986; XO_QWEN_SEG fixes it)
+          let sg = if m.seg > 0 { m.seg } else { if pos < 6144 { 256 } else { 512 } }
+          let segs = pos / sg + 1
+          let _f = mg.xg_add(ks.flseg, view_of([m.bqp, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)]))
           run_plain(ks.flmerge, [m.fpo, m.fpm, m.fps, m.att], qw / 4, [u(m.heads), u(hd), u(hpg), u(segs)])
         } else if held > Q_KEYS {
           let _sr = mg.xg_add(ks.scoresb, view_of([m.q, ly.keys, m.sc]), held, m.heads, 0, view_of(attn + [u(pos)]))
@@ -1356,14 +1452,20 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
           run(ks.scores, [m.q, ly.keys, m.sc], m.heads * held, attn)
           run(ks.attend, [m.sc, ly.values, m.att], qw / 8, attn)
         }
-        run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o, m.miss], h, [u(qw)])
-        if h <= 4096 {
-          let _r = mg.xg_add(ks.addrms, view_of([m.x, m.o, ly.n2, m.h, m.hn, m.miss]), 1024, 1, 1024, view_of([u(h), eps]))
+        if fold {
+          run(ks.linadd, [ly.o.w, ly.o.s, ly.o.b, m.att, m.x, m.h, m.miss], h, [u(qw)])
+          run(ks.gaten, [ly.gate.w, ly.gate.s, ly.gate.b, m.h, m.rsc, m.miss, ly.n2], m.experts, [u(h), eps, u(if m.gate8 { 1 } else { 0 })])
         } else {
-          run_plain(ks.add, [m.x, m.o, m.h, m.miss], h, none)
-          m.norm1(m.h, ly.n2, m.hn)
+          run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o, m.miss], h, [u(qw)])
+          if h <= 4096 {
+            let _r = mg.xg_add(ks.addrms, view_of([m.x, m.o, ly.n2, m.h, m.hn, m.miss]), 1024, 1, 1024, view_of([u(h), eps]))
+          } else {
+            run_plain(ks.add, [m.x, m.o, m.h, m.miss], h, none)
+            m.norm1(m.h, ly.n2, m.hn)
+          }
+          run(if m.gate8 { ks.lin8 } else { ks.lin }, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc, m.miss], m.experts, [u(h)])
+        
         }
-        run(if m.gate8 { ks.lin8 } else { ks.lin }, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc, m.miss], m.experts, [u(h)])
       }
       if !(mid == 1 && li == from) {
         run(ks.rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, soft, u(li * m.experts)])
@@ -1372,7 +1474,11 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
         }
       }
       let xp = [u(m.inter), u(h), at, u(li * m.experts), u(m.per), u(m.xbytes / 4)]
-      run(ks.xmlp, m.pool24 + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
+      if fold {
+        run(ks.xmlpn, m.pool24 + [m.tab, m.sel_i, m.h, m.ff, m.miss, ly.n2], m.top_k * m.inter, xp + [eps])
+      } else {
+        run(ks.xmlp, m.pool24 + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
+      }
       run(ks.xdown, m.pool24 + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.per), u(m.xbytes / 4), u(li), u(if m.soft { 0 } else { 1 })])
     }
     if to == nl {
@@ -1576,7 +1682,9 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var pre_ms = 0
   if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
     let tp = os.clock.now()
-    if !m.preload() {
+    // (XO_QWEN_STREAM=0: every expert read in before anything runs)
+    let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
+    if !ok {
       return Err("preload: ${mg.xg_last_error()}")
     }
     pre_ms = os.clock.since(tp).millis()
@@ -1617,8 +1725,9 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
-  let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 512
-  m.seg = if seg0 < 256 { 256 } else { (seg0 / 256) * 256 }
+  m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
+  let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 0
+  m.seg = if seg0 <= 0 { 0 } else { if seg0 < 256 { 256 } else { (seg0 / 256) * 256 } }
   m.probe = Int.parse(os.env.get("XO_QWEN_PROBE") ?? "") ?? 0
   m.tile = Int.parse(os.env.get("XO_QWEN_TILE") ?? "") ?? 0
   m.fused = (os.env.get("XO_QWEN_FLASH") ?? "1") != "0"
