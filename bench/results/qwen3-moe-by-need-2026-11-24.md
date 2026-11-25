@@ -322,3 +322,26 @@ In the default mode the conversations' keys and values are kept as half only (Qw
 ### The 235B's prompt by batches (q166 to q169)
 
 Qwen3-235B-A22B from a 48 GB pool, the default mode, a 2,008 token prompt (mlx-lm cannot hold this model on this Mac): 30.6 s (the GPU 21.4, 92 GB of experts read in 8.1) where the experts' products ran by the kernels a row a SIMD group, since a layer's 128 experts unpacked are 9.7 GB as float32 and the batch form asked for 3 GB at most. Unpacked a group at a time (xgrp: 32 experts on the 235B, all 128 at once on the 30B as before; qwxdeq, qwxdeqh and the qwxmm kernels take the group's first expert) the same prompt takes 14.0 s (the GPU 5.3, the reads 8.5) with the same 40 tokens after it; the job's peak 56.3 GB for 51.2. A token at a time at the pool's 14 a second it was 143 s. After the prompt the tokens come at 6.8 a second with 91 experts read in a token, the exact picks' rate from this pool: giving the pool the most picked experts after the batch (rewarm, q169) changed nothing (6.5) and is not kept.
+
+### The experts read where the files are mapped (q170 to q173)
+
+A model whose experts all fit (up to 24 GB of them, no XO_QWEN_XMB) has no pool: the kernels read an expert's rows in the layer's nine tensors as the model's files hold them, mapped (Qw.mapx; the pool's 22 buffer places carry the nine, a slot size of 0 tells the kernels; XO_QWEN_MAP=0 for the pool). Nothing is copied at load and the experts' pages are the file cache's. The same tokens in both modes (the plain 30B f6dc58f9 exact and 6f8ba8f5 by default, the coder's 40 picks mlx-lm's, q171).
+
+Qwen3-Coder-30B-A3B against mlx-lm 0.32.4, a new process each run, the same token ids, the files in the file cache (q170 for mlx-lm and the streamed pool, q172 mapped):
+
+| | mlx-lm | the pool, streamed | mapped |
+|---|---|---|---|
+| the model loaded | 1.23 to 1.27 s | 0.93 to 1.12 s | 1.24 to 1.25 s (1.15 of it the kept matrices and the kernels' first use of the mapped tensors) |
+| 20 prompt tokens read | 0.08 s | 0.95 s (the reads still going) | 0.10 s |
+| 3,008 | 0.37 to 0.40 s | 0.91 to 0.96 s | 0.40 s |
+| 12,008 | 1.82 s | 2.02 s | 1.99 s |
+| 15,986 | 2.72 to 2.75 s | 2.96 s | 2.95 s |
+| loaded and 3,008 tokens read | 1.60 s | 1.87 s | 1.64 s |
+| loaded and 15,986 read | 3.99 s | 4.09 s | 4.19 s |
+| tokens a second after 20 tokens | 185 (8 tokens) | 185 (199) | 186 (199) |
+| after 3,008 | 160 to 161 (10) | 160 to 162 (99) | 159 to 160 (99) |
+| after 12,008 | 139 (10) | 137 to 138 (99) | 136 (99) |
+| after 15,986 | 130 to 132 (10) | 128 (99) | 119 (99; its first token 58 to 60 ms, 127 to 128 in q164's and q167's runs of the pool) |
+| peak memory | 18.1 to 19.4 GB (mlx-lm's own figure) | 24.6 GB (the job's processes, 20,000 positions held) | 8.8 GB of the job's own, 15.9 GB with the mapped pages the GPU holds (q171) |
+
+The server with 3 slots of 8,600 positions (q173): ready in 1.6 s, the same answers, the job's own memory 9.4 GB where the pool's was 24.6 and the float32 cache's before it 29.7.

@@ -128,6 +128,8 @@ struct QwLayer {
   // up's, down's; each expert after expert): the file and the byte
   // there. An expert is read into the pool when picked (Qw.expert).
   xfile: List[Int]
+  // mapx: the layer's nine expert tensors mapped, then the first again to 22
+  xpool: List[Int]
   xoff: List[Int]
   keys: Int
   values: Int
@@ -332,6 +334,10 @@ struct Qw {
   per: Int
   slots: Int
   used: Int
+  // the experts read where the files are mapped, no pool (XO_QWEN_MAP=0:
+  // the pool); xper is per, or 0 to tell the kernels so
+  mapx: Bool
+  xper: Int
   xslot: List[Int]
   owner: List[Int]
   xuse: List[Int]
@@ -406,7 +412,7 @@ fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: 
 // head_dim floats a position a layer, twice: 0.2 MB a position on
 // Qwen3-30B-A3B, 0.39 on Qwen3-235B-A22B) and a pool of pool_mb
 // megabytes of experts (0: room for every expert).
-fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool) -> Qw ! Str {
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
   var dq: List[Int] = []
   var mirrored: List[Int] = []
@@ -428,6 +434,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // all 128 at once on the 30B, 32 on the 235B, whose 2,008 token prompt
   // took 21 s on the GPU by the kernels a row a SIMD group, q166)
   let xbatch = top_k == 8
+  // (mapx: a pool for every expert is not made: the kernels read the
+  // experts where the model's files are mapped, up to 24 GB of them)
+  let mapx = mapx0 && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / 2 <= 24000000000
   var xgrp = experts
   while xgrp > 1 && xgrp * 3 * inter * Int(num(c, "hidden_size")?) * 4 > 3221225472 {
     xgrp = (xgrp + 1) / 2
@@ -540,6 +549,15 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
       xfile.push(fi)
       xoff.push(fo)
     }
+    var xpool: List[Int] = []
+    if mapx {
+      for (nm, dt) in [("gate_proj.weight", "U32"), ("up_proj.weight", "U32"), ("down_proj.weight", "U32"), ("gate_proj.scales", "BF16"), ("gate_proj.biases", "BF16"), ("up_proj.scales", "BF16"), ("up_proj.biases", "BF16"), ("down_proj.scales", "BF16"), ("down_proj.biases", "BF16")] {
+        xpool.push(l.buf(p + "mlp.switch_mlp." + nm, dt)?)
+      }
+      while xpool.len() < 22 {
+        xpool.push(xpool[0])
+      }
+    }
     let ks0 = if kslots < 1 { 1 } else { kslots }
     // (and 256 rows over: qwflash reads its last round of keys whole)
     // (h16: the cache is the half copies alone, a third of the memory;
@@ -567,6 +585,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
       kn: l.buf(p + "self_attn.k_norm.weight", "BF16")?,
       gate: l.qp(p + "mlp.gate")?,
       xfile: xfile,
+      xpool: xpool,
       xoff: xoff,
       kreal: kreal,
       vreal: vreal,
@@ -601,7 +620,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   var left = slots
   while left > 0 {
     let take = if left < per { left } else { per }
-    let pb = mg.xg_alloc(take * xbytes)
+    let pb = mg.xg_alloc(if mapx { xbytes } else { take * xbytes })
     if pb == 0 {
       return Err("the experts' pool: ${mg.xg_last_error()}")
     }
@@ -770,6 +789,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     per: per,
     slots: slots,
     used: 0,
+    mapx: mapx,
+    xper: if mapx { 0 } else { per },
     xslot: xslot,
     owner: owner,
     xuse: xuse,
@@ -787,12 +808,27 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
 
 // Expert e of layer li's slot in the pool, its reads queued when it had
 // none (xg_fread_run makes them, once for a layer's picks); -1 on failure.
+fn (m: Qw) xbufs(li: Int) -> List[Int] {
+  if m.mapx { m.layers[li].xpool } else { m.pool24 }
+}
+
 fn (var m: Qw) expert(li: Int, e: Int) -> Int {
   let place = li * m.experts + e
   m.xuse[place] = m.tick
   if m.xslot[place] >= 0 {
     m.hits = m.hits + 1
     return m.xslot[place]
+  }
+  if m.mapx {
+    // (nothing to read: the table says the expert is there)
+    m.xslot[place] = place
+    var here = BytesBuilder.with_capacity(4)
+    here.write_le(place, 4)
+    mg.xg_write_at(m.tab, place * 4, here.freeze())
+    if m.used < m.slots {
+      m.used = m.used + 1
+    }
+    return place
   }
   var slot = -1
   if m.used < m.slots {
@@ -916,6 +952,9 @@ fn (var m: Qw) preload() -> Bool {
   if m.slots < m.layers.len() * m.experts {
     return false
   }
+  if m.mapx {
+    return m.map_all()
+  }
   for li in 0..m.layers.len() {
     for e in 0..m.experts {
       if m.expert(li, e) < 0 {
@@ -937,9 +976,26 @@ fn (var m: Qw) preload() -> Bool {
 // layer's experts enter the table when a batch reaches it (stream_need).
 // Reading them all before anything ran was 1.7 s of a 2.5 s load on the
 // 30B (q142). False on failure.
+fn (var m: Qw) map_all() -> Bool {
+  let all = m.layers.len() * m.experts
+  var bb = BytesBuilder.with_capacity(all * 4)
+  for place in 0..all {
+    bb.write_le(place, 4)
+    m.xslot[place] = place
+  }
+  mg.xg_write_at(m.tab, 0, bb.freeze())
+  m.used = m.slots
+  m.hits = 0
+  m.sure = true
+  true
+}
+
 fn (var m: Qw) preload_start() -> Bool {
   if m.slots < m.layers.len() * m.experts {
     return false
+  }
+  if m.mapx {
+    return m.map_all()
   }
   m.stream_done = 0 - 1
   for li in 0..m.layers.len() {
@@ -1301,7 +1357,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         }
         mg.xg_begin()
       }
-      let xp = [u(m.inter), u(h), u(0), u(li * m.experts), u(m.per), u(m.xbytes / 4)]
+      let xp = [u(m.inter), u(h), u(0), u(li * m.experts), u(m.xper), u(m.xbytes / 4)]
       if m.xbatch {
         let np = n * m.top_k
         let hx = m.hmlp && m.relax
@@ -1322,7 +1378,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         while e0 < m.experts {
           let ge = if m.experts - e0 < m.xgrp { m.experts - e0 } else { m.xgrp }
           let pe = [u(m.experts), u(per_x)]
-          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.pool24 + [m.tab, m.xtabl, m.xw], ge * per_x / 8, [u(m.inter), u(h), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.experts), u(e0)])
+          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * per_x / 8, [u(m.inter), u(h), u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(m.experts), u(e0)])
           let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
           let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(m.inter * h), u(tp), u(e0)]))
           // (every pick's rows each time: the groups before keep theirs)
@@ -1333,7 +1389,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         run_plain(ks.xscatter, [m.xdd, m.xplc, m.bselw, m.bh, m.bx], n * h, [u(h)])
       } else {
         run(ks.xmlpb, m.pool24 + [m.tab, m.bsel, m.bhn, m.bff], m.top_k * m.inter * n, xp)
-        run(ks.xdownb, m.pool24 + [m.tab, m.bsel, m.bff, m.bselw, m.bh, m.bx], h * n, [u(h), u(m.inter), u(0), u(li * m.experts), u(m.per), u(m.xbytes / 4)])
+        run(ks.xdownb, m.pool24 + [m.tab, m.bsel, m.bff, m.bselw, m.bh, m.bx], h * n, [u(h), u(m.inter), u(0), u(li * m.experts), u(m.xper), u(m.xbytes / 4)])
       }
     }
     at0 = at0 + n
@@ -1503,13 +1559,13 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
           run(ks.soft, [m.sel_w, m.miss, m.wsc, m.whas, m.shr], 1, [u(m.top_k), soft, fbits(m.soft_max), u(li)])
         }
       }
-      let xp = [u(m.inter), u(h), at, u(li * m.experts), u(m.per), u(m.xbytes / 4)]
+      let xp = [u(m.inter), u(h), at, u(li * m.experts), u(m.xper), u(m.xbytes / 4)]
       if fold {
-        run(ks.xmlpn, m.pool24 + [m.tab, m.sel_i, m.h, m.ff, m.miss, ly.n2], m.top_k * m.inter, xp + [eps])
+        run(ks.xmlpn, m.xbufs(li) + [m.tab, m.sel_i, m.h, m.ff, m.miss, ly.n2], m.top_k * m.inter, xp + [eps])
       } else {
-        run(ks.xmlp, m.pool24 + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
+        run(ks.xmlp, m.xbufs(li) + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, xp)
       }
-      run(ks.xdown, m.pool24 + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.per), u(m.xbytes / 4), u(li), u(if m.soft { 0 } else { 1 })])
+      run(ks.xdown, m.xbufs(li) + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(li), u(if m.soft { 0 } else { 1 })])
     }
     if to == nl {
       m.norm1(m.x, m.norm, m.xn)
@@ -1707,7 +1763,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16)?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0")?
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0

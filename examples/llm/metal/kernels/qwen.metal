@@ -251,16 +251,32 @@ kernel void qwxmlp8(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   if (halt[0] != 0) return;
   uint I = p[0], H = p[1], words = H / 8, grp = H / 64, j = t.y / I, row = t.y % I;
-  uint slot = tab[p[3] + idx[p[2] + j]];
+  uint ex = idx[p[2] + j];
+  uint slot = tab[p[3] + ex];
   if (slot == 0xffffffffu) {
     if (t.x == 0) ff[t.y] = 0;
     return;
   }
   const device uint *cs[22] = QW_POOLS;
-  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
-  const device uint *wu = wg + I * words;
-  const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
-  const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
+  // (p[4] 0: no pool, the layer's nine tensors as the model's files
+  // hold them are c0 to c8, an expert's rows at its index, Qw.mapx)
+  const device uint *wg, *wu;
+  const device ushort *sg, *bg, *su, *bu;
+  if (p[4] == 0) {
+    wg = c0 + ex * I * words;
+    wu = c1 + ex * I * words;
+    sg = (const device ushort *)c3 + ex * I * grp;
+    bg = (const device ushort *)c4 + ex * I * grp;
+    su = (const device ushort *)c5 + ex * I * grp;
+    bu = (const device ushort *)c6 + ex * I * grp;
+  } else {
+    wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+    wu = wg + I * words;
+    sg = (const device ushort *)(wu + I * words + H * (I / 8));
+    bg = sg + I * grp;
+    su = bg + I * grp;
+    bu = su + I * grp;
+  }
   float a = simd_sum(qdot(wg + row * words, sg + row * grp, bg + row * grp, x, words, t.x));
   float c = simd_sum(qdot(wu + row * words, su + row * grp, bu + row * grp, x, words, t.x));
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
@@ -298,10 +314,19 @@ kernel void qwxdown8(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
   }
   float acc = 0;
   for (uint j = 0; j < 8; j++) {
-    uint slot = tab[p[3] + idx[p[2] + j]];
-    const device uint *w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
-    const device ushort *s = (const device ushort *)(w + H * words) + 4 * I * gg;
-    const device ushort *b = s + H * grp;
+    uint ex = idx[p[2] + j];
+    uint slot = tab[p[3] + ex];
+    const device uint *w;
+    const device ushort *s, *b;
+    if (p[4] == 0) {
+      w = c2 + ex * H * words;
+      s = (const device ushort *)c7 + ex * H * grp;
+      b = (const device ushort *)c8 + ex * H * grp;
+    } else {
+      w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
+      s = (const device ushort *)(w + H * words) + 4 * I * gg;
+      b = s + H * grp;
+    }
     acc += w8[j] * qdot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);
   }
   acc = simd_sum(acc);
@@ -621,11 +646,21 @@ kernel void qwxdeq(QW_POOL(0), device const uint *tab [[buffer(22)]], device con
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
   const device uint *cs[22] = QW_POOLS;
-  const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
-  const device ushort *sb = (const device ushort *)(base + 3 * gw);
   uint mtx = r / gw, lw = r % gw;
-  float sc = bf(sb[(2 * mtx) * gg + lw / 8]), bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
-  uint v = base[r];
+  float sc, bi;
+  uint v;
+  if (p[3] == 0) {
+    // (no pool: the layer's tensors as the files hold them, Qw.mapx)
+    sc = bf(((const device ushort *)cs[3 + 2 * mtx])[e * gg + lw / 8]);
+    bi = bf(((const device ushort *)cs[4 + 2 * mtx])[e * gg + lw / 8]);
+    v = cs[mtx][e * gw + lw];
+  } else {
+    const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
+    const device ushort *sb = (const device ushort *)(base + 3 * gw);
+    sc = bf(sb[(2 * mtx) * gg + lw / 8]);
+    bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
+    v = base[r];
+  }
   device packed_float4 *o = (device packed_float4 *)(out + g * 8);
   o[0] = nib4(v) * sc + bi;
   o[1] = nib4(v >> 16) * sc + bi;
@@ -1041,11 +1076,21 @@ kernel void qwxdeqh(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
   const device uint *cs[22] = QW_POOLS;
-  const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
-  const device ushort *sb = (const device ushort *)(base + 3 * gw);
   uint mtx = r / gw, lw = r % gw;
-  float sc = bf(sb[(2 * mtx) * gg + lw / 8]), bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
-  uint v = base[r];
+  float sc, bi;
+  uint v;
+  if (p[3] == 0) {
+    // (no pool: the layer's tensors as the files hold them, Qw.mapx)
+    sc = bf(((const device ushort *)cs[3 + 2 * mtx])[e * gg + lw / 8]);
+    bi = bf(((const device ushort *)cs[4 + 2 * mtx])[e * gg + lw / 8]);
+    v = cs[mtx][e * gw + lw];
+  } else {
+    const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
+    const device ushort *sb = (const device ushort *)(base + 3 * gw);
+    sc = bf(sb[(2 * mtx) * gg + lw / 8]);
+    bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
+    v = base[r];
+  }
   device packed_half4 *o = (device packed_half4 *)(out + g * 8);
   o[0] = packed_half4(half4(nib4(v) * sc + bi));
   o[1] = packed_half4(half4(nib4(v >> 16) * sc + bi));
@@ -1475,16 +1520,32 @@ kernel void qwxmlp8n(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   if (halt[0] != 0) return;
   uint I = p[0], H = p[1], words = H / 8, grp = H / 64, j = t.y / I, row = t.y % I;
-  uint slot = tab[p[3] + idx[p[2] + j]];
+  uint ex = idx[p[2] + j];
+  uint slot = tab[p[3] + ex];
   if (slot == 0xffffffffu) {
     if (t.x == 0) ff[t.y] = 0;
     return;
   }
   const device uint *cs[22] = QW_POOLS;
-  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
-  const device uint *wu = wg + I * words;
-  const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
-  const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
+  // (p[4] 0: no pool, the layer's nine tensors as the model's files
+  // hold them are c0 to c8, an expert's rows at its index, Qw.mapx)
+  const device uint *wg, *wu;
+  const device ushort *sg, *bg, *su, *bu;
+  if (p[4] == 0) {
+    wg = c0 + ex * I * words;
+    wu = c1 + ex * I * words;
+    sg = (const device ushort *)c3 + ex * I * grp;
+    bg = (const device ushort *)c4 + ex * I * grp;
+    su = (const device ushort *)c5 + ex * I * grp;
+    bu = (const device ushort *)c6 + ex * I * grp;
+  } else {
+    wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+    wu = wg + I * words;
+    sg = (const device ushort *)(wu + I * words + H * (I / 8));
+    bg = sg + I * grp;
+    su = bg + I * grp;
+    bu = su + I * grp;
+  }
   float ss = 0;
   float a = simd_sum(qndots(wg + row * words, sg + row * grp, bg + row * grp, x, nw, words, t.x, ss));
   float c = simd_sum(qndot4(wu + row * words, su + row * grp, bu + row * grp, x, nw, words, t.x));
