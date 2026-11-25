@@ -62,6 +62,7 @@ void xg_conc_set(int64_t level);
 // File ranges read into a buffer's memory, several at once (xometal.m).
 int64_t xg_max_buffer(void);
 void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off, int64_t n);
+void xg_note(const char *text);
 int64_t xg_fread_run(void);
 int64_t xg_fread_us(void);
 int64_t xg_fread_start(void);

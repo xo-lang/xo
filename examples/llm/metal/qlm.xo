@@ -44,6 +44,10 @@ fn (n: QLm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
   let tok = n.cell.with(fn(var m) {
     var t = -1
     if !reply && n.many {
+      // (a long prompt is minutes of silence otherwise: a line each 2,048 positions)
+      if (start + ids.len()) / 2048 > start / 2048 {
+        mg.xg_note("reading the prompt: ${start + ids.len()} positions so far")
+      }
       return m.run_many(ids, start)
     }
     let soft = n.soft && (reply || (n.soft_prompt && m.used >= m.slots))

@@ -589,6 +589,9 @@ static fread_job *fr_jobs;
 static size_t fr_n, fr_cap;
 static int fr_bad;
 static NSMutableDictionary *fr_fds;
+// A line on standard error (a server's progress where the caller has no
+// stream to write to).
+void xg_note(const char *text) { if (text) fprintf(stderr, "%s\n", text); }
 int64_t xg_max_buffer(void) { if (!ready()) return 0; return (int64_t)dev.maxBufferLength; }
 void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off, int64_t n) {
   id<MTLBuffer> b = get(buffer);
