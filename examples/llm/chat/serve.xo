@@ -468,6 +468,22 @@ fn drop_oldest(m: Engine, var store: Store) -> Bool uses ffi {
   true
 }
 
+// The length of the longest end of s that is the start, short of the
+// whole, of one of marks: text that may be a marker's first tokens.
+fn mark_tail(s: Str, marks: List[Str]) -> Int {
+  var best = 0
+  for mk in marks {
+    var k = mk.len() - 1
+    while k > best {
+      if s.ends_with(mk[0..k]) {
+        best = k
+      }
+      k = k - 1
+    }
+  }
+  best
+}
+
 // The kept conversation to give up for room: the shortest of those
 // under SHORT_KEEP positions, else the one used longest ago. A client's
 // one line side requests (a title, a quota check) took the places of
@@ -736,6 +752,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   var guessed = 0
   var held = 0
   var sent = 0
+  var tail = 0
   var text = ""
   var finish = "length"
   var emitted = false
@@ -750,7 +767,19 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
       Some(s) => {
         text = s
         // (Gemma's call marker, or Qwen's)
-        let limit = s.find("<|tool_call>") ?? (s.find("<tool_call>") ?? (if m.id() == "qwen3-coder" { s.find("<function=") ?? s.len() } else { s.len() }))
+        var limit = s.find("<|tool_call>") ?? (s.find("<tool_call>") ?? (if m.id() == "qwen3-coder" { s.find("<function=") ?? s.len() } else { s.len() }))
+        // (the coder's call starts with several tokens, "<function" and
+        // "=NAME>": the text so far may end with the start of one, which
+        // is held until the next tokens say; Claude Code showed
+        // "<function" before each call, 2026-11-25)
+        tail = 0
+        if limit == s.len() && m.id() == "qwen3-coder" {
+          tail = mark_tail(s, ["<function=", "<tool_call>"])
+          limit = s.len() - tail
+          if limit < sent {
+            limit = sent
+          }
+        }
         // Gemma's thinking channel (<|channel>...<channel|>) is not
         // part of the reply: text up to its opening goes out, the
         // channel is held back until it closes and then passed over
@@ -894,6 +923,11 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
       tok = if o1.is_empty() { -1 } else { o1[0] }
       cache = c1
     }
+  }
+  if tail > 0 && sent < text.len() && text.find("<function=").is_none() && text.find("<tool_call>").is_none() {
+    // (what was held as a call's possible start, and no call came)
+    let _go = emit(text[sent..text.len()], !emitted)
+    emitted = true
   }
   if cache.len > fed.len() {
     // picks made ahead and not used (the reply ended inside a batch)

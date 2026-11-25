@@ -1,0 +1,19 @@
+// The coder's call marker is several tokens ("<function", "=Read>"): the
+// reply's text is held where it may be a marker's start (Claude Code
+// showed "<function" before each call, 2026-11-25).
+
+test "text that ends with the start of a call marker is held" {
+  let marks = ["<function=", "<tool_call>"]
+  expect(mark_tail("I'll read it.\n\n<function", marks)) == 9
+  expect(mark_tail("I'll read it.\n\n<", marks)) == 1
+  expect(mark_tail("a <tool_ca", marks)) == 8
+  expect(mark_tail("x < y and <fun", marks)) == 4
+}
+
+test "other text is not held" {
+  let marks = ["<function=", "<tool_call>"]
+  expect(mark_tail("no marker here", marks)) == 0
+  expect(mark_tail("a <functional> thing", marks)) == 0
+  expect(mark_tail("", marks)) == 0
+  expect(mark_tail("<function=", marks)) == 0
+}
