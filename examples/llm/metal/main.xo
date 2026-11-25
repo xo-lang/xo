@@ -668,6 +668,14 @@ fn main(os: Os) {
     }
     return
   }
+  if (args.get(0) ?? "") == "qwen35" {
+    // qwen35 DIR IDS [N]: Qwen3.5 MoE (qwen35.xo) from prompt ids
+    match qwen35_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("qwen35: ${e}")
+    }
+    return
+  }
   if (args.get(0) ?? "") == "qwen" {
     // qwen DIR IDS [N]: Qwen3 MoE (qwen.xo) from prompt ids
     match qwen_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40) {

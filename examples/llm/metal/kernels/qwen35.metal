@@ -1,0 +1,581 @@
+// Qwen3.5 mixture of experts (qwen35.xo, task #943): the kernels its
+// layers need beside qwen.metal's. Three layers of four are a gated
+// delta net (a linear attention with a state of fixed size): q, k and v
+// through a depthwise convolution over the last four positions, a state
+// matrix a value head updated by the delta rule, a gated norm. Every
+// fourth is attention with a gate on its output and a rotation of the
+// first quarter of a head. After mlx-lm's qwen3_5.py, qwen3_next.py and
+// gated_delta.py (whose Metal kernel q35delta follows).
+
+// The convolution over time, a channel a thread: st holds the three
+// positions before (oldest first), w a channel's four weights (bf16).
+// The output is SiLU of the sum; st moves on a position.
+kernel void q35conv(device const float *qkv [[buffer(0)]], device float *st [[buffer(1)]],
+                    device const ushort *w [[buffer(2)]], device float *out [[buffer(3)]],
+                    device const uint *halt [[buffer(4)]],
+                    constant uint *p [[buffer(30)]], uint c [[thread_position_in_grid]]) {
+  // (a step halted at an earlier layer runs this layer again: its
+  // positions before and its state stay as they are)
+  if (halt[0] != 0) return;
+  uint C = p[0];
+  float x0 = st[c], x1 = st[C + c], x2 = st[2 * C + c], x3 = qkv[c];
+  float v = bf(w[c * 4]) * x0 + bf(w[c * 4 + 1]) * x1 + bf(w[c * 4 + 2]) * x2 + bf(w[c * 4 + 3]) * x3;
+  out[c] = v / (1.0f + exp(-v));
+  st[c] = x1;
+  st[C + c] = x2;
+  st[2 * C + c] = x3;
+}
+
+// q and k a head, normalized (mlx-lm's normalize_qk): q by 1/Dk and k by
+// 1/sqrt(Dk) times the head's RMS norm, eps p[2] scaled by 1/Dk. A SIMD
+// group a head: p[1] heads of q, then p[1] of k.
+kernel void q35qk(device const float *c [[buffer(0)]], device float *qn [[buffer(1)]],
+                  device float *kn [[buffer(2)]], constant uint *p [[buffer(30)]],
+                  uint2 t [[thread_position_in_grid]]) {
+  uint Dk = p[0], Hk = p[1];
+  bool isq = t.y < Hk;
+  uint hi = isq ? t.y : t.y - Hk;
+  const device float *v = c + (isq ? 0 : Hk * Dk) + hi * Dk;
+  float ss = 0;
+  for (uint i = t.x * 4; i < Dk; i += 128) { float4 a = ld4(v + i); ss += dot(a, a); }
+  ss = simd_sum(ss);
+  float inv = 1.0f / float(Dk);
+  float r = rsqrt(ss / float(Dk) + as_type<float>(p[2]) * inv);
+  float sc = isq ? inv * r : sqrt(inv) * r;
+  device float *o = (isq ? qn : kn) + hi * Dk;
+  for (uint i = t.x * 4; i < Dk; i += 128) *(device packed_float4 *)(o + i) = packed_float4(ld4(v + i) * sc);
+}
+
+// The delta rule for one position: a SIMD group a row of a value head's
+// state (Dv rows of Dk). The state decays by g, the row's memory of k
+// is taken from v, the row moves along k by the difference times beta,
+// and its dot with q is the output. p: Dk, Hk, Hv, Dv, where v starts in c
+kernel void q35delta(device const float *qn [[buffer(0)]], device const float *kn [[buffer(1)]],
+                     device const float *c [[buffer(2)]], device const float *a [[buffer(3)]],
+                     device const float *b [[buffer(4)]], device const float *alog [[buffer(5)]],
+                     device const ushort *dtb [[buffer(6)]], device float *state [[buffer(7)]],
+                     device float *y [[buffer(8)]], device const uint *halt [[buffer(9)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint Dk = p[0], Hk = p[1], Hv = p[2], Dv = p[3];
+  uint hv = t.y / Dv, dv = t.y % Dv, hk = hv / (Hv / Hk);
+  float sp = a[hv] + bf(dtb[hv]);
+  sp = sp > 20.0f ? sp : log(1.0f + exp(sp));
+  float g = exp(-exp(alog[hv]) * sp);
+  float beta = 1.0f / (1.0f + exp(-b[hv]));
+  device float *S = state + (hv * Dv + dv) * Dk;
+  const device float *k = kn + hk * Dk, *q = qn + hk * Dk;
+  float mem = 0;
+  for (uint i = t.x * 4; i < Dk; i += 128) mem += dot(ld4(S + i) * g, ld4(k + i));
+  mem = simd_sum(mem);
+  float delta = (c[p[4] + hv * Dv + dv] - mem) * beta;
+  float o = 0;
+  for (uint i = t.x * 4; i < Dk; i += 128) {
+    float4 s = ld4(S + i) * g + ld4(k + i) * delta;
+    *(device packed_float4 *)(S + i) = packed_float4(s);
+    o += dot(s, ld4(q + i));
+  }
+  o = simd_sum(o);
+  if (t.x == 0) y[t.y] = o;
+}
+
+// The gated norm: a value head's output by its RMS norm and the norm's
+// weights, times SiLU of z. A SIMD group a head. p: Dv, eps
+kernel void q35gnorm(device const float *y [[buffer(0)]], device const float *z [[buffer(1)]],
+                     device const ushort *w [[buffer(2)]], device float *out [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint Dv = p[0];
+  const device float *v = y + t.y * Dv, *zz = z + t.y * Dv;
+  float ss = 0;
+  for (uint i = t.x * 4; i < Dv; i += 128) { float4 a = ld4(v + i); ss += dot(a, a); }
+  ss = simd_sum(ss);
+  float r = rsqrt(ss / float(Dv) + as_type<float>(p[1]));
+  for (uint i = t.x * 4; i < Dv; i += 128) {
+    float4 g = ld4(zz + i);
+    g = g / (1.0f + exp(-g));
+    *(device packed_float4 *)(out + t.y * Dv + i) = packed_float4(g * ld4(v + i) * r * qwbf4(w + i));
+  }
+}
+
+// The attention layer's heads for one position: a query head's first hd
+// values normalized, rotated and scaled, its second hd values the gate;
+// a key head normalized, rotated and written to the cache; a value head
+// written to the cache. The rotation is of the first R values of a head
+// (R/2 pairs i, i + R/2). A SIMD group a head: heads of q, kvh of k, kvh
+// of v. p: hd, heads, kvh, eps, pos, theta, max_pos, the scores' scale, R
+kernel void q35qkv(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
+                   device const float *vraw [[buffer(2)]], device const ushort *wq [[buffer(3)]],
+                   device const ushort *wk [[buffer(4)]], device float *q [[buffer(5)]],
+                   device float *gate [[buffer(6)]],
+                   device half *k16 [[buffer(7)]],
+                   device half *v16 [[buffer(8)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], heads = p[1], kvh = p[2], R = p[8], hf = R / 2;
+  if (t.y >= heads + kvh) {
+    uint vh = t.y - heads - kvh;
+    for (uint i = t.x; i < hd; i += 32) v16[(vh * p[6] + p[4]) * hd + i] = half(vraw[vh * hd + i]);
+    return;
+  }
+  bool isq = t.y < heads;
+  uint hi = isq ? t.y : t.y - heads;
+  const device float *v = isq ? qraw + hi * 2 * hd : kraw + hi * hd;
+  const device ushort *w = isq ? wq : wk;
+  float ss = 0;
+  for (uint i = t.x; i < hd; i += 32) ss += v[i] * v[i];
+  ss = simd_sum(ss);
+  float r = rsqrt(ss / float(hd) + as_type<float>(p[3]));
+  float pos = float(p[4]), scale = isq ? as_type<float>(p[7]) : 1.0f;
+  for (uint i = t.x; i < hd; i += 32) {
+    float x = v[i] * r * bf(w[i]);
+    if (i < R) {
+      uint lo = i < hf ? i : i - hf;
+      float a = v[lo] * r * bf(w[lo]), b = v[lo + hf] * r * bf(w[lo + hf]);
+      float ang = pos * pow(as_type<float>(p[5]), -float(lo) / float(hf));
+      float cs = cos(ang), sn = sin(ang);
+      x = i < hf ? a * cs - b * sn : a * sn + b * cs;
+    }
+    if (isq) q[hi * hd + i] = x * scale; else k16[(hi * p[6] + p[4]) * hd + i] = half(x);
+    if (isq) gate[hi * hd + i] = v[hd + i];
+  }
+}
+
+// The attention's output times the sigmoid of its gate.
+kernel void q35agate(device float *att [[buffer(0)]], device const float *gate [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  att[i] = att[i] / (1.0f + exp(-gate[i]));
+}
+
+// The shared expert: SiLU(gate) times up; and its output, by the sigmoid
+// of the shared expert's own gate, added to the layer's output.
+kernel void q35act(device const float *g [[buffer(0)]], device const float *u [[buffer(1)]],
+                   device float *ff [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint i [[thread_position_in_grid]]) {
+  float a = g[i];
+  ff[i] = a / (1.0f + exp(-a)) * u[i];
+}
+kernel void q35shadd(device const float *d [[buffer(0)]], device const float *sg [[buffer(1)]],
+                     device float *x [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint i [[thread_position_in_grid]]) {
+  x[i] += d[i] / (1.0f + exp(-sg[0]));
+}
+
+// The batch (qwen35.xo q35_run_many): n positions at once. The
+// projections are matmul2d on unpacked rows (qwen.metal's); these are the
+// parts between them. A gated delta net's state runs through the
+// positions in order: a SIMD group a row of the state walks all n.
+
+// q35conv for n positions: a thread a position's channel. Positions
+// before the batch come from st. p: C, n
+kernel void q35convb(device const float *qkv [[buffer(0)]], device const float *st [[buffer(1)]],
+                     device const ushort *w [[buffer(2)]], device float *out [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint C = p[0], pp = i / C, c = i % C;
+  float v = 0;
+  for (uint j = 0; j < 4; j++) {
+    int at = int(pp) - 3 + int(j);
+    float x = at < 0 ? st[uint(3 + at) * C + c] : qkv[uint(at) * C + c];
+    v += bf(w[c * 4 + j]) * x;
+  }
+  out[i] = v / (1.0f + exp(-v));
+}
+// The three positions the next batch's convolution starts from, into
+// tmp (st is read here), and tmp back into st.
+kernel void q35convst(device const float *qkv [[buffer(0)]], device const float *st [[buffer(1)]],
+                      device float *tmp [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint i [[thread_position_in_grid]]) {
+  uint C = p[0], r = i / C, c = i % C;
+  int at = int(p[1]) - 3 + int(r);
+  tmp[i] = at < 0 ? st[uint(3 + at) * C + c] : qkv[uint(at) * C + c];
+}
+kernel void q35copy(device const float *a [[buffer(0)]], device float *b [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  b[i] = a[i];
+}
+// q35qk for n positions: a SIMD group a position's head. p: Dk, Hk, eps, C
+kernel void q35qkb(device const float *c [[buffer(0)]], device float *qn [[buffer(1)]],
+                   device float *kn [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  uint Dk = p[0], Hk = p[1], pp = t.y / (2 * Hk), g = t.y % (2 * Hk);
+  bool isq = g < Hk;
+  uint hi = isq ? g : g - Hk;
+  const device float *v = c + pp * p[3] + (isq ? 0 : Hk * Dk) + hi * Dk;
+  float ss = 0;
+  for (uint i = t.x * 4; i < Dk; i += 128) { float4 a = ld4(v + i); ss += dot(a, a); }
+  ss = simd_sum(ss);
+  float inv = 1.0f / float(Dk);
+  float r = rsqrt(ss / float(Dk) + as_type<float>(p[2]) * inv);
+  float sc = isq ? inv * r : sqrt(inv) * r;
+  device float *o = (isq ? qn : kn) + (pp * Hk + hi) * Dk;
+  for (uint i = t.x * 4; i < Dk; i += 128) *(device packed_float4 *)(o + i) = packed_float4(ld4(v + i) * sc);
+}
+// q35delta through n positions (Dk 128: a lane holds 4 of a row's
+// values). p: Dk, Hk, Hv, Dv, where v starts in a position's c, n, C
+kernel void q35deltab(device const float *qn [[buffer(0)]], device const float *kn [[buffer(1)]],
+                      device const float *c [[buffer(2)]], device const float *a [[buffer(3)]],
+                      device const float *b [[buffer(4)]], device const float *alog [[buffer(5)]],
+                      device const ushort *dtb [[buffer(6)]], device float *state [[buffer(7)]],
+                      device float *y [[buffer(8)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]]) {
+  uint Dk = p[0], Hk = p[1], Hv = p[2], Dv = p[3], n = p[5], C = p[6];
+  uint hv = t.y / Dv, dv = t.y % Dv, hk = hv / (Hv / Hk), i = t.x * 4;
+  device float *S = state + (hv * Dv + dv) * Dk;
+  float4 s = ld4(S + i);
+  float ea = exp(alog[hv]), db = bf(dtb[hv]);
+  for (uint pp = 0; pp < n; pp++) {
+    float sp = a[pp * Hv + hv] + db;
+    sp = sp > 20.0f ? sp : log(1.0f + exp(sp));
+    float g = exp(-ea * sp);
+    float beta = 1.0f / (1.0f + exp(-b[pp * Hv + hv]));
+    float4 k = ld4(kn + (pp * Hk + hk) * Dk + i);
+    s *= g;
+    float mem = simd_sum(dot(s, k));
+    float delta = (c[pp * C + p[4] + hv * Dv + dv] - mem) * beta;
+    s += k * delta;
+    float o = simd_sum(dot(s, ld4(qn + (pp * Hk + hk) * Dk + i)));
+    if (t.x == 0) y[pp * Hv * Dv + t.y] = o;
+  }
+  *(device packed_float4 *)(S + i) = packed_float4(s);
+}
+// q35qkv for n positions from position p[4]: a SIMD group a position's
+// head (heads of q, kvh of k, kvh of v).
+kernel void q35qkvb(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
+                    device const float *vraw [[buffer(2)]], device const ushort *wq [[buffer(3)]],
+                    device const ushort *wk [[buffer(4)]], device float *q [[buffer(5)]],
+                    device float *gate [[buffer(6)]],
+                    device half *k16 [[buffer(7)]],
+                   device half *v16 [[buffer(8)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], heads = p[1], kvh = p[2], R = p[8], hf = R / 2, per = heads + 2 * kvh;
+  uint pp = t.y / per, g = t.y % per, at = p[4] + pp;
+  if (g >= heads + kvh) {
+    uint vh = g - heads - kvh;
+    for (uint i = t.x; i < hd; i += 32) v16[(vh * p[6] + at) * hd + i] = half(vraw[(pp * kvh + vh) * hd + i]);
+    return;
+  }
+  bool isq = g < heads;
+  uint hi = isq ? g : g - heads;
+  const device float *v = isq ? qraw + (pp * heads + hi) * 2 * hd : kraw + (pp * kvh + hi) * hd;
+  const device ushort *w = isq ? wq : wk;
+  float ss = 0;
+  for (uint i = t.x; i < hd; i += 32) ss += v[i] * v[i];
+  ss = simd_sum(ss);
+  float r = rsqrt(ss / float(hd) + as_type<float>(p[3]));
+  float pos = float(at), scale = isq ? as_type<float>(p[7]) : 1.0f;
+  for (uint i = t.x; i < hd; i += 32) {
+    float x = v[i] * r * bf(w[i]);
+    if (i < R) {
+      uint lo = i < hf ? i : i - hf;
+      float a = v[lo] * r * bf(w[lo]), b = v[lo + hf] * r * bf(w[lo + hf]);
+      float ang = pos * pow(as_type<float>(p[5]), -float(lo) / float(hf));
+      float cs = cos(ang), sn = sin(ang);
+      x = i < hf ? a * cs - b * sn : a * sn + b * cs;
+    }
+    if (isq) q[(pp * heads + hi) * hd + i] = x * scale; else k16[(hi * p[6] + at) * hd + i] = half(x);
+    if (isq) gate[(pp * heads + hi) * hd + i] = v[hd + i];
+  }
+}
+// q35act with a half output (the shared expert's down product reads it),
+// and q35shadd for n positions (p: H).
+kernel void q35actbh(device const float *g [[buffer(0)]], device const float *u [[buffer(1)]],
+                     device half *ff [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint i [[thread_position_in_grid]]) {
+  float a = g[i];
+  ff[i] = half(a / (1.0f + exp(-a)) * u[i]);
+}
+kernel void q35shaddb(device const float *d [[buffer(0)]], device const float *sg [[buffer(1)]],
+                      device float *x [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint i [[thread_position_in_grid]]) {
+  x[i] += d[i] / (1.0f + exp(-sg[i / p[0]]));
+}
+
+// The step's attention at a long context for heads of 256: qwen.metal's
+// qwflseg, the scores' product over 256 values a key and the values'
+// product in two halves of 128 (the tile qwflseg's is). qwflmerge joins
+// the segments. q, k and v are half.
+kernel void q35flseg(device half *q [[buffer(0)]], device half *k [[buffer(1)]],
+                    device half *v [[buffer(2)]], device float *po [[buffer(3)]],
+                    device float *pm [[buffer(4)]], device float *ps [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                    uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup half st[32 * 256];
+  threadgroup float pmx[128];
+  threadgroup float psm[128];
+  threadgroup float fac[32];
+  uint rows = p[0], hd = p[1], pos = p[2], seg = tg.x, kh = tg.y, KS = p[4];
+  uint kb = seg * p[3];
+  uint rounds = kb > pos ? 0 : min(p[3] / 256, (pos - kb) / 256 + 1);
+  uint row = lid % 32, c0 = (lid / 32) * 64;
+  bool live = row < rows;
+  uint slot = (kh * p[5] + seg) * rows;
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> Q(q + kh * rows * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> Out(po + slot * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> S(st, dextents<int32_t, 2>(256, rows));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> V0(v + kh * KS, dextents<int32_t, 2>(hd, 256));
+  // (a round's scores in one product, 32 rows by 256 keys, and its
+  // values' in one, 32 by hd: with 64 by 64 tiles the products'
+  // registers were a quarter full, q118)
+  constexpr auto d1 = matmul2d_descriptor(32, 256, 256, false, true, true);
+  constexpr auto d2 = matmul2d_descriptor(32, 128, 256, false, false, true, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<d1, execution_simdgroups<4>> op1;
+  matmul2d<d2, execution_simdgroups<4>> op2;
+  auto o0 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  auto o1 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) o0[i] = 0;
+    if (o1.is_valid_element(i)) o1[i] = 0;
+  }
+  float mx = -INFINITY, sm = 0;
+  threadgroup half *mine = st + row * 256 + c0;
+  const float4 lane = float4(0, 1, 2, 3);
+  for (uint kt = 0; kt < rounds; kt++) {
+    uint k0 = kb + kt * 256;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> K(k + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op1.run(Q, K, S);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float lm = -INFINITY;
+    float lim = float(pos) - float(k0 + c0);
+    if (live) {
+      float4 m4 = float4(-INFINITY);
+      for (uint c = 0; c < 64; c += 4) {
+        float4 sv = float4(*(threadgroup packed_half4 *)(mine + c));
+        m4 = max(m4, select(float4(-INFINITY), sv, (lane + float(c)) <= lim));
+      }
+      lm = max(max(m4.x, m4.y), max(m4.z, m4.w));
+    }
+    pmx[lid] = lm;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float nm = max(max(mx, pmx[row]), max(max(pmx[row + 32], pmx[row + 64]), pmx[row + 96]));
+    float f = live ? exp(mx - nm) : 1.0f, add = 0;
+    if (live) {
+      float4 a4 = 0;
+      for (uint c = 0; c < 64; c += 4) {
+        threadgroup packed_half4 *sp = (threadgroup packed_half4 *)(mine + c);
+        half4 e = half4(select(float4(0), exp(float4(*sp) - nm), (lane + float(c)) <= lim));
+        *sp = packed_half4(e);
+        a4 += float4(e);
+      }
+      add = (a4.x + a4.y) + (a4.z + a4.w);
+    }
+    psm[lid] = add;
+    if (lid < 32) fac[lid] = f;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sm = sm * f + ((psm[row] + psm[row + 32]) + (psm[row + 64] + psm[row + 96]));
+    mx = nm;
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+      if (o0.is_valid_element(i)) {
+        auto id = o0.get_multidimensional_index(i);
+        o0[i] *= fac[id[1]];
+      }
+      if (o1.is_valid_element(i)) {
+        auto id = o1.get_multidimensional_index(i);
+        o1[i] *= fac[id[1]];
+      }
+    }
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> V(v + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op2.run(S, V, o0);
+    auto V1 = V.slice(128, 0);
+    op2.run(S, V1, o1);
+  }
+  if (lid < rows) { pm[slot + lid] = mx; ps[slot + lid] = sm; }
+  o0.store(Out);
+  auto Out1 = Out.slice(128, 0);
+  o1.store(Out1);
+}
+
+// The batch's attention fused for heads of 256: qwen.metal's qwflash
+// with q35flseg's two halves of the values' product.
+kernel void q35flash(device half *q [[buffer(0)]], device half *k [[buffer(1)]],
+                    device half *v [[buffer(2)]], device float *out [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                    uint lid [[thread_index_in_threadgroup]]) {
+  // (32 rows a group, 256 keys a round, the scores held as half in
+  // threadgroup memory; a row's four threads take 64 scores each, 4 at
+  // a time, and share their maxima and sums through pmx and psm. The
+  // output tile is a cooperative tensor: the values' product adds into
+  // the threads' registers, a row's factor is applied there, and it is
+  // stored once at the end. The queries, keys and values are half.)
+  threadgroup half st[32 * 256];
+  threadgroup float pmx[128];
+  threadgroup float psm[128];
+  threadgroup float fac[32];
+  uint blk = p[0], hd = p[1], hpg = p[2], kh = tg.y / p[4], r0 = (tg.y % p[4]) * 32, KS = p[5];
+  uint rows = min(32u, blk - r0);
+  uint plast = p[3] + (r0 + rows - 1) / hpg, rounds = plast / 256 + 1;
+  uint row = lid % 32, c0 = (lid / 32) * 64;
+  bool live = row < rows;
+  uint pos = p[3] + (r0 + min(row, rows - 1)) / hpg;
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> Q(q + (kh * blk + r0) * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> Out(out + (kh * blk + r0) * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> S(st, dextents<int32_t, 2>(256, rows));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> V0(v + kh * KS, dextents<int32_t, 2>(hd, 256));
+  // (a round's scores in one product, 32 rows by 256 keys, and its
+  // values' in one, 32 by hd: with 64 by 64 tiles the products'
+  // registers were a quarter full, q118)
+  constexpr auto d1 = matmul2d_descriptor(32, 256, 256, false, true, true);
+  constexpr auto d2 = matmul2d_descriptor(32, 128, 256, false, false, true, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<d1, execution_simdgroups<4>> op1;
+  matmul2d<d2, execution_simdgroups<4>> op2;
+  auto o0 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  auto o1 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) o0[i] = 0;
+    if (o1.is_valid_element(i)) o1[i] = 0;
+  }
+  float mx = -INFINITY, sm = 0;
+  threadgroup half *mine = st + row * 256 + c0;
+  const float4 lane = float4(0, 1, 2, 3);
+  for (uint kt = 0; kt < rounds; kt++) {
+    uint k0 = kt * 256;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> K(k + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op1.run(Q, K, S);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float lm = -INFINITY;
+    float lim = float(pos) - float(k0 + c0);
+    if (live) {
+      float4 m4 = float4(-INFINITY);
+      for (uint c = 0; c < 64; c += 4) {
+        float4 sv = float4(*(threadgroup packed_half4 *)(mine + c));
+        m4 = max(m4, select(float4(-INFINITY), sv, (lane + float(c)) <= lim));
+      }
+      lm = max(max(m4.x, m4.y), max(m4.z, m4.w));
+    }
+    pmx[lid] = lm;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float nm = max(max(mx, pmx[row]), max(max(pmx[row + 32], pmx[row + 64]), pmx[row + 96]));
+    float f = live ? exp(mx - nm) : 1.0f, add = 0;
+    if (live) {
+      float4 a4 = 0;
+      for (uint c = 0; c < 64; c += 4) {
+        threadgroup packed_half4 *sp = (threadgroup packed_half4 *)(mine + c);
+        half4 e = half4(select(float4(0), exp(float4(*sp) - nm), (lane + float(c)) <= lim));
+        *sp = packed_half4(e);
+        a4 += float4(e);
+      }
+      add = (a4.x + a4.y) + (a4.z + a4.w);
+    }
+    psm[lid] = add;
+    if (lid < 32) fac[lid] = f;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sm = sm * f + ((psm[row] + psm[row + 32]) + (psm[row + 64] + psm[row + 96]));
+    mx = nm;
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+      if (o0.is_valid_element(i)) {
+        auto id = o0.get_multidimensional_index(i);
+        o0[i] *= fac[id[1]];
+      }
+      if (o1.is_valid_element(i)) {
+        auto id = o1.get_multidimensional_index(i);
+        o1[i] *= fac[id[1]];
+      }
+    }
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> V(v + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op2.run(S, V, o0);
+    auto V1 = V.slice(128, 0);
+    op2.run(S, V1, o1);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid < 32) fac[lid] = live ? sm : 1.0f;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) {
+      auto id = o0.get_multidimensional_index(i);
+      o0[i] /= fac[id[1]];
+    }
+    if (o1.is_valid_element(i)) {
+      auto id = o1.get_multidimensional_index(i);
+      o1[i] /= fac[id[1]];
+    }
+  }
+  o0.store(Out);
+  auto Out1 = Out.slice(128, 0);
+  o1.store(Out1);
+}
+
+// The experts' kernels for any number of picks a token (Qwen3.5-397B
+// picks 10; qwen.metal's take 8). p[8]: the picks a token.
+kernel void q35xdown(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
+                     device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
+                     device const float *h [[buffer(26)]], device float *out [[buffer(27)]],
+                     device uint *halt [[buffer(28)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint H = p[0], I = p[1], K = p[8], words = I / 8, grp = I / 64, gw = H / 8, gg = H / 64;
+  for (uint j = 0; j < K; j++) {
+    if (tab[p[3] + idx[p[2] + j]] == 0xffffffffu) {
+      if (t.x == 0 && t.y == 0) halt[0] = p[6] + 1;
+      return;
+    }
+  }
+  const device uint *cs[22] = QW_POOLS;
+  // (p[7] not 0: the picks' scores as qwrank left them, their softmax
+  // taken here; 0: qwsoft took it)
+  float w8[16];
+  if (p[7] != 0) {
+    bool in = t.x < K;
+    float v = in ? wt[t.x] : -INFINITY;
+    float m = simd_max(v);
+    float ex0 = in ? exp(v - m) : 0.0f;
+    float sum = simd_sum(ex0);
+    for (uint j = 0; j < K; j++) w8[j] = exp(wt[j] - m) / sum;
+  } else {
+    for (uint j = 0; j < K; j++) w8[j] = wt[j];
+  }
+  float acc = 0;
+  for (uint j = 0; j < K; j++) {
+    uint ex = idx[p[2] + j];
+    uint slot = tab[p[3] + ex];
+    const device uint *w;
+    const device ushort *s, *b;
+    if (p[4] == 0) {
+      w = c2 + ex * H * words;
+      s = (const device ushort *)c7 + ex * H * grp;
+      b = (const device ushort *)c8 + ex * H * grp;
+    } else {
+      w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
+      s = (const device ushort *)(w + H * words) + 4 * I * gg;
+      b = s + H * grp;
+    }
+    acc += w8[j] * qdot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);
+  }
+  acc = simd_sum(acc);
+  if (t.x == 0) out[t.y] = h[t.y] + acc;
+}
+// qwxhas, qwxplace2, qwxgatherh and qwxscatter for K picks. p: E, K (H, K)
+kernel void q35xhas(device const uint *sel [[buffer(0)]], device uchar *has [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint pp = i / p[0], e = i % p[0];
+  uchar h = 0;
+  for (uint j = 0; j < p[1]; j++) h |= sel[pp * p[1] + j] == e ? 1 : 0;
+  has[i] = h;
+}
+kernel void q35xplace(device const uint *sel [[buffer(0)]], device const uchar *has [[buffer(1)]],
+                      device const uint *tabl [[buffer(2)]], device uint *ord [[buffer(3)]],
+                      device uint *plc [[buffer(4)]], device const uint *blk [[buffer(5)]],
+                      constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint e = sel[i], pp = i / p[1], r = tabl[e] + blk[(pp / 64) * p[0] + e];
+  for (uint o = (pp / 64) * 64; o < pp; o++) r += has[o * p[0] + e];
+  ord[r] = i;
+  plc[i] = r;
+}
+kernel void q35xgather(device const float *x [[buffer(0)]], device const uint *ord [[buffer(1)]],
+                       device half *xg [[buffer(2)]], constant uint *p [[buffer(30)]],
+                       uint i [[thread_position_in_grid]]) {
+  uint H = p[0];
+  xg[i] = half(x[(ord[i / H] / p[1]) * H + i % H]);
+}
+kernel void q35xscatter(device const float *dd [[buffer(0)]], device const uint *plc [[buffer(1)]],
+                        device const float *wt [[buffer(2)]], device const float *h [[buffer(3)]],
+                        device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                        uint i [[thread_position_in_grid]]) {
+  uint H = p[0], K = p[1], pp = i / H, g = i % H;
+  float acc = 0;
+  for (uint j = 0; j < K; j++) acc += wt[pp * K + j] * dd[plc[pp * K + j] * H + g];
+  out[i] = h[i] + acc;
+}

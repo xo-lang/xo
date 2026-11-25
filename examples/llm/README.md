@@ -69,3 +69,22 @@ measuring; their comments in the sources say what each does.
 
 Measurements: `bench/results/qwen3-moe-by-need-2026-11-24.md` and
 `bench/results/qwen3-lowbit-experts-2026-11-25.md`.
+
+## Qwen3.5 mixture of experts (qwen35.xo)
+
+`metal qwen35 DIR IDS [N]` runs a Qwen3.5 MoE model (MLX 4 bit:
+Qwen3.5-35B-A3B, Qwen3.5-397B-A17B) from prompt token ids and prints the
+N greedy tokens. Three layers of four are gated delta nets, every fourth
+attention; the server does not load these models yet.
+
+- `XO_QWEN_XMB`: the megabytes of a pool for the experts (a model larger
+  than memory; the files as downloaded). Without it every tensor is read
+  where the files are mapped, which needs them aligned (`mlx align IN OUT`).
+- `XO_QWEN_SOFT=1`, `XO_QWEN_SOFT_MAX` (0.3): soft picks, as above.
+- `XO_QWEN_BATCH`: the positions a piece of a prompt (4,096).
+- `XO_QWEN_POS`: the positions a conversation may reach (4,096).
+- `XO_QWEN_FORCE=IDS`: forced tokens and the text's perplexity.
+- `XO_Q35_LFU=0`: the pool gives up the least recently picked expert, not
+  the least often picked. `XO_Q35_MARGIN=1`: each pick's margin.
+
+Measurements: `bench/results/qwen35-moe-2026-11-26.md`.

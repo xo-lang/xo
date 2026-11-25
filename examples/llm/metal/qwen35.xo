@@ -1,0 +1,1345 @@
+// Qwen3.5 mixture of experts on the GPU (task #943): the model family
+// after Qwen3's (Qwen3.5-35B-A3B, Qwen3.5-397B-A17B). Three layers of
+// four are gated delta nets, a linear attention whose state is a fixed
+// matrix a value head whatever the conversation's length; every fourth
+// is attention with a gate on its output. Each layer has a mixture of
+// experts (256 or 512, 8 or 10 a token) and one shared expert every
+// token runs. This file is the first stage: a token at a time, the
+// experts read where the model's files are mapped, checked against
+// mlx-lm's picks (bench/results). Kernels: kernels/qwen35.metal, and
+// qwen.metal's for what the layers share with Qwen3 (linear rows, norms,
+// the router's rank, the experts, attention's scores).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
+
+const K_Q35: Str = embed("kernels/qwen35.metal")
+
+struct Q35Layer {
+  linear: Bool
+  n1: Int
+  n2: Int
+  // a gated delta net's parts (linear layers)
+  qkv: QP
+  z: QP
+  a: QP
+  b: QP
+  conv: Int
+  alog: Int
+  dtb: Int
+  gn: Int
+  outp: QP
+  // its state [Hv, Dv, Dk] and the three positions before of q, k, v
+  state: Int
+  cst: Int
+  // attention's parts (every fourth layer)
+  q: QP
+  k: QP
+  v: QP
+  o: QP
+  qn: Int
+  kn: Int
+  k16: Int
+  v16: Int
+  // the experts: the router, the shared expert and its gate, and the
+  // layer's nine expert tensors as qwen.xo's mapped kernels take them
+  gate: QP
+  sg: QP
+  sgp: QP
+  sup: QP
+  sdp: QP
+  xpool: List[Int]
+  // where the files hold the layer's nine expert tensors, and an expert's bytes in each
+  xfile: List[Int]
+  xoff: List[Int]
+}
+
+struct Q35 {
+  hidden: Int
+  heads: Int
+  kvh: Int
+  hd: Int
+  inter: Int
+  sinter: Int
+  experts: Int
+  top_k: Int
+  vocab: Int
+  eps: Float
+  theta: Float
+  rot: Int
+  hk: Int
+  hv: Int
+  dk: Int
+  dv: Int
+  max_pos: Int
+  layers: List[Q35Layer]
+  emb: QP
+  head: QP
+  norm: Int
+  bytes: Int
+  // kernels
+  k_emb: Int
+  k_rms: Int
+  k_lin: Int
+  k_add: Int
+  k_rank: Int
+  k_xmlp: Int
+  k_xdown: Int
+  k_conv: Int
+  k_qk: Int
+  k_delta: Int
+  k_gnorm: Int
+  k_qkv: Int
+  k_agate: Int
+  k_act: Int
+  k_shadd: Int
+  // one position's values
+  x: Int
+  xn: Int
+  h: Int
+  hn: Int
+  o: Int
+  qkvb: Int
+  cb: Int
+  qnb: Int
+  knb: Int
+  zb: Int
+  ab: Int
+  bb: Int
+  yb: Int
+  gb: Int
+  qraw: Int
+  kraw: Int
+  vraw: Int
+  qb: Int
+  gatev: Int
+  att: Int
+  rsc: Int
+  sel_i: Int
+  sel_w: Int
+  ff: Int
+  sgg: Int
+  sgu: Int
+  sff: Int
+  sdd: Int
+  sg1: Int
+  logits: Int
+  miss: Int
+  tab: Int
+  want: Int
+  wsc: Int
+  whas: Int
+  bt: List[Q35B]
+  // the last pick's logit over the next best's
+  margin: Float
+  forced: Int
+  loss: Float
+  loss_n: Int
+  // the experts' pool (qwen.xo's, without soft picks)
+  pooled: Bool
+  per: Int
+  slots: Int
+  used: Int
+  xbytes: Int
+  xz: List[Int]
+  pools: List[Int]
+  pool24: List[Int]
+  xslot: List[Int]
+  owner: List[Int]
+  xuse: List[Int]
+  paths: List[Str]
+  tick: Int
+  rng: Int
+  made: Int
+  evicted: Int
+  // soft picks (qwen.xo's): experts being read behind the tokens
+  soft: Bool
+  soft_max: Float
+  direct: Bool
+  pend: List[Int]
+  xfly: List[Int]
+  shr: Int
+  k_soft: Int
+  lack: Float
+  lack_n: Int
+  runs: Int
+  halts: Int
+  // the slot given up is the least often picked of those tried, the
+  // counts halved every 128 tokens (the 397B from a 44 GB pool, soft
+  // picks over 0.3: 9.1 tokens a second for the least recently picked's
+  // 8.2, q259 and q260); XO_Q35_LFU=0 for the least recently picked
+  lfu: Bool
+  xcount: List[Int]
+  // the step's fused attention (q35flseg) from flmin keys held
+  k_flseg: Int
+  k_flmerge: Int
+  k_toh: Int
+  qh: Int
+  fpo: Int
+  fpm: Int
+  fps: Int
+}
+
+fn q35_none() -> QP { QP{w: 0, s: 0, b: 0} }
+
+// The model in dir (an MLX 4 bit qwen3_5_moe directory, its tensors
+// aligned), attention caches of max_pos positions.
+// The model's tensors other than the experts': mapped where the files
+// hold them, or (copy) read into buffers of their own at the load's end
+// (xg_fread_run).
+struct Q35Loader {
+  l: XLoader
+  copy: Bool
+  paths: List[Str]
+  starts: List[Int]
+  bytes: Int
+}
+
+fn (var d: Q35Loader) buf(name: Str, dtype: Str) -> Int ! Str {
+  if !d.copy {
+    return d.l.buf(name, dtype)
+  }
+  for (i, f) in d.l.files.indexed() {
+    match f.get(name) {
+      Some(t) => {
+        if t.dtype != dtype {
+          return Err("${name} is ${t.dtype}, not ${dtype}")
+        }
+        let b = mg.xg_alloc(((t.size + 63) / 64) * 64)
+        if b == 0 {
+          return Err("${name}: ${mg.xg_last_error()}")
+        }
+        mg.xg_fread_add(b, 0, d.paths[i], d.starts[i] + t.offset, t.size)
+        d.bytes = d.bytes + t.size
+        return Ok(b)
+      }
+      None => {}
+    }
+  }
+  Err("no tensor named ${name}")
+}
+
+fn (var d: Q35Loader) qp(name: Str) -> QP ! Str {
+  Ok(QP{w: d.buf(name + ".weight", "U32")?, s: d.buf(name + ".scales", "BF16")?, b: d.buf(name + ".biases", "BF16")?})
+}
+
+// pool_mb: 0 for every expert read where the files are mapped, or the
+// MB of a pool the experts a token picks are read into (a model larger
+// than memory), the least recently picked making room.
+fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Q35 ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  let c = match whole.get("text_config") {
+    Some(t) => t
+    None => whole
+  }
+  let n = Int(num(c, "num_hidden_layers")?)
+  let h = Int(num(c, "hidden_size")?)
+  let heads = Int(num(c, "num_attention_heads")?)
+  let kvh = Int(num(c, "num_key_value_heads")?)
+  let hd = Int(num(c, "head_dim")?)
+  let inter = Int(num(c, "moe_intermediate_size")?)
+  let sinter = Int(num(c, "shared_expert_intermediate_size")?)
+  let experts = Int(num(c, "num_experts")?)
+  let top_k = Int(num(c, "num_experts_per_tok")?)
+  let vocab = Int(num(c, "vocab_size")?)
+  let every = Int(num(c, "full_attention_interval")?)
+  let hk = Int(num(c, "linear_num_key_heads")?)
+  let hv = Int(num(c, "linear_num_value_heads")?)
+  let dk = Int(num(c, "linear_key_head_dim")?)
+  let dv = Int(num(c, "linear_value_head_dim")?)
+  let eps = num(c, "rms_norm_eps")?
+  if Int(num(c, "linear_conv_kernel_dim")?) != 4 {
+    return Err("config.json: a convolution of 4 positions is what the kernel takes")
+  }
+  if hd != 256 || top_k > 16 || h % 64 != 0 || inter % 64 != 0 || sinter % 64 != 0 || dk % 128 != 0 || dv % 128 != 0 || hd % 32 != 0 || h > 4096 {
+    return Err("config.json: sizes this stage's kernels do not take (8 experts a token, widths of 64, heads of 128)")
+  }
+  var theta = 10000000.0
+  var part = 0.25
+  match c.get("rope_parameters") {
+    Some(rp) => {
+      theta = num(rp, "rope_theta").ok() ?? theta
+      part = num(rp, "partial_rotary_factor").ok() ?? part
+    }
+    None => {}
+  }
+  let rot = Int(Float(hd) * part)
+  let (files, paths, starts) = qw_files(fs, dir)?
+  let pooled = pool_mb > 0
+  // (with a pool the other tensors are read into buffers: files as
+  // downloaded need no aligning)
+  var d = Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: pooled, paths: paths, starts: starts, bytes: 0}
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", [])
+  let cdim = 2 * hk * dk + hv * dv
+  var layers: List[Q35Layer] = []
+  for i in 0..n {
+    let p = "language_model.model.layers.${i}."
+    let linear = (i + 1) % every != 0
+    var xpool: List[Int] = []
+    var xfile: List[Int] = []
+    var xoff: List[Int] = []
+    for (nm, dt) in [("gate_proj.weight", "U32"), ("up_proj.weight", "U32"), ("down_proj.weight", "U32"), ("gate_proj.scales", "BF16"), ("gate_proj.biases", "BF16"), ("up_proj.scales", "BF16"), ("up_proj.biases", "BF16"), ("down_proj.scales", "BF16"), ("down_proj.biases", "BF16")] {
+      if pooled {
+        let (fi, fo) = qw_where(files, starts, p + "mlp.switch_mlp." + nm, dt)?
+        xfile.push(fi)
+        xoff.push(fo)
+      } else {
+        xpool.push(d.buf(p + "mlp.switch_mlp." + nm, dt)?)
+      }
+    }
+    while !pooled && xpool.len() < 22 {
+      xpool.push(xpool[0])
+    }
+    if linear {
+      let la = p + "linear_attn."
+      layers.push(Q35Layer{
+        linear: true,
+        n1: d.buf(p + "input_layernorm.weight", "BF16")?,
+        n2: d.buf(p + "post_attention_layernorm.weight", "BF16")?,
+        qkv: d.qp(la + "in_proj_qkv")?,
+        z: d.qp(la + "in_proj_z")?,
+        a: d.qp(la + "in_proj_a")?,
+        b: d.qp(la + "in_proj_b")?,
+        conv: d.buf(la + "conv1d.weight", "BF16")?,
+        alog: d.buf(la + "A_log", "F32")?,
+        dtb: d.buf(la + "dt_bias", "BF16")?,
+        gn: d.buf(la + "norm.weight", "BF16")?,
+        outp: d.qp(la + "out_proj")?,
+        state: scratch(hv * dv * dk)?,
+        cst: scratch(3 * cdim)?,
+        q: q35_none(),
+        k: q35_none(),
+        v: q35_none(),
+        o: q35_none(),
+        qn: 0,
+        kn: 0,
+        k16: 0,
+        v16: 0,
+        gate: d.qp(p + "mlp.gate")?,
+        sg: d.qp(p + "mlp.shared_expert_gate")?,
+        sgp: d.qp(p + "mlp.shared_expert.gate_proj")?,
+        sup: d.qp(p + "mlp.shared_expert.up_proj")?,
+        sdp: d.qp(p + "mlp.shared_expert.down_proj")?,
+        xpool: xpool,
+        xfile: xfile,
+        xoff: xoff,
+      })
+    } else {
+      let sa = p + "self_attn."
+      layers.push(Q35Layer{
+        linear: false,
+        n1: d.buf(p + "input_layernorm.weight", "BF16")?,
+        n2: d.buf(p + "post_attention_layernorm.weight", "BF16")?,
+        qkv: q35_none(),
+        z: q35_none(),
+        a: q35_none(),
+        b: q35_none(),
+        conv: 0,
+        alog: 0,
+        dtb: 0,
+        gn: 0,
+        outp: q35_none(),
+        state: 0,
+        cst: 0,
+        q: d.qp(sa + "q_proj")?,
+        k: d.qp(sa + "k_proj")?,
+        v: d.qp(sa + "v_proj")?,
+        o: d.qp(sa + "o_proj")?,
+        qn: d.buf(sa + "q_norm.weight", "BF16")?,
+        kn: d.buf(sa + "k_norm.weight", "BF16")?,
+        k16: scratch(kvh * max_pos * hd / 2 + 256 * hd)?,
+        v16: scratch(kvh * max_pos * hd / 2 + 256 * hd)?,
+        gate: d.qp(p + "mlp.gate")?,
+        sg: d.qp(p + "mlp.shared_expert_gate")?,
+        sgp: d.qp(p + "mlp.shared_expert.gate_proj")?,
+        sup: d.qp(p + "mlp.shared_expert.up_proj")?,
+        sdp: d.qp(p + "mlp.shared_expert.down_proj")?,
+        xpool: xpool,
+        xfile: xfile,
+        xoff: xoff,
+      })
+    }
+  }
+  // (mapped: every expert is where its file is, and the table says so;
+  // a pool: none is held yet)
+  let tab = scratch(n * experts)?
+  var tb = BytesBuilder.with_capacity(n * experts * 4)
+  for place in 0..n * experts {
+    tb.write_le(if pooled { 4294967295 } else { place }, 4)
+  }
+  let xz = [inter * (h / 8) * 4, inter * (h / 8) * 4, h * (inter / 8) * 4, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, inter * (h / 64) * 2, h * (inter / 64) * 2, h * (inter / 64) * 2]
+  var xbytes = 0
+  for z in xz {
+    xbytes = xbytes + z
+  }
+  let all = n * experts
+  var slots = if pooled { pool_mb * 1048576 / xbytes } else { 0 }
+  if slots > all {
+    slots = all
+  }
+  if pooled && slots < experts + 2 * top_k {
+    slots = experts + 2 * top_k
+  }
+  let per = 4000000000 / xbytes
+  if (slots + per - 1) / per > 22 {
+    return Err("the experts' pool: more than 22 buffers of 4 GB")
+  }
+  var pools: List[Int] = []
+  var left = slots
+  while left > 0 {
+    let take = if left < per { left } else { per }
+    let pb = mg.xg_alloc(take * xbytes)
+    if pb == 0 {
+      return Err("the experts' pool: ${mg.xg_last_error()}")
+    }
+    pools.push(pb)
+    left = left - take
+  }
+  var pool24: List[Int] = []
+  for i in 0..22 {
+    if pooled {
+      pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
+    }
+  }
+  var xslot: List[Int] = []
+  var xuse: List[Int] = []
+  for _i in 0..(if pooled { all } else { 0 }) {
+    xslot.push(-1)
+    xuse.push(-1)
+  }
+  var owner: List[Int] = []
+  for _i in 0..slots {
+    owner.push(-1)
+  }
+  mg.xg_write_at(tab, 0, tb.freeze())
+  let miss = scratch(16)?
+  if mg.xg_fread_run() < 0 {
+    return Err("reading the model's tensors: ${mg.xg_last_error()}")
+  }
+  let qw = heads * hd
+  let big = if inter > sinter { inter } else { sinter }
+  Ok(Q35{
+    hidden: h,
+    heads: heads,
+    kvh: kvh,
+    hd: hd,
+    inter: inter,
+    sinter: sinter,
+    experts: experts,
+    top_k: top_k,
+    vocab: vocab,
+    eps: eps,
+    theta: theta,
+    rot: rot,
+    hk: hk,
+    hv: hv,
+    dk: dk,
+    dv: dv,
+    max_pos: max_pos,
+    layers: layers,
+    emb: d.qp("language_model.model.embed_tokens")?,
+    head: d.qp("language_model.lm_head")?,
+    norm: d.buf("language_model.model.norm.weight", "BF16")?,
+    bytes: d.l.bytes + d.bytes,
+    k_emb: mk_kernel(src, "qwemb")?,
+    k_rms: mk_kernel(src, "qwrms1")?,
+    k_lin: mk_kernel(src, "qwlin")?,
+    k_add: mk_kernel(src, "qwadd")?,
+    k_rank: mk_kernel(src, "qwrank")?,
+    k_xmlp: mk_kernel(src, "qwxmlp8")?,
+    k_xdown: mk_kernel(src, "q35xdown")?,
+    k_conv: mk_kernel(src, "q35conv")?,
+    k_qk: mk_kernel(src, "q35qk")?,
+    k_delta: mk_kernel(src, "q35delta")?,
+    k_gnorm: mk_kernel(src, "q35gnorm")?,
+    k_qkv: mk_kernel(src, "q35qkv")?,
+    k_agate: mk_kernel(src, "q35agate")?,
+    k_act: mk_kernel(src, "q35act")?,
+    k_shadd: mk_kernel(src, "q35shadd")?,
+    x: scratch(h)?,
+    xn: scratch(h)?,
+    h: scratch(h)?,
+    hn: scratch(h)?,
+    o: scratch(h)?,
+    qkvb: scratch(cdim)?,
+    cb: scratch(cdim)?,
+    qnb: scratch(hk * dk)?,
+    knb: scratch(hk * dk)?,
+    zb: scratch(hv * dv)?,
+    ab: scratch(hv)?,
+    bb: scratch(hv)?,
+    yb: scratch(hv * dv)?,
+    gb: scratch(hv * dv)?,
+    qraw: scratch(2 * qw)?,
+    kraw: scratch(kvh * hd)?,
+    vraw: scratch(kvh * hd)?,
+    qb: scratch(qw)?,
+    gatev: scratch(qw)?,
+    att: scratch(qw)?,
+    rsc: scratch(experts)?,
+    sel_i: scratch(n * top_k)?,
+    sel_w: scratch(top_k)?,
+    ff: scratch(top_k * big)?,
+    sgg: scratch(sinter)?,
+    sgu: scratch(sinter)?,
+    sff: scratch(sinter)?,
+    sdd: scratch(h)?,
+    sg1: scratch(16)?,
+    logits: scratch(vocab)?,
+    miss: miss,
+    tab: tab,
+    want: scratch(n * top_k)?,
+    wsc: scratch(top_k)?,
+    whas: scratch(top_k)?,
+    bt: [],
+    margin: 0.0,
+    forced: -1,
+    loss: 0.0,
+    loss_n: 0,
+    pooled: pooled,
+    per: per,
+    slots: slots,
+    used: 0,
+    xbytes: xbytes,
+    xz: xz,
+    pools: pools,
+    pool24: pool24,
+    xslot: xslot,
+    owner: owner,
+    xuse: xuse,
+    paths: paths,
+    tick: 0,
+    rng: 12345,
+    made: 0,
+    evicted: 0,
+    soft: false,
+    soft_max: 0.3,
+    direct: false,
+    pend: [],
+    xfly: xuse.map(fn(_v) { 0 }),
+    shr: scratch(n)?,
+    k_soft: mk_kernel(src, "qwsoft")?,
+    lack: 0.0,
+    lack_n: 0,
+    runs: 0,
+    halts: 0,
+    lfu: false,
+    xcount: xuse.map(fn(_v) { 0 }),
+    k_flseg: mk_kernel(src, "q35flseg")?,
+    k_flmerge: mk_kernel(src, "qwflmerge")?,
+    k_toh: mk_kernel(src, "qwtoh")?,
+    qh: scratch(qw / 2 + 16)?,
+    fpo: scratch((max_pos / 256 + 2) * qw)?,
+    fpm: scratch((max_pos / 256 + 2) * heads)?,
+    fps: scratch((max_pos / 256 + 2) * heads)?,
+  })
+}
+
+fn (m: Q35) rms(x: Int, w: Int, out: Int) {
+  let _r = mg.xg_add(m.k_rms, view_of([x, w, out, m.miss]), 1024, 1, 1024, view_of([u(m.hidden), fbits(m.eps)]))
+}
+
+fn (m: Q35) lin(w: QP, x: Int, out: Int, rows: Int, width: Int) {
+  run(m.k_lin, [w.w, w.s, w.b, x, out, m.miss], rows, [u(width)])
+}
+
+// Expert e of layer li in the pool: its slot, read from the files into
+// the least recently picked of a few slots tried when the pool is full
+// (qwen.xo's Qw.expert). The reads run at xg_fread_run. -1: no slot.
+fn (var m: Q35) expert(li: Int, e: Int) -> Int {
+  let place = li * m.experts + e
+  m.xuse[place] = m.tick
+  if m.xslot[place] >= 0 {
+    return m.xslot[place]
+  }
+  var slot = -1
+  if m.used < m.slots {
+    slot = m.used
+    m.used = m.used + 1
+  } else {
+    var best = -1
+    var tries = 0
+    while tries < 24 || (slot < 0 && tries < 4096) {
+      m.rng = (m.rng * 1103515245 + 12345) % 2147483648
+      let c = m.rng % m.slots
+      let o = m.owner[c]
+      if m.xfly[o] == 0 && (m.xuse[o] != m.tick || ((!m.soft || m.direct) && o / m.experts != li)) && (slot < 0 || (if m.lfu { m.xcount[o] * 1000000 + m.xuse[o] % 1000000 } else { m.xuse[o] }) < best) {
+        slot = c
+        best = if m.lfu { m.xcount[o] * 1000000 + m.xuse[o] % 1000000 } else { m.xuse[o] }
+      }
+      tries = tries + 1
+    }
+    if slot < 0 {
+      return -1
+    }
+    m.xslot[m.owner[slot]] = -1
+    var gone = BytesBuilder.with_capacity(4)
+    gone.write_le(4294967295, 4)
+    mg.xg_write_at(m.tab, m.owner[slot] * 4, gone.freeze())
+    m.evicted = m.evicted + 1
+  }
+  m.owner[slot] = place
+  m.xslot[place] = slot
+  if m.soft && !m.direct {
+    // (in the table once its reads are joined: landed)
+    m.pend.push(place)
+    m.xfly[place] = 1
+  } else {
+    var here = BytesBuilder.with_capacity(4)
+    here.write_le(slot, 4)
+    mg.xg_write_at(m.tab, place * 4, here.freeze())
+  }
+  m.made = m.made + 1
+  let ly = m.layers[li]
+  let pb = m.pools[slot / m.per]
+  var at = (slot % m.per) * m.xbytes
+  for (k, z) in m.xz.indexed() {
+    mg.xg_fread_add(pb, at, m.paths[ly.xfile[k]], ly.xoff[k] + e * z, z)
+    at = at + z
+  }
+  slot
+}
+
+// One token at position pos: the most likely next token, or -1 (the
+// text in xg_last_error). A GPU run is every layer from `from` on; with
+// a pool, a layer whose pick has no slot halts the run (the kernels
+// after it do nothing), its experts are read in and the next run goes
+// on from that layer's experts. Soft picks (m.soft): a layer takes its
+// picks among the experts the pool holds, halts only when the true
+// picks it lacks carry over soft_max of their weight, and what a token
+// wanted and lacked is read in behind the next tokens (qwen.xo's Qw.run).
+fn (var m: Q35) step(id: Int, pos: Int) -> Int {
+  if pos >= m.max_pos {
+    return -1
+  }
+  m.tick = m.tick + 1
+  let xper = if m.pooled { m.per } else { 0 }
+  let xb4 = if m.pooled { m.xbytes / 4 } else { 0 }
+  let h = m.hidden
+  let hd = m.hd
+  let qw = m.heads * hd
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  let none: List[UInt32] = []
+  let nl = m.layers.len()
+  let soft = u(if m.soft { 1 } else { 0 })
+  var from = 0
+  var mid = 0
+  var fresh = true
+  var done = false
+  while !done {
+    var zero = BytesBuilder.with_capacity(4)
+    zero.write_le(0, 4)
+    mg.xg_write_at(m.miss, 0, zero.freeze())
+    mg.xg_begin()
+    if fresh {
+      run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.x], h, [u(h), u(id)])
+      fresh = false
+    }
+    for li in from..nl {
+      let ly = m.layers[li]
+      let at = u(li * m.top_k)
+      if !(mid != 0 && li == from) {
+        m.rms(m.x, ly.n1, m.xn)
+        if ly.linear {
+          m.lin(ly.qkv, m.xn, m.qkvb, cdim, h)
+          m.lin(ly.z, m.xn, m.zb, m.hv * m.dv, h)
+          m.lin(ly.a, m.xn, m.ab, m.hv, h)
+          m.lin(ly.b, m.xn, m.bb, m.hv, h)
+          run_plain(m.k_conv, [m.qkvb, ly.cst, ly.conv, m.cb, m.miss], cdim, [u(cdim)])
+          run(m.k_qk, [m.cb, m.qnb, m.knb], 2 * m.hk, [u(m.dk), u(m.hk), fbits(0.000001)])
+          run(m.k_delta, [m.qnb, m.knb, m.cb, m.ab, m.bb, ly.alog, ly.dtb, ly.state, m.yb, m.miss], m.hv * m.dv, [u(m.dk), u(m.hk), u(m.hv), u(m.dv), u(2 * m.hk * m.dk)])
+          run(m.k_gnorm, [m.yb, m.zb, ly.gn, m.gb], m.hv, [u(m.dv), fbits(m.eps)])
+          m.lin(ly.outp, m.gb, m.o, h, m.hv * m.dv)
+        } else {
+          m.lin(ly.q, m.xn, m.qraw, 2 * qw, h)
+          m.lin(ly.k, m.xn, m.kraw, m.kvh * hd, h)
+          m.lin(ly.v, m.xn, m.vraw, m.kvh * hd, h)
+          run(m.k_qkv, [m.qraw, m.kraw, m.vraw, ly.qn, ly.kn, m.qb, m.gatev, ly.k16, ly.v16], m.heads + 2 * m.kvh, [u(hd), u(m.heads), u(m.kvh), fbits(m.eps), u(pos), fbits(m.theta), u(m.max_pos), fbits(1.0 / Float(hd).sqrt()), u(m.rot)])
+          let hpg = m.heads / m.kvh
+          let sg = if pos < 6144 { 256 } else { 512 }
+          let segs = pos / sg + 1
+          run_plain(m.k_toh, [m.qb, m.qh], qw / 4, none)
+          let _f = mg.xg_add(m.k_flseg, view_of([m.qh, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)]))
+          run_plain(m.k_flmerge, [m.fpo, m.fpm, m.fps, m.att], qw / 4, [u(m.heads), u(hd), u(hpg), u(segs)])
+          run_plain(m.k_agate, [m.att, m.gatev], qw, none)
+          m.lin(ly.o, m.att, m.o, h, qw)
+        }
+        run_plain(m.k_add, [m.x, m.o, m.h, m.miss], h, none)
+        m.rms(m.h, ly.n2, m.hn)
+        m.lin(ly.gate, m.hn, m.rsc, m.experts, h)
+      }
+      // the router's picks, the picked experts, then the shared expert
+      if !(mid == 1 && li == from) {
+        run(m.k_rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, soft, u(li * m.experts)])
+        if m.soft {
+          run(m.k_soft, [m.sel_w, m.miss, m.wsc, m.whas, m.shr], 1, [u(m.top_k), soft, fbits(m.soft_max), u(li)])
+        }
+      }
+      let xb = if m.pooled { m.pool24 } else { ly.xpool }
+      run(m.k_xmlp, xb + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, [u(m.inter), u(h), at, u(li * m.experts), u(xper), u(xb4)])
+      run(m.k_xdown, xb + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(xper), u(xb4), u(li), u(if m.soft { 0 } else { 1 }), u(m.top_k)])
+      m.lin(ly.sgp, m.hn, m.sgg, m.sinter, h)
+      m.lin(ly.sup, m.hn, m.sgu, m.sinter, h)
+      run_plain(m.k_act, [m.sgg, m.sgu, m.sff], m.sinter, none)
+      m.lin(ly.sdp, m.sff, m.sdd, h, m.sinter)
+      m.lin(ly.sg, m.hn, m.sg1, 1, h)
+      run_plain(m.k_shadd, [m.sdd, m.sg1, m.x], h, none)
+    }
+    m.rms(m.x, m.norm, m.xn)
+    m.lin(m.head, m.xn, m.logits, m.vocab, h)
+    if mg.xg_commit() < 0 {
+      return -1
+    }
+    m.runs = m.runs + 1
+    let hv = Int(mg.xg_read(m.miss).view[UInt32]()[0])
+    if hv == 0 {
+      done = true
+    } else if !m.pooled {
+      return -1
+    } else if m.soft {
+      let stop = hv - 1
+      let wv = mg.xg_read(m.want).view[UInt32]()
+      let ws = mg.xg_read(m.wsc).view[Float32]()
+      var top = Float(ws[0])
+      for j in 1..m.top_k {
+        if Float(ws[j]) > top {
+          top = Float(ws[j])
+        }
+      }
+      var sum = 0.0
+      var pw: List[Float] = []
+      for j in 0..m.top_k {
+        let e = (Float(ws[j]) - top).exp()
+        pw.push(e)
+        sum = sum + e
+      }
+      var lack = 0.0
+      for j in 0..m.top_k {
+        let place = stop * m.experts + Int(wv[stop * m.top_k + j])
+        m.xuse[place] = m.tick
+        if m.xslot[place] < 0 || m.xfly[place] == 1 {
+          lack = lack + pw[j] / sum
+        }
+      }
+      var held = 0
+      for e in 0..m.experts {
+        if m.xslot[stop * m.experts + e] >= 0 && m.xfly[stop * m.experts + e] == 0 {
+          held = held + 1
+        }
+      }
+      var take: List[Int] = []
+      var flying = false
+      for j in 0..m.top_k {
+        let place = stop * m.experts + Int(wv[stop * m.top_k + j])
+        let lacks = m.xslot[place] < 0 || m.xfly[place] == 1
+        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k) {
+          take.push(j)
+          lack = lack - pw[j] / sum
+          if m.xfly[place] == 1 {
+            flying = true
+          }
+        }
+      }
+      if flying && !m.landed() {
+        return -1
+      }
+      m.direct = true
+      for j in take {
+        let e = Int(wv[stop * m.top_k + j])
+        if m.xslot[stop * m.experts + e] < 0 && m.expert(stop, e) < 0 {
+          m.direct = false
+          return -1
+        }
+      }
+      m.direct = false
+      if mg.xg_fread_run() < 0 {
+        return -1
+      }
+      m.halts = m.halts + 1
+      from = stop
+      mid = 2
+    } else {
+      let stop = hv - 1
+      let pv = mg.xg_read(m.sel_i).view[UInt32]()
+      for j in 0..m.top_k {
+        if m.expert(stop, Int(pv[stop * m.top_k + j])) < 0 {
+          return -1
+        }
+      }
+      if mg.xg_fread_run() < 0 {
+        return -1
+      }
+      m.halts = m.halts + 1
+      from = stop
+      mid = 1
+    }
+  }
+  if m.pooled && !m.soft {
+    // (the token's picks are the ones used last)
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    for k in 0..nl * m.top_k {
+      let place = (k / m.top_k) * m.experts + Int(pv[k])
+      m.xuse[place] = m.tick
+      m.xcount[place] = m.xcount[place] + 16
+    }
+    if m.lfu && m.tick % 128 == 0 {
+      for i in 0..m.xcount.len() {
+        m.xcount[i] = m.xcount[i] / 2
+      }
+    }
+  }
+  if m.soft {
+    let sv = mg.xg_read(m.shr).view[Float32]()
+    for li in 0..nl {
+      m.lack = m.lack + Float(sv[li])
+    }
+    m.lack_n = m.lack_n + nl
+    let st = mg.xg_fread_poll()
+    if st < 0 {
+      return -1
+    }
+    let free = st == 1
+    if free && !m.landed() {
+      return -1
+    }
+    let wv = mg.xg_read(m.want).view[UInt32]()
+    for k in 0..nl * m.top_k {
+      let place = (k / m.top_k) * m.experts + Int(wv[k])
+      m.xuse[place] = m.tick
+      m.xcount[place] = m.xcount[place] + 16
+    }
+    if m.lfu && m.tick % 128 == 0 {
+      for i in 0..m.xcount.len() {
+        m.xcount[i] = m.xcount[i] / 2
+      }
+    }
+    var room = free
+    for k in 0..nl * m.top_k {
+      let place = (k / m.top_k) * m.experts + Int(wv[k])
+      if room && m.xslot[place] < 0 {
+        if m.expert(k / m.top_k, Int(wv[k])) < 0 {
+          room = false
+        }
+      }
+    }
+    if free && mg.xg_fread_start() < 0 {
+      return -1
+    }
+  }
+  m.pick()
+}
+
+// The most likely token by the logits; its margin over the next; and,
+// when a token is forced (m.forced >= 0), that token's loss (the
+// negative log of its probability) added to m.loss.
+fn (var m: Q35) pick() -> Int {
+  let lv = mg.xg_read(m.logits).view[Float32]()
+  var best = 0
+  var top = Float(lv[0])
+  var second = -1000000.0
+  for i in 1..m.vocab {
+    let v = Float(lv[i])
+    if v > top {
+      second = top
+      top = v
+      best = i
+    } else if v > second {
+      second = v
+    }
+  }
+  m.margin = top - second
+  if m.forced >= 0 && m.forced < m.vocab {
+    var sum = 0.0
+    for i in 0..m.vocab {
+      sum = sum + (Float(lv[i]) - top).exp()
+    }
+    m.loss = m.loss + sum.log() - (Float(lv[m.forced]) - top)
+    m.loss_n = m.loss_n + 1
+  }
+  best
+}
+
+// The reads behind the tokens are done and their experts in the table.
+fn (var m: Q35) landed() -> Bool {
+  if mg.xg_fread_join() < 0 {
+    return false
+  }
+  for place in m.pend {
+    var here = BytesBuilder.with_capacity(4)
+    here.write_le(m.xslot[place], 4)
+    mg.xg_write_at(m.tab, place * 4, here.freeze())
+    m.xfly[place] = 0
+  }
+  m.pend = []
+  true
+}
+
+// A new conversation: the delta nets' states and their convolutions'
+// positions before are zero again (attention's caches are written over).
+fn (var m: Q35) reset() {
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  var z = BytesBuilder.with_capacity(m.hv * m.dv * m.dk * 4)
+  for _i in 0..m.hv * m.dv * m.dk / 2 {
+    z.write_le(0, 8)
+  }
+  let zb = z.freeze()
+  var c = BytesBuilder.with_capacity(3 * cdim * 4)
+  for _i in 0..3 * cdim / 2 {
+    c.write_le(0, 8)
+  }
+  let zc = c.freeze()
+  for ly in m.layers {
+    if ly.linear {
+      mg.xg_write_at(ly.state, 0, zb)
+      mg.xg_write_at(ly.cst, 0, zc)
+    }
+  }
+}
+
+// qwen35 DIR IDS [N]: the prompt's ids a token at a time, then N tokens
+// (greedy), their rate, and the ids as `OUT [...]` (bench: mlx-lm's picks
+// for the same ids are the check).
+fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
+  let t0 = os.clock.now()
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      ids.push(v)
+    }
+  }
+  if ids.is_empty() {
+    return Err("no prompt ids")
+  }
+  let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 4096
+  // (XO_QWEN_XMB: the MB of the experts' pool; 0, every expert mapped)
+  let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
+  var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb)?
+  // (XO_QWEN_BATCH: the positions a piece of a prompt, 4,096 unless set
+  // (a piece unpacks every weight once: 12,000 tokens took 1.96 s in
+  // pieces of 4,096 and 1.68 s in one, q249); 1 for a token at a time)
+  // (XO_QWEN_SOFT=1: soft picks; XO_QWEN_SOFT_MAX: the weight a layer may lack, 0.3)
+  m.soft = m.pooled && (os.env.get("XO_QWEN_SOFT") ?? "") == "1"
+  m.lfu = (os.env.get("XO_Q35_LFU") ?? "") != "0"
+  m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 0.3
+  let chunk = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
+  let load_ms = os.clock.since(t0).millis()
+  // (the first run on the GPU pages the mapped weights in: a token's
+  // step first, its time apart from the prompt's, XO_Q35_WARM=0 for none)
+  let tw = os.clock.now()
+  if (os.env.get("XO_Q35_WARM") ?? "1") != "0" {
+    let _w = m.step(ids[0], 0)
+    m.reset()
+  }
+  let warm_ms = os.clock.since(tw).millis()
+  // (XO_QWEN_FORCE: the tokens fed after the prompt whatever is picked:
+  // the picks that agree and the text's perplexity)
+  var force: List[Int] = []
+  for part in (os.env.get("XO_QWEN_FORCE") ?? "").split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      force.push(v)
+    }
+  }
+  var agree = 0
+  m.forced = if force.len() > 0 { force[0] } else { -1 }
+  let tp = os.clock.now()
+  var tok = -1
+  if chunk > 1 && ids.len() > 1 {
+    tok = m.run_many(ids, 0, if chunk < 64 { 64 } else { (chunk / 64) * 64 })
+    if tok < 0 {
+      return Err(mg.xg_last_error())
+    }
+  } else {
+    for (i, id) in ids.indexed() {
+      tok = m.step(id, i)
+      if tok < 0 {
+        return Err(mg.xg_last_error())
+      }
+    }
+  }
+  let prompt_ms = os.clock.since(tp).millis()
+  var out: List[Int] = [tok]
+  var margins: List[Int] = [Int(m.margin * 1000.0)]
+  var pos = ids.len()
+  let tg = os.clock.now()
+  var half_us = 0
+  var half_made = 0
+  while out.len() < max_tokens && pos < m.max_pos {
+    let k = out.len() - 1
+    if k < force.len() {
+      if tok == force[k] {
+        agree = agree + 1
+      }
+      tok = force[k]
+    }
+    m.forced = if k + 1 < force.len() { force[k + 1] } else { -1 }
+    tok = m.step(tok, pos)
+    if tok < 0 {
+      return Err(mg.xg_last_error())
+    }
+    out.push(tok)
+    margins.push(Int(m.margin * 1000.0))
+    pos = pos + 1
+    if out.len() == max_tokens / 2 {
+      half_us = os.clock.since(tg).micros()
+      half_made = m.made
+    }
+  }
+  let gen_us = os.clock.since(tg).micros()
+  let made = out.len() - 1
+  os.stdio.println("load ${load_ms} ms, first run ${warm_ms} ms, ${m.bytes / 1048576} MB of weights mapped; prompt ${ids.len()} tokens in ${prompt_ms} ms, ${made} tokens at ${if gen_us > 0 { Float(made) * 1000000.0 / Float(gen_us) } else { 0.0 }:.1f} tok/s")
+  if half_us > 0 && gen_us > half_us {
+    let n2 = out.len() - max_tokens / 2
+    os.stdio.println("the second half: ${n2} tokens at ${Float(n2) * 1000000.0 / Float(gen_us - half_us):.1f} tok/s, ${Float(m.made - half_made) / Float(n2):.1f} experts read a token")
+  }
+  if force.len() > 0 && m.loss_n > 0 {
+    os.stdio.println("forced: ${agree} of ${if force.len() < out.len() { force.len() } else { out.len() - 1 }} picks agree; perplexity ${(m.loss / Float(m.loss_n)).exp():.3f} (mean loss ${m.loss / Float(m.loss_n):.4f} over ${m.loss_n} tokens)")
+  }
+  if m.pooled {
+    os.stdio.println("pool: ${m.slots} slots of ${m.xbytes / 1024} KB, ${m.made} experts read, ${m.evicted} put out; ${m.runs} GPU runs and ${m.halts} halts in the steps; lacked weight ${if m.lack_n > 0 { m.lack / Float(m.lack_n) * 100.0 } else { 0.0 }:.2f}%")
+  }
+  os.stdio.println("OUT ${out}")
+  if (os.env.get("XO_Q35_MARGIN") ?? "") == "1" {
+    os.stdio.println("MARGIN (thousandths of a logit) ${margins}")
+  }
+  Ok(())
+}
+
+// The batch's kernels and buffers (made on the first batch): cap
+// positions at once.
+struct Q35B {
+  cap: Int
+  xgrp: Int
+  k_embb: Int
+  k_rmsb: Int
+  k_toh: Int
+  k_deqh: Int
+  k_mm: Int
+  k_linb: Int
+  k_rankb: Int
+  k_softb: Int
+  k_pick: Int
+  k_qperm: Int
+  k_qpermh: Int
+  k_flash: Int
+  k_xhas: Int
+  k_xblk: Int
+  k_xrun: Int
+  k_xfirst: Int
+  k_xplace: Int
+  k_xgather: Int
+  k_xdeq: Int
+  k_xmm: Int
+  k_xact: Int
+  k_xscatter: Int
+  k_convb: Int
+  k_convst: Int
+  k_copy: Int
+  k_qkb: Int
+  k_deltab: Int
+  k_qkvb: Int
+  k_actbh: Int
+  k_shaddb: Int
+  ids: Int
+  bx: Int
+  bxn: Int
+  bh: Int
+  bhn: Int
+  bo: Int
+  // (a position's widest row: the q, k, v of a delta net or attention's
+  // queries with their gates)
+  wide: Int
+  wide2: Int
+  bz: Int
+  ba: Int
+  bb: Int
+  bqn: Int
+  bkn: Int
+  by: Int
+  ctmp: Int
+  bkraw: Int
+  bvraw: Int
+  bq: Int
+  bgate: Int
+  bqp: Int
+  batt: Int
+  xh: Int
+  wb: Int
+  brsc: Int
+  bsel: Int
+  bselw: Int
+  xhasb: Int
+  xblkb: Int
+  xtabl: Int
+  xord: Int
+  xplc: Int
+  xg: Int
+  xgt: Int
+  xup: Int
+  bff: Int
+  xdd: Int
+  xw: Int
+  sgg: Int
+  sgu: Int
+  sff: Int
+  sdd: Int
+  sg1: Int
+}
+
+fn q35_batch(m: Q35, cap: Int) -> Q35B ! Str {
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", [])
+  let h = m.hidden
+  let qw = m.heads * m.hd
+  let kw = m.kvh * m.hd
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  let vd = m.hv * m.dv
+  let wide = if cdim > 2 * qw { cdim } else { 2 * qw }
+  let xgrp = if cap <= 256 { 8 } else { 32 }
+  let np = cap * m.top_k
+  var big = cdim * h
+  for z in [2 * qw * h, h * qw, h * vd, vd * h, m.experts * h] {
+    if z > big {
+      big = z
+    }
+  }
+  Ok(Q35B{
+    cap: cap,
+    xgrp: xgrp,
+    k_embb: mk_kernel(src, "qwembb")?,
+    k_rmsb: mk_kernel(src, "qwrms")?,
+    k_toh: mk_kernel(src, "qwtoh")?,
+    k_deqh: mk_kernel(src, "qwdeqh")?,
+    k_mm: mk_kernel(src, "qwmmt3")?,
+    k_linb: mk_kernel(src, "qwlinb")?,
+    k_rankb: mk_kernel(src, "qwrankb")?,
+    k_softb: mk_kernel(src, "qwsoftb")?,
+    k_pick: mk_kernel(src, "qwpick")?,
+    k_qperm: mk_kernel(src, "qperm")?,
+    k_qpermh: mk_kernel(src, "qwqpermh")?,
+    k_flash: mk_kernel(src, "q35flash")?,
+    k_xhas: mk_kernel(src, "q35xhas")?,
+    k_xblk: mk_kernel(src, "qwxblk")?,
+    k_xrun: mk_kernel(src, "qwxrun")?,
+    k_xfirst: mk_kernel(src, "qwxfirst")?,
+    k_xplace: mk_kernel(src, "q35xplace")?,
+    k_xgather: mk_kernel(src, "q35xgather")?,
+    k_xdeq: mk_kernel(src, "qwxdeqh")?,
+    k_xmm: mk_kernel(src, "qwxmmh")?,
+    k_xact: mk_kernel(src, "qwxacth")?,
+    k_xscatter: mk_kernel(src, "q35xscatter")?,
+    k_convb: mk_kernel(src, "q35convb")?,
+    k_convst: mk_kernel(src, "q35convst")?,
+    k_copy: mk_kernel(src, "q35copy")?,
+    k_qkb: mk_kernel(src, "q35qkb")?,
+    k_deltab: mk_kernel(src, "q35deltab")?,
+    k_qkvb: mk_kernel(src, "q35qkvb")?,
+    k_actbh: mk_kernel(src, "q35actbh")?,
+    k_shaddb: mk_kernel(src, "q35shaddb")?,
+    ids: scratch(cap)?,
+    bx: scratch(cap * h)?,
+    bxn: scratch(cap * h)?,
+    bh: scratch(cap * h)?,
+    bhn: scratch(cap * h)?,
+    bo: scratch(cap * h)?,
+    wide: scratch(cap * wide)?,
+    wide2: scratch(cap * wide)?,
+    bz: scratch(cap * vd)?,
+    ba: scratch(cap * m.hv)?,
+    bb: scratch(cap * m.hv)?,
+    bqn: scratch(cap * m.hk * m.dk)?,
+    bkn: scratch(cap * m.hk * m.dk)?,
+    by: scratch(cap * vd)?,
+    ctmp: scratch(3 * cdim)?,
+    bkraw: scratch(cap * kw)?,
+    bvraw: scratch(cap * kw)?,
+    bq: scratch(cap * qw)?,
+    bgate: scratch(cap * qw)?,
+    bqp: scratch(cap * qw / 2 + 32 * qw)?,
+    batt: scratch(cap * qw)?,
+    xh: scratch(cap * (if qw > vd { qw } else { vd }) / 2 + 16)?,
+    wb: scratch(big / 2 + 16)?,
+    brsc: scratch(cap * m.experts)?,
+    bsel: scratch(np)?,
+    bselw: scratch(np)?,
+    xhasb: scratch(cap * m.experts / 4 + 4)?,
+    xblkb: scratch((cap / 64 + 1) * m.experts)?,
+    xtabl: scratch(2 * m.experts)?,
+    xord: scratch(np)?,
+    xplc: scratch(np)?,
+    xg: scratch(np * h / 2)?,
+    xgt: scratch(np * m.inter)?,
+    xup: scratch(np * m.inter)?,
+    bff: scratch(np * m.inter / 2)?,
+    xdd: scratch(np * h)?,
+    xw: scratch(xgrp * 2 * m.inter * h / 2)?,
+    sgg: scratch(cap * m.sinter)?,
+    sgu: scratch(cap * m.sinter)?,
+    sff: scratch(cap * m.sinter / 2 + 16)?,
+    sdd: scratch(cap * h)?,
+    sg1: scratch(cap)?,
+  })
+}
+
+// out [n, rows] = x [n, k] (as half in b.xh when xh is set, or half
+// already in x) times w's rows: unpacked to half, then matmul2d; a
+// matrix of few rows by the row kernel on x32, the float values.
+fn (m: Q35) dense(b: Q35B, w: QP, xhalf: Int, out: Int, rows: Int, k: Int, n: Int) {
+  run_plain(b.k_deqh, [w.w, w.s, w.b, b.wb], rows * k / 8, [u(k)])
+  let _r = mg.xg_add(b.k_mm, view_of([xhalf, b.wb, out]), (rows / 128) * 128, (n + 63) / 64, 128, view_of([u(n), u(rows), u(k), u(0), u(0), u(0)]))
+}
+
+// The ids at positions pos0 on, all at once (pieces of the batch's
+// capacity): the most likely token after the last, or -1.
+fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
+  if pos0 + ids.len() > m.max_pos {
+    return -1
+  }
+  if m.bt.is_empty() {
+    var cap = 64
+    while cap < ids.len() && cap < chunk {
+      cap = cap * 2
+    }
+    match q35_batch(m, cap) {
+      Ok(b) => m.bt.push(b)
+      Err(_) => return -1
+    }
+  }
+  let b = m.bt[0]
+  let h = m.hidden
+  let hd = m.hd
+  let qw = m.heads * hd
+  let kw = m.kvh * hd
+  let cdim = 2 * m.hk * m.dk + m.hv * m.dv
+  let vd = m.hv * m.dv
+  let eps = fbits(m.eps)
+  let hpg = m.heads / m.kvh
+  let ih = m.inter * h
+  let none: List[UInt32] = []
+  var at0 = 0
+  while at0 < ids.len() {
+    let n = if ids.len() - at0 < b.cap { ids.len() - at0 } else { b.cap }
+    let p0 = pos0 + at0
+    var ib = BytesBuilder.with_capacity(n * 4)
+    for i in 0..n {
+      ib.write_le(ids[at0 + i], 4)
+    }
+    mg.xg_write_at(b.ids, 0, ib.freeze())
+    m.tick = m.tick + 1
+    mg.xg_begin()
+    run_plain(b.k_embb, [m.emb.w, m.emb.s, m.emb.b, b.bx, b.ids], h * n, [u(h)])
+    for li in 0..m.layers.len() {
+      let ly = m.layers[li]
+      run(b.k_rmsb, [b.bx, ly.n1, b.bxn, m.miss], n, [u(h), eps])
+      run_plain(b.k_toh, [b.bxn, b.xh], n * h / 4, none)
+      if ly.linear {
+        m.dense(b, ly.qkv, b.xh, b.wide, cdim, h, n)
+        m.dense(b, ly.z, b.xh, b.bz, vd, h, n)
+        run(b.k_linb, [ly.a.w, ly.a.s, ly.a.b, b.bxn, b.ba], m.hv * n, [u(h), u(m.hv)])
+        run(b.k_linb, [ly.b.w, ly.b.s, ly.b.b, b.bxn, b.bb], m.hv * n, [u(h), u(m.hv)])
+        run_plain(b.k_convb, [b.wide, ly.cst, ly.conv, b.wide2], n * cdim, [u(cdim), u(n)])
+        run_plain(b.k_convst, [b.wide, ly.cst, b.ctmp], 3 * cdim, [u(cdim), u(n)])
+        run_plain(b.k_copy, [b.ctmp, ly.cst], 3 * cdim, none)
+        run(b.k_qkb, [b.wide2, b.bqn, b.bkn], n * 2 * m.hk, [u(m.dk), u(m.hk), fbits(0.000001), u(cdim)])
+        run(b.k_deltab, [b.bqn, b.bkn, b.wide2, b.ba, b.bb, ly.alog, ly.dtb, ly.state, b.by], vd, [u(m.dk), u(m.hk), u(m.hv), u(m.dv), u(2 * m.hk * m.dk), u(n), u(cdim)])
+        run(m.k_gnorm, [b.by, b.bz, ly.gn, b.wide], n * m.hv, [u(m.dv), eps])
+        run_plain(b.k_toh, [b.wide, b.xh], n * vd / 4, none)
+        m.dense(b, ly.outp, b.xh, b.bo, h, vd, n)
+      } else {
+        m.dense(b, ly.q, b.xh, b.wide, 2 * qw, h, n)
+        m.dense(b, ly.k, b.xh, b.bkraw, kw, h, n)
+        m.dense(b, ly.v, b.xh, b.bvraw, kw, h, n)
+        run(b.k_qkvb, [b.wide, b.bkraw, b.bvraw, ly.qn, ly.kn, b.bq, b.bgate, ly.k16, ly.v16], n * (m.heads + 2 * m.kvh), [u(hd), u(m.heads), u(m.kvh), eps, u(p0), fbits(m.theta), u(m.max_pos), fbits(1.0 / Float(hd).sqrt()), u(m.rot)])
+        let blk = n * hpg
+        let ta = (blk + 31) / 32
+        run_plain(b.k_qpermh, [b.bq, b.bqp], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(0)])
+        let _f = mg.xg_add(b.k_flash, view_of([b.bqp, ly.k16, ly.v16, b.bq]), 128, m.kvh * ta, 128, view_of([u(blk), u(hd), u(hpg), u(p0), u(ta), u(m.max_pos * hd), u(0)]))
+        run_plain(b.k_qperm, [b.bq, b.batt], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(1)])
+        run_plain(m.k_agate, [b.batt, b.bgate], n * qw, none)
+        run_plain(b.k_toh, [b.batt, b.xh], n * qw / 4, none)
+        m.dense(b, ly.o, b.xh, b.bo, h, qw, n)
+      }
+      run_plain(m.k_add, [b.bx, b.bo, b.bh, m.miss], h * n, none)
+      run(b.k_rmsb, [b.bh, ly.n2, b.bhn, m.miss], n, [u(h), eps])
+      run_plain(b.k_toh, [b.bhn, b.xh], n * h / 4, none)
+      // the shared expert (it reads what the experts' scatter writes over)
+      m.dense(b, ly.sgp, b.xh, b.sgg, m.sinter, h, n)
+      m.dense(b, ly.sup, b.xh, b.sgu, m.sinter, h, n)
+      run_plain(b.k_actbh, [b.sgg, b.sgu, b.sff], n * m.sinter, none)
+      m.dense(b, ly.sdp, b.sff, b.sdd, h, m.sinter, n)
+      run(b.k_linb, [ly.sg.w, ly.sg.s, ly.sg.b, b.bhn, b.sg1], n, [u(h), u(1)])
+      // the router and the picked experts, a product an expert
+      m.dense(b, ly.gate, b.xh, b.brsc, m.experts, h, n)
+      run_plain(b.k_rankb, [b.brsc, b.bsel, b.bselw], m.experts * n, [u(m.experts), u(m.top_k)])
+      run(b.k_softb, [b.bselw], n, [u(m.top_k)])
+      let np = n * m.top_k
+      if m.pooled {
+        if mg.xg_commit() < 0 {
+          return -1
+        }
+        // (a layer's picks are the ones that may not be put out: the
+        // batch's other layers' may)
+        m.tick = m.tick + 1
+        if m.soft && !m.landed() {
+          return -1
+        }
+        m.direct = true
+        let pv = mg.xg_read(b.bsel).view[UInt32]()
+        for k in 0..np {
+          m.xuse[li * m.experts + Int(pv[k])] = m.tick
+        }
+        for k in 0..np {
+          if m.expert(li, Int(pv[k])) < 0 {
+            return -1
+          }
+        }
+        m.direct = false
+        if mg.xg_fread_run() < 0 {
+          return -1
+        }
+        mg.xg_begin()
+      }
+      let xb = if m.pooled { m.pool24 } else { ly.xpool }
+      let tp = (n + 63) / 64
+      let nb = (n + 63) / 64
+      run_plain(b.k_xhas, [b.bsel, b.xhasb], n * m.experts, [u(m.experts), u(m.top_k)])
+      run_plain(b.k_xblk, [b.xhasb, b.xblkb], nb * m.experts, [u(n), u(m.experts)])
+      run_plain(b.k_xrun, [b.xblkb, b.xtabl], m.experts, [u(nb), u(m.experts)])
+      run_plain(b.k_xfirst, [b.xtabl], m.experts, [u(m.experts)])
+      run_plain(b.k_xplace, [b.bsel, b.xhasb, b.xtabl, b.xord, b.xplc, b.xblkb], np, [u(m.experts), u(m.top_k)])
+      run_plain(b.k_xgather, [b.bhn, b.xord, b.xg], np * h, [u(h), u(m.top_k)])
+      let dq3 = [u(m.inter), u(h), u(li * m.experts), u(if m.pooled { m.per } else { 0 }), u(if m.pooled { m.xbytes / 4 } else { 0 }), u(m.experts)]
+      var e0 = 0
+      while e0 < m.experts {
+        let ge = if m.experts - e0 < b.xgrp { m.experts - e0 } else { b.xgrp }
+        let pe = [u(m.experts), u(2 * ih)]
+        run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * 2 * (ih / 8), dq3 + [u(e0), u(0), u(2), u(0), u(0)])
+        let _g = mg.xg_add(b.k_xmm, view_of([b.xg, b.xw, b.xgt, b.xtabl]), (m.inter / 128) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
+        let _p = mg.xg_add(b.k_xmm, view_of([b.xg, b.xw, b.xup, b.xtabl]), (m.inter / 128) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)]))
+        e0 = e0 + ge
+      }
+      run_plain(b.k_xact, [b.xgt, b.xup, b.bff], np * m.inter, none)
+      e0 = 0
+      while e0 < m.experts {
+        let ge = if m.experts - e0 < 2 * b.xgrp { m.experts - e0 } else { 2 * b.xgrp }
+        let pe = [u(m.experts), u(ih)]
+        run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * (ih / 8), dq3 + [u(e0), u(2), u(1), u(0), u(0)])
+        let _d = mg.xg_add(b.k_xmm, view_of([b.bff, b.xw, b.xdd, b.xtabl]), (h / 128) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
+        e0 = e0 + ge
+      }
+      run_plain(b.k_xscatter, [b.xdd, b.xplc, b.bselw, b.bh, b.bx], n * h, [u(h), u(m.top_k)])
+      run_plain(b.k_shaddb, [b.sdd, b.sg1, b.bx], n * h, [u(h)])
+    }
+    at0 = at0 + n
+    if at0 == ids.len() {
+      run_plain(b.k_pick, [b.bx, m.x], h, [u((n - 1) * h)])
+      m.rms(m.x, m.norm, m.xn)
+      m.lin(m.head, m.xn, m.logits, m.vocab, h)
+    }
+    if mg.xg_commit() < 0 {
+      return -1
+    }
+  }
+  m.pick()
+}
