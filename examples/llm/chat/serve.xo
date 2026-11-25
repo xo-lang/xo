@@ -737,7 +737,8 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
     match tk.decode_bytes(out).to_str() {
       Some(s) => {
         text = s
-        let limit = s.find("<|tool_call>") ?? s.len()
+        // (Gemma's call marker, or Qwen's)
+        let limit = s.find("<|tool_call>") ?? (s.find("<tool_call>") ?? s.len())
         // Gemma's thinking channel (<|channel>...<channel|>) is not
         // part of the reply: text up to its opening goes out, the
         // channel is held back until it closes and then passed over
@@ -1126,10 +1127,13 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
 }
 
 // The prompt in the model's own chat format. Tools reach only a model
-// whose format has them (Gemma); ChatML here is text only.
+// whose format has them (Gemma, Qwen3); plain ChatML is text only.
 fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> Str {
   if m.is_gemma() {
     return gemma_prompt(msgs, tools, false)
+  }
+  if m.id().starts_with("qwen3") {
+    return qwen_prompt(msgs, tools, m.id() == "qwen3-think")
   }
   var flat: List[Msg] = []
   for it in msgs {
@@ -1141,6 +1145,9 @@ fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> S
 fn read_reply(m: Engine, g: Gen) -> Reply {
   if m.is_gemma() {
     return parse_reply(g.text)
+  }
+  if m.id().starts_with("qwen3") {
+    return qwen_reply(g.text)
   }
   Reply{text: g.text, calls: []}
 }

@@ -1,0 +1,115 @@
+// Qwen3's chat format with tools (the model's chat template, as
+// tokenizer_config.json writes it): ChatML turns, the tools as JSON
+// function signatures in the system turn, a call as a JSON object in
+// <tool_call> tags, a tool's result in <tool_response> tags of a user
+// turn. The messages are the server's own (OpenAI's shape: role,
+// content, tool_calls, and role "tool" for a result).
+use std/json
+
+const QW_TOOLS_HEAD = "# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>"
+const QW_TOOLS_TAIL = "</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>"
+
+// `think`: the reply may open with the model's reasoning; otherwise the
+// think block is closed in the prompt.
+pub fn qwen_prompt(all: List[json.Value], tools: List[json.Value], think: Bool) -> Str {
+  var sb = StrBuilder.new()
+  var start = 0
+  var system = ""
+  if all.len() > 0 && str_field(all[0], "role") == "system" {
+    system = text_blocks(all[0].get("content"), "\n")
+    start = 1
+  }
+  if tools.len() > 0 {
+    sb.write("<|im_start|>system\n")
+    if system != "" {
+      sb.write(system + "\n\n")
+    }
+    sb.write(QW_TOOLS_HEAD)
+    for t in tools {
+      match t.get("function") {
+        Some(f) => sb.write("\n{\"type\": \"function\", \"function\": ${f.encode()}}")
+        None => sb.write("\n" + t.encode())
+      }
+    }
+    sb.write("\n" + QW_TOOLS_TAIL + "<|im_end|>\n")
+  } else if system != "" {
+    sb.write("<|im_start|>system\n${system}<|im_end|>\n")
+  }
+  var i = start
+  while i < all.len() {
+    let m = all[i]
+    let role = str_field(m, "role")
+    let text = text_blocks(m.get("content"), "\n")
+    if role == "tool" {
+      // (the results of one turn's calls share a user turn)
+      sb.write("<|im_start|>user")
+      while i < all.len() && str_field(all[i], "role") == "tool" {
+        sb.write("\n<tool_response>\n${text_blocks(all[i].get("content"), "\n")}\n</tool_response>")
+        i = i + 1
+      }
+      sb.write("<|im_end|>\n")
+      continue
+    }
+    sb.write("<|im_start|>${role}\n${text}")
+    if role == "assistant" {
+      match m.get("tool_calls") {
+        Some(json.Value.List(calls)) => {
+          for (k, c) in calls.indexed() {
+            let f = c.get("function") ?? json.Value.Null
+            let args = match f.get("arguments") {
+              Some(json.Value.Str(s)) => s
+              Some(v) => v.encode()
+              None => "{}"
+            }
+            if k > 0 || text != "" {
+              sb.write("\n")
+            }
+            sb.write("<tool_call>\n{\"name\": ${json.encode_str(str_field(f, "name"))}, \"arguments\": ${args}}\n</tool_call>")
+          }
+        }
+        _ => {}
+      }
+    }
+    sb.write("<|im_end|>\n")
+    i = i + 1
+  }
+  sb.write("<|im_start|>assistant\n")
+  if !think {
+    sb.write("<think>\n\n</think>\n\n")
+  }
+  sb.freeze()
+}
+
+// What the model wrote: its text (the think block left out) and its
+// calls. A call whose JSON does not parse is left in the text.
+fn qwen_reply(raw: Str) -> Reply {
+  var calls: List[Call] = []
+  var text = StrBuilder.new()
+  var rest = raw
+  match rest.find("</think>") {
+    Some(at) => rest = rest[at + "</think>".len()..rest.len()]
+    None => {}
+  }
+  while true {
+    match rest.find("<tool_call>") {
+      Some(at) => {
+        text.write(rest[0..at])
+        let after = rest[at + "<tool_call>".len()..rest.len()]
+        let (body, tail) = match after.find("</tool_call>") {
+          Some(e) => (after[0..e], after[e + "</tool_call>".len()..after.len()])
+          None => (after, "")
+        }
+        match json.parse_value(body.trim()) {
+          Ok(v) => calls.push(Call{name: str_field(v, "name"), args: v.get("arguments") ?? json.Value.Object(fields: [])})
+          Err(_e) => text.write(body)
+        }
+        rest = tail
+      }
+      None => {
+        text.write(rest)
+        break
+      }
+    }
+  }
+  Reply{text: text.freeze().trim(), calls: calls}
+}

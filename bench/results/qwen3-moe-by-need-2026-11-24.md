@@ -155,3 +155,7 @@ The owner's Claude Code request to the 30B's server (a 74 KB body) did not answe
 | the server: 674 tokens | 5.5 s | 1.8 s | 1.6 s |
 | the server: 1,945 tokens after 649 kept | 21.8 s | 8.5 s | 4.8 s |
 | the server: 7,705 tokens after 2,569 kept | 157.9 s | 94.9 s | 36.5 s (211 a second) |
+
+## Qwen3 tool calls behind the server (task #927, q60)
+
+chat/qwen_chat.xo: the request's tools as JSON function signatures in the system turn, a call parsed from the reply's `<tool_call>` tags into a tool_use block, a tool's result as a `<tool_response>` in a user turn (the model's own chat template). The 30B through /v1/messages with two tools: "What is the weather in Paris right now?" gave a tool_use block (get_weather, {"city": "Paris"}) in 0.9 s; with the result "14 C, light rain" sent back, the text "The current weather in Paris is 14°C with light rain." in 0.2 s (218 of 262 prompt tokens from the kept conversation); streamed, the same call as content_block_start and input_json_delta events; "What is 2 + 2?" answered "4" with no call.
