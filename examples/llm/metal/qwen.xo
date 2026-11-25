@@ -303,6 +303,7 @@ struct Qw {
   // experts' first places and counts, the gathered inputs, the gate's,
   // up's and down's products
   xbatch: Bool
+  xgrp: Int
   xw: Int
   xord: Int
   xplc: Int
@@ -423,7 +424,14 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   let experts = Int(num(c, "num_experts")?)
   let top_k = Int(num(c, "num_experts_per_tok")?)
   // (a layer's experts unpacked to float32: 2.4 GB on the 30B, 9.7 on the 235B)
-  let xbatch = experts * 3 * inter * Int(num(c, "hidden_size")?) * 4 <= 3221225472 && top_k == 8
+  // (unpacked a group of xgrp experts at a time, at most 3 GB as float32:
+  // all 128 at once on the 30B, 32 on the 235B, whose 2,008 token prompt
+  // took 21 s on the GPU by the kernels a row a SIMD group, q166)
+  let xbatch = top_k == 8
+  var xgrp = experts
+  while xgrp > 1 && xgrp * 3 * inter * Int(num(c, "hidden_size")?) * 4 > 3221225472 {
+    xgrp = (xgrp + 1) / 2
+  }
   let vocab = Int(num(c, "vocab_size")?)
   if h % 64 != 0 || inter % 64 != 0 || hd % 8 != 0 || heads % kvh != 0 {
     return Err("config.json: sizes the kernels do not take")
@@ -736,7 +744,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     vq: mg.xg_alias(),
     vatt: mg.xg_alias(),
     xbatch: xbatch,
-    xw: scratch(if xbatch { experts * 3 * inter * h } else { 16 })?,
+    xgrp: xgrp,
+    xw: scratch(if xbatch { xgrp * 3 * inter * h } else { 16 })?,
     xord: scratch(Q_CHUNK * top_k)?,
     xplc: scratch(Q_CHUNK * top_k)?,
     xtabl: scratch(2 * experts)?,
@@ -1309,11 +1318,18 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         run_plain(ks.xplace2, [m.bsel, m.xhasb, m.xtabl, m.xord, m.xplc, m.xblkb], np, [u(m.experts)])
         let kmm = if hx { ks.xmmh } else { if m.relax { ks.xmmr } else { ks.xmm } }
         run_plain(if hx { ks.xgatherh } else { ks.xgather }, [m.bhn, m.xord, m.xg], np * h, [u(h)])
-        run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.pool24 + [m.tab, m.xtabl, m.xw], m.experts * per_x / 8, [u(m.inter), u(h), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.experts)])
-        let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, m.experts * tp, 128, view_of([u(h), u(m.inter), u(m.experts), u(per_x), u(0), u(tp)]))
-        let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, m.experts * tp, 128, view_of([u(h), u(m.inter), u(m.experts), u(per_x), u(m.inter * h), u(tp)]))
-        run_plain(if hx { ks.xacth } else { ks.xact }, [m.xgt, m.xup, m.bff], np * m.inter, none)
-        let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, m.experts * tp, 128, view_of([u(m.inter), u(h), u(m.experts), u(per_x), u(2 * m.inter * h), u(tp)]))
+        var e0 = 0
+        while e0 < m.experts {
+          let ge = if m.experts - e0 < m.xgrp { m.experts - e0 } else { m.xgrp }
+          let pe = [u(m.experts), u(per_x)]
+          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.pool24 + [m.tab, m.xtabl, m.xw], ge * per_x / 8, [u(m.inter), u(h), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.experts), u(e0)])
+          let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
+          let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(m.inter * h), u(tp), u(e0)]))
+          // (every pick's rows each time: the groups before keep theirs)
+          run_plain(if hx { ks.xacth } else { ks.xact }, [m.xgt, m.xup, m.bff], np * m.inter, none)
+          let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(2 * m.inter * h), u(tp), u(e0)]))
+          e0 = e0 + ge
+        }
         run_plain(ks.xscatter, [m.xdd, m.xplc, m.bselw, m.bh, m.bx], n * h, [u(h)])
       } else {
         run(ks.xmlpb, m.pool24 + [m.tab, m.bsel, m.bhn, m.bff], m.top_k * m.inter * n, xp)

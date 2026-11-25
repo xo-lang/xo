@@ -615,7 +615,8 @@ kernel void qwxdeq(QW_POOL(0), device const uint *tab [[buffer(22)]], device con
                    device float *out [[buffer(24)]], constant uint *p [[buffer(30)]],
                    uint g [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
-  uint e = g / (3 * gw), r = g % (3 * gw);
+  // (p[6]: the first of the experts unpacked, a group of a layer's at a time)
+  uint e = p[6] + g / (3 * gw), r = g % (3 * gw);
   if (tabl[p[5] + e] == 0) return;
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
@@ -637,11 +638,11 @@ kernel void qwxdeq(QW_POOL(0), device const uint *tab [[buffer(22)]], device con
 kernel void qwxmm(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
                   device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
                   constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
-  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  uint e = p[6] + tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
   if (pt * 32 >= cnt) return;
   uint st = tabl[e];
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
-  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + (e - p[6]) * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
 #if XO_FAST
   constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, true);
@@ -738,11 +739,11 @@ QW_MM(qwmmnb, bfloat, false, B.slice(tg.x * 64, 0))
 kernel void qwxmmr(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
                    device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
-  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  uint e = p[6] + tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
   if (pt * 32 >= cnt) return;
   uint st = tabl[e];
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
-  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + (e - p[6]) * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
   constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, true);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -1034,7 +1035,8 @@ kernel void qwxdeqh(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
                     device half *out [[buffer(24)]], constant uint *p [[buffer(30)]],
                     uint g [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
-  uint e = g / (3 * gw), r = g % (3 * gw);
+  // (p[6]: the first of the experts unpacked, a group of a layer's at a time)
+  uint e = p[6] + g / (3 * gw), r = g % (3 * gw);
   if (tabl[p[5] + e] == 0) return;
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
@@ -1054,11 +1056,11 @@ kernel void qwxdeqh(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
 kernel void qwxmmh(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
                    device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
-  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  uint e = p[6] + tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
   if (pt * 64 >= cnt) return;
   uint st = tabl[e];
   tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + (e - p[6]) * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
   constexpr auto desc = matmul2d_descriptor(64, 128, static_cast<int>(dynamic_extent), false, true, true);
   matmul2d<desc, execution_simdgroups<4>> op;
