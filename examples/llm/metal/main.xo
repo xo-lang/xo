@@ -355,7 +355,7 @@ fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: In
     os.stdio.println("qwen3 mixture of experts: ${q.slots} conversation slots, ${q.cap} positions")
     // (a conversation fewer kept than slots: a new one that shares a
     // kept one's start is copied into the free slot)
-    return chat.serve(os, q, tk, dir, addr, if q.slots > 1 { q.slots - 1 } else { 1 }, if piece > 0 { piece } else { 2048 }, kvdir)
+    return chat.serve(os, q, tk, dir, addr, if q.slots > 1 { q.slots - 1 } else { 1 }, if piece > 0 { piece } else { 8192 }, kvdir)
   }
   // (E2B and E4B carry the key with null: only a number means experts)
   if cfg.contains("\"num_experts\"") && !cfg.contains("\"num_experts\": null") && !cfg.contains("\"num_experts\":null") {

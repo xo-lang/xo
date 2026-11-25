@@ -1790,7 +1790,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0
-  if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
+  if ((os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" || m.mapx) && m.slots == m.layers.len() * m.experts {
     let tp = os.clock.now()
     // (XO_QWEN_STREAM=0: every expert read in before anything runs)
     let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
@@ -1836,6 +1836,11 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
+  // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold)
+  let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0
+  if bn >= 256 && bn < m.chunk {
+    m.chunk = (bn / 256) * 256
+  }
   let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 0
   m.seg = if seg0 <= 0 { 0 } else { if seg0 < 256 { 256 } else { (seg0 / 256) * 256 } }
   m.probe = Int.parse(os.env.get("XO_QWEN_PROBE") ?? "") ?? 0
