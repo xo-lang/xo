@@ -44,6 +44,11 @@ struct QwKernels {
 }
 
 struct QwLayer {
+  // keys and values (below) are aliases the kernels read: they stand
+  // for one conversation's part of kreal and vreal, which hold
+  // Qw.kslots conversations of max_pos positions each (Qw.bind)
+  kreal: Int
+  vreal: Int
   n1: Int
   n2: Int
   q: QP
@@ -73,6 +78,10 @@ struct Qw {
   top_k: Int
   vocab: Int
   max_pos: Int
+  // the conversations the keys' and values' buffers hold, and the one
+  // the kernels' aliases stand for (bind)
+  kslots: Int
+  bound: Int
   eps: Float
   theta: Float
   // the routers' weights are 8 bits each (the config's quantization
@@ -270,7 +279,7 @@ fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: 
 // head_dim floats a position a layer, twice: 0.2 MB a position on
 // Qwen3-30B-A3B, 0.39 on Qwen3-235B-A22B) and a pool of pool_mb
 // megabytes of experts (0: room for every expert).
-fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
@@ -331,6 +340,13 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
       xfile.push(fi)
       xoff.push(fo)
     }
+    let ks0 = if kslots < 1 { 1 } else { kslots }
+    let kreal = scratch(ks0 * kvh * max_pos * hd)?
+    let vreal = scratch(ks0 * kvh * max_pos * hd)?
+    let ka = mg.xg_alias()
+    let va = mg.xg_alias()
+    mg.xg_point_at(ka, kreal, 0)
+    mg.xg_point_at(va, vreal, 0)
     layers.push(QwLayer{
       n1: l.buf(p + "input_layernorm.weight", "BF16")?,
       n2: l.buf(p + "post_attention_layernorm.weight", "BF16")?,
@@ -343,8 +359,10 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
       gate: l.qp(p + "mlp.gate")?,
       xfile: xfile,
       xoff: xoff,
-      keys: scratch(kvh * max_pos * hd)?,
-      values: scratch(kvh * max_pos * hd)?,
+      kreal: kreal,
+      vreal: vreal,
+      keys: ka,
+      values: va,
     })
   }
   // the pool: a slot is an expert's nine parts end to end
@@ -407,6 +425,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     top_k: top_k,
     vocab: vocab,
     max_pos: max_pos,
+    kslots: if kslots < 1 { 1 } else { kslots },
+    bound: 0,
     eps: num(c, "rms_norm_eps")?,
     theta: num(c, "rope_theta")?,
     gate8: gate8,
@@ -664,6 +684,19 @@ fn qw_gate8(fs: Fs, dir: Str) -> Bool {
     }
     Err(_e) => false
   }
+}
+
+// Points the kernels' key and value aliases at conversation slot s.
+fn (var m: Qw) bind(s: Int) {
+  if s == m.bound || s < 0 || s >= m.kslots {
+    return
+  }
+  let off = s * m.kvh * m.max_pos * m.hd * 4
+  for ly in m.layers {
+    mg.xg_point_at(ly.keys, ly.kreal, off)
+    mg.xg_point_at(ly.values, ly.vreal, off)
+  }
+  m.bound = s
 }
 
 // The most tokens a verify pass takes (XO_QWEN_SPEC).
@@ -1088,7 +1121,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let t0 = os.clock.now()
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0)?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1)?
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0

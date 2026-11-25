@@ -213,3 +213,20 @@ qlm.xo's snapshot and load (lm.xo's XOKV2 file: a layer's key rows and value row
 - a second process: ready in 2.3 s ("loaded 12164 positions"), and the same request answered in 1.6 s (12,163 of 12,164 prompt tokens from the file), its tool round trip in 2.6 s.
 
 (The first process's read took 90.5 s in this run where q77's took 49.1 s: another server on the same GPU was answering a request of the owner's at the time. The times above are from the same shared run.)
+
+## Conversation slots for the Qwen server (task #927, q79)
+
+The owner's interactive Claude Code session against the coder's server (2026-11-24, from the server's log as shown): a request with 12 tools (16,749 prompt tokens, read in 93.9 s while a test of mine shared the GPU), then one of 9 tokens, then one with 14 tools (a 127,920 byte body), each read from nothing: the server kept one conversation, so the 9 token request replaced the prompt just read. Claude Code waited over 3 minutes and began to retry.
+
+qlm.xo now keeps XO_QWEN_SLOTS conversations (3; a layer's key and value buffers hold that many, the kernels read one through aliases, a conversation that shares a kept one's start is copied into a free slot). Qwen3-Coder-30B-A3B, XO_QWEN_POS=16384, the same pattern of requests (q79):
+
+| request | time | prompt tokens run, kept |
+|---|---|---|
+| A: a long system text and 12 tools | 49.3 s | 12,152, 0 |
+| a tiny side request (max_tokens 1) | 0.0 s | 9, 0 |
+| B: the same with 14 tools | 7.7 s | 1,107, 11,955 (a fork of A) |
+| another tiny one | 0.1 s | 12, 0 |
+| B's second turn (a tool call asked for) | 1.0 s | 25, 13,067 |
+| A again | 1.5 s | 197, 11,955 |
+
+A slot is 0.197 MB a position on the 30B: 3 slots of 32,768 positions are 19 GB beside the 16 GB of experts.

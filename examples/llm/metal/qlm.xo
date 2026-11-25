@@ -1,7 +1,9 @@
-// Qwen3 MoE (qwen.xo) behind chat/serve.xo: one conversation, its keys
-// and values in the model's own buffers, so a Cache is how many
-// positions are held (cutting one back is free; a second cannot be kept
-// beside it). The experts' pool stays filled between requests: a prompt
+// Qwen3 MoE (qwen.xo) behind chat/serve.xo. A layer's key and value
+// buffers hold XO_QWEN_SLOTS conversations (3) of XO_QWEN_POS positions
+// each; a Cache is a slot (keys[0]) and the positions held, and the
+// kernels read the slot through aliases (Qw.bind), as lm.xo does. One
+// conversation only, and a client's side requests each replaced the
+// long prompt just read (the owner's Claude Code session, 2026-11-24). The experts' pool stays filled between requests: a prompt
 // after the first reads in only what it lacks. With XO_QWEN_SOFT set
 // (XO_QWEN_SOFT_MAX as in qwen_ids) the reply's tokens take soft picks.
 // A prompt's tokens are read 32 positions a batch with the router's own
@@ -12,6 +14,9 @@ use c "xometal.h" link "libxometal.dylib" as mg
 
 struct QLm {
   cell: Mutex[Qw]
+  // the slots no conversation holds
+  open: Mutex[List[Int]]
+  slots: Int
   eos: List[Int]
   cap: Int
   soft: Bool
@@ -25,7 +30,13 @@ struct QLm {
 
 fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 4096
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0)?
+  let slots0 = Int.parse(os.env.get("XO_QWEN_SLOTS") ?? "") ?? 3
+  let slots = if slots0 < 1 { 1 } else { slots0 }
+  var all: List[Int] = []
+  for i in 0..slots {
+    all.push(slots - 1 - i)
+  }
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots)?
   if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
     if !m.preload() {
       return Err("preload: ${mg.xg_last_error()}")
@@ -53,14 +64,33 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   // think block)
   let tmpl = (os.fs.read_text("${dir}/chat_template.jinja").ok() ?? "") + (os.fs.read_text("${dir}/tokenizer_config.json").ok() ?? "")
   let name = if tmpl.contains("<function=") { "qwen3-coder" } else { if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" } }
-  Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name, kv_key: kv_key})
+  Ok(QLm{cell: Mutex.new(m), open: Mutex.new(all), slots: slots, eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name, kv_key: kv_key})
 }
 
 // ids after the cache's positions, with soft picks or the router's own.
+// A free slot, or -1.
+fn (n: QLm) take() -> Int {
+  n.open.with(fn(var l) {
+    if l.is_empty() {
+      return -1
+    }
+    let s = l[l.len() - 1]
+    l = l[0..l.len() - 1]
+    s
+  })
+}
+
 fn (n: QLm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
   let start = cache.len
+  // (a cache without a slot is given one; with none free the read fails
+  // and serve.xo gives up its oldest conversation and asks again)
+  let slot = if cache.keys.is_empty() { n.take() } else { cache.keys[0] }
+  if slot < 0 {
+    return (-1, cache)
+  }
   let tok = n.cell.with(fn(var m) {
     var t = -1
+    m.bind(slot)
     if !reply && n.many {
       // (a long prompt is minutes of silence otherwise: a line each 2,048 positions)
       if (start + ids.len()) / 2048 > start / 2048 {
@@ -83,7 +113,7 @@ fn (n: QLm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
     }
     t
   })
-  (tok, Cache{keys: [0], values: [], len: start + ids.len()})
+  (tok, Cache{keys: [slot], values: [], len: start + ids.len()})
 }
 
 fn (n: QLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
@@ -113,9 +143,9 @@ fn (n: QLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
     if part > 0 {
       let ly = m.layers[part - 1]
       var pb = BytesBuilder.with_capacity(k * m.kvh * m.hd * 8)
-      for buf in [ly.keys, ly.values] {
+      for buf in [ly.kreal, ly.vreal] {
         for kh in 0..m.kvh {
-          pb.write(mg.xg_read_at(buf, kh * m.max_pos * m.hd * 4, k * m.hd * 4))
+          pb.write(mg.xg_read_at(buf, (cache.keys[0] * m.kvh + kh) * m.max_pos * m.hd * 4, k * m.hd * 4))
         }
       }
       return pb.freeze()
@@ -140,7 +170,11 @@ fn (n: QLm) key() -> Int { n.kv_key }
 fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
   let none = Cache{keys: [], values: [], len: 0}
   let b = read_mapped(fs, path).ok() ?? return ([], none)
-  n.cell.with(fn(var m) {
+  let slot = n.take()
+  if slot < 0 {
+    return ([], none)
+  }
+  let got = n.cell.with(fn(var m) {
     let nl = m.layers.len()
     if b.len() < 32 || le64(b, 0) != KV_MAGIC || le64(b, 8) != n.kv_key || le64(b, 24) != nl {
       return ([], none)
@@ -163,15 +197,21 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
     o = o + 8 * k
     let nb = k * m.hd * 4
     for ly in m.layers {
-      for buf in [ly.keys, ly.values] {
+      for buf in [ly.kreal, ly.vreal] {
         for kh in 0..m.kvh {
-          mg.xg_write_at(buf, kh * m.max_pos * m.hd * 4, b[o..o + nb])
+          mg.xg_write_at(buf, (slot * m.kvh + kh) * m.max_pos * m.hd * 4, b[o..o + nb])
           o = o + nb
         }
       }
     }
-    (ids, Cache{keys: [0], values: [], len: k})
+    (ids, Cache{keys: [slot], values: [], len: k})
   })
+  if got.1.keys.is_empty() {
+    n.open.with(fn(var l) {
+      l.push(slot)
+    })
+  }
+  got
 }
 
 fn (n: QLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
@@ -213,13 +253,41 @@ fn (n: QLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[Lis
 fn (n: QLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
 
 fn (n: QLm) truncate(cache: Cache, k: Int) -> Cache {
-  Cache{keys: [0], values: [], len: if k < cache.len { k } else { cache.len }}
+  Cache{keys: cache.keys, values: [], len: if k < cache.len { k } else { cache.len }}
 }
 
-// (one conversation: the second cache is the first, cut)
-fn (n: QLm) fork(cache: Cache, k: Int) -> Cache { n.truncate(cache, k) }
+// A second conversation from the first k positions; cache stays whole.
+// With no slot free it is an empty cache (the prompt is read again, or
+// serve.xo cuts the kept one).
+fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
+  let s = n.take()
+  if s < 0 || cache.keys.is_empty() {
+    return Cache{keys: if s < 0 { [] } else { [s] }, values: [], len: 0}
+  }
+  let from = cache.keys[0]
+  n.cell.with(fn(var m) {
+    let row = m.max_pos * m.hd * 4
+    for ly in m.layers {
+      for buf in [ly.kreal, ly.vreal] {
+        for kh in 0..m.kvh {
+          mg.xg_copy_at(buf, (s * m.kvh + kh) * row, buf, (from * m.kvh + kh) * row, k * m.hd * 4)
+        }
+      }
+    }
+    0
+  })
+  Cache{keys: [s], values: [], len: k}
+}
 
-fn (n: QLm) free(cache: Cache) {}
+fn (n: QLm) free(cache: Cache) {
+  if cache.keys.is_empty() {
+    return
+  }
+  let s = cache.keys[0]
+  n.open.with(fn(var l) {
+    l.push(s)
+  })
+}
 
 fn (n: QLm) is_eos(tok: Int) -> Bool { n.eos.contains(tok) }
 
