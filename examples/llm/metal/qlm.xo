@@ -37,7 +37,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
     all.push(slots - 1 - i)
   }
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0)?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1")?
   if ((os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" || m.mapx) && m.slots == m.layers.len() * m.experts {
     let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
     if !ok {
@@ -48,8 +48,12 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
+  m.xgset = Int.parse(os.env.get("XO_QWEN_XGRP") ?? "") ?? 0
+  m.xhalf = (os.env.get("XO_QWEN_XHALF") ?? "1") != "0"
   // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold)
-  let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0
+  // (6,144 positions a batch unless asked: at 8,192 the batch's buffers put
+  // a 12,008 token prompt over mlx-lm's memory, q201)
+  let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 6144
   if bn >= 256 && bn < m.chunk {
     m.chunk = (bn / 256) * 256
   }
@@ -65,7 +69,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   if !m.prepare() {
     return Err("prepare: ${mg.xg_last_error()}")
   }
-  let cap = m.max_pos
+  let cap = m.lim
   var h1 = 11
   var h2 = 11
   for x in (os.fs.read_text("${dir}/config.json").ok() ?? "").bytes() {
@@ -210,7 +214,7 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
     var o = 32 + 8 * nl
     let es = if m.h16 { 2 } else { 4 }
     let per = m.kvh * m.hd * 2 * es
-    if k <= 0 || k >= m.max_pos || b.len() != o + 8 * k + k * per * nl {
+    if k <= 0 || k >= m.lim || b.len() != o + 8 * k + k * per * nl || !m.kv_room(k, 0) {
       return ([], none)
     }
     var ids: List[Int] = []
@@ -228,6 +232,7 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
       }
     }
     m.mirrored[slot] = 0
+    m.kvused[slot] = k
     (ids, Cache{keys: [slot], values: [], len: k})
   })
   if got.1.keys.is_empty() {
@@ -301,6 +306,7 @@ fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
     }
     // (the new slot's half copies are made when the attention next wants them)
     m.mirrored[s] = 0
+    m.kvused[s] = k
     0
   })
   Cache{keys: [s], values: [], len: k}

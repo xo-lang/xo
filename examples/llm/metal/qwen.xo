@@ -33,6 +33,10 @@ struct QwKernels {
   qperm: Int
   gsoftmax: Int
   embb: Int
+  xmmh2: Int
+  xacthg2: Int
+  xscatterh: Int
+  xacthg: Int
   scores16: Int
   attend16: Int
   lin3n: Int
@@ -145,6 +149,11 @@ struct Qw {
   top_k: Int
   vocab: Int
   max_pos: Int
+  // the positions a conversation may reach (XO_QWEN_POS); max_pos is what
+  // the cache holds now, grown by kv_room
+  lim: Int
+  // the positions each conversation's rows hold (what kv_room copies)
+  kvused: List[Int]
   // the conversations the keys' and values' buffers hold, and the one
   // the kernels' aliases stand for (bind)
   kslots: Int
@@ -288,6 +297,7 @@ struct Qw {
   // again, 80 ms of a batch's 1,070 at 16,000 keys (q112)
   dq: List[Int]
   dq_ready: Bool
+  dq_shared: Bool
   // the batch's dense and expert products on half (XO_QWEN_HMLP=0: float32); xh: an input as half
   hmlp: Bool
   xh: Int
@@ -306,6 +316,13 @@ struct Qw {
   // up's and down's products
   xbatch: Bool
   xgrp: Int
+  // the most experts unpacked at a time (load's), and the positions the
+  // batch's buffers hold now (batch_room)
+  xgmax: Int
+  bcap: Int
+  xhalf: Bool
+  // XO_QWEN_XGRP: the experts unpacked at a time, set
+  xgset: Int
   xw: Int
   xord: Int
   xplc: Int
@@ -439,7 +456,7 @@ fn qw_unpack_group(experts: Int, inter: Int, h: Int, pool_mb: Int) -> Int {
   g
 }
 
-fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool, batch: Int) -> Qw ! Str {
+fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bool, h16: Bool, mapx0: Bool, batch: Int, keep: Bool) -> Qw ! Str {
   let gate8 = qw_gate8(fs, dir)
   var dq: List[Int] = []
   var mirrored: List[Int] = []
@@ -461,6 +478,13 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // all 128 at once on the 30B, 32 on the 235B, whose 2,008 token prompt
   // took 21 s on the GPU by the kernels a row a SIMD group, q166)
   let xbatch = top_k == 8
+  var kvused: List[Int] = []
+  for _i in 0..(if kslots < 1 { 1 } else { kslots }) {
+    kvused.push(0)
+  }
+  // (the half cache starts at 1,024 positions and grows, kv_room; the
+  // float32 cache is made whole)
+  let cap0 = if h16 && hd == 128 && heads / kvh <= 32 && max_pos > 256 { 256 } else { max_pos }
   // (mapx: a pool for every expert is not made: the kernels read the
   // experts where the model's files are mapped, up to 24 GB of them)
   let mapx = mapx0 && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / 2 <= 24000000000
@@ -495,6 +519,10 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     qperm: mk_kernel(src, "qperm")?,
     gsoftmax: mk_kernel(src, "gsoftmax")?,
     embb: mk_kernel(src, "qwembb")?,
+    xmmh2: mk_kernel(src, "qwxmmh2")?,
+    xacthg2: mk_kernel(src, "qwxacthg2")?,
+    xscatterh: mk_kernel(src, "qwxscatterh")?,
+    xacthg: mk_kernel(src, "qwxacthg")?,
     scores16: mk_kernel(src, "qwscores16")?,
     attend16: mk_kernel(src, "qwattend16")?,
     lin3n: mk_kernel(src, "qwlin3n")?,
@@ -592,8 +620,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     let va = mg.xg_alias()
     mg.xg_point_at(ka, kreal, 0)
     mg.xg_point_at(va, vreal, 0)
-    let k16real = scratch(ks0 * kvh * max_pos * hd / 2 + 256 * hd)?
-    let v16real = scratch(ks0 * kvh * max_pos * hd / 2 + 256 * hd)?
+    let k16real = scratch(ks0 * kvh * cap0 * hd / 2 + 256 * hd)?
+    let v16real = scratch(ks0 * kvh * cap0 * hd / 2 + 256 * hd)?
     let k16 = mg.xg_alias()
     let v16 = mg.xg_alias()
     mg.xg_point_at(k16, k16real, 0)
@@ -666,6 +694,11 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // is the pool's: the 235B's batch buffers at 8,192 took 5 GB of a 60 GB
   // pool's room, q177)
   let qc = qw_batch_positions(pool_mb, batch)
+  // (the batch's buffers are made by batch_room, for the positions a
+  // prompt brings; the scores and half copies of the two product
+  // attention only without the half cache, whose attention is fused)
+  let bc0 = 4
+  let h16ok = h16 && hd == 128 && heads / kvh <= 32
   var pool24: List[Int] = []
   for i in 0..22 {
     pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
@@ -677,13 +710,25 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   }
   mg.xg_write_at(tab, 0, none4.freeze())
   let dense_bytes = n * ((heads * hd * h + kvh * hd * h) * 2) * 2
-  if dense_bytes <= 3221225472 {
+  // (keep: every layer's dense matrices stay unpacked as half, 1.8 GB on
+  // the 30B and 0.4 s of the load; without it the layers share one
+  // layer's worth, unpacked again a layer a batch: the same products,
+  // q193, q194; XO_QWEN_KEEP=1)
+  let dq_shared = !keep || dense_bytes > 3221225472
+  if !dq_shared {
     for _i in 0..n {
       dq.push(scratch(heads * hd * h / 2)?)
       dq.push(scratch(kvh * hd * h / 2)?)
       dq.push(scratch(kvh * hd * h / 2)?)
       dq.push(scratch(h * heads * hd / 2)?)
       dq.push(scratch(experts * h / 2)?)
+    }
+  } else if heads * hd * h * 2 <= 1073741824 {
+    let one = [scratch(heads * hd * h / 2)?, scratch(kvh * hd * h / 2)?, scratch(kvh * hd * h / 2)?, scratch(h * heads * hd / 2)?, scratch(experts * h / 2)?]
+    for _i in 0..n {
+      for b in one {
+        dq.push(b)
+      }
     }
   }
   Ok(Qw{
@@ -695,7 +740,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     experts: experts,
     top_k: top_k,
     vocab: vocab,
-    max_pos: max_pos,
+    max_pos: cap0,
+    lim: max_pos,
+    kvused: kvused,
     kslots: if kslots < 1 { 1 } else { kslots },
     bound: 0,
     stream_done: n,
@@ -758,51 +805,56 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     busy: 0,
     soft_max: 1.0,
     chunk: qc,
-    bx: scratch(qc * h)?,
-    bxn: scratch(qc * h)?,
-    bh: scratch(qc * h)?,
-    bhn: scratch(qc * h)?,
-    bo: scratch(qc * h)?,
-    bqraw: scratch(qc * heads * hd)?,
-    bkraw: scratch(qc * kvh * hd)?,
-    bvraw: scratch(qc * kvh * hd)?,
-    bq: scratch(qc * heads * hd)?,
-    bsc: scratch(Q_SUB * heads * max_pos / 2)?,
-    batt: scratch(qc * heads * hd)?,
-    brsc: scratch(qc * experts)?,
-    bsel: scratch(qc * top_k)?,
-    bselw: scratch(qc * top_k)?,
-    bff: scratch(qc * top_k * inter)?,
-    bsum: scratch((if Q_SUB > Q_SPEC { Q_SUB } else { Q_SPEC }) * heads + qc)?,
+    bx: scratch(bc0 * h)?,
+    bxn: scratch(bc0 * h)?,
+    bh: scratch(bc0 * h)?,
+    bhn: scratch(bc0 * h)?,
+    bo: scratch(bc0 * h)?,
+    bqraw: scratch(bc0 * heads * hd)?,
+    bkraw: scratch(bc0 * kvh * hd)?,
+    bvraw: scratch(bc0 * kvh * hd)?,
+    bq: scratch(bc0 * heads * hd)?,
+    bsc: scratch(if h16ok { 16 } else { Q_SUB * heads * max_pos / 2 })?,
+    batt: scratch(bc0 * heads * hd)?,
+    brsc: scratch(bc0 * experts)?,
+    bsel: scratch(bc0 * top_k)?,
+    bselw: scratch(bc0 * top_k)?,
+    bff: scratch(bc0 * top_k * inter)?,
+    bsum: scratch((if Q_SUB > Q_SPEC { Q_SUB } else { Q_SPEC }) * heads + bc0)?,
     wb: scratch(heads * hd * h)?,
-    bqp: scratch(qc * heads * hd)?,
-    bids: scratch(qc)?,
+    bqp: scratch(bc0 * heads * hd)?,
+    bids: scratch(bc0)?,
     relax: true,
     probe: 0,
     tile: 0,
     dq: dq,
     dq_ready: false,
+    dq_shared: dq_shared,
     hmlp: false,
-    xh: scratch(qc * heads * hd / 2 + 16)?,
+    xh: scratch(bc0 * heads * hd / 2 + 16)?,
     fused: false,
     bfkv: false,
     halfsc: false,
-    kbf: scratch(kvh * max_pos * hd / 2 + 256 * hd)?,
-    vbf: scratch(kvh * max_pos * hd / 2 + 256 * hd)?,
+    kbf: scratch(if h16ok { 16 } else { kvh * max_pos * hd / 2 + 256 * hd })?,
+    vbf: scratch(if h16ok { 16 } else { kvh * max_pos * hd / 2 + 256 * hd })?,
     vq: mg.xg_alias(),
     vatt: mg.xg_alias(),
     xbatch: xbatch,
     xgrp: xgrp,
-    xw: scratch(if xbatch { xgrp * 3 * inter * h } else { 16 })?,
-    xord: scratch(qc * top_k)?,
-    xplc: scratch(qc * top_k)?,
+    xgmax: xgrp,
+    bcap: 0,
+    xhalf: true,
+    xgset: 0,
+    xw: scratch(16)?,
+    xord: scratch(bc0 * top_k)?,
+    xplc: scratch(bc0 * top_k)?,
     xtabl: scratch(2 * experts)?,
-    xhasb: scratch(qc * experts / 4 + 4)?,
-    xblkb: scratch((qc / 64 + 1) * experts)?,
-    xg: scratch(if xbatch { qc * top_k * h } else { 16 })?,
-    xgt: scratch(if xbatch { qc * top_k * inter } else { 16 })?,
-    xup: scratch(if xbatch { qc * top_k * inter } else { 16 })?,
-    xdd: scratch(if xbatch { qc * top_k * h } else { 16 })?,
+    xhasb: scratch(bc0 * experts / 4 + 4)?,
+    xblkb: scratch((bc0 / 64 + 1) * experts)?,
+    xg: scratch(if xbatch { bc0 * top_k * h } else { 16 })?,
+    xgt: scratch(if xbatch { bc0 * top_k * inter } else { 16 })?,
+    xup: scratch(if xbatch { bc0 * top_k * inter } else { 16 })?,
+    xdd: scratch(if xbatch { bc0 * top_k * h } else { 16 })?,
     every: false,
     vpicks: [],
     blog: scratch(Q_SPEC * vocab)?,
@@ -915,8 +967,12 @@ fn (var m: Qw) expert(li: Int, e: Int) -> Int {
 // One token at position pos (the cache holds pos positions): the most
 // likely next token, or -1 (the text in xg_last_error).
 fn (var m: Qw) step(id: Int, pos: Int) -> Int {
-  if pos >= m.max_pos {
+  // (a reply grows the cache an eighth at a time, a prompt to its length)
+  if pos >= m.lim || !m.kv_room(pos + 1, pos / 8) {
     return -1
+  }
+  if m.bound >= 0 && m.kvused[m.bound] < pos + 1 {
+    m.kvused[m.bound] = pos + 1
   }
   if m.stream_done < m.layers.len() && !m.stream_need(m.layers.len() - 1) {
     return -1
@@ -1104,7 +1160,7 @@ fn (var m: Qw) prepare() -> Bool {
     return true
   }
   mg.xg_begin()
-  for li in 0..m.layers.len() {
+  for li in 0..(if m.dq_shared { 0 } else { m.layers.len() }) {
     let ly = m.layers[li]
     run_plain(m.ks.deqh, [ly.q.w, ly.q.s, ly.q.b, m.dq[li * 5]], qw * h / 8, [u(h)])
     run_plain(m.ks.deqh, [ly.k.w, ly.k.s, ly.k.b, m.dq[li * 5 + 1]], kw * h / 8, [u(h)])
@@ -1121,7 +1177,7 @@ fn (var m: Qw) prepare() -> Bool {
   if mg.xg_commit() < 0 {
     return false
   }
-  m.dq_ready = true
+  m.dq_ready = !m.dq_shared
   // (and the kernels' first use: two positions through the batch's
   // path and one through the step's, at the slot's start, which the
   // first prompt writes over. A process's first batch took a quarter of
@@ -1215,8 +1271,144 @@ fn (m: Qw) dense_b(w: QP, x: Int, out: Int, rows: Int, k: Int, n: Int, kept: Int
 // positions are read, and the experts they lack are read in together
 // (one read a layer for the whole batch, where step reads a layer a
 // token). The scores and sums are step's own, a position at a time.
+// Room in the cache for `need` positions a conversation: the half rows
+// are made for 1,024 positions and made again, an eighth over what is
+// asked, to the next 1,024 (Qw.lim at most), a layer at a time, every
+// conversation's rows copied to the new stride. Made whole at load, 3
+// conversations of 32,768 positions were 9.6 GB before a token was read.
+// False on failure.
+fn (var m: Qw) kv_room(need: Int, slack: Int) -> Bool {
+  if need <= m.max_pos {
+    return true
+  }
+  if need > m.lim {
+    return false
+  }
+  var cap = ((need + slack + 255) / 256) * 256
+  if cap > m.lim {
+    cap = m.lim
+  }
+  let old = m.max_pos * m.hd * 2
+  let row = cap * m.hd * 2
+  var grown: List[QwLayer] = []
+  for ly in m.layers {
+    let nk = mg.xg_alloc(m.kslots * m.kvh * row + 256 * m.hd * 4)
+    let nv = mg.xg_alloc(m.kslots * m.kvh * row + 256 * m.hd * 4)
+    if nk == 0 || nv == 0 {
+      return false
+    }
+    for b in 0..m.kslots * m.kvh {
+      let have = m.kvused[b / m.kvh] * m.hd * 2
+      if have > 0 {
+        mg.xg_copy_at(nk, b * row, ly.k16real, b * old, if have < old { have } else { old })
+        mg.xg_copy_at(nv, b * row, ly.v16real, b * old, if have < old { have } else { old })
+      }
+    }
+    mg.xg_free(ly.k16real)
+    mg.xg_free(ly.v16real)
+    var l2 = ly
+    l2.k16real = nk
+    l2.v16real = nv
+    grown.push(l2)
+  }
+  m.layers = grown
+  m.max_pos = cap
+  let b = m.bound
+  m.bound = 0 - 1
+  m.bind(b)
+  true
+}
+
+// The batch's buffers for n positions a batch: made when a batch first
+// needs them and again, larger, when one needs more (to the next 1,024,
+// m.chunk at most). Made at load for 8,192 positions they were 5 GB of
+// the 30B's memory whatever the prompts (q192); a buffer's whole length
+// counts once the GPU has used it. The buffers of half values are half
+// the size in the default mode, and the experts are unpacked 32 at a
+// time (8 for a batch of up to 1,024). False on failure.
+fn (var m: Qw) batch_room(n: Int) -> Bool {
+  if n <= m.bcap {
+    return true
+  }
+  // (64, 128, 256, 512, then by 1,024)
+  var c = 64
+  while c < n && c < 1024 {
+    c = c * 2
+  }
+  if n > 1024 {
+    c = ((n + 1023) / 1024) * 1024
+  }
+  if c > m.chunk {
+    c = m.chunk
+  }
+  if c < n {
+    return false
+  }
+  let h = m.hidden
+  let qw = m.heads * m.hd
+  let kw = m.kvh * m.hd
+  let hx = m.hmlp && m.relax
+  let fz = m.fused && m.relax && m.hd == 128
+  let hh = if hx { 2 } else { 1 }
+  let x2 = if hx && m.xhalf { 2 } else { 1 }
+  // (batt is bqraw's buffer: a layer's raw queries are read before its
+  // attention's output is written)
+  for b in [m.bx, m.bxn, m.bh, m.bhn, m.bo, m.bqraw, m.bkraw, m.bvraw, m.bq, m.brsc, m.bsel, m.bselw, m.bff, m.bsum, m.bqp, m.bids, m.xh, m.xord, m.xplc, m.xhasb, m.xblkb, m.xg, m.xgt, m.xup, m.xdd, m.xw] {
+    mg.xg_free(b)
+  }
+  m.xgrp = if m.xgset > 0 { m.xgset } else { if !hx { m.xgmax } else { if c <= 256 { 8 } else { 32 } } }
+  if m.xgrp > m.xgmax {
+    m.xgrp = m.xgmax
+  }
+  var ok = true
+  var made: List[Int] = []
+  for z in [c * h, c * h, c * h, c * h, c * h, c * qw, c * kw, c * kw, c * qw, 4, c * m.experts, c * m.top_k, c * m.top_k, c * m.top_k * m.inter / (if hx && m.xbatch { 2 } else { 1 }), (if Q_SUB > Q_SPEC { Q_SUB } else { Q_SPEC }) * m.heads + c, c * qw / (if fz { 2 } else { 1 }), c, c * qw / 2 + 16, c * m.top_k, c * m.top_k, c * m.experts / 4 + 4, (c / 64 + 1) * m.experts, if m.xbatch { c * m.top_k * h / hh } else { 16 }, if m.xbatch { c * m.top_k * m.inter / x2 } else { 16 }, if m.xbatch { c * m.top_k * m.inter / x2 } else { 16 }, if m.xbatch { c * m.top_k * h / x2 } else { 16 }, if m.xbatch { m.xgrp * 2 * m.inter * h / hh } else { 16 }] {
+    let b = mg.xg_alloc(z * 4)
+    if b == 0 {
+      ok = false
+    }
+    made.push(b)
+  }
+  m.bx = made[0]
+  m.bxn = made[1]
+  m.bh = made[2]
+  m.bhn = made[3]
+  m.bo = made[4]
+  m.bqraw = made[5]
+  m.bkraw = made[6]
+  m.bvraw = made[7]
+  m.bq = made[8]
+  mg.xg_free(made[9])
+  m.batt = made[5]
+  m.brsc = made[10]
+  m.bsel = made[11]
+  m.bselw = made[12]
+  m.bff = made[13]
+  m.bsum = made[14]
+  m.bqp = made[15]
+  m.bids = made[16]
+  m.xh = made[17]
+  m.xord = made[18]
+  m.xplc = made[19]
+  m.xhasb = made[20]
+  m.xblkb = made[21]
+  m.xg = made[22]
+  m.xgt = made[23]
+  m.xup = made[24]
+  m.xdd = made[25]
+  m.xw = made[26]
+  m.bcap = if ok { c } else { 0 }
+  ok
+}
+
 fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
-  if pos0 + ids.len() > m.max_pos {
+  if pos0 + ids.len() > m.lim || !m.kv_room(pos0 + ids.len(), if pos0 > 0 { (pos0 + ids.len()) / 8 } else { if ids.len() < 8192 { 512 } else { ids.len() / 16 } }) {
+    return -1
+  }
+  if m.bound >= 0 && m.kvused[m.bound] < pos0 + ids.len() {
+    m.kvused[m.bound] = pos0 + ids.len()
+  }
+  if !m.batch_room(if ids.len() < m.chunk { ids.len() } else { m.chunk }) {
     return -1
   }
   if m.soft {
@@ -1394,28 +1586,44 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         let tm = if hx { 64 } else { 32 }
         let tn = if hx { 128 } else { 64 }
         let tp = (n + tm - 1) / tm
-        let per_x = 3 * m.inter * h
         run_plain(ks.xhas, [m.bsel, m.xhasb], n * m.experts, [u(m.experts)])
         let nb = (n + 63) / 64
         run_plain(ks.xblk, [m.xhasb, m.xblkb], nb * m.experts, [u(n), u(m.experts)])
         run_plain(ks.xrun, [m.xblkb, m.xtabl], m.experts, [u(nb), u(m.experts)])
         run_plain(ks.xfirst, [m.xtabl], m.experts, [u(m.experts)])
         run_plain(ks.xplace2, [m.bsel, m.xhasb, m.xtabl, m.xord, m.xplc, m.xblkb], np, [u(m.experts)])
-        let kmm = if hx { ks.xmmh } else { if m.relax { ks.xmmr } else { ks.xmm } }
+        let x2 = hx && m.xhalf
+        let kmm = if x2 { ks.xmmh2 } else { if hx { ks.xmmh } else { if m.relax { ks.xmmr } else { ks.xmm } } }
         run_plain(if hx { ks.xgatherh } else { ks.xgather }, [m.bhn, m.xord, m.xg], np * h, [u(h)])
+        // (a group's gate and up matrices unpacked and multiplied, group
+        // after group; the activation once; then the down matrices, twice
+        // the experts a group in the same room. An activation a group ran
+        // over every pick's rows each time, q203.)
+        let ih = m.inter * h
+        let dq3 = [u(m.inter), u(h), u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(m.experts)]
         var e0 = 0
         while e0 < m.experts {
           let ge = if m.experts - e0 < m.xgrp { m.experts - e0 } else { m.xgrp }
-          let pe = [u(m.experts), u(per_x)]
-          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * per_x / 8, [u(m.inter), u(h), u(li * m.experts), u(m.xper), u(m.xbytes / 4), u(m.experts), u(e0)])
+          let pe = [u(m.experts), u(2 * ih)]
+          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * 2 * (ih / 8), dq3 + [u(e0), u(0), u(2)])
           let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
-          let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(m.inter * h), u(tp), u(e0)]))
-          // (every pick's rows each time: the groups before keep theirs)
-          run_plain(if hx { ks.xacth } else { ks.xact }, [m.xgt, m.xup, m.bff], np * m.inter, none)
-          let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(2 * m.inter * h), u(tp), u(e0)]))
+          let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)]))
           e0 = e0 + ge
         }
-        run_plain(ks.xscatter, [m.xdd, m.xplc, m.bselw, m.bh, m.bx], n * h, [u(h)])
+        if x2 {
+          run_plain(ks.xacthg2, [m.xgt, m.xup, m.bff, m.xtabl], np * m.inter, [u(m.inter), u(0), u(m.experts - 1), u(m.experts)])
+        } else {
+          run_plain(if hx { ks.xacth } else { ks.xact }, [m.xgt, m.xup, m.bff], np * m.inter, none)
+        }
+        e0 = 0
+        while e0 < m.experts {
+          let ge = if m.experts - e0 < 2 * m.xgrp { m.experts - e0 } else { 2 * m.xgrp }
+          let pe = [u(m.experts), u(ih)]
+          run_plain(if hx { ks.xdeqh } else { ks.xdeq }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * (ih / 8), dq3 + [u(e0), u(2), u(1)])
+          let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
+          e0 = e0 + ge
+        }
+        run_plain(if x2 { ks.xscatterh } else { ks.xscatter }, [m.xdd, m.xplc, m.bselw, m.bh, m.bx], n * h, [u(h)])
       } else {
         run(ks.xmlpb, m.pool24 + [m.tab, m.bsel, m.bhn, m.bff], m.top_k * m.inter * n, xp)
         run(ks.xdownb, m.pool24 + [m.tab, m.bsel, m.bff, m.bselw, m.bh, m.bx], h * n, [u(h), u(m.inter), u(0), u(li * m.experts), u(m.xper), u(m.xbytes / 4)])
@@ -1437,7 +1645,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
     m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
     m.enc_us = m.enc_us + mg.xg_last_encode_us()
     m.commits = m.commits + 1
-    m.dq_ready = m.dq.len() > 0 && m.hmlp && m.relax
+    m.dq_ready = m.dq.len() > 0 && m.hmlp && m.relax && !m.dq_shared
     if (m.fused && m.relax && hd == 128) || m.mirrored[m.bound] == p0 {
       m.mirrored[m.bound] = p0 + n
     }
@@ -1792,7 +2000,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 1024
   // XO_QWEN_XMB: the megabytes of the experts' pool (0: every expert)
   let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0)?
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, 1, os.env.get("XO_QWEN_FAST").is_some(), h16, (os.env.get("XO_QWEN_MAP") ?? "1") != "0", Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0, (os.env.get("XO_QWEN_KEEP") ?? "0") == "1")?
   // (a pool that holds every expert is filled before the prompt;
   // XO_QWEN_PRELOAD=0 for by need there too)
   var pre_ms = 0
@@ -1842,9 +2050,18 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"
+  m.xgset = Int.parse(os.env.get("XO_QWEN_XGRP") ?? "") ?? 0
+  m.xhalf = (os.env.get("XO_QWEN_XHALF") ?? "1") != "0"
+  if os.env.get("XO_QWEN_PRE").is_some() {
+    // (a probe: the buffers made at load)
+    let _k = m.kv_room(m.lim, 0)
+    let _b = m.batch_room(m.chunk)
+  }
   // (XO_QWEN_BATCH: fewer positions a batch than the buffers hold; beside
   // a pool the buffers are sized by it, qw_batch_positions)
-  let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 0
+  // (6,144 positions a batch unless asked: at 8,192 the batch's buffers put
+  // a 12,008 token prompt over mlx-lm's memory, q201)
+  let bn = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 6144
   if bn >= 256 && bn < m.chunk {
     m.chunk = (bn / 256) * 256
   }
@@ -1961,13 +2178,13 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var verify_us = 0
   var vreads = 0
   var vread_us = 0
-  while spec > 1 && out.len() < max_tokens && pos < m.max_pos {
+  while spec > 1 && out.len() < max_tokens && pos < m.lim {
     var k = if spec < Q_SPEC { spec } else { Q_SPEC }
     if k > max_tokens - out.len() {
       k = max_tokens - out.len()
     }
-    if k > m.max_pos - pos {
-      k = m.max_pos - pos
+    if k > m.lim - pos {
+      k = m.lim - pos
     }
     let td = os.clock.now()
     var line: List[Int] = [tok]
@@ -2014,7 +2231,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     let n = out.len() - 1
     os.stdio.println("self-speculative, ${spec} a verify: ${verifies} verifies, ${Float(n) / Float(if verifies > 0 { verifies } else { 1 }):.2f} tokens accepted a verify; a verify ${verify_us / (if verifies > 0 { verifies } else { 1 })} us (reads ${vread_us / (if verifies > 0 { verifies } else { 1 })}, ${Float(vreads) / Float(if verifies > 0 { verifies } else { 1 }):.1f} experts: ${Float(vreads) / Float(if n > 0 { n } else { 1 }):.1f} a token) after drafts of ${draft_us / (if verifies > 0 { verifies } else { 1 })} us")
   }
-  while out.len() < max_tokens && pos < m.max_pos {
+  while out.len() < max_tokens && pos < m.lim {
     let ts = os.clock.now()
     tok = m.step(tok, pos)
     if tok < 0 {

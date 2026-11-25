@@ -373,3 +373,27 @@ The table above set 8.8 GB "of the job's own" and 15.9 GB "with the mapped pages
 | qwen.xo, the pool (XO_QWEN_MAP=0) | 23.7 GB | 23.7 GB |
 
 The footprint does not count pages of mapped files. mlx-lm's 19.8 GB holds its copy of the weights; qwen.xo's 8.6 GB holds none, its 16.4 GB of weights being the file cache's pages of the model's files, which must stay in memory while it runs. What has to stay resident is therefore about 25 GB for qwen.xo (8.6 and 16.4) against 19.8 GB for mlx-lm: more, not less. Where qwen.xo is lower is the sum with the file cache: mlx-lm's weights are in memory twice until the cache's copy is given up (19.8 and up to 17 GB), qwen.xo's once. The 8.6 GB is the batch's buffers at 8,192 positions (about 5 GB), the kept matrices (1.8 GB) and the cache of 20,000 positions (2 GB).
+
+### Under mlx-lm's memory (q193 to q209)
+
+After the correction above (about 25 GB resident against mlx-lm's 19.8), what qwen.xo holds beside the mapped weights is made as it is needed. Qwen3-Coder-30B-A3B, `/usr/bin/time -l` peak memory footprint for both, a new process, 100 tokens after the prompt, XO_QWEN_POS=32768; qwen.xo's figure is its footprint and, in brackets, with the 16.02 GiB of the model's files it maps (which must stay resident and are not in a footprint):
+
+| prompt tokens | mlx-lm (q192, q200) | qwen.xo (q209) | the prompt read: mlx-lm, qwen.xo before (q172), now |
+|---|---|---|---|
+| 20 to 28 | 16.6 GiB | 0.41 GiB (16.43) | 0.08 s, 0.10 s, 0.13 s |
+| 3,008 | 17.56 GiB | 1.45 GiB (17.47) | 0.37 to 0.42 s, 0.40 s, 0.45 s |
+| 12,008 | 19.14 GiB | 2.86 GiB (18.88) | 1.82 to 1.86 s, 1.99 s, 2.13 s |
+| 15,986 | 19.8 GiB | 3.26 GiB (19.28) | 2.72 to 2.75 s, 2.95 s, 3.25 s |
+
+With the pool in place of the mapped files (XO_QWEN_MAP=0), where the footprint holds everything, the 15,986 token run is 18.44 GiB. Generation is as before (186, 159, 131 and 124 tokens a second after the four prompts). The same tokens as before for the plain 30B (6f8ba8f5; f6dc58f9 exact), the coder's 40 picks mlx-lm's, its 3,008 and 12,008 token runs' 100 tokens the same; the 15,986 token run's differ after the half rows below.
+
+What changed, with the footprint of the 15,986 token run (20,000 positions held at first) after each:
+
+- 8.56 GiB before.
+- 6.88: every layer's dense matrices are no longer kept unpacked (1.8 GB): the layers share one layer's worth, unpacked a layer a batch. The same products; the prompts' times the same (q194). XO_QWEN_KEEP=1 keeps them.
+- 4.35: the batch's buffers are made when a batch first needs them, for its positions (batch_room; 64 to 1,024 by doubling, then by 1,024), not for 8,192 positions at load; the buffers of half values are half the size; the scores of the two product attention (1.3 GB) are made only without the half cache; the experts are unpacked 32 at a time (qwxacthg: the activation only for a group's picks).
+- 4.16: the cache of keys and values starts at 256 positions and grows (kv_room): to a prompt's length and 512 more (a sixteenth past 8,192 positions), an eighth at a time in a reply, each conversation's rows copied to the new stride a layer at a time. Made whole, 3 conversations of 32,768 positions were 9.6 GB before a token was read.
+- 3.73: the picks' gate, up and down rows as half (qwxmmh2, qwxacthg2, qwxscatterh: 114 KB a position of a batch's 253 were these as float32; XO_QWEN_XHALF=0).
+- 3.26: 6,144 positions a batch by default (XO_QWEN_BATCH=8192 for the batch before: 3.12 s and 3.63 GiB at 15,986 tokens, over mlx-lm at 12,008), and the experts' pass as gate and up a group, one activation, then down two groups at a time in the same room (an activation a group launched a thread a pick's value each time).
+
+The cost is in the prompt read, 8 to 10% (the table's last column): about half of it the buffers being made inside the first prompt of a process, the rest the smaller batch and the grouped unpack. The server with 3 slots and 32,768 positions allowed (q208): the same answers, a 12,152 token request 2.9 s for 2.5, later turns 0.3 to 0.5 s, the job's sampled peak 8.5 GB for 16.4 (q186).

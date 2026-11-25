@@ -641,12 +641,15 @@ kernel void qwxdeq(QW_POOL(0), device const uint *tab [[buffer(22)]], device con
                    uint g [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
   // (p[6]: the first of the experts unpacked, a group of a layer's at a time)
-  uint e = p[6] + g / (3 * gw), r = g % (3 * gw);
+  // (p[7], p[8]: the first and the count of the matrices unpacked, gate
+  // and up for their products, then down for its own: out holds them an
+  // expert after another)
+  uint nm = p[8], e = p[6] + g / (nm * gw), rr = g % (nm * gw);
+  uint mtx = p[7] + rr / gw, lw = rr % gw, r = mtx * gw + lw;
   if (tabl[p[5] + e] == 0) return;
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
   const device uint *cs[22] = QW_POOLS;
-  uint mtx = r / gw, lw = r % gw;
   float sc, bi;
   uint v;
   if (p[3] == 0) {
@@ -1071,12 +1074,15 @@ kernel void qwxdeqh(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
                     uint g [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
   // (p[6]: the first of the experts unpacked, a group of a layer's at a time)
-  uint e = p[6] + g / (3 * gw), r = g % (3 * gw);
+  // (p[7], p[8]: the first and the count of the matrices unpacked, gate
+  // and up for their products, then down for its own: out holds them an
+  // expert after another)
+  uint nm = p[8], e = p[6] + g / (nm * gw), rr = g % (nm * gw);
+  uint mtx = p[7] + rr / gw, lw = rr % gw, r = mtx * gw + lw;
   if (tabl[p[5] + e] == 0) return;
   uint slot = tab[p[2] + e];
   if (slot == 0xffffffffu) return;
   const device uint *cs[22] = QW_POOLS;
-  uint mtx = r / gw, lw = r % gw;
   float sc, bi;
   uint v;
   if (p[3] == 0) {
@@ -1594,4 +1600,56 @@ kernel void qwattend16(device const float *sc [[buffer(0)]], device const half *
     *(device packed_float4 *)(out + hq * hd + d) = packed_float4(a0 / sum);
     *(device packed_float4 *)(out + hq * hd + d + 4) = packed_float4(a1 / sum);
   }
+}
+
+// qwxacth for the picks of experts p[1] to p[2] alone (a layer's experts
+// are unpacked a group at a time, and each group's gate and up rows are
+// new: every pick's rows each time was 0.24 s of a 15,986 token prompt
+// with 4 groups, q197). tabl holds the experts' first rows and counts.
+kernel void qwxacthg(device const float *gt [[buffer(0)]], device const float *up [[buffer(1)]],
+                     device half *ff [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint r = i / p[0];
+  if (r < tabl[p[1]] || r >= tabl[p[2]] + tabl[p[3] + p[2]]) return;
+  float a = gt[i];
+  ff[i] = half(a / (1.0f + exp(-a)) * up[i]);
+}
+
+// The experts' products, activation and weighted sum with the picks'
+// gate, up and down rows kept as half (Qw.xhalf: they were float32, 114
+// KB a position of a batch's 253; XO_QWEN_XHALF=0). qwxmmh2 is qwxmmh
+// with a half output, qwxacthg2 and qwxscatterh read half rows.
+kernel void qwxmmh2(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
+                   device half *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
+  uint e = p[6] + tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  if (pt * 64 >= cnt) return;
+  uint st = tabl[e];
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + (e - p[6]) * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
+  constexpr auto desc = matmul2d_descriptor(64, 128, static_cast<int>(dynamic_extent), false, true, true);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, pt * 64);
+  auto mB = B.slice(0, tg.x * 128);
+  auto mC = C.slice(tg.x * 128, pt * 64);
+  op.run(mA, mB, mC);
+}
+
+kernel void qwxacthg2(device const half *gt [[buffer(0)]], device const half *up [[buffer(1)]],
+                      device half *ff [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                      constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint r = i / p[0];
+  if (r < tabl[p[1]] || r >= tabl[p[2]] + tabl[p[3] + p[2]]) return;
+  float a = float(gt[i]);
+  ff[i] = half(a / (1.0f + exp(-a)) * float(up[i]));
+}
+kernel void qwxscatterh(device const half *dd [[buffer(0)]], device const uint *plc [[buffer(1)]],
+                        device const float *wt [[buffer(2)]], device const float *h [[buffer(3)]],
+                        device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                        uint i [[thread_position_in_grid]]) {
+  uint H = p[0], pp = i / H, g = i % H;
+  float acc = 0;
+  for (uint j = 0; j < 8; j++) acc += wt[pp * 8 + j] * float(dd[plc[pp * 8 + j] * H + g]);
+  out[i] = h[i] + acc;
 }
