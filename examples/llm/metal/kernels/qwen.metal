@@ -73,7 +73,9 @@ kernel void qwlin(device const uint *w [[buffer(0)]], device const ushort *s [[b
 kernel void qwqk(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
                  device const ushort *wq [[buffer(2)]], device const ushort *wk [[buffer(3)]],
                  device float *q [[buffer(4)]], device float *keys [[buffer(5)]],
+                 device half *keys16 [[buffer(6)]], device half *q16 [[buffer(7)]],
                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  // (keys16 and q16: the same as half, the fused attention's)
   uint hd = p[0], hf = hd / 2, heads = p[1];
   bool isq = t.y < heads;
   uint hi = isq ? t.y : t.y - heads;
@@ -89,18 +91,25 @@ kernel void qwqk(device const float *qraw [[buffer(0)]], device const float *kra
     if (isq) {
       q[hi * hd + i] = x0 * scale;
       q[hi * hd + i + hf] = x1 * scale;
+      q16[hi * hd + i] = half(x0 * scale);
+      q16[hi * hd + i + hf] = half(x1 * scale);
     } else {
       device float *o = keys + (hi * p[6] + p[3]) * hd;
       o[i] = x0;
       o[i + hf] = x1;
+      device half *o16 = keys16 + (hi * p[6] + p[3]) * hd;
+      o16[i] = half(x0);
+      o16[i + hf] = half(x1);
     }
   }
 }
 // The values into the cache as they are. p: hd, pos, MP
 kernel void qwvals(device const float *vraw [[buffer(0)]], device float *values [[buffer(1)]],
+                   device half *v16 [[buffer(2)]],
                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
   uint hd = p[0];
   values[((i / hd) * p[2] + p[1]) * hd + i % hd] = vraw[i];
+  v16[((i / hd) * p[2] + p[1]) * hd + i % hd] = half(vraw[i]);
 }
 // sc[head * S + s] = q[head] . K[its key head][s], a SIMD group a key.
 // p: S (keys held), heads, hd, kvh, MP
@@ -274,13 +283,26 @@ kernel void qwxdown8(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
     }
   }
   const device uint *cs[22] = QW_POOLS;
+  // (p[7] not 0: wt holds the picks' scores as qwrank left them, and
+  // their softmax is taken here as qwsoft takes it: a run the fewer)
+  float w8[8];
+  if (p[7] != 0) {
+    bool in = t.x < 8;
+    float v = in ? wt[t.x] : -INFINITY;
+    float m = simd_max(v);
+    float ex = in ? exp(v - m) : 0.0f;
+    float sum = simd_sum(ex);
+    for (uint j = 0; j < 8; j++) w8[j] = exp(wt[j] - m) / sum;
+  } else {
+    for (uint j = 0; j < 8; j++) w8[j] = wt[j];
+  }
   float acc = 0;
   for (uint j = 0; j < 8; j++) {
     uint slot = tab[p[3] + idx[p[2] + j]];
     const device uint *w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
     const device ushort *s = (const device ushort *)(w + H * words) + 4 * I * gg;
     const device ushort *b = s + H * grp;
-    acc += wt[j] * qdot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);
+    acc += w8[j] * qdot(w + t.y * words, s + t.y * grp, b + t.y * grp, ff + j * I, words, t.x);
   }
   acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = h[t.y] + acc;
@@ -303,6 +325,7 @@ kernel void qwlinb(device const uint *w [[buffer(0)]], device const ushort *s [[
 kernel void qwqkb(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
                   device const ushort *wq [[buffer(2)]], device const ushort *wk [[buffer(3)]],
                   device float *q [[buffer(4)]], device float *keys [[buffer(5)]],
+                  device half *keys16 [[buffer(6)]],
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint hd = p[0], hf = hd / 2, heads = p[1], kvh = p[5], per = heads + kvh;
   uint pp = t.y / per, g = t.y % per;
@@ -324,14 +347,19 @@ kernel void qwqkb(device const float *qraw [[buffer(0)]], device const float *kr
       device float *o = keys + (hi * p[6] + p[3] + pp) * hd;
       o[i] = x0;
       o[i + hf] = x1;
+      device half *o16 = keys16 + (hi * p[6] + p[3] + pp) * hd;
+      o16[i] = half(x0);
+      o16[i + hf] = half(x1);
     }
   }
 }
 // qwvals for P positions. p: hd, pos0, MP, kw (kvh * hd)
 kernel void qwvalsb(device const float *vraw [[buffer(0)]], device float *values [[buffer(1)]],
+                    device half *v16 [[buffer(2)]],
                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
   uint hd = p[0], pp = i / p[3], j = i % p[3];
   values[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = vraw[i];
+  v16[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = half(vraw[i]);
 }
 // sc[(pp * heads + head) * S + s] for the keys s up to pos0 + pp, minus
 // infinity after: a thread a key (grid S by P * heads). qwscores's SIMD
@@ -442,14 +470,15 @@ kernel void qwattendh(device const float *sc [[buffer(0)]], device const float *
 // The router for P positions: idx[pp * K ..] and wt[pp * K ..]. p: E, K
 kernel void qwrankb(device const float *sc [[buffer(0)]], device uint *idx [[buffer(1)]],
                     device float *wt [[buffer(2)]], constant uint *p [[buffer(30)]],
-                    uint2 t [[thread_position_in_grid]]) {
-  uint E = p[0], pp = t.y / E, e = t.y % E;
+                    uint i [[thread_position_in_grid]]) {
+  // (a thread a (position, expert) walking the position's E scores: a
+  // SIMD group each was 12 million threads a layer's batch of 2,944)
+  uint E = p[0], pp = i / E, e = i % E;
   const device float *row = sc + pp * E;
   float mine = row[e];
   uint above = 0;
-  for (uint o = t.x; o < E; o += 32) { float v = row[o]; above += (v > mine || (v == mine && o < e)) ? 1 : 0; }
-  above = simd_sum(above);
-  if (t.x == 0 && above < p[1]) { idx[pp * p[1] + above] = e; wt[pp * p[1] + above] = mine; }
+  for (uint o = 0; o < E; o++) { float v = row[o]; above += (v > mine || (v == mine && o < e)) ? 1 : 0; }
+  if (above < p[1]) { idx[pp * p[1] + above] = e; wt[pp * p[1] + above] = mine; }
 }
 // p: K
 kernel void qwsoftb(device float *wt [[buffer(0)]], constant uint *p [[buffer(30)]],
@@ -639,4 +668,702 @@ kernel void qwxscatter(device const float *dd [[buffer(0)]], device const uint *
   float acc = 0;
   for (uint j = 0; j < 8; j++) acc += wt[pp * 8 + j] * dd[plc[pp * 8 + j] * H + g];
   out[i] = h[i] + acc;
+}
+
+// qwemb with the ids in a buffer (a batch of 2,048 is over what the
+// parameters hold). p: H
+kernel void qwembb(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device float *out [[buffer(3)]],
+                   device const uint *ids [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint i [[thread_position_in_grid]]) {
+  uint H = p[0], row = ids[i / H], e = i % H;
+  uint v = w[row * (H / 8) + e / 8];
+  uint g = row * (H / 64) + e / 64;
+  out[i] = float((v >> (4 * (e % 8))) & 15) * bf(s[g]) + bf(b[g]);
+}
+
+// gemma.metal's gsoftmax with one exp a score and no division: a row
+// becomes its softmax's terms (0 for a key the position may not see) and
+// their sum goes to sums; qwdivb divides the attention's output by it.
+// gsoftmax took the exp twice and was as long as either of the
+// attention's products at 16,000 keys (q91). A SIMD group a row.
+// p: S (keys), query heads a key head, the first position, n
+kernel void qwsmb(device float *sc [[buffer(0)]], device float *sums [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], tq = t.y / p[1], pos = p[2] + tq % p[3];
+  device float *row = sc + t.y * S;
+  float m = -INFINITY;
+  for (uint c = t.x; c <= pos; c += 32) m = max(m, row[c]);
+  m = simd_max(m);
+  float sum = 0;
+  for (uint c = t.x; c < S; c += 32) {
+    float e = c <= pos ? exp(row[c] - m) : 0.0f;
+    row[c] = e;
+    sum += e;
+  }
+  sum = simd_sum(sum);
+  if (t.x == 0) sums[t.y] = sum;
+}
+// x[row] /= sums[row], a thread a value. p: the row width
+kernel void qwdivb(device float *x [[buffer(0)]], device const float *sums [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  x[i] = x[i] / sums[i / p[0]];
+}
+
+// The batch's products in matmul2d's relaxed precision (MLX's mode),
+// whatever XO_FAST is: gemma.metal's pmmf and pmmn and qwxmm above,
+// relaxed, so that the step's kernels stay exact. And the attention's
+// with the keys and values as bfloat (qwtobf's copies): half the bytes
+// for the product to read.
+#define QW_MM(NAME, BT, TRANS, BSLICE) \
+kernel void NAME(device float *a [[buffer(0)]], device BT *w [[buffer(1)]], \
+                 device float *c [[buffer(2)]], constant uint *p [[buffer(30)]], \
+                 uint3 tg [[threadgroup_position_in_grid]]) { \
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0])); \
+  tensor<device BT, dextents<int32_t, 2>, tensor_inline> B(w + p[5], TRANS ? dextents<int32_t, 2>(p[2], p[1]) : dextents<int32_t, 2>(p[1], p[2])); \
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0])); \
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, TRANS, true); \
+  matmul2d<desc, execution_simdgroups<4>> op; \
+  auto mA = A.slice(0, tg.y * 32); \
+  auto mB = BSLICE; \
+  auto mC = C.slice(tg.x * 64, tg.y * 32); \
+  op.run(mA, mB, mC); \
+}
+QW_MM(qwmmfr, float, true, B.slice(0, tg.x * 64))
+QW_MM(qwmmnr, float, false, B.slice(tg.x * 64, 0))
+QW_MM(qwmmfb, bfloat, true, B.slice(0, tg.x * 64))
+QW_MM(qwmmnb, bfloat, false, B.slice(tg.x * 64, 0))
+kernel void qwxmmr(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
+                   device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
+  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  if (pt * 32 >= cnt) return;
+  uint st = tabl[e];
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, true);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, pt * 32);
+  auto mB = B.slice(0, tg.x * 64);
+  auto mC = C.slice(tg.x * 64, pt * 32);
+  op.run(mA, mB, mC);
+}
+// out = in rounded to bfloat, a thread 4 values
+kernel void qwtobf(device const float *in [[buffer(0)]], device ushort *out [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  float4 v = ld4(in + i * 4);
+  *(device packed_ushort4 *)(out + i * 4) = ushort4((as_type<uint4>(v) + 0x8000u) >> 16);
+}
+
+// The attention's scores as half (XO_QWEN_HALF): qwsmb's two passes over
+// a sub-batch's scores were a gigabyte each way at 16,000 keys, the
+// largest part of a long prompt's read once the products took bfloat
+// keys and values (q94). The products with half scores, and qwsmb on them.
+#define QW_MM3(NAME, AT, BT, CT, TRANS, BSLICE) \
+kernel void NAME(device AT *a [[buffer(0)]], device BT *w [[buffer(1)]], \
+                 device CT *c [[buffer(2)]], constant uint *p [[buffer(30)]], \
+                 uint3 tg [[threadgroup_position_in_grid]]) { \
+  tensor<device AT, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0])); \
+  tensor<device BT, dextents<int32_t, 2>, tensor_inline> B(w + p[5], TRANS ? dextents<int32_t, 2>(p[2], p[1]) : dextents<int32_t, 2>(p[1], p[2])); \
+  tensor<device CT, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0])); \
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, TRANS, true); \
+  matmul2d<desc, execution_simdgroups<4>> op; \
+  auto mA = A.slice(0, tg.y * 32); \
+  auto mB = BSLICE; \
+  auto mC = C.slice(tg.x * 64, tg.y * 32); \
+  op.run(mA, mB, mC); \
+}
+// (matmul2d takes half scores out only from half or bfloat queries)
+QW_MM3(qwmmfh, half, bfloat, half, true, B.slice(0, tg.x * 64))
+QW_MM3(qwmmnh, half, bfloat, float, false, B.slice(tg.x * 64, 0))
+kernel void qwsmh(device half *sc [[buffer(0)]], device float *sums [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], tq = t.y / p[1], pos = p[2] + tq % p[3];
+  device half *row = sc + t.y * S;
+  float m = -INFINITY;
+  for (uint c = t.x; c <= pos; c += 32) m = max(m, float(row[c]));
+  m = simd_max(m);
+  float sum = 0;
+  for (uint c = t.x; c < S; c += 32) {
+    half e = c <= pos ? half(exp(float(row[c]) - m)) : half(0);
+    row[c] = e;
+    sum += float(e);
+  }
+  sum = simd_sum(sum);
+  if (t.x == 0) sums[t.y] = sum;
+}
+
+// gemma.metal's qperm into key head order, the values written as half
+// (the queries of qwmmfh). p: n, heads, key heads, head width
+kernel void qwqpermh(device const float *src [[buffer(0)]], device half *dst [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint n = p[0], H = p[1], G = p[2], hd = p[3], hpg = H / G, d = i % hd, r = i / hd;
+  uint g = r / (n * hpg), rem = r % (n * hpg);
+  dst[i] = half(src[((rem / hpg) * H + g * hpg + rem % hpg) * hd + d]);
+}
+
+// The attention's two products for every key head in one run: a
+// matmul2d run costs about a quarter of a millisecond whatever its
+// size (the step's attention by 8 small ones a layer gave 9.6 tokens a
+// second for 40, q98), and a batch made 32 a layer for its attention.
+// The scores: A the queries in key head order (blk rows a key head), B
+// a key head's keys (keys held of hd, the heads p[5] floats apart), C
+// its block of the scores. A threadgroup a (tile of 64 keys, key head,
+// tile of 32 queries): run 128 threads a group, tiles of keys by kvh *
+// TA groups. p: blk, keys held, hd, -, TA, a key head's floats in B
+#define QW_MMK(NAME, AT, BT, CT) \
+kernel void NAME(device AT *a [[buffer(0)]], device BT *w [[buffer(1)]], \
+                 device CT *c [[buffer(2)]], constant uint *p [[buffer(30)]], \
+                 uint3 tg [[threadgroup_position_in_grid]]) { \
+  uint kh = tg.y / p[4], ta = tg.y % p[4]; \
+  tensor<device AT, dextents<int32_t, 2>, tensor_inline> A(a + kh * p[0] * p[2], dextents<int32_t, 2>(p[2], p[0])); \
+  tensor<device BT, dextents<int32_t, 2>, tensor_inline> B(w + kh * p[5], dextents<int32_t, 2>(p[2], p[1])); \
+  tensor<device CT, dextents<int32_t, 2>, tensor_inline> C(c + kh * p[0] * p[1], dextents<int32_t, 2>(p[1], p[0])); \
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, true); \
+  matmul2d<desc, execution_simdgroups<4>> op; \
+  auto mA = A.slice(0, ta * 32); \
+  auto mB = B.slice(0, tg.x * 64); \
+  auto mC = C.slice(tg.x * 64, ta * 32); \
+  op.run(mA, mB, mC); \
+}
+QW_MMK(qwmmkh, half, half, half)
+QW_MMK(qwmmkr, float, float, float)
+// The values: A a key head's block of the softmax's terms (blk rows of
+// the keys held), B its values, C its block of the output (blk rows of
+// hd). p: blk, hd, keys held, -, TA, a key head's floats in B
+#define QW_MMV(NAME, AT, BT, CT) \
+kernel void NAME(device AT *a [[buffer(0)]], device BT *w [[buffer(1)]], \
+                 device CT *c [[buffer(2)]], constant uint *p [[buffer(30)]], \
+                 uint3 tg [[threadgroup_position_in_grid]]) { \
+  uint kh = tg.y / p[4], ta = tg.y % p[4]; \
+  tensor<device AT, dextents<int32_t, 2>, tensor_inline> A(a + kh * p[0] * p[2], dextents<int32_t, 2>(p[2], p[0])); \
+  tensor<device BT, dextents<int32_t, 2>, tensor_inline> B(w + kh * p[5], dextents<int32_t, 2>(p[1], p[2])); \
+  tensor<device CT, dextents<int32_t, 2>, tensor_inline> C(c + kh * p[0] * p[1], dextents<int32_t, 2>(p[1], p[0])); \
+  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, false, true); \
+  matmul2d<desc, execution_simdgroups<4>> op; \
+  auto mA = A.slice(0, ta * 32); \
+  auto mB = B.slice(tg.x * 64, 0); \
+  auto mC = C.slice(tg.x * 64, ta * 32); \
+  op.run(mA, mB, mC); \
+}
+QW_MMV(qwmmvh, half, half, float)
+QW_MMV(qwmmvr, float, float, float)
+
+// out = in as half, a thread 4 values (the keys and values of the
+// batch's attention: matmul2d on half by half)
+kernel void qwtoh(device const float *in [[buffer(0)]], device half *out [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  float4 v = ld4(in + i * 4);
+  *(device packed_half4 *)(out + i * 4) = packed_half4(half4(v));
+}
+
+// The batch's attention fused, as MLX's attention kernels do it
+// (mlx/backend/metal/kernels/steel/attn: a block of queries walks the
+// keys a tile at a time with a running softmax): no scores are kept. A
+// threadgroup of 128 threads owns 32 rows of the queries in key head
+// order (a (position, query head) each) and walks its key head's keys
+// 64 at a time: the tile's scores by matmul2d into threadgroup memory;
+// a thread a row takes the running max, rescales what it has by
+// exp(old max - new max) and turns the scores into terms; the output
+// tile (32 rows of hd, in threadgroup memory) is scaled a row by that
+// factor and the terms times the tile's values added by matmul2d; at the
+// end a row is divided by its sum. A key after a row's position has the
+// term 0. The scores kept whole were 2.1 GB a layer's batch at 16,000
+// keys, and writing and reading them five times was the attention's
+// time (q99, q100). hd is 128. Run 128 threads a group, 1 by kvh * TA
+// groups. p: blk (rows a key head), hd, query heads a key head, the
+// first position, TA, a key head's floats in k and v
+kernel void qwflash(device half *q [[buffer(0)]], device half *k [[buffer(1)]],
+                    device half *v [[buffer(2)]], device float *out [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                    uint lid [[thread_index_in_threadgroup]]) {
+  // (32 rows a group, 256 keys a round, the scores held as half in
+  // threadgroup memory; a row's four threads take 64 scores each, 4 at
+  // a time, and share their maxima and sums through pmx and psm. The
+  // output tile is a cooperative tensor: the values' product adds into
+  // the threads' registers, a row's factor is applied there, and it is
+  // stored once at the end. The queries, keys and values are half.)
+  threadgroup half st[32 * 256];
+  threadgroup float pmx[128];
+  threadgroup float psm[128];
+  threadgroup float fac[32];
+  uint blk = p[0], hd = p[1], hpg = p[2], kh = tg.y / p[4], r0 = (tg.y % p[4]) * 32, KS = p[5];
+  uint rows = min(32u, blk - r0);
+  uint plast = p[3] + (r0 + rows - 1) / hpg, rounds = plast / 256 + 1;
+  uint row = lid % 32, c0 = (lid / 32) * 64;
+  bool live = row < rows;
+  uint pos = p[3] + (r0 + min(row, rows - 1)) / hpg;
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> Q(q + (kh * blk + r0) * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> Out(out + (kh * blk + r0) * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> S(st, dextents<int32_t, 2>(256, rows));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> V0(v + kh * KS, dextents<int32_t, 2>(hd, 256));
+  // (a round's scores in one product, 32 rows by 256 keys, and its
+  // values' in one, 32 by hd: with 64 by 64 tiles the products'
+  // registers were a quarter full, q118)
+  constexpr auto d1 = matmul2d_descriptor(32, 256, 128, false, true, true);
+  constexpr auto d2 = matmul2d_descriptor(32, 128, 256, false, false, true, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<d1, execution_simdgroups<4>> op1;
+  matmul2d<d2, execution_simdgroups<4>> op2;
+  auto o0 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) o0[i] = 0;
+  }
+  float mx = -INFINITY, sm = 0;
+  threadgroup half *mine = st + row * 256 + c0;
+  const float4 lane = float4(0, 1, 2, 3);
+  for (uint kt = 0; kt < rounds; kt++) {
+    uint k0 = kt * 256;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> K(k + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op1.run(Q, K, S);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float lm = -INFINITY;
+    float lim = float(pos) - float(k0 + c0);
+    if (live) {
+      float4 m4 = float4(-INFINITY);
+      for (uint c = 0; c < 64; c += 4) {
+        float4 sv = float4(*(threadgroup packed_half4 *)(mine + c));
+        m4 = max(m4, select(float4(-INFINITY), sv, (lane + float(c)) <= lim));
+      }
+      lm = max(max(m4.x, m4.y), max(m4.z, m4.w));
+    }
+    pmx[lid] = lm;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float nm = max(max(mx, pmx[row]), max(max(pmx[row + 32], pmx[row + 64]), pmx[row + 96]));
+    float f = live ? exp(mx - nm) : 1.0f, add = 0;
+    if (live) {
+      float4 a4 = 0;
+      for (uint c = 0; c < 64; c += 4) {
+        threadgroup packed_half4 *sp = (threadgroup packed_half4 *)(mine + c);
+        half4 e = half4(select(float4(0), exp(float4(*sp) - nm), (lane + float(c)) <= lim));
+        *sp = packed_half4(e);
+        a4 += float4(e);
+      }
+      add = (a4.x + a4.y) + (a4.z + a4.w);
+    }
+    psm[lid] = add;
+    if (lid < 32) fac[lid] = f;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sm = sm * f + ((psm[row] + psm[row + 32]) + (psm[row + 64] + psm[row + 96]));
+    mx = nm;
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+      if (o0.is_valid_element(i)) {
+        auto id = o0.get_multidimensional_index(i);
+        o0[i] *= fac[id[1]];
+      }
+    }
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> V(v + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op2.run(S, V, o0);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid < 32) fac[lid] = live ? sm : 1.0f;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) {
+      auto id = o0.get_multidimensional_index(i);
+      o0[i] /= fac[id[1]];
+    }
+  }
+  o0.store(Out);
+}
+// qwxsort and qwxcount by a table of which position picked which expert:
+// a pick's place is its expert's first place plus the positions before
+// its own that picked the expert (n loads a pick, where qwxsort compared
+// it with all 8 n picks: 0.75 s of a 16,000 token prompt's read, q99).
+// has[pp * E + e]: 1 where position pp picked e. p: E
+kernel void qwxhas(device const uint *sel [[buffer(0)]], device uchar *has [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint pp = i / p[0], e = i % p[0];
+  uchar h = 0;
+  for (uint j = 0; j < 8; j++) h |= sel[pp * 8 + j] == e ? 1 : 0;
+  has[i] = h;
+}
+// tabl[E + e]: the positions that picked e. p: n, E
+kernel void qwxcnt(device const uchar *has [[buffer(0)]], device uint *tabl [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+  uint c = 0;
+  for (uint pp = 0; pp < p[0]; pp++) c += has[pp * p[1] + e];
+  tabl[p[1] + e] = c;
+}
+// tabl[e]: the picks of the experts before e. p: E
+kernel void qwxfirst(device uint *tabl [[buffer(0)]], constant uint *p [[buffer(30)]],
+                     uint e [[thread_position_in_grid]]) {
+  uint st = 0;
+  for (uint o = 0; o < e; o++) st += tabl[p[0] + o];
+  tabl[e] = st;
+}
+// p: E
+kernel void qwxplace(device const uint *sel [[buffer(0)]], device const uchar *has [[buffer(1)]],
+                     device const uint *tabl [[buffer(2)]], device uint *ord [[buffer(3)]],
+                     device uint *plc [[buffer(4)]], constant uint *p [[buffer(30)]],
+                     uint i [[thread_position_in_grid]]) {
+  uint e = sel[i], pp = i / 8, r = tabl[e];
+  for (uint o = 0; o < pp; o++) r += has[o * p[0] + e];
+  ord[r] = i;
+  plc[i] = r;
+}
+
+// The batch's dense and expert products on half (XO_QWEN_HMLP): the
+// inputs copied to half, the weights unpacked to half, matmul2d half by
+// half to float32, as the attention's (q105: its products 1.5 times
+// faster so). qwxdeq, qwxgather, qwxmm, qwxact and gemma.metal's deq so.
+kernel void qwdeqh(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device half *out [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {
+  uint words = p[0] / 8, grp = (g / words) * (p[0] / 64) + (g % words) / 8;
+  float sc = bf(s[grp]), bi = bf(b[grp]);
+  uint v = w[g];
+  device packed_half4 *o = (device packed_half4 *)(out + g * 8);
+  o[0] = packed_half4(half4(nib4(v) * sc + bi));
+  o[1] = packed_half4(half4(nib4(v >> 16) * sc + bi));
+}
+QW_MM3(qwmmhh, half, half, float, true, B.slice(0, tg.x * 64))
+kernel void qwxgatherh(device const float *x [[buffer(0)]], device const uint *ord [[buffer(1)]],
+                       device half *xg [[buffer(2)]], constant uint *p [[buffer(30)]],
+                       uint i [[thread_position_in_grid]]) {
+  uint H = p[0];
+  xg[i] = half(x[(ord[i / H] / 8) * H + i % H]);
+}
+kernel void qwxdeqh(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *tabl [[buffer(23)]],
+                    device half *out [[buffer(24)]], constant uint *p [[buffer(30)]],
+                    uint g [[thread_position_in_grid]]) {
+  uint I = p[0], H = p[1], gw = I * H / 8, gg = I * H / 64;
+  uint e = g / (3 * gw), r = g % (3 * gw);
+  if (tabl[p[5] + e] == 0) return;
+  uint slot = tab[p[2] + e];
+  if (slot == 0xffffffffu) return;
+  const device uint *cs[22] = QW_POOLS;
+  const device uint *base = cs[slot / p[3]] + (slot % p[3]) * p[4];
+  const device ushort *sb = (const device ushort *)(base + 3 * gw);
+  uint mtx = r / gw, lw = r % gw;
+  float sc = bf(sb[(2 * mtx) * gg + lw / 8]), bi = bf(sb[(2 * mtx + 1) * gg + lw / 8]);
+  uint v = base[r];
+  device packed_half4 *o = (device packed_half4 *)(out + g * 8);
+  o[0] = packed_half4(half4(nib4(v) * sc + bi));
+  o[1] = packed_half4(half4(nib4(v >> 16) * sc + bi));
+}
+// (a tile of 64 picks by 128 rows a threadgroup: 32 by 64 left the
+// product's registers half empty, 75.7 ms for 39.9 on the dense
+// products, q118)
+kernel void qwxmmh(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
+                   device float *c [[buffer(2)]], device const uint *tabl [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {
+  uint e = tg.y / p[5], pt = tg.y % p[5], cnt = tabl[p[2] + e];
+  if (pt * 64 >= cnt) return;
+  uint st = tabl[e];
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + st * p[0], dextents<int32_t, 2>(p[0], cnt));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + e * p[3] + p[4], dextents<int32_t, 2>(p[0], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + st * p[1], dextents<int32_t, 2>(p[1], cnt));
+  constexpr auto desc = matmul2d_descriptor(64, 128, static_cast<int>(dynamic_extent), false, true, true);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, pt * 64);
+  auto mB = B.slice(0, tg.x * 128);
+  auto mC = C.slice(tg.x * 128, pt * 64);
+  op.run(mA, mB, mC);
+}
+kernel void qwxacth(device const float *gt [[buffer(0)]], device const float *up [[buffer(1)]],
+                    device half *ff [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint i [[thread_position_in_grid]]) {
+  float a = gt[i];
+  ff[i] = half(a / (1.0f + exp(-a)) * up[i]);
+}
+
+// A router quantised to 8 bits unpacked to half (kept a layer, as the
+// dense matrices: its dot a (position, row) was 16 ms of a batch's 970,
+// q113). A thread a word of 4 weights. p: the row width
+kernel void qwdeq8h(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device half *out [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {
+  uint words = p[0] / 4, grp = (g / words) * (p[0] / 64) + (g % words) / 16;
+  float sc = bf(s[grp]), bi = bf(b[grp]);
+  uint v = w[g];
+  float4 f = float4(float(v & 255), float((v >> 8) & 255), float((v >> 16) & 255), float(v >> 24)) * sc + bi;
+  *(device packed_half4 *)(out + g * 4) = packed_half4(half4(f));
+}
+// The positions before each block of 64 that picked each expert:
+// blk[(pp / 64) * E + e], so that a pick's place is its expert's first
+// place, its block's count and the positions of its own block before
+// it (qwxplace walked every position before the pick's: 26 ms of a
+// batch's 970, and qwxcnt's a thread an expert 27, q113).
+// A thread a (block, expert). p: n, E
+kernel void qwxblk(device const uchar *has [[buffer(0)]], device uint *blk [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint E = p[1], b = i / E, e = i % E, c = 0;
+  for (uint pp = b * 64; pp < min(p[0], b * 64 + 64); pp++) c += has[pp * E + e];
+  blk[i] = c;
+}
+// blk made running: blk[b * E + e] = the picks of e in the blocks before
+// b; tabl[E + e] the count in all. A thread an expert. p: blocks, E
+kernel void qwxrun(device uint *blk [[buffer(0)]], device uint *tabl [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+  uint acc = 0;
+  for (uint b = 0; b < p[0]; b++) { uint c = blk[b * p[1] + e]; blk[b * p[1] + e] = acc; acc += c; }
+  tabl[p[1] + e] = acc;
+}
+// p: E
+kernel void qwxplace2(device const uint *sel [[buffer(0)]], device const uchar *has [[buffer(1)]],
+                      device const uint *tabl [[buffer(2)]], device uint *ord [[buffer(3)]],
+                      device uint *plc [[buffer(4)]], device const uint *blk [[buffer(5)]],
+                      constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint e = sel[i], pp = i / 8, r = tabl[e] + blk[(pp / 64) * p[0] + e];
+  for (uint o = (pp / 64) * 64; o < pp; o++) r += has[o * p[0] + e];
+  ord[r] = i;
+  plc[i] = r;
+}
+
+// A half copy of the cache's rows of positions p[1] to p[1] + p[2] - 1
+// (every key head's): the fused attention reads keys and values as
+// half. A thread 4 values. p: hd, the first position, how many, MP, kvh
+kernel void qwmir(device const float *src [[buffer(0)]], device half *dst [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint hd = p[0], per = p[2] * hd, e = i * 4, kh = e / per, r = e % per;
+  uint at = (kh * p[3] + p[1] + r / hd) * hd + r % hd;
+  *(device packed_half4 *)(dst + at) = packed_half4(half4(ld4(src + at)));
+}
+// The step's attention at a long context: qwflash for one position's
+// query heads, a threadgroup a (segment of the keys, key head), so that
+// 16,000 keys are 32 groups a key head side by side and not one group
+// walking them all. A group leaves its rows' running max and sum and
+// the output so far (unscaled) for qwflmerge. A thread a key and a
+// group a head's 8 values gave 40 tokens a second at 16,000 keys where
+// mlx-lm gives 130 (q80). Run 128 threads a group, segments by kvh
+// groups. p: query heads a key head (at most 32), hd, the position,
+// keys a segment (a multiple of 256), a key head's values in k and v,
+// the segments
+kernel void qwflseg(device half *q [[buffer(0)]], device half *k [[buffer(1)]],
+                    device half *v [[buffer(2)]], device float *po [[buffer(3)]],
+                    device float *pm [[buffer(4)]], device float *ps [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                    uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup half st[32 * 256];
+  threadgroup float pmx[128];
+  threadgroup float psm[128];
+  threadgroup float fac[32];
+  uint rows = p[0], hd = p[1], pos = p[2], seg = tg.x, kh = tg.y, KS = p[4];
+  uint kb = seg * p[3];
+  uint rounds = kb > pos ? 0 : min(p[3] / 256, (pos - kb) / 256 + 1);
+  uint row = lid % 32, c0 = (lid / 32) * 64;
+  bool live = row < rows;
+  uint slot = (kh * p[5] + seg) * rows;
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> Q(q + kh * rows * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> Out(po + slot * hd, dextents<int32_t, 2>(hd, rows));
+  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> S(st, dextents<int32_t, 2>(256, rows));
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> V0(v + kh * KS, dextents<int32_t, 2>(hd, 256));
+  // (a round's scores in one product, 32 rows by 256 keys, and its
+  // values' in one, 32 by hd: with 64 by 64 tiles the products'
+  // registers were a quarter full, q118)
+  constexpr auto d1 = matmul2d_descriptor(32, 256, 128, false, true, true);
+  constexpr auto d2 = matmul2d_descriptor(32, 128, 256, false, false, true, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<d1, execution_simdgroups<4>> op1;
+  matmul2d<d2, execution_simdgroups<4>> op2;
+  auto o0 = op2.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(S)>, metal::remove_addrspace_t<decltype(V0)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+    if (o0.is_valid_element(i)) o0[i] = 0;
+  }
+  float mx = -INFINITY, sm = 0;
+  threadgroup half *mine = st + row * 256 + c0;
+  const float4 lane = float4(0, 1, 2, 3);
+  for (uint kt = 0; kt < rounds; kt++) {
+    uint k0 = kb + kt * 256;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> K(k + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op1.run(Q, K, S);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float lm = -INFINITY;
+    float lim = float(pos) - float(k0 + c0);
+    if (live) {
+      float4 m4 = float4(-INFINITY);
+      for (uint c = 0; c < 64; c += 4) {
+        float4 sv = float4(*(threadgroup packed_half4 *)(mine + c));
+        m4 = max(m4, select(float4(-INFINITY), sv, (lane + float(c)) <= lim));
+      }
+      lm = max(max(m4.x, m4.y), max(m4.z, m4.w));
+    }
+    pmx[lid] = lm;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float nm = max(max(mx, pmx[row]), max(max(pmx[row + 32], pmx[row + 64]), pmx[row + 96]));
+    float f = live ? exp(mx - nm) : 1.0f, add = 0;
+    if (live) {
+      float4 a4 = 0;
+      for (uint c = 0; c < 64; c += 4) {
+        threadgroup packed_half4 *sp = (threadgroup packed_half4 *)(mine + c);
+        half4 e = half4(select(float4(0), exp(float4(*sp) - nm), (lane + float(c)) <= lim));
+        *sp = packed_half4(e);
+        a4 += float4(e);
+      }
+      add = (a4.x + a4.y) + (a4.z + a4.w);
+    }
+    psm[lid] = add;
+    if (lid < 32) fac[lid] = f;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sm = sm * f + ((psm[row] + psm[row + 32]) + (psm[row + 64] + psm[row + 96]));
+    mx = nm;
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < o0.get_capacity(); ++i) {
+      if (o0.is_valid_element(i)) {
+        auto id = o0.get_multidimensional_index(i);
+        o0[i] *= fac[id[1]];
+      }
+    }
+    tensor<device half, dextents<int32_t, 2>, tensor_inline> V(v + kh * KS + k0 * hd, dextents<int32_t, 2>(hd, 256));
+    op2.run(S, V, o0);
+  }
+  if (lid < rows) { pm[slot + lid] = mx; ps[slot + lid] = sm; }
+  o0.store(Out);
+}
+// out[head] = the segments' outputs joined: each scaled by exp(its max
+// - the max of all), over the sums scaled so. A thread 4 values of a
+// head. p: heads, hd, query heads a key head, the segments
+kernel void qwflmerge(device const float *po [[buffer(0)]], device const float *pm [[buffer(1)]],
+                      device const float *ps [[buffer(2)]], device float *out [[buffer(3)]],
+                      constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint hd = p[1], hpg = p[2], segs = p[3], r = i / (hd / 4), d = (i % (hd / 4)) * 4;
+  uint kh = r / hpg, j = r % hpg;
+  float M = -INFINITY;
+  for (uint s = 0; s < segs; s++) M = max(M, pm[(kh * segs + s) * hpg + j]);
+  float4 num = 0;
+  float den = 0;
+  for (uint s = 0; s < segs; s++) {
+    uint at = (kh * segs + s) * hpg + j;
+    float w = exp(pm[at] - M);
+    den += w * ps[at];
+    num += w * ld4(po + at * hd + d);
+  }
+  *(device packed_float4 *)(out + r * hd + d) = packed_float4(num / den);
+}
+
+// qwmmhh with other tiles (a probe, XO_QWEN_TILE): M positions by N rows a threadgroup of G SIMD groups.
+#define QW_MMT(NAME, M, N, G) \
+kernel void NAME(device half *a [[buffer(0)]], device half *w [[buffer(1)]], \
+                 device float *c [[buffer(2)]], constant uint *p [[buffer(30)]], \
+                 uint3 tg [[threadgroup_position_in_grid]]) { \
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0])); \
+  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1])); \
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0])); \
+  constexpr auto desc = matmul2d_descriptor(M, N, static_cast<int>(dynamic_extent), false, true, true); \
+  matmul2d<desc, execution_simdgroups<G>> op; \
+  auto mA = A.slice(0, tg.y * M); \
+  auto mB = B.slice(0, tg.x * N); \
+  auto mC = C.slice(tg.x * N, tg.y * M); \
+  op.run(mA, mB, mC); \
+}
+QW_MMT(qwmmt1, 64, 64, 4)
+QW_MMT(qwmmt2, 32, 128, 4)
+QW_MMT(qwmmt3, 64, 128, 4)
+QW_MMT(qwmmt4, 64, 64, 8)
+QW_MMT(qwmmt5, 16, 64, 4)
+QW_MMT(qwmmt6, 32, 32, 4)
+QW_MMT(qwmmt7, 32, 64, 2)
+QW_MMT(qwmmt8, 64, 128, 8)
+
+// The step's runs fused: a run costs about 10 us whatever it does
+// (qwlin's 24,100 runs took 12.3 us each, the small ones too, q29), and
+// a layer made 16.
+// qwlin for q, k and v in one run: the rows q's, then k's, then v's.
+// p: k (x's width), q's rows, k's (and v's) rows
+kernel void qwlin3(device const uint *wq [[buffer(0)]], device const ushort *sq [[buffer(1)]], device const ushort *bq [[buffer(2)]],
+                   device const uint *wk [[buffer(3)]], device const ushort *sk [[buffer(4)]], device const ushort *bk [[buffer(5)]],
+                   device const uint *wv [[buffer(6)]], device const ushort *sv [[buffer(7)]], device const ushort *bv [[buffer(8)]],
+                   device const float *x [[buffer(9)]], device float *qraw [[buffer(10)]],
+                   device float *kraw [[buffer(11)]], device float *vraw [[buffer(12)]],
+                   device const uint *halt [[buffer(13)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  if (row < p[1]) {
+    float a = simd_sum(qdot(wq + row * words, sq + row * grp, bq + row * grp, x, words, t.x));
+    if (t.x == 0) qraw[row] = a;
+  } else if (row < p[1] + p[2]) {
+    row -= p[1];
+    float a = simd_sum(qdot(wk + row * words, sk + row * grp, bk + row * grp, x, words, t.x));
+    if (t.x == 0) kraw[row] = a;
+  } else {
+    row -= p[1] + p[2];
+    float a = simd_sum(qdot(wv + row * words, sv + row * grp, bv + row * grp, x, words, t.x));
+    if (t.x == 0) vraw[row] = a;
+  }
+}
+// qwqk and qwvals in one run: after the queries' and keys' heads, a SIMD
+// group a value head copying it into the cache (and its half copy).
+// p: qwqk's
+kernel void qwqkv(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
+                  device const ushort *wq [[buffer(2)]], device const ushort *wk [[buffer(3)]],
+                  device float *q [[buffer(4)]], device float *keys [[buffer(5)]],
+                  device half *keys16 [[buffer(6)]], device half *q16 [[buffer(7)]],
+                  device const float *vraw [[buffer(8)]], device float *values [[buffer(9)]],
+                  device half *v16 [[buffer(10)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint hd = p[0], hf = hd / 2, heads = p[1];
+  if (t.y >= heads + p[5]) {
+    uint vh = t.y - heads - p[5];
+    for (uint i = t.x; i < hd; i += 32) {
+      float val = vraw[vh * hd + i];
+      values[(vh * p[6] + p[3]) * hd + i] = val;
+      v16[(vh * p[6] + p[3]) * hd + i] = half(val);
+    }
+    return;
+  }
+  bool isq = t.y < heads;
+  uint hi = isq ? t.y : t.y - heads;
+  const device float *v = (isq ? qraw : kraw) + hi * hd;
+  const device ushort *w = isq ? wq : wk;
+  float r = rsqrt(simd_sum(sq(v, hd, t.x)) / float(hd) + as_type<float>(p[2]));
+  float pos = float(p[3]), scale = as_type<float>(p[7]);
+  for (uint i = t.x; i < hf; i += 32) {
+    float a = v[i] * r * bf(w[i]), b = v[i + hf] * r * bf(w[i + hf]);
+    float ang = pos * pow(as_type<float>(p[4]), -float(i) / float(hf));
+    float c = cos(ang), sn = sin(ang);
+    float x0 = a * c - b * sn, x1 = a * sn + b * c;
+    if (isq) {
+      q[hi * hd + i] = x0 * scale;
+      q[hi * hd + i + hf] = x1 * scale;
+      q16[hi * hd + i] = half(x0 * scale);
+      q16[hi * hd + i + hf] = half(x1 * scale);
+    } else {
+      device float *o = keys + (hi * p[6] + p[3]) * hd;
+      o[i] = x0;
+      o[i + hf] = x1;
+      device half *o16 = keys16 + (hi * p[6] + p[3]) * hd;
+      o16[i] = half(x0);
+      o16[i + hf] = half(x1);
+    }
+  }
+}
+// qwadd and qwrms1 in one run: h = x + o, out = RMSNorm(h) with w.
+// p: H (at most 4,096), eps
+kernel void qwaddrms(device const float *x [[buffer(0)]], device const float *o [[buffer(1)]],
+                     device const ushort *w [[buffer(2)]], device float *h [[buffer(3)]],
+                     device float *out [[buffer(4)]], device const uint *halt [[buffer(5)]],
+                     constant uint *p [[buffer(30)]], uint lid [[thread_index_in_threadgroup]]) {
+  if (halt[0] != 0) return;
+  threadgroup float d[1024];
+  threadgroup float rr[1];
+  uint H = p[0];
+  bool in = lid * 4 < H;
+  float4 v = in ? ld4(x + lid * 4) + ld4(o + lid * 4) : float4(0);
+  if (in) *(device packed_float4 *)(h + lid * 4) = packed_float4(v);
+  d[lid] = dot(v, v);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid < 32) {
+    float s = 0;
+    for (uint i = lid; i * 4 < H; i += 32) s += d[i];
+    s = simd_sum(s);
+    if (lid == 0) rr[0] = rsqrt(s / float(H) + as_type<float>(p[1]));
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (in) *(device packed_float4 *)(out + lid * 4) = packed_float4(v * rr[0] * qwbf4(w + lid * 4));
+}
+
+// A value written to each 16 KB page of a buffer (its own first value):
+// a scratch buffer's pages are made on their first use, and a first
+// prompt paid for gigabytes of them (q128, q129: 658 ms for 3,008
+// tokens where the read itself is 393). A thread a page.
+kernel void qwtouch(device float *b [[buffer(0)]], constant uint *p [[buffer(30)]],
+                    uint i [[thread_position_in_grid]]) {
+  b[i * 4096] = b[i * 4096];
 }

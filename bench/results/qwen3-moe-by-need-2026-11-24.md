@@ -267,3 +267,41 @@ What closed most of q80's gap is what gemma.xo's long prompts already did: Metal
 | 15,986 | 75.6 s | 17.6 s | 2.8 s |
 
 The outputs are unchanged at every step (the same 20 tokens after each prompt, the coder's 40 of 40 mlx-lm picks, the 30B's f6dc58f9). The step's rate after a long prompt is unchanged (40.5 tokens a second at 16,000 keys; mlx-lm 130.1).
+
+## The night of 2026-11-25: against mlx-lm on prompt read and long-context generation (task #927, q90 to q142)
+
+Qwen3-Coder-30B-A3B (mlx-community's 4 bit), this Mac, the same token ids to both, a new process each run, the files in the file cache (q142; mlx-lm 0.32.4, its default prefill of 2,048 tokens):
+
+| | mlx-lm | qwen.xo |
+|---|---|---|
+| the model loaded | 1.25 s | 2.5 s (the experts read into the pool 1.7, the kept matrices and the kernels' first use 0.39) |
+| 3,008 prompt tokens read | 0.39 to 0.41 s | 0.395 s |
+| 12,008 | 1.82 to 1.84 s | 1.98 s |
+| 15,986 | 2.74 s | 2.93 s |
+| tokens a second after 3,008 | 162 to 164 (10 tokens) | 151 to 152 (99 tokens) |
+| after 12,008 | 139 to 140 | 136 to 137 |
+| after 15,986 | 130 to 132 | 126 |
+| after a 20 token prompt | 183 (8 tokens; 140.4 over 40, q75) | 186 (199 tokens) |
+| the process in all, 15,986 tokens and its reply | 4.3 s | 6.4 s |
+
+At 4e7b462027 (the evening's push) the 15,986 tokens took 17.6 s and the tokens after them came at 40 a second; at the start of the evening 75.6 s. The outputs: the coder's first 40 picks are mlx-lm's in every build (40 of 40), the plain 30B's 23 of 40 as before; the 200 tokens after the 30B's prompt are f6dc58f9 with XO_QWEN_EXACT=1 (unchanged) and 6f8ba8f5 by default; the 235B from a 60 GB pool gives ee1891bc with XO_QWEN_EXACT=1 (q136).
+
+What a batch (run_many) does now, each step measured on the 15,986 token prompt:
+
+- 2,048 then 8,192 positions a batch, the ids in a buffer (qwembb): 13.9 s exact, 10.6 s with the products in matmul2d's relaxed precision (the default now; XO_QWEN_EXACT=1 for the exact forms); 16,384 a batch went over this session's 30 GB job limit.
+- The attention fused (qwflash, after MLX's steel attention): a threadgroup of 32 rows of queries walks its key head's keys 256 at a time, the round's scores by one matmul2d into threadgroup memory as half, a running softmax (a row's four threads sharing max and sum), the values' product added into a cooperative tensor in the threads' registers, stored once. No scores are kept: whole, they were 2.1 GB a layer's batch and five passes over them. 8.9 s with scores, keys and values as half and two products; 7.6 s fused; 5.6 s with the softmax 4 scores at a time. Its parts at 16,000 keys (q133): the scores' product 121 ms, the softmax 95, the values' product 117 of 369 a batch of 2,048.
+- The dense and expert products on half operands (qwdeqh, qwxdeqh, qwxmmh; the inputs copied to half): 6.3 s.
+- matmul2d's tile: 64 positions by 128 rows a threadgroup of four SIMD groups is 1.9 times a 32 by 64 tile (39.9 ms for 75.7 on the dense products, q118; 32 or more elements a thread fill its registers): the dense products, the experts' and the fused attention's (a round's 256 keys in one product): 3.8 s.
+- Every layer's q, k, v, o and router kept unpacked as half (1.8 GB on the 30B), made at load with the kernels' first use (prepare: a process's first batch took a quarter of a second more than its work): 2.94 s; the 3,008 token prompt 0.40 s for 0.66.
+- The picks' places by a table of which position picked which expert and counts a block of 64 positions (qwxhas, qwxblk, qwxrun, qwxplace2): 54 ms a batch of 2,048 to under 3.
+
+The step:
+
+- Past 256 keys its attention is the fused kernel a segment of 512 keys a threadgroup (qwflseg), the segments joined by their maxima and sums (qwflmerge), on half copies of the keys and values that the cache's writers keep (k16, v16; a loaded or copied conversation's are caught up by qwmir): 102 tokens a second after 15,986 tokens for 40.
+- Its runs fused (a run costs about 10 us whatever it does): q, k and v in one (qwlin3), the queries', keys' and values' heads in one (qwqkv), the residual's add and the norm after it in one (qwaddrms), the router's softmax inside qwxdown8: 16 runs a layer to 11, the same arithmetic. 186 to 190 tokens a second after a short prompt for 167, 126 after 15,986 tokens.
+
+The server (q137 to q141, the coder, 3 slots): a request the size of Claude Code's (7,207 prompt tokens with 12 tools) in 1.8 s where the evening's build took 49 s for 12,152; the same with 14 tools 0.5 s (7,010 tokens from the first, copied to a free slot); a second turn with a tool call 0.4 s; after a restart with a cache directory the first request 0.2 s. A kept conversation under 256 positions is given up before a long one (serve.xo's victim): a client's one line side requests took the long prompts' places under least recently used alone.
+
+Tried and dropped tonight: a block kernel after MLX's steel form (5.5 times slower than a dot a row, q83); matmul2d at 32 positions a batch (no gain, q84); the attention's two products with the scores kept (8.9 s at best); every key head's product in one run (no change, q99); the output tile in threadgroup memory (the values' product 229 ms for 117); the softmax's exp in half (a token changed, no gain) and by exp2 (no gain); the scores read once (wrong for a thread with no key in range, and slower); matmul2d for the step's attention (9.6 tokens a second, q98); making the scratch buffers' pages at load (no gain, more memory, q130).
+
+Memory: the half copies of the cache add 0.098 MB a position to 0.197 (a slot of 32,768 positions 9.7 GB on the 30B), the kept matrices 1.8 GB, the batch's buffers about 5 GB at 8,192 positions a batch.

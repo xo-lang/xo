@@ -44,7 +44,19 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   }
   m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
+  m.relax = os.env.get("XO_QWEN_EXACT").is_none()
+  let seg0 = Int.parse(os.env.get("XO_QWEN_SEG") ?? "") ?? 512
+  m.seg = if seg0 < 256 { 256 } else { (seg0 / 256) * 256 }
+  m.fused = (os.env.get("XO_QWEN_FLASH") ?? "1") != "0"
+  m.hmlp = (os.env.get("XO_QWEN_HMLP") ?? "1") != "0"
+  // (a batch's products are relaxed and its attention half precision,
+  // as MLX's are, unless XO_QWEN_EXACT; XO_QWEN_HALF=0 keeps float32 scores)
+  m.halfsc = m.relax && (os.env.get("XO_QWEN_HALF") ?? "1") != "0"
+  m.bfkv = m.halfsc || os.env.get("XO_QWEN_BF").is_some()
   m.ahead_fixed = Int.parse(os.env.get("XO_QWEN_AHEAD") ?? "") ?? 0
+  if !m.prepare() {
+    return Err("prepare: ${mg.xg_last_error()}")
+  }
   let cap = m.max_pos
   var h1 = 11
   var h2 = 11
@@ -204,6 +216,7 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
         }
       }
     }
+    m.mirrored[slot] = 0
     (ids, Cache{keys: [slot], values: [], len: k})
   })
   if got.1.keys.is_empty() {
@@ -274,6 +287,8 @@ fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
         }
       }
     }
+    // (the new slot's half copies are made when the attention next wants them)
+    m.mirrored[s] = 0
     0
   })
   Cache{keys: [s], values: [], len: k}

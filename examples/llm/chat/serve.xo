@@ -455,15 +455,10 @@ fn drop_oldest(m: Engine, var store: Store) -> Bool uses ffi {
   if store.sessions.is_empty() {
     return false
   }
-  var oldest = 0
-  for (i, s) in store.sessions.indexed() {
-    if s.used < store.sessions[oldest].used {
-      oldest = i
-    }
-  }
+  let gone = victim(store)
   var rest: List[Session] = []
   for (i, s) in store.sessions.indexed() {
-    if i == oldest {
+    if i == gone {
       m.free(s.cache)
     } else {
       rest.push(s)
@@ -471,6 +466,28 @@ fn drop_oldest(m: Engine, var store: Store) -> Bool uses ffi {
   }
   store.sessions = rest
   true
+}
+
+// The kept conversation to give up for room: the shortest of those
+// under SHORT_KEEP positions, else the one used longest ago. A client's
+// one line side requests (a title, a quota check) took the places of
+// its long prompts under least recently used alone, and each long
+// prompt was read again (the owner's Claude Code session, 2026-11-24;
+// q140).
+const SHORT_KEEP = 256
+
+fn victim(store: Store) -> Int {
+  var short = -1
+  var oldest = 0
+  for (i, s) in store.sessions.indexed() {
+    if s.used < store.sessions[oldest].used {
+      oldest = i
+    }
+    if s.ids.len() < SHORT_KEEP && (short < 0 || s.ids.len() < store.sessions[short].ids.len()) {
+      short = i
+    }
+  }
+  if short >= 0 { short } else { oldest }
 }
 
 fn put_session(m: Engine, var store: Store, ids: List[Int], cache: Cache) uses ffi {
@@ -481,15 +498,10 @@ fn put_session(m: Engine, var store: Store, ids: List[Int], cache: Cache) uses f
   store.tick = store.tick + 1
   store.sessions.push(Session{ids: ids, cache: cache, used: store.tick})
   while store.sessions.len() > store.max {
-    var oldest = 0
-    for (i, s) in store.sessions.indexed() {
-      if s.used < store.sessions[oldest].used {
-        oldest = i
-      }
-    }
+    let gone = victim(store)
     var rest: List[Session] = []
     for (i, s) in store.sessions.indexed() {
-      if i == oldest {
+      if i == gone {
         m.free(s.cache)
       } else {
         rest.push(s)
