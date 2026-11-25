@@ -170,6 +170,11 @@ struct Qw {
   bsel: Int
   bselw: Int
   bff: Int
+  // run_many's pick after every position of its last batch (`every`
+  // set: the verify pass of XO_QWEN_SPEC), and the scores they are from
+  every: Bool
+  vpicks: List[Int]
+  blog: Int
   // the most experts one flight of soft picks' reads takes (0: no cap)
   flight_max: Int
   direct: Bool
@@ -454,6 +459,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     bsel: scratch(Q_CHUNK * top_k)?,
     bselw: scratch(Q_CHUNK * top_k)?,
     bff: scratch(Q_CHUNK * top_k * inter)?,
+    every: false,
+    vpicks: [],
+    blog: scratch(Q_SPEC * vocab)?,
     flight_max: 0,
     direct: false,
     wsc: scratch(64)?,
@@ -625,6 +633,9 @@ fn (m: Qw) norm1(x: Int, w: Int, out: Int) {
 // The keys from which a step's scores take a thread a key (qwscoresb).
 const Q_KEYS = 256
 
+// The most tokens a verify pass takes (XO_QWEN_SPEC).
+const Q_SPEC = 16
+
 // The most positions run_many takes in a batch.
 const Q_CHUNK = 32
 
@@ -717,6 +728,10 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
       run(ks.xdownb, m.pool24 + [m.tab, m.bsel, m.bff, m.bselw, m.bh, m.bx], h * n, [u(h), u(m.inter), u(0), u(li * m.experts), u(m.per), u(m.xbytes / 4)])
     }
     at0 = at0 + n
+    if at0 == ids.len() && m.every && n <= Q_SPEC {
+      run(ks.rms, [m.bx, m.norm, m.bxn, m.miss], n, [u(h), eps])
+      run(ks.linb, [m.head.w, m.head.s, m.head.b, m.bxn, m.blog], m.vocab * n, [u(h), u(m.vocab)])
+    }
     if at0 == ids.len() {
       run_plain(ks.pick, [m.bx, m.x], h, [u((n - 1) * h)])
       m.norm1(m.x, m.norm, m.xn)
@@ -728,6 +743,23 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
     m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
     m.enc_us = m.enc_us + mg.xg_last_encode_us()
     m.commits = m.commits + 1
+  }
+  if m.every && ids.len() <= Q_SPEC {
+    let bv = mg.xg_read(m.blog).view[Float32]()
+    var picks: List[Int] = []
+    for i in 0..ids.len() {
+      var b = 0
+      var t = Float(bv[i * m.vocab])
+      for j in 1..m.vocab {
+        let v = Float(bv[i * m.vocab + j])
+        if v > t {
+          t = v
+          b = j
+        }
+      }
+      picks.push(b)
+    }
+    m.vpicks = picks
   }
   let lv = mg.xg_read(m.logits).view[Float32]()
   best = 0
@@ -1133,6 +1165,72 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var first_us = 0
   var slowest = 0
   var pos = ids.len()
+  // XO_QWEN_SPEC=K: the model drafts for itself. K - 1 tokens are
+  // drafted with soft picks (the experts the pool holds: no token waits
+  // on a read, and what the routers wanted is read in behind), then the
+  // certain token and the drafts are run as one exact batch (run_many:
+  // a layer's lacking experts read in together for all K positions);
+  // its picks are the exact step's, and they stand as far as the drafts
+  // agreed with them, one further. The output is the exact run's.
+  let spec = Int.parse(os.env.get("XO_QWEN_SPEC") ?? "") ?? 0
+  var verifies = 0
+  var draft_us = 0
+  var verify_us = 0
+  var vreads = 0
+  var vread_us = 0
+  while spec > 1 && out.len() < max_tokens && pos < m.max_pos {
+    var k = if spec < Q_SPEC { spec } else { Q_SPEC }
+    if k > max_tokens - out.len() {
+      k = max_tokens - out.len()
+    }
+    if k > m.max_pos - pos {
+      k = m.max_pos - pos
+    }
+    let td = os.clock.now()
+    var line: List[Int] = [tok]
+    m.soft = true
+    m.soft_max = 1.0
+    var t = tok
+    for i in 0..k - 1 {
+      t = m.step(t, pos + i)
+      if t < 0 {
+        return Err(mg.xg_last_error())
+      }
+      line.push(t)
+    }
+    draft_us = draft_us + os.clock.since(td).micros()
+    let tv = os.clock.now()
+    let made0 = m.made
+    let r0v = mg.xg_fread_us()
+    m.every = true
+    if m.run_many(line, pos) < 0 {
+      return Err("verify: ${mg.xg_last_error()}")
+    }
+    m.every = false
+    vreads = vreads + (m.made - made0)
+    vread_us = vread_us + (mg.xg_fread_us() - r0v)
+    verify_us = verify_us + os.clock.since(tv).micros()
+    verifies = verifies + 1
+    // (the pick after position i stands when every draft before it was
+    // the exact pick)
+    var j = 1
+    while j < k && line[j] == m.vpicks[j - 1] {
+      j = j + 1
+    }
+    for i in 0..j {
+      out.push(m.vpicks[i])
+    }
+    pos = pos + j
+    tok = m.vpicks[j - 1]
+  }
+  if spec > 1 {
+    if !m.landed() {
+      return Err(mg.xg_last_error())
+    }
+    m.soft = false
+    let n = out.len() - 1
+    os.stdio.println("self-speculative, ${spec} a verify: ${verifies} verifies, ${Float(n) / Float(if verifies > 0 { verifies } else { 1 }):.2f} tokens accepted a verify; a verify ${verify_us / (if verifies > 0 { verifies } else { 1 })} us (reads ${vread_us / (if verifies > 0 { verifies } else { 1 })}, ${Float(vreads) / Float(if verifies > 0 { verifies } else { 1 }):.1f} experts: ${Float(vreads) / Float(if n > 0 { n } else { 1 }):.1f} a token) after drafts of ${draft_us / (if verifies > 0 { verifies } else { 1 })} us")
+  }
   while out.len() < max_tokens && pos < m.max_pos {
     let ts = os.clock.now()
     tok = m.step(tok, pos)

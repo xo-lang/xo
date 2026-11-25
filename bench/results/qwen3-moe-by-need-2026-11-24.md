@@ -159,3 +159,23 @@ The owner's Claude Code request to the 30B's server (a 74 KB body) did not answe
 ## Qwen3 tool calls behind the server (task #927, q60)
 
 chat/qwen_chat.xo: the request's tools as JSON function signatures in the system turn, a call parsed from the reply's `<tool_call>` tags into a tool_use block, a tool's result as a `<tool_response>` in a user turn (the model's own chat template). The 30B through /v1/messages with two tools: "What is the weather in Paris right now?" gave a tool_use block (get_weather, {"city": "Paris"}) in 0.9 s; with the result "14 C, light rain" sent back, the text "The current weather in Paris is 14°C with light rain." in 0.2 s (218 of 262 prompt tokens from the kept conversation); streamed, the same call as content_block_start and input_json_delta events; "What is 2 + 2?" answered "4" with no call.
+
+## Self-speculative decoding (task #929, q62 to q64)
+
+XO_QWEN_SPEC=K: K - 1 tokens are drafted with soft picks (the experts the pool holds: no token waits on a read, what the routers wanted is read in behind), then the certain token and the drafts are run as one exact batch (run_many, a layer's lacking experts read in together for all K positions); the batch's picks stand as far as the drafts agreed with them, and one further. The output is the exact run's token for token in every run below.
+
+Qwen3-235B-A22B, a pool of 60,000 MB, the essay prompt and 1,000 tokens (out 33029461, q44's exact run's; the least free 16 to 17 GB):
+
+| run | tokens a second | accepted a verify | a verify | experts read a verify, a token | drafts a verify |
+|---|---|---|---|---|---|
+| exact (the step) | 14.4 | | | 25.1 a token | |
+| 2 a verify | 13.9 | 1.99 | 113.8 ms (reads 49.7) | 28.8, 14.5 | 29.1 ms |
+| 4 a verify | 15.6 | 3.85 | 159.3 ms (reads 72.9) | 44.8, 11.7 | 87.2 ms |
+| 8 a verify | 16.5 | 7.25 | 237.8 ms (reads 95.7) | 67.8, 9.4 | 200.6 ms |
+| 12 a verify | 16.5 | 10.42 | 315.0 ms (reads 115.7) | 92.1, 8.8 | 314.4 ms |
+| 16 a verify | 15.8 | 12.99 | 393.1 ms (reads 138.0) | 111.5, 8.6 | 427.9 ms |
+| soft picks over 0.3 (q46, not the exact text) | 25 to 27 | | | | |
+
+- The drafts agree with the exact picks nine times in ten, so a verify of 8 keeps 7.25 tokens, and the verify's own reads fall to 9.4 experts a token from the step's 25.1 (the drafts' reads behind fetch most of what the exact pass wants). The gain stops at 1.15 times the exact step because every token is paid for twice on the GPU: 27.6 ms as a draft and 16.6 to 17.8 ms as a verify position, against the exact step's 36.1 ms of GPU and 27.7 ms of reads.
+- The 30B (q62, 200 tokens, out f6dc58f9 in every run): at a 6 GB pool 45.8 tokens a second at 4 a verify and 48.6 at 8 against the exact step's 32.4; at 3 GB 18.9 and 15.0 against 16.2; with every expert pooled 121.5 and 122.6 against 168.0 (nothing to wait for, so the drafts are pure cost).
+- The prompt (30 tokens) read 32 positions a batch on the 235B: 8.8 to 9.2 s against 11.6 s a token at a time (95 batches for 2,470).
