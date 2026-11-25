@@ -344,9 +344,11 @@ kernel void qwqkb(device const float *qraw [[buffer(0)]], device const float *kr
       q[(pp * heads + hi) * hd + i] = x0 * scale;
       q[(pp * heads + hi) * hd + i + hf] = x1 * scale;
     } else {
-      device float *o = keys + (hi * p[6] + p[3] + pp) * hd;
-      o[i] = x0;
-      o[i + hf] = x1;
+      if (p[8] == 0) {
+        device float *o = keys + (hi * p[6] + p[3] + pp) * hd;
+        o[i] = x0;
+        o[i + hf] = x1;
+      }
       device half *o16 = keys16 + (hi * p[6] + p[3] + pp) * hd;
       o16[i] = half(x0);
       o16[i + hf] = half(x1);
@@ -358,7 +360,7 @@ kernel void qwvalsb(device const float *vraw [[buffer(0)]], device float *values
                     device half *v16 [[buffer(2)]],
                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
   uint hd = p[0], pp = i / p[3], j = i % p[3];
-  values[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = vraw[i];
+  if (p[4] == 0) values[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = vraw[i];
   v16[((j / hd) * p[2] + p[1] + pp) * hd + j % hd] = half(vraw[i]);
 }
 // sc[(pp * heads + head) * S + s] for the keys s up to pos0 + pp, minus
@@ -1303,7 +1305,8 @@ kernel void qwqkv(device const float *qraw [[buffer(0)]], device const float *kr
     uint vh = t.y - heads - p[5];
     for (uint i = t.x; i < hd; i += 32) {
       float val = vraw[vh * hd + i];
-      values[(vh * p[6] + p[3]) * hd + i] = val;
+      // (p[8] not 0: the cache is the half copies alone)
+      if (p[8] == 0) values[(vh * p[6] + p[3]) * hd + i] = val;
       v16[(vh * p[6] + p[3]) * hd + i] = half(val);
     }
     return;
@@ -1325,9 +1328,11 @@ kernel void qwqkv(device const float *qraw [[buffer(0)]], device const float *kr
       q16[hi * hd + i] = half(x0 * scale);
       q16[hi * hd + i + hf] = half(x1 * scale);
     } else {
-      device float *o = keys + (hi * p[6] + p[3]) * hd;
-      o[i] = x0;
-      o[i + hf] = x1;
+      if (p[8] == 0) {
+        device float *o = keys + (hi * p[6] + p[3]) * hd;
+        o[i] = x0;
+        o[i + hf] = x1;
+      }
       device half *o16 = keys16 + (hi * p[6] + p[3]) * hd;
       o16[i] = half(x0);
       o16[i + hf] = half(x1);
@@ -1485,4 +1490,45 @@ kernel void qwxmlp8n(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
   a *= r;
   c *= r;
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * c;
+}
+
+// qwscores and qwattend on the half copies of the keys and values (the
+// cache kept as half alone, Qw.h16: up to Q_KEYS keys the fused kernel's
+// segment and merge were 0.65 ms a token more than these two, q163).
+static inline float4 ldh4(const device half *p) { return float4(*(const device packed_half4 *)p); }
+kernel void qwscores16(device const float *q [[buffer(0)]], device const half *k [[buffer(1)]],
+                       device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                       uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], hq = t.y / S, s = t.y % S, hd = p[2], kh = hq / (p[1] / p[3]);
+  const device float *qh = q + hq * hd;
+  const device half *kr = k + (kh * p[4] + s) * hd;
+  float d = 0;
+  for (uint i = t.x * 4; i < hd; i += 128) d += dot(ld4(qh + i), ldh4(kr + i));
+  d = simd_sum(d);
+  if (t.x == 0) sc[t.y] = d;
+}
+kernel void qwattend16(device const float *sc [[buffer(0)]], device const half *v [[buffer(1)]],
+                       device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                       uint2 t [[thread_position_in_grid]]) {
+  uint S = p[0], hd = p[2], q8 = hd / 8, hq = t.y / q8, d = (t.y % q8) * 8, kh = hq / (p[1] / p[3]);
+  const device float *row = sc + hq * S;
+  const device half *vh = v + kh * p[4] * hd + d;
+  float m = -INFINITY;
+  for (uint i = t.x; i < S; i += 32) m = max(m, row[i]);
+  m = simd_max(m);
+  float sum = 0;
+  float4 a0 = 0, a1 = 0;
+  for (uint i = t.x; i < S; i += 32) {
+    float e = exp(row[i] - m);
+    sum += e;
+    a0 += e * ldh4(vh + i * hd);
+    a1 += e * ldh4(vh + i * hd + 4);
+  }
+  sum = simd_sum(sum);
+  a0 = float4(simd_sum(a0.x), simd_sum(a0.y), simd_sum(a0.z), simd_sum(a0.w));
+  a1 = float4(simd_sum(a1.x), simd_sum(a1.y), simd_sum(a1.z), simd_sum(a1.w));
+  if (t.x == 0) {
+    *(device packed_float4 *)(out + hq * hd + d) = packed_float4(a0 / sum);
+    *(device packed_float4 *)(out + hq * hd + d + 4) = packed_float4(a1 / sum);
+  }
 }

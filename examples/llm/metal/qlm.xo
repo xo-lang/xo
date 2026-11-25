@@ -36,7 +36,8 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   for i in 0..slots {
     all.push(slots - 1 - i)
   }
-  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some())?
+  let h16 = os.env.get("XO_QWEN_EXACT").is_none() && (os.env.get("XO_QWEN_FLASH") ?? "1") != "0" && (os.env.get("XO_QWEN_KV16") ?? "1") != "0"
+  var m = load_qwen(os.fs, dir, if mp < 64 { 64 } else { mp }, Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0, slots, os.env.get("XO_QWEN_FAST").is_some(), h16)?
   if (os.env.get("XO_QWEN_PRELOAD") ?? "1") != "0" && m.slots == m.layers.len() * m.experts {
     let ok = if (os.env.get("XO_QWEN_STREAM") ?? "1") != "0" { m.preload_start() } else { m.preload() }
     if !ok {
@@ -70,7 +71,8 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
     h1 = (h1 * 131 + z) % 1000000007
     h2 = (h2 * 137 + z) % 998244353
   }
-  let kv_key = h1 * 1000000007 + h2 + 1
+  // (a file of half rows is not one of float32 rows)
+  let kv_key = h1 * 1000000007 + h2 + 1 + (if m.h16 { 16 } else { 0 })
   // (XO_QWEN_THINK=1: the reply may open with the model's reasoning;
   // otherwise serve.xo closes the think block in the prompt)
   // (a model whose chat template writes calls as <function=...> blocks
@@ -156,10 +158,11 @@ fn (n: QLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
     }
     if part > 0 {
       let ly = m.layers[part - 1]
-      var pb = BytesBuilder.with_capacity(k * m.kvh * m.hd * 8)
-      for buf in [ly.kreal, ly.vreal] {
+      let es = if m.h16 { 2 } else { 4 }
+      var pb = BytesBuilder.with_capacity(k * m.kvh * m.hd * 2 * es)
+      for buf in (if m.h16 { [ly.k16real, ly.v16real] } else { [ly.kreal, ly.vreal] }) {
         for kh in 0..m.kvh {
-          pb.write(mg.xg_read_at(buf, (cache.keys[0] * m.kvh + kh) * m.max_pos * m.hd * 4, k * m.hd * 4))
+          pb.write(mg.xg_read_at(buf, (cache.keys[0] * m.kvh + kh) * m.max_pos * m.hd * es, k * m.hd * es))
         }
       }
       return pb.freeze()
@@ -200,7 +203,8 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
       }
     }
     var o = 32 + 8 * nl
-    let per = m.kvh * m.hd * 8
+    let es = if m.h16 { 2 } else { 4 }
+    let per = m.kvh * m.hd * 2 * es
     if k <= 0 || k >= m.max_pos || b.len() != o + 8 * k + k * per * nl {
       return ([], none)
     }
@@ -209,11 +213,11 @@ fn (n: QLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
       ids.push(le64(b, o + 8 * i))
     }
     o = o + 8 * k
-    let nb = k * m.hd * 4
+    let nb = k * m.hd * es
     for ly in m.layers {
-      for buf in [ly.kreal, ly.vreal] {
+      for buf in (if m.h16 { [ly.k16real, ly.v16real] } else { [ly.kreal, ly.vreal] }) {
         for kh in 0..m.kvh {
-          mg.xg_write_at(buf, (slot * m.kvh + kh) * m.max_pos * m.hd * 4, b[o..o + nb])
+          mg.xg_write_at(buf, (slot * m.kvh + kh) * m.max_pos * m.hd * es, b[o..o + nb])
           o = o + nb
         }
       }
@@ -281,11 +285,12 @@ fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
   }
   let from = cache.keys[0]
   n.cell.with(fn(var m) {
-    let row = m.max_pos * m.hd * 4
+    let es = if m.h16 { 2 } else { 4 }
+    let row = m.max_pos * m.hd * es
     for ly in m.layers {
-      for buf in [ly.kreal, ly.vreal] {
+      for buf in (if m.h16 { [ly.k16real, ly.v16real] } else { [ly.kreal, ly.vreal] }) {
         for kh in 0..m.kvh {
-          mg.xg_copy_at(buf, (s * m.kvh + kh) * row, buf, (from * m.kvh + kh) * row, k * m.hd * 4)
+          mg.xg_copy_at(buf, (s * m.kvh + kh) * row, buf, (from * m.kvh + kh) * row, k * m.hd * es)
         }
       }
     }
