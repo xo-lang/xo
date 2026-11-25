@@ -438,7 +438,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   // experts where the model's files are mapped, up to 24 GB of them)
   let mapx = mapx0 && pool_mb <= 0 && top_k == 8 && n * experts * 3 * inter * h / 2 <= 24000000000
   var xgrp = experts
-  while xgrp > 1 && xgrp * 3 * inter * Int(num(c, "hidden_size")?) * 4 > 3221225472 {
+  while xgrp > 1 && xgrp * 3 * inter * Int(num(c, "hidden_size")?) * 4 > (if pool_mb > 0 { 1300000000 } else { 3221225472 }) {
     xgrp = (xgrp + 1) / 2
   }
   let vocab = Int(num(c, "vocab_size")?)
@@ -637,6 +637,11 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
   for _i in 0..slots {
     owner.push(-1)
   }
+  // (the positions a batch: 2,048 from a pool smaller than the model, whose
+  // batch must find a layer's picks in the pool at once, and whose memory
+  // is the pool's: the 235B's batch buffers at 8,192 took 5 GB of a 60 GB
+  // pool's room, q177)
+  let qc = if pool_mb > 0 { 2048 } else { Q_CHUNK }
   var pool24: List[Int] = []
   for i in 0..22 {
     pool24.push(if i < pools.len() { pools[i] } else { pools[0] })
@@ -728,33 +733,33 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     soft_wait: false,
     busy: 0,
     soft_max: 1.0,
-    chunk: Q_CHUNK,
-    bx: scratch(Q_CHUNK * h)?,
-    bxn: scratch(Q_CHUNK * h)?,
-    bh: scratch(Q_CHUNK * h)?,
-    bhn: scratch(Q_CHUNK * h)?,
-    bo: scratch(Q_CHUNK * h)?,
-    bqraw: scratch(Q_CHUNK * heads * hd)?,
-    bkraw: scratch(Q_CHUNK * kvh * hd)?,
-    bvraw: scratch(Q_CHUNK * kvh * hd)?,
-    bq: scratch(Q_CHUNK * heads * hd)?,
+    chunk: qc,
+    bx: scratch(qc * h)?,
+    bxn: scratch(qc * h)?,
+    bh: scratch(qc * h)?,
+    bhn: scratch(qc * h)?,
+    bo: scratch(qc * h)?,
+    bqraw: scratch(qc * heads * hd)?,
+    bkraw: scratch(qc * kvh * hd)?,
+    bvraw: scratch(qc * kvh * hd)?,
+    bq: scratch(qc * heads * hd)?,
     bsc: scratch(Q_SUB * heads * max_pos / 2)?,
-    batt: scratch(Q_CHUNK * heads * hd)?,
-    brsc: scratch(Q_CHUNK * experts)?,
-    bsel: scratch(Q_CHUNK * top_k)?,
-    bselw: scratch(Q_CHUNK * top_k)?,
-    bff: scratch(Q_CHUNK * top_k * inter)?,
-    bsum: scratch((if Q_SUB > Q_SPEC { Q_SUB } else { Q_SPEC }) * heads + Q_CHUNK)?,
+    batt: scratch(qc * heads * hd)?,
+    brsc: scratch(qc * experts)?,
+    bsel: scratch(qc * top_k)?,
+    bselw: scratch(qc * top_k)?,
+    bff: scratch(qc * top_k * inter)?,
+    bsum: scratch((if Q_SUB > Q_SPEC { Q_SUB } else { Q_SPEC }) * heads + qc)?,
     wb: scratch(heads * hd * h)?,
-    bqp: scratch(Q_CHUNK * heads * hd)?,
-    bids: scratch(Q_CHUNK)?,
+    bqp: scratch(qc * heads * hd)?,
+    bids: scratch(qc)?,
     relax: true,
     probe: 0,
     tile: 0,
     dq: dq,
     dq_ready: false,
     hmlp: false,
-    xh: scratch(Q_CHUNK * heads * hd / 2 + 16)?,
+    xh: scratch(qc * heads * hd / 2 + 16)?,
     fused: false,
     bfkv: false,
     halfsc: false,
@@ -765,15 +770,15 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     xbatch: xbatch,
     xgrp: xgrp,
     xw: scratch(if xbatch { xgrp * 3 * inter * h } else { 16 })?,
-    xord: scratch(Q_CHUNK * top_k)?,
-    xplc: scratch(Q_CHUNK * top_k)?,
+    xord: scratch(qc * top_k)?,
+    xplc: scratch(qc * top_k)?,
     xtabl: scratch(2 * experts)?,
-    xhasb: scratch(Q_CHUNK * experts / 4 + 4)?,
-    xblkb: scratch((Q_CHUNK / 64 + 1) * experts)?,
-    xg: scratch(if xbatch { Q_CHUNK * top_k * h } else { 16 })?,
-    xgt: scratch(if xbatch { Q_CHUNK * top_k * inter } else { 16 })?,
-    xup: scratch(if xbatch { Q_CHUNK * top_k * inter } else { 16 })?,
-    xdd: scratch(if xbatch { Q_CHUNK * top_k * h } else { 16 })?,
+    xhasb: scratch(qc * experts / 4 + 4)?,
+    xblkb: scratch((qc / 64 + 1) * experts)?,
+    xg: scratch(if xbatch { qc * top_k * h } else { 16 })?,
+    xgt: scratch(if xbatch { qc * top_k * inter } else { 16 })?,
+    xup: scratch(if xbatch { qc * top_k * inter } else { 16 })?,
+    xdd: scratch(if xbatch { qc * top_k * h } else { 16 })?,
     every: false,
     vpicks: [],
     blog: scratch(Q_SPEC * vocab)?,

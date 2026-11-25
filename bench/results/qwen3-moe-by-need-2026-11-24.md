@@ -345,3 +345,7 @@ Qwen3-Coder-30B-A3B against mlx-lm 0.32.4, a new process each run, the same toke
 | peak memory | 18.1 to 19.4 GB (mlx-lm's own figure) | 24.6 GB (the job's processes, 20,000 positions held) | 8.8 GB of the job's own, 15.9 GB with the mapped pages the GPU holds (q171) |
 
 The server with 3 slots of 8,600 positions (q173): ready in 1.6 s, the same answers, the job's own memory 9.4 GB where the pool's was 24.6 and the float32 cache's before it 29.7.
+
+### The batch's buffers from a pool smaller than the model (q177 to q179)
+
+The 235B from a 60 GB pool on the build above (q177): the 200 tokens as before (ee1891bc exact; 13.4 a second by default, 26.4 with soft picks over 0.3), but the job's peak 67.6 GB for 62.5 (q136) and the free memory down to 14 GB, where the run's watchdog stopped it at its end: the batch's buffers at 8,192 positions and the experts' unpacking by 32 are 5 GB on the 235B. From a pool smaller than the model a batch is now 2,048 positions and the experts are unpacked 1.3 GB at a time (16 on the 235B). q178: the peak 63.5 GB, 17 GB free, 14.1 tokens a second exact (ee1891bc), 13.6 by default, 26.6 with soft picks (194 of 200 of the exact picks). q179: the 2,008 token prompt from a 48 GB pool 12.8 s (the GPU 4.5, the reads 8.1), the same 40 tokens, the peak 51.2 GB for 56.3.
