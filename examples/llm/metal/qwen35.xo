@@ -135,6 +135,15 @@ struct Q35 {
   bt: List[Q35B]
   // the last pick's logit over the next best's
   margin: Float
+  // the step's kernels fused (task #947; XO_Q35_FUSE=0 for a run a product)
+  fuse: Bool
+  k_lin4n: Int
+  k_lin3n: Int
+  k_linadd: Int
+  k_shmlp: Int
+  k_shdown: Int
+  gpu_us: Int
+  enc_us: Int
   // the position the states' copies are of (-1: none)
   mark: Int
   forced: Int
@@ -517,6 +526,14 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! 
     whas: scratch(top_k)?,
     bt: [],
     margin: 0.0,
+    fuse: true,
+    k_lin4n: mk_kernel(src, "q35lin4n")?,
+    k_lin3n: mk_kernel(src, "qwlin3n")?,
+    k_linadd: mk_kernel(src, "qwlinadd")?,
+    k_shmlp: mk_kernel(src, "q35shmlp")?,
+    k_shdown: mk_kernel(src, "q35shdown")?,
+    gpu_us: 0,
+    enc_us: 0,
     mark: -1,
     forced: -1,
     loss: 0.0,
@@ -670,21 +687,35 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
       let ly = m.layers[li]
       let at = u(li * m.top_k)
       if !(mid != 0 && li == from) {
-        m.rms(m.x, ly.n1, m.xn)
+        if !m.fuse {
+          m.rms(m.x, ly.n1, m.xn)
+        }
         if ly.linear {
-          m.lin(ly.qkv, m.xn, m.qkvb, cdim, h)
-          m.lin(ly.z, m.xn, m.zb, m.hv * m.dv, h)
-          m.lin(ly.a, m.xn, m.ab, m.hv, h)
-          m.lin(ly.b, m.xn, m.bb, m.hv, h)
+          if m.fuse {
+            run(m.k_lin4n, [ly.qkv.w, ly.qkv.s, ly.qkv.b, ly.z.w, ly.z.s, ly.z.b, ly.a.w, ly.a.s, ly.a.b, ly.b.w, ly.b.s, ly.b.b, m.x, m.qkvb, m.zb, m.ab, m.bb, m.miss, ly.n1], cdim + m.hv * m.dv + 2 * m.hv, [u(h), u(cdim), u(m.hv * m.dv), u(m.hv), fbits(m.eps)])
+          } else {
+            m.lin(ly.qkv, m.xn, m.qkvb, cdim, h)
+            m.lin(ly.z, m.xn, m.zb, m.hv * m.dv, h)
+            m.lin(ly.a, m.xn, m.ab, m.hv, h)
+            m.lin(ly.b, m.xn, m.bb, m.hv, h)
+          }
           run_plain(m.k_conv, [m.qkvb, ly.cst, ly.conv, m.cb, m.miss], cdim, [u(cdim)])
           run(m.k_qk, [m.cb, m.qnb, m.knb], 2 * m.hk, [u(m.dk), u(m.hk), fbits(0.000001)])
           run(m.k_delta, [m.qnb, m.knb, m.cb, m.ab, m.bb, ly.alog, ly.dtb, ly.state, m.yb, m.miss], m.hv * m.dv, [u(m.dk), u(m.hk), u(m.hv), u(m.dv), u(2 * m.hk * m.dk)])
           run(m.k_gnorm, [m.yb, m.zb, ly.gn, m.gb], m.hv, [u(m.dv), fbits(m.eps)])
-          m.lin(ly.outp, m.gb, m.o, h, m.hv * m.dv)
+          if m.fuse {
+            run(m.k_linadd, [ly.outp.w, ly.outp.s, ly.outp.b, m.gb, m.x, m.h, m.miss], h, [u(m.hv * m.dv)])
+          } else {
+            m.lin(ly.outp, m.gb, m.o, h, m.hv * m.dv)
+          }
         } else {
-          m.lin(ly.q, m.xn, m.qraw, 2 * qw, h)
-          m.lin(ly.k, m.xn, m.kraw, m.kvh * hd, h)
-          m.lin(ly.v, m.xn, m.vraw, m.kvh * hd, h)
+          if m.fuse {
+            run(m.k_lin3n, [ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, ly.v.w, ly.v.s, ly.v.b, m.x, m.qraw, m.kraw, m.vraw, m.miss, ly.n1], 2 * qw + 2 * m.kvh * hd, [u(h), u(2 * qw), u(m.kvh * hd), fbits(m.eps)])
+          } else {
+            m.lin(ly.q, m.xn, m.qraw, 2 * qw, h)
+            m.lin(ly.k, m.xn, m.kraw, m.kvh * hd, h)
+            m.lin(ly.v, m.xn, m.vraw, m.kvh * hd, h)
+          }
           run(m.k_qkv, [m.qraw, m.kraw, m.vraw, ly.qn, ly.kn, m.qb, m.gatev, ly.k16, ly.v16], m.heads + 2 * m.kvh, [u(hd), u(m.heads), u(m.kvh), fbits(m.eps), u(pos), fbits(m.theta), u(m.max_pos), fbits(1.0 / Float(hd).sqrt()), u(m.rot)])
           let hpg = m.heads / m.kvh
           let sg = if pos < 6144 { 256 } else { 512 }
@@ -693,9 +724,15 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
           let _f = mg.xg_add(m.k_flseg, view_of([m.qh, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)]))
           run_plain(m.k_flmerge, [m.fpo, m.fpm, m.fps, m.att], qw / 4, [u(m.heads), u(hd), u(hpg), u(segs)])
           run_plain(m.k_agate, [m.att, m.gatev], qw, none)
-          m.lin(ly.o, m.att, m.o, h, qw)
+          if m.fuse {
+            run(m.k_linadd, [ly.o.w, ly.o.s, ly.o.b, m.att, m.x, m.h, m.miss], h, [u(qw)])
+          } else {
+            m.lin(ly.o, m.att, m.o, h, qw)
+          }
         }
-        run_plain(m.k_add, [m.x, m.o, m.h, m.miss], h, none)
+        if !m.fuse {
+          run_plain(m.k_add, [m.x, m.o, m.h, m.miss], h, none)
+        }
         m.rms(m.h, ly.n2, m.hn)
         m.lin(ly.gate, m.hn, m.rsc, m.experts, h)
       }
@@ -712,12 +749,18 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
       let xb = if m.pooled { m.pool24 } else { ly.xpool }
       run(m.k_xmlp, xb + [m.tab, m.sel_i, m.hn, m.ff, m.miss], m.top_k * m.inter, [u(m.inter), u(h), at, u(li * m.experts), u(xper), u(xb4)])
       run(m.k_xdown, xb + [m.tab, m.sel_i, m.ff, m.sel_w, m.h, m.x, m.miss], h, [u(h), u(m.inter), at, u(li * m.experts), u(xper), u(xb4), u(li), u(if m.soft { 0 } else { 1 }), u(m.top_k), u(if m.soft && m.miss_mode != 0 { 1 } else { 0 })])
-      m.lin(ly.sgp, m.hn, m.sgg, m.sinter, h)
-      m.lin(ly.sup, m.hn, m.sgu, m.sinter, h)
-      run_plain(m.k_act, [m.sgg, m.sgu, m.sff], m.sinter, none)
-      m.lin(ly.sdp, m.sff, m.sdd, h, m.sinter)
-      m.lin(ly.sg, m.hn, m.sg1, 1, h)
-      run_plain(m.k_shadd, [m.sdd, m.sg1, m.x], h, none)
+      if m.fuse {
+        run(m.k_shmlp, [ly.sgp.w, ly.sgp.s, ly.sgp.b, ly.sup.w, ly.sup.s, ly.sup.b, m.hn, m.sff, m.miss], m.sinter, [u(h)])
+        m.lin(ly.sg, m.hn, m.sg1, 1, h)
+        run(m.k_shdown, [ly.sdp.w, ly.sdp.s, ly.sdp.b, m.sff, m.sg1, m.x, m.miss], h, [u(m.sinter)])
+      } else {
+        m.lin(ly.sgp, m.hn, m.sgg, m.sinter, h)
+        m.lin(ly.sup, m.hn, m.sgu, m.sinter, h)
+        run_plain(m.k_act, [m.sgg, m.sgu, m.sff], m.sinter, none)
+        m.lin(ly.sdp, m.sff, m.sdd, h, m.sinter)
+        m.lin(ly.sg, m.hn, m.sg1, 1, h)
+        run_plain(m.k_shadd, [m.sdd, m.sg1, m.x], h, none)
+      }
     }
     m.rms(m.x, m.norm, m.xn)
     m.lin(m.head, m.xn, m.logits, m.vocab, h)
@@ -725,6 +768,8 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
       return -1
     }
     m.runs = m.runs + 1
+    m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+    m.enc_us = m.enc_us + mg.xg_last_encode_us()
     let hv = Int(mg.xg_read(m.miss).view[UInt32]()[0])
     if hv == 0 {
       done = true
@@ -997,6 +1042,7 @@ fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // pieces of 4,096 and 1.68 s in one, q249); 1 for a token at a time)
   // (XO_QWEN_SOFT=1: soft picks, soft_env)
   m.soft = m.pooled && (os.env.get("XO_QWEN_SOFT") ?? "") == "1"
+  m.fuse = (os.env.get("XO_Q35_FUSE") ?? "") != "0"
   m.soft_env(os)
   let chunk = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
   let load_ms = os.clock.since(t0).millis()
@@ -1064,6 +1110,9 @@ fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   let gen_us = os.clock.since(tg).micros()
   let made = out.len() - 1
+  if (os.env.get("XO_Q35_TIMES") ?? "") == "1" && m.runs > 0 {
+    os.stdio.println("a GPU run: ${m.gpu_us / m.runs} us on the GPU, ${m.enc_us / m.runs} us encoding, ${m.runs} runs")
+  }
   os.stdio.println("load ${load_ms} ms, first run ${warm_ms} ms, ${m.bytes / 1048576} MB of weights mapped; prompt ${ids.len()} tokens in ${prompt_ms} ms, ${made} tokens at ${if gen_us > 0 { Float(made) * 1000000.0 / Float(gen_us) } else { 0.0 }:.1f} tok/s")
   if half_us > 0 && gen_us > half_us {
     let n2 = out.len() - max_tokens / 2

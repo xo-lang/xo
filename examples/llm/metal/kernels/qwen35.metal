@@ -613,3 +613,66 @@ kernel void q35softskip(device float *wt [[buffer(0)]], device uint *halt [[buff
   float den = p[3] != 0 ? sum * (1.0f - lack) : sum;
   if (in) wt[t.x] = held ? ex / den : 0.0f;
 }
+
+// The step's kernels fused (task #947): fewer runs a layer, as
+// qwen.metal's qwlin3n and qwxmlp8 do for Qwen3.
+// A delta net's four projections of the normed input in one run (the
+// norm folded into the rows' products, qndots): rows of qkv, z, a, b.
+// p: H, the rows of qkv, of z, of a (and b), eps
+kernel void q35lin4n(device const uint *w0 [[buffer(0)]], device const ushort *s0 [[buffer(1)]], device const ushort *b0 [[buffer(2)]],
+                     device const uint *w1 [[buffer(3)]], device const ushort *s1 [[buffer(4)]], device const ushort *b1 [[buffer(5)]],
+                     device const uint *w2 [[buffer(6)]], device const ushort *s2 [[buffer(7)]], device const ushort *b2 [[buffer(8)]],
+                     device const uint *w3 [[buffer(9)]], device const ushort *s3 [[buffer(10)]], device const ushort *b3 [[buffer(11)]],
+                     device const float *x [[buffer(12)]], device float *o0 [[buffer(13)]], device float *o1 [[buffer(14)]],
+                     device float *o2 [[buffer(15)]], device float *o3 [[buffer(16)]],
+                     device const uint *halt [[buffer(17)]], device const ushort *nw [[buffer(18)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  float ss = 0, a;
+  uint which = 0;
+  if (row < p[1]) {
+    a = qndots(w0 + row * words, s0 + row * grp, b0 + row * grp, x, nw, words, t.x, ss);
+  } else if (row < p[1] + p[2]) {
+    row -= p[1]; which = 1;
+    a = qndots(w1 + row * words, s1 + row * grp, b1 + row * grp, x, nw, words, t.x, ss);
+  } else if (row < p[1] + p[2] + p[3]) {
+    row -= p[1] + p[2]; which = 2;
+    a = qndots(w2 + row * words, s2 + row * grp, b2 + row * grp, x, nw, words, t.x, ss);
+  } else {
+    row -= p[1] + p[2] + p[3]; which = 3;
+    a = qndots(w3 + row * words, s3 + row * grp, b3 + row * grp, x, nw, words, t.x, ss);
+  }
+  a = simd_sum(a) * rsqrt(simd_sum(ss) / float(p[0]) + as_type<float>(p[4]));
+  if (t.x == 0) {
+    if (which == 0) o0[row] = a;
+    else if (which == 1) o1[row] = a;
+    else if (which == 2) o2[row] = a;
+    else o3[row] = a;
+  }
+}
+// The shared expert's gate and up rows and their activation in one run:
+// ff[row] = silu(gate row . x) * (up row . x). p: H
+kernel void q35shmlp(device const uint *wg [[buffer(0)]], device const ushort *sg [[buffer(1)]], device const ushort *bg [[buffer(2)]],
+                     device const uint *wu [[buffer(3)]], device const ushort *su [[buffer(4)]], device const ushort *bu [[buffer(5)]],
+                     device const float *x [[buffer(6)]], device float *ff [[buffer(7)]],
+                     device const uint *halt [[buffer(8)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  float a = simd_sum(qdot(wg + row * words, sg + row * grp, bg + row * grp, x, words, t.x));
+  float c = simd_sum(qdot(wu + row * words, su + row * grp, bu + row * grp, x, words, t.x));
+  if (t.x == 0) ff[row] = a / (1.0f + exp(-a)) * c;
+}
+// Its down rows added to the layer's output by the sigmoid of the
+// shared expert's gate: x[row] += sigmoid(gate[0]) * (down row . ff). p: the rows' width
+kernel void q35shdown(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                      device const ushort *b [[buffer(2)]], device const float *ff [[buffer(3)]],
+                      device const float *gate [[buffer(4)]], device float *x [[buffer(5)]],
+                      device const uint *halt [[buffer(6)]],
+                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 8, grp = p[0] / 64, row = t.y;
+  float a = simd_sum(qdot(w + row * words, s + row * grp, b + row * grp, ff, words, t.x));
+  if (t.x == 0) x[row] += a / (1.0f + exp(-gate[0]));
+}

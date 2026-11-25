@@ -93,5 +93,6 @@ model (q35lm.xo).
 - `XO_QWEN_FORCE=IDS`: forced tokens and the text's perplexity.
 - `XO_Q35_LFU=0`: the pool gives up the least recently picked expert, not
   the least often picked. `XO_Q35_MARGIN=1`: each pick's margin.
+- `XO_Q35_FUSE=0`: the step a kernel a product (the fused kernels' check).
 
 Measurements: `bench/results/qwen35-moe-2026-11-26.md`.
