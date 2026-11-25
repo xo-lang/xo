@@ -27,6 +27,8 @@ struct QwKernels {
   soft: Int
   xmlp: Int
   linb: Int
+  lin8: Int
+  lin8b: Int
   qkb: Int
   valsb: Int
   scoresb: Int
@@ -73,6 +75,9 @@ struct Qw {
   max_pos: Int
   eps: Float
   theta: Float
+  // the routers' weights are 8 bits each (the config's quantization
+  // entry for model.layers.0.mlp.gate), not 4
+  gate8: Bool
   ks: QwKernels
   emb: QP
   norm: Int
@@ -266,6 +271,7 @@ fn qw_where(files: List[safetensors.File], starts: List[Int], name: Str, dtype: 
 // Qwen3-30B-A3B, 0.39 on Qwen3-235B-A22B) and a pool of pool_mb
 // megabytes of experts (0: room for every expert).
 fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
+  let gate8 = qw_gate8(fs, dir)
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let c = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let n = Int(num(c, "num_hidden_layers")?)
@@ -300,6 +306,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     soft: mk_kernel(src, "qwsoft")?,
     xmlp: mk_kernel(src, "qwxmlp8")?,
     linb: mk_kernel(src, "qwlinb")?,
+    lin8: mk_kernel(src, "qwlin8")?,
+    lin8b: mk_kernel(src, "qwlin8b")?,
     qkb: mk_kernel(src, "qwqkb")?,
     valsb: mk_kernel(src, "qwvalsb")?,
     scoresb: mk_kernel(src, "qwscoresb")?,
@@ -401,6 +409,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> Qw ! Str {
     max_pos: max_pos,
     eps: num(c, "rms_norm_eps")?,
     theta: num(c, "rope_theta")?,
+    gate8: gate8,
     ks: ks,
     emb: l.qp("model.embed_tokens")?,
     norm: l.buf("model.norm.weight", "BF16")?,
@@ -639,6 +648,24 @@ fn (m: Qw) norm1(x: Int, w: Int, out: Int) {
 // The keys from which a step's scores take a thread a key (qwscoresb).
 const Q_KEYS = 256
 
+// Whether config.json gives the first layer's router 8 bits.
+fn qw_gate8(fs: Fs, dir: Str) -> Bool {
+  let text = fs.read_text("${dir}/config.json").ok() ?? ""
+  match json.parse_value(text) {
+    Ok(c) => match c.get("quantization") {
+      Some(q) => match q.get("model.layers.0.mlp.gate") {
+        Some(g) => match g.get("bits") {
+          Some(json.Value.Int(n)) => n == 8
+          _ => false
+        }
+        None => false
+      }
+      None => false
+    }
+    Err(_e) => false
+  }
+}
+
 // The most tokens a verify pass takes (XO_QWEN_SPEC).
 const Q_SPEC = 16
 
@@ -703,7 +730,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
       run(ks.linb, [ly.o.w, ly.o.s, ly.o.b, m.batt, m.bo], h * n, [u(qw), u(h)])
       run_plain(ks.add, [m.bx, m.bo, m.bh, m.miss], h * n, none)
       run(ks.rms, [m.bh, ly.n2, m.bhn, m.miss], n, [u(h), eps])
-      run(ks.linb, [ly.gate.w, ly.gate.s, ly.gate.b, m.bhn, m.brsc], m.experts * n, [u(h), u(m.experts)])
+      run(if m.gate8 { ks.lin8b } else { ks.linb }, [ly.gate.w, ly.gate.s, ly.gate.b, m.bhn, m.brsc], m.experts * n, [u(h), u(m.experts)])
       run(ks.rankb, [m.brsc, m.bsel, m.bselw], m.experts * n, [u(m.experts), u(m.top_k)])
       run(ks.softb, [m.bselw], n, [u(m.top_k)])
       if !full {
@@ -856,7 +883,7 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
         run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o, m.miss], h, [u(qw)])
         run_plain(ks.add, [m.x, m.o, m.h, m.miss], h, none)
         m.norm1(m.h, ly.n2, m.hn)
-        run(ks.lin, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc, m.miss], m.experts, [u(h)])
+        run(if m.gate8 { ks.lin8 } else { ks.lin }, [ly.gate.w, ly.gate.s, ly.gate.b, m.hn, m.rsc, m.miss], m.experts, [u(h)])
       }
       if !(mid == 1 && li == from) {
         run(ks.rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, soft, u(li * m.experts)])

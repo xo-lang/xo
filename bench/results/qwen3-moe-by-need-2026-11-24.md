@@ -196,3 +196,11 @@ The first read's time is the attention's: every position against every earlier o
 - **Where a long prompt's read goes** (q67, the 30B, the last 320 positions' kernels' own GPU time): at 3,924 positions 1,119 ms, of it qwattendb 370, the experts' two kernels 419, qwlinb 194, qwscoresb 110; at 11,984 positions 2,513 ms, of it qwattendb 1,538 (61%), qwscoresb 327, the experts' 419, qwlinb 202.
 - **qwexpb** (a head's softmax terms and their sum made once, in place; each of a head's 16 groups took the max and every exp again): qwattendb 1,301 ms and qwexpb 115 for 1,538 (q68). **qwattendb a (position, key head)** (a key's 8 values loaded once for the 8 query heads that share them): 941 ms (q70). The prompt of 11,984 tokens in 47.4 s for 54.2 (q71); the output and the step's rate after it (49.6 tokens a second at 12,000 keys, 94.3 at 4,000) as before.
 - Dropped: the scores a thread a (key, key head) for the query heads sharing the key's row (438 ms for 327, q69); the step's values in the (position, key head) form (one position is 64 groups: 17.5 tokens a second for 49.6, q70; the step keeps a group a query head, qwattendh).
+
+## Qwen3-Coder-30B-A3B (task #927, q72 to q77)
+
+mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit (17.2 GB, Apache-2.0, model_type qwen3_moe), its files aligned as the others. Two things differ from Qwen3-30B-A3B's files: each layer's router (mlp.gate) is quantised to 8 bits, not 4 (the config's quantization entry; read as 4 bits the picks were noise), and the chat template writes tools as XML function blocks and calls as `<function=NAME><parameter=KEY>` (the model often leaves the opening `<tool_call>` out).
+
+- qwlin8 and qwlin8b for an 8 bit router: the first 40 picks after mlx-lm's chat prompt are mlx-lm's (40 of 40), at 166.8 tokens a second (mlx-lm 0.32.4 on the same prompt: 140.4).
+- The server: ready 2.6 to 2.7 s after the process starts (the weights mapped, the 6,144 experts read into the pool); "What is the capital of France?" answered in 0.35 s; a 160 token Go function in 1.02 s.
+- A request the size of Claude Code's (q65's driver; 12,164 prompt tokens with this template's tools): 49.2 s for the first, a tool_use block (Bash, {"command": "ls -la /tmp/demo"}); 1.2 s with the tool's result sent back (12,164 of 12,222 tokens kept); 1.2 s for another question.

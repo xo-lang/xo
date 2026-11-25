@@ -113,3 +113,209 @@ fn qwen_reply(raw: Str) -> Reply {
   }
   Reply{text: text.freeze().trim(), calls: calls}
 }
+
+// ---- Qwen3-Coder ----
+// Its chat template's form: the tools as <function> blocks of XML in
+// the system turn, a call as <tool_call><function=NAME><parameter=KEY>
+// value </parameter></function></tool_call>, results as Qwen3's.
+
+const QC_SYSTEM = "You are Qwen, a helpful AI assistant that can interact with a computer to solve tasks."
+const QC_TAIL = "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>"
+
+fn qc_plain(v: json.Value) -> Str {
+  match v {
+    json.Value.Str(s) => s
+    _ => v.encode()
+  }
+}
+
+// The template's render_item_list: [`a`, `b`] in a tag.
+fn qc_items(v: json.Value?, tag: Str) -> Str {
+  match v {
+    Some(json.Value.List(items)) => {
+      if items.len() == 0 {
+        return ""
+      }
+      var parts: List[Str] = []
+      for it in items {
+        match it {
+          json.Value.Str(s) => parts.push("`" + s + "`")
+          _ => parts.push(it.encode())
+        }
+      }
+      "\n<${tag}>[" + parts.join(", ") + "]</${tag}>"
+    }
+    _ => ""
+  }
+}
+
+pub fn qwen_coder_prompt(all: List[json.Value], tools: List[json.Value]) -> Str {
+  var sb = StrBuilder.new()
+  var start = 0
+  var system = ""
+  if all.len() > 0 && str_field(all[0], "role") == "system" {
+    system = text_blocks(all[0].get("content"), "\n")
+    start = 1
+  }
+  if system != "" || tools.len() > 0 {
+    sb.write("<|im_start|>system\n" + (if system != "" { system } else { QC_SYSTEM }))
+    if tools.len() > 0 {
+      sb.write("\n\nYou have access to the following functions:\n\n<tools>")
+      for t0 in tools {
+        let t = t0.get("function") ?? t0
+        sb.write("\n<function>\n<name>${str_field(t, "name")}</name>\n<description>${str_field(t, "description").trim()}</description>\n<parameters>")
+        let params = t.get("parameters") ?? json.Value.Null
+        match params.get("properties") {
+          Some(json.Value.Object(fields)) => {
+            for (name, f) in fields {
+              sb.write("\n<parameter>\n<name>${name}</name>")
+              match f.get("type") {
+                Some(ty) => sb.write("\n<type>${qc_plain(ty)}</type>")
+                None => {}
+              }
+              match f.get("description") {
+                Some(d) => sb.write("\n<description>${qc_plain(d).trim()}</description>")
+                None => {}
+              }
+              sb.write(qc_items(f.get("enum"), "enum"))
+              match f {
+                json.Value.Object(more) => {
+                  for (k, x) in more {
+                    if k != "type" && k != "description" && k != "enum" && k != "required" {
+                      let nk = k.replace("-", "_").replace(" ", "_").replace("$", "")
+                      sb.write("\n<${nk}>${qc_plain(x)}</${nk}>")
+                    }
+                  }
+                }
+                _ => {}
+              }
+              sb.write(qc_items(f.get("required"), "required"))
+              sb.write("\n</parameter>")
+            }
+          }
+          _ => {}
+        }
+        sb.write(qc_items(params.get("required"), "required"))
+        sb.write("\n</parameters>\n</function>")
+      }
+      sb.write("\n</tools>" + QC_TAIL)
+    }
+    sb.write("<|im_end|>\n")
+  }
+  var i = start
+  while i < all.len() {
+    let m = all[i]
+    let role = str_field(m, "role")
+    let text = text_blocks(m.get("content"), "\n")
+    if role == "tool" {
+      sb.write("<|im_start|>user\n")
+      while i < all.len() && str_field(all[i], "role") == "tool" {
+        sb.write("<tool_response>\n${text_blocks(all[i].get("content"), "\n")}\n</tool_response>\n")
+        i = i + 1
+      }
+      sb.write("<|im_end|>\n")
+      continue
+    }
+    var calls: List[json.Value] = []
+    match m.get("tool_calls") {
+      Some(json.Value.List(cs)) => calls = cs
+      _ => {}
+    }
+    if role == "assistant" && calls.len() > 0 {
+      sb.write("<|im_start|>assistant")
+      if text.trim() != "" {
+        sb.write("\n" + text.trim() + "\n")
+      }
+      for c in calls {
+        let f = c.get("function") ?? c
+        sb.write("\n<tool_call>\n<function=${str_field(f, "name")}>\n")
+        match f.get("arguments") {
+          Some(json.Value.Object(args)) => {
+            for (k, x) in args {
+              sb.write("<parameter=${k}>\n${qc_plain(x)}\n</parameter>\n")
+            }
+          }
+          _ => {}
+        }
+        sb.write("</function>\n</tool_call>")
+      }
+      sb.write("<|im_end|>\n")
+    } else {
+      sb.write("<|im_start|>${role}\n${text}<|im_end|>\n")
+    }
+    i = i + 1
+  }
+  sb.write("<|im_start|>assistant\n")
+  sb.freeze()
+}
+
+// A parameter's text as a JSON value: a number, true, false, null, an
+// object or a list where it parses as one, else the text itself (the
+// model writes every value as text; the tool's schema is not at hand).
+fn qc_value(raw: Str) -> json.Value {
+  let t = raw.trim()
+  if t == "" {
+    return json.Value.Str(raw)
+  }
+  let c = t[0..1]
+  if t == "true" || t == "false" || t == "null" || c == "{" || c == "[" || c == "-" || (c >= "0" && c <= "9") {
+    match json.parse_value(t) {
+      Ok(v) => return v
+      Err(_e) => {}
+    }
+  }
+  json.Value.Str(raw)
+}
+
+// (the model often leaves the opening <tool_call> out and writes
+// <function=...> ... </function></tool_call>: a call is found by its
+// <function= and ends at </function>)
+fn qwen_coder_reply(raw: Str) -> Reply {
+  var calls: List[Call] = []
+  var text = StrBuilder.new()
+  var rest = raw
+  while true {
+    match rest.find("<function=") {
+      Some(f0) => {
+        text.write(rest[0..f0].trim_suffix("\n").trim_suffix("<tool_call>"))
+        let fb = rest[f0 + "<function=".len()..rest.len()]
+        let (body, tail) = match fb.find("</function>") {
+          Some(e) => (fb[0..e], fb[e + "</function>".len()..fb.len()])
+          None => (fb, "")
+        }
+        let name = match body.find(">") {
+          Some(g) => body[0..g].trim()
+          None => ""
+        }
+        var args: List[(Str, json.Value)] = []
+        var pr = body
+        while true {
+          match pr.find("<parameter=") {
+            Some(p0) => {
+              let pb = pr[p0 + "<parameter=".len()..pr.len()]
+              let gt = pb.find(">") ?? pb.len()
+              let key = pb[0..gt].trim()
+              let vb = if gt < pb.len() { pb[gt + 1..pb.len()] } else { "" }
+              let (val, more) = match vb.find("</parameter>") {
+                Some(e) => (vb[0..e], vb[e + "</parameter>".len()..vb.len()])
+                None => (vb, "")
+              }
+              args.push((key, qc_value(val.trim_prefix("\n").trim_suffix("\n"))))
+              pr = more
+            }
+            None => break
+          }
+        }
+        if name != "" {
+          calls.push(Call{name: name, args: json.Value.Object(fields: args)})
+        }
+        rest = tail.trim_prefix("\n").trim_prefix("</tool_call>")
+      }
+      None => {
+        text.write(rest)
+        break
+      }
+    }
+  }
+  Reply{text: text.freeze().replace("<tool_call>", "").replace("</tool_call>", "").trim(), calls: calls}
+}

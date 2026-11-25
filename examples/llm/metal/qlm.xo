@@ -34,7 +34,11 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   let cap = m.max_pos
   // (XO_QWEN_THINK=1: the reply may open with the model's reasoning;
   // otherwise serve.xo closes the think block in the prompt)
-  let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
+  // (a model whose chat template writes calls as <function=...> blocks
+  // is Qwen3-Coder: serve.xo gives it that template's tools and no
+  // think block)
+  let tmpl = (os.fs.read_text("${dir}/chat_template.jinja").ok() ?? "") + (os.fs.read_text("${dir}/tokenizer_config.json").ok() ?? "")
+  let name = if tmpl.contains("<function=") { "qwen3-coder" } else { if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" } }
   Ok(QLm{cell: Mutex.new(m), eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name})
 }
 

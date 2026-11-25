@@ -738,7 +738,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
       Some(s) => {
         text = s
         // (Gemma's call marker, or Qwen's)
-        let limit = s.find("<|tool_call>") ?? (s.find("<tool_call>") ?? s.len())
+        let limit = s.find("<|tool_call>") ?? (s.find("<tool_call>") ?? (if m.id() == "qwen3-coder" { s.find("<function=") ?? s.len() } else { s.len() }))
         // Gemma's thinking channel (<|channel>...<channel|>) is not
         // part of the reply: text up to its opening goes out, the
         // channel is held back until it closes and then passed over
@@ -1132,6 +1132,9 @@ fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> S
   if m.is_gemma() {
     return gemma_prompt(msgs, tools, false)
   }
+  if m.id() == "qwen3-coder" {
+    return qwen_coder_prompt(msgs, tools)
+  }
   if m.id().starts_with("qwen3") {
     return qwen_prompt(msgs, tools, m.id() == "qwen3-think")
   }
@@ -1145,6 +1148,9 @@ fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> S
 fn read_reply(m: Engine, g: Gen) -> Reply {
   if m.is_gemma() {
     return parse_reply(g.text)
+  }
+  if m.id() == "qwen3-coder" {
+    return qwen_coder_reply(g.text)
   }
   if m.id().starts_with("qwen3") {
     return qwen_reply(g.text)

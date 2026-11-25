@@ -511,3 +511,35 @@ kernel void qwpick(device const float *x [[buffer(0)]], device float *out [[buff
                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
   out[i] = x[p[0] + i];
 }
+
+// A router quantised to 8 bits (Qwen3-Coder-30B-A3B's mlp.gate in
+// mlx-community's 4 bit files: a word is 4 weights, a group of 64 is 16
+// words). qwlin and qwlinb for such rows.
+static inline float qdot8(const device uint *w, const device ushort *s, const device ushort *b,
+                          const device float *y, uint words, uint lane) {
+  float acc = 0;
+  for (uint i = lane; i < words; i += 32) {
+    uint v = w[i];
+    float4 y0 = ld4(y + i * 4);
+    float4 wv = float4(float(v & 255), float((v >> 8) & 255), float((v >> 16) & 255), float(v >> 24));
+    acc += bf(s[i / 16]) * dot(wv, y0) + bf(b[i / 16]) * ((y0.x + y0.y) + (y0.z + y0.w));
+  }
+  return acc;
+}
+kernel void qwlin8(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                   device float *out [[buffer(4)]], device const uint *halt [[buffer(5)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  uint words = p[0] / 4, grp = p[0] / 64, row = t.y;
+  float a = simd_sum(qdot8(w + row * words, s + row * grp, b + row * grp, x, words, t.x));
+  if (t.x == 0) out[row] = a;
+}
+kernel void qwlin8b(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint words = p[0] / 4, grp = p[0] / 64, pp = t.y / p[1], row = t.y % p[1];
+  float a = simd_sum(qdot8(w + row * words, s + row * grp, b + row * grp, x + pp * p[0], words, t.x));
+  if (t.x == 0) out[t.y] = a;
+}
