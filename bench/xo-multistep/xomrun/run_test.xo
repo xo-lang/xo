@@ -1,0 +1,123 @@
+// The runner with scripted servers and a scripted sandbox (task #1015):
+// no model, no xomstep.
+use std/json
+
+const PROMPT = "{\"step\":3,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"run\",\"description\":\"Runs a command.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}}],\"messages\":[{\"role\":\"system\",\"content\":\"The primer.\"},{\"role\":\"user\",\"content\":\"The task.\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":{\"path\":\"scores.xo\"}}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_1\",\"name\":\"read_file\",\"content\":\"fn total() {}\"},{\"role\":\"assistant\",\"content\":\"Now the tests.\",\"tool_calls\":[{\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":{\"path\":\"scores_test.xo\"}}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_2\",\"name\":\"read_file\",\"content\":\"test \\\"t\\\" {}\"}]}"
+
+fn pv(src: Str) -> json.Value {
+  json.parse_value(src) ?? _ => json.Value.Null
+}
+
+fn card() -> Sampling {
+  Sampling{seed: 7, temperature: 1.0, top_p: 0.95, top_k: 20, max_tokens: 2048}
+}
+
+test "the conversation as a messages request: blocks, the tools' schemas, marks at the system turn and the last block" {
+  let v = pv(to_messages(pv(PROMPT), "ink2-mini", card()))
+  expect("${field(v, "model")} ${int_of(v, "max_tokens")} ${int_of(v, "seed")} ${int_of(v, "top_k")}") == "ink2-mini 2048 7 20"
+  expect((v.get("xo_ids") ?? json.Value.Null).encode()) == "true"
+  expect((v.get("system") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"The primer.\",\"cache_control\":{\"type\":\"ephemeral\"}}]"
+  expect((v.get("tools") ?? json.Value.Null).encode()) == "[{\"name\":\"run\",\"description\":\"Runs a command.\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]"
+  let msgs = items(v.get("messages"))
+  expect(msgs.len()) == 5
+  expect(msgs[0].encode()) == "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"The task.\"}]}"
+  // a call with no text is one tool_use block; its result is a user turn
+  expect(msgs[1].encode()) == "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read_file\",\"input\":{\"path\":\"scores.xo\"}}]}"
+  expect(msgs[2].encode()) == "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call_1\",\"content\":\"fn total() {}\"}]}"
+  expect(msgs[3].encode()) == "{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Now the tests.\"},{\"type\":\"tool_use\",\"id\":\"call_2\",\"name\":\"read_file\",\"input\":{\"path\":\"scores_test.xo\"}}]}"
+  // the last block of the conversation carries the mark: every branch of the step shares all of it
+  expect(msgs[4].encode()) == "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call_2\",\"content\":\"test \\\"t\\\" {}\",\"cache_control\":{\"type\":\"ephemeral\"}}]}"
+  // step 1's conversation ends with the task: the mark is on it
+  let first = pv(to_messages(pv("{\"tools\":[],\"messages\":[{\"role\":\"system\",\"content\":\"P\"},{\"role\":\"user\",\"content\":\"T\"}]}"), "m", card()))
+  expect(items(first.get("messages"))[0].encode()) == "{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"T\",\"cache_control\":{\"type\":\"ephemeral\"}}]}"
+}
+
+test "the conversation as a chat request: a call's arguments as JSON text, no penalties, the card's settings" {
+  let v = pv(to_chat(pv(PROMPT), "qwen", card()))
+  expect("${int_of(v, "seed")} ${int_of(v, "top_k")} ${int_of(v, "max_tokens")}") == "7 20 2048"
+  expect("${(v.get("presence_penalty") ?? json.Value.Null).encode()} ${(v.get("repeat_penalty") ?? json.Value.Null).encode()} ${(v.get("stream") ?? json.Value.Null).encode()}") == "0 1 false"
+  let msgs = items(v.get("messages"))
+  expect(msgs.len()) == 6
+  expect(msgs[0].encode()) == "{\"role\":\"system\",\"content\":\"The primer.\"}"
+  expect(msgs[2].encode()) == "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"scores.xo\\\"}\"}}]}"
+  expect(field(msgs[3], "tool_call_id")) == "call_1"
+  expect(items(v.get("tools")).len()) == 1
+}
+
+test "a messages answer: the text, the first call, the ids, a cut" {
+  let a = from_messages("{\"type\":\"message\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"check it\"},{\"type\":\"text\",\"text\":\"Running.\"},{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"run\",\"input\":{\"command\":\"check\"}},{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"run\",\"input\":{\"command\":\"test\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":900,\"cache_creation_input_tokens\":30,\"output_tokens\":40},\"xo_reply_ids\":[5,6,7],\"xo_prompt_tokens\":942,\"xo_finish\":\"stop\"}") ?? e => Answer{reply: e, thinking: "", calls: -1, stop: "", read: 0, held: 0, out: 0}
+  expect(a.reply) == "{\"text\":\"Running.\",\"tool\":\"run\",\"args\":{\"command\":\"check\"}}"
+  expect("${a.thinking}|${a.calls}|${a.stop}|${a.read}|${a.held}|${a.out}|${a.prompt_tokens}|${a.ids}|${a.cut}") == "check it|2|tool_use|42|900|40|942|[5, 6, 7]|false"
+  let cut = from_messages("{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"I was going to\"}],\"stop_reason\":\"max_tokens\",\"usage\":{}}") ?? e => Answer{reply: e, thinking: "", calls: -1, stop: "", read: 0, held: 0, out: 0}
+  expect("${cut.reply} ${cut.cut} ${cut.ids.len()} ${cut.prompt_tokens}") == "{\"text\":\"I was going to\",\"tool\":null,\"args\":{}} true 0 -1"
+  expect(from_messages("{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"no\"}}")) == Err("the server: no")
+  expect(from_messages("<html>") is Err(_)) == true
+}
+
+test "a chat answer: the content, the call's arguments read from their text, length as a cut" {
+  let a = from_chat("{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"hm\",\"tool_calls\":[{\"id\":\"c\",\"type\":\"function\",\"function\":{\"name\":\"edit_file\",\"arguments\":\"{\\\"path\\\":\\\"scores.xo\\\",\\\"old_text\\\":\\\"a\\\",\\\"new_text\\\":\\\"b\\\"}\"}}]}}],\"usage\":{\"prompt_tokens\":800,\"completion_tokens\":25,\"prompt_tokens_details\":{\"cached_tokens\":790}}}") ?? e => Answer{reply: e, thinking: "", calls: -1, stop: "", read: 0, held: 0, out: 0}
+  expect(a.reply) == "{\"text\":\"\",\"tool\":\"edit_file\",\"args\":{\"path\":\"scores.xo\",\"old_text\":\"a\",\"new_text\":\"b\"}}"
+  expect("${a.thinking}|${a.calls}|${a.stop}|${a.read}|${a.held}|${a.out}|${a.prompt_tokens}|${a.cut}") == "hm|1|tool_calls|10|790|25|800|false"
+  let cut = from_chat("{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":\"so\"}}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2048}}") ?? e => Answer{reply: e, thinking: "", calls: -1, stop: "", read: 0, held: 0, out: 0}
+  expect("${cut.reply} ${cut.cut} ${cut.read}") == "{\"text\":\"so\",\"tool\":null,\"args\":{}} true 5"
+  expect(from_chat("{\"error\":{\"message\":\"loading model\"}}")) == Err("the server: loading model")
+  expect(from_chat("{\"choices\":[]}")) == Err("the answer has no choices")
+}
+
+test "a run: every step and seed is one branch; passes, failures, cuts and the unjudged are counted apart" {
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  let clock: Mutex[Float] = Mutex.new(100.0)
+  // a scripted server: seed 1 does the right thing, 2 the wrong tool, 3 is cut, 4 does not answer
+  let post = fn(body: Str) -> Str ! Str {
+    let seed = int_of(pv(body), "seed")
+    clock.with(fn(var t) {
+      t = t + 1.5
+    })
+    if seed == 4 {
+      return Err("connection refused")
+    }
+    if seed == 3 {
+      return Ok("{\"type\":\"message\",\"content\":[{\"type\":\"text\",\"text\":\"I think that\"}],\"stop_reason\":\"max_tokens\",\"usage\":{\"output_tokens\":2048}}")
+    }
+    let tool = if seed == 1 { "run" } else { "read_file" }
+    Ok("{\"type\":\"message\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"${tool}\",\"input\":{}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":3,\"cache_read_input_tokens\":50,\"output_tokens\":9},\"xo_reply_ids\":[1,2],\"xo_prompt_tokens\":53}")
+  }
+  // a scripted sandbox: a step passes on the tool `run`
+  let check = fn(step: Int, reply: Str) -> (Bool, Str) ! Str {
+    let tool = field(pv(reply), "tool")
+    Ok((tool == "run", if tool == "run" { "" } else { "tool ${tool}; step ${step} asks for run" }))
+  }
+  let all = run_all("messages", "m", [3, 5], [1, 2, 3, 4], card(), fn(step: Int) -> Str ! Str { Ok(PROMPT) }, post, check, fn() -> Float { clock.with_read(fn(t) { t }) }, fn(b: Branch) {
+    seen.with(fn(var l) {
+      l.push("${b.step}/${b.seed}")
+    })
+  }) ?? e => {
+    expect(e) == ""
+    return
+  }
+  expect(seen.with_read(fn(l) { l })) == ["3/1", "3/2", "3/3", "3/4", "5/1", "5/2", "5/3", "5/4"]
+  expect(table(all)) == "| step | branches | passed | failed | cut at max_tokens | not judged |\n|---|---|---|---|---|---|\n| 3 | 4 | 1 | 1 | 1 | 1 |\n| 5 | 4 | 1 | 1 | 1 | 1 |\n"
+  expect("${all[0].pass} ${all[0].seconds} ${all[1].why} ${all[2].ans.cut} ${all[3].err}") == "true 1.5 tool read_file; step 3 asks for run true the request: connection refused"
+  // a line: the branch, the settings, the labels
+  let l = pv(line(all[0], Sampling{seed: 1, temperature: 1.0, top_p: 0.95, top_k: 20, max_tokens: 2048}, [("engine", "abc123"), ("XO_INK_GROUP", "8")]))
+  expect("${int_of(l, "step")} ${int_of(l, "seed")} ${(l.get("pass") ?? json.Value.Null).encode()} ${(l.get("cut") ?? json.Value.Null).encode()} ${field(l, "stop")} ${int_of(l, "prompt_tokens")} ${int_of(l, "read_tokens")} ${int_of(l, "held_tokens")} ${int_of(l, "reply_tokens")}") == "3 1 true false tool_use 53 3 50 9"
+  expect("${(l.get("reply_ids") ?? json.Value.Null).encode()} ${(l.get("reply") ?? json.Value.Null).encode()} ${field(l, "engine")} ${field(l, "XO_INK_GROUP")} ${int_of(l, "top_k")}") == "[1,2] {\"text\":\"\",\"tool\":\"run\",\"args\":{}} abc123 8 20"
+}
+
+test "a conversation that cannot be had ends the run with the step named" {
+  let r = run_all("chat", "m", [2], [1], card(), fn(step: Int) -> Str ! Str { Err("xomstep prompt 2: exit 1") }, fn(body: Str) -> Str ! Str { Ok("") }, fn(step: Int, reply: Str) -> (Bool, Str) ! Str { Ok((true, "")) }, fn() -> Float { 0.0 }, fn(b: Branch) {})
+  match r {
+    Ok(_) => expect("ran") == "stopped"
+    Err(e) => expect(e) == "the conversation before step 2: xomstep prompt 2: exit 1"
+  }
+}
+
+test "steps and seeds: a range, a list, one" {
+  expect(numbers("1-8")) == [1, 2, 3, 4, 5, 6, 7, 8]
+  expect(numbers("1,3, 5")) == [1, 3, 5]
+  expect(numbers("4")) == [4]
+  expect(numbers("2-4,8")) == [2, 3, 4, 8]
+  expect(numbers("8-1")) == []
+  expect(numbers("all")) == []
+  expect(numbers("")) == []
+}

@@ -1,0 +1,271 @@
+// The multi-step task's conversations as two servers take them (task
+// #1015): xomstep's prompt (OpenAI's shapes, a call's arguments an
+// object) as a request to Anthropic's messages endpoint (chat's
+// serve.xo, Inkling) and to OpenAI's chat completions (llama.cpp's
+// server with --jinja, Qwen), and each one's answer as the reply
+// xomstep checks: {"text", "tool", "args"}.
+use std/json
+
+// How a branch is sampled: the settings a model's card recommends, and
+// the seed that makes the branch one that can be run again.
+struct Sampling {
+  seed: Int
+  temperature: Float
+  top_p: Float
+  // 0: not sent
+  top_k: Int
+  max_tokens: Int
+}
+
+fn jstr(s: Str) -> json.Value {
+  json.Value.Str(s: s)
+}
+
+fn jobj(fields: List[(Str, json.Value)]) -> json.Value {
+  json.Value.Object(fields: fields)
+}
+
+fn field(v: json.Value, key: Str) -> Str {
+  match v.get(key) {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+fn items(v: json.Value?) -> List[json.Value] {
+  match v {
+    Some(json.Value.List(xs)) => xs
+    _ => []
+  }
+}
+
+// The first tool call of an OpenAI assistant message: (id, name, the
+// arguments as an object), or None.
+fn first_call(m: json.Value) -> (Str, Str, json.Value)? {
+  let calls = items(m.get("tool_calls"))
+  if calls.is_empty() {
+    return None
+  }
+  let c = calls[0]
+  let f = c.get("function") ?? json.Value.Null
+  let args = match f.get("arguments") {
+    Some(json.Value.Str(raw)) => json.parse_value(raw) ?? _ => jobj([])
+    Some(a) => a
+    None => jobj([])
+  }
+  Some((field(c, "id"), field(f, "name"), args))
+}
+
+// xomstep's prompt as the body of POST /v1/messages. The system turn
+// and the last message carry a cache_control mark: the conversation up
+// to the step is the same for every branch, and a server that keeps a
+// state at a mark reads it once.
+fn to_messages(prompt: json.Value, model: Str, s: Sampling) -> Str {
+  let mark = ("cache_control", jobj([("type", jstr("ephemeral"))]))
+  var system: List[json.Value] = []
+  var msgs: List[json.Value] = []
+  let all = items(prompt.get("messages"))
+  for (i, m) in all.indexed() {
+    let role = field(m, "role")
+    let last = i == all.len() - 1
+    let text = field(m, "content")
+    if role == "system" {
+      system.push(jobj([("type", jstr("text")), ("text", jstr(text)), mark]))
+      continue
+    }
+    var blocks: List[json.Value] = []
+    if role == "tool" {
+      var b = [("type", jstr("tool_result")), ("tool_use_id", jstr(field(m, "tool_call_id"))), ("content", jstr(text))]
+      if last {
+        b.push(mark)
+      }
+      blocks.push(jobj(b))
+      msgs.push(jobj([("role", jstr("user")), ("content", json.Value.List(items: blocks))]))
+      continue
+    }
+    let call = if role == "assistant" { first_call(m) } else { None }
+    if text != "" || call == None {
+      var b = [("type", jstr("text")), ("text", jstr(text))]
+      if last && call == None {
+        b.push(mark)
+      }
+      blocks.push(jobj(b))
+    }
+    match call {
+      Some((id, name, args)) => {
+        var b = [("type", jstr("tool_use")), ("id", jstr(id)), ("name", jstr(name)), ("input", args)]
+        if last {
+          b.push(mark)
+        }
+        blocks.push(jobj(b))
+      }
+      None => {}
+    }
+    msgs.push(jobj([("role", jstr(role)), ("content", json.Value.List(items: blocks))]))
+  }
+  var tools: List[json.Value] = []
+  for t in items(prompt.get("tools")) {
+    let f = t.get("function") ?? t
+    tools.push(jobj([("name", jstr(field(f, "name"))), ("description", jstr(field(f, "description"))), ("input_schema", f.get("parameters") ?? jobj([]))]))
+  }
+  var body = [
+    ("model", jstr(model)),
+    ("max_tokens", json.Value.Int(n: s.max_tokens)),
+    ("temperature", json.Value.Num(n: s.temperature)),
+    ("top_p", json.Value.Num(n: s.top_p)),
+    ("seed", json.Value.Int(n: s.seed)),
+    // (chat's serve.xo: the reply's token ids and the prompt's count too)
+    ("xo_ids", json.Value.Bool(b: true)),
+    ("system", json.Value.List(items: system)),
+    ("tools", json.Value.List(items: tools)),
+    ("messages", json.Value.List(items: msgs)),
+  ]
+  if s.top_k > 0 {
+    body.push(("top_k", json.Value.Int(n: s.top_k)))
+  }
+  jobj(body).encode()
+}
+
+// xomstep's prompt as the body of POST /v1/chat/completions: the
+// messages as they are, a call's arguments as the JSON text that API
+// asks for.
+fn to_chat(prompt: json.Value, model: Str, s: Sampling) -> Str {
+  var msgs: List[json.Value] = []
+  for m in items(prompt.get("messages")) {
+    let calls = items(m.get("tool_calls"))
+    if calls.is_empty() {
+      msgs.push(m)
+      continue
+    }
+    var out: List[json.Value] = []
+    for c in calls {
+      let f = c.get("function") ?? json.Value.Null
+      let args = match f.get("arguments") {
+        Some(json.Value.Str(raw)) => raw
+        Some(a) => a.encode()
+        None => "{}"
+      }
+      out.push(jobj([("id", jstr(field(c, "id"))), ("type", jstr("function")), ("function", jobj([("name", jstr(field(f, "name"))), ("arguments", jstr(args))]))]))
+    }
+    msgs.push(jobj([("role", jstr("assistant")), ("content", jstr(field(m, "content"))), ("tool_calls", json.Value.List(items: out))]))
+  }
+  var body = [
+    ("model", jstr(model)),
+    ("max_tokens", json.Value.Int(n: s.max_tokens)),
+    ("temperature", json.Value.Num(n: s.temperature)),
+    ("top_p", json.Value.Num(n: s.top_p)),
+    ("seed", json.Value.Int(n: s.seed)),
+    // (said, not left to the server's defaults: no penalty of either kind)
+    ("presence_penalty", json.Value.Num(n: 0.0)),
+    ("repeat_penalty", json.Value.Num(n: 1.0)),
+    ("stream", json.Value.Bool(b: false)),
+    ("tools", prompt.get("tools") ?? json.Value.List(items: [])),
+    ("messages", json.Value.List(items: msgs)),
+  ]
+  if s.top_k > 0 {
+    body.push(("top_k", json.Value.Int(n: s.top_k)))
+  }
+  jobj(body).encode()
+}
+
+// What a branch gave: the reply xomstep checks, and what the server
+// said about it for the record.
+struct Answer {
+  // {"text": ..., "tool": NAME or null, "args": {...}}
+  reply: Str
+  // the model's thinking, where the server gives it
+  thinking: Str
+  // tool calls in the reply (a step asks for one; the first is checked)
+  calls: Int
+  // why the reply ended, as the server names it
+  stop: Str
+  // tokens of the prompt read for this branch, held by the server from
+  // an earlier one, and generated (-1 where the server does not say)
+  read: Int
+  held: Int
+  out: Int
+  // the prompt's token count and the reply's token ids, where the
+  // server gives them (chat's serve.xo with "xo_ids"); -1 and none else
+  prompt_tokens: Int = -1
+  ids: List[Int] = []
+  // the reply ended at max_tokens, not by the model: counted apart from
+  // a failed step
+  cut: Bool = false
+}
+
+fn reply_json(text: Str, tool: Str, args: json.Value) -> Str {
+  jobj([("text", jstr(text)), ("tool", if tool == "" { json.Value.Null } else { jstr(tool) }), ("args", args)]).encode()
+}
+
+fn int_of(v: json.Value, key: Str) -> Int {
+  match v.get(key) {
+    Some(json.Value.Int(n)) => n
+    Some(json.Value.Num(x)) => Int(x)
+    _ => -1
+  }
+}
+
+// The answer of POST /v1/messages (not streamed) as an Answer.
+fn from_messages(body: Str) -> Answer ! Str {
+  let v = json.parse_value(body) ?? e => return Err("the answer is not JSON: ${e}")
+  if field(v, "type") == "error" {
+    return Err("the server: ${field(v.get("error") ?? json.Value.Null, "message")}")
+  }
+  var text = StrBuilder.new()
+  var thinking = StrBuilder.new()
+  var tool = ""
+  var args = jobj([])
+  var calls = 0
+  for b in items(v.get("content")) {
+    let kind = field(b, "type")
+    if kind == "text" {
+      text.write(field(b, "text"))
+    } else if kind == "thinking" {
+      thinking.write(field(b, "thinking"))
+    } else if kind == "tool_use" {
+      if calls == 0 {
+        tool = field(b, "name")
+        args = b.get("input") ?? jobj([])
+      }
+      calls = calls + 1
+    }
+  }
+  let u = v.get("usage") ?? json.Value.Null
+  var ids: List[Int] = []
+  for x in items(v.get("xo_reply_ids")) {
+    match x {
+      json.Value.Int(n) => ids.push(n)
+      _ => {}
+    }
+  }
+  let stop = field(v, "stop_reason")
+  Ok(Answer{reply: reply_json(text.freeze(), tool, args), thinking: thinking.freeze(), calls: calls, stop: stop, read: int_of(u, "input_tokens") + (if int_of(u, "cache_creation_input_tokens") > 0 { int_of(u, "cache_creation_input_tokens") } else { 0 }), held: int_of(u, "cache_read_input_tokens"), out: int_of(u, "output_tokens"), prompt_tokens: int_of(v, "xo_prompt_tokens"), ids: ids, cut: stop == "max_tokens" || field(v, "xo_finish") == "length"})
+}
+
+// The answer of POST /v1/chat/completions as an Answer.
+fn from_chat(body: Str) -> Answer ! Str {
+  let v = json.parse_value(body) ?? e => return Err("the answer is not JSON: ${e}")
+  match v.get("error") {
+    Some(e) => return Err("the server: ${field(e, "message")}")
+    None => {}
+  }
+  let choices = items(v.get("choices"))
+  if choices.is_empty() {
+    return Err("the answer has no choices")
+  }
+  let m = choices[0].get("message") ?? json.Value.Null
+  var tool = ""
+  var args = jobj([])
+  match first_call(m) {
+    Some((_id, name, a)) => {
+      tool = name
+      args = a
+    }
+    None => {}
+  }
+  let u = v.get("usage") ?? json.Value.Null
+  let held = int_of(u.get("prompt_tokens_details") ?? json.Value.Null, "cached_tokens")
+  let prompt_tokens = int_of(u, "prompt_tokens")
+  let stop = field(choices[0], "finish_reason")
+  Ok(Answer{reply: reply_json(field(m, "content"), tool, args), thinking: field(m, "reasoning_content"), calls: items(m.get("tool_calls")).len(), stop: stop, read: if held > 0 && prompt_tokens >= held { prompt_tokens - held } else { prompt_tokens }, held: held, out: int_of(u, "completion_tokens"), prompt_tokens: prompt_tokens, cut: stop == "length"})
+}

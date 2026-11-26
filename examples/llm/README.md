@@ -363,8 +363,11 @@ runs through the endpoint with replies known beforehand (`chat/api_test.xo` play
 
 What the endpoint takes: `stream`, system text or blocks, text, `tool_use`, `tool_result` and `thinking` blocks,
 `tools`, `max_tokens` (cut to `XO_CHAT_MAX_REPLY`, 1,024 unless set: Claude Code asks for 32,000),
-`temperature`, `top_p`, `cache_control`, and `stop_sequences` for a format read while it is written (Inkling's:
+`temperature`, `top_p`, `seed`, `cache_control`, and `stop_sequences` for a format read while it is written (Inkling's:
 the reply ends before the stop, none of its start shows, `stop_reason` is `stop_sequence`). What it refuses: image and document blocks (400, naming the type; a
-reply about a picture the model never saw would be made up). `tool_choice` none leaves the tools out of the
+reply about a picture the model never saw would be made up). One member that is not Anthropic's: a request with
+`"xo_ids": true` gets `xo_reply_ids` (the reply's token ids, from an engine in the server's process),
+`xo_prompt_tokens` and `xo_finish` in its answer, for a harness that records what it sampled
+(bench/xo-multistep's runner). `tool_choice` none leaves the tools out of the
 prompt; a forced tool is not forced (the model decides). Not there yet: `stop_sequences` for the formats read at
 the end.

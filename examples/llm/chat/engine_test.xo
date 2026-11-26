@@ -274,3 +274,26 @@ test "a long prompt is read a piece at a time, a mark ending a piece early" {
   expect(log[0..want.len()]) == want
   expect(g.kept_tokens) == at
 }
+
+test "a request that asks for them gets the reply's token ids and the prompt's count" {
+  let tk = test_tokenizer()
+  let raw = "<|message_model|><|content_text|>amber<|end_message|>"
+  let m = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw)}
+  let b = EngineBackend{m: m, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  let body = "{\"model\":\"m\",\"max_tokens\":100,\"temperature\":0.7,\"seed\":3,XO\"messages\":[{\"role\":\"user\",\"content\":\"What is rule 1?\"}]}"
+  let ask = ask_of(body.replace("XO", "\"xo_ids\":true,"))
+  expect(ask.want_ids) == true
+  let (g, out) = answer(b, ask, "1")
+  expect(g.err) == ""
+  let v = parsed(out)
+  var want: List[Str] = []
+  for id in tk.encode(raw) {
+    want.push("${id}")
+  }
+  expect((v.get("xo_reply_ids") ?? json.Value.Null).encode()) == "[${want.join(",")}]"
+  expect(int_field(v, "xo_prompt_tokens")) == tk.encode(ask_prompt(b, ask)).len()
+  expect(str_field(v, "xo_finish")) == "stop"
+  // not asked: Anthropic's members only
+  let (_g2, plain) = answer(b, ask_of(body.replace("XO", "")), "2")
+  expect(plain.contains("xo_")) == false
+}

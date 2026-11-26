@@ -1,0 +1,113 @@
+// xomrun: the multi-step Xo task's branches against a served model
+// (task #1015).
+//
+//   xomrun KIND URL MODEL OUT.jsonl [steps=1-8] [seeds=1-10]
+//          [temperature=1.0] [top_p=1.0] [top_k=0] [max_tokens=2048]
+//          [label.NAME=VALUE ...]
+//
+// KIND is `messages` (Anthropic's POST /v1/messages: chat's serve.xo,
+// Inkling) or `chat` (OpenAI's POST /v1/chat/completions: llama.cpp's
+// server started with --jinja, Qwen); URL the server (http://HOST:PORT).
+// For each step the conversation before it (xomstep prompt) is sent once
+// a seed, the reply is checked in a fresh sandbox (xomstep fresh, then
+// check), and one JSON line a branch is appended to OUT: the step, the
+// seed, pass, cut (the reply ended at max_tokens), why, the reply and
+// its token ids where the server gives them, the token counts, the
+// seconds, the sampling settings, and every label.NAME given (the
+// engine's commit and settings: the same on every line of a run). The
+// table of the run is printed at the end.
+//
+// The environment names the sandbox side: XOMSTEP (the built xomstep),
+// XOMSTEP_XO (the xo it runs, an absolute path) and XOMRUN_BOX (the
+// sandbox directory, kept from branch to branch so only its first build
+// is cold).
+use std/http
+use std/json
+
+fn fail(os: Os, msg: Str) -> Never {
+  os.stdio.eprintln("xomrun: ${msg}")
+  os.proc.exit(1)
+}
+
+fn usage(os: Os) -> Never {
+  os.stdio.eprintln("usage: xomrun messages|chat URL MODEL OUT.jsonl [steps=1-8] [seeds=1-10] [temperature=1.0] [top_p=1.0] [top_k=0] [max_tokens=2048] [label.NAME=VALUE ...]")
+  os.proc.exit(2)
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  if args.len() < 4 || !(args[0] is "messages" | "chat") {
+    usage(os)
+  }
+  let kind = args[0]
+  let url = args[1].trim_suffix("/")
+  let model = args[2]
+  let out = args[3]
+  var steps = numbers("1-8")
+  var seeds = numbers("1-10")
+  var base = Sampling{seed: 0, temperature: 1.0, top_p: 1.0, top_k: 0, max_tokens: 2048}
+  var labels: List[(Str, Str)] = [("kind", kind), ("model", model)]
+  for a in args[4..args.len()] {
+    let eq = a.find("=") ?? usage(os)
+    let k = a[0..eq]
+    let v = a[eq + 1..a.len()]
+    if k == "steps" {
+      steps = numbers(v)
+    } else if k == "seeds" {
+      seeds = numbers(v)
+    } else if k == "temperature" {
+      base.temperature = Float.parse(v) ?? usage(os)
+    } else if k == "top_p" {
+      base.top_p = Float.parse(v) ?? usage(os)
+    } else if k == "top_k" {
+      base.top_k = Int.parse(v) ?? usage(os)
+    } else if k == "max_tokens" {
+      base.max_tokens = Int.parse(v) ?? usage(os)
+    } else if k.starts_with("label.") && k.len() > 6 {
+      labels.push((k[6..k.len()], v))
+    } else {
+      usage(os)
+    }
+  }
+  if steps.is_empty() || seeds.is_empty() {
+    usage(os)
+  }
+  let xomstep = os.env.get("XOMSTEP") ?? ""
+  let box = os.env.get("XOMRUN_BOX") ?? ""
+  if !xomstep.starts_with("/") || !box.starts_with("/") || !(os.env.get("XOMSTEP_XO") ?? "").starts_with("/") {
+    fail(os, "XOMSTEP, XOMSTEP_XO and XOMRUN_BOX must be absolute paths")
+  }
+  let client = http.client(os.net, timeout: 3600s)
+  let path = if kind == "chat" { "/v1/chat/completions" } else { "/v1/messages" }
+  let step_cmd = fn(what: Str, step: Int, stdin: Str) -> Str ! Str {
+    let o = os.proc.cmd(xomstep, [what, "${step}", box]).stdin(stdin.bytes()).output() ?? e => return Err("${xomstep} ${what}: ${e}")
+    if o.code != 0 {
+      return Err("${xomstep} ${what} ${step}: exit ${o.code}: ${o.stderr.to_str_lossy().trim()}")
+    }
+    Ok(o.stdout.to_str_lossy())
+  }
+  let f = os.fs.open_append(out) ?? e => fail(os, "${out}: ${e}")
+  let all = run_all(kind, model, steps, seeds, base, fn(step: Int) -> Str ! Str { step_cmd("prompt", step, "") }, fn(body: Str) -> Str ! Str {
+    let resp = client.send(http.new_request("POST", url + path, headers: {"Content-Type": "application/json"}, body: body.bytes())) ?? e => return Err("${e}")
+    if resp.status != 200 && resp.status != 400 && resp.status != 500 {
+      return Err("status ${resp.status}")
+    }
+    Ok(resp.body.to_str_lossy())
+  }, fn(step: Int, reply: Str) -> (Bool, Str) ! Str {
+    let _f = step_cmd("fresh", step, "")?
+    let v = json.parse_value(step_cmd("check", step, reply)?) ?? e => return Err("xomstep check's answer: ${e}")
+    let pass = match v.get("pass") {
+      Some(json.Value.Bool(b)) => b
+      _ => return Err("xomstep check's answer has no pass")
+    }
+    Ok((pass, field(v, "why")))
+  }, fn() -> Float { Float(os.clock.now().unix_millis()) / 1000.0 }, fn(b: Branch) {
+    let s = Sampling{seed: b.seed, temperature: base.temperature, top_p: base.top_p, top_k: base.top_k, max_tokens: base.max_tokens}
+    match f.write((line(b, s, labels) + "\n").bytes()) {
+      Ok(_) => {}
+      Err(e) => fail(os, "${out}: ${e} (the branch of step ${b.step}, seed ${b.seed} is not recorded: stopping)")
+    }
+    os.stdio.println("step ${b.step} seed ${b.seed}: ${if b.err != "" { "NOT JUDGED: ${b.err}" } else if b.pass { "pass" } else if b.ans.cut { "cut at max_tokens" } else { "fail: ${b.why}" }} (${Float(Int(b.seconds * 100.0)) / 100.0} s, ${b.ans.read} read, ${b.ans.held} held, ${b.ans.out} generated)")
+  }) ?? e => fail(os, e)
+  os.stdio.println(table(all))
+}

@@ -169,6 +169,9 @@ struct Gen {
   // Whether emit was called (some text went out as it was made).
   emitted: Bool
   err: Str
+  // the reply's token ids, where the backend has them (an engine in
+  // this process); a request that asks with "xo_ids": true gets them
+  ids: List[Int] = []
 }
 
 // What the model has already read for one conversation: the ids, and
@@ -1077,7 +1080,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   if text.contains("<|channel>") {
     text = strip_thinking(text)
   }
-  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, kept_tokens: if kept_to > p { kept_to - p } else { 0 }, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
+  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, kept_tokens: if kept_to > p { kept_to - p } else { 0 }, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err, ids: out}
 }
 
 fn api_error(status: Int, msg: Str) -> http.Response {
@@ -1141,6 +1144,10 @@ struct Ask {
   marks: List[Int]
   // stop_sequences: the reply ends before the first of these in its text
   stops: List[Str]
+  // "xo_ids": true (not Anthropic's): the answer also carries the reply's
+  // token ids and the prompt's token count, for a harness that records
+  // branches (bench/xo-multistep)
+  want_ids: Bool = false
 }
 
 // Whether a block (or a tool) carries a cache_control mark.
@@ -1310,7 +1317,10 @@ fn parse_ask(body: Bytes, cap: Int) -> Ask ! Str {
     Some(json.Value.Bool(b)) => b
     _ => false
   }
-  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > cap { cap } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks, stops: stops})
+  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > cap { cap } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks, stops: stops, want_ids: match v.get("xo_ids") {
+    Some(json.Value.Bool(b)) => b
+    _ => false
+  }})
 }
 
 fn anthropic_error(status: Int, msg: Str) -> http.Response {

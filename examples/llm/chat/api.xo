@@ -547,7 +547,15 @@ fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.writ
   }
   let (v, hit) = view_cut(format_view(format, g.text, true), stops, true)
   g.how = g.how + calls_note(v)
-  (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},${stop_members(g, v, hit)},\"usage\":${gen_usage(g)}}")
+  var extra = ""
+  if ask.want_ids {
+    var ids: List[Str] = []
+    for id1 in g.ids {
+      ids.push("${id1}")
+    }
+    extra = ",\"xo_reply_ids\":[${ids.join(",")}],\"xo_prompt_tokens\":${g.prompt_tokens},\"xo_finish\":${json.encode_str(g.finish)}"
+  }
+  (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},${stop_members(g, v, hit)},\"usage\":${gen_usage(g)}${extra}}")
 }
 
 // A request answered as a stream: each event's text goes to send as it
