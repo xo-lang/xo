@@ -316,3 +316,12 @@ it is written (`ink_view`): the stream carries a `thinking` block, the text and 
 block as soon as its message ends, and no marker of the format shows however the reply is cut. A request's
 thinking blocks go back into the conversation for a format that keeps them. The other formats stream their text
 and give their calls at the end, as before.
+
+`metal serve DIR` on an Inkling 2 Mini directory serves it (`metal/inklm.xo`, one conversation, `XO_INK_POS`
+positions, 8,192 unless set). The engine reads a prompt a token a batch, about 20 ms a token, so a harness's long
+system prompt takes over a minute the first time; what makes the next request fast is the state kept one token
+before each prompt's end (`XO_INK_KEEPS` of them, 4, about 340 MB each past 1,024 positions): a cut back is
+exact only at a kept state, and the next request, which is that prompt and more, goes back to it and reads only
+what is new. A request's `cache_control` marks are parsed and reach the backend as offsets in the prompt
+(`mark_offsets`), with `cache_creation_input_tokens` and `cache_read_input_tokens` in the usage; the engine
+backend does not keep states at them yet.

@@ -444,3 +444,40 @@ test "ink_rand: numbers in [0, 1), the same for the same seed, spread over the r
   let (_s3, again) = ink_rand(7)
   expect(again) == first
 }
+
+test "a cut goes back to the kept state with the most positions at or under it" {
+  let keeps = [(0, 0), (900, 3), (40, 1), (2100, 4)]
+  expect(ink_keep_for(keeps, 2100)) == 3
+  expect(ink_keep_for(keeps, 2099)) == 1
+  expect(ink_keep_for(keeps, 900)) == 1
+  expect(ink_keep_for(keeps, 899)) == 2
+  expect(ink_keep_for(keeps, 39)) == 0
+  expect(ink_keep_for([(0, 7)], 5000)) == 0
+}
+
+test "kept states past a cut are given up, the empty one never" {
+  let keeps = [(0, 0), (900, 3), (40, 1), (2100, 4)]
+  expect(ink_keeps_cut(keeps, 900)) == ([(0, 0), (900, 3), (40, 1)], [4])
+  expect(ink_keeps_cut(keeps, 0)) == ([(0, 0)], [3, 1, 4])
+  expect(ink_keeps_cut(keeps, 9000)) == (keeps, [])
+}
+
+test "room for one more kept state: the oldest after the empty one go" {
+  let keeps = [(0, 0), (900, 3), (40, 1), (2100, 4)]
+  expect(ink_keeps_room(keeps, 4)) == (keeps, [])
+  expect(ink_keeps_room(keeps, 3)) == ([(0, 0), (40, 1), (2100, 4)], [3])
+  expect(ink_keeps_room(keeps, 1)) == ([(0, 0)], [3, 1, 4])
+  expect(ink_keeps_room([(0, 0)], 1)) == ([(0, 0)], [])
+}
+
+test "the same prompt again, or that prompt and more, reads none of it again" {
+  // a prompt of 162 tokens was read: the empty state and the one kept for it
+  let keeps = [(0, 0), (ink_keep_point(162), 1)]
+  // the server holds all 162 and reads the last again: its cut is to 161
+  expect(ink_cut_reads(keeps, 161)) == 0
+  // the next turn shares the prompt and 40 tokens of the reply: only the reply's are read again
+  expect(ink_cut_reads(keeps, 202)) == 41
+  // a prompt that leaves this one earlier starts from the empty state
+  expect(ink_cut_reads(keeps, 100)) == 100
+  expect(ink_keep_point(0)) == 0
+}

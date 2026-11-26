@@ -12,12 +12,16 @@ use std/sse
 // answering false ends it) and whole in Gen.text. For the formats that
 // are read while they are written ("ink") the pieces are the raw text;
 // for the others they are the text to show, the format's markers
-// already held back.
+// already held back. marks: the byte offsets in prompt where the
+// request's cache_control marks fall (mark_offsets), in order: the
+// prompt up to each will be asked again, and a backend that can keeps
+// its state there (Gen.kept_tokens says how many positions it newly
+// kept, Gen.cached_tokens how many it did not read again).
 pub interface Backend {
   fn id(self) -> Str
   fn format(self) -> Str
   fn count(self, prompt: Str) -> Int
-  fn generate(self, prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync)
+  fn generate(self, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync)
 }
 
 // A model in this process (serve.xo's generate over an Engine).
@@ -56,7 +60,9 @@ fn (b: EngineBackend) count(prompt: Str) -> Int {
   b.tk.encode(prompt).len()
 }
 
-fn (b: EngineBackend) generate(prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+// (the marks are not used yet: the engine's own reuse, the longest
+// start a kept conversation shares with the prompt, answers)
+fn (b: EngineBackend) generate(prompt: Str, _marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
   generate(b.m, b.tk, b.sh, b.clock, prompt, max_tokens, pick, fn(piece, _first) { emit(piece) })
 }
 
@@ -70,10 +76,15 @@ struct FakeBackend {
   raw: Str
   finish: Str
   asked: Mutex[List[Str]]
+  // the marks of each prompt asked, and the offsets kept so far: a
+  // prompt is "read" from the longest kept offset it shares a start
+  // with (by the text before it)
+  marks: Mutex[List[List[Int]]]
+  kept: Mutex[List[Str]]
 }
 
 fn fake_backend(kind: Str, pieces: List[Str]) -> FakeBackend {
-  FakeBackend{kind: kind, pieces: pieces, raw: "", finish: "stop", asked: Mutex.new([])}
+  FakeBackend{kind: kind, pieces: pieces, raw: "", finish: "stop", asked: Mutex.new([]), marks: Mutex.new([]), kept: Mutex.new([])}
 }
 
 fn (b: FakeBackend) id() -> Str {
@@ -88,9 +99,33 @@ fn (b: FakeBackend) count(prompt: Str) -> Int {
   prompt.len()
 }
 
-fn (b: FakeBackend) generate(prompt: Str, max_tokens: Int, _pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses sync {
+fn (b: FakeBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, _pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses sync {
   b.asked.with(fn(var a) {
     a.push(prompt)
+  })
+  b.marks.with(fn(var a) {
+    a.push(marks)
+  })
+  // a byte stands for a position: read from the longest kept start,
+  // and keep the prompt's start at each mark not kept yet
+  let (cached, kept) = b.kept.with(fn(var ks) {
+    var c = 0
+    for k in ks {
+      if prompt.starts_with(k) && k.len() > c {
+        c = k.len()
+      }
+    }
+    var far = c
+    for off in marks {
+      let part = prompt[0..off]
+      if !ks.contains(part) {
+        ks.push(part)
+        if off > far {
+          far = off
+        }
+      }
+    }
+    (c, far - c)
   })
   var text = ""
   var n = 0
@@ -108,7 +143,7 @@ fn (b: FakeBackend) generate(prompt: Str, max_tokens: Int, _pick: Pick, emit: fn
       break
     }
   }
-  Gen{text: if b.raw != "" { b.raw } else { text }, prompt_tokens: prompt.len(), cached_tokens: 0, tokens: n, finish: finish, prefill_us: 0, how: "fake", emitted: emitted, err: ""}
+  Gen{text: if b.raw != "" { b.raw } else { text }, prompt_tokens: prompt.len(), cached_tokens: cached, kept_tokens: kept, tokens: n, finish: finish, prefill_us: 0, how: "fake", emitted: emitted, err: ""}
 }
 
 // ---- formats ----
@@ -288,14 +323,43 @@ fn ask_prompt(b: Backend, ask: Ask) -> Str {
   format_prompt(b.format(), ask.msgs, ask.tools)
 }
 
+// Where a request's cache_control marks fall in its prompt, as byte
+// offsets in order: a mark after n messages is where the prompt of
+// those n alone and the whole prompt stop agreeing (a format may end a
+// prompt with an opening for the reply, which the whole prompt does not
+// have there). A mark that falls nowhere new is left out.
+fn mark_offsets(format: Str, msgs: List[json.Value], tools: List[json.Value], marks: List[Int], prompt: Str) -> List[Int] {
+  var out: List[Int] = []
+  let pb = prompt.bytes()
+  for n in marks {
+    if n < 0 || n > msgs.len() {
+      continue
+    }
+    let part = format_prompt(format, msgs[0..n], tools).bytes()
+    var off = 0
+    while off < part.len() && off < pb.len() && part[off] == pb[off] {
+      off = off + 1
+    }
+    // (not inside a character)
+    while off > 0 && off < pb.len() && Int(pb[off]) >= 128 && Int(pb[off]) < 192 {
+      off = off - 1
+    }
+    if off > 0 && (out.is_empty() || off > out[out.len() - 1]) {
+      out.push(off)
+    }
+  }
+  out
+}
+
 fn gen_usage(g: Gen) -> Str {
-  "{\"input_tokens\":${g.prompt_tokens - g.cached_tokens},\"cache_read_input_tokens\":${g.cached_tokens},\"cache_creation_input_tokens\":0,\"output_tokens\":${g.tokens}}"
+  "{\"input_tokens\":${g.prompt_tokens - g.cached_tokens - g.kept_tokens},\"cache_read_input_tokens\":${g.cached_tokens},\"cache_creation_input_tokens\":${g.kept_tokens},\"output_tokens\":${g.tokens}}"
 }
 
 // A request answered whole: the generation (for the log) and the
 // message's JSON ("" when the generation failed, the reason in g.err).
 fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.write, sync) {
-  let g = b.generate(ask_prompt(b, ask), ask.max_tokens, ask.pick, fn(_piece) { true })
+  let prompt = ask_prompt(b, ask)
+  let g = b.generate(prompt, mark_offsets(b.format(), ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(_piece) { true })
   if g.err != "" {
     return (g, "")
   }
@@ -313,11 +377,12 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
   let live = format_live(format)
   let model = json.encode_str(ask.model)
   if !send(ev("message_start", "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}")) {
-    return Gen{text: "", prompt_tokens: 0, cached_tokens: 0, tokens: 0, finish: "stop", prefill_us: 0, how: "client gone", emitted: false, err: ""}
+    return Gen{text: "", prompt_tokens: 0, cached_tokens: 0, kept_tokens: 0, tokens: 0, finish: "stop", prefill_us: 0, how: "client gone", emitted: false, err: ""}
   }
   let st = Mutex.new((block_stream(id), ""))
   let gone = Mutex.new(false)
-  let g = b.generate(ask_prompt(b, ask), ask.max_tokens, ask.pick, fn(piece) {
+  let prompt = ask_prompt(b, ask)
+  let g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
     let events = st.with(fn(var pair) {
       var (s, raw) = pair
       var out: List[Str] = []

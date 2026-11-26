@@ -155,6 +155,8 @@ struct Gen {
   text: Str
   prompt_tokens: Int
   cached_tokens: Int
+  // positions newly kept at the request's cache_control marks
+  kept_tokens: Int
   tokens: Int
   finish: Str
   prefill_us: Int
@@ -619,7 +621,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   if m.room() > 0 && ids.len() + 1 > m.room() {
     // (it was read up to the limit, 41 s on Gemma 4 26B, and then
     // answered with nothing)
-    return Gen{text: "", prompt_tokens: ids.len(), cached_tokens: 0, tokens: 0, finish: "length", prefill_us: 0, how: "refused", emitted: false, err: "the prompt is ${ids.len()} tokens and the model holds ${m.room()} positions"}
+    return Gen{text: "", prompt_tokens: ids.len(), cached_tokens: 0, kept_tokens: 0, tokens: 0, finish: "length", prefill_us: 0, how: "refused", emitted: false, err: "the prompt is ${ids.len()} tokens and the model holds ${m.room()} positions"}
   }
   // every call into the model happens in the model's turn (taking a
   // conversation may fork or cut one)
@@ -1016,7 +1018,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   if text.contains("<|channel>") {
     text = strip_thinking(text)
   }
-  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
+  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, kept_tokens: 0, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
 }
 
 fn api_error(status: Int, msg: Str) -> http.Response {
@@ -1073,6 +1075,31 @@ struct Ask {
   max_tokens: Int
   stream: Bool
   pick: Pick
+  // cache_control marks: for each, how many of msgs the marked prefix
+  // holds (0: the tools alone), in order, none twice
+  marks: List[Int]
+}
+
+// Whether a block (or a tool) carries a cache_control mark.
+fn marked(b: json.Value) -> Bool {
+  match b.get("cache_control") {
+    Some(json.Value.Object(_f)) => true
+    _ => false
+  }
+}
+
+fn any_marked(v: json.Value?) -> Bool {
+  match v {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        if marked(it) {
+          return true
+        }
+      }
+      false
+    }
+    _ => false
+  }
 }
 
 fn parse_ask(body: Bytes) -> Ask ! Str {
@@ -1101,8 +1128,14 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
     }
     _ => {}
   }
+  var marks: List[Int] = []
   if system != "" {
     msgs.push(jobj([("role", jtext("system")), ("content", jtext(system))]))
+  }
+  // (a mark on a tool or on the system text: the prompt up to the end
+  // of the system turn, which the formats write after the tools)
+  if any_marked(v.get("tools")) || any_marked(v.get("system")) {
+    marks.push(msgs.len())
   }
   match v.get("messages") {
     Some(json.Value.List(items)) => {
@@ -1155,6 +1188,11 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
             msgs.push(jobj([("role", jtext(role)), ("content", jtext(text))]))
           }
         }
+        // (a mark on any block of a message: the prompt up to the end of
+        // the message)
+        if any_marked(it.get("content")) && (marks.is_empty() || marks[marks.len() - 1] != msgs.len()) {
+          marks.push(msgs.len())
+        }
       }
     }
     _ => return Err("messages: expected a list")
@@ -1179,7 +1217,7 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
     Some(json.Value.Bool(b)) => b
     _ => false
   }
-  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > MAX_REPLY { MAX_REPLY } else { max_tokens }, stream: stream, pick: pick_of(v)})
+  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > MAX_REPLY { MAX_REPLY } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks})
 }
 
 fn anthropic_error(status: Int, msg: Str) -> http.Response {

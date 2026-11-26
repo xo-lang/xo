@@ -1,0 +1,318 @@
+// chat.serve's engine over ink.xo (Inkling 2 Mini, task #1006): one
+// conversation. A position's keys and values can be written over, but a
+// cut back to an earlier position is exact only where a state was kept
+// (ink.xo's snap_keep): the windowed layer steps keep a ring of their
+// last positions and every step the three inputs before for its short
+// convolutions. So the engine keeps the conversation's tokens and a
+// state one token before the end of each prompt read (and the empty
+// state from the start); a cut to a position puts the nearest kept state at or before
+// it back and reads the tokens between again.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+// Kept states beside the empty one (XO_INK_KEEPS): each is about 340 MB
+// past 1,024 positions and 66 KB a position more.
+const INK_KEEPS = 4
+
+struct InkRun {
+  m: Ink
+  // the conversation's tokens so far, and whether its place is taken
+  held: List[Int]
+  taken: Bool
+  // kept states, oldest first: (positions, handle); the first is the
+  // empty state and stays
+  keeps: List[(Int, Int)]
+}
+
+struct InkLm {
+  cell: Mutex[InkRun]
+  cap: Int
+  keeps: Int
+}
+
+fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
+  let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 8192
+  var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp })?
+  // (before any token: the state a new conversation starts from)
+  let h0 = m.snap_keep(0)
+  // (the first run on the GPU pages the weights in)
+  if m.step(0, 0, true) < 0 {
+    return Err("the first run: ${mg.xg_last_error()}")
+  }
+  if m.snap_back(h0) != 0 {
+    return Err("the empty state was not kept")
+  }
+  let cap = m.max_pos
+  let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)]}), cap: cap, keeps: if keeps < 1 { 1 } else { keeps }})
+}
+
+// Of kept states (positions, handle; the first the empty state), the
+// index of the one to go back to for a cut to k positions: the most
+// positions at or under k.
+fn ink_keep_for(keeps: List[(Int, Int)], k: Int) -> Int {
+  var best = 0
+  for (i, kp) in keeps.indexed() {
+    if kp.0 <= k && kp.0 >= keeps[best].0 {
+      best = i
+    }
+  }
+  best
+}
+
+// The kept states that stay after a cut to k positions, and the handles
+// of those given up (the ones holding more than k; the first stays).
+fn ink_keeps_cut(keeps: List[(Int, Int)], k: Int) -> (List[(Int, Int)], List[Int]) {
+  var rest: List[(Int, Int)] = []
+  var gone: List[Int] = []
+  for (i, kp) in keeps.indexed() {
+    if i == 0 || kp.0 <= k {
+      rest.push(kp)
+    } else {
+      gone.push(kp.1)
+    }
+  }
+  (rest, gone)
+}
+
+// Room for one more kept state under max beside the empty one: the
+// states that stay and the handles given up, the oldest after the first.
+fn ink_keeps_room(keeps: List[(Int, Int)], max: Int) -> (List[(Int, Int)], List[Int]) {
+  var rest: List[(Int, Int)] = []
+  var gone: List[Int] = []
+  let over = keeps.len() - max
+  for (i, kp) in keeps.indexed() {
+    if i >= 1 && i <= over {
+      gone.push(kp.1)
+    } else {
+      rest.push(kp)
+    }
+  }
+  (rest, gone)
+}
+
+// The positions held when a prompt of `end` positions has its state
+// kept: one before its end, not its end. The server reads a prompt's
+// last token again for its pick even when all of it is held, so a cut
+// for the same prompt, or for this prompt and more, lands one position
+// before the end; a state kept at the end was past every such cut, and
+// the cut went back to the empty state and read the whole prompt again.
+fn ink_keep_point(end: Int) -> Int {
+  if end > 0 { end - 1 } else { 0 }
+}
+
+// The tokens read again by a cut to k positions: those between the kept
+// state it goes back to and k.
+fn ink_cut_reads(keeps: List[(Int, Int)], k: Int) -> Int {
+  k - keeps[ink_keep_for(keeps, k)].0
+}
+
+fn (var r: InkRun) drop_after(k: Int) {
+  let (rest, gone) = ink_keeps_cut(r.keeps, k)
+  for h in gone {
+    r.m.snap_drop(h)
+  }
+  r.keeps = rest
+}
+
+// The state as it is (after exactly r.held.len() positions) is kept; the
+// oldest kept one after the empty state goes when there are more than
+// max.
+fn (var r: InkRun) keep_here(max: Int) {
+  let k = r.held.len()
+  for kp in r.keeps {
+    if kp.0 == k {
+      return
+    }
+  }
+  let (rest, gone) = ink_keeps_room(r.keeps, max)
+  for h in gone {
+    r.m.snap_drop(h)
+  }
+  r.keeps = rest
+  r.keeps.push((k, r.m.snap_keep(k)))
+}
+
+// The conversation put back to its first k positions: the kept state
+// nearest at or before k, then the tokens up to k read again. False when
+// the engine failed (the conversation is then empty).
+fn (var r: InkRun) back_to(k: Int) -> Bool {
+  let from = r.m.snap_back(r.keeps[ink_keep_for(r.keeps, k)].1)
+  let keep = r.held[0..k]
+  r.drop_after(k)
+  if from < 0 {
+    r.held = []
+    return false
+  }
+  for i in from..k {
+    if r.m.step(keep[i], i, false) < 0 {
+      let _z = r.m.snap_back(r.keeps[0].1)
+      r.drop_after(0)
+      r.held = []
+      return false
+    }
+  }
+  r.held = keep
+  true
+}
+
+// ids after the cache's positions. kind 0: a prompt's last part (the
+// next token wanted, the state kept after it); 1: a part before the
+// last (no token); 2: a reply's token (the next token wanted).
+fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
+  let start = cache.len
+  let tok = n.cell.with(fn(var r) {
+    if cache.keys.is_empty() {
+      // (a new conversation: the one place, if it is free)
+      if r.taken {
+        return -1
+      }
+      r.taken = true
+      if !r.back_to(0) {
+        r.taken = false
+        return -1
+      }
+    }
+    if start != r.held.len() || start + ids.len() > n.cap {
+      return -1
+    }
+    var t = 0
+    let point = ink_keep_point(start + ids.len())
+    for (i, id) in ids.indexed() {
+      let last = i == ids.len() - 1
+      if kind == 0 && start + i == point {
+        r.keep_here(n.keeps)
+      }
+      t = r.m.step(id, start + i, kind != 1 && last)
+      if t < 0 {
+        break
+      }
+      r.held.push(id)
+    }
+    t
+  })
+  if tok < 0 && cache.keys.is_empty() {
+    return (-1, cache)
+  }
+  (tok, Cache{keys: [0], values: [], len: start + ids.len()})
+}
+
+fn (n: InkLm) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, 0)
+}
+
+fn (n: InkLm) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go(ids, cache, 2)
+}
+
+fn (n: InkLm) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.go(ids, cache, 1)
+  (tok >= 0, c)
+}
+
+// (no conversation is saved to a file by the server yet: ink.xo's
+// snap_save is the #1002 library's)
+fn (n: InkLm) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  BytesBuilder.with_capacity(0).freeze()
+}
+
+fn (n: InkLm) key() -> Int { 0 }
+
+fn (n: InkLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  ([], Cache{keys: [], values: [], len: 0})
+}
+
+fn (n: InkLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  var out: List[Int] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push(tok)
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+fn (n: InkLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  let (tok, c) = n.step([toks[0]], cache)
+  if tok < 0 {
+    return ([], cache)
+  }
+  ([tok], c)
+}
+
+fn (n: InkLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  var out: List[List[Int]] = []
+  var cs: List[Cache] = []
+  for (i, t) in toks.indexed() {
+    let (tok, c) = n.step([t[0]], caches[i])
+    if tok < 0 {
+      return ([], caches)
+    }
+    out.push([tok])
+    cs.push(c)
+  }
+  (out, cs)
+}
+
+// (ink.xo's draw: the soft cap and the temperature over the whole
+// distribution; top_p is not applied, the model's card asks for 1.0)
+fn (n: InkLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+  n.cell.with(fn(var r) {
+    r.m.sample_last(temp, u)
+  })
+}
+
+fn (n: InkLm) truncate(cache: Cache, k: Int) -> Cache {
+  if cache.keys.is_empty() || k >= cache.len {
+    return cache
+  }
+  let ok = n.cell.with(fn(var r) {
+    if k >= r.held.len() {
+      return true
+    }
+    r.back_to(k)
+  })
+  Cache{keys: cache.keys, values: [], len: if ok { k } else { 0 }}
+}
+
+// (one conversation: no second cache)
+fn (n: InkLm) fork(cache: Cache, k: Int) -> Cache {
+  Cache{keys: [], values: [], len: 0}
+}
+
+fn (n: InkLm) free(cache: Cache) {
+  if cache.keys.is_empty() {
+    return
+  }
+  n.cell.with(fn(var r) {
+    r.taken = false
+    0
+  })
+}
+
+// (the end of sampling token; <|end_message|>, 200010, ends one message
+// of a reply and not the reply)
+fn (n: InkLm) is_eos(tok: Int) -> Bool { tok == 200006 }
+
+fn (n: InkLm) is_gemma() -> Bool { false }
+
+fn (n: InkLm) last_error() -> Str { mg.xg_last_error() }
+
+fn (n: InkLm) stats() -> Str {
+  let (kept, bytes) = n.cell.with(fn(var r) {
+    var b = 0
+    for kp in r.keeps {
+      b = b + r.m.snap_held(kp.1)
+    }
+    (r.keeps.len(), b)
+  })
+  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576}"
+}
+
+fn (n: InkLm) id() -> Str { "ink2-mini" }
+
+fn (n: InkLm) room() -> Int { n.cap }

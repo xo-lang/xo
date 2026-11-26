@@ -6,7 +6,7 @@ const INK_RAW = "<|message_model|><|content_thinking|>The file is needed <first>
 fn ask_of(body: Str) -> Ask {
   match parse_ask(body.bytes()) {
     Ok(a) => a
-    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}}
+    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}, marks: []}
   }
 }
 
@@ -213,4 +213,44 @@ test "tool results and thinking go back to the model in its format" {
   expect(p.starts_with("<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Reads a file\",\"name\":\"Read\"")) == true
   expect(p.contains("<|message_system|><|content_text|>Be brief.<|end_message|>")) == true
   expect(p.ends_with("<|message_model|><|content_thinking|>read it<|end_message|><|message_model|><|content_text|>Looking.<|end_message|><|message_model|>Read<|content_invoke_tool_json|>{\"name\":\"Read\",\"args\":{\"file_path\":\"/x\"}}<|end_message|><|content_model_end_sampling|><|message_tool|>Read<|content_text|>forty two<|end_message|>")) == true
+}
+
+const MARKED = "{\"model\":\"m\",\"max_tokens\":100,\"system\":[{\"type\":\"text\",\"text\":\"Be brief.\",\"cache_control\":{\"type\":\"ephemeral\"}}],\"tools\":[{\"name\":\"Read\",\"description\":\"Reads a file\",\"input_schema\":{\"type\":\"object\"}}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first question\",\"cache_control\":{\"type\":\"ephemeral\"}}]}"
+
+test "cache_control marks reach the backend as the offsets where their prefixes end" {
+  let b = fake_backend("ink", ["<|message_model|><|content_text|>ok<|end_message|><|content_model_end_sampling|>"])
+  let ask = ask_of(MARKED + "]}")
+  expect(ask.marks) == [1, 2]
+  let (g, body) = answer(b, ask, "1")
+  let p = b.asked.with_read(fn(a) { a })[0]
+  let marks = b.marks.with_read(fn(a) { a })[0]
+  expect(marks.len()) == 2
+  // the system mark: the tools, the system turn and the effort line every conversation of these has
+  expect(p[0..marks[0]].ends_with("<|message_system|><|content_text|>Be brief.<|end_message|><|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>")) == true
+  // the message's mark: the whole prompt, which ends with that message
+  expect(marks[1]) == p.len()
+  // nothing was kept before: all of it is read, and the part up to the last mark is newly kept
+  let u = parsed(body).get("usage") ?? json.Value.Null
+  expect("${int_field(u, "input_tokens")} ${int_field(u, "cache_creation_input_tokens")} ${int_field(u, "cache_read_input_tokens")}") == "0 ${p.len()} 0"
+  expect(g.kept_tokens) == p.len()
+  // the next turn of the same conversation starts from the kept prompt
+  let next = ask_of(MARKED + ",{\"role\":\"assistant\",\"content\":\"ok\"},{\"role\":\"user\",\"content\":\"second question\"}]}")
+  let (_g2, body2) = answer(b, next, "2")
+  let p2 = b.asked.with_read(fn(a) { a })[1]
+  let u2 = parsed(body2).get("usage") ?? json.Value.Null
+  expect(p2.starts_with(p)) == true
+  expect("${int_field(u2, "input_tokens")} ${int_field(u2, "cache_creation_input_tokens")} ${int_field(u2, "cache_read_input_tokens")}") == "${p2.len() - p.len()} 0 ${p.len()}"
+}
+
+test "a request without marks has none, and a mark on a tool alone is the tools' end" {
+  expect(hello().marks.len()) == 0
+  let b = fake_backend("ink", [])
+  let ask = ask_of("{\"model\":\"m\",\"max_tokens\":100,\"tools\":[{\"name\":\"Read\",\"description\":\"Reads a file\",\"input_schema\":{\"type\":\"object\"},\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+  expect(ask.marks) == [0]
+  let (_g, _body) = answer(b, ask, "1")
+  let p = b.asked.with_read(fn(a) { a })[0]
+  let marks = b.marks.with_read(fn(a) { a })[0]
+  expect(marks.len()) == 1
+  expect(p[0..marks[0]].ends_with("Thinking effort level: 0.9<|end_message|>")) == true
+  expect(p[marks[0]..p.len()]) == "<|message_user|><|content_text|>hi<|end_message|>"
 }
