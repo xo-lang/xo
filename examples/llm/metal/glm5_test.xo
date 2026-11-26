@@ -514,3 +514,59 @@ test "xg_fread: an unaligned range of a file comes whole and right, by page alig
   expect(mg.xg_fread_unaligned() - before) == 0
 }
 
+
+test "Rd with std: read_ranges puts unaligned ranges of a file into a GPU buffer, and its errors are run()'s" {
+  // (under xo test the file is the test world's, task #980; the engine's own files go the same way with
+  // XO_G5_STDREAD=1)
+  var data = BytesBuilder.with_capacity(100000)
+  for i in 0..100000 {
+    data.write_le((i * 7 + 3) % 251, 1)
+  }
+  let want = data.freeze()
+  var wrote = true
+  match os.fs.write("rd.bin", want) {
+    Ok(_) => {}
+    Err(_) => {
+      wrote = false
+    }
+  }
+  expect(wrote) == true
+  let b = mg.xg_alloc(65536)
+  var r = Rd{std: true, fs: os.fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}
+  r.add(b, 7, "rd.bin", 12345, 40000)
+  r.add(b, 50001, "rd.bin", 3, 999)
+  let rc0 = r.run()
+  if rc0 != 0 {
+    expect(r.last) == ""
+    expect(mg.xg_last_error()) == ""
+  }
+  expect(rc0) == 0
+  expect(r.calls) == 1
+  expect(r.ranges) == 2
+  expect(r.nbytes) == 40999
+  expect(r.names.len()) == 1
+  let got = mg.xg_read_at(b, 0, 65536)
+  var bad = 0
+  for i in 0..40000 {
+    if got[7 + i] != want[12345 + i] {
+      bad = bad + 1
+    }
+  }
+  for i in 0..999 {
+    if got[50001 + i] != want[3 + i] {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+  // (a range past the buffer's end, and a file that is not there: run() answers under 0 and reads nothing)
+  r.add(b, 65000, "rd.bin", 0, 1000)
+  expect(r.run()) == -1
+  r.add(b, 0, "none.bin", 0, 10)
+  expect(r.run()) == -1
+  r.add(b, 0, "rd.bin", 99990, 100)
+  expect(r.run()) == -1
+  // (and it works again after an error)
+  r.add(b, 16, "rd.bin", 0, 16)
+  expect(r.run()) == 0
+  expect(mg.xg_read_at(b, 16, 16)[5]) == want[5]
+}

@@ -487,7 +487,7 @@ fn ds_rot_tables(n: Int, dims: Int, theta: Float, yarn: List[Float]) -> (Int, In
 // batch: the positions step_multi takes at a time (its buffers are made for that many).
 // stdread: the expert and engram reads go through std's read_ranges (glm5.xo's Rd), not the shim's.
 fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int, stdread: Bool) -> DS ! Str {
-  var rd = Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}
+  var rd = Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {

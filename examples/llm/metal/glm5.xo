@@ -448,6 +448,8 @@ struct Rd {
   files: List[File]
   reqs: List[ReadReq]
   bad: Str
+  // the last error of run() with std, "" before one
+  last: Str
   us_std: Int
   // counts, for the times line: run()s that read something, the ranges and the bytes asked
   calls: Int
@@ -499,6 +501,7 @@ fn (var r: Rd) run() -> Int {
   var rc = mg.xg_fread_run()
   if r.std {
     if r.bad != "" {
+      r.last = r.bad
       mg.xg_note("reads: ${r.bad}")
       r.bad = ""
       r.reqs = []
@@ -511,6 +514,7 @@ fn (var r: Rd) run() -> Int {
       match read_ranges(q) {
         Ok(_) => {}
         Err(e) => {
+          r.last = "${e}"
           mg.xg_note("reads: ${e}")
           rc = -1
         }
@@ -791,7 +795,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     }
   }
   var gt0: Map[Int, Int] = {}
-  var d = G5L{rd: Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}, d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
+  var d = G5L{rd: Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}, d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
   let pfx = "model.language_model."
   var layers: List[G5Layer] = []
   var moe: List[Int] = []
