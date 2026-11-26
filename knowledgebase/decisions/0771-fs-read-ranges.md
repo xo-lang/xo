@@ -1,6 +1,6 @@
 # 0771: Concurrent positional reads into existing memory (fs.read_ranges)
 
-Status: Proposed, stages 1 to 3 built (Xo Lang 1, 2026-11-26, task #977). The
+Status: Accepted (owner, 2026-11-26, xw ask #423, decision #427: accepted as built; the read-time gap to the C shim is task #982), stages 1 to 3 built (Xo Lang 1, 2026-11-26, task #977). The
 owner approved the shape on 2026-11-26 (xw ask #414, decision #415: "go
 with your recommendations"); xo-ai, the first user, confirmed it point
 by point the same day (its needs are in Context). This file is the plan

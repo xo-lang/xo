@@ -1,6 +1,6 @@
 # 0770: Checked kernel calls (a foreign kernel's signature checked at each call)
 
-Status: Proposed, stage 1 built (Xo Lang 1, 2026-11-26, task #976; see "Stage 1 as built"). The owner chose
+Status: Accepted (owner, 2026-11-26, xw ask #421, decision #427: accepted as built), stage 1 built (Xo Lang 1, 2026-11-26, task #976; see "Stage 1 as built"). The owner chose
 the direction on 2026-11-26 (xw ask #413, decision #416: the compiler
 checks each call, in two stages, as a general checked foreign kernel
 signature with Metal's MSL as its first parser). How a call names its
