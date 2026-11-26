@@ -67,54 +67,70 @@ kernel void ikrms(device const float *x [[buffer(0)]], device const ushort *w [[
   for (uint i = tid; i < n; i += IKW) out[oo + i] = x[xo + i] * r * (p[2] != 0 ? ikbf(w[i]) : 1.0f);
 }
 
-// out[ooff + b * ostride + r] = (row row0 + r of an 8 bit affine matrix) . x[xoff + b * xstride..]. A SIMD group
-// a (position, row); a lane takes the words lane, lane + 32, ... (4 codes a word).
-// p: K, row0, xoff, ooff, rows, xstride, ostride
+// The most positions a batch holds (ink.xo's INK_B): the size of a thread's sums, one a position.
+#define IKB 64u
+
+// out[ooff + b * ostride + r] = (row row0 + r of an 8 bit affine matrix) . x[xoff + b * xstride..] for the nb
+// positions of a batch. A SIMD group a row: a lane takes the words lane, lane + 32, ... (4 codes a word), each
+// word decoded once and used for every position, so the batch reads the matrix once.
+// p: K, row0, xoff, ooff, rows, xstride, ostride, nb
 kernel void iklin8(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
                    uint2 t [[thread_position_in_grid]]) {
-  uint K = p[0], words = K / 4, groups = K / 64, bi = t.y / p[4], r = t.y % p[4];
+  uint K = p[0], words = K / 4, groups = K / 64, r = t.y, nb = p[7];
   ulong row = ulong(p[1]) + r;
   const device uint *wr = w + row * words;
   const device ushort *sr = s + row * groups;
   const device ushort *br = b + row * groups;
-  const device float *xr = x + p[2] + bi * p[5];
-  float acc = 0;
+  float acc[IKB];
+  for (uint bi = 0; bi < nb; bi++) acc[bi] = 0;
   for (uint i = t.x; i < words; i += 32) {
     uint v = wr[i];
     float4 c = float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24));
-    float4 y = float4(xr[i * 4], xr[i * 4 + 1], xr[i * 4 + 2], xr[i * 4 + 3]);
-    acc += ikbf(sr[i / 16]) * dot(c, y) + ikbf(br[i / 16]) * (y.x + y.y + y.z + y.w);
+    float sc = ikbf(sr[i / 16]), bs = ikbf(br[i / 16]);
+    for (uint bi = 0; bi < nb; bi++) {
+      const device float *xr = x + p[2] + bi * p[5] + i * 4;
+      float4 y = float4(xr[0], xr[1], xr[2], xr[3]);
+      acc[bi] += sc * dot(c, y) + bs * (y.x + y.y + y.z + y.w);
+    }
   }
-  acc = simd_sum(acc);
-  if (t.x == 0) out[p[3] + bi * p[6] + r] = acc;
+  for (uint bi = 0; bi < nb; bi++) {
+    float a = simd_sum(acc[bi]);
+    if (t.x == 0) out[p[3] + bi * p[6] + r] = a;
+  }
 }
 
 // iklin8 for the whole matrix from row 0 with the input chosen by the row: rows under b1 take x[x0..], under b2
 // x[x1..], under b3 x[x2..], the others x[x3..] (the attention's fused projection: q, k, v and the rest each from
 // its own input), all within the position's row of x. out[b * ostride + row].
-// A dispatch takes the positions b0 up (a large batch is given in parts, see ink.xo's INK_ROWS).
-// p: K, b1, b2, b3, x0, x1, x2, x3, rows, xstride, ostride, b0
+// p: K, b1, b2, b3, x0, x1, x2, x3, rows, xstride, ostride, nb
 kernel void iklin8m(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
                     device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
                     device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
                     uint2 t [[thread_position_in_grid]]) {
-  uint K = p[0], words = K / 4, groups = K / 64, bi = p[11] + t.y / p[8], r = t.y % p[8];
+  uint K = p[0], words = K / 4, groups = K / 64, r = t.y, nb = p[11];
   ulong row = r;
   const device uint *wr = w + row * words;
   const device ushort *sr = s + row * groups;
   const device ushort *br = b + row * groups;
-  const device float *xr = x + bi * p[9] + (r < p[1] ? p[4] : (r < p[2] ? p[5] : (r < p[3] ? p[6] : p[7])));
-  float acc = 0;
+  uint xo = r < p[1] ? p[4] : (r < p[2] ? p[5] : (r < p[3] ? p[6] : p[7]));
+  float acc[IKB];
+  for (uint bi = 0; bi < nb; bi++) acc[bi] = 0;
   for (uint i = t.x; i < words; i += 32) {
     uint v = wr[i];
     float4 c = float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24));
-    float4 y = float4(xr[i * 4], xr[i * 4 + 1], xr[i * 4 + 2], xr[i * 4 + 3]);
-    acc += ikbf(sr[i / 16]) * dot(c, y) + ikbf(br[i / 16]) * (y.x + y.y + y.z + y.w);
+    float sc = ikbf(sr[i / 16]), bs = ikbf(br[i / 16]);
+    for (uint bi = 0; bi < nb; bi++) {
+      const device float *xr = x + bi * p[9] + xo + i * 4;
+      float4 y = float4(xr[0], xr[1], xr[2], xr[3]);
+      acc[bi] += sc * dot(c, y) + bs * (y.x + y.y + y.z + y.w);
+    }
   }
-  acc = simd_sum(acc);
-  if (t.x == 0) out[bi * p[10] + r] = acc;
+  for (uint bi = 0; bi < nb; bi++) {
+    float a = simd_sum(acc[bi]);
+    if (t.x == 0) out[bi * p[10] + r] = a;
+  }
 }
 
 // The router's scores: out[b * E + e] = sigmoid(w[e] . x[xoff + b * xstride..]), float32 rows. A SIMD group a
@@ -327,19 +343,24 @@ static inline float iksitu(float gate, float up) {
 
 // One row of 4 bit floating point codes (low nibble first in the words, a one byte scale a block of 16) times
 // x: the lane's share (blocks lane, lane + 32, ...). K values a row.
+// (one block of 16 codes times 16 values, scaled: the one place this product is written, so the kernels a
+// (position, pick) and the kernels by expert make the same sums to the last bit)
+static inline float ikfpblk(uint v0, uint v1, float es, const device float *y) {
+  float d = 0;
+  for (uint n = 0; n < 8; n++) {
+    d += ikfp4((v0 >> (4u * n)) & 15u) * y[n] + ikfp4((v1 >> (4u * n)) & 15u) * y[8 + n];
+  }
+  return es * d;
+}
 static inline float ikfpdot(const device uint *w, const device uchar *s, const device float *x, uint K, uint lane) {
   float acc = 0;
   for (uint bl = lane; bl < K / 16; bl += 32) {
-    uint v0 = w[bl * 2], v1 = w[bl * 2 + 1];
-    const device float *y = x + bl * 16;
-    float d = 0;
-    for (uint n = 0; n < 8; n++) {
-      d += ikfp4((v0 >> (4u * n)) & 15u) * y[n] + ikfp4((v1 >> (4u * n)) & 15u) * y[8 + n];
-    }
-    acc += ike4m3(uint(s[bl])) * d;
+    acc += ikfpblk(w[bl * 2], w[bl * 2 + 1], ike4m3(uint(s[bl])), x + bl * 16);
   }
   return acc;
 }
+// (a pick's part of a position's sum, written once for the same reason)
+static inline float ikpick(float wt, float sc, float g, float d) { return wt * sc * g / 2688.0f * d; }
 
 // The picked experts' gate and up rows and their activation, floating point codes (layers 0..19): row 2i of an
 // expert is gate i, row 2i + 1 up i. h[(b * picks + pick) * I + i]. A SIMD group a (position, pick, i).
@@ -374,9 +395,11 @@ kernel void ikx2f(device const uint *w [[buffer(0)]], device const uchar *s [[bu
   for (uint pick = 0; pick < NP; pick++) {
     uint e = idx[bi * 32 + pick];
     ulong row = ulong(e) * H + r;
-    acc += wt[bi * 32 + pick] * sc * gs[e] / 2688.0f * ikfpdot(w + row * (I / 8), s + row * (I / 16), h + (bi * NP + pick) * I, I, t.x);
+    // (a pick's product is summed over the lanes first, then the picks are added in order: the same sums as
+    // the grouped kernels below make, so a token is the same alone and in a batch)
+    float d = simd_sum(ikfpdot(w + row * (I / 8), s + row * (I / 16), h + (bi * NP + pick) * I, I, t.x));
+    acc += ikpick(wt[bi * 32 + pick], sc, gs[e], d);
   }
-  acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = acc;
 }
 
@@ -424,10 +447,173 @@ kernel void ikx2a(device const uint *w [[buffer(0)]], device const ushort *s [[b
   float acc = 0;
   for (uint pick = 0; pick < NP; pick++) {
     ulong row = ulong(idx[bi * 32 + pick]) * H + r;
-    acc += wt[bi * 32 + pick] * sc * ika4dot(w + row * (I / 8), s + row * (I / 64), b + row * (I / 64), h + (bi * NP + pick) * I, I, t.x);
+    float d = simd_sum(ika4dot(w + row * (I / 8), s + row * (I / 64), b + row * (I / 64), h + (bi * NP + pick) * I, I, t.x));
+    acc += wt[bi * 32 + pick] * sc * d;
   }
-  acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = acc;
+}
+
+// The experts by expert, for a batch (task #1012): each expert's weights are read once and used for every
+// position that picked it. ikusers lists an expert's users; the gate/up kernel and the down kernel run a SIMD
+// group a (expert, row) over that list; ikxsum adds a position's picks. The sums are those of the kernels a
+// (position, pick) above, in the same order, so a position's result does not depend on its batch.
+
+// users[e * 65] = how many of the batch's picks are expert e, then that many entries b * 32 + pick. A thread
+// an expert. p: nb, picks
+kernel void ikusers(device const uint *idx [[buffer(0)]], device uint *users [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+  uint n = 0;
+  for (uint bi = 0; bi < p[0]; bi++) {
+    for (uint pick = 0; pick < p[1]; pick++) {
+      if (idx[bi * 32 + pick] == e) users[e * 65 + 1 + n++] = bi * 32 + pick;
+    }
+  }
+  users[e * 65] = n;
+}
+
+// ikx13f by expert: h[(b * picks + pick) * I + i] for every user of expert e. A SIMD group an (expert, i).
+// p: H, I, xoff, picks, xstride
+kernel void ikx13fg(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[3], e = t.y / I, i = t.y % I, n = users[e * 65];
+  if (n == 0) return;
+  ulong row = ulong(e) * 2 * I + 2 * i;
+  const device uint *wg = w + row * (H / 8), *wu = w + (row + 1) * (H / 8);
+  const device uchar *sg = s + row * (H / 16), *su = s + (row + 1) * (H / 16);
+  float ag[IKB], au[IKB];
+  for (uint k = 0; k < n; k++) { ag[k] = 0; au[k] = 0; }
+  for (uint bl = t.x; bl < H / 16; bl += 32) {
+    uint g0 = wg[bl * 2], g1 = wg[bl * 2 + 1], u0 = wu[bl * 2], u1 = wu[bl * 2 + 1];
+    float eg = ike4m3(uint(sg[bl])), eu = ike4m3(uint(su[bl]));
+    for (uint k = 0; k < n; k++) {
+      const device float *y = x + p[2] + (users[e * 65 + 1 + k] / 32) * p[4] + bl * 16;
+      ag[k] += ikfpblk(g0, g1, eg, y);
+      au[k] += ikfpblk(u0, u1, eu, y);
+    }
+  }
+  float kk = gs[e] / 2688.0f;
+  for (uint k = 0; k < n; k++) {
+    float g = simd_sum(ag[k]), u = simd_sum(au[k]);
+    uint us = users[e * 65 + 1 + k];
+    if (t.x == 0) h[((us / 32) * NP + us % 32) * I + i] = iksitu(g * kk, u * kk);
+  }
+}
+
+// The down rows by expert: part[(b * picks + pick) * H + r] = (row r of expert e's w2) . h[b, pick] for every
+// user of expert e. A SIMD group an (expert, row). p: H, I, picks
+kernel void ikx2fg(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                   device const float *h [[buffer(2)]], device const uint *users [[buffer(3)]],
+                   device float *part [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[2], e = t.y / H, r = t.y % H, n = users[e * 65];
+  if (n == 0) return;
+  ulong row = ulong(e) * H + r;
+  const device uint *wr = w + row * (I / 8);
+  const device uchar *sr = s + row * (I / 16);
+  float acc[IKB];
+  for (uint k = 0; k < n; k++) acc[k] = 0;
+  for (uint bl = t.x; bl < I / 16; bl += 32) {
+    uint v0 = wr[bl * 2], v1 = wr[bl * 2 + 1];
+    float es = ike4m3(uint(sr[bl]));
+    for (uint k = 0; k < n; k++) {
+      uint us = users[e * 65 + 1 + k];
+      acc[k] += ikfpblk(v0, v1, es, h + ((us / 32) * NP + us % 32) * I + bl * 16);
+    }
+  }
+  for (uint k = 0; k < n; k++) {
+    float d = simd_sum(acc[k]);
+    uint us = users[e * 65 + 1 + k];
+    if (t.x == 0) part[((us / 32) * NP + us % 32) * H + r] = d;
+  }
+}
+
+// ikx13fg for the affine experts. p: H, I, xoff, picks, xstride
+kernel void ikx13ag(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[3], e = t.y / I, i = t.y % I, n = users[e * 65];
+  if (n == 0) return;
+  ulong row = ulong(e) * 2 * I + 2 * i;
+  const device uint *wg = w + row * (H / 8), *wu = w + (row + 1) * (H / 8);
+  const device ushort *sg = s + row * (H / 64), *su = s + (row + 1) * (H / 64);
+  const device ushort *bg = b + row * (H / 64), *bu = b + (row + 1) * (H / 64);
+  float ag[IKB], au[IKB];
+  for (uint k = 0; k < n; k++) { ag[k] = 0; au[k] = 0; }
+  for (uint j = t.x; j < H / 8; j += 32) {
+    uint vg = wg[j], vu = wu[j];
+    float cg[8], cu[8];
+    for (uint m = 0; m < 8; m++) { cg[m] = float((vg >> (4u * m)) & 15u); cu[m] = float((vu >> (4u * m)) & 15u); }
+    float s1 = ikbf(sg[j / 8]), b1 = ikbf(bg[j / 8]), s2 = ikbf(su[j / 8]), b2 = ikbf(bu[j / 8]);
+    for (uint k = 0; k < n; k++) {
+      const device float *y = x + p[2] + (users[e * 65 + 1 + k] / 32) * p[4] + j * 8;
+      float dg = 0, du = 0, sum = 0;
+      for (uint m = 0; m < 8; m++) { dg += cg[m] * y[m]; sum += y[m]; }
+      float sum2 = 0;
+      for (uint m = 0; m < 8; m++) { du += cu[m] * y[m]; sum2 += y[m]; }
+      ag[k] += s1 * dg + b1 * sum;
+      au[k] += s2 * du + b2 * sum2;
+    }
+  }
+  for (uint k = 0; k < n; k++) {
+    float g = simd_sum(ag[k]), u = simd_sum(au[k]);
+    uint us = users[e * 65 + 1 + k];
+    if (t.x == 0) h[((us / 32) * NP + us % 32) * I + i] = iksitu(g, u);
+  }
+}
+
+// ikx2fg for the affine experts. p: H, I, picks
+kernel void ikx2ag(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device const float *h [[buffer(3)]],
+                   device const uint *users [[buffer(4)]], device float *part [[buffer(5)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[2], e = t.y / H, r = t.y % H, n = users[e * 65];
+  if (n == 0) return;
+  ulong row = ulong(e) * H + r;
+  const device uint *wr = w + row * (I / 8);
+  const device ushort *sr = s + row * (I / 64);
+  const device ushort *br = b + row * (I / 64);
+  float acc[IKB];
+  for (uint k = 0; k < n; k++) acc[k] = 0;
+  for (uint j = t.x; j < I / 8; j += 32) {
+    uint v = wr[j];
+    float c[8];
+    for (uint m = 0; m < 8; m++) c[m] = float((v >> (4u * m)) & 15u);
+    float s1 = ikbf(sr[j / 8]), b1 = ikbf(br[j / 8]);
+    for (uint k = 0; k < n; k++) {
+      uint us = users[e * 65 + 1 + k];
+      const device float *y = h + ((us / 32) * NP + us % 32) * I + j * 8;
+      float d = 0, sum = 0;
+      for (uint m = 0; m < 8; m++) { d += c[m] * y[m]; sum += y[m]; }
+      acc[k] += s1 * d + b1 * sum;
+    }
+  }
+  for (uint k = 0; k < n; k++) {
+    float d = simd_sum(acc[k]);
+    uint us = users[e * 65 + 1 + k];
+    if (t.x == 0) part[((us / 32) * NP + us % 32) * H + r] = d;
+  }
+}
+
+// out[b * H + r] = the picks' weighted sum of part (see ikx2f for the weights; gs the experts' floats, or p[4]
+// 0 for the affine experts, whose rows need none). A thread a (position, row). p: H, picks, scale, unused, floats
+kernel void ikxsum(device const float *part [[buffer(0)]], device const float *gs [[buffer(1)]],
+                   device const uint *idx [[buffer(2)]], device const float *wt [[buffer(3)]],
+                   device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint t [[thread_position_in_grid]]) {
+  uint H = p[0], NP = p[1], bi = t / H, r = t % H;
+  float tot = 0;
+  for (uint pick = 0; pick < NP; pick++) tot += wt[bi * 32 + pick];
+  float sc = as_type<float>(p[2]) / (tot + 1e-20f);
+  float acc = 0;
+  for (uint pick = 0; pick < NP; pick++) {
+    float d = part[(bi * NP + pick) * H + r];
+    if (p[4] != 0u) acc += ikpick(wt[bi * 32 + pick], sc, gs[idx[bi * 32 + pick]], d);
+    else acc += wt[bi * 32 + pick] * sc * d;
+  }
+  out[t] = acc;
 }
 
 // The mix over depth for one query a threadgroup of IKW, whole: the scores states[i] . query / sqrt(H), their

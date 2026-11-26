@@ -92,7 +92,7 @@ test "iklin8: rows of 8 bit codes (byte i of a row is value i, a bf16 scale and 
   let out = mg.xg_alloc(64)
   mg.xg_begin()
   // (rows 2, 3, 4 with the vector from element 3, the results from element 1)
-  run(k, [wb, sb, bb, xb, out], 3, [u(width), u(2), u(3), u(1), u(3), u(0), u(0)])
+  run(k, [wb, sb, bb, xb, out], 3, [u(width), u(2), u(3), u(1), u(3), u(0), u(0), u(1)])
   expect(mg.xg_commit() >= 0) == true
   let got = inkt_floats(out, 4)
   expect(inkt_off([got[1], got[2], got[3]], want) < 0.00001) == true
@@ -536,4 +536,157 @@ test "ink_parts: a batch in parts of positions whose rows stay under the limit" 
   expect(ink_parts(5, INK_ROWS / 2)) == [(0, 2), (2, 2), (4, 1)]
   expect(ink_parts(3, INK_ROWS * 2)) == [(0, 1), (1, 1), (2, 1)]
   expect(ink_parts(1, 0)) == [(0, 1)]
+}
+
+test "ikmixq reads a position's states at the offset it is given (the head's read when the last token sits inside a batch)" {
+  let k = match mk_kernel(ink_src(), "ikmixq") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  // two positions, each with two states of 256 values; one query. With equal scores the mix is the states' mean.
+  let h = 256
+  var st: List[Float] = []
+  for pos in 0..2 {
+    for sidx in 0..2 {
+      for i in 0..h {
+        st.push(Float(pos * 10 + sidx * 2) + Float(i % 5) / 8.0)
+      }
+    }
+  }
+  var q: List[Float] = []
+  for _i in 0..h {
+    q.push(0.0)
+  }
+  let sb = mg.xg_alloc(4 * h * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(st))
+  let qb = mg.xg_alloc(h * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let none = mg.xg_alloc(64)
+  let out = mg.xg_alloc(h * 4)
+  // the second position's states (soff = 2 * h), raw: the mean of its two states
+  mg.xg_begin()
+  let _r = kadd(k, [sb, qb, none, out], INK_W, 1, INK_W, [u(h), u(2), u(2 * h), u(0), u(0), fbits(0.000001), u(0), u(1), u(1), u(2 * h), u(h)])
+  expect(mg.xg_commit() >= 0) == true
+  var want: List[Float] = []
+  for i in 0..h {
+    want.push(11.0 + Float(i % 5) / 8.0)
+  }
+  expect(inkt_off(inkt_floats(out, h), want) < 0.000001) == true
+}
+
+test "the experts by expert (ikusers, ikx13fg, ikx2fg, ikxsum) give what the kernels a (position, pick) give, for a batch of two positions" {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikx13f", "ikx2f", "ikusers", "ikx13fg", "ikx2fg", "ikxsum"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+  }
+  let h = 32
+  let inner = 16
+  let ex = 4
+  let np = 2
+  let nb = 2
+  var w13: List[Int] = []
+  var s13 = BytesBuilder.with_capacity(ex * 2 * inner * 2 + 8)
+  for e in 0..ex {
+    for r in 0..2 * inner {
+      for bl in 0..h / 16 {
+        s13.write_le([56, 64, 52, 48][(e + r + bl) % 4], 1)
+        for half in 0..2 {
+          var wv = 0
+          for n in 0..8 {
+            wv = wv + (inkt_code(e * 1000 + r * 37 + bl * 16 + half * 8 + n) << (4 * n))
+          }
+          w13.push(wv)
+        }
+      }
+    }
+  }
+  var w2: List[Int] = []
+  var s2 = BytesBuilder.with_capacity(ex * h + 8)
+  for e in 0..ex {
+    for r in 0..h {
+      s2.write_le([56, 64, 52, 48][(e * 2 + r) % 4], 1)
+      for half in 0..2 {
+        var wv = 0
+        for n in 0..8 {
+          wv = wv + (inkt_code(70000 + e * 1000 + r * 37 + half * 8 + n) << (4 * n))
+        }
+        w2.push(wv)
+      }
+    }
+  }
+  var xs: List[Float] = []
+  for i in 0..nb * h {
+    xs.push(Float((i * 7) % 13 - 6) / 16.0)
+  }
+  // position 0 picks experts 3 and 1, position 1 picks 1 and 0 (expert 1 has two users, expert 2 none)
+  var idx: List[Int] = []
+  var wts: List[Float] = []
+  for _i in 0..nb * 32 {
+    idx.push(0)
+    wts.push(0.0)
+  }
+  idx[0] = 3
+  idx[1] = 1
+  idx[32] = 1
+  idx[33] = 0
+  wts[0] = 0.7
+  wts[1] = 0.4
+  wts[32] = 0.2
+  wts[33] = 0.9
+  let wb = mg.xg_alloc(w13.len() * 4)
+  mg.xg_write_at(wb, 0, kq_u32s(w13))
+  let sb = mg.xg_alloc(ex * 2 * inner * 2 + 64)
+  mg.xg_write_at(sb, 0, s13.freeze())
+  let gb = mg.xg_alloc(64)
+  mg.xg_write_at(gb, 0, q35t_f32s([2688.0 * 0.05, 2688.0 * 0.04, 2688.0 * 0.03, 2688.0 * 0.06]))
+  let xb = mg.xg_alloc(nb * h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let ib = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(ib, 0, kq_u32s(idx))
+  let wtb = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(wtb, 0, q35t_f32s(wts))
+  let w2b = mg.xg_alloc(w2.len() * 4)
+  mg.xg_write_at(w2b, 0, kq_u32s(w2))
+  let s2b = mg.xg_alloc(ex * h + 64)
+  mg.xg_write_at(s2b, 0, s2.freeze())
+  let g2b = mg.xg_alloc(64)
+  mg.xg_write_at(g2b, 0, q35t_f32s([2688.0 * 0.5, 2688.0 * 0.25, 2688.0 * 0.125, 2688.0 * 0.75]))
+  let hb1 = mg.xg_alloc(nb * np * inner * 4)
+  let out1 = mg.xg_alloc(nb * h * 4)
+  let hb2 = mg.xg_alloc(nb * np * inner * 4)
+  let out2 = mg.xg_alloc(nb * h * 4)
+  let users = mg.xg_alloc(ex * 65 * 4)
+  let part = mg.xg_alloc(nb * np * h * 4)
+  mg.xg_begin()
+  run(ks[0], [wb, sb, gb, xb, ib, hb1], nb * np * inner, [u(h), u(inner), u(0), u(np), u(h), u(0)])
+  run(ks[1], [w2b, s2b, g2b, hb1, ib, wtb, out1], nb * h, [u(h), u(inner), u(np), fbits(8.0)])
+  run_plain(ks[2], [ib, users], ex, [u(nb), u(np)])
+  run(ks[3], [wb, sb, gb, xb, users, hb2], ex * inner, [u(h), u(inner), u(0), u(np), u(h)])
+  run(ks[4], [w2b, s2b, hb2, users, part], ex * h, [u(h), u(inner), u(np)])
+  run_plain(ks[5], [part, g2b, ib, wtb, out2], nb * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let a = inkt_floats(out1, nb * h)
+  let b = inkt_floats(out2, nb * h)
+  // (and not all zero)
+  // (the same sums, but not the same bits: the two forms compile to different arithmetic; measured 9e-7 of the
+  // largest value on the activations. The bound here is what the engine's note on INK_GROUP states.)
+  expect(inkt_off(inkt_floats(hb2, nb * np * inner), inkt_floats(hb1, nb * np * inner)) < 0.00001) == true
+  expect(inkt_off(b, a) < 0.00001) == true
+  var top = 0.0
+  for v in a {
+    if v > top {
+      top = v
+    }
+  }
+  expect(top > 0.001) == true
 }

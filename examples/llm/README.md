@@ -253,9 +253,12 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   the window so a batch's later keys do not replace ones its earlier positions read (snapshot files of an
   earlier build have another ring size and are refused). The tokens are the token at a time engine's (checked
   on the 27-token reference prompt at 1, 4 and 64 a batch with the per-step dump, and on a 5,113-token prompt at
-  64). This stage reads about 2.4 times faster than a token a batch (45 s for 108 s at 5,113 tokens): each
-  position still reads its own weight rows; reading a row once for the whole batch, and an expert once for
-  every position that picked it, is the next stage.
+  64; `bench/qwen-lowbit/ink_batch_check.sh` is that check). Stage 2: a dense weight row is read once for the
+  whole batch, and from 8 positions a batch the experts run by expert, each read once for every position that
+  picked it (`XO_INK_GROUP=0`: never; the two expert forms differ in the last bits of their sums, about 1e-6,
+  so only with 0 is a position's result independent of its batch to the bit). Read time at 5,113 tokens: 108 s
+  a token a batch, 45 s in batches (stage 1), 35 s (stage 2). At 64 positions a batch nearly every expert of a
+  layer has a user, so a batch reads the whole model; larger batches are what lower the cost a position.
 - `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own). The
   kernels that reduce a whole vector (the norm, the mix over depth, the loop's message gate) run as threadgroups
   of 256 threads whose SIMD groups' sums meet in threadgroup memory: on one SIMD group of 32 threads they were

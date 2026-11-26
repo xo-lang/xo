@@ -21,6 +21,11 @@ const INK_TAPS: Int = 4
 // The positions one GPU batch takes at most (step_many), and how far a windowed step's ring of positions reaches
 // beyond its window, so that a batch's later keys do not replace the ones its earlier positions still read.
 const INK_B: Int = 64
+// From this many positions a batch runs the experts by expert (ikusers and the grouped kernels). The two forms
+// make the same sums but the compiled arithmetic differs in the last bits (about 1e-6 of a value, measured by
+// ink_test.xo), so a position's result can differ in its last bits between a small and a large batch; with
+// Ink.group 0 (XO_INK_GROUP=0) every batch uses the form a (position, pick) and results do not depend on the batch.
+const INK_GROUP: Int = 8
 // The rows (SIMD groups) one kernel dispatch is given at most: a batch's largest kernels are given in parts of
 // positions under it. Measured 2026-11-26: 490,000 rows gave the right tokens, 1,960,000 did not (no error).
 const INK_ROWS: Int = 400000
@@ -149,6 +154,9 @@ struct Ink {
   none: Int
   // (a batch's token ids)
   idsb: Int
+  // (each expert's users in a batch, and the picks' down products before they are added)
+  users: Int
+  part: Int
   // (a snapshot's encoded bytes of one cache)
   stmp: Int
   // kernels
@@ -172,6 +180,12 @@ struct Ink {
   k_x2f: Int
   k_x13a: Int
   k_x2a: Int
+  k_users: Int
+  k_x13fg: Int
+  k_x2fg: Int
+  k_x13ag: Int
+  k_x2ag: Int
+  k_xsum: Int
   k_sn16e: Int
   k_sn16d: Int
   k_sn8e: Int
@@ -179,6 +193,8 @@ struct Ink {
   k_sn4e: Int
   k_sn4d: Int
   kepts: List[InkKept]
+  // (from this many positions a batch runs the experts by expert; 0: never)
+  group: Int
   // (XO_INK_DUMP: a directory for the last prompt position's stream after each layer step, inkref's files)
   dump: Str
 }
@@ -350,7 +366,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     kcv: ink_alloc(INK_B * (kvw))?, vcv: ink_alloc(INK_B * (kvw))?, qc: ink_alloc(INK_B * (qw))?, rc: ink_alloc(INK_B * (heads * d_rel))?,
     att: ink_alloc(INK_B * (heads * max_pos))?, ho: ink_alloc(INK_B * (qw))?, ao: ink_alloc(INK_B * (h))?, mid: ink_alloc(INK_B * (h))?, fx0: ink_alloc(INK_B * (h))?,
     fx: ink_alloc(INK_B * (h))?, rs: ink_alloc(INK_B * (experts))?, idx: ink_alloc(INK_B * (32))?, wt: ink_alloc(INK_B * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(INK_B * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_B)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    eo: ink_alloc(INK_B * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_B)?, users: ink_alloc(experts * 65)?, part: ink_alloc(INK_B * top_k * h)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
@@ -359,9 +375,12 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_attv: mk_kernel(src, "ikattv")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
     k_x2a: mk_kernel(src, "ikx2a")?,
+    k_users: mk_kernel(src, "ikusers")?, k_x13fg: mk_kernel(src, "ikx13fg")?, k_x2fg: mk_kernel(src, "ikx2fg")?,
+    k_x13ag: mk_kernel(src, "ikx13ag")?, k_x2ag: mk_kernel(src, "ikx2ag")?, k_xsum: mk_kernel(src, "ikxsum")?,
     k_sn16e: mk_kernel(src, "iksn16e")?, k_sn16d: mk_kernel(src, "iksn16d")?, k_sn8e: mk_kernel(src, "iksn8e")?,
     k_sn8d: mk_kernel(src, "iksn8d")?, k_sn4e: mk_kernel(src, "iksn4e")?, k_sn4d: mk_kernel(src, "iksn4d")?,
     kepts: [],
+    group: INK_GROUP,
     dump: "",
   })
 }
@@ -389,7 +408,7 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
 }
 
 fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int) {
-  run(m.k_lin8, [w.w, w.s, w.b, x, out], nb * rows, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os)])
+  run(m.k_lin8, [w.w, w.s, w.b, x, out], rows, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os), u(nb)])
 }
 
 // A batch of nb positions as parts whose rows (a position's times its count) stay under INK_ROWS: (first
@@ -487,9 +506,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     let ko = if three { h } else { 0 }
     let vo = if three { 2 * h } else { 0 }
     if ly.sliding {
-      for (b0, cb) in ink_parts(nb, pw) {
-        run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], cb * pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(b0)])
-      }
+      run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
@@ -535,7 +552,20 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     run(m.k_router, [ly.router_w, m.fx, m.rs], nb * m.experts, [u(h), u(0), u(m.experts), u(h)])
     // (the picks' scores go to m.wt; the experts' down kernel makes the weights from them)
     run(m.k_rank, [m.rs, ly.router_b, m.idx, m.wt], nb * m.experts, [u(m.experts), u(m.top_k)])
-    if ly.fp {
+    // (a batch of INK_GROUP positions or more runs the experts by expert: each expert's weights read once for
+    // every position that picked it; fewer run them a (position, pick). The sums are the same either way.)
+    if m.group > 0 && nb >= m.group {
+      run_plain(m.k_users, [m.idx, m.users], m.experts, [u(nb), u(m.top_k)])
+      if ly.fp {
+        run(m.k_x13fg, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
+        run(m.k_x2fg, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
+        run_plain(m.k_xsum, [m.part, ly.g2, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(1)])
+      } else {
+        run(m.k_x13ag, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
+        run(m.k_x2ag, [ly.w2, ly.s2, ly.g2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
+        run_plain(m.k_xsum, [m.part, m.none, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(0)])
+      }
+    } else if ly.fp {
       for (b0, cb) in ink_parts(nb, m.top_k * m.inter) {
         run(m.k_x13f, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], cb * m.top_k * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0)])
       }
@@ -966,6 +996,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_BATCH=N: the prompt is read N positions a GPU batch, INK_B by default; 1 is a token a batch. A batch
   // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
   // dump is on, so the dump is that position's.)
+  m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? INK_B
   if bmax < 1 || bmax > INK_B {
     bmax = INK_B
