@@ -147,6 +147,18 @@ if [ "$rc" = 1 ] && [ "$n" = 0 ] && grep -q 'STOPPED: the server did not answer'
 else
   echo "FAIL a server that never answers: status $rc, $n alive"; sed 's/^/     /' "$T/log10.txt"; fail=1
 fi
+# 9. the caller's own variables are as they were after a run (guard.sh is sourced: its names must be its own)
+(
+  . "$here/guard.sh"
+  n=7; a=8; b=9; i=5
+  GUARD_NAMES=q000mg guard_run names "$T/out11.txt" 60 "$T/q000mg" 1 > /dev/null 2>&1
+  echo "$n $a $b $i"
+) > "$T/log11.txt" 2>&1
+if [ "$(cat "$T/log11.txt")" = "7 8 9 5" ]; then
+  echo "ok   a caller's n, a, b and i are as they were after guard_run"
+else
+  echo "FAIL a caller's variables after guard_run: $(cat "$T/log11.txt") (7 8 9 5)"; fail=1
+fi
 # the leftover ends by itself (30 s from its start)
 i=0
 while [ "$(count)" != 0 ] && [ $i -lt 40 ]; do perl -e 'select(undef,undef,undef,1)'; i=$((i + 1)); done

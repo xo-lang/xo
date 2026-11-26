@@ -1,0 +1,278 @@
+// glm5.metal's kernels against the rules in plain code (task #969).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+fn g5t_src() -> Str {
+  gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", []) + "\n" + metal_src(K_GLM5, "glm5.metal", [])
+}
+
+// The float16 bits of a value a float16 holds exactly (a few bits of mantissa).
+fn g5t_half(x: Float) -> Int {
+  if x == 0.0 {
+    return 0
+  }
+  let sign = if x < 0.0 { 32768 } else { 0 }
+  var a = if x < 0.0 { 0.0 - x } else { x }
+  var e = 0
+  while a >= 2.0 {
+    a = a / 2.0
+    e = e + 1
+  }
+  while a < 1.0 {
+    a = a * 2.0
+    e = e - 1
+  }
+  sign + (e + 15) * 1024 + Int((a - 1.0) * 1024.0)
+}
+
+fn g5t_halves(v: List[Float]) -> Bytes {
+  var b = BytesBuilder.with_capacity(v.len() * 2 + 2)
+  for x in v {
+    b.write_le(g5t_half(x), 2)
+  }
+  if v.len() % 2 == 1 {
+    b.write_le(0, 2)
+  }
+  b.freeze()
+}
+
+test "g5qlin: rows packed at 4, 5 and 6 bits (an LSB-first bit stream, float16 scale and bias a group of 64) times a vector" {
+  let k = match mk_kernel(g5t_src(), "g5qlin") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let rows = 3
+  let width = 128
+  var xs: List[Float] = []
+  for i in 0..width {
+    xs.push(Float((i * 29) % 17 - 8) / 8.0)
+  }
+  let xb = mg.xg_alloc(width * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  for bits in [4, 5, 6] {
+    let wpr = width / 64 * 2 * bits
+    var words: List[Int] = []
+    for _i in 0..rows * wpr {
+      words.push(0)
+    }
+    var scales: List[Float] = []
+    var biases: List[Float] = []
+    var want: List[Float] = []
+    for r in 0..rows {
+      var acc = 0.0
+      for g in 0..width / 64 {
+        let s = [0.25, 0.5, 0.125, 0.0625, 1.0, 0.375][(r * 2 + g) % 6]
+        let b = [-1.0, 0.5, -0.25, 0.75, -2.0, 0.0][(r + g * 3) % 6]
+        scales.push(s)
+        biases.push(b)
+        for i in 0..64 {
+          let code = (r * 131 + g * 71 + i * 37 + bits) % (1 << bits)
+          let at = i * bits
+          let wi = r * wpr + g * 2 * bits + at / 32
+          let sh = at % 32
+          words[wi] = (words[wi] + (code << sh)) % 4294967296
+          if sh + bits > 32 {
+            words[wi + 1] = words[wi + 1] + (code >> (32 - sh))
+          }
+          acc = acc + (Float(code) * s + b) * xs[g * 64 + i]
+        }
+      }
+      want.push(acc)
+    }
+    let wb = mg.xg_alloc(rows * wpr * 4)
+    mg.xg_write_at(wb, 0, kq_u32s(words))
+    let sb = mg.xg_alloc(rows * 4 + 16)
+    mg.xg_write_at(sb, 0, g5t_halves(scales))
+    let bb = mg.xg_alloc(rows * 4 + 16)
+    mg.xg_write_at(bb, 0, g5t_halves(biases))
+    let out = mg.xg_alloc(64)
+    let halt = mg.xg_alloc(64)
+    mg.xg_begin()
+    run(k, [wb, sb, bb, xb, out, halt], rows, [u(width), u(bits)])
+    expect(mg.xg_commit() >= 0) == true
+    let ov = mg.xg_read_at(out, 0, rows * 4).view[Float32]()
+    var bad = 0
+    for r in 0..rows {
+      if !kq_near(Float(ov[r]), want[r], 0.0001) {
+        bad = bad + 1
+      }
+    }
+    expect(bad) == 0
+  }
+}
+
+test "a hyper connection: pre, post and the 4 by 4 comb from the mixes as mlx-vlm's sinkhorn gives them, and the expand" {
+  let src = g5t_src()
+  var ks: List[Int] = []
+  for name in ["g5hcsink", "g5hcexpand"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => expect(e) == ""
+    }
+  }
+  if ks.len() != 2 {
+    return
+  }
+  var mix: List[Float] = []
+  var base: List[Float] = []
+  for i in 0..24 {
+    mix.push(Float((i * 7) % 11 - 5) / 3.0)
+    base.push(Float((i * 5) % 7 - 3) / 4.0)
+  }
+  let scale = [1.25, 0.75, 1.5]
+  let eps = 0.000001
+  // the rule in plain code (hyper_connection.py's _hc_split_sinkhorn_ops)
+  var pre: List[Float] = []
+  var post: List[Float] = []
+  for s in 0..4 {
+    pre.push(1.0 / (1.0 + (0.0 - (mix[s] * scale[0] + base[s])).exp()) + eps)
+    post.push(2.0 / (1.0 + (0.0 - (mix[4 + s] * scale[1] + base[4 + s])).exp()))
+  }
+  var comb: List[Float] = []
+  for r in 0..4 {
+    var mx = -1000000.0
+    for c in 0..4 {
+      let v = mix[8 + r * 4 + c] * scale[2] + base[8 + r * 4 + c]
+      if v > mx {
+        mx = v
+      }
+    }
+    var sum = 0.0
+    for c in 0..4 {
+      sum = sum + (mix[8 + r * 4 + c] * scale[2] + base[8 + r * 4 + c] - mx).exp()
+    }
+    for c in 0..4 {
+      comb.push((mix[8 + r * 4 + c] * scale[2] + base[8 + r * 4 + c] - mx).exp() / sum + eps)
+    }
+  }
+  for it in 0..20 {
+    if it > 0 {
+      for r in 0..4 {
+        let sum = comb[r * 4] + comb[r * 4 + 1] + comb[r * 4 + 2] + comb[r * 4 + 3] + eps
+        for c in 0..4 {
+          comb[r * 4 + c] = comb[r * 4 + c] / sum
+        }
+      }
+    }
+    for c in 0..4 {
+      let sum = comb[c] + comb[4 + c] + comb[8 + c] + comb[12 + c] + eps
+      for r in 0..4 {
+        comb[r * 4 + c] = comb[r * 4 + c] / sum
+      }
+    }
+  }
+  let mb = mg.xg_alloc(128)
+  mg.xg_write_at(mb, 0, q35t_f32s(mix))
+  let sb = mg.xg_alloc(64)
+  mg.xg_write_at(sb, 0, q35t_f32s(scale))
+  let bb = mg.xg_alloc(128)
+  mg.xg_write_at(bb, 0, q35t_f32s(base))
+  let pb = mg.xg_alloc(64)
+  let ob = mg.xg_alloc(64)
+  let cb = mg.xg_alloc(64)
+  let h = 64
+  var xs: List[Float] = []
+  for i in 0..4 * h {
+    xs.push(Float((i * 13) % 23 - 11) / 6.0)
+  }
+  var os_: List[Float] = []
+  for i in 0..h {
+    os_.push(Float((i * 3) % 13 - 6) / 5.0)
+  }
+  let xb = mg.xg_alloc(4 * h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let o = mg.xg_alloc(h * 4)
+  mg.xg_write_at(o, 0, q35t_f32s(os_))
+  let xo = mg.xg_alloc(4 * h * 4)
+  let halt = mg.xg_alloc(64)
+  mg.xg_begin()
+  run(ks[0], [mb, sb, bb, pb, ob, cb], 1, [u(20), fbits(eps)])
+  run_plain(ks[1], [xb, o, ob, cb, xo, halt], 4 * h, [u(h)])
+  expect(mg.xg_commit() >= 0) == true
+  let pv = mg.xg_read_at(pb, 0, 16).view[Float32]()
+  let ov = mg.xg_read_at(ob, 0, 16).view[Float32]()
+  let cv = mg.xg_read_at(cb, 0, 64).view[Float32]()
+  var bad = 0
+  for s in 0..4 {
+    if !kq_near(Float(pv[s]), pre[s], 0.0001) || !kq_near(Float(ov[s]), post[s], 0.0001) {
+      bad = bad + 1
+    }
+  }
+  for i in 0..16 {
+    if !kq_near(Float(cv[i]), comb[i], 0.0002) {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+  // the expand: xo[s] = post[s] * o + sum over t of comb[t][s] * x[t]
+  let xv = mg.xg_read_at(xo, 0, 4 * h * 4).view[Float32]()
+  var bad2 = 0
+  for s in 0..4 {
+    for d in 0..h {
+      var w = post[s] * os_[d]
+      for t in 0..4 {
+        w = w + comb[t * 4 + s] * xs[t * h + d]
+      }
+      if !kq_near(Float(xv[s * h + d]), w, 0.0005) {
+        bad2 = bad2 + 1
+      }
+    }
+  }
+  expect(bad2) == 0
+}
+
+test "g5rskip: a lacked pick gets weight 0, the others score / the sum of all * the scale; a heavy lacked pick or no held pick halts" {
+  let k = match mk_kernel(g5t_src(), "g5rskip") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let scores = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+  var sum = 0.0
+  for v in scores {
+    sum = sum + v
+  }
+  // the picks are experts 3..10 of a layer whose place in tab is 16; experts 5 and 9 (picks 2 and 6) have no slot
+  var tabv: List[Int] = []
+  for i in 0..40 {
+    tabv.push(if i == 16 + 5 || i == 16 + 9 { 4294967295 } else { i })
+  }
+  let cases = [(0.2, [16 + 5, 16 + 9], 0), (0.05, [16 + 5, 16 + 9], 3), (0.9, [16 + 3, 16 + 4, 16 + 5, 16 + 6, 16 + 7, 16 + 8, 16 + 9, 16 + 10], 3)]
+  for (heavy, lacking, halt_want) in cases {
+    var tb: List[Int] = []
+    for i in 0..40 {
+      tb.push(if lacking.contains(i) { 4294967295 } else { i })
+    }
+    let sc = mg.xg_alloc(64)
+    mg.xg_write_at(sc, 0, q35t_f32s(scores))
+    let idx = mg.xg_alloc(128)
+    mg.xg_write_at(idx, 0, kq_u32s([0, 0, 0, 0, 3, 4, 5, 6, 7, 8, 9, 10]))
+    let tab = mg.xg_alloc(40 * 4)
+    mg.xg_write_at(tab, 0, kq_u32s(tb))
+    let halt = mg.xg_alloc(64)
+    let shr = mg.xg_alloc(64)
+    mg.xg_begin()
+    run(k, [sc, idx, tab, halt, shr], 1, [u(8), fbits(2.5), u(4), u(16), fbits(heavy), u(2)])
+    expect(mg.xg_commit() >= 0) == true
+    expect(Int(mg.xg_read_at(halt, 0, 4).view[UInt32]()[0])) == halt_want
+    let wv = mg.xg_read_at(sc, 0, 32).view[Float32]()
+    var bad = 0
+    for j in 0..8 {
+      let lacked = lacking.contains(16 + 3 + j)
+      let want = if halt_want != 0 { scores[j] } else { if lacked { 0.0 } else { scores[j] / sum * 2.5 } }
+      if !kq_near(Float(wv[j]), want, 0.0001) {
+        bad = bad + 1
+      }
+    }
+    expect(bad) == 0
+    if halt_want == 0 {
+      expect(kq_near(Float(mg.xg_read_at(shr, 8, 4).view[Float32]()[0]), (scores[2] + scores[6]) / sum, 0.0001)) == true
+    }
+  }
+  let _t = tabv
+}

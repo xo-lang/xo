@@ -46,12 +46,13 @@ guard_swap_mb() {
 }
 
 # Waits up to $1 seconds for no model process to be alive; 0 when none is.
+# (every variable here is g_ or guard_: the file is sourced, and a caller's own n was once overwritten by this one)
 guard_gone() {
-  n=$1
-  while [ "$n" -gt 0 ]; do
+  g_left=$1
+  while [ "$g_left" -gt 0 ]; do
     [ "$(guard_alive)" = 0 ] && return 0
     perl -e 'select(undef,undef,undef,1)'
-    n=$((n - 1))
+    g_left=$((g_left - 1))
   done
   [ "$(guard_alive)" = 0 ]
 }

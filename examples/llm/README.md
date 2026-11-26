@@ -101,3 +101,30 @@ model (q35lm.xo).
   prompt batch's GPU time, reads, experts read and picks skipped.
 
 Measurements: `bench/results/qwen35-moe-2026-11-25.md`.
+
+## GLM-5.3-Flash (glm5.xo)
+
+`metal glm5 DIR IDS [N]` runs a GLM-5.3-Flash model (the MLX build's files as
+downloaded: per-expert tensors at 4 and 5 bits, the rest bf16 or float32)
+from prompt token ids, a token at a time in float32. The real model (190
+GiB) runs from a 34 GB pool at about 3 tokens a second with exact picks;
+there is no prompt batch and no server engine for it yet.
+
+- `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
+  expert is held. With exact picks a token's first lacked expert starts a
+  scout: the run goes on without it to learn the later layers' picks, they
+  are all read in at once, and the run resumes exactly (`XO_G5_SCOUT=0`
+  turns it off, `XO_G5_SCOUTS=N` follows only a token's first N halts).
+  `XO_QWEN_SOFT=1`, `XO_Q35_HEAVY` (0.2): soft picks that skip, as
+  Qwen3.5's; on this model they cost 9 to 35% of perplexity at a 34 GB
+  pool.
+- `XO_Q35_TIMES=1`: the time on the GPU, encoding and reading, and what
+  share of the picks the most picked experts hold. `XO_G5_PROF=1`: the
+  GPU's time by part of a layer. `XO_G5_CHUNK=N`: N layers a GPU run
+  (slower; kept for measurements). `XO_G5_TRIES`: slots looked at for the
+  expert to put out (24).
+- `XO_QWEN_POS`: the positions a conversation may reach (2,048).
+- `XO_G5_TRACE=1`: the streams after every layer at the prompt's last
+  position (`bench/qwen-lowbit/g5cmp.py` compares them with a reference).
+
+Measurements: `bench/results/glm5-next-2026-11-26.md`.

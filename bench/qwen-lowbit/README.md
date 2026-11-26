@@ -31,3 +31,7 @@ directories outside the repository.
   (a command line) runs once it answers, the server's footprint is asked
   of /stats, and server and client are stopped with TERM then KILL; none
   may be alive after. Required for every server run of a model.
+- `glm5tiny.py OUT [SEED [PROMPT_TOKENS]]`: a tiny random GLM-5.3-Flash under the real MLX build's tensor names,
+  types and widths, run through mlx-vlm's glm5_next for a trace (`reference.json`: greedy tokens, each layer's
+  streams, the logits, with bf16 and with float32 weights); `g5cmp.py REFERENCE RUN_OUTPUT` puts `metal glm5`'s
+  `XO_G5_TRACE=1` lines beside it (task #969, bench/results/glm5-next-2026-11-26.md).
