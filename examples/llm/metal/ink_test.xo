@@ -92,7 +92,7 @@ test "iklin8: rows of 8 bit codes (byte i of a row is value i, a bf16 scale and 
   let out = mg.xg_alloc(64)
   mg.xg_begin()
   // (rows 2, 3, 4 with the vector from element 3, the results from element 1)
-  run(k, [wb, sb, bb, xb, out], 3, [u(width), u(2), u(3), u(1)])
+  run(k, [wb, sb, bb, xb, out], 3, [u(width), u(2), u(3), u(1), u(3), u(0), u(0)])
   expect(mg.xg_commit() >= 0) == true
   let got = inkt_floats(out, 4)
   expect(inkt_off([got[1], got[2], got[3]], want) < 0.00001) == true
@@ -235,7 +235,7 @@ test "ikx13f and ikx2f: the picked experts' rows of 4 bit floating point codes w
   mg.xg_write_at(wtb, 0, q35t_f32s(wts))
   let out = mg.xg_alloc(h * 4)
   mg.xg_begin()
-  run(k13, [wb, sb, gb, xb, ib, hb], 2 * inner, [u(h), u(inner), u(0)])
+  run(k13, [wb, sb, gb, xb, ib, hb], 2 * inner, [u(h), u(inner), u(0), u(2), u(0), u(0)])
   run(k2, [w2b, s2b, g2b, hb, ib, wtb, out], h, [u(h), u(inner), u(2), fbits(8.0)])
   expect(mg.xg_commit() >= 0) == true
   expect(inkt_off(inkt_floats(hb, 2 * inner), hs) < 0.0001) == true
@@ -250,8 +250,15 @@ test "ikx13f and ikx2f: the picked experts' rows of 4 bit floating point codes w
   expect(inkt_off(inkt_floats(out, h), want) < 0.0001) == true
 }
 
-test "ikconv: a short causal convolution keeps three inputs, plain taps with tap 3 the current input, taps by lag with a position's own" {
+test "ikconv and ikconvst: a short causal convolution keeps three inputs, plain taps with tap 3 the current input, taps by lag with a position's own; a batch of positions equals them one at a time" {
   let k = match mk_kernel(ink_src(), "ikconv") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let kst = match mk_kernel(ink_src(), "ikconvst") {
     Ok(k) => k
     Err(e) => {
       expect(e) == ""
@@ -285,7 +292,8 @@ test "ikconv: a short causal convolution keeps three inputs, plain taps with tap
     hist.push(x)
     mg.xg_write_at(xb, 0, q35t_f32s(x))
     mg.xg_begin()
-    run_plain(k, [xb, st, wb, none, res, out], c, [u(c), u(0), u(1), u(0), u(0), u(c), u(0)])
+    run_plain(k, [xb, st, wb, none, res, out], c, [u(c), u(0), u(1), u(0), u(0), u(c), u(0), u(c), u(0), u(c), u(c)])
+    run_plain(kst, [xb, st], c, [u(c), u(0), u(c), u(1)])
     expect(mg.xg_commit() >= 0) == true
     var want: List[Float] = []
     for i in 0..c {
@@ -299,6 +307,46 @@ test "ikconv: a short causal convolution keeps three inputs, plain taps with tap
     }
     expect(inkt_off(inkt_floats(out, c), want) < 0.00001) == true
   }
+  // the same five positions as one batch from a fresh state: each row equals its one at a time result, and
+  // the state afterwards is the last three inputs
+  let st3 = mg.xg_alloc(3 * c * 4)
+  let xall = mg.xg_alloc(5 * c * 4)
+  let resall = mg.xg_alloc(5 * c * 4)
+  let outall = mg.xg_alloc(5 * c * 4)
+  var flat: List[Float] = []
+  var resflat: List[Float] = []
+  for t in 0..5 {
+    for i in 0..c {
+      flat.push(hist[t][i])
+      resflat.push(resv[i])
+    }
+  }
+  mg.xg_write_at(xall, 0, q35t_f32s(flat))
+  mg.xg_write_at(resall, 0, q35t_f32s(resflat))
+  mg.xg_begin()
+  run_plain(k, [xall, st3, wb, none, resall, outall], 5 * c, [u(c), u(0), u(1), u(0), u(0), u(c), u(0), u(c), u(0), u(c), u(c)])
+  run_plain(kst, [xall, st3], c, [u(c), u(0), u(c), u(5)])
+  expect(mg.xg_commit() >= 0) == true
+  var wantall: List[Float] = []
+  for t in 0..5 {
+    for i in 0..c {
+      var sacc = hist[t][i]
+      for lag in 0..4 {
+        if t - lag >= 0 {
+          sacc = sacc + w[i * 4 + 3 - lag] * hist[t - lag][i]
+        }
+      }
+      wantall.push(sacc / Float(5).sqrt() + resv[i])
+    }
+  }
+  expect(inkt_off(inkt_floats(outall, 5 * c), wantall) < 0.00001) == true
+  var stwant: List[Float] = []
+  for t in 2..5 {
+    for i in 0..c {
+      stwant.push(hist[t][i])
+    }
+  }
+  expect(inkt_off(inkt_floats(st3, 3 * c), stwant) < 0.000001) == true
   // by lag, 2 heads of 4 channels: w[lag * c + ch] + dyn[doff + head * 4 + lag]
   let st2 = mg.xg_alloc(3 * c * 4)
   var dynv: List[Float] = [7.0, 7.0]
@@ -316,7 +364,8 @@ test "ikconv: a short causal convolution keeps three inputs, plain taps with tap
     hist2.push(x)
     mg.xg_write_at(xb, 0, q35t_f32s(x))
     mg.xg_begin()
-    run_plain(k, [xb, st2, wb, dyn, none, out], c, [u(c), u(1), u(0), u(0), u(2), u(4), u(0)])
+    run_plain(k, [xb, st2, wb, dyn, none, out], c, [u(c), u(1), u(0), u(0), u(2), u(4), u(0), u(c), u(0), u(0), u(c)])
+    run_plain(kst, [xb, st2], c, [u(c), u(0), u(c), u(1)])
     expect(mg.xg_commit() >= 0) == true
     var want: List[Float] = []
     for i in 0..c {
@@ -480,4 +529,11 @@ test "the same prompt again, or that prompt and more, reads none of it again" {
   // a prompt that leaves this one earlier starts from the empty state
   expect(ink_cut_reads(keeps, 100)) == 100
   expect(ink_keep_point(0)) == 0
+}
+
+test "ink_parts: a batch in parts of positions whose rows stay under the limit" {
+  expect(ink_parts(64, 100)) == [(0, 64)]
+  expect(ink_parts(5, INK_ROWS / 2)) == [(0, 2), (2, 2), (4, 1)]
+  expect(ink_parts(3, INK_ROWS * 2)) == [(0, 1), (1, 1), (2, 1)]
+  expect(ink_parts(1, 0)) == [(0, 1)]
 }

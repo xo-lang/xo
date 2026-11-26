@@ -246,6 +246,16 @@ picks are made and used on the GPU and a token is one GPU batch. The math is `in
 task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
 reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 
+- `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (64 by default and at most; 1 is a token a
+  batch). `Ink.step_many(ids, pos, want)` is the batch, `step` a batch of one: every kernel takes the batch's
+  positions side by side; the short convolutions read the inputs before a position from the batch or the
+  state, attention sees the keys up to a position's own, and the windowed steps' rings are 64 slots longer than
+  the window so a batch's later keys do not replace ones its earlier positions read (snapshot files of an
+  earlier build have another ring size and are refused). The tokens are the token at a time engine's (checked
+  on the 27-token reference prompt at 1, 4 and 64 a batch with the per-step dump, and on a 5,113-token prompt at
+  64). This stage reads about 2.4 times faster than a token a batch (45 s for 108 s at 5,113 tokens): each
+  position still reads its own weight rows; reading a row once for the whole batch, and an expert once for
+  every position that picked it, is the next stage.
 - `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own). The
   kernels that reduce a whole vector (the norm, the mix over depth, the loop's message gate) run as threadgroups
   of 256 threads whose SIMD groups' sums meet in threadgroup memory: on one SIMD group of 32 threads they were

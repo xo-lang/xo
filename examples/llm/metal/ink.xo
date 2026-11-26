@@ -18,6 +18,12 @@ const K_INK: Str = embed("kernels/ink.metal")
 
 const INK_BLOCK: Int = 6
 const INK_TAPS: Int = 4
+// The positions one GPU batch takes at most (step_many), and how far a windowed step's ring of positions reaches
+// beyond its window, so that a batch's later keys do not replace the ones its earlier positions still read.
+const INK_B: Int = 64
+// The rows (SIMD groups) one kernel dispatch is given at most: a batch's largest kernels are given in parts of
+// positions under it. Measured 2026-11-26: 490,000 rows gave the right tokens, 1,960,000 did not (no error).
+const INK_ROWS: Int = 400000
 // <|content_model_end_sampling|>, the token that ends a reply
 const INK_END_SAMPLING: Int = 200006
 // (the threads of a threadgroup of the kernels that reduce a whole vector: ink.metal's IKW)
@@ -89,6 +95,8 @@ struct Ink {
   d_rel: Int
   extent: Int
   window: Int
+  // (the slots of a windowed step's caches: position j is at j % ring)
+  ring: Int
   experts: Int
   top_k: Int
   inter: Int
@@ -139,6 +147,8 @@ struct Ink {
   eo: Int
   logits: Int
   none: Int
+  // (a batch's token ids)
+  idsb: Int
   // (a snapshot's encoded bytes of one cache)
   stmp: Int
   // kernels
@@ -153,6 +163,7 @@ struct Ink {
   k_router: Int
   k_rank: Int
   k_conv: Int
+  k_convst: Int
   k_attsc: Int
   k_attsm: Int
   k_attv: Int
@@ -322,28 +333,28 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   for lp in order {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
-    let held = if local.contains(il) && window < max_pos { window } else { max_pos }
+    let held = if local.contains(il) && window + INK_B < max_pos { window + INK_B } else { max_pos }
     visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc(held * kvw)?, vc: ink_alloc(held * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
   Ok(Ink{
-    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window,
+    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + INK_B < max_pos { window + INK_B } else { max_pos },
     experts: experts, top_k: top_k, inter: inter, vocab: vocab, rank: rank, core_start: cs, core_end: ce,
     passes: passes, eps: num(c, "rms_norm_eps")?, max_pos: max_pos, bytes: d.bytes,
     layers: layers, visits: visits, emb: emb, emb_norm: emb_norm, final_q: final_q, norm: norm, head: head,
-    cur: ink_alloc(h)?, raw: ink_alloc(h)?, bl: ink_alloc(8 * h)?, prelude: ink_alloc(h)?, bank: ink_alloc(2 * h)?,
-    msg: ink_alloc(4 * h)?, mx: ink_alloc(4 * h)?, sc: ink_alloc(64)?,
-    hid: ink_alloc(rank)?, ct: ink_alloc(h)?, ins: ink_alloc(3 * h)?, proj: ink_alloc(2 * qw + 2 * kvw + heads * d_rel + heads)?,
-    kd: ink_alloc(kvw + kvh * INK_TAPS)?, vd: ink_alloc(kvw + kvh * INK_TAPS)?,
-    kcv: ink_alloc(kvw)?, vcv: ink_alloc(kvw)?, qc: ink_alloc(qw)?, rc: ink_alloc(heads * d_rel)?,
-    att: ink_alloc(heads * max_pos)?, ho: ink_alloc(qw)?, ao: ink_alloc(h)?, mid: ink_alloc(h)?, fx0: ink_alloc(h)?,
-    fx: ink_alloc(h)?, rs: ink_alloc(experts)?, idx: ink_alloc(32)?, wt: ink_alloc(32)?, hb: ink_alloc(top_k * inter)?,
-    eo: ink_alloc(h)?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    cur: ink_alloc(INK_B * (h))?, raw: ink_alloc(INK_B * (h))?, bl: ink_alloc(INK_B * (8 * h))?, prelude: ink_alloc(INK_B * (h))?, bank: ink_alloc(INK_B * (2 * h))?,
+    msg: ink_alloc(INK_B * (4 * h))?, mx: ink_alloc(INK_B * (4 * h))?, sc: ink_alloc(64)?,
+    hid: ink_alloc(INK_B * (rank))?, ct: ink_alloc(INK_B * (h))?, ins: ink_alloc(INK_B * (3 * h))?, proj: ink_alloc(INK_B * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
+    kd: ink_alloc(INK_B * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(INK_B * (kvw + kvh * INK_TAPS))?,
+    kcv: ink_alloc(INK_B * (kvw))?, vcv: ink_alloc(INK_B * (kvw))?, qc: ink_alloc(INK_B * (qw))?, rc: ink_alloc(INK_B * (heads * d_rel))?,
+    att: ink_alloc(INK_B * (heads * max_pos))?, ho: ink_alloc(INK_B * (qw))?, ao: ink_alloc(INK_B * (h))?, mid: ink_alloc(INK_B * (h))?, fx0: ink_alloc(INK_B * (h))?,
+    fx: ink_alloc(INK_B * (h))?, rs: ink_alloc(INK_B * (experts))?, idx: ink_alloc(INK_B * (32))?, wt: ink_alloc(INK_B * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
+    eo: ink_alloc(INK_B * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_B)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
-    k_conv: mk_kernel(src, "ikconv")?,
+    k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
@@ -355,34 +366,61 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   })
 }
 
-// out[ooff..] = x[xoff..] normalised (times the bf16 weights w, when not 0).
-fn (m: Ink) rms(x: Int, xoff: Int, w: Int, out: Int, ooff: Int) {
-  let _r = kadd(m.k_rms, [x, if w == 0 { m.none } else { w }, out], INK_W, 1, INK_W, [u(m.hidden), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(xoff), u(ooff)])
+// out[ooff + b * ostride..] = x[xoff + b * xstride..] normalised (times the bf16 weights w, when not 0), for nb
+// positions.
+fn (m: Ink) rms(nb: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
+  let _r = kadd(m.k_rms, [x, if w == 0 { m.none } else { w }, out], INK_W, nb, INK_W, [u(m.hidden), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(xoff), u(ooff), u(xs), u(os)])
 }
 
-// The mix over depth in one kernel: n states of st, nq queries of q from element qoff; the results in out from
-// ooff, normalised times the bf16 weights w (0: none) unless raw.
-fn (m: Ink) mixq(st: Int, n: Int, q: Int, qoff: Int, nq: Int, w: Int, out: Int, ooff: Int, raw: Bool) {
-  let _r = kadd(m.k_mixq, [st, q, if w == 0 { m.none } else { w }, out], INK_W, nq, INK_W, [u(m.hidden), u(n), u(0), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 })])
+// The mix over depth in one kernel, nb positions: n states of st from element soff (a position's row ss apart), nq queries of q
+// from element qoff; the results in out from ooff (os apart a position), normalised times the bf16 weights w
+// (0: none) unless raw.
+fn (m: Ink) mixq(nb: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int, nq: Int, w: Int, out: Int, ooff: Int, os: Int, raw: Bool) {
+  let _r = kadd(m.k_mixq, [st, q, if w == 0 { m.none } else { w }, out], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os)])
 }
 
-// A core layer's message gate c on x[xoff..] with message c, then the norm times w: the result in out from ooff.
-fn (m: Ink) control(ly: InkLayer, c: Int, x: Int, xoff: Int, w: Int, out: Int, ooff: Int) {
+// A core layer's message gate c on x[xoff + b * xs..] with message c, then the norm times w: the result in out
+// from ooff (os apart a position).
+fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
   let h = m.hidden
-  let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps)])
-  run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0)])
-  m.rms(m.ct, 0, w, out, ooff)
+  let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
+  run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], nb * h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h)])
+  m.rms(nb, m.ct, 0, h, w, out, ooff, os)
 }
 
-fn (m: Ink) lin8(w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, out: Int, ooff: Int) {
-  run(m.k_lin8, [w.w, w.s, w.b, x, out], rows, [u(k), u(row0), u(xoff), u(ooff)])
+fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int) {
+  run(m.k_lin8, [w.w, w.s, w.b, x, out], nb * rows, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os)])
 }
 
-// One token at position pos (the caches hold pos positions): its batch run, and the most likely next token
-// when `want` (else 0); -1 on failure, the text in xg_last_error. A layer step is about 17 kernels (28 with
-// the loop's messages): the profile of the first form (28 and 50) showed a token's time to follow the count of
-// kernels, not their work.
+// A batch of nb positions as parts whose rows (a position's times its count) stay under INK_ROWS: (first
+// position, positions) each; a position alone when its own rows are over it.
+fn ink_parts(nb: Int, rows: Int) -> List[(Int, Int)] {
+  var per = if rows > 0 { INK_ROWS / rows } else { nb }
+  if per < 1 {
+    per = 1
+  }
+  var out: List[(Int, Int)] = []
+  var b0 = 0
+  while b0 < nb {
+    let cb = if b0 + per < nb { per } else { nb - b0 }
+    out.push((b0, cb))
+    b0 = b0 + cb
+  }
+  out
+}
+
+// One token at position pos: step_many of one.
 fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
+  m.step_many([id], pos, want)
+}
+
+// The tokens ids at positions pos up (the caches hold pos positions; at most INK_B of them) in one GPU batch,
+// and the most likely token after the last when `want` (else 0); -1 on failure, the text in xg_last_error.
+// Every kernel takes the batch's positions side by side (task #1012); what joins them is the short
+// convolutions (a position reads the three inputs before it, from the batch or the state) and attention (a
+// position sees the keys up to its own). A layer step is about 17 kernels (28 with the loop's messages).
+fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
+  let nb = ids.len()
   let h = m.hidden
   let hd = m.head_dim
   let qw = m.heads * hd
@@ -390,114 +428,139 @@ fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
   let nr = m.heads * m.d_rel
   // m.proj: q, then the raw k and v of a layer with a window, then r, the gate and the sinks
   let roff = qw + 2 * kvw
-  if pos >= m.max_pos || id < 0 {
+  let pw = roff + nr + qw + m.heads
+  let kdw = kvw + m.kv_heads * INK_TAPS
+  if nb < 1 || nb > INK_B || pos + nb > m.max_pos {
     return -1
   }
+  var idb = BytesBuilder.with_capacity(nb * 4)
+  for id in ids {
+    if id < 0 {
+      return -1
+    }
+    idb.write_le(id, 4)
+  }
+  mg.xg_write_at(m.idsb, 0, idb.freeze())
   let dumping = m.dump != ""
+  let last = pos + nb - 1
   mg.xg_begin()
-  run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.raw], h, [u(id), u(h)])
-  m.rms(m.raw, 0, m.emb_norm, m.cur, 0)
-  var nb = 0
+  run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
+  m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
+  var nbl = 0
   var pnb = 0
   for (vn, vs) in m.visits.indexed() {
     let ly = m.layers[vs.il]
     let il = vs.il
     if il == m.core_start {
       if vs.pass == 0 {
-        run_plain(m.k_copy, [m.cur, m.prelude], h, [u(0), u(0)])
-        pnb = nb
+        run_plain(m.k_copy, [m.cur, m.prelude], nb * h, [u(0), u(0), u(h), u(h), u(h)])
+        pnb = nbl
       } else {
         // the bank of the pass before: its block state after the first core block, and its output, normalised
-        run_plain(m.k_copy, [m.bl, m.bank], h, [u((pnb + 1) * h), u(0)])
-        m.rms(m.cur, 0, 0, m.bank, h)
-        run_plain(m.k_copy, [m.prelude, m.cur], h, [u(0), u(0)])
-        nb = pnb
+        run_plain(m.k_copy, [m.bl, m.bank], nb * h, [u((pnb + 1) * h), u(0), u(h), u(8 * h), u(2 * h)])
+        m.rms(nb, m.cur, 0, h, 0, m.bank, h, 2 * h)
+        run_plain(m.k_copy, [m.prelude, m.cur], nb * h, [u(0), u(0), u(h), u(h), u(h)])
+        nbl = pnb
       }
     }
     let has_msg = vs.pass > 0
     if has_msg {
-      m.mixq(m.bank, 2, ly.msg_q, 0, 4, 0, m.msg, 0, true)
+      m.mixq(nb, m.bank, 0, 2 * h, 2, ly.msg_q, 0, 4, 0, m.msg, 0, 4 * h, true)
     }
     // the stream normalised: the mix's last state, and the block state when this layer starts a block
-    m.rms(m.cur, 0, 0, m.bl, nb * h)
+    m.rms(nb, m.cur, 0, h, 0, m.bl, nbl * h, 8 * h)
     // the inputs of q, k and v, normalised, in m.ins: one for a layer with a window and no messages, else three
     let three = has_msg || !ly.sliding
     let nq = if ly.sliding { 1 } else { 3 }
     if il == 0 {
-      m.rms(m.cur, 0, ly.norms[0], m.ins, 0)
+      m.rms(nb, m.cur, 0, h, ly.norms[0], m.ins, 0, 3 * h)
     } else if !has_msg {
       for j in 0..nq {
-        m.mixq(m.bl, nb + 1, ly.attn_q, j * h, 1, ly.norms[j], m.ins, j * h, false)
+        m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, j * h, 1, ly.norms[j], m.ins, j * h, 3 * h, false)
       }
     } else {
-      m.mixq(m.bl, nb + 1, ly.attn_q, 0, nq, 0, m.mx, 0, true)
+      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, 0, nq, 0, m.mx, 0, 4 * h, true)
       for j in 0..3 {
-        m.control(ly, j, m.mx, (if j < nq { j } else { nq - 1 }) * h, ly.norms[if ly.sliding { 0 } else { j }], m.ins, j * h)
+        m.control(nb, ly, j, m.mx, (if j < nq { j } else { nq - 1 }) * h, 4 * h, ly.norms[if ly.sliding { 0 } else { j }], m.ins, j * h, 3 * h)
       }
     }
     let ko = if three { h } else { 0 }
     let vo = if three { 2 * h } else { 0 }
-    var tau = 1.0
     if ly.sliding {
-      run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], qw + 2 * kvw + nr + qw + m.heads, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0)])
-      run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0)])
-      run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0)])
+      for (b0, cb) in ink_parts(nb, pw) {
+        run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], cb * pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(b0)])
+      }
+      run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+      run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
     } else {
-      m.lin8(ly.inp, h, 0, qw, m.ins, 0, m.proj, 0)
-      m.lin8(ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, m.proj, roff)
-      m.lin8(ly.kp, h, 0, kvw + m.kv_heads * INK_TAPS, m.ins, ko, m.kd, 0)
-      m.lin8(ly.vp, h, 0, kvw + m.kv_heads * INK_TAPS, m.ins, vo, m.vd, 0)
-      run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
-      run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
-      let ratio = Float(pos + 1) / 8192.0
-      tau = 1.0 + 0.1 * (if ratio > 1.0 { ratio.log() } else { 0.0 })
+      m.lin8(nb, ly.inp, h, 0, qw, m.ins, 0, 3 * h, m.proj, 0, pw)
+      m.lin8(nb, ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, 3 * h, m.proj, roff, pw)
+      m.lin8(nb, ly.kp, h, 0, kdw, m.ins, ko, 3 * h, m.kd, 0, kdw)
+      m.lin8(nb, ly.vp, h, 0, kdw, m.ins, vo, 3 * h, m.vd, 0, kdw)
+      run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
     }
-    let ring = if ly.sliding && m.window < m.max_pos { m.window } else { m.max_pos }
-    run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], 2 * m.heads + 2 * m.kv_heads, [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), fbits(tau), u((pos % ring) * kvw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0)])
-    let first = if ly.sliding && pos - m.window + 1 > 0 { pos - m.window + 1 } else { 0 }
-    let keys = pos - first + 1
+    let ring = if ly.sliding { m.ring } else { m.max_pos }
+    let slide = if ly.sliding { 1 } else { 0 }
+    run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
+    // (the grid's keys are the last position's: the most of the batch)
+    let first = if ly.sliding && last - m.window + 1 > 0 { last - m.window + 1 } else { 0 }
+    let keys = last - first + 1
     let per = m.heads / m.kv_heads
-    run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], m.heads * keys, [u(hd), u(kvw), u(keys), u(first), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring)])
-    run(m.k_attsm, [m.att, m.proj], m.heads, [u(keys), u(m.max_pos), u(roff + nr + qw)])
-    run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], qw, [u(hd), u(kvw), u(keys), u(first), u(m.max_pos), u(per), u(roff + nr), u(ring)])
-    m.lin8(ly.op, qw, 0, h, m.ho, 0, m.ao, 0)
+    for (b0, cb) in ink_parts(nb, m.heads * keys) {
+      run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], cb * m.heads * keys, [u(hd), u(kvw), u(keys), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring), u(slide), u(m.window), u(m.heads), u(b0)])
+    }
+    run(m.k_attsm, [m.att, m.proj], nb * m.heads, [u(m.max_pos), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(pw), u(m.heads)])
+    run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], nb * qw, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads)])
+    m.lin8(nb, ly.op, qw, 0, h, m.ho, 0, qw, m.ao, 0, h)
     // the first layer of a block keeps its input as a block state and starts the stream again from its
     // attention's output
     let boundary = il % INK_BLOCK == 0
-    run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0)])
+    run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    run_plain(m.k_convst, [m.ao, vs.ca], h, [u(h), u(0), u(h), u(nb)])
     if boundary {
-      nb = nb + 1
+      nbl = nbl + 1
     }
-    m.rms(m.mid, 0, 0, m.bl, nb * h)
+    m.rms(nb, m.mid, 0, h, 0, m.bl, nbl * h, 8 * h)
     if has_msg {
-      m.mixq(m.bl, nb + 1, ly.mlp_q, 0, 1, 0, m.fx0, 0, true)
-      m.control(ly, 3, m.fx0, 0, ly.mlp_norm, m.fx, 0)
+      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, 0, m.fx0, 0, h, true)
+      m.control(nb, ly, 3, m.fx0, 0, h, ly.mlp_norm, m.fx, 0, h)
     } else {
-      m.mixq(m.bl, nb + 1, ly.mlp_q, 0, 1, ly.mlp_norm, m.fx, 0, false)
+      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, ly.mlp_norm, m.fx, 0, h, false)
     }
-    run(m.k_router, [ly.router_w, m.fx, m.rs], m.experts, [u(h), u(0)])
+    run(m.k_router, [ly.router_w, m.fx, m.rs], nb * m.experts, [u(h), u(0), u(m.experts), u(h)])
     // (the picks' scores go to m.wt; the experts' down kernel makes the weights from them)
-    run(m.k_rank, [m.rs, ly.router_b, m.idx, m.wt], m.experts, [u(m.experts), u(m.top_k)])
+    run(m.k_rank, [m.rs, ly.router_b, m.idx, m.wt], nb * m.experts, [u(m.experts), u(m.top_k)])
     if ly.fp {
-      run(m.k_x13f, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], m.top_k * m.inter, [u(h), u(m.inter), u(0)])
-      run(m.k_x2f, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
+      for (b0, cb) in ink_parts(nb, m.top_k * m.inter) {
+        run(m.k_x13f, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], cb * m.top_k * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0)])
+      }
+      run(m.k_x2f, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
     } else {
-      run(m.k_x13a, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], m.top_k * m.inter, [u(h), u(m.inter), u(0)])
-      run(m.k_x2a, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
+      for (b0, cb) in ink_parts(nb, m.top_k * m.inter) {
+        run(m.k_x13a, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], cb * m.top_k * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0)])
+      }
+      run(m.k_x2a, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
     }
-    run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0)])
+    run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    run_plain(m.k_convst, [m.eo, vs.cf], h, [u(h), u(0), u(h), u(nb)])
     if dumping {
       if mg.xg_commit() < 0 {
         return -1
       }
-      m.dump_step(vn)
+      m.dump_step(vn, nb - 1)
       mg.xg_begin()
     }
   }
   if want {
-    m.rms(m.cur, 0, 0, m.bl, nb * h)
-    m.mixq(m.bl, nb + 1, m.final_q, 0, 1, m.norm, m.fx, 0, false)
-    m.lin8(m.head, h, 0, m.vocab, m.fx, 0, m.logits, 0)
+    // (the head for the batch's last position only: its own row of the block states and of the stream)
+    m.rms(1, m.cur, (nb - 1) * h, h, 0, m.bl, (nb - 1) * 8 * h + nbl * h, 8 * h)
+    m.mixq(1, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
+    m.lin8(1, m.head, h, 0, m.vocab, m.fx, 0, h, m.logits, 0, m.vocab)
   }
   if mg.xg_commit() < 0 {
     return -1
@@ -522,8 +585,8 @@ fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
   let kvw = m.kv_heads * m.head_dim
   var out: List[(Int, Int, Int, Int)] = []
   for vs in m.visits {
-    let ring = m.layers[vs.il].sliding && m.window < m.max_pos
-    let held = if ring && k > m.window { m.window } else { k }
+    let ring = m.layers[vs.il].sliding && m.ring < m.max_pos
+    let held = if ring && k > m.ring { m.ring } else { k }
     out.push((vs.kc, 0, held * kvw * 4, 1))
     out.push((vs.vc, 0, held * kvw * 4, 1))
     out.push((vs.ck, 0, 3 * kvw * 4, 0))
@@ -578,7 +641,7 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
     // (snap_bufs gives a layer step's two caches, then its four convolution states: n / 6 is the step)
     let vs = m.visits[n / 6]
     n = n + 1
-    let ring = m.layers[vs.il].sliding && m.window < m.max_pos
+    let ring = m.layers[vs.il].sliding && m.ring < m.max_pos
     if !ring {
       mg.xg_write_at(buf, have * row, data[skip * row..kb * row])
       continue
@@ -588,11 +651,11 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
     let held = bytes / row
     for s in 0..held {
       var p = s
-      if kb > m.window {
-        p = (kb - 1) - (((kb - 1) - s) % m.window)
+      if kb > m.ring {
+        p = (kb - 1) - (((kb - 1) - s) % m.ring)
       }
       if p >= skip {
-        mg.xg_write_at(buf, ((have + p - skip) % m.window) * row, data[s * row..(s + 1) * row])
+        mg.xg_write_at(buf, ((have + p - skip) % m.ring) * row, data[s * row..(s + 1) * row])
       }
     }
   }
@@ -824,13 +887,13 @@ fn ink_rand(state: Int) -> (Int, Float) {
 
 // (the dump of a layer step: the stream's first values and its norm, a line; inkref's step-NN.f32 holds the
 // same vector for the last prompt position)
-fn (m: Ink) dump_step(vn: Int) {
-  let v = mg.xg_read_at(m.cur, 0, m.hidden * 4).view[Float32]()
+fn (m: Ink) dump_step(vn: Int, b: Int) {
+  let v = mg.xg_read_at(m.cur, b * m.hidden * 4, m.hidden * 4).view[Float32]()
   var ss = 0.0
   for i in 0..m.hidden {
     ss = ss + Float(v[i]) * Float(v[i])
   }
-  let pk = mg.xg_read_at(m.idx, 0, m.top_k * 4).view[UInt32]()
+  let pk = mg.xg_read_at(m.idx, b * 32 * 4, m.top_k * 4).view[UInt32]()
   var picks = ""
   for i in 0..m.top_k {
     picks = picks + " ${Int(pk[i])}"
@@ -900,22 +963,35 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     shift = total - skip
     os.stdio.println("snapshot: ${shift} positions of ${snap2} appended after ${skip} in ${os.clock.since(ta).millis()} ms")
   }
+  // (XO_INK_BATCH=N: the prompt is read N positions a GPU batch, INK_B by default; 1 is a token a batch. A batch
+  // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
+  // dump is on, so the dump is that position's.)
+  var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? INK_B
+  if bmax < 1 || bmax > INK_B {
+    bmax = INK_B
+  }
   var next = 0
-  for (i, id) in ids.indexed() {
-    if i < skip {
-      continue
-    }
+  var i = skip
+  while i < ids.len() {
     if snap != "" && skip == 0 && i == snap_n && snap_n > 0 {
       let ts = os.clock.now()
       let nb = m.snap_save(os.fs, snap, ids, snap_n, snap_fmt)?
       os.stdio.println("snapshot: ${snap_n} tokens written to ${snap}, ${nb / 1000000} MB in ${os.clock.since(ts).millis()} ms")
     }
-    let last = i == ids.len() - 1
+    var end = if i + bmax < ids.len() { i + bmax } else { ids.len() }
+    if snap != "" && skip == 0 && snap_n > i && snap_n < end {
+      end = snap_n
+    }
+    if dump && end == ids.len() && end - i > 1 {
+      end = ids.len() - 1
+    }
+    let last = end == ids.len()
     m.dump = if last && dump { "1" } else { "" }
-    next = m.step(id, i + shift, last)
+    next = m.step_many(ids[i..end], i + shift, last)
     if next < 0 {
       return Err("step ${i}: ${mg.xg_last_error()}")
     }
+    i = end
   }
   m.dump = ""
   let prompt_ms = os.clock.since(t1).millis()
