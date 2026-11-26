@@ -599,7 +599,7 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! 
 }
 
 fn (m: Q35) rms(x: Int, w: Int, out: Int) {
-  let _r = mg.xg_add(m.k_rms, view_of([x, w, out, m.miss]), 1024, 1, 1024, view_of([u(m.hidden), fbits(m.eps)]))
+  let _r = kadd(m.k_rms, [x, w, out, m.miss], 1024, 1, 1024, [u(m.hidden), fbits(m.eps)])
 }
 
 fn (m: Q35) lin(w: QP, x: Int, out: Int, rows: Int, width: Int) {
@@ -736,7 +736,7 @@ fn (var m: Q35) step(id: Int, pos: Int) -> Int {
           let sg = if pos < 6144 { 256 } else { 512 }
           let segs = pos / sg + 1
           run_plain(m.k_toh, [m.qb, m.qh], qw / 4, none)
-          let _f = mg.xg_add(m.k_flseg, view_of([m.qh, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)]))
+          let _f = kadd(m.k_flseg, [m.qh, ly.k16, ly.v16, m.fpo, m.fpm, m.fps], 128 * segs, m.kvh, 128, [u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)])
           run_plain(m.k_flmerge, [m.fpo, m.fpm, m.fps, m.att], qw / 4, [u(m.heads), u(hd), u(hpg), u(segs)])
           run_plain(m.k_agate, [m.att, m.gatev], qw, none)
           if m.fuse {
@@ -1328,7 +1328,7 @@ fn q35_batch(m: Q35, cap: Int) -> Q35B ! Str {
 // matrix of few rows by the row kernel on x32, the float values.
 fn (m: Q35) dense(b: Q35B, w: QP, xhalf: Int, out: Int, rows: Int, k: Int, n: Int) {
   run_plain(b.k_deqh, [w.w, w.s, w.b, b.wb], rows * k / 8, [u(k)])
-  let _r = mg.xg_add(b.k_mm, view_of([xhalf, b.wb, out]), (rows / 128) * 128, (n + 63) / 64, 128, view_of([u(n), u(rows), u(k), u(0), u(0), u(0)]))
+  let _r = kadd(b.k_mm, [xhalf, b.wb, out], (rows / 128) * 128, (n + 63) / 64, 128, [u(n), u(rows), u(k), u(0), u(0), u(0)])
 }
 
 // (the probe's cut: the run so far ends and its GPU time goes to part i)
@@ -1411,7 +1411,7 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
         let blk = n * hpg
         let ta = (blk + 31) / 32
         run_plain(b.k_qpermh, [b.bq, b.bqp], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(0)])
-        let _f = mg.xg_add(b.k_flash, view_of([b.bqp, ly.k16, ly.v16, b.bq]), 128, m.kvh * ta, 128, view_of([u(blk), u(hd), u(hpg), u(p0), u(ta), u(m.max_pos * hd), u(0)]))
+        let _f = kadd(b.k_flash, [b.bqp, ly.k16, ly.v16, b.bq], 128, m.kvh * ta, 128, [u(blk), u(hd), u(hpg), u(p0), u(ta), u(m.max_pos * hd), u(0)])
         run_plain(b.k_qperm, [b.bq, b.batt], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(1)])
         run_plain(m.k_agate, [b.batt, b.bgate], n * qw, none)
         run_plain(b.k_toh, [b.batt, b.xh], n * qw / 4, none)
@@ -1530,8 +1530,8 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
         }
         let pe = [u(m.experts), u(2 * ih)]
         run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * 2 * (ih / 8), dq3 + [u(e0), u(0), u(2), u(0), u(0)])
-        let _g = mg.xg_add(b.k_xmm, view_of([b.xg, b.xw, b.xgt, b.xtabl]), (m.inter / 128) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
-        let _p = mg.xg_add(b.k_xmm, view_of([b.xg, b.xw, b.xup, b.xtabl]), (m.inter / 128) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)]))
+        let _g = kadd(b.k_xmm, [b.xg, b.xw, b.xgt, b.xtabl], (m.inter / 128) * 128, ge * tp, 128, [u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)])
+        let _p = kadd(b.k_xmm, [b.xg, b.xw, b.xup, b.xtabl], (m.inter / 128) * 128, ge * tp, 128, [u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)])
         e0 = e0 + ge
       }
       run_plain(b.k_xact, [b.xgt, b.xup, b.bff], np * m.inter, none)
@@ -1551,7 +1551,7 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
         }
         let pe = [u(m.experts), u(ih)]
         run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * (ih / 8), dq3 + [u(e0), u(2), u(1), u(0), u(0)])
-        let _d = mg.xg_add(b.k_xmm, view_of([b.bff, b.xw, b.xdd, b.xtabl]), (h / 128) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
+        let _d = kadd(b.k_xmm, [b.bff, b.xw, b.xdd, b.xtabl], (h / 128) * 128, ge * tp, 128, [u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)])
         e0 = e0 + ge
       }
       run_plain(b.k_xscatter, [b.xdd, b.xplc, b.bselw, b.bh, b.bx], n * h, [u(h), u(m.top_k)])

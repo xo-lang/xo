@@ -1199,7 +1199,7 @@ fn (var m: Qw) stream_need(li: Int) -> Bool {
 // One position's RMSNorm: the threadgroup form where the width allows.
 fn (m: Qw) norm1(x: Int, w: Int, out: Int) {
   if m.hidden <= 4096 {
-    let _r = mg.xg_add(m.ks.rms1, view_of([x, w, out, m.miss]), 1024, 1, 1024, view_of([u(m.hidden), fbits(m.eps)]))
+    let _r = kadd(m.ks.rms1, [x, w, out, m.miss], 1024, 1, 1024, [u(m.hidden), fbits(m.eps)])
   } else {
     run(m.ks.rms, [x, w, out, m.miss], 1, [u(m.hidden), fbits(m.eps)])
   }
@@ -1396,12 +1396,12 @@ fn (m: Qw) dense_b(w: QP, x: Int, out: Int, rows: Int, k: Int, n: Int, kept: Int
         let tm = [64, 32, 64, 64, 16, 32, 32, 64][m.tile - 1]
         let tn = [64, 128, 128, 64, 64, 32, 64, 128][m.tile - 1]
         let g = [4, 4, 4, 8, 4, 4, 2, 8][m.tile - 1]
-        let _r = mg.xg_add(m.ks.mmt[m.tile - 1], view_of([m.xh, kept, out]), ((rows + tn - 1) / tn) * 32 * g, (n + tm - 1) / tm, 32 * g, view_of([u(n), u(rows), u(k), u(0), u(0), u(0)]))
+        let _r = kadd_any(m.ks.mmt[m.tile - 1], [m.xh, kept, out], ((rows + tn - 1) / tn) * 32 * g, (n + tm - 1) / tm, 32 * g, [u(n), u(rows), u(k), u(0), u(0), u(0)])
         return
       }
       if rows % 128 == 0 {
         // (64 positions by 128 rows a threadgroup, q118)
-        let _r = mg.xg_add(m.ks.mmt[2], view_of([m.xh, kept, out]), (rows / 128) * 128, (n + 63) / 64, 128, view_of([u(n), u(rows), u(k), u(0), u(0), u(0)]))
+        let _r = kadd(m.ks.mmt[2], [m.xh, kept, out], (rows / 128) * 128, (n + 63) / 64, 128, [u(n), u(rows), u(k), u(0), u(0), u(0)])
         return
       }
       mm(m.ks.mmhh, m.xh, kept, out, n, rows, k, 0)
@@ -1639,7 +1639,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
         let blk = n * hpg
         let ta = (blk + 31) / 32
         run_plain(ks.qpermh, [m.bq, m.bqp], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(0)])
-        let _f = mg.xg_add(ks.flash, view_of([m.bqp, ly.k16, ly.v16, m.bq]), 128, m.kvh * ta, 128, view_of([u(blk), u(hd), u(hpg), u(p0), u(ta), u(m.max_pos * hd), u(m.probe)]))
+        let _f = kadd(ks.flash, [m.bqp, ly.k16, ly.v16, m.bq], 128, m.kvh * ta, 128, [u(blk), u(hd), u(hpg), u(p0), u(ta), u(m.max_pos * hd), u(m.probe)])
         run_plain(ks.qperm, [m.bq, m.batt], n * qw, [u(n), u(m.heads), u(m.kvh), u(hd), u(1)])
         sa = n
       }
@@ -1657,9 +1657,9 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
           // (every key head in one run each)
           let kb = if m.halfsc { m.kbf } else { ly.keys }
           let vb = if m.halfsc { m.vbf } else { ly.values }
-          let _s = mg.xg_add(if m.halfsc { ks.mmkh } else { ks.mmkr }, view_of([m.bqp, kb, m.bsc]), ((seen + 63) / 64) * 128, m.kvh * ta, 128, view_of([u(blk), u(seen), u(hd), u(0), u(ta), u(m.max_pos * hd)]))
+          let _s = kadd(if m.halfsc { ks.mmkh } else { ks.mmkr }, [m.bqp, kb, m.bsc], ((seen + 63) / 64) * 128, m.kvh * ta, 128, [u(blk), u(seen), u(hd), u(0), u(ta), u(m.max_pos * hd)])
           run(if m.halfsc { ks.smh } else { ks.smb }, [m.bsc, m.bsum], sn * m.heads, [u(seen), u(hpg), u(p0 + sa), u(sn)])
-          let _v = mg.xg_add(if m.halfsc { ks.mmvh } else { ks.mmvr }, view_of([m.bsc, vb, m.bqp]), ((hd + 63) / 64) * 128, m.kvh * ta, 128, view_of([u(blk), u(hd), u(seen), u(0), u(ta), u(m.max_pos * hd)]))
+          let _v = kadd(if m.halfsc { ks.mmvh } else { ks.mmvr }, [m.bsc, vb, m.bqp], ((hd + 63) / 64) * 128, m.kvh * ta, 128, [u(blk), u(hd), u(seen), u(0), u(ta), u(m.max_pos * hd)])
         } else {
           for gi in 0..m.kvh {
             mmo(ks.pmmf, m.bqp, ly.keys, m.bsc, blk, seen, hd, gi * blk * seen, gi * blk * hd, gi * m.max_pos * hd)
@@ -1686,7 +1686,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
           }
         }
         run_plain(ks.toh, [m.bhn, m.xh], n * h / 4, [])
-        let _r = mg.xg_add(ks.mmt[2], view_of([m.xh, kg, m.brsc]), (m.experts / 128) * 128, (n + 63) / 64, 128, view_of([u(n), u(m.experts), u(h), u(0), u(0), u(0)]))
+        let _r = kadd(ks.mmt[2], [m.xh, kg, m.brsc], (m.experts / 128) * 128, (n + 63) / 64, 128, [u(n), u(m.experts), u(h), u(0), u(0), u(0)])
       } else {
         run(if m.gate8 { ks.lin8b } else { ks.linb }, [ly.gate.w, ly.gate.s, ly.gate.b, m.bhn, m.brsc], m.experts * n, [u(h), u(m.experts)])
       }
@@ -1759,8 +1759,8 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
           let ge = if m.experts - e0 < m.xgrp { m.experts - e0 } else { m.xgrp }
           let pe = [u(m.experts), u(2 * ih)]
           run_plain(if m.kq { ks.xdeqk } else { if m.xbits == 2 { ks.xdeqh2 } else { if hx { ks.xdeqh } else { ks.xdeq } } }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * 2 * (ih / xw8), dq3 + [u(e0), u(0), u(2), u(ly.xdt), u(m.kzg)])
-          let _g = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xgt, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
-          let _p = mg.xg_add(kmm, view_of([m.xg, m.xw, m.xup, m.xtabl]), (m.inter / tn) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)]))
+          let _g = kadd(kmm, [m.xg, m.xw, m.xgt, m.xtabl], (m.inter / tn) * 128, ge * tp, 128, [u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)])
+          let _p = kadd(kmm, [m.xg, m.xw, m.xup, m.xtabl], (m.inter / tn) * 128, ge * tp, 128, [u(h), u(m.inter)] + pe + [u(ih), u(tp), u(e0)])
           e0 = e0 + ge
         }
         if x2 {
@@ -1773,7 +1773,7 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
           let ge = if m.experts - e0 < 2 * m.xgrp { m.experts - e0 } else { 2 * m.xgrp }
           let pe = [u(m.experts), u(ih)]
           run_plain(if m.kq { ks.xdeqk } else { if m.xbits == 2 { ks.xdeqh2 } else { if hx { ks.xdeqh } else { ks.xdeq } } }, m.xbufs(li) + [m.tab, m.xtabl, m.xw], ge * (ih / xw8), dq3 + [u(e0), u(2), u(1), u(ly.xdt), u(m.kzg)])
-          let _d = mg.xg_add(kmm, view_of([m.bff, m.xw, m.xdd, m.xtabl]), (h / tn) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
+          let _d = kadd(kmm, [m.bff, m.xw, m.xdd, m.xtabl], (h / tn) * 128, ge * tp, 128, [u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)])
           e0 = e0 + ge
         }
         run_plain(if x2 { ks.xscatterh } else { ks.xscatter }, [m.xdd, m.xplc, m.bselw, m.bh, m.bx], n * h, [u(h)])
@@ -1918,10 +1918,10 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
           // for 118 at 15,986; XO_QWEN_SEG fixes it)
           let sg = if m.seg > 0 { m.seg } else { if pos < 6144 { 256 } else { 512 } }
           let segs = pos / sg + 1
-          let _f = mg.xg_add(ks.flseg, view_of([m.bqp, ly.k16, ly.v16, m.fpo, m.fpm, m.fps]), 128 * segs, m.kvh, 128, view_of([u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)]))
+          let _f = kadd(ks.flseg, [m.bqp, ly.k16, ly.v16, m.fpo, m.fpm, m.fps], 128 * segs, m.kvh, 128, [u(hpg), u(hd), u(pos), u(sg), u(m.max_pos * hd), u(segs)])
           run_plain(ks.flmerge, [m.fpo, m.fpm, m.fps, m.att], qw / 4, [u(m.heads), u(hd), u(hpg), u(segs)])
         } else if held > Q_KEYS {
-          let _sr = mg.xg_add(ks.scoresb, view_of([m.q, ly.keys, m.sc]), held, m.heads, 0, view_of(attn + [u(pos)]))
+          let _sr = kadd(ks.scoresb, [m.q, ly.keys, m.sc], held, m.heads, 0, attn + [u(pos)])
           run(ks.expb, [m.sc, m.bsum], m.heads, [u(held)])
           run(ks.attendh, [m.sc, ly.values, m.att, m.bsum], qw / 8, attn + [u(pos)])
         } else {
@@ -1934,7 +1934,7 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
         } else {
           run(ks.lin, [ly.o.w, ly.o.s, ly.o.b, m.att, m.o, m.miss], h, [u(qw)])
           if h <= 4096 {
-            let _r = mg.xg_add(ks.addrms, view_of([m.x, m.o, ly.n2, m.h, m.hn, m.miss]), 1024, 1, 1024, view_of([u(h), eps]))
+            let _r = kadd(ks.addrms, [m.x, m.o, ly.n2, m.h, m.hn, m.miss], 1024, 1, 1024, [u(h), eps])
           } else {
             run_plain(ks.add, [m.x, m.o, m.h, m.miss], h, none)
             m.norm1(m.h, ly.n2, m.hn)

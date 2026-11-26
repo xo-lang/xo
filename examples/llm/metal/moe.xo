@@ -486,7 +486,7 @@ struct Moe {
 }
 
 fn mmo8(k: Int, a: Int, w: Int, c: Int, n: Int, rows: Int, width: Int, at: Int, aoff: Int, woff: Int) {
-  let _r = mg.xg_add(k, view_of([a, w, c]), ((rows + 63) / 64) * 128, (n + 7) / 8, 128, view_of([u(n), u(rows), u(width), u(at), u(aoff), u(woff)]))
+  let _r = kadd(k, [a, w, c], ((rows + 63) / 64) * 128, (n + 7) / 8, 128, [u(n), u(rows), u(width), u(at), u(aoff), u(woff)])
 }
 
 // The 26B mixture of experts kernels (kernels/moe.metal, decision 0766),
@@ -1065,7 +1065,7 @@ fn (m: Moe) lin(n: Int, w: QP, rows: Int, k: Int, y: Int, nw: Int, out: Int, ypo
   // ypos >= 0: one position's row of y (the head, for a batch's last)
   let any = m.x
   let mode = (if nw == 0 { 0 } else { 1 }) + (if ypos >= 0 { 8 } else { 0 })
-  let _r = mg.xg_add(m.ks.qlin, view_of([w.w, w.s, w.b, y, if nw == 0 { any } else { nw }, out, any]), 32, n * rows, 32, view_of([u(rows), u(k), u(mode), fbits(m.eps), fbits(1.0), u(0), u(0), u(if ypos >= 0 { ypos } else { 0 })]))
+  let _r = kadd(m.ks.qlin, [w.w, w.s, w.b, y, if nw == 0 { any } else { nw }, out, any], 32, n * rows, 32, [u(rows), u(k), u(mode), fbits(m.eps), fbits(1.0), u(0), u(0), u(if ypos >= 0 { ypos } else { 0 })])
 }
 
 // Where the last position's scores over the vocabulary are.
@@ -1082,7 +1082,7 @@ fn (m: Moe) wq(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int) {
 // 64 positions
 fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
   if n == 1 && m.one {
-    let _r1 = mg.xg_add(m.ks.xw1, view_of([w.w, w.s, w.b, a, c]), 64, (rows + 7) / 8, 64, view_of([u(n), u(rows), u(k)]))
+    let _r1 = kadd(m.ks.xw1, [w.w, w.s, w.b, a, c], 64, (rows + 7) / 8, 64, [u(n), u(rows), u(k)])
     return
   }
   if (m.wide / 2048) % 2 == 1 && n >= 64 {
@@ -1101,10 +1101,10 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
     if n >= 256 && (m.tm == 128 || m.tm == 0 && auto128) {
       let k1 = if hf { if abf == 1 { if m.dsg >= 1 { m.ks.qmm128sa } else { m.ks.qmm128ha } } else if abf == 2 { if m.dsg == 1 { m.ks.qmm128sb } else { m.ks.qmm128hb } } else { m.ks.qmm128h } } else if tf1 { m.ks.qmm128t } else { m.ks.qmm128 }
       if m.qw == 1 && hf && abf >= 1 {
-        let _w = mg.xg_add(if abf == 1 { m.ks.qmmwa } else { m.ks.qmmwb }, view_of([a, w.w, w.s, w.b, c]), ((rows + 127) / 128) * 256, (n + 127) / 128, 256, view_of([u(n), u(rows), u(k)]))
+        let _w = kadd(if abf == 1 { m.ks.qmmwa } else { m.ks.qmmwb }, [a, w.w, w.s, w.b, c], ((rows + 127) / 128) * 256, (n + 127) / 128, 256, [u(n), u(rows), u(k)])
         return
       }
-      let _t1 = mg.xg_add(k1, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * 256, (n + 127) / 128, 256, view_of([u(n), u(rows), u(k)]))
+      let _t1 = kadd(k1, [a, w.w, w.s, w.b, c], ((rows + 63) / 64) * 256, (n + 127) / 128, 256, [u(n), u(rows), u(k)])
       return
     }
     // (a or c as bfloat: the 64 position bfloat tiles whatever the
@@ -1115,7 +1115,7 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
     let tw = if big && !hf { 256 } else { 128 }
     // (bit 16384: float32 tiles with the reduced product, MLX's TF32)
     let tf = (m.wide / 16384) % 2 == 1
-    let _t = mg.xg_add(if big { if hf { if abf == 1 { m.ks.qmm64ha } else if abf == 2 { m.ks.qmm64hb } else { m.ks.qmm64h } } else if tf { m.ks.qmm64t } else { m.ks.qmm64 } } else { if hf { m.ks.qmm16h } else if tf { m.ks.qmm16t } else { m.ks.qmm16 } }, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + tm - 1) / tm, tw, view_of([u(n), u(rows), u(k)]))
+    let _t = kadd(if big { if hf { if abf == 1 { m.ks.qmm64ha } else if abf == 2 { m.ks.qmm64hb } else { m.ks.qmm64h } } else if tf { m.ks.qmm64t } else { m.ks.qmm64 } } else { if hf { m.ks.qmm16h } else if tf { m.ks.qmm16t } else { m.ks.qmm16 } }, [a, w.w, w.s, w.b, c], ((rows + 63) / 64) * tw, (n + tm - 1) / tm, tw, [u(n), u(rows), u(k)])
     return
   }
   // (wq1 works 4 positions out a thread whatever the batch: 2 take the
@@ -1123,14 +1123,14 @@ fn (m: Moe) wq2(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, abf: Int) {
   // each. The 8 position form for 5 to 8 was slower: 8,046 us a batch
   // for 6,895 at 6 positions, 9,074 for 7,728 at 8, s435)
   let tv = if n <= 2 { 2 } else { 4 }
-  let _r = mg.xg_add(if tv == 2 { m.ks.wq9 } else { m.ks.wq1 }, view_of([w.w, w.s, w.b, a, c]), 64 * ((n + tv - 1) / tv), (rows + 7) / 8, 64, view_of([u(n), u(rows), u(k)]))
+  let _r = kadd(if tv == 2 { m.ks.wq9 } else { m.ks.wq1 }, [w.w, w.s, w.b, a, c], 64 * ((n + tv - 1) / tv), (rows + 7) / 8, 64, [u(n), u(rows), u(k)])
 }
 
 // gemma.xo's vn: a norm a vector of hd values, by flags its weights
 // (1), rotary positions (2), written to the cache's rows (4).
 fn (m: Moe) vn(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, pos: Int, rot: Int, theta: UInt32) {
   if m.fuse % 2 == 1 && n >= 32 && (flags / 2) % 2 == 0 {
-    if m.vn8 > 0 && hd % 128 == 0 { let _v = mg.xg_add(m.ks.xvnt8, view_of([inb, w, out, m.rtab_s, out]), 256, (n * vecs + 7) / 8, 256, view_of([u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)])) } else {
+    if m.vn8 > 0 && hd % 128 == 0 { let _v = kadd(m.ks.xvnt8, [inb, w, out, m.rtab_s, out], 256, (n * vecs + 7) / 8, 256, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)]) } else {
     run(m.ks.xvnt1, [inb, w, out, m.rtab_s, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)]) }
     return
   }
@@ -1143,22 +1143,22 @@ fn (m: Moe) vn(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: In
 fn (m: Moe) xprod(mix: Bool, xq: Int, a: Int, w: QP, c: Int, rows: Int, k: Int, prow: Int, tiles: Int, xtw: Int, big: Int, hf: Bool, tf: Bool, bfa: Bool) {
   let ks = m.ks
   if !mix && (m.w2 == 5 || m.w2 == 7 || m.w2 == 8 || m.w2 == 10) && xq == ks.xqmm64hb {
-    let _p = mg.xg_add(if m.w2 == 10 { if m.uq == 1 { ks.xqmm64hau } else { ks.xqmm64ha } } else if m.w2 == 8 { ks.xqmm64h8 } else if m.w2 == 7 { ks.xqmm64h7 } else { ks.xqmm64h5 }, view_of([a, w.w, w.s, w.b, c, m.g_texp, m.g_tot, m.g_off, m.g_cnt]), ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, view_of([u(prow), u(rows), u(k)]))
+    let _p = kadd(if m.w2 == 10 { if m.uq == 1 { ks.xqmm64hau } else { ks.xqmm64ha } } else if m.w2 == 8 { ks.xqmm64h8 } else if m.w2 == 7 { ks.xqmm64h7 } else { ks.xqmm64h5 }, [a, w.w, w.s, w.b, c, m.g_texp, m.g_tot, m.g_off, m.g_cnt], ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, [u(prow), u(rows), u(k)])
     return
   }
   if !mix && m.w2 == 1 && xq == ks.xqmm64hb {
-    let _p = mg.xg_add(ks.xqmm64h2, view_of([a, w.w, w.s, w.b, c, m.g_texp, m.g_tot]), ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, view_of([u(prow), u(rows), u(k)]))
+    let _p = kadd(ks.xqmm64h2, [a, w.w, w.s, w.b, c, m.g_texp, m.g_tot], ((rows + 63) / 64) * xtw, (tiles + 1) / 2, xtw, [u(prow), u(rows), u(k)])
     return
   }
   if !mix {
-    let _p = mg.xg_add(xq, view_of([a, w.w, w.s, w.b, c, m.g_texp, m.g_tot]), ((rows + 63) / 64) * xtw, tiles, xtw, view_of([u(prow), u(rows), u(k)]))
+    let _p = kadd(xq, [a, w.w, w.s, w.b, c, m.g_texp, m.g_tot], ((rows + 63) / 64) * xtw, tiles, xtw, [u(prow), u(rows), u(k)])
     return
   }
   let kb = if hf { if bfa { ks.xv64hb } else { ks.xv64h } } else if tf { ks.xv64t } else { ks.xv32 }
   let ksm = if hf { if bfa { ks.xv32hb } else { ks.xv32h } } else if tf { ks.xv32t } else { ks.xv16 }
   let twb = if tf && !hf { 256 } else { 128 }
-  let _b = mg.xg_add(kb, view_of([a, w.w, w.s, w.b, c, m.g_tb, m.g_tot]), ((rows + 63) / 64) * twb, prow / big + 1, twb, view_of([u(prow), u(rows), u(k), u(1)]))
-  let _s = mg.xg_add(ksm, view_of([a, w.w, w.s, w.b, c, m.g_ts, m.g_tot]), ((rows + 63) / 64) * 128, m.experts, 128, view_of([u(prow), u(rows), u(k), u(2)]))
+  let _b = kadd(kb, [a, w.w, w.s, w.b, c, m.g_tb, m.g_tot], ((rows + 63) / 64) * twb, prow / big + 1, twb, [u(prow), u(rows), u(k), u(1)])
+  let _s = kadd(ksm, [a, w.w, w.s, w.b, c, m.g_ts, m.g_tot], ((rows + 63) / 64) * 128, m.experts, 128, [u(prow), u(rows), u(k), u(2)])
 }
 
 // One stage of an attention sub-block in the bf16 path with gmmnbp
@@ -1171,18 +1171,18 @@ fn (m: Moe) asub(stage: Int, scb: Int, ly: XLayer, qin: Int, t0: Int, g: Int, n:
   let cols = p0 + g - lo0
   let tph = (bb + 31) / 32
   if stage == 0 {
-    let _s = mg.xg_add(if m.asg == 1 { ks.gmmfs } else { ks.gmmfb }, view_of([qin, ly.keys, scb]), ((cols + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip)]))
+    let _s = kadd(if m.asg == 1 { ks.gmmfs } else { ks.gmmfb }, [qin, ly.keys, scb], ((cols + 63) / 64) * 128, ly.kvh * tph, 128, [u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip)])
   } else if stage == 1 {
-    if m.sb8 > 0 { let _s = mg.xg_add(ks.xsoftb8, view_of([scb, m.rs]), 256, (g * m.heads + 7) / 8, 256, view_of([u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk), u(g * m.heads), u(if cols % 4 == 0 { m.sb8 } else { 1 })])) } else { run(ks.xsoftb2, [scb, m.rs], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk)]) }
+    if m.sb8 > 0 { let _s = kadd(ks.xsoftb8, [scb, m.rs], 256, (g * m.heads + 7) / 8, 256, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk), u(g * m.heads), u(if cols % 4 == 0 { m.sb8 } else { 1 })]) } else { run(ks.xsoftb2, [scb, m.rs], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk)]) }
   } else {
-    let _s = mg.xg_add(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip), u(m.heads), u(n), u(t0)]))
+    let _s = kadd(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, [scb, ly.values, m.att, m.rs], if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, [u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(m.askip), u(m.heads), u(n), u(t0)])
   }
 }
 
 // vn with the batch's rotary table (xrtab)
 fn (m: Moe) vnt(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, pos: Int, rot: Int, theta: UInt32, tab: Int) {
   if m.fuse % 2 == 1 {
-    if m.vn8 > 0 && hd % 128 == 0 { let _v = mg.xg_add(m.ks.xvnt8, view_of([inb, w, out, tab, out]), 256, (n * vecs + 7) / 8, 256, view_of([u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)])) } else {
+    if m.vn8 > 0 && hd % 128 == 0 { let _v = kadd(m.ks.xvnt8, [inb, w, out, tab, out], 256, (n * vecs + 7) / 8, 256, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos), u(n)]) } else {
     run(m.ks.xvnt1, [inb, w, out, tab, out], n * vecs, [u(hd), u(vecs), fbits(m.eps), u(flags), u(pos), u(rot), theta, u(m.max_pos)]) }
     return
   }
@@ -1328,7 +1328,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       // the input's norm inside; xqkvnorm as for the step's kernels
       let fk = if n == 1 && m.one { ks.qkvw1 } else { ks.qkvw4 }
       let fv = if n == 1 && m.one { 1 } else { 4 }
-      let _r = mg.xg_add(fk, view_of([ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, vq.w, vq.s, vq.b, m.x, ly.norm_in, m.qraw]), 64 * ((n + fv - 1) / fv), (qw + kw + vw + 7) / 8, 64, view_of([u(qw), u(kw), u(vw), u(h), eps, u(n)]))
+      let _r = kadd(fk, [ly.q.w, ly.q.s, ly.q.b, ly.k.w, ly.k.s, ly.k.b, vq.w, vq.s, vq.b, m.x, ly.norm_in, m.qraw], 64 * ((n + fv - 1) / fv), (qw + kw + vw + 7) / 8, 64, [u(qw), u(kw), u(vw), u(h), eps, u(n)])
     } else if m.on(1) && wd % 2 == 1 {
       let qa = if bfa { 1 } else { 0 }
       if (m.fuse / 2) % 2 == 1 && n >= 32 {
@@ -1348,7 +1348,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         let tab = if ly.full { m.rtab_f } else { m.rtab_s }
         if qpd {
           // (XO_MOE_QP=1: the queries in bfloat, in key head order, to m.att)
-          if m.vn8 > 0 { let _v = mg.xg_add(m.ks.xvnt8p, view_of([m.qraw, ly.q_norm, qbuf, tab]), 256, (n * m.heads + 7) / 8, 256, view_of([u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)])) } else {
+          if m.vn8 > 0 { let _v = kadd(m.ks.xvnt8p, [m.qraw, ly.q_norm, qbuf, tab], 256, (n * m.heads + 7) / 8, 256, [u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)]) } else {
           run(m.ks.xvnt1p, [m.qraw, ly.q_norm, qbuf, tab], n * m.heads, [u(hd), u(m.heads), fbits(m.eps), u(3), u(pos), u(rot), theta, u(m.max_pos), u(n), u(m.heads / ly.kvh)]) }
         } else {
           m.vnt(n, m.qraw, ly.q_norm, m.q, hd, m.heads, 3, pos, rot, theta, tab)
@@ -1419,7 +1419,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       let step = if m.ab > 0 && !small { m.ab } else { n }
       if fad {
         let tpa = (blk + 31) / 32
-        let _s = mg.xg_add(if hd == 256 { ks.xfattb256 } else { ks.xfattb512 }, view_of([qin, ly.keys, ly.values, m.att]), 256, ly.kvh * tpa, 256, view_of([u(blk), u(hd), u(pos + n), u(blk * hd), u(m.max_pos * hd), u(0), u(tpa), u(pos), u(window), u(0), u(hpg), u(m.heads), u(n), u(if m.fa == 1 { 0 } else { 1 }), u(step)]))
+        let _s = kadd(if hd == 256 { ks.xfattb256 } else { ks.xfattb512 }, [qin, ly.keys, ly.values, m.att], 256, ly.kvh * tpa, 256, [u(blk), u(hd), u(pos + n), u(blk * hd), u(m.max_pos * hd), u(0), u(tpa), u(pos), u(window), u(0), u(hpg), u(m.heads), u(n), u(if m.fa == 1 { 0 } else { 1 }), u(step)])
       }
       var t0 = 0
       // (XO_METAL_CONC=4: sub-blocks take sc and sc2 in turn, and a
@@ -1459,7 +1459,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         let one_run = !small && (m.nop / 1024000 % 2 == 0 || m.kvb == 2)
         let tph = (bb + 31) / 32
         if one_run && m.ap % 2 == 0 {
-          let _s = mg.xg_add(if battn { if m.asg == 1 { ks.gmmfs } else { ks.gmmfb } } else if red { ks.gmmfr } else { ks.gmmf }, view_of([qin, ly.keys, scb]), ((cols + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })]))
+          let _s = kadd(if battn { if m.asg == 1 { ks.gmmfs } else { ks.gmmfb } } else if red { ks.gmmfr } else { ks.gmmf }, [qin, ly.keys, scb], ((cols + 63) / 64) * 128, ly.kvh * tph, 128, [u(bb), u(cols), u(hd), u(bb * cols), u(blk * hd), u(m.max_pos * hd), u(0), u(t0 * hpg * hd), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })])
         }
         for gi in 0..ly.kvh {
           if small {
@@ -1471,16 +1471,16 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
         if (m.ap / 2) % 2 == 0 {
           if soft2 {
             // (two passes: the sums go to m.rs for qpermbs)
-            if m.sb8 > 0 { let _s = mg.xg_add(ks.xsoftb8, view_of([scb, m.rs]), 256, (g * m.heads + 7) / 8, 256, view_of([u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk), u(g * m.heads), u(if cols % 4 == 0 { m.sb8 } else { 1 })])) } else { run(ks.xsoftb2, [scb, m.rs], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk)]) }
+            if m.sb8 > 0 { let _s = kadd(ks.xsoftb8, [scb, m.rs], 256, (g * m.heads + 7) / 8, 256, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk), u(g * m.heads), u(if cols % 4 == 0 { m.sb8 } else { 1 })]) } else { run(ks.xsoftb2, [scb, m.rs], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0), u(t0 * hpg), u(blk)]) }
           } else {
             run(if battn { ks.xsoftb } else { ks.xsoft }, [m.sc], g * m.heads, [u(cols), u(hpg), u(p0), u(window), u(g), u(lo0)])
           }
         }
         if one_run && (m.ap / 4) % 2 == 0 {
           if npd {
-            let _s = mg.xg_add(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, view_of([scb, ly.values, m.att, m.rs]), if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 }), u(m.heads), u(n), u(t0)]))
+            let _s = kadd(if m.nb2 == 2 { ks.gmmnb4 } else if m.nb2 == 1 { ks.gmmnb2 } else if m.asg == 1 { ks.gmmnbs } else { ks.gmmnbp }, [scb, ly.values, m.att, m.rs], if m.nb2 == 2 { ((hd + 255) / 256) * 128 } else if m.nb2 == 1 { ((hd + 127) / 128) * 128 } else { ((hd + 63) / 64) * 128 }, ly.kvh * tph, 128, [u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 }), u(m.heads), u(n), u(t0)])
           } else {
-            let _s = mg.xg_add(if battn { ks.gmmnb } else if red { ks.gmmnr } else { ks.gmmn }, view_of([m.sc, ly.values, m.q]), ((hd + 63) / 64) * 128, ly.kvh * tph, 128, view_of([u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })]))
+            let _s = kadd(if battn { ks.gmmnb } else if red { ks.gmmnr } else { ks.gmmn }, [m.sc, ly.values, m.q], ((hd + 63) / 64) * 128, ly.kvh * tph, 128, [u(bb), u(hd), u(cols), u(blk * hd), u(bb * cols), u(m.max_pos * hd), u(t0 * hpg * hd), u(0), u(lo0 * hd), u(tph), u(p0), u(window), u(lo0), u(hpg), u(if battn { m.askip } else { 0 })])
           }
         }
         for gi in 0..ly.kvh {
@@ -1522,9 +1522,9 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       }
       if m.nop / 2000 % 2 == 1 {
       } else if multi {
-        let _r = mg.xg_add(ks.ssoftm, view_of([m.sc]), 256, n * m.heads, 256, view_of(attn + rp))
+        let _r = kadd(ks.ssoftm, [m.sc], 256, n * m.heads, 256, attn + rp)
       } else if m.ss8 {
-        let _r = mg.xg_add(ks.xssoft, view_of([m.sc]), 256, n * m.heads, 256, view_of(attn))
+        let _r = kadd(ks.xssoft, [m.sc], 256, n * m.heads, 256, attn)
       } else {
         run(ks.ssoft, [m.sc], n * m.heads, attn)
       }
@@ -1571,7 +1571,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       // (a probe, XO_MOE_MG bit 1024: o by the head's kernel, 8 rows
       // over 2 SIMD groups, which reads the head at twice a layer
       // product's rate)
-      let _o = mg.xg_add(ks.xw1, view_of([ly.o.w, ly.o.s, ly.o.b, m.att, m.raw]), 64, (h + 7) / 8, 64, view_of([u(1), u(h), u(qw)]))
+      let _o = kadd(ks.xw1, [ly.o.w, ly.o.s, ly.o.b, m.att, m.raw], 64, (h + 7) / 8, 64, [u(1), u(h), u(qw)])
     } else if m.on(4) {
       m.lin(n, ly.o, h, qw, m.att, 0, m.raw, -1)
     }
@@ -1591,7 +1591,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       m.wq2(n, ly.up, m.inter, h, m.hb, m.gup, da)
       if early_r {
         mg.xg_free_next()
-        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.r_scale, m.g_in]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.g_in], n, [u(h), eps]) }
+        if m.sg8 == 1 { let _n = kadd(ks.nrm8, [m.x1, ly.r_scale, m.g_in], 256, (n + 7) / 8, 256, [u(h), eps, u(n)]) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.g_in], n, [u(h), eps]) }
       }
       if bfa {
         run_plain(ks.geglub, [m.graw, m.gup, m.ff], n * m.inter / 4, [u(0)])
@@ -1605,7 +1605,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       // normed input with the router's scores)
       let rr = if m.mr == 1 || m.mr == 2 || m.mr == 4 { m.mr } else { 8 }
       let kk = if rr == 1 { ks.mlphr1 } else if rr == 2 { ks.mlphr2 } else if rr == 4 { ks.mlphr4 } else { ks.mlphr8 }
-      let _n = mg.xg_add(ks.xnr1, view_of([m.x, m.raw, ly.norm_post_attn, ly.norm_pre_ff, m.x1, m.hb, m.rs, ly.norm_pre_ff2, m.hb2]), 1024, 1, 1024, view_of([u(h), eps]))
+      let _n = kadd(ks.xnr1, [m.x, m.raw, ly.norm_post_attn, ly.norm_pre_ff, m.x1, m.hb, m.rs, ly.norm_pre_ff2, m.hb2], 1024, 1, 1024, [u(h), eps])
       run(kk, [ly.gate.w, ly.gate.s, ly.gate.b, ly.up.w, ly.up.s, ly.up.b, m.hb, m.ff, ly.router.w, ly.router.s, ly.router.b, m.x1, ly.r_scale, m.rsc, m.rs], m.inter / rr + m.experts, [u(m.inter), u(h), u(m.inter / rr), u(m.experts), fbits(1.0 / Float(h).sqrt())])
     } else if mg_mr {
       let rr = if m.mr == 1 || m.mr == 2 || m.mr == 4 { m.mr } else { 8 }
@@ -1649,13 +1649,13 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
             mg.xg_free_next()
           } else {
             if m.on(16) && (wd / 8) % 2 == 1 && bfa { mg.xg_free_more() }
-            if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.r_scale, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.hb], n, [u(h), eps]) }
+            if m.sg8 == 1 { let _n = kadd(ks.nrm8, [m.x1, ly.r_scale, m.hb], 256, (n + 7) / 8, 256, [u(h), eps, u(n)]) } else { run(ks.nrm1, [m.x1, ly.r_scale, m.hb], n, [u(h), eps]) }
           }
-          let _q = if m.rq == 1 { mg.xg_add(ks.rq8t, view_of([rin, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(m.experts), u(h)])) } else { mg.xg_add(ks.rq8, view_of([rin, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 256, (n + 63) / 64, 256, view_of([u(n), u(m.experts), u(h)])) }
+          let _q = if m.rq == 1 { kadd(ks.rq8t, [rin, ly.router.w, ly.router.s, ly.router.b, m.rsc], ((m.experts + 63) / 64) * 128, (n + 31) / 32, 128, [u(n), u(m.experts), u(h)]) } else { kadd(ks.rq8, [rin, ly.router.w, ly.router.s, ly.router.b, m.rsc], ((m.experts + 63) / 64) * 256, (n + 63) / 64, 256, [u(n), u(m.experts), u(h)]) }
           run_plain(ks.rsk, [m.rsc], n * m.experts, [fbits(1.0 / Float(h).sqrt())])
         } else if n >= 256 && rtile {
           run_plain(ks.nscale, [m.x1, m.rs, ly.r_scale, m.hb], n * h, [u(h)])
-          let _q = if m.rq == 1 { mg.xg_add(ks.rq8t, view_of([m.hb, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(m.experts), u(h)])) } else { mg.xg_add(ks.rq8, view_of([m.hb, ly.router.w, ly.router.s, ly.router.b, m.rsc]), ((m.experts + 63) / 64) * 256, (n + 63) / 64, 256, view_of([u(n), u(m.experts), u(h)])) }
+          let _q = if m.rq == 1 { kadd(ks.rq8t, [m.hb, ly.router.w, ly.router.s, ly.router.b, m.rsc], ((m.experts + 63) / 64) * 128, (n + 31) / 32, 128, [u(n), u(m.experts), u(h)]) } else { kadd(ks.rq8, [m.hb, ly.router.w, ly.router.s, ly.router.b, m.rsc], ((m.experts + 63) / 64) * 256, (n + 63) / 64, 256, [u(n), u(m.experts), u(h)]) }
           run_plain(ks.rsk, [m.rsc], n * m.experts, [fbits(1.0 / Float(h).sqrt())])
         } else {
           run(ks.router8b, [ly.router.w, ly.router.s, ly.router.b, m.x1, ly.r_scale, m.rsc, m.rs], n * m.experts, [u(m.experts), u(h), eps, fbits(1.0 / Float(h).sqrt())])
@@ -1711,13 +1711,13 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       let sf = m.on(32) && !m.rs1 && m.per % 2 == 0 && !mg_soft && !mg_h
       if (m.fuse / 4) % 2 == 1 && n >= 32 {
         if sf { mg.xg_free_more3() }
-        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.norm_pre_ff2, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
+        if m.sg8 == 1 { let _n = kadd(ks.nrm8, [m.x1, ly.norm_pre_ff2, m.hb], 256, (n + 7) / 8, 256, [u(h), eps, u(n)]) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
       } else {
         run(ks.rms1, [m.x1, m.rs], n, [u(h), eps])
         run_plain(ks.nscale, [m.x1, m.rs, ly.norm_pre_ff2, m.hb], n * h, [u(h)])
       }
       if sf { mg.xg_free_more3() }
-      if m.sg8 == 1 { let _c = mg.xg_add(ks.xcnt8, view_of([m.sel_i, m.g_cnt]), 256, m.experts, 256, view_of([u(pairs)])) } else { run(ks.xcnt, [m.sel_i, m.g_cnt], m.experts, [u(pairs)]) }
+      if m.sg8 == 1 { let _c = kadd(ks.xcnt8, [m.sel_i, m.g_cnt], 256, m.experts, 256, [u(pairs)]) } else { run(ks.xcnt, [m.sel_i, m.g_cnt], m.experts, [u(pairs)]) }
       if m.tstat == 1 {
         run_plain(ks.xcsave, [m.g_cnt, m.g_stat], m.experts, [u(li), u(m.experts)])
       }
@@ -1749,9 +1749,9 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       let gud = m.gu >= 1 && !mix && bm == 64 && hf && bfa && m.db != 1 && m.nop / 16000 % 2 == 0 && m.nop / 128000 % 2 == 0
       if gud && m.gu == 2 {
         m.xprod(mix, xq, m.g_in, ly.xgate, m.g_a, m.xinter, h, prow, tiles, xtw, big, hf, tf, bfa)
-        let _u = mg.xg_add(ks.xqmm64hg, view_of([m.g_in, ly.xup.w, ly.xup.s, ly.xup.b, m.g_ff, m.g_texp, m.g_tot, m.g_a]), ((m.xinter + 63) / 64) * xtw, tiles, xtw, view_of([u(prow), u(m.xinter), u(h)]))
+        let _u = kadd(ks.xqmm64hg, [m.g_in, ly.xup.w, ly.xup.s, ly.xup.b, m.g_ff, m.g_texp, m.g_tot, m.g_a], ((m.xinter + 63) / 64) * xtw, tiles, xtw, [u(prow), u(m.xinter), u(h)])
       } else if gud {
-        let _g = mg.xg_add(ks.xqmm64gu, view_of([m.g_in, ly.xgate.w, ly.xgate.s, ly.xgate.b, ly.xup.w, ly.xup.s, ly.xup.b, m.g_ff, m.g_texp, m.g_tot]), ((m.xinter + 63) / 64) * xtw, tiles, xtw, view_of([u(prow), u(m.xinter), u(h)]))
+        let _g = kadd(ks.xqmm64gu, [m.g_in, ly.xgate.w, ly.xgate.s, ly.xgate.b, ly.xup.w, ly.xup.s, ly.xup.b, m.g_ff, m.g_texp, m.g_tot], ((m.xinter + 63) / 64) * xtw, tiles, xtw, [u(prow), u(m.xinter), u(h)])
       } else if m.nop / 16000 % 2 == 0 {
         m.xprod(mix, xq, m.g_in, ly.xgate, m.g_a, m.xinter, h, prow, tiles, xtw, big, hf, tf, bfa)
         if !mix { mg.xg_free_next() }
@@ -1780,12 +1780,12 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       }
     } else if m.on(64) && (wd / 16) % 2 == 1 {
       if (m.fuse / 4) % 2 == 1 && n >= 32 {
-        if m.sg8 == 1 { let _n = mg.xg_add(ks.nrm8, view_of([m.x1, ly.norm_pre_ff2, m.hb]), 256, (n + 7) / 8, 256, view_of([u(h), eps, u(n)])) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
+        if m.sg8 == 1 { let _n = kadd(ks.nrm8, [m.x1, ly.norm_pre_ff2, m.hb], 256, (n + 7) / 8, 256, [u(h), eps, u(n)]) } else { run(ks.nrm1, [m.x1, ly.norm_pre_ff2, m.hb], n, [u(h), eps]) }
       } else {
         run(ks.rms1, [m.x1, m.rs], n, [u(h), eps])
         run_plain(ks.nscale, [m.x1, m.rs, ly.norm_pre_ff2, m.hb], n * h, [u(h)])
       }
-      let _r = mg.xg_add(ks.xmlpw, view_of([ly.xgate.w, ly.xgate.s, ly.xgate.b, ly.xup.w, ly.xup.s, ly.xup.b, m.hb, m.sel_i, m.xff]), 64 * n * m.top_k, (m.xinter + 7) / 8, 64, view_of([u(m.xinter), u(h), u(n * m.top_k), u(m.top_k)]))
+      let _r = kadd(ks.xmlpw, [ly.xgate.w, ly.xgate.s, ly.xgate.b, ly.xup.w, ly.xup.s, ly.xup.b, m.hb, m.sel_i, m.xff], 64 * n * m.top_k, (m.xinter + 7) / 8, 64, [u(m.xinter), u(h), u(n * m.top_k), u(m.top_k)])
     } else if mg_h {
       let xa = m.top_k * m.xinter
       let gr = if m.xr / 10 == 2 || m.xr / 10 == 4 || m.xr / 10 == 8 { m.xr / 10 } else { 1 }
@@ -1802,7 +1802,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
     if grouped {
       // (the down product and the sum are in the grouped run above)
     } else if m.on(128) && (wd / 32) % 2 == 1 {
-      let _r = mg.xg_add(ks.xdownw, view_of([ly.xdown.w, ly.xdown.s, ly.xdown.b, m.xff, m.sel_i, m.sel_w, m.raw2]), 64 * n, (h + 7) / 8, 64, view_of([u(h), u(m.xinter), u(m.top_k), u(n)]))
+      let _r = kadd(ks.xdownw, [ly.xdown.w, ly.xdown.s, ly.xdown.b, m.xff, m.sel_i, m.sel_w, m.raw2], 64 * n, (h + 7) / 8, 64, [u(h), u(m.xinter), u(m.top_k), u(n)])
     } else if mg_h && (m.xr % 10 == 2 || m.xr % 10 == 4) {
       run(ks.xdownr, [ly.xdown.w, ly.xdown.s, ly.xdown.b, m.xff, m.sel_i, m.sel_w, m.ub2], h * (m.xr % 10), [u(h), u(m.xinter), u(m.top_k), u(m.xr % 10)])
     } else if mg_h {
@@ -1835,7 +1835,7 @@ fn moe_runp(m0: Moe, ids: List[Int], pos: Int, all: Bool) -> (List[Int], Int) {
       run_plain(ks.xfc, [m.ub, m.raw2, ly.norm_post_ff1, ly.norm_post_ff2, ly.norm_post_ff, m.x1, ly.scalar, m.x, m.g_cnt3], n * h, [u(h)])
     } else if m.on(256) && n == 1 && (m.mg / 64) % 2 == 1 && h <= 3072 {
       let dparts = if mg_h && (m.xr % 10 == 2 || m.xr % 10 == 4) { m.xr % 10 } else { 1 }
-      let _f = mg.xg_add(ks.xfin1, view_of([m.ub, if dparts > 1 { m.ub2 } else { m.raw2 }, ly.norm_post_ff1, ly.norm_post_ff2, ly.norm_post_ff, m.x1, ly.scalar, m.x]), 1024, 1, 1024, view_of([u(h), eps, u(dparts)]))
+      let _f = kadd(ks.xfin1, [m.ub, if dparts > 1 { m.ub2 } else { m.raw2 }, ly.norm_post_ff1, ly.norm_post_ff2, ly.norm_post_ff, m.x1, ly.scalar, m.x], 1024, 1, 1024, [u(h), eps, u(dparts)])
     } else if m.on(256) && !bfa {
       run(ks.xfinal, [m.ub, m.raw2, ly.norm_post_ff1, ly.norm_post_ff2, ly.norm_post_ff, m.x1, ly.scalar, m.x], n * h / 32, [u(h), eps])
       if m.tw == 8 {

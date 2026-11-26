@@ -351,7 +351,7 @@ fn qlayout(os: Os) -> () ! Str {
   let k = mk_kernel(src, "qmrlay")?
   let buf = scratch(32 * 128 + 64)?
   mg.xg_begin()
-  let _r = mg.xg_add(k, view_of([buf]), 32, 1, 32, view_of([u(0)]))
+  let _r = kadd(k, [buf], 32, 1, 32, [u(0)])
   if mg.xg_commit() < 0 {
     return Err(mg.xg_last_error())
   }
@@ -869,22 +869,22 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
       let f16 = (g.qro / 1024) % 2 == 1
       let w32 = (n > 16 || (g.qro / 33554432) % 2 == 1) && (g.qro / 8388608) % 2 == 1
       if (g.qro / 1048576) % 2 == 1 && w32 {
-        let _o = mg.xg_add(g.ks.qmrti32, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + 31) / 32, 256, view_of([u(n), u(rows), u(k)]))
+        let _o = kadd(g.ks.qmrti32, [a, w.w, w.s, w.b, c], (rows / 32) * 256, (n + 31) / 32, 256, [u(n), u(rows), u(k)])
       } else if (g.qro / 1048576) % 2 == 1 && (!m8 || (g.qro / 2097152) % 2 == 1) {
-        let _o = mg.xg_add(if m8 { g.ks.qmrti8 } else { g.ks.qmrti16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+        let _o = kadd(if m8 { g.ks.qmrti8 } else { g.ks.qmrti16 }, [a, w.w, w.s, w.b, c], (rows / 32) * 256, (n + mp - 1) / mp, 256, [u(n), u(rows), u(k)])
       } else if h16 || f16 {
-        let _h = mg.xg_add(if h16 { if m8 { g.ks.qmrb8 } else { g.ks.qmrb16 } } else { if m8 { g.ks.qmrh8 } else { g.ks.qmrh16 } }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+        let _h = kadd(if h16 { if m8 { g.ks.qmrb8 } else { g.ks.qmrb16 } } else { if m8 { g.ks.qmrh8 } else { g.ks.qmrh16 } }, [a, w.w, w.s, w.b, c], (rows / 32) * 256, (n + mp - 1) / mp, 256, [u(n), u(rows), u(k)])
       } else if wide {
-        let _w = mg.xg_add(if m8 { g.ks.qmrw8 } else { g.ks.qmrw16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 512, (n + mp - 1) / mp, 512, view_of([u(n), u(rows), u(k)]))
+        let _w = kadd(if m8 { g.ks.qmrw8 } else { g.ks.qmrw16 }, [a, w.w, w.s, w.b, c], (rows / 32) * 512, (n + mp - 1) / mp, 512, [u(n), u(rows), u(k)])
       } else {
-      let _t = mg.xg_add(if (g.qro / 64) % 2 == 1 { if m8 { g.ks.qmrq8 } else { g.ks.qmrq16 } } else if (g.qro / 32) % 2 == 1 { if m8 { g.ks.qmrs8 } else { g.ks.qmrs16 } } else if pm && !m8 { g.ks.qmrp16 } else if (g.qro / 2048) % 2 == 1 { if m8 { g.ks.qmrd8 } else { g.ks.qmrd16 } } else if m8 { g.ks.qmrt8 } else { g.ks.qmrt16 }, view_of([a, w.w, w.s, w.b, c]), (rows / 32) * 256, (n + mp - 1) / mp, 256, view_of([u(n), u(rows), u(k)]))
+      let _t = kadd(if (g.qro / 64) % 2 == 1 { if m8 { g.ks.qmrq8 } else { g.ks.qmrq16 } } else if (g.qro / 32) % 2 == 1 { if m8 { g.ks.qmrs8 } else { g.ks.qmrs16 } } else if pm && !m8 { g.ks.qmrp16 } else if (g.qro / 2048) % 2 == 1 { if m8 { g.ks.qmrd8 } else { g.ks.qmrd16 } } else if m8 { g.ks.qmrt8 } else { g.ks.qmrt16 }, [a, w.w, w.s, w.b, c], (rows / 32) * 256, (n + mp - 1) / mp, 256, [u(n), u(rows), u(k)])
       }
     } else if only == "" || only == "mm" {
       let direct = (g.qro / 4) % 2 == 1 || k > g.pt_rows
       if !direct {
         run_plain(g.ks.xperm, [a, g.xp], n * k, [u(k)])
       }
-      let _r = mg.xg_add(g.ks.qmr16, view_of([if direct { a } else { g.xp }, w.w, w.s, w.b, g.pt]), (rows / 32) * 32, ((n + 15) / 16) * g.qr, 32, view_of([u(n), u(rows), u(k), u(g.qr), u(if direct { 4 } else { 0 })]))
+      let _r = kadd(g.ks.qmr16, [if direct { a } else { g.xp }, w.w, w.s, w.b, g.pt], (rows / 32) * 32, ((n + 15) / 16) * g.qr, 32, [u(n), u(rows), u(k), u(g.qr), u(if direct { 4 } else { 0 })])
       run_plain(g.ks.kpsum, [g.pt, c], n * rows, [u(n * rows), u(g.qr)])
     }
     return
@@ -893,7 +893,7 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
     if only == "" || only == "mm" {
       let m = if n <= 8 { 8 } else if n <= 16 { 16 } else { 32 }
       let kq = if m == 8 { g.ks.qmmp8 } else if m == 16 { g.ks.qmmp16 } else { g.ks.qmmp32 }
-      let _r = mg.xg_add(kq, view_of([a, w.w, w.s, w.b, g.pt]), ((rows + 63) / 64) * 128, ((n + m - 1) / m) * g.kparts, 128, view_of([u(n), u(rows), u(k), u(g.kparts)]))
+      let _r = kadd(kq, [a, w.w, w.s, w.b, g.pt], ((rows + 63) / 64) * 128, ((n + m - 1) / m) * g.kparts, 128, [u(n), u(rows), u(k), u(g.kparts)])
       run_plain(g.ks.kpsum, [g.pt, c], n * rows, [u(n * rows), u(g.kparts)])
     }
     return
@@ -904,14 +904,14 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
       let vecs = [4, 8, 8, 16, 16, 8, 4, 16, 2, 4, 2, 6][wide - 1]
       let lanes = [8, 8, 16, 16, 8, 4, 16, 32, 8, 4, 4, 8][wide - 1]
       let per = 2 * (32 / lanes)
-      let _r = mg.xg_add(g.ks.wq[wide - 1], view_of([w.w, w.s, w.b, a, c]), 64 * ((n + vecs - 1) / vecs), (rows + per - 1) / per, 64, view_of([u(n), u(rows), u(k)]))
+      let _r = kadd_any(g.ks.wq[wide - 1], [w.w, w.s, w.b, a, c], 64 * ((n + vecs - 1) / vecs), (rows + per - 1) / per, 64, [u(n), u(rows), u(k)])
     }
     return
   }
   if g.tile && g.tile_m > 0 {
     if only == "" || only == "mm" {
       let tw = g.tile_sg * 32
-      let _r = mg.xg_add(g.ks.qmmp, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + g.tile_m - 1) / g.tile_m, tw, view_of([u(n), u(rows), u(k)]))
+      let _r = kadd(g.ks.qmmp, [a, w.w, w.s, w.b, c], ((rows + 63) / 64) * tw, (n + g.tile_m - 1) / g.tile_m, tw, [u(n), u(rows), u(k)])
     }
     return
   }
@@ -925,13 +925,13 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
       let m = if n >= 256 { 64 } else if n <= 32 { 8 } else { 16 }
       let tw = if n >= 256 && !g.fast { 256 } else { 128 }
       let k2 = if n >= 256 { g.ks.qmm64 } else if n <= 32 { g.ks.qmm8 } else { g.ks.qmm16 }
-      let _r = mg.xg_add(k2, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * tw, (n + m - 1) / m, tw, view_of([u(n), u(rows), u(k)]))
+      let _r = kadd(k2, [a, w.w, w.s, w.b, c], ((rows + 63) / 64) * tw, (n + m - 1) / m, tw, [u(n), u(rows), u(k)])
     }
     return
   }
   if g.tile {
     if only == "" || only == "mm" {
-      let _r = mg.xg_add(g.ks.qmm, view_of([a, w.w, w.s, w.b, c]), ((rows + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(rows), u(k)]))
+      let _r = kadd(g.ks.qmm, [a, w.w, w.s, w.b, c], ((rows + 63) / 64) * 128, (n + 31) / 32, 128, [u(n), u(rows), u(k)])
     }
     return
   }
@@ -1053,7 +1053,7 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   // QRO bit 8192: each rms1 fused with the run after it
   let fz = (g.qro / 8192) % 2 == 1
   let rf = fn(raw: Int, w: Int, inb: Int, sc: Int, out: Int, mode: Int) {
-    let _f = mg.xg_add(ks.rmsf, view_of([raw, w, inb, sc, out]), 256, n, 256, view_of([u(h), eps, u(mode)]))
+    let _f = kadd(ks.rmsf, [raw, w, inb, sc, out], 256, n, 256, [u(h), eps, u(mode)])
   }
   if rest {
     if fz {
@@ -1083,7 +1083,7 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
   g.bigmm(n, ly.o, h, qw, g.att, g.raw, only)
   if rest {
     if (g.qro / 16384) % 2 == 1 {
-      let _r = mg.xg_add(ks.rrh, view_of([g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.hb]), 256, n, 256, view_of([u(h), eps]))
+      let _r = kadd(ks.rrh, [g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.hb], 256, n, 256, [u(h), eps])
     } else {
     run(ks.rr, [g.x, g.raw, ly.norm_post_attn, g.rs], n, [u(h), eps])
     run_plain(ks.resh, [g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.rs, g.x1, g.hb], n * h, [u(h)])
@@ -1120,7 +1120,7 @@ fn (g: Gemma) multi_layer(n: Int, i: Int, ly: GLayer, held: Int, hd: Int, rot: I
 
 fn (g: Gemma) vnb(n: Int, inb: Int, w: Int, out: Int, hd: Int, vecs: Int, flags: Int, rot: Int, theta: UInt32, arr: List[UInt32]) {
   if (g.qro / 16384) % 2 == 1 {
-    let _v = mg.xg_add(g.ks.vnf, view_of([inb, w, out]), 32, n * vecs, 32, view_of([u(hd), u(vecs), fbits(g.eps), u(flags), u(0), u(rot), theta, u(0)] + arr))
+    let _v = kadd(g.ks.vnf, [inb, w, out], 32, n * vecs, 32, [u(hd), u(vecs), fbits(g.eps), u(flags), u(0), u(rot), theta, u(0)] + arr)
     return
   }
   run(g.ks.vrms, [inb, g.rs], n * vecs, [u(hd), fbits(g.eps)])
@@ -1191,7 +1191,7 @@ fn gemma_multi2(g: Gemma, ids: List[Int], bases: List[Int], poss: List[Int]) -> 
     var last = g.ai
     while cnt > 1 {
       let groups = (cnt + 31) / 32
-      let _a = mg.xg_add(ks.amaxb, view_of([src_v, src_i, dst_v, dst_i]), groups * 32, n, 32, view_of([u(cnt), u(first), u(stride), u(wd)]))
+      let _a = kadd(ks.amaxb, [src_v, src_i, dst_v, dst_i], groups * 32, n, 32, [u(cnt), u(first), u(stride), u(wd)])
       last = dst_i
       src_v = dst_v
       src_i = dst_i
@@ -1386,7 +1386,7 @@ fn gemma_run(g: Gemma, ids: List[Int], pos: Int, want: Bool, upto: Int) -> (Int,
     if !g.on(2) {
     } else if pend && bn == 1 && g.n1 % 2 == 1 && h <= 3072 {
       if !tailed {
-        let _a = mg.xg_add(ks.gpa1, view_of([g.x, g.raw, pw, psc, g.hb]), 1024, 1, 1024, view_of([u(h), eps]))
+        let _a = kadd(ks.gpa1, [g.x, g.raw, pw, psc, g.hb], 1024, 1, 1024, [u(h), eps])
       }
       run(ks.qlin3r4, [ly.q.w, ly.q.s, ly.q.b, kq.w, kq.s, kq.b, vq.w, vq.s, vq.b, g.hb, ly.norm_in, g.qraw], bn * (qw + 2 * kv) / 4, [u(qw), u(kv), u(kv), u(h), eps])
     } else if pend {
@@ -1472,7 +1472,7 @@ fn gemma_run(g: Gemma, ids: List[Int], pos: Int, want: Bool, upto: Int) -> (Int,
       run(ks.resnorm, [g.x, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.graw], bn * h, [u(h), eps])
     }
     if g.on(128) && bn == 1 && (g.split / 8192) % 2 == 1 && (g.n1 / 2) % 2 == 1 && h <= 3072 {
-      let _n = mg.xg_add(ks.gnr1, view_of([xin, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.graw]), 1024, 1, 1024, view_of([u(h), eps]))
+      let _n = kadd(ks.gnr1, [xin, g.raw, ly.norm_post_attn, ly.norm_pre_ff, g.x1, g.graw], 1024, 1, 1024, [u(h), eps])
       run(ks.mlp8, [ly.gate.w, ly.gate.s, ly.gate.b, ly.up.w, ly.up.s, ly.up.b, g.graw, g.ff], bn * ly.inter / 8, [u(ly.inter), u(h)])
     } else if g.on(128) && one && (g.split / 8192) % 2 == 1 {
       let mk = if g.mr == 4 { ks.mlp4n } else if g.mr == 2 { ks.mlp2n } else if g.mr == 1 { ks.mlp1n } else { ks.mlp8n }
@@ -1507,10 +1507,10 @@ fn gemma_run(g: Gemma, ids: List[Int], pos: Int, want: Bool, upto: Int) -> (Int,
     }
     let tail = bn == 1 && put_off && (g.split / 32768) % 2 == 1 && g.n1 % 2 == 1 && (g.n1 / 4) % 2 == 1 && (g.n1 / 16) % 2 == 1 && h <= 3072 && g.pl_dim % 64 == 0 && g.on(512) && g.on(1024) && g.on(2048) && g.lora_rank == 0
     if tail {
-      let _t = mg.xg_add(ks.gtail1, view_of([g.x1, g.ub, ly.norm_post_ff, g.x, ly.pl_gate.w, ly.pl_gate.s, ly.pl_gate.b, g.pl, g.gated, ly.pl_proj.w, ly.pl_proj.s, ly.pl_proj.b, ly.pl_norm, ly.scalar, g.hb, g.raw]), 1024, 1, 1024, view_of([u(h), eps, u(g.pl_dim), u(i * g.pl_dim)]))
+      let _t = kadd(ks.gtail1, [g.x1, g.ub, ly.norm_post_ff, g.x, ly.pl_gate.w, ly.pl_gate.s, ly.pl_gate.b, g.pl, g.gated, ly.pl_proj.w, ly.pl_proj.s, ly.pl_proj.b, ly.pl_norm, ly.scalar, g.hb, g.raw], 1024, 1, 1024, [u(h), eps, u(g.pl_dim), u(i * g.pl_dim)])
     } else if !g.on(512) {
     } else if bn == 1 && (g.split / 32768) % 2 == 1 && (g.n1 / 4) % 2 == 1 && h <= 3072 {
-      let _p = mg.xg_add(ks.gpl1, view_of([g.x1, g.ub, ly.norm_post_ff, g.x]), 1024, 1, 1024, view_of([u(h), eps]))
+      let _p = kadd(ks.gpl1, [g.x1, g.ub, ly.norm_post_ff, g.x], 1024, 1, 1024, [u(h), eps])
       g.lin(bn, ly.pl_gate, g.pl_dim, h, g.x, 0, g.gated, g.pl, 4, 1.0, i * g.pl_dim, plw, 0)
     } else if one && (g.split / 32768) % 2 == 1 {
       run(ks.plgf32p, [ly.pl_gate.w, ly.pl_gate.s, ly.pl_gate.b, g.x1, g.ub, ly.norm_post_ff, g.pl, g.gated, g.x], bn * (g.pl_dim + h / 32), [u(h), u(g.pl_dim), eps, u(i * g.pl_dim), u(plw)])
@@ -1750,21 +1750,21 @@ fn gemma_shapes(os: Os, g: Gemma) {
       mg.xg_begin()
       for i in 0..385 {
         if kind == "store, 1 thread" {
-          let _a = mg.xg_add(g.ks.p_w, view_of([g.raw]), 1, 1, 0, view_of(none))
+          let _a = kadd(g.ks.p_w, [g.raw], 1, 1, 0, none)
         } else if kind == "store, 32 threads as one SIMD group" {
-          let _a = mg.xg_add(g.ks.p_w, view_of([g.raw]), 32, 1, 32, view_of(none))
+          let _a = kadd(g.ks.p_w, [g.raw], 32, 1, 32, none)
         } else if kind == "simd_sum, one SIMD group" {
-          let _a = mg.xg_add(g.ks.p_sum, view_of([g.raw]), 32, 1, 32, view_of(none))
+          let _a = kadd(g.ks.p_sum, [g.raw], 32, 1, 32, none)
         } else if kind == "store, 1,536 threads in groups of 1,024" {
-          let _a = mg.xg_add(g.ks.p_w, view_of([g.raw]), 1536, 1, 0, view_of(none))
+          let _a = kadd(g.ks.p_w, [g.raw], 1536, 1, 0, none)
         } else if kind == "store, 1,536 SIMD groups" {
-          let _a = mg.xg_add(g.ks.p_w, view_of([g.raw]), 32, 1536, 32, view_of(none))
+          let _a = kadd(g.ks.p_w, [g.raw], 32, 1536, 32, none)
         } else if kind == "simd_sum, 1,536 SIMD groups" {
-          let _a = mg.xg_add(g.ks.p_sum, view_of([g.raw]), 32, 1536, 32, view_of(none))
+          let _a = kadd(g.ks.p_sum, [g.raw], 32, 1536, 32, none)
         } else if kind == "store, 49,152 threads in groups of 1,024" {
-          let _a = mg.xg_add(g.ks.p_w, view_of([g.raw]), 49152, 1, 0, view_of(none))
+          let _a = kadd(g.ks.p_w, [g.raw], 49152, 1, 0, none)
         } else {
-          let _a = mg.xg_add(if i % 2 == 0 { g.ks.p_w } else { g.ks.p_sum }, view_of([g.raw]), 32, 1, 32, view_of(none))
+          let _a = kadd(if i % 2 == 0 { g.ks.p_w } else { g.ks.p_sum }, [g.raw], 32, 1, 32, none)
         }
       }
       let us = mg.xg_commit()
@@ -2119,7 +2119,7 @@ fn gemma_marginal(os: Os, g0: Gemma, rounds: Int) {
 // out = W y[ypos] for one position by MLX's qmv_fast (mqmv): rows a
 // multiple of 8, k of 512.
 fn (g: Gemma) mq(w: QP, rows: Int, k: Int, y: Int, out: Int, ypos: Int) {
-  let _r = mg.xg_add(g.ks.mqmv, view_of([w.w, w.s, w.b, y, out]), 64, rows / 8, 64, view_of([u(rows), u(k), u(ypos)]))
+  let _r = kadd(g.ks.mqmv, [w.w, w.s, w.b, y, out], 64, rows / 8, 64, [u(rows), u(k), u(ypos)])
 }
 
 // Generation with a step always in flight: token t + 1's batch is

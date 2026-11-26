@@ -324,12 +324,26 @@ fn run(k: Int, bufs: List[Int], rows: Int, ps: List[UInt32]) {
 // c (from element `at`) = a times W's rows, for n positions: tiles of
 // 32 positions by 64 rows, 128 threads each.
 fn mm(k: Int, a: Int, w: Int, c: Int, n: Int, rows: Int, width: Int, at: Int) {
-  let _r = mg.xg_add(k, view_of([a, w, c]), ((rows + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(rows), u(width), u(at), u(0), u(0)]))
+  let _r = kadd(k, [a, w, c], ((rows + 63) / 64) * 128, (n + 31) / 32, 128, [u(n), u(rows), u(width), u(at), u(0), u(0)])
 }
 
 // mm with a and W read from an element offset (a block of a buffer).
 fn mmo(k: Int, a: Int, w: Int, c: Int, n: Int, rows: Int, width: Int, at: Int, aoff: Int, woff: Int) {
-  let _r = mg.xg_add(k, view_of([a, w, c]), ((rows + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(rows), u(width), u(at), u(aoff), u(woff)]))
+  let _r = kadd(k, [a, w, c], ((rows + 63) / 64) * 128, (n + 31) / 32, 128, [u(n), u(rows), u(width), u(at), u(aoff), u(woff)])
+}
+
+// One kernel into the open batch with its grid given (gx by gy threads, groups of gz): every direct call
+// goes through here, so the kernel call check (decision 0770) sees its buffers and parameters.
+/// @kernel_call: k bufs ps
+fn kadd(k: Int, bufs: List[Int], gx: Int, gy: Int, gz: Int, ps: List[UInt32]) -> Int {
+  mg.xg_add(k, view_of(bufs), gx, gy, gz, view_of(ps))
+}
+
+// kadd for a kernel picked at run time (an element of a list of kernels by a computed index): the check
+// cannot know which, so these calls are not checked.
+/// @kernel_unchecked
+fn kadd_any(k: Int, bufs: List[Int], gx: Int, gy: Int, gz: Int, ps: List[UInt32]) -> Int {
+  mg.xg_add(k, view_of(bufs), gx, gy, gz, view_of(ps))
 }
 
 /// @kernel_call: k bufs ps
