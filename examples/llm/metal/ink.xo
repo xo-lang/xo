@@ -137,6 +137,8 @@ struct Ink {
   eo: Int
   logits: Int
   none: Int
+  // (a snapshot's encoded bytes of one cache)
+  stmp: Int
   // kernels
   k_emb: Int
   k_rms: Int
@@ -157,6 +159,13 @@ struct Ink {
   k_x2f: Int
   k_x13a: Int
   k_x2a: Int
+  k_sn16e: Int
+  k_sn16d: Int
+  k_sn8e: Int
+  k_sn8d: Int
+  k_sn4e: Int
+  k_sn4d: Int
+  kepts: List[InkKept]
   // (XO_INK_DUMP: a directory for the last prompt position's stream after each layer step, inkref's files)
   dump: Str
 }
@@ -328,7 +337,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     kcv: ink_alloc(kvw)?, vcv: ink_alloc(kvw)?, qc: ink_alloc(qw)?, rc: ink_alloc(heads * d_rel)?,
     att: ink_alloc(heads * max_pos)?, ho: ink_alloc(qw)?, ao: ink_alloc(h)?, mid: ink_alloc(h)?, fx0: ink_alloc(h)?,
     fx: ink_alloc(h)?, rs: ink_alloc(experts)?, idx: ink_alloc(32)?, wt: ink_alloc(32)?, hb: ink_alloc(top_k * inter)?,
-    eo: ink_alloc(h)?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?,
+    eo: ink_alloc(h)?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
@@ -337,6 +346,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_attv: mk_kernel(src, "ikattv")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
     k_x2a: mk_kernel(src, "ikx2a")?,
+    k_sn16e: mk_kernel(src, "iksn16e")?, k_sn16d: mk_kernel(src, "iksn16d")?, k_sn8e: mk_kernel(src, "iksn8e")?,
+    k_sn8d: mk_kernel(src, "iksn8d")?, k_sn4e: mk_kernel(src, "iksn4e")?, k_sn4d: mk_kernel(src, "iksn4d")?,
+    kepts: [],
     dump: "",
   })
 }
@@ -501,37 +513,146 @@ fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
   best
 }
 
-// What a snapshot of the first k positions holds (task #1002): (buffer, byte offset, bytes). A layer step that
-// attends over a window keeps its ring of the last `window` positions; one that attends over everything keeps
-// all k; and each step's four convolution states.
-fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int)] {
+// What a snapshot of the first k positions holds (task #1002): (buffer, byte offset, bytes, 1 for a cache of
+// keys or values). A layer step that attends over a window keeps its ring of the last `window` positions; one
+// that attends over everything keeps all k; and each step's four convolution states.
+fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
   let kvw = m.kv_heads * m.head_dim
-  var out: List[(Int, Int, Int)] = []
+  var out: List[(Int, Int, Int, Int)] = []
   for vs in m.visits {
     let ring = m.layers[vs.il].sliding && m.window < m.max_pos
     let held = if ring && k > m.window { m.window } else { k }
-    out.push((vs.kc, 0, held * kvw * 4))
-    out.push((vs.vc, 0, held * kvw * 4))
-    out.push((vs.ck, 0, 3 * kvw * 4))
-    out.push((vs.cv, 0, 3 * kvw * 4))
-    out.push((vs.ca, 0, 3 * m.hidden * 4))
-    out.push((vs.cf, 0, 3 * m.hidden * 4))
+    out.push((vs.kc, 0, held * kvw * 4, 1))
+    out.push((vs.vc, 0, held * kvw * 4, 1))
+    out.push((vs.ck, 0, 3 * kvw * 4, 0))
+    out.push((vs.cv, 0, 3 * kvw * 4, 0))
+    out.push((vs.ca, 0, 3 * m.hidden * 4, 0))
+    out.push((vs.cf, 0, 3 * m.hidden * 4, 0))
   }
   out
 }
 
-// The state after the first k tokens into a file: "XOINKSNP", k, the k token ids, then each of snap_bufs'
-// ranges (its length, its bytes). Returns the file's bytes.
-fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int) -> Int ! Str {
+// A state kept in memory (task #1006's "back to a kept point"): the positions it holds and snap_bufs' ranges.
+struct InkKept {
+  k: Int
+  parts: List[Bytes]
+  bytes: Int
+}
+
+// Keeps the state as it is now, which must be the state after exactly k positions (the convolution states are
+// those of the last token run): its handle for snap_back and snap_drop. Float32, about 340 MB and 66 KB a
+// position.
+fn (var m: Ink) snap_keep(k: Int) -> Int {
+  var parts: List[Bytes] = []
+  var total = 0
+  for (buf, off, n, _cache) in m.snap_bufs(k) {
+    parts.push(mg.xg_read_at(buf, off, n))
+    total = total + n
+  }
+  m.kepts.push(InkKept{k: k, parts: parts, bytes: total})
+  m.kepts.len() - 1
+}
+
+// Puts a kept state back: the positions it holds (the next token goes at that position), or -1 for a handle
+// that is not there or was dropped.
+fn (m: Ink) snap_back(h: Int) -> Int {
+  if h < 0 || h >= m.kepts.len() || m.kepts[h].k < 0 {
+    return -1
+  }
+  let kp = m.kepts[h]
+  for (i, r) in m.snap_bufs(kp.k).indexed() {
+    let (buf, off, _n, _cache) = r
+    mg.xg_write_at(buf, off, kp.parts[i])
+  }
+  kp.k
+}
+
+// Gives a kept state's memory back (its handle stays taken).
+fn (var m: Ink) snap_drop(h: Int) {
+  if h >= 0 && h < m.kepts.len() {
+    m.kepts[h] = InkKept{k: -1, parts: [], bytes: 0}
+  }
+}
+
+// The bytes a kept state holds, 0 when dropped.
+fn (m: Ink) snap_held(h: Int) -> Int {
+  if h < 0 || h >= m.kepts.len() { 0 } else { m.kepts[h].bytes }
+}
+
+// A snapshot's format for the caches of keys and values (the convolution states are float32 in each): 0 float32,
+// 1 float16, 2 blocks of 32 values at 8 bits with a float16 scale, 3 the same at 4 bits; -1 for an unknown name.
+fn ink_snap_fmt(name: Str) -> Int {
+  match name {
+    "" | "f32" => 0
+    "f16" => 1
+    "q8" => 2
+    "q4" => 3
+    _ => -1
+  }
+}
+
+// The bytes n float32 values take in a format.
+fn ink_snap_bytes(fmt: Int, n: Int) -> Int {
+  match fmt {
+    1 => n * 2
+    2 => n / 32 * 34
+    3 => n / 32 * 18
+    _ => n * 4
+  }
+}
+
+// n values of buf from value voff in a format's bytes (through m.stmp), and back.
+fn (m: Ink) snap_enc(fmt: Int, buf: Int, voff: Int, n: Int) -> Bytes ! Str {
+  mg.xg_begin()
+  if fmt == 1 {
+    run_plain(m.k_sn16e, [buf, m.stmp], n, [u(voff)])
+  } else if fmt == 2 {
+    run_plain(m.k_sn8e, [buf, m.stmp], n, [u(voff)])
+  } else {
+    run_plain(m.k_sn4e, [buf, m.stmp], n / 2, [u(voff)])
+  }
+  if mg.xg_commit() < 0 {
+    return Err("a snapshot's encoding: ${mg.xg_last_error()}")
+  }
+  Ok(mg.xg_read_at(m.stmp, 0, ink_snap_bytes(fmt, n)))
+}
+
+fn (m: Ink) snap_dec(fmt: Int, data: Bytes, buf: Int, voff: Int, n: Int) -> () ! Str {
+  mg.xg_write_at(m.stmp, 0, data)
+  mg.xg_begin()
+  if fmt == 1 {
+    run_plain(m.k_sn16d, [m.stmp, buf], n, [u(voff)])
+  } else if fmt == 2 {
+    run_plain(m.k_sn8d, [m.stmp, buf], n, [u(voff)])
+  } else {
+    run_plain(m.k_sn4d, [m.stmp, buf], n, [u(voff)])
+  }
+  if mg.xg_commit() < 0 {
+    return Err("a snapshot's decoding: ${mg.xg_last_error()}")
+  }
+  Ok(())
+}
+
+// The state after the first k tokens into a file: "XOINKSN2", k, the format, the k token ids, then each of
+// snap_bufs' ranges (its bytes' length, its bytes; a cache in the format, the rest float32). Returns the
+// file's bytes.
+fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int, fmt: Int) -> Int ! Str {
   var b = BytesBuilder.with_capacity(1 << 20)
-  b.write_str("XOINKSNP")
+  b.write_str("XOINKSN2")
   b.write_le(k, 8)
+  b.write_le(fmt, 8)
   for i in 0..k {
     b.write_le(ids[i], 4)
   }
-  for (buf, off, n) in m.snap_bufs(k) {
-    b.write_le(n, 8)
-    b.write(mg.xg_read_at(buf, off, n))
+  for (buf, off, n, cache) in m.snap_bufs(k) {
+    if cache == 1 && fmt != 0 {
+      let enc = m.snap_enc(fmt, buf, off / 4, n / 4)?
+      b.write_le(enc.len(), 8)
+      b.write(enc)
+    } else {
+      b.write_le(n, 8)
+      b.write(mg.xg_read_at(buf, off, n))
+    }
   }
   let data = b.freeze()
   fs.write(path, data) ?? e => return Err("${path}: ${e}")
@@ -539,21 +660,24 @@ fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int) -> Int ! Str {
 }
 
 // The positions a snapshot file restores for this prompt: k when the file is a snapshot of k tokens that are
-// the prompt's first k (and fewer than the prompt), with the state written back; 0 otherwise.
-fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int]) -> Int ! Str {
+// the prompt's first k (and fewer than the prompt), with the state written back from the file's own format; 0
+// otherwise. `direct`: the file is read past the OS file cache (the disk's speed, for a measurement).
+fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! Str {
   if !(fs.exists(path) ?? _e => false) {
     return Ok(0)
   }
-  let f = fs.open(path) ?? e => return Err("${path}: ${e}")
-  let head = (f.read_at(0, 16) ?? e => return Err("${path}: ${e}")) ?? b""
-  if head.len() < 16 || head[0] != 88 || head[1] != 79 || head[2] != 73 || head[7] != 80 {
+  let opened = if direct { open_direct(fs, path) } else { fs.open(path) }
+  let f = opened ?? e => return Err("${path}: ${e}")
+  let head = (f.read_at(0, 24) ?? e => return Err("${path}: ${e}")) ?? b""
+  if head.len() < 24 || head[0] != 88 || head[1] != 79 || head[2] != 73 || head[7] != 50 {
     return Ok(0)
   }
   let k = Int(head.view[UInt32]()[2])
-  if k <= 0 || k >= ids.len() || k > m.max_pos {
+  let fmt = Int(head.view[UInt32]()[4])
+  if k <= 0 || k >= ids.len() || k > m.max_pos || fmt < 0 || fmt > 3 {
     return Ok(0)
   }
-  let idb = (f.read_at(16, k * 4) ?? e => return Err("${path}: ${e}")) ?? b""
+  let idb = (f.read_at(24, k * 4) ?? e => return Err("${path}: ${e}")) ?? b""
   if idb.len() != k * 4 {
     return Ok(0)
   }
@@ -563,20 +687,26 @@ fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int]) -> Int ! Str {
       return Ok(0)
     }
   }
-  var at = 16 + k * 4
-  for (buf, off, n) in m.snap_bufs(k) {
+  var at = 24 + k * 4
+  for (buf, off, n, cache) in m.snap_bufs(k) {
+    let coded = cache == 1 && fmt != 0
+    let want = if coded { ink_snap_bytes(fmt, n / 4) } else { n }
     let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
-    if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != n {
+    if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != want {
       return Err("${path}: a snapshot of another model")
     }
-    if n > 0 {
-      let data = (f.read_at(at + 8, n) ?? e => return Err("${path}: ${e}")) ?? b""
-      if data.len() != n {
+    if want > 0 {
+      let data = (f.read_at(at + 8, want) ?? e => return Err("${path}: ${e}")) ?? b""
+      if data.len() != want {
         return Err("${path}: cut short")
       }
-      mg.xg_write_at(buf, off, data)
+      if coded {
+        m.snap_dec(fmt, data, buf, off / 4, n / 4)?
+      } else {
+        mg.xg_write_at(buf, off, data)
+      }
     }
-    at = at + 8 + n
+    at = at + 8 + want
   }
   Ok(k)
 }
@@ -616,12 +746,29 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let dump = (os.env.get("XO_INK_DUMP") ?? "") == "1"
   // (XO_INK_SNAP=FILE with XO_INK_SNAP_N=K, task #1002: the state after the prompt's first K tokens is restored
   // from FILE when it holds exactly those tokens, and written there when the read reaches K otherwise)
+  // (XO_INK_SNAP_FMT=f32|f16|q8|q4: the format a snapshot is written in, f32 by default; a file is restored from
+  // its own format. XO_INK_SNAP_DIRECT=1: the file is read past the OS file cache.)
+  // (XO_INK_FORCE=IDS: the tokens fed after the prompt whatever is picked, so two runs are asked for the same
+  // next-token distributions; XO_INK_LOGITS=FILE: the logits of every generated step, float32, one after another)
   let snap = os.env.get("XO_INK_SNAP") ?? ""
   let snap_n = Int.parse(os.env.get("XO_INK_SNAP_N") ?? "") ?? 0
+  let snap_fmt = ink_snap_fmt(os.env.get("XO_INK_SNAP_FMT") ?? "")
+  if snap_fmt < 0 {
+    return Err("XO_INK_SNAP_FMT: f32, f16, q8 or q4")
+  }
+  var force: List[Int] = []
+  for part in (os.env.get("XO_INK_FORCE") ?? "").split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      force.push(v)
+    }
+  }
+  let lpath = os.env.get("XO_INK_LOGITS") ?? ""
+  var lg = BytesBuilder.with_capacity(if lpath == "" { 16 } else { (max_tokens + 1) * m.vocab * 4 })
   let t1 = os.clock.now()
   var skip = 0
   if snap != "" {
-    skip = m.snap_load(os.fs, snap, ids)?
+    skip = m.snap_load(os.fs, snap, ids, (os.env.get("XO_INK_SNAP_DIRECT") ?? "") == "1")?
     if skip > 0 {
       os.stdio.println("snapshot: ${skip} tokens restored from ${snap} in ${os.clock.since(t1).millis()} ms")
     }
@@ -633,7 +780,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     if snap != "" && skip == 0 && i == snap_n && snap_n > 0 {
       let ts = os.clock.now()
-      let nb = m.snap_save(os.fs, snap, ids, snap_n)?
+      let nb = m.snap_save(os.fs, snap, ids, snap_n, snap_fmt)?
       os.stdio.println("snapshot: ${snap_n} tokens written to ${snap}, ${nb / 1000000} MB in ${os.clock.since(ts).millis()} ms")
     }
     let last = i == ids.len() - 1
@@ -646,7 +793,39 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   m.dump = ""
   let prompt_ms = os.clock.since(t1).millis()
   os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
+  // (XO_INK_KEEP=1, a check of snap_keep / snap_back: the state after the prompt is kept, 8 tokens are generated,
+  // the state is put back and the same 8 are asked for again)
+  if (os.env.get("XO_INK_KEEP") ?? "") == "1" {
+    let h = m.snap_keep(ids.len())
+    var a: List[Int] = []
+    var b: List[Int] = []
+    for round in 0..2 {
+      if round == 1 && m.snap_back(h) != ids.len() {
+        return Err("snap_back: the kept state is gone")
+      }
+      var t = next
+      for q in 0..8 {
+        t = m.step(t, ids.len() + q, true)
+        if t < 0 {
+          return Err("step: ${mg.xg_last_error()}")
+        }
+        if round == 0 {
+          a.push(t)
+        } else {
+          b.push(t)
+        }
+      }
+    }
+    os.stdio.println("KEEP: ${m.snap_held(h) / 1000000} MB kept; 8 tokens after it ${a}, after snap_back ${b}: ${if a == b { "equal" } else { "DIFFER" }}")
+    if m.snap_back(h) != ids.len() {
+      return Err("snap_back: the kept state is gone")
+    }
+    m.snap_drop(h)
+  }
   var out: List[Int] = [next]
+  if lpath != "" {
+    lg.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
+  }
   let t2 = os.clock.now()
   var pos = ids.len()
   // (XO_INK_KPROF=1: the GPU's time by kernel over the generation, from the shim's counters; each kernel then
@@ -655,9 +834,13 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var gpu_us = 0
   var enc_us = 0
   while out.len() < max_tokens {
-    next = m.step(next, pos, true)
+    let j = out.len() - 1
+    next = m.step(if j < force.len() { force[j] } else { next }, pos, true)
     if next < 0 {
       return Err("step ${pos}: ${mg.xg_last_error()}")
+    }
+    if lpath != "" {
+      lg.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
     }
     gpu_us = gpu_us + mg.xg_last_gpu_us()
     enc_us = enc_us + mg.xg_last_encode_us()
@@ -669,6 +852,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("GPU time by kernel over the generation:")
     os.stdio.println(mg.xg_prof_report())
     let _o = mg.xg_prof(0)
+  }
+  if lpath != "" {
+    let _w = os.fs.write(lpath, lg.freeze()) ?? e => return Err("${lpath}: ${e}")
   }
   var text = ""
   for (i, t) in out.indexed() {

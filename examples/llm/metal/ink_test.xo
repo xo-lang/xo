@@ -331,3 +331,91 @@ test "ikconv: a short causal convolution keeps three inputs, plain taps with tap
     expect(inkt_off(inkt_floats(out, c), want) < 0.00001) == true
   }
 }
+
+// A snapshot format's round trip on n values through its two kernels: the largest error, and the bytes used.
+fn inkt_snap_trip(fmt: Int, vals: List[Float]) -> (Float, Int) {
+  let src = ink_src()
+  let names = [["iksn16e", "iksn16d"], ["iksn8e", "iksn8d"], ["iksn4e", "iksn4d"]][fmt - 1]
+  let ke = mk_kernel(src, names[0]) ?? _e => return (-1.0, 0)
+  let kd = mk_kernel(src, names[1]) ?? _e => return (-1.0, 0)
+  let n = vals.len()
+  // (the values from element 3, to try an offset)
+  var padded: List[Float] = [9.0, 9.0, 9.0]
+  for v in vals {
+    padded.push(v)
+  }
+  let a = mg.xg_alloc((n + 3) * 4)
+  mg.xg_write_at(a, 0, q35t_f32s(padded))
+  let tmp = mg.xg_alloc(n * 4 + 64)
+  let back = mg.xg_alloc((n + 5) * 4)
+  mg.xg_begin()
+  run_plain(ke, [a, tmp], if fmt == 3 { n / 2 } else { n }, [u(3)])
+  run_plain(kd, [tmp, back], n, [u(5)])
+  if mg.xg_commit() < 0 {
+    return (-1.0, 0)
+  }
+  let got = mg.xg_read_at(back, 20, n * 4).view[Float32]()
+  var worst = 0.0
+  for i in 0..n {
+    let d = Float(got[i]) - vals[i]
+    let e = if d < 0.0 { 0.0 - d } else { d }
+    if e > worst {
+      worst = e
+    }
+  }
+  (worst, ink_snap_bytes(fmt, n))
+}
+
+test "snapshot formats: float16 is exact for values a half holds; 8 and 4 bit blocks are within half a step of the block's scale; zeros stay zero" {
+  // two blocks: one of values up to 2 in steps a half holds, one small, and a block of zeros
+  var vals: List[Float] = []
+  for i in 0..32 {
+    vals.push(Float(i % 9 - 4) / 2.0)
+  }
+  for i in 0..32 {
+    vals.push(Float(i % 7 - 3) / 64.0)
+  }
+  for _i in 0..32 {
+    vals.push(0.0)
+  }
+  let (e16, b16) = inkt_snap_trip(1, vals)
+  expect(e16) == 0.0
+  expect(b16) == 96 * 2
+  let (e8, b8) = inkt_snap_trip(2, vals)
+  // (the first block's scale is 2 / 127: half a step is under 0.008; a little more for the scale's own rounding)
+  expect(e8 >= 0.0 && e8 < 0.0085) == true
+  expect(b8) == 3 * 34
+  let (e4, b4) = inkt_snap_trip(3, vals)
+  // (scale 2 / 7: half a step is 0.143)
+  expect(e4 >= 0.0 && e4 < 0.15) == true
+  expect(b4) == 3 * 18
+  // zeros alone: every format gives zeros back
+  var zeros: List[Float] = []
+  for _i in 0..64 {
+    zeros.push(0.0)
+  }
+  for fmt in [1, 2, 3] {
+    let (e, _b) = inkt_snap_trip(fmt, zeros)
+    expect(e) == 0.0
+  }
+  // a value far above the others keeps its sign and size at 4 bits (the scale follows the block's largest)
+  var spike: List[Float] = []
+  for i in 0..32 {
+    spike.push(if i == 5 { -3.5 } else { 0.01 })
+  }
+  let (es, _bs) = inkt_snap_trip(3, spike)
+  expect(es < 0.26) == true
+}
+
+test "snapshot format names and sizes" {
+  expect(ink_snap_fmt("")) == 0
+  expect(ink_snap_fmt("f32")) == 0
+  expect(ink_snap_fmt("f16")) == 1
+  expect(ink_snap_fmt("q8")) == 2
+  expect(ink_snap_fmt("q4")) == 3
+  expect(ink_snap_fmt("zip")) == -1
+  expect(ink_snap_bytes(0, 1024)) == 4096
+  expect(ink_snap_bytes(1, 1024)) == 2048
+  expect(ink_snap_bytes(2, 1024)) == 1088
+  expect(ink_snap_bytes(3, 1024)) == 576
+}

@@ -480,3 +480,79 @@ kernel void ikqkv(device const float *proj [[buffer(0)]], device const float *kc
     for (uint i = t.x; i < D; i += 32) vc[p[6] + at + i] = vcv[at + i] * r;
   }
 }
+
+// Snapshot formats (task #1002): a cache's float32 values to and from float16, and blocks of 32 values with a
+// float16 scale and 8 bit codes (34 bytes a block: the scale, then 32 codes -127..127; scale = max |v| / 127)
+// or 4 bit codes (18 bytes a block: the scale, then 16 bytes of two codes -8..7, low nibble first; scale =
+// max |v| / 7). The scale used for the codes is the float16 that is stored.
+static inline float iksnmax(const device float *v) {
+  float m = 0;
+  for (uint k = 0; k < 32; k++) m = max(m, fabs(v[k]));
+  return m;
+}
+
+// dst[i] = float16(src[soff + i]). A thread a value. p: soff
+kernel void iksn16e(device const float *src [[buffer(0)]], device ushort *dst [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  dst[i] = as_type<ushort>(half(src[p[0] + i]));
+}
+
+// dst[doff + i] = src[i] as float32. p: doff
+kernel void iksn16d(device const ushort *src [[buffer(0)]], device float *dst [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  dst[p[0] + i] = float(as_type<half>(src[i]));
+}
+
+// The 8 bit blocks of src[soff..]. A thread a value. p: soff
+kernel void iksn8e(device const float *src [[buffer(0)]], device uchar *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint b = i / 32, k = i % 32;
+  const device float *v = src + p[0] + b * 32;
+  half sh = half(iksnmax(v) / 127.0f);
+  float s = float(sh);
+  device uchar *o = dst + b * 34;
+  if (k == 0) {
+    ushort bits = as_type<ushort>(sh);
+    o[0] = uchar(bits & 255);
+    o[1] = uchar(bits >> 8);
+  }
+  int c = s > 0.0f ? clamp(int(round(v[k] / s)), -127, 127) : 0;
+  o[2 + k] = uchar(c & 255);
+}
+
+// dst[doff + i] from the 8 bit blocks of src. p: doff
+kernel void iksn8d(device const uchar *src [[buffer(0)]], device float *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  const device uchar *o = src + (i / 32) * 34;
+  float s = float(as_type<half>(ushort(uint(o[0]) | (uint(o[1]) << 8))));
+  int c = int(o[2 + i % 32]);
+  dst[p[0] + i] = float(c >= 128 ? c - 256 : c) * s;
+}
+
+// The 4 bit blocks of src[soff..]. A thread a byte of codes (two values). p: soff
+kernel void iksn4e(device const float *src [[buffer(0)]], device uchar *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint b = t / 16, j = t % 16;
+  const device float *v = src + p[0] + b * 32;
+  half sh = half(iksnmax(v) / 7.0f);
+  float s = float(sh);
+  device uchar *o = dst + b * 18;
+  if (j == 0) {
+    ushort bits = as_type<ushort>(sh);
+    o[0] = uchar(bits & 255);
+    o[1] = uchar(bits >> 8);
+  }
+  int c0 = s > 0.0f ? clamp(int(round(v[2 * j] / s)), -8, 7) : 0;
+  int c1 = s > 0.0f ? clamp(int(round(v[2 * j + 1] / s)), -8, 7) : 0;
+  o[2 + j] = uchar((c0 & 15) | ((c1 & 15) << 4));
+}
+
+// dst[doff + i] from the 4 bit blocks of src. p: doff
+kernel void iksn4d(device const uchar *src [[buffer(0)]], device float *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint k = i % 32;
+  const device uchar *o = src + (i / 32) * 18;
+  float s = float(as_type<half>(ushort(uint(o[0]) | (uint(o[1]) << 8))));
+  int n = int((uint(o[2 + k / 2]) >> (4u * (k & 1u))) & 15u);
+  dst[p[0] + i] = float(n >= 8 ? n - 16 : n) * s;
+}

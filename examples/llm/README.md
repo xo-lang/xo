@@ -256,7 +256,18 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   K tokens. A step with a window writes its ring of 1,024 positions, a step that attends over everything all
   K, so a file is about 340 MB plus 66 KB a token (float32 as the caches are; half of that at 16 bits, not done).
 
-Kernels: `metal/kernels/ink.metal`; tests of the number formats and the convolution: `metal/ink_test.xo`.
+- `XO_INK_SNAP_FMT=f32|f16|q8|q4`: the format a snapshot's key and value caches are written in (float32 by
+  default; float16; blocks of 32 values with a float16 scale and 8 or 4 bit codes). A file says its own format
+  and is restored from it. `XO_INK_SNAP_DIRECT=1` reads the file past the OS file cache. What a format costs in
+  the answers is being measured (task #1002); only float32 is known to give the same tokens.
+- `XO_INK_FORCE=IDS` feeds those tokens after the prompt whatever is picked and `XO_INK_LOGITS=FILE` writes
+  every generated step's logits, so two runs can be compared on the same next-token distributions.
+- In memory, for a server (task #1006): `Ink.snap_keep(k)` keeps the state after k positions, `snap_back(h)`
+  puts it back, `snap_drop(h)` frees it, `snap_held(h)` is its bytes. Going back to an earlier position is
+  exact only through a kept state or a snapshot: the short convolutions' states and the rings of the windowed
+  steps are overwritten as tokens come. `XO_INK_KEEP=1` checks it on a prompt.
+
+Kernels: `metal/kernels/ink.metal`; tests of the number formats, the convolution and the snapshot formats: `metal/ink_test.xo`.
 
 ## Prompts from text (GLM-5.3, DeepSeek-V4.1)
 
