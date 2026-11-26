@@ -224,6 +224,30 @@ there is no server engine for it yet.
 
 Measurements: `bench/results/ds41-2026-11-26.md`.
 
+## Inkling 2 Mini (ink.xo)
+
+`metal ink DIR IDS [N]` runs Inkling 2 Mini (Thinking Machines, Apache 2.0; oMLX's oQ4e build,
+mlx-community/Inkling-2-Mini-oQ4e-mtp: dense matrices at 8 bits, the experts as 4 bit floating point codes or 4
+bits affine) from prompt ids (`metal inkids DIR TEXT` makes them), greedy, the text model only. 24 layers of
+which 6..17 run three times (48 layer steps a token, each with its own attention cache and convolution
+states); 20 layers attend over the last 1,024 positions (their caches are rings of that many), 4 over every
+position; 128 experts a layer, 8 a token. Every expert is held (16 GB of weights, no pool), so the router's
+picks are made and used on the GPU and a token is one GPU batch. The math is `inkref`'s (the CPU reference,
+task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
+reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
+
+- `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own). The
+  kernels that reduce a whole vector (the norm, the mix over depth, the loop's message gate) run as threadgroups
+  of 256 threads whose SIMD groups' sums meet in threadgroup memory: on one SIMD group of 32 threads they were
+  half of a token's time.
+- `XO_INK_POS`: the positions the caches hold (2,048, or the prompt and its tokens when longer).
+- `XO_INK_SNAP=FILE` with `XO_INK_SNAP_N=K` (task #1002): the state after the prompt's first K tokens is
+  written to FILE when the read reaches K, and restored from it when a later prompt starts with exactly those
+  K tokens. A step with a window writes its ring of 1,024 positions, a step that attends over everything all
+  K, so a file is about 340 MB plus 66 KB a token (float32 as the caches are; half of that at 16 bits, not done).
+
+Kernels: `metal/kernels/ink.metal`; tests of the number formats and the convolution: `metal/ink_test.xo`.
+
 ## Prompts from text (GLM-5.3, DeepSeek-V4.1)
 
 The two commands above take prompt ids. `chat/` also holds both models'

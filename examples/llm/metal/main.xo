@@ -735,6 +735,14 @@ fn main(os: Os) {
     }
     return
   }
+  if (args.get(0) ?? "") == "ink" {
+    // ink DIR IDS [N]: Inkling 2 Mini (ink.xo) from prompt ids
+    match ink_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "8") ?? 8) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("ink: ${e}")
+    }
+    return
+  }
   if (args.get(0) ?? "") == "glm5" {
     // glm5 DIR IDS [N]: GLM-5.3-Flash (glm5.xo) from prompt ids
     match glm5_ids(os, args.get(1) ?? ".", args.get(2) ?? "", Int.parse(args.get(3) ?? "40") ?? 40) {

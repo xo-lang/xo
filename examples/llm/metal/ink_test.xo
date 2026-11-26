@@ -1,0 +1,333 @@
+// ink.metal's kernels against the rules in plain code (task #1001).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+const INK_XO: Str = embed("ink.xo")
+
+test "ink.metal declares the kernels ink.xo loads, and no others, and each compiles" {
+  expect(kernel_names(K_INK).sort()) == asked_names(INK_XO).sort()
+  let src = ink_src()
+  for name in kernel_names(K_INK) {
+    match mk_kernel(src, name) {
+      Ok(_) => {}
+      Err(e) => expect(e) == ""
+    }
+  }
+}
+
+fn inkt_floats(b: Int, n: Int) -> List[Float] {
+  let v = mg.xg_read_at(b, 0, n * 4).view[Float32]()
+  var out: List[Float] = []
+  for i in 0..n {
+    out.push(Float(v[i]))
+  }
+  out
+}
+
+// The largest difference of got from want, as a share of want's largest value.
+fn inkt_off(got: List[Float], want: List[Float]) -> Float {
+  var top = 0.000001
+  var d = 0.0
+  for (i, w) in want.indexed() {
+    let a = if w < 0.0 { 0.0 - w } else { w }
+    if a > top {
+      top = a
+    }
+    let e = if got[i] > w { got[i] - w } else { w - got[i] }
+    if e > d {
+      d = e
+    }
+  }
+  d / top
+}
+
+test "iklin8: rows of 8 bit codes (byte i of a row is value i, a bf16 scale and bias a group of 64) times a vector, from a row and offsets" {
+  let k = match mk_kernel(ink_src(), "iklin8") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let rows = 5
+  let width = 128
+  var xs: List[Float] = [9.0, 9.0, 9.0]
+  for i in 0..width {
+    xs.push(Float((i * 29) % 17 - 8) / 8.0)
+  }
+  var words: List[Int] = []
+  var scales: List[Float] = []
+  var biases: List[Float] = []
+  var want: List[Float] = []
+  for r in 0..rows {
+    var acc = 0.0
+    for g in 0..width / 64 {
+      let s = [0.25, 0.5, 0.125, 0.0625, 1.0, 0.375][(r * 2 + g) % 6]
+      let b = [-1.0, 0.5, -0.25, 0.75, -2.0, 0.0][(r + g * 3) % 6]
+      scales.push(s)
+      biases.push(b)
+      for wi in 0..16 {
+        var w = 0
+        for n in 0..4 {
+          let i = wi * 4 + n
+          let code = (r * 131 + g * 71 + i * 37) % 256
+          w = w + (code << (8 * n))
+          acc = acc + (Float(code) * s + b) * xs[3 + g * 64 + i]
+        }
+        words.push(w)
+      }
+    }
+    if r >= 2 {
+      want.push(acc)
+    }
+  }
+  let wb = mg.xg_alloc(rows * width)
+  mg.xg_write_at(wb, 0, kq_u32s(words))
+  let sb = mg.xg_alloc(64)
+  mg.xg_write_at(sb, 0, q35t_bf16s(scales))
+  let bb = mg.xg_alloc(64)
+  mg.xg_write_at(bb, 0, q35t_bf16s(biases))
+  let xb = mg.xg_alloc((width + 3) * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let out = mg.xg_alloc(64)
+  mg.xg_begin()
+  // (rows 2, 3, 4 with the vector from element 3, the results from element 1)
+  run(k, [wb, sb, bb, xb, out], 3, [u(width), u(2), u(3), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let got = inkt_floats(out, 4)
+  expect(inkt_off([got[1], got[2], got[3]], want) < 0.00001) == true
+}
+
+fn inkt_fp4(c: Int) -> Float {
+  let m = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0][c % 8]
+  if c >= 8 { 0.0 - m } else { m }
+}
+
+// A code 0..15 without a pattern (a regular one made the test's sums cancel to zero).
+fn inkt_code(v: Int) -> Int {
+  ((v * 1103515245 + 12345) / 256) % 16
+}
+
+fn inkt_sigmoid(x: Float) -> Float {
+  1.0 / (1.0 + (0.0 - x).exp())
+}
+
+fn inkt_situ(gate: Float, up: Float) -> Float {
+  4.0 * (gate / 4.0).tanh() * inkt_sigmoid(gate) * 25.0 * (up / 25.0).tanh()
+}
+
+test "ikx13f and ikx2f: the picked experts' rows of 4 bit floating point codes with a byte scale a block of 16 and a float an expert" {
+  let src = ink_src()
+  let k13 = match mk_kernel(src, "ikx13f") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let k2 = match mk_kernel(src, "ikx2f") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  // 3 experts of width 32 and 16 inner values; picks 2 and 0. Scale bytes: 0x38 is 1, 0x40 is 2, 0x34 is 0.75,
+  // 0x05 is 5 / 512.
+  let h = 32
+  let inner = 16
+  let ex = 3
+  let sv = [1.0, 2.0, 0.75, 5.0 / 512.0]
+  let sbyte = [56, 64, 52, 5]
+  var xs: List[Float] = []
+  for i in 0..h {
+    xs.push(Float((i * 7) % 11 - 5) / 4.0)
+  }
+  var w13: List[Int] = []
+  var s13 = BytesBuilder.with_capacity(ex * 2 * inner * 2 + 8)
+  let g13: List[Float] = [2688.0 * 0.5, 2688.0 * 0.25, 2688.0 * 0.375]
+  var rowval: List[Float] = []
+  for e in 0..ex {
+    for r in 0..2 * inner {
+      var acc = 0.0
+      for bl in 0..h / 16 {
+        let si = (e + r + bl) % 4
+        s13.write_le(sbyte[si], 1)
+        for half in 0..2 {
+          var w = 0
+          for n in 0..8 {
+            let j = bl * 16 + half * 8 + n
+            let code = inkt_code(e * 1000 + r * 37 + j)
+            w = w + (code << (4 * n))
+            acc = acc + inkt_fp4(code) * sv[si] * xs[j]
+          }
+          w13.push(w)
+        }
+      }
+      rowval.push(acc * g13[e] / 2688.0)
+    }
+  }
+  let picks = [2, 0]
+  let wts = [0.7, 1.3]
+  var hs: List[Float] = []
+  for p in picks {
+    for i in 0..inner {
+      hs.push(inkt_situ(rowval[p * 2 * inner + 2 * i], rowval[p * 2 * inner + 2 * i + 1]))
+    }
+  }
+  var w2: List[Int] = []
+  var s2 = BytesBuilder.with_capacity(ex * h + 8)
+  let g2: List[Float] = [2688.0 * 0.5, 2688.0 * 0.25, 2688.0 * 0.125]
+  var down: List[Float] = []
+  for e in 0..ex {
+    for r in 0..h {
+      let si = (e * 2 + r) % 4
+      s2.write_le(sbyte[si], 1)
+      var codes: List[Int] = []
+      for half in 0..2 {
+        var w = 0
+        for n in 0..8 {
+          let code = inkt_code(50000 + e * 1000 + r * 37 + half * 8 + n)
+          codes.push(code)
+          w = w + (code << (4 * n))
+        }
+        w2.push(w)
+      }
+      var acc = 0.0
+      for (pi, p) in picks.indexed() {
+        if p == e {
+          for j in 0..inner {
+            acc = acc + inkt_fp4(codes[j]) * sv[si] * hs[pi * inner + j]
+          }
+          // (a pick's weight is its score / the scores' sum * 8)
+          acc = acc * wts[pi] / (wts[0] + wts[1]) * 8.0 * g2[e] / 2688.0
+        }
+      }
+      down.push(acc)
+    }
+  }
+  var want: List[Float] = []
+  for r in 0..h {
+    var t = 0.0
+    for e in 0..ex {
+      t = t + down[e * h + r]
+    }
+    want.push(t)
+  }
+  let wb = mg.xg_alloc(w13.len() * 4)
+  mg.xg_write_at(wb, 0, kq_u32s(w13))
+  let sb = mg.xg_alloc(ex * 2 * inner * 2 + 64)
+  mg.xg_write_at(sb, 0, s13.freeze())
+  let gb = mg.xg_alloc(64)
+  mg.xg_write_at(gb, 0, q35t_f32s(g13))
+  let xb = mg.xg_alloc(h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let ib = mg.xg_alloc(64)
+  mg.xg_write_at(ib, 0, kq_u32s(picks))
+  let hb = mg.xg_alloc(2 * inner * 4)
+  let w2b = mg.xg_alloc(w2.len() * 4)
+  mg.xg_write_at(w2b, 0, kq_u32s(w2))
+  let s2b = mg.xg_alloc(ex * h + 64)
+  mg.xg_write_at(s2b, 0, s2.freeze())
+  let g2b = mg.xg_alloc(64)
+  mg.xg_write_at(g2b, 0, q35t_f32s(g2))
+  let wtb = mg.xg_alloc(64)
+  mg.xg_write_at(wtb, 0, q35t_f32s(wts))
+  let out = mg.xg_alloc(h * 4)
+  mg.xg_begin()
+  run(k13, [wb, sb, gb, xb, ib, hb], 2 * inner, [u(h), u(inner), u(0)])
+  run(k2, [w2b, s2b, g2b, hb, ib, wtb, out], h, [u(h), u(inner), u(2), fbits(8.0)])
+  expect(mg.xg_commit() >= 0) == true
+  expect(inkt_off(inkt_floats(hb, 2 * inner), hs) < 0.0001) == true
+  // (the test's own values must not cancel: a result near zero would pass anything)
+  var top = 0.0
+  for w in want {
+    if w > top {
+      top = w
+    }
+  }
+  expect(top > 1.0) == true
+  expect(inkt_off(inkt_floats(out, h), want) < 0.0001) == true
+}
+
+test "ikconv: a short causal convolution keeps three inputs, plain taps with tap 3 the current input, taps by lag with a position's own" {
+  let k = match mk_kernel(ink_src(), "ikconv") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let c = 8
+  // plain: w[ch * 4 + tap]
+  var w: List[Float] = []
+  for i in 0..c * 4 {
+    w.push(Float((i * 5) % 9 - 4) / 8.0)
+  }
+  let wb = mg.xg_alloc(c * 4 * 2 + 16)
+  mg.xg_write_at(wb, 0, q35t_bf16s(w))
+  let st = mg.xg_alloc(3 * c * 4)
+  let xb = mg.xg_alloc(c * 4)
+  let res = mg.xg_alloc(c * 4)
+  let none = mg.xg_alloc(64)
+  let out = mg.xg_alloc(c * 4)
+  var resv: List[Float] = []
+  for i in 0..c {
+    resv.push(Float(i) / 4.0)
+  }
+  mg.xg_write_at(res, 0, q35t_f32s(resv))
+  var hist: List[List[Float]] = []
+  for t in 0..5 {
+    var x: List[Float] = []
+    for i in 0..c {
+      x.push(Float((t * 3 + i * 7) % 13 - 6) / 4.0)
+    }
+    hist.push(x)
+    mg.xg_write_at(xb, 0, q35t_f32s(x))
+    mg.xg_begin()
+    run_plain(k, [xb, st, wb, none, res, out], c, [u(c), u(0), u(1), u(0), u(0), u(c), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    var want: List[Float] = []
+    for i in 0..c {
+      var s = x[i]
+      for lag in 0..4 {
+        if t - lag >= 0 {
+          s = s + w[i * 4 + 3 - lag] * hist[t - lag][i]
+        }
+      }
+      want.push(s / Float(5).sqrt() + resv[i])
+    }
+    expect(inkt_off(inkt_floats(out, c), want) < 0.00001) == true
+  }
+  // by lag, 2 heads of 4 channels: w[lag * c + ch] + dyn[doff + head * 4 + lag]
+  let st2 = mg.xg_alloc(3 * c * 4)
+  var dynv: List[Float] = [7.0, 7.0]
+  for i in 0..8 {
+    dynv.push(Float(i % 3 - 1) / 2.0)
+  }
+  let dyn = mg.xg_alloc(64)
+  mg.xg_write_at(dyn, 0, q35t_f32s(dynv))
+  var hist2: List[List[Float]] = []
+  for t in 0..4 {
+    var x: List[Float] = []
+    for i in 0..c {
+      x.push(Float((t * 5 + i * 3) % 11 - 5) / 4.0)
+    }
+    hist2.push(x)
+    mg.xg_write_at(xb, 0, q35t_f32s(x))
+    mg.xg_begin()
+    run_plain(k, [xb, st2, wb, dyn, none, out], c, [u(c), u(1), u(0), u(0), u(2), u(4), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    var want: List[Float] = []
+    for i in 0..c {
+      var s = x[i]
+      for lag in 0..4 {
+        if t - lag >= 0 {
+          s = s + (w[lag * c + i] + dynv[2 + (i / 4) * 4 + lag]) * hist2[t - lag][i]
+        }
+      }
+      want.push(s / 3.0)
+    }
+    expect(inkt_off(inkt_floats(out, c), want) < 0.00001) == true
+  }
+}

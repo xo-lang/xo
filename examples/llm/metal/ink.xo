@@ -1,0 +1,683 @@
+// Inkling 2 Mini (inkling2_loop) on the GPU (task #1001): oMLX's oQ4e build
+// (mlx-community/Inkling-2-Mini-oQ4e-mtp), a token at a time, float32, every
+// expert held (16 GB of weights: no pool). The math is examples/llm/inkref's
+// (task #1008): 24 layers, 6..17 run three times (48 layer steps a token,
+// each with its own attention cache and convolution states); 20 layers
+// attend over the last 1,024 positions, layers 5, 11, 17, 23 over every
+// position; a mix over depth before attention and before the experts; in
+// the loop's second and third pass each layer takes four messages from the
+// pass before. A token is one GPU batch: the router's picks are made and
+// used on the GPU. Kernels: kernels/ink.metal. This stage: the text model
+// only (no vision tower, no multi token head), greedy.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
+use std/safetensors
+
+const K_INK: Str = embed("kernels/ink.metal")
+
+const INK_BLOCK: Int = 6
+const INK_TAPS: Int = 4
+// (the threads of a threadgroup of the kernels that reduce a whole vector: ink.metal's IKW)
+const INK_W: Int = 256
+
+// An 8 bit affine matrix: words, scales, biases.
+/// @kernel_source: K_INK
+struct InkQ {
+  w: Int
+  s: Int
+  b: Int
+}
+
+/// @kernel_source: K_INK
+struct InkLayer {
+  il: Int
+  sliding: Bool
+  core: Bool
+  fp: Bool
+  inp: InkQ
+  kp: InkQ
+  vp: InkQ
+  op: InkQ
+  // (sliding: one norm; else q, k, v)
+  norms: List[Int]
+  k_conv: Int
+  v_conv: Int
+  attn_conv: Int
+  mlp_conv: Int
+  q_scale: Int
+  r_scale: Int
+  rel: Int
+  attn_q: Int
+  mlp_q: Int
+  mlp_norm: Int
+  router_w: Int
+  router_b: Int
+  // (the experts: words, scales (bytes or bf16), and the experts' floats or the bf16 biases)
+  w13: Int
+  s13: Int
+  g13: Int
+  w2: Int
+  s2: Int
+  g2: Int
+  msg_q: Int
+  down: Int
+  gf: Int
+}
+
+// One layer step's state: the keys and values of every position, and the
+// three inputs before of its four convolutions.
+struct InkVisit {
+  il: Int
+  pass: Int
+  kc: Int
+  vc: Int
+  ck: Int
+  cv: Int
+  ca: Int
+  cf: Int
+}
+
+/// @kernel_source: K_INK
+struct Ink {
+  hidden: Int
+  heads: Int
+  kv_heads: Int
+  head_dim: Int
+  d_rel: Int
+  extent: Int
+  window: Int
+  experts: Int
+  top_k: Int
+  inter: Int
+  vocab: Int
+  rank: Int
+  core_start: Int
+  core_end: Int
+  passes: Int
+  eps: Float
+  max_pos: Int
+  bytes: Int
+  layers: List[InkLayer]
+  visits: List[InkVisit]
+  emb: InkQ
+  emb_norm: Int
+  final_q: Int
+  norm: Int
+  head: InkQ
+  // per token buffers
+  cur: Int
+  raw: Int
+  bl: Int
+  prelude: Int
+  bank: Int
+  msg: Int
+  mx: Int
+  sc: Int
+  hid: Int
+  ct: Int
+  ins: Int
+  proj: Int
+  kd: Int
+  vd: Int
+  kcv: Int
+  vcv: Int
+  qc: Int
+  rc: Int
+  att: Int
+  ho: Int
+  ao: Int
+  mid: Int
+  fx0: Int
+  fx: Int
+  rs: Int
+  idx: Int
+  wt: Int
+  hb: Int
+  eo: Int
+  logits: Int
+  none: Int
+  // kernels
+  k_emb: Int
+  k_rms: Int
+  k_mixq: Int
+  k_ctlh2: Int
+  k_ctlo: Int
+  k_lin8m: Int
+  k_qkv: Int
+  k_lin8: Int
+  k_router: Int
+  k_rank: Int
+  k_conv: Int
+  k_attsc: Int
+  k_attsm: Int
+  k_attv: Int
+  k_copy: Int
+  k_x13f: Int
+  k_x2f: Int
+  k_x13a: Int
+  k_x2a: Int
+  // (XO_INK_DUMP: a directory for the last prompt position's stream after each layer step, inkref's files)
+  dump: Str
+}
+
+// The kernels' source: the shared header and helpers of gemma.metal, then ink.metal.
+fn ink_src() -> Str {
+  gemma_src(false, 0) + "\n" + metal_src(K_INK, "ink.metal", [])
+}
+
+fn ink_alloc(n: Int) -> Int ! Str {
+  let b = mg.xg_alloc(n * 4 + 64)
+  if b == 0 {
+    return Err("buffer: ${mg.xg_last_error()}")
+  }
+  Ok(b)
+}
+
+fn (var d: Q35Loader) inkq(name: Str) -> InkQ ! Str {
+  Ok(InkQ{w: d.buf(name + ".weight", "U32")?, s: d.buf(name + ".scales", "BF16")?, b: d.buf(name + ".biases", "BF16")?})
+}
+
+fn ink_has(files: List[safetensors.File], name: Str) -> Bool {
+  for f in files {
+    match f.get(name) {
+      Some(_t) => return true
+      None => {}
+    }
+  }
+  false
+}
+
+fn ink_ints(v: json.Value, key: Str) -> List[Int] ! Str {
+  match v.get(key) {
+    Some(json.Value.List(items)) => {
+      var r: List[Int] = []
+      for x in items {
+        match x {
+          json.Value.Int(k) => r.push(k)
+          _ => return Err("config.json: ${key}: a number expected")
+        }
+      }
+      Ok(r)
+    }
+    _ => Err("config.json: no ${key}")
+  }
+}
+
+// The model in dir, attention caches of max_pos positions.
+fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  let c = match whole.get("text_config") {
+    Some(t) => t
+    None => return Err("config.json: no text_config")
+  }
+  let lc = match c.get("loop_config") {
+    Some(t) => t
+    None => return Err("config.json: no loop_config")
+  }
+  let h = Int(num(c, "hidden_size")?)
+  let n = Int(num(c, "num_hidden_layers")?)
+  let heads = Int(num(c, "num_attention_heads")?)
+  let kvh = Int(num(c, "num_key_value_heads")?)
+  let hd = Int(num(c, "head_dim")?)
+  let d_rel = Int(num(c, "d_rel")?)
+  let extent = Int(num(c, "rel_extent")?)
+  let window = Int(num(c, "sliding_window_size")?)
+  let experts = Int(num(c, "n_routed_experts")?)
+  let top_k = Int(num(c, "num_experts_per_tok")?)
+  let inter = Int(num(c, "intermediate_size")?)
+  let vocab = Int(num(c, "unpadded_vocab_size")?)
+  let rank = Int(num(lc, "gate_rank")?)
+  let cs = Int(num(lc, "core_start")?)
+  let ce = Int(num(lc, "core_end")?)
+  let passes = Int(num(lc, "num_passes")?)
+  let local = ink_ints(c, "local_layer_ids")?
+  if h % 64 != 0 || inter % 64 != 0 || hd % 32 != 0 || top_k > 32 || heads % kvh != 0 || Int(num(c, "sconv_kernel_size")?) != INK_TAPS || Int(num(c, "n_layers_per_attn_res_block")?) != INK_BLOCK || cs % INK_BLOCK != 0 || ce - cs != 2 * INK_BLOCK {
+    return Err("config.json: sizes this stage's kernels do not take")
+  }
+  let (files, paths, starts) = qw_files(fs, dir)?
+  var d = Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}
+  var layers: List[InkLayer] = []
+  for il in 0..n {
+    let p = "model.layers.${il}."
+    let sl = local.contains(il)
+    let core = il >= cs && il < ce
+    let fp = ink_has(files, p + "mlp.experts.w13.global_scale")
+    let inp = d.inkq(p + (if sl { "attn.in_proj" } else { "attn.q_proj" }))?
+    var norms: List[Int] = []
+    if sl {
+      norms.push(d.buf(p + "attn_norm.weight", "BF16")?)
+    } else {
+      norms.push(d.buf(p + "q_input_norm.weight", "BF16")?)
+      norms.push(d.buf(p + "k_input_norm.weight", "BF16")?)
+      norms.push(d.buf(p + "v_input_norm.weight", "BF16")?)
+    }
+    layers.push(InkLayer{
+      il: il,
+      sliding: sl,
+      core: core,
+      fp: fp,
+      inp: inp,
+      kp: if sl { inp } else { d.inkq(p + "attn.k_proj")? },
+      vp: if sl { inp } else { d.inkq(p + "attn.v_proj")? },
+      op: d.inkq(p + "attn.o_proj")?,
+      norms: norms,
+      k_conv: d.buf(p + (if sl { "attn.k_conv" } else { "attn.k_static" }), "BF16")?,
+      v_conv: d.buf(p + (if sl { "attn.v_conv" } else { "attn.v_static" }), "BF16")?,
+      attn_conv: d.buf(p + "attn_conv", "BF16")?,
+      mlp_conv: d.buf(p + "mlp_conv", "BF16")?,
+      q_scale: d.buf(p + "attn.q_scale", "BF16")?,
+      r_scale: d.buf(p + "attn.r_scale", "BF16")?,
+      rel: d.buf(p + "attn.rel_proj", "BF16")?,
+      attn_q: if il > 0 { d.buf(p + "attn_input.query", "F32")? } else { 0 },
+      mlp_q: d.buf(p + "mlp_input.query", "F32")?,
+      mlp_norm: d.buf(p + "mlp_norm.weight", "BF16")?,
+      router_w: d.buf(p + "mlp.router_weight", "F32")?,
+      router_b: d.buf(p + "mlp.router_bias", "F32")?,
+      w13: d.buf(p + "mlp.experts.w13.weight", "U32")?,
+      s13: d.buf(p + "mlp.experts.w13.scales", if fp { "U8" } else { "BF16" })?,
+      g13: d.buf(p + (if fp { "mlp.experts.w13.global_scale" } else { "mlp.experts.w13.biases" }), if fp { "F32" } else { "BF16" })?,
+      w2: d.buf(p + "mlp.experts.w2.weight", "U32")?,
+      s2: d.buf(p + "mlp.experts.w2.scales", if fp { "U8" } else { "BF16" })?,
+      g2: d.buf(p + (if fp { "mlp.experts.w2.global_scale" } else { "mlp.experts.w2.biases" }), if fp { "F32" } else { "BF16" })?,
+      msg_q: if core { d.buf(p + "loop_message.query", "F32")? } else { 0 },
+      down: if core { d.buf(p + "loop_down", "F32")? } else { 0 },
+      gf: if core { d.buf(p + "loop_gain_forget", "F32")? } else { 0 },
+    })
+  }
+  let emb = d.inkq("model.embed")?
+  let emb_norm = d.buf("model.embed_norm.weight", "BF16")?
+  let final_q = d.buf("model.final_input.query", "F32")?
+  let norm = d.buf("model.norm.weight", "BF16")?
+  let head = d.inkq("lm_head")?
+  if mg.xg_fread_run() < 0 {
+    return Err("reading the weights: ${mg.xg_last_error()}")
+  }
+  let kvw = kvh * hd
+  var visits: List[InkVisit] = []
+  var order: List[(Int, Int)] = []
+  for il in 0..cs {
+    order.push((il, 0))
+  }
+  for pass in 0..passes {
+    for il in cs..ce {
+      order.push((il, pass))
+    }
+  }
+  for il in ce..n {
+    order.push((il, 0))
+  }
+  for lp in order {
+    let (il, pass) = lp
+    // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
+    let held = if local.contains(il) && window < max_pos { window } else { max_pos }
+    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc(held * kvw)?, vc: ink_alloc(held * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
+  }
+  let src = ink_src()
+  let qw = heads * hd
+  Ok(Ink{
+    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window,
+    experts: experts, top_k: top_k, inter: inter, vocab: vocab, rank: rank, core_start: cs, core_end: ce,
+    passes: passes, eps: num(c, "rms_norm_eps")?, max_pos: max_pos, bytes: d.bytes,
+    layers: layers, visits: visits, emb: emb, emb_norm: emb_norm, final_q: final_q, norm: norm, head: head,
+    cur: ink_alloc(h)?, raw: ink_alloc(h)?, bl: ink_alloc(8 * h)?, prelude: ink_alloc(h)?, bank: ink_alloc(2 * h)?,
+    msg: ink_alloc(4 * h)?, mx: ink_alloc(4 * h)?, sc: ink_alloc(64)?,
+    hid: ink_alloc(rank)?, ct: ink_alloc(h)?, ins: ink_alloc(3 * h)?, proj: ink_alloc(2 * qw + 2 * kvw + heads * d_rel + heads)?,
+    kd: ink_alloc(kvw + kvh * INK_TAPS)?, vd: ink_alloc(kvw + kvh * INK_TAPS)?,
+    kcv: ink_alloc(kvw)?, vcv: ink_alloc(kvw)?, qc: ink_alloc(qw)?, rc: ink_alloc(heads * d_rel)?,
+    att: ink_alloc(heads * max_pos)?, ho: ink_alloc(qw)?, ao: ink_alloc(h)?, mid: ink_alloc(h)?, fx0: ink_alloc(h)?,
+    fx: ink_alloc(h)?, rs: ink_alloc(experts)?, idx: ink_alloc(32)?, wt: ink_alloc(32)?, hb: ink_alloc(top_k * inter)?,
+    eo: ink_alloc(h)?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?,
+    k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
+    k_conv: mk_kernel(src, "ikconv")?,
+    k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
+    k_attv: mk_kernel(src, "ikattv")?, k_copy: mk_kernel(src, "ikcopy")?,
+    k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
+    k_x2a: mk_kernel(src, "ikx2a")?,
+    dump: "",
+  })
+}
+
+// out[ooff..] = x[xoff..] normalised (times the bf16 weights w, when not 0).
+fn (m: Ink) rms(x: Int, xoff: Int, w: Int, out: Int, ooff: Int) {
+  let _r = kadd(m.k_rms, [x, if w == 0 { m.none } else { w }, out], INK_W, 1, INK_W, [u(m.hidden), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(xoff), u(ooff)])
+}
+
+// The mix over depth in one kernel: n states of st, nq queries of q from element qoff; the results in out from
+// ooff, normalised times the bf16 weights w (0: none) unless raw.
+fn (m: Ink) mixq(st: Int, n: Int, q: Int, qoff: Int, nq: Int, w: Int, out: Int, ooff: Int, raw: Bool) {
+  let _r = kadd(m.k_mixq, [st, q, if w == 0 { m.none } else { w }, out], INK_W, nq, INK_W, [u(m.hidden), u(n), u(0), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 })])
+}
+
+// A core layer's message gate c on x[xoff..] with message c, then the norm times w: the result in out from ooff.
+fn (m: Ink) control(ly: InkLayer, c: Int, x: Int, xoff: Int, w: Int, out: Int, ooff: Int) {
+  let h = m.hidden
+  let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps)])
+  run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0)])
+  m.rms(m.ct, 0, w, out, ooff)
+}
+
+fn (m: Ink) lin8(w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, out: Int, ooff: Int) {
+  run(m.k_lin8, [w.w, w.s, w.b, x, out], rows, [u(k), u(row0), u(xoff), u(ooff)])
+}
+
+// One token at position pos (the caches hold pos positions): its batch run, and the most likely next token
+// when `want` (else 0); -1 on failure, the text in xg_last_error. A layer step is about 17 kernels (28 with
+// the loop's messages): the profile of the first form (28 and 50) showed a token's time to follow the count of
+// kernels, not their work.
+fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
+  let h = m.hidden
+  let hd = m.head_dim
+  let qw = m.heads * hd
+  let kvw = m.kv_heads * hd
+  let nr = m.heads * m.d_rel
+  // m.proj: q, then the raw k and v of a layer with a window, then r, the gate and the sinks
+  let roff = qw + 2 * kvw
+  if pos >= m.max_pos || id < 0 {
+    return -1
+  }
+  let dumping = m.dump != ""
+  mg.xg_begin()
+  run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.raw], h, [u(id), u(h)])
+  m.rms(m.raw, 0, m.emb_norm, m.cur, 0)
+  var nb = 0
+  var pnb = 0
+  for (vn, vs) in m.visits.indexed() {
+    let ly = m.layers[vs.il]
+    let il = vs.il
+    if il == m.core_start {
+      if vs.pass == 0 {
+        run_plain(m.k_copy, [m.cur, m.prelude], h, [u(0), u(0)])
+        pnb = nb
+      } else {
+        // the bank of the pass before: its block state after the first core block, and its output, normalised
+        run_plain(m.k_copy, [m.bl, m.bank], h, [u((pnb + 1) * h), u(0)])
+        m.rms(m.cur, 0, 0, m.bank, h)
+        run_plain(m.k_copy, [m.prelude, m.cur], h, [u(0), u(0)])
+        nb = pnb
+      }
+    }
+    let has_msg = vs.pass > 0
+    if has_msg {
+      m.mixq(m.bank, 2, ly.msg_q, 0, 4, 0, m.msg, 0, true)
+    }
+    // the stream normalised: the mix's last state, and the block state when this layer starts a block
+    m.rms(m.cur, 0, 0, m.bl, nb * h)
+    // the inputs of q, k and v, normalised, in m.ins: one for a layer with a window and no messages, else three
+    let three = has_msg || !ly.sliding
+    let nq = if ly.sliding { 1 } else { 3 }
+    if il == 0 {
+      m.rms(m.cur, 0, ly.norms[0], m.ins, 0)
+    } else if !has_msg {
+      for j in 0..nq {
+        m.mixq(m.bl, nb + 1, ly.attn_q, j * h, 1, ly.norms[j], m.ins, j * h, false)
+      }
+    } else {
+      m.mixq(m.bl, nb + 1, ly.attn_q, 0, nq, 0, m.mx, 0, true)
+      for j in 0..3 {
+        m.control(ly, j, m.mx, (if j < nq { j } else { nq - 1 }) * h, ly.norms[if ly.sliding { 0 } else { j }], m.ins, j * h)
+      }
+    }
+    let ko = if three { h } else { 0 }
+    let vo = if three { 2 * h } else { 0 }
+    var tau = 1.0
+    if ly.sliding {
+      run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], qw + 2 * kvw + nr + qw + m.heads, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0)])
+      run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0)])
+      run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0)])
+    } else {
+      m.lin8(ly.inp, h, 0, qw, m.ins, 0, m.proj, 0)
+      m.lin8(ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, m.proj, roff)
+      m.lin8(ly.kp, h, 0, kvw + m.kv_heads * INK_TAPS, m.ins, ko, m.kd, 0)
+      m.lin8(ly.vp, h, 0, kvw + m.kv_heads * INK_TAPS, m.ins, vo, m.vd, 0)
+      run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
+      run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
+      let ratio = Float(pos + 1) / 8192.0
+      tau = 1.0 + 0.1 * (if ratio > 1.0 { ratio.log() } else { 0.0 })
+    }
+    let ring = if ly.sliding && m.window < m.max_pos { m.window } else { m.max_pos }
+    run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], 2 * m.heads + 2 * m.kv_heads, [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), fbits(tau), u((pos % ring) * kvw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0)])
+    let first = if ly.sliding && pos - m.window + 1 > 0 { pos - m.window + 1 } else { 0 }
+    let keys = pos - first + 1
+    let per = m.heads / m.kv_heads
+    run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], m.heads * keys, [u(hd), u(kvw), u(keys), u(first), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring)])
+    run(m.k_attsm, [m.att, m.proj], m.heads, [u(keys), u(m.max_pos), u(roff + nr + qw)])
+    run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], qw, [u(hd), u(kvw), u(keys), u(first), u(m.max_pos), u(per), u(roff + nr), u(ring)])
+    m.lin8(ly.op, qw, 0, h, m.ho, 0, m.ao, 0)
+    // the first layer of a block keeps its input as a block state and starts the stream again from its
+    // attention's output
+    let boundary = il % INK_BLOCK == 0
+    run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0)])
+    if boundary {
+      nb = nb + 1
+    }
+    m.rms(m.mid, 0, 0, m.bl, nb * h)
+    if has_msg {
+      m.mixq(m.bl, nb + 1, ly.mlp_q, 0, 1, 0, m.fx0, 0, true)
+      m.control(ly, 3, m.fx0, 0, ly.mlp_norm, m.fx, 0)
+    } else {
+      m.mixq(m.bl, nb + 1, ly.mlp_q, 0, 1, ly.mlp_norm, m.fx, 0, false)
+    }
+    run(m.k_router, [ly.router_w, m.fx, m.rs], m.experts, [u(h), u(0)])
+    // (the picks' scores go to m.wt; the experts' down kernel makes the weights from them)
+    run(m.k_rank, [m.rs, ly.router_b, m.idx, m.wt], m.experts, [u(m.experts), u(m.top_k)])
+    if ly.fp {
+      run(m.k_x13f, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], m.top_k * m.inter, [u(h), u(m.inter), u(0)])
+      run(m.k_x2f, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
+    } else {
+      run(m.k_x13a, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], m.top_k * m.inter, [u(h), u(m.inter), u(0)])
+      run(m.k_x2a, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
+    }
+    run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0)])
+    if dumping {
+      if mg.xg_commit() < 0 {
+        return -1
+      }
+      m.dump_step(vn)
+      mg.xg_begin()
+    }
+  }
+  if want {
+    m.rms(m.cur, 0, 0, m.bl, nb * h)
+    m.mixq(m.bl, nb + 1, m.final_q, 0, 1, m.norm, m.fx, 0, false)
+    m.lin8(m.head, h, 0, m.vocab, m.fx, 0, m.logits, 0)
+  }
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  if !want {
+    return 0
+  }
+  let lg = mg.xg_read_at(m.logits, 0, m.vocab * 4).view[Float32]()
+  var best = 0
+  for i in 1..m.vocab {
+    if lg[i] > lg[best] {
+      best = i
+    }
+  }
+  best
+}
+
+// What a snapshot of the first k positions holds (task #1002): (buffer, byte offset, bytes). A layer step that
+// attends over a window keeps its ring of the last `window` positions; one that attends over everything keeps
+// all k; and each step's four convolution states.
+fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int)] {
+  let kvw = m.kv_heads * m.head_dim
+  var out: List[(Int, Int, Int)] = []
+  for vs in m.visits {
+    let ring = m.layers[vs.il].sliding && m.window < m.max_pos
+    let held = if ring && k > m.window { m.window } else { k }
+    out.push((vs.kc, 0, held * kvw * 4))
+    out.push((vs.vc, 0, held * kvw * 4))
+    out.push((vs.ck, 0, 3 * kvw * 4))
+    out.push((vs.cv, 0, 3 * kvw * 4))
+    out.push((vs.ca, 0, 3 * m.hidden * 4))
+    out.push((vs.cf, 0, 3 * m.hidden * 4))
+  }
+  out
+}
+
+// The state after the first k tokens into a file: "XOINKSNP", k, the k token ids, then each of snap_bufs'
+// ranges (its length, its bytes). Returns the file's bytes.
+fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int) -> Int ! Str {
+  var b = BytesBuilder.with_capacity(1 << 20)
+  b.write_str("XOINKSNP")
+  b.write_le(k, 8)
+  for i in 0..k {
+    b.write_le(ids[i], 4)
+  }
+  for (buf, off, n) in m.snap_bufs(k) {
+    b.write_le(n, 8)
+    b.write(mg.xg_read_at(buf, off, n))
+  }
+  let data = b.freeze()
+  fs.write(path, data) ?? e => return Err("${path}: ${e}")
+  Ok(data.len())
+}
+
+// The positions a snapshot file restores for this prompt: k when the file is a snapshot of k tokens that are
+// the prompt's first k (and fewer than the prompt), with the state written back; 0 otherwise.
+fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int]) -> Int ! Str {
+  if !(fs.exists(path) ?? _e => false) {
+    return Ok(0)
+  }
+  let f = fs.open(path) ?? e => return Err("${path}: ${e}")
+  let head = (f.read_at(0, 16) ?? e => return Err("${path}: ${e}")) ?? b""
+  if head.len() < 16 || head[0] != 88 || head[1] != 79 || head[2] != 73 || head[7] != 80 {
+    return Ok(0)
+  }
+  let k = Int(head.view[UInt32]()[2])
+  if k <= 0 || k >= ids.len() || k > m.max_pos {
+    return Ok(0)
+  }
+  let idb = (f.read_at(16, k * 4) ?? e => return Err("${path}: ${e}")) ?? b""
+  if idb.len() != k * 4 {
+    return Ok(0)
+  }
+  let iv = idb.view[UInt32]()
+  for i in 0..k {
+    if Int(iv[i]) != ids[i] {
+      return Ok(0)
+    }
+  }
+  var at = 16 + k * 4
+  for (buf, off, n) in m.snap_bufs(k) {
+    let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
+    if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != n {
+      return Err("${path}: a snapshot of another model")
+    }
+    if n > 0 {
+      let data = (f.read_at(at + 8, n) ?? e => return Err("${path}: ${e}")) ?? b""
+      if data.len() != n {
+        return Err("${path}: cut short")
+      }
+      mg.xg_write_at(buf, off, data)
+    }
+    at = at + 8 + n
+  }
+  Ok(k)
+}
+
+// (the dump of a layer step: the stream's first values and its norm, a line; inkref's step-NN.f32 holds the
+// same vector for the last prompt position)
+fn (m: Ink) dump_step(vn: Int) {
+  let v = mg.xg_read_at(m.cur, 0, m.hidden * 4).view[Float32]()
+  var ss = 0.0
+  for i in 0..m.hidden {
+    ss = ss + Float(v[i]) * Float(v[i])
+  }
+  let pk = mg.xg_read_at(m.idx, 0, m.top_k * 4).view[UInt32]()
+  var picks = ""
+  for i in 0..m.top_k {
+    picks = picks + " ${Int(pk[i])}"
+  }
+  mg.xg_note("ink step ${vn}: norm ${ss.sqrt()} x0 ${Float(v[0])} x1 ${Float(v[1])} x2 ${Float(v[2])} picks${picks}")
+}
+
+// ink DIR IDS [N]: the prompt's ids read a token at a time, then N tokens generated greedily.
+fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
+  let t0 = os.clock.now()
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      ids.push(v)
+    }
+  }
+  if ids.is_empty() {
+    return Err("no prompt ids")
+  }
+  let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 2048
+  var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp })?
+  os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
+  let dump = (os.env.get("XO_INK_DUMP") ?? "") == "1"
+  // (XO_INK_SNAP=FILE with XO_INK_SNAP_N=K, task #1002: the state after the prompt's first K tokens is restored
+  // from FILE when it holds exactly those tokens, and written there when the read reaches K otherwise)
+  let snap = os.env.get("XO_INK_SNAP") ?? ""
+  let snap_n = Int.parse(os.env.get("XO_INK_SNAP_N") ?? "") ?? 0
+  let t1 = os.clock.now()
+  var skip = 0
+  if snap != "" {
+    skip = m.snap_load(os.fs, snap, ids)?
+    if skip > 0 {
+      os.stdio.println("snapshot: ${skip} tokens restored from ${snap} in ${os.clock.since(t1).millis()} ms")
+    }
+  }
+  var next = 0
+  for (i, id) in ids.indexed() {
+    if i < skip {
+      continue
+    }
+    if snap != "" && skip == 0 && i == snap_n && snap_n > 0 {
+      let ts = os.clock.now()
+      let nb = m.snap_save(os.fs, snap, ids, snap_n)?
+      os.stdio.println("snapshot: ${snap_n} tokens written to ${snap}, ${nb / 1000000} MB in ${os.clock.since(ts).millis()} ms")
+    }
+    let last = i == ids.len() - 1
+    m.dump = if last && dump { "1" } else { "" }
+    next = m.step(id, i, last)
+    if next < 0 {
+      return Err("step ${i}: ${mg.xg_last_error()}")
+    }
+  }
+  m.dump = ""
+  let prompt_ms = os.clock.since(t1).millis()
+  os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
+  var out: List[Int] = [next]
+  let t2 = os.clock.now()
+  var pos = ids.len()
+  // (XO_INK_KPROF=1: the GPU's time by kernel over the generation, from the shim's counters; each kernel then
+  // runs in a batch of its own, so the run is slower)
+  let kprof_on = (os.env.get("XO_INK_KPROF") ?? "") == "1" && mg.xg_prof(1) >= 0
+  var gpu_us = 0
+  var enc_us = 0
+  while out.len() < max_tokens {
+    next = m.step(next, pos, true)
+    if next < 0 {
+      return Err("step ${pos}: ${mg.xg_last_error()}")
+    }
+    gpu_us = gpu_us + mg.xg_last_gpu_us()
+    enc_us = enc_us + mg.xg_last_encode_us()
+    out.push(next)
+    pos = pos + 1
+  }
+  let gen_ms = os.clock.since(t2).millis()
+  if kprof_on {
+    os.stdio.println("GPU time by kernel over the generation:")
+    os.stdio.println(mg.xg_prof_report())
+    let _o = mg.xg_prof(0)
+  }
+  var text = ""
+  for (i, t) in out.indexed() {
+    text = text + (if i > 0 { "," } else { "" }) + "${t}"
+  }
+  os.stdio.println("OUT ${text}")
+  if out.len() > 1 {
+    os.stdio.println("generation: ${out.len() - 1} tokens in ${gen_ms} ms: ${Float(out.len() - 1) * 1000.0 / Float(gen_ms)} tok/s; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
+    os.stdio.println("   a token: ${gpu_us / (out.len() - 1)} us on the GPU, ${enc_us / (out.len() - 1)} us encoding its batch, of ${gen_ms * 1000 / (out.len() - 1)} us")
+  }
+  Ok(())
+}
