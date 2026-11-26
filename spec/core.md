@@ -2474,6 +2474,14 @@ or by the std module's per-backend implementation file.
     `const any`) also says that no kernel writes the buffer: such an
     element at a slot the source declares without `const` (`device T
     *`) is `XO1528`.
+  - `@kernel_word: float` or `@kernel_word: uint` on a function: the
+    parameter word it returns is a float's bits, or an integer. At a
+    `@kernel_call` call, each element of the parameter list whose
+    position is known and that is a call of such a function is compared
+    with how the kernel's source reads that word: `as_type<float>(p[i])`
+    is a float's bits, any other read an integer. The other kind is
+    `XO1529`. A word read both ways or not at all, an untagged
+    expression, and a tagged call of the literal 0 are not compared.
   A kernel is read from Metal Shading Language source: `kernel void
   NAME(...)`, an explicit template instantiation with a `host_name`,
   and a function-like macro whose first parameter names the kernel it
@@ -4207,6 +4215,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1523` | error | checker | a `@kernel_call` call passes a number of buffers that is not the kernel's highest buffer slot plus one (more than it, when part of the list has an unknown length) (decision 0770) |
 | `XO1524` | error | checker | a `@kernel_call` call passes fewer parameter words than the kernel reads (decision 0770) |
 | `XO1525` | error | checker | a `@kernel_call` call whose kernel argument the checker cannot follow to the name it was made with, outside a `@kernel_unchecked` function (decision 0770) |
+| `XO1529` | error | checker | a parameter word made by a `@kernel_word: uint` (or `float`) function is passed where the kernel's source reads the word as a float's bits (or an integer) (decision 0770) |
 | `XO1528` | error | checker | a buffer whose field is tagged `@kernel_buf: const ...` is passed to a kernel slot the source declares without `const` (decision 0770) |
 | `XO1527` | error | checker | a kernel name that two of a struct's `@kernel_source` files declare with different buffers or parameter words (decision 0770) |
 | `XO1526` | error | checker | a buffer whose field is tagged `@kernel_buf: TYPE` is passed to a kernel slot of another element type (decision 0770 stage 2) |

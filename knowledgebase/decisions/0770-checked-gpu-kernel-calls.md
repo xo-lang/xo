@@ -316,6 +316,32 @@ called, with a note naming the function. One function deep: a parameter
 passed on to a second function is not followed. The calls are compared
 once every body has been read (kernel_finish), as wrappers' counts are.
 
+## Parameter words by kind (2026-11-26, task #988)
+
+A kernel's parameters are 32 bit words in one `constant uint *p`, and a
+call's list is a `List[UInt32]`: the count was checked, not what each
+word is. The mistake left: an integer where the kernel reads a float's
+bits (`u(eps)` for `as_type<float>(p[1])`), or the reverse, which runs
+and computes with a denormal or a huge count.
+
+- The reader records how the body reads each word (KernelSig.kinds,
+  kernelsig.xo msl_kinds): `f` when every read of `p[i]` is
+  `as_type<float>(p[i])`, `u` when none is, `?` for both or neither;
+  nothing when the buffer is indexed by other than a constant. The kinds
+  are part of a signature's shape (XO1527, and a kernel list at a
+  computed index).
+- The host's word makers say their kind: `/// @kernel_word: uint` on
+  xo-ai's `u`, `/// @kernel_word: float` on its `fbits`. No name is
+  built in.
+- At a `@kernel_call` call each element of the parameter list at a
+  known position that is a call of a tagged function is compared with
+  the word's kind: XO1529 at the element. Untagged expressions, a word
+  of kind `?`, and a tagged call of the literal 0 (the same word either
+  way; xo-ai pads with `u(0)`) are not compared.
+
+Not built: words through a wrapper's handed on list, and words kept in
+a local list before the call.
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

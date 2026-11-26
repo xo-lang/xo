@@ -27,6 +27,11 @@ pub struct KernelSig {
   pub name: Str
   pub bufs: List[KernelBuf]
   pub params: Int
+  /// How the body reads each parameter word, one byte a word: `f` when
+  /// every read of it is `as_type<float>(p[i])` (a float's bits), `u`
+  /// when none is (an integer), `?` when both occur or the word is not
+  /// read. Empty when the reads cannot be told apart (msl_kinds).
+  pub kinds: Str = ""
 }
 
 /// The signatures of every kernel a Metal source declares, by the names
@@ -35,8 +40,10 @@ pub struct KernelSig {
 /// parameter words are those its template's body reads.
 pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
   var out: List[KernelSig] = []
-  // the parameter words each definition's body reads, by its name
+  // the parameter words each definition's body reads, by its name, and
+  // how it reads each
   var words: Map[Str, Int] = {}
+  var kinds: Map[Str, Str] = {}
   // macros that stand for buffer parameters (`QW_POOL(0)`), expanded in
   // each parameter list
   let pmacros = msl_param_macros(src)
@@ -54,6 +61,7 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     // a count the source declares stands for the one read from the body
     let said = msl_declared(parts[i - 1])
     words[name] = if said >= 0 { said } else { msl_words(msl_bufs(head), body) }
+    kinds[name] = msl_kinds(msl_bufs(head), body)
   }
   for (i, part) in parts.indexed() {
     if i == 0 {
@@ -79,7 +87,7 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
         if u > 0 {
           let kn = use_.split(",")[0].split(")")[0].trim()
           if !kn.is_empty() && kn != name {
-            out.push(KernelSig{name: kn, bufs: bufs, params: words.get(name) ?? -1})
+            out.push(KernelSig{name: kn, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? ""})
           }
         }
       }
@@ -89,10 +97,10 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
       let h = before.split("host_name(\"")
       if h.len() > 1 {
         let base = name.split("<")[0]
-        out.push(KernelSig{name: h[h.len() - 1].split("\"")[0], bufs: bufs, params: words.get(base) ?? -1})
+        out.push(KernelSig{name: h[h.len() - 1].split("\"")[0], bufs: bufs, params: words.get(base) ?? -1, kinds: kinds.get(base) ?? ""})
       }
     } else if !before.ends_with(">") {
-      out.push(KernelSig{name: name, bufs: bufs, params: words.get(name) ?? -1})
+      out.push(KernelSig{name: name, bufs: bufs, params: words.get(name) ?? -1, kinds: kinds.get(name) ?? ""})
     }
   }
   out
@@ -342,6 +350,61 @@ fn msl_words(all: List[KernelBuf], body: Str) -> Int {
     }
   }
   n
+}
+
+/// How a body reads each word of its parameter buffer (KernelSig.kinds):
+/// a read written `as_type<float>(p[i])` takes the word as a float's
+/// bits, any other read as an integer (`float(p[i])` converts an
+/// integer). "" with no parameter buffer, or when the buffer's name is
+/// used other than with a constant index.
+fn msl_kinds(all: List[KernelBuf], body: Str) -> Str {
+  var pname = ""
+  for b in all {
+    if b.index == METAL_PARAM_SLOT {
+      pname = b.name
+    }
+  }
+  if pname.is_empty() {
+    return ""
+  }
+  // per word: 0 not read, 1 integer reads only, 2 float reads only, 3 both
+  var seen: List[Int] = []
+  let hits = body.split(pname)
+  // the body up to this use: a piece alone may start inside a word that
+  // holds the name (`as_type` with a buffer named p)
+  var before = ""
+  for (k, u) in hits.indexed() {
+    if k == 0 {
+      before = u
+      continue
+    }
+    let prev = hits[k - 1]
+    let lead = before
+    before = "${before}${pname}${u}"
+    if !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
+      continue
+    }
+    if !u.is_empty() && msl_ident(u.bytes()[0]) {
+      continue
+    }
+    let at = match u.cut_prefix("[") {
+      Some(rest) => Int.parse(rest.split("]")[0].trim()) ?? -1
+      None => -1
+    }
+    if at < 0 || at > 255 {
+      return ""
+    }
+    while seen.len() <= at {
+      seen.push(0)
+    }
+    let bit = if lead.trim_end().ends_with("as_type<float>(") { 2 } else { 1 }
+    seen[at] = seen[at] | bit
+  }
+  var s = StrBuilder.new()
+  for v in seen {
+    s.write(if v == 1 { "u" } else if v == 2 { "f" } else { "?" })
+  }
+  s.freeze()
 }
 
 /// Whether byte c can be part of an identifier.

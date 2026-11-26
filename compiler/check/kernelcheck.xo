@@ -17,6 +17,8 @@
 ///   `@kernel_unchecked`        on a function: calls in it whose kernel
 ///                              cannot be followed are let through
 ///   `@kernel_buf: const TYPE`  the same, for a buffer no kernel writes
+///   `@kernel_word: float|uint` on a function: the parameter word it
+///                              returns is a float's bits, or an integer
 ///   `@kernel_buf: TYPE`        on a struct field holding a buffer handle
 ///                              (or a list of them): the element type of
 ///                              its memory, as the kernel source writes
@@ -191,7 +193,7 @@ fn kernel_shape(g: KernelSig) -> Str {
   for b in g.bufs {
     s.write("${b.index}:${b.elem}:${b.written} ")
   }
-  s.write("p${g.params}")
+  s.write("p${g.params}:${g.kinds}")
   s.freeze()
 }
 
@@ -498,6 +500,11 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
           slots.push("${b.index} ${b.name}")
         }
         c.note(d, "`${file}` declares its buffers as ${slots.join(", ")}")
+      }
+    }
+    if names.len() > 2 && !sig.kinds.is_empty() {
+      if let Some(pe) = kernel_arg(fd, args, names[2]) {
+        c.kernel_word_check(k.name, sig, file, pe)
       }
     }
     if names.len() > 2 && sig.params > 0 {
@@ -1034,5 +1041,70 @@ fn (var c: Checker) kernel_elem_through(kname: Str, sig: KernelSig, file: Str, i
       let d = c.error_at(at, "XO1526", sp, "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
       c.note_at(d, c.files[at].path, sp, "`${through}` binds this argument at that slot; its field's `@kernel_buf:` tag says what its memory holds, and `${file}` declares the slot (decision 0770)")
     }
+  }
+}
+
+/// The kind of parameter word expression e makes: "float" or "uint" when
+/// e is a call of a function of this module documented `@kernel_word:`
+/// with that word, "" for anything else. A call whose one argument is
+/// the literal 0 says nothing: zero is the same word either way.
+fn (c: Checker) kernel_word_kind(e: Expr) -> Str {
+  match kernel_bare(e) {
+    CallExpr(fun: fun, args: args, ..) => {
+      match fun {
+        Ident(id) => {
+          if c.lookup_local(id.name) >= 0 {
+            return ""
+          }
+          let o = c.lookup_module_obj(c.cur_mod, id.name)
+          let doc = c.kernel_doc(o)
+          if !doc_has(doc, "@kernel_word:") {
+            return ""
+          }
+          if args.len() == 1 {
+            match kernel_bare(args[0].value) {
+              IntLit(raw: raw, ..) => {
+                if text(raw) == "0" {
+                  return ""
+                }
+              }
+              _ => {}
+            }
+          }
+          let w = doc_after(doc, "@kernel_word:").split(" ")[0]
+          if w is "float" | "uint" {
+            return w
+          }
+          ""
+        }
+        _ => ""
+      }
+    }
+    _ => ""
+  }
+}
+
+/// XO1529: a parameter word of one kind where the kernel reads the
+/// other. Compared for each element of the parameter list pe whose
+/// position is known, whose expression is a `@kernel_word:` call, and
+/// whose word the kernel reads one way only (KernelSig.kinds).
+fn (var c: Checker) kernel_word_check(kname: Str, sig: KernelSig, file: Str, pe: Expr) {
+  let (elems, _known) = kernel_elems(pe)
+  let ks = sig.kinds.bytes()
+  for (i, e) in elems.indexed() {
+    if i >= ks.len() {
+      break
+    }
+    // 102 is `f`, 117 is `u`
+    let want_float = ks[i] == 102
+    if !want_float && ks[i] != 117 {
+      continue
+    }
+    let got = c.kernel_word_kind(e)
+    if got.is_empty() || (got == "float") == want_float {
+      continue
+    }
+    let d = c.error("XO1529", parser.expr_span(e), "parameter word ${i} of kernel `${kname}` is read as ${if want_float { "a float" } else { "an integer" }}, and this call passes ${if want_float { "an integer" } else { "a float's bits" }}")
+    c.note(d, "`${file}` reads it ${if want_float { "with `as_type<float>(p[${i}])`" } else { "as `p[${i}]`, without `as_type<float>`" }}; the function called here is documented `@kernel_word: ${got}` (decision 0770)")
   }
 }
