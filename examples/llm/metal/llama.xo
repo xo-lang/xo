@@ -7,6 +7,7 @@ use c "xometal.h" link "libxometal.dylib" as mg
 use std/json
 use std/safetensors
 
+/// @kernel_source: K_LLAMA
 struct Config {
   hidden: Int
   layers: Int
@@ -19,6 +20,7 @@ struct Config {
   eos: Int
 }
 
+/// @kernel_source: K_LLAMA
 struct Layer {
   q: Int
   k: Int
@@ -34,6 +36,7 @@ struct Layer {
   values: Int
 }
 
+/// @kernel_source: K_LLAMA
 struct Kernels {
   embed: Int
   qkv: Int
@@ -60,6 +63,7 @@ struct Kernels {
   headb: Int
 }
 
+/// @kernel_source: K_LLAMA
 struct Model {
   // the conversation slots not in use (lm.xo)
   free: Mutex[List[Int]]
@@ -165,6 +169,7 @@ fn num(v: json.Value, key: Str) -> Float ! Str {
   }
 }
 
+/// @kernel_new
 fn mk_kernel(src: Str, name: Str) -> Int ! Str {
   let k = mg.xg_kernel(src, name)
   if k == 0 {
@@ -311,6 +316,7 @@ fn fbits(x: Float) -> UInt32 { Float32(x).to_bits() }
 
 // One kernel into the open batch: `rows` SIMD groups of 32 lanes, or
 // (plain) n threads.
+/// @kernel_call: k bufs ps
 fn run(k: Int, bufs: List[Int], rows: Int, ps: List[UInt32]) {
   let _r = mg.xg_add(k, view_of(bufs), 32, rows, 32, view_of(ps))
 }
@@ -326,6 +332,7 @@ fn mmo(k: Int, a: Int, w: Int, c: Int, n: Int, rows: Int, width: Int, at: Int, a
   let _r = mg.xg_add(k, view_of([a, w, c]), ((rows + 63) / 64) * 128, (n + 31) / 32, 128, view_of([u(n), u(rows), u(width), u(at), u(aoff), u(woff)]))
 }
 
+/// @kernel_call: k bufs ps
 fn run_plain(k: Int, bufs: List[Int], n: Int, ps: List[UInt32]) {
   let _r = mg.xg_add(k, view_of(bufs), n, 1, 0, view_of(ps))
 }

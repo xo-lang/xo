@@ -24,6 +24,7 @@ use std/json
 const K_DS41: Str = embed("kernels/ds41.metal")
 
 // A matrix packed at `bits` a code: words, bf16 scales and biases.
+/// @kernel_source: K_DS41, K_QWEN, K_Q35, K_GGIQ, K_GLM5
 struct DSQ {
   w: Int
   s: Int
@@ -31,6 +32,7 @@ struct DSQ {
   bits: Int
 }
 
+/// @kernel_source: K_DS41, K_QWEN, K_Q35, K_GGIQ, K_GLM5
 struct DSLayer {
   ratio: Int
   kvsrc: Bool
@@ -83,6 +85,7 @@ struct DSLayer {
   ekw: Int
 }
 
+/// @kernel_source: K_DS41, K_QWEN, K_Q35, K_GGIQ, K_GLM5
 struct DS {
   layers: List[DSLayer]
   hidden: Int

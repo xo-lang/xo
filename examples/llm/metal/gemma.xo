@@ -9,12 +9,14 @@ use c "xometal.h" link "libxometal.dylib" as mg
 use std/json
 use std/safetensors
 
+/// @kernel_source: K_GEMMA
 struct QP {
   w: Int
   s: Int
   b: Int
 }
 
+/// @kernel_source: K_GEMMA
 struct GLayer {
   full: Bool
   own: Bool
@@ -50,6 +52,7 @@ struct GLayer {
   lb_v: Int
 }
 
+/// @kernel_source: K_GEMMA
 struct GKernels {
   qlin3: Int
   qlin3r: Int
@@ -170,6 +173,7 @@ struct GKernels {
   plcomb: Int
 }
 
+/// @kernel_source: K_GEMMA
 struct Gemma {
   // a low rank adapter is loaded: its rank (0 none) and scale, and
   // the scratch for A x
@@ -413,6 +417,7 @@ fn bound(n: Int) -> Int ! Str {
   Ok(a)
 }
 
+/// @kernel_source: K_GEMMA
 struct Loader {
   // copy: buffers hold copies of the tensors, not the mapped file (a probe)
   copy: Bool

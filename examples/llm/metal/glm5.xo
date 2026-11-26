@@ -21,6 +21,7 @@ const K_GLM5: Str = embed("kernels/glm5.metal")
 const K_GGIQ: Str = embed("kernels/ggml_iq.metal")
 
 // A matrix packed at `bits` a code: words, float16 scales and biases.
+/// @kernel_source: K_GLM5, K_GGIQ, K_QWEN, K_Q35
 struct G5Q {
   w: Int
   s: Int
@@ -28,6 +29,7 @@ struct G5Q {
   bits: Int
 }
 
+/// @kernel_source: K_GLM5, K_GGIQ, K_QWEN, K_Q35
 struct G5Layer {
   linear: Bool
   dense: Bool
@@ -91,6 +93,7 @@ struct G5Layer {
   sd: G5Q
 }
 
+/// @kernel_source: K_GLM5, K_GGIQ, K_QWEN, K_Q35
 struct G5 {
   hidden: Int
   vocab: Int
@@ -529,6 +532,7 @@ fn (r: Rd) us() -> Int {
 // as bfloat16 is narrowed after the reads (conv: source, target, values), A_log comes back from the GGUF's
 // -exp(A_log) (alog: buffer, values), and kv_b_proj is put together from attn_k_b and attn_v_b (kvb: k, v,
 // target, k's type, v's type, values): finish does the three.
+/// @kernel_source: K_GLM5, K_GGIQ, K_QWEN, K_Q35
 struct G5L {
   rd: Rd
   d: Q35Loader

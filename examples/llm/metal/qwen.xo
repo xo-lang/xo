@@ -13,6 +13,7 @@ use std/safetensors
 
 const K_QWEN: Str = embed("kernels/qwen.metal")
 
+/// @kernel_source: K_QWEN, K_GEMMA
 struct QwKernels {
   emb: Int
   rms: Int
@@ -113,6 +114,7 @@ struct QwKernels {
   xdown: Int
 }
 
+/// @kernel_source: K_QWEN, K_GEMMA
 struct QwLayer {
   // keys and values (below) are aliases the kernels read: they stand
   // for one conversation's part of kreal and vreal, which hold
@@ -150,6 +152,7 @@ struct QwLayer {
   values: Int
 }
 
+/// @kernel_source: K_QWEN, K_GEMMA
 struct Qw {
   hidden: Int
   heads: Int

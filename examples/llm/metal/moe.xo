@@ -26,6 +26,7 @@ const X_MAX_POS = 16384
 // (the most positions a batch holds: XO_MOE_CHUNK's cap, task #811)
 const X_CHUNK = 4096
 
+/// @kernel_source: K_MOE, K_GEMMA
 struct XLayer {
   full: Bool
   hd: Int
@@ -62,6 +63,7 @@ struct XLayer {
   values: Int
 }
 
+/// @kernel_source: K_MOE, K_GEMMA
 struct XKernels {
   qrow: Int
   qlin: Int
@@ -256,6 +258,7 @@ struct XKernels {
   xdownw: Int
 }
 
+/// @kernel_source: K_MOE, K_GEMMA
 struct Moe {
   // a slot's positions: xlm.xo sets it to the slot's own for a call
   // where slots differ (task #907); cap_pos is the largest, what the
@@ -495,6 +498,7 @@ fn moe_src() -> Str {
 }
 
 // The model's tensors, over its files.
+/// @kernel_source: K_MOE, K_GEMMA
 struct XLoader {
   fs: Fs
   files: List[safetensors.File]

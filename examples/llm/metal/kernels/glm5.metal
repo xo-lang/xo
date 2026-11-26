@@ -1220,6 +1220,7 @@ kernel void g5gqemb(device const uchar *emb [[buffer(0)]], device float *x [[buf
 // and its down blocks at byte p[14]. The same rules for a pick the pool lacks (a halt; soft picks or a scout:
 // its rows are 0). p: I, H, the picks' place, the layer's first place in tab, slots a pool buffer, a slot's
 // words, the gate's type, the up's type, limit, K, layer, soft, the down's type, the up's byte, the down's byte
+// xo:params 38
 kernel void g5xmlpq(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
                     device const float *x [[buffer(24)]], device float *ff [[buffer(25)]],
                     device uint *halt [[buffer(26)]],
@@ -1247,6 +1248,7 @@ kernel void g5xmlpq(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * clamp(c, -lim, lim);
 }
 // g5xdown on a GGUF quant's blocks. p as g5xmlpq's.
+// xo:params 38
 kernel void g5xdownq(QW_POOL(0), device const uint *tab [[buffer(22)]], device const uint *idx [[buffer(23)]],
                      device const float *ff [[buffer(24)]], device const float *wt [[buffer(25)]],
                      device float *out [[buffer(26)]], device const uint *halt [[buffer(27)]],
