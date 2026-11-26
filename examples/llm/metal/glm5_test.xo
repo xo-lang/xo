@@ -570,3 +570,10 @@ test "Rd with std: read_ranges puts unaligned ranges of a file into a GPU buffer
   expect(r.run()) == 0
   expect(mg.xg_read_at(b, 16, 16)[5]) == want[5]
 }
+
+test "the engine's reads are the standard library's by default, the shim's by the switch or with soft picks" {
+  expect(g5_stdread("", false)) == true
+  expect(g5_stdread("1", false)) == true
+  expect(g5_stdread("0", false)) == false
+  expect(g5_stdread("", true)) == false
+}

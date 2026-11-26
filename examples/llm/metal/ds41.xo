@@ -1996,7 +1996,7 @@ fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_QWEN_XMB: the MB of the experts' pool; 0, every expert held)
   let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
   // (XO_DS_BATCH, 16: the prompt's tokens but the last are read that many positions at a time, step_multi)
-  var m = load_ds41(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, Int.parse(os.env.get("XO_DS_BATCH") ?? "") ?? 16, (os.env.get("XO_DS_STDREAD") ?? "") == "1")?
+  var m = load_ds41(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, Int.parse(os.env.get("XO_DS_BATCH") ?? "") ?? 16, g5_stdread(os.env.get("XO_DS_STDREAD") ?? "", false))?
   m.fuse = (os.env.get("XO_DS_FUSE") ?? "") != "0"
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_DS_TRACE") ?? "") == "1" {

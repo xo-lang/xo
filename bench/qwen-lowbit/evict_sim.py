@@ -16,9 +16,15 @@ for path in sys.argv[4:]:
     w = struct.unpack("<%dI" % (len(open(path, "rb").read()) // 4), open(path, "rb").read())
     toks = []
     cuts = []
+    inprompt = False
     for v in w:
-        if v == 0xFFFFFFFF:
+        if v == 0xFFFFFFFE:
+            inprompt = True     # (a prompt position's picks: not replayed here)
+        elif v == 0xFFFFFFFF:
+            inprompt = False
             toks.append([])
+        elif inprompt:
+            pass
         elif toks and (v >> 29) & 1 and not (v >> 30) & 1:
             cuts.append((len(toks) - 1, v & 0xFFFFF))
         elif toks and not (v >> 30) & 1:

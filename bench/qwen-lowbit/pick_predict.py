@@ -14,7 +14,9 @@ for path in sys.argv[3:]:
     w = struct.unpack("<%dI" % (len(open(path, "rb").read()) // 4), open(path, "rb").read())
     toks, cur, lackset = [], None, set()
     for v in w:
-        if v == 0xFFFFFFFF:
+        if v == 0xFFFFFFFE:
+            cur = None          # (a prompt position's picks: not scored here)
+        elif v == 0xFFFFFFFF:
             cur = {}
             toks.append(cur)
         elif cur is not None:

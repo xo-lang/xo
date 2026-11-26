@@ -141,10 +141,11 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   positions at a time, a layer at a time: one GPU run and one read of the lacked
   experts a layer for the batch, the dense matrices decoded once for all of it;
   the same values as a position at a time (0).
-- `XO_G5_STDREAD=1`: the experts and the GGUF's tensors are read with the
-  standard library's `open_direct` and `read_ranges` (decision 0771) and not
-  the shim's `xg_fread_*`: the same tokens and a flat file cache, 7 to 8% more
-  time in reads as measured on 2026-11-26, so the shim stays the default.
+- `XO_G5_STDREAD=0`: the experts and the GGUF's tensors are read with the
+  shim's `xg_fread_*`; the default is the standard library's `open_direct`
+  and `read_ranges` (decision 0771), level with the shim on both read shapes
+  since c39ed0ac69 (`bench/results/glm5-gguf-2026-11-26.md`). Soft picks
+  keep the shim's background reads.
 - `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
   token after each one picked; the run counts how often the draft was right
   (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged.
@@ -159,12 +160,15 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   K tokens is restored from FILE when FILE holds those tokens' state, and
   written to it when the run has read them (a system prompt read once; task
   #994). With the batch prompt reader.
-- `XO_G5_PICKLOG=FILE`: every pick of the generation, the picks the pool
-  lacked, and in FILE.scores the router's score of every expert a layer
+- `XO_G5_PICKLOG=FILE`: every pick of the prompt and the generation, the
+  picks the pool lacked, the size classes in FILE.classes, and with
+  `XO_G5_PICKLOG_SCORES=1` the router's score of every expert a layer in FILE.scores
   (`bench/qwen-lowbit/pick_predict.py` and `evict_sim.py` read them; task #996).
 - `XO_G5_HALT=N`: the generation's GPU runs are N layers long and end early
-  by a GPU-side halt at a pick the pool lacks, where the default ends a run
-  after every router (task #990; being measured). `XO_G5_KPROF=1`: the GPU's
+  by a GPU-side halt at a pick the pool lacks; 0: a run ends after every
+  router (the cut). The default, `auto`, takes runs of 4 while few layers a
+  token lack an expert and the cut otherwise (+5% at a 52,000 MB pool;
+  `bench/results/glm5-halt-2026-11-26.md`). `XO_G5_KPROF=1`: the GPU's
   time by kernel over the generation.
 - `XO_G5_SPIN=1`: a GPU run's end is watched for in a loop, not slept for (a
   probe; slower). `XO_G5_CACHED=1`: after the load and the pre-fill the
@@ -206,8 +210,8 @@ there is no server engine for it yet.
   positions at a time, a layer at a time, as GLM-5.3-Flash's `XO_G5_BATCH`
   (one GPU run and one read of the lacked experts a layer; attention's four
   large matrices once for the batch; the same values). `XO_DS_FUSE=0` takes
-  those matrices a position at a time (a check), `XO_DS_STDREAD=1` reads with
-  the standard library as `XO_G5_STDREAD`.
+  those matrices a position at a time (a check), `XO_DS_STDREAD=0` reads with
+  the shim, as `XO_G5_STDREAD`.
 - `XO_DS_LEARN=FILE`: a pick profile that learns from run to run, as
   GLM-5.3-Flash's `XO_G5_LEARN`.
 - `XO_QWEN_POS`: the positions a conversation may reach (2,048).

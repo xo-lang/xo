@@ -152,12 +152,16 @@ struct G5 {
   draft_ok: Int
   // step_pair (XO_G5_PAIR=1): the second position's hidden and logits; the passes made and the ones whose draft
   // was right (two tokens)
-  // (XO_G5_PICKLOG=FILE, task #996: a token's record begun by 0xFFFFFFFF: the picks the pool lacked at their cut
+  // (XO_G5_PICKLOG=FILE, task #996: a prompt position's picks after 0xFFFFFFFE (the batch reader's); a token's
+  // record begun by 0xFFFFFFFF: the picks the pool lacked at their cut
   // with bit 30 set, then all its picks in layer order; written at the run's end as 32 bit words)
   // (XO_G5_HALT=N, task #990: step()'s runs are N layers long and end early by the GPU-side halt at a lacked
   // pick, where the cut ends a run after every router; the prompt's batches keep the cut)
   hrun: Int
+  hauto: Bool
+  lack_ema: Float
   plogging: Bool
+  slogging: Bool
   plog: List[Int]
   slog: List[Bytes]
   pair: Bool
@@ -473,6 +477,13 @@ fn (var d: Q35Loader) g5q(name: Str) -> G5Q ! Str {
     return Err("${name}: ${shape[1]} words a row for ${sshape[1]} groups of 64")
   }
   Ok(G5Q{w: d.buf(name + ".weight", "U32")?, s: d.buf(name + ".scales", "F16")?, b: d.buf(name + ".biases", "F16")?, bits: bits})
+}
+
+// Whether the engine's reads go through the standard library (the default since 2026-11-26, when main's
+// read_ranges measured level with the shim on both read shapes, task #982): unless the switch's value is "0",
+// and not with soft picks, whose background reads are still the shim's.
+fn g5_stdread(value: Str, soft: Bool) -> Bool {
+  value != "0" && !soft
 }
 
 // The engine's reads of file ranges into GPU buffers: the C shim's (xg_fread_add / xg_fread_run), or with `std`
@@ -1373,7 +1384,10 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     drafted: 0,
     draft_ok: 0,
     hrun: 0,
+    hauto: false,
+    lack_ema: 100.0,
     plogging: false,
+    slogging: false,
     plog: [],
     slog: [],
     pair: false,
@@ -1805,6 +1819,13 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
   let none: List[UInt32] = []
   let xp = [u(m.minter), u(h), u(0), u(0), u(m.per), u(m.xwords), u(m.xbg), u(m.xbd), fbits(m.limit), u(m.top_k)]
   m.tick = m.tick + 1
+  // (XO_G5_PICKLOG: the batch's picks a position, written as records begun by 0xFFFFFFFE at the end)
+  var ppl: List[List[Int]] = []
+  if m.plogging {
+    for _p in 0..ids.len() {
+      ppl.push([])
+    }
+  }
   var zero = BytesBuilder.with_capacity(8)
   zero.write_le(0, 8)
   mg.xg_write_at(m.miss, 0, zero.freeze())
@@ -2029,6 +2050,9 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
             m.xcount[place] = m.xcount[place] + 16
             m.xtot[place] = m.xtot[place] + 1
             picks.push(Int(pv[j]))
+            if m.plogging {
+              ppl[p].push(place)
+            }
           }
         }
         m.direct = true
@@ -2095,6 +2119,12 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
   m.enc_us = m.enc_us + mg.xg_last_encode_us()
   if Int(mg.xg_read(m.miss).view[UInt32]()[0]) != 0 {
     return -2
+  }
+  for row in ppl {
+    m.plog.push(4294967294)
+    for v in row {
+      m.plog.push(v)
+    }
   }
   0
 }
@@ -2499,7 +2529,12 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
   // pick has no slot halts the run (g5xmlp; the kernels that keep state
   // after it do nothing), its picks are read in, and the next run does
   // that layer's MLP again from the streams its attention left (mid).
-  let gcut = m.cut && m.hrun == 0
+  // (XO_G5_HALT=auto, the default with a pool: halt runs of 4 layers while the layers that lack an expert are
+  // few a token (a running mean under 12: measured 7.5 a token and +5% at a 52,000 MB pool), the cut when
+  // they are many (22 a token and -9% at 34,000 MB))
+  let hr = if m.hauto { if m.lack_ema < 12.0 { 4 } else { 0 } } else { m.hrun }
+  let gcut = m.cut && hr == 0
+  let lack0 = m.cut_reads + m.halts
   var from = 0
   var mid = false
   var fresh = true
@@ -2523,7 +2558,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     fresh = false
   }
   // (XO_G5_HALT=N: the generation's runs are N layers with the GPU-side halt, not a cut after each router)
-  let ch = if m.hrun > 0 { m.hrun } else { m.chunk }
+  let ch = if hr > 0 { hr } else { m.chunk }
   let upto = if ch > 0 && from + ch < m.trunk { from + ch } else { m.trunk }
   for li in from..upto {
     let ly = m.layers[li]
@@ -2694,7 +2729,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     // (the cut layer's picks: the lacked ones read in now, then the layer's MLP in the next run)
     let pv = mg.xg_read(m.sel_i).view[UInt32]()
     var lacked = 0
-    if m.plogging {
+    if m.slogging {
       // (the layer's router scores of every expert: FILE.scores, 32 bit floats, a cut after the other)
       m.slog.push(mg.xg_read_at(m.rl, 0, m.experts * 4))
       // (and which layer they are of: bit 29 with the layer)
@@ -2891,6 +2926,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
       }
     }
   }
+  m.lack_ema = 0.8 * m.lack_ema + 0.2 * Float(m.cut_reads + m.halts - lack0)
   let lv = mg.xg_read(m.logits).view[Float32]()
   var best = 0
   var top = Float(lv[0])
@@ -2959,7 +2995,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_G5_HOT=DIR with XO_G5_HOTN=percent: the most picked experts of the profile XO_G5_PICKS come from a
   // second GGUF, DIR)
   let hot = if gdir == "" { "" } else { os.env.get("XO_G5_HOT") ?? "" }
-  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "", (os.env.get("XO_G5_MTP") ?? "") == "1", Int.parse(os.env.get("XO_G5_BATCH") ?? "") ?? 16, (os.env.get("XO_G5_STDREAD") ?? "") == "1" && (os.env.get("XO_QWEN_SOFT") ?? "") != "1")?
+  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "", (os.env.get("XO_G5_MTP") ?? "") == "1", Int.parse(os.env.get("XO_G5_BATCH") ?? "") ?? 16, g5_stdread(os.env.get("XO_G5_STDREAD") ?? "", (os.env.get("XO_QWEN_SOFT") ?? "") == "1"))?
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_G5_TRACE") ?? "") == "1" {
     m.trace_at = ids.len() - 1
@@ -2990,9 +3026,13 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // experts this machine's work uses rise in it from run to run)
   // (XO_G5_KPROF=1, task #995: the GPU's time by kernel over the generation, from the shim's counters)
   let kprof = (os.env.get("XO_G5_KPROF") ?? "") == "1"
-  m.hrun = if m.cut { Int.parse(os.env.get("XO_G5_HALT") ?? "") ?? 0 } else { 0 }
+  let hv = os.env.get("XO_G5_HALT") ?? "auto"
+  m.hrun = if m.cut { Int.parse(hv) ?? 0 } else { 0 }
+  m.hauto = m.cut && hv == "auto"
   let plf = os.env.get("XO_G5_PICKLOG") ?? ""
   m.plogging = plf != ""
+  // (XO_G5_PICKLOG_SCORES=1: with the router's scores in FILE.scores, 0.3 MB a token)
+  m.slogging = m.plogging && (os.env.get("XO_G5_PICKLOG_SCORES") ?? "") == "1"
   let lf = os.env.get("XO_G5_LEARN") ?? ""
   let lf_has = lf != "" && (os.fs.exists(lf) ?? _e => false)
   let pf = if lf_has { lf } else { os.env.get("XO_G5_PICKS") ?? "" }
@@ -3225,11 +3265,28 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       qb.write_le(v, 4)
     }
     let _w = os.fs.write(plf, qb.freeze()) ?? e => return Err("${plf}: ${e}")
-    var sb = BytesBuilder.with_capacity(m.slog.len() * m.experts * 4 + 8)
-    for part in m.slog {
-      sb.write(part)
+    if m.slogging {
+      var sb = BytesBuilder.with_capacity(m.slog.len() * m.experts * 4 + 8)
+      for part in m.slog {
+        sb.write(part)
+      }
+      let _w2 = os.fs.write(plf + ".scores", sb.freeze()) ?? e => return Err("${plf}.scores: ${e}")
     }
-    let _w2 = os.fs.write(plf + ".scores", sb.freeze()) ?? e => return Err("${plf}.scores: ${e}")
+    // (FILE.classes, for a replay that knows the slots' sizes: a text line "experts E classes N", a line a size
+    // class "class C slots S bytes B", a line "places P", then one line of P numbers: a place's class, or -1
+    // where the layer has no routed experts)
+    var cb = StrBuilder.new()
+    cb.write("experts ${m.experts} classes ${m.cslots.len()}\n")
+    for (c, sl) in m.cslots.indexed() {
+      cb.write("class ${c} slots ${sl} bytes ${m.cbytes[c]}\n")
+    }
+    cb.write("places ${m.xtot.len()}\n")
+    for place in 0..m.xtot.len() {
+      let v = if m.pooled && m.moe_of[place / m.experts] >= 0 { m.cls(place) } else { -1 }
+      cb.write(if place == 0 { "${v}" } else { " ${v}" })
+    }
+    cb.write("\n")
+    let _w3 = os.fs.write(plf + ".classes", cb.freeze().bytes()) ?? e => return Err("${plf}.classes: ${e}")
   }
   if lf != "" {
     var old: List[Int] = m.xtot.map(fn(_v) { 0 })

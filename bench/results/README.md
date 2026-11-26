@@ -416,3 +416,5 @@
 - [glm5-learn-2026-11-26.md](glm5-learn-2026-11-26.md): a pick profile that learns from run to run (task #993): it helps the start only, and no more than a static profile
 - [glm5-snapshot-2026-11-26.md](glm5-snapshot-2026-11-26.md): a prefix state snapshot (task #994): a 300 token prefix restored in 2 s for 16 s, the same tokens
 - [glm5-misses-2026-11-26.md](glm5-misses-2026-11-26.md): which experts the pool lacks (task #996): the last picks and the router's scores do not predict them; a rule that knew the future would read 2.5 times fewer
+- [glm5-halt-2026-11-26.md](glm5-halt-2026-11-26.md): fewer GPU runs a token (task #990): runs of 4 layers with a GPU-side halt are 5% faster at a 52,000 MB pool and 9% slower at 34,000 MB; the engine picks by the misses
+- [glm5-gpu-profile-2026-11-26.md](glm5-gpu-profile-2026-11-26.md): the GPU's time in a token by part and by kernel (task #995): dense matrices 49% at 1.6 times memory speed, experts 32% at 3.4 times
