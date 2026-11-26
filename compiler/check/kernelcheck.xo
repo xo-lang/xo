@@ -16,6 +16,7 @@
 ///                              kernels come from
 ///   `@kernel_unchecked`        on a function: calls in it whose kernel
 ///                              cannot be followed are let through
+///   `@kernel_buf: const TYPE`  the same, for a buffer no kernel writes
 ///   `@kernel_buf: TYPE`        on a struct field holding a buffer handle
 ///                              (or a list of them): the element type of
 ///                              its memory, as the kernel source writes
@@ -750,8 +751,9 @@ fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
   }
 }
 
-/// The `@kernel_buf:` tag of field name of struct object obj (its first
-/// word), "" when it has none.
+/// The `@kernel_buf:` tag of field name of struct object obj, "" when it
+/// has none: its type word, with `const ` before it when the tag starts
+/// with `const` (a buffer no kernel writes; `const` alone is `const any`).
 fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
   if obj < 0 || c.objs[obj].decl_file < 0 {
     return ""
@@ -764,7 +766,14 @@ fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
     StructDecl(d: sd) => {
       for f in sd.fields {
         if text(f.name.name) == name {
-          return doc_after(f.doc, "@kernel_buf:").split(" ")[0]
+          let ws = doc_after(f.doc, "@kernel_buf:").split(" ").filter(fn(s) { !s.is_empty() })
+          if ws.is_empty() {
+            return ""
+          }
+          if ws[0] != "const" {
+            return ws[0]
+          }
+          return "const ${if ws.len() > 1 { ws[1] } else { "any" }}"
         }
       }
       ""
@@ -780,7 +789,18 @@ fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
 fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be: Expr) {
   let (elems, _exact) = kernel_elems(be)
   for (i, e) in elems.indexed() {
-    let tag = c.kernel_buf_tag(e, 0)
+    let full = c.kernel_buf_tag(e, 0)
+    let tag = full.trim_prefix("const ")
+    if tag != full {
+      // XO1528: a buffer its field declares read-only, at a slot the
+      // kernel may write (one the source declares without `const`)
+      for b in sig.bufs {
+        if b.index == i && b.written {
+          let d = c.error("XO1528", parser.expr_span(e), "buffer ${i} of kernel `${kname}` is written (`${b.elem} *${b.name}`), and this buffer is declared `const`")
+          c.note(d, "its field's `@kernel_buf: const` tag says no kernel writes it; `${file}` declares the slot without `const` (decision 0770)")
+        }
+      }
+    }
     if tag.is_empty() || tag == "any" || !kernel_elem_known(tag) {
       continue
     }

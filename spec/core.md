@@ -2464,7 +2464,10 @@ or by the std module's per-backend implementation file.
     compared with the kernel slot's `device [const] T *`: a different
     scalar type is `XO1526`. A field with no tag, `any`, any other
     value, and a slot whose type is not a scalar the source writes out
-    are not compared.
+    are not compared. `@kernel_buf: const TYPE` (or `const` alone, for
+    `const any`) also says that no kernel writes the buffer: such an
+    element at a slot the source declares without `const` (`device T
+    *`) is `XO1528`.
   A kernel is read from Metal Shading Language source: `kernel void
   NAME(...)`, an explicit template instantiation with a `host_name`,
   and a function-like macro whose first parameter names the kernel it
@@ -4198,6 +4201,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1523` | error | checker | a `@kernel_call` call passes a number of buffers that is not the kernel's highest buffer slot plus one (more than it, when part of the list has an unknown length) (decision 0770) |
 | `XO1524` | error | checker | a `@kernel_call` call passes fewer parameter words than the kernel reads (decision 0770) |
 | `XO1525` | error | checker | a `@kernel_call` call whose kernel argument the checker cannot follow to the name it was made with, outside a `@kernel_unchecked` function (decision 0770) |
+| `XO1528` | error | checker | a buffer whose field is tagged `@kernel_buf: const ...` is passed to a kernel slot the source declares without `const` (decision 0770) |
 | `XO1527` | error | checker | a kernel name that two of a struct's `@kernel_source` files declare with different buffers or parameter words (decision 0770) |
 | `XO1526` | error | checker | a buffer whose field is tagged `@kernel_buf: TYPE` is passed to a kernel slot of another element type (decision 0770 stage 2) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |

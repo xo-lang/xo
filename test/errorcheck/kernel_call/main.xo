@@ -138,6 +138,13 @@ struct Bufs {
   /// @kernel_buf: float
   outs: List[Int]
   plain: Int
+  /// weights no kernel writes
+  /// @kernel_buf: const float
+  ro: Int
+  /// @kernel_buf: const
+  ro_any: Int
+  /// @kernel_buf: const ushort
+  ro_w: Int
 }
 
 fn typed(m: Ks, b: Bufs, other: Int) -> Int {
@@ -148,6 +155,12 @@ fn typed(m: Ks, b: Bufs, other: Int) -> Int {
   let held = b.y
   t += run(m.add, [b.x, held, b.x], 4, [8, 9])
   t += run(m.add, [b.x, b.w, b.y], 4, [8, 9]) // ERROR XO1526 "buffer 1 of kernel .add2. is .float \*b., and this buffer is declared .ushort."
+  // read-only buffers at add2's const slots, and at its written slot 2
+  t += run(m.add, [b.ro, b.ro_any, b.x], 4, [8, 9])
+  t += run(m.add, [b.x, b.y, b.ro], 4, [8, 9]) // ERROR XO1528 "buffer 2 of kernel .add2. is written \(.float \*out.\), and this buffer is declared .const."
+  t += run(m.add, [b.x, b.y, b.ro_any], 4, [8, 9]) // ERROR XO1528 "buffer 2 of kernel .add2. is written"
+  let rw = b.ro_w
+  t += run(m.add, [b.x, rw, b.y], 4, [8, 9]) // ERROR XO1526 "buffer 1 of kernel .add2. is .float \*b., and this buffer is declared .ushort."
   let hw = b.w
   t += run(m.add, [hw] + [b.x, b.y], 4, [8, 9]) // ERROR XO1526 "buffer 0 of kernel .add2. is .float \*a."
   t
@@ -155,5 +168,5 @@ fn typed(m: Ks, b: Bufs, other: Int) -> Int {
 
 fn main(os: Os) {
   let m = make()
-  os.stdio.println("${good(m, 1, 2, 3, [4]) + bad(m, 1, 2, 3, [4]) + wrap(m.fill, 3) + through(m, 1, 2, 3) + held(m, 1, 2, 3) + typed(m, Bufs{x: 1, y: 2, w: 3, pool: 4, outs: [5], plain: 6}, 7) + timing(["fill"], 3)}")
+  os.stdio.println("${good(m, 1, 2, 3, [4]) + bad(m, 1, 2, 3, [4]) + wrap(m.fill, 3) + through(m, 1, 2, 3) + held(m, 1, 2, 3) + typed(m, Bufs{x: 1, y: 2, w: 3, pool: 4, outs: [5], plain: 6, ro: 8, ro_any: 9, ro_w: 10}, 7) + timing(["fill"], 3)}")
 }

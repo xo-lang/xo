@@ -262,6 +262,23 @@ first run over the example: llama.metal's reads two parameter words and
 gemma.metal's four. The same signature in both files is not an error.
 Test: test/errorcheck/kernel_call_twice.
 
+## Read-only buffers (2026-11-26, task #976)
+
+xo-ai's second follow-up: weights and tables are never written, and a
+kernel writing one would be a real bug that no count or element type
+shows. A field's tag takes `const` before its type, `/// @kernel_buf:
+const half` (`const` alone is `const any`): at a `@kernel_call` call,
+such an element at a slot the source declares without `const` (`device
+T *`, KernelBuf.written) is XO1528, at the element. The element type is
+compared as before. Not told apart: a non-const slot the kernel only
+reads; its source should say `const`.
+
+The direct calls of the bound C function (xo-ai's 93 `mg.xg_add`
+calls) needed nothing new: a tagged Xo function over the C call is
+checked as any `@kernel_call` function, and each call site passes its
+list literals to it. A tag on the `use c` line was not built (a parser
+and AST cache format change for the same check).
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

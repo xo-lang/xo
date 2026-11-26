@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- New (checker; decision 0770, task #976): `/// @kernel_buf: const TYPE` on a struct field holding a GPU buffer handle says that no kernel writes it (`const` alone for any type); passing it at a kernel slot the embedded source declares without `const` is XO1528, at the element.
 - Fix (`use c`, task #983): a function whose result or parameter is a struct with no tag, named only by its typedef (`typedef struct { void *p; int64_t n; } win;`), binds as one with a tag does: a `MutBytes` window, a `Bytes` buffer, or a flat struct by value. Before, each such function was skipped with XO1105 "typedef cycle at win", and the header had to name the struct.
 - New (prelude; decision 0771, task #977): `open_direct` works on Linux (`O_DIRECT`), as on macOS. `read_ranges` reads such a file through block aligned spans; Linux refuses any other read of it that is not block aligned, and refuses the open on a file system with no direct reads (tmpfs).
 - New (checker; decision 0770, task #976): a kernel name that two of a struct's `@kernel_source` files declare with different buffers or parameter words is `XO1527` (its calls would be checked against the first file listed), and the kernel reader expands a macro that stands for buffer parameters in a kernel's parameter list, so those slots are counted and typed.
