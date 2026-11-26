@@ -532,7 +532,7 @@ test "Rd with std: read_ranges puts unaligned ranges of a file into a GPU buffer
   }
   expect(wrote) == true
   let b = mg.xg_alloc(65536)
-  var r = Rd{std: true, fs: os.fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}
+  var r = Rd{std: true, fs: os.fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0, cache: false, copens: 0}
   r.add(b, 7, "rd.bin", 12345, 40000)
   r.add(b, 50001, "rd.bin", 3, 999)
   let rc0 = r.run()
@@ -569,6 +569,30 @@ test "Rd with std: read_ranges puts unaligned ranges of a file into a GPU buffer
   r.add(b, 16, "rd.bin", 0, 16)
   expect(r.run()) == 0
   expect(mg.xg_read_at(b, 16, 16)[5]) == want[5]
+  // (task #1009: the cache switch acts on these reads too: the file is opened again, through the cache, and
+  // the bytes are the same; off again, it is opened past the cache again)
+  expect(r.copens) == 0
+  r.cached(true)
+  expect(r.names.len()) == 0
+  r.add(b, 100, "rd.bin", 777, 5000)
+  expect(r.run()) == 0
+  expect(r.copens) == 1
+  expect(r.names.len()) == 1
+  let got2 = mg.xg_read_at(b, 100, 5000)
+  var bad2 = 0
+  for i in 0..5000 {
+    if got2[i] != want[777 + i] {
+      bad2 = bad2 + 1
+    }
+  }
+  expect(bad2) == 0
+  r.cached(true)
+  expect(r.names.len()) == 1
+  r.cached(false)
+  r.add(b, 100, "rd.bin", 9, 50)
+  expect(r.run()) == 0
+  expect(r.copens) == 1
+  expect(mg.xg_read_at(b, 100, 50)[7]) == want[16]
 }
 
 test "the engine's reads are the standard library's by default, the shim's by the switch or with soft picks" {

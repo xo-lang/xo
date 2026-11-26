@@ -505,6 +505,24 @@ struct Rd {
   ranges: Int
   nbytes: Int
   pend: Int
+  // (cached: files are opened through the OS file cache, not past it; copens counts those opens)
+  cache: Bool
+  copens: Int
+}
+
+// The reads from here on go through the OS file cache (on) or past it (task #985's switch XO_G5_CACHED, and
+// task #1009: it acted on the shim's reads only, and did nothing with the standard library's, the default).
+// With std the files are opened again on their next read, since a file is opened one way or the other.
+fn (var r: Rd) cached(on: Bool) {
+  if !r.std {
+    mg.xg_fread_cached(if on { 1 } else { 0 })
+    return
+  }
+  if on != r.cache {
+    r.cache = on
+    r.names = []
+    r.files = []
+  }
 }
 
 fn (var r: Rd) add(buf: Int, at: Int, path: Str, off: Int, n: Int) {
@@ -522,8 +540,12 @@ fn (var r: Rd) add(buf: Int, at: Int, path: Str, off: Int, n: Int) {
     }
   }
   if fi < 0 {
-    match open_direct(r.fs, path) {
+    let opened = if r.cache { r.fs.open(path) } else { open_direct(r.fs, path) }
+    match opened {
       Ok(f) => {
+        if r.cache {
+          r.copens = r.copens + 1
+        }
         fi = r.names.len()
         r.names.push(path)
         r.files.push(f)
@@ -844,7 +866,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     }
   }
   var gt0: Map[Int, Int] = {}
-  var d = G5L{rd: Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}, d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
+  var d = G5L{rd: Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", last: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0, cache: false, copens: 0}, d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
   let pfx = "model.language_model."
   var layers: List[G5Layer] = []
   var moe: List[Int] = []
@@ -3055,7 +3077,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // the pool and wanted again is a copy from memory while the cache holds it; the load and the pre-fill before
   // this bypass it, since the pool holds what they read)
   if (os.env.get("XO_G5_CACHED") ?? "") == "1" {
-    mg.xg_fread_cached(1)
+    m.rd.cached(true)
   }
   // (XO_G5_SPIN=1, task #987: xg_commit watches the batch's status in place of sleeping until woken)
   // (XO_G5_QOS=1 or 2, task #987: this thread, which waits for every GPU run, takes the user interactive or
