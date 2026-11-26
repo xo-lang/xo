@@ -133,6 +133,19 @@ struct G5 {
   dcat2: Int
   drafted: Int
   draft_ok: Int
+  // step_pair (XO_G5_PAIR=1): the second position's hidden and logits; the passes made and the ones whose draft
+  // was right (two tokens)
+  pair: Bool
+  // (keep: step_multi copies the linear layers' carried state before its second position, keep_state; skeep,
+  // skn: the copies, four a layer, and their lengths in floats)
+  keep: Bool
+  skeep: List[Int]
+  skn: List[Int]
+  k_copy: Int
+  xn2: Int
+  logits2: Int
+  pairs: Int
+  pair_ok: Int
   draft_us: Int
   // step_multi's buffers a position, bn positions: the streams before and after a layer's attention, the MLP's
   // normed input, post, comb, the picks and their weights
@@ -1334,6 +1347,15 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     dcat2: dcat2,
     drafted: 0,
     draft_ok: 0,
+    pair: false,
+    keep: false,
+    skeep: [],
+    skn: [],
+    k_copy: mk_kernel(src, "g5copy")?,
+    xn2: scratch(h)?,
+    logits2: scratch(vocab)?,
+    pairs: 0,
+    pair_ok: 0,
     draft_us: 0,
     hidden: h,
     vocab: vocab,
@@ -1778,6 +1800,9 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
       m.bflin_p(ly.kp, m.xnall, m.pkall, pl, h, n)
       m.bflin_p(ly.vp, m.xnall, m.pvall, pl, h, n)
       for p in 0..n {
+        if m.keep && p == 1 {
+          m.keep_state(li, false)
+        }
         mg.xg_point_at(m.axn, m.xnall, p * h * 4)
         mg.xg_point_at(m.pq, m.pqall, p * pl * 4)
         mg.xg_point_at(m.pk, m.pkall, p * pl * 4)
@@ -1869,6 +1894,9 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
       let pos = pos0 + p
       m.collapse(m.bxa[p], ly.afn, ly.ascale, ly.abase, ly.n1)
     if ly.linear {
+      if m.keep && p == 1 {
+        m.keep_state(li, false)
+      }
       m.bflin(ly.qp, m.xn, m.pq, pl, h)
       m.bflin(ly.kp, m.xn, m.pk, pl, h)
       m.bflin(ly.vp, m.xn, m.pv, pl, h)
@@ -2040,6 +2068,112 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
     return -2
   }
   0
+}
+
+// What a linear attention layer carries from one position to the next (the delta state and the three
+// convolutions' histories) into its kept copy, or (back) the copy into them: kernels into the open batch.
+fn (var m: G5) keep_state(li: Int, back: Bool) {
+  let ly = m.layers[li]
+  let live = [ly.state, ly.sq, ly.sk, ly.sv]
+  let none: List[UInt32] = []
+  for j in 0..4 {
+    let kb = m.skeep[li * 4 + j]
+    if kb != 0 {
+      if back {
+        run_plain(m.k_copy, [kb, live[j]], m.skn[li * 4 + j], none)
+      } else {
+        run_plain(m.k_copy, [live[j], kb], m.skn[li * 4 + j], none)
+      }
+    }
+  }
+}
+
+// The token at pos and the draft of the one after it in one pass over two positions (task #984): step_multi's
+// layers for [id, guess] at pos and pos + 1, then the last norm and the head for both. The first result is the
+// token after id, as step(id, pos) gives it (m.xn its hidden, as step leaves it); the second is the token after
+// `guess`, which is the model's own next token when the first result equals guess (m.xn2 its hidden), and
+// nothing otherwise: position pos + 1's keys and latents are then written again by the pass that takes the
+// right token there, and what the linear attention layers carry between positions is put back as it was after
+// the first (keep_state). Under 0 on a failure.
+fn (var m: G5) step_pair(id: Int, guess: Int, pos: Int) -> (Int, Int) {
+  if m.skeep.is_empty() {
+    for ly in m.layers {
+      for b in [ly.state, ly.sq, ly.sk, ly.sv] {
+        if ly.linear && b != 0 {
+          let z = mg.xg_contents(b).len()
+          m.skeep.push(mg.xg_alloc(z))
+          m.skn.push(z / 4)
+        } else {
+          m.skeep.push(0)
+          m.skn.push(0)
+        }
+      }
+    }
+  }
+  m.keep = true
+  let rc = m.step_multi([id, guess], pos)
+  m.keep = false
+  if rc < 0 {
+    return (rc, -1)
+  }
+  let h = m.hidden
+  let none: List[UInt32] = []
+  mg.xg_begin()
+  for p in 0..2 {
+    let xn = if p == 0 { m.xn } else { m.xn2 }
+    let lg = if p == 0 { m.logits } else { m.logits2 }
+    run_plain(m.k_mean, [m.bxa[p], m.mean], h, [u(h)])
+    run(m.k_rms, [m.mean, m.norm, xn], 1, [u(h), fbits(m.eps), u(1)])
+    run_plain(m.k_flag, [m.miss, m.flag], 2, none)
+    if m.gd {
+      run(m.k_gqlin, [m.head, xn, lg, m.flag], m.vocab, [u(h), u(m.gt.get(m.head) ?? 0)])
+    } else {
+      run(m.k_bflin, [m.head, xn, lg, m.flag], m.vocab, [u(h)])
+    }
+  }
+  if mg.xg_commit() < 0 {
+    return (-1, -1)
+  }
+  m.runs = m.runs + 1
+  m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+  m.enc_us = m.enc_us + mg.xg_last_encode_us()
+  if m.pooled && m.tick % 128 == 0 {
+    for i in 0..m.xcount.len() {
+      m.xcount[i] = m.xcount[i] / 2
+    }
+  }
+  var res: List[Int] = []
+  for p in 0..2 {
+    let lv = mg.xg_read(if p == 0 { m.logits } else { m.logits2 }).view[Float32]()
+    var best = 0
+    var top = Float(lv[0])
+    for i in 1..m.vocab {
+      if Float(lv[i]) > top {
+        top = Float(lv[i])
+        best = i
+      }
+    }
+    if top != top {
+      mg.xg_note("the logits are not numbers")
+      return (-8, -1)
+    }
+    res.push(best)
+  }
+  if res[0] != guess {
+    // (the draft was wrong: the second position never was)
+    mg.xg_begin()
+    for li in 0..m.trunk {
+      if m.layers[li].linear {
+        m.keep_state(li, true)
+      }
+    }
+    if mg.xg_commit() < 0 {
+      return (-1, -1)
+    }
+    m.runs = m.runs + 1
+    m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+  }
+  (res[0], res[1])
 }
 
 // The next-token-prediction block's draft (task #972). step(id, pos) has left the trunk's hidden after its last
@@ -2709,6 +2843,8 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let sn = Int.parse(os.env.get("XO_G5_SCOUT") ?? "") ?? 1
   // (XO_G5_CUT=0: no cut at the routers: the scout's runs)
   m.cut = (os.env.get("XO_G5_CUT") ?? "1") != "0" && m.pooled && !m.soft
+  // (XO_G5_PAIR=1 with XO_G5_MTP=1: generation takes the token and its draft in one pass, step_pair)
+  m.pair = (os.env.get("XO_G5_PAIR") ?? "") == "1" && m.mtp && !m.soft && m.bn >= 2 && (m.cut || !m.pooled)
   if sn > 0 && m.pooled && !m.soft {
     m.scout = true
     m.scout_n = Int.parse(os.env.get("XO_G5_SCOUTS") ?? "") ?? 1000000
@@ -2792,9 +2928,47 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       tok = force[k]
     }
     m.forced = if k + 1 < force.len() { force[k + 1] } else { -1 }
-    if out.len() == max_tokens / 2 {
+    if out.len() >= max_tokens / 2 && half_us == 0 {
       half_us = os.clock.since(tg).micros()
       half_made = m.made
+    }
+    if m.pair && guess >= 0 && force.is_empty() && pos + 2 < m.max_pos {
+      // (the token and its draft in one pass: a right draft gives the token after it too)
+      let (t1, t2) = m.step_pair(tok, guess, pos)
+      if t1 < 0 {
+        return Err("step pair ${pos}: ${t1} ${mg.xg_last_error()}")
+      }
+      m.pairs = m.pairs + 1
+      if m.debug {
+        os.stdio.println("PAIR pos ${pos} tok ${tok} guess ${guess} -> ${t1} ${t2}")
+      }
+      m.drafted = m.drafted + 1
+      let right = t1 == guess
+      // (the block's own latents want every position: its draft at pos, from the first position's hidden)
+      let g1 = m.draft(t1, pos)
+      if g1 < 0 {
+        return Err("draft ${pos}: ${g1} ${mg.xg_last_error()}")
+      }
+      out.push(t1)
+      pos = pos + 1
+      tok = t1
+      guess = g1
+      if right {
+        m.draft_ok = m.draft_ok + 1
+        if out.len() < max_tokens {
+          m.pair_ok = m.pair_ok + 1
+          mg.xg_write_at(m.xn, 0, mg.xg_read_at(m.xn2, 0, m.hidden * 4))
+          let g2 = m.draft(t2, pos)
+          if g2 < 0 {
+            return Err("draft ${pos}: ${g2} ${mg.xg_last_error()}")
+          }
+          out.push(t2)
+          pos = pos + 1
+          tok = t2
+          guess = g2
+        }
+      }
+      continue
     }
     tok = m.step(tok, pos)
     if tok < 0 {
@@ -2815,6 +2989,9 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     out.push(tok)
     pos = pos + 1
+  }
+  if m.pair && m.pairs > 0 {
+    os.stdio.println("pairs: ${m.pairs} passes of two positions, ${m.pair_ok} gave two tokens (${Float(m.pair_ok) * 100.0 / Float(m.pairs):.1f}%)")
   }
   if m.mtp && m.drafted > 0 {
     os.stdio.println("drafts: ${m.drafted} made, ${m.draft_ok} right (${Float(m.draft_ok) * 100.0 / Float(m.drafted):.1f}%), ${m.draft_us / 1000} ms on the GPU for them")

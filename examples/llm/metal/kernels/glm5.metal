@@ -172,6 +172,12 @@ kernel void g5mean(device const float *x [[buffer(0)]], device float *out [[buff
   out[i] = 0.25f * (x[i] + x[H + i] + x[2 * H + i] + x[3 * H + i]);
 }
 
+// out[i] = src[i] (a pair pass's kept copy of a linear layer's carried state, glm5.xo keep_state).
+kernel void g5copy(device const float *src [[buffer(0)]], device float *out [[buffer(1)]],
+                   uint t [[thread_position_in_grid]]) {
+  out[t] = src[t];
+}
+
 // Linear attention's delta rule for one position (mlx-vlm's
 // gated_delta.py with a lower bound): a SIMD group a row (head, dv) of
 // the state [heads, Dv, Dk]. The row decays a key dimension at a time by

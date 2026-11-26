@@ -111,7 +111,10 @@ GiB) runs from a 34 GB pool at about 6 tokens a second with exact picks,
 and from GGUF quants at 12 to 21; there is no server engine for it yet.
 
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
-  expert is held. With a pool a GPU run ends after each expert layer's
+  expert is held.
+  Pools used on the 96 GB Mac (owner, 2026-11-26): 52,000 MB when no other job
+  runs on it (a job tree of up to 60 GB), 34,000 MB beside another job.
+  With a pool a GPU run ends after each expert layer's
   router, the picks the pool lacks are read in, and the next run goes on
   from there (exact picks, no layer run twice). `XO_G5_CUT=0`: the older
   way, a scout: a token's first lacked expert lets the run go on without it
@@ -144,8 +147,11 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   time in reads as measured on 2026-11-26, so the shim stays the default.
 - `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
   token after each one picked; the run counts how often the draft was right
-  (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged: no pass
-  over two positions yet.
+  (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged.
+- `XO_G5_PAIR=1` (with `XO_G5_MTP=1`): generation takes the token and its
+  draft in one pass over two positions (`step_pair`): a right draft gives two
+  tokens for the pass, a wrong one costs the second position. The same tokens
+  as without it.
 - `XO_Q35_TIMES=1`: the time on the GPU, encoding and reading, and what
   share of the picks the most picked experts hold. `XO_G5_PROF=1`: the
   GPU's time by part of a layer. `XO_G5_CHUNK=N`: N layers a GPU run
@@ -172,7 +178,10 @@ The next-token-prediction layers and the vision tower are left out;
 there is no server engine for it yet.
 
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
-  expert is held. A GPU run ends after each layer's router and the lacked
+  expert is held.
+  Pools used on the 96 GB Mac (owner, 2026-11-26): 48,000 MB when no other job
+  runs on it (a job tree of up to 60 GB), 34,000 MB beside another job.
+  A GPU run ends after each layer's router and the lacked
   picks are read in, as GLM-5.3-Flash's (`XO_DS_CUT=0`: the scout).
   `XO_DS_PICKS=FILE` fills the pool from a saved pick profile before the
   prompt, `XO_DS_PICKS_OUT=FILE` writes a run's picks.
