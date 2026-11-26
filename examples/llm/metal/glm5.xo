@@ -140,8 +140,12 @@ struct G5 {
   cused: List[Int]
   cper: List[Int]
   cbase: List[Int]
-  cpools: List[Int]
-  pool22b: List[Int]
+  // a class's first buffer in pool22, the kernels' class table, an expert's source by expert layer and expert
+  // (empty: one source) and the count of expert layers
+  cb0: List[Int]
+  ctab: List[UInt32]
+  xsrc: List[Int]
+  nmoe: Int
   xbg: Int
   xbd: Int
   // the pool by need (qwen35.xo's): an expert's place is layer * experts + expert
@@ -568,7 +572,9 @@ fn g5_strs(v: json.Value, key: Str) -> List[Str] ! Str {
 // token picks are read into (a model larger than memory).
 // gdir: "" or a directory of a GGUF quant with gguf_index.py's xo-experts.json: the experts are read from it.
 // gdense: the dense tensors too come from gdir (g5_dense_index.py's xo-dense.json).
-fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool) -> G5 ! Str {
+// hot, hotn, picks: "" or a second GGUF directory whose experts replace the hotn percent most picked of the
+// pick profile in the file `picks` (task #975: an expert a source).
+fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool, hot: Str, hotn: Int, picks: Str) -> G5 ! Str {
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -758,37 +764,93 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
       }
     }
   }
-  // (XO_QWEN_GGUF: the experts' places, sizes and types from the GGUF's stacked tensors instead)
+  // (XO_QWEN_GGUF: the experts' places, sizes and types from a GGUF's stacked tensors instead; hot: a second
+  // GGUF whose experts replace the hotn percent most picked of the profile `picks`: source 1, the first 0)
   var xpaths = paths
+  // by source and expert layer: the bytes read of an expert's parts (9) and the parts' types (3)
   var xzl: List[Int] = []
   var xty: List[Int] = []
+  // an expert's source, by expert layer and expert (empty: all 0)
+  var xsrc: List[Int] = []
   var gzb = 0
-  if gdir != "" {
-    let (names, rows) = qw_kq_index(fs, gdir)?
-    let fbase = xpaths.len()
-    for nm in names {
-      xpaths.push("${gdir}/${nm}")
+  let nmoe = moe.len()
+  let nsrc = if gdir == "" { 0 } else if hot == "" { 1 } else { 2 }
+  var srows: List[List[List[Int]]] = []
+  var sbase: List[Int] = []
+  if nsrc > 0 {
+    for si in 0..nsrc {
+      let gd = if si == 0 { gdir } else { hot }
+      let (names, rows) = qw_kq_index(fs, gd)?
+      sbase.push(xpaths.len())
+      for nm in names {
+        xpaths.push("${gd}/${nm}")
+      }
+      if rows.len() < n {
+        return Err("${gd}/xo-experts.json: ${rows.len()} layers, the model has ${n}")
+      }
+      srows.push(rows)
     }
-    if rows.len() < n {
-      return Err("${gdir}/xo-experts.json: ${rows.len()} layers, the model has ${n}")
+    if nsrc == 2 {
+      // the hot set: the most picked experts of the profile, hotn percent of all
+      for _i in 0..nmoe * experts {
+        xsrc.push(0)
+      }
+      let data = fs.read(picks) ?? e => return Err("${picks}: ${e} (XO_G5_HOT needs a pick profile, XO_G5_PICKS)")
+      let pv = data.view[UInt32]()
+      let np = pv.len() / 2
+      var want = nmoe * experts * hotn / 100
+      var top = 0
+      for i in 0..np {
+        if Int(pv[2 * i + 1]) > top {
+          top = Int(pv[2 * i + 1])
+        }
+      }
+      var t = top
+      while t > 0 && want > 0 {
+        for i in 0..np {
+          let place = Int(pv[2 * i])
+          if want > 0 && Int(pv[2 * i + 1]) == t && place < n * experts {
+            let li = place / experts
+            var mi = -1
+            for (k, l) in moe.indexed() {
+              if l == li {
+                mi = k
+              }
+            }
+            if mi >= 0 && xsrc[mi * experts + place % experts] == 0 {
+              xsrc[mi * experts + place % experts] = 1
+              want = want - 1
+            }
+          }
+        }
+        t = t - 1
+      }
     }
     var dzb = 0
-    for li in moe {
-      let r = rows[li]
-      if r.len() != 9 || r[0] < 0 || r[3] < 0 || r[6] < 0 {
-        return Err("${gdir}/xo-experts.json: layer ${li} has no experts")
-      }
-      for k in 0..3 {
-        let bs = g5_gq_bs(r[k * 3 + 2])
-        if bs == 0 {
-          return Err("${gdir}/xo-experts.json: layer ${li}: type ${r[k * 3 + 2]} is not one this engine decodes")
+    for si in 0..nsrc {
+      for li in moe {
+        let r = srows[si][li]
+        if r.len() != 9 || r[0] < 0 || r[3] < 0 || r[6] < 0 {
+          return Err("xo-experts.json of source ${si}: layer ${li} has no experts")
         }
-        let z = if k < 2 { minter * (h / 256) * bs } else { h * (minter / 256) * bs }
-        if k < 2 && z > gzb {
-          gzb = z
+        var zs: List[Int] = []
+        for k in 0..3 {
+          let bs = g5_gq_bs(r[k * 3 + 2])
+          if bs == 0 {
+            return Err("xo-experts.json of source ${si}: layer ${li}: type ${r[k * 3 + 2]} is not one this engine decodes")
+          }
+          let z = if k < 2 { minter * (h / 256) * bs } else { h * (minter / 256) * bs }
+          zs.push(z)
+          xty.push(r[k * 3 + 2])
+          if k < 2 && z > gzb {
+            gzb = z
+          }
+          if k == 2 && z > dzb {
+            dzb = z
+          }
         }
-        if k == 2 && z > dzb {
-          dzb = z
+        for k in 0..9 {
+          xzl.push(if k < 3 { zs[k] } else { 0 })
         }
       }
     }
@@ -798,115 +860,127 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     xbytes = 2 * gzb + dzb
     xfi = []
     xfo = []
-    for li in moe {
-      let r = rows[li]
-      var zs: List[Int] = []
-      for k in 0..3 {
-        let bs = g5_gq_bs(r[k * 3 + 2])
-        zs.push(if k < 2 { minter * (h / 256) * bs } else { h * (minter / 256) * bs })
-        xty.push(r[k * 3 + 2])
-      }
-      for k in 0..9 {
-        xzl.push(if k < 3 { zs[k] } else { 0 })
-      }
+    for (mi, li) in moe.indexed() {
       for e in 0..experts {
+        let si = if xsrc.is_empty() { 0 } else { xsrc[mi * experts + e] }
+        let r = srows[si][li]
         for k in 0..9 {
-          xfi.push(if k < 3 { fbase + r[k * 3] } else { 0 })
-          xfo.push(if k < 3 { r[k * 3 + 1] + e * zs[k] } else { 0 })
+          xfi.push(if k < 3 { sbase[si] + r[k * 3] } else { 0 })
+          xfo.push(if k < 3 { r[k * 3 + 1] + e * xzl[(si * nmoe + mi) * 9 + k] } else { 0 })
         }
       }
     }
   }
-  let all = moe.len() * experts
-  // The pool's slots are in two size classes (a GGUF's layers differ in their types): class 0 the layers whose
-  // expert needs no more bytes than the most common need, class 1 the rest. A class's slot: the gate at byte
-  // 0, the up at cgz and the down at 2 cgz (the MLX build: one class, the nine tensors one after another).
-  // Every layer gets the same share of the slots. (pool_mb 0: every expert held)
+  let all = nmoe * experts
+  // The pool's slots are in up to four size classes, source * 2 + size class (a GGUF's layers differ in their
+  // types): of a source, class 0 the layers whose expert needs no more bytes than the most common need, class 1
+  // the rest. A class's slot: the gate at byte 0, the up at cgz and the down at 2 cgz (the MLX build: one class,
+  // the nine tensors one after another). The hot source's classes hold every hot expert; the cold ones share
+  // the rest of the pool by their experts. (pool_mb 0: every expert held)
   var lcls: List[Int] = []
-  for _mi in moe {
-    lcls.push(0)
+  var cgz = [gzb, gzb, gzb, gzb]
+  var cbytes = [xbytes, 0, 0, 0]
+  var nexp = [all, 0, 0, 0]
+  if nsrc > 0 {
+    cbytes = [0, 0, 0, 0]
+    nexp = [0, 0, 0, 0]
+    for si in 0..nsrc {
+      var needs: List[Int] = []
+      var gs: List[Int] = []
+      var ds: List[Int] = []
+      for mi in 0..nmoe {
+        let ga = xzl[(si * nmoe + mi) * 9]
+        let ub = xzl[(si * nmoe + mi) * 9 + 1]
+        let g = (((if ga > ub { ga } else { ub }) + 3) / 4) * 4
+        let dn = ((xzl[(si * nmoe + mi) * 9 + 2] + 3) / 4) * 4
+        gs.push(g)
+        ds.push(dn)
+        needs.push(2 * g + dn)
+      }
+      var mode = needs[0]
+      var most = 0
+      for a in needs {
+        var cnt = 0
+        for b in needs {
+          if b == a {
+            cnt = cnt + 1
+          }
+        }
+        if cnt > most {
+          most = cnt
+          mode = a
+        }
+      }
+      var g0 = 0
+      var d0 = 0
+      var g1 = 0
+      var d1 = 0
+      for mi in 0..nmoe {
+        if needs[mi] <= mode {
+          lcls.push(0)
+          if gs[mi] > g0 {
+            g0 = gs[mi]
+          }
+          if ds[mi] > d0 {
+            d0 = ds[mi]
+          }
+        } else {
+          lcls.push(1)
+          if gs[mi] > g1 {
+            g1 = gs[mi]
+          }
+          if ds[mi] > d1 {
+            d1 = ds[mi]
+          }
+        }
+      }
+      cgz[si * 2] = g0
+      cgz[si * 2 + 1] = g1
+      cbytes[si * 2] = 2 * g0 + d0
+      cbytes[si * 2 + 1] = 2 * g1 + d1
+    }
+    for mi in 0..nmoe {
+      for e in 0..experts {
+        let si = if xsrc.is_empty() { 0 } else { xsrc[mi * experts + e] }
+        let c = si * 2 + lcls[si * nmoe + mi]
+        nexp[c] = nexp[c] + 1
+      }
+    }
+  } else {
+    for _mi in moe {
+      lcls.push(0)
+    }
   }
-  var cgz = [gzb, gzb]
-  var cbytes = [xbytes, 0]
-  var clayers = [moe.len(), 0]
-  if gdir != "" {
-    var needs: List[Int] = []
-    var gs: List[Int] = []
-    var ds: List[Int] = []
-    for mi in 0..moe.len() {
-      let ga = xzl[mi * 9]
-      let ub = xzl[mi * 9 + 1]
-      let g = (((if ga > ub { ga } else { ub }) + 3) / 4) * 4
-      let dn = ((xzl[mi * 9 + 2] + 3) / 4) * 4
-      gs.push(g)
-      ds.push(dn)
-      needs.push(2 * g + dn)
-    }
-    var mode = needs[0]
-    var most = 0
-    for a in needs {
-      var cnt = 0
-      for b in needs {
-        if b == a {
-          cnt = cnt + 1
-        }
-      }
-      if cnt > most {
-        most = cnt
-        mode = a
-      }
-    }
-    var g0 = 0
-    var d0 = 0
-    var g1 = 0
-    var d1 = 0
-    var n1 = 0
-    for mi in 0..moe.len() {
-      if needs[mi] <= mode {
-        if gs[mi] > g0 {
-          g0 = gs[mi]
-        }
-        if ds[mi] > d0 {
-          d0 = ds[mi]
-        }
-      } else {
-        lcls[mi] = 1
-        n1 = n1 + 1
-        if gs[mi] > g1 {
-          g1 = gs[mi]
-        }
-        if ds[mi] > d1 {
-          d1 = ds[mi]
-        }
-      }
-    }
-    cgz = [g0, g1]
-    cbytes = [2 * g0 + d0, 2 * g1 + d1]
-    clayers = [moe.len() - n1, n1]
+  let hotbytes = nexp[2] * cbytes[2] + nexp[3] * cbytes[3]
+  let cold = pool_mb * 1048576 - hotbytes
+  if pool_mb > 0 && cold <= 0 {
+    return Err("the hot experts (${hotbytes / 1048576} MB) do not fit the pool")
   }
-  let wsum = clayers[0] * cbytes[0] + clayers[1] * cbytes[1]
+  let wsum = nexp[0] * cbytes[0] + nexp[1] * cbytes[1]
   var cslots: List[Int] = []
-  for c in 0..2 {
-    var sl = if pool_mb > 0 { pool_mb * 1048576 * clayers[c] / wsum } else { clayers[c] * experts }
-    if sl > clayers[c] * experts {
-      sl = clayers[c] * experts
+  for c in 0..4 {
+    var sl = nexp[c]
+    if pool_mb > 0 && c < 2 && wsum > 0 {
+      sl = cold * nexp[c] / wsum
     }
-    if clayers[c] > 0 && sl < 2 * top_k {
-      sl = 2 * top_k
+    if sl > nexp[c] {
+      sl = nexp[c]
+    }
+    if nexp[c] > 0 && sl < 2 * top_k {
+      sl = if nexp[c] < 2 * top_k { nexp[c] } else { 2 * top_k }
     }
     cslots.push(sl)
   }
-  let slots = cslots[0] + cslots[1]
+  let slots = cslots[0] + cslots[1] + cslots[2] + cslots[3]
   let pooled = slots < all
+  // a class's buffers one after another among the 22 the kernels take: cb0 its first
   var cper: List[Int] = []
-  var cpools: List[Int] = []
-  for c in 0..2 {
+  var cb0: List[Int] = []
+  var pool22: List[Int] = []
+  for c in 0..4 {
     let pc = if cbytes[c] > 0 { 4000000000 / cbytes[c] } else { 1 }
     cper.push(pc)
-    if (cslots[c] + pc - 1) / pc > 22 {
-      return Err("the experts' pool: more than 22 buffers of 4 GB")
-    }
-    var bufs: List[Int] = []
+    cb0.push(pool22.len())
     var left = cslots[c]
     while left > 0 {
       let take = if left < pc { left } else { pc }
@@ -914,26 +988,17 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
       if pb == 0 {
         return Err("the experts' pool: ${mg.xg_last_error()}")
       }
-      bufs.push(pb)
+      pool22.push(pb)
       left = left - take
     }
-    for i in 0..22 {
-      if i < bufs.len() {
-        cpools.push(bufs[i])
-      } else if bufs.is_empty() {
-        cpools.push(cpools[i])
-      } else {
-        cpools.push(bufs[0])
-      }
-    }
   }
-  var pool22: List[Int] = []
-  var pool22b: List[Int] = []
-  for i in 0..22 {
-    pool22.push(cpools[i])
-    pool22b.push(cpools[22 + i])
+  if pool22.len() > 22 || pool22.is_empty() {
+    return Err("the experts' pool: ${pool22.len()} buffers of 4 GB, 1 to 22 are taken")
   }
-  let cbase = [0, cslots[0]]
+  while pool22.len() < 22 {
+    pool22.push(pool22[0])
+  }
+  let cbase = [0, cslots[0], cslots[0] + cslots[1], cslots[0] + cslots[1] + cslots[2]]
   let per = cper[0]
   let pools = pool22
   let tab = scratch(n * experts)?
@@ -951,21 +1016,22 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   for _i in 0..slots {
     owner.push(-1)
   }
-  var cused = [0, 0]
+  var cused = [0, 0, 0, 0]
   if !pooled {
     for (mi, li) in moe.indexed() {
-      let c = lcls[mi]
       for e in 0..experts {
+        let si = if xsrc.is_empty() { 0 } else { xsrc[mi * experts + e] }
+        let c = si * 2 + lcls[si * nmoe + mi]
         let slot = cused[c]
-        tb.put_le((li * experts + e) * 4, slot, 4)
+        tb.put_le((li * experts + e) * 4, slot + c * 1073741824, 4)
         xslot[li * experts + e] = slot
         owner[cbase[c] + slot] = li * experts + e
         var at = (slot % cper[c]) * cbytes[c]
         for k in 0..9 {
           let x = (mi * experts + e) * 9 + k
-          let z = if xzl.is_empty() { xz[k] } else { xzl[mi * 9 + k] }
+          let z = if xzl.is_empty() { xz[k] } else { xzl[(si * nmoe + mi) * 9 + k] }
           if z > 0 {
-            mg.xg_fread_add(cpools[c * 22 + slot / cper[c]], at, xpaths[xfi[x]], xfo[x], z)
+            mg.xg_fread_add(pool22[cb0[c] + slot / cper[c]], at, xpaths[xfi[x]], xfo[x], z)
           }
           if xzl.is_empty() {
             at = at + xz[k]
@@ -977,7 +1043,15 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
       }
     }
   }
-  let used = cused[0] + cused[1]
+  let used = cused[0] + cused[1] + cused[2] + cused[3]
+  // the kernels' class table: a class's first buffer, slots a buffer, slot words, the up's byte
+  var ctab: List[UInt32] = []
+  for c in 0..4 {
+    ctab.push(u(cb0[c]))
+    ctab.push(u(cper[c]))
+    ctab.push(u(cbytes[c] / 4))
+    ctab.push(u(cgz[c]))
+  }
   mg.xg_write_at(tab, 0, tb.freeze())
   let emb = d.buf(pfx + "embed_tokens.weight", "BF16")?
   let norm = d.buf(pfx + "norm.weight", "BF16")?
@@ -1046,8 +1120,10 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     cused: cused,
     cper: cper,
     cbase: cbase,
-    cpools: cpools,
-    pool22b: pool22b,
+    cb0: cb0,
+    ctab: ctab,
+    xsrc: xsrc,
+    nmoe: nmoe,
     xbg: xbg,
     xbd: xbd,
     pooled: pooled,
@@ -1259,8 +1335,10 @@ fn (var m: G5) expert(li: Int, e: Int) -> Int {
   if m.xslot[place] >= 0 {
     return m.xslot[place]
   }
-  // (the layer's size class: its slots, its buffers)
-  let c = m.lcls[m.moe_of[li]]
+  // (the expert's class, source * 2 + its layer's size class: its slots, its buffers)
+  let mi = m.moe_of[li]
+  let si = if m.xsrc.is_empty() { 0 } else { m.xsrc[mi * m.experts + e] }
+  let c = si * 2 + m.lcls[si * m.nmoe + mi]
   let base = m.cbase[c]
   let cs = m.cslots[c]
   var slot = -1
@@ -1299,16 +1377,16 @@ fn (var m: G5) expert(li: Int, e: Int) -> Int {
     m.xfly[place] = 1
   } else {
     var here = BytesBuilder.with_capacity(4)
-    here.write_le(slot, 4)
+    here.write_le(slot + c * 1073741824, 4)
     mg.xg_write_at(m.tab, place * 4, here.freeze())
   }
   m.made = m.made + 1
   var at = (slot % m.cper[c]) * m.cbytes[c]
   let x0 = (m.moe_of[li] * m.experts + e) * 9
   for k in 0..9 {
-    let z = if m.xzl.is_empty() { m.xz[k] } else { m.xzl[m.moe_of[li] * 9 + k] }
+    let z = if m.xzl.is_empty() { m.xz[k] } else { m.xzl[(si * m.nmoe + mi) * 9 + k] }
     if z > 0 {
-      mg.xg_fread_add(m.cpools[c * 22 + slot / m.cper[c]], at, m.paths[m.xfi[x0 + k]], m.xfo[x0 + k], z)
+      mg.xg_fread_add(m.pool22[m.cb0[c] + slot / m.cper[c]], at, m.paths[m.xfi[x0 + k]], m.xfo[x0 + k], z)
     }
     if m.xzl.is_empty() {
       at = at + m.xz[k]
@@ -1317,6 +1395,13 @@ fn (var m: G5) expert(li: Int, e: Int) -> Int {
     }
   }
   slot
+}
+
+// The class of the expert at `place` (its layer has experts): source * 2 + the layer's size class.
+fn (m: G5) cls(place: Int) -> Int {
+  let mi = m.moe_of[place / m.experts]
+  let si = if m.xsrc.is_empty() { 0 } else { m.xsrc[mi * m.experts + place % m.experts] }
+  si * 2 + m.lcls[si * m.nmoe + mi]
 }
 
 // The pool filled from a saved pick profile (pairs of uint32: an expert's place and how often a run picked
@@ -1330,11 +1415,11 @@ fn (var m: G5) prefill(fs: Fs, path: Str) -> Int ! Str {
   var queued = 0
   m.direct = true
   m.floor = 0
-  for c in 0..2 {
+  for c in 0..4 {
     var top = 0
     for i in 0..n {
       let place = Int(v[2 * i])
-      if place < m.xtot.len() && m.moe_of[place / m.experts] >= 0 && m.lcls[m.moe_of[place / m.experts]] == c && Int(v[2 * i + 1]) > top {
+      if place < m.xtot.len() && m.moe_of[place / m.experts] >= 0 && m.cls(place) == c && Int(v[2 * i + 1]) > top {
         top = Int(v[2 * i + 1])
       }
     }
@@ -1343,7 +1428,7 @@ fn (var m: G5) prefill(fs: Fs, path: Str) -> Int ! Str {
     while t > 0 && want > 0 {
       for i in 0..n {
         let place = Int(v[2 * i])
-        if want > 0 && Int(v[2 * i + 1]) == t && place < m.xtot.len() && m.moe_of[place / m.experts] >= 0 && m.lcls[m.moe_of[place / m.experts]] == c && m.xslot[place] < 0 {
+        if want > 0 && Int(v[2 * i + 1]) == t && place < m.xtot.len() && m.moe_of[place / m.experts] >= 0 && m.cls(place) == c && m.xslot[place] < 0 {
           if m.expert(place / m.experts, place % m.experts) >= 0 {
             made = made + 1
             want = want - 1
@@ -1543,12 +1628,14 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
         cut_at = li
         break
       }
-      let cc = m.lcls[m.moe_of[li]]
-      let p22 = if cc == 0 { m.pool22 } else { m.pool22b }
+      let cc = 0
+      let p22 = m.pool22
       let lp = [xp[0], xp[1], u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), xp[6], xp[7], xp[8], xp[9], u(li), u(if m.soft { 1 } else { 0 })]
       if m.gq {
         let mi = m.moe_of[li]
-        let lq = [xp[0], xp[1], u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), xp[8], xp[9], u(li), u(if m.soft { 1 } else { 0 }), u(m.xty[mi * 3 + 2]), u(m.cgz[cc]), u(2 * m.cgz[cc])]
+        // (p[16..31]: the class table; p[32..37]: the layer's gate, up and down types of each source)
+        let hs = if m.xsrc.is_empty() { 0 } else { m.nmoe }
+        let lq = [xp[0], xp[1], u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), xp[8], xp[9], u(li), u(if m.soft { 1 } else { 0 }), u(m.xty[mi * 3 + 2]), u(m.cgz[cc]), u(2 * m.cgz[cc]), u(0)] + m.ctab + [u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), u(m.xty[mi * 3 + 2]), u(m.xty[(hs + mi) * 3]), u(m.xty[(hs + mi) * 3 + 1]), u(m.xty[(hs + mi) * 3 + 2])]
         run(m.k_xmlpq, p22 + [m.tab, m.sel_i, m.xn, m.ff, m.miss], m.top_k * m.minter, lq)
         m.seg(3)
         run(m.k_xdownq, p22 + [m.tab, m.sel_i, m.ff, m.sel_w, m.ro, m.miss], h, lq)
@@ -1704,7 +1791,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     m.floor = stop
     for j in take {
       if m.expert(stop, Int(pv[stop * m.top_k + j])) < 0 {
-        mg.xg_note("no slot: layer ${stop} pick ${j} = ${Int(pv[stop * m.top_k + j])}, used ${m.cused[0] + m.cused[1]} of ${m.slots}, halt value ${hv}")
+        mg.xg_note("no slot: layer ${stop} pick ${j} = ${Int(pv[stop * m.top_k + j])}, used ${m.cused[0] + m.cused[1] + m.cused[2] + m.cused[3]} of ${m.slots}, halt value ${hv}")
         return -3
       }
     }
@@ -1864,7 +1951,10 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_QWEN_GGUF: a GGUF quant's directory with gguf_index.py's xo-experts.json: the experts come from it)
   // (XO_G5_GDENSE=1: the dense tensors too come from the GGUF, by g5_dense_index.py's xo-dense.json)
   let gdir = os.env.get("XO_QWEN_GGUF") ?? ""
-  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1")?
+  // (XO_G5_HOT=DIR with XO_G5_HOTN=percent: the most picked experts of the profile XO_G5_PICKS come from a
+  // second GGUF, DIR)
+  let hot = if gdir == "" { "" } else { os.env.get("XO_G5_HOT") ?? "" }
+  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "")?
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_G5_TRACE") ?? "") == "1" {
     m.trace_at = ids.len() - 1
@@ -1978,31 +2068,6 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       }
     }
   }
-  if bk != "" && m.gq {
-    // (the experts' two kernels on the last layer's picks of the last token, 50 calls a commit)
-    let li = m.layers.len() - 1
-    let mi = m.moe_of[li]
-    if mi >= 0 {
-      let cc = m.lcls[mi]
-      let p22 = if cc == 0 { m.pool22 } else { m.pool22b }
-      let lq = [u(m.minter), u(m.hidden), u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), fbits(m.limit), u(m.top_k), u(li), u(0), u(m.xty[mi * 3 + 2]), u(m.cgz[cc]), u(2 * m.cgz[cc])]
-      for _r in 0..3 {
-        mg.xg_begin()
-        for _c in 0..50 {
-          run(m.k_xmlpq, p22 + [m.tab, m.sel_i, m.xn, m.ff, m.miss], m.top_k * m.minter, lq)
-        }
-        let _a = mg.xg_commit()
-        let us1 = mg.xg_last_gpu_us() / 50
-        mg.xg_begin()
-        for _c in 0..50 {
-          run(m.k_xdownq, p22 + [m.tab, m.sel_i, m.ff, m.sel_w, m.ro, m.miss], m.hidden, lq)
-        }
-        let _b = mg.xg_commit()
-        let ov = mg.xg_read_at(m.ro, 0, 16).view[Float32]()
-        os.stdio.println("bench experts (types ${m.xty[mi * 3]}, ${m.xty[mi * 3 + 2]}): gate and up ${us1} us a call, down ${mg.xg_last_gpu_us() / 50} us; halt ${Int(mg.xg_read(m.miss).view[UInt32]()[0])}; out ${[Float(ov[0]), Float(ov[1]), Float(ov[2]), Float(ov[3])]}")
-      }
-    }
-  }
   let po = os.env.get("XO_G5_PICKS_OUT") ?? ""
   if po != "" {
     var pb = BytesBuilder.with_capacity(8 * 4096)
@@ -2023,7 +2088,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("forced: ${agree} of ${if force.len() < out.len() { force.len() } else { out.len() - 1 }} picks agree; perplexity ${(m.loss / Float(m.loss_n)).exp():.3f} (mean loss ${m.loss / Float(m.loss_n):.4f} over ${m.loss_n} tokens)")
   }
   if m.pooled {
-    os.stdio.println("pool classes: ${m.cslots[0]} slots of ${m.cbytes[0] / 1024} KB, ${m.cslots[1]} of ${m.cbytes[1] / 1024} KB")
+    os.stdio.println("pool classes: ${m.cslots[0]} slots of ${m.cbytes[0] / 1024} KB, ${m.cslots[1]} of ${m.cbytes[1] / 1024} KB; hot: ${m.cslots[2]} of ${m.cbytes[2] / 1024} KB, ${m.cslots[3]} of ${m.cbytes[3] / 1024} KB")
     os.stdio.println("pool: ${m.slots} slots of ${m.xbytes / 1024} KB, ${m.made} experts read, ${m.evicted} put out; ${m.runs} GPU runs and ${m.halts} halts; lacked weight ${if m.lack_n > 0 { m.lack / Float(m.lack_n) * 100.0 } else { 0.0 }:.2f}%")
   }
   if (os.env.get("XO_Q35_TIMES") ?? "") == "1" && m.runs > 0 {

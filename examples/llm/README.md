@@ -107,17 +107,34 @@ Measurements: `bench/results/qwen35-moe-2026-11-25.md`.
 `metal glm5 DIR IDS [N]` runs a GLM-5.3-Flash model (the MLX build's files as
 downloaded: per-expert tensors at 4 and 5 bits, the rest bf16 or float32)
 from prompt token ids, a token at a time in float32. The real model (190
-GiB) runs from a 34 GB pool at about 3 tokens a second with exact picks;
-there is no prompt batch and no server engine for it yet.
+GiB) runs from a 34 GB pool at about 6 tokens a second with exact picks,
+and from GGUF quants at 12 to 21; there is no prompt batch and no server
+engine for it yet.
 
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
-  expert is held. With exact picks a token's first lacked expert starts a
-  scout: the run goes on without it to learn the later layers' picks, they
-  are all read in at once, and the run resumes exactly (`XO_G5_SCOUT=0`
-  turns it off, `XO_G5_SCOUTS=N` follows only a token's first N halts).
-  `XO_QWEN_SOFT=1`, `XO_Q35_HEAVY` (0.2): soft picks that skip, as
-  Qwen3.5's; on this model they cost 9 to 35% of perplexity at a 34 GB
-  pool.
+  expert is held. With a pool a GPU run ends after each expert layer's
+  router, the picks the pool lacks are read in, and the next run goes on
+  from there (exact picks, no layer run twice). `XO_G5_CUT=0`: the older
+  way, a scout: a token's first lacked expert lets the run go on without it
+  to learn the later layers' picks, they are read in at once and the run
+  resumes exactly (`XO_G5_SCOUT=0` turns that off too, `XO_G5_SCOUTS=N`
+  follows only a token's first N halts). `XO_QWEN_SOFT=1`, `XO_Q35_HEAVY`
+  (0.2): soft picks that skip, as Qwen3.5's; on this model they cost 9 to
+  35% of perplexity at a 34 GB pool.
+- `XO_QWEN_GGUF=DIR`: the experts from a GGUF quant's stacked tensors
+  (`bench/qwen-lowbit/gguf_index.py DIR` writes the index; IQ1_S, IQ2_XXS,
+  IQ2_XS, IQ2_S, IQ3_XXS, IQ4_XS, Q2_K, Q3_K, Q4_K). `XO_G5_GDENSE=1`: the
+  dense tensors from it too (`g5_dense_index.py DIR MLX_DIR`; Q4_K, Q5_K,
+  Q6_K, Q8_0, F32): the whole model from the GGUF, the MLX directory only
+  for its config. The pool's slots come in two sizes when the GGUF's
+  layers differ in their types.
+- `XO_G5_PICKS=FILE`: the pool is filled before the prompt with the most
+  picked experts of a saved profile; `XO_G5_PICKS_OUT=FILE` writes a run's
+  picks as one (`bench/qwen-lowbit/g5picks_merge.py` sums several).
+- `XO_G5_HOT=DIR` with `XO_G5_HOTN=PERCENT` (10): the PERCENT of all
+  experts that the profile `XO_G5_PICKS` counts most come from a second
+  GGUF, DIR, and are always held; the rest from `XO_QWEN_GGUF`
+  (`bench/results/glm5-hybrid-2026-11-26.md`).
 - `XO_Q35_TIMES=1`: the time on the GPU, encoding and reading, and what
   share of the picks the most picked experts hold. `XO_G5_PROF=1`: the
   GPU's time by part of a layer. `XO_G5_CHUNK=N`: N layers a GPU run
@@ -127,7 +144,9 @@ there is no prompt batch and no server engine for it yet.
 - `XO_G5_TRACE=1`: the streams after every layer at the prompt's last
   position (`bench/qwen-lowbit/g5cmp.py` compares them with a reference).
 
-Measurements: `bench/results/glm5-next-2026-11-26.md`.
+Measurements: `bench/results/glm5-next-2026-11-26.md`, `glm5-gguf-2026-11-26.md`,
+`glm5-hybrid-2026-11-26.md`. A timing counts only when the run's peak rss is near
+its footprint (`knowledgebase/gotchas/gpu-weights-not-resident.md`).
 
 ## DeepSeek-V4.1-Flash (ds41.xo)
 
@@ -135,14 +154,17 @@ Measurements: `bench/results/glm5-next-2026-11-26.md`.
 mlx-community/DeepSeek-V4.1-Flash-1017-oQ2e-mtp as downloaded: experts
 stacked a layer at 2 bits, the n-gram tables at 4 bits and read a row at
 a time from the files) from prompt token ids, a token at a time in
-float32. The real model (292 GiB) runs from a 37 GB pool at about 10
+float32. The real model (292 GiB) runs from a 37 GB pool at about 14
 tokens a second with exact picks. `bench/qwen-lowbit/ds_engram_prep.py
 DIR` writes the two files the n-gram lookup needs beside the model first.
 The next-token-prediction layers and the vision tower are left out;
 there is no prompt batch and no server engine for it yet.
 
-- `XO_QWEN_XMB`: the megabytes of a pool for the experts (with the scout,
-  as GLM-5.3-Flash's); without it every expert is held.
+- `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
+  expert is held. A GPU run ends after each layer's router and the lacked
+  picks are read in, as GLM-5.3-Flash's (`XO_DS_CUT=0`: the scout).
+  `XO_DS_PICKS=FILE` fills the pool from a saved pick profile before the
+  prompt, `XO_DS_PICKS_OUT=FILE` writes a run's picks.
 - `XO_QWEN_POS`: the positions a conversation may reach (2,048).
 - `XO_DS_NOFQ=1`: the activations are not rounded through FP8 and FP4
   (the model was trained seeing them rounded; for comparisons).

@@ -1102,17 +1102,21 @@ kernel void g5xmlpq(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
   bool sc = halt[0] != 0;
   if (sc && halt[1] == 0) return;
   uint I = p[0], H = p[1], j = t.y / I, row = t.y % I;
-  uint slot = tab[p[3] + idx[p[2] + j]];
-  if (slot == 0xffffffffu) {
+  uint ent = tab[p[3] + idx[p[2] + j]];
+  if (ent == 0xffffffffu) {
     if (p[11] != 0 || sc) { if (t.x == 0) ff[t.y] = 0; return; }
     if (t.x == 0 && row == 0) halt[0] = p[10] + 1;
     return;
   }
+  // (an entry: the slot in its class, the class in the top two bits; the class table at p[16], four words a
+  // class: its first buffer, slots a buffer, a slot's words, the up's byte; a source's three types at p[32])
+  uint cl = ent >> 30, slot = ent & 0x3fffffffu, ty = 32 + (cl >> 1) * 3;
+  uint kb0 = p[16 + cl * 4], cper = p[17 + cl * 4], cw = p[18 + cl * 4], cgz = p[19 + cl * 4];
   const device uint *cs[22] = QW_POOLS;
-  const device uchar *base = (const device uchar *)(cs[slot / p[4]] + (slot % p[4]) * p[5]);
+  const device uchar *base = (const device uchar *)(cs[kb0 + slot / cper] + (slot % cper) * cw);
   uint nb = H / 256;
-  float a = simd_sum(g5gqdot(base + row * nb * g5iq_bs(p[6]), p[6], x, H, t.x));
-  float c = simd_sum(g5gqdot(base + p[13] + row * nb * g5iq_bs(p[7]), p[7], x, H, t.x));
+  float a = simd_sum(g5gqdot(base + row * nb * g5iq_bs(p[ty]), p[ty], x, H, t.x));
+  float c = simd_sum(g5gqdot(base + cgz + row * nb * g5iq_bs(p[ty + 1]), p[ty + 1], x, H, t.x));
   float lim = as_type<float>(p[8]);
   a = min(a, lim);
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * clamp(c, -lim, lim);
@@ -1123,15 +1127,18 @@ kernel void g5xdownq(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
                      device float *out [[buffer(26)]], device const uint *halt [[buffer(27)]],
                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   if (halt[0] != 0 && halt[1] == 0) return;
-  uint I = p[0], K = p[9], nb = I / 256, bs = g5iq_bs(p[12]);
+  uint I = p[0], K = p[9], nb = I / 256;
   const device uint *cs[22] = QW_POOLS;
   float acc = 0;
   for (uint j = 0; j < K; j++) {
     float w = wt[j];
-    uint slot = tab[p[3] + idx[p[2] + j]];
-    if (w == 0.0f || slot == 0xffffffffu) continue;
-    const device uchar *base = (const device uchar *)(cs[slot / p[4]] + (slot % p[4]) * p[5]);
-    acc += w * g5gqdot(base + p[14] + t.y * nb * bs, p[12], ff + j * I, I, t.x);
+    uint ent = tab[p[3] + idx[p[2] + j]];
+    if (w == 0.0f || ent == 0xffffffffu) continue;
+    // (the entry's class and the class table: see g5xmlpq)
+    uint cl = ent >> 30, slot = ent & 0x3fffffffu, ty = p[34 + (cl >> 1) * 3];
+    uint kb0 = p[16 + cl * 4], cper = p[17 + cl * 4], cw = p[18 + cl * 4], cgz = p[19 + cl * 4];
+    const device uchar *base = (const device uchar *)(cs[kb0 + slot / cper] + (slot % cper) * cw);
+    acc += w * g5gqdot(base + 2 * cgz + t.y * nb * g5iq_bs(ty), ty, ff + j * I, I, t.x);
   }
   acc = simd_sum(acc);
   if (t.x == 0) out[t.y] = acc;

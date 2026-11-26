@@ -16,17 +16,25 @@ were usual, in runs started right after another large run.
 A Metal buffer with shared storage is ordinary process memory until the GPU uses it. When truly free pages are
 short the system does not keep such buffers resident (`sysctl iogpu`: the wired collector is on), and the dense
 weights, which only the GPU reads, are paged back in at each use. guard.sh's free-memory figure did not show it:
-it counts inactive and file-backed pages as free, and 46 GB of the "free" memory was file cache (left by tools
-that map whole model files: the Python index and check scripts, another engine). The engine's own reads do not go
-through the file cache (xometal.m sets F_NOCACHE). The peak rss well under the footprint is the sign: the missing
-part is the weights.
+it counts inactive and file-backed pages as free.
+
+What ate the free pages was the engine's own reading. Its files are opened with F_NOCACHE, but that keeps a
+read out of the file cache only when the file offset, the length and the memory are all page aligned, and an
+expert's tensor starts where its file's header ends. Measured: one DeepSeek run took free memory from 92.0 to
+57.2 GB and the file-backed pages from 2.9 to 38.0 GB (2.15 million pages paged in); a test of 200 unaligned
+reads with the flag left about 40% of their bytes in the cache. Two or three runs in a row and the free pages
+were gone. (The cache had also been serving some of the pool's re-reads.) The peak rss well under the footprint
+is the sign: the missing part is the weights.
 
 ## Fix
 
+- examples/llm/metal/xometal.m (`fr_read`) reads an unaligned range as the page aligned span around it into an
+  aligned buffer and copies it: a run then leaves the file cache as it was (2.8 GB before and after, 5,055 pages
+  paged in where 2.16 million were), with the same tokens.
 - `bench/qwen-lowbit/guard.sh` prints `TIMING VOID: peak rss is N% of the footprint` on a run's row when the peak
-  rss is under 85% of the footprint (`GUARD_MIN_RSS_PCT`). It is a flag, not a stop: the run's tokens are right,
+  rss is under 95% of the footprint (`GUARD_MIN_RSS_PCT`; 85 at first, which let a slow run at 88% pass). It is a flag, not a stop: the run's tokens are right,
   only its speed is not the engine's. guard_test.sh has the case.
 - A timing row counts only without that flag. Take it again with a pool at which rss stays at the footprint
   (DeepSeek: 25,000 MB on this Mac that day), or after the file cache has drained.
-- Not done, the owner's to decide: emptying the file cache before a run, or wiring the weights.
+- Not done, the owner's to decide: wiring the weights.
 - A run of a few seconds can be flagged by the guard's 2 s sampling alone; judge it by a longer run.

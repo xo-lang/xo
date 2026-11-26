@@ -596,6 +596,53 @@ static NSMutableDictionary *fr_fds;
 // stream to write to).
 void xg_note(const char *text) { if (text) fprintf(stderr, "%s\n", text); }
 int64_t xg_max_buffer(void) { if (!ready()) return 0; return (int64_t)dev.maxBufferLength; }
+// One range read whole, past the file cache. F_NOCACHE keeps a read out of the cache only when the file offset,
+// the length and the memory are all page aligned; an unaligned read (every expert's: its tensor starts where the
+// file's header ends) left about 40% of its bytes in the cache, measured, and a run's reads filled the free
+// memory until the GPU's weights were no longer kept resident (knowledgebase/gotchas/gpu-weights-not-resident.md).
+// So an unaligned range is read as the page aligned span around it into an aligned buffer, 8 MB at a time, and
+// copied; an aligned one goes straight to its place.
+static _Atomic int64_t fr_unaligned;
+int64_t xg_fread_unaligned(void) { return fr_unaligned; }
+static inline void fr_note(const void *mem, size_t len, off_t off) {
+  if (((uintptr_t)mem % 16384) != 0 || (len % 16384) != 0 || ((size_t)off % 16384) != 0) fr_unaligned++;
+}
+static int fr_read(int fd, char *dst, size_t n, off_t off) {
+  const size_t PG = 16384, CH = (size_t)8 << 20;
+  size_t done = 0;
+  if (((uintptr_t)dst % PG) == 0 && ((size_t)off % PG) == 0 && (n % PG) == 0) {
+    while (done < n) {
+      fr_note(dst + done, n - done, off + (off_t)done);
+      ssize_t r = pread(fd, dst + done, n - done, off + (off_t)done);
+      if (r <= 0) return -1;
+      done += (size_t)r;
+    }
+    return 0;
+  }
+  size_t cap = ((n + 2 * PG - 1) / PG) * PG;
+  if (cap > CH) cap = CH;
+  void *mem = NULL;
+  if (posix_memalign(&mem, PG, cap) != 0) return -1;
+  char *buf = (char *)mem;
+  int ok = 1;
+  while (done < n) {
+    off_t at = off + (off_t)done;
+    off_t a = at - (off_t)((size_t)at % PG);
+    size_t skip = (size_t)(at - a);
+    size_t want = n - done + skip;
+    if (want > cap) want = cap;
+    size_t span = ((want + PG - 1) / PG) * PG;
+    fr_note(buf, span, a);
+    ssize_t r = pread(fd, buf, span, a);
+    if (r <= (ssize_t)skip) { ok = 0; break; }
+    size_t got = (size_t)r - skip;
+    if (got > n - done) got = n - done;
+    memcpy(dst + done, buf + skip, got);
+    done += got;
+  }
+  free(mem);
+  return ok ? 0 : -1;
+}
 void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off, int64_t n) {
   id<MTLBuffer> b = get(buffer);
   if (!b || !path || at < 0 || n <= 0 || (NSUInteger)(at + n) > b.length) { fr_bad = 1; return; }
@@ -608,7 +655,7 @@ void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off
   } else {
     fd = open(path, O_RDONLY);
     if (fd < 0) { fr_bad = 1; return; }
-    // (not through the file cache: the pool is the copy kept)
+    // (not through the file cache: the pool is the copy kept; fr_read keeps its reads page aligned for it)
     fcntl(fd, F_NOCACHE, 1);
     fr_fds[key] = @(fd);
   }
@@ -632,12 +679,7 @@ int64_t xg_fread_run(void) {
   if (n == 0) return bad ? -1 : 0;
   fread_job *jobs = fr_jobs;
   dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
-    size_t done = 0;
-    while (done < jobs[i].n) {
-      ssize_t r = pread(jobs[i].fd, (char *)jobs[i].dst + done, jobs[i].n - done, jobs[i].off + (off_t)done);
-      if (r <= 0) { bad = 1; break; }
-      done += (size_t)r;
-    }
+    if (fr_read(jobs[i].fd, (char *)jobs[i].dst, jobs[i].n, jobs[i].off) != 0) bad = 1;
   });
   {
     mach_timebase_info_data_t tb1;
@@ -674,12 +716,7 @@ int64_t xg_fread_start(void) {
     uint64_t t0 = mach_absolute_time();
     __block int bad = 0;
     dispatch_apply(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
-      size_t done = 0;
-      while (done < jobs[i].n) {
-        ssize_t r = pread(jobs[i].fd, (char *)jobs[i].dst + done, jobs[i].n - done, jobs[i].off + (off_t)done);
-        if (r <= 0) { bad = 1; break; }
-        done += (size_t)r;
-      }
+      if (fr_read(jobs[i].fd, (char *)jobs[i].dst, jobs[i].n, jobs[i].off) != 0) bad = 1;
     });
     mach_timebase_info_data_t tb1;
     mach_timebase_info(&tb1);
@@ -751,12 +788,7 @@ int64_t xg_fread_chain(void) {
       if (to > from) {
         dispatch_apply(to - from, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
           fread_job j = jobs[from + i];
-          size_t done = 0;
-          while (done < j.n) {
-            ssize_t r = pread(j.fd, (char *)j.dst + done, j.n - done, j.off + (off_t)done);
-            if (r <= 0) { bad = 1; break; }
-            done += (size_t)r;
-          }
+          if (fr_read(j.fd, (char *)j.dst, j.n, j.off) != 0) bad = 1;
         });
       }
       from = to;

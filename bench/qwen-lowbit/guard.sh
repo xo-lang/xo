@@ -30,7 +30,7 @@
 # while they are resident): the footprint is the model's own `peak
 # footprint N MB` line, which examples/llm/metal's runs print at their
 # end (xg_peak_footprint), read from OUT. A run that was stopped did not
-# print it. TIMING VOID: the peak rss was under GUARD_MIN_RSS_PCT (85)
+# print it. TIMING VOID: the peak rss was under GUARD_MIN_RSS_PCT (95)
 # percent of the footprint, so the weights were paged in at each use
 # and the run's speed is not the engine's (its tokens are still right).
 
@@ -106,7 +106,7 @@ guard_run() {
   g_void=""
   if [ -n "$g_fp" ] && [ -z "$g_why" ]; then
     g_pct=$(awk -v k="$g_peak" -v f="$g_fp" 'BEGIN{if (f > 0) printf "%d", k / 1048576 / f * 100; else print 100}')
-    [ "$g_pct" -lt "${GUARD_MIN_RSS_PCT:-85}" ] && g_void=", TIMING VOID: peak rss is $g_pct% of the footprint"
+    [ "$g_pct" -lt "${GUARD_MIN_RSS_PCT:-95}" ] && g_void=", TIMING VOID: peak rss is $g_pct% of the footprint"
   fi
   echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}$g_void${g_why:+, STOPPED: $g_why})"
   if [ -n "$g_why" ]; then

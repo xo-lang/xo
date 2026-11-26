@@ -484,3 +484,33 @@ test "g5gqdeq: real Q4_K, Q5_K, Q6_K and Q8_0 runs of 256 values of GLM-5.3-Flas
     }
   }
 }
+
+test "xg_fread: an unaligned range of a file comes whole and right, by page aligned reads only" {
+  // (kernels/glm5.metal itself, 40,000 bytes from byte 12,345 to byte 7 of a buffer: three page borders. Before
+  // fr_read the shim's preads took the range as it was, and F_NOCACHE does not keep such a read out of the
+  // file cache: knowledgebase/gotchas/gpu-weights-not-resident.md)
+  let want = K_GLM5.bytes()
+  let off = 12345
+  let n = 40000
+  expect(want.len() > off + n) == true
+  let before = mg.xg_fread_unaligned()
+  let b = mg.xg_alloc(65536)
+  var read = false
+  for path in ["metal/kernels/glm5.metal", "examples/llm/metal/kernels/glm5.metal", "kernels/glm5.metal"] {
+    if !read {
+      mg.xg_fread_add(b, 7, path, off, n)
+      read = mg.xg_fread_run() >= 0
+    }
+  }
+  expect(read) == true
+  let got = mg.xg_read_at(b, 0, n + 8)
+  var bad = 0
+  for i in 0..n {
+    if got[7 + i] != want[off + i] {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+  expect(mg.xg_fread_unaligned() - before) == 0
+}
+

@@ -73,6 +73,9 @@ int64_t xg_fread_join(void);
 int64_t xg_fread_poll(void);
 int64_t xg_fread_wait_us(void);
 int64_t xg_fread_bytes(void);
+// How many of xg_fread's preads had an offset, a length or a memory address off a page (they go through the
+// file cache whatever F_NOCACHE says): 0 since fr_read.
+int64_t xg_fread_unaligned(void);
 xg_bytes xg_read(int64_t buffer);
 // The GPU's own time for the last xg_run or xg_run_groups, microseconds
 // (the wall time those return also holds the hand-off and the wait).
