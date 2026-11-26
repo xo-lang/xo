@@ -25,11 +25,14 @@
 # GUARD_NAMES: an extended regex of the model binaries' base names
 # (default: qNNNmg, gNNNmg, qserve35).
 # Prints one line: TAG (lowest free N GB, swap growth N MB, peak rss N
-# GiB[, peak footprint N GiB][, STOPPED: why]). rss is not a Metal
-# program's footprint (its GPU buffers are not in it): the footprint is
-# the model's own `peak footprint N MB` line, which examples/llm/metal's
-# runs print at their end (xg_peak_footprint), read from OUT. A run that
-# was stopped did not print it.
+# GiB[, peak footprint N GiB][, TIMING VOID: ...][, STOPPED: why]). rss
+# is not a Metal program's footprint (its GPU buffers count in rss only
+# while they are resident): the footprint is the model's own `peak
+# footprint N MB` line, which examples/llm/metal's runs print at their
+# end (xg_peak_footprint), read from OUT. A run that was stopped did not
+# print it. TIMING VOID: the peak rss was under GUARD_MIN_RSS_PCT (85)
+# percent of the footprint, so the weights were paged in at each use
+# and the run's speed is not the engine's (its tokens are still right).
 
 guard_alive() {
   ps -axo comm | grep -cE "/(${GUARD_NAMES:-[qg][0-9]+mg|qserve35})\$"
@@ -97,7 +100,15 @@ guard_run() {
   trap - EXIT
   # (the model's own last word on its footprint, when it ended by itself: task #953)
   g_fp=$(awk '/^peak footprint [0-9]+ MB/{v=$3} END{if (v != "") printf "%.1f", v/1024}' "$g_out" 2>/dev/null)
-  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}${g_why:+, STOPPED: $g_why})"
+  # (a run whose peak rss is well under its footprint did not have its GPU buffers resident: the system paged
+  # the weights in at each use and the run's timing means nothing; a flag, not a stop. Task #975, gotcha
+  # gpu-weights-not-resident.md. A run of a few seconds can be flagged by the 2 s sampling alone.)
+  g_void=""
+  if [ -n "$g_fp" ] && [ -z "$g_why" ]; then
+    g_pct=$(awk -v k="$g_peak" -v f="$g_fp" 'BEGIN{if (f > 0) printf "%d", k / 1048576 / f * 100; else print 100}')
+    [ "$g_pct" -lt "${GUARD_MIN_RSS_PCT:-85}" ] && g_void=", TIMING VOID: peak rss is $g_pct% of the footprint"
+  fi
+  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}$g_void${g_why:+, STOPPED: $g_why})"
   if [ -n "$g_why" ]; then
     if guard_gone 10; then
       echo "GUARD: the run was stopped and its process is gone; the script ends"

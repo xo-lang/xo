@@ -92,10 +92,21 @@ fi
   . "$here/guard.sh"
   GUARD_NAMES='q00[02]mg' guard_run printed "$T/out7.txt" 60 "$T/q002mg" -c 'echo "peak footprint 3072 MB"'
 ) > "$T/log7.txt" 2>&1
-if grep -q 'peak footprint 3.0 GiB)' "$T/log7.txt"; then
-  echo "ok   a run's own peak footprint line is on its row"
+if grep -q 'peak footprint 3.0 GiB, TIMING VOID: peak rss is 0% of the footprint)' "$T/log7.txt"; then
+  echo "ok   a run's own peak footprint line is on its row, and its timing is void (rss far under it)"
 else
-  echo "FAIL a run's own peak footprint line is not on its row"; sed 's/^/     /' "$T/log7.txt"; fail=1
+  echo "FAIL a run's own peak footprint line and TIMING VOID are not on its row"; sed 's/^/     /' "$T/log7.txt"; fail=1
+fi
+# (the flag is by GUARD_MIN_RSS_PCT, and a run whose rss is about its footprint is not flagged)
+(
+  . "$here/guard.sh"
+  GUARD_MIN_RSS_PCT=0
+  GUARD_NAMES='q00[02]mg' guard_run printed "$T/out7b.txt" 60 "$T/q002mg" -c 'echo "peak footprint 3072 MB"'
+) > "$T/log7b.txt" 2>&1
+if grep -q 'peak footprint 3.0 GiB)' "$T/log7b.txt" && ! grep -q 'TIMING VOID' "$T/log7b.txt"; then
+  echo "ok   no TIMING VOID when the rss is over the limit asked"
+else
+  echo "FAIL TIMING VOID where none is due"; sed 's/^/     /' "$T/log7b.txt"; fail=1
 fi
 # 5. a run over its seconds is stopped
 (
