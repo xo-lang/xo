@@ -216,6 +216,9 @@ fn (var b: Binder) result(t: CType) -> CRet ! Str {
     if let Some((bp, bn)) = b.buf_struct(t) {
       return Ok(CRet{kind: "bytes", ct: t, bp: bp, bn: bn})
     }
+    if let Some((bp, bn)) = b.mut_struct(t) {
+      return Ok(CRet{kind: "mutbytes", ct: t, bp: bp, bn: bn})
+    }
     let st = b.flat_struct(t)?
     return Ok(CRet{kind: "struct", ct: t, st: st})
   }
@@ -247,6 +250,26 @@ fn (b: Binder) buf_struct(t: CType) -> (Str, Str)? {
   let pt = b.parse_type(r.fields[0].1).ok()?
   let nt = b.parse_type(r.fields[1].1).ok()?
   if pt.ptr != 1 || !is_byte_base(pt.base) || !pt.const_base || !is_int_base(nt) {
+    return None
+  }
+  Some((r.fields[0].0, r.fields[1].0))
+}
+
+/// mut_struct: the pointer and length field names of a struct of exactly
+/// two fields, a non-const byte pointer then an integer, which a result
+/// by value binds as MutBytes (decision 0771): a window over the C
+/// side's memory, not copied. The const form is buf_struct's Bytes.
+fn (b: Binder) mut_struct(t: CType) -> (Str, Str)? {
+  if !t.base.starts_with("struct ") || t.ptr != 0 {
+    return None
+  }
+  let r = b.records.get(t.base.trim_prefix("struct "))?
+  if !r.complete || r.is_union || r.fields.len() != 2 || r.fields[0].0.is_empty() || r.fields[1].0.is_empty() {
+    return None
+  }
+  let pt = b.parse_type(r.fields[0].1).ok()?
+  let nt = b.parse_type(r.fields[1].1).ok()?
+  if pt.ptr != 1 || !is_byte_base(pt.base) || pt.const_base || !is_int_base(nt) {
     return None
   }
   Some((r.fields[0].0, r.fields[1].0))
@@ -424,6 +447,7 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       "scalar" => " -> ${f.ret.sc.xo}"
       "str" => " -> Str"
       "bytes" => " -> Bytes"
+      "mutbytes" => " -> MutBytes"
       "handle" => " -> ${f.ret.handle}?"
       "struct" => " -> ${f.ret.st.xo}"
       _ => ""
@@ -632,6 +656,19 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         }
         body.push("return xo_r;")
       }
+      "mutbytes" => {
+        // as a struct result: the value stays in a slot, and the two
+        // words of the MutBytes are read from it (the pointer, then the
+        // length; a NULL pointer or a negative length is an empty window)
+        let slot = "${sym}_ret"
+        sb.write("\nstatic _Thread_local ${f.ret.ct.base} ${slot};\n")
+        body.push("xo_c_enter();")
+        body.push("${slot} = ${call};")
+        body.push("xo_c_leave();")
+        for l in post {
+          body.push(l)
+        }
+      }
       "struct" => {
         let slot = "${sym}_ret"
         sb.write("\nstatic _Thread_local struct ${f.ret.st.tag} ${slot};\n")
@@ -652,6 +689,10 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       sb.write("\t${l}\n")
     }
     sb.write("}\n")
+    if f.ret.kind == "mutbytes" {
+      sb.write("\nint64_t ${sym}_r0(void) {\n\treturn (int64_t)(intptr_t)${sym}_ret.${f.ret.bp};\n}\n")
+      sb.write("\nint64_t ${sym}_r1(void) {\n\treturn (${sym}_ret.${f.ret.bp} && (int64_t)${sym}_ret.${f.ret.bn} > 0) ? (int64_t)${sym}_ret.${f.ret.bn} : 0;\n}\n")
+    }
     if f.ret.kind == "struct" {
       for (i, fd) in f.ret.st.fields.indexed() {
         let w = word_type(fd.sc)

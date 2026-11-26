@@ -1,0 +1,11 @@
+// A window narrower than its MutBytes is a fault when it reaches outside
+// it (decision 0771): the C side's memory beyond the length it gave is
+// never Xo's to write.
+use c "mutc.h" link "mutc.c"
+
+fn main(os: Os) {
+  let w = mutc.mutc_get(0)
+  os.stdio.println("len ${w.len()}")
+  let bad = w.slice(10, 9)
+  os.stdio.println("unreachable ${bad.len()}")
+}

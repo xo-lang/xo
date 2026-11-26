@@ -1,11 +1,10 @@
 # 0771: Concurrent positional reads into existing memory (fs.read_ranges)
 
-Status: Proposed (Xo Lang 1, 2026-11-26, task #977). The owner approved
-the shape on 2026-11-26 (xw ask #414, decision #415: "go with your
-recommendations"); xo-ai, the first user, confirmed it point by point
-the same day (its needs are in Context). Nothing is built yet; this
-file is the plan the stages follow, and each stage records what it
-built here.
+Status: Proposed, stage 1 built (Xo Lang 1, 2026-11-26, task #977). The
+owner approved the shape on 2026-11-26 (xw ask #414, decision #415: "go
+with your recommendations"); xo-ai, the first user, confirmed it point
+by point the same day (its needs are in Context). This file is the plan
+the stages follow, and each stage records what it built here.
 
 ## Context
 
@@ -55,7 +54,8 @@ p976-977-xo-ai-answers.md):
    It is made only by a `use c` binding: a C function returning by value
    a struct of exactly a non-const pointer then an integer (`struct {
    void *p; int64_t n; }`) binds as a `MutBytes`, the mutable twin of
-   the const struct that already binds as a `Bytes` view. Its lifetime
+   the const struct that already binds as `Bytes` (which copies the
+   bytes; this one does not). Its lifetime
    is the C side's promise, which is what `use c` (the `ffi` effect, a
    vouch for a dependency) already stands for. No Xo code can make one
    from an integer.
@@ -126,6 +126,30 @@ p976-977-xo-ai-answers.md):
 
 Each stage updates spec/std.md, spec/core.md (the binding), std/changes
 and the CHANGELOG in its own change.
+
+## Stage 1 as built (2026-11-26)
+
+- `MutBytes` is two words, the address and the length (std/native
+  prelude.xo; `struct MutBytes {}` with `len` and `slice` in
+  std/prelude.xo, documented `@move_only`). It is not built from
+  `Bytes` chunks as `std/region`'s `Region` is: a `Bytes` over memory
+  the heap did not make needs a header in front of the bytes (a mapped
+  file's view lives inside its own mapping, sysio.xo map_file), and a
+  GPU buffer has no room for one. So a window has no 4 GiB bound and
+  needs no chunking.
+- The binder (compiler/cli/bind gen.xo `mut_struct`, result kind
+  "mutbytes") emits the adapter of a struct result: the C value stays in
+  a thread local slot and two readers return its pointer and its length
+  (0 for a NULL pointer or a negative length), which the existing
+  lowering of a C call's struct result builds the value from. No
+  backend changed.
+- Tests: internal/llvm/testdata/golden use_c_mutbytes (a window, a
+  narrower one, an empty one for NULL and for a negative length; LLVM
+  and arm64 goldens) and use_c_mutbytes_fault (a slice outside the
+  window is a fault). Passing a window to two calls is `XO0510`, the
+  move-only rule (seen by hand; no test of its own yet).
+- Not built yet: nothing writes through a window (stage 2's
+  `read_ranges`), and a wasm build of a program using one is untested.
 
 ## Consequences
 

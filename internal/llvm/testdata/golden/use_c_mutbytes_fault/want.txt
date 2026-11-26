@@ -1,0 +1,5 @@
+exit 70
+--- stdout
+len 16
+--- stderr
+fault: slice(10, 9) is outside a MutBytes of length 16 at 

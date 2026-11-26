@@ -4561,6 +4561,24 @@ fn numbuf_zeroed[T](n: Int) -> NumBuf[T] {
 
 fn numbuf_len[T](b: NumBuf[T]) -> Int { b.n }
 
+/// MutBytes (decision 0771): the address and the length a `use c`
+/// binding returned. A binding's result is built field by field from the
+/// C side's words (compiler/ssa json.xo, the struct result of a C call),
+/// so the order here is the binder's: the pointer, then the length.
+struct MutBytes {
+  p: Int
+  n: Int
+}
+
+fn mutbytes_len(b: MutBytes) -> Int { b.n }
+
+fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
+  if at < 0 || n < 0 || at > b.n || n > b.n - at {
+    view_fault("slice(${at}, ${n}) is outside a MutBytes of length ${b.n}")
+  }
+  MutBytes{p: b.p + at, n: n}
+}
+
 fn numbuf_at[T](b: NumBuf[T], i: Int) -> T {
   if i < 0 || i >= b.n {
     view_fault("index ${i} out of range for NumBuf of length ${b.n}")

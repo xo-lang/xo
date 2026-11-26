@@ -2348,7 +2348,12 @@ fn main(os: Os) {
   parameter; a struct of exactly a const byte pointer then an integer
   (`struct buf { const void *p; int64_t n; }`) returned by value is a
   `Bytes` result (the n bytes at p copied, NUL bytes kept; a NULL p is
-  empty), since a `const char *` result stops at its first NUL; a struct
+  empty), since a `const char *` result stops at its first NUL; the same
+  struct with a non-const pointer (`struct win { void *p; int64_t n; }`)
+  returned by value is a `MutBytes` result (spec/std.md 2.2a, decision
+  0771): a window over the C side's n bytes at p, not copied, alive for
+  as long as the library keeps that memory (a NULL p or a negative n is
+  an empty window); a struct
   of such scalars passed or returned by value is an Xo struct with the
   same fields, copied; a pointer to a struct the header
   declares but does not define is an opaque handle type (a result is

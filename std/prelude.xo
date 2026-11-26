@@ -84,6 +84,16 @@ struct Range[T] {}
 /// endian, at any alignment.
 struct View[T] {}
 struct NumBuf[T] {}
+/// A writable window over memory the program does not own: an address
+/// and a length that a `use c` binding hands out (a C function returning
+/// by value a struct of a non-const pointer then an integer, core 4.5;
+/// decision 0771). No Xo code makes one from numbers, and it is never a
+/// `Bytes`: its only uses are its length, a narrower window, and being
+/// the destination of a read (`fs.read_ranges`). The memory stays alive
+/// for as long as the C side promises, which is what the `use c` line
+/// (the `ffi` effect) stands for.
+/// @move_only
+struct MutBytes {}
 /// The range's integers in order as a list: `(0..3).to_list()` is [0, 1, 2].
 fn (r: Range[Int]) to_list() -> List[Int]
 
@@ -1771,6 +1781,12 @@ fn (var b: NumBuf[T]) set(i: Int, x: T)
 /// The values as a View, without a copy; it moves b.
 /// @moves
 fn (b: NumBuf[T]) freeze() -> View[T]
+/// The window's length in bytes (any size: it is not a Bytes, which
+/// holds under 4 GiB).
+fn (b: MutBytes) len() -> Int
+/// The n bytes at offset at of the window, as a window of the same
+/// memory. A fault outside b.
+fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes
 /// b[i] = b[i] + a * x[i] for every i, each product and sum rounded to
 /// Float32 and never fused. A fault when the lengths differ. SIMD where
 /// the target has it.

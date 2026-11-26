@@ -138,6 +138,8 @@ use_c_add # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_bytes # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_enum # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_libc # wasip1 wasip2 # c: use c: no C calls on wasm
+use_c_mutbytes # wasip1 wasip2 # c: use c: no C calls on wasm
+use_c_mutbytes_fault # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_names # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_stdio # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_views # wasip1 wasip2 # c: use c: no C calls on wasm

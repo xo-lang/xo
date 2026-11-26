@@ -399,6 +399,9 @@ fn (b: NumBuf[T]) len() -> Int
 fn (b: NumBuf[T]) at(i: Int) -> T
 fn (var b: NumBuf[T]) set(i: Int, x: T)
 fn (b: NumBuf[T]) freeze() -> View[T]                // no copy; moves b
+struct MutBytes {}                                   // move only; made by a `use c` binding alone (core 4.5)
+fn (b: MutBytes) len() -> Int                        // any size (not a Bytes: no 4 GiB bound)
+fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes  // the same memory; a fault outside b
 fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
 fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
 ```
@@ -411,6 +414,13 @@ blocks, then the last elements' `Float32` products, to a `Float` in
 order. `axpy` is `b[i] = b[i] + a * x[i]`, each product and sum rounded
 to `Float32`. Both fault when the lengths differ, and use SIMD where the
 target has it (NEON on arm64, SSE on amd64).
+
+A `MutBytes` (decision 0771) is a writable window over memory the
+program does not own: the address and length a C library handed out
+through a `use c` binding (a GPU buffer's contents, a shared mapping).
+No Xo code makes one from numbers, it is not a `Bytes` and cannot
+become one, and Xo does not read it: its uses are its length, a
+narrower window, and being the destination of a read.
 
 `read_mapped_at(fs, path, offset, n)` (section 3.1) gives the bytes a
 view of a file range is taken over, and `std/region` (section 92) a
@@ -7901,7 +7911,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-667 declarations.
+669 declarations.
 
 ### Range
 
@@ -8630,6 +8640,13 @@ fn (var b: NumBuf[T]) set(i: Int, x: T)
 fn (b: NumBuf[T]) freeze() -> View[T]
 fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
 fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
+```
+
+### MutBytes
+
+```
+fn (b: MutBytes) len() -> Int
+fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes
 ```
 
 ### File

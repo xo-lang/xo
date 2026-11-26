@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+len 16
+mid 8
+tail 0
+null 0 negative 0
+sum 136
+--- stderr

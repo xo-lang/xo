@@ -1,0 +1,16 @@
+// A C struct of a non-const pointer and an integer length returned by
+// value binds as a MutBytes (core 4.5, decision 0771): a window over the
+// C side's memory, not a copy. Its length and narrower windows are all
+// Xo sees of it; a NULL pointer or a negative length is an empty window.
+use c "mutc.h" link "mutc.c"
+
+fn main(os: Os) {
+  let w = mutc.mutc_get(0)
+  os.stdio.println("len ${w.len()}")
+  let mid = w.slice(4, 8)
+  os.stdio.println("mid ${mid.len()}")
+  let tail = mid.slice(8, 0)
+  os.stdio.println("tail ${tail.len()}")
+  os.stdio.println("null ${mutc.mutc_get(1).len()} negative ${mutc.mutc_get(2).len()}")
+  os.stdio.println("sum ${mutc.mutc_sum()}")
+}

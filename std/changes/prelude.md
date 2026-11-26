@@ -1,5 +1,18 @@
 # prelude changes
 
+## 2026-11-26: feature: MutBytes, a writable window over memory a C library hands out
+
+- Kind: feature (decision 0771 stage 1, task #977)
+- Commit: this push
+- Found by: the owner's ask for xo-ai: model weights are read from files straight into GPU buffers, which Xo could not name
+- Go reference: none (Go passes an unsafe.Pointer or a []byte made from one)
+- Test: internal/llvm/testdata/golden/use_c_mutbytes and use_c_mutbytes_fault (LLVM and arm64 goldens)
+
+`MutBytes` is the address and the length of memory the program does not own. Only a `use c` binding makes one:
+a C function returning by value a struct of a non-const pointer then an integer (core 4.5). `len()` and
+`slice(at, n)` (a fault outside the window) are its surface; it is move only, is not a `Bytes`, and Xo does not
+read it. It is the destination type of decision 0771's `fs.read_ranges`, which is not built yet.
+
 ## 2026-11-24: feature: XO_CPU_HW_MASK clears CPU feature bits for a run
 
 - Kind: feature (a test's switch; decision 0758 stage 5, task #713)
