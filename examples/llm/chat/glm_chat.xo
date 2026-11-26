@@ -1,0 +1,291 @@
+// GLM-5.3's chat format, written from the model's own chat template
+// (chat_template.jinja) and held to it by rendered vectors
+// (testdata/glm_chat.json): `[gMASK]<sop>`, a reasoning effort line, the
+// tools as JSON in a system turn, `<|user|>`, `<|assistant|>` with its
+// thinking, calls as <tool_call>name<arg_key>k</arg_key><arg_value>v
+// </arg_value></tool_call>, and a run of tool results in one
+// `<|observation|>` turn (in the order of the calls when every call and
+// result has an id). The messages are OpenAI's shape. What the template
+// does with a value is kept, oddities too: a null content reads "None".
+// Not written: `tool_reference` items and results given as a list of
+// outputs (the template's deferred tool loading).
+use std/json
+
+const GLM_TOOLS_HEAD = "<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n"
+const GLM_TOOLS_TAIL = "</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call>"
+const GLM_HEX = "0123456789abcdef"
+
+// A string as Python's json.dumps writes it with ensure_ascii off (the
+// template's tojson): quotes, backslashes and control characters
+// escaped, every other character as it is.
+fn glm_str(s: Str) -> Str {
+  var sb = StrBuilder.new()
+  sb.write("\"")
+  for r in s.runes() {
+    let c = Int(r)
+    if r == '"' {
+      sb.write("\\\"")
+    } else if r == '\\' {
+      sb.write("\\\\")
+    } else if r == '\n' {
+      sb.write("\\n")
+    } else if r == '\r' {
+      sb.write("\\r")
+    } else if r == '\t' {
+      sb.write("\\t")
+    } else if c == 8 {
+      sb.write("\\b")
+    } else if c == 12 {
+      sb.write("\\f")
+    } else if c < 32 {
+      sb.write("\\u00${GLM_HEX[c / 16..c / 16 + 1]}${GLM_HEX[c % 16..c % 16 + 1]}")
+    } else {
+      sb.write("${r}")
+    }
+  }
+  sb.write("\"")
+  sb.freeze()
+}
+
+// A value as Python's json.dumps writes it: ", " and ": " between
+// items, a whole float with its ".0".
+fn glm_json(v: json.Value) -> Str {
+  match v {
+    json.Value.Null => "null"
+    json.Value.Bool(b) => if b { "true" } else { "false" }
+    json.Value.Int(n) => "${n}"
+    json.Value.Num(x) => {
+      let n = Int(x)
+      if Float(n) == x && n > -10000000000000000 && n < 10000000000000000 {
+        return "${n}.0"
+      }
+      "${x}"
+    }
+    json.Value.Str(s) => glm_str(s)
+    json.Value.List(items) => {
+      var parts: List[Str] = []
+      for it in items {
+        parts.push(glm_json(it))
+      }
+      "[${parts.join(", ")}]"
+    }
+    json.Value.Object(fields) => {
+      var parts: List[Str] = []
+      for (k, x) in fields {
+        parts.push("${glm_str(k)}: ${glm_json(x)}")
+      }
+      "{${parts.join(", ")}}"
+    }
+    json.Value.Trusted(s: s, ..) => glm_str(s)
+  }
+}
+
+// A tool's signature line: its fields but defer_loading and strict.
+fn glm_tool(t: json.Value) -> Str {
+  var parts: List[Str] = []
+  match t {
+    json.Value.Object(fields) => {
+      for (k, x) in fields {
+        if k != "defer_loading" && k != "strict" {
+          parts.push("\"${k}\": ${glm_json(x)}")
+        }
+      }
+    }
+    _ => {}
+  }
+  "{${parts.join(", ")}}"
+}
+
+// A message's content as text: a string as it is; of a list, its text
+// items and plain strings, and for a media item a reminder that the
+// model cannot take it; null is "None", as the template prints it.
+fn glm_text(v: json.Value?) -> Str {
+  match v {
+    Some(json.Value.Str(s)) => s
+    Some(json.Value.Null) => "None"
+    Some(json.Value.List(items)) => {
+      var sb = StrBuilder.new()
+      for it in items {
+        match it {
+          json.Value.Str(s) => sb.write(s)
+          json.Value.Object(_) => {
+            let kind = str_field(it, "type")
+            if kind == "text" {
+              sb.write(str_field(it, "text"))
+            } else if kind is "image" | "image_url" | "video" | "video_url" | "audio" | "audio_url" | "input_audio" {
+              let media = kind.replace("_url", "").replace("input_", "")
+              sb.write("<reminder>You are unable to process this ${media} because you don't have multi-modal input ability. Try different methods.</reminder>")
+            }
+          }
+          _ => {}
+        }
+      }
+      sb.freeze()
+    }
+    _ => ""
+  }
+}
+
+// The id of a call or of a tool result: tool_call_id, else id.
+fn glm_id(v: json.Value) -> Str {
+  let a = str_field(v, "tool_call_id")
+  if a != "" {
+    return a
+  }
+  str_field(v, "id")
+}
+
+fn glm_response(m: json.Value) -> Str {
+  "<tool_response>${glm_text(m.get("content"))}</tool_response>"
+}
+
+fn glm_calls(m: json.Value) -> List[json.Value] {
+  match m.get("tool_calls") {
+    Some(json.Value.List(items)) => items
+    _ => []
+  }
+}
+
+// One call: its name and each argument, a string as it is and any other
+// value as JSON. Arguments given as a JSON text are read first.
+fn glm_call(tc0: json.Value) -> Str {
+  let tc = match tc0.get("function") {
+    Some(json.Value.Object(fields)) => json.Value.Object(fields: fields)
+    _ => tc0
+  }
+  var sb = StrBuilder.new()
+  sb.write("<tool_call>${str_field(tc, "name")}")
+  let args = match tc.get("arguments") {
+    Some(json.Value.Str(raw)) => json.parse_value(raw) ?? _ => json.Value.Null
+    Some(a) => a
+    None => json.Value.Null
+  }
+  match args {
+    json.Value.Object(fields) => {
+      for (k, x) in fields {
+        let val = match x {
+          json.Value.Str(s) => s
+          _ => glm_json(x)
+        }
+        sb.write("<arg_key>${k}</arg_key><arg_value>${val}</arg_value>")
+      }
+    }
+    _ => {}
+  }
+  sb.write("</tool_call>")
+  sb.freeze()
+}
+
+// The prompt of a conversation. effort: "low" or "high", anything else
+// is the model's "max". keep_thinking: every assistant turn keeps its
+// reasoning (the template's clear_thinking false); otherwise only those
+// after the last user turn do. reply: the assistant's opening follows.
+pub fn glm_prompt(all: List[json.Value], tools: List[json.Value], effort: Str, keep_thinking: Bool, reply: Bool) -> Str {
+  var sb = StrBuilder.new()
+  let e = if effort == "low" { "Low" } else if effort == "high" { "High" } else { "Max" }
+  sb.write("[gMASK]<sop><|system|>Reasoning Effort: ${e}")
+  if tools.len() > 0 {
+    sb.write(GLM_TOOLS_HEAD)
+    for t0 in tools {
+      let t = match t0.get("function") {
+        Some(f) => f
+        None => t0
+      }
+      if !truthy(t.get("defer_loading")) {
+        sb.write("${glm_tool(t)}\n")
+      }
+    }
+    sb.write(GLM_TOOLS_TAIL)
+  }
+  var last_user = -1
+  for (i, m) in all.indexed() {
+    if str_field(m, "role") == "user" {
+      last_user = i
+    }
+  }
+  for (i, m) in all.indexed() {
+    let role = str_field(m, "role")
+    if role == "user" {
+      sb.write("<|user|>${glm_text(m.get("content"))}")
+    } else if role == "system" {
+      sb.write("<|system|>${glm_text(m.get("content"))}")
+    } else if role == "assistant" {
+      sb.write("<|assistant|>")
+      var content = glm_text(m.get("content"))
+      var reasoning = ""
+      var has = false
+      match m.get("reasoning_content") {
+        Some(json.Value.Str(s)) => {
+          reasoning = s
+          has = true
+        }
+        _ => {
+          if content.contains("</think>") {
+            let cut = content.split("</think>")
+            let head = cut[0].split("<think>")
+            reasoning = head[head.len() - 1]
+            content = cut[cut.len() - 1]
+            has = true
+          }
+        }
+      }
+      if has && (keep_thinking || i > last_user) {
+        sb.write("<think>${reasoning}</think>")
+      } else {
+        sb.write("<think></think>")
+      }
+      let body = content.trim()
+      if body != "" {
+        sb.write(body)
+      }
+      for tc in glm_calls(m) {
+        sb.write(glm_call(tc))
+      }
+    } else if role == "tool" {
+      if i > 0 && str_field(all[i - 1], "role") == "tool" {
+        // (written with the first result of its run)
+        continue
+      }
+      sb.write("<|observation|>")
+      var end = i
+      while end + 1 < all.len() && str_field(all[end + 1], "role") == "tool" {
+        end = end + 1
+      }
+      let calls = if i > 0 && str_field(all[i - 1], "role") == "assistant" { glm_calls(all[i - 1]) } else { [] }
+      var sorted = calls.len() > 0
+      for k in i..end + 1 {
+        if glm_id(all[k]) == "" {
+          sorted = false
+        }
+      }
+      for tc in calls {
+        if glm_id(tc) == "" {
+          sorted = false
+        }
+      }
+      if sorted {
+        for tc in calls {
+          for k in i..end + 1 {
+            if glm_id(all[k]) == glm_id(tc) {
+              sb.write(glm_response(all[k]))
+            }
+          }
+        }
+      } else {
+        for k in i..end + 1 {
+          sb.write(glm_response(all[k]))
+        }
+      }
+    }
+  }
+  if reply {
+    sb.write("<|assistant|><think>")
+  }
+  sb.freeze()
+}
+
+// The prompt of one user turn with the reply's opening: what the metal
+// example's `glm5chat` runs.
+pub fn glm_user_prompt(text: Str, effort: Str) -> Str {
+  glm_prompt([json.Value.Object(fields: [("role", json.Value.Str(s: "user")), ("content", json.Value.Str(s: text))])], [], effort, false, true)
+}

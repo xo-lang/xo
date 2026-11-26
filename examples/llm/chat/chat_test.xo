@@ -1,0 +1,52 @@
+// The chat formats of GLM-5.3 and DeepSeek-V4.1 (task #989) against
+// their templates: testdata/glm_chat.json and ds_chat.json hold
+// conversations and the text jinja2 renders from each model's template
+// (made once, outside the tree; no Python at test time).
+use std/json
+
+const DS_CHAT: Str = embed("testdata/ds_chat.json")
+const GLM_CHAT: Str = embed("testdata/glm_chat.json")
+
+fn case_list(src: Str) -> List[json.Value] {
+  let v = json.parse_value(src) ?? _ => return []
+  match v.get("cases") {
+    Some(json.Value.List(items)) => items
+    _ => []
+  }
+}
+
+fn list_of(v: json.Value?) -> List[json.Value] {
+  match v {
+    Some(json.Value.List(items)) => items
+    _ => []
+  }
+}
+
+fn flag(v: json.Value?, or: Bool) -> Bool {
+  match v {
+    Some(json.Value.Bool(b)) => b
+    _ => or
+  }
+}
+
+test "DeepSeek-V4.1's prompts are its template's" {
+  let cases = case_list(DS_CHAT)
+  expect(cases.len() > 10) == true
+  for c in cases {
+    let args = c.get("args") ?? json.Value.Null
+    let got = ds_prompt(list_of(c.get("messages")), flag(args.get("add_generation_prompt"), false))
+    expect("${str_field(c, "name")}: ${got}") == "${str_field(c, "name")}: ${str_field(c, "text")}"
+  }
+}
+
+test "GLM-5.3's prompts are its template's" {
+  let cases = case_list(GLM_CHAT)
+  expect(cases.len() > 10) == true
+  for c in cases {
+    let args = c.get("args") ?? json.Value.Null
+    // the template's clear_thinking, when given and false, keeps every turn's reasoning
+    let keep = !flag(args.get("clear_thinking"), true)
+    let got = glm_prompt(list_of(c.get("messages")), list_of(c.get("tools")), str_field(args, "reasoning_effort"), keep, flag(args.get("add_generation_prompt"), false))
+    expect("${str_field(c, "name")}: ${got}") == "${str_field(c, "name")}: ${str_field(c, "text")}"
+  }
+}

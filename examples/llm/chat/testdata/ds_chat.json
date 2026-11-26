@@ -1,0 +1,980 @@
+{
+"kind": "ds",
+"cases": [
+{
+"name": "user",
+"messages": [
+{
+"role": "user",
+"content": "Write a short essay on the history of lighthouses."
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Write a short essay on the history of lighthouses.<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+21750,
+260,
+3107,
+15795,
+377,
+270,
+3980,
+294,
+314,
+22839,
+24834,
+16,
+128804,
+128822
+]
+},
+{
+"name": "user, no effort given",
+"messages": [
+{
+"role": "user",
+"content": "Write a short essay on the history of lighthouses."
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Write a short essay on the history of lighthouses.<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+21750,
+260,
+3107,
+15795,
+377,
+270,
+3980,
+294,
+314,
+22839,
+24834,
+16,
+128804,
+128822
+]
+},
+{
+"name": "user, high effort",
+"messages": [
+{
+"role": "user",
+"content": "Hi"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "high"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Hi<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+23166,
+128804,
+128822
+]
+},
+{
+"name": "user, an unknown effort",
+"messages": [
+{
+"role": "user",
+"content": "Hi"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "medium"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Hi<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+23166,
+128804,
+128822
+]
+},
+{
+"name": "no generation prompt",
+"messages": [
+{
+"role": "user",
+"content": "Hi"
+},
+{
+"role": "assistant",
+"content": "Hello."
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": false,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Hi<\uff5cAssistant\uff5c>Hello.<\uff5cend\u2581of\u2581sentence\uff5c>",
+"ids": [
+0,
+128803,
+23166,
+128804,
+19923,
+16,
+1
+]
+},
+{
+"name": "system and user",
+"messages": [
+{
+"role": "system",
+"content": "You are terse."
+},
+{
+"role": "user",
+"content": "Why is the sky blue?"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c>You are terse.<\uff5cUser\uff5c>Why is the sky blue?<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+3476,
+477,
+259,
+10935,
+16,
+128803,
+11687,
+344,
+270,
+12709,
+8295,
+33,
+128804,
+128822
+]
+},
+{
+"name": "two turns",
+"messages": [
+{
+"role": "user",
+"content": "One?"
+},
+{
+"role": "assistant",
+"content": "  1.  "
+},
+{
+"role": "user",
+"content": "Two?"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>One?<\uff5cAssistant\uff5c>  1.  <\uff5cend\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Two?<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+6111,
+33,
+128804,
+262,
+19,
+16,
+262,
+1,
+128803,
+14959,
+33,
+128804,
+128822
+]
+},
+{
+"name": "thinking in the content",
+"messages": [
+{
+"role": "user",
+"content": "One?"
+},
+{
+"role": "assistant",
+"content": "<think>count</think>\n1."
+},
+{
+"role": "user",
+"content": "Two?"
+},
+{
+"role": "assistant",
+"content": "<think>again</think>2."
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": false,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>One?<\uff5cAssistant\uff5c><think>count</think>\n1.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Two?<\uff5cAssistant\uff5c><think>again</think>2.<\uff5cend\u2581of\u2581sentence\uff5c>",
+"ids": [
+0,
+128803,
+6111,
+33,
+128804,
+128821,
+10499,
+128822,
+201,
+19,
+16,
+1,
+128803,
+14959,
+33,
+128804,
+128821,
+41289,
+128822,
+20,
+16,
+1
+]
+},
+{
+"name": "reasoning_content, kept after the last user turn",
+"messages": [
+{
+"role": "user",
+"content": "One?"
+},
+{
+"role": "assistant",
+"content": "1.",
+"reasoning_content": "count"
+},
+{
+"role": "user",
+"content": "Two?"
+},
+{
+"role": "assistant",
+"content": "2.",
+"reasoning_content": "again"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>One?<\uff5cAssistant\uff5c>1.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Two?<\uff5cAssistant\uff5c>2.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+6111,
+33,
+128804,
+19,
+16,
+1,
+128803,
+14959,
+33,
+128804,
+20,
+16,
+1,
+128804,
+128822
+]
+},
+{
+"name": "clear_thinking false",
+"messages": [
+{
+"role": "user",
+"content": "One?"
+},
+{
+"role": "assistant",
+"content": "1.",
+"reasoning_content": "count"
+},
+{
+"role": "user",
+"content": "Two?"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low",
+"clear_thinking": false
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>One?<\uff5cAssistant\uff5c>1.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Two?<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+6111,
+33,
+128804,
+19,
+16,
+1,
+128803,
+14959,
+33,
+128804,
+128822
+]
+},
+{
+"name": "content as text items",
+"messages": [
+{
+"role": "user",
+"content": [
+{
+"type": "text",
+"text": "Part one. "
+},
+"plain ",
+{
+"type": "text",
+"text": "Part two."
+}
+]
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Part one. \n\n\n\nPart two.<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+13032,
+834,
+16,
+1004,
+271,
+13032,
+1234,
+16,
+128804,
+128822
+]
+},
+{
+"name": "a media item",
+"messages": [
+{
+"role": "user",
+"content": [
+{
+"type": "text",
+"text": "See: "
+},
+{
+"type": "image_url",
+"image_url": {
+"url": "x"
+}
+},
+{
+"type": "input_audio",
+"input_audio": {}
+}
+]
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>See: \n\n<\uff5cdeepseek_image\uff5c>\n\n<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+10478,
+28,
+1004,
+129264,
+271,
+128804,
+128822
+]
+},
+{
+"name": "tools, no call yet",
+"messages": [
+{
+"role": "user",
+"content": "Weather in Oslo?"
+}
+],
+"tools": [
+{
+"type": "function",
+"function": {
+"name": "get_weather",
+"description": "The weather in a city.",
+"parameters": {
+"type": "object",
+"properties": {
+"city": {
+"type": "string"
+},
+"days": {
+"type": "integer"
+}
+},
+"required": [
+"city"
+]
+}
+}
+},
+{
+"name": "now",
+"description": "The time \u2014 now.",
+"parameters": {
+"type": "object",
+"properties": {}
+},
+"strict": true
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Weather in Oslo?<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+58565,
+295,
+50789,
+33,
+128804,
+128822
+]
+},
+{
+"name": "tools with a system turn",
+"messages": [
+{
+"role": "system",
+"content": "Be brief."
+},
+{
+"role": "user",
+"content": "Weather in Oslo?"
+}
+],
+"tools": [
+{
+"type": "function",
+"function": {
+"name": "get_weather",
+"description": "The weather in a city.",
+"parameters": {
+"type": "object",
+"properties": {
+"city": {
+"type": "string"
+},
+"days": {
+"type": "integer"
+}
+},
+"required": [
+"city"
+]
+}
+}
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c>Be brief.<\uff5cUser\uff5c>Weather in Oslo?<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+7153,
+9708,
+16,
+128803,
+58565,
+295,
+50789,
+33,
+128804,
+128822
+]
+},
+{
+"name": "a call and its result",
+"messages": [
+{
+"role": "user",
+"content": "Weather in Oslo?"
+},
+{
+"role": "assistant",
+"content": "",
+"tool_calls": [
+{
+"id": "c1",
+"type": "function",
+"function": {
+"name": "get_weather",
+"arguments": {
+"city": "Oslo",
+"days": 3
+}
+}
+}
+]
+},
+{
+"role": "tool",
+"tool_call_id": "c1",
+"content": "{\"t\": -2}"
+}
+],
+"tools": [
+{
+"type": "function",
+"function": {
+"name": "get_weather",
+"description": "The weather in a city.",
+"parameters": {
+"type": "object",
+"properties": {
+"city": {
+"type": "string"
+},
+"days": {
+"type": "integer"
+}
+},
+"required": [
+"city"
+]
+}
+}
+},
+{
+"name": "now",
+"description": "The time \u2014 now.",
+"parameters": {
+"type": "object",
+"properties": {}
+},
+"strict": true
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Weather in Oslo?<\uff5cAssistant\uff5c><\uff5cend\u2581of\u2581sentence\uff5c><\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+58565,
+295,
+50789,
+33,
+128804,
+1,
+128804,
+128822
+]
+},
+{
+"name": "two calls, results out of order",
+"messages": [
+{
+"role": "user",
+"content": "Weather and time?"
+},
+{
+"role": "assistant",
+"content": "Let me check.",
+"reasoning_content": "two tools",
+"tool_calls": [
+{
+"id": "c1",
+"type": "function",
+"function": {
+"name": "get_weather",
+"arguments": {
+"city": "Oslo",
+"days": 3
+}
+}
+},
+{
+"id": "c2",
+"type": "function",
+"function": {
+"name": "now",
+"arguments": {}
+}
+}
+]
+},
+{
+"role": "tool",
+"tool_call_id": "c2",
+"content": "12:00"
+},
+{
+"role": "tool",
+"tool_call_id": "c1",
+"content": "cold"
+},
+{
+"role": "assistant",
+"content": "Cold, at noon."
+},
+{
+"role": "user",
+"content": "Thanks"
+}
+],
+"tools": [
+{
+"type": "function",
+"function": {
+"name": "get_weather",
+"description": "The weather in a city.",
+"parameters": {
+"type": "object",
+"properties": {
+"city": {
+"type": "string"
+},
+"days": {
+"type": "integer"
+}
+},
+"required": [
+"city"
+]
+}
+}
+},
+{
+"name": "now",
+"description": "The time \u2014 now.",
+"parameters": {
+"type": "object",
+"properties": {}
+},
+"strict": true
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Weather and time?<\uff5cAssistant\uff5c>Let me check.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cAssistant\uff5c>Cold, at noon.<\uff5cend\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Thanks<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+58565,
+305,
+1014,
+33,
+128804,
+5718,
+678,
+4085,
+16,
+1,
+128804,
+95193,
+14,
+509,
+45366,
+16,
+1,
+128803,
+17003,
+128804,
+128822
+]
+},
+{
+"name": "results without ids",
+"messages": [
+{
+"role": "user",
+"content": "Weather and time?"
+},
+{
+"role": "assistant",
+"content": "",
+"tool_calls": [
+{
+"id": "c1",
+"type": "function",
+"function": {
+"name": "get_weather",
+"arguments": {
+"city": "Oslo",
+"days": 3
+}
+}
+},
+{
+"id": "c2",
+"type": "function",
+"function": {
+"name": "now",
+"arguments": {}
+}
+}
+]
+},
+{
+"role": "tool",
+"content": "12:00"
+},
+{
+"role": "tool",
+"content": [
+{
+"type": "text",
+"text": "cold"
+}
+]
+}
+],
+"tools": [
+{
+"type": "function",
+"function": {
+"name": "get_weather",
+"description": "The weather in a city.",
+"parameters": {
+"type": "object",
+"properties": {
+"city": {
+"type": "string"
+},
+"days": {
+"type": "integer"
+}
+},
+"required": [
+"city"
+]
+}
+}
+},
+{
+"name": "now",
+"description": "The time \u2014 now.",
+"parameters": {
+"type": "object",
+"properties": {}
+},
+"strict": true
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Weather and time?<\uff5cAssistant\uff5c><\uff5cend\u2581of\u2581sentence\uff5c><\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+58565,
+305,
+1014,
+33,
+128804,
+1,
+128804,
+128822
+]
+},
+{
+"name": "a bare call with string and other arguments",
+"messages": [
+{
+"role": "user",
+"content": "Go"
+},
+{
+"role": "assistant",
+"content": "",
+"tool_calls": [
+{
+"name": "f",
+"arguments": {
+"s": "a \"q\" \u00e9",
+"n": 1.5,
+"b": true,
+"z": null,
+"l": [
+1,
+"x"
+],
+"o": {
+"k": "v"
+}
+}
+}
+]
+},
+{
+"role": "tool",
+"content": "ok"
+}
+],
+"tools": [
+{
+"name": "f",
+"description": "d",
+"parameters": {
+"type": "object",
+"properties": {}
+}
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Go<\uff5cAssistant\uff5c><\uff5cend\u2581of\u2581sentence\uff5c><\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+5188,
+128804,
+1,
+128804,
+128822
+]
+},
+{
+"name": "a system turn in the middle, and escapes in a tool",
+"messages": [
+{
+"role": "user",
+"content": "A"
+},
+{
+"role": "system",
+"content": "Mid."
+},
+{
+"role": "user",
+"content": "B"
+}
+],
+"tools": [
+{
+"name": "g",
+"description": "tab\there \"q\" back\\slash \u00e9 \u4e2d",
+"parameters": {
+"type": "object",
+"properties": {
+"x": {
+"type": "number",
+"default": 2.5,
+"enum": [
+1,
+2.0,
+-3
+]
+}
+}
+},
+"defer_loading": false
+},
+{
+"name": "hidden",
+"defer_loading": true
+}
+],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>A<\uff5cUser\uff5c>B<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+35,
+128803,
+36,
+128804,
+128822
+]
+},
+{
+"name": "a tool turn first",
+"messages": [
+{
+"role": "tool",
+"content": "stray"
+},
+{
+"role": "user",
+"content": "Hm"
+}
+],
+"tools": [],
+"args": {
+"add_generation_prompt": true,
+"reasoning_effort": "low"
+},
+"text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>Hm<\uff5cAssistant\uff5c></think>",
+"ids": [
+0,
+128803,
+42,
+79,
+128804,
+128822
+]
+}
+]
+}

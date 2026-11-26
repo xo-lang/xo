@@ -1,0 +1,66 @@
+// DeepSeek-V4.1's chat format: the default chat template of mlx-vlm's
+// deepseek_v41 processor (processing_deepseek_v41.py,
+// DEFAULT_CHAT_TEMPLATE; mlx-vlm is MIT licensed, Copyright (c) 2025
+// Prince Canuma), which the model's own files do not carry. A system
+// message, when it is the first, is written bare after the opening
+// token; user and assistant turns follow; any other role is left out;
+// tools have no form in it. The reply opens with thinking closed.
+use std/json
+
+const DS_BOS = "<｜begin▁of▁sentence｜>"
+const DS_EOS = "<｜end▁of▁sentence｜>"
+
+// A message's content: a string as it is; a list's parts joined by a
+// blank line, a text part its text, an image part the image token, any
+// other part nothing (its blank line stays, as in the template).
+fn ds_content(v: json.Value?) -> Str {
+  match v {
+    Some(json.Value.Str(s)) => s
+    Some(json.Value.List(parts)) => {
+      var sb = StrBuilder.new()
+      for (i, p) in parts.indexed() {
+        if i > 0 {
+          sb.write("\n\n")
+        }
+        let kind = str_field(p, "type")
+        if kind is "image" | "image_url" | "input_image" {
+          sb.write("<｜deepseek_image｜>")
+        } else if kind == "text" {
+          sb.write(str_field(p, "text"))
+        }
+      }
+      sb.freeze()
+    }
+    _ => ""
+  }
+}
+
+// The prompt of a conversation (OpenAI's message shape); `reply` adds the
+// assistant's opening.
+pub fn ds_prompt(all: List[json.Value], reply: Bool) -> Str {
+  var sb = StrBuilder.new()
+  sb.write(DS_BOS)
+  var start = 0
+  if all.len() > 0 && str_field(all[0], "role") == "system" {
+    sb.write(ds_content(all[0].get("content")))
+    start = 1
+  }
+  for i in start..all.len() {
+    let role = str_field(all[i], "role")
+    if role == "user" {
+      sb.write("<｜User｜>${ds_content(all[i].get("content"))}")
+    } else if role == "assistant" {
+      sb.write("<｜Assistant｜>${ds_content(all[i].get("content"))}${DS_EOS}")
+    }
+  }
+  if reply {
+    sb.write("<｜Assistant｜></think>")
+  }
+  sb.freeze()
+}
+
+// The prompt of one user turn with the reply's opening: what the metal
+// example's `ds41chat` runs.
+pub fn ds_user_prompt(text: Str) -> Str {
+  ds_prompt([json.Value.Object(fields: [("role", json.Value.Str(s: "user")), ("content", json.Value.Str(s: text))])], true)
+}

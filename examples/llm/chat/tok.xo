@@ -1,7 +1,11 @@
 // BPE tokenizers read from Hugging Face's tokenizer.json, added tokens
 // matched whole, in two schemes:
 // - byte level (GPT-2's; SmolLM2): ByteLevel pre-tokenization with each
-//   digit on its own, merges by rank over byte symbols;
+//   digit on its own, merges by rank over byte symbols; GLM-5.3 is this
+//   scheme with its own word pattern (words_glm, picked from the file's
+//   pre_tokenizer) and `ignore_merges` (a word that is a token is that
+//   token); DeepSeek-V4.1 is it with three patterns applied in turn
+//   (words_ds);
 // - SentencePiece style (Gemma; `sp`): spaces become U+2581, merges run
 //   over characters with no word split, a character outside the
 //   vocabulary falls back to its UTF-8 bytes as <0xNN> tokens.
@@ -16,6 +20,11 @@ pub struct Tokenizer {
   rune_byte: Map[Int, Int]
   // The SentencePiece style scheme's tables (sp set):
   sp: Bool = false
+  // The byte level scheme's word pattern: 0 GPT-2's (words), 1 GLM's
+  // (words_glm), 2 DeepSeek's (words_ds); and tokenizer.json's
+  // model.ignore_merges.
+  split: Int = 0
+  ignore_merges: Bool = false
   // left id * SHIFT + right id to rank * SHIFT + merged id.
   pairs: Map[Int, Int] = {}
   // last rune of a merge's left * RSHIFT + first rune of its right: a
@@ -123,7 +132,48 @@ pub fn load_tokenizer(fs: Fs, dir: Str) -> Tokenizer ! Str uses fs.read {
   for (b, r) in byte_rune.indexed() {
     rune_byte.put(Int(r), b)
   }
-  Ok(Tokenizer{vocab: vocab, tokens: tokens, ranks: ranks, specials: specials, byte_rune: byte_rune, rune_byte: rune_byte})
+  let ignore = match model.get("ignore_merges") {
+    Some(json.Value.Bool(b)) => b
+    _ => false
+  }
+  Ok(Tokenizer{vocab: vocab, tokens: tokens, ranks: ranks, specials: specials, byte_rune: byte_rune, rune_byte: rune_byte, split: split_kind(t), ignore_merges: ignore})
+}
+
+// The word pattern a tokenizer.json's pre_tokenizer asks for: 1 for
+// GLM's (a Sequence whose first step is a Split on the pattern words_glm
+// implements, known by its start and its digit groups), 2 for
+// DeepSeek's (three Splits: digit groups, CJK runs, then the pattern
+// words_ds implements), else 0.
+fn split_kind(t: json.Value) -> Int {
+  let pre = match t.get("pre_tokenizer") {
+    Some(p) => p
+    None => return 0
+  }
+  match pre.get("pretokenizers") {
+    Some(json.Value.List(steps)) => {
+      if steps.is_empty() || str_of(steps[0].get("type")) != "Split" {
+        return 0
+      }
+      let rx = match steps[0].get("pattern") {
+        Some(p) => str_of(p.get("Regex"))
+        None => ""
+      }
+      if rx.starts_with("(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^") && rx.contains("{1,3}") {
+        return 1
+      }
+      if rx == "\\p{N}{1,3}" && steps.len() >= 3 && str_of(steps[1].get("type")) == "Split" && str_of(steps[2].get("type")) == "Split" {
+        let r3 = match steps[2].get("pattern") {
+          Some(p) => str_of(p.get("Regex"))
+          None => ""
+        }
+        if r3.contains("][A-Za-z]+|[^") {
+          return 2
+        }
+      }
+      0
+    }
+    _ => 0
+  }
 }
 
 fn str_of(v: json.Value?) -> Str {
@@ -226,6 +276,263 @@ fn contraction(rs: List[Rune], i: Int) -> Int {
   0
 }
 
+// The length of a contraction at i without regard to case (the pattern's
+// (?i:...), whose simple case folding also takes U+017F for s), or 0.
+fn contraction_fold(rs: List[Rune], i: Int) -> Int {
+  if rs[i] != '\'' || i + 1 >= rs.len() {
+    return 0
+  }
+  let c = fold(rs[i + 1])
+  let d = if i + 2 < rs.len() { fold(rs[i + 2]) } else { ' ' }
+  if c == 's' || c == 't' {
+    return 2
+  }
+  if (c == 'r' && d == 'e') || (c == 'v' && d == 'e') {
+    return 3
+  }
+  if c == 'm' {
+    return 2
+  }
+  if c == 'l' && d == 'l' {
+    return 3
+  }
+  if c == 'd' {
+    return 2
+  }
+  0
+}
+
+fn fold(r: Rune) -> Rune {
+  if r == Rune(383) {
+    return 's'
+  }
+  if r >= 'A' && r <= 'Z' {
+    return Rune(Int(r) + 32)
+  }
+  r
+}
+
+// Neither white space, a letter, nor a number: [^\s\p{L}\p{N}].
+fn other(r: Rune) -> Bool {
+  !r.is_space() && !r.is_letter() && !r.is_number()
+}
+
+// GLM-5.3's word pattern (its tokenizer.json's Split, every match and
+// every gap a word; the alternatives in order, the first that matches at
+// a position wins):
+// (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}|
+//  ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+fn words_glm(text: Str) -> List[Str] {
+  let rs = text.runes()
+  let n = rs.len()
+  var out: List[Str] = []
+  var i = 0
+  while i < n {
+    let c = contraction_fold(rs, i)
+    if c > 0 {
+      out.push(span(rs, i, i + c))
+      i = i + c
+      continue
+    }
+    // [^\r\n\p{L}\p{N}]?\p{L}+: letters, after any one character
+    // that is no letter, number, CR or LF
+    var j = i
+    if !rs[j].is_letter() && !rs[j].is_number() && rs[j] != '\r' && rs[j] != '\n' && j + 1 < n && rs[j + 1].is_letter() {
+      j = j + 1
+    }
+    if rs[j].is_letter() {
+      while j < n && rs[j].is_letter() {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    // \p{N}{1,3}
+    j = i
+    if rs[i].is_number() {
+      while j < n && j - i < 3 && rs[j].is_number() {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    //  ?[^\s\p{L}\p{N}]+[\r\n]*
+    if rs[j] == ' ' && j + 1 < n && other(rs[j + 1]) {
+      j = j + 1
+    }
+    if other(rs[j]) {
+      while j < n && other(rs[j]) {
+        j = j + 1
+      }
+      while j < n && (rs[j] == '\r' || rs[j] == '\n') {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    // a run of white space
+    j = i
+    var last = -1
+    while j < n && rs[j].is_space() {
+      if rs[j] == '\r' || rs[j] == '\n' {
+        last = j
+      }
+      j = j + 1
+    }
+    if last >= 0 {
+      // \s*[\r\n]+: through the run's last newline
+      j = last + 1
+    } else if j < n && j - i > 1 {
+      // \s+(?!\S): the last one is left to the word after it
+      j = j - 1
+    }
+    out.push(span(rs, i, j))
+    i = j
+  }
+  out
+}
+
+// The second of DeepSeek's patterns: [\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff].
+fn cjk(r: Rune) -> Bool {
+  let c = Int(r)
+  (c >= 19968 && c <= 40869) || (c >= 12352 && c <= 12447) || (c >= 12448 && c <= 12543)
+}
+
+// The first character class of DeepSeek's third pattern: ASCII
+// punctuation.
+fn ascii_punct(r: Rune) -> Bool {
+  let c = Int(r)
+  (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+fn ascii_letter(r: Rune) -> Bool {
+  (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+fn letter_or_mark(r: Rune) -> Bool {
+  r.is_letter() || r.is_mark()
+}
+
+fn punct_or_symbol(r: Rune) -> Bool {
+  r.is_punct() || r.is_symbol()
+}
+
+// DeepSeek-V4.1's words: its tokenizer.json's three Splits in sequence,
+// each cutting the pieces of the one before (every match and every gap a
+// piece): numbers in groups of up to three (\p{N}{1,3}); runs of CJK
+// ideographs and kana; then, on what is left (words_ds3):
+// [!-/:-@\[-`{-~][A-Za-z]+|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+|
+//  ?[\p{P}\p{S}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+fn words_ds(text: Str) -> List[Str] {
+  let rs = text.runes()
+  let n = rs.len()
+  var out: List[Str] = []
+  var i = 0
+  while i < n {
+    var j = i
+    if rs[i].is_number() {
+      while j < n && j - i < 3 && rs[j].is_number() {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    if cjk(rs[i]) {
+      while j < n && cjk(rs[j]) {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    while j < n && !rs[j].is_number() && !cjk(rs[j]) {
+      j = j + 1
+    }
+    words_ds3(rs, i, j, out)
+    i = j
+  }
+  out
+}
+
+// The third pattern over rs[a..b], a piece with no number and no CJK
+// run in it; the piece's end is the text's end to the pattern. A
+// character no alternative matches joins the gap before the next match.
+fn words_ds3(rs: List[Rune], a: Int, b: Int, var out: List[Str]) {
+  var i = a
+  var gap = a
+  while i < b {
+    var j = i
+    var hit = false
+    if ascii_punct(rs[i]) && i + 1 < b && ascii_letter(rs[i + 1]) {
+      // [ASCII punctuation][A-Za-z]+
+      j = i + 1
+      while j < b && ascii_letter(rs[j]) {
+        j = j + 1
+      }
+      hit = true
+    } else if letter_or_mark(rs[i]) {
+      // [\p{L}\p{M}]+
+      while j < b && letter_or_mark(rs[j]) {
+        j = j + 1
+      }
+      hit = true
+    } else if rs[i] != '\r' && rs[i] != '\n' && !punct_or_symbol(rs[i]) && i + 1 < b && letter_or_mark(rs[i + 1]) {
+      // one character that is no letter, punctuation, symbol, CR or LF,
+      // then letters and marks
+      j = i + 1
+      while j < b && letter_or_mark(rs[j]) {
+        j = j + 1
+      }
+      hit = true
+    } else if punct_or_symbol(rs[i]) || (rs[i] == ' ' && i + 1 < b && punct_or_symbol(rs[i + 1])) {
+      //  ?[\p{P}\p{S}]+[\r\n]*
+      if rs[j] == ' ' {
+        j = j + 1
+      }
+      while j < b && punct_or_symbol(rs[j]) {
+        j = j + 1
+      }
+      while j < b && (rs[j] == '\r' || rs[j] == '\n') {
+        j = j + 1
+      }
+      hit = true
+    } else if rs[i].is_space() {
+      var last = -1
+      while j < b && rs[j].is_space() {
+        if rs[j] == '\r' || rs[j] == '\n' {
+          last = j
+        }
+        j = j + 1
+      }
+      if last >= 0 {
+        // \s*[\r\n]+: through the run's last newline
+        j = last + 1
+      } else if j < b && j - i > 1 {
+        // \s+(?!\S): the last one is left to what follows
+        j = j - 1
+      }
+      hit = true
+    }
+    if !hit {
+      i = i + 1
+      continue
+    }
+    if gap < i {
+      out.push(span(rs, gap, i))
+    }
+    out.push(span(rs, i, j))
+    i = j
+    gap = j
+  }
+  if gap < b {
+    out.push(span(rs, gap, b))
+  }
+}
+
 // GPT-2's word pattern, with every digit a word of its own:
 // 's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
 fn words(text: Str) -> List[Str] {
@@ -277,6 +584,13 @@ fn (t: Tokenizer) bpe(word: Str) -> List[Int] {
   var syms: List[Str] = []
   for b in word.bytes() {
     syms.push("${t.byte_rune[Int(b)]}")
+  }
+  if t.ignore_merges {
+    // a word that is a token is that token, whatever the merges make
+    match t.vocab.get(syms.join("")) {
+      Some(id) => return [id]
+      None => {}
+    }
   }
   while syms.len() > 1 {
     var best = -1
@@ -387,7 +701,7 @@ fn (t: Tokenizer) encode_plain(text: Str) -> List[Int] {
     return t.encode_sp(text)
   }
   var ids: List[Int] = []
-  for w in words(text) {
+  for w in if t.split == 1 { words_glm(text) } else if t.split == 2 { words_ds(text) } else { words(text) } {
     for id in t.bpe(w) {
       ids.push(id)
     }

@@ -1,0 +1,70 @@
+// The word patterns of GLM-5.3 and DeepSeek-V4.1 (task #989) against
+// what each model's own tokenizer.json does: testdata/glm_words.json and
+// ds_words.json hold texts and the pieces Hugging Face's tokenizers cut
+// them into with the file's Split steps (made once, outside the tree;
+// no Python and no model at test time).
+use std/json
+
+const GLM_WORDS: Str = embed("testdata/glm_words.json")
+const DS_WORDS: Str = embed("testdata/ds_words.json")
+
+// The first case of vectors src that kind's pattern cuts differently
+// ("" when none does), and how many cases there were.
+fn first_bad(src: Str, kind: Int) -> (Str, Int) {
+  let v = json.parse_value(src) ?? e => return ("vectors: ${e}", 0)
+  let cases = match v.get("cases") {
+    Some(json.Value.List(items)) => items
+    _ => return ("vectors: no cases", 0)
+  }
+  for (i, c) in cases.indexed() {
+    let text = str_of(c.get("text"))
+    var want: List[Str] = []
+    match c.get("words") {
+      Some(json.Value.List(ws)) => {
+        for w in ws {
+          want.push(str_of(Some(w)))
+        }
+      }
+      _ => return ("vectors: case ${i} has no words", 0)
+    }
+    let got = if kind == 1 { words_glm(text) } else { words_ds(text) }
+    if got != want {
+      var at = 0
+      while at < got.len() && at < want.len() && got[at] == want[at] {
+        at = at + 1
+      }
+      let g = if at < got.len() { got[at].quote() } else { "(end)" }
+      let w = if at < want.len() { want[at].quote() } else { "(end)" }
+      return ("case ${i}, word ${at}: got ${g}, want ${w}", cases.len())
+    }
+  }
+  ("", cases.len())
+}
+
+test "GLM-5.3's word pattern cuts the vectors as its tokenizer does" {
+  let (bad, n) = first_bad(GLM_WORDS, 1)
+  expect(bad) == ""
+  expect(n > 30) == true
+}
+
+test "DeepSeek-V4.1's word patterns cut the vectors as its tokenizer does" {
+  let (bad, n) = first_bad(DS_WORDS, 2)
+  expect(bad) == ""
+  expect(n > 30) == true
+}
+
+test "the patterns' edges, by hand" {
+  // GLM: contractions without regard to case, numbers in threes, one
+  // leading character of any kind before letters, the last space of a
+  // run left to the word after it, a run through its last newline
+  expect(words_glm("IT'S 12345 x")) == ["IT", "'S", " ", "123", "45", " x"]
+  expect(words_glm("a  b")) == ["a", " ", " b"]
+  expect(words_glm("a \n b")) == ["a", " \n", " b"]
+  expect(words_glm("!a ?!\n")) == ["!a", " ?!\n"]
+  // DeepSeek: ASCII punctuation takes ASCII letters, CJK runs stand
+  // alone, and a piece's end is the text's end to the third pattern
+  expect(words_ds(".com 'tis _x")) == [".com", " '", "tis", " _", "x"]
+  expect(words_ds("a中文b")) == ["a", "中文", "b"]
+  expect(words_ds("a  1")) == ["a", "  ", "1"]
+  expect(words_ds("x_y a.b")) == ["x", "_y", " a", ".b"]
+}

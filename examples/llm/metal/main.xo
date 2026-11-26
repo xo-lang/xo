@@ -498,6 +498,44 @@ fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bo
   Ok(())
 }
 
+// The commands that take text (see main): the chat format and the
+// tokenizer are examples/llm/chat's.
+fn text_form(os: Os, args: List[Str]) -> () ! Str {
+  let cmd = args[0]
+  let dir = args.get(1) ?? "."
+  let tk = chat.load_tokenizer(os.fs, dir)?
+  if cmd == "detok" {
+    var ids: List[Int] = []
+    for part in (args.get(2) ?? "").split(",") {
+      let v = Int.parse(part.trim().trim_prefix("[").trim_suffix("]")) ?? -1
+      if v >= 0 {
+        ids.push(v)
+      }
+    }
+    os.stdio.println(tk.decode(ids))
+    return Ok(())
+  }
+  let glm = cmd is "glmids" | "glm5chat"
+  let text = args.get(2) ?? ""
+  let effort = if cmd == "glmids" { args.get(3) ?? "low" } else { args.get(4) ?? "low" }
+  let prompt = if glm { chat.glm_user_prompt(text, effort) } else { chat.ds_user_prompt(text) }
+  var parts: List[Str] = []
+  for id in tk.encode(prompt) {
+    parts.push("${id}")
+  }
+  let ids = parts.join(",")
+  if cmd is "glmids" | "dsids" {
+    os.stdio.println(ids)
+    return Ok(())
+  }
+  os.stdio.println("PROMPT ${ids}")
+  let n = Int.parse(args.get(3) ?? "40") ?? 40
+  if glm {
+    return glm5_ids(os, dir, ids, n)
+  }
+  ds41_ids(os, dir, ids, n)
+}
+
 fn main(os: Os) {
   let args = os.env.args()
   // XO_METAL_CHUNK=N: runs handed to the GPU at a time (a probe; 0 none)
@@ -671,6 +709,20 @@ fn main(os: Os) {
     match chat.load_tokenizer(os.fs, args.get(1) ?? "") {
       Ok(tk) => os.stdio.println("${tk.encode(args.get(2) ?? "")}")
       Err(e) => os.stdio.println("qtok: ${e}")
+    }
+    return
+  }
+  if (args.get(0) ?? "") is "glmids" | "dsids" | "glm5chat" | "ds41chat" | "detok" {
+    // The text forms (task #989; the ids forms below are unchanged):
+    //   glmids DIR TEXT [EFFORT], dsids DIR TEXT: the prompt ids of TEXT as
+    //     one user turn in the model's chat format (chat/glm_chat.xo,
+    //     ds_chat.xo), tokenized with DIR's tokenizer.json;
+    //   glm5chat DIR TEXT [N] [EFFORT], ds41chat DIR TEXT [N]: glm5 and
+    //     ds41 run on those ids, after one PROMPT line of them;
+    //   detok DIR IDS: the text of ids (an OUT line's).
+    match text_form(os, args) {
+      Ok(_) => {}
+      Err(e) => os.stdio.println("${args[0]}: ${e}")
     }
     return
   }

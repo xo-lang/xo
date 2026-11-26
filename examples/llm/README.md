@@ -219,3 +219,26 @@ there is no server engine for it yet.
   picks and attention at the prompt's last position.
 
 Measurements: `bench/results/ds41-2026-11-26.md`.
+
+## Prompts from text (GLM-5.3, DeepSeek-V4.1)
+
+The two commands above take prompt ids. `chat/` also holds both models'
+tokenizers and chat formats, so a prompt can be made from text with no
+Python:
+
+- `metal glmids DIR TEXT [EFFORT]` and `metal dsids DIR TEXT` print the
+  ids of TEXT as one user turn (EFFORT `low`, the default, `high` or
+  `max`); `metal glm5chat DIR TEXT [N] [EFFORT]` and `metal ds41chat DIR
+  TEXT [N]` run the model on them, after one `PROMPT` line of the ids;
+  `metal detok DIR IDS` prints the text of ids (an `OUT` line's). DIR is
+  the model's directory with its `tokenizer.json`.
+- `chat/tok.xo` reads each `tokenizer.json`'s own word pattern (GLM's
+  one Split and `ignore_merges`; DeepSeek's three Splits), and
+  `chat/glm_chat.xo` and `chat/ds_chat.xo` write the chat formats
+  (GLM's from its `chat_template.jinja`; DeepSeek's from mlx-vlm's
+  default template, MIT, since the model ships none).
+- They are held to the models' own tools by vectors made once with
+  Hugging Face's `tokenizers` and `jinja2` (`chat/testdata/`): the word
+  patterns and the rendered prompts in `xo test ./chat` (no model
+  needed), and the ids with the model present: `xo run ./tokcheck DIR
+  chat/testdata/glm_ids.json` (and `ds_ids.json`).
