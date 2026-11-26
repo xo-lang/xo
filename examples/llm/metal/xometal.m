@@ -604,6 +604,17 @@ int64_t xg_max_buffer(void) { if (!ready()) return 0; return (int64_t)dev.maxBuf
 // copied; an aligned one goes straight to its place.
 static _Atomic int64_t fr_unaligned;
 int64_t xg_fread_unaligned(void) { return fr_unaligned; }
+struct xg_win xg_contents(int64_t buffer) {
+  struct xg_win w = {0, 0};
+  id<MTLBuffer> b = get(buffer);
+  if (b) { w.p = b.contents; w.n = (int64_t)b.length; }
+  return w;
+}
+int64_t xg_now_us(void) {
+  mach_timebase_info_data_t tb;
+  mach_timebase_info(&tb);
+  return (int64_t)(mach_absolute_time() * tb.numer / tb.denom / 1000);
+}
 static inline void fr_note(const void *mem, size_t len, off_t off) {
   if (((uintptr_t)mem % 16384) != 0 || (len % 16384) != 0 || ((size_t)off % 16384) != 0) fr_unaligned++;
 }

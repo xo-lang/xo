@@ -76,6 +76,12 @@ int64_t xg_fread_bytes(void);
 // How many of xg_fread's preads had an offset, a length or a memory address off a page (they go through the
 // file cache whatever F_NOCACHE says): 0 since fr_read.
 int64_t xg_fread_unaligned(void);
+// A buffer's memory, address and length (std's read_ranges reads into a window of it: it binds as a MutBytes);
+// {0, 0} for a handle that is no buffer.
+struct xg_win { void *p; int64_t n; };
+struct xg_win xg_contents(int64_t buffer);
+// Microseconds on a clock that only goes forward.
+int64_t xg_now_us(void);
 xg_bytes xg_read(int64_t buffer);
 // The GPU's own time for the last xg_run or xg_run_groups, microseconds
 // (the wall time those return also holds the hand-off and the wait).

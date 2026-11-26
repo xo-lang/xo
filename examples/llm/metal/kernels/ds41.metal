@@ -72,6 +72,22 @@ kernel void dsqlin(device const uint *w [[buffer(0)]], device const ushort *s [[
   if (t.x == 0) out[t.y] = a;
 }
 
+// dsqlin for P inputs at once (task #974): out[q * R + row] = (packed row) . x[q * K ...]. A row's codes are
+// read P times by the same lanes (from the cache after the first), each time by dsqdot itself: a kernel that
+// unpacked a row once for every input summed to other last bits than dsqdot (the compiler contracts the two
+// differently), and the rounding steps after it made other tokens of them (the real model's 30 tokens differed
+// from the 10th on). p: K, bits, P, R
+kernel void dsqlinp(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint2 t [[thread_position_in_grid]]) {
+  uint K = p[0], bits = p[1], P = p[2], R = p[3], rw = K / 64 * 2 * bits, groups = K / 64;
+  for (uint q = 0; q < P; q++) {
+    float a = simd_sum(dsqdot(w + t.y * rw, s + t.y * groups, b + t.y * groups, x + q * K, K, bits, t.x));
+    if (t.x == 0) out[q * R + t.y] = a;
+  }
+}
+
 // 2^ceil(log2(x)) for a positive normal float, by its bits (fakequant.py's _ue8m0_scale).
 static inline float ds_pow2ceil(float x) {
   uint bits = as_type<uint>(x);

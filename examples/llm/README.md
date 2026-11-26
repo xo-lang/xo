@@ -138,6 +138,10 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   positions at a time, a layer at a time: one GPU run and one read of the lacked
   experts a layer for the batch, the dense matrices decoded once for all of it;
   the same values as a position at a time (0).
+- `XO_G5_STDREAD=1`: the experts and the GGUF's tensors are read with the
+  standard library's `open_direct` and `read_ranges` (decision 0771) and not
+  the shim's `xg_fread_*`: the same tokens and a flat file cache, 7 to 8% more
+  time in reads as measured on 2026-11-26, so the shim stays the default.
 - `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
   token after each one picked; the run counts how often the draft was right
   (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged: no pass
@@ -174,7 +178,10 @@ there is no server engine for it yet.
   prompt, `XO_DS_PICKS_OUT=FILE` writes a run's picks.
 - `XO_DS_BATCH` (16): the prompt's tokens but the last are read that many
   positions at a time, a layer at a time, as GLM-5.3-Flash's `XO_G5_BATCH`
-  (one GPU run and one read of the lacked experts a layer; the same values).
+  (one GPU run and one read of the lacked experts a layer; attention's four
+  large matrices once for the batch; the same values). `XO_DS_FUSE=0` takes
+  those matrices a position at a time (a check), `XO_DS_STDREAD=1` reads with
+  the standard library as `XO_G5_STDREAD`.
 - `XO_QWEN_POS`: the positions a conversation may reach (2,048).
 - `XO_DS_NOFQ=1`: the activations are not rounded through FP8 and FP4
   (the model was trained seeing them rounded; for comparisons).

@@ -141,6 +141,8 @@ struct G5 {
   bcomb: List[Int]
   bsi: List[Int]
   bsw: List[Int]
+  // the reads of file ranges into buffers (the shim's or std's: Rd)
+  rd: Rd
   // the batch's fused stages (bfuse: the dense matrices are of kinds the P-input kernels take): every position's
   // attention input, the q, k, v projections, the gated output, the attention's output, the MLP's input, gate,
   // up and product, the shared expert's output, one position after another; post and comb of the attention a
@@ -432,6 +434,95 @@ fn (var d: Q35Loader) g5q(name: Str) -> G5Q ! Str {
   Ok(G5Q{w: d.buf(name + ".weight", "U32")?, s: d.buf(name + ".scales", "F16")?, b: d.buf(name + ".biases", "F16")?, bits: bits})
 }
 
+// The engine's reads of file ranges into GPU buffers: the C shim's (xg_fread_add / xg_fread_run), or with `std`
+// the standard library's (decision 0771): files opened once with open_direct, a range a ReadReq into a window of
+// the buffer's memory (xg_contents), read_ranges at run. run() also runs what the shim has queued (the MLX
+// build's dense tensors and the soft picks' background reads stay there).
+struct Rd {
+  std: Bool
+  fs: Fs
+  names: List[Str]
+  files: List[File]
+  reqs: List[ReadReq]
+  bad: Str
+  us_std: Int
+  // counts, for the times line: run()s that read something, the ranges and the bytes asked
+  calls: Int
+  ranges: Int
+  nbytes: Int
+  pend: Int
+}
+
+fn (var r: Rd) add(buf: Int, at: Int, path: Str, off: Int, n: Int) {
+  r.ranges = r.ranges + 1
+  r.nbytes = r.nbytes + n
+  r.pend = r.pend + 1
+  if !r.std {
+    mg.xg_fread_add(buf, at, path, off, n)
+    return
+  }
+  var fi = -1
+  for (i, nm) in r.names.indexed() {
+    if nm == path {
+      fi = i
+    }
+  }
+  if fi < 0 {
+    match open_direct(r.fs, path) {
+      Ok(f) => {
+        fi = r.names.len()
+        r.names.push(path)
+        r.files.push(f)
+      }
+      Err(e) => {
+        r.bad = "${path}: ${e}"
+        return
+      }
+    }
+  }
+  let w = mg.xg_contents(buf)
+  if at < 0 || n <= 0 || at + n > w.len() {
+    r.bad = "${path}: a range of ${n} bytes at ${at} outside a buffer of ${w.len()}"
+    return
+  }
+  r.reqs.push(ReadReq{file: r.files[fi], offset: off, dst: w.slice(at, n)})
+}
+
+fn (var r: Rd) run() -> Int {
+  if r.pend > 0 {
+    r.calls = r.calls + 1
+    r.pend = 0
+  }
+  var rc = mg.xg_fread_run()
+  if r.std {
+    if r.bad != "" {
+      mg.xg_note("reads: ${r.bad}")
+      r.bad = ""
+      r.reqs = []
+      return -1
+    }
+    if !r.reqs.is_empty() {
+      let t0 = mg.xg_now_us()
+      let q = r.reqs
+      r.reqs = []
+      match read_ranges(q) {
+        Ok(_) => {}
+        Err(e) => {
+          mg.xg_note("reads: ${e}")
+          rc = -1
+        }
+      }
+      r.us_std = r.us_std + (mg.xg_now_us() - t0)
+    }
+  }
+  rc
+}
+
+// The microseconds spent in reads so far.
+fn (r: Rd) us() -> Int {
+  mg.xg_fread_us() + r.us_std
+}
+
 // The loader of the dense tensors: the MLX build's files (d), or (on) a GGUF's tensors under the MLX build's
 // names (g5_dense_index.py's xo-dense.json: file, byte offset, GGUF type, bytes, values). A quantised matrix
 // (8 Q8_0, 12 Q4_K, 14 Q6_K) stays in its blocks, its type in gt by its buffer; an F32 tensor the kernels take
@@ -439,6 +530,7 @@ fn (var d: Q35Loader) g5q(name: Str) -> G5Q ! Str {
 // -exp(A_log) (alog: buffer, values), and kv_b_proj is put together from attn_k_b and attn_v_b (kvb: k, v,
 // target, k's type, v's type, values): finish does the three.
 struct G5L {
+  rd: Rd
   d: Q35Loader
   on: Bool
   idx: json.Value
@@ -477,7 +569,7 @@ fn (var d: G5L) raw(e: List[Int]) -> Int ! Str {
   if b == 0 {
     return Err("a GGUF tensor: ${mg.xg_last_error()}")
   }
-  mg.xg_fread_add(b, 0, d.gpaths[e[0]], e[1], e[3])
+  d.rd.add(b, 0, d.gpaths[e[0]], e[1], e[3])
   d.bytes = d.bytes + e[3]
   Ok(b)
 }
@@ -636,7 +728,7 @@ fn g5_strs(v: json.Value, key: Str) -> List[Str] ! Str {
 // gdense: the dense tensors too come from gdir (g5_dense_index.py's xo-dense.json).
 // hot, hotn, picks: "" or a second GGUF directory whose experts replace the hotn percent most picked of the
 // pick profile in the file `picks` (task #975: an expert a source).
-fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool, hot: Str, hotn: Int, picks: Str, mtp: Bool, batch: Int) -> G5 ! Str {
+fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool, hot: Str, hotn: Int, picks: Str, mtp: Bool, batch: Int, stdread: Bool) -> G5 ! Str {
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -695,7 +787,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     }
   }
   var gt0: Map[Int, Int] = {}
-  var d = G5L{d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
+  var d = G5L{rd: Rd{std: stdread, fs: fs, names: [], files: [], reqs: [], bad: "", us_std: 0, calls: 0, ranges: 0, nbytes: 0, pend: 0}, d: Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}, on: gdense, idx: gidx, gpaths: gpaths, gt: gt0, conv: [], dec: [], kvb: [], alog: [], bytes: 0}
   let pfx = "model.language_model."
   var layers: List[G5Layer] = []
   var moe: List[Int] = []
@@ -1096,7 +1188,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
           let x = (mi * experts + e) * 9 + k
           let z = if xzl.is_empty() { xz[k] } else { xzl[(si * nmoe + mi) * 9 + k] }
           if z > 0 {
-            mg.xg_fread_add(pool22[cb0[c] + slot / cper[c]], at, xpaths[xfi[x]], xfo[x], z)
+            d.rd.add(pool22[cb0[c] + slot / cper[c]], at, xpaths[xfi[x]], xfo[x], z)
           }
           if xzl.is_empty() {
             at = at + xz[k]
@@ -1125,7 +1217,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   let emb = d.buf(pfx + "embed_tokens.weight", "BF16")?
   let norm = d.buf(pfx + "norm.weight", "BF16")?
   let head = d.buf("lm_head.weight", "BF16")?
-  if mg.xg_fread_run() < 0 {
+  if d.rd.run() < 0 {
     return Err("reading the model's tensors: ${mg.xg_last_error()}")
   }
   let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", []) + "\n" + metal_src(K_GGIQ, "ggml_iq.metal", []) + "\n" + metal_src(K_GLM5, "glm5.metal", [])
@@ -1182,6 +1274,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   let dcat2 = mg.xg_alias()
   mg.xg_point_at(dcat2, dcat, h * 4)
   Ok(G5{
+    rd: d.rd,
     bfuse: bfuse,
     xnall: scratch(bq * h)?,
     pqall: scratch(bq * lpl)?,
@@ -1565,7 +1658,7 @@ fn (var m: G5) expert(li: Int, e: Int) -> Int {
   for k in 0..9 {
     let z = if m.xzl.is_empty() { m.xz[k] } else { m.xzl[(si * m.nmoe + mi) * 9 + k] }
     if z > 0 {
-      mg.xg_fread_add(m.pool22[m.cb0[c] + slot / m.cper[c]], at, m.paths[m.xfi[x0 + k]], m.xfo[x0 + k], z)
+      m.rd.add(m.pool22[m.cb0[c] + slot / m.cper[c]], at, m.paths[m.xfi[x0 + k]], m.xfo[x0 + k], z)
     }
     if m.xzl.is_empty() {
       at = at + m.xz[k]
@@ -1614,7 +1707,7 @@ fn (var m: G5) prefill(fs: Fs, path: Str) -> Int ! Str {
             // (read in about 2 GB at a time: one batch of a whole pool pushed 1.4 GB into swap once)
             queued = queued + m.cbytes[c]
             if queued >= 2000000000 {
-              if mg.xg_fread_run() < 0 {
+              if m.rd.run() < 0 {
                 return Err("the pick profile's experts: ${mg.xg_last_error()}")
               }
               queued = 0
@@ -1628,7 +1721,7 @@ fn (var m: G5) prefill(fs: Fs, path: Str) -> Int ! Str {
     }
   }
   m.direct = false
-  if mg.xg_fread_run() < 0 {
+  if m.rd.run() < 0 {
     return Err("the pick profile's experts: ${mg.xg_last_error()}")
   }
   Ok(made)
@@ -1887,10 +1980,10 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
         m.direct = false
         m.cuts = m.cuts + 1
         if lacked > 0 {
-          if mg.xg_fread_run() < 0 {
+          if m.rd.run() < 0 {
             return -4
           }
-          m.read_us = mg.xg_fread_us()
+          m.read_us = m.rd.us()
           m.cut_reads = m.cut_reads + 1
         }
         mg.xg_begin()
@@ -2038,10 +2131,10 @@ fn (var m: G5) draft(next: Int, pos: Int) -> Int {
           return -3
         }
       }
-      if mg.xg_fread_run() < 0 {
+      if m.rd.run() < 0 {
         return -4
       }
-      m.read_us = mg.xg_fread_us()
+      m.read_us = m.rd.us()
     }
     m.direct = false
   }
@@ -2358,10 +2451,10 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
         }
       }
       m.direct = false
-      if mg.xg_fread_run() < 0 {
+      if m.rd.run() < 0 {
         return -4
       }
-      m.read_us = mg.xg_fread_us()
+      m.read_us = m.rd.us()
       m.cut_reads = m.cut_reads + 1
     }
     from = cut_at
@@ -2462,10 +2555,10 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
       }
     }
     m.direct = false
-    if mg.xg_fread_run() < 0 {
+    if m.rd.run() < 0 {
       return -4
     }
-    m.read_us = mg.xg_fread_us()
+    m.read_us = m.rd.us()
     m.halts = m.halts + 1
     from = stop
     mid = true
@@ -2593,7 +2686,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_G5_HOT=DIR with XO_G5_HOTN=percent: the most picked experts of the profile XO_G5_PICKS come from a
   // second GGUF, DIR)
   let hot = if gdir == "" { "" } else { os.env.get("XO_G5_HOT") ?? "" }
-  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "", (os.env.get("XO_G5_MTP") ?? "") == "1", Int.parse(os.env.get("XO_G5_BATCH") ?? "") ?? 16)?
+  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "", (os.env.get("XO_G5_MTP") ?? "") == "1", Int.parse(os.env.get("XO_G5_BATCH") ?? "") ?? 16, (os.env.get("XO_G5_STDREAD") ?? "") == "1" && (os.env.get("XO_QWEN_SOFT") ?? "") != "1")?
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_G5_TRACE") ?? "") == "1" {
     m.trace_at = ids.len() - 1
@@ -2670,6 +2763,13 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
   }
   let prompt_ms = os.clock.since(tp).millis()
+  // (the prompt's GPU runs, time on the GPU and time in reads, so the times line can give the generation's own)
+  let p_runs = m.runs
+  let p_gpu = m.gpu_us
+  let p_read = m.read_us
+  let p_calls = m.rd.calls
+  let p_ranges = m.rd.ranges
+  let p_bytes = m.rd.nbytes
   var out: List[Int] = [tok]
   var pos = ids.len()
   let tg = os.clock.now()
@@ -2777,7 +2877,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     if m.cut {
       os.stdio.println("cuts: ${m.cuts} runs ended after a router, ${m.cut_reads} of them read experts in")
     }
-    os.stdio.println("times: ${m.runs} GPU runs, ${m.gpu_us / 1000} ms on the GPU (${m.gpu_us / m.runs} us a run), ${m.enc_us / 1000} ms encoding (${m.enc_us / m.runs} us a run), ${m.read_us / 1000} ms in ${m.halts} halts' reads; ${m.scouted} experts read on a scout's word")
+    os.stdio.println("times: ${m.runs} GPU runs, ${m.gpu_us / 1000} ms on the GPU (${m.gpu_us / m.runs} us a run), ${m.enc_us / 1000} ms encoding (${m.enc_us / m.runs} us a run), ${m.read_us / 1000} ms in ${m.halts} halts' reads; generation: ${m.runs - p_runs} runs at ${if m.runs > p_runs { (m.gpu_us - p_gpu) / (m.runs - p_runs) } else { 0 }} us a run on the GPU, ${(m.read_us - p_read) / 1000} ms in reads (${m.rd.calls - p_calls} batches, ${m.rd.ranges - p_ranges} ranges, ${(m.rd.nbytes - p_bytes) / 1048576} MB${if m.rd.std { ", std" } else { "" }}); ${m.scouted} experts read on a scout's word")
   }
   if (os.env.get("XO_Q35_TIMES") ?? "") == "1" && m.pooled {
     // the picks the pool's count of the run's most picked experts would have held (a fixed pool chosen with
