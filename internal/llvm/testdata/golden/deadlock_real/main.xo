@@ -10,3 +10,7 @@ fn main(os: Os) {
   }
   os.stdio.println("got ${results.recv() ?? 0}")
 }
+
+// The native runtime names where and the blocked tasks (task #842); the
+// wasm runtime prints the one line (compiler/wasm rt3.xo): want_wasm.txt.
+// Notes go here, below the code: want.txt names lines 8 and 9.
