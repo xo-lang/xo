@@ -163,6 +163,18 @@ struct G5 {
   agout: Int
   ao: Int
   ash: Int
+  // (the sparse attention's stages: q_a's and kv_a's outputs, the normed q_a, q, the attention's value, a
+  // position after another, and views of a position's)
+  qaball: Int
+  kvaball: Int
+  qresall: Int
+  qall: Int
+  attall: Int
+  aqab: Int
+  akvab: Int
+  aqres: Int
+  aq: Int
+  aatt: Int
   k_bflinp: Int
   k_qlinp: Int
   k_gqlinp: Int
@@ -1188,6 +1200,16 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     agout: mg.xg_alias(),
     ao: mg.xg_alias(),
     ash: mg.xg_alias(),
+    qaball: scratch(bq * qr)?,
+    kvaball: scratch(bq * kr)?,
+    qresall: scratch(bq * qr)?,
+    qall: scratch(bq * heads * qk)?,
+    attall: scratch(bq * heads * vd)?,
+    aqab: mg.xg_alias(),
+    akvab: mg.xg_alias(),
+    aqres: mg.xg_alias(),
+    aq: mg.xg_alias(),
+    aatt: mg.xg_alias(),
     k_bflinp: mk_kernel(src, "g5bflinp")?,
     k_qlinp: mk_kernel(src, "g5qlinp")?,
     k_gqlinp: mk_kernel(src, "g5gqlinp")?,
@@ -1681,6 +1703,66 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
       mg.xg_point_at(m.pq, m.pin, 0)
       mg.xg_point_at(m.pk, m.pin, pl * 4)
       mg.xg_point_at(m.pv, m.pin, 2 * pl * 4)
+    } else if !ly.linear && m.bfuse {
+      // (the sparse attention by stages: q_a and kv_a for the batch, a position's normed q_a, q_b for the batch,
+      // then a position's latent, indexer and attention in order, the output projection for the batch)
+      for p in 0..n {
+        mg.xg_point_at(m.axn, m.xnall, p * h * 4)
+        m.collapse_into(m.bxa[p], ly.afn, ly.ascale, ly.abase, ly.n1, m.axn, m.bpa[p], m.bca[p])
+      }
+      m.qlin_p(ly.qa, m.xnall, m.qaball, m.qr, h, n)
+      m.qlin_p(ly.kva, m.xnall, m.kvaball, m.kr, h, n)
+      for p in 0..n {
+        mg.xg_point_at(m.aqab, m.qaball, p * m.qr * 4)
+        mg.xg_point_at(m.aqres, m.qresall, p * m.qr * 4)
+        run(m.k_rms, [m.aqab, ly.qan, m.aqres], 1, [u(m.qr), fbits(m.eps), u(1)])
+      }
+      m.qlin_p(ly.qb, m.qresall, m.qall, m.heads * m.qk, m.qr, n)
+      for p in 0..n {
+        let pos = pos0 + p
+        mg.xg_point_at(m.axn, m.xnall, p * h * 4)
+        mg.xg_point_at(m.akvab, m.kvaball, p * m.kr * 4)
+        mg.xg_point_at(m.aqres, m.qresall, p * m.qr * 4)
+        mg.xg_point_at(m.aq, m.qall, p * m.heads * m.qk * 4)
+        mg.xg_point_at(m.aatt, m.attall, p * m.heads * m.vd * 4)
+        mg.xg_point_at(m.latpos, ly.lat, pos * m.kr * 4)
+        run(m.k_rms, [m.akvab, ly.kvan, m.latpos], 1, [u(m.kr), fbits(m.eps), u(1)])
+        let mp = [u(m.heads), u(m.qk), u(m.vd), u(m.kr)]
+        run(m.k_mlaq, [m.aq, ly.kvb, m.qe], m.heads * m.kr, mp)
+        m.bflin(ly.iwk, m.axn, m.ikraw, m.idim, h)
+        mg.xg_point_at(m.ikpos, ly.ikeys, pos * m.idim * 4)
+        mg.xg_point_at(m.igpos, ly.igates, pos * m.idim * 4)
+        run(m.k_ln, [m.ikraw, ly.iknw, ly.iknb, m.ikpos], 1, [u(m.idim), fbits(0.000001)])
+        m.bflin(ly.igate, m.axn, m.igpos, m.idim, h)
+        if (pos + 1) % 4 == 0 {
+          run_plain(m.k_pool, [ly.ikeys, ly.igates, ly.iape, ly.pkeys], m.idim, [u(m.idim), u(pos / 4)])
+        }
+        let pools = (pos + 1) / 4
+        let take = m.topk_pos / 4
+        var held = pos + 1
+        if pools <= take {
+          run_plain(m.k_seq, [m.sel], held, [u(0), u(0)])
+        } else {
+          m.bflin(ly.iwq, m.aqres, m.iq, m.iheads * m.idim, m.qr)
+          m.bflin(ly.iwp, m.axn, m.iw, m.iheads, h)
+          run(m.k_psc, [m.iq, ly.pkeys, m.iw, m.psc], pools, [u(m.iheads), u(m.idim), fbits(1.0 / (Float(m.idim).sqrt() * Float(m.iheads).sqrt()))])
+          run(m.k_prank, [m.psc, m.sel], pools, [u(pools), u(take)])
+          let tail = pos + 1 - pools * 4
+          if tail > 0 {
+            run_plain(m.k_seq, [m.sel], tail, [u(take * 4), u(pools * 4)])
+          }
+          held = take * 4 + tail
+        }
+        run(m.k_mlasc, [m.qe, ly.lat, m.sc, m.sel], m.heads * held, [u(held), u(m.kr), fbits(1.0 / Float(m.qk).sqrt()), u(m.max_pos)])
+        run(m.k_mlasm, [m.sc], m.heads, [u(held), u(m.max_pos)])
+        run(m.k_mlaatt, [m.sc, ly.lat, m.ol, m.sel], m.heads * m.kr, [u(held), u(m.kr), u(m.max_pos)])
+        run(m.k_mlav, [m.ol, ly.kvb, m.aatt], m.heads * m.vd, mp)
+      }
+      m.qlin_p(ly.o, m.attall, m.oall, h, m.heads * m.vd, n)
+      for p in 0..n {
+        mg.xg_point_at(m.ao, m.oall, p * h * 4)
+        run_plain(m.k_hcexp, [m.bxa[p], m.ao, m.bpa[p], m.bca[p], m.bxb[p], m.miss], 4 * h, [u(h)])
+      }
     } else {
     for p in 0..n {
       let pos = pos0 + p
