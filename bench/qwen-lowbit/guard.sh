@@ -78,6 +78,14 @@ guard_footprint() {
   awk '{ if (match($0, /peak footprint [0-9]+ MB/)) { split(substr($0, RSTART, RLENGTH), g_a, " "); g_v = g_a[3] } } END{if (g_v != "") printf "%.1f", g_v/1024}' "$1" 2>/dev/null
 }
 
+# The GPU buffers' resident share from a `vmmap --summary` text FILE: "PCT SWAPPED_KB" over its IOAccelerator
+# rows (size, resident, dirty, swapped are the first four sizes of a row); nothing when it has no such row.
+guard_gpu_share() {
+  awk 'function kb(v,  n) { n = v + 0; if (v ~ /G$/) return n * 1048576; if (v ~ /M$/) return n * 1024; if (v ~ /T$/) return n * 1073741824; return n }
+    /^IOAccelerator/ { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9.]+[KMGT]$/) { sz += kb($i); rs += kb($(i + 1)); sw += kb($(i + 3)); break } }
+    END { if (sz > 0) printf "%d %d", rs / sz * 100, sw }' "$1" 2>/dev/null
+}
+
 guard_run() {
   g_tag=$1; g_out=$2; g_secs=$3; shift 3
   if [ "$(guard_alive)" != 0 ]; then
@@ -88,10 +96,16 @@ guard_run() {
   perl -e 'exec @ARGV or die "exec: $!"' "$@" > "$g_out" 2>&1 &
   g_pid=$!
   trap 'kill -KILL $g_pid 2>/dev/null' EXIT
-  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0
+  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0; g_vm=""
   g_j0=$(guard_jobs)
   while kill -0 $g_pid 2>/dev/null; do
     perl -e 'select(undef,undef,undef,2)'
+    # (GUARD_VMMAP_AT: a pattern of the run's output, its "loaded" line; when it shows, one vmmap --summary of
+    # the run's own process is kept beside its output for the residency check below)
+    if [ -n "${GUARD_VMMAP_AT:-}" ] && [ -z "$g_vm" ] && grep -q "$GUARD_VMMAP_AT" "$g_out" 2>/dev/null; then
+      ${GUARD_VMMAP_CMD:-vmmap --summary} $g_pid > "$g_out.vmmap" 2>&1
+      g_vm=1
+    fi
     g_f=$(guard_free_gb)
     g_g=$(( $(guard_swap_mb) - g_s0 ))
     g_r=$(ps -o rss= -p $g_pid 2>/dev/null | awk '{print int($1)}')
@@ -130,13 +144,26 @@ guard_run() {
   # (no figure at all: the check cannot be made, and a row is not to pass for want of it. On 2026-11-26 the
   # Inkling engine printed its footprint in the middle of a line, the guard found none and three timing rows at
   # 94% went unmarked. GUARD_MIN_RSS_PCT=0 says the caller does not want the check.)
-  if [ -z "$g_fp" ] && [ -z "$g_why" ] && [ "${GUARD_MIN_RSS_PCT:-95}" != 0 ]; then
+  # (with GUARD_VMMAP_AT the test is the GPU buffers' own resident share, not ps's rss: the Inkling engine's rss
+  # is 0.8 GiB short of what it has resident, 94% of its footprint with every buffer resident and none swapped,
+  # vmmap 2026-11-26. A row counts when at least 95% of the IOAccelerator regions is resident and none of it is
+  # swapped; no sample, no row. The lead's rule of 2026-11-26; every other runtime keeps the rss test.)
+  if [ -n "${GUARD_VMMAP_AT:-}" ] && [ -z "$g_why" ]; then
+    g_sh=$(guard_gpu_share "$g_out.vmmap")
+    if [ -z "$g_sh" ]; then
+      g_void=", TIMING VOID: no vmmap sample of the GPU buffers"
+    elif [ "${g_sh% *}" -lt 95 ] || [ "${g_sh#* }" -gt 0 ]; then
+      g_void=", TIMING VOID: GPU buffers ${g_sh% *}% resident, ${g_sh#* } KB swapped"
+    fi
+    g_fp_keep=$g_fp; g_fp=""
+  elif [ -z "$g_fp" ] && [ -z "$g_why" ] && [ "${GUARD_MIN_RSS_PCT:-95}" != 0 ]; then
     g_void=", TIMING VOID: no footprint figure in the run's output (peak rss not checked)"
   fi
   if [ -n "$g_fp" ] && [ -z "$g_why" ]; then
     g_pct=$(awk -v k="$g_peak" -v f="$g_fp" 'BEGIN{if (f > 0) printf "%d", k / 1048576 / f * 100; else print 100}')
     [ "$g_pct" -lt "${GUARD_MIN_RSS_PCT:-95}" ] && g_void=", TIMING VOID: peak rss is $g_pct% of the footprint"
   fi
+  if [ -n "${GUARD_VMMAP_AT:-}" ]; then g_fp=$g_fp_keep; fi
   # (and a run beside other work is no timing either: with the CPU busy the host side between a token's GPU runs
   # slows, the GPU clocks down between them, and the same kernels took 1,020 to 1,500 us a run where 620 were
   # measured quiet. The test is the CPU of every OTHER process, summed (ps; not the run, this script or its
