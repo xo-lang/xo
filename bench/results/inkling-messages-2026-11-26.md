@@ -4,14 +4,16 @@ Question (owner, xw decision #444: Claude Code stays the harness): `examples/llm
 messages endpoint over the engines of `examples/llm/metal`. With Inkling 2 Mini behind it (`metal/inklm.xo`),
 does a tool-using conversation work, and what stands between that and a Claude Code session?
 
-Answer: the conversation works, and one thing stands in the way, which is not in the server. A request with a
+Answer: the conversation works, and the one thing that stood in the way was not in the server. A request with a
 tool gets a thinking block and a `tool_use` block; the tool's result gets a streamed answer that quotes it; the
 same request again is answered from a kept state in 1.1 s. Claude Code itself runs against the endpoint. But its
-first request is 15,614 tokens in Inkling's format, and the engine reads a prompt a token a batch (about 18 ms a
-token in the first runs, 20 ms on a 2,949 token prompt), so that first read is about 5 minutes. After it, a
+first request is 15,614 tokens in Inkling's format, and the engine read a prompt a token a batch (about 18 ms a
+token in the first runs, 20 ms on a 2,949 token prompt), so that first read was about 5 minutes. After it, a
 state kept at the request's `cache_control` mark answers: a second conversation on a marked 2,937 token system
-prompt took 1.6 s where the first took 61 s. Reading a prompt in batches of positions is the
-engine's next item (task #1012); until it lands, a session is correct and not usable.
+prompt took 1.6 s where the first took 61 s. Reading a prompt in batches of positions (task #1012) landed
+the same day, and with it a Claude Code session ran on the model: a file read, edited and type checked in five
+requests, the first reading 15,671 tokens in 3.4 minutes and the later ones taking 2.5 to 5.8 s each (the last
+section).
 
 ## The runs
 
@@ -70,12 +72,42 @@ So: 8,192 positions refuse the request and 16,384 leave 770 for the conversation
 of 32,768. And the mark is where a kept state pays: every conversation Claude Code starts shares those 15,171
 tokens, and a state kept there (`Engine.mark`, about 1.4 GB) is what a new conversation starts from.
 
+### A Claude Code session on the model (task #1013; server at b3399a7683, the engine's batched read at 03b30432d8)
+
+One `claude -p` task in a throwaway sandbox (the owner's decision #463), tools limited to Read, Edit and
+`xo check`: "main.xo does not pass the type check; read it, fix it with Edit, run xo check, say what you
+changed". The file called `os.stdio.prinln`. Before it, the same task against `proxy scenario` (four scripted
+replies, no model) showed that Claude Code takes the endpoint's tool loop: Read, Edit, Bash, a last line, the
+file fixed.
+
+On Inkling 2 Mini, one run: Claude Code ended with "Fixed: renamed `prinln` to `println` in main.xo:4;
+`xo check .` now passes with 0 errors.", the sandbox's main.xo was fixed, and `xo check` there gives 0 errors.
+Five requests, 224 s in all, peak footprint 20.4 GiB:
+
+| request | prompt tokens | read now | held | generated | the request's time |
+|---|---|---|---|---|---|
+| 1 | 15,671 | 15,671 (15,167 kept at the system prompt's mark) | 0 | 69 | 204.8 s, 202.6 s of it the read |
+| 2 | 15,885 | 145 | 15,740 | 57 | 4.4 s |
+| 3 | 16,061 | 119 | 15,942 | 113 | 5.8 s |
+| 4 | 16,273 | 102 | 16,171 | 59 | 5.8 s, 2.0 s of it a cut back to a kept state |
+| 5 | 16,389 | 57 | 16,332 | 42 | 2.5 s |
+
+- The first read is 12.9 ms a position. The engine's own row for its batched read is 6.9 ms a position on a
+  5,113 token prompt (task #1012): the difference at three times the length is measured here, its cause is
+  not (the share of the eight layer steps that attend over every held position grows with length: likely,
+  unverified).
+- Four of the five replies ended in a tool call and the fifth was the answer. Which tools were called is not
+  in this run's log (the server logged sizes; it logs the calls' names since); the task needs three.
+- Request 4's cut: the conversation Claude Code sent back differed from the tokens the model had generated
+  (a reply is written again from its blocks), so the server went back to a kept state and read from there.
+
+This is one task and one run: it shows that the path works end to end, and what a turn costs. It does not show
+how often Inkling 2 Mini gets such a task right (bench/xo-multistep, task #1010, is for that).
+
 ## Not shown
 
-- A Claude Code session on the model: the first read of 15,614 tokens was not run (about 5 minutes at these
-  runs' rate; task #1012 changes that figure first).
-- Generation speed at that context length: the eight layer steps that attend over everything score every held
-  position each token, and no run here is long enough to see it.
+- Generation speed by context length as a row of its own: the session's turns give whole request times at
+  16,000 positions, not tokens a second.
 - Whether Inkling 2 Mini uses Claude Code's tools well. One tool and one file say nothing about twelve tools
   and a real task.
 - The other formats (`stop_sequences` and streamed tool calls are for a format read while it is written,
@@ -85,6 +117,6 @@ tokens, and a state kept there (`Engine.mark`, about 1.4 GB) is what a new conve
 
 Run logs outside the repository (the lead's notes for task #1006): `l1006-serve1` and `l1006-serve2` (the first
 table; its figures are the second run's, request 3's 3.92 s the first's), `l1006-serve-marks` (the second table),
-`l1006-claude1` (the sizes). The server's own
+`l1006-claude1` (the sizes), `l1013-scenario1` and `l1013-session1` (the session). The server's own
 tests need no model: `examples/llm/chat/api_test.xo`, `llama_test.xo`, `serve_test.xo` and
 `examples/llm/metal/ink_test.xo`.

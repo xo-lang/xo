@@ -305,6 +305,19 @@ fn view_stop(g: Gen, v: InkReply) -> Str {
   if g.finish == "length" { "max_tokens" } else { "end_turn" }
 }
 
+// For the log line of a request: the names of the tools a reply calls
+// (names only, never their arguments), "" for none.
+fn calls_note(v: InkReply) -> Str {
+  if v.calls.is_empty() {
+    return ""
+  }
+  var names: List[Str] = []
+  for c in v.calls {
+    names.push(c.name)
+  }
+  ", calls ${names.join(" ")}"
+}
+
 // The stop_reason and stop_sequence members of a reply that hit the
 // stop sequence `hit` ("" for none).
 fn stop_members(g: Gen, v: InkReply, hit: Str) -> Str {
@@ -520,7 +533,7 @@ fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.writ
   // sequence; another format's stop sequences are not applied)
   let stops = if format_live(format) { ask.stops } else { [] }
   let so_far = Mutex.new("")
-  let g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
+  var g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
     if stops.is_empty() {
       return true
     }
@@ -533,6 +546,7 @@ fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.writ
     return (g, "")
   }
   let (v, hit) = view_cut(format_view(format, g.text, true), stops, true)
+  g.how = g.how + calls_note(v)
   (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},${stop_members(g, v, hit)},\"usage\":${gen_usage(g)}}")
 }
 
@@ -552,7 +566,7 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
   let gone = Mutex.new(false)
   let stops = if live { ask.stops } else { [] }
   let prompt = ask_prompt(b, ask)
-  let g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
+  var g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
     let events = st.with(fn(var pair) {
       var (s, raw) = pair
       var out: List[Str] = []
@@ -585,6 +599,7 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
     return g
   }
   let (v, hit) = view_cut(format_view(format, g.text, true), stops, true)
+  g.how = g.how + calls_note(v)
   let events = st.with(fn(var pair) {
     var (s, raw) = pair
     var out: List[Str] = []

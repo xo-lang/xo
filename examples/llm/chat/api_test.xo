@@ -160,6 +160,9 @@ test "a whole Inkling reply is thinking, text and a tool_use block" {
   expect(g.err) == ""
   let v = parsed(body)
   expect(str_field(v, "stop_reason")) == "tool_use"
+  // the log line names the tool called, and nothing of its arguments
+  expect(g.how.ends_with(", calls Read")) == true
+  expect(g.how.contains("b.txt")) == false
   expect(str_field(v, "model")) == "m"
   expect((v.get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"thinking\",\"thinking\":\"The file is needed <first>.\",\"signature\":\"\"},{\"type\":\"text\",\"text\":\"I'll read it.\"},{\"type\":\"tool_use\",\"id\":\"toolu_7_0\",\"name\":\"Read\",\"input\":{\"file_path\":\"/a/b.txt\",\"limit\":20}}]"
   // the prompt the backend was asked is the request in Inkling's format
