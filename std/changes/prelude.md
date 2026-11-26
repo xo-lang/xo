@@ -13,8 +13,8 @@ full, concurrently, with no copy through a `Bytes` in a real run on a native tar
 `start_ranges(reqs)` is the same not waited for: a `Reads` with `done()` (never blocks) and `join()`; it must be
 joined. `open_direct(fs, path)` opens a file whose reads bypass the OS file cache (macOS `F_NOCACHE`; an error
 on other systems for now), and `read_ranges` keeps such a file's reads page aligned, through an aligned buffer
-when a range is not, which is what keeps them out of the cache. Not yet in a test world: a file of a test's
-`MemFs` is an error from `read_ranges`, and `open_direct` is an error there.
+when a range is not, which is what keeps them out of the cache. Under `xo test` the three are the test file
+system's (a `MemFs` file is read and copied; task #980).
 
 ## 2026-11-26: feature: MutBytes, a writable window over memory a C library hands out
 

@@ -1119,6 +1119,51 @@ fn memfile_stat_in(var st: MemState, f: File) -> FileInfo ! FsErr {
   Ok(FileInfo{name: path.base(mf.full), path: rt.mem_file_path(f), is_dir: n.dir, size: n.data.len(), modified: n.modified, is_symlink: false})
 }
 
+/// open_direct on a test's fs (decision 0771, task #980): open. A MemFs
+/// has no file cache to bypass, and the reads are the same.
+fn memfs_open_direct(f: Fs, p: Str) -> File ! FsErr {
+  memfs_open(f, p)
+}
+
+/// read_ranges on a test's MemFs files: each range read with the file's
+/// own read_at and copied into its window, one request after another;
+/// the errors are the real call's.
+fn memfs_read_ranges(reqs: List[ReadReq]) -> () ! FsErr {
+  for i in 0..reqs.len() {
+    let f = reqs[i].file
+    let off = reqs[i].offset
+    let (a, n) = rt.mem_file_ranges_window(reqs, i)
+    if off < 0 {
+      return Err(FsErr.Io(path: rt.mem_file_path(f), msg: "read_ranges: request ${i}: negative offset"))
+    }
+    var done = 0
+    while done < n {
+      match memfile_read_at(f, off + done, n - done) {
+        Ok(Some(b)) => {
+          if b.len() == 0 {
+            return Err(FsErr.Io(path: rt.mem_file_path(f), msg: "read_ranges: request ${i}: no bytes read at offset ${off + done}"))
+          }
+          rt.mem_copy(a + done, raw.bytes_addr(b), b.len())
+          done += b.len()
+        }
+        Ok(None) => return Err(FsErr.Io(path: rt.mem_file_path(f), msg: "read_ranges: request ${i}: the file ends at offset ${off + done}, ${n - done} byte(s) short of the range"))
+        Err(e) => return Err(e)
+      }
+    }
+  }
+  Ok(())
+}
+
+/// start_ranges on a test's MemFs: the reads are made here (a test world
+/// has one thread of time), so the Reads is done at once and join gives
+/// their result.
+fn memfs_start_ranges(reqs: List[ReadReq]) -> Reads {
+  match memfs_read_ranges(reqs) {
+    Ok(_) => rt.mem_file_reads_of([])
+    Err(e) => rt.mem_file_reads_of([e])
+  }
+}
+
 fn memfile_read_at(f: File, offset: Int, max: Int) -> Bytes? ! FsErr {
   var st = memfs_load()
   let r = memfile_read_at_in(st, f, offset, max)

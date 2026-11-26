@@ -437,9 +437,10 @@ run on a native target nothing passes through a `Bytes`: the ranges are
 read straight into the windows by as many threads as the machine has
 processors (one a request at most), the caller's among them. In a
 recorded or replayed run and on wasm each range is read with
-`File.read_at`'s reads and copied. A file of a test's `MemFs` is not
-read yet: `read_ranges` answers with an error that says so. Two requests
-whose windows overlap give some mix of the two.
+`File.read_at`'s reads and copied, as is a file of a test's `MemFs`
+(under `xo test` these three functions are the test file system's, as
+an `Fs` method is). Two requests whose windows overlap give some mix of
+the two.
 
 `open_direct(fs, path)` is `fs.open` for a file whose reads should not
 fill the OS file cache: bytes the program keeps its own copy of. On
@@ -448,10 +449,11 @@ its reads page aligned, which is what makes that flag hold: a range
 whose offset, length and window address are all multiples of 16384 is
 read straight to its place, any other as the aligned span around it,
 8 MiB at a time, into an aligned buffer and copied. On another system
-`open_direct` is an error, never a cached read. In a test world it is
-an error too for now (a test's `MemFs` is not opened through it, and the
-real file system must not be); for a program's own `Fs` it is that
-value's `open`. It is a function because `Fs` is an interface.
+`open_direct` is an error, never a cached read. In a test world it
+opens the test's `MemFs` file as `fs.open` does (there is no cache to
+bypass, and the real file system is not reached); for a program's own
+`Fs` it is that value's `open`. It is a function because `Fs` is an
+interface.
 
 `start_ranges` is `read_ranges` not waited for. The `Reads` it returns
 can be kept in a struct; `done()` tells without blocking whether every

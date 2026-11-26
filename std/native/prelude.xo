@@ -4732,6 +4732,13 @@ fn reads_join(r: Reads) -> () ! FsErr {
   Err(FsErr.Io(path: path, msg: "read_ranges: request ${i}: the file ends at offset ${r.reqs[i].offset + at}, ${r.reqs[i].dst.n - at} byte(s) short of the range"))
 }
 
+/// For std/native/testing.xo's MemFs forms of read_ranges and
+/// start_ranges (rt.mem_file_ranges_window, rt.mem_file_reads_of; task #980): the parts of
+/// a window and a finished Reads, which only this module sees.
+fn llrt_mem_file_ranges_window(reqs: List[ReadReq], i: Int) -> (Int, Int) { (reqs[i].dst.p, reqs[i].dst.n) }
+
+fn llrt_mem_file_reads_of(err: List[FsErr]) -> Reads { Reads{b: 0, reqs: [], err: err} }
+
 /// One read of read_ranges (std/prelude.xo ReadReq, with this module's
 /// File and MutBytes).
 struct ReadReq {

@@ -1,6 +1,6 @@
 // read_ranges, start_ranges and open_direct in a test world (decision
-// 0771): what they answer on a test's MemFs today. cmd/xo's
-// TestReadRangesTestWorld runs lib_test.xo.
+// 0771): the helpers lib_test.xo calls on a test's MemFs. cmd/xo's
+// TestReadRangesTestWorld runs it.
 use c "winc.h" link "winc.c"
 
 pub fn fill(fs: Fs, path: Str) -> Str uses (fs.read, ffi) {

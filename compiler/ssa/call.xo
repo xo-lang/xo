@@ -153,6 +153,9 @@ fn (var b: Builder) call_expr(x: Expr) -> Int {
         }
       }
     }
+    if let Some(v) = b.mem_free_call(x, ci) {
+      return v
+    }
     if let Some(v) = b.mem_fs_call(x, ci) {
       return v
     }

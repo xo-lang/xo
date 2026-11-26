@@ -1,5 +1,18 @@
 # std/testing changes
 
+## 2026-11-26: fix: read_ranges, start_ranges and open_direct read a test's MemFs
+
+- Kind: fix (decision 0771 "Test worlds", task #980)
+- Commit: this push
+- Found by: cmd/xo TestReadRangesTestWorld, written for task #977: under `xo test` read_ranges answered "bad file descriptor" and open_direct opened the path on the real file system, then both an error naming the limit
+- Go reference: none
+- Test: cmd/xo TestReadRangesTestWorld (testdata/read_ranges_testworld)
+
+Under `xo test` a program's `fs` is a `MemFs`, which `Fs` and `File` methods reach; the prelude functions `read_ranges`,
+`start_ranges` and `open_direct` now reach it too. A range of a `MemFs` file is read into its window, a started
+read is done at once and its error comes at `join`, and `open_direct` opens the `MemFs` file (there is no cache to
+bypass; the real file system is not reached). With `xo test --real` they are the real ones.
+
 ## 2026-11-23: feature: testing.Gen and the hostile value lists
 
 - Kind: feature

@@ -167,7 +167,8 @@ program can implement (decision 0307): a new method would break those.
   at most 1 GiB a call. Nothing is copied. Elsewhere (a recorded or
   replayed run; wasm) each range is read with `File.read_at`'s pieces
   and copied, one request after another.
-- **A test world's MemFs is not supported yet.** Its files have no
+- **A test world's MemFs: supported since task #980 (below); at first
+  it was an error.** Its files have no
   descriptor, and their reads are std/testing's, which a test binary
   reaches because the compiler routes `Fs` and `File` *methods* there
   (compiler/ssa testmode.xo); a prelude function is not routed, and the
@@ -229,6 +230,33 @@ program can implement (decision 0307): a new method would break those.
 - **Not done:** the bar (Decision 6): the example still uses the shim;
   xo-ai swaps it and runs its guard and model rows. Linux, Windows and
   FreeBSD direct opens. `preadv` and io_uring.
+
+## Test worlds (2026-11-26, task #980)
+
+`xo test` gives a program a `MemFs`, and a test binary reaches it
+because the builders send `Fs` and `File` methods to std/native
+testing.xo (compiler/ssa testmode.xo mem_fs_call). `read_ranges`,
+`start_ranges` and `open_direct` are prelude functions, so they were not
+sent there, and their native bodies ran against a file with no
+descriptor (stages 2 and 3 made that an error naming the limit).
+
+- compiler/ssa testmode.xo `mem_free_call` sends a call of one of the
+  three, in a test binary, to testing.xo's `memfs_read_ranges`,
+  `memfs_start_ranges` and `memfs_open_direct` (and under `xo test
+  --real` through the real one, as for a method).
+- `memfs_read_ranges` reads each range with the MemFs file's own
+  `read_at` and copies it into the window; `memfs_start_ranges` makes
+  the reads at once (a test world has one thread of time) and returns a
+  `Reads` that is done, whose `join` gives their result;
+  `memfs_open_direct` is the MemFs's `open`.
+- testing.xo does not see a window's address or a `Reads`'s fields: the
+  native prelude hands them out through `rt.mem_file_ranges_window` and
+  `rt.mem_file_reads_of` (the `mem_file` names are the ones the builders
+  already send to the prelude's `llrt_` functions).
+- Test: cmd/xo TestReadRangesTestWorld (testdata/read_ranges_testworld):
+  a MemFs file read into a window over C memory, a started read past
+  the end whose error comes at the join, `open_direct` opening the MemFs
+  file, and a real file's path not found from the test world.
 
 ## Consequences
 

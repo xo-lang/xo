@@ -76,6 +76,8 @@ arm64 layout lowered by compiler/ssa itself (an intrinsic of the builder, no run
 arm64 mem_file lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 mem_file_id layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 mem_file_path layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+arm64 mem_file_ranges_window the native prelude's llrt_ function, which compiler/ssa call.xo sends every mem_file name to (read_ranges on a test's MemFs, task #980)
+arm64 mem_file_reads_of the native prelude's llrt_ function, which compiler/ssa call.xo sends every mem_file name to (read_ranges on a test's MemFs, task #980)
 arm64 mem_file_writes layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 arm64 mem_lock lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 arm64 mem_lock_id layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
@@ -189,6 +191,8 @@ llvm layout lowered by compiler/ssa itself (an intrinsic of the builder, no runt
 llvm mem_file lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 llvm mem_file_id layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm mem_file_path layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
+llvm mem_file_ranges_window the native prelude's llrt_ function, which compiler/ssa call.xo sends every mem_file name to (read_ranges on a test's MemFs, task #980)
+llvm mem_file_reads_of the native prelude's llrt_ function, which compiler/ssa call.xo sends every mem_file name to (read_ranges on a test's MemFs, task #980)
 llvm mem_file_writes layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
 llvm mem_lock lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 llvm mem_lock_id layer 0 only: called from the WASI and Go backend arms of std/native/llrt and the portable prelude, which fold away on the native backends
@@ -254,6 +258,8 @@ wasm layout lowered by compiler/ssa itself (an intrinsic of the builder, no runt
 wasm mem_file lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 wasm mem_file_id a native test's MemFs handle (std/native/testing.xo), not built for wasm
 wasm mem_file_path a native test's MemFs handle (std/native/testing.xo), not built for wasm
+wasm mem_file_ranges_window a native test's MemFs handle (std/native/testing.xo), not built for wasm
+wasm mem_file_reads_of a native test's MemFs handle (std/native/testing.xo), not built for wasm
 wasm mem_file_writes a native test's MemFs handle (std/native/testing.xo), not built for wasm
 wasm mem_lock lowered by compiler/ssa itself (an intrinsic of the builder, no runtime call)
 wasm mem_lock_id a native test's MemFs handle (std/native/testing.xo), not built for wasm

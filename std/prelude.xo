@@ -1723,8 +1723,8 @@ fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses 
 /// (decision 0771): for bytes the program keeps its own copy of, such as
 /// weights read into a buffer. macOS sets F_NOCACHE on the descriptor. A
 /// system without such a read is an error here, never a cached read. In
-/// a test world it is an error too for now (a test's MemFs is not opened
-/// through it); for a program's own Fs value it is that value's open. A
+/// a test world it opens the test's MemFs file as fs.open does; for a
+/// program's own Fs value it is that value's open. A
 /// function and not a method: Fs is an interface a program can implement.
 fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read
 /// One read of read_ranges: the dst.len() bytes of file at offset, into
@@ -1740,9 +1740,8 @@ struct ReadReq {
 /// the call returns. An error names the request by its index; the other
 /// requests may or may not have been read. Two requests whose windows
 /// overlap are the caller's mistake (the result is some mix of the two).
-/// Nothing is copied through a Bytes in a real run on a native target.
-/// A file of a test's MemFs is not read yet: an error that says so
-/// (decision 0771).
+/// Nothing is copied through a Bytes in a real run on a native target;
+/// a file of a test's MemFs is read and copied (decision 0771).
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read
 /// Reads that go on behind the program (start_ranges): a value to keep,
 /// in a struct if need be, ask with `done` and end with `join`. It must

@@ -472,6 +472,41 @@ fn (var b: Builder) test_cap_call(x: Expr, ci: check.CallInfo, key: Str) -> Int?
   None
 }
 
+/// read_ranges, start_ranges or open_direct in a test binary (decision
+/// 0771, task #980): prelude functions, not methods, so mem_fs_call does
+/// not see them, and their native bodies read the real file system. The
+/// function memfs_<name> of std/native/testing.xo instead, as for an Fs
+/// method (and the real one under `xo test --real`). None otherwise.
+fn (var b: Builder) mem_free_call(x: Expr, ci: check.CallInfo) -> Int? {
+  let fo = ci.fn_obj
+  let fm = b.obj_mod(fo)
+  if !b.tests || fm < 0 || b.c.objs[fo].recv >= 0 || !b.c.mods[fm].is_prelude {
+    return None
+  }
+  let name = b.obj_name(fo)
+  if !(name is "read_ranges" | "start_ranges" | "open_direct") {
+    return None
+  }
+  let nm = b.native_mod("std/testing")
+  if nm < 0 {
+    return None
+  }
+  let impl = b.member(nm, "memfs_${name}")
+  if impl < 0 || b.c.objs[impl].kind != check.ObjKind.Func || b.c.objs[impl].recv >= 0 {
+    return None
+  }
+  if b.real_tests {
+    let pm = b.native_mod("std/prelude")
+    if pm >= 0 {
+      let real = b.member(pm, name)
+      if real >= 0 && b.c.objs[real].kind == check.ObjKind.Func && b.c.objs[real].recv < 0 {
+        return Some(b.call_as_via(x, ci, impl, real))
+      }
+    }
+  }
+  Some(b.call_as(x, ci, impl))
+}
+
 /// A method of Fs or MemFs in a test binary (memFsCall): the function
 /// memfs_<name> of std/native/testing.xo; of File and FileLock, memfile_
 /// and memlock_<name> (a MemFs's handles); Fs.glob, the native prelude's

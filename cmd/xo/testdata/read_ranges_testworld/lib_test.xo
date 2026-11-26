@@ -1,22 +1,23 @@
-// A test's fs is a MemFs. Its files have no descriptor, and the native
-// prelude cannot call std/testing's reads, so these calls answer with an
-// error that says so; they must never reach the real file system or fail
-// as a bad descriptor (task #977: open_direct opened the real path, and
-// read_ranges answered "bad file descriptor", before this test).
+// A test's fs is a MemFs: read_ranges, start_ranges and open_direct go to
+// std/testing's forms there (task #980), as an Fs or File method does.
+// They must never reach the real file system or fail as a bad
+// descriptor: before task #977's fix open_direct opened the real path
+// and read_ranges answered "bad file descriptor".
 
-test "read_ranges on a MemFs file is an error that names the limit" {
+test "read_ranges reads a MemFs file into the window" {
   os.fs.write("f", b"\x01\x02\x03\x04\x05\x06\x07\x08") ?? e => fault("${e}")
-  expect(fill(os.fs, "f")) == "f: read_ranges: request 0: a file of a test's MemFs cannot be read into a window yet (decision 0771)"
+  // bytes 2..7 at window 1..6: 3 + 4 + 5 + 6 + 7
+  expect(fill(os.fs, "f")) == "read 25"
 }
 
-test "start_ranges on a MemFs file is done at once and gives the same error at join" {
+test "start_ranges on a MemFs file is done at once, and a range past the end is the join's error" {
   os.fs.write("g", b"\x09\x09\x09") ?? e => fault("${e}")
-  expect(started(os.fs, "g")) == "done: g: read_ranges: request 0: a file of a test's MemFs cannot be read into a window yet (decision 0771)"
+  expect(started(os.fs, "g")) == "done: g: read_ranges: request 0: the file ends at offset 3, 2 byte(s) short of the range"
 }
 
-test "open_direct in a test world is an error, not an open of the real file system" {
+test "open_direct in a test world opens the MemFs file, never a real one" {
   os.fs.write("h", b"\x01\x02\x03\x04\x05") ?? e => fault("${e}")
-  expect(direct(os.fs, "h")) == "h: open_direct: not available in a test world yet; use fs.open there (decision 0771)"
-  // a real file's path must not be found from a test world either
-  expect(direct(os.fs, "/etc/hosts")) == "/etc/hosts: open_direct: not available in a test world yet; use fs.open there (decision 0771)"
+  expect(direct(os.fs, "h")) == "opened"
+  // a real file's path is not found from a test world
+  expect(direct(os.fs, "/etc/hosts")) == "/etc/hosts: no such file or directory"
 }
