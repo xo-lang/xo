@@ -275,6 +275,45 @@ which runs on macOS and Linux and skips, with the system's message,
 where the directory's file system has no O_DIRECT. Windows and FreeBSD:
 still an error.
 
+## Speed against the shim (2026-11-26, task #982)
+
+xo-ai's first quiet comparison of its runs with the std reads against
+its C shim (10 alternating rows): tokens equal and the file cache flat
+on both, but 8.0% (Maya-XS) and 7.2% (MLX 4 bit) more time in reads.
+The cause was one thing: each call mapped its bounce buffers and
+unmapped them, and a new mapping's pages are zero-fill faults, so every
+page read through a bounce buffer cost a fault, on every call. On the
+same batches as the shim's own read routine (1,000 calls of 26 unaligned
+ranges of 1.6 MB from a direct file, 41.6 GB; `/usr/bin/time -l`) the
+std path took 2,519,477 page reclaims against 10,520, 42.2e9
+instructions against 21.0e9 and 8.22 s of system time against 5.14 to
+5.68 s.
+
+A finished batch now leaves its mapping in one of two static words
+(fsops.xo bounce_take, bounce_put; two for a start_ranges batch in
+flight beside read_ranges calls) and the next batch takes it. A kept
+mapping is as large as the widest batch that used it (processors x 8
+MiB at most, plus a page); only the pages its threads touched are
+resident. With it the same batches take 55,461 page reclaims and level
+system time (4.96 to 5.47 s against the shim's 5.28 to 6.15 s), and wall
+times that the shared machine cannot tell from the shim's (best of
+three: 3,399 ms against 3,385 ms; 3,000 calls of 5 ranges of 1.7 MB:
+2,541 ms against 2,556 ms).
+
+Not built: running the batch on macOS's dispatch queue instead of
+threads started each call. It removed the threads' instructions (12.3e9
+against 12.9e9 for the small batches) but measured no faster there and
+about 3% slower on the 26 range batches (best of three 3,491 ms), with
+more system time. The shim's own reads dispatched as read_ranges does
+(workers on one shared cursor) were level with the shim, so the cursor
+is not a cost.
+
+Test: cmd/xo TestReadRangesKeepsBounce (a child's page faults for 10
+and 210 calls of one unaligned 2,000,001 byte range: 123 a call before,
+under 8 after). The bar itself, xo-ai's paired rows in a quiet window,
+is run on this commit. Gotcha:
+fresh-mapping-per-call-faults-every-page.md.
+
 ## Consequences
 
 - The first std call that writes into memory Xo does not own. The

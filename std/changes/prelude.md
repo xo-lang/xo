@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-11-26: perf: read_ranges keeps its bounce mapping between calls
+
+- Kind: perf (decision 0771, task #982)
+- Commit: this push
+- Found by: xo-ai's paired runs against its C shim: 8.0% and 7.2% more time in reads with the std calls
+- Go reference: none
+- Test: cmd/xo TestReadRangesKeepsBounce (page faults of 200 more calls: 123 a call before, under 8 after)
+
+`read_ranges` and `start_ranges` on an unaligned range of a file from `open_direct` read through a page
+aligned bounce buffer. The buffers were mapped at each call and unmapped at its end, so every page read was
+a zero-fill page fault: 2,519,477 page reclaims for 41.6 GB read in 1,000 calls, against 10,520 for a C
+routine reusing its buffer. The mapping is now kept between calls (two are kept, one for a `start_ranges`
+batch in flight): 55,461 page reclaims for the same reads. A program holds up to two such mappings, each as
+large as its widest batch needed (8 MiB a thread); only touched pages are resident.
+
 ## 2026-11-26: feature: open_direct on Linux (O_DIRECT)
 
 - Kind: feature (decision 0771, task #977)

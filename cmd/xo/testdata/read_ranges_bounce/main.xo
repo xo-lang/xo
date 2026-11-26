@@ -1,0 +1,50 @@
+// read_ranges called many times on an unaligned range of a direct file
+// (task #982): cmd/xo's TestReadRangesKeepsBounce runs this with two call
+// counts and compares the page faults. args: the number of calls. It
+// prints "refused: ..." where the system or the directory's file system
+// has no direct open.
+use c "bnc.h" link "bnc.c"
+
+fn main(os: Os) {
+  let calls = Int.parse(os.env.args()[0]) ?? 1
+  var chunk = ByteBuffer.new()
+  for i in 0..13107 {
+    chunk.write(Bytes.from_list([UInt8(i % 251), UInt8((i * 7) % 253), 3, UInt8(i % 2), 9]))
+  }
+  let part = chunk.next(chunk.len())
+  var bb = ByteBuffer.new()
+  for _ in 0..48 {
+    bb.write(part)
+  }
+  let data = bb.next(bb.len())
+  let p = os.fs.create_temp(".", "bounce-") ?? e => {
+    os.stdio.println("temp: ${e.display()}")
+    return
+  }
+  os.fs.write(p, data) ?? _ => ()
+  match open_direct(os.fs, p) {
+    Err(e) => os.stdio.println("refused: ${e.display().replace(p, "P")}")
+    Ok(f) => {
+      let w = bnc.bnc_buf()
+      var bad = ""
+      for _ in 0..calls {
+        // an odd offset and length to an odd address: the bounced path
+        match read_ranges([ReadReq{file: f, offset: 12345, dst: w.slice(7, 2000001)}]) {
+          Ok(_) => {}
+          Err(e) => bad = e.display().replace(p, "P")
+        }
+      }
+      var want = 0
+      for x in data[12345..2012346] {
+        want += Int(x)
+      }
+      if bad.is_empty() {
+        os.stdio.println("calls ${calls} sum ${bnc.bnc_sum(7, 2000001)} want ${want}")
+      } else {
+        os.stdio.println("read: ${bad}")
+      }
+      f.close() ?? _ => ()
+    }
+  }
+  os.fs.remove(p) ?? _ => ()
+}

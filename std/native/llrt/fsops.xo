@@ -152,6 +152,55 @@ const R_PAGE = 16384
 /// as the page aligned span around it, this much at a time, and copied.
 const R_CHUNK = 8388608
 
+/// The kept bounce mappings (rt.xo's static words 137 and 138; task
+/// #982): a finished batch leaves its mapping here and the next batch
+/// takes it, so a program making thousands of small batches does not map,
+/// fault in and unmap its bounce pages every call (one fault a page read
+/// was the whole of read_ranges' loss against a C shim that reused its
+/// malloc'd buffer: 2,519,477 page reclaims against 10,520 for 41.6 GB
+/// read). Two, for a start_ranges batch in flight beside read_ranges
+/// calls. A kept mapping's first page holds its size; the buffers follow.
+const W_BOUNCE0 = 137
+const W_BOUNCE1 = 138
+
+/// The address of kept mapping word k (0 or 1).
+fn bounce_word(k: Int) -> Int {
+  if k == 0 {
+    return rt.static_word(W_BOUNCE0)
+  }
+  rt.static_word(W_BOUNCE1)
+}
+
+/// A kept mapping of at least size bytes taken out of its word, 0 when
+/// there is none. One that is too small is given back to the system: the
+/// larger one made next takes its place.
+fn bounce_take(size: Int) -> Int {
+  for k in 0..2 {
+    let w = bounce_word(k)
+    let m = rt.slot_load[Int](w, 0, ACQUIRE)
+    if m == 0 || !rt.slot_cas(w, 0, m, 0, ACQ_REL) {
+      continue
+    }
+    if rt.mem_load(m, 0, 8) >= size {
+      return m
+    }
+    heapos.unmap(m, rt.mem_load(m, 0, 8))
+  }
+  0
+}
+
+/// Mapping m (its size in its first word) kept for the next batch, or
+/// given back when both words hold one.
+fn bounce_put(m: Int) {
+  for k in 0..2 {
+    let w = bounce_word(k)
+    if rt.slot_cas(w, 0, 0, m, ACQ_REL) {
+      return
+    }
+  }
+  heapos.unmap(m, rt.mem_load(m, 0, 8))
+}
+
 /// open_direct's part after the open: the descriptor of f set to bypass
 /// the file cache. 0, or the status recorded for path x. macOS sets
 /// F_NOCACHE and Linux O_DIRECT; elsewhere the status is that of
@@ -201,8 +250,9 @@ fn ranges_aligned(a: Int, n: Int, off: Int) -> Bool {
 }
 
 /// Before batch b's threads start: when a request of a direct file is
-/// not page aligned, one bounce buffer a thread is mapped (pages are
-/// touched only by the threads that meet such a request).
+/// not page aligned, the batch gets one bounce buffer a thread: a kept
+/// mapping (bounce_take) or a new one (pages are touched only by the
+/// threads that meet such a request).
 pub fn ranges_bounce(b: Int, threads: Int) {
   let count = rt.mem_load(b, R_COUNT, 8)
   var need = false
@@ -215,13 +265,17 @@ pub fn ranges_bounce(b: Int, threads: Int) {
   if !need || threads < 1 {
     return
   }
-  let size = threads * R_CHUNK
-  let m = heapos.map(size)
+  let size = R_PAGE + threads * R_CHUNK
+  var m = bounce_take(size)
   if m == 0 {
-    return
+    m = heapos.map(size)
+    if m == 0 {
+      return
+    }
+    rt.mem_store(m, 0, size, 8)
   }
-  rt.mem_store(b, R_BSIZE, size, 8)
-  rt.mem_store(b, R_BOUNCE, m, 8)
+  rt.mem_store(b, R_BSIZE, rt.mem_load(m, 0, 8) - R_PAGE, 8)
+  rt.mem_store(b, R_BOUNCE, m.wrapping_add(R_PAGE), 8)
 }
 
 /// A thread's bounce buffer of batch b: the next one of the mapping, 0
@@ -357,7 +411,7 @@ pub fn ranges_end(b: Int) -> (Int, Int, Int) {
   let r = (rt.mem_load(b, R_BAD, 8), rt.mem_load(b, R_ERR, 8), rt.mem_load(b, R_AT, 8))
   let m = rt.mem_load(b, R_BOUNCE, 8)
   if m != 0 {
-    heapos.unmap(m, rt.mem_load(b, R_BSIZE, 8))
+    bounce_put(m.wrapping_sub(R_PAGE))
   }
   heapblk.release(b)
   r
