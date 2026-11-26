@@ -9,6 +9,7 @@
 //       on the kernels of llama.xo (DIR: config.json, tokenizer.json,
 //       model.safetensors)
 use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
 use std/safetensors
 use example.com/llm/chat
 
@@ -510,6 +511,38 @@ fn text_form(os: Os, args: List[Str]) -> () ! Str {
   let cmd = args[0]
   let dir = args.get(1) ?? "."
   let tk = chat.load_tokenizer(os.fs, dir)?
+  if cmd == "inkmsgs" {
+    // inkmsgs DIR FILE [EFFORT]: the ids of a conversation, FILE a JSON object {"messages": [...], "tools":
+    // [...]} in OpenAI's shapes, rendered by Inkling's chat format with the next reply to come (task #1010)
+    let raw = os.fs.read_text(args.get(2) ?? "") ?? e => return Err("${e}")
+    let v = json.parse_value(raw) ?? e => return Err("${args.get(2) ?? ""}: ${e}")
+    let msgs = match v.get("messages") {
+      Some(json.Value.List(items)) => items
+      _ => return Err("no messages")
+    }
+    let tools = match v.get("tools") {
+      Some(json.Value.List(items)) => items
+      _ => []
+    }
+    var parts: List[Str] = []
+    for id in tk.encode(chat.ink_prompt(msgs, tools, args.get(3) ?? "")) {
+      parts.push("${id}")
+    }
+    os.stdio.println(parts.join(","))
+    return Ok(())
+  }
+  if cmd == "inkreply" {
+    // inkreply DIR IDS: a generated reply's ids as one JSON object {"text", "thinking", "tool", "args"}
+    var rids: List[Int] = []
+    for part in (args.get(2) ?? "").split(",") {
+      let x = Int.parse(part.trim()) ?? -1
+      if x >= 0 {
+        rids.push(x)
+      }
+    }
+    os.stdio.println(chat.ink_reply_json(tk.decode(rids)))
+    return Ok(())
+  }
   if cmd == "detok" {
     var ids: List[Int] = []
     for part in (args.get(2) ?? "").split(",") {
@@ -718,7 +751,7 @@ fn main(os: Os) {
     }
     return
   }
-  if (args.get(0) ?? "") is "glmids" | "dsids" | "inkids" | "glm5chat" | "ds41chat" | "detok" {
+  if (args.get(0) ?? "") is "glmids" | "dsids" | "inkids" | "inkmsgs" | "inkreply" | "glm5chat" | "ds41chat" | "detok" {
     // The text forms (task #989; the ids forms below are unchanged):
     //   glmids DIR TEXT [EFFORT], dsids DIR TEXT, inkids DIR TEXT [EFFORT]:
     //     the prompt ids of TEXT as one user turn in the model's chat

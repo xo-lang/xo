@@ -292,6 +292,10 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   exact only through a kept state or a snapshot: the short convolutions' states and the rings of the windowed
   steps are overwritten as tokens come. `XO_INK_KEEP=1` checks it on a prompt.
 
+For a harness (task #1010): `metal inkmsgs DIR FILE [EFFORT]` prints the ids of a conversation (FILE: a JSON
+object with `messages` and `tools` in OpenAI's shapes, rendered by `chat.ink_prompt`), and `metal inkreply DIR
+IDS` prints a generated reply as one JSON object (`text`, `thinking`, `tool`, `args`: `chat.ink_reply_json`).
+
 Kernels: `metal/kernels/ink.metal`; tests of the number formats, the convolution and the snapshot formats: `metal/ink_test.xo`.
 
 ## Prompts from text (GLM-5.3, DeepSeek-V4.1)

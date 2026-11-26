@@ -329,6 +329,21 @@ fn ink_view(raw: Str, whole: Bool) -> InkReply {
   InkReply{text: text.freeze(), thinking: thinking.freeze(), calls: calls}
 }
 
+// A reply as one JSON object, for a harness outside this package (task #1010): {"text", "thinking", "tool",
+// "args"}: the first tool call's name and arguments, or "tool": null and no arguments when the reply calls none.
+pub fn ink_reply_json(raw: Str) -> Str {
+  let r = ink_reply(raw)
+  var fields: List[(Str, json.Value)] = [("text", json.Value.Str(s: r.text)), ("thinking", json.Value.Str(s: r.thinking))]
+  if r.calls.len() > 0 {
+    fields.push(("tool", json.Value.Str(s: r.calls[0].name)))
+    fields.push(("args", r.calls[0].args))
+  } else {
+    fields.push(("tool", json.Value.Null))
+    fields.push(("args", json.Value.Object(fields: [])))
+  }
+  ink_json(json.Value.Object(fields: fields), false)
+}
+
 // The prompt of one user turn: what the metal example's `inkids` prints
 // the ids of.
 pub fn ink_user_prompt(text: Str, effort: Str) -> Str {
