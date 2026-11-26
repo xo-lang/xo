@@ -178,6 +178,14 @@ struct Q35 {
   batch_skip: Bool
   bskipped: Int
   bread: Int
+  // a prompt batch's time by part, for the server's log (task #955)
+  b_gpu_us: Int
+  b_runs: Int
+  // (XO_Q35_BPROF=1, a probe: a GPU run a part of a layer's batch, the GPU's
+  // microseconds by part: attention or delta net, shared expert and router,
+  // the experts' unpacking, their products)
+  bprof: Bool
+  bpart: List[Int]
   // (skipping: a lacked pick alone over this share of the weight is waited for; 1.0 for none)
   heavy: Float
   k_softskip: Int
@@ -560,6 +568,10 @@ fn load_q35(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, marks: Bool) -> Q35 ! 
     batch_skip: false,
     bskipped: 0,
     bread: 0,
+    b_gpu_us: 0,
+    b_runs: 0,
+    bprof: false,
+    bpart: [0, 0, 0, 0],
     heavy: 1.0,
     k_softskip: mk_kernel(src, "q35softskip")?,
     direct: false,
@@ -1315,6 +1327,20 @@ fn (m: Q35) dense(b: Q35B, w: QP, xhalf: Int, out: Int, rows: Int, k: Int, n: In
   let _r = mg.xg_add(b.k_mm, view_of([xhalf, b.wb, out]), (rows / 128) * 128, (n + 63) / 64, 128, view_of([u(n), u(rows), u(k), u(0), u(0), u(0)]))
 }
 
+// (the probe's cut: the run so far ends and its GPU time goes to part i)
+fn (var m: Q35) bcut(i: Int) -> Bool {
+  if !m.bprof {
+    return true
+  }
+  if mg.xg_commit() < 0 {
+    return false
+  }
+  m.bpart[i] = m.bpart[i] + mg.xg_last_gpu_us()
+  m.b_gpu_us = m.b_gpu_us + mg.xg_last_gpu_us()
+  mg.xg_begin()
+  true
+}
+
 // The ids at positions pos0 on, all at once (pieces of the batch's
 // capacity): the most likely token after the last, or -1.
 fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
@@ -1389,6 +1415,9 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
       }
       run_plain(m.k_add, [b.bx, b.bo, b.bh, m.miss], h * n, none)
       run(b.k_rmsb, [b.bh, ly.n2, b.bhn, m.miss], n, [u(h), eps])
+      if !m.bcut(0) {
+        return -1
+      }
       run_plain(b.k_toh, [b.bhn, b.xh], n * h / 4, none)
       // the shared expert (it reads what the experts' scatter writes over)
       m.dense(b, ly.sgp, b.xh, b.sgg, m.sinter, h, n)
@@ -1401,10 +1430,24 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
       run_plain(b.k_rankb, [b.brsc, b.bsel, b.bselw], m.experts * n, [u(m.experts), u(m.top_k)])
       run(b.k_softb, [b.bselw], n, [u(m.top_k)])
       let np = n * m.top_k
+      if !m.bcut(1) {
+        return -1
+      }
+      // (with a pool the picks are read here: the experts a position
+      // picked with a weight, the only ones unpacked and multiplied below.
+      // A run over every expert of the layer cost 1.2 s of a 14 token
+      // batch on the 397B, most of it threads that found nothing to do,
+      // q955b)
+      var used: List[Bool] = []
       if m.pooled {
+        for _e in 0..m.experts {
+          used.push(false)
+        }
         if mg.xg_commit() < 0 {
           return -1
         }
+        m.b_gpu_us = m.b_gpu_us + mg.xg_last_gpu_us()
+        m.b_runs = m.b_runs + 1
         // (a layer's picks are the ones that may not be put out: the
         // batch's other layers' may)
         m.tick = m.tick + 1
@@ -1433,12 +1476,16 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
             } else {
               m.xuse[place] = m.tick
             }
+            if w != 0.0 {
+              used[Int(pv[k])] = true
+            }
             wb.write_le(Int(Float32(w).to_bits()), 4)
           }
           mg.xg_write_at(b.bselw, 0, wb.freeze())
         } else {
           for k in 0..np {
             m.xuse[li * m.experts + Int(pv[k])] = m.tick
+            used[Int(pv[k])] = true
           }
           for k in 0..np {
             if m.expert(li, Int(pv[k])) < 0 {
@@ -1464,7 +1511,19 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
       let dq3 = [u(m.inter), u(h), u(li * m.experts), u(if m.pooled { m.per } else { 0 }), u(if m.pooled { m.xbytes / 4 } else { 0 }), u(m.experts)]
       var e0 = 0
       while e0 < m.experts {
-        let ge = if m.experts - e0 < b.xgrp { m.experts - e0 } else { b.xgrp }
+        if used.len() > 0 && !used[e0] {
+          e0 = e0 + 1
+          continue
+        }
+        var ge = if m.experts - e0 < b.xgrp { m.experts - e0 } else { b.xgrp }
+        if used.len() > 0 {
+          // (a run of picked experts, at most a group)
+          var r = 1
+          while r < ge && used[e0 + r] {
+            r = r + 1
+          }
+          ge = r
+        }
         let pe = [u(m.experts), u(2 * ih)]
         run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * 2 * (ih / 8), dq3 + [u(e0), u(0), u(2), u(0), u(0)])
         let _g = mg.xg_add(b.k_xmm, view_of([b.xg, b.xw, b.xgt, b.xtabl]), (m.inter / 128) * 128, ge * tp, 128, view_of([u(h), u(m.inter)] + pe + [u(0), u(tp), u(e0)]))
@@ -1474,13 +1533,27 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
       run_plain(b.k_xact, [b.xgt, b.xup, b.bff], np * m.inter, none)
       e0 = 0
       while e0 < m.experts {
-        let ge = if m.experts - e0 < 2 * b.xgrp { m.experts - e0 } else { 2 * b.xgrp }
+        if used.len() > 0 && !used[e0] {
+          e0 = e0 + 1
+          continue
+        }
+        var ge = if m.experts - e0 < 2 * b.xgrp { m.experts - e0 } else { 2 * b.xgrp }
+        if used.len() > 0 {
+          var r = 1
+          while r < ge && used[e0 + r] {
+            r = r + 1
+          }
+          ge = r
+        }
         let pe = [u(m.experts), u(ih)]
         run_plain(b.k_xdeq, xb + [m.tab, b.xtabl, b.xw], ge * (ih / 8), dq3 + [u(e0), u(2), u(1), u(0), u(0)])
         let _d = mg.xg_add(b.k_xmm, view_of([b.bff, b.xw, b.xdd, b.xtabl]), (h / 128) * 128, ge * tp, 128, view_of([u(m.inter), u(h)] + pe + [u(0), u(tp), u(e0)]))
         e0 = e0 + ge
       }
       run_plain(b.k_xscatter, [b.xdd, b.xplc, b.bselw, b.bh, b.bx], n * h, [u(h), u(m.top_k)])
+      if !m.bcut(3) {
+        return -1
+      }
       run_plain(b.k_shaddb, [b.sdd, b.sg1, b.bx], n * h, [u(h)])
     }
     at0 = at0 + n
@@ -1492,6 +1565,8 @@ fn (var m: Q35) run_many(ids: List[Int], pos0: Int, chunk: Int) -> Int {
     if mg.xg_commit() < 0 {
       return -1
     }
+    m.b_gpu_us = m.b_gpu_us + mg.xg_last_gpu_us()
+    m.b_runs = m.b_runs + 1
   }
   m.pick()
 }

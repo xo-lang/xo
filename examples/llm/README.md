@@ -97,5 +97,7 @@ model (q35lm.xo).
 - `XO_Q35_LFU=0`: the pool gives up the least recently picked expert, not
   the least often picked. `XO_Q35_MARGIN=1`: each pick's margin.
 - `XO_Q35_FUSE=0`: the step a kernel a product (the fused kernels' check).
+- `XO_Q35_TIMES=1`: a run's GPU and encoding time; in the server, each
+  prompt batch's GPU time, reads, experts read and picks skipped.
 
 Measurements: `bench/results/qwen35-moe-2026-11-25.md`.

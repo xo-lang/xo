@@ -25,6 +25,8 @@ struct Q35Lm {
   soft: Bool
   chunk: Int
   name: Str
+  // XO_Q35_TIMES=1: a prompt batch's time by part in the log
+  times: Bool
 }
 
 fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
@@ -32,6 +34,7 @@ fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
   let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
   var m = load_q35(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, true)?
   m.soft_env(os)
+  m.bprof = (os.env.get("XO_Q35_BPROF") ?? "") == "1"
   m.fuse = (os.env.get("XO_Q35_FUSE") ?? "") != "0"
   let c0 = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
   let chunk = if c0 < 64 { 64 } else { (c0 / 64) * 64 }
@@ -43,7 +46,7 @@ fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
   let cap = m.max_pos
   let soft = m.pooled && os.env.get("XO_QWEN_SOFT").is_some()
   let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
-  Ok(Q35Lm{cell: Mutex.new(Q35Run{m: m, held: [], taken: false}), eos: [248046, 248044], cap: cap, soft: soft, chunk: chunk, name: name})
+  Ok(Q35Lm{cell: Mutex.new(Q35Run{m: m, held: [], taken: false}), eos: [248046, 248044], cap: cap, soft: soft, chunk: chunk, name: name, times: (os.env.get("XO_Q35_TIMES") ?? "") == "1"})
 }
 
 fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
@@ -76,7 +79,15 @@ fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
       // last tokens go a token at a time)
       let back = if ids.len() > Q35_BACK { Q35_BACK } else { 0 }
       let first = ids.len() - back
+      let g0 = r.m.b_gpu_us
+      let r0 = r.m.b_runs
+      let f0 = mg.xg_fread_us()
+      let e0 = r.m.bread
+      let s0 = r.m.bskipped
       t = r.m.run_many(ids[0..first], start, n.chunk)
+      if n.times {
+        mg.xg_note("prompt batch: ${first} tokens, the GPU ${(r.m.b_gpu_us - g0) / 1000} ms in ${r.m.b_runs - r0} runs, reads ${(mg.xg_fread_us() - f0) / 1000} ms (${r.m.bread - e0} experts read, ${r.m.bskipped - s0} picks skipped)${if r.m.bprof { "; the GPU by part so far (attention or delta net, shared expert and router, -, experts): ${r.m.bpart}" } else { "" }}")
+      }
       if t >= 0 {
         r.m.save_mark(start + first)
         r.m.soft = n.soft
