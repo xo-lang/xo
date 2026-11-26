@@ -1995,3 +1995,40 @@ kernel void qwxdeqk(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
   o[0] = packed_half4(half4(v0 * sc - mn));
   o[1] = packed_half4(half4(v1 * sc - mn));
 }
+
+// Soft picks that skip (task #948, qwen35.metal's q35softskip for this
+// engine's kernels): wt holds the true picks' scores (qwrank with soft
+// 0) and has[j] whether the pool holds pick j. The softmax over the
+// picks; the weight of those the pool lacks goes to shr[layer]. The
+// step halts at this layer when that share is over p[1], when one
+// lacked pick alone is over p[4] (the heavy band: qwen.xo reads it in
+// and runs on), or when the pool holds none of the picks. Else a lacked
+// pick gets weight 0 and the index of a pick the pool holds, so that
+// the experts' kernels read only experts that are there; the others
+// keep their weights. p: K, the share, the layer, the picks' place in
+// idx, the heavy share
+kernel void qwsoftskip(device float *wt [[buffer(0)]], device uint *halt [[buffer(1)]],
+                       device const uint *has [[buffer(2)]], device float *shr [[buffer(3)]],
+                       device uint *idx [[buffer(4)]],
+                       constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0) return;
+  bool in = t.x < p[0];
+  float v = in ? wt[t.x] : -INFINITY;
+  float m = simd_max(v);
+  float ex = in ? exp(v - m) : 0.0f;
+  float sum = simd_sum(ex);
+  bool held = in && has[t.x] != 0;
+  float lack = simd_sum((in && !held) ? ex : 0.0f) / sum;
+  float big = simd_max((in && !held) ? ex : 0.0f) / sum;
+  uint first = simd_min(held ? t.x : 99u);
+  if (t.x == 0) shr[p[2]] = lack;
+  if (lack > as_type<float>(p[1]) || big > as_type<float>(p[4]) || first == 99u) {
+    if (t.x == 0) halt[0] = p[2] + 1;
+    return;
+  }
+  uint stand = idx[p[3] + first];
+  if (in) {
+    wt[t.x] = held ? ex / sum : 0.0f;
+    if (!held) idx[p[3] + t.x] = stand;
+  }
+}

@@ -78,3 +78,30 @@ HOBBIT (arXiv 2411.01433: low precision versions of less important experts on a 
 EdgeMoE (2308.14352), MC-MoE (2410.06270), MoQE (2310.02410: expert weights bear 3 bits, 2 bits wanted training), and
 flash-moe (github.com/Anemll/flash-moe: Unsloth's 3 bit GGUF experts beside MLX 4 bit dense weights for
 Qwen3.5-397B-A17B; its README gives perplexity 3.64 at 4 bits, 3.81 with those, 5.71 at plain 2 bits).
+
+## Skipping a lacked pick, the 235B (task #948)
+
+On Qwen3.5-397B-A17B, skipping a pick the pool lacks and waiting only for one that alone carries over 0.2 of its
+layer's weight doubled the rate at the same perplexity (task #935, qwen35-moe-2026-11-25.md). The same rule in
+qwen.xo (`XO_QWEN_MISS=skip`, `XO_QWEN_HEAVY`; kernel qwsoftskip: a lacked pick gets weight 0 and the index of a
+pick the pool holds, so the experts' kernels are as they were), on the 235B with the UD-Q2_K_XL experts, a 44 GB
+pool, 1,000 forced tokens of three texts (spec/core.md; knowledgebase/infrastructure/toolchain.md; std/json.xo),
+perplexity and tokens a second (q285, every run through bench/qwen-lowbit/guard.sh):
+
+| | spec | prose | code |
+|---|---|---|---|
+| exact picks | 11.892 (16.0) | 11.231 (15.6) | 7.451 (16.0) |
+| the next best held expert, a layer may lack 0.3 (the soft picks before) | 11.938 (29.9) | 11.294 (30.5) | 7.394 (29.3) |
+| skipped; a lacked pick alone over 0.2 waited for | 11.934 (27.7) | 11.335 (28.2) | 7.362 (27.5) |
+| skipped; over 0.3 | 12.088 (31.8) | 11.148 (32.1) | 7.466 (31.6) |
+
+No gain here: at 0.2 the rule is 7% slower than the soft picks before it at the same perplexity, at 0.3 6% faster
+with perplexity 1.3% worse on one text and 1.3% better on another (one document each: not a finding). The 235B
+with these experts reads 28 to 31 experts a token whatever the rule (the pool holds two thirds of the model), and
+a token's time is the GPU's; on the 397B the pool held 21% and a token's time was its reads. qwen.xo's default
+stays the next best held expert; the skip is a setting.
+
+Every run: free memory never under 20 GB, swap growth 0, the process's rss 40.3 to 40.7 GiB. (A first attempt at a
+48 GB pool left 16 GB free on the first text and ended in the Mac's kernel panic of 2026-11-25, when the run
+script's watchdog stopped /usr/bin/time and not the model: knowledgebase/gotchas/watchdog-kills-time-not-model.md.
+Only this table's runs are reported.)

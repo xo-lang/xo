@@ -25,6 +25,7 @@ struct QwKernels {
   add: Int
   rank: Int
   soft: Int
+  softskip: Int
   xmlp: Int
   linb: Int
   deq: Int
@@ -279,6 +280,11 @@ struct Qw {
   // over it the batch halts and the layer's picks are read in at once
   // (`direct` while they are). wsc, whas, shr: qwrank's and qwsoft's.
   soft_max: Float
+  // soft picks that skip (task #948): a pick the pool lacks gets weight
+  // 0, and one that alone carries over `heavy` of its layer's weight is
+  // waited for (XO_QWEN_MISS=skip, XO_QWEN_HEAVY)
+  miss_skip: Bool
+  heavy: Float
   // run_many's buffers: `chunk` positions of each of the step's
   chunk: Int
   bx: Int
@@ -549,6 +555,7 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     add: mk_kernel(src, "qwadd")?,
     rank: mk_kernel(src, "qwrank")?,
     soft: mk_kernel(src, "qwsoft")?,
+    softskip: mk_kernel(src, "qwsoftskip")?,
     xmlp: mk_kernel(src, "qwxmlp8")?,
     linb: mk_kernel(src, "qwlinb")?,
     deq: mk_kernel(src, "deq")?,
@@ -873,6 +880,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     soft_wait: false,
     busy: 0,
     soft_max: 1.0,
+    miss_skip: false,
+    heavy: 0.2,
     chunk: qc,
     bx: scratch(bc0 * h)?,
     bxn: scratch(bc0 * h)?,
@@ -1932,8 +1941,11 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
         }
       }
       if !(mid == 1 && li == from) {
-        run(ks.rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, soft, u(li * m.experts)])
-        if m.soft {
+        let skip = m.soft && m.miss_skip
+        run(ks.rank, [m.rsc, m.sel_i, m.sel_w, m.miss, m.tab, m.want, m.wsc, m.whas], m.experts, [u(m.experts), u(m.top_k), at, if skip { u(0) } else { soft }, u(li * m.experts)])
+        if skip {
+          run(ks.softskip, [m.sel_w, m.miss, m.whas, m.shr, m.sel_i], 1, [u(m.top_k), fbits(m.soft_max), u(li), at, fbits(m.heavy)])
+        } else if m.soft {
           run(ks.soft, [m.sel_w, m.miss, m.wsc, m.whas, m.shr], 1, [u(m.top_k), soft, fbits(m.soft_max), u(li)])
         }
       }
@@ -2026,7 +2038,7 @@ fn (var m: Qw) run(id: Int, pos: Int) -> Int {
       for j in 0..m.top_k {
         let place = stop * m.experts + Int(wv[stop * m.top_k + j])
         let lacks = m.xslot[place] < 0 || m.xfly[place] == 1
-        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k) {
+        if lacks && (lack > m.soft_max * 0.8 || held + take.len() < m.top_k || (m.miss_skip && pw[j] / sum > m.heavy)) {
           take.push(j)
           lack = lack - pw[j] / sum
           if m.xfly[place] == 1 {
@@ -2277,6 +2289,11 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // read with the router's own picks: it fills the pool)
   m.soft = os.env.get("XO_QWEN_SOFT").is_some()
   m.soft_wait = os.env.get("XO_QWEN_SOFT_WAIT").is_some()
+  // XO_QWEN_MISS=skip: a pick the pool lacks is skipped, and one that
+  // alone carries over XO_QWEN_HEAVY (0.2) of its layer's weight is
+  // waited for (qwen35.xo's rule; without it the next best held expert)
+  m.miss_skip = (os.env.get("XO_QWEN_MISS") ?? "") == "skip"
+  m.heavy = Float.parse(os.env.get("XO_QWEN_HEAVY") ?? "") ?? 0.2
   m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
   // XO_QWEN_FORCE=IDS: the generated tokens are these whatever the step
   // picks (a run's OUT list), and how many of its picks agree is printed:

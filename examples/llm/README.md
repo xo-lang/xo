@@ -64,6 +64,9 @@ measuring; their comments in the sources say what each does.
 - `XO_QWEN_EXACT=1`: float32 arithmetic and cache (4 bit MLX experts only).
 - `XO_QWEN_SOFT=1`, `XO_QWEN_SOFT_MAX`: a pick not in the pool is stood in
   for by the next best that is, while it is read in behind.
+- `XO_QWEN_MISS=skip`, `XO_QWEN_HEAVY` (0.2): with soft picks, a pick not in
+  the pool is skipped, and one that alone carries over that share of its
+  layer's weight is waited for (qwen35.xo's default; no gain on the 235B).
 - `XO_QWEN_FORCE=IDS`: the generated tokens are these; the run prints how
   many it would have picked and the text's perplexity.
 

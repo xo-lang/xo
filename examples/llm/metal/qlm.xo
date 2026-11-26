@@ -45,6 +45,8 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
     }
   }
   m.soft_max = Float.parse(os.env.get("XO_QWEN_SOFT_MAX") ?? "") ?? 1.0
+  m.miss_skip = (os.env.get("XO_QWEN_MISS") ?? "") == "skip"
+  m.heavy = Float.parse(os.env.get("XO_QWEN_HEAVY") ?? "") ?? 0.2
   m.flight_max = Int.parse(os.env.get("XO_QWEN_FLIGHT") ?? "") ?? 0
   m.relax = os.env.get("XO_QWEN_EXACT").is_none()
   m.fold = (os.env.get("XO_QWEN_FOLD") ?? "1") != "0"

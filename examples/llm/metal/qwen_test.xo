@@ -284,3 +284,109 @@ test "the K-quant kernels give llama.cpp's values: unpacked, and in the step's g
     }
   }
 }
+
+// qwsoftskip (task #948) against the rule in plain code: the true picks'
+// softmax, a lacked pick at weight 0 and pointed at an expert the pool
+// holds, the lacked share, and the three halts.
+fn qw_softskip(k: Int, scores: List[Float], has: List[Int], picks: List[Int], soft_max: Float, heavy: Float) -> (List[Float], List[Int], Float, Int) ! Str {
+  let wt = mg.xg_alloc(64 * 4)
+  var sb = BytesBuilder.with_capacity(scores.len() * 4)
+  for v in scores {
+    sb.write_le(Int(Float32(v).to_bits()), 4)
+  }
+  mg.xg_write_at(wt, 0, sb.freeze())
+  let hb = mg.xg_alloc(64 * 4)
+  mg.xg_write_at(hb, 0, kq_u32s(has))
+  // (the picks at place 8 of idx, as a second layer's are)
+  let idx = mg.xg_alloc(64 * 4)
+  var pad: List[Int] = [0, 0, 0, 0, 0, 0, 0, 0]
+  for e in picks {
+    pad.push(e)
+  }
+  mg.xg_write_at(idx, 0, kq_u32s(pad))
+  let halt = mg.xg_alloc(64)
+  let shr = mg.xg_alloc(64 * 4)
+  mg.xg_begin()
+  run(k, [wt, halt, hb, shr, idx], 1, [u(scores.len()), fbits(soft_max), u(1), u(8), fbits(heavy)])
+  if mg.xg_commit() < 0 {
+    return Err(mg.xg_last_error())
+  }
+  let wv = mg.xg_read_at(wt, 0, scores.len() * 4).view[Float32]()
+  let iv = mg.xg_read_at(idx, 32, scores.len() * 4).view[UInt32]()
+  var w: List[Float] = []
+  var ix: List[Int] = []
+  for i in 0..scores.len() {
+    w.push(Float(wv[i]))
+    ix.push(Int(iv[i]))
+  }
+  Ok((w, ix, Float(mg.xg_read_at(shr, 4, 4).view[Float32]()[0]), Int(mg.xg_read_at(halt, 0, 4).view[UInt32]()[0])))
+}
+
+test "qwsoftskip: a lacked pick gets weight 0 and a held expert's index, the others keep theirs, and a heavy lacked pick, too large a share or no held pick halts" {
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", [])
+  let k = match mk_kernel(src, "qwsoftskip") {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let scores = [2.0, 1.5, 1.0, 0.5, 0.25, 0.0, -0.5, -1.0]
+  let picks = [40, 41, 42, 43, 44, 45, 46, 47]
+  var sum = 0.0
+  var ps: List[Float] = []
+  for v in scores {
+    sum = sum + (v - 2.0).exp()
+  }
+  for v in scores {
+    ps.push((v - 2.0).exp() / sum)
+  }
+  // picks 3 and 6 lacked (light: 0.09 and 0.03 of the weight); the first held pick is pick 0
+  let has = [1, 1, 1, 0, 1, 1, 0, 1]
+  match qw_softskip(k, scores, has, picks, 1.0, 0.2) {
+    Ok((w, ix, shr, halt)) => {
+      expect(halt) == 0
+      expect(kq_near(shr, ps[3] + ps[6], 0.0001)) == true
+      var bad = 0
+      for i in 0..8 {
+        let want = if has[i] == 0 { 0.0 } else { ps[i] }
+        if !kq_near(w[i], want, 0.0001) {
+          bad = bad + 1
+        }
+        if ix[i] != (if has[i] == 0 { 40 } else { picks[i] }) {
+          bad = bad + 1
+        }
+      }
+      expect(bad) == 0
+    }
+    Err(e) => expect(e) == ""
+  }
+  // the first pick lacked and light enough under a heavy limit of 0.5: the stand-in is the next held pick
+  match qw_softskip(k, scores, [0, 1, 1, 1, 1, 1, 1, 1], picks, 1.0, 0.5) {
+    Ok((w, ix, _shr, halt)) => {
+      expect(halt) == 0
+      expect(w[0]) == 0.0
+      expect(ix[0]) == 41
+      expect(ix[1]) == 41
+    }
+    Err(e) => expect(e) == ""
+  }
+  // the heaviest pick lacked (0.39 of the weight, over 0.2): the layer (1) halts, the scores and picks stay
+  match qw_softskip(k, scores, [0, 1, 1, 1, 1, 1, 1, 1], picks, 1.0, 0.2) {
+    Ok((w, ix, _shr, halt)) => {
+      expect(halt) == 2
+      expect(kq_near(w[0], 2.0, 0.0001)) == true
+      expect(ix[0]) == 40
+    }
+    Err(e) => expect(e) == ""
+  }
+  // the lacked share over its limit, and no pick held at all: halts
+  match qw_softskip(k, scores, has, picks, 0.05, 1.0) {
+    Ok((_w, _ix, _shr, halt)) => expect(halt) == 2
+    Err(e) => expect(e) == ""
+  }
+  match qw_softskip(k, scores, [0, 0, 0, 0, 0, 0, 0, 0], picks, 1.0, 1.0) {
+    Ok((_w, _ix, _shr, halt)) => expect(halt) == 2
+    Err(e) => expect(e) == ""
+  }
+}
