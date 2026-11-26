@@ -175,6 +175,7 @@ struct Ink {
   k_attsc: Int
   k_attsm: Int
   k_attv: Int
+  k_attvg: Int
   k_copy: Int
   k_x13f: Int
   k_x2f: Int
@@ -372,7 +373,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
-    k_attv: mk_kernel(src, "ikattv")?, k_copy: mk_kernel(src, "ikcopy")?,
+    k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
     k_x2a: mk_kernel(src, "ikx2a")?,
     k_users: mk_kernel(src, "ikusers")?, k_x13fg: mk_kernel(src, "ikx13fg")?, k_x2fg: mk_kernel(src, "ikx2fg")?,
@@ -426,6 +427,17 @@ fn ink_parts(nb: Int, rows: Int) -> List[(Int, Int)] {
     b0 = b0 + cb
   }
   out
+}
+
+// The grid of the attention's value kernel for a batch of nb positions: (shared walk, rows). A batch under
+// `group` positions (or group 0) keeps ikattv, a row an output: a batch of one must fill the GPU, and a form with
+// a row a (position, head) took 503 s for a 5,113-token read a token at a time where this takes 109 (task
+// #1012). A larger batch shares a walk of the keys among 8 positions (ikattvg).
+fn ink_attv_grid(nb: Int, heads: Int, hd: Int, group: Int) -> (Bool, Int) {
+  if group > 0 && nb >= group {
+    return (true, ((nb + 7) / 8) * heads * (hd / 32))
+  }
+  (false, nb * heads * hd)
 }
 
 // One token at position pos: step_many of one.
@@ -528,11 +540,19 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     let first = if ly.sliding && last - m.window + 1 > 0 { last - m.window + 1 } else { 0 }
     let keys = last - first + 1
     let per = m.heads / m.kv_heads
-    for (b0, cb) in ink_parts(nb, m.heads * keys) {
-      run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], cb * m.heads * keys, [u(hd), u(kvw), u(keys), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring), u(slide), u(m.window), u(m.heads), u(b0)])
+    // (a row of the score grid is 32 keys of a position and head)
+    let kch = (keys + 31) / 32
+    for (b0, cb) in ink_parts(nb, m.heads * kch) {
+      run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], cb * m.heads * kch, [u(hd), u(kvw), u(keys), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring), u(slide), u(m.window), u(m.heads), u(b0)])
     }
     run(m.k_attsm, [m.att, m.proj], nb * m.heads, [u(m.max_pos), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(pw), u(m.heads)])
-    run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], nb * qw, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads)])
+    // (as the experts: a batch of Ink.group positions or more shares a walk of the keys; sums' last bits differ)
+    let (shared, vrows) = ink_attv_grid(nb, m.heads, hd, m.group)
+    if shared {
+      run(m.k_attvg, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(nb)])
+    } else {
+      run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads)])
+    }
     m.lin8(nb, ly.op, qw, 0, h, m.ho, 0, qw, m.ao, 0, h)
     // the first layer of a block keeps its input as a block state and starts the stream again from its
     // attention's output
@@ -947,6 +967,14 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 2048
   var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp })?
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
+  // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
+  // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the
+  // timed parts: GUARD_VMMAP_AT)
+  let hold_ms = Int.parse(os.env.get("XO_INK_HOLD_MS") ?? "") ?? 0
+  if hold_ms > 0 {
+    os.stdio.println("hold: loaded")
+    os.clock.sleep(Duration.from_millis(hold_ms))
+  }
   let dump = (os.env.get("XO_INK_DUMP") ?? "") == "1"
   // (XO_INK_SNAP=FILE with XO_INK_SNAP_N=K, task #1002: the state after the prompt's first K tokens is restored
   // from FILE when it holds exactly those tokens, and written there when the read reaches K otherwise)
@@ -1001,6 +1029,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   if bmax < 1 || bmax > INK_B {
     bmax = INK_B
   }
+  // (XO_INK_KPROF=2: the GPU's time by kernel over the prompt's read, as XO_INK_KPROF=1 is for the generation)
+  let kprof_read = (os.env.get("XO_INK_KPROF") ?? "") == "2" && mg.xg_prof(1) >= 0
   var next = 0
   var i = skip
   while i < ids.len() {
@@ -1025,6 +1055,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     i = end
   }
   m.dump = ""
+  if kprof_read {
+    os.stdio.println("GPU time by kernel over the prompt's read:")
+    os.stdio.println(mg.xg_prof_report())
+    let _o = mg.xg_prof(0)
+  }
   let prompt_ms = os.clock.since(t1).millis()
   os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
   // (XO_INK_KEEP=1, a check of snap_keep / snap_back: the state after the prompt is kept, 8 tokens are generated,
@@ -1111,5 +1146,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   // (the line bench/qwen-lowbit/guard.sh reads for its check of the resident size, in MiB as glm5.xo prints it)
   os.stdio.println("peak footprint ${mg.xg_peak_footprint() / 1048576} MB")
+  if hold_ms > 0 {
+    os.stdio.println("hold: done")
+    os.clock.sleep(Duration.from_millis(hold_ms))
+  }
   Ok(())
 }

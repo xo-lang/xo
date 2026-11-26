@@ -542,6 +542,76 @@ test "ink_parts: a batch in parts of positions whose rows stay under the limit" 
   expect(ink_parts(1, 0)) == [(0, 1)]
 }
 
+test "the attention's value grid: a batch of one keeps a row an output (a row a head left the GPU idle: 503 s for 109)" {
+  expect(ink_attv_grid(1, 8, 128, 8)) == (false, 1024)
+  expect(ink_attv_grid(7, 8, 128, 8)) == (false, 7168)
+  expect(ink_attv_grid(8, 8, 128, 8)) == (true, 32)
+  expect(ink_attv_grid(64, 8, 128, 8)) == (true, 256)
+  expect(ink_attv_grid(9, 8, 128, 8)) == (true, 64)
+  expect(ink_attv_grid(64, 8, 128, 0)) == (false, 65536)
+}
+
+// ikattv and ikattvg on the same scores, values and gates: (largest difference as a share, outputs).
+fn inkt_attv_pair(slide: Int) -> (Float, Int) {
+  let src = ink_src()
+  let k1 = mk_kernel(src, "ikattv") ?? _e => return (9.0, 0)
+  let k2 = mk_kernel(src, "ikattvg") ?? _e => return (9.0, 0)
+  // 11 positions from 10 (a block of 8 and one of 3), 2 heads on 1 key/value head of 32, a window of 6 in a ring of 16
+  let nb = 11
+  let pos = 10
+  let nh = 2
+  let d = 32
+  let s = 32
+  let window = 6
+  let ring = if slide == 1 { 16 } else { 32 }
+  var sc: List[Float] = []
+  for i in 0..(nb * nh * s) {
+    sc.push(Float((i * 37 + 11) % 101) / 101.0 - 0.3)
+  }
+  var vc: List[Float] = []
+  for i in 0..(ring * d) {
+    vc.push(Float((i * 53 + 7) % 97) / 48.0 - 1.0)
+  }
+  var gate: List[Float] = []
+  for i in 0..(nb * nh * d) {
+    gate.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let sb = mg.xg_alloc(sc.len() * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(sc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let gb = mg.xg_alloc(gate.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gate))
+  let n = nb * nh * d
+  let o1 = mg.xg_alloc(n * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  let ps = [u(d), u(d), u(pos), u(s), u(nh), u(0), u(ring), u(slide), u(window), u(nh * d), u(nh), u(nb)]
+  let (shared, rows) = ink_attv_grid(nb, nh, d, 8)
+  mg.xg_begin()
+  run(k1, [sb, vb, gb, o1], n, ps)
+  run(k2, [sb, vb, gb, o2], rows, ps)
+  if mg.xg_commit() < 0 || !shared {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(inkt_floats(o2, n), want), nz)
+}
+
+test "ikattvg (a walk of the keys shared by 8 positions) gives ikattv's outputs, with all keys and with a sliding window in a ring" {
+  let (off, nz) = inkt_attv_pair(0)
+  expect(off < 0.00001) == true
+  expect(nz > 600) == true
+  let (off2, nz2) = inkt_attv_pair(1)
+  expect(off2 < 0.00001) == true
+  expect(nz2 > 600) == true
+}
+
 test "ikmixq reads a position's states at the offset it is given (the head's read when the last token sits inside a batch)" {
   let k = match mk_kernel(ink_src(), "ikmixq") {
     Ok(k) => k

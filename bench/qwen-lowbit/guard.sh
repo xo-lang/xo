@@ -96,15 +96,20 @@ guard_run() {
   perl -e 'exec @ARGV or die "exec: $!"' "$@" > "$g_out" 2>&1 &
   g_pid=$!
   trap 'kill -KILL $g_pid 2>/dev/null' EXIT
-  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0; g_vm=""
+  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0; g_vm=0
   g_j0=$(guard_jobs)
   while kill -0 $g_pid 2>/dev/null; do
     perl -e 'select(undef,undef,undef,2)'
-    # (GUARD_VMMAP_AT: a pattern of the run's output, its "loaded" line; when it shows, one vmmap --summary of
-    # the run's own process is kept beside its output for the residency check below)
-    if [ -n "${GUARD_VMMAP_AT:-}" ] && [ -z "$g_vm" ] && grep -q "$GUARD_VMMAP_AT" "$g_out" 2>/dev/null; then
-      ${GUARD_VMMAP_CMD:-vmmap --summary} $g_pid > "$g_out.vmmap" 2>&1
-      g_vm=1
+    # (GUARD_VMMAP_AT: a pattern of the run's output, the lines it prints where it waits outside its timed parts
+    # (the Inkling engine with XO_INK_HOLD_MS: "hold: loaded" before the prompt's clock, "hold: done" after its
+    # last line); at each a vmmap --summary of the run's own process is kept beside its output for the
+    # residency check below. vmmap stops the process while it looks: never inside a timed part.)
+    if [ -n "${GUARD_VMMAP_AT:-}" ]; then
+      g_vn=$(grep -c "$GUARD_VMMAP_AT" "$g_out" 2>/dev/null)
+      if [ "${g_vn:-0}" -gt "$g_vm" ]; then
+        g_vm=$g_vn
+        ${GUARD_VMMAP_CMD:-vmmap --summary} $g_pid > "$g_out.vmmap.$g_vm" 2>&1
+      fi
     fi
     g_f=$(guard_free_gb)
     g_g=$(( $(guard_swap_mb) - g_s0 ))
@@ -147,14 +152,20 @@ guard_run() {
   # (with GUARD_VMMAP_AT the test is the GPU buffers' own resident share, not ps's rss: the Inkling engine's rss
   # is 0.8 GiB short of what it has resident, 94% of its footprint with every buffer resident and none swapped,
   # vmmap 2026-11-26. A row counts when at least 95% of the IOAccelerator regions is resident and none of it is
-  # swapped; no sample, no row. The lead's rule of 2026-11-26; every other runtime keeps the rss test.)
+  # swapped, in the sample before the timed parts and in the one after; a sample short, no row. The lead's rule of 2026-11-26; every other runtime keeps the rss test.)
   if [ -n "${GUARD_VMMAP_AT:-}" ] && [ -z "$g_why" ]; then
-    g_sh=$(guard_gpu_share "$g_out.vmmap")
-    if [ -z "$g_sh" ]; then
-      g_void=", TIMING VOID: no vmmap sample of the GPU buffers"
-    elif [ "${g_sh% *}" -lt 95 ] || [ "${g_sh#* }" -gt 0 ]; then
-      g_void=", TIMING VOID: GPU buffers ${g_sh% *}% resident, ${g_sh#* } KB swapped"
-    fi
+    # (a row needs every sample asked for, GUARD_VMMAP_N of them, 2: before and after the timed parts)
+    g_vi=1
+    [ "$g_vm" -lt "${GUARD_VMMAP_N:-2}" ] && g_void=", TIMING VOID: $g_vm of ${GUARD_VMMAP_N:-2} vmmap samples of the GPU buffers"
+    while [ $g_vi -le "$g_vm" ] && [ -z "$g_void" ]; do
+      g_sh=$(guard_gpu_share "$g_out.vmmap.$g_vi")
+      if [ -z "$g_sh" ]; then
+        g_void=", TIMING VOID: vmmap sample $g_vi shows no GPU buffers"
+      elif [ "${g_sh% *}" -lt 95 ] || [ "${g_sh#* }" -gt 0 ]; then
+        g_void=", TIMING VOID: GPU buffers ${g_sh% *}% resident, ${g_sh#* } KB swapped (sample $g_vi)"
+      fi
+      g_vi=$((g_vi + 1))
+    done
     g_fp_keep=$g_fp; g_fp=""
   elif [ -z "$g_fp" ] && [ -z "$g_why" ] && [ "${GUARD_MIN_RSS_PCT:-95}" != 0 ]; then
     g_void=", TIMING VOID: no footprint figure in the run's output (peak rss not checked)"

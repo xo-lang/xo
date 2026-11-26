@@ -209,18 +209,22 @@ if grep -q '^nofp (.*TIMING VOID: no footprint figure' "$T/log12.txt" && grep '^
 else
   echo "FAIL the footprint figure"; sed 's/^/     /' "$T/log12.txt"; fail=1
 fi
-# 11. the GPU buffers' residency from a vmmap sample (GUARD_VMMAP_AT): fixed vmmap text, a pass and two voids
+# 11. the GPU buffers' residency from vmmap samples at the run's hold lines (GUARD_VMMAP_AT): fixed vmmap text;
+# two good samples pass, a swapped second sample is void, one sample of two is void, none is void
 printf 'REGION TYPE   SIZE\nIOAccelerator                         304K     304K     304K       0K       0K       0K       0K        7 \nIOAccelerator (graphics)             15.1G    15.1G    15.1G       0K       0K    15.1G       0K     1138 \nmapped file                         157.7M    2272K       0K       0K       0K       0K       0K        7 \n' > "$T/vm-ok.txt"
 printf 'IOAccelerator (graphics)             15.1G    12.0G    12.0G     3.1G       0K    15.1G       0K     1138 \n' > "$T/vm-out.txt"
+printf '#!/bin/sh\n# the first sample is good, later ones are FILE\nn=$(cat "%s/vmn" 2>/dev/null); n=$((${n:-0} + 1)); echo $n > "%s/vmn"\nif [ $n = 1 ]; then cat "%s/vm-ok.txt"; else cat "$1"; fi\n' "$T" "$T" "$T" > "$T/vmcmd.sh"
+TWO='echo "hold: loaded"; sleep 3; echo "hold: done"; exec "$0" 4'
 (
   . "$here/guard.sh"
-  GUARD_NAMES=q000mg GUARD_VMMAP_AT='^loaded ' GUARD_VMMAP_CMD="cat $T/vm-ok.txt" guard_run vmok "$T/out14.txt" 60 sh -c 'echo "loaded 1 MB"; exec "$0" 5' "$T/q000mg"
-  GUARD_NAMES=q000mg GUARD_VMMAP_AT='^loaded ' GUARD_VMMAP_CMD="cat $T/vm-out.txt" guard_run vmout "$T/out15.txt" 60 sh -c 'echo "loaded 1 MB"; exec "$0" 5' "$T/q000mg"
-  GUARD_NAMES=q000mg GUARD_VMMAP_AT='^loaded ' GUARD_VMMAP_CMD="cat $T/vm-ok.txt" guard_run vmnone "$T/out16.txt" 60 "$T/q000mg" 3
-  echo "share [$(guard_gpu_share "$T/vm-ok.txt")] [$(guard_gpu_share "$T/vm-out.txt")] [$(guard_gpu_share "$T/out16.txt")]"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd.sh $T/vm-ok.txt" guard_run vmok "$T/out14.txt" 60 sh -c "$TWO" "$T/q000mg"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd.sh $T/vm-out.txt" guard_run vmout "$T/out15.txt" 60 sh -c "$TWO" "$T/q000mg"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd.sh $T/vm-ok.txt" guard_run vmone "$T/out16.txt" 60 sh -c 'echo "hold: loaded"; exec "$0" 4' "$T/q000mg"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd.sh $T/vm-ok.txt" guard_run vmnone "$T/out17.txt" 60 "$T/q000mg" 3
+  echo "share [$(guard_gpu_share "$T/vm-ok.txt")] [$(guard_gpu_share "$T/vm-out.txt")] [$(guard_gpu_share "$T/out17.txt")]"
 ) > "$T/log14.txt" 2>&1
-if grep '^vmok (' "$T/log14.txt" | grep -vq 'TIMING VOID: \(GPU\|no \|peak\)' && grep -q '^vmout (.*TIMING VOID: GPU buffers 79% resident, 3250585 KB swapped' "$T/log14.txt" && grep -q '^vmnone (.*TIMING VOID: no vmmap sample' "$T/log14.txt" && grep -q '^share \[100 0\] \[79 3250585\] \[\]$' "$T/log14.txt"; then
-  echo "ok   the GPU buffers' residency from a vmmap sample: resident passes, swapped or unsampled is void"
+if grep '^vmok (' "$T/log14.txt" | grep -vq 'TIMING VOID: \(GPU\|[0-9]\|vmmap\|no \|peak\)' && grep -q '^vmout (.*TIMING VOID: GPU buffers 79% resident, 3250585 KB swapped (sample 2)' "$T/log14.txt" && grep -q '^vmone (.*TIMING VOID: 1 of 2 vmmap samples' "$T/log14.txt" && grep -q '^vmnone (.*TIMING VOID: 0 of 2 vmmap samples' "$T/log14.txt" && grep -q '^share \[100 0\] \[79 3250585\] \[\]$' "$T/log14.txt"; then
+  echo "ok   the GPU buffers' residency from vmmap samples: two resident samples pass; swapped, one of two, or none is void"
 else
   echo "FAIL the vmmap residency check"; sed 's/^/     /' "$T/log14.txt"; fail=1
 fi

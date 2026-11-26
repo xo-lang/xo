@@ -40,10 +40,12 @@ directories outside the repository.
   A run that prints no footprint figure is marked too (the check cannot be made; `GUARD_MIN_RSS_PCT=0` turns
   it off): on 2026-11-26 the Inkling engine's figure stood inside a line, was not found, and rows at 94% went
   unmarked. `guard_footprint FILE` finds the last figure anywhere in a line.
-  With `GUARD_VMMAP_AT=PATTERN` (the Inkling engine's rows: `'^loaded '`) the residency test is the GPU buffers'
-  own: one `vmmap --summary` of the run's process when the pattern shows in its output, the row void unless at
-  least 95% of the IOAccelerator regions is resident and none swapped (ps's rss is 0.8 GiB short for that
-  engine: 94% of the footprint with every buffer resident, 2026-11-26).
+  With `GUARD_VMMAP_AT=PATTERN` (the Inkling engine's rows: `'^hold: '` with `XO_INK_HOLD_MS=5000`, which makes
+  the engine wait before its prompt's clock starts and after its last line) the residency test is the GPU
+  buffers' own: a `vmmap --summary` of the run's process at each such line, outside the timed parts (vmmap stops
+  the process), the row void unless both samples show at least 95% of the IOAccelerator regions resident and
+  none swapped (ps's rss is 0.8 GiB short for that engine: 94% of the footprint with every buffer resident,
+  2026-11-26).
 - `ink_batch_check.sh`: the Inkling engine's batched prompt read against the token at a time read (task #1012).
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).

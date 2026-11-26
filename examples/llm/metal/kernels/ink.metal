@@ -10,6 +10,9 @@
 static inline float ikbf(ushort h) { return as_type<float>(uint(h) << 16); }
 
 // The 16 values of a 4 bit floating point code (E2M1: a sign and 0, .5, 1, 1.5, 2, 3, 4, 6).
+// The positions of a batch that share a walk of the keys in ikattv.
+#define IKVP 8
+
 static inline float ikfp4(uint c) {
   uint m = c & 7u;
   float v = m < 4u ? float(m) * 0.5f : (m == 4u ? 2.0f : (m == 5u ? 3.0f : (m == 6u ? 4.0f : 6.0f)));
@@ -271,24 +274,25 @@ kernel void ikattsc(device const float *q [[buffer(0)]], device const float *r [
                     device const float *kc [[buffer(2)]], device const ushort *rel [[buffer(3)]],
                     device float *sc [[buffer(4)]], constant uint *p [[buffer(30)]],
                     uint2 t [[thread_position_in_grid]]) {
-  uint D = p[0], GK = p[2], NH = p[11], S = p[4];
-  uint bi = p[12] + t.y / (NH * GK), h = (t.y / GK) % NH, jj = t.y % GK;
+  // (a thread is a key: it reads the key's D numbers in order and writes its score; a row of the grid is 32
+  // keys of a (position, head). A key spread over 32 threads, 4 products each and a sum across them, was a
+  // third of a 15,000-token read's attention: task #1012.)
+  uint D = p[0], GK = p[2], NH = p[11], S = p[4], C = (GK + 31u) / 32u;
+  uint bi = p[12] + t.y / (NH * C), h = (t.y / C) % NH, jj = (t.y % C) * 32u + t.x;
   uint pos = p[3] + bi, first = ikfirst(pos, p[9], p[10]);
-  if (first + jj > pos) return;
+  if (jj >= GK || first + jj > pos) return;
   uint j = first + jj;
   const device float *kk = kc + ulong(j % p[8]) * p[1] + (h / p[7]) * D;
   const device float *qq = q + (bi * NH + h) * D;
   float a = 0;
-  for (uint d = t.x; d < D; d += 32) a += qq[d] * kk[d];
-  a = simd_sum(a) * rsqrt(float(D));
+  for (uint d = 0; d < D; d++) a += qq[d] * kk[d];
+  a = a * rsqrt(float(D));
   uint dist = pos - j;
-  if (t.x == 0) {
-    if (dist < p[6]) {
-      const device float *rr = r + (bi * NH + h) * p[5];
-      for (uint d = 0; d < p[5]; d++) a += rr[d] * ikbf(rel[d * p[6] + dist]);
-    }
-    sc[(ulong(bi) * NH + h) * S + jj] = a;
+  if (dist < p[6]) {
+    const device float *rr = r + (bi * NH + h) * p[5];
+    for (uint d = 0; d < p[5]; d++) a += rr[d] * ikbf(rel[d * p[6] + dist]);
   }
+  sc[(ulong(bi) * NH + h) * S + jj] = a;
 }
 
 // A head's logits to probabilities in place, the sink's logit (the position's proj row at sinkoff + h) one more
@@ -329,6 +333,51 @@ kernel void ikattv(device const float *sc [[buffer(0)]], device const float *vc 
   if (t.x == 0) out[t.y] = a / (1.0f + exp(-gate[bi * p[9] + p[5] + hd]));
 }
 
+// ikattv for a batch of 8 positions or more (task #1012). A row of the grid is a head, 32 of its D outputs and
+// IKVP positions of the batch: a thread is one output, and the row walks the keys in order, so a key's values
+// are read once for those positions, side by side, and not once an output across the whole cache (at 15,000
+// keys ikattv's walk by output was the read's largest part). An output's sum is over its keys in order, where
+// ikattv sums 32 strides and then across them: the two differ in the last bits. Not for a batch of one: there
+// its few rows leave the GPU idle (a 5,113-token read a token at a time took 503 s for 109). p[11]: the batch.
+kernel void ikattvg(device const float *sc [[buffer(0)]], device const float *vc [[buffer(1)]],
+                    device const float *gate [[buffer(2)]], device float *out [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint D = p[0], NH = p[10], nb = p[11], DB = D / 32u;
+  uint b0 = (t.y / (NH * DB)) * IKVP, h = (t.y / DB) % NH, d = (t.y % DB) * 32u + t.x;
+  uint np = min(uint(IKVP), nb - b0);
+  const device float *vb = vc + (h / p[4]) * D + d;
+  float a[IKVP];
+  uint fi[IKVP];
+  for (uint i = 0; i < IKVP; i++) { fi[i] = ikfirst(p[2] + b0 + min(i, np - 1u), p[7], p[8]); a[i] = 0; }
+  uint p0 = p[2] + b0, last = p0 + np - 1u;
+  // (the keys every one of the positions has, lo..p0, need no test: the walk's long middle; the first of a
+  // sliding window's keys and the batch's own positions are the two short ends. Keys in order throughout.)
+  uint lo = min(fi[np - 1u], p0 + 1u);
+  const device float *srow = sc + (ulong(b0) * NH + h) * p[3];
+  ulong st = ulong(NH) * p[3];
+  for (uint j = fi[0]; j < lo; j++) {
+    float v = vb[ulong(j % p[6]) * p[1]];
+    for (uint i = 0; i < np; i++) if (j >= fi[i]) a[i] += srow[i * st + (j - fi[i])] * v;
+  }
+  if (np == IKVP) {
+    for (uint j = lo; j <= p0; j++) {
+      float v = vb[ulong(j % p[6]) * p[1]];
+      for (uint i = 0; i < IKVP; i++) a[i] += srow[i * st + (j - fi[i])] * v;
+    }
+  } else {
+    for (uint j = lo; j <= p0; j++) {
+      float v = vb[ulong(j % p[6]) * p[1]];
+      for (uint i = 0; i < np; i++) a[i] += srow[i * st + (j - fi[i])] * v;
+    }
+  }
+  for (uint j = max(lo, p0 + 1u); j <= last; j++) {
+    float v = vb[ulong(j % p[6]) * p[1]];
+    for (uint i = j - p0; i < np; i++) a[i] += srow[i * st + (j - fi[i])] * v;
+  }
+  uint hd = h * D + d;
+  for (uint i = 0; i < np; i++) out[(b0 + i) * NH * D + hd] = a[i] / (1.0f + exp(-gate[(b0 + i) * p[9] + p[5] + hd]));
+}
+
 // out[doff + b * dstride + i] = src[soff + b * sstride + i] for i under n. A thread a value.
 // p: soff, doff, n, sstride, dstride
 kernel void ikcopy(device const float *src [[buffer(0)]], device float *out [[buffer(1)]],
@@ -345,6 +394,15 @@ static inline float iksitu(float gate, float up) {
 // x: the lane's share (blocks lane, lane + 32, ...). K values a row.
 // (one block of 16 codes times 16 values, scaled: the one place this product is written, so the kernels a
 // (position, pick) and the kernels by expert make the same sums to the last bit)
+// A block's 16 codes as floats, read once for a batch (the grouped expert kernels: every user of the expert
+// multiplies the same 16 values), and the block's product in ikfpblk's order.
+#define IKFPDEC(c, v0, v1) float c[16]; for (uint n_ = 0; n_ < 8; n_++) { c[n_] = ikfp4(((v0) >> (4u * n_)) & 15u); c[8 + n_] = ikfp4(((v1) >> (4u * n_)) & 15u); }
+static inline float ikfpdot(const thread float *c, float es, const device float *y) {
+  float d = 0;
+  for (uint n = 0; n < 8; n++) d += c[n] * y[n] + c[8 + n] * y[8 + n];
+  return es * d;
+}
+
 static inline float ikfpblk(uint v0, uint v1, float es, const device float *y) {
   float d = 0;
   for (uint n = 0; n < 8; n++) {
@@ -487,10 +545,12 @@ kernel void ikx13fg(device const uint *w [[buffer(0)]], device const uchar *s [[
   for (uint bl = t.x; bl < H / 16; bl += 32) {
     uint g0 = wg[bl * 2], g1 = wg[bl * 2 + 1], u0 = wu[bl * 2], u1 = wu[bl * 2 + 1];
     float eg = ike4m3(uint(sg[bl])), eu = ike4m3(uint(su[bl]));
+    IKFPDEC(cg, g0, g1)
+    IKFPDEC(cu, u0, u1)
     for (uint k = 0; k < n; k++) {
       const device float *y = x + p[2] + (users[e * 65 + 1 + k] / 32) * p[4] + bl * 16;
-      ag[k] += ikfpblk(g0, g1, eg, y);
-      au[k] += ikfpblk(u0, u1, eu, y);
+      ag[k] += ikfpdot(cg, eg, y);
+      au[k] += ikfpdot(cu, eu, y);
     }
   }
   float kk = gs[e] / 2688.0f;
@@ -517,9 +577,10 @@ kernel void ikx2fg(device const uint *w [[buffer(0)]], device const uchar *s [[b
   for (uint bl = t.x; bl < I / 16; bl += 32) {
     uint v0 = wr[bl * 2], v1 = wr[bl * 2 + 1];
     float es = ike4m3(uint(sr[bl]));
+    IKFPDEC(c, v0, v1)
     for (uint k = 0; k < n; k++) {
       uint us = users[e * 65 + 1 + k];
-      acc[k] += ikfpblk(v0, v1, es, h + ((us / 32) * NP + us % 32) * I + bl * 16);
+      acc[k] += ikfpdot(c, es, h + ((us / 32) * NP + us % 32) * I + bl * 16);
     }
   }
   for (uint k = 0; k < n; k++) {

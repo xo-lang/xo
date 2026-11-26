@@ -259,9 +259,23 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   whole batch, and from 8 positions a batch the experts run by expert, each read once for every position that
   picked it (`XO_INK_GROUP=0`: never; the two expert forms differ in the last bits of their sums, about 1e-6,
   so only with 0 is a position's result independent of its batch to the bit). Read time at 5,113 tokens: 108 s
-  a token a batch, 45 s in batches (stage 1), 35 s (stage 2). At 64 positions a batch nearly every expert of a
-  layer has a user, so a batch reads the whole model; larger batches are what lower the cost a position.
-- `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own). The
+  a token a batch, 45 s in batches (stage 1), 35 s (stage 2), 25 s (stage 3). Stage 3, from the read's time by
+  kernel (`XO_INK_KPROF=2`; at 15,279 tokens, Claude Code's first request, attention was 42% of a 195 s read
+  and the experts 38%): the grouped expert kernels decode a block's 16 codes once for the batch, not once a
+  position (a batch of 256 took the same total as 64: the cost was arithmetic a position, not the weights'
+  read); the attention's scores are a thread a key (a key over 32 threads with a sum across them was a third of
+  attention's time); and from 8 positions a batch the attention's values are summed by `ikattvg`, where 8
+  positions share one walk of the keys in order (`ikattv`, an output a row, stays for smaller batches: a form
+  with few rows left the GPU idle at a batch of one, 503 s for 109, and `ink_attv_grid` with its test keeps
+  that from coming back). `ikattvg` sums a position's keys in order where `ikattv` sums 32 strides, so as with
+  the experts the last bits differ between the forms and `XO_INK_GROUP=0` keeps the form a position. Read in
+  profile mode at 15,279 tokens: 195 s before, 82 s after; generation is unchanged (24.5 ms a token at 5,113
+  tokens of context against 25.2).
+- `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
+  printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
+  process's GPU buffers outside the timed parts.
+- `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own); `2`: over
+  the prompt's read. The
   kernels that reduce a whole vector (the norm, the mix over depth, the loop's message gate) run as threadgroups
   of 256 threads whose SIMD groups' sums meet in threadgroup memory: on one SIMD group of 32 threads they were
   half of a token's time.
