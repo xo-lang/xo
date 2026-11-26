@@ -1,0 +1,182 @@
+// The sandbox of the multi-step task: a directory holding the module,
+// and the three tools carried out in it. A command is one of three fixed
+// lines of the xo given at start, run under sandbox-exec: no network,
+// writes only inside the sandbox directory (xo's caches, its home and
+// its temporary files are there too, and stay from one fresh to the
+// next, so only a directory's first build is a cold one), RUN_SECONDS at
+// most.
+use std/json
+
+struct Box {
+  fs: Fs
+  proc: Proc
+  // the xo that checks, tests and runs the module (an absolute path)
+  xo: Str
+  // the sandbox directory (an absolute path, links resolved)
+  dir: Str
+}
+
+// The sandbox-exec profile for a sandbox directory.
+fn profile(dir: Str) -> Str {
+  "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath ${json.encode_str(dir)}))(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))"
+}
+
+// `xo WHAT .` in the sandbox (WHAT: check, test or run): its exit code
+// and what it printed, the sandbox's own path written as ".".
+fn (b: Box) run(what: Str) -> (Int, Str) uses proc {
+  if !(what is "check" | "test" | "run") {
+    return (2, "error: no command ${what}")
+  }
+  let c = b.proc.cmd("/usr/bin/sandbox-exec", ["-p", profile(b.dir), "/usr/bin/perl", "-e", "alarm shift; exec @ARGV", "${RUN_SECONDS}", b.xo, what, "."]).dir(b.dir).set_env("XO_BACKEND_CACHE_DIR", "${b.dir}/.xocache").set_env("TMPDIR", "${b.dir}/.tmp").set_env("HOME", "${b.dir}/.home").set_env("XDG_CACHE_HOME", "${b.dir}/.home/cache").merge_stderr()
+  let out = c.output() ?? e => return (127, "error: the command did not start: ${e}")
+  var text = out.stdout.to_str_lossy().replace(b.dir, ".")
+  if out.code == 142 || out.code == -14 {
+    text = text + "error: the command ran over ${RUN_SECONDS} s and was stopped\n"
+  }
+  (out.code, text)
+}
+
+fn (b: Box) read(name: Str) -> Str ! Str uses fs.read {
+  b.fs.read_text("${b.dir}/${name}") ?? e => Err("${name}: ${e}")
+}
+
+// The module's files as they are before `step` on the reference path, in
+// a sandbox directory that is new or was a sandbox before (a directory
+// holding anything else is refused, nothing of it touched).
+fn (b: Box) fresh(step: Int) -> () ! Str uses (fs.read, fs.write) {
+  if step < 1 || step > STEPS {
+    return Err("no step ${step}")
+  }
+  let there = b.fs.exists(b.dir) ?? e => return Err("${b.dir}: ${e}")
+  if there {
+    let entries = b.fs.read_dir(b.dir) ?? e => return Err("${b.dir}: ${e}")
+    for en in entries {
+      var known = en.name is ".xocache" | ".tmp" | ".home"
+      for (name, _t) in task_files() {
+        if en.name == name {
+          known = true
+        }
+      }
+      if !known {
+        return Err("${b.dir} holds ${en.name}, which is not the task's: not a sandbox, nothing written")
+      }
+    }
+  }
+  let _d = b.fs.create_dir_all("${b.dir}/.tmp") ?? e => return Err("${b.dir}: ${e}")
+  let _c = b.fs.create_dir_all("${b.dir}/.xocache") ?? e => return Err("${b.dir}: ${e}")
+  let _h = b.fs.create_dir_all("${b.dir}/.home") ?? e => return Err("${b.dir}: ${e}")
+  let path = reference("")
+  for (name, text0) in task_files() {
+    var text = text0
+    if name == "scores.xo" {
+      for s in [4, 6] {
+        if step > s {
+          let r = path[s - 1]
+          text = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => return Err("the reference path's edit at step ${s}: ${e}")
+        }
+      }
+    }
+    let _w = b.fs.write("${b.dir}/${name}", text.bytes()) ?? e => return Err("${name}: ${e}")
+  }
+  Ok(())
+}
+
+// A tool call carried out: what the model is shown for it. A call that
+// cannot be carried out gives a line starting "error:".
+fn (b: Box) tool(r: Reply) -> Str uses (fs.read, fs.write, proc) {
+  if r.tool == "run" {
+    return b.run(arg(r, "command").trim()).1
+  }
+  if r.tool is "read_file" | "edit_file" {
+    let name = match task_name(b.dir, arg(r, "path")) {
+      Some(n) => n
+      None => return "error: ${json.encode_str(arg(r, "path"))} is not a file of the working directory"
+    }
+    let text = b.read(name) ?? e => return "error: ${e}"
+    if r.tool == "read_file" {
+      return text
+    }
+    let next = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => return "error: ${e}"
+    let _w = b.fs.write("${b.dir}/${name}", next.bytes()) ?? e => return "error: ${name}: ${e}"
+    return "edited ${name}"
+  }
+  "error: no tool ${r.tool}"
+}
+
+// What a step's check gives: whether the reply passes, why not, and the
+// tool's result as the model would be shown it.
+struct Verdict {
+  pass: Bool
+  why: Str
+  result: Str
+}
+
+// The first lines of a command's output, for a failure's "why".
+fn head(text: Str, n: Int) -> Str {
+  let lines = text.trim().split("\n")
+  if lines.len() <= n {
+    return lines.join("\n")
+  }
+  lines[0..n].join("\n")
+}
+
+// A reply at a step, checked in the sandbox (which must be at the state
+// before the step: fresh(step)). The reply's tool call is carried out.
+fn (b: Box) check(step: Int, r: Reply) -> Verdict uses (fs.read, fs.write, proc) {
+  let why = shape(step, b.dir, r)
+  if why != "" {
+    return Verdict{pass: false, why: why, result: ""}
+  }
+  if step == 8 {
+    let (code, out) = b.run("run")
+    if code != 0 {
+      return Verdict{pass: false, why: "the program did not run in the sandbox: ${head(out, 3)}", result: ""}
+    }
+    if reports(r.text, out) {
+      return Verdict{pass: true, why: "", result: ""}
+    }
+    return Verdict{pass: false, why: "the reply does not hold the program's output: ${json.encode_str(out.trim())}", result: ""}
+  }
+  let result = b.tool(r)
+  if result.starts_with("error:") && r.tool != "run" {
+    return Verdict{pass: false, why: result, result: result}
+  }
+  if step is 4 | 6 {
+    let (code, out) = b.run(if step == 4 { "check" } else { "test" })
+    let ok = code == 0 && (step == 6 || out.contains(" 0 error(s)"))
+    if !ok {
+      return Verdict{pass: false, why: "after the edit the ${if step == 4 { "type check" } else { "tests" }} still fail: ${head(out, 4)}", result: result}
+    }
+  }
+  Verdict{pass: true, why: "", result: result}
+}
+
+fn jstr(s: Str) -> json.Value {
+  json.Value.Str(s: s)
+}
+
+// The conversation before a step, for both models alike: the tools and
+// the messages (the primer as the system turn, the task, then each
+// earlier step's reply on the reference path with its tool's real
+// result), as JSON. The sandbox is left at the state before the step.
+fn (b: Box) prompt(step: Int) -> Str ! Str uses (fs.read, fs.write, proc) {
+  b.fresh(1)?
+  var msgs: List[json.Value] = [
+    json.Value.Object(fields: [("role", jstr("system")), ("content", jstr(PRIMER))]),
+    json.Value.Object(fields: [("role", jstr("user")), ("content", jstr(TASK))]),
+  ]
+  for (i, r) in reference("").indexed() {
+    if i + 1 >= step {
+      break
+    }
+    let id = "call_${i + 1}"
+    let call = json.Value.Object(fields: [("id", jstr(id)), ("type", jstr("function")), ("function", json.Value.Object(fields: [("name", jstr(r.tool)), ("arguments", r.args)]))])
+    msgs.push(json.Value.Object(fields: [("role", jstr("assistant")), ("content", jstr(r.text)), ("tool_calls", json.Value.List(items: [call]))]))
+    let result = b.tool(r)
+    if result.starts_with("error:") && r.tool != "run" {
+      return Err("the reference path fails at step ${i + 1}: ${result}")
+    }
+    msgs.push(json.Value.Object(fields: [("role", jstr("tool")), ("tool_call_id", jstr(id)), ("name", jstr(r.tool)), ("content", jstr(result))]))
+  }
+  Ok("{\"step\":${step},\"tools\":${tools_json()},\"messages\":${json.Value.List(items: msgs).encode()}}")
+}

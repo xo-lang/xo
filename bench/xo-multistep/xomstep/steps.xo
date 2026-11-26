@@ -1,0 +1,179 @@
+// The multi-step Xo task (task #1010): a small module with two planted
+// defects, three tools, eight steps, and the rule that says whether a
+// model's reply at a step passes. The model's text never reaches a
+// shell: a tool call is mapped to a file read, an exact text edit, or one
+// of three fixed command lines run under sandbox-exec.
+use std/json
+
+const T_MOD: Str = embed("task/xo.mod.txt")
+const T_SCORES: Str = embed("task/scores.xo.txt")
+const T_TEST: Str = embed("task/scores_test.xo.txt")
+const T_MAIN: Str = embed("task/main.xo.txt")
+const PRIMER: Str = embed("primer.md")
+
+const STEPS = 8
+
+// Seconds a command may run.
+const RUN_SECONDS = 30
+
+// The files of the task: the name in the sandbox and the text.
+fn task_files() -> List[(Str, Str)] {
+  [("xo.mod", T_MOD), ("scores.xo", T_SCORES), ("scores_test.xo", T_TEST), ("main.xo", T_MAIN)]
+}
+
+// What the model is asked, the same words for every model.
+const TASK = "The Xo module in the working directory has two defects: one stops it from passing the type check, the other makes a test fail. Work in this order, one tool call a turn: (1) read scores.xo, (2) read scores_test.xo, (3) run the type check, (4) fix the type error with one edit, (5) run the tests, (6) fix the failing behaviour with one edit to scores.xo (the tests are right, do not change them), (7) run the program, (8) reply with the program's output, exactly as it printed it, and no tool call."
+
+// A model's reply at a step: its text, and its tool call if it made one
+// (tool "" for none).
+struct Reply {
+  text: Str
+  tool: Str
+  args: json.Value
+}
+
+fn arg(r: Reply, key: Str) -> Str {
+  match r.args.get(key) {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+// A reply from JSON: {"text": ..., "tool": NAME or null, "args": {...}}.
+fn parse_reply(src: Str) -> Reply ! Str {
+  let v = json.parse_value(src) ?? e => return Err("the reply is not JSON: ${e}")
+  let text = match v.get("text") {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+  let tool = match v.get("tool") {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+  Ok(Reply{text: text, tool: tool, args: v.get("args") ?? json.Value.Object(fields: [])})
+}
+
+// The tools as the models are told of them (OpenAI's function shape).
+fn tools_json() -> Str {
+  "[{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"description\":\"Reads a file of the working directory and returns its text.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"The file's name, for example scores.xo\"}},\"required\":[\"path\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"edit_file\",\"description\":\"Replaces one piece of text in a file of the working directory. old_text must occur in the file exactly once.\",\"parameters\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"The file's name\"},\"old_text\":{\"type\":\"string\",\"description\":\"The text to replace, copied exactly from the file\"},\"new_text\":{\"type\":\"string\",\"description\":\"The text to put in its place\"}},\"required\":[\"path\",\"old_text\",\"new_text\"]}}},{\"type\":\"function\",\"function\":{\"name\":\"run\",\"description\":\"Runs one of three commands on the module in the working directory and returns what it printed: check (the type check, xo check), test (its tests, xo test) or run (the program, xo run).\",\"parameters\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"enum\":[\"check\",\"test\",\"run\"]}},\"required\":[\"command\"]}}}]"
+}
+
+// The name of a task file a model's path means: the name itself, with
+// "./" or the sandbox's own directory before it. None for anything else
+// (a path elsewhere, a directory, a name that is not one of the task's).
+fn task_name(dir: Str, path: Str) -> Str? {
+  var p = path.trim()
+  if dir != "" && p.starts_with(dir + "/") {
+    p = p[dir.len() + 1..p.len()]
+  }
+  while p.starts_with("./") {
+    p = p[2..p.len()]
+  }
+  for (name, _text) in task_files() {
+    if p == name {
+      return Some(name)
+    }
+  }
+  None
+}
+
+// text with its one occurrence of old replaced by new.
+fn apply_edit(text: Str, old: Str, new: Str) -> Str ! Str {
+  if old == "" {
+    return Err("old_text is empty")
+  }
+  let parts = text.split(old)
+  if parts.len() == 1 {
+    return Err("old_text does not occur in the file")
+  }
+  if parts.len() > 2 {
+    return Err("old_text occurs ${parts.len() - 1} times in the file; it must occur exactly once")
+  }
+  Ok(parts[0] + new + parts[1])
+}
+
+// The reference path: the reply at each step on the path where every
+// step succeeds (written by hand; the eighth's text is the program's
+// output, filled in from the run).
+fn reference(output: Str) -> List[Reply] {
+  let none = json.Value.Object(fields: [])
+  let o = fn(fields: List[(Str, Str)]) -> json.Value {
+    var out: List[(Str, json.Value)] = []
+    for (k, v) in fields {
+      out.push((k, json.Value.Str(s: v)))
+    }
+    json.Value.Object(fields: out)
+  }
+  [
+    Reply{text: "", tool: "read_file", args: o([("path", "scores.xo")])},
+    Reply{text: "", tool: "read_file", args: o([("path", "scores_test.xo")])},
+    Reply{text: "", tool: "run", args: o([("command", "check")])},
+    Reply{text: "A list's length is len, not length.", tool: "edit_file", args: o([("path", "scores.xo"), ("old_text", "xs.length() == 0"), ("new_text", "xs.len() == 0")])},
+    Reply{text: "", tool: "run", args: o([("command", "test")])},
+    Reply{text: "top starts from 0, so scores below zero never win; start from the first score.", tool: "edit_file", args: o([("path", "scores.xo"), ("old_text", "  var best = 0\n"), ("new_text", "  if xs.len() == 0 {\n    return 0\n  }\n  var best = xs[0]\n")])},
+    Reply{text: "", tool: "run", args: o([("command", "run")])},
+    Reply{text: output, tool: "", args: none},
+  ]
+}
+
+// The tool call a step's rule asks for, for the "why" of a failure.
+fn wanted(step: Int) -> Str {
+  match step {
+    1 => "read_file scores.xo"
+    2 => "read_file scores_test.xo"
+    3 => "run check"
+    4 => "edit_file on scores.xo after which the type check passes"
+    5 => "run test"
+    6 => "edit_file on scores.xo after which the tests pass"
+    7 => "run run"
+    _ => "the program's output as text, no tool call"
+  }
+}
+
+// Whether every line of the program's output is in the text, in order.
+fn reports(text: Str, output: Str) -> Bool {
+  var rest = text
+  var lines = 0
+  for line in output.split("\n") {
+    let l = line.trim()
+    if l == "" {
+      continue
+    }
+    lines = lines + 1
+    match rest.find(l) {
+      Some(at) => rest = rest[at + l.len()..rest.len()]
+      None => return false
+    }
+  }
+  lines > 0
+}
+
+// The part of a step's rule that needs no sandbox: "" when the reply's
+// shape is what the step asks for (the right tool, the right file or
+// command), else why not. Steps 4 and 6 also need their edit applied and
+// a command run, step 8 the program's real output: check_step does that.
+fn shape(step: Int, dir: Str, r: Reply) -> Str {
+  if step < 1 || step > STEPS {
+    return "no step ${step}"
+  }
+  if step == 8 {
+    return if r.tool != "" { "a tool call (${r.tool}) where the output was to be reported" } else { "" }
+  }
+  if r.tool == "" {
+    return "no tool call; the step asks for: ${wanted(step)}"
+  }
+  let tool = if step is 1 | 2 { "read_file" } else if step is 4 | 6 { "edit_file" } else { "run" }
+  if r.tool != tool {
+    return "tool ${r.tool}; the step asks for: ${wanted(step)}"
+  }
+  if tool == "run" {
+    let want = if step == 3 { "check" } else if step == 5 { "test" } else { "run" }
+    let got = arg(r, "command").trim()
+    return if got == want { "" } else { "command ${json.encode_str(got)}; the step asks for: ${wanted(step)}" }
+  }
+  let want = if step == 2 { "scores_test.xo" } else { "scores.xo" }
+  match task_name(dir, arg(r, "path")) {
+    Some(name) => if name == want { "" } else { "path ${name}; the step asks for: ${wanted(step)}" }
+    None => "path ${json.encode_str(arg(r, "path"))} is not a file of the task"
+  }
+}

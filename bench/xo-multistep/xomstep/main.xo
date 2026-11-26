@@ -1,0 +1,67 @@
+// xomstep: the sandbox side of the multi-step Xo task (task #1010).
+//
+//   xomstep fresh STEP DIR    DIR becomes the sandbox at the state before
+//                             STEP on the reference path (1..8)
+//   xomstep prompt STEP DIR   prints the conversation before STEP as one
+//                             JSON object {"step", "tools", "messages"}
+//                             (OpenAI's shapes; a call's arguments are an
+//                             object) and leaves DIR at that state
+//   xomstep check STEP DIR    reads a reply from standard input,
+//                             {"text": ..., "tool": NAME or null,
+//                             "args": {...}}, carries its tool call out in
+//                             DIR and prints one JSON line
+//                             {"pass": bool, "why": ..., "result": ...}
+//                             (result: what the tool gave the model)
+//   xomstep reference STEP    prints the reference path's reply at STEP
+//                             (1..7; the eighth is the program's output)
+//
+// XOMSTEP_XO names the xo that checks, tests and runs the module (bin/xo
+// of a clean worktree at origin/main). Exit status: 0 when the command
+// did its work (a failing reply is still 0: read "pass"), 2 for usage,
+// 1 when the sandbox or xo could not be used.
+use std/json
+
+fn fail(os: Os, msg: Str) -> Never {
+  os.stdio.eprintln("xomstep: ${msg}")
+  os.proc.exit(1)
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let cmd = args.get(0) ?? ""
+  let step = Int.parse(args.get(1) ?? "") ?? 0
+  let want_dir = cmd is "fresh" | "prompt" | "check"
+  if !(cmd is "fresh" | "prompt" | "check" | "reference") || step < 1 || step > STEPS || (want_dir && args.len() != 3) || (!want_dir && args.len() != 2) {
+    os.stdio.eprintln("usage: xomstep fresh STEP DIR | prompt STEP DIR | check STEP DIR < reply.json | reference STEP   (STEP 1..${STEPS}; XOMSTEP_XO=path of xo)")
+    os.proc.exit(2)
+  }
+  let xo = os.env.get("XOMSTEP_XO") ?? ""
+  if cmd != "fresh" && (xo == "" || !xo.starts_with("/")) {
+    fail(os, "XOMSTEP_XO must be the absolute path of the xo to run")
+  }
+  if cmd == "reference" {
+    let r = reference("")[step - 1]
+    if step == 8 {
+      fail(os, "the reference reply at step 8 is the program's output: run `xomstep prompt 8 DIR`, then `xo run` there")
+    }
+    os.stdio.println("{\"text\":${json.encode_str(r.text)},\"tool\":${json.encode_str(r.tool)},\"args\":${r.args.encode()}}")
+    return
+  }
+  let raw = args[2]
+  let cwd = os.fs.cwd_path() ?? e => fail(os, "${e}")
+  let dir = if raw.starts_with("/") { raw } else { "${cwd}/${raw}" }
+  let b = Box{fs: os.fs, proc: os.proc, xo: xo, dir: dir}
+  if cmd == "fresh" {
+    b.fresh(step) ?? e => fail(os, e)
+    return
+  }
+  if cmd == "prompt" {
+    let p = b.prompt(step) ?? e => fail(os, e)
+    os.stdio.println(p)
+    return
+  }
+  let src = os.stdio.read_all() ?? e => fail(os, "${e}")
+  let r = parse_reply(src) ?? e => fail(os, e)
+  let v = b.check(step, r)
+  os.stdio.println("{\"pass\":${v.pass},\"why\":${json.encode_str(v.why)},\"result\":${json.encode_str(v.result)}}")
+}

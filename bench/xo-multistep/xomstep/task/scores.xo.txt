@@ -1,0 +1,34 @@
+// scores: a few figures over a list of whole number scores.
+
+// The sum of the scores.
+fn total(xs: List[Int]) -> Int {
+  var sum = 0
+  for x in xs {
+    sum = sum + x
+  }
+  sum
+}
+
+// The mean of the scores, rounded toward zero; 0 for no scores.
+fn mean(xs: List[Int]) -> Int {
+  if xs.length() == 0 {
+    return 0
+  }
+  total(xs) / xs.len()
+}
+
+// The highest score; 0 for no scores.
+fn top(xs: List[Int]) -> Int {
+  var best = 0
+  for x in xs {
+    if x > best {
+      best = x
+    }
+  }
+  best
+}
+
+// One line about a named list of scores.
+fn summary(name: Str, xs: List[Int]) -> Str {
+  "${name}: total ${total(xs)}, mean ${mean(xs)}, top ${top(xs)}"
+}

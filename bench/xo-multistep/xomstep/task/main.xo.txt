@@ -1,0 +1,4 @@
+fn main(os: Os) {
+  os.stdio.println(summary("week", [3, 9, 4]))
+  os.stdio.println(summary("frost", [-5, -2, -9]))
+}

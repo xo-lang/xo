@@ -1,0 +1,18 @@
+test "total and mean" {
+  expect(total([3, 9, 4])) == 16
+  expect(mean([3, 9, 4])) == 5
+  expect(mean([])) == 0
+}
+
+test "top of positive scores" {
+  expect(top([3, 9, 4])) == 9
+  expect(top([])) == 0
+}
+
+test "top of scores below zero" {
+  expect(top([-5, -2, -9])) == -2
+}
+
+test "summary" {
+  expect(summary("week", [3, 9, 4])) == "week: total 16, mean 5, top 9"
+}
