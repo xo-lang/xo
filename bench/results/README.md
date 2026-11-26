@@ -419,3 +419,4 @@
 - [glm5-misses-2026-11-26.md](glm5-misses-2026-11-26.md): which experts the pool lacks (task #996): the last picks and the router's scores do not predict them; a rule that knew the future would read 2.5 times fewer
 - [glm5-halt-2026-11-26.md](glm5-halt-2026-11-26.md): fewer GPU runs a token (task #990): runs of 4 layers with a GPU-side halt are 5% faster at a 52,000 MB pool and 9% slower at 34,000 MB; the engine picks by the misses
 - [glm5-gpu-profile-2026-11-26.md](glm5-gpu-profile-2026-11-26.md): the GPU's time in a token by part and by kernel (task #995): dense matrices 49% at 1.6 times memory speed, experts 32% at 3.4 times
+- [glm5-cache-tier-2026-11-26.md](glm5-cache-tier-2026-11-26.md): the OS file cache as a second tier for experts (task #985): at pool 34000 reads through the file cache give 46% to 53% more tokens a second on two prompts with both rows valid, the same tokens, the cache levelling at 44 GB with the GPU's weights still resident
