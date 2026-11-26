@@ -165,13 +165,16 @@ float32. The real model (292 GiB) runs from a 37 GB pool at about 14
 tokens a second with exact picks. `bench/qwen-lowbit/ds_engram_prep.py
 DIR` writes the two files the n-gram lookup needs beside the model first.
 The next-token-prediction layers and the vision tower are left out;
-there is no prompt batch and no server engine for it yet.
+there is no server engine for it yet.
 
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
   expert is held. A GPU run ends after each layer's router and the lacked
   picks are read in, as GLM-5.3-Flash's (`XO_DS_CUT=0`: the scout).
   `XO_DS_PICKS=FILE` fills the pool from a saved pick profile before the
   prompt, `XO_DS_PICKS_OUT=FILE` writes a run's picks.
+- `XO_DS_BATCH` (16): the prompt's tokens but the last are read that many
+  positions at a time, a layer at a time, as GLM-5.3-Flash's `XO_G5_BATCH`
+  (one GPU run and one read of the lacked experts a layer; the same values).
 - `XO_QWEN_POS`: the positions a conversation may reach (2,048).
 - `XO_DS_NOFQ=1`: the activations are not rounded through FP8 and FP4
   (the model was trained seeing them rounded; for comparisons).

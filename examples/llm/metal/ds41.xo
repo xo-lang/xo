@@ -185,6 +185,21 @@ struct DS {
   evicted: Int
   halts: Int
   scouted: Int
+  // step_multi's buffers a position, bn positions: the streams, the two mixes, the MLP's rounded input, post and
+  // comb, the picks and their weights, the candidates, an index selection a layer (0 where the layer has none),
+  // the engram's rows an engram layer
+  bn: Int
+  bxa: List[Int]
+  bxb: List[Int]
+  bpm: List[Int]
+  bxq: List[Int]
+  bfpost: List[Int]
+  bfcomb: List[Int]
+  bsi: List[Int]
+  bsw: List[Int]
+  bcand: List[Int]
+  bselb: List[Int]
+  berows: List[Int]
   // XO_DS_CUT=1: a run ends after each layer's router and the picks the pool lacks are read in before the
   // layer's MLP runs (no halt, no scout)
   cut: Bool
@@ -440,7 +455,8 @@ fn ds_rot_tables(n: Int, dims: Int, theta: Float, yarn: List[Float]) -> (Int, In
 
 // The model in dir, conversations of up to max_pos positions.
 // pool_mb: 0 for every expert held, or the MB of a pool the experts a token picks are read into.
-fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> DS ! Str {
+// batch: the positions step_multi takes at a time (its buffers are made for that many).
+fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int) -> DS ! Str {
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -762,6 +778,39 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> DS ! Str {
   for z in sizes {
     t.push(scratch(z + 32)?)
   }
+  var bxa: List[Int] = []
+  var bxb: List[Int] = []
+  var bpm: List[Int] = []
+  var bxq: List[Int] = []
+  var bfpost: List[Int] = []
+  var bfcomb: List[Int] = []
+  var bsi: List[Int] = []
+  var bsw: List[Int] = []
+  var bcand: List[Int] = []
+  var bselb: List[Int] = []
+  var berows: List[Int] = []
+  for _p in 0..batch {
+    bxa.push(scratch(4 * h)?)
+    bxb.push(scratch(4 * h)?)
+    bpm.push(scratch(32)?)
+    bpm.push(scratch(32)?)
+    bxq.push(scratch(h)?)
+    bfpost.push(scratch(32)?)
+    bfcomb.push(scratch(32)?)
+    bsi.push(scratch(n * 32 + 16)?)
+    bsw.push(scratch(32)?)
+    bcand.push(scratch(max_pos + 16)?)
+    for ly in layers {
+      bselb.push(if ly.selb != 0 { scratch(max_pos + 16)? } else { 0 })
+    }
+    for _k in erows {
+      let rb = mg.xg_alloc(((ecols * erb + 63) / 64) * 64)
+      if rb == 0 {
+        return Err("the engram's rows: ${mg.xg_last_error()}")
+      }
+      berows.push(rb)
+    }
+  }
   Ok(DS{
     layers: layers,
     hidden: h,
@@ -854,6 +903,18 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> DS ! Str {
     evicted: 0,
     halts: 0,
     scouted: 0,
+    bn: batch,
+    bxa: bxa,
+    bxb: bxb,
+    bpm: bpm,
+    bxq: bxq,
+    bfpost: bfpost,
+    bfcomb: bfcomb,
+    bsi: bsi,
+    bsw: bsw,
+    bcand: bcand,
+    bselb: bselb,
+    berows: berows,
     cut: false,
     miss: scratch(16)?,
     gpu_us: 0,
@@ -1028,6 +1089,267 @@ fn (var m: DS) prefill(fs: Fs, path: Str) -> Int ! Str {
     return Err("the pick profile's experts: ${mg.xg_last_error()}")
   }
   Ok(made)
+}
+
+// A batch of prompt tokens a layer at a time (task #974), as glm5.xo's step_multi: ids at positions pos0 on,
+// every layer for all of them before the next; a position's kernels are step()'s in step()'s order within a
+// layer, so the values are step()'s. One GPU run and one cut a layer for the batch. A position's own between
+// layers: its streams, its two mixes, the MLP's rounded input, post and comb, its picks, the index selection it
+// carries and its candidates (b* buffers), and its engram rows. No logits: the caller steps the last token.
+fn (var m: DS) step_multi(ids: List[Int], pos0: Int) -> Int {
+  let np = ids.len()
+  if np == 0 {
+    return 0
+  }
+  if pos0 + np > m.max_pos || np > m.bn {
+    return -1
+  }
+  let h = m.hidden
+  let hd = m.hd
+  let t = m.t
+  let none: List[UInt32] = []
+  let ne = m.erows.len()
+  for p in 0..np {
+    let pos = pos0 + p
+    let id = ids[p]
+    if id < 0 || id >= m.vocab {
+      return -1
+    }
+    if ne > 0 {
+      while m.hist.len() <= pos {
+        m.hist.push(m.epad)
+      }
+      m.hist[pos] = m.tmap[id]
+      for k in 0..ne {
+        var roll = 0
+        let per = m.ecols / 3
+        for g in 0..4 {
+          let tok = if pos >= g { m.hist[pos - g] } else { m.epad }
+          let prod = tok * m.emult[k][g]
+          roll = if g == 0 { prod } else { roll ^ prod }
+          if g > 0 {
+            for hh in 0..per {
+              let col = (g - 1) * per + hh
+              let row = roll % m.eprime[k][col] + m.eoff[k][col]
+              let at = col * m.erb
+              let rb = m.berows[p * ne + k]
+              mg.xg_fread_add(rb, at, m.epath[k][0], m.eat[k][0] + row * (m.edim / 2), m.edim / 2)
+              mg.xg_fread_add(rb, at + m.edim / 2, m.epath[k][1], m.eat[k][1] + row * (m.edim / 32) * 2, (m.edim / 32) * 2)
+              mg.xg_fread_add(rb, at + m.edim / 2 + (m.edim / 32) * 2, m.epath[k][2], m.eat[k][2] + row * (m.edim / 32) * 2, (m.edim / 32) * 2)
+            }
+          }
+        }
+      }
+    }
+    mg.xg_write_at(m.bpm[p * 2], 0, ds_f32s([1.0, 0.0, 0.0, 0.0]))
+  }
+  if ne > 0 {
+    if mg.xg_fread_run() < 0 {
+      return -8
+    }
+  }
+  let s = m.win + m.max_pos
+  let ascale = 1.0 / Float(hd).sqrt()
+  m.tick = m.tick + 1
+  var zb = BytesBuilder.with_capacity(8)
+  zb.write_le(0, 4)
+  zb.write_le(1, 4)
+  mg.xg_write_at(m.miss, 0, zb.freeze())
+  // (what a layer hands on: the last kv-source layer's pool and keys, the same for every position; the last index
+  // layer's selection, a position its own)
+  var pool = 0
+  var keys = 0
+  var psel: List[Int] = []
+  for _p in 0..np {
+    psel.push(0)
+  }
+  mg.xg_begin()
+  for p in 0..np {
+    m.rp(DK_EMB, [m.emb, m.bxa[p]], 4 * h, [u(h), u(ids[p])])
+  }
+  let nl = m.layers.len()
+  for li in 0..nl {
+    let ly = m.layers[li]
+    for p in 0..np {
+      let pos = pos0 + p
+      let xa = m.bxa[p]
+      let xb = m.bxb[p]
+      let pm_in = m.bpm[p * 2 + li % 2]
+      let pm_out = m.bpm[p * 2 + (li + 1) % 2]
+      let bsel = m.bselb[p * nl + li]
+      let bcand = m.bcand[p]
+      var selb = psel[p]
+      var n = 0
+    if ly.eng >= 0 {
+      let en = m.ecols * m.edim
+      m.rp(DK_ENGROW, [m.berows[p * m.erows.len() + ly.eng], t[DT_EEMB]], en, [u(m.edim), u(m.erb)])
+      m.fqr(DK_FQ8, t[DT_EEMB], t[DT_EEMBQ], en)
+      m.rk(DK_MXLIN, [ly.ewkv_w, ly.ewkv_s, t[DT_EEMBQ], t[DT_EKV]], 5 * h, [u(en)])
+      m.rk(DK_ENGGATE, [xa, t[DT_EKV], ly.eqw, ly.ekw, t[DT_EGATE]], 4, [u(h), fbits(m.eps), fbits(0.000001), fbits(1.0 / Float(h).sqrt())])
+      m.rp(DK_ENGADD, [xa, t[DT_EKV], t[DT_EGATE]], 4 * h, [u(h)])
+      m.seg(0)
+    }
+    // attention: its mixes (for its expand, and the MLP's collapse), its input from the incoming mix
+    m.hcmix(ly.afn, xa)
+    m.rk(DK_HCSINK, [m.mix, ly.ascale, ly.abase, ly.apre, m.apost, m.acomb], 1, [u(m.hc_iters), fbits(m.hc_eps)])
+    m.rk(DK_COLP, [xa, pm_in, m.xn, t[DT_COLP]], h / 32, [u(h)])
+    m.rk(DK_COLF, [m.xn, t[DT_COLP], ly.n1, m.xq], h / 32, [u(h), fbits(m.eps), u(m.fq)])
+    m.qlin(ly.wqa, m.xq, t[DT_QA], m.qr, h)
+    m.rk(DK_NORMFQ, [t[DT_QA], ly.qn, t[DT_QRQ]], m.qr / 32, [u(m.qr), fbits(m.eps), u(m.fq)])
+    m.qlin(ly.wqb, t[DT_QRQ], t[DT_Q], m.heads * hd, m.qr)
+    let ct = if ly.ratio == 0 { m.lcos } else { m.ccos }
+    let st = if ly.ratio == 0 { m.lsin } else { m.csin }
+    m.rot(t[DT_Q], ct, st, t[DT_QROT], m.heads * hd, hd, pos, 0)
+    m.qlin(ly.wkv, m.xq, t[DT_KV], hd, h)
+    m.rk(DK_RMS, [t[DT_KV], ly.kvn, t[DT_KVN]], 1, [u(hd), fbits(m.eps), u(1)])
+    m.rot(t[DT_KVN], ct, st, t[DT_KVR], hd, hd, pos, 0)
+    m.fqr(DK_FQ8, t[DT_KVR], t[DT_KVQ], hd)
+    m.put(t[DT_KVQ], ly.ring, hd, (pos % m.win) * hd)
+    m.seg(1)
+    n = 0
+    if ly.ratio > 0 {
+      if ly.kvsrc {
+        var made = false
+        if ly.ratio == 1 {
+          m.qlin(ly.cwkv, m.xn, t[DT_CLAT0], hd, h)
+          made = true
+        } else {
+          m.qlin(ly.cwkv, m.xn, t[DT_CT1], hd, h)
+          m.put(t[DT_CT1], ly.ckv, hd, (pos % 2) * hd)
+          m.qlin(ly.cwg, m.xn, t[DT_CT2], hd, h)
+          m.put(t[DT_CT2], ly.cgs, hd, (pos % 2) * hd)
+          if pos % 2 == 1 {
+            m.rp(DK_COMP2, [ly.ckv, ly.cgs, t[DT_CLAT0]], hd, [u(hd)])
+            made = true
+          }
+        }
+        if made {
+          let slot = pos / ly.ratio
+          let cpos = slot * ly.ratio
+          m.rk(DK_RMS, [t[DT_CLAT0], ly.cnorm, t[DT_CLAT]], 1, [u(hd), fbits(m.eps), u(1)])
+          m.rot(t[DT_CLAT], m.ccos, m.csin, t[DT_CROT], hd, hd, cpos, 0)
+          m.fqr(DK_FQ4C, t[DT_CROT], t[DT_CQ], hd)
+          m.put(t[DT_CQ], ly.pool, hd, slot * hd)
+          if ly.idxsrc {
+            // (the index key from the latent before its rotation)
+            m.qlin(ly.iwk, t[DT_CLAT], t[DT_IK0], m.idim, hd)
+            m.rk(DK_RMS, [t[DT_IK0], ly.ikn, t[DT_IK1]], 1, [u(m.idim), fbits(m.eps), u(1)])
+            m.rot(t[DT_IK1], m.ccos, m.csin, t[DT_IK2], m.idim, m.idim, cpos, 0)
+            m.fqr(DK_FQ4, t[DT_IK2], t[DT_IK3], m.idim)
+            m.put(t[DT_IK3], ly.keys, m.idim, slot * m.idim)
+          }
+        }
+        pool = ly.pool
+        keys = ly.keys
+      }
+      n = (pos + 1) / ly.ratio
+      if pool == 0 {
+        n = 0
+      }
+      if n > 0 && ly.idxsrc && keys != 0 {
+        let qn = m.iheads * m.idim
+        m.qlin(ly.iwq, t[DT_QRQ], t[DT_IQ0], qn, m.qr)
+        m.rot(t[DT_IQ0], m.ccos, m.csin, t[DT_IQ1], qn, m.idim, pos, 0)
+        m.fqr(DK_FQ4, t[DT_IQ1], t[DT_IQ2], qn)
+        m.qlin(ly.iwp, m.xn, t[DT_IW], m.iheads, h)
+        let wscale = 1.0 / (Float(m.idim).sqrt() * Float(m.iheads).sqrt())
+        let use_cand = m.cand_src >= 0 && li > m.cand_src
+        m.rk(DK_IDX, [t[DT_IQ2], keys, t[DT_IW], bcand, t[DT_ISC]], n, [u(m.idim), u(m.iheads), u(n), fbits(wscale), u(if use_cand { 1 } else { 0 })])
+        if li == m.cand_src {
+          let nb = (n + m.cand_bs - 1) / m.cand_bs
+          m.rp(DK_BLK, [t[DT_ISC], t[DT_BLK], t[DT_BLKP]], nb, [u(n), u(m.cand_bs), u((n - 1) / m.cand_bs)])
+          m.rp(DK_TOP, [t[DT_BLKP], t[DT_BLK], bcand], n, [u(nb), u(if m.cand_blocks < nb { m.cand_blocks } else { nb }), u(m.cand_bs), u(1)])
+        }
+        m.rp(DK_TOP, [t[DT_ISC], t[DT_ISC], bsel], n, [u(n), u(if m.index_topk < n { m.index_topk } else { n }), u(1), u(0)])
+        selb = bsel
+      }
+      if selb == 0 {
+        n = 0
+      }
+    }
+    m.seg(2)
+    m.rk(DK_ATTW, [t[DT_QROT], ly.ring, t[DT_SC]], m.heads * m.win, [u(hd), u(m.win), u(pos), fbits(ascale), u(s)])
+    if n > 0 {
+      m.rk(DK_ATTP, [t[DT_QROT], pool, selb, t[DT_SC]], m.heads * n, [u(hd), u(m.win), u(n), fbits(ascale), u(s)])
+    }
+    m.rk(DK_ATTSM, [t[DT_SC], ly.sink], m.heads, [u(m.win + n), u(s)])
+    m.rp(DK_ATTO, [t[DT_SC], ly.ring, if n > 0 { pool } else { ly.ring }, t[DT_ATT]], m.heads * hd, [u(hd), u(m.win), u(n), u(s)])
+    m.rot(t[DT_ATT], ct, st, t[DT_ATTR], m.heads * hd, hd, pos, 1)
+    m.seg(3)
+    let on = m.ogroups * m.orank
+    m.rk(DK_WOA, [ly.woa, t[DT_ATTR], t[DT_OA]], on, [u(m.heads * hd / m.ogroups), u(m.orank)])
+    m.fqr(DK_FQ8, t[DT_OA], t[DT_OAQ], on)
+    m.qlin(ly.wob, t[DT_OAQ], m.o, h, on)
+    m.rp(DK_HCEXP, [xa, m.o, m.apost, m.acomb, xb, m.zero], 4 * h, [u(h)])
+      psel[p] = selb
+      // (the MLP's mixes, its input, the router: before the cut)
+      m.hcmix(ly.ffn, xb)
+      m.rk(DK_HCSINK, [m.mix, ly.fscale, ly.fbase, pm_out, m.bfpost[p], m.bfcomb[p]], 1, [u(m.hc_iters), fbits(m.hc_eps)])
+      m.rk(DK_COLP, [xb, ly.apre, m.xn, t[DT_COLP]], h / 32, [u(h)])
+      m.rk(DK_COLF, [m.xn, t[DT_COLP], ly.n2, m.bxq[p]], h / 32, [u(h), fbits(m.eps), u(m.fq)])
+      m.rk(DK_BFLIN, [ly.rw, m.xn, t[DT_RL], m.zero], m.experts, [u(h)])
+      m.rp(DK_SCORE, [t[DT_RL], ly.rbias, t[DT_RRAW], t[DT_RVAL]], m.experts, none)
+      m.rk(DK_RANK, [t[DT_RVAL], t[DT_RRAW], m.bsi[p], m.bsw[p]], m.experts, [u(m.experts), u(m.pw), u(li * m.pw)])
+    }
+    if m.pooled {
+      // (the cut: every position's picks of the layer, the lacked ones read in at once)
+      if mg.xg_commit() < 0 {
+        return -1
+      }
+      m.runs = m.runs + 1
+      m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+      var picks: List[Int] = []
+      for p in 0..np {
+        let pv = mg.xg_read_at(m.bsi[p], li * m.pw * 4, m.top_k * 4).view[UInt32]()
+        for j in 0..m.top_k {
+          let e = Int(pv[j])
+          if e < m.experts {
+            m.xuse[li * m.experts + e] = m.tick
+            m.xcount[li * m.experts + e] = m.xcount[li * m.experts + e] + 16
+            m.xtot[li * m.experts + e] = m.xtot[li * m.experts + e] + 1
+            picks.push(e)
+          }
+        }
+      }
+      m.floor = li
+      var lacked = 0
+      for e in picks {
+        if m.xslot[li * m.experts + e] < 0 {
+          if m.expert(li, e) < 0 {
+            return -3
+          }
+          lacked = lacked + 1
+        }
+      }
+      if lacked > 0 {
+        if mg.xg_fread_run() < 0 {
+          return -4
+        }
+        m.read_us = mg.xg_fread_us()
+      }
+      mg.xg_begin()
+    }
+    for p in 0..np {
+      let kn = m.top_k * m.minter
+      m.rk(DK_RN2, [m.bsw[p], m.tab, m.bsi[p], m.miss], 1, [u(m.top_k), fbits(m.scaling), u(li * m.pw), u(li * m.experts)])
+      m.rk(DK_XMLP, m.pool22 + [m.tab, m.bsi[p], m.bsw[p], m.bxq[p], t[DT_FF], m.miss], kn, [u(m.minter), u(h), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), fbits(m.limit), u(li)])
+      m.fqr(DK_FQ8, t[DT_FF], t[DT_FFQ], kn)
+      m.rk(DK_XDOWN, m.pool22 + [m.tab, m.bsi[p], t[DT_FFQ], t[DT_RO], m.miss], h, [u(h), u(m.minter), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), u(m.top_k)])
+      m.rk(DK_SHMLP, [ly.s1.w, ly.s1.s, ly.s1.b, ly.s3.w, ly.s3.s, ly.s3.b, m.bxq[p], t[DT_SFF]], m.minter, [u(h), u(ly.s1.bits), fbits(m.limit)])
+      m.fqr(DK_FQ8, t[DT_SFF], t[DT_SFFQ], m.minter)
+      m.qlin(ly.s2, t[DT_SFFQ], t[DT_SH], h, m.minter)
+      m.rp(DK_ADDEXP, [m.bxb[p], t[DT_RO], t[DT_SH], m.bfpost[p], m.bfcomb[p], m.bxa[p]], 4 * h, [u(h)])
+    }
+  }
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  m.runs = m.runs + 1
+  m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+  if Int(mg.xg_read_at(m.miss, 0, 4).view[UInt32]()[0]) != 0 {
+    return -2
+  }
+  0
 }
 
 // One token at position pos: the most likely next token, or under 0.
@@ -1466,7 +1788,8 @@ fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 2048
   // (XO_QWEN_XMB: the MB of the experts' pool; 0, every expert held)
   let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
-  var m = load_ds41(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb)?
+  // (XO_DS_BATCH, 16: the prompt's tokens but the last are read that many positions at a time, step_multi)
+  var m = load_ds41(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, Int.parse(os.env.get("XO_DS_BATCH") ?? "") ?? 16)?
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_DS_TRACE") ?? "") == "1" {
     m.trace_at = ids.len() - 1
@@ -1500,7 +1823,24 @@ fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var agree = 0
   let tp = os.clock.now()
   var tok = -1
+  var bi0 = 0
+  if m.bn > 1 && (m.cut || !m.pooled) && m.trace_at < 0 && !m.prof {
+    while bi0 < ids.len() - 1 {
+      var part: List[Int] = []
+      while part.len() < m.bn && bi0 + part.len() < ids.len() - 1 {
+        part.push(ids[bi0 + part.len()])
+      }
+      let r = m.step_multi(part, bi0)
+      if r < 0 {
+        return Err("batch at ${bi0}: ${r} ${mg.xg_last_error()}")
+      }
+      bi0 = bi0 + part.len()
+    }
+  }
   for (i, id) in ids.indexed() {
+    if i < bi0 {
+      continue
+    }
     m.forced = if i == ids.len() - 1 && force.len() > 0 { force[0] } else { -1 }
     tok = m.step(id, i)
     if tok < 0 {
