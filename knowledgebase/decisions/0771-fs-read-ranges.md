@@ -192,9 +192,8 @@ program can implement (decision 0307): a new method would break those.
   straight. The buffers are one mapping made before the threads start
   (8 MiB a thread, only when the batch has such a request; a thread
   takes one at its first), unmapped at the end.
-- **open_direct** sets `F_NOCACHE` on macOS. Linux's `O_DIRECT` is not
-  built: `open_direct` is an error there for now, as on every other
-  system.
+- **open_direct** sets `F_NOCACHE` on macOS. Linux's `O_DIRECT` came in
+  the next change ("Linux" below); every other system is an error.
 - **start_ranges and Reads.** The same block, with a count of running
   threads that a joiner sleeps on (a futex word); the threads are
   detached (`pool.thread_start`). `done()` reads the count; `join()`
@@ -257,6 +256,24 @@ descriptor (stages 2 and 3 made that an error naming the limit).
   a MemFs file read into a window over C memory, a started read past
   the end whose error comes at the join, `open_direct` opening the MemFs
   file, and a real file's path not found from the test world.
+
+## Linux (2026-11-26, task #977)
+
+`open_direct` on Linux adds `O_DIRECT` to the descriptor's flags after
+the open (`fcntl` F_GETFL, F_SETFL; std/native/llrt linux.xo
+set_direct). The flag's value is the architecture's: 0x10000 on arm64,
+the generic 0x4000 on x86-64 and riscv64. Linux enforces what macOS
+only rewards: a read whose offset, length or memory is not block
+aligned fails with EINVAL. `read_ranges`' reads of a direct file are
+already aligned to 16384 (a multiple of every block size in use), so
+they pass; a `read` or `read_at` of such a file may be refused, and a
+file system with no direct reads (tmpfs) refuses the flag itself, which
+`open_direct` reports as its error. No cached read is made in either
+case. Test: cmd/xo TestOpenDirectReads (testdata/open_direct_read: an
+unaligned and an aligned range through a direct file into C memory),
+which runs on macOS and Linux and skips, with the system's message,
+where the directory's file system has no O_DIRECT. Windows and FreeBSD:
+still an error.
 
 ## Consequences
 

@@ -402,7 +402,7 @@ fn (b: NumBuf[T]) freeze() -> View[T]                // no copy; moves b
 struct MutBytes {}                                   // move only; made by a `use c` binding alone (core 4.5)
 fn (b: MutBytes) len() -> Int                        // any size (not a Bytes: no 4 GiB bound)
 fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes  // the same memory; a fault outside b
-fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (decision 0771)
+fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (macOS, Linux; decision 0771)
 struct ReadReq { file: File, offset: Int, dst: MutBytes }
 fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read   // every range in full into its window, concurrently
 struct Reads {}                                      // move only: reads started and not waited for
@@ -448,8 +448,13 @@ macOS the descriptor gets `F_NOCACHE`, and `read_ranges` keeps each of
 its reads page aligned, which is what makes that flag hold: a range
 whose offset, length and window address are all multiples of 16384 is
 read straight to its place, any other as the aligned span around it,
-8 MiB at a time, into an aligned buffer and copied. On another system
-`open_direct` is an error, never a cached read. In a test world it
+8 MiB at a time, into an aligned buffer and copied. On Linux the
+descriptor gets `O_DIRECT`, which the system itself holds to block
+aligned reads: `read_ranges`' aligned reads satisfy it, and any other
+read of such a file (`read`, `read_at`) may be refused with "invalid
+argument", as is the open on a file system with no direct reads
+(tmpfs). On another system `open_direct` is an error, never a cached
+read. In a test world it
 opens the test's `MemFs` file as `fs.open` does (there is no cache to
 bypass, and the real file system is not reached); for a program's own
 `Fs` it is that value's `open`. It is a function because `Fs` is an

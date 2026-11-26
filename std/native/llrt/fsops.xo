@@ -153,15 +153,26 @@ const R_PAGE = 16384
 const R_CHUNK = 8388608
 
 /// open_direct's part after the open: the descriptor of f set to bypass
-/// the file cache. 0, or the status recorded for path x. Only macOS has
-/// it so far (F_NOCACHE); elsewhere the status is that of ENOTSUP, so the
-/// caller reports an error and no cached read is made.
+/// the file cache. 0, or the status recorded for path x. macOS sets
+/// F_NOCACHE and Linux O_DIRECT; elsewhere the status is that of
+/// ENOTSUP, so the caller reports an error and no cached read is made.
 pub fn file_nocache(f: rt.FsFile, x: Str) -> Int {
   let l = layer()
+  let fd = rt.mem_load(rt.obj_addr(f), F_FD, 8)
+  if l == 1 && target.os == TargetOs.Linux {
+    // O_DIRECT: the system refuses a read that is not block aligned, so
+    // a read of this file outside read_ranges (which aligns) is an error
+    // and never a cached read
+    let r = linux.set_direct(fd)
+    if r < 0 {
+      return fail(l, -r, x)
+    }
+    return ok()
+  }
   if l != 2 {
     return fail(l, 45, x)
   }
-  let r = darwin.nocache(rt.mem_load(rt.obj_addr(f), F_FD, 8))
+  let r = darwin.nocache(fd)
   if r < 0 {
     return fail(l, -r, x)
   }

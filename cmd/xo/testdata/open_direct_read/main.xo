@@ -1,0 +1,44 @@
+// open_direct on this system (decision 0771): a file opened past the OS
+// file cache, and an unaligned range of it read into an unaligned
+// window. cmd/xo's TestOpenDirectReads runs it; it prints "refused: ..."
+// when the system or the directory's file system has no such open.
+use c "winc.h" link "winc.c"
+
+fn sum(b: Bytes) -> Int {
+  var s = 0
+  for x in b {
+    s += Int(x)
+  }
+  s
+}
+
+fn main(os: Os) {
+  var bb = ByteBuffer.new()
+  for i in 0..40000 {
+    bb.write(Bytes.from_list([UInt8(i % 251), UInt8((i * 7) % 253), 3, UInt8(i % 2), 9]))
+  }
+  let data = bb.next(bb.len())
+  let p = os.fs.create_temp(".", "direct-") ?? e => {
+    os.stdio.println("temp: ${e.display()}")
+    return
+  }
+  os.fs.write(p, data) ?? _ => ()
+  match open_direct(os.fs, p) {
+    Err(e) => os.stdio.println("refused: ${e.display().replace(p, "P")}")
+    Ok(f) => {
+      let big = winc.winc_buf(1)
+      // an odd offset and length to an odd address, then a page aligned
+      // range to a page aligned address
+      let r = read_ranges([
+        ReadReq{file: f, offset: 12345, dst: big.slice(7, 150001)},
+        ReadReq{file: f, offset: 16384, dst: big.slice(1048576, 32768)},
+      ])
+      match r {
+        Ok(_) => os.stdio.println("direct ok ${winc.winc_sum(1, 7, 150001)} want ${sum(data[12345..162346])} aligned ${winc.winc_sum(1, 1048576, 32768)} want ${sum(data[16384..49152])}")
+        Err(e) => os.stdio.println("read: ${e.display().replace(p, "P")}")
+      }
+      f.close() ?? _ => ()
+    }
+  }
+  os.fs.remove(p) ?? _ => ()
+}

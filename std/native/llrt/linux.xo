@@ -742,6 +742,22 @@ pub fn read_at(fd: Int, a: Int, n: Int) -> Int { rt.sys6(nrf(63, 0, 3), fd, a, r
 /// pread64(2) of at most n bytes at offset off to the address a.
 pub fn pread_at(fd: Int, a: Int, n: Int, off: Int) -> Int { rt.sys6(nrf(67, 17, 475), fd, a, raw.io_len(n), off, 0, 0) }
 
+/// O_DIRECT added to fd's status flags (fcntl F_GETFL 3, then F_SETFL 4;
+/// decision 0771, open_direct): 0, or -errno (EINVAL on a file system
+/// that has no direct reads, such as tmpfs). The flag is 0x10000 on
+/// arm64 (its own fcntl.h) and the generic 0x4000 on x86-64 and riscv64.
+/// Linux only: FreeBSD takes no Linux number here.
+pub fn set_direct(fd: Int) -> Int {
+  let call = nr(25, 72)
+  let fl = rt.sys6(call, fd, 3, 0, 0, 0, 0)
+  if fl < 0 {
+    return fl
+  }
+  let direct = if target.arch == TargetArch.Arm64 { 65536 } else { 16384 }
+  let r = rt.sys6(call, fd, 4, fl | direct, 0, 0, 0)
+  if r < 0 { r } else { 0 }
+}
+
 /// pwrite64(2) of at most n bytes from the address a at offset off.
 pub fn pwrite_at(fd: Int, a: Int, n: Int, off: Int) -> Int { rt.sys6(nrf(68, 18, 476), fd, a, raw.io_len(n), off, 0, 0) }
 

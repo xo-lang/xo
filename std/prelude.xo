@@ -1721,8 +1721,11 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
 fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
 /// fs.open for a file whose reads do not go through the OS file cache
 /// (decision 0771): for bytes the program keeps its own copy of, such as
-/// weights read into a buffer. macOS sets F_NOCACHE on the descriptor. A
-/// system without such a read is an error here, never a cached read. In
+/// weights read into a buffer. macOS sets F_NOCACHE on the descriptor
+/// and Linux O_DIRECT (a file opened so is for read_ranges there: Linux
+/// refuses any read that is not block aligned). Another system, or a
+/// file system with no direct reads, is an error here, never a cached
+/// read. In
 /// a test world it opens the test's MemFs file as fs.open does; for a
 /// program's own Fs value it is that value's open. A
 /// function and not a method: Fs is an interface a program can implement.

@@ -1,5 +1,17 @@
 # prelude changes
 
+## 2026-11-26: feature: open_direct on Linux (O_DIRECT)
+
+- Kind: feature (decision 0771, task #977)
+- Commit: this push
+- Found by: task #977's ask: the cache bypass on Linux as well as macOS
+- Go reference: none (Go has no direct open; programs pass syscall.O_DIRECT to os.OpenFile and align their own buffers)
+- Test: cmd/xo TestOpenDirectReads (macOS and Linux)
+
+`open_direct` now works on Linux: the descriptor gets `O_DIRECT`, and `read_ranges` reads it through block aligned
+spans as it does on macOS. Linux refuses any other read of such a file that is not block aligned, and refuses the
+open on a file system with no direct reads (tmpfs); both are errors, never cached reads.
+
 ## 2026-11-26: feature: read_ranges, start_ranges and open_direct
 
 - Kind: feature (decision 0771 stages 2 and 3, task #977)
