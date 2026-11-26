@@ -69,10 +69,14 @@ def main():
     paths = [p for p in sys.argv[1:] if not p.startswith("--")]
     tasks = [json.loads(l) for l in open(paths[0]) if l.strip()]
     resp = {}
+    cut = 0
+    toks = secs = think = 0
     for l in open(paths[1]):
         if l.strip():
             r = json.loads(l)
             resp[r["id"]] = r.get("text", "")
+            cut += r.get("finish") == "length"
+            toks += r.get("completion_tokens", 0); secs += r.get("seconds", 0); think += r.get("thinking_chars", 0)
     by = {}
     for t in tasks:
         text = resp.get(t["id"])
@@ -87,6 +91,8 @@ def main():
     for kind in sorted(by):
         print("%-5s %d of %d" % (kind, by[kind][1], by[kind][0]))
     print("total %d of %d" % (tot_k, tot_n))
+    # (a reply cut at the limit scores by its text like any other, 0 without an answer, and is counted here)
+    print("cost: %d completion tokens, %d characters of thinking, %d seconds; %d replies cut at the token limit" % (toks, think, secs, cut))
 
 if __name__ == "__main__":
     main()

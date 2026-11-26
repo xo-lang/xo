@@ -14,8 +14,16 @@ settings and the same scorer (`score.py`). 47 tasks:
 completions API (llama.cpp's llama-server at a recorded commit is the reference runtime) with these settings.
 
 A run: for every task, the model is given `prompt` as one user turn (its own chat template, no system prompt,
-greedy decoding, at most 1,024 new tokens; a reasoning model's lowest effort setting that still answers), and
-the reply's text goes into a line `{"id": ..., "text": ...}`. `python3 -I score.py tasks.jsonl replies.jsonl
+greedy decoding, at most 4,096 new tokens, the template's own default reasoning: no reasoning flag is set), and
+the reply's text without its thinking goes into a line `{"id": ..., "text": ...}` with the tokens, the
+thinking's length and the seconds as the answer's cost. A reply cut at 4,096 tokens scores by its text (0
+without an answer) and is counted.
+
+Changed on 2026-11-26 before any score was read: the first wording was "at most 1,024 new tokens; a reasoning
+model's lowest effort setting that still answers". The first run under it (Inkling 2 Mini in llama.cpp with
+`--reasoning-budget 0`) was a fault of that setting, not of the model: 20 of its first 26 replies were 1,024
+tokens of empty thinking messages opened and closed, with no answer. That run was discarded unscored, and both
+models are run under the rule above. The tasks are as committed at 00f976f8fa. `python3 -I score.py tasks.jsonl replies.jsonl
 [--detail]` prints the passes a kind. The code tasks' tests were checked against a reference solution, the
 answers of the others by hand or by the script that made them.
 
