@@ -2492,6 +2492,7 @@ fn qwen_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   os.stdio.println("tokens: ${m.fast_tokens} in one batch; ${m.heated} experts read in before the prompt (${pre_ms} ms)")
   os.stdio.println("experts: ${m.hits} picks found in the pool, ${m.made} read in (${m.made * (m.xbytes / 1024) / 1024} MB), ${m.evicted} given up; the pool ${m.slots} slots of ${m.xbytes / 1024} KB (${m.slots * (m.xbytes / 1024) / 1024} MB) for ${m.experts * m.layers.len()} experts")
+  os.stdio.println("peak footprint ${mg.xg_peak_footprint() / 1048576} MB")
   os.stdio.println("OUT ${out}")
   Ok(())
 }

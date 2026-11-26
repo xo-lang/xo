@@ -124,6 +124,12 @@ void xg_copy(int64_t dst, int64_t src, int64_t n);
 void xg_zero(int64_t buffer);
 void xg_free(int64_t handle);
 int64_t xg_live(void);
+// The process's largest memory footprint so far, in bytes: what
+// /usr/bin/time -l prints as "peak memory footprint" (the buffers the
+// GPU holds are in it; pages of mapped files are not). 0 when the system
+// does not say. A run prints it at its end (task #953), so that no
+// program has to stand between a run script and the model to measure it.
+int64_t xg_peak_footprint(void);
 
 // A kernel's GPU time inside a batch: on (1, sums cleared) or off (0);
 // the report is "all N us", then "name runs microseconds" a kernel,

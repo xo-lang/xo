@@ -236,7 +236,7 @@ fn (n: Q35Lm) is_gemma() -> Bool { false }
 
 fn (n: Q35Lm) last_error() -> Str { mg.xg_last_error() }
 
-fn (n: Q35Lm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
+fn (n: Q35Lm) stats() -> Str { "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576}" }
 
 fn (n: Q35Lm) id() -> Str { n.name }
 

@@ -24,3 +24,5 @@ directories outside the repository.
   model's own and whose stop is TERM then KILL; every run script of these
   results sources it (task #952, knowledgebase/gotchas/watchdog-kills-time-not-model.md).
   `guard_test.sh` checks it with a stand-in model.
+  A row carries the run's own `peak footprint N MB` line (task #953: the
+  runs print it at their end, GPU buffers included; rss leaves those out).

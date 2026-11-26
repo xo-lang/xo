@@ -6,6 +6,8 @@
 #include <sys/mman.h>
 #include <errno.h>
 #include <mach/mach_time.h>
+#include <libproc.h>
+#include <unistd.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include "xometal.h"
@@ -852,6 +854,11 @@ void xg_free(int64_t handle) {
   [lock unlock];
 }
 
+int64_t xg_peak_footprint(void) {
+  struct rusage_info_v4 ri;
+  if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri) != 0) return 0;
+  return (int64_t)ri.ri_lifetime_max_phys_footprint;
+}
 int64_t xg_live(void) {
   if (!ready()) return 0;
   [lock lock];

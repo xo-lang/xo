@@ -87,6 +87,16 @@ if [ "$rc" = 1 ] && [ "$n" = 0 ] && grep -q 'its process is gone' "$T/log5.txt";
 else
   echo "FAIL a run that goes on through TERM: status $rc, $n alive"; sed 's/^/     /' "$T/log5.txt"; fail=1
 fi
+# (a run's own `peak footprint N MB` line is on its row)
+(
+  . "$here/guard.sh"
+  GUARD_NAMES='q00[02]mg' guard_run printed "$T/out7.txt" 60 "$T/q002mg" -c 'echo "peak footprint 3072 MB"'
+) > "$T/log7.txt" 2>&1
+if grep -q 'peak footprint 3.0 GiB)' "$T/log7.txt"; then
+  echo "ok   a run's own peak footprint line is on its row"
+else
+  echo "FAIL a run's own peak footprint line is not on its row"; sed 's/^/     /' "$T/log7.txt"; fail=1
+fi
 # 5. a run over its seconds is stopped
 (
   . "$here/guard.sh"

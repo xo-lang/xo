@@ -24,10 +24,12 @@
 #
 # GUARD_NAMES: an extended regex of the model binaries' base names
 # (default: qNNNmg, gNNNmg, qserve35).
-# Prints one line: TAG (lowest free N GB, swap growth N MB, peak rss N GiB[, STOPPED: why]).
-# (rss is not a Metal program's footprint: its GPU buffers and mapped
-# files are not in it. The model's own figures or the free memory's
-# low mark say what it held.)
+# Prints one line: TAG (lowest free N GB, swap growth N MB, peak rss N
+# GiB[, peak footprint N GiB][, STOPPED: why]). rss is not a Metal
+# program's footprint (its GPU buffers are not in it): the footprint is
+# the model's own `peak footprint N MB` line, which examples/llm/metal's
+# runs print at their end (xg_peak_footprint), read from OUT. A run that
+# was stopped did not print it.
 
 guard_alive() {
   ps -axo comm | grep -cE "/(${GUARD_NAMES:-[qg][0-9]+mg|qserve35})\$"
@@ -92,7 +94,9 @@ guard_run() {
   done
   wait $g_pid 2>/dev/null
   trap - EXIT
-  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_why:+, STOPPED: $g_why})"
+  # (the model's own last word on its footprint, when it ended by itself: task #953)
+  g_fp=$(awk '/^peak footprint [0-9]+ MB/{v=$3} END{if (v != "") printf "%.1f", v/1024}' "$g_out" 2>/dev/null)
+  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}${g_why:+, STOPPED: $g_why})"
   if [ -n "$g_why" ]; then
     if guard_gone 10; then
       echo "GUARD: the run was stopped and its process is gone; the script ends"

@@ -1124,6 +1124,7 @@ fn qwen35_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   if m.pooled {
     os.stdio.println("pool: ${m.slots} slots of ${m.xbytes / 1024} KB, ${m.made} experts read, ${m.evicted} put out; ${m.runs} GPU runs and ${m.halts} halts in the steps; lacked weight ${if m.lack_n > 0 { m.lack / Float(m.lack_n) * 100.0 } else { 0.0 }:.2f}%")
   }
+  os.stdio.println("peak footprint ${mg.xg_peak_footprint() / 1048576} MB")
   os.stdio.println("OUT ${out}")
   if (os.env.get("XO_Q35_MARGIN") ?? "") == "1" {
     os.stdio.println("MARGIN (thousandths of a logit) ${margins}")

@@ -338,7 +338,7 @@ fn (n: QLm) last_error() -> Str { mg.xg_last_error() }
 
 // (not the pool's counts: they are behind the model's lock, which a
 // prompt being read holds, and /stats must answer meanwhile)
-fn (n: QLm) stats() -> Str { "\"live_handles\":${mg.xg_live()}" }
+fn (n: QLm) stats() -> Str { "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576}" }
 
 fn (n: QLm) id() -> Str { n.name }
 
