@@ -353,6 +353,9 @@ line of each request's prompt by part. Claude Code's first request (`claude -p`,
 in Inkling's format and tokens: 15,614 (its 12 tools 9,011, its system prompt 6,148, the messages 443), one
 `cache_control` mark at the system prompt's end. At a token a batch that is about 5 minutes for the first read;
 the mark's kept state is what later conversations start from.
+`proxy scenario FILE [ADDR [MODEL_DIR]]` plays a list of scripted steps (thinking, text, a tool call with its
+arguments), the step chosen by the replies the request's conversation already has: a harness's whole tool loop
+runs through the endpoint with replies known beforehand (`chat/api_test.xo` plays the harness's side).
 
 What the endpoint takes: `stream`, system text or blocks, text, `tool_use`, `tool_result` and `thinking` blocks,
 `tools`, `max_tokens` (cut to `XO_CHAT_MAX_REPLY`, 1,024 unless set: Claude Code asks for 32,000),

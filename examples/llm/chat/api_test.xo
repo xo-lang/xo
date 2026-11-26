@@ -333,3 +333,58 @@ test "a request's sizes by part add up to its prompt" {
   // the rest is the effort line every conversation has
   expect(all - tools - system - messages) == "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>".len()
 }
+
+const SCENARIO = "[{\"thinking\":\"Look at the file first.\",\"tool\":\"Read\",\"args\":{\"file_path\":\"/s/main.xo\"}},{\"text\":\"The name is misspelled.\",\"tool\":\"Edit\",\"args\":{\"file_path\":\"/s/main.xo\",\"old_string\":\"prinln\",\"new_string\":\"println\"}},{\"tool\":\"Bash\",\"args\":{\"command\":\"xo check .\"}},{\"text\":\"Fixed: it checks.\"}]"
+
+test "a scenario plays a tool loop: each reply is the step its conversation has reached" {
+  let b = match scenario_backend(SCENARIO, []) {
+    Ok(x) => x
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  // the harness's side: every tool_use is answered with a tool_result and sent back with the turns before
+  var turns: List[Str] = ["{\"role\":\"user\",\"content\":\"fix main.xo\"}"]
+  var seen: List[Str] = []
+  for round in 0..6 {
+    let ask = ask_of("{\"model\":\"m\",\"max_tokens\":400,\"messages\":[${turns.join(",")}]}")
+    let (g, body) = answer(b, ask, "${round}")
+    expect(g.err) == ""
+    let v = parsed(body)
+    let content = v.get("content") ?? json.Value.Null
+    var results: List[Str] = []
+    match content {
+      json.Value.List(blocks) => {
+        for bl in blocks {
+          let kind = str_field(bl, "type")
+          if kind == "tool_use" {
+            seen.push("${str_field(bl, "name")} ${(bl.get("input") ?? json.Value.Null).encode()}")
+            results.push("{\"type\":\"tool_result\",\"tool_use_id\":${json.encode_str(str_field(bl, "id"))},\"content\":\"result of ${str_field(bl, "name")}\"}")
+          } else if kind == "text" {
+            seen.push("text ${str_field(bl, "text")}")
+          }
+        }
+      }
+      _ => {}
+    }
+    if str_field(v, "stop_reason") != "tool_use" {
+      seen.push("stop ${str_field(v, "stop_reason")} after ${round + 1} requests")
+      break
+    }
+    turns.push("{\"role\":\"assistant\",\"content\":${content.encode()}}")
+    turns.push("{\"role\":\"user\",\"content\":[${results.join(",")}]}")
+  }
+  expect(seen) == ["Read {\"file_path\":\"/s/main.xo\"}", "text The name is misspelled.", "Edit {\"file_path\":\"/s/main.xo\",\"new_string\":\"println\",\"old_string\":\"prinln\"}", "Bash {\"command\":\"xo check .\"}", "text Fixed: it checks.", "stop end_turn after 4 requests"]
+  // the last prompt carried the three calls and their results in the format
+  let last = ask_prompt(b, ask_of("{\"model\":\"m\",\"max_tokens\":400,\"messages\":[${turns.join(",")}]}"))
+  expect(replies_in("ink", last)) == 3
+  expect(last.contains("<|message_tool|>Bash<|content_text|>result of Bash<|end_message|>")) == true
+  expect(last.contains("<|message_model|><|content_thinking|>Look at the file first.<|end_message|>")) == true
+}
+
+test "a scenario that is not a list of steps is refused" {
+  expect(scenario_backend("{}", []) is Err(_)) == true
+  expect(scenario_backend("[]", []) is Err(_)) == true
+  expect(scenario_backend("not json", []) is Err(_)) == true
+}

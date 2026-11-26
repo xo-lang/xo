@@ -150,14 +150,65 @@ fn (b: FakeBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, _pi
 // bytes.
 pub struct ScriptBackend {
   kind: Str
-  raw: Str
+  // the replies as the model would write them: the one for a prompt is
+  // chosen by how many replies the conversation in it already has (the
+  // last one again past the end), so a scenario of several turns plays
+  // out whatever the harness puts between them
+  raws: List[Str]
   tk: List[Tokenizer]
+}
+
+// A scenario's step as a whole reply in Inkling's writing: its thinking,
+// its text and its tool call (a step is an object with any of
+// "thinking", "text", and "tool" with "args").
+fn ink_step(step: json.Value) -> Str {
+  var sb = StrBuilder.new()
+  let thinking = str_field(step, "thinking")
+  if thinking != "" {
+    sb.write("${INK_MODEL}<|content_thinking|>${thinking}${INK_END}")
+  }
+  let text = str_field(step, "text")
+  if text != "" {
+    sb.write("${INK_MODEL}<|content_text|>${text}${INK_END}")
+  }
+  let tool = str_field(step, "tool")
+  if tool != "" {
+    let args = step.get("args") ?? json.Value.Object(fields: [])
+    sb.write(ink_call(json.Value.Object(fields: [("name", json.Value.Str(s: tool)), ("arguments", args)])))
+  }
+  sb.write(INK_STOP)
+  sb.freeze()
+}
+
+// A scenario read from JSON (a list of steps, see ink_step) as a
+// backend in Inkling's format.
+pub fn scenario_backend(src: Str, tk: List[Tokenizer]) -> ScriptBackend ! Str {
+  let v = json.parse_value(src) ?? e => return Err("scenario: ${e}")
+  var raws: List[Str] = []
+  match v {
+    json.Value.List(items) => {
+      for it in items {
+        raws.push(ink_step(it))
+      }
+    }
+    _ => return Err("scenario: expected a list of steps")
+  }
+  if raws.is_empty() {
+    return Err("scenario: no steps")
+  }
+  Ok(ScriptBackend{kind: "ink", raws: raws, tk: tk})
+}
+
+// How many replies the conversation of a prompt already has (Inkling's
+// format ends each with its end of sampling token; other formats: 0).
+fn replies_in(format: Str, prompt: Str) -> Int {
+  if format == "ink" { prompt.split(INK_STOP).len() - 1 } else { 0 }
 }
 
 // text as a whole reply in the format's own writing; tk: none or one.
 pub fn script_backend(format: Str, text: Str, tk: List[Tokenizer]) -> ScriptBackend {
   let raw = if format == "ink" { "<|message_model|><|content_text|>${text}<|end_message|><|content_model_end_sampling|>" } else { text }
-  ScriptBackend{kind: format, raw: raw, tk: tk}
+  ScriptBackend{kind: format, raws: [raw], tk: tk}
 }
 
 fn (b: ScriptBackend) id() -> Str {
@@ -176,8 +227,10 @@ fn (b: ScriptBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, _
   var n = 0
   var text = ""
   var finish = "stop"
+  let turn = replies_in(b.kind, prompt)
+  let raw = b.raws[if turn < b.raws.len() { turn } else { b.raws.len() - 1 }]
   // (a word a piece, as a model's tokens come)
-  for (i, w) in b.raw.split(" ").indexed() {
+  for (i, w) in raw.split(" ").indexed() {
     if n >= max_tokens {
       finish = "length"
       break
