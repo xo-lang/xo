@@ -65,6 +65,13 @@ guard_jobs() {
   if [ -n "${GUARD_JOBS:-}" ]; then sh -c "$GUARD_JOBS" 2>/dev/null | awk 'NR==1{printf "%d", $1}'; else echo 0; fi
 }
 
+# The pool for a run (owner, 2026-11-26, xw #431): the large one ($1) when no other heavy job runs on the machine
+# (GUARD_JOBS says 0), the small one ($2) beside another job or when GUARD_JOBS is not set (nothing is known
+# then). The large pools are run under a job tree line of 60 GB, the small under 56.
+guard_pool() {
+  if [ -n "${GUARD_JOBS:-}" ] && [ "$(guard_jobs)" = 0 ]; then echo "$1"; else echo "$2"; fi
+}
+
 guard_run() {
   g_tag=$1; g_out=$2; g_secs=$3; shift 3
   if [ "$(guard_alive)" != 0 ]; then

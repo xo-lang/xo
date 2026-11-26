@@ -123,6 +123,16 @@ if grep -q '^loaded .*TIMING VOID: other processes at [0-9]*% CPU)' "$T/log7c.tx
 else
   echo "FAIL the load and other-job marks"; sed 's/^/     /' "$T/log7c.txt"; fail=1
 fi
+# (the pool by the machine's other jobs: the large one only when GUARD_JOBS says none)
+p0=$(. "$here/guard.sh"; GUARD_JOBS='echo 0'; guard_pool 52000 34000)
+p1=$(. "$here/guard.sh"; GUARD_JOBS='echo 1'; guard_pool 52000 34000)
+p2=$(. "$here/guard.sh"; unset GUARD_JOBS; guard_pool 52000 34000)
+p3=$(. "$here/guard.sh"; GUARD_JOBS='false'; guard_pool 52000 34000)
+if [ "$p0" = 52000 ] && [ "$p1" = 34000 ] && [ "$p2" = 34000 ]; then
+  echo "ok   guard_pool: the large pool on an empty machine, the small beside a job or with no count ($p3 when the count fails)"
+else
+  echo "FAIL guard_pool: $p0 $p1 $p2 $p3"; fail=1
+fi
 # 5. a run over its seconds is stopped
 (
   . "$here/guard.sh"
