@@ -58,3 +58,11 @@ directories outside the repository.
 - `expert_lowrank.py MODEL_DIR`: the error of rank r and binary-factor forms of a sample of experts against 2 bit and 1 bit quantisers (task #991; results in bench/results/expert-lowrank-2026-11-26.md)
 - `pick_predict.py EXPERTS TOPK LOG...`: how many of a token's picks (and of the picks the pool lacked) cheap predictors name ahead, from the engine's XO_G5_PICKLOG files (task #996)
 - `evict_sim.py EXPERTS SLOTS PROFILE LOG...`: a pick log replayed against a pool under rules for the expert put out, with the floor of a rule that knows the future (task #996)
+- `evict_rules.py EXPERTS SLOTS PROFILE LOG...`: the same replay under rules from the cache literature (LRU-2, 2Q,
+  ARC, LIRS, segmented LRU with and without a ghost list, hyperbolic, the profile as a prior), task #999;
+  `evict_parts.py` (same arguments): what least recently used's reads are made of (compulsory first uses,
+  pre-filled experts lost before their first use, experts used and reloaded); `evict_cap.py EXPERTS SLOTS A,A,...
+  PROFILE LOG...`: recency capped by profile rank, a rule that lost; `evict_curve.py EXPERTS PROFILE LOG...`: least
+  recently used at every pool size in one pass, and the floor at three; `evict_learn.py EXPERTS SLOTS PROFILE
+  LOG LOG...`: a rule learned from the other logs (survival curves of the gaps by an expert's age, count, last
+  gap, layer), the ceiling of rules that know only the past (`bench/results/glm5-evict-rules-2026-11-26.md`).
