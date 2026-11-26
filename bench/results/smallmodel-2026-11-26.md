@@ -22,6 +22,24 @@ reply scored without its thinking.
 | replies cut at the token limit | 0 | 0 |
 | peak memory of the server | 18.6 GB | 16.4 GB |
 
+Two more columns, each defined and committed before its run:
+
+| | Inkling 2 Mini | Qwen3.8-27B |
+|---|---|---|
+| the makers' recommended sampling, strict, seeds 1 / 2 / 3 (`--recommended`, 05faf5633d) | 39 / 37 / 40: mean 38.7 | 44 / 43 / 44: mean 43.7 |
+| the same, "value correct" | 43 / 42 / 44: mean 43.0 | 46 / 44 / 45: mean 45.0 |
+| replies cut at 8,192 new tokens, any seed | 0 | 0 |
+| the 8 tool tasks through the model's own tool format (`--native-tools`, 149b0727a2), greedy | 3 | 5 |
+
+The recommended sampling is each maker's own: Inkling temperature 1.0, top_p 1.0, top_k 0 (its
+generation_config.json and unsloth's "Recommended Settings"; the upstream card names none); Qwen temperature 1.0,
+top_p 0.95, top_k 20, no penalties (its README, "Best Practices", thinking mode). It moves neither model by
+more than a task or two from its greedy score, and the gap between them stays about 5 strict and 2 "value
+correct". In the native tool format (the tools in the template, the user turn the request alone, so without the
+prompt's "You can call exactly one tool") both models often look first (`ls`, read the file) where the task
+wants the one direct call: that column measures how directly a model acts when not told to, and the
+plain-prompt row above stays the headline for tool calls.
+
 What the difference is made of:
 - qa: every strict qa failure of both models is the right value with a unit or a separator ("205 minutes",
   "720°", "1,679,616") where the task says "the final answer only". Inkling did it five times, Qwen twice.
@@ -36,8 +54,21 @@ instruction says (answer format, which tool), which is what an agent harness lea
 difference of 6 strict (3 under the second column) is a direction, not a ranking, and a second quantisation or
 seed could move a task or two.
 
-Not measured here: tokens a second (the seconds above are whole runs beside other work, not timing rows; a
-timing row needs a reserved window), long contexts, multi-step tool use, and the engine's own build of
+Speed, in the lead's reserved window of 16:00 (rows 16:03 to 16:05, an empty Mac; llama.cpp mainline fa9f928f25,
+a fresh server a row, one warm-up request, then the timed request of task doc-01; the server's own timings; a
+system indexer, spotlightknowledged, ran at 62% to 100% of a CPU through every row, a confound on all of them):
+
+| | Inkling 2 Mini | Qwen3.8-27B |
+|---|---|---|
+| prompt read, tokens a second (2,782 and 2,979 prompt tokens) | 1,091 (void) / 1,095 / 1,095 | 929 / 929 (void) / 930 |
+| generation, tokens a second (82 and 48 tokens, then the model stopped) | 45.6 (void) / 45.7 / 45.9 | 47.0 / 47.1 (void) / 47.1 |
+| server resident size | 16.6 to 16.8 GiB | 17.1 to 17.3 GiB |
+
+("void": other processes used more than 200% of a CPU during the row; its number is shown, not claimed.) In
+mainline llama.cpp the two generate at the same speed and Inkling reads a prompt about 18% faster. The
+generations are short; a second window measures 300 generated tokens and other runtimes.
+
+Not measured here: long contexts, multi-step tool use, and the engine's own build of
 Inkling (oQ4e), which is another quantisation. Published tables for these models are in
 model-survey-2026-11-26.md, marked unverified; this file is the local check of them: the published tie
 (an index of 20.1 for both) is not contradicted on knowledge and code, and the instruction-following gap is
