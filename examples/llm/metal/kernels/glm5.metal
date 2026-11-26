@@ -1023,6 +1023,43 @@ kernel void g5q4lin_h(device const uchar *w [[buffer(0)]], device const float *x
   float a = simd_sum(q4dot_h(w + t.y * (K / 256) * 144, x, K, t.x));
   if (t.x == 0) out[t.y] = a;
 }
+// (candidate, XO_G5_BENCH, task #972) A Q4_K row times TWO inputs, its codes decoded once: what a second
+// position in a pass would cost a dense matrix. The bench gives the same x twice.
+kernel void g5q4lin_2(device const uchar *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                      device float *out [[buffer(2)]], device const uint *halt [[buffer(3)]],
+                      device const float *ys [[buffer(4)]],
+                      constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0 && halt[1] == 0) return;
+  uint K = p[0], lane = t.x;
+  const device uchar *row = w + t.y * (K / 256) * 144;
+  uint c = lane / 8, hf = (lane % 8) / 4, l32 = (lane % 4) * 8, sb = 2 * c + hf;
+  uint4 sh = uint4(0, 8, 16, 24) + 4 * hf;
+  // (the second input: the same vector by a pointer the compiler cannot know is the same)
+  const device float *x2 = x + halt[0];
+  float a0 = 0, a1 = 0;
+  for (uint b = 0; b < K / 256; b++) {
+    const device uchar *blk = row + b * 144;
+    const device uint *qw = (const device uint *)(blk + 16 + 32 * c + l32);
+    float4 v0 = float4((uint4(qw[0]) >> sh) & 15), v1 = float4((uint4(qw[1]) >> sh) & 15);
+    const device uchar *s = blk + 4;
+    uint s6, m6;
+    if (sb < 4) {
+      s6 = s[sb] & 63;
+      m6 = s[sb + 4] & 63;
+    } else {
+      s6 = (s[sb + 4] & 15) | ((s[sb - 4] >> 6) << 4);
+      m6 = (s[sb + 4] >> 4) | ((s[sb] >> 6) << 4);
+    }
+    float sc = kqh(blk) * float(s6), mn = kqh(blk + 2) * float(m6);
+    float4 y0 = ld4(x + b * 256 + lane * 8), y1 = ld4(x + b * 256 + lane * 8 + 4);
+    float4 z0 = ld4(x2 + b * 256 + lane * 8), z1 = ld4(x2 + b * 256 + lane * 8 + 4);
+    a0 += sc * (dot(v0, y0) + dot(v1, y1)) - mn * (sum4(y0) + sum4(y1));
+    a1 += sc * (dot(v0, z0) + dot(v1, z1)) - mn * (sum4(z0) + sum4(z1));
+  }
+  a0 = simd_sum(a0);
+  a1 = simd_sum(a1);
+  if (t.x == 0) out[t.y] = a0 + 1e-30f * a1;
+}
 kernel void g5ysum(device const float *x [[buffer(0)]], device float *ys [[buffer(1)]],
                    uint i [[thread_position_in_grid]]) {
   ys[i] = sum4(ld4(x + i * 8)) + sum4(ld4(x + i * 8 + 4));

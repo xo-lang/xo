@@ -135,6 +135,10 @@ engine for it yet.
   experts that the profile `XO_G5_PICKS` counts most come from a second
   GGUF, DIR, and are always held; the rest from `XO_QWEN_GGUF`
   (`bench/results/glm5-hybrid-2026-11-26.md`).
+- `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
+  token after each one picked; the run counts how often the draft was right
+  (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged: no pass
+  over two positions yet.
 - `XO_Q35_TIMES=1`: the time on the GPU, encoding and reading, and what
   share of the picks the most picked experts hold. `XO_G5_PROF=1`: the
   GPU's time by part of a layer. `XO_G5_CHUNK=N`: N layers a GPU run

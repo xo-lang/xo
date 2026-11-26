@@ -116,6 +116,21 @@ struct G5 {
   idim: Int
   max_pos: Int
   layers: List[G5Layer]
+  // the next-token-prediction block (XO_G5_MTP=1, draft()): layers[trunk] is its layer; eh_proj and the three
+  // norms; a single stream and the joined [enorm(e) ; hnorm(h)]; how many drafts were made and were right
+  mtp: Bool
+  trunk: Int
+  ehp: Int
+  enormb: Int
+  hnormb: Int
+  shnormb: Int
+  dx: Int
+  dx1: Int
+  dcat: Int
+  dcat2: Int
+  drafted: Int
+  draft_ok: Int
+  draft_us: Int
   emb: Int
   norm: Int
   head: Int
@@ -574,7 +589,7 @@ fn g5_strs(v: json.Value, key: Str) -> List[Str] ! Str {
 // gdense: the dense tensors too come from gdir (g5_dense_index.py's xo-dense.json).
 // hot, hotn, picks: "" or a second GGUF directory whose experts replace the hotn percent most picked of the
 // pick profile in the file `picks` (task #975: an expert a source).
-fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool, hot: Str, hotn: Int, picks: Str) -> G5 ! Str {
+fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bool, hot: Str, hotn: Int, picks: Str, mtp: Bool) -> G5 ! Str {
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -637,23 +652,26 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   let pfx = "model.language_model."
   var layers: List[G5Layer] = []
   var moe: List[Int] = []
-  for i in 0..n {
+  // (mtp: the next-token-prediction block too, layers.n: a sparse attention layer with experts and no hyper
+  // connection, which step() does not run: draft() does)
+  let nl = if mtp { n + 1 } else { n }
+  for i in 0..nl {
     let p = "${pfx}layers.${i}."
     let a = p + "self_attn."
-    let linear = ltypes[i] == "linear_attention"
-    let dense = mtypes[i] == "dense"
+    let linear = i < n && ltypes[i] == "linear_attention"
+    let dense = i < n && mtypes[i] == "dense"
     if !dense {
       moe.push(i)
     }
     layers.push(G5Layer{
       linear: linear,
       dense: dense,
-      afn: d.buf(p + "hc_attn_fn", "BF16")?,
-      abase: d.buf(p + "hc_attn_base", "F32")?,
-      ascale: d.buf(p + "hc_attn_scale", "F32")?,
-      ffn: d.buf(p + "hc_ffn_fn", "BF16")?,
-      fbase: d.buf(p + "hc_ffn_base", "F32")?,
-      fscale: d.buf(p + "hc_ffn_scale", "F32")?,
+      afn: if i < n { d.buf(p + "hc_attn_fn", "BF16")? } else { 0 },
+      abase: if i < n { d.buf(p + "hc_attn_base", "F32")? } else { 0 },
+      ascale: if i < n { d.buf(p + "hc_attn_scale", "F32")? } else { 0 },
+      ffn: if i < n { d.buf(p + "hc_ffn_fn", "BF16")? } else { 0 },
+      fbase: if i < n { d.buf(p + "hc_ffn_base", "F32")? } else { 0 },
+      fscale: if i < n { d.buf(p + "hc_ffn_scale", "F32")? } else { 0 },
       n1: d.buf(p + "input_layernorm.weight", "BF16")?,
       n2: d.buf(p + "post_attention_layernorm.weight", "BF16")?,
       qp: if linear { d.buf(a + "q_proj.weight", "BF16")? } else { 0 },
@@ -728,7 +746,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     xz.push(z)
   }
   var moe_of: List[Int] = []
-  for _i in 0..n {
+  for _i in 0..nl {
     moe_of.push(-1)
   }
   var xfi: List[Int] = []
@@ -785,7 +803,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
       for nm in names {
         xpaths.push("${gd}/${nm}")
       }
-      if rows.len() < n {
+      if rows.len() < nl {
         return Err("${gd}/xo-experts.json: ${rows.len()} layers, the model has ${n}")
       }
       srows.push(rows)
@@ -809,7 +827,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
       while t > 0 && want > 0 {
         for i in 0..np {
           let place = Int(pv[2 * i])
-          if want > 0 && Int(pv[2 * i + 1]) == t && place < n * experts {
+          if want > 0 && Int(pv[2 * i + 1]) == t && place < nl * experts {
             let li = place / experts
             var mi = -1
             for (k, l) in moe.indexed() {
@@ -1001,14 +1019,14 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   let cbase = [0, cslots[0], cslots[0] + cslots[1], cslots[0] + cslots[1] + cslots[2]]
   let per = cper[0]
   let pools = pool22
-  let tab = scratch(n * experts)?
-  var tb = BytesBuilder.with_capacity(n * experts * 4)
-  for _i in 0..n * experts {
+  let tab = scratch(nl * experts)?
+  var tb = BytesBuilder.with_capacity(nl * experts * 4)
+  for _i in 0..nl * experts {
     tb.write_le(4294967295, 4)
   }
   var xslot: List[Int] = []
   var xuse: List[Int] = []
-  for _i in 0..n * experts {
+  for _i in 0..nl * experts {
     xslot.push(-1)
     xuse.push(-1)
   }
@@ -1053,6 +1071,10 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     ctab.push(u(cgz[c]))
   }
   mg.xg_write_at(tab, 0, tb.freeze())
+  let ehp = if mtp { d.buf("${pfx}layers.${n}.eh_proj.weight", "BF16")? } else { 0 }
+  let enormb = if mtp { d.buf("${pfx}layers.${n}.enorm.weight", "BF16")? } else { 0 }
+  let hnormb = if mtp { d.buf("${pfx}layers.${n}.hnorm.weight", "BF16")? } else { 0 }
+  let shnormb = if mtp { d.buf("${pfx}layers.${n}.shared_head.norm.weight", "BF16")? } else { 0 }
   let emb = d.buf(pfx + "embed_tokens.weight", "BF16")?
   let norm = d.buf(pfx + "norm.weight", "BF16")?
   let head = d.buf("lm_head.weight", "BF16")?
@@ -1076,7 +1098,23 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   mg.xg_point_at(cq, cb, 0)
   mg.xg_point_at(ck, cb, pl * 4)
   mg.xg_point_at(cv, cb, 2 * pl * 4)
+  let dcat = scratch(2 * h)?
+  let dcat2 = mg.xg_alias()
+  mg.xg_point_at(dcat2, dcat, h * 4)
   Ok(G5{
+    mtp: mtp,
+    trunk: n,
+    ehp: ehp,
+    enormb: enormb,
+    hnormb: hnormb,
+    shnormb: shnormb,
+    dx: scratch(h)?,
+    dx1: scratch(h)?,
+    dcat: dcat,
+    dcat2: dcat2,
+    drafted: 0,
+    draft_ok: 0,
+    draft_us: 0,
     hidden: h,
     vocab: vocab,
     inter: inter,
@@ -1264,7 +1302,7 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     sff: scratch(minter)?,
     sh: scratch(h)?,
     rl: scratch(experts)?,
-    sel_i: scratch(n * top_k)?,
+    sel_i: scratch(nl * top_k)?,
     sel_w: scratch(32)?,
     ro: scratch(h)?,
     mean: scratch(h)?,
@@ -1455,6 +1493,159 @@ fn (var m: G5) prefill(fs: Fs, path: Str) -> Int ! Str {
   Ok(made)
 }
 
+// The next-token-prediction block's draft (task #972). step(id, pos) has left the trunk's hidden after its last
+// norm in m.xn and picked `next`; this gives the token the block expects after `next`, or under 0:
+// head(shared_head.norm(block([enorm(embedding of next) ; hnorm(hidden)] through eh_proj))), the block a sparse
+// attention layer with experts on one stream (x + attention(norm(x)), then + MLP(norm(that))), its own latents and
+// indexer keys a position. The run is cut after the router, as step's.
+fn (var m: G5) draft(next: Int, pos: Int) -> Int {
+  if pos >= m.max_pos {
+    return -1
+  }
+  let h = m.hidden
+  let li = m.trunk
+  let ly = m.layers[li]
+  let none: List[UInt32] = []
+  let xp = [u(m.minter), u(h), u(0), u(0), u(m.per), u(m.xwords), u(m.xbg), u(m.xbd), fbits(m.limit), u(m.top_k)]
+  var zero = BytesBuilder.with_capacity(8)
+  zero.write_le(0, 8)
+  mg.xg_write_at(m.miss, 0, zero.freeze())
+  m.tick = m.tick + 1
+  mg.xg_begin()
+  run(m.k_rms, [m.xn, m.hnormb, m.dcat2], 1, [u(h), fbits(m.eps), u(1)])
+  if m.gd {
+    run_plain(m.k_gqemb, [m.emb, m.dx], h, [u(h), u(next), u(m.gt.get(m.emb) ?? 0)])
+  } else {
+    run_plain(m.k_emb, [m.emb, m.dx], h, [u(h), u(next)])
+  }
+  run(m.k_rms, [m.dx, m.enormb, m.dcat], 1, [u(h), fbits(m.eps), u(1)])
+  m.bflin(m.ehp, m.dcat, m.dx, h, 2 * h)
+  run(m.k_rms, [m.dx, ly.n1, m.xn], 1, [u(h), fbits(m.eps), u(1)])
+  // (the attention of step()'s sparse layers)
+  m.qlin(ly.qa, m.xn, m.qab, m.qr, h)
+  run(m.k_rms, [m.qab, ly.qan, m.qres], 1, [u(m.qr), fbits(m.eps), u(1)])
+  m.qlin(ly.qb, m.qres, m.q, m.heads * m.qk, m.qr)
+  m.qlin(ly.kva, m.xn, m.kvab, m.kr, h)
+  mg.xg_point_at(m.latpos, ly.lat, pos * m.kr * 4)
+  run(m.k_rms, [m.kvab, ly.kvan, m.latpos], 1, [u(m.kr), fbits(m.eps), u(1)])
+  let mp = [u(m.heads), u(m.qk), u(m.vd), u(m.kr)]
+  run(m.k_mlaq, [m.q, ly.kvb, m.qe], m.heads * m.kr, mp)
+  m.bflin(ly.iwk, m.xn, m.ikraw, m.idim, h)
+  mg.xg_point_at(m.ikpos, ly.ikeys, pos * m.idim * 4)
+  mg.xg_point_at(m.igpos, ly.igates, pos * m.idim * 4)
+  run(m.k_ln, [m.ikraw, ly.iknw, ly.iknb, m.ikpos], 1, [u(m.idim), fbits(0.000001)])
+  m.bflin(ly.igate, m.xn, m.igpos, m.idim, h)
+  if (pos + 1) % 4 == 0 {
+    run_plain(m.k_pool, [ly.ikeys, ly.igates, ly.iape, ly.pkeys], m.idim, [u(m.idim), u(pos / 4)])
+  }
+  let pools = (pos + 1) / 4
+  let take = m.topk_pos / 4
+  var held = pos + 1
+  if pools <= take {
+    run_plain(m.k_seq, [m.sel], held, [u(0), u(0)])
+  } else {
+    m.bflin(ly.iwq, m.qres, m.iq, m.iheads * m.idim, m.qr)
+    m.bflin(ly.iwp, m.xn, m.iw, m.iheads, h)
+    run(m.k_psc, [m.iq, ly.pkeys, m.iw, m.psc], pools, [u(m.iheads), u(m.idim), fbits(1.0 / (Float(m.idim).sqrt() * Float(m.iheads).sqrt()))])
+    run(m.k_prank, [m.psc, m.sel], pools, [u(pools), u(take)])
+    let tail = pos + 1 - pools * 4
+    if tail > 0 {
+      run_plain(m.k_seq, [m.sel], tail, [u(take * 4), u(pools * 4)])
+    }
+    held = take * 4 + tail
+  }
+  run(m.k_mlasc, [m.qe, ly.lat, m.sc, m.sel], m.heads * held, [u(held), u(m.kr), fbits(1.0 / Float(m.qk).sqrt()), u(m.max_pos)])
+  run(m.k_mlasm, [m.sc], m.heads, [u(held), u(m.max_pos)])
+  run(m.k_mlaatt, [m.sc, ly.lat, m.ol, m.sel], m.heads * m.kr, [u(held), u(m.kr), u(m.max_pos)])
+  run(m.k_mlav, [m.ol, ly.kvb, m.att], m.heads * m.vd, mp)
+  m.qlin(ly.o, m.att, m.o, h, m.heads * m.vd)
+  run_plain(m.k_add, [m.dx, m.o, m.dx1], h, none)
+  // (the router, then the cut)
+  run(m.k_rms, [m.dx1, ly.n2, m.xn], 1, [u(h), fbits(m.eps), u(1)])
+  m.bflin(ly.rw, m.xn, m.rl, m.experts, h)
+  run_plain(m.k_score, [m.rl, m.miss], m.experts, [u(0)])
+  run(m.k_rank, [m.rl, ly.rbias, m.sel_i, m.sel_w, m.miss], m.experts, [u(m.experts), u(m.top_k), u(li * m.top_k)])
+  run(m.k_rnorm, [m.sel_w], 1, [u(m.top_k), fbits(m.scaling)])
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  m.draft_us = m.draft_us + mg.xg_last_gpu_us()
+  if m.pooled {
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    m.direct = true
+    m.floor = li
+    var lacked = 0
+    for j in 0..m.top_k {
+      let place = li * m.experts + Int(pv[li * m.top_k + j])
+      m.xuse[place] = m.tick
+      m.xcount[place] = m.xcount[place] + 16
+      m.xtot[place] = m.xtot[place] + 1
+      if m.xslot[place] < 0 {
+        lacked = lacked + 1
+      }
+    }
+    if lacked > 0 {
+      for j in 0..m.top_k {
+        if m.expert(li, Int(pv[li * m.top_k + j])) < 0 {
+          return -3
+        }
+      }
+      if mg.xg_fread_run() < 0 {
+        return -4
+      }
+      m.read_us = mg.xg_fread_us()
+    }
+    m.direct = false
+  }
+  mg.xg_begin()
+  let cc = 0
+  let p22 = m.pool22
+  let lp = [xp[0], xp[1], u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), xp[6], xp[7], xp[8], xp[9], u(li), u(if m.soft { 1 } else { 0 })]
+  if m.gq {
+    let mi = m.moe_of[li]
+    let hs = if m.xsrc.is_empty() { 0 } else { m.nmoe }
+    let lq = [xp[0], xp[1], u(li * m.top_k), u(li * m.experts), u(m.cper[cc]), u(m.cbytes[cc] / 4), u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), xp[8], xp[9], u(li), u(if m.soft { 1 } else { 0 }), u(m.xty[mi * 3 + 2]), u(m.cgz[cc]), u(2 * m.cgz[cc]), u(0)] + m.ctab + [u(m.xty[mi * 3]), u(m.xty[mi * 3 + 1]), u(m.xty[mi * 3 + 2]), u(m.xty[(hs + mi) * 3]), u(m.xty[(hs + mi) * 3 + 1]), u(m.xty[(hs + mi) * 3 + 2])]
+    run(m.k_xmlpq, p22 + [m.tab, m.sel_i, m.xn, m.ff, m.miss], m.top_k * m.minter, lq)
+    run(m.k_xdownq, p22 + [m.tab, m.sel_i, m.ff, m.sel_w, m.ro, m.miss], h, lq)
+  } else {
+    run(m.k_xmlp, p22 + [m.tab, m.sel_i, m.xn, m.ff, m.miss], m.top_k * m.minter, lp)
+    run(m.k_xdown, p22 + [m.tab, m.sel_i, m.ff, m.sel_w, m.ro, m.miss], h, lp)
+  }
+  m.qlin(ly.sg, m.xn, m.g, m.minter, h)
+  m.qlin(ly.su, m.xn, m.uu, m.minter, h)
+  run_plain(m.k_act, [m.g, m.uu, m.sff], m.minter, [fbits(m.limit)])
+  m.qlin(ly.sd, m.sff, m.sh, h, m.minter)
+  run_plain(m.k_add, [m.ro, m.sh, m.o], h, none)
+  run_plain(m.k_add, [m.dx1, m.o, m.dx], h, none)
+  run(m.k_rms, [m.dx, m.shnormb, m.xn], 1, [u(h), fbits(m.eps), u(1)])
+  run_plain(m.k_flag, [m.miss, m.flag], 2, none)
+  if m.gd {
+    run(m.k_gqlin, [m.head, m.xn, m.logits, m.flag], m.vocab, [u(h), u(m.gt.get(m.head) ?? 0)])
+  } else {
+    run(m.k_bflin, [m.head, m.xn, m.logits, m.flag], m.vocab, [u(h)])
+  }
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  m.draft_us = m.draft_us + mg.xg_last_gpu_us()
+  if Int(mg.xg_read(m.miss).view[UInt32]()[0]) != 0 {
+    return -2
+  }
+  let lv = mg.xg_read(m.logits).view[Float32]()
+  var best = 0
+  var top = Float(lv[0])
+  for i in 1..m.vocab {
+    if Float(lv[i]) > top {
+      top = Float(lv[i])
+      best = i
+    }
+  }
+  if top != top {
+    return -8
+  }
+  best
+}
+
 // The reads behind the tokens are done and their experts in the table.
 fn (var m: G5) landed() -> Bool {
   if mg.xg_fread_join() < 0 {
@@ -1532,7 +1723,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     }
     fresh = false
   }
-  let upto = if m.chunk > 0 && from + m.chunk < m.layers.len() { from + m.chunk } else { m.layers.len() }
+  let upto = if m.chunk > 0 && from + m.chunk < m.trunk { from + m.chunk } else { m.trunk }
   for li in from..upto {
     let ly = m.layers[li]
     let xb = if m.xbs.len() > 0 { m.xbs[li] } else { m.xs2 }
@@ -1677,7 +1868,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
       mg.xg_begin()
     }
   }
-  if upto == m.layers.len() && cut_at < 0 {
+  if upto == m.trunk && cut_at < 0 {
     run_plain(m.k_mean, [xa, m.mean], h, [u(h)])
     run(m.k_rms, [m.mean, m.norm, m.xn], 1, [u(h), fbits(m.eps), u(1)])
     run_plain(m.k_flag, [m.miss, m.flag], 2, none)
@@ -1728,7 +1919,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     from = cut_at
     mid = true
   } else if hv == 0 {
-    if upto == m.layers.len() {
+    if upto == m.trunk {
       done = true
     } else {
       from = upto
@@ -1799,7 +1990,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     if scouting {
       // (the scout's picks of the layers behind: first all of them marked as this token's, then the lacked
       // ones read in while the pool has an expert to put out)
-      for li in stop + 1..m.layers.len() {
+      for li in stop + 1..m.trunk {
         if m.moe_of[li] >= 0 {
           for j in 0..m.top_k {
             m.xuse[li * m.experts + Int(pv[li * m.top_k + j])] = m.tick
@@ -1807,7 +1998,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
         }
       }
       var room = true
-      for li in stop + 1..m.layers.len() {
+      for li in stop + 1..m.trunk {
         if m.moe_of[li] >= 0 {
           for j in 0..m.top_k {
             let e = Int(pv[li * m.top_k + j])
@@ -1835,7 +2026,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
   if m.pooled {
     // (the token's picks are the ones used last, and counted)
     let pv = mg.xg_read(m.sel_i).view[UInt32]()
-    for li in 0..m.layers.len() {
+    for li in 0..m.trunk {
       if m.moe_of[li] >= 0 {
         for j in 0..m.top_k {
           let place = li * m.experts + Int(pv[li * m.top_k + j])
@@ -1853,7 +2044,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     if m.soft {
       // (what the token wanted and the pool lacked is read in behind the next tokens)
       let sv = mg.xg_read(m.shr).view[Float32]()
-      for li in 0..m.layers.len() {
+      for li in 0..m.trunk {
         if m.moe_of[li] >= 0 {
           m.lack = m.lack + Float(sv[li])
           m.lack_n = m.lack_n + 1
@@ -1868,7 +2059,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
           return -6
         }
         var room = true
-        for li in 0..m.layers.len() {
+        for li in 0..m.trunk {
           if m.moe_of[li] >= 0 {
             for j in 0..m.top_k {
               let e = Int(pv[li * m.top_k + j])
@@ -1954,7 +2145,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_G5_HOT=DIR with XO_G5_HOTN=percent: the most picked experts of the profile XO_G5_PICKS come from a
   // second GGUF, DIR)
   let hot = if gdir == "" { "" } else { os.env.get("XO_G5_HOT") ?? "" }
-  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "")?
+  var m = load_glm5(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb, gdir, gdir != "" && (os.env.get("XO_G5_GDENSE") ?? "") == "1", hot, Int.parse(os.env.get("XO_G5_HOTN") ?? "") ?? 10, os.env.get("XO_G5_PICKS") ?? "", (os.env.get("XO_G5_MTP") ?? "") == "1")?
   let load_ms = os.clock.since(t0).millis()
   if (os.env.get("XO_G5_TRACE") ?? "") == "1" {
     m.trace_at = ids.len() - 1
@@ -1996,11 +2187,19 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var agree = 0
   let tp = os.clock.now()
   var tok = -1
+  var guess = -1
   for (i, id) in ids.indexed() {
     m.forced = if i == ids.len() - 1 && force.len() > 0 { force[0] } else { -1 }
     tok = m.step(id, i)
     if tok < 0 {
       return Err("step ${i}: ${tok} ${mg.xg_last_error()}")
+    }
+    if m.mtp && !m.soft {
+      // (the block sees every position: over the prompt its input is the prompt's own next token)
+      guess = m.draft(if i + 1 < ids.len() { ids[i + 1] } else { tok }, i)
+      if guess < 0 {
+        return Err("draft ${i}: ${guess} ${mg.xg_last_error()}")
+      }
     }
   }
   let prompt_ms = os.clock.since(tp).millis()
@@ -2026,8 +2225,24 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     if tok < 0 {
       return Err("step ${pos}: ${tok} ${mg.xg_last_error()}")
     }
+    if m.mtp && !m.soft {
+      // (the draft made after the token before was a guess of this one; then the next draft)
+      if guess >= 0 {
+        m.drafted = m.drafted + 1
+        if guess == tok {
+          m.draft_ok = m.draft_ok + 1
+        }
+      }
+      guess = m.draft(tok, pos)
+      if guess < 0 {
+        return Err("draft ${pos}: ${guess} ${mg.xg_last_error()}")
+      }
+    }
     out.push(tok)
     pos = pos + 1
+  }
+  if m.mtp && m.drafted > 0 {
+    os.stdio.println("drafts: ${m.drafted} made, ${m.draft_ok} right (${Float(m.draft_ok) * 100.0 / Float(m.drafted):.1f}%), ${m.draft_us / 1000} ms on the GPU for them")
   }
   let gen_us = os.clock.since(tg).micros()
   let made = out.len() - 1

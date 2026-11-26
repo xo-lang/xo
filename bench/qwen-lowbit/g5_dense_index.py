@@ -67,12 +67,20 @@ def put(mname, gname):
         raise SystemExit("%s: %d values are not whole blocks" % (gname, n))
     out[mname] = [fi, off, ty, n // per * bs, n]
 P = "model.language_model."
-for i in range(cfg["num_hidden_layers"]):
+# (the next-token-prediction block, when the GGUF has it: one more layer, sparse attention with experts, no hyper
+# connection, and its eh_proj and three norms; glm5.xo's XO_G5_MTP=1 reads them)
+NL = cfg["num_hidden_layers"]
+nextn = 1 if "blk.%d.nextn.eh_proj.weight" % NL in G else 0
+for i in range(NL + nextn):
     L, B = P + "layers.%d." % i, "blk.%d." % i
-    for m, g in [("hc_attn_fn", "hc_attn_fn.weight"), ("hc_attn_base", "hc_attn_base.weight"), ("hc_attn_scale", "hc_attn_scale.weight"), ("hc_ffn_fn", "hc_ffn_fn.weight"), ("hc_ffn_base", "hc_ffn_base.weight"), ("hc_ffn_scale", "hc_ffn_scale.weight"), ("input_layernorm.weight", "attn_norm.weight"), ("post_attention_layernorm.weight", "ffn_norm.weight")]:
+    hc = [("hc_attn_fn", "hc_attn_fn.weight"), ("hc_attn_base", "hc_attn_base.weight"), ("hc_attn_scale", "hc_attn_scale.weight"), ("hc_ffn_fn", "hc_ffn_fn.weight"), ("hc_ffn_base", "hc_ffn_base.weight"), ("hc_ffn_scale", "hc_ffn_scale.weight")] if i < NL else []
+    for m, g in hc + [("input_layernorm.weight", "attn_norm.weight"), ("post_attention_layernorm.weight", "ffn_norm.weight")]:
         put(L + m, B + g)
+    if i >= NL:
+        for m, g in [("eh_proj.weight", "nextn.eh_proj.weight"), ("enorm.weight", "nextn.enorm.weight"), ("hnorm.weight", "nextn.hnorm.weight"), ("shared_head.norm.weight", "nextn.shared_head_norm.weight")]:
+            put(L + m, B + g)
     A = L + "self_attn."
-    if ltypes[i] == "linear_attention":
+    if i < NL and ltypes[i] == "linear_attention":
         for m, g in [("q_proj", "attn_q"), ("k_proj", "attn_k"), ("v_proj", "attn_v"), ("o_proj", "attn_output"), ("f_a_proj", "ssm_f_a"), ("f_b_proj", "ssm_f_b"), ("g_a_proj", "ssm_g_a"), ("g_b_proj", "ssm_g_b"), ("b_proj", "ssm_beta"), ("q_conv1d", "ssm_conv1d_q"), ("k_conv1d", "ssm_conv1d_k"), ("v_conv1d", "ssm_conv1d_v"), ("o_norm", "ssm_norm")]:
             put(A + m + ".weight", B + g + ".weight")
         put(A + "dt_bias", B + "ssm_dt.bias")
@@ -86,7 +94,7 @@ for i in range(cfg["num_hidden_layers"]):
         put(A + "kv_b_proj.weight#k", B + "attn_k_b.weight")
         put(A + "kv_b_proj.weight#v", B + "attn_v_b.weight")
     F = L + "mlp."
-    if mtypes[i] == "dense":
+    if i < NL and mtypes[i] == "dense":
         for m, g in [("gate_proj", "ffn_gate"), ("up_proj", "ffn_up"), ("down_proj", "ffn_down")]:
             put(F + m + ".weight", B + g + ".weight")
     else:
