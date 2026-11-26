@@ -204,6 +204,39 @@ patch is notes p976-tags.patch).
   carry `@kernel_call`. They are checked once they go through a tagged
   function.
 
+## Stage 2 as built: element types (2026-11-26, task #976)
+
+The Decision's stage 2 was typed buffer handles (`Buf[Float32]` for the
+`Int` handles). xo-ai's buffer lists mix element types (`[w.w, w.s,
+w.b, x, out, m.miss]` is uint, ushort, ushort, float, float, uint), so
+they could not stay one `List` of a typed handle, and typed arguments
+would rewrite several hundred call sites and every wrapper. Asked,
+xo-ai chose tags (2026-11-26, notes p976-977-xo-ai-answers.md): the
+handles stay `Int`, and a struct field says what its buffer holds.
+
+- `/// @kernel_buf: TYPE` on a struct field (a handle, or a list of
+  handles), TYPE in the kernel source's names, or `any`. `any` is for
+  the buffers xo-ai binds as different types by turns: the expert
+  pools, weights that hold bfloat16 words in one mode and raw blocks in
+  another, alias handles, and a buffer some kernels read and others
+  write.
+- At a `@kernel_call` call the checker takes the buffer list's elements
+  whose positions are known, follows each to its field (or a `let`
+  local bound to one, or an element of a list field) and compares the
+  tag with the slot's element type: XO1526 when both are scalar types
+  and differ. Untagged fields are not compared, so a program is tagged
+  a field at a time.
+- The mistake this is for (xo-ai): a tensor stored as Q8_0 blocks went
+  to kernels reading bfloat16 words and gave NaN.
+- Not built: written against const slots (xo-ai has had no such bug; a
+  tag word for it is the form when wanted); the types of a list a
+  wrapper hands on (counted at the wrapper's call, not typed); a slot
+  whose type is a template parameter or comes from a macro in the
+  parameter list.
+- Test: test/errorcheck/kernel_call (a matching call, an untagged
+  field, `any`, a value that is no field, a local, a list field's
+  element, and two mismatches).
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

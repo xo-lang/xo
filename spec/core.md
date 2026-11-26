@@ -2409,7 +2409,7 @@ or by the std module's per-backend implementation file.
     (`XO0605`; decision 0440).
   - `@static T.name` on a constant: it is the type constant `T.name`
     (`Int.max`), not a name of its module (decision 0587).
-- **Kernel markers** (decision 0770). Four markers are read in any
+- **Kernel markers** (decision 0770). Five markers are read in any
   module's doc comments. They tell the checker where a program makes
   and runs GPU kernels whose source it embeds, so each call is checked
   against the kernel's own parameter list:
@@ -2451,6 +2451,18 @@ or by the std module's per-backend implementation file.
     `XO1525`, except when the kernel argument is a local or a parameter
     of the calling function, or a local list or a list indexed by one:
     those the checker does not follow are let through without a check.
+  - `@kernel_buf: TYPE` on a struct field holding a buffer handle (or
+    a list of them): the element type of its memory, in the kernel
+    source's own names (`float`, `half`, `uint`, `ushort`, `uchar`,
+    ...), or `any` for a buffer different kernels bind as different
+    types. At a `@kernel_call` call, each element of the buffer list
+    whose position is known (a list literal, or a `+` of lists up to
+    the first piece of unknown length) and that is such a field, an
+    element of such a list field, or a `let` local bound to one, is
+    compared with the kernel slot's `device [const] T *`: a different
+    scalar type is `XO1526`. A field with no tag, `any`, any other
+    value, and a slot whose type is not a scalar the source writes out
+    are not compared.
   A kernel is read from Metal Shading Language source: `kernel void
   NAME(...)`, an explicit template instantiation with a `host_name`,
   and a function-like macro whose first parameter names the kernel it
@@ -4181,6 +4193,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1523` | error | checker | a `@kernel_call` call passes a number of buffers that is not the kernel's highest buffer slot plus one (more than it, when part of the list has an unknown length) (decision 0770) |
 | `XO1524` | error | checker | a `@kernel_call` call passes fewer parameter words than the kernel reads (decision 0770) |
 | `XO1525` | error | checker | a `@kernel_call` call whose kernel argument the checker cannot follow to the name it was made with, outside a `@kernel_unchecked` function (decision 0770) |
+| `XO1526` | error | checker | a buffer whose field is tagged `@kernel_buf: TYPE` is passed to a kernel slot of another element type (decision 0770 stage 2) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |
 
 `XO1001` is reserved: no `std/sys/<os>` module exists yet (14), so it is

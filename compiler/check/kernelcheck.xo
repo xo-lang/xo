@@ -16,6 +16,10 @@
 ///                              kernels come from
 ///   `@kernel_unchecked`        on a function: calls in it whose kernel
 ///                              cannot be followed are let through
+///   `@kernel_buf: TYPE`        on a struct field holding a buffer handle
+///                              (or a list of them): the element type of
+///                              its memory, as the kernel source writes
+///                              it (`float`, `ushort`, ...), or `any`
 
 use github.com/xo-lang/xo/compiler/parser
 
@@ -385,6 +389,7 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
           want = b.index + 1
         }
       }
+      c.kernel_elem_check(k.name, sig, file, be)
       if (exact && n != want) || (!exact && n > want) {
         let d = c.error("XO1523", parser.expr_span(be), "kernel `${k.name}` binds buffer slots 0 to ${want - 1}, and this call passes ${if exact { "" } else { "at least " }}${n} buffer(s)")
         var slots: List[Str] = []
@@ -641,4 +646,107 @@ fn kernel_pend_count(p: KernelPend, param: Str, n: Int, exact: Bool) -> (Int, Bo
     }
   }
   (0, false)
+}
+
+/// The element types a `@kernel_buf:` tag and a kernel slot are compared
+/// by: the scalar types Metal's kernels declare their buffers with. A
+/// slot of another type (a template parameter, a struct) is not compared.
+fn kernel_elem_known(t: Str) -> Bool {
+  t is "float" | "half" | "double" | "uint" | "int" | "ushort" | "short" | "uchar" | "char" | "ulong" | "long" | "bool"
+}
+
+/// The elements of a buffer list in order, as far as their positions are
+/// known: those of a list literal, and of a `+` of lists up to the first
+/// piece of unknown length.
+fn kernel_elems(e: Expr) -> (List[Expr], Bool) {
+  match kernel_bare(e) {
+    ListLit(elems: elems, rest: rest, ..) => (elems, !rest)
+    BinaryExpr(op: op, x: x, y: y, ..) => {
+      if op != parser.Kind.Plus {
+        return ([], false)
+      }
+      let (a, ea) = kernel_elems(x)
+      if !ea {
+        return (a, false)
+      }
+      let (b, eb) = kernel_elems(y)
+      (a + b, eb)
+    }
+    _ => ([], false)
+  }
+}
+
+/// The `@kernel_buf:` tag of the buffer e names: a struct field (`m.x`,
+/// `ly.gate.w`), an element of a list field (`m.pool[i]`), or a `let`
+/// local bound to one. "" when e is none of these or the field has no
+/// tag.
+fn (c: Checker) kernel_buf_tag(e: Expr, depth: Int) -> Str {
+  if depth > 8 {
+    return ""
+  }
+  match kernel_bare(e) {
+    SelectorExpr(x: x, sel: sel, ..) => {
+      let obj = match c.kernel_struct_of(x) {
+        Some(o) => o
+        None => return ""
+      }
+      c.kernel_field_tag(obj, text(sel.name))
+    }
+    IndexExpr(x: x, ..) => c.kernel_buf_tag(x, depth + 1)
+    Ident(id) => {
+      let v = c.lookup_local(id.name)
+      if v < 0 || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
+        return ""
+      }
+      match kernel_bare(c.objs[v].let_value[0]) {
+        Ident(_) => ""
+        other => c.kernel_buf_tag(other, depth + 1)
+      }
+    }
+    _ => ""
+  }
+}
+
+/// The `@kernel_buf:` tag of field name of struct object obj (its first
+/// word), "" when it has none.
+fn (c: Checker) kernel_field_tag(obj: Int, name: Str) -> Str {
+  if obj < 0 || c.objs[obj].decl_file < 0 {
+    return ""
+  }
+  let decls = c.files[c.objs[obj].decl_file].ast.decls
+  if c.objs[obj].decl_idx < 0 || c.objs[obj].decl_idx >= decls.len() {
+    return ""
+  }
+  match decls[c.objs[obj].decl_idx] {
+    StructDecl(d: sd) => {
+      for f in sd.fields {
+        if text(f.name.name) == name {
+          return doc_after(f.doc, "@kernel_buf:").split(" ")[0]
+        }
+      }
+      ""
+    }
+    _ => ""
+  }
+}
+
+/// XO1526: a buffer whose field is tagged with an element type, passed
+/// to a kernel slot that declares another. Compared only when both are
+/// known: the element's position in the list, its field's tag (not
+/// `any`), and a slot of a scalar type the kernel writes out.
+fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be: Expr) {
+  let (elems, _exact) = kernel_elems(be)
+  for (i, e) in elems.indexed() {
+    let tag = c.kernel_buf_tag(e, 0)
+    if tag.is_empty() || tag == "any" || !kernel_elem_known(tag) {
+      continue
+    }
+    for b in sig.bufs {
+      if b.index == i && kernel_elem_known(b.elem) && b.elem != tag {
+        let d = c.error("XO1526", parser.expr_span(e), "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
+        c.note(d, "its field's `@kernel_buf:` tag says what its memory holds; `${file}` declares the slot (decision 0770)")
+        c.note(d, "a buffer bound as different types by different kernels is tagged `@kernel_buf: any`")
+      }
+    }
+  }
 }
