@@ -260,6 +260,12 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   default; float16; blocks of 32 values with a float16 scale and 8 or 4 bit codes). A file says its own format
   and is restored from it. `XO_INK_SNAP_DIRECT=1` reads the file past the OS file cache. What a format costs in
   the answers is being measured (task #1002); only float32 is known to give the same tokens.
+- `XO_INK_SNAP2=FILE` with `XO_INK_SNAP2_SKIP=H` (task #1003): after the first snapshot is restored, a second
+  document's float32 snapshot is put after it without its first H positions (`Ink.snap_append`): its keys and
+  values of the steps that attend over everything are appended, its recent positions go into the windowed
+  steps' rings. The second document's state was made without seeing the first: what that costs is measured by
+  bench/snapcompose. Checked for its mechanics only (a document restored and appended to itself: no error at
+  10,170 positions, the same reply).
 - `XO_INK_FORCE=IDS` feeds those tokens after the prompt whatever is picked and `XO_INK_LOGITS=FILE` writes
   every generated step's logits, so two runs can be compared on the same next-token distributions.
 - `XO_INK_TEMP=T` with `XO_INK_SEED=N`: tokens sampled at temperature T from the whole distribution (the

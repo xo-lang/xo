@@ -534,6 +534,71 @@ fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
   out
 }
 
+// A second document's snapshot put after the state the engine holds (task #1003, composable snapshots): the
+// engine holds `have` positions (document A, restored or read); the file is a float32 snapshot of another prompt
+// of kb positions whose first `skip` are a header not wanted twice. Its positions skip..kb become positions
+// have..have + kb - skip: a step that attends over everything gets the file's keys and values appended after
+// A's (they were made without seeing A: that is the approximation being tested); a step with a window gets the
+// file's last positions written into its ring at their new places (A's last positions stay in the other slots,
+// as they would be within the window); the convolution states are the file's. Positions here are relative, so a
+// moved key means the same thing; only the full attention's slow scaling by absolute position (beyond 8,192)
+// differs. Returns the positions held afterwards.
+fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
+  let f = fs.open(path) ?? e => return Err("${path}: ${e}")
+  let head = (f.read_at(0, 24) ?? e => return Err("${path}: ${e}")) ?? b""
+  if head.len() < 24 || head[0] != 88 || head[1] != 79 || head[2] != 73 || head[7] != 50 {
+    return Err("${path}: not a snapshot")
+  }
+  let kb = Int(head.view[UInt32]()[2])
+  if Int(head.view[UInt32]()[4]) != 0 {
+    return Err("${path}: only a float32 snapshot can be appended")
+  }
+  if skip < 0 || skip >= kb || have + kb - skip > m.max_pos {
+    return Err("${path}: ${kb} positions after ${have} do not fit ${m.max_pos}")
+  }
+  let kvw = m.kv_heads * m.head_dim
+  let row = kvw * 4
+  var at = 24 + kb * 4
+  var n = 0
+  for (buf, _off, bytes, cache) in m.snap_bufs(kb) {
+    let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
+    if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != bytes {
+      return Err("${path}: a snapshot of another model")
+    }
+    let data = (f.read_at(at + 8, bytes) ?? e => return Err("${path}: ${e}")) ?? b""
+    if data.len() != bytes {
+      return Err("${path}: cut short")
+    }
+    at = at + 8 + bytes
+    if cache == 0 {
+      mg.xg_write_at(buf, 0, data)
+      n = n + 1
+      continue
+    }
+    // (snap_bufs gives a layer step's two caches, then its four convolution states: n / 6 is the step)
+    let vs = m.visits[n / 6]
+    n = n + 1
+    let ring = m.layers[vs.il].sliding && m.window < m.max_pos
+    if !ring {
+      mg.xg_write_at(buf, have * row, data[skip * row..kb * row])
+      continue
+    }
+    // the file's ring: slot s holds the last position p under kb with p % window == s (or position s when
+    // kb fits the window)
+    let held = bytes / row
+    for s in 0..held {
+      var p = s
+      if kb > m.window {
+        p = (kb - 1) - (((kb - 1) - s) % m.window)
+      }
+      if p >= skip {
+        mg.xg_write_at(buf, ((have + p - skip) % m.window) * row, data[s * row..(s + 1) * row])
+      }
+    }
+  }
+  Ok(have + kb - skip)
+}
+
 // A state kept in memory (task #1006's "back to a kept point"): the positions it holds and snap_bufs' ranges.
 struct InkKept {
   k: Int
@@ -824,6 +889,17 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       os.stdio.println("snapshot: ${skip} tokens restored from ${snap} in ${os.clock.since(t1).millis()} ms")
     }
   }
+  // (XO_INK_SNAP2=FILE with XO_INK_SNAP2_SKIP=H, task #1003: after the first snapshot is restored, a second
+  // document's float32 snapshot is put after it (snap_append) without its first H positions; the prompt's tokens
+  // after the first snapshot's then go on from there)
+  let snap2 = os.env.get("XO_INK_SNAP2") ?? ""
+  var shift = 0
+  if snap2 != "" && skip > 0 {
+    let ta = os.clock.now()
+    let total = m.snap_append(os.fs, snap2, skip, Int.parse(os.env.get("XO_INK_SNAP2_SKIP") ?? "") ?? 0)?
+    shift = total - skip
+    os.stdio.println("snapshot: ${shift} positions of ${snap2} appended after ${skip} in ${os.clock.since(ta).millis()} ms")
+  }
   var next = 0
   for (i, id) in ids.indexed() {
     if i < skip {
@@ -836,7 +912,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     let last = i == ids.len() - 1
     m.dump = if last && dump { "1" } else { "" }
-    next = m.step(id, i, last)
+    next = m.step(id, i + shift, last)
     if next < 0 {
       return Err("step ${i}: ${mg.xg_last_error()}")
     }
@@ -847,16 +923,16 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_KEEP=1, a check of snap_keep / snap_back: the state after the prompt is kept, 8 tokens are generated,
   // the state is put back and the same 8 are asked for again)
   if (os.env.get("XO_INK_KEEP") ?? "") == "1" {
-    let h = m.snap_keep(ids.len())
+    let h = m.snap_keep(ids.len() + shift)
     var a: List[Int] = []
     var b: List[Int] = []
     for round in 0..2 {
-      if round == 1 && m.snap_back(h) != ids.len() {
+      if round == 1 && m.snap_back(h) != ids.len() + shift {
         return Err("snap_back: the kept state is gone")
       }
       var t = next
       for q in 0..8 {
-        t = m.step(t, ids.len() + q, true)
+        t = m.step(t, ids.len() + shift + q, true)
         if t < 0 {
           return Err("step: ${mg.xg_last_error()}")
         }
@@ -868,7 +944,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       }
     }
     os.stdio.println("KEEP: ${m.snap_held(h) / 1000000} MB kept; 8 tokens after it ${a}, after snap_back ${b}: ${if a == b { "equal" } else { "DIFFER" }}")
-    if m.snap_back(h) != ids.len() {
+    if m.snap_back(h) != ids.len() + shift {
       return Err("snap_back: the kept state is gone")
     }
     m.snap_drop(h)
@@ -883,7 +959,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     lg.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
   }
   let t2 = os.clock.now()
-  var pos = ids.len()
+  var pos = ids.len() + shift
   // (XO_INK_KPROF=1: the GPU's time by kernel over the generation, from the shim's counters; each kernel then
   // runs in a batch of its own, so the run is slower)
   let kprof_on = (os.env.get("XO_INK_KPROF") ?? "") == "1" && mg.xg_prof(1) >= 0
