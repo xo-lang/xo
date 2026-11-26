@@ -40,23 +40,40 @@ struct G5Layer {
   ffn: Int
   fbase: Int
   fscale: Int
+  /// @kernel_buf: const
   n1: Int
+  /// @kernel_buf: const
   n2: Int
   // linear attention
+  /// @kernel_buf: const
   qp: Int
+  /// @kernel_buf: const
   kp: Int
+  /// @kernel_buf: const
   vp: Int
+  /// @kernel_buf: const
   qc: Int
+  /// @kernel_buf: const
   kc: Int
+  /// @kernel_buf: const
   vc: Int
+  /// @kernel_buf: const
   fa: Int
+  /// @kernel_buf: const
   fb: Int
+  /// @kernel_buf: const
   bp: Int
+  /// @kernel_buf: const
   ga: Int
+  /// @kernel_buf: const
   gb: Int
+  /// @kernel_buf: const
   alog: Int
+  /// @kernel_buf: const
   dtb: Int
+  /// @kernel_buf: const
   onorm: Int
+  /// @kernel_buf: const
   op: Int
   state: Int
   sq: Int

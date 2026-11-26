@@ -37,20 +37,32 @@ struct DSLayer {
   ratio: Int
   kvsrc: Bool
   idxsrc: Bool
+  /// @kernel_buf: const
   afn: Int
+  /// @kernel_buf: const
   abase: Int
+  /// @kernel_buf: const
   ascale: Int
+  /// @kernel_buf: const
   ffn: Int
+  /// @kernel_buf: const
   fbase: Int
+  /// @kernel_buf: const
   fscale: Int
+  /// @kernel_buf: const
   n1: Int
+  /// @kernel_buf: const
   n2: Int
+  /// @kernel_buf: const
   sink: Int
   wqa: DSQ
+  /// @kernel_buf: const
   qn: Int
   wqb: DSQ
   wkv: DSQ
+  /// @kernel_buf: const
   kvn: Int
+  /// @kernel_buf: const
   woa: Int
   wob: DSQ
   ring: Int
@@ -58,6 +70,7 @@ struct DSLayer {
   // the compressed positions (pool) and their index keys
   cwkv: DSQ
   cwg: DSQ
+  /// @kernel_buf: const
   cnorm: Int
   ckv: Int
   cgs: Int
@@ -66,8 +79,11 @@ struct DSLayer {
   iwq: DSQ
   iwp: DSQ
   iwk: DSQ
+  /// @kernel_buf: const
   ikn: Int
+  /// @kernel_buf: const
   rw: Int
+  /// @kernel_buf: const
   rbias: Int
   // a buffer of the layer's own for the streams after attention, for attention's pre mix (the MLP's
   // collapse) and for the indexer's selection: what a resume at this layer, or a later layer, reads
