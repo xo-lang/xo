@@ -1,4 +1,4 @@
-# run_openai.py URL TASKS OUT [--only KIND] [--native-tools] (task #1005): gives every task of TASKS to a server that speaks the
+# run_openai.py URL TASKS OUT [--only KIND] [--native-tools] [--recommended MODEL --seed N] (task #1005): gives every task of TASKS to a server that speaks the
 # OpenAI chat completions API at URL (llama.cpp's llama-server, or any other), with the task set's fixed settings:
 # the prompt as one user turn, no system prompt, temperature 0, at most 4,096 new tokens, the model's own default
 # reasoning (no reasoning flag is sent). Writes a line a task to OUT: {"id", "text", "seconds",
@@ -25,9 +25,22 @@ args = [a for a in sys.argv[1:] if not a.startswith("--")]
 only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
 nat = "--native-tools" in sys.argv
 dry = "--dry" in sys.argv   # (prints the request bodies and sends nothing)
+# --recommended MODEL (a column beside the greedy one): the sampling each model's makers recommend in place of
+# temperature 0, 8,192 new tokens at most, and --seed N (a run a seed; report the mean and the range).
+# qwen: Qwen/Qwen3.8-27B's README, "Best Practices", thinking mode. inkling: generation_config.json (temperature
+# 1.0) and unsloth's documentation, "Recommended Settings" (the upstream card names no sampling).
+RECOMMENDED = {
+    "qwen": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repeat_penalty": 1.0},
+    "inkling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0},
+}
+rec = sys.argv[sys.argv.index("--recommended") + 1] if "--recommended" in sys.argv else None
+seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else None
+if rec is not None and (rec not in RECOMMENDED or seed is None):
+    sys.exit("--recommended takes qwen or inkling, with --seed N")
 url, tasks, out = args[0].rstrip("/"), args[1], args[2]
-if only in args:
-    args.remove(only)
+for extra in (only, rec, str(seed) if seed is not None else None):
+    if extra in args:
+        args.remove(extra)
 n = 0
 with open(out, "w") as f:
     for line in open(tasks):
@@ -37,6 +50,10 @@ with open(out, "w") as f:
         if only and t["kind"] != only:
             continue
         req_body = {"messages": [{"role": "user", "content": t["prompt"]}], "temperature": 0, "max_tokens": 4096, "stream": False}
+        if rec:
+            req_body.update(RECOMMENDED[rec])
+            req_body["max_tokens"] = 8192
+            req_body["seed"] = seed
         if nat and t["kind"] == "tool":
             tools, request = native(t["prompt"])
             req_body["messages"] = [{"role": "user", "content": request}]

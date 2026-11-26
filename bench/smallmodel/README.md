@@ -40,5 +40,12 @@ server's parsed call scored by the same rule. It is a column of its own beside t
 tools are JSON in the prompt), added on 2026-11-26 after the plain-prompt scores (Inkling 5, Qwen 8 of 8) and
 committed before its first run.
 
+`run_openai.py --recommended qwen|inkling --seed N` runs the tasks with the sampling each model's makers
+recommend in place of temperature 0 (Qwen's README, "Best Practices", thinking mode: temperature 1.0, top_p
+0.95, top_k 20, min_p 0, no penalties; Inkling's generation_config.json and unsloth's "Recommended Settings":
+temperature 1.0, top_p 1.0, top_k 0, min_p 0), 8,192 new tokens at most, one run a seed (1, 2, 3), reported as
+the mean and the range beside the greedy column. Added on 2026-11-26 at the owner's word ("make sure we are
+giving them the best shots"), after the greedy scores and before its first run.
+
 What it is not: a benchmark to quote. 47 tasks tell two models apart only when they differ by several tasks;
 the published tables it is meant to check are in bench/results/model-survey-2026-11-26.md, marked unverified.
