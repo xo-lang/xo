@@ -66,3 +66,6 @@ directories outside the repository.
   recently used at every pool size in one pass, and the floor at three; `evict_learn.py EXPERTS SLOTS PROFILE
   LOG LOG...`: a rule learned from the other logs (survival curves of the gaps by an expert's age, count, last
   gap, layer), the ceiling of rules that know only the past (`bench/results/glm5-evict-rules-2026-11-26.md`).
+- `pick_cooc.py EXPERTS SLOTS PROFILE [--train] LOG... [--test LOG...]`: a later layer's picks named from the
+  same token's picks K layers earlier by a co-occurrence table from other logs; of the picks the pool lacked,
+  the share named and the reads for nothing, by names a layer and by the table's score (task #999).

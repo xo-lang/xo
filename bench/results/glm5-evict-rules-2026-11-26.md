@@ -173,6 +173,27 @@ Near this pool 1,000 more slots take 10 to 17 reads a token away. The floor at 6
 recently used reads at about 8,700: a perfect rule would be worth about 2,200 slots, a third of the pool; the
 best rule that knows only the past (3.6 reads a token under recency) is worth about 200.
 
+## A first look ahead: later layers' picks from earlier ones, by co-occurrence
+
+`bench/qwen-lowbit/pick_cooc.py`: a table, from the other five logs (1,650 tokens), of how often expert d of
+layer L+K was picked when expert s of layer L was; a token's picks at layer L then score the experts of layer
+L+K, and the best are named K layers before they are needed. Scored against the pool: of the picks the pool
+lacked, the share named, and the names that were neither picked nor in the pool (reads for nothing). The six
+logs agree; prompt 1, which lacks 48.1 picks a token:
+
+| names a layer | the layer's most picked (no look at the token) | 1 layer ahead | 4 layers ahead | 8 layers ahead |
+|---|---|---|---|---|
+| 8 | 2.0% named, 88 wasted a token | 9.9%, 72 | 7.3%, 70 | 4.7%, 62 |
+| 16 | 4.5%, 179 | 17.3%, 162 | 13.3%, 155 | 9.5%, 137 |
+| 32 | 9.9%, 376 | 27.7%, 361 | 22.2%, 341 | 17.0%, 306 |
+
+The table knows something (four to five times the layer's own most picked), but its names are right one time
+in fifteen. Naming only what it is sure of does not help: with a score of at least 2 (of 8) it is right 14% of
+the time and names 1.5% of the lacked picks; at 3, 24% and 0.3%; at 4, 62% and 0.1% (one layer ahead). A read
+for nothing costs a read and a slot, so this table would lose far more than it saves. It is made from 1,650
+tokens; a corpus of 30,000 is being logged, and the picks the pool lacks are by their nature the experts seen
+least, so the gain to expect from more text is modest. The hidden state knows more than eight picks do.
+
 ## What is left
 
 - Segmented LRU in the engine's search for the expert put out, for its 4%: small, and free.
