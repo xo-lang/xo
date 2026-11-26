@@ -152,6 +152,20 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   draft in one pass over two positions (`step_pair`): a right draft gives two
   tokens for the pass, a wrong one costs the second position. The same tokens
   as without it; measured slower than without (22 against 24 tok/s), so off.
+- `XO_G5_LEARN=FILE`: a pick profile that learns: the pool is filled from
+  FILE when it is there, and at the run's end FILE is written again with this
+  run's picks added to seven eighths of its counts (task #993).
+- `XO_G5_SNAP=FILE` with `XO_G5_SNAP_N=K`: the state after the prompt's first
+  K tokens is restored from FILE when FILE holds those tokens' state, and
+  written to it when the run has read them (a system prompt read once; task
+  #994). With the batch prompt reader.
+- `XO_G5_PICKLOG=FILE`: every pick of the generation, the picks the pool
+  lacked, and in FILE.scores the router's score of every expert a layer
+  (`bench/qwen-lowbit/pick_predict.py` and `evict_sim.py` read them; task #996).
+- `XO_G5_HALT=N`: the generation's GPU runs are N layers long and end early
+  by a GPU-side halt at a pick the pool lacks, where the default ends a run
+  after every router (task #990; being measured). `XO_G5_KPROF=1`: the GPU's
+  time by kernel over the generation.
 - `XO_G5_SPIN=1`: a GPU run's end is watched for in a loop, not slept for (a
   probe; slower). `XO_G5_CACHED=1`: after the load and the pre-fill the
   experts are read through the OS file cache (task #985; not measured yet).
@@ -194,6 +208,8 @@ there is no server engine for it yet.
   large matrices once for the batch; the same values). `XO_DS_FUSE=0` takes
   those matrices a position at a time (a check), `XO_DS_STDREAD=1` reads with
   the standard library as `XO_G5_STDREAD`.
+- `XO_DS_LEARN=FILE`: a pick profile that learns from run to run, as
+  GLM-5.3-Flash's `XO_G5_LEARN`.
 - `XO_QWEN_POS`: the positions a conversation may reach (2,048).
 - `XO_DS_NOFQ=1`: the activations are not rounded through FP8 and FP4
   (the model was trained seeing them rounded; for comparisons).

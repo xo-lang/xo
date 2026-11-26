@@ -152,6 +152,14 @@ struct G5 {
   draft_ok: Int
   // step_pair (XO_G5_PAIR=1): the second position's hidden and logits; the passes made and the ones whose draft
   // was right (two tokens)
+  // (XO_G5_PICKLOG=FILE, task #996: a token's record begun by 0xFFFFFFFF: the picks the pool lacked at their cut
+  // with bit 30 set, then all its picks in layer order; written at the run's end as 32 bit words)
+  // (XO_G5_HALT=N, task #990: step()'s runs are N layers long and end early by the GPU-side halt at a lacked
+  // pick, where the cut ends a run after every router; the prompt's batches keep the cut)
+  hrun: Int
+  plogging: Bool
+  plog: List[Int]
+  slog: List[Bytes]
   pair: Bool
   // (keep: step_multi copies the linear layers' carried state before its second position, keep_state; skeep,
   // skn: the copies, four a layer, and their lengths in floats)
@@ -1364,6 +1372,10 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
     dcat2: dcat2,
     drafted: 0,
     draft_ok: 0,
+    hrun: 0,
+    plogging: false,
+    plog: [],
+    slog: [],
     pair: false,
     keep: false,
     skeep: [],
@@ -2105,6 +2117,89 @@ fn (var m: G5) keep_state(li: Int, back: Bool) {
   }
 }
 
+// The buffers a prompt prefix of k positions leaves behind, with the bytes of each that hold it (task #994): a
+// sparse attention layer's latents, index keys and gates a position and its pooled keys a block of four; a linear
+// attention layer's delta state and the three convolutions' histories, whole.
+fn (m: G5) snap_bufs(k: Int) -> List[(Int, Int)] {
+  var out: List[(Int, Int)] = []
+  for li in 0..m.trunk {
+    let ly = m.layers[li]
+    if ly.linear {
+      for b in [ly.state, ly.sq, ly.sk, ly.sv] {
+        if b != 0 {
+          out.push((b, mg.xg_contents(b).len()))
+        }
+      }
+    } else {
+      out.push((ly.lat, k * m.kr * 4))
+      if ly.ikeys != 0 {
+        out.push((ly.ikeys, k * m.idim * 4))
+        out.push((ly.igates, k * m.idim * 4))
+        out.push((ly.pkeys, (k / 4 + 1) * m.idim * 4))
+      }
+    }
+  }
+  out
+}
+
+// The state after the prompt's first k tokens into a file: "XOG5SNAP", k, the k token ids, then each of
+// snap_bufs' ranges.
+fn (m: G5) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int) -> () ! Str {
+  var b = BytesBuilder.with_capacity(1 << 20)
+  b.write_str("XOG5SNAP")
+  b.write_le(k, 8)
+  for i in 0..k {
+    b.write_le(ids[i], 4)
+  }
+  for (buf, n) in m.snap_bufs(k) {
+    b.write_le(n, 8)
+    b.write(mg.xg_read_at(buf, 0, n))
+  }
+  fs.write(path, b.freeze()) ?? e => return Err("${path}: ${e}")
+  Ok(())
+}
+
+// The positions a snapshot file restores for this prompt: k when the file is there, is a snapshot of k tokens
+// that are the prompt's first k (and fewer than the prompt), with the state written back; 0 otherwise.
+fn (m: G5) snap_load(fs: Fs, path: Str, ids: List[Int]) -> Int ! Str {
+  if !(fs.exists(path) ?? _e => false) {
+    return Ok(0)
+  }
+  let f = fs.open(path) ?? e => return Err("${path}: ${e}")
+  let head = (f.read_at(0, 16) ?? e => return Err("${path}: ${e}")) ?? b""
+  if head.len() < 16 || head[0] != 88 || head[1] != 79 || head[7] != 80 {
+    return Ok(0)
+  }
+  let k = Int(head.view[UInt32]()[2])
+  if k <= 0 || k >= ids.len() || k > m.max_pos {
+    return Ok(0)
+  }
+  let idb = (f.read_at(16, k * 4) ?? e => return Err("${path}: ${e}")) ?? b""
+  if idb.len() != k * 4 {
+    return Ok(0)
+  }
+  let iv = idb.view[UInt32]()
+  for i in 0..k {
+    if Int(iv[i]) != ids[i] {
+      return Ok(0)
+    }
+  }
+  var at = 16 + k * 4
+  for (buf, n) in m.snap_bufs(k) {
+    let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
+    if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != n {
+      return Err("${path}: a snapshot of another model or pool of positions")
+    }
+    let data = (f.read_at(at + 8, n) ?? e => return Err("${path}: ${e}")) ?? b""
+    if data.len() != n {
+      return Err("${path}: cut short")
+    }
+    mg.xg_write_at(buf, 0, data)
+    at = at + 8 + n
+  }
+  Ok(k)
+}
+
 // The token at pos and the draft of the one after it in one pass over two positions (task #984): step_multi's
 // layers for [id, guess] at pos and pos + 1, then the last norm and the head for both. The first result is the
 // token after id, as step(id, pos) gives it (m.xn its hidden, as step leaves it); the second is the token after
@@ -2397,10 +2492,14 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
   let xp = [u(m.minter), u(h), u(0), u(0), u(m.per), u(m.xwords), u(m.xbg), u(m.xbd), fbits(m.limit), u(m.top_k)]
   let xa = m.xs
   m.tick = m.tick + 1
+  if m.plogging {
+    m.plog.push(4294967295)
+  }
   // A GPU run is every layer from `from` on. With a pool, a layer whose
   // pick has no slot halts the run (g5xmlp; the kernels that keep state
   // after it do nothing), its picks are read in, and the next run does
   // that layer's MLP again from the streams its attention left (mid).
+  let gcut = m.cut && m.hrun == 0
   var from = 0
   var mid = false
   var fresh = true
@@ -2423,7 +2522,9 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     }
     fresh = false
   }
-  let upto = if m.chunk > 0 && from + m.chunk < m.trunk { from + m.chunk } else { m.trunk }
+  // (XO_G5_HALT=N: the generation's runs are N layers with the GPU-side halt, not a cut after each router)
+  let ch = if m.hrun > 0 { m.hrun } else { m.chunk }
+  let upto = if ch > 0 && from + ch < m.trunk { from + ch } else { m.trunk }
   for li in from..upto {
     let ly = m.layers[li]
     let xb = if m.xbs.len() > 0 { m.xbs[li] } else { m.xs2 }
@@ -2493,7 +2594,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     m.seg(if ly.linear { 0 } else { 1 })
     }
     // (after a cut the layer's collapse and router are not done again: their results are where they were left)
-    let resumed = m.cut && mid && li == from
+    let resumed = gcut && mid && li == from
     if !resumed {
       m.collapse(xb, ly.ffn, ly.fscale, ly.fbase, ly.n2)
     }
@@ -2515,7 +2616,7 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
         }
         m.seg(2)
       }
-      if m.cut && !(mid && li == from) {
+      if gcut && !(mid && li == from) {
         cut_at = li
         break
       }
@@ -2593,11 +2694,21 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
     // (the cut layer's picks: the lacked ones read in now, then the layer's MLP in the next run)
     let pv = mg.xg_read(m.sel_i).view[UInt32]()
     var lacked = 0
+    if m.plogging {
+      // (the layer's router scores of every expert: FILE.scores, 32 bit floats, a cut after the other)
+      m.slog.push(mg.xg_read_at(m.rl, 0, m.experts * 4))
+      // (and which layer they are of: bit 29 with the layer)
+      m.plog.push(536870912 + cut_at)
+    }
     for j in 0..m.top_k {
       let place = cut_at * m.experts + Int(pv[cut_at * m.top_k + j])
       m.xuse[place] = m.tick
       if m.xslot[place] < 0 {
         lacked = lacked + 1
+        if m.plogging {
+          // (a pick the pool lacks at its cut: bit 30; the token's picks follow at its end without it)
+          m.plog.push(place + 1073741824)
+        }
       }
     }
     m.cuts = m.cuts + 1
@@ -2733,6 +2844,9 @@ fn (var m: G5) step(id: Int, pos: Int) -> Int {
           m.xuse[place] = m.tick
           m.xcount[place] = m.xcount[place] + 16
           m.xtot[place] = m.xtot[place] + 1
+          if m.plogging {
+            m.plog.push(place)
+          }
         }
       }
     }
@@ -2871,7 +2985,17 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   // (XO_G5_PICKS=FILE: the pool starts with a saved profile's most picked experts; XO_G5_PICKS_OUT=FILE: this
   // run's picks written at its end)
-  let pf = os.env.get("XO_G5_PICKS") ?? ""
+  // (XO_G5_LEARN=FILE, task #993: a profile that learns: the pool is filled from FILE when it is there, and at
+  // the run's end FILE is written again with this run's picks added to seven eighths of its counts, so the
+  // experts this machine's work uses rise in it from run to run)
+  // (XO_G5_KPROF=1, task #995: the GPU's time by kernel over the generation, from the shim's counters)
+  let kprof = (os.env.get("XO_G5_KPROF") ?? "") == "1"
+  m.hrun = if m.cut { Int.parse(os.env.get("XO_G5_HALT") ?? "") ?? 0 } else { 0 }
+  let plf = os.env.get("XO_G5_PICKLOG") ?? ""
+  m.plogging = plf != ""
+  let lf = os.env.get("XO_G5_LEARN") ?? ""
+  let lf_has = lf != "" && (os.fs.exists(lf) ?? _e => false)
+  let pf = if lf_has { lf } else { os.env.get("XO_G5_PICKS") ?? "" }
   if pf != "" && m.pooled {
     let tf = os.clock.now()
     let made = m.prefill(os.fs, pf)?
@@ -2910,9 +3034,23 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // time, step_multi; 0 or 1: a position at a time. Not with the prediction block, soft picks, the scout or a trace.)
   var bi0 = 0
   if m.bn > 1 && !m.mtp && !m.soft && (m.cut || !m.pooled) && m.trace_at < 0 && !m.debug {
+    // (XO_G5_SNAP=FILE with XO_G5_SNAP_N=K, task #994: the state after the prompt's first K tokens is restored
+    // from FILE when FILE holds those tokens' state, and written to it when this run has read them)
+    let snap = os.env.get("XO_G5_SNAP") ?? ""
+    let snap_n = Int.parse(os.env.get("XO_G5_SNAP_N") ?? "") ?? 0
+    var snapped = false
+    if snap != "" {
+      bi0 = m.snap_load(os.fs, snap, ids)?
+      snapped = bi0 > 0
+      if snapped {
+        os.stdio.println("snapshot ${snap}: the first ${bi0} of ${ids.len()} prompt tokens restored")
+      }
+    }
     while bi0 < ids.len() - 1 {
       var part: List[Int] = []
-      while part.len() < m.bn && bi0 + part.len() < ids.len() - 1 {
+      // (a batch ends at the snapshot's place, so the state there is the prefix's alone)
+      let stop = if snap != "" && !snapped && snap_n > bi0 && snap_n < ids.len() - 1 { snap_n } else { ids.len() - 1 }
+      while part.len() < m.bn && bi0 + part.len() < stop {
         part.push(ids[bi0 + part.len()])
       }
       let r = m.step_multi(part, bi0)
@@ -2920,6 +3058,11 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
         return Err("batch at ${bi0}: ${r} ${mg.xg_last_error()}")
       }
       bi0 = bi0 + part.len()
+      if snap != "" && !snapped && bi0 == snap_n {
+        m.snap_save(os.fs, snap, ids, snap_n)?
+        snapped = true
+        os.stdio.println("snapshot ${snap}: written after ${snap_n} prompt tokens")
+      }
     }
   }
   for (i, id) in ids.indexed() {
@@ -2951,6 +3094,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let p_bytes = m.rd.nbytes
   var out: List[Int] = [tok]
   var pos = ids.len()
+  let kprof_on = kprof && mg.xg_prof(1) >= 0
   let tg = os.clock.now()
   var half_us = 0
   var half_made = 0
@@ -3025,6 +3169,11 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     out.push(tok)
     pos = pos + 1
   }
+  if kprof_on {
+    os.stdio.println("GPU time by kernel over the generation:")
+    os.stdio.println(mg.xg_prof_report())
+    let _o = mg.xg_prof(0)
+  }
   if m.pair && m.pairs > 0 {
     os.stdio.println("pairs: ${m.pairs} passes of two positions, ${m.pair_ok} gave two tokens (${Float(m.pair_ok) * 100.0 / Float(m.pairs):.1f}%)")
   }
@@ -3069,6 +3218,45 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
         }
       }
     }
+  }
+  if plf != "" {
+    var qb = BytesBuilder.with_capacity(4 * m.plog.len() + 8)
+    for v in m.plog {
+      qb.write_le(v, 4)
+    }
+    let _w = os.fs.write(plf, qb.freeze()) ?? e => return Err("${plf}: ${e}")
+    var sb = BytesBuilder.with_capacity(m.slog.len() * m.experts * 4 + 8)
+    for part in m.slog {
+      sb.write(part)
+    }
+    let _w2 = os.fs.write(plf + ".scores", sb.freeze()) ?? e => return Err("${plf}.scores: ${e}")
+  }
+  if lf != "" {
+    var old: List[Int] = m.xtot.map(fn(_v) { 0 })
+    match os.fs.read(lf) {
+      Ok(data) => {
+        let v = data.view[UInt32]()
+        for i in 0..v.len() / 2 {
+          let place = Int(v[2 * i])
+          if place < old.len() {
+            old[place] = Int(v[2 * i + 1])
+          }
+        }
+      }
+      Err(_) => {}
+    }
+    var lb = BytesBuilder.with_capacity(8 * 4096)
+    var kept = 0
+    for (place, cnt) in m.xtot.indexed() {
+      let c = old[place] - old[place] / 8 + cnt
+      if c > 0 {
+        lb.write_le(place, 4)
+        lb.write_le(c, 4)
+        kept = kept + 1
+      }
+    }
+    let _w = os.fs.write(lf, lb.freeze()) ?? e => return Err("${lf}: ${e}")
+    os.stdio.println("profile ${lf}: ${kept} experts with a count after this run")
   }
   let po = os.env.get("XO_G5_PICKS_OUT") ?? ""
   if po != "" {

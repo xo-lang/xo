@@ -310,8 +310,10 @@ fn load_model_s(fs: Fs, dir: Str, fast: Bool, slots0: Int) -> Model ! Str {
   })
 }
 
+/// @kernel_word: uint
 fn u(n: Int) -> UInt32 { UInt32(n) }
 
+/// @kernel_word: float
 fn fbits(x: Float) -> UInt32 { Float32(x).to_bits() }
 
 // One kernel into the open batch: `rows` SIMD groups of 32 lanes, or
@@ -336,13 +338,6 @@ fn mmo(k: Int, a: Int, w: Int, c: Int, n: Int, rows: Int, width: Int, at: Int, a
 // goes through here, so the kernel call check (decision 0770) sees its buffers and parameters.
 /// @kernel_call: k bufs ps
 fn kadd(k: Int, bufs: List[Int], gx: Int, gy: Int, gz: Int, ps: List[UInt32]) -> Int {
-  mg.xg_add(k, view_of(bufs), gx, gy, gz, view_of(ps))
-}
-
-// kadd for a kernel picked at run time (an element of a list of kernels by a computed index): the check
-// cannot know which, so these calls are not checked.
-/// @kernel_unchecked
-fn kadd_any(k: Int, bufs: List[Int], gx: Int, gy: Int, gz: Int, ps: List[UInt32]) -> Int {
   mg.xg_add(k, view_of(bufs), gx, gy, gz, view_of(ps))
 }
 

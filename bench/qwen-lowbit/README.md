@@ -56,3 +56,5 @@ directories outside the repository.
   bench/results/ds41-2026-11-26.md).
 - `expert_compress.py NAME=DIR...`: the ratio and decode speed of LZ4, LZFSE and ZLIB on samples of a build's weight files (task #992; results in bench/results/expert-compress-2026-11-26.md)
 - `expert_lowrank.py MODEL_DIR`: the error of rank r and binary-factor forms of a sample of experts against 2 bit and 1 bit quantisers (task #991; results in bench/results/expert-lowrank-2026-11-26.md)
+- `pick_predict.py EXPERTS TOPK LOG...`: how many of a token's picks (and of the picks the pool lacked) cheap predictors name ahead, from the engine's XO_G5_PICKLOG files (task #996)
+- `evict_sim.py EXPERTS SLOTS PROFILE LOG...`: a pick log replayed against a pool under rules for the expert put out, with the floor of a rule that knows the future (task #996)

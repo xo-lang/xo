@@ -2015,7 +2015,11 @@ fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   // (XO_DS_PICKS=FILE: the pool starts with a saved profile's most picked experts; XO_DS_PICKS_OUT=FILE: this
   // run's picks written at its end)
-  let pf = os.env.get("XO_DS_PICKS") ?? ""
+  // (XO_DS_LEARN=FILE, task #993, as glm5's XO_G5_LEARN: the pool is filled from FILE when it is there, and at
+  // the run's end FILE is written again with this run's picks added to seven eighths of its counts)
+  let lf = os.env.get("XO_DS_LEARN") ?? ""
+  let lf_has = lf != "" && (os.fs.exists(lf) ?? _e => false)
+  let pf = if lf_has { lf } else { os.env.get("XO_DS_PICKS") ?? "" }
   if pf != "" && m.pooled {
     let tf = os.clock.now()
     let pre = m.prefill(os.fs, pf)?
@@ -2077,6 +2081,33 @@ fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   let gen_us = os.clock.since(tg).micros()
   let made = out.len() - 1
+  if lf != "" {
+    var old: List[Int] = m.xtot.map(fn(_v) { 0 })
+    match os.fs.read(lf) {
+      Ok(data) => {
+        let v = data.view[UInt32]()
+        for i in 0..v.len() / 2 {
+          let place = Int(v[2 * i])
+          if place < old.len() {
+            old[place] = Int(v[2 * i + 1])
+          }
+        }
+      }
+      Err(_) => {}
+    }
+    var lb = BytesBuilder.with_capacity(8 * 4096)
+    var kept = 0
+    for (place, cnt) in m.xtot.indexed() {
+      let c = old[place] - old[place] / 8 + cnt
+      if c > 0 {
+        lb.write_le(place, 4)
+        lb.write_le(c, 4)
+        kept = kept + 1
+      }
+    }
+    let _w = os.fs.write(lf, lb.freeze()) ?? e => return Err("${lf}: ${e}")
+    os.stdio.println("profile ${lf}: ${kept} experts with a count after this run")
+  }
   let po = os.env.get("XO_DS_PICKS_OUT") ?? ""
   if po != "" {
     var pb = BytesBuilder.with_capacity(8 * 4096)

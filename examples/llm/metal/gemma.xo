@@ -904,7 +904,7 @@ fn (g: Gemma) bigmm(n: Int, w: QP, rows: Int, k: Int, a: Int, c: Int, only: Str)
       let vecs = [4, 8, 8, 16, 16, 8, 4, 16, 2, 4, 2, 6][wide - 1]
       let lanes = [8, 8, 16, 16, 8, 4, 16, 32, 8, 4, 4, 8][wide - 1]
       let per = 2 * (32 / lanes)
-      let _r = kadd_any(g.ks.wq[wide - 1], [w.w, w.s, w.b, a, c], 64 * ((n + vecs - 1) / vecs), (rows + per - 1) / per, 64, [u(n), u(rows), u(k)])
+      let _r = kadd(g.ks.wq[wide - 1], [w.w, w.s, w.b, a, c], 64 * ((n + vecs - 1) / vecs), (rows + per - 1) / per, 64, [u(n), u(rows), u(k)])
     }
     return
   }

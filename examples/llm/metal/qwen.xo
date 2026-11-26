@@ -1396,7 +1396,7 @@ fn (m: Qw) dense_b(w: QP, x: Int, out: Int, rows: Int, k: Int, n: Int, kept: Int
         let tm = [64, 32, 64, 64, 16, 32, 32, 64][m.tile - 1]
         let tn = [64, 128, 128, 64, 64, 32, 64, 128][m.tile - 1]
         let g = [4, 4, 4, 8, 4, 4, 2, 8][m.tile - 1]
-        let _r = kadd_any(m.ks.mmt[m.tile - 1], [m.xh, kept, out], ((rows + tn - 1) / tn) * 32 * g, (n + tm - 1) / tm, 32 * g, [u(n), u(rows), u(k), u(0), u(0), u(0)])
+        let _r = kadd(m.ks.mmt[m.tile - 1], [m.xh, kept, out], ((rows + tn - 1) / tn) * 32 * g, (n + tm - 1) / tm, 32 * g, [u(n), u(rows), u(k), u(0), u(0), u(0)])
         return
       }
       if rows % 128 == 0 {

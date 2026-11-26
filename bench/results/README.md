@@ -412,3 +412,7 @@
 - [glm5-next-2026-11-26.md](glm5-next-2026-11-26.md): GLM-5.3-Flash (glm5_next) in examples/llm/metal (task #969): the engine against mlx-vlm 0.8.1 on a tiny random model in the real build's layout (24 of 24 picks on a 41 token prompt, values within the reference's own 0.1% a layer; the pool by need gives the same tokens at 112, 52 and 17 slots); the real 190 GiB model not run
 - [expert-compress-2026-11-26.md](expert-compress-2026-11-26.md): do expert weights compress with LZ4 / LZFSE / ZLIB (task #992): no for the low-bit GGUF builds, 3 to 18% for the MLX builds, slower than the reads
 - [expert-lowrank-2026-11-26.md](expert-lowrank-2026-11-26.md): are GLM-5.3-Flash's experts low-rank (task #991, LittleBit): no, their spectra are a random matrix's to 3%
+- [model-survey-2026-11-26.md](model-survey-2026-11-26.md): newer open-weight models against this engine (task #997): Inkling 2 Mini (a 26B looped mixture-of-experts model, Apache 2.0) fits whole in memory
+- [glm5-learn-2026-11-26.md](glm5-learn-2026-11-26.md): a pick profile that learns from run to run (task #993): it helps the start only, and no more than a static profile
+- [glm5-snapshot-2026-11-26.md](glm5-snapshot-2026-11-26.md): a prefix state snapshot (task #994): a 300 token prefix restored in 2 s for 16 s, the same tokens
+- [glm5-misses-2026-11-26.md](glm5-misses-2026-11-26.md): which experts the pool lacks (task #996): the last picks and the router's scores do not predict them; a rule that knew the future would read 2.5 times fewer
