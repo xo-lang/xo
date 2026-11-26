@@ -18,6 +18,8 @@ const K_INK: Str = embed("kernels/ink.metal")
 
 const INK_BLOCK: Int = 6
 const INK_TAPS: Int = 4
+// <|content_model_end_sampling|>, the token that ends a reply
+const INK_END_SAMPLING: Int = 200006
 // (the threads of a threadgroup of the kernels that reduce a whole vector: ink.metal's IKW)
 const INK_W: Int = 256
 
@@ -711,6 +713,50 @@ fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! 
   Ok(k)
 }
 
+// A token sampled from the last step's logits (a step run with `want`): the model's soft cap (30 tanh(x / 30)),
+// the temperature, and the uniform number u in [0, 1) walked down the distribution in the vocabulary's order.
+// top_p and top_k are not applied: the settings recommended for this model are top_p 1.0 and top_k 0.
+fn (m: Ink) sample_last(temp: Float, u: Float) -> Int {
+  let lg = mg.xg_read_at(m.logits, 0, m.vocab * 4).view[Float32]()
+  var top = -1000000.0
+  var xs: NumBuf[Float32] = NumBuf.zeroed(m.vocab)
+  for i in 0..m.vocab {
+    let x = 30.0 * (Float(lg[i]) / 30.0).tanh() / temp
+    xs[i] = Float32(x)
+    if x > top {
+      top = x
+    }
+  }
+  var sum = 0.0
+  for i in 0..m.vocab {
+    let e = (Float(xs[i]) - top).exp()
+    xs[i] = Float32(e)
+    sum = sum + e
+  }
+  var acc = 0.0
+  let want = u * sum
+  var last = 0
+  for i in 0..m.vocab {
+    let e = Float(xs[i])
+    if e > 0.0 {
+      acc = acc + e
+      last = i
+      if acc > want {
+        return i
+      }
+    }
+  }
+  last
+}
+
+// The next number of a small generator (a linear congruential one, 31 bits a draw, two draws a number): the
+// state after it and a uniform number in [0, 1).
+fn ink_rand(state: Int) -> (Int, Float) {
+  let a = (state * 1103515245 + 12345) % 2147483648
+  let b = (a * 1103515245 + 12345) % 2147483648
+  (b, (Float(a) + Float(b) / 2147483648.0) / 2147483648.0)
+}
+
 // (the dump of a layer step: the stream's first values and its norm, a line; inkref's step-NN.f32 holds the
 // same vector for the last prompt position)
 fn (m: Ink) dump_step(vn: Int) {
@@ -764,6 +810,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
   }
   let lpath = os.env.get("XO_INK_LOGITS") ?? ""
+  // (XO_INK_TEMP=T with XO_INK_SEED=N: tokens are sampled at temperature T, the same tokens for the same seed;
+  // 0 or unset: the most likely token. XO_INK_STOP=1: the generation ends at the end of sampling token.)
+  let temp = Float.parse(os.env.get("XO_INK_TEMP") ?? "") ?? 0.0
+  var rng = (Int.parse(os.env.get("XO_INK_SEED") ?? "") ?? 1) % 2147483648
+  let stop = (os.env.get("XO_INK_STOP") ?? "") == "1"
   var lg = BytesBuilder.with_capacity(if lpath == "" { 16 } else { (max_tokens + 1) * m.vocab * 4 })
   let t1 = os.clock.now()
   var skip = 0
@@ -822,6 +873,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     m.snap_drop(h)
   }
+  if temp > 0.0 {
+    let (r2, uu) = ink_rand(rng)
+    rng = r2
+    next = m.sample_last(temp, uu)
+  }
   var out: List[Int] = [next]
   if lpath != "" {
     lg.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
@@ -833,7 +889,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let kprof_on = (os.env.get("XO_INK_KPROF") ?? "") == "1" && mg.xg_prof(1) >= 0
   var gpu_us = 0
   var enc_us = 0
-  while out.len() < max_tokens {
+  while out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
     let j = out.len() - 1
     next = m.step(if j < force.len() { force[j] } else { next }, pos, true)
     if next < 0 {
@@ -844,6 +900,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     gpu_us = gpu_us + mg.xg_last_gpu_us()
     enc_us = enc_us + mg.xg_last_encode_us()
+    if temp > 0.0 {
+      let (r2, uu) = ink_rand(rng)
+      rng = r2
+      next = m.sample_last(temp, uu)
+    }
     out.push(next)
     pos = pos + 1
   }

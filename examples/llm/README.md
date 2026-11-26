@@ -262,6 +262,10 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   the answers is being measured (task #1002); only float32 is known to give the same tokens.
 - `XO_INK_FORCE=IDS` feeds those tokens after the prompt whatever is picked and `XO_INK_LOGITS=FILE` writes
   every generated step's logits, so two runs can be compared on the same next-token distributions.
+- `XO_INK_TEMP=T` with `XO_INK_SEED=N`: tokens sampled at temperature T from the whole distribution (the
+  recommended top_p 1.0 and top_k 0), the same tokens for the same seed; unset or 0: the most likely token.
+  `XO_INK_STOP=1` ends the generation at the end of sampling token. (Built for task #1010; the sampling has unit
+  tests of its generator only and has not been run against a reference.)
 - In memory, for a server (task #1006): `Ink.snap_keep(k)` keeps the state after k positions, `snap_back(h)`
   puts it back, `snap_drop(h)` frees it, `snap_held(h)` is its bytes. Going back to an earlier position is
   exact only through a kept state or a snapshot: the short convolutions' states and the rings of the windowed

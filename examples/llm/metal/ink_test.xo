@@ -419,3 +419,28 @@ test "snapshot format names and sizes" {
   expect(ink_snap_bytes(2, 1024)) == 1088
   expect(ink_snap_bytes(3, 1024)) == 576
 }
+
+test "ink_rand: numbers in [0, 1), the same for the same seed, spread over the range" {
+  var s = 7
+  var lo = 0
+  var hi = 0
+  var first = 0.0
+  for i in 0..2000 {
+    let (s2, u) = ink_rand(s)
+    s = s2
+    if i == 0 {
+      first = u
+    }
+    expect(u >= 0.0 && u < 1.0) == true
+    if u < 0.25 {
+      lo = lo + 1
+    }
+    if u >= 0.75 {
+      hi = hi + 1
+    }
+  }
+  expect(lo > 400 && lo < 600) == true
+  expect(hi > 400 && hi < 600) == true
+  let (_s3, again) = ink_rand(7)
+  expect(again) == first
+}
