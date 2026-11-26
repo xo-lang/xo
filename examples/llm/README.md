@@ -108,8 +108,7 @@ Measurements: `bench/results/qwen35-moe-2026-11-25.md`.
 downloaded: per-expert tensors at 4 and 5 bits, the rest bf16 or float32)
 from prompt token ids, a token at a time in float32. The real model (190
 GiB) runs from a 34 GB pool at about 6 tokens a second with exact picks,
-and from GGUF quants at 12 to 21; there is no prompt batch and no server
-engine for it yet.
+and from GGUF quants at 12 to 21; there is no server engine for it yet.
 
 - `XO_QWEN_XMB`: the megabytes of a pool for the experts; without it every
   expert is held. With a pool a GPU run ends after each expert layer's
@@ -135,6 +134,9 @@ engine for it yet.
   experts that the profile `XO_G5_PICKS` counts most come from a second
   GGUF, DIR, and are always held; the rest from `XO_QWEN_GGUF`
   (`bench/results/glm5-hybrid-2026-11-26.md`).
+- `XO_G5_BATCH` (16): the prompt's tokens but the last are read that many
+  positions at a time, a layer at a time: one GPU run and one read of the lacked
+  experts a layer for the batch; the same values as a position at a time (0).
 - `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
   token after each one picked; the run counts how often the draft was right
   (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged: no pass
