@@ -2419,7 +2419,9 @@ or by the std module's per-backend implementation file.
     In a struct literal of a `@kernel_source` struct, a field set by
     such a call with a literal name holds that kernel, and a field set
     by a list literal of such calls holds each at its index. A name
-    none of the struct's sources declares is `XO1522`.
+    none of the struct's sources declares is `XO1522`; a name two of
+    them declare with different buffers or parameter words is `XO1527`
+    (the first file listed would be the one checked against).
   - `@kernel_call: K BUFS PS` on a function: the names of its
     parameters that are the kernel, the list of buffers and the list of
     parameter words (`PS` may be left out). At a call, when the kernel
@@ -2466,7 +2468,10 @@ or by the std module's per-backend implementation file.
   A kernel is read from Metal Shading Language source: `kernel void
   NAME(...)`, an explicit template instantiation with a `host_name`,
   and a function-like macro whose first parameter names the kernel it
-  defines.
+  defines. A one parameter macro that stands for buffer parameters in a
+  parameter list (`POOL(0)`, its text `device const uint *c0
+  [[buffer(n0)]], ... [[buffer(n0 + 1)]]`) is expanded where it is
+  used, so its slots are read.
 - Generated binding files are rewritten by `xo bind --c` and are never
   edited.
 
@@ -4193,6 +4198,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1523` | error | checker | a `@kernel_call` call passes a number of buffers that is not the kernel's highest buffer slot plus one (more than it, when part of the list has an unknown length) (decision 0770) |
 | `XO1524` | error | checker | a `@kernel_call` call passes fewer parameter words than the kernel reads (decision 0770) |
 | `XO1525` | error | checker | a `@kernel_call` call whose kernel argument the checker cannot follow to the name it was made with, outside a `@kernel_unchecked` function (decision 0770) |
+| `XO1527` | error | checker | a kernel name that two of a struct's `@kernel_source` files declare with different buffers or parameter words (decision 0770) |
 | `XO1526` | error | checker | a buffer whose field is tagged `@kernel_buf: TYPE` is passed to a kernel slot of another element type (decision 0770 stage 2) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |
 

@@ -37,6 +37,9 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
   var out: List[KernelSig] = []
   // the parameter words each definition's body reads, by its name
   var words: Map[Str, Int] = {}
+  // macros that stand for buffer parameters (`QW_POOL(0)`), expanded in
+  // each parameter list
+  let pmacros = msl_param_macros(src)
   let parts = src.split("kernel void ")
   for (i, part) in parts.indexed() {
     if i == 0 {
@@ -46,7 +49,8 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     if name.contains("<") {
       continue
     }
-    let (head, body) = msl_cut(part)
+    let (head0, body) = msl_cut(part)
+    let head = msl_expand(head0, pmacros)
     // a count the source declares stands for the one read from the body
     let said = msl_declared(parts[i - 1])
     words[name] = if said >= 0 { said } else { msl_words(msl_bufs(head), body) }
@@ -57,7 +61,8 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     }
     let name = part.split("(")[0].trim()
     let before = parts[i - 1].trim_end()
-    let (head, _body) = msl_cut(part)
+    let (head0, _body) = msl_cut(part)
+    let head = msl_expand(head0, pmacros)
     // `#define M(NAME, ...) \` then `kernel void NAME(...) { ... }`: each
     // `M(name, ...)` at the start of a line is a kernel of that list
     let mac = msl_macro(before, name)
@@ -112,6 +117,94 @@ fn msl_declared(before: Str) -> Int {
     k -= 1
   }
   -1
+}
+
+/// A slot index as a parameter list writes it: a number, or a sum of
+/// numbers (what a parameter macro's `buffer(n0 + 3)` becomes). -1 for
+/// anything else.
+fn msl_index(text: Str) -> Int {
+  var n = 0
+  for part in text.split("+") {
+    match Int.parse(part.trim()) {
+      Some(v) => n += v
+      None => return -1
+    }
+  }
+  n
+}
+
+/// The function-like macros of one parameter whose text declares buffer
+/// parameters (`#define QW_POOL(n0) device const uint *c0 [[buffer(n0)]],
+/// ...`, over continued lines): the macro's name, then its parameter,
+/// then its text, three entries a macro.
+fn msl_param_macros(src: Str) -> List[Str] {
+  var out: List[Str] = []
+  let defs = src.split("#define ")
+  for (i, d) in defs.indexed() {
+    if i == 0 {
+      continue
+    }
+    // the define's own text: its line and the lines a backslash continues
+    var body = StrBuilder.new()
+    for line in d.split("\n") {
+      let l = line.trim_end()
+      match l.cut_suffix("\\") {
+        Some(more) => body.write(more)
+        None => {
+          body.write(l)
+          break
+        }
+      }
+    }
+    let text_ = body.freeze()
+    if !text_.contains("[[buffer(") {
+      continue
+    }
+    let (name, rest) = match text_.cut("(") {
+      Some(x) => x
+      None => continue
+    }
+    let (param, expansion) = match rest.cut(")") {
+      Some(x) => x
+      None => continue
+    }
+    if name.contains(" ") || param.contains(",") || param.trim().is_empty() {
+      continue
+    }
+    out.push(name)
+    out.push(param.trim())
+    out.push(expansion)
+  }
+  out
+}
+
+/// A parameter list with each use of a parameter macro replaced by the
+/// macro's text, its parameter set to the use's argument.
+fn msl_expand(head: Str, macros: List[Str]) -> Str {
+  var h = head
+  var k = 0
+  while k + 2 < macros.len() {
+    let name = macros[k]
+    var guard = 0
+    while guard < 64 {
+      guard += 1
+      let (before, rest) = match h.cut("${name}(") {
+        Some(x) => x
+        None => break
+      }
+      // only a whole name: `MY_QW_POOL(` is another macro
+      if !before.is_empty() && msl_ident(before.bytes()[before.len() - 1]) {
+        break
+      }
+      let (arg, after) = match rest.cut(")") {
+        Some(x) => x
+        None => break
+      }
+      h = before + macros[k + 2].replace(macros[k + 1], arg.trim()) + after
+    }
+    k += 3
+  }
+  h
 }
 
 /// The macro that defines a kernel named by its own first parameter:
@@ -180,7 +273,7 @@ fn msl_bufs(head: Str) -> List[KernelBuf] {
     if k == 0 {
       continue
     }
-    let index = Int.parse(piece.split(")")[0].trim()) ?? -1
+    let index = msl_index(piece.split(")")[0])
     var decl = pieces[k - 1]
     if k == 1 {
       decl = decl.split_n("(", 2)[decl.split_n("(", 2).len() - 1]

@@ -1,0 +1,29 @@
+// XO1527: a kernel name two of a struct's sources declare with different
+// parameter lists (decision 0770); the same list in both is fine.
+const A: Str = embed("a.metal")
+const B: Str = embed("b.metal")
+
+/// @kernel_new
+fn mk(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_source: A, B
+struct Both {
+  amax: Int
+  same: Int
+}
+
+/// @kernel_source: A
+struct One {
+  amax: Int
+}
+
+fn main(os: Os) {
+  let b = Both{
+    amax: mk(A + B, "amax"), // ERROR XO1527 "kernel .amax. is declared in .a.metal. and in .b.metal. with different parameter lists"
+    same: mk(A + B, "same"),
+  }
+  let o = One{amax: mk(A, "amax")}
+  os.stdio.println("${b.amax + b.same + o.amax}")
+}

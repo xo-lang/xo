@@ -237,6 +237,31 @@ handles stay `Int`, and a struct field says what its buffer holds.
   field, `any`, a value that is no field, a local, a list field's
   element, and two mismatches).
 
+## Parameter macros (2026-11-26, task #976)
+
+Twenty-one of the example's kernels take their first 22 buffers from a
+macro in the parameter list (`QW_POOL(0)`, whose text is `device const
+uint *c0 [[buffer(n0)]], device const uint *c1 [[buffer(n0 + 1)]], ...`;
+qwen.metal 14, glm5.metal 4, ds41.metal 2, qwen35.metal 1). The reader
+saw only the slots written out after it, which was right for the count
+while a kernel's highest slot was written out, and left the macro's
+slots untyped. It now expands a one parameter function-like macro whose
+text declares buffer parameters where a parameter list uses it, and
+reads a slot index that is a sum of numbers (kernelsig.xo
+msl_param_macros, msl_expand, msl_index). Test: kernelsig_test.xo, a
+macro used first and used last in a list.
+
+## One name, two signatures (2026-11-26, task #976)
+
+The Decision said the same name in two of a struct's sources with
+different signatures is an error at the tag; stage 1 looked the name up
+in the order listed and used the first. That is now XO1527, at the
+place the kernel is made by name (the two files, and that the first
+listed would be the one checked against). It is the `amax` case of the
+first run over the example: llama.metal's reads two parameter words and
+gemma.metal's four. The same signature in both files is not an error.
+Test: test/errorcheck/kernel_call_twice.
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

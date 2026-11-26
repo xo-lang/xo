@@ -73,3 +73,10 @@ test "kernelsig: a declared parameter word count stands for the one the body sho
   expect(sig_of(src, "far").params) == 2
   expect(sig_of(src, "t2").params) == 6
 }
+
+test "kernelsig: a macro that stands for buffer parameters is expanded where it is used" {
+  let src = "#define POOL(n0) \\\n  device const uint *c0 [[buffer(n0)]], device const uint *c1 [[buffer(n0 + 1)]], \\\n  device const uint *c2 [[buffer(n0 + 2)]]\nkernel void first(POOL(0), device float *o [[buffer(3)]], uint g [[thread_position_in_grid]]) {\n  o[g] = float(c0[g] + c1[g] + c2[g]);\n}\nkernel void last(device float *o [[buffer(0)]], POOL(1), uint g [[thread_position_in_grid]]) {\n  o[g] = float(c2[g]);\n}\n"
+  expect(buf_text(sig_of(src, "first"))) == "0:c0:uint:r 1:c1:uint:r 2:c2:uint:r 3:o:float:w"
+  // the highest slot comes from the macro
+  expect(buf_text(sig_of(src, "last"))) == "0:o:float:w 1:c0:uint:r 2:c1:uint:r 3:c2:uint:r"
+}

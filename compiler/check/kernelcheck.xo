@@ -168,10 +168,53 @@ fn (var c: Checker) kernel_declared(name: Str, sources: List[Str], sp: Span) {
     }
   }
   if c.kernel_sig(name, sources) != None {
+    c.kernel_one_shape(name, sources, sp)
     return
   }
   let d = c.error("XO1522", sp, "no kernel `${name}` in ${files.map(fn(p) { "`${p}`" }).join(", ")}")
   c.note(d, "the struct's `@kernel_source` names the files its kernels come from (decision 0770)")
+}
+
+/// A signature as text, for telling two declarations of a name apart:
+/// each slot's index, element type and whether it is written, then the
+/// parameter words.
+fn kernel_shape(g: KernelSig) -> Str {
+  var s = StrBuilder.new()
+  for b in g.bufs {
+    s.write("${b.index}:${b.elem}:${b.written} ")
+  }
+  s.write("p${g.params}")
+  s.freeze()
+}
+
+/// XO1527: a kernel name that two of a struct's sources declare with
+/// different signatures. Calls would be checked against the first file
+/// listed, and the other may be the one the program runs (llama.metal and
+/// gemma.metal both have an `amax`, reading two and four parameter
+/// words). The same signature in both says nothing.
+fn (var c: Checker) kernel_one_shape(name: Str, sources: List[Str], sp: Span) {
+  var first = ""
+  var first_file = ""
+  for s in sources {
+    let kf = match c.kernel_srcs.get(s) {
+      Some(x) => x
+      None => continue
+    }
+    for g in kf.sigs {
+      if g.name != name {
+        continue
+      }
+      let shape = kernel_shape(g)
+      if first_file.is_empty() {
+        first = shape
+        first_file = kf.rel
+      } else if shape != first {
+        let d = c.error("XO1527", sp, "kernel `${name}` is declared in `${first_file}` and in `${kf.rel}` with different parameter lists")
+        c.note(d, "its calls would be checked against `${first_file}`, the first file the struct's `@kernel_source` lists; list only the file this struct's kernels come from (decision 0770)")
+        return
+      }
+    }
+  }
 }
 
 /// The kernels a call's kernel argument may hold: one for a kernel field
