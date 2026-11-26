@@ -38,3 +38,8 @@ is the sign: the missing part is the weights.
   (DeepSeek: 25,000 MB on this Mac that day), or after the file cache has drained.
 - Not done, the owner's to decide: wiring the weights.
 - A run of a few seconds can be flagged by the guard's 2 s sampling alone; judge it by a longer run.
+- A second cause of the same halving, found the same day: other work on the machine. With the CPU busy (load 8 to 9,
+  another agent's gate) the host side between a token's 43 GPU runs slows, the GPU clocks down between them, and
+  the same kernels took 1,020 to 1,500 microseconds a run where 620 were measured quiet (a dense matrix: 72
+  against 29). guard.sh prints the load on every row and marks it TIMING VOID over a load of 4 (`GUARD_MAX_LOAD`)
+  or when `GUARD_JOBS` (a command that counts the machine's other heavy jobs) is not 0 before or after the run.
