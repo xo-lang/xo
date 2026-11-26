@@ -1,4 +1,5 @@
-// The word patterns of GLM-5.3 and DeepSeek-V4.1 (task #989) against
+// The word patterns of GLM-5.3, DeepSeek-V4.1 (task #989) and Inkling 2
+// Mini (task #1007) against
 // what each model's own tokenizer.json does: testdata/glm_words.json and
 // ds_words.json hold texts and the pieces Hugging Face's tokenizers cut
 // them into with the file's Split steps (made once, outside the tree;
@@ -7,6 +8,7 @@ use std/json
 
 const GLM_WORDS: Str = embed("testdata/glm_words.json")
 const DS_WORDS: Str = embed("testdata/ds_words.json")
+const INK_WORDS: Str = embed("testdata/ink_words.json")
 
 // The first case of vectors src that kind's pattern cuts differently
 // ("" when none does), and how many cases there were.
@@ -27,7 +29,7 @@ fn first_bad(src: Str, kind: Int) -> (Str, Int) {
       }
       _ => return ("vectors: case ${i} has no words", 0)
     }
-    let got = if kind == 1 { words_glm(text) } else { words_ds(text) }
+    let got = if kind == 1 { words_glm(text) } else if kind == 2 { words_ds(text) } else { words_ink(text) }
     if got != want {
       var at = 0
       while at < got.len() && at < want.len() && got[at] == want[at] {
@@ -49,6 +51,12 @@ test "GLM-5.3's word pattern cuts the vectors as its tokenizer does" {
 
 test "DeepSeek-V4.1's word patterns cut the vectors as its tokenizer does" {
   let (bad, n) = first_bad(DS_WORDS, 2)
+  expect(bad) == ""
+  expect(n > 30) == true
+}
+
+test "Inkling 2 Mini's word pattern cuts the vectors as its tokenizer does" {
+  let (bad, n) = first_bad(INK_WORDS, 3)
   expect(bad) == ""
   expect(n > 30) == true
 }

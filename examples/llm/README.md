@@ -246,3 +246,10 @@ Python:
   patterns and the rendered prompts in `xo test ./chat` (no model
   needed), and the ids with the model present: `xo run ./tokcheck DIR
   chat/testdata/glm_ids.json` (and `ds_ids.json`).
+
+Inkling 2 Mini (task #1007) has the same three pieces, ahead of its engine: its word pattern in `chat/tok.xo`
+(letters cut by case, as its `tokenizer.json` asks), its chat format in `chat/ink_chat.xo` (`ink_prompt`: tools
+declared as sorted JSON, the thinking effort line, text, thinking and tool call messages; `ink_reply` reads a
+reply back into text, thinking and calls with their JSON arguments), and `metal inkids DIR TEXT [EFFORT]`. Held
+the same way: `chat/testdata/ink_words.json`, `ink_ids.json` (`tokcheck`) and `ink_chat.json` (27 conversations
+rendered by the model's template, with the ids of each).

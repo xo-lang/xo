@@ -5,7 +5,8 @@
 //   scheme with its own word pattern (words_glm, picked from the file's
 //   pre_tokenizer) and `ignore_merges` (a word that is a token is that
 //   token); DeepSeek-V4.1 is it with three patterns applied in turn
-//   (words_ds);
+//   (words_ds); Inkling 2 Mini with a pattern that cuts words by letter
+//   case (words_ink) and `ignore_merges`;
 // - SentencePiece style (Gemma; `sp`): spaces become U+2581, merges run
 //   over characters with no word split, a character outside the
 //   vocabulary falls back to its UTF-8 bytes as <0xNN> tokens.
@@ -21,8 +22,8 @@ pub struct Tokenizer {
   // The SentencePiece style scheme's tables (sp set):
   sp: Bool = false
   // The byte level scheme's word pattern: 0 GPT-2's (words), 1 GLM's
-  // (words_glm), 2 DeepSeek's (words_ds); and tokenizer.json's
-  // model.ignore_merges.
+  // (words_glm), 2 DeepSeek's (words_ds), 3 Inkling 2's (words_ink);
+  // and tokenizer.json's model.ignore_merges.
   split: Int = 0
   ignore_merges: Bool = false
   // left id * SHIFT + right id to rank * SHIFT + merged id.
@@ -160,6 +161,10 @@ fn split_kind(t: json.Value) -> Int {
       }
       if rx.starts_with("(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^") && rx.contains("{1,3}") {
         return 1
+      }
+      // (Inkling 2's: letters by case, with the contraction after them)
+      if rx.starts_with("[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}") && rx.contains("[\\r\\n/]*") {
+        return 3
       }
       if rx == "\\p{N}{1,3}" && steps.len() >= 3 && str_of(steps[1].get("type")) == "Split" && str_of(steps[2].get("type")) == "Split" {
         let r3 = match steps[2].get("pattern") {
@@ -533,6 +538,140 @@ fn words_ds3(rs: List[Rune], a: Int, b: Int, var out: List[Str]) {
   }
 }
 
+// Inkling 2's letter classes: [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}] (a mark,
+// or a letter that is not lower case) and [\p{Ll}\p{Lm}\p{Lo}\p{M}] (a
+// mark, or a letter that is neither upper nor title case).
+fn ink_a(r: Rune) -> Bool {
+  r.is_mark() || (r.is_letter() && !r.is_lower())
+}
+
+fn ink_b(r: Rune) -> Bool {
+  r.is_mark() || (r.is_letter() && !r.is_upper() && !r.is_title())
+}
+
+// The end of Inkling 2's letter alternatives at i, or i when neither
+// matches there. Both may begin with any one character that is no
+// letter, number, CR or LF (tried with it first), and both may end with
+// a contraction:
+//   A*B+   capitals and the like, then lower case and the like, at
+//          least one of the second kind; where no lower case follows
+//          the capitals, the pattern gives characters back from the end
+//          of the first run until one can stand as the second
+//   A+B*   capitals alone
+// So "XMLHttp" is one word, "HelloWorld" two, and a run of ideographs
+// (in both classes) one.
+fn ink_word(rs: List[Rune], i: Int) -> Int {
+  let n = rs.len()
+  let may_lead = !rs[i].is_letter() && !rs[i].is_number() && rs[i] != '\r' && rs[i] != '\n'
+  for step in 0..2 {
+    // (with the leading character, then without it)
+    if step == 0 && !may_lead {
+      continue
+    }
+    let s = if step == 0 { i + 1 } else { i }
+    if s >= n {
+      continue
+    }
+    var ae = s
+    while ae < n && ink_a(rs[ae]) {
+      ae = ae + 1
+    }
+    var k = ae
+    while k >= s {
+      var be = k
+      while be < n && ink_b(rs[be]) {
+        be = be + 1
+      }
+      if be > k {
+        return be + (if be < n { contraction_fold(rs, be) } else { 0 })
+      }
+      k = k - 1
+    }
+  }
+  for step in 0..2 {
+    if step == 0 && !may_lead {
+      continue
+    }
+    let s = if step == 0 { i + 1 } else { i }
+    if s >= n {
+      continue
+    }
+    var ae = s
+    while ae < n && ink_a(rs[ae]) {
+      ae = ae + 1
+    }
+    if ae > s {
+      var be = ae
+      while be < n && ink_b(rs[be]) {
+        be = be + 1
+      }
+      return be + (if be < n { contraction_fold(rs, be) } else { 0 })
+    }
+  }
+  i
+}
+
+// Inkling 2 Mini's word pattern (its tokenizer.json's Split; the
+// alternatives in order):
+// [^\r\n\p{L}\p{N}]?A*B+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|
+// [^\r\n\p{L}\p{N}]?A+B*(?i:...)?|\p{N}{1,3}|
+//  ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
+// with A and B the classes of ink_a and ink_b.
+fn words_ink(text: Str) -> List[Str] {
+  let rs = text.runes()
+  let n = rs.len()
+  var out: List[Str] = []
+  var i = 0
+  while i < n {
+    let e = ink_word(rs, i)
+    if e > i {
+      out.push(span(rs, i, e))
+      i = e
+      continue
+    }
+    var j = i
+    if rs[i].is_number() {
+      while j < n && j - i < 3 && rs[j].is_number() {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    //  ?[^\s\p{L}\p{N}]+[\r\n/]*
+    if rs[j] == ' ' && j + 1 < n && other(rs[j + 1]) {
+      j = j + 1
+    }
+    if other(rs[j]) {
+      while j < n && other(rs[j]) {
+        j = j + 1
+      }
+      while j < n && (rs[j] == '\r' || rs[j] == '\n' || rs[j] == '/') {
+        j = j + 1
+      }
+      out.push(span(rs, i, j))
+      i = j
+      continue
+    }
+    j = i
+    var last = -1
+    while j < n && rs[j].is_space() {
+      if rs[j] == '\r' || rs[j] == '\n' {
+        last = j
+      }
+      j = j + 1
+    }
+    if last >= 0 {
+      j = last + 1
+    } else if j < n && j - i > 1 {
+      j = j - 1
+    }
+    out.push(span(rs, i, j))
+    i = j
+  }
+  out
+}
+
 // GPT-2's word pattern, with every digit a word of its own:
 // 's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
 fn words(text: Str) -> List[Str] {
@@ -701,7 +840,7 @@ fn (t: Tokenizer) encode_plain(text: Str) -> List[Int] {
     return t.encode_sp(text)
   }
   var ids: List[Int] = []
-  for w in if t.split == 1 { words_glm(text) } else if t.split == 2 { words_ds(text) } else { words(text) } {
+  for w in if t.split == 1 { words_glm(text) } else if t.split == 2 { words_ds(text) } else if t.split == 3 { words_ink(text) } else { words(text) } {
     for id in t.bpe(w) {
       ids.push(id)
     }

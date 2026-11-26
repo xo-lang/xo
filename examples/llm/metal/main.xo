@@ -518,13 +518,13 @@ fn text_form(os: Os, args: List[Str]) -> () ! Str {
   let glm = cmd is "glmids" | "glm5chat"
   let text = args.get(2) ?? ""
   let effort = if cmd == "glmids" { args.get(3) ?? "low" } else { args.get(4) ?? "low" }
-  let prompt = if glm { chat.glm_user_prompt(text, effort) } else { chat.ds_user_prompt(text) }
+  let prompt = if cmd == "inkids" { chat.ink_user_prompt(text, args.get(3) ?? "") } else if glm { chat.glm_user_prompt(text, effort) } else { chat.ds_user_prompt(text) }
   var parts: List[Str] = []
   for id in tk.encode(prompt) {
     parts.push("${id}")
   }
   let ids = parts.join(",")
-  if cmd is "glmids" | "dsids" {
+  if cmd is "glmids" | "dsids" | "inkids" {
     os.stdio.println(ids)
     return Ok(())
   }
@@ -712,11 +712,12 @@ fn main(os: Os) {
     }
     return
   }
-  if (args.get(0) ?? "") is "glmids" | "dsids" | "glm5chat" | "ds41chat" | "detok" {
+  if (args.get(0) ?? "") is "glmids" | "dsids" | "inkids" | "glm5chat" | "ds41chat" | "detok" {
     // The text forms (task #989; the ids forms below are unchanged):
-    //   glmids DIR TEXT [EFFORT], dsids DIR TEXT: the prompt ids of TEXT as
-    //     one user turn in the model's chat format (chat/glm_chat.xo,
-    //     ds_chat.xo), tokenized with DIR's tokenizer.json;
+    //   glmids DIR TEXT [EFFORT], dsids DIR TEXT, inkids DIR TEXT [EFFORT]:
+    //     the prompt ids of TEXT as one user turn in the model's chat
+    //     format (chat/glm_chat.xo, ds_chat.xo, ink_chat.xo: Inkling 2
+    //     Mini, task #1007), tokenized with DIR's tokenizer.json;
     //   glm5chat DIR TEXT [N] [EFFORT], ds41chat DIR TEXT [N]: glm5 and
     //     ds41 run on those ids, after one PROMPT line of them;
     //   detok DIR IDS: the text of ids (an OUT line's).

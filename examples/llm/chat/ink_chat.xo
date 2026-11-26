@@ -1,0 +1,303 @@
+// Inkling 2 Mini's chat format, written from the model's own chat
+// template (chat_template.jinja) and held to it by rendered vectors
+// (testdata/ink_chat.json). A conversation is a run of messages, each
+// `ROLE[name]<|content_KIND|>body<|end_message|>`: the tools declared
+// first as one system message of sorted compact JSON, then the system
+// turns, a system line with the thinking effort before the first turn
+// that is not a system one, then the turns. An assistant turn is up to
+// three kinds of message (its thinking, its text, one a tool call as
+// `<|message_model|>NAME<|content_invoke_tool_json|>{"name":..,"args":{..}}`)
+// and ends with the end of sampling token; a tool's result is a message
+// of the tool role carrying the tool's name. There is no opening for the
+// reply: the model writes its own `<|message_model|>`. ink_reply reads a
+// reply back into text, thinking and calls. Not written: what the
+// template refuses (audio parts, an image in an assistant or system
+// turn, a role it does not know), which is left out here.
+use std/json
+
+const INK_END = "<|end_message|>"
+const INK_MODEL = "<|message_model|>"
+const INK_STOP = "<|content_model_end_sampling|>"
+
+// A number as Python's json.dumps writes it.
+fn ink_num(x: Float) -> Str {
+  let n = Int(x)
+  if Float(n) == x && n > -10000000000000000 && n < 10000000000000000 {
+    return "${n}.0"
+  }
+  "${x}"
+}
+
+// A value as compact JSON (no spaces, characters as they are); with
+// `sort` an object's keys in order at every depth (the template's
+// tojson with sort_keys).
+fn ink_json(v: json.Value, sort: Bool) -> Str {
+  match v {
+    json.Value.Null => "null"
+    json.Value.Bool(b) => if b { "true" } else { "false" }
+    json.Value.Int(n) => "${n}"
+    json.Value.Num(x) => ink_num(x)
+    json.Value.Str(s) => glm_str(s)
+    json.Value.List(items) => {
+      var parts: List[Str] = []
+      for it in items {
+        parts.push(ink_json(it, sort))
+      }
+      "[${parts.join(",")}]"
+    }
+    json.Value.Object(fields) => {
+      let fs = if sort { fields.sort_by(fn(e: (Str, json.Value)) -> Str { e.0 }) } else { fields }
+      var parts: List[Str] = []
+      for (k, x) in fs {
+        parts.push("${glm_str(k)}:${ink_json(x, sort)}")
+      }
+      "{${parts.join(",")}}"
+    }
+    json.Value.Trusted(s: s, ..) => glm_str(s)
+  }
+}
+
+// The thinking effort line's number: a name of the template's table, or
+// a number from 0 to 0.99; anything else is the default, 0.9.
+fn ink_effort(effort: Str) -> Str {
+  let key = effort.trim()
+  if key == "none" {
+    return "0"
+  }
+  if key == "minimal" {
+    return "0.1"
+  }
+  if key == "low" {
+    return "0.2"
+  }
+  if key == "medium" {
+    return "0.7"
+  }
+  if key is "xhigh" | "max" {
+    return "0.99"
+  }
+  match Float.parse(key) {
+    Some(x) => {
+      if x == 0.0 {
+        return "0"
+      }
+      if x > 0.0 && x <= 0.99 {
+        return "${x}"
+      }
+      "0.9"
+    }
+    None => "0.9"
+  }
+}
+
+fn ink_role(role: Str) -> Str {
+  if role == "user" {
+    return "<|message_user|>"
+  }
+  if role == "assistant" {
+    return INK_MODEL
+  }
+  if role == "system" {
+    return "<|message_system|>"
+  }
+  if role == "tool" {
+    return "<|message_tool|>"
+  }
+  ""
+}
+
+fn ink_calls(m: json.Value) -> List[json.Value] {
+  match m.get("tool_calls") {
+    Some(json.Value.List(items)) => items
+    _ => []
+  }
+}
+
+// One call's message: the arguments' top keys in order, their values as
+// written. Arguments given as a JSON text are read first.
+fn ink_call(tc: json.Value) -> Str {
+  let f = tc.get("function") ?? tc
+  let name = str_field(f, "name")
+  let args = match f.get("arguments") {
+    Some(json.Value.Str(raw)) => json.parse_value(raw) ?? _ => json.Value.Null
+    Some(a) => a
+    None => json.Value.Null
+  }
+  var parts: List[Str] = []
+  match args {
+    json.Value.Object(fields) => {
+      for (k, x) in fields.sort_by(fn(e: (Str, json.Value)) -> Str { e.0 }) {
+        parts.push("${glm_str(k)}:${ink_json(x, false)}")
+      }
+    }
+    _ => {}
+  }
+  "${INK_MODEL}${name}<|content_invoke_tool_json|>{\"name\":${glm_str(name)},\"args\":{${parts.join(",")}}}${INK_END}"
+}
+
+// The prompt of a conversation (OpenAI's message shape). effort: see
+// ink_effort ("" is the default).
+pub fn ink_prompt(all: List[json.Value], tools: List[json.Value], effort: Str) -> Str {
+  var sb = StrBuilder.new()
+  if tools.len() > 0 {
+    var specs: List[Str] = []
+    for t in tools {
+      let f = t.get("function") ?? t
+      let desc = match f.get("description") {
+        Some(json.Value.Str(s)) => s
+        _ => ""
+      }
+      let params = match f.get("parameters") {
+        Some(p) => if truthy(Some(p)) { ink_json(p, true) } else { "{}" }
+        None => "{}"
+      }
+      let kind = match t.get("type") {
+        Some(json.Value.Str(s)) => if s == "" { "function" } else { s }
+        _ => "function"
+      }
+      specs.push("{\"description\":${glm_str(desc)},\"name\":${glm_str(str_field(f, "name"))},\"parameters\":${params},\"type\":${glm_str(kind)}}")
+    }
+    sb.write("<|message_system|>tool_declare<|content_xml|>[${specs.join(",")}]${INK_END}")
+  }
+  let line = "<|message_system|><|content_text|>Thinking effort level: ${ink_effort(effort)}${INK_END}"
+  var said = false
+  for m in all {
+    let role = str_field(m, "role")
+    var head = ink_role(role)
+    if head == "" {
+      continue
+    }
+    if !said && role != "system" {
+      sb.write(line)
+      said = true
+    }
+    let name = str_field(m, "name")
+    if role == "tool" {
+      if name != "" {
+        head = head + name
+      } else {
+        let id = str_field(m, "tool_call_id")
+        if id != "" {
+          for prev in all {
+            if str_field(prev, "role") == "assistant" {
+              for tc in ink_calls(prev) {
+                if str_field(tc, "id") == id {
+                  head = head + str_field(tc.get("function") ?? json.Value.Null, "name")
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if role == "assistant" && name != "" {
+      head = head + name
+    }
+    let calls = if role == "assistant" { ink_calls(m) } else { [] }
+    let thinking = if role == "assistant" { str_field(m, "reasoning_content") } else { "" }
+    if thinking != "" {
+      sb.write("${head}<|content_thinking|>${thinking}${INK_END}")
+    }
+    match m.get("content") {
+      Some(json.Value.Str(s)) => {
+        if s != "" || !(role == "assistant" && (calls.len() > 0 || thinking != "")) {
+          sb.write("${head}<|content_text|>${s}${INK_END}")
+        }
+      }
+      Some(json.Value.List(parts)) => {
+        for p in parts {
+          match p {
+            json.Value.Str(s) => sb.write("${head}<|content_text|>${s}${INK_END}")
+            json.Value.Object(_) => {
+              let kind = str_field(p, "type")
+              if kind is "" | "text" | "input_text" {
+                sb.write("${head}<|content_text|>${str_field(p, "text")}${INK_END}")
+              } else if kind is "image" | "input_image" | "image_url" {
+                if role is "user" | "tool" {
+                  sb.write("${head}<|content_image|><|unused_200054|>${INK_END}")
+                }
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    for tc in calls {
+      sb.write(ink_call(tc))
+    }
+    if role == "assistant" {
+      sb.write(INK_STOP)
+    }
+  }
+  if !said {
+    sb.write(line)
+  }
+  sb.freeze()
+}
+
+// What a reply holds: its text, its thinking, its tool calls.
+struct InkReply {
+  text: Str
+  thinking: Str
+  calls: List[Call]
+}
+
+// A reply read back: the model's messages (each from `<|message_model|>`
+// to `<|end_message|>`, up to the end of sampling token) by kind. A call
+// whose JSON does not parse stays in the text, so nothing is lost.
+fn ink_reply(raw: Str) -> InkReply {
+  var text = StrBuilder.new()
+  var thinking = StrBuilder.new()
+  var calls: List[Call] = []
+  let body = match raw.find(INK_STOP) {
+    Some(at) => raw[0..at]
+    None => raw
+  }
+  for (i, seg0) in body.split(INK_MODEL).indexed() {
+    if i == 0 && seg0.find("<|content_") == None {
+      // (text before any message header: a reply that began without one)
+      text.write(seg0)
+      continue
+    }
+    let seg = match seg0.find(INK_END) {
+      Some(at) => seg0[0..at]
+      None => seg0
+    }
+    let at = match seg.find("<|content_") {
+      Some(x) => x
+      None => {
+        text.write(seg)
+        continue
+      }
+    }
+    let head = seg[0..at]
+    let rest = seg[at..seg.len()]
+    let close = match rest.find("|>") {
+      Some(x) => x + 2
+      None => rest.len()
+    }
+    let kind = rest[0..close]
+    let inner = rest[close..rest.len()]
+    if kind == "<|content_thinking|>" {
+      thinking.write(inner)
+    } else if kind == "<|content_invoke_tool_json|>" {
+      match json.parse_value(inner.trim()) {
+        Ok(v) => {
+          let nm = str_field(v, "name")
+          calls.push(Call{name: if nm != "" { nm } else { head }, args: v.get("args") ?? json.Value.Object(fields: [])})
+        }
+        Err(_e) => text.write(inner)
+      }
+    } else {
+      text.write(inner)
+    }
+  }
+  InkReply{text: text.freeze(), thinking: thinking.freeze(), calls: calls}
+}
+
+// The prompt of one user turn: what the metal example's `inkids` prints
+// the ids of.
+pub fn ink_user_prompt(text: Str, effort: Str) -> Str {
+  ink_prompt([json.Value.Object(fields: [("role", json.Value.Str(s: "user")), ("content", json.Value.Str(s: text))])], [], effort)
+}

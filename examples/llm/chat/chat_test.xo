@@ -6,6 +6,7 @@ use std/json
 
 const DS_CHAT: Str = embed("testdata/ds_chat.json")
 const GLM_CHAT: Str = embed("testdata/glm_chat.json")
+const INK_CHAT: Str = embed("testdata/ink_chat.json")
 
 fn case_list(src: Str) -> List[json.Value] {
   let v = json.parse_value(src) ?? _ => return []
@@ -49,4 +50,70 @@ test "GLM-5.3's prompts are its template's" {
     let got = glm_prompt(list_of(c.get("messages")), list_of(c.get("tools")), str_field(args, "reasoning_effort"), keep, flag(args.get("add_generation_prompt"), false))
     expect("${str_field(c, "name")}: ${got}") == "${str_field(c, "name")}: ${str_field(c, "text")}"
   }
+}
+
+// The template's reasoning_effort as ink_prompt takes it: a name, or a
+// number's text.
+fn effort_of(args: json.Value) -> Str {
+  match args.get("reasoning_effort") {
+    Some(json.Value.Str(s)) => s
+    Some(json.Value.Num(x)) => "${x}"
+    Some(json.Value.Int(n)) => "${n}"
+    _ => ""
+  }
+}
+
+test "Inkling 2 Mini's prompts are its template's" {
+  let cases = case_list(INK_CHAT)
+  expect(cases.len() > 20) == true
+  for c in cases {
+    let args = c.get("args") ?? json.Value.Null
+    let got = ink_prompt(list_of(c.get("messages")), list_of(c.get("tools")), effort_of(args))
+    expect("${str_field(c, "name")}: ${got}") == "${str_field(c, "name")}: ${str_field(c, "text")}"
+  }
+}
+
+test "Inkling 2 Mini's tool calls read back from the rendered text" {
+  // every assistant turn of the vectors, as the template wrote it, read
+  // by ink_reply: the same calls in order, the same text and thinking
+  var turns = 0
+  var calls = 0
+  for c in case_list(INK_CHAT) {
+    for m in list_of(c.get("messages")) {
+      if str_field(m, "role") != "assistant" {
+        continue
+      }
+      turns = turns + 1
+      let r = ink_reply(ink_prompt([m], [], "").split("<|end_message|>")[1..].join("<|end_message|>"))
+      let want = list_of(m.get("tool_calls"))
+      expect(r.calls.len()) == want.len()
+      for (i, tc) in want.indexed() {
+        if i < r.calls.len() {
+          let f = tc.get("function") ?? json.Value.Null
+          calls = calls + 1
+          expect(r.calls[i].name) == str_field(f, "name")
+          expect(ink_json(r.calls[i].args, true)) == ink_json(f.get("arguments") ?? json.Value.Object(fields: []), true)
+        }
+      }
+      expect(r.thinking) == str_field(m, "reasoning_content")
+      expect(r.text) == str_field(m, "content")
+    }
+  }
+  expect(turns > 8) == true
+  expect(calls > 4) == true
+}
+
+test "a reply as the model writes it, and a broken call" {
+  let r = ink_reply("<|message_model|><|content_thinking|>use it<|end_message|><|message_model|><|content_text|>Checking.<|end_message|><|message_model|>get_weather<|content_invoke_tool_json|>{\"name\":\"get_weather\",\"args\":{\"city\":\"Oslo\",\"days\":3}}<|end_message|><|content_model_end_sampling|>ignored")
+  expect(r.thinking) == "use it"
+  expect(r.text) == "Checking."
+  expect(r.calls.len()) == 1
+  expect(r.calls[0].name) == "get_weather"
+  expect(ink_json(r.calls[0].args, true)) == "{\"city\":\"Oslo\",\"days\":3}"
+  // a call cut off before its JSON closed stays as text
+  let b = ink_reply("<|message_model|>f<|content_invoke_tool_json|>{\"name\":\"f\",\"args\":{\"a\":")
+  expect(b.calls.len()) == 0
+  expect(b.text) == "{\"name\":\"f\",\"args\":{\"a\":"
+  // text with no header at all
+  expect(ink_reply("plain words").text) == "plain words"
 }
