@@ -82,6 +82,9 @@ void xg_fread_cached(int64_t on);
 // The microseconds of all xg_commit batches so far, xg_begin to the wait's return, and of their part from the
 // commit to the wait's return (the GPU's time and the wake after it).
 int64_t xg_batch_us(void);
+// The calling thread's QoS class from now: 1 user interactive, 2 user initiated (task #987: does the class of
+// the thread that waits for a batch change the wake after it).
+void xg_qos(int64_t cls);
 int64_t xg_wait_us(void);
 // A buffer's memory, address and length (std's read_ranges reads into a window of it: it binds as a MutBytes);
 // {0, 0} for a handle that is no buffer.

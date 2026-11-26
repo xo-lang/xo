@@ -2894,6 +2894,12 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     mg.xg_fread_cached(1)
   }
   // (XO_G5_SPIN=1, task #987: xg_commit watches the batch's status in place of sleeping until woken)
+  // (XO_G5_QOS=1 or 2, task #987: this thread, which waits for every GPU run, takes the user interactive or
+  // the user initiated class; Xo's main thread has none set)
+  let qos = Int.parse(os.env.get("XO_G5_QOS") ?? "") ?? 0
+  if qos > 0 {
+    mg.xg_qos(qos)
+  }
   if (os.env.get("XO_G5_SPIN") ?? "") == "1" {
     mg.xg_batch_spin(1)
   }

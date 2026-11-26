@@ -6,6 +6,8 @@
 #include <sys/mman.h>
 #include <errno.h>
 #include <mach/mach_time.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <libproc.h>
 #include <unistd.h>
 #include <unistd.h>
@@ -521,6 +523,9 @@ void xg_forget(void) {
 // from the commit to the wait's return)
 static int64_t batch_us_all, wait_us_all;
 int64_t xg_batch_us(void) { return batch_us_all; }
+void xg_qos(int64_t cls) {
+  pthread_set_qos_class_self_np(cls == 1 ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_USER_INITIATED, 0);
+}
 int64_t xg_wait_us(void) { return wait_us_all; }
 int64_t xg_commit(void) {
   @autoreleasepool {

@@ -54,3 +54,4 @@ directories outside the repository.
   `dscmp.py REFERENCE RUN_OUTPUT` puts `metal ds41`'s `XO_DS_TRACE=1` lines beside it; `ds_engram_prep.py DIR`
   writes the n-gram lookup's `engram_token_map.json` and `engram_hash.json` beside a model (task #970,
   bench/results/ds41-2026-11-26.md).
+- `expert_compress.py NAME=DIR...`: the ratio and decode speed of LZ4, LZFSE and ZLIB on samples of a build's weight files (task #992; results in bench/results/expert-compress-2026-11-26.md)
