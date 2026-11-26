@@ -1106,6 +1106,94 @@ kernel void g5gq2bf(device const uchar *raw [[buffer(0)]], device ushort *dst [[
   b += 0x7FFFu + ((b >> 16) & 1u);
   dst[i] = ushort(b >> 16);
 }
+// The row kernels for a batch of P inputs (step_multi): out[q * R + row] = (row) . (x + q * K) for q < P, the
+// row decoded once. A SIMD group a row; P up to 16. Each input's sum is made as its one-input kernel makes it.
+// bfloat16 rows. p: K, P, R
+kernel void g5bflinp(device const ushort *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                     device float *out [[buffer(2)]], device const uint *halt [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0 && halt[1] == 0) return;
+  uint K = p[0], P = p[1], R = p[2];
+  const device ushort *r = w + t.y * K;
+  float a[16];
+  for (uint q = 0; q < P; q++) a[q] = 0;
+  for (uint i = t.x * 4; i < K; i += 128) {
+    float4 v = qwbf4(r + i);
+    for (uint q = 0; q < P; q++) a[q] += dot(v, ld4(x + q * K + i));
+  }
+  for (uint q = 0; q < P; q++) {
+    float s = simd_sum(a[q]);
+    if (t.x == 0) out[q * R + t.y] = s;
+  }
+}
+// MLX packed rows (g5qdot's codes). p: K, bits, P, R
+kernel void g5qlinp(device const uint *w [[buffer(0)]], device const half *s [[buffer(1)]],
+                    device const half *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device float *out [[buffer(4)]], device const uint *halt [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0 && halt[1] == 0) return;
+  uint K = p[0], bits = p[1], P = p[2], R = p[3], groups = K / 64, units = K / 8;
+  const device uint *wr = w + t.y * (groups * 2 * bits);
+  const device half *sr = s + t.y * groups, *br = b + t.y * groups;
+  float a[16];
+  for (uint q = 0; q < P; q++) a[q] = 0;
+  uint gw = 2 * bits, mask = (1u << bits) - 1u;
+  for (uint u = t.x; u < units; u += 32) {
+    float4 c0, c1;
+    uint g = u / 8;
+    if (bits == 4) {
+      uint v = wr[u];
+      c0 = nib4(v);
+      c1 = nib4(v >> 16);
+    } else {
+      uint at = (u % 8) * 8 * bits, wi = at >> 5, sh = at & 31;
+      const device uint *qw = wr + g * gw + wi;
+      ulong v = (ulong(qw[0]) | (ulong(qw[1]) << 32)) >> sh;
+      if (sh + 8 * bits > 64) v |= ulong(qw[2]) << (64 - sh);
+      c0 = float4(float(uint(v) & mask), float(uint(v >> bits) & mask),
+                  float(uint(v >> (2 * bits)) & mask), float(uint(v >> (3 * bits)) & mask));
+      c1 = float4(float(uint(v >> (4 * bits)) & mask), float(uint(v >> (5 * bits)) & mask),
+                  float(uint(v >> (6 * bits)) & mask), float(uint(v >> (7 * bits)) & mask));
+    }
+    float sc = float(sr[g]), bi = float(br[g]);
+    for (uint q = 0; q < P; q++) {
+      float4 y0 = ld4(x + q * K + u * 8), y1 = ld4(x + q * K + u * 8 + 4);
+      if (bits == 4) a[q] += sc * (dot4(c0, y0) + dot4(c1, y1)) + bi * (sum4(y0) + sum4(y1));
+      else a[q] += sc * (dot(c0, y0) + dot(c1, y1)) + bi * (sum4(y0) + sum4(y1));
+    }
+  }
+  for (uint q = 0; q < P; q++) {
+    float sm = simd_sum(a[q]);
+    if (t.x == 0) out[q * R + t.y] = sm;
+  }
+}
+// GGUF rows of the dense matrices' types (12 Q4_K, 13 Q5_K, 14 Q6_K, 8 Q8_0; K a multiple of 256): a lane's 8
+// codes of a block unscaled with their scale and minimum, then every input. p: K, type, P, R
+kernel void g5gqlinp(device const uchar *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                     device float *out [[buffer(2)]], device const uint *halt [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  if (halt[0] != 0 && halt[1] == 0) return;
+  uint K = p[0], type = p[1], P = p[2], R = p[3], bs = g5iq_bs(type);
+  const device uchar *row = w + t.y * (K / 256) * bs;
+  float a[16];
+  for (uint q = 0; q < P; q++) a[q] = 0;
+  for (uint b = 0; b < K / 256; b++) {
+    float4 v0, v1;
+    float sc, mn;
+    if (type == 13) kq5(row + b * bs, t.x, v0, v1, sc, mn);
+    else if (type == 14) kq6(row + b * bs, t.x, v0, v1, sc, mn);
+    else if (type == 8) kq8(row + b * bs, t.x, v0, v1, sc, mn);
+    else kq4(row + b * bs, t.x, v0, v1, sc, mn);
+    for (uint q = 0; q < P; q++) {
+      float4 y0 = ld4(x + q * K + b * 256 + t.x * 8), y1 = ld4(x + q * K + b * 256 + t.x * 8 + 4);
+      a[q] += sc * (dot(v0, y0) + dot(v1, y1)) - mn * (sum4(y0) + sum4(y1));
+    }
+  }
+  for (uint q = 0; q < P; q++) {
+    float sm = simd_sum(a[q]);
+    if (t.x == 0) out[q * R + t.y] = sm;
+  }
+}
 // A GGUF's F32 values that are the model's bfloat16 values widened: their top 16 bits. A thread a value.
 kernel void g5f2bf(device const uint *src [[buffer(0)]], device ushort *dst [[buffer(1)]],
                    uint i [[thread_position_in_grid]]) {

@@ -141,6 +141,31 @@ struct G5 {
   bcomb: List[Int]
   bsi: List[Int]
   bsw: List[Int]
+  // the batch's fused stages (bfuse: the dense matrices are of kinds the P-input kernels take): every position's
+  // attention input, the q, k, v projections, the gated output, the attention's output, the MLP's input, gate,
+  // up and product, the shared expert's output, one position after another; post and comb of the attention a
+  // position; views into them (axn, agout, ao, ash) pointed at a position
+  bfuse: Bool
+  xnall: Int
+  pqall: Int
+  pkall: Int
+  pvall: Int
+  goutall: Int
+  oall: Int
+  xnmall: Int
+  gall: Int
+  uall: Int
+  ffall: Int
+  shall: Int
+  bpa: List[Int]
+  bca: List[Int]
+  axn: Int
+  agout: Int
+  ao: Int
+  ash: Int
+  k_bflinp: Int
+  k_qlinp: Int
+  k_gqlinp: Int
   emb: Int
   norm: Int
   head: Int
@@ -1115,19 +1140,57 @@ fn load_glm5(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, gdir: Str, gdense: Bo
   var bcomb: List[Int] = []
   var bsi: List[Int] = []
   var bsw: List[Int] = []
-  for _p in 0..batch {
+  // (fused stages only when every GGUF matrix kept in blocks is of a type g5gqlinp takes)
+  var bfuse = batch > 1 && batch <= 16
+  for (_b, ty) in d.gt {
+    if !(ty == 8 || ty == 12 || ty == 13 || ty == 14) {
+      bfuse = false
+    }
+  }
+  let bq = if batch > 0 { batch } else { 1 }
+  let big2 = if inter > minter { inter } else { minter }
+  let xnmall = scratch(bq * h)?
+  var bpa: List[Int] = []
+  var bca: List[Int] = []
+  for bp in 0..batch {
     bxa.push(scratch(4 * h)?)
     bxb.push(scratch(4 * h)?)
-    bxn.push(scratch(h)?)
+    let xv = mg.xg_alias()
+    mg.xg_point_at(xv, xnmall, bp * h * 4)
+    bxn.push(xv)
+    bpa.push(scratch(16)?)
+    bca.push(scratch(16)?)
     bpost.push(scratch(16)?)
     bcomb.push(scratch(16)?)
     bsi.push(scratch(nl * top_k)?)
     bsw.push(scratch(32)?)
   }
+  let lpl = lheads * ldim
   let dcat = scratch(2 * h)?
   let dcat2 = mg.xg_alias()
   mg.xg_point_at(dcat2, dcat, h * 4)
   Ok(G5{
+    bfuse: bfuse,
+    xnall: scratch(bq * h)?,
+    pqall: scratch(bq * lpl)?,
+    pkall: scratch(bq * lpl)?,
+    pvall: scratch(bq * lpl)?,
+    goutall: scratch(bq * lpl)?,
+    oall: scratch(bq * h)?,
+    xnmall: xnmall,
+    gall: scratch(bq * big2)?,
+    uall: scratch(bq * big2)?,
+    ffall: scratch(bq * big2)?,
+    shall: scratch(bq * h)?,
+    bpa: bpa,
+    bca: bca,
+    axn: mg.xg_alias(),
+    agout: mg.xg_alias(),
+    ao: mg.xg_alias(),
+    ash: mg.xg_alias(),
+    k_bflinp: mk_kernel(src, "g5bflinp")?,
+    k_qlinp: mk_kernel(src, "g5qlinp")?,
+    k_gqlinp: mk_kernel(src, "g5gqlinp")?,
     bn: batch,
     bxa: bxa,
     bxb: bxb,
@@ -1379,6 +1442,23 @@ fn (m: G5) bflin(w: Int, x: Int, out: Int, rows: Int, k: Int) {
   }
 }
 
+// bflin and qlin for np inputs one after another in x (step_multi's fused stages): out[q * rows + row].
+fn (m: G5) bflin_p(w: Int, x: Int, out: Int, rows: Int, k: Int, np: Int) {
+  if m.gd && m.gt.contains(w) {
+    run(m.k_gqlinp, [w, x, out, m.miss], rows, [u(k), u(m.gt.get(w) ?? 0), u(np), u(rows)])
+  } else {
+    run(m.k_bflinp, [w, x, out, m.miss], rows, [u(k), u(np), u(rows)])
+  }
+}
+
+fn (m: G5) qlin_p(w: G5Q, x: Int, out: Int, rows: Int, k: Int, np: Int) {
+  if w.bits >= 100 {
+    run(m.k_gqlinp, [w.w, x, out, m.miss], rows, [u(k), u(w.bits - 100), u(np), u(rows)])
+  } else {
+    run(m.k_qlinp, [w.w, w.s, w.b, x, out, m.miss], rows, [u(k), u(w.bits), u(np), u(rows)])
+  }
+}
+
 // A hyper connection's collapse: the branch's normed input in m.xn, and
 // pre, post and comb left for the expand. x is the streams' buffer.
 fn (m: G5) collapse(x: Int, fn_: Int, scale: Int, base: Int, norm: Int) {
@@ -1564,6 +1644,44 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
   }
   for li in 0..m.trunk {
     let ly = m.layers[li]
+    if ly.linear && m.bfuse {
+      // (by stages: every position's input, the three projections for all at once, then a position's
+      // convolution, delta rule and gated output in order, the output projection for all, the expand)
+      for p in 0..n {
+        mg.xg_point_at(m.axn, m.xnall, p * h * 4)
+        m.collapse_into(m.bxa[p], ly.afn, ly.ascale, ly.abase, ly.n1, m.axn, m.bpa[p], m.bca[p])
+      }
+      m.bflin_p(ly.qp, m.xnall, m.pqall, pl, h, n)
+      m.bflin_p(ly.kp, m.xnall, m.pkall, pl, h, n)
+      m.bflin_p(ly.vp, m.xnall, m.pvall, pl, h, n)
+      for p in 0..n {
+        mg.xg_point_at(m.axn, m.xnall, p * h * 4)
+        mg.xg_point_at(m.pq, m.pqall, p * pl * 4)
+        mg.xg_point_at(m.pk, m.pkall, p * pl * 4)
+        mg.xg_point_at(m.pv, m.pvall, p * pl * 4)
+        run_plain(m.k_conv, [m.pq, ly.sq, ly.qc, m.cq, m.miss], pl, [u(pl)])
+        run_plain(m.k_conv, [m.pk, ly.sk, ly.kc, m.ck, m.miss], pl, [u(pl)])
+        run_plain(m.k_conv, [m.pv, ly.sv, ly.vc, m.cv, m.miss], pl, [u(pl)])
+        run(m.k_qk, [m.cb, m.qn, m.kn], 2 * m.lheads, [u(m.ldim), u(m.lheads), fbits(0.000001)])
+        m.bflin(ly.fa, m.axn, m.fab, m.ldim, h)
+        m.bflin(ly.fb, m.fab, m.ab, pl, m.ldim)
+        m.bflin(ly.bp, m.axn, m.bb, m.lheads, h)
+        m.bflin(ly.ga, m.axn, m.gab, m.ldim, h)
+        m.bflin(ly.gb, m.gab, m.gate, pl, m.ldim)
+        run(m.k_delta, [m.qn, m.kn, m.cv, m.ab, m.bb, ly.alog, ly.dtb, ly.state, m.y, m.miss], pl, [u(m.ldim), u(m.lheads), u(m.ldim), fbits(m.lower)])
+        mg.xg_point_at(m.agout, m.goutall, p * pl * 4)
+        run(m.k_onorm, [m.y, m.gate, ly.onorm, m.agout], m.lheads, [u(m.ldim), fbits(m.eps)])
+      }
+      m.bflin_p(ly.op, m.goutall, m.oall, h, pl, n)
+      for p in 0..n {
+        mg.xg_point_at(m.ao, m.oall, p * h * 4)
+        run_plain(m.k_hcexp, [m.bxa[p], m.ao, m.bpa[p], m.bca[p], m.bxb[p], m.miss], 4 * h, [u(h)])
+      }
+      // (step()'s views of its own projections, as they were)
+      mg.xg_point_at(m.pq, m.pin, 0)
+      mg.xg_point_at(m.pk, m.pin, pl * 4)
+      mg.xg_point_at(m.pv, m.pin, 2 * pl * 4)
+    } else {
     for p in 0..n {
       let pos = pos0 + p
       m.collapse(m.bxa[p], ly.afn, ly.ascale, ly.abase, ly.n1)
@@ -1626,10 +1744,20 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
     }
       run_plain(m.k_hcexp, [m.bxa[p], m.o, m.post, m.comb, m.bxb[p], m.miss], 4 * h, [u(h)])
     }
+    }
     for p in 0..n {
       m.collapse_into(m.bxb[p], ly.ffn, ly.fscale, ly.fbase, ly.n2, m.bxn[p], m.bpost[p], m.bcomb[p])
     }
-    if ly.dense {
+    if ly.dense && m.bfuse {
+      m.qlin_p(ly.gp, m.xnmall, m.gall, m.inter, h, n)
+      m.qlin_p(ly.up, m.xnmall, m.uall, m.inter, h, n)
+      run_plain(m.k_act, [m.gall, m.uall, m.ffall], n * m.inter, [fbits(m.limit)])
+      m.qlin_p(ly.dp, m.ffall, m.oall, h, m.inter, n)
+      for p in 0..n {
+        mg.xg_point_at(m.ao, m.oall, p * h * 4)
+        run_plain(m.k_hcexp, [m.bxb[p], m.ao, m.bpost[p], m.bcomb[p], m.bxa[p], m.miss], 4 * h, [u(h)])
+      }
+    } else if ly.dense {
       for p in 0..n {
         m.qlin(ly.gp, m.bxn[p], m.g, m.inter, h)
         m.qlin(ly.up, m.bxn[p], m.uu, m.inter, h)
@@ -1685,6 +1813,12 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
         }
         mg.xg_begin()
       }
+      if m.bfuse {
+        m.qlin_p(ly.sg, m.xnmall, m.gall, m.minter, h, n)
+        m.qlin_p(ly.su, m.xnmall, m.uall, m.minter, h, n)
+        run_plain(m.k_act, [m.gall, m.uall, m.ffall], n * m.minter, [fbits(m.limit)])
+        m.qlin_p(ly.sd, m.ffall, m.shall, h, m.minter, n)
+      }
       for p in 0..n {
         let cc = 0
         let p22 = m.pool22
@@ -1699,11 +1833,16 @@ fn (var m: G5) step_multi(ids: List[Int], pos0: Int) -> Int {
           run(m.k_xmlp, p22 + [m.tab, m.bsi[p], m.bxn[p], m.ff, m.miss], m.top_k * m.minter, lp)
           run(m.k_xdown, p22 + [m.tab, m.bsi[p], m.ff, m.bsw[p], m.ro, m.miss], h, lp)
         }
-        m.qlin(ly.sg, m.bxn[p], m.g, m.minter, h)
-        m.qlin(ly.su, m.bxn[p], m.uu, m.minter, h)
-        run_plain(m.k_act, [m.g, m.uu, m.sff], m.minter, [fbits(m.limit)])
-        m.qlin(ly.sd, m.sff, m.sh, h, m.minter)
-        run_plain(m.k_add, [m.ro, m.sh, m.o], h, none)
+        if m.bfuse {
+          mg.xg_point_at(m.ash, m.shall, p * h * 4)
+          run_plain(m.k_add, [m.ro, m.ash, m.o], h, none)
+        } else {
+          m.qlin(ly.sg, m.bxn[p], m.g, m.minter, h)
+          m.qlin(ly.su, m.bxn[p], m.uu, m.minter, h)
+          run_plain(m.k_act, [m.g, m.uu, m.sff], m.minter, [fbits(m.limit)])
+          m.qlin(ly.sd, m.sff, m.sh, h, m.minter)
+          run_plain(m.k_add, [m.ro, m.sh, m.o], h, none)
+        }
         run_plain(m.k_hcexp, [m.bxb[p], m.o, m.bpost[p], m.bcomb[p], m.bxa[p], m.miss], 4 * h, [u(h)])
       }
     }

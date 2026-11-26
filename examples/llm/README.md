@@ -136,7 +136,8 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
   (`bench/results/glm5-hybrid-2026-11-26.md`).
 - `XO_G5_BATCH` (16): the prompt's tokens but the last are read that many
   positions at a time, a layer at a time: one GPU run and one read of the lacked
-  experts a layer for the batch; the same values as a position at a time (0).
+  experts a layer for the batch, the dense matrices decoded once for all of it;
+  the same values as a position at a time (0).
 - `XO_G5_MTP=1`: the model's next-token-prediction block is loaded and drafts the
   token after each one picked; the run counts how often the draft was right
   (`bench/results/glm5-draft-2026-11-26.md`). The output is unchanged: no pass
