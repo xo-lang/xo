@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-11-26: perf: read_ranges' calling thread reads with its helpers
+
+- Kind: perf (decision 0771, task #982)
+- Commit: this push
+- Found by: xo-ai's paired runs on small batches: 12 to 19% more time in reads than its C shim, and more GPU time a run
+- Go reference: none
+- Test: cmd/xo TestReadRangesCallerReads (two ranges in one call against one: about 2 times as long before, about 1 time now)
+
+`read_ranges` started one helper thread fewer than the batch's width and slept until they ended, then read
+what was left. A batch of N ranges had N - 1 readers, and a small batch read nothing until a thread had
+started. The calling thread now starts the helpers, reads with them, and waits when it is done. For batches
+of 4 or 5 ranges of 1.7 MB (xo-ai's Maya-XS runs) the time in reads went from 3,347 to 3,544 ms to 2,999 to
+3,041 ms, within 1.5% of a C shim's. Large batches were level before and are unchanged in kind.
+
 ## 2026-11-26: perf: read_ranges keeps its bounce mapping between calls
 
 - Kind: perf (decision 0771, task #982)

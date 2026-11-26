@@ -308,7 +308,32 @@ more system time. The shim's own reads dispatched as read_ranges does
 (workers on one shared cursor) were level with the shim, so the cursor
 is not a cost.
 
-Test: cmd/xo TestReadRangesKeepsBounce (a child's page faults for 10
+The calling thread reads (same day). xo-ai's paired rows on that commit
+(5e36d521e9, a quiet window): the large batches (MLX 4 bit, about 26
+ranges a call) were level, std's reads 0.7% under the shim's; the small
+ones (Maya-XS, about 4.5 ranges a call, under a millisecond of work)
+were not: 3,347 to 3,544 ms in reads against the shim's 2,936 to 3,010,
+and the GPU's own time a run up by a quarter (975 to 1,195 us against
+745 to 896). read_ranges started width - 1 helper threads and slept in
+their join; only then did it read what was left. So a batch of N ranges
+had N - 1 readers, no byte was read before a thread had started, and the
+thread that would next wake the GPU was asleep behind a join. Now the
+calling thread starts its helpers (start_ranges' detached threads,
+counted in the batch block), reads with them, and waits on the count
+when it is done. xo-ai's rows with that form (three rounds of shim,
+main, this, the dispatch queue form): reads 2,999 to 3,041 ms against
+the shim's 2,936 to 3,010 (within 1.5%), 16.2 to 16.9 tok/s against 14.7
+to 16.5, GPU time a run 699 to 763 us. The dispatch queue form closed
+the reads as well (3,023, 3,095 ms) but was slower overall (14.4, 15.0
+tok/s), so the note above stands. The bench on the shared machine had
+called the two forms level: its batches follow each other with no pause,
+so its cores never rest, and the cost of the first start and of the
+sleeping caller does not show (gotcha
+busy-benchmark-hides-thread-start-cost.md).
+
+Tests: cmd/xo TestReadRangesCallerReads (one range against two in one
+call on a sparse file: about 2 times before, about 1 time now, 1.7
+allowed) and TestReadRangesKeepsBounce (a child's page faults for 10
 and 210 calls of one unaligned 2,000,001 byte range: 123 a call before,
 under 8 after). The bar itself, xo-ai's paired rows in a quiet window,
 is run on this commit. Gotcha:

@@ -324,7 +324,7 @@ pub fn ranges_set(b: Int, i: Int, f: rt.FsFile, a: Int, n: Int, off: Int, direct
   rt.mem_store(j, 32, if direct { 1 } else { 0 }, 8)
 }
 
-/// What a thread of read_ranges runs (cabi.xo ranges_worker, and the
+/// What a thread of read_ranges runs (cabi.xo ranges_worker_bg, and the
 /// caller's own thread): requests are taken from the batch until none is
 /// left or one has failed. Each is read in full, a short read continued.
 /// It allocates nothing and touches no Xo value, so a thread that is no

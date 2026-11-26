@@ -4614,14 +4614,14 @@ fn ranges_direct(reqs: List[ReadReq]) -> Bool {
   true
 }
 
-/// The stack of a read_ranges thread: it runs fsops.xo ranges_work, a
-/// loop of system calls.
-const RANGES_STACK = 262144
-
 /// read_ranges's direct form (decision 0771 stage 2b): the requests go
 /// into one batch block, and up to as many threads as the machine has
 /// processors (at most one a request) take them from it and pread each
-/// into its window, as the calling thread does too. Nothing is copied.
+/// into its window: the calling thread and width - 1 helpers started for
+/// the call (start_ranges' detached threads, waited for on the batch's
+/// count). Nothing is copied. Until task #982 the calling thread slept in
+/// its helpers' join, so a batch of N ranges had N - 1 readers and a
+/// small batch waited for a thread to start before any byte was read.
 fn ranges_run(reqs: List[ReadReq]) -> () ! FsErr {
   let count = reqs.len()
   let b = fsops.ranges_new(count)
@@ -4633,15 +4633,32 @@ fn ranges_run(reqs: List[ReadReq]) -> () ! FsErr {
     width = count
   }
   fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
+  // width - 1 helpers, and this thread reads with them
+  var helpers = 0
   if width > 1 {
-    // the helpers are plain threads; this thread blocks in their join, so
-    // the scheduler is told as for a C call
+    let _n = fsops.ranges_live_add(b, width - 1)
+    for _ in 0..(width - 1) {
+      if pool.thread_start(rt.fn_addr("ranges_worker_bg"), b) {
+        helpers += 1
+      } else {
+        let _l = fsops.ranges_live_add(b, -1)
+      }
+    }
+  }
+  fsops.ranges_work(b)
+  if helpers > 0 {
+    // this thread sleeps until the helpers are done: the scheduler is
+    // told as for a C call
     pool.c_enter()
-    let _started = pool.thread_run(rt.fn_addr("ranges_worker"), b, RANGES_STACK, width - 1)
+    while true {
+      let v = fsops.ranges_live(b)
+      if v == 0 {
+        break
+      }
+      pool.futex_wait(fsops.ranges_live_addr(b), v)
+    }
     pool.c_leave()
   }
-  // what no helper took (all of it when none started)
-  fsops.ranges_work(b)
   let (bad, errno, at) = fsops.ranges_end(b)
   if bad == 0 {
     return Ok(())

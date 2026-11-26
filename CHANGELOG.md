@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (prelude; decision 0771, task #982): the thread that calls `read_ranges` reads with its helper threads; it slept until they ended, so a batch of N ranges had N - 1 readers and a small batch read nothing until a thread had started. xo-ai's small batch runs: 3,347 to 3,544 ms in reads before, 2,999 to 3,041 ms now, within 1.5% of its C shim.
 - New (checker; decision 0770, task #988): a kernel's parameter words are checked by kind. A function documented `/// @kernel_word: uint` or `/// @kernel_word: float` makes an integer word or a float's bits; passing one where the kernel's source reads the other (`as_type<float>(p[i])` against a plain `p[i]`) is XO1529, at the element.
 - New (checker; decision 0770, task #986): a buffer's `@kernel_buf:` tag is checked through one function: when a function puts its own parameters in the buffer list of a kernel call (or hands a list parameter on), the tagged arguments of each of its calls are compared with those kernel slots (XO1526, XO1528 at the argument). Before, only a tagged field written in the kernel call's own list was compared.
 - New (checker; decision 0770, task #976): a `@kernel_call` call whose kernel is a kernel list's element at a computed index (`m.ks.wq[wide - 1]`) is checked when every kernel of the list has one signature; it was XO1525 (or let through with a local index).

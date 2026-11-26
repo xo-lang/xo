@@ -1,0 +1,53 @@
+// read_ranges on one range and on two (task #982): cmd/xo's
+// TestReadRangesCallerReads runs it on /dev/urandom and compares the
+// times. The calling thread reads with its helper, so two ranges take
+// about as long as one; when it slept in the helper's join, the one
+// helper read both and they took twice as long. args: PATH BYTES ROUNDS
+// (BYTES a multiple of 16384; the second range is read at offset BYTES).
+// Prints the best time of each in microseconds.
+use c "cw.h" link "cw.c"
+
+fn main(os: Os) {
+  let a = os.env.args()
+  let path = a[0]
+  let n = Int.parse(a[1]) ?? 16384
+  let rounds = Int.parse(a[2]) ?? 3
+  let f = match open_direct(os.fs, path) {
+    Ok(x) => x
+    Err(_) => os.fs.open(path) ?? e => {
+      os.stdio.println("open: ${e.display()}")
+      return
+    }
+  }
+  let w0 = cw.cw_buf(0, n)
+  let w1 = cw.cw_buf(1, n)
+  var one = -1
+  var two = -1
+  var bad = ""
+  for _ in 0..rounds {
+    let t0 = os.clock.now()
+    match read_ranges([ReadReq{file: f, offset: 0, dst: w0.slice(0, n)}]) {
+      Ok(_) => {}
+      Err(e) => bad = e.display()
+    }
+    let d1 = os.clock.since(t0).micros()
+    let t1 = os.clock.now()
+    match read_ranges([ReadReq{file: f, offset: 0, dst: w0.slice(0, n)}, ReadReq{file: f, offset: n, dst: w1.slice(0, n)}]) {
+      Ok(_) => {}
+      Err(e) => bad = e.display()
+    }
+    let d2 = os.clock.since(t1).micros()
+    if one < 0 || d1 < one {
+      one = d1
+    }
+    if two < 0 || d2 < two {
+      two = d2
+    }
+  }
+  if bad.is_empty() {
+    os.stdio.println("one ${one} two ${two}")
+  } else {
+    os.stdio.println("read: ${bad}")
+  }
+  f.close() ?? _ => ()
+}
