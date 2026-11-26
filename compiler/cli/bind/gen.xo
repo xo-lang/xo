@@ -569,7 +569,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         }
         "handle" => {
           params.push("int64_t ${a}")
-          args.push("(${p.ct.base} *)(intptr_t)${a}")
+          args.push("(${b.c_base(p.ct.base)} *)(intptr_t)${a}")
         }
         "struct" => {
           var inits: List[Str] = []
@@ -578,7 +578,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
             params.push("${word_type(fd.sc)} ${fp}")
             inits.push("${a}.${fd.c} = ${conv_in(fd.sc, fp)};")
           }
-          pre.push("struct ${p.st.tag} ${a};")
+          pre.push("${b.c_base("struct ${p.st.tag}")} ${a};")
           pre.push("memset(&${a}, 0, sizeof ${a});")
           for it in inits {
             pre.push(it)
@@ -632,7 +632,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         ret = "void *"
         params.push("int64_t *xo_len")
         body.push("xo_c_enter();")
-        body.push("${f.ret.ct.base} xo_v = ${call};")
+        body.push("${b.c_base(f.ret.ct.base)} xo_v = ${call};")
         body.push("xo_c_leave();")
         body.push("const char *xo_c = (const char *)xo_v.${f.ret.bp};")
         body.push("int64_t xo_n = xo_c ? (int64_t)xo_v.${f.ret.bn} : 0;")
@@ -661,7 +661,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         // words of the MutBytes are read from it (the pointer, then the
         // length; a NULL pointer or a negative length is an empty window)
         let slot = "${sym}_ret"
-        sb.write("\nstatic _Thread_local ${f.ret.ct.base} ${slot};\n")
+        sb.write("\nstatic _Thread_local ${b.c_base(f.ret.ct.base)} ${slot};\n")
         body.push("xo_c_enter();")
         body.push("${slot} = ${call};")
         body.push("xo_c_leave();")
@@ -671,7 +671,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       }
       "struct" => {
         let slot = "${sym}_ret"
-        sb.write("\nstatic _Thread_local struct ${f.ret.st.tag} ${slot};\n")
+        sb.write("\nstatic _Thread_local ${b.c_base("struct ${f.ret.st.tag}")} ${slot};\n")
         body.push("xo_c_enter();")
         body.push("${slot} = ${call};")
         body.push("xo_c_leave();")

@@ -1,0 +1,15 @@
+// `typedef struct { ... } T;`: a struct with no tag binds as a tagged
+// one does (task #983). Before, each of these functions was skipped with
+// "typedef cycle at T": clang spells the type by the typedef's own name.
+use c "tdc.h" link "tdc.c"
+
+fn main(os: Os) {
+  let w = tdc.tdc_win()
+  let b = tdc.tdc_buf()
+  os.stdio.println("win ${w.len()} buf ${b.len()} ${b[0]} ${b[2]}")
+  let p = tdc.tdc_pt(3, 4)
+  let q = tdc.tdc_pt(5, 6)
+  os.stdio.println("pt ${p.x} ${p.y} dot ${tdc.tdc_dot(p, q)}")
+  let s = tdc.tdc_sz(7, 8)
+  os.stdio.println("sz ${s.w} ${s.h}")
+}

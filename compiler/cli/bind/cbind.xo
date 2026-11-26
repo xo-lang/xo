@@ -133,6 +133,10 @@ struct Binder {
   clang: Str = ""
   typedefs: Map[Str, Str] = {}
   records: Map[Str, Record] = {}
+  /// the records with no tag of their own, kept in records under the
+  /// name of the typedef that declares them (`typedef struct { ... } T;`,
+  /// task #983): C spells such a type `T`, never `struct T` (c_base)
+  anon: Set[Str] = #{}
   decls: List[Decl] = []
   have_decls: Bool = false
   /// struct tag -> Xo type name: opaque handles, and flat structs
@@ -274,12 +278,49 @@ fn type_spelling(n: JN) -> Str {
   }
 }
 
+/// The node id of the record with no tag that typedef node n declares
+/// directly (`typedef struct { ... } T;`: an ElaboratedType owning the
+/// record, or the RecordType itself), "" for any other typedef (a
+/// pointer to such a record is not the record).
+fn typedef_record_id(n: JN) -> Str {
+  for x in jlist(n, "inner") {
+    if !is_obj(x) {
+      continue
+    }
+    let k = jstr(x, "kind")
+    let key = if k == "ElaboratedType" { "ownedTagDecl" } else if k == "RecordType" { "decl" } else { "" }
+    if key.is_empty() {
+      return ""
+    }
+    if let Some(r) = jobj(x, key) {
+      if jstr(r, "kind") == "RecordDecl" && jstr(r, "name").is_empty() {
+        return jstr(r, "id")
+      }
+    }
+    return ""
+  }
+  ""
+}
+
+/// A struct or union type's spelling in generated C: `struct TAG`, or the
+/// typedef's name alone for a record with no tag (b.anon).
+fn (b: Binder) c_base(base: Str) -> Str {
+  let tag = base.trim_prefix("struct ").trim_prefix("union ")
+  if tag != base && b.anon.contains(tag) {
+    return tag
+  }
+  base
+}
+
 fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
   if !b.have_decls {
     b.decls = dump_ast(os, b.clang, "#include \"${b.bnd.header_path}\"", b.bnd.include_dirs)?
   }
   // typedefs and records from every file: the header's types may come
   // from the headers it includes
+  // the records with no tag, by clang's node id, until their typedef
+  // names them
+  var untagged: Map[Str, Record] = {}
   for d in b.decls {
     let n = d.n
     let kind = jstr(n, "kind")
@@ -289,11 +330,35 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
         if q.is_empty() {
           q = jstr(t, "qualType")
         }
-        b.typedefs[jstr(n, "name")] = q
+        // `typedef struct { ... } T;`: clang spells the type T, which
+        // would resolve to itself ("typedef cycle at T", task #983). The
+        // record is kept under T, and T names it as a struct tag does
+        let tn = jstr(n, "name")
+        let id = typedef_record_id(n)
+        if !id.is_empty() && !b.records.contains(tn) {
+          if let Some(r0) = untagged.get(id) {
+            var r = r0
+            r.name = tn
+            b.records[tn] = r
+            b.anon.add(tn)
+            q = if r.is_union { "union ${tn}" } else { "struct ${tn}" }
+          }
+        }
+        b.typedefs[tn] = q
       }
     } else if kind == "RecordDecl" {
       let name = jstr(n, "name")
       if name.is_empty() {
+        if jflag(n, "completeDefinition") && !jstr(n, "id").is_empty() {
+          var r = Record{name: "", is_union: jstr(n, "tagUsed") == "union", complete: true}
+          for f in jlist(n, "inner") {
+            if !is_obj(f) || jstr(f, "kind") != "FieldDecl" {
+              continue
+            }
+            r.fields.push((jstr(f, "name"), type_spelling(f)))
+          }
+          untagged[jstr(n, "id")] = r
+        }
         continue
       }
       var r = b.records.get(name) ?? Record{name: name, is_union: jstr(n, "tagUsed") == "union"}

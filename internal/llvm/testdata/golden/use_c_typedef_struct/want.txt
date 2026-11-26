@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+win 8 buf 3 3 5
+pt 3 4 dot 39
+sz 7 8
+--- stderr
