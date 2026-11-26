@@ -918,6 +918,24 @@ fn run_main(entry_fn: Int) -> Int {
   0
 }
 
+/// The C function a thread of read_ranges runs (decision 0771; prelude.xo
+/// read_ranges starts it with pool.thread_run): fsops.xo ranges_work on
+/// the batch block.
+fn ranges_worker(b: Int) -> Int {
+  fsops.ranges_work(b)
+  0
+}
+
+/// The C function a thread of start_ranges runs (decision 0771): the
+/// batch's requests, then the batch's count of running threads goes down
+/// by one and a joiner sleeping on it is woken.
+fn ranges_worker_bg(b: Int) -> Int {
+  fsops.ranges_work(b)
+  let _left = fsops.ranges_live_add(b, -1)
+  pool.futex_wake(fsops.ranges_live_addr(b))
+  0
+}
+
 /// The C function main's thread runs when main's body is on a fiber
 /// (entry.xo run_main_fiber, decision 0286 step 1), with entry.xo main's
 /// record.

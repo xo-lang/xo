@@ -1,6 +1,6 @@
 # 0771: Concurrent positional reads into existing memory (fs.read_ranges)
 
-Status: Proposed, stage 1 built (Xo Lang 1, 2026-11-26, task #977). The
+Status: Proposed, stages 1 to 3 built (Xo Lang 1, 2026-11-26, task #977). The
 owner approved the shape on 2026-11-26 (xw ask #414, decision #415: "go
 with your recommendations"); xo-ai, the first user, confirmed it point
 by point the same day (its needs are in Context). This file is the plan
@@ -150,6 +150,85 @@ and the CHANGELOG in its own change.
   move-only rule (seen by hand; no test of its own yet).
 - Not built yet: nothing writes through a window (stage 2's
   `read_ranges`), and a wasm build of a program using one is untested.
+
+## Stages 2 and 3 as built (2026-11-26)
+
+Names: these are prelude names, not a `std/fs` module (`read_ranges`,
+`start_ranges`, `open_direct` beside `read_mapped`). `open_direct(fs,
+path)` is a function and not a method of `Fs`, which is an interface a
+program can implement (decision 0307): a new method would break those.
+
+- **read_ranges, two forms.** In a real run on a native target the
+  requests go into one block (std/native/llrt fsops.xo: the descriptor,
+  the address, the length, the offset and a direct flag a request) and
+  threads take them from it one at a time (`pool.thread_run`, as many
+  as processors but one a request at most, the caller's thread working
+  too), each range read by a `pread` loop that continues short reads,
+  at most 1 GiB a call. Nothing is copied. Elsewhere (a recorded or
+  replayed run; wasm) each range is read with `File.read_at`'s pieces
+  and copied, one request after another.
+- **A test world's MemFs is not supported yet.** Its files have no
+  descriptor, and their reads are std/testing's, which a test binary
+  reaches because the compiler routes `Fs` and `File` *methods* there
+  (compiler/ssa testmode.xo); a prelude function is not routed, and the
+  native prelude cannot call std/testing. So `read_ranges` and
+  `start_ranges` answer a `MemFs` file with an error naming the limit,
+  and `open_direct` is an error in a test world. Both were wrong before
+  cmd/xo's TestReadRangesTestWorld found them: `read_ranges` answered
+  "bad file descriptor", and `open_direct` opened the path on the real
+  file system from inside a test world. Routing these three functions
+  in test mode (and giving std/testing the window's address) is the
+  follow-up.
+- **Page aligned reads for a direct file.** xo-ai found (2026-11-26,
+  examples/llm/metal xometal.m fr_read, gotcha gpu-weights-not-resident)
+  that `F_NOCACHE` keeps a read out of the file cache only when the
+  offset, the length and the memory are all page aligned; unaligned
+  reads left about 40% of their bytes there, and a model run filled the
+  cache until the GPU's weights lost their resident memory. So a
+  request of a file from `open_direct` that is not aligned to 16384 in
+  all three is read as the aligned span around it, 8 MiB at a time,
+  into a page aligned bounce buffer and copied; an aligned one goes
+  straight. The buffers are one mapping made before the threads start
+  (8 MiB a thread, only when the batch has such a request; a thread
+  takes one at its first), unmapped at the end.
+- **open_direct** sets `F_NOCACHE` on macOS. Linux's `O_DIRECT` is not
+  built: `open_direct` is an error there for now, as on every other
+  system.
+- **start_ranges and Reads.** The same block, with a count of running
+  threads that a joiner sleeps on (a futex word); the threads are
+  detached (`pool.thread_start`). `done()` reads the count; `join()`
+  waits for it, then gives the result and frees the block. There is no
+  drop hook in the language, so Decision 4's "dropping a `Reads` waits
+  for its reads" is not what was built: a `Reads` must be joined, and an
+  unjoined one leaks its block while its threads may still write.
+  xo-ai's use is one `Reads` in flight, which a blocking `read_ranges`
+  on the same files may overlap; each call has its own block and
+  buffers and the reads are positional, so that holds.
+- **An error** names the request by index when the file ends first
+  (`read_ranges: request 1: the file ends at offset 100, 5 byte(s)
+  short of the range`); a failed system call gives the file's `FsErr`
+  as any read does.
+- **Tests.** internal/llvm/testdata/golden use_c_read_ranges, on the
+  LLVM and arm64 goldens and the split build: ranges of two files into
+  windows over a 64 byte and a 4 MiB C buffer (a 3 MiB range, an empty
+  one, bytes outside the windows untouched, a range past the end); the
+  same through a file from `open_direct` at an unaligned range, an
+  aligned one and the file's tail; started reads asked after and
+  joined, and an error at the join. Its output is the same on the copy
+  form, which ran it before the direct form was written; nothing runs
+  the copy form now (it needs a recorded run of a `use c` program).
+  cmd/xo TestReadRangesTestWorld (testdata/read_ranges_testworld, an
+  `xo test` of a `use c` module): the three errors a test world gives.
+- **The cache, checked by hand** (notes p977-cachecheck.md, the Mac,
+  one run each, 2.16 GB as 200 ranges of 10.8 MB at odd offsets of a 57
+  GB file into odd addresses): through `open_direct` the file-backed
+  pages grew by 0 MiB and pageins by 146; through `fs.open` by 2005 MiB
+  and 126,190; 4 idle seconds moved them by 0 MiB and 96. The calls
+  took 170 and 155 ms. Whether the files were out of the cache before
+  is not verified.
+- **Not done:** the bar (Decision 6): the example still uses the shim;
+  xo-ai swaps it and runs its guard and model rows. Linux, Windows and
+  FreeBSD direct opens. `preadv` and io_uring.
 
 ## Consequences
 

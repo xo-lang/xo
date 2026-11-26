@@ -61,6 +61,7 @@ use native/llrt/show
 use native/llrt/stdin as stdinrt
 use native/llrt/stdio as stdiort
 use native/llrt/strings
+use native/llrt/ctx
 use native/llrt/sysio
 use native/llrt/fxrec
 use native/llrt/testworld
@@ -4572,6 +4573,214 @@ struct MutBytes {
 
 fn mutbytes_len(b: MutBytes) -> Int { b.n }
 
+/// open_direct (decision 0771): fs.open, then the descriptor set to
+/// bypass the file cache. A file of a program's own Fs, of a recorded or
+/// replayed run, or of a wasm build is opened as fs.open does: nothing
+/// there has a cache to bypass, and the reads are the same.
+fn open_direct(fs: Fs, path: Str) -> File ! FsErr {
+  // a test world's fs is its MemFs, whose opens are std/testing's (which
+  // this module cannot call): the real file system must not be opened in
+  // its place, so this is an error there for now
+  if testworld.on() && !(userfs.user(fs) is Some(_)) {
+    return Err(FsErr.Io(path: path, msg: "open_direct: not available in a test world yet; use fs.open there (decision 0771)"))
+  }
+  let file = fs_open(fs, path)?
+  if file.mem != 0 || userfs.user(fs) is Some(_) || testworld.on() || fxrec.replaying() || fxrec.keeping() || sysio.layer() == 0 {
+    return Ok(file)
+  }
+  let st = fsops.file_nocache(file.h, path)
+  if st != 0 {
+    let e = fs_err(st, path)
+    // the descriptor is closed below File.close, which is a write's effect
+    let _c = fsops.file_close(file.h, path)
+    return Err(FsErr.Io(path: path, msg: "open_direct: this system cannot read past its file cache (${e.display()})"))
+  }
+  Ok(File{h: file.h, path: file.path, write: file.write, mem: file.mem, append: file.append, rw: file.rw, direct: true})
+}
+
+/// Whether read_ranges can read straight into the windows: a real run
+/// on a native target (not a test world, whose reads are recorded and
+/// replayed, and not wasm), every file one of the real file system, open
+/// and readable.
+fn ranges_direct(reqs: List[ReadReq]) -> Bool {
+  if reqs.is_empty() || sysio.layer() == 0 || testworld.on() || fxrec.replaying() || fxrec.keeping() || rt.fs_canceled() {
+    return false
+  }
+  for i in 0..reqs.len() {
+    if reqs[i].file.mem != 0 || reqs[i].offset < 0 || fsops.file_closed(reqs[i].file.h) {
+      return false
+    }
+  }
+  true
+}
+
+/// The stack of a read_ranges thread: it runs fsops.xo ranges_work, a
+/// loop of system calls.
+const RANGES_STACK = 262144
+
+/// read_ranges's direct form (decision 0771 stage 2b): the requests go
+/// into one batch block, and up to as many threads as the machine has
+/// processors (at most one a request) take them from it and pread each
+/// into its window, as the calling thread does too. Nothing is copied.
+fn ranges_run(reqs: List[ReadReq]) -> () ! FsErr {
+  let count = reqs.len()
+  let b = fsops.ranges_new(count)
+  for i in 0..count {
+    fsops.ranges_set(b, i, reqs[i].file.h, reqs[i].dst.p, reqs[i].dst.n, reqs[i].offset, reqs[i].file.direct)
+  }
+  var width = pool.cpus(ctx.pool())
+  if width > count {
+    width = count
+  }
+  fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
+  if width > 1 {
+    // the helpers are plain threads; this thread blocks in their join, so
+    // the scheduler is told as for a C call
+    pool.c_enter()
+    let _started = pool.thread_run(rt.fn_addr("ranges_worker"), b, RANGES_STACK, width - 1)
+    pool.c_leave()
+  }
+  // what no helper took (all of it when none started)
+  fsops.ranges_work(b)
+  let (bad, errno, at) = fsops.ranges_end(b)
+  if bad == 0 {
+    return Ok(())
+  }
+  let i = bad - 1
+  let path = reqs[i].file.path
+  if errno != 0 {
+    return Err(fs_err(fsops.ranges_fail(errno, path), path))
+  }
+  Err(FsErr.Io(path: path, msg: "read_ranges: request ${i}: the file ends at offset ${reqs[i].offset + at}, ${reqs[i].dst.n - at} byte(s) short of the range"))
+}
+
+/// Reads (decision 0771): a started batch. b is its block (fsops.xo), 0
+/// when the reads were made at once, with their error if any in err; reqs
+/// keeps the files (and the lengths an error message needs) until join.
+struct Reads {
+  b: Int
+  reqs: List[ReadReq]
+  err: List[FsErr]
+}
+
+/// start_ranges: the direct batch of ranges_run on threads that are not
+/// waited for. Where the reads cannot be direct (a test world), or no
+/// thread starts, they are made here.
+fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read {
+  if !ranges_direct(reqs) {
+    return match read_ranges(reqs) {
+      Ok(_) => Reads{b: 0, reqs: [], err: []}
+      Err(e) => Reads{b: 0, reqs: [], err: [e]}
+    }
+  }
+  let count = reqs.len()
+  let b = fsops.ranges_new(count)
+  for i in 0..count {
+    fsops.ranges_set(b, i, reqs[i].file.h, reqs[i].dst.p, reqs[i].dst.n, reqs[i].offset, reqs[i].file.direct)
+  }
+  var width = pool.cpus(ctx.pool())
+  if width > count {
+    width = count
+  }
+  fsops.ranges_bounce(b, if width > 1 { width } else { 1 })
+  let _n = fsops.ranges_live_add(b, width)
+  var started = 0
+  for _ in 0..width {
+    if pool.thread_start(rt.fn_addr("ranges_worker_bg"), b) {
+      started += 1
+    } else {
+      let _l = fsops.ranges_live_add(b, -1)
+    }
+  }
+  if started == 0 {
+    fsops.ranges_work(b)
+  }
+  Reads{b: b, reqs: reqs, err: []}
+}
+
+fn reads_done(r: Reads) -> Bool {
+  r.b == 0 || fsops.ranges_live(r.b) == 0
+}
+
+fn reads_join(r: Reads) -> () ! FsErr {
+  if r.b == 0 {
+    if r.err.len() > 0 {
+      return Err(r.err[0])
+    }
+    return Ok(())
+  }
+  // this thread sleeps until the batch's threads are done: the scheduler
+  // is told as for a C call
+  pool.c_enter()
+  while true {
+    let v = fsops.ranges_live(r.b)
+    if v == 0 {
+      break
+    }
+    pool.futex_wait(fsops.ranges_live_addr(r.b), v)
+  }
+  pool.c_leave()
+  let (bad, errno, at) = fsops.ranges_end(r.b)
+  if bad == 0 {
+    return Ok(())
+  }
+  let i = bad - 1
+  let path = r.reqs[i].file.path
+  if errno != 0 {
+    return Err(fs_err(fsops.ranges_fail(errno, path), path))
+  }
+  Err(FsErr.Io(path: path, msg: "read_ranges: request ${i}: the file ends at offset ${r.reqs[i].offset + at}, ${r.reqs[i].dst.n - at} byte(s) short of the range"))
+}
+
+/// One read of read_ranges (std/prelude.xo ReadReq, with this module's
+/// File and MutBytes).
+struct ReadReq {
+  file: File
+  offset: Int
+  dst: MutBytes
+}
+
+/// read_ranges (decision 0771 stage 2a): each range read piece by piece
+/// with File.read_at's own reads and copied into its window, one request
+/// after another. Correct on every target and under a test world's
+/// record and replay (the reads are File.read_at's effects); the direct
+/// concurrent reads of a real run are stage 2b.
+fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read {
+  if ranges_direct(reqs) {
+    return ranges_run(reqs)
+  }
+  // a test's MemFs file has no descriptor, and its reads are std/testing's
+  // (which this module cannot call): an error that says so, not EBADF
+  for i in 0..reqs.len() {
+    if reqs[i].file.mem != 0 {
+      return Err(FsErr.Io(path: reqs[i].file.path, msg: "read_ranges: request ${i}: a file of a test's MemFs cannot be read into a window yet (decision 0771)"))
+    }
+  }
+  for i in 0..reqs.len() {
+    let n = reqs[i].dst.n
+    let p = reqs[i].dst.p
+    let off = reqs[i].offset
+    if off < 0 {
+      return Err(FsErr.Io(path: reqs[i].file.path, msg: "read_ranges: request ${i}: negative offset"))
+    }
+    var done = 0
+    while done < n {
+      match file_read_at_piece(reqs[i].file, off + done, n - done) {
+        Ok(Some(b)) => {
+          if b.len() == 0 {
+            return Err(FsErr.Io(path: reqs[i].file.path, msg: "read_ranges: request ${i}: no bytes read at offset ${off + done}"))
+          }
+          rt.mem_copy(p + done, raw.bytes_addr(b), b.len())
+          done += b.len()
+        }
+        Ok(None) => return Err(FsErr.Io(path: reqs[i].file.path, msg: "read_ranges: request ${i}: the file ends at offset ${off + done}, ${n - done} byte(s) short of the range"))
+        Err(e) => return Err(e)
+      }
+    }
+  }
+  Ok(())
+}
+
 fn mutbytes_slice(b: MutBytes, at: Int, n: Int) -> MutBytes {
   if at < 0 || n < 0 || at > b.n || n > b.n - at {
     view_fault("slice(${at}, ${n}) is outside a MutBytes of length ${b.n}")
@@ -5448,6 +5657,9 @@ struct File {
   append: Bool = false
   /// opened by open_rw: reads and writes both allowed, reads not buffered
   rw: Bool = false
+  /// opened by open_direct: read_ranges keeps its reads page aligned, so
+  /// they stay out of the file cache (decision 0771)
+  direct: Bool = false
 }
 
 struct FileLock {

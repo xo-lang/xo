@@ -1719,6 +1719,50 @@ fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
 /// whole and sliced. A fault when offset or n is negative or the range
 /// ends past the file.
 fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
+/// fs.open for a file whose reads do not go through the OS file cache
+/// (decision 0771): for bytes the program keeps its own copy of, such as
+/// weights read into a buffer. macOS sets F_NOCACHE on the descriptor. A
+/// system without such a read is an error here, never a cached read. In
+/// a test world it is an error too for now (a test's MemFs is not opened
+/// through it); for a program's own Fs value it is that value's open. A
+/// function and not a method: Fs is an interface a program can implement.
+fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read
+/// One read of read_ranges: the dst.len() bytes of file at offset, into
+/// dst (decision 0771).
+struct ReadReq {
+  file: File
+  offset: Int
+  dst: MutBytes
+}
+/// Reads every request's range of its file into its window, in full: a
+/// short read is continued, and a file that ends before a range does is
+/// an error. There is no order among the requests, and all are done when
+/// the call returns. An error names the request by its index; the other
+/// requests may or may not have been read. Two requests whose windows
+/// overlap are the caller's mistake (the result is some mix of the two).
+/// Nothing is copied through a Bytes in a real run on a native target.
+/// A file of a test's MemFs is not read yet: an error that says so
+/// (decision 0771).
+fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read
+/// Reads that go on behind the program (start_ranges): a value to keep,
+/// in a struct if need be, ask with `done` and end with `join`. It must
+/// be joined: the reads write into the requests' windows until then, and
+/// its memory is freed there.
+/// @move_only
+struct Reads {}
+/// read_ranges started and not waited for: the requests are read on
+/// other threads while the program goes on. The windows must stay valid,
+/// and nothing else may use them, until `join`. In a test world, and
+/// where no thread can be started, the reads are made before this
+/// returns.
+fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read
+/// Whether every request has finished or one has failed. It never
+/// blocks.
+fn (r: Reads) done() -> Bool
+/// Waits for the reads and gives what read_ranges would have: an error
+/// names the request. It ends r.
+/// @moves
+fn (r: Reads) join() -> () ! FsErr
 /// The elements of xs as their 4 byte little endian values, in order:
 /// one copy at memory speed on the native targets (decision 0754; the
 /// form for any Packed type is packed_bytes). f32_list is the reverse.

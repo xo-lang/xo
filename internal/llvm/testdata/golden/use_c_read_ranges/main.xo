@@ -1,0 +1,93 @@
+// read_ranges (decision 0771): ranges of two files read into windows
+// over C memory, in full, the bytes C then sees being the files'. A
+// range past a file's end is an error naming the request.
+use c "winc.h" link "winc.c"
+
+fn sum(b: Bytes) -> Int {
+  var s = 0
+  for x in b {
+    s += Int(x)
+  }
+  s
+}
+
+fn main(os: Os) {
+  let pa = os.fs.create_temp(".", "ranges-a-") ?? _ => return
+  let pb = os.fs.create_temp(".", "ranges-b-") ?? _ => return
+  // a: 100 bytes 0..99; b: 3 MiB + 5 of a rolling pattern
+  var av: List[UInt8] = []
+  for i in 0..100 {
+    av.push(UInt8(i))
+  }
+  let a_bytes = Bytes.from_list(av)
+  var bb = ByteBuffer.new()
+  for i in 0..(3 * 1048576 + 5) / 5 {
+    bb.write(Bytes.from_list([UInt8(i % 251), UInt8((i * 7) % 253), 3, UInt8(i % 2), 9]))
+  }
+  let b_bytes = bb.next(bb.len())
+  os.fs.write(pa, a_bytes) ?? _ => ()
+  os.fs.write(pb, b_bytes) ?? _ => ()
+  let fa = os.fs.open(pa) ?? _ => return
+  let fb = os.fs.open(pb) ?? _ => return
+  let small = winc.winc_buf(0)
+  let big = winc.winc_buf(1)
+  let r = read_ranges([
+    ReadReq{file: fa, offset: 10, dst: small.slice(0, 20)},
+    ReadReq{file: fb, offset: 0, dst: big.slice(100, b_bytes.len())},
+    ReadReq{file: fa, offset: 90, dst: small.slice(40, 10)},
+    ReadReq{file: fa, offset: 0, dst: small.slice(63, 0)},
+  ])
+  os.stdio.println("read: ${r is Ok(_)}")
+  os.stdio.println("small 0..20: ${winc.winc_sum(0, 0, 20)} want ${sum(a_bytes[10..30])}")
+  os.stdio.println("small 40..50: ${winc.winc_sum(0, 40, 10)} want ${sum(a_bytes[90..100])}")
+  os.stdio.println("small untouched: ${winc.winc_sum(0, 20, 20)} ${winc.winc_sum(0, 50, 14)}")
+  os.stdio.println("big: ${winc.winc_sum(1, 100, b_bytes.len())} want ${sum(b_bytes)}")
+  os.stdio.println("big edges: ${winc.winc_byte(1, 99)} ${winc.winc_byte(1, 100)} ${winc.winc_byte(1, 100 + b_bytes.len() - 1)} ${winc.winc_byte(1, 100 + b_bytes.len())}")
+  match read_ranges([ReadReq{file: fa, offset: 0, dst: small.slice(0, 4)}, ReadReq{file: fa, offset: 95, dst: small.slice(0, 10)}]) {
+    Ok(_) => os.stdio.println("past the end: read")
+    Err(e) => os.stdio.println("past the end: ${e.display().replace(pa, "A")}")
+  }
+  // a file opened by open_direct: an unaligned range goes through an
+  // aligned span and a copy, a page aligned one straight to its place
+  // (both give the file's bytes; that they stay out of the file cache is
+  // not something this program can see)
+  let fd = open_direct(os.fs, pb) ?? e => {
+    os.stdio.println("open_direct: ${e.display().replace(pb, "B")}")
+    return
+  }
+  let r2 = read_ranges([
+    ReadReq{file: fd, offset: 7, dst: big.slice(2097152 + 3, 100000)},
+    ReadReq{file: fd, offset: 16384, dst: big.slice(1048576, 32768)},
+    ReadReq{file: fd, offset: b_bytes.len() - 9, dst: big.slice(3145728 + 1, 9)},
+  ])
+  os.stdio.println("direct: ${r2 is Ok(_)}")
+  os.stdio.println("direct unaligned: ${winc.winc_sum(1, 2097152 + 3, 100000)} want ${sum(b_bytes[7..100007])}")
+  os.stdio.println("direct aligned: ${winc.winc_sum(1, 1048576, 32768)} want ${sum(b_bytes[16384..49152])}")
+  os.stdio.println("direct tail: ${winc.winc_sum(1, 3145728 + 1, 9)} want ${sum(b_bytes[b_bytes.len() - 9..b_bytes.len()])}")
+  match read_ranges([ReadReq{file: fd, offset: b_bytes.len() - 4, dst: big.slice(5, 10)}]) {
+    Ok(_) => os.stdio.println("direct past the end: read")
+    Err(e) => os.stdio.println("direct past the end: ${e.display().replace(pb, "B")}")
+  }
+  fd.close() ?? _ => ()
+  // the same reads started, asked after and joined
+  let rs = start_ranges([
+    ReadReq{file: fb, offset: 5, dst: big.slice(0, 1048576)},
+    ReadReq{file: fa, offset: 50, dst: small.slice(20, 20)},
+  ])
+  var asked = 0
+  while !rs.done() {
+    asked += 1
+  }
+  let j = rs.join()
+  os.stdio.println("started: joined ${j is Ok(_)} asked ${asked >= 0}")
+  os.stdio.println("small 20..40: ${winc.winc_sum(0, 20, 20)} want ${sum(a_bytes[50..70])}")
+  os.stdio.println("big 0..1 MiB: ${winc.winc_sum(1, 0, 1048576)} want ${sum(b_bytes[5..1048581])}")
+  match start_ranges([ReadReq{file: fa, offset: 99, dst: small.slice(0, 2)}]).join() {
+    Ok(_) => os.stdio.println("started past the end: read")
+    Err(e) => os.stdio.println("started past the end: ${e.display().replace(pa, "A")}")
+  }
+  fa.close() ?? _ => ()
+  fb.close() ?? _ => ()
+  os.fs.remove(pa) ?? _ => ()
+  os.fs.remove(pb) ?? _ => ()
+}

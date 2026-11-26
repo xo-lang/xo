@@ -402,6 +402,13 @@ fn (b: NumBuf[T]) freeze() -> View[T]                // no copy; moves b
 struct MutBytes {}                                   // move only; made by a `use c` binding alone (core 4.5)
 fn (b: MutBytes) len() -> Int                        // any size (not a Bytes: no 4 GiB bound)
 fn (b: MutBytes) slice(at: Int, n: Int) -> MutBytes  // the same memory; a fault outside b
+fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read   // fs.open; reads bypass the OS file cache (decision 0771)
+struct ReadReq { file: File, offset: Int, dst: MutBytes }
+fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read   // every range in full into its window, concurrently
+struct Reads {}                                      // move only: reads started and not waited for
+fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read
+fn (r: Reads) done() -> Bool                         // never blocks
+fn (r: Reads) join() -> () ! FsErr                   // waits; ends r
 fn (var b: NumBuf[Float32]) axpy(a: Float32, x: View[Float32])
 fn (b: NumBuf[Float32]) dot(w: View[Float32]) -> Float
 ```
@@ -421,6 +428,38 @@ through a `use c` binding (a GPU buffer's contents, a shared mapping).
 No Xo code makes one from numbers, it is not a `Bytes` and cannot
 become one, and Xo does not read it: its uses are its length, a
 narrower window, and being the destination of a read.
+
+`read_ranges` (decision 0771) reads `dst.len()` bytes at `offset` of
+each request's file into its window: in full (a short read is
+continued; the file ending first is an error naming the request by its
+index), with no order among the requests, all done at return. In a real
+run on a native target nothing passes through a `Bytes`: the ranges are
+read straight into the windows by as many threads as the machine has
+processors (one a request at most), the caller's among them. In a
+recorded or replayed run and on wasm each range is read with
+`File.read_at`'s reads and copied. A file of a test's `MemFs` is not
+read yet: `read_ranges` answers with an error that says so. Two requests
+whose windows overlap give some mix of the two.
+
+`open_direct(fs, path)` is `fs.open` for a file whose reads should not
+fill the OS file cache: bytes the program keeps its own copy of. On
+macOS the descriptor gets `F_NOCACHE`, and `read_ranges` keeps each of
+its reads page aligned, which is what makes that flag hold: a range
+whose offset, length and window address are all multiples of 16384 is
+read straight to its place, any other as the aligned span around it,
+8 MiB at a time, into an aligned buffer and copied. On another system
+`open_direct` is an error, never a cached read. In a test world it is
+an error too for now (a test's `MemFs` is not opened through it, and the
+real file system must not be); for a program's own `Fs` it is that
+value's `open`. It is a function because `Fs` is an interface.
+
+`start_ranges` is `read_ranges` not waited for. The `Reads` it returns
+can be kept in a struct; `done()` tells without blocking whether every
+request has finished or one has failed, and `join()` waits and gives
+`read_ranges`'s result. A `Reads` must be joined: until then its
+threads write into the windows, and its memory is freed there. A
+blocking `read_ranges` may run while a `Reads` is in flight, on the
+same files.
 
 `read_mapped_at(fs, path, offset, n)` (section 3.1) gives the bytes a
 view of a file range is taken over, and `std/region` (section 92) a
@@ -7911,7 +7950,7 @@ Every function and method of std/prelude.xo, by type, as declared there
 `static` receiver is a function on the type (`Int.parse(s)`); one with an
 UPPER_SNAKE name and no parameters is a constant, read without a call
 (`Time.UNIX_EPOCH`).
-669 declarations.
+674 declarations.
 
 ### Range
 
@@ -8617,6 +8656,13 @@ fn try_lock(self, path: Str) -> FileLock? ! FsErr uses fs.write
 fn (e: DirEntry) info(fs: Fs) -> FileInfo ! FsErr uses fs.read
 ```
 
+### Reads
+
+```
+fn (r: Reads) done() -> Bool
+fn (r: Reads) join() -> () ! FsErr
+```
+
 ### View
 
 ```
@@ -8939,6 +8985,9 @@ fn read_text_or(fs: Fs, path: Str, default: Str) -> Str ! FsErr uses fs.read
 fn read_or(fs: Fs, path: Str, default: Bytes) -> Bytes ! FsErr uses fs.read
 fn read_mapped(fs: Fs, path: Str) -> Bytes ! FsErr uses fs.read
 fn read_mapped_at(fs: Fs, path: Str, offset: Int, n: Int) -> Bytes ! FsErr uses fs.read
+fn open_direct(fs: Fs, path: Str) -> File ! FsErr uses fs.read
+fn read_ranges(reqs: List[ReadReq]) -> () ! FsErr uses fs.read
+fn start_ranges(reqs: List[ReadReq]) -> Reads uses fs.read
 fn f32_bytes(xs: List[Float32]) -> Bytes
 fn f32_list(b: Bytes) -> List[Float32]
 fn i32_bytes(xs: List[Int32]) -> Bytes

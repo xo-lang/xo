@@ -141,6 +141,7 @@ use_c_libc # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_mutbytes # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_mutbytes_fault # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_names # wasip1 wasip2 # c: use c: no C calls on wasm
+use_c_read_ranges # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_stdio # wasip1 wasip2 # c: use c: no C calls on wasm
 use_c_views # wasip1 wasip2 # c: use c: no C calls on wasm
 user_caps # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)

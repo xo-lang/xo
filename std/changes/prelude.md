@@ -1,5 +1,21 @@
 # prelude changes
 
+## 2026-11-26: feature: read_ranges, start_ranges and open_direct
+
+- Kind: feature (decision 0771 stages 2 and 3, task #977)
+- Commit: this push
+- Found by: the owner's ask for xo-ai: model weights are read from many files straight into GPU buffers, which a C shim did
+- Go reference: none (Go's os.File.ReadAt into a slice made from a pointer; no call for a batch)
+- Test: internal/llvm/testdata/golden/use_c_read_ranges (LLVM and arm64 goldens)
+
+`read_ranges(reqs)` reads `dst.len()` bytes at `offset` of each `ReadReq`'s file into its `MutBytes` window, in
+full, concurrently, with no copy through a `Bytes` in a real run on a native target; an error names the request.
+`start_ranges(reqs)` is the same not waited for: a `Reads` with `done()` (never blocks) and `join()`; it must be
+joined. `open_direct(fs, path)` opens a file whose reads bypass the OS file cache (macOS `F_NOCACHE`; an error
+on other systems for now), and `read_ranges` keeps such a file's reads page aligned, through an aligned buffer
+when a range is not, which is what keeps them out of the cache. Not yet in a test world: a file of a test's
+`MemFs` is an error from `read_ranges`, and `open_direct` is an error there.
+
 ## 2026-11-26: feature: MutBytes, a writable window over memory a C library hands out
 
 - Kind: feature (decision 0771 stage 1, task #977)

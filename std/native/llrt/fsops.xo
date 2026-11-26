@@ -21,6 +21,7 @@
 use native/llrt/darwin
 use native/llrt/freebsd
 use native/llrt/heapblk
+use native/llrt/heapos
 use native/llrt/linux
 use native/llrt/raw
 use native/llrt/sysio
@@ -107,6 +108,254 @@ const NEWLINES: Int = 723401728380766730
 /// The layer this module calls: 1 Linux, 2 macOS, 3 Windows, 0 a wasm
 /// module.
 fn layer() -> Int { sysio.layer() }
+
+// ---------------------------------------------------------------------------
+// read_ranges (decision 0771): a batch of positional reads into memory
+// the heap does not own, taken one at a time by several threads.
+//
+// The block: R_COUNT requests, R_NEXT the next one to take, R_BAD the
+// first failed request's index plus one (0: none), R_ERR its errno (0
+// when the file ended first) and R_AT how far its range was read; then
+// four words a request: the descriptor, the address, the length, the
+// file offset.
+
+/// Atomic orderings (pool.xo's).
+const ACQUIRE = 1
+const ACQ_REL = 3
+
+const R_COUNT = 0
+const R_NEXT = 8
+const R_BAD = 16
+const R_ERR = 24
+const R_AT = 32
+/// The threads of a started batch that have not finished (start_ranges):
+/// a 32 bit word a joiner sleeps on.
+const R_LIVE = 40
+/// The bounce buffers of a batch with unaligned requests of direct files:
+/// their mapping, the next one to hand a thread, and the mapping's size.
+const R_BOUNCE = 48
+const R_BNEXT = 56
+const R_BSIZE = 64
+const R_JOBS = 72
+/// A request is five words: the descriptor, the address, the length, the
+/// file offset, and 1 for a file opened by open_direct.
+const R_JOB = 40
+
+/// What a read past the file cache must be a multiple of, in its file
+/// offset, its length and its memory's address: 16384, the page of the
+/// largest system (macOS on arm64), which the 4096 byte systems accept
+/// too. macOS's F_NOCACHE keeps a read out of the cache only then
+/// (examples/llm/metal xometal.m fr_read, 2026-11-26: unaligned reads left
+/// about 40% of their bytes in the cache).
+const R_PAGE = 16384
+/// A thread's bounce buffer: an unaligned range of a direct file is read
+/// as the page aligned span around it, this much at a time, and copied.
+const R_CHUNK = 8388608
+
+/// open_direct's part after the open: the descriptor of f set to bypass
+/// the file cache. 0, or the status recorded for path x. Only macOS has
+/// it so far (F_NOCACHE); elsewhere the status is that of ENOTSUP, so the
+/// caller reports an error and no cached read is made.
+pub fn file_nocache(f: rt.FsFile, x: Str) -> Int {
+  let l = layer()
+  if l != 2 {
+    return fail(l, 45, x)
+  }
+  let r = darwin.nocache(rt.mem_load(rt.obj_addr(f), F_FD, 8))
+  if r < 0 {
+    return fail(l, -r, x)
+  }
+  ok()
+}
+
+/// A batch block for count requests.
+pub fn ranges_new(count: Int) -> Int {
+  let b = rt.heap_large(R_JOBS + count * R_JOB)
+  rt.mem_store(b, R_COUNT, count, 8)
+  rt.mem_store(b, R_NEXT, 0, 8)
+  rt.mem_store(b, R_BAD, 0, 8)
+  rt.mem_store(b, R_ERR, 0, 8)
+  rt.mem_store(b, R_AT, 0, 8)
+  rt.mem_store(b, R_LIVE, 0, 8)
+  rt.mem_store(b, R_BOUNCE, 0, 8)
+  rt.mem_store(b, R_BNEXT, 0, 8)
+  rt.mem_store(b, R_BSIZE, 0, 8)
+  b
+}
+
+/// Whether a read of n bytes at file offset off to address a is page
+/// aligned in all three.
+fn ranges_aligned(a: Int, n: Int, off: Int) -> Bool {
+  a % R_PAGE == 0 && n % R_PAGE == 0 && off % R_PAGE == 0
+}
+
+/// Before batch b's threads start: when a request of a direct file is
+/// not page aligned, one bounce buffer a thread is mapped (pages are
+/// touched only by the threads that meet such a request).
+pub fn ranges_bounce(b: Int, threads: Int) {
+  let count = rt.mem_load(b, R_COUNT, 8)
+  var need = false
+  for i in 0..count {
+    let j = b.wrapping_add(R_JOBS + i * R_JOB)
+    if rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(rt.mem_load(j, 8, 8), rt.mem_load(j, 16, 8), rt.mem_load(j, 24, 8)) {
+      need = true
+    }
+  }
+  if !need || threads < 1 {
+    return
+  }
+  let size = threads * R_CHUNK
+  let m = heapos.map(size)
+  if m == 0 {
+    return
+  }
+  rt.mem_store(b, R_BSIZE, size, 8)
+  rt.mem_store(b, R_BOUNCE, m, 8)
+}
+
+/// A thread's bounce buffer of batch b: the next one of the mapping, 0
+/// when there is none (no mapping, or more threads than buffers).
+fn ranges_take_bounce(b: Int) -> Int {
+  let m = rt.mem_load(b, R_BOUNCE, 8)
+  if m == 0 {
+    return 0
+  }
+  while true {
+    let k = rt.slot_load[Int](b + R_BNEXT, 0, ACQUIRE)
+    if (k + 1) * R_CHUNK > rt.mem_load(b, R_BSIZE, 8) {
+      return 0
+    }
+    if rt.slot_cas(b + R_BNEXT, 0, k, k + 1, ACQ_REL) {
+      return m.wrapping_add(k * R_CHUNK)
+    }
+  }
+  0
+}
+
+/// The address of batch b's count of running threads, and that count.
+pub fn ranges_live_addr(b: Int) -> Int { b.wrapping_add(R_LIVE) }
+
+pub fn ranges_live(b: Int) -> Int { rt.slot_load[Int](b + R_LIVE, 0, ACQUIRE) }
+
+/// n more threads are to run batch b (before they are started), or one
+/// has finished (n = -1): the count after.
+pub fn ranges_live_add(b: Int, n: Int) -> Int {
+  while true {
+    let v = rt.slot_load[Int](b + R_LIVE, 0, ACQUIRE)
+    if rt.slot_cas(b + R_LIVE, 0, v, v + n, ACQ_REL) {
+      return v + n
+    }
+  }
+  0
+}
+
+/// Request i of batch b: n bytes at offset off of file f, to address a.
+pub fn ranges_set(b: Int, i: Int, f: rt.FsFile, a: Int, n: Int, off: Int, direct: Bool) {
+  let j = b.wrapping_add(R_JOBS + i * R_JOB)
+  rt.mem_store(j, 0, rt.mem_load(rt.obj_addr(f), F_FD, 8), 8)
+  rt.mem_store(j, 8, a, 8)
+  rt.mem_store(j, 16, n, 8)
+  rt.mem_store(j, 24, off, 8)
+  rt.mem_store(j, 32, if direct { 1 } else { 0 }, 8)
+}
+
+/// What a thread of read_ranges runs (cabi.xo ranges_worker, and the
+/// caller's own thread): requests are taken from the batch until none is
+/// left or one has failed. Each is read in full, a short read continued.
+/// It allocates nothing and touches no Xo value, so a thread that is no
+/// worker of the scheduler can run it.
+pub fn ranges_work(b: Int) {
+  let l = layer()
+  let count = rt.mem_load(b, R_COUNT, 8)
+  // this thread's bounce buffer, taken at its first unaligned request of
+  // a direct file (-1: asked for, none to have)
+  var buf = 0
+  while true {
+    if rt.slot_load[Int](b + R_BAD, 0, ACQUIRE) != 0 {
+      return
+    }
+    let i = rt.slot_load[Int](b + R_NEXT, 0, ACQUIRE)
+    if i >= count {
+      return
+    }
+    if !rt.slot_cas(b + R_NEXT, 0, i, i + 1, ACQ_REL) {
+      continue
+    }
+    let j = b.wrapping_add(R_JOBS + i * R_JOB)
+    let fd = rt.mem_load(j, 0, 8)
+    let a = rt.mem_load(j, 8, 8)
+    let n = rt.mem_load(j, 16, 8)
+    let off = rt.mem_load(j, 24, 8)
+    var done = 0
+    if rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(a, n, off) {
+      if buf == 0 {
+        buf = ranges_take_bounce(b)
+        if buf == 0 {
+          buf = -1
+        }
+      }
+    }
+    // an unaligned range of a direct file: the page aligned span around
+    // what is left, a buffer's worth at a time, read into the bounce
+    // buffer and its part copied to the window. With no buffer to have
+    // the range is read as any other (through the cache)
+    while buf > 0 && rt.mem_load(j, 32, 8) != 0 && !ranges_aligned(a, n, off) && done < n {
+      let at = off + done
+      let base = at - at % R_PAGE
+      let skip = at - base
+      var want = n - done + skip
+      if want > R_CHUNK {
+        want = R_CHUNK
+      }
+      let span = ((want + R_PAGE - 1) / R_PAGE) * R_PAGE
+      let r = pread_fd(l, fd, buf, span, base)
+      if r <= skip {
+        if rt.slot_cas(b + R_BAD, 0, 0, i + 1, ACQ_REL) {
+          rt.mem_store(b, R_ERR, if r < 0 { -r } else { 0 }, 8)
+          rt.mem_store(b, R_AT, done, 8)
+        }
+        return
+      }
+      var got = r - skip
+      if got > n - done {
+        got = n - done
+      }
+      rt.mem_copy(a.wrapping_add(done), buf.wrapping_add(skip), got)
+      done += got
+    }
+    while done < n {
+      // one call reads at most 1 GiB: the systems cap a read below 2 GiB
+      let want = if n - done > 1073741824 { 1073741824 } else { n - done }
+      let r = pread_fd(l, fd, a.wrapping_add(done), want, off + done)
+      if r <= 0 {
+        if rt.slot_cas(b + R_BAD, 0, 0, i + 1, ACQ_REL) {
+          rt.mem_store(b, R_ERR, if r < 0 { -r } else { 0 }, 8)
+          rt.mem_store(b, R_AT, done, 8)
+        }
+        return
+      }
+      done += r
+    }
+  }
+}
+
+/// A finished batch's result, and the block freed: (0, 0, 0) when every
+/// request was read, else the failed request's index plus one, its errno
+/// (0: the file ended first) and how far its range was read.
+pub fn ranges_end(b: Int) -> (Int, Int, Int) {
+  let r = (rt.mem_load(b, R_BAD, 8), rt.mem_load(b, R_ERR, 8), rt.mem_load(b, R_AT, 8))
+  let m = rt.mem_load(b, R_BOUNCE, 8)
+  if m != 0 {
+    heapos.unmap(m, rt.mem_load(b, R_BSIZE, 8))
+  }
+  heapblk.release(b)
+  r
+}
+
+/// The status of errno e for path x (read_ranges's failed request).
+pub fn ranges_fail(e: Int, x: Str) -> Int {
+  fail(layer(), e, x)
+}
 
 /// Records errno e of layer l for the Xo path x: the status.
 fn fail(l: Int, e: Int, x: Str) -> Int {

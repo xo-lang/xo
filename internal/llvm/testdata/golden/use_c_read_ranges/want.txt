@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+read: true
+small 0..20: 390 want 390
+small 40..50: 945 want 945
+small untouched: 0 0
+big: 165771624 want 165771624
+big edges: 0 0 9 0
+past the end: A: read_ranges: request 1: the file ends at offset 100, 5 byte(s) short of the range
+direct: true
+direct unaligned: 5262592 want 5262592
+direct aligned: 1725314 want 1725314
+direct tail: 245 want 245
+direct past the end: B: read_ranges: request 0: the file ends at offset 3145730, 6 byte(s) short of the range
+started: joined true asked true
+small 20..40: 1190 want 1190
+big 0..1 MiB: 55251375 want 55251375
+started past the end: A: read_ranges: request 0: the file ends at offset 100, 1 byte(s) short of the range
+--- stderr

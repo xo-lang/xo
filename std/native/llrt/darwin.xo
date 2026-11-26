@@ -98,6 +98,12 @@ pub fn open(path: Str, flags: Int, mode: Int) -> Int {
 /// close(2): 0, or the negative errno.
 pub fn close(fd: Int) -> Int { ret(Int(sys_darwin.close(fd))) }
 
+/// fcntl(F_NOCACHE, 1): reads and writes of fd bypass the unified buffer
+/// cache (decision 0771, open_direct).
+pub fn nocache(fd: Int) -> Int {
+  ret(Int(sys_darwin.fcntl(fd, 48, 1)))
+}
+
 /// Go's File.Sync on macOS (internal/poll fd_fsync_darwin.go):
 /// fcntl(F_FULLFSYNC), which flushes the drive's cache too, and fsync(2)
 /// where the file system does not support it (ENOTSUP, an SMB mount).
