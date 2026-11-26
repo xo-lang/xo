@@ -2464,7 +2464,9 @@ or by the std module's per-backend implementation file.
     compared with the kernel slot's `device [const] T *`: a different
     scalar type is `XO1526`. A field with no tag, `any`, any other
     value, and a slot whose type is not a scalar the source writes out
-    are not compared. `@kernel_buf: const TYPE` (or `const` alone, for
+    are not compared. A kernel list's element at an index that is not a
+    constant is checked too when the struct literal makes every element
+    by name and all of them have one signature. `@kernel_buf: const TYPE` (or `const` alone, for
     `const any`) also says that no kernel writes the buffer: such an
     element at a slot the source declares without `const` (`device T
     *`) is `XO1528`.

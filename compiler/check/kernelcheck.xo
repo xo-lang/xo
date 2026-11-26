@@ -100,12 +100,19 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
       continue
     }
     match kernel_bare(f.value) {
-      ListLit(elems: elems, ..) => {
+      ListLit(elems: elems, rest: rest, ..) => {
+        var made = 0
         for (i, e) in elems.indexed() {
           if let Some(name) = c.kernel_made(e) {
             c.kernel_fields["${key}\n${i}"] = name
             c.kernel_declared(name, sources, parser.expr_span(e))
+            made += 1
           }
+        }
+        // a list every element of which is a kernel made by name: its
+        // length, for an element at a computed index (kernel_list_any)
+        if !rest && made > 0 && made == elems.len() {
+          c.kernel_fields["${key}\n#"] = "${made}"
         }
       }
       _ => {}
@@ -220,8 +227,9 @@ fn (var c: Checker) kernel_one_shape(name: Str, sources: List[Str], sp: Span) {
 
 /// The kernels a call's kernel argument may hold: one for a kernel field
 /// or a kernel list element, the kernels of both arms for an `if` whose
-/// arms are each a single expression. Empty when the checker cannot
-/// follow it.
+/// arms are each a single expression, one standing for all of a kernel
+/// list whose elements share a signature when the index is computed
+/// (kernel_list_any). Empty when the checker cannot follow it.
 fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
   match kernel_bare(e) {
     IfExpr(e: ie) => {
@@ -264,10 +272,58 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
     other => {
       match c.kernel_of(other) {
         Some(k) => [k]
-        None => []
+        None => c.kernel_list_any(other)
       }
     }
   }
+}
+
+/// A kernel list's element at an index the checker cannot compute
+/// (`m.ks.wq[wide - 1]`): when the struct literal set the field to a
+/// list of kernels all made by name, and all of them have one signature
+/// (kernel_shape), any of them stands for the call's kernel, so the
+/// first is returned and the call is checked once. Empty for any other
+/// expression, a list with an element the checker did not follow, or
+/// kernels of different signatures (the index decides which, and the
+/// checker does not know it).
+fn (c: Checker) kernel_list_any(e: Expr) -> List[KernelRef] {
+  let (base, field) = match kernel_bare(e) {
+    IndexExpr(x: x, ..) => match kernel_bare(x) {
+      SelectorExpr(x: recv, sel: sel, ..) => (recv, text(sel.name))
+      _ => return []
+    }
+    _ => return []
+  }
+  let obj = match c.kernel_struct_of(base) {
+    Some(o) => o
+    None => return []
+  }
+  let key = "${obj}\n${field}"
+  let n = Int.parse(c.kernel_fields.get("${key}\n#") ?? "") ?? 0
+  if n < 1 {
+    return []
+  }
+  let sources = c.kernel_sources_of(obj)
+  var first = ""
+  var shape = ""
+  for i in 0..n {
+    let name = match c.kernel_fields.get("${key}\n${i}") {
+      Some(x) => x
+      None => return []
+    }
+    let (sig, _file) = match c.kernel_sig(name, sources) {
+      Some(x) => x
+      None => return []
+    }
+    let s = kernel_shape(sig)
+    if i == 0 {
+      first = name
+      shape = s
+    } else if s != shape {
+      return []
+    }
+  }
+  [KernelRef{name: first, sources: sources}]
 }
 
 /// A kernel made by name outside a struct literal (a local): the one

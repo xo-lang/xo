@@ -279,6 +279,20 @@ checked as any `@kernel_call` function, and each call site passes its
 list literals to it. A tag on the `use c` line was not built (a parser
 and AST cache format change for the same check).
 
+## A kernel list at a computed index (2026-11-26, task #976)
+
+xo-ai's 93 direct calls, moved to a tagged function (4bd523272e), left
+two XO1525: `g.ks.wq[wide - 1]` and `m.ks.mmt[m.tile - 1]`, a kernel
+list's element at a computed index. An `if` between kernels is checked
+against both arms; a list is checked the same way when it can be: the
+struct literal sets the field to a list literal whose every element is
+made by name, and all those kernels have one signature (slots, element
+types, written or not, parameter words). Then any element stands for the
+call's kernel and the call is checked once, against the first. A list of
+kernels with different signatures is left as it was (the index decides,
+and the checker does not know it): XO1525, or let through when the index
+is a parameter or a local.
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

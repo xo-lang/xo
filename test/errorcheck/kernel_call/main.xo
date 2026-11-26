@@ -23,6 +23,8 @@ struct Ks {
   fill: Int
   scan: Int
   list: List[Int]
+  /// kernels of one signature (fill, and the macro's one and two)
+  same: List[Int]
   other: Int
   gap: Int
   one: Int
@@ -36,6 +38,7 @@ fn make() -> Ks {
     fill: mk(K, "fill"),
     scan: mk(K, "scan"),
     list: [mk(K, "fill"), mk(K, "scan")],
+    same: [mk(K, "fill"), mk(K, "one"), mk(K, "two")],
     gap: mk(K, "gap"),
     one: mk(K, "one"),
     other: mk(K, "nope"), // ERROR XO1522 "no kernel .nope. in .k.metal."
@@ -63,6 +66,10 @@ fn good(m: Ks, a: Int, b: Int, out: Int, pool: List[Int]) -> Int {
   let ks = [m.fill]
   t += run_plain(ks[0], [out], 4)
   t += run_plain(m.list[a], [out], 4)
+  // a list whose kernels all have one signature is checked at a computed
+  // index too; one of different signatures is not (a wrapper's index)
+  t += run_plain(m.same[a + 1], [out], 4)
+  t += run_plain(m.same[a], [out], 4)
   t
 }
 
@@ -71,6 +78,9 @@ fn bad(m: Ks, a: Int, b: Int, out: Int, pool: List[Int]) -> Int {
   t += run(m.add, [a, b, out], 4, [8]) // ERROR XO1524 "kernel .add2. reads 2 parameter word.s., and this call passes 1"
   t += run_plain(m.fill, [a, out], 4) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 2 buffer"
   t += run(m.list[SCAN], [a, b, out], 4, [1]) // ERROR XO1523 "kernel .scan. binds buffer slots 0 to 1"
+  t += run_plain(m.same[a + 1], [a, out], 4) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 2 buffer"
+  t += run_plain(m.same[b], [a, out], 4) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 2 buffer"
+  t += run_plain(m.list[a + 1], [out], 4) // ERROR XO1525 "the kernel of this call is not known to the checker"
   t += run(m.add, pool + [a, b, out, out], 4, [8, 9]) // ERROR XO1523 "passes at least 4"
   t += run_plain(if a > b { m.fill } else { m.add }, [out], 4) // ERROR XO1523 "kernel .add2. binds buffer slots 0 to 2, and this call passes 1 buffer"
   t += run_plain(m.gap, [a, out], 4) // ERROR XO1523 "kernel .gap. binds buffer slots 0 to 2, and this call passes 2 buffer"
