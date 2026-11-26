@@ -95,4 +95,4 @@ model (q35lm.xo).
   the least often picked. `XO_Q35_MARGIN=1`: each pick's margin.
 - `XO_Q35_FUSE=0`: the step a kernel a product (the fused kernels' check).
 
-Measurements: `bench/results/qwen35-moe-2026-11-26.md`.
+Measurements: `bench/results/qwen35-moe-2026-11-25.md`.

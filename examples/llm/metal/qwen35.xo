@@ -954,7 +954,7 @@ fn (var m: Q35) landed() -> Bool {
 }
 
 // Soft picks' settings from the environment (task #935; the 397B from a
-// 44 GB pool, bench/results/qwen35-moe-2026-11-26.md). XO_Q35_MISS: what
+// 44 GB pool, bench/results/qwen35-moe-2026-11-25.md). XO_Q35_MISS: what
 // a pick the pool lacks becomes: skipraw (the default: skipped, the
 // others' weights as they were), skip (the others' scaled to sum to 1),
 // next (the next best expert the pool holds, qwen.xo's rule).

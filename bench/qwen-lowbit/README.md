@@ -19,3 +19,8 @@ directories outside the repository.
   the MLX model's own values.
 - `gguf_index.py GGUF_DIR`: writes `xo-experts.json`, where each layer's expert
   tensors lie in the GGUF's files, which `XO_QWEN_GGUF=GGUF_DIR` reads.
+- `guard.sh` (`guard_run TAG OUT SECONDS CMD...`): one model run at a time under a
+  memory watchdog (free memory, swap growth, seconds), whose process id is the
+  model's own and whose stop is TERM then KILL; every run script of these
+  results sources it (task #952, knowledgebase/gotchas/watchdog-kills-time-not-model.md).
+  `guard_test.sh` checks it with a stand-in model.

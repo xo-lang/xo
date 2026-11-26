@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [watchdog-kills-time-not-model.md](watchdog-kills-time-not-model.md): Observed 2026-11-25: a run script's watchdog killed /usr/bin/time's id, not the model's, so stopped Qwen3-235B runs went on and six piled up until the Mac's kernel panicked; and TERM alone does not stop an Xo program in a GPU run (bench/qwen-lowbit/guard.sh, task #952)
 - [claude-peer-socket-format.md](claude-peer-socket-format.md): Anticipated: xw posts job notices to Claude Code's session sockets in Claude Code's internal format (2.1.331, peerProtocol 1); an update can change it, so a failed post falls back to claude -p and a silent change needs a recapture
 - [fn-addr-export-needs-built-importer.md](fn-addr-export-needs-built-importer.md): Observed 2026-11-22: rt.fn_addr of a cabi_proc export failed to link in signal_notify (cabi_proc unbuilt there); a marker importing proc.xo was an XO0604 cycle; marker plus third module
 - [heavy-memory-stop-exit-137.md](heavy-memory-stop-exit-137.md): Observed 2026-11-20: tier 918's memory-stopped Mac steps exited 137 (KILL after the TERM grace), and tier.sh's rerun, which looked for 143 only, never ran
