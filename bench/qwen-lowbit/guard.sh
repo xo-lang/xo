@@ -110,3 +110,88 @@ guard_run() {
     exit 1
   fi
 }
+
+# A server run (task #954):
+#
+#   guard_serve TAG LOG SECONDS URL CLIENT -- CMD ARG...
+#
+# CMD (the server's binary, or env ... BINARY ARGS: exec only, as above)
+# is started with its output in LOG; when it answers (GUARD_UP, a
+# command, by default `curl -sf -m 2 URL/v1/models`; tried for
+# GUARD_UP_SECONDS, 120) CLIENT (a string for sh -c, the requests) runs
+# beside it under the same watchdog. When CLIENT ends, the server's
+# footprint is asked of URL/stats (peak_footprint_mb) and the server is
+# stopped: TERM, then KILL 3 s later, as a model's run is (a server in a
+# request went on through TERM too), and none may be alive after. A
+# watchdog stop ends CLIENT and the server the same way and then the
+# script (exit 1); so does a server that never answers or ends early.
+# Prints: TAG (lowest free N GB, swap growth N MB[, peak footprint N GiB][, STOPPED: why]).
+# The status of CLIENT is in guard_client_rc.
+
+# Stops the process $1: TERM, then KILL when it is still there 3 s later.
+guard_stop() {
+  kill -TERM "$1" 2>/dev/null
+  g_w=0
+  while kill -0 "$1" 2>/dev/null && [ $g_w -lt 3 ]; do
+    perl -e 'select(undef,undef,undef,1)'
+    g_w=$((g_w + 1))
+  done
+  kill -KILL "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+}
+
+guard_serve() {
+  g_tag=$1; g_out=$2; g_secs=$3; g_url=$4; g_client=$5; shift 5
+  [ "$1" = "--" ] && shift
+  if [ "$(guard_alive)" != 0 ]; then
+    echo "GUARD: a model process is alive before $g_tag: not starting, the script ends"
+    exit 1
+  fi
+  g_s0=$(guard_swap_mb)
+  perl -e 'exec @ARGV or die "exec: $!"' "$@" > "$g_out" 2>&1 &
+  g_pid=$!
+  g_cpid=""
+  trap 'kill -KILL $g_pid $g_cpid 2>/dev/null' EXIT
+  g_low=999; g_smax=0; g_why=""; g_t=0; g_up=0; g_fp=""
+  guard_client_rc=1
+  while [ -z "$g_why" ]; do
+    if ! kill -0 $g_pid 2>/dev/null; then g_why="the server ended by itself"; break; fi
+    if [ $g_up = 0 ]; then
+      if sh -c "${GUARD_UP:-curl -sf -m 2 $g_url/v1/models}" > /dev/null 2>&1; then
+        g_up=1
+        sh -c "$g_client" &
+        g_cpid=$!
+      elif [ "$g_t" -gt "${GUARD_UP_SECONDS:-120}" ]; then
+        g_why="the server did not answer in ${GUARD_UP_SECONDS:-120} s"
+      fi
+    elif ! kill -0 $g_cpid 2>/dev/null; then
+      wait $g_cpid 2>/dev/null
+      guard_client_rc=$?
+      break
+    fi
+    perl -e 'select(undef,undef,undef,2)'
+    g_t=$((g_t + 2))
+    g_f=$(guard_free_gb)
+    g_g=$(( $(guard_swap_mb) - g_s0 ))
+    [ "$g_g" -gt "$g_smax" ] && g_smax=$g_g
+    [ -n "$g_f" ] && [ "$g_f" -lt "$g_low" ] && g_low=$g_f
+    if [ -n "$g_f" ] && [ "$g_f" -lt "${GUARD_MIN_FREE_GB:-15}" ]; then g_why="free memory $g_f GB, under ${GUARD_MIN_FREE_GB:-15}"; fi
+    if [ "$g_g" -gt "${GUARD_MAX_SWAP_MB:-1024}" ]; then g_why="swap grew by $g_g MB"; fi
+    if [ "$g_t" -gt "$g_secs" ]; then g_why="ran over $g_secs s"; fi
+  done
+  if [ -z "$g_why" ]; then
+    g_fp=$(curl -s -m 5 "$g_url/stats" 2>/dev/null | sed -n 's/.*"peak_footprint_mb":\([0-9][0-9]*\).*/\1/p' | awk '{printf "%.1f", $1/1024}')
+  fi
+  [ -n "$g_cpid" ] && kill -0 $g_cpid 2>/dev/null && guard_stop $g_cpid
+  guard_stop $g_pid
+  trap - EXIT
+  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB${g_fp:+, peak footprint $g_fp GiB}${g_why:+, STOPPED: $g_why})"
+  if ! guard_gone 10; then
+    echo "GUARD: the server was stopped but a model process is STILL ALIVE; the script ends (find it with: ps -axo pid,rss,comm)"
+    exit 1
+  fi
+  if [ -n "$g_why" ]; then
+    echo "GUARD: the server run was stopped and its process is gone; the script ends"
+    exit 1
+  fi
+}

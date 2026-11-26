@@ -26,3 +26,8 @@ directories outside the repository.
   `guard_test.sh` checks it with a stand-in model.
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).
+- `guard_serve TAG LOG SECONDS URL CLIENT -- CMD...` (guard.sh, task #954): a
+  server run under the same watchdog: the server is started, the client
+  (a command line) runs once it answers, the server's footprint is asked
+  of /stats, and server and client are stopped with TERM then KILL; none
+  may be alive after. Required for every server run of a model.

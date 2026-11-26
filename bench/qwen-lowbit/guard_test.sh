@@ -108,6 +108,45 @@ if [ "$rc" = 1 ] && [ "$(count)" = 0 ] && grep -q 'STOPPED: ran over 3 s' "$T/lo
 else
   echo "FAIL a run over its seconds: status $rc, $(count) alive"; sed 's/^/     /' "$T/log6.txt"; fail=1
 fi
+# 6. a server (task #954): one that goes on through TERM is stopped when its client ends, and none is alive
+DEAF='trap "" TERM; i=0; while [ $i -lt 6000000 ]; do i=$((i+1)); done'
+(
+  . "$here/guard.sh"
+  GUARD_NAMES='q00[02]mg' GUARD_UP=true guard_serve served "$T/out8.txt" 60 http://127.0.0.1:1 "\"$T/q000mg\" 3" -- "$T/q002mg" -c "$DEAF"
+  echo "client status $guard_client_rc"
+) > "$T/log8.txt" 2>&1
+rc=$?
+n=$(ps -axo comm | grep -c "^$T/q00[02]mg\$")
+if [ "$rc" = 0 ] && [ "$n" = 0 ] && grep -q '^served (lowest free' "$T/log8.txt" && grep -q 'client status 0' "$T/log8.txt" && ! grep -q STOPPED "$T/log8.txt"; then
+  echo "ok   a server that goes on through TERM: stopped with KILL after its client ended, none alive"
+else
+  echo "FAIL a server that goes on through TERM: status $rc, $n alive"; sed 's/^/     /' "$T/log8.txt"; fail=1
+fi
+# 7. the watchdog stops a server and its client, and the script ends
+(
+  . "$here/guard.sh"
+  GUARD_NAMES='q00[02]mg' GUARD_UP=true GUARD_MIN_FREE_GB=100000 guard_serve tripped "$T/out9.txt" 60 http://127.0.0.1:1 "\"$T/q000mg\" 30" -- "$T/q002mg" -c "$DEAF"
+) > "$T/log9.txt" 2>&1
+rc=$?
+perl -e 'select(undef,undef,undef,5)'
+n=$(ps -axo comm | grep -c "^$T/q00[02]mg\$")
+if [ "$rc" = 1 ] && [ "$n" = 0 ] && grep -q 'STOPPED: free memory' "$T/log9.txt" && grep -q 'its process is gone' "$T/log9.txt"; then
+  echo "ok   a server run the watchdog stops: server and client gone 5 s later, status 1"
+else
+  echo "FAIL a server run the watchdog stops: status $rc, $n alive 5 s later"; sed 's/^/     /' "$T/log9.txt"; fail=1
+fi
+# 8. a server that never answers is stopped
+(
+  . "$here/guard.sh"
+  GUARD_NAMES='q00[02]mg' GUARD_UP=false GUARD_UP_SECONDS=3 guard_serve silent "$T/out10.txt" 60 http://127.0.0.1:1 "true" -- "$T/q002mg" -c "$DEAF"
+) > "$T/log10.txt" 2>&1
+rc=$?
+n=$(ps -axo comm | grep -c "^$T/q00[02]mg\$")
+if [ "$rc" = 1 ] && [ "$n" = 0 ] && grep -q 'STOPPED: the server did not answer' "$T/log10.txt"; then
+  echo "ok   a server that never answers is stopped, status 1"
+else
+  echo "FAIL a server that never answers: status $rc, $n alive"; sed 's/^/     /' "$T/log10.txt"; fail=1
+fi
 # the leftover ends by itself (30 s from its start)
 i=0
 while [ "$(count)" != 0 ] && [ $i -lt 40 ]; do perl -e 'select(undef,undef,undef,1)'; i=$((i + 1)); done
