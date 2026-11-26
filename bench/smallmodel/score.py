@@ -10,7 +10,8 @@
 #   doc   as qa; the prompt holds the document
 #   tool  the answer holds a JSON object with "tool" equal to the task's tool and, for each of the task's "args",
 #         a value that matches the given regular expression
-# Prints a line a kind and the total; with --detail a line a task. Model code is untrusted: never run this
+# Prints a line a kind and the total; with --detail a line a task; with --lenient the qa and doc answers also
+# pass with a unit or thousands separators (see loose), a second column that is never the headline. Model code is untrusted: never run this
 # outside the sandbox profile below. python3 -I score.py ...
 import json, os, re, subprocess, sys, tempfile
 
@@ -42,9 +43,22 @@ def final(text):
     s = s.strip().splitlines()[0] if s.strip() else ""
     return s.strip().strip("`'\"*").rstrip(".").strip().lower()
 
+# --lenient ("value correct", a second column beside the strict rule, never the headline): the strict form, or
+# the same after removing thousands separators (a comma between digits) and one trailing unit: a degree sign
+# or one word after the value ("205 minutes", "720°", "1,679,616"). Nothing else is removed.
+LENIENT = False
+
+def loose(got):
+    s = re.sub(r"(?<=\d),(?=\d{3}(\D|$))", "", got)
+    s = re.sub(r"\s*°$", "", s)
+    m = re.fullmatch(r"(\S+)\s+[a-z]+", s)
+    return m.group(1) if m else s
+
 def qa_ok(task, text):
     got = final(text)
-    return any(got == a.lower() for a in task["answers"])
+    if any(got == a.lower() for a in task["answers"]):
+        return True
+    return LENIENT and any(loose(got) == a.lower() for a in task["answers"])
 
 def tool_ok(task, text):
     for m in re.finditer(r"\{", text):
@@ -65,7 +79,9 @@ def tool_ok(task, text):
     return False
 
 def main():
+    global LENIENT
     detail = "--detail" in sys.argv
+    LENIENT = "--lenient" in sys.argv
     paths = [p for p in sys.argv[1:] if not p.startswith("--")]
     tasks = [json.loads(l) for l in open(paths[0]) if l.strip()]
     resp = {}
@@ -90,7 +106,7 @@ def main():
     tot_n = sum(n for n, _ in by.values()); tot_k = sum(k for _, k in by.values())
     for kind in sorted(by):
         print("%-5s %d of %d" % (kind, by[kind][1], by[kind][0]))
-    print("total %d of %d" % (tot_k, tot_n))
+    print("total %d of %d%s" % (tot_k, tot_n, " (value correct: --lenient)" if LENIENT else ""))
     # (a reply cut at the limit scores by its text like any other, 0 without an answer, and is counted here)
     print("cost: %d completion tokens, %d characters of thinking, %d seconds; %d replies cut at the token limit" % (toks, think, secs, cut))
 

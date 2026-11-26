@@ -27,5 +27,12 @@ models are run under the rule above. The tasks are as committed at 00f976f8fa. `
 [--detail]` prints the passes a kind. The code tasks' tests were checked against a reference solution, the
 answers of the others by hand or by the script that made them.
 
+`--lenient` adds a second column, "value correct": a qa or doc answer also passes with thousands separators or
+one trailing unit word or degree sign ("205 minutes", "720°", "1,679,616"). It was added on 2026-11-26 after the
+first model's score showed all five of its qa failures to be the right value with a unit, and before any reply
+of the second model was read; the strict rule stays the headline and both columns are given for every model.
+Checked under both rules: reference answers 47 of 47, wrong answers 0 of 47, a wrong value with the right unit
+still fails.
+
 What it is not: a benchmark to quote. 47 tasks tell two models apart only when they differ by several tasks;
 the published tables it is meant to check are in bench/results/model-survey-2026-11-26.md, marked unverified.
