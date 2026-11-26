@@ -155,6 +155,11 @@ pub struct Checker {
   /// The kernel a struct field holds, by "struct object\nfield", and a
   /// kernel list's element by "struct object\nfield\nindex".
   kernel_fields: Map[Str, Str] = {}
+  /// What a function asks of the kernel it is passed (a wrapper), by
+  /// its object, and the calls that pass a known kernel to a function,
+  /// checked against those once every body has been read.
+  kernel_wraps: Map[Int, KernelWrap] = {}
+  kernel_pending: List[KernelPend] = []
   mv_frames: List[MvFrame] = []
   /// A directory of the run that could not be listed for a reason other
   /// than not existing or not being readable (an I/O error, such as no

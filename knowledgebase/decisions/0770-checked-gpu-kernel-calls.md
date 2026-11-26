@@ -178,6 +178,32 @@ at the call, naming `kernels/glm5.metal` and its slots. The tags are
 not in this change: xo-ai owns examples/llm/metal and adds them (the
 patch is notes p976-tags.patch).
 
+## Stage 1, second change (2026-11-26, task #976)
+
+- **Locals.** A local bound once by `let` to a kernel field, a kernel
+  list element, an `if` between two, or a `@kernel_new` call with a
+  literal name is followed (the checker keeps every local's value
+  expression). A kernel made by name outside a struct literal is looked
+  up in the one source of the module that declares the name; a name two
+  sources declare is not followed there. A `var` is not followed.
+- **Wrappers.** When a `@kernel_call` call's kernel is the calling
+  function's own parameter, the checker records what that inner call
+  passes (the counts of its literal lists, or which of the wrapper's
+  parameters it hands on). Every call that passes a known kernel to a
+  function is remembered, and once all bodies are read each is checked
+  against the wrapper's record, with XO1523 and XO1524 at the wrapper's
+  call. One level: a wrapper of a wrapper is not followed. The first
+  inner call in a wrapper is the one recorded.
+- **`// xo:params N`** above a kernel declares its parameter word
+  count, for a kernel that indexes its parameter buffer by a computed
+  value (xo-ai's g5xmlpq reads a class table at `p[16 + cl * 4]`).
+- Run over examples/llm/metal (scratch tags as before): no finding.
+  Seen there and still outside the check: 93 calls go to the C entry
+  `mg.xg_add` directly instead of through `run` (gemma.xo 29, llama.xo
+  4, moe.xo 40, qwen.xo 13, qwen35.xo 7), and a `use c` function cannot
+  carry `@kernel_call`. They are checked once they go through a tagged
+  function.
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

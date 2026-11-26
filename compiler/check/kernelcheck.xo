@@ -194,6 +194,25 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
       }
       a + b
     }
+    Ident(id) => {
+      // a local bound once by `let`: the kernels of its value
+      let v = c.lookup_local(id.name)
+      if v < 0 || c.objs[v].local != "let" || c.objs[v].let_value.is_empty() {
+        return []
+      }
+      let val = c.objs[v].let_value[0]
+      if let Some(name) = c.kernel_made(val) {
+        return match c.kernel_anywhere(name) {
+          Some(k) => [k]
+          None => []
+        }
+      }
+      match kernel_bare(val) {
+        // a local named by itself would not end
+        Ident(_) => []
+        _ => c.kernels_of(val)
+      }
+    }
     other => {
       match c.kernel_of(other) {
         Some(k) => [k]
@@ -201,6 +220,29 @@ fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
       }
     }
   }
+}
+
+/// A kernel made by name outside a struct literal (a local): the one
+/// kernel source of this module that declares it. None when no source
+/// or more than one does (the same name in two files may differ).
+fn (c: Checker) kernel_anywhere(name: Str) -> KernelRef? {
+  let pre = "${c.cur_mod}\n"
+  var found: List[Str] = []
+  for (key, kf) in c.kernel_srcs.entries() {
+    if !key.starts_with(pre) {
+      continue
+    }
+    for g in kf.sigs {
+      if g.name == name {
+        found.push(key)
+        break
+      }
+    }
+  }
+  if found.len() != 1 {
+    return None
+  }
+  Some(KernelRef{name: name, sources: found})
 }
 
 /// The value of a block that is one expression (or of an `else if`).
@@ -323,6 +365,7 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
   }
   let ks = c.kernels_of(ke)
   if ks.is_empty() {
+    c.kernel_wrap_note(fd, args, names, ke)
     c.kernel_unknown(ke)
     return
   }
@@ -405,4 +448,197 @@ fn (var c: Checker) kernel_unknown(ke: Expr) {
   let d = c.error("XO1525", parser.expr_span(ke), "the kernel of this call is not known to the checker, so its buffers and parameters cannot be checked")
   c.note(d, "pass a field (or a list field's element at a constant index) that a struct literal sets with a `@kernel_new` call and a literal name, in a struct documented `@kernel_source` (decision 0770)")
   c.note(d, "a function that runs a kernel named at run time is documented `@kernel_unchecked`")
+}
+
+/// What a wrapper asks of the kernel passed as its parameter kparam:
+/// the buffer and parameter word counts of the lists it builds for the
+/// inner call (n and whether it is exact; has_ false when the inner call
+/// has no such list), or the wrapper's own parameter it passes through
+/// as that list (bufs_param, words_param).
+struct KernelWrap {
+  kparam: Str
+  has_bufs: Bool = false
+  bufs: Int = 0
+  bufs_exact: Bool = false
+  bufs_param: Str = ""
+  has_words: Bool = false
+  words: Int = 0
+  words_exact: Bool = false
+  words_param: Str = ""
+}
+
+/// A call that passes known kernels as argument param of function
+/// callee, with the counts of its other list arguments by parameter
+/// name ("name\nN\nexact").
+struct KernelPend {
+  callee: Int
+  param: Str
+  refs: List[KernelRef]
+  file: Int
+  span: Span
+  counts: List[Str]
+}
+
+/// The name of e when it is a parameter of the function being checked.
+fn (c: Checker) kernel_own_param(e: Expr) -> Str? {
+  if c.ctx < 0 {
+    return None
+  }
+  let fo = c.ctxs[c.ctx].fn_obj
+  if fo < 0 || c.objs[fo].fn_decl.is_empty() {
+    return None
+  }
+  match kernel_bare(e) {
+    Ident(id) => {
+      for p in c.objs[fo].fn_decl[0].params {
+        if p.name.name == id.name {
+          return Some(text(id.name))
+        }
+      }
+      None
+    }
+    _ => None
+  }
+}
+
+/// In a `@kernel_call` call whose kernel is the calling function's own
+/// parameter: the calling function is a wrapper, and what this inner
+/// call passes is what it asks of that parameter. The first such call
+/// in a function is the one recorded.
+fn (var c: Checker) kernel_wrap_note(fd: parser.FnDecl, args: List[parser.Arg], names: List[Str], ke: Expr) {
+  let kp = match c.kernel_own_param(ke) {
+    Some(n) => n
+    None => return
+  }
+  let fo = c.ctxs[c.ctx].fn_obj
+  if c.kernel_wraps.contains(fo) {
+    return
+  }
+  var w = KernelWrap{kparam: kp}
+  if let Some(be) = kernel_arg(fd, args, names[1]) {
+    w.has_bufs = true
+    match c.kernel_own_param(be) {
+      Some(n) => w.bufs_param = n
+      None => {
+        let (n, exact) = kernel_count(be)
+        w.bufs = n
+        w.bufs_exact = exact
+      }
+    }
+  }
+  if names.len() > 2 {
+    if let Some(pe) = kernel_arg(fd, args, names[2]) {
+      w.has_words = true
+      match c.kernel_own_param(pe) {
+        Some(n) => w.words_param = n
+        None => {
+          let (n, exact) = kernel_count(pe)
+          w.words = n
+          w.words_exact = exact
+        }
+      }
+    }
+  }
+  c.kernel_wraps[fo] = w
+}
+
+/// After any call is checked, in a program that has kernel fields: an
+/// argument that is a known kernel is remembered with the callee and
+/// the counts of the call's list arguments, for kernel_finish.
+fn (var c: Checker) kernel_passed(fo: Int, call: Expr) {
+  if c.kernel_fields.is_empty() || fo < 0 || c.objs[fo].fn_decl.is_empty() {
+    return
+  }
+  let fd = c.objs[fo].fn_decl[0]
+  if doc_has(fd.doc, "@kernel_call:") {
+    return
+  }
+  let (_span, _fun, args) = call_parts(call)
+  for p in fd.params {
+    if p.is_self {
+      continue
+    }
+    let name = text(p.name.name)
+    let ae = match kernel_arg(fd, args, name) {
+      Some(e) => e
+      None => continue
+    }
+    let refs = c.kernels_of(ae)
+    if refs.is_empty() {
+      continue
+    }
+    var counts: List[Str] = []
+    for q in fd.params {
+      if q.is_self {
+        continue
+      }
+      let qn = text(q.name.name)
+      if let Some(qe) = kernel_arg(fd, args, qn) {
+        let (n, exact) = kernel_count(qe)
+        if n > 0 || exact {
+          counts.push("${qn}\n${n}\n${exact}")
+        }
+      }
+    }
+    c.kernel_pending.push(KernelPend{callee: fo, param: name, refs: refs, file: c.cur_file, span: parser.expr_span(ae), counts: counts})
+  }
+}
+
+/// Once every body is read: each call that passed a known kernel to a
+/// wrapper is checked against what the wrapper's inner call passes.
+fn (var c: Checker) kernel_finish() {
+  let pend = c.kernel_pending
+  c.kernel_pending = []
+  for p in pend {
+    let w = match c.kernel_wraps.get(p.callee) {
+      Some(x) => x
+      None => continue
+    }
+    if w.kparam != p.param {
+      continue
+    }
+    let wname = text(c.objs[p.callee].name)
+    for k in p.refs {
+      let (sig, file) = match c.kernel_sig(k.name, k.sources) {
+        Some(x) => x
+        None => continue
+      }
+      var want = 0
+      for b in sig.bufs {
+        if b.index + 1 > want {
+          want = b.index + 1
+        }
+      }
+      if w.has_bufs {
+        let (n, exact) = kernel_pend_count(p, w.bufs_param, w.bufs, w.bufs_exact)
+        if (exact && n != want) || (!exact && n > want) {
+          let d = c.error_at(p.file, "XO1523", p.span, "kernel `${k.name}` binds buffer slots 0 to ${want - 1}, and `${wname}` runs it with ${if exact { "" } else { "at least " }}${n} buffer(s)")
+          c.note_at(d, c.files[p.file].path, p.span, "`${file}` declares it; `${wname}` passes its own parameter `${w.kparam}` as the kernel of a kernel call (decision 0770)")
+        }
+      }
+      if w.has_words && sig.params > 0 {
+        let (n, exact) = kernel_pend_count(p, w.words_param, w.words, w.words_exact)
+        if exact && n < sig.params {
+          let d = c.error_at(p.file, "XO1524", p.span, "kernel `${k.name}` reads ${sig.params} parameter word(s), and `${wname}` runs it with ${n}")
+          c.note_at(d, c.files[p.file].path, p.span, "`${file}` declares it; `${wname}` passes its own parameter `${w.kparam}` as the kernel of a kernel call (decision 0770)")
+        }
+      }
+    }
+  }
+}
+
+/// A wrapper's count for a list: its own (n, exact) when it builds the
+/// list, or what the pending call passed for the parameter it hands on
+/// ((0, false) when that was not counted).
+fn kernel_pend_count(p: KernelPend, param: Str, n: Int, exact: Bool) -> (Int, Bool) {
+  if param.is_empty() {
+    return (n, exact)
+  }
+  for c in p.counts {
+    let f = c.split("\n")
+    if f.len() == 3 && f[0] == param {
+      return (Int.parse(f[1]) ?? 0, f[2] == "true")
+    }
+  }
+  (0, false)
 }

@@ -65,3 +65,11 @@ test "kernelsig: a macro that defines a kernel gives one for each name it is giv
   expect(buf_text(all[0])) == "0:a:half:w 1:c:float:w"
   expect(all[1].params) == 3
 }
+
+test "kernelsig: a declared parameter word count stands for the one the body shows" {
+  let src = "// a class table at p[16 + cl * 4]\n// xo:params 38\n// (the table is 22 words)\nkernel void tab(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  uint cl = p[14]; o[g] = float(p[16 + cl * 4]);\n}\n// xo:params 3\nuint helper(uint a) { return a; }\nkernel void far(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  o[g] = float(p[1]);\n}\n// xo:params 6\ntemplate <int T0>\nkernel void t_n(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  o[g] = float(p[g]);\n}\ntemplate [[host_name(\"t2\")]] kernel void t_n<2>(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]);\n"
+  expect(sig_of(src, "tab").params) == 38
+  // a declaration that is not directly above the kernel is not its
+  expect(sig_of(src, "far").params) == 2
+  expect(sig_of(src, "t2").params) == 6
+}

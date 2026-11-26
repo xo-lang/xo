@@ -2427,12 +2427,25 @@ or by the std module's per-backend implementation file.
     nothing). A list is counted when it is a list literal or a `+` of
     counted lists; a piece of unknown length makes the count a lower
     bound. A kernel whose source indexes its parameter buffer by a
-    variable has no word count and is not checked on that point.
+    variable has no word count and is not checked on that point, unless
+    the source declares it: a comment line `// xo:params N` among the
+    comment lines directly above the kernel (above its `template` line)
+    is its word count.
+    The kernel argument may also be a local bound once by `let` to any
+    of those forms or to a `@kernel_new` call with a literal name (the
+    one kernel source of the module that declares the name); a `var` is
+    not followed.
+  - A function that passes its own parameter as the kernel of a
+    `@kernel_call` call is a *wrapper*: each call of it that passes a
+    known kernel is checked against the lists the wrapper's inner call
+    passes (its own literals, or the wrapper's parameters it hands on,
+    counted at the wrapper's call), with the same two codes at the
+    wrapper's call.
   - `@kernel_unchecked` on a function: a call in it whose kernel the
     checker cannot follow is let through. Elsewhere such a call is
     `XO1525`, except when the kernel argument is a local or a parameter
-    of the calling function, or a local list or a list indexed by one
-    (a wrapper; a later stage follows these).
+    of the calling function, or a local list or a list indexed by one:
+    those the checker does not follow are let through without a check.
   A kernel is read from Metal Shading Language source: `kernel void
   NAME(...)`, an explicit template instantiation with a `host_name`,
   and a function-like macro whose first parameter names the kernel it

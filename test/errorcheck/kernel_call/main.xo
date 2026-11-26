@@ -78,9 +78,41 @@ fn bad(m: Ks, a: Int, b: Int, out: Int, pool: List[Int]) -> Int {
   t
 }
 
-// a wrapper's kernel parameter is not followed yet, and says nothing
+// a wrapper: its kernel parameter is checked where the wrapper is called
 fn wrap(k: Int, out: Int) -> Int {
   run_plain(k, [out], 4)
+}
+
+// a wrapper that hands its own lists on
+fn wrap2(k: Int, bufs: List[Int], ps: List[Int]) -> Int {
+  run(k, bufs, 4, ps)
+}
+
+// a kernel held in a local: a field, an if between two, or made by name
+fn held(m: Ks, a: Int, b: Int, out: Int) -> Int {
+  let k = m.fill
+  var t = run_plain(k, [out], 4)
+  t += run_plain(k, [a, out], 4) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 2 buffer"
+  let kk = if a > b { m.fill } else { m.add }
+  t += run(kk, [a, b, out], 4, [8, 9]) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 3 buffer"
+  let made = mk(K, "add2")
+  t += run(made, [a, b, out], 4, [8, 9])
+  t += run(made, [a, b, out], 4, []) // ERROR XO1524 "kernel .add2. reads 2 parameter word.s., and this call passes 0"
+  // a var may be set again, so it is not followed
+  var later = m.fill
+  later = m.add
+  t += run_plain(later, [a, b, out], 4)
+  t
+}
+
+fn through(m: Ks, a: Int, b: Int, out: Int) -> Int {
+  var t = wrap(m.fill, out)
+  t += wrap(m.one, out)
+  t += wrap(m.add, out) // ERROR XO1523 "kernel .add2. binds buffer slots 0 to 2, and .wrap. runs it with 1 buffer"
+  t += wrap2(m.add, [a, b, out], [8, 9])
+  t += wrap2(m.add, [a, out], [8, 9]) // ERROR XO1523 "and .wrap2. runs it with 2 buffer"
+  t += wrap2(m.add, [a, b, out], [8]) // ERROR XO1524 "kernel .add2. reads 2 parameter word.s., and .wrap2. runs it with 1"
+  t
 }
 
 /// @kernel_unchecked
@@ -94,5 +126,5 @@ fn timing(names: List[Str], out: Int) -> Int {
 
 fn main(os: Os) {
   let m = make()
-  os.stdio.println("${good(m, 1, 2, 3, [4]) + bad(m, 1, 2, 3, [4]) + wrap(m.fill, 3) + timing(["fill"], 3)}")
+  os.stdio.println("${good(m, 1, 2, 3, [4]) + bad(m, 1, 2, 3, [4]) + wrap(m.fill, 3) + through(m, 1, 2, 3) + held(m, 1, 2, 3) + timing(["fill"], 3)}")
 }
