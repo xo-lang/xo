@@ -35,8 +35,8 @@ directories outside the repository.
   model's own and whose stop is TERM then KILL; every run script of these
   results sources it (task #952, knowledgebase/gotchas/watchdog-kills-time-not-model.md).
   `guard_test.sh` checks it with a stand-in model. A row also carries the run's highest 1 minute load, and
-  `TIMING VOID` when its speed is not the engine's: peak rss under 95% of the footprint, a load over 4, or
-  other heavy jobs beside it (knowledgebase/gotchas/gpu-weights-not-resident.md).
+  `TIMING VOID` when its speed is not the engine's: peak rss under 95% of the footprint, other processes over
+  200% of a CPU, or other heavy jobs beside it (knowledgebase/gotchas/gpu-weights-not-resident.md).
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).
 - `guard_serve TAG LOG SECONDS URL CLIENT -- CMD...` (guard.sh, task #954): a

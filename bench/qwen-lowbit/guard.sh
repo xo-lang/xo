@@ -25,7 +25,7 @@
 # GUARD_NAMES: an extended regex of the model binaries' base names
 # (default: qNNNmg, gNNNmg, qserve35).
 # Prints one line: TAG (lowest free N GB, swap growth N MB, peak rss N
-# GiB[, peak footprint N GiB], load N[, TIMING VOID: ...][, STOPPED: why]). rss
+# GiB[, peak footprint N GiB], load N, others N% CPU[, TIMING VOID: ...][, STOPPED: why]). rss
 # is not a Metal program's footprint (its GPU buffers count in rss only
 # while they are resident): the footprint is the model's own `peak
 # footprint N MB` line, which examples/llm/metal's runs print at their
@@ -75,7 +75,7 @@ guard_run() {
   perl -e 'exec @ARGV or die "exec: $!"' "$@" > "$g_out" 2>&1 &
   g_pid=$!
   trap 'kill -KILL $g_pid 2>/dev/null' EXIT
-  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0
+  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0
   g_j0=$(guard_jobs)
   while kill -0 $g_pid 2>/dev/null; do
     perl -e 'select(undef,undef,undef,2)'
@@ -87,6 +87,8 @@ guard_run() {
     [ -n "$g_f" ] && [ "$g_f" -lt "$g_low" ] && g_low=$g_f
     g_l=$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2 * 100}')
     [ -n "$g_l" ] && [ "$g_l" -gt "$g_load" ] && g_load=$g_l
+    g_c=$(ps -axo pid=,ppid=,pcpu= 2>/dev/null | awk -v me="$g_pid" -v sh="$$" '$1 != me && $1 != sh && $2 != sh && $1 != 0 {c += $3} END{printf "%d", c}')
+    [ -n "$g_c" ] && [ "$g_c" -gt "$g_cpu" ] && g_cpu=$g_c
     if [ -n "$g_f" ] && [ "$g_f" -lt "${GUARD_MIN_FREE_GB:-15}" ]; then g_why="free memory $g_f GB, under ${GUARD_MIN_FREE_GB:-15}"; fi
     if [ "$g_g" -gt "${GUARD_MAX_SWAP_MB:-1024}" ]; then g_why="swap grew by $g_g MB"; fi
     g_t=$((g_t + 2))
@@ -118,18 +120,20 @@ guard_run() {
   fi
   # (and a run beside other work is no timing either: with the CPU busy the host side between a token's GPU runs
   # slows, the GPU clocks down between them, and the same kernels took 1,020 to 1,500 us a run where 620 were
-  # measured quiet. GUARD_MAX_LOAD: the 1 minute load average over which a row is void, 4; GUARD_JOBS: a
-  # command that prints how many other heavy jobs run on the machine, asked before and after the run)
+  # measured quiet. The test is the CPU of every OTHER process, summed (ps; not the run, this script or its
+  # children, nor the kernel's own row): over GUARD_MAX_OTHER_CPU percent, 200, at any sample the row is void.
+  # The load average is printed but is no test: a run's own disk threads lift it. GUARD_JOBS: a command that
+  # prints how many other heavy jobs run on the machine, asked before and after the run.)
   g_j1=$(guard_jobs)
   g_lmax=$(awk -v l="$g_load" 'BEGIN{printf "%.1f", l / 100}')
   if [ -z "$g_why" ]; then
-    if [ "$g_load" -gt "$(awk -v m="${GUARD_MAX_LOAD:-4}" 'BEGIN{printf "%d", m * 100}')" ]; then
-      g_void="$g_void, TIMING VOID: load $g_lmax"
+    if [ "$g_cpu" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; then
+      g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU"
     elif [ "${g_j0:-0}" -gt 0 ] || [ "${g_j1:-0}" -gt 0 ]; then
       g_void="$g_void, TIMING VOID: other jobs ran (${g_j0:-0} before, ${g_j1:-0} after)"
     fi
   fi
-  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}, load $g_lmax$g_void${g_why:+, STOPPED: $g_why})"
+  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}, load $g_lmax, others $g_cpu% CPU$g_void${g_why:+, STOPPED: $g_why})"
   if [ -n "$g_why" ]; then
     if guard_gone 10; then
       echo "GUARD: the run was stopped and its process is gone; the script ends"

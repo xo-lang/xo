@@ -92,7 +92,7 @@ fi
   . "$here/guard.sh"
   GUARD_NAMES='q00[02]mg' guard_run printed "$T/out7.txt" 60 "$T/q002mg" -c 'echo "peak footprint 3072 MB"'
 ) > "$T/log7.txt" 2>&1
-if grep -q 'peak footprint 3.0 GiB, load [0-9.]*, TIMING VOID: peak rss is 0% of the footprint' "$T/log7.txt"; then
+if grep -q 'peak footprint 3.0 GiB, load [0-9.]*, others [0-9]*% CPU, TIMING VOID: peak rss is 0% of the footprint' "$T/log7.txt"; then
   echo "ok   a run's own peak footprint line is on its row, and its timing is void (rss far under it)"
 else
   echo "FAIL a run's own peak footprint line and TIMING VOID are not on its row"; sed 's/^/     /' "$T/log7.txt"; fail=1
@@ -101,25 +101,25 @@ fi
 (
   . "$here/guard.sh"
   GUARD_MIN_RSS_PCT=0
-  GUARD_MAX_LOAD=100000
+  GUARD_MAX_OTHER_CPU=100000
   GUARD_NAMES='q00[02]mg' guard_run printed "$T/out7b.txt" 60 "$T/q002mg" -c 'echo "peak footprint 3072 MB"'
 ) > "$T/log7b.txt" 2>&1
-if grep -q 'peak footprint 3.0 GiB, load [0-9.]*)' "$T/log7b.txt" && ! grep -q 'TIMING VOID' "$T/log7b.txt"; then
+if grep -q 'peak footprint 3.0 GiB, load [0-9.]*, others [0-9]*% CPU)' "$T/log7b.txt" && ! grep -q 'TIMING VOID' "$T/log7b.txt"; then
   echo "ok   no TIMING VOID when the rss is over the limit asked"
 else
   echo "FAIL TIMING VOID where none is due"; sed 's/^/     /' "$T/log7b.txt"; fail=1
 fi
-# (a run beside other work is no timing: by the load average, or by another job's being there)
+# (a run beside other work is no timing: by the other processes' CPU, or by another job's being there)
 (
   . "$here/guard.sh"
-  GUARD_MAX_LOAD=0
+  GUARD_MAX_OTHER_CPU=-1
   GUARD_NAMES='q00[02]mg' guard_run loaded "$T/out7c.txt" 60 "$T/q002mg" -c 'sleep 3'
-  GUARD_MAX_LOAD=100000
+  GUARD_MAX_OTHER_CPU=100000
   GUARD_JOBS='echo 2'
   GUARD_NAMES='q00[02]mg' guard_run beside "$T/out7c.txt" 60 "$T/q002mg" -c 'sleep 1'
 ) > "$T/log7c.txt" 2>&1
-if grep -q '^loaded .*TIMING VOID: load [0-9.]*)' "$T/log7c.txt" && grep -q '^beside .*TIMING VOID: other jobs ran (2 before, 2 after))' "$T/log7c.txt"; then
-  echo "ok   a row under load or beside another job is marked TIMING VOID"
+if grep -q '^loaded .*TIMING VOID: other processes at [0-9]*% CPU)' "$T/log7c.txt" && grep -q '^beside .*TIMING VOID: other jobs ran (2 before, 2 after))' "$T/log7c.txt"; then
+  echo "ok   a row beside busy processes or another job is marked TIMING VOID"
 else
   echo "FAIL the load and other-job marks"; sed 's/^/     /' "$T/log7c.txt"; fail=1
 fi

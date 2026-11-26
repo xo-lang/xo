@@ -41,5 +41,8 @@ is the sign: the missing part is the weights.
 - A second cause of the same halving, found the same day: other work on the machine. With the CPU busy (load 8 to 9,
   another agent's gate) the host side between a token's 43 GPU runs slows, the GPU clocks down between them, and
   the same kernels took 1,020 to 1,500 microseconds a run where 620 were measured quiet (a dense matrix: 72
-  against 29). guard.sh prints the load on every row and marks it TIMING VOID over a load of 4 (`GUARD_MAX_LOAD`)
-  or when `GUARD_JOBS` (a command that counts the machine's other heavy jobs) is not 0 before or after the run.
+  against 29). guard.sh prints the load and the other processes' CPU on every row and marks it TIMING VOID when
+  the other processes (everything but the run and the guard's own shell) were over 200% of a CPU at a sample
+  (`GUARD_MAX_OTHER_CPU`) or when `GUARD_JOBS` (a command that counts the machine's other heavy jobs) is not 0
+  before or after the run. The load average was the first test and was dropped: a run's own disk threads
+  lift it over any line (2.9 to 5.2 over four runs with nothing else running).
