@@ -1,0 +1,180 @@
+# 0770: Checked kernel calls (a foreign kernel's signature checked at each call)
+
+Status: Proposed (Xo Lang 1, 2026-11-26, task #976). The owner chose
+the direction on 2026-11-26 (xw ask #413, decision #416: the compiler
+checks each call, in two stages, as a general checked foreign kernel
+signature with Metal's MSL as its first parser). How a call names its
+kernel (Decision 2 and 3 below) is this file's proposal and is not yet
+confirmed by the owner or by xo-ai, the first user. Extends decision
+0766. Built so far: the MSL signature reader, as an example module
+(examples/llm/metal/ksig.xo, 7 tests), which stage 1 moves into the
+compiler.
+
+## Context
+
+Decision 0766 put the Metal kernels in .metal files and checks that
+each name the host asks for exists. A call is still unchecked:
+`run(k, bufs, rows, ps)` (examples/llm/metal llama.xo, through
+`mg.xg_add`) binds `bufs` to the kernel's `[[buffer(0)]]`,
+`[[buffer(1)]]`, ... by position and `ps` to `[[buffer(30)]]`. A kernel
+that gains a buffer or a parameter word and a call that was not updated
+build and load, and the kernel reads past what was bound. xo-ai's
+mistakes of this kind so far (2026-11-26): a kernel that gained a halt
+buffer at slot 3, and new parameter words p[13] and p[14].
+
+Facts (2026-11-26, origin/main):
+
+- 477 kernels in seven .metal files; about 330 call sites in llama.xo,
+  gemma.xo, moe.xo and main.xo, more in glm5.xo, qwen.xo and qwen35.xo.
+- A kernel's signature is its MSL parameter list: `device [const] T
+  *name [[buffer(N)]]` and `constant uint *p [[buffer(30)]]`. The words
+  of `p` a kernel reads are the constant indexes in its body; 44 of the
+  477 index `p` by a variable or hand it to a helper, so their count
+  cannot be read (the census in notes p976-977-xo-ai-answers.md).
+- Kernels are made once at load, `k_qlin: mk_kernel(src, "g5qlin")?` in
+  a struct literal, and kept as `Int` handles in struct fields, or in a
+  `List` indexed by constants. Calls are mostly `run(m.k_qlin, [w.w,
+  w.s, w.b, x, out, m.miss], rows, [u(k), u(w.bits)])`: a field, a list
+  literal, a list literal.
+- The harder shapes (xo-ai): wrapper methods that take the buffers as a
+  parameter and pick one of two kernels with the same signature by a
+  run-time flag; buffer lists built by concatenation (`m.pool22 +
+  [m.tab, ...]`).
+- Xo's attributes are documentation tags the checker reads (`@move_only`,
+  `@internal`; spec/core.md 3.x), so a marker needs no new syntax.
+
+## Decision
+
+1. **A kernel signature is a compiler notion, not a Metal one.**
+   compiler/check gets `KernelSig`: a name, its buffer slots in order
+   (index, written or read, element type) and its parameter word count
+   (or unknown). A *signature reader* turns an embedded source file
+   into signatures; the first reads MSL (`.metal`), and another backend
+   adds a reader, not a second checker. The reader is chosen by the
+   embedded file's extension.
+2. **Three documentation tags say where kernels are made and called.**
+   - `@kernel_new` on a function whose last `Str` parameter is the
+     kernel's name: `mk_kernel(src, name)`.
+   - `@kernel_source CONST[, CONST...]` on a struct: the embedded
+     files its kernel fields come from (`K_GLM5`). The checker does not
+     follow the source expression (`kernel_src(fast)` builds it at run
+     time); the struct names its files.
+   - `@kernel_call` on a function, naming which parameters are the
+     kernel, the buffers and the parameter words: `run`, `run_plain`,
+     and a wrapper such as `fn (m: G5) qlin(...)`.
+3. **What the checker follows.** In a struct literal of a
+   `@kernel_source` struct, a field initialized by a `@kernel_new` call
+   with a literal name is a *kernel field* holding that kernel; a field
+   initialized by a list literal of such calls is a *kernel list*, each
+   element known by its constant index. At a call of a `@kernel_call`
+   function:
+   - the kernel argument must be a kernel field (`m.k_qlin`), a kernel
+     list element at a constant index (`m.ks[DK_RANK]`), or, inside a
+     `@kernel_call` wrapper, the wrapper's own kernel parameter (checked
+     at the wrapper's call sites instead). An `if` between two kernel
+     fields checks the call against both. Anything else is the error
+     "the kernel of this call is not known": a call the checker cannot
+     see is not let through silently;
+   - the buffer argument's length is counted when it is a list literal,
+     or a `+` of list literals. A piece of unknown length (a field such
+     as `m.pool22`) makes the count a lower bound: the call is an error
+     only when the known pieces already exceed the kernel's slots.
+     Stage 2's typed buffers give such a field its length;
+   - the parameter argument's length is counted the same way against
+     the kernel's parameter word count, when that is known.
+4. **Stage 1 checks** the number of buffers and the number of parameter
+   words, each a new error at the call naming the kernel, its file and
+   line, and both counts. A kernel whose word count is unknown declares
+   it in its source (`// xo:params N` on the line before it) or is not
+   checked on that point. "Const versus written" (decision #416's
+   stage 1 list) needs the Xo side to say which of its buffers may be
+   written; with `Int` handles there is nothing to compare, so it moves
+   to stage 2 with the typed buffers (said to the lead, 2026-11-26).
+5. **Stage 2** (after stage 1 lands): typed buffer handles
+   (`Buf[Float32]`, read only or writable) for the `Int` handles, and
+   the checker compares element types and written slots. Two buffers of
+   the same type swapped are still not caught (only names would).
+6. **Diagnostics.** New codes, claimed with code-claim.sh when stage 1
+   is built: a buffer count mismatch, a parameter word count mismatch,
+   a kernel name no listed source declares, and a call whose kernel is
+   not known. Each has an error pattern test. The reader reports an
+   unreadable signature at the .metal file's line.
+7. **Cost.** Nothing at run time: the handles, `mk_kernel` and `run`
+   stay as they are. The reader runs once per embedded file a
+   `@kernel_source` names, on the text `embed` already holds.
+
+## Shapes from the first user (xo-ai, 2026-11-26) and what covers them
+
+xo-ai read the proposal against its tree (branch xo-ai-ds41; notes
+p976-977-xo-ai-answers.md). The tags fit; these shapes refine Decision
+2 and 3:
+
+- **A kernel in a local** (`let kf = mk_kernel(src, "g5f2bf")?`, or the
+  `Ok(k)` of a `match` on it, then `run_plain(kf, ...)`): a local bound
+  once to a `@kernel_new` call with a literal name is a kernel, as a
+  field is. The source files are those of the enclosing function's
+  `@kernel_source` tag, or of its receiver's struct.
+- **Several sources joined** (`gemma_src(...) + metal_src(K_QWEN, ...) +
+  ...`): `@kernel_source` takes a list, and a name is looked up in all
+  of them; the same name declared in two with different signatures is
+  an error at the tag. A signature must not depend on a define: the
+  reader sees the file's text, so a parameter list inside `#if` is
+  reported as unreadable.
+- **Wrappers** (`mm(k, a, w, c, n, rows, width, at)`, `G5.collapse`):
+  no tag. When a function passes its own parameter as the kernel of a
+  kernel call, the checker records what that call asks of it (the
+  buffer count and word count of the lists the wrapper builds) as the
+  parameter's *requirement*, and each call of the wrapper is checked
+  with the kernel it passes. The same for a wrapper that passes its
+  own list parameter through as the buffers. Only the primitives
+  (`run`, `run_plain`) carry `@kernel_call`.
+- **A kernel list built in a loop over names**: not followed. It is
+  written as a list literal of `@kernel_new` calls (xo-ai agreed).
+- **A kernel named at run time** (a timing loop over names from the
+  environment): the enclosing function is documented
+  `@kernel_unchecked`, which turns "the kernel of this call is not
+  known" off inside it and nothing else.
+- A lower bound for a list with a piece of unknown length is accepted
+  for stage 1 (xo-ai: `m.pool22` is always 22 long).
+
+## Stages
+
+1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its
+   tests), the three tags, the following of fields and constant list
+   indexes, the two count checks and their codes; examples/llm/metal
+   tagged, every call site passing or fixed. spec/core.md gets the tags
+   and the codes.
+2. Typed buffers and the element type and written-slot checks.
+
+## Consequences
+
+- A kernel that gains a buffer or a parameter word fails `xo check` at
+  every call that was not updated, before a model is loaded.
+- The example's call sites must be in a form the checker follows. Most
+  are; wrappers get a tag, and a few calls may need rewriting (xo-ai
+  agreed to that, provided a call costs nothing more).
+- The tags are a small contract between a library and the checker,
+  like `@move_only`. A GPU module in std later (not part of this) would
+  carry them on its own `kernel` and `run`.
+- compiler/check reads a second kind of embedded file (after
+  `embed.Dir`), and its result depends on the file's text, which
+  `embed` already makes a build input.
+
+## Alternatives
+
+- **The kernel named by a constant string at every call**
+  (`run(K_MOE, "router8", [...], rows, [...])`; decision #416's
+  wording). Simplest to check, but each call would look the pipeline up
+  by name or the example would keep a second table; xo-ai asked to keep
+  the handles resolved once at load. The tags reach the same check with
+  the calls as they are. If the owner prefers the literal form, the
+  checker is the same and only Decision 3's first bullet changes.
+- **Generated Xo wrappers, one function per kernel** (a generate step;
+  0766 turned one down for the registry).
+- **A test-time check** (kernels_test.xo reading the .xo text): no
+  compile error, and it would parse Xo by string matching.
+- **Metal only, in the example** (what Lang 1 and xo-ai first
+  proposed): the owner chose the general form (decision #416).
+- **Following the source expression to its embed** instead of
+  `@kernel_source`: the source is built at run time from defines
+  (`metal_src`), so the struct naming its files is simpler and exact.

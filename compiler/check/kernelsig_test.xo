@@ -1,0 +1,55 @@
+// metal_kernel_sigs (kernelsig.xo, decision 0770): a kernel's buffers
+// and parameter words as its Metal source declares them.
+
+fn sig_of(src: Str, name: Str) -> KernelSig {
+  for s in metal_kernel_sigs(src) {
+    if s.name == name {
+      return s
+    }
+  }
+  KernelSig{name: "", bufs: [], params: -2}
+}
+
+fn buf_text(s: KernelSig) -> Str {
+  var out = StrBuilder.new()
+  for b in s.bufs {
+    out.write("${b.index}:${b.name}:${b.elem}:${if b.written { "w" } else { "r" }} ")
+  }
+  out.freeze().trim()
+}
+
+test "kernelsig: a plain kernel: buffers by index, written or read, and the parameter words" {
+  let src = "kernel void prms(device const float *x [[buffer(0)]], device float *r [[buffer(1)]],\n  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {\n  uint H = p[0];\n  if (t.x == 0) r[t.y] = rsqrt(float(H) + as_type<float>(p[1]));\n}\n"
+  let s = sig_of(src, "prms")
+  expect(buf_text(s)) == "0:x:float:r 1:r:float:w"
+  expect(s.params) == 2
+}
+
+test "kernelsig: buffers come out by index, whatever their order in the list" {
+  let src = "kernel void k(device ushort *b [[buffer(2)]], device const uint *a [[buffer(0)]],\n  uint g [[thread_position_in_grid]], device const float *c [[buffer(1)]]) {\n  b[g] = a[g];\n}\n"
+  let s = sig_of(src, "k")
+  expect(buf_text(s)) == "0:a:uint:r 1:c:float:r 2:b:ushort:w"
+  expect(s.params) == 0
+}
+
+test "kernelsig: an instantiation has its own buffers and its template's parameter words" {
+  let src = "template <int T0>\nkernel void q_n(device const uint *w [[buffer(0)]], device float *out [[buffer(1)]],\n  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {\n  for (int i = 0; i < T0; i++) { out[t.x] = float(w[p[3]]) + float(p[0]); }\n}\ntemplate [[host_name(\"q2\")]] kernel void q_n<2>(device const uint *w [[buffer(0)]], device float *out [[buffer(1)]],\n  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]);\n"
+  let all = metal_kernel_sigs(src)
+  expect(all.len()) == 1
+  expect(all[0].name) == "q2"
+  expect(buf_text(all[0])) == "0:w:uint:r 1:out:float:w"
+  expect(all[0].params) == 4
+}
+
+test "kernelsig: the parameter words are unknown when the buffer is indexed by a variable or handed on" {
+  let a = "kernel void k(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  for (uint i = 0; i < 3; i++) o[g] += float(p[i]);\n}\n"
+  expect(sig_of(a, "k").params) == -1
+  let b = "kernel void k(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  o[g] = helper(p, g);\n}\n"
+  expect(sig_of(b, "k").params) == -1
+}
+
+test "kernelsig: a longer name that contains the parameter buffer's is no use of it" {
+  let src = "kernel void k(device float *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  uint pos = p[1]; float tmp = 0; o[g] = float(pos) + tmp + float(p[0]);\n}\nstatic uint later(uint *p) { return p[9]; }\n"
+  expect(sig_of(src, "k").params) == 2
+}
+

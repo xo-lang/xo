@@ -1,0 +1,199 @@
+/// A foreign kernel's signature, read from its source (decision 0770,
+/// task #976): the buffers a GPU kernel binds, in the order of their
+/// slot indexes, and how many words of its parameter buffer it reads.
+/// The host binds buffers by position, so this is what a call has to
+/// agree with. The checker's notion is KernelSig; a reader turns one
+/// embedded source into signatures, and the first reads Metal's MSL
+/// (`.metal`). Another backend adds a reader beside metal_kernel_sigs.
+
+/// The index the host binds a kernel's parameter words to.
+const METAL_PARAM_SLOT: Int = 30
+
+/// One buffer parameter: `device const float *x [[buffer(0)]]` is index
+/// 0, name x, element type float, not written.
+pub struct KernelBuf {
+  pub index: Int
+  pub name: Str
+  pub elem: Str
+  pub written: Bool
+}
+
+/// A kernel as the host loads it: its host name, its data buffers by
+/// index, and the words of the parameter buffer it reads (the highest
+/// constant index of `p[...]` plus one; 0 with no parameter buffer; -1
+/// when the body indexes it by something other than a constant, or hands
+/// it on, so the count is unknown).
+pub struct KernelSig {
+  pub name: Str
+  pub bufs: List[KernelBuf]
+  pub params: Int
+}
+
+/// The signatures of every kernel a Metal source declares, by the names
+/// kernel_names gives: a plain `kernel void NAME(...) {`, and each
+/// `template [[host_name("NAME")]] kernel void BASE<...>(...);`, whose
+/// parameter words are those its template's body reads.
+pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
+  var out: List[KernelSig] = []
+  // the parameter words each definition's body reads, by its name
+  var words: Map[Str, Int] = {}
+  let parts = src.split("kernel void ")
+  for (i, part) in parts.indexed() {
+    if i == 0 {
+      continue
+    }
+    let name = part.split("(")[0].trim()
+    if name.contains("<") {
+      continue
+    }
+    let (head, body) = msl_cut(part)
+    words[name] = msl_words(msl_bufs(head), body)
+  }
+  for (i, part) in parts.indexed() {
+    if i == 0 {
+      continue
+    }
+    let name = part.split("(")[0].trim()
+    let before = parts[i - 1].trim_end()
+    let (head, _body) = msl_cut(part)
+    let all = msl_bufs(head)
+    var bufs: List[KernelBuf] = []
+    for b in all {
+      if b.index != METAL_PARAM_SLOT {
+        bufs.push(b)
+      }
+    }
+    if name.contains("<") {
+      let h = before.split("host_name(\"")
+      if h.len() > 1 {
+        let base = name.split("<")[0]
+        out.push(KernelSig{name: h[h.len() - 1].split("\"")[0], bufs: bufs, params: words.get(base) ?? -1})
+      }
+    } else if !before.ends_with(">") {
+      out.push(KernelSig{name: name, bufs: bufs, params: words.get(name) ?? -1})
+    }
+  }
+  out
+}
+
+/// A kernel's text from its name on, cut into its parameter list and its
+/// body: the list ends at the first `) {` (a definition) or `);` (an
+/// instantiation, which has no body), whichever comes first.
+fn msl_cut(part: Str) -> (Str, Str) {
+  let d = part.find(") {")
+  let e = part.find(");")
+  match (d, e) {
+    (Some(a), Some(b)) => {
+      if b < a {
+        return (part[..b], "")
+      }
+      (part[..a], msl_body(part[a + 2..]))
+    }
+    (Some(a), None) => (part[..a], msl_body(part[a + 2..]))
+    (None, Some(b)) => (part[..b], "")
+    (None, None) => (part, "")
+  }
+}
+
+/// The block that starts at text's first `{`, to its matching `}`.
+fn msl_body(text: Str) -> Str {
+  let bs = text.bytes()
+  var depth = 0
+  for i in 0..bs.len() {
+    if bs[i] == 123 {
+      depth += 1
+    } else if bs[i] == 125 {
+      depth -= 1
+      if depth == 0 {
+        return text[..i + 1]
+      }
+    }
+  }
+  text
+}
+
+/// The buffer parameters of a parameter list, the parameter buffer among
+/// them, sorted by index. A parameter is the text between the comma (or
+/// the opening parenthesis) before it and its `[[buffer(N)]]`.
+fn msl_bufs(head: Str) -> List[KernelBuf] {
+  var out: List[KernelBuf] = []
+  let pieces = head.split("[[buffer(")
+  for (k, piece) in pieces.indexed() {
+    if k == 0 {
+      continue
+    }
+    let index = Int.parse(piece.split(")")[0].trim()) ?? -1
+    var decl = pieces[k - 1]
+    if k == 1 {
+      decl = decl.split_n("(", 2)[decl.split_n("(", 2).len() - 1]
+    }
+    let after = decl.split("]]")
+    decl = after[after.len() - 1]
+    let fields = decl.split(",")
+    decl = fields[fields.len() - 1].trim()
+    // `device const float *x`: the name after the star, the element
+    // type the word before it
+    let (left, right) = decl.cut("*") ?? (decl, "")
+    let ws = left.trim().split(" ")
+    var elem = ""
+    var konst = false
+    var constant = false
+    for w in ws {
+      if w == "const" {
+        konst = true
+      } else if w == "constant" {
+        constant = true
+      } else if w != "device" && !w.is_empty() {
+        elem = w
+      }
+    }
+    out.push(KernelBuf{index: index, name: right.trim(), elem: elem, written: !konst && !constant})
+  }
+  out.sort_by(fn(b: KernelBuf) -> Int { b.index })
+}
+
+/// The parameter words a body reads: the highest constant index of the
+/// parameter buffer's name plus one. 0 when the kernel has no parameter
+/// buffer; -1 when the name is used any other way.
+fn msl_words(all: List[KernelBuf], body: Str) -> Int {
+  var pname = ""
+  for b in all {
+    if b.index == METAL_PARAM_SLOT {
+      pname = b.name
+    }
+  }
+  if pname.is_empty() {
+    return 0
+  }
+  var n = 0
+  let hits = body.split(pname)
+  for (k, u) in hits.indexed() {
+    if k == 0 {
+      continue
+    }
+    // a longer name that only ends or starts with pname is no use of it
+    let prev = hits[k - 1]
+    if !prev.is_empty() && msl_ident(prev.bytes()[prev.len() - 1]) {
+      continue
+    }
+    if !u.is_empty() && msl_ident(u.bytes()[0]) {
+      continue
+    }
+    let at = match u.cut_prefix("[") {
+      Some(rest) => Int.parse(rest.split("]")[0].trim()) ?? -1
+      None => -1
+    }
+    if at < 0 {
+      return -1
+    }
+    if at + 1 > n {
+      n = at + 1
+    }
+  }
+  n
+}
+
+/// Whether byte c can be part of an identifier.
+fn msl_ident(c: UInt8) -> Bool {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
