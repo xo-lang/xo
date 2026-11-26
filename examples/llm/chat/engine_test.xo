@@ -1,0 +1,276 @@
+// serve.xo's generate over a scripted engine and a tokenizer made here
+// (task #1013): the prompt read in parts, Engine.mark at a request's
+// cache_control mark, the cut back to a kept conversation, and the
+// counts the usage reports. No model.
+use std/json
+
+const E_USER = 256
+const E_TOOL = 257
+const E_END = 258
+const E_STOP = 259
+
+// A byte level tokenizer with no merges: a token a byte, and Inkling's
+// markers as added tokens from 256 on.
+fn test_tokenizer() -> Tokenizer {
+  let byte_rune = byte_table()
+  var vocab: Map[Str, Int] = {}
+  var tokens: List[Str] = []
+  var rune_byte: Map[Int, Int] = {}
+  for (b, r) in byte_rune.indexed() {
+    let s = span([r], 0, 1)
+    vocab.put(s, b)
+    tokens.push(s)
+    rune_byte.put(Int(r), b)
+  }
+  var specials: List[(Str, Int)] = []
+  for name in ["<|message_user|>", "<|message_tool|>", "<|end_message|>", "<|content_model_end_sampling|>", "<|message_model|>", "<|message_system|>", "<|content_text|>", "<|content_thinking|>", "<|content_xml|>", "<|content_invoke_tool_json|>"] {
+    let id = tokens.len()
+    specials.push((name, id))
+    vocab.put(name, id)
+    tokens.push(name)
+  }
+  Tokenizer{vocab: vocab, tokens: tokens, ranks: {}, specials: specials, byte_rune: byte_rune, rune_byte: rune_byte}
+}
+
+struct FakeRun {
+  held: List[Int]
+  log: List[Str]
+}
+
+// An engine that "generates" one fixed reply: the next token after a
+// conversation is the reply's token numbered by how many tokens the
+// conversation holds past its prompt (the prompt ends at the first end
+// of message after its last user or tool message), then the end token.
+// One conversation; every call is logged.
+struct FakeEngine {
+  cell: Mutex[FakeRun]
+  reply: List[Int]
+}
+
+fn next_of(held: List[Int], reply: List[Int]) -> Int {
+  var turn = -1
+  for (i, id) in held.indexed() {
+    if id == E_USER || id == E_TOOL {
+      turn = i
+    }
+  }
+  if turn < 0 {
+    return E_STOP
+  }
+  var end = -1
+  for i in turn..held.len() {
+    if held[i] == E_END {
+      end = i
+      break
+    }
+  }
+  if end < 0 {
+    return E_STOP
+  }
+  let k = held.len() - end - 1
+  if k < reply.len() { reply[k] } else { E_STOP }
+}
+
+fn (n: FakeEngine) go(what: Str, ids: List[Int], cache: Cache) -> (Int, Cache) {
+  let tok = n.cell.with(fn(var r) {
+    if cache.keys.is_empty() {
+      r.held = []
+      r.log.push("new")
+    }
+    if cache.len != r.held.len() {
+      r.log.push("BAD ${what} at ${cache.len}, the engine holds ${r.held.len()}")
+      return -1
+    }
+    r.log.push("${what} ${ids.len()}@${cache.len}")
+    for id in ids {
+      r.held.push(id)
+    }
+    next_of(r.held, n.reply)
+  })
+  (tok, Cache{keys: [0], values: [], len: cache.len + ids.len()})
+}
+
+fn (n: FakeEngine) read(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go("read", ids, cache)
+}
+
+fn (n: FakeEngine) step(ids: List[Int], cache: Cache) -> (Int, Cache) {
+  n.go("step", ids, cache)
+}
+
+fn (n: FakeEngine) feed(ids: List[Int], cache: Cache) -> (Bool, Cache) {
+  let (tok, c) = n.go("feed", ids, cache)
+  (tok >= 0, c)
+}
+
+fn (n: FakeEngine) snapshot(ids: List[Int], cache: Cache, part: Int) -> Bytes {
+  BytesBuilder.with_capacity(0).freeze()
+}
+
+fn (n: FakeEngine) key() -> Int { 0 }
+
+fn (n: FakeEngine) load(fs: Fs, path: Str) -> (List[Int], Cache) {
+  ([], Cache{keys: [], values: [], len: 0})
+}
+
+fn (n: FakeEngine) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  ([], caches)
+}
+
+fn (n: FakeEngine) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
+  ([], cache)
+}
+
+fn (n: FakeEngine) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  ([], caches)
+}
+
+// (no draw of its own: the pick stands)
+fn (n: FakeEngine) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+
+fn (n: FakeEngine) truncate(cache: Cache, k: Int) -> Cache {
+  n.cell.with(fn(var r) {
+    r.log.push("truncate ${k}")
+    r.held = r.held[0..k]
+    0
+  })
+  Cache{keys: cache.keys, values: [], len: k}
+}
+
+fn (n: FakeEngine) fork(cache: Cache, k: Int) -> Cache {
+  Cache{keys: [], values: [], len: 0}
+}
+
+fn (n: FakeEngine) free(cache: Cache) {
+  n.cell.with(fn(var r) {
+    r.log.push("free")
+    0
+  })
+}
+
+fn (n: FakeEngine) mark(cache: Cache) {
+  n.cell.with(fn(var r) {
+    r.log.push("mark@${cache.len}")
+    0
+  })
+}
+
+fn (n: FakeEngine) is_eos(tok: Int) -> Bool { tok == E_STOP }
+
+fn (n: FakeEngine) is_gemma() -> Bool { false }
+
+fn (n: FakeEngine) last_error() -> Str { "the scripted engine refused the call" }
+
+fn (n: FakeEngine) stats() -> Str { "\"fake\":1" }
+
+fn (n: FakeEngine) id() -> Str { "ink-fake" }
+
+fn (n: FakeEngine) room() -> Int { 100000 }
+
+// The engine's log since the last look, joined; the log is emptied.
+fn (n: FakeEngine) take_log() -> List[Str] {
+  n.cell.with(fn(var r) {
+    let l = r.log
+    r.log = []
+    l
+  })
+}
+
+fn test_shared(fs: Fs, piece: Int) -> Shared {
+  Shared{guess: false, times: false, piece: piece, fs: fs, kvdir: "", gate: Mutex.new(Store{sessions: [], max: 1, tick: 0, requests: 0, prompt_tokens: 0, cached_tokens: 0, prefill_us: 0, output_tokens: 0, saves: 0}), q: Mutex.new(Queue{pending: [], active: 0, batches: 0, steps: 0, waiting: 0}), work: Chan.new(4096), gpu: Mutex.new(0)}
+}
+
+// A request with a system prompt marked at its end and one question;
+// a temperature, so that every token is a read in the request's own turn
+// (no step driver is running in a test).
+fn marked_ask(question: Str) -> Ask {
+  ask_of("{\"model\":\"m\",\"max_tokens\":100,\"temperature\":0.7,\"system\":[{\"type\":\"text\",\"text\":\"You answer in one word. Rule 1: say amber. Rule 2: say birch.\",\"cache_control\":{\"type\":\"ephemeral\"}}],\"messages\":[{\"role\":\"user\",\"content\":${json.encode_str(question)}}]}")
+}
+
+fn usage_of(body: Str) -> Str {
+  let u = parsed(body).get("usage") ?? json.Value.Null
+  "read ${int_field(u, "input_tokens")}, kept ${int_field(u, "cache_creation_input_tokens")}, held ${int_field(u, "cache_read_input_tokens")}, out ${int_field(u, "output_tokens")}"
+}
+
+test "the tokenizer made here is a token a byte, markers whole" {
+  let tk = test_tokenizer()
+  expect(tk.encode("ab<|end_message|>c")) == [97, 98, E_END, 99]
+  expect(tk.decode(tk.encode("Rule 1: say amber.<|message_user|>hé"))) == "Rule 1: say amber.<|message_user|>hé"
+}
+
+test "a marked prompt is read up to its mark, the engine told, then the rest; later conversations start past it" {
+  let tk = test_tokenizer()
+  let raw = "<|message_model|><|content_text|>amber<|end_message|>"
+  let m = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw)}
+  let b = EngineBackend{m: m, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  expect(b.format()) == "ink"
+  // the first request: nothing held
+  let ask = marked_ask("What is rule 1?")
+  let prompt = ask_prompt(b, ask)
+  let all = tk.encode(prompt).len()
+  let offs = mark_offsets("ink", ask.msgs, ask.tools, ask.marks, prompt)
+  expect(offs.len()) == 1
+  let at = tk.encode(prompt[0..offs[0]]).len()
+  expect(at > 16 && at < all) == true
+  let (g, body) = answer(b, ask, "1")
+  expect(g.err) == ""
+  expect((parsed(body).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"amber\"}]"
+  let n = tk.encode(raw).len()
+  var want = ["new", "feed ${at}@0", "mark@${at}", "read ${all - at}@${at}"]
+  for i in 0..n {
+    want.push("read 1@${all + i}")
+  }
+  expect(m.take_log()) == want
+  expect(usage_of(body)) == "read ${all - at}, kept ${at}, held 0, out ${n}"
+  // another question on the same system prompt: the kept conversation is cut where the two part, past the mark
+  let ask2 = marked_ask("Which word does rule 2 ask for?")
+  let all2 = tk.encode(ask_prompt(b, ask2)).len()
+  let (g2, body2) = answer(b, ask2, "2")
+  expect(g2.err) == ""
+  let log2 = m.take_log()
+  expect(log2[0].starts_with("truncate ")) == true
+  let cut = Int.parse(log2[0][9..log2[0].len()]) ?? -1
+  // (the two prompts share the system turn and the user message's header and "W")
+  expect(cut > at && cut < all) == true
+  expect(log2[1]) == "read ${all2 - cut}@${cut}"
+  expect(log2.contains("new")) == false
+  expect(log2.filter(fn(l) { l.starts_with("mark@") }).len()) == 0
+  expect(usage_of(body2)) == "read ${all2 - cut}, kept 0, held ${cut}, out ${n}"
+  // the first question again: all of its prompt but the last token is held
+  let (g3, body3) = answer(b, ask, "3")
+  expect(g3.err) == ""
+  let log3 = m.take_log()
+  expect(log3[0].starts_with("truncate ")) == true
+  expect(usage_of(body3).starts_with("read ")) == true
+  expect((parsed(body3).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"amber\"}]"
+}
+
+test "a long prompt is read a piece at a time, a mark ending a piece early" {
+  let tk = test_tokenizer()
+  let m = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode("<|message_model|><|content_text|>ok<|end_message|>")}
+  let b = EngineBackend{m: m, tk: tk, sh: test_shared(os.fs, 64), clock: os.clock}
+  let ask = marked_ask("What is rule 1?")
+  let prompt = ask_prompt(b, ask)
+  let all = tk.encode(prompt).len()
+  let at = tk.encode(prompt[0..mark_offsets("ink", ask.msgs, ask.tools, ask.marks, prompt)[0]]).len()
+  let (g, _body) = answer(b, ask, "1")
+  expect(g.err) == ""
+  let log = m.take_log()
+  // pieces of 64 up to the mark, the mark, pieces of 64 after it, the last part as the read
+  var want = ["new"]
+  var pos = 0
+  while pos + 64 < at {
+    want.push("feed 64@${pos}")
+    pos = pos + 64
+  }
+  want.push("feed ${at - pos}@${pos}")
+  want.push("mark@${at}")
+  pos = at
+  while pos + 64 < all {
+    want.push("feed 64@${pos}")
+    pos = pos + 64
+  }
+  want.push("read ${all - pos}@${pos}")
+  expect(log[0..want.len()]) == want
+  expect(g.kept_tokens) == at
+}
