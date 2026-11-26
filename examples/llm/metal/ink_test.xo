@@ -511,12 +511,16 @@ test "kept states past a cut are given up, the empty one never" {
   expect(ink_keeps_cut(keeps, 9000)) == (keeps, [])
 }
 
-test "room for one more kept state: the oldest after the empty one go" {
+test "room for one more kept state: the oldest of its kind goes, the other kind and the empty state stay" {
+  // handle 3 was kept at a request's mark, 1 and 4 for prompts' ends
   let keeps = [(0, 0), (900, 3), (40, 1), (2100, 4)]
-  expect(ink_keeps_room(keeps, 4)) == (keeps, [])
-  expect(ink_keeps_room(keeps, 3)) == ([(0, 0), (40, 1), (2100, 4)], [3])
-  expect(ink_keeps_room(keeps, 1)) == ([(0, 0)], [3, 1, 4])
-  expect(ink_keeps_room([(0, 0)], 1)) == ([(0, 0)], [])
+  expect(ink_keeps_room(keeps, [3], false, 3)) == (keeps, [])
+  expect(ink_keeps_room(keeps, [3], false, 2)) == ([(0, 0), (900, 3), (2100, 4)], [1])
+  expect(ink_keeps_room(keeps, [3], false, 1)) == ([(0, 0), (900, 3)], [1, 4])
+  // a second mark with room for two marks, and with room for one
+  expect(ink_keeps_room(keeps, [3], true, 2)) == (keeps, [])
+  expect(ink_keeps_room(keeps, [3], true, 1)) == ([(0, 0), (40, 1), (2100, 4)], [3])
+  expect(ink_keeps_room([(0, 0)], [], false, 1)) == ([(0, 0)], [])
 }
 
 test "the same prompt again, or that prompt and more, reads none of it again" {

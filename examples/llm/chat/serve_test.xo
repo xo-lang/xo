@@ -17,3 +17,18 @@ test "other text is not held" {
   expect(mark_tail("", marks)) == 0
   expect(mark_tail("<function=", marks)) == 0
 }
+
+test "a prompt's parts end a piece on, or at a mark inside the piece" {
+  // 1,000 ids of the prompt are held already; marks at positions 1,100 and 1,300 of it
+  let stops = [1100, 1300]
+  expect(next_part(0, 256, 1000, stops)) == (100, true)
+  expect(next_part(100, 256, 1000, stops)) == (300, true)
+  expect(next_part(300, 256, 1000, stops)) == (556, false)
+  // a mark at a piece's very end is still a mark; one at the part's start is behind it
+  expect(next_part(44, 256, 1000, stops)) == (100, true)
+  expect(next_part(0, 100, 1000, stops)) == (100, true)
+  expect(next_part(0, 64, 1000, stops)) == (64, false)
+  // marks inside what is held already are not stops
+  expect(next_part(0, 256, 2000, stops)) == (256, false)
+  expect(next_part(0, 256, 0, [])) == (256, false)
+}

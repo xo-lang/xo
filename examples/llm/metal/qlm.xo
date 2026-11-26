@@ -320,6 +320,9 @@ fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
   Cache{keys: [s], values: [], len: k}
 }
 
+// (a cut back is exact, or has its own copy: nothing to keep)
+fn (n: QLm) mark(cache: Cache) {}
+
 fn (n: QLm) free(cache: Cache) {
   if cache.keys.is_empty() {
     return

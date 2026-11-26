@@ -4,9 +4,9 @@ use std/json
 const INK_RAW = "<|message_model|><|content_thinking|>The file is needed <first>.<|end_message|><|message_model|><|content_text|>I'll read it.<|end_message|><|message_model|>Read<|content_invoke_tool_json|>{\"name\":\"Read\",\"args\":{\"file_path\":\"/a/b.txt\",\"limit\":20}}<|end_message|><|content_model_end_sampling|>"
 
 fn ask_of(body: Str) -> Ask {
-  match parse_ask(body.bytes()) {
+  match parse_ask(body.bytes(), 1024) {
     Ok(a) => a
-    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}, marks: []}
+    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}, marks: [], stops: []}
   }
 }
 
@@ -109,6 +109,17 @@ fn replay(events: List[Str]) -> List[Str] {
     out.push("BAD no message_stop")
   }
   out
+}
+
+fn stream_of_any(b: Backend, ask: Ask) -> List[Str] {
+  let got: Mutex[List[Str]] = Mutex.new([])
+  let _g = answer_stream(b, ask, "7", fn(e) {
+    got.with(fn(var l) {
+      l.push(e)
+    })
+    true
+  })
+  got.with_read(fn(l) { l })
 }
 
 fn stream_of(b: FakeBackend, ask: Ask) -> List[Str] {
@@ -253,4 +264,72 @@ test "a request without marks has none, and a mark on a tool alone is the tools'
   expect(marks.len()) == 1
   expect(p[0..marks[0]].ends_with("Thinking effort level: 0.9<|end_message|>")) == true
   expect(p[marks[0]..p.len()]) == "<|message_user|><|content_text|>hi<|end_message|>"
+}
+
+test "a request's max_tokens is cut to the server's cap, and the cap stands in for none" {
+  let big = "{\"model\":\"m\",\"max_tokens\":32000,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  expect((parse_ask(big.bytes(), 1024) ?? _ => hello()).max_tokens) == 1024
+  expect((parse_ask(big.bytes(), 8192) ?? _ => hello()).max_tokens) == 8192
+  expect((parse_ask(big.bytes(), 64000) ?? _ => hello()).max_tokens) == 32000
+  let none = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  expect((parse_ask(none.bytes(), 300) ?? _ => hello()).max_tokens) == 300
+}
+
+test "an image or a document is refused by name, not dropped" {
+  let body = "{\"model\":\"m\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"what is this?\"},{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"AAAA\"}}]}]}"
+  match parse_ask(body.bytes(), 1024) {
+    Ok(_a) => expect("accepted") == "refused"
+    Err(e) => expect(e) == "messages.0: a content block of type image is not supported by this server"
+  }
+  expect(ask_of("{\"messages\":7}").model) == "bad request: messages: expected a list"
+}
+
+test "the script backend gives its one reply in the format, a word a piece" {
+  let b = script_backend("ink", "No model is here.", [])
+  expect(replay(stream_of_any(b, hello()))) == ["text:No model is here.", "stop:end_turn"]
+  let (g, _body) = answer(b, hello(), "1")
+  expect(g.prompt_tokens) == ask_prompt(b, hello()).len()
+  expect(g.tokens) == 4
+}
+
+test "a stop sequence ends the reply before it, and none of its start shows" {
+  let ask = ask_of("{\"model\":\"m\",\"max_tokens\":500,\"stop_sequences\":[\"\\nObservation:\",\"END\"],\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}")
+  expect(ask.stops) == ["\nObservation:", "END"]
+  let raw = "<|message_model|><|content_text|>Thought: look it up.\nObserve first.\nObservation: made up<|end_message|><|message_model|><|content_text|>more<|end_message|><|content_model_end_sampling|>"
+  for n in [1, 3, 8, 1000] {
+    let b = fake_backend("ink", cut(raw, n))
+    let events = stream_of(b, ask)
+    expect("${n}: ${replay(events)}") == "${n}: ${["text:Thought: look it up.\nObserve first.", "stop:stop_sequence"]}"
+    let last = datas(events).filter(fn(d) { str_field(d, "type") == "message_delta" })
+    expect(str_field(last[0].get("delta") ?? json.Value.Null, "stop_sequence")) == "\nObservation:"
+  }
+  // the generation ended at the stop: the pieces after it were not asked for
+  let b = fake_backend("ink", cut(raw, 8))
+  let (g, body) = answer(b, ask, "1")
+  expect(g.tokens < b.pieces.len() - 4) == true
+  let v = parsed(body)
+  expect("${str_field(v, "stop_reason")} ${str_field(v, "stop_sequence")}") == "stop_sequence \nObservation:"
+  expect((v.get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"Thought: look it up.\\nObserve first.\"}]"
+  // no stop in the reply: it ends as it would
+  expect(replay(stream_of(fake_backend("ink", ["<|message_model|><|content_text|>Plain EN and D.<|end_message|><|content_model_end_sampling|>"]), ask))) == ["text:Plain EN and D.", "stop:end_turn"]
+}
+
+test "tool_choice none leaves the tools out of the prompt" {
+  let body = "{\"model\":\"m\",\"max_tokens\":10,\"tools\":[{\"name\":\"Read\",\"description\":\"Reads a file\",\"input_schema\":{\"type\":\"object\"}}],\"tool_choice\":{\"type\":\"TYPE\"},\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  expect(ask_of(body.replace("TYPE", "auto")).tools.len()) == 1
+  expect(ask_of(body.replace("TYPE", "any")).tools.len()) == 1
+  expect(ask_of(body.replace("TYPE", "none")).tools.len()) == 0
+  expect(ask_prompt(fake_backend("ink", []), ask_of(body.replace("TYPE", "none"))).contains("tool_declare")) == false
+}
+
+test "a request's sizes by part add up to its prompt" {
+  let b = fake_backend("ink", [])
+  let ask = ask_of(MARKED + "]}")
+  let (tools, system, messages, all) = ask_sizes(b, ask)
+  expect(all) == ask_prompt(b, ask).len()
+  expect(messages) == "<|message_user|><|content_text|>first question<|end_message|>".len()
+  expect(system) == "<|message_system|><|content_text|>Be brief.<|end_message|>".len()
+  expect(tools > 50) == true
+  // the rest is the effort line every conversation has
+  expect(all - tools - system - messages) == "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>".len()
 }

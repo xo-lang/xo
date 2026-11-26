@@ -63,6 +63,11 @@ pub interface Engine {
   // a second cache holding the first n positions; cache stays
   fn fork(self, cache: Cache, n: Int) -> Cache uses ffi
   fn free(self, cache: Cache) uses ffi
+  // the conversation as cache holds it will be asked for again up to
+  // here (a request's cache_control mark): a backend whose cut back to
+  // a position is not exact everywhere keeps what makes this one so;
+  // the others do nothing
+  fn mark(self, cache: Cache) uses ffi
   fn is_eos(self, tok: Int) -> Bool
   fn is_gemma(self) -> Bool
   fn last_error(self) -> Str uses ffi
@@ -604,7 +609,43 @@ fn draw(state: Int) -> (Int, Float) {
   (next, Float(next) / 2147483647.0)
 }
 
-fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str, Bool) -> Bool uses fx) -> Gen uses (fx, ffi, clock, fs.write) {
+// The positions of a prompt's marks (byte offsets, in order): for each,
+// how many ids the prompt up to it has, where those are the prompt's own
+// first ids and fewer than all of them.
+fn mark_positions(tk: Tokenizer, prompt: Str, marks: List[Int], ids: List[Int]) -> List[Int] {
+  var out: List[Int] = []
+  for off in marks {
+    if off <= 0 || off >= prompt.len() {
+      continue
+    }
+    let part = tk.encode(prompt[0..off])
+    let n = part.len()
+    if n == 0 || n >= ids.len() || part != ids[0..n] {
+      continue
+    }
+    if out.is_empty() || n > out[out.len() - 1] {
+      out.push(n)
+    }
+  }
+  out
+}
+
+// Where the part of a prompt's unread ids that starts at `at` ends: a
+// piece on, or at the first of stops (positions of the whole prompt,
+// base of which are read already) inside the piece. With the end, whether
+// it is a stop.
+fn next_part(at: Int, piece: Int, base: Int, stops: List[Int]) -> (Int, Bool) {
+  let end = at + piece
+  for st in stops {
+    let rel = st - base
+    if rel > at && rel <= end {
+      return (rel, true)
+    }
+  }
+  (end, false)
+}
+
+fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str, Bool) -> Bool uses fx) -> Gen uses (fx, ffi, clock, fs.write) {
   // (with a temperature every token is a read and a draw in one turn
   // of the model: no step in flight, no guesses, no shared batch)
   let drawn = pick.temp > 0.0
@@ -617,6 +658,11 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   (rs, u0) = draw(rs)
   let tg0 = clock.now()
   let ids = tk.encode(prompt)
+  // the request's marks as positions: where the ids of the prompt up to
+  // a mark are the prompt's own first ids (a mark inside a token is not
+  // a position)
+  let stops = mark_positions(tk, prompt, marks, ids)
+  var kept_to = 0
   let t_tok = clock.since(tg0).micros()
   if m.room() > 0 && ids.len() + 1 > m.room() {
     // (it was read up to the limit, 41 s on Gemma 4 26B, and then
@@ -658,15 +704,28 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   while true {
     at = 0
     fed_ok = true
-    while fed_ok && fresh.len() - at > sh.piece {
-      let piece = fresh[at..at + sh.piece]
+    while fed_ok {
+      // (a part ends a piece on, or at the next mark when that is nearer:
+      // the model is told of the mark with exactly its positions held)
+      let (end, at_mark) = next_part(at, sh.piece, ids.len() - fresh.len(), stops)
+      if end >= fresh.len() {
+        break
+      }
+      let piece = fresh[at..end]
       let (ok, c2) = sh.gpu.with(fn(var n) {
         n = n + 1
-        m.feed(piece, cache)
+        let (ok1, c1) = m.feed(piece, cache)
+        if ok1 && at_mark {
+          m.mark(c1)
+        }
+        (ok1, c1)
       })
       cache = c2
       fed_ok = ok
-      at = at + sh.piece
+      at = end
+      if ok && at_mark {
+        kept_to = ids.len() - fresh.len() + end
+      }
       while sh.q.with(fn(var s) {
         s.waiting > 0
       }) {
@@ -1018,7 +1077,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   if text.contains("<|channel>") {
     text = strip_thinking(text)
   }
-  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, kept_tokens: 0, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
+  Gen{text: text, prompt_tokens: ids.len(), cached_tokens: p, kept_tokens: if kept_to > p { kept_to - p } else { 0 }, tokens: out.len(), finish: finish, prefill_us: prefill, how: how, emitted: emitted, err: err}
 }
 
 fn api_error(status: Int, msg: Str) -> http.Response {
@@ -1029,6 +1088,8 @@ fn api_error(status: Int, msg: Str) -> http.Response {
 
 // The most tokens one reply may run to, whatever the request asks
 // (Claude Code asks for tens of thousands).
+// The most tokens of a reply unless XO_CHAT_MAX_REPLY says (a request's
+// max_tokens over it is cut to it: Claude Code asks for 32,000).
 const MAX_REPLY = 1024
 
 fn str_field(v: json.Value, key: Str) -> Str {
@@ -1078,6 +1139,8 @@ struct Ask {
   // cache_control marks: for each, how many of msgs the marked prefix
   // holds (0: the tools alone), in order, none twice
   marks: List[Int]
+  // stop_sequences: the reply ends before the first of these in its text
+  stops: List[Str]
 }
 
 // Whether a block (or a tool) carries a cache_control mark.
@@ -1102,7 +1165,8 @@ fn any_marked(v: json.Value?) -> Bool {
   }
 }
 
-fn parse_ask(body: Bytes) -> Ask ! Str {
+// cap: the most tokens a reply may be given.
+fn parse_ask(body: Bytes, cap: Int) -> Ask ! Str {
   let v = json.parse_value(body.to_str_lossy()) ?? e => return Err("${e}")
   var msgs: List[json.Value] = []
   var system = drop_billing(text_blocks(v.get("system"), "\n\n"))
@@ -1148,6 +1212,14 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
         match it.get("content") {
           Some(json.Value.List(bs)) => blocks = bs
           _ => {}
+        }
+        for b in blocks {
+          let kind = str_field(b, "type")
+          if kind is "image" | "document" {
+            // (said, not dropped: a reply about a picture the model
+            // never saw would be made up)
+            return Err("messages.${mi}: a content block of type ${kind} is not supported by this server")
+          }
         }
         let text = text_blocks(it.get("content"), "\n")
         if role == "assistant" {
@@ -1209,15 +1281,36 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
     }
     _ => {}
   }
+  // (tool_choice none: the model is not told of the tools; a tool that
+  // must be called cannot be forced on a model and is left to it)
+  if str_field(v.get("tool_choice") ?? json.Value.Null, "type") == "none" {
+    tools = []
+  }
   let max_tokens = match v.get("max_tokens") {
     Some(json.Value.Int(n)) => n
-    _ => MAX_REPLY
+    _ => cap
+  }
+  var stops: List[Str] = []
+  match v.get("stop_sequences") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        match it {
+          json.Value.Str(s) => {
+            if s != "" {
+              stops.push(s)
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+    _ => {}
   }
   let stream = match v.get("stream") {
     Some(json.Value.Bool(b)) => b
     _ => false
   }
-  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > MAX_REPLY { MAX_REPLY } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks})
+  Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > cap { cap } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks, stops: stops})
 }
 
 fn anthropic_error(status: Int, msg: Str) -> http.Response {
@@ -1231,8 +1324,77 @@ fn call_input(c: Call) -> Str {
   }
 }
 
+fn report_to(stdio: Stdio, g: Gen) {
+  stdio.eprintln("prompt ${g.prompt_tokens} tokens, ${g.cached_tokens} from cache (${g.how}), ${g.prompt_tokens - g.cached_tokens} run in ${g.prefill_us} us, ${g.kept_tokens} newly kept at marks; ${g.tokens} generated (${g.finish}) ${g.err}")
+}
+
 fn report(os: Os, g: Gen) {
-  os.stdio.eprintln("prompt ${g.prompt_tokens} tokens, ${g.cached_tokens} from cache (${g.how}), ${g.prompt_tokens - g.cached_tokens} run in ${g.prefill_us} us; ${g.tokens} generated (${g.finish}) ${g.err}")
+  report_to(os.stdio, g)
+}
+
+// The Anthropic endpoints over a backend, added to r: POST /v1/messages
+// and /v1/messages/count_tokens. reply_cap: the most tokens of a reply.
+fn messages_routes(env: Env, clock: Clock, stdio: Stdio, var r: http.Router, be: Backend, reply_cap: Int) uses (clock, env, ffi, fs.write, net.dial, stdio) {
+  r.handle("POST /v1/messages/count_tokens", fn(req) {
+    let ask = match parse_ask(req.body, reply_cap) {
+      Ok(a) => a
+      Err(e) => return anthropic_error(400, e)
+    }
+    let n = be.count(ask_prompt(be, ask))
+    stdio.eprintln("count_tokens: ${n}")
+    http.text(200, "{\"input_tokens\":${n}}").with_header("Content-Type", "application/json")
+  })
+  r.handle("POST /v1/messages", fn(req) {
+    let ask = match parse_ask(req.body, reply_cap) {
+      Ok(a) => a
+      Err(e) => return anthropic_error(400, e)
+    }
+    if env.get("XO_CHAT_DUMP").is_some() {
+      // a debugging aid: each Anthropic request's rendered prompt
+      stdio.eprintln("PROMPT<<${ask_prompt(be, ask)}>>PROMPT")
+    }
+    let id = "${clock.now().unix_millis()}"
+    stdio.eprintln("messages: model ${ask.model}, ${ask.msgs.len()} messages, ${ask.tools.len()} tools, ${ask.marks.len()} marks, ${req.body.len()} body bytes, stream ${ask.stream}, max_tokens ${ask.max_tokens}")
+    if env.get("XO_CHAT_SIZES").is_some() {
+      // (sizes only: what a harness sends, by part)
+      let (zt, zs, zm, za) = ask_sizes(be, ask)
+      stdio.eprintln("sizes: tools ${zt}, system ${zs}, messages ${zm}, all ${za} tokens")
+    }
+    if ask.stream {
+      return http.stream(200, fn(w) -> () ! IoErr {
+        w.set_header("Content-Type", "text/event-stream")
+        w.set_header("Cache-Control", "no-cache")
+        let g = answer_stream(be, ask, id, fn(e) { sse.send(w, e).is_ok() })
+        report_to(stdio, g)
+        Ok(())
+      })
+    }
+    let (g, body) = answer(be, ask, id)
+    report_to(stdio, g)
+    if g.err != "" {
+      return anthropic_error(500, g.err)
+    }
+    http.text(200, body).with_header("Content-Type", "application/json")
+  })
+}
+
+// The messages endpoints alone over any backend, on addr until the
+// process ends (the proxy example: llama.cpp's server behind them).
+pub fn serve_backend(os: Os, be: Backend, addr: Str) -> () ! Str uses (clock, env, ffi, fs.write, net.dial, net.listen, stdio) {
+  let cap0 = Int.parse(os.env.get("XO_CHAT_MAX_REPLY") ?? "") ?? MAX_REPLY
+  var r = http.router()
+  messages_routes(os.env, os.clock, os.stdio, r, be, if cap0 < 1 { MAX_REPLY } else { cap0 })
+  r.handle("GET /v1/models", fn(_req) {
+    http.json(200, ModelList{object: "list", data: [ModelInfo{id: be.id(), object: "model", owned_by: "xo"}]})
+  })
+  r.not_found(fn(req) {
+    os.stdio.eprintln("not found: ${req.method} ${req.path}")
+    anthropic_error(404, "no route ${req.method} ${req.path}")
+  })
+  let l = os.net.listen(addr) ?? e => return Err("${e}")
+  os.stdio.println("serving ${be.id()} on http://${l.addr()}/v1")
+  http.server(l, r).serve() ?? e => return Err("${e}")
+  Ok(())
 }
 
 // Serves m on addr until the process ends: `from` is printed (the model
@@ -1242,7 +1404,7 @@ fn report(os: Os, g: Gen) {
 // lets other conversations generate between parts). `kvdir`: a
 // directory where long new prompts' keys and values are saved and from
 // which they are loaded at start ("" for neither).
-pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: Int, piece: Int, kvdir: Str) -> () ! Str uses clock, env, ffi, fs.read, fs.write, net.listen, stdio {
+pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: Int, piece: Int, kvdir: Str) -> () ! Str uses clock, env, ffi, fs.read, fs.write, net.dial, net.listen, stdio {
   let mid = m.id()
   // One generation at a time, and the last one's cache for the next.
   let gate = Mutex.new(Store{sessions: [], max: sessions, tick: 0, requests: 0, prompt_tokens: 0, cached_tokens: 0, prefill_us: 0, output_tokens: 0, saves: 0})
@@ -1260,6 +1422,8 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     }
   }
   let sh = Shared{guess: os.env.get("XO_CHAT_NO_GUESS").is_none(), times: os.env.get("XO_CHAT_TIMES").is_some(), piece: if piece > 0 { piece } else { 256 }, fs: os.fs, kvdir: kvdir, gate: gate, q: Mutex.new(Queue{pending: [], active: 0, batches: 0, steps: 0, waiting: 0}), work: Chan.new(4096), gpu: Mutex.new(0)}
+  let cap0 = Int.parse(os.env.get("XO_CHAT_MAX_REPLY") ?? "") ?? MAX_REPLY
+  let reply_cap = if cap0 < 1 { MAX_REPLY } else { cap0 }
   let be = EngineBackend{m: m, tk: tk, sh: sh, clock: os.clock}
   var r = http.router()
   r.handle("GET /v1/models", fn(_req) {
@@ -1285,7 +1449,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
         w.set_header("Content-Type", "text/event-stream")
         w.set_header("Cache-Control", "no-cache")
         let cid = "chatcmpl-${created}"
-        let g = generate(m, tk, sh, os.clock, prompt, body.max_tokens, pick, fn(piece, _first) {
+        let g = generate(m, tk, sh, os.clock, prompt, [], body.max_tokens, pick, fn(piece, _first) {
           let c = Chunk{id: cid, object: "chat.completion.chunk", created: created, model: mid, choices: [ChunkChoice{index: 0, delta: Delta{content: piece}, finish_reason: None}]}
           sse.send(w, sse.encode(json.encode_str(c))).is_ok()
         })
@@ -1295,7 +1459,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
         sse.send(w, sse.encode("[DONE]"))
       })
     }
-    let g = generate(m, tk, sh, os.clock, prompt, body.max_tokens, pick, fn(_piece, _first) { true })
+    let g = generate(m, tk, sh, os.clock, prompt, [], body.max_tokens, pick, fn(_piece, _first) { true })
     report(os, g)
     if g.err != "" {
       return api_error(500, g.err)
@@ -1309,42 +1473,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
       usage: Usage{prompt_tokens: g.prompt_tokens, completion_tokens: g.tokens, total_tokens: g.prompt_tokens + g.tokens, prompt_tokens_details: PromptDetails{cached_tokens: g.cached_tokens}},
     })
   })
-  r.handle("POST /v1/messages/count_tokens", fn(req) {
-    let ask = match parse_ask(req.body) {
-      Ok(a) => a
-      Err(e) => return anthropic_error(400, e)
-    }
-    let n = be.count(ask_prompt(be, ask))
-    os.stdio.eprintln("count_tokens: ${n}")
-    http.text(200, "{\"input_tokens\":${n}}").with_header("Content-Type", "application/json")
-  })
-  r.handle("POST /v1/messages", fn(req) {
-    let ask = match parse_ask(req.body) {
-      Ok(a) => a
-      Err(e) => return anthropic_error(400, e)
-    }
-    if os.env.get("XO_CHAT_DUMP").is_some() {
-      // a debugging aid: each Anthropic request's rendered prompt
-      os.stdio.eprintln("PROMPT<<${ask_prompt(be, ask)}>>PROMPT")
-    }
-    let id = "${os.clock.now().unix_millis()}"
-    os.stdio.eprintln("messages: model ${ask.model}, ${ask.msgs.len()} messages, ${ask.tools.len()} tools, ${req.body.len()} body bytes, stream ${ask.stream}, max_tokens ${ask.max_tokens}")
-    if ask.stream {
-      return http.stream(200, fn(w) -> () ! IoErr {
-        w.set_header("Content-Type", "text/event-stream")
-        w.set_header("Cache-Control", "no-cache")
-        let g = answer_stream(be, ask, id, fn(e) { sse.send(w, e).is_ok() })
-        report(os, g)
-        Ok(())
-      })
-    }
-    let (g, body) = answer(be, ask, id)
-    report(os, g)
-    if g.err != "" {
-      return anthropic_error(500, g.err)
-    }
-    http.text(200, body).with_header("Content-Type", "application/json")
-  })
+  messages_routes(os.env, os.clock, os.stdio, r, be, reply_cap)
   r.handle("GET /stats", fn(_req) {
     let bq = sh.q.with(fn(var s) {
       s.steps = s.steps + 0

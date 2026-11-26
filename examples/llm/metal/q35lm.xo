@@ -230,6 +230,9 @@ fn (n: Q35Lm) fork(cache: Cache, k: Int) -> Cache {
   Cache{keys: [], values: [], len: 0}
 }
 
+// (a cut back is exact, or has its own copy: nothing to keep)
+fn (n: Q35Lm) mark(cache: Cache) {}
+
 fn (n: Q35Lm) free(cache: Cache) {
   if cache.keys.is_empty() {
     return

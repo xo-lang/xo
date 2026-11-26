@@ -1,0 +1,112 @@
+// The llama-server backend against a scripted server in this process
+// (task #1006): no model.
+use std/http
+use std/json
+use std/sse
+
+// A stand-in for llama-server: /completion streams `pieces` as its
+// events and then the stop event; /tokenize answers three tokens. The
+// bodies it was sent are kept.
+fn fake_llama(pieces: List[Str], last: Str, seen: Mutex[List[Str]]) -> http.Router {
+  var r = http.router()
+  r.handle("POST /completion", fn(req) {
+    seen.with(fn(var l) {
+      l.push(req.body.to_str_lossy())
+    })
+    http.stream(200, fn(w) -> () ! IoErr {
+      w.set_header("Content-Type", "text/event-stream")
+      for p in pieces {
+        sse.send(w, sse.encode("{\"content\":${json.encode_str(p)},\"stop\":false}"))?
+      }
+      sse.send(w, sse.encode(last))
+    })
+  })
+  r.handle("POST /tokenize", fn(req) {
+    seen.with(fn(var l) {
+      l.push(req.body.to_str_lossy())
+    })
+    http.text(200, "{\"tokens\":[5,6,7]}").with_header("Content-Type", "application/json")
+  })
+  r
+}
+
+test "llama-server's stream becomes the reply's blocks, its counts the usage" {
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  let last = "{\"content\":\"\",\"stop\":true,\"stop_type\":\"eos\",\"tokens_predicted\":40,\"tokens_evaluated\":112,\"tokens_cached\":152,\"timings\":{\"cache_n\":100,\"prompt_n\":12}}"
+  let l = os.net.listen("127.0.0.1:0")?
+  let srv = http.server(l, fake_llama(cut(INK_RAW, 9), last, seen))
+  let b = llama_backend(os.net, "http://${l.addr()}", "ink")
+  scope s {
+    s.spawn_background(fn() { srv.serve() })
+    expect(b.count("anything")) == 3
+    let got: Mutex[List[Str]] = Mutex.new([])
+    let g = answer_stream(b, hello(), "7", fn(e) {
+      got.with(fn(var x) {
+        x.push(e)
+      })
+      true
+    })
+    expect(g.err) == ""
+    expect(replay(got.with_read(fn(x) { x }))) == ["thinking:The file is needed <first>.", "text:I'll read it.", "tool_use Read:{\"file_path\":\"/a/b.txt\",\"limit\":20}", "stop:tool_use"]
+    // of the prompt's 112 tokens 100 came from its cache
+    expect("${g.prompt_tokens} ${g.cached_tokens} ${g.tokens} ${g.finish}") == "112 100 40 stop"
+    let (g2, body) = answer(b, hello(), "8")
+    expect(g2.err) == ""
+    expect(str_field(parsed(body), "stop_reason")) == "tool_use"
+  }
+  // what it was asked: the tokenizer with special tokens read, then the prompt in Inkling's format
+  let bodies = seen.with_read(fn(x) { x })
+  expect(bodies.len()) == 3
+  expect(str_field(parsed(bodies[0]), "content")) == "anything"
+  let asked = parsed(bodies[1])
+  expect(str_field(asked, "prompt").ends_with("<|message_user|><|content_text|>hello<|end_message|>")) == true
+  expect(int_field(asked, "n_predict")) == 500
+  expect((asked.get("stream") ?? json.Value.Null).encode() + (asked.get("cache_prompt") ?? json.Value.Null).encode()) == "truetrue"
+}
+
+test "a reply llama-server stopped at its limit, and a server that is not there" {
+  let seen: Mutex[List[Str]] = Mutex.new([])
+  let last = "{\"content\":\"\",\"stop\":true,\"stop_type\":\"limit\",\"tokens_predicted\":2,\"tokens_evaluated\":9,\"tokens_cached\":11}"
+  let l = os.net.listen("127.0.0.1:0")?
+  let srv = http.server(l, fake_llama(["<|message_model|><|content_text|>one", " two"], last, seen))
+  let b = llama_backend(os.net, "http://${l.addr()}", "ink")
+  scope s {
+    s.spawn_background(fn() { srv.serve() })
+    let (g, body) = answer(b, hello(), "1")
+    expect("${g.err}|${g.finish}|${g.cached_tokens}") == "|length|0"
+    expect(str_field(parsed(body), "stop_reason")) == "max_tokens"
+    expect((parsed(body).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"one two\"}]"
+  }
+  let gone = llama_backend(os.net, "http://127.0.0.1:1", "ink")
+  let (g, body) = answer(gone, hello(), "2")
+  expect(g.err.starts_with("llama-server: ")) == true
+  expect(body) == ""
+  expect(gone.count("x")) == -1
+}
+
+fn post(r: http.Router, path: Str, body: Str) -> http.Response {
+  r.call(http.new_request("POST", path, headers: {"Content-Type": "application/json"}, body: body.bytes()))
+}
+
+test "the endpoints over a backend: a message, a count, a refusal, an unknown route" {
+  let b = fake_backend("ink", ["<|message_model|><|content_text|>Hello.<|end_message|><|content_model_end_sampling|>"])
+  var r = http.router()
+  messages_routes(os.env, os.clock, os.stdio, r, b, 1024)
+  let ask = "{\"model\":\"m\",\"max_tokens\":50,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+  let ok = post(r, "/v1/messages", ask)
+  expect(ok.status) == 200
+  let v = parsed(ok.body.to_str_lossy())
+  expect("${str_field(v, "type")} ${str_field(v, "role")} ${str_field(v, "stop_reason")}") == "message assistant end_turn"
+  expect((v.get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"Hello.\"}]"
+  // Claude Code's path carries a query
+  expect(post(r, "/v1/messages?beta=true", ask).status) == 200
+  let n = post(r, "/v1/messages/count_tokens", ask)
+  expect(n.status) == 200
+  expect(int_field(parsed(n.body.to_str_lossy()), "input_tokens") > 20) == true
+  let bad = post(r, "/v1/messages", "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}}]}]}")
+  expect(bad.status) == 400
+  let e = parsed(bad.body.to_str_lossy())
+  expect("${str_field(e, "type")} ${str_field(e.get("error") ?? json.Value.Null, "type")}") == "error invalid_request_error"
+  expect(str_field(e.get("error") ?? json.Value.Null, "message").contains("image")) == true
+  expect(post(r, "/v1/messages", "not json").status) == 400
+}

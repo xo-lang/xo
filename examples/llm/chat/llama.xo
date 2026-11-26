@@ -1,0 +1,125 @@
+// llama.cpp's server as a Backend (task #1006): the prompt goes to its
+// /completion endpoint as text and the reply comes back as server-sent
+// events. Start llama-server with --special, so that a format's markers
+// (Inkling's message headers) are in the text it sends: the endpoint
+// reads the reply by them. Its own prompt cache answers a prompt whose
+// start it has read (cache_prompt); a request's marks are not used.
+use std/http
+use std/json
+use std/sse
+
+pub struct LlamaBackend {
+  c: http.Client
+  // the server's address, as http://HOST:PORT
+  url: Str
+  kind: Str
+}
+
+// The server at url, whose model takes prompts in the chat format
+// `format` ("ink", ...).
+pub fn llama_backend(net: Net, url: Str, format: Str) -> LlamaBackend {
+  LlamaBackend{c: http.client(net, timeout: 3600s), url: url, kind: format}
+}
+
+fn (b: LlamaBackend) id() -> Str {
+  "llama-${b.kind}"
+}
+
+fn (b: LlamaBackend) format() -> Str {
+  b.kind
+}
+
+// The prompt's tokens by the server's /tokenize (special tokens read as
+// such); -1 when it does not answer.
+fn (b: LlamaBackend) count(prompt: Str) -> Int uses net.dial {
+  let body = "{\"content\":${json.encode_str(prompt)},\"add_special\":false,\"parse_special\":true}"
+  let resp = b.c.send(http.new_request("POST", "${b.url}/tokenize", headers: {"Content-Type": "application/json"}, body: body.bytes())) ?? _ => return -1
+  let v = json.parse_value(resp.body.to_str_lossy()) ?? _ => return -1
+  match v.get("tokens") {
+    Some(json.Value.List(items)) => items.len()
+    _ => -1
+  }
+}
+
+fn llama_int(v: json.Value, key: Str) -> Int {
+  match v.get(key) {
+    Some(json.Value.Int(n)) => n
+    Some(json.Value.Num(x)) => Int(x)
+    _ => 0
+  }
+}
+
+fn (b: LlamaBackend) generate(prompt: Str, _marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (net.dial, sync) {
+  var fields = "\"prompt\":${json.encode_str(prompt)},\"n_predict\":${max_tokens},\"stream\":true,\"cache_prompt\":true,\"temperature\":${pick.temp},\"top_p\":${pick.top_p}"
+  if pick.seed != 0 {
+    fields = fields + ",\"seed\":${pick.seed}"
+  }
+  var g = Gen{text: "", prompt_tokens: 0, cached_tokens: 0, kept_tokens: 0, tokens: 0, finish: "stop", prefill_us: 0, how: "llama-server", emitted: false, err: ""}
+  let st = b.c.open(http.new_request("POST", "${b.url}/completion", headers: {"Content-Type": "application/json"}, body: "{${fields}}".bytes())) ?? e => {
+    g.err = "llama-server: ${e}"
+    return g
+  }
+  if st.head().status != 200 {
+    let rest = st.read_all(65536) ?? _ => "".bytes()
+    g.err = "llama-server: status ${st.head().status}: ${rest.to_str_lossy()}"
+    return g
+  }
+  var p = sse.parser()
+  var text = StrBuilder.new()
+  var go = true
+  var done = false
+  while go && !done {
+    let chunk = match st.read() {
+      Ok(Some(c)) => c
+      Ok(None) => break
+      Err(e) => {
+        g.err = "llama-server: ${e}"
+        break
+      }
+    }
+    let events = p.feed(chunk) ?? e => {
+      g.err = "llama-server: ${e}"
+      break
+    }
+    for ev in events {
+      let v = json.parse_value(ev.data) ?? _ => continue
+      let piece = str_field(v, "content")
+      if piece != "" {
+        text.write(piece)
+        g.tokens = g.tokens + 1
+        g.emitted = true
+        if !emit(piece) {
+          go = false
+          break
+        }
+      }
+      match v.get("stop") {
+        Some(json.Value.Bool(true)) => {
+          done = true
+          // (tokens_evaluated is the whole prompt; its timings say how
+          // many of those its cache held, cache_n, and how many it read)
+          g.prompt_tokens = llama_int(v, "tokens_evaluated")
+          let tm = v.get("timings") ?? json.Value.Null
+          g.cached_tokens = llama_int(tm, "cache_n")
+          if g.cached_tokens > g.prompt_tokens {
+            g.cached_tokens = g.prompt_tokens
+          }
+          if llama_int(v, "tokens_predicted") > 0 {
+            g.tokens = llama_int(v, "tokens_predicted")
+          }
+          let limit = match v.get("stopped_limit") {
+            Some(json.Value.Bool(true)) => true
+            _ => false
+          }
+          if limit || str_field(v, "stop_type") == "limit" {
+            g.finish = "length"
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  st.close()
+  g.text = text.freeze()
+  g
+}

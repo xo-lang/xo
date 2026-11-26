@@ -81,6 +81,9 @@ fn (n: Lm) truncate(cache: Cache, k: Int) -> Cache { truncate_cache(cache, k) }
 
 fn (n: Lm) fork(cache: Cache, k: Int) -> Cache { fork_cache(cache, k) }
 
+// (a cut back is exact: nothing to keep)
+fn (n: Lm) mark(cache: Cache) {}
+
 fn (n: Lm) free(cache: Cache) { free_cache(cache) }
 
 fn (n: Lm) last_error() -> Str {

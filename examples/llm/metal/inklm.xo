@@ -11,8 +11,22 @@
 use c "xometal.h" link "libxometal.dylib" as mg
 
 // Kept states beside the empty one (XO_INK_KEEPS): each is about 340 MB
-// past 1,024 positions and 66 KB a position more.
-const INK_KEEPS = 4
+// past 1,024 positions and 66 KB a position more, 1.4 GB at the 15,600
+// positions of a Claude Code request, so few: the latest prompt's end is
+// the one the next request goes back to.
+const INK_KEEPS = 2
+
+// The positions a conversation holds unless XO_INK_POS says: Claude
+// Code's first request is 15,614 tokens in this format (12 tools 9,011,
+// its system prompt 6,148; measured with the proxy's script mode,
+// 2026-11-26), so 8,192 refused it and 16,384 left 770 for the
+// conversation. About 2.15 GB for the eight caches of the steps that
+// attend over everything.
+const INK_POS = 32768
+
+// States kept at requests' cache_control marks (XO_INK_MARKS), apart
+// from those: a system prompt's state is the one worth most.
+const INK_MARKS = 2
 
 struct InkRun {
   m: Ink
@@ -22,16 +36,21 @@ struct InkRun {
   // kept states, oldest first: (positions, handle); the first is the
   // empty state and stays
   keeps: List[(Int, Int)]
+  // the handles of the states kept at a request's marks: they go last
+  // when room is made
+  pinned: List[Int]
 }
 
 struct InkLm {
   cell: Mutex[InkRun]
   cap: Int
+  // kept states for prompts' ends, and for requests' marks
   keeps: Int
+  marks: Int
 }
 
 fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
-  let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 8192
+  let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? INK_POS
   var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp })?
   // (before any token: the state a new conversation starts from)
   let h0 = m.snap_keep(0)
@@ -44,7 +63,8 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   }
   let cap = m.max_pos
   let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
-  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)]}), cap: cap, keeps: if keeps < 1 { 1 } else { keeps }})
+  let marks = Int.parse(os.env.get("XO_INK_MARKS") ?? "") ?? INK_MARKS
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)], pinned: []}), cap: cap, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }})
 }
 
 // Of kept states (positions, handle; the first the empty state), the
@@ -75,15 +95,24 @@ fn ink_keeps_cut(keeps: List[(Int, Int)], k: Int) -> (List[(Int, Int)], List[Int
   (rest, gone)
 }
 
-// Room for one more kept state under max beside the empty one: the
-// states that stay and the handles given up, the oldest after the first.
-fn ink_keeps_room(keeps: List[(Int, Int)], max: Int) -> (List[(Int, Int)], List[Int]) {
+// Room for one more kept state of a kind: the states kept at a request's
+// marks (their handles in pinned) and the ones kept for prompts' ends
+// each have their own number, max of the kind asked for (pin), so room
+// for one never gives up the other. The states that stay and the handles
+// given up, the oldest of the kind first; the empty state always stays.
+fn ink_keeps_room(keeps: List[(Int, Int)], pinned: List[Int], pin: Bool, max: Int) -> (List[(Int, Int)], List[Int]) {
+  var of_kind = 0
+  for (i, kp) in keeps.indexed() {
+    if i >= 1 && pinned.contains(kp.1) == pin {
+      of_kind = of_kind + 1
+    }
+  }
   var rest: List[(Int, Int)] = []
   var gone: List[Int] = []
-  let over = keeps.len() - max
   for (i, kp) in keeps.indexed() {
-    if i >= 1 && i <= over {
+    if i >= 1 && pinned.contains(kp.1) == pin && of_kind >= max {
       gone.push(kp.1)
+      of_kind = of_kind - 1
     } else {
       rest.push(kp)
     }
@@ -107,6 +136,23 @@ fn ink_cut_reads(keeps: List[(Int, Int)], k: Int) -> Int {
   k - keeps[ink_keep_for(keeps, k)].0
 }
 
+// ids at the positions from pos on, INK_B of them a batch of the GPU
+// (ink.xo's step_many): the pick after the last when want (0 when not),
+// -1 when the engine failed.
+fn ink_run(m: Ink, ids: List[Int], pos: Int, want: Bool) -> Int {
+  var at = 0
+  var t = 0
+  while at < ids.len() {
+    let end = if at + INK_B < ids.len() { at + INK_B } else { ids.len() }
+    t = m.step_many(ids[at..end], pos + at, want && end == ids.len())
+    if t < 0 {
+      return -1
+    }
+    at = end
+  }
+  t
+}
+
 fn (var r: InkRun) drop_after(k: Int) {
   let (rest, gone) = ink_keeps_cut(r.keeps, k)
   for h in gone {
@@ -118,19 +164,23 @@ fn (var r: InkRun) drop_after(k: Int) {
 // The state as it is (after exactly r.held.len() positions) is kept; the
 // oldest kept one after the empty state goes when there are more than
 // max.
-fn (var r: InkRun) keep_here(max: Int) {
+fn (var r: InkRun) keep_here(max: Int, pin: Bool) {
   let k = r.held.len()
   for kp in r.keeps {
     if kp.0 == k {
       return
     }
   }
-  let (rest, gone) = ink_keeps_room(r.keeps, max)
+  let (rest, gone) = ink_keeps_room(r.keeps, r.pinned, pin, max)
   for h in gone {
     r.m.snap_drop(h)
   }
   r.keeps = rest
-  r.keeps.push((k, r.m.snap_keep(k)))
+  let h = r.m.snap_keep(k)
+  r.keeps.push((k, h))
+  if pin {
+    r.pinned.push(h)
+  }
 }
 
 // The conversation put back to its first k positions: the kept state
@@ -144,13 +194,11 @@ fn (var r: InkRun) back_to(k: Int) -> Bool {
     r.held = []
     return false
   }
-  for i in from..k {
-    if r.m.step(keep[i], i, false) < 0 {
-      let _z = r.m.snap_back(r.keeps[0].1)
-      r.drop_after(0)
-      r.held = []
-      return false
-    }
+  if k > from && ink_run(r.m, keep[from..k], from, false) < 0 {
+    let _z = r.m.snap_back(r.keeps[0].1)
+    r.drop_after(0)
+    r.held = []
+    return false
   }
   r.held = keep
   true
@@ -176,18 +224,27 @@ fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
     if start != r.held.len() || start + ids.len() > n.cap {
       return -1
     }
+    if ids.is_empty() {
+      return 0
+    }
+    // (a prompt's last part: all but its last token in batches, the
+    // state kept there, then the last token for the pick)
+    let cut = if kind == 0 { ink_keep_point(start + ids.len()) - start } else { ids.len() }
     var t = 0
-    let point = ink_keep_point(start + ids.len())
-    for (i, id) in ids.indexed() {
-      let last = i == ids.len() - 1
-      if kind == 0 && start + i == point {
-        r.keep_here(n.keeps)
+    if cut > 0 {
+      t = ink_run(r.m, ids[0..cut], start, kind == 2)
+      if t >= 0 {
+        for id in ids[0..cut] {
+          r.held.push(id)
+        }
       }
-      t = r.m.step(id, start + i, kind != 1 && last)
-      if t < 0 {
-        break
+    }
+    if t >= 0 && kind == 0 {
+      r.keep_here(n.keeps, false)
+      t = r.m.step(ids[cut], start + cut, true)
+      if t >= 0 {
+        r.held.push(ids[cut])
       }
-      r.held.push(id)
     }
     t
   })
@@ -282,6 +339,21 @@ fn (n: InkLm) truncate(cache: Cache, k: Int) -> Cache {
 // (one conversation: no second cache)
 fn (n: InkLm) fork(cache: Cache, k: Int) -> Cache {
   Cache{keys: [], values: [], len: 0}
+}
+
+// A request's mark: the state is kept here, among the marks' own (a
+// later version may write it with snap_save too, to be found again
+// after a restart).
+fn (n: InkLm) mark(cache: Cache) {
+  if cache.keys.is_empty() {
+    return
+  }
+  n.cell.with(fn(var r) {
+    if cache.len == r.held.len() {
+      r.keep_here(n.marks, true)
+    }
+    0
+  })
 }
 
 fn (n: InkLm) free(cache: Cache) {

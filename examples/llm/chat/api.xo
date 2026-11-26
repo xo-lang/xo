@@ -20,8 +20,8 @@ use std/sse
 pub interface Backend {
   fn id(self) -> Str
   fn format(self) -> Str
-  fn count(self, prompt: Str) -> Int
-  fn generate(self, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync)
+  fn count(self, prompt: Str) -> Int uses net.dial
+  fn generate(self, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, net.dial, sync)
 }
 
 // A model in this process (serve.xo's generate over an Engine).
@@ -60,10 +60,8 @@ fn (b: EngineBackend) count(prompt: Str) -> Int {
   b.tk.encode(prompt).len()
 }
 
-// (the marks are not used yet: the engine's own reuse, the longest
-// start a kept conversation shares with the prompt, answers)
-fn (b: EngineBackend) generate(prompt: Str, _marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
-  generate(b.m, b.tk, b.sh, b.clock, prompt, max_tokens, pick, fn(piece, _first) { emit(piece) })
+fn (b: EngineBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+  generate(b.m, b.tk, b.sh, b.clock, prompt, marks, max_tokens, pick, fn(piece, _first) { emit(piece) })
 }
 
 // A backend for tests: the reply is `pieces`, and the prompts it was
@@ -146,6 +144,57 @@ fn (b: FakeBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, _pi
   Gen{text: if b.raw != "" { b.raw } else { text }, prompt_tokens: prompt.len(), cached_tokens: cached, kept_tokens: kept, tokens: n, finish: finish, prefill_us: 0, how: "fake", emitted: emitted, err: ""}
 }
 
+// A backend that gives every prompt the same reply (the proxy's script
+// mode: a harness tried against the endpoint with no model, and its
+// requests measured). With a tokenizer the counts are its tokens, else
+// bytes.
+pub struct ScriptBackend {
+  kind: Str
+  raw: Str
+  tk: List[Tokenizer]
+}
+
+// text as a whole reply in the format's own writing; tk: none or one.
+pub fn script_backend(format: Str, text: Str, tk: List[Tokenizer]) -> ScriptBackend {
+  let raw = if format == "ink" { "<|message_model|><|content_text|>${text}<|end_message|><|content_model_end_sampling|>" } else { text }
+  ScriptBackend{kind: format, raw: raw, tk: tk}
+}
+
+fn (b: ScriptBackend) id() -> Str {
+  "script-${b.kind}"
+}
+
+fn (b: ScriptBackend) format() -> Str {
+  b.kind
+}
+
+fn (b: ScriptBackend) count(prompt: Str) -> Int {
+  if b.tk.is_empty() { prompt.len() } else { b.tk[0].encode(prompt).len() }
+}
+
+fn (b: ScriptBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, _pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses sync {
+  var n = 0
+  var text = ""
+  var finish = "stop"
+  // (a word a piece, as a model's tokens come)
+  for (i, w) in b.raw.split(" ").indexed() {
+    if n >= max_tokens {
+      finish = "length"
+      break
+    }
+    let piece = if i == 0 { w } else { " ${w}" }
+    text = text + piece
+    n = n + 1
+    if !emit(piece) {
+      break
+    }
+  }
+  // (what a backend that kept at the marks would keep: the prompt up to
+  // the last of them)
+  let kept = if marks.is_empty() { 0 } else { b.count(prompt[0..marks[marks.len() - 1]]) }
+  Gen{text: text, prompt_tokens: b.count(prompt), cached_tokens: 0, kept_tokens: kept, tokens: n, finish: finish, prefill_us: 0, how: "script", emitted: n > 0, err: ""}
+}
+
 // ---- formats ----
 
 // Whether a format's reply is read while it is written (the backend's
@@ -201,6 +250,41 @@ fn view_stop(g: Gen, v: InkReply) -> Str {
     return "tool_use"
   }
   if g.finish == "length" { "max_tokens" } else { "end_turn" }
+}
+
+// The stop_reason and stop_sequence members of a reply that hit the
+// stop sequence `hit` ("" for none).
+fn stop_members(g: Gen, v: InkReply, hit: Str) -> Str {
+  if hit != "" {
+    return "\"stop_reason\":\"stop_sequence\",\"stop_sequence\":${json.encode_str(hit)}"
+  }
+  "\"stop_reason\":\"${view_stop(g, v)}\",\"stop_sequence\":null"
+}
+
+// v with its text ended before the first of stops in it, and that stop
+// ("" when none is there). With whole false (a reply still being
+// written), an end of the text that may be a stop's start is held too.
+fn view_cut(v: InkReply, stops: List[Str], whole: Bool) -> (InkReply, Str) {
+  if stops.is_empty() {
+    return (v, "")
+  }
+  var at = v.text.len()
+  var hit = ""
+  for st in stops {
+    match v.text.find(st) {
+      Some(i) => {
+        if i < at {
+          at = i
+          hit = st
+        }
+      }
+      None => {}
+    }
+  }
+  if hit == "" && !whole {
+    at = v.text.len() - mark_tail(v.text, stops)
+  }
+  (InkReply{text: v.text[0..at], thinking: v.thinking, calls: v.calls}, hit)
 }
 
 // The blocks of a whole reply as JSON: its thinking, its text (when it
@@ -323,6 +407,25 @@ fn ask_prompt(b: Backend, ask: Ask) -> Str {
   format_prompt(b.format(), ask.msgs, ask.tools)
 }
 
+// A request's prompt by part, in the backend's count (tokens): its tools'
+// declaration, its system turns, its other messages, and all of it (the
+// rest is what the format writes for any conversation).
+fn ask_sizes(b: Backend, ask: Ask) -> (Int, Int, Int, Int) uses net.dial {
+  let f = b.format()
+  var sys: List[json.Value] = []
+  for m in ask.msgs {
+    if str_field(m, "role") != "system" {
+      break
+    }
+    sys.push(m)
+  }
+  let base = b.count(format_prompt(f, [], []))
+  let with_tools = b.count(format_prompt(f, [], ask.tools))
+  let with_sys = b.count(format_prompt(f, sys, ask.tools))
+  let total = b.count(ask_prompt(b, ask))
+  (with_tools - base, with_sys - with_tools, total - with_sys, total)
+}
+
 // Where a request's cache_control marks fall in its prompt, as byte
 // offsets in order: a mark after n messages is where the prompt of
 // those n alone and the whole prompt stop agreeing (a format may end a
@@ -357,14 +460,27 @@ fn gen_usage(g: Gen) -> Str {
 
 // A request answered whole: the generation (for the log) and the
 // message's JSON ("" when the generation failed, the reason in g.err).
-fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.write, sync) {
+fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.write, net.dial, sync) {
   let prompt = ask_prompt(b, ask)
-  let g = b.generate(prompt, mark_offsets(b.format(), ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(_piece) { true })
+  let format = b.format()
+  // (a live format's reply is read as it is written, to end at a stop
+  // sequence; another format's stop sequences are not applied)
+  let stops = if format_live(format) { ask.stops } else { [] }
+  let so_far = Mutex.new("")
+  let g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
+    if stops.is_empty() {
+      return true
+    }
+    so_far.with(fn(var raw) {
+      raw = raw + piece
+      view_cut(format_view(format, raw, false), stops, false).1 == ""
+    })
+  })
   if g.err != "" {
     return (g, "")
   }
-  let v = format_view(b.format(), g.text, true)
-  (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},\"stop_reason\":\"${view_stop(g, v)}\",\"stop_sequence\":null,\"usage\":${gen_usage(g)}}")
+  let (v, hit) = view_cut(format_view(format, g.text, true), stops, true)
+  (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},${stop_members(g, v, hit)},\"usage\":${gen_usage(g)}}")
 }
 
 // A request answered as a stream: each event's text goes to send as it
@@ -372,7 +488,7 @@ fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.writ
 // thinking, text and calls go out as they are written; another
 // format's text goes out as it is made and its calls at the end, since
 // a call is parsed before its block can start.
-fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, net.dial, sync) {
   let format = b.format()
   let live = format_live(format)
   let model = json.encode_str(ask.model)
@@ -381,22 +497,26 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
   }
   let st = Mutex.new((block_stream(id), ""))
   let gone = Mutex.new(false)
+  let stops = if live { ask.stops } else { [] }
   let prompt = ask_prompt(b, ask)
   let g = b.generate(prompt, mark_offsets(format, ask.msgs, ask.tools, ask.marks, prompt), ask.max_tokens, ask.pick, fn(piece) {
     let events = st.with(fn(var pair) {
       var (s, raw) = pair
       var out: List[Str] = []
+      var at_stop = false
       if live {
         raw = raw + piece
-        out = s.update(format_view(format, raw, false))
+        let (v1, hit1) = view_cut(format_view(format, raw, false), stops, false)
+        out = s.update(v1)
+        at_stop = hit1 != ""
       } else {
         s.say("text", piece, out)
         s.text = s.text + piece.len()
       }
       pair = (s, raw)
-      out
+      (out, at_stop)
     })
-    for e in events {
+    for e in events.0 {
       if !send(e) {
         gone.with(fn(var x) {
           x = true
@@ -404,13 +524,14 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
         return false
       }
     }
-    true
+    // (at a stop sequence the reply is over)
+    !events.1
   })
   if gone.with_read(fn(x) { x }) {
     // (the client left: nothing more is sent)
     return g
   }
-  let v = format_view(format, g.text, true)
+  let (v, hit) = view_cut(format_view(format, g.text, true), stops, true)
   let events = st.with(fn(var pair) {
     var (s, raw) = pair
     var out: List[Str] = []
@@ -429,7 +550,7 @@ fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync)
       return g
     }
   }
-  if send(ev("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"${view_stop(g, v)}\",\"stop_sequence\":null},\"usage\":${gen_usage(g)}}")) {
+  if send(ev("message_delta", "{\"type\":\"message_delta\",\"delta\":{${stop_members(g, v, hit)}},\"usage\":${gen_usage(g)}}")) {
     let _last = send(ev("message_stop", "{\"type\":\"message_stop\"}"))
   }
   g

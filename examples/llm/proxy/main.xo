@@ -1,0 +1,44 @@
+// proxy LLAMA_URL FORMAT [ADDR]: Anthropic's messages endpoint in front
+// of llama.cpp's server (task #1006), so that a harness that speaks it
+// (Claude Code: `ANTHROPIC_BASE_URL=http://ADDR claude`) drives a model
+// llama.cpp serves. LLAMA_URL is the server's address (http://HOST:PORT;
+// start llama-server with --special), FORMAT the model's chat format as
+// chat/api.xo names them (ink for Inkling 2), ADDR where this listens
+// (127.0.0.1:8090 unless given). The request's messages, tools and tool
+// results are written in the format, sent to /completion as text, and
+// the reply is read back into text, thinking and tool_use blocks.
+//
+// proxy script FORMAT [ADDR [MODEL_DIR]]: no model at all: every request
+// gets one fixed reply, and the log line of each says how long its
+// prompt is in the format (in the tokens of MODEL_DIR's tokenizer.json
+// when given, else in bytes): what a harness really sends, measured
+// before a model has to read it.
+use example.com/llm/chat
+
+fn main(os: Os) {
+  let args = os.env.args()
+  if args.len() < 2 {
+    os.stdio.println("usage: proxy LLAMA_URL FORMAT [ADDR] | proxy script FORMAT [ADDR [MODEL_DIR]]")
+    os.proc.exit(2)
+  }
+  let addr = args.get(2) ?? "127.0.0.1:8090"
+  if args[0] == "script" {
+    var tk: List[chat.Tokenizer] = []
+    if args.len() > 3 {
+      tk.push(chat.load_tokenizer(os.fs, args[3]) ?? e => {
+        os.stdio.println("proxy: ${e}")
+        os.proc.exit(1)
+      })
+    }
+    chat.serve_backend(os, chat.script_backend(args[1], "This is the scripted reply of the proxy: no model is behind it.", tk), addr) ?? e => {
+      os.stdio.println("proxy: ${e}")
+      os.proc.exit(1)
+    }
+    return
+  }
+  let be = chat.llama_backend(os.net, args[0], args[1])
+  chat.serve_backend(os, be, addr) ?? e => {
+    os.stdio.println("proxy: ${e}")
+    os.proc.exit(1)
+  }
+}

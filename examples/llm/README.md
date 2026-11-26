@@ -19,6 +19,8 @@ of its header.
   (`xomlx.cpp`), the first form, kept for comparison.
 - `chat/`: the tokenizer, the chat templates and the OpenAI and
   Anthropic style HTTP endpoints both forms serve.
+- `proxy/`: the Anthropic endpoint of `chat/` in front of llama.cpp's
+  server.
 - `inkref/`: Inkling 2 Mini on the CPU in plain Xo, no GPU and no
   library: a reference for the model's math (the loop over its core
   layers, attention by distance with a sink, short convolutions, the
@@ -331,10 +333,31 @@ thinking blocks go back into the conversation for a format that keeps them. The 
 and give their calls at the end, as before.
 
 `metal serve DIR` on an Inkling 2 Mini directory serves it (`metal/inklm.xo`, one conversation, `XO_INK_POS`
-positions, 8,192 unless set). The engine reads a prompt a token a batch, about 20 ms a token, so a harness's long
+positions, 32,768 unless set). The engine reads a prompt a token a batch, about 20 ms a token, so a harness's long
 system prompt takes over a minute the first time; what makes the next request fast is the state kept one token
-before each prompt's end (`XO_INK_KEEPS` of them, 4, about 340 MB each past 1,024 positions): a cut back is
+before each prompt's end (`XO_INK_KEEPS` of them, 2; about 340 MB each past 1,024 positions and 66 KB a
+position more, 1.4 GB at 15,600): a cut back is
 exact only at a kept state, and the next request, which is that prompt and more, goes back to it and reads only
 what is new. A request's `cache_control` marks are parsed and reach the backend as offsets in the prompt
-(`mark_offsets`), with `cache_creation_input_tokens` and `cache_read_input_tokens` in the usage; the engine
-backend does not keep states at them yet.
+(`mark_offsets`), with `cache_creation_input_tokens` and `cache_read_input_tokens` in the usage. The engine
+backend reads the prompt up to each mark as a part of its own and tells the engine (`Engine.mark`): Inkling keeps
+a state there, among the marks' own (`XO_INK_MARKS`, 2), so another conversation on the same system prompt starts
+from its end and not from nothing; the other engines' cuts are exact and they do nothing.
+
+`proxy LLAMA_URL FORMAT [ADDR]` (`proxy/main.xo`) is the same messages endpoint in front of llama.cpp's server
+(`chat/llama.xo`, a second `Backend`): the request is written in the model's chat format, sent to `/completion`
+as text, and the stream read back into blocks. Start llama-server with `--special` so the format's markers are in
+its text. Tested against a scripted server in the test's own process (`chat/llama_test.xo`), no model.
+`proxy script FORMAT [ADDR [MODEL_DIR]]` has no model at all: one fixed reply, and with `XO_CHAT_SIZES=1` a log
+line of each request's prompt by part. Claude Code's first request (`claude -p`, 2026-11-26) measured that way
+in Inkling's format and tokens: 15,614 (its 12 tools 9,011, its system prompt 6,148, the messages 443), one
+`cache_control` mark at the system prompt's end. At a token a batch that is about 5 minutes for the first read;
+the mark's kept state is what later conversations start from.
+
+What the endpoint takes: `stream`, system text or blocks, text, `tool_use`, `tool_result` and `thinking` blocks,
+`tools`, `max_tokens` (cut to `XO_CHAT_MAX_REPLY`, 1,024 unless set: Claude Code asks for 32,000),
+`temperature`, `top_p`, `cache_control`, and `stop_sequences` for a format read while it is written (Inkling's:
+the reply ends before the stop, none of its start shows, `stop_reason` is `stop_sequence`). What it refuses: image and document blocks (400, naming the type; a
+reply about a picture the model never saw would be made up). `tool_choice` none leaves the tools out of the
+prompt; a forced tool is not forced (the model decides). Not there yet: `stop_sequences` for the formats read at
+the end.

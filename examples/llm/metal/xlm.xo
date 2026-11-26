@@ -764,6 +764,9 @@ fn (n: XLm) fork(cache: Cache, k: Int) -> Cache {
   Cache{keys: [s], values: [], len: k}
 }
 
+// (a cut back is exact, or has its own copy: nothing to keep)
+fn (n: XLm) mark(cache: Cache) {}
+
 fn (n: XLm) free(cache: Cache) {
   n.settle()
   if cache.keys.is_empty() {

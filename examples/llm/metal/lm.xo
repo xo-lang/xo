@@ -422,6 +422,9 @@ fn (n: Lm) fork(cache: Cache, k: Int) -> Cache {
   Cache{keys: [s], values: [], len: k}
 }
 
+// (a cut back is exact, or has its own copy: nothing to keep)
+fn (n: Lm) mark(cache: Cache) {}
+
 fn (n: Lm) free(cache: Cache) {
   // (no settle: nothing here touches the GPU, and the step in flight
   // writes past the positions any conversation counts)
