@@ -1,13 +1,30 @@
-# run_openai.py URL TASKS OUT [--only KIND] (task #1005): gives every task of TASKS to a server that speaks the
+# run_openai.py URL TASKS OUT [--only KIND] [--native-tools] (task #1005): gives every task of TASKS to a server that speaks the
 # OpenAI chat completions API at URL (llama.cpp's llama-server, or any other), with the task set's fixed settings:
 # the prompt as one user turn, no system prompt, temperature 0, at most 4,096 new tokens, the model's own default
 # reasoning (no reasoning flag is sent). Writes a line a task to OUT: {"id", "text", "seconds",
 # "completion_tokens", "thinking_chars", "finish"}: text is the reply without the thinking (the server returns
-# that apart as reasoning_content), finish the server's finish_reason ("length": cut at the limit). python3 -I run_openai.py http://127.0.0.1:8090 tasks.jsonl replies.jsonl
+# that apart as reasoning_content), finish the server's finish_reason ("length": cut at the limit).
+# --native-tools (a second column for the tool tasks): a tool task's tools go in the API's own `tools` field (each
+# a function with string parameters, all required), so the model's chat template renders them in its native
+# format, and the user turn is the task's request alone; the server's parsed tool call is written as the text
+# {"tool": NAME, "args": {...}} for the same scorer (no call: the reply's text as it is). python3 -I run_openai.py http://127.0.0.1:8090 tasks.jsonl replies.jsonl
 import json, sys, time, urllib.request
+
+# A tool task's prompt apart: its tools in the API's form, and its request.
+def native(prompt):
+    a = prompt.index("The tools:\n") + len("The tools:\n")
+    b = prompt.index("\nReply with only one JSON object")
+    tools = []
+    for t in json.loads(prompt[a:b]):
+        props = {k: {"type": "string"} for k in t["args"]}
+        tools.append({"type": "function", "function": {"name": t["name"], "description": t["description"],
+                      "parameters": {"type": "object", "properties": props, "required": list(t["args"])}}})
+    return tools, prompt[prompt.index("Request: ") + len("Request: "):].strip()
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
+nat = "--native-tools" in sys.argv
+dry = "--dry" in sys.argv   # (prints the request bodies and sends nothing)
 url, tasks, out = args[0].rstrip("/"), args[1], args[2]
 if only in args:
     args.remove(only)
@@ -19,8 +36,15 @@ with open(out, "w") as f:
         t = json.loads(line)
         if only and t["kind"] != only:
             continue
-        body = json.dumps({"messages": [{"role": "user", "content": t["prompt"]}], "temperature": 0, "max_tokens": 4096,
-                           "stream": False}).encode()
+        req_body = {"messages": [{"role": "user", "content": t["prompt"]}], "temperature": 0, "max_tokens": 4096, "stream": False}
+        if nat and t["kind"] == "tool":
+            tools, request = native(t["prompt"])
+            req_body["messages"] = [{"role": "user", "content": request}]
+            req_body["tools"] = tools
+        if dry:
+            print(json.dumps(req_body)[:400])
+            continue
+        body = json.dumps(req_body).encode()
         req = urllib.request.Request(url + "/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
         t0 = time.time()
         try:
@@ -28,6 +52,11 @@ with open(out, "w") as f:
                 d = json.loads(r.read())
             msg = d["choices"][0]["message"]
             text = msg.get("content") or ""
+            calls = msg.get("tool_calls") or []
+            if nat and calls:
+                fn = calls[0].get("function", {})
+                a = fn.get("arguments", {})
+                text = json.dumps({"tool": fn.get("name", ""), "args": json.loads(a) if isinstance(a, str) else a})
             toks = d.get("usage", {}).get("completion_tokens", 0)
             think = len(msg.get("reasoning_content") or "")
             fin = d["choices"][0].get("finish_reason", "")

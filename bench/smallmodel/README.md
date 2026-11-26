@@ -34,5 +34,11 @@ of the second model was read; the strict rule stays the headline and both column
 Checked under both rules: reference answers 47 of 47, wrong answers 0 of 47, a wrong value with the right unit
 still fails.
 
+`run_openai.py --only tool --native-tools` asks the 8 tool tasks a second way: the tools in the API's `tools`
+field, so each model's template renders them in its own tool format, the user turn the request alone, the
+server's parsed call scored by the same rule. It is a column of its own beside the plain-prompt one (where the
+tools are JSON in the prompt), added on 2026-11-26 after the plain-prompt scores (Inkling 5, Qwen 8 of 8) and
+committed before its first run.
+
 What it is not: a benchmark to quote. 47 tasks tell two models apart only when they differ by several tasks;
 the published tables it is meant to check are in bench/results/model-survey-2026-11-26.md, marked unverified.
