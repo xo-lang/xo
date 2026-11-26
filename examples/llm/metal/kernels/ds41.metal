@@ -554,6 +554,21 @@ kernel void dsshmlp(device const uint *w1 [[buffer(0)]], device const ushort *s1
   a = min(a, lim);
   if (t.x == 0) ff[t.y] = a / (1.0f + exp(-a)) * clamp(c, -lim, lim);
 }
+// dsshmlp for P inputs at once (task #974): ff[q * R + row], each input's two sums by dsqdot itself, as dsqlinp's
+// (the same values as dsshmlp a position). p: H, bits, limit, P, R
+kernel void dsshmlpp(device const uint *w1 [[buffer(0)]], device const ushort *s1 [[buffer(1)]], device const ushort *b1 [[buffer(2)]],
+                     device const uint *w3 [[buffer(3)]], device const ushort *s3 [[buffer(4)]], device const ushort *b3 [[buffer(5)]],
+                     device const float *x [[buffer(6)]], device float *ff [[buffer(7)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint K = p[0], bits = p[1], P = p[3], R = p[4], words = K / 64 * 2 * bits, g = K / 64;
+  float lim = as_type<float>(p[2]);
+  for (uint q = 0; q < P; q++) {
+    float a = simd_sum(dsqdot(w1 + t.y * words, s1 + t.y * g, b1 + t.y * g, x + q * K, K, bits, t.x));
+    float c = simd_sum(dsqdot(w3 + t.y * words, s3 + t.y * g, b3 + t.y * g, x + q * K, K, bits, t.x));
+    a = min(a, lim);
+    if (t.x == 0) ff[q * R + t.y] = a / (1.0f + exp(-a)) * clamp(c, -lim, lim);
+  }
+}
 // g5rnorm and dsrenorm in one: the picks' weights score / (the sum + 1e-20) * the scale, and behind a halt the
 // held picks' scaled up to the whole. One SIMD group. p: K, the scale, the picks' place, the layer's place in tab
 kernel void dsrn2(device float *wt [[buffer(0)]], device const uint *tab [[buffer(1)]],

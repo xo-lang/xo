@@ -210,6 +210,16 @@ struct DS {
   // into them (axq, aqa, akv, aqrq, aq, aoaq, ao)
   // (false: the batch's matrices a position at a time with step()'s kernel, XO_DS_FUSE=0: a check)
   fuse: Bool
+  // (the MLP's stages: the rounded inputs in one buffer, bxq its views; a position's routed experts' sum; the
+  // shared expert's hidden, its rounding and its output in one buffer each, and a position's views)
+  bxqall: Int
+  bro: List[Int]
+  sffall: Int
+  sffqall: Int
+  shall: Int
+  asff: List[Int]
+  asffq: List[Int]
+  ash: List[Int]
   bapre: List[Int]
   bapost: List[Int]
   bacomb: List[Int]
@@ -300,6 +310,7 @@ const DK_ADDEXP: Int = 41
 const DK_COLP: Int = 42
 const DK_COLF: Int = 43
 const DK_QLINP: Int = 44
+const DK_SHMLPP: Int = 45
 
 // The scratch buffers' places in DS.t.
 const DT_QA: Int = 0
@@ -800,8 +811,9 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int, stdread: 
     mk_kernel(src, "dscolp")?,
     mk_kernel(src, "dscolf")?,
     mk_kernel(src, "dsqlinp")?,
+    mk_kernel(src, "dsshmlpp")?,
   ]
-  let knames = ["dsqlin", "dsfq8", "dsfq4", "dsfq4c", "dshcmix", "dsput", "dsrot", "dsattw", "dsattp", "dsattsm", "dsatto", "dswoa", "dscomp2", "dsidx", "dsblk", "dstop", "dsrank", "dsxmlp", "dsxdown", "dsengrow", "dsmxlin", "dsenggate", "dsengadd", "g5hcsink", "g5hccollapse", "g5hcexpand", "g5rms", "g5bflin", "g5emb", "g5act", "g5add", "g5rnorm", "dsscore", "dshcmixp", "dshcmixf", "dsrenorm", "dsflag", "dsfq8", "dsnormfq", "dsshmlp", "dsrn2", "dsaddexp", "dscolp", "dscolf", "dsqlinp"]
+  let knames = ["dsqlin", "dsfq8", "dsfq4", "dsfq4c", "dshcmix", "dsput", "dsrot", "dsattw", "dsattp", "dsattsm", "dsatto", "dswoa", "dscomp2", "dsidx", "dsblk", "dstop", "dsrank", "dsxmlp", "dsxdown", "dsengrow", "dsmxlin", "dsenggate", "dsengadd", "g5hcsink", "g5hccollapse", "g5hcexpand", "g5rms", "g5bflin", "g5emb", "g5act", "g5add", "g5rnorm", "dsscore", "dshcmixp", "dshcmixf", "dsrenorm", "dsflag", "dsfq8", "dsnormfq", "dsshmlp", "dsrn2", "dsaddexp", "dscolp", "dscolf", "dsqlinp", "dsshmlpp"]
   let (lcos, lsin) = ds_rot_tables(max_pos, rope, num(c, "rope_theta")?, [])?
   let (ccos, csin) = ds_rot_tables(max_pos, rope, num(c, "compress_rope_theta")?, yarn)?
   let s = win + max_pos
@@ -821,6 +833,26 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int, stdread: 
   var bcand: List[Int] = []
   var bselb: List[Int] = []
   var berows: List[Int] = []
+  let bxqall = scratch(batch * h + 64)?
+  let sffall = scratch(batch * minter + 64)?
+  let sffqall = scratch(batch * minter + 64)?
+  let shall = scratch(batch * h + 64)?
+  var bro: List[Int] = []
+  var asff: List[Int] = []
+  var asffq: List[Int] = []
+  var ash: List[Int] = []
+  for bp in 0..batch {
+    bro.push(scratch(h)?)
+    let v_sff = mg.xg_alias()
+    mg.xg_point_at(v_sff, sffall, bp * minter * 4)
+    asff.push(v_sff)
+    let v_sffq = mg.xg_alias()
+    mg.xg_point_at(v_sffq, sffqall, bp * minter * 4)
+    asffq.push(v_sffq)
+    let v_sh = mg.xg_alias()
+    mg.xg_point_at(v_sh, shall, bp * h * 4)
+    ash.push(v_sh)
+  }
   var bapre: List[Int] = []
   var bapost: List[Int] = []
   var bacomb: List[Int] = []
@@ -872,7 +904,9 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int, stdread: 
     bxb.push(scratch(4 * h)?)
     bpm.push(scratch(32)?)
     bpm.push(scratch(32)?)
-    bxq.push(scratch(h)?)
+    let v_xq = mg.xg_alias()
+    mg.xg_point_at(v_xq, bxqall, _p * h * 4)
+    bxq.push(v_xq)
     bfpost.push(scratch(32)?)
     bfcomb.push(scratch(32)?)
     bsi.push(scratch(n * 32 + 16)?)
@@ -995,6 +1029,14 @@ fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, batch: Int, stdread: 
     bselb: bselb,
     berows: berows,
     fuse: true,
+    bxqall: bxqall,
+    bro: bro,
+    sffall: sffall,
+    sffqall: sffqall,
+    shall: shall,
+    asff: asff,
+    asffq: asffq,
+    ash: ash,
     bapre: bapre,
     bapost: bapost,
     bacomb: bacomb,
@@ -1466,11 +1508,28 @@ fn (var m: DS) step_multi(ids: List[Int], pos0: Int) -> Int {
       m.rk(DK_RN2, [m.bsw[p], m.tab, m.bsi[p], m.miss], 1, [u(m.top_k), fbits(m.scaling), u(li * m.pw), u(li * m.experts)])
       m.rk(DK_XMLP, m.pool22 + [m.tab, m.bsi[p], m.bsw[p], m.bxq[p], t[DT_FF], m.miss], kn, [u(m.minter), u(h), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), fbits(m.limit), u(li)])
       m.fqr(DK_FQ8, t[DT_FF], t[DT_FFQ], kn)
-      m.rk(DK_XDOWN, m.pool22 + [m.tab, m.bsi[p], t[DT_FFQ], t[DT_RO], m.miss], h, [u(h), u(m.minter), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), u(m.top_k)])
-      m.rk(DK_SHMLP, [ly.s1.w, ly.s1.s, ly.s1.b, ly.s3.w, ly.s3.s, ly.s3.b, m.bxq[p], t[DT_SFF]], m.minter, [u(h), u(ly.s1.bits), fbits(m.limit)])
-      m.fqr(DK_FQ8, t[DT_SFF], t[DT_SFFQ], m.minter)
-      m.qlin(ly.s2, t[DT_SFFQ], t[DT_SH], h, m.minter)
-      m.rp(DK_ADDEXP, [m.bxb[p], t[DT_RO], t[DT_SH], m.bfpost[p], m.bfcomb[p], m.bxa[p]], 4 * h, [u(h)])
+      m.rk(DK_XDOWN, m.pool22 + [m.tab, m.bsi[p], t[DT_FFQ], m.bro[p], m.miss], h, [u(h), u(m.minter), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), u(m.top_k)])
+    }
+    // (the shared expert once for the batch: its gate and up rows with the activation, then its down matrix)
+    if m.fuse {
+      m.rk(DK_SHMLPP, [ly.s1.w, ly.s1.s, ly.s1.b, ly.s3.w, ly.s3.s, ly.s3.b, m.bxqall, m.sffall], m.minter, [u(h), u(ly.s1.bits), fbits(m.limit), u(np), u(m.minter)])
+    } else {
+      for p in 0..np {
+        m.rk(DK_SHMLP, [ly.s1.w, ly.s1.s, ly.s1.b, ly.s3.w, ly.s3.s, ly.s3.b, m.bxq[p], m.asff[p]], m.minter, [u(h), u(ly.s1.bits), fbits(m.limit)])
+      }
+    }
+    for p in 0..np {
+      m.fqr(DK_FQ8, m.asff[p], m.asffq[p], m.minter)
+    }
+    if m.fuse {
+      m.rk(DK_QLINP, [ly.s2.w, ly.s2.s, ly.s2.b, m.sffqall, m.shall], h, [u(m.minter), u(ly.s2.bits), u(np), u(h)])
+    } else {
+      for p in 0..np {
+        m.qlin(ly.s2, m.asffq[p], m.ash[p], h, m.minter)
+      }
+    }
+    for p in 0..np {
+      m.rp(DK_ADDEXP, [m.bxb[p], m.bro[p], m.ash[p], m.bfpost[p], m.bfcomb[p], m.bxa[p]], 4 * h, [u(h)])
     }
   }
   if mg.xg_commit() < 0 {
