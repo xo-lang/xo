@@ -2404,6 +2404,39 @@ or by the std module's per-backend implementation file.
     (`XO0605`; decision 0440).
   - `@static T.name` on a constant: it is the type constant `T.name`
     (`Int.max`), not a name of its module (decision 0587).
+- **Kernel markers** (decision 0770). Four markers are read in any
+  module's doc comments. They tell the checker where a program makes
+  and runs GPU kernels whose source it embeds, so each call is checked
+  against the kernel's own parameter list:
+  - `@kernel_source: A, B` on a struct: the `embed` constants (`Str`,
+    a `.metal` file each) its kernels come from.
+  - `@kernel_new` on a function: its last argument is a kernel's name.
+    In a struct literal of a `@kernel_source` struct, a field set by
+    such a call with a literal name holds that kernel, and a field set
+    by a list literal of such calls holds each at its index. A name
+    none of the struct's sources declares is `XO1522`.
+  - `@kernel_call: K BUFS PS` on a function: the names of its
+    parameters that are the kernel, the list of buffers and the list of
+    parameter words (`PS` may be left out). At a call, when the kernel
+    argument is a kernel field, a kernel list's element at a constant
+    index, or an `if` between two of them, the buffer list is counted
+    against the kernel's slots (`XO1523`: the buffers bind slots 0, 1,
+    ... in order, so the count is the kernel's highest slot plus one)
+    and the parameter list against the words the kernel reads
+    (`XO1524`, for too few; words the kernel does not read say
+    nothing). A list is counted when it is a list literal or a `+` of
+    counted lists; a piece of unknown length makes the count a lower
+    bound. A kernel whose source indexes its parameter buffer by a
+    variable has no word count and is not checked on that point.
+  - `@kernel_unchecked` on a function: a call in it whose kernel the
+    checker cannot follow is let through. Elsewhere such a call is
+    `XO1525`, except when the kernel argument is a local or a parameter
+    of the calling function, or a local list or a list indexed by one
+    (a wrapper; a later stage follows these).
+  A kernel is read from Metal Shading Language source: `kernel void
+  NAME(...)`, an explicit template instantiation with a `host_name`,
+  and a function-like macro whose first parameter names the kernel it
+  defines.
 - Generated binding files are rewritten by `xo bind --c` and are never
   edited.
 
@@ -4126,6 +4159,10 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1517` | error | build | a windows program's resource input that cannot be used: the `--versioninfo` JSON cannot be read or parsed, an `--icon` file cannot be read or is not an icon, a `--manifest` file cannot be read; the message carries goversioninfo's text (decision 0560) |
 | `XO1518` | error | checker | a function's `as c "name"` clause breaks a C export rule: a method, not `pub fn`, generic, a `var` parameter, a Bool or function type parameter, more than 8 integer parameter words, a Bytes, Str, Bool or function type result, a name that is not a C identifier or starts with `xo_` (decision 0574) |
 | `XO1519` | error | checker | `embed.build` breaks a rule: a target other than `wasip1/wasm`, a package outside the declaring module (or the declaring package itself), arguments that are not two plain string literals, a constant not typed `Bytes`, or an `embed.build` in a package that `embed.build` builds (decision 0663) |
+| `XO1522` | error | checker | a kernel made by name (a `@kernel_new` call in a struct literal of a `@kernel_source` struct) that none of the struct's embedded kernel sources declares (decision 0770) |
+| `XO1523` | error | checker | a `@kernel_call` call passes a number of buffers that is not the kernel's highest buffer slot plus one (more than it, when part of the list has an unknown length) (decision 0770) |
+| `XO1524` | error | checker | a `@kernel_call` call passes fewer parameter words than the kernel reads (decision 0770) |
+| `XO1525` | error | checker | a `@kernel_call` call whose kernel argument the checker cannot follow to the name it was made with, outside a `@kernel_unchecked` function (decision 0770) |
 | `XO1521` | error | build | a Linux program linked with no C library (no `use c`, decision 0206), built with the LLVM backend and `$XO_CLANG`, whose link adds an object (a clang wrapper's) that calls a symbol such a link does not define; found before the compile by a probe link through that clang, and names the object and the symbol (`XO_NOLIBC=0` links the C library) |
 
 `XO1001` is reserved: no `std/sys/<os>` module exists yet (14), so it is

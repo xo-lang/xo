@@ -1,6 +1,6 @@
 # 0770: Checked kernel calls (a foreign kernel's signature checked at each call)
 
-Status: Proposed (Xo Lang 1, 2026-11-26, task #976). The owner chose
+Status: Proposed, stage 1 built (Xo Lang 1, 2026-11-26, task #976; see "Stage 1 as built"). The owner chose
 the direction on 2026-11-26 (xw ask #413, decision #416: the compiler
 checks each call, in two stages, as a general checked foreign kernel
 signature with Metal's MSL as its first parser). How a call names its
@@ -136,6 +136,47 @@ p976-977-xo-ai-answers.md). The tags fit; these shapes refine Decision
   known" off inside it and nothing else.
 - A lower bound for a list with a piece of unknown length is accepted
   for stage 1 (xo-ai: `m.pool22` is always 22 long).
+
+## Stage 1 as built (2026-11-26, task #976)
+
+compiler/check kernelsig.xo (the reader) and kernelcheck.xo (the check),
+hooked where an embedded `Str` is read (embed.xo), where a struct
+literal is checked (expr.xo) and after a call's arguments have their
+types (call.xo). Codes XO1522 to XO1525. What differs from the Decision
+above, each from running the check over examples/llm/metal (about 580
+call lines, nine .metal files, on a scratch copy with the tags added):
+
+- **Buffers are counted against the highest slot plus one**, not the
+  number of buffers a kernel declares: moe.metal's `xvapply` declares
+  slots 0, 1, 2, 3 and 5, and its call rightly passes six.
+- **Only too few parameter words is an error.** Twenty calls pass a
+  word the kernel does not read (a kernel with no parameter buffer
+  given one word; four read and five passed). That is harmless, and the
+  mistake the task is for is the other way (a kernel reading past what
+  was bound).
+- **A macro that defines kernels is read** (`#define QW_MMT(NAME, ...)`
+  then `QW_MMT(qwmmt1, ...)`: 19 kernels of qwen.metal).
+- **Followed in stage 1:** a kernel field, a kernel list's element at a
+  constant index, an `if` between two of them. **Let through without a
+  check:** a local or a parameter as the kernel, a local list, a list
+  indexed by a local (wrappers, kernels held in locals, the tests'
+  local lists). The parameter requirement inference for wrappers and
+  the following of locals are not built; a call through them is not
+  checked yet.
+- **The same name in two sources** is looked up in the order the tag
+  lists them (the first wins); the error at the tag is not built. With
+  one tag for every file the lookup found gemma.metal's `amax` for
+  llama.xo's, which reads four words where llama's reads two: a
+  struct's tag lists its own file first.
+- **Not built:** `// xo:params N`; a parameter list inside `#if` is not
+  detected.
+
+Result on the example with each struct tagged with the files its source
+is joined from: no finding. A planted mistake (one buffer and the
+parameter word removed from `G5.bflin`'s call) gives XO1523 and XO1524
+at the call, naming `kernels/glm5.metal` and its slots. The tags are
+not in this change: xo-ai owns examples/llm/metal and adds them (the
+patch is notes p976-tags.patch).
 
 ## Stages
 

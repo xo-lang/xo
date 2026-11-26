@@ -1449,6 +1449,14 @@ fn (var c: Checker) record_spawn(recv: Expr, call: Expr, task_t: Int) {
 /// A call of a declared function or method (pre binds receiver type
 /// parameters; recv is the receiver expression, zero or one element).
 fn (var c: Checker) call_func(fo: Int, pre: Subst, targs: List[Int], has_targs: Bool, call: Expr, hint: Int, recv: List[Expr]) -> Int {
+  let t = c.call_func0(fo, pre, targs, has_targs, call, hint, recv)
+  // after the arguments have their types: a `@kernel_call` function's
+  // call against its kernel's signature (decision 0770)
+  c.kernel_call_check(fo, call)
+  t
+}
+
+fn (var c: Checker) call_func0(fo: Int, pre: Subst, targs: List[Int], has_targs: Bool, call: Expr, hint: Int, recv: List[Expr]) -> Int {
   let (span, fun, args) = call_parts(call)
   if !c.objs[fo].flags.sig_done() {
     c.infer_args(args)

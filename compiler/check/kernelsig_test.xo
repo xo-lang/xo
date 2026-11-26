@@ -53,3 +53,15 @@ test "kernelsig: a longer name that contains the parameter buffer's is no use of
   expect(sig_of(src, "k").params) == 2
 }
 
+
+test "kernelsig: a macro that defines a kernel gives one for each name it is given" {
+  let src = "#define MM(NAME, M) \\\nkernel void NAME(device half *a [[buffer(0)]], device float *c [[buffer(1)]], \\\n  constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) { \\\n  c[g] = float(a[g]) * float(p[2]) * M; \\\n}\nMM(mm1, 64)\nMM(mm2, 32)\nkernel void plain(device float *o [[buffer(0)]], uint g [[thread_position_in_grid]]) {\n  o[g] = 0;\n}\n"
+  let all = metal_kernel_sigs(src)
+  var names: List[Str] = []
+  for s in all {
+    names.push(s.name)
+  }
+  expect(names) == ["mm1", "mm2", "plain"]
+  expect(buf_text(all[0])) == "0:a:half:w 1:c:float:w"
+  expect(all[1].params) == 3
+}

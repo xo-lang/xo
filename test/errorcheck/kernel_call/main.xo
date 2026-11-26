@@ -1,0 +1,98 @@
+// XO1522 to XO1525: a kernel call checked against the kernel's signature
+// in its embedded source (decision 0770).
+const K: Str = embed("k.metal")
+
+/// @kernel_new
+fn mk(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_call: k bufs ps
+fn run(k: Int, bufs: List[Int], rows: Int, ps: List[Int]) -> Int {
+  k + bufs.len() + rows + ps.len()
+}
+
+/// @kernel_call: k bufs
+fn run_plain(k: Int, bufs: List[Int], n: Int) -> Int {
+  k + bufs.len() + n
+}
+
+/// @kernel_source: K
+struct Ks {
+  add: Int
+  fill: Int
+  scan: Int
+  list: List[Int]
+  other: Int
+  gap: Int
+  one: Int
+}
+
+const SCAN: Int = 1
+
+fn make() -> Ks {
+  Ks{
+    add: mk(K, "add2"),
+    fill: mk(K, "fill"),
+    scan: mk(K, "scan"),
+    list: [mk(K, "fill"), mk(K, "scan")],
+    gap: mk(K, "gap"),
+    one: mk(K, "one"),
+    other: mk(K, "nope"), // ERROR XO1522 "no kernel .nope. in .k.metal."
+  }
+}
+
+fn good(m: Ks, a: Int, b: Int, out: Int, pool: List[Int]) -> Int {
+  var t = run(m.add, [a, b, out], 4, [8, 9])
+  t += run_plain(m.fill, [out], 4)
+  // a word count the reader cannot know is not checked
+  t += run(m.scan, [a, out], 4, [1, 2, 3, 4])
+  // a list element at a constant index, and a + of literals
+  t += run_plain(m.list[0], [out], 4)
+  t += run(m.list[SCAN], [a] + [out], 4, [1])
+  // a piece of unknown length is a lower bound
+  t += run(m.add, pool + [out], 4, [8, 9])
+  // words the kernel does not read say nothing
+  t += run(m.add, [a, b, out], 4, [8, 9, 10])
+  // a kernel that leaves a slot out still takes a buffer there
+  t += run_plain(m.gap, [a, b, out], 4)
+  // an if between two kernels is checked against both, and a kernel a
+  // macro defines is known by the name the macro is given
+  t += run_plain(if a > b { m.fill } else { m.one }, [out], 4)
+  // a local list of kernels and a list indexed by a local are let through
+  let ks = [m.fill]
+  t += run_plain(ks[0], [out], 4)
+  t += run_plain(m.list[a], [out], 4)
+  t
+}
+
+fn bad(m: Ks, a: Int, b: Int, out: Int, pool: List[Int]) -> Int {
+  var t = run(m.add, [a, out], 4, [8, 9]) // ERROR XO1523 "kernel .add2. binds buffer slots 0 to 2, and this call passes 2 buffer"
+  t += run(m.add, [a, b, out], 4, [8]) // ERROR XO1524 "kernel .add2. reads 2 parameter word.s., and this call passes 1"
+  t += run_plain(m.fill, [a, out], 4) // ERROR XO1523 "kernel .fill. binds buffer slots 0 to 0, and this call passes 2 buffer"
+  t += run(m.list[SCAN], [a, b, out], 4, [1]) // ERROR XO1523 "kernel .scan. binds buffer slots 0 to 1"
+  t += run(m.add, pool + [a, b, out, out], 4, [8, 9]) // ERROR XO1523 "passes at least 4"
+  t += run_plain(if a > b { m.fill } else { m.add }, [out], 4) // ERROR XO1523 "kernel .add2. binds buffer slots 0 to 2, and this call passes 1 buffer"
+  t += run_plain(m.gap, [a, out], 4) // ERROR XO1523 "kernel .gap. binds buffer slots 0 to 2, and this call passes 2 buffer"
+  t += run_plain(a + b, [out], 4) // ERROR XO1525 "the kernel of this call is not known"
+  t
+}
+
+// a wrapper's kernel parameter is not followed yet, and says nothing
+fn wrap(k: Int, out: Int) -> Int {
+  run_plain(k, [out], 4)
+}
+
+/// @kernel_unchecked
+fn timing(names: List[Str], out: Int) -> Int {
+  var t = 0
+  for n in names {
+    t += run_plain(mk(K, n), [out], 4)
+  }
+  t
+}
+
+fn main(os: Os) {
+  let m = make()
+  os.stdio.println("${good(m, 1, 2, 3, [4]) + bad(m, 1, 2, 3, [4]) + wrap(m.fill, 3) + timing(["fill"], 3)}")
+}

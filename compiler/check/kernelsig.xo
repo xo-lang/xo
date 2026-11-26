@@ -56,12 +56,27 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     let name = part.split("(")[0].trim()
     let before = parts[i - 1].trim_end()
     let (head, _body) = msl_cut(part)
+    // `#define M(NAME, ...) \` then `kernel void NAME(...) { ... }`: each
+    // `M(name, ...)` at the start of a line is a kernel of that list
+    let mac = msl_macro(before, name)
     let all = msl_bufs(head)
     var bufs: List[KernelBuf] = []
     for b in all {
       if b.index != METAL_PARAM_SLOT {
         bufs.push(b)
       }
+    }
+    if !mac.is_empty() {
+      let calls = src.split("\n${mac}(")
+      for (u, use_) in calls.indexed() {
+        if u > 0 {
+          let kn = use_.split(",")[0].split(")")[0].trim()
+          if !kn.is_empty() && kn != name {
+            out.push(KernelSig{name: kn, bufs: bufs, params: words.get(name) ?? -1})
+          }
+        }
+      }
+      continue
     }
     if name.contains("<") {
       let h = before.split("host_name(\"")
@@ -74,6 +89,26 @@ pub fn metal_kernel_sigs(src: Str) -> List[KernelSig] {
     }
   }
   out
+}
+
+/// The macro that defines a kernel named by its own first parameter:
+/// before ends in `#define MAC(NAME, ...) \` and the kernel's name is
+/// NAME. "" otherwise.
+fn msl_macro(before: Str, name: Str) -> Str {
+  let lines = before.split("\n")
+  let last = lines[lines.len() - 1].trim().trim_suffix("\\").trim()
+  let rest = match last.cut_prefix("#define ") {
+    Some(r) => r
+    None => return ""
+  }
+  let (mac, params) = match rest.cut("(") {
+    Some(x) => x
+    None => return ""
+  }
+  if params.split(",")[0].split(")")[0].trim() != name {
+    return ""
+  }
+  mac.trim()
 }
 
 /// A kernel's text from its name on, cut into its parameter list and its

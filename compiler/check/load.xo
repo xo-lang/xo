@@ -149,6 +149,12 @@ pub struct Checker {
   /// The paths each embed.Dir constant holds, by "module\nname"
   /// (XO1511).
   embed_dir_keys: Map[Str, List[Str]] = {}
+  /// The kernels of each embedded kernel source, by "module\nname" of
+  /// its constant (decision 0770, kernelcheck.xo).
+  kernel_srcs: Map[Str, KernelFile] = {}
+  /// The kernel a struct field holds, by "struct object\nfield", and a
+  /// kernel list's element by "struct object\nfield\nindex".
+  kernel_fields: Map[Str, Str] = {}
   mv_frames: List[MvFrame] = []
   /// A directory of the run that could not be listed for a reason other
   /// than not existing or not being readable (an I/O error, such as no

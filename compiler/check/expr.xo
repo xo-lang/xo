@@ -2047,6 +2047,7 @@ fn (var c: Checker) struct_lit(span: Span, typ: Expr, fields: List[parser.FieldI
       c.fix(d, "add the missing fields as holes", [c.insert_edit(end, sep + parts.join(", "))])
     }
   }
+  c.kernel_struct_lit(obj, fields)
   nt
 }
 

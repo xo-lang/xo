@@ -1,0 +1,408 @@
+/// Checked kernel calls (decision 0770, task #976, stage 1): a call of a
+/// function documented `@kernel_call` is checked against the signature
+/// of the kernel it runs, read from the embedded source the kernel comes
+/// from (kernelsig.xo). The checker follows a kernel handle to the
+/// literal name it was made with: a struct field (or a list field's
+/// element at a constant index) initialized by a `@kernel_new` call in a
+/// struct literal of a struct documented `@kernel_source`.
+///
+/// The tags, each on a line of a doc comment:
+///
+///   `@kernel_new`              the function's last argument is the name
+///   `@kernel_call: K BUFS PS`  the parameters that are the kernel, the
+///                              buffer list and the parameter word list
+///                              (PS may be left out)
+///   `@kernel_source: A, B`     on a struct: the embed constants its
+///                              kernels come from
+///   `@kernel_unchecked`        on a function: calls in it whose kernel
+///                              cannot be followed are let through
+
+use github.com/xo-lang/xo/compiler/parser
+
+/// One embedded kernel source: its path and its kernels.
+struct KernelFile {
+  rel: Str
+  sigs: List[KernelSig]
+}
+
+/// A kernel a handle is known to hold: its name and where its
+/// signatures are looked up (the struct's `@kernel_source` constants).
+struct KernelRef {
+  name: Str
+  sources: List[Str]
+}
+
+/// Records the kernels of an embedded `Str` constant whose file is a
+/// kernel source (embed.xo calls this with the file's text).
+fn (var c: Checker) kernel_embed(f: Int, name: Bytes, rel: Str, src: Str) {
+  if rel.ends_with(".metal") {
+    c.kernel_srcs["${c.files[f].module}\n${text(name)}"] = KernelFile{rel: rel, sigs: metal_kernel_sigs(src)}
+  }
+}
+
+/// The documentation of function object o, when it has a declaration.
+fn (c: Checker) kernel_doc(o: Int) -> parser.Doc? {
+  if o < 0 || c.objs[o].fn_decl.is_empty() {
+    return None
+  }
+  c.objs[o].fn_decl[0].doc
+}
+
+/// e without its parentheses and `?`.
+fn kernel_bare(e: Expr) -> Expr {
+  match e {
+    ParenExpr(x: inner, ..) => kernel_bare(inner)
+    TryExpr(x: inner, ..) => kernel_bare(inner)
+    _ => e
+  }
+}
+
+/// The literal name of the kernel e makes, when e is a call of a
+/// module function documented `@kernel_new` whose last argument is a
+/// plain string literal.
+fn (c: Checker) kernel_made(e: Expr) -> Str? {
+  match kernel_bare(e) {
+    CallExpr(fun: fun, args: args, ..) => {
+      match fun {
+        Ident(id) => {
+          if args.is_empty() || c.lookup_local(id.name) >= 0 {
+            return None
+          }
+          let o = c.lookup_module_obj(c.cur_mod, id.name)
+          if !doc_has(c.kernel_doc(o), "@kernel_new") {
+            return None
+          }
+          plain_lit(args[args.len() - 1].value)
+        }
+        _ => None
+      }
+    }
+    _ => None
+  }
+}
+
+/// After a struct literal of struct object obj is checked: its fields
+/// made by `@kernel_new` calls are kernel fields, and a field that is a
+/// list literal of such calls is a kernel list. A name none of the
+/// struct's sources declares is an error here, where it is written.
+fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) {
+  let sources = c.kernel_sources_of(obj)
+  for f in fields {
+    let key = "${obj}\n${text(f.name.name)}"
+    if let Some(name) = c.kernel_made(f.value) {
+      c.kernel_fields[key] = name
+      c.kernel_declared(name, sources, parser.expr_span(f.value))
+      continue
+    }
+    match kernel_bare(f.value) {
+      ListLit(elems: elems, ..) => {
+        for (i, e) in elems.indexed() {
+          if let Some(name) = c.kernel_made(e) {
+            c.kernel_fields["${key}\n${i}"] = name
+            c.kernel_declared(name, sources, parser.expr_span(e))
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+/// The embed constants a struct's `@kernel_source:` tag names, as keys
+/// of kernel_srcs.
+fn (c: Checker) kernel_sources_of(obj: Int) -> List[Str] {
+  var out: List[Str] = []
+  if obj < 0 || c.objs[obj].decl_file < 0 {
+    return out
+  }
+  let f = c.objs[obj].decl_file
+  let decls = c.files[f].ast.decls
+  if c.objs[obj].decl_idx < 0 || c.objs[obj].decl_idx >= decls.len() {
+    return out
+  }
+  match decls[c.objs[obj].decl_idx] {
+    StructDecl(d: sd) => {
+      for n in doc_after(sd.doc, "@kernel_source:").split(",") {
+        let t = n.trim()
+        if !t.is_empty() {
+          out.push("${c.files[f].module}\n${t}")
+        }
+      }
+    }
+    _ => {}
+  }
+  out
+}
+
+/// The signature of kernel name in the sources, and the file that
+/// declares it.
+fn (c: Checker) kernel_sig(name: Str, sources: List[Str]) -> (KernelSig, Str)? {
+  for s in sources {
+    if let Some(kf) = c.kernel_srcs.get(s) {
+      for g in kf.sigs {
+        if g.name == name {
+          return Some((g, kf.rel))
+        }
+      }
+    }
+  }
+  None
+}
+
+/// XO1522: a kernel made by name that none of its struct's sources
+/// declares. Nothing is said for a struct with no `@kernel_source`
+/// (its calls are not checked) or when a source is not a kernel file.
+fn (var c: Checker) kernel_declared(name: Str, sources: List[Str], sp: Span) {
+  if sources.is_empty() {
+    return
+  }
+  var files: List[Str] = []
+  for s in sources {
+    match c.kernel_srcs.get(s) {
+      Some(kf) => files.push(kf.rel)
+      None => return
+    }
+  }
+  if c.kernel_sig(name, sources) != None {
+    return
+  }
+  let d = c.error("XO1522", sp, "no kernel `${name}` in ${files.map(fn(p) { "`${p}`" }).join(", ")}")
+  c.note(d, "the struct's `@kernel_source` names the files its kernels come from (decision 0770)")
+}
+
+/// The kernels a call's kernel argument may hold: one for a kernel field
+/// or a kernel list element, the kernels of both arms for an `if` whose
+/// arms are each a single expression. Empty when the checker cannot
+/// follow it.
+fn (c: Checker) kernels_of(e: Expr) -> List[KernelRef] {
+  match kernel_bare(e) {
+    IfExpr(e: ie) => {
+      let els = match ie.els {
+        Some(x) => x
+        None => return []
+      }
+      let a = match kernel_tail(Expr.Block(b: ie.then)) {
+        Some(x) => c.kernels_of(x)
+        None => []
+      }
+      let b = match kernel_tail(els) {
+        Some(x) => c.kernels_of(x)
+        None => []
+      }
+      if a.is_empty() || b.is_empty() {
+        return []
+      }
+      a + b
+    }
+    other => {
+      match c.kernel_of(other) {
+        Some(k) => [k]
+        None => []
+      }
+    }
+  }
+}
+
+/// The value of a block that is one expression (or of an `else if`).
+fn kernel_tail(e: Expr) -> Expr? {
+  match e {
+    Block(b: b) => {
+      if b.stmts.len() != 1 {
+        return None
+      }
+      match b.stmts[0] {
+        ExprStmt(x: x, ..) => Some(x)
+        _ => None
+      }
+    }
+    _ => Some(e)
+  }
+}
+
+/// The kernel a call's kernel argument holds: a kernel field (`m.k`),
+/// or a kernel list's element at a constant index (`m.ks[K]`).
+fn (c: Checker) kernel_of(e: Expr) -> KernelRef? {
+  match kernel_bare(e) {
+    SelectorExpr(x: x, sel: sel, ..) => {
+      let obj = c.kernel_struct_of(x)?
+      let name = c.kernel_fields.get("${obj}\n${text(sel.name)}")?
+      Some(KernelRef{name: name, sources: c.kernel_sources_of(obj)})
+    }
+    IndexExpr(x: x, index: index, ..) => {
+      match kernel_bare(x) {
+        SelectorExpr(x: recv, sel: sel, ..) => {
+          let obj = c.kernel_struct_of(recv)?
+          let i = c.const_int(c.cur_file, index, 0)?
+          let name = c.kernel_fields.get("${obj}\n${text(sel.name)}\n${i}")?
+          Some(KernelRef{name: name, sources: c.kernel_sources_of(obj)})
+        }
+        _ => None
+      }
+    }
+    _ => None
+  }
+}
+
+/// The struct object of x's type, when x is a value of a struct.
+fn (c: Checker) kernel_struct_of(x: Expr) -> Int? {
+  let t = c.type_of(x)
+  if t < 0 {
+    return None
+  }
+  let r = c.resolve(t)
+  if r < 0 || c.tys[r].obj < 0 {
+    return None
+  }
+  Some(c.tys[r].obj)
+}
+
+/// How many elements list expression e has: (n, true) for a list
+/// literal or a `+` of counted lists, (n, false) when a piece has an
+/// unknown length (n counts the known pieces, so it is a lower bound).
+fn kernel_count(e: Expr) -> (Int, Bool) {
+  match kernel_bare(e) {
+    ListLit(elems: elems, rest: rest, ..) => (elems.len(), !rest)
+    BinaryExpr(op: op, x: x, y: y, ..) => {
+      if op != parser.Kind.Plus {
+        return (0, false)
+      }
+      let (a, ea) = kernel_count(x)
+      let (b, eb) = kernel_count(y)
+      (a + b, ea && eb)
+    }
+    _ => (0, false)
+  }
+}
+
+/// The argument a call passes for parameter name of fd: by position
+/// (after the receiver, which is not in args) or by its name.
+fn kernel_arg(fd: parser.FnDecl, args: List[parser.Arg], name: Str) -> Expr? {
+  var at = 0
+  for p in fd.params {
+    if p.is_self {
+      continue
+    }
+    if text(p.name.name) == name {
+      for a in args {
+        if let Some(n) = a.name {
+          if text(n.name) == name {
+            return Some(a.value)
+          }
+        }
+      }
+      if at < args.len() && args[at].name == None {
+        return Some(args[at].value)
+      }
+      return None
+    }
+    at += 1
+  }
+  None
+}
+
+/// After a call of function object fo is checked: when fo is documented
+/// `@kernel_call`, the call's buffer list and parameter word list are
+/// counted against the kernel's signature (XO1523, XO1524). A kernel
+/// argument the checker cannot follow is XO1525, unless it is a
+/// parameter or a local of the calling function (a wrapper, checked in
+/// a later stage) or the calling function is `@kernel_unchecked`.
+fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
+  let doc = c.kernel_doc(fo)
+  if !doc_has(doc, "@kernel_call:") {
+    return
+  }
+  let names = doc_after(doc, "@kernel_call:").split(" ").filter(fn(s) { !s.is_empty() })
+  if names.len() < 2 {
+    return
+  }
+  let fd = c.objs[fo].fn_decl[0]
+  let (_span, _fun, args) = call_parts(call)
+  let ke = match kernel_arg(fd, args, names[0]) {
+    Some(e) => e
+    None => return
+  }
+  let ks = c.kernels_of(ke)
+  if ks.is_empty() {
+    c.kernel_unknown(ke)
+    return
+  }
+  for k in ks {
+    let (sig, file) = match c.kernel_sig(k.name, k.sources) {
+      Some(x) => x
+      None => continue
+    }
+    if let Some(be) = kernel_arg(fd, args, names[1]) {
+      // the buffers are bound to slots 0, 1, ... in order, so the call
+      // passes as many as the kernel's highest slot plus one (a kernel
+      // may leave a slot out)
+      let (n, exact) = kernel_count(be)
+      var want = 0
+      for b in sig.bufs {
+        if b.index + 1 > want {
+          want = b.index + 1
+        }
+      }
+      if (exact && n != want) || (!exact && n > want) {
+        let d = c.error("XO1523", parser.expr_span(be), "kernel `${k.name}` binds buffer slots 0 to ${want - 1}, and this call passes ${if exact { "" } else { "at least " }}${n} buffer(s)")
+        var slots: List[Str] = []
+        for b in sig.bufs {
+          slots.push("${b.index} ${b.name}")
+        }
+        c.note(d, "`${file}` declares its buffers as ${slots.join(", ")}")
+      }
+    }
+    if names.len() > 2 && sig.params > 0 {
+      if let Some(pe) = kernel_arg(fd, args, names[2]) {
+        // too few words is the mistake (the kernel reads past what was
+        // bound); words the kernel does not read are passed in many
+        // calls on purpose and say nothing
+        let (n, exact) = kernel_count(pe)
+        if exact && n < sig.params {
+          let d = c.error("XO1524", parser.expr_span(pe), "kernel `${k.name}` reads ${sig.params} parameter word(s), and this call passes ${n}")
+          c.note(d, "the count is the highest constant index of its parameter buffer in `${file}`, plus one (decision 0770)")
+        }
+      }
+    }
+  }
+}
+
+/// XO1525 for a kernel argument that is not a kernel field or a kernel
+/// list element, unless it is a name bound in the calling function (a
+/// parameter or a local: a wrapper or a kernel held in a local, which a
+/// later stage follows) or the function is `@kernel_unchecked`.
+fn (var c: Checker) kernel_unknown(ke: Expr) {
+  if c.ctx >= 0 && doc_has(c.kernel_doc(c.ctxs[c.ctx].fn_obj), "@kernel_unchecked") {
+    return
+  }
+  match kernel_bare(ke) {
+    Ident(id) => {
+      if c.lookup_local(id.name) >= 0 {
+        return
+      }
+    }
+    IndexExpr(x: base, index: index, ..) => {
+      // a local list of kernels, or a kernel list indexed by a
+      // parameter or a local (a wrapper)
+      match kernel_bare(base) {
+        Ident(id) => {
+          if c.lookup_local(id.name) >= 0 {
+            return
+          }
+        }
+        _ => {}
+      }
+      match kernel_bare(index) {
+        Ident(id) => {
+          if c.lookup_local(id.name) >= 0 {
+            return
+          }
+        }
+        _ => {}
+      }
+    }
+    _ => {}
+  }
+  let d = c.error("XO1525", parser.expr_span(ke), "the kernel of this call is not known to the checker, so its buffers and parameters cannot be checked")
+  c.note(d, "pass a field (or a list field's element at a constant index) that a struct literal sets with a `@kernel_new` call and a literal name, in a struct documented `@kernel_source` (decision 0770)")
+  c.note(d, "a function that runs a kernel named at run time is documented `@kernel_unchecked`")
+}

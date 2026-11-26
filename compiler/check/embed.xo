@@ -230,6 +230,7 @@ fn (var c: Checker) expand_embeds(m: Int) uses fs.read {
             continue
           }
         }
+        c.kernel_embed(f, cd.name.name, files[0].0, s)
         lit = Expr.StringLit(s: parser.StringLit{span: sp, kind: parser.StringKind.Plain, parts: [parser.StringPart{text: s.bytes(), expr: None}]})
       } else if ty == "Bytes" {
         lit = Expr.BytesLit(span: sp, value: files[0].1)
