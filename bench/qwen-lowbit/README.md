@@ -55,3 +55,4 @@ directories outside the repository.
   writes the n-gram lookup's `engram_token_map.json` and `engram_hash.json` beside a model (task #970,
   bench/results/ds41-2026-11-26.md).
 - `expert_compress.py NAME=DIR...`: the ratio and decode speed of LZ4, LZFSE and ZLIB on samples of a build's weight files (task #992; results in bench/results/expert-compress-2026-11-26.md)
+- `expert_lowrank.py MODEL_DIR`: the error of rank r and binary-factor forms of a sample of experts against 2 bit and 1 bit quantisers (task #991; results in bench/results/expert-lowrank-2026-11-26.md)
