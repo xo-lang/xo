@@ -18,7 +18,18 @@ directories outside the repository.
   quality in the unchanged engine); `check` compares a few decoded experts with
   the MLX model's own values.
 - `gguf_index.py GGUF_DIR`: writes `xo-experts.json`, where each layer's expert
-  tensors lie in the GGUF's files, which `XO_QWEN_GGUF=GGUF_DIR` reads.
+  tensors lie in the GGUF's files, which `XO_QWEN_GGUF=GGUF_DIR` reads (`metal
+  qwen35` and, with the i-quants too, `metal glm5`).
+- `g5_dense_index.py GGUF_DIR MLX_DIR`: writes `xo-dense.json`, where a GLM-5.3-Flash GGUF's dense tensors
+  lie under the MLX build's names, which `XO_G5_GDENSE=1` reads (the whole model from the GGUF; task #971).
+- `g5densemap.py GGUF_DIR MLX_DIR`: the check behind g5_dense_index.py's name map: a row of every dense
+  matrix and every vector whole of the GGUF against the MLX build's (correlation, or the largest difference).
+- `g5picks_merge.py OUT IN...`: sums pick profiles (`XO_G5_PICKS_OUT`, `XO_DS_PICKS_OUT`) into one for
+  `XO_G5_PICKS` / `XO_DS_PICKS`.
+- `g5kqvec.py SHARD.gguf...`: as g5iqvec.py for Q4_K, Q5_K, Q6_K and Q8_0 (dense matrices' types).
+- `g5iqvec.py SHARD.gguf...`: two real blocks of each i-quant type found (IQ1_S,
+  IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_XS) with the values the gguf package's
+  own dequantize gives: the vectors of glm5_test.xo's decoder checks (task #971).
 - `guard.sh` (`guard_run TAG OUT SECONDS CMD...`): one model run at a time under a
   memory watchdog (free memory, swap growth, seconds), whose process id is the
   model's own and whose stop is TERM then KILL; every run script of these
@@ -35,3 +46,9 @@ directories outside the repository.
   types and widths, run through mlx-vlm's glm5_next for a trace (`reference.json`: greedy tokens, each layer's
   streams, the logits, with bf16 and with float32 weights); `g5cmp.py REFERENCE RUN_OUTPUT` puts `metal glm5`'s
   `XO_G5_TRACE=1` lines beside it (task #969, bench/results/glm5-next-2026-11-26.md).
+- `dstiny.py OUT [SEED [PROMPT_TOKENS]]`: a tiny random DeepSeek-V4.1-Flash under the oQ2e MLX build's tensor
+  names, types and packings, run through mlx-vlm's deepseek_v41 (`reference.json`, or `nofq-reference.json` with
+  `DS_NOFQ=1`, the activations' rounding off: greedy tokens, the streams' mean before each layer, the logits);
+  `dscmp.py REFERENCE RUN_OUTPUT` puts `metal ds41`'s `XO_DS_TRACE=1` lines beside it; `ds_engram_prep.py DIR`
+  writes the n-gram lookup's `engram_token_map.json` and `engram_hash.json` beside a model (task #970,
+  bench/results/ds41-2026-11-26.md).

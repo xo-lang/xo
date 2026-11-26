@@ -1,6 +1,7 @@
 # gguf_index.py GGUF_DIR: writes GGUF_DIR/xo-experts.json, where each layer's expert tensors are in the
 # directory's .gguf files: {"files": [names], "layers": [[[file, absolute byte offset, type], x3 (gate, up, down)], ...]}
-# (types as GGUF numbers: 10 Q2_K, 11 Q3_K, 12 Q4_K). qwen.xo's XO_QWEN_GGUF reads it.
+# (types as GGUF numbers: 10 Q2_K, 11 Q3_K, 12 Q4_K, 17 IQ2_XS, 18 IQ3_XXS, 23 IQ4_XS). qwen.xo's and glm5.xo's
+# XO_QWEN_GGUF read it.
 import glob, json, os, struct, sys
 gdir = sys.argv[1]
 def rd(b, o, f):
@@ -42,9 +43,15 @@ for fi, name in enumerate(files):
         p = tn.split(".")
         if len(p) == 4 and p[0] == "blk" and p[2] in ("ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"):
             layers.setdefault(int(p[1]), {})[p[2]] = [fi, base + off, ty, dims]
+# (a row for every layer index up to the largest; [-1, 0, 0] three times for a layer without experts:
+# GLM-5.3-Flash's first three layers are dense)
 out = []
-for li in range(len(layers)):
-    l = layers[li]
-    out.append([l["ffn_gate_exps"][:3], l["ffn_up_exps"][:3], l["ffn_down_exps"][:3]])
-json.dump({"files": files, "layers": out, "shape": layers[0]["ffn_gate_exps"][3]}, open(os.path.join(gdir, "xo-experts.json"), "w"))
-print(len(out), "layers,", len(files), "files; layer 0:", out[0], "gate dims", layers[0]["ffn_gate_exps"][3])
+first = min(layers)
+for li in range(max(layers) + 1):
+    l = layers.get(li)
+    if l is None or len(l) != 3:
+        out.append([[-1, 0, 0], [-1, 0, 0], [-1, 0, 0]])
+    else:
+        out.append([l["ffn_gate_exps"][:3], l["ffn_up_exps"][:3], l["ffn_down_exps"][:3]])
+json.dump({"files": files, "layers": out, "shape": layers[first]["ffn_gate_exps"][3]}, open(os.path.join(gdir, "xo-experts.json"), "w"))
+print(len(out), "layers,", len(files), "files; layer", first, ":", out[first], "gate dims", layers[first]["ffn_gate_exps"][3])

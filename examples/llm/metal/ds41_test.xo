@@ -1,0 +1,110 @@
+// ds41.metal's kernels against the rules in plain code and against mlx-vlm's own functions (task #970).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+fn dst_src() -> Str {
+  gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", []) + "\n" + metal_src(K_GGIQ, "ggml_iq.metal", []) + "\n" + metal_src(K_GLM5, "glm5.metal", []) + "\n" + metal_src(K_DS41, "ds41.metal", [])
+}
+
+test "dsfq8, dsfq4, dsfq4c: 64 values through the three round trips, as mlx-vlm's fakequant.py gives them (its plain path, not its Metal kernel); with p[0] 0 a copy" {
+  // (the wanted values: mlx-vlm 0.8.1's fake_quant_fp8_ue8m0, fake_quant_fp4_ue8m0 and fake_quant_fp4_e4m3 on xs,
+  // with its Metal kernel for the first switched off so the plain mx.to_fp8 path is the one compared)
+  let xs: List[Float] = [-5.544000148773193, 0.8650000095367432, -3.7980000972747803, 2.5910000801086426, -2.072000026702881, 0.0, -0.34599998593330383, -5.008999824523926, 1.3799999952316284, -3.2829999923706055, 3.1059999465942383, -1.5570000410079956, 4.8520002365112305, 0.16899999976158142, -4.49399995803833, 1.8949999809265137, -2.7679998874664307, 3.6410000324249268, -1.0420000553131104, 5.367000102996826, 0.6840000152587891, -3.9790000915527344, 2.430000066757202, -2.253000020980835, 4.156000137329102, -0.5270000100135803, -5.190000057220459, 1.218999981880188, -3.4639999866485596, 2.944999933242798, -1.7380000352859497, 4.671000003814697, 0.00800000037997961, -0.05538100004196167, 0.023029999807476997, -0.04035099968314171, 0.03805999830365181, -0.005320999771356583, 0.05308999866247177, 0.009708999656140804, 0.0, 0.02473899908363819, -0.01864200085401535, 0.0397690013051033, -0.0036120000295341015, -0.06699299812316895, 0.011417999863624573, -0.03196299821138382, 0.026448000222444534, -0.016932999715209007, 0.041478000581264496, -0.0019030000548809767, -0.04528399929404259, 0.013127000071108341, -0.030254000797867775, 0.028156999498605728, -0.015224000439047813, 0.06318700313568115, -0.0001939999929163605, -0.04357500001788139, 0.01483600027859211, -0.028544999659061432, 0.049865998327732086, -0.013515000231564045]
+  let want8: List[Float] = [-5.5, 0.875, -3.75, 2.5, -2.0, 0.0, -0.34375, -5.0, 1.375, -3.25, 3.0, -1.5, 5.0, 0.171875, -4.5, 1.875, -2.75, 3.75, -1.0, 5.5, 0.6875, -4.0, 2.5, -2.25, 4.0, -0.5, -5.0, 1.25, -3.5, 3.0, -1.75, 4.5, 0.0078125, -0.0546875, 0.0234375, -0.0390625, 0.0390625, -0.00537109375, 0.0546875, 0.009765625, 0.0, 0.025390625, -0.01953125, 0.0390625, -0.003662109375, -0.0703125, 0.01171875, -0.03125, 0.02734375, -0.017578125, 0.04296875, -0.001953125, -0.046875, 0.0126953125, -0.029296875, 0.02734375, -0.015625, 0.0625, -0.0001983642578125, -0.04296875, 0.0146484375, -0.029296875, 0.05078125, -0.013671875]
+  let want4: List[Float] = [-6.0, 1.0, -4.0, 3.0, -2.0, 0.0, -0.5, -6.0, 1.5, -3.0, 3.0, -1.5, 4.0, 0.0, -4.0, 2.0, -3.0, 4.0, -1.0, 6.0, 0.5, -4.0, 2.0, -2.0, 4.0, -0.5, -6.0, 1.0, -3.0, 3.0, -1.5, 4.0, 0.0078125, -0.0625, 0.0234375, -0.046875, 0.03125, -0.0078125, 0.046875, 0.0078125, 0.0, 0.0234375, -0.015625, 0.046875, -0.0, -0.0625, 0.0078125, -0.03125, 0.0234375, -0.015625, 0.046875, -0.0, -0.046875, 0.015625, -0.03125, 0.03125, -0.015625, 0.0625, -0.0, -0.046875, 0.015625, -0.03125, 0.046875, -0.015625]
+  let want4c: List[Float] = [-5.625, 0.9375, -3.75, 2.8125, -1.875, 0.0, -0.46875, -5.625, 1.40625, -3.75, 2.8125, -1.40625, 5.625, 0.0, -3.75, 1.875, -2.625, 3.5, -0.875, 5.25, 0.875, -3.5, 2.625, -2.625, 3.5, -0.4375, -5.25, 1.3125, -3.5, 2.625, -1.75, 5.25, 0.005859375, -0.046875, 0.0234375, -0.03515625, 0.03515625, -0.005859375, 0.046875, 0.01171875, 0.0, 0.0234375, -0.017578125, 0.03515625, -0.005859375, -0.0703125, 0.01171875, -0.03515625, 0.029296875, -0.0146484375, 0.0390625, -0.0, -0.0390625, 0.0146484375, -0.029296875, 0.029296875, -0.0146484375, 0.05859375, -0.0, -0.0390625, 0.0146484375, -0.029296875, 0.05859375, -0.0146484375]
+  let src = dst_src()
+  let xb = mg.xg_alloc(64 * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  for (name, want) in [("dsfq8", want8), ("dsfq4", want4), ("dsfq4c", want4c)] {
+    let k = match mk_kernel(src, name) {
+      Ok(k) => k
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+    for on in [1, 0] {
+      let out = mg.xg_alloc(64 * 4)
+      mg.xg_begin()
+      run(k, [xb, out], 2, [u(on)])
+      expect(mg.xg_commit() >= 0) == true
+      let ov = mg.xg_read_at(out, 0, 64 * 4).view[Float32]()
+      var bad = 0
+      for i in 0..64 {
+        let w = if on == 1 { want[i] } else { xs[i] }
+        if !kq_near(Float(ov[i]), w, 0.0000001) {
+          bad = bad + 1
+        }
+      }
+      expect(bad) == 0
+    }
+  }
+}
+
+test "dsscore and dsrank: the K largest of score + bias in order, ties to the lower expert, every pick written once" {
+  let src = dst_src()
+  var ks: List[Int] = []
+  for name in ["dsscore", "dsrank"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => expect(e) == ""
+    }
+  }
+  if ks.len() != 2 {
+    return
+  }
+  // 40 experts (over a SIMD group's 32 lanes); experts 7 and 21 tie, as do 3 and 30
+  let e = 40
+  var logits: List[Float] = []
+  var bias: List[Float] = []
+  for i in 0..e {
+    logits.push(Float((i * 17) % 23 - 11) / 2.0)
+    bias.push(0.0)
+  }
+  logits[21] = logits[7]
+  logits[30] = logits[3]
+  bias[12] = 0.75
+  // the rule in plain code
+  var val: List[Float] = []
+  var raw: List[Float] = []
+  for i in 0..e {
+    let sp = (1.0 + logits[i].exp()).log()
+    raw.push(sp.sqrt())
+    val.push(sp.sqrt() + bias[i])
+  }
+  let k = 6
+  var want: List[Int] = []
+  for _r in 0..k {
+    var best = -1
+    for i in 0..e {
+      if !want.contains(i) && (best < 0 || val[i] > val[best]) {
+        best = i
+      }
+    }
+    want.push(best)
+  }
+  let lb = mg.xg_alloc(e * 4)
+  mg.xg_write_at(lb, 0, q35t_f32s(logits))
+  let bb = mg.xg_alloc(e * 4)
+  mg.xg_write_at(bb, 0, q35t_f32s(bias))
+  let rb = mg.xg_alloc(e * 4)
+  let vb = mg.xg_alloc(e * 4)
+  let idx = mg.xg_alloc(64)
+  // (slots that a wrong rank would leave as they were)
+  mg.xg_write_at(idx, 0, kq_u32s([99, 99, 99, 99, 99, 99, 99, 99]))
+  let sc = mg.xg_alloc(64)
+  mg.xg_begin()
+  run_plain(ks[0], [lb, bb, rb, vb], e, [u(0)])
+  run(ks[1], [vb, rb, idx, sc], e, [u(e), u(k), u(0)])
+  expect(mg.xg_commit() >= 0) == true
+  let iv = mg.xg_read_at(idx, 0, k * 4).view[UInt32]()
+  let sv = mg.xg_read_at(sc, 0, k * 4).view[Float32]()
+  var bad = 0
+  for j in 0..k {
+    if Int(iv[j]) != want[j] || !kq_near(Float(sv[j]), raw[want[j]], 0.00001) {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+}

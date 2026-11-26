@@ -1,0 +1,1572 @@
+// DeepSeek-V4.1-Flash on the GPU (task #970): the files of the MLX build
+// mlx-community/DeepSeek-V4.1-Flash-1017-oQ2e-mtp (experts stacked a
+// layer at 2 bits, attention, shared experts, indexer and compressor at
+// 8 bits, the engram tables at 4 bits, the rest bf16 or float32), a token
+// at a time, float32. The residual is four streams with hyper
+// connections (a sublayer's mixes give the NEXT sublayer's collapse).
+// Attention keeps one vector a position, key and value at once: a window
+// of the last positions and, from the first layer with a compress ratio
+// on, a pool of compressed positions of which an indexer selects some.
+// Two layers add an n-gram lookup (the engram) to the streams. The MLP
+// is a mixture of experts with a sqrt(softplus) router and a shared
+// expert. Several activations are rounded through FP8 or FP4 as the
+// model was trained to see them (XO_DS_NOFQ=1 leaves them as they are).
+// The experts are held, or read by need into a pool (XO_QWEN_XMB) with
+// glm5.xo's scout; the engram's tables stay on disk (24 rows a layer are
+// read a token); the next-token-prediction layers and the vision tower
+// are left out. Kernels: kernels/ds41.metal and glm5.metal's hyper
+// connection. Checked against mlx-vlm's deepseek_v41 on a tiny random
+// model (bench/qwen-lowbit/dstiny.py).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
+
+const K_DS41: Str = embed("kernels/ds41.metal")
+
+// A matrix packed at `bits` a code: words, bf16 scales and biases.
+struct DSQ {
+  w: Int
+  s: Int
+  b: Int
+  bits: Int
+}
+
+struct DSLayer {
+  ratio: Int
+  kvsrc: Bool
+  idxsrc: Bool
+  afn: Int
+  abase: Int
+  ascale: Int
+  ffn: Int
+  fbase: Int
+  fscale: Int
+  n1: Int
+  n2: Int
+  sink: Int
+  wqa: DSQ
+  qn: Int
+  wqb: DSQ
+  wkv: DSQ
+  kvn: Int
+  woa: Int
+  wob: DSQ
+  ring: Int
+  // the compressor (kv-source layers): its state of `ratio` positions,
+  // the compressed positions (pool) and their index keys
+  cwkv: DSQ
+  cwg: DSQ
+  cnorm: Int
+  ckv: Int
+  cgs: Int
+  pool: Int
+  keys: Int
+  iwq: DSQ
+  iwp: DSQ
+  iwk: DSQ
+  ikn: Int
+  rw: Int
+  rbias: Int
+  // a buffer of the layer's own for the streams after attention, for attention's pre mix (the MLP's
+  // collapse) and for the indexer's selection: what a resume at this layer, or a later layer, reads
+  xb: Int
+  apre: Int
+  selb: Int
+  s1: DSQ
+  s2: DSQ
+  s3: DSQ
+  // the engram: -1, or its place among the engram layers
+  eng: Int
+  ewkv_w: Int
+  ewkv_s: Int
+  eqw: Int
+  ekw: Int
+}
+
+struct DS {
+  layers: List[DSLayer]
+  hidden: Int
+  vocab: Int
+  heads: Int
+  hd: Int
+  rope: Int
+  qr: Int
+  orank: Int
+  ogroups: Int
+  minter: Int
+  experts: Int
+  top_k: Int
+  win: Int
+  iheads: Int
+  idim: Int
+  index_topk: Int
+  cand_src: Int
+  cand_blocks: Int
+  cand_bs: Int
+  eps: Float
+  hc_eps: Float
+  hc_iters: Int
+  limit: Float
+  scaling: Float
+  max_pos: Int
+  bytes: Int
+  fq: Int
+  ks: List[Int]
+  emb: Int
+  norm: Int
+  head: Int
+  // the rotation's tables a position: the window-only layers', and the
+  // layers' with a compress ratio (also the compressed positions' and the
+  // indexer's)
+  lcos: Int
+  lsin: Int
+  ccos: Int
+  csin: Int
+  // the engram: the compressed id of every token id, the history of a
+  // conversation's compressed ids, a layer's multipliers, primes and
+  // offsets (a column an n-gram size and a head), where a layer's table
+  // lies in the files, and the buffer its rows are read into
+  tmap: List[Int]
+  hist: List[Int]
+  epad: Int
+  ecols: Int
+  edim: Int
+  erb: Int
+  emult: List[List[Int]]
+  eprime: List[List[Int]]
+  eoff: List[List[Int]]
+  epath: List[List[Str]]
+  eat: List[List[Int]]
+  erows: List[Int]
+  // scratch
+  xs: Int
+  xs2: Int
+  pms: List[Int]
+  mix: Int
+  apre: Int
+  apost: Int
+  acomb: Int
+  fpost: Int
+  fcomb: Int
+  xn: Int
+  xq: Int
+  o: Int
+  zero: Int
+  t: List[Int]
+  sel: Int
+  cand: Int
+  sel_i: Int
+  sel_w: Int
+  logits: Int
+  runs: Int
+  // the experts' pool (glm5.xo's): a slot holds an expert's nine slices of the layer's stacked tensors
+  pooled: Bool
+  xbits: Int
+  xbytes: Int
+  per: Int
+  slots: Int
+  used: Int
+  pools: List[Int]
+  pool22: List[Int]
+  tab: Int
+  owner: List[Int]
+  xslot: List[Int]
+  xuse: List[Int]
+  xcount: List[Int]
+  // how often a run picked each expert (XO_DS_PICKS_OUT)
+  xtot: List[Int]
+  xpath: List[Str]
+  xat: List[Int]
+  xz: List[Int]
+  tick: Int
+  rng: Int
+  floor: Int
+  made: Int
+  evicted: Int
+  halts: Int
+  scouted: Int
+  // XO_DS_CUT=1: a run ends after each layer's router and the picks the pool lacks are read in before the
+  // layer's MLP runs (no halt, no scout)
+  cut: Bool
+  miss: Int
+  gpu_us: Int
+  read_us: Int
+  // XO_DS_PROF=1: a GPU run a part of a layer, its microseconds by part (the second half of the table: the
+  // part ran behind a halt, as a scout)
+  // pw: the picks kept a layer (top_k, and XO_DS_WIDE more that only a scout's reads use: a pick just
+  // under the line in the scout's streams is often over it in the exact ones)
+  pw: Int
+  flag: Int
+  prof: Bool
+  kprof: Bool
+  kus: List[Int]
+  kn: List[Int]
+  knames: List[Str]
+  pus: List[Int]
+  pn: List[Int]
+  trace_at: Int
+  forced: Int
+  loss: Float
+  loss_n: Int
+  margin: Float
+}
+
+// The kernels' places in DS.ks.
+const DK_QLIN: Int = 0
+const DK_FQ8: Int = 1
+const DK_FQ4: Int = 2
+const DK_FQ4C: Int = 3
+const DK_HCMIX: Int = 4
+const DK_PUT: Int = 5
+const DK_ROT: Int = 6
+const DK_ATTW: Int = 7
+const DK_ATTP: Int = 8
+const DK_ATTSM: Int = 9
+const DK_ATTO: Int = 10
+const DK_WOA: Int = 11
+const DK_COMP2: Int = 12
+const DK_IDX: Int = 13
+const DK_BLK: Int = 14
+const DK_TOP: Int = 15
+const DK_RANK: Int = 16
+const DK_XMLP: Int = 17
+const DK_XDOWN: Int = 18
+const DK_ENGROW: Int = 19
+const DK_MXLIN: Int = 20
+const DK_ENGGATE: Int = 21
+const DK_ENGADD: Int = 22
+const DK_HCSINK: Int = 23
+const DK_HCCOL: Int = 24
+const DK_HCEXP: Int = 25
+const DK_RMS: Int = 26
+const DK_BFLIN: Int = 27
+const DK_EMB: Int = 28
+const DK_ACT: Int = 29
+const DK_ADD: Int = 30
+const DK_RNORM: Int = 31
+const DK_SCORE: Int = 32
+const DK_HCMIXP: Int = 33
+const DK_HCMIXF: Int = 34
+const DK_RENORM: Int = 35
+const DK_FLAG: Int = 36
+const DK_COLFQ: Int = 37
+const DK_NORMFQ: Int = 38
+const DK_SHMLP: Int = 39
+const DK_RN2: Int = 40
+const DK_ADDEXP: Int = 41
+const DK_COLP: Int = 42
+const DK_COLF: Int = 43
+
+// The scratch buffers' places in DS.t.
+const DT_QA: Int = 0
+const DT_QR: Int = 1
+const DT_QRQ: Int = 2
+const DT_Q: Int = 3
+const DT_QROT: Int = 4
+const DT_KV: Int = 5
+const DT_KVN: Int = 6
+const DT_KVR: Int = 7
+const DT_KVQ: Int = 8
+const DT_CT1: Int = 9
+const DT_CT2: Int = 10
+const DT_CLAT0: Int = 11
+const DT_CLAT: Int = 12
+const DT_CROT: Int = 13
+const DT_CQ: Int = 14
+const DT_IK0: Int = 15
+const DT_IK1: Int = 16
+const DT_IK2: Int = 17
+const DT_IK3: Int = 18
+const DT_IQ0: Int = 19
+const DT_IQ1: Int = 20
+const DT_IQ2: Int = 21
+const DT_IW: Int = 22
+const DT_ISC: Int = 23
+const DT_BLK: Int = 24
+const DT_BLKP: Int = 25
+const DT_SC: Int = 26
+const DT_ATT: Int = 27
+const DT_ATTR: Int = 28
+const DT_OA: Int = 29
+const DT_OAQ: Int = 30
+const DT_RL: Int = 31
+const DT_FF: Int = 32
+const DT_FFQ: Int = 33
+const DT_RO: Int = 34
+const DT_G: Int = 35
+const DT_UU: Int = 36
+const DT_SFF: Int = 37
+const DT_SFFQ: Int = 38
+const DT_SH: Int = 39
+const DT_EEMB: Int = 40
+const DT_EEMBQ: Int = 41
+const DT_EKV: Int = 42
+const DT_EGATE: Int = 43
+const DT_RRAW: Int = 44
+const DT_RVAL: Int = 45
+const DT_HCP: Int = 46
+const DT_COLP: Int = 47
+
+fn dsq_none() -> DSQ { DSQ{w: 0, s: 0, b: 0, bits: 0} }
+
+// A packed matrix (or a layer's stack of them) read into buffers: its
+// bits from the shapes' last sizes (a row of in_dim values is
+// in_dim * bits / 32 words, a group of 64 a scale).
+fn (var d: Q35Loader) dsq(name: Str) -> DSQ ! Str {
+  let (_fi, _fo, _n, shape) = g5_where(d.l.files, d.starts, name + ".weight")?
+  let (_gi, _go, _m, sshape) = g5_where(d.l.files, d.starts, name + ".scales")?
+  if shape.is_empty() || sshape.is_empty() {
+    return Err("${name}: not a packed matrix")
+  }
+  let words = shape[shape.len() - 1]
+  let groups = sshape[sshape.len() - 1]
+  if groups == 0 {
+    return Err("${name}: not a packed matrix")
+  }
+  let bits = words * 32 / (groups * 64)
+  if bits < 1 || bits > 8 || words != groups * 2 * bits {
+    return Err("${name}: ${words} words a row for ${groups} groups of 64")
+  }
+  Ok(DSQ{w: d.buf(name + ".weight", "U32")?, s: d.buf(name + ".scales", "BF16")?, b: d.buf(name + ".biases", "BF16")?, bits: bits})
+}
+
+fn ds_list(v: json.Value, key: Str) -> List[json.Value] ! Str {
+  match v.get(key) {
+    Some(json.Value.List(items)) => Ok(items)
+    _ => Err("no list ${key}")
+  }
+}
+
+fn ds_int(v: json.Value) -> Int ! Str {
+  match v {
+    json.Value.Int(n) => Ok(n)
+    json.Value.Num(n) => Ok(Int(n))
+    json.Value.Str(s) => {
+      let n = Int.parse(s) ?? -1
+      if n < 0 {
+        return Err("not a number: ${s}")
+      }
+      Ok(n)
+    }
+    _ => Err("not a number")
+  }
+}
+
+fn ds_ints(v: json.Value, key: Str) -> List[Int] ! Str {
+  var out: List[Int] = []
+  let items = ds_list(v, key)?
+  for it in items {
+    out.push(ds_int(it)?)
+  }
+  Ok(out)
+}
+
+fn ds_row(v: json.Value) -> List[Int] ! Str {
+  var out: List[Int] = []
+  match v {
+    json.Value.List(items) => {
+      for it in items {
+        match it {
+          json.Value.List(inner) => {
+            for x in inner {
+              out.push(ds_int(x)?)
+            }
+          }
+          _ => out.push(ds_int(it)?)
+        }
+      }
+    }
+    _ => return Err("not a list")
+  }
+  Ok(out)
+}
+
+fn ds_f32s(v: List[Float]) -> Bytes {
+  var b = BytesBuilder.with_capacity(v.len() * 4 + 4)
+  for x in v {
+    b.write_le(Int(Float32(x).to_bits()), 4)
+  }
+  b.freeze()
+}
+
+// The rotation's tables for positions 0..n: cos and sin of position *
+// frequency, the frequencies in float32 as the reference makes them
+// (theta^(-i/dims), and with yarn [factor, beta_fast, beta_slow, the
+// original length] the low frequencies divided by the factor behind a
+// ramp).
+fn ds_rot_tables(n: Int, dims: Int, theta: Float, yarn: List[Float]) -> (Int, Int) ! Str {
+  let half = dims / 2
+  var inv: List[Float] = []
+  for i in 0..half {
+    let p = Float(Float32(theta.pow(Float(2 * i) / Float(dims))))
+    inv.push(Float(Float32(1.0 / p)))
+  }
+  if yarn.len() == 4 && yarn[3] > 0.0 {
+    let lt = 2.0 * theta.log()
+    let lo_f = (Float(dims) * (yarn[3] / (yarn[1] * 2.0 * 3.141592653589793)).log() / lt).floor()
+    let hi_f = (Float(dims) * (yarn[3] / (yarn[2] * 2.0 * 3.141592653589793)).log() / lt).ceil()
+    let low = if lo_f < 0.0 { 0.0 } else { lo_f }
+    var high = if hi_f > Float(dims - 1) { Float(dims - 1) } else { hi_f }
+    if high == low {
+      high = high + 0.001
+    }
+    for i in 0..half {
+      var ramp = (Float(i) - low) / (high - low)
+      if ramp < 0.0 {
+        ramp = 0.0
+      }
+      if ramp > 1.0 {
+        ramp = 1.0
+      }
+      let smooth = 1.0 - ramp
+      inv[i] = Float(Float32(inv[i] / yarn[0] * (1.0 - smooth) + inv[i] * smooth))
+    }
+  }
+  var cs: List[Float] = []
+  var sn: List[Float] = []
+  for p in 0..n {
+    for i in 0..half {
+      let a = Float(Float32(Float(p) * inv[i]))
+      cs.push(a.cos())
+      sn.push(a.sin())
+    }
+  }
+  let cb = scratch(n * half + 16)?
+  let sb = scratch(n * half + 16)?
+  mg.xg_write_at(cb, 0, ds_f32s(cs))
+  mg.xg_write_at(sb, 0, ds_f32s(sn))
+  Ok((cb, sb))
+}
+
+// The model in dir, conversations of up to max_pos positions.
+// pool_mb: 0 for every expert held, or the MB of a pool the experts a token picks are read into.
+fn load_ds41(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int) -> DS ! Str {
+  let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
+  let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
+  let c = match whole.get("text_config") {
+    Some(t) => t
+    None => whole
+  }
+  let n = Int(num(c, "num_hidden_layers")?)
+  let h = Int(num(c, "hidden_size")?)
+  let vocab = Int(num(c, "vocab_size")?)
+  let minter = Int(num(c, "moe_intermediate_size")?)
+  let experts = Int(num(c, "n_routed_experts")?)
+  let top_k = Int(num(c, "num_experts_per_tok")?)
+  let heads = Int(num(c, "num_attention_heads")?)
+  let hd = Int(num(c, "head_dim")?)
+  let rope = Int(num(c, "qk_rope_head_dim")?)
+  let qr = Int(num(c, "q_lora_rank")?)
+  let orank = Int(num(c, "o_lora_rank")?)
+  let og = Int(num(c, "o_groups")?)
+  let win = Int(num(c, "sliding_window")?)
+  let iheads = Int(num(c, "index_n_heads")?)
+  let idim = Int(num(c, "index_head_dim")?)
+  let eps = num(c, "rms_norm_eps")?
+  let ratios = ds_ints(c, "compress_ratios")?
+  let kvs = ds_ints(c, "kv_source_layer_ids")?
+  let ixs = ds_ints(c, "index_source_layer_ids")?
+  let engs = ds_ints(c, "engram_layer_ids")?
+  let eheads = Int(num(c, "engram_n_heads")?)
+  let edim = Int(num(c, "engram_head_dim")?)
+  let egrams = Int(num(c, "engram_max_ngram_size")?)
+  if Int(num(c, "hc_mult")?) != 4 || Int(num(c, "n_shared_experts")?) != 1 || egrams != 4 || ratios.len() < n {
+    return Err("config.json: 4 residual streams, one shared expert, n-grams up to 4 and a compress ratio a layer are what this engine takes")
+  }
+  let gin = heads * hd / og
+  if h % 64 != 0 || minter % 64 != 0 || qr % 64 != 0 || hd % 64 != 0 || (og * orank) % 64 != 0 || gin % 4 != 0 || idim % 32 != 0 || edim % 32 != 0 || top_k > 16 || rope % 2 != 0 || rope > idim || rope > hd {
+    return Err("config.json: sizes this stage's kernels do not take")
+  }
+  var yarn: List[Float] = []
+  match c.get("rope_scaling") {
+    Some(rs) => {
+      yarn = [num(rs, "factor")?, num(rs, "beta_fast")?, num(rs, "beta_slow")?, num(rs, "original_max_position_embeddings")?]
+    }
+    None => {}
+  }
+  let (files, paths, starts) = qw_files(fs, dir)?
+  var d = Q35Loader{l: XLoader{fs: fs, files: files, keep: [], bytes: 0}, copy: true, paths: paths, starts: starts, bytes: 0}
+  let pfx = "language_model."
+  let ecols = (egrams - 1) * eheads
+  let erb = edim / 2 + (edim / 32) * 4
+  var layers: List[DSLayer] = []
+  var epath: List[List[Str]] = []
+  var eat: List[List[Int]] = []
+  var erows: List[Int] = []
+  for i in 0..n {
+    let p = "${pfx}layers.${i}."
+    let a = p + "attn."
+    let ratio = ratios[i]
+    if ratio < 0 || ratio > 2 {
+      return Err("config.json: a compress ratio of 0, 1 or 2 is what this engine takes")
+    }
+    let kvsrc = kvs.contains(i)
+    let idxsrc = ixs.contains(i)
+    var eng = -1
+    for (k, e) in engs.indexed() {
+      if e == i {
+        eng = k
+      }
+    }
+    if eng >= 0 {
+      let (wi, wo, _wz, wshape) = g5_where(files, starts, p + "engram.embed.weight")?
+      let (si, so, _sz, _ss) = g5_where(files, starts, p + "engram.embed.scales")?
+      let (bi, bo, _bz, _bs) = g5_where(files, starts, p + "engram.embed.biases")?
+      if wshape.len() != 2 || wshape[1] * 8 != edim {
+        return Err("${p}engram.embed: rows of 4 bit codes are what this engine takes")
+      }
+      epath.push([paths[wi], paths[si], paths[bi]])
+      eat.push([wo, so, bo])
+      let rb = mg.xg_alloc(((ecols * erb + 63) / 64) * 64)
+      if rb == 0 {
+        return Err("the engram's rows: ${mg.xg_last_error()}")
+      }
+      erows.push(rb)
+    }
+    layers.push(DSLayer{
+      ratio: ratio,
+      kvsrc: kvsrc,
+      idxsrc: idxsrc,
+      afn: d.buf(p + "hc_attn_fn", "F32")?,
+      abase: d.buf(p + "hc_attn_base", "F32")?,
+      ascale: d.buf(p + "hc_attn_scale", "F32")?,
+      ffn: d.buf(p + "hc_ffn_fn", "F32")?,
+      fbase: d.buf(p + "hc_ffn_base", "F32")?,
+      fscale: d.buf(p + "hc_ffn_scale", "F32")?,
+      n1: d.buf(p + "attn_norm.weight", "BF16")?,
+      n2: d.buf(p + "ffn_norm.weight", "BF16")?,
+      sink: d.buf(a + "attn_sink", "F32")?,
+      wqa: d.dsq(a + "wq_a")?,
+      qn: d.buf(a + "q_norm.weight", "BF16")?,
+      wqb: d.dsq(a + "wq_b")?,
+      wkv: d.dsq(a + "wkv")?,
+      kvn: d.buf(a + "kv_norm.weight", "BF16")?,
+      woa: d.buf(a + "wo_a.weight", "BF16")?,
+      wob: d.dsq(a + "wo_b")?,
+      ring: scratch(win * hd)?,
+      cwkv: if kvsrc { d.dsq(a + "compressor.wkv")? } else { dsq_none() },
+      cwg: if kvsrc && ratio > 1 { d.dsq(a + "compressor.wgate")? } else { dsq_none() },
+      cnorm: if kvsrc { d.buf(a + "compressor.norm.weight", "BF16")? } else { 0 },
+      ckv: if kvsrc { scratch(2 * hd)? } else { 0 },
+      cgs: if kvsrc { scratch(2 * hd)? } else { 0 },
+      pool: if kvsrc { scratch(max_pos * hd)? } else { 0 },
+      keys: if kvsrc && idxsrc { scratch(max_pos * idim)? } else { 0 },
+      iwq: if idxsrc { d.dsq(a + "indexer.wq_b")? } else { dsq_none() },
+      iwp: if idxsrc { d.dsq(a + "indexer.weights_proj")? } else { dsq_none() },
+      iwk: if idxsrc && kvsrc { d.dsq(a + "indexer.wk")? } else { dsq_none() },
+      ikn: if idxsrc && kvsrc { d.buf(a + "indexer.k_norm.weight", "BF16")? } else { 0 },
+      rw: d.buf(p + "ffn.gate.weight", "BF16")?,
+      rbias: d.buf(p + "ffn.gate.bias", "F32")?,
+      xb: scratch(4 * h)?,
+      apre: scratch(32)?,
+      selb: if idxsrc { scratch(max_pos + 16)? } else { 0 },
+      s1: d.dsq(p + "ffn.shared_experts.w1")?,
+      s2: d.dsq(p + "ffn.shared_experts.w2")?,
+      s3: d.dsq(p + "ffn.shared_experts.w3")?,
+      eng: eng,
+      ewkv_w: if eng >= 0 { d.buf(p + "engram.wkv.weight", "U32")? } else { 0 },
+      ewkv_s: if eng >= 0 { d.buf(p + "engram.wkv.scales", "U8")? } else { 0 },
+      eqw: if eng >= 0 { d.buf(p + "engram.q_weight", "BF16")? } else { 0 },
+      ekw: if eng >= 0 { d.buf(p + "engram.k_weight", "BF16")? } else { 0 },
+    })
+  }
+  // the experts: where a layer's nine stacked tensors lie, and an expert's slice of each
+  let parts = ["w1.weight", "w3.weight", "w2.weight", "w1.scales", "w1.biases", "w3.scales", "w3.biases", "w2.scales", "w2.biases"]
+  var xpath: List[Str] = []
+  var xat: List[Int] = []
+  var xz: List[Int] = []
+  var xbits = 0
+  for i in 0..n {
+    for part in parts {
+      let (fi, fo, z, shape) = g5_where(files, starts, "${pfx}layers.${i}.ffn.experts.${part}")?
+      if shape.len() != 3 || shape[0] != experts || z % experts != 0 {
+        return Err("layers.${i}.ffn.experts.${part}: a layer's experts stacked are what this engine takes")
+      }
+      xpath.push(paths[fi])
+      xat.push(fo)
+      if i == 0 {
+        xz.push(z / experts)
+        if part == "w1.weight" {
+          xbits = shape[2] * 32 / h
+        }
+      } else if xz[xpath.len() - 1 - i * 9] != z / experts {
+        return Err("layers.${i}.ffn.experts.${part}: not the size of layer 0's")
+      }
+    }
+  }
+  var xbytes = 0
+  for z in xz {
+    xbytes = xbytes + z
+  }
+  let rwx = h / 64 * 2 * xbits
+  if xbits < 1 || xbits > 8 || xz[0] != minter * rwx * 4 || xz[2] != h * (minter / 64 * 2 * xbits) * 4 || xz[3] != minter * (h / 64) * 2 || xz[7] != h * (minter / 64) * 2 || xbytes % 4 != 0 {
+    return Err("the experts' tensors: not ${xbits} bit rows with a bf16 scale a group of 64")
+  }
+  let all = n * experts
+  var slots = if pool_mb > 0 { pool_mb * 1048576 / xbytes } else { all }
+  if slots > all {
+    slots = all
+  }
+  if slots < 2 * top_k {
+    slots = 2 * top_k
+  }
+  let pooled = slots < all
+  let per = 4000000000 / xbytes
+  if (slots + per - 1) / per > 22 {
+    return Err("the experts' pool: more than 22 buffers of 4 GB")
+  }
+  var pools: List[Int] = []
+  var left = slots
+  while left > 0 {
+    let take = if left < per { left } else { per }
+    let pb = mg.xg_alloc(take * xbytes)
+    if pb == 0 {
+      return Err("the experts' pool: ${mg.xg_last_error()}")
+    }
+    pools.push(pb)
+    left = left - take
+  }
+  var pool22: List[Int] = []
+  for i in 0..22 {
+    pool22.push(if i < pools.len() { pools[i] } else { pools[0] })
+  }
+  let tab = scratch(all + 16)?
+  var tb = BytesBuilder.with_capacity(all * 4)
+  for _i in 0..all {
+    tb.write_le(4294967295, 4)
+  }
+  var xslot: List[Int] = []
+  var xuse: List[Int] = []
+  var xcount: List[Int] = []
+  for _i in 0..all {
+    xslot.push(-1)
+    xuse.push(-1)
+    xcount.push(0)
+  }
+  var owner: List[Int] = []
+  for _i in 0..slots {
+    owner.push(-1)
+  }
+  var used = 0
+  if !pooled {
+    for li in 0..n {
+      for e in 0..experts {
+        let slot = used
+        tb.put_le((li * experts + e) * 4, slot, 4)
+        xslot[li * experts + e] = slot
+        owner[slot] = li * experts + e
+        var at = (slot % per) * xbytes
+        for k in 0..9 {
+          mg.xg_fread_add(pools[slot / per], at, xpath[li * 9 + k], xat[li * 9 + k] + e * xz[k], xz[k])
+          at = at + xz[k]
+        }
+        used = used + 1
+      }
+    }
+  }
+  mg.xg_write_at(tab, 0, tb.freeze())
+  let emb = d.buf(pfx + "embed.weight", "BF16")?
+  let norm = d.buf(pfx + "norm.weight", "BF16")?
+  let head = d.buf(pfx + "head.weight", "BF16")?
+  if mg.xg_fread_run() < 0 {
+    return Err("reading the model's tensors: ${mg.xg_last_error()}")
+  }
+  // the engram's hash: the compressed ids, and a layer's multipliers, primes and offsets
+  var tmap: List[Int] = []
+  var emult: List[List[Int]] = []
+  var eprime: List[List[Int]] = []
+  var eoff: List[List[Int]] = []
+  var epad = 0
+  if !engs.is_empty() {
+    let mt = fs.read_text("${dir}/engram_token_map.json") ?? e => return Err("${e}")
+    let mv = json.parse_value(mt) ?? e => return Err("engram_token_map.json: ${e}")
+    tmap = ds_row(mv)?
+    let ht = fs.read_text("${dir}/engram_hash.json") ?? e => return Err("${e} (the engram's multipliers, primes and offsets, written beside the model by a script)")
+    let hv = json.parse_value(ht) ?? e => return Err("engram_hash.json: ${e}")
+    epad = Int(num(hv, "pad_id")?)
+    let ml = ds_list(hv, "multipliers")?
+    for it in ml {
+      emult.push(ds_row(it)?)
+    }
+    let pl = ds_list(hv, "primes")?
+    for it in pl {
+      eprime.push(ds_row(it)?)
+    }
+    let ol = ds_list(hv, "offsets")?
+    for it in ol {
+      eoff.push(ds_row(it)?)
+    }
+    if emult.len() != engs.len() || eprime.len() != engs.len() || eoff.len() != engs.len() || tmap.len() < vocab {
+      return Err("engram_hash.json: not this model's")
+    }
+    for k in 0..engs.len() {
+      if emult[k].len() != egrams || eprime[k].len() != ecols || eoff[k].len() != ecols {
+        return Err("engram_hash.json: a layer's lists are not ${egrams}, ${ecols} and ${ecols} long")
+      }
+    }
+  }
+  let src = gemma_src(false, 0) + "\n" + metal_src(K_QWEN, "qwen.metal", []) + "\n" + metal_src(K_Q35, "qwen35.metal", []) + "\n" + metal_src(K_GGIQ, "ggml_iq.metal", []) + "\n" + metal_src(K_GLM5, "glm5.metal", []) + "\n" + metal_src(K_DS41, "ds41.metal", [])
+  // (a literal: the kernel call checker of decision 0770 follows it by the DK_ constants)
+  let ks = [
+    mk_kernel(src, "dsqlin")?,
+    mk_kernel(src, "dsfq8")?,
+    mk_kernel(src, "dsfq4")?,
+    mk_kernel(src, "dsfq4c")?,
+    mk_kernel(src, "dshcmix")?,
+    mk_kernel(src, "dsput")?,
+    mk_kernel(src, "dsrot")?,
+    mk_kernel(src, "dsattw")?,
+    mk_kernel(src, "dsattp")?,
+    mk_kernel(src, "dsattsm")?,
+    mk_kernel(src, "dsatto")?,
+    mk_kernel(src, "dswoa")?,
+    mk_kernel(src, "dscomp2")?,
+    mk_kernel(src, "dsidx")?,
+    mk_kernel(src, "dsblk")?,
+    mk_kernel(src, "dstop")?,
+    mk_kernel(src, "dsrank")?,
+    mk_kernel(src, "dsxmlp")?,
+    mk_kernel(src, "dsxdown")?,
+    mk_kernel(src, "dsengrow")?,
+    mk_kernel(src, "dsmxlin")?,
+    mk_kernel(src, "dsenggate")?,
+    mk_kernel(src, "dsengadd")?,
+    mk_kernel(src, "g5hcsink")?,
+    mk_kernel(src, "g5hccollapse")?,
+    mk_kernel(src, "g5hcexpand")?,
+    mk_kernel(src, "g5rms")?,
+    mk_kernel(src, "g5bflin")?,
+    mk_kernel(src, "g5emb")?,
+    mk_kernel(src, "g5act")?,
+    mk_kernel(src, "g5add")?,
+    mk_kernel(src, "g5rnorm")?,
+    mk_kernel(src, "dsscore")?,
+    mk_kernel(src, "dshcmixp")?,
+    mk_kernel(src, "dshcmixf")?,
+    mk_kernel(src, "dsrenorm")?,
+    mk_kernel(src, "dsflag")?,
+    mk_kernel(src, "dsfq8")?,
+    mk_kernel(src, "dsnormfq")?,
+    mk_kernel(src, "dsshmlp")?,
+    mk_kernel(src, "dsrn2")?,
+    mk_kernel(src, "dsaddexp")?,
+    mk_kernel(src, "dscolp")?,
+    mk_kernel(src, "dscolf")?,
+  ]
+  let knames = ["dsqlin", "dsfq8", "dsfq4", "dsfq4c", "dshcmix", "dsput", "dsrot", "dsattw", "dsattp", "dsattsm", "dsatto", "dswoa", "dscomp2", "dsidx", "dsblk", "dstop", "dsrank", "dsxmlp", "dsxdown", "dsengrow", "dsmxlin", "dsenggate", "dsengadd", "g5hcsink", "g5hccollapse", "g5hcexpand", "g5rms", "g5bflin", "g5emb", "g5act", "g5add", "g5rnorm", "dsscore", "dshcmixp", "dshcmixf", "dsrenorm", "dsflag", "dsfq8", "dsnormfq", "dsshmlp", "dsrn2", "dsaddexp", "dscolp", "dscolf"]
+  let (lcos, lsin) = ds_rot_tables(max_pos, rope, num(c, "rope_theta")?, [])?
+  let (ccos, csin) = ds_rot_tables(max_pos, rope, num(c, "compress_rope_theta")?, yarn)?
+  let s = win + max_pos
+  let sizes = [qr, qr, qr, heads * hd, heads * hd, hd, hd, hd, hd, hd, hd, hd, hd, hd, hd, idim, idim, idim, idim, iheads * idim, iheads * idim, iheads * idim, iheads + 32, max_pos, max_pos, max_pos, heads * s, heads * hd, heads * hd, og * orank, og * orank, experts, top_k * minter, top_k * minter, h, minter, minter, minter, minter, h, ecols * edim, ecols * edim, 5 * h, 64, experts, experts, 24 * 32 * 2, h / 32]
+  var t: List[Int] = []
+  for z in sizes {
+    t.push(scratch(z + 32)?)
+  }
+  Ok(DS{
+    layers: layers,
+    hidden: h,
+    vocab: vocab,
+    heads: heads,
+    hd: hd,
+    rope: rope,
+    qr: qr,
+    orank: orank,
+    ogroups: og,
+    minter: minter,
+    experts: experts,
+    top_k: top_k,
+    win: win,
+    iheads: iheads,
+    idim: idim,
+    index_topk: Int(num(c, "index_topk")?),
+    cand_src: Int(num(c, "candidate_source_layer_id")?),
+    cand_blocks: Int(num(c, "candidate_topk_blocks")?),
+    cand_bs: Int(num(c, "candidate_block_size")?),
+    eps: eps,
+    hc_eps: num(c, "hc_eps")?,
+    hc_iters: Int(num(c, "hc_sinkhorn_iters")?),
+    limit: num(c, "swiglu_limit")?,
+    scaling: num(c, "routed_scaling_factor")?,
+    max_pos: max_pos,
+    bytes: d.bytes + (if pooled { 0 } else { all * xbytes }),
+    fq: 1,
+    ks: ks,
+    emb: emb,
+    norm: norm,
+    head: head,
+    lcos: lcos,
+    lsin: lsin,
+    ccos: ccos,
+    csin: csin,
+    tmap: tmap,
+    hist: [],
+    epad: epad,
+    ecols: ecols,
+    edim: edim,
+    erb: erb,
+    emult: emult,
+    eprime: eprime,
+    eoff: eoff,
+    epath: epath,
+    eat: eat,
+    erows: erows,
+    xs: scratch(4 * h)?,
+    xs2: scratch(4 * h)?,
+    pms: [scratch(32)?, scratch(32)?],
+    mix: scratch(64)?,
+    apre: scratch(32)?,
+    apost: scratch(32)?,
+    acomb: scratch(32)?,
+    fpost: scratch(32)?,
+    fcomb: scratch(32)?,
+    xn: scratch(h)?,
+    xq: scratch(h)?,
+    o: scratch(h)?,
+    zero: scratch(16)?,
+    t: t,
+    sel: scratch(max_pos + 16)?,
+    cand: scratch(max_pos + 16)?,
+    sel_i: scratch(n * 32 + 16)?,
+    sel_w: scratch(32)?,
+    logits: scratch(vocab)?,
+    runs: 0,
+    pooled: pooled,
+    xbits: xbits,
+    xbytes: xbytes,
+    per: per,
+    slots: slots,
+    used: used,
+    pools: pools,
+    pool22: pool22,
+    tab: tab,
+    owner: owner,
+    xslot: xslot,
+    xuse: xuse,
+    xcount: xcount,
+    xtot: xcount.map(fn(_v) { 0 }),
+    xpath: xpath,
+    xat: xat,
+    xz: xz,
+    tick: 0,
+    rng: 12345,
+    floor: 0,
+    made: if pooled { 0 } else { all },
+    evicted: 0,
+    halts: 0,
+    scouted: 0,
+    cut: false,
+    miss: scratch(16)?,
+    gpu_us: 0,
+    read_us: 0,
+    pw: top_k,
+    flag: scratch(16)?,
+    prof: false,
+    kprof: false,
+    kus: ks.map(fn(_v) { 0 }),
+    kn: ks.map(fn(_v) { 0 }),
+    knames: knames,
+    pus: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    pn: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    trace_at: -1,
+    forced: -1,
+    loss: 0.0,
+    loss_n: 0,
+    margin: 0.0,
+  })
+}
+
+// A kernel into the open batch (run: SIMD groups; rp: plain threads). XO_DS_PROF=2: the kernel is run by
+// itself and its GPU time kept by kernel (a run alone is slower than in a batch: the shares are the reading).
+fn (var m: DS) rk(k: Int, bufs: List[Int], rows: Int, ps: List[UInt32]) {
+  run(m.ks[k], bufs, rows, ps)
+  if m.kprof {
+    let _r = mg.xg_commit()
+    m.kus[k] = m.kus[k] + mg.xg_last_gpu_us()
+    m.kn[k] = m.kn[k] + 1
+    mg.xg_begin()
+  }
+}
+
+fn (var m: DS) rp(k: Int, bufs: List[Int], n: Int, ps: List[UInt32]) {
+  run_plain(m.ks[k], bufs, n, ps)
+  if m.kprof {
+    let _r = mg.xg_commit()
+    m.kus[k] = m.kus[k] + mg.xg_last_gpu_us()
+    m.kn[k] = m.kn[k] + 1
+    mg.xg_begin()
+  }
+}
+
+// XO_DS_PROF: the batch so far is run and its GPU time given to part k.
+fn (var m: DS) seg(k: Int) {
+  if m.prof {
+    let _r = mg.xg_commit()
+    let at = if Int(mg.xg_read_at(m.miss, 0, 4).view[UInt32]()[0]) == 0 { k } else { k + 10 }
+    m.pus[at] = m.pus[at] + mg.xg_last_gpu_us()
+    m.pn[at] = m.pn[at] + 1
+    mg.xg_begin()
+  }
+}
+
+// A hyper connection's 24 mixes of the streams x into m.mix.
+fn (var m: DS) hcmix(fn_: Int, x: Int) {
+  let k = 4 * m.hidden
+  if k % 1024 == 0 {
+    m.rk(DK_HCMIXP, [fn_, x, m.t[DT_HCP]], 24 * 32, [u(k), fbits(m.eps)])
+    m.rk(DK_HCMIXF, [m.t[DT_HCP], m.mix], 24, [u(k), fbits(m.eps)])
+  } else {
+    m.rk(DK_HCMIX, [fn_, x, m.mix], 24, [u(k), fbits(m.eps)])
+  }
+}
+
+fn (var m: DS) qlin(w: DSQ, x: Int, out: Int, rows: Int, k: Int) {
+  m.rk(DK_QLIN, [w.w, w.s, w.b, x, out], rows, [u(k), u(w.bits)])
+}
+
+// A fake quantisation of n values (a multiple of 32) into out.
+fn (var m: DS) fqr(k: Int, x: Int, out: Int, n: Int) {
+  m.rk(k, [x, out], n / 32, [u(m.fq)])
+}
+
+fn (var m: DS) rot(x: Int, ct: Int, st: Int, out: Int, n: Int, dim: Int, pos: Int, inverse: Int) {
+  m.rp(DK_ROT, [x, ct, st, out], n, [u(dim), u(m.rope), u(pos), u(inverse), u(0)])
+}
+
+fn (var m: DS) put(src: Int, dst: Int, n: Int, at: Int) {
+  m.rp(DK_PUT, [src, dst], n, [u(at)])
+}
+
+// Expert e of layer li in the pool: its slot, read in if it is not there (the reads run at xg_fread_run),
+// putting out the expert picked longest ago among a few slots drawn at random; -1 when no slot may go.
+fn (var m: DS) expert(li: Int, e: Int) -> Int {
+  let place = li * m.experts + e
+  m.xuse[place] = m.tick
+  if m.xslot[place] >= 0 {
+    return m.xslot[place]
+  }
+  var slot = -1
+  if m.used < m.slots {
+    slot = m.used
+    m.used = m.used + 1
+  } else {
+    var best = -1
+    var tries = 0
+    while tries < 24 || (slot < 0 && tries < 4096) {
+      m.rng = (m.rng * 1103515245 + 12345) % 2147483648
+      let c = m.rng % m.slots
+      let ow = m.owner[c]
+      let score = m.xcount[ow] * 1000000 + m.xuse[ow] % 1000000
+      // (an expert this token picked may go only when its layer is under the halted one: its work is done)
+      if (m.xuse[ow] != m.tick || ow / m.experts < m.floor) && (slot < 0 || score < best) {
+        slot = c
+        best = score
+      }
+      tries = tries + 1
+    }
+    if slot < 0 {
+      return -1
+    }
+    m.xslot[m.owner[slot]] = -1
+    var gone = BytesBuilder.with_capacity(4)
+    gone.write_le(4294967295, 4)
+    mg.xg_write_at(m.tab, m.owner[slot] * 4, gone.freeze())
+    m.evicted = m.evicted + 1
+  }
+  m.owner[slot] = place
+  m.xslot[place] = slot
+  var here = BytesBuilder.with_capacity(4)
+  here.write_le(slot, 4)
+  mg.xg_write_at(m.tab, place * 4, here.freeze())
+  m.made = m.made + 1
+  var at = (slot % m.per) * m.xbytes
+  for k in 0..9 {
+    mg.xg_fread_add(m.pools[slot / m.per], at, m.xpath[li * 9 + k], m.xat[li * 9 + k] + e * m.xz[k], m.xz[k])
+    at = at + m.xz[k]
+  }
+  slot
+}
+
+// The pool filled from a saved pick profile (pairs of uint32: an expert's place and how often a run picked
+// it): the most picked first, their counts starting at one pick's worth. The experts read in.
+fn (var m: DS) prefill(fs: Fs, path: Str) -> Int ! Str {
+  let data = fs.read(path) ?? e => return Err("${path}: ${e}")
+  let v = data.view[UInt32]()
+  let n = v.len() / 2
+  var top = 0
+  for i in 0..n {
+    if Int(v[2 * i]) < m.xtot.len() && Int(v[2 * i + 1]) > top {
+      top = Int(v[2 * i + 1])
+    }
+  }
+  var made = 0
+  var queued = 0
+  var want = m.slots
+  var t = top
+  m.floor = 0
+  while t > 0 && want > 0 {
+    for i in 0..n {
+      let place = Int(v[2 * i])
+      if want > 0 && Int(v[2 * i + 1]) == t && place < m.xtot.len() && m.xslot[place] < 0 {
+        if m.expert(place / m.experts, place % m.experts) >= 0 {
+          made = made + 1
+          want = want - 1
+          // (read in about 2 GB at a time, as glm5.xo's)
+          queued = queued + m.xbytes
+          if queued >= 2000000000 {
+            if mg.xg_fread_run() < 0 {
+              return Err("the pick profile's experts: ${mg.xg_last_error()}")
+            }
+            queued = 0
+          }
+          m.xcount[place] = 16
+        }
+      }
+    }
+    t = t - 1
+  }
+  if mg.xg_fread_run() < 0 {
+    return Err("the pick profile's experts: ${mg.xg_last_error()}")
+  }
+  Ok(made)
+}
+
+// One token at position pos: the most likely next token, or under 0.
+// A GPU run is every layer from `from` on. A layer whose pick the pool
+// lacks halts the run (dsxmlp); the run goes on behind it as a scout (a
+// lacked pick's rows are 0) so the later layers' picks are known
+// approximately; every lacked pick is read in at once and the next run
+// does the halted layer's MLP again from the streams its attention left.
+// Everything a layer keeps is written at a place its position gives (the
+// window's ring, the compressor's state, the pool, the keys), so a
+// scout's values are simply written over.
+fn (var m: DS) step(id: Int, pos: Int) -> Int {
+  if pos >= m.max_pos || id < 0 || id >= m.vocab {
+    return -1
+  }
+  let h = m.hidden
+  let hd = m.hd
+  let t = m.t
+  let none: List[UInt32] = []
+  // the engram's rows of this token: its n-grams' hashes, a column an n-gram size and a head
+  if !m.erows.is_empty() {
+    while m.hist.len() <= pos {
+      m.hist.push(m.epad)
+    }
+    m.hist[pos] = m.tmap[id]
+    for k in 0..m.erows.len() {
+      var roll = 0
+      let per = m.ecols / 3
+      for g in 0..4 {
+        let tok = if pos >= g { m.hist[pos - g] } else { m.epad }
+        let prod = tok * m.emult[k][g]
+        roll = if g == 0 { prod } else { roll ^ prod }
+        if g > 0 {
+          for hh in 0..per {
+            let col = (g - 1) * per + hh
+            let row = roll % m.eprime[k][col] + m.eoff[k][col]
+            let at = col * m.erb
+            mg.xg_fread_add(m.erows[k], at, m.epath[k][0], m.eat[k][0] + row * (m.edim / 2), m.edim / 2)
+            mg.xg_fread_add(m.erows[k], at + m.edim / 2, m.epath[k][1], m.eat[k][1] + row * (m.edim / 32) * 2, (m.edim / 32) * 2)
+            mg.xg_fread_add(m.erows[k], at + m.edim / 2 + (m.edim / 32) * 2, m.epath[k][2], m.eat[k][2] + row * (m.edim / 32) * 2, (m.edim / 32) * 2)
+          }
+        }
+      }
+    }
+    if mg.xg_fread_run() < 0 {
+      return -8
+    }
+  }
+  mg.xg_write_at(m.pms[0], 0, ds_f32s([1.0, 0.0, 0.0, 0.0]))
+  let xa = m.xs
+  let s = m.win + m.max_pos
+  let ascale = 1.0 / Float(hd).sqrt()
+  m.tick = m.tick + 1
+  var from = 0
+  var mid = false
+  var fresh = true
+  var done = false
+  while !done {
+  var zb = BytesBuilder.with_capacity(8)
+  zb.write_le(0, 4)
+  zb.write_le(1, 4)
+  mg.xg_write_at(m.miss, 0, zb.freeze())
+  // (what the layers before `from` hand on: the last kv-source layer's pool and keys, the last index layer's selection)
+  var pool = 0
+  var keys = 0
+  var selb = 0
+  let before = if mid { from + 1 } else { from }
+  for li in 0..before {
+    let ly = m.layers[li]
+    if ly.ratio > 0 {
+      if ly.kvsrc {
+        pool = ly.pool
+        keys = ly.keys
+      }
+      if (pos + 1) / ly.ratio > 0 && pool != 0 && ly.idxsrc && keys != 0 {
+        selb = ly.selb
+      }
+    }
+  }
+  mg.xg_begin()
+  if fresh {
+    m.rp(DK_EMB, [m.emb, xa], 4 * h, [u(h), u(id)])
+    fresh = false
+  }
+  var n = 0
+  var cut_at = -1
+  for li in from..m.layers.len() {
+    let ly = m.layers[li]
+    let xb = ly.xb
+    let pm_in = m.pms[li % 2]
+    let pm_out = m.pms[(li + 1) % 2]
+    if !(mid && li == from) {
+    if ly.eng >= 0 {
+      let en = m.ecols * m.edim
+      m.rp(DK_ENGROW, [m.erows[ly.eng], t[DT_EEMB]], en, [u(m.edim), u(m.erb)])
+      m.fqr(DK_FQ8, t[DT_EEMB], t[DT_EEMBQ], en)
+      m.rk(DK_MXLIN, [ly.ewkv_w, ly.ewkv_s, t[DT_EEMBQ], t[DT_EKV]], 5 * h, [u(en)])
+      m.rk(DK_ENGGATE, [xa, t[DT_EKV], ly.eqw, ly.ekw, t[DT_EGATE]], 4, [u(h), fbits(m.eps), fbits(0.000001), fbits(1.0 / Float(h).sqrt())])
+      m.rp(DK_ENGADD, [xa, t[DT_EKV], t[DT_EGATE]], 4 * h, [u(h)])
+      m.seg(0)
+    }
+    if m.trace_at == pos {
+      if mg.xg_commit() < 0 {
+        return -1
+      }
+      let xv = mg.xg_read_at(xa, 0, 4 * h * 4).view[Float32]()
+      var first: List[Float] = []
+      var ss = 0.0
+      for i in 0..h {
+        let v = 0.25 * (Float(xv[i]) + Float(xv[h + i]) + Float(xv[2 * h + i]) + Float(xv[3 * h + i]))
+        if i < 8 {
+          first.push(v)
+        }
+        ss = ss + v * v
+      }
+      mg.xg_note("TRACE before ${li} norm ${ss.sqrt()} head ${first}")
+      mg.xg_begin()
+    }
+    // attention: its mixes (for its expand, and the MLP's collapse), its input from the incoming mix
+    m.hcmix(ly.afn, xa)
+    m.rk(DK_HCSINK, [m.mix, ly.ascale, ly.abase, ly.apre, m.apost, m.acomb], 1, [u(m.hc_iters), fbits(m.hc_eps)])
+    m.rk(DK_COLP, [xa, pm_in, m.xn, t[DT_COLP]], h / 32, [u(h)])
+    m.rk(DK_COLF, [m.xn, t[DT_COLP], ly.n1, m.xq], h / 32, [u(h), fbits(m.eps), u(m.fq)])
+    m.qlin(ly.wqa, m.xq, t[DT_QA], m.qr, h)
+    m.rk(DK_NORMFQ, [t[DT_QA], ly.qn, t[DT_QRQ]], m.qr / 32, [u(m.qr), fbits(m.eps), u(m.fq)])
+    m.qlin(ly.wqb, t[DT_QRQ], t[DT_Q], m.heads * hd, m.qr)
+    let ct = if ly.ratio == 0 { m.lcos } else { m.ccos }
+    let st = if ly.ratio == 0 { m.lsin } else { m.csin }
+    m.rot(t[DT_Q], ct, st, t[DT_QROT], m.heads * hd, hd, pos, 0)
+    m.qlin(ly.wkv, m.xq, t[DT_KV], hd, h)
+    m.rk(DK_RMS, [t[DT_KV], ly.kvn, t[DT_KVN]], 1, [u(hd), fbits(m.eps), u(1)])
+    m.rot(t[DT_KVN], ct, st, t[DT_KVR], hd, hd, pos, 0)
+    m.fqr(DK_FQ8, t[DT_KVR], t[DT_KVQ], hd)
+    m.put(t[DT_KVQ], ly.ring, hd, (pos % m.win) * hd)
+    m.seg(1)
+    n = 0
+    if ly.ratio > 0 {
+      if ly.kvsrc {
+        var made = false
+        if ly.ratio == 1 {
+          m.qlin(ly.cwkv, m.xn, t[DT_CLAT0], hd, h)
+          made = true
+        } else {
+          m.qlin(ly.cwkv, m.xn, t[DT_CT1], hd, h)
+          m.put(t[DT_CT1], ly.ckv, hd, (pos % 2) * hd)
+          m.qlin(ly.cwg, m.xn, t[DT_CT2], hd, h)
+          m.put(t[DT_CT2], ly.cgs, hd, (pos % 2) * hd)
+          if pos % 2 == 1 {
+            m.rp(DK_COMP2, [ly.ckv, ly.cgs, t[DT_CLAT0]], hd, [u(hd)])
+            made = true
+          }
+        }
+        if made {
+          let slot = pos / ly.ratio
+          let cpos = slot * ly.ratio
+          m.rk(DK_RMS, [t[DT_CLAT0], ly.cnorm, t[DT_CLAT]], 1, [u(hd), fbits(m.eps), u(1)])
+          m.rot(t[DT_CLAT], m.ccos, m.csin, t[DT_CROT], hd, hd, cpos, 0)
+          m.fqr(DK_FQ4C, t[DT_CROT], t[DT_CQ], hd)
+          m.put(t[DT_CQ], ly.pool, hd, slot * hd)
+          if ly.idxsrc {
+            // (the index key from the latent before its rotation)
+            m.qlin(ly.iwk, t[DT_CLAT], t[DT_IK0], m.idim, hd)
+            m.rk(DK_RMS, [t[DT_IK0], ly.ikn, t[DT_IK1]], 1, [u(m.idim), fbits(m.eps), u(1)])
+            m.rot(t[DT_IK1], m.ccos, m.csin, t[DT_IK2], m.idim, m.idim, cpos, 0)
+            m.fqr(DK_FQ4, t[DT_IK2], t[DT_IK3], m.idim)
+            m.put(t[DT_IK3], ly.keys, m.idim, slot * m.idim)
+          }
+        }
+        pool = ly.pool
+        keys = ly.keys
+      }
+      n = (pos + 1) / ly.ratio
+      if pool == 0 {
+        n = 0
+      }
+      if n > 0 && ly.idxsrc && keys != 0 {
+        let qn = m.iheads * m.idim
+        m.qlin(ly.iwq, t[DT_QRQ], t[DT_IQ0], qn, m.qr)
+        m.rot(t[DT_IQ0], m.ccos, m.csin, t[DT_IQ1], qn, m.idim, pos, 0)
+        m.fqr(DK_FQ4, t[DT_IQ1], t[DT_IQ2], qn)
+        m.qlin(ly.iwp, m.xn, t[DT_IW], m.iheads, h)
+        let wscale = 1.0 / (Float(m.idim).sqrt() * Float(m.iheads).sqrt())
+        let use_cand = m.cand_src >= 0 && li > m.cand_src
+        m.rk(DK_IDX, [t[DT_IQ2], keys, t[DT_IW], m.cand, t[DT_ISC]], n, [u(m.idim), u(m.iheads), u(n), fbits(wscale), u(if use_cand { 1 } else { 0 })])
+        if li == m.cand_src {
+          let nb = (n + m.cand_bs - 1) / m.cand_bs
+          m.rp(DK_BLK, [t[DT_ISC], t[DT_BLK], t[DT_BLKP]], nb, [u(n), u(m.cand_bs), u((n - 1) / m.cand_bs)])
+          m.rp(DK_TOP, [t[DT_BLKP], t[DT_BLK], m.cand], n, [u(nb), u(if m.cand_blocks < nb { m.cand_blocks } else { nb }), u(m.cand_bs), u(1)])
+        }
+        m.rp(DK_TOP, [t[DT_ISC], t[DT_ISC], ly.selb], n, [u(n), u(if m.index_topk < n { m.index_topk } else { n }), u(1), u(0)])
+        selb = ly.selb
+      }
+      if selb == 0 {
+        n = 0
+      }
+    }
+    m.seg(2)
+    m.rk(DK_ATTW, [t[DT_QROT], ly.ring, t[DT_SC]], m.heads * m.win, [u(hd), u(m.win), u(pos), fbits(ascale), u(s)])
+    if n > 0 {
+      m.rk(DK_ATTP, [t[DT_QROT], pool, selb, t[DT_SC]], m.heads * n, [u(hd), u(m.win), u(n), fbits(ascale), u(s)])
+    }
+    m.rk(DK_ATTSM, [t[DT_SC], ly.sink], m.heads, [u(m.win + n), u(s)])
+    m.rp(DK_ATTO, [t[DT_SC], ly.ring, if n > 0 { pool } else { ly.ring }, t[DT_ATT]], m.heads * hd, [u(hd), u(m.win), u(n), u(s)])
+    m.rot(t[DT_ATT], ct, st, t[DT_ATTR], m.heads * hd, hd, pos, 1)
+    m.seg(3)
+    let on = m.ogroups * m.orank
+    m.rk(DK_WOA, [ly.woa, t[DT_ATTR], t[DT_OA]], on, [u(m.heads * hd / m.ogroups), u(m.orank)])
+    m.fqr(DK_FQ8, t[DT_OA], t[DT_OAQ], on)
+    m.qlin(ly.wob, t[DT_OAQ], m.o, h, on)
+    m.rp(DK_HCEXP, [xa, m.o, m.apost, m.acomb, xb, m.zero], 4 * h, [u(h)])
+    m.seg(4)
+    }
+    // the MLP: its mixes (its expand, and the next layer's collapse), its input from attention's mix
+    m.hcmix(ly.ffn, xb)
+    m.rk(DK_HCSINK, [m.mix, ly.fscale, ly.fbase, pm_out, m.fpost, m.fcomb], 1, [u(m.hc_iters), fbits(m.hc_eps)])
+    m.rk(DK_COLP, [xb, ly.apre, m.xn, t[DT_COLP]], h / 32, [u(h)])
+    m.rk(DK_COLF, [m.xn, t[DT_COLP], ly.n2, m.xq], h / 32, [u(h), fbits(m.eps), u(m.fq)])
+    m.rk(DK_BFLIN, [ly.rw, m.xn, t[DT_RL], m.zero], m.experts, [u(h)])
+    m.rp(DK_SCORE, [t[DT_RL], ly.rbias, t[DT_RRAW], t[DT_RVAL]], m.experts, none)
+    m.rk(DK_RANK, [t[DT_RVAL], t[DT_RRAW], m.sel_i, m.sel_w], m.experts, [u(m.experts), u(m.pw), u(li * m.pw)])
+    m.rk(DK_RN2, [m.sel_w, m.tab, m.sel_i, m.miss], 1, [u(m.top_k), fbits(m.scaling), u(li * m.pw), u(li * m.experts)])
+    m.seg(5)
+    if m.cut && !(mid && li == from) {
+      cut_at = li
+      break
+    }
+    let kn = m.top_k * m.minter
+    m.rk(DK_XMLP, m.pool22 + [m.tab, m.sel_i, m.sel_w, m.xq, t[DT_FF], m.miss], kn, [u(m.minter), u(h), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), fbits(m.limit), u(li)])
+    m.fqr(DK_FQ8, t[DT_FF], t[DT_FFQ], kn)
+    m.rk(DK_XDOWN, m.pool22 + [m.tab, m.sel_i, t[DT_FFQ], t[DT_RO], m.miss], h, [u(h), u(m.minter), u(li * m.pw), u(li * m.experts), u(m.per), u(m.xbytes / 4), u(m.xbits), u(m.top_k)])
+    m.seg(6)
+    m.rk(DK_SHMLP, [ly.s1.w, ly.s1.s, ly.s1.b, ly.s3.w, ly.s3.s, ly.s3.b, m.xq, t[DT_SFF]], m.minter, [u(h), u(ly.s1.bits), fbits(m.limit)])
+    m.fqr(DK_FQ8, t[DT_SFF], t[DT_SFFQ], m.minter)
+    m.qlin(ly.s2, t[DT_SFFQ], t[DT_SH], h, m.minter)
+    m.rp(DK_ADDEXP, [xb, t[DT_RO], t[DT_SH], m.fpost, m.fcomb, xa], 4 * h, [u(h)])
+    m.seg(7)
+    if m.trace_at == pos {
+      // (the layer's picks, the streams' mean after attention, and how many compressed positions it saw)
+      if mg.xg_commit() < 0 {
+        return -1
+      }
+      let pv = mg.xg_read_at(m.sel_i, li * m.pw * 4, m.top_k * 4).view[UInt32]()
+      var picks: List[Int] = []
+      for j in 0..m.top_k {
+        picks.push(Int(pv[j]))
+      }
+      let bv = mg.xg_read_at(xb, 0, 4 * h * 4).view[Float32]()
+      var ss = 0.0
+      for i in 0..h {
+        let v = 0.25 * (Float(bv[i]) + Float(bv[h + i]) + Float(bv[2 * h + i]) + Float(bv[3 * h + i]))
+        ss = ss + v * v
+      }
+      mg.xg_note("TRACE layer ${li} picks ${picks} after attention norm ${ss.sqrt()} compressed ${n}")
+      let rv = mg.xg_read_at(t[DT_RL], 0, m.experts * 4).view[Float32]()
+      var rl: List[Float] = []
+      for j in 0..(if m.experts < 16 { m.experts } else { 16 }) {
+        rl.push(Float(rv[j]))
+      }
+      mg.xg_note("TRACE layer ${li} router logits ${rl}")
+      let av = mg.xg_read_at(t[DT_ATT], 0, m.heads * hd * 4).view[Float32]()
+      var an = 0.0
+      for i in 0..m.heads * hd {
+        an = an + Float(av[i]) * Float(av[i])
+      }
+      var p4: List[Float] = []
+      if pool != 0 && n > 0 {
+        let pv2 = mg.xg_read_at(pool, (n - 1) * hd * 4, 16).view[Float32]()
+        for i in 0..4 {
+          p4.push(Float(pv2[i]))
+        }
+      }
+      let qv = mg.xg_read_at(t[DT_QROT], 0, 16).view[Float32]()
+      let kq = mg.xg_read_at(t[DT_KVQ], 0, 16).view[Float32]()
+      mg.xg_note("TRACE layer ${li} attention heads norm ${an.sqrt()} newest pool ${p4} q ${[Float(qv[0]), Float(qv[1]), Float(qv[2]), Float(qv[3])]} kv ${[Float(kq[0]), Float(kq[1]), Float(kq[2]), Float(kq[3])]}")
+      mg.xg_begin()
+    }
+  }
+  if cut_at < 0 {
+    m.rk(DK_HCCOL, [xa, m.pms[m.layers.len() % 2], m.norm, m.xn], 1, [u(h), fbits(m.eps)])
+    m.rp(DK_FLAG, [m.miss, m.flag], 2, none)
+    m.rk(DK_BFLIN, [m.head, m.xn, m.logits, m.flag], m.vocab, [u(h)])
+  }
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  m.runs = m.runs + 1
+  m.gpu_us = m.gpu_us + mg.xg_last_gpu_us()
+  if m.prof {
+    m.pus[8] = m.pus[8] + mg.xg_last_gpu_us()
+    m.pn[8] = m.pn[8] + 1
+  }
+  let hv = Int(mg.xg_read_at(m.miss, 0, 4).view[UInt32]()[0])
+  if hv == 0 && cut_at >= 0 {
+    // (the cut layer's picks: the lacked ones read in now, then the layer's MLP in the next run)
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    m.floor = cut_at
+    var lacked = 0
+    for j in 0..m.top_k {
+      let e = Int(pv[cut_at * m.pw + j])
+      if e < m.experts {
+        m.xuse[cut_at * m.experts + e] = m.tick
+        if m.xslot[cut_at * m.experts + e] < 0 {
+          lacked = lacked + 1
+        }
+      }
+    }
+    if lacked > 0 {
+      for j in 0..m.top_k {
+        let e = Int(pv[cut_at * m.pw + j])
+        if e < m.experts && m.xslot[cut_at * m.experts + e] < 0 {
+          if m.expert(cut_at, e) < 0 {
+            return -3
+          }
+        }
+      }
+      if mg.xg_fread_run() < 0 {
+        return -4
+      }
+      m.read_us = mg.xg_fread_us()
+    }
+    from = cut_at
+    mid = true
+  } else if hv == 0 {
+    done = true
+  } else {
+    // the halted layer's picks, then the scout's picks of the layers behind it, read in at once
+    let stop = hv - 1
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    m.floor = stop
+    for li in stop..m.layers.len() {
+      for j in 0..(if li == stop { m.top_k } else { m.pw }) {
+        let e = Int(pv[li * m.pw + j])
+        if e < m.experts {
+          m.xuse[li * m.experts + e] = m.tick
+        }
+      }
+    }
+    var room = true
+    for li in stop..m.layers.len() {
+      for j in 0..(if li == stop { m.top_k } else { m.pw }) {
+        let e = Int(pv[li * m.pw + j])
+        if e < m.experts && room && m.xslot[li * m.experts + e] < 0 {
+          if m.expert(li, e) < 0 {
+            if li == stop {
+              mg.xg_note("no slot: layer ${stop} pick ${j} = ${e}, used ${m.used} of ${m.slots}")
+              return -3
+            }
+            room = false
+          } else if li > stop {
+            m.scouted = m.scouted + 1
+          }
+        }
+      }
+    }
+    if mg.xg_fread_run() < 0 {
+      return -4
+    }
+    m.read_us = mg.xg_fread_us()
+    m.halts = m.halts + 1
+    from = stop
+    mid = true
+  }
+  }
+  if m.pooled {
+    // (the token's picks are the ones used last, and counted)
+    let pv = mg.xg_read(m.sel_i).view[UInt32]()
+    for li in 0..m.layers.len() {
+      for j in 0..m.top_k {
+        let place = li * m.experts + Int(pv[li * m.pw + j])
+        m.xuse[place] = m.tick
+        m.xcount[place] = m.xcount[place] + 16
+        m.xtot[place] = m.xtot[place] + 1
+      }
+    }
+    if m.tick % 128 == 0 {
+      for i in 0..m.xcount.len() {
+        m.xcount[i] = m.xcount[i] / 2
+      }
+    }
+  }
+  let lv = mg.xg_read(m.logits).view[Float32]()
+  var best = 0
+  var top = Float(lv[0])
+  var second = -1000000.0
+  for i in 1..m.vocab {
+    let v = Float(lv[i])
+    if v > top {
+      second = top
+      top = v
+      best = i
+    } else if v > second {
+      second = v
+    }
+  }
+  if top != top {
+    // (not a number: the weights were read wrongly, or a kernel divided by 0)
+    mg.xg_note("the logits are not numbers")
+    return -8
+  }
+  m.margin = top - second
+  if m.forced >= 0 && m.forced < m.vocab {
+    var sum = 0.0
+    for i in 0..m.vocab {
+      sum = sum + (Float(lv[i]) - top).exp()
+    }
+    m.loss = m.loss + sum.log() - (Float(lv[m.forced]) - top)
+    m.loss_n = m.loss_n + 1
+  }
+  if m.trace_at == pos {
+    var l5: List[Float] = []
+    for i in 0..8 {
+      l5.push(Float(lv[i]))
+    }
+    mg.xg_note("TRACE logits ${l5} argmax ${best} top ${top}")
+  }
+  best
+}
+
+// ds41 DIR IDS [N]: the prompt ids, a token at a time, then N tokens
+// (greedy), and the ids as `OUT [...]`. XO_DS_TRACE=1: the mean of the
+// four streams before every layer at the prompt's last position.
+// XO_DS_NOFQ=1: the activations are not rounded. XO_QWEN_FORCE: the
+// tokens fed after the prompt whatever is picked.
+fn ds41_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
+  let t0 = os.clock.now()
+  var ids: List[Int] = []
+  for part in list.split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      ids.push(v)
+    }
+  }
+  if ids.is_empty() {
+    return Err("no prompt ids")
+  }
+  let mp = Int.parse(os.env.get("XO_QWEN_POS") ?? "") ?? 2048
+  // (XO_QWEN_XMB: the MB of the experts' pool; 0, every expert held)
+  let xmb = Int.parse(os.env.get("XO_QWEN_XMB") ?? "") ?? 0
+  var m = load_ds41(os.fs, dir, if mp < 64 { 64 } else { mp }, xmb)?
+  let load_ms = os.clock.since(t0).millis()
+  if (os.env.get("XO_DS_TRACE") ?? "") == "1" {
+    m.trace_at = ids.len() - 1
+  }
+  m.prof = (os.env.get("XO_DS_PROF") ?? "") == "1"
+  // (XO_DS_CUT=0: no cut at the routers: the scout's runs)
+  m.cut = (os.env.get("XO_DS_CUT") ?? "1") != "0" && m.pooled
+  m.kprof = (os.env.get("XO_DS_PROF") ?? "") == "2"
+  let wide = Int.parse(os.env.get("XO_DS_WIDE") ?? "") ?? 2
+  if wide > 0 && m.pooled && m.top_k + wide <= 32 {
+    m.pw = m.top_k + wide
+  }
+  if (os.env.get("XO_DS_NOFQ") ?? "") == "1" {
+    m.fq = 0
+  }
+  // (XO_DS_PICKS=FILE: the pool starts with a saved profile's most picked experts; XO_DS_PICKS_OUT=FILE: this
+  // run's picks written at its end)
+  let pf = os.env.get("XO_DS_PICKS") ?? ""
+  if pf != "" && m.pooled {
+    let tf = os.clock.now()
+    let pre = m.prefill(os.fs, pf)?
+    os.stdio.println("pool filled from ${pf}: ${pre} experts in ${os.clock.since(tf).millis()} ms")
+  }
+  var force: List[Int] = []
+  for part in (os.env.get("XO_QWEN_FORCE") ?? "").split(",") {
+    let v = Int.parse(part.trim()) ?? -1
+    if v >= 0 {
+      force.push(v)
+    }
+  }
+  var agree = 0
+  let tp = os.clock.now()
+  var tok = -1
+  for (i, id) in ids.indexed() {
+    m.forced = if i == ids.len() - 1 && force.len() > 0 { force[0] } else { -1 }
+    tok = m.step(id, i)
+    if tok < 0 {
+      return Err("step ${i}: ${tok} ${mg.xg_last_error()}")
+    }
+  }
+  let prompt_ms = os.clock.since(tp).millis()
+  var out: List[Int] = [tok]
+  var pos = ids.len()
+  let tg = os.clock.now()
+  while out.len() < max_tokens && pos < m.max_pos {
+    let k = out.len() - 1
+    if k < force.len() {
+      if tok == force[k] {
+        agree = agree + 1
+      }
+      tok = force[k]
+    }
+    m.forced = if k + 1 < force.len() { force[k + 1] } else { -1 }
+    tok = m.step(tok, pos)
+    if tok < 0 {
+      return Err("step ${pos}: ${tok} ${mg.xg_last_error()}")
+    }
+    out.push(tok)
+    pos = pos + 1
+  }
+  let gen_us = os.clock.since(tg).micros()
+  let made = out.len() - 1
+  let po = os.env.get("XO_DS_PICKS_OUT") ?? ""
+  if po != "" {
+    var pb = BytesBuilder.with_capacity(8 * 4096)
+    for (place, cnt) in m.xtot.indexed() {
+      if cnt > 0 {
+        pb.write_le(place, 4)
+        pb.write_le(cnt, 4)
+      }
+    }
+    let _w = os.fs.write(po, pb.freeze()) ?? e => return Err("${po}: ${e}")
+  }
+  os.stdio.println("load ${load_ms} ms, ${m.bytes / 1048576} MB of weights read; prompt ${ids.len()} tokens in ${prompt_ms} ms, ${made} tokens at ${if gen_us > 0 { Float(made) * 1000000.0 / Float(gen_us) } else { 0.0 }:.1f} tok/s")
+  if force.len() > 0 && m.loss_n > 0 {
+    os.stdio.println("forced: ${agree} of ${if force.len() < out.len() { force.len() } else { out.len() - 1 }} picks agree; perplexity ${(m.loss / Float(m.loss_n)).exp():.3f} (mean loss ${m.loss / Float(m.loss_n):.4f} over ${m.loss_n} tokens)")
+  }
+  if m.pooled {
+    os.stdio.println("pool: ${m.slots} slots of ${m.xbytes / 1024} KB, ${m.made} experts read (${m.scouted} on a scout's word), ${m.evicted} put out; ${m.runs} GPU runs and ${m.halts} halts; ${m.gpu_us / 1000} ms on the GPU, ${m.read_us / 1000} ms in the halts' reads")
+  }
+  if m.kprof {
+    var all = 0
+    for v in m.kus {
+      all = all + v
+    }
+    for k in 0..m.kus.len() {
+      if m.kn[k] > 0 {
+        os.stdio.println("kprof: ${m.knames[k]}: ${m.kn[k]} runs, ${m.kus[k] / 1000} ms (${if all > 0 { m.kus[k] * 100 / all } else { 0 }}%), ${m.kus[k] / m.kn[k]} us a run")
+      }
+    }
+  }
+  if m.prof {
+    let names = ["the engram", "mixes, collapse, q and the window's vector", "the compressor and the indexer", "attention: scores, softmax, output", "the output projections and expand", "MLP mixes, collapse, router", "experts", "shared expert and expand", "the head (the run's last part)", "-"]
+    for k in 0..20 {
+      if m.pn[k] > 0 {
+        os.stdio.println("prof: ${if k >= 10 { "SCOUT " } else { "" }}${names[k % 10]}: ${m.pn[k]} runs, ${m.pus[k] / 1000} ms on the GPU, ${m.pus[k] / m.pn[k]} us a run")
+      }
+    }
+  }
+  os.stdio.println("peak footprint ${mg.xg_peak_footprint() / 1048576} MB")
+  os.stdio.println("OUT ${out}")
+  Ok(())
+}

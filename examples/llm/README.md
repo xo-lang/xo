@@ -128,3 +128,27 @@ there is no prompt batch and no server engine for it yet.
   position (`bench/qwen-lowbit/g5cmp.py` compares them with a reference).
 
 Measurements: `bench/results/glm5-next-2026-11-26.md`.
+
+## DeepSeek-V4.1-Flash (ds41.xo)
+
+`metal ds41 DIR IDS [N]` runs a DeepSeek-V4.1-Flash model (the files of
+mlx-community/DeepSeek-V4.1-Flash-1017-oQ2e-mtp as downloaded: experts
+stacked a layer at 2 bits, the n-gram tables at 4 bits and read a row at
+a time from the files) from prompt token ids, a token at a time in
+float32. The real model (292 GiB) runs from a 37 GB pool at about 10
+tokens a second with exact picks. `bench/qwen-lowbit/ds_engram_prep.py
+DIR` writes the two files the n-gram lookup needs beside the model first.
+The next-token-prediction layers and the vision tower are left out;
+there is no prompt batch and no server engine for it yet.
+
+- `XO_QWEN_XMB`: the megabytes of a pool for the experts (with the scout,
+  as GLM-5.3-Flash's); without it every expert is held.
+- `XO_QWEN_POS`: the positions a conversation may reach (2,048).
+- `XO_DS_NOFQ=1`: the activations are not rounded through FP8 and FP4
+  (the model was trained seeing them rounded; for comparisons).
+- `XO_DS_WIDE` (2): picks more a layer read on the scout's word.
+  `XO_DS_PROF=1`: the GPU's time by part of a layer; `=2`: by kernel.
+- `XO_DS_TRACE=1`: the streams' mean before every layer, each layer's
+  picks and attention at the prompt's last position.
+
+Measurements: `bench/results/ds41-2026-11-26.md`.
