@@ -2001,7 +2001,10 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   built xo as XO_CLI, through an offload host's script mode:
   `~/xo-lead/agents/amd64-run.sh REV NAME script scripts/go-test-host.sh
   ./cmd/xo '^TestName$'` (linux/amd64), with
-  `OFFLOAD_ENV=offload-win.env` on Windows itself (Git Bash). REV must be
+  `OFFLOAD_ENV=offload-win.env` on Windows itself (Git Bash), and with
+  `OFFLOAD_ENV=offload-arm64b.env` on host 2, linux/arm64 (an env file
+  with no OFF_KIND is a plain Linux host; task #977, 2026-11-26: it
+  stopped with "OFF_KIND: unbound variable" before). REV must be
   committed (lead, 2026-11-08: a windows-only branch of a cmd/xo test).
 - Pushes: `~/xo-lead/agents/pushq.sh WORKTREE [--base SHA] [-- GATE...]`.
   A push touching `std/*.xo` also runs cmd/xo's TestStdChecks with the
