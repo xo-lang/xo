@@ -10,6 +10,9 @@ settings and the same scorer (`score.py`). 47 tasks:
 - 8 `tool`: one tool call as a JSON object, chosen from five tools, with its arguments checked by pattern (one
   request cannot be done without asking).
 
+`run_openai.py URL tasks.jsonl replies.jsonl` gives the tasks to any server that speaks the OpenAI chat
+completions API (llama.cpp's llama-server at a recorded commit is the reference runtime) with these settings.
+
 A run: for every task, the model is given `prompt` as one user turn (its own chat template, no system prompt,
 greedy decoding, at most 1,024 new tokens; a reasoning model's lowest effort setting that still answers), and
 the reply's text goes into a line `{"id": ..., "text": ...}`. `python3 -I score.py tasks.jsonl replies.jsonl
