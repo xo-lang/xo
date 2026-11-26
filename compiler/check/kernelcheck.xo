@@ -490,6 +490,7 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
         }
       }
       c.kernel_elem_check(k.name, sig, file, be)
+      c.kernel_slot_note(k, be)
       if (exact && n != want) || (!exact && n > want) {
         let d = c.error("XO1523", parser.expr_span(be), "kernel `${k.name}` binds buffer slots 0 to ${want - 1}, and this call passes ${if exact { "" } else { "at least " }}${n} buffer(s)")
         var slots: List[Str] = []
@@ -562,6 +563,8 @@ fn (var c: Checker) kernel_unknown(ke: Expr) {
 /// as that list (bufs_param, words_param).
 struct KernelWrap {
   kparam: Str
+  /// its own parameters in the buffer list it builds: "name\nindex"
+  own: List[Str] = []
   has_bufs: Bool = false
   bufs: Int = 0
   bufs_exact: Bool = false
@@ -582,6 +585,34 @@ struct KernelPend {
   file: Int
   span: Span
   counts: List[Str]
+  /// the tagged buffers the call passes (kernel_tagged_of)
+  elems: List[KernelElem]
+}
+
+/// A tagged buffer a call passes: the argument for parameter param
+/// itself (index -1), or the element at index of the list literal passed
+/// for it. tag is kernel_buf_tag's.
+struct KernelElem {
+  param: Str
+  index: Int
+  tag: Str
+  span: Span
+}
+
+/// A call that passes tagged buffers to function callee.
+struct KernelTagged {
+  callee: Int
+  file: Int
+  elems: List[KernelElem]
+}
+
+/// A function binds its own parameter param at slot index of kernel
+/// name (index -1: the parameter is the whole buffer list, handed on).
+struct KernelSlot {
+  param: Str
+  index: Int
+  name: Str
+  sources: List[Str]
 }
 
 /// The name of e when it is a parameter of the function being checked.
@@ -628,6 +659,12 @@ fn (var c: Checker) kernel_wrap_note(fd: parser.FnDecl, args: List[parser.Arg], 
         let (n, exact) = kernel_count(be)
         w.bufs = n
         w.bufs_exact = exact
+        let (elems, _known) = kernel_elems(be)
+        for (i, e) in elems.indexed() {
+          if let Some(pn) = c.kernel_own_param(e) {
+            w.own.push("${pn}\n${i}")
+          }
+        }
       }
     }
   }
@@ -659,6 +696,10 @@ fn (var c: Checker) kernel_passed(fo: Int, call: Expr) {
     return
   }
   let (_span, _fun, args) = call_parts(call)
+  let elems = c.kernel_tagged_of(fd, args)
+  if !elems.is_empty() {
+    c.kernel_tagged.push(KernelTagged{callee: fo, file: c.cur_file, elems: elems})
+  }
   for p in fd.params {
     if p.is_self {
       continue
@@ -685,13 +726,42 @@ fn (var c: Checker) kernel_passed(fo: Int, call: Expr) {
         }
       }
     }
-    c.kernel_pending.push(KernelPend{callee: fo, param: name, refs: refs, file: c.cur_file, span: parser.expr_span(ae), counts: counts})
+    c.kernel_pending.push(KernelPend{callee: fo, param: name, refs: refs, file: c.cur_file, span: parser.expr_span(ae), counts: counts, elems: elems})
   }
 }
 
 /// Once every body is read: each call that passed a known kernel to a
 /// wrapper is checked against what the wrapper's inner call passes.
 fn (var c: Checker) kernel_finish() {
+  // tagged buffers passed to a function that binds its own parameters
+  // at a known kernel's slots (task #986)
+  let tagged = c.kernel_tagged
+  c.kernel_tagged = []
+  for t in tagged {
+    let slots = c.kernel_slots.get(t.callee) ?? []
+    if slots.is_empty() {
+      continue
+    }
+    let fname = text(c.objs[t.callee].name)
+    for el in t.elems {
+      for s in slots {
+        if s.param != el.param {
+          continue
+        }
+        // the argument itself at the parameter's slot, or a list
+        // literal's element at its own index when the list is handed on
+        let i = if s.index >= 0 && el.index < 0 { s.index } else if s.index < 0 && el.index >= 0 { el.index } else { -1 }
+        if i < 0 {
+          continue
+        }
+        let (sig, file) = match c.kernel_sig(s.name, s.sources) {
+          Some(x) => x
+          None => continue
+        }
+        c.kernel_elem_through(s.name, sig, file, i, el.tag, t.file, el.span, fname)
+      }
+    }
+  }
   let pend = c.kernel_pending
   c.kernel_pending = []
   for p in pend {
@@ -719,6 +789,23 @@ fn (var c: Checker) kernel_finish() {
         if (exact && n != want) || (!exact && n > want) {
           let d = c.error_at(p.file, "XO1523", p.span, "kernel `${k.name}` binds buffer slots 0 to ${want - 1}, and `${wname}` runs it with ${if exact { "" } else { "at least " }}${n} buffer(s)")
           c.note_at(d, c.files[p.file].path, p.span, "`${file}` declares it; `${wname}` passes its own parameter `${w.kparam}` as the kernel of a kernel call (decision 0770)")
+        }
+      }
+      // the tagged buffers of the call, at the slots the wrapper binds
+      // them: an element of the list it hands on, or its own parameter
+      // in the list it builds
+      for el in p.elems {
+        if el.index >= 0 {
+          if !w.bufs_param.is_empty() && el.param == w.bufs_param {
+            c.kernel_elem_through(k.name, sig, file, el.index, el.tag, p.file, el.span, wname)
+          }
+          continue
+        }
+        for o in w.own {
+          let f = o.split("\n")
+          if f.len() == 2 && f[0] == el.param {
+            c.kernel_elem_through(k.name, sig, file, Int.parse(f[1]) ?? 0, el.tag, p.file, el.span, wname)
+          }
         }
       }
       if w.has_words && sig.params > 0 {
@@ -866,6 +953,86 @@ fn (var c: Checker) kernel_elem_check(kname: Str, sig: KernelSig, file: Str, be:
         c.note(d, "its field's `@kernel_buf:` tag says what its memory holds; `${file}` declares the slot (decision 0770)")
         c.note(d, "a buffer bound as different types by different kernels is tagged `@kernel_buf: any`")
       }
+    }
+  }
+}
+
+/// The tagged buffers a call of fd passes: an argument that is a tagged
+/// field (or a local bound to one), and the tagged elements of a list
+/// literal passed for a parameter.
+fn (c: Checker) kernel_tagged_of(fd: parser.FnDecl, args: List[parser.Arg]) -> List[KernelElem] {
+  var out: List[KernelElem] = []
+  for q in fd.params {
+    if q.is_self {
+      continue
+    }
+    let qn = text(q.name.name)
+    let qe = match kernel_arg(fd, args, qn) {
+      Some(e) => e
+      None => continue
+    }
+    let tag = c.kernel_buf_tag(qe, 0)
+    if !tag.is_empty() {
+      out.push(KernelElem{param: qn, index: -1, tag: tag, span: parser.expr_span(qe)})
+      continue
+    }
+    let (els, _known) = kernel_elems(qe)
+    for (i, e) in els.indexed() {
+      let t = c.kernel_buf_tag(e, 0)
+      if !t.is_empty() {
+        out.push(KernelElem{param: qn, index: i, tag: t, span: parser.expr_span(e)})
+      }
+    }
+  }
+  out
+}
+
+/// In a `@kernel_call` call of known kernel k: the calling function's own
+/// parameters in the buffer list be are bound at k's slots (the list
+/// itself when the parameter is handed on whole), which kernel_finish
+/// compares with the tags of what each call of that function passes.
+fn (var c: Checker) kernel_slot_note(k: KernelRef, be: Expr) {
+  if c.ctx < 0 {
+    return
+  }
+  let fo = c.ctxs[c.ctx].fn_obj
+  if fo < 0 {
+    return
+  }
+  var l = c.kernel_slots.get(fo) ?? []
+  let n0 = l.len()
+  match c.kernel_own_param(be) {
+    Some(n) => l.push(KernelSlot{param: n, index: -1, name: k.name, sources: k.sources})
+    None => {
+      let (elems, _known) = kernel_elems(be)
+      for (i, e) in elems.indexed() {
+        if let Some(n) = c.kernel_own_param(e) {
+          l.push(KernelSlot{param: n, index: i, name: k.name, sources: k.sources})
+        }
+      }
+    }
+  }
+  if l.len() > n0 {
+    c.kernel_slots[fo] = l
+  }
+}
+
+/// XO1526 and XO1528 for a tagged buffer (tag full, kernel_buf_tag's)
+/// that function through binds at slot i of kernel kname: reported at
+/// the argument, in file at, where the function is called.
+fn (var c: Checker) kernel_elem_through(kname: Str, sig: KernelSig, file: Str, i: Int, full: Str, at: Int, sp: Span, through: Str) {
+  let tag = full.trim_prefix("const ")
+  for b in sig.bufs {
+    if b.index != i {
+      continue
+    }
+    if tag != full && b.written {
+      let d = c.error_at(at, "XO1528", sp, "buffer ${i} of kernel `${kname}` is written (`${b.elem} *${b.name}`), and this buffer is declared `const`")
+      c.note_at(d, c.files[at].path, sp, "`${through}` binds this argument at that slot; its field's `@kernel_buf: const` tag says no kernel writes it, and `${file}` declares the slot without `const` (decision 0770)")
+    }
+    if !tag.is_empty() && tag != "any" && kernel_elem_known(tag) && kernel_elem_known(b.elem) && b.elem != tag {
+      let d = c.error_at(at, "XO1526", sp, "buffer ${i} of kernel `${kname}` is `${b.elem} *${b.name}`, and this buffer is declared `${tag}`")
+      c.note_at(d, c.files[at].path, sp, "`${through}` binds this argument at that slot; its field's `@kernel_buf:` tag says what its memory holds, and `${file}` declares the slot (decision 0770)")
     }
   }
 }

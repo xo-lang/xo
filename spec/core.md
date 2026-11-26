@@ -2464,7 +2464,11 @@ or by the std module's per-backend implementation file.
     compared with the kernel slot's `device [const] T *`: a different
     scalar type is `XO1526`. A field with no tag, `any`, any other
     value, and a slot whose type is not a scalar the source writes out
-    are not compared. A kernel list's element at an index that is not a
+    are not compared. The tags are followed one function deep: a
+    function that puts its own parameters in the buffer list of a kernel
+    call (or hands a list parameter on as that list) has the tagged
+    arguments of each of its calls compared at those slots, whether the
+    kernel is one it names or one it is passed. A kernel list's element at an index that is not a
     constant is checked too when the struct literal makes every element
     by name and all of them have one signature. `@kernel_buf: const TYPE` (or `const` alone, for
     `const any`) also says that no kernel writes the buffer: such an

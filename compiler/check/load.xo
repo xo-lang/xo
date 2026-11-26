@@ -160,6 +160,11 @@ pub struct Checker {
   /// checked against those once every body has been read.
   kernel_wraps: Map[Int, KernelWrap] = {}
   kernel_pending: List[KernelPend] = []
+  /// The kernel slots a function binds its own parameters at, by its
+  /// object, and the calls that pass tagged buffers to a function,
+  /// compared once every body has been read (task #986).
+  kernel_slots: Map[Int, List[KernelSlot]] = {}
+  kernel_tagged: List[KernelTagged] = []
   mv_frames: List[MvFrame] = []
   /// A directory of the run that could not be listed for a reason other
   /// than not existing or not being readable (an I/O error, such as no

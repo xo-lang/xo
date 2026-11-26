@@ -293,6 +293,29 @@ kernels with different signatures is left as it was (the index decides,
 and the checker does not know it): XO1525, or let through when the index
 is a parameter or a local.
 
+## Tags through a function (2026-11-26, task #986)
+
+Stage 2 compared a tag only where the tagged field stood in the buffer
+list of the `@kernel_call` call itself. Most of xo-ai's calls sit one
+function away: `fn rms(m, x, w, out) { kadd(m.k_rms, [x, w, out, m.miss],
+...) }`, where the list's elements are the function's parameters, and
+the fields are named at the calls of `rms`. Now:
+
+- a function whose `@kernel_call` call of a known kernel puts its own
+  parameters in the buffer list (or hands a list parameter on as the
+  list) has those parameters bound at the kernel's slots
+  (Checker.kernel_slots), and each call of the function has its tagged
+  arguments, or the tagged elements of the list literal it passes,
+  compared at those slots;
+- a wrapper (its kernel is its parameter) does the same for the kernels
+  each call passes it: the elements of a list it hands on, and its own
+  parameters in the list it builds.
+
+XO1526 and XO1528 are reported at the argument, where the function is
+called, with a note naming the function. One function deep: a parameter
+passed on to a second function is not followed. The calls are compared
+once every body has been read (kernel_finish), as wrappers' counts are.
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- New (checker; decision 0770, task #986): a buffer's `@kernel_buf:` tag is checked through one function: when a function puts its own parameters in the buffer list of a kernel call (or hands a list parameter on), the tagged arguments of each of its calls are compared with those kernel slots (XO1526, XO1528 at the argument). Before, only a tagged field written in the kernel call's own list was compared.
 - New (checker; decision 0770, task #976): a `@kernel_call` call whose kernel is a kernel list's element at a computed index (`m.ks.wq[wide - 1]`) is checked when every kernel of the list has one signature; it was XO1525 (or let through with a local index).
 - Faster (prelude; decision 0771, task #982): `read_ranges` and `start_ranges` keep their bounce buffers between calls. Each call on an unaligned range of an `open_direct` file mapped them anew, one page fault a page read (2,519,477 page reclaims for 41.6 GB read in 1,000 calls; 55,461 now), which cost xo-ai's model runs 7 to 8% of their read time against a C shim.
 - New (checker; decision 0770, task #976): `/// @kernel_buf: const TYPE` on a struct field holding a GPU buffer handle says that no kernel writes it (`const` alone for any type); passing it at a kernel slot the embedded source declares without `const` is XO1528, at the element.
