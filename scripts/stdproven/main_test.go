@@ -207,8 +207,24 @@ func TestEveryFuzzHasHarness(t *testing.T) {
 			}
 		}
 	}
-	if n < 50 {
-		t.Fatalf("found %d fuzz tests, want at least 50", n)
+	// No fixed floor: decision 0764 stage F turns Go-ref fuzz harnesses into
+	// Xo property tests one module at a time, so the count only falls. The
+	// check that the glob still finds them is the other direction: every
+	// harness names a fuzz test that exists.
+	found := map[string]bool{}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, m := range re.FindAllSubmatch(b, -1) {
+			found[string(m[1])] = true
+		}
+	}
+	for name := range named {
+		if strings.HasSuffix(name, "Fuzz") && !found[name] {
+			t.Errorf("harness test %s is in no internal/stdtest/*_test.go file", name)
+		}
+	}
+	if n == 0 && len(named) > 0 {
+		t.Fatalf("found no fuzz tests in internal/stdtest, %d harnesses name one", len(named))
 	}
 }
 
