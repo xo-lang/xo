@@ -151,7 +151,10 @@ and from GGUF quants at 12 to 21; there is no server engine for it yet.
 - `XO_G5_PAIR=1` (with `XO_G5_MTP=1`): generation takes the token and its
   draft in one pass over two positions (`step_pair`): a right draft gives two
   tokens for the pass, a wrong one costs the second position. The same tokens
-  as without it.
+  as without it; measured slower than without (22 against 24 tok/s), so off.
+- `XO_G5_SPIN=1`: a GPU run's end is watched for in a loop, not slept for (a
+  probe; slower). `XO_G5_CACHED=1`: after the load and the pre-fill the
+  experts are read through the OS file cache (task #985; not measured yet).
 - `XO_Q35_TIMES=1`: the time on the GPU, encoding and reading, and what
   share of the picks the most picked experts hold. `XO_G5_PROF=1`: the
   GPU's time by part of a layer. `XO_G5_CHUNK=N`: N layers a GPU run

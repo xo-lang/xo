@@ -517,6 +517,11 @@ void xg_forget(void) {
   if (flying.count > 0) [flying removeObjectAtIndex:0];
 }
 
+// (task #987: the microseconds of every xg_commit batch from xg_begin to the wait's return, and of the part
+// from the commit to the wait's return)
+static int64_t batch_us_all, wait_us_all;
+int64_t xg_batch_us(void) { return batch_us_all; }
+int64_t xg_wait_us(void) { return wait_us_all; }
 int64_t xg_commit(void) {
   @autoreleasepool {
     if (!batch_enc) { fail(@"xg_commit outside a batch"); return -1; }
@@ -527,12 +532,20 @@ int64_t xg_commit(void) {
       mach_timebase_info(&tb0);
       last_encode_us = (int64_t)((mach_absolute_time() - batch_t0) * tb0.numer / tb0.denom / 1000);
     }
+    uint64_t c0 = mach_absolute_time();
     [batch_cb commit];
     if (batch_spin) {
       // a probe: watch the status in place of sleeping until woken
       while (batch_cb.status < MTLCommandBufferStatusCompleted) {}
     }
     [batch_cb waitUntilCompleted];
+    {
+      mach_timebase_info_data_t tb1;
+      mach_timebase_info(&tb1);
+      uint64_t c1 = mach_absolute_time();
+      wait_us_all += (int64_t)((c1 - c0) * tb1.numer / tb1.denom / 1000);
+      batch_us_all += (int64_t)((c1 - batch_t0) * tb1.numer / tb1.denom / 1000);
+    }
     CFTimeInterval g0 = batch_sent.count > 0 ? batch_sent[0].GPUStartTime : batch_cb.GPUStartTime;
     last_gpu_us = (int64_t)((batch_cb.GPUEndTime - g0) * 1e6);
     if (prof_on && prof_n > 0) {
@@ -591,6 +604,8 @@ typedef struct { void *dst; int fd; off_t off; size_t n; } fread_job;
 static fread_job *fr_jobs;
 static size_t fr_n, fr_cap;
 static int fr_bad;
+// (not 0: the reads go through the OS file cache, xg_fread_cached)
+static int fr_cached;
 static NSMutableDictionary *fr_fds;
 // A line on standard error (a server's progress where the caller has no
 // stream to write to).
@@ -604,6 +619,10 @@ int64_t xg_max_buffer(void) { if (!ready()) return 0; return (int64_t)dev.maxBuf
 // copied; an aligned one goes straight to its place.
 static _Atomic int64_t fr_unaligned;
 int64_t xg_fread_unaligned(void) { return fr_unaligned; }
+void xg_fread_cached(int64_t on) {
+  fr_cached = on != 0;
+  for (NSString *k in fr_fds) fcntl(((NSNumber *)fr_fds[k]).intValue, F_NOCACHE, fr_cached ? 0 : 1);
+}
 struct xg_win xg_contents(int64_t buffer) {
   struct xg_win w = {0, 0};
   id<MTLBuffer> b = get(buffer);
@@ -621,6 +640,15 @@ static inline void fr_note(const void *mem, size_t len, off_t off) {
 static int fr_read(int fd, char *dst, size_t n, off_t off) {
   const size_t PG = 16384, CH = (size_t)8 << 20;
   size_t done = 0;
+  if (fr_cached) {
+    // (through the file cache: the range as it is, a copy from the cache where it is held)
+    while (done < n) {
+      ssize_t r = pread(fd, dst + done, n - done, off + (off_t)done);
+      if (r <= 0) return -1;
+      done += (size_t)r;
+    }
+    return 0;
+  }
   if (((uintptr_t)dst % PG) == 0 && ((size_t)off % PG) == 0 && (n % PG) == 0) {
     while (done < n) {
       fr_note(dst + done, n - done, off + (off_t)done);
@@ -667,7 +695,7 @@ void xg_fread_add(int64_t buffer, int64_t at, const char *path, int64_t file_off
     fd = open(path, O_RDONLY);
     if (fd < 0) { fr_bad = 1; return; }
     // (not through the file cache: the pool is the copy kept; fr_read keeps its reads page aligned for it)
-    fcntl(fd, F_NOCACHE, 1);
+    if (!fr_cached) fcntl(fd, F_NOCACHE, 1);
     fr_fds[key] = @(fd);
   }
   if (fr_n == fr_cap) {

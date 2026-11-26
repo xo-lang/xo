@@ -76,6 +76,13 @@ int64_t xg_fread_bytes(void);
 // How many of xg_fread's preads had an offset, a length or a memory address off a page (they go through the
 // file cache whatever F_NOCACHE says): 0 since fr_read.
 int64_t xg_fread_unaligned(void);
+// on != 0: from now the reads go through the OS file cache (the files opened so far too), as plain reads of
+// each range; 0: bypassing it again (the start). Task #985: the cache as a tier behind the experts' pool.
+void xg_fread_cached(int64_t on);
+// The microseconds of all xg_commit batches so far, xg_begin to the wait's return, and of their part from the
+// commit to the wait's return (the GPU's time and the wake after it).
+int64_t xg_batch_us(void);
+int64_t xg_wait_us(void);
 // A buffer's memory, address and length (std's read_ranges reads into a window of it: it binds as a MutBytes);
 // {0, 0} for a handle that is no buffer.
 struct xg_win { void *p; int64_t n; };

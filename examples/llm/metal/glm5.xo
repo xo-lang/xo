@@ -2887,6 +2887,16 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
   }
   var agree = 0
+  // (XO_G5_CACHED=1, task #985: from here the experts' reads go through the OS file cache, so one put out of
+  // the pool and wanted again is a copy from memory while the cache holds it; the load and the pre-fill before
+  // this bypass it, since the pool holds what they read)
+  if (os.env.get("XO_G5_CACHED") ?? "") == "1" {
+    mg.xg_fread_cached(1)
+  }
+  // (XO_G5_SPIN=1, task #987: xg_commit watches the batch's status in place of sleeping until woken)
+  if (os.env.get("XO_G5_SPIN") ?? "") == "1" {
+    mg.xg_batch_spin(1)
+  }
   let tp = os.clock.now()
   var tok = -1
   var guess = -1
@@ -2928,6 +2938,8 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let p_runs = m.runs
   let p_gpu = m.gpu_us
   let p_read = m.read_us
+  let p_batch = mg.xg_batch_us()
+  let p_wait = mg.xg_wait_us()
   let p_calls = m.rd.calls
   let p_ranges = m.rd.ranges
   let p_bytes = m.rd.nbytes
@@ -3079,7 +3091,7 @@ fn glm5_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     if m.cut {
       os.stdio.println("cuts: ${m.cuts} runs ended after a router, ${m.cut_reads} of them read experts in")
     }
-    os.stdio.println("times: ${m.runs} GPU runs, ${m.gpu_us / 1000} ms on the GPU (${m.gpu_us / m.runs} us a run), ${m.enc_us / 1000} ms encoding (${m.enc_us / m.runs} us a run), ${m.read_us / 1000} ms in ${m.halts} halts' reads; generation: ${m.runs - p_runs} runs at ${if m.runs > p_runs { (m.gpu_us - p_gpu) / (m.runs - p_runs) } else { 0 }} us a run on the GPU, ${(m.read_us - p_read) / 1000} ms in reads (${m.rd.calls - p_calls} batches, ${m.rd.ranges - p_ranges} ranges, ${(m.rd.nbytes - p_bytes) / 1048576} MB${if m.rd.std { ", std" } else { "" }}); ${m.scouted} experts read on a scout's word")
+    os.stdio.println("times: ${m.runs} GPU runs, ${m.gpu_us / 1000} ms on the GPU (${m.gpu_us / m.runs} us a run), ${m.enc_us / 1000} ms encoding (${m.enc_us / m.runs} us a run), ${m.read_us / 1000} ms in ${m.halts} halts' reads; generation: ${m.runs - p_runs} runs at ${if m.runs > p_runs { (m.gpu_us - p_gpu) / (m.runs - p_runs) } else { 0 }} us a run on the GPU, ${(mg.xg_batch_us() - p_batch) / 1000} ms inside batches (${(mg.xg_wait_us() - p_wait) / 1000} ms of it from commit to the wait's return), ${(m.read_us - p_read) / 1000} ms in reads (${m.rd.calls - p_calls} batches, ${m.rd.ranges - p_ranges} ranges, ${(m.rd.nbytes - p_bytes) / 1048576} MB${if m.rd.std { ", std" } else { "" }}); ${m.scouted} experts read on a scout's word")
   }
   if (os.env.get("XO_Q35_TIMES") ?? "") == "1" && m.pooled {
     // the picks the pool's count of the run's most picked experts would have held (a fixed pool chosen with
