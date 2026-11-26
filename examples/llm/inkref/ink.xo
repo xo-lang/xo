@@ -1,0 +1,982 @@
+// Inkling 2 Mini on the CPU in plain Xo: a reference for the model's math
+// (task #1008), not an engine. One prompt goes through whole, every
+// position at once, so nothing is cached between tokens: a convolution
+// reads the earlier positions' inputs and attention the earlier positions'
+// keys directly.
+//
+// The model (inkling2_loop; Apache-2.0), as read from mlx-vlm's
+// models/inkling2/language.py (Apache-2.0) and llama.cpp's
+// src/models/inkling2.cpp and inkling2-loop.cpp (MIT), which agree:
+//
+//   - 24 layers of width 2304. Layers 6..17 (the core) run three times,
+//     each pass from the output of layer 5, so a token takes 48 layer
+//     steps: 0..5, 6..17, 6..17, 6..17, 18..23.
+//   - Blocks of 6 layers. The first layer of a block keeps its input as a
+//     block state and starts a new residual stream from its attention
+//     output; the others add. Attention's input, the experts' input and
+//     the model's output are mixes over the normalised block states and
+//     the current stream, weighted by learned queries (mix).
+//   - Attention has 24 query heads over 8 key and value heads of 128, a
+//     learned bias by distance (16 numbers a head and query against a
+//     table by distance), a sink (a logit with a zero value), a sigmoid
+//     gate on its output, and short causal convolutions (4 taps) on the
+//     keys, the values and the output. Layers 5, 11, 17 and 23 see the
+//     whole context and take their taps from the input as well; the
+//     others see the last 1024 positions.
+//   - 128 experts a layer, 8 a position, picked by a sigmoid router;
+//     an expert is gate and up (1152 each) and down, with a soft capped
+//     activation.
+//   - In the second and third pass every core layer's inputs are changed
+//     by messages from the pass before (control).
+//
+// The weights are oMLX's oQ4e build: MLX's affine packing for most
+// matrices, a four bit floating point packing for the experts of layers
+// 0..19. Their layouts were settled against the GGUF copy of the model
+// (notes of task #1008); Mat says what each form is.
+use std/safetensors
+use std/task
+
+const HID: Int = 2304
+const HEADS: Int = 24
+const KV_HEADS: Int = 8
+const HEAD_DIM: Int = 128
+const D_REL: Int = 16
+const REL_EXTENT: Int = 1024
+const WINDOW: Int = 1024
+const EXPERTS: Int = 128
+const TOP_K: Int = 8
+const INTER: Int = 1152
+const TAPS: Int = 4
+const BLOCK: Int = 6
+const CORE_START: Int = 6
+const CORE_END: Int = 18
+const PASSES: Int = 3
+const RANK: Int = 64
+const LAYERS: Int = 24
+const VOCAB: Int = 200058
+const WORKERS: Int = 16
+
+// A packed matrix, read a row at a time. Rows row0.. of the stored tensor
+// are this matrix's rows 0..: an expert is 2304 rows of its layer's
+// tensor.
+//   kind 0  MLX affine, 8 bits: byte i of a row's little endian words is
+//           value i; w = code * scale + bias, one scale and bias (BF16) a
+//           group of 64 values
+//   kind 1  the same with 4 bit codes, the low half of a byte first
+//   kind 2  four bit floats (sign and 0, 0.5, 1, 1.5, 2, 3, 4, 6), the
+//           low half of a byte first, with one byte a block of 16 values
+//           (an unsigned E4M3 float) and one number an expert:
+//           w = value * e4m3(byte) * g, g = global_scale / 2688
+struct Mat {
+  kind: Int
+  rows: Int
+  cols: Int
+  row0: Int
+  w: Bytes
+  s: Bytes
+  b: Bytes
+  g: Float32
+  kv: List[Float32]
+  e4: List[Float32]
+}
+
+// The sixteen values of a four bit float code.
+fn fp4_values() -> List[Float32] {
+  let mags = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+  var out: List[Float32] = []
+  for m in mags {
+    out.push(Float32(m))
+  }
+  for m in mags {
+    out.push(Float32(0.0 - m))
+  }
+  out
+}
+
+// The value of every unsigned E4M3 byte: exponent bits 3..6 (bias 7),
+// mantissa bits 0..2; exponent 0 is mantissa * 2^-9.
+fn e4m3_values() -> List[Float32] {
+  var out: List[Float32] = []
+  for x in 0..256 {
+    let e = (x >> 3) & 15
+    let m = Float(x & 7)
+    var v = m / 512.0
+    if e != 0 {
+      v = 1.0 + m / 8.0
+      var k = e - 7
+      while k > 0 {
+        v = v * 2.0
+        k = k - 1
+      }
+      while k < 0 {
+        v = v / 2.0
+        k = k + 1
+      }
+    }
+    out.push(Float32(v))
+  }
+  out
+}
+
+fn (m: Mat) rows_at(row0: Int, rows: Int, g: Float32) -> Mat {
+  Mat{kind: m.kind, rows: rows, cols: m.cols, row0: row0, w: m.w, s: m.s, b: m.b, g: g, kv: m.kv, e4: m.e4}
+}
+
+// Row r of m into out (cols values).
+fn (m: Mat) row(r: Int, var out: NumBuf[Float32]) {
+  let wv = m.w.view[UInt32]()
+  let at = m.row0 + r
+  if m.kind == 2 {
+    let uv = m.s.view[UInt8]()
+    let blocks = m.cols / 16
+    let wb = at * (m.cols / 8)
+    let ub = at * blocks
+    for k in 0..blocks {
+      let sc = m.e4[Int(uv.at(ub + k))] * m.g
+      var i = k * 16
+      for h in 0..2 {
+        var x = Int(wv.at(wb + k * 2 + h))
+        for _ in 0..8 {
+          out.set(i, m.kv[x & 15] * sc)
+          x = x >> 4
+          i = i + 1
+        }
+      }
+    }
+    return
+  }
+  let sv = m.s.view[BFloat16]()
+  let bv = m.b.view[BFloat16]()
+  let groups = m.cols / 64
+  let gb = at * groups
+  if m.kind == 0 {
+    let wb = at * (m.cols / 4)
+    for g in 0..groups {
+      let sc = Float32(sv.at(gb + g))
+      let bi = Float32(bv.at(gb + g))
+      var i = g * 64
+      for h in 0..16 {
+        var x = Int(wv.at(wb + g * 16 + h))
+        for _ in 0..4 {
+          out.set(i, Float32(x & 255) * sc + bi)
+          x = x >> 8
+          i = i + 1
+        }
+      }
+    }
+    return
+  }
+  let wb = at * (m.cols / 8)
+  for g in 0..groups {
+    let sc = Float32(sv.at(gb + g))
+    let bi = Float32(bv.at(gb + g))
+    var i = g * 64
+    for h in 0..8 {
+      var x = Int(wv.at(wb + g * 8 + h))
+      for _ in 0..8 {
+        out.set(i, Float32(x & 15) * sc + bi)
+        x = x >> 4
+        i = i + 1
+      }
+    }
+  }
+}
+
+// Rows lo..hi of m against every vector of xs: out[p][r - lo] = row r .
+// xs[p]. A row is unpacked once for all the vectors.
+fn matvec(m: Mat, lo: Int, hi: Int, xs: List[View[Float32]]) -> List[List[Float32]] {
+  let np = xs.len()
+  let step = ((hi - lo) / (WORKERS * 4)).max(16)
+  var parts: List[(Int, Int)] = []
+  var a = lo
+  while a < hi {
+    parts.push((a, (a + step).min(hi)))
+    a = a + step
+  }
+  let res = task.map_concurrent(parts, WORKERS, fn(p: (Int, Int)) -> List[Float32] ! Str {
+    var buf: NumBuf[Float32] = NumBuf.zeroed(m.cols)
+    var got: List[Float32] = []
+    for r in p.0..p.1 {
+      m.row(r, buf)
+      for x in xs {
+        got.push(Float32(buf.dot(x)))
+      }
+    }
+    Ok(got)
+  })
+  var out: List[List[Float32]] = []
+  for _ in 0..np {
+    out.push([])
+  }
+  for r in res {
+    match r {
+      Ok(got) => {
+        var i = 0
+        while i < got.len() {
+          for p in 0..np {
+            out[p].push(got[i + p])
+          }
+          i = i + np
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  out
+}
+
+fn views(xs: List[List[Float32]]) -> List[View[Float32]] {
+  var out: List[View[Float32]] = []
+  for x in xs {
+    out.push(view_of(x))
+  }
+  out
+}
+
+fn zeros(n: Int) -> List[Float32] {
+  [Float32(0.0)].repeat(n)
+}
+
+fn sigmoid(x: Float) -> Float {
+  1.0 / (1.0 + (0.0 - x).exp())
+}
+
+// x / sqrt(mean(x^2) + eps), times w where one is given (w empty: none).
+fn rms(x: List[Float32], w: List[Float32], eps: Float) -> List[Float32] {
+  var s = 0.0
+  for v in x {
+    s = s + Float(v) * Float(v)
+  }
+  let k = 1.0 / (s / Float(x.len()) + eps).sqrt()
+  var out: List[Float32] = []
+  if w.len() == 0 {
+    for v in x {
+      out.push(Float32(Float(v) * k))
+    }
+    return out
+  }
+  for (i, v) in x.indexed() {
+    out.push(Float32(Float(v) * k * Float(w[i])))
+  }
+  out
+}
+
+fn rms_all(xs: List[List[Float32]], w: List[Float32], eps: Float) -> List[List[Float32]] {
+  var out: List[List[Float32]] = []
+  for x in xs {
+    out.push(rms(x, w, eps))
+  }
+  out
+}
+
+// x[lo..lo+n] times scale[slo..] (scale empty: none), then scaled down to
+// a length of at most t: x * min(1, t / (|x| + 1e-6)).
+fn clip(x: List[Float32], lo: Int, n: Int, scale: List[Float32], slo: Int, t: Float, tau: Float) -> List[Float] {
+  var out: List[Float] = []
+  var s = 0.0
+  for i in 0..n {
+    var v = Float(x[lo + i])
+    if scale.len() > 0 {
+      v = v * Float(scale[slo + i])
+    }
+    out.push(v)
+    s = s + v * v
+  }
+  let k = (t / (s.sqrt() + 0.000001)).min(1.0) * tau
+  for i in 0..n {
+    out.set(i, out[i] * k)
+  }
+  out
+}
+
+// The mix over depth for one position: states are the normalised block
+// states and the normalised current stream; a query scores each state by
+// their product / sqrt(width), softmax over the states, and the result is
+// the weighted sum of the normalised states. One result a query (queries
+// is nq rows of the width).
+fn mix(states: List[List[Float32]], queries: List[Float32]) -> List[List[Float32]] {
+  let n = states[0].len()
+  let nq = queries.len() / n
+  let sv = views(states)
+  var out: List[List[Float32]] = []
+  for q in 0..nq {
+    let qv = view_of(queries[q * n..(q + 1) * n])
+    var sc: List[Float] = []
+    var top = 0.0
+    for (i, s) in sv.indexed() {
+      let v = s.dot(qv) / Float(n).sqrt()
+      sc.push(v)
+      if i == 0 || v > top {
+        top = v
+      }
+    }
+    var sum = 0.0
+    for i in 0..sc.len() {
+      sc.set(i, (sc[i] - top).exp())
+      sum = sum + sc[i]
+    }
+    var acc: NumBuf[Float32] = NumBuf.zeroed(n)
+    for (i, s) in sv.indexed() {
+      acc.axpy(Float32(sc[i] / sum), s)
+    }
+    out.push(acc.freeze().to_list())
+  }
+  out
+}
+
+// A causal convolution over the positions with its residual:
+// (x[t] + sum over lag 0..3 of w(c, lag) * x[t - lag]) / sqrt(taps + 1),
+// positions before the first counting as zero. by_lag: w is [lag, c]
+// (the full attention layers' static taps), else [c, tap] with tap 3 the
+// current input. dyn: taps of the position itself as well, [head, lag]
+// for heads of ch / heads channels, and the divisor is sqrt(2 * taps + 1).
+fn conv(xs: List[List[Float32]], w: List[Float32], by_lag: Bool, dyn: List[List[Float32]], dlo: Int, heads: Int) -> List[List[Float32]] {
+  let ch = xs[0].len()
+  let has_dyn = dyn.len() > 0
+  let div = Float((if has_dyn { 2 } else { 1 }) * TAPS + 1).sqrt()
+  var out: List[List[Float32]] = []
+  for t in 0..xs.len() {
+    var y: List[Float32] = []
+    for c in 0..ch {
+      var s = Float(xs[t][c])
+      for lag in 0..TAPS {
+        if t - lag < 0 {
+          break
+        }
+        var k = if by_lag { Float(w[lag * ch + c]) } else { Float(w[c * TAPS + (TAPS - 1 - lag)]) }
+        if has_dyn {
+          k = k + Float(dyn[t][dlo + (c / (ch / heads)) * TAPS + lag])
+        }
+        s = s + k * Float(xs[t - lag][c])
+      }
+      y.push(Float32(s / div))
+    }
+    out.push(y)
+  }
+  out
+}
+
+// A core layer's message gate: the input and its message, each
+// normalised, go down to 64 numbers; two tanh maps of those say how much
+// of the input to forget and how much of the message to add.
+fn control(cur: List[Float32], msg: List[Float32], down: List[Float32], gf: List[Float32], c: Int) -> List[Float32] {
+  let nc = rms(cur, [], 0.000001)
+  let nm = rms(msg, [], 0.000001)
+  var d: List[Float] = []
+  for _ in 0..RANK {
+    d.push(0.0)
+  }
+  for half in 0..2 {
+    let x = if half == 0 { nc } else { nm }
+    let base = (c * 2 + half) * HID * RANK
+    for i in 0..HID {
+      let v = Float(x[i])
+      for r in 0..RANK {
+        d.set(r, d[r] + v * Float(down[base + i * RANK + r]))
+      }
+    }
+  }
+  var out: List[Float32] = []
+  for i in 0..HID {
+    var gain = 0.0
+    var forget = 0.0
+    for r in 0..RANK {
+      let row = (c * RANK + r) * 2 * HID
+      gain = gain + d[r] * Float(gf[row + i])
+      forget = forget + d[r] * Float(gf[row + HID + i])
+    }
+    let x = Float(cur[i])
+    out.push(Float32(x - forget.tanh() * x + gain.tanh() * Float(msg[i])))
+  }
+  out
+}
+
+// The experts' activation: 4 tanh(gate / 4) sigmoid(gate) 25 tanh(up / 25).
+fn situ(gate: Float, up: Float) -> Float {
+  4.0 * (gate / 4.0).tanh() * sigmoid(gate) * 25.0 * (up / 25.0).tanh()
+}
+
+// The model's files.
+struct Src {
+  files: List[safetensors.File]
+}
+
+fn open_model(fs: Fs, dir: Str) -> Src ! Str uses fs.read {
+  var files: List[safetensors.File] = []
+  for i in 1..5 {
+    let p = "${dir}/model-0000${i}-of-00004.safetensors"
+    files.push(safetensors.load(fs, p) ?? e => return Err("${p}: ${e}"))
+  }
+  Ok(Src{files: files})
+}
+
+fn (s: Src) has(name: Str) -> Bool {
+  for f in s.files {
+    match f.get(name) {
+      Some(_) => return true
+      None => {}
+    }
+  }
+  false
+}
+
+fn (s: Src) bytes(fs: Fs, name: Str) -> Bytes ! Str uses fs.read {
+  for f in s.files {
+    match f.get(name) {
+      Some(t) => return f.mapped(fs, t) ?? e => Err("${name}: ${e}")
+      None => {}
+    }
+  }
+  Err("no tensor named ${name}")
+}
+
+fn (s: Src) floats(name: Str) -> List[Float32] ! Str {
+  for f in s.files {
+    match f.get(name) {
+      Some(t) => return f.floats(t) ?? e => Err("${name}: ${e}")
+      None => {}
+    }
+  }
+  Err("no tensor named ${name}")
+}
+
+fn (s: Src) shape(name: Str) -> List[Int] ! Str {
+  for f in s.files {
+    match f.get(name) {
+      Some(t) => return Ok(t.shape)
+      None => {}
+    }
+  }
+  Err("no tensor named ${name}")
+}
+
+// The packed matrix `name`: its form from the tensors beside it.
+fn (s: Src) mat(fs: Fs, name: Str) -> Mat ! Str uses fs.read {
+  let shape = s.shape(name + ".weight")?
+  let words = shape[shape.len() - 1]
+  let rows = shape[shape.len() - 2]
+  let w = s.bytes(fs, name + ".weight")?
+  let sc = s.bytes(fs, name + ".scales")?
+  if s.has(name + ".global_scale") {
+    return Ok(Mat{kind: 2, rows: rows, cols: words * 8, row0: 0, w: w, s: sc, b: sc, g: Float32(1.0), kv: fp4_values(), e4: e4m3_values()})
+  }
+  let groups = s.shape(name + ".scales")?
+  let g = groups[groups.len() - 1]
+  let bits = words * 32 / (g * 64)
+  if bits != 4 && bits != 8 {
+    return Err("${name}: ${words} words a row for ${g} groups of 64")
+  }
+  Ok(Mat{kind: if bits == 8 { 0 } else { 1 }, rows: rows, cols: g * 64, row0: 0, w: w, s: sc, b: s.bytes(fs, name + ".biases")?, g: Float32(1.0), kv: [], e4: []})
+}
+
+// One layer's weights. A sliding layer's q, k, v, the distance numbers,
+// the gate and the sink are rows of one matrix (inp: q 0..3071, k
+// 3072..4095, v 4096..5119, r 5120..5503, gate 5504..8575, sink
+// 8576..8599); a full attention layer has q, r, gate and sink in inp (q
+// 0..3071, r 3072..3455, gate 3456..6527, sink 6528..6551) and k and v
+// each with the 32 rows of its convolution's own taps after them.
+struct Layer {
+  il: Int
+  sliding: Bool
+  inp: Mat
+  kp: Mat
+  vp: Mat
+  op: Mat
+  q_scale: List[Float32]
+  r_scale: List[Float32]
+  rel: List[Float32]
+  k_conv: List[Float32]
+  v_conv: List[Float32]
+  attn_conv: List[Float32]
+  mlp_conv: List[Float32]
+  norms: List[List[Float32]]
+  attn_q: List[Float32]
+  mlp_q: List[Float32]
+  mlp_norm: List[Float32]
+  router_w: List[Float32]
+  router_b: List[Float32]
+  w13: Mat
+  w2: Mat
+  g13: List[Float32]
+  g2: List[Float32]
+  down: List[Float32]
+  gf: List[Float32]
+  msg_q: List[Float32]
+}
+
+fn sliding_layer(il: Int) -> Bool {
+  il % 6 != 5
+}
+
+fn load_layer(fs: Fs, s: Src, il: Int) -> Layer ! Str uses fs.read {
+  let p = "model.layers.${il}."
+  let sl = sliding_layer(il)
+  let inp = s.mat(fs, p + (if sl { "attn.in_proj" } else { "attn.q_proj" }))?
+  let core = il >= CORE_START && il < CORE_END
+  let fp = s.has(p + "mlp.experts.w13.global_scale")
+  var norms: List[List[Float32]] = []
+  if sl {
+    norms.push(s.floats(p + "attn_norm.weight")?)
+  } else {
+    norms.push(s.floats(p + "q_input_norm.weight")?)
+    norms.push(s.floats(p + "k_input_norm.weight")?)
+    norms.push(s.floats(p + "v_input_norm.weight")?)
+  }
+  Ok(Layer{
+    il: il,
+    sliding: sl,
+    inp: inp,
+    kp: if sl { inp } else { s.mat(fs, p + "attn.k_proj")? },
+    vp: if sl { inp } else { s.mat(fs, p + "attn.v_proj")? },
+    op: s.mat(fs, p + "attn.o_proj")?,
+    q_scale: s.floats(p + "attn.q_scale")?,
+    r_scale: s.floats(p + "attn.r_scale")?,
+    rel: s.floats(p + "attn.rel_proj")?,
+    k_conv: s.floats(p + (if sl { "attn.k_conv" } else { "attn.k_static" }))?,
+    v_conv: s.floats(p + (if sl { "attn.v_conv" } else { "attn.v_static" }))?,
+    attn_conv: s.floats(p + "attn_conv")?,
+    mlp_conv: s.floats(p + "mlp_conv")?,
+    norms: norms,
+    attn_q: if il > 0 { s.floats(p + "attn_input.query")? } else { [] },
+    mlp_q: s.floats(p + "mlp_input.query")?,
+    mlp_norm: s.floats(p + "mlp_norm.weight")?,
+    router_w: s.floats(p + "mlp.router_weight")?,
+    router_b: s.floats(p + "mlp.router_bias")?,
+    w13: s.mat(fs, p + "mlp.experts.w13")?,
+    w2: s.mat(fs, p + "mlp.experts.w2")?,
+    g13: if fp { s.floats(p + "mlp.experts.w13.global_scale")? } else { [] },
+    g2: if fp { s.floats(p + "mlp.experts.w2.global_scale")? } else { [] },
+    down: if core { s.floats(p + "loop_down")? } else { [] },
+    gf: if core { s.floats(p + "loop_gain_forget")? } else { [] },
+    msg_q: if core { s.floats(p + "loop_message.query")? } else { [] },
+  })
+}
+
+// What one layer step gives: the stream after it, the attention's output
+// before it was added, the router's 128 scores a position (after the
+// sigmoid, before the selection bias) and the picks (expert, weight).
+struct Step {
+  out: List[List[Float32]]
+  attn: List[List[Float32]]
+  router: List[List[Float32]]
+  picks: List[List[(Int, Float)]]
+}
+
+// Attention over the positions: the heads' outputs (24 * 128 a position).
+fn attend(l: Layer, q: List[List[Float32]], k: List[List[Float32]], v: List[List[Float32]], r: List[List[Float32]], sink: List[List[Float32]]) -> List[List[Float32]] {
+  let np = q.len()
+  var qs: List[List[List[Float]]] = []
+  var rs: List[List[List[Float]]] = []
+  var ks: List[List[List[Float]]] = []
+  var vs: List[List[List[Float]]] = []
+  for i in 0..np {
+    // the full attention layers scale q and r by 1 + 0.1 ln(max(1, (pos + 1) / 8192))
+    let tau = if l.sliding { 1.0 } else { 1.0 + 0.1 * (Float(i + 1) / 8192.0).max(1.0).log() }
+    var qh: List[List[Float]] = []
+    var rh: List[List[Float]] = []
+    for h in 0..HEADS {
+      qh.push(clip(q[i], h * HEAD_DIM, HEAD_DIM, l.q_scale, h * HEAD_DIM, 22.627416997969522, tau))
+      rh.push(clip(r[i], h * D_REL, D_REL, l.r_scale, h * D_REL, 8.0, tau))
+    }
+    qs.push(qh)
+    rs.push(rh)
+    var kh: List[List[Float]] = []
+    var vh: List[List[Float]] = []
+    for h in 0..KV_HEADS {
+      kh.push(clip(k[i], h * HEAD_DIM, HEAD_DIM, [], 0, 22.627416997969522, 1.0))
+      var s = 0.0
+      for d in 0..HEAD_DIM {
+        let x = Float(v[i][h * HEAD_DIM + d])
+        s = s + x * x
+      }
+      let kn = 1.0 / (s / Float(HEAD_DIM) + 0.000001).sqrt()
+      var vv: List[Float] = []
+      for d in 0..HEAD_DIM {
+        vv.push(Float(v[i][h * HEAD_DIM + d]) * kn)
+      }
+      vh.push(vv)
+    }
+    ks.push(kh)
+    vs.push(vh)
+  }
+  var out: List[List[Float32]] = []
+  for i in 0..np {
+    var y: List[Float32] = []
+    let first = if l.sliding && i - WINDOW + 1 > 0 { i - WINDOW + 1 } else { 0 }
+    for h in 0..HEADS {
+      let kvh = h / (HEADS / KV_HEADS)
+      let qv = qs[i][h]
+      // the sink's logit first, then a logit a key
+      var lg: List[Float] = [Float(sink[i][h])]
+      var top = lg[0]
+      for j in first..i + 1 {
+        let kk = ks[j][kvh]
+        var s = 0.0
+        for d in 0..HEAD_DIM {
+          s = s + qv[d] * kk[d]
+        }
+        s = s / Float(HEAD_DIM).sqrt()
+        let dist = i - j
+        if dist < REL_EXTENT {
+          for d in 0..D_REL {
+            s = s + rs[i][h][d] * Float(l.rel[d * REL_EXTENT + dist])
+          }
+        }
+        lg.push(s)
+        if s > top {
+          top = s
+        }
+      }
+      var sum = 0.0
+      for n in 0..lg.len() {
+        lg.set(n, (lg[n] - top).exp())
+        sum = sum + lg[n]
+      }
+      var acc: List[Float] = []
+      for _ in 0..HEAD_DIM {
+        acc.push(0.0)
+      }
+      for j in first..i + 1 {
+        let p = lg[1 + j - first] / sum
+        let vv = vs[j][kvh]
+        for d in 0..HEAD_DIM {
+          acc.set(d, acc[d] + p * vv[d])
+        }
+      }
+      for d in 0..HEAD_DIM {
+        y.push(Float32(acc[d]))
+      }
+    }
+    out.push(y)
+  }
+  out
+}
+
+// The experts of one layer step for the normalised inputs xs: the router,
+// the picks, and each position's weighted sum of its experts' outputs.
+fn experts(l: Layer, xs: List[List[Float32]]) -> (List[List[Float32]], List[List[Float32]], List[List[(Int, Float)]]) {
+  let np = xs.len()
+  let xv = views(xs)
+  var scores: List[List[Float32]] = []
+  var picks: List[List[(Int, Float)]] = []
+  var users: List[List[Int]] = []
+  for _ in 0..EXPERTS {
+    users.push([])
+  }
+  for p in 0..np {
+    var sc: List[Float32] = []
+    var sel: List[(Int, Float, Float)] = []
+    for e in 0..EXPERTS {
+      let s = sigmoid(xv[p].dot(view_of(l.router_w[e * HID..(e + 1) * HID])))
+      sc.push(Float32(s))
+      sel.push((e, s + Float(l.router_b[e]), s))
+    }
+    scores.push(sc)
+    let best = sel.sort_by_desc(fn(t: (Int, Float, Float)) -> Float { t.1 })[0..TOP_K]
+    var sum = 0.0
+    for t in best {
+      sum = sum + t.2
+    }
+    var mine: List[(Int, Float)] = []
+    for t in best {
+      mine.push((t.0, t.2 / (sum + 0.00000000000000000001) * 8.0))
+      users[t.0].push(p)
+    }
+    picks.push(mine)
+  }
+  var used: List[Int] = []
+  for e in 0..EXPERTS {
+    if users[e].len() > 0 {
+      used.push(e)
+    }
+  }
+  // an expert once for all the positions that picked it
+  let res = task.map_concurrent(used, WORKERS, fn(e: Int) -> List[Float32] ! Str {
+    let m13 = l.w13.rows_at(e * 2 * INTER, 2 * INTER, if l.g13.len() > 0 { l.g13[e] / Float32(2688.0) } else { Float32(1.0) })
+    let m2 = l.w2.rows_at(e * HID, HID, if l.g2.len() > 0 { l.g2[e] / Float32(2688.0) } else { Float32(1.0) })
+    let who = users[e]
+    var hs: List[List[Float32]] = []
+    for _ in who {
+      hs.push([])
+    }
+    var gate: NumBuf[Float32] = NumBuf.zeroed(HID)
+    var up: NumBuf[Float32] = NumBuf.zeroed(HID)
+    for i in 0..INTER {
+      // (gate i and up i are rows 2i and 2i + 1)
+      m13.row(2 * i, gate)
+      m13.row(2 * i + 1, up)
+      for (n, p) in who.indexed() {
+        hs[n].push(Float32(situ(gate.dot(xv[p]), up.dot(xv[p]))))
+      }
+    }
+    let hv = views(hs)
+    var got: List[Float32] = []
+    var row: NumBuf[Float32] = NumBuf.zeroed(INTER)
+    for i in 0..HID {
+      m2.row(i, row)
+      for h in hv {
+        got.push(Float32(row.dot(h)))
+      }
+    }
+    Ok(got)
+  })
+  var outs: List[List[Float]] = []
+  for _ in 0..np {
+    var z: List[Float] = []
+    for _ in 0..HID {
+      z.push(0.0)
+    }
+    outs.push(z)
+  }
+  for (n, r) in res.indexed() {
+    let e = used[n]
+    match r {
+      Ok(got) => {
+        let who = users[e]
+        for (m, p) in who.indexed() {
+          var wgt = 0.0
+          for t in picks[p] {
+            if t.0 == e {
+              wgt = t.1
+            }
+          }
+          for i in 0..HID {
+            outs[p].set(i, outs[p][i] + wgt * Float(got[i * who.len() + m]))
+          }
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  var out: List[List[Float32]] = []
+  for z in outs {
+    var y: List[Float32] = []
+    for v in z {
+      y.push(Float32(v))
+    }
+    out.push(y)
+  }
+  (out, scores, picks)
+}
+
+// One layer step over all positions. ip is the layer's place in the
+// stack; blocks the normalised block states so far ([block][position]),
+// grown by this step when it starts a block; msgs the four messages a
+// position (q, k, v, experts) in the later passes, else empty.
+fn layer_step(l: Layer, cur: List[List[Float32]], var blocks: List[List[List[Float32]]], msgs: List[List[List[Float32]]]) -> Step {
+  let np = cur.len()
+  let has_msg = msgs.len() > 0
+  let cur_n = rms_all(cur, [], 0.000001)
+  // the inputs of q, k and v
+  var ins: List[List[List[Float32]]] = [[], [], []]
+  for p in 0..np {
+    var three = [cur[p], cur[p], cur[p]]
+    if l.attn_q.len() > 0 {
+      var states: List[List[Float32]] = []
+      for b in blocks {
+        states.push(b[p])
+      }
+      states.push(cur_n[p])
+      let mixed = mix(states, l.attn_q)
+      three = if l.sliding { [mixed[0], mixed[0], mixed[0]] } else { [mixed[0], mixed[1], mixed[2]] }
+    }
+    for j in 0..3 {
+      var x = three[j]
+      if has_msg {
+        x = control(x, msgs[p][j], l.down, l.gf, j)
+      }
+      ins[j].push(rms(x, l.norms[if l.sliding { 0 } else { j }], 0.000001))
+    }
+  }
+  let qi = views(ins[0])
+  var q: List[List[Float32]] = []
+  var k: List[List[Float32]] = []
+  var v: List[List[Float32]] = []
+  var r: List[List[Float32]] = []
+  var gate: List[List[Float32]] = []
+  var sink: List[List[Float32]] = []
+  var kd: List[List[Float32]] = []
+  var vd: List[List[Float32]] = []
+  let nq = HEADS * HEAD_DIM
+  let nk = KV_HEADS * HEAD_DIM
+  let nr = HEADS * D_REL
+  if l.sliding {
+    q = matvec(l.inp, 0, nq, qi)
+    k = matvec(l.inp, nq, nq + nk, views(ins[1]))
+    v = matvec(l.inp, nq + nk, nq + 2 * nk, views(ins[2]))
+    let rest = matvec(l.inp, nq + 2 * nk, l.inp.rows, qi)
+    for x in rest {
+      r.push(x[0..nr])
+      gate.push(x[nr..nr + nq])
+      sink.push(x[nr + nq..nr + nq + HEADS])
+    }
+    k = conv(k, l.k_conv, false, [], 0, KV_HEADS)
+    v = conv(v, l.v_conv, false, [], 0, KV_HEADS)
+  } else {
+    let all = matvec(l.inp, 0, l.inp.rows, qi)
+    for x in all {
+      q.push(x[0..nq])
+      r.push(x[nq..nq + nr])
+      gate.push(x[nq + nr..2 * nq + nr])
+      sink.push(x[2 * nq + nr..2 * nq + nr + HEADS])
+    }
+    kd = matvec(l.kp, 0, l.kp.rows, views(ins[1]))
+    vd = matvec(l.vp, 0, l.vp.rows, views(ins[2]))
+    for x in kd {
+      k.push(x[0..nk])
+    }
+    for x in vd {
+      v.push(x[0..nk])
+    }
+    k = conv(k, l.k_conv, true, kd, nk, KV_HEADS)
+    v = conv(v, l.v_conv, true, vd, nk, KV_HEADS)
+  }
+  let heads = attend(l, q, k, v, r, sink)
+  var gated: List[List[Float32]] = []
+  for p in 0..np {
+    var y: List[Float32] = []
+    for i in 0..nq {
+      y.push(Float32(Float(heads[p][i]) * sigmoid(Float(gate[p][i]))))
+    }
+    gated.push(y)
+  }
+  let attn = conv(matvec(l.op, 0, HID, views(gated)), l.attn_conv, false, [], 0, 1)
+  // the first layer of a block keeps its input as a block state and
+  // starts the stream again from its attention's output
+  var mid: List[List[Float32]] = []
+  if l.il % BLOCK == 0 {
+    blocks.push(cur_n)
+    mid = attn
+  } else {
+    for p in 0..np {
+      var y: List[Float32] = []
+      for i in 0..HID {
+        y.push(cur[p][i] + attn[p][i])
+      }
+      mid.push(y)
+    }
+  }
+  let mid_n = rms_all(mid, [], 0.000001)
+  var fx: List[List[Float32]] = []
+  for p in 0..np {
+    var states: List[List[Float32]] = []
+    for b in blocks {
+      states.push(b[p])
+    }
+    states.push(mid_n[p])
+    var x = mix(states, l.mlp_q)[0]
+    if has_msg {
+      x = control(x, msgs[p][3], l.down, l.gf, 3)
+    }
+    fx.push(rms(x, l.mlp_norm, 0.000001))
+  }
+  let (eo, scores, picks) = experts(l, fx)
+  let ffn = conv(eo, l.mlp_conv, false, [], 0, 1)
+  var out: List[List[Float32]] = []
+  for p in 0..np {
+    var y: List[Float32] = []
+    for i in 0..HID {
+      y.push(mid[p][i] + ffn[p][i])
+    }
+    out.push(y)
+  }
+  Step{out: out, attn: attn, router: scores, picks: picks}
+}
+
+// The 48 layer steps in order: (layer, pass).
+fn step_order() -> List[(Int, Int)] {
+  var out: List[(Int, Int)] = []
+  for il in 0..CORE_START {
+    out.push((il, 0))
+  }
+  for pass in 0..PASSES {
+    for il in CORE_START..CORE_END {
+      out.push((il, pass))
+    }
+  }
+  for il in CORE_END..LAYERS {
+    out.push((il, 0))
+  }
+  out
+}
+
+// What a run gives: every step, and the last position's logits (the soft
+// cap applied, the first 200058 of the vocabulary's rows).
+struct Run {
+  steps: List[Step]
+  logits: List[Float32]
+  next: Int
+}
+
+// The forward pass of one prompt. on_step is called after every layer
+// step with its number.
+fn forward[fx: Effects](fs: Fs, s: Src, ids: List[Int], on_step: fn(Int, Step) -> () ! Str uses fx) -> Run ! Str uses (fs.read, fx) {
+  let np = ids.len()
+  let emb = s.mat(fs, "model.embed")?
+  let emb_norm = s.floats("model.embed_norm.weight")?
+  var cur: List[List[Float32]] = []
+  for id in ids {
+    if id < 0 || id >= emb.rows {
+      return Err("token ${id} is outside the vocabulary")
+    }
+    var buf: NumBuf[Float32] = NumBuf.zeroed(HID)
+    emb.row(id, buf)
+    cur.push(rms(buf.freeze().to_list(), emb_norm, 0.000001))
+  }
+  var blocks: List[List[List[Float32]]] = []
+  var steps: List[Step] = []
+  var prelude: List[List[Float32]] = []
+  var prelude_blocks: List[List[List[Float32]]] = []
+  var bank: List[List[List[Float32]]] = []
+  for (n, lp) in step_order().indexed() {
+    let (il, pass) = lp
+    if il == CORE_START {
+      if pass == 0 {
+        prelude = cur
+        prelude_blocks = blocks
+      } else {
+        // the bank of the pass before: its block states after the first
+        // core block (which is the prelude's stream) and its output, all
+        // normalised; this pass starts again from the prelude
+        bank = blocks[prelude_blocks.len() + 1..blocks.len()]
+        bank.push(rms_all(cur, [], 0.000001))
+        cur = prelude
+        blocks = prelude_blocks
+      }
+    }
+    let l = load_layer(fs, s, il)?
+    var msgs: List[List[List[Float32]]] = []
+    if pass > 0 {
+      for p in 0..np {
+        var states: List[List[Float32]] = []
+        for b in bank {
+          states.push(b[p])
+        }
+        msgs.push(mix(states, l.msg_q))
+      }
+    }
+    let st = layer_step(l, cur, blocks, msgs)
+    cur = st.out
+    on_step(n, st)?
+    steps.push(st)
+  }
+  let cur_n = rms(cur[np - 1], [], 0.000001)
+  var states: List[List[Float32]] = []
+  for b in blocks {
+    states.push(b[np - 1])
+  }
+  states.push(cur_n)
+  let x = rms(mix(states, s.floats("model.final_input.query")?)[0], s.floats("model.norm.weight")?, 0.000001)
+  let head = s.mat(fs, "lm_head")?
+  let raw = matvec(head, 0, VOCAB, [view_of(x)])[0]
+  var logits: List[Float32] = []
+  var next = 0
+  for (i, v) in raw.indexed() {
+    let c = 30.0 * (Float(v) / 30.0).tanh()
+    logits.push(Float32(c))
+    if c > Float(logits[next]) {
+      next = i
+    }
+  }
+  Ok(Run{steps: steps, logits: logits, next: next})
+}

@@ -1,6 +1,6 @@
 # examples/llm
 
-Language model inference written in Xo, three ways. Each reads the
+Language model inference written in Xo, three ways and a reference. Each reads the
 model's safetensors file in place with `std/safetensors` and
 `std/region` (decision 0754), so a model of any size opens at the cost
 of its header.
@@ -19,6 +19,16 @@ of its header.
   (`xomlx.cpp`), the first form, kept for comparison.
 - `chat/`: the tokenizer, the chat templates and the OpenAI and
   Anthropic style HTTP endpoints both forms serve.
+- `inkref/`: Inkling 2 Mini on the CPU in plain Xo, no GPU and no
+  library: a reference for the model's math (the loop over its core
+  layers, attention by distance with a sink, short convolutions, the
+  mix over block states, the four bit float experts), not an engine.
+  `inkref MODEL_DIR IDS [--dump OUT]` gives one prompt's next token
+  and, with `--dump`, every layer step's stream, attention output,
+  router scores and picks (`inkref/main.xo` names the files). The
+  model is oMLX's oQ4e build; a prompt of 50 tokens takes about 13 s.
+  Checked against llama.cpp's graph on six prompts, all 48 layer
+  steps: `bench/results/inkref-2026-11-26.md`.
 
 ## Build and run (metal)
 

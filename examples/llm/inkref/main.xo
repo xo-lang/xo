@@ -1,0 +1,119 @@
+// inkref DIR IDS [--dump OUT]: Inkling 2 Mini's next token for one prompt,
+// computed on the CPU in plain Xo (ink.xo; task #1008). DIR is oMLX's oQ4e
+// build of the model, IDS the prompt's token ids, comma separated (or a
+// file of them); keep it under 64 tokens, the pass is not fast.
+//
+// With --dump OUT the pass leaves, for layer step NN (00..47):
+//   step-NN.f32         the stream after the step, positions x 2304
+//   step-NN-attn.f32    the attention's output before it is added
+//   step-NN-router.f32  the router's 128 scores a position (after the
+//                       sigmoid, before the selection bias)
+// and picks.txt (the 8 experts and weights of every step and position),
+// logits.f32 (the last position's 200058 logits after the soft cap),
+// next.txt (the most likely token) and steps.txt (what each step is).
+// The .f32 files are little endian float32, row after row.
+
+fn flat(xs: List[List[Float32]]) -> Bytes {
+  var all: List[Float32] = []
+  for x in xs {
+    for v in x {
+      all.push(v)
+    }
+  }
+  f32_bytes(all)
+}
+
+fn two(n: Int) -> Str {
+  if n < 10 { "0${n}" } else { "${n}" }
+}
+
+fn steps_text() -> Str {
+  var out = "Inkling 2 Mini: the 48 layer steps of a token. step: layer, pass.\n"
+  for (n, lp) in step_order().indexed() {
+    let kind = if sliding_layer(lp.0) { "sliding window attention" } else { "full attention" }
+    let block = if lp.0 % BLOCK == 0 { "; starts a block: its input joins the block states and the stream restarts from its attention's output" } else { "" }
+    out = out + "${two(n)}: layer ${lp.0}, pass ${lp.1}; ${kind}${block}\n"
+  }
+  out = out + "\nThe loop: steps 06..17 are pass 0 of layers 6..17. Each later pass (steps 18..29, 30..41) starts again\n"
+  out = out + "from the stream and block states as they were before step 06. Its layers get four messages a position\n"
+  out = out + "(for q, k, v and the experts' input): a mix, by the layer's four message queries, over the normalised\n"
+  out = out + "states of the pass before (its block state from layer 12 and its output). A message changes an input x\n"
+  out = out + "to x - forget * x + gain * message, with gain and forget tanh maps of a rank 64 projection of the\n"
+  out = out + "normalised x and message; that happens before the input's norm. Steps 42..47 follow the third pass.\n"
+  out
+}
+
+fn parse_ids(fs: Fs, arg: Str) -> List[Int] ! Str uses fs.read {
+  var text = arg
+  var listed = true
+  for r in arg.runes() {
+    if !(r.is_digit() || r == ',' || r == ' ') {
+      listed = false
+    }
+  }
+  if !listed {
+    text = fs.read_text(arg) ?? e => return Err("${arg}: ${e}")
+  }
+  var ids: List[Int] = []
+  for part in text.replace("\n", ",").replace(" ", ",").split(",") {
+    if part == "" {
+      continue
+    }
+    match Int.parse(part) {
+      Some(id) => ids.push(id)
+      None => return Err("not a token id: ${part}")
+    }
+  }
+  if ids.len() == 0 {
+    return Err("no token ids")
+  }
+  Ok(ids)
+}
+
+fn run(os: Os, dir: Str, ids_arg: Str, dump: Str) -> () ! Str {
+  let ids = parse_ids(os.fs, ids_arg)?
+  let s = open_model(os.fs, dir)?
+  if dump != "" {
+    let _d = os.fs.create_dir_all(dump) ?? e => return Err("${dump}: ${e}")
+    let _s = os.fs.write(dump + "/steps.txt", steps_text().bytes()) ?? e => return Err("${dump}: ${e}")
+  }
+  var picks = ""
+  let r = forward(os.fs, s, ids, fn(n: Int, st: Step) -> () ! Str {
+    os.stdio.println("step ${two(n)} done")
+    if dump == "" {
+      return Ok(())
+    }
+    let _a = os.fs.write("${dump}/step-${two(n)}.f32", flat(st.out)) ?? e => return Err("${dump}: ${e}")
+    let _b = os.fs.write("${dump}/step-${two(n)}-attn.f32", flat(st.attn)) ?? e => return Err("${dump}: ${e}")
+    let _c = os.fs.write("${dump}/step-${two(n)}-router.f32", flat(st.router)) ?? e => return Err("${dump}: ${e}")
+    Ok(())
+  })?
+  for (n, st) in r.steps.indexed() {
+    for (p, mine) in st.picks.indexed() {
+      var line = "step ${two(n)} position ${p}:"
+      for t in mine {
+        line = line + " ${t.0}:${t.1}"
+      }
+      picks = picks + line + "\n"
+    }
+  }
+  if dump != "" {
+    let _p = os.fs.write(dump + "/picks.txt", picks.bytes()) ?? e => return Err("${dump}: ${e}")
+    let _l = os.fs.write(dump + "/logits.f32", f32_bytes(r.logits)) ?? e => return Err("${dump}: ${e}")
+    let _n = os.fs.write(dump + "/next.txt", "${r.next}\n".bytes()) ?? e => return Err("${dump}: ${e}")
+  }
+  os.stdio.println("next ${r.next} logit ${r.logits[r.next]}")
+  Ok(())
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  if args.len() != 2 && !(args.len() == 4 && args[2] == "--dump") {
+    os.stdio.println("usage: inkref MODEL_DIR IDS [--dump OUT]")
+    os.proc.exit(2)
+  }
+  run(os, args[0], args[1], if args.len() == 4 { args[3] } else { "" }) ?? e => {
+    os.stdio.println("inkref: ${e}")
+    os.proc.exit(1)
+  }
+}
