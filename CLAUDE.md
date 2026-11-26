@@ -249,7 +249,9 @@ reasons are in test-policy.md):
   main that is not yours: message the lead with the error and the good
   and bad commits; the lead names one bisect owner.
 - An old xo (a bisect step, an identity base) runs with a private
-  `XO_BACKEND_CACHE_DIR` deleted afterwards. Never test a newer std with
+  `XO_BACKEND_CACHE_DIR` deleted afterwards, and a private `XO_CACHE_HOME`
+  too when it is built at or after 114c6a8848 (ADR 0772; an older xo
+  ignores it and still writes under the user cache). Never test a newer std with
   an older bin/xo; rebuild after a rebase.
 - No rerun after a rebase unless the incoming commits change what the
   change touches or depends on, or a conflict changed code.
