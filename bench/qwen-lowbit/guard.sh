@@ -72,6 +72,12 @@ guard_pool() {
   if [ -n "${GUARD_JOBS:-}" ] && [ "$(guard_jobs)" = 0 ]; then echo "$1"; else echo "$2"; fi
 }
 
+# The footprint a run printed, in GiB: the last "peak footprint N MB" of FILE (N in MiB), wherever in a line it
+# stands; nothing when the run printed none.
+guard_footprint() {
+  awk '{ if (match($0, /peak footprint [0-9]+ MB/)) { split(substr($0, RSTART, RLENGTH), g_a, " "); g_v = g_a[3] } } END{if (g_v != "") printf "%.1f", g_v/1024}' "$1" 2>/dev/null
+}
+
 guard_run() {
   g_tag=$1; g_out=$2; g_secs=$3; shift 3
   if [ "$(guard_alive)" != 0 ]; then
@@ -116,11 +122,17 @@ guard_run() {
   wait $g_pid 2>/dev/null
   trap - EXIT
   # (the model's own last word on its footprint, when it ended by itself: task #953)
-  g_fp=$(awk '/^peak footprint [0-9]+ MB/{v=$3} END{if (v != "") printf "%.1f", v/1024}' "$g_out" 2>/dev/null)
+  g_fp=$(guard_footprint "$g_out")
   # (a run whose peak rss is well under its footprint did not have its GPU buffers resident: the system paged
   # the weights in at each use and the run's timing means nothing; a flag, not a stop. Task #975, gotcha
   # gpu-weights-not-resident.md. A run of a few seconds can be flagged by the 2 s sampling alone.)
   g_void=""
+  # (no figure at all: the check cannot be made, and a row is not to pass for want of it. On 2026-11-26 the
+  # Inkling engine printed its footprint in the middle of a line, the guard found none and three timing rows at
+  # 94% went unmarked. GUARD_MIN_RSS_PCT=0 says the caller does not want the check.)
+  if [ -z "$g_fp" ] && [ -z "$g_why" ] && [ "${GUARD_MIN_RSS_PCT:-95}" != 0 ]; then
+    g_void=", TIMING VOID: no footprint figure in the run's output (peak rss not checked)"
+  fi
   if [ -n "$g_fp" ] && [ -z "$g_why" ]; then
     g_pct=$(awk -v k="$g_peak" -v f="$g_fp" 'BEGIN{if (f > 0) printf "%d", k / 1048576 / f * 100; else print 100}')
     [ "$g_pct" -lt "${GUARD_MIN_RSS_PCT:-95}" ] && g_void=", TIMING VOID: peak rss is $g_pct% of the footprint"

@@ -37,6 +37,10 @@ directories outside the repository.
   `guard_test.sh` checks it with a stand-in model. A row also carries the run's highest 1 minute load, and
   `TIMING VOID` when its speed is not the engine's: peak rss under 95% of the footprint, other processes over
   200% of a CPU, or other heavy jobs beside it (knowledgebase/gotchas/gpu-weights-not-resident.md).
+  A run that prints no footprint figure is marked too (the check cannot be made; `GUARD_MIN_RSS_PCT=0` turns
+  it off): on 2026-11-26 the Inkling engine's figure stood inside a line, was not found, and rows at 94% went
+  unmarked. `guard_footprint FILE` finds the last figure anywhere in a line.
+- `ink_batch_check.sh`: the Inkling engine's batched prompt read against the token at a time read (task #1012).
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).
 - `guard_serve TAG LOG SECONDS URL CLIENT -- CMD...` (guard.sh, task #954): a

@@ -1109,5 +1109,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("generation: ${out.len() - 1} tokens in ${gen_ms} ms: ${Float(out.len() - 1) * 1000.0 / Float(gen_ms)} tok/s; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
     os.stdio.println("   a token: ${gpu_us / (out.len() - 1)} us on the GPU, ${enc_us / (out.len() - 1)} us encoding its batch, of ${gen_ms * 1000 / (out.len() - 1)} us")
   }
+  // (the line bench/qwen-lowbit/guard.sh reads for its check of the resident size, in MiB as glm5.xo prints it)
+  os.stdio.println("peak footprint ${mg.xg_peak_footprint() / 1048576} MB")
   Ok(())
 }

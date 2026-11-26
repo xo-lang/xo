@@ -195,6 +195,20 @@ if [ "$(cat "$T/log11.txt")" = "7 8 9 5" ]; then
 else
   echo "FAIL a caller's variables after guard_run: $(cat "$T/log11.txt") (7 8 9 5)"; fail=1
 fi
+# 10. a run that prints no footprint figure is marked, since its peak rss cannot be checked; not when the caller
+# turns the check off; and the figure is found in the middle of a line (the last one counts)
+(
+  . "$here/guard.sh"
+  GUARD_NAMES=q000mg guard_run nofp "$T/out12.txt" 60 "$T/q000mg" 1
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 guard_run nofp0 "$T/out13.txt" 60 "$T/q000mg" 1
+  printf 'loaded 5 MB; peak footprint 1024 MB\nx\ngeneration: 3 tokens; peak footprint 2048 MB\n' > "$T/fp.txt"
+  echo "fp $(guard_footprint "$T/fp.txt") none[$(guard_footprint "$T/out12.txt")]"
+) > "$T/log12.txt" 2>&1
+if grep -q '^nofp (.*TIMING VOID: no footprint figure' "$T/log12.txt" && grep '^nofp0 (' "$T/log12.txt" | grep -vq 'no footprint figure' && grep -q '^fp 2.0 none\[\]$' "$T/log12.txt"; then
+  echo "ok   a run without a footprint figure is marked (not with the check off); a figure inside a line is found"
+else
+  echo "FAIL the footprint figure"; sed 's/^/     /' "$T/log12.txt"; fail=1
+fi
 # the leftover ends by itself (30 s from its start)
 i=0
 while [ "$(count)" != 0 ] && [ $i -lt 40 ]; do perl -e 'select(undef,undef,undef,1)'; i=$((i + 1)); done

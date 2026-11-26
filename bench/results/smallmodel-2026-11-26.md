@@ -68,6 +68,47 @@ system indexer, spotlightknowledged, ran at 62% to 100% of a CPU through every r
 mainline llama.cpp the two generate at the same speed and Inkling reads a prompt about 18% faster. The
 generations are short; a second window measures 300 generated tokens and other runtimes.
 
+Speed across runtimes, in the lead's reserved window of 18:00 (rows 18:03:45 to 18:09:40, an empty Mac, one model
+at a time, each runtime's own timings; spotlightknowledged at 0% in every row). The runtimes: llama.cpp
+mainline fa9f928f25; unsloth's llama.cpp tree built from source (cb526615e7: their base b12649 with their 43
+pinned changes merged by their CI's procedure), both on the same UD-Q4_K_M files; mlx-vlm 0.8.1 on
+mlx-community's 4-bit Qwen3.8-27B; and the Xo engine of main 03b30432d8 on its own build of Inkling (oQ4e,
+another quantisation, so not the same weights as the llama.cpp rows). Inkling has no MLX row: neither MLX build
+of it loads in mlx-vlm 0.8.1.
+
+Task doc-01 (2,782 prompt tokens for Inkling, 2,979 for Qwen), three rounds unless said:
+
+| runtime, model | prompt read, tokens a second | generation, tokens a second |
+|---|---|---|
+| llama.cpp mainline, Inkling | 1,088 / 1,093 / 1,094 | 45.5 / 45.3 / 45.7 (82 tokens) |
+| unsloth's tree, Inkling | 1,231 / 1,236 / 1,234 | 39.3 / 39.4 / 38.7 (82 tokens) |
+| mlx-vlm, Qwen | 1,535 / 1,796 / 1,797 | 53.2 / 53.2 / 53.2 (81 tokens; peak 19.1 GB) |
+| llama.cpp mainline, Qwen (one row) | 930 | 46.8 (48 tokens) |
+| unsloth's tree, Qwen (one row) | 929 | 46.7 (48 tokens) |
+| Xo engine, Inkling: ALL VOID (see below) | 108 (2,782 tokens in 25.77 s, each round) | 41.8 / 41.9 / 41.9 (300 tokens) |
+
+A short prompt (27 tokens for Inkling, 64 for Qwen), 300 tokens generated, one row each:
+
+| runtime, model | generation, tokens a second |
+|---|---|
+| mlx-vlm, Qwen | 53.3 |
+| Xo engine, Inkling: VOID (see below) | 50.5 |
+| llama.cpp mainline, Qwen | 47.6 |
+| llama.cpp mainline, Inkling: void (other processes at 225% of a CPU) | 46.3 |
+| unsloth's tree, Inkling | 38.9 |
+
+The Xo engine's four rows are void by the timing rule (a row counts only when the run's peak resident size is at
+least 95% of its footprint, gotcha gpu-weights-not-resident.md): 14.8 GiB resident against a footprint of
+16,877 MB (15.7 GiB), 94%, in every one of them; its second doc-01 round also ran beside other processes at 272%
+of a CPU. The guard did not mark them, because the engine printed its footprint inside a line and the guard
+found no figure; since this change a run without a figure is marked, the figure is found anywhere in a line, and
+the engine prints the line the guard reads. Their numbers are shown, not claimed, and are run again in the
+next window.
+
+What the valid rows say: unsloth's tree reads a prompt 13% faster than mainline and generates 14% slower on
+this Mac with Inkling, and is the same as mainline with Qwen; Qwen in MLX generates 12% to 14% faster than in
+llama.cpp and reads a prompt nearly twice as fast.
+
 Not measured here: long contexts, multi-step tool use, and the engine's own build of
 Inkling (oQ4e), which is another quantisation. Published tables for these models are in
 model-survey-2026-11-26.md, marked unverified; this file is the local check of them: the published tie
