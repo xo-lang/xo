@@ -247,19 +247,39 @@ struct InkReply {
 // to `<|end_message|>`, up to the end of sampling token) by kind. A call
 // whose JSON does not parse stays in the text, so nothing is lost.
 fn ink_reply(raw: Str) -> InkReply {
+  ink_view(raw, true)
+}
+
+const INK_MARKS: List[Str] = [INK_END, INK_MODEL, INK_STOP]
+
+// ink_reply for a reply still being written (whole false): only what
+// can no longer change. An end that may be a marker's start is held, a
+// message whose kind is not written yet is held, and a call is given
+// once its message has ended. The text and the thinking of a longer
+// raw start with those of a shorter one, so a stream sends the new end
+// of each; with whole set it is the reply read back.
+fn ink_view(raw: Str, whole: Bool) -> InkReply {
   var text = StrBuilder.new()
   var thinking = StrBuilder.new()
   var calls: List[Call] = []
+  var open = !whole
   let body = match raw.find(INK_STOP) {
-    Some(at) => raw[0..at]
+    Some(at) => {
+      open = false
+      raw[0..at]
+    }
     None => raw
   }
-  for (i, seg0) in body.split(INK_MODEL).indexed() {
+  let segs = body.split(INK_MODEL)
+  for (i, seg0) in segs.indexed() {
+    // the last message of a reply still being written may grow
+    let live = open && i == segs.len() - 1
     if i == 0 && seg0.find("<|content_") == None {
       // (text before any message header: a reply that began without one)
-      text.write(seg0)
+      text.write(if live { seg0[0..seg0.len() - mark_tail(seg0, INK_MARKS)] } else { seg0 })
       continue
     }
+    let ended = seg0.find(INK_END) != None
     let seg = match seg0.find(INK_END) {
       Some(at) => seg0[0..at]
       None => seg0
@@ -267,7 +287,9 @@ fn ink_reply(raw: Str) -> InkReply {
     let at = match seg.find("<|content_") {
       Some(x) => x
       None => {
-        text.write(seg)
+        if !live || ended {
+          text.write(seg)
+        }
         continue
       }
     }
@@ -275,13 +297,24 @@ fn ink_reply(raw: Str) -> InkReply {
     let rest = seg[at..seg.len()]
     let close = match rest.find("|>") {
       Some(x) => x + 2
-      None => rest.len()
+      None => {
+        if live && !ended {
+          continue
+        }
+        rest.len()
+      }
     }
     let kind = rest[0..close]
-    let inner = rest[close..rest.len()]
+    var inner = rest[close..rest.len()]
+    if live && !ended {
+      inner = inner[0..inner.len() - mark_tail(inner, INK_MARKS)]
+    }
     if kind == "<|content_thinking|>" {
       thinking.write(inner)
     } else if kind == "<|content_invoke_tool_json|>" {
+      if live && !ended {
+        continue
+      }
       match json.parse_value(inner.trim()) {
         Ok(v) => {
           let nm = str_field(v, "name")

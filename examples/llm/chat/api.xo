@@ -1,0 +1,371 @@
+// The Anthropic messages endpoint over a text-level backend (task
+// #1006): what answers a prompt is behind `Backend`, so the endpoint's
+// own work (the request's blocks into a chat format's prompt, the reply
+// read back into text, thinking and tool_use blocks, the stream's
+// events) is tested with a scripted backend and no model.
+use std/json
+use std/sse
+
+// What answers a prompt. `format` names the chat format the prompt is
+// written in and the reply is read by (formats below). generate gives
+// the reply's raw text to emit piece by piece as it is made (emit
+// answering false ends it) and whole in Gen.text. For the formats that
+// are read while they are written ("ink") the pieces are the raw text;
+// for the others they are the text to show, the format's markers
+// already held back.
+pub interface Backend {
+  fn id(self) -> Str
+  fn format(self) -> Str
+  fn count(self, prompt: Str) -> Int
+  fn generate(self, prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync)
+}
+
+// A model in this process (serve.xo's generate over an Engine).
+struct EngineBackend {
+  m: Engine
+  tk: Tokenizer
+  sh: Shared
+  clock: Clock
+}
+
+fn (b: EngineBackend) id() -> Str {
+  b.m.id()
+}
+
+fn (b: EngineBackend) format() -> Str {
+  let id = b.m.id()
+  if b.m.is_gemma() {
+    return "gemma"
+  }
+  if id == "qwen3-coder" {
+    return "qwen3-coder"
+  }
+  if id == "qwen3-think" {
+    return "qwen3-think"
+  }
+  if id.starts_with("qwen3") {
+    return "qwen3"
+  }
+  if id.starts_with("ink") {
+    return "ink"
+  }
+  "chatml:${id}"
+}
+
+fn (b: EngineBackend) count(prompt: Str) -> Int {
+  b.tk.encode(prompt).len()
+}
+
+fn (b: EngineBackend) generate(prompt: Str, max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+  generate(b.m, b.tk, b.sh, b.clock, prompt, max_tokens, pick, fn(piece, _first) { emit(piece) })
+}
+
+// A backend for tests: the reply is `pieces`, and the prompts it was
+// asked are kept.
+struct FakeBackend {
+  kind: Str
+  pieces: List[Str]
+  // the whole reply as the model wrote it, where the pieces are not it
+  // (a format whose markers the backend holds back); "" for the pieces
+  raw: Str
+  finish: Str
+  asked: Mutex[List[Str]]
+}
+
+fn fake_backend(kind: Str, pieces: List[Str]) -> FakeBackend {
+  FakeBackend{kind: kind, pieces: pieces, raw: "", finish: "stop", asked: Mutex.new([])}
+}
+
+fn (b: FakeBackend) id() -> Str {
+  "fake-${b.kind}"
+}
+
+fn (b: FakeBackend) format() -> Str {
+  b.kind
+}
+
+fn (b: FakeBackend) count(prompt: Str) -> Int {
+  prompt.len()
+}
+
+fn (b: FakeBackend) generate(prompt: Str, max_tokens: Int, _pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses sync {
+  b.asked.with(fn(var a) {
+    a.push(prompt)
+  })
+  var text = ""
+  var n = 0
+  var finish = b.finish
+  var emitted = false
+  for p in b.pieces {
+    if n >= max_tokens {
+      finish = "length"
+      break
+    }
+    text = text + p
+    n = n + 1
+    emitted = true
+    if !emit(p) {
+      break
+    }
+  }
+  Gen{text: if b.raw != "" { b.raw } else { text }, prompt_tokens: prompt.len(), cached_tokens: 0, tokens: n, finish: finish, prefill_us: 0, how: "fake", emitted: emitted, err: ""}
+}
+
+// ---- formats ----
+
+// Whether a format's reply is read while it is written (the backend's
+// pieces are raw text and format_view says what of it shows).
+fn format_live(format: Str) -> Bool {
+  format == "ink"
+}
+
+// The prompt of a conversation in a format. Tools reach only a format
+// that has them; plain ChatML is text only.
+fn format_prompt(format: Str, msgs: List[json.Value], tools: List[json.Value]) -> Str {
+  if format == "gemma" {
+    return gemma_prompt(msgs, tools, false)
+  }
+  if format == "qwen3-coder" {
+    return qwen_coder_prompt(msgs, tools)
+  }
+  if format is "qwen3" | "qwen3-think" {
+    return qwen_prompt(msgs, tools, format == "qwen3-think")
+  }
+  if format == "ink" {
+    return ink_prompt(msgs, tools, "")
+  }
+  var flat: List[Msg] = []
+  for it in msgs {
+    flat.push(Msg{role: str_field(it, "role"), content: text_blocks(it.get("content"), "\n")})
+  }
+  chat_prompt(flat, if format.starts_with("chatml:") { format[7..format.len()] } else { format })
+}
+
+// A reply read back in its format: with whole false, what of a reply
+// still being written can no longer change (a live format only).
+fn format_view(format: Str, raw: Str, whole: Bool) -> InkReply {
+  if format == "ink" {
+    return ink_view(raw, whole)
+  }
+  let r = if format == "gemma" {
+    parse_reply(raw)
+  } else if format == "qwen3-coder" {
+    qwen_coder_reply(raw)
+  } else if format is "qwen3" | "qwen3-think" {
+    qwen_reply(raw)
+  } else {
+    Reply{text: raw, calls: []}
+  }
+  InkReply{text: r.text, thinking: "", calls: r.calls}
+}
+
+// ---- the reply as content blocks ----
+
+fn view_stop(g: Gen, v: InkReply) -> Str {
+  if v.calls.len() > 0 {
+    return "tool_use"
+  }
+  if g.finish == "length" { "max_tokens" } else { "end_turn" }
+}
+
+// The blocks of a whole reply as JSON: its thinking, its text (when it
+// has any, or when there are no calls), then one tool_use block a call.
+fn view_json(id: Str, v: InkReply) -> Str {
+  var parts: List[Str] = []
+  if v.thinking != "" {
+    parts.push("{\"type\":\"thinking\",\"thinking\":${json.encode_str(v.thinking)},\"signature\":\"\"}")
+  }
+  if v.text != "" || v.calls.len() == 0 {
+    parts.push("{\"type\":\"text\",\"text\":${json.encode_str(v.text)}}")
+  }
+  for (i, c) in v.calls.indexed() {
+    parts.push("{\"type\":\"tool_use\",\"id\":\"toolu_${id}_${i}\",\"name\":${json.encode_str(c.name)},\"input\":${call_input(c)}}")
+  }
+  "[" + parts.join(",") + "]"
+}
+
+// A reply's blocks as the stream's events, as the reply grows. One
+// block is open at a time: thinking, then text, then each call as a
+// block of its own once it is whole. Thinking that comes after the
+// text began is not sent (the blocks' order is the reply's).
+struct BlockStream {
+  id: Str
+  // the open block's index, or the next block's
+  index: Int
+  // "" (none open), "thinking" or "text"
+  open: Str
+  // bytes of the view's text and thinking sent, and calls sent
+  text: Int
+  thinking: Int
+  calls: Int
+  // blocks started so far
+  blocks: Int
+}
+
+fn block_stream(id: Str) -> BlockStream {
+  BlockStream{id: id, index: 0, open: "", text: 0, thinking: 0, calls: 0, blocks: 0}
+}
+
+fn ev(name: Str, data: Str) -> Str {
+  sse.encode(data, event: name)
+}
+
+fn (var s: BlockStream) close(var out: List[Str]) {
+  if s.open == "" {
+    return
+  }
+  if s.open == "thinking" {
+    out.push(ev("content_block_delta", "{\"type\":\"content_block_delta\",\"index\":${s.index},\"delta\":{\"type\":\"signature_delta\",\"signature\":\"\"}}"))
+  }
+  out.push(ev("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":${s.index}}"))
+  s.open = ""
+  s.index = s.index + 1
+}
+
+// delta more of the kind's block ("thinking" or "text"), opened first
+// when another kind (or none) is open.
+fn (var s: BlockStream) say(kind: Str, delta: Str, var out: List[Str]) {
+  if s.open != kind {
+    s.close(out)
+    let start = if kind == "thinking" { "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}" } else { "{\"type\":\"text\",\"text\":\"\"}" }
+    out.push(ev("content_block_start", "{\"type\":\"content_block_start\",\"index\":${s.index},\"content_block\":${start}}"))
+    s.open = kind
+    s.blocks = s.blocks + 1
+  }
+  if delta == "" {
+    return
+  }
+  let d = if kind == "thinking" { "{\"type\":\"thinking_delta\",\"thinking\":${json.encode_str(delta)}}" } else { "{\"type\":\"text_delta\",\"text\":${json.encode_str(delta)}}" }
+  out.push(ev("content_block_delta", "{\"type\":\"content_block_delta\",\"index\":${s.index},\"delta\":${d}}"))
+}
+
+// The events for what v holds beyond what was sent.
+fn (var s: BlockStream) update(v: InkReply) -> List[Str] {
+  var out: List[Str] = []
+  if v.thinking.len() > s.thinking {
+    if s.text == 0 && s.calls == 0 {
+      s.say("thinking", v.thinking[s.thinking..v.thinking.len()], out)
+    }
+    s.thinking = v.thinking.len()
+  }
+  if v.text.len() > s.text {
+    let delta = v.text[s.text..v.text.len()]
+    // (blank text does not open the first block: a reply of calls alone
+    // often starts with a line end)
+    if s.open == "text" || s.text > 0 || delta.trim() != "" {
+      s.say("text", delta, out)
+      s.text = v.text.len()
+    }
+  }
+  while s.calls < v.calls.len() {
+    let c = v.calls[s.calls]
+    s.close(out)
+    out.push(ev("content_block_start", "{\"type\":\"content_block_start\",\"index\":${s.index},\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_${s.id}_${s.calls}\",\"name\":${json.encode_str(c.name)},\"input\":{}}}"))
+    out.push(ev("content_block_delta", "{\"type\":\"content_block_delta\",\"index\":${s.index},\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${json.encode_str(call_input(c))}}}"))
+    out.push(ev("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":${s.index}}"))
+    s.index = s.index + 1
+    s.calls = s.calls + 1
+    s.blocks = s.blocks + 1
+  }
+  out
+}
+
+// The last events of the blocks: what the whole reply v still adds, an
+// empty text block when the reply had nothing at all, the open block's
+// stop.
+fn (var s: BlockStream) finish(v: InkReply) -> List[Str] {
+  var out = s.update(v)
+  if s.blocks == 0 {
+    s.say("text", "", out)
+  }
+  s.close(out)
+  out
+}
+
+// ---- the endpoint ----
+
+fn ask_prompt(b: Backend, ask: Ask) -> Str {
+  format_prompt(b.format(), ask.msgs, ask.tools)
+}
+
+fn gen_usage(g: Gen) -> Str {
+  "{\"input_tokens\":${g.prompt_tokens - g.cached_tokens},\"cache_read_input_tokens\":${g.cached_tokens},\"cache_creation_input_tokens\":0,\"output_tokens\":${g.tokens}}"
+}
+
+// A request answered whole: the generation (for the log) and the
+// message's JSON ("" when the generation failed, the reason in g.err).
+fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.write, sync) {
+  let g = b.generate(ask_prompt(b, ask), ask.max_tokens, ask.pick, fn(_piece) { true })
+  if g.err != "" {
+    return (g, "")
+  }
+  let v = format_view(b.format(), g.text, true)
+  (g, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${json.encode_str(ask.model)},\"content\":${view_json(id, v)},\"stop_reason\":\"${view_stop(g, v)}\",\"stop_sequence\":null,\"usage\":${gen_usage(g)}}")
+}
+
+// A request answered as a stream: each event's text goes to send as it
+// is ready (send answering false ends the generation). A live format's
+// thinking, text and calls go out as they are written; another
+// format's text goes out as it is made and its calls at the end, since
+// a call is parsed before its block can start.
+fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+  let format = b.format()
+  let live = format_live(format)
+  let model = json.encode_str(ask.model)
+  if !send(ev("message_start", "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}")) {
+    return Gen{text: "", prompt_tokens: 0, cached_tokens: 0, tokens: 0, finish: "stop", prefill_us: 0, how: "client gone", emitted: false, err: ""}
+  }
+  let st = Mutex.new((block_stream(id), ""))
+  let gone = Mutex.new(false)
+  let g = b.generate(ask_prompt(b, ask), ask.max_tokens, ask.pick, fn(piece) {
+    let events = st.with(fn(var pair) {
+      var (s, raw) = pair
+      var out: List[Str] = []
+      if live {
+        raw = raw + piece
+        out = s.update(format_view(format, raw, false))
+      } else {
+        s.say("text", piece, out)
+        s.text = s.text + piece.len()
+      }
+      pair = (s, raw)
+      out
+    })
+    for e in events {
+      if !send(e) {
+        gone.with(fn(var x) {
+          x = true
+        })
+        return false
+      }
+    }
+    true
+  })
+  if gone.with_read(fn(x) { x }) {
+    // (the client left: nothing more is sent)
+    return g
+  }
+  let v = format_view(format, g.text, true)
+  let events = st.with(fn(var pair) {
+    var (s, raw) = pair
+    var out: List[Str] = []
+    if live {
+      out = s.finish(v)
+    } else {
+      // (the text went out as it was made; only the calls are new)
+      s.text = v.text.len()
+      out = s.finish(v)
+    }
+    pair = (s, raw)
+    out
+  })
+  for e in events {
+    if !send(e) {
+      return g
+    }
+  }
+  if send(ev("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"${view_stop(g, v)}\",\"stop_sequence\":null},\"usage\":${gen_usage(g)}}")) {
+    let _last = send(ev("message_stop", "{\"type\":\"message_stop\"}"))
+  }
+  g
+}

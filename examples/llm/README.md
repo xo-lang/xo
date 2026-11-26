@@ -302,3 +302,11 @@ declared as sorted JSON, the thinking effort line, text, thinking and tool call 
 reply back into text, thinking and calls with their JSON arguments), and `metal inkids DIR TEXT [EFFORT]`. Held
 the same way: `chat/testdata/ink_words.json`, `ink_ids.json` (`tokcheck`) and `ink_chat.json` (27 conversations
 rendered by the model's template, with the ids of each).
+
+The Anthropic messages endpoint (task #1006, for Claude Code as the harness) answers through a text-level
+`Backend` (`chat/api.xo`: a prompt in, the reply's raw text out piece by piece), so its own work is tested with a
+scripted backend and no model (`chat/api_test.xo`). The backend names its chat format; Inkling's is read while
+it is written (`ink_view`): the stream carries a `thinking` block, the text and each tool call as a `tool_use`
+block as soon as its message ends, and no marker of the format shows however the reply is cut. A request's
+thinking blocks go back into the conversation for a format that keeps them. The other formats stream their text
+and give their calls at the end, as before.

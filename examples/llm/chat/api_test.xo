@@ -1,0 +1,216 @@
+// The messages endpoint over a scripted backend (task #1006): no model.
+use std/json
+
+const INK_RAW = "<|message_model|><|content_thinking|>The file is needed <first>.<|end_message|><|message_model|><|content_text|>I'll read it.<|end_message|><|message_model|>Read<|content_invoke_tool_json|>{\"name\":\"Read\",\"args\":{\"file_path\":\"/a/b.txt\",\"limit\":20}}<|end_message|><|content_model_end_sampling|>"
+
+fn ask_of(body: Str) -> Ask {
+  match parse_ask(body.bytes()) {
+    Ok(a) => a
+    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}}
+  }
+}
+
+fn hello() -> Ask {
+  ask_of("{\"model\":\"m\",\"max_tokens\":500,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}")
+}
+
+// s cut into pieces of n bytes
+fn cut(s: Str, n: Int) -> List[Str] {
+  var out: List[Str] = []
+  var i = 0
+  while i < s.len() {
+    let j = if i + n > s.len() { s.len() } else { i + n }
+    out.push(s[i..j])
+    i = j
+  }
+  out
+}
+
+// the data of each event of a stream
+fn datas(events: List[Str]) -> List[json.Value] {
+  var out: List[json.Value] = []
+  for e in events {
+    for line in e.split("\n") {
+      if line.starts_with("data: ") {
+        match json.parse_value(line[6..line.len()]) {
+          Ok(v) => out.push(v)
+          Err(_e) => {}
+        }
+      }
+    }
+  }
+  out
+}
+
+fn parsed(body: Str) -> json.Value {
+  json.parse_value(body) ?? _ => json.Value.Null
+}
+
+fn int_field(v: json.Value, key: Str) -> Int {
+  match v.get(key) {
+    Some(json.Value.Int(n)) => n
+    _ => -1
+  }
+}
+
+// What a stream's events say, put together as a client would: one line
+// a block ("thinking:...", "text:...", "tool_use NAME:json"), then the
+// stop reason; "BAD ..." where the events break the protocol's order.
+fn replay(events: List[Str]) -> List[Str] {
+  var out: List[Str] = []
+  var open = -1
+  var next = 0
+  var cur = ""
+  var started = false
+  var stopped = false
+  for d in datas(events) {
+    let t = str_field(d, "type")
+    if stopped {
+      out.push("BAD event after message_stop")
+    }
+    if t == "message_start" {
+      if started {
+        out.push("BAD second message_start")
+      }
+      started = true
+    } else if !started {
+      out.push("BAD ${t} before message_start")
+    } else if t == "content_block_start" {
+      if open >= 0 || int_field(d, "index") != next {
+        out.push("BAD block start ${int_field(d, "index")}")
+      }
+      open = next
+      let b = d.get("content_block") ?? json.Value.Null
+      let kind = str_field(b, "type")
+      cur = if kind == "tool_use" { "tool_use ${str_field(b, "name")}:" } else { "${kind}:" }
+    } else if t == "content_block_delta" {
+      if int_field(d, "index") != open {
+        out.push("BAD delta for block ${int_field(d, "index")}")
+      }
+      let dl = d.get("delta") ?? json.Value.Null
+      cur = cur + str_field(dl, "text") + str_field(dl, "thinking") + str_field(dl, "partial_json")
+    } else if t == "content_block_stop" {
+      if int_field(d, "index") != open {
+        out.push("BAD stop for block ${int_field(d, "index")}")
+      }
+      out.push(cur)
+      open = -1
+      next = next + 1
+    } else if t == "message_delta" {
+      if open >= 0 {
+        out.push("BAD message_delta inside a block")
+      }
+      out.push("stop:${str_field(d.get("delta") ?? json.Value.Null, "stop_reason")}")
+    } else if t == "message_stop" {
+      stopped = true
+    }
+  }
+  if !stopped {
+    out.push("BAD no message_stop")
+  }
+  out
+}
+
+fn stream_of(b: FakeBackend, ask: Ask) -> List[Str] {
+  let got: Mutex[List[Str]] = Mutex.new([])
+  let _g = answer_stream(b, ask, "7", fn(e) {
+    got.with(fn(var l) {
+      l.push(e)
+    })
+    true
+  })
+  got.with_read(fn(l) { l })
+}
+
+test "a reply read while it is written only grows, and no marker shows" {
+  let whole = ink_view(INK_RAW, true)
+  expect(whole.thinking) == "The file is needed <first>."
+  expect(whole.text) == "I'll read it."
+  expect(whole.calls.len()) == 1
+  var calls = 0
+  for n in 0..INK_RAW.len() + 1 {
+    let v = ink_view(INK_RAW[0..n], false)
+    expect("${n}: ${whole.text.starts_with(v.text)} ${whole.thinking.starts_with(v.thinking)}") == "${n}: true true"
+    expect(v.calls.len() >= calls) == true
+    calls = v.calls.len()
+  }
+  expect(calls) == 1
+  // the call is given once its message has ended, not before
+  let at = INK_RAW.find("20}}").or_fault("the call is in the reply") + 4
+  expect(ink_view(INK_RAW[0..at], false).calls.len()) == 0
+  expect(ink_view(INK_RAW[0..at + 15], false).calls.len()) == 1
+  // a reply cut off inside a call: its text is kept when the reply is whole
+  expect(ink_view(INK_RAW[0..at - 6], true).text.contains("file_path")) == true
+}
+
+test "a whole Inkling reply is thinking, text and a tool_use block" {
+  let b = fake_backend("ink", [INK_RAW])
+  let (g, body) = answer(b, hello(), "7")
+  expect(g.err) == ""
+  let v = parsed(body)
+  expect(str_field(v, "stop_reason")) == "tool_use"
+  expect(str_field(v, "model")) == "m"
+  expect((v.get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"thinking\",\"thinking\":\"The file is needed <first>.\",\"signature\":\"\"},{\"type\":\"text\",\"text\":\"I'll read it.\"},{\"type\":\"tool_use\",\"id\":\"toolu_7_0\",\"name\":\"Read\",\"input\":{\"file_path\":\"/a/b.txt\",\"limit\":20}}]"
+  // the prompt the backend was asked is the request in Inkling's format
+  let asked = b.asked.with_read(fn(a) { a })
+  expect(asked.len()) == 1
+  expect(asked[0].ends_with("<|message_user|><|content_text|>hello<|end_message|>")) == true
+}
+
+test "an Inkling stream gives the same blocks however the reply is cut" {
+  let want = ["thinking:The file is needed <first>.", "text:I'll read it.", "tool_use Read:{\"file_path\":\"/a/b.txt\",\"limit\":20}", "stop:tool_use"]
+  for n in [1, 2, 3, 5, 7, 16, 61, 1000] {
+    expect("${n}: ${replay(stream_of(fake_backend("ink", cut(INK_RAW, n)), hello()))}") == "${n}: ${want}"
+  }
+}
+
+test "an Inkling reply of text alone, and one of nothing" {
+  let raw = "<|message_model|><|content_text|>4 < 5 <|end and done<|end_message|><|content_model_end_sampling|>"
+  for n in [1, 4, 1000] {
+    expect(replay(stream_of(fake_backend("ink", cut(raw, n)), hello()))) == ["text:4 < 5 <|end and done", "stop:end_turn"]
+  }
+  expect(replay(stream_of(fake_backend("ink", ["<|content_model_end_sampling|>"]), hello()))) == ["text:", "stop:end_turn"]
+  let (_g, body) = answer(fake_backend("ink", []), hello(), "1")
+  expect((parsed(body).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"\"}]"
+}
+
+test "a format read at the end streams its text and then its calls" {
+  var b = fake_backend("qwen3", ["Reading", " it."])
+  b.raw = "Reading it.\n<tool_call>\n{\"name\": \"Read\", \"arguments\": {\"file_path\": \"/x\"}}\n</tool_call>"
+  expect(replay(stream_of(b, hello()))) == ["text:Reading it.", "tool_use Read:{\"file_path\":\"/x\"}", "stop:tool_use"]
+  // calls alone: no empty text block before them
+  var c = fake_backend("qwen3", [])
+  c.raw = "<tool_call>\n{\"name\": \"Read\", \"arguments\": {\"file_path\": \"/x\"}}\n</tool_call>"
+  expect(replay(stream_of(c, hello()))) == ["tool_use Read:{\"file_path\":\"/x\"}", "stop:tool_use"]
+}
+
+test "a reply stopped by max_tokens says so" {
+  let ask = ask_of("{\"model\":\"m\",\"max_tokens\":2,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}")
+  let raw = "<|message_model|><|content_text|>one two three four five"
+  expect(replay(stream_of(fake_backend("ink", cut(raw, 20)), ask))) == ["text:one two", "stop:max_tokens"]
+}
+
+test "a client that goes away ends the generation" {
+  let b = fake_backend("ink", cut("<|message_model|><|content_text|>a long reply that nobody reads to its end", 4))
+  let sent: Mutex[Int] = Mutex.new(0)
+  let g = answer_stream(b, hello(), "7", fn(_e) {
+    sent.with(fn(var n) {
+      n = n + 1
+      n < 4
+    })
+  })
+  expect(g.tokens < b.pieces.len()) == true
+  expect(sent.with_read(fn(n) { n })) == 4
+}
+
+test "tool results and thinking go back to the model in its format" {
+  let ask = ask_of("{\"model\":\"m\",\"max_tokens\":100,\"system\":[{\"type\":\"text\",\"text\":\"Be brief.\"}],\"tools\":[{\"name\":\"Read\",\"description\":\"Reads a file\",\"input_schema\":{\"type\":\"object\",\"properties\":{\"file_path\":{\"type\":\"string\"}}}}],\"messages\":[{\"role\":\"user\",\"content\":\"what is in /x?\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"read it\",\"signature\":\"\"},{\"type\":\"text\",\"text\":\"Looking.\"},{\"type\":\"tool_use\",\"id\":\"toolu_1_0\",\"name\":\"Read\",\"input\":{\"file_path\":\"/x\"}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1_0\",\"content\":[{\"type\":\"text\",\"text\":\"forty two\"}]}]}]}")
+  expect(ask.model) == "m"
+  let b = fake_backend("ink", ["<|message_model|><|content_text|>It holds forty two.<|end_message|><|content_model_end_sampling|>"])
+  let (_g, body) = answer(b, ask, "9")
+  expect(str_field(parsed(body), "stop_reason")) == "end_turn"
+  let p = b.asked.with_read(fn(a) { a })[0]
+  expect(p.starts_with("<|message_system|>tool_declare<|content_xml|>[{\"description\":\"Reads a file\",\"name\":\"Read\"")) == true
+  expect(p.contains("<|message_system|><|content_text|>Be brief.<|end_message|>")) == true
+  expect(p.ends_with("<|message_model|><|content_thinking|>read it<|end_message|><|message_model|><|content_text|>Looking.<|end_message|><|message_model|>Read<|content_invoke_tool_json|>{\"name\":\"Read\",\"args\":{\"file_path\":\"/x\"}}<|end_message|><|content_model_end_sampling|><|message_tool|>Read<|content_text|>forty two<|end_message|>")) == true
+}

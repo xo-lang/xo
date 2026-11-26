@@ -1128,11 +1128,21 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
               ]))
             }
           }
-          if calls.len() > 0 {
-            msgs.push(jobj([("role", jtext(role)), ("content", jtext(text)), ("tool_calls", json.Value.List(items: calls))]))
-          } else {
-            msgs.push(jobj([("role", jtext(role)), ("content", jtext(text))]))
+          // (its thinking goes back to a format that keeps it, Inkling's)
+          var thought: List[Str] = []
+          for b in blocks {
+            if str_field(b, "type") == "thinking" && str_field(b, "thinking") != "" {
+              thought.push(str_field(b, "thinking"))
+            }
           }
+          var fields = [("role", jtext(role)), ("content", jtext(text))]
+          if thought.len() > 0 {
+            fields.push(("reasoning_content", jtext(thought.join("\n"))))
+          }
+          if calls.len() > 0 {
+            fields.push(("tool_calls", json.Value.List(items: calls)))
+          }
+          msgs.push(jobj(fields))
         } else {
           var results = 0
           for b in blocks {
@@ -1172,51 +1182,8 @@ fn parse_ask(body: Bytes) -> Ask ! Str {
   Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > MAX_REPLY { MAX_REPLY } else { max_tokens }, stream: stream, pick: pick_of(v)})
 }
 
-// The prompt in the model's own chat format. Tools reach only a model
-// whose format has them (Gemma, Qwen3); plain ChatML is text only.
-fn build_prompt(m: Engine, msgs: List[json.Value], tools: List[json.Value]) -> Str {
-  if m.is_gemma() {
-    return gemma_prompt(msgs, tools, false)
-  }
-  if m.id() == "qwen3-coder" {
-    return qwen_coder_prompt(msgs, tools)
-  }
-  if m.id().starts_with("qwen3") {
-    return qwen_prompt(msgs, tools, m.id() == "qwen3-think")
-  }
-  var flat: List[Msg] = []
-  for it in msgs {
-    flat.push(Msg{role: str_field(it, "role"), content: text_blocks(it.get("content"), "\n")})
-  }
-  chat_prompt(flat, m.id())
-}
-
-fn read_reply(m: Engine, g: Gen) -> Reply {
-  if m.is_gemma() {
-    return parse_reply(g.text)
-  }
-  if m.id() == "qwen3-coder" {
-    return qwen_coder_reply(g.text)
-  }
-  if m.id().starts_with("qwen3") {
-    return qwen_reply(g.text)
-  }
-  Reply{text: g.text, calls: []}
-}
-
 fn anthropic_error(status: Int, msg: Str) -> http.Response {
   http.text(status, "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":${json.encode_str(msg)}}}").with_header("Content-Type", "application/json")
-}
-
-fn stop_reason(g: Gen, reply: Reply) -> Str {
-  if reply.calls.len() > 0 {
-    return "tool_use"
-  }
-  if g.finish == "length" { "max_tokens" } else { "end_turn" }
-}
-
-fn usage_json(g: Gen) -> Str {
-  "{\"input_tokens\":${g.prompt_tokens - g.cached_tokens},\"cache_read_input_tokens\":${g.cached_tokens},\"cache_creation_input_tokens\":0,\"output_tokens\":${g.tokens}}"
 }
 
 fn call_input(c: Call) -> Str {
@@ -1224,41 +1191,6 @@ fn call_input(c: Call) -> Str {
     json.Value.Object(_fields) => c.args.encode()
     _ => "{}"
   }
-}
-
-// The reply's content blocks as JSON: its text (when it has any, or
-// when there is nothing else), then one tool_use block a call.
-fn blocks_json(id: Str, reply: Reply) -> Str {
-  var parts: List[Str] = []
-  if reply.text != "" || reply.calls.len() == 0 {
-    parts.push("{\"type\":\"text\",\"text\":${json.encode_str(reply.text)}}")
-  }
-  for (i, c) in reply.calls.indexed() {
-    parts.push("{\"type\":\"tool_use\",\"id\":\"toolu_${id}_${i}\",\"name\":${json.encode_str(c.name)},\"input\":${call_input(c)}}")
-  }
-  "[" + parts.join(",") + "]"
-}
-
-// The same blocks as the stream's events. With streamed set, block 0
-// (the text) has gone out already but for its stop.
-fn send_blocks(w: http.BodyWriter, id: Str, reply: Reply, streamed: Bool) -> () ! IoErr {
-  var index = 0
-  if streamed {
-    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":0}", event: "content_block_stop"))?
-    index = 1
-  } else if reply.text != "" || reply.calls.len() == 0 {
-    sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}", event: "content_block_start"))?
-    sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${json.encode_str(reply.text)}}}", event: "content_block_delta"))?
-    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":0}", event: "content_block_stop"))?
-    index = 1
-  }
-  for (i, c) in reply.calls.indexed() {
-    let n = index + i
-    sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":${n},\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_${id}_${i}\",\"name\":${json.encode_str(c.name)},\"input\":{}}}", event: "content_block_start"))?
-    sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":${n},\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${json.encode_str(call_input(c))}}}", event: "content_block_delta"))?
-    sse.send(w, sse.encode("{\"type\":\"content_block_stop\",\"index\":${n}}", event: "content_block_stop"))?
-  }
-  Ok(())
 }
 
 fn report(os: Os, g: Gen) {
@@ -1290,6 +1222,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     }
   }
   let sh = Shared{guess: os.env.get("XO_CHAT_NO_GUESS").is_none(), times: os.env.get("XO_CHAT_TIMES").is_some(), piece: if piece > 0 { piece } else { 256 }, fs: os.fs, kvdir: kvdir, gate: gate, q: Mutex.new(Queue{pending: [], active: 0, batches: 0, steps: 0, waiting: 0}), work: Chan.new(4096), gpu: Mutex.new(0)}
+  let be = EngineBackend{m: m, tk: tk, sh: sh, clock: os.clock}
   var r = http.router()
   r.handle("GET /v1/models", fn(_req) {
     http.json(200, ModelList{object: "list", data: [ModelInfo{id: mid, object: "model", owned_by: "xo"}]})
@@ -1304,7 +1237,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     for msg in body.messages {
       chat.push(jobj([("role", jtext(msg.role)), ("content", jtext(msg.content))]))
     }
-    let prompt = build_prompt(m, chat, [])
+    let prompt = format_prompt(be.format(), chat, [])
     let pick = match json.parse_value(req.body.to_str_lossy()) {
       Ok(v) => pick_of(v)
       Err(_) => Pick{temp: 0.0, top_p: 1.0, seed: 0}
@@ -1343,7 +1276,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
       Ok(a) => a
       Err(e) => return anthropic_error(400, e)
     }
-    let n = tk.encode(build_prompt(m, ask.msgs, ask.tools)).len()
+    let n = be.count(ask_prompt(be, ask))
     os.stdio.eprintln("count_tokens: ${n}")
     http.text(200, "{\"input_tokens\":${n}}").with_header("Content-Type", "application/json")
   })
@@ -1352,41 +1285,27 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
       Ok(a) => a
       Err(e) => return anthropic_error(400, e)
     }
-    let prompt = build_prompt(m, ask.msgs, ask.tools)
     if os.env.get("XO_CHAT_DUMP").is_some() {
       // a debugging aid: each Anthropic request's rendered prompt
-      os.stdio.eprintln("PROMPT<<${prompt}>>PROMPT")
+      os.stdio.eprintln("PROMPT<<${ask_prompt(be, ask)}>>PROMPT")
     }
     let id = "${os.clock.now().unix_millis()}"
     os.stdio.eprintln("messages: model ${ask.model}, ${ask.msgs.len()} messages, ${ask.tools.len()} tools, ${req.body.len()} body bytes, stream ${ask.stream}, max_tokens ${ask.max_tokens}")
-    let model = json.encode_str(ask.model)
     if ask.stream {
-      // Text goes out as it is made; a tool call is sent once whole,
-      // since it has to be parsed before its block can start.
       return http.stream(200, fn(w) -> () ! IoErr {
         w.set_header("Content-Type", "text/event-stream")
         w.set_header("Cache-Control", "no-cache")
-        sse.send(w, sse.encode("{\"type\":\"message_start\",\"message\":{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}", event: "message_start"))?
-        let g = generate(m, tk, sh, os.clock, prompt, ask.max_tokens, ask.pick, fn(piece, first) {
-          if first && sse.send(w, sse.encode("{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}", event: "content_block_start")).is_err() {
-            return false
-          }
-          sse.send(w, sse.encode("{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${json.encode_str(piece)}}}", event: "content_block_delta")).is_ok()
-        })
+        let g = answer_stream(be, ask, id, fn(e) { sse.send(w, e).is_ok() })
         report(os, g)
-        let reply = read_reply(m, g)
-        send_blocks(w, id, reply, g.emitted)?
-        sse.send(w, sse.encode("{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"${stop_reason(g, reply)}\",\"stop_sequence\":null},\"usage\":${usage_json(g)}}", event: "message_delta"))?
-        sse.send(w, sse.encode("{\"type\":\"message_stop\"}", event: "message_stop"))
+        Ok(())
       })
     }
-    let g = generate(m, tk, sh, os.clock, prompt, ask.max_tokens, ask.pick, fn(_piece, _first) { true })
+    let (g, body) = answer(be, ask, id)
     report(os, g)
     if g.err != "" {
       return anthropic_error(500, g.err)
     }
-    let reply = read_reply(m, g)
-    http.text(200, "{\"id\":\"msg_${id}\",\"type\":\"message\",\"role\":\"assistant\",\"model\":${model},\"content\":${blocks_json(id, reply)},\"stop_reason\":\"${stop_reason(g, reply)}\",\"stop_sequence\":null,\"usage\":${usage_json(g)}}").with_header("Content-Type", "application/json")
+    http.text(200, body).with_header("Content-Type", "application/json")
   })
   r.handle("GET /stats", fn(_req) {
     let bq = sh.q.with(fn(var s) {
