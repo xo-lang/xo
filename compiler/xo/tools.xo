@@ -47,6 +47,12 @@ fn dev_null() -> Str {
 /// absolute, else ~/.cache, on Linux; %LocalAppData% on Windows (with /
 /// separators). "" when there is no home.
 fn user_cache_dir(os: Os, goos: Str) -> Str {
+  // (XO_CACHE_HOME, decision 0772: the directory that stands where the
+  // user cache directory stands, for every cache of xo)
+  let own = hostpath.cache_home(os.env.get("XO_CACHE_HOME") ?? "")
+  if !own.is_empty() {
+    return own
+  }
   if goos == "windows" {
     return (os.env.get("LocalAppData") ?? "").replace("\\", "/")
   }

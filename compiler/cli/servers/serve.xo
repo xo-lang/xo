@@ -41,6 +41,10 @@ fn serve_flags() -> List[Flag] {
 
 /// os.UserCacheDir.
 pub fn user_cache_dir(os: Os) -> Str ! Str uses (env, proc) {
+  let own = hostpath.cache_home(os.env.get("XO_CACHE_HOME") ?? "")
+  if !own.is_empty() {
+    return Ok(own)
+  }
   let home = os.env.get("HOME") ?? ""
   if host_target(os).starts_with("darwin/") {
     if home.is_empty() {

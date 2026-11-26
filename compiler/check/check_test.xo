@@ -1088,3 +1088,12 @@ test "`use go` is an error that names what to do instead (XO1108)" {
   // the note names what to do instead
   expect(ds[0].notes.any(fn(n) { n.message.contains("port the package to Xo") && n.message.contains("`use c`") })) == true
 }
+
+test "cache_base: XO_CACHE_HOME's absolute directory before XDG_CACHE_HOME, else that" {
+  expect(cache_base("/x/caches", "/home/u/.cache")) == "/x/caches"
+  expect(cache_base("/x/caches", "")) == "/x/caches"
+  expect(cache_base("C:\\caches", "")) == "C:\\caches"
+  expect(cache_base("", "/home/u/.cache")) == "/home/u/.cache"
+  expect(cache_base("caches", "/home/u/.cache")) == "/home/u/.cache"
+  expect(cache_base("", "")) == ""
+}

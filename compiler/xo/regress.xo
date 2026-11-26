@@ -140,7 +140,7 @@ fn checks_with(os: Os, dir: Str, src: Str, std_dir: Str) -> Str {
     }
   }
   var c = check.new_checker(os.fs, std_dir)
-  c.set_mod_env(tmp, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? "", os.env.get("XO_OFFLINE") ?? "", os.env.get("XO_WORK") ?? "")
+  c.set_mod_env(tmp, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? ""), os.env.get("XO_OFFLINE") ?? "", os.env.get("XO_WORK") ?? "")
   var out = ""
   match c.check_dirs([m]) {
     Ok(_) => {

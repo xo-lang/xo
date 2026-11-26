@@ -30,6 +30,11 @@ on macOS (`XDG_CACHE_HOME` is not read there), `$XDG_CACHE_HOME` or
 
 ## Fix
 
+Since decision 0772 (2026-11-26) one variable moves all of xo's caches: `XO_CACHE_HOME=SANDBOX/.cache` puts
+them below `SANDBOX/.cache/xo`. That is the fix when only xo's own writes are in the way (a private or cold
+run, an old xo in a bisect). A sandbox that denies writes outside itself usually needs the next paragraph as
+well, since the C compiler, the linker and other tools xo starts have caches of their own under `HOME`.
+
 Give the sandboxed xo a home inside the sandbox: `HOME=SANDBOX/.home`
 (and `XDG_CACHE_HOME=SANDBOX/.home/cache` for Linux), with `TMPDIR`
 inside it too. Every default root then falls inside the sandbox, and a

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/xo-lang/xo/internal/testtmp"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // Caches the test binaries keep across runs (bench/results/short-tests-2026-10-14.md):
@@ -44,7 +46,7 @@ func EnableTestCCache() {
 	if _, ok := os.LookupEnv(ccCacheEnv); ok {
 		return
 	}
-	c, err := os.UserCacheDir()
+	c, err := cachehome.UserCacheDir()
 	if err != nil {
 		return
 	}
@@ -300,7 +302,7 @@ func TestGobindDir() (string, error) {
 		return "", err
 	}
 	fmt.Fprintf(h, "\ngobind v1\n%s/%s\n%s", runtime.GOOS, runtime.GOARCH, gover)
-	base, err := os.UserCacheDir()
+	base, err := cachehome.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
@@ -325,7 +327,7 @@ func TestGobindDir() (string, error) {
 // whole files. Callers keep their outputs elsewhere (t.TempDir()).
 // Entries unused for XO_CACHE_MAX_AGE are removed (testCacheAge).
 func TestProgramDir(kind string, files map[string]string) (string, error) {
-	base, err := os.UserCacheDir()
+	base, err := cachehome.UserCacheDir()
 	if err != nil {
 		return "", err
 	}

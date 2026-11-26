@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // Lifeline makes cmd, which the caller starts, a child that cannot
@@ -104,7 +106,7 @@ func lifelineBinary() (string, error) {
 			return
 		}
 		sum := sha256.Sum256(append(text, runtime.Version()...))
-		cache, err := os.UserCacheDir()
+		cache, err := cachehome.UserCacheDir()
 		if err != nil {
 			cache = os.TempDir()
 		}

@@ -93,3 +93,17 @@ test "temp_dir reads TMPDIR, TEMP, TMP, then the OS's own" {
   os.env.set("TMPDIR", "C:\\")
   expect(temp_dir_w(os.env, true)) == "C:/"
 }
+
+test "cache_home: an absolute directory, in / form with no slash at its end; anything else is not used" {
+  expect(cache_home("/var/xo cache")) == "/var/xo cache"
+  expect(cache_home("/var/cache///")) == "/var/cache"
+  expect(cache_home("/")) == "/"
+  expect(cache_home("C:\\Users\\x\\cache\\")) == "C:/Users/x/cache"
+  expect(cache_home("c:/x")) == "c:/x"
+  expect(cache_home("C:/")) == "C:/"
+  expect(cache_home("")) == ""
+  expect(cache_home("cache")) == ""
+  expect(cache_home("./cache")) == ""
+  expect(cache_home("C:cache")) == ""
+  expect(cache_home("~/cache")) == ""
+}

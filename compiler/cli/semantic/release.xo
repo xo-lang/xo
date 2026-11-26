@@ -516,7 +516,7 @@ pub fn publish(os: Os, dir: Str, version: Str, only_check: Bool) -> PublishResul
   }
   let mod_file = "${root}/xo.mod"
   var c = check.new_checker(os.fs, std_dir_of(os))
-  c.set_mod_env(wd, "", os.env.get("HOME") ?? "", "", "", "off")
+  c.set_mod_env(wd, "", os.env.get("HOME") ?? "", check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", ""), "", "off")
   let (mf0, probs) = c.mod_file(root)
   for p in probs {
     r.fail(p.code, p.file, p.line, p.msg, p.notes)

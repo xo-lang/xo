@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // MinGo is the oldest Go release that builds generated programs and
@@ -46,7 +48,7 @@ func CacheDir() string {
 	if d := os.Getenv("XO_GOCACHE"); d != "" {
 		return d
 	}
-	base, err := os.UserCacheDir()
+	base, err := cachehome.UserCacheDir()
 	if err != nil {
 		base = os.TempDir()
 	}

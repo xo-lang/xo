@@ -65,7 +65,7 @@ fn dump_body(os: Os, args: List[Str]) ! {
   }
   let modcache = os.env.get("XO_MODCACHE") ?? ""
   let home = os.env.get("HOME") ?? ""
-  let xdg = os.env.get("XDG_CACHE_HOME") ?? ""
+  let xdg = check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? "")
   let offline = os.env.get("XO_OFFLINE") ?? ""
   let work = os.env.get("XO_WORK") ?? ""
   let cbind = os.env.get("XO_CBIND_DIR") ?? ""

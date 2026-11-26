@@ -161,7 +161,7 @@ fn (var c: ModCtx) publish_verify(var r: semantic.PublishResult, dir: Str) uses 
     }
   }
   var chk = check.new_checker(c.os.fs, c.std_dir())
-  chk.set_mod_env(c.wd, c.getenv("XO_MODCACHE"), c.getenv("HOME"), c.getenv("XDG_CACHE_HOME"), c.getenv("XO_OFFLINE"), "off")
+  chk.set_mod_env(c.wd, c.getenv("XO_MODCACHE"), c.getenv("HOME"), check.cache_base(c.getenv("XO_CACHE_HOME"), c.getenv("XDG_CACHE_HOME")), c.getenv("XO_OFFLINE"), "off")
   chk.cbind_dir = c.getenv("XO_CBIND_DIR")
   chk.go_target = check.go_target(c.getenv("GOOS"), c.getenv("GOARCH"))
   // the whole module being published, within the walk's bound (0345)

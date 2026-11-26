@@ -546,7 +546,7 @@ fn dirs_of(overlay: Map[Str, Bytes]) -> List[Str] {
 fn new_lsp_checker(os: Os, std_dir: Str, wd: Str, overlay: Map[Str, Bytes], native: Bool) -> check.Checker uses (fs, env) {
   var c = check.new_checker(os.fs, std_dir)
   c.overlay = overlay
-  c.set_mod_env(wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? "", os.env.get("XO_OFFLINE") ?? "", os.env.get("XO_WORK") ?? "")
+  c.set_mod_env(wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? ""), os.env.get("XO_OFFLINE") ?? "", os.env.get("XO_WORK") ?? "")
   // the binding caches where `xo check` and `xo bind` read and write
   // them: without these, a program bound under $XO_CBIND_DIR (as the
   // repository's tests set it, internal/xotool) checked here stopped on

@@ -15,6 +15,8 @@ import (
 	"sync"
 
 	"github.com/xo-lang/xo/internal/testtmp"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // The backends of `xo build --backend=` and the modes of Build.
@@ -365,7 +367,7 @@ func EnableTestBinCache() {
 	if _, ok := os.LookupEnv("XO_BIN_CACHE"); ok {
 		return
 	}
-	if c, err := os.UserCacheDir(); err == nil {
+	if c, err := cachehome.UserCacheDir(); err == nil {
 		os.Setenv("XO_BIN_CACHE", filepath.Join(c, "xo", "testbin"))
 	}
 }

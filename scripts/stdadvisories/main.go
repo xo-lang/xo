@@ -38,6 +38,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 const base = "https://vuln.go.dev"
@@ -82,7 +84,7 @@ func main() {
 	flag.Parse()
 	src := source{dir: *db}
 	if *db == "" {
-		c, err := os.UserCacheDir()
+		c, err := cachehome.UserCacheDir()
 		if err != nil {
 			fail(err)
 		}

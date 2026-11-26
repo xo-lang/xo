@@ -66,6 +66,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // SeedCommit is the root of the seed chain (decision 0216): the commit
@@ -307,7 +309,7 @@ func init() {
 	// The files are named by their content, so the processes share it. A
 	// test that sets XO_CBIND_DIR, even to "", keeps its own.
 	if _, ok := os.LookupEnv("XO_CBIND_DIR"); !ok {
-		if c, err := os.UserCacheDir(); err == nil {
+		if c, err := cachehome.UserCacheDir(); err == nil {
 			os.Setenv("XO_CBIND_DIR", filepath.Join(c, "xo", "test-cbind"))
 		}
 	}
@@ -449,7 +451,7 @@ func cacheBase() (string, error) {
 	if d := os.Getenv("XO_CHECKOUT_CACHE"); d != "" {
 		return d, nil
 	}
-	c, err := os.UserCacheDir()
+	c, err := cachehome.UserCacheDir()
 	if err != nil {
 		return "", err
 	}

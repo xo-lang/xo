@@ -4572,6 +4572,17 @@ run it again, and the next builds are cold. internal/repotest
 TestCacheTable fails when the source names a new directory under
 `<user cache>/xo` that the table lacks. Last verified: 2026-10-22.
 
+`XO_CACHE_HOME=DIR` (decision 0772, task #1014) moves them all at once: when it names an absolute directory,
+DIR stands where `<user cache>` stands, so the caches below are `DIR/xo/build`, `DIR/xo/backend`, `DIR/xo/mod`
+and so on, the module cache and `xo serve`'s socket included. A variable of one cache (`XO_BUILD_DIR`,
+`XO_BACKEND_CACHE_DIR`, `XO_BIN_CACHE`, `XO_GOCACHE`, `XO_MODCACHE`, `XO_CBIND_DIR`) still wins for that
+cache; an empty or relative value is not used; unset, nothing changes. It is read where `<user cache>` is
+worked out (compiler/hostpath `user_cache_dir` and its three siblings, `check.cache_base` for the module
+cache; `internal/cachehome` on the Go side), so `xo clean -cache` and the pruning act on the root in effect.
+Use it for a sandbox, an old xo in a bisect, or a run that must start cold; a sandbox that must also keep the
+C compiler's and linker's files inside still sets `HOME` (gotchas/sandbox-xo-writes-under-user-cache.md).
+cmd/xo TestCacheHome. Last verified: 2026-11-26.
+
 | Cache | Entry | When | Age | Cap |
 |---|---|---|---|---|
 | `<user cache>/xo/build` (not a `$XO_BUILD_DIR`) | each `<hash>` directory; its `.s` files on their own | build_dir, at most hourly | `XO_CACHE_MAX_AGE`; a directory used within 30 minutes stays (not two hours: about 50 builds an hour held 31.7 GB under a 20 GB cap, 2026-10-21); its `.s` files go after 10 minutes unused whatever the directory's age (no build reads them after its link; they were 28 GB of 40); every file but those under a `bin/` goes after 2 hours unused (the part objects and split modules of 837 directories were 12 GB with nothing removed, 2026-10-24; the program in `bin/` is the user's and stays for the 24 hours / the cap) | `XO_BUILD_DIR_MAX` bytes (default 6 GiB, was 20), else `XO_CACHE_MAX_GB` |

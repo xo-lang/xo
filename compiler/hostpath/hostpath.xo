@@ -223,10 +223,37 @@ pub fn temp_dir_w(env: Env, win: Bool) -> Str uses env {
 
 pub fn temp_dir(env: Env) -> Str uses env { temp_dir_w(env, windows()) }
 
-/// os.UserCacheDir in `/` form, "" when there is none: %LocalAppData% on
+/// $XO_CACHE_HOME as the directory xo's caches go under (decision 0772):
+/// v in `/` form with no slash at its end when it is an absolute path
+/// (`/x`, or a drive path `C:/x`, `C:\x`), "" otherwise (unset, empty or
+/// relative: the user cache directory then stands). xo's caches are the
+/// directories below `<it>/xo`, as below the user cache directory.
+pub fn cache_home(v: Str) -> Str {
+  if v.is_empty() {
+    return ""
+  }
+  let s = v.replace("\\", "/")
+  let b = s.bytes()
+  let drive = b.len() >= 3 && b[1] == ':' && b[2] == '/' && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z'))
+  if !s.starts_with("/") && !drive {
+    return ""
+  }
+  var d = s
+  while d.len() > 1 && d.ends_with("/") && !(drive && d.len() == 3) {
+    d = d[0..d.len() - 1]
+  }
+  d
+}
+
+/// os.UserCacheDir in `/` form, "" when there is none: $XO_CACHE_HOME
+/// when it is absolute (cache_home), else %LocalAppData% on
 /// Windows, $HOME/Library/Caches on macOS, else $XDG_CACHE_HOME when it
 /// is absolute, else $HOME/.cache.
 pub fn user_cache_dir(env: Env) -> Str uses env {
+  let own = cache_home(env.get("XO_CACHE_HOME") ?? "")
+  if !own.is_empty() {
+    return own
+  }
   if windows() {
     let la = env.get("LocalAppData") ?? ""
     return if la.is_empty() { "" } else { trim_slash_w(slash_w(la, true), true) }

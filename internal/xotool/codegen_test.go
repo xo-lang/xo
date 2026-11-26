@@ -95,6 +95,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_HOST_CORES":           {"none", ""},    // the cores probed once a process (split.xo host_counts): job counts only, as XO_EMIT_JOBS
 	"XO_BACKEND_CACHE":        {"none", ""},
 	"XO_BACKEND_CACHE_DIR":    {"none", ""},
+	"XO_CACHE_HOME":           {"none", ""}, // where every cache of xo goes (decision 0772): the directory that stands for the user cache directory; the files written are the same
 	"XO_BIN_CACHE":            {"none", ""},
 	"XO_CHAIN_KEYS":           {"none", ""}, // the cleanup cache (decision 0382); every build writes the same binary
 	"XO_CHK_CACHE":            {"none", ""},

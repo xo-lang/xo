@@ -4,6 +4,19 @@
 
 use github.com/xo-lang/xo/compiler/parser
 
+/// What set_mod_env is given as its XDG cache directory: $XO_CACHE_HOME
+/// (own) when it names an absolute directory (decision 0772: it stands
+/// where the user cache directory stands, the module cache below it at
+/// xo/mod), else $XDG_CACHE_HOME (xdg) as before.
+pub fn cache_base(own: Str, xdg: Str) -> Str {
+  let b = own.bytes()
+  let drive = b.len() >= 3 && b[1] == ':' && (b[2] == '/' || b[2] == '\\')
+  if own.starts_with("/") || drive {
+    return own
+  }
+  xdg
+}
+
 /// The environment module loading reads: the absolute working directory,
 /// XO_MODCACHE (else the user cache directory under HOME), XO_OFFLINE,
 /// and XO_WORK.

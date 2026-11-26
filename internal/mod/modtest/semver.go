@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/xo-lang/xo/internal/cachehome"
 )
 
 // The module cache layout and version order the tests need (copied from
@@ -85,7 +87,7 @@ func CacheDir() string {
 		}
 		return d
 	}
-	if d, err := os.UserCacheDir(); err == nil {
+	if d, err := cachehome.UserCacheDir(); err == nil {
 		return filepath.Join(d, "xo", "mod")
 	}
 	return filepath.Join(os.TempDir(), "xo-mod")

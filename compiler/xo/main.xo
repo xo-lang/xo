@@ -1076,7 +1076,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   } else if o.workspace == "on" {
     work = ""
   }
-  c.set_mod_env(o.wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? "", offline, work)
+  c.set_mod_env(o.wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? ""), offline, work)
   c.cbind_dir = os.env.get("XO_CBIND_DIR") ?? ""
   c.go_target = check.go_target(os.env.get("GOOS") ?? "", os.env.get("GOARCH") ?? "")
   c.walk = o.walk
