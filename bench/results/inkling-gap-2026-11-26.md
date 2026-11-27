@@ -10,33 +10,35 @@ Every competitor figure and every Xo figure marked "window", "void" or "first lo
 Xo figures of the last change are from the pairs below, until a reserved window measures them. The Xo engine runs its own build of the model (oQ4e); llama.cpp runs Q4_K_M and MLX a 4-bit build, so the
 three do not share weights. Tokens a second throughout; "gap" is the newest Xo figure over the best competitor.
 
-## State at main 0cea989599, the 15:25 window of 2026-11-27: the read by mlx-lm's own methods (decision 0773)
+## State at main 931229c823, the 16:02 window of 2026-11-27: the read within 3% of mlx-lm's (decision 0773)
 
-| row | Xo, 0cea989599 | best competitor | gap | Xo at b745ddc9ce (13:36: the flag alone) |
+| row | Xo, 931229c823 | best competitor | gap | Xo at b745ddc9ce (13:36: the flag alone) |
 |---|---|---|---|---|
-| short prompt, generation | 65.9 | 46.2 llama.cpp; 42.1 MLX | 1.43 | 65.6 |
-| 2,782 tokens, read | void (2,810 on five void rows) | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | void (0.84) | 2,137 |
-| 2,782 tokens, generation | void (62.7 on five void rows) | 45.5 llama.cpp; 44.8 MLX | void (1.38) | 61.7 |
-| 16,468 tokens, read | 2,784 | 3,233 MLX | 0.86 | 1,911 |
-| 16,468 tokens, generation | 58.6 | 43.6 llama.cpp; 43.6 MLX | 1.34 | 57.3 |
-| 32,908 tokens, read | 2,495 | 2,909 MLX | 0.86 | 1,638 |
-| 32,908 tokens, generation | 54.4 | 42.6 MLX; 42.1 llama.cpp | 1.28 | 53.4 |
-| 65,788 tokens, read | 2,026 | 2,288 MLX (2,312 at 02:39, void) | 0.89 | 1,278 |
-| 65,788 tokens, generation | 47.1 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.16 | 46.4 |
-| 131,548 tokens, read | 1,460 | 1,613 MLX (1,607 at 04:19) | 0.90 | 842 |
-| 131,548 tokens, generation | 37.5 | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.05 | 37.2 |
+| short prompt, generation | 65.6 | 46.2 llama.cpp; 42.1 MLX | 1.42 | 65.6 |
+| 2,782 tokens, read | 3,254 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.97 | 2,137 |
+| 2,782 tokens, generation | 62.5 | 45.5 llama.cpp; 44.8 MLX | 1.37 | 61.7 |
+| 16,468 tokens, read | 3,223 | 3,233 MLX | 1.00 | 1,911 |
+| 16,468 tokens, generation | 58.2 | 43.6 llama.cpp; 43.6 MLX | 1.34 | 57.3 |
+| 32,908 tokens, read | 2,842 | 2,909 MLX | 0.98 | 1,638 |
+| 32,908 tokens, generation | 54.1 | 42.6 MLX; 42.1 llama.cpp | 1.27 | 53.4 |
+| 65,788 tokens, read | 2,247 | 2,288 MLX (2,312 at 02:39, void) | 0.98 | 1,278 |
+| 65,788 tokens, generation | 47.0 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.15 | 46.4 |
+| 131,548 tokens, read | 1,572 | 1,613 MLX (1,607 at 04:19) | 0.97 | 842 |
+| 131,548 tokens, generation | 37.4 | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.04 | 37.2 |
 
-Every figure without "void" is a row without a void mark in a reserved window (the lower of two where two are
-clean); the competitors' rows are as before. Ahead on every generation row; behind on every read row, now by
-1.11 to 1.17 times where the 13:36 window was 1.6 to 1.9. The 2,782-token rows were void five times for one sample
-each of 8 (the guard's short-run floor follows from it; smallmodel-2026-11-26.md, the 15:25 window).
+Every figure is a row without a void mark in a reserved window (the lower of the clean rows of a length); the
+competitors' rows are as before. Ahead on every generation row, by 4 to 42%; on the read rows at 0.97 to 1.00
+of mlx-lm, where the 13:36 window was at 0.52 to 0.64. The owner's order of the afternoon (xw #504: match
+mlx-lm first, beat it later) is met within 3% on every read row.
 
 What changed in this state (the owner's direction, xw #504 to #506: replicate mlx-lm's read by its methods):
-bfloat operands in a batch's expert, dense and gate products and a read batch of 2,048 positions (2ff6bddaae),
-and a batch's attention as mlx-lm's one-pass kernel (Lang 1's port, 40b1b2706f; default from 0cea989599).
-`XO_INK_MM=1 XO_INK_XMM=1` still gives exact float32 with the chain of kernels. What the default costs in the
-answers is in [inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md) (on a 20,256-token text
-perplexity 9.6866 to 9.6076, the same most likely token at 245 of 256 positions).
+bfloat operands in a batch's expert, dense and gate products and a read batch of 2,048 positions (2ff6bddaae);
+a batch's attention as mlx-lm's one-pass kernel (Lang 1's port, 40b1b2706f; default from 0cea989599: the
+15:25 window, 0.86 to 0.91 of mlx-lm); and the relative terms, the router's logits and the gate's hidden
+numbers as matmul2d products (Lang 1, 931229c823). `XO_INK_MM=1 XO_INK_XMM=1` still gives exact float32 with
+the chain of kernels. What the default costs in the answers is in
+[inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md) (on a 20,256-token text perplexity 9.6866
+to 9.6536, the same most likely token at 246 of 256 positions; first-look checks of 931229c823's build).
 
 Why exact float32 could not close the read's gap:
 [inkling-read-ceiling-2026-11-27.md](inkling-read-ceiling-2026-11-27.md) (matmul2d tops out at 10 to 12e12

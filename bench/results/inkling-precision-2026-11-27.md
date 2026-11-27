@@ -324,6 +324,27 @@ The kernel's GPU time on the model at 16,468 tokens is 1.41 s (`XO_INK_KPROF=2`,
 attention there 1.47 s, mmb/mlxparts.py), and the 65,788-token read was 39,995 ms profiled where 51,445.
 metal's suite (112) and chat's (40) pass; the kernel's own tests and planted bugs are Lang 1's (40b1b2706f).
 
+## Three small kernels as matmul2d products in the default (Lang 1, 931229c823; the checks 15:51 to 15:59)
+
+The attention's relative terms (`ikattrbm`), the router's logits (`ikmmx` and `iksig`) and the gate's hidden
+numbers (`ikmmn` and `ikctlom`) each as one matmul2d product, mlx-lm's way; `XO_INK_FUSE` 449446117327 in the
+default precision, the exact opt-in unchanged. The changed-default checks on the build of that tree before
+its rebase (ink1045w), guarded first looks, against main 0cea989599:
+
+| check | result |
+|---|---|
+| the exact opt-in against main's exact opt-in, 24 tokens and their logits after 5,113 and after 16,468 tokens | equal in every byte, both |
+| read of 5,113 tokens: exact, the default before, the default now | 3,346, 1,709 and 1,460 ms |
+| read of 16,468 tokens, the same three | 11,509, 5,893 and 5,083 ms |
+| peak footprint at 16,468 tokens, the default before and now | 19,121 and 19,139 MB |
+| tokens generated after the read, default against exact | 24 of 24 the same after 5,113 tokens and after 16,468 |
+| the 20,256-token text, default against exact | perplexity 9.6866 to 9.6536; mean KL 3.23e-03, largest 2.4e-02; same most likely token at 246 of 256 |
+| read of that text's 20,000 tokens, exact and default | 14,175 and 6,298 ms |
+| the batched read against a token at a time (ink_batch_check.sh, 5,113 tokens) | the same tokens, in the exact opt-in and in the default |
+
+By kernel at 16,468 tokens (`XO_INK_KPROF=2`, m13.out and m14.out): the relative terms 346 to 46 ms, the
+router 290 to 39 ms, the gate's sums 376 to 102 ms.
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
@@ -334,6 +355,8 @@ metal's suite (112) and chat's (40) pass; the kernel's own tests and planted bug
 - The answers under `XO_INK_KVH` on a task set.
 
 ## Source
+
+The fourth default's checks: `~/xo-ai/ink1001/pd4.out` (`pd4.sh ink1045wmg d3bmg`).
 
 The third default's checks: `~/xo-ai/ink1001/pd3.out` (`pd3.sh d3amg d2bmg`); the kernel's rows `m12.out`.
 
