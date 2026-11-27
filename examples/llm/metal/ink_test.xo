@@ -1213,7 +1213,7 @@ fn inkt_att_mm(slide: Int) -> (Float, Int) {
   let _q = kadd(ks[4], [qm, kb, sc2], (kt64 / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(nh)])
   run_plain(ks[8], [sc2, rb, relb], nh * 64 * extent, [u(s2), u(pos), u(slide), u(window), u(nh), u(nb), u(j0), u(d), u(dr), u(extent), u(0)])
   run(ks[5], [sc2, pb], nh * 64, [u(s2), u(0), u(pos), u(slide), u(window), u(pw), u(nh), u(nb), u(j0), u(kt64), u(d), u(dr), u(extent), u(0)])
-  let _v = kadd(ks[6], [sc2, vb, vm], (d / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(kt64), u(nh)])
+  let _v = kadd(ks[6], [sc2, vb, vm], (d / 16) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(kt64), u(nh)])
   run_plain(ks[7], [vm, pb, o2], n, [u(d), u(nh), u(0), u(pw), u(nh)])
   if mg.xg_commit() < 0 {
     return (9.0, 0)

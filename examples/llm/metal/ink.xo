@@ -887,7 +887,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let _q = kadd(m.k_attqm, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
         run_plain(m.k_attrl2, [m.att, m.rc, ly.rel], m.heads * 64 * m.extent, [u(s2), u(p0), u(slide), u(m.window), u(m.heads), u(sn), u(j0), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         run(m.k_attsm2, [m.att, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
-        let _v = kadd(m.k_attvm, [m.att, vs.vc, m.vm], (hd / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
+        let _v = kadd(m.k_attvm, [m.att, vs.vc, m.vm], (hd / 16) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
         run_plain(m.k_attgo, [m.vm, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr)])
         sb0 = sb0 + sn
         continue

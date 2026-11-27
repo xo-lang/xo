@@ -396,6 +396,15 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   steps, and 100 generated tokens, at 5,113 and 16,468 tokens). The read: 4,882 to 4,720 ms at 5,113 tokens
   and 17,291 to 16,768 ms at 16,468 (first looks, single runs). Test: ink_test.xo, the lists against a count
   on the CPU at 500, 512, 8 and 1 positions.
+- The batched read's attention values in narrower tiles (task #1020, `ikattvm`): the product of a part's
+  probabilities and the cached values ran in tiles of 32 rows by 64 of the 128 outputs, 96 threadgroups a
+  part, each walking every key: 2.5 times the product's floor where the scores' product (816 threadgroups) is
+  at 1.3. In tiles of 16 outputs it runs 384 threadgroups, copies the same values in all and adds the same
+  products a value in the same order, so the output is the same bits (the last prompt position's stream at
+  all 48 layer steps and 100 generated tokens, at 5,113 and 16,468 tokens). The read: 4,721 to 4,578 ms at
+  5,113 tokens and 16,774 to 16,203 ms at 16,468 (first looks, single runs); the kernel's own time in a
+  16,468-token read 1.67 s to 1.16 s. Tiles of 8 outputs gave the gain back. Test: ink_test.xo's batch
+  attention against the kernels a key (it fails with the copy's offset off by one).
 - How far a result depends on the order of its sums (task #1021): at about 5,000 tokens of context the last
   prompt position's stream after the 48 layer steps differs by 1.5% to 2% of its norm between forms that
   differ only in the last bits of a sum (the experts by expert, in slots, or a position; the dense rows by row
