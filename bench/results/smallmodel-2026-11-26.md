@@ -166,6 +166,33 @@ level at 2,782 tokens (43.9 against 45.0 and 44.5), and falls with the context: 
 that fall; its rows are in [inkling-gap-2026-11-26.md](inkling-gap-2026-11-26.md) when a window has measured
 them.
 
+### The 23:20 window: the Xo engine with task #1012's generation at long context (2026-11-26, 23:20 to 23:42:17)
+
+A reserved window (the lead's, schedules paused), the Xo engine only: main 6cb77b3b95 (one position's
+attention through matmul2d, the relative term a kernel of its own, a long row's softmax by chunk), and beside
+it at 5,113 and 16,468 tokens the engine before it (2c24372091), alternating. Every row a fresh process through
+main's guard.sh, 300 tokens generated. The 300 tokens equal 2c24372091's at every length.
+
+| engine | context, tokens | prompt read | generation, tokens a second | footprint |
+|---|---|---|---|---|
+| 6cb77b3b95, two rows | 27 (short) | | 51.5 / 51.4 | 17,515 MB |
+| 6cb77b3b95, three rounds | 2,782 | 2,651 / 2,642 / 2,645 ms: 1,049 to 1,053 tokens a second | 46.5 / 46.5 / 46.5 | 17,519 MB |
+| 6cb77b3b95 | 5,113 | 4,870 / 4,872 ms | 45.0 / 44.9 | 19,664 MB |
+| 2c24372091 | 5,113 | 5,192 / 5,186 ms | 41.5 / 41.6 | 19,661 MB |
+| 6cb77b3b95 | 16,468 | 17,235 / 17,260 ms: 955 | 41.8 / 41.7 | 19,664 MB |
+| 2c24372091 | 16,468 | 18,339 (void: others at 311%) / 18,351 ms | 33.1 (void) / 33.1 | 19,663 MB |
+| 6cb77b3b95 | 32,908 | 39,195 (void: 228%) / 39,214 ms: 839 | 39.6 (void) / 39.5 | 19,665 MB |
+| 6cb77b3b95 | 65,788 | 93,873 (void: 248%) / 93,863 ms: 701 | 36.1 (void) / 36.1 | 21,992 MB |
+| 6cb77b3b95 | 131,548 | 265,909 (void: 290%) / 265,774 (void: 295%) ms: 495 | 30.2 (void) / 30.2 (void) | 26,716 MB |
+
+At 131,548 tokens the Xo engine still has no row without a mark: four rows of two engines over two windows were
+all void for other processes' CPU (corespotlightd each time); a row there takes five minutes. The two of this
+window agree to 0.06%.
+
+Generation no longer falls away with the context: 46.5 at 2,782 tokens (llama.cpp 45.0, mlx-lm 44.5: ahead),
+41.8 at 16,468 (33.1 before; llama.cpp 43.3), 39.5 at 32,908 (24.8; mlx-lm 42.6), 36.1 at 65,788 (15.8; mlx-lm
+40.7), 30.2 at 131,548 (8.9; mlx-lm 35.5). The read is 3% to 6% faster than 2c24372091's.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
