@@ -18,14 +18,25 @@ const K_INK: Str = embed("kernels/ink.metal")
 
 const INK_BLOCK: Int = 6
 const INK_TAPS: Int = 4
-// The positions one GPU batch takes at most (step_many), and how far a windowed step's ring of positions reaches
-// beyond its window, so that a batch's later keys do not replace the ones its earlier positions still read.
+// The positions one GPU batch takes at most (step_many) when its products run in the row kernels (XO_INK_MM=0 or
+// XO_INK_XMM=0), and the positions attention takes at a time inside any batch (the score buffer's room).
 const INK_B: Int = 64
+// The most positions of a batch whose dense products and experts both go through matmul2d (XO_INK_MM with
+// XO_INK_XMM, both on by default, task #1020): the experts' tiles fill with the batch. Attention runs INK_B
+// positions at a time inside it, and a windowed step's ring holds this many positions past its window, so that
+// a batch's later keys do not replace the ones its earlier positions still read. ink.metal's IKU is this plus
+// one.
+const INK_BX: Int = 512
+// The slots a tile of the experts' matmul2d form (ink.metal's IKXM).
+const INK_XM: Int = 16
 // From this many positions a batch runs the experts by expert (ikusers and the grouped kernels). The two forms
 // make the same sums but the compiled arithmetic differs in the last bits (about 1e-6 of a value, measured by
 // ink_test.xo), so a position's result can differ in its last bits between a small and a large batch; with
 // Ink.group 0 (XO_INK_GROUP=0) every batch uses the form a (position, pick) and results do not depend on the batch.
 const INK_GROUP: Int = 8
+// The positions of a batch from which the products go through matmul2d (Ink.mm and Ink.xmm; XO_INK_MM=0 and
+// XO_INK_XMM=0 turn them off).
+const INK_MM: Int = 16
 // The rows (SIMD groups) one kernel dispatch is given at most: a batch's largest kernels are given in parts of
 // positions under it. Measured 2026-11-26: 490,000 rows gave the right tokens, 1,960,000 did not (no error).
 const INK_ROWS: Int = 400000
@@ -166,6 +177,36 @@ struct Ink {
   k_ctlh2: Int
   k_ctlo: Int
   k_lin8m: Int
+  k_mmx: Int
+  k_mmr: Int
+  k_deq8: Int
+  k_qmm8: Int
+  wun: Int
+  xg: Int
+  cg: Int
+  // the batched read's dense products: 0 the row kernels, 1 matmul2d exact (the default), 2 matmul2d relaxed,
+  // 3 exact with the tiles unpacked inside the product (XO_INK_MM)
+  mm: Int
+  // a batch's experts by matmul2d over slots sorted by expert: 1 by default, 0 the kernels by expert
+  // (XO_INK_XMM, task #1020)
+  xmm: Int
+  xslots: Int
+  k_xslots: Int
+  k_xgath: Int
+  k_xqf: Int
+  k_xqa: Int
+  k_ctln: Int
+  k_mmn: Int
+  xn2: Int
+  k_xact: Int
+  k_xsums: Int
+  xsl: Int
+  xsb: Int
+  xte: Int
+  xgx: Int
+  xc: Int
+  xh: Int
+  xpart: Int
   k_qkv: Int
   k_lin8: Int
   k_router: Int
@@ -266,6 +307,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   let experts = Int(num(c, "n_routed_experts")?)
   let top_k = Int(num(c, "num_experts_per_tok")?)
   let inter = Int(num(c, "intermediate_size")?)
+  let (mm_xg, mm_wun, mm_cg) = ink_mm_room(h, heads * hd, kvh * hd, heads * d_rel, INK_BX)
+  let xslots = ((INK_BX * top_k + experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM
   let vocab = Int(num(c, "unpadded_vocab_size")?)
   let rank = Int(num(lc, "gate_rank")?)
   let cs = Int(num(lc, "core_start")?)
@@ -350,26 +393,26 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   for lp in order {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
-    let held = if local.contains(il) && window + INK_B < max_pos { window + INK_B } else { max_pos }
+    let held = if local.contains(il) && window + INK_BX < max_pos { window + INK_BX } else { max_pos }
     visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc(held * kvw)?, vc: ink_alloc(held * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
   Ok(Ink{
-    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + INK_B < max_pos { window + INK_B } else { max_pos },
+    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + INK_BX < max_pos { window + INK_BX } else { max_pos },
     experts: experts, top_k: top_k, inter: inter, vocab: vocab, rank: rank, core_start: cs, core_end: ce,
     passes: passes, eps: num(c, "rms_norm_eps")?, max_pos: max_pos, bytes: d.bytes,
     layers: layers, visits: visits, emb: emb, emb_norm: emb_norm, final_q: final_q, norm: norm, head: head,
-    cur: ink_alloc(INK_B * (h))?, raw: ink_alloc(INK_B * (h))?, bl: ink_alloc(INK_B * (8 * h))?, prelude: ink_alloc(INK_B * (h))?, bank: ink_alloc(INK_B * (2 * h))?,
-    msg: ink_alloc(INK_B * (4 * h))?, mx: ink_alloc(INK_B * (4 * h))?, sc: ink_alloc(64)?,
-    hid: ink_alloc(INK_B * (rank))?, ct: ink_alloc(INK_B * (h))?, ins: ink_alloc(INK_B * (3 * h))?, proj: ink_alloc(INK_B * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
-    kd: ink_alloc(INK_B * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(INK_B * (kvw + kvh * INK_TAPS))?,
-    kcv: ink_alloc(INK_B * (kvw))?, vcv: ink_alloc(INK_B * (kvw))?, qc: ink_alloc(INK_B * (qw))?, rc: ink_alloc(INK_B * (heads * d_rel))?,
-    att: ink_alloc(INK_B * (heads * max_pos))?, ho: ink_alloc(INK_B * (qw))?, ao: ink_alloc(INK_B * (h))?, mid: ink_alloc(INK_B * (h))?, fx0: ink_alloc(INK_B * (h))?,
-    fx: ink_alloc(INK_B * (h))?, rs: ink_alloc(INK_B * (experts))?, idx: ink_alloc(INK_B * (32))?, wt: ink_alloc(INK_B * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(INK_B * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_B)?, users: ink_alloc(experts * 65)?, part: ink_alloc(INK_B * top_k * h)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    cur: ink_alloc(INK_BX * (h))?, raw: ink_alloc(INK_BX * (h))?, bl: ink_alloc(INK_BX * (8 * h))?, prelude: ink_alloc(INK_BX * (h))?, bank: ink_alloc(INK_BX * (2 * h))?,
+    msg: ink_alloc(INK_BX * (4 * h))?, mx: ink_alloc(INK_BX * (4 * h))?, sc: ink_alloc(64)?,
+    hid: ink_alloc(INK_BX * (rank))?, ct: ink_alloc(INK_BX * (h))?, ins: ink_alloc(INK_BX * (3 * h))?, proj: ink_alloc(INK_BX * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
+    kd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?,
+    kcv: ink_alloc(INK_BX * (kvw))?, vcv: ink_alloc(INK_BX * (kvw))?, qc: ink_alloc(INK_BX * (qw))?, rc: ink_alloc(INK_BX * (heads * d_rel))?,
+    att: ink_alloc(INK_B * (heads * max_pos))?, ho: ink_alloc(INK_BX * (qw))?, ao: ink_alloc(INK_BX * (h))?, mid: ink_alloc(INK_BX * (h))?, fx0: ink_alloc(INK_BX * (h))?,
+    fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
+    eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -382,6 +425,15 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_sn8d: mk_kernel(src, "iksn8d")?, k_sn4e: mk_kernel(src, "iksn4e")?, k_sn4d: mk_kernel(src, "iksn4d")?,
     kepts: [],
     group: INK_GROUP,
+    mm: 1,
+    xmm: 1,
+    xslots: xslots,
+    k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
+    k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(INK_BX * 2 * h)?,
+    k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
+    xsl: ink_alloc(INK_BX * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?,
+    xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
+    xpart: ink_alloc(xslots * h)?,
     dump: "",
   })
 }
@@ -403,13 +455,51 @@ fn (m: Ink) mixq(nb: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int
 // from ooff (os apart a position).
 fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
   let h = m.hidden
-  let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
+  if m.mm > 0 && nb >= INK_MM && m.rank == 64 && INK_B % 32 == 0 {
+    // (the norms once a position, then one product with the down block; whole tiles, m.hid having INK_B rows)
+    let n32 = ((nb + 31) / 32) * 32
+    let _n = kadd(m.k_ctln, [x, m.msg, m.xn2], INK_W, nb, INK_W, [u(h), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
+    let _p = kadd(m.k_mmn, [m.xn2, ly.down, m.hid], 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(c * 2 * h * m.rank)])
+  } else {
+    let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
+  }
   run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], nb * h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h)])
   m.rms(nb, m.ct, 0, h, w, out, ooff, os)
 }
 
 fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int) {
+  if m.mm > 0 && nb >= INK_MM {
+    m.mm8(nb, w, k, row0, rows, x, xoff, xs, out, ooff, os, true)
+    return
+  }
   run(m.k_lin8, [w.w, w.s, w.b, x, out], rows, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os), u(nb)])
+}
+
+// lin8 for a batch of INK_MM positions or more by matmul2d (task #1020): the rows unpacked to float32 in m.wun
+// (when `unpack`: a caller that multiplies the same rows again passes false), the batch's inputs side by side in
+// m.xg, the product in m.cg, then to out. Ink.mm 1 is exact, 2 matmul2d's relaxed precision.
+fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int, unpack: Bool) {
+  run_plain(m.k_copy, [x, m.xg], nb * k, [u(xoff), u(0), u(k), u(xs), u(k)])
+  if m.mm == 3 {
+    // (the tiles unpacked inside the product: no unpacked copy of the matrix)
+    let r64q = ((rows + 63) / 64) * 64
+    let n32q = ((nb + 31) / 32) * 32
+    let _q = kadd(m.k_qmm8, [m.xg, w.w, w.s, w.b, m.cg], (r64q / 64) * 128, n32q / 32, 128, [u(n32q), u(r64q), u(k), u(row0), u(rows)])
+    run_plain(m.k_copy, [m.cg, out], nb * rows, [u(0), u(ooff), u(rows), u(r64q), u(os)])
+    return
+  }
+  if unpack {
+    run_plain(m.k_deq8, [w.w, w.s, w.b, m.wun], rows * (k / 4), [u(k), u(row0)])
+  }
+  let km = if m.mm == 2 { m.k_mmr } else { m.k_mmx }
+  // (whole tiles only: the product is taken over the rows up to a multiple of 64 and the positions up to one of
+  // 32, m.wun, m.xg and m.cg having the room; what lies past the matrix's rows and the batch's positions is
+  // computed from whatever is there and never copied out. With part tiles the first run differed from the
+  // reference at the first layer step.)
+  let r64 = ((rows + 63) / 64) * 64
+  let n32 = ((nb + 31) / 32) * 32
+  let _r = kadd(km, [m.xg, m.wun, m.cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(k), u(0), u(0), u(0)])
+  run_plain(m.k_copy, [m.cg, out], nb * rows, [u(0), u(ooff), u(rows), u(r64), u(os)])
 }
 
 // A batch of nb positions as parts whose rows (a position's times its count) stay under INK_ROWS: (first
@@ -440,6 +530,36 @@ fn ink_attv_grid(nb: Int, heads: Int, hd: Int, group: Int) -> (Bool, Int) {
   (false, nb * heads * hd)
 }
 
+// mm8's three buffers, in elements, for batches of up to bx positions: the batch's inputs side by side (m.xg),
+// a matrix's rows unpacked (m.wun) and the results (m.cg). The widest input is the attention's output
+// projection's (qw values a position, wider than the stream's h): sized by h alone, a full batch of it overran
+// m.xg and the read's output was wrong from a batch of 49 positions up (task #1020).
+fn ink_mm_room(h: Int, qw: Int, kvw: Int, nr: Int, bx: Int) -> (Int, Int, Int) {
+  let rows = 3 * qw + 2 * kvw + nr + 256
+  let wide = if qw > h { qw } else { h }
+  (bx * wide, rows * wide, bx * rows)
+}
+
+// Whether a product of nb positions, k values wide, with `rows` rows fits that room: mm8 works in whole tiles
+// (32 positions, 64 rows).
+fn ink_mm_fits(nb: Int, k: Int, rows: Int, room: (Int, Int, Int)) -> Bool {
+  let n32 = ((nb + 31) / 32) * 32
+  let r64 = ((rows + 63) / 64) * 64
+  let (xg, wun, cg) = room
+  n32 * k <= xg && r64 * k <= wun && n32 * r64 <= cg
+}
+
+// Every (width, rows) a layer step asks mm8 for: a windowed layer's four row ranges, a full layer's two and its
+// key and value rows, and the output projection.
+fn ink_mm_shapes(h: Int, qw: Int, kvw: Int, kdw: Int, nr: Int, heads: Int) -> List[(Int, Int)] {
+  [(h, qw), (h, kvw), (h, nr + qw + heads), (h, kdw), (qw, h)]
+}
+
+// The most positions step_many takes: INK_BX when no kernel with room for INK_B positions runs.
+fn (m: Ink) bcap() -> Int {
+  if m.mm > 0 && m.xmm > 0 { INK_BX } else { INK_B }
+}
+
 // One token at position pos: step_many of one.
 fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
   m.step_many([id], pos, want)
@@ -461,8 +581,17 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   let roff = qw + 2 * kvw
   let pw = roff + nr + qw + m.heads
   let kdw = kvw + m.kv_heads * INK_TAPS
-  if nb < 1 || nb > INK_B || pos + nb > m.max_pos {
+  if nb < 1 || nb > m.bcap() || pos + nb > m.max_pos {
     return -1
+  }
+  if m.mm > 0 && nb >= INK_MM {
+    // (no product of this batch may run past mm8's buffers)
+    let room = ink_mm_room(h, qw, kvw, nr, INK_BX)
+    for (k, rows) in ink_mm_shapes(h, qw, kvw, kdw, nr, m.heads) {
+      if !ink_mm_fits(nb, k, rows, room) {
+        return -1
+      }
+    }
   }
   var idb = BytesBuilder.with_capacity(nb * 4)
   for id in ids {
@@ -473,7 +602,6 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   }
   mg.xg_write_at(m.idsb, 0, idb.freeze())
   let dumping = m.dump != ""
-  let last = pos + nb - 1
   mg.xg_begin()
   run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
   m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
@@ -518,7 +646,15 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     let ko = if three { h } else { 0 }
     let vo = if three { 2 * h } else { 0 }
     if ly.sliding {
-      run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
+      if m.mm > 0 && nb >= INK_MM {
+        // (iklin8m's four row ranges, each on its own input of the three, by matmul2d)
+        m.mm8(nb, ly.inp, h, 0, qw, m.ins, 0, 3 * h, m.proj, 0, pw, true)
+        m.mm8(nb, ly.inp, h, qw, kvw, m.ins, ko, 3 * h, m.proj, qw, pw, true)
+        m.mm8(nb, ly.inp, h, qw + kvw, kvw, m.ins, vo, 3 * h, m.proj, qw + kvw, pw, true)
+        m.mm8(nb, ly.inp, h, roff, pw - roff, m.ins, 0, 3 * h, m.proj, roff, pw, true)
+      } else {
+        run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
+      }
       run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
@@ -536,22 +672,29 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     let ring = if ly.sliding { m.ring } else { m.max_pos }
     let slide = if ly.sliding { 1 } else { 0 }
     run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
-    // (the grid's keys are the last position's: the most of the batch)
-    let first = if ly.sliding && last - m.window + 1 > 0 { last - m.window + 1 } else { 0 }
-    let keys = last - first + 1
     let per = m.heads / m.kv_heads
-    // (a row of the score grid is 32 keys of a position and head)
-    let kch = (keys + 31) / 32
-    for (b0, cb) in ink_parts(nb, m.heads * kch) {
-      run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], cb * m.heads * kch, [u(hd), u(kvw), u(keys), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring), u(slide), u(m.window), u(m.heads), u(b0)])
-    }
-    run(m.k_attsm, [m.att, m.proj], nb * m.heads, [u(m.max_pos), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(pw), u(m.heads)])
-    // (as the experts: a batch of Ink.group positions or more shares a walk of the keys; sums' last bits differ)
-    let (shared, vrows) = ink_attv_grid(nb, m.heads, hd, m.group)
-    if shared {
-      run(m.k_attvg, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(nb)])
-    } else {
-      run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos), u(m.max_pos), u(per), u(roff + nr), u(ring), u(slide), u(m.window), u(pw), u(m.heads)])
+    // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
+    var sb0 = 0
+    while sb0 < nb {
+      let sn = if sb0 + INK_B < nb { INK_B } else { nb - sb0 }
+      // (the grid's keys are the part's last position's: the most of the part)
+      let slast = pos + sb0 + sn - 1
+      let first = if ly.sliding && slast - m.window + 1 > 0 { slast - m.window + 1 } else { 0 }
+      let keys = slast - first + 1
+      // (a row of the score grid is 32 keys of a position and head)
+      let kch = (keys + 31) / 32
+      for (b0, cb) in ink_parts(sn, m.heads * kch) {
+        run(m.k_attsc, [m.qc, m.rc, vs.kc, ly.rel, m.att], cb * m.heads * kch, [u(hd), u(kvw), u(keys), u(pos), u(m.max_pos), u(m.d_rel), u(m.extent), u(per), u(ring), u(slide), u(m.window), u(m.heads), u(sb0 + b0), u(sb0)])
+      }
+      run(m.k_attsm, [m.att, m.proj], sn * m.heads, [u(m.max_pos), u(roff + nr + qw + sb0 * pw), u(pos + sb0), u(slide), u(m.window), u(pw), u(m.heads)])
+      // (as the experts: Ink.group positions or more share a walk of the keys; sums' last bits differ)
+      let (shared, vrows) = ink_attv_grid(sn, m.heads, hd, m.group)
+      if shared {
+        run(m.k_attvg, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos + sb0), u(m.max_pos), u(per), u(roff + nr + sb0 * pw), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(sb0)])
+      } else {
+        run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos + sb0), u(m.max_pos), u(per), u(roff + nr + sb0 * pw), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(0), u(sb0)])
+      }
+      sb0 = sb0 + sn
     }
     m.lin8(nb, ly.op, qw, 0, h, m.ho, 0, qw, m.ao, 0, h)
     // the first layer of a block keeps its input as a block state and starts the stream again from its
@@ -576,7 +719,26 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     // every position that picked it; fewer run them a (position, pick). The sums are the same either way.)
     if m.group > 0 && nb >= m.group {
       run_plain(m.k_users, [m.idx, m.users], m.experts, [u(nb), u(m.top_k)])
-      if ly.fp {
+      if m.xmm > 0 && nb >= INK_MM {
+        // (the picks in slots sorted by expert, an expert's users in tiles of INK_XM: gate and up rows, the
+        // activation, the down rows, each position's sum)
+        let xs = m.xslots
+        let fl = if ly.fp { 1 } else { 0 }
+        run_plain(m.k_xslots, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
+        run_plain(m.k_xgath, [m.fx, m.xsb, m.xgx], xs * h, [u(h), u(0), u(h)])
+        if ly.fp {
+          let _g = kadd(m.k_xqf, [m.xgx, ly.w13, ly.s13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+        } else {
+          let _g = kadd(m.k_xqa, [m.xgx, ly.w13, ly.s13, ly.g13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+        }
+        run_plain(m.k_xact, [m.xc, if ly.fp { ly.g13 } else { m.none }, m.xte, m.xh], xs * m.inter, [u(m.inter), u(fl)])
+        if ly.fp {
+          let _d = kadd(m.k_xqf, [m.xh, ly.w2, ly.s2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+        } else {
+          let _d = kadd(m.k_xqa, [m.xh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+        }
+        run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
+      } else if ly.fp {
         run(m.k_x13fg, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
         run(m.k_x2fg, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
         run_plain(m.k_xsum, [m.part, ly.g2, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(1)])
@@ -676,7 +838,7 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
   for (buf, _off, bytes, cache) in m.snap_bufs(kb) {
     let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
     if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != bytes {
-      return Err("${path}: a snapshot of another model")
+      return Err("${path}: a snapshot of another model or of a build with another ring size")
     }
     let data = (f.read_at(at + 8, bytes) ?? e => return Err("${path}: ${e}")) ?? b""
     if data.len() != bytes {
@@ -873,7 +1035,7 @@ fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! 
     let want = if coded { ink_snap_bytes(fmt, n / 4) } else { n }
     let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
     if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != want {
-      return Err("${path}: a snapshot of another model")
+      return Err("${path}: a snapshot of another model or of a build with another ring size")
     }
     if want > 0 {
       let data = (f.read_at(at + 8, want) ?? e => return Err("${path}: ${e}")) ?? b""
@@ -1021,13 +1183,21 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     shift = total - skip
     os.stdio.println("snapshot: ${shift} positions of ${snap2} appended after ${skip} in ${os.clock.since(ta).millis()} ms")
   }
-  // (XO_INK_BATCH=N: the prompt is read N positions a GPU batch, INK_B by default; 1 is a token a batch. A batch
+  // (XO_INK_BATCH=N: the prompt is read N positions a GPU batch, INK_BX by default (INK_B with XO_INK_MM=0 or
+  // XO_INK_XMM=0); 1 is a token a batch. A batch
   // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
   // dump is on, so the dump is that position's.)
   m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
-  var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? INK_B
-  if bmax < 1 || bmax > INK_B {
-    bmax = INK_B
+  // (XO_INK_MM: the batched read's dense products; 1, the default, by matmul2d, exact; 0 the row kernels; 2
+  // matmul2d's relaxed precision, a measurement and never the default (decision 0287); 3 exact with the weights
+  // unpacked a tile at a time inside the product; task #1020)
+  m.mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? 1
+  // (XO_INK_XMM: a batch's experts by matmul2d, exact precision, 1 by default; 0 the kernels by expert; task
+  // #1020)
+  m.xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? 1
+  var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
+  if bmax < 1 || bmax > m.bcap() {
+    bmax = m.bcap()
   }
   // (XO_INK_KPROF=2: the GPU's time by kernel over the prompt's read, as XO_INK_KPROF=1 is for the generation)
   let kprof_read = (os.env.get("XO_INK_KPROF") ?? "") == "2" && mg.xg_prof(1) >= 0

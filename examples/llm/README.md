@@ -248,10 +248,10 @@ picks are made and used on the GPU and a token is one GPU batch. The math is `in
 task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
 reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 
-- `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (64 by default and at most; 1 is a token a
-  batch). `Ink.step_many(ids, pos, want)` is the batch, `step` a batch of one: every kernel takes the batch's
+- `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (512 by default and at most, 64 with
+  `XO_INK_MM=0` or `XO_INK_XMM=0`; 1 is a token a batch). `Ink.step_many(ids, pos, want)` is the batch, `step` a batch of one: every kernel takes the batch's
   positions side by side; the short convolutions read the inputs before a position from the batch or the
-  state, attention sees the keys up to a position's own, and the windowed steps' rings are 64 slots longer than
+  state, attention sees the keys up to a position's own, and the windowed steps' rings are 512 slots longer than
   the window so a batch's later keys do not replace ones its earlier positions read (snapshot files of an
   earlier build have another ring size and are refused). The tokens are the token at a time engine's (checked
   on the 27-token reference prompt at 1, 4 and 64 a batch with the per-step dump, and on a 5,113-token prompt at
@@ -275,6 +275,29 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   the experts the last bits differ between the forms and `XO_INK_GROUP=0` keeps the form a position. Read in
   profile mode at 15,279 tokens: 195 s before, 82 s after (73 s with stage 4); generation is unchanged (24.5 ms a token at 5,113
   tokens of context against 25.2).
+- Stage 5 (task #1020, the default): a batch of 16 positions or more takes its matrix products through
+  MetalPerformancePrimitives' `matmul2d` in exact precision (never its relaxed mode: decision 0287), as
+  gemma.xo and qwen.xo do. The dense rows are unpacked to float32 once a batch (`ikdeq8`: a code is 8 bits and
+  a bf16 scale 8 significant bits, so a weight is float32(code * scale + bias) to the bit) and multiplied in
+  tiles of 32 positions by 64 rows (`ikmmx`); the message gate makes a position's norms once and is one product
+  with its down block (`ikctln`, `ikmmn`); and the experts sort the batch's picks by expert into slots, an
+  expert's users in tiles of 16 slots, each tile unpacking its expert's 64 by 64 weights in the threadgroup
+  inside the product (`ikxslots`, `ikxgath`, `ikxqf` and `ikxqa`, `ikxact`, `ikxsums`). The experts' tiles fill
+  with the batch (at 64 positions an expert has about 4 users and the form is slower than stage 4's; at 512
+  about 32), so the read's batch is 512, with attention still 64 positions at a time inside it (the score
+  buffer's room). `XO_INK_MM=0` and `XO_INK_XMM=0` give stage 4's kernels back (then 64 a batch). Read time at
+  5,113 tokens: 21.7 s to 7.3 s (batch 64: 14.1 s; 256: 8.2 s), and at 16,468 tokens 79.2 s to 33.8 s (an
+  alternating pair against 2d29867f5a, two rows each, first looks; generation unchanged, 41.6 and 33.1 tokens
+  a second against 41.8 and 33.3), the footprint about 0.6 GB more (19,658 MB against 19,025 with room for
+  34,000 positions). The 300 tokens generated after either prompt are the same, and
+  `bench/qwen-lowbit/ink_batch_check.sh` (the token at a time read against batches of 512, 64 and 16) passes; the last prompt position's stream after each of
+  the 48 layer steps is within 5.8e-5 of the norm of the form a position (`XO_INK_GROUP=0`) with the same
+  picks at every step, where stage 4's grouped experts are 1.8e-2 from it with other picks from step 27 (task
+  #1021 looks at that). A fault found on the way and now a test: the products' input buffer was sized by the
+  stream's width and the attention's output projection is wider, so a full batch overran it;
+  `ink_mm_room` sizes the three buffers, `step_many` checks every product of a batch against it, and
+  ink_test.xo shows the old size failing. In profile at 512: the experts 2.3 s, attention's values 1.6 s and
+  scores 1.5 s, the dense products 0.7 s.
 - `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
   process's GPU buffers outside the timed parts.

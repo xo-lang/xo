@@ -2,8 +2,8 @@
 # ink_batch_check.sh BIN MODEL_DIR IDS OUT_DIR [N] (task #1012): the model-level check that the Inkling engine's
 # batched prompt read gives the tokens of its token at a time read. BIN is the metal example's binary, MODEL_DIR
 # the oQ4e build, IDS a file of comma separated prompt ids (use one of several thousand tokens, so the windowed
-# steps' rings wrap), N the tokens generated (24). Runs the prompt with XO_INK_BATCH=1 and then with 64 and with
-# 16 positions a batch, without the per-step dump, so the prompt's last token sits inside a batch: that is the
+# steps' rings wrap), N the tokens generated (24). Runs the prompt with XO_INK_BATCH=1 and then with 512 (the default since
+# task #1020: the matmul2d products), 64 and 16 positions a batch, without the per-step dump, so the prompt's last token sits inside a batch: that is the
 # case the head once read the wrong position's states in (fixed in 4d6098cc1f; no unit test reaches it, since
 # it needs the model). Through guard.sh, one run at a time; exit 1 when the tokens differ. Not a timing run.
 exec </dev/null
@@ -19,7 +19,7 @@ GUARD_MAX_SWAP_MB=1024
 GUARD_MIN_RSS_PCT=0
 POS=$(( $(tr ',' '\n' < "$IDS" | wc -l) + N + 100 ))
 bad=0
-for b in 1 64 16; do
+for b in 1 512 64 16; do
   guard_run "ink-batch-$b" "$O/batch-$b.txt" 900 env XO_INK_POS=$POS XO_INK_BATCH=$b "$B" ink "$M" "$(cat "$IDS")" "$N" > /dev/null
   echo "batch $b: $(grep -E '^prompt' "$O/batch-$b.txt" | cut -c1-70)"
   if [ $b != 1 ]; then

@@ -109,6 +109,30 @@ What the valid rows say: unsloth's tree reads a prompt 13% faster than mainline 
 this Mac with Inkling, and is the same as mainline with Qwen; Qwen in MLX generates 12% to 14% faster than in
 llama.cpp and reads a prompt nearly twice as fast.
 
+### The 21:30 window: Inkling in the three runtimes (2026-11-26, 21:30:05 to 21:34:21)
+
+A reserved window (the lead's, schedules paused), the Mac otherwise empty, Inkling only (the owner stopped the
+Qwen work at 21:21, xw decision #482). The Xo engine is main 2d29867f5a with the guard's two vmmap samples
+(`XO_INK_HOLD_MS`); mlx-lm is pull request 2086 (e2b5bbd3bd) in its own environment (mlx 0.32.5, mlx-metal
+0.32.5, transformers 5.24.1, tokenizers 0.23.3, safetensors 0.8.0, numpy 2.5.5); llama.cpp mainline fa9f928f25.
+Marks as logged.
+
+Task doc-01 (2,782 prompt tokens):
+
+| runtime | prompt read, tokens a second | generation, tokens a second |
+|---|---|---|
+| llama.cpp (one row) | 1,069 | 45.0 (82 tokens) |
+| mlx-lm PR 2086, three rounds (the first void: others at 205% of a CPU) | 2,528 (void) / 3,359 / 3,364 | 43.3 (void) / 44.5 / 43.9 (82 tokens; peak 20.4 GB) |
+| Xo engine 2d29867f5a, three rounds | 246 (2,782 tokens in 11,304 / 11,296 / 11,300 ms) | 44.3 / 44.2 / 44.2 (300 tokens; footprint 16,879 MB) |
+
+The short prompt (27 tokens), 300 tokens generated: the Xo engine 51.7, mlx-lm 42.95. llama.cpp at 32,908 tokens
+of context once more: read 710, generation 41.8 (the first look gave 709 and 41.9).
+
+The Xo engine's rows have no void mark, the first of the day that count: its generation is level with the
+other two at this length (44.2 against 45.0 and 44.5) and ahead on the short prompt; its read is 14 times
+slower than mlx-lm's. [inkling-gap-2026-11-26.md](inkling-gap-2026-11-26.md) tracks the rows against the
+owner's target.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
