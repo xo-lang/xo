@@ -1,0 +1,49 @@
+// A kernel call is judged by what the program says, not by the order
+// its bodies are checked in (decision 0770, task #1017): a call written
+// above the struct literal that names its kernel is checked like one
+// below it, and a field no literal names is still XO1525.
+const K: Str = embed("k.metal")
+
+/// @kernel_new
+fn mk(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_call: k bufs ps
+fn run(k: Int, bufs: List[Int], rows: Int, ps: List[Int]) -> Int {
+  k + bufs.len() + rows + ps.len()
+}
+
+/// @kernel_call: k bufs
+fn run_plain(k: Int, bufs: List[Int], n: Int) -> Int {
+  k + bufs.len() + n
+}
+
+/// @kernel_source: K
+struct Ks {
+  add: Int
+  fill: Int
+  list: List[Int]
+  never: Int
+}
+
+// above make: its kernels have no names yet when this body is checked
+fn early(m: Ks, a: Int, b: Int, out: Int) -> Int {
+  var t = run(m.add, [a, b, out], 4, [8, 9])
+  t += run_plain(m.fill, [out], 4)
+  t += run_plain(m.list[1], [a, out], 4) // ERROR XO1523 "binds buffer slots 0 to 0"
+  // counted against the kernel once its name is known
+  t += run(m.add, [a, b], 4, [8, 9]) // ERROR XO1523 "binds buffer slots 0 to 2"
+  t += run(m.add, [a, b, out], 4, [8]) // ERROR XO1524 "reads 2 parameter word"
+  // a field no struct literal sets with a kernel
+  t += run_plain(m.never, [out], 4) // ERROR XO1525 "not known to the checker"
+  t
+}
+
+fn make(n: Int) -> Ks {
+  Ks{add: mk(K, "add2"), fill: mk(K, "fill"), list: [mk(K, "scan"), mk(K, "fill")], never: n}
+}
+
+fn main(os: Os) {
+  os.stdio.println("${early(make(3), 1, 2, 3)}")
+}

@@ -342,6 +342,34 @@ and computes with a denormal or a huge count.
 Not built: words through a wrapper's handed on list, and words kept in
 a local list before the call.
 
+## A call is judged by the program, not by the order of its bodies (2026-11-26, task #1017)
+
+A kernel field's name comes from the struct literal that makes the kernel, and it was recorded when that
+literal's body was checked; a `@kernel_call` call was judged when its own body was checked. So a call checked
+before the literal's body was XO1525 for a kernel the program names plainly. That happened three ways:
+
+- a call written above the literal in its file, in any check;
+- a dependency module checked as the build reaches its bodies (decision 0517), when the calling body is
+  reached first;
+- a module the check cache skipped (`XO_CHK_CACHE=auto`), one body of which was built from source after all
+  and checked alone. That build is dropped and the module checked in full, but the lone check's XO1525
+  stopped it first: an engine build (examples/llm/metal) failed in one second with 37 of them on a tree that
+  built before and after, when its front end cache entries were gone and its module entry was not.
+
+Now a call whose kernel is a struct field (or a kernel list's element at a constant index) with no name yet
+is not judged at once: it waits (`Checker.kernel_retry`) and `kernel_finish` judges it when every checked
+body's literals have been read, with the same checks as a call judged at once (XO1523, XO1524, the element
+types). What is still unknown then is XO1525, in a module all of whose bodies were checked. In a module
+checked as the build goes (a dependency's, a skipped module's) a kernel that is still unknown is not
+reported, there or in a body checked after `kernel_finish`: the literal may be in a body that was not
+checked, and that module's own full check (`xo check` on it, its tests, a build where it is the root) says.
+The cost is stated: in such a module a kernel call can go unchecked in a build.
+
+Tests: test/errorcheck/kernel_call_order (calls above the literal: the same XO1523 and XO1524 as below it, and
+XO1525 for a field no literal names); internal/arm64 TestModuleCheckAutoKernel (a dependency module in both
+orders of reach, then its front end entries removed under the module check cache: the calls-first order
+failed at the first build before this change).
+
 ## Stages
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its

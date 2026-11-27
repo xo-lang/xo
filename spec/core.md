@@ -2453,6 +2453,11 @@ or by the std module's per-backend implementation file.
     `XO1525`, except when the kernel argument is a local or a parameter
     of the calling function, or a local list or a list indexed by one:
     those the checker does not follow are let through without a check.
+    A call is judged once every checked body has been read, so it may
+    stand above the struct literal that names its kernel; in a module
+    whose bodies are checked as a build reaches them (a dependency, or a
+    module the check cache skipped) a kernel no checked literal names is
+    not reported, and that module's own check reports it.
   - `@kernel_buf: TYPE` on a struct field holding a buffer handle (or
     a list of them): the element type of its memory, in the kernel
     source's own names (`float`, `half`, `uint`, `ushort`, `uchar`,

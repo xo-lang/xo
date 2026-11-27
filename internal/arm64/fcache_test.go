@@ -1620,6 +1620,174 @@ fn main(os: Os) uses stdio {
 	}
 }
 
+// TestModuleCheckAutoKernel: a body of a skipped module that is built
+// from source after all is checked alone, without the rest of its
+// module: a check that reads what another body of the module set (a
+// kernel field's name, from the struct literal that makes the kernel:
+// decision 0770) finds nothing there. The build is dropped and the
+// module checked in full (the fallback), so what the lone check reported
+// must be dropped with it: it stopped the build with XO1525 for every
+// kernel call of the body (task #1017: an engine build failed in one
+// second on a tree that built before and after; the front end cache had
+// lost entries its module entry counted on).
+func TestModuleCheckAutoKernel(t *testing.T) {
+	t.Parallel()
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-chkkern-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	files := map[string]string{
+		"xo.mod": "module example.com/p\n",
+		"lib/k.metal": `kernel void fill(device float *out [[buffer(0)]], uint g [[thread_position_in_grid]]) {
+  out[g] = 1;
+}
+kernel void add2(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
+                 device float *out [[buffer(2)]], uint g [[thread_position_in_grid]]) {
+  out[g] = a[g] + b[g];
+}
+`,
+		"lib/lib.xo": `const K: Str = embed("k.metal")
+
+/// @kernel_new
+fn mk(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_call: k bufs
+fn run_plain(k: Int, bufs: List[Int], n: Int) -> Int {
+  k + bufs.len() + n
+}
+
+/// @kernel_source: K
+pub struct Ks {
+  fill: Int
+  add: Int
+}
+
+// the kernels' names are known to the checker from this literal
+pub fn make() -> Ks {
+  Ks{fill: mk(K, "fill"), add: mk(K, "add2")}
+}
+
+// checked alone, this body's kernel fields have no names
+fn work(m: Ks) -> Int {
+  run_plain(m.fill, [1], 4) + run_plain(m.add, [1, 2, 3], 4)
+}
+
+pub fn total(ms: List[Ks]) -> Int {
+  var t = 0
+  for m in ms {
+    t += work(m)
+  }
+  t
+}
+
+// make, two calls away: a build that takes bodies as it meets them
+// reaches work (through total) before make (through all, then one)
+fn one() -> Ks {
+  make()
+}
+
+pub fn all() -> List[Ks] {
+  [one()]
+}
+`,
+	}
+	// the two orders a build may reach lib's bodies in: the body that
+	// calls the kernels before the one that makes them, and after it
+	mains := map[string]string{
+		"calls-first": `use example.com/p/lib
+
+fn main(os: Os) uses stdio {
+  let none: List[lib.Ks] = []
+  let n0 = lib.total(none)
+  os.stdio.println("${n0} ${lib.total(lib.all())}")
+}
+`,
+		"makes-first": `use example.com/p/lib
+
+fn main(os: Os) uses stdio {
+  let m = lib.make()
+  os.stdio.println("${lib.total([m])}")
+}
+`,
+	}
+	for name, mainSrc := range mains {
+		name, mainSrc := name, mainSrc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			moduleCheckAutoKernel(t, xo, filepath.Join(work, name), files, mainSrc)
+		})
+	}
+}
+
+func moduleCheckAutoKernel(t *testing.T, xo, work string, files map[string]string, mainSrc string) {
+	own := filepath.Join(work, "p")
+	if err := os.MkdirAll(filepath.Join(own, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(own, "main.xo"), []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for p, s := range files {
+		if err := os.WriteFile(filepath.Join(own, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(work, progExe)
+	build := func(cache string, env ...string) ([]byte, string) {
+		t.Helper()
+		os.Remove(out)
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "--phase-times", "-o", out, "."))
+		cmd.Dir = own
+		// (the whole-build cache off: a warm build must reach the module
+		// check's skip, not be answered before it)
+		cmd.Env = append(append(os.Environ(), "XO_BACKEND_CACHE_DIR="+cache, "XO_BACKEND_CACHE=on", "XO_WHOLE_BUILD=off"), env...)
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("xo build %v: %v\n%s", env, err, log)
+		}
+		b, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, string(log)
+	}
+	skipped := regexp.MustCompile(`cache chk ([1-9]\d*)/\d+ modules`)
+	cache := filepath.Join(work, "cache")
+	auto := []string{"XO_BACKEND_CACHE=on", "XO_CHK_CACHE=auto"}
+	off, _ := build(filepath.Join(work, "off"), "XO_BACKEND_CACHE=off")
+	build(cache, auto...)
+	warm, log := build(cache, auto...)
+	if !skipped.MatchString(log) {
+		t.Fatalf("no module skipped in the warm build:\n%s", log)
+	}
+	if !bytes.Equal(warm, off) {
+		t.Error("the warm build differs from the cache-off build")
+	}
+	// the front end cache's entries gone, the module entries kept: lib is
+	// skipped and work is built from source, checked alone
+	removeFeEntries(cache)
+	fb, log := build(cache, auto...)
+	if !strings.Contains(log, "module check cache skipped") {
+		t.Errorf("no fallback with the front end cache's entries removed:\n%s", log)
+	}
+	if !bytes.Equal(fb, off) {
+		t.Error("the build after the fallback differs from the cache-off build")
+	}
+}
+
 // removeFeEntries removes the front end cache's entries (every fe
 // directory) from the back-end cache dir, keeping the module entries.
 // Only a pack's fe directory (packs/<shard>/<key>/fe): a two hex digit

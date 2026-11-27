@@ -155,6 +155,16 @@ pub struct Checker {
   /// The kernel a struct field holds, by "struct object\nfield", and a
   /// kernel list's element by "struct object\nfield\nindex".
   kernel_fields: Map[Str, Str] = {}
+  /// Kernel calls whose kernel is a struct field that had no name when
+  /// their body was checked (the struct literal that names it may be in a
+  /// body checked later): judged again by kernel_finish (task #1017).
+  kernel_retry: List[KernelRetry] = []
+  /// kernel_finish is judging kernel_retry's calls: what is still unknown
+  /// is reported.
+  kernel_retrying: Bool = false
+  /// kernel_finish ran: a body checked after it (lazily, as the build
+  /// reaches it) is checked alone.
+  kernel_late: Bool = false
   /// What a function asks of the kernel it is passed (a wrapper), by
   /// its object, and the calls that pass a known kernel to a function,
   /// checked against those once every body has been read.

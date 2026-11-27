@@ -471,7 +471,31 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
   }
   let ks = c.kernels_of(ke)
   if ks.is_empty() {
+    if c.kernel_retrying {
+      // judged again at the end, with every checked body's struct
+      // literals read: still no name. A module whose bodies are not all
+      // checked (a dependency's or a skipped module's, checked as the
+      // build reaches them) may name it in a body not checked: its own
+      // full check says
+      if !c.lazy_mod(c.cur_mod) {
+        c.kernel_unknown_report(ke)
+      }
+      return
+    }
     c.kernel_wrap_note(fd, args, names, ke)
+    if c.kernel_waits(ke) {
+      // a kernel field with no name yet. The struct literal that names
+      // it may be in a body checked after this one (later in the file,
+      // or reached later by a build that checks bodies as it goes), so
+      // the call is not judged by the order bodies are checked in: it
+      // waits for kernel_finish. In a body checked after that (alone),
+      // nothing is reported: XO1525 here stopped builds of a program
+      // whose full check passes (task #1017)
+      if !c.kernel_late {
+        c.kernel_retry.push(KernelRetry{fo: fo, call: call, file: c.cur_file, module: c.cur_mod})
+      }
+      return
+    }
     c.kernel_unknown(ke)
     return
   }
@@ -522,6 +546,35 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
   }
 }
 
+/// A kernel call kept for kernel_finish: the called function, the call,
+/// and where it was checked.
+struct KernelRetry {
+  fo: Int
+  call: Expr
+  file: Int
+  module: Int
+}
+
+/// Whether a kernel argument that has no name is one a struct literal
+/// checked later could still name: a field of a struct value (`m.k`), or
+/// an element at a constant index of such a field (`m.ks[2]`), in a
+/// function that is not `@kernel_unchecked`.
+fn (c: Checker) kernel_waits(ke: Expr) -> Bool {
+  if c.ctx >= 0 && doc_has(c.kernel_doc(c.ctxs[c.ctx].fn_obj), "@kernel_unchecked") {
+    return false
+  }
+  match kernel_bare(ke) {
+    SelectorExpr(x: x, ..) => c.kernel_struct_of(x) != None
+    IndexExpr(x: base, index: index, ..) => {
+      match kernel_bare(base) {
+        SelectorExpr(x: recv, ..) => c.kernel_struct_of(recv) != None && c.const_int(c.cur_file, index, 0) != None
+        _ => false
+      }
+    }
+    _ => false
+  }
+}
+
 /// XO1525 for a kernel argument that is not a kernel field or a kernel
 /// list element, unless it is a name bound in the calling function (a
 /// parameter or a local: a wrapper or a kernel held in a local, which a
@@ -558,6 +611,11 @@ fn (var c: Checker) kernel_unknown(ke: Expr) {
     }
     _ => {}
   }
+  c.kernel_unknown_report(ke)
+}
+
+/// The XO1525 diagnostic itself.
+fn (var c: Checker) kernel_unknown_report(ke: Expr) {
   let d = c.error("XO1525", parser.expr_span(ke), "the kernel of this call is not known to the checker, so its buffers and parameters cannot be checked")
   c.note(d, "pass a field (or a list field's element at a constant index) that a struct literal sets with a `@kernel_new` call and a literal name, in a struct documented `@kernel_source` (decision 0770)")
   c.note(d, "a function that runs a kernel named at run time is documented `@kernel_unchecked`")
@@ -740,6 +798,26 @@ fn (var c: Checker) kernel_passed(fo: Int, call: Expr) {
 /// Once every body is read: each call that passed a known kernel to a
 /// wrapper is checked against what the wrapper's inner call passes.
 fn (var c: Checker) kernel_finish() {
+  // the kernel calls that waited for a struct literal checked after them
+  // (task #1017): judged now, where they were checked
+  let retry = c.kernel_retry
+  c.kernel_retry = []
+  if !retry.is_empty() {
+    let saved_file = c.cur_file
+    let saved_mod = c.cur_mod
+    c.kernel_retrying = true
+    for r in retry {
+      c.cur_mod = r.module
+      c.set_file(r.file)
+      c.kernel_call_check(r.fo, r.call)
+    }
+    c.kernel_retrying = false
+    c.cur_mod = saved_mod
+    if saved_file >= 0 {
+      c.set_file(saved_file)
+    }
+  }
+  c.kernel_late = true
   // tagged buffers passed to a function that binds its own parameters
   // at a known kernel's slots (task #986)
   let tagged = c.kernel_tagged
