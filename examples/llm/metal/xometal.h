@@ -60,6 +60,10 @@ void xg_free_next(void);
 void xg_free_more(void);
 void xg_free_more3(void);
 int64_t xg_conc(void);
+// XO_METAL_CONC=7 (a prototype, task #1026): the barriers the shim placed
+// by itself and the runs it judged, since the process began.
+int64_t xg_auto_barriers(void);
+int64_t xg_auto_runs(void);
 void xg_conc_set(int64_t level);
 // The buffer's bytes; valid until it is freed (Xo copies).
 // File ranges read into a buffer's memory, several at once (xometal.m).

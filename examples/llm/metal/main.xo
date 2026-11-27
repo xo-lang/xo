@@ -586,6 +586,12 @@ fn main(os: Os) {
     None => {}
   }
   os.stdio.println("metal on ${mg.xg_device()}")
+  if (args.get(0) ?? "") == "dispatch" {
+    // dispatch [N [ROUNDS [GRID]]]: what a run costs through the shim
+    // (dispatch.xo, task #1026); no model
+    dispatch_bench(os, Int.parse(args.get(1) ?? "") ?? 1572, Int.parse(args.get(2) ?? "") ?? 7, Int.parse(args.get(3) ?? "") ?? 32)
+    return
+  }
   if (args.get(0) ?? "") == "linear" {
     linear(os, args.get(1) ?? "", args.get(2) ?? "", args.get(3) ?? "y.bin")
     return

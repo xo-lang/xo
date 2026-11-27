@@ -1,0 +1,184 @@
+// What a dispatch costs through the shim (task #1026): N runs of a kernel
+// that does almost nothing, issued as the engines issue theirs (xg_begin,
+// xg_add with its buffers bound and its parameter words, xg_commit), so
+// the time is the calling thread's encoding and the GPU's cost of
+// starting a run, not a kernel's work. Inkling's generated token is
+// 1,572 such runs at 64k positions (xo-ai, 2026-11-26).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+// (one float a thread: the grid's work is nothing against the dispatch)
+// (eight names for one body: a token's runs alternate between kernels,
+// and a run after another kernel's sets another pipeline)
+fn touch_src() -> Str {
+  var b = StrBuilder.new()
+  b.write("#include <metal_stdlib>\nusing namespace metal;\n")
+  for i in 0..8 {
+    b.write("kernel void touch${i}(device float *out [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  out[g] = float(p[0] + g + ${i});\n}\n")
+  }
+  // inc: out = in + 1, the chain's kernel (in is read only)
+  b.write("kernel void inc(device float *out [[buffer(0)]], device const float *in [[buffer(1)]], uint g [[thread_position_in_grid]]) {\n  out[g] = in[g] + 1.0f;\n}\n")
+  b.freeze()
+}
+
+// A chain of n runs over two buffers, each run reading what the one
+// before it wrote (out = in + 1, the two buffers changing places): the
+// first value of the last buffer written, n when every run saw the run
+// before it. `free`: every run marked as needing no barrier.
+fn dispatch_chain(inc: Int, a: Int, b: Int, n: Int, grid: Int, conc: Int, free: Bool) -> Int uses ffi {
+  mg.xg_zero(a)
+  mg.xg_zero(b)
+  mg.xg_conc_set(conc)
+  mg.xg_begin()
+  let none: List[UInt32] = []
+  for i in 0..n {
+    if free {
+      mg.xg_free_next()
+    }
+    let bl = if i % 2 == 0 { [b, a] } else { [a, b] }
+    let _r = mg.xg_add(inc, view_of(bl), grid, 1, 0, view_of(none))
+  }
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  let last = if (n - 1) % 2 == 0 { b } else { a }
+  Int(mg.xg_read_at(last, 0, 4).view[Float32]()[0])
+}
+
+struct DispatchRow {
+  // microseconds for the whole batch
+  encode: Int
+  loop: Int
+  wall: Int
+  gpu: Int
+}
+
+// One batch of n runs, each binding `bufs` buffers and `words` parameter
+// words over a grid of `grid` threads: the shim's encode time (xg_begin
+// to the end of encoding), this thread's time in the loop of xg_add
+// calls (the Xo side and the crossing into C with it), the batch's wall
+// time and its span on the GPU.
+fn dispatch_batch(clock: Clock, ks: List[Int], bls: List[List[Int]], ps: List[UInt32], n: Int, grid: Int, free: Bool) -> DispatchRow uses (ffi, clock) {
+  mg.xg_begin()
+  let t0 = clock.now()
+  for i in 0..n {
+    if free {
+      // (XO_METAL_CONC: this run needs no barrier after the one before)
+      mg.xg_free_next()
+    }
+    let _r = mg.xg_add(ks[i % ks.len()], view_of(bls[i % bls.len()]), grid, 1, 0, view_of(ps))
+  }
+  let loop = clock.since(t0).micros()
+  let wall = mg.xg_commit()
+  DispatchRow{encode: mg.xg_last_encode_us(), loop: loop, wall: wall, gpu: mg.xg_last_gpu_us()}
+}
+
+fn median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}
+
+// `metal dispatch [N [ROUNDS [GRID]]]`: a table, one row a setting, of
+// nanoseconds a run (the batch's figure over N), the median of ROUNDS
+// batches after one that is not counted.
+fn dispatch_bench(os: Os, n: Int, rounds: Int, grid: Int) {
+  let src = touch_src()
+  var kall: List[Int] = []
+  for i in 0..8 {
+    let k = mg.xg_kernel(src, "touch${i}")
+    if k == 0 {
+      os.stdio.println("dispatch: ${mg.xg_last_error()}")
+      return
+    }
+    kall.push(k)
+  }
+  var all: List[Int] = []
+  for _ in 0..32 {
+    let b = mg.xg_alloc(4096 * 4)
+    if b == 0 {
+      os.stdio.println("dispatch: ${mg.xg_last_error()}")
+      return
+    }
+    all.push(b)
+  }
+  let inc = mg.xg_kernel(src, "inc")
+  if inc == 0 {
+    os.stdio.println("dispatch: ${mg.xg_last_error()}")
+    return
+  }
+  // the order of dependent runs: a chain of n runs must count to n
+  for (name, conc, free) in [("serial", 0, false), ("concurrent, a barrier a run", 1, false), ("concurrent, no barriers", 1, true), ("concurrent, the shim's barriers (7)", 7, false)] {
+    let b0 = mg.xg_auto_barriers()
+    let r0 = mg.xg_auto_runs()
+    var worst = n
+    for _ in 0..5 {
+      let got = dispatch_chain(inc, all[30], all[31], n, grid, conc, free)
+      if got != n {
+        worst = got
+      }
+    }
+    os.stdio.println("chain of ${n} runs, ${name}: ${if worst == n { "right (${n}) five times" } else { "WRONG, ${worst}" }}${if conc == 7 { "; ${mg.xg_auto_barriers() - b0} barriers for ${mg.xg_auto_runs() - r0} runs" } else { "" }}")
+  }
+  mg.xg_conc_set(0)
+  os.stdio.println("dispatch: ${n} runs a batch, grid ${grid}, median of ${rounds} batches; nanoseconds a run")
+  os.stdio.println("(conc: 0 the serial encoder; 1 the concurrent encoder with a barrier before every run; 1 free: no barriers, every run marked independent)")
+  os.stdio.println("| conc | chunk | kernels | buffer sets | buffers | words | shim encode | xg_add loop | wall | GPU span | wall, whole batch us |")
+  os.stdio.println("|---|---|---|---|---|---|---|---|---|---|---|")
+  // (kernels: how many pipelines the runs alternate between; buffer
+  // sets: 1 binds the same buffers every run, 2 alternates two sets)
+  let short = (os.env.get("XO_DISPATCH_ROWS") ?? "") == "conc"
+  let settings = if short {
+    [(32, 8, 2, 0, false), (32, 8, 2, 1, false), (32, 8, 2, 1, true), (32, 8, 2, 7, false), (32, 8, 16, 0, false), (32, 8, 16, 7, false), (32, 1, 1, 0, false), (32, 1, 1, 7, false)]
+  } else {
+    [(32, 1, 1, 0, false), (0, 1, 1, 0, false), (32, 8, 1, 0, false), (32, 1, 2, 0, false), (32, 8, 2, 0, false), (0, 8, 2, 0, false)]
+  }
+  for (chunk, nk, nsets, conc, free) in settings {
+    mg.xg_batch_chunk(chunk)
+    mg.xg_conc_set(conc)
+    for nb in if short { [6] } else { [2, 6, 16] } {
+      for nw in if short { [11] } else { [1, 11] } {
+        let ks = kall[0..nk]
+        // (the kernel writes its buffer 0 and has no other: with 16
+        // sets every run writes another buffer than the 15 before it)
+        var bls: List[List[Int]] = [all[0..nb]]
+        if nsets == 2 {
+          bls.push(all[16..16 + nb])
+        }
+        if nsets == 16 {
+          bls = []
+          for j in 0..16 {
+            bls.push([all[j]] + all[16..16 + nb - 1])
+          }
+        }
+        var ps: List[UInt32] = []
+        for i in 0..nw {
+          ps.push(UInt32(i))
+        }
+        let _warm = dispatch_batch(os.clock, ks, bls, ps, n, grid, free)
+        var enc: List[Int] = []
+        var lp: List[Int] = []
+        var wall: List[Int] = []
+        var gpu: List[Int] = []
+        for _ in 0..rounds {
+          let r = dispatch_batch(os.clock, ks, bls, ps, n, grid, free)
+          if r.wall < 0 {
+            os.stdio.println("dispatch: ${mg.xg_last_error()}")
+            return
+          }
+          enc.push(r.encode)
+          lp.push(r.loop)
+          wall.push(r.wall)
+          gpu.push(r.gpu)
+        }
+        let per = fn(us: Int) -> Int { us * 1000 / n }
+        let ab = mg.xg_auto_barriers()
+        let ar = mg.xg_auto_runs()
+        let _count = dispatch_batch(os.clock, ks, bls, ps, n, grid, free)
+        let note = if conc == 7 { " (${mg.xg_auto_barriers() - ab} barriers of ${mg.xg_auto_runs() - ar})" } else { "" }
+        os.stdio.println("| ${conc}${if free { " free" } else { "" }}${note} | ${chunk} | ${nk} | ${nsets} | ${nb} | ${nw} | ${per(median(enc))} | ${per(median(lp))} | ${per(median(wall))} | ${per(median(gpu))} | ${median(wall)} |")
+      }
+    }
+  }
+  mg.xg_batch_chunk(32)
+  mg.xg_conc_set(0)
+}

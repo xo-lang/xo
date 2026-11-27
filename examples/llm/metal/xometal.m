@@ -137,6 +137,9 @@ const char *xg_self_path(void) {
   return info.dli_fname;
 }
 
+// Per kernel handle: (used << 32) | writes, the buffer indexes it has and may write.
+static NSMutableDictionary<NSNumber *, NSNumber *> *kaccess;
+
 int64_t xg_kernel(const char *src, const char *name) {
   @autoreleasepool {
     if (!ready()) return 0;
@@ -168,11 +171,26 @@ int64_t xg_kernel(const char *src, const char *name) {
     }
     id<MTLFunction> fn = [lib newFunctionWithName:@(name)];
     if (!fn) { fail([NSString stringWithFormat:@"no kernel function named %s", name]); return 0; }
-    id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:fn error:&e];
+    // (the kernel's own account of its buffers, for XO_METAL_CONC=7: bit
+    // i of `used` when it has a buffer at index i, of `writes` when it
+    // may write it; a kernel whose account cannot be had writes all)
+    MTLComputePipelineReflection *refl = nil;
+    id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:fn options:MTLPipelineOptionBindingInfo reflection:&refl error:&e];
     if (!p) { fail(e.localizedDescription); return 0; }
+    uint32_t used = 0xffffffffu, writes = 0xffffffffu;
+    if (refl) {
+      used = 0; writes = 0;
+      for (id<MTLBinding> bd in refl.bindings) {
+        if (bd.type != MTLBindingTypeBuffer || bd.index >= 30) continue;
+        used |= 1u << bd.index;
+        if (bd.access != MTLBindingAccessReadOnly) writes |= 1u << bd.index;
+      }
+    }
     int64_t kh = keep(p);
     if (!knames) knames = [NSMutableDictionary new];
     knames[@(kh)] = @(name);
+    if (!kaccess) kaccess = [NSMutableDictionary new];
+    kaccess[@(kh)] = @(((uint64_t)used << 32) | writes);
     return kh;
   }
 }
@@ -389,8 +407,28 @@ void xg_batch_spin(int64_t on) { batch_spin = on != 0; }
 // concurrently, with a buffer barrier before every run but one that
 // xg_free_next marks as independent of the run before it.
 static int conc_on = -1, free_next;
+// XO_METAL_CONC=7 (task #1026, a prototype): the shim places the
+// barriers itself. Since the last barrier (or the encoder's start) it
+// keeps the buffers runs wrote and the buffers they only read; a run
+// gets a barrier only when it has a buffer one of them wrote, or writes
+// one that one of them read. A buffer is the Metal buffer under the
+// handle, whatever range of it is bound: two ranges of one buffer
+// conflict. Past AUTO_CAP buffers the next run takes a barrier.
+#define AUTO_CAP 96
+static __unsafe_unretained id<MTLBuffer> auto_w[AUTO_CAP], auto_r[AUTO_CAP];
+static int auto_nw, auto_nr;
+static int64_t auto_barriers, auto_runs;
+int64_t xg_auto_barriers(void) { return auto_barriers; }
+// (a line on standard error when a process that used level 7 ends)
+static void auto_report(void) {
+  fprintf(stderr, "xometal: XO_METAL_CONC=7 placed %lld barriers for %lld runs\n", (long long)auto_barriers, (long long)auto_runs);
+}
+int64_t xg_auto_runs(void) { return auto_runs; }
 static id<MTLComputeCommandEncoder> new_enc(id<MTLCommandBuffer> cb) {
-  if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '6' ? e[0] - '0' : 0; }
+  if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '7' ? e[0] - '0' : 0; }
+  // (a new encoder runs after the one before it: what was read and
+  // written before it is settled)
+  auto_nw = 0; auto_nr = 0;
   return conc_on > 0 ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent] : [cb computeCommandEncoder];
 }
 void xg_free_next(void) { free_next = 1; }
@@ -399,9 +437,9 @@ void xg_free_more(void) { if (conc_on >= 2) free_next = 1; }
 // (XO_METAL_CONC=3 only: the expert setup's marks)
 void xg_free_more3(void) { if (conc_on >= 3) free_next = 1; }
 // Sets the level for the batches begun after it (over XO_METAL_CONC).
-void xg_conc_set(int64_t level) { conc_on = level < 0 ? 0 : level > 6 ? 6 : (int)level; }
+void xg_conc_set(int64_t level) { conc_on = level < 0 ? 0 : level > 7 ? 7 : (int)level; }
 // The XO_METAL_CONC level (0 when off).
-int64_t xg_conc(void) { if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '6' ? e[0] - '0' : 0; } return conc_on; }
+int64_t xg_conc(void) { if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '7' ? e[0] - '0' : 0; } return conc_on; }
 
 void xg_begin(void) {
   if (!ready()) return;
@@ -444,6 +482,10 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     prof_k[prof_n++] = kernel;
   }
   [batch_enc setComputePipelineState:p];
+  uint64_t kacc = ~0ull;
+  __unsafe_unretained id<MTLBuffer> run_b[30];
+  int run_w[30], run_n = 0;
+  if (conc_on == 7) { NSNumber *ka = kaccess[@(kernel)]; if (ka) kacc = ka.unsignedLongLongValue; }
   [lock lock];
   for (int64_t i = 0; i < buf_count; i++) {
     int64_t a = bufs[i];
@@ -458,6 +500,9 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
       rc_ok[a] = 1;
     }
     [batch_enc setBuffer:rc_buf[a] offset:rc_off[a] atIndex:(NSUInteger)i];
+    if (conc_on == 7 && i < 30 && ((kacc >> 32) >> i) & 1) {
+      if (run_n < 30) { run_b[run_n] = rc_buf[a]; run_w[run_n] = (kacc >> i) & 1; run_n++; }
+    }
   }
   [lock unlock];
   if (count > 0) [batch_enc setBytes:params length:(NSUInteger)count * sizeof(uint32_t) atIndex:30];
@@ -467,7 +512,22 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   if (group_width > 0) { w = (NSUInteger)group_width; h = (NSUInteger)group_rows; }
   if (w > (NSUInteger)gx) w = (NSUInteger)gx;
   if (h > (NSUInteger)gy) h = (NSUInteger)gy;
-  if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+  if (conc_on == 7) {
+    int need = auto_nw + run_n > AUTO_CAP || auto_nr + run_n > AUTO_CAP;
+    for (int i = 0; i < run_n && !need; i++) {
+      for (int j = 0; j < auto_nw && !need; j++) need = auto_w[j] == run_b[i];
+      if (run_w[i]) for (int j = 0; j < auto_nr && !need; j++) need = auto_r[j] == run_b[i];
+    }
+    if (need) {
+      [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+      auto_nw = 0; auto_nr = 0;
+      auto_barriers++;
+    }
+    for (int i = 0; i < run_n; i++) {
+      if (run_w[i]) auto_w[auto_nw++] = run_b[i]; else auto_r[auto_nr++] = run_b[i];
+    }
+    if (auto_runs++ == 0) atexit(auto_report);
+  } else if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
   free_next = 0;
   [batch_enc dispatchThreads:MTLSizeMake((NSUInteger)gx, (NSUInteger)gy, 1) threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
   batch_runs++;

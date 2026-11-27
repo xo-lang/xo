@@ -238,6 +238,25 @@ Measurements: `bench/results/ds41-2026-11-26.md`.
 
 ## Inkling 2 Mini (ink.xo)
 
+`metal dispatch [N [ROUNDS [GRID]]]` measures what a run costs through the shim, with no model
+(`metal/dispatch.xo`, task #1026): N runs a batch (1,572, Inkling's runs a generated token at 64k positions) of
+a kernel that writes one float a thread, issued as the engines issue theirs (`xg_begin`, `xg_add`,
+`xg_commit`), and a table of nanoseconds a run: the shim's encode time, the `xg_add` loop seen from Xo, wall,
+and the batch's span on the GPU. First a chain of N dependent runs is counted under each ordering, which must
+give N. On an M5 Ultra (2026-11-27, GPU otherwise idle, 6 buffers and 11 parameter words a run, 8 kernels in
+turn): encode 0.4 to 0.5 us a run (the Xo side adds nothing; parameter words nothing, 16 buffers 0.1 us),
+1.3 us a run on the GPU for one kernel and 1.55 with kernels in turn, so about 2.5 ms of a token is dispatch;
+of that, about 1 us a run is the serial encoder keeping the runs in order: the concurrent encoder with no
+barriers runs the same batch at 0.33 to 0.45 us a run (and gives a wrong chain, 114 of 1,572), with a barrier
+before every run at 1.6 to 2.0. `XO_METAL_CONC=7` (a prototype, off by default) is the concurrent encoder with
+barriers the shim places itself: each kernel's buffers and which it may write come from the pipeline's own
+account (a non-const argument counts as written); a run gets a barrier when it has a buffer a run since the
+last barrier wrote, or writes one a run since then read, judged on the Metal buffer whatever range is bound.
+Runs writing 16 buffers in turn: 0.52 to 0.60 us a run (49 barriers of 1,572) against 1.57 serial; all on one
+buffer: 1.64 against 1.33, worse, so it pays only where enough runs are free of the ones before (more than
+about a quarter). `XO_DISPATCH_ROWS=conc` prints those rows; a process that used level 7 says at its end how
+many barriers it placed for how many runs. Not measured here: a model's token under level 7.
+
 `metal ink DIR IDS [N]` runs Inkling 2 Mini (Thinking Machines, Apache 2.0; oMLX's oQ4e build,
 mlx-community/Inkling-2-Mini-oQ4e-mtp: dense matrices at 8 bits, the experts as 4 bit floating point codes or 4
 bits affine) from prompt ids (`metal inkids DIR TEXT` makes them), greedy, the text model only. 24 layers of

@@ -1,0 +1,83 @@
+// The shim's own barriers (XO_METAL_CONC=7, task #1026) on the GPU: a
+// chain of dependent runs stays in order, and runs that touch nothing
+// the runs before them wrote get no barrier.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+test "level 7: a chain of dependent runs counts right, with a barrier at every run but an encoder's first" {
+  let inc = mk_kernel(touch_src(), "inc") ?? e => fault(e)
+  let a = mg.xg_alloc(4096 * 4)
+  let b = mg.xg_alloc(4096 * 4)
+  expect(a != 0 && b != 0) == true
+  mg.xg_batch_chunk(32)
+  // the serial encoder, then the shim's barriers: the same count
+  expect(dispatch_chain(inc, a, b, 200, 256, 0, false)) == 200
+  let b0 = mg.xg_auto_barriers()
+  let r0 = mg.xg_auto_runs()
+  for _ in 0..5 {
+    expect(dispatch_chain(inc, a, b, 200, 256, 7, false)) == 200
+  }
+  expect(mg.xg_auto_runs() - r0) == 1000
+  // 200 runs are 8 encoders (the first part goes after 4 runs, then at
+  // every 32nd): each encoder's first run needs no barrier, every other
+  // run reads what the run before it wrote
+  expect(mg.xg_auto_barriers() - b0) == 5 * (200 - 8)
+  mg.xg_conc_set(0)
+  mg.xg_free(a)
+  mg.xg_free(b)
+}
+
+test "level 7: runs that write buffers no run before them touched get no barrier; a kernel's read-only buffer is shared freely" {
+  let inc = mk_kernel(touch_src(), "inc") ?? e => fault(e)
+  var outs: List[Int] = []
+  for _ in 0..8 {
+    outs.push(mg.xg_alloc(4096 * 4))
+  }
+  let src = mg.xg_alloc(4096 * 4)
+  mg.xg_zero(src)
+  mg.xg_batch_chunk(0)
+  mg.xg_conc_set(7)
+  let none: List[UInt32] = []
+  // eight runs read src and write eight buffers: no hazard
+  let b0 = mg.xg_auto_barriers()
+  mg.xg_begin()
+  for o in outs {
+    let _r = mg.xg_add(inc, view_of([o, src]), 256, 1, 0, view_of(none))
+  }
+  expect(mg.xg_commit() >= 0) == true
+  expect(mg.xg_auto_barriers() - b0) == 0
+  for o in outs {
+    expect(Int(mg.xg_read_at(o, 0, 4).view[Float32]()[0])) == 1
+  }
+  // read after write: the second run reads what the first wrote
+  let b1 = mg.xg_auto_barriers()
+  mg.xg_begin()
+  let _r1 = mg.xg_add(inc, view_of([outs[0], src]), 256, 1, 0, view_of(none))
+  let _r2 = mg.xg_add(inc, view_of([outs[1], outs[0]]), 256, 1, 0, view_of(none))
+  expect(mg.xg_commit() >= 0) == true
+  expect(mg.xg_auto_barriers() - b1) == 1
+  expect(Int(mg.xg_read_at(outs[1], 0, 4).view[Float32]()[0])) == 2
+  // write after read: the second run writes what the first read
+  let b2 = mg.xg_auto_barriers()
+  mg.xg_begin()
+  let _r3 = mg.xg_add(inc, view_of([outs[2], outs[1]]), 256, 1, 0, view_of(none))
+  let _r4 = mg.xg_add(inc, view_of([outs[1], src]), 256, 1, 0, view_of(none))
+  expect(mg.xg_commit() >= 0) == true
+  expect(mg.xg_auto_barriers() - b2) == 1
+  expect(Int(mg.xg_read_at(outs[2], 0, 4).view[Float32]()[0])) == 3
+  expect(Int(mg.xg_read_at(outs[1], 0, 4).view[Float32]()[0])) == 1
+  // write after write: two runs write one buffer, the second's value stays
+  let b3 = mg.xg_auto_barriers()
+  mg.xg_begin()
+  let _r5 = mg.xg_add(inc, view_of([outs[3], outs[2]]), 256, 1, 0, view_of(none))
+  let _r6 = mg.xg_add(inc, view_of([outs[3], src]), 256, 1, 0, view_of(none))
+  expect(mg.xg_commit() >= 0) == true
+  expect(mg.xg_auto_barriers() - b3) == 1
+  expect(Int(mg.xg_read_at(outs[3], 0, 4).view[Float32]()[0])) == 1
+  mg.xg_conc_set(0)
+  mg.xg_batch_chunk(32)
+  for o in outs {
+    mg.xg_free(o)
+  }
+  mg.xg_free(src)
+}
