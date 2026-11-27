@@ -67,7 +67,17 @@ pub interface Engine {
   // here (a request's cache_control mark): a backend whose cut back to
   // a position is not exact everywhere keeps what makes this one so;
   // the others do nothing
-  fn mark(self, cache: Cache) uses ffi
+  fn mark(self, cache: Cache) uses (ffi, fs.read, fs.write)
+  // a conversation that already holds a stored start of ids (task
+  // #1018: a state a backend wrote to disk at a mark, by an earlier
+  // process too): the longest one that ends at one of marks (positions
+  // of ids, ascending). Its cache and the positions it holds; an empty
+  // cache and 0 when none is stored for these ids; an empty cache and -1
+  // from a backend that stores no states (the prompt is read in full);
+  // -2 with cache cut to nothing when a restore failed part way
+  // cache is the conversation taken for the request: a backend that
+  // restores gives it up (it is not freed by the caller)
+  fn resume(self, ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) uses (ffi, fs.read, fs.write)
   fn is_eos(self, tok: Int) -> Bool
   fn is_gemma(self) -> Bool
   fn last_error(self) -> Str uses ffi
@@ -648,7 +658,7 @@ fn next_part(at: Int, piece: Int, base: Int, stops: List[Int]) -> (Int, Bool) {
   (end, false)
 }
 
-fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str, Bool) -> Bool uses fx) -> Gen uses (fx, ffi, clock, fs.write) {
+fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str, Bool) -> Bool uses fx) -> Gen uses (fx, ffi, clock, fs.read, fs.write) {
   // (with a temperature every token is a read and a draw in one turn
   // of the model: no step in flight, no guesses, no shared batch)
   let drawn = pick.temp > 0.0
@@ -680,6 +690,33 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
       take_session(m, store, ids)
     })
   })
+  // a state stored at one of the request's marks, past what the kept
+  // conversations hold (a new server process, or another system prompt
+  // in between): the backend restores it and the prompt is read from
+  // there. A backend that stores none says so, and nothing changes
+  var past: List[Int] = []
+  for st in stops {
+    if st > p {
+      past.push(st)
+    }
+  }
+  if !past.is_empty() {
+    let (c2, n2) = sh.gpu.with(fn(var n) {
+      n = n + 1
+      m.resume(ids, past, cache)
+    })
+    if n2 > p && n2 < ids.len() {
+      cache = c2
+      p = n2
+      how = "a stored state restored"
+    } else if n2 == -2 {
+      // (a stored state failed part way: the backend's conversation is
+      // empty again and the prompt is read in full)
+      cache = c2
+      p = 0
+      how = "a stored state failed to restore"
+    }
+  }
   let t_take = clock.since(tg0).micros() - t_tok
   var fed: List[Int] = []
   var fresh: List[Int] = []
@@ -1348,7 +1385,7 @@ fn report(os: Os, g: Gen) {
 
 // The Anthropic endpoints over a backend, added to r: POST /v1/messages
 // and /v1/messages/count_tokens. reply_cap: the most tokens of a reply.
-fn messages_routes(env: Env, clock: Clock, stdio: Stdio, var r: http.Router, be: Backend, reply_cap: Int) uses (clock, env, ffi, fs.write, net.dial, stdio) {
+fn messages_routes(env: Env, clock: Clock, stdio: Stdio, var r: http.Router, be: Backend, reply_cap: Int) uses (clock, env, ffi, fs.read, fs.write, net.dial, stdio) {
   r.handle("POST /v1/messages/count_tokens", fn(req) {
     let ask = match parse_ask(req.body, reply_cap) {
       Ok(a) => a
@@ -1394,7 +1431,7 @@ fn messages_routes(env: Env, clock: Clock, stdio: Stdio, var r: http.Router, be:
 
 // The messages endpoints alone over any backend, on addr until the
 // process ends (the proxy example: llama.cpp's server behind them).
-pub fn serve_backend(os: Os, be: Backend, addr: Str) -> () ! Str uses (clock, env, ffi, fs.write, net.dial, net.listen, stdio) {
+pub fn serve_backend(os: Os, be: Backend, addr: Str) -> () ! Str uses (clock, env, ffi, fs.read, fs.write, net.dial, net.listen, stdio) {
   let cap0 = Int.parse(os.env.get("XO_CHAT_MAX_REPLY") ?? "") ?? MAX_REPLY
   var r = http.router()
   messages_routes(os.env, os.clock, os.stdio, r, be, if cap0 < 1 { MAX_REPLY } else { cap0 })

@@ -21,7 +21,7 @@ pub interface Backend {
   fn id(self) -> Str
   fn format(self) -> Str
   fn count(self, prompt: Str) -> Int uses net.dial
-  fn generate(self, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, net.dial, sync)
+  fn generate(self, prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.read, fs.write, net.dial, sync)
 }
 
 // A model in this process (serve.xo's generate over an Engine).
@@ -60,7 +60,7 @@ fn (b: EngineBackend) count(prompt: Str) -> Int {
   b.tk.encode(prompt).len()
 }
 
-fn (b: EngineBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, sync) {
+fn (b: EngineBackend) generate(prompt: Str, marks: List[Int], max_tokens: Int, pick: Pick, emit: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.read, fs.write, sync) {
   generate(b.m, b.tk, b.sh, b.clock, prompt, marks, max_tokens, pick, fn(piece, _first) { emit(piece) })
 }
 
@@ -532,7 +532,7 @@ fn gen_usage(g: Gen) -> Str {
 
 // A request answered whole: the generation (for the log) and the
 // message's JSON ("" when the generation failed, the reason in g.err).
-fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.write, net.dial, sync) {
+fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.read, fs.write, net.dial, sync) {
   let prompt = ask_prompt(b, ask)
   let format = b.format()
   // (a live format's reply is read as it is written, to end at a stop
@@ -569,7 +569,7 @@ fn answer(b: Backend, ask: Ask, id: Str) -> (Gen, Str) uses (ffi, clock, fs.writ
 // thinking, text and calls go out as they are written; another
 // format's text goes out as it is made and its calls at the end, since
 // a call is parsed before its block can start.
-fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.write, net.dial, sync) {
+fn answer_stream(b: Backend, ask: Ask, id: Str, send: fn(Str) -> Bool uses sync) -> Gen uses (ffi, clock, fs.read, fs.write, net.dial, sync) {
   let format = b.format()
   let live = format_live(format)
   let model = json.encode_str(ask.model)

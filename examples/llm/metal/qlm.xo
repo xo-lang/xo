@@ -323,6 +323,11 @@ fn (n: QLm) fork(cache: Cache, k: Int) -> Cache {
 // (a cut back is exact, or has its own copy: nothing to keep)
 fn (n: QLm) mark(cache: Cache) {}
 
+// (no states stored on disk: the prompt is read in full)
+fn (n: QLm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) {
+  (Cache{keys: [], values: [], len: 0}, -1)
+}
+
 fn (n: QLm) free(cache: Cache) {
   if cache.keys.is_empty() {
     return

@@ -9,6 +9,7 @@
 // it back and reads the tokens between again.
 
 use c "xometal.h" link "libxometal.dylib" as mg
+use std/json
 
 // Kept states beside the empty one (XO_INK_KEEPS): each is about 340 MB
 // past 1,024 positions and 66 KB a position more, 1.4 GB at the 15,600
@@ -39,6 +40,8 @@ struct InkRun {
   // the handles of the states kept at a request's marks: they go last
   // when room is made
   pinned: List[Int]
+  // what the disk store did, newest last (stats reports and clears it)
+  notes: List[Str]
 }
 
 struct InkLm {
@@ -47,6 +50,8 @@ struct InkLm {
   // kept states for prompts' ends, and for requests' marks
   keeps: Int
   marks: Int
+  // states on disk (inkstate.xo; off unless XO_INK_STATE_DIR is set)
+  store: InkStore
 }
 
 fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
@@ -64,7 +69,8 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let cap = m.max_pos
   let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
   let marks = Int.parse(os.env.get("XO_INK_MARKS") ?? "") ?? INK_MARKS
-  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)], pinned: []}), cap: cap, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }})
+  let store = ink_store_open(os, dir)?
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }})
 }
 
 // Of kept states (positions, handle; the first the empty state), the
@@ -351,9 +357,105 @@ fn (n: InkLm) mark(cache: Cache) {
   n.cell.with(fn(var r) {
     if cache.len == r.held.len() {
       r.keep_here(n.marks, true)
+      let note = n.store_write(r)
+      if note != "" {
+        r.notes.push(note)
+      }
     }
     0
   })
+}
+
+// The state as it is (after r.held) goes to the disk store when the
+// store is on, the mark is long enough and no file holds it yet. What
+// happened, "" for nothing.
+fn (n: InkLm) store_write(r: InkRun) -> Str uses (ffi, fs.read, fs.write) {
+  let k = r.held.len()
+  if !n.store.on() || k < n.store.min {
+    return ""
+  }
+  let key = n.store.key(r.held, k)
+  if n.store.has(key) {
+    return ""
+  }
+  var bytes = 24 + 4 * k
+  for (_buf, _off, nb, _cache) in r.m.snap_bufs(k) {
+    bytes = bytes + 8 + nb
+  }
+  let why = n.store.room(bytes)
+  if why != "" {
+    return "state of ${k} positions not written: ${why}"
+  }
+  let tmp = n.store.temp() ?? e => return "state of ${k} positions not written: ${e}"
+  match r.m.snap_save(n.store.fs, tmp, r.held, k, 0) {
+    Ok(_nb) => {}
+    Err(e) => {
+      n.store.fs.remove(tmp) ?? _e => ()
+      return "state of ${k} positions not written: ${e}"
+    }
+  }
+  match n.store.commit(tmp, key) {
+    Ok(gone) => "state of ${k} positions written (${bytes >> 20} MB, ${key[0..12]}); ${gone.len()} older removed"
+    Err(e) => {
+      n.store.fs.remove(tmp) ?? _e => ()
+      "state of ${k} positions not written: ${e}"
+    }
+  }
+}
+
+// The longest stored state that ends at one of the request's marks is
+// restored: the conversation then holds exactly those positions, kept in
+// memory as a mark's state too. Nothing is restored while another
+// conversation has the engine (cache is not that one).
+fn (n: InkLm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) {
+  let none = Cache{keys: [], values: [], len: 0}
+  if !n.store.on() {
+    return (none, -1)
+  }
+  let found = n.store.stored(ids, marks)
+  if found.is_empty() {
+    return (none, 0)
+  }
+  let got = n.cell.with(fn(var r) {
+    if r.taken && cache.keys.is_empty() {
+      return 0
+    }
+    for (k, key) in found {
+      // (the kept states are of the conversation that goes)
+      if !r.back_to(0) {
+        r.taken = false
+        return 0
+      }
+      match r.m.snap_load(n.store.fs, n.store.path(key), ids, false) {
+        Ok(got) => {
+          if got == k {
+            r.held = ids[0..k]
+            r.taken = true
+            r.keep_here(n.marks, true)
+            n.store.touch(key)
+            r.notes.push("state of ${k} positions restored (${key[0..12]})")
+            return k
+          }
+        }
+        Err(e) => {
+          // (part of a file may have been written into the engine)
+          r.notes.push("state ${key[0..12]} not restored: ${e}")
+        }
+      }
+    }
+    // nothing restored: the engine is at the empty state, and the
+    // caller's conversation, if it had one, is gone with it
+    r.taken = !cache.keys.is_empty()
+    -2
+  })
+  if got > 0 {
+    return (Cache{keys: [0], values: [], len: got}, got)
+  }
+  if got == -2 && !cache.keys.is_empty() {
+    // the caller's conversation was cut to nothing on the way
+    return (Cache{keys: cache.keys, values: [], len: 0}, -2)
+  }
+  (none, 0)
 }
 
 fn (n: InkLm) free(cache: Cache) {
@@ -382,7 +484,12 @@ fn (n: InkLm) stats() -> Str {
     }
     (r.keeps.len(), b)
   })
-  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576}"
+  let notes = n.cell.with(fn(var r) {
+    let ns = r.notes
+    r.notes = []
+    ns
+  })
+  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576},\"state_store\":${json.encode(notes).to_str() ?? "[]"}"
 }
 
 fn (n: InkLm) id() -> Str { "ink2-mini" }

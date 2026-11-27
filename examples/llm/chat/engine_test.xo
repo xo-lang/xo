@@ -35,6 +35,8 @@ fn test_tokenizer() -> Tokenizer {
 struct FakeRun {
   held: List[Int]
   log: List[Str]
+  // times resume was asked of an engine that stores no states
+  asked: Int = 0
 }
 
 // An engine that "generates" one fixed reply: the next token after a
@@ -45,6 +47,9 @@ struct FakeRun {
 struct FakeEngine {
   cell: Mutex[FakeRun]
   reply: List[Int]
+  // the positions it has a stored state for (resume restores the
+  // longest that is one of the marks asked); [-1]: it stores none
+  stored: List[Int] = [-1]
 }
 
 fn next_of(held: List[Int], reply: List[Int]) -> Int {
@@ -146,6 +151,33 @@ fn (n: FakeEngine) free(cache: Cache) {
     r.log.push("free")
     0
   })
+}
+
+fn (n: FakeEngine) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) {
+  if n.stored == [-1] {
+    n.cell.with(fn(var r) {
+      r.asked = r.asked + 1
+      0
+    })
+    return (Cache{keys: [], values: [], len: 0}, -1)
+  }
+  var best = 0
+  for k in marks {
+    if n.stored.contains(k) && k > best {
+      best = k
+    }
+  }
+  n.cell.with(fn(var r) {
+    r.log.push("resume ${marks}: ${best}")
+    if best > 0 {
+      r.held = ids[0..best]
+    }
+    0
+  })
+  if best == 0 {
+    return (Cache{keys: [], values: [], len: 0}, 0)
+  }
+  (Cache{keys: [0], values: [], len: best}, best)
 }
 
 fn (n: FakeEngine) mark(cache: Cache) {
@@ -296,4 +328,57 @@ test "a request that asks for them gets the reply's token ids and the prompt's c
   // not asked: Anthropic's members only
   let (_g2, plain) = answer(b, ask_of(body.replace("XO", "")), "2")
   expect(plain.contains("xo_")) == false
+}
+
+test "an engine that stores no states is asked once, says so, and the prompt is read in full" {
+  let tk = test_tokenizer()
+  let raw = "<|message_model|><|content_text|>amber<|end_message|>"
+  let m = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw)}
+  let b = EngineBackend{m: m, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  let ask = marked_ask("What is rule 1?")
+  let prompt = ask_prompt(b, ask)
+  let all = tk.encode(prompt).len()
+  let at = tk.encode(prompt[0..mark_offsets("ink", ask.msgs, ask.tools, ask.marks, prompt)[0]]).len()
+  let (g, body) = answer(b, ask, "1")
+  expect(g.err) == ""
+  expect(m.cell.with(fn(var r) { r.asked })) == 1
+  let log = m.take_log()
+  expect(log[0..4]) == ["new", "feed ${at}@0", "mark@${at}", "read ${all - at}@${at}"]
+  expect(usage_of(body).starts_with("read ${all - at}, kept ${at}, held 0,")) == true
+  expect((parsed(body).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"amber\"}]"
+}
+
+test "a state stored at the request's mark is restored and the prompt read from there; none stored, read in full" {
+  let tk = test_tokenizer()
+  let raw = "<|message_model|><|content_text|>amber<|end_message|>"
+  let ask = marked_ask("What is rule 1?")
+  let m0 = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw)}
+  let b0 = EngineBackend{m: m0, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  let prompt = ask_prompt(b0, ask)
+  let all = tk.encode(prompt).len()
+  let at = tk.encode(prompt[0..mark_offsets("ink", ask.msgs, ask.tools, ask.marks, prompt)[0]]).len()
+  // a new process whose engine has the mark's state stored
+  let m = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw), stored: [at]}
+  let b = EngineBackend{m: m, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  let (g, body) = answer(b, ask, "1")
+  expect(g.err) == ""
+  let log = m.take_log()
+  expect(log[0..2]) == ["resume [${at}]: ${at}", "read ${all - at}@${at}"]
+  expect(log.contains("new")) == false
+  expect(log.filter(fn(l) { l.starts_with("feed ") }).len()) == 0
+  expect(usage_of(body).starts_with("read ${all - at}, kept 0, held ${at},")) == true
+  expect((parsed(body).get("content") ?? json.Value.Null).encode()) == "[{\"type\":\"text\",\"text\":\"amber\"}]"
+  // the same question again: the kept conversation serves it, the store is not asked
+  let (g2, _body2) = answer(b, ask, "2")
+  expect(g2.err) == ""
+  expect(m.take_log().filter(fn(l) { l.starts_with("resume") }).len()) == 0
+  // an engine with states stored, none for this prompt: asked, then the whole prompt read
+  let m3 = FakeEngine{cell: Mutex.new(FakeRun{held: [], log: []}), reply: tk.encode(raw), stored: [at + 1]}
+  let b3 = EngineBackend{m: m3, tk: tk, sh: test_shared(os.fs, 4096), clock: os.clock}
+  let (g3, body3) = answer(b3, ask, "3")
+  expect(g3.err) == ""
+  let log3 = m3.take_log()
+  expect(log3.contains("resume [${at}]: 0")) == true
+  expect(log3.contains("feed ${at}@0")) == true
+  expect(usage_of(body3).starts_with("read ${all - at}, kept ${at}, held 0,")) == true
 }

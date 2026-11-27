@@ -1,0 +1,285 @@
+// States on disk for the chat server (task #1018): the state a request's
+// cache_control mark leaves behind (a system prompt's) is written to a
+// file once, and a later server process restores it instead of reading
+// the prompt again. Off unless XO_INK_STATE_DIR names a directory.
+//
+// A state's file is KEY.xoinksn, KEY the sha256 of: the prefix's token
+// ids, the weights' id, the engine's id and the state's format. The
+// engine's id is the hash of the sources this binary was built from
+// (embedded below), so a state written by another build of the engine is
+// never found, with no constant to raise by hand. Ink.snap_load checks
+// the file's own ids too: the key finds a file, it does not vouch for it.
+
+use std/crypto
+use std/embed
+
+// (what the engine is built from: this module's Xo files, its kernels
+// and the Metal shim's source as it stood at the build; the shim's
+// library is built apart by build.sh, from the same file)
+const INK_SRC_XO: embed.Dir = embed("*.xo")
+const INK_SRC_K: embed.Dir = embed("kernels/*.metal")
+const INK_SRC_M: Str = embed("xometal.m")
+const INK_SRC_H: Str = embed("xometal.h")
+
+const INK_STATE_EXT = ".xoinksn"
+const INK_STATE_USED = ".used"
+const INK_STATE_TMP = "tmp-"
+// (the format written: float32, exact; the lossy ones are not used here)
+const INK_STATE_FMT = "f32"
+const INK_STATE_MAX_GB = 8
+const INK_STATE_FLOOR_GB = 60
+const INK_STATE_MIN = 1024
+
+// The hash of named parts: each part's name, its length and its bytes,
+// in the order given.
+fn ink_hash_parts(parts: List[(Str, Bytes)]) -> Str {
+  var b = BytesBuilder.with_capacity(1 << 16)
+  for (name, data) in parts {
+    b.write_str("${name}\n${data.len()}\n")
+    b.write(data)
+  }
+  crypto.sha256(b.freeze()).to_hex()
+}
+
+// The engine's id: the hash of the sources embedded in this binary (the
+// module's test files are not part of a build and are left out).
+fn ink_engine_id() -> Str {
+  var parts: List[(Str, Bytes)] = []
+  for p in INK_SRC_XO.paths() {
+    if !p.ends_with("_test.xo") {
+      parts.push((p, INK_SRC_XO.read(p) ?? b""))
+    }
+  }
+  for p in INK_SRC_K.paths() {
+    parts.push((p, INK_SRC_K.read(p) ?? b""))
+  }
+  parts.push(("xometal.m", INK_SRC_M.bytes()))
+  parts.push(("xometal.h", INK_SRC_H.bytes()))
+  ink_hash_parts(parts)
+}
+
+// The weights' id: config.json's bytes and, of each .safetensors file in
+// dir by name, its name, its size and its header (the tensors' names,
+// types, shapes and places). No pass over the weights themselves.
+fn ink_weights_id(fs: Fs, dir: Str) -> Str ! Str uses fs.read {
+  var parts: List[(Str, Bytes)] = []
+  let cfg = fs.read("${dir}/config.json") ?? e => return Err("${e}")
+  parts.push(("config.json", cfg))
+  let all = fs.read_dir(dir) ?? e => return Err("${e}")
+  var names: List[Str] = []
+  var sizes: Map[Str, Int] = {}
+  for fi in all {
+    if !fi.is_dir && fi.name.ends_with(".safetensors") {
+      names.push(fi.name)
+      sizes[fi.name] = fi.size
+    }
+  }
+  names = names.sort()
+  for name in names {
+    let f = fs.open("${dir}/${name}") ?? e => return Err("${e}")
+    let lb = (f.read_at(0, 8) ?? e => return Err("${name}: ${e}")) ?? b""
+    if lb.len() != 8 {
+      return Err("${name}: no safetensors header")
+    }
+    let v = lb.view[UInt32]()
+    let n = Int(v[0])
+    if Int(v[1]) != 0 || n <= 0 || n > 256 << 20 {
+      return Err("${name}: a safetensors header of ${n} bytes")
+    }
+    let head = (f.read_at(8, n) ?? e => return Err("${name}: ${e}")) ?? b""
+    f.close() ?? _e => ()
+    if head.len() != n {
+      return Err("${name}: the header is cut short")
+    }
+    parts.push(("${name} ${sizes.get(name) ?? 0}", head))
+  }
+  if names.is_empty() {
+    return Err("${dir}: no .safetensors file")
+  }
+  Ok(ink_hash_parts(parts))
+}
+
+// The key of the state after ids' first k tokens.
+fn ink_state_key(ids: List[Int], k: Int, weights: Str, engine: Str, fmt: Str) -> Str {
+  var b = BytesBuilder.with_capacity(k * 8 + 256)
+  b.write_str("xo ink state\n${weights}\n${engine}\n${fmt}\n${k}\n")
+  for i in 0..k {
+    b.write_le(ids[i], 8)
+  }
+  crypto.sha256(b.freeze()).to_hex()
+}
+
+// One state file as the directory lists it: its key, its bytes and when
+// it was last written or restored (nanoseconds).
+struct InkStateFile {
+  key: Str
+  size: Int
+  used: Int
+}
+
+// The keys to remove so that the files hold at most cap bytes: the ones
+// used longest ago first, never `keep` (the one just written), which
+// stays even when it alone is over the cap.
+fn ink_state_evict(files: List[InkStateFile], cap: Int, keep: Str) -> List[Str] {
+  var total = 0
+  for f in files {
+    total = total + f.size
+  }
+  var rest = files.filter(fn(f) { f.key != keep })
+  var gone: List[Str] = []
+  while total > cap && !rest.is_empty() {
+    // (the one used longest ago; of two used at the same time, by key)
+    var at = 0
+    for (i, f) in rest.indexed() {
+      if f.used < rest[at].used || (f.used == rest[at].used && f.key < rest[at].key) {
+        at = i
+      }
+    }
+    gone.push(rest[at].key)
+    total = total - rest[at].size
+    rest.remove_at(at)
+  }
+  gone
+}
+
+// Whether a file of `bytes` may be written: the volume keeps `floor`
+// bytes free after it.
+fn ink_state_room(available: Int, bytes: Int, floor: Int) -> Bool {
+  available - bytes >= floor
+}
+
+struct InkStore {
+  fs: Fs
+  // "" when the disk cache is off
+  dir: Str
+  weights: Str
+  engine: Str
+  cap: Int
+  floor: Int
+  // a mark of fewer positions is not written (a read is as quick)
+  min: Int
+}
+
+fn ink_store_off(fs: Fs) -> InkStore {
+  InkStore{fs: fs, dir: "", weights: "", engine: "", cap: 0, floor: 0, min: 0}
+}
+
+// The store XO_INK_STATE_DIR names (off when it is unset or empty); the
+// directory is made when it is missing. An error says why a named store
+// cannot be used.
+fn ink_store_open(os: Os, model: Str) -> InkStore ! Str {
+  let dir = os.env.get("XO_INK_STATE_DIR") ?? ""
+  if dir == "" {
+    return Ok(ink_store_off(os.fs))
+  }
+  os.fs.create_dir_all(dir) ?? e => return Err("XO_INK_STATE_DIR: ${e}")
+  let weights = ink_weights_id(os.fs, model)?
+  let cap = Int.parse(os.env.get("XO_INK_STATE_MAX_GB") ?? "") ?? INK_STATE_MAX_GB
+  let floor = Int.parse(os.env.get("XO_INK_STATE_FLOOR_GB") ?? "") ?? INK_STATE_FLOOR_GB
+  let min = Int.parse(os.env.get("XO_INK_STATE_MIN") ?? "") ?? INK_STATE_MIN
+  Ok(InkStore{fs: os.fs, dir: dir, weights: weights, engine: ink_engine_id(), cap: cap << 30, floor: floor << 30, min: if min < 1 { 1 } else { min }})
+}
+
+fn (s: InkStore) on() -> Bool { s.dir != "" }
+
+fn (s: InkStore) key(ids: List[Int], k: Int) -> Str {
+  ink_state_key(ids, k, s.weights, s.engine, INK_STATE_FMT)
+}
+
+fn (s: InkStore) path(key: Str) -> Str { "${s.dir}/${key}${INK_STATE_EXT}" }
+
+fn (s: InkStore) has(key: Str) -> Bool uses fs.read {
+  s.fs.exists(s.path(key)) ?? _e => false
+}
+
+// The state files there, each with its last use: the later of its own
+// time and its KEY.used note's (written at each restore; the store has
+// no clock, the file system's times are its clock).
+fn (s: InkStore) files() -> List[InkStateFile] uses fs.read {
+  let all = s.fs.read_dir(s.dir) ?? _e => return []
+  var used: Map[Str, Int] = {}
+  for fi in all {
+    if fi.name.ends_with(INK_STATE_USED) {
+      used[fi.name[0..fi.name.len() - INK_STATE_USED.len()]] = fi.modified.unix_nanos()
+    }
+  }
+  var out: List[InkStateFile] = []
+  for fi in all {
+    if !fi.is_dir && fi.name.ends_with(INK_STATE_EXT) {
+      let key = fi.name[0..fi.name.len() - INK_STATE_EXT.len()]
+      let own = fi.modified.unix_nanos()
+      let note = used.get(key) ?? 0
+      out.push(InkStateFile{key: key, size: fi.size, used: if note > own { note } else { own }})
+    }
+  }
+  out
+}
+
+// A restore of key is recorded (it goes last when room is made).
+fn (s: InkStore) touch(key: Str) uses fs.write {
+  s.fs.write("${s.path(key)[0..s.path(key).len() - INK_STATE_EXT.len()]}${INK_STATE_USED}", b"") ?? _e => ()
+}
+
+// Whether a state of `bytes` may be written now, and why not.
+fn (s: InkStore) room(bytes: Int) -> Str uses fs.read {
+  let du = s.fs.disk_usage(s.dir) ?? e => return "${e}"
+  if !ink_state_room(du.available, bytes, s.floor) {
+    return "${du.available >> 30} GB free, ${s.floor >> 30} GB must stay free after ${bytes >> 20} MB"
+  }
+  ""
+}
+
+// A new temporary file's path in the store, for a state being written.
+fn (s: InkStore) temp() -> Str ! Str uses fs.write {
+  s.fs.create_temp(s.dir, INK_STATE_TMP) ?? e => Err("${e}")
+}
+
+// The written temporary file gets key's name (a file of that name is
+// whole: a partial one never has it); then the store is brought under
+// its cap, key's file staying, and temporary files left by a process
+// that died an hour or more before go. Returns what was removed.
+fn (s: InkStore) commit(tmp: Str, key: Str) -> List[Str] ! Str uses (fs.read, fs.write) {
+  s.fs.rename(tmp, s.path(key)) ?? e => return Err("${e}")
+  var gone: List[Str] = []
+  for k in ink_state_evict(s.files(), s.cap, key) {
+    s.fs.remove(s.path(k)) ?? _e => ()
+    s.fs.remove("${s.dir}/${k}${INK_STATE_USED}") ?? _e => ()
+    gone.push(k)
+  }
+  let all = s.fs.read_dir(s.dir) ?? _e => return Ok(gone)
+  var now = 0
+  for fi in all {
+    if fi.modified.unix_nanos() > now {
+      now = fi.modified.unix_nanos()
+    }
+  }
+  for fi in all {
+    let stale = fi.name.starts_with(INK_STATE_TMP) && now - fi.modified.unix_nanos() > 3600 * 1000000000
+    let orphan = fi.name.ends_with(INK_STATE_USED) && !s.has(fi.name[0..fi.name.len() - INK_STATE_USED.len()])
+    if !fi.is_dir && (stale || orphan) {
+      s.fs.remove("${s.dir}/${fi.name}") ?? _e => ()
+    }
+  }
+  Ok(gone)
+}
+
+// Of a request's marks (positions of ids, ascending), the ones a stored
+// state exists for, longest first: (positions, key).
+fn (s: InkStore) stored(ids: List[Int], marks: List[Int]) -> List[(Int, Str)] uses fs.read {
+  var out: List[(Int, Str)] = []
+  if !s.on() {
+    return out
+  }
+  var i = marks.len() - 1
+  while i >= 0 {
+    let k = marks[i]
+    if k >= s.min && k < ids.len() {
+      let key = s.key(ids, k)
+      if s.has(key) {
+        out.push((k, key))
+      }
+    }
+    i = i - 1
+  }
+  out
+}

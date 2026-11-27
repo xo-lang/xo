@@ -1,0 +1,191 @@
+// The disk store of states (task #1018), without a model.
+
+fn ist_ids(n: Int) -> List[Int] {
+  var ids: List[Int] = []
+  for i in 0..n {
+    ids.push(200000 + i * 7 % 911)
+  }
+  ids
+}
+
+test "a state's key follows its prefix, the weights, the engine and the format, and nothing after the mark" {
+  let ids = ist_ids(40)
+  let k = ink_state_key(ids, 30, "w", "e", "f32")
+  expect(k.len()) == 64
+  expect(ink_state_key(ids, 30, "w", "e", "f32")) == k
+  // what follows the mark does not matter
+  var longer = ids
+  longer.push(5)
+  var other = ids
+  other[35] = 1
+  expect(ink_state_key(longer, 30, "w", "e", "f32")) == k
+  expect(ink_state_key(other, 30, "w", "e", "f32")) == k
+  // each part does
+  var one = ids
+  one[29] = one[29] + 1
+  expect(ink_state_key(one, 30, "w", "e", "f32") != k) == true
+  expect(ink_state_key(ids, 29, "w", "e", "f32") != k) == true
+  expect(ink_state_key(ids, 30, "w2", "e", "f32") != k) == true
+  expect(ink_state_key(ids, 30, "w", "e2", "f32") != k) == true
+  expect(ink_state_key(ids, 30, "w", "e", "f16") != k) == true
+}
+
+test "the engine's id is the hash of the sources in the binary, test files apart" {
+  let id = ink_engine_id()
+  expect(id.len()) == 64
+  expect(ink_engine_id()) == id
+  // this module's sources are there, this file among them, and the id is not the empty hash
+  expect(INK_SRC_XO.contains("ink.xo")) == true
+  expect(INK_SRC_XO.contains("inklm.xo")) == true
+  expect(INK_SRC_XO.contains("inkstate_test.xo")) == true
+  expect(INK_SRC_K.contains("kernels/ink.metal")) == true
+  expect(INK_SRC_M.len() > 1000) == true
+  // one byte of one source changes it; a part's name does too
+  let a = ink_hash_parts([("ink.xo", b"fn a() {}"), ("k.metal", b"x")])
+  expect(ink_hash_parts([("ink.xo", b"fn a() {}"), ("k.metal", b"x")])) == a
+  expect(ink_hash_parts([("ink.xo", b"fn b() {}"), ("k.metal", b"x")]) != a) == true
+  expect(ink_hash_parts([("ink2.xo", b"fn a() {}"), ("k.metal", b"x")]) != a) == true
+  // (a byte moved from one part to the next is another hash: lengths are hashed)
+  expect(ink_hash_parts([("ink.xo", b"fn a() {"), ("k.metal", b"}x")]) != a) == true
+}
+
+fn ist_safetensors(header: Str, data: Int) -> Bytes {
+  var b = BytesBuilder.with_capacity(64)
+  b.write_le(header.len(), 8)
+  b.write_str(header)
+  b.write(Bytes.zeroed(data))
+  b.freeze()
+}
+
+test "the weights' id follows config.json and each file's name, size and header" {
+  let fs = os.fs
+  fs.create_dir_all("w1") ?? e => fault("${e}")
+  let h = "{\"a\":{\"dtype\":\"F32\",\"shape\":[4],\"data_offsets\":[0,16]}}"
+  fs.write("w1/config.json", b"{\"n\":1}") ?? e => fault("${e}")
+  fs.write("w1/model-00001.safetensors", ist_safetensors(h, 16)) ?? e => fault("${e}")
+  fs.write("w1/notes.txt", b"not weights") ?? e => fault("${e}")
+  let id = ink_weights_id(fs, "w1") ?? e => fault(e)
+  expect(id.len()) == 64
+  expect(ink_weights_id(fs, "w1") ?? _e => "") == id
+  // a file that is not weights does not count
+  fs.write("w1/notes.txt", b"changed") ?? e => fault("${e}")
+  expect(ink_weights_id(fs, "w1") ?? _e => "") == id
+  // the config, a header, a size and a name each do
+  fs.write("w1/config.json", b"{\"n\":2}") ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w1") ?? _e => "") != id) == true
+  fs.write("w1/config.json", b"{\"n\":1}") ?? e => fault("${e}")
+  expect(ink_weights_id(fs, "w1") ?? _e => "") == id
+  fs.write("w1/model-00001.safetensors", ist_safetensors(h.replace("F32", "F16"), 16)) ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w1") ?? _e => "") != id) == true
+  fs.write("w1/model-00001.safetensors", ist_safetensors(h, 32)) ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w1") ?? _e => "") != id) == true
+  fs.write("w1/model-00001.safetensors", ist_safetensors(h, 16)) ?? e => fault("${e}")
+  fs.write("w1/model-00002.safetensors", ist_safetensors(h, 16)) ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w1") ?? _e => "") != id) == true
+  // no weights, or a file that is not safetensors: an error, not an id
+  fs.create_dir_all("w2") ?? e => fault("${e}")
+  fs.write("w2/config.json", b"{}") ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w2") ?? e => e).contains("no .safetensors")) == true
+  fs.write("w2/x.safetensors", b"abc") ?? e => fault("${e}")
+  expect((ink_weights_id(fs, "w2") ?? e => e).contains("no safetensors header")) == true
+}
+
+test "room is made from the state used longest ago, never from the one just written" {
+  let fs3 = [InkStateFile{key: "a", size: 300, used: 10}, InkStateFile{key: "b", size: 300, used: 30}, InkStateFile{key: "c", size: 300, used: 20}]
+  // under the cap nothing goes
+  expect(ink_state_evict(fs3, 900, "c")) == []
+  expect(ink_state_evict(fs3, 1000, "")) == []
+  // the oldest goes first, then the next, until the cap holds
+  expect(ink_state_evict(fs3, 899, "b")) == ["a"]
+  expect(ink_state_evict(fs3, 300, "b")) == ["a", "c"]
+  // the one just written stays although it is the oldest by time
+  expect(ink_state_evict(fs3, 600, "a")) == ["c"]
+  // and stays when it alone is over the cap
+  expect(ink_state_evict(fs3, 100, "a")) == ["c", "b"]
+  expect(ink_state_evict([InkStateFile{key: "a", size: 300, used: 10}], 100, "a")) == []
+  // the same time: by key
+  expect(ink_state_evict([InkStateFile{key: "z", size: 5, used: 1}, InkStateFile{key: "y", size: 5, used: 1}], 5, "")) == ["y"]
+}
+
+test "a state is written only when the floor stays free after it" {
+  expect(ink_state_room(100, 30, 60)) == true
+  expect(ink_state_room(100, 40, 60)) == true
+  expect(ink_state_room(100, 41, 60)) == false
+  expect(ink_state_room(50, 0, 60)) == false
+}
+
+fn ist_store(fs: Fs, dir: Str, cap: Int) -> InkStore {
+  fs.create_dir_all(dir) ?? e => fault("${e}")
+  InkStore{fs: fs, dir: dir, weights: "w", engine: "e", cap: cap, floor: 0, min: 8}
+}
+
+// A made-up state of n bytes written the way the wrapper writes one.
+fn ist_put(s: InkStore, key: Str, n: Int) -> List[Str] uses (fs.read, fs.write) {
+  let tmp = s.temp() ?? e => fault(e)
+  expect(tmp.contains("/tmp-")) == true
+  s.fs.write(tmp, Bytes.zeroed(n)) ?? e => fault("${e}")
+  // (not there under its name before the rename)
+  expect(s.has(key)) == false
+  s.commit(tmp, key) ?? e => fault(e)
+}
+
+test "the store: written under a temporary name then renamed, found by a request's marks, counted, brought under its cap" {
+  let s = ist_store(os.fs, "st1", 2500)
+  expect(s.on()) == true
+  expect(ink_store_off(os.fs).on()) == false
+  let ids = ist_ids(64)
+  let k16 = s.key(ids, 16)
+  let k40 = s.key(ids, 40)
+  expect(s.stored(ids, [16, 40])) == []
+  expect(ist_put(s, k16, 1000)) == []
+  expect(s.has(k16)) == true
+  expect(s.path(k16)) == "st1/${k16}.xoinksn"
+  // found at its mark only; a mark under the store's minimum, or one that is the whole prompt, is never looked for
+  expect(s.stored(ids, [16, 40])) == [(16, k16)]
+  expect(s.stored(ids, [40])) == []
+  expect(s.stored(ids, [4, 64])) == []
+  expect(ist_put(s, k40, 1000)) == []
+  // the longest first
+  expect(s.stored(ids, [16, 40])) == [(40, k40), (16, k16)]
+  // another prompt's marks find nothing
+  var other = ids
+  other[3] = 9
+  expect(s.stored(other, [16, 40])) == []
+  // another engine or other weights find nothing
+  let s2 = InkStore{fs: os.fs, dir: "st1", weights: "w", engine: "e2", cap: 2500, floor: 0, min: 8}
+  expect(s2.stored(ids, [16, 40])) == []
+  expect(s.files().map(fn(f) { f.size })) == [1000, 1000]
+  // no temporary file is left, and a file of another name is not a state
+  os.fs.write("st1/README", b"x") ?? e => fault("${e}")
+  expect(s.files().len()) == 2
+  let names = (os.fs.read_dir("st1") ?? e => fault("${e}")).map(fn(f) { f.name })
+  expect(names.filter(fn(n) { n.starts_with("tmp-") })) == []
+}
+
+test "the store's cap: the state restored last stays, the other goes; its note goes with it" {
+  let s = ist_store(os.fs, "st2", 2500)
+  let ids = ist_ids(64)
+  let ka = s.key(ids, 10)
+  let kb = s.key(ids, 20)
+  let kc = s.key(ids, 30)
+  expect(ist_put(s, ka, 1000)) == []
+  expect(ist_put(s, kb, 1000)) == []
+  // (a's use is recorded after b was written: b is now the one used longest ago)
+  s.touch(ka)
+  expect(os.fs.exists("st2/${ka}.used") ?? _e => false) == true
+  s.touch(kb)
+  s.touch(ka)
+  let used = s.files()
+  expect(used.len()) == 2
+  // a third does not fit: one goes, never the new one
+  let gone = ist_put(s, kc, 1000)
+  expect(gone.len()) == 1
+  expect(gone[0] == ka || gone[0] == kb) == true
+  expect(s.has(kc)) == true
+  expect(s.files().len()) == 2
+  expect(os.fs.exists("st2/${gone[0]}.used") ?? _e => true) == false
+  // a file larger than the cap alone stays, everything else goes
+  let kd = s.key(ids, 40)
+  expect(ist_put(s, kd, 5000).len()) == 2
+  expect(s.files().map(fn(f) { f.key })) == [kd]
+}

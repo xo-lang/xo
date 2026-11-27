@@ -84,6 +84,11 @@ fn (n: Lm) fork(cache: Cache, k: Int) -> Cache { fork_cache(cache, k) }
 // (a cut back is exact: nothing to keep)
 fn (n: Lm) mark(cache: Cache) {}
 
+// (no states stored on disk: the prompt is read in full)
+fn (n: Lm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) {
+  (Cache{keys: [], values: [], len: 0}, -1)
+}
+
 fn (n: Lm) free(cache: Cache) { free_cache(cache) }
 
 fn (n: Lm) last_error() -> Str {

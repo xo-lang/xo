@@ -366,6 +366,26 @@ backend reads the prompt up to each mark as a part of its own and tells the engi
 a state there, among the marks' own (`XO_INK_MARKS`, 2), so another conversation on the same system prompt starts
 from its end and not from nothing; the other engines' cuts are exact and they do nothing.
 
+A mark's state outlives the process when `XO_INK_STATE_DIR` names a directory (`metal/inkstate.xo`, task #1018;
+unset, nothing is written): at a mark of 1,024 positions or more (`XO_INK_STATE_MIN`) the state is written once
+to `KEY.xoinksn`, under a temporary name first and then renamed, so a file of that name is whole. A request
+whose kept conversations fall short of one of its marks asks the engine for a stored state (`Engine.resume`)
+before it reads: a new server process then restores a system prompt it has seen in about the time the file
+takes to read, and reads only what follows. KEY is the sha256 of the prefix's token ids, the weights' id
+(config.json and each safetensors file's name, size and header), the engine's id and the state's format
+(float32, exact). The engine's id is the hash of the sources the binary was built from (the module's Xo files,
+its kernels and the Metal shim's source, embedded at build time), so a state written by another build of the
+engine is not found: no constant to raise, and a rebuild after any change to the engine reads the prompt once
+more. The shim's library is built apart (`build.sh`); a library built from another `xometal.m` than the
+binary's is not seen by the id. The file's own token ids are checked again when it is restored. Limits: the
+directory holds at most 8 GB of states (`XO_INK_STATE_MAX_GB`; the one written or restored longest ago goes
+first, the one just written never, with a `KEY.used` note written at each restore as the record of use), and
+nothing is written unless 60 GB stay free on its volume afterwards (`XO_INK_STATE_FLOOR_GB`). What the store
+did is in the server's stats (`state_store`). The other engines store no states: they answer "not supported"
+and the prompt is read in full. Tested without a model (`metal/inkstate_test.xo`: the key, the ids, the cap,
+the floor, the rename; `chat/engine_test.xo`: the server's use of `Engine.resume` and both fallbacks); that a
+restored state gives the same reply as a read one is a measurement on the model, not shown by these tests.
+
 `proxy LLAMA_URL FORMAT [ADDR]` (`proxy/main.xo`) is the same messages endpoint in front of llama.cpp's server
 (`chat/llama.xo`, a second `Backend`): the request is written in the model's chat format, sent to `/completion`
 as text, and the stream read back into blocks. Start llama-server with `--special` so the format's markers are in
