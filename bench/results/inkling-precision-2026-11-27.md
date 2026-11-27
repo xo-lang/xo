@@ -178,6 +178,45 @@ every fusion bit but two under `XO_INK_KVH` where only the fused key writer had 
 with a unit test; the rows above are the second pass. The 02:39 window's `XO_INK_KVH` rows were made when that
 mask lost only the one bit, and stand.)
 
+## Two neighbouring questions: strict math in the kernels, and sums in another order (main 80ca0f04d3; first looks)
+
+Both were sized the same morning for the owner; nothing here changed a default. Single guarded runs, 100
+tokens generated, not timing rows.
+
+Strict math. The Metal compiler builds every kernel of examples/llm with its fast math (reordering and
+contraction of float operations allowed; decision 0287's strictness was made for Xo's own compiler), and
+`XO_METAL_MATH=safe` compiles them strict with precise functions. Default against safe:
+
+| | default (fast math) | `XO_METAL_MATH=safe` |
+|---|---|---|
+| short prompt, generation, tokens a second | 66.6 | 65.9 |
+| 16,468 tokens, read, ms | 14,497 | 14,552 |
+| 16,468 tokens, generation | 56.1 | 55.1 |
+| the 20,256-token text, perplexity | 9.6866 | 9.7076 |
+
+Strict costs 1 to 2% of generation and under 1% of the read. The 100 generated tokens are the same at both
+prompts; the last prompt position's stream differs by 3.5e-7 of its norm on the short prompt and 1.2e-2 after
+a 16,468-token read. Teacher-forced on the 20,256-token text safe is mean KL 4.0e-4 nats from the default
+(largest 8.5e-3) with the same most likely token at 252 of 256 positions: between the float32 floor of a
+changed sum order (2.2e-5, 256 of 256) and half precision (2.0e-3, 245 of 256). Neither build is the
+reference, and 256 positions do not tell 9.6866 from 9.7076.
+
+Sums in another order, on top of main's default (`XO_INK_FUSE` 98191: every fusion in it keeps the order of
+its sums, and the engine's bits). Generation, tokens a second, at the short prompt / 2,782 / 16,468 tokens:
+
+| setting | short | 2,782 | 16,468 |
+|---|---|---|---|
+| default | 66.5 | 60.2 | 55.8 |
+| the gate's sums over 4 threads (+16) | 66.7 | 60.0 | 56.3 |
+| the gate's sums over 8 threads (+32) | 67.3 | 60.4 | 56.4 |
+| the default without its order-keeping router (89999) | 65.4 | 59.0 | 55.2 |
+| the router's sums in four chains a lane (`XO_INK_RT4=1`, a branch) | 68.8 | 61.7 | 57.4 |
+
+The 100 generated tokens equal the default's in every row; the streams differ in last bits on the short
+prompt and by 1.4e-3 to 1.4e-2 of the norm after a 16,468-token read. The gate's reordering is now about 1%
+(the order-keeping form of its sums took the rest); the router's four chains are 2.5 to 3.3% over the default,
+which already has an order-keeping router.
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
