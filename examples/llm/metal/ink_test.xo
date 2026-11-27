@@ -843,7 +843,7 @@ test "the experts by expert (ikusers, ikx13fg, ikx2fg, ikxsum) give what the ker
   mg.xg_begin()
   run(ks[0], [wb, sb, gb, xb, ib, hb1], nb * np * inner, [u(h), u(inner), u(0), u(np), u(h), u(0)])
   run(ks[1], [w2b, s2b, g2b, hb1, ib, wtb, out1], nb * h, [u(h), u(inner), u(np), fbits(8.0)])
-  run_plain(ks[2], [ib, users], ex, [u(nb), u(np)])
+  let _us = kadd(ks[2], [ib, users], 32, ex, 32, [u(nb), u(np)])
   run(ks[3], [wb, sb, gb, xb, users, hb2], ex * inner, [u(h), u(inner), u(0), u(np), u(h)])
   run(ks[4], [w2b, s2b, hb2, users, part], ex * h, [u(h), u(inner), u(np)])
   run_plain(ks[5], [part, g2b, ib, wtb, out2], nb * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
@@ -963,7 +963,7 @@ test "the experts by matmul2d over slots (ikxslots, ikxgath, ikxqf, ikxact, ikxs
   let xh = mg.xg_alloc(slots * inner * 4)
   let xpart = mg.xg_alloc(slots * h * 4)
   mg.xg_begin()
-  run_plain(ks[0], [ib, users], ex, [u(nb), u(np)])
+  let _us = kadd(ks[0], [ib, users], 32, ex, 32, [u(nb), u(np)])
   run(ks[1], [wb, sb, gb, xb, users, hb1], ex * inner, [u(h), u(inner), u(0), u(np), u(h)])
   run(ks[2], [w2b, s2b, hb1, users, part], ex * h, [u(h), u(inner), u(np)])
   run_plain(ks[3], [part, g2b, ib, wtb, out1], nb * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
@@ -1366,4 +1366,74 @@ test "a served prompt is read in the engine's largest batches: the server's piec
   expect(parts[9]) == (4608, 5113)
   expect(ink_run_parts(INK_PIECE, INK_BX).len()) == 1
   expect(ink_run_parts(0, INK_BX).len()) == 0
+}
+
+// The experts' users lists by ikusers (a SIMD group an expert, task #1020) on made-up picks of nb positions,
+// against the lists counted here in the order the kernel it replaces made them (a thread an expert walking the
+// positions, then the picks): how many experts' lists differ in their count or in an entry, and the picks
+// listed in all. Expert 3 is picked by most positions (a long list), the positions do not divide by the lanes,
+// and some experts have no user.
+fn inkt_users_pair(nb: Int, experts: Int, picks: Int) -> (Int, Int) {
+  let src = ink_src()
+  let k2 = mk_kernel(src, "ikusers") ?? _e => return (-1, 0)
+  let iku = INK_BX + 1
+  var ids: List[Int] = []
+  var ib = BytesBuilder.with_capacity(nb * 32 * 4)
+  for bi in 0..nb {
+    for pk in 0..32 {
+      var e = (bi * 7 + pk * 13 + (bi * bi) % 5) % (experts - 9)
+      if pk == 2 && bi % 5 != 4 {
+        e = 3
+      }
+      ids.push(e)
+      ib.write_le(e, 4)
+    }
+  }
+  let idx = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(idx, 0, ib.freeze())
+  let u2 = mg.xg_alloc(experts * iku * 4)
+  mg.xg_zero(u2)
+  mg.xg_begin()
+  let _a = kadd(k2, [idx, u2], 32, experts, 32, [u(nb), u(picks)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0)
+  }
+  let b = mg.xg_read_at(u2, 0, experts * iku * 4).view[UInt32]()
+  var want: List[List[Int]] = []
+  for _e in 0..experts {
+    want.push([])
+  }
+  for bi in 0..nb {
+    for pk in 0..picks {
+      want[ids[bi * 32 + pk]].push(bi * 32 + pk)
+    }
+  }
+  var bad = 0
+  var listed = 0
+  for e in 0..experts {
+    let n = want[e].len()
+    var same = Int(b[e * iku]) == n
+    if same {
+      for i in 0..n {
+        if Int(b[e * iku + 1 + i]) != want[e][i] {
+          same = false
+        }
+      }
+    }
+    if !same {
+      bad += 1
+    }
+    listed += n
+  }
+  mg.xg_free(idx)
+  mg.xg_free(u2)
+  (bad, listed)
+}
+
+test "ikusers a SIMD group an expert lists every expert's users in the order of the positions, then the picks: 500 positions (not a multiple of the lanes), a full batch of 512, 8 and 1" {
+  for nb in [500, 512, 8, 1] {
+    let (bad, listed) = inkt_users_pair(nb, 128, 8)
+    expect(bad) == 0
+    expect(listed) == nb * 8
+  }
 }

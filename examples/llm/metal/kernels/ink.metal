@@ -1053,17 +1053,32 @@ kernel void ikx2a(device const uint *w [[buffer(0)]], device const ushort *s [[b
 // group a (expert, row) over that list; ikxsum adds a position's picks. The sums are those of the kernels a
 // (position, pick) above, in the same order, so a position's result does not depend on its batch.
 
-// users[e * IKU] = how many of the batch's picks are expert e, then that many entries b * 32 + pick. A thread
-// an expert. p: nb, picks
+// users[e * IKU] = how many of the batch's picks are expert e, then that many entries b * 32 + pick, in the
+// order of b, then pick. A SIMD group an expert (task #1020: a thread an expert walked the batch's 4,096 picks
+// alone, 357 us a run of a 512-position batch, 3% of a read): each lane counts its share of the positions
+// (lane 0 the first, in order), the lanes before it give its place, and it writes its own. p: nb, picks
 kernel void ikusers(device const uint *idx [[buffer(0)]], device uint *users [[buffer(1)]],
-                    constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                    uint tid [[thread_index_in_threadgroup]]) {
+  threadgroup uint cnt[32];
+  uint e = t.y, nb = p[0], per = (nb + 31u) / 32u, b0 = min(tid * per, nb), b1 = min(b0 + per, nb);
   uint n = 0;
-  for (uint bi = 0; bi < p[0]; bi++) {
+  for (uint bi = b0; bi < b1; bi++) {
     for (uint pick = 0; pick < p[1]; pick++) {
-      if (idx[bi * 32 + pick] == e) users[e * IKU + 1 + n++] = bi * 32 + pick;
+      if (idx[bi * 32 + pick] == e) n++;
     }
   }
-  users[e * IKU] = n;
+  cnt[tid] = n;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint base = 0;
+  for (uint i = 0; i < tid; i++) base += cnt[i];
+  uint k = 0;
+  for (uint bi = b0; bi < b1; bi++) {
+    for (uint pick = 0; pick < p[1]; pick++) {
+      if (idx[bi * 32 + pick] == e) users[e * IKU + 1 + base + k++] = bi * 32 + pick;
+    }
+  }
+  if (tid == 31u) users[e * IKU] = base + n;
 }
 
 // ikx13f by expert: h[(b * picks + pick) * I + i] for every user of expert e. A SIMD group an (expert, i).

@@ -384,6 +384,14 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a
   memory-bandwidth floor: bench/results/ink-fuse-2026-11-27.md. Tests: inkfuse_test.xo, each kernel against
   the chain it replaces on the GPU, bit for bit where the order is kept.
+- The batched read's lists of an expert's users (task #1020, `ikusers`): a thread an expert walked the batch's
+  4,096 picks alone, 357 us a run of a 512-position batch (the read's per-kernel profile, 0.57 s of a
+  16,468-token read's 17.3). Now a SIMD group an expert: each lane counts its share of the positions, the
+  lanes before it give its place, and it writes its own entries, so the lists are the same lists in the same
+  order and the engine's output the same bits (the last prompt position's stream after each of the 48 layer
+  steps, and 100 generated tokens, at 5,113 and 16,468 tokens). The read: 4,882 to 4,720 ms at 5,113 tokens
+  and 17,291 to 16,768 ms at 16,468 (first looks, single runs). Test: ink_test.xo, the lists against a count
+  on the CPU at 500, 512, 8 and 1 positions.
 - How far a result depends on the order of its sums (task #1021): at about 5,000 tokens of context the last
   prompt position's stream after the 48 layer steps differs by 1.5% to 2% of its norm between forms that
   differ only in the last bits of a sum (the experts by expert, in slots, or a position; the dense rows by row

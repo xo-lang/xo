@@ -962,7 +962,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     // (a batch of INK_GROUP positions or more runs the experts by expert: each expert's weights read once for
     // every position that picked it; fewer run them a (position, pick). The sums are the same either way.)
     if m.group > 0 && nb >= m.group {
-      run_plain(m.k_users, [m.idx, m.users], m.experts, [u(nb), u(m.top_k)])
+      let _us = kadd(m.k_users, [m.idx, m.users], 32, m.experts, 32, [u(nb), u(m.top_k)])
       if m.xmm > 0 && nb >= INK_MM {
         // (the picks in slots sorted by expert, an expert's users in tiles of INK_XM: gate and up rows, the
         // activation, the down rows, each position's sum)
