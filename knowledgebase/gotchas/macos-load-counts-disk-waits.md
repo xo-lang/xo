@@ -14,8 +14,8 @@ count while the CPUs sit free. Every heavyd rule that held on load (the
 admission policy's refuse_load_per_core, HEAVY_GATE_MAX_LOAD, #661's
 HEAVY_LOAD5_HOLD) read a busy Mac where the CPU was free.
 
-Fix: heavyd samples the CPU busy percent (`top -l 2 -n 0 -s 2` every
-10 s on macOS, /proc/stat on Linux; scripts/lead/heavyd probe.go
+Fix: heavyd samples the CPU busy percent (`iostat -n 0 -c 2 -w 2` every
+10 s on macOS since task #1024, 2026-11-27, top -l 2 before it; /proc/stat on Linux; scripts/lead/heavyd probe.go
 CPUBusy). While a sample is known (under a minute old), new runs wait on
 the CPU being at least 90% busy (HEAVY_CPU_BUSY_MAX, policy
 cpu_busy_max_pct), and the load counts only past a secondary cap of 6 x

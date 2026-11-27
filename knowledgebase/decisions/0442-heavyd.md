@@ -13,7 +13,8 @@ first, to be converted to Xo later.
 test and measurement: two heavy slots (pushq, then gates, then bulk), a
 gate pool with memory, count, load and stagger rules, measurements that
 open their own quiet window and drain the machine, the memory reaper
-(top's MEM, compressed pages counted), the gate stall detector, the gate
+(top's MEM, compressed pages counted; since task #1024, 2026-11-27, ps RSS
+every 5 s with top at most once a minute or near a cap), the gate stall detector, the gate
 timeout and nested runs. Each caller is its own bash process that polls
 lock directories under `$LEAD/locks` every 5 to 15 seconds, and each rule
 is spread over every caller's copy of the loop:
