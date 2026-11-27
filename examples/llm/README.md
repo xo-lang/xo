@@ -364,7 +364,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
-- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 7 by default since 2026-11-27, 0 the
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 15 by default since 2026-11-27, 0 the
   kernels one by one, also for the chat server's engine): a token's nine kernels
   that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
   three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
@@ -375,7 +375,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   a short prompt and 41.649 to 45.833 after 16,468 tokens (xo-ai's first looks, one run each, 99 tokens).
   Bits 16 and 32 split each of the gate's sums over 4 or 8 threads a value (`ikctlos`): another order of the
   sum on purpose, a measurement switch (55.6 and 56.3 tokens a second short alone, the 100 tokens equal, the
-  stream up to 3.5e-3 of its norm apart at 16,468). Bit 8 (not in the default yet): one position's
+  stream up to 3.5e-3 of its norm apart at 16,468). Bit 8 (in the default with the three): one position's
   convolution moves its own state on (`ikconvs` for `ikconv` then `ikconvst`: the thread of a channel reads
   the state, writes the result and then the state; 12 dispatches a layer step as 6), the same bits: with 15
   against 7, 58.545 to 60.476 tokens a second short and 46.004 to 46.764 at 16,468 (xo-ai's first looks).
