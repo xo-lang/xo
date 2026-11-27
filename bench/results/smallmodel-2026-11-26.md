@@ -133,6 +133,39 @@ other two at this length (44.2 against 45.0 and 44.5) and ahead on the short pro
 slower than mlx-lm's. [inkling-gap-2026-11-26.md](inkling-gap-2026-11-26.md) tracks the rows against the
 owner's target.
 
+### The 22:28 window: the Xo engine after task #1020 at every length (2026-11-26, 22:27:49 to 22:53:46)
+
+A reserved window (the lead's, schedules paused, to 23:50), Inkling only. The Xo engine is main 2c24372091 (a
+batch's products and attention through matmul2d, the read 512 positions a batch), every row a fresh process
+through main's guard.sh (d99b1eb52d: two vmmap samples, the other processes' three busiest named on a void
+row); mlx-lm and llama.cpp as in the 21:30 window. 300 tokens generated. A void row was run again in the same
+window; both runs are listed. The prompts at 65,788 and 131,548 tokens are doc-01's document 24 and 48 times
+(the ids of the 16,468 prompt with its document span repeated: the same counts the competitors' tokenizers
+give).
+
+| runtime | context, tokens | prompt read | generation, tokens a second | memory |
+|---|---|---|---|---|
+| Xo engine | 27 (short) | | 51.3 (void: others at 234%) / 51.4 | footprint 17,517 MB |
+| llama.cpp | 27 (short) | | 46.3 | rss 16.3 GiB |
+| Xo engine, three rounds | 2,782 | 2,812 / 2,817 (void: 232%) / 2,804 ms: 989 to 992 tokens a second | 43.9 / 44.0 (void) / 43.9 | footprint 17,519 MB |
+| Xo engine, two rows | 16,468 | 18,337 / 18,350 ms: 898 | 33.1 / 33.1 | footprint 19,664 MB |
+| Xo engine, two rows | 32,908 | 41,316 / 41,314 (void: 320%) ms: 796 | 24.8 / 24.7 (void) | footprint 19,662 MB |
+| Xo engine | 65,788 | 98,630 (void: 222%) / 98,585 ms: 667 | 15.8 (void) / 15.8 | footprint 21,979 MB |
+| mlx-lm PR 2086 | 65,788 | 2,288 | 40.7 | peak 22.6 GB |
+| mlx-lm PR 2086 | 131,548 | 1,616 (void: 224%) / 1,613 | 35.5 (void) / 35.5 | peak 24.9 GB |
+| Xo engine | 131,548 | 273,848 (void: 261%) / 273,813 (void: 267%) ms: 480 | 8.85 (void) / 8.87 (void) | footprint 26,706 MB |
+
+The void rows' other processes, as the guard names them: corespotlightd, git and a Claude session, Activity
+Monitor, mediaanalysisd, and `top`, which is the job scheduler's own sampling (heavyd; task #1024). The Xo
+engine has no row without a mark at 131,548 tokens; its two void rows agree to 0.02%.
+
+Against the morning's engine the read is about four times faster at every length and 3.4 to 3.6 times behind
+mlx-lm (it was 14 to 17 times). Generation is ahead on the short prompt (51.4 against 46.3 and mlx-lm's 42.95),
+level at 2,782 tokens (43.9 against 45.0 and 44.5), and falls with the context: 33.1 at 16,468 tokens (43.3),
+24.8 at 32,908 (42.6), 15.8 at 65,788 (40.7), 8.9 at 131,548 (35.5). Task #1012's stage 7 is the answer to
+that fall; its rows are in [inkling-gap-2026-11-26.md](inkling-gap-2026-11-26.md) when a window has measured
+them.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh

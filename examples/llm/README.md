@@ -314,6 +314,33 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   precision at both lengths, and three steps' logits at 5,113 tokens equal stage 5's to 6 decimals: the exact
   product sums in the old kernels' order. In profile at 5,113 tokens (5.2 s): the experts 2.35 s, the dense
   products 0.72 s, attention 1.0 s (`ikattsm2` 0.56, `ikattvm` 0.29, `ikattqm` 0.17).
+- Stage 7 (task #1012, the default): generation at long context. One position's attention goes through
+  `matmul2d` as a batch's does, exact precision, from 512 keys up (with fewer, a short prompt, the kernels a
+  head are as fast): a row tile is a key/value head's heads (8 rows, 3 used), the scores a tile of 64 keys
+  copied from the cache (`ikattqg1`, `ikattqm1`), the values the keys in ranges of 512 so the walk is many
+  threadgroups, the ranges then added in order (`ikattvm1`, `ikattvr2`). The relative term and the scale of the
+  keys nearer than the extent are a kernel a thread a (row, distance) (`ikattrl1`, and `ikattrl2` for a batch:
+  inside the softmax's SIMD group those 16 terms a key were 10 ms a token, and 0.56 s of the 5.2 s read), and
+  from 4,096 keys a row's softmax is three kernels a thread a (head, chunk of 256 keys) (`ikattsx1` to
+  `ikattsx3`; a SIMD group a head over every key was 12.6 ms a token at 65,788 tokens). That last one changes
+  the order of the softmax's sum for long rows (chunks, then across them); everything else sums in the old
+  order. `XO_INK_GEN1=0` gives the kernels a head back at every length. What the kernels a head cost: at
+  131,548 tokens of context a token was 113 ms (8.9 tokens a second), a key and a value read strided, once a
+  head. Generation, tokens a second, against stage 6 (first looks, one run each, 100 tokens): after a short
+  prompt 52.1 (51.9), after 5,113 tokens 45.4 (41.7), 16,468: 41.8 (33.1), 65,788: 36.1 (15.8); the read
+  gains from `ikattrl2`: 5,113 tokens in 4.85 s (5.2), 16,468 in 17.3 s (18.3). The 100 tokens are the same at
+  every length and `ink_batch_check.sh` passes. Two forms tried first and dropped: reading a cache row once a
+  key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
+  walking keys one after another is the limit, not the bytes read), and the relative term inside the new
+  softmax.
+- How far a result depends on the order of its sums (task #1021): at about 5,000 tokens of context the last
+  prompt position's stream after the 48 layer steps differs by 1.5% to 2% of its norm between forms that
+  differ only in the last bits of a sum (the experts by expert, in slots, or a position; the dense rows by row
+  kernels or `matmul2d`): the three passes over the core amplify a last bit through a near-tie in a router.
+  On one prompt the runs fall into two groups that do not follow the expert form; on a second all three forms
+  are that far apart. The generated tokens were the same in every such comparison made (24 to 300 tokens).
+  So a difference of that size between two forms is not by itself a fault; the unit tests' bounds (1e-5 of a
+  value a kernel) and the tokens are the checks.
 - `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
   process's GPU buffers outside the timed parts.

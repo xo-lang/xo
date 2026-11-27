@@ -1143,7 +1143,7 @@ test "mm8's buffers hold every product of a layer step at the largest batch; siz
 fn inkt_att_mm(slide: Int) -> (Float, Int) {
   let src = ink_src()
   var ks: List[Int] = []
-  for name in ["ikattsc", "ikattsm", "ikattv", "ikattqg", "ikattqm", "ikattsm2", "ikattvm", "ikattgo"] {
+  for name in ["ikattsc", "ikattsm", "ikattv", "ikattqg", "ikattqm", "ikattsm2", "ikattvm", "ikattgo", "ikattrl2"] {
     ks.push(mk_kernel(src, name) ?? _e => return (9.0, 0))
   }
   let nb = 20
@@ -1211,7 +1211,8 @@ fn inkt_att_mm(slide: Int) -> (Float, Int) {
   run(ks[2], [sc1, vb, pb, o1], n, [u(d), u(d), u(pos), u(s), u(nh), u(nh), u(ring), u(slide), u(window), u(pw), u(nh), u(0), u(0)])
   run_plain(ks[3], [qb, qm], nh * 64 * d, [u(d), u(nh), u(0), u(nb)])
   let _q = kadd(ks[4], [qm, kb, sc2], (kt64 / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(nh)])
-  run(ks[5], [sc2, rb, relb, pb], nh * 64, [u(s2), u(0), u(pos), u(slide), u(window), u(pw), u(nh), u(nb), u(j0), u(kt64), u(d), u(dr), u(extent), u(0)])
+  run_plain(ks[8], [sc2, rb, relb], nh * 64 * extent, [u(s2), u(pos), u(slide), u(window), u(nh), u(nb), u(j0), u(d), u(dr), u(extent), u(0)])
+  run(ks[5], [sc2, pb], nh * 64, [u(s2), u(0), u(pos), u(slide), u(window), u(pw), u(nh), u(nb), u(j0), u(kt64), u(d), u(dr), u(extent), u(0)])
   let _v = kadd(ks[6], [sc2, vb, vm], (d / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(kt64), u(nh)])
   run_plain(ks[7], [vm, pb, o2], n, [u(d), u(nh), u(0), u(pw), u(nh)])
   if mg.xg_commit() < 0 {
@@ -1234,4 +1235,122 @@ test "a part's attention by matmul2d gives the outputs of the kernels a key and 
   let (off2, nz2) = inkt_att_mm(1)
   expect(nz2 > 2000) == true
   expect(off2 < 0.00001) == true
+}
+
+// One position's attention through matmul2d (ikattqg1, ikattqm1, ikattsm3, ikattvm1, ikattvr2; task #1012)
+// against the kernels a head (ikattsc, ikattsm, ikattv): position 700, 4 heads of 64 on 2 key/value heads, 4
+// relative values within 8 positions; over all 701 keys (two ranges of 512, the last tile of keys part
+// filled), or a window of 12 wrapped in a ring of 16. (largest output difference as a share, outputs not zero)
+fn inkt_att_gen1(slide: Int, chunked: Bool) -> (Float, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattsc", "ikattsm", "ikattv", "ikattqg1", "ikattqm1", "ikattsm3", "ikattvm1", "ikattvr2", "ikattrl1", "ikattsx1", "ikattsx2", "ikattsx3"] {
+    ks.push(mk_kernel(src, name) ?? _e => return (9.0, 0))
+  }
+  let pos = 700
+  let nh = 4
+  let per = 2
+  let kh = 2
+  let d = 64
+  let kvw = kh * d
+  let dr = 4
+  let extent = 8
+  let window = 12
+  let s = 768
+  let s2 = s + 64
+  let ring = if slide == 1 { 16 } else { s }
+  let pw = nh + nh * d
+  var q: List[Float] = []
+  for i in 0..(nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  var r: List[Float] = []
+  for i in 0..(nh * dr) {
+    r.push(Float((i * 17 + 3) % 29) / 29.0 - 0.4)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 97.0 - 0.5)
+    vc.push(Float((i * 31 + 5) % 89) / 44.0 - 1.0)
+  }
+  var rel: List[Float] = []
+  for i in 0..(dr * extent) {
+    rel.push(Float((i * 5) % 9) / 8.0 - 0.5)
+  }
+  var proj: List[Float] = []
+  for i in 0..pw {
+    proj.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let rb = mg.xg_alloc(r.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(r))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let relb = mg.xg_alloc(rel.len() * 2 + 64)
+  mg.xg_write_at(relb, 0, q35t_bf16s(rel))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let n = nh * d
+  let first = if slide == 1 { pos - window + 1 } else { 0 }
+  let keys = pos - first + 1
+  let kch = (keys + 31) / 32
+  let kt64 = ((keys + 63) / 64) * 64
+  let ranges = (kt64 + INK_VR - 1) / INK_VR
+  let sc1 = mg.xg_alloc(nh * s * 4)
+  let o1 = mg.xg_alloc(n * 4)
+  let qm = mg.xg_alloc(kh * 8 * d * 4)
+  let sc2 = mg.xg_alloc(kh * 8 * s2 * 4)
+  let part = mg.xg_alloc((ranges + 1) * kh * 8 * d * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  let smx = mg.xg_alloc(2 * nh * (kt64 / 256 + 2) * 4)
+  mg.xg_begin()
+  run(ks[0], [qb, rb, kb, relb, sc1], nh * kch, [u(d), u(kvw), u(keys), u(pos), u(s), u(dr), u(extent), u(per), u(ring), u(slide), u(window), u(nh), u(0), u(0)])
+  run(ks[1], [sc1, pb], nh, [u(s), u(0), u(pos), u(slide), u(window), u(pw), u(nh)])
+  run(ks[2], [sc1, vb, pb, o1], n, [u(d), u(kvw), u(pos), u(s), u(per), u(nh), u(ring), u(slide), u(window), u(pw), u(nh), u(0), u(0)])
+  run_plain(ks[3], [qb, qm], kh * 8 * d, [u(d), u(per)])
+  let _q = kadd(ks[4], [qm, kb, sc2], (kt64 / 64) * 128, kh, 128, [u(d), u(kvw), u(s2), u(first), u(ring), u(0), u(keys), u(kh)])
+  run_plain(ks[8], [sc2, rb, relb], nh * extent, [u(s2), u(pos), u(slide), u(window), u(per), u(d), u(dr), u(extent)])
+  if chunked {
+    // (the softmax a thread a (head, chunk of 256 keys): 701 keys are three chunks, the last part filled)
+    let nc = (kt64 + 255) / 256
+    let sp = [u(s2), u(0), u(pos), u(slide), u(window), u(per), u(nh), u(kt64), u(d), u(256), u(extent), u(nc)]
+    run_plain(ks[9], [sc2, smx], nh * nc, sp)
+    run_plain(ks[10], [sc2, smx, pb], nh * nc, sp)
+    run_plain(ks[11], [sc2, smx, pb], nh * nc, sp)
+  } else {
+    run(ks[5], [sc2, pb], nh, [u(s2), u(0), u(pos), u(slide), u(window), u(per), u(0), u(kt64), u(d), u(dr), u(extent)])
+  }
+  let _v = kadd(ks[6], [sc2, vb, part], (d / 64) * 128, ranges * kh, 128, [u(d), u(kvw), u(s2), u(first), u(ring), u(INK_VR), u(keys), u(kt64), u(kh)])
+  run_plain(ks[7], [part, pb, o2], n, [u(d), u(per), u(kh), u(ranges), u(nh)])
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(inkt_floats(o2, n), want), nz)
+}
+
+test "one position's attention through matmul2d gives the outputs of the kernels a head, over 701 keys in two ranges and over a sliding window wrapped in a ring" {
+  let (off, nz) = inkt_att_gen1(0, false)
+  expect(nz > 200) == true
+  expect(off < 0.00001) == true
+  let (off2, nz2) = inkt_att_gen1(1, false)
+  expect(nz2 > 200) == true
+  expect(off2 < 0.00001) == true
+  // (and with the softmax by chunk, the form for a long row)
+  let (off3, nz3) = inkt_att_gen1(0, true)
+  expect(nz3 > 200) == true
+  expect(off3 < 0.00001) == true
+  let (off4, nz4) = inkt_att_gen1(1, true)
+  expect(nz4 > 200) == true
+  expect(off4 < 0.00001) == true
 }

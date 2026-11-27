@@ -27,6 +27,14 @@ const INK_B: Int = 64
 // a batch's later keys do not replace the ones its earlier positions still read. ink.metal's IKU is this plus
 // one.
 const INK_BX: Int = 512
+// The keys from which one position's attention goes through matmul2d: with fewer (a short prompt) the kernels
+// a head are as fast or faster (measured: 51.9 tokens a second against 50.5 after 27 tokens).
+const INK_G1K: Int = 512
+// One position's softmax over this many keys or more runs a thread a (head, chunk of INK_SCK keys) (ikattsx1..3).
+const INK_SXK: Int = 4096
+const INK_SCK: Int = 256
+// The keys of a range of one position's values (ikattvm1: a threadgroup a range, kv head and 64 values).
+const INK_VR: Int = 512
 // The slots a tile of the experts' matmul2d form (ink.metal's IKXM).
 const INK_XM: Int = 16
 // From this many positions a batch runs the experts by expert (ikusers and the grouped kernels). The two forms
@@ -196,6 +204,21 @@ struct Ink {
   k_xqf: Int
   k_xqa: Int
   k_ctln: Int
+  // one position's attention through matmul2d (XO_INK_GEN1, task #1012): the values' sums by range of INK_VR
+  // keys
+  k_attrl1: Int
+  k_attsx1: Int
+  k_attsx2: Int
+  k_attsx3: Int
+  smx: Int
+  k_attrl2: Int
+  k_attqg1: Int
+  k_attqm1: Int
+  k_attsm3: Int
+  k_attvm1: Int
+  k_attvr2: Int
+  vpart: Int
+  gen1: Int
   // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
   // and the values' products before the gate (vm)
   k_attqg: Int
@@ -442,6 +465,12 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_attqg: mk_kernel(src, "ikattqg")?, k_attqm: mk_kernel(src, "ikattqm")?, k_attsm2: mk_kernel(src, "ikattsm2")?,
     k_attvm: mk_kernel(src, "ikattvm")?, k_attgo: mk_kernel(src, "ikattgo")?,
     qm: ink_alloc(heads * INK_B * hd)?, vm: ink_alloc(heads * INK_B * hd)?, amm: 1,
+    k_attsx1: mk_kernel(src, "ikattsx1")?, k_attsx2: mk_kernel(src, "ikattsx2")?, k_attsx3: mk_kernel(src, "ikattsx3")?,
+    smx: ink_alloc(2 * heads * (max_pos / INK_SCK + 2))?,
+    k_attrl1: mk_kernel(src, "ikattrl1")?, k_attrl2: mk_kernel(src, "ikattrl2")?,
+    k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
+    k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
+    vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(INK_BX * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
     xsl: ink_alloc(INK_BX * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?,
@@ -700,9 +729,35 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let s2 = m.max_pos + 64
         run_plain(m.k_attqg, [m.qc, m.qm], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
         let _q = kadd(m.k_attqm, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
-        run(m.k_attsm2, [m.att, m.rc, ly.rel, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
+        run_plain(m.k_attrl2, [m.att, m.rc, ly.rel], m.heads * 64 * m.extent, [u(s2), u(p0), u(slide), u(m.window), u(m.heads), u(sn), u(j0), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
+        run(m.k_attsm2, [m.att, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         let _v = kadd(m.k_attvm, [m.att, vs.vc, m.vm], (hd / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
         run_plain(m.k_attgo, [m.vm, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr)])
+        sb0 = sb0 + sn
+        continue
+      }
+      if m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && pos + 1 >= INK_G1K {
+        // (one position: the scores and values as products in tiles of a kv head's heads by 64 keys, the cache
+        // copied a tile at a time)
+        let first1 = if ly.sliding && pos - m.window + 1 > 0 { pos - m.window + 1 } else { 0 }
+        let kt = pos - first1 + 1
+        let kt64 = ((kt + 63) / 64) * 64
+        let s2 = m.max_pos + 64
+        let ranges = (kt64 + INK_VR - 1) / INK_VR
+        run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+        let _q = kadd(m.k_attqm1, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
+        run_plain(m.k_attrl1, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(slide), u(m.window), u(per), u(hd), u(m.d_rel), u(m.extent)])
+        if kt >= INK_SXK {
+          let nc = (kt64 + INK_SCK - 1) / INK_SCK
+          let sp = [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(m.heads), u(kt64), u(hd), u(INK_SCK), u(m.extent), u(nc)]
+          run_plain(m.k_attsx1, [m.att, m.smx], m.heads * nc, sp)
+          run_plain(m.k_attsx2, [m.att, m.smx, m.proj], m.heads * nc, sp)
+          run_plain(m.k_attsx3, [m.att, m.smx, m.proj], m.heads * nc, sp)
+        } else {
+          run(m.k_attsm3, [m.att, m.proj], m.heads, [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(0), u(kt64), u(hd), u(m.d_rel), u(m.extent)])
+        }
+        let _v = kadd(m.k_attvm1, [m.att, vs.vc, m.vpart], (hd / 64) * 128, ranges * m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(INK_VR), u(kt), u(kt64), u(m.kv_heads)])
+        run_plain(m.k_attvr2, [m.vpart, m.proj, m.ho], qw, [u(hd), u(per), u(m.kv_heads), u(ranges), u(roff + nr)])
         sb0 = sb0 + sn
         continue
       }
@@ -1227,6 +1282,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
   // output; task #1020 stage 6)
   m.amm = Int.parse(os.env.get("XO_INK_AMM") ?? "") ?? 1
+  // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
+  // 0 the kernels a head at every length; task #1012)
+  m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()

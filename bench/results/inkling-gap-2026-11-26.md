@@ -10,26 +10,29 @@ Every competitor figure and every Xo figure marked "window", "void" or "first lo
 Xo figures of the last change are from the pairs below, until a reserved window measures them. The Xo engine runs its own build of the model (oQ4e); llama.cpp runs Q4_K_M and MLX a 4-bit build, so the
 three do not share weights. Tokens a second throughout; "gap" is the newest Xo figure over the best competitor.
 
-## State after task #1020's stage 6 (a batch's products and attention through matmul2d, exact precision)
+## State at main 2c24372091 (task #1020's stages 5 and 6), the 22:28 window's rows
 
-| row | Xo, main 2d29867f5a | Xo, stage 6 | best competitor | gap |
+| row | Xo, 2c24372091 | best competitor | gap | Xo with task #1012's stage 7 (first looks) |
 |---|---|---|---|---|
-| short prompt, generation | 51.7 (window) | not measured again | 46.3 llama.cpp (void); 42.95 MLX (window) | 1.12 |
-| 2,782 tokens, read | 246 (window, three rounds) | not measured at this length (983 at 5,113) | 3,359 / 3,364 MLX (window) | 0.07 |
-| 2,782 tokens, generation | 44.3 / 44.2 / 44.2 (window) | not measured again | 45.0 llama.cpp (window); 44.5 / 43.9 MLX (window) | 0.98 |
-| 16,468 tokens, read | 208 (void) | 897 (two rows, no void mark) | 3,199 MLX | 0.28 |
-| 16,468 tokens, generation | 33.3 (void) | 33.1 (two rows, no void mark) | 43.3 llama.cpp | 0.76 |
-| 32,908 tokens, read | 171 (void) | not measured | 2,859 MLX | 0.06 |
-| 32,908 tokens, generation | 24.8 (void) | not measured | 42.6 MLX | 0.58 |
-| 65,788 tokens, read | not measured | not measured | 2,299 MLX (void) | |
-| 65,788 tokens, generation | not measured | not measured | 40.9 MLX (void); 38.7 llama.cpp | |
-| 131,548 tokens, read | not measured | not measured | 1,608 MLX (void) | |
-| 131,548 tokens, generation | not measured | not measured | 35.7 MLX (void); 33.5 llama.cpp | |
+| short prompt, generation | 51.4 | 46.3 llama.cpp; 42.95 MLX | 1.11 | 52.1 |
+| 2,782 tokens, read | 989 to 992 | 3,359 / 3,364 MLX | 0.29 | |
+| 2,782 tokens, generation | 43.9 | 45.0 llama.cpp; 44.5 / 43.9 MLX | 0.98 | 45.4 at 5,113 tokens |
+| 16,468 tokens, read | 898 | 3,199 MLX (first look) | 0.28 | 953 |
+| 16,468 tokens, generation | 33.1 | 43.3 llama.cpp (first look) | 0.76 | 41.8 |
+| 32,908 tokens, read | 796 | 2,859 MLX (first look) | 0.28 | |
+| 32,908 tokens, generation | 24.8 | 42.6 MLX (first look) | 0.58 | |
+| 65,788 tokens, read | 667 | 2,288 MLX | 0.29 | 701 |
+| 65,788 tokens, generation | 15.8 | 40.7 MLX | 0.39 | 36.1 |
+| 131,548 tokens, read | 480 (void, two rows) | 1,613 MLX | 0.30 | |
+| 131,548 tokens, generation | 8.9 (void, two rows) | 35.5 MLX | 0.25 | |
 
-Ahead on one row of eleven (the short prompt's generation), level within 2% on one (generation at 2,782
-tokens), behind on five, and four not yet measured for Xo. The read is the large gap: 3.6 times at 16,468 tokens
-after stage 6, where it was 15 times in the morning's engine and 6.6 after stage 5; 14 times at 2,782 tokens on
-main 2d29867f5a and 17 at 32,908, neither measured again yet.
+Every Xo and competitor figure of the first three columns is a row without a void mark in a reserved window
+unless said (the Xo engine has none yet at 131,548 tokens; the competitors' 16,468 and 32,908 rows are the
+first looks of 19:49). Ahead on one row of eleven (the short prompt's generation), level within 2% on one
+(generation at 2,782 tokens), behind on nine. The read is 3.4 to 3.6 times behind at every length (14 to 17 in
+the morning's engine). Generation falls with the context, to a quarter of mlx-lm's at 131,548 tokens: task
+#1012's stage 7 (the last column: one run each through the guard, not window rows, 100 tokens generated)
+brings it to 0.97 of llama.cpp's at 16,468 tokens and 0.89 of mlx-lm's at 65,788.
 
 ## The pairs behind the Xo figures (2026-11-26, not a reserved window; the guard's marks as logged)
 
@@ -62,11 +65,13 @@ The 300 tokens generated are the same in every row of a prompt, across all three
 | 2026-11-26, 03b30432d8 | the batched read's first two stages | the first rows: read 108 at 2,782 tokens, generation 41.8 (all void) |
 | 2026-11-26, 70ee7c8b99 and 2d29867f5a | stages 3 and 4 (the attention's scores a thread a key, values in a shared walk, experts decoded once a batch, dense rows 16 weights a step) | read 246 at 2,782 tokens and generation 44.2 (window); read 208 at 16,468 |
 | 2026-11-26, c30cf1b8f8 (task #1020 stage 5) | a batch's dense products, message gate and experts through matmul2d, exact precision; the read's batch 512 | read at 5,113 tokens 235 to 697 and at 16,468 tokens 208 to 487; generation unchanged |
-| 2026-11-26, task #1020 stage 6 | a batch's attention through matmul2d, exact precision | read at 5,113 tokens 697 to 983 and at 16,468 tokens 487 to 897; generation unchanged |
+| 2026-11-26, 2c24372091 (task #1020 stage 6) | a batch's attention through matmul2d, exact precision | read at 5,113 tokens 697 to 983 and at 16,468 tokens 487 to 897; generation unchanged |
+| 2026-11-26, task #1012 stage 7 | one position's attention through matmul2d, the relative term a kernel of its own, a long row's softmax by chunk | generation after 16,468 tokens 33.1 to 41.8 and after 65,788 tokens 15.8 to 36.1; the read 5% faster (first looks) |
 
-## What is next, by what the read's profile shows
+## What is next
 
-At 5,113 tokens the read's 5.2 s is the experts 2.35 s, the dense products 0.72 s and attention 1.0 s. Next:
-the experts again (their tiles, and the unpack of the 4 bit codes inside them), then generation at long
-context (task #1012: the values in key chunks), then clean rows at every length of the table in a reserved
-window, 65,788 and 131,548 tokens among them.
+Window rows for stage 7 at every length (131,548 tokens among them, the Xo engine's first clean row there).
+Then the read: the experts are 2.35 s of a 5,113-token read's 4.85 s. Then generation's fixed cost a token
+(the experts a position 6 ms of 19, the message gate and the mix 4.4): at 65,788 tokens the values and
+scores of a token's attention are now 6.3 ms of its 27.7. Under one read of the float32 caches a token lies only a smaller cache (float16 keys
+and values), which is a choice of precision and the owner's.
