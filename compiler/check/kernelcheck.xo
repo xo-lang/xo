@@ -98,6 +98,7 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
     let key = "${obj}\n${text(f.name.name)}"
     if let Some(name) = c.kernel_made(f.value) {
       c.kernel_fields[key] = name
+      c.kernel_field_mods[key] = c.cur_mod
       c.kernel_declared(name, sources, parser.expr_span(f.value))
       continue
     }
@@ -107,6 +108,7 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
         for (i, e) in elems.indexed() {
           if let Some(name) = c.kernel_made(e) {
             c.kernel_fields["${key}\n${i}"] = name
+            c.kernel_field_mods["${key}\n${i}"] = c.cur_mod
             c.kernel_declared(name, sources, parser.expr_span(e))
             made += 1
           }
@@ -115,6 +117,7 @@ fn (var c: Checker) kernel_struct_lit(obj: Int, fields: List[parser.FieldInit]) 
         // length, for an element at a computed index (kernel_list_any)
         if !rest && made > 0 && made == elems.len() {
           c.kernel_fields["${key}\n#"] = "${made}"
+          c.kernel_field_mods["${key}\n#"] = c.cur_mod
         }
       }
       _ => {}
@@ -473,12 +476,15 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
   if ks.is_empty() {
     if c.kernel_retrying {
       // judged again at the end, with every checked body's struct
-      // literals read: still no name. A module whose bodies are not all
-      // checked (a dependency's or a skipped module's, checked as the
-      // build reaches them) may name it in a body not checked: its own
-      // full check says
-      if !c.lazy_mod(c.cur_mod) {
+      // literals read: still no name. A module whose bodies are checked
+      // as the build reaches them (a dependency's, a skipped module's)
+      // may name it in a body the build has not reached yet: the call
+      // waits on for the build's end (kernel_late_finish, task #1019),
+      // where what is still unknown is reported in any module
+      if c.kernel_final || !c.lazy_mod(c.cur_mod) {
         c.kernel_unknown_report(ke)
+      } else {
+        c.kernel_retry.push(KernelRetry{fo: fo, call: call, file: c.cur_file, module: c.cur_mod})
       }
       return
     }
@@ -488,12 +494,11 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
       // it may be in a body checked after this one (later in the file,
       // or reached later by a build that checks bodies as it goes), so
       // the call is not judged by the order bodies are checked in: it
-      // waits for kernel_finish. In a body checked after that (alone),
-      // nothing is reported: XO1525 here stopped builds of a program
-      // whose full check passes (task #1017)
-      if !c.kernel_late {
-        c.kernel_retry.push(KernelRetry{fo: fo, call: call, file: c.cur_file, module: c.cur_mod})
-      }
+      // waits for kernel_finish, or, in a body checked after that (as
+      // the build reaches it), for the build's end (kernel_late_finish).
+      // XO1525 here stopped builds of a program whose full check passes
+      // (task #1017)
+      c.kernel_retry.push(KernelRetry{fo: fo, call: call, file: c.cur_file, module: c.cur_mod})
       return
     }
     c.kernel_unknown(ke)
@@ -541,6 +546,48 @@ fn (var c: Checker) kernel_call_check(fo: Int, call: Expr) {
           let d = c.error("XO1524", parser.expr_span(pe), "kernel `${k.name}` reads ${sig.params} parameter word(s), and this call passes ${n}")
           c.note(d, "the count is the highest constant index of its parameter buffer in `${file}`, plus one (decision 0770)")
         }
+      }
+    }
+  }
+}
+
+/// The kernel names module m's struct literals gave, for its check cache
+/// entry: the struct's module path and name (object numbers are a
+/// process's own), the rest of the kernel_fields key (the field, a
+/// list's index or `#`), and the name. Sorted, so the entry's bytes do
+/// not follow a map's order.
+pub fn (c: Checker) kernel_facts_of(m: Int) -> List[(Str, Str, Str, Str)] {
+  var out: List[(Str, Str, Str, Str)] = []
+  for (key, wm) in c.kernel_field_mods {
+    if wm != m {
+      continue
+    }
+    let cut = key.find("\n") ?? continue
+    let obj = Int.parse(key[0..cut]) ?? continue
+    if obj < 0 || obj >= c.objs.len() {
+      continue
+    }
+    out.push((c.mods[c.objs[obj].module].path, text(c.objs[obj].name), key[cut + 1..], c.kernel_fields.get(key) ?? ""))
+  }
+  out.sort_by(fn(e) { "${e.0}\n${e.1}\n${e.2}" })
+}
+
+/// A skipped module's kernel names, from its check cache entry: its
+/// bodies are not checked, so its struct literals are not read, and a
+/// body of it checked alone (or another module's call on its struct)
+/// would not know them (task #1019). A struct that is not there any more
+/// names nothing.
+pub fn (var c: Checker) kernel_facts_put(m: Int, facts: List[(Str, Str, Str, Str)]) {
+  for (mp, sname, rest, name) in facts {
+    for md in c.mods {
+      if md.path != mp {
+        continue
+      }
+      let obj = md.members.get(sname.bytes()) ?? -1
+      if obj >= 0 {
+        let key = "${obj}\n${rest}"
+        c.kernel_fields[key] = name
+        c.kernel_field_mods[key] = m
       }
     }
   }
@@ -795,28 +842,57 @@ fn (var c: Checker) kernel_passed(fo: Int, call: Expr) {
   }
 }
 
+/// The kernel calls that wait for a name are judged again, where they
+/// were checked. One that still has none is reported, or (kernel_finish,
+/// in a module checked as the build goes) put back to wait.
+fn (var c: Checker) kernel_retry_run() {
+  let retry = c.kernel_retry
+  c.kernel_retry = []
+  if retry.is_empty() {
+    return
+  }
+  let saved_file = c.cur_file
+  let saved_mod = c.cur_mod
+  c.kernel_retrying = true
+  for r in retry {
+    c.cur_mod = r.module
+    c.set_file(r.file)
+    c.kernel_call_check(r.fo, r.call)
+  }
+  c.kernel_retrying = false
+  c.cur_mod = saved_mod
+  if saved_file >= 0 {
+    c.set_file(saved_file)
+  }
+}
+
+/// At the end of a build, when every body the build reaches has been
+/// checked (the lazily checked ones too): the kernel calls still waiting
+/// are judged, and a kernel no reached struct literal names is XO1525 in
+/// whatever module the call is (task #1019). Returns the errors.
+pub fn (var c: Checker) kernel_late_finish() -> List[Diag] {
+  if c.kernel_retry.is_empty() {
+    return []
+  }
+  let n0 = c.diags.len()
+  c.kernel_final = true
+  c.kernel_retry_run()
+  c.kernel_final = false
+  var errs: List[Diag] = []
+  for d in c.diags[n0..] {
+    if !d.warning {
+      errs.push(d)
+    }
+  }
+  errs
+}
+
 /// Once every body is read: each call that passed a known kernel to a
 /// wrapper is checked against what the wrapper's inner call passes.
 fn (var c: Checker) kernel_finish() {
   // the kernel calls that waited for a struct literal checked after them
   // (task #1017): judged now, where they were checked
-  let retry = c.kernel_retry
-  c.kernel_retry = []
-  if !retry.is_empty() {
-    let saved_file = c.cur_file
-    let saved_mod = c.cur_mod
-    c.kernel_retrying = true
-    for r in retry {
-      c.cur_mod = r.module
-      c.set_file(r.file)
-      c.kernel_call_check(r.fo, r.call)
-    }
-    c.kernel_retrying = false
-    c.cur_mod = saved_mod
-    if saved_file >= 0 {
-      c.set_file(saved_file)
-    }
-  }
+  c.kernel_retry_run()
   c.kernel_late = true
   // tagged buffers passed to a function that binds its own parameters
   // at a known kernel's slots (task #986)

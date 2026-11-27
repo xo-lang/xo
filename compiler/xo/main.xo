@@ -3356,6 +3356,13 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     }
     fail_unsupported(os, b.why)
   }
+  // a build made without the front end cache (fe_cached_build judges
+  // the others before it stores anything): the kernel calls that waited
+  // for a struct literal are judged now, with every reached body
+  // checked (decision 0770, task #1019); nothing waits after the first
+  for d in b.c.kernel_late_finish() {
+    b.lazy_diags.push(d)
+  }
   if !b.errs.is_empty() || !b.lazy_diags.is_empty() {
     // what the builder does not lower: the Go driver's XO1201
     // diagnostics (ssa.NoGCDiagnostics), and a native body's own check

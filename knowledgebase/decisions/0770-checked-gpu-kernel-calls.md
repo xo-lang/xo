@@ -363,12 +363,36 @@ types). What is still unknown then is XO1525, in a module all of whose bodies we
 checked as the build goes (a dependency's, a skipped module's) a kernel that is still unknown is not
 reported, there or in a body checked after `kernel_finish`: the literal may be in a body that was not
 checked, and that module's own full check (`xo check` on it, its tests, a build where it is the root) says.
-The cost is stated: in such a module a kernel call can go unchecked in a build.
+The cost is stated: in such a module a kernel call can go unchecked in a build. (Closed by task #1019, the next
+section.)
 
 Tests: test/errorcheck/kernel_call_order (calls above the literal: the same XO1523 and XO1524 as below it, and
 XO1525 for a field no literal names); internal/arm64 TestModuleCheckAutoKernel (a dependency module in both
 orders of reach, then its front end entries removed under the module check cache: the calls-first order
 failed at the first build before this change).
+
+## Unknown kernels are reported in every module (2026-11-26, task #1019)
+
+Task #1017 left one case unreported: a kernel call in a module checked as the build goes (a dependency, a
+module the check cache skipped) whose kernel had no name at `kernel_finish`. Two changes close it.
+
+- A skipped module supplies its kernel names from its check cache entry (`ModEntry.kernels`, cache version
+  v8): each name its struct literals gave, with the struct named by module path and name. They are put into
+  the checker when the module is skipped, so a body of it checked alone, or another module's call on its
+  struct, is judged in full (XO1523, XO1524, the element types), as in a full check.
+- A call that still waits after `kernel_finish`, or is checked after it, is kept and judged when the build
+  has checked every body it reaches (`Checker.kernel_late_finish`, called by the driver before the build's
+  cache entries are stored: a build that fails it stores nothing, since the body with the call was checked
+  clean at its turn and its front end entry would be replayed unchecked by the next build). A kernel no reached struct literal names is XO1525 there, in any module. A
+  literal in a body the build never reaches does not count: no value of that struct with that kernel exists
+  in the program.
+
+`xo check` of a program does not build, so a dependency's bodies it does not check are not judged by it;
+the dependency's own check and every build are.
+
+Tests: internal/arm64 TestModuleCheckAutoKernelUnknown (a dependency's call on a field no literal names:
+XO1525 once, with the cache off, cold and again); TestModuleCheckAutoKernel gains the module check cache off
+with a warm front end cache. Both run in the gate's chkcache step now (neither kernel test ran in any step).
 
 ## Stages
 

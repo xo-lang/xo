@@ -155,6 +155,9 @@ pub struct Checker {
   /// The kernel a struct field holds, by "struct object\nfield", and a
   /// kernel list's element by "struct object\nfield\nindex".
   kernel_fields: Map[Str, Str] = {}
+  /// The module whose struct literal wrote each kernel_fields entry: a
+  /// module's check cache entry carries its own (task #1019).
+  kernel_field_mods: Map[Str, Int] = {}
   /// Kernel calls whose kernel is a struct field that had no name when
   /// their body was checked (the struct literal that names it may be in a
   /// body checked later): judged again by kernel_finish (task #1017).
@@ -165,6 +168,10 @@ pub struct Checker {
   /// kernel_finish ran: a body checked after it (lazily, as the build
   /// reaches it) is checked alone.
   kernel_late: Bool = false
+  /// kernel_late_finish is judging: the build has checked every body it
+  /// reaches, so a kernel still unknown is reported in any module
+  /// (task #1019).
+  kernel_final: Bool = false
   /// What a function asks of the kernel it is passed (a wrapper), by
   /// its object, and the calls that pass a known kernel to a function,
   /// checked against those once every body has been read.

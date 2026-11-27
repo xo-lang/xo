@@ -26,6 +26,11 @@ a warm build reaches the module check's skip instead of being answered whole), a
 (`XO_CACHE_HOME`), a cold build, a warm one, then remove the packs' `fe` directories (internal/arm64
 `removeFeEntries`) and build again.
 
+Task #1019 removed the exception this fix left (unknown kernels unreported in a module checked as the build
+goes): the names travel in the check cache entry, and calls that still wait are judged at the build's end.
+Its test found two more forms of the same trap: a failed build stored cache entries (a module's check entry,
+a body's front end entry) that the next build replayed without the check that had failed.
+
 ## The general trap
 
 A check that reads what another body's check wrote is order dependent, and bodies are not always checked in

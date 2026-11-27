@@ -1776,6 +1776,15 @@ func moduleCheckAutoKernel(t *testing.T, xo, work string, files map[string]strin
 	if !bytes.Equal(warm, off) {
 		t.Error("the warm build differs from the cache-off build")
 	}
+	// the module check cache off, the front end cache warm: lib is a
+	// dependency whose bodies are taken as the build reaches them, and the
+	// kernel calls that waited are judged at the build's end with the
+	// names of every reached literal (task #1019)
+	dep := filepath.Join(work, "dep")
+	build(dep, "XO_CHK_CACHE=off")
+	if db, _ := build(dep, "XO_CHK_CACHE=off"); !bytes.Equal(db, off) {
+		t.Error("the warm build with the module check cache off differs from the cache-off build")
+	}
 	// the front end cache's entries gone, the module entries kept: lib is
 	// skipped and work is built from source, checked alone
 	removeFeEntries(cache)
@@ -1785,6 +1794,107 @@ func moduleCheckAutoKernel(t *testing.T, xo, work string, files map[string]strin
 	}
 	if !bytes.Equal(fb, off) {
 		t.Error("the build after the fallback differs from the cache-off build")
+	}
+}
+
+// TestModuleCheckAutoKernelUnknown: a kernel call in a dependency module
+// whose kernel no struct literal names is XO1525, once, in a build (task
+// #1019). Before, a module checked as the build reaches its bodies was
+// let off (b13705af07, task #1017: the call might be named by a body
+// not checked yet), so this program built. The call is judged at the
+// build's end now, with every reached body read.
+func TestModuleCheckAutoKernelUnknown(t *testing.T) {
+	t.Parallel()
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-chkkernu-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	own := filepath.Join(work, "p")
+	if err := os.MkdirAll(filepath.Join(own, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"xo.mod": "module example.com/p\n",
+		"lib/k.metal": `kernel void fill(device float *out [[buffer(0)]], uint g [[thread_position_in_grid]]) {
+  out[g] = 1;
+}
+`,
+		"lib/lib.xo": `const K: Str = embed("k.metal")
+
+/// @kernel_new
+fn mk(src: Str, name: Str) -> Int {
+  src.len() + name.len()
+}
+
+/// @kernel_call: k bufs
+fn run_plain(k: Int, bufs: List[Int], n: Int) -> Int {
+  k + bufs.len() + n
+}
+
+/// @kernel_source: K
+pub struct Ks {
+  fill: Int
+  other: Int
+}
+
+// fill is made by name; other is a number no literal makes a kernel of
+pub fn make(n: Int) -> Ks {
+  Ks{fill: mk(K, "fill"), other: n}
+}
+
+pub fn work(m: Ks) -> Int {
+  run_plain(m.fill, [1], 4) + run_plain(m.other, [1], 4)
+}
+`,
+		// work is reached before make
+		"main.xo": `use example.com/p/lib
+
+fn main(os: Os) uses stdio {
+  let ms: List[lib.Ks] = []
+  var t = 0
+  for m in ms {
+    t += lib.work(m)
+  }
+  os.stdio.println("${t} ${lib.work(lib.make(3))}")
+}
+`,
+	}
+	for p, s := range files {
+		if err := os.WriteFile(filepath.Join(own, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, env := range [][]string{
+		{"XO_BACKEND_CACHE=off"},
+		{"XO_BACKEND_CACHE=on", "XO_CHK_CACHE=auto"},
+		// (again on the cache the failed build left)
+		{"XO_BACKEND_CACHE=on", "XO_CHK_CACHE=auto"},
+	} {
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "-o", filepath.Join(work, progExe), "."))
+		cmd.Dir = own
+		cmd.Env = append(append(os.Environ(), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_WHOLE_BUILD=off"), env...)
+		log, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("%v: the build passed with a kernel no literal names:\n%s", env, log)
+			continue
+		}
+		if n := strings.Count(string(log), "XO1525"); n != 1 {
+			t.Errorf("%v: %d XO1525, want 1:\n%s", env, n, log)
+		}
+		if !strings.Contains(string(log), "lib.xo:25:") {
+			t.Errorf("%v: XO1525 is not at the call in lib.xo:\n%s", env, log)
+		}
 	}
 }
 

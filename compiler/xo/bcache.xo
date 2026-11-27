@@ -910,6 +910,19 @@ fn fe_cached_build(os: Os, c: check.Checker, root: Str, tests: Bool, release: Bo
     pk.compact = true
     b = ssa.build_program_fe(c, root, tests, release, real, tgoos, tgoarch, wasm, nolibc, prof, trace, soft_cpu, heap_guard, fe)
   }
+  // the build has checked every body it reaches: the kernel calls that
+  // waited for a struct literal are judged (decision 0770, task #1019);
+  // their errors stop the build with the lazy checks' own
+  let kernel_late = b.c.kernel_late_finish()
+  for d in kernel_late {
+    b.lazy_diags.push(d)
+  }
+  if !kernel_late.is_empty() {
+    // the build stops on them, and none of it is stored: the body with
+    // the call was checked clean at its turn, and its entry would be
+    // replayed by the next build without the check that waits
+    return b
+  }
   t = lap(os, phases, "fe.build", t)
   if c.mod_skip_auto && !b.skip_src.is_empty() {
     // a skipped module's body was built from source (XO_CHK_CACHE=auto):

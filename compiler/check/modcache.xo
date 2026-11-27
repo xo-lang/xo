@@ -15,7 +15,7 @@
 
 use std/crypto
 
-const MOD_CACHE_VERSION = "xo check cache v7"
+const MOD_CACHE_VERSION = "xo check cache v8"
 
 /// Per module: the SHA-256 of its interface closure (above).
 pub fn (c: Checker) iface_closures() -> List[Str] {
@@ -172,6 +172,7 @@ fn (var c: Checker) mod_cache_load() uses fs.read {
             } else if !c.mod_skip_auto || (e.fe_complete && !c.mod_noskip.contains(c.mods[m].path) && !(c.mod_noskip_root && c.mods[m].root)) {
               c.mod_skip[m] = true
               c.mod_entries[m] = e
+              c.kernel_facts_put(m, e.kernels)
             }
           }
           None => {}
@@ -209,6 +210,10 @@ pub struct ModEntry {
   /// records no names (2026-10-22: a warm XO_CHK_CACHE=auto build kept
   /// the user capability dispatch the cold build folded away).
   pub main_unnamed: Bool = false
+  /// The kernel names the module's struct literals give (decision 0770,
+  /// kernel_facts_of): a skipped module's literals are not read, and a
+  /// body checked alone needs them (task #1019).
+  pub kernels: List[(Str, Str, Str, Str)] = []
 }
 
 /// Whether no identifier the check recorded names the function fo but
@@ -430,6 +435,7 @@ pub fn (c: Checker) mod_cache_entries(scans: Map[Int, (Bool, Bool)], nofe: Map[I
     e.eager = c.eager_of(m, seeds)
     e.zones = c.mod_zones(paths)
     e.main_unnamed = c.names_only_decl(c.mods[m].members.get(b"main") ?? -1)
+    e.kernels = c.kernel_facts_of(m)
     out.push((key, encode_mod_entry(e)))
   }
   out
@@ -464,6 +470,13 @@ fn encode_mod_entry(e: ModEntry) -> Bytes {
   put_i(b, e.eager.len())
   for n in e.eager {
     put_s(b, n)
+  }
+  put_i(b, e.kernels.len())
+  for (mp, sname, rest, name) in e.kernels {
+    put_s(b, mp)
+    put_s(b, sname)
+    put_s(b, rest)
+    put_s(b, name)
   }
   put_i(b, e.zones.len())
   for (file, off, line, col, mp) in e.zones {
@@ -561,6 +574,13 @@ fn decode_mod_entry(d: Bytes) -> Option[ModEntry] {
   }
   for _ in 0..ng {
     e.eager.push(r.s())
+  }
+  let nk = r.i()
+  if !r.ok || nk > d.len() {
+    return None
+  }
+  for _ in 0..nk {
+    e.kernels.push((r.s(), r.s(), r.s(), r.s()))
   }
   let nz = r.i()
   if !r.ok || nz > d.len() {

@@ -74,7 +74,8 @@
 #            (a build that differs from its cold one is kept in the
 #            keep dir's warmseq-keep/, warm and cold, task #471)
 #   chkcache the module check cache's auto mode against a cold check
-#            (internal/arm64 TestModuleCheckAuto, ...Generic, ...Zones):
+#            (internal/arm64 TestModuleCheckAuto, ...Generic, ...Zones,
+#            ...Kernel, ...KernelUnknown):
 #            run after the steps named when the branch changes
 #            compiler/check, compiler/ssa or compiler/xo (the build
 #            driver; its output must be the same warm and cold), since XO_CHK_CACHE=auto is the
@@ -1686,7 +1687,7 @@ run_step_body() {
     git worktree remove --force "$pw/tree" >/dev/null 2>&1
     rm -rf "${pw:?}" ;;
   chkcache)
-    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$' ;;
+    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones|Kernel|KernelUnknown)?$' ;;
   warmseq)
     XO_WARMSEQ_KEEP=$gate_keep/warmseq-keep full warmseq ./internal/arm64 -run '^(TestWarmBuildSequence|TestFrontCacheVerifyAcrossPrograms|TestWarmHelperOrder)$' ;;
   stdwasm)
@@ -1722,7 +1723,7 @@ run_step_body() {
 after_steps() {
   ir_first_wait after
   if [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && check_change; then
-    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones)?$'
+    XO_CHKCACHE_SLOW=$(chkcache_slow) XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto(Generic|Zones|Kernel|KernelUnknown)?$'
   elif [ "$chkcache_ran" = 0 ] && [ "${XO_GATE_CHKCACHE:-1}" != 0 ] && [ "$(chkcache_slow)" = 1 ]; then
     # a std/sqlite change outside check_change: the slow goldens alone
     XO_CHKCACHE_SLOW=1 XO_WARMSEQ_KEEP=$gate_keep/chkcache-keep full chkcache ./internal/arm64 -run '^TestModuleCheckAuto$/^programs$/^native_sqlite$'
