@@ -26,6 +26,10 @@ The forms that did hold on the model (stream difference 0 at every step: the rou
 `ikctlogw`, the softmax kernels) write each add as the old kernel writes it: `a += w * x` with both factors in
 registers, or a plain `sum += e`.
 
+A second twin (2026-11-27, also dropped: it was 4% to 17% slower) handed each block's sum and scale to the
+adding lane in registers (`simd_shuffle_down`) and wrote the add as the old kernel does, `acc += scale * sum`:
+its logits equalled the default's in every byte on the model. So the memory round trip was the difference.
+
 ## Fix
 
 - When a kernel is rewritten to keep its bits, write every add as the old kernel writes it, product and add in
