@@ -31,6 +31,16 @@ empty answer from a wrong check reads as "clear".
   session captured itself is ever stopped (`kill PID`); if one is found that was not captured, report it.
 - After any stopped or timed-out call that started a recorder, tracer or server, do that check before
   the next step, and say in the report what was started and what was verified gone.
+- Size the job for the recorder too: a recording that launches a model counts the recorder's helpers in the
+  job's process tree. On 2026-11-27 an 18 GB engine under `xctrace record --launch` came to 34.3 GB and
+  heavy.sh stopped the job at its 30 GB line, after the trace was saved and before the script's own checks
+  ran; 40 GB would have held. One xctrace process outlived the stopped job by a few seconds and ended by
+  itself: look again before concluding either way, and signal nothing.
+- With `--launch` the recording ends when the launched process exits ("Target app exited, ending
+  recording"), so the launched run bounds it; `--time-limit` and a timer in the process that execs xctrace
+  are the second and third bounds. The trace's table of contents listed 64 of the machine's processes beside the
+  launched one (the GPU counters are the device's); whether that list alone means more was recorded is not
+  established: read the run's end reason and duration, and keep the recording short.
 - A new Instruments template is tried only with the owner's word (xw ask #498).
 - The command line's `Metal GPU Counters` instrument records one counter ("RT Unit Active"); the Performance
   Limiters set (ALU, memory bandwidth) is chosen in Instruments' recording options, for which xctrace has no

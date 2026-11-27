@@ -343,6 +343,51 @@ Spotlight's indexer; the void one here agrees with it within 0.1%). Against the 
 the competitors: generation 37.3 against mlx-lm's 35.8 and llama.cpp's 33.3, so the engine generates faster
 than both at every length measured, the short prompt to 131,548 tokens; the read 547 against mlx-lm's 1,607.
 
+### The 15:25 window: every length at main 0cea989599, mlx-lm's operand type, read step and attention as the default (2026-11-27, 15:25:26 to 15:37:34)
+
+A reserved window, the Xo engine alone after the default took the rest of mlx-lm's read methods (xw #504 to
+#506, decision 0773): 16 bit bfloat operands in a batch's expert, dense and gate products and a read batch of
+2,048 positions (2ff6bddaae), and a batch's attention as mlx-lm's own one-pass kernel (Lang 1's port,
+40b1b2706f; the default from 0cea989599). The build of main 0cea989599, default settings, 300 generated tokens
+a row, each a fresh process through bench/qwen-lowbit/guard.sh under the sustained-load rule (xw #502). Twelve
+rows from 15:25:26 to 15:34:42, then six more of the lengths whose rows were void (15:34:56 to 15:37:34).
+
+| engine | context, tokens | prompt read (tokens a second) | generation, tokens a second | peak footprint | samples over 200% |
+|---|---|---|---|---|---|
+| Xo 0cea989599 | 27 (short) | 179 ms | 65.9 | 19,125 MB | none |
+| Xo 0cea989599: void | 27 (short) | 187 ms | 66.0 | 19,120 MB | 1 of 7 (mean 141%) |
+| Xo 0cea989599: void | 27 (short) | 199 ms | 65.9 | 19,117 MB | 1 of 7 (mean 173%) |
+| Xo 0cea989599: void | 2,782 | 989 ms: 2,813 | 62.8 | 19,128 MB | 1 of 8 (mean 121%) |
+| Xo 0cea989599: void | 2,782 | 990 ms: 2,810 | 62.7 | 19,126 MB | 1 of 8 (mean 147%) |
+| Xo 0cea989599: void | 2,782 | 988 ms: 2,816 | 62.9 | 19,126 MB | 1 of 8 (mean 135%) |
+| Xo 0cea989599: void | 2,782 | 990 ms: 2,810 | 62.9 | 19,125 MB | 2 of 8 (mean 155%) |
+| Xo 0cea989599: void | 2,782 | 989 ms: 2,813 | 62.9 | 19,127 MB | 1 of 8 (mean 140%) |
+| Xo 0cea989599 | 16,468 | 5,915 ms: 2,784 | 58.6 | 21,271 MB | none |
+| Xo 0cea989599 | 16,468 | 5,909 ms: 2,787 | 58.6 | 21,271 MB | 1 of 10 (mean 132%) |
+| Xo 0cea989599 | 32,908 | 13,192 ms: 2,495 | 54.4 | 21,274 MB | none |
+| Xo 0cea989599: void | 32,908 | 13,201 ms: 2,493 | 54.4 | 21,272 MB | 2 of 14 (mean 159%) |
+| Xo 0cea989599: void | 32,908 | 13,191 ms: 2,495 | 54.5 | 21,265 MB | 2 of 14 (mean 133%) |
+| Xo 0cea989599: void | 32,908 | 13,195 ms: 2,494 | 54.5 | 21,275 MB | 7 of 14 (mean 188%) |
+| Xo 0cea989599 | 65,788 | 32,477 ms: 2,026 | 47.1 | 23,597 MB | 2 of 24 (mean 133%) |
+| Xo 0cea989599 | 65,788 | 32,475 ms: 2,026 | 47.1 | 23,592 MB | 2 of 24 (mean 125%) |
+| Xo 0cea989599 | 131,548 | 90,084 ms: 1,460 | 37.5 | 28,321 MB | 5 of 54 (mean 136%) |
+| Xo 0cea989599 | 131,548 | 90,127 ms: 1,460 | 37.5 | 28,321 MB | 5 of 53 (mean 130%) |
+
+The 2,782-token row has no row without a mark in five tries: each had one sample of 8 with other processes
+over 200% CPU (means 121 to 155%), and in a run that short one sample is already more than a tenth. Its reads
+were 988 to 990 ms every time. By the lead's ruling the row stays void in this window and the rule gets a
+floor for short runs (at least 2 samples over the line in a run of under 20 samples; bench/qwen-lowbit/guard.sh
+from this file's commit on); the row is measured again in the next window. The void 32,908 rows (2 of 14 and
+7 of 14 samples) read within 0.1% of the clean one.
+
+Against the 13:36 window (b745ddc9ce, the flag on float32 operands, a batch of 1,024, the chain of attention
+kernels): the read at 16,468 tokens 1,911 to 2,784 tokens a second, 32,908: 1,638 to 2,495, 65,788: 1,278 to
+2,026, 131,548: 842 to 1,460. Generation: 57.3 to 58.6, 53.4 to 54.4, 46.4 to 47.1, 37.2 to 37.5
+(1 to 2% more at the long lengths; not explained, the batch's products do not run in generation). Against
+mlx-lm's read (3,233, 2,909, 2,288, 1,613): 1.16, 1.17, 1.13 and 1.11 times behind, where the 13:36 window
+was 1.6 to 1.9. The peak footprint is about 1.1 GB above the 13:36 window's at every length (the batch of
+2,048's buffers).
+
 ### The 13:36 window: every length at main b745ddc9ce, the default precision mlx-lm's (2026-11-27, 13:35:59 to 13:48:28)
 
 A reserved window, the Xo engine alone after the owner's decision made matmul2d's reduced-precision flag on

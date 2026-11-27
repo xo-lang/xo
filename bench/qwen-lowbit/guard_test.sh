@@ -259,6 +259,8 @@ fi
 # is printed on the row and voids nothing; over the line in more than a tenth of the samples the row is void;
 # a mean over the line is void. GUARD_OTHER_CMD stands in for ps: a script that prints 900 on its first call
 # and 0 after, one that prints 900 on every second call, and one that prints 0 but for one call of 100000.
+# And the short-run floor (the lead's ruling of 2026-11-27): in a run of under 20 samples one sample over the
+# line (a script printing 400 once in a 12 second run) voids nothing, two do (400 on the first two calls).
 cat > "$T/spike.sh" <<'EOS'
 #!/bin/sh
 n=$(cat "$1" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$1"
@@ -266,18 +268,24 @@ case $2 in
   once) [ $n = 1 ] && echo 900 || echo 0 ;;
   half) [ $((n % 2)) = 1 ] && echo 900 || echo 0 ;;
   huge) [ $n = 1 ] && echo 100000 || echo 0 ;;
+  two) [ $n -le 2 ] && echo 400 || echo 0 ;;
+  one400) [ $n = 1 ] && echo 400 || echo 0 ;;
 esac
 EOS
 (
   . "$here/guard.sh"
-  rm -f "$T/n1" "$T/n2" "$T/n3"
+  rm -f "$T/n1" "$T/n2" "$T/n3" "$T/n4" "$T/n5"
   GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n1 once" guard_run spike "$T/out21.txt" 60 "$T/q000mg" 26
   GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n2 half" guard_run busyhalf "$T/out22.txt" 60 "$T/q000mg" 8
   GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n3 huge" guard_run mean "$T/out23.txt" 60 "$T/q000mg" 26
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n4 one400" guard_run short1 "$T/out24.txt" 60 "$T/q000mg" 12
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n5 two" guard_run short2 "$T/out25.txt" 60 "$T/q000mg" 12
 ) > "$T/log21.txt" 2>&1
 if grep -q '^spike (.*others 900% CPU, over 200% in 1 of 1[0-9] samples, mean [0-9]*%' "$T/log21.txt" && ! grep '^spike ' "$T/log21.txt" | grep -q 'TIMING VOID' \
   && grep -q '^busyhalf (.*TIMING VOID: other processes at 900% CPU.*over the line in [0-9]* of [0-9]* samples, mean [0-9]*%' "$T/log21.txt" \
-  && grep -q '^mean (.*TIMING VOID: other processes at 100000% CPU.*over the line in 1 of 1[0-9] samples, mean [0-9]*%' "$T/log21.txt"; then
+  && grep -q '^mean (.*TIMING VOID: other processes at 100000% CPU.*over the line in 1 of 1[0-9] samples, mean [0-9]*%' "$T/log21.txt" \
+  && grep -q '^short1 (.*others 400% CPU, over 200% in 1 of [4-9] samples, mean [0-9]*%' "$T/log21.txt" && ! grep '^short1 ' "$T/log21.txt" | grep -q 'TIMING VOID' \
+  && grep -q '^short2 (.*TIMING VOID: other processes at 400% CPU.*over the line in 2 of [4-9] samples, mean [0-9]*%' "$T/log21.txt"; then
   echo "ok   one spike of the other processes is printed and voids nothing; a tenth of the samples or the mean does"
 else
   echo "FAIL the sustained-load rule"; sed 's/^/     /' "$T/log21.txt"; fail=1

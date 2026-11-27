@@ -222,7 +222,12 @@ guard_run() {
     else
       g_spike=""
     fi
-    if [ "$g_cover" -gt 0 ] && { [ $((g_cover * 10)) -gt "$g_cn" ] || [ "$g_cmean" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; }; then
+    # (the lead's ruling of 2026-11-27 on the same decision: in a run of under 20 samples one sample is already
+    # more than a tenth, so there the count needs at least 2 samples over the line; a 2,782-token row of 8
+    # samples was void five times for one burst each, its read 988 to 990 ms every time)
+    g_cmin=1
+    [ "$g_cn" -lt 20 ] && g_cmin=2
+    if [ "$g_cover" -gt 0 ] && { { [ $((g_cover * 10)) -gt "$g_cn" ] && [ "$g_cover" -ge "$g_cmin" ]; } || [ "$g_cmean" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; }; then
       g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU$([ -s "$g_out.others" ] && echo " (busiest: $(cat "$g_out.others"))"), over the line in $g_cover of $g_cn samples, mean $g_cmean%"
       g_spike=""
     elif [ "${g_j0:-0}" -gt 0 ] || [ "${g_j1:-0}" -gt 0 ]; then
