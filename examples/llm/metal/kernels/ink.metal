@@ -250,6 +250,50 @@ kernel void ikconvs(device const float *x [[buffer(0)]], device float *st [[buff
   st[2 * C + c] = cur;
 }
 
+// One channel of ikconvs: the result from the three inputs before this one, then the state moved on.
+static inline void ikconvs1(const device float *x, device float *st, const device ushort *w, device float *out,
+                            uint C, bool lag, uint xo, uint dynoff, uint grp, uint ooff, uint c) {
+  float cur = x[xo + c];
+  float h2 = st[2 * C + c];
+  float h1 = st[C + c];
+  float h0 = st[c];
+  float k0, k1, k2, k3;
+  if (lag) {
+    uint d = dynoff + (c / grp) * 4;
+    k0 = ikbf(w[c]) + x[d];
+    k1 = ikbf(w[C + c]) + x[d + 1];
+    k2 = ikbf(w[2 * C + c]) + x[d + 2];
+    k3 = ikbf(w[3 * C + c]) + x[d + 3];
+  } else {
+    k0 = ikbf(w[c * 4 + 3]);
+    k1 = ikbf(w[c * 4 + 2]);
+    k2 = ikbf(w[c * 4 + 1]);
+    k3 = ikbf(w[c * 4]);
+  }
+  float s = cur + k0 * cur + k1 * h2 + k2 * h1 + k3 * h0;
+  s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
+  out[ooff + c] = s;
+  st[c] = h1;
+  st[C + c] = h2;
+  st[2 * C + c] = cur;
+}
+
+// The keys' and the values' convolutions of one position side by side (task #1032, XO_INK_FUSE bit 512 with
+// 8): two ikconvs dispatches as one, threads 0 to C - 1 the first (x0, st0, w0, out0) and C to 2C - 1 the
+// second. No residual; the dynamic taps of the lagged form are read from the input itself (x at dynoff), as
+// the engine's two sites have them. The same values as ikconv then ikconvst.
+// p: C, lag, xoff of the first, xoff of the second, dynoff, group, ooff
+kernel void ikconvs2(device const float *x0 [[buffer(0)]], device const float *x1 [[buffer(1)]],
+                     device float *st0 [[buffer(2)]], device float *st1 [[buffer(3)]],
+                     device const ushort *w0 [[buffer(4)]], device const ushort *w1 [[buffer(5)]],
+                     device float *out0 [[buffer(6)]], device float *out1 [[buffer(7)]],
+                     constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint C = p[0], c = t % C;
+  bool lag = p[1] != 0;
+  if (t < C) ikconvs1(x0, st0, w0, out0, C, lag, p[2], p[4], p[5], p[6], c);
+  else ikconvs1(x1, st1, w1, out1, C, lag, p[3], p[4], p[5], p[6], c);
+}
+
 // A convolution's state after a batch of B positions: the three inputs before the next position (the batch's
 // last rows, and st's own where the batch is shorter than three). A thread a channel. p: C, xoff, xstride, B
 kernel void ikconvst(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],

@@ -196,6 +196,9 @@ struct Ink {
   k_ctlos: Int
   // 8 a convolution and its state's update as one dispatch for one position (ikconvs, for ikconv then ikconvst)
   k_convs: Int
+  // 512 (with 8): one position's key and value convolutions side by side in one dispatch (ikconvs2); the same
+  // values; off until measured (task #1032)
+  k_convs2: Int
   // 64 a batch's gate values by matmul2d (ikmmn then ikctlom, for ikctlo): ANOTHER ORDER of its sums, as the
   // batch's other products already have; off by default
   k_ctlom: Int
@@ -499,7 +502,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -786,6 +789,8 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   let dumping = m.dump != ""
   // (XO_INK_FUSE bit 8: one position's convolutions update their state themselves, ikconvs)
   let f8 = m.fuse & 8 != 0 && nb == 1
+  // (bit 512 with it: the keys' and the values' convolutions as one dispatch, ikconvs2; task #1032)
+  let f9 = f8 && m.fuse & 512 != 0
   mg.xg_begin()
   run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
   m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
@@ -862,14 +867,17 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       } else {
         run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       }
-      if f8 {
+      if f9 {
+        run_plain(m.k_convs2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0)])
+      }
+      if f8 && !f9 {
         run_plain(m.k_convs, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      } else {
+      } else if !f9 {
         run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       }
-      if f8 {
+      if f8 && !f9 {
         run_plain(m.k_convs, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      } else {
+      } else if !f9 {
         run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       }
       if !f8 {
@@ -883,14 +891,17 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       m.lin8(nb, ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, 3 * h, m.proj, roff, pw)
       m.lin8(nb, ly.kp, h, 0, kdw, m.ins, ko, 3 * h, m.kd, 0, kdw)
       m.lin8(nb, ly.vp, h, 0, kdw, m.ins, vo, 3 * h, m.vd, 0, kdw)
-      if f8 {
+      if f9 {
+        run_plain(m.k_convs2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
+      }
+      if f8 && !f9 {
         run_plain(m.k_convs, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      } else {
+      } else if !f9 {
         run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
       }
-      if f8 {
+      if f8 && !f9 {
         run_plain(m.k_convs, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      } else {
+      } else if !f9 {
         run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
       }
       if !f8 {
@@ -1526,7 +1537,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
-  // convolution with its state's update (ikconvs), one position only, the same values; 64 a batch's gate values
+  // convolution with its state's update (ikconvs), one position only, the same values; 512 (with 8) the keys'
+  // and values' convolutions side by side (ikconvs2), the same values, off until measured; 64 a batch's gate values
   // by matmul2d (ikctlom), another order of their sums, a measurement switch like 16 and 32; 128 one position's
   // long softmax with a thread a key (ikattsy1 to 3), the same values (task #1031); 256 (with 128) its row
   // maximum and row sum once a head (ikattsyt, ikattsyr), the same values;

@@ -392,6 +392,9 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   Bit 256 with 128 (in the default): the softmax's row maximum and row sum once a head (`ikattsyt`, `ikattsyr`) and not
   in every (head, chunk) threadgroup, the same bits: 399 against 143, 41.649 to 42.453 tokens a second at
   65,788 tokens, 46.964 to 47.165 at 32,908, 50.101 to 50.228 at 16,468 (xo-ai's first looks).
+  Bit 512 with 8 (task #1032, off): one position's key and value convolutions side by side in one dispatch
+  (`ikconvs2`), the same bits: 911 against 399, 60.476 to 60.588 tokens a second short and 50.228 to 50.588 at
+  16,468 (xo-ai's first looks).
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

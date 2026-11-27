@@ -734,3 +734,122 @@ test "the softmax with the row's largest value and sum made once a head (ikattsy
   let (differ3, _n3, _top3) = inkt_softmax_pair(4, 2, 3000, 1, 1024, 300, true)
   expect(differ3) == 0
 }
+
+// One position's key and value convolutions by ikconv then ikconvst each, and by one ikconvs2: C channels each,
+// the plain form (both inputs in one buffer at two offsets, as a layer with a window has them) or the lagged
+// form (two input buffers, the dynamic taps of groups of `grp` channels further on in each). (values of the two
+// outputs and the two states that differ in a bit, values compared, the largest output)
+fn inkt_convs2_pair(c: Int, lag: Bool, grp: Int) -> (Int, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikconv", "ikconvst", "ikconvs2"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (-1, 0, 0.0)
+    }
+  }
+  // plain: x0 = x1 = one buffer, the inputs at xo0 and xo1; lagged: two buffers, the inputs at 0, the taps at c
+  let xo0 = if lag { 0 } else { 5 }
+  let xo1 = if lag { 0 } else { 5 + c }
+  let n = 5 + 2 * c + (c / grp) * 4 + 8
+  var xs: List[Int] = []
+  for b in 0..2 {
+    var x: List[Float] = []
+    for i in 0..n {
+      x.push(Float((i * 29 + b * 7) % 17 - 8) / 8.0 + Float((i + b) % 5) / 16.0)
+    }
+    let xb = mg.xg_alloc(n * 4)
+    mg.xg_write_at(xb, 0, q35t_f32s(x))
+    xs.push(xb)
+  }
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0, 0x3e80, 0xbf00]
+  var ws: List[Int] = []
+  for b in 0..2 {
+    var wb = BytesBuilder.with_capacity(c * 8)
+    for i in 0..(4 * c) {
+      wb.write_le(codes[(i + b * 3) % 7], 2)
+    }
+    let w = mg.xg_alloc(c * 8)
+    mg.xg_write_at(w, 0, wb.freeze())
+    ws.push(w)
+  }
+  var st: List[Float] = []
+  for i in 0..(3 * c) {
+    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 32.0)
+  }
+  // sts and outs: [k by the pair, v by the pair, k by ikconvs2, v by ikconvs2]
+  var sts: List[Int] = []
+  var outs: List[Int] = []
+  for _ in 0..4 {
+    let sb = mg.xg_alloc(3 * c * 4)
+    mg.xg_write_at(sb, 0, q35t_f32s(st))
+    sts.push(sb)
+    let ob = mg.xg_alloc(c * 4)
+    mg.xg_zero(ob)
+    outs.push(ob)
+  }
+  let xa = xs[0]
+  let xb2 = if lag { xs[1] } else { xs[0] }
+  let lg = if lag { 1 } else { 0 }
+  mg.xg_begin()
+  run_plain(ks[0], [xa, sts[0], ws[0], xa, xa, outs[0]], c, [u(c), u(lg), u(0), u(xo0), u(c), u(grp), u(0), u(c), u(c), u(0), u(c)])
+  run_plain(ks[0], [xb2, sts[1], ws[1], xb2, xb2, outs[1]], c, [u(c), u(lg), u(0), u(xo1), u(c), u(grp), u(0), u(c), u(c), u(0), u(c)])
+  run_plain(ks[1], [xa, sts[0]], c, [u(c), u(xo0), u(c), u(1)])
+  run_plain(ks[1], [xb2, sts[1]], c, [u(c), u(xo1), u(c), u(1)])
+  run_plain(ks[2], [xa, xb2, sts[2], sts[3], ws[0], ws[1], outs[2], outs[3]], 2 * c, [u(c), u(lg), u(xo0), u(xo1), u(c), u(grp), u(0)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0.0)
+  }
+  var differ = 0
+  var top = 0.0
+  var moved = 0
+  for which in 0..2 {
+    let a = inkt_floats(outs[which], c)
+    let b = inkt_floats(outs[2 + which], c)
+    for (i, v) in a.indexed() {
+      if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+        differ += 1
+      }
+      let m = if v < 0.0 { 0.0 - v } else { v }
+      if m > top {
+        top = m
+      }
+    }
+    let sa = inkt_floats(sts[which], 3 * c)
+    let sb2 = inkt_floats(sts[2 + which], 3 * c)
+    for (i, v) in sa.indexed() {
+      if Float32(v).to_bits() != Float32(sb2[i]).to_bits() {
+        differ += 1
+      }
+      if v != st[i] {
+        moved += 1
+      }
+    }
+  }
+  // (the two convolutions must differ from each other, or a kernel doing the first twice would pass)
+  let k = inkt_floats(outs[0], c)
+  let v2 = inkt_floats(outs[1], c)
+  var apart = 0
+  for (i, v) in k.indexed() {
+    if v != v2[i] {
+      apart += 1
+    }
+  }
+  for buf in xs + ws + sts + outs {
+    mg.xg_free(buf)
+  }
+  if moved == 0 || apart == 0 {
+    return (-3, 0, 0.0)
+  }
+  (differ, 8 * c, top)
+}
+
+test "ikconvs2 is the keys' and the values' ikconv then ikconvst side by side, outputs and states bit for bit: the plain form at 1024 channels (one input buffer, two offsets) and the lagged form with dynamic taps a group of 128 (two input buffers)" {
+  let (d1, n1, top1) = inkt_convs2_pair(1024, false, 128)
+  expect(d1) == 0
+  expect(n1) == 8 * 1024
+  expect(top1 > 0.001) == true
+  let (d2, _n2, top2) = inkt_convs2_pair(1024, true, 128)
+  expect(d2) == 0
+  expect(top2 > 0.001) == true
+}
