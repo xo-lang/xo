@@ -1362,7 +1362,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // the link's context: its target OS (a cross build's)
   var lctx = ctx
   lctx.tgoos = ltarget.split("/")[0]
-  let tests = o.cmd == "test"
+  // (xo asm --test prints the test build's code, task #1023; the fuzzed
+  // property tests xo test adds below are not part of it)
+  let tests = o.cmd == "test" || o.asm_tests
   let release = o.release && !tests
   var t = os.clock.now()
   var c = check_program(os, o, true)

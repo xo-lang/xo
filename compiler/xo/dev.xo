@@ -276,7 +276,7 @@ fn dump_asm_fn(os: Os, args: List[Str]) -> Int {
   var flags = ["asm", "--backend=arm64"]
   var dirs: List[Str] = []
   for a in args {
-    if a.starts_with("--fn=") || a.starts_with("--std=") || a.starts_with("--wd=") {
+    if a.starts_with("--fn=") || a.starts_with("--std=") || a.starts_with("--wd=") || a == "--test" {
       flags.push(a)
     } else if a.starts_with("--os=") {
       flags.push("--target=${a.trim_prefix("--os=")}/arm64")
@@ -288,7 +288,7 @@ fn dump_asm_fn(os: Os, args: List[Str]) -> Int {
     }
   }
   if dirs.is_empty() {
-    os.stdio.eprintln("usage: xo dev dump asm --fn=NAME [--ssa=rc|inline] [--os=darwin|linux] DIR")
+    os.stdio.eprintln("usage: xo dev dump asm --fn=NAME [--test] [--ssa=rc|inline] [--os=darwin|linux] DIR")
     return 2
   }
   let o = parse_args(os, flags + dirs)
@@ -302,6 +302,7 @@ fn dump_asm_fn(os: Os, args: List[Str]) -> Int {
 fn dump_cmd(os: Os, args: List[Str]) -> Int {
   if args.is_empty() {
     os.stdio.eprintln("usage: xo dev dump lex|ast|types|ssa|asm|llvm [flags] PATH...")
+    os.stdio.eprintln("  ssa, asm, llvm: --test dumps the test build (the module's test blocks as test.N and the generated main); --fn=NAME one function (asm: the build's own code, with --test a test block's), --stage=build|unwind|landings|cleanup|rc (ssa), --ssa=rc|inline (asm)")
     return 2
   }
   var rest = args[1..]

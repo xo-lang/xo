@@ -122,6 +122,16 @@ fn dump_body(os: Os, args: List[Str]) ! {
       }
       continue
     }
+    // the optional passes as the build has them ($XO_PASSES; task #1023:
+    // the dump read none, so a pass turned off to find a miscompile left
+    // the dumped code as it was)
+    let (poff, pon, perr) = parse_passes(os.env.get("XO_PASSES") ?? "")
+    if !perr.is_empty() {
+      os.stdio.eprintln("xo: ${perr}")
+      os.proc.exit(2)
+    }
+    b.m.passes_off = poff
+    b.m.passes_on = pon
     var skip = ""
     for f in b.m.funcs {
       if !f.skip.is_empty() && skip.is_empty() {

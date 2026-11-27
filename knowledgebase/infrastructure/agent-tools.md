@@ -275,6 +275,17 @@ lane's `-max`) says why in its report.
   the native inliner (a function every caller inlined is gone from
   inline; `call sq` becomes its body). `--stage=rc` marks borrowed
   parameters (`borrow v1`). Without --fn the dump is as before.
+- A test build's functions (task #1023; found in #1022, where a crash showed only under `xo test`): `xo dev dump
+  ssa --test [--fn=test.N] [--stage=rc] DIR` and `xo dev dump asm --test --ssa=rc|inline --fn=test.N DIR` dump
+  the module's test blocks (`test.0`, `test.1`, in file order) and the generated `main`; without `--test` a
+  module with no `main` answers "no `main` function in the root module". The dump reads `XO_PASSES` as a build
+  does (since task #1023; before, a pass turned off left the dumped code unchanged). `xo dev dump asm --fn=test.N --test
+  DIR` (and `xo asm --test --fn=test.N DIR`) print the build's own code of a test block (`xo test`'s fuzzed
+  property tests are not in it). One limit remains: the whole `xo dev dump asm`, without `--fn`, runs the
+  dump's own pipeline, which may differ from the build's code. For the code a test really ran,
+  disassemble the test binary: it is under `<user cache>/xo/testbin/run/` (set `XO_CACHE_HOME`, or `HOME` for
+  an xo older than 114c6a8848, to find it alone), `nm -n BIN | grep test_2e1` gives `test.1`'s address and
+  `objdump -d --start-address=..` its code; a crash report's `lr` names the call.
 - The machine code the build makes for one function (task #468,
   2026-11-20): `xo asm --backend=arm64 --fn=NAME DIR` (`--fn` repeats;
   amd64 too, not llvm) prints only NAME's sections of `xo asm`'s text,

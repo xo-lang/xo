@@ -25,6 +25,9 @@ struct Opts {
   asm_path: Str = ""
   // xo asm --fn=NAME (repeated): only those functions (task #468)
   asm_fns: List[Str] = []
+  // xo asm --test: the test build's code (the module's test blocks as
+  // test.N and the generated main), not the program's (task #1023)
+  asm_tests: Bool = false
   /// --tzdata: "embedded" (the default, as cmd/xo's flag) or "system".
   tzdata: Str = "embedded"
   /// --layout: a layout file (decision 0403), "" for ./xo.layout of the
@@ -207,7 +210,7 @@ fn value_flags() -> List[Str] {
 
 /// The boolean flags.
 fn bool_flags() -> List[Str] {
-  ["json", "ci", "release", "error-args", "mono", "no-mono", "no-preempt", "no-gc", "holes", "race", "ring", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs"]
+  ["json", "ci", "release", "error-args", "mono", "no-mono", "no-preempt", "no-gc", "holes", "race", "ring", "v", "real", "ref", "fail-empty", "phase-times", "offline", "s", "debug-info", "dsym", "profile-support", "trace-support", "trimpath", "inline-str", "pack-lists", "watch", "debug-contracts", "dbg", "binfo-stable", "list-inputs", "test"]
 }
 
 /// The usage of xo1's hidden commands (asm, keys) and of an unknown one;
@@ -816,6 +819,11 @@ fn set_bool(os: Os, var o: Opts, name: Str, on: Bool) {
     o.debug_contracts = if on { 1 } else { 0 }
   } else if name == "dbg" {
     o.dbg = if on { 1 } else { 0 }
+  } else if name == "test" {
+    if o.cmd != "asm" {
+      usage(os, o.cmd, "--test is a flag of xo asm")
+    }
+    o.asm_tests = on
   } else if name == "release" {
     o.release = on
   } else if name == "s" {
