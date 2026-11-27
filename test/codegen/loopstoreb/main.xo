@@ -5,12 +5,15 @@
 // made before the loop and loads at i & (P - 1) of a key gets a NEON
 // loop of 32 bytes a trip in front of its scalar loop; the key's P bytes
 // from the start on are one vector made before the loop. main prints a
-// hash of every function over every range of buffers of length 0 to 75;
+// hash of every function over every range of buffers of length 0 to 139
+// (x86-64's AVX2 body takes 64 bytes a trip, its SSE2 loop the 32 that
+// can be left: 96 and 128 bytes run both orders of them);
 // run with "short" a key shorter than its period faults at the scalar
 // loop's element, and with "bounds" a store past the list's end does:
 // the output and the fault are the same with the pass off
 // (internal/arm64 TestLoopVecSameOutput). x86-64 gets the same loop in
-// SSE2, what is made before the loop in xmm15 down.
+// SSE2, what is made before the loop in xmm15 down, and an AVX2 body
+// in front of it where the CPU has AVX2.
 
 fn xor_key(bs: Bytes, key: List[UInt8], out: List[UInt8], a: Int, b: Int) -> List[UInt8] {
   // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
@@ -19,6 +22,7 @@ fn xor_key(bs: Bytes, key: List[UInt8], out: List[UInt8], a: Int, b: Int) -> Lis
   // amd64: "pshufd \$0, %xmm15, %xmm15\n" "movdqa %xmm15, %xmm9\n" "pxor %xmm9, %xmm8\n"
   // amd64: "\.p2align 5\n1:\n"
   // amd64: "movdqu %xmm9, 16\("
+  // amd64: "andq \$68, %r11\n" "vinserti128 \$1, %xmm15, %ymm15, %ymm15\n" "vmovdqu %ymm15, %ymm9\n" "vpxor %ymm9, %ymm8, %ymm8\n" "vmovdqu %ymm9, 32\(" "vzeroupper\n"
   var o = out
   for i in a..b {
     o[i] = bs[i] ^ key[i & 3]
@@ -107,7 +111,7 @@ fn main(os: Os) {
     return
   }
   var h = args.len()
-  for n in 0..76 {
+  for n in 0..140 {
     let xs = fill(n, n + 3)
     let ys = fill(n, n + 99)
     let bs = Bytes.from_list(xs)

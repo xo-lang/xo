@@ -1918,6 +1918,8 @@ const AMD64_SURVEY: List[(Str, Str)] = [
   ("vmovmskps %ymm12, %r10d", "c4417c50d4"),
   ("vmovmskps %ymm3, %eax", "c5fc50c3"),
   ("vmovdqu 24(%rdi,%r9,4), %ymm12", "c4217e6f648f18"),
+  ("vmovdqu (%rdi,%r9), %ymm8", "c4217e6f040f"),
+  ("vmovdqu %ymm9, 32(%rdi,%r9)", "c4217e7f4c0f20"),
   ("vpsadbw %ymm11, %ymm12, %ymm12", "c4411df6e3"),
   ("vpsadbw %ymm11, %ymm13, %ymm13", "c44115f6eb"),
   ("vpmaxub %ymm12, %ymm14, %ymm14", "c4410ddef4"),

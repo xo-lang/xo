@@ -45,7 +45,7 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
       } else if p.updated.is_empty() {
         vec_apply(f, p, x86)
       } else if p.vf == 16 {
-        mapb_apply(f, p)
+        mapb_apply(f, p, x86)
       } else if p.vf == 4 {
         mapn_apply(f, types, p, x86)
       } else {
@@ -1179,7 +1179,7 @@ fn mapb_prog(var f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, dst: Int, vp: I
 /// periodic containers..., periods...), then rt.vloop_mapb(start, vi,
 /// nc, np, nprog, containers..., periodic containers..., periods...,
 /// prog..., leaves...) stores [start, vi) and gives vi.
-fn mapb_apply(var f: ssa.Func, p: ssa.LoopPlan) {
+fn mapb_apply(var f: ssa.Func, p: ssa.LoopPlan, x86: Bool) {
   let (vp, args) = vec_entry(f, p)
   let h = p.header
   let hps = f.blocks[h].params
@@ -1228,7 +1228,17 @@ fn mapb_apply(var f: ssa.Func, p: ssa.LoopPlan) {
     margs.push(f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: t), []))
   }
   margs = margs + leaves
-  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_mapb"), margs)
+  // x86-64: cpu.hw's word as a last argument, for the AVX2 body in
+  // front of the SSE2 loop (rt.vloop_mapbx; decision 0758 stage 5)
+  var mname = "rt.vloop_mapb"
+  if x86 {
+    let wp = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.static_word"), [f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: VEC_W_HW), [])])
+    let zero = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 0), [])
+    let eight = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: 8), [])
+    margs.push(f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.mem_load"), [wp, zero, eight]))
+    mname = "rt.vloop_mapbx"
+  }
+  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: mname), margs)
   var nargs: List[Int] = []
   for (k, q) in hps.indexed() {
     nargs.push(if q == p.iv { m } else { args[k] })
@@ -1415,6 +1425,51 @@ fn (var g: G) vloop_mapb(v: Int) -> Bool {
   true
 }
 
+/// A byte store loop's program for both halves of a trip on x86-64, the
+/// results left in registers 8 and 9: xmm registers and 16 bytes a half,
+/// or (avx) ymm ones and 32. "" when the program does not fit the
+/// registers below `top`.
+fn mapb_body_x86(prog: List[Int], np: Int, top: Int, avx: Bool) -> Str {
+  var t = StrBuilder.new()
+  let r = if avx { "ymm" } else { "xmm" }
+  let mv = if avx { "vmovdqu" } else { "movdqa" }
+  let ld = if avx { "vmovdqu" } else { "movdqu" }
+  for h in [0, 1] {
+    var sp = 8 + h
+    for o in prog {
+      if o >= MAP_LOAD {
+        if sp > top {
+          return ""
+        }
+        if o >= MAP_PER {
+          t.write("${mv} %${r}${15 - (o - MAP_PER)}, %${r}${sp}\n")
+        } else if o >= MAP_ARG {
+          t.write("${mv} %${r}${15 - np - (o - MAP_ARG)}, %${r}${sp}\n")
+        } else {
+          let off = if h == 0 { "" } else if avx { "32" } else { "16" }
+          t.write("${ld} ${off}($u${2 + o - MAP_LOAD},%r9), %${r}${sp}\n")
+        }
+        sp += 1
+      } else {
+        if sp < 10 + h {
+          return ""
+        }
+        let op = if o == 3 { "pand" } else if o == 4 { "por" } else { "pxor" }
+        if avx {
+          t.write("v${op} %ymm${sp - 1}, %ymm${sp - 2}, %ymm${sp - 2}\n")
+        } else {
+          t.write("${op} %xmm${sp - 1}, %xmm${sp - 2}\n")
+        }
+        sp -= 1
+      }
+    }
+    if sp != 9 + h {
+      return ""
+    }
+  }
+  t.freeze()
+}
+
 /// vloop_mapb on x86-64 (SSE2), one template: r9 the index, each
 /// container read through its data pointer and the index, the program's
 /// stack in xmm8 up (pand, por, pxor). What is made before the loop
@@ -1439,13 +1494,20 @@ fn (var g: G) vloop_mapb_x86(v: Int) -> Bool {
     let (base, _n) = g.byte_cont(g.f.arg(x.args, 5 + k))
     us.push(g.real(base))
   }
+  // rt.vloop_mapbx: cpu.hw's word is the last argument
+  let hwarg = g.f.name_is(x, "rt.vloop_mapbx")
   let l0 = 5 + nc + 2 * np + npr
-  let nl = x.args.len() - l0
+  let nl = x.args.len() - l0 - if hwarg { 1 } else { 0 }
   for j in 0..nl {
     us.push(g.real(g.word(g.f.arg(x.args, l0 + j))))
   }
   if us.len() > 9 || np + nl > 7 {
     return false
+  }
+  var prog: List[Int] = []
+  for j in 0..npr {
+    let (o, _ok) = g.const_int(g.f.arg(x.args, 5 + nc + 2 * np + j))
+    prog.push(o)
   }
   var t = StrBuilder.new()
   for k in 0..np {
@@ -1474,36 +1536,31 @@ fn (var g: G) vloop_mapb_x86(v: Int) -> Bool {
     t.write("movq $u${2 + nc + np + j}, %xmm${r}\npunpcklbw %xmm${r}, %xmm${r}\npshuflw $0, %xmm${r}, %xmm${r}\npshufd $0, %xmm${r}, %xmm${r}\n")
   }
   let top = 15 - np - nl
-  t.write("movq $u0, %r9\ncmpq $u1, %r9\nje 2f\n${X86_LOOP_HEAD}1:\n")
-  for h in [0, 1] {
-    var sp = 8 + h
-    for j in 0..npr {
-      let (o, _ok) = g.const_int(g.f.arg(x.args, 5 + nc + 2 * np + j))
-      if o >= MAP_LOAD {
-        if sp > top {
-          return false
-        }
-        if o >= MAP_PER {
-          t.write("movdqa %xmm${15 - (o - MAP_PER)}, %xmm${sp}\n")
-        } else if o >= MAP_ARG {
-          t.write("movdqa %xmm${15 - np - (o - MAP_ARG)}, %xmm${sp}\n")
-        } else {
-          t.write("movdqu ${if h == 0 { "" } else { "16" }}($u${2 + o - MAP_LOAD},%r9), %xmm${sp}\n")
-        }
-        sp += 1
-      } else {
-        if sp < 10 + h {
-          return false
-        }
-        let op = if o == 3 { "pand" } else if o == 4 { "por" } else { "pxor" }
-        t.write("${op} %xmm${sp - 1}, %xmm${sp - 2}\n")
-        sp -= 1
-      }
-    }
-    if sp != 9 + h {
-      return false
-    }
+  let sse = mapb_body_x86(prog, np, top, false)
+  if sse.is_empty() {
+    return false
   }
+  t.write("movq $u0, %r9\n")
+  // stage 5's AVX2 body in front, where cpu.hw's word has HW_AVX2: 64
+  // bytes a trip in ymm8 and ymm9, r11 its end (free once the periodic
+  // vectors are made). What was made before the loop gets its high half
+  // (a period divides 16, so the second half repeats the first);
+  // vzeroupper leaves the low halves for the SSE2 loop, which takes the
+  // 32 bytes that can be left
+  if hwarg && us.len() < 9 {
+    us.push(g.real(g.word(g.f.arg(x.args, x.args.len() - 1))))
+    let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+    t.write("movq $u${us.len() - 1}, %r11\nandq $${bits}, %r11\ncmpq $${bits}, %r11\njne 6f\n")
+    t.write("movq $u1, %r11\nsubq %r9, %r11\nshrq $6, %r11\nshlq $6, %r11\njz 6f\naddq %r9, %r11\n")
+    for k in 0..np + nl {
+      t.write("vinserti128 $1, %xmm${15 - k}, %ymm${15 - k}, %ymm${15 - k}\n")
+    }
+    t.write("${X86_LOOP_HEAD}7:\n")
+    t.write(mapb_body_x86(prog, np, top, true))
+    t.write("vmovdqu %ymm8, ($u2,%r9)\nvmovdqu %ymm9, 32($u2,%r9)\naddq $64, %r9\ncmpq %r11, %r9\njne 7b\nvzeroupper\n6:\n")
+  }
+  t.write("cmpq $u1, %r9\nje 2f\n${X86_LOOP_HEAD}1:\n")
+  t.write(sse)
   t.write("movdqu %xmm8, ($u2,%r9)\nmovdqu %xmm9, 16($u2,%r9)\naddq $32, %r9\ncmpq $u1, %r9\njne 1b\n2:\nmovq $u1, $d0")
   let d = g.new_vreg(false)
   var cl = [9, 10]

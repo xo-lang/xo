@@ -732,6 +732,34 @@ Costs and how they are held:
   vpaddq, vpmaxub, vpminub, vextracti128, vzeroupper); the encoder's
   survey rows. Still SSE only on x86-64: byte store loops, the Float
   sum in order.
+- Stage 5 AVX2 byte store loops, 2026-11-27 (Xo Lang 1, task #713): a
+  byte store loop (out[i] = &, | and ^ of UInt8 loads at i, values made
+  before the loop and a key's bytes at i & (P - 1); vloop_mapb_x86)
+  gets an AVX2 body in front of its SSE2 loop where cpu.hw's word (the
+  last argument of the call, rt.vloop_mapbx on x86-64) has HW_AVX2: 64
+  bytes a trip, the program's stack in ymm8 up as the SSE2 loop's is in
+  xmm8 up (mapb_body_x86 writes both). What is made before the loop (a
+  periodic key's vector, each leaf in every byte) is made in xmm15 down
+  as before and gets its high half by vinserti128: a period divides 16,
+  so the second half repeats the first. vzeroupper after the body
+  leaves the low halves for the SSE2 loop, which takes the 32 bytes
+  that can be left (the trips are a multiple of 32, vloop_ivm). A loop
+  whose operands leave no register for the word keeps the SSE2 loop
+  alone. linux/amd64 `xo bench --ab` (ab-host s5h-ROW-amd, 4 rounds and
+  a warmup) of veckern at 10 repeats, the stage 5 entry above
+  (cd7f85cdeb) against this change on it (178034322f): xor_mask wall_ms
+  157.1 to 105.7, B/A 0.673 (0.638 to 0.673), cpu_ms 154.3 to 103.6,
+  B/A 0.671 (0.624 to 0.682); sum_bytes, which this does not change,
+  95.02 to 95.0, B/A 1.0 (0.995 to 1.007). Tests: TestLoopVecSameOutput's
+  loopstoreb on linux/amd64 (with AVX2, and masked with
+  XO_CPU_HW_MASK=576), its buffers now 0 to 139 bytes so that a range
+  runs the AVX2 body and then the SSE2 loop; test/codegen/loopstoreb's
+  amd64 pattern (the bit test, vinserti128, vpxor, the second half's
+  store, vzeroupper); the encoder's survey rows for vmovdqu with a base
+  and an index. Still SSE only on x86-64: the Float sum in order, by
+  design and not a gap: strict Float (decision 0287) forbids
+  reordering the adds, and a wider register would only help if lanes
+  were summed apart. With this entry stage 5's AVX2 bodies are all in.
 
 ## Alternatives
 
