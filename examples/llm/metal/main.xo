@@ -591,6 +591,11 @@ fn main(os: Os) {
     mmbench(os, Int.parse(args.get(1) ?? "") ?? 7)
     return
   }
+  if (args.get(0) ?? "") == "fabench" {
+    // fabench [ROUNDS]: the one pass attention kernel alone on Inkling's shape (fabench.xo, task #1045); no model
+    fabench(os, Int.parse(args.get(1) ?? "") ?? 7)
+    return
+  }
   if (args.get(0) ?? "") == "dispatch" {
     // dispatch [N [ROUNDS [GRID]]]: what a run costs through the shim
     // (dispatch.xo, task #1026); no model

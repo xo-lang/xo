@@ -1,0 +1,62 @@
+// The one pass attention kernel alone (task #1045): `metal fabench [ROUNDS]` runs ikattfak (half caches) and
+// ikattfa (float32 caches) on Inkling 2 Mini's shape with no model: 24 heads of 128 on 8 kv heads, a batch of
+// 1,024 positions, once over all keys (positions 15,360 to 16,383 of a prompt) and once over a window of 1,024,
+// and prints the median GPU microseconds a dispatch. The buffers are filled on the GPU. It is the number to
+// set beside mlx-lm's own relative_attention timed alone at the same shape (xo-ai's measure of 2026-11-27 has
+// mlx-lm's calls at 1.47 s where ours take 2.27 s on a 16,468 token prompt).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+fn fabench(os: Os, rounds: Int) {
+  let src = ink_src()
+  let heads = 24
+  let per = 3
+  let d = 128
+  let kvw = (heads / per) * d
+  let qw = heads * d
+  let nb = 1024
+  let extent = 1024
+  let pw = qw + heads
+  os.stdio.println("fabench: the one pass attention, 24 heads of 128 on 8 kv heads, 1,024 positions a dispatch; median GPU microseconds of ${rounds} runs (after one not counted)")
+  os.stdio.println("| keys | kernel | us a dispatch | multiply-adds a second, 1e9 |")
+  os.stdio.println("|---|---|---|---|")
+  for (name, p0, slide, ring) in [("all 16,384", 15360, 0, 16384), ("a window of 1,024", 15360, 1, 2048)] {
+    for (kn, ty) in [("ikattfak", "half"), ("ikattfa", "float")] {
+      match mk_kernel(src, kn) {
+        Err(e) => os.stdio.println("| ${name} | ${kn} | ${e} | |")
+        Ok(k) => {
+          let qb = mmb_buf("float", nb * qw, 1)
+          let kb = mmb_buf(ty, ring * kvw, 3)
+          let vb = mmb_buf(ty, ring * kvw, 5)
+          let tb = mmb_buf("half", nb * heads * extent, 7)
+          let pb = mmb_buf("float", nb * pw, 9)
+          let ob = mg.xg_alloc(nb * qw * 4)
+          if qb == 0 || kb == 0 || vb == 0 || tb == 0 || pb == 0 || ob == 0 {
+            os.stdio.println("fabench: ${mg.xg_last_error()}")
+            return
+          }
+          var us: List[Int] = []
+          for r in 0..(rounds + 1) {
+            mg.xg_begin()
+            let _a = kadd(k, [qb, kb, vb, tb, pb, ob], (nb / 32) * 128, heads, 128, [u(kvw), u(heads), u(per), u(0), u(nb), u(p0), u(slide), u(1024), u(ring), u(0), u(extent), u(pw), u(qw), u(0)])
+            if mg.xg_commit() < 0 {
+              os.stdio.println("fabench: ${mg.xg_last_error()}")
+              return
+            }
+            if r > 0 {
+              us.push(mg.xg_last_gpu_us())
+            }
+          }
+          // (a row's keys: every key up to its own, or its window; 256 multiply-adds a (row, key))
+          let keys = if slide != 0 { nb * 1024 } else { nb * p0 + nb * (nb + 1) / 2 }
+          let med = mmb_median(us)
+          let rate = if med > 0 { keys * heads * 256 / med / 1000 } else { 0 }
+          os.stdio.println("| ${name} | ${kn} | ${med} | ${rate} |")
+          for buf in [qb, kb, vb, tb, pb, ob] {
+            mg.xg_free(buf)
+          }
+        }
+      }
+    }
+  }
+}
