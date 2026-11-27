@@ -383,6 +383,11 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   gate's gain/forget block, then `ikctlom`) where `ikctlo` made 128 loads a thread: the 16,468 token read went
   from 17,234 to 16,888 ms and the 5,113 one from 4,864 to 4,765 (xo-ai's first looks); `matmul2d` orders the
   sums its own way, so it is classed with bits 16 and 32 although the stream did not differ in a bit there.
+  Bit 128 (task #1031, off until it joins the default): one position's long softmax with a thread a key
+  (`ikattsy1` to `ikattsy3` beside `ikattsx1` to `ikattsx3`, whose threads walk 256 keys each): the same bits,
+  the sums added in the old order lane by lane (`simd_shuffle_down`, the SIMD groups chained); 143 against
+  15: 47.120 to 50.152 tokens a second at 16,468 tokens, 44.434 to 46.964 at 32,908, 40.113 to 41.702 at
+  65,788 (xo-ai's first looks).
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

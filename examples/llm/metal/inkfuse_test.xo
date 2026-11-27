@@ -612,3 +612,104 @@ test "a batch's gate values by matmul2d (ikmmn then ikctlom) are ikctlo's to 1 p
   expect(top2 > 0.001) == true
   expect(off2 < 0.00001) == true
 }
+
+// One position's long softmax by ikattsx1 to 3 and by ikattsy1 to 3 (a thread a key): `heads` heads, `per` a
+// key head, the position pos with or without a window, relative terms for the nearest `extent` keys. (values of
+// the scores after the softmax and of the chunks' maxima and sums that differ in a bit, values compared, the
+// largest value in the scores' buffer afterwards, rows no head uses included)
+fn inkt_softmax_pair(heads: Int, per: Int, pos: Int, slide: Int, window: Int, extent: Int) -> (Int, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattsx1", "ikattsx2", "ikattsx3", "ikattsy1", "ikattsy2", "ikattsy3"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (-1, 0, 0.0)
+    }
+  }
+  let first = if slide != 0 && pos + 1 > window { pos + 1 - window } else { 0 }
+  let kt = pos - first + 1
+  let kt64 = ((kt + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let nc = (kt64 + 255) / 256
+  let rows = ((heads - 1) / per) * 8 + (heads - 1) % per + 1
+  let sinkoff = 3
+  var sc: List[Float] = []
+  for i in 0..(rows * s2) {
+    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+  }
+  var sink: List[Float] = []
+  for i in 0..(sinkoff + heads) {
+    sink.push(Float((i * 5) % 9 - 4) / 2.0)
+  }
+  let kb = mg.xg_alloc(sink.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(sink))
+  let bytes = q35t_f32s(sc)
+  var scs: List[Int] = []
+  var mxs: List[Int] = []
+  for _ in 0..2 {
+    let b = mg.xg_alloc(sc.len() * 4)
+    mg.xg_write_at(b, 0, bytes)
+    scs.push(b)
+    let m = mg.xg_alloc(2 * heads * nc * 4)
+    mg.xg_zero(m)
+    mxs.push(m)
+  }
+  let sp = [u(s2), u(sinkoff), u(pos), u(slide), u(window), u(per), u(heads), u(kt64), u(128), u(256), u(extent), u(nc)]
+  mg.xg_begin()
+  run_plain(ks[0], [scs[0], mxs[0]], heads * nc, sp)
+  run_plain(ks[1], [scs[0], mxs[0], kb], heads * nc, sp)
+  run_plain(ks[2], [scs[0], mxs[0], kb], heads * nc, sp)
+  let _a = kadd(ks[3], [scs[1], mxs[1]], 256, heads * nc, 256, sp)
+  let _b = kadd(ks[4], [scs[1], mxs[1], kb], 256, heads * nc, 256, sp)
+  let _c = kadd(ks[5], [scs[1], mxs[1], kb], 256, heads * nc, 256, sp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0.0)
+  }
+  var differ = 0
+  var top = 0.0
+  var changed = 0
+  let a = inkt_floats(scs[0], sc.len())
+  let b = inkt_floats(scs[1], sc.len())
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if v > top {
+      top = v
+    }
+    if Float32(v).to_bits() != Float32(sc[i]).to_bits() {
+      changed += 1
+    }
+  }
+  let ma = inkt_floats(mxs[0], 2 * heads * nc)
+  let mb = inkt_floats(mxs[1], 2 * heads * nc)
+  for (i, v) in ma.indexed() {
+    if Float32(v).to_bits() != Float32(mb[i]).to_bits() {
+      differ += 1
+    }
+  }
+  for buf in [kb] + scs + mxs {
+    mg.xg_free(buf)
+  }
+  // (a softmax that changed nothing would make the comparison empty)
+  if changed < heads * kt / 2 {
+    return (-3, 0, 0.0)
+  }
+  (differ, sc.len() + 2 * heads * nc, top)
+}
+
+test "ikattsy1 to 3 are ikattsx1 to 3 in every bit: 6 heads on 2 key heads over 5,001 keys (20 chunks, the last a part), the nearest 1,024 with relative terms" {
+  let (differ, n, top) = inkt_softmax_pair(6, 3, 5000, 0, 1024, 1024)
+  expect(differ) == 0
+  expect(n > 6 * 5001) == true
+  expect(top > 0.0) == true
+}
+
+test "ikattsy1 to 3 over 70,001 keys (274 chunks: the row's sum takes two rounds of 256) and over a window of 1,024 keys with 300 relative terms: every bit as ikattsx1 to 3" {
+  let (differ, _n, top) = inkt_softmax_pair(3, 3, 70000, 0, 1024, 1024)
+  expect(differ) == 0
+  expect(top > 0.0) == true
+  let (differ2, _n2, top2) = inkt_softmax_pair(4, 2, 3000, 1, 1024, 300)
+  expect(differ2) == 0
+  expect(top2 > 0.0) == true
+}
