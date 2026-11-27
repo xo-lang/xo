@@ -28,3 +28,6 @@ cold_fn calls, not every call of a cold block (the landing pads'
 cleanup calls freed so many caller saved registers that an instruction
 with ten spilled operands found no scratch register). For another slow
 path, add it to ssa cold_fn.
+
+Since 2026-11-26 (task #1022) a value the cold call's landing pad reads takes no caller saved register:
+the cold save's load never runs when the slow path faults (arm64-pad-reads-call-saved-register.md).

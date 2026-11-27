@@ -349,6 +349,7 @@ fn (var g: G) regalloc() {
   // registers of the faulting point and the others lost (decision 0085):
   // what it reads lives in callee saved registers or slots
   var no_caller = new_bits(n)
+  let cold_saves_on = pass_on(g.m, "cold_saves")
   // each landing pad's registers once (a pad has many faulting points)
   var pad_done: List[Bool] = List.with_capacity(g.order.len())
   for _ in 0..g.order.len() {
@@ -371,6 +372,22 @@ fn (var g: G) regalloc() {
           for v32 in live_in[pk] {
             let v = Int(v32)
             pad_live[v / BW] = pad_live[v / BW] | bit_mask(v)
+          }
+        }
+      }
+      // a cold call (cold_saves) stores every caller saved value around
+      // itself and asks nothing: what its pad reads takes no caller saved
+      // register at all, as for a faulting instruction's pad. The other
+      // values across it keep the cold saves (task #1022: the check
+      // below named cgroupcpu.unescape, in xo's own runtime, where a
+      // value a slow path's pad reads was saved around the slow path)
+      if inst.pad >= 0 && inst.kind == K_CALL && inst.has(IF_COLD_CALL) && cold_saves_on {
+        let pk = idx[g.pad_of(inst.pad)]
+        if pk >= 0 && !pad_done[pk] {
+          pad_done[pk] = true
+          for v32 in live_in[pk] {
+            let v = Int(v32)
+            no_caller[v / BW] = no_caller[v / BW] | bit_mask(v)
           }
         }
       }
@@ -419,7 +436,7 @@ fn (var g: G) regalloc() {
   // landing pads' cleanups the freed caller saved registers left an
   // instruction with ten spilled operands no scratch register
   // (xo.slice[List[x509.Cert]], 2026-10-21)
-  let cold_saves = pass_on(g.m, "cold_saves")
+  let cold_saves = cold_saves_on
   // the other calls a value that would spill everywhere may cross in a
   // caller saved register, stored before each and loaded after it
   // (call_saves, task #381: update_nodes's loop counters and list bases
@@ -700,6 +717,13 @@ fn (var g: G) regalloc() {
     }
     if bits_has(no_caller, b) {
       no_caller[a / BW] = no_caller[a / BW] | bit_mask(a)
+    }
+    // likewise what a call's landing pad reads: the group is asked by its
+    // leader (call_saves' cost below), and a group whose pad-read member
+    // was not the leader was saved around the call that faults (task
+    // #1022)
+    if bits_has(pad_live, b) {
+      pad_live[a / BW] = pad_live[a / BW] | bit_mask(a)
     }
   }
   for (x, y) in split_pairs {
@@ -1237,6 +1261,33 @@ fn (var g: G) regalloc() {
         g.slots += 1
       }
       g.blocks[cb].insts[cj].csave = sv
+    }
+    // what a call's landing pad reads must be where the unwinder leaves
+    // it: a slot or a callee saved register (decision 0085). A value in a
+    // caller saved register there is lost at the fault, saved around the
+    // call or not (task #1022: an Err's Str saved around `fault_raise`
+    // reached the pad's drop as whatever the raise left in x12). The
+    // allocation is refused, not emitted
+    for b in g.order {
+      for (cj, inst) in g.blocks[b].insts.indexed() {
+        if inst.kind != K_CALL || inst.pad < 0 {
+          continue
+        }
+        let pk = idx[g.pad_of(inst.pad)]
+        if pk < 0 {
+          continue
+        }
+        let at = g.blocks[b].start + 4 * cj + 1
+        for v32 in live_in[pk] {
+          let v = find_leader(leader, Int(v32))
+          let r = g.loc[v].reg
+          // (live across this call: a value the call itself defines, its
+          // result in x0, is read by the pad only from later faulting points)
+          if r >= 0 && r < FP_BASE && !g.is_callee_t(r) && covers(ranges[v], at) {
+            g.fail("internal: ${g.f.name}: virtual register ${v} (the leader of ${v32}) is in the caller saved register ${r} across a call whose landing pad reads it")
+          }
+        }
+      }
     }
     // a frame past the reach of an sp relative ldr or str: allocate again
     // with x28 kept free, for the addresses of the far slots; also a frame
