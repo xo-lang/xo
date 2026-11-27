@@ -376,8 +376,8 @@ takes to read, and reads only what follows. KEY is the sha256 of the prefix's to
 (float32, exact). The engine's id is the hash of the sources the binary was built from (the module's Xo files,
 its kernels and the Metal shim's source, embedded at build time), so a state written by another build of the
 engine is not found: no constant to raise, and a rebuild after any change to the engine reads the prompt once
-more. The shim's library is built apart (`build.sh`); a library built from another `xometal.m` than the
-binary's is not seen by the id. The file's own token ids are checked again when it is restored. Limits: the
+more. The shim's library is built apart (`build.sh`), so the id also covers the library as loaded: the
+sha256 of the file the loader took it from (`xg_self_path`), read once at start; a rebuilt shim misses. The file's own token ids are checked again when it is restored. Limits: the
 directory holds at most 8 GB of states (`XO_INK_STATE_MAX_GB`; the one written or restored longest ago goes
 first, the one just written never, with a `KEY.used` note written at each restore as the record of use), and
 nothing is written unless 60 GB stay free on its volume afterwards (`XO_INK_STATE_FLOOR_GB`). What the store

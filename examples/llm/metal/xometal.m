@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <pthread.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -127,6 +128,14 @@ const char *xg_device(void) {
 }
 
 const char *xg_last_error(void) { return err; }
+
+const char *xg_self_path(void) {
+  Dl_info info;
+  if (dladdr((const void *)&xg_self_path, &info) == 0 || info.dli_fname == NULL) {
+    return "";
+  }
+  return info.dli_fname;
+}
 
 int64_t xg_kernel(const char *src, const char *name) {
   @autoreleasepool {

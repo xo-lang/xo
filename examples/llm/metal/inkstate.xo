@@ -6,16 +6,19 @@
 // A state's file is KEY.xoinksn, KEY the sha256 of: the prefix's token
 // ids, the weights' id, the engine's id and the state's format. The
 // engine's id is the hash of the sources this binary was built from
-// (embedded below), so a state written by another build of the engine is
-// never found, with no constant to raise by hand. Ink.snap_load checks
+// (embedded below) and of the shim library as loaded, so a state written
+// by another build of the engine or of its shim is never found, with no
+// constant to raise by hand. Ink.snap_load checks
 // the file's own ids too: the key finds a file, it does not vouch for it.
 
+use c "xometal.h" link "libxometal.dylib" as mg
 use std/crypto
 use std/embed
 
 // (what the engine is built from: this module's Xo files, its kernels
 // and the Metal shim's source as it stood at the build; the shim's
-// library is built apart by build.sh, from the same file)
+// library is built apart by build.sh, so the library that runs is
+// hashed as loaded too: ink_engine_key)
 const INK_SRC_XO: embed.Dir = embed("*.xo")
 const INK_SRC_K: embed.Dir = embed("kernels/*.metal")
 const INK_SRC_M: Str = embed("xometal.m")
@@ -41,8 +44,26 @@ fn ink_hash_parts(parts: List[(Str, Bytes)]) -> Str {
   crypto.sha256(b.freeze()).to_hex()
 }
 
-// The engine's id: the hash of the sources embedded in this binary (the
-// module's test files are not part of a build and are left out).
+// The engine's id for a state's key: the sources this binary was built
+// from and the shim library as it is loaded (its bytes), so a rebuilt
+// shim misses as a rebuilt binary does.
+fn ink_engine_key(sources: Str, shim: Bytes) -> Str {
+  ink_hash_parts([("sources", sources.bytes()), ("shim", shim)])
+}
+
+// The shim library this process runs: the bytes of the file the loader
+// took it from (xg_self_path).
+fn ink_shim_bytes(fs: Fs) -> Bytes ! Str uses (ffi, fs.read) {
+  let path = mg.xg_self_path()
+  if path == "" {
+    return Err("the Metal shim's path is not known")
+  }
+  let data = fs.read(path) ?? e => return Err("${path}: ${e}")
+  Ok(data)
+}
+
+// The hash of the sources embedded in this binary (the module's test
+// files are not part of a build and are left out).
 fn ink_engine_id() -> Str {
   var parts: List[(Str, Bytes)] = []
   for p in INK_SRC_XO.paths() {
@@ -174,10 +195,11 @@ fn ink_store_open(os: Os, model: Str) -> InkStore ! Str {
   }
   os.fs.create_dir_all(dir) ?? e => return Err("XO_INK_STATE_DIR: ${e}")
   let weights = ink_weights_id(os.fs, model)?
+  let shim = ink_shim_bytes(os.fs)?
   let cap = Int.parse(os.env.get("XO_INK_STATE_MAX_GB") ?? "") ?? INK_STATE_MAX_GB
   let floor = Int.parse(os.env.get("XO_INK_STATE_FLOOR_GB") ?? "") ?? INK_STATE_FLOOR_GB
   let min = Int.parse(os.env.get("XO_INK_STATE_MIN") ?? "") ?? INK_STATE_MIN
-  Ok(InkStore{fs: os.fs, dir: dir, weights: weights, engine: ink_engine_id(), cap: cap << 30, floor: floor << 30, min: if min < 1 { 1 } else { min }})
+  Ok(InkStore{fs: os.fs, dir: dir, weights: weights, engine: ink_engine_key(ink_engine_id(), shim), cap: cap << 30, floor: floor << 30, min: if min < 1 { 1 } else { min }})
 }
 
 fn (s: InkStore) on() -> Bool { s.dir != "" }
@@ -231,7 +253,8 @@ fn (s: InkStore) room(bytes: Int) -> Str uses fs.read {
 
 // A new temporary file's path in the store, for a state being written.
 fn (s: InkStore) temp() -> Str ! Str uses fs.write {
-  s.fs.create_temp(s.dir, INK_STATE_TMP) ?? e => Err("${e}")
+  let tmp = s.fs.create_temp(s.dir, INK_STATE_TMP) ?? e => return Err("${e}")
+  Ok(tmp)
 }
 
 // The written temporary file gets key's name (a file of that name is

@@ -1,5 +1,7 @@
 // The disk store of states (task #1018), without a model.
 
+use c "xometal.h" link "libxometal.dylib" as mg
+
 fn ist_ids(n: Int) -> List[Int] {
   var ids: List[Int] = []
   for i in 0..n {
@@ -188,4 +190,19 @@ test "the store's cap: the state restored last stays, the other goes; its note g
   let kd = s.key(ids, 40)
   expect(ist_put(s, kd, 5000).len()) == 2
   expect(s.files().map(fn(f) { f.key })) == [kd]
+}
+
+test "the engine's key covers the shim library as loaded: two libraries' bytes are two keys" {
+  let a = ink_engine_key("s", b"dylib one")
+  expect(a.len()) == 64
+  expect(ink_engine_key("s", b"dylib one")) == a
+  expect(ink_engine_key("s", b"dylib two") != a) == true
+  expect(ink_engine_key("s2", b"dylib one") != a) == true
+  // the library this test runs is found by its loaded path: the one beside the sources
+  expect(mg.xg_self_path().ends_with("/libxometal.dylib")) == true
+  // (its bytes are read by the server at start, ink_shim_bytes; a test's file system is the test's own
+  // and does not hold it, which is an error and not an empty library)
+  expect((ink_shim_bytes(os.fs) ?? _e => b"").len()) == 0
+  // a library with one byte more is another key
+  expect(ink_engine_key("s", b"dylib one\x00") != a) == true
 }

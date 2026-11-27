@@ -15,6 +15,9 @@ typedef struct xg_bytes {
 
 const char *xg_device(void);
 const char *xg_last_error(void);
+// The path this library was loaded from (the image that holds this
+// function, as the loader names it); "" when it cannot be told.
+const char *xg_self_path(void);
 // Compiles src and returns the compute function `name` as a kernel.
 int64_t xg_kernel(const char *src, const char *name);
 // A buffer holding a copy of the n bytes at data.
