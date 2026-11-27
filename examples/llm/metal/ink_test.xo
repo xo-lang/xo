@@ -1395,7 +1395,7 @@ test "a served prompt is read in the engine's largest batches: the server's piec
 fn inkt_users_pair(nb: Int, experts: Int, picks: Int) -> (Int, Int) {
   let src = ink_src()
   let k2 = mk_kernel(src, "ikusers") ?? _e => return (-1, 0)
-  let iku = INK_BX + 1
+  let iku = INK_BX_MAX + 1
   var ids: List[Int] = []
   var ib = BytesBuilder.with_capacity(nb * 32 * 4)
   for bi in 0..nb {
@@ -1457,14 +1457,16 @@ test "ikusers a SIMD group an expert lists every expert's users in the order of 
   }
 }
 
-test "XO_INK_BX's batch: a multiple of 64 from 64 to INK_BX is taken, anything else is INK_BX" {
+test "XO_INK_BX's batch: a multiple of 64 from 64 to INK_BX_MAX is taken, anything else is INK_BX" {
   expect(INK_BX) == 1024
   expect(ink_bx(512)) == 512
   expect(ink_bx(64)) == 64
   expect(ink_bx(1024)) == 1024
   expect(ink_bx(0)) == INK_BX
   expect(ink_bx(500)) == INK_BX
-  expect(ink_bx(2048)) == INK_BX
+  expect(INK_BX_MAX) == 2048
+  expect(ink_bx(2048)) == 2048
+  expect(ink_bx(2112)) == INK_BX
   expect(ink_bx(-64)) == INK_BX
 }
 
@@ -1485,10 +1487,13 @@ test "the experts' users lists have the room the kernels' IKU strides them by, w
       }
     }
   }
-  expect(iku) == INK_BX + 1
-  for bx in [1024, 512, 64] {
+  expect(iku) == INK_BX_MAX + 1
+  for bx in [2048, 1024, 512, 64] {
     expect(ink_users_room(128, ink_bx(bx))) == 128 * iku
   }
+  // (XO_INK_BX: up to 2,048, mlx-lm's read step; past it the default)
+  expect(ink_bx(2048)) == 2048
+  expect(ink_bx(4096)) == INK_BX
 }
 
 test "half caches switch off only the fused key writer (XO_INK_FUSE bit 4) and the caches as operands (bit 131072), whatever the default" {
@@ -1525,4 +1530,19 @@ test "the reduced-precision flag is off in ink_src, on in ink_red_src, and the d
   }
   expect(INK_MM_DEF) == 2
   expect(INK_XMM_DEF) == 2
+}
+
+// XO_INK_XH16=bfloat (xw #506): the 16 bit kernels of the experts' and dense products and the gate's product,
+// which reads what two of them write, take their operand type from IKH16: IEEE half in the source as it stands,
+// bfloat (mlx-lm's type) when the engine defines it ahead of the source. All eleven compile as bfloat.
+test "the 16 bit operand kernels read their type from IKH16 and compile as bfloat" {
+  let src = ink_src()
+  expect(src.split("#define IKH16 half").len()) == 2
+  let bs = "#define IKH16 bfloat\n" + src
+  for name in ["ikxqfh", "ikxgathh", "ikxacth", "ikxqah", "ikcopyh", "ikdeq8h", "ikmmxh", "ikxqf64h", "ikxqa64h", "ikmmx64h", "ikmmnh"] {
+    match mk_kernel(bs, name) {
+      Ok(k) => expect(k != 0) == true
+      Err(e) => expect(e) == ""
+    }
+  }
 }

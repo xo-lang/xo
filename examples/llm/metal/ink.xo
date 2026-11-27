@@ -27,6 +27,9 @@ const INK_B: Int = 64
 // a batch's later keys do not replace the ones its earlier positions still read. ink.metal's IKU is this plus
 // one.
 const INK_BX: Int = 1024
+// The largest batch XO_INK_BX may ask for: 2,048 positions, mlx-lm's own read step (its prefill_step_size;
+// xw #506). The kernels' IKU is this plus one.
+const INK_BX_MAX: Int = 2048
 // The keys from which one position's attention goes through matmul2d: with fewer (a short prompt) the kernels
 // a head are as fast or faster (measured: 51.9 tokens a second against 50.5 after 27 tokens).
 const INK_G1K: Int = 512
@@ -425,6 +428,25 @@ fn ink_red_src() -> Str {
 const INK_MM_DEF: Int = 2
 const INK_XMM_DEF: Int = 2
 
+// XO_INK_XH16=bfloat: the 16 bit kernels of the experts' and dense products (XO_INK_XH's) compiled with bfloat
+// operands, mlx-lm's type, in place of IEEE half (xw #506). The buffers are the same: 2 bytes a value.
+fn (var m: Ink) half16_bfloat() -> () ! Str {
+  let bs = "#define IKH16 bfloat\n" + (if m.xmm == 2 { ink_red_src() } else { ink_src() })
+  m.k_xqfh = mk_kernel(bs, "ikxqfh")?
+  m.k_xgathh = mk_kernel(bs, "ikxgathh")?
+  m.k_xacth = mk_kernel(bs, "ikxacth")?
+  m.k_xqah = mk_kernel(bs, "ikxqah")?
+  m.k_copyh = mk_kernel(bs, "ikcopyh")?
+  m.k_deq8h = mk_kernel(bs, "ikdeq8h")?
+  m.k_mmxh = mk_kernel(bs, "ikmmxh")?
+  m.k_xqf64h = mk_kernel(bs, "ikxqf64h")?
+  m.k_xqa64h = mk_kernel(bs, "ikxqa64h")?
+  m.k_mmx64h = mk_kernel(bs, "ikmmx64h")?
+  // (the gate's product reads what ikcopyh and ikdeq8h write)
+  m.k_mmnh = mk_kernel(bs, "ikmmnh")?
+  Ok(())
+}
+
 // Sets Ink.mm and Ink.xmm and the kernels that go with them: the experts' four products and the dense product
 // in tiles of 64 come from the source with the flag when the setting is 2 and from the exact source otherwise
 // (0, the row kernels, and 3 keep the exact ones). load_ink calls it with the defaults; `metal ink` again with
@@ -482,7 +504,7 @@ fn ink_ints(v: json.Value, key: Str) -> List[Int] ! Str {
 
 // The most positions a batch for a load: `batch` when it is a multiple of 64 from 64 to INK_BX, else INK_BX.
 fn ink_bx(batch: Int) -> Int {
-  if batch < 64 || batch > INK_BX || batch % 64 != 0 { INK_BX } else { batch }
+  if batch < 64 || batch > INK_BX_MAX || batch % 64 != 0 { INK_BX } else { batch }
 }
 
 // The room of the experts' users lists, in values: the kernels stride them by their IKU (INK_BX + 1 an expert,
@@ -491,7 +513,7 @@ fn ink_bx(batch: Int) -> Int {
 // kernels wrote past the buffer and the read was wrong; gotchas/metal-buffer-sized-by-runtime-batch.md.)
 fn ink_users_room(experts: Int, bx: Int) -> Int {
   let _unused = bx
-  experts * (INK_BX + 1)
+  experts * (INK_BX_MAX + 1)
 }
 
 // XO_INK_BX: the most positions a batch (the read's batch and the room of every per-batch buffer and of the
@@ -654,7 +676,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
-    wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
+    wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
     qmh: ink_alloc(heads * INK_B * hd / 2 + 16)?,
     xgh: ink_alloc(xslots * h / 2 + 16)?, xhh: ink_alloc(xslots * inter / 2 + 16)?, xhalf: 0,
     k_attqg: mk_kernel(src, "ikattqg")?, k_attqm: mk_kernel(src, "ikattqm")?, k_attsm2: mk_kernel(src, "ikattsm2")?,
@@ -1876,6 +1898,10 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_XH, a measurement only: a batch's products with half operands, a sum of 1 the floating point
   // experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the attention's scores)
   m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0
+  // (XO_INK_XH16=bfloat, with XO_INK_XH: the 16 bit operands as bfloat, mlx-lm's type; IEEE half otherwise)
+  if (os.env.get("XO_INK_XH16") ?? "") == "bfloat" {
+    m.half16_bfloat()?
+  }
   // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too; the attention's scores then never
   // take XO_INK_XH's half operands)
   m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0

@@ -49,6 +49,12 @@ kernel void ikemb(device const uint *w [[buffer(0)]], device const ushort *s [[b
 // the flag (the owner's decision, xw #501: the precision of mlx-lm's and llama.cpp's products): load_ink
 // compiles these kernels with both words defined true ahead of the source (ink_red_src), and XO_INK_MM=1 or
 // XO_INK_XMM=1 give the exact kernels back.
+// The 16 bit type of the experts' and dense products' operands under XO_INK_XH (the gathered inputs, the
+// unpacked rows): IEEE half in this source as it stands; XO_INK_XH16=bfloat compiles those kernels with
+// IKH16 defined bfloat, the type of mlx-lm's stream and of its weight tiles (xw #506).
+#ifndef IKH16
+#define IKH16 half
+#endif
 #ifndef IKXRED
 #define IKXRED false
 #endif
@@ -87,7 +93,7 @@ kernel void ikrms(device const float *x [[buffer(0)]], device const ushort *w [[
 #define IKB 64u
 // An expert's row of the users list: the count, then room for every position of the largest batch (ink.xo's
 // INK_BX).
-#define IKU 1025u
+#define IKU 2049u
 
 // out[ooff + b * ostride + r] = (row row0 + r of an 8 bit affine matrix) . x[xoff + b * xstride..] for the nb
 // positions of a batch. A SIMD group a row: a lane takes the words lane, lane + 32, ... (4 codes a word), each
@@ -2389,16 +2395,16 @@ kernel void ikxqf64(device float *a [[buffer(0)]], device const uint *w [[buffer
 // floating point experts' products in half precision, as mlx-lm computes this model. A tile's weights are exact
 // in half (a 4 bit code times an E4M3 scale has at most 5 significant bits); the inputs are rounded to half
 // (ikxgathh, and ikxacth for the activations); the sums are matmul2d's from half operands into float32.
-kernel void ikxqfh(device half *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+kernel void ikxqfh(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
                   device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
                   device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],
                   uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKH16 wt[64 * 64];
   uint e = texp[tg.y];
   if (e == 0xffffffffu) return;
   uint k = p[0], R = p[1], row0 = tg.x * 64;
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
   constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -2414,8 +2420,8 @@ kernel void ikxqfh(device half *a [[buffer(0)]], device const uint *w [[buffer(1
       ulong row = ulong(e) * R + row0 + r;
       uint v = w[row * (k / 8) + kk / 8 + wc];
       float es = ike4m3(uint(s[row * (k / 16) + kk / 16 + wc / 2]));
-      threadgroup half *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = half(IKFP4T[(v >> (4u * n)) & 15u] * es);
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = IKH16(IKFP4T[(v >> (4u * n)) & 15u] * es);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, tg.y * IKXM);
@@ -2426,20 +2432,20 @@ kernel void ikxqfh(device half *a [[buffer(0)]], device const uint *w [[buffer(1
 
 // ikxgath into half. p: H, xoff, xstride
 kernel void ikxgathh(device const float *x [[buffer(0)]], device const uint *slotb [[buffer(1)]],
-                     device half *xg [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     device IKH16 *xg [[buffer(2)]], constant uint *p [[buffer(30)]],
                      uint t [[thread_position_in_grid]]) {
   uint sl = t / p[0], i = t % p[0], us = slotb[sl];
-  xg[t] = us == 0xffffffffu ? half(0.0f) : half(x[p[1] + (us / 32) * p[2] + i]);
+  xg[t] = us == 0xffffffffu ? IKH16(0.0f) : IKH16(x[p[1] + (us / 32) * p[2] + i]);
 }
 
 // ikxact into half. p: I, floats
 kernel void ikxacth(device const float *c [[buffer(0)]], device const float *gs [[buffer(1)]],
-                    device const uint *texp [[buffer(2)]], device half *h [[buffer(3)]],
+                    device const uint *texp [[buffer(2)]], device IKH16 *h [[buffer(3)]],
                     constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
   uint I = p[0], sl = t / I, i = t % I, e = texp[sl / IKXM];
-  if (e == 0xffffffffu) { h[t] = half(0.0f); return; }
+  if (e == 0xffffffffu) { h[t] = IKH16(0.0f); return; }
   float k = p[1] != 0u ? gs[e] / 2688.0f : 1.0f;
-  h[t] = half(iksitu(c[ulong(sl) * 2 * I + 2 * i] * k, c[ulong(sl) * 2 * I + 2 * i + 1] * k));
+  h[t] = IKH16(iksitu(c[ulong(sl) * 2 * I + 2 * i] * k, c[ulong(sl) * 2 * I + 2 * i + 1] * k));
 }
 
 // ikxqf for the affine experts (layers 20..23): 4 bit codes, code * scale + bias a group of 64 (bf16).
@@ -3119,17 +3125,17 @@ kernel void iksn4d(device const uchar *src [[buffer(0)]], device float *dst [[bu
 // affine experts' products, the batch's dense products, the message gate's product and the attention's scores
 // with half operands, the sums matmul2d's into float32. Each is its float32 kernel with the operands' type
 // changed (the weights and the inputs rounded to half).
-kernel void ikxqah(device half *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+kernel void ikxqah(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
                   device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
                   device const uint *texp [[buffer(4)]], device float *c [[buffer(5)]],
                   constant uint *p [[buffer(30)]],
                   uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKH16 wt[64 * 64];
   uint e = texp[tg.y];
   if (e == 0xffffffffu) return;
   uint k = p[0], R = p[1], row0 = tg.x * 64;
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
   constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3146,8 +3152,8 @@ kernel void ikxqah(device half *a [[buffer(0)]], device const uint *w [[buffer(1
       uint v = w[row * (k / 8) + kk / 8 + wc];
       ulong grp = row * (k / 64) + kk / 64;
       float sc = ikbf(s[grp]), bs = ikbf(b[grp]);
-      threadgroup half *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = half(float((v >> (4u * n)) & 15u) * sc + bs);
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = IKH16(float((v >> (4u * n)) & 15u) * sc + bs);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, tg.y * IKXM);
@@ -3156,29 +3162,29 @@ kernel void ikxqah(device half *a [[buffer(0)]], device const uint *w [[buffer(1
   ct.store(mC);
 }
 
-kernel void ikcopyh(device const float *src [[buffer(0)]], device half *out [[buffer(1)]],
+kernel void ikcopyh(device const float *src [[buffer(0)]], device IKH16 *out [[buffer(1)]],
                    constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
   uint bi = t / p[2], i = t % p[2];
-  out[p[1] + bi * p[4] + i] = half(src[p[0] + bi * p[3] + i]);
+  out[p[1] + bi * p[4] + i] = IKH16(src[p[0] + bi * p[3] + i]);
 }
 
 kernel void ikdeq8h(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
-                   device const ushort *b [[buffer(2)]], device half *out [[buffer(3)]],
+                   device const ushort *b [[buffer(2)]], device IKH16 *out [[buffer(3)]],
                    constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {
   uint K = p[0], words = K / 4, groups = K / 64;
   ulong row = ulong(p[1]) + g / words;
   uint i = g % words, v = w[row * words + i];
   float sc = ikbf(s[row * groups + i / 16]), bs = ikbf(b[row * groups + i / 16]);
-  device half *o = out + ulong(g) * 4;
-  o[0] = half(float(v & 255u) * sc + bs); o[1] = half(float((v >> 8) & 255u) * sc + bs);
-  o[2] = half(float((v >> 16) & 255u) * sc + bs); o[3] = half(float(v >> 24) * sc + bs);
+  device IKH16 *o = out + ulong(g) * 4;
+  o[0] = IKH16(float(v & 255u) * sc + bs); o[1] = IKH16(float((v >> 8) & 255u) * sc + bs);
+  o[2] = IKH16(float((v >> 16) & 255u) * sc + bs); o[3] = IKH16(float(v >> 24) * sc + bs);
 }
 
-kernel void ikmmxh(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
+kernel void ikmmxh(device IKH16 *a [[buffer(0)]], device IKH16 *w [[buffer(1)]],
                  device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
                  uint3 tg [[threadgroup_position_in_grid]]) {
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
   constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, false);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3192,18 +3198,18 @@ kernel void ikmmxh(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
 // the default without the owner's word): ikxqf64h and ikxqa64h are ikxqfh and ikxqah for ikxtiles' tiles of 64
 // slots (the tile's first unit from tbig, as ikxqf64 and ikxqa64), ikmmx64h is ikmmxh with 64 positions a tile.
 // Each is the half kernel's text with the tile's rows changed.
-kernel void ikxqf64h(device half *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+kernel void ikxqf64h(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
                   device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
                   device float *c [[buffer(4)]], device const uint *tbig [[buffer(5)]],
                   constant uint *p [[buffer(30)]],
                   uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKH16 wt[64 * 64];
   uint u0 = tbig[tg.y];
   if (u0 == 0xffffffffu) return;
   uint e = texp[u0];
   uint k = p[0], R = p[1], row0 = tg.x * 64, sl0 = u0 * IKXM;
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
   constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3219,8 +3225,8 @@ kernel void ikxqf64h(device half *a [[buffer(0)]], device const uint *w [[buffer
       ulong row = ulong(e) * R + row0 + r;
       uint v = w[row * (k / 8) + kk / 8 + wc];
       float es = ike4m3(uint(s[row * (k / 16) + kk / 16 + wc / 2]));
-      threadgroup half *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = half(IKFP4T[(v >> (4u * n)) & 15u] * es);
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = IKH16(IKFP4T[(v >> (4u * n)) & 15u] * es);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, sl0);
@@ -3229,18 +3235,18 @@ kernel void ikxqf64h(device half *a [[buffer(0)]], device const uint *w [[buffer
   ct.store(mC);
 }
 
-kernel void ikxqa64h(device half *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+kernel void ikxqa64h(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
                   device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
                   device const uint *texp [[buffer(4)]], device float *c [[buffer(5)]],
                   device const uint *tbig [[buffer(6)]], constant uint *p [[buffer(30)]],
                   uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKH16 wt[64 * 64];
   uint u0 = tbig[tg.y];
   if (u0 == 0xffffffffu) return;
   uint e = texp[u0];
   uint k = p[0], R = p[1], row0 = tg.x * 64, sl0 = u0 * IKXM;
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
   constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3257,8 +3263,8 @@ kernel void ikxqa64h(device half *a [[buffer(0)]], device const uint *w [[buffer
       uint v = w[row * (k / 8) + kk / 8 + wc];
       ulong grp = row * (k / 64) + kk / 64;
       float sc = ikbf(s[grp]), bs = ikbf(b[grp]);
-      threadgroup half *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = half(float((v >> (4u * n)) & 15u) * sc + bs);
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = IKH16(float((v >> (4u * n)) & 15u) * sc + bs);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, sl0);
@@ -3267,11 +3273,11 @@ kernel void ikxqa64h(device half *a [[buffer(0)]], device const uint *w [[buffer
   ct.store(mC);
 }
 
-kernel void ikmmx64h(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
+kernel void ikmmx64h(device IKH16 *a [[buffer(0)]], device IKH16 *w [[buffer(1)]],
                  device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
                  uint3 tg [[threadgroup_position_in_grid]]) {
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
   constexpr auto desc = matmul2d_descriptor(64, 64, static_cast<int>(dynamic_extent), false, true, false);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3281,11 +3287,11 @@ kernel void ikmmx64h(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
   op.run(mA, mB, mC);
 }
 
-kernel void ikmmnh(device half *a [[buffer(0)]], device half *w [[buffer(1)]],
+kernel void ikmmnh(device IKH16 *a [[buffer(0)]], device IKH16 *w [[buffer(1)]],
                   device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
                   uint3 tg [[threadgroup_position_in_grid]]) {
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[1], p[2]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[1], p[2]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
   constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, false, false);
   matmul2d<desc, execution_simdgroups<4>> op;

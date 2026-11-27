@@ -1329,7 +1329,7 @@ fn inkt_words(n: Int, width: Int, m: Int, seed: Int) -> Int {
 fn inkt_xtiles_lists() -> Int {
   let src = ink_src()
   let kt = mk_kernel(src, "ikxtiles") ?? _e => return -1
-  let iku = 1025
+  let iku = INK_BX_MAX + 1
   let slots = 16 * 16
   var ub = BytesBuilder.with_capacity(3 * iku * 4)
   for e in 0..3 {
