@@ -184,7 +184,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 0 by default):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 7 by default):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -458,7 +458,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: 0, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -516,6 +516,10 @@ fn (m: Ink) split() -> Int {
   }
   p
 }
+
+// XO_INK_FUSE's default: the three fusions that keep every sum's order (bits 1, 2 and 4), the same bits as the
+// kernels one by one with fewer dispatches a token (task #1030; bench/results/ink-fuse-2026-11-27.md).
+const INK_FUSE: Int = 7
 
 // Whether a batch of nb positions runs a layer step's three message gates side by side (XO_INK_FUSE bit 1, task
 // #1030): the batches the row kernels take, three rows a position in m.hid and m.ct.
@@ -1410,14 +1414,15 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 0 by default: 1 a layer step's three
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 7 by default (INK_FUSE; 0 the kernels
+  // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order;
   // task #1030)
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
   // until the owner decides otherwise, decision 0287)
-  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? 0
+  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()
