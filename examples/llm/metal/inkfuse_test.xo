@@ -2345,3 +2345,358 @@ test "ikattfak (the one pass attention on half caches) is ikattfa on the float32
   expect(d2) == 0
   expect(live2 > n2 * 9 / 10) == true
 }
+
+// inkt_qkvg_pair on half caches (XO_INK_KVH; task #1045 step D): ikqkvk and ikattqg1 against ikqkvgk alone.
+fn inkt_qkvgk_pair(heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikqkvk", "ikattqg1", "ikqkvgk"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0, 0)
+    }
+  }
+  let hd = 64
+  let dr = 16
+  let per = heads / kvh
+  let kvw = kvh * hd
+  let roff = heads * hd
+  let pw = roff + heads * dr
+  let ring = 8
+  var proj: List[Float] = []
+  for i in 0..pw {
+    proj.push(Float((i * 29) % 17 - 8) / 2.0 + Float(i % 5) / 13.0)
+  }
+  var kv: List[Float] = []
+  for i in 0..kvw {
+    kv.push(Float((i * 13) % 23 - 11) / 3.0)
+  }
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
+  var sb = BytesBuilder.with_capacity(pw * 2)
+  for i in 0..pw {
+    sb.write_le(codes[i % 5], 2)
+  }
+  let scales = sb.freeze()
+  let pb = mg.xg_alloc(pw * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let kb = mg.xg_alloc(kvw * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kv))
+  let qs = mg.xg_alloc(pw * 2)
+  mg.xg_write_at(qs, 0, scales)
+  let rs = mg.xg_alloc(pw * 2)
+  mg.xg_write_at(rs, 0, scales)
+  var sevens: List[Float] = []
+  for _ in 0..(kvh * 8 * hd) {
+    sevens.push(7.0)
+  }
+  var outs: List[List[Int]] = []
+  for _ in 0..2 {
+    let qc = mg.xg_alloc(heads * hd * 4)
+    let rc = mg.xg_alloc(heads * dr * 4)
+    let kc = mg.xg_alloc(ring * kvw * 4)
+    let vc = mg.xg_alloc(ring * kvw * 4)
+    let qm = mg.xg_alloc(kvh * 8 * hd * 4)
+    for b in [qc, rc, kc, vc] {
+      mg.xg_zero(b)
+    }
+    mg.xg_write_at(qm, 0, q35t_f32s(sevens))
+    outs.push([qc, rc, kc, vc, qm])
+  }
+  let ps = [u(hd), u(dr), u(heads), u(kvh), u(roff), u(pos), u(ring), fbits(0.000001), fbits(22.627416997969522), fbits(8.0), u(1), u(pw), u(kvw)]
+  let rows = 2 * heads + 2 * kvh
+  mg.xg_begin()
+  run(ks[0], [pb, kb, kb, qs, rs, outs[0][0], outs[0][1], outs[0][2], outs[0][3]], rows, ps)
+  run_plain(ks[1], [outs[0][0], outs[0][4]], kvh * 8 * hd, [u(hd), u(per)])
+  run(ks[2], [pb, kb, kb, qs, rs, outs[1][0], outs[1][1], outs[1][2], outs[1][3], outs[1][4]], rows, ps + [u(per)])
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0, 0)
+  }
+  let sizes = [heads * hd, heads * dr, ring * kvw, ring * kvw, kvh * 8 * hd]
+  var off = 0.0
+  for (i, n) in sizes.indexed() {
+    let o = inkt_off(inkt_floats(outs[1][i], n), inkt_floats(outs[0][i], n))
+    if o > off {
+      off = o
+    }
+  }
+  let a = inkt_floats(outs[0][4], sizes[4])
+  let b = inkt_floats(outs[1][4], sizes[4])
+  var differ = 0
+  var zeros = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if b[i] == 0.0 {
+      zeros += 1
+    }
+  }
+  for o in outs {
+    for buf in o {
+      mg.xg_free(buf)
+    }
+  }
+  for buf in [pb, kb, qs, rs] {
+    mg.xg_free(buf)
+  }
+  (off, differ, sizes[4], zeros)
+}
+
+// inkt_attd_pair on half caches: ikattqm1dk and ikattvm1dk (the half caches as the products' operands) against
+// the copying ikattqm1k and ikattvm1k.
+fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattqm1k", "ikattqm1dk", "ikattvm1k", "ikattvm1dk", "ikcopyh"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0, 0)
+    }
+  }
+  let kvw = kh * d
+  let kt64 = ((keys + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let rows = kh * 8
+  let ranges = (kt64 + INK_VR - 1) / INK_VR
+  var q: List[Float] = []
+  for i in 0..(rows * d) {
+    q.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  // (weights for the value kernels: made-up, the columns from `keys` on 0 as the softmax leaves them)
+  var wts: List[Float] = []
+  for r in 0..rows {
+    for c in 0..s2 {
+      wts.push(if c < keys { Float((r * 7 + c * 13) % 61) / 617.0 + Float(c % 5) / 16411.0 } else { 0.0 })
+    }
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  // (the half caches: the float32 values rounded by ikcopyh)
+  let kh = mg.xg_alloc(kc.len() * 2 + 64)
+  let vh = mg.xg_alloc(vc.len() * 2 + 64)
+  let wb = mg.xg_alloc(wts.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(wts))
+  let sc1 = mg.xg_alloc(rows * s2 * 4)
+  let sc2 = mg.xg_alloc(rows * s2 * 4)
+  let p1 = mg.xg_alloc((ranges + 1) * rows * d * 4)
+  let p2 = mg.xg_alloc((ranges + 1) * rows * d * 4)
+  for buf in [sc1, sc2, p1, p2] {
+    mg.xg_zero(buf)
+  }
+  let qp = [u(d), u(kvw), u(s2), u(first), u(ring), u(0), u(keys), u(kh)]
+  let vp = [u(d), u(kvw), u(s2), u(first), u(ring), u(INK_VR), u(keys), u(kt64), u(kh)]
+  mg.xg_begin()
+  run_plain(ks[4], [kb, kh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  run_plain(ks[4], [vb, vh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  let _q1 = kadd(ks[0], [qb, kh, sc1], (kt64 / 64) * 128, kh, 128, qp)
+  let _q2 = kadd(ks[1], [qb, kh, sc2], (kt64 / 64) * 128, kh, 128, qp)
+  let _v1 = kadd(ks[2], [wb, vh, p1], (d / 64) * 128, ranges * kh, 128, vp)
+  let _v2 = kadd(ks[3], [wb, vh, p2], (d / 64) * 128, ranges * kh, 128, vp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0, 0)
+  }
+  let a = inkt_floats(sc1, rows * s2)
+  let b = inkt_floats(sc2, rows * s2)
+  var sdiff = 0
+  var live = 0
+  for r in 0..rows {
+    for c in 0..keys {
+      let i = r * s2 + c
+      if Float32(a[i]).to_bits() != Float32(b[i]).to_bits() {
+        sdiff += 1
+      }
+      if a[i] != 0.0 {
+        live += 1
+      }
+    }
+  }
+  let n = ranges * rows * d
+  let pa = inkt_floats(p1, n)
+  let pb = inkt_floats(p2, n)
+  var vdiff = 0
+  for (i, v) in pa.indexed() {
+    if Float32(v).to_bits() != Float32(pb[i]).to_bits() {
+      vdiff += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [qb, kb, vb, kh, vh, wb, sc1, sc2, p1, p2] {
+    mg.xg_free(buf)
+  }
+  (sdiff, vdiff, rows * keys + n, live)
+}
+
+test "ikattqm1dk and ikattvm1dk (half caches as the products' operands) are ikattqm1k and ikattvm1k in every bit: 701 keys of 2 kv heads of 128, 1,024 keys wrapping a ring of 1,088, and 40 keys" {
+  let (s1, v1, n1, live1) = inkt_attdk_pair(2, 128, 701, 0, 768)
+  expect(s1) == 0
+  expect(v1) == 0
+  expect(live1 > n1 / 2) == true
+  let (s2, v2, n2, live2) = inkt_attdk_pair(2, 128, 1024, 500, 1088)
+  expect(s2) == 0
+  expect(v2) == 0
+  expect(live2 > n2 / 2) == true
+  let (s3, v3, _n3, _l3) = inkt_attdk_pair(1, 64, 40, 3, 64)
+  expect(s3) == 0
+  expect(v3) == 0
+}
+
+test "ikqkvgk (the fused writer on half caches) is ikqkvk and ikattqg1: the float32 pair's shapes" {
+  let (off, differ, n, zeros) = inkt_qkvgk_pair(8, 2, 13)
+  expect(differ) == 0
+  expect(n) == 2 * 8 * 64
+  // half of qm's rows are past a key head's 4 heads
+  expect(zeros >= n / 2) == true
+  expect(zeros < n / 2 + 32) == true
+  expect(off < 0.00001) == true
+  let (off2, differ2, n2, zeros2) = inkt_qkvgk_pair(16, 2, 600)
+  expect(differ2) == 0
+  expect(zeros2 < 32) == true
+  expect(n2) == 2 * 8 * 64
+  expect(off2 < 0.00001) == true
+}
+
+// The relative terms' table by ikattrbm (one matmul2d product) against ikattrb (a thread a term): `rows` rows
+// (positions x heads) of 16 by rel [16, extent] in bf16. The tables are half: compared as the numbers the
+// halves hold, read back through ikattfa's own reader would be heavy, so both are widened by a copy kernel.
+// (the largest difference, values compared, how many are not zero)
+fn inkt_attrbm(heads: Int, sn: Int, extent: Int) -> (Float, Int, Int) {
+  let src = ink_src()
+  let ka = mk_kernel(src, "ikattrb") ?? _e => return (-1.0, 0, 0)
+  let kb = mk_kernel(src, "ikattrbm") ?? _e => return (-1.0, 0, 0)
+  let d_rel = 16
+  let rows = sn * heads
+  var rr: List[Float] = []
+  for i in 0..(rows * d_rel) {
+    rr.push(Float((i * 29) % 83 - 41) / 97.0 + Float(i % 5) / 1009.0)
+  }
+  var rl: List[Float] = []
+  for i in 0..(d_rel * extent) {
+    rl.push(Float((i * 17) % 71 - 35) / 43.0)
+  }
+  let rb = mg.xg_alloc(rr.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(rr))
+  let lb = mg.xg_alloc(rl.len() * 2 + 64)
+  mg.xg_write_at(lb, 0, q35t_bf16s(rl))
+  // (room for whole tiles of 64 rows past the last row)
+  let room = ((rows + 63) / 64) * 64 * extent
+  let t1 = mg.xg_alloc(room * 2 + 64)
+  let t2 = mg.xg_alloc(room * 2 + 64)
+  mg.xg_zero(t1)
+  mg.xg_zero(t2)
+  mg.xg_begin()
+  run_plain(ka, [rb, lb, t1], rows * extent, [u(heads), u(d_rel), u(extent), u(0)])
+  let _m = kadd(kb, [rb, lb, t2], (extent / 64) * 128, (rows + 63) / 64, 128, [u(heads), u(d_rel), u(extent), u(0), u(rows)])
+  if mg.xg_commit() < 0 {
+    return (-1.0, 0, 0)
+  }
+  let a = mg.xg_read_at(t1, 0, rows * extent * 2).view[UInt16]()
+  let b = mg.xg_read_at(t2, 0, rows * extent * 2).view[UInt16]()
+  var worst = 0.0
+  var live = 0
+  for i in 0..(rows * extent) {
+    let x = kq_half(Int(a[i]))
+    let y = kq_half(Int(b[i]))
+    let off = if x > y { x - y } else { y - x }
+    if off > worst {
+      worst = off
+    }
+    if x != 0.0 {
+      live += 1
+    }
+  }
+  // (and nothing past the last row: the tensor's extent ends there)
+  let past = mg.xg_read_at(t2, rows * extent * 2, 64).view[UInt16]()
+  for i in 0..32 {
+    if Int(past[i]) != 0 {
+      worst = 9.0
+    }
+  }
+  for buf in [rb, lb, t1, t2] {
+    mg.xg_free(buf)
+  }
+  (worst, rows * extent, live)
+}
+
+test "ikattrbm (the relative terms' table as one matmul2d product) is ikattrb within half's rounding: 40 positions of 24 heads by 1,024 distances (rows short of a tile), 64 of 2 by 128" {
+  let (w1, n1, live1) = inkt_attrbm(24, 40, 1024)
+  expect(w1 >= 0.0) == true
+  expect(w1 < 0.004) == true
+  expect(live1 > n1 * 9 / 10) == true
+  let (w2, n2, live2) = inkt_attrbm(2, 64, 128)
+  expect(w2 >= 0.0) == true
+  expect(w2 < 0.004) == true
+  expect(live2 > n2 * 9 / 10) == true
+}
+
+// The router's scores by one matmul2d product and iksig (task #1045) against ikrouter: nb positions of k values,
+// e experts. (the largest difference, values compared, how many are not 0.5)
+fn inkt_routerm(nb: Int, k: Int, e: Int) -> (Float, Int, Int) {
+  let src = ink_src()
+  let kr = mk_kernel(src, "ikrouter") ?? _e => return (-1.0, 0, 0)
+  let km = mk_kernel(src, "ikmmx") ?? _e => return (-1.0, 0, 0)
+  let ks = mk_kernel(src, "iksig") ?? _e => return (-1.0, 0, 0)
+  let n32 = ((nb + 31) / 32) * 32
+  var x: List[Float] = []
+  for i in 0..(n32 * k) {
+    x.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var w: List[Float] = []
+  for i in 0..(e * k) {
+    w.push((Float((i * 53 + 7) % 97) / 91.0 - 0.53) / 16.0 + Float(i % 11) / 16411.0)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let wb = mg.xg_alloc(w.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let o1 = mg.xg_alloc(n32 * e * 4)
+  let o2 = mg.xg_alloc(n32 * e * 4)
+  mg.xg_zero(o1)
+  mg.xg_zero(o2)
+  mg.xg_begin()
+  run(kr, [wb, xb, o1], nb * e, [u(k), u(0), u(e), u(k)])
+  let _m = kadd(km, [xb, wb, o2], (e / 64) * 128, n32 / 32, 128, [u(n32), u(e), u(k), u(0), u(0), u(0)])
+  run_plain(ks, [o2], nb * e, [u(0)])
+  if mg.xg_commit() < 0 {
+    return (-1.0, 0, 0)
+  }
+  let a = inkt_floats(o1, nb * e)
+  let b = inkt_floats(o2, nb * e)
+  var worst = 0.0
+  var live = 0
+  for (i, v) in a.indexed() {
+    let off = if v > b[i] { v - b[i] } else { b[i] - v }
+    if off > worst {
+      worst = off
+    }
+    if v != 0.5 {
+      live += 1
+    }
+  }
+  for buf in [xb, wb, o1, o2] {
+    mg.xg_free(buf)
+  }
+  (worst, nb * e, live)
+}
+
+test "the router's scores as one matmul2d product and iksig are ikrouter's within rounding: 70 positions of 2,304 values by 128 experts, 32 of 192 by 64" {
+  let (w1, n1, live1) = inkt_routerm(70, 2304, 128)
+  expect(w1 >= 0.0) == true
+  expect(w1 < 0.00002) == true
+  expect(live1 > n1 * 9 / 10) == true
+  let (w2, n2, live2) = inkt_routerm(32, 192, 64)
+  expect(w2 >= 0.0) == true
+  expect(w2 < 0.00002) == true
+  expect(live2 > n2 * 9 / 10) == true
+}
