@@ -255,6 +255,33 @@ if grep -q '^busy (.*TIMING VOID: other processes at [0-9]*% CPU (busiest: [^ ]*
 else
   echo "FAIL the busiest others"; sed 's/^/     /' "$T/log20.txt"; cat "$T/out20.txt.others" 2>/dev/null; fail=1
 fi
+# 14. the sustained-load rule (xw decision #502): one sample of the other processes over the line among many
+# is printed on the row and voids nothing; over the line in more than a tenth of the samples the row is void;
+# a mean over the line is void. GUARD_OTHER_CMD stands in for ps: a script that prints 900 on its first call
+# and 0 after, one that prints 900 on every second call, and one that prints 0 but for one call of 100000.
+cat > "$T/spike.sh" <<'EOS'
+#!/bin/sh
+n=$(cat "$1" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$1"
+case $2 in
+  once) [ $n = 1 ] && echo 900 || echo 0 ;;
+  half) [ $((n % 2)) = 1 ] && echo 900 || echo 0 ;;
+  huge) [ $n = 1 ] && echo 100000 || echo 0 ;;
+esac
+EOS
+(
+  . "$here/guard.sh"
+  rm -f "$T/n1" "$T/n2" "$T/n3"
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n1 once" guard_run spike "$T/out21.txt" 60 "$T/q000mg" 26
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n2 half" guard_run busyhalf "$T/out22.txt" 60 "$T/q000mg" 8
+  GUARD_NAMES=q000mg GUARD_MIN_RSS_PCT=0 GUARD_OTHER_CMD="sh $T/spike.sh $T/n3 huge" guard_run mean "$T/out23.txt" 60 "$T/q000mg" 26
+) > "$T/log21.txt" 2>&1
+if grep -q '^spike (.*others 900% CPU, over 200% in 1 of 1[0-9] samples, mean [0-9]*%' "$T/log21.txt" && ! grep '^spike ' "$T/log21.txt" | grep -q 'TIMING VOID' \
+  && grep -q '^busyhalf (.*TIMING VOID: other processes at 900% CPU.*over the line in [0-9]* of [0-9]* samples, mean [0-9]*%' "$T/log21.txt" \
+  && grep -q '^mean (.*TIMING VOID: other processes at 100000% CPU.*over the line in 1 of 1[0-9] samples, mean [0-9]*%' "$T/log21.txt"; then
+  echo "ok   one spike of the other processes is printed and voids nothing; a tenth of the samples or the mean does"
+else
+  echo "FAIL the sustained-load rule"; sed 's/^/     /' "$T/log21.txt"; fail=1
+fi
 # the leftover ends by itself (30 s from its start)
 i=0
 while [ "$(count)" != 0 ] && [ $i -lt 40 ]; do perl -e 'select(undef,undef,undef,1)'; i=$((i + 1)); done

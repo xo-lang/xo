@@ -25,7 +25,7 @@
 # GUARD_NAMES: an extended regex of the model binaries' base names
 # (default: qNNNmg, gNNNmg, qserve35).
 # Prints one line: TAG (lowest free N GB, swap growth N MB, peak rss N
-# GiB[, peak footprint N GiB], load N, others N% CPU[, TIMING VOID: ...][, STOPPED: why]). rss
+# GiB[, peak footprint N GiB], load N, others N% CPU[, over 200% in K of N samples, mean M%][, TIMING VOID: ...][, STOPPED: why]). rss
 # is not a Metal program's footprint (its GPU buffers count in rss only
 # while they are resident): the footprint is the model's own `peak
 # footprint N MB` line, which examples/llm/metal's runs print at their
@@ -97,7 +97,7 @@ guard_run() {
   perl -e 'exec @ARGV or die "exec: $!"' "$@" > "$g_out" 2>&1 &
   g_pid=$!
   trap 'kill -KILL $g_pid 2>/dev/null' EXIT
-  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0; g_vm=0
+  g_low=999; g_smax=0; g_peak=0; g_why=""; g_t=0; g_load=0; g_cpu=0; g_vm=0; g_cn=0; g_cover=0; g_csum=0
   g_j0=$(guard_jobs)
   while kill -0 $g_pid 2>/dev/null; do
     perl -e 'select(undef,undef,undef,2)'
@@ -120,8 +120,19 @@ guard_run() {
     [ -n "$g_f" ] && [ "$g_f" -lt "$g_low" ] && g_low=$g_f
     g_l=$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2 * 100}')
     [ -n "$g_l" ] && [ "$g_l" -gt "$g_load" ] && g_load=$g_l
-    g_c=$(ps -axo pid=,ppid=,pcpu= 2>/dev/null | awk -v me="$g_pid" -v sh="$$" '$1 != me && $1 != sh && $2 != sh && $1 != 0 {c += $3} END{printf "%d", c}')
+    # (GUARD_OTHER_CMD: a command that prints the other processes' summed CPU percent in place of ps, for the
+    # test of the rule below)
+    if [ -n "${GUARD_OTHER_CMD:-}" ]; then
+      g_c=$($GUARD_OTHER_CMD 2>/dev/null)
+    else
+      g_c=$(ps -axo pid=,ppid=,pcpu= 2>/dev/null | awk -v me="$g_pid" -v sh="$$" '$1 != me && $1 != sh && $2 != sh && $1 != 0 {c += $3} END{printf "%d", c}')
+    fi
     [ -n "$g_c" ] && [ "$g_c" -gt "$g_cpu" ] && g_cpu=$g_c
+    # (the samples, those over the line and their sum, for the sustained-load rule)
+    if [ -n "$g_c" ]; then
+      g_cn=$((g_cn + 1)); g_csum=$((g_csum + g_c))
+      [ "$g_c" -gt "${GUARD_MAX_OTHER_CPU:-200}" ] && g_cover=$((g_cover + 1))
+    fi
     # (the first sample over the line names its three busiest other processes, pid and command name only, in
     # OUT.others: on 2026-11-26 three rows were void at 234 to 252% and nothing recorded said what had run)
     if [ -n "$g_c" ] && [ "$g_c" -gt "${GUARD_MAX_OTHER_CPU:-200}" ] && [ ! -s "$g_out.others" ]; then
@@ -151,7 +162,7 @@ guard_run() {
   # (a run whose peak rss is well under its footprint did not have its GPU buffers resident: the system paged
   # the weights in at each use and the run's timing means nothing; a flag, not a stop. Task #975, gotcha
   # gpu-weights-not-resident.md. A run of a few seconds can be flagged by the 2 s sampling alone.)
-  g_void=""
+  g_void=""; g_spike=""
   # (no figure at all: the check cannot be made, and a row is not to pass for want of it. On 2026-11-26 the
   # Inkling engine printed its footprint in the middle of a line, the guard found none and three timing rows at
   # 94% went unmarked. GUARD_MIN_RSS_PCT=0 says the caller does not want the check.)
@@ -194,19 +205,31 @@ guard_run() {
   # (and a run beside other work is no timing either: with the CPU busy the host side between a token's GPU runs
   # slows, the GPU clocks down between them, and the same kernels took 1,020 to 1,500 us a run where 620 were
   # measured quiet. The test is the CPU of every OTHER process, summed (ps; not the run, this script or its
-  # children, nor the kernel's own row): over GUARD_MAX_OTHER_CPU percent, 200, at any sample the row is void.
+  # children, nor the kernel's own row), against GUARD_MAX_OTHER_CPU percent, 200, by the rule below.
   # The load average is printed but is no test: a run's own disk threads lift it. GUARD_JOBS: a command that
   # prints how many other heavy jobs run on the machine, asked before and after the run.)
   g_j1=$(guard_jobs)
   g_lmax=$(awk -v l="$g_load" 'BEGIN{printf "%.1f", l / 100}')
   if [ -z "$g_why" ]; then
-    if [ "$g_cpu" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; then
-      g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU$([ -s "$g_out.others" ] && echo " (busiest: $(cat "$g_out.others"))")"
+    # (the owner's rule of 2026-11-27, xw decision #502: a row is void for other processes only when they are
+    # over the line in more than a tenth of the samples, or their mean over the run is over it; a single spike
+    # is printed on the row and voids nothing. Before, any one sample over the line voided the row: Spotlight's
+    # query bursts of a few seconds marked every 4 minute row, which agreed with clean rows within 0.3%.)
+    g_cmean=0
+    [ "$g_cn" -gt 0 ] && g_cmean=$((g_csum / g_cn))
+    if [ "$g_cover" -gt 0 ]; then
+      g_spike=", over ${GUARD_MAX_OTHER_CPU:-200}% in $g_cover of $g_cn samples, mean $g_cmean%$([ -s "$g_out.others" ] && echo " (busiest: $(cat "$g_out.others"))")"
+    else
+      g_spike=""
+    fi
+    if [ "$g_cover" -gt 0 ] && { [ $((g_cover * 10)) -gt "$g_cn" ] || [ "$g_cmean" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; }; then
+      g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU$([ -s "$g_out.others" ] && echo " (busiest: $(cat "$g_out.others"))"), over the line in $g_cover of $g_cn samples, mean $g_cmean%"
+      g_spike=""
     elif [ "${g_j0:-0}" -gt 0 ] || [ "${g_j1:-0}" -gt 0 ]; then
       g_void="$g_void, TIMING VOID: other jobs ran (${g_j0:-0} before, ${g_j1:-0} after)"
     fi
   fi
-  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}, load $g_lmax, others $g_cpu% CPU$g_void${g_why:+, STOPPED: $g_why})"
+  echo "$g_tag (lowest free $g_low GB, swap growth $g_smax MB, peak rss $(awk -v k="$g_peak" 'BEGIN{printf "%.1f", k/1048576}') GiB${g_fp:+, peak footprint $g_fp GiB}, load $g_lmax, others $g_cpu% CPU$g_spike$g_void${g_why:+, STOPPED: $g_why})"
   if [ -n "$g_why" ]; then
     if guard_gone 10; then
       echo "GUARD: the run was stopped and its process is gone; the script ends"
