@@ -1309,3 +1309,136 @@ test "ikattqm1d and ikattvm1d (the caches as the products' operands) are ikattqm
   expect(s3) == 0
   expect(v3) == 0
 }
+
+// A GPU buffer of n pseudo random words of `width` bytes each (values under `m`).
+fn inkt_words(n: Int, width: Int, m: Int, seed: Int) -> Int {
+  var b = BytesBuilder.with_capacity(n * width)
+  var v = seed
+  for _ in 0..n {
+    v = (v * 1103515245 + 12345) % 2147483648
+    b.write_le((v / 7) % m, width)
+  }
+  let buf = mg.xg_alloc(n * width)
+  mg.xg_write_at(buf, 0, b.freeze())
+  buf
+}
+
+// The experts' tiles of 64 slots (ikxtiles, ikxqf64; task #1038): 3 experts with 70, 10 and 130 users (5, 1
+// and 9 units of 16 slots). ikxtiles must list the tiles of 64 at units 0, 6 and 10 and leave units 4, 5 and
+// 14 to ikxqf. (wrong entries of the two lists)
+fn inkt_xtiles_lists() -> Int {
+  let src = ink_src()
+  let kt = mk_kernel(src, "ikxtiles") ?? _e => return -1
+  let iku = 1025
+  let slots = 16 * 16
+  var ub = BytesBuilder.with_capacity(3 * iku * 4)
+  for e in 0..3 {
+    ub.write_le(if e == 0 { 70 } else if e == 1 { 10 } else { 130 }, 4)
+    for i in 0..(iku - 1) {
+      ub.write_le(i, 4)
+    }
+  }
+  let users = mg.xg_alloc(3 * iku * 4)
+  mg.xg_write_at(users, 0, ub.freeze())
+  let tb = mg.xg_alloc((slots / 64 + 1) * 4)
+  let ts = mg.xg_alloc((slots / 16) * 4)
+  mg.xg_zero(tb)
+  mg.xg_zero(ts)
+  mg.xg_begin()
+  run_plain(kt, [users, tb, ts], 3, [u(3), u(slots)])
+  if mg.xg_commit() < 0 {
+    return -2
+  }
+  let none = 4294967295
+  let big = mg.xg_read_at(tb, 0, (slots / 64) * 4).view[UInt32]()
+  let small = mg.xg_read_at(ts, 0, (slots / 16) * 4).view[UInt32]()
+  let wb = [0, 6, 10, none]
+  let ws = [none, none, none, none, 0, 1, none, none, none, none, none, none, none, none, 2, none]
+  var wrong = 0
+  for (i, v) in wb.indexed() {
+    if Int(big[i]) != v {
+      wrong += 1
+    }
+  }
+  for (i, v) in ws.indexed() {
+    if Int(small[i]) != v {
+      wrong += 1
+    }
+  }
+  for buf in [users, tb, ts] {
+    mg.xg_free(buf)
+  }
+  wrong
+}
+
+// One tile of 64 slots of expert 1 by ikxqf64 against its 4 units by ikxqf: r rows of k codes. (values that
+// differ in a bit, values compared, how many are not zero)
+fn inkt_xqf64_pair(k: Int, r: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikxqf", "ikxqf64"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let slots = 64
+  var a: List[Float] = []
+  for i in 0..(slots * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  let ab = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(ab, 0, q35t_f32s(a))
+  let wb = inkt_words(2 * r * (k / 8) * 4, 1, 256, 7)
+  let sb = inkt_words(2 * r * (k / 16) + 64, 1, 120, 13)
+  var tb = BytesBuilder.with_capacity(16)
+  for _ in 0..4 {
+    tb.write_le(1, 4)
+  }
+  let te = mg.xg_alloc(16)
+  mg.xg_write_at(te, 0, tb.freeze())
+  var bb = BytesBuilder.with_capacity(8)
+  bb.write_le(0, 4)
+  bb.write_le(4294967295, 4)
+  let tbig = mg.xg_alloc(8)
+  mg.xg_write_at(tbig, 0, bb.freeze())
+  let c1 = mg.xg_alloc(slots * r * 4)
+  let c2 = mg.xg_alloc(slots * r * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  mg.xg_begin()
+  let _x = kadd(ks[0], [ab, wb, sb, te, c1], (r / 64) * 128, slots / 16, 128, [u(k), u(r), u(slots)])
+  let _y = kadd(ks[1], [ab, wb, sb, te, c2, tbig], (r / 64) * 128, 1, 128, [u(k), u(r), u(slots)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, slots * r)
+  let y = inkt_floats(c2, slots * r)
+  var differ = 0
+  var live = 0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [ab, wb, sb, te, tbig, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, slots * r, live)
+}
+
+test "ikxtiles lists an expert's tiles of 64 slots and the units left to ikxqf" {
+  expect(inkt_xtiles_lists()) == 0
+}
+
+test "ikxqf64 (a tile of 64 slots) is ikxqf's four tiles of 16 in every bit: rows of 192 and of 128 codes" {
+  let (d1, n1, live1) = inkt_xqf64_pair(192, 128)
+  expect(d1) == 0
+  expect(live1 > n1 / 2) == true
+  let (d2, _n2, live2) = inkt_xqf64_pair(128, 64)
+  expect(d2) == 0
+  expect(live2 > 1000) == true
+}

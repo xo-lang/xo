@@ -379,7 +379,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
-- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 229263 by default since 2026-11-27, 0 the
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 1277839 by default since 2026-11-27, 0 the
   kernels one by one, also for the chat server's engine): a token's nine kernels
   that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
   three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
@@ -431,6 +431,13 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   that lies whole in the cache; only a tile that wraps the ring or holds the tail is still copied through
   threadgroup memory. Generation, xo-ai's first looks, 98191 / 229263: 66.443 / 66.532 tokens a second short,
   59.927 / 61.952 at 2,782, 56.027 / 57.625 at 16,468. Not with half precision caches (`XO_INK_KVH`).
+  Bit 1048576 (tasks #1038 and #1043, the same bits, in the default): the read's floating point experts in
+  tiles of 64 slots. The slots are as before (a batch's picks sorted by expert, units of 16); `ikxtiles` lists
+  every 4 units of one expert in a row as one tile for `ikxqf64`, which unpacks a step's 64 by 64 weights once
+  for 64 slots where `ikxqf` unpacks them for 16; the units left over stay with `ikxqf`. xo-ai's single kernel
+  bench has the exact float32 product at 5.5e12 multiply-adds a second in tiles of 16 rows and 10.0e12 in
+  tiles of 64; the 16,468 token read went from 14,435 to 13,447 ms (first looks), the leftover units now 37% of
+  the experts' time.
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

@@ -1812,6 +1812,73 @@ kernel void ikxqf(device float *a [[buffer(0)]], device const uint *w [[buffer(1
   ct.store(mC);
 }
 
+// The experts' tiles of 64 slots (task #1038, XO_INK_FUSE bit 1048576). A thread an expert: of its nt units of
+// IKXM slots (ikxslots' layout) every 4 in a row are one tile of 64: tbig[j] = the tile's first unit, ~0 past
+// the last; tsm[unit] = the expert for the units left over (ikxqf's texp for them), ~0 for a unit inside a
+// tile of 64 and past the last. p: experts, slots
+kernel void ikxtiles(device const uint *users [[buffer(0)]], device uint *tbig [[buffer(1)]],
+                     device uint *tsm [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint e [[thread_position_in_grid]]) {
+  uint n = users[e * IKU], base = 0, bbase = 0;
+  for (uint f = 0; f < e; f++) {
+    uint nf = (users[f * IKU] + IKXM - 1) / IKXM;
+    base += nf;
+    bbase += nf / 4u;
+  }
+  uint nt = (n + IKXM - 1) / IKXM, nbig = nt / 4u;
+  for (uint j = 0; j < nbig; j++) tbig[bbase + j] = base + 4u * j;
+  for (uint t = 0; t < nt; t++) tsm[base + t] = t < nbig * 4u ? 0xffffffffu : e;
+  if (e + 1 == p[0]) {
+    for (uint j = bbase + nbig; j < p[1] / (4u * IKXM); j++) tbig[j] = 0xffffffffu;
+    for (uint t = base + nt; t < p[1] / IKXM; t++) tsm[t] = 0xffffffffu;
+  }
+}
+
+// ikxqf for a tile of 64 slots of one expert (task #1038, XO_INK_FUSE bit 1048576): the tile's first unit from
+// tbig, its expert from texp; the 64 x 64 weights of a step unpacked once for 64 slots. p as ikxqf's.
+kernel void ikxqf64(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                    device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
+                    device float *c [[buffer(4)]], device const uint *tbig [[buffer(5)]],
+                    constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint u0 = tbig[tg.y];
+  if (u0 == 0xffffffffu) return;
+  uint e = texp[u0];
+  uint k = p[0], R = p[1], row0 = tg.x * 64, sl0 = u0 * IKXM;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
+  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(row0, sl0);
+  auto a0 = A.slice(0, sl0);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint q = 0; q < 4; q++) {
+      uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
+      ulong row = ulong(e) * R + row0 + r;
+      uint v = w[row * (k / 8) + kk / 8 + wc];
+      float es = ike4m3(uint(s[row * (k / 16) + kk / 16 + wc / 2]));
+      threadgroup float *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = IKFP4T[(v >> (4u * n)) & 15u] * es;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, sl0);
+    op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
+// (Tried with the tiles of 64 and removed, tasks #1038 and #1043, all with ikxqf's bits on the model: the unpack
+// staged in two threadgroup tiles with one barrier a step (the 16,468 token read 11% SLOWER); the weights as an
+// input cooperative tensor decoded in registers, which MetalPerformancePrimitives allows for a single SIMD
+// group only, so an op a SIMD group (78% slower); the tile as bfloat with float32 inputs (exact, about 5% in
+// the single kernel bench: the fast path wants both operands in 16 bits or the reduced flag).
+// bench/results/ink-fuse-2026-11-27.md.)
 // A measurement switch, off by default (task #1020, XO_INK_XH=1, never the default without the owner's word: xw decision #473): the
 // floating point experts' products in half precision, as mlx-lm computes this model. A tile's weights are exact
 // in half (a 4 bit code times an E4M3 scale has at most 5 significant bits); the inputs are rounded to half
