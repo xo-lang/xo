@@ -105,6 +105,13 @@ fn inkt_mm(name: Str, rows: Int, width: Int, nb: Int) -> (Float, Int) {
   run_plain(kc, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
   if name == "ikqmm8" {
     let _q = kadd(km, [xg, wb, sb, bb, cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(width), u(row0), u(rows)])
+  } else if name == "ikmmxh" {
+    // (XO_INK_XH's dense form: the inputs and the unpacked rows as half, in the same buffers)
+    let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
+    let kdh = mk_kernel(src, "ikdeq8h") ?? _e => return (9.0, 0)
+    run_plain(kch, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
+    run_plain(kdh, [wb, sb, bb, wun], rows * (width / 4), [u(width), u(row0)])
+    let _h = kadd(km, [xg, wun, cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(width), u(0), u(0), u(0)])
   } else {
     run_plain(kd, [wb, sb, bb, wun], rows * (width / 4), [u(width), u(row0)])
     let _r = kadd(km, [xg, wun, cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(width), u(0), u(0), u(0)])
@@ -133,6 +140,11 @@ test "a batch's dense products by matmul2d (ikdeq8, ikmmx exact, ikmmr relaxed) 
   let (off3, n3) = inkt_mm("ikmmx", 200, 2304, 57)
   expect(n3) == 11400
   expect(off3 < 0.00001) == true
+  // (the measurement switch XO_INK_XH's form: half operands, float32 sums. These inputs and weights are exact
+  // in half, so the sums are the float32 ones here; on the model they are near them, not equal.)
+  let (offh, nh) = inkt_mm("ikmmxh", 200, 2304, 57)
+  expect(nh) == 11400
+  expect(offh < 0.00001) == true
   // (the tiles unpacked inside the product, at both shapes)
   let (off4, _n4) = inkt_mm("ikqmm8", 70, 128, 20)
   expect(off4 < 0.00001) == true
@@ -1474,4 +1486,13 @@ test "the experts' users lists have the room the kernels' IKU strides them by, w
   for bx in [1024, 512, 64] {
     expect(ink_users_room(128, ink_bx(bx))) == 128 * iku
   }
+}
+
+test "half caches switch off only the fused key writer (XO_INK_FUSE bit 4), whatever the default" {
+  expect(INK_FUSE & 4) == 4
+  expect(ink_kvh_fuse(INK_FUSE)) == INK_FUSE - 4
+  expect(ink_kvh_fuse(911)) == 907
+  expect(ink_kvh_fuse(7)) == 3
+  expect(ink_kvh_fuse(3)) == 3
+  expect(ink_kvh_fuse(0)) == 0
 }

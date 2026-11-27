@@ -17,8 +17,8 @@ Answer, from first looks (single runs, not timing rows; nothing here changes a d
   perplexity and changes the most likely next token at 10 or 11 of 256 positions; two float32 forms that only
   add in another order differ at none. A task set of 180 sampled replies does not tell the forms apart.
 
-The engine's default stays float32 (decisions 0287, #473). The switches below are measurement only, on a branch
-that is not on main.
+The engine's default stays float32 (decisions 0287, #473). The switches below were measured on a branch; they
+are on main since the end of that night, off by default.
 
 ## The switches
 
@@ -163,6 +163,15 @@ text came out as before to every digit (float32 9.6866; `XO_INK_XH=31` 9.7189, m
 `XO_INK_KVH=2` 9.7383, 1.78e-3, 246 of 256), as they should: main's changes kept the bits, so what half
 precision does to the answers is what the tables above say. The greedy text leaves float32's after 17 (XH 31)
 and 17 (KVH 2) of 100 tokens at 16,468, 19 and 30 at 65,788, and not at all on the short prompt.
+
+Both switches at once (`XO_INK_XH=31 XO_INK_KVH=2`, one run each): 16,468 tokens read in 9,840 ms and
+generated at 51.7 tokens a second; 65,788 read in 64,851 ms and generated at 46.0: the two gains add, the read
+a little short of `XO_INK_XH` alone because under half caches the attention's scores do not take its half
+operands. Teacher-forced on the 20,256-token text: perplexity 9.7383, mean KL 2.04e-3, 246 of 256: the cost of
+the half caches alone, to four places of the perplexity.
+
+Since 2026-11-27 the two switches are on main, off by default (the commit after f20b6f2a56), so these rows can
+be made with main's own binary; with both unset the engine's output is main's in every byte.
 
 (A first pass of these rows had the half caches' generation slower than float32's: the branch switched off
 every fusion bit but two under `XO_INK_KVH` where only the fused key writer had to go. Fixed on the branch

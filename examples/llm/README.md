@@ -279,6 +279,20 @@ picks are made and used on the GPU and a token is one GPU batch. The math is `in
 task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
 reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 
+- `XO_INK_XH=N` and `XO_INK_KVH=N`, off (0) by default: half precision by part, for measuring what it buys
+  and what it changes (xw decisions #488 and #489; the engine's default is float32 throughout, decision 0287,
+  and only the owner changes it). `XO_INK_XH` is a sum: 1 the floating point experts, 2 the affine experts,
+  4 the dense projections, 8 the message gate's product, 16 the batch attention's scores: each the float32
+  `matmul2d` kernel with its operands rounded to half and float32 sums, acting where a batch of 16 positions or
+  more is read (one position, generation, stays float32). `XO_INK_KVH=1` holds the key and value caches as half
+  (written rounded; every reader's sums float32), 2 also takes one position's attention tiles in half; it
+  switches off `XO_INK_FUSE`'s bit 4, whose kernel writes float32 caches, and the caches' allocation is not
+  made smaller. Measured on main 3d87b0281f (first looks): `XO_INK_XH=31` reads 16,468 tokens in 9,681 ms where
+  float32 takes 14,649; `XO_INK_KVH=2` generates 46.0 tokens a second at 65,788 tokens where float32 does
+  42.8; on a 20,000-token text that does not repeat either costs 0.3 to 0.5% of perplexity and changes the
+  most likely next token at 10 or 11 of 256 positions, where two float32 forms that only add in another order
+  differ at none: bench/results/inkling-precision-2026-11-27.md. Tests: ink_test.xo (the dense form against
+  the CPU's sums, the fusion mask under half caches).
 - `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (`XO_INK_BX`'s by default and at most: 1,024;
   64 with
   `XO_INK_MM=0` or `XO_INK_XMM=0`; 1 is a token a batch). `Ink.step_many(ids, pos, want)` is the batch, `step` a batch of one: every kernel takes the batch's

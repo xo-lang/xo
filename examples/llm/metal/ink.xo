@@ -246,6 +246,40 @@ struct Ink {
   k_xgath: Int
   k_xqf: Int
   k_xqa: Int
+  // measurement only: products with half operands (XO_INK_XH, off; decisions #473 and #488), a sum of 1 the
+  // floating point experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the batch
+  // attention's scores
+  k_xqah: Int
+  // measurement only: the key and value caches as half (XO_INK_KVH, off; decision #489)
+  k_qkvk: Int
+  k_attqmk: Int
+  k_attvmk: Int
+  k_attqm1k: Int
+  k_attvm1k: Int
+  k_attsck: Int
+  k_attvk: Int
+  k_attvgk: Int
+  kvh: Int
+  k_attqg1h: Int
+  k_attqm1h2: Int
+  k_attvm1h2: Int
+  k_copyh: Int
+  k_deq8h: Int
+  k_mmxh: Int
+  k_mmnh: Int
+  k_attqgh: Int
+  k_attqmh: Int
+  wunh: Int
+  xgq: Int
+  xnh: Int
+  dnh: Int
+  qmh: Int
+  k_xqfh: Int
+  k_xgathh: Int
+  k_xacth: Int
+  xgh: Int
+  xhh: Int
+  xhalf: Int
   k_ctln: Int
   // one position's attention through matmul2d (XO_INK_GEN1, task #1012): the values' sums by range of INK_VR
   // keys
@@ -530,6 +564,13 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     // ink_batch_check.sh's run with XO_INK_BX=512)
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
+    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
+    k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
+    wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
+    qmh: ink_alloc(heads * INK_B * hd / 2 + 16)?,
+    xgh: ink_alloc(xslots * h / 2 + 16)?, xhh: ink_alloc(xslots * inter / 2 + 16)?, xhalf: 0,
     k_attqg: mk_kernel(src, "ikattqg")?, k_attqm: mk_kernel(src, "ikattqm")?, k_attsm2: mk_kernel(src, "ikattsm2")?,
     k_attvm: mk_kernel(src, "ikattvm")?, k_attgo: mk_kernel(src, "ikattgo")?,
     qm: ink_alloc(heads * INK_B * hd)?, vm: ink_alloc(heads * INK_B * hd)?, amm: 1,
@@ -635,6 +676,18 @@ fn (m: Ink) gates(nb: Int, ly: InkLayer, c: Int, g: Int, x: Int, xoff: Int, nq: 
   let _c = kadd(m.k_rmsg, [m.ct, wb[0], wb[1], wb[2], out], INK_W, nb * g, INK_W, [u(h), fbits(m.eps), u(ooff), u(os), u(flags), u(g)])
 }
 
+// XO_INK_FUSE under half caches (XO_INK_KVH): bit 4 off (ikqkvg writes float32 caches), every other bit as it
+// was. (`fuse & 3`, written when the default was 7, switched off every later fusion too and made the half
+// caches' rows slower than float32's.)
+fn ink_kvh_fuse(fuse: Int) -> Int {
+  fuse - (fuse & 4)
+}
+
+// Whether XO_INK_XH's sum has `bit` (1, 2, 4, 8, 16).
+fn (m: Ink) xhbit(bit: Int) -> Bool {
+  (m.xhalf / bit) % 2 == 1
+}
+
 // A core layer's message gate c on x[xoff + b * xs..] with message c, then the norm times w: the result in out
 // from ooff (os apart a position).
 fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
@@ -643,7 +696,11 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
     // (the norms once a position, then one product with the down block; whole tiles, m.hid having INK_B rows)
     let n32 = ((nb + 31) / 32) * 32
     let _n = kadd(m.k_ctln, [x, m.msg, m.xn2], INK_W, nb, INK_W, [u(h), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
-    if m.fuse & 4096 != 0 {
+    if m.xhbit(8) {
+      run_plain(m.k_copyh, [m.xn2, m.xnh], nb * 2 * h, [u(0), u(0), u(2 * h), u(2 * h), u(2 * h)])
+      run_plain(m.k_copyh, [ly.down, m.dnh], 2 * h * m.rank, [u(c * 2 * h * m.rank), u(0), u(2 * h * m.rank), u(0), u(0)])
+      let _p = kadd(m.k_mmnh, [m.xnh, m.dnh, m.hid], 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(0)])
+    } else if m.fuse & 4096 != 0 {
       // (XO_INK_FUSE bit 4096: tiles of 16 rows, 4 times the threadgroups; task #1033)
       let _p = kadd(m.k_mmn16, [m.xn2, ly.down, m.hid], (m.rank / 16) * 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(c * 2 * h * m.rank)])
     } else {
@@ -684,6 +741,18 @@ fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: I
 // (when `unpack`: a caller that multiplies the same rows again passes false), the batch's inputs side by side in
 // m.xg, the product in m.cg, then to out. Ink.mm 1 is exact, 2 matmul2d's relaxed precision.
 fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int, unpack: Bool) {
+  if m.mm == 1 && m.xhbit(4) {
+    // (measurement only: the inputs and the unpacked rows in half)
+    run_plain(m.k_copyh, [x, m.xgq], nb * k, [u(xoff), u(0), u(k), u(xs), u(k)])
+    if unpack {
+      run_plain(m.k_deq8h, [w.w, w.s, w.b, m.wunh], rows * (k / 4), [u(k), u(row0)])
+    }
+    let r64h = ((rows + 63) / 64) * 64
+    let n32h = ((nb + 31) / 32) * 32
+    let _h = kadd(m.k_mmxh, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n32h / 32, 128, [u(n32h), u(r64h), u(k), u(0), u(0), u(0)])
+    run_plain(m.k_copy, [m.cg, out], nb * rows, [u(0), u(ooff), u(rows), u(r64h), u(os)])
+    return
+  }
   run_plain(m.k_copy, [x, m.xg], nb * k, [u(xoff), u(0), u(k), u(xs), u(k)])
   if m.mm == 3 {
     // (the tiles unpacked inside the product: no unpacked copy of the matrix)
@@ -954,8 +1023,13 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let kt = p0 + sn - j0
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
-        run_plain(m.k_attqg, [m.qc, m.qm], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
-        let _q = kadd(m.k_attqm, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
+        if m.xhbit(16) && m.kvh == 0 {
+          run_plain(m.k_attqgh, [m.qc, m.qmh], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
+          let _q = kadd(m.k_attqmh, [m.qmh, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
+        } else {
+          run_plain(m.k_attqg, [m.qc, m.qm], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
+          let _q = kadd(m.k_attqm, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
+        }
         run_plain(m.k_attrl2, [m.att, m.rc, ly.rel], m.heads * 64 * m.extent, [u(s2), u(p0), u(slide), u(m.window), u(m.heads), u(sn), u(j0), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         if m.fuse & 1024 != 0 && kt64 >= INK_SNK && kt64 <= 64 * 1024 {
           // (XO_INK_FUSE bit 1024: a threadgroup of 1,024 threads a row, a thread a key, for long rows only:
@@ -977,10 +1051,15 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         let ranges = (kt64 + INK_VR - 1) / INK_VR
-        if !qg1 {
-          run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+        if m.kvh == 2 {
+          run_plain(m.k_attqg1h, [m.qc, m.qmh], m.kv_heads * 8 * hd, [u(hd), u(per)])
+          let _q = kadd(m.k_attqm1h2, [m.qmh, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
+        } else {
+          if !qg1 {
+            run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+          }
+          let _q = kadd(m.k_attqm1, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         }
-        let _q = kadd(m.k_attqm1, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         run_plain(m.k_attrl1, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(slide), u(m.window), u(per), u(hd), u(m.d_rel), u(m.extent)])
         if kt >= INK_SXK {
           let nc = (kt64 + INK_SCK - 1) / INK_SCK
@@ -1010,7 +1089,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
             run(m.k_attsm3, [m.att, m.proj], m.heads, [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(0), u(kt64), u(hd), u(m.d_rel), u(m.extent)])
           }
         }
-        let _v = kadd(m.k_attvm1, [m.att, vs.vc, m.vpart], (hd / 64) * 128, ranges * m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(INK_VR), u(kt), u(kt64), u(m.kv_heads)])
+        let _v = kadd(if m.kvh == 2 { m.k_attvm1h2 } else { m.k_attvm1 }, [m.att, vs.vc, m.vpart], (hd / 64) * 128, ranges * m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(INK_VR), u(kt), u(kt64), u(m.kv_heads)])
         run_plain(m.k_attvr2, [m.vpart, m.proj, m.ho], qw, [u(hd), u(per), u(m.kv_heads), u(ranges), u(roff + nr)])
         sb0 = sb0 + sn
         continue
@@ -1078,6 +1157,21 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let xs = m.xslots
         let fl = if ly.fp { 1 } else { 0 }
         run_plain(m.k_xslots, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
+        if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
+          run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
+          if ly.fp {
+            let _g = kadd(m.k_xqfh, [m.xgh, ly.w13, ly.s13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+          } else {
+            let _g = kadd(m.k_xqah, [m.xgh, ly.w13, ly.s13, ly.g13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+          }
+          run_plain(m.k_xacth, [m.xc, if ly.fp { ly.g13 } else { m.none }, m.xte, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
+          if ly.fp {
+            let _d = kadd(m.k_xqfh, [m.xhh, ly.w2, ly.s2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+          } else {
+            let _d = kadd(m.k_xqah, [m.xhh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+          }
+          run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
+        } else {
         run_plain(m.k_xgath, [m.fx, m.xsb, m.xgx], xs * h, [u(h), u(0), u(h)])
         if ly.fp {
           let _g = kadd(m.k_xqf, [m.xgx, ly.w13, ly.s13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
@@ -1091,6 +1185,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
           let _d = kadd(m.k_xqa, [m.xh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
         }
         run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
+        }
       } else if ly.fp {
         run(m.k_x13fg, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
         run(m.k_x2fg, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
@@ -1581,6 +1676,24 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
   // until the owner decides otherwise, decision 0287)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
+  // (XO_INK_XH, a measurement only: a batch's products with half operands, a sum of 1 the floating point
+  // experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the attention's scores)
+  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0
+  // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too; the attention's scores then never
+  // take XO_INK_XH's half operands)
+  m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
+  if m.kvh > 0 {
+    m.k_qkv = m.k_qkvk
+    m.k_attqm = m.k_attqmk
+    m.k_attvm = m.k_attvmk
+    m.k_attqm1 = m.k_attqm1k
+    m.k_attvm1 = m.k_attvm1k
+    m.k_attsc = m.k_attsck
+    m.k_attv = m.k_attvk
+    m.k_attvg = m.k_attvgk
+    // (ikqkvg, XO_INK_FUSE bit 4, writes float32 caches: not with half ones)
+    m.fuse = ink_kvh_fuse(m.fuse)
+  }
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()

@@ -59,6 +59,21 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp }, ink_bx_env(os))?
   // (XO_INK_FUSE as `metal ink` reads it: 8079 by default, 0 the kernels one by one; tasks #1030 to #1033)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
+  // (XO_INK_XH, a measurement only and off: a batch's products with half operands, ink.xo; decision #488)
+  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0
+  m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
+  if m.kvh > 0 {
+    m.k_qkv = m.k_qkvk
+    m.k_attqm = m.k_attqmk
+    m.k_attvm = m.k_attvmk
+    m.k_attqm1 = m.k_attqm1k
+    m.k_attvm1 = m.k_attvm1k
+    m.k_attsc = m.k_attsck
+    m.k_attv = m.k_attvk
+    m.k_attvg = m.k_attvgk
+    // (ikqkvg, XO_INK_FUSE bit 4, writes float32 caches: not with half ones)
+    m.fuse = ink_kvh_fuse(m.fuse)
+  }
   // (before any token: the state a new conversation starts from)
   let h0 = m.snap_keep(0)
   // (the first run on the GPU pages the weights in)
