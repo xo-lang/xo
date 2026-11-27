@@ -109,7 +109,39 @@ What the valid rows say: unsloth's tree reads a prompt 13% faster than mainline 
 this Mac with Inkling, and is the same as mainline with Qwen; Qwen in MLX generates 12% to 14% faster than in
 llama.cpp and reads a prompt nearly twice as fast.
 
-Not measured here: long contexts, multi-step tool use, and the engine's own build of
+### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
+
+One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
+process under the guard; marks as logged. The prompt is doc-01's document 6 and 12 times and then "Write a
+summary of the document above in about 400 words"; 300 tokens generated at temperature 0. llama.cpp mainline
+fa9f928f25 (-c 40960), mlx-lm at pull request 2086 (e2b5bbd3bd) for Inkling, mlx-vlm 0.8.1 for Qwen, the Xo
+engine of main 2d29867f5a.
+
+| runtime, model | context held, tokens | prompt read, tokens a second | generation, tokens a second | memory |
+|---|---|---|---|---|
+| mlx-vlm, Qwen | 17,479 | 1,704 | 49.2 | peak 20.2 GB |
+| llama.cpp, Qwen | 17,479 | 902 | 44.0 | rss 18.6 GiB |
+| llama.cpp, Inkling | 16,468 | 887 | 43.3 | rss 18.0 GiB |
+| mlx-lm PR 2086, Inkling | 16,468 | 3,199 | 42.9 | peak 21.0 GB |
+| Xo engine, Inkling: VOID | 16,468 | 208 (79.2 s) | 33.3 | footprint 19,022 MB |
+| mlx-vlm, Qwen | 34,891 | 1,541 | 46.2 | peak 21.6 GB |
+| mlx-lm PR 2086, Inkling | 32,908 | 2,859 | 42.6 | peak 21.5 GB |
+| llama.cpp, Inkling | 32,908 | 709 | 41.9 | rss 19.0 GiB |
+| llama.cpp, Qwen | 34,891 | 836 | 41.0 | rss 18.7 GiB |
+| Xo engine, Inkling: VOID | 32,908 | 171 (192.1 s) | 24.8 | footprint 19,024 MB |
+
+The Xo rows are void: the guard's first residency sample read 84% (the caches for 34,000 positions were
+allocated and not yet touched; no weight was swapped), and the 32k row also ran beside other processes at 309%
+of a CPU. Beside these, Inkling's first MLX rows (19:35, outside a window, doc-01's 2,782 tokens): read 2,050
+and 3,432 tokens a second, generation 42.7 and 43.7; the short prompt 42.3 (void, others at 316%).
+
+What one row each can carry is the slope, not a crossover: with context Qwen's generation falls (mlx 53.3 on
+the short prompt, 49.2, 46.2; llama.cpp 47.6, 44.0, 41.0), Inkling's holds in MLX (42.9, 42.6) and falls less in
+llama.cpp (43.3, 41.9; the 0.9 over Qwen at 32k is inside a row's noise). Qwen in MLX is ahead at every length
+measured. The Xo engine's generation falls hardest (50.5 void, 33.3, 24.8): its attention for a batch of one
+walks every key an output.
+
+Not measured here: contexts over 35,000 tokens, multi-step tool use (bench/results/xo-multistep-2026-11-26.md), and the engine's own build of
 Inkling (oQ4e), which is another quantisation. Published tables for these models are in
 model-survey-2026-11-26.md, marked unverified; this file is the local check of them: the published tie
 (an index of 20.1 for both) is not contradicted on knowledge and code, and the instruction-following gap is
