@@ -10,31 +10,32 @@ Every competitor figure and every Xo figure marked "window", "void" or "first lo
 Xo figures of the last change are from the pairs below, until a reserved window measures them. The Xo engine runs its own build of the model (oQ4e); llama.cpp runs Q4_K_M and MLX a 4-bit build, so the
 three do not share weights. Tokens a second throughout; "gap" is the newest Xo figure over the best competitor.
 
-## State at main 01e089d6c9, the 11:46 window of 2026-11-27
+## State at main 887e63e9b9, the 12:26 window of 2026-11-27
 
-| row | Xo, 01e089d6c9 | best competitor | gap | Xo this morning (80ca0f04d3, 0c0eeb14ca) |
+| row | Xo, 887e63e9b9 | best competitor | gap | Xo this morning (80ca0f04d3, 0c0eeb14ca) |
 |---|---|---|---|---|
-| short prompt, generation | 66.0 | 46.2 llama.cpp; 42.1 MLX | 1.43 | 65.6 |
-| 2,782 tokens, read | 1,365 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.41 | 1,261 |
-| 2,782 tokens, generation | 62.0 | 45.5 llama.cpp; 44.8 MLX | 1.36 | 60.1 |
-| 16,468 tokens, read | 1,225 | 3,233 MLX | 0.38 | 1,136 |
-| 16,468 tokens, generation | 57.6 | 43.6 llama.cpp; 43.6 MLX | 1.32 | 57.4 |
-| 32,908 tokens, read | 1,064 | 2,909 MLX | 0.37 | 993 |
-| 32,908 tokens, generation | 53.7 | 42.6 MLX; 42.1 llama.cpp | 1.26 | 53.6 |
-| 65,788 tokens, read | 838 | 2,288 MLX (2,312 at 02:39, void) | 0.37 | 794 |
+| short prompt, generation | 66.0 (01e089d6c9, the 11:46 window) | 46.2 llama.cpp; 42.1 MLX | 1.43 | 65.6 |
+| 2,782 tokens, read | 1,381 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.41 | 1,261 |
+| 2,782 tokens, generation | 61.9 | 45.5 llama.cpp; 44.8 MLX | 1.36 | 60.1 |
+| 16,468 tokens, read | 1,267 | 3,233 MLX | 0.39 | 1,136 |
+| 16,468 tokens, generation | 57.4 | 43.6 llama.cpp; 43.6 MLX | 1.32 | 57.4 |
+| 32,908 tokens, read | 1,121 | 2,909 MLX | 0.39 | 993 |
+| 32,908 tokens, generation | 53.4 | 42.6 MLX; 42.1 llama.cpp | 1.25 | 53.6 |
+| 65,788 tokens, read | 914 | 2,288 MLX (2,312 at 02:39, void) | 0.40 | 794 |
 | 65,788 tokens, generation | 46.6 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.14 | 46.6 |
-| 131,548 tokens, read | 547 (80ca0f04d3, the 06:35 window; 568 on three void rows at 01e089d6c9) | 1,613 MLX (1,607 at 04:19) | 0.34 | 547 |
-| 131,548 tokens, generation | 37.3 (80ca0f04d3, the 06:35 window; 37.1 to 37.2 on three void rows at 01e089d6c9) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.04 | 37.3 |
+| 131,548 tokens, read | 547 (80ca0f04d3, the 06:35 window; 638 on three void rows at 887e63e9b9) | 1,613 MLX (1,607 at 04:19) | 0.34 (0.40 on the void rows) | 547 |
+| 131,548 tokens, generation | 37.3 (80ca0f04d3, the 06:35 window; 37.0 to 37.1 on three void rows at 887e63e9b9) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.04 | 37.3 |
 
 Every Xo and competitor figure is a row without a void mark in a reserved window; the competitors' rows are
 the 02:39 window's (131,548: the 04:19 window's), the same shapes on the same Mac the same night, where no
 earlier clean row was better. Ahead on six rows of eleven: every generation row, the short prompt to 131,548
-tokens, by 4 to 43%. Behind on five: every read row, 2.4 to 2.9 times (2.7 to 2.9 this morning). The read
-gained 7 to 8% at 2,782 to 65,788 tokens from the experts' tiles of 64 slots (XO_INK_FUSE 1277839 and
-18055055, Lang 1, task #1038); generation gained 3% at 2,782 tokens and nothing elsewhere. At 131,548 tokens
-all three rows of this window were void (Spotlight's corespotlightd the busiest process each time, also after
-the owner turned indexing off at 11:37), so the clean row of 80ca0f04d3 stands in the table with the void
-figures beside it.
+tokens, by 4 to 43%. Behind on five: every read row, 2.4 to 2.6 times at 2,782 to 65,788 tokens (2.7 to 2.9
+this morning). Two read changes of Lang 1's landed today (task #1038), bytes unchanged: the experts' products
+in tiles of 64 slots (01e089d6c9: 7 to 8%) and the batch's attention products with the key and value caches as
+matmul2d's operand (887e63e9b9: 1% at 2,782 tokens, 3.5% at 16,468, 5.5% at 32,908, 9% at 65,788, 12% at
+131,548). At 131,548 tokens every row since the morning was void (six rows; Spotlight's corespotlightd, xw, an
+on-device inference service and mediaanalysisd as the busiest processes), so the clean row of 80ca0f04d3
+stands in the table with the void figures beside it; on those the read is 2.5 times behind.
 
 Why the read cannot close the rest in exact float32:
 [inkling-read-ceiling-2026-11-27.md](inkling-read-ceiling-2026-11-27.md) (matmul2d tops out at 10 to 12e12

@@ -343,6 +343,37 @@ Spotlight's indexer; the void one here agrees with it within 0.1%). Against the 
 the competitors: generation 37.3 against mlx-lm's 35.8 and llama.cpp's 33.3, so the engine generates faster
 than both at every length measured, the short prompt to 131,548 tokens; the read 547 against mlx-lm's 1,607.
 
+### The 12:26 window: 2,782 to 131,548 tokens at main 887e63e9b9 (2026-11-27, 12:26:29 to 12:50:02)
+
+A reserved window, the Xo engine alone after the batch's attention products took the key and value caches as
+matmul2d's operand (XO_INK_FUSE 85163919, task #1038): the build of main 887e63e9b9, float32, default
+settings, 300 generated tokens a row, each a fresh process through bench/qwen-lowbit/guard.sh. Rows three and
+four of a length are reruns in the same window.
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint |
+|---|---|---|---|---|
+| Xo 887e63e9b9 | 2,782 | 2,015 ms: 1,381 tokens a second | 62.0 | 18,042 MB |
+| Xo 887e63e9b9 | 2,782 | 2,015 ms: 1,381 | 61.9 | 18,045 MB |
+| Xo 887e63e9b9: void (others at 267%) | 16,468 | 12,994 ms | 57.4 | 20,188 MB |
+| Xo 887e63e9b9 | 16,468 | 12,993 ms: 1,267 | 57.4 | 20,179 MB |
+| Xo 887e63e9b9: void (others at 239%) | 32,908 | 29,332 ms | 53.5 | 20,187 MB |
+| Xo 887e63e9b9: void (others at 208%, an on-device inference service) | 32,908 | 29,329 ms | 53.4 | 20,187 MB |
+| Xo 887e63e9b9 | 32,908 | 29,325 ms: 1,122 | 53.5 | 20,172 MB |
+| Xo 887e63e9b9 | 32,908 | 29,366 ms: 1,121 | 53.4 | 20,190 MB |
+| Xo 887e63e9b9: void (others at 260%) | 65,788 | 72,028 ms | 46.5 | 22,516 MB |
+| Xo 887e63e9b9: void (others at 362%, Photos' image conversion) | 65,788 | 71,998 ms | 46.6 | 22,514 MB |
+| Xo 887e63e9b9: void (others at 321%) | 65,788 | 72,000 ms | 46.4 | 22,509 MB |
+| Xo 887e63e9b9 | 65,788 | 71,948 ms: 914 | 46.6 | 22,515 MB |
+| Xo 887e63e9b9: void (others at 250%, xw and go) | 131,548 | 206,080 ms | 37.0 | 27,238 MB |
+| Xo 887e63e9b9: void (others at 282%, an on-device inference service) | 131,548 | 206,102 ms | 37.1 | 27,240 MB |
+| Xo 887e63e9b9: void (others at 308%, mediaanalysisd) | 131,548 | 206,185 ms | 37.1 | 27,237 MB |
+
+Against the 11:46 window (01e089d6c9): the read is 1% faster at 2,782 tokens, 3.5% at 16,468 (1,225 to 1,267
+tokens a second), 5.5% at 32,908 (1,064 to 1,121), 9% at 65,788 (838 to 914), and on void rows 12% at 131,548
+(568 to 638); generation is unchanged. Where a mark names no process, Spotlight's corespotlightd was the
+busiest one. Every void row is within 0.1% of its clean twin's read; at 131,548 tokens there is still no clean
+row at this commit.
+
 ### The 11:46 window: every length at main 01e089d6c9 (2026-11-27, 11:46:34 to 12:10:56)
 
 A reserved window, the Xo engine alone after the experts' tiles of 64 slots became the default (XO_INK_FUSE
