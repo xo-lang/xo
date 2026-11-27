@@ -391,9 +391,33 @@ fn ink_src() -> Str {
   gemma_src(false, 0) + "\n" + metal_src(K_INK, "ink.metal", [])
 }
 
-// ink_src with matmul2d's reduced-precision flag in the experts' four products (XO_INK_XMM=2).
+// ink_src with matmul2d's reduced-precision flag in the experts' four products and the dense product in tiles
+// of 64 (IKXRED and IKMRED): the engine's default precision since 2026-11-27 (xw #501).
 fn ink_red_src() -> Str {
-  "#define IKXRED true\n" + ink_src()
+  "#define IKXRED true\n#define IKMRED true\n" + ink_src()
+}
+
+// The precision of a batch's dense and expert products (xw #501): 2, the default, is matmul2d's
+// reduced-precision flag on float32 operands, mlx-lm's and llama.cpp's method; 1 is exact float32. INK_MM_DEF
+// is XO_INK_MM's default and INK_XMM_DEF XO_INK_XMM's.
+const INK_MM_DEF: Int = 2
+const INK_XMM_DEF: Int = 2
+
+// Sets Ink.mm and Ink.xmm and the kernels that go with them: the experts' four products and the dense product
+// in tiles of 64 come from the source with the flag when the setting is 2 and from the exact source otherwise
+// (0, the row kernels, and 3 keep the exact ones). load_ink calls it with the defaults; `metal ink` again with
+// XO_INK_MM and XO_INK_XMM.
+fn (var m: Ink) precision(mm: Int, xmm: Int) -> () ! Str {
+  m.mm = mm
+  m.xmm = xmm
+  let xs = if xmm == 2 { ink_red_src() } else { ink_src() }
+  m.k_xqf = mk_kernel(xs, "ikxqf")?
+  m.k_xqf64 = mk_kernel(xs, "ikxqf64")?
+  m.k_xqa = mk_kernel(xs, "ikxqa")?
+  m.k_xqa64 = mk_kernel(xs, "ikxqa64")?
+  let ms = if mm == 2 { ink_red_src() } else { ink_src() }
+  m.k_mmx64 = mk_kernel(ms, "ikmmx64")?
+  Ok(())
 }
 
 fn ink_alloc(n: Int) -> Int ! Str {
@@ -570,7 +594,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
   }
   let src = ink_src()
   let qw = heads * hd
-  Ok(Ink{
+  var m = Ink{
     hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + bx < max_pos { window + bx } else { max_pos },
     experts: experts, top_k: top_k, inter: inter, vocab: vocab, rank: rank, core_start: cs, core_end: ce,
     passes: passes, eps: num(c, "rms_norm_eps")?, max_pos: max_pos, bytes: d.bytes,
@@ -626,7 +650,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
     xpart: ink_alloc(xslots * h)?,
     dump: "",
-  })
+  }
+  m.precision(INK_MM_DEF, INK_XMM_DEF)?
+  Ok(m)
 }
 
 // out[ooff + b * ostride..] = x[xoff + b * xstride..] normalised (times the bf16 weights w, when not 0), for nb
@@ -808,7 +834,7 @@ fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: I
 // (when `unpack`: a caller that multiplies the same rows again passes false), the batch's inputs side by side in
 // m.xg, the product in m.cg, then to out. Ink.mm 1 is exact, 2 matmul2d's relaxed precision.
 fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: Int, xs: Int, out: Int, ooff: Int, os: Int, unpack: Bool) {
-  if m.mm == 1 && m.xhbit(4) {
+  if (m.mm == 1 || m.mm == 2) && m.xhbit(4) {
     // (measurement only: the inputs and the unpacked rows in half)
     run_plain(m.k_copyh, [x, m.xgq], nb * k, [u(xoff), u(0), u(k), u(xs), u(k)])
     if unpack {
@@ -839,7 +865,7 @@ fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: In
   // reference at the first layer step.)
   let r64 = ((rows + 63) / 64) * 64
   let n32 = ((nb + 31) / 32) * 32
-  if m.mm == 1 && m.fuse & 536870912 != 0 {
+  if (m.mm == 1 || m.mm == 2) && m.fuse & 536870912 != 0 {
     // (XO_INK_FUSE bit 536870912: tiles of 64 positions; the batch's size is a multiple of 64, so there is room)
     let n64 = ((nb + 63) / 64) * 64
     let _r6 = kadd(m.k_mmx64, [m.xg, m.wun, m.cg], (r64 / 64) * 128, n64 / 64, 128, [u(n64), u(r64), u(k), u(0), u(0), u(0)])
@@ -1747,21 +1773,15 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
   // dump is on, so the dump is that position's.)
   m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
-  // (XO_INK_MM: the batched read's dense products; 1, the default, by matmul2d, exact; 0 the row kernels; 2
-  // matmul2d's relaxed precision, a measurement and never the default (decision 0287); 3 exact with the weights
-  // unpacked a tile at a time inside the product; task #1020)
-  m.mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? 1
-  // (XO_INK_XMM: a batch's experts by matmul2d, exact precision, 1 by default; 0 the kernels by expert; task
-  // #1020. 2: matmul2d's reduced-precision flag in the experts' four products, the kernels compiled again with
-  // IKXRED true: a measurement of what mlx-lm's and llama.cpp's setting costs and buys, never the default
-  // (decision 0287, xw #488))
-  m.xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? 1
-  if m.xmm == 2 {
-    let red = ink_red_src()
-    m.k_xqf = mk_kernel(red, "ikxqf")?
-    m.k_xqf64 = mk_kernel(red, "ikxqf64")?
-    m.k_xqa = mk_kernel(red, "ikxqa")?
-    m.k_xqa64 = mk_kernel(red, "ikxqa64")?
+  // (XO_INK_MM: the batched read's dense products by matmul2d; 2, the default since 2026-11-27 (xw #501), with
+  // its reduced-precision flag, mlx-lm's and llama.cpp's method; 1 exact float32; 0 the row kernels; 3 exact
+  // with the weights unpacked a tile at a time inside the product; task #1020)
+  let mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF
+  // (XO_INK_XMM: a batch's experts by matmul2d; 2, the default since 2026-11-27 (xw #501), with its
+  // reduced-precision flag in the experts' four products; 1 exact float32; 0 the kernels by expert; task #1020)
+  let xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF
+  if mm != m.mm || xmm != m.xmm {
+    m.precision(mm, xmm)?
   }
   // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
   // output; task #1020 stage 6)

@@ -43,11 +43,17 @@ kernel void ikemb(device const uint *w [[buffer(0)]], device const ushort *s [[b
   out[t] = c * ikbf(s[g]) + ikbf(b[g]);
 }
 
-// matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64): false, exact, in
-// every build the engine uses by default. XO_INK_XMM=2 compiles those four kernels again with IKXRED defined
-// true (a measurement for the owner's precision question, never the default: decision 0287, xw #488).
+// matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64: IKXRED) and in the
+// dense product in tiles of 64 positions (ikmmx64: IKMRED; ikmmr is ikmmx with the flag). False, exact, in this
+// source as it stands, which is what the kernels' unit tests compile. The engine's default since 2026-11-27 is
+// the flag (the owner's decision, xw #501: the precision of mlx-lm's and llama.cpp's products): load_ink
+// compiles these kernels with both words defined true ahead of the source (ink_red_src), and XO_INK_MM=1 or
+// XO_INK_XMM=1 give the exact kernels back.
 #ifndef IKXRED
 #define IKXRED false
+#endif
+#ifndef IKMRED
+#define IKMRED false
 #endif
 
 // The kernels that reduce a whole vector (a norm, a product of two vectors) run as one threadgroup of IKW
@@ -775,7 +781,7 @@ kernel void ikmmx64(device float *a [[buffer(0)]], device float *w [[buffer(1)]]
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
-  constexpr auto desc = matmul2d_descriptor(64, 64, static_cast<int>(dynamic_extent), false, true, false);
+  constexpr auto desc = matmul2d_descriptor(64, 64, static_cast<int>(dynamic_extent), false, true, IKMRED);
   matmul2d<desc, execution_simdgroups<4>> op;
   auto mA = A.slice(0, tg.y * 64);
   auto mB = B.slice(0, tg.x * 64);

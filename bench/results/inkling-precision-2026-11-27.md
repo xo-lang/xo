@@ -17,8 +17,12 @@ Answer, from first looks (single runs, not timing rows; nothing here changes a d
   perplexity and changes the most likely next token at 10 or 11 of 256 positions; two float32 forms that only
   add in another order differ at none. A task set of 180 sampled replies does not tell the forms apart.
 
-The engine's default stays float32 (decisions 0287, #473). The switches below were measured on a branch; they
-are on main since the end of that night, off by default.
+Decision (the owner, 2026-11-27, xw #501): the engine's default precision follows mlx-lm's method:
+matmul2d's reduced-precision flag on float32 operands in a batch's dense and expert products (`XO_INK_MM=2`
+and `XO_INK_XMM=2`, the defaults from this file's commit on; "The reduced-precision flag on the model" below
+has its measurements, and "The default changed" the checks of the change). Exact float32, the engine as it
+was, is `XO_INK_MM=1 XO_INK_XMM=1`. Half operands and half caches stay measurement switches, off. Up to that
+decision the default was float32 (decisions 0287, #473), which is how every section before it was measured.
 
 ## The switches
 
@@ -249,6 +253,24 @@ The text that does not repeat (20,256 tokens, 256 forced; as "What it does to th
   float32), so `XO_INK_XH` has a step left that the flag's rows already have.
 - Neither is a default: float32 exact stays (decision 0287, xw #488); the choice is the owner's.
 
+## The default changed (xw #501, decision 0773; the checks of this file's commit, 13:26 to 13:33)
+
+On the build of this commit (main 4b1a2e1488's kernels with the flag as the default), guarded first looks:
+
+| check | result |
+|---|---|
+| the exact opt-in (`XO_INK_MM=1 XO_INK_XMM=1`) against main before the change, 24 tokens and their logits after 5,113 and after 16,468 tokens | equal in every byte, both |
+| read of 5,113 tokens, exact and default | 3,578 ms and 2,376 ms |
+| read of 16,468 tokens, exact and default | 12,480 ms and 8,587 ms (1,918 tokens a second) |
+| tokens generated after the read, default against exact | 24 of 24 the same after 5,113 tokens; the first 10 of 24 after 16,468 |
+| the 20,256-token text, default against exact | perplexity 9.6866 to 9.7391; mean KL 3.07e-03, largest 4.3e-02; same most likely token at 241 of 256 |
+| read of that text's 20,000 tokens, exact and default | 15,498 ms and 10,785 ms |
+| the batched read against a token at a time (bench/qwen-lowbit/ink_batch_check.sh: batches of 1,024, 512, 64, 16 and `XO_INK_BX=512`, 5,113 tokens) | the same tokens in the exact opt-in and in the default |
+
+The default reads faster here than "the flag" did in the section above (9,283 ms at 16,468 tokens) because the
+dense products now run the flag in tiles of 64 positions (ikmmx64), where `XO_INK_MM=2` had tiles of 32.
+metal's suite (104) and chat's (40) pass; the kernels' unit tests compile the exact source.
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
@@ -259,6 +281,8 @@ The text that does not repeat (20,256 tokens, 256 forced; as "What it does to th
 - The answers under `XO_INK_KVH` on a task set.
 
 ## Source
+
+The default's checks: `~/xo-ai/ink1001/pd.out` (`pd.sh pd1mg ink1043jmg`).
 
 The flag's section: `~/xo-ai/ink1001/rd1.out` (`rd1.sh xr1mg`: tinkenv.sh through bench/qwen-lowbit/guard.sh;
 tfcmp.py on `tf488/rd1-xo20k-*.logits`), the binary built at this file's commit.

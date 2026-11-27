@@ -1502,21 +1502,27 @@ test "half caches switch off only the fused key writer (XO_INK_FUSE bit 4) and t
   expect(ink_kvh_fuse(0)) == 0
 }
 
-// XO_INK_XMM=2 (a measurement, xw #488): the experts' four products read matmul2d's reduced-precision flag from
-// IKXRED, which the engine's own source leaves false; ink_red_src defines it true ahead of the same source,
-// and the four kernels compile from it.
-test "the experts' reduced-precision flag is off in ink_src and on only in ink_red_src" {
+// The engine's default precision (xw #501): the experts' four products and the dense product in tiles of 64
+// read matmul2d's reduced-precision flag from IKXRED and IKMRED, which the source as it stands leaves false
+// (the exact kernels, what these unit tests compile); ink_red_src defines both true ahead of the same source,
+// load_ink's default; the defaults of XO_INK_MM and XO_INK_XMM are 2.
+test "the reduced-precision flag is off in ink_src, on in ink_red_src, and the default of both settings" {
   let src = ink_src()
   expect(src.split("#define IKXRED false").len()) == 2
+  expect(src.split("#define IKMRED false").len()) == 2
   expect(src.split("false, true, IKXRED, matmul2d_descriptor::mode::multiply_accumulate").len()) == 5
+  expect(src.split("false, true, IKMRED)").len()) == 2
   expect(src.split("#define IKXRED true").len()) == 1
   let red = ink_red_src()
   expect(red.split("#define IKXRED true").len()) == 2
-  expect((red.find("#define IKXRED true") ?? -1) < (red.find("#ifndef IKXRED") ?? -1)) == true
-  for name in ["ikxqf", "ikxqf64", "ikxqa", "ikxqa64"] {
+  expect(red.split("#define IKMRED true").len()) == 2
+  expect((red.find("#define IKMRED true") ?? -1) < (red.find("#ifndef IKXRED") ?? -1)) == true
+  for name in ["ikxqf", "ikxqf64", "ikxqa", "ikxqa64", "ikmmx64"] {
     match mk_kernel(red, name) {
       Ok(k) => expect(k != 0) == true
       Err(e) => expect(e) == ""
     }
   }
+  expect(INK_MM_DEF) == 2
+  expect(INK_XMM_DEF) == 2
 }
