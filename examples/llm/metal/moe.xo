@@ -2109,13 +2109,14 @@ fn (m: Moe) on(bit: Int) -> Bool {
 
 // moetimes DIR: a step's time on the GPU whole, then with one part
 // left out at a time (best of `rounds`).
-// The 6 sources kcheck compiles (label, file name, text): the small
-// models' exact and fast sources, and 26B's with the float and the 2
-// byte cache.
+// The 7 sources kcheck compiles (label, file name, text): Inkling's
+// (task #1030: its kernels were not among them), the small models'
+// exact and fast sources, and 26B's with the float and the 2 byte
+// cache.
 fn kernel_sources() -> List[(Str, Str, Str)] {
   let moe_f = gemma_src(false, 0) + "\n" + kv_defs(false) + "\n" + moe_src()
   let moe_b = gemma_src(false, 0) + "\n" + kv_defs(true) + "\n" + moe_src()
-  [("llama exact", "llama-exact", kernel_src(false)), ("llama fast", "llama-fast", kernel_src(true)), ("gemma exact", "gemma-exact", gemma_src(false, 0)), ("gemma fast", "gemma-fast", gemma_src(true, 0)), ("26B float cache", "moe-f32kv", moe_f), ("26B 2 byte cache", "moe-bf16kv", moe_b)]
+  [("ink", "ink", ink_src()), ("llama exact", "llama-exact", kernel_src(false)), ("llama fast", "llama-fast", kernel_src(true)), ("gemma exact", "gemma-exact", gemma_src(false, 0)), ("gemma fast", "gemma-fast", gemma_src(true, 0)), ("26B float cache", "moe-f32kv", moe_f), ("26B 2 byte cache", "moe-bf16kv", moe_b)]
 }
 
 // ksrc DIR: writes kernel_sources() to DIR/NAME.metal, for an offline
@@ -2162,7 +2163,7 @@ fn kernels_check(os: Os) -> Bool {
     }
   }
   if bad == 0 {
-    os.stdio.println("KCHECK PASS: ${total} kernels in 6 sources")
+    os.stdio.println("KCHECK PASS: ${total} kernels in ${kernel_sources().len()} sources")
   } else {
     os.stdio.println("KCHECK FAIL: ${bad} of ${total} kernels")
   }
