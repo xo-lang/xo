@@ -343,6 +343,36 @@ Spotlight's indexer; the void one here agrees with it within 0.1%). Against the 
 the competitors: generation 37.3 against mlx-lm's 35.8 and llama.cpp's 33.3, so the engine generates faster
 than both at every length measured, the short prompt to 131,548 tokens; the read 547 against mlx-lm's 1,607.
 
+### The 13:36 window: every length at main b745ddc9ce, the default precision mlx-lm's (2026-11-27, 13:35:59 to 13:48:28)
+
+A reserved window, the Xo engine alone after the owner's decision made matmul2d's reduced-precision flag on
+float32 operands the default in a batch's dense and expert products (xw #501, decision 0773; exact float32 is
+`XO_INK_MM=1 XO_INK_XMM=1`): the build of main b745ddc9ce, default settings, 300 generated tokens a row, each a
+fresh process through bench/qwen-lowbit/guard.sh, whose rule for other processes is the sustained-load one
+from 7b37f84e33 on (xw #502: void when they are over 200% CPU in more than a tenth of the samples or on
+average; the column says how many samples were over).
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint | samples over 200% |
+|---|---|---|---|---|---|
+| Xo b745ddc9ce | 27 (short) | 169 ms | 65.6 | 18,042 MB | none |
+| Xo b745ddc9ce: void (one sample of a few over, at 312%) | 27 (short) | 168 ms | 65.7 | 18,040 MB | more than a tenth |
+| Xo b745ddc9ce | 2,782 | 1,300 ms: 2,140 tokens a second | 61.7 | 18,035 MB | none |
+| Xo b745ddc9ce | 2,782 | 1,302 ms: 2,137 | 61.9 | 18,037 MB | none |
+| Xo b745ddc9ce | 16,468 | 8,619 ms: 1,911 | 57.3 | 20,188 MB | none |
+| Xo b745ddc9ce | 16,468 | 8,616 ms: 1,911 | 57.3 | 20,190 MB | none |
+| Xo b745ddc9ce | 32,908 | 20,085 ms: 1,638 | 53.5 | 20,194 MB | none |
+| Xo b745ddc9ce | 32,908 | 20,073 ms: 1,639 | 53.4 | 20,189 MB | none |
+| Xo b745ddc9ce | 65,788 | 51,456 ms: 1,279 | 46.5 | 22,518 MB | 2 of 33 (mean 89%) |
+| Xo b745ddc9ce | 65,788 | 51,481 ms: 1,278 | 46.4 | 22,517 MB | 3 of 33 (mean 91%) |
+| Xo b745ddc9ce | 131,548 | 156,108 ms: 843 | 37.2 | 27,241 MB | 3 of 85 (mean 64%) |
+| Xo b745ddc9ce | 131,548 | 156,153 ms: 842 | 37.2 | 27,241 MB | 1 of 85 (mean 68%) |
+
+Against exact float32 at 887e63e9b9 (the 12:26 window; the kernels are the same but for ikmmx64 and
+ikattvmd64, about 4% of the read): the read at 2,782 tokens 1,381 to 2,137 tokens a second, 16,468: 1,267 to
+1,911, 32,908: 1,121 to 1,638, 65,788: 914 to 1,278, 131,548: 638 (void rows) to 842. Generation is unchanged
+at every length. Against mlx-lm's read (3,359, 3,233, 2,909, 2,288, 1,613): 1.6 to 1.9 times behind, where
+exact float32 was 2.4 to 2.6.
+
 ### The 12:26 window: 2,782 to 131,548 tokens at main 887e63e9b9 (2026-11-27, 12:26:29 to 12:50:02)
 
 A reserved window, the Xo engine alone after the batch's attention products took the key and value caches as
