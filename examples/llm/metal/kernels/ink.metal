@@ -43,6 +43,13 @@ kernel void ikemb(device const uint *w [[buffer(0)]], device const ushort *s [[b
   out[t] = c * ikbf(s[g]) + ikbf(b[g]);
 }
 
+// matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64): false, exact, in
+// every build the engine uses by default. XO_INK_XMM=2 compiles those four kernels again with IKXRED defined
+// true (a measurement for the owner's precision question, never the default: decision 0287, xw #488).
+#ifndef IKXRED
+#define IKXRED false
+#endif
+
 // The kernels that reduce a whole vector (a norm, a product of two vectors) run as one threadgroup of IKW
 // threads a vector: a thread takes the elements tid, tid + IKW, ...; a SIMD group's sum goes to threadgroup
 // memory and after a barrier every thread adds the groups' sums. (One SIMD group of 32 threads walked 72
@@ -1877,7 +1884,7 @@ kernel void ikxqf(device float *a [[buffer(0)]], device const uint *w [[buffer(1
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
   tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
-  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, IKXRED, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
   auto mC = C.slice(row0, tg.y * IKXM);
   auto a0 = A.slice(0, tg.y * IKXM);
@@ -1938,7 +1945,7 @@ kernel void ikxqf64(device float *a [[buffer(0)]], device const uint *w [[buffer
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
   tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
-  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, IKXRED, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
   auto mC = C.slice(row0, sl0);
   auto a0 = A.slice(0, sl0);
@@ -2039,7 +2046,7 @@ kernel void ikxqa(device float *a [[buffer(0)]], device const uint *w [[buffer(1
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
   tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
-  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, IKXRED, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
   auto mC = C.slice(row0, tg.y * IKXM);
   auto a0 = A.slice(0, tg.y * IKXM);
@@ -2079,7 +2086,7 @@ kernel void ikxqa64(device float *a [[buffer(0)]], device const uint *w [[buffer
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
   tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
-  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, IKXRED, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
   auto mC = C.slice(row0, sl0);
   auto a0 = A.slice(0, sl0);

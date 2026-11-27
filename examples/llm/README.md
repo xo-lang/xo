@@ -339,7 +339,9 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   inside the product (`ikxslots`, `ikxgath`, `ikxqf` and `ikxqa`, `ikxact`, `ikxsums`). The experts' tiles fill
   with the batch (at 64 positions an expert has about 4 users and the form is slower than stage 4's; at 512
   about 32), so the read's batch is 512, with attention still 64 positions at a time inside it (the score
-  buffer's room). `XO_INK_MM=0` and `XO_INK_XMM=0` give stage 4's kernels back (then 64 a batch). Read time at
+  buffer's room). `XO_INK_MM=0` and `XO_INK_XMM=0` give stage 4's kernels back (then 64 a batch). `XO_INK_XMM=2` runs the experts' products
+  with matmul2d's reduced-precision flag (as `XO_INK_MM=2` does the dense ones): the setting mlx-lm and llama.cpp
+  use, a measurement and never the default. Read time at
   5,113 tokens: 21.7 s to 7.3 s (batch 64: 14.1 s; 256: 8.2 s), and at 16,468 tokens 79.2 s to 33.8 s (an
   alternating pair against 2d29867f5a, two rows each, first looks; generation unchanged, 41.6 and 33.1 tokens
   a second against 41.8 and 33.3), the footprint about 0.6 GB more (19,658 MB against 19,025 with room for

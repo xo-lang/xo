@@ -387,6 +387,11 @@ fn ink_src() -> Str {
   gemma_src(false, 0) + "\n" + metal_src(K_INK, "ink.metal", [])
 }
 
+// ink_src with matmul2d's reduced-precision flag in the experts' four products (XO_INK_XMM=2).
+fn ink_red_src() -> Str {
+  "#define IKXRED true\n" + ink_src()
+}
+
 fn ink_alloc(n: Int) -> Int ! Str {
   let b = mg.xg_alloc(n * 4 + 64)
   if b == 0 {
@@ -1736,8 +1741,17 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // unpacked a tile at a time inside the product; task #1020)
   m.mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? 1
   // (XO_INK_XMM: a batch's experts by matmul2d, exact precision, 1 by default; 0 the kernels by expert; task
-  // #1020)
+  // #1020. 2: matmul2d's reduced-precision flag in the experts' four products, the kernels compiled again with
+  // IKXRED true: a measurement of what mlx-lm's and llama.cpp's setting costs and buys, never the default
+  // (decision 0287, xw #488))
   m.xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? 1
+  if m.xmm == 2 {
+    let red = ink_red_src()
+    m.k_xqf = mk_kernel(red, "ikxqf")?
+    m.k_xqf64 = mk_kernel(red, "ikxqf64")?
+    m.k_xqa = mk_kernel(red, "ikxqa")?
+    m.k_xqa64 = mk_kernel(red, "ikxqa64")?
+  }
   // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
   // output; task #1020 stage 6)
   m.amm = Int.parse(os.env.get("XO_INK_AMM") ?? "") ?? 1

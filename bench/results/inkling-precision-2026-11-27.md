@@ -217,6 +217,38 @@ prompt and by 1.4e-3 to 1.4e-2 of the norm after a 16,468-token read. The gate's
 (the order-keeping form of its sums took the rest); the router's four chains are 2.5 to 3.3% over the default,
 which already has an order-keeping router.
 
+## The reduced-precision flag on the model (main 887e63e9b9 with `XO_INK_XMM=2`; first looks, 12:52 to 13:00)
+
+The other setting mlx-lm's and llama.cpp's kernels use ([inkling-read-ceiling-2026-11-27.md](inkling-read-ceiling-2026-11-27.md)):
+matmul2d's reduced-precision flag with float32 operands, in the dense products (`XO_INK_MM=2`) and in the
+experts' products (`XO_INK_XMM=2`, new with this file's commit; both off by default). One guarded run each,
+not rows of a reserved window; the engine is main 887e63e9b9 (the experts in tiles of 64 slots, the batch's
+attention on the caches), so float32 itself reads faster here than in the sections above.
+
+| form | read, ms: short | 16,468 tokens | 65,788 tokens | generation at 16,468 | at 65,788 |
+|---|---|---|---|---|---|
+| float32 (the default) | 165 | 12,960 | 71,958 | 57.6 | 46.5 |
+| the flag: `XO_INK_MM=2 XO_INK_XMM=2` | 161 | 9,283 | 57,235 | 57.4 | 46.5 |
+| half operands: `XO_INK_XH=31` | 144 | 9,427 | 57,764 | 57.3 | 46.5 |
+| the flag and half operands | 161 | 9,856 | 59,486 | 57.4 | 46.6 |
+
+The text that does not repeat (20,256 tokens, 256 forced; as "What it does to the answers" above):
+
+| form | read of its 20,000 tokens, ms | perplexity | mean KL | largest KL | same most likely token |
+|---|---|---|---|---|---|
+| float32 (the default) | 16,157 | 9.6866 |  |  |  |
+| the flag: `XO_INK_MM=2 XO_INK_XMM=2` | 12,585 | 9.7391 | 3.07e-03 | 4.3e-02 | 241 of 256 |
+| half operands: `XO_INK_XH=31` | 11,852 | 9.7189 | 2.05e-03 | 1.9e-02 | 245 of 256 |
+| the flag and half operands | 12,351 | 9.7216 | 3.05e-03 | 2.6e-02 | 245 of 256 |
+
+- The flag takes 28% off the read at 16,468 tokens (12,960 to 9,283 ms: 1,774 tokens a second, where mlx-lm
+  reads at 3,233) and half operands 27%; generation does not change with either.
+- Both move the answers by the same order: the flag a little more than half operands on this text. The two
+  together are no faster than either and no closer to float32.
+- The half operands' experts still run in tiles of 16 slots (ikxqfh; the tiles of 64 came later and only for
+  float32), so `XO_INK_XH` has a step left that the flag's rows already have.
+- Neither is a default: float32 exact stays (decision 0287, xw #488); the choice is the owner's.
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
@@ -227,6 +259,9 @@ which already has an order-keeping router.
 - The answers under `XO_INK_KVH` on a task set.
 
 ## Source
+
+The flag's section: `~/xo-ai/ink1001/rd1.out` (`rd1.sh xr1mg`: tinkenv.sh through bench/qwen-lowbit/guard.sh;
+tfcmp.py on `tf488/rd1-xo20k-*.logits`), the binary built at this file's commit.
 
 Mac Studio (M5 Ultra), every run one model process through bench/qwen-lowbit/guard.sh. Outside the repository
 under ~/xo-ai: ink1001/h1runs.out (read by part), ink1001/k489.out and k489b.out (long context), ink1001/kp64.out
