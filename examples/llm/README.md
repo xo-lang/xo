@@ -465,6 +465,12 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   Bits 536870912 and 2147483648 (task #1043, the same bits, in the default): the read's dense products
   (`ikmmx64`) and its attention values (`ikattvmd64`) in tiles of 64 rows where they ran 32: the 16,468 token
   read went from 12,965 to about 12,480 ms (first looks). The scores in tiles of 64 gave nothing.
+  Bit 34359738368 (task #1045, xw #504 to #506; off, a switch): the read's attention in ONE pass, mlx-lm's
+  method for this model (`ikattfa`, a port of mlx-lm's `relative_attention` kernel, MIT, Copyright Apple
+  Inc.; `ikattrb` writes its table of relative terms): no score matrix, half operands with float32 sums, an
+  online softmax from the sink's logit. With `XO_INK_KVH=1` it reads the caches as half (`ikattfak`). Not the
+  float32 chain's bits. First looks: level with the chain on float32 caches, 3% ahead at 65,788 tokens on
+  half caches; mlx-lm's own kernel is 1.8 times faster still (bench/results/ink-fuse-2026-11-27.md).
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

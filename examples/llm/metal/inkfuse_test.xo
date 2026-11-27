@@ -2113,3 +2113,235 @@ test "ikattvrb (a part's values by ranges of keys) is ikattvmd in every bit with
   let (g3, _gn3) = inkt_attgor_pair(3)
   expect(g3) == 0
 }
+
+// ikattfa (a batch's attention in one pass, mlx-lm's method) against the attention computed here in Float: sn
+// positions from p0, `heads` heads of 128 on kv heads of `per`, keys in a ring, with or without a window,
+// relative terms for the nearest `extent` keys, a sink and a gate. The kernel rounds queries, keys, values and
+// probabilities to half, so the comparison is a tolerance. (the largest difference, values compared, how many
+// are not zero; -1.0 when a kernel or the run fails)
+fn inkt_attfa(heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Float, Int, Int) {
+  let src = ink_src()
+  let kf = mk_kernel(src, "ikattfa") ?? _e => return (-1.0, 0, 0)
+  let kr = mk_kernel(src, "ikattrb") ?? _e => return (-1.0, 0, 0)
+  let d = 128
+  let d_rel = 16
+  let kvw = (heads / per) * d
+  let qw = heads * d
+  let gateoff = 5
+  let sinkoff = gateoff + qw
+  let pw = sinkoff + heads + 3
+  var q: List[Float] = []
+  for i in 0..(sn * qw) {
+    q.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  var rr: List[Float] = []
+  for i in 0..(sn * heads * d_rel) {
+    rr.push(Float((i * 29) % 83 - 41) / 97.0)
+  }
+  // (rel in sixteenths, exact in bf16)
+  var rl: List[Float] = []
+  for i in 0..(d_rel * extent) {
+    rl.push(Float((i * 17) % 33 - 16) / 16.0)
+  }
+  var proj: List[Float] = []
+  for i in 0..(sn * pw) {
+    proj.push(Float((i * 23) % 71 - 35) / 29.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let rb = mg.xg_alloc(rr.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(rr))
+  let lb = mg.xg_alloc(rl.len() * 2 + 64)
+  mg.xg_write_at(lb, 0, q35t_bf16s(rl))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let ob = mg.xg_alloc(sn * qw * 4)
+  mg.xg_zero(ob)
+  let tb = mg.xg_alloc(sn * heads * extent * 2 + 64)
+  mg.xg_begin()
+  run_plain(kr, [rb, lb, tb], sn * heads * extent, [u(heads), u(d_rel), u(extent), u(0)])
+  let _f = kadd(kf, [qb, kb, vb, tb, pb, ob], ((sn + 31) / 32) * 128, heads, 128, [u(kvw), u(heads), u(per), u(0), u(sn), u(p0), u(slide), u(window), u(ring), u(d_rel), u(extent), u(pw), u(sinkoff), u(gateoff)])
+  if mg.xg_commit() < 0 {
+    return (-1.0, 0, 0)
+  }
+  let got = inkt_floats(ob, sn * qw)
+  var worst = 0.0
+  var live = 0
+  let sd = 1.0 / (128.0).sqrt()
+  for b in 0..sn {
+    let pos = p0 + b
+    let first = if slide != 0 && pos + 1 > window { pos + 1 - window } else { 0 }
+    for h in 0..heads {
+      let g = h / per
+      let sink = proj[b * pw + sinkoff + h]
+      // (the scores, their maximum with the sink, then the probabilities)
+      var sc: List[Float] = []
+      var top = sink
+      for key in first..(pos + 1) {
+        var s = 0.0
+        for i in 0..d {
+          s = s + q[(b * heads + h) * d + i] * kc[(key % ring) * kvw + g * d + i]
+        }
+        s = s * sd
+        let dist = pos - key
+        if dist < extent {
+          for t2 in 0..d_rel {
+            s = s + rr[(b * heads + h) * d_rel + t2] * rl[t2 * extent + dist]
+          }
+        }
+        sc.push(s)
+        if s > top {
+          top = s
+        }
+      }
+      var sum = (sink - top).exp()
+      var pr: List[Float] = []
+      for s in sc {
+        let e = (s - top).exp()
+        pr.push(e)
+        sum = sum + e
+      }
+      for i in 0..d {
+        var a = 0.0
+        for (j, e) in pr.indexed() {
+          a = a + e * vc[((first + j) % ring) * kvw + g * d + i]
+        }
+        let want = a / sum / (1.0 + (0.0 - proj[b * pw + gateoff + h * d + i]).exp())
+        let have = got[(b * heads + h) * d + i]
+        let off = if have > want { have - want } else { want - have }
+        if off > worst {
+          worst = off
+        }
+        if have != 0.0 {
+          live += 1
+        }
+      }
+    }
+  }
+  for buf in [qb, kb, vb, rb, lb, pb, ob, tb] {
+    mg.xg_free(buf)
+  }
+  (worst, sn * qw, live)
+}
+
+test "ikattfa (a batch's attention in one pass, mlx-lm's method) is the attention computed in Float within half's rounding: 40 positions over 340 keys with 300 relative terms, a window of 64 in a ring of 256, and positions 3 to 22 (rows shorter than a block)" {
+  let (w1, n1, live1) = inkt_attfa(2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(w1 >= 0.0) == true
+  expect(w1 < 0.01) == true
+  expect(live1 > n1 * 9 / 10) == true
+  let (w2, n2, live2) = inkt_attfa(4, 2, 300, 40, 1, 64, 1024, 256)
+  expect(w2 >= 0.0) == true
+  expect(w2 < 0.01) == true
+  expect(live2 > n2 * 9 / 10) == true
+  let (w3, n3, live3) = inkt_attfa(2, 1, 3, 20, 0, 1024, 1024, 64)
+  expect(w3 >= 0.0) == true
+  expect(w3 < 0.01) == true
+  expect(live3 > n3 * 9 / 10) == true
+}
+
+// ikattfak (ikattfa on half caches) against ikattfa on the float32 caches those halves were rounded from: sn
+// positions from p0, `heads` heads of 128 on kv heads of `per`, a ring, with or without a window. (values that
+// differ in a bit, values compared, how many are not zero)
+fn inkt_attfak(heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattfa", "ikattfak", "ikattrb", "ikcopyh"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let d = 128
+  let d_rel = 16
+  let kvw = (heads / per) * d
+  let qw = heads * d
+  let gateoff = 5
+  let sinkoff = gateoff + qw
+  let pw = sinkoff + heads + 3
+  var q: List[Float] = []
+  for i in 0..(sn * qw) {
+    q.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  var rr: List[Float] = []
+  for i in 0..(sn * heads * d_rel) {
+    rr.push(Float((i * 29) % 83 - 41) / 97.0)
+  }
+  var rl: List[Float] = []
+  for i in 0..(d_rel * extent) {
+    rl.push(Float((i * 17) % 33 - 16) / 16.0)
+  }
+  var proj: List[Float] = []
+  for i in 0..(sn * pw) {
+    proj.push(Float((i * 23) % 71 - 35) / 29.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let kh = mg.xg_alloc(kc.len() * 2 + 64)
+  let vh = mg.xg_alloc(vc.len() * 2 + 64)
+  let rb = mg.xg_alloc(rr.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(rr))
+  let lb = mg.xg_alloc(rl.len() * 2 + 64)
+  mg.xg_write_at(lb, 0, q35t_bf16s(rl))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let o1 = mg.xg_alloc(sn * qw * 4)
+  let o2 = mg.xg_alloc(sn * qw * 4)
+  mg.xg_zero(o1)
+  mg.xg_zero(o2)
+  let tb = mg.xg_alloc(sn * heads * extent * 2 + 64)
+  let fp = [u(kvw), u(heads), u(per), u(0), u(sn), u(p0), u(slide), u(window), u(ring), u(d_rel), u(extent), u(pw), u(sinkoff), u(gateoff)]
+  mg.xg_begin()
+  run_plain(ks[3], [kb, kh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  run_plain(ks[3], [vb, vh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  run_plain(ks[2], [rb, lb, tb], sn * heads * extent, [u(heads), u(d_rel), u(extent), u(0)])
+  let _f1 = kadd(ks[0], [qb, kb, vb, tb, pb, o1], ((sn + 31) / 32) * 128, heads, 128, fp)
+  let _f2 = kadd(ks[1], [qb, kh, vh, tb, pb, o2], ((sn + 31) / 32) * 128, heads, 128, fp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let a = inkt_floats(o1, sn * qw)
+  let b = inkt_floats(o2, sn * qw)
+  var differ = 0
+  var live = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [qb, kb, vb, kh, vh, rb, lb, pb, o1, o2, tb] {
+    mg.xg_free(buf)
+  }
+  (differ, sn * qw, live)
+}
+
+test "ikattfak (the one pass attention on half caches) is ikattfa on the float32 caches in every bit: 40 positions over 340 keys, and a window of 64 in a ring of 256" {
+  let (d1, n1, live1) = inkt_attfak(2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d1) == 0
+  expect(live1 > n1 * 9 / 10) == true
+  let (d2, n2, live2) = inkt_attfak(4, 2, 300, 40, 1, 64, 1024, 256)
+  expect(d2) == 0
+  expect(live2 > n2 * 9 / 10) == true
+}
