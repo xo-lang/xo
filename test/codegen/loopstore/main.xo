@@ -14,6 +14,7 @@ fn mix(ys: List[Int], xs: List[Int], zs: List[Int], a: Int, b: Int) -> List[Int]
   // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
   // arm64: "str q[0-9]+, \[x[0-9]+, #16\]"
   // amd64: "paddq %xmm9, %xmm8\n" "pxor %xmm9, %xmm8\n" "paddq %xmm10, %xmm9\n"
+  // amd64: "\.p2align 5\n1:\n"
   // amd64: "movdqu %xmm9, 40\("
   var out = ys
   for i in a..b {

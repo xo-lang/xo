@@ -1,7 +1,9 @@
 // Vectorizable loop kernels for decision 0758 (task #713): the shapes a
 // loop vectorizer serves (elementwise maps, reductions, byte scans), each
 // written the way Xo code is written today (checked Int arithmetic,
-// bounds checked indexing, strict Float order). Usage: veckern <workload>.
+// bounds checked indexing, strict Float order). Usage: veckern <workload>
+// [reps]: the workload reps times over (1 when left out), for rows that
+// end too soon to time (the byte rows run about 20 ms on x86-64).
 // Each workload prints "<workload> <checksum> <elapsed microseconds>"; the
 // checksum must be the same on every backend.
 
@@ -208,20 +210,24 @@ fn main(os: Os) {
     c[at] = c[at] ^ 1
     diffs.push(Bytes.from_list(c))
   }
+  let reps = Int.parse(args.get(1) ?? "1") ?? 1
   let t = os.clock.now()
-  let sum = match w {
-    "sum_int" => sum_int(vs)
-    "sum_wrap" => sum_wrap(vs)
-    "sum_bytes" => sum_bytes(bs)
-    "max_int" => max_int(vs)
-    "add_i32" => add_i32(x32, y32)
-    "xor_mask" => xor_mask(bs)
-    "count_byte" => count_byte(bs)
-    "first_diff" => first_diff(bs, diffs)
-    "map_float" => map_float(fx)
-    "dot_float" => dot_float(fx, fy)
-    "axpy_int" => axpy_int(vs)
-    _ => -1
+  var sum = 0
+  for _ in 0..reps {
+    sum = match w {
+      "sum_int" => sum_int(vs)
+      "sum_wrap" => sum_wrap(vs)
+      "sum_bytes" => sum_bytes(bs)
+      "max_int" => max_int(vs)
+      "add_i32" => add_i32(x32, y32)
+      "xor_mask" => xor_mask(bs)
+      "count_byte" => count_byte(bs)
+      "first_diff" => first_diff(bs, diffs)
+      "map_float" => map_float(fx)
+      "dot_float" => dot_float(fx, fy)
+      "axpy_int" => axpy_int(vs)
+      _ => -1
+    }
   }
   let us = os.clock.since(t).nanos() / 1000
   os.stdio.println("${w} ${sum} ${us}")

@@ -885,7 +885,7 @@ fn (var e: XB) inst(mn: Str, ops: List[XOp]) {
     e.byte(0xb9)
     return e.modrm(ops[2].reg, ops[0])
   }
-  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
+  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
     return e.avx2(mn, ops)
   }
   if mn is "mulxq" | "mulxl" {
@@ -1474,7 +1474,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], 0x4b)
     return e.byte(ops[0].reg * 16)
   }
-  if mn is "vpaddd" | "vpsubd" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vpand" | "vpxor" | "vpor" | "vpshufb" {
+  if mn is "vpaddd" | "vpsubd" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vpand" | "vpxor" | "vpor" | "vpshufb" {
     // VEX.256.66.0F fe, d4, fb, 58, 5c, 59, db, ef, eb; 0F38 00: rm,
     // vvvv, reg
     if n != 3 || ops[1].kind != XO_REG || ops[2].kind != XO_REG {
@@ -1483,6 +1483,9 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     let (m, op) = match mn {
       "vpaddd" => (1, 0xfe)
       "vpsubd" => (1, 0xfa)
+      "vpsadbw" => (1, 0xf6)
+      "vpmaxub" => (1, 0xde)
+      "vpminub" => (1, 0xda)
       "vpaddq" => (1, 0xd4)
       "vpsubq" => (1, 0xfb)
       "vaddpd" => (1, 0x58)

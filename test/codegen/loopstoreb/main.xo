@@ -17,6 +17,7 @@ fn xor_key(bs: Bytes, key: List[UInt8], out: List[UInt8], a: Int, b: Int) -> Lis
   // arm64: "dup v[0-9]+\.4s, w[0-9]+\n"
   // arm64: "str q[0-9]+, \[x[0-9]+, #16\]"
   // amd64: "pshufd \$0, %xmm15, %xmm15\n" "movdqa %xmm15, %xmm9\n" "pxor %xmm9, %xmm8\n"
+  // amd64: "\.p2align 5\n1:\n"
   // amd64: "movdqu %xmm9, 16\("
   var o = out
   for i in a..b {

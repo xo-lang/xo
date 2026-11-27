@@ -688,6 +688,50 @@ Costs and how they are held:
   patterns (the bit test, vpaddd and vpsubd, vmovmskps, vzeroupper);
   the encoder's survey rows. Still SSE only on x86-64: Bytes loops,
   the Float sum in order.
+- Stage 5 aligned loop heads, 2026-11-27 (Xo Lang 1, task #713): every
+  x86-64 vector loop's head label has `.p2align 5` in front of it
+  (X86_LOOP_HEAD in compiler/arm64 vecloop.xo; the padding is nops on
+  the way in, never in the loop). Found while adding the AVX2 Bytes
+  body below: veckern xor_mask, a byte store loop whose own code did
+  not change, ran 1.41 times as long on linux/amd64 because the
+  function it is inlined into had grown in front of it (`--ab` B/A
+  1.409, 1.398 to 1.422), and was back at its time with the head
+  aligned (B/A 0.699 against the slow build, 0.99 against the build
+  before the growth). Gotcha: x86-vector-loop-head-unaligned.md. Tests:
+  each amd64 loop test in test/codegen (loopvec, loopvecb, loopstore,
+  loopstoreb, loopaddn, loopfsum, loopsumc) has the pattern
+  `.p2align 5` then the head label.
+- Stage 5 AVX2 Bytes reductions, 2026-11-27 (Xo Lang 1, task #713): a
+  Bytes reduction (&, |, ^, min, max of the bytes, the sum of
+  `Int(b[i])`; vloop_red_b_x86) gets an AVX2 body in front of its SSE2
+  loop where cpu.hw's word (now the fifth argument of the rt.vloop_b_*
+  calls on x86-64, whatever the operation) has HW_AVX2: two ymm
+  accumulators, 64 bytes a trip, the sum through vpsadbw against a zero
+  register into four 64-bit lanes. The accumulators start as the xmm
+  ones do (zero, or the first value in every byte); after the body
+  their high halves come down with vextracti128, vzeroupper follows,
+  and they are folded into the xmm accumulators the SSE2 loop goes on
+  with, so the tail and the result are made as before. The encoder
+  gains vpsadbw, vpmaxub and vpminub. linux/amd64 `xo bench --ab`
+  (ab-host s5g4-ROW-amd, 4 rounds and a warmup) of veckern at 10
+  repeats (its new second argument: the byte rows run about 20 ms, which
+  `--ab` marks too short), main with that argument (921879cdf3) against
+  this change on it (cd7f85cdeb): sum_bytes wall_ms 198.0 to 95.08, B/A
+  0.48 (0.478 to 0.484), cpu_ms 195.5 to 92.25, B/A 0.472 (0.467 to
+  0.487); xor_mask, the byte store loop above, whose only change is its
+  aligned head, 233.1 to 157.3, B/A 0.675 (0.673 to 0.676), which fits the gotcha (the repeat loop
+  around the kernels moved main's code; the two builds' asm was not
+  compared for this run).
+  The first runs, at one repeat (ab-host s5g2-ROW-amd, main 2994d522d2
+  against 58c0447d12): sum_bytes 19.95 to 12.61 ms, B/A 0.632 (0.598 to
+  0.65), xor_mask 0.978 (0.962 to 1.007), both marked too short;
+  count_byte (not a reduction this stage vectorizes) 437.5 to 437.9,
+  B/A 1.001 (0.999 to 1.003), within noise. Tests: TestLoopVecSameOutput on
+  linux/amd64 (with AVX2, and masked with XO_CPU_HW_MASK=576);
+  test/codegen/loopvecb's amd64 patterns (the bit test, vpsadbw,
+  vpaddq, vpmaxub, vpminub, vextracti128, vzeroupper); the encoder's
+  survey rows. Still SSE only on x86-64: byte store loops, the Float
+  sum in order.
 
 ## Alternatives
 
