@@ -1135,3 +1135,103 @@ test "mm8's buffers hold every product of a layer step at the largest batch; siz
   // (and a batch past the largest does not fit the room)
   expect(ink_mm_fits(INK_BX + 32, qw, h, room)) == false
 }
+
+// A part's attention by matmul2d (ikattqg, ikattqm, ikattsm2, ikattvm, ikattgo) against the kernels a key and an
+// output (ikattsc, ikattsm, ikattv): 20 positions from position 10, 2 heads of 64 on one key/value head, 4
+// relative values within 8 positions, the sinks and gates in a row of their own a position; with all keys, or
+// a window of 12 in a ring of 40. (largest difference as a share, outputs not zero)
+fn inkt_att_mm(slide: Int) -> (Float, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattsc", "ikattsm", "ikattv", "ikattqg", "ikattqm", "ikattsm2", "ikattvm", "ikattgo"] {
+    ks.push(mk_kernel(src, name) ?? _e => return (9.0, 0))
+  }
+  let nb = 20
+  let pos = 10
+  let nh = 2
+  let d = 64
+  let dr = 4
+  let extent = 8
+  let window = 12
+  let s = 64
+  let s2 = s + 64
+  let ring = if slide == 1 { 40 } else { s }
+  let pw = nh + nh * d
+  var q: List[Float] = []
+  for i in 0..(nb * nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  var r: List[Float] = []
+  for i in 0..(nb * nh * dr) {
+    r.push(Float((i * 17 + 3) % 29) / 29.0 - 0.4)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * d) {
+    kc.push(Float((i * 53 + 7) % 97) / 97.0 - 0.5)
+    vc.push(Float((i * 31 + 5) % 89) / 44.0 - 1.0)
+  }
+  var rel: List[Float] = []
+  for i in 0..(dr * extent) {
+    rel.push(Float((i * 5) % 9) / 8.0 - 0.5)
+  }
+  var proj: List[Float] = []
+  for i in 0..(nb * pw) {
+    proj.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let rb = mg.xg_alloc(r.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(r))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let relb = mg.xg_alloc(rel.len() * 2 + 64)
+  mg.xg_write_at(relb, 0, q35t_bf16s(rel))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let n = nb * nh * d
+  let sc1 = mg.xg_alloc(nb * nh * s * 4)
+  let o1 = mg.xg_alloc(n * 4)
+  let qm = mg.xg_alloc(nh * 64 * d * 4)
+  let sc2 = mg.xg_alloc(nh * 64 * s2 * 4)
+  let vm = mg.xg_alloc(nh * 64 * d * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  let last = pos + nb - 1
+  let first = if slide == 1 && last - window + 1 > 0 { last - window + 1 } else { 0 }
+  let keys = last - first + 1
+  let kch = (keys + 31) / 32
+  let j0 = if slide == 1 && pos - window + 1 > 0 { pos - window + 1 } else { 0 }
+  let kt = pos + nb - j0
+  let kt64 = ((kt + 63) / 64) * 64
+  mg.xg_begin()
+  run(ks[0], [qb, rb, kb, relb, sc1], nb * nh * kch, [u(d), u(d), u(keys), u(pos), u(s), u(dr), u(extent), u(nh), u(ring), u(slide), u(window), u(nh), u(0), u(0)])
+  run(ks[1], [sc1, pb], nb * nh, [u(s), u(0), u(pos), u(slide), u(window), u(pw), u(nh)])
+  run(ks[2], [sc1, vb, pb, o1], n, [u(d), u(d), u(pos), u(s), u(nh), u(nh), u(ring), u(slide), u(window), u(pw), u(nh), u(0), u(0)])
+  run_plain(ks[3], [qb, qm], nh * 64 * d, [u(d), u(nh), u(0), u(nb)])
+  let _q = kadd(ks[4], [qm, kb, sc2], (kt64 / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(nh)])
+  run(ks[5], [sc2, rb, relb, pb], nh * 64, [u(s2), u(0), u(pos), u(slide), u(window), u(pw), u(nh), u(nb), u(j0), u(kt64), u(d), u(dr), u(extent), u(0)])
+  let _v = kadd(ks[6], [sc2, vb, vm], (d / 64) * 128, nh * 2, 128, [u(d), u(d), u(s2), u(j0), u(ring), u(nh), u(kt), u(kt64), u(nh)])
+  run_plain(ks[7], [vm, pb, o2], n, [u(d), u(nh), u(0), u(pw), u(nh)])
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(inkt_floats(o2, n), want), nz)
+}
+
+test "a part's attention by matmul2d gives the outputs of the kernels a key and an output, with all keys and with a sliding window in a ring" {
+  let (off, nz) = inkt_att_mm(0)
+  expect(nz > 2000) == true
+  expect(off < 0.00001) == true
+  let (off2, nz2) = inkt_att_mm(1)
+  expect(nz2 > 2000) == true
+  expect(off2 < 0.00001) == true
+}

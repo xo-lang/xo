@@ -394,6 +394,143 @@ kernel void ikattvg(device const float *sc [[buffer(0)]], device const float *vc
   for (uint i = 0; i < np; i++) out[(p[12] + b0 + i) * NH * D + hd] = a[i] / (1.0f + exp(-gate[(b0 + i) * p[9] + p[5] + hd]));
 }
 
+// Attention of a batch by matmul2d (task #1020, stage 6), exact precision. A part of the batch is sn <= 64
+// positions from position p0; J0 is the first key of its first position and KT the keys J0 .. p0 + sn - 1. The
+// part's score buffer: row h * 64 + b (a head's 64 positions are two tiles of 32 on one kv head), S2 columns a
+// row (max_pos + 64), column j - J0: every position of the part shares the column of a key, so the products
+// are tiles of rows by keys, and the entries outside a position's own keys are set to 0 after the softmax.
+
+// qm[(h * 64 + b) * D + d] = qc[((sb0 + b) * NH + h) * D + d], 0 past the part. A thread a value.
+// p: D, heads, sb0, sn
+kernel void ikattqg(device const float *qc [[buffer(0)]], device float *qm [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint D = p[0], row = t / D, d = t % D, h = row / 64u, b = row % 64u;
+  qm[t] = b < p[3] ? qc[(ulong(p[2] + b) * p[1] + h) * D + d] : 0.0f;
+}
+
+// sc[row][j - J0] = q[row] . k[j][h / per]: a threadgroup a tile of 32 rows by 64 keys; for each 64 of the D
+// values its 128 threads copy the tile's keys from the cache (slot j % ring, the kv head's block of a kvw-wide
+// row) and add their products into the cooperative tensor. Keys past the part's last count as zero.
+// p: D, kv width, S2, J0, ring, heads a kv head, KT, heads
+kernel void ikattqm(device float *q [[buffer(0)]], device const float *kc [[buffer(1)]],
+                    device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint D = p[0], h = tg.y / 2u, g = h / p[5], rows = p[7] * 64u;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(q, dextents<int32_t, 2>(D, rows));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(sc, dextents<int32_t, 2>(p[2], rows));
+  constexpr auto desc = matmul2d_descriptor(32, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(tg.x * 64, tg.y * 32);
+  auto a0 = A.slice(0, tg.y * 32);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < D; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint w8 = 0; w8 < 8; w8++) {
+      uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = tg.x * 64 + r;
+      threadgroup float *o = wt + r * 64 + wc * 4;
+      if (jj < p[6]) {
+        const device float *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
+        o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+      } else {
+        o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, tg.y * 32);
+    op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
+// A row's products to probabilities in place: each of the position's keys gets its product / sqrt(D) plus,
+// nearer than the extent, r . rel[:, distance]; the softmax with the sink's logit as one more entry (ikattsm);
+// every other column up to KT64 is set to 0, so the values' product can take whole chunks. A SIMD group a row.
+// p: S2, sinkoff (the part's first position's), p0, sliding, window, proj stride, heads, sn, J0, KT64, D, d_rel,
+// extent, sb0
+kernel void ikattsm2(device float *sc [[buffer(0)]], device const float *r [[buffer(1)]],
+                     device const ushort *rel [[buffer(2)]], device const float *sink [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint h = t.y / 64u, b = t.y % 64u;
+  if (b >= p[7]) return;
+  uint pos = p[2] + b, first = ikfirst(pos, p[3], p[4]), lo = first - p[8], hi = pos - p[8];
+  device float *row = sc + ulong(t.y) * p[0];
+  const device float *rr = r + (ulong(p[13] + b) * p[6] + h) * p[11];
+  float sk = sink[b * p[5] + p[1] + h];
+  float sd = rsqrt(float(p[10]));
+  float top = sk;
+  for (uint c = lo + t.x; c <= hi; c += 32) {
+    float a = row[c] * sd;
+    uint dist = hi - c;
+    if (dist < p[12]) {
+      for (uint d = 0; d < p[11]; d++) a += rr[d] * ikbf(rel[d * p[12] + dist]);
+    }
+    row[c] = a;
+    top = max(top, a);
+  }
+  top = simd_max(top);
+  float sum = t.x == 0 ? exp(sk - top) : 0.0f;
+  for (uint c = lo + t.x; c <= hi; c += 32) {
+    float e = exp(row[c] - top);
+    row[c] = e;
+    sum += e;
+  }
+  sum = simd_sum(sum);
+  for (uint c = lo + t.x; c <= hi; c += 32) row[c] /= sum;
+  for (uint c = t.x; c < lo; c += 32) row[c] = 0;
+  for (uint c = hi + 1 + ((t.x + 32u - ((hi + 1) % 32u)) % 32u); c < p[9]; c += 32) row[c] = 0;
+}
+
+// vm[row][d] = sum over the keys of sc[row][j - J0] * v[j][h / per][d]: a threadgroup a tile of 32 rows by 64
+// of the D outputs; for each 64 keys its threads copy the keys' 64 values and add the products.
+// p: D, kv width, S2, J0, ring, heads a kv head, KT, KT64, heads
+kernel void ikattvm(device float *sc [[buffer(0)]], device const float *vc [[buffer(1)]],
+                    device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint D = p[0], h = tg.y / 2u, g = h / p[5], rows = p[8] * 64u;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(sc, dextents<int32_t, 2>(p[2], rows));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(vm, dextents<int32_t, 2>(D, rows));
+  constexpr auto desc = matmul2d_descriptor(32, 64, 64, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(tg.x * 64, tg.y * 32);
+  auto a0 = A.slice(0, tg.y * 32);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < p[7]; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint w8 = 0; w8 < 8; w8++) {
+      uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = kk + r;
+      threadgroup float *o = wt + r * 64 + wc * 4;
+      if (jj < p[6]) {
+        const device float *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
+        o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+      } else {
+        o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, tg.y * 32);
+    op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
+// out[(sb0 + b) * heads * D + h * D + d] = vm[(h * 64 + b) * D + d] * sigmoid(gate). A thread a value.
+// p: D, heads, sb0, proj stride, gateoff
+kernel void ikattgo(device const float *vm [[buffer(0)]], device const float *gate [[buffer(1)]],
+                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint D = p[0], QW = p[1] * D, b = t / QW, hd = t % QW, h = hd / D, d = hd % D;
+  float a = vm[(ulong(h) * 64u + b) * D + d];
+  out[ulong(p[2] + b) * QW + hd] = a / (1.0f + exp(-gate[ulong(p[2] + b) * p[3] + p[4] + hd]));
+}
+
 // The batched read's dense products by MetalPerformancePrimitives' matmul2d (task #1020; as qwen.metal's QW_MM):
 // c [n positions, rows] (from element p[3]) = a [n, K] (from p[4]) times the rows of w [rows, K] (from p[5]),
 // float32 throughout; tiles of 32 positions by 64 rows, 128 threads. ikmmx is exact; ikmmr is matmul2d's relaxed

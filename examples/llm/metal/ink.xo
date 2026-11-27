@@ -196,6 +196,16 @@ struct Ink {
   k_xqf: Int
   k_xqa: Int
   k_ctln: Int
+  // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
+  // and the values' products before the gate (vm)
+  k_attqg: Int
+  k_attqm: Int
+  k_attsm2: Int
+  k_attvm: Int
+  k_attgo: Int
+  qm: Int
+  vm: Int
+  amm: Int
   k_mmn: Int
   xn2: Int
   k_xact: Int
@@ -408,7 +418,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     hid: ink_alloc(INK_BX * (rank))?, ct: ink_alloc(INK_BX * (h))?, ins: ink_alloc(INK_BX * (3 * h))?, proj: ink_alloc(INK_BX * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
     kd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?,
     kcv: ink_alloc(INK_BX * (kvw))?, vcv: ink_alloc(INK_BX * (kvw))?, qc: ink_alloc(INK_BX * (qw))?, rc: ink_alloc(INK_BX * (heads * d_rel))?,
-    att: ink_alloc(INK_B * (heads * max_pos))?, ho: ink_alloc(INK_BX * (qw))?, ao: ink_alloc(INK_BX * (h))?, mid: ink_alloc(INK_BX * (h))?, fx0: ink_alloc(INK_BX * (h))?,
+    att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(INK_BX * (qw))?, ao: ink_alloc(INK_BX * (h))?, mid: ink_alloc(INK_BX * (h))?, fx0: ink_alloc(INK_BX * (h))?,
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
@@ -429,6 +439,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     xmm: 1,
     xslots: xslots,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
+    k_attqg: mk_kernel(src, "ikattqg")?, k_attqm: mk_kernel(src, "ikattqm")?, k_attsm2: mk_kernel(src, "ikattsm2")?,
+    k_attvm: mk_kernel(src, "ikattvm")?, k_attgo: mk_kernel(src, "ikattgo")?,
+    qm: ink_alloc(heads * INK_B * hd)?, vm: ink_alloc(heads * INK_B * hd)?, amm: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(INK_BX * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
     xsl: ink_alloc(INK_BX * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?,
@@ -677,6 +690,22 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     var sb0 = 0
     while sb0 < nb {
       let sn = if sb0 + INK_B < nb { INK_B } else { nb - sb0 }
+      if m.amm > 0 && sn >= INK_MM && INK_B == 64 {
+        // (the part's scores and values as products in tiles: rows a (head, position), columns the keys from
+        // the part's first position's first key)
+        let p0 = pos + sb0
+        let j0 = if ly.sliding && p0 - m.window + 1 > 0 { p0 - m.window + 1 } else { 0 }
+        let kt = p0 + sn - j0
+        let kt64 = ((kt + 63) / 64) * 64
+        let s2 = m.max_pos + 64
+        run_plain(m.k_attqg, [m.qc, m.qm], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
+        let _q = kadd(m.k_attqm, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
+        run(m.k_attsm2, [m.att, m.rc, ly.rel, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
+        let _v = kadd(m.k_attvm, [m.att, vs.vc, m.vm], (hd / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
+        run_plain(m.k_attgo, [m.vm, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr)])
+        sb0 = sb0 + sn
+        continue
+      }
       // (the grid's keys are the part's last position's: the most of the part)
       let slast = pos + sb0 + sn - 1
       let first = if ly.sliding && slast - m.window + 1 > 0 { slast - m.window + 1 } else { 0 }
@@ -1195,6 +1224,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_XMM: a batch's experts by matmul2d, exact precision, 1 by default; 0 the kernels by expert; task
   // #1020)
   m.xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? 1
+  // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
+  // output; task #1020 stage 6)
+  m.amm = Int.parse(os.env.get("XO_INK_AMM") ?? "") ?? 1
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()

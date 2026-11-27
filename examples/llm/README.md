@@ -298,6 +298,22 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   `ink_mm_room` sizes the three buffers, `step_many` checks every product of a batch against it, and
   ink_test.xo shows the old size failing. In profile at 512: the experts 2.3 s, attention's values 1.6 s and
   scores 1.5 s, the dense products 0.7 s.
+- Stage 6 (task #1020, the default): a batch's attention through `matmul2d` too, exact precision. Attention
+  runs 64 positions of the batch at a time (a part); the part's score buffer has a row a (head, position), a
+  head's 64 positions being two tiles of 32 on one key/value head, and a column a key counted from the part's
+  first position's first key, so every position of the part shares a key's column and the scores are tiles of
+  32 rows by 64 keys (`ikattqg` puts the queries in that order; `ikattqm` copies a tile's 64 keys from the
+  cache into the threadgroup, the ring's slot and the head's block of a row, and adds the products). `ikattsm2`
+  adds the relative term and the scale, takes the softmax with the sink, and sets the columns outside a
+  position's own keys to 0; `ikattvm` multiplies the probabilities with the values in chunks of 64 keys, and
+  `ikattgo` applies the gate. `XO_INK_AMM=0` gives the kernels a key and an output back. Read time at 5,113
+  tokens 7.3 s to 5.2 s and at 16,468 tokens 33.8 s to 18.3 s (an alternating pair against stage 5, two rows
+  each, six of the eight without a void mark: bench/results/inkling-gap-2026-11-26.md), generation and the
+  footprint unchanged (19,664 MB against 19,650). The tokens after either
+  prompt are the same, the last prompt position's stream after each layer step equals stage 5's at the printed
+  precision at both lengths, and three steps' logits at 5,113 tokens equal stage 5's to 6 decimals: the exact
+  product sums in the old kernels' order. In profile at 5,113 tokens (5.2 s): the experts 2.35 s, the dense
+  products 0.72 s, attention 1.0 s (`ikattsm2` 0.56, `ikattvm` 0.29, `ikattqm` 0.17).
 - `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
   process's GPU buffers outside the timed parts.
