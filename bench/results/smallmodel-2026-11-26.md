@@ -201,6 +201,57 @@ Generation no longer falls away with the context: 46.5 at 2,782 tokens (llama.cp
 41.8 at 16,468 (33.1 before; llama.cpp 43.3), 39.5 at 32,908 (24.8; mlx-lm 42.6), 36.1 at 65,788 (15.8; mlx-lm
 40.7), 30.2 at 131,548 (8.9; mlx-lm 35.5). The read is 3% to 6% faster than 2c24372091's.
 
+### The 02:39 window: the Xo engine with the fused kernels as the default, the competitors on the same shapes (2026-11-27, 02:39:09 to 03:03:44)
+
+A reserved window (the lead's schedules paused, no other agent's runs). The Xo engine is the build of main
+b448ccc122 (task #1030: `XO_INK_FUSE` 7 by default, fewer dispatches a token with every sum in its old order),
+float32, default settings; beside it at 5,113 and 16,468 tokens the same binary with `XO_INK_FUSE=0`,
+alternating. llama.cpp (Q4_K_M) and mlx-lm (pull request 2086, 4-bit) ran on the same prompts in the same
+window, one row each. 300 tokens generated (the competitors stop at 82 on the 2,782-token task); every row a
+fresh process through bench/qwen-lowbit/guard.sh, one model at a time. A row is void when other processes went
+over 200% of a CPU at a sample.
+
+| engine | context, tokens | prompt read | generation, tokens a second | memory |
+|---|---|---|---|---|
+| Xo b448ccc122, two rows | 27 (short) | | 57.5 / 57.6 (void: others at 279%) | footprint 17,520 MB |
+| llama.cpp | 27 | | 46.2 | rss 16.3 GiB |
+| mlx-lm | 27 | | 42.1 | peak 17.4 GB |
+| Xo b448ccc122, three rounds | 2,782 | 2,655 / 2,653 / 2,656 ms: 1,047 to 1,049 tokens a second | 51.8 / 51.7 / 51.8 | 17,518 MB |
+| llama.cpp | 2,782 | 1,061 tokens a second | 45.5 | rss 16.8 GiB |
+| mlx-lm | 2,782 | 2,783 | 44.8 | peak 20.4 GB |
+| Xo b448ccc122 | 5,113 | 4,880 / 4,881 ms | 49.7 / 49.5 | 19,664 MB |
+| Xo b448ccc122, `XO_INK_FUSE=0` | 5,113 | 4,876 / 4,881 ms | 45.0 / 45.0 | 19,664 MB |
+| Xo b448ccc122 | 16,468 | 17,291 (void: 221%) / 17,291 ms: 952 | 45.8 (void) / 45.8 | 19,664 MB |
+| Xo b448ccc122, `XO_INK_FUSE=0` | 16,468 | 17,271 (void: 251%) / 17,286 ms | 41.8 (void) / 41.7 | 19,665 MB |
+| llama.cpp | 16,468 | 891 | 43.6 | rss 18.2 GiB |
+| mlx-lm | 16,468 | 3,233 | 43.6 | peak 21.0 GB |
+| Xo b448ccc122 | 32,908 | 39,222 / 39,240 (void: 308%) ms: 839 | 43.2 / 43.2 (void) | 19,669 MB |
+| llama.cpp | 32,908 | 710 | 42.1 | rss 19.0 GiB |
+| mlx-lm | 32,908 | 2,909 | 42.6 | peak 21.5 GB |
+| Xo b448ccc122 | 65,788 | 93,959 / 93,926 (void: 271%) ms: 700 | 39.2 / 39.2 (void) | 21,994 MB |
+| llama.cpp | 65,788 | 498 | 38.7 | rss 22.1 GiB |
+| mlx-lm: void (others at 249% at a sample; 6% and 1% around the request) | 65,788 | 2,312 | 40.8 | peak 22.6 GB |
+
+The Xo engine's generation is ahead of both competitors at every length through 32,908 tokens (57.5 against
+46.2 on the short prompt, 51.8 against 45.5 at 2,782, 45.8 against 43.6 at 16,468, 43.2 against 42.6 at 32,908)
+and 4% behind mlx-lm at 65,788 (39.2 against 40.8; ahead of llama.cpp's 38.7). The fused kernels are 10% of
+it: 49.6 against 45.0 at 5,113 tokens and 45.8 against 41.7 at 16,468 in the pair. The read is unchanged and
+3.3 to 3.5 times behind mlx-lm from 16,468 tokens up (2.7 at 2,782 against this window's mlx-lm row, which
+is slower than the 3,359 of 21:30). The void Xo rows agree with their twins within 0.3%; the busiest other processes were Spotlight's
+(corespotlightd) each time and once mediaanalysisd. 131,548 tokens was left out (eleven minutes a row, void
+six times so far).
+
+Measurement rows in the same window, a branch that is not on main (xo-ai-h1 at 1b1615c85f, the switches of
+[inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md) on b448ccc122; float32 stays the default):
+
+| setting | context, tokens | prompt read | generation, tokens a second |
+|---|---|---|---|
+| `XO_INK_XH=31` (a batch's products with half operands) | 16,468 | 11,638 / 11,642 ms: 1,415 tokens a second | 45.8 / 45.8 |
+| `XO_INK_KVH=2` (half caches, half tiles) | 65,788 | 92,473 / 92,483 ms | 42.0 / 42.0 |
+
+With half caches the engine would pass mlx-lm at 65,788 tokens (42.0 against 40.8); with half operands the
+read would be 2.3 times behind at 16,468 where float32 is 3.4.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
