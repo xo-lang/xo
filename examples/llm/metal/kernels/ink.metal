@@ -1716,6 +1716,21 @@ kernel void ikctlos(device const float *x [[buffer(0)]], device const float *msg
   }
 }
 
+// The gate's result from its gain and forget sums made by matmul2d (task #1030, XO_INK_FUSE bit 64, batches):
+// gs[b * 2H + i] is position b's gain for value i and gs[b * 2H + H + i] its forget (ikmmn: the hidden numbers
+// [positions, R] times the gate's block of gf, [R, 2H] as it lies). out = x - tanh(forget) * x + tanh(gain) *
+// msg, ikctlo's rule; the sums are matmul2d's, ANOTHER ORDER than ikctlo's row by row one, so other last bits.
+// A thread a (position, value). p: H, xoff, moff, xstride, mstride
+kernel void ikctlom(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device float *out [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint H = p[0], bi = t / H, i = t % H;
+  float gain = gs[ulong(bi) * 2 * H + i];
+  float forget = gs[ulong(bi) * 2 * H + H + i];
+  float v = x[p[1] + bi * p[3] + i];
+  out[ulong(bi) * H + i] = v - tanh(forget) * v + tanh(gain) * msg[p[2] + bi * p[4] + i];
+}
+
 // ikrms for the gates side by side: row v of x normalised to out at ooff + y * n + position * ostride, times the
 // bf16 weights w, w1 or w2 for gate y (bit y of `weights` says whether it has any). A threadgroup of IKW a row.
 // p: n, eps, ooff, ostride, weights, G

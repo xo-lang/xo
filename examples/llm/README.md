@@ -379,6 +379,10 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   convolution moves its own state on (`ikconvs` for `ikconv` then `ikconvst`: the thread of a channel reads
   the state, writes the result and then the state; 12 dispatches a layer step as 6), the same bits: with 15
   against 7, 58.545 to 60.476 tokens a second short and 46.004 to 46.764 at 16,468 (xo-ai's first looks).
+  Bit 64 (off): a batch's gate values by one more `matmul2d` product (`ikmmn` on the hidden numbers and the
+  gate's gain/forget block, then `ikctlom`) where `ikctlo` made 128 loads a thread: the 16,468 token read went
+  from 17,234 to 16,888 ms and the 5,113 one from 4,864 to 4,765 (xo-ai's first looks); `matmul2d` orders the
+  sums its own way, so it is classed with bits 16 and 32 although the stream did not differ in a bit there.
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

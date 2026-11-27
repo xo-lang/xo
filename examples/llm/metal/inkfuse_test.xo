@@ -535,3 +535,80 @@ test "ikconvs is ikconv then ikconvst for one position, output and state bit for
   expect(d3) == 0
   expect(top3 > 0.001) == true
 }
+
+// A batch's gate values by ikctlo, and by ikmmn (the hidden numbers times the gate's gain/forget block) with
+// ikctlom: nb positions (a multiple of 32) of width h (a multiple of 32), rank 64, gate c of 4. (largest
+// difference as a share, values, the largest value)
+fn inkt_ctlom_pair(h: Int, nb: Int, c: Int) -> (Float, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikctlo", "ikmmn", "ikctlom"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0.0)
+    }
+  }
+  let rank = 64
+  let xoff = 3
+  let xs = h + 7
+  let ms = 4 * h
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+  }
+  var msg: List[Float] = []
+  for i in 0..(nb * ms) {
+    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+  }
+  var hid: List[Float] = []
+  for i in 0..(nb * rank) {
+    hid.push(Float((i * 17) % 29 - 14) / 8.0)
+  }
+  var gf: List[Float] = []
+  for i in 0..(4 * rank * 2 * h) {
+    gf.push(Float((i * 7) % 37 - 18) / 512.0 + Float(i % 11) / 4096.0)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let mb = mg.xg_alloc(msg.len() * 4)
+  mg.xg_write_at(mb, 0, q35t_f32s(msg))
+  let hb = mg.xg_alloc(hid.len() * 4)
+  mg.xg_write_at(hb, 0, q35t_f32s(hid))
+  let gb = mg.xg_alloc(gf.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gf))
+  let gs = mg.xg_alloc(nb * 2 * h * 4)
+  let out1 = mg.xg_alloc(nb * h * 4)
+  let out2 = mg.xg_alloc(nb * h * 4)
+  mg.xg_begin()
+  run_plain(ks[0], [xb, mb, hb, gb, out1], nb * h, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h)])
+  let _p = kadd(ks[1], [hb, gb, gs], ((2 * h) / 64) * 128, nb / 32, 128, [u(nb), u(2 * h), u(rank), u(0), u(0), u(c * rank * 2 * h)])
+  run_plain(ks[2], [xb, mb, gs, out2], nb * h, [u(h), u(xoff), u(c * h), u(xs), u(ms)])
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0.0)
+  }
+  let a = inkt_floats(out1, nb * h)
+  let b = inkt_floats(out2, nb * h)
+  var top = 0.0
+  for v in a {
+    let m = if v < 0.0 { 0.0 - v } else { v }
+    if m > top {
+      top = m
+    }
+  }
+  let off = inkt_off(b, a)
+  for buf in [xb, mb, hb, gb, gs, out1, out2] {
+    mg.xg_free(buf)
+  }
+  (off, nb * h, top)
+}
+
+test "a batch's gate values by matmul2d (ikmmn then ikctlom) are ikctlo's to 1 part in 100,000: 64 positions of width 128, gate 1; 96 positions of width 2304, gate 3 (another order of the sums, so bits are not judged)" {
+  let (off, n, top) = inkt_ctlom_pair(128, 64, 1)
+  expect(n) == 64 * 128
+  expect(top > 0.001) == true
+  expect(off < 0.00001) == true
+  let (off2, n2, top2) = inkt_ctlom_pair(2304, 96, 3)
+  expect(n2) == 96 * 2304
+  expect(top2 > 0.001) == true
+  expect(off2 < 0.00001) == true
+}

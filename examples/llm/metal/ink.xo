@@ -196,6 +196,9 @@ struct Ink {
   k_ctlos: Int
   // 8 a convolution and its state's update as one dispatch for one position (ikconvs, for ikconv then ikconvst)
   k_convs: Int
+  // 64 a batch's gate values by matmul2d (ikmmn then ikctlom, for ikctlo): ANOTHER ORDER of its sums, as the
+  // batch's other products already have; off by default
+  k_ctlom: Int
   k_rmsmixq: Int
   k_qkvg: Int
   fuse: Int
@@ -460,7 +463,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -585,6 +588,16 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
     let _p = kadd(m.k_mmn, [m.xn2, ly.down, m.hid], 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(c * 2 * h * m.rank)])
   } else {
     let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
+  }
+  if m.fuse & 64 != 0 && m.mm > 0 && nb >= INK_MM && m.rank == 64 && INK_B % 32 == 0 && h % 32 == 0 {
+    // (XO_INK_FUSE bit 64, the batches whose hidden numbers ikmmn made above: the gain and forget sums are one
+    // more product, the hidden numbers [positions, 64] times the gate's block of gf [64, 2h], into m.xn2, which
+    // is free again; ikctlom applies the rule. matmul2d's order of the sums, not ikctlo's)
+    let n32 = ((nb + 31) / 32) * 32
+    let _g = kadd(m.k_mmn, [m.hid, ly.gf, m.xn2], ((2 * h) / 64) * 128, n32 / 32, 128, [u(n32), u(2 * h), u(m.rank), u(0), u(0), u(c * m.rank * 2 * h)])
+    run_plain(m.k_ctlom, [x, m.msg, m.xn2, m.ct], nb * h, [u(h), u(xoff), u(c * h), u(xs), u(4 * h)])
+    m.rms(nb, m.ct, 0, h, w, out, ooff, os)
+    return
   }
   let sp = m.split()
   if sp > 0 {
@@ -1459,7 +1472,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
-  // convolution with its state's update (ikconvs), one position only, the same values;
+  // convolution with its state's update (ikconvs), one position only, the same values; 64 a batch's gate values
+  // by matmul2d (ikctlom), another order of their sums, a measurement switch like 16 and 32;
   // task #1030)
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
