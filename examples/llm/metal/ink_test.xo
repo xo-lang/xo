@@ -1491,9 +1491,11 @@ test "the experts' users lists have the room the kernels' IKU strides them by, w
   }
 }
 
-test "half caches switch off only the fused key writer (XO_INK_FUSE bit 4), whatever the default" {
+test "half caches switch off only the fused key writer (XO_INK_FUSE bit 4) and the caches as operands (bit 131072), whatever the default" {
   expect(INK_FUSE & 4) == 4
-  expect(ink_kvh_fuse(INK_FUSE)) == INK_FUSE - 4
+  // (bit 131072 too, task #1037: ikattqm1d and ikattvm1d read float32 caches)
+  expect(ink_kvh_fuse(INK_FUSE)) == INK_FUSE - 4 - 131072
+  expect(ink_kvh_fuse(131072 + 8192 + 4 + 1)) == 8193
   expect(ink_kvh_fuse(911)) == 907
   expect(ink_kvh_fuse(7)) == 3
   expect(ink_kvh_fuse(3)) == 3

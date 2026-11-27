@@ -379,7 +379,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
-- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 98191 by default since 2026-11-27, 0 the
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 229263 by default since 2026-11-27, 0 the
   kernels one by one, also for the chat server's engine): a token's nine kernels
   that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
   three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
@@ -426,6 +426,11 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   63.830 / 66.398 tokens a second short, 55.153 / 58.201 / 60.109 at 2,782, 51.482 / 53.951 / 55.743 at
   16,468. Dropped: the experts with a thread a block of 16 codes (5.7 ms a token slower, and other bits on the
   model though its unit test passed: gotchas/metal-add-written-another-way.md).
+  Bit 131072 (task #1037, the same bits, in the default): one position's attention products (`ikattqm1d`,
+  `ikattvm1d`) take the key and the value cache as matmul2d's second operand directly for every tile of 64 keys
+  that lies whole in the cache; only a tile that wraps the ring or holds the tail is still copied through
+  threadgroup memory. Generation, xo-ai's first looks, 98191 / 229263: 66.443 / 66.532 tokens a second short,
+  59.927 / 61.952 at 2,782, 56.027 / 57.625 at 16,468. Not with half precision caches (`XO_INK_KVH`).
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

@@ -1219,6 +1219,96 @@ kernel void ikattvm1(device float *sc [[buffer(0)]], device const float *vc [[bu
   ct.store(mC);
 }
 
+// ikattqm1 with the key cache as the product's second operand where a tile's 64 keys lie whole in the cache
+// (task #1037, XO_INK_FUSE bit 131072): no copy through threadgroup memory and no barriers for those tiles; a
+// tile that wraps the ring or holds the tail is copied as before. p as ikattqm1's.
+kernel void ikattqm1d(device float *q [[buffer(0)]], device float *kc [[buffer(1)]],
+                     device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint D = p[0], g = tg.y, rows = p[7] * 8u;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(q, dextents<int32_t, 2>(D, rows));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> KD(kc, dextents<int32_t, 2>(p[1], p[4]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(sc, dextents<int32_t, 2>(p[2], rows));
+  constexpr auto desc = matmul2d_descriptor(8, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(tg.x * 64, tg.y * 8);
+  auto a0 = A.slice(0, tg.y * 8);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  uint j0 = tg.x * 64, r0 = (p[3] + j0) % p[4];
+  bool whole = j0 + 64u <= p[6] && r0 + 64u <= p[4];
+  for (uint kk = 0; kk < D; kk += 64) {
+    auto mA = A.slice(kk, tg.y * 8);
+    if (whole) {
+      auto mB = KD.slice(g * D + kk, r0);
+      op.run(mA, mB, ct);
+    } else {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      for (uint w8 = 0; w8 < 8; w8++) {
+        uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = j0 + r;
+        threadgroup float *o = wt + r * 64 + wc * 4;
+        if (jj < p[6]) {
+          const device float *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
+          o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+        } else {
+          o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+        }
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      op.run(mA, B, ct);
+    }
+  }
+  ct.store(mC);
+}
+
+// ikattvm1 with the value cache as the product's second operand for the steps whose 64 keys lie whole in the
+// cache (task #1037, XO_INK_FUSE bit 131072); a step that wraps the ring or holds the tail is copied as before.
+// p as ikattvm1's.
+kernel void ikattvm1d(device float *sc [[buffer(0)]], device float *vc [[buffer(1)]],
+                     device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint D = p[0], KH = p[8], g = tg.y % KH, c = tg.y / KH, rows = KH * 8u;
+  uint k0 = c * p[5], k1 = min(k0 + p[5], p[7]);
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(sc, dextents<int32_t, 2>(p[2], rows));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> VD(vc, dextents<int32_t, 2>(p[1], p[4]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(vm + ulong(c) * rows * D, dextents<int32_t, 2>(D, rows));
+  constexpr auto desc = matmul2d_descriptor(8, 64, 64, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(tg.x * 64, g * 8);
+  auto a0 = A.slice(0, g * 8);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = k0; kk < k1; kk += 64) {
+    auto mA = A.slice(kk, g * 8);
+    uint r0 = (p[3] + kk) % p[4];
+    if (kk + 64u <= p[6] && r0 + 64u <= p[4]) {
+      auto mB = VD.slice(g * D + tg.x * 64, r0);
+      op.run(mA, mB, ct);
+    } else {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      for (uint w8 = 0; w8 < 8; w8++) {
+        uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = kk + r;
+        threadgroup float *o = wt + r * 64 + wc * 4;
+        if (jj < p[6]) {
+          const device float *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
+          o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+        } else {
+          o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+        }
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      op.run(mA, B, ct);
+    }
+  }
+  ct.store(mC);
+}
+
 // out[h * D + d] = sigmoid(gate) * the ranges' sum, in order. A thread a (head, d). p: D, heads a kv head,
 // kv heads, ranges, gateoff
 kernel void ikattvr2(device const float *part [[buffer(0)]], device const float *gate [[buffer(1)]],
