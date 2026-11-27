@@ -351,31 +351,12 @@ fn kick_resumer(srv: Int) {
 /// owns it, closed, and handed to the ready list to resume and end.
 /// Returns the earliest deadline left (0 none).
 fn sweep_idle(srv: Int) -> Int {
-  let now = sysio.mono_ns()
-  var next = 0
-  var expired: List[Int] = []
-  hconn.rlock(srv)
-  var pc = ld(srv, hconn.SR_PARKLIST)
-  while pc != 0 {
-    let dl = ld(pc, PC_DL)
-    if dl != 0 {
-      if dl <= now {
-        expired.push(pc)
-      } else if next == 0 || dl < next {
-        next = dl
-      }
-    }
-    pc = ld(pc, PC_PLINK)
-  }
-  hconn.runlock(srv)
+  let (expired, next) = claim_parked(srv, false, sysio.mono_ns())
   for pc in expired {
-    // the poller may have fired it meanwhile: then it is not ours
-    if poll.pd_unpark(ld(pc, PC_PD), pc) {
-      if ld(pc, PC_KEEP) == 0 {
-        poll.pd_close(ld(pc, PC_PD))
-      }
-      cont_fire(pc)
+    if ld(pc, PC_KEEP) == 0 {
+      poll.pd_close(ld(pc, PC_PD))
     }
+    cont_fire(pc)
   }
   next
 }
@@ -435,27 +416,58 @@ pub fn resume_next(s: rthttp.Srv) -> (fn() -> ())? {
   None
 }
 
+/// Takes parked records back from their descriptors, for the resumer to
+/// close: every one when `all` (the drain, which also marks the server so
+/// that nothing parks from here on: hc_park reads SR_NORESUME under the
+/// same lock), else those whose idle deadline is at or before `now`.
+/// Returns the records taken, which are the caller's alone now, and the
+/// earliest deadline left (0 none).
+///
+/// Each pd_unpark runs under SR_RLOCK (task #1046). A record in the parked
+/// list is freed only after its parked_del, which needs this lock, so
+/// under it the record and its descriptor are alive; and a record taken
+/// here cannot be fired by the poller or taken back by hc_park, so it
+/// stays the caller's after the unlock. The list used to be copied under
+/// the lock and walked after the unlock: the poller could fire a listed
+/// record in between, cont_fire (after a drain) or hc_park freed it, and
+/// the walk read the freed record's descriptor (the golden
+/// tls_coalesced_finish under XO_FREE_CHECK=1 on linux/arm64: SIGBUS at
+/// 0xdeadbeefdeadbeef in pd_unpark, 1 run in 3). The descriptor's lock is
+/// never held while SR_RLOCK is taken (pd_ready and pd_close unlock before
+/// they call cont_fire), so this order cannot deadlock.
+fn claim_parked(srv: Int, all: Bool, now: Int) -> (List[Int], Int) {
+  var mine: List[Int] = []
+  var next = 0
+  hconn.rlock(srv)
+  if all {
+    st(srv, hconn.SR_NORESUME, 1)
+  }
+  var pc = ld(srv, hconn.SR_PARKLIST)
+  while pc != 0 {
+    let dl = ld(pc, PC_DL)
+    if all || (dl != 0 && dl <= now) {
+      // the poller may have fired it meanwhile: then it is not ours
+      if poll.pd_unpark(ld(pc, PC_PD), pc) {
+        mine.push(pc)
+      }
+    } else if dl != 0 && (next == 0 || dl < next) {
+      next = dl
+    }
+    pc = ld(pc, PC_PLINK)
+  }
+  hconn.runlock(srv)
+  (mine, next)
+}
+
 /// The resumer ends (its scope canceled it) with connections still parked
 /// or fired and not yet resumed: each parked one is taken back and closed,
 /// and every fired record is freed with its resume function (which
 /// releases the connection), so no continuation record outlives the server
 /// (the arm64 goldens' "1 allocations still live at exit", 2026-10-31).
 fn drain(a: Int) {
-  var parked: List[Int] = []
-  hconn.rlock(a)
-  // no park from here on (hc_park reads this under the same lock)
-  st(a, hconn.SR_NORESUME, 1)
-  var pc = ld(a, hconn.SR_PARKLIST)
-  while pc != 0 {
-    parked.push(pc)
-    pc = ld(pc, PC_PLINK)
-  }
-  hconn.runlock(a)
-  for pc in parked {
-    if poll.pd_unpark(ld(pc, PC_PD), pc) {
-      poll.pd_close(ld(pc, PC_PD))
-      cont_fire(pc)
-    }
+  for pc in claim_parked(a, true, 0).0 {
+    poll.pd_close(ld(pc, PC_PD))
+    cont_fire(pc)
   }
   hconn.rlock(a)
   var r = ld(a, hconn.SR_READY)

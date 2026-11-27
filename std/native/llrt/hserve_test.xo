@@ -4,7 +4,9 @@
 
 use native/llrt/hconn
 use native/llrt/heapblk
+use native/llrt/layout
 use native/llrt/obj
+use native/llrt/poll
 use native/llrt/raw
 use native/llrt/rc
 use native/rt
@@ -162,3 +164,86 @@ test "no connection parks once the resumer has drained, or the server stops (tas
   heapblk.release(a)
 }
 
+
+/// A poll descriptor's record with nothing behind it (no file descriptor):
+/// what pd_park and pd_unpark read and write.
+fn bare_pd() -> Int {
+  let pd = rt.heap_large(layout.D_SIZE)
+  rt.mem_set(pd, 0, layout.D_SIZE)
+  pd
+}
+
+/// A continuation record of server a on descriptor pd with idle deadline
+/// dl, in the parked list.
+fn parked_rec(a: Int, pd: Int, dl: Int) -> Int {
+  let pc = obj.alloc_obj(PC_SIZE)
+  st(pc, PC_SRV, a)
+  st(pc, PC_ID, put_resume())
+  st(pc, PC_NEXT, 0)
+  st(pc, PC_PD, pd)
+  st(pc, PC_DL, dl)
+  st(pc, PC_KEEP, 0)
+  hconn.rlock(a)
+  parked_add(a, pc)
+  hconn.runlock(a)
+  pc
+}
+
+test "the resumer takes parked records back under the server's lock and touches no record the poller holds (task #1046)" {
+  // the drain copied the parked list under the lock and read each record's
+  // descriptor after the unlock; a record the poller had taken was freed
+  // by cont_fire in between (use after free: the golden
+  // tls_coalesced_finish under XO_FREE_CHECK=1). claim_parked takes back
+  // under the lock and returns only what it took
+  let a = rt.heap_large(hconn.SR_SIZE)
+  rt.mem_set(a, 0, hconn.SR_SIZE)
+  let pd1 = bare_pd()
+  let pd2 = bare_pd()
+  let pd3 = bare_pd()
+  let pc1 = parked_rec(a, pd1, 0)
+  let pc2 = parked_rec(a, pd2, 0)
+  let pc3 = parked_rec(a, pd3, 5)
+  expect(poll.pd_park(pd1, pc1)) == true
+  expect(poll.pd_park(pd3, pc3)) == true
+  // (pc2 is as the poller holds it: taken from its descriptor, not yet
+  // handed to cont_fire)
+  let id2 = ld(pc2, PC_ID)
+  // the idle sweep at time 9: only the record whose deadline passed
+  let (idle, next) = claim_parked(a, false, 9)
+  expect(idle) == [pc3]
+  expect(next) == 0
+  expect(ld(a, hconn.SR_NORESUME)) == 0
+  expect(ld(pd3, layout.D_CONT)) == 0
+  expect(ld(pd1, layout.D_CONT)) == pc1
+  // a deadline still ahead is reported and its record left parked
+  expect(poll.pd_park(pd3, pc3)) == true
+  let (none, ahead) = claim_parked(a, false, 4)
+  expect(none.is_empty()) == true
+  expect(ahead) == 5
+  // the drain: every record still on its descriptor, and the mark
+  let mine = claim_parked(a, true, 0).0
+  expect(mine.len()) == 2
+  expect(mine.contains(pc1)) == true
+  expect(mine.contains(pc3)) == true
+  expect(ld(a, hconn.SR_NORESUME)) == 1
+  expect(ld(a, hconn.SR_PARKED)) == 3
+  expect(ld(pd1, layout.D_CONT)) == 0
+  // the poller's hand-off of pc2 now frees it; the drain never held it
+  cont_fire(pc2)
+  expect(stream_get(id2, false).is_empty()) == true
+  expect(ld(a, hconn.SR_PARKED)) == 2
+  // a second drain finds nothing to take (what the first took is its own)
+  expect(claim_parked(a, true, 0).0.is_empty()) == true
+  for pc in mine {
+    let id = ld(pc, PC_ID)
+    cont_fire(pc)
+    expect(stream_get(id, false).is_empty()) == true
+  }
+  expect(ld(a, hconn.SR_PARKED)) == 0
+  expect(ld(a, hconn.SR_PARKLIST)) == 0
+  expect(ld(a, hconn.SR_READY)) == 0
+  heapblk.release(pd1)
+  heapblk.release(pd2)
+  heapblk.release(pd3)
+  heapblk.release(a)
+}

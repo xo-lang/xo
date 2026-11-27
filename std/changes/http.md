@@ -1,5 +1,24 @@
 # std/http changes
 
+## 2026-11-27: fix: a server whose scope is canceled as an idle connection wakes no longer reads a freed record
+
+- Kind: fix (memory safety: a use after free in the server's shutdown)
+- Commit: this push
+- Found by: the scheduled golden free check on linux/arm64 (task #1046): the golden tls_coalesced_finish under XO_FREE_CHECK=1, SIGBUS at 0xdeadbeefdeadbeef in poll.pd_unpark from hserve.drain, about 1 run in 3
+- Go reference: none (net/http has no parked connections)
+- Measured: no speed claim
+- Test: native/llrt/hserve's unit test "the resumer takes parked records back under the server's lock and touches no record the poller holds (task #1046)"; the golden under the free check on linux/arm64, 30 runs with none failing (before: a fault within 4 runs, three times of three)
+- Shipped in: not yet released
+
+When a server's scope is canceled, its resumer closes the idle (parked) connections: it copied the list of
+their records under the server's lock and, after the unlock, read each record's descriptor to take it back
+from the poller. A request or a close reaching one of those connections in between let the poller take the
+record first and hand it to cont_fire, which since task #710 (2026-11-22) frees it once the resumer is
+ending; hc_park could free one too. The resumer then read the freed record. Without the free check the read
+finds whatever the block holds by then (not observed to fail outside the check). The resumer now takes each record back while it holds the lock that every free of
+a listed record needs first (hserve.xo claim_parked), and touches only the records it took. The idle
+timeout's sweep had the same shape and shares the code.
+
 ## 2026-11-24: perf: a streamed request body's pieces are taken in constant time
 
 - Kind: perf
