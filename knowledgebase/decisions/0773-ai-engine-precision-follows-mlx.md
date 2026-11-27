@@ -39,6 +39,10 @@ default, `XO_INK_XH16=half` gives IEEE half, `XO_INK_XH=0` float32 operands with
 read 2,048 positions a batch, mlx-lm's own step (`XO_INK_BX=1024` gives the batch of before). The exact
 opt-in is unchanged: `XO_INK_MM=1 XO_INK_XMM=1` is float32 throughout.
 
+And its attention (the lead, 2026-11-27, under the same direction): a batch's attention runs as mlx-lm's
+one-pass kernel by default (`XO_INK_FUSE` 37129256847; Lang 1's port, 40b1b2706f), half operands inside and
+float32 sums. The exact opt-in keeps the chain of float32 kernels (2769518479).
+
 ## Consequences
 
 - The engine's output is no longer bit for bit that of the float32 reference (examples/llm/inkref) in a

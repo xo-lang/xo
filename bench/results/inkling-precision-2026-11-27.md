@@ -300,6 +300,30 @@ The exact opt-in also reads faster than before, the batch of 2,048 being its bat
 default is in the class of the flag alone (KL 3.07e-3, 241 of 256): bfloat keeps 7 bits of fraction where
 float32 with the flag was rounded inside the product. metal's suite (111) and chat's (40) pass.
 
+## The default's attention is mlx-lm's one-pass kernel (xw #506, on the lead's word; 15:12 to 15:20)
+
+The third piece of mlx-lm's read: a batch's attention in one pass (`ikattfa`, Lang 1's port of mlx-lm's
+`relative_attention` as that kernel's own text with our inputs, 40b1b2706f: half operands inside, float32
+sums, an online softmax, no score buffer; `XO_INK_FUSE` bit 34359738368). From this file's commit on the bit
+is in the default (`XO_INK_FUSE` 37129256847) in the default precision; the exact opt-in keeps the chain of
+kernels (2769518479), since the one-pass kernel is not a float32 computation. The caches stay float32
+(`XO_INK_KVH` unset). The checks, guarded first looks, against main 2ff6bddaae before it:
+
+| check | result |
+|---|---|
+| the exact opt-in against main's exact opt-in, 24 tokens and their logits after 5,113 and after 16,468 tokens | equal in every byte, both |
+| read of 5,113 tokens: exact, the default before, the default now | 3,339, 1,855 and 1,712 ms |
+| read of 16,468 tokens, the same three | 11,482, 6,710 and 5,896 ms (2,793 tokens a second; mlx-lm 3,233) |
+| peak footprint at 16,468 tokens, the default before and now | 18,899 and 19,139 MB (at 5,113 tokens 18,152 and 18,389) |
+| tokens generated after the read, default against exact | 24 of 24 the same after 5,113 tokens; the first 17 of 24 after 16,468 |
+| the 20,256-token text, default against exact | perplexity 9.6866 to 9.6076; mean KL 2.77e-03, largest 2.8e-02; same most likely token at 245 of 256 |
+| read of that text's 20,000 tokens, exact and default | 14,160 and 7,284 ms |
+| the batched read against a token at a time (ink_batch_check.sh, 5,113 tokens) | the same tokens, in the exact opt-in and in the default |
+
+The kernel's GPU time on the model at 16,468 tokens is 1.41 s (`XO_INK_KPROF=2`, m12.out; mlx-lm's own
+attention there 1.47 s, mmb/mlxparts.py), and the 65,788-token read was 39,995 ms profiled where 51,445.
+metal's suite (112) and chat's (40) pass; the kernel's own tests and planted bugs are Lang 1's (40b1b2706f).
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
@@ -310,6 +334,8 @@ float32 with the flag was rounded inside the product. metal's suite (111) and ch
 - The answers under `XO_INK_KVH` on a task set.
 
 ## Source
+
+The third default's checks: `~/xo-ai/ink1001/pd3.out` (`pd3.sh d3amg d2bmg`); the kernel's rows `m12.out`.
 
 The second default's checks: `~/xo-ai/ink1001/pd2.out` (`pd2.sh d2bmg ink1045qmg`).
 

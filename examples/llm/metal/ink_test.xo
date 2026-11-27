@@ -1558,3 +1558,13 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
   expect(INK_BX_MAX) == 2048
   expect(INK_XH_DEF) == 15
 }
+
+// The one-pass attention as the default (xw #506): INK_FUSE has mlx-lm's kernel's bit, INK_FUSE_EXACT (the
+// exact opt-in's value) is the same set without it, and both keep the fused key writer and the caches as
+// operands that half caches switch off.
+test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
+  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368
+  expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
+  expect(INK_FUSE_EXACT) == 2769518479
+  expect(ink_kvh_fuse(INK_FUSE_EXACT)) == INK_FUSE_EXACT - 4 - 131072
+}

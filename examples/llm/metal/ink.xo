@@ -187,7 +187,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 2769518479 by default):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 37129256847 by default; 2769518479 with the exact opt-in):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -207,8 +207,8 @@ struct Ink {
   k_attsn: Int
   // 34359738368 a batch's attention in one pass, mlx-lm's method (ikattfa for the scores, relative terms,
   // softmax, values and gate of every part; task #1045, xw #504 and #505): no score matrix, half operands,
-  // an online softmax; NOT the float32 chain's bits. Head size 128, float32 caches. Off until measured ON THE
-  // MODEL
+  // an online softmax; NOT the float32 chain's bits. Head size 128, float32 caches (half ones under
+  // XO_INK_KVH: ikattfak). On by default in the default precision since 2026-11-27 (xw #506)
   k_attfa: Int
   // (ikattfa reading half caches, under XO_INK_KVH)
   k_attfak: Int
@@ -747,7 +747,12 @@ const INK_SNK: Int = 4096
 // rows (bit 4096), and for the batches the row kernels take the router's scores and the gate's values with
 // shorter runs a thread (bits 8192 and 16384) and the norm and mix with four threads a lane (bit 65536): the same bits as the kernels one by one (tasks #1030 to
 // #1035; bench/results/ink-fuse-2026-11-27.md).
-const INK_FUSE: Int = 2769518479
+const INK_FUSE_EXACT: Int = 2769518479
+// The default in the default precision since 2026-11-27 (xw #506, decision 0773): INK_FUSE_EXACT's bits and
+// 34359738368, a batch's attention in one pass, mlx-lm's own kernel (ikattfa: half operands inside, float32
+// sums, an online softmax; no score buffer). It is not one of the fusions that keep bits, so the exact opt-in
+// (XO_INK_MM=1 XO_INK_XMM=1) keeps INK_FUSE_EXACT, the chain of kernels.
+const INK_FUSE: Int = 37129256847
 
 // Whether the gate's values run a SIMD group a value (ikctlogw, XO_INK_FUSE bit 16384, task #1035): the rank a
 // multiple of 32 up to 128.
@@ -1878,7 +1883,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 2769518479 by default (INK_FUSE; 0 the kernels
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 37129256847 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
@@ -1897,7 +1902,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
   // until the owner decides otherwise, decision 0287)
-  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
+  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_FUSE } else { INK_FUSE_EXACT })
   // (XO_INK_GP=4, 16 or 32: the lanes a value of the gate's values under bit 16384, 8 by default: a measurement)
   let gp = Int.parse(os.env.get("XO_INK_GP") ?? "") ?? 8
   if gp == 4 || gp == 8 || gp == 16 || gp == 32 {
