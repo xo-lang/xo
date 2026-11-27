@@ -55,6 +55,12 @@ kernel void ikemb(device const uint *w [[buffer(0)]], device const ushort *s [[b
 #ifndef IKH16
 #define IKH16 half
 #endif
+// The 16 bit type of the key and value caches under XO_INK_KVH (the "k" kernels and ikattfak): IEEE half in
+// this source as it stands (XO_INK_KVH=1); XO_INK_KVH=3 compiles them with IKKV defined bfloat, the type of
+// mlx-lm's caches (xw #506, task #1045 step D).
+#ifndef IKKV
+#define IKKV half
+#endif
 #ifndef IKXRED
 #define IKXRED false
 #endif
@@ -1159,7 +1165,7 @@ kernel void ikattfa(device const float *qc [[buffer(0)]], device const KT *kc [[
 
 // ikattfa for half caches (XO_INK_KVH; task #1045 step D): the keys and values are read as they are stored, 2
 // bytes a value, as mlx-lm's kernel reads its 16 bit caches. p as ikattfa's.
-#define KT half
+#define KT IKKV
 kernel void ikattfak(device const float *qc [[buffer(0)]], device const KT *kc [[buffer(1)]],
                     device const KT *vc [[buffer(2)]], device const half *bt [[buffer(3)]],
                     device const float *proj [[buffer(4)]], device float *out [[buffer(5)]],
@@ -3184,6 +3190,18 @@ static inline float iksnmax(const device float *v) {
   return m;
 }
 
+// A 16 bit cache's values widened to float32 and back, for snapshots (task #1045 step D): a file's caches are
+// values in the file's format whatever the engine's cache type (IKKV). A thread a value. p: soff, doff
+kernel void iksnkw(device const IKKV *src [[buffer(0)]], device float *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  dst[p[1] + t] = float(src[p[0] + t]);
+}
+
+kernel void iksnkn(device const float *src [[buffer(0)]], device IKKV *dst [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  dst[p[1] + t] = IKKV(src[p[0] + t]);
+}
+
 // dst[i] = float16(src[soff + i]). A thread a value. p: soff
 kernel void iksn16e(device const float *src [[buffer(0)]], device ushort *dst [[buffer(1)]],
                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
@@ -3476,7 +3494,7 @@ kernel void ikattqmh(device half *q [[buffer(0)]], device const float *kc [[buff
 kernel void ikqkvgk(device const float *proj [[buffer(0)]], device const float *kcv [[buffer(1)]],
                   device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
                   device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
-                  device float *rc [[buffer(6)]], device half *kc [[buffer(7)]], device half *vc [[buffer(8)]],
+                  device float *rc [[buffer(6)]], device IKKV *kc [[buffer(7)]], device IKKV *vc [[buffer(8)]],
                   device float *qm [[buffer(9)]],
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
@@ -3508,25 +3526,25 @@ kernel void ikqkvgk(device const float *proj [[buffer(0)]], device const float *
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) ss += kr[at + i] * kr[at + i];
     float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f);
-    for (uint i = t.x; i < D; i += 32) kc[ko + at + i] = kr[at + i] * k;
+    for (uint i = t.x; i < D; i += 32) kc[ko + at + i] = IKKV(kr[at + i] * k);
   } else {
     uint at = (y - 2 * NH - KH) * D;
     const device float *vr = vcv + bi * kvw;
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) ss += vr[at + i] * vr[at + i];
     float r = rsqrt(simd_sum(ss) / float(D) + as_type<float>(p[7]));
-    for (uint i = t.x; i < D; i += 32) vc[ko + at + i] = vr[at + i] * r;
+    for (uint i = t.x; i < D; i += 32) vc[ko + at + i] = IKKV(vr[at + i] * r);
   }
 }
 
-kernel void ikattqm1dk(device float *q [[buffer(0)]], device half *kc [[buffer(1)]],
+kernel void ikattqm1dk(device float *q [[buffer(0)]], device IKKV *kc [[buffer(1)]],
                      device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
                      uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKKV wt[64 * 64];
   uint D = p[0], g = tg.y, rows = p[7] * 8u;
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(q, dextents<int32_t, 2>(D, rows));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> KD(kc, dextents<int32_t, 2>(p[1], p[4]));
+  tensor<threadgroup IKKV, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKKV, dextents<int32_t, 2>, tensor_inline> KD(kc, dextents<int32_t, 2>(p[1], p[4]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(sc, dextents<int32_t, 2>(p[2], rows));
   constexpr auto desc = matmul2d_descriptor(8, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3546,9 +3564,9 @@ kernel void ikattqm1dk(device float *q [[buffer(0)]], device half *kc [[buffer(1
       threadgroup_barrier(mem_flags::mem_threadgroup);
       for (uint w8 = 0; w8 < 8; w8++) {
         uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = j0 + r;
-        threadgroup half *o = wt + r * 64 + wc * 4;
+        threadgroup IKKV *o = wt + r * 64 + wc * 4;
         if (jj < p[6]) {
-          const device half *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
+          const device IKKV *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
           o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
         } else {
           o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3561,15 +3579,15 @@ kernel void ikattqm1dk(device float *q [[buffer(0)]], device half *kc [[buffer(1
   ct.store(mC);
 }
 
-kernel void ikattvm1dk(device float *sc [[buffer(0)]], device half *vc [[buffer(1)]],
+kernel void ikattvm1dk(device float *sc [[buffer(0)]], device IKKV *vc [[buffer(1)]],
                      device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
                      uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
-  threadgroup half wt[64 * 64];
+  threadgroup IKKV wt[64 * 64];
   uint D = p[0], KH = p[8], g = tg.y % KH, c = tg.y / KH, rows = KH * 8u;
   uint k0 = c * p[5], k1 = min(k0 + p[5], p[7]);
   tensor<device float, dextents<int32_t, 2>, tensor_inline> A(sc, dextents<int32_t, 2>(p[2], rows));
-  tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
-  tensor<device half, dextents<int32_t, 2>, tensor_inline> VD(vc, dextents<int32_t, 2>(p[1], p[4]));
+  tensor<threadgroup IKKV, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKKV, dextents<int32_t, 2>, tensor_inline> VD(vc, dextents<int32_t, 2>(p[1], p[4]));
   tensor<device float, dextents<int32_t, 2>, tensor_inline> C(vm + ulong(c) * rows * D, dextents<int32_t, 2>(D, rows));
   constexpr auto desc = matmul2d_descriptor(8, 64, 64, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
   matmul2d<desc, execution_simdgroups<4>> op;
@@ -3588,9 +3606,9 @@ kernel void ikattvm1dk(device float *sc [[buffer(0)]], device half *vc [[buffer(
       threadgroup_barrier(mem_flags::mem_threadgroup);
       for (uint w8 = 0; w8 < 8; w8++) {
         uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = kk + r;
-        threadgroup half *o = wt + r * 64 + wc * 4;
+        threadgroup IKKV *o = wt + r * 64 + wc * 4;
         if (jj < p[6]) {
-          const device half *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
+          const device IKKV *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
           o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
         } else {
           o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3603,13 +3621,14 @@ kernel void ikattvm1dk(device float *sc [[buffer(0)]], device half *vc [[buffer(
   ct.store(mC);
 }
 
-// A measurement switch, off by default (XO_INK_KVH=1, never the default without the owner's word: xw decision #489): the key and
-// value caches held as half (written rounded by ikqkvk; the readers' sums stay float32). Each is its float32
-// kernel with the caches' type changed.
+// The key and value caches in 16 bits (XO_INK_KVH): as IEEE half (1), a measurement switch and never the
+// default (xw decision #489), or as bfloat16 (3), mlx-lm's own storage, which the owner's later direction
+// covers (xw #506, the plan's step D). Written rounded by ikqkvk; the readers' sums stay float32. Each is its
+// float32 kernel with the caches' type changed to IKKV.
 kernel void ikqkvk(device const float *proj [[buffer(0)]], device const float *kcv [[buffer(1)]],
                   device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
                   device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
-                  device float *rc [[buffer(6)]], device half *kc [[buffer(7)]], device half *vc [[buffer(8)]],
+                  device float *rc [[buffer(6)]], device IKKV *kc [[buffer(7)]], device IKKV *vc [[buffer(8)]],
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
   uint pos = p[5] + bi, kvw = p[12];
@@ -3634,18 +3653,18 @@ kernel void ikqkvk(device const float *proj [[buffer(0)]], device const float *k
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) ss += kr[at + i] * kr[at + i];
     float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f);
-    for (uint i = t.x; i < D; i += 32) kc[ko + at + i] = kr[at + i] * k;
+    for (uint i = t.x; i < D; i += 32) kc[ko + at + i] = IKKV(kr[at + i] * k);
   } else {
     uint at = (y - 2 * NH - KH) * D;
     const device float *vr = vcv + bi * kvw;
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) ss += vr[at + i] * vr[at + i];
     float r = rsqrt(simd_sum(ss) / float(D) + as_type<float>(p[7]));
-    for (uint i = t.x; i < D; i += 32) vc[ko + at + i] = vr[at + i] * r;
+    for (uint i = t.x; i < D; i += 32) vc[ko + at + i] = IKKV(vr[at + i] * r);
   }
 }
 
-kernel void ikattqmk(device float *q [[buffer(0)]], device const half *kc [[buffer(1)]],
+kernel void ikattqmk(device float *q [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
                     device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
   threadgroup float wt[64 * 64];
@@ -3666,7 +3685,7 @@ kernel void ikattqmk(device float *q [[buffer(0)]], device const half *kc [[buff
       uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = tg.x * 64 + r;
       threadgroup float *o = wt + r * 64 + wc * 4;
       if (jj < p[6]) {
-        const device half *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
+        const device IKKV *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
         o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
       } else {
         o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3679,7 +3698,7 @@ kernel void ikattqmk(device float *q [[buffer(0)]], device const half *kc [[buff
   ct.store(mC);
 }
 
-kernel void ikattvmk(device float *sc [[buffer(0)]], device const half *vc [[buffer(1)]],
+kernel void ikattvmk(device float *sc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
                     device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
   threadgroup float wt[64 * 16];
@@ -3700,7 +3719,7 @@ kernel void ikattvmk(device float *sc [[buffer(0)]], device const half *vc [[buf
       uint wi = lid * 2 + w8, r = wi / 4, wc = wi % 4, jj = kk + r;
       threadgroup float *o = wt + r * 16 + wc * 4;
       if (jj < p[6]) {
-        const device half *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 16 + wc * 4;
+        const device IKKV *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 16 + wc * 4;
         o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
       } else {
         o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3713,7 +3732,7 @@ kernel void ikattvmk(device float *sc [[buffer(0)]], device const half *vc [[buf
   ct.store(mC);
 }
 
-kernel void ikattqm1k(device float *q [[buffer(0)]], device const half *kc [[buffer(1)]],
+kernel void ikattqm1k(device float *q [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
                     device float *sc [[buffer(2)]], constant uint *p [[buffer(30)]],
                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
   threadgroup float wt[64 * 64];
@@ -3734,7 +3753,7 @@ kernel void ikattqm1k(device float *q [[buffer(0)]], device const half *kc [[buf
       uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = tg.x * 64 + r;
       threadgroup float *o = wt + r * 64 + wc * 4;
       if (jj < p[6]) {
-        const device half *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
+        const device IKKV *src = kc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + kk + wc * 4;
         o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
       } else {
         o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3747,7 +3766,7 @@ kernel void ikattqm1k(device float *q [[buffer(0)]], device const half *kc [[buf
   ct.store(mC);
 }
 
-kernel void ikattvm1k(device float *sc [[buffer(0)]], device const half *vc [[buffer(1)]],
+kernel void ikattvm1k(device float *sc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
                     device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
   threadgroup float wt[64 * 64];
@@ -3769,7 +3788,7 @@ kernel void ikattvm1k(device float *sc [[buffer(0)]], device const half *vc [[bu
       uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = kk + r;
       threadgroup float *o = wt + r * 64 + wc * 4;
       if (jj < p[6]) {
-        const device half *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
+        const device IKKV *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 64 + wc * 4;
         o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
       } else {
         o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -3783,7 +3802,7 @@ kernel void ikattvm1k(device float *sc [[buffer(0)]], device const half *vc [[bu
 }
 
 kernel void ikattsck(device const float *q [[buffer(0)]], device const float *r [[buffer(1)]],
-                    device const half *kc [[buffer(2)]], device const ushort *rel [[buffer(3)]],
+                    device const IKKV *kc [[buffer(2)]], device const ushort *rel [[buffer(3)]],
                     device float *sc [[buffer(4)]], constant uint *p [[buffer(30)]],
                     uint2 t [[thread_position_in_grid]]) {
   // (a thread is a key: it reads the key's D numbers in order and writes its score; a row of the grid is 32
@@ -3794,7 +3813,7 @@ kernel void ikattsck(device const float *q [[buffer(0)]], device const float *r 
   uint pos = p[3] + bi, first = ikfirst(pos, p[9], p[10]);
   if (jj >= GK || first + jj > pos) return;
   uint j = first + jj;
-  const device half *kk = kc + ulong(j % p[8]) * p[1] + (h / p[7]) * D;
+  const device IKKV *kk = kc + ulong(j % p[8]) * p[1] + (h / p[7]) * D;
   const device float *qq = q + (bi * NH + h) * D;
   float a = 0;
   for (uint d = 0; d < D; d++) a += qq[d] * kk[d];
@@ -3807,7 +3826,7 @@ kernel void ikattsck(device const float *q [[buffer(0)]], device const float *r 
   sc[(ulong(bi - p[13]) * NH + h) * S + jj] = a;
 }
 
-kernel void ikattvk(device const float *sc [[buffer(0)]], device const half *vc [[buffer(1)]],
+kernel void ikattvk(device const float *sc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
                    device const float *gate [[buffer(2)]], device float *out [[buffer(3)]],
                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], NH = p[10], QW = NH * D, bi = t.y / QW, hd = t.y % QW, h = hd / D, d = hd % D;
@@ -3820,13 +3839,13 @@ kernel void ikattvk(device const float *sc [[buffer(0)]], device const half *vc 
   if (t.x == 0) out[p[12] * QW + t.y] = a / (1.0f + exp(-gate[bi * p[9] + p[5] + hd]));
 }
 
-kernel void ikattvgk(device const float *sc [[buffer(0)]], device const half *vc [[buffer(1)]],
+kernel void ikattvgk(device const float *sc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
                     device const float *gate [[buffer(2)]], device float *out [[buffer(3)]],
                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], NH = p[10], nb = p[11], DB = D / 32u;
   uint b0 = (t.y / (NH * DB)) * IKVP, h = (t.y / DB) % NH, d = (t.y % DB) * 32u + t.x;
   uint np = min(uint(IKVP), nb - b0);
-  const device half *vb = vc + (h / p[4]) * D + d;
+  const device IKKV *vb = vc + (h / p[4]) * D + d;
   float a[IKVP];
   uint fi[IKVP];
   for (uint i = 0; i < IKVP; i++) { fi[i] = ikfirst(p[2] + b0 + min(i, np - 1u), p[7], p[8]); a[i] = 0; }

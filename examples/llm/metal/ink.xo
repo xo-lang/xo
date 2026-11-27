@@ -327,6 +327,8 @@ struct Ink {
   k_attvk: Int
   k_attvgk: Int
   kvh: Int
+  // (whether kv16 has set the caches' storage: a snapshot is restored, appended or saved only after it)
+  kvset: Bool
   k_attqg1h: Int
   k_attqm1h2: Int
   k_attvm1h2: Int
@@ -409,6 +411,9 @@ struct Ink {
   k_x13ag: Int
   k_x2ag: Int
   k_xsum: Int
+  // (a 16 bit cache's values widened to float32 and back, for snapshots; task #1045 step D)
+  k_snkw: Int
+  k_snkn: Int
   k_sn16e: Int
   k_sn16d: Int
   k_sn8e: Int
@@ -461,6 +466,118 @@ fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
   m.k_mmx64h = mk_kernel(bs, "ikmmx64h")?
   // (the gate's product reads what ikcopyh and ikdeq8h write)
   m.k_mmnh = mk_kernel(bs, "ikmmnh")?
+  Ok(())
+}
+
+// The cache kernels of XO_INK_KVH with the caches as bfloat16 (XO_INK_KVH=3; task #1045 step D): mlx-lm's
+// storage type. The buffers and every code path are XO_INK_KVH=1's: 2 bytes a value.
+fn (var m: Ink) kvbf() -> () ! Str {
+  let bs = "#define IKKV bfloat\n" + ink_src()
+  m.k_qkv = mk_kernel(bs, "ikqkvk")?
+  m.k_attqm = mk_kernel(bs, "ikattqmk")?
+  m.k_attvm = mk_kernel(bs, "ikattvmk")?
+  m.k_attqm1 = mk_kernel(bs, "ikattqm1k")?
+  m.k_attvm1 = mk_kernel(bs, "ikattvm1k")?
+  m.k_attsc = mk_kernel(bs, "ikattsck")?
+  m.k_attv = mk_kernel(bs, "ikattvk")?
+  m.k_attvg = mk_kernel(bs, "ikattvgk")?
+  m.k_qkvg = mk_kernel(bs, "ikqkvgk")?
+  m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
+  m.k_attvm1d = mk_kernel(bs, "ikattvm1dk")?
+  m.k_attfak = mk_kernel(bs, "ikattfak")?
+  m.k_snkw = mk_kernel(bs, "iksnkw")?
+  m.k_snkn = mk_kernel(bs, "iksnkn")?
+  Ok(())
+}
+
+// The default of XO_INK_KVH in the default precision (XO_INK_MM=2 XO_INK_XMM=2); the exact opt-in keeps
+// float32 caches unless XO_INK_KVH asks.
+const INK_KVH_DEF: Int = 0
+
+// Sets the caches' storage (XO_INK_KVH), before any token is run: 0 float32; 1 IEEE half (a measurement
+// switch); 2 half with one position's tiles in half too; 3 bfloat16, mlx-lm's storage (task #1045 step D).
+// With 16 bits the cache kernels are the "k" ones (as bfloat for 3) and the caches are allocated again at 2
+// bytes a value.
+fn (var m: Ink) kv16(mode: Int) -> () ! Str {
+  if m.kvset {
+    return Err("kv16: the caches' storage is set once, before any token or snapshot")
+  }
+  m.kvset = true
+  m.kvh = if mode >= 1 && mode <= 3 { mode } else { 0 }
+  if m.kvh == 0 {
+    return Ok(())
+  }
+  m.k_qkv = m.k_qkvk
+  m.k_attqm = m.k_attqmk
+  m.k_attvm = m.k_attvmk
+  m.k_attqm1 = m.k_attqm1k
+  m.k_attvm1 = m.k_attvm1k
+  m.k_attsc = m.k_attsck
+  m.k_attv = m.k_attvk
+  m.k_attvg = m.k_attvgk
+  m.k_qkvg = m.k_qkvgk
+  m.k_attqm1d = m.k_attqm1dk
+  m.k_attvm1d = m.k_attvm1dk
+  m.fuse = ink_kvh_fuse(m.fuse)
+  if m.kvh == 3 {
+    m.kvbf()?
+  }
+  let kvw = m.kv_heads * m.head_dim
+  for i in 0..m.visits.len() {
+    let ring = m.layers[m.visits[i].il].sliding && m.ring < m.max_pos
+    let held = if ring { m.ring } else { m.max_pos }
+    mg.xg_free(m.visits[i].kc)
+    mg.xg_free(m.visits[i].vc)
+    m.visits[i].kc = ink_alloc((held * kvw + 1) / 2)?
+    m.visits[i].vc = ink_alloc((held * kvw + 1) / 2)?
+  }
+  Ok(())
+}
+
+// The bytes a cached value takes: 2 under XO_INK_KVH, 4 otherwise.
+fn (m: Ink) cbytes() -> Int {
+  if m.kvh > 0 { 2 } else { 4 }
+}
+
+// n values of a cache from value voff as float32 in a new buffer (the caller frees it): the cache's own
+// buffer range copied when it is float32, widened when it is 16 bit.
+fn (m: Ink) snap_wide(buf: Int, voff: Int, n: Int) -> Int ! Str {
+  let tmp = ink_alloc(n)?
+  if m.kvh == 0 {
+    mg.xg_write_at(tmp, 0, mg.xg_read_at(buf, voff * 4, n * 4))
+    return Ok(tmp)
+  }
+  mg.xg_begin()
+  run_plain(m.k_snkw, [buf, tmp], n, [u(voff), u(0)])
+  if mg.xg_commit() < 0 {
+    mg.xg_free(tmp)
+    return Err("a snapshot's widening: ${mg.xg_last_error()}")
+  }
+  Ok(tmp)
+}
+
+// A file's n cache values (coded in fmt, or float32 bytes) through the float32 buffer tmp into a 16 bit cache
+// from value voff.
+fn (m: Ink) snap_into16(fmt: Int, coded: Bool, data: Bytes, tmp: Int, buf: Int, voff: Int, n: Int) -> () ! Str {
+  if coded {
+    m.snap_dec(fmt, data, tmp, 0, n)?
+  } else {
+    mg.xg_write_at(tmp, 0, data)
+  }
+  m.snap_narrow(tmp, buf, voff, n)
+}
+
+// n float32 values of tmp into a cache from value voff (rounded to the cache's type when it is 16 bit).
+fn (m: Ink) snap_narrow(tmp: Int, buf: Int, voff: Int, n: Int) -> () ! Str {
+  if m.kvh == 0 {
+    mg.xg_write_at(buf, voff * 4, mg.xg_read_at(tmp, 0, n * 4))
+    return Ok(())
+  }
+  mg.xg_begin()
+  run_plain(m.k_snkn, [tmp, buf], n, [u(0), u(voff)])
+  if mg.xg_commit() < 0 {
+    return Err("a snapshot's narrowing: ${mg.xg_last_error()}")
+  }
   Ok(())
 }
 
@@ -678,7 +795,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_x2a: mk_kernel(src, "ikx2a")?,
     k_users: mk_kernel(src, "ikusers")?, k_x13fg: mk_kernel(src, "ikx13fg")?, k_x2fg: mk_kernel(src, "ikx2fg")?,
     k_x13ag: mk_kernel(src, "ikx13ag")?, k_x2ag: mk_kernel(src, "ikx2ag")?, k_xsum: mk_kernel(src, "ikxsum")?,
-    k_sn16e: mk_kernel(src, "iksn16e")?, k_sn16d: mk_kernel(src, "iksn16d")?, k_sn8e: mk_kernel(src, "iksn8e")?,
+    k_snkw: mk_kernel(src, "iksnkw")?, k_snkn: mk_kernel(src, "iksnkn")?, k_sn16e: mk_kernel(src, "iksn16e")?, k_sn16d: mk_kernel(src, "iksn16d")?, k_sn8e: mk_kernel(src, "iksn8e")?,
     k_sn8d: mk_kernel(src, "iksn8d")?, k_sn4e: mk_kernel(src, "iksn4e")?, k_sn4d: mk_kernel(src, "iksn4d")?,
     kepts: [],
     group: INK_GROUP,
@@ -690,7 +807,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
     k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
-    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
@@ -1496,7 +1613,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
 }
 
 // What a snapshot of the first k positions holds (task #1002): (buffer, byte offset, bytes, 1 for a cache of
-// keys or values). A layer step that attends over a window keeps its ring of the last `window` positions; one
+// keys or values; a cache's bytes are 2 a value under XO_INK_KVH, see cbytes). A layer step that attends over a window keeps its ring of the last `window` positions; one
 // that attends over everything keeps all k; and each step's four convolution states.
 fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
   let kvw = m.kv_heads * m.head_dim
@@ -1504,8 +1621,8 @@ fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
   for vs in m.visits {
     let ring = m.layers[vs.il].sliding && m.ring < m.max_pos
     let held = if ring && k > m.ring { m.ring } else { k }
-    out.push((vs.kc, 0, held * kvw * 4, 1))
-    out.push((vs.vc, 0, held * kvw * 4, 1))
+    out.push((vs.kc, 0, held * kvw * m.cbytes(), 1))
+    out.push((vs.vc, 0, held * kvw * m.cbytes(), 1))
     out.push((vs.ck, 0, 3 * kvw * 4, 0))
     out.push((vs.cv, 0, 3 * kvw * 4, 0))
     out.push((vs.ca, 0, 3 * m.hidden * 4, 0))
@@ -1524,6 +1641,9 @@ fn (m: Ink) snap_bufs(k: Int) -> List[(Int, Int, Int, Int)] {
 // moved key means the same thing; only the full attention's slow scaling by absolute position (beyond 8,192)
 // differs. Returns the positions held afterwards.
 fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
+  if !m.kvset {
+    return Err("snap_append: the caches' storage is not set (kv16 first)")
+  }
   let f = fs.open(path) ?? e => return Err("${path}: ${e}")
   let head = (f.read_at(0, 24) ?? e => return Err("${path}: ${e}")) ?? b""
   if head.len() < 24 || head[0] != 88 || head[1] != 79 || head[2] != 73 || head[7] != 50 {
@@ -1540,7 +1660,9 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
   let row = kvw * 4
   var at = 24 + kb * 4
   var n = 0
-  for (buf, _off, bytes, cache) in m.snap_bufs(kb) {
+  for (buf, _off, own, cache) in m.snap_bufs(kb) {
+    // (the file's caches are float32 values, whatever the engine's cache type)
+    let bytes = if cache == 1 { own / m.cbytes() * 4 } else { own }
     let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
     if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != bytes {
       return Err("${path}: a snapshot of another model or of a build with another ring size")
@@ -1560,8 +1682,22 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
     n = n + 1
     let ring = m.layers[vs.il].sliding && m.ring < m.max_pos
     if !ring {
+      if m.kvh > 0 {
+        let tmp = ink_alloc((kb - skip) * kvw)?
+        mg.xg_write_at(tmp, 0, data[skip * row..kb * row])
+        let done = m.snap_narrow(tmp, buf, have * kvw, (kb - skip) * kvw)
+        mg.xg_free(tmp)
+        done?
+        continue
+      }
       mg.xg_write_at(buf, have * row, data[skip * row..kb * row])
       continue
+    }
+    // (a 16 bit ring: widened whole, the file's slots written into the float32 copy, narrowed back; the round
+    // trip of the slots left alone is exact)
+    var wide = buf
+    if m.kvh > 0 {
+      wide = m.snap_wide(buf, 0, m.ring * kvw)?
     }
     // the file's ring: slot s holds the last position p under kb with p % window == s (or position s when
     // kb fits the window)
@@ -1572,8 +1708,13 @@ fn (m: Ink) snap_append(fs: Fs, path: Str, have: Int, skip: Int) -> Int ! Str {
         p = (kb - 1) - (((kb - 1) - s) % m.ring)
       }
       if p >= skip {
-        mg.xg_write_at(buf, ((have + p - skip) % m.ring) * row, data[s * row..(s + 1) * row])
+        mg.xg_write_at(wide, ((have + p - skip) % m.ring) * row, data[s * row..(s + 1) * row])
       }
+    }
+    if m.kvh > 0 {
+      let done = m.snap_narrow(wide, buf, 0, m.ring * kvw)
+      mg.xg_free(wide)
+      done?
     }
   }
   Ok(have + kb - skip)
@@ -1587,8 +1728,8 @@ struct InkKept {
 }
 
 // Keeps the state as it is now, which must be the state after exactly k positions (the convolution states are
-// those of the last token run): its handle for snap_back and snap_drop. Float32, about 340 MB and 66 KB a
-// position.
+// those of the last token run): its handle for snap_back and snap_drop. The buffers' own bytes: with float32
+// caches about 340 MB and 66 KB a position, with 16 bit caches (XO_INK_KVH) half the caches' part.
 fn (var m: Ink) snap_keep(k: Int) -> Int {
   var parts: List[Bytes] = []
   var total = 0
@@ -1684,6 +1825,9 @@ fn (m: Ink) snap_dec(fmt: Int, data: Bytes, buf: Int, voff: Int, n: Int) -> () !
 // snap_bufs' ranges (its bytes' length, its bytes; a cache in the format, the rest float32). Returns the
 // file's bytes.
 fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int, fmt: Int) -> Int ! Str {
+  if !m.kvset {
+    return Err("snap_save: the caches' storage is not set (kv16 first)")
+  }
   var b = BytesBuilder.with_capacity(1 << 20)
   b.write_str("XOINKSN2")
   b.write_le(k, 8)
@@ -1692,7 +1836,22 @@ fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int, fmt: Int) -> In
     b.write_le(ids[i], 4)
   }
   for (buf, off, n, cache) in m.snap_bufs(k) {
-    if cache == 1 && fmt != 0 {
+    if cache == 1 && m.kvh > 0 {
+      // (a 16 bit cache: its values widened to float32, then the file's format as for a float32 cache)
+      let nv = n / m.cbytes()
+      let tmp = m.snap_wide(buf, off / m.cbytes(), nv)?
+      if fmt != 0 {
+        let enc = m.snap_enc(fmt, tmp, 0, nv)
+        mg.xg_free(tmp)
+        let bytes = enc?
+        b.write_le(bytes.len(), 8)
+        b.write(bytes)
+      } else {
+        b.write_le(nv * 4, 8)
+        b.write(mg.xg_read_at(tmp, 0, nv * 4))
+        mg.xg_free(tmp)
+      }
+    } else if cache == 1 && fmt != 0 {
       let enc = m.snap_enc(fmt, buf, off / 4, n / 4)?
       b.write_le(enc.len(), 8)
       b.write(enc)
@@ -1710,6 +1869,9 @@ fn (m: Ink) snap_save(fs: Fs, path: Str, ids: List[Int], k: Int, fmt: Int) -> In
 // the prompt's first k (and fewer than the prompt), with the state written back from the file's own format; 0
 // otherwise. `direct`: the file is read past the OS file cache (the disk's speed, for a measurement).
 fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! Str {
+  if !m.kvset {
+    return Err("snap_load: the caches' storage is not set (kv16 first)")
+  }
   if !(fs.exists(path) ?? _e => false) {
     return Ok(0)
   }
@@ -1735,8 +1897,10 @@ fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! 
     }
   }
   var at = 24 + k * 4
-  for (buf, off, n, cache) in m.snap_bufs(k) {
+  for (buf, off, own, cache) in m.snap_bufs(k) {
     let coded = cache == 1 && fmt != 0
+    // (a cache's values: float32 in the file's terms, whatever the engine's cache type)
+    let n = if cache == 1 { own / m.cbytes() * 4 } else { own }
     let want = if coded { ink_snap_bytes(fmt, n / 4) } else { n }
     let lb = (f.read_at(at, 8) ?? e => return Err("${path}: ${e}")) ?? b""
     if lb.len() != 8 || Int(lb.view[UInt32]()[0]) != want {
@@ -1747,7 +1911,13 @@ fn (m: Ink) snap_load(fs: Fs, path: Str, ids: List[Int], direct: Bool) -> Int ! 
       if data.len() != want {
         return Err("${path}: cut short")
       }
-      if coded {
+      if cache == 1 && m.kvh > 0 {
+        // (decoded or copied as float32, then rounded into the 16 bit cache)
+        let tmp = ink_alloc(n / 4)?
+        let done = m.snap_into16(fmt, coded, data, tmp, buf, off / m.cbytes(), n / 4)
+        mg.xg_free(tmp)
+        done?
+      } else if coded {
         m.snap_dec(fmt, data, buf, off / 4, n / 4)?
       } else {
         mg.xg_write_at(buf, off, data)
@@ -1833,6 +2003,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 2048
   var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp }, ink_bx_env(os))?
+  // (XO_INK_KVH, the caches' storage: set here, before a snapshot is restored into the caches. It was set after
+  // XO_INK_SNAP's restore until 2026-11-27, so a restored state was dropped or read in the wrong type; snap_load
+  // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)
+  let kv_def = if (Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF) == 2 && (Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF) == 2 { INK_KVH_DEF } else { 0 }
+  m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
   // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
   // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the
@@ -1942,28 +2117,13 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   if (os.env.get("XO_INK_XH16") ?? "") == "half" {
     m.half16(false)?
   }
-  // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too; the attention's scores then never
+  // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too,
+  // 3 as bfloat16, mlx-lm's storage, with 1's code paths; the attention's scores then never
   // take XO_INK_XH's half operands)
-  m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
   // (XO_INK_VRB, with XO_INK_FUSE bit 8589934592: the keys a range of a long part's values; task #1045)
   m.vrb = Int.parse(os.env.get("XO_INK_VRB") ?? "") ?? 4096
   if m.vrb < 1024 || m.vrb % 64 != 0 {
     m.vrb = 4096
-  }
-  if m.kvh > 0 {
-    m.k_qkv = m.k_qkvk
-    m.k_attqm = m.k_attqmk
-    m.k_attvm = m.k_attvmk
-    m.k_attqm1 = m.k_attqm1k
-    m.k_attvm1 = m.k_attvm1k
-    m.k_attsc = m.k_attsck
-    m.k_attv = m.k_attvk
-    m.k_attvg = m.k_attvgk
-    m.k_qkvg = m.k_qkvgk
-    m.k_attqm1d = m.k_attqm1dk
-    m.k_attvm1d = m.k_attvm1dk
-    // (ikqkvg, XO_INK_FUSE bit 4, writes float32 caches: not with half ones)
-    m.fuse = ink_kvh_fuse(m.fuse)
   }
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {

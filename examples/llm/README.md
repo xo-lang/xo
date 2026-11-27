@@ -293,9 +293,12 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   4 the dense projections, 8 the message gate's product, 16 the batch attention's scores: each the float32
   `matmul2d` kernel with its operands rounded to half and float32 sums, acting where a batch of 16 positions or
   more is read (one position, generation, stays float32). `XO_INK_KVH=1` holds the key and value caches as half
-  (written rounded; every reader's sums float32), 2 also takes one position's attention tiles in half; it
-  switches off `XO_INK_FUSE`'s bit 4, whose kernel writes float32 caches, and the caches' allocation is not
-  made smaller. Since 2026-11-27 the half experts and dense products run in tiles of 64 rows where the float32
+  (written rounded; every reader's sums float32), 2 also takes one position's attention tiles in half, 3
+  holds them as bfloat16, mlx-lm's own storage (task #1045). With 16 bit caches every `XO_INK_FUSE` fusion
+  applies and the caches take 2 bytes a value. A snapshot file (`XO_INK_SNAP`) holds values in the file's own
+  format whatever the caches' type: one written with float32 caches restores into 16 bit caches and the
+  reverse (bench/qwen-lowbit/ink_snap_check.sh). The first run with a new cache type compiles its kernels
+  once (about a second). Since 2026-11-27 the half experts and dense products run in tiles of 64 rows where the float32
   ones do (`ikxqf64h`, `ikxqa64h`, `ikmmx64h`, by `XO_INK_FUSE`'s bits 1048576, 16777216 and 536870912): the
   same bits as half in tiles of 16 and 32, and `XO_INK_XH=31` read 16,468 tokens in 7,447 ms where it took
   9,289 (first looks, bench/results/ink-fuse-2026-11-27.md). Measured on main 3d87b0281f (first looks): `XO_INK_XH=31` reads 16,468 tokens in 9,681 ms where

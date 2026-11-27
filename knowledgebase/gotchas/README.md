@@ -3,6 +3,8 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [metal-bfloat-needs-explicit-cast.md](metal-bfloat-needs-explicit-cast.md): Observed 2026-11-27: Metal converts float to half implicitly but not float to bfloat; a kernel variant compiled with a define ahead of the source failed only at run time, past kcheck.sh (task #1045)
+- [test-let-shadows-parameter.md](test-let-shadows-parameter.md): Observed 2026-11-27: a `let kh` buffer shadowed the parameter `kh` (kv heads) in a GPU test, which then compared two kernels on garbage and passed (task #1045)
 - [gpu-weights-not-resident.md](gpu-weights-not-resident.md): Observed 2026-11-26: F_NOCACHE does not keep unaligned reads out of the file cache, a model run's reads ate the free pages, and its GPU-only weights were then paged in at each use: the same DeepSeek run 10 to 20 times slower, peak rss 35 of 47 GiB; the reads are page aligned now and guard.sh flags such a run as TIMING VOID.
 - [watchdog-kills-time-not-model.md](watchdog-kills-time-not-model.md): Observed 2026-11-25: a run script's watchdog killed /usr/bin/time's id, not the model's, so stopped Qwen3-235B runs went on and six piled up until the Mac's kernel panicked; and TERM alone does not stop an Xo program in a GPU run (bench/qwen-lowbit/guard.sh, task #952)
 - [claude-peer-socket-format.md](claude-peer-socket-format.md): Anticipated: xw posts job notices to Claude Code's session sockets in Claude Code's internal format (2.1.331, peerProtocol 1); an update can change it, so a failed post falls back to claude -p and a silent change needs a recapture

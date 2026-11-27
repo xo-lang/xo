@@ -64,22 +64,8 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   if (os.env.get("XO_INK_XH16") ?? "") == "half" {
     m.half16(false)?
   }
-  m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
-  if m.kvh > 0 {
-    m.k_qkv = m.k_qkvk
-    m.k_attqm = m.k_attqmk
-    m.k_attvm = m.k_attvmk
-    m.k_attqm1 = m.k_attqm1k
-    m.k_attvm1 = m.k_attvm1k
-    m.k_attsc = m.k_attsck
-    m.k_attv = m.k_attvk
-    m.k_attvg = m.k_attvgk
-    m.k_qkvg = m.k_qkvgk
-    m.k_attqm1d = m.k_attqm1dk
-    m.k_attvm1d = m.k_attvm1dk
-    // (ikqkvg, XO_INK_FUSE bit 4, writes float32 caches: not with half ones)
-    m.fuse = ink_kvh_fuse(m.fuse)
-  }
+  // (XO_INK_KVH as `metal ink` reads it: the caches' storage; the chat engine runs the default precision)
+  m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? INK_KVH_DEF)?
   // (before any token: the state a new conversation starts from)
   let h0 = m.snap_keep(0)
   // (the first run on the GPU pages the weights in)

@@ -51,6 +51,7 @@ directories outside the repository.
   A row void for other processes' CPU names the three busiest at the first sample over the line (`OUT.others`:
   command name and pid only).
 - `ink_batch_check.sh`: the Inkling engine's batched prompt read against the token at a time read (task #1012).
+- `ink_snap_check.sh`: a snapshot written with float32 caches restored into bfloat16 caches and the reverse, each against its setting's plain run (task #1045).
 - `ink_fuse_check.sh`: the Inkling engine with `XO_INK_FUSE` 15, 7, 1, 2, 4 and 8 against 0, tokens and every generated step's logits byte for byte (task #1030); needs the model.
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).

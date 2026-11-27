@@ -2252,8 +2252,8 @@ test "ikattfa (a batch's attention in one pass, mlx-lm's method) is the attentio
 // ikattfak (ikattfa on half caches) against ikattfa on the float32 caches those halves were rounded from: sn
 // positions from p0, `heads` heads of 128 on kv heads of `per`, a ring, with or without a window. (values that
 // differ in a bit, values compared, how many are not zero)
-fn inkt_attfak(heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Int, Int, Int) {
-  let src = ink_src()
+fn inkt_attfak(pre: Str, heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Int, Int, Int) {
+  let src = pre + ink_src()
   var ks: List[Int] = []
   for name in ["ikattfa", "ikattfak", "ikattrb", "ikcopyh"] {
     match mk_kernel(src, name) {
@@ -2275,8 +2275,15 @@ fn inkt_attfak(heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, 
   var kc: List[Float] = []
   var vc: List[Float] = []
   for i in 0..(ring * kvw) {
-    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
-    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+    if pre != "" {
+      // (7 bits of magnitude over a power of two: what a bfloat and a half both hold exactly, so the float32
+      // caches ikattfa reads are the 16 bit ones' values)
+      kc.push(Float((i * 53 + 7) % 97 - 48) / 64.0)
+      vc.push(Float((i * 31 + 5) % 89 - 44) / 32.0)
+    } else {
+      kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+      vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+    }
   }
   var rr: List[Float] = []
   for i in 0..(sn * heads * d_rel) {
@@ -2338,17 +2345,17 @@ fn inkt_attfak(heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, 
 }
 
 test "ikattfak (the one pass attention on half caches) is ikattfa on the float32 caches in every bit: 40 positions over 340 keys, and a window of 64 in a ring of 256" {
-  let (d1, n1, live1) = inkt_attfak(2, 2, 300, 40, 0, 1024, 300, 512)
+  let (d1, n1, live1) = inkt_attfak("", 2, 2, 300, 40, 0, 1024, 300, 512)
   expect(d1) == 0
   expect(live1 > n1 * 9 / 10) == true
-  let (d2, n2, live2) = inkt_attfak(4, 2, 300, 40, 1, 64, 1024, 256)
+  let (d2, n2, live2) = inkt_attfak("", 4, 2, 300, 40, 1, 64, 1024, 256)
   expect(d2) == 0
   expect(live2 > n2 * 9 / 10) == true
 }
 
 // inkt_qkvg_pair on half caches (XO_INK_KVH; task #1045 step D): ikqkvk and ikattqg1 against ikqkvgk alone.
-fn inkt_qkvgk_pair(heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
-  let src = ink_src()
+fn inkt_qkvgk_pair(pre: Str, heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
+  let src = pre + ink_src()
   var ks: List[Int] = []
   for name in ["ikqkvk", "ikattqg1", "ikqkvgk"] {
     match mk_kernel(src, name) {
@@ -2444,8 +2451,19 @@ fn inkt_qkvgk_pair(heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
 
 // inkt_attd_pair on half caches: ikattqm1dk and ikattvm1dk (the half caches as the products' operands) against
 // the copying ikattqm1k and ikattvm1k.
-fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Int, Int, Int) {
-  let src = ink_src()
+// Whether b is not a: in any bit (tol 0), or by more than tol of the larger magnitude plus tol.
+fn inkt_offby(a: Float, b: Float, tol: Float) -> Bool {
+  if tol == 0.0 {
+    return Float32(a).to_bits() != Float32(b).to_bits()
+  }
+  let d = if a > b { a - b } else { b - a }
+  let ma = if a < 0.0 { -a } else { a }
+  let mb = if b < 0.0 { -b } else { b }
+  d > tol * ((if ma > mb { ma } else { mb }) + 1.0)
+}
+
+fn inkt_attdk_pair(pre: Str, tol: Float, kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Int, Int, Int) {
+  let src = pre + ink_src()
   var ks: List[Int] = []
   for name in ["ikattqm1k", "ikattqm1dk", "ikattvm1k", "ikattvm1dk", "ikcopyh"] {
     match mk_kernel(src, name) {
@@ -2481,9 +2499,10 @@ fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, I
   mg.xg_write_at(kb, 0, q35t_f32s(kc))
   let vb = mg.xg_alloc(vc.len() * 4)
   mg.xg_write_at(vb, 0, q35t_f32s(vc))
-  // (the half caches: the float32 values rounded by ikcopyh)
-  let kh = mg.xg_alloc(kc.len() * 2 + 64)
-  let vh = mg.xg_alloc(vc.len() * 2 + 64)
+  // (the 16 bit caches: the float32 values rounded by ikcopyh. Their names must not be `kh`, the kv heads:
+  // that shadowing made both kernels run with a buffer handle as the head count until 2026-11-27)
+  let khb = mg.xg_alloc(kc.len() * 2 + 64)
+  let vhb = mg.xg_alloc(vc.len() * 2 + 64)
   let wb = mg.xg_alloc(wts.len() * 4)
   mg.xg_write_at(wb, 0, q35t_f32s(wts))
   let sc1 = mg.xg_alloc(rows * s2 * 4)
@@ -2496,12 +2515,12 @@ fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, I
   let qp = [u(d), u(kvw), u(s2), u(first), u(ring), u(0), u(keys), u(kh)]
   let vp = [u(d), u(kvw), u(s2), u(first), u(ring), u(INK_VR), u(keys), u(kt64), u(kh)]
   mg.xg_begin()
-  run_plain(ks[4], [kb, kh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
-  run_plain(ks[4], [vb, vh], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
-  let _q1 = kadd(ks[0], [qb, kh, sc1], (kt64 / 64) * 128, kh, 128, qp)
-  let _q2 = kadd(ks[1], [qb, kh, sc2], (kt64 / 64) * 128, kh, 128, qp)
-  let _v1 = kadd(ks[2], [wb, vh, p1], (d / 64) * 128, ranges * kh, 128, vp)
-  let _v2 = kadd(ks[3], [wb, vh, p2], (d / 64) * 128, ranges * kh, 128, vp)
+  run_plain(ks[4], [kb, khb], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  run_plain(ks[4], [vb, vhb], ring * kvw, [u(0), u(0), u(kvw), u(kvw), u(kvw)])
+  let _q1 = kadd(ks[0], [qb, khb, sc1], (kt64 / 64) * 128, kh, 128, qp)
+  let _q2 = kadd(ks[1], [qb, khb, sc2], (kt64 / 64) * 128, kh, 128, qp)
+  let _v1 = kadd(ks[2], [wb, vhb, p1], (d / 64) * 128, ranges * kh, 128, vp)
+  let _v2 = kadd(ks[3], [wb, vhb, p2], (d / 64) * 128, ranges * kh, 128, vp)
   if mg.xg_commit() < 0 {
     return (-2, 0, 0, 0)
   }
@@ -2512,7 +2531,7 @@ fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, I
   for r in 0..rows {
     for c in 0..keys {
       let i = r * s2 + c
-      if Float32(a[i]).to_bits() != Float32(b[i]).to_bits() {
+      if inkt_offby(a[i], b[i], tol) {
         sdiff += 1
       }
       if a[i] != 0.0 {
@@ -2525,42 +2544,42 @@ fn inkt_attdk_pair(kh: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, I
   let pb = inkt_floats(p2, n)
   var vdiff = 0
   for (i, v) in pa.indexed() {
-    if Float32(v).to_bits() != Float32(pb[i]).to_bits() {
+    if inkt_offby(v, pb[i], tol) {
       vdiff += 1
     }
     if v != 0.0 {
       live += 1
     }
   }
-  for buf in [qb, kb, vb, kh, vh, wb, sc1, sc2, p1, p2] {
+  for buf in [qb, kb, vb, khb, vhb, wb, sc1, sc2, p1, p2] {
     mg.xg_free(buf)
   }
   (sdiff, vdiff, rows * keys + n, live)
 }
 
 test "ikattqm1dk and ikattvm1dk (half caches as the products' operands) are ikattqm1k and ikattvm1k in every bit: 701 keys of 2 kv heads of 128, 1,024 keys wrapping a ring of 1,088, and 40 keys" {
-  let (s1, v1, n1, live1) = inkt_attdk_pair(2, 128, 701, 0, 768)
+  let (s1, v1, n1, live1) = inkt_attdk_pair("", 0.0, 2, 128, 701, 0, 768)
   expect(s1) == 0
   expect(v1) == 0
   expect(live1 > n1 / 2) == true
-  let (s2, v2, n2, live2) = inkt_attdk_pair(2, 128, 1024, 500, 1088)
+  let (s2, v2, n2, live2) = inkt_attdk_pair("", 0.0, 2, 128, 1024, 500, 1088)
   expect(s2) == 0
   expect(v2) == 0
   expect(live2 > n2 / 2) == true
-  let (s3, v3, _n3, _l3) = inkt_attdk_pair(1, 64, 40, 3, 64)
+  let (s3, v3, _n3, _l3) = inkt_attdk_pair("", 0.0, 1, 64, 40, 3, 64)
   expect(s3) == 0
   expect(v3) == 0
 }
 
 test "ikqkvgk (the fused writer on half caches) is ikqkvk and ikattqg1: the float32 pair's shapes" {
-  let (off, differ, n, zeros) = inkt_qkvgk_pair(8, 2, 13)
+  let (off, differ, n, zeros) = inkt_qkvgk_pair("", 8, 2, 13)
   expect(differ) == 0
   expect(n) == 2 * 8 * 64
   // half of qm's rows are past a key head's 4 heads
   expect(zeros >= n / 2) == true
   expect(zeros < n / 2 + 32) == true
   expect(off < 0.00001) == true
-  let (off2, differ2, n2, zeros2) = inkt_qkvgk_pair(16, 2, 600)
+  let (off2, differ2, n2, zeros2) = inkt_qkvgk_pair("", 16, 2, 600)
   expect(differ2) == 0
   expect(zeros2 < 32) == true
   expect(n2) == 2 * 8 * 64
@@ -2699,4 +2718,119 @@ test "the router's scores as one matmul2d product and iksig are ikrouter's withi
   expect(w2 >= 0.0) == true
   expect(w2 < 0.00002) == true
   expect(live2 > n2 * 9 / 10) == true
+}
+
+// bfloat16 caches (XO_INK_KVH=3; task #1045 step D): the cache kernels compiled with IKKV bfloat (and ikcopyh
+// with IKH16 bfloat, which rounds the tests' float32 caches). The one pass attention reads them as ikattfa
+// reads float32 caches of the same values (values a bfloat holds exactly; read as IEEE half they would be other
+// numbers), and the fused writer and the caches as operands agree with the kernels they fuse in every bit.
+test "bfloat16 caches (XO_INK_KVH=3): ikattfak is ikattfa on float32 caches of the same values in every bit; ikqkvgk is ikqkvk and ikattqg1; ikattqm1dk and ikattvm1dk are ikattqm1k and ikattvm1k" {
+  let pre = "#define IKKV bfloat\n#define IKH16 bfloat\n"
+  let (d1, n1, live1) = inkt_attfak(pre, 2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d1) == 0
+  expect(live1 > n1 * 9 / 10) == true
+  let (d2, n2, live2) = inkt_attfak(pre, 4, 2, 300, 40, 1, 64, 1024, 256)
+  expect(d2) == 0
+  expect(live2 > n2 * 9 / 10) == true
+  let (off, differ, n, _zeros) = inkt_qkvgk_pair(pre, 8, 2, 13)
+  expect(differ) == 0
+  expect(n) == 2 * 8 * 64
+  expect(off < 0.00001) == true
+  let (s1, v1, m1, l1) = inkt_attdk_pair(pre, 0.0, 2, 128, 701, 0, 768)
+  expect(s1) == 0
+  expect(v1) == 0
+  expect(l1 > m1 / 2) == true
+  let (s2, v2, m2, l2) = inkt_attdk_pair(pre, 0.0, 2, 128, 1024, 500, 1088)
+  expect(s2) == 0
+  expect(v2) == 0
+  expect(l2 > m2 / 2) == true
+}
+
+// The same values with the bfloat caches read by the half kernel (IKKV left as half): the test above must
+// be able to fail, so this one shows the two types are different numbers on these values.
+test "a bfloat16 cache read as IEEE half is other numbers: ikattfak compiled for half differs from ikattfa on caches written as bfloat" {
+  let (d1, n1, _live1) = inkt_attfak("#define IKH16 bfloat\n", 2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d1 > n1 / 2) == true
+}
+
+// A 16 bit cache's values through iksnkw (widened to float32) and iksnkn (narrowed back), the kernels compiled
+// with `pre` ahead of the source: n values from a float32 list narrowed at value offset 3, widened again at
+// offset 5. (values whose widened number is not the expected 16 bit rounding of the input, values that do not
+// survive a second narrowing and widening in every bit, bytes changed outside the written ranges)
+fn inkt_snk_trip(pre: Str, bf: Bool, n: Int) -> (Int, Int, Int) {
+  let src = pre + ink_src()
+  let kw = mk_kernel(src, "iksnkw") ?? _e => return (-1, 0, 0)
+  let kn = mk_kernel(src, "iksnkn") ?? _e => return (-1, 0, 0)
+  var vals: List[Float] = []
+  for i in 0..n {
+    vals.push(Float((i * 37 + 11) % 101 - 50) / 7.0 + Float(i % 13) / 4099.0)
+  }
+  let fb = mg.xg_alloc(n * 4)
+  mg.xg_write_at(fb, 0, q35t_f32s(vals))
+  let cb = mg.xg_alloc((n + 8) * 2)
+  let w1 = mg.xg_alloc((n + 16) * 4)
+  let c2 = mg.xg_alloc((n + 8) * 2)
+  let w2 = mg.xg_alloc((n + 16) * 4)
+  for buf in [cb, w1, c2, w2] {
+    mg.xg_zero(buf)
+  }
+  mg.xg_begin()
+  run_plain(kn, [fb, cb], n, [u(0), u(3)])
+  run_plain(kw, [cb, w1], n, [u(3), u(5)])
+  run_plain(kn, [w1, c2], n, [u(5), u(3)])
+  run_plain(kw, [c2, w2], n, [u(3), u(5)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let a = inkt_floats(w1, n + 16)
+  let b = inkt_floats(w2, n + 16)
+  var wrong = 0
+  var moved = 0
+  var outside = 0
+  for i in 0..(n + 16) {
+    if i < 5 || i >= n + 5 {
+      if a[i] != 0.0 || b[i] != 0.0 {
+        outside += 1
+      }
+      continue
+    }
+    let v = vals[i - 5]
+    // a bfloat keeps a float32's high 16 bits (8 bits of magnitude): within 1 part in 128 of the value; a half
+    // keeps 11: within 1 part in 1,024
+    let off = if a[i] > v { a[i] - v } else { v - a[i] }
+    let mag = if v < 0.0 { -v } else { v }
+    let lim = if bf { mag / 128.0 } else { mag / 1024.0 }
+    if off > lim || (bf && Int(Float32(a[i]).to_bits()) % 65536 != 0) {
+      wrong += 1
+    }
+    if Float32(a[i]).to_bits() != Float32(b[i]).to_bits() {
+      moved += 1
+    }
+  }
+  let cv = mg.xg_read_at(cb, 0, (n + 8) * 2).view[UInt16]()
+  for i in 0..3 {
+    if Int(cv[i]) != 0 {
+      outside += 1
+    }
+  }
+  for i in (n + 3)..(n + 8) {
+    if Int(cv[i]) != 0 {
+      outside += 1
+    }
+  }
+  for buf in [fb, cb, w1, c2, w2] {
+    mg.xg_free(buf)
+  }
+  (wrong, moved, outside)
+}
+
+test "iksnkn and iksnkw (a snapshot's values into a 16 bit cache and back) round to the cache's type, half or bfloat, and a second trip changes no bit: 1,000 values at offsets" {
+  let (w1, m1, o1) = inkt_snk_trip("", false, 1000)
+  expect(w1) == 0
+  expect(m1) == 0
+  expect(o1) == 0
+  let (w2, m2, o2) = inkt_snk_trip("#define IKKV bfloat\n", true, 1000)
+  expect(w2) == 0
+  expect(m2) == 0
+  expect(o2) == 0
 }
