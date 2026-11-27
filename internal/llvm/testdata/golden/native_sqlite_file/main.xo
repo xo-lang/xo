@@ -2,7 +2,9 @@
 // read back by a second connection, in WAL mode and then the rollback
 // journal, so the unix VFS's open, pwrite, fsync, fcntl locks, ftruncate,
 // fstat and unlink all run (on FreeBSD through the C names decision 0573
-// `use c` stage 4 gives the binding).
+// `use c` stage 4 gives the binding). The files go in a new directory of
+// their own, since another test can run this program in the same working
+// directory at the same time (alert #217574, TestGoldenFilesNotShared).
 use std/sql
 use std/sqlite
 
@@ -34,6 +36,11 @@ fn round(os: Os, path: Str, mode: Str) ! {
 }
 
 fn main(os: Os) ! {
-  round(os, "xo_sqlite_file_wal.db", "wal")?
-  round(os, "xo_sqlite_file_del.db", "delete")?
+  let cwd = os.fs.cwd()
+  let dir = create_temp_dir(cwd, ".", "xo-sqlite-file-")?
+  defer {
+    cwd.remove_all(dir).ignore_err("the test's directory")
+  }
+  round(os, "${dir}/xo_sqlite_file_wal.db", "wal")?
+  round(os, "${dir}/xo_sqlite_file_del.db", "delete")?
 }
