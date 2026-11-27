@@ -280,6 +280,26 @@ engine now generates faster than both competitors at every length measured throu
 (the read batch's buffers: 20,186 MB against 19,664 with room for 34,000 positions; `XO_INK_BX=512` gives it
 back). The two void rows agree with their twins; the busiest other process was Spotlight's each time.
 
+### The 04:19 window: 131,548 tokens, the three runtimes (2026-11-27, 04:19:40 to 04:37:49)
+
+A reserved window (the lead's schedules paused, no other agent's runs) for the tracking table's longest rows:
+the Xo engine at main 8e6abcba8b, float32, default settings, two rows; mlx-lm (pull request 2086, 4-bit) and
+llama.cpp (Q4_K_M) on the same prompt, one row each. 300 tokens generated, every row a fresh process through
+bench/qwen-lowbit/guard.sh.
+
+| engine | context, tokens | prompt read | generation, tokens a second | memory |
+|---|---|---|---|---|
+| Xo 8e6abcba8b: void (others at 257%) | 131,548 | 244,359 ms: 538 tokens a second | 34.6 | footprint 27,236 MB |
+| Xo 8e6abcba8b: void (others at 262%) | 131,548 | 244,240 ms: 539 | 34.6 | 27,237 MB |
+| mlx-lm | 131,548 | 1,607 | 35.8 | peak 24.9 GB |
+| llama.cpp | 131,548 | 308 | 33.3 | rss 22.4 GiB |
+
+Both Xo rows are void again, for Spotlight's indexer (corespotlightd the busiest other process both times; a
+row here takes four minutes and the pause of the lead's schedules does not reach it): eight void rows of the
+Xo engine at this length so far, these two agreeing within 0.1%. As they stand: generation 34.6 against
+mlx-lm's 35.8 (0.97; it was 30.2, 0.85) and ahead of llama.cpp's 33.3; the read 538 against 1,607 (0.34; it
+was 495).
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh

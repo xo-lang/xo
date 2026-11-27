@@ -23,15 +23,15 @@ three do not share weights. Tokens a second throughout; "gap" is the newest Xo f
 | 32,908 tokens, generation | 47.1 | 42.6 MLX; 42.1 llama.cpp | 1.11 | 43.2 |
 | 65,788 tokens, read | 782 | 2,288 MLX (2,312 at 02:39, void) | 0.34 | 700 |
 | 65,788 tokens, generation | 42.4 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.04 | 39.2 |
-| 131,548 tokens, read | not measured at this commit (495, void, four rows at 6cb77b3b95 and 2994d522d2) | 1,613 MLX | 0.31 | not measured |
-| 131,548 tokens, generation | not measured at this commit (30.2, void, four rows) | 35.5 MLX | 0.85 | not measured |
+| 131,548 tokens, read | 538 (void, two rows of the 04:19 window) | 1,613 MLX (1,607 at 04:19) | 0.33 | 495 (void, 6cb77b3b95) |
+| 131,548 tokens, generation | 34.6 (void, two rows) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 0.97 | 30.2 (void, 6cb77b3b95) |
 
 Every Xo and competitor figure is a row without a void mark in a reserved window unless said; the competitors'
 rows are the 02:39 window's (the same shapes, 90 minutes earlier on the same Mac) where no earlier clean row
-was better. The Xo engine has no row at 131,548 tokens at this commit and none without a mark at any: six rows
-there were void, all for other processes' CPU. Ahead on six rows of eleven (generation at every length through
-65,788 tokens, where it was two rows a day earlier), behind on five (every read, 2.7 to 3.0 times, and
-generation at 131,548 as last measured).
+was better. The Xo engine has no row without a mark at 131,548 tokens at any commit: eight rows there were void, all for
+other processes' CPU (Spotlight's indexer), the two of the 04:19 window among them. Ahead on six rows of
+eleven (generation at every length through 65,788 tokens, where it was two rows a day earlier), 3% behind on
+one by its void rows (generation at 131,548), behind on four (every read, 2.7 to 3.0 times).
 
 What the measurement switches would add, were the owner to allow them
 ([inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md) and the 02:39 window's rows on a branch of
