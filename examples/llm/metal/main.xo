@@ -586,6 +586,11 @@ fn main(os: Os) {
     None => {}
   }
   os.stdio.println("metal on ${mg.xg_device()}")
+  if (args.get(0) ?? "") == "mmbench" {
+    // mmbench [ROUNDS]: matmul2d's rate by operand type on Inkling's shapes (mmbench.xo, task #1040); no model
+    mmbench(os, Int.parse(args.get(1) ?? "") ?? 7)
+    return
+  }
   if (args.get(0) ?? "") == "dispatch" {
     // dispatch [N [ROUNDS [GRID]]]: what a run costs through the shim
     // (dispatch.xo, task #1026); no model

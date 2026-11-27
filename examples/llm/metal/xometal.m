@@ -581,6 +581,11 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     pd.sampleBufferAttachments[0].startOfEncoderSampleIndex = 2 * (prof_n % PROF_PER);
     pd.sampleBufferAttachments[0].endOfEncoderSampleIndex = 2 * (prof_n % PROF_PER) + 1;
     batch_enc = [batch_cb computeCommandEncoderWithDescriptor:pd];
+    // XO_METAL_LABELS=1 (with the per-kernel profile, which gives every run its own encoder): the encoder is
+    // labeled with the kernel's name, so a GPU trace (xctrace's Metal instruments) shows runs by kernel
+    static int labels = -1;
+    if (labels < 0) labels = getenv("XO_METAL_LABELS") ? 1 : 0;
+    if (labels) { NSString *kn = knames[@(kernel)]; if (kn) batch_enc.label = kn; }
     prof_k[prof_n++] = kernel;
   }
   [batch_enc setComputePipelineState:p];

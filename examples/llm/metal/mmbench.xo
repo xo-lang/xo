@@ -1,0 +1,149 @@
+// The read's ceiling by operand type (task #1040, owner 2026-11-27): one product a run, c [M, N] (float32) =
+// a [M, K] times the rows of w [N, K], by MetalPerformancePrimitives' matmul2d on Inkling 2 Mini's shapes, with
+// the operands as float, half or bfloat and the primitive's precision exact or reduced. No model: the buffers
+// are filled on the GPU. Three forms:
+//   dev   both operands device tensors, tiles of 32 x 64, four SIMD groups (ikmmx's form: the dense products)
+//   tg16  w copied a step of 64 into a threadgroup tile, the sums held in the op's destination registers, tiles
+//         of 16 rows (ikxqf's form without its decode: the experts)
+//   tg32, tg48, tg64  the same with tiles of 32, 48 and 64 rows
+// `metal mmbench [ROUNDS]` prints a table, one row a variant: GPU microseconds a run (the median) and
+// multiply-adds a second. A variant the compiler refuses is a row saying so.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+fn mmb_head() -> Str {
+  "#include <metal_stdlib>\n#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\nusing namespace metal;\nusing namespace mpp::tensor_ops;\n"
+}
+
+// (values in -1..1 over 64 steps, none a power of two's multiple only: a product of them is not exact in half)
+fn mmb_fill_src(ty: Str) -> Str {
+  "${mmb_head()}kernel void fill(device ${ty} *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  o[g] = ${ty}((float((g * 2654435761u + p[0]) >> 23 & 63u) - 31.5f) / 37.0f);\n}\n"
+}
+
+fn mmb_dev_src(ta: Str, tb: Str, reduced: Bool) -> Str {
+  var b = StrBuilder.new()
+  b.write(mmb_head())
+  b.write("kernel void mm(device ${ta} *a [[buffer(0)]], device ${tb} *w [[buffer(1)]], device float *c [[buffer(2)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {\n")
+  b.write("  tensor<device ${ta}, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(p[2], p[0]));\n")
+  b.write("  tensor<device ${tb}, dextents<int32_t, 2>, tensor_inline> B(w, dextents<int32_t, 2>(p[2], p[1]));\n")
+  b.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(p[1], p[0]));\n")
+  b.write("  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, ${if reduced { "true" } else { "false" }});\n")
+  b.write("  matmul2d<desc, execution_simdgroups<4>> op;\n")
+  b.write("  auto mA = A.slice(0, tg.y * 32);\n  auto mB = B.slice(0, tg.x * 64);\n  auto mC = C.slice(tg.x * 64, tg.y * 32);\n  op.run(mA, mB, mC);\n}\n")
+  b.freeze()
+}
+
+fn mmb_tg_src(ta: Str, tb: Str, reduced: Bool, tm: Int) -> Str {
+  var b = StrBuilder.new()
+  b.write(mmb_head())
+  b.write("kernel void mm(device ${ta} *a [[buffer(0)]], device const ${tb} *w [[buffer(1)]], device float *c [[buffer(2)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {\n")
+  b.write("  threadgroup ${tb} wt[64 * 64];\n  uint k = p[2], R = p[1], row0 = tg.x * 64;\n")
+  b.write("  tensor<device ${ta}, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));\n")
+  b.write("  tensor<threadgroup ${tb}, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));\n")
+  b.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[0]));\n")
+  b.write("  constexpr auto desc = matmul2d_descriptor(${tm}, 64, 64, false, true, ${if reduced { "true" } else { "false" }}, matmul2d_descriptor::mode::multiply_accumulate);\n")
+  b.write("  matmul2d<desc, execution_simdgroups<4>> op;\n")
+  b.write("  auto mC = C.slice(row0, tg.y * ${tm});\n  auto a0 = A.slice(0, tg.y * ${tm});\n")
+  b.write("  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();\n")
+  b.write("  #pragma clang loop unroll(full)\n  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }\n")
+  b.write("  for (uint kk = 0; kk < k; kk += 64) {\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+  b.write("    for (uint q = 0; q < 32; q++) {\n      uint i = lid * 32 + q, r = i / 64, cc = i % 64;\n      wt[r * 64 + cc] = w[ulong(row0 + r) * k + kk + cc];\n    }\n")
+  b.write("    threadgroup_barrier(mem_flags::mem_threadgroup);\n    auto mA = A.slice(kk, tg.y * ${tm});\n    op.run(mA, B, ct);\n  }\n  ct.store(mC);\n}\n")
+  b.freeze()
+}
+
+fn mmb_median(xs: List[Int]) -> Int {
+  let s = xs.sort()
+  s[s.len() / 2]
+}
+
+fn mmb_u(n: Int) -> UInt32 { UInt32(n) }
+
+// One buffer of n elements of `ty` (4 bytes an element allotted), filled on the GPU; 0 on failure.
+fn mmb_buf(ty: Str, n: Int, seed: Int) -> Int uses ffi {
+  let k = mg.xg_kernel(mmb_fill_src(ty), "fill")
+  if k == 0 {
+    return 0
+  }
+  let b = mg.xg_alloc(n * 4)
+  if b == 0 {
+    return 0
+  }
+  mg.xg_begin()
+  let _r = mg.xg_add(k, view_of([b]), n, 1, 0, view_of([mmb_u(seed)]))
+  if mg.xg_commit() < 0 {
+    return 0
+  }
+  b
+}
+
+fn mmbench(os: Os, rounds: Int) {
+  let types = ["float", "half", "bfloat"]
+  // (the 16,468 read's batch: 1,024 positions, 8 experts each)
+  let shapes = [("experts in (8,192 x 2,304 by 2,304)", 8192, 2304, 2304), ("experts out (8,192 x 1,152 by 2,304)", 8192, 1152, 2304), ("dense (1,024 x 2,304 by 2,304)", 1024, 2304, 2304)]
+  os.stdio.println("mmbench: matmul2d by operand type; median GPU microseconds a run of ${rounds} (after one not counted); c is float32")
+  os.stdio.println("| shape | form | a | w | precision | us a run | multiply-adds a second, 1e9 | c[0] | c[last] |")
+  os.stdio.println("|---|---|---|---|---|---|---|---|---|")
+  for (sname, m, k, n) in shapes {
+    var abufs: List[Int] = []
+    var wbufs: List[Int] = []
+    for ty in types {
+      abufs.push(mmb_buf(ty, m * k, 1))
+      wbufs.push(mmb_buf(ty, n * k, 7))
+    }
+    let c = mg.xg_alloc(m * n * 4)
+    if c == 0 {
+      os.stdio.println("mmbench: ${mg.xg_last_error()}")
+      return
+    }
+    for (form, tm) in [("dev", 32), ("tg16", 16), ("tg32", 32), ("tg48", 48), ("tg64", 64)] {
+      for ai in 0..3 {
+        for wi in 0..3 {
+          // (the pairs asked for: the same type both sides, and float activations with 16 bit weights)
+          if ai != wi && ai != 0 {
+            continue
+          }
+          for reduced in [false, true] {
+            let src = if form == "dev" { mmb_dev_src(types[ai], types[wi], reduced) } else { mmb_tg_src(types[ai], types[wi], reduced, tm) }
+            let prec = if reduced { "reduced" } else { "exact" }
+            let kern = mg.xg_kernel(src, "mm")
+            if kern == 0 || abufs[ai] == 0 || wbufs[wi] == 0 {
+              os.stdio.println("| ${sname} | ${form} | ${types[ai]} | ${types[wi]} | ${prec} | refused: ${mg.xg_last_error()} | | | |")
+              continue
+            }
+            var us: List[Int] = []
+            var bad = false
+            for r in 0..(rounds + 1) {
+              mg.xg_begin()
+              let _a = mg.xg_add(kern, view_of([abufs[ai], wbufs[wi], c]), (n / 64) * 128, m / tm, 128, view_of([mmb_u(m), mmb_u(n), mmb_u(k)]))
+              if mg.xg_commit() < 0 {
+                bad = true
+                break
+              }
+              if r > 0 {
+                us.push(mg.xg_last_gpu_us())
+              }
+            }
+            if bad {
+              os.stdio.println("| ${sname} | ${form} | ${types[ai]} | ${types[wi]} | ${prec} | failed: ${mg.xg_last_error()} | | | |")
+              continue
+            }
+            let med = mmb_median(us)
+            // (the rows the grid covers: whole tiles only)
+            let rate = if med > 0 { (m / tm) * tm * n * k / med / 1000 } else { 0 }
+            let c0 = mg.xg_read_at(c, 0, 4).view[Float32]()[0]
+            let cl = mg.xg_read_at(c, (m * n - 1) * 4, 4).view[Float32]()[0]
+            os.stdio.println("| ${sname} | ${form} | ${types[ai]} | ${types[wi]} | ${prec} | ${med} | ${rate} | ${c0} | ${cl} |")
+          }
+        }
+      }
+    }
+    for b in abufs {
+      mg.xg_free(b)
+    }
+    for b in wbufs {
+      mg.xg_free(b)
+    }
+    mg.xg_free(c)
+  }
+}

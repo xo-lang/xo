@@ -238,6 +238,14 @@ Measurements: `bench/results/ds41-2026-11-26.md`.
 
 ## Inkling 2 Mini (ink.xo)
 
+`metal mmbench [ROUNDS]` measures MetalPerformancePrimitives' matmul2d by operand type on Inkling 2 Mini's
+shapes, with no model (`metal/mmbench.xo`, task #1040): one product a run with the operands as float, half or
+bfloat, exact and with the reduced-precision flag, in the dense kernel's form and the experts' form at tiles of
+16 and 64 rows, as a table of GPU microseconds a run and multiply-adds a second. On an M5 Ultra (2026-11-27):
+exact float32 10 to 12e12 a second, 17 to 19e12 with the flag, 21 to 26e12 with both operands in 16 bits; the
+experts' form at tiles of 16 rows runs at half the rate of tiles of 64
+([bench/results/inkling-read-ceiling-2026-11-27.md](../../bench/results/inkling-read-ceiling-2026-11-27.md)).
+
 `metal dispatch [N [ROUNDS [GRID]]]` measures what a run costs through the shim, with no model
 (`metal/dispatch.xo`, task #1026): N runs a batch (1,572, Inkling's runs a generated token at 64k positions) of
 a kernel that writes one float a thread, issued as the engines issue theirs (`xg_begin`, `xg_add`,
@@ -485,7 +493,8 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
   process's GPU buffers outside the timed parts.
 - `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own); `2`: over
-  the prompt's read. The
+  the prompt's read. With `XO_METAL_LABELS=1` each profiled run's encoder carries its kernel's name, so a GPU
+  trace (xctrace's Metal instruments) shows the runs by kernel (task #1041). The
   kernels that reduce a whole vector (the norm, the mix over depth, the loop's message gate) run as threadgroups
   of 256 threads whose SIMD groups' sums meet in threadgroup memory: on one SIMD group of 32 threads they were
   half of a token's time.

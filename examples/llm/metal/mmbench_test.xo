@@ -1,0 +1,15 @@
+// mmbench's generated kernels (task #1040): every form compiles for every operand type, exact and reduced.
+// (The table is a measurement, run by hand: `metal mmbench`.)
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+test "mmbench: the fill kernel and the three forms compile for float, half and bfloat operands" {
+  for ty in ["float", "half", "bfloat"] {
+    expect(mg.xg_kernel(mmb_fill_src(ty), "fill") != 0) == true
+    for reduced in [false, true] {
+      expect(mg.xg_kernel(mmb_dev_src(ty, ty, reduced), "mm") != 0) == true
+      expect(mg.xg_kernel(mmb_tg_src(ty, ty, reduced, 16), "mm") != 0) == true
+      expect(mg.xg_kernel(mmb_tg_src("float", ty, reduced, 64), "mm") != 0) == true
+    }
+  }
+}
