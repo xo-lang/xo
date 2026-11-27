@@ -79,11 +79,12 @@ guard_footprint() {
 }
 
 # The GPU buffers' resident share from a `vmmap --summary` text FILE: "PCT SWAPPED_KB" over its IOAccelerator
-# rows (size, resident, dirty, swapped are the first four sizes of a row); nothing when it has no such row.
+# rows (size, resident, dirty, swapped are the first four sizes of a row), then the resident KB; nothing when it
+# has no such row.
 guard_gpu_share() {
   awk 'function kb(v,  n) { n = v + 0; if (v ~ /G$/) return n * 1048576; if (v ~ /M$/) return n * 1024; if (v ~ /T$/) return n * 1073741824; return n }
     /^IOAccelerator/ { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9.]+[KMGT]$/) { sz += kb($i); rs += kb($(i + 1)); sw += kb($(i + 3)); break } }
-    END { if (sz > 0) printf "%d %d", rs / sz * 100, sw }' "$1" 2>/dev/null
+    END { if (sz > 0) printf "%d %d %d", rs / sz * 100, sw, rs }' "$1" 2>/dev/null
 }
 
 guard_run() {
@@ -121,6 +122,11 @@ guard_run() {
     [ -n "$g_l" ] && [ "$g_l" -gt "$g_load" ] && g_load=$g_l
     g_c=$(ps -axo pid=,ppid=,pcpu= 2>/dev/null | awk -v me="$g_pid" -v sh="$$" '$1 != me && $1 != sh && $2 != sh && $1 != 0 {c += $3} END{printf "%d", c}')
     [ -n "$g_c" ] && [ "$g_c" -gt "$g_cpu" ] && g_cpu=$g_c
+    # (the first sample over the line names its three busiest other processes, pid and command name only, in
+    # OUT.others: on 2026-11-26 three rows were void at 234 to 252% and nothing recorded said what had run)
+    if [ -n "$g_c" ] && [ "$g_c" -gt "${GUARD_MAX_OTHER_CPU:-200}" ] && [ ! -s "$g_out.others" ]; then
+      ps -axo pid=,ppid=,pcpu=,comm= 2>/dev/null | awk -v me="$g_pid" -v sh="$$" '$1 != me && $1 != sh && $2 != sh && $1 != 0 {print $3, $1, $4}' | sort -rn | head -3 | awk '{n = split($3, a, "/"); printf "%s%s(%s)", (NR > 1 ? " " : ""), a[n], $2} END{print ""}' > "$g_out.others"
+    fi
     if [ -n "$g_f" ] && [ "$g_f" -lt "${GUARD_MIN_FREE_GB:-15}" ]; then g_why="free memory $g_f GB, under ${GUARD_MIN_FREE_GB:-15}"; fi
     if [ "$g_g" -gt "${GUARD_MAX_SWAP_MB:-1024}" ]; then g_why="swap grew by $g_g MB"; fi
     g_t=$((g_t + 2))
@@ -159,10 +165,20 @@ guard_run() {
     [ "$g_vm" -lt "${GUARD_VMMAP_N:-2}" ] && g_void=", TIMING VOID: $g_vm of ${GUARD_VMMAP_N:-2} vmmap samples of the GPU buffers"
     while [ $g_vi -le "$g_vm" ] && [ -z "$g_void" ]; do
       g_sh=$(guard_gpu_share "$g_out.vmmap.$g_vi")
+      g_pc=${g_sh%% *}; g_rk=${g_sh##* }; g_sw=${g_sh#* }; g_sw=${g_sw% *}
+      # (the first sample is taken before the read, when the caches for every position are allocated and not yet
+      # touched: at 34,000 positions that alone held the share at 84% with every weight resident. Its test is the
+      # weights': what is resident is at least 95% of the weight total the run printed at load ("loaded N MB",
+      # N in 10^6 bytes), and nothing swapped. A run that prints no such line keeps the share's test.)
+      g_wk=$(awk '/^loaded [0-9]+ MB/{print int($2 * 1000000 / 1024); exit}' "$g_out" 2>/dev/null)
       if [ -z "$g_sh" ]; then
         g_void=", TIMING VOID: vmmap sample $g_vi shows no GPU buffers"
-      elif [ "${g_sh% *}" -lt 95 ] || [ "${g_sh#* }" -gt 0 ]; then
-        g_void=", TIMING VOID: GPU buffers ${g_sh% *}% resident, ${g_sh#* } KB swapped (sample $g_vi)"
+      elif [ "$g_sw" -gt 0 ]; then
+        g_void=", TIMING VOID: GPU buffers ${g_sw} KB swapped (sample $g_vi)"
+      elif [ $g_vi = 1 ] && [ -n "$g_wk" ]; then
+        [ "$g_rk" -lt $((g_wk / 100 * 95)) ] && g_void=", TIMING VOID: GPU buffers resident $((g_rk / 1024)) MiB, under 95% of the weights' $((g_wk / 1024)) MiB (sample 1)"
+      elif [ "$g_pc" -lt 95 ]; then
+        g_void=", TIMING VOID: GPU buffers $g_pc% resident, 0 KB swapped (sample $g_vi)"
       fi
       g_vi=$((g_vi + 1))
     done
@@ -185,7 +201,7 @@ guard_run() {
   g_lmax=$(awk -v l="$g_load" 'BEGIN{printf "%.1f", l / 100}')
   if [ -z "$g_why" ]; then
     if [ "$g_cpu" -gt "${GUARD_MAX_OTHER_CPU:-200}" ]; then
-      g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU"
+      g_void="$g_void, TIMING VOID: other processes at $g_cpu% CPU$([ -s "$g_out.others" ] && echo " (busiest: $(cat "$g_out.others"))")"
     elif [ "${g_j0:-0}" -gt 0 ] || [ "${g_j1:-0}" -gt 0 ]; then
       g_void="$g_void, TIMING VOID: other jobs ran (${g_j0:-0} before, ${g_j1:-0} after)"
     fi

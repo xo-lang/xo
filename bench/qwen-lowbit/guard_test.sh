@@ -118,7 +118,7 @@ fi
   GUARD_JOBS='echo 2'
   GUARD_NAMES='q00[02]mg' guard_run beside "$T/out7c.txt" 60 "$T/q002mg" -c 'sleep 1'
 ) > "$T/log7c.txt" 2>&1
-if grep -q '^loaded .*TIMING VOID: other processes at [0-9]*% CPU)' "$T/log7c.txt" && grep -q '^beside .*TIMING VOID: other jobs ran (2 before, 2 after))' "$T/log7c.txt"; then
+if grep -q '^loaded .*TIMING VOID: other processes at [0-9]*% CPU[ )]' "$T/log7c.txt" && grep -q '^beside .*TIMING VOID: other jobs ran (2 before, 2 after))' "$T/log7c.txt"; then
   echo "ok   a row beside busy processes or another job is marked TIMING VOID"
 else
   echo "FAIL the load and other-job marks"; sed 's/^/     /' "$T/log7c.txt"; fail=1
@@ -223,10 +223,37 @@ TWO='echo "hold: loaded"; sleep 3; echo "hold: done"; exec "$0" 4'
   rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd.sh $T/vm-ok.txt" guard_run vmnone "$T/out17.txt" 60 "$T/q000mg" 3
   echo "share [$(guard_gpu_share "$T/vm-ok.txt")] [$(guard_gpu_share "$T/vm-out.txt")] [$(guard_gpu_share "$T/out17.txt")]"
 ) > "$T/log14.txt" 2>&1
-if grep '^vmok (' "$T/log14.txt" | grep -vq 'TIMING VOID: \(GPU\|[0-9]\|vmmap\|no \|peak\)' && grep -q '^vmout (.*TIMING VOID: GPU buffers 79% resident, 3250585 KB swapped (sample 2)' "$T/log14.txt" && grep -q '^vmone (.*TIMING VOID: 1 of 2 vmmap samples' "$T/log14.txt" && grep -q '^vmnone (.*TIMING VOID: 0 of 2 vmmap samples' "$T/log14.txt" && grep -q '^share \[100 0\] \[79 3250585\] \[\]$' "$T/log14.txt"; then
+if grep '^vmok (' "$T/log14.txt" | grep -vq 'TIMING VOID: \(GPU\|[0-9]\|vmmap\|no \|peak\)' && grep -q '^vmout (.*TIMING VOID: GPU buffers 3250585 KB swapped (sample 2)' "$T/log14.txt" && grep -q '^vmone (.*TIMING VOID: 1 of 2 vmmap samples' "$T/log14.txt" && grep -q '^vmnone (.*TIMING VOID: 0 of 2 vmmap samples' "$T/log14.txt" && grep -q '^share \[100 0 15833801\] \[79 3250585 12582912\] \[\]$' "$T/log14.txt"; then
   echo "ok   the GPU buffers' residency from vmmap samples: two resident samples pass; swapped, one of two, or none is void"
 else
   echo "FAIL the vmmap residency check"; sed 's/^/     /' "$T/log14.txt"; fail=1
+fi
+# 12. the first sample against the weights the run printed: caches allocated and untouched pass (84% of the
+# regions, the weights all resident), weights short of 95% fail
+printf 'IOAccelerator (graphics)             18.0G    15.1G    15.1G       0K       0K    15.1G       0K     1138 \n' > "$T/vm-cache.txt"
+printf 'IOAccelerator (graphics)             18.0G    13.0G    13.0G       0K       0K    13.0G       0K     1138 \n' > "$T/vm-short.txt"
+printf '#!/bin/sh\n# sample 1 is FILE, later samples are good\nn=$(cat "%s/vmn" 2>/dev/null); n=$((${n:-0} + 1)); echo $n > "%s/vmn"\nif [ $n = 1 ]; then cat "$1"; else cat "%s/vm-ok.txt"; fi\n' "$T" "$T" "$T" > "$T/vmcmd1.sh"
+LD='echo "loaded 15575 MB in 1197 ms"; echo "hold: loaded"; sleep 3; echo "hold: done"; exec "$0" 4'
+(
+  . "$here/guard.sh"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd1.sh $T/vm-cache.txt" guard_run w1ok "$T/out18.txt" 60 sh -c "$LD" "$T/q000mg"
+  rm -f "$T/vmn"; GUARD_NAMES=q000mg GUARD_VMMAP_AT='^hold: ' GUARD_VMMAP_CMD="sh $T/vmcmd1.sh $T/vm-short.txt" guard_run w1short "$T/out19.txt" 60 sh -c "$LD" "$T/q000mg"
+) > "$T/log18.txt" 2>&1
+if grep '^w1ok (' "$T/log18.txt" | grep -vq 'TIMING VOID: \(GPU\|[0-9]\|vmmap\)' && grep -q '^w1short (.*TIMING VOID: GPU buffers resident 13312 MiB, under 95% of the weights. 14853 MiB (sample 1)' "$T/log18.txt"; then
+  echo "ok   the first sample against the weights' size: untouched caches pass, weights short of 95% are void"
+else
+  echo "FAIL the first sample's weight test"; sed 's/^/     /' "$T/log18.txt"; fail=1
+fi
+# 13. a row over the other processes' line names the three busiest, pid and command name only
+(
+  . "$here/guard.sh"
+  rm -f "$T/out20.txt.others"
+  GUARD_NAMES=q000mg GUARD_MAX_OTHER_CPU=-1 GUARD_MIN_RSS_PCT=0 guard_run busy "$T/out20.txt" 60 "$T/q000mg" 3
+) > "$T/log20.txt" 2>&1
+if grep -q '^busy (.*TIMING VOID: other processes at [0-9]*% CPU (busiest: [^ ]*([0-9]*) [^ ]*([0-9]*) [^ ]*([0-9]*))' "$T/log20.txt" && [ "$(wc -l < "$T/out20.txt.others" | tr -d ' ')" = 1 ] && ! grep -q '/' "$T/out20.txt.others"; then
+  echo "ok   a row over the other processes' line names its three busiest (name and pid, no path)"
+else
+  echo "FAIL the busiest others"; sed 's/^/     /' "$T/log20.txt"; cat "$T/out20.txt.others" 2>/dev/null; fail=1
 fi
 # the leftover ends by itself (30 s from its start)
 i=0

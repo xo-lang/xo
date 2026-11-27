@@ -45,7 +45,11 @@ directories outside the repository.
   buffers' own: a `vmmap --summary` of the run's process at each such line, outside the timed parts (vmmap stops
   the process), the row void unless both samples show at least 95% of the IOAccelerator regions resident and
   none swapped (ps's rss is 0.8 GiB short for that engine: 94% of the footprint with every buffer resident,
-  2026-11-26).
+  2026-11-26). The first sample, taken before the read, is tested against the weights: what is
+  resident must be at least 95% of the weight total the run printed (`loaded N MB`), since the caches for
+  every position are allocated and untouched then (84% of the regions at 34,000 positions with no weight out).
+  A row void for other processes' CPU names the three busiest at the first sample over the line (`OUT.others`:
+  command name and pid only).
 - `ink_batch_check.sh`: the Inkling engine's batched prompt read against the token at a time read (task #1012).
   A row carries the run's own `peak footprint N MB` line (task #953: the
   runs print it at their end, GPU buffers included; rss leaves those out).
