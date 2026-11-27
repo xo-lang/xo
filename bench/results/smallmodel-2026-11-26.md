@@ -141,7 +141,30 @@ llama.cpp (43.3, 41.9; the 0.9 over Qwen at 32k is inside a row's noise). Qwen i
 measured. The Xo engine's generation falls hardest (50.5 void, 33.3, 24.8): its attention for a batch of one
 walks every key an output.
 
-Not measured here: contexts over 35,000 tokens, multi-step tool use (bench/results/xo-multistep-2026-11-26.md), and the engine's own build of
+### First look: generation at about 64,000 and 128,000 tokens of context (2026-11-26, 20:24 to 20:47)
+
+The same form as the section above (one row each, outside a window, the Mac otherwise empty, marks as logged),
+the document 24 and 48 times; llama.cpp with -c 150000; no Xo engine rows.
+
+| runtime, model | context held, tokens | prompt read, tokens a second | generation, tokens a second | memory |
+|---|---|---|---|---|
+| mlx-vlm, Qwen | 69,715 | 1,328 | 41.5 | peak 24.3 GB |
+| mlx-lm PR 2086, Inkling: void (others at 235% at its start) | 65,788 | 2,299 | 40.9 | peak 22.6 GB |
+| llama.cpp, Inkling | 65,788 | 498 | 38.7 | rss 22.1 GiB |
+| llama.cpp, Qwen | 69,715 | 713 | 35.8 | rss 25.4 GiB |
+| mlx-lm PR 2086, Inkling: guard void (others at 234% at a sample; 6% and 7% around the request) | 131,548 | 1,608 | 35.7 | peak 24.9 GB |
+| mlx-vlm, Qwen: guard void (252% at a sample; 22% and 4% around the request) | 139,363 | 1,016 | 34.5 | peak 29.8 GB |
+| llama.cpp, Inkling | 131,548 | 308 | 33.5 | rss 22.4 GiB |
+| llama.cpp, Qwen | 139,363 | 546 | 27.9 | rss 25.6 GiB |
+
+Generation by context, the short prompt then 16k, 32k, 64k, 128k: llama.cpp Qwen 47.6, 44.0, 41.0, 35.8, 27.9
+and Inkling 46 (two windows), 43.3, 41.9, 38.7, 33.5: Inkling passes Qwen with context, a trend over four
+lengths (-0.7, +0.9, +2.9, +5.6). MLX Qwen 53.3, 49.2, 46.2, 41.5, 34.5 and Inkling 43 (first look), 42.9,
+42.6, 40.9 (void), 35.7 (void): Qwen ahead to 32k, level at 64k, Inkling 1.2 ahead at 128k, which one row each
+with void marks cannot call a crossover. Inkling's own speed is not flat past 32k. At 128k Inkling holds 3 to 5
+GB less. In MLX Inkling reads a long prompt about 60% faster than Qwen; in llama.cpp Qwen reads faster.
+
+Not measured here: contexts over 140,000 tokens, multi-step tool use (bench/results/xo-multistep-2026-11-26.md), and the engine's own build of
 Inkling (oQ4e), which is another quantisation. Published tables for these models are in
 model-survey-2026-11-26.md, marked unverified; this file is the local check of them: the published tie
 (an index of 20.1 for both) is not contradicted on knowledge and code, and the instruction-following gap is
