@@ -418,7 +418,9 @@ static int conc_on = -1, free_next;
 // where their bytes of one buffer overlap. Past AUTO_CAP entries the
 // next run takes a barrier.
 #define AUTO_CAP 96
-static __unsafe_unretained id<MTLBuffer> auto_w[AUTO_CAP], auto_r[AUTO_CAP];
+// (a buffer here is its object's address, or a made-up id from the
+// test hook xg_auto_judge)
+static uintptr_t auto_w[AUTO_CAP], auto_r[AUTO_CAP];
 static NSUInteger auto_wlo[AUTO_CAP], auto_whi[AUTO_CAP], auto_rlo[AUTO_CAP], auto_rhi[AUTO_CAP];
 static int auto_nw, auto_nr;
 // XO_METAL_CONC_HIST=1: which runs got level 7's barriers and why, for
@@ -467,6 +469,63 @@ static void auto_report(void) {
   if (hist_lost) fprintf(stderr, "xometal: barriers %lld more not counted by cause (over %d causes)\n", (long long)hist_lost, HIST_CAP);
 }
 int64_t xg_auto_runs(void) { return auto_runs; }
+// One binding of a run for the judgment: the buffer, the bytes of it
+// the run touches (lo up to hi), whether the run may write them, and the
+// binding's index (for the histogram).
+typedef struct { uintptr_t b; NSUInteger lo, hi; int w, idx; } auto_use;
+// Level 7's judgment of one run: 1 when it needs a barrier before it,
+// which is when one of its bindings overlaps bytes a run since the last
+// barrier wrote (a read after a write, a write after a write), or it
+// writes bytes one of them read (a write after a read), or the lists
+// are full. Two reads never conflict. The run's own bindings are then
+// kept for the runs after it (after a barrier they are all that is
+// kept); one already kept with the same bytes is not kept twice.
+static int auto_judge(const auto_use *u, int n, int64_t kernel) {
+  if (hist_on < 0) { const char *e = getenv("XO_METAL_CONC_HIST"); hist_on = e && e[0] == '1'; }
+  int need = auto_nw + n > AUTO_CAP || auto_nr + n > AUTO_CAP;
+  if (need && hist_on) hist_add(kernel, 0, 0, 2);
+  for (int i = 0; i < n && !need; i++) {
+    for (int j = 0; j < auto_nw && !need; j++) {
+      need = auto_w[j] == u[i].b && u[i].lo < auto_whi[j] && auto_wlo[j] < u[i].hi;
+      if (need && hist_on) hist_add(kernel, auto_wk[j], u[i].idx, 0);
+    }
+    if (u[i].w) for (int j = 0; j < auto_nr && !need; j++) {
+      need = auto_r[j] == u[i].b && u[i].lo < auto_rhi[j] && auto_rlo[j] < u[i].hi;
+      if (need && hist_on) hist_add(kernel, auto_rk[j], u[i].idx, 1);
+    }
+  }
+  if (need) { auto_nw = 0; auto_nr = 0; }
+  for (int i = 0; i < n; i++) {
+    int have = 0;
+    if (u[i].w) {
+      for (int j = 0; j < auto_nw && !have; j++) have = auto_w[j] == u[i].b && auto_wlo[j] == u[i].lo && auto_whi[j] == u[i].hi;
+      if (!have) { auto_w[auto_nw] = u[i].b; auto_wk[auto_nw] = kernel; auto_wlo[auto_nw] = u[i].lo; auto_whi[auto_nw++] = u[i].hi; }
+    } else {
+      for (int j = 0; j < auto_nr && !have; j++) have = auto_r[j] == u[i].b && auto_rlo[j] == u[i].lo && auto_rhi[j] == u[i].hi;
+      if (!have) { auto_r[auto_nr] = u[i].b; auto_rk[auto_nr] = kernel; auto_rlo[auto_nr] = u[i].lo; auto_rhi[auto_nr++] = u[i].hi; }
+    }
+  }
+  return need;
+}
+// The judgment alone, for tests without a GPU: a run of count / 4
+// bindings, each (a made-up buffer id, lo, hi, 1 when written); hi <= lo
+// is the whole buffer. Gives 1 when xg_add would place a barrier. It
+// shares the lists with real runs: call xg_auto_reset before and after.
+int64_t xg_auto_judge(const int64_t *uses, int64_t count) {
+  auto_use u[30];
+  int n = (int)(count / 4);
+  if (n > 30) n = 30;
+  for (int i = 0; i < n; i++) {
+    u[i].b = (uintptr_t)uses[4 * i];
+    u[i].lo = 0; u[i].hi = NSUIntegerMax;
+    if (uses[4 * i + 1] >= 0 && uses[4 * i + 2] > uses[4 * i + 1]) { u[i].lo = (NSUInteger)uses[4 * i + 1]; u[i].hi = (NSUInteger)uses[4 * i + 2]; }
+    u[i].w = uses[4 * i + 3] != 0;
+    u[i].idx = i;
+  }
+  return auto_judge(u, n, 0);
+}
+// Forgets what runs read and wrote, as a barrier or a new encoder does.
+void xg_auto_reset(void) { auto_nw = 0; auto_nr = 0; }
 static id<MTLComputeCommandEncoder> new_enc(id<MTLCommandBuffer> cb) {
   if (conc_on < 0) { const char *e = getenv("XO_METAL_CONC"); conc_on = e && e[0] >= '1' && e[0] <= '7' ? e[0] - '0' : 0; }
   // (a new encoder runs after the one before it: what was read and
@@ -526,9 +585,8 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   }
   [batch_enc setComputePipelineState:p];
   uint64_t kacc = ~0ull;
-  __unsafe_unretained id<MTLBuffer> run_b[30];
-  NSUInteger run_lo[30], run_hi[30];
-  int run_w[30], run_i[30], run_n = 0;
+  auto_use run_u[30];
+  int run_n = 0;
   if (conc_on == 7) {
     // (a small table in front of the dictionary: a lookup a run was a
     // third of level 7's encode cost)
@@ -558,11 +616,11 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     [batch_enc setBuffer:rc_buf[a] offset:rc_off[a] atIndex:(NSUInteger)i];
     if (conc_on == 7 && i < 30 && ((kacc >> 32) >> i) & 1) {
       if (run_n < 30) {
-        run_b[run_n] = rc_buf[a]; run_w[run_n] = (kacc >> i) & 1; run_i[run_n] = (int)i;
-        run_lo[run_n] = 0; run_hi[run_n] = NSUIntegerMax;
+        run_u[run_n].b = (uintptr_t)(__bridge void *)rc_buf[a]; run_u[run_n].w = (kacc >> i) & 1; run_u[run_n].idx = (int)i;
+        run_u[run_n].lo = 0; run_u[run_n].hi = NSUIntegerMax;
         if (i < hint_n && hint_lo[i] >= 0 && hint_hi[i] > hint_lo[i]) {
-          run_lo[run_n] = rc_off[a] + (NSUInteger)hint_lo[i];
-          run_hi[run_n] = rc_off[a] + (NSUInteger)hint_hi[i];
+          run_u[run_n].lo = rc_off[a] + (NSUInteger)hint_lo[i];
+          run_u[run_n].hi = rc_off[a] + (NSUInteger)hint_hi[i];
         }
         run_n++;
       }
@@ -577,27 +635,9 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   if (w > (NSUInteger)gx) w = (NSUInteger)gx;
   if (h > (NSUInteger)gy) h = (NSUInteger)gy;
   if (conc_on == 7) {
-    if (hist_on < 0) { const char *e = getenv("XO_METAL_CONC_HIST"); hist_on = e && e[0] == '1'; }
-    int need = auto_nw + run_n > AUTO_CAP || auto_nr + run_n > AUTO_CAP;
-    if (need && hist_on) hist_add(kernel, 0, 0, 2);
-    for (int i = 0; i < run_n && !need; i++) {
-      for (int j = 0; j < auto_nw && !need; j++) {
-        need = auto_w[j] == run_b[i] && run_lo[i] < auto_whi[j] && auto_wlo[j] < run_hi[i];
-        if (need && hist_on) hist_add(kernel, auto_wk[j], run_i[i], 0);
-      }
-      if (run_w[i]) for (int j = 0; j < auto_nr && !need; j++) {
-        need = auto_r[j] == run_b[i] && run_lo[i] < auto_rhi[j] && auto_rlo[j] < run_hi[i];
-        if (need && hist_on) hist_add(kernel, auto_rk[j], run_i[i], 1);
-      }
-    }
-    if (need) {
+    if (auto_judge(run_u, run_n, kernel)) {
       [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
-      auto_nw = 0; auto_nr = 0;
       auto_barriers++;
-    }
-    for (int i = 0; i < run_n; i++) {
-      if (run_w[i]) { auto_w[auto_nw] = run_b[i]; auto_wk[auto_nw] = kernel; auto_wlo[auto_nw] = run_lo[i]; auto_whi[auto_nw++] = run_hi[i]; }
-      else { auto_r[auto_nr] = run_b[i]; auto_rk[auto_nr] = kernel; auto_rlo[auto_nr] = run_lo[i]; auto_rhi[auto_nr++] = run_hi[i]; }
     }
     if (auto_runs++ == 0) atexit(auto_report);
   } else if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];

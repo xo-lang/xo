@@ -69,6 +69,13 @@ int64_t xg_auto_runs(void);
 // means the whole buffer. Two runs then conflict only where their bytes
 // of one buffer overlap. A wrong hint is a data race.
 void xg_ranges(const int64_t *lo_hi, int64_t count);
+// Level 7's judgment alone, for tests without a GPU: a run of count / 4
+// bindings, each (a made-up buffer id, lo, hi, 1 when written; hi <= lo
+// is the whole buffer). 1 when xg_add would place a barrier before such
+// a run. It shares its lists with real runs: xg_auto_reset (which
+// forgets what runs read and wrote, as a barrier does) before and after.
+int64_t xg_auto_judge(const int64_t *uses, int64_t count);
+void xg_auto_reset(void);
 void xg_conc_set(int64_t level);
 // The buffer's bytes; valid until it is freed (Xo copies).
 // File ranges read into a buffer's memory, several at once (xometal.m).

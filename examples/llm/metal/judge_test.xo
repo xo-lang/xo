@@ -1,0 +1,164 @@
+// The shim's own barrier judgment (XO_METAL_CONC=7, tasks #1026 and
+// #1028) without a GPU: xg_auto_judge takes a run's bindings as (a
+// made-up buffer id, lo, hi, 1 when written) and says whether xg_add
+// would place a barrier before it. Then one test on the GPU: a range
+// stated wrongly loses the barrier and the chain's count with it.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+// One run of one binding: 1 when it gets a barrier.
+fn judge1(buf: Int, lo: Int, hi: Int, write: Bool) -> Int uses ffi {
+  mg.xg_auto_judge(view_of([buf, lo, hi, if write { 1 } else { 0 }]))
+}
+
+test "judgment: a read after a write of the same bytes gets a barrier; of other bytes of the buffer, or of another buffer, none" {
+  mg.xg_auto_reset()
+  expect(judge1(1, 0, 64, true)) == 0
+  // other bytes of buffer 1
+  expect(judge1(1, 64, 128, false)) == 0
+  // the same bytes of another buffer
+  expect(judge1(2, 0, 64, false)) == 0
+  // one byte of what was written
+  expect(judge1(1, 63, 200, false)) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: a write after a read of the same bytes gets a barrier; a read after a read never does" {
+  mg.xg_auto_reset()
+  expect(judge1(1, 100, 200, false)) == 0
+  expect(judge1(1, 100, 200, false)) == 0
+  expect(judge1(1, 0, 4096, false)) == 0
+  // a write beside what was read
+  expect(judge1(1, 4096, 8192, true)) == 0
+  // a write into what was read
+  expect(judge1(1, 150, 160, true)) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: a write after a write of overlapping bytes gets a barrier; ranges are half open, so neighbours do not overlap" {
+  mg.xg_auto_reset()
+  expect(judge1(1, 0, 64, true)) == 0
+  expect(judge1(1, 64, 128, true)) == 0
+  expect(judge1(1, 128, 192, true)) == 0
+  // one byte into the second part
+  expect(judge1(1, 127, 128, true)) == 1
+  mg.xg_auto_reset()
+  expect(judge1(1, 64, 128, true)) == 0
+  // a write that holds the earlier one inside it
+  expect(judge1(1, 0, 4096, true)) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: a binding with no range is the whole buffer and overlaps every range of it" {
+  mg.xg_auto_reset()
+  expect(judge1(1, 0, 0, true)) == 0
+  expect(judge1(1, 1 << 30, (1 << 30) + 4, false)) == 1
+  mg.xg_auto_reset()
+  expect(judge1(1, 512, 1024, false)) == 0
+  // hi <= lo is no range
+  expect(judge1(1, 9, 9, true)) == 1
+  mg.xg_auto_reset()
+  // a negative lo is no range either
+  expect(judge1(1, 0, 8, true)) == 0
+  expect(judge1(1, -1, 4, false)) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: a barrier forgets the runs before it and keeps the run that got it" {
+  mg.xg_auto_reset()
+  expect(judge1(1, 0, 64, true)) == 0
+  expect(judge1(2, 0, 64, true)) == 0
+  // reads buffer 1: a barrier, after which only this read is kept
+  expect(judge1(1, 0, 64, false)) == 1
+  // buffer 2's write is forgotten
+  expect(judge1(2, 0, 64, false)) == 0
+  // the read of buffer 1 is not: a write into it gets a barrier
+  expect(judge1(1, 0, 64, true)) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: a run of several bindings conflicts when any of them does, and a run's own read and write of one buffer do not" {
+  mg.xg_auto_reset()
+  // out = buffer 1's first part, in = buffer 2
+  expect(mg.xg_auto_judge(view_of([1, 0, 64, 1, 2, 0, 64, 0]))) == 0
+  // out = buffer 1's second part, in = buffer 2 again: free
+  expect(mg.xg_auto_judge(view_of([1, 64, 128, 1, 2, 0, 64, 0]))) == 0
+  // out = buffer 3, in = buffer 1's first part: reads a write
+  expect(mg.xg_auto_judge(view_of([3, 0, 64, 1, 1, 0, 64, 0]))) == 1
+  mg.xg_auto_reset()
+  // in place: one run reads and writes the same bytes
+  expect(mg.xg_auto_judge(view_of([5, 0, 64, 1, 5, 0, 64, 0]))) == 0
+  // the next run on the same bytes waits for it
+  expect(mg.xg_auto_judge(view_of([5, 0, 64, 1, 5, 0, 64, 0]))) == 1
+  mg.xg_auto_reset()
+}
+
+test "judgment: the same bytes read by many runs are kept once, and a full list gives a barrier" {
+  mg.xg_auto_reset()
+  // 500 runs reading the same two ranges: never a barrier
+  var got = 0
+  for _ in 0..500 {
+    got += mg.xg_auto_judge(view_of([7, 0, 64, 0, 8, 0, 64, 0]))
+  }
+  expect(got) == 0
+  mg.xg_auto_reset()
+  // writes of separate buffers: 96 are kept, the run that would pass
+  // that gets a barrier (and starts the list again)
+  var barriers = 0
+  var first = -1
+  for i in 0..200 {
+    let r = judge1(1000 + i, 0, 64, true)
+    if r == 1 && first < 0 {
+      first = i
+    }
+    barriers += r
+  }
+  expect(first) == 96
+  expect(barriers) == 2
+  mg.xg_auto_reset()
+}
+
+test "level 7 on the GPU: a chain whose ranges are stated truly counts right; stated as apart when they are not, it loses its barriers and its count" {
+  let inc = mk_kernel(touch_src(), "inc") ?? e => fault(e)
+  let n = 1572
+  let grid = 2304
+  let a = mg.xg_alloc(4096 * 4)
+  let b = mg.xg_alloc(4096 * 4)
+  expect(a != 0 && b != 0) == true
+  mg.xg_batch_chunk(32)
+  mg.xg_conc_set(7)
+  let none: List[UInt32] = []
+  // inc writes binding 0 and reads binding 1, grid * 4 bytes of each
+  let truth: List[Int] = [0, grid * 4, 0, grid * 4]
+  var counts: List[Int] = []
+  var placed: List[Int] = []
+  for lie in [false, true] {
+    mg.xg_zero(a)
+    mg.xg_zero(b)
+    let b0 = mg.xg_auto_barriers()
+    mg.xg_begin()
+    for i in 0..n {
+      let bl = if i % 2 == 0 { [b, a] } else { [a, b] }
+      // the lie: every run is said to write 16 bytes of its own and to
+      // read bytes no run writes
+      let hint = if lie { [16 * i, 16 * i + 16, 1 << 20, (1 << 20) + 16] } else { truth }
+      mg.xg_ranges(view_of(hint))
+      let _r = mg.xg_add(inc, view_of(bl), grid, 1, 0, view_of(none))
+    }
+    expect(mg.xg_commit() >= 0) == true
+    let last = if (n - 1) % 2 == 0 { b } else { a }
+    counts.push(Int(mg.xg_read_at(last, 0, 4).view[Float32]()[0]))
+    placed.push(mg.xg_auto_barriers() - b0)
+  }
+  // true ranges: a barrier at every run but an encoder's first (51
+  // encoders: the first part goes after 4 runs, then one at every 32nd
+  // run, and the last 4 runs)
+  expect(counts[0]) == n
+  expect(placed[0]) == n - 51
+  // the lie: no barrier at all, and runs no longer see the run before
+  expect(placed[1]) == 0
+  expect(counts[1] < n) == true
+  mg.xg_conc_set(0)
+  mg.xg_free(a)
+  mg.xg_free(b)
+}

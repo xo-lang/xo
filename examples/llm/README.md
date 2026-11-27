@@ -262,7 +262,12 @@ each one buffer bound at many ranges. `xg_ranges` before an `xg_add` states the 
 binding ((lo, hi) pairs from where the binding starts); two runs then conflict only where their bytes of one
 buffer overlap. A wrong range is a data race the shim cannot see. `XO_METAL_CONC_HIST=1` adds the 20 most frequent
 causes to the line at exit: the kernel that got the barrier, its binding, and the kernel whose earlier write
-or read of that buffer caused it, to tell a true dependency from a range worth stating. Not measured yet: a token with ranges stated.
+or read of that buffer caused it, to tell a true dependency from a range worth stating. The judgment is one
+function in the shim with a hook that needs no GPU (`xg_auto_judge`; judge_test.xo: a read after a write, a
+write after a read, a write after a write, half open ranges, the whole buffer, what a barrier forgets); the
+same test file shows on the GPU that a chain of 1,572 runs with its ranges stated as apart when they are not
+gets no barrier and loses its count. Ranges kept since the last barrier are kept once, so many runs reading
+the same bytes do not fill the 96 entry list. Not measured yet: a token with ranges stated.
 
 `metal ink DIR IDS [N]` runs Inkling 2 Mini (Thinking Machines, Apache 2.0; oMLX's oQ4e build,
 mlx-community/Inkling-2-Mini-oQ4e-mtp: dense matrices at 8 bits, the experts as 4 bit floating point codes or 4
