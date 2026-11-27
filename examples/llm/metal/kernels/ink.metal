@@ -214,6 +214,42 @@ kernel void ikconv(device const float *x [[buffer(0)]], device const float *st [
   out[p[6] + bi * p[10] + c] = p[2] != 0 ? s + res[bi * p[9] + c] : s;
 }
 
+// ikconv for one position with ikconvst in it (task #1030, XO_INK_FUSE bit 8): the thread of channel c reads
+// the three inputs before this one from st, writes the result as ikconv does, and then moves st on as ikconvst
+// does for a batch of one (st's rows 1 and 2 to rows 0 and 1, this input to row 2). No other thread touches
+// channel c's state, so the read and the write need no second dispatch. One position only: with more, the
+// threads of later positions read st too. p as ikconv's.
+kernel void ikconvs(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
+                    device const ushort *w [[buffer(2)]], device const float *dyn [[buffer(3)]],
+                    device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint C = p[0], c = t;
+  bool lag = p[1] != 0;
+  float cur = x[p[3] + c];
+  float h2 = st[2 * C + c];
+  float h1 = st[C + c];
+  float h0 = st[c];
+  float k0, k1, k2, k3;
+  if (lag) {
+    uint d = p[4] + (c / p[5]) * 4;
+    k0 = ikbf(w[c]) + dyn[d];
+    k1 = ikbf(w[C + c]) + dyn[d + 1];
+    k2 = ikbf(w[2 * C + c]) + dyn[d + 2];
+    k3 = ikbf(w[3 * C + c]) + dyn[d + 3];
+  } else {
+    k0 = ikbf(w[c * 4 + 3]);
+    k1 = ikbf(w[c * 4 + 2]);
+    k2 = ikbf(w[c * 4 + 1]);
+    k3 = ikbf(w[c * 4]);
+  }
+  float s = cur + k0 * cur + k1 * h2 + k2 * h1 + k3 * h0;
+  s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
+  out[p[6] + c] = p[2] != 0 ? s + res[c] : s;
+  st[c] = h1;
+  st[C + c] = h2;
+  st[2 * C + c] = cur;
+}
+
 // A convolution's state after a batch of B positions: the three inputs before the next position (the batch's
 // last rows, and st's own where the batch is shorter than three). A thread a channel. p: C, xoff, xstride, B
 kernel void ikconvst(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],

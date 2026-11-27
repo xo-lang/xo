@@ -194,6 +194,8 @@ struct Ink {
   k_ctlog: Int
   k_rmsg: Int
   k_ctlos: Int
+  // 8 a convolution and its state's update as one dispatch for one position (ikconvs, for ikconv then ikconvst)
+  k_convs: Int
   k_rmsmixq: Int
   k_qkvg: Int
   fuse: Int
@@ -458,7 +460,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -728,6 +730,8 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   }
   mg.xg_write_at(m.idsb, 0, idb.freeze())
   let dumping = m.dump != ""
+  // (XO_INK_FUSE bit 8: one position's convolutions update their state themselves, ikconvs)
+  let f8 = m.fuse & 8 != 0 && nb == 1
   mg.xg_begin()
   run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
   m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
@@ -804,19 +808,43 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       } else {
         run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       }
-      run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
-      run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
+      if f8 {
+        run_plain(m.k_convs, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      } else {
+        run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      }
+      if f8 {
+        run_plain(m.k_convs, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      } else {
+        run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+      }
+      if !f8 {
+        run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+      }
+      if !f8 {
+        run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
+      }
     } else {
       m.lin8(nb, ly.inp, h, 0, qw, m.ins, 0, 3 * h, m.proj, 0, pw)
       m.lin8(nb, ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, 3 * h, m.proj, roff, pw)
       m.lin8(nb, ly.kp, h, 0, kdw, m.ins, ko, 3 * h, m.kd, 0, kdw)
       m.lin8(nb, ly.vp, h, 0, kdw, m.ins, vo, 3 * h, m.vd, 0, kdw)
-      run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
-      run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      if f8 {
+        run_plain(m.k_convs, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      } else {
+        run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      }
+      if f8 {
+        run_plain(m.k_convs, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      } else {
+        run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+      }
+      if !f8 {
+        run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      }
+      if !f8 {
+        run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      }
     }
     let ring = if ly.sliding { m.ring } else { m.max_pos }
     let slide = if ly.sliding { 1 } else { 0 }
@@ -900,8 +928,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     // the first layer of a block keeps its input as a block state and starts the stream again from its
     // attention's output
     let boundary = il % INK_BLOCK == 0
-    run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
-    run_plain(m.k_convst, [m.ao, vs.ca], h, [u(h), u(0), u(h), u(nb)])
+    if f8 {
+      run_plain(m.k_convs, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    } else {
+      run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    }
+    if !f8 {
+      run_plain(m.k_convst, [m.ao, vs.ca], h, [u(h), u(0), u(h), u(nb)])
+    }
     if boundary {
       nbl = nbl + 1
     }
@@ -967,8 +1001,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       }
       run(m.k_x2a, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
     }
-    run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
-    run_plain(m.k_convst, [m.eo, vs.cf], h, [u(h), u(0), u(h), u(nb)])
+    if f8 {
+      run_plain(m.k_convs, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    } else {
+      run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    }
+    if !f8 {
+      run_plain(m.k_convst, [m.eo, vs.cf], h, [u(h), u(0), u(h), u(nb)])
+    }
     if dumping {
       if mg.xg_commit() < 0 {
         return -1
@@ -1417,7 +1457,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 7 by default (INK_FUSE; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
-  // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order;
+  // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
+  // convolution with its state's update (ikconvs), one position only, the same values;
   // task #1030)
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
