@@ -184,7 +184,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 1277839 by default):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 18055055 by default):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -222,6 +222,9 @@ struct Ink {
   // 64 slots; the same bits (not for the affine experts, nor for XO_INK_XH's half products)
   k_xtiles: Int
   k_xqf64: Int
+  // 16777216 the affine experts in tiles of 64 slots too (ikxqa64 with ikxtiles' list, the units left over by
+  // ikxqa; task #1043); the same bits
+  k_xqa64: Int
   xtb: Int
   xts: Int
   k_attvm1d: Int
@@ -568,7 +571,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -653,7 +656,7 @@ const INK_SNK: Int = 4096
 // rows (bit 4096), and for the batches the row kernels take the router's scores and the gate's values with
 // shorter runs a thread (bits 8192 and 16384) and the norm and mix with four threads a lane (bit 65536): the same bits as the kernels one by one (tasks #1030 to
 // #1035; bench/results/ink-fuse-2026-11-27.md).
-const INK_FUSE: Int = 1277839
+const INK_FUSE: Int = 18055055
 
 // Whether the gate's values run a SIMD group a value (ikctlogw, XO_INK_FUSE bit 16384, task #1035): the rank a
 // multiple of 32 up to 128.
@@ -1232,6 +1235,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         } else {
         run_plain(m.k_xgath, [m.fx, m.xsb, m.xgx], xs * h, [u(h), u(0), u(h)])
         let x64 = m.fuse & 1048576 != 0 && ly.fp
+        let xa = m.fuse & 16777216 != 0 && !ly.fp
         if ly.fp {
           if x64 {
             // (XO_INK_FUSE bit 1048576: the tiles of 64 slots, then the units left over)
@@ -1240,7 +1244,12 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
           }
           let _g = kadd(m.k_xqf, [m.xgx, ly.w13, ly.s13, if x64 { m.xts } else { m.xte }, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
         } else {
-          let _g = kadd(m.k_xqa, [m.xgx, ly.w13, ly.s13, ly.g13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+          if xa {
+            // (XO_INK_FUSE bit 16777216: the tiles of 64 slots, then the units left over)
+            run_plain(m.k_xtiles, [m.users, m.xtb, m.xts], m.experts, [u(m.experts), u(xs)])
+            let _a6 = kadd(m.k_xqa64, [m.xgx, ly.w13, ly.s13, ly.g13, m.xte, m.xc, m.xtb], (2 * m.inter / 64) * 128, xs / (4 * INK_XM), 128, [u(h), u(2 * m.inter), u(xs)])
+          }
+          let _g = kadd(m.k_xqa, [m.xgx, ly.w13, ly.s13, ly.g13, if xa { m.xts } else { m.xte }, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
         }
         run_plain(m.k_xact, [m.xc, if ly.fp { ly.g13 } else { m.none }, m.xte, m.xh], xs * m.inter, [u(m.inter), u(fl)])
         if ly.fp {
@@ -1249,7 +1258,10 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
           }
           let _d = kadd(m.k_xqf, [m.xh, ly.w2, ly.s2, if x64 { m.xts } else { m.xte }, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
         } else {
-          let _d = kadd(m.k_xqa, [m.xh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+          if xa {
+            let _b6 = kadd(m.k_xqa64, [m.xh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart, m.xtb], (h / 64) * 128, xs / (4 * INK_XM), 128, [u(m.inter), u(h), u(xs)])
+          }
+          let _d = kadd(m.k_xqa, [m.xh, ly.w2, ly.s2, ly.g2, if xa { m.xts } else { m.xte }, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
         }
         run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         }
@@ -1726,7 +1738,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 1277839 by default (INK_FUSE; 0 the kernels
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 18055055 by default (INK_FUSE; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a

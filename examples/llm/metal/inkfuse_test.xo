@@ -1442,3 +1442,93 @@ test "ikxqf64 (a tile of 64 slots) is ikxqf's four tiles of 16 in every bit: row
   expect(d2) == 0
   expect(live2 > 1000) == true
 }
+
+// One tile of 64 slots (4 units of 16) of affine expert 1 by ikxqa64 against the same units by ikxqa, with a unit
+// of another expert before it: r rows of k codes, a bf16 scale and bias a group of 64. (values that differ in a
+// bit, values compared, how many are not zero)
+fn inkt_xqa64_pair(k: Int, r: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for kn in ["ikxqa", "ikxqa64"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let units = 4
+  let slots = (units + 1) * 16
+  var a: List[Float] = []
+  for i in 0..(slots * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  let ab = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(ab, 0, q35t_f32s(a))
+  let wb = inkt_words(2 * r * (k / 8) * 4, 1, 256, 7)
+  var sc: List[Float] = []
+  var bs: List[Float] = []
+  for i in 0..(2 * r * (k / 64)) {
+    sc.push(Float((i * 13) % 23 + 3) / 211.0)
+    bs.push(Float((i * 7) % 19 - 9) / 53.0)
+  }
+  let sb = mg.xg_alloc(sc.len() * 2 + 64)
+  mg.xg_write_at(sb, 0, q35t_bf16s(sc))
+  let bb = mg.xg_alloc(bs.len() * 2 + 64)
+  mg.xg_write_at(bb, 0, q35t_bf16s(bs))
+  var tb = BytesBuilder.with_capacity((units + 1) * 4)
+  tb.write_le(0, 4)
+  for _ in 0..units {
+    tb.write_le(1, 4)
+  }
+  let te = mg.xg_alloc((units + 1) * 4)
+  mg.xg_write_at(te, 0, tb.freeze())
+  // (ikxqa64's list of tiles: entry 0 none, entry 1 the tile at unit 1)
+  var lb = BytesBuilder.with_capacity(8)
+  lb.write_le(4294967295, 4)
+  lb.write_le(1, 4)
+  let tl = mg.xg_alloc(8)
+  mg.xg_write_at(tl, 0, lb.freeze())
+  // (the units left to ikxqa beside the tile: unit 0 only)
+  var ob = BytesBuilder.with_capacity((units + 1) * 4)
+  ob.write_le(0, 4)
+  for _ in 0..units {
+    ob.write_le(4294967295, 4)
+  }
+  let t0 = mg.xg_alloc((units + 1) * 4)
+  mg.xg_write_at(t0, 0, ob.freeze())
+  let c1 = mg.xg_alloc(slots * r * 4)
+  let c2 = mg.xg_alloc(slots * r * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  mg.xg_begin()
+  let _x = kadd(ks[0], [ab, wb, sb, bb, te, c1], (r / 64) * 128, slots / 16, 128, [u(k), u(r), u(slots)])
+  let _y0 = kadd(ks[0], [ab, wb, sb, bb, t0, c2], (r / 64) * 128, slots / 16, 128, [u(k), u(r), u(slots)])
+  let _y = kadd(ks[1], [ab, wb, sb, bb, te, c2, tl], (r / 64) * 128, 2, 128, [u(k), u(r), u(slots)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, slots * r)
+  let y = inkt_floats(c2, slots * r)
+  var differ = 0
+  var live = 0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [ab, wb, sb, bb, te, tl, t0, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, slots * r, live)
+}
+
+test "ikxqa64 (an affine expert's tile of 64 slots) is ikxqa's four tiles of 16 in every bit: rows of 192 and of 128 codes" {
+  let (d1, n1, live1) = inkt_xqa64_pair(192, 128)
+  expect(d1) == 0
+  expect(live1 > n1 / 2) == true
+  let (d2, n2, live2) = inkt_xqa64_pair(128, 64)
+  expect(d2) == 0
+  expect(live2 > n2 / 2) == true
+}

@@ -1975,6 +1975,46 @@ kernel void ikxqa(device float *a [[buffer(0)]], device const uint *w [[buffer(1
   ct.store(mC);
 }
 
+// ikxqa for a tile of 64 slots of one expert (task #1043, XO_INK_FUSE bit 16777216): the tile's first unit from
+// ikxtiles' tbig, its expert from texp; a step's 64 x 64 weights unpacked once for 64 slots. p as ikxqa's.
+kernel void ikxqa64(device float *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                    device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                    device const uint *texp [[buffer(4)]], device float *c [[buffer(5)]],
+                    device const uint *tbig [[buffer(6)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 64];
+  uint u0 = tbig[tg.y];
+  if (u0 == 0xffffffffu) return;
+  uint e = texp[u0];
+  uint k = p[0], R = p[1], row0 = tg.x * 64, sl0 = u0 * IKXM;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
+  constexpr auto desc = matmul2d_descriptor(64, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(row0, sl0);
+  auto a0 = A.slice(0, sl0);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint q = 0; q < 4; q++) {
+      uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
+      ulong row = ulong(e) * R + row0 + r;
+      uint v = w[row * (k / 8) + kk / 8 + wc];
+      ulong grp = row * (k / 64) + kk / 64;
+      float sc = ikbf(s[grp]), bs = ikbf(b[grp]);
+      threadgroup float *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = float((v >> (4u * n)) & 15u) * sc + bs;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, sl0);
+    op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
 // h[slot * I + i] = the activation of the slot's gate i (row 2i of c) and up i (row 2i + 1), each times the
 // expert's float / 2688 (p[1] 0: the affine experts, which have none). A thread a value. p: I, floats
 kernel void ikxact(device const float *c [[buffer(0)]], device const float *gs [[buffer(1)]],
