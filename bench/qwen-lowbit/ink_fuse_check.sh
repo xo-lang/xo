@@ -2,8 +2,8 @@
 # ink_fuse_check.sh BIN MODEL_DIR IDS OUT_DIR [N] (task #1030): the model-level check that the Inkling engine's
 # order-keeping fusions (XO_INK_FUSE bits 1, 2, 4, 8 and 128: fewer dispatches a token, every sum in its old order) give
 # the bits of the unfused kernels. BIN is the metal example's binary, MODEL_DIR the oQ4e build, IDS a file of
-# comma separated prompt ids, N the tokens generated (24). Runs the prompt with XO_INK_FUSE=0 and then with 15
-# (the default), 7, 1, 2, 4, 8, 128 and 143 (128: the long softmax, used from 4,096 keys, so IDS should be longer), each writing every generated step's logits (XO_INK_LOGITS), and compares the tokens and the logits
+# comma separated prompt ids, N the tokens generated (24). Runs the prompt with XO_INK_FUSE=0 and then with 15,
+# 7, 1, 2, 4, 8, 128 and 143 (the default) (128: the long softmax, used from 4,096 keys, so IDS should be longer), each writing every generated step's logits (XO_INK_LOGITS), and compares the tokens and the logits
 # files byte for byte with setting 0's. inkfuse_test.xo checks each fused kernel against its chain on made-up
 # data; this needs the model. Through guard.sh, one run at a time; exit 1 when a setting differs. Not a timing
 # run. (Bits 16 and 32 change a sum's order on purpose and are not checked here.)
