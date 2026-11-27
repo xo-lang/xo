@@ -518,12 +518,14 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 - `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the
   process's GPU buffers outside the timed parts.
-- `XO_INK_BX=2048`: a read batch of 2,048 positions, mlx-lm's own read step (xw #506); the default stays 1,024.
-  An expert then has twice the rows a batch, so fewer of them fall to the leftover tiles of 16: the
-  20,000-token read of a first look took 9,963 ms where 10,782 (8% less) in the default precision; it takes more
-  memory (the per-batch buffers double).
-- `XO_INK_XH16=bfloat`, with `XO_INK_XH`: the 16 bit operands of the experts' and dense products as bfloat,
-  the type of mlx-lm's stream and weight tiles, in place of IEEE half (a measurement switch, off).
+- `XO_INK_BX`: the read's batch, 2,048 positions by default since 2026-11-27 (mlx-lm's own read step, xw
+  #506; decision 0773); `XO_INK_BX=1024` is the batch of before and takes less memory. An expert has twice the
+  rows a batch at 2,048, so fewer fall to the leftover tiles of 16.
+- `XO_INK_XH`: 16 bit operands in a batch's products, by part (1 and 2 the experts, 4 the dense products, 8
+  the gate, 16 the attention scores); 15 by default since 2026-11-27 in the default precision, as bfloat, the
+  type of mlx-lm's stream and weight tiles (xw #506). `XO_INK_XH16=half` gives IEEE half, `XO_INK_XH=0`
+  float32 operands. With the exact opt-in (`XO_INK_MM=1 XO_INK_XMM=1`) the operands are float32 unless
+  `XO_INK_XH` asks.
 - `XO_INK_KPROF=1`: the GPU's time by kernel over the generation (each kernel then a batch of its own); `2`: over
   the prompt's read. With `XO_METAL_LABELS=1` each profiled run's encoder carries its kernel's name, so a GPU
   trace (xctrace's Metal instruments) shows the runs by kernel (task #1041). The

@@ -60,7 +60,10 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   // (XO_INK_FUSE as `metal ink` reads it: 2769518479 by default, 0 the kernels one by one; tasks #1030 to #1043)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
   // (XO_INK_XH, a measurement only and off: a batch's products with half operands, ink.xo; decision #488)
-  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0
+  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? INK_XH_DEF
+  if (os.env.get("XO_INK_XH16") ?? "") == "half" {
+    m.half16(false)?
+  }
   m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
   if m.kvh > 0 {
     m.k_qkv = m.k_qkvk

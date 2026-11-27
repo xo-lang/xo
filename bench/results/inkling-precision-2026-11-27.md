@@ -17,6 +17,10 @@ Answer, from first looks (single runs, not timing rows; nothing here changes a d
   perplexity and changes the most likely next token at 10 or 11 of 256 positions; two float32 forms that only
   add in another order differ at none. A task set of 180 sampled replies does not tell the forms apart.
 
+Extended the same day (xw #504 to #506): the default also has bfloat operands in the experts', dense and gate
+products and a read batch of 2,048 positions, mlx-lm's own ("The default follows mlx-lm's operand type and read
+step" below).
+
 Decision (the owner, 2026-11-27, xw #501): the engine's default precision follows mlx-lm's method:
 matmul2d's reduced-precision flag on float32 operands in a batch's dense and expert products (`XO_INK_MM=2`
 and `XO_INK_XMM=2`, the defaults from this file's commit on; "The reduced-precision flag on the model" below
@@ -271,6 +275,31 @@ The default reads faster here than "the flag" did in the section above (9,283 ms
 dense products now run the flag in tiles of 64 positions (ikmmx64), where `XO_INK_MM=2` had tiles of 32.
 metal's suite (104) and chat's (40) pass; the kernels' unit tests compile the exact source.
 
+## The default follows mlx-lm's operand type and read step (xw #504 to #506, decision 0773's extension; 15:00 to 15:08)
+
+The owner's direction of the same afternoon: replicate mlx-lm's read by its own methods. mlx-lm runs every
+product with 16 bit operands (a bfloat16 stream and bfloat weight tiles) and reads a prompt 2,048 positions a
+step (~/xo-lead/notes/xo-ai/mlx-kernel-map.md has the source lines). From this file's commit on, in the default
+precision a batch's expert, dense and gate products take bfloat operands (`XO_INK_XH=15`; `XO_INK_XH16=half`
+for IEEE half, `XO_INK_XH=0` for float32 operands with the flag) and the read's batch is 2,048 positions
+(`XO_INK_BX=1024` for the batch of before). The checks of the change, guarded first looks, against main
+40b1b2706f before it:
+
+| check | result |
+|---|---|
+| the exact opt-in (`XO_INK_MM=1 XO_INK_XMM=1`) against main's exact opt-in, 24 tokens and their logits after 5,113 and after 16,468 tokens | equal in every byte, both |
+| read of 5,113 tokens: exact before, exact now, the default before, the default now | 3,574, 3,334, 2,384 and 1,845 ms |
+| read of 16,468 tokens, the same four | 12,466, 11,506, 8,604 and 6,709 ms (2,455 tokens a second; mlx-lm 3,233) |
+| peak footprint at 16,468 tokens, the default before and now | 18,087 and 18,918 MB (0.8 GB more; at 5,113 tokens 17,335 and 18,166) |
+| tokens generated after the read, default against exact | 24 of 24 the same after 5,113 tokens; the first 17 of 24 after 16,468 |
+| the 20,256-token text, default against exact | perplexity 9.6866 to 9.7123; mean KL 3.29e-03, largest 2.8e-02; same most likely token at 241 of 256 |
+| read of that text's 20,000 tokens, exact and default | 14,181 and 8,419 ms |
+| the batched read against a token at a time (ink_batch_check.sh: batches of 2,048, 1,024, 512, 64, 16 and `XO_INK_BX=512`, 5,113 tokens) | the same tokens, in the exact opt-in and in the default |
+
+The exact opt-in also reads faster than before, the batch of 2,048 being its batch too. In the answers the new
+default is in the class of the flag alone (KL 3.07e-3, 241 of 256): bfloat keeps 7 bits of fraction where
+float32 with the flag was rounded inside the product. metal's suite (111) and chat's (40) pass.
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
@@ -281,6 +310,8 @@ metal's suite (104) and chat's (40) pass; the kernels' unit tests compile the ex
 - The answers under `XO_INK_KVH` on a task set.
 
 ## Source
+
+The second default's checks: `~/xo-ai/ink1001/pd2.out` (`pd2.sh d2bmg ink1045qmg`).
 
 The default's checks: `~/xo-ai/ink1001/pd.out` (`pd.sh pd1mg ink1043jmg`).
 

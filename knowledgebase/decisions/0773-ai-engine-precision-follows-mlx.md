@@ -32,6 +32,13 @@ decides on them.
 Decision 0287 is unchanged and stays the rule for the language, the compiler and std: this decision is scoped
 to the example engine's GPU kernels, where the comparison is with engines that compute this way.
 
+Extended the same day (owner, xw #504 to #506: replicate mlx-lm's read by its own methods): the default
+also takes mlx-lm's operand type and read step. A batch's expert, dense and gate products run with 16 bit
+operands, bfloat (the type of mlx-lm's stream and of its weight tiles; `XO_INK_XH=15` with bfloat is the
+default, `XO_INK_XH16=half` gives IEEE half, `XO_INK_XH=0` float32 operands with the flag), and the prompt is
+read 2,048 positions a batch, mlx-lm's own step (`XO_INK_BX=1024` gives the batch of before). The exact
+opt-in is unchanged: `XO_INK_MM=1 XO_INK_XMM=1` is float32 throughout.
+
 ## Consequences
 
 - The engine's output is no longer bit for bit that of the float32 reference (examples/llm/inkref) in a
@@ -49,7 +56,7 @@ to the example engine's GPU kernels, where the comparison is with engines that c
 
 - Stay exact (the default until now): the read stays 2.4 to 2.6 times behind mlx-lm, since the gap is the
   precision and not the kernels' shape.
-- Half operands instead of the flag: the same speed on the model at tiles of 16 slots and a little closer to
+- (Chosen later the same day as 16 bit bfloat operands, with the flag; see the Decision's extension.) Half operands instead of the flag: the same speed on the model at tiles of 16 slots and a little closer to
   float32 (perplexity 9.7189, 245 of 256), faster once the half kernels run in tiles of 64 (7,447 ms at 16,468
   tokens in a first look). Not chosen as the default now: the owner's aim is mlx-lm's own method first; it is
   the candidate for the step after.

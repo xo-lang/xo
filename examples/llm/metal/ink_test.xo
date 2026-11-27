@@ -1376,9 +1376,13 @@ test "one position's attention through matmul2d gives the outputs of the kernels
 test "a served prompt is read in the engine's largest batches: the server's piece and the runner's parts" {
   expect(INK_PIECE) == INK_BX
   let parts = ink_run_parts(5113, INK_BX)
-  expect(parts.len()) == 5
-  expect(parts[0]) == (0, 1024)
-  expect(parts[4]) == (4096, 5113)
+  expect(parts.len()) == 3
+  expect(parts[0]) == (0, 2048)
+  expect(parts[2]) == (4096, 5113)
+  // (the batch of 1,024, the default until xw #506)
+  let p1k = ink_run_parts(5113, ink_bx(1024))
+  expect(p1k.len()) == 5
+  expect(p1k[4]) == (4096, 5113)
   // (and with the batch of before 2026-11-27, XO_INK_BX=512)
   let p512 = ink_run_parts(5113, ink_bx(512))
   expect(p512.len()) == 10
@@ -1458,7 +1462,7 @@ test "ikusers a SIMD group an expert lists every expert's users in the order of 
 }
 
 test "XO_INK_BX's batch: a multiple of 64 from 64 to INK_BX_MAX is taken, anything else is INK_BX" {
-  expect(INK_BX) == 1024
+  expect(INK_BX) == 2048
   expect(ink_bx(512)) == 512
   expect(ink_bx(64)) == 64
   expect(ink_bx(1024)) == 1024
@@ -1545,4 +1549,12 @@ test "the 16 bit operand kernels read their type from IKH16 and compile as bfloa
       Err(e) => expect(e) == ""
     }
   }
+}
+
+// The defaults of xw #506 (mlx-lm's method): a read batch of 2,048 positions and 16 bit operands, bfloat, in
+// the experts', dense and gate products of the default precision.
+test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for the experts, dense and gate products" {
+  expect(INK_BX) == 2048
+  expect(INK_BX_MAX) == 2048
+  expect(INK_XH_DEF) == 15
 }

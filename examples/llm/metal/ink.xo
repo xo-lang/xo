@@ -26,7 +26,7 @@ const INK_B: Int = 64
 // positions at a time inside it, and a windowed step's ring holds this many positions past its window, so that
 // a batch's later keys do not replace the ones its earlier positions still read. ink.metal's IKU is this plus
 // one.
-const INK_BX: Int = 1024
+const INK_BX: Int = 2048
 // The largest batch XO_INK_BX may ask for: 2,048 positions, mlx-lm's own read step (its prefill_step_size;
 // xw #506). The kernels' IKU is this plus one.
 const INK_BX_MAX: Int = 2048
@@ -428,10 +428,16 @@ fn ink_red_src() -> Str {
 const INK_MM_DEF: Int = 2
 const INK_XMM_DEF: Int = 2
 
-// XO_INK_XH16=bfloat: the 16 bit kernels of the experts' and dense products (XO_INK_XH's) compiled with bfloat
-// operands, mlx-lm's type, in place of IEEE half (xw #506). The buffers are the same: 2 bytes a value.
-fn (var m: Ink) half16_bfloat() -> () ! Str {
-  let bs = "#define IKH16 bfloat\n" + (if m.xmm == 2 { ink_red_src() } else { ink_src() })
+// The default of XO_INK_XH since 2026-11-27 (xw #506, mlx-lm's method): 16 bit operands in a batch's expert
+// products (bits 1 and 2), dense products (4) and gate product (8), as bfloat, the type of mlx-lm's stream and
+// weight tiles; the sums are float32. It applies in the default precision (XO_INK_MM=2 XO_INK_XMM=2); the
+// exact opt-in (XO_INK_MM=1 XO_INK_XMM=1) has float32 operands unless XO_INK_XH asks.
+const INK_XH_DEF: Int = 15
+
+// The 16 bit kernels of the experts' and dense products and the gate's (XO_INK_XH's) with bfloat operands,
+// the default, or IEEE half (XO_INK_XH16=half). The buffers are the same: 2 bytes a value.
+fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
+  let bs = if bfloat { "#define IKH16 bfloat\n" + ink_src() } else { ink_src() }
   m.k_xqfh = mk_kernel(bs, "ikxqfh")?
   m.k_xgathh = mk_kernel(bs, "ikxgathh")?
   m.k_xacth = mk_kernel(bs, "ikxacth")?
@@ -696,6 +702,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     dump: "",
   }
   m.precision(INK_MM_DEF, INK_XMM_DEF)?
+  m.xhalf = INK_XH_DEF
+  m.half16(true)?
   Ok(m)
 }
 
@@ -1897,10 +1905,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   // (XO_INK_XH, a measurement only: a batch's products with half operands, a sum of 1 the floating point
   // experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the attention's scores)
-  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0
-  // (XO_INK_XH16=bfloat, with XO_INK_XH: the 16 bit operands as bfloat, mlx-lm's type; IEEE half otherwise)
-  if (os.env.get("XO_INK_XH16") ?? "") == "bfloat" {
-    m.half16_bfloat()?
+  // (INK_XH_DEF in the default precision, 0 with the exact opt-in; XO_INK_XH16=half: IEEE half operands
+  // where the default is bfloat)
+  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_XH_DEF } else { 0 })
+  if (os.env.get("XO_INK_XH16") ?? "") == "half" {
+    m.half16(false)?
   }
   // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too; the attention's scores then never
   // take XO_INK_XH's half operands)
