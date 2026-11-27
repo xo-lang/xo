@@ -259,7 +259,11 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   whole batch, and from 8 positions a batch the experts run by expert, each read once for every position that
   picked it (`XO_INK_GROUP=0`: never; the two expert forms differ in the last bits of their sums, about 1e-6,
   so only with 0 is a position's result independent of its batch to the bit). Read time at 5,113 tokens: 108 s
-  a token a batch, 45 s in batches (stage 1), 35 s (stage 2), 25 s (stage 3). Stage 3, from the read's time by
+  a token a batch, 45 s in batches (stage 1), 51.5 s for stage 2 as committed (03b30432d8, measured alone on
+  2026-11-26 19:15; the 35 s this file gave before was a build made before that commit's last change and never
+  the committed engine's), 24.8 s (stage 3), 21.7 s (stage 4: the dense rows, `iklin8` and `iklin8m`, take 16
+  weights a step where they took 4, so a batch's positions, each a row of its own input, are walked a quarter
+  as often; the dense rows' sums change order at every batch size, the tokens of the check prompt do not). Stage 3, from the read's time by
   kernel (`XO_INK_KPROF=2`; at 15,279 tokens, Claude Code's first request, attention was 42% of a 195 s read
   and the experts 38%): the grouped expert kernels decode a block's 16 codes once for the batch, not once a
   position (a batch of 256 took the same total as 64: the cost was arithmetic a position, not the weights'
@@ -269,7 +273,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   with few rows left the GPU idle at a batch of one, 503 s for 109, and `ink_attv_grid` with its test keeps
   that from coming back). `ikattvg` sums a position's keys in order where `ikattv` sums 32 strides, so as with
   the experts the last bits differ between the forms and `XO_INK_GROUP=0` keeps the form a position. Read in
-  profile mode at 15,279 tokens: 195 s before, 82 s after; generation is unchanged (24.5 ms a token at 5,113
+  profile mode at 15,279 tokens: 195 s before, 82 s after (73 s with stage 4); generation is unchanged (24.5 ms a token at 5,113
   tokens of context against 25.2).
 - `XO_INK_HOLD_MS=N`: the run waits N ms after loading (before the prompt's clock) and after its last line,
   printing `hold: loaded` and `hold: done`, so `bench/qwen-lowbit/guard.sh` (`GUARD_VMMAP_AT`) can sample the

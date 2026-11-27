@@ -88,14 +88,19 @@ kernel void iklin8(device const uint *w [[buffer(0)]], device const ushort *s [[
   const device ushort *br = b + row * groups;
   float acc[IKB];
   for (uint bi = 0; bi < nb; bi++) acc[bi] = 0;
-  for (uint i = t.x; i < words; i += 32) {
-    uint v = wr[i];
-    float4 c = float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24));
-    float sc = ikbf(sr[i / 16]), bs = ikbf(br[i / 16]);
+  // (16 weights a step, as iklin8m)
+  for (uint bk = t.x; bk < words / 4u; bk += 32) {
+    float c[16];
+    for (uint q = 0; q < 4u; q++) {
+      uint v = wr[bk * 4u + q];
+      c[q * 4u] = float(v & 255u); c[q * 4u + 1u] = float((v >> 8) & 255u); c[q * 4u + 2u] = float((v >> 16) & 255u); c[q * 4u + 3u] = float(v >> 24);
+    }
+    float sc = ikbf(sr[bk / 4u]), bs = ikbf(br[bk / 4u]);
     for (uint bi = 0; bi < nb; bi++) {
-      const device float *xr = x + p[2] + bi * p[5] + i * 4;
-      float4 y = float4(xr[0], xr[1], xr[2], xr[3]);
-      acc[bi] += sc * dot(c, y) + bs * (y.x + y.y + y.z + y.w);
+      const device float *xr = x + p[2] + bi * p[5] + bk * 16u;
+      float d = 0, sm = 0;
+      for (uint n = 0; n < 16u; n++) { d += c[n] * xr[n]; sm += xr[n]; }
+      acc[bi] += sc * d + bs * sm;
     }
   }
   for (uint bi = 0; bi < nb; bi++) {
@@ -120,14 +125,20 @@ kernel void iklin8m(device const uint *w [[buffer(0)]], device const ushort *s [
   uint xo = r < p[1] ? p[4] : (r < p[2] ? p[5] : (r < p[3] ? p[6] : p[7]));
   float acc[IKB];
   for (uint bi = 0; bi < nb; bi++) acc[bi] = 0;
-  for (uint i = t.x; i < words; i += 32) {
-    uint v = wr[i];
-    float4 c = float4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(v >> 24));
-    float sc = ikbf(sr[i / 16]), bs = ikbf(br[i / 16]);
+  // (a thread takes 16 weights at a time, 4 words: with 4 a step the batch's positions, each a row of x of its
+  // own, were changed between 4 times as often, and the dense rows were 6 times the experts' cost a product)
+  for (uint bk = t.x; bk < words / 4u; bk += 32) {
+    float c[16];
+    for (uint q = 0; q < 4u; q++) {
+      uint v = wr[bk * 4u + q];
+      c[q * 4u] = float(v & 255u); c[q * 4u + 1u] = float((v >> 8) & 255u); c[q * 4u + 2u] = float((v >> 16) & 255u); c[q * 4u + 3u] = float(v >> 24);
+    }
+    float sc = ikbf(sr[bk / 4u]), bs = ikbf(br[bk / 4u]);
     for (uint bi = 0; bi < nb; bi++) {
-      const device float *xr = x + bi * p[9] + xo + i * 4;
-      float4 y = float4(xr[0], xr[1], xr[2], xr[3]);
-      acc[bi] += sc * dot(c, y) + bs * (y.x + y.y + y.z + y.w);
+      const device float *xr = x + bi * p[9] + xo + bk * 16u;
+      float d = 0, sm = 0;
+      for (uint n = 0; n < 16u; n++) { d += c[n] * xr[n]; sm += xr[n]; }
+      acc[bi] += sc * d + bs * sm;
     }
   }
   for (uint bi = 0; bi < nb; bi++) {
