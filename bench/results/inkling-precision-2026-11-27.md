@@ -1,0 +1,158 @@
+# Inkling 2 Mini on the Xo engine: what half precision would buy and what it changes (2026-11-27)
+
+Question (the owner, xw decisions #488 and #489): the Xo engine computes this model in float32 throughout and is
+3.2 to 3.4 times behind mlx-lm on the prompt read and 0.85 to 0.93 of it on long-context generation
+([inkling-gap-2026-11-26.md](inkling-gap-2026-11-26.md)); mlx-lm computes in half precision. How much of the
+gap is the precision, and what does half precision do to the answers?
+
+Answer, from first looks (single runs, not timing rows; nothing here changes a default):
+
+- Read: with a batch's products in half precision everywhere they are matmul2d products, 5,113 tokens read in
+  3,169 ms against 4,880 (35% less) and 16,468 in 11,646 ms against 17,270 (33% less, 1,414 tokens a second).
+  That is 2.2 times behind mlx-lm's first look at 16,468 (3,199) where float32 is 3.3.
+- Generation at long context: the key and value caches as half give 2% at 16,468 tokens and 10% at 131,548
+  (30.41 to 33.43 tokens a second; 34.00 with the tiles in half too). mlx-lm's rows are 40.7 at 65,788 (Xo
+  38.61) and 35.5 at 131,548 (Xo 34.00): closer, not ahead.
+- Answers: on a 20,000-token text that does not repeat, half precision costs 0.33% (read) to 0.53% (caches) of
+  perplexity and changes the most likely next token at 10 or 11 of 256 positions; two float32 forms that only
+  add in another order differ at none. A task set of 180 sampled replies does not tell the forms apart.
+
+The engine's default stays float32 (decisions 0287, #473). The switches below are measurement only, on a branch
+that is not on main.
+
+## The switches
+
+Branch `xo-ai-h1`, commit an unpublished commit (not pushed; main 13f140932c plus the switches), examples/llm/metal:
+
+- `XO_INK_XH`, a sum: 1 the floating point experts (layers 0 to 19), 2 the affine experts (20 to 23), 4 the
+  dense projections, 8 the message gate's product, 16 the batch attention's scores. Each is the float32 matmul2d
+  kernel with half operands (weights and inputs rounded to half) and float32 sums. It acts where a batch of 16
+  positions or more is read; one position (generation) is float32 whatever it says.
+- `XO_INK_KVH`: 1 holds the key and value caches as half (written rounded, every reader's sums float32); 2 also
+  takes one position's attention tiles in half (no conversion at the copy). It acts on the read and on
+  generation.
+
+Not in half: the batch attention's values product (its left operand is the float32 softmax, in place), the
+softmax, the norms, the router, and everything a single position computes outside attention.
+
+## Read speed by part (first looks)
+
+`XO_INK_XH` cumulative, 5,113 tokens (ink1001/doc-q1.ids), one run each, 100 tokens generated:
+
+| half operands in | read, ms | generation, tokens a second |
+|---|---|---|
+| none (float32) | 4,880 | 44.8 |
+| 1: floating point experts | 3,860 | 44.7 |
+| 3: + affine experts | 3,724 | 44.8 |
+| 7: + dense projections | 3,280 | 44.7 |
+| 15: + message gate | 3,211 | 44.8 |
+| 31: + attention scores | 3,169 | 44.7 |
+
+16,468 tokens: 17,270 ms float32, 11,646 ms with 31.
+
+## Generation at long context (first looks)
+
+One run each, 100 tokens generated; tokens a second:
+
+| context, tokens | float32 | `XO_INK_KVH=1` | `XO_INK_KVH=2` | best competitor (smallmodel-2026-11-26.md) |
+|---|---|---|---|---|
+| 16,468 | 41.84 | 42.76 | | 43.3 llama.cpp (first look) |
+| 32,908 | 39.54 | 41.11 | | 42.6 mlx-lm (first look) |
+| 65,788 | 36.14 | 38.39 | 38.61 | 40.7 mlx-lm |
+| 131,548 | 30.41 | 33.43 | 34.00 | 35.5 mlx-lm |
+
+The read at 131,548 tokens is 265.9 s float32 and 259.9 s with half caches. The switch does not shrink the
+caches' allocation, so the footprint is the same (26,718 MB); a form meant to ship would halve the caches'
+2 x 4 bytes a value.
+
+Where a token's time goes at 65,788 tokens (per-kernel GPU time, 24 tokens, each kernel a batch of its own, ms a
+token): float32 29.1 in all, attention 9.8 (8.1 with `XO_INK_KVH=2`), the message gate with the norm and the mix
+7.1, the experts 6.0, the dense projections 2.5, the two convolutions 1.6, the router 1.2. Half tiles add little
+because attention is a third of the token: the rest is the same in every form.
+
+## What it does to the answers
+
+### Teacher-forced distributions
+
+A fixed text's first tokens are the prompt, read in batches; its last 256 tokens are then fed one at a time
+whatever the engine picks, and every step's logits are kept. So the 256 positions are float32 steps over a
+context that was read in half (`XO_INK_XH`) or held in half (`XO_INK_KVH`): the engine as it would ship with the
+switch on, not half arithmetic at every position. The model's soft cap (30 tanh(x / 30)) is applied as its
+sampler applies it, temperature 1. KL is KL(float32 || form) a position, in nats.
+
+The floor is float32 against float32 with the experts by the kernels a expert (`XO_INK_XMM=0`): the same
+arithmetic, sums in another order (task #1021). Reading 64 positions a batch instead of 512 is not a floor: it
+gives float32's logits to the last bit.
+
+A 20,256-token slice of this repository's prose and code (no window of 64 tokens repeats), 20,000 read:
+
+| form | perplexity | mean KL | largest KL | same most likely token |
+|---|---|---|---|---|
+| float32 | 9.6866 | | | |
+| float32, other sum order (floor) | 9.6867 | 2.2e-5 | 1.1e-3 | 256 of 256 |
+| `XO_INK_XH=31` | 9.7189 | 2.05e-3 | 1.9e-2 | 245 of 256 |
+| `XO_INK_KVH=2` | 9.7383 | 1.78e-3 | 1.8e-2 | 246 of 256 |
+
+A 5,113-token chat prompt (a document and a question; the forced tokens are its end), 4,857 read:
+
+| form | perplexity | mean KL | largest KL | same most likely token |
+|---|---|---|---|---|
+| float32 | 20.3131 | | | |
+| float32, other sum order (floor) | 20.1851 | 3.9e-3 | 0.29 | 252 of 256 |
+| `XO_INK_XH=1` | 20.1683 | 1.43e-2 | 1.70 | 245 of 256 |
+| `XO_INK_XH=31` | 21.0586 | 1.34e-2 | 0.43 | 244 of 256 |
+| `XO_INK_KVH=1` | 21.0140 | 1.86e-2 | 2.03 | 242 of 256 |
+| `XO_INK_KVH=2` | 21.1731 | 2.34e-2 | 1.86 | 241 of 256 |
+
+A 16,468-token prompt made of one document repeated (so the forced tokens are easy), 16,212 read:
+
+| form | perplexity | mean KL | largest KL | same most likely token |
+|---|---|---|---|---|
+| float32 | 1.2507 | | | |
+| float32, other sum order (floor) | 1.2501 | 5.3e-4 | 0.11 | 256 of 256 |
+| `XO_INK_XH=1` | 1.2499 | 8.7e-4 | 0.07 | 256 of 256 |
+| `XO_INK_XH=31` | 1.2683 | 1.38e-3 | 0.08 | 256 of 256 |
+| `XO_INK_KVH=1` | 1.2507 | 1.83e-3 | 0.22 | 255 of 256 |
+| `XO_INK_KVH=2` | 1.2517 | 1.75e-3 | 0.22 | 256 of 256 |
+
+Read together: half precision moves the next-token distributions 3 to 90 times as far as a float32 change of
+sum order does, most on the text that does not repeat, where the floor is smallest; perplexity moves by under
+1% there and by up to 4% on the chat prompt, whose forced tokens are few and hard (perplexity 20), so that 4%
+is the less certain figure. 256 positions a text is a small sample.
+
+### Free-running greedy text
+
+How many of 100 greedy tokens equal float32's from the first: `XO_INK_XH` 1 to 15: 54, and 31: 41, at 5,113
+tokens; 31 at 16,468: 17. `XO_INK_KVH=1`: 17, 25, 30 and 75 at 16,468, 32,908, 65,788 and 131,548. One early
+other token changes all that follow, so this says only that the text is not the same text.
+
+### A task set
+
+bench/xo-multistep's two harder tasks as task #1016 ran them (scores2, 8 steps, and words, 10 steps; 10 sampled
+replies a step at temperature 1.0, each checked in a sandbox), one server a form on the same engine:
+
+| form | scores2, of 80 | words, of 100 | the misses |
+|---|---|---|---|
+| float32 | 80 | 95 | words step 6: 5 of 10 |
+| `XO_INK_XH=1` | 80 | 99 | words step 6: 9 of 10 |
+| `XO_INK_XH=31` | 80 | 100 | |
+
+Task #1016's own float32 run on an earlier engine had 8 of 10 at that step
+([xo-multistep-2-2026-11-26.md](xo-multistep-2-2026-11-26.md)). The set saturates and its one open step swings
+between 5 and 10 of 10 across float32 runs, so it shows no loss from half precision and cannot rank the forms.
+
+## Not shown
+
+- Clean timing rows: every figure is a single guarded run outside a reserved window.
+- mlx-lm's own answers against float32 (its build of the model is another quantization, so its distributions
+  differ from the Xo engine's for that reason first).
+- Half precision at a single position (generation's experts, gate and projections), and a cache form that
+  shrinks memory.
+- The answers under `XO_INK_KVH` on a task set.
+
+## Source
+
+Mac Studio (M5 Ultra), every run one model process through bench/qwen-lowbit/guard.sh. Outside the repository
+under ~/xo-ai: ink1001/h1runs.out (read by part), ink1001/k489.out and k489b.out (long context), ink1001/kp64.out
+(the profile), tf488/tf488.out, tf488b.out, tf488c.out, tf488d.out (teacher-forced; tfcmp.py computes the
+tables), q488/*.jsonl (the task set, one line a reply). Weights: oMLX's oQ4e build.
