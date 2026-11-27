@@ -1571,7 +1571,7 @@ test "the default fuse has the one-pass attention's bit and the exact opt-in's v
   expect(ink_kvh_fuse(INK_FUSE_EXACT)) == INK_FUSE_EXACT
 }
 
-// XO_INK_KVH's default (task #1045 step D): float32 caches until the bfloat16 ones are measured.
-test "the caches' default storage is float32 (INK_KVH_DEF 0)" {
-  expect(INK_KVH_DEF) == 0
+// XO_INK_KVH's default (task #1045 step D, xw #506): bfloat16 caches, mlx-lm's storage.
+test "the caches' default storage is bfloat16, mlx-lm's (INK_KVH_DEF 3)" {
+  expect(INK_KVH_DEF) == 3
 }

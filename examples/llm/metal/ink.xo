@@ -490,9 +490,10 @@ fn (var m: Ink) kvbf() -> () ! Str {
   Ok(())
 }
 
-// The default of XO_INK_KVH in the default precision (XO_INK_MM=2 XO_INK_XMM=2); the exact opt-in keeps
-// float32 caches unless XO_INK_KVH asks.
-const INK_KVH_DEF: Int = 0
+// The default of XO_INK_KVH in the default precision (XO_INK_MM=2 XO_INK_XMM=2) since 2026-11-27 (xw #506,
+// the plan's step D): 3, the key and value caches as bfloat16, mlx-lm's storage. The exact opt-in keeps
+// float32 caches unless XO_INK_KVH asks; XO_INK_KVH=0 gives float32 caches in the default precision.
+const INK_KVH_DEF: Int = 3
 
 // Sets the caches' storage (XO_INK_KVH), before any token is run: 0 float32; 1 IEEE half (a measurement
 // switch); 2 half with one position's tiles in half too; 3 bfloat16, mlx-lm's storage (task #1045 step D).

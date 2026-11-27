@@ -287,14 +287,15 @@ picks are made and used on the GPU and a token is one GPU batch. The math is `in
 task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
 reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 
-- `XO_INK_XH=N` and `XO_INK_KVH=N`, off (0) by default: half precision by part, for measuring what it buys
-  and what it changes (xw decisions #488 and #489; the engine's default is float32 throughout, decision 0287,
-  and only the owner changes it). `XO_INK_XH` is a sum: 1 the floating point experts, 2 the affine experts,
+- `XO_INK_XH=N` and `XO_INK_KVH=N`: 16 bit precision by part (xw decisions #488 and #489 made them
+  measurement switches; since 2026-11-27 the defaults in the default precision are mlx-lm's own, decision
+  0773: `XO_INK_XH=15` as bfloat and `XO_INK_KVH=3`, the key and value caches as bfloat16; the exact opt-in
+  `XO_INK_MM=1 XO_INK_XMM=1` is float32 throughout). `XO_INK_XH` is a sum: 1 the floating point experts, 2 the affine experts,
   4 the dense projections, 8 the message gate's product, 16 the batch attention's scores: each the float32
   `matmul2d` kernel with its operands rounded to half and float32 sums, acting where a batch of 16 positions or
-  more is read (one position, generation, stays float32). `XO_INK_KVH=1` holds the key and value caches as half
-  (written rounded; every reader's sums float32), 2 also takes one position's attention tiles in half, 3
-  holds them as bfloat16, mlx-lm's own storage (task #1045). With 16 bit caches every `XO_INK_FUSE` fusion
+  more is read (one position, generation, stays float32). `XO_INK_KVH=3`, the default, holds the key and value caches as
+  bfloat16, mlx-lm's own storage (written rounded; every reader's sums float32; task #1045), 1 as IEEE half
+  (a measurement switch), 2 as half with one position's attention tiles in half too, 0 as float32. With 16 bit caches every `XO_INK_FUSE` fusion
   applies and the caches take 2 bytes a value. A snapshot file (`XO_INK_SNAP`) holds values in the file's own
   format whatever the caches' type: one written with float32 caches restores into 16 bit caches and the
   reverse (bench/qwen-lowbit/ink_snap_check.sh). The first run with a new cache type compiles its kernels

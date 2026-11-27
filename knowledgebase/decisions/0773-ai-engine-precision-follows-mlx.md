@@ -43,6 +43,14 @@ And its attention (the lead, 2026-11-27, under the same direction): a batch's at
 one-pass kernel by default (`XO_INK_FUSE` 37129256847; Lang 1's port, 40b1b2706f), half operands inside and
 float32 sums. The exact opt-in keeps the chain of float32 kernels (2769518479).
 
+And its cache storage (the lead's ruling, 2026-11-27, under the same direction; the plan's step D): the key
+and value caches are held as bfloat16, mlx-lm's own type (`XO_INK_KVH=3`, the default in the default
+precision; task #1045). xw decision #489 (float16 caches are measured, then the owner decides) still holds
+for IEEE half caches, which stay a measurement switch (`XO_INK_KVH=1`); it is superseded for mlx-lm's own
+storage by xw #506. The rule for the flip was fixed before the second measurement: task #1016's answer set
+run twice with each setting, bfloat16 the default unless its misses exceeded float32's with a one-sided
+Fisher exact p under 0.10; they were 6 and 2 of 360, p 0.14. The exact opt-in keeps float32 caches.
+
 ## Consequences
 
 - The engine's output is no longer bit for bit that of the float32 reference (examples/llm/inkref) in a
