@@ -260,7 +260,9 @@ tokens): 54.1 against 52.2 tokens a second after a short prompt and 46.2 against
 same tokens, with a barrier still at 74% and 76% of the runs, since the model's scratch, caches and stream are
 each one buffer bound at many ranges. `xg_ranges` before an `xg_add` states the bytes that run touches at each
 binding ((lo, hi) pairs from where the binding starts); two runs then conflict only where their bytes of one
-buffer overlap. A wrong range is a data race the shim cannot see. Not measured yet: a token with ranges stated.
+buffer overlap. A wrong range is a data race the shim cannot see. `XO_METAL_CONC_HIST=1` adds the 20 most frequent
+causes to the line at exit: the kernel that got the barrier, its binding, and the kernel whose earlier write
+or read of that buffer caused it, to tell a true dependency from a range worth stating. Not measured yet: a token with ranges stated.
 
 `metal ink DIR IDS [N]` runs Inkling 2 Mini (Thinking Machines, Apache 2.0; oMLX's oQ4e build,
 mlx-community/Inkling-2-Mini-oQ4e-mtp: dense matrices at 8 bits, the experts as 4 bit floating point codes or 4
