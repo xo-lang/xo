@@ -888,6 +888,69 @@ kernel void ikattsy3(device float *sc [[buffer(0)]], device const float *mx [[bu
   else if (k < min(c * CK + CK, p[7])) row[k] = 0;
 }
 
+// The thread-a-key softmax with the row's two reductions made once a head (task #1031, XO_INK_FUSE bit 256 with
+// 128): in ikattsy2 and ikattsy3 every (head, chunk) threadgroup makes the row's largest value again, and in
+// ikattsy3 the row's sum too (a barrier a SIMD group a round). ikattsyt makes the largest value once a head
+// after ikattsy1 (rt[h]), ikattsy2b reads it; ikattsyr makes the row's sum once a head after it (rt[heads + h],
+// the sink's term first, then the chunks' sums in order, as ikattsx3 adds them), and ikattsy3b divides and
+// zeroes, a plain thread a key. The same values as ikattsx1 to 3. p and mx as theirs.
+kernel void ikattsyt(device const float *mx [[buffer(0)]], device const float *sink [[buffer(1)]],
+                     device float *rt [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 t [[thread_position_in_grid]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pm[IKG];
+  uint NC = p[11], h = t.y;
+  float top;
+  IKSY_TOP(top, pm)
+  if (sg == 0u && li == 0u) rt[h] = top;
+}
+
+kernel void ikattsy2b(device float *sc [[buffer(0)]], device float *mx [[buffer(1)]],
+                      device const float *rt [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]],
+                      uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float carry[IKG];
+  uint NC = p[11], h = t.y / NC, c = t.y % NC, CK = p[9], pos = p[2], hi = pos - ikfirst(pos, p[3], p[4]);
+  device float *row = sc + ulong((h / p[5]) * 8u + h % p[5]) * p[0];
+  float top = rt[h];
+  uint k = c * CK + sg * 32u + li;
+  uint k1 = min(c * CK + CK, hi + 1u);
+  float e = 0;
+  if (k < k1) {
+    e = exp(row[k] - top);
+    row[k] = e;
+  }
+  uint count = k1 > c * CK ? k1 - c * CK : 0u;
+  IKSY_ORDERED(e, count, 0.0f, carry)
+  if (sg == 0u && li == 0u) mx[(p[6] + h) * NC + c] = carry[IKG - 1u];
+}
+
+kernel void ikattsyr(device const float *mx [[buffer(0)]], device const float *sink [[buffer(1)]],
+                     device float *rt [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 t [[thread_position_in_grid]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float carry[IKG];
+  uint NC = p[11], h = t.y;
+  float sum = exp(sink[p[1] + h] - rt[h]);
+  for (uint r0 = 0; r0 < NC; r0 += IKW) {
+    uint j = r0 + sg * 32u + li;
+    float v = j < NC ? mx[(p[6] + h) * NC + j] : 0.0f;
+    uint count = min(NC - r0, IKW);
+    IKSY_ORDERED(v, count, sum, carry)
+    sum = carry[IKG - 1u];
+  }
+  if (sg == 0u && li == 0u) rt[p[6] + h] = sum;
+}
+
+kernel void ikattsy3b(device float *sc [[buffer(0)]], device const float *rt [[buffer(1)]],
+                      constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint NC = p[11], CK = p[9], h = t / (NC * CK), k = t % (NC * CK), pos = p[2];
+  uint hi = pos - ikfirst(pos, p[3], p[4]);
+  device float *row = sc + ulong((h / p[5]) * 8u + h % p[5]) * p[0];
+  if (k < hi + 1u) row[k] /= rt[p[6] + h];
+  else if (k < p[7]) row[k] = 0;
+}
+
 // ikattvm for one position, the keys in ranges so the walk is many threadgroups: group y is (range c, kv head
 // g), its keys c * R .. (c + 1) * R (R a multiple of 64), its result part[c][g * 8 + i][d]. p: D, kv width, S2,
 // J0, ring, R, KT, KT64, kv heads

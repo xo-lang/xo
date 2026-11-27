@@ -204,6 +204,13 @@ struct Ink {
   k_attsy1: Int
   k_attsy2: Int
   k_attsy3: Int
+  // 256 (with 128): the row's largest value and sum once a head (ikattsyt, ikattsyr into syr: 2 * heads floats),
+  // read by ikattsy2b and ikattsy3b; the same values; off until measured against 128 alone
+  k_attsyt: Int
+  k_attsy2b: Int
+  k_attsyr: Int
+  k_attsy3b: Int
+  syr: Int
   k_rmsmixq: Int
   k_qkvg: Int
   fuse: Int
@@ -468,7 +475,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -913,7 +920,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         if kt >= INK_SXK {
           let nc = (kt64 + INK_SCK - 1) / INK_SCK
           let sp = [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(m.heads), u(kt64), u(hd), u(INK_SCK), u(m.extent), u(nc)]
-          if m.fuse & 128 != 0 && INK_SCK == INK_W {
+          if m.fuse & 384 == 384 && INK_SCK == INK_W {
+            // (XO_INK_FUSE bits 128 and 256: the row's largest value and its sum once a head)
+            let _s1 = kadd(m.k_attsy1, [m.att, m.smx], INK_W, m.heads * nc, INK_W, sp)
+            let _st = kadd(m.k_attsyt, [m.smx, m.proj, m.syr], INK_W, m.heads, INK_W, sp)
+            let _s2 = kadd(m.k_attsy2b, [m.att, m.smx, m.syr], INK_W, m.heads * nc, INK_W, sp)
+            let _sr = kadd(m.k_attsyr, [m.smx, m.proj, m.syr], INK_W, m.heads, INK_W, sp)
+            run_plain(m.k_attsy3b, [m.att, m.syr], m.heads * nc * INK_SCK, sp)
+          } else if m.fuse & 128 != 0 && INK_SCK == INK_W {
             // (XO_INK_FUSE bit 128: a threadgroup of INK_W threads a (head, chunk), a thread a key; task #1031)
             let _s1 = kadd(m.k_attsy1, [m.att, m.smx], INK_W, m.heads * nc, INK_W, sp)
             let _s2 = kadd(m.k_attsy2, [m.att, m.smx, m.proj], INK_W, m.heads * nc, INK_W, sp)
@@ -1486,7 +1500,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
   // convolution with its state's update (ikconvs), one position only, the same values; 64 a batch's gate values
   // by matmul2d (ikctlom), another order of their sums, a measurement switch like 16 and 32; 128 one position's
-  // long softmax with a thread a key (ikattsy1 to 3), the same values (task #1031);
+  // long softmax with a thread a key (ikattsy1 to 3), the same values (task #1031); 256 (with 128) its row
+  // maximum and row sum once a head (ikattsyt, ikattsyr), the same values, off until measured;
   // task #1030)
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
