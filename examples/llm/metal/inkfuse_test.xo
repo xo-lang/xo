@@ -853,3 +853,221 @@ test "ikconvs2 is the keys' and the values' ikconv then ikconvst side by side, o
   expect(d2) == 0
   expect(top2 > 0.001) == true
 }
+
+// A batch part's softmax by ikattsm2 (a SIMD group a row) and by ikattsn (a threadgroup of 1,024 a row, a
+// thread a key): `heads` heads, `sn` positions from p0, with or without a window, relative terms for the
+// nearest `extent` keys. (values of the scores' buffer that differ in a bit, values compared, values the
+// softmax changed)
+fn inkt_softmax_batch_pair(heads: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattsm2", "ikattsn"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let j0 = if slide != 0 && p0 - window + 1 > 0 { p0 - window + 1 } else { 0 }
+  let kt = p0 + sn - j0
+  let kt64 = ((kt + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let pw = 40
+  let sinkoff = 3
+  let rows = heads * 64
+  var sc: List[Float] = []
+  for i in 0..(rows * s2) {
+    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+  }
+  var sink: List[Float] = []
+  for i in 0..(64 * pw + sinkoff + heads) {
+    sink.push(Float((i * 5) % 9 - 4) / 2.0)
+  }
+  let kb = mg.xg_alloc(sink.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(sink))
+  let bytes = q35t_f32s(sc)
+  var scs: List[Int] = []
+  for _ in 0..2 {
+    let b = mg.xg_alloc(sc.len() * 4)
+    mg.xg_write_at(b, 0, bytes)
+    scs.push(b)
+  }
+  // p: S2, sinkoff, p0, sliding, window, proj stride, heads, sn, J0, KT64, D, d_rel, extent, sb0
+  let sp = [u(s2), u(sinkoff), u(p0), u(slide), u(window), u(pw), u(heads), u(sn), u(j0), u(kt64), u(128), u(16), u(extent), u(0)]
+  mg.xg_begin()
+  run(ks[0], [scs[0], kb], rows, sp)
+  let _a = kadd(ks[1], [scs[1], kb], 1024, rows, 1024, sp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  var differ = 0
+  var changed = 0
+  let a = inkt_floats(scs[0], sc.len())
+  let b = inkt_floats(scs[1], sc.len())
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if Float32(v).to_bits() != Float32(sc[i]).to_bits() {
+      changed += 1
+    }
+  }
+  for buf in [kb] + scs {
+    mg.xg_free(buf)
+  }
+  (differ, sc.len(), changed)
+}
+
+test "ikattsn is ikattsm2 in every bit: a part of 37 positions attending over 16,037 keys (16 rounds a row, the rows of the positions past the part untouched), relative terms for the nearest 1,024" {
+  let (differ, n, changed) = inkt_softmax_batch_pair(1, 16000, 37, 0, 1024, 1024)
+  expect(differ) == 0
+  expect(n) == 64 * (16064 + 64)
+  // (37 rows of 16,064 columns were rewritten; a softmax that changed nothing would make the comparison empty)
+  expect(changed > 37 * 15000) == true
+  expect(changed <= 37 * 16064) == true
+}
+
+test "ikattsn over a window (64 positions, 1,024 keys each from a moving start, 300 relative terms, 2 heads) and over rows shorter than a SIMD group (positions 10 to 29): every bit as ikattsm2" {
+  let (differ, _n, changed) = inkt_softmax_batch_pair(2, 5000, 64, 1, 1024, 300)
+  expect(differ) == 0
+  expect(changed > 2 * 64 * 1000) == true
+  let (differ2, _n2, changed2) = inkt_softmax_batch_pair(1, 10, 20, 0, 1024, 1024)
+  expect(differ2) == 0
+  expect(changed2 > 20 * 10) == true
+}
+
+// One position's softmax below 4,096 keys by ikattsm3 (a SIMD group a head) and by ikattsn3 (a threadgroup of
+// 1,024 a head, a thread a key): `heads` heads, `per` a key head, the position pos with or without a window.
+// (values of the scores' buffer that differ in a bit, values compared, values the softmax changed)
+fn inkt_softmax_one_pair(heads: Int, per: Int, pos: Int, slide: Int, window: Int, extent: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattsm3", "ikattsn3"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let first = if slide != 0 && pos + 1 > window { pos + 1 - window } else { 0 }
+  let kt = pos - first + 1
+  let kt64 = ((kt + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let rows = ((heads - 1) / per) * 8 + (heads - 1) % per + 1
+  let sinkoff = 3
+  var sc: List[Float] = []
+  for i in 0..(rows * s2) {
+    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+  }
+  var sink: List[Float] = []
+  for i in 0..(sinkoff + heads) {
+    sink.push(Float((i * 5) % 9 - 4) / 2.0)
+  }
+  let kb = mg.xg_alloc(sink.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(sink))
+  let bytes = q35t_f32s(sc)
+  var scs: List[Int] = []
+  for _ in 0..2 {
+    let b = mg.xg_alloc(sc.len() * 4)
+    mg.xg_write_at(b, 0, bytes)
+    scs.push(b)
+  }
+  // p: S2, sinkoff, pos, sliding, window, heads a kv head, unused, KT64, D, d_rel, extent
+  let sp = [u(s2), u(sinkoff), u(pos), u(slide), u(window), u(per), u(0), u(kt64), u(128), u(16), u(extent)]
+  mg.xg_begin()
+  run(ks[0], [scs[0], kb], heads, sp)
+  let _a = kadd(ks[1], [scs[1], kb], 1024, heads, 1024, sp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  var differ = 0
+  var changed = 0
+  let a = inkt_floats(scs[0], sc.len())
+  let b = inkt_floats(scs[1], sc.len())
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if Float32(v).to_bits() != Float32(sc[i]).to_bits() {
+      changed += 1
+    }
+  }
+  for buf in [kb] + scs {
+    mg.xg_free(buf)
+  }
+  (differ, sc.len(), changed)
+}
+
+test "ikattsn3 is ikattsm3 in every bit: a full window of 1,024 keys (24 heads on 8 key heads, 300 relative terms), 3,500 keys without a window (4 rounds), and 20 keys" {
+  let (differ, _n, changed) = inkt_softmax_one_pair(24, 3, 5000, 1, 1024, 300)
+  expect(differ) == 0
+  expect(changed > 24 * 1000) == true
+  let (differ2, _n2, changed2) = inkt_softmax_one_pair(6, 3, 3499, 0, 1024, 1024)
+  expect(differ2) == 0
+  expect(changed2 > 6 * 3400) == true
+  let (differ3, _n3, changed3) = inkt_softmax_one_pair(3, 3, 19, 0, 1024, 1024)
+  expect(differ3) == 0
+  expect(changed3 > 3 * 15) == true
+}
+
+// A product [n, 64] = [n, K] times [K, 64] by ikmmn (tiles of 32 positions by 64 rows) and by ikmmn16 (tiles of
+// 16 rows): n positions (a multiple of 32), K inner terms. (values that differ in a bit, values, the largest)
+fn inkt_mmn16_pair(n: Int, kk: Int) -> (Int, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikmmn", "ikmmn16"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (-1, 0, 0.0)
+    }
+  }
+  let rows = 64
+  var a: List[Float] = []
+  for i in 0..(n * kk) {
+    a.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+  }
+  var w: List[Float] = []
+  for i in 0..(kk * rows) {
+    w.push(Float((i * 31) % 41 - 20) / 64.0 + Float(i % 7) / 512.0)
+  }
+  let ab = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(ab, 0, q35t_f32s(a))
+  let wb = mg.xg_alloc(w.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let c1 = mg.xg_alloc(n * rows * 4)
+  let c2 = mg.xg_alloc(n * rows * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  let ps = [u(n), u(rows), u(kk), u(0), u(0), u(0)]
+  mg.xg_begin()
+  let _p = kadd(ks[0], [ab, wb, c1], 128, n / 32, 128, ps)
+  let _q = kadd(ks[1], [ab, wb, c2], (rows / 16) * 128, n / 32, 128, ps)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0.0)
+  }
+  let x = inkt_floats(c1, n * rows)
+  let y = inkt_floats(c2, n * rows)
+  var differ = 0
+  var top = 0.0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    let m = if v < 0.0 { 0.0 - v } else { v }
+    if m > top {
+      top = m
+    }
+  }
+  for buf in [ab, wb, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, n * rows, top)
+}
+
+test "ikmmn16 (tiles of 16 rows) gives ikmmn's product in every bit: 64 positions with 4,608 inner terms (the gate's shape), 96 positions with 256" {
+  let (differ, n, top) = inkt_mmn16_pair(64, 4608)
+  expect(differ) == 0
+  expect(n) == 64 * 64
+  expect(top > 0.001) == true
+  let (differ2, _n2, top2) = inkt_mmn16_pair(96, 256)
+  expect(differ2) == 0
+  expect(top2 > 0.001) == true
+}

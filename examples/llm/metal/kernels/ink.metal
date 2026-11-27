@@ -995,6 +995,118 @@ kernel void ikattsy3b(device float *sc [[buffer(0)]], device const float *rt [[b
   else if (k < p[7]) row[k] = 0;
 }
 
+// ikattsm2 with a thread a key (task #1033, XO_INK_FUSE bit 1024): a threadgroup of 1,024 threads a (head,
+// position) row, where a SIMD group a row has each lane walk every 32nd key, three times (515 loads in a row a
+// pass for a layer that attends over a 16,468 token prompt). The values are the same in every bit:
+// - thread (SIMD group g, lane l) takes the keys lo + g + 32 * (l + 32 * round): group g holds, in lane order
+//   and round by round, exactly the values ikattsm2's lane g adds one after another, so lane 0 of the group
+//   adds them in that order through simd_shuffle_down (the sink's term first in group 0, as lane 0 has it);
+// - the 32 groups' sums go through threadgroup memory into every SIMD group's lanes (lane l gets old lane l's
+//   sum) for the same simd_sum;
+// - the row's maximum is exact in any order; dividing and zeroing are a thread a key.
+// A thread keeps its keys' values (at most IKSNR rounds: KT64 up to IKSNR * 1,024). p as ikattsm2's.
+#define IKSNR 64u
+kernel void ikattsn(device float *sc [[buffer(0)]], device const float *sink [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                    uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pm[32];
+  threadgroup float ls[32];
+  uint h = t.y / 64u, b = t.y % 64u;
+  if (b >= p[7]) return;
+  uint pos = p[2] + b, first = ikfirst(pos, p[3], p[4]), lo = first - p[8], hi = pos - p[8];
+  device float *row = sc + ulong(t.y) * p[0];
+  float sk = sink[b * p[5] + p[1] + h];
+  float sd = rsqrt(float(p[10]));
+  uint rounds = (hi - lo + 1024u) / 1024u;
+  float v[IKSNR];
+  float m = -3.0e38f;
+  for (uint r = 0; r < rounds; r++) {
+    uint c = lo + sg + 32u * (li + 32u * r);
+    float a = -3.0e38f;
+    if (c <= hi) a = (hi - c) < p[12] ? row[c] : row[c] * sd;
+    v[r] = a;
+    m = max(m, a);
+  }
+  m = simd_max(m);
+  if (li == 0u) pm[sg] = m;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float top = sk;
+  for (uint g = 0; g < 32u; g++) top = max(top, pm[g]);
+  // the exponentials, and old lane sg's sum in its order
+  float s = sg == 0u ? exp(sk - top) : 0.0f;
+  for (uint r = 0; r < rounds; r++) {
+    uint c = lo + sg + 32u * (li + 32u * r);
+    float e = c <= hi ? exp(v[r] - top) : 0.0f;
+    v[r] = e;
+    for (uint d = 0; d < 32u; d++) {
+      float x = simd_shuffle_down(e, ushort(d));
+      if (li == 0u && lo + sg + 32u * (d + 32u * r) <= hi) s += x;
+    }
+  }
+  if (li == 0u) ls[sg] = s;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float sum = simd_sum(ls[li]);
+  for (uint r = 0; r < rounds; r++) {
+    uint c = lo + sg + 32u * (li + 32u * r);
+    if (c <= hi) row[c] = v[r] / sum;
+  }
+  // every other column up to KT64 is 0
+  for (uint z = sg * 32u + li; z < p[9]; z += 1024u) {
+    if (z < lo || z > hi) row[z] = 0;
+  }
+}
+
+// ikattsm3 with a thread a key (task #1033, XO_INK_FUSE bit 2048): ikattsn's shape for one position, a
+// threadgroup of 1,024 threads a head, where a SIMD group a head has each lane walk every 32nd key three times
+// (32 loads in a row a pass for a full window of 1,024 keys). Thread (SIMD group g, lane l) takes the keys
+// g + 32 * (l + 32 * round), so group g holds old lane g's values in the order it adds them. The same values
+// in every bit. At most 4 rounds (this branch is taken below 4,096 keys). p as ikattsm3's.
+kernel void ikattsn3(device float *sc [[buffer(0)]], device const float *sink [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pm[32];
+  threadgroup float ls[32];
+  uint h = t.y, pos = p[2], hi = pos - ikfirst(pos, p[3], p[4]);
+  device float *row = sc + ulong((h / p[5]) * 8u + h % p[5]) * p[0];
+  float sk = sink[p[1] + h];
+  float sd = rsqrt(float(p[8]));
+  uint rounds = (hi + 1024u) / 1024u;
+  float v[8];
+  float m = -3.0e38f;
+  for (uint r = 0; r < rounds; r++) {
+    uint c = sg + 32u * (li + 32u * r);
+    float a = -3.0e38f;
+    if (c <= hi) a = (hi - c) < p[10] ? row[c] : row[c] * sd;
+    v[r] = a;
+    m = max(m, a);
+  }
+  m = simd_max(m);
+  if (li == 0u) pm[sg] = m;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float top = sk;
+  for (uint g = 0; g < 32u; g++) top = max(top, pm[g]);
+  float s = sg == 0u ? exp(sk - top) : 0.0f;
+  for (uint r = 0; r < rounds; r++) {
+    uint c = sg + 32u * (li + 32u * r);
+    float e = c <= hi ? exp(v[r] - top) : 0.0f;
+    v[r] = e;
+    for (uint d = 0; d < 32u; d++) {
+      float x = simd_shuffle_down(e, ushort(d));
+      if (li == 0u && sg + 32u * (d + 32u * r) <= hi) s += x;
+    }
+  }
+  if (li == 0u) ls[sg] = s;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float sum = simd_sum(ls[li]);
+  for (uint r = 0; r < rounds; r++) {
+    uint c = sg + 32u * (li + 32u * r);
+    if (c <= hi) row[c] = v[r] / sum;
+  }
+  for (uint z = sg * 32u + li; z < p[7]; z += 1024u) {
+    if (z > hi) row[z] = 0;
+  }
+}
+
 // ikattvm for one position, the keys in ranges so the walk is many threadgroups: group y is (range c, kv head
 // g), its keys c * R .. (c + 1) * R (R a multiple of 64), its result part[c][g * 8 + i][d]. p: D, kv width, S2,
 // J0, ring, R, KT, KT64, kv heads
@@ -1737,6 +1849,22 @@ kernel void ikmmn(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
   auto mA = A.slice(0, tg.y * 32);
   auto mB = B.slice(tg.x * 64, 0);
   auto mC = C.slice(tg.x * 64, tg.y * 32);
+  op.run(mA, mB, mC);
+}
+// ikmmn in tiles of 32 positions by 16 rows (task #1033, XO_INK_FUSE bit 4096): for the gates' hidden numbers
+// the product has 64 rows and 4,608 inner terms, one tile column and so 16 threadgroups for 512 positions;
+// tiles of 16 rows make 4 times as many. rows a multiple of 16. p as ikmmn's.
+kernel void ikmmn16(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
+                  device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
+                  uint3 tg [[threadgroup_position_in_grid]]) {
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[1], p[2]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
+  constexpr auto desc = matmul2d_descriptor(32, 16, static_cast<int>(dynamic_extent), false, false, false);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, tg.y * 32);
+  auto mB = B.slice(tg.x * 16, 0);
+  auto mC = C.slice(tg.x * 16, tg.y * 32);
   op.run(mA, mB, mC);
 }
 

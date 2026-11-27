@@ -365,7 +365,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
-- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 911 by default since 2026-11-27, 0 the
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 8079 by default since 2026-11-27, 0 the
   kernels one by one, also for the chat server's engine): a token's nine kernels
   that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
   three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
@@ -395,6 +395,13 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   Bit 512 with 8 (task #1032, in the default): one position's key and value convolutions side by side in one dispatch
   (`ikconvs2`), the same bits: 911 against 399, 60.476 to 60.588 tokens a second short and 50.228 to 50.588 at
   16,468 (xo-ai's first looks).
+  Bits 1024, 2048 and 4096 (task #1033, in the default, the same bits): a softmax with a thread a key where a
+  SIMD group's lanes each walked every 32nd key (`ikattsn` for a batch's rows of 4,096 keys or more, `ikattsn3`
+  for one position below 4,096 keys: a threadgroup of 1,024 threads a row, each old lane's sum kept in its
+  order inside one SIMD group), and the gates' hidden numbers for a batch in tiles of 16 rows (`ikmmn16`). The
+  16,468 token read went from 14,708 to 14,455 ms with 1024 and 4096, generation at 16,468 from 50.588 to
+  51.429 tokens a second with 2048 (xo-ai's first looks). For every row of a batch, short ones too, `ikattsn`
+  was slower (14,712 to 14,940 ms), hence its threshold.
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a
