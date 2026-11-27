@@ -23,11 +23,11 @@ three do not share weights. Tokens a second throughout; "gap" is the newest Xo f
 | 32,908 tokens, generation | 39.5 | 42.6 MLX (first look) | 0.93 | 24.8 |
 | 65,788 tokens, read | 701 | 2,288 MLX | 0.31 | 667 |
 | 65,788 tokens, generation | 36.1 | 40.7 MLX | 0.89 | 15.8 |
-| 131,548 tokens, read | 495 (void, two rows) | 1,613 MLX | 0.31 | 480 (void) |
-| 131,548 tokens, generation | 30.2 (void, two rows) | 35.5 MLX | 0.85 | 8.9 (void) |
+| 131,548 tokens, read | 495 (void, four rows: 494 to 495) | 1,613 MLX | 0.31 | 480 (void) |
+| 131,548 tokens, generation | 30.2 (void, four rows) | 35.5 MLX | 0.85 | 8.9 (void) |
 
 Every Xo and competitor figure is a row without a void mark in a reserved window unless said (the Xo engine
-has none at 131,548 tokens: four rows there were void, all for other processes' CPU; the competitors' 16,468
+has none at 131,548 tokens: six rows there were void, all for other processes' CPU; the competitors' 16,468
 and 32,908 rows are the first looks of 19:49). Ahead on two rows of eleven (generation on the short prompt and
 at 2,782 tokens), within 4% on one (generation at 16,468), behind on eight. Generation is 0.85 to 0.97 of the
 best competitor from 16,468 tokens up, where it was 0.25 to 0.76; the read is 3.2 to 3.4 times behind at every

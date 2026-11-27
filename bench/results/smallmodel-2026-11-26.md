@@ -189,6 +189,14 @@ At 131,548 tokens the Xo engine still has no row without a mark: four rows of tw
 all void for other processes' CPU (corespotlightd each time); a row there takes five minutes. The two of this
 window agree to 0.06%.
 
+Rerun on 2026-11-27, 00:09 to 00:19, the build of main 2994d522d2, after `~/xo-ai` was excluded from Spotlight
+(owner, decision #486): both rows void again. Row 1: read 266,470 ms, 30.17 tokens a second, footprint 26,718 MB,
+other processes at 581% CPU (busiest corespotlightd, spotlightknowledged.updater, BiomeAgent). Row 2: 266,598 ms,
+30.22 tokens a second, 26,709 MB, others at 305% (corespotlightd, WindowServer, an agent's claude). The two agree
+within 0.2% (read 494 tokens a second, generation 30.2) though the other processes' CPU differed by half; the
+exclusion did not quiet the indexer. Six void rows of this engine at this length now lie within 0.3% of each
+other.
+
 Generation no longer falls away with the context: 46.5 at 2,782 tokens (llama.cpp 45.0, mlx-lm 44.5: ahead),
 41.8 at 16,468 (33.1 before; llama.cpp 43.3), 39.5 at 32,908 (24.8; mlx-lm 42.6), 36.1 at 65,788 (15.8; mlx-lm
 40.7), 30.2 at 131,548 (8.9; mlx-lm 35.5). The read is 3% to 6% faster than 2c24372091's.
