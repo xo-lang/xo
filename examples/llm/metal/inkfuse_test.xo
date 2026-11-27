@@ -1532,3 +1532,106 @@ test "ikxqa64 (an affine expert's tile of 64 slots) is ikxqa's four tiles of 16 
   expect(d2) == 0
   expect(live2 > n2 / 2) == true
 }
+
+// A batch part's scores and values with the caches as the products' second operands (ikattqmd, ikattvmd; task
+// #1043) against the tiles copied through threadgroup memory (ikattqm, ikattvm): `heads` heads, `per` a kv
+// head, of d; `keys` keys from cache row `first` of a ring. The value kernels take the same made-up weights.
+// (score values that differ in a bit, values that differ, values compared, how many are not zero)
+fn inkt_attbd_pair(heads: Int, per: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattqm", "ikattqmd", "ikattvm", "ikattvmd"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0, 0)
+    }
+  }
+  let kvw = (heads / per) * d
+  let kt64 = ((keys + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let rows = heads * 64
+  var q: List[Float] = []
+  for i in 0..(rows * d) {
+    q.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  // (weights for the value kernels: made-up, the columns from `keys` on 0 as the softmax leaves them)
+  var wts: List[Float] = []
+  for r in 0..rows {
+    for c in 0..s2 {
+      wts.push(if c < keys { Float((r * 7 + c * 13) % 61) / 617.0 + Float(c % 5) / 16411.0 } else { 0.0 })
+    }
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let wb = mg.xg_alloc(wts.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(wts))
+  let sc1 = mg.xg_alloc(rows * s2 * 4)
+  let sc2 = mg.xg_alloc(rows * s2 * 4)
+  let v1 = mg.xg_alloc(rows * d * 4)
+  let v2 = mg.xg_alloc(rows * d * 4)
+  for buf in [sc1, sc2, v1, v2] {
+    mg.xg_zero(buf)
+  }
+  // p: D, kv width, S2, J0, ring, heads a kv head, KT, heads; the values': ..., KT, KT64, heads
+  let qp = [u(d), u(kvw), u(s2), u(first), u(ring), u(per), u(keys), u(heads)]
+  let vp = [u(d), u(kvw), u(s2), u(first), u(ring), u(per), u(keys), u(kt64), u(heads)]
+  mg.xg_begin()
+  let _q1 = kadd(ks[0], [qb, kb, sc1], (kt64 / 64) * 128, heads * 2, 128, qp)
+  let _q2 = kadd(ks[1], [qb, kb, sc2], (kt64 / 64) * 128, heads * 2, 128, qp)
+  let _v1 = kadd(ks[2], [wb, vb, v1], (d / 16) * 128, heads * 2, 128, vp)
+  let _v2 = kadd(ks[3], [wb, vb, v2], (d / 16) * 128, heads * 2, 128, vp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0, 0)
+  }
+  let a = inkt_floats(sc1, rows * s2)
+  let b = inkt_floats(sc2, rows * s2)
+  var sdiff = 0
+  var live = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      sdiff += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  let pa = inkt_floats(v1, rows * d)
+  let pb = inkt_floats(v2, rows * d)
+  var vdiff = 0
+  for (i, v) in pa.indexed() {
+    if Float32(v).to_bits() != Float32(pb[i]).to_bits() {
+      vdiff += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [qb, kb, vb, wb, sc1, sc2, v1, v2] {
+    mg.xg_free(buf)
+  }
+  (sdiff, vdiff, rows * keys + rows * d, live)
+}
+
+test "ikattqmd and ikattvmd (a batch's products with the caches as operands) are ikattqm and ikattvm in every bit: 701 keys of 2 kv heads of 128 under 4 heads (a tail tile), 1,024 keys wrapping a ring of 1,088, and 40 keys (the tail alone)" {
+  let (s1, v1, n1, live1) = inkt_attbd_pair(4, 2, 128, 701, 0, 768)
+  expect(s1) == 0
+  expect(v1) == 0
+  expect(live1 > n1 / 2) == true
+  let (s2, v2, n2, live2) = inkt_attbd_pair(4, 2, 128, 1024, 500, 1088)
+  expect(s2) == 0
+  expect(v2) == 0
+  expect(live2 > n2 / 2) == true
+  let (s3, v3, _n3, _l3) = inkt_attbd_pair(2, 2, 64, 40, 3, 64)
+  expect(s3) == 0
+  expect(v3) == 0
+}
