@@ -224,7 +224,19 @@ struct Ink {
   // tiles of 64 rows (task #1043; the same bits): 536870912 the dense products (ikmmx64 for
   // ikmmx), 2147483648 a batch's values, with 67108864 (ikattvmd64)
   k_mmx64: Int
+  // XO_INK_XH's kernels in tiles of 64 rows, taken when the float32 ones are (bits 1048576, 16777216, 536870912):
+  // measurement only
+  k_xqf64h: Int
+  k_xqa64h: Int
+  k_mmx64h: Int
   k_attvmd64: Int
+  // 8589934592 (with 67108864) a long part's values by ranges of vrb keys (ikattvrb, ikattgor; task #1045):
+  // ANOTHER ORDER of a value's sum (its ranges' sums added in order), off by default, the owner's. vrb is
+  // XO_INK_VRB (4,096; a multiple of 64, 1,024 at least)
+  k_attvrb: Int
+  k_attgor: Int
+  vmr: Int
+  vrb: Int
   // 1048576 the read's floating point experts in tiles of 64 slots where an expert has 64 users in a row
   // (ikxtiles, ikxqf64; the units left over by ikxqf; tasks #1038 and #1043): a step's weights unpacked once for
   // 64 slots; the same bits (not for the affine experts, nor for XO_INK_XH's half products)
@@ -608,7 +620,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -842,7 +854,12 @@ fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: In
     }
     let r64h = ((rows + 63) / 64) * 64
     let n32h = ((nb + 31) / 32) * 32
-    let _h = kadd(m.k_mmxh, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n32h / 32, 128, [u(n32h), u(r64h), u(k), u(0), u(0), u(0)])
+    if m.fuse & 536870912 != 0 {
+      let n64h = ((nb + 63) / 64) * 64
+      let _h6 = kadd(m.k_mmx64h, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n64h / 64, 128, [u(n64h), u(r64h), u(k), u(0), u(0), u(0)])
+    } else {
+      let _h = kadd(m.k_mmxh, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n32h / 32, 128, [u(n32h), u(r64h), u(k), u(0), u(0), u(0)])
+    }
     run_plain(m.k_copy, [m.cg, out], nb * rows, [u(0), u(ooff), u(rows), u(r64h), u(os)])
     return
   }
@@ -1139,6 +1156,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         } else {
           run(m.k_attsm2, [m.att, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         }
+        if kd && m.fuse & 8589934592 != 0 && kt64 >= 2 * m.vrb && hd % 64 == 0 {
+          // (XO_INK_FUSE bit 8589934592: a threadgroup a range of keys, the ranges' sums added in order)
+          let ranges = (kt64 + m.vrb - 1) / m.vrb
+          let _vr = kadd(m.k_attvrb, [m.att, vs.vc, m.vmr], (hd / 64) * 128, m.heads * ranges, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads), u(m.vrb)])
+          run_plain(m.k_attgor, [m.vmr, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr), u(ranges)])
+          sb0 = sb0 + sn
+          continue
+        }
         let v64 = kd && m.fuse & 2147483648 != 0
         let _v = kadd(if v64 { m.k_attvmd64 } else if kd { m.k_attvmd } else { m.k_attvm }, [m.att, vs.vc, m.vm], (hd / 16) * 128, if v64 { m.heads } else { m.heads * 2 }, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
         run_plain(m.k_attgo, [m.vm, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr)])
@@ -1268,16 +1293,34 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         run_plain(m.k_xslots, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
         if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
           run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
+          // (the tiles of 64 slots as the float32 products take them, then the units left over)
+          let xh64 = (ly.fp && m.fuse & 1048576 != 0) || (!ly.fp && m.fuse & 16777216 != 0)
+          let xhl = if xh64 { m.xts } else { m.xte }
+          if xh64 {
+            run_plain(m.k_xtiles, [m.users, m.xtb, m.xts], m.experts, [u(m.experts), u(xs)])
+          }
           if ly.fp {
-            let _g = kadd(m.k_xqfh, [m.xgh, ly.w13, ly.s13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+            if xh64 {
+              let _g6 = kadd(m.k_xqf64h, [m.xgh, ly.w13, ly.s13, m.xte, m.xc, m.xtb], (2 * m.inter / 64) * 128, xs / (4 * INK_XM), 128, [u(h), u(2 * m.inter), u(xs)])
+            }
+            let _g = kadd(m.k_xqfh, [m.xgh, ly.w13, ly.s13, xhl, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
           } else {
-            let _g = kadd(m.k_xqah, [m.xgh, ly.w13, ly.s13, ly.g13, m.xte, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+            if xh64 {
+              let _g6 = kadd(m.k_xqa64h, [m.xgh, ly.w13, ly.s13, ly.g13, m.xte, m.xc, m.xtb], (2 * m.inter / 64) * 128, xs / (4 * INK_XM), 128, [u(h), u(2 * m.inter), u(xs)])
+            }
+            let _g = kadd(m.k_xqah, [m.xgh, ly.w13, ly.s13, ly.g13, xhl, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
           }
           run_plain(m.k_xacth, [m.xc, if ly.fp { ly.g13 } else { m.none }, m.xte, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
           if ly.fp {
-            let _d = kadd(m.k_xqfh, [m.xhh, ly.w2, ly.s2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+            if xh64 {
+              let _d6 = kadd(m.k_xqf64h, [m.xhh, ly.w2, ly.s2, m.xte, m.xpart, m.xtb], (h / 64) * 128, xs / (4 * INK_XM), 128, [u(m.inter), u(h), u(xs)])
+            }
+            let _d = kadd(m.k_xqfh, [m.xhh, ly.w2, ly.s2, xhl, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
           } else {
-            let _d = kadd(m.k_xqah, [m.xhh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+            if xh64 {
+              let _d6 = kadd(m.k_xqa64h, [m.xhh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart, m.xtb], (h / 64) * 128, xs / (4 * INK_XM), 128, [u(m.inter), u(h), u(xs)])
+            }
+            let _d = kadd(m.k_xqah, [m.xhh, ly.w2, ly.s2, ly.g2, xhl, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
           }
           run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         } else {
@@ -1820,6 +1863,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too; the attention's scores then never
   // take XO_INK_XH's half operands)
   m.kvh = Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? 0
+  // (XO_INK_VRB, with XO_INK_FUSE bit 8589934592: the keys a range of a long part's values; task #1045)
+  m.vrb = Int.parse(os.env.get("XO_INK_VRB") ?? "") ?? 4096
+  if m.vrb < 1024 || m.vrb % 64 != 0 {
+    m.vrb = 4096
+  }
   if m.kvh > 0 {
     m.k_qkv = m.k_qkvk
     m.k_attqm = m.k_attqmk

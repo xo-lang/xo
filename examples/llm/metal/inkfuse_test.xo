@@ -1800,3 +1800,316 @@ test "ikmmx64 (tiles of 64 positions) is ikmmx in every bit: 200 positions (a ha
   expect(d2) == 0
   expect(live2 > n2 / 2) == true
 }
+
+// XO_INK_XH's experts in tiles of 64: one tile of 64 slots (4 units of 16) of expert 1 by ikxqf64h or ikxqa64h
+// (`affine`) against the same units by ikxqfh or ikxqah, with a unit of another expert before it; the inputs
+// rounded to half by ikcopyh. r rows of k codes. (values that differ in a bit, values compared, how many are
+// not zero)
+fn inkt_xq64h_pair(affine: Bool, k: Int, r: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for kn in if affine { ["ikxqah", "ikxqa64h", "ikcopyh"] } else { ["ikxqfh", "ikxqf64h", "ikcopyh"] } {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let units = 4
+  let slots = (units + 1) * 16
+  var a: List[Float] = []
+  for i in 0..(slots * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  let af = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(af, 0, q35t_f32s(a))
+  let ab = mg.xg_alloc(a.len() * 2 + 64)
+  let wb = inkt_words(2 * r * (k / 8) * 4, 1, 256, 7)
+  // (the scales: E4M3 bytes for the floating point experts; bf16 scales and biases a group of 64 for the affine)
+  var sb = 0
+  var bb = 0
+  if affine {
+    var sc: List[Float] = []
+    var bs: List[Float] = []
+    for i in 0..(2 * r * (k / 64)) {
+      sc.push(Float((i * 13) % 23 + 3) / 211.0)
+      bs.push(Float((i * 7) % 19 - 9) / 53.0)
+    }
+    sb = mg.xg_alloc(sc.len() * 2 + 64)
+    mg.xg_write_at(sb, 0, q35t_bf16s(sc))
+    bb = mg.xg_alloc(bs.len() * 2 + 64)
+    mg.xg_write_at(bb, 0, q35t_bf16s(bs))
+  } else {
+    sb = inkt_words(2 * r * (k / 16) + 64, 1, 120, 13)
+    bb = mg.xg_alloc(64)
+  }
+  var tb = BytesBuilder.with_capacity((units + 1) * 4)
+  var ob = BytesBuilder.with_capacity((units + 1) * 4)
+  tb.write_le(0, 4)
+  ob.write_le(0, 4)
+  for _ in 0..units {
+    tb.write_le(1, 4)
+    ob.write_le(4294967295, 4)
+  }
+  let te = mg.xg_alloc((units + 1) * 4)
+  mg.xg_write_at(te, 0, tb.freeze())
+  let t0 = mg.xg_alloc((units + 1) * 4)
+  mg.xg_write_at(t0, 0, ob.freeze())
+  var lb = BytesBuilder.with_capacity(8)
+  lb.write_le(4294967295, 4)
+  lb.write_le(1, 4)
+  let tl = mg.xg_alloc(8)
+  mg.xg_write_at(tl, 0, lb.freeze())
+  let c1 = mg.xg_alloc(slots * r * 4)
+  let c2 = mg.xg_alloc(slots * r * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  let gp = [u(k), u(r), u(slots)]
+  mg.xg_begin()
+  run_plain(ks[2], [af, ab], slots * k, [u(0), u(0), u(k), u(k), u(k)])
+  if affine {
+    let _x = kadd(ks[0], [ab, wb, sb, bb, te, c1], (r / 64) * 128, slots / 16, 128, gp)
+    let _y0 = kadd(ks[0], [ab, wb, sb, bb, t0, c2], (r / 64) * 128, slots / 16, 128, gp)
+    let _y = kadd(ks[1], [ab, wb, sb, bb, te, c2, tl], (r / 64) * 128, 2, 128, gp)
+  } else {
+    let _x = kadd(ks[0], [ab, wb, sb, te, c1], (r / 64) * 128, slots / 16, 128, gp)
+    let _y0 = kadd(ks[0], [ab, wb, sb, t0, c2], (r / 64) * 128, slots / 16, 128, gp)
+    let _y = kadd(ks[1], [ab, wb, sb, te, c2, tl], (r / 64) * 128, 2, 128, gp)
+  }
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, slots * r)
+  let y = inkt_floats(c2, slots * r)
+  var differ = 0
+  var live = 0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [af, ab, wb, sb, bb, te, t0, tl, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, slots * r, live)
+}
+
+test "ikxqf64h and ikxqa64h (XO_INK_XH's experts in tiles of 64 slots) are ikxqfh's and ikxqah's four tiles of 16 in every bit: rows of 192 and of 128 codes" {
+  for affine in [false, true] {
+    let (d1, n1, live1) = inkt_xq64h_pair(affine, 192, 128)
+    expect(d1) == 0
+    expect(live1 > n1 / 2) == true
+    let (d2, n2, live2) = inkt_xq64h_pair(affine, 128, 64)
+    expect(d2) == 0
+    expect(live2 > n2 / 2) == true
+  }
+}
+
+// inkt_mm64_pair in half: ikmmxh (tiles of 32 positions) against ikmmx64h (tiles of 64), the inputs and the
+// weights rounded to half by ikcopyh.
+fn inkt_mm64h_pair(nb: Int, k: Int, rows: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikmmxh", "ikmmx64h", "ikcopyh"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let n32 = ((nb + 31) / 32) * 32
+  let n64 = ((nb + 63) / 64) * 64
+  let r64 = ((rows + 63) / 64) * 64
+  var a: List[Float] = []
+  for i in 0..(n64 * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var w: List[Float] = []
+  for i in 0..(r64 * k) {
+    w.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+  }
+  let af = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(af, 0, q35t_f32s(a))
+  let wf = mg.xg_alloc(w.len() * 4)
+  mg.xg_write_at(wf, 0, q35t_f32s(w))
+  let ab = mg.xg_alloc(a.len() * 2 + 64)
+  let wb = mg.xg_alloc(w.len() * 2 + 64)
+  let c1 = mg.xg_alloc(n64 * r64 * 4)
+  let c2 = mg.xg_alloc(n64 * r64 * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  mg.xg_begin()
+  run_plain(ks[2], [af, ab], n64 * k, [u(0), u(0), u(k), u(k), u(k)])
+  run_plain(ks[2], [wf, wb], r64 * k, [u(0), u(0), u(k), u(k), u(k)])
+  let _x = kadd(ks[0], [ab, wb, c1], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(k), u(0), u(0), u(0)])
+  let _y = kadd(ks[1], [ab, wb, c2], (r64 / 64) * 128, n64 / 64, 128, [u(n64), u(r64), u(k), u(0), u(0), u(0)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, nb * r64)
+  let y = inkt_floats(c2, nb * r64)
+  var differ = 0
+  var live = 0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [af, wf, ab, wb, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, nb * r64, live)
+}
+
+test "ikmmx64h (XO_INK_XH's dense products in tiles of 64 positions) is ikmmxh in every bit: 200 positions of 2,304 values by 128 rows, 64 positions of 192 by 64" {
+  let (d1, n1, live1) = inkt_mm64h_pair(200, 2304, 128)
+  expect(d1) == 0
+  expect(live1 > n1 / 2) == true
+  let (d2, n2, live2) = inkt_mm64h_pair(64, 192, 64)
+  expect(d2) == 0
+  expect(live2 > n2 / 2) == true
+}
+
+// A batch part's values by ranges of `vr` keys (ikattvrb, then the ranges added in order here) against ikattvmd:
+// `heads` heads, `per` a kv head, of d; `keys` keys from cache row `first` of a ring. (values that differ in a
+// bit, the largest difference relative to the value's size, values compared, how many are not zero)
+fn inkt_attvr_pair(vr: Int, heads: Int, per: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Float, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for kn in ["ikattvmd", "ikattvrb"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (-1, 9.0, 0, 0)
+    }
+  }
+  let kvw = (heads / per) * d
+  let kt64 = ((keys + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let rows = heads * 64
+  let ranges = (kt64 + vr - 1) / vr
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  var wts: List[Float] = []
+  for r in 0..rows {
+    for c in 0..s2 {
+      wts.push(if c < keys { Float((r * 7 + c * 13) % 61) / 617.0 + Float(c % 5) / 16411.0 } else { 0.0 })
+    }
+  }
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let wb = mg.xg_alloc(wts.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(wts))
+  let v1 = mg.xg_alloc(rows * d * 4)
+  let v2 = mg.xg_alloc(ranges * rows * d * 4)
+  mg.xg_zero(v1)
+  mg.xg_zero(v2)
+  let vp = [u(d), u(kvw), u(s2), u(first), u(ring), u(per), u(keys), u(kt64), u(heads)]
+  mg.xg_begin()
+  let _v1 = kadd(ks[0], [wb, vb, v1], (d / 16) * 128, heads * 2, 128, vp)
+  let _v2 = kadd(ks[1], [wb, vb, v2], (d / 64) * 128, heads * ranges, 128, vp + [u(vr)])
+  if mg.xg_commit() < 0 {
+    return (-2, 9.0, 0, 0)
+  }
+  let pa = inkt_floats(v1, rows * d)
+  let pb = inkt_floats(v2, ranges * rows * d)
+  var differ = 0
+  var live = 0
+  var worst = 0.0
+  for (i, v) in pa.indexed() {
+    var sum = 0.0
+    for c in 0..ranges {
+      sum = sum + pb[c * rows * d + i]
+    }
+    if Float32(v).to_bits() != Float32(sum).to_bits() {
+      differ += 1
+    }
+    let size = if v < 0.0 { 0.0 - v } else { v }
+    let off = if sum > v { sum - v } else { v - sum }
+    if off > worst * (size + 1.0) {
+      worst = off / (size + 1.0)
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [vb, wb, v1, v2] {
+    mg.xg_free(buf)
+  }
+  (differ, worst, rows * d, live)
+}
+
+// ikattgor on `ranges` blocks (the first a made-up vm, the others zero) against ikattgo on that vm. (values that
+// differ in a bit, values compared)
+fn inkt_attgor_pair(ranges: Int) -> (Int, Int) {
+  let src = ink_src()
+  let kg = mk_kernel(src, "ikattgo") ?? _e => return (-1, 0)
+  let kr = mk_kernel(src, "ikattgor") ?? _e => return (-1, 0)
+  let heads = 2
+  let d = 64
+  let sn = 37
+  let pw = heads * d + 9
+  let goff = 5
+  let blk = heads * 64 * d
+  var vm: List[Float] = []
+  for i in 0..blk {
+    vm.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  var gate: List[Float] = []
+  for i in 0..(64 * pw + goff) {
+    gate.push(Float((i * 17) % 71 - 35) / 13.0)
+  }
+  let vb = mg.xg_alloc(blk * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vm))
+  let vr = mg.xg_alloc(ranges * blk * 4)
+  mg.xg_zero(vr)
+  mg.xg_write_at(vr, 0, q35t_f32s(vm))
+  let gb = mg.xg_alloc(gate.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gate))
+  let o1 = mg.xg_alloc(64 * heads * d * 4)
+  let o2 = mg.xg_alloc(64 * heads * d * 4)
+  mg.xg_zero(o1)
+  mg.xg_zero(o2)
+  mg.xg_begin()
+  run_plain(kg, [vb, gb, o1], sn * heads * d, [u(d), u(heads), u(0), u(pw), u(goff)])
+  run_plain(kr, [vr, gb, o2], sn * heads * d, [u(d), u(heads), u(0), u(pw), u(goff), u(ranges)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0)
+  }
+  let a = inkt_floats(o1, sn * heads * d)
+  let b = inkt_floats(o2, sn * heads * d)
+  var differ = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+  }
+  for buf in [vb, vr, gb, o1, o2] {
+    mg.xg_free(buf)
+  }
+  (differ, sn * heads * d)
+}
+
+test "ikattvrb (a part's values by ranges of keys) is ikattvmd in every bit with one range, and within rounding with 3 and 5 ranges (another order of the sums); ikattgor adds the ranges and is ikattgo with one" {
+  let (d1, _w1, n1, live1) = inkt_attvr_pair(1024, 4, 2, 128, 701, 0, 768)
+  expect(d1) == 0
+  expect(live1 > n1 / 2) == true
+  let (d2, w2, n2, live2) = inkt_attvr_pair(256, 4, 2, 128, 701, 0, 768)
+  // (the bits differ somewhere, or the ranges were not taken; and by no more than rounding)
+  expect(d2 > 0) == true
+  expect(w2 < 0.00002) == true
+  expect(live2 > n2 / 2) == true
+  let (d3, w3, _n3, _l3) = inkt_attvr_pair(256, 4, 2, 128, 1024, 500, 1088)
+  expect(d3 > 0) == true
+  expect(w3 < 0.00002) == true
+  let (g1, gn1) = inkt_attgor_pair(1)
+  expect(g1) == 0
+  expect(gn1) == 37 * 2 * 64
+  let (g3, _gn3) = inkt_attgor_pair(3)
+  expect(g3) == 0
+}

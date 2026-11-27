@@ -295,7 +295,10 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   more is read (one position, generation, stays float32). `XO_INK_KVH=1` holds the key and value caches as half
   (written rounded; every reader's sums float32), 2 also takes one position's attention tiles in half; it
   switches off `XO_INK_FUSE`'s bit 4, whose kernel writes float32 caches, and the caches' allocation is not
-  made smaller. Measured on main 3d87b0281f (first looks): `XO_INK_XH=31` reads 16,468 tokens in 9,681 ms where
+  made smaller. Since 2026-11-27 the half experts and dense products run in tiles of 64 rows where the float32
+  ones do (`ikxqf64h`, `ikxqa64h`, `ikmmx64h`, by `XO_INK_FUSE`'s bits 1048576, 16777216 and 536870912): the
+  same bits as half in tiles of 16 and 32, and `XO_INK_XH=31` read 16,468 tokens in 7,447 ms where it took
+  9,289 (first looks, bench/results/ink-fuse-2026-11-27.md). Measured on main 3d87b0281f (first looks): `XO_INK_XH=31` reads 16,468 tokens in 9,681 ms where
   float32 takes 14,649; `XO_INK_KVH=2` generates 46.0 tokens a second at 65,788 tokens where float32 does
   42.8; on a 20,000-token text that does not repeat either costs 0.3 to 0.5% of perplexity and changes the
   most likely next token at 10 or 11 of 256 positions, where two float32 forms that only add in another order
