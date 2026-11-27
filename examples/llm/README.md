@@ -421,8 +421,10 @@ thinking blocks go back into the conversation for a format that keeps them. The 
 and give their calls at the end, as before.
 
 `metal serve DIR` on an Inkling 2 Mini directory serves it (`metal/inklm.xo`, one conversation, `XO_INK_POS`
-positions, 32,768 unless set). The engine reads a prompt a token a batch, about 20 ms a token, so a harness's long
-system prompt takes over a minute the first time; what makes the next request fast is the state kept one token
+positions, 32,768 unless set). The server hands the engine a prompt 512 positions a turn, the
+engine's largest batch (`metal serve`'s piece; it was 64 until 2026-11-27, and a served prompt was read at the
+old rate: a request of 16,469 tokens took 43.3 s, 18.8 s since, with the same reply), so a harness's long system
+prompt takes about 17 s the first time; what makes the next request fast is the state kept one token
 before each prompt's end (`XO_INK_KEEPS` of them, 2; about 340 MB each past 1,024 positions and 66 KB a
 position more, 1.4 GB at 15,600): a cut back is
 exact only at a kept state, and the next request, which is that prompt and more, goes back to it and reads only

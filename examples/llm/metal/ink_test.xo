@@ -1354,3 +1354,16 @@ test "one position's attention through matmul2d gives the outputs of the kernels
   expect(nz4 > 200) == true
   expect(off4 < 0.00001) == true
 }
+
+// (task #1020's stage 5 did not reach `metal serve`: the server handed the engine 64 positions a turn and the
+// engine's runner cut them at 64 again, so a served prompt was read at the old rate; both now follow the
+// engine's largest batch. With the old sizes this test's counts are 81 and 64.)
+test "a served prompt is read in the engine's largest batches: the server's piece and the runner's parts" {
+  expect(INK_PIECE) == INK_BX
+  let parts = ink_run_parts(5113, INK_BX)
+  expect(parts.len()) == 10
+  expect(parts[0]) == (0, 512)
+  expect(parts[9]) == (4608, 5113)
+  expect(ink_run_parts(INK_PIECE, INK_BX).len()) == 1
+  expect(ink_run_parts(0, INK_BX).len()) == 0
+}

@@ -142,19 +142,33 @@ fn ink_cut_reads(keeps: List[(Int, Int)], k: Int) -> Int {
   k - keeps[ink_keep_for(keeps, k)].0
 }
 
-// ids at the positions from pos on, INK_B of them a batch of the GPU
-// (ink.xo's step_many): the pick after the last when want (0 when not),
-// -1 when the engine failed.
-fn ink_run(m: Ink, ids: List[Int], pos: Int, want: Bool) -> Int {
+// The positions `metal serve` hands the engine in one turn (the chat layer's piece) unless a size is given:
+// one whole batch. It was 64, the batch before task #1020, and a served prompt was read at that rate whatever
+// the engine could take: 16,469 tokens in 42 s, where the engine alone reads them in 17.
+const INK_PIECE: Int = INK_BX
+
+// A run of n positions as the batches step_many is given, `per` at most each: (first, end).
+fn ink_run_parts(n: Int, per: Int) -> List[(Int, Int)] {
+  var out: List[(Int, Int)] = []
   var at = 0
+  while at < n {
+    let end = if at + per < n { at + per } else { n }
+    out.push((at, end))
+    at = end
+  }
+  out
+}
+
+// ids at the positions from pos on, as many a batch of the GPU as the engine takes (ink.xo's step_many and
+// bcap: 512 with the matmul2d products, the default; this gave INK_B, 64, a batch until the same finding): the
+// pick after the last when want (0 when not), -1 when the engine failed.
+fn ink_run(m: Ink, ids: List[Int], pos: Int, want: Bool) -> Int {
   var t = 0
-  while at < ids.len() {
-    let end = if at + INK_B < ids.len() { at + INK_B } else { ids.len() }
+  for (at, end) in ink_run_parts(ids.len(), m.bcap()) {
     t = m.step_many(ids[at..end], pos + at, want && end == ids.len())
     if t < 0 {
       return -1
     }
-    at = end
   }
   t
 }
