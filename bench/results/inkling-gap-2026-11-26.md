@@ -10,26 +10,28 @@ Every competitor figure and every Xo figure marked "window", "void" or "first lo
 Xo figures of the last change are from the pairs below, until a reserved window measures them. The Xo engine runs its own build of the model (oQ4e); llama.cpp runs Q4_K_M and MLX a 4-bit build, so the
 three do not share weights. Tokens a second throughout; "gap" is the newest Xo figure over the best competitor.
 
-## State at main 80ca0f04d3, the 06:23 window of 2026-11-27
+## State at main 80ca0f04d3 (the 06:23 window of 2026-11-27), three lengths at 0c0eeb14ca (the 06:57 window)
 
 | row | Xo, 80ca0f04d3 | best competitor | gap | Xo before (8e6abcba8b, 04:05) |
 |---|---|---|---|---|
 | short prompt, generation | 65.6 | 46.2 llama.cpp; 42.1 MLX | 1.42 | 59.4 |
 | 2,782 tokens, read | 1,261 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.38 | 1,250 |
 | 2,782 tokens, generation | 60.1 | 45.5 llama.cpp; 44.8 MLX | 1.32 | 53.3 |
-| 16,468 tokens, read | 1,134 | 3,233 MLX | 0.35 | 1,117 |
-| 16,468 tokens, generation | 55.7 | 43.6 llama.cpp; 43.6 MLX | 1.28 | 50.2 |
-| 32,908 tokens, read | 992 | 2,909 MLX | 0.34 | 962 |
-| 32,908 tokens, generation | 52.0 | 42.6 MLX; 42.1 llama.cpp | 1.22 | 47.1 |
+| 16,468 tokens, read | 1,136 (0c0eeb14ca, the 06:57 window) | 3,233 MLX | 0.35 | 1,117 |
+| 16,468 tokens, generation | 57.4 (0c0eeb14ca, the 06:57 window; 55.7 at 80ca0f04d3) | 43.6 llama.cpp; 43.6 MLX | 1.32 | 50.2 |
+| 32,908 tokens, read | 993 (0c0eeb14ca) | 2,909 MLX | 0.34 | 962 |
+| 32,908 tokens, generation | 53.6 (0c0eeb14ca; 52.0 at 80ca0f04d3) | 42.6 MLX; 42.1 llama.cpp | 1.26 | 47.1 |
 | 65,788 tokens, read | 794 | 2,288 MLX (2,312 at 02:39, void) | 0.35 | 782 |
-| 65,788 tokens, generation | 46.2 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.13 | 42.4 |
+| 65,788 tokens, generation | 46.6 (0c0eeb14ca; 46.2 at 80ca0f04d3) | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.14 | 42.4 |
 | 131,548 tokens, read | 547 (the 06:35 window) | 1,613 MLX (1,607 at 04:19) | 0.34 | 538 (void) |
 | 131,548 tokens, generation | 37.3 (the 06:35 window) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.04 | 34.6 (void) |
 
 Every Xo and competitor figure is a row without a void mark in a reserved window; the competitors' rows are
 the 02:39 window's (131,548: the 04:19 window's), the same shapes on the same Mac the same night, where no
 earlier clean row was better. Ahead on six rows of eleven: every generation row, the short prompt to 131,548
-tokens, by 4 to 42%. Behind on five: every read row (2,782 to 131,548 tokens), 2.7 to 2.9 times. (This file's
+tokens, by 4 to 42%. The rows marked 0c0eeb14ca are the 06:57 window's (Lang 1's direct cache operand in one
+position's attention products, XO_INK_FUSE 229263): 3% more generation at 16,468 and 32,908 tokens, 1% at 65,788;
+at 131,548 its four rows were all void for Spotlight's indexer (37.05 to 37.11), so the clean 37.3 of 80ca0f04d3 stands. Behind on five: every read row (2,782 to 131,548 tokens), 2.7 to 2.9 times. (This file's
 states of 04:05 and 06:23 said "six of eleven" one row early: five generation rows were ahead then, the
 131,548 one being unmeasured or behind on void rows.)
 

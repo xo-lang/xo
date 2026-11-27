@@ -343,6 +343,34 @@ Spotlight's indexer; the void one here agrees with it within 0.1%). Against the 
 the competitors: generation 37.3 against mlx-lm's 35.8 and llama.cpp's 33.3, so the engine generates faster
 than both at every length measured, the short prompt to 131,548 tokens; the read 547 against mlx-lm's 1,607.
 
+### The 06:57 window: 16,468 to 131,548 tokens at main 0c0eeb14ca (2026-11-27, 06:57:25 to 07:23:28)
+
+A reserved window, the Xo engine alone after the direct cache operand in one position's attention products
+became the default (XO_INK_FUSE 229263, task #1037): the build of main 0c0eeb14ca, float32, default settings,
+300 generated tokens a row, each a fresh process through bench/qwen-lowbit/guard.sh. Rows three and four of a
+length are reruns in the same window of rows the guard marked.
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint |
+|---|---|---|---|---|
+| Xo 0c0eeb14ca: void (others at 653%, a build of ours) | 16,468 | 14,505 ms | 57.6 | 20,181 MB |
+| Xo 0c0eeb14ca | 16,468 | 14,493 ms: 1,136 tokens a second | 57.5 | 20,188 MB |
+| Xo 0c0eeb14ca | 16,468 | 14,487 ms: 1,137 | 57.4 | 20,190 MB |
+| Xo 0c0eeb14ca | 32,908 | 33,162 ms: 992 | 53.6 | 20,189 MB |
+| Xo 0c0eeb14ca: void (others at 270%) | 32,908 | 33,155 ms | 53.7 | 20,192 MB |
+| Xo 0c0eeb14ca | 32,908 | 33,138 ms: 993 | 53.6 | 20,188 MB |
+| Xo 0c0eeb14ca | 65,788 | 82,817 ms: 794 | 46.6 | 22,514 MB |
+| Xo 0c0eeb14ca | 65,788 | 82,860 ms: 794 | 46.6 | 22,509 MB |
+| Xo 0c0eeb14ca: void (others at 275%) | 131,548 | 240,571 ms | 37.1 | 27,240 MB |
+| Xo 0c0eeb14ca: void (others at 265%) | 131,548 | 240,522 ms | 37.1 | 27,237 MB |
+| Xo 0c0eeb14ca: void (others at 307%) | 131,548 | 240,432 ms | 37.0 | 27,238 MB |
+| Xo 0c0eeb14ca: void (others at 280%) | 131,548 | 240,473 ms | 37.1 | 27,240 MB |
+
+Against main 80ca0f04d3 (the 06:23 and 06:35 windows): generation 55.7 to 57.4 at 16,468 tokens, 52.0 to 53.6
+at 32,908, 46.2 to 46.6 at 65,788; the reads are unchanged, as the change touches one position's products
+only. At 131,548 tokens every row was void (Spotlight's corespotlightd the busiest process each time; it is at
+0% of a core the moment a row ends), and the four agree within 0.2% at 37.0 to 37.1, where the clean row of
+80ca0f04d3 had 37.3: no gain shown at that length.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
