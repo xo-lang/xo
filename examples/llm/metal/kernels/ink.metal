@@ -765,6 +765,65 @@ kernel void ikattvmd(device float *sc [[buffer(0)]], device float *vc [[buffer(1
   ct.store(mC);
 }
 
+// The read's products in tiles of 64 rows (task #1043; the same bits, in the default): each is the kernel
+// named before the 64 with 64 rows in the descriptor and in the slices, nothing else. ikmmx64 (XO_INK_FUSE bit
+// 536870912): n a multiple of 64. ikattvmd64 (2147483648): a threadgroup a head's 64 positions. (The scores'
+// ikattqmd64 gave nothing on the model and was removed.)
+kernel void ikmmx64(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
+                 device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
+                 uint3 tg [[threadgroup_position_in_grid]]) {
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(a + p[4], dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> B(w + p[5], dextents<int32_t, 2>(p[2], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
+  constexpr auto desc = matmul2d_descriptor(64, 64, static_cast<int>(dynamic_extent), false, true, false);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, tg.y * 64);
+  auto mB = B.slice(0, tg.x * 64);
+  auto mC = C.slice(tg.x * 64, tg.y * 64);
+  op.run(mA, mB, mC);
+}
+
+kernel void ikattvmd64(device float *sc [[buffer(0)]], device float *vc [[buffer(1)]],
+                     device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float wt[64 * 16];
+  uint D = p[0], h = tg.y, g = h / p[5], rows = p[8] * 64u;
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(sc, dextents<int32_t, 2>(p[2], rows));
+  tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(16, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> VD(vc, dextents<int32_t, 2>(p[1], p[4]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(vm, dextents<int32_t, 2>(D, rows));
+  constexpr auto desc = matmul2d_descriptor(64, 16, 64, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(tg.x * 16, tg.y * 64);
+  auto a0 = A.slice(0, tg.y * 64);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < p[7]; kk += 64) {
+    auto mA = A.slice(kk, tg.y * 64);
+    uint r0 = (p[3] + kk) % p[4];
+    if (kk + 64u <= p[6] && r0 + 64u <= p[4]) {
+      auto mB = VD.slice(g * D + tg.x * 16, r0);
+      op.run(mA, mB, ct);
+    } else {
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      for (uint w8 = 0; w8 < 2; w8++) {
+        uint wi = lid * 2 + w8, r = wi / 4, wc = wi % 4, jj = kk + r;
+        threadgroup float *o = wt + r * 16 + wc * 4;
+        if (jj < p[6]) {
+          const device float *src = vc + ulong((p[3] + jj) % p[4]) * p[1] + g * D + tg.x * 16 + wc * 4;
+          o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+        } else {
+          o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+        }
+      }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      op.run(mA, B, ct);
+    }
+  }
+  ct.store(mC);
+}
+
 // out[(sb0 + b) * heads * D + h * D + d] = vm[(h * 64 + b) * D + d] * sigmoid(gate). A thread a value.
 // p: D, heads, sb0, proj stride, gateoff
 kernel void ikattgo(device const float *vm [[buffer(0)]], device const float *gate [[buffer(1)]],

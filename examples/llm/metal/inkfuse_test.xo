@@ -1635,3 +1635,168 @@ test "ikattqmd and ikattvmd (a batch's products with the caches as operands) are
   expect(s3) == 0
   expect(v3) == 0
 }
+
+// inkt_attbd_pair for the values' tiles of 64 rows (ikattvmd64; task #1043) against the tiles of 32
+// (ikattvmd): the same shapes and data (the scores' pair is ikattqmd against itself).
+fn inkt_att64_pair(heads: Int, per: Int, d: Int, keys: Int, first: Int, ring: Int) -> (Int, Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikattqmd", "ikattqmd", "ikattvmd", "ikattvmd64"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0, 0)
+    }
+  }
+  let kvw = (heads / per) * d
+  let kt64 = ((keys + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let rows = heads * 64
+  var q: List[Float] = []
+  for i in 0..(rows * d) {
+    q.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+    vc.push(Float((i * 31 + 5) % 89) / 43.0 - 1.03 + Float(i % 13) / 4099.0)
+  }
+  // (weights for the value kernels: made-up, the columns from `keys` on 0 as the softmax leaves them)
+  var wts: List[Float] = []
+  for r in 0..rows {
+    for c in 0..s2 {
+      wts.push(if c < keys { Float((r * 7 + c * 13) % 61) / 617.0 + Float(c % 5) / 16411.0 } else { 0.0 })
+    }
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let wb = mg.xg_alloc(wts.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(wts))
+  let sc1 = mg.xg_alloc(rows * s2 * 4)
+  let sc2 = mg.xg_alloc(rows * s2 * 4)
+  let v1 = mg.xg_alloc(rows * d * 4)
+  let v2 = mg.xg_alloc(rows * d * 4)
+  for buf in [sc1, sc2, v1, v2] {
+    mg.xg_zero(buf)
+  }
+  // p: D, kv width, S2, J0, ring, heads a kv head, KT, heads; the values': ..., KT, KT64, heads
+  let qp = [u(d), u(kvw), u(s2), u(first), u(ring), u(per), u(keys), u(heads)]
+  let vp = [u(d), u(kvw), u(s2), u(first), u(ring), u(per), u(keys), u(kt64), u(heads)]
+  mg.xg_begin()
+  let _q1 = kadd(ks[0], [qb, kb, sc1], (kt64 / 64) * 128, heads * 2, 128, qp)
+  let _q2 = kadd(ks[1], [qb, kb, sc2], (kt64 / 64) * 128, heads * 2, 128, qp)
+  let _v1 = kadd(ks[2], [wb, vb, v1], (d / 16) * 128, heads * 2, 128, vp)
+  let _v2 = kadd(ks[3], [wb, vb, v2], (d / 16) * 128, heads, 128, vp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0, 0)
+  }
+  let a = inkt_floats(sc1, rows * s2)
+  let b = inkt_floats(sc2, rows * s2)
+  var sdiff = 0
+  var live = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      sdiff += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  let pa = inkt_floats(v1, rows * d)
+  let pb = inkt_floats(v2, rows * d)
+  var vdiff = 0
+  for (i, v) in pa.indexed() {
+    if Float32(v).to_bits() != Float32(pb[i]).to_bits() {
+      vdiff += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [qb, kb, vb, wb, sc1, sc2, v1, v2] {
+    mg.xg_free(buf)
+  }
+  (sdiff, vdiff, rows * keys + rows * d, live)
+}
+
+test "ikattvmd64 (a head's 64 positions a tile) is ikattvmd in every bit: a tail tile, a ring wrap, the tail alone" {
+  let (s1, v1, n1, live1) = inkt_att64_pair(4, 2, 128, 701, 0, 768)
+  expect(s1) == 0
+  expect(v1) == 0
+  expect(live1 > n1 / 2) == true
+  let (s2, v2, n2, live2) = inkt_att64_pair(4, 2, 128, 1024, 500, 1088)
+  expect(s2) == 0
+  expect(v2) == 0
+  expect(live2 > n2 / 2) == true
+  let (s3, v3, _n3, _l3) = inkt_att64_pair(2, 2, 64, 40, 3, 64)
+  expect(s3) == 0
+  expect(v3) == 0
+}
+
+// nb positions of k values times `rows` rows of float32 weights by ikmmx (tiles of 32 positions) and by ikmmx64
+// (tiles of 64): the batch's first nb positions of both results. (values that differ in a bit, values compared,
+// how many are not zero)
+fn inkt_mm64_pair(nb: Int, k: Int, rows: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikmmx", "ikmmx64"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let n32 = ((nb + 31) / 32) * 32
+  let n64 = ((nb + 63) / 64) * 64
+  let r64 = ((rows + 63) / 64) * 64
+  var a: List[Float] = []
+  for i in 0..(n64 * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49 + Float(i % 7) / 4099.0)
+  }
+  var w: List[Float] = []
+  for i in 0..(r64 * k) {
+    w.push(Float((i * 53 + 7) % 97) / 91.0 - 0.53 + Float(i % 11) / 16411.0)
+  }
+  let ab = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(ab, 0, q35t_f32s(a))
+  let wb = mg.xg_alloc(w.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let c1 = mg.xg_alloc(n64 * r64 * 4)
+  let c2 = mg.xg_alloc(n64 * r64 * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  mg.xg_begin()
+  let _x = kadd(ks[0], [ab, wb, c1], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(k), u(0), u(0), u(0)])
+  let _y = kadd(ks[1], [ab, wb, c2], (r64 / 64) * 128, n64 / 64, 128, [u(n64), u(r64), u(k), u(0), u(0), u(0)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, nb * r64)
+  let y = inkt_floats(c2, nb * r64)
+  var differ = 0
+  var live = 0
+  for (i, v) in x.indexed() {
+    if Float32(v).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [ab, wb, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, nb * r64, live)
+}
+
+test "ikmmx64 (tiles of 64 positions) is ikmmx in every bit: 200 positions (a half tile at the end) of 2,304 values by 128 rows, 64 positions of 192 by 64" {
+  let (d1, n1, live1) = inkt_mm64_pair(200, 2304, 128)
+  expect(d1) == 0
+  expect(live1 > n1 / 2) == true
+  let (d2, n2, live2) = inkt_mm64_pair(64, 192, 64)
+  expect(d2) == 0
+  expect(live2 > n2 / 2) == true
+}
