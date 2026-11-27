@@ -7,7 +7,7 @@ test "mmbench: the fill kernel and the three forms compile for float, half and b
   for ty in ["float", "half", "bfloat"] {
     expect(mg.xg_kernel(mmb_fill_src(ty), "fill") != 0) == true
     for reduced in [false, true] {
-      expect(mg.xg_kernel(mmb_dev_src(ty, ty, reduced), "mm") != 0) == true
+      expect(mg.xg_kernel(mmb_dev_src(ty, ty, reduced, 32), "mm") != 0) == true
       expect(mg.xg_kernel(mmb_tg_src(ty, ty, reduced, 16), "mm") != 0) == true
       expect(mg.xg_kernel(mmb_tg_src("float", ty, reduced, 64), "mm") != 0) == true
     }

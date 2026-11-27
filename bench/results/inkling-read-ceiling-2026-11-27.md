@@ -96,6 +96,18 @@ rows 34.0, so an expert's rows are cheapest in the tallest tile they fill: two u
 32 (21.0 us against 31.0), three as one tile of 48 (27.2 against 46.5, or 34.0 for a tile of 64 padded with
 empty rows).
 
+## Device operands at tiles of 64 rows (a third run; `dev64` against `dev`'s 32 rows)
+
+| shape | float32 exact, 32 rows | 64 rows | float32 reduced, 32 rows | 64 rows | half, 32 rows | 64 rows |
+|---|---|---|---|---|---|---|
+| experts in | 9.2 | 12.5 | 16.3 | 18.3 | 16.7 | 30.4 |
+| experts out | 12.1 | 12.5 | 20.6 | 23.3 | 26.1 | 50.3 |
+| dense | 10.2 | 10.8 | 16.6 | 24.4 | 23.4 | 42.5 |
+
+In exact float32 the taller tile gives little with device operands (the dense shape 5%; on the model ikmmx64
+took 2.0% off the 16,468-token read and ikattvmd64 1.7%, bytes unchanged). In half it is the largest step in
+this file: 23 to 42 at the dense shape, 26 to 50 at the experts' second product.
+
 ## mlx-lm: its own kernels on the real model's layers (mlx-lm PR 2086, the 4 bit MLX build)
 
 `mx.gather_qmm` through the model's expert layers with rows sorted by expert, as the model calls it, the unpack
@@ -155,6 +167,7 @@ each; no spread.
 ## Source
 
 `~/xo-ai/mmb/run1.txt` (`mmb1mg mmbench`, examples/llm/metal/mmbench.xo before its tiles of 32 and 48 rows, 07:24),
-`~/xo-ai/mmb/run2.txt` (`mmb3mg mmbench`, this commit, 07:37) for the tile heights,
+`~/xo-ai/mmb/run2.txt` (`mmb3mg mmbench`, 6c5462348b, 07:37) for the tile heights, `~/xo-ai/mmb/run3.txt`
+(`mmb4mg mmbench`, with the `dev64` form, 13:02) for the device operands at 64 rows,
 `~/xo-ai/mmb/mlxkern1.log` and `mlxkern2.log` (`mlxkern.py` through bench/qwen-lowbit/guard.sh, 07:25),
 `~/xo-ai/ink1001/run-rp18-16k.txt` and `run-rp16-16k-xh31.txt` for the engine's kernels.

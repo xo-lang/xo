@@ -3,6 +3,7 @@
 // the operands as float, half or bfloat and the primitive's precision exact or reduced. No model: the buffers
 // are filled on the GPU. Three forms:
 //   dev   both operands device tensors, tiles of 32 x 64, four SIMD groups (ikmmx's form: the dense products)
+//   dev64 the same with tiles of 64 x 64
 //   tg16  w copied a step of 64 into a threadgroup tile, the sums held in the op's destination registers, tiles
 //         of 16 rows (ikxqf's form without its decode: the experts)
 //   tg32, tg48, tg64  the same with tiles of 32, 48 and 64 rows
@@ -20,16 +21,16 @@ fn mmb_fill_src(ty: Str) -> Str {
   "${mmb_head()}kernel void fill(device ${ty} *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  o[g] = ${ty}((float((g * 2654435761u + p[0]) >> 23 & 63u) - 31.5f) / 37.0f);\n}\n"
 }
 
-fn mmb_dev_src(ta: Str, tb: Str, reduced: Bool) -> Str {
+fn mmb_dev_src(ta: Str, tb: Str, reduced: Bool, tm: Int) -> Str {
   var b = StrBuilder.new()
   b.write(mmb_head())
   b.write("kernel void mm(device ${ta} *a [[buffer(0)]], device ${tb} *w [[buffer(1)]], device float *c [[buffer(2)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]]) {\n")
   b.write("  tensor<device ${ta}, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(p[2], p[0]));\n")
   b.write("  tensor<device ${tb}, dextents<int32_t, 2>, tensor_inline> B(w, dextents<int32_t, 2>(p[2], p[1]));\n")
   b.write("  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(p[1], p[0]));\n")
-  b.write("  constexpr auto desc = matmul2d_descriptor(32, 64, static_cast<int>(dynamic_extent), false, true, ${if reduced { "true" } else { "false" }});\n")
+  b.write("  constexpr auto desc = matmul2d_descriptor(${tm}, 64, static_cast<int>(dynamic_extent), false, true, ${if reduced { "true" } else { "false" }});\n")
   b.write("  matmul2d<desc, execution_simdgroups<4>> op;\n")
-  b.write("  auto mA = A.slice(0, tg.y * 32);\n  auto mB = B.slice(0, tg.x * 64);\n  auto mC = C.slice(tg.x * 64, tg.y * 32);\n  op.run(mA, mB, mC);\n}\n")
+  b.write("  auto mA = A.slice(0, tg.y * ${tm});\n  auto mB = B.slice(0, tg.x * 64);\n  auto mC = C.slice(tg.x * 64, tg.y * ${tm});\n  op.run(mA, mB, mC);\n}\n")
   b.freeze()
 }
 
@@ -96,7 +97,7 @@ fn mmbench(os: Os, rounds: Int) {
       os.stdio.println("mmbench: ${mg.xg_last_error()}")
       return
     }
-    for (form, tm) in [("dev", 32), ("tg16", 16), ("tg32", 32), ("tg48", 48), ("tg64", 64)] {
+    for (form, tm) in [("dev", 32), ("dev64", 64), ("tg16", 16), ("tg32", 32), ("tg48", 48), ("tg64", 64)] {
       for ai in 0..3 {
         for wi in 0..3 {
           // (the pairs asked for: the same type both sides, and float activations with 16 bit weights)
@@ -104,7 +105,7 @@ fn mmbench(os: Os, rounds: Int) {
             continue
           }
           for reduced in [false, true] {
-            let src = if form == "dev" { mmb_dev_src(types[ai], types[wi], reduced) } else { mmb_tg_src(types[ai], types[wi], reduced, tm) }
+            let src = if form == "dev" || form == "dev64" { mmb_dev_src(types[ai], types[wi], reduced, tm) } else { mmb_tg_src(types[ai], types[wi], reduced, tm) }
             let prec = if reduced { "reduced" } else { "exact" }
             let kern = mg.xg_kernel(src, "mm")
             if kern == 0 || abufs[ai] == 0 || wbufs[wi] == 0 {
