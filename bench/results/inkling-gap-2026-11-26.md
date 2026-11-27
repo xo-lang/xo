@@ -23,16 +23,15 @@ three do not share weights. Tokens a second throughout; "gap" is the newest Xo f
 | 32,908 tokens, generation | 52.0 | 42.6 MLX; 42.1 llama.cpp | 1.22 | 47.1 |
 | 65,788 tokens, read | 794 | 2,288 MLX (2,312 at 02:39, void) | 0.35 | 782 |
 | 65,788 tokens, generation | 46.2 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.13 | 42.4 |
-| 131,548 tokens, read | not measured at this commit (538, void, two rows at 8e6abcba8b, the 04:19 window) | 1,613 MLX (1,607 at 04:19) | 0.33 | 538 (void) |
-| 131,548 tokens, generation | not measured at this commit (34.6, void, two rows at 8e6abcba8b) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 0.97 | 34.6 (void) |
+| 131,548 tokens, read | 547 (the 06:35 window) | 1,613 MLX (1,607 at 04:19) | 0.34 | 538 (void) |
+| 131,548 tokens, generation | 37.3 (the 06:35 window) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 1.04 | 34.6 (void) |
 
-Every Xo and competitor figure is a row without a void mark in a reserved window unless said; the competitors'
-rows are the 02:39 window's (the same shapes, the same Mac, four hours earlier) where no earlier clean row was
-better. The Xo engine has no row without a mark at 131,548 tokens at any commit: eight rows there were void,
-all for other processes' CPU (Spotlight's indexer), and none was made at this commit. Ahead on six rows of
-eleven (generation at every length through 65,788 tokens, by 13 to 42%), 3% behind on one by its void rows of
-an earlier commit (generation at 131,548, likely ahead now: not measured), behind on four (every read, 2.7 to
-2.9 times).
+Every Xo and competitor figure is a row without a void mark in a reserved window; the competitors' rows are
+the 02:39 window's (131,548: the 04:19 window's), the same shapes on the same Mac the same night, where no
+earlier clean row was better. Ahead on six rows of eleven: every generation row, the short prompt to 131,548
+tokens, by 4 to 42%. Behind on five: every read row (2,782 to 131,548 tokens), 2.7 to 2.9 times. (This file's
+states of 04:05 and 06:23 said "six of eleven" one row early: five generation rows were ahead then, the
+131,548 one being unmeasured or behind on void rows.)
 
 What the switches that are off by default would add, were the owner to turn them on
 ([inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md); first looks on main 3d87b0281f and

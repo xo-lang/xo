@@ -327,6 +327,22 @@ at 2,782 tokens, 53.0 to 59.2 at 5,113, 50.2 to 55.7 at 16,468, 47.1 to 52.0 at 
 is 2.7 to 2.9 times behind mlx-lm. The two void rows agree with their twins; the busiest other process was
 Spotlight's each time.
 
+### The 06:35 window: 131,548 tokens at main 80ca0f04d3 (2026-11-27, 06:35:39 to 06:44:30)
+
+A reserved window, the Xo engine alone at the tracking table's longest length: the build of main 80ca0f04d3,
+float32, default settings, two rows of 300 generated tokens, each a fresh process through
+bench/qwen-lowbit/guard.sh.
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint |
+|---|---|---|---|---|
+| Xo 80ca0f04d3: void (others at 252%) | 131,548 | 240,577 ms: 547 tokens a second | 37.3 | 27,235 MB |
+| Xo 80ca0f04d3 | 131,548 | 240,460 ms: 547 | 37.3 | 27,242 MB |
+
+The second row is the engine's first without a mark at this length (nine rows before it were void for
+Spotlight's indexer; the void one here agrees with it within 0.1%). Against the 04:19 window's clean rows of
+the competitors: generation 37.3 against mlx-lm's 35.8 and llama.cpp's 33.3, so the engine generates faster
+than both at every length measured, the short prompt to 131,548 tokens; the read 547 against mlx-lm's 1,607.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
