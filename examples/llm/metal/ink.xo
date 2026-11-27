@@ -184,7 +184,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 143 by default):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 399 by default):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -205,7 +205,7 @@ struct Ink {
   k_attsy2: Int
   k_attsy3: Int
   // 256 (with 128): the row's largest value and sum once a head (ikattsyt, ikattsyr into syr: 2 * heads floats),
-  // read by ikattsy2b and ikattsy3b; the same values; off until measured against 128 alone
+  // read by ikattsy2b and ikattsy3b; the same values
   k_attsyt: Int
   k_attsy2b: Int
   k_attsyr: Int
@@ -562,9 +562,10 @@ fn (m: Ink) split() -> Int {
 }
 
 // XO_INK_FUSE's default: the three fusions that keep every sum's order (bits 1, 2 and 4), the convolution that
-// moves its own state on (bit 8) and the long softmax with a thread a key (bit 128), the same bits as the
-// kernels one by one (tasks #1030 and #1031; bench/results/ink-fuse-2026-11-27.md).
-const INK_FUSE: Int = 143
+// moves its own state on (bit 8) and the long softmax with a thread a key and its row's reductions once a head
+// (bits 128 and 256), the same bits as the kernels one by one (tasks #1030 and #1031;
+// bench/results/ink-fuse-2026-11-27.md).
+const INK_FUSE: Int = 399
 
 // Whether a batch of nb positions runs a layer step's three message gates side by side (XO_INK_FUSE bit 1, task
 // #1030): the batches the row kernels take, three rows a position in m.hid and m.ct.
@@ -1521,14 +1522,14 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 143 by default (INK_FUSE; 0 the kernels
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 399 by default (INK_FUSE; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
   // convolution with its state's update (ikconvs), one position only, the same values; 64 a batch's gate values
   // by matmul2d (ikctlom), another order of their sums, a measurement switch like 16 and 32; 128 one position's
   // long softmax with a thread a key (ikattsy1 to 3), the same values (task #1031); 256 (with 128) its row
-  // maximum and row sum once a head (ikattsyt, ikattsyr), the same values, off until measured;
+  // maximum and row sum once a head (ikattsyt, ikattsyr), the same values;
   // task #1030)
   // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
