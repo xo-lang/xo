@@ -54,7 +54,9 @@ fn inkt_mm(name: Str, rows: Int, width: Int, nb: Int) -> (Float, Int) {
   let os = rows + 3
   var x: List[Float] = [7.0, 7.0]
   for i in 0..(nb * xs) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    // (divisors that are no power of two: with exact inputs every sum is exact in any order and in half, and a
+    // wrong order or a rounding cannot show; Lang 1's finding of 2026-11-27 for the fusion tests)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var words: List[Int] = []
   var scales: List[Float] = []
@@ -140,11 +142,12 @@ test "a batch's dense products by matmul2d (ikdeq8, ikmmx exact, ikmmr relaxed) 
   let (off3, n3) = inkt_mm("ikmmx", 200, 2304, 57)
   expect(n3) == 11400
   expect(off3 < 0.00001) == true
-  // (the measurement switch XO_INK_XH's form: half operands, float32 sums. These inputs and weights are exact
-  // in half, so the sums are the float32 ones here; on the model they are near them, not equal.)
+  // (the measurement switch XO_INK_XH's form: half operands, float32 sums: near the float32 sums and not
+  // equal to them, the inputs being rounded to half)
   let (offh, nh) = inkt_mm("ikmmxh", 200, 2304, 57)
   expect(nh) == 11400
-  expect(offh < 0.00001) == true
+  expect(offh < 0.002) == true
+  expect(offh > 0.000001) == true
   // (the tiles unpacked inside the product, at both shapes)
   let (off4, _n4) = inkt_mm("ikqmm8", 70, 128, 20)
   expect(off4 < 0.00001) == true
