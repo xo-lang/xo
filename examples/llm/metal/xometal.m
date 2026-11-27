@@ -412,11 +412,26 @@ static int conc_on = -1, free_next;
 // keeps the buffers runs wrote and the buffers they only read; a run
 // gets a barrier only when it has a buffer one of them wrote, or writes
 // one that one of them read. A buffer is the Metal buffer under the
-// handle, whatever range of it is bound: two ranges of one buffer
-// conflict. Past AUTO_CAP buffers the next run takes a barrier.
+// handle. Without a hint a run is taken to touch the whole buffer, so
+// two ranges of one buffer conflict; xg_ranges before a run gives the
+// bytes it touches at each binding, and two runs then conflict only
+// where their bytes of one buffer overlap. Past AUTO_CAP entries the
+// next run takes a barrier.
 #define AUTO_CAP 96
 static __unsafe_unretained id<MTLBuffer> auto_w[AUTO_CAP], auto_r[AUTO_CAP];
+static NSUInteger auto_wlo[AUTO_CAP], auto_whi[AUTO_CAP], auto_rlo[AUTO_CAP], auto_rhi[AUTO_CAP];
 static int auto_nw, auto_nr;
+// The next xg_add's hint: binding i touches bytes lo_hi[2i] up to (not
+// including) lo_hi[2i+1], counted from where the binding starts (an
+// alias's offset is added by the shim). hi <= lo: the whole buffer. A
+// wrong hint is a data race the shim cannot see.
+static int64_t hint_lo[30], hint_hi[30];
+static int hint_n;
+void xg_ranges(const int64_t *lo_hi, int64_t count) {
+  int64_t pairs = count / 2;
+  hint_n = pairs < 0 ? 0 : pairs > 30 ? 30 : (int)pairs;
+  for (int i = 0; i < hint_n; i++) { hint_lo[i] = lo_hi[2 * i]; hint_hi[i] = lo_hi[2 * i + 1]; }
+}
 static int64_t auto_barriers, auto_runs;
 int64_t xg_auto_barriers(void) { return auto_barriers; }
 // (a line on standard error when a process that used level 7 ends)
@@ -484,8 +499,21 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   [batch_enc setComputePipelineState:p];
   uint64_t kacc = ~0ull;
   __unsafe_unretained id<MTLBuffer> run_b[30];
+  NSUInteger run_lo[30], run_hi[30];
   int run_w[30], run_n = 0;
-  if (conc_on == 7) { NSNumber *ka = kaccess[@(kernel)]; if (ka) kacc = ka.unsignedLongLongValue; }
+  if (conc_on == 7) {
+    // (a small table in front of the dictionary: a lookup a run was a
+    // third of level 7's encode cost)
+    static int64_t kc_key[256];
+    static uint64_t kc_val[256];
+    int s = (int)(kernel & 255);
+    if (kc_key[s] != kernel) {
+      NSNumber *ka = kaccess[@(kernel)];
+      kc_val[s] = ka ? ka.unsignedLongLongValue : ~0ull;
+      kc_key[s] = kernel;
+    }
+    kacc = kc_val[s];
+  }
   [lock lock];
   for (int64_t i = 0; i < buf_count; i++) {
     int64_t a = bufs[i];
@@ -501,7 +529,15 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     }
     [batch_enc setBuffer:rc_buf[a] offset:rc_off[a] atIndex:(NSUInteger)i];
     if (conc_on == 7 && i < 30 && ((kacc >> 32) >> i) & 1) {
-      if (run_n < 30) { run_b[run_n] = rc_buf[a]; run_w[run_n] = (kacc >> i) & 1; run_n++; }
+      if (run_n < 30) {
+        run_b[run_n] = rc_buf[a]; run_w[run_n] = (kacc >> i) & 1;
+        run_lo[run_n] = 0; run_hi[run_n] = NSUIntegerMax;
+        if (i < hint_n && hint_lo[i] >= 0 && hint_hi[i] > hint_lo[i]) {
+          run_lo[run_n] = rc_off[a] + (NSUInteger)hint_lo[i];
+          run_hi[run_n] = rc_off[a] + (NSUInteger)hint_hi[i];
+        }
+        run_n++;
+      }
     }
   }
   [lock unlock];
@@ -515,8 +551,8 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   if (conc_on == 7) {
     int need = auto_nw + run_n > AUTO_CAP || auto_nr + run_n > AUTO_CAP;
     for (int i = 0; i < run_n && !need; i++) {
-      for (int j = 0; j < auto_nw && !need; j++) need = auto_w[j] == run_b[i];
-      if (run_w[i]) for (int j = 0; j < auto_nr && !need; j++) need = auto_r[j] == run_b[i];
+      for (int j = 0; j < auto_nw && !need; j++) need = auto_w[j] == run_b[i] && run_lo[i] < auto_whi[j] && auto_wlo[j] < run_hi[i];
+      if (run_w[i]) for (int j = 0; j < auto_nr && !need; j++) need = auto_r[j] == run_b[i] && run_lo[i] < auto_rhi[j] && auto_rlo[j] < run_hi[i];
     }
     if (need) {
       [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
@@ -524,11 +560,13 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
       auto_barriers++;
     }
     for (int i = 0; i < run_n; i++) {
-      if (run_w[i]) auto_w[auto_nw++] = run_b[i]; else auto_r[auto_nr++] = run_b[i];
+      if (run_w[i]) { auto_w[auto_nw] = run_b[i]; auto_wlo[auto_nw] = run_lo[i]; auto_whi[auto_nw++] = run_hi[i]; }
+      else { auto_r[auto_nr] = run_b[i]; auto_rlo[auto_nr] = run_lo[i]; auto_rhi[auto_nr++] = run_hi[i]; }
     }
     if (auto_runs++ == 0) atexit(auto_report);
   } else if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
   free_next = 0;
+  hint_n = 0;
   [batch_enc dispatchThreads:MTLSizeMake((NSUInteger)gx, (NSUInteger)gy, 1) threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
   batch_runs++;
   // the first part goes after 4 runs, so the GPU starts at once

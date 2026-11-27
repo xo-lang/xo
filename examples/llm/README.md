@@ -255,7 +255,12 @@ last barrier wrote, or writes one a run since then read, judged on the Metal buf
 Runs writing 16 buffers in turn: 0.52 to 0.60 us a run (49 barriers of 1,572) against 1.57 serial; all on one
 buffer: 1.64 against 1.33, worse, so it pays only where enough runs are free of the ones before (more than
 about a quarter). `XO_DISPATCH_ROWS=conc` prints those rows; a process that used level 7 says at its end how
-many barriers it placed for how many runs. Not measured here: a model's token under level 7.
+many barriers it placed for how many runs. On Inkling 2 Mini (xo-ai, 2026-11-27, single non-timing runs of 47
+tokens): 54.1 against 52.2 tokens a second after a short prompt and 46.2 against 44.7 after 5,113 tokens, the
+same tokens, with a barrier still at 74% and 76% of the runs, since the model's scratch, caches and stream are
+each one buffer bound at many ranges. `xg_ranges` before an `xg_add` states the bytes that run touches at each
+binding ((lo, hi) pairs from where the binding starts); two runs then conflict only where their bytes of one
+buffer overlap. A wrong range is a data race the shim cannot see. Not measured yet: a token with ranges stated.
 
 `metal ink DIR IDS [N]` runs Inkling 2 Mini (Thinking Machines, Apache 2.0; oMLX's oQ4e build,
 mlx-community/Inkling-2-Mini-oQ4e-mtp: dense matrices at 8 bits, the experts as 4 bit floating point codes or 4

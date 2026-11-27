@@ -64,6 +64,11 @@ int64_t xg_conc(void);
 // by itself and the runs it judged, since the process began.
 int64_t xg_auto_barriers(void);
 int64_t xg_auto_runs(void);
+// XO_METAL_CONC=7: the bytes the next xg_add touches at each binding,
+// as count / 2 (lo, hi) pairs counted from where the binding starts; hi <= lo
+// means the whole buffer. Two runs then conflict only where their bytes
+// of one buffer overlap. A wrong hint is a data race.
+void xg_ranges(const int64_t *lo_hi, int64_t count);
 void xg_conc_set(int64_t level);
 // The buffer's bytes; valid until it is freed (Xo copies).
 // File ranges read into a buffer's memory, several at once (xometal.m).
