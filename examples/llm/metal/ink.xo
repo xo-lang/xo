@@ -26,7 +26,7 @@ const INK_B: Int = 64
 // positions at a time inside it, and a windowed step's ring holds this many positions past its window, so that
 // a batch's later keys do not replace the ones its earlier positions still read. ink.metal's IKU is this plus
 // one.
-const INK_BX: Int = 512
+const INK_BX: Int = 1024
 // The keys from which one position's attention goes through matmul2d: with fewer (a short prompt) the kernels
 // a head are as fast or faster (measured: 51.9 tokens a second against 50.5 after 27 tokens).
 const INK_G1K: Int = 512
@@ -229,6 +229,8 @@ struct Ink {
   // (XO_INK_XMM, task #1020)
   xmm: Int
   xslots: Int
+  // the most positions a batch (XO_INK_BX; INK_BX unless a smaller one is asked for): the buffers' room
+  bx: Int
   k_xslots: Int
   k_xgath: Int
   k_xqf: Int
@@ -347,8 +349,30 @@ fn ink_ints(v: json.Value, key: Str) -> List[Int] ! Str {
   }
 }
 
+// The most positions a batch for a load: `batch` when it is a multiple of 64 from 64 to INK_BX, else INK_BX.
+fn ink_bx(batch: Int) -> Int {
+  if batch < 64 || batch > INK_BX || batch % 64 != 0 { INK_BX } else { batch }
+}
+
+// The room of the experts' users lists, in values: the kernels stride them by their IKU (INK_BX + 1 an expert,
+// a count and a batch's positions), a constant of the kernel source, so the room does not follow the batch `bx`
+// a load asked for. (Sized by bx, XO_INK_BX=512 left room for 513 an expert under a stride of 1,025: the
+// kernels wrote past the buffer and the read was wrong; gotchas/metal-buffer-sized-by-runtime-batch.md.)
+fn ink_users_room(experts: Int, bx: Int) -> Int {
+  let _unused = bx
+  experts * (INK_BX + 1)
+}
+
+// XO_INK_BX: the most positions a batch (the read's batch and the room of every per-batch buffer and of the
+// sliding layers' rings), INK_BX (1,024) by default; 512 is the size before 2026-11-27 and takes 0.52 GB less
+// (task #1020). A multiple of 64 from 64 to INK_BX; anything else is INK_BX.
+fn ink_bx_env(os: Os) -> Int {
+  ink_bx(Int.parse(os.env.get("XO_INK_BX") ?? "") ?? INK_BX)
+}
+
 // The model in dir, attention caches of max_pos positions.
-fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
+fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
+  let bx = ink_bx(batch)
   let text = fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   let whole = json.parse_value(text) ?? e => return Err("config.json: ${e}")
   let c = match whole.get("text_config") {
@@ -370,8 +394,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   let experts = Int(num(c, "n_routed_experts")?)
   let top_k = Int(num(c, "num_experts_per_tok")?)
   let inter = Int(num(c, "intermediate_size")?)
-  let (mm_xg, mm_wun, mm_cg) = ink_mm_room(h, heads * hd, kvh * hd, heads * d_rel, INK_BX)
-  let xslots = ((INK_BX * top_k + experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM
+  let (mm_xg, mm_wun, mm_cg) = ink_mm_room(h, heads * hd, kvh * hd, heads * d_rel, bx)
+  let xslots = ((bx * top_k + experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM
   let vocab = Int(num(c, "unpadded_vocab_size")?)
   let rank = Int(num(lc, "gate_rank")?)
   let cs = Int(num(lc, "core_start")?)
@@ -456,24 +480,24 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
   for lp in order {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
-    let held = if local.contains(il) && window + INK_BX < max_pos { window + INK_BX } else { max_pos }
+    let held = if local.contains(il) && window + bx < max_pos { window + bx } else { max_pos }
     visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc(held * kvw)?, vc: ink_alloc(held * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
   Ok(Ink{
-    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + INK_BX < max_pos { window + INK_BX } else { max_pos },
+    hidden: h, heads: heads, kv_heads: kvh, head_dim: hd, d_rel: d_rel, extent: extent, window: window, ring: if window + bx < max_pos { window + bx } else { max_pos },
     experts: experts, top_k: top_k, inter: inter, vocab: vocab, rank: rank, core_start: cs, core_end: ce,
     passes: passes, eps: num(c, "rms_norm_eps")?, max_pos: max_pos, bytes: d.bytes,
     layers: layers, visits: visits, emb: emb, emb_norm: emb_norm, final_q: final_q, norm: norm, head: head,
-    cur: ink_alloc(INK_BX * (h))?, raw: ink_alloc(INK_BX * (h))?, bl: ink_alloc(INK_BX * (8 * h))?, prelude: ink_alloc(INK_BX * (h))?, bank: ink_alloc(INK_BX * (2 * h))?,
-    msg: ink_alloc(INK_BX * (4 * h))?, mx: ink_alloc(INK_BX * (4 * h))?, sc: ink_alloc(64)?,
-    hid: ink_alloc(INK_BX * (rank))?, ct: ink_alloc(INK_BX * (h))?, ins: ink_alloc(INK_BX * (3 * h))?, proj: ink_alloc(INK_BX * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
-    kd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(INK_BX * (kvw + kvh * INK_TAPS))?,
-    kcv: ink_alloc(INK_BX * (kvw))?, vcv: ink_alloc(INK_BX * (kvw))?, qc: ink_alloc(INK_BX * (qw))?, rc: ink_alloc(INK_BX * (heads * d_rel))?,
-    att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(INK_BX * (qw))?, ao: ink_alloc(INK_BX * (h))?, mid: ink_alloc(INK_BX * (h))?, fx0: ink_alloc(INK_BX * (h))?,
-    fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    cur: ink_alloc(bx * (h))?, raw: ink_alloc(bx * (h))?, bl: ink_alloc(bx * (8 * h))?, prelude: ink_alloc(bx * (h))?, bank: ink_alloc(bx * (2 * h))?,
+    msg: ink_alloc(bx * (4 * h))?, mx: ink_alloc(bx * (4 * h))?, sc: ink_alloc(64)?,
+    hid: ink_alloc(bx * (rank))?, ct: ink_alloc(bx * (h))?, ins: ink_alloc(bx * (3 * h))?, proj: ink_alloc(bx * (2 * qw + 2 * kvw + heads * d_rel + heads))?,
+    kd: ink_alloc(bx * (kvw + kvh * INK_TAPS))?, vd: ink_alloc(bx * (kvw + kvh * INK_TAPS))?,
+    kcv: ink_alloc(bx * (kvw))?, vcv: ink_alloc(bx * (kvw))?, qc: ink_alloc(bx * (qw))?, rc: ink_alloc(bx * (heads * d_rel))?,
+    att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(bx * (qw))?, ao: ink_alloc(bx * (h))?, mid: ink_alloc(bx * (h))?, fx0: ink_alloc(bx * (h))?,
+    fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
+    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
@@ -490,7 +514,10 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     group: INK_GROUP,
     mm: 1,
     xmm: 1,
-    xslots: xslots,
+    // (the users' lists keep the room the kernels' IKU names, INK_BX + 1 an expert, whatever the batch: with
+    // XO_INK_BX=512 and room for 513 the kernels wrote past the buffer and the read was wrong, caught by
+    // ink_batch_check.sh's run with XO_INK_BX=512)
+    xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
     k_attqg: mk_kernel(src, "ikattqg")?, k_attqm: mk_kernel(src, "ikattqm")?, k_attsm2: mk_kernel(src, "ikattsm2")?,
     k_attvm: mk_kernel(src, "ikattvm")?, k_attgo: mk_kernel(src, "ikattgo")?,
@@ -501,9 +528,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
     k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
-    k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(INK_BX * 2 * h)?,
+    k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
-    xsl: ink_alloc(INK_BX * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?,
+    xsl: ink_alloc(bx * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?,
     xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
     xpart: ink_alloc(xslots * h)?,
     dump: "",
@@ -542,7 +569,7 @@ const INK_FUSE: Int = 143
 // Whether a batch of nb positions runs a layer step's three message gates side by side (XO_INK_FUSE bit 1, task
 // #1030): the batches the row kernels take, three rows a position in m.hid and m.ct.
 fn (m: Ink) fused(nb: Int) -> Bool {
-  m.fuse & 1 != 0 && !(m.mm > 0 && nb >= INK_MM) && 3 * nb <= INK_BX
+  m.fuse & 1 != 0 && !(m.mm > 0 && nb >= INK_MM) && 3 * nb <= m.bx
 }
 
 // Whether the stream's norm and the mix over n states that reads it go as one dispatch (XO_INK_FUSE bit 2).
@@ -711,7 +738,7 @@ fn ink_mm_shapes(h: Int, qw: Int, kvw: Int, kdw: Int, nr: Int, heads: Int) -> Li
 
 // The most positions step_many takes: INK_BX when no kernel with room for INK_B positions runs.
 fn (m: Ink) bcap() -> Int {
-  if m.mm > 0 && m.xmm > 0 { INK_BX } else { INK_B }
+  if m.mm > 0 && m.xmm > 0 { m.bx } else { INK_B }
 }
 
 // One token at position pos: step_many of one.
@@ -740,7 +767,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   }
   if m.mm > 0 && nb >= INK_MM {
     // (no product of this batch may run past mm8's buffers)
-    let room = ink_mm_room(h, qw, kvw, nr, INK_BX)
+    let room = ink_mm_room(h, qw, kvw, nr, m.bx)
     for (k, rows) in ink_mm_shapes(h, qw, kvw, kdw, nr, m.heads) {
       if !ink_mm_fits(nb, k, rows, room) {
         return -1
@@ -1420,7 +1447,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     return Err("no prompt ids")
   }
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 2048
-  var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp })?
+  var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp }, ink_bx_env(os))?
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
   // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
   // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the

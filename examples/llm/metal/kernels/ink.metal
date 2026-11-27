@@ -74,7 +74,7 @@ kernel void ikrms(device const float *x [[buffer(0)]], device const ushort *w [[
 #define IKB 64u
 // An expert's row of the users list: the count, then room for every position of the largest batch (ink.xo's
 // INK_BX).
-#define IKU 513u
+#define IKU 1025u
 
 // out[ooff + b * ostride + r] = (row row0 + r of an 8 bit affine matrix) . x[xoff + b * xstride..] for the nb
 // positions of a batch. A SIMD group a row: a lane takes the words lane, lane + 32, ... (4 codes a word), each

@@ -56,7 +56,7 @@ struct InkLm {
 
 fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? INK_POS
-  var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp })?
+  var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp }, ink_bx_env(os))?
   // (XO_INK_FUSE as `metal ink` reads it: 143 by default, 0 the kernels one by one; tasks #1030, #1031)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
   // (before any token: the state a new conversation starts from)

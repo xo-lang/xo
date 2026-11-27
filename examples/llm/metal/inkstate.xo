@@ -199,7 +199,7 @@ fn ink_store_open(os: Os, model: Str) -> InkStore ! Str {
   let cap = Int.parse(os.env.get("XO_INK_STATE_MAX_GB") ?? "") ?? INK_STATE_MAX_GB
   let floor = Int.parse(os.env.get("XO_INK_STATE_FLOOR_GB") ?? "") ?? INK_STATE_FLOOR_GB
   let min = Int.parse(os.env.get("XO_INK_STATE_MIN") ?? "") ?? INK_STATE_MIN
-  Ok(InkStore{fs: os.fs, dir: dir, weights: weights, engine: ink_engine_key(ink_engine_id(), shim), cap: cap << 30, floor: floor << 30, min: if min < 1 { 1 } else { min }})
+  Ok(InkStore{fs: os.fs, dir: dir, weights: weights, engine: ink_engine_key("${ink_engine_id()} bx=${ink_bx_env(os)}", shim), cap: cap << 30, floor: floor << 30, min: if min < 1 { 1 } else { min }})
 }
 
 fn (s: InkStore) on() -> Bool { s.dir != "" }

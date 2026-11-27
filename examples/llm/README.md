@@ -279,10 +279,11 @@ picks are made and used on the GPU and a token is one GPU batch. The math is `in
 task #1008); on its 27-token prompt the stream after each of the 48 layer steps and the next token equal the
 reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
 
-- `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (512 by default and at most, 64 with
+- `XO_INK_BATCH=N`: the prompt is read N positions a GPU batch (`XO_INK_BX`'s by default and at most: 1,024;
+  64 with
   `XO_INK_MM=0` or `XO_INK_XMM=0`; 1 is a token a batch). `Ink.step_many(ids, pos, want)` is the batch, `step` a batch of one: every kernel takes the batch's
   positions side by side; the short convolutions read the inputs before a position from the batch or the
-  state, attention sees the keys up to a position's own, and the windowed steps' rings are 512 slots longer than
+  state, attention sees the keys up to a position's own, and the windowed steps' rings are a batch's slots (1,024) longer than
   the window so a batch's later keys do not replace ones its earlier positions read (snapshot files of an
   earlier build have another ring size and are refused). The tokens are the token at a time engine's (checked
   on the 27-token reference prompt at 1, 4 and 64 a batch with the per-step dump, and on a 5,113-token prompt at
@@ -413,6 +414,19 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   5,113 tokens and 16,774 to 16,203 ms at 16,468 (first looks, single runs); the kernel's own time in a
   16,468-token read 1.67 s to 1.16 s. Tiles of 8 outputs gave the gain back. Test: ink_test.xo's batch
   attention against the kernels a key (it fails with the copy's offset off by one).
+- The read's batch is 1,024 positions (task #1020; `INK_BX`, 512 until 2026-11-27): an expert has about 64
+  users in a batch where it had 32, so half the share of its last tile of 16 slots is padding (rounding an
+  expert's slots to 8 with tiles of 8 for the remainder was tried first and was slower: matmul2d takes no tile
+  under 8 rows, and tiles of 8 cost more than the padding). The batch does not change a tile's sums, so the
+  output is the same bits (the last prompt position's stream at all 48 layer steps and 100 generated tokens,
+  at 5,113 and 16,468 tokens). The read: 4,591 to 4,137 ms at 5,113 tokens and 16,234 to 14,751 ms at 16,468
+  (first looks, single runs). It costs memory: every per-batch buffer and the windowed steps' rings are a
+  batch longer, peak footprint 18,444 to 18,964 MB at 16,468 tokens (17,653 to 18,176 MB at 5,113).
+  `XO_INK_BX=512` (a multiple of 64 from 64 to 1,024) sizes them for a smaller batch and gives that memory
+  back; a state stored on disk carries the batch size in its key, so one stored at another size is read
+  again, not restored. `bench/qwen-lowbit/ink_batch_check.sh` reads a prompt a token at a time and in
+  batches of 1,024, 512, 64 and 16, and once with `XO_INK_BX=512` (that last run failed in this change's
+  first build: the experts' users lists were sized by the batch while the kernels stride them by `INK_BX`).
 - How far a result depends on the order of its sums (task #1021): at about 5,000 tokens of context the last
   prompt position's stream after the 48 layer steps differs by 1.5% to 2% of its norm between forms that
   differ only in the last bits of a sum (the experts by expert, in slots, or a position; the dense rows by row
@@ -501,7 +515,8 @@ thinking blocks go back into the conversation for a format that keeps them. The 
 and give their calls at the end, as before.
 
 `metal serve DIR` on an Inkling 2 Mini directory serves it (`metal/inklm.xo`, one conversation, `XO_INK_POS`
-positions, 32,768 unless set). The server hands the engine a prompt 512 positions a turn, the
+positions, 32,768 unless set). The server hands the engine a prompt 1,024 positions a turn (512 before the
+batch of 2026-11-27, `XO_INK_BX`), the
 engine's largest batch (`metal serve`'s piece; it was 64 until 2026-11-27, and a served prompt was read at the
 old rate: a request of 16,469 tokens took 43.3 s, 18.8 s since, with the same reply), so a harness's long system
 prompt takes about 17 s the first time; what makes the next request fast is the state kept one token

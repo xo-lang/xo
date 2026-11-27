@@ -1361,9 +1361,13 @@ test "one position's attention through matmul2d gives the outputs of the kernels
 test "a served prompt is read in the engine's largest batches: the server's piece and the runner's parts" {
   expect(INK_PIECE) == INK_BX
   let parts = ink_run_parts(5113, INK_BX)
-  expect(parts.len()) == 10
-  expect(parts[0]) == (0, 512)
-  expect(parts[9]) == (4608, 5113)
+  expect(parts.len()) == 5
+  expect(parts[0]) == (0, 1024)
+  expect(parts[4]) == (4096, 5113)
+  // (and with the batch of before 2026-11-27, XO_INK_BX=512)
+  let p512 = ink_run_parts(5113, ink_bx(512))
+  expect(p512.len()) == 10
+  expect(p512[9]) == (4608, 5113)
   expect(ink_run_parts(INK_PIECE, INK_BX).len()) == 1
   expect(ink_run_parts(0, INK_BX).len()) == 0
 }
@@ -1435,5 +1439,39 @@ test "ikusers a SIMD group an expert lists every expert's users in the order of 
     let (bad, listed) = inkt_users_pair(nb, 128, 8)
     expect(bad) == 0
     expect(listed) == nb * 8
+  }
+}
+
+test "XO_INK_BX's batch: a multiple of 64 from 64 to INK_BX is taken, anything else is INK_BX" {
+  expect(INK_BX) == 1024
+  expect(ink_bx(512)) == 512
+  expect(ink_bx(64)) == 64
+  expect(ink_bx(1024)) == 1024
+  expect(ink_bx(0)) == INK_BX
+  expect(ink_bx(500)) == INK_BX
+  expect(ink_bx(2048)) == INK_BX
+  expect(ink_bx(-64)) == INK_BX
+}
+
+// (XO_INK_BX=512 in the first build of the batch of 1,024: the lists were sized by the batch asked for, 513 an
+// expert, and the kernels strode them by IKU = 1,025; the read's tokens were wrong from the first. The model
+// level check is bench/qwen-lowbit/ink_batch_check.sh's last run.)
+test "the experts' users lists have the room the kernels' IKU strides them by, whatever batch a load asks for" {
+  let src = ink_src()
+  let at = src.find("#define IKU ") ?? -1
+  expect(at >= 0) == true
+  var iku = 0
+  if at >= 0 {
+    for ch in src[at + 12..at + 24].bytes() {
+      if ch >= 48 && ch <= 57 {
+        iku = iku * 10 + (Int(ch) - 48)
+      } else {
+        break
+      }
+    }
+  }
+  expect(iku) == INK_BX + 1
+  for bx in [1024, 512, 64] {
+    expect(ink_users_room(128, ink_bx(bx))) == 128 * iku
   }
 }
