@@ -279,6 +279,56 @@ kernel void ikqkv(device const float *proj [[buffer(0)]], device const float *kc
   }
 }
 
+// ikqkv for one position, with ikattqg1's copy in it (task #1030): a query head's clipped values go to qc and
+// also to qm as ikattqg1 lays them out for the matmul attention (row g * 8 + i for head g * per + i of key head
+// g; the last head of a key head zeroes the rows per to 7). One position only (bi is 0 for qm). p as ikqkv's,
+// then per (heads a key head, at most 8).
+kernel void ikqkvg(device const float *proj [[buffer(0)]], device const float *kcv [[buffer(1)]],
+                  device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
+                  device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
+                  device float *rc [[buffer(6)]], device float *kc [[buffer(7)]], device float *vc [[buffer(8)]],
+                  device float *qm [[buffer(9)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
+  uint pos = p[5] + bi, kvw = p[12];
+  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(pos + 1u) / 8192.0f, 1.0f)) : 1.0f;
+  const device float *pr = proj + bi * p[11];
+  ulong ko = ulong(pos % p[6]) * kvw;
+  if (y < NH) {
+    uint at = y * D;
+    float ss = 0;
+    for (uint i = t.x; i < D; i += 32) { float v = pr[at + i] * ikbf(qs[at + i]); ss += v * v; }
+    float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
+    uint per = p[13], g = y / per, hi = y % per;
+    for (uint i = t.x; i < D; i += 32) {
+      float v = pr[at + i] * ikbf(qs[at + i]) * k;
+      qc[bi * NH * D + at + i] = v;
+      qm[(ulong(g) * 8u + hi) * D + i] = v;
+      if (hi == per - 1u) for (uint r = per; r < 8u; r++) qm[(ulong(g) * 8u + r) * D + i] = 0.0f;
+    }
+  } else if (y < 2 * NH) {
+    uint at = (y - NH) * DR;
+    float ss = 0;
+    for (uint i = t.x; i < DR; i += 32) { float v = pr[p[4] + at + i] * ikbf(rs[at + i]); ss += v * v; }
+    float k = min(as_type<float>(p[9]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
+    for (uint i = t.x; i < DR; i += 32) rc[bi * NH * DR + at + i] = pr[p[4] + at + i] * ikbf(rs[at + i]) * k;
+  } else if (y < 2 * NH + KH) {
+    uint at = (y - 2 * NH) * D;
+    const device float *kr = kcv + bi * kvw;
+    float ss = 0;
+    for (uint i = t.x; i < D; i += 32) ss += kr[at + i] * kr[at + i];
+    float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f);
+    for (uint i = t.x; i < D; i += 32) kc[ko + at + i] = kr[at + i] * k;
+  } else {
+    uint at = (y - 2 * NH - KH) * D;
+    const device float *vr = vcv + bi * kvw;
+    float ss = 0;
+    for (uint i = t.x; i < D; i += 32) ss += vr[at + i] * vr[at + i];
+    float r = rsqrt(simd_sum(ss) / float(D) + as_type<float>(p[7]));
+    for (uint i = t.x; i < D; i += 32) vc[ko + at + i] = vr[at + i] * r;
+  }
+}
+
 // Attention's logits for a batch of query positions: sc[b * heads * S + h * S + jj] for the key first + jj of
 // position pos0 + b: q[b][h] . k[key][h / per] / sqrt(D) plus, nearer than the extent, r[b][h] . rel[:, distance].
 // The grid has the last position's count of keys a (position, head); a position with fewer leaves the rest.
@@ -1436,6 +1486,207 @@ kernel void ikctlo(device const float *x [[buffer(0)]], device const float *msg 
   }
   float v = x[p[3] + bi * p[6] + i];
   out[p[5] + bi * p[8] + i] = v - tanh(forget) * v + tanh(gain) * msg[p[4] + bi * p[7] + i];
+}
+
+// (the values a thread of ikrmsmixq keeps: H up to IKGV * IKW)
+#define IKGV 16u
+// The stream's norm and the mix over depth that reads it as one dispatch (task #1030): ikrms without weights
+// on x, then ikmixq whose last state (n - 1) is that norm, each sum in the order the two kernels make it. A
+// thread keeps the normalised values of its own lanes (tid, tid + IKW, ...: at most IKGV), which are the ones
+// its lanes of the mix read; group 0 of a position also writes them to the states' row n - 1, where later
+// mixes read them (the other groups of the position read rows 0 to n - 2 of st only). Query y's result gets
+// the bf16 weights w, w1 or w2 (bit y of `weights`) unless raw.
+// p: H, n, soff, qoff, ooff, eps, weights, raw, queries, sstride, ostride, xoff, xstride
+kernel void ikrmsmixq(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
+                      device const float *q [[buffer(2)]], device const ushort *w [[buffer(3)]],
+                      device const ushort *w1 [[buffer(4)]], device const ushort *w2 [[buffer(5)]],
+                      device float *out [[buffer(6)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                      uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pn[IKG];
+  threadgroup float part[8 * IKG];
+  threadgroup float part2[IKG];
+  uint H = p[0], n = p[1], bi = t.y / p[8], y = t.y % p[8];
+  const device float *xr = x + p[11] + bi * p[12];
+  device float *s0 = st + p[2] + bi * p[9];
+  float ss0 = 0;
+  for (uint i = tid; i < H; i += IKW) ss0 += xr[i] * xr[i];
+  ss0 = simd_sum(ss0);
+  if (li == 0) pn[sg] = ss0;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot0 = 0;
+  for (uint g = 0; g < IKG; g++) tot0 += pn[g];
+  float r0 = rsqrt(tot0 / float(H) + as_type<float>(p[5]));
+  float nv[IKGV];
+  uint k = 0;
+  for (uint i = tid; i < H; i += IKW) {
+    float v = xr[i] * r0 * 1.0f;
+    nv[k++] = v;
+    if (y == 0u) s0[(n - 1u) * H + i] = v;
+  }
+  const device float *qq = q + p[3] + y * H;
+  device float *o = out + p[4] + bi * p[10] + y * H;
+  for (uint i = 0; i < n; i++) {
+    float a = 0;
+    k = 0;
+    for (uint d = tid; d < H; d += IKW) {
+      float sv = i == n - 1u ? nv[k] : s0[i * H + d];
+      k++;
+      a += sv * qq[d];
+    }
+    a = simd_sum(a);
+    if (li == 0) part[i * IKG + sg] = a;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float sc[8];
+  float top = -1e30f;
+  for (uint i = 0; i < n; i++) {
+    float a = 0;
+    for (uint g = 0; g < IKG; g++) a += part[i * IKG + g];
+    sc[i] = a * rsqrt(float(H));
+    top = max(top, sc[i]);
+  }
+  float sum = 0;
+  for (uint i = 0; i < n; i++) { sc[i] = exp(sc[i] - top); sum += sc[i]; }
+  float ss = 0;
+  k = 0;
+  for (uint d = tid; d < H; d += IKW) {
+    float v = 0;
+    for (uint i = 0; i < n; i++) v += sc[i] * (i == n - 1u ? nv[k] : s0[i * H + d]);
+    k++;
+    v /= sum;
+    o[d] = v;
+    ss += v * v;
+  }
+  if (p[7] != 0) return;
+  ss = simd_sum(ss);
+  if (li == 0) part2[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0;
+  for (uint g = 0; g < IKG; g++) tot += part2[g];
+  float r = rsqrt(tot / float(H) + as_type<float>(p[5]));
+  const device ushort *wy = y == 0u ? w : (y == 1u ? w1 : w2);
+  bool weighted = ((p[6] >> y) & 1u) != 0u;
+  for (uint d = tid; d < H; d += IKW) o[d] = o[d] * r * (weighted ? ikbf(wy[d]) : 1.0f);
+}
+
+// A layer step's three message gates side by side (task #1030): ikctlh2, ikctlo and ikrms as they are, a
+// thread doing what it does there, with the G gates of a position as G rows of the grid, so the three chains of
+// three dispatches are three dispatches. Row v = position * G + y is gate c + y: its stream is query
+// min(y, nq - 1) of x (H apart), its message is y * H further on, its hidden numbers are hid's row v and its
+// values ct's row v. (One threadgroup doing a gate's three steps serially was tried first and ran 4.5 times
+// as long as the chain: a thread's own run is what costs, gotchas/metal-thread-walks-its-own-run.md.)
+// p: H, R, c, xoff, moff, eps, xstride, mstride, G, nq
+kernel void ikctlh2g(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                     device const float *down [[buffer(2)]], device float *hid [[buffer(3)]],
+                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                     uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                     uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float px[IKG];
+  threadgroup float pm[IKG];
+  threadgroup float pa[IKG];
+  uint H = p[0], R = p[1], G = p[8], v = t.y / R, y = t.y % R, bi = v / G, gy = v % G, c = p[2] + gy;
+  const device float *xr = x + p[3] + min(gy, p[9] - 1u) * H + bi * p[6];
+  const device float *mr = msg + p[4] + gy * H + bi * p[7];
+  float sx = 0, sm = 0;
+  for (uint i = tid; i < H; i += IKW) {
+    float a = xr[i], b = mr[i];
+    sx += a * a;
+    sm += b * b;
+  }
+  sx = simd_sum(sx);
+  sm = simd_sum(sm);
+  if (li == 0) { px[sg] = sx; pm[sg] = sm; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tx = 0, tm = 0;
+  for (uint g = 0; g < IKG; g++) { tx += px[g]; tm += pm[g]; }
+  float rx = rsqrt(tx / float(H) + as_type<float>(p[5]));
+  float rm = rsqrt(tm / float(H) + as_type<float>(p[5]));
+  float a = 0;
+  for (uint i = tid; i < H; i += IKW) {
+    a += xr[i] * rx * down[((c * 2) * H + i) * R + y] + mr[i] * rm * down[((c * 2 + 1) * H + i) * R + y];
+  }
+  a = simd_sum(a);
+  if (li == 0) pa[sg] = a;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float tot = 0;
+    for (uint g = 0; g < IKG; g++) tot += pa[g];
+    hid[t.y] = tot;
+  }
+}
+
+// ikctlo for the gates side by side: a thread a (row, value), the result in out's row v. (The table laid out
+// by value, a thread's 2 * R numbers together, was tried twice and lost about 5% of a token each time:
+// neighbouring threads reading neighbouring floats is the good pattern here.)
+// p: H, R, c, xoff, moff, -, xstride, mstride, -, G, nq
+kernel void ikctlog(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                    device const float *hid [[buffer(2)]], device const float *gf [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint H = p[0], R = p[1], G = p[9], v = t / H, i = t % H, bi = v / G, gy = v % G, c = p[2] + gy;
+  float gain = 0, forget = 0;
+  for (uint r = 0; r < R; r++) {
+    uint row = (c * R + r) * 2 * H;
+    gain += hid[v * R + r] * gf[row + i];
+    forget += hid[v * R + r] * gf[row + H + i];
+  }
+  float val = x[p[3] + min(gy, p[10] - 1u) * H + bi * p[6] + i];
+  out[v * H + i] = val - tanh(forget) * val + tanh(gain) * msg[p[4] + gy * H + bi * p[7] + i];
+}
+
+// ikctlog with each value's two sums split over P threads (task #1030; P a power of two up to 32 that divides
+// R): thread e * P + part of value e adds the R / P products of rows part * R / P on, and the P lanes of a value,
+// neighbours in one SIMD group, add their parts pairwise (simd_shuffle_xor by 1, 2, 4: ((p0 + p1) + (p2 + p3))
+// + ...). A value's sum is therefore made in ANOTHER ORDER than ikctlo's row by row one: the last bits differ,
+// on purpose, and this kernel is never a default without a measurement of what that does to the model's
+// output. Why: a thread's own run of loads is what a kernel costs (ikctlo: 128 a thread, 24 us a run).
+// The grid is G * H * P threads a position, a multiple of 32.
+// p: H, R, c, xoff, moff, -, xstride, mstride, -, G, nq, -, P
+kernel void ikctlos(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                    device const float *hid [[buffer(2)]], device const float *gf [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint H = p[0], R = p[1], G = p[9], P = p[12];
+  uint e = t / P, part = t % P, v = e / H, i = e % H, bi = v / G, gy = v % G, c = p[2] + gy, n = R / P;
+  float gain = 0, forget = 0;
+  for (uint r = part * n; r < (part + 1u) * n; r++) {
+    uint row = (c * R + r) * 2 * H;
+    gain += hid[v * R + r] * gf[row + i];
+    forget += hid[v * R + r] * gf[row + H + i];
+  }
+  for (uint s = 1; s < P; s <<= 1) {
+    gain += simd_shuffle_xor(gain, ushort(s));
+    forget += simd_shuffle_xor(forget, ushort(s));
+  }
+  if (part == 0u) {
+    float val = x[p[3] + min(gy, p[10] - 1u) * H + bi * p[6] + i];
+    out[v * H + i] = val - tanh(forget) * val + tanh(gain) * msg[p[4] + gy * H + bi * p[7] + i];
+  }
+}
+
+// ikrms for the gates side by side: row v of x normalised to out at ooff + y * n + position * ostride, times the
+// bf16 weights w, w1 or w2 for gate y (bit y of `weights` says whether it has any). A threadgroup of IKW a row.
+// p: n, eps, ooff, ostride, weights, G
+kernel void ikrmsg(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]],
+                   device const ushort *w1 [[buffer(2)]], device const ushort *w2 [[buffer(3)]],
+                   device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]],
+                   uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float part[IKG];
+  uint n = p[0], G = p[5], bi = t.y / G, gy = t.y % G, xo = t.y * n, oo = p[2] + gy * n + bi * p[3];
+  float ss = 0;
+  for (uint i = tid; i < n; i += IKW) ss += x[xo + i] * x[xo + i];
+  ss = simd_sum(ss);
+  if (li == 0) part[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0;
+  for (uint g = 0; g < IKG; g++) tot += part[g];
+  float r = rsqrt(tot / float(n) + as_type<float>(p[1]));
+  const device ushort *wy = gy == 0u ? w : (gy == 1u ? w1 : w2);
+  bool weighted = ((p[4] >> gy) & 1u) != 0u;
+  for (uint i = tid; i < n; i += IKW) out[oo + i] = x[xo + i] * r * (weighted ? ikbf(wy[i]) : 1.0f);
 }
 
 // Snapshot formats (task #1002): a cache's float32 values to and from float16, and blocks of 32 values with a

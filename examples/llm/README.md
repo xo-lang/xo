@@ -364,6 +364,21 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 0 by default): a token's nine kernels
+  that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
+  three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
+  dispatches as 3); bit 2 makes the stream's norm inside the mix over depth that reads it (`ikrmsmixq`, and a
+  layer without messages gets its three mixes in that one dispatch); bit 4 lays one position's queries out by
+  key head inside `ikqkvg` (for `ikattqg1`). The three keep every sum's order: with `XO_INK_FUSE=7` the last
+  position's stream does not differ in a bit and generation went from 51.996 to 58.099 tokens a second after
+  a short prompt and 41.649 to 45.833 after 16,468 tokens (xo-ai's first looks, one run each, 99 tokens).
+  Bits 16 and 32 split each of the gate's sums over 4 or 8 threads a value (`ikctlos`): another order of the
+  sum on purpose, a measurement switch (55.6 and 56.3 tokens a second short alone, the 100 tokens equal, the
+  stream up to 3.5e-3 of its norm apart at 16,468). Tried and dropped: a gate's three kernels in one
+  threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
+  out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a
+  memory-bandwidth floor: bench/results/ink-fuse-2026-11-27.md. Tests: inkfuse_test.xo, each kernel against
+  the chain it replaces on the GPU, bit for bit where the order is kept.
 - How far a result depends on the order of its sums (task #1021): at about 5,000 tokens of context the last
   prompt position's stream after the 48 layer steps differs by 1.5% to 2% of its norm between forms that
   differ only in the last bits of a sum (the experts by expert, in slots, or a position; the dense rows by row

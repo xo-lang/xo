@@ -184,6 +184,19 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 0 by default):
+  // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
+  // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
+  // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
+  // split over 4 or 8 threads a value (ikctlos): ANOTHER ORDER of the sum, so other last bits, never a default
+  // unmeasured. (8 was the gain/forget table laid out by value: slower, removed.)
+  k_ctlh2g: Int
+  k_ctlog: Int
+  k_rmsg: Int
+  k_ctlos: Int
+  k_rmsmixq: Int
+  k_qkvg: Int
+  fuse: Int
   k_lin8m: Int
   k_mmx: Int
   k_mmr: Int
@@ -445,7 +458,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int) -> Ink ! Str {
     fx: ink_alloc(INK_BX * (h))?, rs: ink_alloc(INK_BX * (experts))?, idx: ink_alloc(INK_BX * (32))?, wt: ink_alloc(INK_BX * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(INK_BX * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(INK_BX)?, users: ink_alloc(experts * (INK_BX + 1))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: 0, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -493,6 +506,67 @@ fn (m: Ink) mixq(nb: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int
   let _r = kadd(m.k_mixq, [st, q, if w == 0 { m.none } else { w }, out], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os)])
 }
 
+// The threads a value of the gate's split sums (ikctlos; XO_INK_FUSE bit 32: 8, bit 16: 4), 0 when the sums are
+// ikctlo's row by row ones or the sizes do not fit (the rank a multiple of the parts, a grid of whole SIMD
+// groups).
+fn (m: Ink) split() -> Int {
+  let p = if m.fuse & 32 != 0 { 8 } else if m.fuse & 16 != 0 { 4 } else { 0 }
+  if p == 0 || m.rank % p != 0 || (m.hidden * p) % 32 != 0 {
+    return 0
+  }
+  p
+}
+
+// Whether a batch of nb positions runs a layer step's three message gates side by side (XO_INK_FUSE bit 1, task
+// #1030): the batches the row kernels take, three rows a position in m.hid and m.ct.
+fn (m: Ink) fused(nb: Int) -> Bool {
+  m.fuse & 1 != 0 && !(m.mm > 0 && nb >= INK_MM) && 3 * nb <= INK_BX
+}
+
+// Whether the stream's norm and the mix over n states that reads it go as one dispatch (XO_INK_FUSE bit 2).
+fn (m: Ink) fused2(n: Int) -> Bool {
+  m.fuse & 2 != 0 && n <= 8 && m.hidden <= 16 * INK_W
+}
+
+// rms(nb, x, xoff, xs, 0, st, soff + (n - 1) * hidden, ss) and then the mix of st's n states with nq queries
+// of q from qoff, as one dispatch (ikrmsmixq): query y's result at ooff + y * hidden of out (os apart a
+// position), normalised times ws[y] (0: none) unless raw. nq at most 3.
+fn (m: Ink) rmsmix(nb: Int, x: Int, xoff: Int, xs: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int, nq: Int, ws: List[Int], out: Int, ooff: Int, os: Int, raw: Bool) {
+  var wb = [m.none, m.none, m.none]
+  var flags = 0
+  for (y, w) in ws.indexed() {
+    if w != 0 && y < 3 {
+      wb[y] = w
+      flags = flags | (1 << y)
+    }
+  }
+  let _r = kadd(m.k_rmsmixq, [x, st, q, wb[0], wb[1], wb[2], out], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs)])
+}
+
+// g message gates of a position side by side (g at most 3), three dispatches for all of them: gate c + y on
+// query min(y, nq - 1) of x (from xoff, a position's row xs apart) with message c + y, then the norm times ws[y]
+// (0: none): the results in out from ooff, y * hidden further on for gate y (os apart a position). Row
+// position * g + y of m.hid and m.ct is gate y's.
+fn (m: Ink) gates(nb: Int, ly: InkLayer, c: Int, g: Int, x: Int, xoff: Int, nq: Int, xs: Int, ws: List[Int], out: Int, ooff: Int, os: Int) {
+  let h = m.hidden
+  var wb = [m.none, m.none, m.none]
+  var flags = 0
+  for (y, w) in ws.indexed() {
+    if w != 0 && y < 3 {
+      wb[y] = w
+      flags = flags | (1 << y)
+    }
+  }
+  let _a = kadd(m.k_ctlh2g, [x, m.msg, ly.down, m.hid], INK_W, nb * g * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h), u(g), u(nq)])
+  let sp = m.split()
+  if sp > 0 {
+    run_plain(m.k_ctlos, [x, m.msg, m.hid, ly.gf, m.ct], nb * g * h * sp, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h), u(g), u(nq), u(0), u(sp)])
+  } else {
+    run_plain(m.k_ctlog, [x, m.msg, m.hid, ly.gf, m.ct], nb * g * h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h), u(g), u(nq)])
+  }
+  let _c = kadd(m.k_rmsg, [m.ct, wb[0], wb[1], wb[2], out], INK_W, nb * g, INK_W, [u(h), fbits(m.eps), u(ooff), u(os), u(flags), u(g)])
+}
+
 // A core layer's message gate c on x[xoff + b * xs..] with message c, then the norm times w: the result in out
 // from ooff (os apart a position).
 fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
@@ -505,7 +579,13 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
   } else {
     let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
   }
-  run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], nb * h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h)])
+  let sp = m.split()
+  if sp > 0 {
+    // (the sums split over sp threads a value: ikctlos as one gate a position)
+    run_plain(m.k_ctlos, [x, m.msg, m.hid, ly.gf, m.ct], nb * h * sp, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h), u(1), u(1), u(0), u(sp)])
+  } else {
+    run_plain(m.k_ctlo, [x, m.msg, m.hid, ly.gf, m.ct], nb * h, [u(h), u(m.rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(4 * h), u(h)])
+  }
   m.rms(nb, m.ct, 0, h, w, out, ooff, os)
 }
 
@@ -669,20 +749,43 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       m.mixq(nb, m.bank, 0, 2 * h, 2, ly.msg_q, 0, 4, 0, m.msg, 0, 4 * h, true)
     }
     // the stream normalised: the mix's last state, and the block state when this layer starts a block
-    m.rms(nb, m.cur, 0, h, 0, m.bl, nbl * h, 8 * h)
+    // (with XO_INK_FUSE bit 2 the mix below makes the norm itself: ikrmsmixq)
+    let f2 = il != 0 && m.fused2(nbl + 1)
+    if !f2 {
+      m.rms(nb, m.cur, 0, h, 0, m.bl, nbl * h, 8 * h)
+    }
     // the inputs of q, k and v, normalised, in m.ins: one for a layer with a window and no messages, else three
     let three = has_msg || !ly.sliding
     let nq = if ly.sliding { 1 } else { 3 }
     if il == 0 {
       m.rms(nb, m.cur, 0, h, ly.norms[0], m.ins, 0, 3 * h)
     } else if !has_msg {
-      for j in 0..nq {
-        m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, j * h, 1, ly.norms[j], m.ins, j * h, 3 * h, false)
+      if f2 {
+        // (the nq mixes, each with its own norm weights, as one dispatch too)
+        var ws: List[Int] = []
+        for j in 0..nq {
+          ws.push(ly.norms[j])
+        }
+        m.rmsmix(nb, m.cur, 0, h, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, 0, nq, ws, m.ins, 0, 3 * h, false)
+      } else {
+        for j in 0..nq {
+          m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, j * h, 1, ly.norms[j], m.ins, j * h, 3 * h, false)
+        }
       }
     } else {
-      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, 0, nq, 0, m.mx, 0, 4 * h, true)
-      for j in 0..3 {
-        m.control(nb, ly, j, m.mx, (if j < nq { j } else { nq - 1 }) * h, 4 * h, ly.norms[if ly.sliding { 0 } else { j }], m.ins, j * h, 3 * h)
+      if f2 {
+        m.rmsmix(nb, m.cur, 0, h, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, 0, nq, [], m.mx, 0, 4 * h, true)
+      } else {
+        m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.attn_q, 0, nq, 0, m.mx, 0, 4 * h, true)
+      }
+      if m.fused(nb) {
+        // (the three gates side by side: they read m.mx and m.msg and write their own thirds of m.ins)
+        let ns = if ly.sliding { 0 } else { 1 }
+        m.gates(nb, ly, 0, 3, m.mx, 0, nq, 4 * h, [ly.norms[0], ly.norms[ns], ly.norms[2 * ns]], m.ins, 0, 3 * h)
+      } else {
+        for j in 0..3 {
+          m.control(nb, ly, j, m.mx, (if j < nq { j } else { nq - 1 }) * h, 4 * h, ly.norms[if ly.sliding { 0 } else { j }], m.ins, j * h, 3 * h)
+        }
       }
     }
     let ko = if three { h } else { 0 }
@@ -713,8 +816,15 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     }
     let ring = if ly.sliding { m.ring } else { m.max_pos }
     let slide = if ly.sliding { 1 } else { 0 }
-    run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
     let per = m.heads / m.kv_heads
+    // (XO_INK_FUSE bit 4: when this position's attention goes through matmul2d, the branch below with
+    // m.gen1, ikqkvg also lays the queries out by key head in m.qm, which ikattqg1 did in a dispatch of its own)
+    let qg1 = m.fuse & 4 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && pos + 1 >= INK_G1K && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
+    if qg1 {
+      run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
+    } else {
+      run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
+    }
     // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
     var sb0 = 0
     while sb0 < nb {
@@ -744,7 +854,9 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         let ranges = (kt64 + INK_VR - 1) / INK_VR
-        run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+        if !qg1 {
+          run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+        }
         let _q = kadd(m.k_attqm1, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         run_plain(m.k_attrl1, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(slide), u(m.window), u(per), u(hd), u(m.d_rel), u(m.extent)])
         if kt >= INK_SXK {
@@ -789,10 +901,19 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     if boundary {
       nbl = nbl + 1
     }
-    m.rms(nb, m.mid, 0, h, 0, m.bl, nbl * h, 8 * h)
+    let f2m = m.fused2(nbl + 1)
+    if !f2m {
+      m.rms(nb, m.mid, 0, h, 0, m.bl, nbl * h, 8 * h)
+    }
     if has_msg {
-      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, 0, m.fx0, 0, h, true)
+      if f2m {
+        m.rmsmix(nb, m.mid, 0, h, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, [], m.fx0, 0, h, true)
+      } else {
+        m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, 0, m.fx0, 0, h, true)
+      }
       m.control(nb, ly, 3, m.fx0, 0, h, ly.mlp_norm, m.fx, 0, h)
+    } else if f2m {
+      m.rmsmix(nb, m.mid, 0, h, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, [ly.mlp_norm], m.fx, 0, h, false)
     } else {
       m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, ly.mlp_norm, m.fx, 0, h, false)
     }
@@ -854,8 +975,12 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   }
   if want {
     // (the head for the batch's last position only: its own row of the block states and of the stream)
-    m.rms(1, m.cur, (nb - 1) * h, h, 0, m.bl, (nb - 1) * 8 * h + nbl * h, 8 * h)
-    m.mixq(1, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
+    if m.fused2(nbl + 1) {
+      m.rmsmix(1, m.cur, (nb - 1) * h, h, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, [m.norm], m.fx, 0, h, false)
+    } else {
+      m.rms(1, m.cur, (nb - 1) * h, h, 0, m.bl, (nb - 1) * 8 * h + nbl * h, 8 * h)
+      m.mixq(1, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
+    }
     m.lin8(1, m.head, h, 0, m.vocab, m.fx, 0, h, m.logits, 0, m.vocab)
   }
   if mg.xg_commit() < 0 {
@@ -1285,6 +1410,14 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 0 by default: 1 a layer step's three
+  // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
+  // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order;
+  // task #1030)
+  // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
+  // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
+  // until the owner decides otherwise, decision 0287)
+  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? 0
   var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()

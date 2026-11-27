@@ -1,0 +1,431 @@
+// Inkling's kernels that save dispatches (task #1030, XO_INK_FUSE) against the chains they replace, on the GPU:
+// the same inputs through both, the outputs compared bit for bit where the sums' order is kept (bits 1, 2 and
+// 4) and to 1 part in 100,000 where it is not (ikctlos, bits 16 and 32).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+// g message gates from gate c0 by ikctlh2, ikctlo and ikrms, a chain a gate, and side by side by ikctlh2g,
+// ikctlog and ikrmsg (three dispatches for all of them): nb
+// positions of width h, rank 64, gate y on query min(y, nq - 1) of the stream, the stream and message at
+// offsets and strides, the results at an offset and stride, with the norm's weights (gate y's own) or without.
+// (largest difference as a share of the largest value, values that differ in any bit, values, the largest
+// value)
+fn inkt_gate_pair(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int) -> (Float, Int, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikctlh2", "ikctlo", "ikrms", "ikctlh2g", "ikctlog", "ikrmsg"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0, 0.0)
+    }
+  }
+  let rank = 64
+  let xoff = 3
+  let xs = nq * h + 7
+  let ms = 4 * h
+  let ooff = 5
+  let os = 3 * h
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+  }
+  var msg: List[Float] = []
+  for i in 0..(nb * ms) {
+    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+  }
+  var down: List[Float] = []
+  for i in 0..(2 * (c0 + g) * h * rank) {
+    down.push(Float((i * 31) % 41 - 20) / 64.0)
+  }
+  var gf: List[Float] = []
+  for i in 0..((c0 + g) * rank * 2 * h) {
+    gf.push(Float((i * 7) % 37 - 18) / 512.0)
+  }
+  // the norms' weights, bf16: 1, 2, 0.5, -1, 1.5 in turn, each gate's from another start
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
+  var wbufs: List[Int] = []
+  for y in 0..3 {
+    var wb = BytesBuilder.with_capacity(h * 2)
+    for i in 0..h {
+      wb.write_le(codes[(i + y) % 5], 2)
+    }
+    let wbuf = mg.xg_alloc(h * 2)
+    mg.xg_write_at(wbuf, 0, wb.freeze())
+    wbufs.push(wbuf)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let mb = mg.xg_alloc(msg.len() * 4)
+  mg.xg_write_at(mb, 0, q35t_f32s(msg))
+  let db = mg.xg_alloc(down.len() * 4)
+  mg.xg_write_at(db, 0, q35t_f32s(down))
+  let gb = mg.xg_alloc(gf.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gf))
+  let hid = mg.xg_alloc(nb * rank * 4)
+  let ct = mg.xg_alloc(nb * h * 4)
+  let hid2 = mg.xg_alloc(nb * g * rank * 4)
+  let ct2 = mg.xg_alloc(nb * g * h * 4)
+  let n = ooff + nb * os
+  let out1 = mg.xg_alloc(n * 4)
+  let out2 = mg.xg_alloc(n * 4)
+  mg.xg_zero(out1)
+  mg.xg_zero(out2)
+  let wf = if weights { 1 } else { 0 }
+  mg.xg_begin()
+  for y in 0..g {
+    let c = c0 + y
+    let xo = xoff + (if y < nq { y } else { nq - 1 }) * h
+    let _a = kadd(ks[0], [xb, mb, db, hid], 256, nb * rank, 256, [u(h), u(rank), u(c), u(xo), u(c * h), fbits(0.000001), u(xs), u(ms)])
+    run_plain(ks[1], [xb, mb, hid, gb, ct], nb * h, [u(h), u(rank), u(c), u(xo), u(c * h), u(0), u(xs), u(ms), u(h)])
+    let _b = kadd(ks[2], [ct, wbufs[y], out1], 256, nb, 256, [u(h), fbits(0.000001), u(wf), u(0), u(ooff + y * h), u(h), u(os)])
+  }
+  let _c = kadd(ks[3], [xb, mb, db, hid2], 256, nb * g * rank, 256, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), fbits(0.000001), u(xs), u(ms), u(g), u(nq)])
+  run_plain(ks[4], [xb, mb, hid2, gb, ct2], nb * g * h, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), u(0), u(xs), u(ms), u(h), u(g), u(nq)])
+  let _d = kadd(ks[5], [ct2, wbufs[0], wbufs[1], wbufs[2], out2], 256, nb * g, 256, [u(h), fbits(0.000001), u(ooff), u(os), u(if weights { 7 } else { 0 }), u(g)])
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0, 0.0)
+  }
+  let a = inkt_floats(out1, n)
+  let b = inkt_floats(out2, n)
+  var differ = 0
+  var top = 0.0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    let m = if v < 0.0 { 0.0 - v } else { v }
+    if m > top {
+      top = m
+    }
+  }
+  let off = inkt_off(b, a)
+  for buf in [xb, mb, db, gb, hid, ct, hid2, ct2, out1, out2] + wbufs {
+    mg.xg_free(buf)
+  }
+  (off, differ, n, top)
+}
+
+test "the gates side by side are the chains: gate 1 alone as one row, 3 positions of width 600 (lanes of unequal length), with the norm's weights" {
+  let (off, differ, n, top) = inkt_gate_pair(600, 3, true, 1, 1, 1)
+  expect(differ) == 0
+  expect(n) == 5 + 3 * 1800
+  expect(top > 0.001) == true
+  expect(off < 0.00001) == true
+  // (not one bit: a thread does what it does in the chain's kernels, in the same order)
+}
+
+test "a layer step's three gates side by side: three queries and each gate's own weights, one position of width 2304 (a generated token's shape); one query for all three without weights, 2 positions of width 256" {
+  let (off, differ, _n, top) = inkt_gate_pair(2304, 1, true, 0, 3, 3)
+  expect(differ) == 0
+  expect(top > 0.001) == true
+  expect(off < 0.00001) == true
+  let (off2, differ2, _n2, top2) = inkt_gate_pair(256, 2, false, 0, 3, 1)
+  expect(differ2) == 0
+  expect(top2 > 0.001) == true
+  expect(off2 < 0.00001) == true
+}
+
+// The stream's norm and the mix over n states by ikrms and ikmixq (a dispatch a query, as the engine's layers
+// without messages run them) and by one ikrmsmixq: nb positions of width h, the states' rows at an offset and
+// stride with row n - 1 the norm's, nq queries, raw or normalised with each query's own weights. (largest
+// difference of the results as a share, the same for the states written, values that differ in a bit, values)
+fn inkt_rmsmix_pair(h: Int, nb: Int, n: Int, nq: Int, raw: Bool, weights: Bool) -> (Float, Float, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikrms", "ikmixq", "ikrmsmixq"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, 1.0, -1, 0)
+    }
+  }
+  let xoff = 3
+  let xs = h + 7
+  let soff = 2
+  let ss = 8 * h
+  let ooff = 5
+  let os = 3 * h + 1
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+  }
+  var st: List[Float] = []
+  for i in 0..(soff + nb * ss) {
+    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 32.0)
+  }
+  var q: List[Float] = []
+  for i in 0..(nq * h) {
+    q.push(Float((i * 5) % 13 - 6) / 16.0)
+  }
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
+  var wbufs: List[Int] = []
+  for y in 0..3 {
+    var wb = BytesBuilder.with_capacity(h * 2)
+    for i in 0..h {
+      wb.write_le(codes[(i + y) % 5], 2)
+    }
+    let wbuf = mg.xg_alloc(h * 2)
+    mg.xg_write_at(wbuf, 0, wb.freeze())
+    wbufs.push(wbuf)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let st1 = mg.xg_alloc(st.len() * 4)
+  mg.xg_write_at(st1, 0, q35t_f32s(st))
+  let st2 = mg.xg_alloc(st.len() * 4)
+  mg.xg_write_at(st2, 0, q35t_f32s(st))
+  let cnt = ooff + nb * os
+  let out1 = mg.xg_alloc(cnt * 4)
+  let out2 = mg.xg_alloc(cnt * 4)
+  mg.xg_zero(out1)
+  mg.xg_zero(out2)
+  let rw = if raw { 1 } else { 0 }
+  mg.xg_begin()
+  let _a = kadd(ks[0], [xb, wbufs[0], st1], 256, nb, 256, [u(h), fbits(0.000001), u(0), u(xoff), u(soff + (n - 1) * h), u(xs), u(ss)])
+  for y in 0..nq {
+    let _b = kadd(ks[1], [st1, qb, wbufs[y], out1], 256, nb, 256, [u(h), u(n), u(soff), u(y * h), u(ooff + y * h), fbits(0.000001), u(if weights { 1 } else { 0 }), u(rw), u(1), u(ss), u(os)])
+  }
+  let _c = kadd(ks[2], [xb, st2, qb, wbufs[0], wbufs[1], wbufs[2], out2], 256, nb * nq, 256, [u(h), u(n), u(soff), u(0), u(ooff), fbits(0.000001), u(if weights { 7 } else { 0 }), u(rw), u(nq), u(ss), u(os), u(xoff), u(xs)])
+  if mg.xg_commit() < 0 {
+    return (1.0, 1.0, -2, 0)
+  }
+  let a = inkt_floats(out1, cnt)
+  let b = inkt_floats(out2, cnt)
+  var differ = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+  }
+  let off = inkt_off(b, a)
+  let soffd = inkt_off(inkt_floats(st2, st.len()), inkt_floats(st1, st.len()))
+  for buf in [xb, qb, st1, st2, out1, out2] + wbufs {
+    mg.xg_free(buf)
+  }
+  (off, soffd, differ, cnt)
+}
+
+test "ikrmsmixq is ikrms then ikmixq: three queries with their own weights over 5 states, 3 positions of width 600; the states' norm row is written as ikrms writes it" {
+  let (off, soffd, differ, cnt) = inkt_rmsmix_pair(600, 3, 5, 3, false, true)
+  expect(differ) == 0
+  expect(cnt) == 5 + 3 * 1801
+  expect(off < 0.00001) == true
+  expect(soffd < 0.00001) == true
+}
+
+test "ikrmsmixq raw with one query over 8 states at width 2304 (a generated token's shape), and normalised without weights over one state (the norm alone) at width 256" {
+  let (off, soffd, differ, _cnt) = inkt_rmsmix_pair(2304, 1, 8, 1, true, false)
+  expect(differ) == 0
+  expect(off < 0.00001) == true
+  expect(soffd < 0.00001) == true
+  let (off2, soffd2, differ2, _cnt2) = inkt_rmsmix_pair(256, 2, 1, 2, false, false)
+  expect(differ2) == 0
+  expect(off2 < 0.00001) == true
+  expect(soffd2 < 0.00001) == true
+}
+
+// One position's clipped queries, relative queries, keys and values by ikqkv with the queries copied by key head
+// by ikattqg1, and by ikqkvg alone: heads of 64, d_rel 16, `heads` query heads on `kvh` key heads, at position
+// pos of a ring. m.qm's buffer starts as 7s in both, so the rows past a key head's heads must be zeroed.
+// (largest difference over qc, rc, the caches and qm as a share; values of qm that differ in a bit; qm's values;
+// qm's zeros)
+fn inkt_qkvg_pair(heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikqkv", "ikattqg1", "ikqkvg"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0, 0)
+    }
+  }
+  let hd = 64
+  let dr = 16
+  let per = heads / kvh
+  let kvw = kvh * hd
+  let roff = heads * hd
+  let pw = roff + heads * dr
+  let ring = 8
+  var proj: List[Float] = []
+  for i in 0..pw {
+    proj.push(Float((i * 29) % 17 - 8) / 2.0 + Float(i % 5) / 16.0)
+  }
+  var kv: List[Float] = []
+  for i in 0..kvw {
+    kv.push(Float((i * 13) % 23 - 11) / 3.0)
+  }
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
+  var sb = BytesBuilder.with_capacity(pw * 2)
+  for i in 0..pw {
+    sb.write_le(codes[i % 5], 2)
+  }
+  let scales = sb.freeze()
+  let pb = mg.xg_alloc(pw * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let kb = mg.xg_alloc(kvw * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kv))
+  let qs = mg.xg_alloc(pw * 2)
+  mg.xg_write_at(qs, 0, scales)
+  let rs = mg.xg_alloc(pw * 2)
+  mg.xg_write_at(rs, 0, scales)
+  var sevens: List[Float] = []
+  for _ in 0..(kvh * 8 * hd) {
+    sevens.push(7.0)
+  }
+  var outs: List[List[Int]] = []
+  for _ in 0..2 {
+    let qc = mg.xg_alloc(heads * hd * 4)
+    let rc = mg.xg_alloc(heads * dr * 4)
+    let kc = mg.xg_alloc(ring * kvw * 4)
+    let vc = mg.xg_alloc(ring * kvw * 4)
+    let qm = mg.xg_alloc(kvh * 8 * hd * 4)
+    for b in [qc, rc, kc, vc] {
+      mg.xg_zero(b)
+    }
+    mg.xg_write_at(qm, 0, q35t_f32s(sevens))
+    outs.push([qc, rc, kc, vc, qm])
+  }
+  let ps = [u(hd), u(dr), u(heads), u(kvh), u(roff), u(pos), u(ring), fbits(0.000001), fbits(22.627416997969522), fbits(8.0), u(1), u(pw), u(kvw)]
+  let rows = 2 * heads + 2 * kvh
+  mg.xg_begin()
+  run(ks[0], [pb, kb, kb, qs, rs, outs[0][0], outs[0][1], outs[0][2], outs[0][3]], rows, ps)
+  run_plain(ks[1], [outs[0][0], outs[0][4]], kvh * 8 * hd, [u(hd), u(per)])
+  run(ks[2], [pb, kb, kb, qs, rs, outs[1][0], outs[1][1], outs[1][2], outs[1][3], outs[1][4]], rows, ps + [u(per)])
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0, 0)
+  }
+  let sizes = [heads * hd, heads * dr, ring * kvw, ring * kvw, kvh * 8 * hd]
+  var off = 0.0
+  for (i, n) in sizes.indexed() {
+    let o = inkt_off(inkt_floats(outs[1][i], n), inkt_floats(outs[0][i], n))
+    if o > off {
+      off = o
+    }
+  }
+  let a = inkt_floats(outs[0][4], sizes[4])
+  let b = inkt_floats(outs[1][4], sizes[4])
+  var differ = 0
+  var zeros = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if b[i] == 0.0 {
+      zeros += 1
+    }
+  }
+  for o in outs {
+    for buf in o {
+      mg.xg_free(buf)
+    }
+  }
+  for buf in [pb, kb, qs, rs] {
+    mg.xg_free(buf)
+  }
+  (off, differ, sizes[4], zeros)
+}
+
+test "ikqkvg is ikqkv with ikattqg1's copy in it: 8 heads on 2 key heads (4 a key head: rows 4 to 7 of each are zeroed), and 16 heads on 2 (8 a key head, no zero rows)" {
+  let (off, differ, n, zeros) = inkt_qkvg_pair(8, 2, 13)
+  expect(differ) == 0
+  expect(n) == 2 * 8 * 64
+  // half of qm's rows are past a key head's 4 heads
+  expect(zeros >= n / 2) == true
+  expect(zeros < n / 2 + 32) == true
+  expect(off < 0.00001) == true
+  let (off2, differ2, n2, zeros2) = inkt_qkvg_pair(16, 2, 600)
+  expect(differ2) == 0
+  expect(zeros2 < 32) == true
+  expect(n2) == 2 * 8 * 64
+  expect(off2 < 0.00001) == true
+}
+
+// ikctlo, and ikctlog as one gate a position (sp 0: the same sums, so the same bits) or ikctlos with a value's
+// sums split over sp threads (another order of the sum): 4 gates, rank 64, nb positions of width h, gate c.
+// (largest difference as a share, values that differ in a bit, values)
+fn inkt_ctlo_pair(h: Int, nb: Int, c: Int, sp: Int) -> (Float, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikctlo", "ikctlog", "ikctlos"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0)
+    }
+  }
+  let rank = 64
+  let xoff = 3
+  let xs = h + 7
+  let ms = 4 * h
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+  }
+  var msg: List[Float] = []
+  for i in 0..(nb * ms) {
+    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+  }
+  var hid: List[Float] = []
+  for i in 0..(nb * rank) {
+    hid.push(Float((i * 17) % 29 - 14) / 8.0)
+  }
+  var gf: List[Float] = []
+  for i in 0..(4 * rank * 2 * h) {
+    gf.push(Float((i * 7) % 37 - 18) / 512.0 + Float(i % 11) / 4096.0)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let mb = mg.xg_alloc(msg.len() * 4)
+  mg.xg_write_at(mb, 0, q35t_f32s(msg))
+  let hb = mg.xg_alloc(hid.len() * 4)
+  mg.xg_write_at(hb, 0, q35t_f32s(hid))
+  let gb = mg.xg_alloc(gf.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gf))
+  let out1 = mg.xg_alloc(nb * h * 4)
+  let out2 = mg.xg_alloc(nb * h * 4)
+  mg.xg_begin()
+  run_plain(ks[0], [xb, mb, hb, gb, out1], nb * h, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h)])
+  if sp > 0 {
+    run_plain(ks[2], [xb, mb, hb, gb, out2], nb * h * sp, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h), u(1), u(1), u(0), u(sp)])
+  } else {
+    run_plain(ks[1], [xb, mb, hb, gb, out2], nb * h, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h), u(1), u(1)])
+  }
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0)
+  }
+  let a = inkt_floats(out1, nb * h)
+  let b = inkt_floats(out2, nb * h)
+  var differ = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+  }
+  let off = inkt_off(b, a)
+  for buf in [xb, mb, hb, gb, out1, out2] {
+    mg.xg_free(buf)
+  }
+  (off, differ, nb * h)
+}
+
+test "ikctlog as one gate a position is ikctlo: not one value differs in a bit (gate 3, 2 positions of width 600; gate 1, 2 of width 2304)" {
+  let (off, differ, n) = inkt_ctlo_pair(600, 2, 3, 0)
+  expect(n) == 1200
+  expect(differ) == 0
+  expect(off) == 0.0
+  let (_off2, differ2, _n2) = inkt_ctlo_pair(2304, 2, 1, 0)
+  expect(differ2) == 0
+}
+
+test "the gate's values with each sum split over 4 and over 8 threads a value (ikctlos) are ikctlo's to 1 part in 100,000: another order of the sum, so bits may differ" {
+  let (off, differ, n) = inkt_ctlo_pair(2304, 2, 1, 4)
+  expect(differ >= 0) == true
+  expect(n) == 4608
+  expect(off < 0.00001) == true
+  let (off8, differ8, _n8) = inkt_ctlo_pair(2304, 1, 3, 8)
+  expect(differ8 >= 0) == true
+  expect(off8 < 0.00001) == true
+  // width 600: 600 * 4 threads are whole SIMD groups (75)
+  let (off6, differ6, _n6) = inkt_ctlo_pair(600, 3, 0, 4)
+  expect(differ6 >= 0) == true
+  expect(off6 < 0.00001) == true
+}
