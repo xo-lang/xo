@@ -300,6 +300,33 @@ Xo engine at this length so far, these two agreeing within 0.1%. As they stand: 
 mlx-lm's 35.8 (0.97; it was 30.2, 0.85) and ahead of llama.cpp's 33.3; the read 538 against 1,607 (0.34; it
 was 495).
 
+### The 06:23 window: the Xo engine at main 80ca0f04d3 (2026-11-27, 06:23:13 to 06:32:38)
+
+A reserved window (the lead's schedules paused, no other agent's runs). The Xo engine alone, the build of main
+80ca0f04d3, float32, default settings: since the 04:05 window generation's dispatches were cut further, every
+kernel with the bits of the one it replaces (task #1033: the batch softmax for long rows, one position's
+softmax, the gates' product in tiles of 16; task #1035: the router a threadgroup of 256 a (position, expert),
+the gate's values a SIMD group a value, the norm and mix with four threads a lane; `XO_INK_FUSE` 98191 by
+default). 300 tokens generated; every row a fresh process through bench/qwen-lowbit/guard.sh. The competitors
+were not rerun: their rows are the 02:39 window's.
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint |
+|---|---|---|---|---|
+| Xo 80ca0f04d3, two rows | 27 (short) | | 65.6 / 65.6 | 18,043 MB |
+| Xo 80ca0f04d3, three rounds | 2,782 | 2,206 / 2,206 (void: others at 282%) / 2,202 ms: 1,261 tokens a second | 60.1 / 60.0 (void) / 60.1 | 18,043 MB |
+| Xo 80ca0f04d3 | 5,113 | 4,083 / 4,088 ms | 59.1 / 59.3 | 20,191 MB |
+| Xo 80ca0f04d3 | 16,468 | 14,520 / 14,513 ms: 1,134 | 55.7 / 55.7 | 20,190 MB |
+| Xo 80ca0f04d3 | 32,908 | 33,178 / 33,184 ms: 992 | 52.0 / 52.0 | 20,190 MB |
+| Xo 80ca0f04d3 | 65,788 | 82,863 (void: 243%) / 82,876 ms: 794 | 46.1 (void) / 46.2 | 22,519 MB |
+
+Against the 04:05 window's rows of main 8e6abcba8b: generation 59.4 to 65.6 on the short prompt, 53.3 to 60.1
+at 2,782 tokens, 53.0 to 59.2 at 5,113, 50.2 to 55.7 at 16,468, 47.1 to 52.0 at 32,908 and 42.4 to 46.2 at
+65,788: 9 to 13% in two and a half hours, with the output's bits unchanged. Against the competitors' rows of
+02:39 it is 1.42 times llama.cpp on the short prompt, 1.32 at 2,782, 1.28 at 16,468, 1.22 times mlx-lm at
+32,908 and 1.13 times mlx-lm at 65,788. The read moved 1 to 3% (1,261, 1,134, 992 and 794 tokens a second) and
+is 2.7 to 2.9 times behind mlx-lm. The two void rows agree with their twins; the busiest other process was
+Spotlight's each time.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh

@@ -10,35 +10,36 @@ Every competitor figure and every Xo figure marked "window", "void" or "first lo
 Xo figures of the last change are from the pairs below, until a reserved window measures them. The Xo engine runs its own build of the model (oQ4e); llama.cpp runs Q4_K_M and MLX a 4-bit build, so the
 three do not share weights. Tokens a second throughout; "gap" is the newest Xo figure over the best competitor.
 
-## State at main 8e6abcba8b, the 04:05 window of 2026-11-27
+## State at main 80ca0f04d3, the 06:23 window of 2026-11-27
 
-| row | Xo, 8e6abcba8b | best competitor | gap | Xo before (b448ccc122, 02:39) |
+| row | Xo, 80ca0f04d3 | best competitor | gap | Xo before (8e6abcba8b, 04:05) |
 |---|---|---|---|---|
-| short prompt, generation | 59.4 | 46.2 llama.cpp; 42.1 MLX | 1.29 | 57.5 |
-| 2,782 tokens, read | 1,250 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.37 | 1,047 to 1,049 |
-| 2,782 tokens, generation | 53.3 | 45.5 llama.cpp; 44.8 MLX | 1.17 | 51.8 |
-| 16,468 tokens, read | 1,117 | 3,233 MLX | 0.35 | 952 |
-| 16,468 tokens, generation | 50.2 | 43.6 llama.cpp; 43.6 MLX | 1.15 | 45.8 |
-| 32,908 tokens, read | 962 | 2,909 MLX | 0.33 | 839 |
-| 32,908 tokens, generation | 47.1 | 42.6 MLX; 42.1 llama.cpp | 1.11 | 43.2 |
-| 65,788 tokens, read | 782 | 2,288 MLX (2,312 at 02:39, void) | 0.34 | 700 |
-| 65,788 tokens, generation | 42.4 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.04 | 39.2 |
-| 131,548 tokens, read | 538 (void, two rows of the 04:19 window) | 1,613 MLX (1,607 at 04:19) | 0.33 | 495 (void, 6cb77b3b95) |
-| 131,548 tokens, generation | 34.6 (void, two rows) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 0.97 | 30.2 (void, 6cb77b3b95) |
+| short prompt, generation | 65.6 | 46.2 llama.cpp; 42.1 MLX | 1.42 | 59.4 |
+| 2,782 tokens, read | 1,261 | 3,359 / 3,364 MLX (21:30; 2,783 at 02:39) | 0.38 | 1,250 |
+| 2,782 tokens, generation | 60.1 | 45.5 llama.cpp; 44.8 MLX | 1.32 | 53.3 |
+| 16,468 tokens, read | 1,134 | 3,233 MLX | 0.35 | 1,117 |
+| 16,468 tokens, generation | 55.7 | 43.6 llama.cpp; 43.6 MLX | 1.28 | 50.2 |
+| 32,908 tokens, read | 992 | 2,909 MLX | 0.34 | 962 |
+| 32,908 tokens, generation | 52.0 | 42.6 MLX; 42.1 llama.cpp | 1.22 | 47.1 |
+| 65,788 tokens, read | 794 | 2,288 MLX (2,312 at 02:39, void) | 0.35 | 782 |
+| 65,788 tokens, generation | 46.2 | 40.7 MLX (40.8 at 02:39, void); 38.7 llama.cpp | 1.13 | 42.4 |
+| 131,548 tokens, read | not measured at this commit (538, void, two rows at 8e6abcba8b, the 04:19 window) | 1,613 MLX (1,607 at 04:19) | 0.33 | 538 (void) |
+| 131,548 tokens, generation | not measured at this commit (34.6, void, two rows at 8e6abcba8b) | 35.8 MLX (04:19; 35.5 before); 33.3 llama.cpp | 0.97 | 34.6 (void) |
 
 Every Xo and competitor figure is a row without a void mark in a reserved window unless said; the competitors'
-rows are the 02:39 window's (the same shapes, 90 minutes earlier on the same Mac) where no earlier clean row
-was better. The Xo engine has no row without a mark at 131,548 tokens at any commit: eight rows there were void, all for
-other processes' CPU (Spotlight's indexer), the two of the 04:19 window among them. Ahead on six rows of
-eleven (generation at every length through 65,788 tokens, where it was two rows a day earlier), 3% behind on
-one by its void rows (generation at 131,548), behind on four (every read, 2.7 to 3.0 times).
+rows are the 02:39 window's (the same shapes, the same Mac, four hours earlier) where no earlier clean row was
+better. The Xo engine has no row without a mark at 131,548 tokens at any commit: eight rows there were void,
+all for other processes' CPU (Spotlight's indexer), and none was made at this commit. Ahead on six rows of
+eleven (generation at every length through 65,788 tokens, by 13 to 42%), 3% behind on one by its void rows of
+an earlier commit (generation at 131,548, likely ahead now: not measured), behind on four (every read, 2.7 to
+2.9 times).
 
-What the measurement switches would add, were the owner to allow them
-([inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md) and the 02:39 window's rows on a branch of
-b448ccc122; not remeasured on this commit): half operands in the read's products about a third of the read
-(1,415 tokens a second at 16,468 on b448ccc122's 952), half caches about 7% of long-context generation. A
-read batch of 2,048 positions (a trial build, the same output bits): 16,468 tokens in 13,881 ms where 1,024
-takes 14,751, for 1.04 GB more footprint.
+What the switches that are off by default would add, were the owner to turn them on
+([inkling-precision-2026-11-27.md](inkling-precision-2026-11-27.md); first looks on main 3d87b0281f and
+80ca0f04d3): half operands in the read's products about a third of the read (9,681 ms where 14,649 at 16,468
+tokens), half caches about 7% of generation at 65,788, the router's sums in four chains about 3% of
+generation; a read batch of 2,048 positions 6% of the read for 1.04 GB. Strict math in the kernels would cost
+1 to 2% of generation.
 
 ## The pairs behind the Xo figures (2026-11-26, not a reserved window; the guard's marks as logged)
 
@@ -76,13 +77,16 @@ The 300 tokens generated are the same in every row of a prompt, across all three
 | 2026-11-27, 235310a92e and b448ccc122 (task #1030, Lang 1) | chains of the row kernels as fewer dispatches at the kernels' own widths (a layer step's three gates side by side, the norm inside the mix, the queries' grouping inside ikqkv), every sum in its old order, the default from b448ccc122 | generation 51.5 to 57.5 on the short prompt, 46.5 to 51.8 at 2,782 tokens, 41.8 to 45.8 at 16,468, 39.5 to 43.2 at 32,908, 36.1 to 39.2 at 65,788; the output's bits unchanged |
 | 2026-11-27, 2619e5a124, 15ab688425, 533c01b849 | the read: an expert's users listed by a SIMD group an expert, the batch attention's values in tiles of 16 outputs, the read batch 1,024 positions (0.52 GB more footprint) | read 1,048 to 1,250 at 2,782 tokens, 952 to 1,117 at 16,468, 839 to 962 at 32,908, 700 to 782 at 65,788; the output's bits unchanged |
 | 2026-11-27, e67743efab, 74f299a955, 8e6abcba8b (tasks #1030 and #1031, Lang 1) | one position's convolutions with their state as one dispatch; above 4,096 keys the softmax a thread a key, then the row's maximum and sum once a head | generation 57.5 to 59.4 on the short prompt, 45.8 to 50.2 at 16,468, 43.2 to 47.1 at 32,908, 39.2 to 42.4 at 65,788; the output's bits unchanged |
+| 2026-11-27, f20b6f2a56 and 80ca0f04d3 (tasks #1033 and #1035, Lang 1) | the softmax a threadgroup a row where rows are long, the gates' product in tiles of 16; one position's router, gate values and norm with mix as wider kernels that add in the old order | generation 59.4 to 65.6 on the short prompt, 53.3 to 60.1 at 2,782 tokens, 50.2 to 55.7 at 16,468, 47.1 to 52.0 at 32,908, 42.4 to 46.2 at 65,788; the read 1 to 3%; the output's bits unchanged |
+| 2026-11-27, 98c54171b7 | the half precision switches XO_INK_XH and XO_INK_KVH, off by default | nothing by default (the output unchanged in every byte); the owner's choice is a setting |
 
 ## What is next
 
-The read, 2.7 to 3.0 times behind at every length: the float32 products run near matmul2d's float32 rate
-(Lang 1's floor table in ink-fuse-2026-11-27.md puts the whole read's floor at about 1,700 tokens a second at
-16,468 with a batch of 512), so what is left in float32 is the expert tiles' padding (a larger batch: 2,048
-measured, the owner's for its memory) and smaller items; past that it is the number format (half operands,
-measured, the owner's choice). Generation: 131,548 tokens needs a row (five minutes without Spotlight's
-indexer); the items that add in another order (the gate's sums over 8 threads, the router's four chains) and
-half caches wait for the owner.
+The read, 2.7 to 2.9 times behind at every length: in float32 it runs near matmul2d's rate (the experts' and
+the dense products are 58% of a 16,468-token read's kernel time, at 6 to 8e12 multiply-adds a second), so what
+is left is the number format (half operands: a third of the read, a setting since 98c54171b7, the owner's) and
+the read batch (2,048: the owner's for its memory). Generation: one position's order-keeping forms look used
+up (the experts of one position resisted two tries: the same bits, slower); a token's cost that grows with
+the context is the two attention products (3.0 of the 3.1 ms a token between the short prompt and 16,468),
+Lang 1's task #1037. 131,548 tokens needs a row at the current main and five minutes without Spotlight's
+indexer.
