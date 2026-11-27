@@ -73,7 +73,7 @@ The same request twice (step 3, seed 1) gave the same 27 reply token ids; the fi
 the second held 2,363 and read 1. "Seed N" is the request's `seed` as serve.xo uses it (its own generator, one
 number a token); it is not the engine's `XO_INK_SEED`.
 
-## Open: how much the seeds vary
+## How much the seeds vary
 
 Distinct replies among a step's ten, counted on what the rule checks (the text and the tool call):
 
@@ -85,9 +85,25 @@ Distinct replies among a step's ten, counted on what the rule checks (the text a
 By token ids (thinking included) Inkling's ten are 3, 6, 1, 7, 1, 10, 2, 10 distinct. So at most steps ten
 seeds are close to one sample of the checked reply, and "10 of 10" there is nearer "the likeliest reply passes"
 than ten independent trials. The seed does reach the draws (ten distinct replies at step 6 on both models).
-Whether one reply of ten at steps 3 and 5 is a sharp distribution (a bare tool call of 27 tokens) or a seed that
-does less than assumed is not settled here: the check is the temperature 0 reply of the same prefix against
-those ids (xo-ai's, from the files below).
+One reply of ten at steps 3 and 5 is a sharp distribution, not a seed that does too little: the engine's
+temperature 0 reply of each prefix (the step's prompt rendered by `metal inkmsgs`, 2,364 and 2,584 tokens, as the
+server counted them) is token for token the reply all ten seeds gave (27 ids, then the end of sampling token;
+runs tgreedy-3 and tgreedy-5, engine 70ee7c8b99).
+
+## Reading of step 7 (xo-ai)
+
+The task's order is explicit ("(6) fix the failing behaviour with one edit ..., (7) run the program"), and 13
+of 20 replies run the tests again after the fix instead. What the lines show about how each model got there:
+
+- Inkling's ten replies at step 7 carry no thinking at all (as at steps 3 and 5: a bare tool call of 27
+  tokens). Its seven misses were made without a word of reasoning; so were its three passes.
+- Qwen reasons at step 7 (a median of 176 reply tokens). Its four passes argue the order out ("the user gave an
+  explicit order with 8 steps. I'll follow it: run the program"); its six misses check the edit and go on to
+  the tests.
+
+So the miss is the habit of testing after a fix winning over a stated order, on both models, and for Inkling
+it is decided with no deliberation. Not tried: Inkling at a higher thinking effort on this step; a variant of
+the step whose order matches the habit. Either would be a separate labeled column, not a change to this set.
 
 ## Not shown
 
