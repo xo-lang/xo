@@ -141,6 +141,34 @@ Task #1016's own float32 run on an earlier engine had 8 of 10 at that step
 ([xo-multistep-2-2026-11-26.md](xo-multistep-2-2026-11-26.md)). The set saturates and its one open step swings
 between 5 and 10 of 10 across float32 runs, so it shows no loss from half precision and cannot rank the forms.
 
+## Remeasured on the engine of the end of the night (main 3d87b0281f; first looks, 04:42 to 05:10)
+
+By then main read a prompt 1,024 positions a batch and generated with fewer dispatches a token (`XO_INK_FUSE`
+911), all of it the same output bits as before, so the switches were measured again on a branch of that commit
+(xo-ai-h1 at 60369291ff). One run each, 100 tokens generated, not timing rows:
+
+| context, tokens | | float32 | `XO_INK_XH=31` | `XO_INK_KVH=2` |
+|---|---|---|---|---|
+| 27 (short) | read, ms | 170 | 140 | 175 |
+| | generation, tokens a second | 60.9 | 60.8 | 60.8 |
+| 16,468 | read, ms | 14,649 | 9,681 | 14,598 |
+| | generation | 50.7 | 50.5 | 51.8 |
+| 65,788 | read, ms | 84,005 | 62,407 | 83,493 |
+| | generation | 42.8 | 42.6 | 46.0 |
+
+Half operands take the read from 1,124 to 1,701 tokens a second at 16,468 tokens (mlx-lm 3,233: 1.9 times
+behind where float32 is 2.9) and from 783 to 1,054 at 65,788 (mlx-lm 2,288); half caches take generation at
+65,788 tokens from 42.8 to 46.0 (mlx-lm 40.8) and 2% at 16,468. The teacher-forced figures on the 20,256-token
+text came out as before to every digit (float32 9.6866; `XO_INK_XH=31` 9.7189, mean KL 2.05e-3, 245 of 256;
+`XO_INK_KVH=2` 9.7383, 1.78e-3, 246 of 256), as they should: main's changes kept the bits, so what half
+precision does to the answers is what the tables above say. The greedy text leaves float32's after 17 (XH 31)
+and 17 (KVH 2) of 100 tokens at 16,468, 19 and 30 at 65,788, and not at all on the short prompt.
+
+(A first pass of these rows had the half caches' generation slower than float32's: the branch switched off
+every fusion bit but two under `XO_INK_KVH` where only the fused key writer had to go. Fixed on the branch
+with a unit test; the rows above are the second pass. The 02:39 window's `XO_INK_KVH` rows were made when that
+mask lost only the one bit, and stand.)
+
 ## Not shown
 
 - Clean timing rows: every figure is a single guarded run outside a reserved window.
