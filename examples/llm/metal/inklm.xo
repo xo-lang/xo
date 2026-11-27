@@ -57,7 +57,7 @@ struct InkLm {
 fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? INK_POS
   var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp }, ink_bx_env(os))?
-  // (XO_INK_FUSE as `metal ink` reads it: 8079 by default, 0 the kernels one by one; tasks #1030 to #1033)
+  // (XO_INK_FUSE as `metal ink` reads it: 98191 by default, 0 the kernels one by one; tasks #1030 to #1035)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
   // (XO_INK_XH, a measurement only and off: a batch's products with half operands, ink.xo; decision #488)
   m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? 0

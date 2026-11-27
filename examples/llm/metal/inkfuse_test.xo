@@ -1,5 +1,6 @@
 // Inkling's kernels that save dispatches (task #1030, XO_INK_FUSE) against the chains they replace, on the GPU:
-// the same inputs through both, the outputs compared bit for bit where the sums' order is kept (bits 1, 2 and
+// the same inputs through both (made-up values with divisors that are no powers of two, so that sums round
+// and a sum made in another order shows in its bits), the outputs compared bit for bit where the sums' order is kept (bits 1, 2 and
 // 4) and to 1 part in 100,000 where it is not (ikctlos, bits 16 and 32).
 
 use c "xometal.h" link "libxometal.dylib" as mg
@@ -11,9 +12,14 @@ use c "xometal.h" link "libxometal.dylib" as mg
 // (largest difference as a share of the largest value, values that differ in any bit, values, the largest
 // value)
 fn inkt_gate_pair(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int) -> (Float, Int, Int, Float) {
+  inkt_gate_pair_w(h, nb, weights, c0, g, nq, false)
+}
+
+// inkt_gate_pair with, when `wide`, the side by side chain's values by ikctlogw (a SIMD group a value).
+fn inkt_gate_pair_w(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int, wide: Bool) -> (Float, Int, Int, Float) {
   let src = ink_src()
   var ks: List[Int] = []
-  for name in ["ikctlh2", "ikctlo", "ikrms", "ikctlh2g", "ikctlog", "ikrmsg"] {
+  for name in ["ikctlh2", "ikctlo", "ikrms", "ikctlh2g", "ikctlog", "ikrmsg", "ikctlogw"] {
     match mk_kernel(src, name) {
       Ok(k) => ks.push(k)
       Err(_e) => return (1.0, -1, 0, 0.0)
@@ -27,19 +33,19 @@ fn inkt_gate_pair(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int) -> (
   let os = 3 * h
   var x: List[Float] = []
   for i in 0..(xoff + nb * xs) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var msg: List[Float] = []
   for i in 0..(nb * ms) {
-    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+    msg.push(Float((i * 13) % 23 - 11) / 3.0)
   }
   var down: List[Float] = []
   for i in 0..(2 * (c0 + g) * h * rank) {
-    down.push(Float((i * 31) % 41 - 20) / 64.0)
+    down.push(Float((i * 31) % 41 - 20) / 61.0)
   }
   var gf: List[Float] = []
   for i in 0..((c0 + g) * rank * 2 * h) {
-    gf.push(Float((i * 7) % 37 - 18) / 512.0)
+    gf.push(Float((i * 7) % 37 - 18) / 509.0)
   }
   // the norms' weights, bf16: 1, 2, 0.5, -1, 1.5 in turn, each gate's from another start
   let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
@@ -80,7 +86,11 @@ fn inkt_gate_pair(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int) -> (
     let _b = kadd(ks[2], [ct, wbufs[y], out1], 256, nb, 256, [u(h), fbits(0.000001), u(wf), u(0), u(ooff + y * h), u(h), u(os)])
   }
   let _c = kadd(ks[3], [xb, mb, db, hid2], 256, nb * g * rank, 256, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), fbits(0.000001), u(xs), u(ms), u(g), u(nq)])
-  run_plain(ks[4], [xb, mb, hid2, gb, ct2], nb * g * h, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), u(0), u(xs), u(ms), u(h), u(g), u(nq)])
+  if wide {
+    run_plain(ks[6], [xb, mb, hid2, gb, ct2], nb * g * h * 32, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), u(0), u(xs), u(ms), u(h), u(g), u(nq), u(32)])
+  } else {
+    run_plain(ks[4], [xb, mb, hid2, gb, ct2], nb * g * h, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), u(0), u(xs), u(ms), u(h), u(g), u(nq)])
+  }
   let _d = kadd(ks[5], [ct2, wbufs[0], wbufs[1], wbufs[2], out2], 256, nb * g, 256, [u(h), fbits(0.000001), u(ooff), u(os), u(if weights { 7 } else { 0 }), u(g)])
   if mg.xg_commit() < 0 {
     return (1.0, -2, 0, 0.0)
@@ -130,9 +140,14 @@ test "a layer step's three gates side by side: three queries and each gate's own
 // stride with row n - 1 the norm's, nq queries, raw or normalised with each query's own weights. (largest
 // difference of the results as a share, the same for the states written, values that differ in a bit, values)
 fn inkt_rmsmix_pair(h: Int, nb: Int, n: Int, nq: Int, raw: Bool, weights: Bool) -> (Float, Float, Int, Int) {
+  inkt_rmsmix_pair_w(h, nb, n, nq, raw, weights, false)
+}
+
+// inkt_rmsmix_pair with, when `wide`, ikrmsmixqw (four threads a lane) as the second form.
+fn inkt_rmsmix_pair_w(h: Int, nb: Int, n: Int, nq: Int, raw: Bool, weights: Bool, wide: Bool) -> (Float, Float, Int, Int) {
   let src = ink_src()
   var ks: List[Int] = []
-  for name in ["ikrms", "ikmixq", "ikrmsmixq"] {
+  for name in ["ikrms", "ikmixq", "ikrmsmixq", "ikrmsmixqw"] {
     match mk_kernel(src, name) {
       Ok(k) => ks.push(k)
       Err(_e) => return (1.0, 1.0, -1, 0)
@@ -146,15 +161,15 @@ fn inkt_rmsmix_pair(h: Int, nb: Int, n: Int, nq: Int, raw: Bool, weights: Bool) 
   let os = 3 * h + 1
   var x: List[Float] = []
   for i in 0..(xoff + nb * xs) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var st: List[Float] = []
   for i in 0..(soff + nb * ss) {
-    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 32.0)
+    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 31.0)
   }
   var q: List[Float] = []
   for i in 0..(nq * h) {
-    q.push(Float((i * 5) % 13 - 6) / 16.0)
+    q.push(Float((i * 5) % 13 - 6) / 13.0)
   }
   let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
   var wbufs: List[Int] = []
@@ -186,7 +201,11 @@ fn inkt_rmsmix_pair(h: Int, nb: Int, n: Int, nq: Int, raw: Bool, weights: Bool) 
   for y in 0..nq {
     let _b = kadd(ks[1], [st1, qb, wbufs[y], out1], 256, nb, 256, [u(h), u(n), u(soff), u(y * h), u(ooff + y * h), fbits(0.000001), u(if weights { 1 } else { 0 }), u(rw), u(1), u(ss), u(os)])
   }
-  let _c = kadd(ks[2], [xb, st2, qb, wbufs[0], wbufs[1], wbufs[2], out2], 256, nb * nq, 256, [u(h), u(n), u(soff), u(0), u(ooff), fbits(0.000001), u(if weights { 7 } else { 0 }), u(rw), u(nq), u(ss), u(os), u(xoff), u(xs)])
+  if wide {
+    let _c = kadd(ks[3], [xb, st2, qb, wbufs[0], wbufs[1], wbufs[2], out2], 1024, nb * nq, 1024, [u(h), u(n), u(soff), u(0), u(ooff), fbits(0.000001), u(if weights { 7 } else { 0 }), u(rw), u(nq), u(ss), u(os), u(xoff), u(xs)])
+  } else {
+    let _c = kadd(ks[2], [xb, st2, qb, wbufs[0], wbufs[1], wbufs[2], out2], 256, nb * nq, 256, [u(h), u(n), u(soff), u(0), u(ooff), fbits(0.000001), u(if weights { 7 } else { 0 }), u(rw), u(nq), u(ss), u(os), u(xoff), u(xs)])
+  }
   if mg.xg_commit() < 0 {
     return (1.0, 1.0, -2, 0)
   }
@@ -248,7 +267,7 @@ fn inkt_qkvg_pair(heads: Int, kvh: Int, pos: Int) -> (Float, Int, Int, Int) {
   let ring = 8
   var proj: List[Float] = []
   for i in 0..pw {
-    proj.push(Float((i * 29) % 17 - 8) / 2.0 + Float(i % 5) / 16.0)
+    proj.push(Float((i * 29) % 17 - 8) / 2.0 + Float(i % 5) / 13.0)
   }
   var kv: List[Float] = []
   for i in 0..kvw {
@@ -346,7 +365,7 @@ test "ikqkvg is ikqkv with ikattqg1's copy in it: 8 heads on 2 key heads (4 a ke
 fn inkt_ctlo_pair(h: Int, nb: Int, c: Int, sp: Int) -> (Float, Int, Int) {
   let src = ink_src()
   var ks: List[Int] = []
-  for name in ["ikctlo", "ikctlog", "ikctlos"] {
+  for name in ["ikctlo", "ikctlog", "ikctlos", "ikctlogw"] {
     match mk_kernel(src, name) {
       Ok(k) => ks.push(k)
       Err(_e) => return (1.0, -1, 0)
@@ -358,19 +377,19 @@ fn inkt_ctlo_pair(h: Int, nb: Int, c: Int, sp: Int) -> (Float, Int, Int) {
   let ms = 4 * h
   var x: List[Float] = []
   for i in 0..(xoff + nb * xs) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var msg: List[Float] = []
   for i in 0..(nb * ms) {
-    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+    msg.push(Float((i * 13) % 23 - 11) / 3.0)
   }
   var hid: List[Float] = []
   for i in 0..(nb * rank) {
-    hid.push(Float((i * 17) % 29 - 14) / 8.0)
+    hid.push(Float((i * 17) % 29 - 14) / 7.0)
   }
   var gf: List[Float] = []
   for i in 0..(4 * rank * 2 * h) {
-    gf.push(Float((i * 7) % 37 - 18) / 512.0 + Float(i % 11) / 4096.0)
+    gf.push(Float((i * 7) % 37 - 18) / 509.0 + Float(i % 11) / 4099.0)
   }
   let xb = mg.xg_alloc(x.len() * 4)
   mg.xg_write_at(xb, 0, q35t_f32s(x))
@@ -384,7 +403,11 @@ fn inkt_ctlo_pair(h: Int, nb: Int, c: Int, sp: Int) -> (Float, Int, Int) {
   let out2 = mg.xg_alloc(nb * h * 4)
   mg.xg_begin()
   run_plain(ks[0], [xb, mb, hb, gb, out1], nb * h, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h)])
-  if sp > 0 {
+  if sp < 0 {
+    // (ikctlogw with 0 - sp lanes a value: 32, 16 or 8)
+    let lanes = 0 - sp
+    run_plain(ks[3], [xb, mb, hb, gb, out2], nb * h * lanes, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h), u(1), u(1), u(lanes)])
+  } else if sp > 0 {
     run_plain(ks[2], [xb, mb, hb, gb, out2], nb * h * sp, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h), u(1), u(1), u(0), u(sp)])
   } else {
     run_plain(ks[1], [xb, mb, hb, gb, out2], nb * h, [u(h), u(rank), u(c), u(xoff), u(c * h), u(0), u(xs), u(ms), u(h), u(1), u(1)])
@@ -448,15 +471,15 @@ fn inkt_convs_pair(c: Int, lag: Bool, res: Bool, grp: Int) -> (Int, Int, Float) 
   let ooff = 2
   var x: List[Float] = []
   for i in 0..(xoff + c + doff + (c / grp) * 4 + 8) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var st: List[Float] = []
   for i in 0..(3 * c) {
-    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 32.0)
+    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 31.0)
   }
   var rs: List[Float] = []
   for i in 0..c {
-    rs.push(Float((i * 7) % 13 - 6) / 4.0)
+    rs.push(Float((i * 7) % 13 - 6) / 3.0)
   }
   let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0, 0x3e80, 0xbf00]
   var wb = BytesBuilder.with_capacity(c * 8)
@@ -554,19 +577,19 @@ fn inkt_ctlom_pair(h: Int, nb: Int, c: Int) -> (Float, Int, Float) {
   let ms = 4 * h
   var x: List[Float] = []
   for i in 0..(xoff + nb * xs) {
-    x.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var msg: List[Float] = []
   for i in 0..(nb * ms) {
-    msg.push(Float((i * 13) % 23 - 11) / 4.0)
+    msg.push(Float((i * 13) % 23 - 11) / 3.0)
   }
   var hid: List[Float] = []
   for i in 0..(nb * rank) {
-    hid.push(Float((i * 17) % 29 - 14) / 8.0)
+    hid.push(Float((i * 17) % 29 - 14) / 7.0)
   }
   var gf: List[Float] = []
   for i in 0..(4 * rank * 2 * h) {
-    gf.push(Float((i * 7) % 37 - 18) / 512.0 + Float(i % 11) / 4096.0)
+    gf.push(Float((i * 7) % 37 - 18) / 509.0 + Float(i % 11) / 4099.0)
   }
   let xb = mg.xg_alloc(x.len() * 4)
   mg.xg_write_at(xb, 0, q35t_f32s(x))
@@ -637,7 +660,7 @@ fn inkt_softmax_pair(heads: Int, per: Int, pos: Int, slide: Int, window: Int, ex
   let sinkoff = 3
   var sc: List[Float] = []
   for i in 0..(rows * s2) {
-    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+    sc.push(Float((i * 37) % 257 - 128) / 13.0 + Float((i * 7) % 11) / 61.0)
   }
   var sink: List[Float] = []
   for i in 0..(sinkoff + heads) {
@@ -756,7 +779,7 @@ fn inkt_convs2_pair(c: Int, lag: Bool, grp: Int) -> (Int, Int, Float) {
   for b in 0..2 {
     var x: List[Float] = []
     for i in 0..n {
-      x.push(Float((i * 29 + b * 7) % 17 - 8) / 8.0 + Float((i + b) % 5) / 16.0)
+      x.push(Float((i * 29 + b * 7) % 17 - 8) / 7.0 + Float((i + b) % 5) / 13.0)
     }
     let xb = mg.xg_alloc(n * 4)
     mg.xg_write_at(xb, 0, q35t_f32s(x))
@@ -775,7 +798,7 @@ fn inkt_convs2_pair(c: Int, lag: Bool, grp: Int) -> (Int, Int, Float) {
   }
   var st: List[Float] = []
   for i in 0..(3 * c) {
-    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 32.0)
+    st.push(Float((i * 11) % 19 - 9) / 6.0 + Float(i % 3) / 31.0)
   }
   // sts and outs: [k by the pair, v by the pair, k by ikconvs2, v by ikconvs2]
   var sts: List[Int] = []
@@ -876,7 +899,7 @@ fn inkt_softmax_batch_pair(heads: Int, p0: Int, sn: Int, slide: Int, window: Int
   let rows = heads * 64
   var sc: List[Float] = []
   for i in 0..(rows * s2) {
-    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+    sc.push(Float((i * 37) % 257 - 128) / 13.0 + Float((i * 7) % 11) / 61.0)
   }
   var sink: List[Float] = []
   for i in 0..(64 * pw + sinkoff + heads) {
@@ -955,7 +978,7 @@ fn inkt_softmax_one_pair(heads: Int, per: Int, pos: Int, slide: Int, window: Int
   let sinkoff = 3
   var sc: List[Float] = []
   for i in 0..(rows * s2) {
-    sc.push(Float((i * 37) % 257 - 128) / 16.0 + Float((i * 7) % 11) / 64.0)
+    sc.push(Float((i * 37) % 257 - 128) / 13.0 + Float((i * 7) % 11) / 61.0)
   }
   var sink: List[Float] = []
   for i in 0..(sinkoff + heads) {
@@ -1022,11 +1045,11 @@ fn inkt_mmn16_pair(n: Int, kk: Int) -> (Int, Int, Float) {
   let rows = 64
   var a: List[Float] = []
   for i in 0..(n * kk) {
-    a.push(Float((i * 29) % 17 - 8) / 8.0 + Float(i % 5) / 16.0)
+    a.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
   }
   var w: List[Float] = []
   for i in 0..(kk * rows) {
-    w.push(Float((i * 31) % 41 - 20) / 64.0 + Float(i % 7) / 512.0)
+    w.push(Float((i * 31) % 41 - 20) / 61.0 + Float(i % 7) / 509.0)
   }
   let ab = mg.xg_alloc(a.len() * 4)
   mg.xg_write_at(ab, 0, q35t_f32s(a))
@@ -1070,4 +1093,111 @@ test "ikmmn16 (tiles of 16 rows) gives ikmmn's product in every bit: 64 position
   let (differ2, _n2, top2) = inkt_mmn16_pair(96, 256)
   expect(differ2) == 0
   expect(top2 > 0.001) == true
+}
+
+// The router's scores by ikrouter (a SIMD group a (position, expert)) and by ikrouterw with g SIMD groups: nb
+// positions of width k at an offset and stride, e experts. (scores that differ in a bit, scores, how many lie
+// strictly between 0.01 and 0.99)
+fn inkt_router_pair(k: Int, nb: Int, e: Int, g: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikrouter", "ikrouterw"] {
+    match mk_kernel(src, name) {
+      Ok(kn) => ks.push(kn)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let xoff = 3
+  let xs = k + 5
+  var w: List[Float] = []
+  for i in 0..(e * k) {
+    // (divisors that are no powers of two: the products and sums round, so the order of a sum shows in its bits)
+    w.push(Float((i * 31) % 41 - 20) / 4099.0 + Float(i % 7) / 16411.0)
+  }
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
+  }
+  let wb = mg.xg_alloc(w.len() * 4)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let o1 = mg.xg_alloc(nb * e * 4)
+  let o2 = mg.xg_alloc(nb * e * 4)
+  mg.xg_zero(o1)
+  mg.xg_zero(o2)
+  mg.xg_begin()
+  run(ks[0], [wb, xb, o1], nb * e, [u(k), u(xoff), u(e), u(xs)])
+  let _a = kadd(ks[1], [wb, xb, o2], 32 * g, nb * e, 32 * g, [u(k), u(xoff), u(e), u(xs), u(g)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let a = inkt_floats(o1, nb * e)
+  let b = inkt_floats(o2, nb * e)
+  var differ = 0
+  var mid = 0
+  for (i, v) in a.indexed() {
+    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+      differ += 1
+    }
+    if v > 0.01 && v < 0.99 {
+      mid += 1
+    }
+  }
+  for buf in [wb, xb, o1, o2] {
+    mg.xg_free(buf)
+  }
+  (differ, nb * e, mid)
+}
+
+test "ikrouterw is ikrouter in every bit with 8 SIMD groups a row (the engine's shape: 128 experts, width 2304, 3 positions), with 2 and with 32, and at a width that is no multiple of 32 (600)" {
+  let (d8, n, mid) = inkt_router_pair(2304, 3, 128, 8)
+  expect(d8) == 0
+  expect(n) == 384
+  // (scores away from 0 and 1, so a wrong sum would show)
+  expect(mid > 100) == true
+  let (d2, _n2, _m2) = inkt_router_pair(2304, 1, 128, 2)
+  expect(d2) == 0
+  let (d32, _n3, _m3) = inkt_router_pair(2304, 2, 16, 32)
+  expect(d32) == 0
+  let (d6, _n6, m6) = inkt_router_pair(600, 2, 40, 8)
+  expect(d6) == 0
+  expect(m6 > 10) == true
+}
+
+test "ikctlogw (a SIMD group a value) is ikctlo in every bit: the 64 products of each sum added in ikctlo's row order (gate 1, 2 positions of width 2304; gate 3, 3 positions of width 600)" {
+  let (off, differ, n) = inkt_ctlo_pair(2304, 2, 1, 0 - 32)
+  expect(n) == 4608
+  expect(differ) == 0
+  expect(off) == 0.0
+  // (600 * 32 threads are whole SIMD groups; with 16, 8 and 4 lanes a value a SIMD group holds 2, 4 and 8
+  // values; 8 is the engine's default)
+  let (_off2, differ2, _n2) = inkt_ctlo_pair(600, 3, 3, 0 - 32)
+  expect(differ2) == 0
+  let (_off3, differ3, _n3) = inkt_ctlo_pair(2304, 2, 1, 0 - 16)
+  expect(differ3) == 0
+  let (_off4, differ4, _n4) = inkt_ctlo_pair(2304, 1, 3, 0 - 8)
+  expect(differ4) == 0
+  let (_off5, differ5, _n5) = inkt_ctlo_pair(2304, 1, 0, 0 - 4)
+  expect(differ5) == 0
+}
+
+test "a layer step's three gates side by side with their values by ikctlogw are the three chains in every bit: three queries and each gate's own weights at width 2304" {
+  let (off, differ, _n, top) = inkt_gate_pair_w(2304, 1, true, 0, 3, 3, true)
+  expect(differ) == 0
+  expect(top > 0.001) == true
+  expect(off) == 0.0
+}
+
+test "ikrmsmixqw (four threads a lane) is ikrms then ikmixq in every bit: 8 states raw at width 2304; 5 states and three queries with their own weights at width 600 (lanes of unequal length); one state" {
+  let (off, soffd, differ, _cnt) = inkt_rmsmix_pair_w(2304, 1, 8, 1, true, false, true)
+  expect(differ) == 0
+  expect(off) == 0.0
+  expect(soffd) == 0.0
+  let (off2, soffd2, differ2, _cnt2) = inkt_rmsmix_pair_w(600, 3, 5, 3, false, true, true)
+  expect(differ2) == 0
+  expect(off2) == 0.0
+  expect(soffd2) == 0.0
+  let (_off3, _soffd3, differ3, _cnt3) = inkt_rmsmix_pair_w(256, 2, 1, 2, false, false, true)
+  expect(differ3) == 0
 }

@@ -1107,6 +1107,80 @@ kernel void ikattsn3(device float *sc [[buffer(0)]], device const float *sink [[
   }
 }
 
+// ikrouter with shorter runs a thread (tasks #1034 and #1035, XO_INK_FUSE bit 8192): a threadgroup of G SIMD
+// groups a (position, expert), G a power of two up to 32, where ikrouter is one SIMD group whose lanes each add
+// K / 32 products one after another (72 loads of w and of x in a row at K 2,304). SIMD group g makes the old
+// lanes g, g + G, ... one after another; for old lane L its lane l holds the terms L + 32 * (l + 32 * round),
+// which are the terms old lane L adds, in its order: lane 0 takes w and x of each through simd_shuffle_down
+// and adds their product as ikrouter's lane does. The 32 old lanes' sums go through threadgroup memory into
+// every group's lanes for the same simd_sum. A thread makes 32 / G * K / 1,024 loads of each. The same values.
+// p: K, xoff, E, xstride, G
+kernel void ikrouterw(device const float *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                      device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]],
+                      uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float ls[32];
+  uint K = p[0], G = p[4], bi = t.y / p[2], e = t.y % p[2];
+  const device float *xr = x + p[1] + bi * p[3];
+  const device float *wr = w + ulong(e) * K;
+  for (uint q = 0; q < 32u / G; q++) {
+    uint L = sg + G * q;
+    float a = 0;
+    for (uint r = 0; L + 1024u * r < K; r++) {
+      uint i = L + 32u * (li + 32u * r);
+      float wv = i < K ? wr[i] : 0.0f;
+      float xv = i < K ? xr[i] : 0.0f;
+      for (uint d = 0; d < 32u; d++) {
+        float w1 = simd_shuffle_down(wv, ushort(d));
+        float x1 = simd_shuffle_down(xv, ushort(d));
+        if (li == 0u && L + 32u * (d + 32u * r) < K) a += w1 * x1;
+      }
+    }
+    if (li == 0u) ls[L] = a;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = simd_sum(ls[li]);
+  if (sg == 0u && li == 0u) out[t.y] = 1.0f / (1.0f + exp(-tot));
+}
+
+// ikctlog with a SIMD group a value (task #1035, XO_INK_FUSE bit 16384): the thread of a value in ikctlo and
+// ikctlog adds R products for the gain and R for the forget one after another (192 loads in a row at R 64, 24
+// us a run). Here the 32 threads of SIMD group e are value e: lane l loads the hidden number and the two table
+// entries of rows l, l + 32, ..., and lane 0 takes them through simd_shuffle_down and adds the products row by
+// row, r = 0, 1, 2, ...: ikctlo's order exactly, so the same bits (bits 16 and 32 split the sums instead and
+// change them). With P lanes a value (p[11]: 32, 16 or 8; 0 is 32) a SIMD group holds 32 / P values and lane l
+// of a value loads rows l, l + P, ...: fewer threads, more loads each, the same order. R a multiple of P. The
+// grid is G * H * P threads a position.
+// p: H, R, c, xoff, moff, -, xstride, mstride, -, G, nq, P
+kernel void ikctlogw(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                     device const float *hid [[buffer(2)]], device const float *gf [[buffer(3)]],
+                     device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                     uint t [[thread_position_in_grid]], uint li [[thread_index_in_simdgroup]]) {
+  uint H = p[0], R = p[1], G = p[9], P = p[11] == 0u ? 32u : p[11];
+  uint e = t / P, l = li % P, v = e / H, i = e % H, bi = v / G, gy = v % G, c = p[2] + gy;
+  float gain = 0, forget = 0;
+  for (uint r0 = 0; r0 < R; r0 += P) {
+    uint r = r0 + l;
+    uint row = (c * R + r) * 2 * H;
+    float h1 = hid[v * R + r];
+    float g1 = gf[row + i];
+    float f1 = gf[row + H + i];
+    for (uint d = 0; d < P; d++) {
+      float hd = simd_shuffle_down(h1, ushort(d));
+      float gd = simd_shuffle_down(g1, ushort(d));
+      float fd = simd_shuffle_down(f1, ushort(d));
+      if (l == 0u) {
+        gain += hd * gd;
+        forget += hd * fd;
+      }
+    }
+  }
+  if (l == 0u) {
+    float val = x[p[3] + min(gy, p[10] - 1u) * H + bi * p[6] + i];
+    out[v * H + i] = val - tanh(forget) * val + tanh(gain) * msg[p[4] + gy * H + bi * p[7] + i];
+  }
+}
+
 // ikattvm for one position, the keys in ranges so the walk is many threadgroups: group y is (range c, kv head
 // g), its keys c * R .. (c + 1) * R (R a multiple of 64), its result part[c][g * 8 + i][d]. p: D, kv width, S2,
 // J0, ring, R, KT, KT64, kv heads
@@ -1415,6 +1489,12 @@ kernel void ikusers(device const uint *idx [[buffer(0)]], device uint *users [[b
 
 // ikx13f by expert: h[(b * picks + pick) * I + i] for every user of expert e. A SIMD group an (expert, i).
 // p: H, I, xoff, picks, xstride
+// (Tried and removed, task #1035: ikx13f and ikx2f with a thread a block of 16 codes, each lane's sum added
+// block by block from threadgroup memory. On the model it was 5.7 ms a token SLOWER, 60.6 to 45.1 tokens a
+// second: 3 million threads a step, a barrier each. And not the same bits, a stream 2.9e-7 of its norm apart
+// at step 13, though a unit test on made-up rows passed: a block's value went through memory before it was
+// added, where ikfpdot adds it in a register, and Metal's default math may fuse that add with the block's last
+// product. A sum is only the same when the adds are written as the old kernel writes them.)
 kernel void ikx13fg(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
                     device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
                     device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
@@ -2024,6 +2104,102 @@ kernel void ikrmsmixq(device const float *x [[buffer(0)]], device float *st [[bu
   const device ushort *wy = y == 0u ? w : (y == 1u ? w1 : w2);
   bool weighted = ((p[6] >> y) & 1u) != 0u;
   for (uint d = tid; d < H; d += IKW) o[d] = o[d] * r * (weighted ? ikbf(wy[d]) : 1.0f);
+}
+
+// ikrmsmixq with four threads a lane (task #1035, XO_INK_FUSE bit 65536): a threadgroup of 1,024 threads a
+// (position, query), SIMD group 4 * g + j being part j of ikrmsmixq's SIMD group g, with the same lanes. A lane
+// of ikrmsmixq makes, one after another, its H / 256 products of each of the n states and then its H / 256
+// values of the weighted sum, each a sum over the states (about 150 loads in a row at 8 states). Here part j
+// of a lane makes the scores' sums of the states j, j + 4 (each sum whole, in its order, then the same
+// simd_sum, the lanes being ikrmsmixq's) and the lane's values j, j + 4, ... of the weighted sum (each a whole
+// sum over the states); the values go to threadgroup memory, where part 0 adds the lane's squares in the old
+// order for the norm. The same values in every bit. p and the buffers as ikrmsmixq's.
+kernel void ikrmsmixqw(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
+                       device const float *q [[buffer(2)]], device const ushort *w [[buffer(3)]],
+                       device const ushort *w1 [[buffer(4)]], device const ushort *w2 [[buffer(5)]],
+                       device float *out [[buffer(6)]], constant uint *p [[buffer(30)]],
+                       uint2 t [[thread_position_in_grid]],
+                       uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pn[IKG];
+  threadgroup float part[8 * IKG];
+  threadgroup float part2[IKG];
+  threadgroup float vv[IKW * IKGV];
+  uint H = p[0], n = p[1], bi = t.y / p[8], y = t.y % p[8];
+  uint og = sg / 4u, j = sg % 4u, L = og * 32u + li;
+  const device float *xr = x + p[11] + bi * p[12];
+  device float *s0 = st + p[2] + bi * p[9];
+  float ss0 = 0;
+  if (j == 0u) {
+    for (uint i = L; i < H; i += IKW) ss0 += xr[i] * xr[i];
+  }
+  ss0 = simd_sum(ss0);
+  if (j == 0u && li == 0u) pn[og] = ss0;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot0 = 0;
+  for (uint g = 0; g < IKG; g++) tot0 += pn[g];
+  float r0 = rsqrt(tot0 / float(H) + as_type<float>(p[5]));
+  float nv[IKGV];
+  uint k = 0;
+  for (uint i = L; i < H; i += IKW) {
+    float v = xr[i] * r0 * 1.0f;
+    nv[k++] = v;
+    if (y == 0u && j == 0u) s0[(n - 1u) * H + i] = v;
+  }
+  const device float *qq = q + p[3] + y * H;
+  device float *o = out + p[4] + bi * p[10] + y * H;
+  for (uint i = j; i < n; i += 4u) {
+    float a = 0;
+    k = 0;
+    for (uint d = L; d < H; d += IKW) {
+      float sv = i == n - 1u ? nv[k] : s0[i * H + d];
+      k++;
+      a += sv * qq[d];
+    }
+    a = simd_sum(a);
+    if (li == 0u) part[i * IKG + og] = a;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float sc[8];
+  float top = -1e30f;
+  for (uint i = 0; i < n; i++) {
+    float a = 0;
+    for (uint g = 0; g < IKG; g++) a += part[i * IKG + g];
+    sc[i] = a * rsqrt(float(H));
+    top = max(top, sc[i]);
+  }
+  float sum = 0;
+  for (uint i = 0; i < n; i++) { sc[i] = exp(sc[i] - top); sum += sc[i]; }
+  for (uint kk = j; L + IKW * kk < H; kk += 4u) {
+    uint d = L + IKW * kk;
+    float v = 0;
+    for (uint i = 0; i < n; i++) v += sc[i] * (i == n - 1u ? nv[kk] : s0[i * H + d]);
+    v /= sum;
+    o[d] = v;
+    vv[L * IKGV + kk] = v;
+  }
+  if (p[7] != 0) return;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float ss = 0;
+  if (j == 0u) {
+    k = 0;
+    for (uint d = L; d < H; d += IKW) {
+      float v = vv[L * IKGV + k];
+      k++;
+      ss += v * v;
+    }
+  }
+  ss = simd_sum(ss);
+  if (j == 0u && li == 0u) part2[og] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0;
+  for (uint g = 0; g < IKG; g++) tot += part2[g];
+  float r = rsqrt(tot / float(H) + as_type<float>(p[5]));
+  const device ushort *wy = y == 0u ? w : (y == 1u ? w1 : w2);
+  bool weighted = ((p[6] >> y) & 1u) != 0u;
+  for (uint kk = j; L + IKW * kk < H; kk += 4u) {
+    uint d = L + IKW * kk;
+    o[d] = vv[L * IKGV + kk] * r * (weighted ? ikbf(wy[d]) : 1.0f);
+  }
 }
 
 // A layer step's three message gates side by side (task #1030): ikctlh2, ikctlo and ikrms as they are, a
