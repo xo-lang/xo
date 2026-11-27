@@ -391,3 +391,11 @@ test "a scenario that is not a list of steps is refused" {
   expect(scenario_backend("[]", []) is Err(_)) == true
   expect(scenario_backend("not json", []) is Err(_)) == true
 }
+
+test "a request's xo_effort sets Inkling's thinking effort line; without it the default stands" {
+  let b = fake_backend("ink", [])
+  let body = "{\"model\":\"m\",\"max_tokens\":10,XO\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  expect(ask_prompt(b, ask_of(body.replace("XO", ""))).contains("Thinking effort level: 0.9<|end_message|>")) == true
+  expect(ask_prompt(b, ask_of(body.replace("XO", "\"xo_effort\":\"max\","))).contains("Thinking effort level: 0.99<|end_message|>")) == true
+  expect(ask_prompt(b, ask_of(body.replace("XO", "\"xo_effort\":\"none\","))).contains("Thinking effort level: 0<|end_message|>")) == true
+}

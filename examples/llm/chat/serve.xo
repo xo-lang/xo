@@ -1148,6 +1148,10 @@ struct Ask {
   // token ids and the prompt's token count, for a harness that records
   // branches (bench/xo-multistep)
   want_ids: Bool = false
+  // "xo_effort" (not Anthropic's): the thinking effort for a format that
+  // has one (Inkling's: a name of its template's table or a number, see
+  // ink_effort); "" for the format's default
+  effort: Str = ""
 }
 
 // Whether a block (or a tool) carries a cache_control mark.
@@ -1320,7 +1324,7 @@ fn parse_ask(body: Bytes, cap: Int) -> Ask ! Str {
   Ok(Ask{model: str_field(v, "model"), msgs: msgs, tools: tools, max_tokens: if max_tokens > cap { cap } else { max_tokens }, stream: stream, pick: pick_of(v), marks: marks, stops: stops, want_ids: match v.get("xo_ids") {
     Some(json.Value.Bool(b)) => b
     _ => false
-  }})
+  }, effort: str_field(v, "xo_effort")})
 }
 
 fn anthropic_error(status: Int, msg: Str) -> http.Response {

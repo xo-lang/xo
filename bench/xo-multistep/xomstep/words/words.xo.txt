@@ -1,0 +1,38 @@
+// words: counts of words, kept in the order the words first came.
+
+struct Entry {
+  word: Str
+  count: Int
+}
+
+// The count of word in counts; 0 when it is not there.
+fn count_of(counts: Map[Str, Int], word: Str) -> Int {
+  counts.get(word)
+}
+
+// Adds word to entries: one more for an entry that has it, a new entry
+// with count 1 at the end otherwise.
+fn add(entries: List[Entry], word: Str) {
+  var es = entries
+  for i in 0..es.len() {
+    if es[i].word == word {
+      es[i] = Entry{word: word, count: es[i].count + 1}
+      return
+    }
+  }
+  es.push(Entry{word: word, count: 1})
+}
+
+// The words whose count is at least min, in order.
+fn frequent(entries: List[Entry], min: Int) -> List[Str] {
+  var limit = 1
+  let keep = fn(e: Entry) -> Bool { e.count >= limit }
+  limit = min
+  var out: List[Str] = []
+  for e in entries {
+    if keep(e) {
+      out.push(e.word)
+    }
+  }
+  out
+}

@@ -3,6 +3,7 @@
 //
 //   xomrun KIND URL MODEL OUT.jsonl [steps=1-8] [seeds=1-10]
 //          [temperature=1.0] [top_p=1.0] [top_k=0] [max_tokens=2048]
+//          [effort=NAME]
 //          [label.NAME=VALUE ...]
 //
 // KIND is `messages` (Anthropic's POST /v1/messages: chat's serve.xo,
@@ -17,6 +18,11 @@
 // engine's commit and settings: the same on every line of a run). The
 // table of the run is printed at the end.
 //
+// effort=NAME asks a `messages` server for a thinking effort (chat's
+// serve.xo: Inkling's none, minimal, low, medium, high, max); steps go
+// up to the task's last (XOMSTEP_TASK picks the task for xomstep: ten
+// steps for words).
+//
 // The environment names the sandbox side: XOMSTEP (the built xomstep),
 // XOMSTEP_XO (the xo it runs, an absolute path) and XOMRUN_BOX (the
 // sandbox directory, kept from branch to branch so only its first build
@@ -30,7 +36,7 @@ fn fail(os: Os, msg: Str) -> Never {
 }
 
 fn usage(os: Os) -> Never {
-  os.stdio.eprintln("usage: xomrun messages|chat URL MODEL OUT.jsonl [steps=1-8] [seeds=1-10] [temperature=1.0] [top_p=1.0] [top_k=0] [max_tokens=2048] [label.NAME=VALUE ...]")
+  os.stdio.eprintln("usage: xomrun messages|chat URL MODEL OUT.jsonl [steps=1-8] [seeds=1-10] [temperature=1.0] [top_p=1.0] [top_k=0] [max_tokens=2048] [effort=NAME] [label.NAME=VALUE ...]")
   os.proc.exit(2)
 }
 
@@ -63,6 +69,8 @@ fn main(os: Os) {
       base.top_k = Int.parse(v) ?? usage(os)
     } else if k == "max_tokens" {
       base.max_tokens = Int.parse(v) ?? usage(os)
+    } else if k == "effort" {
+      base.effort = v
     } else if k.starts_with("label.") && k.len() > 6 {
       labels.push((k[6..k.len()], v))
     } else {
@@ -102,7 +110,7 @@ fn main(os: Os) {
     }
     Ok((pass, field(v, "why")))
   }, fn() -> Float { Float(os.clock.now().unix_millis()) / 1000.0 }, fn(b: Branch) {
-    let s = Sampling{seed: b.seed, temperature: base.temperature, top_p: base.top_p, top_k: base.top_k, max_tokens: base.max_tokens}
+    let s = Sampling{seed: b.seed, temperature: base.temperature, top_p: base.top_p, top_k: base.top_k, max_tokens: base.max_tokens, effort: base.effort}
     match f.write((line(b, s, labels) + "\n").bytes()) {
       Ok(_) => {}
       Err(e) => fail(os, "${out}: ${e} (the branch of step ${b.step}, seed ${b.seed} is not recorded: stopping)")

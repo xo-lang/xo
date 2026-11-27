@@ -15,6 +15,10 @@ struct Sampling {
   // 0: not sent
   top_k: Int
   max_tokens: Int
+  // the thinking effort asked of a server that takes one (chat's
+  // serve.xo with "xo_effort": Inkling's template names none, minimal,
+  // low, medium, high and max); "" for the model's default
+  effort: Str = ""
 }
 
 fn jstr(s: Str) -> json.Value {
@@ -122,6 +126,9 @@ fn to_messages(prompt: json.Value, model: Str, s: Sampling) -> Str {
   ]
   if s.top_k > 0 {
     body.push(("top_k", json.Value.Int(n: s.top_k)))
+  }
+  if s.effort != "" {
+    body.push(("xo_effort", jstr(s.effort)))
   }
   jobj(body).encode()
 }

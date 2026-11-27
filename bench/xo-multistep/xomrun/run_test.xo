@@ -101,6 +101,7 @@ test "a run: every step and seed is one branch; passes, failures, cuts and the u
   // a line: the branch, the settings, the labels
   let l = pv(line(all[0], Sampling{seed: 1, temperature: 1.0, top_p: 0.95, top_k: 20, max_tokens: 2048}, [("engine", "abc123"), ("XO_INK_GROUP", "8")]))
   expect("${int_of(l, "step")} ${int_of(l, "seed")} ${(l.get("pass") ?? json.Value.Null).encode()} ${(l.get("cut") ?? json.Value.Null).encode()} ${field(l, "stop")} ${int_of(l, "prompt_tokens")} ${int_of(l, "read_tokens")} ${int_of(l, "held_tokens")} ${int_of(l, "reply_tokens")}") == "3 1 true false tool_use 53 3 50 9"
+  expect("${int_of(l, "thinking_chars")} ${field(l, "effort")}") == "0 "
   expect("${(l.get("reply_ids") ?? json.Value.Null).encode()} ${(l.get("reply") ?? json.Value.Null).encode()} ${field(l, "engine")} ${field(l, "XO_INK_GROUP")} ${int_of(l, "top_k")}") == "[1,2] {\"text\":\"\",\"tool\":\"run\",\"args\":{}} abc123 8 20"
 }
 
@@ -120,4 +121,14 @@ test "steps and seeds: a range, a list, one" {
   expect(numbers("8-1")) == []
   expect(numbers("all")) == []
   expect(numbers("")) == []
+}
+
+test "an effort goes into a messages request and onto the line; none sends nothing" {
+  var s = card()
+  expect(to_messages(pv(PROMPT), "m", s).contains("xo_effort")) == false
+  s.effort = "max"
+  expect(field(pv(to_messages(pv(PROMPT), "m", s)), "xo_effort")) == "max"
+  let b = Branch{step: 7, seed: 2, pass: true, why: "", err: "", seconds: 1.0, ans: Answer{reply: "{}", thinking: "run it now", calls: 1, stop: "tool_use", read: 1, held: 2, out: 3}}
+  let l = pv(line(b, s, []))
+  expect("${field(l, "effort")} ${int_of(l, "thinking_chars")}") == "max 10"
 }

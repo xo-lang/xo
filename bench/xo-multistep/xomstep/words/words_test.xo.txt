@@ -1,0 +1,19 @@
+test "count_of" {
+  expect(count_of({"a": 2}, "a")) == 2
+  expect(count_of({"a": 2}, "b")) == 0
+}
+
+test "add appends a new word and counts a known one" {
+  var es: List[Entry] = []
+  add(es, "tea")
+  add(es, "milk")
+  add(es, "tea")
+  expect(es.len()) == 2
+  expect(es[0].count) == 2
+}
+
+test "frequent keeps the words at or over the minimum" {
+  let es = [Entry{word: "tea", count: 3}, Entry{word: "milk", count: 1}, Entry{word: "rice", count: 2}]
+  expect(frequent(es, 2)) == ["tea", "rice"]
+  expect(frequent(es, 1)) == ["tea", "milk", "rice"]
+}

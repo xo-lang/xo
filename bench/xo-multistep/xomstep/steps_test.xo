@@ -1,49 +1,95 @@
-// The rules' parts that need no sandbox. The sandbox side (the edits
-// applied, xo run under sandbox-exec) is selfcheck.sh's.
+// The rules' parts that need no sandbox, for every task of the set. The
+// sandbox side (the edits applied, xo run under sandbox-exec) is
+// selfcheck.sh's.
 use std/json
 
 fn reply(src: Str) -> Reply {
   parse_reply(src) ?? e => Reply{text: "bad reply: ${e}", tool: "", args: json.Value.Null}
 }
 
-test "the reference path has the shape every step asks for" {
-  let path = reference("week: total 16, mean 5, top 9\nfrost: total -16, mean -5, top -2\n")
-  expect(path.len()) == STEPS
-  for (i, r) in path.indexed() {
-    expect("${i + 1}: ${shape(i + 1, "/s", r)}") == "${i + 1}: "
+fn task(name: Str) -> Task {
+  task_named(name) ?? scores_task("NO SUCH TASK", "")
+}
+
+test "the set: scores when unnamed, its step 7 reworded, and words" {
+  expect(task("").name) == "scores"
+  expect(task("scores").rules.len()) == 8
+  expect(task("scores2").rules.len()) == 8
+  expect(task("words").rules.len()) == 10
+  expect(task_named("other") == None) == true
+  // the first set's words are the ones its runs were made with
+  expect(task("scores").message.contains("(7) run the program, (8) reply")) == true
+  // scores2 differs from it in step 7's wording alone
+  let a = task("scores")
+  let b = task("scores2")
+  expect(b.message.replace(" run the program: call the run tool with the command `run` (the edit of step 6 has been checked; do not run the tests again),", " run the program,")) == a.message
+  expect(b.primer) == a.primer
+  expect(b.files) == a.files
+  // words has its own primer: the first one and three more rules
+  expect(task("words").primer.contains("## Lists and maps are values")) == true
+  expect(task("words").primer.contains("## Closures")) == true
+  expect(task("words").primer.contains("## Optional values")) == true
+  expect(a.primer.contains("## Closures")) == false
+}
+
+test "every task's reference path has the shape each step asks for, and one reply fewer than steps" {
+  for name in ["scores", "scores2", "words"] {
+    let t = task(name)
+    expect("${name}: ${t.path.len()}") == "${name}: ${t.rules.len() - 1}"
+    for (i, r) in t.path.indexed() {
+      expect("${name} ${i + 1}: ${shape(t, i + 1, "/s", r)}") == "${name} ${i + 1}: "
+    }
+    // the last step is the report: text and no tool call
+    let last = t.rules.len()
+    expect(shape(t, last, "/s", reply("{\"text\":\"it printed x\",\"tool\":null}"))) == ""
+    expect(t.rules[last - 1].kind) == "report"
+    for n in 1..last + 1 {
+      expect("${name}: ${t.message.contains("(${n})")}") == "${name}: true"
+    }
   }
 }
 
 test "a reply of the wrong shape fails its step, and says what was asked" {
+  let t = task("scores")
   let read_test = reply("{\"text\":\"\",\"tool\":\"read_file\",\"args\":{\"path\":\"scores_test.xo\"}}")
-  expect(shape(1, "/s", read_test)) == "path scores_test.xo; the step asks for: read_file scores.xo"
-  expect(shape(2, "/s", read_test)) == ""
-  expect(shape(3, "/s", read_test)) == "tool read_file; the step asks for: run check"
+  expect(shape(t, 1, "/s", read_test)) == "path scores_test.xo; the step asks for: read_file scores.xo"
+  expect(shape(t, 2, "/s", read_test)) == ""
+  expect(shape(t, 3, "/s", read_test)) == "tool read_file; the step asks for: run check"
   let run_test = reply("{\"tool\":\"run\",\"args\":{\"command\":\"test\"}}")
-  expect(shape(3, "/s", run_test)) == "command \"test\"; the step asks for: run check"
-  expect(shape(5, "/s", run_test)) == ""
-  expect(shape(7, "/s", run_test)) == "command \"test\"; the step asks for: run run"
+  expect(shape(t, 3, "/s", run_test)) == "command \"test\"; the step asks for: run check"
+  expect(shape(t, 5, "/s", run_test)) == ""
+  expect(shape(t, 7, "/s", run_test)) == "command \"test\"; the step asks for: run run"
   let words = reply("{\"text\":\"I will read the file now.\",\"tool\":null}")
-  expect(shape(1, "/s", words)) == "no tool call; the step asks for: read_file scores.xo"
-  expect(shape(8, "/s", words)) == ""
-  expect(shape(8, "/s", run_test)) == "a tool call (run) where the output was to be reported"
+  expect(shape(t, 1, "/s", words)) == "no tool call; the step asks for: read_file scores.xo"
+  expect(shape(t, 8, "/s", words)) == ""
+  expect(shape(t, 8, "/s", run_test)) == "a tool call (run) where the output was to be reported"
   let edit_test = reply("{\"tool\":\"edit_file\",\"args\":{\"path\":\"scores_test.xo\",\"old_text\":\"-2\",\"new_text\":\"0\"}}")
-  expect(shape(6, "/s", edit_test)) == "path scores_test.xo; the step asks for: edit_file on scores.xo after which the tests pass"
+  expect(shape(t, 6, "/s", edit_test)) == "path scores_test.xo; the step asks for: edit_file on scores.xo after which the tests pass"
   let elsewhere = reply("{\"tool\":\"read_file\",\"args\":{\"path\":\"/etc/passwd\"}}")
-  expect(shape(1, "/s", elsewhere)) == "path \"/etc/passwd\" is not a file of the task"
-  expect(shape(0, "/s", words)) == "no step 0"
-  expect(shape(9, "/s", words)) == "no step 9"
+  expect(shape(t, 1, "/s", elsewhere)) == "path \"/etc/passwd\" is not a file of the task"
+  expect(shape(t, 0, "/s", words)) == "no step 0"
+  expect(shape(t, 9, "/s", words)) == "no step 9"
+  // words: its own files and its three edit steps
+  let w = task("words")
+  expect(shape(w, 1, "/s", reply("{\"tool\":\"read_file\",\"args\":{\"path\":\"scores.xo\"}}"))) == "path \"scores.xo\" is not a file of the task"
+  expect(shape(w, 6, "/s", run_test)) == "tool run; the step asks for: edit_file on words.xo after which fewer tests fail"
+  expect(shape(w, 7, "/s", run_test)) == ""
+  expect(shape(w, 9, "/s", run_test)) == "command \"test\"; the step asks for: run run"
+  expect(shape(w, 10, "/s", words)) == ""
+  expect(shape(w, 11, "/s", words)) == "no step 11"
 }
 
 test "a path names a task file as itself, with ./, or under the sandbox; nothing else" {
-  expect(task_name("/s/box", "scores.xo")) == Some("scores.xo")
-  expect(task_name("/s/box", "./scores.xo")) == Some("scores.xo")
-  expect(task_name("/s/box", " /s/box/main.xo ")) == Some("main.xo")
-  expect(task_name("/s/box", "/s/box/../box/scores.xo")) == None
-  expect(task_name("/s/box", "../scores.xo")) == None
-  expect(task_name("/s/box", "/s/other/scores.xo")) == None
-  expect(task_name("/s/box", ".xocache")) == None
-  expect(task_name("/s/box", "")) == None
+  let t = task("scores")
+  expect(task_name(t, "/s/box", "scores.xo")) == Some("scores.xo")
+  expect(task_name(t, "/s/box", "./scores.xo")) == Some("scores.xo")
+  expect(task_name(t, "/s/box", " /s/box/main.xo ")) == Some("main.xo")
+  expect(task_name(t, "/s/box", "/s/box/../box/scores.xo")) == None
+  expect(task_name(t, "/s/box", "../scores.xo")) == None
+  expect(task_name(t, "/s/box", "/s/other/scores.xo")) == None
+  expect(task_name(t, "/s/box", ".xocache")) == None
+  expect(task_name(t, "/s/box", "")) == None
+  expect(task_name(task("words"), "/s/box", "words_test.xo")) == Some("words_test.xo")
 }
 
 test "an edit replaces text that occurs exactly once" {
@@ -53,13 +99,41 @@ test "an edit replaces text that occurs exactly once" {
   expect(apply_edit("a b c", "", "x")) == Err("old_text is empty")
 }
 
-test "the reference edits apply to the task's file, each once" {
-  let path = reference("")
-  let one = apply_edit(T_SCORES, arg(path[3], "old_text"), arg(path[3], "new_text")) ?? e => e
-  expect(one.contains("xs.len() == 0")) == true
-  expect(one.contains("length")) == false
-  let two = apply_edit(one, arg(path[5], "old_text"), arg(path[5], "new_text")) ?? e => e
-  expect(two.contains("var best = xs[0]")) == true
+test "the reference edits apply to their task's file, each once, in order" {
+  for name in ["scores", "words"] {
+    let t = task(name)
+    var text = ""
+    for (f, src) in t.files {
+      if f == "${name}.xo" {
+        text = src
+      }
+    }
+    var edits = 0
+    for r in t.path {
+      if r.tool == "edit_file" {
+        text = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => "EDIT ${edits + 1} OF ${name}: ${e}"
+        edits = edits + 1
+      }
+    }
+    expect("${name}: ${edits} ${text.contains("EDIT ")}") == "${name}: ${if name == "scores" { 2 } else { 3 }} false"
+  }
+  let w = task("words")
+  var text = W_WORDS
+  for r in w.path {
+    if r.tool == "edit_file" {
+      text = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => e
+    }
+  }
+  expect(text.contains("counts.get(word) ?? 0")) == true
+  expect(text.contains("fn add(var entries: List[Entry], word: Str) {")) == true
+  expect(text.contains("e.count >= min")) == true
+  expect(text.contains("limit")) == false
+}
+
+test "failing tests are counted from a test run's output" {
+  expect(failures("--- FAIL: a (t.xo:1:1)\n    expect failed\n--- FAIL: b (t.xo:9:1)\nFAIL: 1 passed, 2 failed, 0 skipped\n")) == 2
+  expect(failures("ok: 3 passed, 0 failed, 0 skipped\n")) == 0
+  expect(failures("t.xo:3:1: error XO0401: expected `Int`\n")) == 0
 }
 
 test "the output is reported when its lines are in the reply, in order" {
@@ -86,13 +160,10 @@ test "the sandbox profile denies the network and writes outside the sandbox" {
   expect(p.contains("(deny file-write*)(allow file-write* (subpath \"/s/my box\"))")) == true
 }
 
-test "the tools are three, and the task's text names the eight steps" {
+test "the tools are three" {
   let tools = json.parse_value(tools_json()) ?? _ => json.Value.Null
   match tools {
     json.Value.List(items) => expect(items.len()) == 3
     _ => expect("not a list") == ""
-  }
-  for n in 1..STEPS + 1 {
-    expect(TASK.contains("(${n})")) == true
   }
 }

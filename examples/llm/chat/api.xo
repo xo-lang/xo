@@ -259,6 +259,12 @@ fn format_live(format: Str) -> Bool {
 // The prompt of a conversation in a format. Tools reach only a format
 // that has them; plain ChatML is text only.
 fn format_prompt(format: Str, msgs: List[json.Value], tools: List[json.Value]) -> Str {
+  format_prompt_effort(format, msgs, tools, "")
+}
+
+// format_prompt with a thinking effort, for a format that has one (""
+// for its default).
+fn format_prompt_effort(format: Str, msgs: List[json.Value], tools: List[json.Value], effort: Str) -> Str {
   if format == "gemma" {
     return gemma_prompt(msgs, tools, false)
   }
@@ -269,7 +275,7 @@ fn format_prompt(format: Str, msgs: List[json.Value], tools: List[json.Value]) -
     return qwen_prompt(msgs, tools, format == "qwen3-think")
   }
   if format == "ink" {
-    return ink_prompt(msgs, tools, "")
+    return ink_prompt(msgs, tools, effort)
   }
   var flat: List[Msg] = []
   for it in msgs {
@@ -470,7 +476,7 @@ fn (var s: BlockStream) finish(v: InkReply) -> List[Str] {
 // ---- the endpoint ----
 
 fn ask_prompt(b: Backend, ask: Ask) -> Str {
-  format_prompt(b.format(), ask.msgs, ask.tools)
+  format_prompt_effort(b.format(), ask.msgs, ask.tools, ask.effort)
 }
 
 // A request's prompt by part, in the backend's count (tokens): its tools'

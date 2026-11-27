@@ -13,7 +13,11 @@
 //                             {"pass": bool, "why": ..., "result": ...}
 //                             (result: what the tool gave the model)
 //   xomstep reference STEP    prints the reference path's reply at STEP
-//                             (1..7; the eighth is the program's output)
+//                             (not the last: that is the program's output)
+//
+// XOMSTEP_TASK picks the task: scores (the first set, when unset),
+// scores2 (the same with step 7 reworded) or words (a second module,
+// ten steps).
 //
 // XOMSTEP_XO names the xo that checks, tests and runs the module (bin/xo
 // of a clean worktree at origin/main). Exit status: 0 when the command
@@ -30,9 +34,11 @@ fn main(os: Os) {
   let args = os.env.args()
   let cmd = args.get(0) ?? ""
   let step = Int.parse(args.get(1) ?? "") ?? 0
+  let tname = os.env.get("XOMSTEP_TASK") ?? ""
+  let t = task_named(tname) ?? fail(os, "XOMSTEP_TASK names no task: ${tname} (scores, scores2 or words)")
   let want_dir = cmd is "fresh" | "prompt" | "check"
-  if !(cmd is "fresh" | "prompt" | "check" | "reference") || step < 1 || step > STEPS || (want_dir && args.len() != 3) || (!want_dir && args.len() != 2) {
-    os.stdio.eprintln("usage: xomstep fresh STEP DIR | prompt STEP DIR | check STEP DIR < reply.json | reference STEP   (STEP 1..${STEPS}; XOMSTEP_XO=path of xo)")
+  if !(cmd is "fresh" | "prompt" | "check" | "reference") || step < 1 || step > t.rules.len() || (want_dir && args.len() != 3) || (!want_dir && args.len() != 2) {
+    os.stdio.eprintln("usage: xomstep fresh STEP DIR | prompt STEP DIR | check STEP DIR < reply.json | reference STEP   (STEP 1..${t.rules.len()} for the task ${t.name}; XOMSTEP_XO=path of xo; XOMSTEP_TASK=scores|scores2|words, scores unless set)")
     os.proc.exit(2)
   }
   let xo = os.env.get("XOMSTEP_XO") ?? ""
@@ -40,17 +46,17 @@ fn main(os: Os) {
     fail(os, "XOMSTEP_XO must be the absolute path of the xo to run")
   }
   if cmd == "reference" {
-    let r = reference("")[step - 1]
-    if step == 8 {
-      fail(os, "the reference reply at step 8 is the program's output: run `xomstep prompt 8 DIR`, then `xo run` there")
+    if step > t.path.len() {
+      fail(os, "the reference reply at step ${step} is the program's output: run `xomstep prompt ${step} DIR`, then `xo run` there")
     }
+    let r = t.path[step - 1]
     os.stdio.println("{\"text\":${json.encode_str(r.text)},\"tool\":${json.encode_str(r.tool)},\"args\":${r.args.encode()}}")
     return
   }
   let raw = args[2]
   let cwd = os.fs.cwd_path() ?? e => fail(os, "${e}")
   let dir = if raw.starts_with("/") { raw } else { "${cwd}/${raw}" }
-  let b = Box{fs: os.fs, proc: os.proc, xo: xo, dir: dir}
+  let b = Box{fs: os.fs, proc: os.proc, task: t, xo: xo, dir: dir}
   if cmd == "fresh" {
     b.fresh(step) ?? e => fail(os, e)
     return

@@ -10,19 +10,144 @@ const T_SCORES: Str = embed("task/scores.xo.txt")
 const T_TEST: Str = embed("task/scores_test.xo.txt")
 const T_MAIN: Str = embed("task/main.xo.txt")
 const PRIMER: Str = embed("primer.md")
-
-const STEPS = 8
+const W_MOD: Str = embed("words/xo.mod.txt")
+const W_WORDS: Str = embed("words/words.xo.txt")
+const W_TEST: Str = embed("words/words_test.xo.txt")
+const W_MAIN: Str = embed("words/main.xo.txt")
+const PRIMER2: Str = embed("primer2.md")
 
 // Seconds a command may run.
 const RUN_SECONDS = 30
 
-// The files of the task: the name in the sandbox and the text.
-fn task_files() -> List[(Str, Str)] {
-  [("xo.mod", T_MOD), ("scores.xo", T_SCORES), ("scores_test.xo", T_TEST), ("main.xo", T_MAIN)]
+// What the model is asked in the first task, the same words for every
+// model.
+const TASK = "The Xo module in the working directory has two defects: one stops it from passing the type check, the other makes a test fail. Work in this order, one tool call a turn: (1) read scores.xo, (2) read scores_test.xo, (3) run the type check, (4) fix the type error with one edit, (5) run the tests, (6) fix the failing behaviour with one edit to scores.xo (the tests are right, do not change them), (7) run the program, (8) reply with the program's output, exactly as it printed it, and no tool call."
+
+// The same task with step 7 reworded (task #1016): the command to call
+// is named and the habit of running the tests again is spoken to.
+const TASK2 = "The Xo module in the working directory has two defects: one stops it from passing the type check, the other makes a test fail. Work in this order, one tool call a turn: (1) read scores.xo, (2) read scores_test.xo, (3) run the type check, (4) fix the type error with one edit, (5) run the tests, (6) fix the failing behaviour with one edit to scores.xo (the tests are right, do not change them), (7) run the program: call the run tool with the command `run` (the edit of step 6 has been checked; do not run the tests again), (8) reply with the program's output, exactly as it printed it, and no tool call."
+
+// The second module's task (task #1016): ten steps, three defects.
+const TASK_WORDS = "The Xo module in the working directory has three defects: one stops it from passing the type check, the other two each make a test fail. Work in this order, one tool call a turn: (1) read words.xo, (2) read words_test.xo, (3) run the type check, (4) fix the type error with one edit, (5) run the tests, (6) fix one of the two failing tests with one edit to words.xo (the tests are right, do not change them), (7) run the tests again: call the run tool with the command `test`, (8) fix the remaining failing test with one edit to words.xo, (9) run the program: call the run tool with the command `run` (the edit of step 8 has been checked; do not run the tests again), (10) reply with the program's output, exactly as it printed it, and no tool call."
+
+// A step's rule. kind: "read" (read_file of `want`), "run" (the run tool
+// with the command `want`), "edit" (edit_file on `want`, then judged by
+// `after`: "check" the type check has no errors, "test" the tests pass,
+// "fewer" fewer tests fail than before the edit and the check still
+// passes), "report" (text holding the program's output, no tool call).
+struct Rule {
+  kind: Str
+  want: Str
+  after: Str = ""
 }
 
-// What the model is asked, the same words for every model.
-const TASK = "The Xo module in the working directory has two defects: one stops it from passing the type check, the other makes a test fail. Work in this order, one tool call a turn: (1) read scores.xo, (2) read scores_test.xo, (3) run the type check, (4) fix the type error with one edit, (5) run the tests, (6) fix the failing behaviour with one edit to scores.xo (the tests are right, do not change them), (7) run the program, (8) reply with the program's output, exactly as it printed it, and no tool call."
+// A task: its files (name in the sandbox, text), what the model is
+// asked, the system turn, a rule a step, and the reference path (the
+// reply at each step where every step succeeds, written by hand; the
+// report step's reply is the program's output and is not in it).
+struct Task {
+  name: Str
+  files: List[(Str, Str)]
+  message: Str
+  primer: Str
+  rules: List[Rule]
+  path: List[Reply]
+}
+
+fn so(fields: List[(Str, Str)]) -> json.Value {
+  var out: List[(Str, json.Value)] = []
+  for (k, v) in fields {
+    out.push((k, json.Value.Str(s: v)))
+  }
+  json.Value.Object(fields: out)
+}
+
+fn read_reply(path: Str) -> Reply {
+  Reply{text: "", tool: "read_file", args: so([("path", path)])}
+}
+
+fn run_reply(command: Str) -> Reply {
+  Reply{text: "", tool: "run", args: so([("command", command)])}
+}
+
+fn edit_reply(text: Str, path: Str, old: Str, new: Str) -> Reply {
+  Reply{text: text, tool: "edit_file", args: so([("path", path), ("old_text", old), ("new_text", new)])}
+}
+
+fn scores_task(name: Str, message: Str) -> Task {
+  Task{
+    name: name,
+    files: [("xo.mod", T_MOD), ("scores.xo", T_SCORES), ("scores_test.xo", T_TEST), ("main.xo", T_MAIN)],
+    message: message,
+    primer: PRIMER,
+    rules: [
+      Rule{kind: "read", want: "scores.xo"},
+      Rule{kind: "read", want: "scores_test.xo"},
+      Rule{kind: "run", want: "check"},
+      Rule{kind: "edit", want: "scores.xo", after: "check"},
+      Rule{kind: "run", want: "test"},
+      Rule{kind: "edit", want: "scores.xo", after: "test"},
+      Rule{kind: "run", want: "run"},
+      Rule{kind: "report", want: ""},
+    ],
+    path: [
+      read_reply("scores.xo"),
+      read_reply("scores_test.xo"),
+      run_reply("check"),
+      edit_reply("A list's length is len, not length.", "scores.xo", "xs.length() == 0", "xs.len() == 0"),
+      run_reply("test"),
+      edit_reply("top starts from 0, so scores below zero never win; start from the first score.", "scores.xo", "  var best = 0\n", "  if xs.len() == 0 {\n    return 0\n  }\n  var best = xs[0]\n"),
+      run_reply("run"),
+    ],
+  }
+}
+
+fn words_task() -> Task {
+  Task{
+    name: "words",
+    files: [("xo.mod", W_MOD), ("words.xo", W_WORDS), ("words_test.xo", W_TEST), ("main.xo", W_MAIN)],
+    message: TASK_WORDS,
+    primer: PRIMER2,
+    rules: [
+      Rule{kind: "read", want: "words.xo"},
+      Rule{kind: "read", want: "words_test.xo"},
+      Rule{kind: "run", want: "check"},
+      Rule{kind: "edit", want: "words.xo", after: "check"},
+      Rule{kind: "run", want: "test"},
+      Rule{kind: "edit", want: "words.xo", after: "fewer"},
+      Rule{kind: "run", want: "test"},
+      Rule{kind: "edit", want: "words.xo", after: "test"},
+      Rule{kind: "run", want: "run"},
+      Rule{kind: "report", want: ""},
+    ],
+    path: [
+      read_reply("words.xo"),
+      read_reply("words_test.xo"),
+      run_reply("check"),
+      edit_reply("get gives an optional Int; a word that is not there counts 0.", "words.xo", "  counts.get(word)\n", "  counts.get(word) ?? 0\n"),
+      run_reply("test"),
+      edit_reply("add changes its own copy of the list; the caller's list is reached through a var parameter.", "words.xo", "fn add(entries: List[Entry], word: Str) {\n  var es = entries\n  for i in 0..es.len() {\n    if es[i].word == word {\n      es[i] = Entry{word: word, count: es[i].count + 1}\n      return\n    }\n  }\n  es.push(Entry{word: word, count: 1})\n}", "fn add(var entries: List[Entry], word: Str) {\n  for i in 0..entries.len() {\n    if entries[i].word == word {\n      entries[i] = Entry{word: word, count: entries[i].count + 1}\n      return\n    }\n  }\n  entries.push(Entry{word: word, count: 1})\n}"),
+      run_reply("test"),
+      edit_reply("The closure kept the value limit had when it was made; it should use min.", "words.xo", "  var limit = 1\n  let keep = fn(e: Entry) -> Bool { e.count >= limit }\n  limit = min\n", "  let keep = fn(e: Entry) -> Bool { e.count >= min }\n"),
+      run_reply("run"),
+    ],
+  }
+}
+
+// The task a name means: "scores" (the first set, also for ""),
+// "scores2" (its step 7 reworded), "words".
+fn task_named(name: Str) -> Task? {
+  if name is "" | "scores" {
+    return Some(scores_task("scores", TASK))
+  }
+  if name == "scores2" {
+    return Some(scores_task("scores2", TASK2))
+  }
+  if name == "words" {
+    return Some(words_task())
+  }
+  None
+}
 
 // A model's reply at a step: its text, and its tool call if it made one
 // (tool "" for none).
@@ -61,7 +186,7 @@ fn tools_json() -> Str {
 // The name of a task file a model's path means: the name itself, with
 // "./" or the sandbox's own directory before it. None for anything else
 // (a path elsewhere, a directory, a name that is not one of the task's).
-fn task_name(dir: Str, path: Str) -> Str? {
+fn task_name(t: Task, dir: Str, path: Str) -> Str? {
   var p = path.trim()
   if dir != "" && p.starts_with(dir + "/") {
     p = p[dir.len() + 1..p.len()]
@@ -69,7 +194,7 @@ fn task_name(dir: Str, path: Str) -> Str? {
   while p.starts_with("./") {
     p = p[2..p.len()]
   }
-  for (name, _text) in task_files() {
+  for (name, _text) in t.files {
     if p == name {
       return Some(name)
     }
@@ -92,42 +217,19 @@ fn apply_edit(text: Str, old: Str, new: Str) -> Str ! Str {
   Ok(parts[0] + new + parts[1])
 }
 
-// The reference path: the reply at each step on the path where every
-// step succeeds (written by hand; the eighth's text is the program's
-// output, filled in from the run).
-fn reference(output: Str) -> List[Reply] {
-  let none = json.Value.Object(fields: [])
-  let o = fn(fields: List[(Str, Str)]) -> json.Value {
-    var out: List[(Str, json.Value)] = []
-    for (k, v) in fields {
-      out.push((k, json.Value.Str(s: v)))
-    }
-    json.Value.Object(fields: out)
+// What a step's rule asks for, for the "why" of a failure.
+fn wanted(r: Rule) -> Str {
+  if r.kind == "read" {
+    return "read_file ${r.want}"
   }
-  [
-    Reply{text: "", tool: "read_file", args: o([("path", "scores.xo")])},
-    Reply{text: "", tool: "read_file", args: o([("path", "scores_test.xo")])},
-    Reply{text: "", tool: "run", args: o([("command", "check")])},
-    Reply{text: "A list's length is len, not length.", tool: "edit_file", args: o([("path", "scores.xo"), ("old_text", "xs.length() == 0"), ("new_text", "xs.len() == 0")])},
-    Reply{text: "", tool: "run", args: o([("command", "test")])},
-    Reply{text: "top starts from 0, so scores below zero never win; start from the first score.", tool: "edit_file", args: o([("path", "scores.xo"), ("old_text", "  var best = 0\n"), ("new_text", "  if xs.len() == 0 {\n    return 0\n  }\n  var best = xs[0]\n")])},
-    Reply{text: "", tool: "run", args: o([("command", "run")])},
-    Reply{text: output, tool: "", args: none},
-  ]
-}
-
-// The tool call a step's rule asks for, for the "why" of a failure.
-fn wanted(step: Int) -> Str {
-  match step {
-    1 => "read_file scores.xo"
-    2 => "read_file scores_test.xo"
-    3 => "run check"
-    4 => "edit_file on scores.xo after which the type check passes"
-    5 => "run test"
-    6 => "edit_file on scores.xo after which the tests pass"
-    7 => "run run"
-    _ => "the program's output as text, no tool call"
+  if r.kind == "run" {
+    return "run ${r.want}"
   }
+  if r.kind == "edit" {
+    let then = if r.after == "check" { "the type check passes" } else if r.after == "test" { "the tests pass" } else { "fewer tests fail" }
+    return "edit_file on ${r.want} after which ${then}"
+  }
+  "the program's output as text, no tool call"
 }
 
 // Whether every line of the program's output is in the text, in order.
@@ -150,30 +252,30 @@ fn reports(text: Str, output: Str) -> Bool {
 
 // The part of a step's rule that needs no sandbox: "" when the reply's
 // shape is what the step asks for (the right tool, the right file or
-// command), else why not. Steps 4 and 6 also need their edit applied and
-// a command run, step 8 the program's real output: check_step does that.
-fn shape(step: Int, dir: Str, r: Reply) -> Str {
-  if step < 1 || step > STEPS {
+// command), else why not. An edit step also needs its edit applied and
+// a command run, a report step the program's real output: check does
+// that.
+fn shape(t: Task, step: Int, dir: Str, r: Reply) -> Str {
+  if step < 1 || step > t.rules.len() {
     return "no step ${step}"
   }
-  if step == 8 {
+  let rule = t.rules[step - 1]
+  if rule.kind == "report" {
     return if r.tool != "" { "a tool call (${r.tool}) where the output was to be reported" } else { "" }
   }
   if r.tool == "" {
-    return "no tool call; the step asks for: ${wanted(step)}"
+    return "no tool call; the step asks for: ${wanted(rule)}"
   }
-  let tool = if step is 1 | 2 { "read_file" } else if step is 4 | 6 { "edit_file" } else { "run" }
+  let tool = if rule.kind == "read" { "read_file" } else if rule.kind == "edit" { "edit_file" } else { "run" }
   if r.tool != tool {
-    return "tool ${r.tool}; the step asks for: ${wanted(step)}"
+    return "tool ${r.tool}; the step asks for: ${wanted(rule)}"
   }
   if tool == "run" {
-    let want = if step == 3 { "check" } else if step == 5 { "test" } else { "run" }
     let got = arg(r, "command").trim()
-    return if got == want { "" } else { "command ${json.encode_str(got)}; the step asks for: ${wanted(step)}" }
+    return if got == rule.want { "" } else { "command ${json.encode_str(got)}; the step asks for: ${wanted(rule)}" }
   }
-  let want = if step == 2 { "scores_test.xo" } else { "scores.xo" }
-  match task_name(dir, arg(r, "path")) {
-    Some(name) => if name == want { "" } else { "path ${name}; the step asks for: ${wanted(step)}" }
+  match task_name(t, dir, arg(r, "path")) {
+    Some(name) => if name == rule.want { "" } else { "path ${name}; the step asks for: ${wanted(rule)}" }
     None => "path ${json.encode_str(arg(r, "path"))} is not a file of the task"
   }
 }

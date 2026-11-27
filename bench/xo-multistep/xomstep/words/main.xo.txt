@@ -1,0 +1,10 @@
+fn main(os: Os) {
+  var es: List[Entry] = []
+  for w in ["tea", "milk", "tea", "rice", "tea", "rice"] {
+    add(es, w)
+  }
+  for e in es {
+    os.stdio.println("${e.word}: ${e.count}")
+  }
+  os.stdio.println("frequent: ${frequent(es, 2).join(", ")}")
+}

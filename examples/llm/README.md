@@ -382,6 +382,7 @@ the reply ends before the stop, none of its start shows, `stop_reason` is `stop_
 reply about a picture the model never saw would be made up). One member that is not Anthropic's: a request with
 `"xo_ids": true` gets `xo_reply_ids` (the reply's token ids, from an engine in the server's process),
 `xo_prompt_tokens` and `xo_finish` in its answer, for a harness that records what it sampled
-(bench/xo-multistep's runner). `tool_choice` none leaves the tools out of the
+(bench/xo-multistep's runner). `"xo_effort": NAME` sets the thinking effort of a format that has one (Inkling's effort
+line; the format's default without it). `tool_choice` none leaves the tools out of the
 prompt; a forced tool is not forced (the model decides). Not there yet: `stop_sequences` for the formats read at
 the end.

@@ -10,6 +10,7 @@ use std/json
 struct Box {
   fs: Fs
   proc: Proc
+  task: Task
   // the xo that checks, tests and runs the module (an absolute path)
   xo: Str
   // the sandbox directory (an absolute path, links resolved)
@@ -44,7 +45,8 @@ fn (b: Box) read(name: Str) -> Str ! Str uses fs.read {
 // a sandbox directory that is new or was a sandbox before (a directory
 // holding anything else is refused, nothing of it touched).
 fn (b: Box) fresh(step: Int) -> () ! Str uses (fs.read, fs.write) {
-  if step < 1 || step > STEPS {
+  let t = b.task
+  if step < 1 || step > t.rules.len() {
     return Err("no step ${step}")
   }
   let there = b.fs.exists(b.dir) ?? e => return Err("${b.dir}: ${e}")
@@ -52,28 +54,38 @@ fn (b: Box) fresh(step: Int) -> () ! Str uses (fs.read, fs.write) {
     let entries = b.fs.read_dir(b.dir) ?? e => return Err("${b.dir}: ${e}")
     for en in entries {
       var known = en.name is ".xocache" | ".tmp" | ".home"
-      for (name, _t) in task_files() {
-        if en.name == name {
-          known = true
+      // (a sandbox of another task of the set is one too: its files go)
+      for other in ["scores", "words"] {
+        match task_named(other) {
+          Some(ot) => {
+            for (name, _t) in ot.files {
+              if en.name == name {
+                known = true
+              }
+            }
+          }
+          None => {}
         }
       }
       if !known {
         return Err("${b.dir} holds ${en.name}, which is not the task's: not a sandbox, nothing written")
       }
     }
+    for en in entries {
+      if !(en.name is ".xocache" | ".tmp" | ".home") {
+        let _r = b.fs.remove("${b.dir}/${en.name}") ?? e => return Err("${en.name}: ${e}")
+      }
+    }
   }
   let _d = b.fs.create_dir_all("${b.dir}/.tmp") ?? e => return Err("${b.dir}: ${e}")
   let _c = b.fs.create_dir_all("${b.dir}/.xocache") ?? e => return Err("${b.dir}: ${e}")
   let _h = b.fs.create_dir_all("${b.dir}/.home") ?? e => return Err("${b.dir}: ${e}")
-  let path = reference("")
-  for (name, text0) in task_files() {
+  for (name, text0) in t.files {
     var text = text0
-    if name == "scores.xo" {
-      for s in [4, 6] {
-        if step > s {
-          let r = path[s - 1]
-          text = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => return Err("the reference path's edit at step ${s}: ${e}")
-        }
+    // (the reference path's edits of the steps before this one)
+    for (i, r) in t.path.indexed() {
+      if i + 1 < step && r.tool == "edit_file" && arg(r, "path") == name {
+        text = apply_edit(text, arg(r, "old_text"), arg(r, "new_text")) ?? e => return Err("the reference path's edit at step ${i + 1}: ${e}")
       }
     }
     let _w = b.fs.write("${b.dir}/${name}", text.bytes()) ?? e => return Err("${name}: ${e}")
@@ -88,7 +100,7 @@ fn (b: Box) tool(r: Reply) -> Str uses (fs.read, fs.write, proc) {
     return b.run(arg(r, "command").trim()).1
   }
   if r.tool is "read_file" | "edit_file" {
-    let name = match task_name(b.dir, arg(r, "path")) {
+    let name = match task_name(b.task, b.dir, arg(r, "path")) {
       Some(n) => n
       None => return "error: ${json.encode_str(arg(r, "path"))} is not a file of the working directory"
     }
@@ -120,14 +132,26 @@ fn head(text: Str, n: Int) -> Str {
   lines[0..n].join("\n")
 }
 
+// How many tests a test run's output says failed.
+fn failures(out: Str) -> Int {
+  var n = 0
+  for line in out.split("\n") {
+    if line.starts_with("--- FAIL") {
+      n = n + 1
+    }
+  }
+  n
+}
+
 // A reply at a step, checked in the sandbox (which must be at the state
 // before the step: fresh(step)). The reply's tool call is carried out.
 fn (b: Box) check(step: Int, r: Reply) -> Verdict uses (fs.read, fs.write, proc) {
-  let why = shape(step, b.dir, r)
+  let why = shape(b.task, step, b.dir, r)
   if why != "" {
     return Verdict{pass: false, why: why, result: ""}
   }
-  if step == 8 {
+  let rule = b.task.rules[step - 1]
+  if rule.kind == "report" {
     let (code, out) = b.run("run")
     if code != 0 {
       return Verdict{pass: false, why: "the program did not run in the sandbox: ${head(out, 3)}", result: ""}
@@ -137,15 +161,29 @@ fn (b: Box) check(step: Int, r: Reply) -> Verdict uses (fs.read, fs.write, proc)
     }
     return Verdict{pass: false, why: "the reply does not hold the program's output: ${json.encode_str(out.trim())}", result: ""}
   }
+  // (an edit judged by "fewer": the tests that fail before it)
+  var before = 0
+  if rule.kind == "edit" && rule.after == "fewer" {
+    before = failures(b.run("test").1)
+  }
   let result = b.tool(r)
   if result.starts_with("error:") && r.tool != "run" {
     return Verdict{pass: false, why: result, result: result}
   }
-  if step is 4 | 6 {
-    let (code, out) = b.run(if step == 4 { "check" } else { "test" })
-    let ok = code == 0 && (step == 6 || out.contains(" 0 error(s)"))
-    if !ok {
-      return Verdict{pass: false, why: "after the edit the ${if step == 4 { "type check" } else { "tests" }} still fail: ${head(out, 4)}", result: result}
+  if rule.kind == "edit" {
+    if rule.after == "check" || rule.after == "fewer" {
+      let (code, out) = b.run("check")
+      if code != 0 || !out.contains(" 0 error(s)") {
+        return Verdict{pass: false, why: "after the edit the type check fails: ${head(out, 4)}", result: result}
+      }
+    }
+    if rule.after == "test" || rule.after == "fewer" {
+      let (code, out) = b.run("test")
+      let left = failures(out)
+      let ok = if rule.after == "test" { code == 0 } else { code == 0 || (left > 0 && left < before) }
+      if !ok {
+        return Verdict{pass: false, why: "after the edit ${if rule.after == "test" { "the tests still fail" } else { "as many tests fail as before (${before})" }}: ${head(out, 4)}", result: result}
+      }
     }
   }
   Verdict{pass: true, why: "", result: result}
@@ -162,10 +200,13 @@ fn jstr(s: Str) -> json.Value {
 fn (b: Box) prompt(step: Int) -> Str ! Str uses (fs.read, fs.write, proc) {
   b.fresh(1)?
   var msgs: List[json.Value] = [
-    json.Value.Object(fields: [("role", jstr("system")), ("content", jstr(PRIMER))]),
-    json.Value.Object(fields: [("role", jstr("user")), ("content", jstr(TASK))]),
+    json.Value.Object(fields: [("role", jstr("system")), ("content", jstr(b.task.primer))]),
+    json.Value.Object(fields: [("role", jstr("user")), ("content", jstr(b.task.message))]),
   ]
-  for (i, r) in reference("").indexed() {
+  if step < 1 || step > b.task.rules.len() {
+    return Err("no step ${step}")
+  }
+  for (i, r) in b.task.path.indexed() {
     if i + 1 >= step {
       break
     }

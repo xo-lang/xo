@@ -48,6 +48,8 @@ fn line(b: Branch, s: Sampling, labels: List[(Str, Str)]) -> Str {
     ("max_tokens", json.Value.Int(n: s.max_tokens)),
     ("reply", json.parse_value(b.ans.reply) ?? _ => json.Value.Null),
     ("thinking", jstr(b.ans.thinking)),
+    ("thinking_chars", json.Value.Int(n: b.ans.thinking.len())),
+    ("effort", jstr(s.effort)),
     ("reply_ids", json.Value.List(items: ids)),
   ]
   for (k, v) in labels {
@@ -82,7 +84,7 @@ fn run_all[q: Effects, p: Effects, c: Effects, t: Effects, e: Effects](kind: Str
     let src = conv(step) ?? er => return Err("the conversation before step ${step}: ${er}")
     let prompt = json.parse_value(src) ?? er => return Err("the conversation before step ${step} is not JSON: ${er}")
     for seed in seeds {
-      let b = branch(kind, model, prompt, step, Sampling{seed: seed, temperature: base.temperature, top_p: base.top_p, top_k: base.top_k, max_tokens: base.max_tokens}, post, check, now)
+      let b = branch(kind, model, prompt, step, Sampling{seed: seed, temperature: base.temperature, top_p: base.top_p, top_k: base.top_k, max_tokens: base.max_tokens, effort: base.effort}, post, check, now)
       each(b)
       out.push(b)
     }
