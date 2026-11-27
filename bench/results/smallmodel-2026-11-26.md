@@ -252,6 +252,34 @@ Measurement rows in the same window, a branch that is not on main (xo-ai-h1 at 1
 With half caches the engine would pass mlx-lm at 65,788 tokens (42.0 against 40.8); with half operands the
 read would be 2.3 times behind at 16,468 where float32 is 3.4.
 
+### The 04:05 window: the Xo engine at main 8e6abcba8b (2026-11-27, 04:05:15 to 04:14:52)
+
+A reserved window (the lead's schedules paused, no other agent's runs; it began when a cleanup job that had
+started before the pause ended). The Xo engine alone, the build of main 8e6abcba8b, float32, default settings:
+since the 02:39 window the read's lists of an expert's users a SIMD group an expert (2619e5a124), the batch
+attention's values in tiles of 16 outputs (15ab688425), the read batch 1,024 positions (533c01b849), and
+generation's long softmax a thread a key with the row's maximum and sum once a head (task #1031, `XO_INK_FUSE`
+399 by default), every one of them the same output bits. 300 tokens generated; every row a fresh process
+through bench/qwen-lowbit/guard.sh. The competitors were not rerun: their rows are the 02:39 window's.
+
+| engine | context, tokens | prompt read | generation, tokens a second | peak footprint |
+|---|---|---|---|---|
+| Xo 8e6abcba8b, two rows | 27 (short) | | 59.4 / 59.4 | 18,040 MB |
+| Xo 8e6abcba8b, three rounds | 2,782 | 2,225 / 2,226 / 2,226 ms: 1,250 tokens a second | 53.3 / 53.3 / 53.1 | 18,041 MB |
+| Xo 8e6abcba8b | 5,113 | 4,111 (void: others at 252%) / 4,116 ms | 53.0 (void) / 53.0 | 20,186 MB |
+| Xo 8e6abcba8b | 16,468 | 14,736 / 14,752 ms: 1,117 | 50.3 / 50.1 | 20,187 MB |
+| Xo 8e6abcba8b | 32,908 | 34,211 / 34,208 ms: 962 | 47.1 / 47.1 | 20,186 MB |
+| Xo 8e6abcba8b | 65,788 | 84,115 (void: 250%) / 84,113 ms: 782 | 42.4 (void) / 42.4 | 22,515 MB |
+
+Against the 02:39 window's rows of main b448ccc122: generation 57.5 to 59.4 on the short prompt, 51.8 to 53.3
+at 2,782 tokens, 49.6 to 53.0 at 5,113, 45.8 to 50.2 at 16,468, 43.2 to 47.1 at 32,908 and 39.2 to 42.4 at
+65,788, which passes mlx-lm there (40.7 on 2026-11-26, 40.8 with a void mark at 02:39; llama.cpp 38.7): the
+engine now generates faster than both competitors at every length measured through 65,788 tokens. The read:
+1,048 to 1,250 tokens a second at 2,782 tokens, 952 to 1,117 at 16,468, 839 to 962 at 32,908, 700 to 782 at
+65,788: 2.7 to 3.0 times behind mlx-lm where it was 3.2 to 3.5. The footprint is 0.52 GB more than at 02:39
+(the read batch's buffers: 20,186 MB against 19,664 with room for 34,000 positions; `XO_INK_BX=512` gives it
+back). The two void rows agree with their twins; the busiest other process was Spotlight's each time.
+
 ### First look: generation at 16,000 and 32,000 tokens of context (2026-11-26, 19:49 to 20:00)
 
 One row each, outside a reserved window (the owner asked for them at once), the Mac otherwise empty, each a fresh
