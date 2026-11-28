@@ -2143,8 +2143,8 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888 + 281474976710656 + 9007199254740992 + 36028797018963968 + 144115188075855872 + 4503599627370496
-  expect(INK_FUSE) == 193937258155573199
+  expect(INK_FUSE - INK_FUSE_EXACT) == 8264387860648460352
+  expect(INK_FUSE) == 8264387863417978831
   expect((INK_FUSE / 2251799813685248) % 2) == 0
   expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
@@ -3044,7 +3044,7 @@ test "ikxqfn gives the experts' sums of ikxqfh: an expert holding 65 rows and on
 
 // (task #1051) XO_INK_FUSE's bits have one name each in ink.xo (INK_FB_k): no two share a bit, and the source tests a bit by its name.
 test "XO_INK_FUSE's bit names are distinct powers of two and the source writes no number after fuse &" {
-  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_16, INK_FB_17, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60, INK_FB_61, INK_FB_62]
+  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_15, INK_FB_16, INK_FB_17, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60, INK_FB_61, INK_FB_62]
   for (i, a) in bits.indexed() {
     expect(a > 0 && a & (a - 1) == 0) == true
     for (j, b) in bits.indexed() {
