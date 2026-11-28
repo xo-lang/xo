@@ -1266,9 +1266,17 @@ test "the experts by matmul2d over slots (ikxslots, ikxgath, ikxqf, ikxact, ikxs
 // (the half path of the default precision): `cands` picks which of 12 fixed positions are in the batch, in that
 // order; returns the batch's outputs (a row of h floats a position).
 fn inkt_xinv(slotk: Str, qk: Str, cands: List[Int]) -> List[Float] {
+  inkt_xinv2(slotk, qk, cands, false, 0)
+}
+
+
+// (task #1051) With `many`, the picks make expert 0 hold 65 rows (positions 0 to 64), expert 1 the 66th alone and the
+// others in between; `nax` is the products of ikxslotsn and ikxqfn (mlx's gather_qmm_rhs_nax, slots with no padding).
+fn inkt_xinv2(slotk: Str, qk: Str, cands: List[Int], many: Bool, dist: Int) -> List[Float] {
+  let nax = slotk == "ikxslotsn"
   let bs = "#define IKH16 bfloat\n" + ink_src()
   var ks: List[Int] = []
-  for name in ["ikusers", slotk, "ikxgathh", qk, "ikxacth", "ikxsums"] {
+  for name in ["ikusers", slotk, "ikxgathh", qk, if nax { "ikxactn" } else { "ikxacth" }, "ikxsums"] {
     match mk_kernel(bs, name) {
       Ok(k) => ks.push(k)
       Err(e) => {
@@ -1328,11 +1336,12 @@ fn inkt_xinv(slotk: Str, qk: Str, cands: List[Int]) -> List[Float] {
       xs.push(Float((i * 7 + c * 5) % 13 - 6) / 16.0 + Float(c) / 64.0)
     }
     for j in 0..np {
-      idx[b * 32 + j] = (c * 3 + j * 5) % ex
+      idx[b * 32 + j] = if dist > 0 { if j == 7 { if b < 1 { 0 } else if b < 33 { 1 } else if b < 66 { 2 } else if b < 130 { 3 } else if b < 195 { 4 } else { 5 } } else { 6 + (b + j * 5) % 18 } } else if many { if j == 0 { if b < 65 { 0 } else { 1 } } else { 3 + (b + j * 3) % 20 } } else { (c * 3 + j * 5) % ex }
       wts[b * 32 + j] = 0.1 + Float((c + j) % 4) / 16.0
     }
   }
-  let slots = if slotk == "ikxslots1" { nb * np * INK_XM } else { ((nb * np + ex * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM }
+  // (ikxslotsn with many: the buffer holds exactly the slots used, so the last expert's partial tile ends at its end)
+  let slots = if nax && (many || dist > 0) { nb * np } else if slotk == "ikxslots1" { nb * np * INK_XM } else { ((nb * np + ex * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM }
   let wb = mg.xg_alloc(w13.len() * 4)
   mg.xg_write_at(wb, 0, kq_u32s(w13))
   let sb = mg.xg_alloc(ex * 2 * inner * (h / 16) + 64)
@@ -1356,17 +1365,27 @@ fn inkt_xinv(slotk: Str, qk: Str, cands: List[Int]) -> List[Float] {
   let xsl = mg.xg_alloc(nb * 32 * 4)
   let xsb = mg.xg_alloc(slots * 4)
   let xte = mg.xg_alloc(slots / INK_XM * 4 + 64)
+  let xse = mg.xg_alloc(slots * 4 + 64)
+  let xof = mg.xg_alloc((ex + 2) * 4)
   let xgh = mg.xg_alloc(slots * h * 2 + 64)
   let xc = mg.xg_alloc(slots * 2 * inner * 4)
   let xhh = mg.xg_alloc(slots * inner * 2 + 64)
   let xpart = mg.xg_alloc(slots * h * 4)
   mg.xg_begin()
   let _us = kadd(ks[0], [ib, users], 32, ex, 32, [u(nb), u(np)])
-  run_plain(ks[1], [users, xsl, xsb, xte], ex, [u(ex), u(slots)])
-  run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
-  let _g = kadd(ks[3], [xgh, wb, sb, xte, xc], (2 * inner / 64) * 128, slots / INK_XM, 128, [u(h), u(2 * inner), u(slots)])
-  run_plain(ks[4], [xc, gb, xte, xhh], slots * inner, [u(inner), u(1)])
-  let _d = kadd(ks[3], [xhh, w2b, s2b, xte, xpart], (h / 64) * 128, slots / INK_XM, 128, [u(inner), u(h), u(slots)])
+  if nax {
+    let _sl = kadd(ks[1], [users, xsl, xsb, xse, xof], 32, ex, 32, [u(ex), u(slots)])
+    run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
+    let _g = kadd(ks[3], [xgh, wb, sb, xof, xc], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex)])
+    run_plain(ks[4], [xc, gb, xse, xhh], slots * inner, [u(inner), u(1)])
+    let _d = kadd(ks[3], [xhh, w2b, s2b, xof, xpart], (h / 64) * 128, slots / 64 + ex, 128, [u(inner), u(h), u(slots), u(ex)])
+  } else {
+    run_plain(ks[1], [users, xsl, xsb, xte], ex, [u(ex), u(slots)])
+    run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
+    let _g = kadd(ks[3], [xgh, wb, sb, xte, xc], (2 * inner / 64) * 128, slots / INK_XM, 128, [u(h), u(2 * inner), u(slots)])
+    run_plain(ks[4], [xc, gb, xte, xhh], slots * inner, [u(inner), u(1)])
+    let _d = kadd(ks[3], [xhh, w2b, s2b, xte, xpart], (h / 64) * 128, slots / INK_XM, 128, [u(inner), u(h), u(slots)])
+  }
   run_plain(ks[5], [xpart, g2b, ib, wtb, xsl, out], nb * h, [u(h), u(np), fbits(8.0), u(1)])
   expect(mg.xg_commit() >= 0) == true
   return inkt_floats(out, nb * h)
@@ -2811,5 +2830,229 @@ test "the 8 bit caches' prefill attention (ikkvq, ikattfnq) gives ikattfnk's out
     expect(nz > 10000) == true
     expect(off < 0.02) == true
     expect(off > 0.0000001) == true
+  }
+}
+
+// The by-expert bookkeeping kernels with a SIMD group a row (task #1051) give the one thread a row kernels' bits.
+fn inkt_book_slots(nb: Int, experts: Int, picks: Int) -> Int {
+  let src = ink_src()
+  let ku = mk_kernel(src, "ikusers") ?? _e => return -1
+  let k1 = mk_kernel(src, "ikxslots") ?? _e => return -1
+  let k2 = mk_kernel(src, "ikxslotsp") ?? _e => return -1
+  let iku = INK_BX_MAX + 1
+  var ib = BytesBuilder.with_capacity(nb * 32 * 4)
+  var v = 99
+  for _bi in 0..nb {
+    for pk in 0..32 {
+      v = (v * 1103515245 + 12345) % 2147483648
+      var e = (v / 7) % experts
+      if pk % 3 == 0 {
+        e = e % 9
+      }
+      ib.write_le(e, 4)
+    }
+  }
+  let idx = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(idx, 0, ib.freeze())
+  let us = mg.xg_alloc(experts * iku * 4)
+  mg.xg_zero(us)
+  let slots = ((nb * picks + experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM
+  var outs: List[List[Int]] = []
+  mg.xg_begin()
+  let _a = kadd(ku, [idx, us], 32, experts, 32, [u(nb), u(picks)])
+  if mg.xg_commit() < 0 {
+    return -2
+  }
+  for which in 0..2 {
+    let so = mg.xg_alloc(nb * 32 * 4)
+    let sb = mg.xg_alloc(slots * 4 + 4)
+    let te = mg.xg_alloc(slots / INK_XM * 4 + 4)
+    mg.xg_zero(so)
+    mg.xg_zero(sb)
+    mg.xg_zero(te)
+    mg.xg_begin()
+    if which == 0 {
+      run_plain(k1, [us, so, sb, te], experts, [u(experts), u(slots)])
+    } else {
+      run(k2, [us, so, sb, te], experts, [u(experts), u(slots)])
+    }
+    if mg.xg_commit() < 0 {
+      return -3
+    }
+    let a = mg.xg_read_at(so, 0, nb * 32 * 4).view[UInt32]()
+    let b = mg.xg_read_at(sb, 0, slots * 4).view[UInt32]()
+    let c = mg.xg_read_at(te, 0, slots / INK_XM * 4).view[UInt32]()
+    var all: List[Int] = []
+    for i in 0..(nb * 32) {
+      all.push(Int(a[i]))
+    }
+    for i in 0..slots {
+      all.push(Int(b[i]))
+    }
+    for i in 0..(slots / INK_XM) {
+      all.push(Int(c[i]))
+    }
+    outs.push(all)
+    mg.xg_free(so)
+    mg.xg_free(sb)
+    mg.xg_free(te)
+  }
+  mg.xg_free(idx)
+  mg.xg_free(us)
+  var bad = 0
+  for i in 0..outs[0].len() {
+    if outs[0][i] != outs[1][i] {
+      bad += 1
+    }
+  }
+  bad
+}
+
+fn inkt_book_rank(nb: Int, experts: Int, top: Int, steps: Int) -> Int {
+  let src = ink_src()
+  let k1 = mk_kernel(src, "ikrank") ?? _e => return -1
+  let k2 = mk_kernel(src, "ikrankp") ?? _e => return -1
+  var sc: List[Float] = []
+  var v = 7
+  for _ in 0..(nb * experts) {
+    v = (v * 1103515245 + 12345) % 2147483648
+    sc.push(Float((v / 7) % steps) / 8.0)
+  }
+  var bias: List[Float] = []
+  for e in 0..experts {
+    bias.push(Float(e % 3) / 16.0)
+  }
+  let sb = mg.xg_alloc(sc.len() * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(sc))
+  let bb = mg.xg_alloc(experts * 4)
+  mg.xg_write_at(bb, 0, q35t_f32s(bias))
+  var outs: List[List[Int]] = []
+  for which in 0..2 {
+    let ix = mg.xg_alloc(nb * 32 * 4)
+    let wt = mg.xg_alloc(nb * 32 * 4)
+    mg.xg_zero(ix)
+    mg.xg_zero(wt)
+    mg.xg_begin()
+    if which == 0 {
+      run(k1, [sb, bb, ix, wt], nb * experts, [u(experts), u(top)])
+    } else {
+      run(k2, [sb, bb, ix, wt], nb, [u(experts), u(top)])
+    }
+    if mg.xg_commit() < 0 {
+      return -3
+    }
+    let a = mg.xg_read_at(ix, 0, nb * 32 * 4).view[UInt32]()
+    let b = mg.xg_read_at(wt, 0, nb * 32 * 4).view[UInt32]()
+    var all: List[Int] = []
+    for i in 0..(nb * 32) {
+      all.push(Int(a[i]))
+      all.push(Int(b[i]))
+    }
+    outs.push(all)
+    mg.xg_free(ix)
+    mg.xg_free(wt)
+  }
+  mg.xg_free(sb)
+  mg.xg_free(bb)
+  var bad = 0
+  for i in 0..outs[0].len() {
+    if outs[0][i] != outs[1][i] {
+      bad += 1
+    }
+  }
+  bad
+}
+
+test "ikxslotsp (a SIMD group an expert) gives ikxslots's slots and tiles bit for bit: 500, 512, 37 and 1 positions" {
+  for nb in [500, 512, 37, 1] {
+    expect(inkt_book_slots(nb, 128, 8)) == 0
+  }
+}
+
+test "ikrankp (a SIMD group a position) gives ikrank's picks and scores bit for bit, with every score distinct and with many ties" {
+  for nb in [300, 64, 1] {
+    for steps in [1000003, 16, 3] {
+      expect(inkt_book_rank(nb, 128, 8, steps)) == 0
+    }
+  }
+}
+
+// (task #1051) ikxslotsn and ikxqfn (mlx's gather_qmm_rhs_nax: slots with no padding, an expert's rows in tiles of up to
+// 64, the last one partial, no row read past the expert's) give the products of ikxslots and ikxqfh: 66 positions of
+// 8 picks, expert 0 holding 65 rows, expert 1 holding 1 and 20 others between, the sums within a few bfloat16 steps.
+test "ikxqfn gives the experts' sums of ikxqfh: an expert holding 65 rows and one holding 1" {
+  var c: List[Int] = []
+  for i in 0..66 {
+    c.push(i % 12)
+  }
+  let want = inkt_xinv2("ikxslots", "ikxqfh", c, true, 0)
+  let got = inkt_xinv2("ikxslotsn", "ikxqfn", c, true, 0)
+  expect(want.len()) == 66 * 2304
+  expect(got.len()) == want.len()
+  expect(inkt_off(got, want) < 0.01) == true
+}
+
+// (task #1051) XO_INK_FUSE's bits have one name each in ink.xo (INK_FB_k): no two share a bit, and the source tests a bit by its name.
+test "XO_INK_FUSE's bit names are distinct powers of two and the source writes no number after fuse &" {
+  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_16, INK_FB_17, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60]
+  for (i, a) in bits.indexed() {
+    expect(a > 0 && a & (a - 1) == 0) == true
+    for (j, b) in bits.indexed() {
+      if i != j {
+        expect(a != b) == true
+      }
+    }
+  }
+  var bare = 0
+  for line in INK_XO.split("\n") {
+    var rest = line
+    if rest.contains("//") {
+      continue
+    }
+    for gate in ["fuse & 0", "fuse & 1", "fuse & 2", "fuse & 3", "fuse & 4", "fuse & 5", "fuse & 6", "fuse & 7", "fuse & 8", "fuse & 9"] {
+      if rest.contains(gate) {
+        bare += 1
+      }
+    }
+  }
+  expect(bare) == 0
+}
+
+// (task #1051) The realistic routing: 2,048 positions of 8 picks, experts holding 1, 32, 33, 64 and 65 rows (picks of the
+// eighth slot) among 18 holding about 800 each: ikxslotsn + ikxqfn against ikxslots + ikxqfh, the first bad position named.
+test "ikxqfn gives the experts' sums of ikxqfh: 2,048 positions, experts holding 1, 32, 33, 64, 65 and many rows" {
+  var c: List[Int] = []
+  for i in 0..2048 {
+    c.push(i % 12)
+  }
+  let want = inkt_xinv2("ikxslots", "ikxqfh", c, false, 1)
+  let got = inkt_xinv2("ikxslotsn", "ikxqfn", c, false, 1)
+  expect(got.len()) == want.len()
+  var first = -1
+  var nbad = 0
+  for b in 0..2048 {
+    // (bit equal: ikxqfn and ikxqfh sum a tile in the same order; read as half the bfloat activations differ by a few percent)
+    var same = true
+    for i in b * 2304..(b + 1) * 2304 {
+      if got[i] != want[i] {
+        same = false
+      }
+    }
+    if !same {
+      nbad += 1
+      if first < 0 {
+        first = b
+      }
+    }
+  }
+  expect([first, nbad]) == [-1, 0]
+}
+
+// (task #1051) The 16 bit kernels that read ikxgathh's output are compiled in half16() with its IKH16 (bfloat by default):
+// compiled with the float32 build's source (half) in the Ink literal they read bfloat activations as half, KL 0.86 at 20,256
+// tokens (the unit tests compile every kernel with the one define and cannot see it).
+test "ikxqfn and ikxactn are compiled with the define of ikxgathh in half16" {
+  for name in ["ikxqfn", "ikxactn", "ikxqfh", "ikxacth"] {
+    expect(INK_XO.contains("m.k_" + name[2..name.len()] + " = mk_kernel(bs, \"" + name + "\")")) == true
   }
 }

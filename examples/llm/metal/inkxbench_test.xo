@@ -1,0 +1,256 @@
+// The experts' product alone at a read's chunk (task #1051, lead's order): ikxqf64h (tiles of 64 slots) and ikxqfh (the
+// leftover units of 16) on a 2,048 position chunk of Inkling's shapes (128 experts, top 8, k 2304 or 1152, 2,304
+// rows), the tile lists as ikxtiles makes them, the median of 20 commits' microseconds (xg_commit returns them).
+// A measurement, not a check: each test fails on purpose and its "left" is the number (median microseconds of
+// the pair, then of ikxqf64h alone). Run: xo test --run "xbench" metal.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+const K_XN: Str = embed("kernels/ikxn_probe.metal")
+
+// The users of each expert for rows positions' top 8 picks: uniform, or `skew` > 0 with a few hot experts.
+fn xb_counts(rows: Int, experts: Int, top: Int, skew: Int) -> List[Int] {
+  var cnt: List[Int] = []
+  for _ in 0..experts {
+    cnt.push(0)
+  }
+  var v = 12345
+  for _ in 0..rows {
+    var picked: List[Int] = []
+    while picked.len() < top {
+      v = (v * 1103515245 + 12345) % 2147483648
+      var e = (v / 7) % experts
+      if skew > 0 && (v / 11) % 3 == 0 {
+        e = e % (experts / skew)
+      }
+      var seen = false
+      for p in picked {
+        if p == e {
+          seen = true
+        }
+      }
+      if !seen {
+        picked.push(e)
+        cnt[e] += 1
+      }
+    }
+  }
+  cnt
+}
+
+// (median us of ikxqf64h + ikxqfh, median us of ikxqf64h alone, tiles of 64, leftover units); r rows of k codes
+fn xb_time(k: Int, r: Int, skew: Int, pk: Int) -> (Int, Int, Int, Int) {
+  let src = ink_src() + "\n" + metal_src(K_XN, "ikxn_probe.metal", [])
+  let experts = 128
+  let cnt = xb_counts(2048, experts, 8, skew)
+  var units = 0
+  var tiles = 0
+  var texp_b = BytesBuilder.with_capacity(65536)
+  var tsm_b = BytesBuilder.with_capacity(65536)
+  var tbig_b = BytesBuilder.with_capacity(65536)
+  var left = 0
+  for e in 0..experts {
+    let nt = (cnt[e] + 15) / 16
+    let nbig = nt / 4
+    for j in 0..nbig {
+      tbig_b.write_le(units + 4 * j, 4)
+      tiles += 1
+    }
+    for t in 0..nt {
+      texp_b.write_le(e, 4)
+      if t < nbig * 4 {
+        tsm_b.write_le(4294967295, 4)
+      } else {
+        tsm_b.write_le(e, 4)
+        left += 1
+      }
+    }
+    units += nt
+  }
+  // (the lists padded to a whole tile of 64 as ikxtiles does)
+  while units % 4 != 0 {
+    texp_b.write_le(4294967295, 4)
+    tsm_b.write_le(4294967295, 4)
+    units += 1
+  }
+  let slots = units * 16
+  let ntile_rows = slots / 64
+  var n_tbig = tiles
+  while n_tbig < ntile_rows {
+    tbig_b.write_le(4294967295, 4)
+    n_tbig += 1
+  }
+  var ks: List[Int] = []
+  for kn in ["ikxqfh", "ikxqf64h", "ikcopyh", "ikxqf64dq", "ikxqf64mm"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (-1, 0, 0, 0)
+    }
+  }
+  var a: List[Float] = []
+  for i in 0..(slots * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49)
+  }
+  let af = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(af, 0, q35t_f32s(a))
+  let ab = mg.xg_alloc(a.len() * 2 + 64)
+  var wbs: List[Int] = []
+  var sbs: List[Int] = []
+  for i in 0..24 {
+    wbs.push(inkt_words(experts * r * (k / 8), 4, 2147483647, 7 + i))
+    sbs.push(inkt_words(experts * r * (k / 16) + 64, 1, 120, 13 + i))
+  }
+  let te = mg.xg_alloc(units * 4 + 4)
+  mg.xg_write_at(te, 0, texp_b.freeze())
+  let ts = mg.xg_alloc(units * 4 + 4)
+  mg.xg_write_at(ts, 0, tsm_b.freeze())
+  let tb = mg.xg_alloc(n_tbig * 4 + 4)
+  mg.xg_write_at(tb, 0, tbig_b.freeze())
+  let c1 = mg.xg_alloc(slots * r * 4)
+  mg.xg_zero(c1)
+  let gp = [u(k), u(r), u(slots)]
+  mg.xg_begin()
+  run_plain(ks[2], [af, ab], slots * k, [u(0), u(0), u(k), u(k), u(k)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0, 0)
+  }
+  var both: List[Int] = []
+  var big: List[Int] = []
+  for round in 0..51 {
+    mg.xg_begin()
+    let wb = wbs[round % 24]
+    let sb = sbs[round % 24]
+    let _y = kadd(ks[pk], [ab, wb, sb, te, c1, tb], (r / 64) * 128, ntile_rows, 128, gp)
+    if round % 2 == 0 {
+      let t1 = mg.xg_commit()
+      if round >= 4 {
+        big.push(t1)
+      }
+    } else {
+      let _x = kadd(ks[0], [ab, wb, sb, ts, c1], (r / 64) * 128, units, 128, gp)
+      let t2 = mg.xg_commit()
+      if round >= 4 {
+        both.push(t2)
+      }
+    }
+  }
+  let sorted_b = both.sort()
+  let sorted_g = big.sort()
+  for buf in wbs {
+    mg.xg_free(buf)
+  }
+  for buf in sbs {
+    mg.xg_free(buf)
+  }
+  for buf in [af, ab, te, ts, tb, c1] {
+    mg.xg_free(buf)
+  }
+  (sorted_b[sorted_b.len() / 2], sorted_g[sorted_g.len() / 2], tiles, left)
+}
+
+test "xbench w13: ikxqf64h + ikxqfh (left: median us of the pair; units listed in right)" {
+  let (pair, big, tiles, left) = xb_time(2304, 2304, 0, 1)
+  expect([pair, big, tiles, left]) == [0, 0, 0, 0]
+}
+
+test "xbench w2: ikxqf64h + ikxqfh" {
+  let (pair, big, tiles, left) = xb_time(1152, 2304, 0, 1)
+  expect([pair, big, tiles, left]) == [0, 0, 0, 0]
+}
+
+// The same product as mlx's gather_qmm_rhs_nax port (ikxqfn, kernels/ikxn_probe.metal): an expert's rows padded to 64,
+// the offsets as mlx's sorted rows make them (exact counts, no padding), one kernel for the tiles of 64 and the partial last one. Median microseconds.
+fn xb_nax(k: Int, r: Int, skew: Int, kname: Str) -> (Int, Int) {
+  let src = ink_src() + "\n" + metal_src(K_XN, "ikxn_probe.metal", [])
+  let experts = 128
+  let cnt = xb_counts(2048, experts, 8, skew)
+  var ob = BytesBuilder.with_capacity(experts * 4 + 8)
+  var tot = 0
+  var tiles = 0
+  for e in 0..experts {
+    ob.write_le(tot, 4)
+    let t = (cnt[e] + 63) / 64
+    tiles += t
+    tot += cnt[e]
+  }
+  ob.write_le(tot, 4)
+  ob.write_le(tot, 4)
+  let cap = tot + 64
+  var ks: List[Int] = []
+  for kn in [kname, "ikcopyh"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(e) => {
+        expect(e) == ""
+        return (-1, 0)
+      }
+    }
+  }
+  var a: List[Float] = []
+  for i in 0..(cap * k) {
+    a.push(Float((i * 37 + 11) % 101) / 103.0 - 0.49)
+  }
+  let af = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(af, 0, q35t_f32s(a))
+  let ab = mg.xg_alloc(a.len() * 2 + 64)
+  var wbs: List[Int] = []
+  var sbs: List[Int] = []
+  for i in 0..24 {
+    wbs.push(inkt_words(experts * r * (k / 8), 4, 2147483647, 7 + i))
+    sbs.push(inkt_words(experts * r * (k / 16) + 64, 1, 120, 13 + i))
+  }
+  let off = mg.xg_alloc(experts * 4 + 8)
+  mg.xg_write_at(off, 0, ob.freeze())
+  let c1 = mg.xg_alloc(cap * r * 4)
+  mg.xg_zero(c1)
+  let gp = [u(k), u(r), u(cap), u(experts)]
+  mg.xg_begin()
+  run_plain(ks[1], [af, ab], cap * k, [u(0), u(0), u(k), u(k), u(k)])
+  if mg.xg_commit() < 0 {
+    return (-2, 0)
+  }
+  var ts: List[Int] = []
+  for round in 0..51 {
+    mg.xg_begin()
+    let _y = kadd(ks[0], [ab, wbs[round % 24], sbs[round % 24], off, c1], (r / 64) * 128, cap / 64 + experts, 128, gp)
+    let t1 = mg.xg_commit()
+    if round >= 4 {
+      ts.push(t1)
+    }
+  }
+  let srt = ts.sort()
+  for buf in wbs {
+    mg.xg_free(buf)
+  }
+  for buf in sbs {
+    mg.xg_free(buf)
+  }
+  for buf in [af, ab, off, c1] {
+    mg.xg_free(buf)
+  }
+  (srt[srt.len() / 2], tiles)
+}
+
+test "xbench nax w13: ikxqfn (left: median us, tiles of 64)" {
+  expect(xb_nax(2304, 2304, 0, "ikxqfn")) == (0, 0)
+}
+
+test "xbench nax w2: ikxqfn" {
+  expect(xb_nax(1152, 2304, 0, "ikxqfn")) == (0, 0)
+}
+
+test "xbench probe w13: dequant only (3) and product only (4), left: median us of ikxqf64h alone" {
+  let (_p1, dq, _t1, _l1) = xb_time(2304, 2304, 0, 3)
+  let (_p2, mm, _t2, _l2) = xb_time(2304, 2304, 0, 4)
+  expect([dq, mm]) == [0, 0]
+}
+
+test "xbench nax half w13: ikxqfnh (left: median us, tiles)" {
+  expect(xb_nax(2304, 2304, 0, "ikxqfnh")) == (0, 0)
+}
+
+test "xbench nax probe w13: product only, then decode only (left: median us)" {
+  let (mm, _t1) = xb_nax(2304, 2304, 0, "ikxqfnmm")
+  let (dq, _t2) = xb_nax(2304, 2304, 0, "ikxqfndq")
+  expect([mm, dq]) == [0, 0]
+}

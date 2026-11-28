@@ -401,6 +401,12 @@ struct Ink {
   k_xqfh: Int
   k_xqfhp: Int
   k_xslots1: Int
+  k_xslotsp: Int
+  k_xslotsn: Int
+  k_xqfn: Int
+  k_xactn: Int
+  xse: Int
+  xof: Int
   k_xgathh: Int
   k_xacth: Int
   xgh: Int
@@ -469,6 +475,7 @@ struct Ink {
   // logit's sum; in the default (not the exact opt-in)
   k_sig: Int
   k_rank: Int
+  k_rankp: Int
   k_conv: Int
   k_convst: Int
   k_attsc: Int
@@ -563,6 +570,9 @@ fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
   m.k_xqfh = mk_kernel(bs, "ikxqfh")?
   m.k_xqfhp = mk_kernel(bs, "ikxqfhp")?
   m.k_xgathh = mk_kernel(bs, "ikxgathh")?
+  // (the 16 bit kernels of the float4 layers' nax path: compiled with the same IKH16 as ikxgathh's output)
+  m.k_xqfn = mk_kernel(bs, "ikxqfn")?
+  m.k_xactn = mk_kernel(bs, "ikxactn")?
   m.k_xacth = mk_kernel(bs, "ikxacth")?
   m.k_xqah = mk_kernel(bs, "ikxqah")?
   m.k_copyh = mk_kernel(bs, "ikcopyh")?
@@ -777,7 +787,7 @@ fn (var m: Ink) fa_shape(bq: Int) -> () ! Str {
 // back to it), and where a block of 32 keys is contiguous in the cache: a ring that is a multiple of 32, or a
 // cache that never wraps (`ring` is then max_pos).
 fn ink_fa_nax(fuse: Int, kvh: Int, ring: Int, max_pos: Int) -> Bool {
-  fuse & 549755813888 != 0 && kvh > 0 && (ring % 32 == 0 || ring == max_pos)
+  fuse & INK_FB_39 != 0 && kvh > 0 && (ring % 32 == 0 || ring == max_pos)
 }
 
 // The bytes a cached value takes: 2 under XO_INK_KVH, 4 otherwise.
@@ -1034,7 +1044,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, thr: ink_alloc(16)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
-    k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?,
+    k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
@@ -1060,7 +1070,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     // ink_batch_check.sh's run with XO_INK_BX=512)
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
-    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xqfhp: mk_kernel(src, "ikxqfhp")?, k_xslots1: mk_kernel(src, "ikxslots1")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
+    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xqfhp: mk_kernel(src, "ikxqfhp")?, k_xslots1: mk_kernel(src, "ikxslots1")?, k_xslotsp: mk_kernel(src, "ikxslotsp")?, k_xslotsn: mk_kernel(src, "ikxslotsn")?, k_xqfn: mk_kernel(src, "ikxqfn")?, k_xactn: mk_kernel(src, "ikxactn")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
     k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, k_attvgp: mk_kernel(src, "ikattvgp")?, k_attvgm: mk_kernel(src, "ikattvgm")?, vgp: ink_alloc(64 * 8 * qw)?, k_attvmv: mk_kernel(src, "ikattvmv")?, k_attvgn: mk_kernel(src, "ikattvgn")?, vmp: ink_alloc(64 * kvh * 64 * hd)?, kvh: 0, kvset: false, fa_bq: 32, fnft: INK_FNFT_DEF, atpb_s: 64, atpb_g: 64, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
@@ -1080,7 +1090,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
-    xsl: ink_alloc(bx * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?, xtb: ink_alloc(xslots / (4 * INK_XM) + 1)?, xts: ink_alloc(xslots / INK_XM)?,
+    xsl: ink_alloc(bx * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?, xtb: ink_alloc(xslots / (4 * INK_XM) + 1)?, xts: ink_alloc(xslots / INK_XM)?, xse: ink_alloc(xslots)?, xof: ink_alloc(experts + 2)?,
     xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
     xpart: ink_alloc(xslots * h)?,
     dump: "",
@@ -1109,7 +1119,7 @@ fn (m: Ink) mixq(nb: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int
 // ikctlo's row by row ones or the sizes do not fit (the rank a multiple of the parts, a grid of whole SIMD
 // groups).
 fn (m: Ink) split() -> Int {
-  let p = if m.fuse & 32 != 0 { 8 } else if m.fuse & 16 != 0 { 4 } else { 0 }
+  let p = if m.fuse & INK_FB_5 != 0 { 8 } else if m.fuse & INK_FB_4 != 0 { 4 } else { 0 }
   if p == 0 || m.rank % p != 0 || (m.hidden * p) % 32 != 0 {
     return 0
   }
@@ -1132,6 +1142,56 @@ const INK_SNK: Int = 4096
 // rows (bit 4096), and for the batches the row kernels take the router's scores and the gate's values with
 // shorter runs a thread (bits 8192 and 16384) and the norm and mix with four threads a lane (bit 65536): the same bits as the kernels one by one (tasks #1030 to
 // #1035; bench/results/ink-fuse-2026-11-27.md).
+// XO_INK_FUSE's bits, one name each; a new bit takes the next free exponent here, and TestInkFuseBitsUnique (ink_test.xo) fails on two names
+// sharing a bit or on a number written after `fuse &` in the source (task #1051: two agents took 2^58). Owners in the comments where known.
+const INK_FB_0: Int = 1  // loopbf rows (task #1030)
+const INK_FB_1: Int = 2  // row chains
+const INK_FB_2: Int = 4  // row chains
+const INK_FB_3: Int = 8
+const INK_FB_4: Int = 16  // one position's attention, gen1
+const INK_FB_5: Int = 32
+const INK_FB_6: Int = 64
+const INK_FB_7: Int = 128  // scores key blocks (with 8: 384)
+const INK_FB_8: Int = 256  // scores key blocks (with 7: 384)
+const INK_FB_9: Int = 512
+const INK_FB_10: Int = 1024
+const INK_FB_11: Int = 2048
+const INK_FB_12: Int = 4096
+const INK_FB_13: Int = 8192
+const INK_FB_14: Int = 16384  // control gate rank
+const INK_FB_16: Int = 65536
+const INK_FB_17: Int = 131072  // half caches' qm1d (131072)
+const INK_FB_20: Int = 1048576  // experts by matmul2d, tiles of 64 (fp)
+const INK_FB_24: Int = 16777216  // experts by matmul2d, tiles of 64 (affine)
+const INK_FB_26: Int = 67108864
+const INK_FB_29: Int = 536870912
+const INK_FB_31: Int = 2147483648
+const INK_FB_33: Int = 8589934592
+const INK_FB_35: Int = 34359738368
+const INK_FB_37: Int = 137438953472
+const INK_FB_38: Int = 274877906944
+const INK_FB_39: Int = 549755813888
+const INK_FB_40: Int = 1099511627776
+const INK_FB_41: Int = 2199023255552
+const INK_FB_42: Int = 4398046511104
+const INK_FB_43: Int = 8796093022208
+const INK_FB_44: Int = 17592186044416
+const INK_FB_45: Int = 35184372088832  // experts for nb <= 8 (#1050)
+const INK_FB_47: Int = 140737488355328  // experts slots1 (#1050)
+const INK_FB_48: Int = 281474976710656  // gather_qmv for a position's picks (#1050)
+const INK_FB_49: Int = 562949953421312
+const INK_FB_50: Int = 1125899906842624
+const INK_FB_51: Int = 2251799813685248
+const INK_FB_52: Int = 4503599627370496  // ikrouteru, ikrouter's sums with the loads hoisted, same bits (#1050)
+const INK_FB_53: Int = 9007199254740992
+const INK_FB_54: Int = 18014398509481984
+const INK_FB_55: Int = 36028797018963968
+const INK_FB_56: Int = 72057594037927936
+const INK_FB_57: Int = 144115188075855872  // controller tables bf16 (#1051)
+const INK_FB_58: Int = 288230376151711744  // RESERVED: Lang 1's router, ikrouterk (#1050, l1050n)
+const INK_FB_59: Int = 576460752303423488  // RESERVED: xo-ai-fuse (undecided)
+const INK_FB_60: Int = 1152921504606846976  // ikxslotsn + ikxqfn, mlx's gather_qmm_rhs_nax for the fp experts (#1051)
+
 const INK_FUSE_EXACT: Int = 2769518479
 // The default in the default precision since 2026-11-27 (xw #506, decision 0773): INK_FUSE_EXACT's bits and
 // 34359738368, a batch's attention in one pass, mlx-lm's own kernel (ikattfa: half operands inside, float32
@@ -1147,7 +1207,10 @@ const INK_FUSE_EXACT: Int = 2769518479
 // 2^57 (oMLX's loop controller kernels ikldown, iklgates, iklout, ikldt). The stacked answer set (20 seeds a task,
 // 360 questions) missed 4 against the old default's 6 (one sided Fisher p 0.83), and the tokens at 16k are the old
 // default's. 2^51 (ikrouterp, the router's scores in another order of the sums) stays a switch (xw #501).
-const INK_FUSE: Int = 193937258155573199
+// Since 2026-11-28 (task #1051, lead's word: the logits are bit-identical to the old default's on 20,256 teacher-forced
+// tokens and 100 greedy tokens at 16,468 are equal) it also has 2^60 (ikxslotsn + ikxqfn, mlx's gather_qmm_rhs_nax for the
+// float4 experts: 16,468 token read 4,023 to 3,738 ms).
+const INK_FUSE: Int = 1346858762762420175
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -1156,18 +1219,18 @@ const INK_FNFT_DEF: Int = 1
 // Whether the gate's values run a SIMD group a value (ikctlogw, XO_INK_FUSE bit 16384, task #1035): the rank a
 // multiple of 32 up to 128.
 fn (m: Ink) wide_gate() -> Bool {
-  m.fuse & 16384 != 0 && m.rank % 32 == 0 && m.rank <= 128 && (m.hidden * m.gp) % 32 == 0
+  m.fuse & INK_FB_14 != 0 && m.rank % 32 == 0 && m.rank <= 128 && (m.hidden * m.gp) % 32 == 0
 }
 
 // Whether a batch of nb positions runs a layer step's three message gates side by side (XO_INK_FUSE bit 1, task
 // #1030): the batches the row kernels take, three rows a position in m.hid and m.ct.
 fn (m: Ink) fused(nb: Int) -> Bool {
-  m.fuse & 1 != 0 && !(m.mm > 0 && nb >= INK_MM) && 3 * nb <= m.bx
+  m.fuse & INK_FB_0 != 0 && !(m.mm > 0 && nb >= INK_MM) && 3 * nb <= m.bx
 }
 
 // Whether the stream's norm and the mix over n states that reads it go as one dispatch (XO_INK_FUSE bit 2).
 fn (m: Ink) fused2(n: Int) -> Bool {
-  m.fuse & 2 != 0 && n <= 8 && m.hidden <= 16 * INK_W
+  m.fuse & INK_FB_1 != 0 && n <= 8 && m.hidden <= 16 * INK_W
 }
 
 // rms(nb, x, xoff, xs, 0, st, soff + (n - 1) * hidden, ss) and then the mix of st's n states with nq queries
@@ -1182,7 +1245,7 @@ fn (m: Ink) rmsmix(nb: Int, x: Int, xoff: Int, xs: Int, st: Int, soff: Int, ss: 
       flags = flags | (1 << y)
     }
   }
-  if m.fuse & 65536 != 0 && nb < INK_MM {
+  if m.fuse & INK_FB_16 != 0 && nb < INK_MM {
     // (XO_INK_FUSE bit 65536: a threadgroup of 1,024, four threads a lane; small batches only)
     let _rw = kadd(m.k_rmsmixqw, [x, st, q, wb[0], wb[1], wb[2], out], 4 * INK_W, nb * nq, 4 * INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs)])
     return
@@ -1193,7 +1256,7 @@ fn (m: Ink) rmsmix(nb: Int, x: Int, xoff: Int, xs: Int, st: Int, soff: Int, ss: 
 // XO_INK_FUSE bit 144115188075855872 (task #1051): oMLX's loop controller kernels, ported (kernels/ink.metal, ikldt
 // to iklout): the tables as bf16 in oMLX's layout (made once by looptabs), three dispatches a gate row set.
 fn ink_loopbf(fuse: Int) -> Bool {
-  fuse & 144115188075855872 != 0
+  fuse & INK_FB_57 != 0
 }
 
 fn (var m: Ink) looptabs() -> () ! Str {
@@ -1294,7 +1357,7 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
       run_plain(m.k_copyh, [m.xn2, m.xnh], nb * 2 * h, [u(0), u(0), u(2 * h), u(2 * h), u(2 * h)])
       run_plain(m.k_copyh, [ly.down, m.dnh], 2 * h * m.rank, [u(c * 2 * h * m.rank), u(0), u(2 * h * m.rank), u(0), u(0)])
       let _p = kadd(m.k_mmnh, [m.xnh, m.dnh, m.hid], 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(0)])
-    } else if m.fuse & 4096 != 0 {
+    } else if m.fuse & INK_FB_12 != 0 {
       // (XO_INK_FUSE bit 4096: tiles of 16 rows, 4 times the threadgroups; task #1033)
       let _p = kadd(m.k_mmn16, [m.xn2, ly.down, m.hid], (m.rank / 16) * 128, n32 / 32, 128, [u(n32), u(m.rank), u(2 * h), u(0), u(0), u(c * 2 * h * m.rank)])
     } else {
@@ -1303,7 +1366,7 @@ fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w
   } else {
     let _r = kadd(m.k_ctlh2, [x, m.msg, ly.down, m.hid], INK_W, nb * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h)])
   }
-  if m.fuse & 64 != 0 && m.mm > 0 && nb >= INK_MM && m.rank == 64 && INK_B % 32 == 0 && h % 32 == 0 {
+  if m.fuse & INK_FB_6 != 0 && m.mm > 0 && nb >= INK_MM && m.rank == 64 && INK_B % 32 == 0 && h % 32 == 0 {
     // (XO_INK_FUSE bit 64, the batches whose hidden numbers ikmmn made above: the gain and forget sums are one
     // more product, the hidden numbers [positions, 64] times the gate's block of gf [64, 2h], into m.xn2, which
     // is free again; ikctlom applies the rule. matmul2d's order of the sums, not ikctlo's)
@@ -1350,7 +1413,7 @@ fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: In
     }
     let r64h = ((rows + 63) / 64) * 64
     let n32h = ((nb + 31) / 32) * 32
-    if m.fuse & 536870912 != 0 {
+    if m.fuse & INK_FB_29 != 0 {
       let n64h = ((nb + 63) / 64) * 64
       let _h6 = kadd(m.k_mmx64h, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n64h / 64, 128, [u(n64h), u(r64h), u(k), u(0), u(0), u(0)])
     } else {
@@ -1378,7 +1441,7 @@ fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: In
   // reference at the first layer step.)
   let r64 = ((rows + 63) / 64) * 64
   let n32 = ((nb + 31) / 32) * 32
-  if (m.mm == 1 || m.mm == 2) && m.fuse & 536870912 != 0 {
+  if (m.mm == 1 || m.mm == 2) && m.fuse & INK_FB_29 != 0 {
     // (XO_INK_FUSE bit 536870912: tiles of 64 positions; the batch's size is a multiple of 64, so there is room)
     let n64 = ((nb + 63) / 64) * 64
     let _r6 = kadd(m.k_mmx64, [m.xg, m.wun, m.cg], (r64 / 64) * 128, n64 / 64, 128, [u(n64), u(r64), u(k), u(0), u(0), u(0)])
@@ -1496,9 +1559,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
   }
   let dumping = m.dump != ""
   // (XO_INK_FUSE bit 8: one position's convolutions update their state themselves, ikconvs)
-  let f8 = m.fuse & 8 != 0 && nb == 1
+  let f8 = m.fuse & INK_FB_3 != 0 && nb == 1
   // (bit 512 with it: the keys' and the values' convolutions as one dispatch, ikconvs2; task #1032)
-  let f9 = f8 && m.fuse & 512 != 0
+  let f9 = f8 && m.fuse & INK_FB_9 != 0
   mg.xg_begin()
   run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
   m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
@@ -1645,7 +1708,7 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     let per = m.heads / m.kv_heads
     // (XO_INK_FUSE bit 4: when this position's attention goes through matmul2d, the branch below with
     // m.gen1, ikqkvg also lays the queries out by key head in m.qm, which ikattqg1 did in a dispatch of its own)
-    let qg1 = m.fuse & 4 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && pos + 1 >= INK_G1K && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
+    let qg1 = m.fuse & INK_FB_2 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && pos + 1 >= INK_G1K && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
     if qg1 {
       run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
     } else {
@@ -1657,9 +1720,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
     var sb0 = 0
     let kv8_gen = m.kv8 > 0 && nb == 1 && per == 3 && hd == 128 && m.gen1 > 0 && pos + 1 >= INK_G1K && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2))
-    if m.fuse & 34359738368 != 0 && m.amm > 0 && (nb >= INK_MM || (m.kv8drop > 0 && !kv8_gen)) && hd == 128 && !m.xhbit(16) {
+    if m.fuse & INK_FB_35 != 0 && m.amm > 0 && (nb >= INK_MM || (m.kv8drop > 0 && !kv8_gen)) && hd == 128 && !m.xhbit(16) {
       // (XO_INK_FUSE bit 34359738368: the whole batch in one pass, mlx-lm's method; no score buffer, so no parts)
-      if m.fuse & 137438953472 != 0 && m.extent % 64 == 0 && m.d_rel == 16 {
+      if m.fuse & INK_FB_37 != 0 && m.extent % 64 == 0 && m.d_rel == 16 {
         // (XO_INK_FUSE bit 137438953472: the table as one product)
         let _rb = kadd(m.k_attrbm, [m.rc, ly.rel, m.bt], (m.extent / 64) * 128, (nb * m.heads + 63) / 64, 128, [u(m.heads), u(m.d_rel), u(m.extent), u(0), u(nb * m.heads)])
       } else {
@@ -1689,7 +1752,7 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         // (XO_INK_FUSE bit 67108864: the caches as the products' second operands)
-        let kd = m.fuse & 67108864 != 0 && m.kvh == 0
+        let kd = m.fuse & INK_FB_26 != 0 && m.kvh == 0
         if m.xhbit(16) && m.kvh == 0 {
           run_plain(m.k_attqgh, [m.qc, m.qmh], m.heads * 64 * hd, [u(hd), u(m.heads), u(sb0), u(sn)])
           let _q = kadd(m.k_attqmh, [m.qmh, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
@@ -1698,14 +1761,14 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
           let _q = kadd(if kd { m.k_attqmd } else { m.k_attqm }, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.heads * 2, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(m.heads)])
         }
         run_plain(m.k_attrl2, [m.att, m.rc, ly.rel], m.heads * 64 * m.extent, [u(s2), u(p0), u(slide), u(m.window), u(m.heads), u(sn), u(j0), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
-        if m.fuse & 1024 != 0 && kt64 >= INK_SNK && kt64 <= 64 * 1024 {
+        if m.fuse & INK_FB_10 != 0 && kt64 >= INK_SNK && kt64 <= 64 * 1024 {
           // (XO_INK_FUSE bit 1024: a threadgroup of 1,024 threads a row, a thread a key, for long rows only:
           // on a window's 1,024 keys it has 32 times ikattsm2's threads for one key each and lost; task #1033)
           let _sn = kadd(m.k_attsn, [m.att, m.proj], 1024, m.heads * 64, 1024, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         } else {
           run(m.k_attsm2, [m.att, m.proj], m.heads * 64, [u(s2), u(roff + nr + qw + sb0 * pw), u(p0), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(j0), u(kt64), u(hd), u(m.d_rel), u(m.extent), u(sb0)])
         }
-        if kd && m.fuse & 8589934592 != 0 && kt64 >= 2 * m.vrb && hd % 64 == 0 {
+        if kd && m.fuse & INK_FB_33 != 0 && kt64 >= 2 * m.vrb && hd % 64 == 0 {
           // (XO_INK_FUSE bit 8589934592: a threadgroup a range of keys, the ranges' sums added in order)
           let ranges = (kt64 + m.vrb - 1) / m.vrb
           let _vr = kadd(m.k_attvrb, [m.att, vs.vc, m.vmr], (hd / 64) * 128, m.heads * ranges, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads), u(m.vrb)])
@@ -1713,7 +1776,7 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
           sb0 = sb0 + sn
           continue
         }
-        let v64 = kd && m.fuse & 2147483648 != 0
+        let v64 = kd && m.fuse & INK_FB_31 != 0
         let _v = kadd(if v64 { m.k_attvmd64 } else if kd { m.k_attvmd } else { m.k_attvm }, [m.att, vs.vc, m.vm], (hd / 16) * 128, if v64 { m.heads } else { m.heads * 2 }, 128, [u(hd), u(kvw), u(s2), u(j0), u(ring), u(per), u(kt), u(kt64), u(m.heads)])
         run_plain(m.k_attgo, [m.vm, m.proj, m.ho], sn * qw, [u(hd), u(m.heads), u(sb0), u(pw), u(roff + nr)])
         sb0 = sb0 + sn
@@ -1746,9 +1809,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
           sb0 = sb0 + sn
           continue
         }
-        if m.fuse & 9007199254740992 != 0 && !ly.sliding && per == 3 && hd == 128 && (m.kvh == 1 || m.kvh == 3) && kt >= 32768 {
+        if m.fuse & INK_FB_53 != 0 && !ly.sliding && per == 3 && hd == 128 && (m.kvh == 1 || m.kvh == 3) && kt >= 32768 {
           // (XO_INK_FUSE bit 9007199254740992: flash decode, oMLX's long_attention and its merge, task #1051)
-          let fsp = if m.fuse & 18014398509481984 != 0 { 64 } else { 256 }  // (bit 18014398509481984: 64 keys a SIMD group)
+          let fsp = if m.fuse & INK_FB_54 != 0 { 64 } else { 256 }  // (bit 18014398509481984: 64 keys a SIMD group)
           let nsplit = (kt + fsp - 1) / fsp
           run_plain(m.k_attfb, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(m.d_rel), u(m.extent)])
           let _fd = kadd(m.k_attfd, [m.qc, vs.kc, vs.vc, m.att, m.vpart], 256, ((nsplit + 7) / 8) * m.kv_heads, 256, [u(hd), u(kvw), u(kt), u(nsplit), u(ring), u(s2), u(m.extent), u(fsp), u(m.kv_heads)])
@@ -1763,28 +1826,28 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
           if !qg1 {
             run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
           }
-          if m.fuse & 36028797018963968 != 0 && m.kvh == 3 && hd == 128 {
+          if m.fuse & INK_FB_55 != 0 && m.kvh == 3 && hd == 128 {
             // (XO_INK_FUSE bit 36028797018963968, task #1050: MLX's sdpa_vector_2pass, blocks of 64 keys' strides, 128 with bit 72057594037927936)
-            let nbk = if m.fuse & 72057594037927936 != 0 { 128 } else if ly.sliding { m.atpb_s } else { m.atpb_g }
+            let nbk = if m.fuse & INK_FB_56 != 0 { 128 } else if ly.sliding { m.atpb_s } else { m.atpb_g }
             let _p1 = kadd(m.k_atp1, [m.qm, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads, 32 * per, [u(0), u(kvw), u(ring), u(first1), u(kt), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel)])
             let _p2 = kadd(m.k_atp2, [m.att, m.proj, m.ho], 1024 * m.heads, 1, 1024, [u(nbk), u(m.heads), u(roff + nr)])
             sb0 = sb0 + sn
             continue
           }
-          let _q = kadd(if m.fuse & 131072 != 0 { m.k_attqm1d } else { m.k_attqm1 }, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
+          let _q = kadd(if m.fuse & INK_FB_17 != 0 { m.k_attqm1d } else { m.k_attqm1 }, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         }
         run_plain(m.k_attrl1, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(slide), u(m.window), u(per), u(hd), u(m.d_rel), u(m.extent)])
         if kt >= INK_SXK {
           let nc = (kt64 + INK_SCK - 1) / INK_SCK
           let sp = [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(m.heads), u(kt64), u(hd), u(INK_SCK), u(m.extent), u(nc)]
-          if m.fuse & 384 == 384 && INK_SCK == INK_W {
+          if m.fuse & (INK_FB_7 | INK_FB_8) == 384 && INK_SCK == INK_W {
             // (XO_INK_FUSE bits 128 and 256: the row's largest value and its sum once a head)
             let _s1 = kadd(m.k_attsy1, [m.att, m.smx], INK_W, m.heads * nc, INK_W, sp)
             let _st = kadd(m.k_attsyt, [m.smx, m.proj, m.syr], INK_W, m.heads, INK_W, sp)
             let _s2 = kadd(m.k_attsy2b, [m.att, m.smx, m.syr], INK_W, m.heads * nc, INK_W, sp)
             let _sr = kadd(m.k_attsyr, [m.smx, m.proj, m.syr], INK_W, m.heads, INK_W, sp)
             run_plain(m.k_attsy3b, [m.att, m.syr], m.heads * nc * INK_SCK, sp)
-          } else if m.fuse & 128 != 0 && INK_SCK == INK_W {
+          } else if m.fuse & INK_FB_7 != 0 && INK_SCK == INK_W {
             // (XO_INK_FUSE bit 128: a threadgroup of INK_W threads a (head, chunk), a thread a key; task #1031)
             let _s1 = kadd(m.k_attsy1, [m.att, m.smx], INK_W, m.heads * nc, INK_W, sp)
             let _s2 = kadd(m.k_attsy2, [m.att, m.smx, m.proj], INK_W, m.heads * nc, INK_W, sp)
@@ -1795,14 +1858,14 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
             run_plain(m.k_attsx3, [m.att, m.smx, m.proj], m.heads * nc, sp)
           }
         } else {
-          if m.fuse & 2048 != 0 && kt64 <= 8 * 1024 {
+          if m.fuse & INK_FB_11 != 0 && kt64 <= 8 * 1024 {
             // (XO_INK_FUSE bit 2048: a threadgroup of 1,024 threads a head, a thread a key; task #1033)
             let _sn3 = kadd(m.k_attsn3, [m.att, m.proj], 1024, m.heads, 1024, [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(0), u(kt64), u(hd), u(m.d_rel), u(m.extent)])
           } else {
             run(m.k_attsm3, [m.att, m.proj], m.heads, [u(s2), u(roff + nr + qw), u(pos), u(slide), u(m.window), u(per), u(0), u(kt64), u(hd), u(m.d_rel), u(m.extent)])
           }
         }
-        let _v = kadd(if m.kvh == 2 { m.k_attvm1h2 } else if m.fuse & 131072 != 0 { m.k_attvm1d } else { m.k_attvm1 }, [m.att, vs.vc, m.vpart], (hd / 64) * 128, ranges * m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(INK_VR), u(kt), u(kt64), u(m.kv_heads)])
+        let _v = kadd(if m.kvh == 2 { m.k_attvm1h2 } else if m.fuse & INK_FB_17 != 0 { m.k_attvm1d } else { m.k_attvm1 }, [m.att, vs.vc, m.vpart], (hd / 64) * 128, ranges * m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(INK_VR), u(kt), u(kt64), u(m.kv_heads)])
         run_plain(m.k_attvr2, [m.vpart, m.proj, m.ho], qw, [u(hd), u(per), u(m.kv_heads), u(ranges), u(roff + nr)])
         sb0 = sb0 + sn
         continue
@@ -1819,7 +1882,7 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
       run(m.k_attsm, [m.att, m.proj], sn * m.heads, [u(m.max_pos), u(roff + nr + qw + sb0 * pw), u(pos + sb0), u(slide), u(m.window), u(pw), u(m.heads)])
       // (as the experts: Ink.group positions or more share a walk of the keys; sums' last bits differ)
       let (shared, vrows) = ink_attv_grid(sn, m.heads, hd, m.group)
-      if shared && sn <= 8 && m.kvh > 0 && m.fuse & 2199023255552 != 0 && !ly.sliding && keys > 512 && hd % 64 == 0 && per <= 8 {
+      if shared && sn <= 8 && m.kvh > 0 && m.fuse & INK_FB_41 != 0 && !ly.sliding && keys > 512 && hd % 64 == 0 && per <= 8 {
         // (XO_INK_FUSE bit 2199023255552, task #1050: the values through matmul2d over the keys every position has, ikattvmv; the positions' own keys and the gate in ikattvgn)
         let shk = pos + sb0 + 1
         var blen = 256
@@ -1830,7 +1893,7 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         let mp = [u(hd), u(kvw), u(m.max_pos), u(m.heads), u(per), u(roff + nr + sb0 * pw), u(ring), u(shk), u(m.kv_heads), u(pw), u(sn), u(nblk), u(sb0), u(blen), u(sn * m.heads)]
         let _mv = kadd(m.k_attvmv, [m.att, vs.vc, m.vmp], (hd / 64) * 128, m.kv_heads * nblk, 128, mp)
         run_plain(m.k_attvgn, [m.vmp, m.att, vs.vc, m.proj, m.ho], sn * qw, mp)
-      } else if shared && sn <= 8 && m.kvh > 0 && m.fuse & 1099511627776 != 0 && keys > 512 {
+      } else if shared && sn <= 8 && m.kvh > 0 && m.fuse & INK_FB_40 != 0 && keys > 512 {
         // (XO_INK_FUSE bit 1099511627776, task #1050: the keys in blocks, partial sums and a merge; ikattvgp)
         var blen = 256
         if (keys + 7 + blen - 1) / blen > 64 {
@@ -1881,19 +1944,19 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     } else {
       m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, ly.mlp_q, 0, 1, ly.mlp_norm, m.fx, 0, h, false)
     }
-    if m.fuse & 274877906944 != 0 && m.mm > 0 && nb >= INK_MM && m.experts % 64 == 0 {
+    if m.fuse & INK_FB_38 != 0 && m.mm > 0 && nb >= INK_MM && m.experts % 64 == 0 {
       // (XO_INK_FUSE bit 274877906944: the logits as one product, positions up to a multiple of 32: m.fx and
       // m.rs have a batch's room, and what lies past the batch is never read)
       let n32r = ((nb + 31) / 32) * 32
       let _rm = kadd(m.k_mmx, [m.fx, ly.router_w, m.rs], (m.experts / 64) * 128, n32r / 32, 128, [u(n32r), u(m.experts), u(h), u(0), u(0), u(0)])
       run_plain(m.k_sig, [m.rs], nb * m.experts, [u(0)])
-    } else if m.fuse & 4503599627370496 != 0 && h % 256 == 0 && !(m.mm > 0 && nb >= INK_MM) {
-      // (XO_INK_FUSE bit 4503599627370496, task #1050: ikrouter's sums in its order with the loads hoisted, ikrouteru; the same bits)
+    } else if m.fuse & INK_FB_52 != 0 && h % 256 == 0 && !(m.mm > 0 && nb >= INK_MM) {
+      // (XO_INK_FUSE bit 2^52, task #1050: ikrouter's sums in its order with the loads hoisted, ikrouteru; the same bits)
       run(m.k_routeru, [ly.router_w, m.fx, m.rs], nb * m.experts, [u(h), u(0), u(m.experts), u(h)])
-    } else if m.fuse & 2251799813685248 != 0 && h % 128 == 0 && !(m.mm > 0 && nb >= INK_MM) {
+    } else if m.fuse & INK_FB_51 != 0 && h % 128 == 0 && !(m.mm > 0 && nb >= INK_MM) {
       // (XO_INK_FUSE bit 2251799813685248, task #1050: a SIMD group a (position, expert) with float4 loads, ikrouterp; the scores' last bits differ)
       let _rp = kadd(m.k_routerp, [ly.router_w, m.fx, m.rs], 32, nb * m.experts, 32, [u(h), u(0), u(m.experts), u(h)])
-    } else if m.fuse & 8192 != 0 && !(m.mm > 0 && nb >= INK_MM) {
+    } else if m.fuse & INK_FB_13 != 0 && !(m.mm > 0 && nb >= INK_MM) {
       // (XO_INK_FUSE bit 8192: INK_RG SIMD groups a (position, expert), shorter runs a thread; the batches the
       // row kernels take only: for a batch of 1,024 positions it is 33.5 million threads a layer step and the
       // 16,468 token read went from 14,460 to 24,297 ms)
@@ -1902,24 +1965,39 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
       run(m.k_router, [ly.router_w, m.fx, m.rs], nb * m.experts, [u(h), u(0), u(m.experts), u(h)])
     }
     // (the picks' scores go to m.wt; the experts' down kernel makes the weights from them)
-    run(m.k_rank, [m.rs, ly.router_b, m.idx, m.wt], nb * m.experts, [u(m.experts), u(m.top_k)])
+    run(m.k_rankp, [m.rs, ly.router_b, m.idx, m.wt], nb, [u(m.experts), u(m.top_k)])
     // (a batch of INK_GROUP positions or more runs the experts by expert: each expert's weights read once for
     // every position that picked it; fewer run them a (position, pick). The sums are the same either way.)
     if m.group > 0 && nb >= m.group {
       let _us = kadd(m.k_users, [m.idx, m.users], 32, m.experts, 32, [u(nb), u(m.top_k)])
-      let xnb = m.xmm > 0 && nb < INK_MM && ly.fp && il >= m.xlo && il < m.xhi && m.fuse & 35184372088832 != 0
+      let xnb = m.xmm > 0 && nb < INK_MM && ly.fp && il >= m.xlo && il < m.xhi && m.fuse & INK_FB_45 != 0
       if m.xmm > 0 && (nb >= INK_MM || xnb) {
         // (the picks in slots sorted by expert, an expert's users in tiles of INK_XM: gate and up rows, the
         // activation, the down rows, each position's sum)
         // (XO_INK_FUSE bit 35184372088832, xw #1050: this path for the nb <= 8 verify too, the slots of the picks only)
-        let xone = xnb && m.fuse & 140737488355328 != 0
+        let xone = xnb && m.fuse & INK_FB_47 != 0
         let xs = if xone { m.xslots } else if xnb { ((nb * m.top_k + m.experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM } else { m.xslots }
         let fl = if ly.fp { 1 } else { 0 }
-        run_plain(if xone { m.k_xslots1 } else { m.k_xslots }, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
-        if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
+        // (XO_INK_FUSE bit 1152921504606846976, task #1051: the slots of a float4 layer with no padding, one kernel for the
+        // products as mlx's gather_qmm_rhs_nax takes an expert's rows in tiles of up to 64, the last one partial)
+        let xn = !xone && ly.fp && m.xhbit(1) && m.fuse & INK_FB_60 != 0
+        if xn {
+          run(m.k_xslotsn, [m.users, m.xsl, m.xsb, m.xse, m.xof], m.experts, [u(m.experts), u(xs)])
+        } else if xone {
+          run_plain(m.k_xslots1, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
+        } else {
+          run(m.k_xslotsp, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
+        }
+        if xn {
+          run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
+          let _gn = kadd(m.k_xqfn, [m.xgh, ly.w13, ly.s13, m.xof, m.xc], (2 * m.inter / 64) * 128, xs / 64 + m.experts, 128, [u(h), u(2 * m.inter), u(xs), u(m.experts)])
+          run_plain(m.k_xactn, [m.xc, ly.g13, m.xse, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
+          let _dn = kadd(m.k_xqfn, [m.xhh, ly.w2, ly.s2, m.xof, m.xpart], (h / 64) * 128, xs / 64 + m.experts, 128, [u(m.inter), u(h), u(xs), u(m.experts)])
+          run_plain(m.k_xsums, [m.xpart, ly.g2, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
+        } else if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
           run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
           // (the tiles of 64 slots as the float32 products take them, then the units left over)
-          let xh64 = !xone && (ly.fp && m.fuse & 1048576 != 0) || (!ly.fp && m.fuse & 16777216 != 0)
+          let xh64 = !xone && (ly.fp && m.fuse & INK_FB_20 != 0) || (!ly.fp && m.fuse & INK_FB_24 != 0)
           let xhl = if xh64 { m.xts } else { m.xte }
           if xh64 {
             run_plain(m.k_xtiles, [m.users, m.xtb, m.xts], m.experts, [u(m.experts), u(xs)])
@@ -1950,8 +2028,8 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
           run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         } else {
         run_plain(m.k_xgath, [m.fx, m.xsb, m.xgx], xs * h, [u(h), u(0), u(h)])
-        let x64 = !xone && m.fuse & 1048576 != 0 && ly.fp
-        let xa = !xone && m.fuse & 16777216 != 0 && !ly.fp
+        let x64 = !xone && m.fuse & INK_FB_20 != 0 && ly.fp
+        let xa = !xone && m.fuse & INK_FB_24 != 0 && !ly.fp
         if ly.fp {
           if x64 {
             // (XO_INK_FUSE bit 1048576: the tiles of 64 slots, then the units left over)
@@ -1982,9 +2060,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         }
       } else if ly.fp {
-        let fv = nb <= 8 && m.fuse & 4398046511104 != 0
-        let fv1 = nb <= 8 && m.fuse & 8796093022208 != 0
-        let fv2 = nb <= 8 && m.fuse & 17592186044416 != 0
+        let fv = nb <= 8 && m.fuse & INK_FB_42 != 0
+        let fv1 = nb <= 8 && m.fuse & INK_FB_43 != 0
+        let fv2 = nb <= 8 && m.fuse & INK_FB_44 != 0
         run(if fv { m.k_x13fv } else if fv1 { m.k_x13fz1 } else if fv2 { m.k_x13fz2 } else { m.k_x13fg }, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
         run(if fv { m.k_x2fv } else { m.k_x2fg }, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
         run_plain(m.k_xsum, [m.part, ly.g2, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(1)])
@@ -1993,13 +2071,13 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         run(m.k_x2ag, [ly.w2, ly.s2, ly.g2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
         run_plain(m.k_xsum, [m.part, m.none, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(0)])
       }
-    } else if ly.fp && m.fuse & 281474976710656 != 0 {
+    } else if ly.fp && m.fuse & INK_FB_48 != 0 {
       // (XO_INK_FUSE bit 281474976710656, task #1050: mlx's gather_qmv for a position's picks, ikx13m and ikx2m;
       // bit 562949953421312: the pairs on the grid's x, the tiles on y; bit 1125899906842624 (with it, one chunk): the pairs
       // sorted by expert, ikpord, as oMLX's verify_experts.py)
       let parts = ink_parts(nb, m.top_k * m.inter)
-      var mode = if m.fuse & 562949953421312 != 0 || m.fuse & 1125899906842624 != 0 { 1 } else { 0 }
-      if m.fuse & 1125899906842624 != 0 && parts.len() == 1 {
+      var mode = if m.fuse & INK_FB_49 != 0 || m.fuse & INK_FB_50 != 0 { 1 } else { 0 }
+      if m.fuse & INK_FB_50 != 0 && parts.len() == 1 {
         mode = 2
         run_plain(m.k_pord, [m.idx, m.ord], nb * m.top_k, [u(nb * m.top_k), u(m.top_k)])
       }
