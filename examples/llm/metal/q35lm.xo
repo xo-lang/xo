@@ -180,7 +180,8 @@ fn (n: Q35Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[L
   (out, cs)
 }
 
-fn (n: Q35Lm) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+// chat.Engine.sample_last: not on this path (-1: the greedy pick stands).
+fn (n: Q35Lm) sample_last(opts: SampleOpts) -> Int { -1 }
 
 // The conversation cut to its first k positions: the states' copy put
 // back when the cut is at or after its mark, the start otherwise, and

@@ -53,11 +53,11 @@ pub interface Engine {
   // run (at least the first; none at all on failure) and the caches
   // grown by as many positions as picks
   fn multi_ahead(self, toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) uses ffi
-  // a token drawn from the logits the last read left, at a
-  // temperature, from the most likely tokens that make up top_p of
-  // the probability, with u in [0, 1); -1 where the backend has none
-  // (the greedy pick then stands)
-  fn sample_last(self, temp: Float, top_p: Float, u: Float) -> Int uses ffi
+  // a token drawn from the logits the last read left, as opts says
+  // (SampleOpts); -1 where the backend has none (the greedy pick then
+  // stands). A backend that cannot do one of opts' cuts (min_p) ignores
+  // it and says so in its own doc comment.
+  fn sample_last(self, opts: SampleOpts) -> Int uses ffi
   // the cache cut back to its first n positions (cache is consumed)
   fn truncate(self, cache: Cache, n: Int) -> Cache uses ffi
   // a second cache holding the first n positions; cache stays
@@ -593,7 +593,27 @@ fn chat_prompt(msgs: List[Msg], kind: Str) -> Str {
 struct Pick {
   temp: Float
   top_p: Float
+  min_p: Float
   seed: Int
+}
+
+// How one token is drawn from the logits (Engine.sample_last): at the
+// temperature, from the tokens that make up top_p of the probability and
+// whose probability is at least min_p times the best's (0: no min_p cut),
+// with the noise from seed (a number in [0, 2^31), the request's) and step (the index of the draw in the reply: 0
+// for its first token; the noise is a function of the two, so a backend that has the next draws sampled before
+// the server asks, as a step in flight does, draws the same tokens as one that waits).
+pub struct SampleOpts {
+  pub temp: Float
+  pub top_p: Float
+  pub min_p: Float
+  pub seed: Int
+  pub step: Int
+}
+
+// The opts of a request's draw number `step`: its pick, and u in [0, 1) as the seed.
+fn opts_of(pick: Pick, u: Float, step: Int) -> SampleOpts {
+  SampleOpts{temp: pick.temp, top_p: pick.top_p, min_p: pick.min_p, seed: Int(u * 2147483648.0) % 2147483648, step: step}
 }
 
 // The pick a request's JSON asks for.
@@ -608,11 +628,16 @@ fn pick_of(v: json.Value) -> Pick {
     Some(json.Value.Int(n)) => Float(n)
     _ => 1.0
   }
+  let min_p = match v.get("min_p") {
+    Some(json.Value.Num(f)) => f
+    Some(json.Value.Int(n)) => Float(n)
+    _ => 0.0
+  }
   let seed = match v.get("seed") {
     Some(json.Value.Int(n)) => n
     _ => 0
   }
-  Pick{temp: if temp < 0.0 { 0.0 } else if temp > 2.0 { 2.0 } else { temp }, top_p: top_p, seed: seed}
+  Pick{temp: if temp < 0.0 { 0.0 } else if temp > 2.0 { 2.0 } else { temp }, top_p: top_p, min_p: if min_p < 0.0 { 0.0 } else if min_p > 1.0 { 1.0 } else { min_p }, seed: seed}
 }
 
 // The next of a request's draws: a Lehmer generator's state, and the
@@ -669,6 +694,8 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
   var u0 = 0.0
   (rs, u0) = draw(rs)
   (rs, u0) = draw(rs)
+  // (the draws after the first, of the reply's tokens: step 1 on)
+  var ns = 1
   let tg0 = clock.now()
   let ids = tk.encode(prompt)
   // the request's marks as positions: where the ids of the prompt up to
@@ -779,7 +806,7 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
         let (t, c) = m.read(last, cache)
         var t2 = t
         if drawn && t >= 0 {
-          let d = m.sample_last(pick.temp, pick.top_p, u0)
+          let d = m.sample_last(opts_of(pick, u0, 0))
           if d >= 0 {
             t2 = d
           }
@@ -945,16 +972,18 @@ fn generate[fx: Effects](m: Engine, tk: Tokenizer, sh: Shared, clock: Clock, pro
     // held in part, and none for 8 tokens after a miss.
     var did = false
     if drawn {
-      var u1 = 0.0
-      (rs, u1) = draw(rs)
       let one = [tok]
+      let dopts = opts_of(pick, u0, ns)
+      ns = ns + 1
+      // (step, not read: no prompt's state is kept at a reply's token; an engine with a step in flight takes the
+      // token it was fed)
       (tok, cache) = sh.gpu.with(fn(var n) {
         n = n + 1
-        let (t, c) = m.read(one, cache)
+        let (t, c) = m.step(one, cache)
         if t < 0 {
           return (t, c)
         }
-        let d = m.sample_last(pick.temp, pick.top_p, u1)
+        let d = m.sample_last(dopts)
         (if d >= 0 { d } else { t }, c)
       })
       continue
@@ -1493,7 +1522,7 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     let prompt = format_prompt(be.format(), chat, [])
     let pick = match json.parse_value(req.body.to_str_lossy()) {
       Ok(v) => pick_of(v)
-      Err(_) => Pick{temp: 0.0, top_p: 1.0, seed: 0}
+      Err(_) => Pick{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0}
     }
     if body.stream {
       return http.stream(200, fn(w) -> () ! IoErr {

@@ -148,6 +148,112 @@ kernel void ikargr(device const uint *part [[buffer(0)]], device uint *ids [[buf
   }
 }
 
+// Sampling on the GPU (task #1051, the async decode for sampled generation): the Gumbel-max trick. A token drawn from
+// softmax(softcap(logits) / T) is the argmax of softcap(x_j) / T + g_j with g_j = -ln(-ln(u_j)), u_j in (0, 1) from a
+// counter-based hash of (seed, step, j), so no state is kept between steps and the host computes the same noise
+// (ink.xo's ink_gumbel). The key goes through ikargr's chunk reduction like ikargp's logits. softcap(x) = 30 tanh(x / 30).
+// p: vocab, chunks, seed, step, bits of 1 / T, 1 when thr[0] (ikthr's) cuts the tokens whose softcap(x) is under it
+inline uint ikfmix(uint x) {
+  x ^= x >> 16; x *= 0x85EBCA6Bu; x ^= x >> 13; x *= 0xC2B2AE35u; x ^= x >> 16;
+  return x;
+}
+inline float ikgumbel(uint seed, uint step, uint j) {
+  uint h = ikfmix(j * 0x9E3779B1u + step * 0x85EBCA6Bu + seed * 0xC2B2AE35u);
+  h = ikfmix(h + 0x165667B1u);
+  float u = (float(h >> 8) + 0.5f) * (1.0f / 16777216.0f);
+  return -metal::precise::log(-metal::precise::log(u));
+}
+kernel void ikargs(device const float *lg [[buffer(0)]], device uint *part [[buffer(1)]],
+                   device const float *thr [[buffer(2)]],
+                   constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                   uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[8];
+  threadgroup uint pi[8];
+  uint g = gt.y;
+  uint cl = (p[0] + p[1] - 1u) / p[1];
+  uint lo = g * cl;
+  uint hi = min(p[0], lo + cl);
+  float it = as_type<float>(p[4]);
+  float th = p[5] != 0u ? thr[0] : -INFINITY;
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float sc = 30.0f * metal::precise::tanh(lg[j] / 30.0f);
+    float x = sc * it + ikgumbel(p[2], p[3], j);
+    if (sc >= th && x > best) { best = x; bi = j; }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1; q < 8u; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[g * 2u] = as_type<uint>(bv);
+    part[g * 2u + 1u] = bj;
+  }
+}
+
+// top_p and min_p on the GPU, mlx_lm's sample_utils rules (on softmax(softcap(x)), before the temperature): a token is
+// kept when its probability is at least min_p times the best's, and when the probability of the tokens ahead of it (the
+// larger ones) is under top_p. One threadgroup of 256 threads leaves in thr[0] the cut: the keepers are the tokens with
+// softcap(x) >= thr[0]. top_p is a bisection on the cut (32 rounds over scratch sc, the soft-capped scores): the
+// largest cut that keeps a mass of at least top_p. Ties are all kept. p: vocab, bits of top_p, bits of min_p
+kernel void ikthr(device const float *lg [[buffer(0)]], device float *sc [[buffer(1)]], device float *thr [[buffer(2)]],
+                  constant uint *p [[buffer(30)]], uint tid [[thread_index_in_threadgroup]],
+                  uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup float red[8];
+  uint vocab = p[0];
+  float top_p = as_type<float>(p[1]);
+  float min_p = as_type<float>(p[2]);
+  float mx = -INFINITY;
+  for (uint j = tid; j < vocab; j += 256u) {
+    float v = 30.0f * metal::precise::tanh(lg[j] / 30.0f);
+    sc[j] = v;
+    mx = max(mx, v);
+  }
+  mx = simd_max(mx);
+  if ((tid & 31u) == 0) { red[sg] = mx; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  mx = red[0];
+  for (uint q = 1; q < 8u; q++) { mx = max(mx, red[q]); }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float z = 0.0f;
+  for (uint j = tid; j < vocab; j += 256u) { z += metal::precise::exp(sc[j] - mx); }
+  z = simd_sum(z);
+  if ((tid & 31u) == 0) { red[sg] = z; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  z = 0.0f;
+  for (uint q = 0; q < 8u; q++) { z += red[q]; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float cut = min_p > 0.0f ? mx + metal::precise::log(min_p) : -INFINITY;
+  if (top_p < 1.0f) {
+    float a = mx - 60.0f;
+    float b = mx + 1.0f;
+    for (uint r = 0; r < 32u; r++) {
+      float mid = 0.5f * (a + b);
+      float m = 0.0f;
+      for (uint j = tid; j < vocab; j += 256u) {
+        float v = sc[j];
+        if (v >= mid) { m += metal::precise::exp(v - mx); }
+      }
+      m = simd_sum(m);
+      if ((tid & 31u) == 0) { red[sg] = m; }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      float tot = 0.0f;
+      for (uint q = 0; q < 8u; q++) { tot += red[q]; }
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (tot >= top_p * z) { a = mid; } else { b = mid; }
+    }
+    cut = max(cut, a);
+  }
+  if (tid == 0) { thr[0] = cut; }
+}
+
 // matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64: IKXRED) and in the
 // dense product in tiles of 64 positions (ikmmx64: IKMRED; ikmmr is ikmmx with the flag). False, exact, in this
 // source as it stands, which is what the kernels' unit tests compile. The engine's default since 2026-11-27 is
@@ -381,6 +487,7 @@ kernel void ikconvs(device const float *x [[buffer(0)]], device float *st [[buff
   float s = cur + k0 * cur + k1 * h2 + k2 * h1 + k3 * h0;
   s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
   out[p[6] + c] = p[2] != 0 ? s + res[c] : s;
+  st[3 * C + c] = h0;
   st[c] = h1;
   st[C + c] = h2;
   st[2 * C + c] = cur;
@@ -409,6 +516,7 @@ static inline void ikconvs1(const device float *x, device float *st, const devic
   float s = cur + k0 * cur + k1 * h2 + k2 * h1 + k3 * h0;
   s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
   out[ooff + c] = s;
+  st[3 * C + c] = h0;
   st[c] = h1;
   st[C + c] = h2;
   st[2 * C + c] = cur;
@@ -431,18 +539,21 @@ kernel void ikconvs2(device const float *x0 [[buffer(0)]], device const float *x
 }
 
 // A convolution's state after a batch of B positions: the three inputs before the next position (the batch's
-// last rows, and st's own where the batch is shorter than three). A thread a channel. p: C, xoff, xstride, B
+// last rows, and st's own where the batch is shorter than three), and in a fourth row the one before them
+// (task #1051: a step in flight past a stop is undone by shifting the rows back, ink.xo's conv_unstep; st holds
+// four rows, ikconvs and ikconvs1 write the fourth too). A thread a channel. p: C, xoff, xstride, B
 kernel void ikconvst(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
                      constant uint *p [[buffer(30)]], uint c [[thread_position_in_grid]]) {
   uint C = p[0], B = p[3];
-  float v[3];
-  for (uint k = 0; k < 3; k++) {
-    int rel = int(B) - 3 + int(k);
+  float v[4];
+  for (uint k = 0; k < 4; k++) {
+    int rel = int(B) - 4 + int(k);
     v[k] = rel >= 0 ? x[p[1] + uint(rel) * p[2] + c] : st[uint(3 + rel) * C + c];
   }
-  st[c] = v[0];
-  st[C + c] = v[1];
-  st[2 * C + c] = v[2];
+  st[3 * C + c] = v[0];
+  st[c] = v[1];
+  st[C + c] = v[2];
+  st[2 * C + c] = v[3];
 }
 
 // The first key position b of a batch attends to, and how many: every held position, or the last `window`.

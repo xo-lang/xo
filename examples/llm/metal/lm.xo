@@ -16,6 +16,7 @@ use c "xometal.h" link "libxometal.dylib" as mg
 // conversations (gemma_multi) points the aliases at the buffers' start
 // and passes each one's first row. A cache without a slot is empty.
 type Cache = chat.Cache
+type SampleOpts = chat.SampleOpts
 
 enum Lm {
   Llama(m: Model)
@@ -745,12 +746,13 @@ fn (n: Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List
 // total, and one is drawn with u in [0, 1). Gemma's logits get their
 // soft cap here (30 tanh(x / 30): the greedy pick skips it, since it
 // keeps the order). -1 when the logits are not there.
-fn (n: Lm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+// min_p is ignored here (no min_p cut on this path).
+fn (n: Lm) sample_last(opts: SampleOpts) -> Int {
   let (buf, vocab, cap) = match n {
     Lm.Llama(m) => (m.logits, m.cfg.vocab, 0.0)
     Lm.Gemma(g) => (g.logits, g.vocab, 30.0)
   }
-  sample_buf(buf, vocab, cap, temp, top_p, u)
+  sample_buf(buf, vocab, cap, opts.temp, opts.top_p, Float(opts.seed) / 2147483648.0)
 }
 
 // A token drawn from a buffer of scores (vocab float32 values) at a

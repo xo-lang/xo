@@ -287,7 +287,8 @@ fn (n: QLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[Lis
   (out, cs)
 }
 
-fn (n: QLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+// chat.Engine.sample_last: not on this path (-1: the greedy pick stands).
+fn (n: QLm) sample_last(opts: SampleOpts) -> Int { -1 }
 
 fn (n: QLm) truncate(cache: Cache, k: Int) -> Cache {
   Cache{keys: cache.keys, values: [], len: if k < cache.len { k } else { cache.len }}

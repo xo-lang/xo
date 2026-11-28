@@ -40,6 +40,7 @@ struct Model {
 // Each layer's keys and values so far (array handles), and how many
 // positions they hold.
 type Cache = chat.Cache
+type SampleOpts = chat.SampleOpts
 
 fn num(v: json.Value, key: Str) -> Float ! Str {
   match v.get(key) {

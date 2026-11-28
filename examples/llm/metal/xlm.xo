@@ -727,14 +727,15 @@ fn (n: XLm) multi_ahead(toks: List[List[Int]], caches0: List[Cache]) -> (List[Li
 // A token drawn from the last read's scores (lm.xo's sample_buf, with
 // the model's soft cap). The server reads a token a turn when it
 // draws, so no step is in flight over these scores.
-fn (n: XLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+// min_p is ignored here (no min_p cut on this path).
+fn (n: XLm) sample_last(opts: SampleOpts) -> Int {
   let last = n.lastn.with(fn(var k) {
     k + 0
   })
   if last <= 0 {
     return -1
   }
-  sample_buf(n.m.head_buf(last), n.m.vocab, n.m.softcap, temp, top_p, u)
+  sample_buf(n.m.head_buf(last), n.m.vocab, n.m.softcap, opts.temp, opts.top_p, Float(opts.seed) / 2147483648.0)
 }
 
 fn (n: XLm) truncate(cache: Cache, k: Int) -> Cache {

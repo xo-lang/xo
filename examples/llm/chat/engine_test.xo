@@ -131,7 +131,7 @@ fn (n: FakeEngine) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (L
 }
 
 // (no draw of its own: the pick stands)
-fn (n: FakeEngine) sample_last(temp: Float, top_p: Float, u: Float) -> Int { -1 }
+fn (n: FakeEngine) sample_last(opts: SampleOpts) -> Int { -1 }
 
 fn (n: FakeEngine) truncate(cache: Cache, k: Int) -> Cache {
   n.cell.with(fn(var r) {
@@ -250,7 +250,7 @@ test "a marked prompt is read up to its mark, the engine told, then the rest; la
   let n = tk.encode(raw).len()
   var want = ["new", "feed ${at}@0", "mark@${at}", "read ${all - at}@${at}"]
   for i in 0..n {
-    want.push("read 1@${all + i}")
+    want.push("step 1@${all + i}")
   }
   expect(m.take_log()) == want
   expect(usage_of(body)) == "read ${all - at}, kept ${at}, held 0, out ${n}"

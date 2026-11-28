@@ -6,7 +6,7 @@ const INK_RAW = "<|message_model|><|content_thinking|>The file is needed <first>
 fn ask_of(body: Str) -> Ask {
   match parse_ask(body.bytes(), 1024) {
     Ok(a) => a
-    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, seed: 0}, marks: [], stops: []}
+    Err(e) => Ask{model: "bad request: ${e}", msgs: [], tools: [], max_tokens: 0, stream: false, pick: Pick{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0}, marks: [], stops: []}
   }
 }
 

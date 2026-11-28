@@ -29,8 +29,33 @@ const INK_POS = 32768
 // from those: a system prompt's state is the one worth most.
 const INK_MARKS = 2
 
+// A served reply's step in flight (task #1051): live when a step is queued that processes `tok` at position `pos`
+// (the conversation holds `pos` positions; the server has not fed `tok` yet) and whose tail samples the next token
+// of (seed, noise step `step`, temp, top_p, min_p) into tokh's `slot`. ready: a token a step waited for sampled,
+// for noise step `ready_step` (-1 none): what sample_last returns. A stop (a stop string, an abort, the end of the
+// reply) leaves one step queued past the last token the server fed; the next call into the engine settles it
+// (InkRun.settle): done, then undone (Ink.conv_unstep for the convolution states, the caches' length alone).
+struct InkPipe {
+  live: Bool
+  tok: Int
+  pos: Int
+  temp: Float
+  top_p: Float
+  min_p: Float
+  seed: Int
+  step: Int
+  slot: Int
+  ready: Int
+  ready_step: Int
+}
+
+fn ink_pipe_off() -> InkPipe {
+  InkPipe{live: false, tok: 0, pos: 0, temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0, step: 0, slot: 0, ready: -1, ready_step: -1}
+}
+
 struct InkRun {
   m: Ink
+  pipe: InkPipe
   // the conversation's tokens so far, and whether its place is taken
   held: List[Int]
   taken: Bool
@@ -50,6 +75,10 @@ struct InkLm {
   // kept states for prompts' ends, and for requests' marks
   keeps: Int
   marks: Int
+  // mlx_lm's min_p for sampled requests (XO_INK_MINP, 0: off)
+  min_p: Float
+  // the overlap of a sampled reply's steps with the server's work (XO_INK_ASYNC, on unless 0)
+  pipelined: Bool
   // states on disk (inkstate.xo; off unless XO_INK_STATE_DIR is set)
   store: InkStore
 }
@@ -80,7 +109,7 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
   let marks = Int.parse(os.env.get("XO_INK_MARKS") ?? "") ?? INK_MARKS
   let store = ink_store_open(os, dir)?
-  Ok(InkLm{cell: Mutex.new(InkRun{m: m, held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }})
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, pipe: ink_pipe_off(), held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }, min_p: Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0, pipelined: (os.env.get("XO_INK_ASYNC") ?? "") != "0"})
 }
 
 // Of kept states (positions, handle; the first the empty state), the
@@ -213,6 +242,39 @@ fn (var r: InkRun) keep_here(max: Int, pin: Bool) {
   }
 }
 
+// The step in flight past what the server has fed, done and undone (see InkPipe); the state is then as the server
+// has it: after exactly r.held.len() positions.
+fn (var r: InkRun) settle() {
+  if r.pipe.live {
+    let t = r.m.chain_wait(r.pipe.slot)
+    if t >= 0 {
+      r.m.conv_unstep()
+    } else {
+      // (the engine failed: the conversation is gone, the next call says so)
+      r.held = []
+    }
+  }
+  r.pipe = ink_pipe_off()
+}
+
+// The server fed the token the step in flight processes: that step done (the next one queued before the wait, the
+// GPU fed by it, when the cap has room), its sampled token the reply's next. -1 when the engine failed.
+fn (var r: InkRun) consume(cap: Int) -> Int {
+  let p = r.pipe
+  var nxt = false
+  if p.pos + 2 <= cap {
+    nxt = r.m.chain_step(false, 0, p.pos + 1, p.temp, p.top_p, p.min_p, p.seed, p.step + 1, 1 - p.slot) >= 0
+  }
+  let t = r.m.chain_wait(p.slot)
+  if t < 0 {
+    r.pipe = ink_pipe_off()
+    return -1
+  }
+  r.held.push(p.tok)
+  r.pipe = InkPipe{live: nxt, tok: t, pos: p.pos + 1, temp: p.temp, top_p: p.top_p, min_p: p.min_p, seed: p.seed, step: p.step + 1, slot: 1 - p.slot, ready: t, ready_step: p.step}
+  t
+}
+
 // The conversation put back to its first k positions: the kept state
 // nearest at or before k, then the tokens up to k read again. False when
 // the engine failed (the conversation is then empty).
@@ -240,6 +302,10 @@ fn (var r: InkRun) back_to(k: Int) -> Bool {
 fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
   let start = cache.len
   let tok = n.cell.with(fn(var r) {
+    if kind == 2 && r.pipe.live && ids.len() == 1 && ids[0] == r.pipe.tok && start == r.pipe.pos && start == r.held.len() && !cache.keys.is_empty() {
+      return r.consume(n.cap)
+    }
+    r.settle()
     if cache.keys.is_empty() {
       // (a new conversation: the one place, if it is free)
       if r.taken {
@@ -345,11 +411,32 @@ fn (n: InkLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[L
   (out, cs)
 }
 
-// (ink.xo's draw: the soft cap and the temperature over the whole
-// distribution; top_p is not applied, the model's card asks for 1.0)
-fn (n: InkLm) sample_last(temp: Float, top_p: Float, u: Float) -> Int {
+// (task #1051: on the GPU, ink.xo's sample_gpu: the soft cap and the temperature over the vocabulary, mlx_lm's top_p
+// (and min_p from XO_INK_MINP, default 0), the Gumbel-max draw whose noise is keyed by a seed made from the server's
+// draw u; the old host walk down the distribution gave other tokens for the same u)
+//
+// The overlap (XO_INK_ASYNC, on by default): the token sampled, the step that processes it is queued at once (the
+// GPU runs it while the server streams the token, matches its stop strings and draws) and, when the server steps
+// that token, the step after is queued before the wait on it, its id fed by the GPU as ink.xo's offline chain does.
+// Whatever stops the reply leaves one step queued, undone by the next call (InkRun.settle), so the tokens are the
+// sync path's for the same seed. The chain keeps the first draw's temperature, top_p and min_p.
+fn (n: InkLm) sample_last(opts: SampleOpts) -> Int {
+  let minp = if opts.min_p > 0.0 { opts.min_p } else { n.min_p }
   n.cell.with(fn(var r) {
-    r.m.sample_last(temp, u)
+    if r.pipe.ready >= 0 {
+      let t = r.pipe.ready
+      let ok = r.pipe.ready_step == opts.step && r.pipe.seed == opts.seed
+      r.pipe.ready = -1
+      return if ok { t } else { -1 }
+    }
+    let d = r.m.sample_gpu(opts.temp, opts.seed, opts.step, opts.top_p, minp)
+    let pos = r.held.len()
+    if d >= 0 && n.pipelined && opts.temp > 0.0 && pos + 1 <= n.cap {
+      if r.m.chain_step(true, d, pos, opts.temp, opts.top_p, minp, opts.seed, opts.step + 1, 0) >= 0 {
+        r.pipe = InkPipe{live: true, tok: d, pos: pos, temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1, slot: 0, ready: -1, ready_step: -1}
+      }
+    }
+    d
   })
 }
 
@@ -358,6 +445,7 @@ fn (n: InkLm) truncate(cache: Cache, k: Int) -> Cache {
     return cache
   }
   let ok = n.cell.with(fn(var r) {
+    r.settle()
     if k >= r.held.len() {
       return true
     }
@@ -379,6 +467,7 @@ fn (n: InkLm) mark(cache: Cache) {
     return
   }
   n.cell.with(fn(var r) {
+    r.settle()
     if cache.len == r.held.len() {
       r.keep_here(n.marks, true)
       let note = n.store_write(r)
@@ -441,6 +530,7 @@ fn (n: InkLm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, 
     return (none, 0)
   }
   let got = n.cell.with(fn(var r) {
+    r.settle()
     if r.taken && cache.keys.is_empty() {
       return 0
     }
@@ -487,6 +577,7 @@ fn (n: InkLm) free(cache: Cache) {
     return
   }
   n.cell.with(fn(var r) {
+    r.settle()
     r.taken = false
     0
   })

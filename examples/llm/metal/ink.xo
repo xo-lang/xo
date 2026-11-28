@@ -187,6 +187,15 @@ struct Ink {
   // step in flight: as_mode 1 the first of a chain (the host wrote its id), 2 a step fed by the GPU, 0 none)
   k_argp: Int
   k_argr: Int
+  k_args: Int
+  k_thr: Int
+  thr: Int
+  scs: Int
+  samp_tp: Float
+  samp_mp: Float
+  samp_it: Float
+  samp_seed: Int
+  samp_base: Int
   argpart: Int
   tokh: Int
   as_mode: Int
@@ -980,7 +989,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
     let held = if local.contains(il) && window + bx < max_pos { window + bx } else { max_pos }
-    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, kq: 0, vq: 0, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
+    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, kq: 0, vq: 0, ck: ink_alloc(4 * kvw)?, cv: ink_alloc(4 * kvw)?, ca: ink_alloc(4 * h)?, cf: ink_alloc(4 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
@@ -996,7 +1005,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     kcv: ink_alloc(bx * (kvw))?, vcv: ink_alloc(bx * (kvw))?, qc: ink_alloc(bx * (qw))?, rc: ink_alloc(bx * (heads * d_rel))?,
     att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(bx * (qw))?, ao: ink_alloc(bx * (h))?, mid: ink_alloc(bx * (h))?, fx0: ink_alloc(bx * (h))?,
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, thr: ink_alloc(16)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?,
@@ -2031,7 +2040,16 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
   }
   if m.as_mode > 0 && want && !all && nb == 1 {
     // (the greedy token on the GPU: it is the next step's id, and the host reads it later from tokh)
-    let _a = kadd(m.k_argp, [m.logits, m.argpart], 256, 32, 256, [u(m.vocab), u(32)])
+    if m.samp_it > 0.0 {
+      // (sampled: the Gumbel-max key of ikargs, the step's index in the generation as the counter)
+      let cut = m.samp_tp < 1.0 || m.samp_mp > 0.0
+      if cut {
+        let _t = kadd(m.k_thr, [m.logits, m.scs, m.thr], 256, 1, 256, [u(m.vocab), fbits(m.samp_tp), fbits(m.samp_mp)])
+      }
+      let _s = kadd(m.k_args, [m.logits, m.argpart, m.thr], 256, 32, 256, [u(m.vocab), u(32), u(m.samp_seed), u(m.samp_base + m.as_idx), fbits(m.samp_it), u(if cut { 1 } else { 0 })])
+    } else {
+      let _a = kadd(m.k_argp, [m.logits, m.argpart], 256, 32, 256, [u(m.vocab), u(32)])
+    }
     let _b = kadd(m.k_argr, [m.argpart, m.idsb, m.tokh], 32, 1, 32, [u(32), u(m.as_idx)])
     if mg.xg_commit_async() < 0 {
       return -1
@@ -2406,6 +2424,161 @@ fn (m: Ink) sample_last(temp: Float, u: Float) -> Int {
   last
 }
 
+// The Gumbel noise of ikargs (kernels/ink.metal's ikgumbel), the same integer hash of (seed, step, j) in 32 bit
+// arithmetic: g = -ln(-ln(u)), u = (h >> 8 + 0.5) / 2^24.
+fn ink_mul32(a: Int, b: Int) -> Int {
+  ((a * (b & 65535)) + (((a * (b >> 16)) & 65535) << 16)) & 4294967295
+}
+
+fn ink_fmix(x0: Int) -> Int {
+  var x = x0 & 4294967295
+  x = x ^ (x >> 16)
+  x = ink_mul32(x, 2246822507)
+  x = x ^ (x >> 13)
+  x = ink_mul32(x, 3266489909)
+  x ^ (x >> 16)
+}
+
+fn ink_gumbel(seed: Int, step: Int, j: Int) -> Float {
+  var h = ink_fmix((ink_mul32(j, 2654435761) + ink_mul32(step, 2246822507) + ink_mul32(seed, 3266489909)) & 4294967295)
+  h = ink_fmix((h + 374761393) & 4294967295)
+  let u = (Float(h >> 8) + 0.5) / 16777216.0
+  -((-u.log()).log())
+}
+
+// The cut of ikthr (kernels/ink.metal): the soft-capped scores sc (before the temperature) at or above it are the
+// tokens kept by mlx_lm's min_p (probability at least min_p times the best's) and top_p (the probability of the larger
+// tokens under top_p); top_p is the same 32 round bisection from the best score - 60 up to the best + 1. -infinity
+// when neither is set.
+fn ink_cut(sc: List[Float], top_p: Float, min_p: Float) -> Float {
+  var mx = -1.0e30
+  for v in sc {
+    if v > mx {
+      mx = v
+    }
+  }
+  var z = 0.0
+  for v in sc {
+    z = z + (v - mx).exp()
+  }
+  var cut = -1.0e30
+  if min_p > 0.0 {
+    cut = mx + min_p.log()
+  }
+  if top_p < 1.0 {
+    var a = mx - 60.0
+    var b = mx + 1.0
+    for _r in 0..32 {
+      let mid = 0.5 * (a + b)
+      var tot = 0.0
+      for v in sc {
+        if v >= mid {
+          tot = tot + (v - mx).exp()
+        }
+      }
+      if tot >= top_p * z {
+        a = mid
+      } else {
+        b = mid
+      }
+    }
+    if a > cut {
+      cut = a
+    }
+  }
+  cut
+}
+
+// A token sampled from the last step's logits with ikargs's rule: argmax of softcap(x) / T + gumbel(seed, step, j) (the
+// first of the largest) over the tokens ink_cut keeps, a draw from softmax(softcap(x) / T) among them (top_p 1 and
+// min_p 0 keep all; top_k is not applied, the card asks 0).
+fn (m: Ink) sample_gumbel(temp: Float, seed: Int, step: Int, top_p: Float, min_p: Float) -> Int {
+  let lg = mg.xg_read_at(m.logits, 0, m.vocab * 4).view[Float32]()
+  var sc: List[Float] = []
+  for j in 0..m.vocab {
+    sc.push(30.0 * (Float(lg[j]) / 30.0).tanh())
+  }
+  let cut = if top_p < 1.0 || min_p > 0.0 { ink_cut(sc, top_p, min_p) } else { -1.0e30 }
+  var best = -1.0e30
+  var bi = 0
+  for j in 0..m.vocab {
+    if sc[j] >= cut {
+      let x = sc[j] / temp + ink_gumbel(seed, step, j)
+      if x > best {
+        best = x
+        bi = j
+      }
+    }
+  }
+  bi
+}
+
+// A token sampled from the last step's logits on the GPU, ikargs's rule in one batch (ikthr for top_p and min_p when
+// set, ikargs, ikargr): the token of (seed, step), the same as sample_gumbel's. -1 when the batch failed. The server's
+// path (inklm.xo's sample_last) uses it with the seed made from its draw.
+fn (m: Ink) sample_gpu(temp: Float, seed: Int, step: Int, top_p: Float, min_p: Float) -> Int {
+  let cut = top_p < 1.0 || min_p > 0.0
+  mg.xg_begin()
+  if cut {
+    let _t = kadd(m.k_thr, [m.logits, m.scs, m.thr], 256, 1, 256, [u(m.vocab), fbits(top_p), fbits(min_p)])
+  }
+  let _s = kadd(m.k_args, [m.logits, m.argpart, m.thr], 256, 32, 256, [u(m.vocab), u(32), u(seed), u(step), fbits(1.0 / temp), u(if cut { 1 } else { 0 })])
+  let _r = kadd(m.k_argr, [m.argpart, m.idsb, m.tokh], 32, 1, 32, [u(32), u(0)])
+  if mg.xg_commit() < 0 {
+    return -1
+  }
+  Int(mg.xg_read_at(m.idsb, 0, 4).view[UInt32]()[0])
+}
+
+// One of a served reply's steps in a chain (task #1051): the step of token `tok` at position `pos`, queued without
+// waiting, its tail sampling the next token on the GPU (ikargs: the Gumbel-max key of seed and noise step `noise`,
+// top_p, min_p) into tokh slot `slot` and idsb, which feeds the next step of the chain. `first` writes the id from
+// the host (the head of a chain); a later one is fed by the GPU (as_mode 2). 0, or -1 when the step failed.
+fn (var m: Ink) chain_step(first: Bool, tok: Int, pos: Int, temp: Float, top_p: Float, min_p: Float, seed: Int, noise: Int, slot: Int) -> Int {
+  m.samp_seed = seed
+  m.samp_tp = top_p
+  m.samp_mp = min_p
+  m.samp_it = 1.0 / temp
+  m.samp_base = noise - slot
+  m.as_mode = if first { 1 } else { 2 }
+  m.as_idx = slot
+  let r = m.step(if first { tok } else { 0 }, pos, true)
+  m.as_mode = 0
+  m.samp_it = 0.0
+  m.samp_tp = 1.0
+  m.samp_mp = 0.0
+  r
+}
+
+// The oldest queued step done, and the token its tail sampled into tokh's `slot` (-1 when it failed).
+fn (m: Ink) chain_wait(slot: Int) -> Int {
+  if mg.xg_wait() < 0 {
+    return -1
+  }
+  Int(mg.xg_read_at(m.tokh, slot * 4, 4).view[UInt32]()[0])
+}
+
+// One convolution state moved back a step (c channels, four rows): rows 3, 0, 1 become rows 0, 1, 2.
+fn ink_unshift(buf: Int, c: Int) {
+  let d = mg.xg_read_at(buf, 0, 4 * c * 4)
+  mg.xg_write_at(buf, 0, d[3 * c * 4..4 * c * 4])
+  mg.xg_write_at(buf, c * 4, d[0..2 * c * 4])
+}
+
+// Every convolution state moved back the one step that a step in flight made past a stop (the GPU idle): the
+// fourth row each of the kernels ikconvs, ikconvs2 (ikconvs1) and ikconvst keeps is the input before the three.
+// The caches rewind by length alone (the next step writes the position again; a ring keeps `bx` slots over its
+// window, so the slot that step overwrote is out of every window). Only right after a step of one position.
+fn (m: Ink) conv_unstep() {
+  let kvw = m.kv_heads * m.head_dim
+  for vs in m.visits {
+    ink_unshift(vs.ck, kvw)
+    ink_unshift(vs.cv, kvw)
+    ink_unshift(vs.ca, m.hidden)
+    ink_unshift(vs.cf, m.hidden)
+  }
+}
+
 // The next number of a small generator (a linear congruential one, 31 bits a draw, two draws a number): the
 // state after it and a uniform number in [0, 1).
 fn ink_rand(state: Int) -> (Int, Float) {
@@ -2509,7 +2682,10 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_TEMP=T with XO_INK_SEED=N: tokens are sampled at temperature T, the same tokens for the same seed;
   // 0 or unset: the most likely token. XO_INK_STOP=1: the generation ends at the end of sampling token.)
   let temp = Float.parse(os.env.get("XO_INK_TEMP") ?? "") ?? 0.0
-  var rng = (Int.parse(os.env.get("XO_INK_SEED") ?? "") ?? 1) % 2147483648
+  let seed = (Int.parse(os.env.get("XO_INK_SEED") ?? "") ?? 1) % 2147483648
+  // (XO_INK_TOPP and XO_INK_MINP: mlx_lm's top_p and min_p, on the probabilities before the temperature)
+  let top_p = Float.parse(os.env.get("XO_INK_TOPP") ?? "") ?? 1.0
+  let min_p = Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0
   let stop = (os.env.get("XO_INK_STOP") ?? "") == "1"
   var lg = BytesBuilder.with_capacity(if lpath == "" { 16 } else { (max_tokens + 1) * m.vocab * 4 })
   let t1 = os.clock.now()
@@ -2877,9 +3053,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     m.snap_drop(h)
   }
   if temp > 0.0 {
-    let (r2, uu) = ink_rand(rng)
-    rng = r2
-    next = m.sample_last(temp, uu)
+    next = m.sample_gumbel(temp, seed, 0, top_p, min_p)
   }
   var out: List[Int] = [next]
   if lpath != "" {
@@ -2918,7 +3092,13 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // step n + 1 is encoded and queued while step n runs, and the host reads n's token one step behind; a stop token
   // is seen one step late, so the caches hold one position more than the output)
   let total = max_tokens - out.len()
-  if (os.env.get("XO_INK_ASYNC") ?? "") != "0" && !spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && !margin_on && !kprof_on && total > 1 && total <= INK_ASYNC_MAX && pos + total <= m.max_pos {
+  if (os.env.get("XO_INK_ASYNC") ?? "") != "0" && !spec_on && force.len() == 0 && lpath == "" && !margin_on && !kprof_on && total > 1 && total <= INK_ASYNC_MAX && pos + total <= m.max_pos {
+    // (sampled: ikargs, the Gumbel-max key of the seed and the step; m.samp_it is 1 / T, 0 greedy)
+    m.samp_seed = seed
+    m.samp_tp = top_p
+    m.samp_mp = min_p
+    m.samp_base = out.len()
+    m.samp_it = if temp > 0.0 { 1.0 / temp } else { 0.0 }
     var sent = 0
     var got = 0
     var wait_us = 0
@@ -2965,6 +3145,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       let _w = mg.xg_wait()
       got = got + 1
     }
+    m.samp_it = 0.0
+    m.samp_tp = 1.0
+    m.samp_mp = 0.0
     if failed {
       return Err("async step: ${mg.xg_last_error()}")
     }
@@ -2999,9 +3182,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     gpu_us = gpu_us + mg.xg_last_gpu_us()
     enc_us = enc_us + mg.xg_last_encode_us()
     if temp > 0.0 {
-      let (r2, uu) = ink_rand(rng)
-      rng = r2
-      next = m.sample_last(temp, uu)
+      // (the Gumbel-max rule of ikargs, the step's index in this generation as the counter: the async path's tokens)
+      next = m.sample_gumbel(temp, seed, out.len(), top_p, min_p)
     }
     out.push(next)
     pos = pos + 1

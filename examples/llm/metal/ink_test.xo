@@ -395,7 +395,7 @@ test "ikconv and ikconvst: a short causal convolution keeps three inputs, plain 
   }
   let wb = mg.xg_alloc(c * 4 * 2 + 16)
   mg.xg_write_at(wb, 0, q35t_bf16s(w))
-  let st = mg.xg_alloc(3 * c * 4)
+  let st = mg.xg_alloc(4 * c * 4)
   let xb = mg.xg_alloc(c * 4)
   let res = mg.xg_alloc(c * 4)
   let none = mg.xg_alloc(64)
@@ -431,7 +431,7 @@ test "ikconv and ikconvst: a short causal convolution keeps three inputs, plain 
   }
   // the same five positions as one batch from a fresh state: each row equals its one at a time result, and
   // the state afterwards is the last three inputs
-  let st3 = mg.xg_alloc(3 * c * 4)
+  let st3 = mg.xg_alloc(4 * c * 4)
   let xall = mg.xg_alloc(5 * c * 4)
   let resall = mg.xg_alloc(5 * c * 4)
   let outall = mg.xg_alloc(5 * c * 4)
@@ -470,7 +470,7 @@ test "ikconv and ikconvst: a short causal convolution keeps three inputs, plain 
   }
   expect(inkt_off(inkt_floats(st3, 3 * c), stwant) < 0.000001) == true
   // by lag, 2 heads of 4 channels: w[lag * c + ch] + dyn[doff + head * 4 + lag]
-  let st2 = mg.xg_alloc(3 * c * 4)
+  let st2 = mg.xg_alloc(4 * c * 4)
   var dynv: List[Float] = [7.0, 7.0]
   for i in 0..8 {
     dynv.push(Float(i % 3 - 1) / 2.0)
@@ -2271,6 +2271,177 @@ test "ikrouterp gives ikrouter's scores to float32 rounding, positions with a st
   run(kr, [wb, xb, o1], nbp * ne, [u(h), u(0), u(ne), u(xs)])
   let _p = kadd(kp, [wb, xb, o2], 32, nbp * ne, 32, [u(h), u(0), u(ne), u(xs)])
   expect(inkt_off(inkt_floats(o2, nbp * ne), inkt_floats(o1, nbp * ne)) < 0.00001) == true
+}
+
+// ikargs (task #1051, sampled decoding on the GPU): the Gumbel-max token of softcap(logits) / T with the noise of
+// (seed, step, index), the host's ink_gumbel: the same token as the host's rule for 60 (seed, step, T) draws over 66,000
+// logits (a tie within float rounding of the key would differ; none in these), and the draws of four logits follow
+// softmax at T = 1 and at T = 0.5 within 3 points over 4,000 steps.
+test "ikargs and ikargr give the host's Gumbel-max token, and the draws follow the softmax" {
+  let src = ink_src()
+  let ks = mk_kernel(src, "ikargs") ?? _e => return
+  let kr = mk_kernel(src, "ikargr") ?? _e => return
+  var lg: List[Float] = []
+  var st = 12345
+  for _i in 0..66000 {
+    st = (st * 1103515245 + 12345) % 2147483648
+    lg.push(Float(st % 4000) / 250.0 - 8.0)
+  }
+  let lb = mg.xg_alloc(lg.len() * 4)
+  mg.xg_write_at(lb, 0, q35t_f32s(lg))
+  var bad = 0
+  for c in 0..60 {
+    let seed = 1 + c * 7919
+    let step = (c * 31) % 997
+    let temp = [0.5, 0.7, 1.0, 1.3][c % 4]
+    var best = -1.0e30
+    var bi = 0
+    for j in 0..lg.len() {
+      let x = 30.0 * (lg[j] / 30.0).tanh() / temp + ink_gumbel(seed, step, j)
+      if x > best {
+        best = x
+        bi = j
+      }
+    }
+    let pb = mg.xg_alloc(64 * 4)
+    let tb = mg.xg_alloc(16)
+    let ib = mg.xg_alloc(16)
+    let hb = mg.xg_alloc(64)
+    mg.xg_begin()
+    let _a = kadd(ks, [lb, pb, tb], 256, 32, 256, [u(66000), u(32), u(seed), u(step), fbits(1.0 / temp), u(0)])
+    let _b = kadd(kr, [pb, ib, hb], 32, 1, 32, [u(32), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    if Int(mg.xg_read_at(ib, 0, 4).view[UInt32]()[0]) != bi {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+  for temp in [1.0, 0.5] {
+    let vals = [2.0, 1.0, 0.0, -1.0]
+    let l4 = mg.xg_alloc(16)
+    mg.xg_write_at(l4, 0, q35t_f32s(vals))
+    let pb = mg.xg_alloc(64 * 4)
+    let tb = mg.xg_alloc(16)
+    let ib = mg.xg_alloc(16)
+    let n = 4000
+    let hb = mg.xg_alloc(n * 4)
+    mg.xg_begin()
+    for step in 0..n {
+      let _a = kadd(ks, [l4, pb, tb], 256, 32, 256, [u(4), u(32), u(99), u(step), fbits(1.0 / temp), u(0)])
+      let _b = kadd(kr, [pb, ib, hb], 32, 1, 32, [u(32), u(step)])
+    }
+    expect(mg.xg_commit() >= 0) == true
+    let got = mg.xg_read_at(hb, 0, n * 4).view[UInt32]()
+    var cnt = [0, 0, 0, 0]
+    for i in 0..n {
+      cnt[Int(got[i])] = cnt[Int(got[i])] + 1
+    }
+    var z = 0.0
+    for v in vals {
+      z = z + (v / temp).exp()
+    }
+    for k in 0..4 {
+      let want = (vals[k] / temp).exp() / z
+      let have = Float(cnt[k]) / Float(n)
+      expect((have - want).abs() < 0.03) == true
+    }
+  }
+}
+
+// ikthr and ikargs with a cut (task #1051, mlx_lm's top_p and min_p on the GPU): over 66,000 logits the cut of ikthr is
+// the host's ink_cut within 0.001 and the token is the host's for 40 draws; over four logits (probabilities .644 .237
+// .087 .032) top_p 0.7 keeps two tokens, min_p 0.2 two (.087 is under .129), min_p 0.1 three, and the draws among the
+// kept follow their renormalized probabilities within 4 points.
+test "ikthr cuts the tokens by top_p and min_p like the host" {
+  let src = ink_src()
+  let kt = mk_kernel(src, "ikthr") ?? _e => return
+  let ks = mk_kernel(src, "ikargs") ?? _e => return
+  let kr = mk_kernel(src, "ikargr") ?? _e => return
+  var lg: List[Float] = []
+  var st = 777
+  for _i in 0..66000 {
+    st = (st * 1103515245 + 12345) % 2147483648
+    lg.push(Float(st % 4000) / 250.0 - 8.0)
+  }
+  let lb = mg.xg_alloc(lg.len() * 4)
+  mg.xg_write_at(lb, 0, q35t_f32s(lg))
+  var sc: List[Float] = []
+  for v in lg {
+    sc.push(30.0 * (v / 30.0).tanh())
+  }
+  var bad = 0
+  for c in 0..40 {
+    let tp = [1.0, 0.9, 0.5, 0.95][c % 4]
+    let mp = [0.0, 0.05, 0.0, 0.01, 0.2][c % 5]
+    let seed = 3 + c * 101
+    let step = c * 17
+    let temp = [0.7, 1.0][c % 2]
+    let cut = ink_cut(sc, tp, mp)
+    var best = -1.0e30
+    var bi = 0
+    for j in 0..lg.len() {
+      if sc[j] >= cut {
+        let x = sc[j] / temp + ink_gumbel(seed, step, j)
+        if x > best {
+          best = x
+          bi = j
+        }
+      }
+    }
+    let scb = mg.xg_alloc(lg.len() * 4)
+    let tb = mg.xg_alloc(16)
+    let pb = mg.xg_alloc(64 * 4)
+    let ib = mg.xg_alloc(16)
+    let hb = mg.xg_alloc(64)
+    mg.xg_begin()
+    let _t = kadd(kt, [lb, scb, tb], 256, 1, 256, [u(66000), fbits(tp), fbits(mp)])
+    let _a = kadd(ks, [lb, pb, tb], 256, 32, 256, [u(66000), u(32), u(seed), u(step), fbits(1.0 / temp), u(1)])
+    let _b = kadd(kr, [pb, ib, hb], 32, 1, 32, [u(32), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    let gc = mg.xg_read_at(tb, 0, 4).view[Float32]()[0]
+    if cut > -1.0e29 {
+      expect((Float(gc) - cut).abs() < 0.001) == true
+    }
+    if Int(mg.xg_read_at(ib, 0, 4).view[UInt32]()[0]) != bi {
+      bad = bad + 1
+    }
+  }
+  expect(bad) == 0
+  let vals = [2.0, 1.0, 0.0, -1.0]
+  let l4 = mg.xg_alloc(16)
+  mg.xg_write_at(l4, 0, q35t_f32s(vals))
+  var s4: List[Float] = []
+  for v in vals {
+    s4.push(30.0 * (v / 30.0).tanh())
+  }
+  for (tp, mp, kept) in [(0.7, 0.0, 2), (1.0, 0.2, 2), (1.0, 0.1, 3)] {
+    let scb = mg.xg_alloc(16)
+    let tb = mg.xg_alloc(16)
+    let pb = mg.xg_alloc(64 * 4)
+    let ib = mg.xg_alloc(16)
+    let n = 2000
+    let hb = mg.xg_alloc(n * 4)
+    mg.xg_begin()
+    let _t = kadd(kt, [l4, scb, tb], 256, 1, 256, [u(4), fbits(tp), fbits(mp)])
+    for step in 0..n {
+      let _a = kadd(ks, [l4, pb, tb], 256, 32, 256, [u(4), u(32), u(5), u(step), fbits(1.0), u(1)])
+      let _b = kadd(kr, [pb, ib, hb], 32, 1, 32, [u(32), u(step)])
+    }
+    expect(mg.xg_commit() >= 0) == true
+    let got = mg.xg_read_at(hb, 0, n * 4).view[UInt32]()
+    var cnt = [0, 0, 0, 0]
+    for i in 0..n {
+      cnt[Int(got[i])] = cnt[Int(got[i])] + 1
+    }
+    var z = 0.0
+    for k in 0..kept {
+      z = z + vals[k].exp()
+    }
+    for k in 0..4 {
+      let want = if k < kept { vals[k].exp() / z } else { 0.0 }
+      expect((Float(cnt[k]) / Float(n) - want).abs() < 0.04) == true
+    }
+  }
 }
 
 // ikargp and ikargr (task #1050): the greedy token of the logits, the lowest index of a tie (also across chunks),

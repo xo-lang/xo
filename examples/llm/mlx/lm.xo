@@ -167,7 +167,7 @@ fn (n: Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List
 }
 
 // chat.Engine.sample_last: not on this path (-1: the greedy pick stands).
-fn (n: Lm) sample_last(_temp: Float, _top_p: Float, _u: Float) -> Int { -1 }
+fn (n: Lm) sample_last(_opts: SampleOpts) -> Int { -1 }
 
 // chat.Engine.room: MLX's arrays grow with the conversation.
 fn (n: Lm) room() -> Int { 0 }

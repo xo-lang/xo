@@ -495,7 +495,8 @@ fn inkt_convs_pair(c: Int, lag: Bool, res: Bool, grp: Int) -> (Int, Int, Float) 
   var sts: List[Int] = []
   var outs: List[Int] = []
   for _ in 0..2 {
-    let sb = mg.xg_alloc(3 * c * 4)
+    let sb = mg.xg_alloc(4 * c * 4)
+    mg.xg_zero(sb)
     mg.xg_write_at(sb, 0, q35t_f32s(st))
     sts.push(sb)
     let ob = mg.xg_alloc((ooff + c) * 4)
@@ -525,14 +526,14 @@ fn inkt_convs_pair(c: Int, lag: Bool, res: Bool, grp: Int) -> (Int, Int, Float) 
       top = m
     }
   }
-  let sa = inkt_floats(sts[0], 3 * c)
-  let sb2 = inkt_floats(sts[1], 3 * c)
+  let sa = inkt_floats(sts[0], 4 * c)
+  let sb2 = inkt_floats(sts[1], 4 * c)
   var moved = 0
   for (i, v) in sa.indexed() {
     if Float32(v).to_bits() != Float32(sb2[i]).to_bits() {
       differ += 1
     }
-    if v != st[i] {
+    if i < st.len() && v != st[i] {
       moved += 1
     }
   }
@@ -804,7 +805,8 @@ fn inkt_convs2_pair(c: Int, lag: Bool, grp: Int) -> (Int, Int, Float) {
   var sts: List[Int] = []
   var outs: List[Int] = []
   for _ in 0..4 {
-    let sb = mg.xg_alloc(3 * c * 4)
+    let sb = mg.xg_alloc(4 * c * 4)
+    mg.xg_zero(sb)
     mg.xg_write_at(sb, 0, q35t_f32s(st))
     sts.push(sb)
     let ob = mg.xg_alloc(c * 4)
@@ -838,13 +840,13 @@ fn inkt_convs2_pair(c: Int, lag: Bool, grp: Int) -> (Int, Int, Float) {
         top = m
       }
     }
-    let sa = inkt_floats(sts[which], 3 * c)
-    let sb2 = inkt_floats(sts[2 + which], 3 * c)
+    let sa = inkt_floats(sts[which], 4 * c)
+    let sb2 = inkt_floats(sts[2 + which], 4 * c)
     for (i, v) in sa.indexed() {
       if Float32(v).to_bits() != Float32(sb2[i]).to_bits() {
         differ += 1
       }
-      if v != st[i] {
+      if i < st.len() && v != st[i] {
         moved += 1
       }
     }
