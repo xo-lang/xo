@@ -1,0 +1,124 @@
+// spec.metal's kernels and spec.xo's plumbing against the rules in plain code (task #1049).
+// The draft's own math (mix, rope, attention, Markov head) is checked on the GPU against mlx-vlm in the results run.
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+const SPEC_XO: Str = embed("spec.xo")
+
+test "spec.metal declares the kernels spec.xo loads, and no others, and each compiles" {
+  expect(kernel_names(K_SPEC).sort()) == asked_names(SPEC_XO).sort()
+  let src = spec_src()
+  for name in kernel_names(K_SPEC) {
+    match mk_kernel(src, name) {
+      Ok(_) => {}
+      Err(e) => expect(e) == ""
+    }
+  }
+}
+
+// spargmaxp and spargmaxr: the best of base[off..] + bias, the lowest index on a tie (also across chunks), into toks[ti].
+test "spargmax takes the lowest index of a tie" {
+  let src = spec_src()
+  let kp = mk_kernel(src, "spargmaxp") ?? _e => return
+  let kr = mk_kernel(src, "spargmaxr") ?? _e => return
+  var bias: List[Float] = []
+  for i in 0..1000 {
+    bias.push(Float(i % 7) * 0.25)
+  }
+  // rows of 1000: the first has its top 1.5 at 6, 13, ...; the second has a lone 5.0 at 500; the third ties
+  // 9.0 at 40 and 900 (two chunks of 32), whose lowest wins
+  var base: List[Float] = []
+  for i in 0..3000 {
+    var v = 0.0
+    if i == 1500 { v = 5.0 }
+    if i == 2040 || i == 2900 { v = 9.0 }
+    base.push(v)
+  }
+  let bb = mg.xg_alloc(base.len() * 4)
+  mg.xg_write_at(bb, 0, q35t_f32s(base))
+  let sb = mg.xg_alloc(bias.len() * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(bias))
+  let pb = mg.xg_alloc(3 * 32 * 2 * 4)
+  let tb = mg.xg_alloc(64)
+  mg.xg_begin()
+  let _a = kadd(kp, [bb, sb, pb], 256, 3 * 32, 256, [u(1000), u(0), u(1000), u(32)])
+  let _b = kadd(kr, [pb, tb], 32, 3, 32, [u(32), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let got = mg.xg_read_at(tb, 0, 16).view[Int32]()
+  expect(Int(got[1])) == 6
+  expect(Int(got[2])) == 500
+  expect(Int(got[3])) == 40
+}
+
+// spconvset: st = rows k..k+2 of hist.
+test "spconvset keeps the rows after the kept ones" {
+  let src = spec_src()
+  let k = mk_kernel(src, "spconvset") ?? _e => return
+  var hist: List[Float] = []
+  for r in 0..11 {
+    for c in 0..5 {
+      hist.push(Float(r * 10 + c))
+    }
+  }
+  let hb = mg.xg_alloc(hist.len() * 4)
+  mg.xg_write_at(hb, 0, q35t_f32s(hist))
+  for kept in 1..9 {
+    let st = mg.xg_alloc(15 * 4)
+    mg.xg_begin()
+    run_plain(k, [hb, st], 5, [u(5), u(kept)])
+    expect(mg.xg_commit() >= 0) == true
+    let got = mg.xg_read_at(st, 0, 60).view[Float32]()
+    for j in 0..3 {
+      for c in 0..5 {
+        expect(Int(got[j * 5 + c])) == (kept + j) * 10 + c
+      }
+    }
+  }
+}
+
+// The last positions of a run: a round needs its 8 rows inside the caches (the tail bug of 2026-11-27 ran one at
+// max_pos - 5 and failed).
+test "spec_room keeps a round's 8 rows inside the caches" {
+  expect(spec_room(100, 200)) == true
+  expect(spec_room(192, 200)) == true
+  expect(spec_room(193, 200)) == false
+  expect(spec_room(16764, 16769)) == false
+  expect(spec_room(200, 200)) == false
+}
+
+// The accept rule at every count of accepted drafts, with an oracle draft (the target's own picks) corrupted at
+// position c: exactly c drafts are kept, the emitted tokens are the target's greedy stream, and verify-only keeps none.
+test "spec_accept keeps the drafts up to the first wrong one, at every count 0 to 7" {
+  // the target's greedy stream: pick[j] = 100 + j (the token after row j); row 0's input is the anchor 99
+  var pick: List[Int] = []
+  for j in 0..8 {
+    pick.push(100 + j)
+  }
+  for c in 0..8 {
+    // draft d_{j+1} = pick[j] (right) except from index c on, where it is wrong
+    var ids: List[Int] = [99]
+    for j in 0..7 {
+      ids.push(if j < c { pick[j] } else { 5000 + j })
+    }
+    let (out, acc) = spec_accept(ids, pick, false)
+    expect(acc) == c
+    var want: List[Int] = []
+    for j in 0..c + 1 {
+      want.push(pick[j])
+    }
+    expect(out) == want
+    let (vout, vacc) = spec_accept(ids, pick, true)
+    expect(vacc) == 0
+    expect(vout) == [pick[0]]
+  }
+}
+
+// A wrong draft later in the block does not count after an earlier miss (a draft equal to the pick after a
+// miss is not kept).
+test "spec_accept stops at the first miss even when later drafts match" {
+  let pick: List[Int] = [10, 11, 12, 13, 14, 15, 16, 17]
+  let ids: List[Int] = [9, 10, 99, 12, 13, 14, 15, 16]
+  let (out, acc) = spec_accept(ids, pick, false)
+  expect(acc) == 1
+  expect(out) == [10, 11]
+}

@@ -12,6 +12,12 @@
 // mlx 0.32.5, mlx/backend/metal/kernels/fp4.h and fp8.h), the one pass attention (ikattfa, ikattfak: mlx-lm
 // 0.32.3, mlx_lm/models/inkling2/kernels.py) and its form on matmul2d (ikattfn, ikattfnk: mlx 0.32.5,
 // kernels/steel/attn/nax.h and steel_attention_nax.h).
+// Also mlx's sdpa_vector.h (sdpa_vector_2pass_1 and _2, mlx 0.32.0; ikatp1, ikatp2), under the same MIT notice.
+// Parts are ports of oMLX's kernels (jundot/omlx, Copyright (c) 2025 the oMLX authors, Apache License 2.0,
+// https://www.apache.org/licenses/LICENSE-2.0): the flash decode
+// (ikattfb, ikattfd3, ikattfm), the loop controller (ikldt, ikldown, iklgates, iklout) and the pair order and
+// the verify attention's structure (ikattvgp, ikattvgm, ikpord), each named where it stands. Changed from
+// oMLX's Python sources: the kernels are rewritten in Xo's Metal for Xo's buffers.
 //
 // MIT License
 //
@@ -2078,6 +2084,25 @@ kernel void ikattsn3(device float *sc [[buffer(0)]], device const float *sink [[
   }
 }
 
+// The router's scores as one SIMD group a (position, expert) with float4 loads and one simd_sum (task #1050,
+// XO_INK_FUSE bit 2251799813685248): ikrouter's and ikrouterw's sums add the terms one lane after another to
+// keep an old order; this adds each lane's terms of 4 apart and sums the lanes in the hardware's order, so the
+// scores' last bits differ (a near tie in the picks can flip). K a multiple of 128. p: K, xoff, E, xstride
+kernel void ikrouterp(device const float *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                      device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]], uint li [[thread_index_in_simdgroup]]) {
+  uint K = p[0], bi = t.y / p[2], e = t.y % p[2];
+  const device float4 *xr = (const device float4 *)(x + p[1] + bi * p[3]);
+  const device float4 *wr = (const device float4 *)(w + ulong(e) * K);
+  float a = 0;
+  for (uint i = li; i < K / 4u; i += 32u) {
+    float4 wv = wr[i], xv = xr[i];
+    a += wv.x * xv.x + wv.y * xv.y + wv.z * xv.z + wv.w * xv.w;
+  }
+  float tot = simd_sum(a);
+  if (li == 0u) out[t.y] = 1.0f / (1.0f + exp(-tot));
+}
+
 // ikrouter with shorter runs a thread (tasks #1034 and #1035, XO_INK_FUSE bit 8192): a threadgroup of G SIMD
 // groups a (position, expert), G a power of two up to 32, where ikrouter is one SIMD group whose lanes each add
 // K / 32 products one after another (72 loads of w and of x in a row at K 2,304). SIMD group g makes the old
@@ -2291,6 +2316,147 @@ kernel void ikattvr2(device const float *part [[buffer(0)]], device const float 
   out[t] = a / (1.0f + exp(-gate[p[4] + t]));
 }
 
+// Flash decode for one position of a full-attention layer (XO_INK_FUSE bit 9007199254740992, task #1051), ported from
+// oMLX's patches/inkling2/fused.py (Apache-2.0): long_attention and long_attention_merge, one query, D 128, ROWS
+// heads a kv head. ikattfb makes the relative terms of the nearest E keys, bias[h * S2 + e] for head h and distance e
+// (ikattrl1's sum without the scores). ikattfd: a threadgroup of 8 SIMD groups, a SIMD group the 256 keys of a split
+// for a kv head: lane j is key tile + j for the products with q (scaled by rsqrt(D) and log2 e, in threadgroup memory
+// as float4), the online softmax in base 2 over the 32 keys of a tile (simd_max, simd_sum), then the values a lane 4
+// dimensions with the tile's weights staged in threadgroup memory; (acc, m, l) go to part[(h * splits + split) * 130].
+// ikattfm: a threadgroup a head folds the splits g in SIMD group g % 8 in ascending g, the sink in the largest value
+// and the sum, and writes out[h * D + d] = sum / l * sigmoid(gate). No score buffer.
+// ikattfb p: S2, pos, d_rel, extent. A thread a (head, distance).
+kernel void ikattfb(device float *bs [[buffer(0)]], device const float *r [[buffer(1)]],
+                    device const ushort *rel [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint E = p[3], h = t / E, e = t % E;
+  if (e > p[1]) return;
+  const device float *rr = r + h * p[2];
+  float a = 0;
+  for (uint d = 0; d < p[2]; d++) a += rr[d] * ikbf(rel[d * E + e]);
+  bs[ulong(h) * p[0] + e] = a;
+}
+
+// ikattfd3 (3 heads a kv head) p: D (128), kv width, KT (keys), splits, ring, S2, extent, keys a split (a multiple of 32), kv heads
+kernel void ikattfd3(device const float *qc [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
+                     device const IKKV *vc [[buffer(2)]], device const float *bs [[buffer(3)]],
+                     device float *part [[buffer(4)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr float LOG2E = 1.4426950408889634f;
+  constexpr uint ROWS = 3u;  // (heads a kv head)
+  const uint D = 128u;
+  threadgroup float4 qs[ROWS][32];
+  threadgroup float ps[8][ROWS][32];
+  uint KH = p[8], g = tg.y % KH, split = (tg.y / KH) * 8u + sg;
+  float qscale = rsqrt(float(p[0])) * LOG2E;
+  for (uint i = tid; i < ROWS * 32u; i += 256u) {
+    uint row = i / 32u, c = i % 32u;
+    const device float *qp = qc + (g * ROWS + row) * D + c * 4u;
+    qs[row][c] = float4(qp[0], qp[1], qp[2], qp[3]) * qscale;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (split >= p[3]) return;
+  uint SP = p[7], s0 = split * SP, s1 = min(p[2], s0 + SP);
+  uint last = p[2] - 1u;
+  float m[ROWS], l[ROWS], acc[ROWS][4];
+  for (uint r = 0; r < ROWS; ++r) {
+    m[r] = -INFINITY; l[r] = 0.0f;
+    for (uint i = 0; i < 4; ++i) acc[r][i] = 0.0f;
+  }
+  for (uint tile = s0; tile < s1; tile += 32u) {
+    uint j = tile + lane;
+    float sc[ROWS];
+    if (j < s1) {
+      float kd[ROWS];
+      for (uint r = 0; r < ROWS; ++r) kd[r] = 0.0f;
+      const device IKKV *kp = kc + ulong(j % p[4]) * p[1] + g * D;
+      for (uint c = 0; c < 32u; ++c) {
+        const float4 kv = float4(kp[4 * c], kp[4 * c + 1], kp[4 * c + 2], kp[4 * c + 3]);
+        for (uint r = 0; r < ROWS; ++r) kd[r] += dot(qs[r][c], kv);
+      }
+      uint d = last - j;
+      for (uint r = 0; r < ROWS; ++r) {
+        float s = kd[r];
+        if (d < p[6]) s += bs[ulong(g * ROWS + r) * p[5] + d] * LOG2E;
+        sc[r] = s;
+      }
+    } else {
+      for (uint r = 0; r < ROWS; ++r) sc[r] = -INFINITY;
+    }
+    float pr[ROWS];
+    for (uint r = 0; r < ROWS; ++r) {
+      const float mn = max(m[r], simd_max(sc[r]));
+      if (mn == -INFINITY) { pr[r] = 0.0f; continue; }
+      const float f = m[r] == -INFINITY ? 0.0f : fast::exp2(m[r] - mn);
+      pr[r] = sc[r] == -INFINITY ? 0.0f : fast::exp2(sc[r] - mn);
+      l[r] = l[r] * f + simd_sum(pr[r]);
+      for (uint i = 0; i < 4; ++i) acc[r][i] *= f;
+      m[r] = mn;
+    }
+    const uint nk = min(32u, s1 - tile);
+    for (uint r = 0; r < ROWS; ++r) ps[sg][r][lane] = pr[r];
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint kk = 0; kk < nk; ++kk) {
+      const device IKKV *vp = vc + ulong((tile + kk) % p[4]) * p[1] + g * D + lane * 4u;
+      const float4 vv = float4(vp[0], vp[1], vp[2], vp[3]);
+      for (uint r = 0; r < ROWS; ++r) {
+        const float pk = ps[sg][r][kk];
+        if (pk != 0.0f) {
+          for (uint i = 0; i < 4; ++i) acc[r][i] += pk * vv[i];
+        }
+      }
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  for (uint r = 0; r < ROWS; ++r) {
+    device float *pp = part + (ulong(g * ROWS + r) * p[3] + split) * (D + 2u);
+    for (uint i = 0; i < 4; ++i) pp[lane * 4u + i] = acc[r][i];
+    if (lane == 0u) { pp[D] = m[r]; pp[D + 1u] = l[r]; }
+  }
+}
+// ikattfm p: D (128), splits, sink offset in proj, gate offset in proj. A threadgroup of 256 threads a head (tg.y).
+kernel void ikattfm(device const float *part [[buffer(0)]], device const float *proj [[buffer(1)]],
+                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]],
+                    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  constexpr float LOG2E = 1.4426950408889634f;
+  const uint D = 128u, DPL = 4u, NSG = 8u;
+  uint h = tg.y, nsplit = p[1];
+  const device float *pp = part + ulong(h) * nsplit * (D + 2u);
+  const float sk = proj[p[2] + h] * LOG2E;
+  threadgroup float tm[8];
+  threadgroup float to[8][129];
+  float mt = sk;
+  for (uint g = sg * 32u + lane; g < nsplit; g += NSG * 32u) mt = max(mt, pp[g * (D + 2u) + D]);
+  mt = simd_max(mt);
+  if (lane == 0u) tm[sg] = mt;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (uint i = 0; i < NSG; ++i) mt = max(mt, tm[i]);
+  float lt = 0.0f;
+  float o[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (uint g = sg; g < nsplit; g += NSG) {
+    const float mg = pp[g * (D + 2u) + D];
+    if (mg == -INFINITY) continue;
+    const float f = fast::exp2(mg - mt);
+    lt += pp[g * (D + 2u) + D + 1u] * f;
+    for (uint i = 0; i < DPL; ++i) o[i] += pp[g * (D + 2u) + lane + 32u * i] * f;
+  }
+  for (uint i = 0; i < DPL; ++i) to[sg][lane + 32u * i] = o[i];
+  if (lane == 0u) to[sg][D] = lt;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg != 0u) return;
+  lt = fast::exp2(sk - mt);
+  for (uint i = 0; i < NSG; ++i) lt += to[i][D];
+  const float inv = 1.0f / lt;
+  for (uint i = 0; i < DPL; ++i) {
+    float o_sum = 0.0f;
+    for (uint j = 0; j < NSG; ++j) o_sum += to[j][lane + 32u * i];
+    uint z = h * D + lane + 32u * i;
+    out[z] = (o_sum * inv) / (1.0f + exp(-proj[p[3] + z]));
+  }
+}
+
 // The batched read's dense products by MetalPerformancePrimitives' matmul2d (task #1020; as qwen.metal's QW_MM):
 // c [n positions, rows] (from element p[3]) = a [n, K] (from p[4]) times the rows of w [rows, K] (from p[5]),
 // float32 throughout; tiles of 32 positions by 64 rows, 128 threads. ikmmx is exact; ikmmr is matmul2d's relaxed
@@ -2465,6 +2631,98 @@ kernel void ikx2f(device const uint *w [[buffer(0)]], device const uchar *s [[bu
   if (t.x == 0) out[t.y] = acc;
 }
 
+// One position's picked experts as mlx's gather_qmv runs one row of x (task #1050, XO_INK_FUSE bit 281474976710656).
+// A port of fp_gather_qmv, mlx 0.32.5, mlx/backend/metal/kernels/fp_quantized.h (fp_qmv_impl, qdot, qdot_safe),
+// under mlx's MIT license, Copyright (c) 2023 Apple Inc., whose notice is printed in full in this file's header.
+// mlx dispatches a row of x (M = 1) through gather_qmv (quantized.cpp, GatherQMM::eval_gpu: the sorted form wants
+// B >= 16 and B / E >= 4, and M >= vector_limit goes to gather_qmm); the form is fp_gather_qmv_fast only when
+// K % 512 == 0 (qmv_fast_k_alignment), and the model's K are 2304 and 1152, so the form here is fp_qmv_impl: a
+// threadgroup of 2 SIMD groups of 4 rows each, a lane 8 values of every block of 256 (one scale a pair of lanes),
+// the lane's 8 products summed as 2 groups of 4 and the group's scale applied once, the lanes added by simd_sum.
+// The gate and up rows of an expert are rows 2i and 2i + 1 here, so a SIMD group's 4 rows are 2 units of the
+// activation. mlx rounds a product's result to bf16; this keeps the float.
+// qdot for 8 codes: v holds them low nibble first.
+static inline float ikmqdot(uint v, const thread float *x, float scale) {
+  float acc = 0;
+  for (uint i = 0; i < 2; i++) {
+    uint q = v >> (16u * i);
+    acc += x[4 * i] * float(ikxn_fp4(uchar(q))) + x[4 * i + 1] * float(ikxn_fp4(uchar(q >> 4))) +
+           x[4 * i + 2] * float(ikxn_fp4(uchar(q >> 8))) + x[4 * i + 3] * float(ikxn_fp4(uchar(q >> 12)));
+  }
+  return scale * acc;
+}
+// Four rows of K values against x[lane * 8 ...]: the SIMD group's sums (every lane holds them after simd_sum).
+// w and s point at the first row; a row is K / 8 words and K / 16 scale bytes.
+static inline void ikmqmv(const device uint *w, const device uchar *s, const device float *x, uint K, uint lane,
+                          thread float *r) {
+  for (uint k = 0; k < K; k += 256) {
+    uint at = k + lane * 8;
+    if (at >= K) break;
+    float xv[8];
+    for (uint i = 0; i < 8; i++) xv[i] = x[k + lane * 8 + i];
+    for (uint row = 0; row < 4; row++) {
+      float sc = float(ikxn_e4m3(s[ulong(row) * (K / 16) + k / 16 + lane / 2]));
+      r[row] += ikmqdot(w[ulong(row) * (K / 8) + k / 8 + lane], xv, sc);
+    }
+  }
+  for (uint row = 0; row < 4; row++) r[row] = simd_sum(r[row]);
+}
+
+// The pairs (position * picks + pick) sorted by expert, then by pair: ord[rank] = pair (mlx's pair_order in oMLX's
+// moe_verify_gather.py, Apache-2.0). p: pairs, picks
+kernel void ikpord(device const uint *idx [[buffer(0)]], device uint *ord [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint P = p[0], NP = p[1];
+  if (t >= P) return;
+  uint e = idx[(t / NP) * 32 + t % NP], rank = 0;
+  for (uint q = 0; q < P; q++) {
+    uint f = idx[(q / NP) * 32 + q % NP];
+    rank += (f < e || (f == e && q < t)) ? 1u : 0u;
+  }
+  ord[rank] = t;
+}
+
+// ikx13f for a threadgroup of 2 SIMD groups, 4 units of the activation. A threadgroup (4 units, position * pick).
+// p: H, I, xoff, picks, xstride, b0
+kernel void ikx13m(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                   device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                   device const uint *idx [[buffer(4)]], device float *h [[buffer(5)]],
+                   device const uint *ord [[buffer(6)]], constant uint *p [[buffer(30)]],
+                   uint2 tg0 [[threadgroup_position_in_grid]],
+                   uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  // p[6]: 1 the pair on the grid's x, 2 the same through ord (ikpord: the pairs by expert, mlx's verify_experts order)
+  uint2 tg = p[6] != 0 ? tg0.yx : tg0;
+  if (p[6] == 2) tg.y = ord[tg.y];
+  uint H = p[0], I = p[1], NP = p[3], bi = p[5] + tg.y / NP, pick = tg.y % NP, e = idx[bi * 32 + pick];
+  uint u0 = tg.x * 4 + sg * 2;
+  ulong row = ulong(e) * 2 * I + 2 * u0;
+  float r[4] = {0, 0, 0, 0};
+  ikmqmv(w + row * (H / 8), s + row * (H / 16), x + p[2] + bi * p[4], H, lane, r);
+  float k = gs[e] / 2688.0f;
+  if (lane == 0) {
+    h[(bi * NP + pick) * I + u0] = iksitu(r[0] * k, r[1] * k);
+    h[(bi * NP + pick) * I + u0 + 1] = iksitu(r[2] * k, r[3] * k);
+  }
+}
+
+// ikx2f's products for a threadgroup of 2 SIMD groups, 8 rows: part[(b * picks + pick) * H + r] is the row's
+// product with the pick's activation; ikxsum adds the picks in order with their weights. A threadgroup (8 rows,
+// position * pick). p: H, I, picks
+kernel void ikx2m(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                  device const float *h [[buffer(2)]], device const uint *idx [[buffer(3)]],
+                  device float *part [[buffer(4)]], device const uint *ord [[buffer(5)]], constant uint *p [[buffer(30)]],
+                  uint2 tg0 [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                  uint lane [[thread_index_in_simdgroup]]) {
+  uint2 tg = p[3] != 0 ? tg0.yx : tg0;
+  if (p[3] == 2) tg.y = ord[tg.y];
+  uint H = p[0], I = p[1], NP = p[2], bi = tg.y / NP, pick = tg.y % NP, e = idx[bi * 32 + pick];
+  uint r0 = tg.x * 8 + sg * 4;
+  ulong row = ulong(e) * H + r0;
+  float r[4] = {0, 0, 0, 0};
+  ikmqmv(w + row * (I / 8), s + row * (I / 16), h + tg.y * I, I, lane, r);
+  if (lane < 4) part[tg.y * H + r0 + lane] = r[lane];
+}
+
 // One row of 4 bit affine codes (low nibble first, a bf16 scale and bias a group of 64) times x: the lane's
 // share (words lane, lane + 32, ...: 8 codes a word).
 static inline float ika4dot(const device uint *w, const device ushort *s, const device ushort *b,
@@ -2615,6 +2873,199 @@ kernel void ikx2fg(device const uint *w [[buffer(0)]], device const uchar *s [[b
   }
 }
 
+// ikx13fg and ikx2fg for a batch of at most 8 positions (task #1050, XO_INK_FUSE bit 4398046511104): an expert has
+// at most 8 users, so the sums are eight registers (a loop over the lane's runtime count n indexed an array of
+// IKB, 64, floats that the compiler kept in thread memory), the users' offsets are read once, and a lane's blocks
+// are loaded five at a time before they are decoded and added (the loads of the next blocks wait for no sum). The
+// adds are written as ikx13fg and ikx2fg write them, block after block in the lane's order and a user's
+// product as ikfpdot makes it, so the result is the same bits (the removed experiment of task #1035 differs in
+// that it put a block's value through memory before it was added).
+#define IKV8 8u
+template <uint IKVC>
+static inline void ikx13fvT(device const uint *w, device const uchar *s,
+                    device const float *gs, device const float *x,
+                    device const uint *users, device float *h,
+                    constant uint *p, uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[3], e = t.y / I, i = t.y % I, n = users[e * IKU];
+  if (n == 0) return;
+  ulong row = ulong(e) * 2 * I + 2 * i;
+  const device uint *wg = w + row * (H / 8), *wu = w + (row + 1) * (H / 8);
+  const device uchar *sg = s + row * (H / 16), *su = s + (row + 1) * (H / 16);
+  uint xo[IKV8];
+  float ag[IKV8], au[IKV8];
+  for (uint k = 0; k < IKV8; k++) {
+    ag[k] = 0;
+    au[k] = 0;
+    xo[k] = k < n ? p[2] + (users[e * IKU + 1 + k] / 32) * p[4] : 0u;
+  }
+  uint nbk = H / 16;
+  for (uint c0 = t.x; c0 < nbk; c0 += 32u * IKVC) {
+    uint g0[IKVC], g1[IKVC], u0[IKVC], u1[IKVC];
+    float eg[IKVC], eu[IKVC];
+    for (uint j = 0; j < IKVC; j++) {
+      uint bl = c0 + 32u * j;
+      if (bl < nbk) {
+        g0[j] = wg[bl * 2]; g1[j] = wg[bl * 2 + 1]; u0[j] = wu[bl * 2]; u1[j] = wu[bl * 2 + 1];
+        eg[j] = ike4m3(uint(sg[bl])); eu[j] = ike4m3(uint(su[bl]));
+      }
+    }
+    for (uint j = 0; j < IKVC; j++) {
+      uint bl = c0 + 32u * j;
+      if (bl >= nbk) break;
+      IKFPDEC(cg, g0[j], g1[j])
+      IKFPDEC(cu, u0[j], u1[j])
+#pragma unroll
+      for (uint k = 0; k < IKV8; k++) {
+        if (k < n) {
+          const device float *y = x + xo[k] + bl * 16;
+          ag[k] += ikfpdot(cg, eg[j], y);
+          au[k] += ikfpdot(cu, eu[j], y);
+        }
+      }
+    }
+  }
+  float kk = gs[e] / 2688.0f;
+#pragma unroll
+  for (uint k = 0; k < IKV8; k++) {
+    if (k < n) {
+      float g = simd_sum(ag[k]), u = simd_sum(au[k]);
+      uint us = users[e * IKU + 1 + k];
+      if (t.x == 0) h[((us / 32) * NP + us % 32) * I + i] = iksitu(g * kk, u * kk);
+    }
+  }
+}
+
+// ikx2fg likewise. p: H, I, picks
+template <uint IKVC>
+static inline void ikx2fvT(device const uint *w, device const uchar *s,
+                   device const float *h, device const uint *users,
+                   device float *part, constant uint *p,
+                   uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[2], e = t.y / H, r = t.y % H, n = users[e * IKU];
+  if (n == 0) return;
+  ulong row = ulong(e) * H + r;
+  const device uint *wr = w + row * (I / 8);
+  const device uchar *sr = s + row * (I / 16);
+  uint ho[IKV8];
+  float acc[IKV8];
+  for (uint k = 0; k < IKV8; k++) {
+    acc[k] = 0;
+    uint us = k < n ? users[e * IKU + 1 + k] : 0u;
+    ho[k] = ((us / 32) * NP + us % 32) * I;
+  }
+  uint nbk = I / 16;
+  for (uint c0 = t.x; c0 < nbk; c0 += 32u * IKVC) {
+    uint v0[IKVC], v1[IKVC];
+    float es[IKVC];
+    for (uint j = 0; j < IKVC; j++) {
+      uint bl = c0 + 32u * j;
+      if (bl < nbk) {
+        v0[j] = wr[bl * 2]; v1[j] = wr[bl * 2 + 1];
+        es[j] = ike4m3(uint(sr[bl]));
+      }
+    }
+    for (uint j = 0; j < IKVC; j++) {
+      uint bl = c0 + 32u * j;
+      if (bl >= nbk) break;
+      IKFPDEC(c, v0[j], v1[j])
+#pragma unroll
+      for (uint k = 0; k < IKV8; k++) {
+        if (k < n) acc[k] += ikfpdot(c, es[j], h + ho[k] + bl * 16);
+      }
+    }
+  }
+#pragma unroll
+  for (uint k = 0; k < IKV8; k++) {
+    if (k < n) {
+      float d = simd_sum(acc[k]);
+      uint us = users[e * IKU + 1 + k];
+      if (t.x == 0) part[((us / 32) * NP + us % 32) * H + r] = d;
+    }
+  }
+}
+
+kernel void ikx13fv(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  ikx13fvT<5>(w, s, gs, x, users, h, p, t);
+}
+kernel void ikx2fv(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                   device const float *h [[buffer(2)]], device const uint *users [[buffer(3)]],
+                   device float *part [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  ikx2fvT<5>(w, s, h, users, part, p, t);
+}
+kernel void ikx13fv1(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  ikx13fvT<1>(w, s, gs, x, users, h, p, t);
+}
+kernel void ikx2fv1(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                   device const float *h [[buffer(2)]], device const uint *users [[buffer(3)]],
+                   device float *part [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  ikx2fvT<1>(w, s, h, users, part, p, t);
+}
+kernel void ikx13fv2(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  ikx13fvT<2>(w, s, gs, x, users, h, p, t);
+}
+kernel void ikx2fv2(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                   device const float *h [[buffer(2)]], device const uint *users [[buffer(3)]],
+                   device float *part [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]]) {
+  ikx2fvT<2>(w, s, h, users, part, p, t);
+}
+
+// Diagnostics for task #1050 (not for the engine; results wrong on purpose): ikx13fz1 reads the weights and scales of
+// ikx13fg and adds their words, no activations and no decode; ikx13fz2 decodes and adds with the activations but reads
+// no weights (words made from the lane and block).
+kernel void ikx13fz1(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[3], e = t.y / I, i = t.y % I, n = users[e * IKU];
+  if (n == 0) return;
+  ulong row = ulong(e) * 2 * I + 2 * i;
+  const device uint *wg = w + row * (H / 8), *wu = w + (row + 1) * (H / 8);
+  const device uchar *sg = s + row * (H / 16), *su = s + (row + 1) * (H / 16);
+  uint a = 0;
+  for (uint bl = t.x; bl < H / 16; bl += 32) {
+    a += wg[bl * 2] + wg[bl * 2 + 1] + wu[bl * 2] + wu[bl * 2 + 1] + uint(sg[bl]) + uint(su[bl]);
+  }
+  float v = simd_sum(float(a & 255u));
+  if (t.x == 0) h[((users[e * IKU + 1] / 32) * NP + users[e * IKU + 1] % 32) * I + i] = v;
+}
+kernel void ikx13fz2(device const uint *w [[buffer(0)]], device const uchar *s [[buffer(1)]],
+                    device const float *gs [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device const uint *users [[buffer(4)]], device float *h [[buffer(5)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint H = p[0], I = p[1], NP = p[3], e = t.y / I, i = t.y % I, n = users[e * IKU];
+  if (n == 0) return;
+  float ag[IKB], au[IKB];
+  for (uint k = 0; k < n; k++) { ag[k] = 0; au[k] = 0; }
+  for (uint bl = t.x; bl < H / 16; bl += 32) {
+    uint g0 = bl * 2654435761u + i, g1 = g0 * 40503u, u0 = g1 + e, u1 = u0 * 69069u;
+    float eg = 1.0f, eu = 1.0f;
+    IKFPDEC(cg, g0, g1)
+    IKFPDEC(cu, u0, u1)
+    for (uint k = 0; k < n; k++) {
+      const device float *y = x + p[2] + (users[e * IKU + 1 + k] / 32) * p[4] + bl * 16;
+      ag[k] += ikfpdot(cg, eg, y);
+      au[k] += ikfpdot(cu, eu, y);
+    }
+  }
+  for (uint k = 0; k < n; k++) {
+    float g = simd_sum(ag[k]), u = simd_sum(au[k]);
+    uint us = users[e * IKU + 1 + k];
+    if (t.x == 0) h[((us / 32) * NP + us % 32) * I + i] = g + u;
+  }
+}
+
 // ikx13fg for the affine experts. p: H, I, xoff, picks, xstride
 kernel void ikx13ag(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
                     device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
@@ -2733,6 +3184,26 @@ kernel void ikxslots(device const uint *users [[buffer(0)]], device uint *slotof
   if (e + 1 == p[0]) {
     for (uint sl = base + nt * IKXM; sl < p[1]; sl++) slotb[sl] = 0xffffffffu;
     for (uint t = base / IKXM + nt; t < p[1] / IKXM; t++) texp[t] = 0xffffffffu;
+  }
+}
+
+// ikxslots with every user in a tile of its own (task #1050, XO_INK_FUSE bit 140737488355328): a row's product
+// then never shares a tile with another position's row. A thread an expert; p: experts, slots
+kernel void ikxslots1(device const uint *users [[buffer(0)]], device uint *slotof [[buffer(1)]],
+                      device uint *slotb [[buffer(2)]], device uint *texp [[buffer(3)]],
+                      constant uint *p [[buffer(30)]], uint e [[thread_position_in_grid]]) {
+  uint n = users[e * IKU], base = 0;
+  for (uint f = 0; f < e; f++) base += users[f * IKU] * IKXM;
+  for (uint k = 0; k < n; k++) {
+    uint us = users[e * IKU + 1 + k], sl = base + k * IKXM;
+    slotof[us] = sl;
+    slotb[sl] = us;
+    for (uint j = 1; j < IKXM; j++) slotb[sl + j] = 0xffffffffu;
+    texp[sl / IKXM] = e;
+  }
+  if (e + 1 == p[0]) {
+    for (uint sl = base + n * IKXM; sl < p[1]; sl++) slotb[sl] = 0xffffffffu;
+    for (uint t = (base + n * IKXM) / IKXM; t < p[1] / IKXM; t++) texp[t] = 0xffffffffu;
   }
 }
 
@@ -2888,6 +3359,128 @@ kernel void ikxqfh(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(
   }
   ct.store(mC);
 }
+
+kernel void ikxqfhp(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
+                  device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup IKH16 wt[64 * 64];
+  uint e = texp[tg.y];
+  if (e == 0xffffffffu) return;
+  uint k = p[0], R = p[1], row0 = tg.x * 64;
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
+  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(row0, tg.y * IKXM);
+  auto a0 = A.slice(0, tg.y * IKXM);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  // (the next step's words and scales are loaded before this step's product runs: a step's loads were issued
+  // after the barrier and waited for at once; the same products)
+  uint rr = lid / 2, wc0 = (lid % 2) * 4;
+  ulong rowb = ulong(e) * R + row0 + rr;
+  const device uint *wp = w + rowb * (k / 8) + wc0;
+  const device uchar *sp = s + rowb * (k / 16) + wc0 / 2;
+  uint4 vc = uint4(wp[0], wp[1], wp[2], wp[3]);
+  uint2 sc = uint2(sp[0], sp[1]);
+  for (uint kk = 0; kk < k; kk += 64) {
+    uint4 vn = vc;
+    uint2 sn = sc;
+    if (kk + 64 < k) {
+      vn = uint4(wp[(kk + 64) / 8], wp[(kk + 64) / 8 + 1], wp[(kk + 64) / 8 + 2], wp[(kk + 64) / 8 + 3]);
+      sn = uint2(sp[(kk + 64) / 16], sp[(kk + 64) / 16 + 1]);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint q = 0; q < 4; q++) {
+      uint v = vc[q];
+      float es = float(ikxn_e4m3(uchar(sc[q / 2])));
+      threadgroup IKH16 *o = wt + rr * 64 + (wc0 + q) * 8;
+      for (uint n = 0; n < 8; n++) o[n] = static_cast<IKH16>(es * float(ikxn_fp4(uchar((v >> (4u * n)) & 15u))));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, tg.y * IKXM);
+    op.run(mA, B, ct);
+    vc = vn;
+    sc = sn;
+  }
+  ct.store(mC);
+}
+
+// Diagnostics for task #1050 (XO_INK_XQD=1 or 2; results wrong): ikxqfhd1 is ikxqfh without the product (loads and unpack only), ikxqfhd2 with a plain shift for the decode.
+kernel void ikxqfhd1(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
+                  device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup IKH16 wt[64 * 64];
+  uint e = texp[tg.y];
+  if (e == 0xffffffffu) return;
+  uint k = p[0], R = p[1], row0 = tg.x * 64;
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
+  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(row0, tg.y * IKXM);
+  auto a0 = A.slice(0, tg.y * IKXM);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint q = 0; q < 4; q++) {
+      uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
+      ulong row = ulong(e) * R + row0 + r;
+      uint v = w[row * (k / 8) + kk / 8 + wc];
+      float es = float(ikxn_e4m3(s[row * (k / 16) + kk / 16 + wc / 2]));
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = static_cast<IKH16>(es * float(ikxn_fp4(uchar((v >> (4u * n)) & 15u))));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, tg.y * IKXM);
+    if (kk == 0xfffffff0u) op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
+
+kernel void ikxqfhd2(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const uchar *s [[buffer(2)]], device const uint *texp [[buffer(3)]],
+                  device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup IKH16 wt[64 * 64];
+  uint e = texp[tg.y];
+  if (e == 0xffffffffu) return;
+  uint k = p[0], R = p[1], row0 = tg.x * 64;
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[2]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(R, p[2]));
+  constexpr auto desc = matmul2d_descriptor(int(IKXM), 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mC = C.slice(row0, tg.y * IKXM);
+  auto a0 = A.slice(0, tg.y * IKXM);
+  auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint q = 0; q < 4; q++) {
+      uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
+      ulong row = ulong(e) * R + row0 + r;
+      uint v = w[row * (k / 8) + kk / 8 + wc];
+      float es = float(ikxn_e4m3(s[row * (k / 16) + kk / 16 + wc / 2]));
+      threadgroup IKH16 *o = wt + r * 64 + wc * 8;
+      for (uint n = 0; n < 8; n++) o[n] = static_cast<IKH16>(es * float((v >> (4u * n)) & 15u));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto mA = A.slice(kk, tg.y * IKXM);
+    op.run(mA, B, ct);
+  }
+  ct.store(mC);
+}
+
 
 // ikxgath into half. p: H, xoff, xstride
 kernel void ikxgathh(device const float *x [[buffer(0)]], device const uint *slotb [[buffer(1)]],
@@ -3945,6 +4538,107 @@ kernel void ikattvm1dk(device float *sc [[buffer(0)]], device IKKV *vc [[buffer(
   ct.store(mC);
 }
 
+// One position's attention as MLX's sdpa_vector_2pass (task #1050; mlx/backend/metal/kernels/sdpa_vector.h, MIT,
+// Apple), which oMLX runs below 32,768 keys: a bias band, then a pass over key blocks, then a merge. Here the
+// bias band is the relative term (ikattrl1's sum over d_rel) for the E nearest keys, and the merge also takes
+// the sink's start and the output gate.
+// ikatp1: a threadgroup a (key block tg.x, kv head tg.y) of one SIMD group a head, a lane 4 of the 128 values;
+// the block's keys c = block, block + B, ... (KT of them, the first at ring slot (J0 + c) % RING); the online
+// softmax's partial output (unnormalised), sum and largest score, the first block starting from the sink.
+// part[(h * B + b) * 128 + d]; then sums [h * B + b] and maxs [heads * B + h * B + b] after the partials.
+// the relative term of the E nearest keys: lane l < d_rel holds r[h, l], the sum over lanes of r * rel[l * E + e]
+// p: unused, kv width, ring, J0, KT, E, B, per, scale/sqrt(D) bits, sink offset, heads, d_rel
+kernel void ikatp1(device const float *qm [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
+                   device const IKKV *vc [[buffer(2)]], device const ushort *rel [[buffer(3)]],
+                   device const float *sink [[buffer(4)]], device float *part [[buffer(5)]],
+                   device const float *rr [[buffer(6)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                   uint lid [[thread_index_in_threadgroup]]) {
+  uint sg = lid / 32u, lane = lid % 32u, g = tg.y, h = g * p[7] + sg, blk = tg.x, B = p[6], KT = p[4], E = p[5];
+  float sd = as_type<float>(p[8]);
+  float q[4], o[4] = {0, 0, 0, 0};
+  const device float *qp = qm + ulong(g * 8u + sg) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) q[i] = qp[i] * sd;
+  float mx = -3.0e38f, sm = 0;
+  if (blk == 0) { mx = sink[p[9] + h]; sm = 1.0f; }
+  float rv = lane < p[11] ? rr[h * p[11] + lane] : 0.0f;
+  // the ring row of key c, walked a block's stride at a time (no division a key): rb = row * width, wrapped by subtraction
+  ulong rw = ulong(p[2]) * p[1], sb = ulong(B % p[2]) * p[1], gl = g * 128u + lane * 4u;
+  ulong rb = ulong((p[3] + blk) % p[2]) * p[1];
+  uint c = blk;
+  for (; c + 3u * B < KT; c += 4u * B) {
+    float kr[4][4], vr[4][4];
+    for (uint t = 0; t < 4; t++) {
+      ulong ro = rb + gl;
+      rb += sb; if (rb >= rw) rb -= rw;
+      for (uint i = 0; i < 4; i++) { kr[t][i] = float(kc[ro + i]); vr[t][i] = float(vc[ro + i]); }
+    }
+    for (uint t = 0; t < 4; t++) {
+      float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+      s = simd_sum(s);
+      uint e = KT - 1u - (c + t * B);
+      if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+      float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+      mx = nm; sm = sm * f + x;
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+    }
+  }
+  for (; c < KT; c += B) {
+    ulong ro = rb + gl;
+    rb += sb; if (rb >= rw) rb -= rw;
+    float s = 0;
+    for (uint i = 0; i < 4; i++) s += q[i] * float(kc[ro + i]);
+    s = simd_sum(s);
+    uint e = KT - 1u - c;
+    if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+    float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+    mx = nm; sm = sm * f + x;
+    for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * float(vc[ro + i]);
+  }
+  ulong H = p[10];
+  device float *op = part + (ulong(h) * B + blk) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) op[i] = o[i];
+  if (lane == 0) {
+    part[H * B * 128u + ulong(h) * B + blk] = sm;
+    part[H * B * 128u + H * B + ulong(h) * B + blk] = mx;
+  }
+}
+
+// ikatp2: the blocks merged and the output gate: out[h * 128 + d] = sum / sigmoid's divisor. A threadgroup a head
+// of 1,024 threads, 8 a value taking every 8th block. p: B, heads, gate offset
+kernel void ikatp2(device const float *part [[buffer(0)]], device const float *gate [[buffer(1)]],
+                   device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup float fs[128], red[4], ac[8 * 128];
+  uint h = tg.x, B = p[0], sgi = lid / 32u, d = lid % 128u, bs = lid / 128u;
+  ulong H = p[1];
+  const device float *sums = part + H * B * 128u + ulong(h) * B;
+  const device float *maxs = sums + H * B;
+  bool lead = lid < 128u && lid < B;
+  float m = lead ? maxs[lid] : -3.0e38f;
+  float sm = lead ? sums[lid] : 0.0f;
+  float M = simd_max(m);
+  if (lid < 128u && lid % 32u == 0) red[sgi] = M;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  M = max(max(red[0], red[1]), max(red[2], red[3]));
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float f = lead ? exp(m - M) : 0.0f;
+  if (lid < 128u) fs[lid] = f;
+  float dn = simd_sum(f * sm);
+  if (lid < 128u && lid % 32u == 0) red[sgi] = dn;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float a = 0;
+  const device float *pp = part + ulong(h) * B * 128u + d;
+  for (uint b = bs; b < B; b += 8u) a += fs[b] * pp[b * 128u];
+  ac[bs * 128u + d] = a;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lid < 128u) {
+    float den = red[0] + red[1] + red[2] + red[3];
+    float t = 0;
+    for (uint i = 0; i < 8u; i++) t += ac[i * 128u + lid];
+    out[h * 128u + lid] = (t / den) / (1.0f + exp(-gate[p[2] + h * 128u + lid]));
+  }
+}
+
 // The key and value caches in 16 bits (XO_INK_KVH): as IEEE half (1), a measurement switch and never the
 // default (xw decision #489), or as bfloat16 (3), mlx-lm's own storage, which the owner's later direction
 // covers (xw #506, the plan's step D). Written rounded by ikqkvk; the readers' sums stay float32. Each is its
@@ -4202,6 +4896,134 @@ kernel void ikattvgk(device const float *sc [[buffer(0)]], device const IKKV *vc
   for (uint i = 0; i < np; i++) out[(p[12] + b0 + i) * NH * D + hd] = a[i] / (1.0f + exp(-gate[(b0 + i) * p[9] + p[5] + hd]));
 }
 
+// The verify pass's values (task #1050, XO_INK_FUSE bit 1099511627776, off by default): ikattvgk's walk with the
+// keys split into blocks, each block's partial sums to its own slice and a merge kernel adding them (ikattvgm).
+// Structure from oMLX's verify_attention (jundot/omlx at 633d6cf629, omlx_patches_inkling2_verify_attention.py lines 143-246 "_PASS1_SHARED" a block of keys, up to
+// 8 rows sharing one walk of the keys' values, then lines 248-300 "_PASS2" merging the blocks' partials; Apache-2.0); the arithmetic is
+// Xo's: ikattvgk's float32 sums in key order inside a block, the blocks added in order, the gate as ikattvgk.
+// Why: ikattvgk is one thread a (head, value) walking every key (8,192 threads for 16,000 keys: 63 ms a step
+// at 16,468 context where the one row decode takes 1). The partial sums are another order of the sum, so the
+// last bits differ from ikattvgk's (the answers agree within the logits' rounding; see the tests).
+// Copyright notice for the structure: oMLX, Copyright (c) 2025 the oMLX authors, Apache License 2.0
+// (https://www.apache.org/licenses/LICENSE-2.0); no oMLX code is copied.
+// p as ikattvgk's, plus p[13] the keys a block, p[14] the blocks, p[15] the batch's rows padded to 8 (a stride).
+kernel void ikattvgp(device const float *sc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
+                    device float *part [[buffer(2)]],
+                    constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint D = p[0], NH = p[10], nb = p[11], DB = D / 32u;
+  uint G = (nb + uint(IKVP) - 1u) / uint(IKVP);
+  uint yy = t.y, c = yy / (G * NH * DB);
+  yy = yy % (G * NH * DB);
+  uint b0 = (yy / (NH * DB)) * IKVP, h = (yy / DB) % NH, d = (yy % DB) * 32u + t.x;
+  uint np = min(uint(IKVP), nb - b0);
+  const device IKKV *vb = vc + (h / p[4]) * D + d;
+  float a[IKVP];
+  uint fi[IKVP];
+  for (uint i = 0; i < IKVP; i++) { fi[i] = ikfirst(p[2] + b0 + min(i, np - 1u), p[7], p[8]); a[i] = 0; }
+  uint p0 = p[2] + b0, last = p0 + np - 1u;
+  uint lo = min(fi[np - 1u], p0 + 1u);
+  uint kb0 = fi[0] + c * p[13], kb1 = min(kb0 + p[13], last + 1u);
+  const device float *srow = sc + (ulong(b0) * NH + h) * p[3];
+  ulong st = ulong(NH) * p[3];
+  for (uint j = max(fi[0], kb0); j < min(lo, kb1); j++) {
+    float v = vb[ulong(j % p[6]) * p[1]];
+    for (uint i = 0; i < np; i++) if (j >= fi[i]) a[i] += srow[i * st + (j - fi[i])] * v;
+  }
+  for (uint j = max(lo, kb0); j < min(p0 + 1u, kb1); j++) {
+    float v = vb[ulong(j % p[6]) * p[1]];
+    for (uint i = 0; i < np; i++) a[i] += srow[i * st + (j - fi[i])] * v;
+  }
+  for (uint j = max(max(lo, p0 + 1u), kb0); j < kb1; j++) {
+    float v = vb[ulong(j % p[6]) * p[1]];
+    for (uint i = j - p0; i < np; i++) a[i] += srow[i * st + (j - fi[i])] * v;
+  }
+  uint hd = h * D + d;
+  for (uint i = 0; i < np; i++) part[(ulong(c) * p[15] + b0 + i) * NH * D + hd] = a[i];
+}
+
+// The merge of ikattvgp's blocks and the gate (ikattvgk's last line). One thread a (row, head, value).
+kernel void ikattvgm(device const float *part [[buffer(0)]], device const float *gate [[buffer(1)]],
+                    device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint D = p[0], NH = p[10], QW = NH * D, i = t / QW, hd = t % QW;
+  float a = 0;
+  for (uint c = 0; c < p[14]; c++) a += part[(ulong(c) * p[15] + i) * QW + hd];
+  out[(p[12] + i) * QW + hd] = a / (1.0f + exp(-gate[i * p[9] + p[5] + hd]));
+}
+
+// The verify pass's values through matmul2d (task #1050, XO_INK_FUSE bit 2199023255552, off by default): the
+// one row decode's values (ikattvm1dk: tiles of a key/value head's heads by 64 keys against a tile of the
+// values cache) for each of a batch's nb <= 8 positions over the keys every position has, 0..p0 of a layer
+// with no sliding window. A position's rows of a head group (per heads, 3 here) are rows of its score grid
+// that follow each other; the 8 row tile starts at the group's first row, moved back to fit in the grid
+// at its end, and only the group's rows are read from the partial it stores. The keys are in blocks (a
+// threadgroup a key/value head, a block and a tile of 64 values), merged by ikattvgn, which adds the
+// positions' own keys past p0 (7 at most) and the gate. Structure of the blocks and the merge from oMLX's
+// verify_attention (jundot/omlx at 633d6cf629, omlx_patches_inkling2_verify_attention.py lines 23-140 _PASS1 and 143-246 _PASS1_SHARED for the key blocks, 248-300 _PASS2 for the merge; Apache-2.0); the arithmetic is Xo's (float32 sums, the blocks
+// added in order); the tile products are the one row decode's, ikattvm1dk's text with Xo's inputs.
+// p: 0 D, 1 kvw, 2 the grid's row length, 3 heads, 4 heads a key/value head, 5 gate offset, 6 ring, 7 keys every
+// position has (p0 + 1), 8 key/value heads, 9 gate stride, 10 positions, 11 blocks, 12 first position's output
+// row, 13 keys a block (a multiple of 64), 14 the grid's rows (positions x heads, at least 8).
+kernel void ikattvmv(device float *sc [[buffer(0)]], device IKKV *vc [[buffer(1)]],
+                     device float *vm [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  threadgroup IKKV wt[64 * 64];
+  uint D = p[0], KH = p[8], nb = p[10], g = tg.y % KH, c = tg.y / KH;
+  uint k0 = c * p[13], k1 = min(k0 + p[13], p[7]);
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> A(sc, dextents<int32_t, 2>(p[2], p[14]));
+  tensor<threadgroup IKKV, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device IKKV, dextents<int32_t, 2>, tensor_inline> VD(vc, dextents<int32_t, 2>(p[1], p[6]));
+  constexpr auto desc = matmul2d_descriptor(8, 64, 64, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  for (uint b = 0; b < nb; b++) {
+    uint row = b * p[3] + g * p[4], rs = min(row, p[14] - 8u);
+    tensor<device float, dextents<int32_t, 2>, tensor_inline> C(vm + ((ulong(c) * KH + g) * nb + b) * 8u * D, dextents<int32_t, 2>(D, 8));
+    auto mC = C.slice(tg.x * 64, 0);
+    auto a0 = A.slice(0, rs);
+    auto ct = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+    #pragma clang loop unroll(full)
+    for (uint16_t i = 0; i < ct.get_capacity(); ++i) { if (ct.is_valid_element(i)) ct[i] = 0; }
+    for (uint kk = k0; kk < k1; kk += 64) {
+      auto mA = A.slice(kk, rs);
+      uint r0 = kk % p[6];
+      if (kk + 64u <= p[7] && r0 + 64u <= p[6]) {
+        auto mB = VD.slice(g * D + tg.x * 64, r0);
+        op.run(mA, mB, ct);
+      } else {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint w8 = 0; w8 < 8; w8++) {
+          uint wi = lid * 8 + w8, r = wi / 16, wc = wi % 16, jj = kk + r;
+          threadgroup IKKV *o = wt + r * 64 + wc * 4;
+          if (jj < p[7]) {
+            const device IKKV *src = vc + ulong(jj % p[6]) * p[1] + g * D + tg.x * 64 + wc * 4;
+            o[0] = src[0]; o[1] = src[1]; o[2] = src[2]; o[3] = src[3];
+          } else {
+            o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+          }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        op.run(mA, B, ct);
+      }
+    }
+    ct.store(mC);
+  }
+}
+
+// The merge of ikattvmv's blocks, the positions' own keys past p0 and the gate. One thread a (position, head, value).
+kernel void ikattvgn(device const float *part [[buffer(0)]], device const float *sc [[buffer(1)]],
+                    device const IKKV *vc [[buffer(2)]], device const float *gate [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint t [[thread_position_in_grid]]) {
+  uint D = p[0], NH = p[3], QW = NH * D, KH = p[8], nb = p[10], i = t / QW, hd = t % QW;
+  uint h = hd / D, d = hd % D, g = h / p[4], hh = h % p[4];
+  uint row = i * NH + g * p[4], rs = min(row, p[14] - 8u), r = row - rs + hh;
+  float a = 0;
+  for (uint c = 0; c < p[11]; c++) a += part[((((ulong(c) * KH + g) * nb + i) * 8u + r) * D) + d];
+  const device float *srow = sc + ulong(i * NH + h) * p[2];
+  for (uint j = p[7]; j < p[7] + i; j++) a += srow[j] * float(vc[ulong(j % p[6]) * p[1] + g * D + d]);
+  out[(p[12] + i) * QW + hd] = a / (1.0f + exp(-gate[i * p[9] + p[5] + hd]));
+}
+
 // A measurement switch, off by default (XO_INK_KVH=2, decision #489): one position's attention over half caches with the tiles in
 // half too (no conversion at the copy): the scores' product with half operands, the values' with the float32
 // probabilities and half values; the sums float32.
@@ -4278,4 +5100,188 @@ kernel void ikattvm1h2(device float *sc [[buffer(0)]], device const half *vc [[b
     op.run(mA, B, ct);
   }
   ct.store(mC);
+}
+
+// A convolution state's history for a verify batch (rollback of the DSpark verify, spec.xo, task #1049): hist rows 0 to 2 are the state before
+// the batch, rows 3 to 3 + nb the batch's inputs, so the state after keeping k positions is rows k to k + 2.
+// A thread a channel. p: C, xoff, xstride, nb
+kernel void ikconvh(device const float *x [[buffer(0)]], device const float *st [[buffer(1)]],
+                    device float *hist [[buffer(2)]], constant uint *p [[buffer(30)]],
+                    uint c [[thread_position_in_grid]]) {
+  uint C = p[0];
+  for (uint r = 0; r < 3; r++) hist[r * C + c] = st[r * C + c];
+  for (uint r = 0; r < p[3]; r++) hist[(3 + r) * C + c] = x[p[1] + r * p[2] + c];
+}
+
+// oMLX's loop controller kernels, ported (task #1051, XO_INK_FUSE bit 144115188075855872): oMLX's
+// kernels.py _LOOP_DOWN_BF16_SOURCE, _LOOP_GATES_BF16_SOURCE and _LOOP_OUT_SOURCE (oMLX, Apache 2.0): the
+// controller's down and up tables as bf16 (ikldt makes them at load, down [n][2][R][H] and gf [n][H][2][R]),
+// the unit norms inside the down product (a threadgroup of 128 a (rank value, gate row), float4 reads, two SIMD
+// sums), the hidden numbers rounded to bf16, a threadgroup of 4 SIMD groups of 4 columns each for the up
+// product, and the gate rule with the norm after it in one threadgroup a row. Another order of the sums and
+// the bf16 roundings than ikctlh2g, ikctlogw and ikrmsg: the bits differ on purpose.
+static inline float ikbfr(float f) {
+  uint b = as_type<uint>(f);
+  b += 0x7fffu + ((b >> 16) & 1u);
+  return as_type<float>(b & 0xFFFF0000u);
+}
+
+// A table's float32 values as bf16 in the oMLX layout. p: values, H, R, mode (0 down: [n][2][H][R] to
+// [n][2][R][H]; 1 gf: [n][R][2][H] to [n][H][2][R])
+kernel void ikldt(device const float *src [[buffer(0)]], device ushort *dst [[buffer(1)]],
+                  constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint tot = p[0], H = p[1], R = p[2];
+  if (t >= tot) return;
+  ulong s;
+  if (p[3] == 0u) {
+    uint i = t % H, r = (t / H) % R, k = (t / (H * R)) % 2u, nn = t / (H * R * 2u);
+    s = ((ulong(nn) * 2 + k) * H + i) * R + r;
+  } else {
+    uint r = t % R, k = (t / R) % 2u, h = (t / (R * 2u)) % H, nn = t / (R * 2u * H);
+    s = ((ulong(nn) * R + r) * 2 + k) * H + h;
+  }
+  uint b = as_type<uint>(src[s]);
+  b += 0x7fffu + ((b >> 16) & 1u);
+  dst[t] = ushort(b >> 16);
+}
+
+// The gates' hidden numbers: a threadgroup of 128 a (rank value r, row v = position * G + y); gate c + y's
+// stream is query min(y, nq - 1) of x, its message y * H further on; the result bf16 rounded in hid[v * R + r].
+// H a multiple of 128 and at most 4096. p: H, R, c, xoff, moff, eps, xstride, mstride, G, nq
+kernel void ikldown(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                    device const ushort *dt [[buffer(2)]], device float *hid [[buffer(3)]],
+                    constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                    uint tid [[thread_index_in_threadgroup]]) {
+  uint H = p[0], R = p[1], G = p[8], r = tg.x, v = tg.y, bi = v / G, gy = v % G, c = p[2] + gy;
+  uint VECS = H / 4u, sg = tid / 32u, lane = tid % 32u;
+  const device float4 *xp = (const device float4 *)(x + p[3] + min(gy, p[9] - 1u) * H + bi * p[6]);
+  const device float4 *mp = (const device float4 *)(msg + p[4] + gy * H + bi * p[7]);
+  const device uint2 *dxp = (const device uint2 *)(dt + ((ulong(c) * 2 + 0) * R + r) * H);
+  const device uint2 *dmp = (const device uint2 *)(dt + ((ulong(c) * 2 + 1) * R + r) * H);
+  float4 xv[8], mv[8];
+  float ax = 0.0f, am = 0.0f;
+  #pragma unroll
+  for (uint s = 0; s < 8u; ++s) {
+    uint idx = s * 128u + tid;
+    if (idx < VECS) {
+      float4 xw = xp[idx], mw = mp[idx];
+      xv[s] = xw;
+      mv[s] = mw;
+      ax = fma(xw.x, xw.x, fma(xw.y, xw.y, fma(xw.z, xw.z, fma(xw.w, xw.w, ax))));
+      am = fma(mw.x, mw.x, fma(mw.y, mw.y, fma(mw.z, mw.z, fma(mw.w, mw.w, am))));
+    }
+  }
+  threadgroup float sgs[8];
+  threadgroup float sgs_a[4];
+  float sx = simd_sum(ax), sm = simd_sum(am);
+  if (lane == 0u) { sgs[sg] = sx; sgs[4 + sg] = sm; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float eps = as_type<float>(p[5]);
+  float inv_x = rsqrt((sgs[0] + sgs[1] + sgs[2] + sgs[3]) / float(H) + eps);
+  float inv_m = rsqrt((sgs[4] + sgs[5] + sgs[6] + sgs[7]) / float(H) + eps);
+  float acc = 0.0f;
+  #pragma unroll
+  for (uint s = 0; s < 8u; ++s) {
+    uint idx = s * 128u + tid;
+    if (idx < VECS) {
+      float4 xw = xv[s], mw = mv[s];
+      uint2 dx = dxp[idx], dm = dmp[idx];
+      acc = fma(ikbfr(xw.x * inv_x), as_type<float>(dx.x << 16), acc);
+      acc = fma(ikbfr(xw.y * inv_x), as_type<float>(dx.x & 0xFFFF0000u), acc);
+      acc = fma(ikbfr(xw.z * inv_x), as_type<float>(dx.y << 16), acc);
+      acc = fma(ikbfr(xw.w * inv_x), as_type<float>(dx.y & 0xFFFF0000u), acc);
+      acc = fma(ikbfr(mw.x * inv_m), as_type<float>(dm.x << 16), acc);
+      acc = fma(ikbfr(mw.y * inv_m), as_type<float>(dm.x & 0xFFFF0000u), acc);
+      acc = fma(ikbfr(mw.z * inv_m), as_type<float>(dm.y << 16), acc);
+      acc = fma(ikbfr(mw.w * inv_m), as_type<float>(dm.y & 0xFFFF0000u), acc);
+    }
+  }
+  float sa = simd_sum(acc);
+  if (lane == 0u) sgs_a[sg] = sa;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0u) hid[v * R + r] = ikbfr(sgs_a[0] + sgs_a[1] + sgs_a[2] + sgs_a[3]);
+}
+
+// The gates' gain and forget sums: a threadgroup of 128 (4 SIMD groups of 4 columns) a row v, 16 columns a
+// threadgroup, the table gf_t [n][H][2][R] as bf16 words; gates[v * 2H + h] gain, + H forget. R a multiple of 64,
+// H of 16. p: H, R, c, G
+kernel void iklgates(device const float *hid [[buffer(0)]], device const ushort *gt [[buffer(1)]],
+                     device float *gates [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint3 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+  uint H = p[0], R = p[1], G = p[3], RW = R / 2u, RS = R / 64u, v = tg.y, c = p[2] + v % G;
+  uint h0 = (tg.x * 4u + sg) * 4u;
+  const device uint *gfp = (const device uint *)(gt + ulong(c) * H * 2 * R);
+  for (uint k = 0; k < 4u; ++k) {
+    uint h = h0 + k;
+    ulong gbase = ulong(h) * 2 * RW;
+    float g_acc = 0.0f, f_acc = 0.0f;
+    for (uint rs = 0; rs < RS; ++rs) {
+      uint ri = rs * 32u + lane;
+      float l0 = hid[ulong(v) * R + ri * 2u], l1 = hid[ulong(v) * R + ri * 2u + 1u];
+      uint gw = gfp[gbase + ri], fw = gfp[gbase + RW + ri];
+      g_acc = fma(l0, as_type<float>(gw << 16), g_acc);
+      g_acc = fma(l1, as_type<float>(gw & 0xFFFF0000u), g_acc);
+      f_acc = fma(l0, as_type<float>(fw << 16), f_acc);
+      f_acc = fma(l1, as_type<float>(fw & 0xFFFF0000u), f_acc);
+    }
+    g_acc = simd_sum(g_acc);
+    f_acc = simd_sum(f_acc);
+    if (lane == 0u) {
+      gates[ulong(v) * 2 * H + h] = g_acc;
+      gates[ulong(v) * 2 * H + H + h] = f_acc;
+    }
+  }
+}
+
+// The gate rule and the norm: (1 - tanh(forget)) * x + tanh(gain) * message, then the bf16 weights of gate y (bit
+// y of p[4]) times the unit norm, a threadgroup of TG = a multiple of 32 at least H / 4 threads a row, four
+// values a thread. out at ooff + y * H + position * ostride. p: H, eps, ooff, ostride, weights, G, xoff, moff,
+// xstride, mstride, nq
+kernel void iklout(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                   device const float *gates [[buffer(2)]], device const ushort *w [[buffer(3)]],
+                   device const ushort *w1 [[buffer(4)]], device const ushort *w2 [[buffer(5)]],
+                   device float *out [[buffer(6)]], constant uint *p [[buffer(30)]],
+                   uint3 tg [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  uint H = p[0], G = p[5], v = tg.y, bi = v / G, gy = v % G;
+  const device float *xs = x + p[6] + min(gy, p[10] - 1u) * H + bi * p[8];
+  const device float *ms = msg + p[7] + gy * H + bi * p[9];
+  const device float *gs = gates + ulong(v) * 2 * H;
+  threadgroup float local_sums[32];
+  threadgroup float inv_mean[1];
+  float ov[4];
+  float acc = 0.0f;
+  if (tid * 4u < H) {
+    for (uint e = 0; e < 4u; ++e) {
+      uint h = tid * 4u + e;
+      float gain = precise::tanh(gs[h]);
+      float forget = precise::tanh(gs[H + h]);
+      float keep = 1.0f - forget;
+      float kept = keep * xs[h];
+      float added = gain * ms[h];
+      ov[e] = kept + added;
+      acc = fma(ov[e], ov[e], acc);
+    }
+  }
+  acc = simd_sum(acc);
+  if (sg == 0u) local_sums[lane] = 0.0f;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (lane == 0u) local_sums[sg] = acc;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0u) {
+    float a2 = simd_sum(local_sums[lane]);
+    if (lane == 0u) inv_mean[0] = precise::rsqrt(a2 / float(H) + as_type<float>(p[1]));
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float inv = inv_mean[0];
+  if (tid * 4u < H) {
+    const device ushort *wy = gy == 0u ? w : (gy == 1u ? w1 : w2);
+    bool weighted = ((p[4] >> gy) & 1u) != 0u;
+    uint oo = p[2] + gy * H + bi * p[3];
+    for (uint e = 0; e < 4u; ++e) {
+      uint h = tid * 4u + e;
+      out[oo + h] = (weighted ? ikbf(wy[h]) : 1.0f) * (ov[e] * inv);
+    }
+  }
 }

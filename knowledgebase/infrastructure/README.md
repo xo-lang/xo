@@ -7,6 +7,7 @@
 - [playground.md](playground.md): the browser playground at xolang.dev/play: `cmd/xoplay`, `build.Generate`, the `xo_playground` tag, `scripts/build-playground.py`, the workers, sizes, and how it was verified.
 - [lead-session.md](lead-session.md): the lead session's resume point (2026-10-14): main, branches in flight, next steps; tools in scripts/lead.
 - [ci.md](ci.md): on demand CI (decision 0225): running `gh workflow run ci.yml`, the suites of scripts/ci/suite.sh, how the autostart, registration, and idle stop work, the runners, the AWS and GitHub App inventory, operations (add or remove runners, debugging, key rotation), measurements, and cost.
+- [inkling-metal-ports.md](inkling-metal-ports.md): which kernels of the Inkling Metal engine are ports of mlx, mlx-lm and oMLX, their licenses, and the fusion default
 - [agent-tools.md](agent-tools.md): one index of the tools built for agents (lookups, triage, tests, measuring, coordination) and when to use each
 - [agent-rules.md](agent-rules.md): every agent rule, its home, enforcement and test; the schedules registry (#139).
 - [test-policy.md](test-policy.md): the dated record of the test and push policy (moved from CLAUDE.md on 2026-11-10; CLAUDE.md has the current rules)

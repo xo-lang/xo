@@ -1,0 +1,339 @@
+// The DSpark draft of Inkling 2 Mini on the GPU (spec.xo, task #1049): the kernels of its three layers, its Markov
+// head and the pieces a verify pass needs. float32 activations, bfloat16 weights.
+//
+// The algorithm is vllm-project/vllm's (Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0;
+// pinned at abb8194dc35e4d72e0b81a41ed7d786a96b97e7c): vllm/models/inkling2/nvidia/dspark.py (the draft layers,
+// the mix of the four tapped hiddens, the Markov head) and vllm/models/inkling2/nvidia/ops/dspark.py, checked
+// against mlx-vlm 0.8.1's speculative/drafters/inkling2_dspark (MIT). Each kernel names the part it ports.
+// These kernels are written for this engine, not copied: no source text of either project is in this file.
+
+#define SPW 256u
+#define SPG 8u
+
+static inline float spbf(ushort v) { return as_type<float>(uint(v) << 16); }
+static inline ushort spbfr(float f) { uint b = as_type<uint>(f); b += 0x7FFFu + ((b >> 16) & 1u); return ushort(b >> 16); }
+static inline float4 spbf4(const device ushort *p) { return float4(spbf(p[0]), spbf(p[1]), spbf(p[2]), spbf(p[3])); }
+
+// out[ooff + q * os + row] = (bf16 row of w from column woff, K long) . x[xoff + q * xs ..] (+ a bf16 bias[row]
+// when p[8] is set) for q under P (at most 16). A SIMD group a row, the row read once for every position.
+// Grid: 32 by the rows. p: K, P, ldw, woff, xoff, xs, ooff, os, hasbias
+kernel void splin(device const ushort *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                  device float *out [[buffer(2)]], device const ushort *bias [[buffer(3)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint K = p[0], P = p[1];
+  const device ushort *r = w + ulong(t.y) * p[2] + p[3];
+  float a[16];
+  for (uint q = 0; q < P; q++) a[q] = 0;
+  for (uint i = t.x * 4; i < K; i += 128) {
+    float4 v = spbf4(r + i);
+    for (uint q = 0; q < P; q++) a[q] += dot(v, ld4(x + p[4] + q * p[5] + i));
+  }
+  for (uint q = 0; q < P; q++) {
+    float s = simd_sum(a[q]);
+    if (t.x == 0) out[p[6] + q * p[7] + t.y] = s + (p[8] != 0 ? spbf(bias[t.y]) : 0.0f);
+  }
+}
+
+// The mix of the four tapped hiddens and the draft layer's dflare norm (vllm dspark.py, the context mix; mlx-vlm
+// Model.mix): out = rmsnorm(sum over the taps j of softmax(fuse[frow])_j * tap_j) * weight, in float32. Tap j's
+// row b is at taps[j * ts + (xrow0 + b) * H]. A threadgroup a row. Grid: SPW by the rows.
+// p: H, eps, frow, ts, xrow0, ooff
+kernel void spmix(device const float *taps [[buffer(0)]], device const ushort *fuse [[buffer(1)]],
+                  device const ushort *w [[buffer(2)]], device float *out [[buffer(3)]],
+                  constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                  uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                  uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float part[SPG];
+  uint H = p[0];
+  float f0 = spbf(fuse[p[2] * 4]), f1 = spbf(fuse[p[2] * 4 + 1]), f2 = spbf(fuse[p[2] * 4 + 2]), f3 = spbf(fuse[p[2] * 4 + 3]);
+  float mx = max(max(f0, f1), max(f2, f3));
+  float e0 = exp(f0 - mx), e1 = exp(f1 - mx), e2 = exp(f2 - mx), e3 = exp(f3 - mx);
+  float z = e0 + e1 + e2 + e3;
+  float a0 = e0 / z, a1 = e1 / z, a2 = e2 / z, a3 = e3 / z;
+  ulong base = ulong(p[4] + t.y) * H;
+  float ss = 0;
+  for (uint i = tid; i < H; i += SPW) {
+    float v = a0 * taps[base + i] + a1 * taps[p[3] + base + i] + a2 * taps[2 * p[3] + base + i] + a3 * taps[3 * p[3] + base + i];
+    ss += v * v;
+  }
+  ss = simd_sum(ss);
+  if (li == 0) part[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0;
+  for (uint g = 0; g < SPG; g++) tot += part[g];
+  float r = rsqrt(tot / float(H) + as_type<float>(p[1]));
+  for (uint i = tid; i < H; i += SPW) {
+    float v = a0 * taps[base + i] + a1 * taps[p[3] + base + i] + a2 * taps[2 * p[3] + base + i] + a3 * taps[3 * p[3] + base + i];
+    out[p[5] + t.y * H + i] = v * r * spbf(w[i]);
+  }
+}
+
+// A head's rows normalised (a bf16 weight over head_dim, when p[3]) and rotated (p[4]): vllm dspark.py's q_norm,
+// k_norm and k_norm_ctx with the half-split rotary embedding (mlx nn.RoPE traditional=False: the pair (i,
+// i + hd / 2), frequency base^(-2i / hd)), position pos0 + row. A threadgroup of 128 a (row, head).
+// Grid: 128 by rows * heads. p: heads, hd, eps, hasnorm, hasrope, pos0, xoff, xs, ooff, os, base
+kernel void spqkn(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]],
+                  device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                  uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                  uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float part[4];
+  threadgroup float nv[128];
+  uint heads = p[0], hd = p[1];
+  uint row = t.y / heads, head = t.y % heads;
+  float v = tid < hd ? x[p[6] + row * p[7] + head * hd + tid] : 0.0f;
+  if (p[3] != 0) {
+    float ss = simd_sum(v * v);
+    if (li == 0) part[sg] = ss;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float tot = part[0] + part[1] + part[2] + part[3];
+    v = v * rsqrt(tot / float(hd) + as_type<float>(p[2])) * (tid < hd ? spbf(w[tid]) : 0.0f);
+  }
+  nv[tid] = v;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint o = p[8] + row * p[9] + head * hd;
+  if (p[4] == 0) {
+    if (tid < hd) out[o + tid] = nv[tid];
+    return;
+  }
+  uint half_hd = hd / 2;
+  if (tid < half_hd) {
+    float fr = pow(as_type<float>(p[10]), -2.0f * float(tid) / float(hd));
+    float ang = float(p[5] + row) * fr;
+    float c = cos(ang), s = sin(ang);
+    out[o + tid] = nv[tid] * c - nv[tid + half_hd] * s;
+    out[o + tid + half_hd] = nv[tid + half_hd] * c + nv[tid] * s;
+  }
+}
+
+// The block's attention (vllm dspark.py's DSparkAttention; mlx-vlm DraftAttention): every query row sees the
+// held context keys from lo up (the window before the block, or all) and the whole block, both ways (no mask).
+// Context keys in kc and vc (position a kvw), the block's in bk and bv (row a kvw); the queries q (row a
+// heads * hd), the result in out the same way. A threadgroup a (row, head); each of the 8 SIMD groups takes
+// keys in turn with its own running softmax (a lane 4 of the 128 values), joined at the end.
+// Grid: SPW by rows * heads. p: nctx, lo, kvw, heads, kvh, nblk, scale
+kernel void spattn(device const float *q [[buffer(0)]], device const float *kc [[buffer(1)]],
+                   device const float *vc [[buffer(2)]], device const float *bk [[buffer(3)]],
+                   device const float *bv [[buffer(4)]], device float *out [[buffer(5)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]],
+                   uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pm[SPG], pl[SPG];
+  threadgroup float pa[SPG * 128];
+  uint nctx = p[0], lo = p[1], kvw = p[2], heads = p[3], kvh = p[4], nblk = p[5];
+  float scale = as_type<float>(p[6]);
+  uint row = t.y / heads, head = t.y % heads;
+  uint kh = head / (heads / kvh);
+  float4 qv = ld4(q + row * heads * 128 + head * 128 + li * 4);
+  uint nctxk = nctx - lo;
+  uint total = nctxk + nblk;
+  float m = -INFINITY, l = 0;
+  float4 acc = float4(0);
+  for (uint u = sg; u < total; u += SPG) {
+    const device float *kp, *vp;
+    if (u < nctxk) {
+      kp = kc + ulong(lo + u) * kvw + kh * 128;
+      vp = vc + ulong(lo + u) * kvw + kh * 128;
+    } else {
+      kp = bk + (u - nctxk) * kvw + kh * 128;
+      vp = bv + (u - nctxk) * kvw + kh * 128;
+    }
+    float s = simd_sum(dot(qv, ld4(kp + li * 4))) * scale;
+    float mn = max(m, s);
+    float corr = exp(m - mn), e = exp(s - mn);
+    l = l * corr + e;
+    acc = acc * corr + e * ld4(vp + li * 4);
+    m = mn;
+  }
+  if (li == 0) { pm[sg] = m; pl[sg] = l; }
+  pa[sg * 128 + li * 4] = acc.x; pa[sg * 128 + li * 4 + 1] = acc.y;
+  pa[sg * 128 + li * 4 + 2] = acc.z; pa[sg * 128 + li * 4 + 3] = acc.w;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid < 128) {
+    float M = pm[0];
+    for (uint g = 1; g < SPG; g++) M = max(M, pm[g]);
+    float L = 0, A = 0;
+    for (uint g = 0; g < SPG; g++) {
+      float c = pm[g] == -INFINITY ? 0.0f : exp(pm[g] - M);
+      L += pl[g] * c;
+      A += pa[g * 128 + tid] * c;
+    }
+    out[row * heads * 128 + head * 128 + tid] = A / L;
+  }
+}
+
+// out = rmsnorm(a + b) * w and the sum: the draft layer's fused add and norm, in float32 (vllm's fused add
+// RMSNorm: the sum is what the next residual holds). b is absent when p[2] is 0 (the first layer). A threadgroup
+// a row. Grid: SPW by the rows. p: H, eps, hasb
+kernel void spaddrms(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
+                     device const ushort *w [[buffer(2)]], device float *sum [[buffer(3)]],
+                     device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                     uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float part[SPG];
+  uint H = p[0];
+  float ss = 0;
+  for (uint i = tid; i < H; i += SPW) {
+    float v = a[t.y * H + i] + (p[2] != 0 ? b[t.y * H + i] : 0.0f);
+    ss += v * v;
+  }
+  ss = simd_sum(ss);
+  if (li == 0) part[sg] = ss;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tot = 0;
+  for (uint g = 0; g < SPG; g++) tot += part[g];
+  float r = rsqrt(tot / float(H) + as_type<float>(p[1]));
+  for (uint i = tid; i < H; i += SPW) {
+    float v = a[t.y * H + i] + (p[2] != 0 ? b[t.y * H + i] : 0.0f);
+    sum[t.y * H + i] = v;
+    out[t.y * H + i] = v * r * spbf(w[i]);
+  }
+}
+
+// out[i] = silu(g[i]) * u[i] over n values (the draft's MLP; float32). A thread a value. p: n
+kernel void spsilu(device const float *g [[buffer(0)]], device const float *u [[buffer(1)]],
+                   device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint i [[thread_position_in_grid]]) {
+  float x = g[i];
+  out[i] = x / (1.0f + exp(-x)) * u[i];
+}
+
+// out[row * n + i] = (bf16 src[i]) for the rows (the mask embedding into the block's rows). A thread a value.
+// p: n, row0, rows
+kernel void spmask(device const ushort *src [[buffer(0)]], device float *out [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint r = t / p[0], i = t % p[0];
+  out[(p[1] + r) * p[0] + i] = spbf(src[i]);
+}
+
+// The Markov head's input row for a step (vllm dspark.py's Markov head; mlx-vlm MarkovHead.step): [state (rank);
+// markov_w1[previous token] (rank)] into vec. The previous token is toks[p[1]]. A thread a value, 2 * rank.
+// p: rank, ti
+kernel void spmkin(device const float *state [[buffer(0)]], device const ushort *w1 [[buffer(1)]],
+                   device const int *toks [[buffer(2)]], device float *vec [[buffer(3)]],
+                   constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint R = p[0];
+  vec[i] = i < R ? state[i] : spbf(w1[ulong(toks[p[1]]) * R + (i - R)]);
+}
+
+// The Markov step's gates (mlx-vlm MarkovHead.step): the recurrent product raw + the row's context (768 values:
+// gate, candidate, output; the row's part in ctx at p[1] and the f_rnn part, the same for every row, in ctx2);
+// g = sigmoid(gate); state = g * state + (1 - g) * tanh(candidate); latent = tanh(output). A thread a value of
+// rank. p: rank, coff
+kernel void spmkgate(device const float *raw [[buffer(0)]], device const float *ctx [[buffer(1)]],
+                     device float *state [[buffer(2)]], device float *latent [[buffer(3)]],
+                     device const float *ctx2 [[buffer(4)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  uint R = p[0], c = p[1];
+  float g = 1.0f / (1.0f + exp(-(raw[i] + ctx[c + i] + ctx2[i])));
+  float cd = tanh(raw[R + i] + ctx[c + R + i] + ctx2[R + i]);
+  state[i] = g * state[i] + (1.0f - g) * cd;
+  latent[i] = tanh(raw[2 * R + i] + ctx[c + 2 * R + i] + ctx2[2 * R + i]);
+}
+
+// A vector set to zero. A thread a value. p: n
+kernel void spzero(device float *x [[buffer(0)]], constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  x[i] = 0.0f;
+}
+
+// The greedy token of rows of base[boff + row * stride + j] + bias[j], in two stages so the 200k wide vocabulary is
+// scanned by many threadgroups, not one (task #1049: one group took 267 us a call, 15 calls a round). The model's soft
+// cap is increasing, so it changes no argmax and is left out. The lowest j wins a tie.
+// Stage 1: a threadgroup a (row, chunk) of p[3] chunks a row; its best (value bits, index) goes to part.
+// p: V, boff, stride, chunks
+kernel void spargmaxp(device const float *base [[buffer(0)]], device const float *bias [[buffer(1)]],
+                      device uint *part [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                      uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[SPG];
+  threadgroup uint pi[SPG];
+  uint g = gt.y;
+  uint row = g / p[3];
+  uint chunk = g % p[3];
+  uint cl = (p[0] + p[3] - 1) / p[3];
+  uint lo = chunk * cl;
+  uint hi = min(p[0], lo + cl);
+  uint off = p[1] + row * p[2];
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += SPW) {
+    float v = base[off + j] + bias[j];
+    if (v > best) { best = v; bi = j; }
+  }
+  float mv = simd_max(best);
+  uint cand = best == mv ? bi : 0xFFFFFFFFu;
+  uint mi = simd_min(cand);
+  if (li == 0) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1; q < SPG; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[g * 2] = as_type<uint>(bv);
+    part[g * 2 + 1] = bj;
+  }
+}
+
+// Stage 2: toks[p[1] + row] = the best of the row's p[0] chunk results (32 threads a row, p[0] <= 32). p: chunks, ti0
+kernel void spargmaxr(device const uint *part [[buffer(0)]], device int *toks [[buffer(1)]],
+                      constant uint *p [[buffer(30)]], uint2 rt [[thread_position_in_grid]],
+                      uint t [[thread_index_in_threadgroup]]) {
+  uint row = rt.y;
+  float v = -INFINITY;
+  uint j = 0xFFFFFFFFu;
+  if (t < p[0]) {
+    v = as_type<float>(part[(row * p[0] + t) * 2]);
+    j = part[(row * p[0] + t) * 2 + 1];
+  }
+  float mv = simd_max(v);
+  uint cand = v == mv ? j : 0xFFFFFFFFu;
+  uint mi = simd_min(cand);
+  if (t == 0) { toks[p[1] + row] = int(mi); }
+}
+
+// The folded head (vllm dspark.py folds the draft's hidden_out into the target's head once): fw[v * R + r] =
+// sum over k of (the target's 8 bit head row v)[k] * hidden_out.weight[k * R + r], fb[v] = sum over k of
+// (head row v)[k] * hidden_out.bias[k]; float32 sums, bf16 results. The row is decoded once into threadgroup
+// memory (words of 4 codes, a bf16 scale and bias a group of 64), then a thread a rank index. K up to 2,304.
+// A threadgroup a vocabulary row. Grid: SPW by vocab. p: K, R, vocab
+kernel void spfold(device const uint *hw [[buffer(0)]], device const ushort *hs [[buffer(1)]],
+                   device const ushort *hb [[buffer(2)]], device const ushort *ho [[buffer(3)]],
+                   device const ushort *hbias [[buffer(4)]], device ushort *fw [[buffer(5)]],
+                   device ushort *fb [[buffer(6)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float row[2304];
+  threadgroup float part[SPG];
+  uint K = p[0], R = p[1], v = t.y;
+  for (uint wi = tid; wi < K / 4; wi += SPW) {
+    uint word = hw[ulong(v) * (K / 4) + wi];
+    uint g = (wi * 4) / 64;
+    float sc = spbf(hs[ulong(v) * (K / 64) + g]), bs = spbf(hb[ulong(v) * (K / 64) + g]);
+    for (uint c = 0; c < 4; c++) row[wi * 4 + c] = float((word >> (8 * c)) & 255u) * sc + bs;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid < R) {
+    float a = 0;
+    for (uint k = 0; k < K; k++) a += row[k] * spbf(ho[k * R + tid]);
+    fw[ulong(v) * R + tid] = spbfr(a);
+  }
+  float b = 0;
+  for (uint k = tid; k < K; k += SPW) b += row[k] * spbf(hbias[k]);
+  b = simd_sum(b);
+  if (li == 0) part[sg] = b;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float tot = 0;
+    for (uint g = 0; g < SPG; g++) tot += part[g];
+    fb[v] = spbfr(tot);
+  }
+}
+
+// A convolution state after keeping k positions of the batch whose history is hist: st = rows k to k + 2.
+// A thread a channel. p: C, k
+kernel void spconvset(device const float *hist [[buffer(0)]], device float *st [[buffer(1)]],
+                      constant uint *p [[buffer(30)]], uint c [[thread_position_in_grid]]) {
+  uint C = p[0];
+  for (uint j = 0; j < 3; j++) st[j * C + c] = hist[(p[1] + j) * C + c];
+}

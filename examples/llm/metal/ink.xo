@@ -98,6 +98,9 @@ struct InkLayer {
   msg_q: Int
   down: Int
   gf: Int
+  // (task #1051, XO_INK_FUSE bit 144115188075855872: the controller's tables as bf16 in oMLX's layout, 0 until looptabs)
+  dt: Int
+  gt: Int
 }
 
 // One layer step's state: the keys and values of every position, and the
@@ -187,7 +190,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 999201931215 by default; 2769518479 with the exact opt-in):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 189433658528202703 by default; 2769518479 with the exact opt-in):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -235,9 +238,15 @@ struct Ink {
   // 8192 the router's scores with INK_RG SIMD groups a (position, expert) (ikrouterw for ikrouter; tasks #1034
   // and #1035): the same values in the same order
   k_routerw: Int
+  k_routerp: Int
   // 16384 the gate's values with gp lanes a value (ikctlogw for ikctlo and ikctlog; task #1035): the same
   // values in the same order
   k_ctlogw: Int
+  // (task #1051, bit 144115188075855872: oMLX's loop kernels, ikldt, ikldown, iklgates, iklout)
+  k_ldt: Int
+  k_ldown: Int
+  k_lgates: Int
+  k_lout: Int
   // 131072 one position's scores and values with the caches as the products' second operands where a tile of
   // 64 keys lies whole in the cache (ikattqm1d for ikattqm1, ikattvm1d for ikattvm1; task #1037): no copy
   // through threadgroup memory; float32 caches only (ink_kvh_fuse takes the bit off under XO_INK_KVH)
@@ -331,6 +340,17 @@ struct Ink {
   k_attsck: Int
   k_attvk: Int
   k_attvgk: Int
+  // (task #1050, XO_INK_FUSE bit 1099511627776: the verify values in key blocks, ikattvgp and its merge ikattvgm, with their partial sums vgp)
+  k_attvgp: Int
+  // (bit 2199023255552: the verify values through matmul2d, ikattvmv and its merge ikattvgn, partials vmp)
+  k_attvmv: Int
+  // (bit 36028797018963968, task #1050: one position's attention as MLX's sdpa_vector_2pass: ikatp1, ikatp2)
+  k_atp1: Int
+  k_atp2: Int
+  k_attvgn: Int
+  vmp: Int
+  k_attvgm: Int
+  vgp: Int
   kvh: Int
   // (whether kv16 has set the caches' storage: a snapshot is restored, appended or saved only after it)
   kvset: Bool
@@ -339,6 +359,9 @@ struct Ink {
   // (XO_INK_FNFT: with bfloat caches, ikattfnk's fragments as bfloat: 1 the keys' and values', 2 the queries'
   // too; 0 half fragments, the default; set before kv16)
   fnft: Int
+  // (XO_INK_ATPB=S:G, a measurement: ikatp1's key blocks a sliding layer and a full attention layer, 64 each by default, at most 128; task #1050)
+  atpb_s: Int
+  atpb_g: Int
   k_attqg1h: Int
   k_attqm1h2: Int
   k_attvm1h2: Int
@@ -354,6 +377,8 @@ struct Ink {
   dnh: Int
   qmh: Int
   k_xqfh: Int
+  k_xqfhp: Int
+  k_xslots1: Int
   k_xgathh: Int
   k_xacth: Int
   xgh: Int
@@ -373,6 +398,11 @@ struct Ink {
   k_attsm3: Int
   k_attvm1: Int
   k_attvr2: Int
+  // 9007199254740992 flash decode for one position of a full-attention layer (ikattfb, ikattfd3, ikattfm: oMLX's
+  // long_attention and its merge, Apache-2.0; task #1051), not the same bits (base 2 online softmax in splits)
+  k_attfb: Int
+  k_attfd: Int
+  k_attfm: Int
   vpart: Int
   gen1: Int
   // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
@@ -413,11 +443,25 @@ struct Ink {
   k_copy: Int
   k_x13f: Int
   k_x2f: Int
+  k_x13m: Int
+  k_x2m: Int
+  k_pord: Int
+  ord: Int
   k_x13a: Int
   k_x2a: Int
   k_users: Int
   k_x13fg: Int
   k_x2fg: Int
+  // (task #1050, XO_INK_FUSE bit 4398046511104: ikx13fg and ikx2fg for at most 8 positions with their sums in registers and five blocks a lane loaded ahead)
+  k_x13fv: Int
+  k_x2fv: Int
+  // (experiments, bits 8796093022208 and 17592186044416: the same kernels with 1 and 2 blocks loaded ahead)
+  k_x13fv1: Int
+  k_x13fz1: Int
+  k_x13fz2: Int
+  k_x2fv1: Int
+  k_x13fv2: Int
+  k_x2fv2: Int
   k_x13ag: Int
   k_x2ag: Int
   k_xsum: Int
@@ -433,8 +477,25 @@ struct Ink {
   kepts: List[InkKept]
   // (from this many positions a batch runs the experts by expert; 0: never)
   group: Int
+  xlo: Int
+  inv: Bool
+  invn: Int
+  invbad: Int
+  invworst: Float
+  invs: List[Float]
+  xhi: Int
   // (XO_INK_DUMP: a directory for the last prompt position's stream after each layer step, inkref's files)
   dump: Str
+  // (the DSpark draft's hooks, spec.xo, task #1049; tapb 0: off. tapb holds 4 slots of bx rows of h floats: the
+  // stream entering the visits tapv (3 of them), then the final normalised output; lga the logits of up to 8
+  // rows; hist the 4 convolution histories of each visit, 11 rows of their width, for a verify batch's rollback)
+  tapb: Int
+  tapv: List[Int]
+  lga: Int
+  // (XO_INK_LOGDIFF, task #1050: a buffer of 64 visits x 8 rows x 32 router picks, filled after each visit when not 0)
+  pkb: Int
+  hist: List[Int]
+  k_convh: Int
 }
 
 // The kernels' source: the shared header and helpers of gemma.metal, then ink.metal.
@@ -465,6 +526,7 @@ const INK_XH_DEF: Int = 15
 fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
   let bs = if bfloat { "#define IKH16 bfloat\n" + ink_src() } else { ink_src() }
   m.k_xqfh = mk_kernel(bs, "ikxqfh")?
+  m.k_xqfhp = mk_kernel(bs, "ikxqfhp")?
   m.k_xgathh = mk_kernel(bs, "ikxgathh")?
   m.k_xacth = mk_kernel(bs, "ikxacth")?
   m.k_xqah = mk_kernel(bs, "ikxqah")?
@@ -495,6 +557,12 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_attsc = mk_kernel(bs, "ikattsck")?
   m.k_attv = mk_kernel(bs, "ikattvk")?
   m.k_attvg = mk_kernel(bs, "ikattvgk")?
+  m.k_attvgp = mk_kernel(bs, "ikattvgp")?
+  m.k_attvgm = mk_kernel(bs, "ikattvgm")?
+  m.k_attvmv = mk_kernel(bs, "ikattvmv")?
+  m.k_atp1 = mk_kernel(bs, "ikatp1")?
+  m.k_atp2 = mk_kernel(bs, "ikatp2")?
+  m.k_attvgn = mk_kernel(bs, "ikattvgn")?
   m.k_qkvg = mk_kernel(bs, "ikqkvgk")?
   m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
   m.k_attvm1d = mk_kernel(bs, "ikattvm1dk")?
@@ -785,6 +853,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
       msg_q: if core { d.buf(p + "loop_message.query", "F32")? } else { 0 },
       down: if core { d.buf(p + "loop_down", "F32")? } else { 0 },
       gf: if core { d.buf(p + "loop_gain_forget", "F32")? } else { 0 },
+      dt: 0, gt: 0,
     })
   }
   let emb = d.inkq("model.embed")?
@@ -831,19 +900,26 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_routerp: mk_kernel(src, "ikrouterp")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
-    k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13a: mk_kernel(src, "ikx13a")?,
+    k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13m: mk_kernel(src, "ikx13m")?, k_x2m: mk_kernel(src, "ikx2m")?, k_pord: mk_kernel(src, "ikpord")?, ord: ink_alloc(256)?, k_x13a: mk_kernel(src, "ikx13a")?,
     k_x2a: mk_kernel(src, "ikx2a")?,
-    k_users: mk_kernel(src, "ikusers")?, k_x13fg: mk_kernel(src, "ikx13fg")?, k_x2fg: mk_kernel(src, "ikx2fg")?,
+    k_users: mk_kernel(src, "ikusers")?, k_x13fg: mk_kernel(src, "ikx13fg")?, k_x2fg: mk_kernel(src, "ikx2fg")?, k_x13fv: mk_kernel(src, "ikx13fv")?, k_x2fv: mk_kernel(src, "ikx2fv")?, k_x13fv1: mk_kernel(src, "ikx13fv1")?, k_x13fz1: mk_kernel(src, "ikx13fz1")?, k_x13fz2: mk_kernel(src, "ikx13fz2")?, k_x2fv1: mk_kernel(src, "ikx2fv1")?, k_x13fv2: mk_kernel(src, "ikx13fv2")?, k_x2fv2: mk_kernel(src, "ikx2fv2")?,
     k_x13ag: mk_kernel(src, "ikx13ag")?, k_x2ag: mk_kernel(src, "ikx2ag")?, k_xsum: mk_kernel(src, "ikxsum")?,
     k_snkw: mk_kernel(src, "iksnkw")?, k_snkn: mk_kernel(src, "iksnkn")?, k_sn16e: mk_kernel(src, "iksn16e")?, k_sn16d: mk_kernel(src, "iksn16d")?, k_sn8e: mk_kernel(src, "iksn8e")?,
     k_sn8d: mk_kernel(src, "iksn8d")?, k_sn4e: mk_kernel(src, "iksn4e")?, k_sn4d: mk_kernel(src, "iksn4d")?,
     kepts: [],
     group: INK_GROUP,
+    xlo: 0,
+    inv: false,
+    invn: 0,
+    invbad: 0,
+    invworst: 0.0,
+    invs: [0.0, 0.0, 0.0, 0.0],
+    xhi: 1000,
     mm: 1,
     xmm: 1,
     // (the users' lists keep the room the kernels' IKU names, INK_BX + 1 an expert, whatever the batch: with
@@ -851,8 +927,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     // ink_batch_check.sh's run with XO_INK_BX=512)
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
-    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
-    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, fnft: INK_FNFT_DEF, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xqfhp: mk_kernel(src, "ikxqfhp")?, k_xslots1: mk_kernel(src, "ikxslots1")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, k_attvgp: mk_kernel(src, "ikattvgp")?, k_attvgm: mk_kernel(src, "ikattvgm")?, vgp: ink_alloc(64 * 8 * qw)?, k_attvmv: mk_kernel(src, "ikattvmv")?, k_attvgn: mk_kernel(src, "ikattvgn")?, vmp: ink_alloc(64 * kvh * 64 * hd)?, kvh: 0, kvset: false, fa_bq: 32, fnft: INK_FNFT_DEF, atpb_s: 64, atpb_g: 64, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
@@ -866,6 +942,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_attrl1: mk_kernel(src, "ikattrl1")?, k_attrl2: mk_kernel(src, "ikattrl2")?,
     k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
     k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
+    k_attfb: mk_kernel(src, "ikattfb")?, k_attfd: mk_kernel(src, "ikattfd3")?, k_attfm: mk_kernel(src, "ikattfm")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
@@ -873,6 +950,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
     xpart: ink_alloc(xslots * h)?,
     dump: "",
+    k_convh: mk_kernel(src, "ikconvh")?, tapb: 0, tapv: [], lga: 0, pkb: 0, hist: [],
   }
   m.precision(INK_MM_DEF, INK_XMM_DEF)?
   m.xhalf = INK_XH_DEF
@@ -928,7 +1006,14 @@ const INK_FUSE_EXACT: Int = 2769518479
 // kernels, as mlx-lm computes them: 137438953472 (the relative terms' table as one matmul2d product, ikattrbm)
 // and 274877906944 (the router's logits as one, ikmmx and iksig), and the older 64 (the gate's gain and
 // forget sums as one, ikmmn and ikctlom); another order of the sums, so not in INK_FUSE_EXACT either.
-const INK_FUSE: Int = 999201931215
+//
+// Since 2026-11-28 (task #1050, xw decision #509) it also has four of oMLX's and MLX's methods: 2^48 (an expert's
+// rows as one dispatch, one row experts), 2^53 (oMLX's flash decode, ikattfb/ikattfd3/ikattfm, from 32,768 keys),
+// 2^55 (MLX's sdpa_vector_2pass as ikatp1 and ikatp2, the sliding and the full layers' one position attention) and
+// 2^57 (oMLX's loop controller kernels ikldown, iklgates, iklout, ikldt). The stacked answer set (20 seeds a task,
+// 360 questions) missed 4 against the old default's 6 (one sided Fisher p 0.83), and the tokens at 16k are the old
+// default's. 2^51 (ikrouterp, the router's scores in another order of the sums) stays a switch (xw #501).
+const INK_FUSE: Int = 189433658528202703
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -971,6 +1056,48 @@ fn (m: Ink) rmsmix(nb: Int, x: Int, xoff: Int, xs: Int, st: Int, soff: Int, ss: 
   let _r = kadd(m.k_rmsmixq, [x, st, q, wb[0], wb[1], wb[2], out], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs)])
 }
 
+// XO_INK_FUSE bit 144115188075855872 (task #1051): oMLX's loop controller kernels, ported (kernels/ink.metal, ikldt
+// to iklout): the tables as bf16 in oMLX's layout (made once by looptabs), three dispatches a gate row set.
+fn ink_loopbf(fuse: Int) -> Bool {
+  fuse & 144115188075855872 != 0
+}
+
+fn (var m: Ink) looptabs() -> () ! Str {
+  if !ink_loopbf(m.fuse) || m.rank % 64 != 0 || m.hidden % 128 != 0 || m.hidden > 4096 {
+    return Ok(())
+  }
+  var nl: List[InkLayer] = []
+  mg.xg_begin()
+  for ly in m.layers {
+    var l2 = ly
+    if ly.down != 0 {
+      let nd = mg.xg_len(ly.down) / 4
+      let ng = mg.xg_len(ly.gf) / 4
+      l2.dt = ink_alloc((nd + 1) / 2)?
+      l2.gt = ink_alloc((ng + 1) / 2)?
+      run_plain(m.k_ldt, [ly.down, l2.dt], nd, [u(nd), u(m.hidden), u(m.rank), u(0)])
+      run_plain(m.k_ldt, [ly.gf, l2.gt], ng, [u(ng), u(m.hidden), u(m.rank), u(1)])
+    }
+    nl.push(l2)
+  }
+  if mg.xg_commit() < 0 {
+    return Err("looptabs: ${mg.xg_last_error()}")
+  }
+  m.layers = nl
+  Ok(())
+}
+
+// g gate rows a position from gate c: ikldown, iklgates (the gates in m.xn2) and iklout, the weights w0 to w2 per
+// gate (bit y of flags: has any).
+fn (m: Ink) loopbf(nb: Int, ly: InkLayer, c: Int, g: Int, x: Int, xoff: Int, nq: Int, xs: Int, w0: Int, w1: Int, w2: Int, flags: Int, out: Int, ooff: Int, os: Int) {
+  let h = m.hidden
+  let rows = nb * g
+  let _a = kadd(m.k_ldown, [x, m.msg, ly.dt, m.hid], m.rank * 128, rows, 128, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h), u(g), u(nq)])
+  let _b = kadd(m.k_lgates, [m.hid, ly.gt, m.xn2], (h / 16) * 128, rows, 128, [u(h), u(m.rank), u(c), u(g)])
+  let tgr = ((h / 4 + 31) / 32) * 32
+  let _c = kadd(m.k_lout, [x, m.msg, m.xn2, w0, w1, w2, out], tgr, rows, tgr, [u(h), fbits(m.eps), u(ooff), u(os), u(flags), u(g), u(xoff), u(c * h), u(xs), u(4 * h), u(nq)])
+}
+
 // g message gates of a position side by side (g at most 3), three dispatches for all of them: gate c + y on
 // query min(y, nq - 1) of x (from xoff, a position's row xs apart) with message c + y, then the norm times ws[y]
 // (0: none): the results in out from ooff, y * hidden further on for gate y (os apart a position). Row
@@ -984,6 +1111,10 @@ fn (m: Ink) gates(nb: Int, ly: InkLayer, c: Int, g: Int, x: Int, xoff: Int, nq: 
       wb[y] = w
       flags = flags | (1 << y)
     }
+  }
+  if ink_loopbf(m.fuse) && ly.dt != 0 && xoff % 4 == 0 && xs % 4 == 0 {
+    m.loopbf(nb, ly, c, g, x, xoff, nq, xs, wb[0], wb[1], wb[2], flags, out, ooff, os)
+    return
   }
   let _a = kadd(m.k_ctlh2g, [x, m.msg, ly.down, m.hid], INK_W, nb * g * m.rank, INK_W, [u(h), u(m.rank), u(c), u(xoff), u(c * h), fbits(m.eps), u(xs), u(4 * h), u(g), u(nq)])
   let sp = m.split()
@@ -1016,6 +1147,11 @@ fn (m: Ink) xhbit(bit: Int) -> Bool {
 // from ooff (os apart a position).
 fn (m: Ink) control(nb: Int, ly: InkLayer, c: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int, os: Int) {
   let h = m.hidden
+  if ink_loopbf(m.fuse) && ly.dt != 0 && !(m.mm > 0 && nb >= INK_MM) && xoff % 4 == 0 && xs % 4 == 0 {
+    let wn = if w == 0 { m.none } else { w }
+    m.loopbf(nb, ly, c, 1, x, xoff, 1, xs, wn, wn, wn, if w == 0 { 0 } else { 1 }, out, ooff, os)
+    return
+  }
   if m.mm > 0 && nb >= INK_MM && m.rank == 64 && INK_B % 32 == 0 {
     // (the norms once a position, then one product with the down block; whole tiles, m.hid having INK_B rows)
     let n32 = ((nb + 31) / 32) * 32
@@ -1187,6 +1323,11 @@ fn (m: Ink) step(id: Int, pos: Int, want: Bool) -> Int {
 // convolutions (a position reads the three inputs before it, from the batch or the state) and attention (a
 // position sees the keys up to its own). A layer step is about 17 kernels (28 with the loop's messages).
 fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
+  m.step_run(ids, pos, want, false)
+}
+
+// step_many with the DSpark hooks (spec.xo): `all` asks the logits of every row (at most 8) in m.lga, not the last row's argmax.
+fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
   let nb = ids.len()
   let h = m.hidden
   let hd = m.head_dim
@@ -1240,6 +1381,13 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         m.rms(nb, m.cur, 0, h, 0, m.bank, h, 2 * h)
         run_plain(m.k_copy, [m.prelude, m.cur], nb * h, [u(0), u(0), u(h), u(h), u(h)])
         nbl = pnb
+      }
+    }
+    if m.tapb != 0 {
+      for (ts, tv) in m.tapv.indexed() {
+        if tv == vn {
+          run_plain(m.k_copy, [m.cur, m.tapb], nb * h, [u(0), u(ts * m.bx * h), u(h), u(h), u(h)])
+        }
       }
     }
     let has_msg = vs.pass > 0
@@ -1311,8 +1459,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       } else if !f9 {
         run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
       }
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.proj, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+      }
       if !f8 {
         run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+      }
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.proj, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
       }
       if !f8 {
         run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
@@ -1335,8 +1489,14 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       } else if !f9 {
         run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
       }
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.kd, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      }
       if !f8 {
         run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      }
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.vd, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
       }
       if !f8 {
         run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
@@ -1420,12 +1580,30 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         let ranges = (kt64 + INK_VR - 1) / INK_VR
+        if m.fuse & 9007199254740992 != 0 && !ly.sliding && per == 3 && hd == 128 && (m.kvh == 1 || m.kvh == 3) && kt >= 32768 {
+          // (XO_INK_FUSE bit 9007199254740992: flash decode, oMLX's long_attention and its merge, task #1051)
+          let fsp = if m.fuse & 18014398509481984 != 0 { 64 } else { 256 }  // (bit 18014398509481984: 64 keys a SIMD group)
+          let nsplit = (kt + fsp - 1) / fsp
+          run_plain(m.k_attfb, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(m.d_rel), u(m.extent)])
+          let _fd = kadd(m.k_attfd, [m.qc, vs.kc, vs.vc, m.att, m.vpart], 256, ((nsplit + 7) / 8) * m.kv_heads, 256, [u(hd), u(kvw), u(kt), u(nsplit), u(ring), u(s2), u(m.extent), u(fsp), u(m.kv_heads)])
+          let _fm = kadd(m.k_attfm, [m.vpart, m.proj, m.ho], 256, m.heads, 256, [u(hd), u(nsplit), u(roff + nr + qw), u(roff + nr)])
+          sb0 = sb0 + sn
+          continue
+        }
         if m.kvh == 2 {
           run_plain(m.k_attqg1h, [m.qc, m.qmh], m.kv_heads * 8 * hd, [u(hd), u(per)])
           let _q = kadd(m.k_attqm1h2, [m.qmh, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         } else {
           if !qg1 {
             run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+          }
+          if m.fuse & 36028797018963968 != 0 && m.kvh == 3 && hd == 128 {
+            // (XO_INK_FUSE bit 36028797018963968, task #1050: MLX's sdpa_vector_2pass, blocks of 64 keys' strides, 128 with bit 72057594037927936)
+            let nbk = if m.fuse & 72057594037927936 != 0 { 128 } else if ly.sliding { m.atpb_s } else { m.atpb_g }
+            let _p1 = kadd(m.k_atp1, [m.qm, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads, 32 * per, [u(0), u(kvw), u(ring), u(first1), u(kt), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel)])
+            let _p2 = kadd(m.k_atp2, [m.att, m.proj, m.ho], 1024 * m.heads, 1, 1024, [u(nbk), u(m.heads), u(roff + nr)])
+            sb0 = sb0 + sn
+            continue
           }
           let _q = kadd(if m.fuse & 131072 != 0 { m.k_attqm1d } else { m.k_attqm1 }, [m.qm, vs.kc, m.att], (kt64 / 64) * 128, m.kv_heads, 128, [u(hd), u(kvw), u(s2), u(first1), u(ring), u(0), u(kt), u(m.kv_heads)])
         }
@@ -1475,7 +1653,28 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       run(m.k_attsm, [m.att, m.proj], sn * m.heads, [u(m.max_pos), u(roff + nr + qw + sb0 * pw), u(pos + sb0), u(slide), u(m.window), u(pw), u(m.heads)])
       // (as the experts: Ink.group positions or more share a walk of the keys; sums' last bits differ)
       let (shared, vrows) = ink_attv_grid(sn, m.heads, hd, m.group)
-      if shared {
+      if shared && sn <= 8 && m.kvh > 0 && m.fuse & 2199023255552 != 0 && !ly.sliding && keys > 512 && hd % 64 == 0 && per <= 8 {
+        // (XO_INK_FUSE bit 2199023255552, task #1050: the values through matmul2d over the keys every position has, ikattvmv; the positions' own keys and the gate in ikattvgn)
+        let shk = pos + sb0 + 1
+        var blen = 256
+        if (shk + blen - 1) / blen > 64 {
+          blen = (((shk + 63) / 64) + 63) / 64 * 64
+        }
+        let nblk = (shk + blen - 1) / blen
+        let mp = [u(hd), u(kvw), u(m.max_pos), u(m.heads), u(per), u(roff + nr + sb0 * pw), u(ring), u(shk), u(m.kv_heads), u(pw), u(sn), u(nblk), u(sb0), u(blen), u(sn * m.heads)]
+        let _mv = kadd(m.k_attvmv, [m.att, vs.vc, m.vmp], (hd / 64) * 128, m.kv_heads * nblk, 128, mp)
+        run_plain(m.k_attvgn, [m.vmp, m.att, vs.vc, m.proj, m.ho], sn * qw, mp)
+      } else if shared && sn <= 8 && m.kvh > 0 && m.fuse & 1099511627776 != 0 && keys > 512 {
+        // (XO_INK_FUSE bit 1099511627776, task #1050: the keys in blocks, partial sums and a merge; ikattvgp)
+        var blen = 256
+        if (keys + 7 + blen - 1) / blen > 64 {
+          blen = (keys + 7 + 63) / 64
+        }
+        let nblk = (keys + 7 + blen - 1) / blen
+        let gp = [u(hd), u(kvw), u(pos + sb0), u(m.max_pos), u(per), u(roff + nr + sb0 * pw), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(sb0), u(blen), u(nblk), u(8)]
+        run(m.k_attvgp, [m.att, vs.vc, m.vgp], nblk * vrows, gp)
+        run_plain(m.k_attvgm, [m.vgp, m.proj, m.ho], sn * qw, gp)
+      } else if shared {
         run(m.k_attvg, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos + sb0), u(m.max_pos), u(per), u(roff + nr + sb0 * pw), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(sn), u(sb0)])
       } else {
         run(m.k_attv, [m.att, vs.vc, m.proj, m.ho], vrows, [u(hd), u(kvw), u(pos + sb0), u(m.max_pos), u(per), u(roff + nr + sb0 * pw), u(ring), u(slide), u(m.window), u(pw), u(m.heads), u(0), u(sb0)])
@@ -1490,6 +1689,9 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       run_plain(m.k_convs, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     } else {
       run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    }
+    if m.tapb != 0 && nb > 1 && nb <= 8 {
+      run_plain(m.k_convh, [m.ao, vs.ca, m.hist[vn * 4 + 2]], h, [u(h), u(0), u(h), u(nb)])
     }
     if !f8 {
       run_plain(m.k_convst, [m.ao, vs.ca], h, [u(h), u(0), u(h), u(nb)])
@@ -1519,6 +1721,9 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       let n32r = ((nb + 31) / 32) * 32
       let _rm = kadd(m.k_mmx, [m.fx, ly.router_w, m.rs], (m.experts / 64) * 128, n32r / 32, 128, [u(n32r), u(m.experts), u(h), u(0), u(0), u(0)])
       run_plain(m.k_sig, [m.rs], nb * m.experts, [u(0)])
+    } else if m.fuse & 2251799813685248 != 0 && h % 128 == 0 && !(m.mm > 0 && nb >= INK_MM) {
+      // (XO_INK_FUSE bit 2251799813685248, task #1050: a SIMD group a (position, expert) with float4 loads, ikrouterp; the scores' last bits differ)
+      let _rp = kadd(m.k_routerp, [ly.router_w, m.fx, m.rs], 32, nb * m.experts, 32, [u(h), u(0), u(m.experts), u(h)])
     } else if m.fuse & 8192 != 0 && !(m.mm > 0 && nb >= INK_MM) {
       // (XO_INK_FUSE bit 8192: INK_RG SIMD groups a (position, expert), shorter runs a thread; the batches the
       // row kernels take only: for a batch of 1,024 positions it is 33.5 million threads a layer step and the
@@ -1533,16 +1738,19 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     // every position that picked it; fewer run them a (position, pick). The sums are the same either way.)
     if m.group > 0 && nb >= m.group {
       let _us = kadd(m.k_users, [m.idx, m.users], 32, m.experts, 32, [u(nb), u(m.top_k)])
-      if m.xmm > 0 && nb >= INK_MM {
+      let xnb = m.xmm > 0 && nb < INK_MM && ly.fp && il >= m.xlo && il < m.xhi && m.fuse & 35184372088832 != 0
+      if m.xmm > 0 && (nb >= INK_MM || xnb) {
         // (the picks in slots sorted by expert, an expert's users in tiles of INK_XM: gate and up rows, the
         // activation, the down rows, each position's sum)
-        let xs = m.xslots
+        // (XO_INK_FUSE bit 35184372088832, xw #1050: this path for the nb <= 8 verify too, the slots of the picks only)
+        let xone = xnb && m.fuse & 140737488355328 != 0
+        let xs = if xone { m.xslots } else if xnb { ((nb * m.top_k + m.experts * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM } else { m.xslots }
         let fl = if ly.fp { 1 } else { 0 }
-        run_plain(m.k_xslots, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
+        run_plain(if xone { m.k_xslots1 } else { m.k_xslots }, [m.users, m.xsl, m.xsb, m.xte], m.experts, [u(m.experts), u(xs)])
         if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
           run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
           // (the tiles of 64 slots as the float32 products take them, then the units left over)
-          let xh64 = (ly.fp && m.fuse & 1048576 != 0) || (!ly.fp && m.fuse & 16777216 != 0)
+          let xh64 = !xone && (ly.fp && m.fuse & 1048576 != 0) || (!ly.fp && m.fuse & 16777216 != 0)
           let xhl = if xh64 { m.xts } else { m.xte }
           if xh64 {
             run_plain(m.k_xtiles, [m.users, m.xtb, m.xts], m.experts, [u(m.experts), u(xs)])
@@ -1551,7 +1759,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
             if xh64 {
               let _g6 = kadd(m.k_xqf64h, [m.xgh, ly.w13, ly.s13, m.xte, m.xc, m.xtb], (2 * m.inter / 64) * 128, xs / (4 * INK_XM), 128, [u(h), u(2 * m.inter), u(xs)])
             }
-            let _g = kadd(m.k_xqfh, [m.xgh, ly.w13, ly.s13, xhl, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
+            let _g = kadd(if xnb && !xone { m.k_xqfhp } else { m.k_xqfh }, [m.xgh, ly.w13, ly.s13, xhl, m.xc], (2 * m.inter / 64) * 128, xs / INK_XM, 128, [u(h), u(2 * m.inter), u(xs)])
           } else {
             if xh64 {
               let _g6 = kadd(m.k_xqa64h, [m.xgh, ly.w13, ly.s13, ly.g13, m.xte, m.xc, m.xtb], (2 * m.inter / 64) * 128, xs / (4 * INK_XM), 128, [u(h), u(2 * m.inter), u(xs)])
@@ -1563,7 +1771,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
             if xh64 {
               let _d6 = kadd(m.k_xqf64h, [m.xhh, ly.w2, ly.s2, m.xte, m.xpart, m.xtb], (h / 64) * 128, xs / (4 * INK_XM), 128, [u(m.inter), u(h), u(xs)])
             }
-            let _d = kadd(m.k_xqfh, [m.xhh, ly.w2, ly.s2, xhl, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
+            let _d = kadd(if xnb && !xone { m.k_xqfhp } else { m.k_xqfh }, [m.xhh, ly.w2, ly.s2, xhl, m.xpart], (h / 64) * 128, xs / INK_XM, 128, [u(m.inter), u(h), u(xs)])
           } else {
             if xh64 {
               let _d6 = kadd(m.k_xqa64h, [m.xhh, ly.w2, ly.s2, ly.g2, m.xte, m.xpart, m.xtb], (h / 64) * 128, xs / (4 * INK_XM), 128, [u(m.inter), u(h), u(xs)])
@@ -1573,8 +1781,8 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
           run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         } else {
         run_plain(m.k_xgath, [m.fx, m.xsb, m.xgx], xs * h, [u(h), u(0), u(h)])
-        let x64 = m.fuse & 1048576 != 0 && ly.fp
-        let xa = m.fuse & 16777216 != 0 && !ly.fp
+        let x64 = !xone && m.fuse & 1048576 != 0 && ly.fp
+        let xa = !xone && m.fuse & 16777216 != 0 && !ly.fp
         if ly.fp {
           if x64 {
             // (XO_INK_FUSE bit 1048576: the tiles of 64 slots, then the units left over)
@@ -1605,14 +1813,40 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
         run_plain(m.k_xsums, [m.xpart, if ly.fp { ly.g2 } else { m.none }, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         }
       } else if ly.fp {
-        run(m.k_x13fg, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
-        run(m.k_x2fg, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
+        let fv = nb <= 8 && m.fuse & 4398046511104 != 0
+        let fv1 = nb <= 8 && m.fuse & 8796093022208 != 0
+        let fv2 = nb <= 8 && m.fuse & 17592186044416 != 0
+        run(if fv { m.k_x13fv } else if fv1 { m.k_x13fz1 } else if fv2 { m.k_x13fz2 } else { m.k_x13fg }, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
+        run(if fv { m.k_x2fv } else { m.k_x2fg }, [ly.w2, ly.s2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
         run_plain(m.k_xsum, [m.part, ly.g2, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(1)])
       } else {
         run(m.k_x13ag, [ly.w13, ly.s13, ly.g13, m.fx, m.users, m.hb], m.experts * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h)])
         run(m.k_x2ag, [ly.w2, ly.s2, ly.g2, m.hb, m.users, m.part], m.experts * h, [u(h), u(m.inter), u(m.top_k)])
         run_plain(m.k_xsum, [m.part, m.none, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(0)])
       }
+    } else if ly.fp && m.fuse & 281474976710656 != 0 {
+      // (XO_INK_FUSE bit 281474976710656, task #1050: mlx's gather_qmv for a position's picks, ikx13m and ikx2m;
+      // bit 562949953421312: the pairs on the grid's x, the tiles on y; bit 1125899906842624 (with it, one chunk): the pairs
+      // sorted by expert, ikpord, as oMLX's verify_experts.py)
+      let parts = ink_parts(nb, m.top_k * m.inter)
+      var mode = if m.fuse & 562949953421312 != 0 || m.fuse & 1125899906842624 != 0 { 1 } else { 0 }
+      if m.fuse & 1125899906842624 != 0 && parts.len() == 1 {
+        mode = 2
+        run_plain(m.k_pord, [m.idx, m.ord], nb * m.top_k, [u(nb * m.top_k), u(m.top_k)])
+      }
+      for (b0, cb) in parts {
+        if mode != 0 {
+          let _g = kadd(m.k_x13m, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb, m.ord], cb * m.top_k * 64, m.inter / 4, 64, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0), u(mode)])
+        } else {
+          let _g = kadd(m.k_x13m, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb, m.ord], (m.inter / 4) * 64, cb * m.top_k, 64, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0), u(0)])
+        }
+      }
+      if mode != 0 {
+        let _d = kadd(m.k_x2m, [ly.w2, ly.s2, m.hb, m.idx, m.xpart, m.ord], nb * m.top_k * 64, h / 8, 64, [u(h), u(m.inter), u(m.top_k), u(mode)])
+      } else {
+        let _d = kadd(m.k_x2m, [ly.w2, ly.s2, m.hb, m.idx, m.xpart, m.ord], (h / 8) * 64, nb * m.top_k, 64, [u(h), u(m.inter), u(m.top_k), u(0)])
+      }
+      run_plain(m.k_xsum, [m.xpart, ly.g2, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(0), u(1)])
     } else if ly.fp {
       for (b0, cb) in ink_parts(nb, m.top_k * m.inter) {
         run(m.k_x13f, [ly.w13, ly.s13, ly.g13, m.fx, m.idx, m.hb], cb * m.top_k * m.inter, [u(h), u(m.inter), u(0), u(m.top_k), u(h), u(b0)])
@@ -1629,18 +1863,40 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
     } else {
       run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     }
+    if m.tapb != 0 && nb > 1 && nb <= 8 {
+      run_plain(m.k_convh, [m.eo, vs.cf, m.hist[vn * 4 + 3]], h, [u(h), u(0), u(h), u(nb)])
+    }
     if !f8 {
       run_plain(m.k_convst, [m.eo, vs.cf], h, [u(h), u(0), u(h), u(nb)])
     }
-    if dumping {
+    if dumping || m.pkb != 0 {
       if mg.xg_commit() < 0 {
         return -1
       }
-      m.dump_step(vn, nb - 1)
+      if dumping {
+        m.dump_step(vn, nb - 1)
+      }
+      if m.pkb != 0 {
+        mg.xg_write_at(m.pkb, vn * 256 * 4, mg.xg_read_at(m.idx, 0, nb * 32 * 4))
+      }
       mg.xg_begin()
     }
   }
-  if want {
+  if m.tapb != 0 {
+    // (the DSpark hooks: every row's final normalised output in slot 3, and the head over the rows asked for)
+    let t3 = 3 * m.bx * h
+    if m.fused2(nbl + 1) {
+      m.rmsmix(nb, m.cur, 0, h, m.bl, 0, 8 * h, nbl + 1, m.final_q, 0, 1, [m.norm], m.tapb, t3, h, false)
+    } else {
+      m.rms(nb, m.cur, 0, h, 0, m.bl, nbl * h, 8 * h)
+      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.tapb, t3, h, false)
+    }
+    if want && all {
+      m.lin8(nb, m.head, h, 0, m.vocab, m.tapb, t3, h, m.lga, 0, m.vocab)
+    } else if want {
+      m.lin8(1, m.head, h, 0, m.vocab, m.tapb, t3 + (nb - 1) * h, h, m.logits, 0, m.vocab)
+    }
+  } else if want {
     // (the head for the batch's last position only: its own row of the block states and of the stream)
     if m.fused2(nbl + 1) {
       m.rmsmix(1, m.cur, (nb - 1) * h, h, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, [m.norm], m.fx, 0, h, false)
@@ -1653,7 +1909,7 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
   if mg.xg_commit() < 0 {
     return -1
   }
-  if !want {
+  if !want || all {
     return 0
   }
   let lg = mg.xg_read_at(m.logits, 0, m.vocab * 4).view[Float32]()
@@ -2062,6 +2318,13 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)
   let kv_def = if (Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF) == 2 && (Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF) == 2 { INK_KVH_DEF } else { 0 }
   m.fnft = Int.parse(os.env.get("XO_INK_FNFT") ?? "") ?? INK_FNFT_DEF
+  let atpb = (os.env.get("XO_INK_ATPB") ?? "").split(":")
+  if atpb.len() == 2 {
+    let bs = Int.parse(atpb[0].trim()) ?? 64
+    let bg = Int.parse(atpb[1].trim()) ?? 64
+    m.atpb_s = if bs >= 1 && bs <= 128 { bs } else { 64 }
+    m.atpb_g = if bg >= 1 && bg <= 128 { bg } else { 64 }
+  }
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
@@ -2075,6 +2338,17 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.clock.sleep(Duration.from_millis(hold_ms))
   }
   let dump = (os.env.get("XO_INK_DUMP") ?? "") == "1"
+  // (XO_INK_SPEC=1, task #1049: the generation is speculative, the bundled DSpark draft (mtp.safetensors beside the
+  // model) proposing 7 tokens a round that the target checks in one batch; greedy only, the same tokens as without)
+  let spec_mode = spec_mode(os)
+  let spec_on = spec_mode > 0
+  if spec_on && (os.env.get("XO_INK_SNAP") ?? "") != "" {
+    return Err("XO_INK_SPEC: not with XO_INK_SNAP (the draft's context is made while the prompt is read)")
+  }
+  var spec: List[Spec] = []
+  if spec_on {
+    spec.push(m.spec_attach(os.fs, dir)?)
+  }
   // (XO_INK_SNAP=FILE with XO_INK_SNAP_N=K, task #1002: the state after the prompt's first K tokens is restored
   // from FILE when it holds exactly those tokens, and written there when the read reaches K otherwise)
   // (XO_INK_SNAP_FMT=f32|f16|q8|q4: the format a snapshot is written in, f32 by default; a file is restored from
@@ -2125,6 +2399,10 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
   // dump is on, so the dump is that position's.)
   m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
+  // (XO_INK_XLO, XO_INK_XHI, task #1050 diagnostic: the layers lo <= il < hi that take the nb <= 8 slot path)
+  m.inv = (os.env.get("XO_INK_INV") ?? "") == "1"
+  m.xlo = Int.parse(os.env.get("XO_INK_XLO") ?? "") ?? 0
+  m.xhi = Int.parse(os.env.get("XO_INK_XHI") ?? "") ?? 1000
   // (XO_INK_MM: the batched read's dense products by matmul2d; 2, the default since 2026-11-27 (xw #501), with
   // its reduced-precision flag, mlx-lm's and llama.cpp's method; 1 exact float32; 0 the row kernels; 3 exact
   // with the weights unpacked a tile at a time inside the product; task #1020)
@@ -2141,7 +2419,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 999201931215 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 189433658528202703 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
@@ -2161,6 +2439,13 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
   // until the owner decides otherwise, decision 0287)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_FUSE } else { INK_FUSE_EXACT })
+  m.looptabs()?
+  // (XO_INK_XQD=1 or 2: diagnostic variants of ikxqfh, task #1050; the results are wrong)
+  let xqd = Int.parse(os.env.get("XO_INK_XQD") ?? "") ?? 0
+  if xqd > 0 && xqd < 4 {
+    let src = "#define IKH16 bfloat\n" + ink_src()
+    m.k_xqfh = if xqd == 1 { mk_kernel(src, "ikxqfhd1")? } else if xqd == 2 { mk_kernel(src, "ikxqfhd2")? } else { mk_kernel("#define IKH16 bfloat\n" + ink_src(), "ikxqfhp")? }
+  }
   // (XO_INK_GP=4, 16 or 32: the lanes a value of the gate's values under bit 16384, 8 by default: a measurement)
   let gp = Int.parse(os.env.get("XO_INK_GP") ?? "") ?? 8
   if gp == 4 || gp == 8 || gp == 16 || gp == 32 {
@@ -2209,6 +2494,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     if next < 0 {
       return Err("step ${i}: ${mg.xg_last_error()}")
     }
+    if spec_on && !m.spec_append(spec[0], end - i, i + shift) {
+      return Err("spec append ${i}: ${mg.xg_last_error()}")
+    }
     i = end
   }
   m.dump = ""
@@ -2216,6 +2504,206 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("GPU time by kernel over the prompt's read:")
     os.stdio.println(mg.xg_prof_report())
     let _o = mg.xg_prof(0)
+  }
+  // (XO_INK_VBENCH=N, a measurement for the verify pass of task #1050: after the prompt N steps of 8 positions
+  // and N steps of one, the GPU's time of each, then one step of each with the kernels profiled (a kernel then
+  // runs in a batch of its own). The steps repeat the positions after the prompt, so the caches and the
+  // convolution states change: use it on a run that stops there.)
+  let vbench = Int.parse(os.env.get("XO_INK_VBENCH") ?? "") ?? 0
+  if vbench > 0 && ids.len() >= 8 && ids.len() + shift + 8 <= m.max_pos && mg.xg_prof(1) >= 0 {
+    let _p0 = mg.xg_prof(0)
+    let vpos = ids.len() + shift
+    for nbv in [8, 1] {
+      let vids = ids[ids.len() - nbv..]
+      let _w = m.step_many(vids, vpos, true)
+      var gsum = 0
+      var esum = 0
+      for _r in 0..vbench {
+        let _s = m.step_many(vids, vpos, true)
+        gsum = gsum + mg.xg_last_gpu_us()
+        esum = esum + mg.xg_last_encode_us()
+      }
+      os.stdio.println("vbench nb=${nbv} at ${vpos}: GPU ${gsum / vbench} us a step, encoding ${esum / vbench} us (mean of ${vbench})")
+      let _p1 = mg.xg_prof(1)
+      let _s = m.step_many(vids, vpos, true)
+      os.stdio.println("vbench nb=${nbv} GPU time by kernel over one step:")
+      os.stdio.println(mg.xg_prof_report())
+      let ub = mg.xg_read_at(m.users, 0, m.experts * (INK_BX + 1) * 4).view[UInt32]()
+      var dist = 0
+      var picks = 0
+      for e in 0..m.experts {
+        let c = Int(ub[e * (INK_BX + 1)])
+        if c > 0 {
+          dist = dist + 1
+          picks = picks + c
+        }
+      }
+      os.stdio.println("vbench nb=${nbv} experts of the last layer: ${dist} distinct of ${m.experts}, ${picks} picks")
+      if nbv > 1 {
+        // (the union of the step's picks in every expert layer, from one more step with the picks kept: m.pkb)
+        m.pkb = ink_alloc(64 * 8 * 32)?
+        let _sp = m.step_many(vids, vpos, true)
+        let pk = mg.xg_read_at(m.pkb, 0, 64 * 256 * 4).view[UInt32]()
+        m.pkb = 0
+        var tot = 0
+        var vmin = 1000
+        var vmax = 0
+        let nvv = m.visits.len()
+        var line = ""
+        for vn in 0..nvv {
+          var seen: List[Bool] = []
+          for _e in 0..m.experts {
+            seen.push(false)
+          }
+          var u = 0
+          for bi in 0..nbv {
+            for j in 0..m.top_k {
+              let e = Int(pk[vn * 256 + bi * 32 + j])
+              if e < m.experts && !seen[e] {
+                seen[e] = true
+                u = u + 1
+              }
+            }
+          }
+          tot = tot + u
+          if u < vmin {
+            vmin = u
+          }
+          if u > vmax {
+            vmax = u
+          }
+          line = line + " ${u}"
+        }
+        os.stdio.println("vbench nb=${nbv} distinct experts a layer over ${nvv} layers: mean ${tot / nvv}.${(tot * 10 / nvv) % 10}, min ${vmin}, max ${vmax}; by layer:${line}")
+      }
+      let _p2 = mg.xg_prof(0)
+    }
+  }
+  // (XO_INK_LOGDIFF=T with XO_INK_SPEC=2, task #1050: T tokens (a multiple of 8) are generated one at a time and
+  // their logits kept; the state put back, the same tokens go through in batches of 8 rows (step_run with all) and
+  // each row's logits are compared to the one row step's: the largest and the 99th percentile |difference| over
+  // the 64 largest logits of the one row step, and the rows whose best token differs)
+  let ldt = Int.parse(os.env.get("XO_INK_LOGDIFF") ?? "") ?? 0
+  if ldt >= 8 && spec_on && m.lga != 0 && ids.len() + shift + ldt + 8 <= m.max_pos {
+    let pos0 = ids.len() + shift
+    let nvis = m.visits.len()
+    m.pkb = ink_alloc(64 * 8 * 32)?
+    let kept = m.snap_keep(pos0)
+    var one = BytesBuilder.with_capacity(ldt * m.vocab * 4)
+    var ins: List[Int] = [next]
+    var onepk: List[List[Int]] = []
+    for q in 0..ldt {
+      let bt = m.step(ins[q], pos0 + q, true)
+      if bt < 0 {
+        return Err("logdiff step: ${mg.xg_last_error()}")
+      }
+      one.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
+      let pk = mg.xg_read_at(m.pkb, 0, 64 * 256 * 4).view[UInt32]()
+      var sets: List[Int] = []
+      for vn in 0..nvis {
+        var ks: List[Int] = []
+        for j in 0..m.top_k {
+          ks.push(Int(pk[vn * 256 + j]))
+        }
+        for x in ks.sort() {
+          sets.push(x)
+        }
+      }
+      onepk.push(sets)
+      ins.push(bt)
+    }
+    if m.snap_back(kept) != pos0 {
+      return Err("logdiff: snap_back")
+    }
+    let ob = one.freeze().view[Float32]()
+    var diffs: List[Float] = []
+    var rowmax: List[Float] = []
+    var rowpk: List[Int] = []
+    var b0 = 0
+    while b0 < ldt {
+      let r = m.step_run(ins[b0..b0 + 8], pos0 + b0, true, true)
+      if r < 0 {
+        return Err("logdiff batch: ${mg.xg_last_error()}")
+      }
+      let nbv = mg.xg_read_at(m.lga, 0, 8 * m.vocab * 4).view[Float32]()
+      let pk = mg.xg_read_at(m.pkb, 0, 64 * 256 * 4).view[UInt32]()
+      for row in 0..8 {
+        let q = b0 + row
+        var bi = 0
+        for i in 1..m.vocab {
+          if ob[q * m.vocab + i] > ob[q * m.vocab + bi] {
+            bi = i
+          }
+        }
+        let floor = Float(ob[q * m.vocab + bi]) - 12.0
+        var rm = 0.0
+        for i in 0..m.vocab {
+          if Float(ob[q * m.vocab + i]) >= floor {
+            var dv = Float(nbv[row * m.vocab + i]) - Float(ob[q * m.vocab + i])
+            if dv < 0.0 {
+              dv = 0.0 - dv
+            }
+            diffs.push(dv)
+            if dv > rm {
+              rm = dv
+            }
+          }
+        }
+        rowmax.push(rm)
+        var nd = 0
+        for vn in 0..nvis {
+          var ks: List[Int] = []
+          for j in 0..m.top_k {
+            ks.push(Int(pk[vn * 256 + row * 32 + j]))
+          }
+          let sk = ks.sort()
+          var same = true
+          for j in 0..m.top_k {
+            if sk[j] != onepk[q][vn * m.top_k + j] {
+              same = false
+            }
+          }
+          if !same {
+            nd = nd + 1
+          }
+        }
+        rowpk.push(nd)
+        if q >= 130 && q <= 134 {
+          var b2 = 0
+          for i in 1..m.vocab {
+            if nbv[row * m.vocab + i] > nbv[row * m.vocab + b2] {
+              b2 = i
+            }
+          }
+          os.stdio.println("logdiff row ${q}: input ${ins[q]}, one row best ${bi} ${ob[q * m.vocab + bi]}, nb8 best ${b2} ${nbv[row * m.vocab + b2]}, one row at nb8's best ${ob[q * m.vocab + b2]}, max gap ${rm}, visits with other picks ${nd}")
+        }
+      }
+      b0 = b0 + 8
+    }
+    let sd = diffs.sort()
+    var rows_pk = 0
+    var big = 0
+    var big_pk = 0
+    var worst_nopk = 0.0
+    var worst_pk = 0.0
+    for q in 0..ldt {
+      if rowpk[q] > 0 {
+        rows_pk = rows_pk + 1
+        if rowmax[q] > worst_pk {
+          worst_pk = rowmax[q]
+        }
+      } else if rowmax[q] > worst_nopk {
+        worst_nopk = rowmax[q]
+      }
+      if rowmax[q] > 1.0 {
+        big = big + 1
+        if rowpk[q] > 0 {
+          big_pk = big_pk + 1
+        }
+      }
+    }
+    os.stdio.println("logdiff: ${ldt} rows, p99 ${sd[sd.len() * 99 / 100]}, max ${sd[sd.len() - 1]}; rows with another expert in any layer: ${rows_pk}; rows with max gap over 1: ${big} (of them with another expert: ${big_pk}); worst row gap without another expert ${worst_nopk}, with ${worst_pk}")
+    m.pkb = 0
   }
   let prompt_ms = os.clock.since(t1).millis()
   os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
@@ -2264,6 +2752,28 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let kprof_on = (os.env.get("XO_INK_KPROF") ?? "") == "1" && mg.xg_prof(1) >= 0
   var gpu_us = 0
   var enc_us = 0
+  let margin_on = (os.env.get("XO_INK_MARGIN") ?? "") == "1"
+  var rounds = 0
+  var phase_us = [0, 0, 0, 0]
+  var accepted = 0
+  while spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && spec_room(pos, m.max_pos) && out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
+    let (toks, acc, us) = m.spec_round(spec[0], pos, next, spec_mode == 2)
+    if toks.len() == 0 {
+      return Err("spec round at ${pos}: ${mg.xg_last_error()}")
+    }
+    rounds = rounds + 1
+    for (q, v) in us.indexed() {
+      phase_us[q] = phase_us[q] + v
+    }
+    accepted = accepted + acc
+    pos = pos + toks.len()
+    for t in toks {
+      if out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
+        out.push(t)
+        next = t
+      }
+    }
+  }
   while out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
     let j = out.len() - 1
     next = m.step(if j < force.len() { force[j] } else { next }, pos, true)
@@ -2272,6 +2782,22 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     if lpath != "" {
       lg.write(mg.xg_read_at(m.logits, 0, m.vocab * 4))
+    }
+    if margin_on {
+      // (XO_INK_MARGIN=1: the gap of the best logit to the second, a line a token, for the speculative check)
+      let lv = mg.xg_read_at(m.logits, 0, m.vocab * 4).view[Float32]()
+      var b1 = -1.0e30
+      var b2 = -1.0e30
+      for q in 0..m.vocab {
+        let x = Float(lv[q])
+        if x > b1 {
+          b2 = b1
+          b1 = x
+        } else if x > b2 {
+          b2 = x
+        }
+      }
+      os.stdio.println("margin ${out.len()} ${next} ${b1 - b2}")
     }
     gpu_us = gpu_us + mg.xg_last_gpu_us()
     enc_us = enc_us + mg.xg_last_encode_us()
@@ -2297,6 +2823,16 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     text = text + (if i > 0 { "," } else { "" }) + "${t}"
   }
   os.stdio.println("OUT ${text}")
+  if m.inv {
+    os.stdio.println("inv rounds ${m.invn}, rounds with row 0 logits differing ${m.invbad}, largest difference ${m.invworst}; taps (the stream after layers) row k against row 0, largest difference ${m.invs}")
+  }
+  if spec_on || margin_on {
+    os.stdio.println("TOKS ${out}")
+  }
+  if rounds > 0 {
+    os.stdio.println("round split (GPU us a round): draft ${phase_us[0] / rounds}, verify ${phase_us[1] / rounds}, pick ${phase_us[2] / rounds}, rollback and append ${phase_us[3] / rounds}")
+    os.stdio.println("speculative: ${rounds} rounds, ${accepted} draft tokens accepted (${Float(accepted) / Float(rounds)} a round of 7), ${Float(out.len() - 1) / Float(rounds)} tokens a round")
+  }
   if out.len() > 1 {
     os.stdio.println("generation: ${out.len() - 1} tokens in ${gen_ms} ms: ${Float(out.len() - 1) * 1000.0 / Float(gen_ms)} tok/s; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
     os.stdio.println("   a token: ${gpu_us / (out.len() - 1)} us on the GPU, ${enc_us / (out.len() - 1)} us encoding its batch, of ${gen_ms * 1000 / (out.len() - 1)} us")

@@ -212,6 +212,14 @@ test "iklin8: rows of 8 bit codes (byte i of a row is value i, a bf16 scale and 
   expect(inkt_off([got[1], got[2], got[3]], want) < 0.00001) == true
 }
 
+fn inkt_gs(n: Int, base: Float) -> List[Float] {
+  var r: List[Float] = []
+  for i in 0..n {
+    r.push(2688.0 * base * (1.0 + Float(i % 5) / 8.0))
+  }
+  return r
+}
+
 fn inkt_fp4(c: Int) -> Float {
   let m = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0][c % 8]
   if c >= 8 { 0.0 - m } else { m }
@@ -726,6 +734,145 @@ test "ikattvg (a walk of the keys shared by 8 positions) gives ikattv's outputs,
   expect(nz2 > 600) == true
 }
 
+// ikattvg and the key blocks of ikattvgp with the merge ikattvgm (task #1050) on the same scores, values and gates:
+// (largest difference as a share, outputs). 11 positions from 30 (a block of 8 and one of 3, so the batch's padded
+// stride is 16), 2 heads on one key/value head of 32, blocks of `blen` keys.
+fn inkt_attv_blocks(slide: Int, blen: Int) -> (Float, Int) {
+  let src = ink_src()
+  let k1 = mk_kernel(src, "ikattvg") ?? _e => return (9.0, 0)
+  // (the caches' type IKKV is half by default: float here, as the reference's values are)
+  let k2 = mk_kernel("#define IKKV float\n" + src, "ikattvgp") ?? _e => return (9.0, 0)
+  let k3 = mk_kernel(src, "ikattvgm") ?? _e => return (9.0, 0)
+  let nb = 11
+  let pos = 30
+  let nh = 2
+  let d = 32
+  let s = 64
+  let window = 20
+  let ring = 64
+  var sc: List[Float] = []
+  for i in 0..(nb * nh * s) {
+    sc.push(Float((i * 37 + 11) % 101) / 101.0 - 0.3)
+  }
+  var vc: List[Float] = []
+  for i in 0..(ring * d) {
+    vc.push(Float((i * 53 + 7) % 97) / 48.0 - 1.0)
+  }
+  var gate: List[Float] = []
+  for i in 0..(nb * nh * d) {
+    gate.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let sb = mg.xg_alloc(sc.len() * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(sc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let gb = mg.xg_alloc(gate.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gate))
+  let n = nb * nh * d
+  let o1 = mg.xg_alloc(n * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  let keys = pos + nb
+  let nblk = (keys + 7 + blen - 1) / blen
+  let part = mg.xg_alloc(nblk * 16 * nh * d * 4)
+  let ps = [u(d), u(d), u(pos), u(s), u(nh), u(0), u(ring), u(slide), u(window), u(nh * d), u(nh), u(nb), u(0)]
+  let pp = [u(d), u(d), u(pos), u(s), u(nh), u(0), u(ring), u(slide), u(window), u(nh * d), u(nh), u(nb), u(0), u(blen), u(nblk), u(16)]
+  let (shared, rows) = ink_attv_grid(nb, nh, d, 8)
+  mg.xg_begin()
+  run(k1, [sb, vb, gb, o1], rows, ps)
+  run(k2, [sb, vb, part], nblk * rows, pp)
+  run_plain(k3, [part, gb, o2], n, pp)
+  if mg.xg_commit() < 0 || !shared {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  let got = inkt_floats(o2, n)
+  (inkt_off(got, want), nz)
+}
+
+test "ikattvgp's key blocks and ikattvgm's merge give ikattvg's outputs, all keys and a sliding window, blocks of 8, 16 and a block holding all keys" {
+  for slide in [0, 1] {
+    for blen in [8, 16, 100] {
+      let (off, nz) = inkt_attv_blocks(slide, blen)
+      expect(off < 0.00005) == true
+      expect(nz > 600) == true
+    }
+  }
+}
+
+fn inkt_attv_mm(pos: Int, blen: Int, nb: Int) -> (Float, Int) {
+  let src = ink_src()
+  let k1 = mk_kernel(src, "ikattvg") ?? _e => return (9.0, 0)
+  let k2 = mk_kernel("#define IKKV float\n" + src, "ikattvmv") ?? _e => return (9.0, 0)
+  let k3 = mk_kernel("#define IKKV float\n" + src, "ikattvgn") ?? _e => return (9.0, 0)
+  let nh = 6
+  let per = 3
+  let kh = 2
+  let d = 64
+  let s = 256
+  let ring = 256
+  let kvw = kh * d
+  var sc: List[Float] = []
+  for i in 0..(nb * nh * s) {
+    sc.push(Float((i * 37 + 11) % 101) / 101.0 - 0.3)
+  }
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    vc.push(Float((i * 53 + 7) % 97) / 48.0 - 1.0)
+  }
+  var gate: List[Float] = []
+  for i in 0..(nb * nh * d) {
+    gate.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let sb = mg.xg_alloc(sc.len() * 4)
+  mg.xg_write_at(sb, 0, q35t_f32s(sc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let gb = mg.xg_alloc(gate.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gate))
+  let n = nb * nh * d
+  let o1 = mg.xg_alloc(n * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  let shk = pos + 1
+  let nblk = (shk + blen - 1) / blen
+  let part = mg.xg_alloc(nblk * kh * nb * 8 * d * 4)
+  let ps = [u(d), u(kvw), u(pos), u(s), u(per), u(0), u(ring), u(0), u(0), u(nh * d), u(nh), u(nb), u(0)]
+  let mp = [u(d), u(kvw), u(s), u(nh), u(per), u(0), u(ring), u(shk), u(kh), u(nh * d), u(nb), u(nblk), u(0), u(blen), u(nb * nh)]
+  let (shared, rows) = ink_attv_grid(nb, nh, d, 8)
+  mg.xg_begin()
+  run(k1, [sb, vb, gb, o1], rows, ps)
+  let _mv = kadd(k2, [sb, vb, part], (d / 64) * 128, kh * nblk, 128, mp)
+  run_plain(k3, [part, sb, vb, gb, o2], n, mp)
+  if mg.xg_commit() < 0 || !shared {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  let got = inkt_floats(o2, n)
+  (inkt_off(got, want), nz)
+}
+
+test "ikattvmv's matmul2d key blocks and ikattvgn's merge give ikattvg's outputs, 8 positions, a block holding all keys, blocks of 64 and 128, keys that end inside a tile" {
+  for nb in [8] {
+    for pc in [(130, 64), (130, 128), (130, 256), (63, 64), (200, 64)] {
+      let (pos, blen) = pc
+      let (off, nz) = inkt_attv_mm(pos, blen, nb)
+      expect(off < 0.0005) == true
+      expect(nz > nb * 6 * 64 * 9 / 10) == true
+    }
+  }
+}
+
 test "ikmixq reads a position's states at the offset it is given (the head's read when the last token sits inside a batch)" {
   let k = match mk_kernel(ink_src(), "ikmixq") {
     Ok(k) => k
@@ -879,6 +1026,120 @@ test "the experts by expert (ikusers, ikx13fg, ikx2fg, ikxsum) give what the ker
   expect(top > 0.001) == true
 }
 
+// ikx13fv and ikx2fv (task #1050, XO_INK_FUSE bit 4398046511104) against ikx13fg and ikx2fg: the same bits. h = 3328
+// is 208 blocks, 6 or 7 a lane in two chunks of five (the second partly empty); inner = 80 gives the down rows 5
+// blocks (lanes 5 to 31 idle); 8 positions pick 3 of 6 experts, one expert with all 8 positions as users and one
+// with none.
+fn inkt_experts_fv(h: Int, inner: Int) -> Float {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikusers", "ikx13fg", "ikx2fg", "ikx13fv", "ikx2fv"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => {
+        expect(e) == ""
+        return 9.0
+      }
+    }
+  }
+  let ex = 6
+  let np = 3
+  let nb = 8
+  var w13: List[Int] = []
+  var s13 = BytesBuilder.with_capacity(ex * 2 * inner * (h / 16) + 8)
+  for e in 0..ex {
+    for r in 0..2 * inner {
+      for bl in 0..h / 16 {
+        s13.write_le([56, 64, 52, 48][(e + r + bl) % 4], 1)
+        for half in 0..2 {
+          var wv = 0
+          for n in 0..8 {
+            wv = wv + (inkt_code(e * 1000 + r * 37 + bl * 16 + half * 8 + n) << (4 * n))
+          }
+          w13.push(wv)
+        }
+      }
+    }
+  }
+  var w2: List[Int] = []
+  var s2 = BytesBuilder.with_capacity(ex * h * (inner / 16) + 8)
+  for e in 0..ex {
+    for r in 0..h {
+      for bl in 0..inner / 16 {
+        s2.write_le([56, 64, 52, 48][(e * 2 + r + bl) % 4], 1)
+        for half in 0..2 {
+          var wv = 0
+          for n in 0..8 {
+            wv = wv + (inkt_code(70000 + e * 1000 + r * 37 + bl * 16 + half * 8 + n) << (4 * n))
+          }
+          w2.push(wv)
+        }
+      }
+    }
+  }
+  var xs: List[Float] = []
+  for i in 0..nb * h {
+    xs.push(Float((i * 7) % 13 - 6) / 16.0)
+  }
+  var idx: List[Int] = []
+  for _i in 0..nb * 32 {
+    idx.push(0)
+  }
+  // every position picks expert 1 (8 users), then 3 and 4 or 4 and 5 or 0 and 3; expert 2 has none
+  for b in 0..nb {
+    idx[b * 32] = 1
+    idx[b * 32 + 1] = [3, 4, 0][b % 3]
+    idx[b * 32 + 2] = [4, 5, 3][b % 3]
+  }
+  let wb = mg.xg_alloc(w13.len() * 4)
+  mg.xg_write_at(wb, 0, kq_u32s(w13))
+  let sb = mg.xg_alloc(ex * 2 * inner * (h / 16) + 64)
+  mg.xg_write_at(sb, 0, s13.freeze())
+  let gb = mg.xg_alloc(64)
+  mg.xg_write_at(gb, 0, q35t_f32s([2688.0 * 0.05, 2688.0 * 0.04, 2688.0 * 0.03, 2688.0 * 0.06, 2688.0 * 0.02, 2688.0 * 0.07]))
+  let xb = mg.xg_alloc(nb * h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let ib = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(ib, 0, kq_u32s(idx))
+  let w2b = mg.xg_alloc(w2.len() * 4)
+  mg.xg_write_at(w2b, 0, kq_u32s(w2))
+  let s2b = mg.xg_alloc(ex * h * (inner / 16) + 64)
+  mg.xg_write_at(s2b, 0, s2.freeze())
+  let hb1 = mg.xg_alloc(nb * np * inner * 4)
+  let hb2 = mg.xg_alloc(nb * np * inner * 4)
+  let users = mg.xg_alloc(ex * 2049 * 4)
+  let part1 = mg.xg_alloc(nb * np * h * 4)
+  let part2 = mg.xg_alloc(nb * np * h * 4)
+  mg.xg_begin()
+  let _us = kadd(ks[0], [ib, users], 32, ex, 32, [u(nb), u(np)])
+  run(ks[1], [wb, sb, gb, xb, users, hb1], ex * inner, [u(h), u(inner), u(0), u(np), u(h)])
+  run(ks[2], [w2b, s2b, hb1, users, part1], ex * h, [u(h), u(inner), u(np)])
+  run(ks[3], [wb, sb, gb, xb, users, hb2], ex * inner, [u(h), u(inner), u(0), u(np), u(h)])
+  run(ks[4], [w2b, s2b, hb2, users, part2], ex * h, [u(h), u(inner), u(np)])
+  expect(mg.xg_commit() >= 0) == true
+  let a1 = inkt_floats(hb1, nb * np * inner)
+  let a2 = inkt_floats(hb2, nb * np * inner)
+  let p1 = inkt_floats(part1, nb * np * h)
+  let p2 = inkt_floats(part2, nb * np * h)
+  var nz = 0
+  for v in p1 {
+    if v != 0.0 {
+      nz = nz + 1
+    }
+  }
+  expect(nz > nb * np * h / 2) == true
+  var off = inkt_off(a2, a1)
+  let off2 = inkt_off(p2, p1)
+  if off2 > off {
+    off = off2
+  }
+  off
+}
+
+test "ikx13fv and ikx2fv give ikx13fg's and ikx2fg's bits: 8 positions, 3 picks, 6 experts (one with 8 users, one with none), 208 blocks and 5" {
+  expect(inkt_experts_fv(3328, 80) == 0.0) == true
+}
+
 test "the experts by matmul2d over slots (ikxslots, ikxgath, ikxqf, ikxact, ikxsums) give what the kernels by expert give: 20 positions, 3 picks, 6 experts of which one has no user and five have 12 (two tiles, the second padded)" {
   let src = ink_src()
   var ks: List[Int] = []
@@ -999,6 +1260,142 @@ test "the experts by matmul2d over slots (ikxslots, ikxgath, ikxqf, ikxact, ikxs
     }
   }
   expect(top > 0.001) == true
+}
+
+// (task #1050, the lead's batch invariance rule) The experts by matmul2d over slots for a batch of positions
+// (the half path of the default precision): `cands` picks which of 12 fixed positions are in the batch, in that
+// order; returns the batch's outputs (a row of h floats a position).
+fn inkt_xinv(slotk: Str, qk: Str, cands: List[Int]) -> List[Float] {
+  let bs = "#define IKH16 bfloat\n" + ink_src()
+  var ks: List[Int] = []
+  for name in ["ikusers", slotk, "ikxgathh", qk, "ikxacth", "ikxsums"] {
+    match mk_kernel(bs, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => {
+        expect(e) == ""
+        return []
+      }
+    }
+  }
+  let h = 2304
+  let inner = 1152
+  let ex = 24
+  let np = 8
+  let nb = cands.len()
+  var pat: List[Int] = []
+  for i in 0..4093 {
+    var wv = 0
+    for n in 0..8 {
+      wv = wv + (inkt_code(i * 8 + n) << (4 * n))
+    }
+    pat.push(wv)
+  }
+  var w13: List[Int] = []
+  var s13 = BytesBuilder.with_capacity(ex * 2 * inner * (h / 16) + 8)
+  var q = 0
+  for e in 0..ex {
+    for r in 0..2 * inner {
+      for bl in 0..h / 16 {
+        s13.write_le([56, 64, 52, 48][(e + r + bl) % 4], 1)
+        w13.push(pat[q % 4093])
+        w13.push(pat[(q * 7 + 3) % 4093])
+        q = q + 1
+      }
+    }
+  }
+  var w2: List[Int] = []
+  var s2 = BytesBuilder.with_capacity(ex * h * (inner / 16) + 8)
+  for e in 0..ex {
+    for r in 0..h {
+      for bl in 0..inner / 16 {
+        s2.write_le([56, 64, 52, 48][(e * 2 + r + bl) % 4], 1)
+        w2.push(pat[(q * 5 + 1) % 4093])
+        w2.push(pat[(q * 11 + 9) % 4093])
+        q = q + 1
+      }
+    }
+  }
+  var xs: List[Float] = []
+  var idx: List[Int] = []
+  var wts: List[Float] = []
+  for _i in 0..nb * 32 {
+    idx.push(0)
+    wts.push(0.0)
+  }
+  for b in 0..nb {
+    let c = cands[b]
+    for i in 0..h {
+      xs.push(Float((i * 7 + c * 5) % 13 - 6) / 16.0 + Float(c) / 64.0)
+    }
+    for j in 0..np {
+      idx[b * 32 + j] = (c * 3 + j * 5) % ex
+      wts[b * 32 + j] = 0.1 + Float((c + j) % 4) / 16.0
+    }
+  }
+  let slots = if slotk == "ikxslots1" { nb * np * INK_XM } else { ((nb * np + ex * (INK_XM - 1) + INK_XM - 1) / INK_XM) * INK_XM }
+  let wb = mg.xg_alloc(w13.len() * 4)
+  mg.xg_write_at(wb, 0, kq_u32s(w13))
+  let sb = mg.xg_alloc(ex * 2 * inner * (h / 16) + 64)
+  mg.xg_write_at(sb, 0, s13.freeze())
+  let gb = mg.xg_alloc(ex * 4 + 64)
+  mg.xg_write_at(gb, 0, q35t_f32s(inkt_gs(ex, 0.05)))
+  let xb = mg.xg_alloc(nb * h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let ib = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(ib, 0, kq_u32s(idx))
+  let wtb = mg.xg_alloc(nb * 32 * 4)
+  mg.xg_write_at(wtb, 0, q35t_f32s(wts))
+  let w2b = mg.xg_alloc(w2.len() * 4)
+  mg.xg_write_at(w2b, 0, kq_u32s(w2))
+  let s2b = mg.xg_alloc(ex * h * (inner / 16) + 64)
+  mg.xg_write_at(s2b, 0, s2.freeze())
+  let g2b = mg.xg_alloc(ex * 4 + 64)
+  mg.xg_write_at(g2b, 0, q35t_f32s(inkt_gs(ex, 0.5)))
+  let out = mg.xg_alloc(nb * h * 4)
+  let users = mg.xg_alloc(ex * 2049 * 4)
+  let xsl = mg.xg_alloc(nb * 32 * 4)
+  let xsb = mg.xg_alloc(slots * 4)
+  let xte = mg.xg_alloc(slots / INK_XM * 4 + 64)
+  let xgh = mg.xg_alloc(slots * h * 2 + 64)
+  let xc = mg.xg_alloc(slots * 2 * inner * 4)
+  let xhh = mg.xg_alloc(slots * inner * 2 + 64)
+  let xpart = mg.xg_alloc(slots * h * 4)
+  mg.xg_begin()
+  let _us = kadd(ks[0], [ib, users], 32, ex, 32, [u(nb), u(np)])
+  run_plain(ks[1], [users, xsl, xsb, xte], ex, [u(ex), u(slots)])
+  run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
+  let _g = kadd(ks[3], [xgh, wb, sb, xte, xc], (2 * inner / 64) * 128, slots / INK_XM, 128, [u(h), u(2 * inner), u(slots)])
+  run_plain(ks[4], [xc, gb, xte, xhh], slots * inner, [u(inner), u(1)])
+  let _d = kadd(ks[3], [xhh, w2b, s2b, xte, xpart], (h / 64) * 128, slots / INK_XM, 128, [u(inner), u(h), u(slots)])
+  run_plain(ks[5], [xpart, g2b, ib, wtb, xsl, out], nb * h, [u(h), u(np), fbits(8.0), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  return inkt_floats(out, nb * h)
+}
+
+// (task #1050) A position's output must not depend on its batch mates (the lead's rule for every nb <= 8 kernel):
+// position 0 alone, with seven mates and with seven others, the same bits. ikxslots packs the users of an expert
+// into shared tiles; ikxslots1 gives each its own.
+test "the matmul2d experts give a position the same bits whatever its batch mates (ikxslots, ikxslots1; ikxqfh, ikxqfhp)" {
+  for slotk in ["ikxslots", "ikxslots1"] {
+    for qk in ["ikxqfh", "ikxqfhp"] {
+      let alone = inkt_xinv(slotk, qk, [0])
+      let m1 = inkt_xinv(slotk, qk, [0, 1, 2, 3, 4, 5, 6, 7])
+      let m2 = inkt_xinv(slotk, qk, [0, 8, 9, 10, 11, 3, 2, 1])
+      expect(alone.len()) == 2304
+      var top = 0.0
+      for v in alone {
+        if v > top {
+          top = v
+        }
+      }
+      expect(top > 0.001) == true
+      let r1 = inkt_off(m1[0..2304], alone)
+      let r2 = inkt_off(m2[0..2304], alone)
+      if r1 != 0.0 || r2 != 0.0 {
+        expect(slotk + " " + qk + " differs by ${r1} and ${r2}") == ""
+      }
+    }
+  }
 }
 
 // (task #1020, check (a)) A code has 8 bits and a bf16 scale 8 significant bits, so code * scale is exact in a
@@ -1370,6 +1767,119 @@ test "one position's attention through matmul2d gives the outputs of the kernels
   expect(off4 < 0.00001) == true
 }
 
+// MLX's sdpa_vector_2pass form of one position's attention (ikatp1, ikatp2; task #1050) against the
+// kernels a head's outputs (ikattsc, ikattsm, ikattv), 3 heads a kv head, 128 values, 701 keys over blocks of
+// 64 and of 128, and a sliding window wrapped in a ring. The caches are float32 here (IKKV float).
+fn inkt_atp(slide: Int, nbk: Int) -> (Float, Int) {
+  let src = ink_src()
+  let fsrc = "#define IKKV float\n" + src
+  var ks: List[Int] = []
+  for name in ["ikattsc", "ikattsm", "ikattv"] {
+    ks.push(mk_kernel(src, name) ?? _e => return (9.0, 0))
+  }
+  let kp1 = mk_kernel(fsrc, "ikatp1") ?? _e => return (9.0, 0)
+  let kp2 = mk_kernel(fsrc, "ikatp2") ?? _e => return (9.0, 0)
+  let kqg = mk_kernel(src, "ikattqg1") ?? _e => return (9.0, 0)
+  let pos = 700
+  let per = 3
+  let kh = 2
+  let nh = per * kh
+  let d = 128
+  let kvw = kh * d
+  let dr = 16
+  let extent = 24
+  let window = 70
+  let s = 768
+  let ring = if slide == 1 { 96 } else { s }
+  let pw = nh + nh * d
+  var q: List[Float] = []
+  for i in 0..(nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  var r: List[Float] = []
+  for i in 0..(nh * dr) {
+    r.push(Float((i * 17 + 3) % 29) / 29.0 - 0.4)
+  }
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kc.push(Float((i * 53 + 7) % 97) / 97.0 - 0.5)
+    vc.push(Float((i * 31 + 5) % 89) / 44.0 - 1.0)
+  }
+  var rel: List[Float] = []
+  for i in 0..(dr * extent) {
+    rel.push(Float((i * 5) % 9) / 8.0 - 0.5)
+  }
+  var proj: List[Float] = []
+  for i in 0..pw {
+    proj.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let rb = mg.xg_alloc(r.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(r))
+  let kb = mg.xg_alloc(kc.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kc))
+  let vb = mg.xg_alloc(vc.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vc))
+  let relb = mg.xg_alloc(rel.len() * 2 + 64)
+  mg.xg_write_at(relb, 0, q35t_bf16s(rel))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let n = nh * d
+  let first = if slide == 1 { pos - window + 1 } else { 0 }
+  let keys = pos - first + 1
+  let kch = (keys + 31) / 32
+  let boff = nh * nbk * 128 + 2 * nh * nbk
+  let sc1 = mg.xg_alloc(nh * s * 4)
+  let o1 = mg.xg_alloc(n * 4)
+  let qm = mg.xg_alloc(kh * 8 * d * 4)
+  let att = mg.xg_alloc(boff * 4)
+  var o2s: List[Int] = []
+  for _ in 0..128 {
+    o2s.push(mg.xg_alloc(n * 4))
+  }
+  mg.xg_begin()
+  run(ks[0], [qb, rb, kb, relb, sc1], nh * kch, [u(d), u(kvw), u(keys), u(pos), u(s), u(dr), u(extent), u(per), u(ring), u(slide), u(window), u(nh), u(0), u(0)])
+  run(ks[1], [sc1, pb], nh, [u(s), u(0), u(pos), u(slide), u(window), u(pw), u(nh)])
+  run(ks[2], [sc1, vb, pb, o1], n, [u(d), u(kvw), u(pos), u(s), u(per), u(nh), u(ring), u(slide), u(window), u(pw), u(nh), u(0), u(0)])
+  run_plain(kqg, [qb, qm], kh * 8 * d, [u(d), u(per)])
+  let _p1 = kadd(kp1, [qm, kb, vb, relb, pb, att, rb], 32 * per * nbk, kh, 32 * per, [u(0), u(kvw), u(ring), u(first), u(keys), u(extent), u(nbk), u(per), fbits(0.08838834764831845), u(0), u(nh), u(dr)])
+  // (the merge 128 times: a barrier some threads skip gave a run of 100 tokens a wrong token, once in two runs)
+  for o2 in o2s {
+    let _p2 = kadd(kp2, [att, pb, o2], 1024 * nh, 1, 1024, [u(nbk), u(nh), u(nh)])
+  }
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  var worst = 0.0
+  for o2 in o2s {
+    let off = inkt_off(inkt_floats(o2, n), want)
+    if off > worst {
+      worst = off
+    }
+  }
+  (worst, nz)
+}
+
+test "MLX's two pass attention (ikatp1, ikatp2) gives the outputs of the kernels a head, over 701 keys in blocks of 64 and 128 and over a sliding window wrapped in a ring" {
+  for nbk in [64, 128] {
+    let (off, nz) = inkt_atp(0, nbk)
+    expect(nz > 300) == true
+    expect(off < 0.00002) == true
+    let (off2, nz2) = inkt_atp(1, nbk)
+    expect(nz2 > 300) == true
+    expect(off2 < 0.00002) == true
+  }
+}
+
 // (task #1020's stage 5 did not reach `metal serve`: the server handed the engine 64 positions a turn and the
 // engine's runner cut them at 64 again, so a served prompt was read at the old rate; both now follow the
 // engine's largest batch. With the old sizes this test's counts are 81 and 64.)
@@ -1564,8 +2074,9 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888
-  expect(INK_FUSE) == 999201931215
+  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888 + 281474976710656 + 9007199254740992 + 36028797018963968 + 144115188075855872
+  expect(INK_FUSE) == 189433658528202703
+  expect((INK_FUSE / 2251799813685248) % 2) == 0
   expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
   expect(INK_FUSE_EXACT) == 2769518479
@@ -1591,4 +2102,173 @@ test "the nax attention's switch runs on 16 bit caches only and falls back with 
   expect(ink_fa_nax(INK_FUSE, 3, 6001, 6001)) == true
   // (the default has the bit since 2026-11-27)
   expect((INK_FUSE / bit) % 2) == 1
+}
+
+// ikx13m and ikx2m (task #1050, XO_INK_FUSE bit 281474976710656), mlx's gather_qmv form for a position's picks,
+// against ikx13f and ikx2f: the same sums in another order. 2 positions, 3 experts, H = 544 (two blocks of 256
+// and a tail of 4 lanes), I = 48 (a tail of 6 lanes in the down rows), 2 picks a position.
+test "ikx13m and ikx2m give ikx13f's and ikx2f's outputs: 2 positions, tails in both products" {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikx13f", "ikx2f", "ikx13m", "ikx2m", "ikxsum", "ikpord"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+  }
+  let h = 544
+  let inner = 48
+  let ex = 3
+  let nbp = 2
+  let np = 2
+  let sbyte = [56, 64, 52, 5, 60, 48]
+  var xs: List[Float] = []
+  for i in 0..nbp * h {
+    xs.push(Float((i * 7) % 11 - 5) / 4.0)
+  }
+  var w13: List[Int] = []
+  var s13 = BytesBuilder.with_capacity(ex * 2 * inner * (h / 16) + 8)
+  for e in 0..ex {
+    for r in 0..2 * inner {
+      for bl in 0..h / 16 {
+        s13.write_le(sbyte[(e + r + bl) % 6], 1)
+        for half in 0..2 {
+          var w = 0
+          for n in 0..8 {
+            w = w + (inkt_code(e * 100003 + r * 997 + bl * 31 + half * 8 + n) << (4 * n))
+          }
+          w13.push(w)
+        }
+      }
+    }
+  }
+  var w2: List[Int] = []
+  var s2 = BytesBuilder.with_capacity(ex * h * (inner / 16) + 8)
+  for e in 0..ex {
+    for r in 0..h {
+      for bl in 0..inner / 16 {
+        s2.write_le(sbyte[(e * 2 + r + bl) % 6], 1)
+        for half in 0..2 {
+          var w = 0
+          for n in 0..8 {
+            w = w + (inkt_code(50000 + e * 100003 + r * 997 + bl * 31 + half * 8 + n) << (4 * n))
+          }
+          w2.push(w)
+        }
+      }
+    }
+  }
+  let g13: List[Float] = [2688.0 * 0.5, 2688.0 * 0.25, 2688.0 * 0.375]
+  let g2: List[Float] = [2688.0 * 0.5, 2688.0 * 0.25, 2688.0 * 0.125]
+  // (position 0 picks 2 and 0, position 1 picks 1 and 2; idx and wt a position 32 apart)
+  var idx = [2, 0]
+  var wt = [0.7, 1.3]
+  for _ in 2..32 {
+    idx.push(0)
+    wt.push(0.0)
+  }
+  idx.push(1)
+  idx.push(2)
+  wt.push(0.9)
+  wt.push(0.4)
+  let wb = mg.xg_alloc(w13.len() * 4)
+  mg.xg_write_at(wb, 0, kq_u32s(w13))
+  let sb = mg.xg_alloc(ex * 2 * inner * (h / 16) + 64)
+  mg.xg_write_at(sb, 0, s13.freeze())
+  let gb = mg.xg_alloc(64)
+  mg.xg_write_at(gb, 0, q35t_f32s(g13))
+  let xb = mg.xg_alloc(nbp * h * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let ib = mg.xg_alloc(512)
+  mg.xg_write_at(ib, 0, kq_u32s(idx))
+  let w2b = mg.xg_alloc(w2.len() * 4)
+  mg.xg_write_at(w2b, 0, kq_u32s(w2))
+  let s2b = mg.xg_alloc(ex * h * (inner / 16) + 64)
+  mg.xg_write_at(s2b, 0, s2.freeze())
+  let g2b = mg.xg_alloc(64)
+  mg.xg_write_at(g2b, 0, q35t_f32s(g2))
+  let wtb = mg.xg_alloc(512)
+  mg.xg_write_at(wtb, 0, q35t_f32s(wt))
+  let hf = mg.xg_alloc(nbp * np * inner * 4)
+  let hm = mg.xg_alloc(nbp * np * inner * 4)
+  let of = mg.xg_alloc(nbp * h * 4)
+  let om = mg.xg_alloc(nbp * h * 4)
+  let part = mg.xg_alloc(nbp * np * h * 4)
+  mg.xg_begin()
+  run(ks[0], [wb, sb, gb, xb, ib, hf], nbp * np * inner, [u(h), u(inner), u(0), u(np), u(h), u(0)])
+  run(ks[1], [w2b, s2b, g2b, hf, ib, wtb, of], nbp * h, [u(h), u(inner), u(np), fbits(8.0)])
+  let _a = kadd(ks[2], [wb, sb, gb, xb, ib, hm, ib], (inner / 4) * 64, nbp * np, 64, [u(h), u(inner), u(0), u(np), u(h), u(0), u(0)])
+  let _b = kadd(ks[3], [w2b, s2b, hm, ib, part, ib], (h / 8) * 64, nbp * np, 64, [u(h), u(inner), u(np), u(0)])
+  run_plain(ks[4], [part, g2b, ib, wtb, om], nbp * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
+  // (the pairs on the grid's x: the same bits)
+  let hm2 = mg.xg_alloc(nbp * np * inner * 4)
+  let om2 = mg.xg_alloc(nbp * h * 4)
+  let part2 = mg.xg_alloc(nbp * np * h * 4)
+  let _c = kadd(ks[2], [wb, sb, gb, xb, ib, hm2, ib], nbp * np * 64, inner / 4, 64, [u(h), u(inner), u(0), u(np), u(h), u(0), u(1)])
+  let _d = kadd(ks[3], [w2b, s2b, hm2, ib, part2, ib], nbp * np * 64, h / 8, 64, [u(h), u(inner), u(np), u(1)])
+  run_plain(ks[4], [part2, g2b, ib, wtb, om2], nbp * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
+  // (the pairs sorted by expert through ikpord: the same bits)
+  let hm3 = mg.xg_alloc(nbp * np * inner * 4)
+  let om3 = mg.xg_alloc(nbp * h * 4)
+  let part3 = mg.xg_alloc(nbp * np * h * 4)
+  let ordb = mg.xg_alloc(256)
+  run_plain(ks[5], [ib, ordb], nbp * np, [u(nbp * np), u(np)])
+  let _e = kadd(ks[2], [wb, sb, gb, xb, ib, hm3, ordb], nbp * np * 64, inner / 4, 64, [u(h), u(inner), u(0), u(np), u(h), u(0), u(2)])
+  let _f = kadd(ks[3], [w2b, s2b, hm3, ib, part3, ordb], nbp * np * 64, h / 8, 64, [u(h), u(inner), u(np), u(2)])
+  run_plain(ks[4], [part3, g2b, ib, wtb, om3], nbp * h, [u(h), u(np), fbits(8.0), u(0), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let hfw = inkt_floats(hf, nbp * np * inner)
+  var top = 0.0
+  for w in hfw {
+    let a = if w < 0.0 { 0.0 - w } else { w }
+    if a > top {
+      top = a
+    }
+  }
+  expect(top > 0.5) == true
+  expect(inkt_off(inkt_floats(hm, nbp * np * inner), hfw) < 0.0001) == true
+  let ofw = inkt_floats(of, nbp * h)
+  var topo = 0.0
+  for w in ofw {
+    let a = if w < 0.0 { 0.0 - w } else { w }
+    if a > topo {
+      topo = a
+    }
+  }
+  expect(topo > 0.5) == true
+  expect(inkt_off(inkt_floats(om, nbp * h), ofw) < 0.0001) == true
+  expect(inkt_off(inkt_floats(hm2, nbp * np * inner), inkt_floats(hm, nbp * np * inner)) == 0.0) == true
+  expect(inkt_off(inkt_floats(om2, nbp * h), inkt_floats(om, nbp * h)) == 0.0) == true
+  expect(inkt_off(inkt_floats(hm3, nbp * np * inner), inkt_floats(hm, nbp * np * inner)) == 0.0) == true
+  expect(inkt_off(inkt_floats(om3, nbp * h), inkt_floats(om, nbp * h)) == 0.0) == true
+}
+
+test "ikrouterp gives ikrouter's scores to float32 rounding, positions with a stride past the width" {
+  let src = ink_src()
+  let kr = mk_kernel(src, "ikrouter") ?? _e => return
+  let kp = mk_kernel(src, "ikrouterp") ?? _e => return
+  let h = 2304
+  let ne = 40
+  let nbp = 3
+  let xs = h + 64
+  var x: List[Float] = []
+  for i in 0..(nbp * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
+  }
+  var w: List[Float] = []
+  for i in 0..(ne * h) {
+    w.push(Float((i * 31) % 19 - 9) / 53.0)
+  }
+  let xb = mg.xg_alloc(x.len() * 4 + 64)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let wb = mg.xg_alloc(w.len() * 4 + 64)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let o1 = mg.xg_alloc(nbp * ne * 4 + 64)
+  let o2 = mg.xg_alloc(nbp * ne * 4 + 64)
+  run(kr, [wb, xb, o1], nbp * ne, [u(h), u(0), u(ne), u(xs)])
+  let _p = kadd(kp, [wb, xb, o2], 32, nbp * ne, 32, [u(h), u(0), u(ne), u(xs)])
+  expect(inkt_off(inkt_floats(o2, nbp * ne), inkt_floats(o1, nbp * ne)) < 0.00001) == true
 }

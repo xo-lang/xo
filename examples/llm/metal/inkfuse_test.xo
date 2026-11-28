@@ -3181,3 +3181,235 @@ test "ikattfnk with every fragment bfloat (IKFT and IKFQ) on bfloat16 caches is 
   let (d3, n3, _live3) = inkt_attfnk(pre, 0.0, 2, 2, 300, 40, 0, 1024, 300, 512)
   expect(d3 > n3 / 4) == true
 }
+
+// One position's full-attention step by the plain chain (ikattqg1, ikattqm1, ikattrl1, ikattsm3, ikattvm1, ikattvr2)
+// against the flash decode (ikattfb, ikattfd3, ikattfm; XO_INK_FUSE bit 9007199254740992): 6 heads on 2 key heads
+// (3 a key head), D 128, `keys` keys of a ring of `ring` rows, 4 relative terms over the nearest `extent` keys.
+// Another order of the sums, so bits are not judged. (the largest difference relative to the value's size, values
+// compared, how many are not zero)
+fn inkt_flash_pair(keys: Int, extent: Int, ring: Int, fsp: Int) -> (Float, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for kn in ["ikattqg1", "ikattqm1", "ikattrl1", "ikattsm3", "ikattvm1", "ikattvr2", "ikattfb", "ikattfd3", "ikattfm"] {
+    match mk_kernel("#define IKKV float\n" + src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (9.0, -1, 0)
+    }
+  }
+  let heads = 6
+  let per = 3
+  let kvh = 2
+  let d = 128
+  let drel = 4
+  let kvw = kvh * d
+  let pos = keys - 1
+  let kt = keys
+  let kt64 = ((kt + 63) / 64) * 64
+  let s2 = kt64 + 64
+  let vr = 512
+  let ranges = (kt64 + vr - 1) / vr
+  let nsplit = (kt + fsp - 1) / fsp
+  let qw = heads * d
+  var qs: List[Float] = []
+  for i in 0..qw {
+    qs.push(Float((i * 29 + 3) % 71) / 35.0 - 1.0)
+  }
+  var kcs: List[Float] = []
+  var vcs: List[Float] = []
+  for i in 0..(ring * kvw) {
+    kcs.push(Float((i * 31 + 5) % 89) / 61.0 - 0.7 + Float(i % 13) / 4099.0)
+    vcs.push(Float((i * 17 + 9) % 83) / 43.0 - 0.95 + Float(i % 11) / 2063.0)
+  }
+  var rcs: List[Float] = []
+  for i in 0..(heads * drel) {
+    rcs.push(Float((i * 7 + 1) % 13) / 9.0 - 0.6)
+  }
+  var rels: List[Float] = []
+  for i in 0..(drel * extent) {
+    rels.push(Float((i * 11 + 2) % 17) / 21.0 - 0.4)
+  }
+  var proj: List[Float] = []
+  for i in 0..qw {
+    proj.push(Float((i * 13 + 4) % 19) / 6.0 - 1.5)
+  }
+  for i in 0..heads {
+    proj.push(Float((i * 5) % 9 - 4) / 3.0)
+  }
+  let qb = mg.xg_alloc(qs.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(qs))
+  let kb = mg.xg_alloc(kcs.len() * 4)
+  mg.xg_write_at(kb, 0, q35t_f32s(kcs))
+  let vb = mg.xg_alloc(vcs.len() * 4)
+  mg.xg_write_at(vb, 0, q35t_f32s(vcs))
+  let rb = mg.xg_alloc(rcs.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(rcs))
+  let relb = mg.xg_alloc(rels.len() * 2)
+  mg.xg_write_at(relb, 0, q35t_bf16s(rels))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let qm = mg.xg_alloc(kvh * 8 * d * 4)
+  let att1 = mg.xg_alloc(kvh * 8 * s2 * 4)
+  let att2 = mg.xg_alloc(heads * s2 * 4)
+  let vp1 = mg.xg_alloc(ranges * kvh * 8 * d * 4)
+  let vp2 = mg.xg_alloc(heads * nsplit * (d + 2) * 4)
+  let o1 = mg.xg_alloc(qw * 4)
+  let o2 = mg.xg_alloc(qw * 4)
+  for b in [qm, att1, att2, vp1, vp2, o1, o2] {
+    mg.xg_zero(b)
+  }
+  mg.xg_begin()
+  run_plain(ks[0], [qb, qm], kvh * 8 * d, [u(d), u(per)])
+  let _q = kadd(ks[1], [qm, kb, att1], (kt64 / 64) * 128, kvh, 128, [u(d), u(kvw), u(s2), u(0), u(ring), u(0), u(kt), u(kvh)])
+  run_plain(ks[2], [att1, rb, relb], heads * extent, [u(s2), u(pos), u(0), u(0), u(per), u(d), u(drel), u(extent)])
+  run(ks[3], [att1, pb], heads, [u(s2), u(qw), u(pos), u(0), u(0), u(per), u(0), u(kt64), u(d), u(drel), u(extent)])
+  let _v = kadd(ks[4], [att1, vb, vp1], (d / 64) * 128, ranges * kvh, 128, [u(d), u(kvw), u(s2), u(0), u(ring), u(vr), u(kt), u(kt64), u(kvh)])
+  run_plain(ks[5], [vp1, pb, o1], qw, [u(d), u(per), u(kvh), u(ranges), u(0)])
+  run_plain(ks[6], [att2, rb, relb], heads * extent, [u(s2), u(pos), u(drel), u(extent)])
+  let _f = kadd(ks[7], [qb, kb, vb, att2, vp2], 256, ((nsplit + 7) / 8) * kvh, 256, [u(d), u(kvw), u(kt), u(nsplit), u(ring), u(s2), u(extent), u(fsp), u(kvh)])
+  let _m = kadd(ks[8], [vp2, pb, o2], 256, heads, 256, [u(d), u(nsplit), u(qw), u(0)])
+  if mg.xg_commit() < 0 {
+    return (9.0, -2, 0)
+  }
+  let a = inkt_floats(o1, qw)
+  let b = inkt_floats(o2, qw)
+  var worst = 0.0
+  var live = 0
+  for (i, v) in a.indexed() {
+    let size = if v < 0.0 { 0.0 - v } else { v }
+    let off = if b[i] > v { b[i] - v } else { v - b[i] }
+    if off / (size + 0.05) > worst {
+      worst = off / (size + 0.05)
+    }
+    if v != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [qb, kb, vb, rb, relb, pb, qm, att1, att2, vp1, vp2, o1, o2] {
+    mg.xg_free(buf)
+  }
+  (worst, qw, live)
+}
+
+test "the flash decode (ikattfb, ikattfd3, ikattfm) is the plain chain to rounding: 701 keys (3 splits, the last a part), 4,097 keys (17 splits, one key in the last) with a ring, with 300 and 1,024 relative terms" {
+  let (w1, n1, l1) = inkt_flash_pair(701, 300, 768, 256)
+  expect(n1) == 6 * 128
+  expect(l1 > n1 / 2) == true
+  expect(w1 < 0.0001) == true
+  let (w2, _n2, l2) = inkt_flash_pair(4097, 1024, 4160, 256)
+  expect(l2 > 6 * 128 / 2) == true
+  expect(w2 < 0.0001) == true
+  let (w3, _n3, _l3) = inkt_flash_pair(100, 100, 128, 256)
+  expect(w3 < 0.0001) == true
+  let (w4, _n4, l4) = inkt_flash_pair(4097, 1024, 4160, 64)
+  expect(l4 > 6 * 128 / 2) == true
+  expect(w4 < 0.0001) == true
+}
+
+// oMLX's loop controller kernels (task #1051, XO_INK_FUSE bit 144115188075855872: ikldt, ikldown, iklgates, iklout)
+// against the chain they replace (ikctlh2g, ikctlogw, ikrmsg): g gates from gate c0 of nb positions of width h,
+// rank 64, the tables' values exact in bf16 (multiples of 1/64 and 1/512 of small integers), the same inputs
+// through both. (largest difference as a share of the largest value, values, the largest value)
+fn inkt_loopbf_pair(h: Int, nb: Int, weights: Bool, c0: Int, g: Int, nq: Int) -> (Float, Int, Float) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for name in ["ikctlh2g", "ikctlogw", "ikrmsg", "ikldt", "ikldown", "iklgates", "iklout"] {
+    match mk_kernel(src, name) {
+      Ok(k) => ks.push(k)
+      Err(_e) => return (1.0, -1, 0.0)
+    }
+  }
+  let rank = 64
+  let xoff = 4
+  let xs = nq * h + 8
+  let ms = 4 * h
+  let ooff = 5
+  let os = 3 * h
+  var x: List[Float] = []
+  for i in 0..(xoff + nb * xs) {
+    x.push(Float((i * 29) % 17 - 8) / 7.0 + Float(i % 5) / 13.0)
+  }
+  var msg: List[Float] = []
+  for i in 0..(nb * ms) {
+    msg.push(Float((i * 13) % 23 - 11) / 3.0)
+  }
+  let ng = c0 + g
+  var down: List[Float] = []
+  for i in 0..(2 * ng * h * rank) {
+    down.push(Float((i * 31) % 41 - 20) / 64.0)
+  }
+  var gf: List[Float] = []
+  for i in 0..(ng * rank * 2 * h) {
+    gf.push(Float((i * 7) % 37 - 18) / 512.0)
+  }
+  let codes = [0x3f80, 0x4000, 0x3f00, 0xbf80, 0x3fc0]
+  var wbufs: List[Int] = []
+  for y in 0..3 {
+    var wb = BytesBuilder.with_capacity(h * 2)
+    for i in 0..h {
+      wb.write_le(codes[(i + y) % 5], 2)
+    }
+    let wbuf = mg.xg_alloc(h * 2)
+    mg.xg_write_at(wbuf, 0, wb.freeze())
+    wbufs.push(wbuf)
+  }
+  let xb = mg.xg_alloc(x.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let mb = mg.xg_alloc(msg.len() * 4)
+  mg.xg_write_at(mb, 0, q35t_f32s(msg))
+  let db = mg.xg_alloc(down.len() * 4)
+  mg.xg_write_at(db, 0, q35t_f32s(down))
+  let gb = mg.xg_alloc(gf.len() * 4)
+  mg.xg_write_at(gb, 0, q35t_f32s(gf))
+  let dt = mg.xg_alloc(down.len() * 2 + 64)
+  let gt = mg.xg_alloc(gf.len() * 2 + 64)
+  let hid1 = mg.xg_alloc(nb * g * rank * 4)
+  let ct1 = mg.xg_alloc(nb * g * h * 4)
+  let hid2 = mg.xg_alloc(nb * g * rank * 4)
+  let gates = mg.xg_alloc(nb * g * 2 * h * 4)
+  let n = ooff + nb * os
+  let out1 = mg.xg_alloc(n * 4)
+  let out2 = mg.xg_alloc(n * 4)
+  mg.xg_zero(out1)
+  mg.xg_zero(out2)
+  let flags = if weights { 7 } else { 0 }
+  mg.xg_begin()
+  run_plain(ks[3], [db, dt], down.len(), [u(down.len()), u(h), u(rank), u(0)])
+  run_plain(ks[3], [gb, gt], gf.len(), [u(gf.len()), u(h), u(rank), u(1)])
+  let _a = kadd(ks[0], [xb, mb, db, hid1], 256, nb * g * rank, 256, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), fbits(0.000001), u(xs), u(ms), u(g), u(nq)])
+  run_plain(ks[1], [xb, mb, hid1, gb, ct1], nb * g * h * 32, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), u(0), u(xs), u(ms), u(h), u(g), u(nq), u(32)])
+  let _b = kadd(ks[2], [ct1, wbufs[0], wbufs[1], wbufs[2], out1], 256, nb * g, 256, [u(h), fbits(0.000001), u(ooff), u(os), u(flags), u(g)])
+  let _c = kadd(ks[4], [xb, mb, dt, hid2], rank * 128, nb * g, 128, [u(h), u(rank), u(c0), u(xoff), u(c0 * h), fbits(0.000001), u(xs), u(ms), u(g), u(nq)])
+  let _d = kadd(ks[5], [hid2, gt, gates], (h / 16) * 128, nb * g, 128, [u(h), u(rank), u(c0), u(g)])
+  let tgr = ((h / 4 + 31) / 32) * 32
+  let _e = kadd(ks[6], [xb, mb, gates, wbufs[0], wbufs[1], wbufs[2], out2], tgr, nb * g, tgr, [u(h), fbits(0.000001), u(ooff), u(os), u(flags), u(g), u(xoff), u(c0 * h), u(xs), u(ms), u(nq)])
+  if mg.xg_commit() < 0 {
+    return (1.0, -2, 0.0)
+  }
+  let a = inkt_floats(out1, n)
+  let b = inkt_floats(out2, n)
+  var top = 0.0
+  for v in a {
+    let m = if v < 0.0 { 0.0 - v } else { v }
+    if m > top {
+      top = m
+    }
+  }
+  let off = inkt_off(b, a)
+  for buf in [xb, mb, db, gb, dt, gt, hid1, ct1, hid2, gates, out1, out2] + wbufs {
+    mg.xg_free(buf)
+  }
+  (off, n, top)
+}
+
+test "oMLX's loop kernels (ikldown, iklgates, iklout) are the chain to bf16 rounding: three gates at width 2304 (a generated token's shape), one gate with weights at width 256, 2 positions at 640" {
+  let (o1, n1, t1) = inkt_loopbf_pair(2304, 1, true, 0, 3, 3)
+  expect(n1) == 5 + 3 * 2304
+  expect(t1 > 0.01) == true
+  expect(o1 < 0.03) == true
+  let (o2, _n2, t2) = inkt_loopbf_pair(256, 1, true, 1, 1, 1)
+  expect(t2 > 0.01) == true
+  expect(o2 < 0.03) == true
+  let (o3, _n3, t3) = inkt_loopbf_pair(640, 2, false, 1, 3, 1)
+  expect(t3 > 0.01) == true
+  expect(o3 < 0.03) == true
+}
