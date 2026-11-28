@@ -1297,7 +1297,8 @@ fn inkt_xinv2(slotk: Str, qk: Str, cands: List[Int], many: Bool, dist: Int) -> L
   let nax = slotk == "ikxslotsn"
   let bs = "#define IKH16 bfloat\n" + ink_src()
   var ks: List[Int] = []
-  for name in ["ikusers", slotk, "ikxgathh", if qk == "ikxqfa" { "ikxqfn" } else { qk }, if nax { "ikxactn" } else { "ikxacth" }, "ikxsums", if qk == "ikxqfa" { "ikxqfa" } else { "ikxqfn" }] {
+  let fa = qk == "ikxqfa" || qk == "ikxqfg"
+  for name in ["ikusers", slotk, "ikxgathh", if fa { "ikxqfn" } else { qk }, if nax { "ikxactn" } else { "ikxacth" }, "ikxsums", if fa { qk } else { "ikxqfn" }, "ikcopyh"] {
     match mk_kernel(bs, name) {
       Ok(k) => ks.push(k)
       Err(e) => {
@@ -1396,8 +1397,16 @@ fn inkt_xinv2(slotk: Str, qk: Str, cands: List[Int], many: Bool, dist: Int) -> L
   let _us = kadd(ks[0], [ib, users], 32, ex, 32, [u(nb), u(np)])
   if nax {
     let _sl = kadd(ks[1], [users, xsl, xsb, xse, xof], 32, ex, 32, [u(ex), u(slots)])
-    run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
-    if qk == "ikxqfa" {
+    if qk == "ikxqfg" {
+      // (the activation read through the slots from the half copy of the input: no ikxgathh)
+      let xhb = mg.xg_alloc(nb * h * 2 + 64)
+      run_plain(ks[7], [xb, xhb], nb * h, [u(0), u(0), u(h), u(h), u(h)])
+      let _gg = kadd(ks[6], [xhb, wb, sb, xof, xhh, gb, xsb], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex), u(1)])
+    } else {
+      run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
+    }
+    if qk == "ikxqfg" {
+    } else if qk == "ikxqfa" {
       // (the activation as the epilogue of the w13 product)
       let _ga = kadd(ks[6], [xgh, wb, sb, xof, xhh, gb], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex), u(1)])
     } else {
@@ -3084,6 +3093,27 @@ test "ikxqfn and ikxactn are compiled with the define of ikxgathh in half16" {
 }
 
 // (task #1051) ikxqfa, ikxqfn with ikxactn as its epilogue, gives the bits of ikxqfn + ikxactn.
+test "ikxqfg (the activation read through the slots) gives the bits of ikxqfa: 2,048 positions, experts holding 1, 32, 33, 64, 65 and many rows" {
+  var c: List[Int] = []
+  for i in 0..2048 {
+    c.push(i % 12)
+  }
+  let want = inkt_xinv2("ikxslotsn", "ikxqfa", c, false, 1)
+  let got = inkt_xinv2("ikxslotsn", "ikxqfg", c, false, 1)
+  expect(got.len()) == want.len()
+  var bad = -1
+  var nbad = 0
+  for i in 0..want.len() {
+    if got[i] != want[i] {
+      nbad += 1
+      if bad < 0 {
+        bad = i
+      }
+    }
+  }
+  expect([bad, nbad]) == [-1, 0]
+}
+
 test "ikxqfa gives the bits of ikxqfn and ikxactn: 2,048 positions, experts holding 1, 32, 33, 64, 65 and many rows" {
   var c: List[Int] = []
   for i in 0..2048 {
