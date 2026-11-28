@@ -601,6 +601,7 @@ kernel void ikqkv(device const float *proj [[buffer(0)]], device const float *kc
                   device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
                   device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
                   device float *rc [[buffer(6)]], device float *kc [[buffer(7)]], device float *vc [[buffer(8)]],
+                  device bfloat *qh [[buffer(9)]], device bfloat *sk [[buffer(10)]],
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
   uint pos = p[5] + bi, kvw = p[12];
@@ -612,7 +613,12 @@ kernel void ikqkv(device const float *proj [[buffer(0)]], device const float *kc
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) { float v = pr[at + i] * ikbf(qs[at + i]); ss += v * v; }
     float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
-    for (uint i = t.x; i < D; i += 32) qc[bi * NH * D + at + i] = pr[at + i] * ikbf(qs[at + i]) * k;
+    for (uint i = t.x; i < D; i += 32) {
+      float qv = pr[at + i] * ikbf(qs[at + i]) * k;
+      qc[bi * NH * D + at + i] = qv;
+      if (p[13] != 0u) qh[bi * NH * D + at + i] = bfloat(qv);
+    }
+    if (p[13] != 0u && t.x == 0u) sk[bi * NH + y] = bfloat(pr[p[14] + y]);
   } else if (y < 2 * NH) {
     uint at = (y - NH) * DR;
     float ss = 0;
@@ -4087,6 +4093,36 @@ kernel void ikctln(device const float *x [[buffer(0)]], device const float *msg 
     o[H + i] = mr[i] * rm;
   }
 }
+// ikctln writing the normalised rows as IKH16 (what ikcopyh made of them; task #1051)
+kernel void ikctlnh(device const float *x [[buffer(0)]], device const float *msg [[buffer(1)]],
+                   device IKH16 *xn [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float px[IKG];
+  threadgroup float pm[IKG];
+  uint H = p[0], bi = t.y;
+  const device float *xr = x + p[1] + bi * p[4];
+  const device float *mr = msg + p[2] + bi * p[5];
+  float sx = 0, sm = 0;
+  for (uint i = tid; i < H; i += IKW) {
+    float a = xr[i], b = mr[i];
+    sx += a * a;
+    sm += b * b;
+  }
+  sx = simd_sum(sx);
+  sm = simd_sum(sm);
+  if (li == 0) { px[sg] = sx; pm[sg] = sm; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float tx = 0, tm = 0;
+  for (uint g = 0; g < IKG; g++) { tx += px[g]; tm += pm[g]; }
+  float rx = rsqrt(tx / float(H) + as_type<float>(p[3]));
+  float rm = rsqrt(tm / float(H) + as_type<float>(p[3]));
+  device IKH16 *o = xn + ulong(bi) * 2 * H;
+  for (uint i = tid; i < H; i += IKW) {
+    o[i] = IKH16(xr[i] * rx);
+    o[H + i] = IKH16(mr[i] * rm);
+  }
+}
 // c [n, rows] (from element p[3]) = a [n, K] (from p[4]) times w [K, rows] (from p[5]): tiles of 32 positions by
 // 64 rows, 128 threads. p: n, rows, K, c's, a's and w's offsets.
 kernel void ikmmn(device float *a [[buffer(0)]], device float *w [[buffer(1)]],
@@ -4150,7 +4186,7 @@ kernel void ikctlo(device const float *x [[buffer(0)]], device const float *msg 
 kernel void ikrmsmixq(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
                       device const float *q [[buffer(2)]], device const ushort *w [[buffer(3)]],
                       device const ushort *w1 [[buffer(4)]], device const ushort *w2 [[buffer(5)]],
-                      device float *out [[buffer(6)]], constant uint *p [[buffer(30)]],
+                      device float *out [[buffer(6)]], device IKH16 *oh [[buffer(7)]], constant uint *p [[buffer(30)]],
                       uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
                       uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
   threadgroup float pn[IKG];
@@ -4217,7 +4253,12 @@ kernel void ikrmsmixq(device const float *x [[buffer(0)]], device float *st [[bu
   float r = rsqrt(tot / float(H) + as_type<float>(p[5]));
   const device ushort *wy = y == 0u ? w : (y == 1u ? w1 : w2);
   bool weighted = ((p[6] >> y) & 1u) != 0u;
-  for (uint d = tid; d < H; d += IKW) o[d] = o[d] * r * (weighted ? ikbf(wy[d]) : 1.0f);
+  for (uint d = tid; d < H; d += IKW) {
+    float v = o[d] * r * (weighted ? ikbf(wy[d]) : 1.0f);
+    o[d] = v;
+    // (p[13]: query 0's result also as IKH16 at bi * H + d, what ikcopyh made of it; task #1051)
+    if (p[13] != 0u && y == 0u) oh[bi * H + d] = IKH16(v);
+  }
 }
 
 // ikrmsmixq with four threads a lane (task #1035, XO_INK_FUSE bit 65536): a threadgroup of 1,024 threads a
@@ -5061,6 +5102,7 @@ kernel void ikqkvk(device const float *proj [[buffer(0)]], device const float *k
                   device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
                   device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
                   device float *rc [[buffer(6)]], device IKKV *kc [[buffer(7)]], device IKKV *vc [[buffer(8)]],
+                  device bfloat *qh [[buffer(9)]], device bfloat *sk [[buffer(10)]],
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
   uint pos = p[5] + bi, kvw = p[12];
@@ -5072,7 +5114,12 @@ kernel void ikqkvk(device const float *proj [[buffer(0)]], device const float *k
     float ss = 0;
     for (uint i = t.x; i < D; i += 32) { float v = pr[at + i] * ikbf(qs[at + i]); ss += v * v; }
     float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
-    for (uint i = t.x; i < D; i += 32) qc[bi * NH * D + at + i] = pr[at + i] * ikbf(qs[at + i]) * k;
+    for (uint i = t.x; i < D; i += 32) {
+      float qv = pr[at + i] * ikbf(qs[at + i]) * k;
+      qc[bi * NH * D + at + i] = qv;
+      if (p[13] != 0u) qh[bi * NH * D + at + i] = bfloat(qv);
+    }
+    if (p[13] != 0u && t.x == 0u) sk[bi * NH + y] = bfloat(pr[p[14] + y]);
   } else if (y < 2 * NH) {
     uint at = (y - NH) * DR;
     float ss = 0;
