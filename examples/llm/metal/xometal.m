@@ -648,6 +648,15 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
   } else if (conc_on > 0 && !free_next) [batch_enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
   free_next = 0;
   hint_n = 0;
+  // XO_METAL_SKIP=name,name (task #1051): a measurement of a kernel's wall ceiling, not for output: the runs of these kernels are
+  // not dispatched, so the results are wrong and the time is the batch's without them.
+  static NSSet<NSString *> *skip_set; static int skip_init;
+  if (!skip_init) {
+    skip_init = 1;
+    const char *e = getenv("XO_METAL_SKIP");
+    if (e && e[0]) skip_set = [NSSet setWithArray:[@(e) componentsSeparatedByString:@","]];
+  }
+  if (skip_set && [skip_set containsObject:(knames[@(kernel)] ?: @"")]) { batch_runs++; return 0; }
   [batch_enc dispatchThreads:MTLSizeMake((NSUInteger)gx, (NSUInteger)gy, 1) threadsPerThreadgroup:MTLSizeMake(w, h, 1)];
   batch_runs++;
   // the first part goes after 4 runs, so the GPU starts at once
@@ -659,6 +668,32 @@ int64_t xg_add(int64_t kernel, const int64_t *bufs, int64_t buf_count,
     batch_enc = new_enc(batch_cb);
   }
   return 0;
+}
+
+// XO_METAL_CBLOG=1 (task #1051): after each batch's wait, one stderr line: the parts (command buffers), the
+// GPU busy time (the union of the parts' start to end), the gaps between parts, the gap before the batch's
+// first part since the last batch's end, the batch's span, and (xg_commit) the encode and wait microseconds.
+static CFTimeInterval cblog_last_end;
+static int64_t cblog_wait_prev;
+static void cblog(NSArray<id<MTLCommandBuffer>> *parts, const char *kind, int64_t enc_us, int64_t wait_us) {
+  static int on = -1;
+  if (on < 0) { const char *e = getenv("XO_METAL_CBLOG"); on = e && e[0] == '1'; }
+  if (!on || parts.count == 0) return;
+  CFTimeInterval prev = 0, busy = 0, gaps = 0;
+  int first = 1;
+  for (id<MTLCommandBuffer> c in parts) {
+    CFTimeInterval a = c.GPUStartTime, b = c.GPUEndTime;
+    if (first) { prev = a; first = 0; }
+    if (a > prev) gaps += a - prev;
+    CFTimeInterval s0 = a > prev ? a : prev;
+    if (b > s0) busy += b - s0;
+    if (b > prev) prev = b;
+  }
+  CFTimeInterval lead = cblog_last_end > 0 ? parts[0].GPUStartTime - cblog_last_end : 0;
+  fprintf(stderr, "CBLOG %s parts=%lu busy_us=%lld gaps_us=%lld lead_gap_us=%lld span_us=%lld enc_us=%lld wait_us=%lld\n",
+          kind, (unsigned long)parts.count, (long long)(busy * 1e6), (long long)(gaps * 1e6), (long long)(lead * 1e6),
+          (long long)((prev - parts[0].GPUStartTime) * 1e6), (long long)enc_us, (long long)wait_us);
+  cblog_last_end = prev;
 }
 
 // Batches committed and not yet waited for, oldest first: each is its
@@ -697,6 +732,7 @@ int64_t xg_wait(void) {
     }
     if (e) { fail(e.localizedDescription); return -1; }
     last_gpu_us = (int64_t)((last.GPUEndTime - parts[0].GPUStartTime) * 1e6);
+    cblog(parts, "async", 0, 0);
     return last_gpu_us;
   }
 }
@@ -741,6 +777,12 @@ int64_t xg_commit(void) {
     }
     CFTimeInterval g0 = batch_sent.count > 0 ? batch_sent[0].GPUStartTime : batch_cb.GPUStartTime;
     last_gpu_us = (int64_t)((batch_cb.GPUEndTime - g0) * 1e6);
+    {
+      NSMutableArray<id<MTLCommandBuffer>> *all = [NSMutableArray arrayWithArray:batch_sent ? batch_sent : @[]];
+      [all addObject:batch_cb];
+      cblog(all, "sync", last_encode_us, wait_us_all - cblog_wait_prev);
+      cblog_wait_prev = wait_us_all;
+    }
     if (prof_on && prof_n > 0) {
       for (NSUInteger at = 0; at < prof_n; at += PROF_PER) {
         NSUInteger cnt = prof_n - at < PROF_PER ? prof_n - at : PROF_PER;
