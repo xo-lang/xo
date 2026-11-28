@@ -399,7 +399,7 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   key/value head with a thread a key (slower: 41.7 to 32.3 tokens a second after 5,113 tokens; a thread
   walking keys one after another is the limit, not the bytes read), and the relative term inside the new
   softmax.
-- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 449446117327 by default since 2026-11-27 (2769518479 with the exact opt-in), 0 the
+- Fewer dispatches a generated token (task #1030, `XO_INK_FUSE`, bits, 999201931215 by default since 2026-11-27 (2769518479 with the exact opt-in), 0 the
   kernels one by one, also for the chat server's engine): a token's nine kernels
   that read almost nothing cost about 7 us a dispatch each, 7 ms of a 25 ms token. Bit 1 runs a layer step's
   three message gates side by side (`ikctlh2g`, `ikctlog`, `ikrmsg`: three rows of each kernel's grid, 9
@@ -476,14 +476,14 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   float32 chain's bits. The kernels are mlx-lm's text with Xo's inputs substituted: alone on the model's shape
   (`metal fabench`) a dispatch of 1,024 rows over 16,384 keys takes 10.9 ms on half caches where mlx-lm's own
   text takes 10.6 ms and a first port in other words took 19.4 ms (bench/results/ink-fuse-2026-11-27.md).
-  Bit 549755813888 (task #1045; off, a switch; with bit 34359738368 and 16 bit caches): the same one pass
+  Bit 549755813888 (task #1045; on by default since 2026-11-27; with bit 34359738368 and 16 bit caches): the same one pass
   attention in the form of mlx's steel attention "nax" kernels (`ikattfnk`; MIT, Copyright Apple Inc.):
   `matmul2d` 16 x 32 x 16 a SIMD group with its operands and results in cooperative tensors and the
   reduced-precision flag. It is mlx's form for its plain scaled dot product attention, not the kernel mlx-lm
   runs for this model. Alone a dispatch takes 4.8 ms where `ikattfak` takes 11.0; the 65,788 token read went
   from 28,562 to 23,036 ms in a first look. With float32 caches (`XO_INK_KVH=0`, the exact opt-in) the
-  switch does nothing: the form is slower there, so `ikattfa` runs. `XO_INK_FNFT=1` (off, with the bit and
-  bfloat caches): the keys' and values' fragments go into `matmul2d` as bfloat, as stored, where the
+  switch does nothing: the form is slower there, so `ikattfa` runs. `XO_INK_FNFT=1` (the default since 2026-11-27, with the bit and
+  bfloat caches; `XO_INK_FNFT=0` the half fragments): the keys' and values' fragments go into `matmul2d` as bfloat, as stored, where the
   default converts each to half (the 65,788 token read 19,630 ms where the bit alone gives 23,047; other
   last bits, since a bfloat outside half's exponent range does not convert exactly); `XO_INK_FNFT=2` the
   queries' fragments too, mlx's own form with a bfloat16 model (no faster: 19,622 ms).

@@ -1564,8 +1564,9 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64
-  expect(INK_FUSE) == 449446117327
+  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888
+  expect(INK_FUSE) == 999201931215
+  expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
   expect(INK_FUSE_EXACT) == 2769518479
   expect(ink_kvh_fuse(INK_FUSE_EXACT)) == INK_FUSE_EXACT
@@ -1581,13 +1582,13 @@ test "the caches' default storage is bfloat16, mlx-lm's (INK_KVH_DEF 3)" {
 // wraps and is no multiple of 32.
 test "the nax attention's switch runs on 16 bit caches only and falls back with float32 caches or a ring that is no multiple of 32" {
   let bit = 549755813888
-  expect(ink_fa_nax(INK_FUSE + bit, 3, 3072, 70000)) == true
-  expect(ink_fa_nax(INK_FUSE + bit, 1, 3072, 70000)) == true
-  expect(ink_fa_nax(INK_FUSE + bit, 0, 3072, 70000)) == false
-  expect(ink_fa_nax(INK_FUSE, 3, 3072, 70000)) == false
-  expect(ink_fa_nax(INK_FUSE + bit, 3, 3050, 70000)) == false
+  expect(ink_fa_nax(INK_FUSE, 3, 3072, 70000)) == true
+  expect(ink_fa_nax(INK_FUSE, 1, 3072, 70000)) == true
+  expect(ink_fa_nax(INK_FUSE, 0, 3072, 70000)) == false
+  expect(ink_fa_nax(INK_FUSE - bit, 3, 3072, 70000)) == false
+  expect(ink_fa_nax(INK_FUSE, 3, 3050, 70000)) == false
   // (a cache that never wraps: its "ring" is max_pos, whatever its size)
-  expect(ink_fa_nax(INK_FUSE + bit, 3, 6001, 6001)) == true
-  // (the default does not have the bit)
-  expect((INK_FUSE / bit) % 2) == 0
+  expect(ink_fa_nax(INK_FUSE, 3, 6001, 6001)) == true
+  // (the default has the bit since 2026-11-27)
+  expect((INK_FUSE / bit) % 2) == 1
 }

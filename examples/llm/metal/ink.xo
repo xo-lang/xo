@@ -187,7 +187,7 @@ struct Ink {
   k_mixq: Int
   k_ctlh2: Int
   k_ctlo: Int
-  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 449446117327 by default; 2769518479 with the exact opt-in):
+  // chains of row kernels as one dispatch each (task #1030), by the bits of fuse (XO_INK_FUSE, 999201931215 by default; 2769518479 with the exact opt-in):
   // 1 a layer step's three message gates side by side (ikctlh2g, ikctlog, ikrmsg: 9 dispatches as 3), for the
   // batches the row kernels take; 2 the stream's norm into the mix over depth that reads it (ikrmsmixq)
   // 4 one position's queries copied by key head inside ikqkv (ikqkvg, for ikattqg1); 16 and 32 the gate's sums
@@ -852,7 +852,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
     k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
-    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, fnft: 0, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, fnft: INK_FNFT_DEF, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
@@ -928,7 +928,11 @@ const INK_FUSE_EXACT: Int = 2769518479
 // kernels, as mlx-lm computes them: 137438953472 (the relative terms' table as one matmul2d product, ikattrbm)
 // and 274877906944 (the router's logits as one, ikmmx and iksig), and the older 64 (the gate's gain and
 // forget sums as one, ikmmn and ikctlom); another order of the sums, so not in INK_FUSE_EXACT either.
-const INK_FUSE: Int = 449446117327
+const INK_FUSE: Int = 999201931215
+
+// XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
+// store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
+const INK_FNFT_DEF: Int = 1
 
 // Whether the gate's values run a SIMD group a value (ikctlogw, XO_INK_FUSE bit 16384, task #1035): the rank a
 // multiple of 32 up to 128.
@@ -2057,7 +2061,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // XO_INK_SNAP's restore until 2026-11-27, so a restored state was dropped or read in the wrong type; snap_load
   // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)
   let kv_def = if (Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF) == 2 && (Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF) == 2 { INK_KVH_DEF } else { 0 }
-  m.fnft = Int.parse(os.env.get("XO_INK_FNFT") ?? "") ?? 0
+  m.fnft = Int.parse(os.env.get("XO_INK_FNFT") ?? "") ?? INK_FNFT_DEF
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
@@ -2137,7 +2141,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
   // 0 the kernels a head at every length; task #1012)
   m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 449446117327 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 999201931215 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
   // one by one): 1 a layer step's three
   // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
   // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
