@@ -23,3 +23,5 @@ Defaults (task #1050, 2026-11-28): `XO_INK_FUSE` has bits 2^48, 2^53, 2^55 and 2
 another order of the router's sums) stays a switch; the precision default is the owner's (xw #501). The
 stacked answer set missed 4 of 360 against the old default's 6 (Fisher p 0.83); the logs are
 `~/xo-lead/agents/l1128-ms6-cmd.log` and the counts script `p1128-fisher.py` under `~/xo-lead/notes/xo-lang-1/`.
+
+Prefill attention (task #1050, 2026-11-28, xw #510): `XO_INK_NAX` defaults to 2, oMLX's banded NAX kernel (`iknax` in kernels/ink.metal: WN=2, BQ=32, 4,096 key passes, fp32 state between, gate fused) on every layer; 1 is sliding layers only, 0 the earlier `ikattfn*` kernels. KL vs f32 over 20,000 tokens 0.003198 (earlier default 0.003233). `iknaxprep` makes the bfloat queries and sinks; xo-ai's `qh`/`sk` writes in ikqkv/ikqkvk replace it in a follow-up.

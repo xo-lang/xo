@@ -3076,6 +3076,10 @@ test "ikattfnk (the nax form on 16 bit caches) is ikattfn on the float32 caches 
   let (d4, n4, live4) = inkt_attfnk(pre, 0.0, 4, 2, 300, 40, 1, 64, 1024, 256)
   expect(d4) == 0
   expect(live4 > n4 * 9 / 10) == true
+  // a relative extent of 16 (a full layer's): the key blocks far from the diagonal take the scale only (task #1050)
+  let (d5, n5, live5) = inkt_attfnk(pre, 0.0, 2, 2, 600, 80, 0, 1024, 16, 1024)
+  expect(d5) == 0
+  expect(live5 > n5 * 9 / 10) == true
 }
 
 // The half kernels' decode of the experts' weights (xw #506: mlx's bit moves, ikxn_fp4 and ikxn_e4m3) against

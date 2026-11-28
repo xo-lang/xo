@@ -241,6 +241,21 @@ struct Ink {
   // flag; 64 query rows a threadgroup, blocks of 32 keys; task #1045); a measurement switch, off
   k_attfn: Int
   k_attfnk: Int
+  k_attfns: Int
+  // XO_INK_NAX (task #1050): oMLX's banded NAX attention (iknax: WN=2, BQ=32, 4,096 key passes, fp32 state between),
+  // 2 (the default) on every layer, 1 on the sliding layers, 0 off; nxq and nxs the bfloat queries and sinks iknaxprep makes
+  k_nx: Int
+  k_nxf: Int
+  k_nxm: Int
+  k_nxl: Int
+  k_nxe: Int
+  k_nxp: Int
+  nxq: Int
+  nxs: Int
+  nxp: Int
+  nxst: Int
+  nx: Bool
+  nxf: Bool
   // (XO_INK_KVH's forms of ikqkvg, ikattqm1d and ikattvm1d: bits 4 and 131072 on half caches)
   k_qkvgk: Int
   k_attqm1dk: Int
@@ -638,6 +653,8 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_attvm1d = mk_kernel(bs, "ikattvm1dk")?
   m.k_attfak = mk_kernel(bs, "ikattfak")?
   m.k_attfnk = mk_kernel(ft + bs, "ikattfnk")?
+  // (the sliding layers' build without the plain key block test: every key of a window is in the relative extent, task #1050)
+  m.k_attfns = mk_kernel(ft + bs + "#define IKNOPLAIN\n", "ikattfnk")?
   m.k_snkw = mk_kernel(bs, "iksnkw")?
   m.k_snkn = mk_kernel(bs, "iksnkn")?
   Ok(())
@@ -1068,7 +1085,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, thr: ink_alloc(16)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_nxp: mk_kernel("#define IKNW2 1\n" + src, "iknaxprep")?, k_nx: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknax")?, k_nxf: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST true\n#define IKNLAST false\n" + src, "iknax")?, k_nxm: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST false\n" + src, "iknax")?, k_nxl: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST true\n" + src, "iknax")?, k_nxe: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknaxedge")?, nxq: ink_alloc(bx * (qw))?, nxs: ink_alloc(bx * (heads))?, nxp: ink_alloc(256)?, nxst: ink_alloc(heads * bx * 520)?, nx: false, nxf: false,
+    k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -1784,7 +1802,50 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         if fnq {
           let _fn = kadd(m.k_attfnq, [m.qc, vs.kq, vs.vq, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
         } else {
-          let _fn = kadd(m.k_attfnk, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+          var kfn = m.k_attfnk
+          if ly.sliding && m.k_attfns != 0 { kfn = m.k_attfns }
+          if (ly.sliding || m.nxf) && m.nx && m.k_nx != 0 {
+            // (oMLX's banded driver: the keys from the 32 aligned slot at or before the window's first, the head of
+            // the span masked as left padding, in passes of about 4,096 keys, split too where the ring wraps)
+            let sw = if slide != 0 { m.window } else { 0 }
+            let s0 = if sw > 0 && pos + 1 > sw { pos - sw + 1 } else { 0 }
+            let r0 = s0 % ring
+            let r0a = r0 - r0 % 32
+            let pad = r0 - r0a
+            let klp = pos + nb - s0 + pad
+            let nk = (klp + 31) / 32
+            let wb = (ring - r0a) / 32
+            let wrap = r0a + klp > ring && wb < nk
+            var npass = (nk * 32 + 2048) / 4096
+            if npass < 1 { npass = 1 }
+            var edges: List[Int] = []
+            var wdone = !wrap
+            for i in 0..(npass + 1) {
+              let e = (i * nk) / npass
+              if !wdone && e >= wb {
+                if e > wb { edges.push(wb) }
+                wdone = true
+              }
+              edges.push(e)
+            }
+            let pp = [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr), u(0), u(nk), u(r0a + ring), u(klp), u(pad)]
+            let _np = kadd(m.k_nxp, [m.qc, m.proj, m.nxq, m.nxs, m.nxp], ((nb * m.heads * 32 + 127) / 128) * 128, 1, 128, pp)
+            let ne = edges.len() - 1
+            for i in 0..ne {
+              let kb0 = edges[i]
+              let kb1 = edges[i + 1]
+              let base = if wrap && kb0 >= wb { r0a - ring } else { r0a }
+              let pq = [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr), u(kb0), u(kb1), u(base + ring), u(klp), u(pad)]
+              var kx = m.k_nx
+              if ne > 1 {
+                let _ne = kadd(m.k_nxe, [m.nxq, vs.kc, vs.vc, m.bt, m.nxs, m.ho, m.nxp], 1, 1, 1, pq)
+                kx = if i == 0 { m.k_nxf } else if i == ne - 1 { m.k_nxl } else { m.k_nxm }
+              }
+              let _nn = kadd(kx, [m.nxq, vs.kc, vs.vc, m.bt, m.nxs, m.ho, m.nxp, m.nxst, m.proj], ((nb + 31) / 32) * 128, m.heads, 128, pq)
+            }
+          } else {
+            let _fn = kadd(kfn, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+          }
         }
       } else {
         let _fa = kadd(if m.kvh > 0 { m.k_attfak } else { m.k_attfa }, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + m.fa_bq - 1) / m.fa_bq) * m.fa_bq * 4, m.heads, m.fa_bq * 4, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
@@ -2816,6 +2877,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     m.atpb_g = if bg >= 1 && bg <= 128 { bg } else { 64 }
   }
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
+  // XO_INK_NAX (task #1050, owner 2026-11-28, xw #510): oMLX's banded NAX attention on every layer by default;
+  // 1: the sliding layers only, 0: the earlier kernels
+  let nax_env = os.env.get("XO_INK_NAX") ?? "2"
+  m.nx = nax_env == "1" || nax_env == "2"
+  m.nxf = nax_env == "2"
   let kv8_env = Int.parse(os.env.get("XO_INK_KV8") ?? "") ?? 0
   if kv8_env > 0 {
     m.kv8_on()?
