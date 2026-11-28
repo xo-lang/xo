@@ -107,6 +107,15 @@ fn inkt_mm(name: Str, rows: Int, width: Int, nb: Int) -> (Float, Int) {
   run_plain(kc, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
   if name == "ikqmm8" {
     let _q = kadd(km, [xg, wb, sb, bb, cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(width), u(row0), u(rows)])
+  } else if name == "ikqmm8h" {
+    // (task #1051: the rows decoded inside the product, ikcopyh's inputs: no unpacked copy)
+    let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
+    run_plain(kch, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
+    let _q = kadd(km, [xg, wb, sb, bb, cg], (r64 / 64) * 128, (n32 + 127) / 128, 128, [u(n32), u(r64), u(width), u(row0), u(rows)])
+  } else if name == "ikqds" {
+    let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
+    run_plain(kch, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
+    let _q = kadd(km, [xg, wb, sb, bb, cg], (r64 / 64) * 128, (n32 + 63) / 64, 128, [u(n32), u(r64), u(width), u(row0), u(rows)])
   } else if name == "ikmmxh" {
     // (XO_INK_XH's dense form: the inputs and the unpacked rows as half, in the same buffers)
     let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
@@ -148,6 +157,18 @@ test "a batch's dense products by matmul2d (ikdeq8, ikmmx exact, ikmmr relaxed) 
   expect(nh) == 11400
   expect(offh < 0.002) == true
   expect(offh > 0.000001) == true
+  // (ikqmm8h decodes the rows inside the product: the same bits as ikdeq8h + ikmmxh, the same distance from the sums)
+  let (offq, nq) = inkt_mm("ikqmm8h", 200, 2304, 57)
+  expect(nq) == 11400
+  expect(offq) == offh
+  let (offq2, _nq2) = inkt_mm("ikqmm8h", 70, 128, 20)
+  let (offh2, _nh2) = inkt_mm("ikmmxh", 70, 128, 20)
+  expect(offq2) == offh2
+  // (ikqds, mlx's staged tile: the same bits as ikmmxh)
+  let (offs, _ns) = inkt_mm("ikqds", 200, 2304, 57)
+  expect(offs) == offh
+  let (offs2, _ns2) = inkt_mm("ikqds", 70, 128, 20)
+  expect(offs2) == offh2
   // (the tiles unpacked inside the product, at both shapes)
   let (off4, _n4) = inkt_mm("ikqmm8", 70, 128, 20)
   expect(off4 < 0.00001) == true
@@ -1276,7 +1297,7 @@ fn inkt_xinv2(slotk: Str, qk: Str, cands: List[Int], many: Bool, dist: Int) -> L
   let nax = slotk == "ikxslotsn"
   let bs = "#define IKH16 bfloat\n" + ink_src()
   var ks: List[Int] = []
-  for name in ["ikusers", slotk, "ikxgathh", qk, if nax { "ikxactn" } else { "ikxacth" }, "ikxsums"] {
+  for name in ["ikusers", slotk, "ikxgathh", if qk == "ikxqfa" { "ikxqfn" } else { qk }, if nax { "ikxactn" } else { "ikxacth" }, "ikxsums", if qk == "ikxqfa" { "ikxqfa" } else { "ikxqfn" }] {
     match mk_kernel(bs, name) {
       Ok(k) => ks.push(k)
       Err(e) => {
@@ -1376,8 +1397,13 @@ fn inkt_xinv2(slotk: Str, qk: Str, cands: List[Int], many: Bool, dist: Int) -> L
   if nax {
     let _sl = kadd(ks[1], [users, xsl, xsb, xse, xof], 32, ex, 32, [u(ex), u(slots)])
     run_plain(ks[2], [xb, xsb, xgh], slots * h, [u(h), u(0), u(h)])
-    let _g = kadd(ks[3], [xgh, wb, sb, xof, xc], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex)])
-    run_plain(ks[4], [xc, gb, xse, xhh], slots * inner, [u(inner), u(1)])
+    if qk == "ikxqfa" {
+      // (the activation as the epilogue of the w13 product)
+      let _ga = kadd(ks[6], [xgh, wb, sb, xof, xhh, gb], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex), u(1)])
+    } else {
+      let _g = kadd(ks[3], [xgh, wb, sb, xof, xc], (2 * inner / 64) * 128, slots / 64 + ex, 128, [u(h), u(2 * inner), u(slots), u(ex)])
+      run_plain(ks[4], [xc, gb, xse, xhh], slots * inner, [u(inner), u(1)])
+    }
     let _d = kadd(ks[3], [xhh, w2b, s2b, xof, xpart], (h / 64) * 128, slots / 64 + ex, 128, [u(inner), u(h), u(slots), u(ex)])
   } else {
     run_plain(ks[1], [users, xsl, xsb, xte], ex, [u(ex), u(slots)])
@@ -2994,7 +3020,7 @@ test "ikxqfn gives the experts' sums of ikxqfh: an expert holding 65 rows and on
 
 // (task #1051) XO_INK_FUSE's bits have one name each in ink.xo (INK_FB_k): no two share a bit, and the source tests a bit by its name.
 test "XO_INK_FUSE's bit names are distinct powers of two and the source writes no number after fuse &" {
-  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_16, INK_FB_17, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60]
+  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_16, INK_FB_17, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60, INK_FB_61, INK_FB_62]
   for (i, a) in bits.indexed() {
     expect(a > 0 && a & (a - 1) == 0) == true
     for (j, b) in bits.indexed() {
@@ -3052,7 +3078,29 @@ test "ikxqfn gives the experts' sums of ikxqfh: 2,048 positions, experts holding
 // compiled with the float32 build's source (half) in the Ink literal they read bfloat activations as half, KL 0.86 at 20,256
 // tokens (the unit tests compile every kernel with the one define and cannot see it).
 test "ikxqfn and ikxactn are compiled with the define of ikxgathh in half16" {
-  for name in ["ikxqfn", "ikxactn", "ikxqfh", "ikxacth"] {
+  for name in ["ikxqfn", "ikxactn", "ikxqfa", "ikxqfh", "ikxacth"] {
     expect(INK_XO.contains("m.k_" + name[2..name.len()] + " = mk_kernel(bs, \"" + name + "\")")) == true
   }
+}
+
+// (task #1051) ikxqfa, ikxqfn with ikxactn as its epilogue, gives the bits of ikxqfn + ikxactn.
+test "ikxqfa gives the bits of ikxqfn and ikxactn: 2,048 positions, experts holding 1, 32, 33, 64, 65 and many rows" {
+  var c: List[Int] = []
+  for i in 0..2048 {
+    c.push(i % 12)
+  }
+  let want = inkt_xinv2("ikxslotsn", "ikxqfn", c, false, 1)
+  let got = inkt_xinv2("ikxslotsn", "ikxqfa", c, false, 1)
+  expect(got.len()) == want.len()
+  var bad = -1
+  var nbad = 0
+  for i in 0..want.len() {
+    if got[i] != want[i] {
+      nbad += 1
+      if bad < 0 {
+        bad = i
+      }
+    }
+  }
+  expect([bad, nbad]) == [-1, 0]
 }

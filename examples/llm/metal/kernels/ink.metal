@@ -4581,6 +4581,67 @@ kernel void ikdeq8h(device const uint *w [[buffer(0)]], device const ushort *s [
   o[2] = IKH16(float((v >> 16) & 255u) * sc + bs); o[3] = IKH16(float(v >> 24) * sc + bs);
 }
 
+// (task #1051) ikdeq8h + ikmmxh in one kernel (what mlx's qmm_t_nax does for a dense matrix): the 64 x 64 tile of the 8 bit rows
+// decoded into threadgroup memory as IKH16(code * scale + bias), as ikdeq8h writes it, then matmul2d on the batch's inputs
+// (half or bfloat as ikcopyh writes them). p: positions (a multiple of 32), rows (a multiple of 64), k, first row, rows.
+kernel void ikqmm8h(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(1)]],
+                    device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                    device float *c [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  // 128 positions a group (four products of 32 on one decoded tile of rows: the tile was decoded once a 32 positions before)
+  threadgroup IKH16 wt[64 * 64];
+  uint k = p[2], row0 = tg.x * 64, pos0 = tg.y * 128;
+  tensor<device IKH16, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(k, p[0]));
+  tensor<threadgroup IKH16, dextents<int32_t, 2>, tensor_inline> B(wt, dextents<int32_t, 2>(64, 64));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c, dextents<int32_t, 2>(p[1], p[0]));
+  constexpr auto desc = matmul2d_descriptor(32, 64, 64, false, true, false, matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto a0 = A.slice(0, pos0);
+  auto ct0 = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(a0)>, metal::remove_addrspace_t<decltype(B)>, float>();
+  auto ct1 = ct0; auto ct2 = ct0; auto ct3 = ct0;
+  #pragma clang loop unroll(full)
+  for (uint16_t i = 0; i < ct0.get_capacity(); ++i) {
+    if (ct0.is_valid_element(i)) { ct0[i] = 0; ct1[i] = 0; ct2[i] = 0; ct3[i] = 0; }
+  }
+  for (uint kk = 0; kk < k; kk += 64) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // (a thread decodes 8 consecutive words of one row of the tile: one scale and bias, two 16 byte loads)
+    {
+      uint r = lid / 2, wc0 = (lid % 2) * 8;
+      threadgroup IKH16 *o = wt + r * 64 + wc0 * 4;
+      if (row0 + r < p[4]) {
+        ulong row = ulong(p[3]) + row0 + r;
+        ulong grp = row * (k / 64) + kk / 64;
+        float sc = ikbf(s[grp]), bs = ikbf(b[grp]);
+        device const uint4 *wv = (device const uint4 *)(w + row * (k / 4) + kk / 4 + wc0);
+        #pragma clang loop unroll(full)
+        for (uint h = 0; h < 2; h++) {
+          uint4 v4 = wv[h];
+          #pragma clang loop unroll(full)
+          for (uint j = 0; j < 4; j++) {
+            uint v = v4[j];
+            threadgroup IKH16 *oo = o + (h * 4 + j) * 4;
+            oo[0] = IKH16(float(v & 255u) * sc + bs); oo[1] = IKH16(float((v >> 8) & 255u) * sc + bs);
+            oo[2] = IKH16(float((v >> 16) & 255u) * sc + bs); oo[3] = IKH16(float(v >> 24) * sc + bs);
+          }
+        }
+      } else {
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < 32; j++) { o[j] = 0; }
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (pos0 < p[0]) { auto mA0 = A.slice(kk, pos0); op.run(mA0, B, ct0); }
+    if (pos0 + 32 < p[0]) { auto mA1 = A.slice(kk, pos0 + 32); op.run(mA1, B, ct1); }
+    if (pos0 + 64 < p[0]) { auto mA2 = A.slice(kk, pos0 + 64); op.run(mA2, B, ct2); }
+    if (pos0 + 96 < p[0]) { auto mA3 = A.slice(kk, pos0 + 96); op.run(mA3, B, ct3); }
+          }
+  if (pos0 < p[0]) { ct0.store(C.slice(row0, pos0)); }
+  if (pos0 + 32 < p[0]) { ct1.store(C.slice(row0, pos0 + 32)); }
+  if (pos0 + 64 < p[0]) { ct2.store(C.slice(row0, pos0 + 64)); }
+  if (pos0 + 96 < p[0]) { ct3.store(C.slice(row0, pos0 + 96)); }
+}
+
 kernel void ikmmxh(device IKH16 *a [[buffer(0)]], device IKH16 *w [[buffer(1)]],
                  device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
                  uint3 tg [[threadgroup_position_in_grid]]) {
@@ -6012,6 +6073,316 @@ kernel void ikxqfn(device const IKH16 *x [[buffer(0)]], device const uint *w [[b
         if (r < sgp_sm) {
           #pragma clang loop unroll(full)
           for (short j = 0; j < 4; j++) { yo[ulong(r) * N + nn * 16 + fn + j] = D[mm][nn][i * 4 + j]; }
+        }
+      }
+    }
+  }
+}
+
+// (task #1051) The dense 8 bit affine product as ikxqfn computes it (mlx's qmm_t_nax tile: 64 positions by 64 rows by 64 k, four
+// simdgroups of 32 by 32): the same loop with one group, the decode of 8 bit codes (code * scale + bias, the group of 64 is one BK step).
+// ikqmm8h's parameters: p: positions (a multiple of 32), rows (a multiple of 64, the stride of c), k, first row, rows.
+// Threadgroups: r64 / 64 by positions / 64, 128 threads. c: positions by r64, float32.
+kernel void ikqdn(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                  device float *y [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tid [[threadgroup_position_in_grid]],
+                  uint simd_group_id [[simdgroup_index_in_threadgroup]],
+                  uint simd_lane_id [[thread_index_in_simdgroup]]) {
+  constexpr int BN = 64, BK = 64, WN = 2;
+  constexpr int BK_padded = BK + 8;
+  constexpr short SM = 32, SN = 32, SK = 32;
+  threadgroup IKH16 Ws[BN * BK_padded];
+  const int K = int(p[2]), N = int(p[1]), M = int(p[0]);
+  const int K_it = K / BK;
+  const int y_row = int(tid.y) * 64;
+  const short tgp_bm = short(min(64, M - y_row));
+  const int y_col = tid.x * BN;
+  const short tm = SM * short(simd_group_id / WN);
+  const short tn = SN * short(simd_group_id % WN);
+  const short sgp_sm = short(clamp(int(tgp_bm) - tm, 0, int(SM)));
+  const bool rows_in_bounds = y_row + tm + SM <= M;
+  const bool sg_active = sgp_sm > 0;
+  const short qid = simd_lane_id >> 2;
+  const short fm = ((qid & 4) | ((simd_lane_id >> 1) & 3));
+  const short fn = ((qid & 2) | (simd_lane_id & 1)) * 4;
+  vec<float, 8> D[2][2];
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    #pragma clang loop unroll(full)
+    for (short j = 0; j < 2; j++) { D[i][j] = vec<float, 8>(0); }
+  }
+  const device IKH16 *xn = x + ulong(y_row + tm) * K;
+  const uint thread_idx = simd_group_id * 32 + simd_lane_id;
+  for (int k = 0; k < K_it; k++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    {
+      // (a thread decodes 8 consecutive words of one row of the tile: one scale and bias, two 16 byte loads)
+      uint r = thread_idx / 2, wc0 = (thread_idx % 2) * 8;
+      threadgroup IKH16 *o = Ws + r * BK_padded + wc0 * 4;
+      if (uint(y_col) + r < p[4]) {
+        ulong row = ulong(p[3]) + y_col + r;
+        ulong grp = row * (K / 64) + k;
+        float sc = ikbf(s[grp]), bs = ikbf(b[grp]);
+        device const uint4 *wv = (device const uint4 *)(w + row * (K / 4) + k * 16 + wc0);
+        #pragma clang loop unroll(full)
+        for (uint h = 0; h < 2; h++) {
+          uint4 v4 = wv[h];
+          #pragma clang loop unroll(full)
+          for (uint j = 0; j < 4; j++) {
+            uint v = v4[j];
+            threadgroup IKH16 *oo = o + (h * 4 + j) * 4;
+            oo[0] = IKH16(float(v & 255u) * sc + bs); oo[1] = IKH16(float((v >> 8) & 255u) * sc + bs);
+            oo[2] = IKH16(float((v >> 16) & 255u) * sc + bs); oo[3] = IKH16(float(v >> 24) * sc + bs);
+          }
+        }
+      } else {
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < 32; j++) { o[j] = 0; }
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(disable)
+    for (int kk1 = 0; kk1 < BK; kk1 += SK) {
+      if (sg_active) {
+        // (NAXTile<T, 2, 2> Atile; NAXTile<Wtype, 2, 2> Btile)
+        vec<IKH16, 8> A[2][2];
+        vec<IKH16, 8> B[2][2];
+        volatile int compiler_barrier;
+        #pragma clang loop unroll(full)
+        for (short i = 0; i < 2; i++) {
+          #pragma clang loop unroll(full)
+          for (short j = 0; j < 2; j++) {
+            A[i][j] = rows_in_bounds ? ikxn_load<const device IKH16 *, IKH16>(xn + i * 16 * K + kk1 + j * 16, K, fm, fn, short(16)) : ikxn_load<const device IKH16 *, IKH16>(xn + i * 16 * K + kk1 + j * 16, K, fm, fn, short(sgp_sm - i * 16));
+            B[i][j] = ikxn_load<const threadgroup IKH16 *, IKH16>(Ws + (tn + i * 16) * BK_padded + kk1 + j * 16, BK_padded, fm, fn, short(16));
+          }
+        }
+        // (tile_matmad_nax, TN even, transpose_b: C(mm, 0), C(mm, 1) += A(mm, kk) by B(0, kk), B(1, kk))
+        #pragma clang loop unroll(full)
+        for (short mm = 0; mm < 2; ++mm) {
+          #pragma clang loop unroll(full)
+          for (short kk = 0; kk < 2; ++kk) {
+            ikxn_mma(D[mm][0], D[mm][1], A[mm][kk], B[0][kk], B[1][kk]);
+          }
+        }
+        (void)compiler_barrier;
+      }
+    }
+    xn += BK;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  // (Dtile.store_slice: the rows of this SIMD group that are the expert's)
+  device float *yo = y + ulong(y_row + tm) * N + y_col + tn;
+  #pragma clang loop unroll(full)
+  for (short mm = 0; mm < 2; mm++) {
+    #pragma clang loop unroll(full)
+    for (short nn = 0; nn < 2; nn++) {
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        const short r = mm * 16 + fm + i * 8;
+        if (r < sgp_sm) {
+          #pragma clang loop unroll(full)
+          for (short j = 0; j < 4; j++) { yo[ulong(r) * N + nn * 16 + fn + j] = D[mm][nn][i * 4 + j]; }
+        }
+      }
+    }
+  }
+}
+
+
+// (task #1051) The dense 8 bit affine product as mlx's qmm_t_nax_staged_impl does it (WN == 1): four simdgroups of 16 positions by all 64 rows
+// of the tile, two threadgroup buffers of weights with one barrier a k step, the next step's words fetched into registers before the products
+// and the next activation fragments loaded before them. ikqmm8h's parameters; threadgroups: r64 / 64 by positions / 64, 128 threads.
+kernel void ikqds(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                  device float *y [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tid [[threadgroup_position_in_grid]],
+                  uint simd_group_id [[simdgroup_index_in_threadgroup]],
+                  uint simd_lane_id [[thread_index_in_simdgroup]]) {
+  constexpr int BN = 64, BK = 64;
+  constexpr int BK_padded = BK + 8;
+  constexpr int tile_size = BN * BK_padded;
+  threadgroup IKH16 Ws[2 * tile_size];
+  const int K = int(p[2]), N = int(p[1]), M = int(p[0]);
+  const int K_it = K / BK;
+  const int y_row = int(tid.y) * 64;
+  const int y_col = int(tid.x) * BN;
+  const int tile_rows = min(64, M - y_row);
+  const int sm = 16 * int(simd_group_id);
+  const bool active = sm < tile_rows;
+  const short qid = simd_lane_id >> 2;
+  const short fm = ((qid & 4) | ((simd_lane_id >> 1) & 3));
+  const short fn = ((qid & 2) | (simd_lane_id & 1)) * 4;
+  const uint thread_idx = simd_group_id * 32 + simd_lane_id;
+  const uint lr = thread_idx / 2, lc0 = (thread_idx % 2) * 8;
+  const bool lvalid = uint(y_col) + lr < p[4];
+  const ulong lrow = ulong(p[3]) + y_col + lr;
+  device const uint4 *lw = (device const uint4 *)(w + lrow * (K / 4) + lc0);
+  uint4 raw0 = uint4(0), raw1 = uint4(0);
+  float sc = 0.0f, bs = 0.0f;
+  // (fetch of step kq)
+  #define IKQDS_FETCH(kq) { if (lvalid) { raw0 = lw[(kq) * 4]; raw1 = lw[(kq) * 4 + 1]; ulong g = lrow * (K / 64) + (kq); sc = ikbf(s[g]); bs = ikbf(b[g]); } }
+  #define IKQDS_STORE(dst) { threadgroup IKH16 *o = (dst) + lr * BK_padded + lc0 * 4; \
+    _Pragma("clang loop unroll(full)") for (uint h = 0; h < 2; h++) { uint4 v4 = h == 0 ? raw0 : raw1; \
+      _Pragma("clang loop unroll(full)") for (uint j = 0; j < 4; j++) { uint v = v4[j]; threadgroup IKH16 *oo = o + (h * 4 + j) * 4; \
+        oo[0] = IKH16(float(v & 255u) * sc + bs); oo[1] = IKH16(float((v >> 8) & 255u) * sc + bs); \
+        oo[2] = IKH16(float((v >> 16) & 255u) * sc + bs); oo[3] = IKH16(float(v >> 24) * sc + bs); } } }
+  vec<float, 8> D[4];
+  #pragma clang loop unroll(full)
+  for (short j = 0; j < 4; j++) { D[j] = vec<float, 8>(0); }
+  const device IKH16 *xn = x + ulong(y_row + sm) * K;
+  vec<IKH16, 8> Ac[4];
+  vec<IKH16, 8> An[4];
+  IKQDS_FETCH(0)
+  IKQDS_STORE(Ws)
+  if (active) {
+    #pragma clang loop unroll(full)
+    for (short t = 0; t < 4; t++) { Ac[t] = ikxn_load<const device IKH16 *, IKH16>(xn + t * 16, K, fm, fn, short(16)); }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (int k = 0; k < K_it; k++) {
+    const bool more = k + 1 < K_it;
+    if (more) { IKQDS_FETCH(k + 1) }
+    if (active) {
+      const int kn = (more ? k + 1 : k) * BK;
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) { An[t] = ikxn_load<const device IKH16 *, IKH16>(xn + kn + t * 16, K, fm, fn, short(16)); }
+      const threadgroup IKH16 *ws = Ws + (k & 1) * tile_size;
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j += 2) {
+          vec<IKH16, 8> B0 = ikxn_load<const threadgroup IKH16 *, IKH16>(ws + (j * 16) * BK_padded + t * 16, BK_padded, fm, fn, short(16));
+          vec<IKH16, 8> B1 = ikxn_load<const threadgroup IKH16 *, IKH16>(ws + ((j + 1) * 16) * BK_padded + t * 16, BK_padded, fm, fn, short(16));
+          ikxn_mma(D[j], D[j + 1], Ac[t], B0, B1);
+        }
+      }
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) { Ac[t] = An[t]; }
+    }
+    if (more) { IKQDS_STORE(Ws + ((k + 1) & 1) * tile_size) }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (!active) { return; }
+  device float *yo = y + ulong(y_row + sm) * N + y_col;
+  #pragma clang loop unroll(full)
+  for (short nn = 0; nn < 4; nn++) {
+    #pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      const short r = fm + i * 8;
+      #pragma clang loop unroll(full)
+      for (short j = 0; j < 4; j++) { yo[ulong(r) * N + nn * 16 + fn + j] = D[nn][i * 4 + j]; }
+    }
+  }
+}
+
+// (task #1051) ikxqfn with ikxactn as its epilogue: the w13 product writes the activation (bfloat), not the float32 c.
+kernel void ikxqfa(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
+                   device const uchar *s [[buffer(2)]], device const uint *offsets [[buffer(3)]],
+                   device IKH16 *y [[buffer(4)]], device const float *gs [[buffer(5)]], constant uint *p [[buffer(30)]],
+                   uint3 tid [[threadgroup_position_in_grid]],
+                   uint simd_group_id [[simdgroup_index_in_threadgroup]],
+                   uint simd_lane_id [[thread_index_in_simdgroup]]) {
+  constexpr int BN = 64, BK = 64, WN = 2;
+  constexpr int BK_padded = BK + 8;
+  constexpr short SM = 32, SN = 32, SK = 32;
+  threadgroup IKH16 Ws[BN * BK_padded];
+  const int K = int(p[0]), N = int(p[1]), M = int(p[2]);
+  const int K_it = K / BK;
+  int y_row;
+  int group;
+  short tgp_bm;
+  if (!ikxn_schedule(offsets, int(p[3]), int(tid.y), simd_lane_id, y_row, group, tgp_bm)) {
+    return;
+  }
+  const int y_col = tid.x * BN;
+  const short tm = SM * short(simd_group_id / WN);
+  const short tn = SN * short(simd_group_id % WN);
+  const short sgp_sm = short(clamp(int(tgp_bm) - tm, 0, int(SM)));
+  const bool rows_in_bounds = y_row + tm + SM <= M;
+  const bool sg_active = sgp_sm > 0;
+  // (BaseNAXFrag::get_coord)
+  const short qid = simd_lane_id >> 2;
+  const short fm = ((qid & 4) | ((simd_lane_id >> 1) & 3));
+  const short fn = ((qid & 2) | (simd_lane_id & 1)) * 4;
+  // (NAXTile<float, 2, 2> Dtile)
+  vec<float, 8> D[2][2];
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    #pragma clang loop unroll(full)
+    for (short j = 0; j < 2; j++) { D[i][j] = vec<float, 8>(0); }
+  }
+  const device IKH16 *xn = x + ulong(y_row + tm) * K;
+  const uint thread_idx = simd_group_id * 32 + simd_lane_id;
+  for (int k = 0; k < K_it; k++) {
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // (the loader: 32 codes a thread, half a row of the 64 x 64 tile)
+    for (uint q = 0; q < 4; q++) {
+      uint wi = thread_idx * 4 + q, r = wi / 8, wc = wi % 8;
+      ulong row = ulong(group) * N + y_col + r;
+      // (dequantize_scale and dequantize<T, 4>)
+      const device uchar *wb = (const device uchar *)w + (row * (K / 8) + k * 8 + wc) * 4;
+      uchar sv = s[row * (K / 16) + k * 4 + wc / 2];
+      float es = float(ikxn_e4m3(sv));
+      threadgroup IKH16 *o = Ws + r * BK_padded + wc * 8;
+      #pragma clang loop unroll(full)
+      for (uint n = 0; n < 4; n++) {
+        uchar lo = wb[n], hi = wb[n] >> 4;
+        o[2 * n] = static_cast<IKH16>(es * float(ikxn_fp4(lo)));
+        o[2 * n + 1] = static_cast<IKH16>(es * float(ikxn_fp4(hi)));
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma clang loop unroll(disable)
+    for (int kk1 = 0; kk1 < BK; kk1 += SK) {
+      if (sg_active) {
+        // (NAXTile<T, 2, 2> Atile; NAXTile<Wtype, 2, 2> Btile)
+        vec<IKH16, 8> A[2][2];
+        vec<IKH16, 8> B[2][2];
+        volatile int compiler_barrier;
+        #pragma clang loop unroll(full)
+        for (short i = 0; i < 2; i++) {
+          #pragma clang loop unroll(full)
+          for (short j = 0; j < 2; j++) {
+            A[i][j] = rows_in_bounds ? ikxn_load<const device IKH16 *, IKH16>(xn + i * 16 * K + kk1 + j * 16, K, fm, fn, short(16)) : ikxn_load<const device IKH16 *, IKH16>(xn + i * 16 * K + kk1 + j * 16, K, fm, fn, short(sgp_sm - i * 16));
+            B[i][j] = ikxn_load<const threadgroup IKH16 *, IKH16>(Ws + (tn + i * 16) * BK_padded + kk1 + j * 16, BK_padded, fm, fn, short(16));
+          }
+        }
+        // (tile_matmad_nax, TN even, transpose_b: C(mm, 0), C(mm, 1) += A(mm, kk) by B(0, kk), B(1, kk))
+        #pragma clang loop unroll(full)
+        for (short mm = 0; mm < 2; ++mm) {
+          #pragma clang loop unroll(full)
+          for (short kk = 0; kk < 2; ++kk) {
+            ikxn_mma(D[mm][0], D[mm][1], A[mm][kk], B[0][kk], B[1][kk]);
+          }
+        }
+        (void)compiler_barrier;
+      }
+    }
+    xn += BK;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  // (the epilogue is ikxactn's: gate and up are adjacent columns, a thread holds 4 columns of a row, so the pair is in this thread;
+  // y rows are N / 2 wide, the expert of the tile is group: the same floats as ikxactn read back from the float32 c, no c)
+  threadgroup volatile float ikxa_s[256];
+  const uint ti = simd_group_id * 32 + simd_lane_id;
+  const float kx = p[4] != 0u ? gs[group] / 2688.0f : 1.0f;
+  device IKH16 *yo = y + ulong(y_row + tm) * (N / 2) + (y_col + tn) / 2;
+  #pragma clang loop unroll(full)
+  for (short mm = 0; mm < 2; mm++) {
+    #pragma clang loop unroll(full)
+    for (short nn = 0; nn < 2; nn++) {
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        const short r = mm * 16 + fm + i * 8;
+        if (r < sgp_sm) {
+          #pragma clang loop unroll(full)
+          for (short j = 0; j < 4; j += 2) {
+            // (the raw sums pass through threadgroup memory: the compiler then sees ikxactn's opaque inputs and takes its instructions)
+            ikxa_s[2 * ti] = D[mm][nn][i * 4 + j];
+            ikxa_s[2 * ti + 1] = D[mm][nn][i * 4 + j + 1];
+            yo[ulong(r) * (N / 2) + (nn * 16 + fn + j) / 2] = IKH16(iksitu(ikxa_s[2 * ti] * kx, ikxa_s[2 * ti + 1] * kx));
+          }
         }
       }
     }

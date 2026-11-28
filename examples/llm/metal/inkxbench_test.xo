@@ -161,7 +161,8 @@ test "xbench w2: ikxqf64h + ikxqfh" {
 // The same product as mlx's gather_qmm_rhs_nax port (ikxqfn, kernels/ikxn_probe.metal): an expert's rows padded to 64,
 // the offsets as mlx's sorted rows make them (exact counts, no padding), one kernel for the tiles of 64 and the partial last one. Median microseconds.
 fn xb_nax(k: Int, r: Int, skew: Int, kname: Str) -> (Int, Int) {
-  let src = ink_src() + "\n" + metal_src(K_XN, "ikxn_probe.metal", [])
+  let fa = kname == "ikxqfa"
+  let src = (if fa { "#define IKH16 bfloat\n" } else { "" }) + ink_src() + "\n" + metal_src(K_XN, "ikxn_probe.metal", [])
   let experts = 128
   let cnt = xb_counts(2048, experts, 8, skew)
   var ob = BytesBuilder.with_capacity(experts * 4 + 8)
@@ -203,7 +204,9 @@ fn xb_nax(k: Int, r: Int, skew: Int, kname: Str) -> (Int, Int) {
   mg.xg_write_at(off, 0, ob.freeze())
   let c1 = mg.xg_alloc(cap * r * 4)
   mg.xg_zero(c1)
-  let gp = [u(k), u(r), u(cap), u(experts)]
+  let gs = mg.xg_alloc(experts * 4 + 4)
+  mg.xg_zero(gs)
+  let gp = if fa { [u(k), u(r), u(cap), u(experts), u(0)] } else { [u(k), u(r), u(cap), u(experts)] }
   mg.xg_begin()
   run_plain(ks[1], [af, ab], cap * k, [u(0), u(0), u(k), u(k), u(k)])
   if mg.xg_commit() < 0 {
@@ -212,7 +215,7 @@ fn xb_nax(k: Int, r: Int, skew: Int, kname: Str) -> (Int, Int) {
   var ts: List[Int] = []
   for round in 0..51 {
     mg.xg_begin()
-    let _y = kadd(ks[0], [ab, wbs[round % 24], sbs[round % 24], off, c1], (r / 64) * 128, cap / 64 + experts, 128, gp)
+    let _y = kadd(ks[0], [ab, wbs[round % 24], sbs[round % 24], off, c1, gs], (r / 64) * 128, cap / 64 + experts, 128, gp)
     let t1 = mg.xg_commit()
     if round >= 4 {
       ts.push(t1)
@@ -225,7 +228,7 @@ fn xb_nax(k: Int, r: Int, skew: Int, kname: Str) -> (Int, Int) {
   for buf in sbs {
     mg.xg_free(buf)
   }
-  for buf in [af, ab, off, c1] {
+  for buf in [af, ab, off, c1, gs] {
     mg.xg_free(buf)
   }
   (srt[srt.len() / 2], tiles)
@@ -253,4 +256,110 @@ test "xbench nax probe w13: product only, then decode only (left: median us)" {
   let (mm, _t1) = xb_nax(2304, 2304, 0, "ikxqfnmm")
   let (dq, _t2) = xb_nax(2304, 2304, 0, "ikxqfndq")
   expect([mm, dq]) == [0, 0]
+}
+
+test "xbench nax fused w13: ikxqfn (c float32) then ikxqfa (activation epilogue), left: median us each" {
+  let (a, _t1) = xb_nax(2304, 2304, 0, "ikxqfn")
+  let (b, _t2) = xb_nax(2304, 2304, 0, "ikxqfa")
+  expect([a, b]) == [0, 0]
+}
+
+// The dense 8 bit product alone at a read's chunk (task #1051, lead's order): 2,048 positions against r rows of k codes, the
+// rows rotating over 24 buffers. which 0: ikdeq8h then ikmmxh (the default, half); 1: ikqmm8h (2^61); 2: ikmmxh alone (the product
+// on rows already decoded); 3: ikdeq8h alone. Median microseconds of a commit.
+fn xb_dense(k: Int, r: Int, which: Int) -> Int {
+  let src = "#define IKH16 bfloat\n" + ink_src()
+  let nb = 2048
+  var ks: List[Int] = []
+  for kn in ["ikdeq8h", "ikmmxh", "ikqmm8h", "ikmmx64h", "ikqdn", "ikqds"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(e) => {
+        expect(e) == ""
+        return -1
+      }
+    }
+  }
+  let r64 = ((r + 63) / 64) * 64
+  let ab = mg.xg_alloc(nb * k * 2 + 64)
+  mg.xg_zero(ab)
+  let wun = mg.xg_alloc(r64 * k * 2 + 64)
+  mg.xg_zero(wun)
+  let cg = mg.xg_alloc(nb * r64 * 4)
+  mg.xg_zero(cg)
+  var wbs: List[Int] = []
+  var sbs: List[Int] = []
+  var bbs: List[Int] = []
+  for i in 0..24 {
+    wbs.push(inkt_words(r * (k / 4), 4, 2147483647, 7 + i))
+    sbs.push(inkt_words(r * (k / 64) + 64, 2, 16000, 13 + i))
+    bbs.push(inkt_words(r * (k / 64) + 64, 2, 16000, 29 + i))
+  }
+  var ts: List[Int] = []
+  for round in 0..31 {
+    mg.xg_begin()
+    for rep in 0..8 {
+      let wb = wbs[(round + rep) % 24]
+      let sb = sbs[(round + rep) % 24]
+      let bb = bbs[(round + rep) % 24]
+      if which == 0 || which == 3 {
+        run_plain(ks[0], [wb, sb, bb, wun], r * (k / 4), [u(k), u(0)])
+      }
+      if which == 0 || which == 2 {
+        let _h = kadd(ks[1], [ab, wun, cg], (r64 / 64) * 128, nb / 32, 128, [u(nb), u(r64), u(k), u(0), u(0), u(0)])
+      }
+      if which == 4 {
+        let _h6 = kadd(ks[3], [ab, wun, cg], (r64 / 64) * 128, nb / 64, 128, [u(nb), u(r64), u(k), u(0), u(0), u(0)])
+      }
+      if which == 5 {
+        let _d = kadd(ks[4], [ab, wb, sb, bb, cg], (r64 / 64) * 128, nb / 64, 128, [u(nb), u(r64), u(k), u(0), u(r)])
+      }
+      if which == 6 {
+        let _d = kadd(ks[5], [ab, wb, sb, bb, cg], (r64 / 64) * 128, nb / 64, 128, [u(nb), u(r64), u(k), u(0), u(r)])
+      }
+      if which == 1 {
+        let _q = kadd(ks[2], [ab, wb, sb, bb, cg], (r64 / 64) * 128, (nb + 127) / 128, 128, [u(nb), u(r64), u(k), u(0), u(r)])
+      }
+    }
+    let t1 = mg.xg_commit()
+    if round >= 4 {
+      ts.push(t1 / 8)
+    }
+  }
+  let srt = ts.sort()
+  for buf in wbs {
+    mg.xg_free(buf)
+  }
+  for buf in sbs {
+    mg.xg_free(buf)
+  }
+  for buf in bbs {
+    mg.xg_free(buf)
+  }
+  for buf in [ab, wun, cg] {
+    mg.xg_free(buf)
+  }
+  srt[srt.len() / 2]
+}
+
+test "xbench dense: q (k 2304, 3480 rows) default pair, ikqmm8h, product only, decode only (left: median us)" {
+  let a = xb_dense(2304, 3480, 0)
+  let b = xb_dense(2304, 3480, 1)
+  let c = xb_dense(2304, 3480, 2)
+  let d = xb_dense(2304, 3480, 3)
+  let e = xb_dense(2304, 3480, 4)
+  let f = xb_dense(2304, 3480, 5)
+  let g = xb_dense(2304, 3480, 6)
+  expect([a, b, c, d, e, f, g]) == [0, 0, 0, 0, 0, 0, 0]
+}
+
+test "xbench dense: o (k 3072, 2304 rows) default pair, ikqmm8h, product only, decode only (left: median us)" {
+  let a = xb_dense(3072, 2304, 0)
+  let b = xb_dense(3072, 2304, 1)
+  let c = xb_dense(3072, 2304, 2)
+  let d = xb_dense(3072, 2304, 3)
+  let e = xb_dense(3072, 2304, 4)
+  let f = xb_dense(3072, 2304, 5)
+  let g = xb_dense(3072, 2304, 6)
+  expect([a, b, c, d, e, f, g]) == [0, 0, 0, 0, 0, 0, 0]
 }

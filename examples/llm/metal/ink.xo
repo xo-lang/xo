@@ -389,6 +389,8 @@ struct Ink {
   k_attvm1h2: Int
   k_copyh: Int
   k_deq8h: Int
+  k_qmm8h: Int
+  k_qds: Int
   k_mmxh: Int
   k_mmnh: Int
   k_attqgh: Int
@@ -405,6 +407,7 @@ struct Ink {
   k_xslotsn: Int
   k_xqfn: Int
   k_xactn: Int
+  k_xqfa: Int
   xse: Int
   xof: Int
   k_xgathh: Int
@@ -573,10 +576,13 @@ fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
   // (the 16 bit kernels of the float4 layers' nax path: compiled with the same IKH16 as ikxgathh's output)
   m.k_xqfn = mk_kernel(bs, "ikxqfn")?
   m.k_xactn = mk_kernel(bs, "ikxactn")?
+  m.k_xqfa = mk_kernel(bs, "ikxqfa")?
   m.k_xacth = mk_kernel(bs, "ikxacth")?
   m.k_xqah = mk_kernel(bs, "ikxqah")?
   m.k_copyh = mk_kernel(bs, "ikcopyh")?
   m.k_deq8h = mk_kernel(bs, "ikdeq8h")?
+  m.k_qmm8h = mk_kernel(bs, "ikqmm8h")?
+  m.k_qds = mk_kernel(bs, "ikqds")?
   m.k_mmxh = mk_kernel(bs, "ikmmxh")?
   m.k_xqf64h = mk_kernel(bs, "ikxqf64h")?
   m.k_xqa64h = mk_kernel(bs, "ikxqa64h")?
@@ -1070,9 +1076,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     // ink_batch_check.sh's run with XO_INK_BX=512)
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
-    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xqfhp: mk_kernel(src, "ikxqfhp")?, k_xslots1: mk_kernel(src, "ikxslots1")?, k_xslotsp: mk_kernel(src, "ikxslotsp")?, k_xslotsn: mk_kernel(src, "ikxslotsn")?, k_xqfn: mk_kernel(src, "ikxqfn")?, k_xactn: mk_kernel(src, "ikxactn")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
+    k_xqfh: mk_kernel(src, "ikxqfh")?, k_xqfhp: mk_kernel(src, "ikxqfhp")?, k_xslots1: mk_kernel(src, "ikxslots1")?, k_xslotsp: mk_kernel(src, "ikxslotsp")?, k_xslotsn: mk_kernel(src, "ikxslotsn")?, k_xqfn: mk_kernel(src, "ikxqfn")?, k_xactn: mk_kernel(src, "ikxactn")?, k_xqfa: mk_kernel(src, "ikxqfa")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
     k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, k_attvgp: mk_kernel(src, "ikattvgp")?, k_attvgm: mk_kernel(src, "ikattvgm")?, vgp: ink_alloc(64 * 8 * qw)?, k_attvmv: mk_kernel(src, "ikattvmv")?, k_attvgn: mk_kernel(src, "ikattvgn")?, vmp: ink_alloc(64 * kvh * 64 * hd)?, kvh: 0, kvset: false, fa_bq: 32, fnft: INK_FNFT_DEF, atpb_s: 64, atpb_g: 64, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
-    k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
+    k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_qmm8h: mk_kernel(src, "ikqmm8h")?, k_qds: mk_kernel(src, "ikqds")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
     qmh: ink_alloc(heads * INK_B * hd / 2 + 16)?,
@@ -1183,6 +1189,8 @@ const INK_FB_49: Int = 562949953421312
 const INK_FB_50: Int = 1125899906842624
 const INK_FB_51: Int = 2251799813685248
 const INK_FB_52: Int = 4503599627370496  // ikrouteru, ikrouter's sums with the loads hoisted, same bits (#1050)
+const INK_FB_61: Int = 2305843009213693952  // ikqds, the dense 8 bit product with the rows decoded inside it, mlx's staged tile (#1051)
+const INK_FB_62: Int = 4611686018427387904  // ikxqfa, ikxqfn with ikxactn as its epilogue (#1051)
 const INK_FB_53: Int = 9007199254740992
 const INK_FB_54: Int = 18014398509481984
 const INK_FB_55: Int = 36028797018963968
@@ -1209,8 +1217,9 @@ const INK_FUSE_EXACT: Int = 2769518479
 // default's. 2^51 (ikrouterp, the router's scores in another order of the sums) stays a switch (xw #501).
 // Since 2026-11-28 (task #1051, lead's word: the logits are bit-identical to the old default's on 20,256 teacher-forced
 // tokens and 100 greedy tokens at 16,468 are equal) it also has 2^60 (ikxslotsn + ikxqfn, mlx's gather_qmm_rhs_nax for the
-// float4 experts: 16,468 token read 4,023 to 3,738 ms).
-const INK_FUSE: Int = 1346858762762420175
+// float4 experts: 16,468 token read 4,023 to 3,738 ms), 2^62 (ikxqfa, the swiglu epilogue inside it) and 2^61 (ikqds, the dense
+// 8 bit product by mlx's staged tile, no unpacked copy: KL 0, 100 of 100 tokens equal at 16,468; read 3,701/3,722 to 3,668/3,674 ms).
+const INK_FUSE: Int = 8264387790403502031
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -1408,11 +1417,17 @@ fn (m: Ink) mm8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: In
   if (m.mm == 1 || m.mm == 2) && m.xhbit(4) {
     // (measurement only: the inputs and the unpacked rows in half)
     run_plain(m.k_copyh, [x, m.xgq], nb * k, [u(xoff), u(0), u(k), u(xs), u(k)])
+    let r64h = ((rows + 63) / 64) * 64
+    let n32h = ((nb + 31) / 32) * 32
+    if m.fuse & INK_FB_61 != 0 {
+      // (no unpacked copy of the matrix: ikqds decodes each tile in the product)
+      let _hq = kadd(m.k_qds, [m.xgq, w.w, w.s, w.b, m.cg], (r64h / 64) * 128, (n32h + 63) / 64, 128, [u(n32h), u(r64h), u(k), u(row0), u(rows)])
+      run_plain(m.k_copy, [m.cg, out], nb * rows, [u(0), u(ooff), u(rows), u(r64h), u(os)])
+      return
+    }
     if unpack {
       run_plain(m.k_deq8h, [w.w, w.s, w.b, m.wunh], rows * (k / 4), [u(k), u(row0)])
     }
-    let r64h = ((rows + 63) / 64) * 64
-    let n32h = ((nb + 31) / 32) * 32
     if m.fuse & INK_FB_29 != 0 {
       let n64h = ((nb + 63) / 64) * 64
       let _h6 = kadd(m.k_mmx64h, [m.xgq, m.wunh, m.cg], (r64h / 64) * 128, n64h / 64, 128, [u(n64h), u(r64h), u(k), u(0), u(0), u(0)])
@@ -1990,8 +2005,12 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         }
         if xn {
           run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
-          let _gn = kadd(m.k_xqfn, [m.xgh, ly.w13, ly.s13, m.xof, m.xc], (2 * m.inter / 64) * 128, xs / 64 + m.experts, 128, [u(h), u(2 * m.inter), u(xs), u(m.experts)])
-          run_plain(m.k_xactn, [m.xc, ly.g13, m.xse, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
+          if m.fuse & INK_FB_62 != 0 {
+            let _ga = kadd(m.k_xqfa, [m.xgh, ly.w13, ly.s13, m.xof, m.xhh, ly.g13], (2 * m.inter / 64) * 128, xs / 64 + m.experts, 128, [u(h), u(2 * m.inter), u(xs), u(m.experts), u(fl)])
+          } else {
+            let _gn = kadd(m.k_xqfn, [m.xgh, ly.w13, ly.s13, m.xof, m.xc], (2 * m.inter / 64) * 128, xs / 64 + m.experts, 128, [u(h), u(2 * m.inter), u(xs), u(m.experts)])
+            run_plain(m.k_xactn, [m.xc, ly.g13, m.xse, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
+          }
           let _dn = kadd(m.k_xqfn, [m.xhh, ly.w2, ly.s2, m.xof, m.xpart], (h / 64) * 128, xs / 64 + m.experts, 128, [u(m.inter), u(h), u(xs), u(m.experts)])
           run_plain(m.k_xsums, [m.xpart, ly.g2, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         } else if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
