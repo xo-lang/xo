@@ -482,7 +482,11 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   reduced-precision flag. It is mlx's form for its plain scaled dot product attention, not the kernel mlx-lm
   runs for this model. Alone a dispatch takes 4.8 ms where `ikattfak` takes 11.0; the 65,788 token read went
   from 28,562 to 23,036 ms in a first look. With float32 caches (`XO_INK_KVH=0`, the exact opt-in) the
-  switch does nothing: the form is slower there, so `ikattfa` runs.
+  switch does nothing: the form is slower there, so `ikattfa` runs. `XO_INK_FNFT=1` (off, with the bit and
+  bfloat caches): the keys' and values' fragments go into `matmul2d` as bfloat, as stored, where the
+  default converts each to half (the 65,788 token read 19,630 ms where the bit alone gives 23,047; other
+  last bits, since a bfloat outside half's exponent range does not convert exactly); `XO_INK_FNFT=2` the
+  queries' fragments too, mlx's own form with a bfloat16 model (no faster: 19,622 ms).
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

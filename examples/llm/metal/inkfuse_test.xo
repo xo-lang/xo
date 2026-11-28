@@ -2968,7 +2968,7 @@ test "ikattfn (the one pass attention in mlx's nax form, XO_INK_FUSE bit 5497558
 
 // inkt_attfak for the nax form: ikattfnk on 16 bit caches (IEEE half, or bfloat with `pre`) against ikattfn on
 // the float32 caches those were rounded from.
-fn inkt_attfnk(pre: Str, heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Int, Int, Int) {
+fn inkt_attfnk(pre: Str, tol: Float, heads: Int, per: Int, p0: Int, sn: Int, slide: Int, window: Int, extent: Int, ring: Int) -> (Int, Int, Int) {
   let src = pre + ink_src()
   var ks: List[Int] = []
   for name in ["ikattfn", "ikattfnk", "ikattrb", "ikcopyh"] {
@@ -3047,7 +3047,7 @@ fn inkt_attfnk(pre: Str, heads: Int, per: Int, p0: Int, sn: Int, slide: Int, win
   var differ = 0
   var live = 0
   for (i, v) in a.indexed() {
-    if Float32(v).to_bits() != Float32(b[i]).to_bits() {
+    if inkt_offby(v, b[i], tol) {
       differ += 1
     }
     if v != 0.0 {
@@ -3061,17 +3061,17 @@ fn inkt_attfnk(pre: Str, heads: Int, per: Int, p0: Int, sn: Int, slide: Int, win
 }
 
 test "ikattfnk (the nax form on 16 bit caches) is ikattfn on the float32 caches in every bit, for half caches and for bfloat16 caches: 40 positions over 340 keys, and a window of 64 in a ring of 256" {
-  let (d1, n1, live1) = inkt_attfnk("", 2, 2, 300, 40, 0, 1024, 300, 512)
+  let (d1, n1, live1) = inkt_attfnk("", 0.0, 2, 2, 300, 40, 0, 1024, 300, 512)
   expect(d1) == 0
   expect(live1 > n1 * 9 / 10) == true
-  let (d2, n2, live2) = inkt_attfnk("", 4, 2, 300, 40, 1, 64, 1024, 256)
+  let (d2, n2, live2) = inkt_attfnk("", 0.0, 4, 2, 300, 40, 1, 64, 1024, 256)
   expect(d2) == 0
   expect(live2 > n2 * 9 / 10) == true
   let pre = "#define IKKV bfloat\n#define IKH16 bfloat\n"
-  let (d3, n3, live3) = inkt_attfnk(pre, 2, 2, 300, 40, 0, 1024, 300, 512)
+  let (d3, n3, live3) = inkt_attfnk(pre, 0.0, 2, 2, 300, 40, 0, 1024, 300, 512)
   expect(d3) == 0
   expect(live3 > n3 * 9 / 10) == true
-  let (d4, n4, live4) = inkt_attfnk(pre, 4, 2, 300, 40, 1, 64, 1024, 256)
+  let (d4, n4, live4) = inkt_attfnk(pre, 0.0, 4, 2, 300, 40, 1, 64, 1024, 256)
   expect(d4) == 0
   expect(live4 > n4 * 9 / 10) == true
 }
@@ -3150,4 +3150,34 @@ test "ikxqfh's decode of the experts' weights (mlx's bit moves) is the float32 k
     expect(n) == 32 * 128
     expect(live > n / 2) == true
   }
+}
+
+// ikattfnk with its key and value fragments as bfloat (IKFT, XO_INK_FNFT=1) on bfloat16 caches: the caches'
+// values go into matmul2d as stored where the half fragments convert them. On values inside half's range of
+// exponents, as here, a bfloat's 8 bits fit a half and the results are ikattfn's on the float32 caches; on
+// the model some cached values lie outside it and the two forms' logits differ (xo-ai's fo2.out).
+test "ikattfnk with bfloat key and value fragments (IKFT) on bfloat16 caches is ikattfn on the float32 caches in every bit, for values inside half's range" {
+  let pre = "#define IKKV bfloat\n#define IKFT bfloat\n#define IKH16 bfloat\n"
+  let (d1, n1, live1) = inkt_attfnk(pre, 0.0, 2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d1) == 0
+  expect(live1 > n1 * 9 / 10) == true
+  let (d2, n2, live2) = inkt_attfnk(pre, 0.0, 4, 2, 300, 40, 1, 64, 1024, 256)
+  expect(d2) == 0
+  expect(live2 > n2 * 9 / 10) == true
+}
+
+// Every operand of ikattfnk as bfloat (IKFT and IKFQ, XO_INK_FNFT=2: mlx's form with a bfloat16 model): the
+// queries are rounded to bfloat (8 bits of magnitude where half keeps 11), so against ikattfn on the float32
+// caches it is within that rounding and not bit for bit.
+test "ikattfnk with every fragment bfloat (IKFT and IKFQ) on bfloat16 caches is ikattfn within the queries' rounding to bfloat, and not in every bit" {
+  let pre = "#define IKKV bfloat\n#define IKFT bfloat\n#define IKFQ bfloat\n#define IKH16 bfloat\n"
+  let (d1, n1, live1) = inkt_attfnk(pre, 0.05, 2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d1) == 0
+  expect(live1 > n1 * 9 / 10) == true
+  let (d2, n2, live2) = inkt_attfnk(pre, 0.05, 4, 2, 300, 40, 1, 64, 1024, 256)
+  expect(d2) == 0
+  expect(live2 > n2 * 9 / 10) == true
+  // (the rounding is there: with no tolerance many values differ)
+  let (d3, n3, _live3) = inkt_attfnk(pre, 0.0, 2, 2, 300, 40, 0, 1024, 300, 512)
+  expect(d3 > n3 / 4) == true
 }

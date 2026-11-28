@@ -70,8 +70,10 @@ fn fabench(os: Os, rounds: Int) {
   os.stdio.println("| keys | kernel | us a dispatch | multiply-adds a second, 1e9 |")
   os.stdio.println("|---|---|---|---|")
   for (name, p0, slide, ring) in [("all 16,384", 15360, 0, 16384), ("a window of 1,024", 15360, 1, 2048)] {
-    for (kn, ty) in [("ikattfak", "half"), ("ikattfa", "float"), ("ikattfnk", "half"), ("ikattfn", "float")] {
-      match mk_kernel(src, kn) {
+    // (ikattfnk on bfloat caches: its fragments half, the default, then bfloat too, IKFT; the buffers hold the
+    // same 2 bytes a value, and a timing does not mind which numbers they are)
+    for (kn, ty, pre) in [("ikattfak", "half", ""), ("ikattfa", "float", ""), ("ikattfnk", "half", ""), ("ikattfn", "float", ""), ("ikattfnk", "half", "#define IKKV bfloat\n"), ("ikattfnk", "half", "#define IKKV bfloat\n#define IKFT bfloat\n"), ("ikattfnk", "half", "#define IKKV bfloat\n#define IKFT bfloat\n#define IKFQ bfloat\n")] {
+      match mk_kernel(pre + src, kn) {
         Err(e) => os.stdio.println("| ${name} | ${kn} | ${e} | |")
         Ok(k) => {
           let qb = mmb_buf("float", nb * qw, 1)
@@ -102,7 +104,7 @@ fn fabench(os: Os, rounds: Int) {
           let keys = if slide != 0 { nb * 1024 } else { nb * p0 + nb * (nb + 1) / 2 }
           let med = mmb_median(us)
           let rate = if med > 0 { keys * heads * 256 / med / 1000 } else { 0 }
-          os.stdio.println("| ${name} | ${kn} | ${med} | ${rate} |")
+          os.stdio.println("| ${name} | ${kn}${if pre.contains("IKFQ") { " (bfloat caches, every fragment bfloat)" } else if pre.contains("IKFT") { " (bfloat caches, key and value fragments bfloat)" } else if pre != "" { " (bfloat caches)" } else { "" }} | ${med} | ${rate} |")
           for buf in [qb, kb, vb, tb, pb, ob] {
             mg.xg_free(buf)
           }

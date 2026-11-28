@@ -1386,13 +1386,13 @@ kernel void ikattfak(device const float *qc [[buffer(0)]], device const KT *kc [
 // ikattfa's.
 //
 // A lane holds 8 elements of a 16 x 16 fragment: rows fm and fm + 8, columns fn .. fn + 3.
-template <typename CT>
-static inline void ikfn_mma_s(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, const thread vec<half, 8> &a,
-                              const thread vec<half, 8> &b0, const thread vec<half, 8> &b1) {
+template <typename CT, typename QT, typename FT>
+static inline void ikfn_mma_s(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, const thread vec<QT, 8> &a,
+                              const thread vec<FT, 8> &b0, const thread vec<FT, 8> &b1) {
   constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, 16, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
   mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
-  auto ca = op.template get_left_input_cooperative_tensor<half, half, CT>();
-  auto cb = op.template get_right_input_cooperative_tensor<half, half, CT>();
+  auto ca = op.template get_left_input_cooperative_tensor<QT, FT, CT>();
+  auto cb = op.template get_right_input_cooperative_tensor<QT, FT, CT>();
   auto cc = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(ca)>, metal::remove_addrspace_t<decltype(cb)>, CT>();
   #pragma clang loop unroll(full)
   for (short i = 0; i < 8; i++) { ca[i] = a[i]; }
@@ -1405,13 +1405,13 @@ static inline void ikfn_mma_s(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, cons
   for (short i = 0; i < 8; i++) { c0[i] = cc[i]; c1[i] = cc[8 + i]; }
 }
 
-template <typename CT>
+template <typename CT, typename FT>
 static inline void ikfn_mma_v(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, const thread vec<CT, 8> &a,
-                              const thread vec<half, 8> &b0, const thread vec<half, 8> &b1) {
+                              const thread vec<FT, 8> &b0, const thread vec<FT, 8> &b1) {
   constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, 16, false, false, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
   mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
-  auto ca = op.template get_left_input_cooperative_tensor<CT, half, CT>();
-  auto cb = op.template get_right_input_cooperative_tensor<CT, half, CT>();
+  auto ca = op.template get_left_input_cooperative_tensor<CT, FT, CT>();
+  auto cb = op.template get_right_input_cooperative_tensor<CT, FT, CT>();
   auto cc = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(ca)>, metal::remove_addrspace_t<decltype(cb)>, CT>();
   #pragma clang loop unroll(full)
   for (short i = 0; i < 8; i++) { ca[i] = a[i]; }
@@ -1425,19 +1425,19 @@ static inline void ikfn_mma_v(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, cons
 }
 
 // A fragment's 8 elements of a lane from src (rows ld apart): rows fm and fm + 8, columns fn .. fn + 3.
-template <typename ST>
-static inline vec<half, 8> ikfn_load(const device ST *src, const ulong ld, const short fm, const short fn) {
-  vec<half, 8> f;
+template <typename FT, typename ST>
+static inline vec<FT, 8> ikfn_load(const device ST *src, const ulong ld, const short fm, const short fn) {
+  vec<FT, 8> f;
   src += fm * ld + fn;
   #pragma clang loop unroll(full)
   for (short i = 0; i < 2; i++) {
     #pragma clang loop unroll(full)
-    for (short j = 0; j < 4; j++) { f[i * 4 + j] = half(float(src[i * 8 * ld + j])); }
+    for (short j = 0; j < 4; j++) { f[i * 4 + j] = FT(src[i * 8 * ld + j]); }
   }
   return f;
 }
 
-template <typename KT>
+template <typename KT, typename FT, typename QT>
 static inline void ikattfn_body(device const float *qc, device const KT *kc, device const KT *vc,
                                 device const half *bt, device const float *proj, device float *out,
                                 constant uint *p, uint3 tgp, uint sg, uint lane) {
@@ -1500,14 +1500,14 @@ static inline void ikattfn_body(device const float *qc, device const KT *kc, dev
     st[1] = vec<float, 8>(0.0f);
     #pragma clang loop unroll_count(4)
     for (short id = 0; id < 8; id++) {
-      vec<half, 8> qf;
+      vec<QT, 8> qf;
       #pragma clang loop unroll(full)
       for (short i = 0; i < 2; i++) {
         #pragma clang loop unroll(full)
-        for (short j = 0; j < 4; j++) { qf[i * 4 + j] = half(qrow[i][id * 16 + j]); }
+        for (short j = 0; j < 4; j++) { qf[i * 4 + j] = QT(qrow[i][id * 16 + j]); }
       }
-      const vec<half, 8> k0f = ikfn_load(kp + id * 16, kvw, fm, fn);
-      const vec<half, 8> k1f = ikfn_load(kp + 16 * kvw + id * 16, kvw, fm, fn);
+      const vec<FT, 8> k0f = ikfn_load<FT>(kp + id * 16, kvw, fm, fn);
+      const vec<FT, 8> k1f = ikfn_load<FT>(kp + 16 * kvw + id * 16, kvw, fm, fn);
       ikfn_mma_s(st[0], st[1], qf, k0f, k1f);
     }
     // the scale, the relative term, what a row may not see
@@ -1587,8 +1587,8 @@ static inline void ikattfn_body(device const float *qc, device const KT *kc, dev
       }
       #pragma clang loop unroll(full)
       for (short ik = 0; ik < 2; ik++) {
-        const vec<half, 8> v0f = ikfn_load(vp + ik * 16 * kvw + id * 16, kvw, fm, fn);
-        const vec<half, 8> v1f = ikfn_load(vp + ik * 16 * kvw + id * 16 + 16, kvw, fm, fn);
+        const vec<FT, 8> v0f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16, kvw, fm, fn);
+        const vec<FT, 8> v1f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16 + 16, kvw, fm, fn);
         ikfn_mma_v(ot[id], ot[id + 1], st[ik], v0f, v1f);
       }
     }
@@ -1618,8 +1618,26 @@ kernel void ikattfn(device const float *qc [[buffer(0)]], device const float *kc
                     uint3 tgp [[threadgroup_position_in_grid]],
                     uint sg [[simdgroup_index_in_threadgroup]],
                     uint lane [[thread_index_in_simdgroup]]) {
-  ikattfn_body(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+  ikattfn_body<float, half, half>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
 }
+
+// The type of ikattfnk's key and value fragments (matmul2d's right operands in cooperative tensors): half in
+// this source as it stands, so a bfloat cache's values are converted as they are loaded (fabench: 8,157 us a
+// dispatch where half caches take 4,756); IKFT defined bfloat (with IKKV bfloat) keeps them as stored
+// (4,690 us). Not the same results on the model: a bfloat outside half's range of exponents does not convert
+// exactly, so the half fragments round some values the bfloat ones keep (xo-ai's fo2.out: other logits; the
+// text measure 242 of 256 the same top token where the half fragments give 244, mean KL 3.30e-3 where
+// 3.17e-3). On values inside half's range the two agree in every bit (the unit test). IKFQ is the queries'
+// fragment type, half; IKFQ bfloat with IKFT bfloat is every operand as bfloat, mlx's own form with a
+// bfloat16 model (the 65,788-token read in 19,622 ms where IKFT alone is slower and half fragments take
+// 23,050; the text measure 241 of 256, mean KL 3.35e-3). Switches, with bfloat caches and XO_INK_FUSE bit
+// 549755813888: XO_INK_FNFT=1 is IKFT bfloat, XO_INK_FNFT=2 both (Ink.kvbf); task #1045.
+#ifndef IKFT
+#define IKFT half
+#endif
+#ifndef IKFQ
+#define IKFQ half
+#endif
 
 // ikattfn on 16 bit caches (XO_INK_KVH: IKKV is half or bfloat).
 kernel void ikattfnk(device const float *qc [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
@@ -1629,7 +1647,7 @@ kernel void ikattfnk(device const float *qc [[buffer(0)]], device const IKKV *kc
                      uint3 tgp [[threadgroup_position_in_grid]],
                      uint sg [[simdgroup_index_in_threadgroup]],
                      uint lane [[thread_index_in_simdgroup]]) {
-  ikattfn_body(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+  ikattfn_body<IKKV, IKFT, IKFQ>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
 }
 
 // Attention for one position (generation; task #1012) through matmul2d, exact precision, as a batch's is: the

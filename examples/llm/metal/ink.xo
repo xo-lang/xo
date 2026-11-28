@@ -336,6 +336,9 @@ struct Ink {
   kvset: Bool
   // (the one pass attention's query rows a threadgroup: 32, or XO_INK_FABQ's)
   fa_bq: Int
+  // (XO_INK_FNFT: with bfloat caches, ikattfnk's fragments as bfloat: 1 the keys' and values', 2 the queries'
+  // too; 0 half fragments, the default; set before kv16)
+  fnft: Int
   k_attqg1h: Int
   k_attqm1h2: Int
   k_attvm1h2: Int
@@ -479,6 +482,10 @@ fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
 // The cache kernels of XO_INK_KVH with the caches as bfloat16 (XO_INK_KVH=3; task #1045 step D): mlx-lm's
 // storage type. The buffers and every code path are XO_INK_KVH=1's: 2 bytes a value.
 fn (var m: Ink) kvbf() -> () ! Str {
+  // (XO_INK_FNFT, switches: 1 ikattfnk's key and value fragments as bfloat, IKFT: the caches' values go
+  // into matmul2d as stored, 1.7 times as fast alone as converting them; 2 the queries' fragments too, IKFQ:
+  // mlx's own form with a bfloat16 model. 0, the default: half fragments.)
+  let ft = if m.fnft == 2 { "#define IKFT bfloat\n#define IKFQ bfloat\n" } else if m.fnft == 1 { "#define IKFT bfloat\n" } else { "" }
   let bs = "#define IKKV bfloat\n" + ink_src()
   m.k_qkv = mk_kernel(bs, "ikqkvk")?
   m.k_attqm = mk_kernel(bs, "ikattqmk")?
@@ -492,7 +499,7 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
   m.k_attvm1d = mk_kernel(bs, "ikattvm1dk")?
   m.k_attfak = mk_kernel(bs, "ikattfak")?
-  m.k_attfnk = mk_kernel(bs, "ikattfnk")?
+  m.k_attfnk = mk_kernel(ft + bs, "ikattfnk")?
   m.k_snkw = mk_kernel(bs, "iksnkw")?
   m.k_snkn = mk_kernel(bs, "iksnkn")?
   Ok(())
@@ -845,7 +852,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
     k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
-    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, fnft: 0, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
@@ -2050,6 +2057,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // XO_INK_SNAP's restore until 2026-11-27, so a restored state was dropped or read in the wrong type; snap_load
   // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)
   let kv_def = if (Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF) == 2 && (Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF) == 2 { INK_KVH_DEF } else { 0 }
+  m.fnft = Int.parse(os.env.get("XO_INK_FNFT") ?? "") ?? 0
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
