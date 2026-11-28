@@ -3075,3 +3075,79 @@ test "ikattfnk (the nax form on 16 bit caches) is ikattfn on the float32 caches 
   expect(d4) == 0
   expect(live4 > n4 * 9 / 10) == true
 }
+
+// The half kernels' decode of the experts' weights (xw #506: mlx's bit moves, ikxn_fp4 and ikxn_e4m3) against
+// the float32 kernel's (the table and ike4m3): 2 units of 16 slots of experts 0 and 1 by ikxqfh and by ikxqf,
+// r rows of k random codes, every scale byte in lo..hi. The inputs are quarters in -1..1 and a row's scales
+// stay within a few exponents, so every sum is exact in float32 and the two kernels must agree in every bit
+// whatever their order of sums. (values that differ in a bit, values compared, how many are not zero)
+fn inkt_xqfh_decode(k: Int, r: Int, lo: Int, hi: Int) -> (Int, Int, Int) {
+  let src = ink_src()
+  var ks: List[Int] = []
+  for kn in ["ikxqf", "ikxqfh", "ikcopyh"] {
+    match mk_kernel(src, kn) {
+      Ok(kk) => ks.push(kk)
+      Err(_e) => return (-1, 0, 0)
+    }
+  }
+  let slots = 32
+  var a: List[Float] = []
+  for i in 0..(slots * k) {
+    a.push(Float((i * 37 + 11) % 9 - 4) / 4.0)
+  }
+  let af = mg.xg_alloc(a.len() * 4)
+  mg.xg_write_at(af, 0, q35t_f32s(a))
+  let ab = mg.xg_alloc(a.len() * 2 + 64)
+  let wb = inkt_words(2 * r * (k / 8) * 4, 1, 256, 7)
+  let ns = 2 * r * (k / 16) + 64
+  var sw = BytesBuilder.with_capacity(ns)
+  var v = 13
+  for _ in 0..ns {
+    v = (v * 1103515245 + 12345) % 2147483648
+    sw.write_le(lo + (v / 7) % (hi - lo), 1)
+  }
+  let sb = mg.xg_alloc(ns)
+  mg.xg_write_at(sb, 0, sw.freeze())
+  var tb = BytesBuilder.with_capacity(8)
+  tb.write_le(0, 4)
+  tb.write_le(1, 4)
+  let te = mg.xg_alloc(8)
+  mg.xg_write_at(te, 0, tb.freeze())
+  let c1 = mg.xg_alloc(slots * r * 4)
+  let c2 = mg.xg_alloc(slots * r * 4)
+  mg.xg_zero(c1)
+  mg.xg_zero(c2)
+  let gp = [u(k), u(r), u(slots)]
+  mg.xg_begin()
+  run_plain(ks[2], [af, ab], slots * k, [u(0), u(0), u(k), u(k), u(k)])
+  let _x = kadd(ks[0], [af, wb, sb, te, c1], (r / 64) * 128, slots / 16, 128, gp)
+  let _y = kadd(ks[1], [ab, wb, sb, te, c2], (r / 64) * 128, slots / 16, 128, gp)
+  if mg.xg_commit() < 0 {
+    return (-2, 0, 0)
+  }
+  let x = inkt_floats(c1, slots * r)
+  let y = inkt_floats(c2, slots * r)
+  var differ = 0
+  var live = 0
+  for (i, xv) in x.indexed() {
+    if Float32(xv).to_bits() != Float32(y[i]).to_bits() {
+      differ += 1
+    }
+    if xv != 0.0 {
+      live += 1
+    }
+  }
+  for buf in [af, ab, wb, sb, te, c1, c2] {
+    mg.xg_free(buf)
+  }
+  (differ, slots * r, live)
+}
+
+test "ikxqfh's decode of the experts' weights (mlx's bit moves) is the float32 kernel's table and ike4m3 in every bit: scale bytes of exponent 0, 1 to 5, 6 to 8, 9 to 12 and 13 to 14" {
+  for range in [[1, 8], [8, 48], [48, 72], [72, 104], [104, 120]] {
+    let (d, n, live) = inkt_xqfh_decode(192, 128, range[0], range[1])
+    expect(d) == 0
+    expect(n) == 32 * 128
+    expect(live > n / 2) == true
+  }
+}

@@ -6,6 +6,31 @@
 // before the experts, 128 experts a layer with 8 picked. The oQ4e build: dense matrices at 8 bits (MLX affine,
 // groups of 64, bf16 scale and bias), the experts of layers 0..19 as 4 bit floating point codes with a one byte
 // scale a block of 16 and a float a expert, the experts of layers 20..23 at 4 bits affine.
+//
+// Parts of this file are ports of kernels of mlx and mlx-lm (Apple Inc., MIT license; the notice follows and
+// is repeated above ikattfa), each named where it stands: the experts' weight decode (ikxn_fp4, ikxn_e4m3:
+// mlx 0.32.5, mlx/backend/metal/kernels/fp4.h and fp8.h), the one pass attention (ikattfa, ikattfak: mlx-lm
+// 0.32.3, mlx_lm/models/inkling2/kernels.py) and its form on matmul2d (ikattfn, ikattfnk: mlx 0.32.5,
+// kernels/steel/attn/nax.h and steel_attention_nax.h).
+//
+// MIT License
+//
+// Copyright (c) 2023 Apple Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+// documentation files (the "Software"), to deal in the Software without restriction, including without
+// limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+// Software, and to permit persons to whom the Software is furnished to do so, subject to the following
+// conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or substantial
+// portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+// LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+// EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+// AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+// OR OTHER DEALINGS IN THE SOFTWARE.
 
 static inline float ikbf(ushort h) { return as_type<float>(uint(h) << 16); }
 
@@ -24,6 +49,25 @@ static inline float ike4m3(uint x) {
   uint e = (x >> 3) & 15u;
   float m = float(x & 7u);
   return e == 0u ? m / 512.0f : (1.0f + m / 8.0f) * exp2(float(int(e) - 7));
+}
+
+// The experts' weights as mlx decodes them (xw #506; ikxqfh and ikxqf64h): a 4 bit E2M1 code and an 8 bit
+// E4M3 scale to half by bit moves, where ike4m3 calls exp2 and the codes went through a table (IKFP4T). The
+// values are the same, so the products' bytes are; the experts' kernels took 1.825 s of the 16,468-token read
+// with this decode against 1.947 s (bench/results/ink-fuse-2026-11-27.md). From mlx 0.32.5,
+// mlx/backend/metal/kernels/fp4.h (fp4_e2m1's operator float16_t) and fp8.h (fp8_e4m3's), under mlx's MIT
+// license, Copyright (c) 2023 Apple Inc., whose notice is printed in full in this file's header.
+static inline half ikxn_fp4(uchar bits) {
+  half converted = as_type<half>(ushort((bits & 7) << 9));
+  converted *= 16384.0h;
+  return bits & 8 ? -converted : converted;
+}
+static inline half ikxn_e4m3(uchar bits) {
+  ushort v = bits & 127;
+  ushort sign_bit = ushort(ushort((bits >> 7) & 1) << 15);
+  ushort u = ushort((v << 7) | (((v + 1) >> 7) << 14) | sign_bit);
+  half converted = as_type<half>(u);
+  return converted * 256.0h;
 }
 
 // Every kernel below takes a batch of positions (task #1012): position b of the batch has its own row of each
@@ -2816,9 +2860,9 @@ kernel void ikxqfh(device IKH16 *a [[buffer(0)]], device const uint *w [[buffer(
       uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
       ulong row = ulong(e) * R + row0 + r;
       uint v = w[row * (k / 8) + kk / 8 + wc];
-      float es = ike4m3(uint(s[row * (k / 16) + kk / 16 + wc / 2]));
+      float es = float(ikxn_e4m3(s[row * (k / 16) + kk / 16 + wc / 2]));
       threadgroup IKH16 *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = IKH16(IKFP4T[(v >> (4u * n)) & 15u] * es);
+      for (uint n = 0; n < 8; n++) o[n] = static_cast<IKH16>(es * float(ikxn_fp4(uchar((v >> (4u * n)) & 15u))));
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, tg.y * IKXM);
@@ -3633,9 +3677,9 @@ kernel void ikxqf64h(device IKH16 *a [[buffer(0)]], device const uint *w [[buffe
       uint wi = lid * 4 + q, r = wi / 8, wc = wi % 8;
       ulong row = ulong(e) * R + row0 + r;
       uint v = w[row * (k / 8) + kk / 8 + wc];
-      float es = ike4m3(uint(s[row * (k / 16) + kk / 16 + wc / 2]));
+      float es = float(ikxn_e4m3(s[row * (k / 16) + kk / 16 + wc / 2]));
       threadgroup IKH16 *o = wt + r * 64 + wc * 8;
-      for (uint n = 0; n < 8; n++) o[n] = IKH16(IKFP4T[(v >> (4u * n)) & 15u] * es);
+      for (uint n = 0; n < 8; n++) o[n] = static_cast<IKH16>(es * float(ikxn_fp4(uchar((v >> (4u * n)) & 15u))));
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     auto mA = A.slice(kk, sl0);
