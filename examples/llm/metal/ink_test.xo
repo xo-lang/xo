@@ -5,7 +5,10 @@ use c "xometal.h" link "libxometal.dylib" as mg
 const INK_XO: Str = embed("ink.xo")
 
 test "ink.metal declares the kernels ink.xo loads, and no others, and each compiles" {
-  expect(kernel_names(K_INK).sort()) == asked_names(INK_XO).sort()
+  // (ikqdn is read by inkxbench_test.xo only: a kernel the bench times, no engine path asks for it)
+  var asked = asked_names(INK_XO)
+  asked.push("ikqdn")
+  expect(kernel_names(K_INK).sort()) == asked.sort()
   let src = ink_src()
   for name in kernel_names(K_INK) {
     match mk_kernel(src, name) {
@@ -116,6 +119,11 @@ fn inkt_mm(name: Str, rows: Int, width: Int, nb: Int) -> (Float, Int) {
     let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
     run_plain(kch, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
     let _q = kadd(km, [xg, wb, sb, bb, cg], (r64 / 64) * 128, (n32 + 63) / 64, 128, [u(n32), u(r64), u(width), u(row0), u(rows)])
+  } else if name == "ikqdso" {
+    // (task #1051: ikqds storing into out itself, no ikcopy after it)
+    let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
+    run_plain(kch, [xb, xg], nb * width, [u(2), u(0), u(width), u(xs), u(width)])
+    let _q = kadd(km, [xg, wb, sb, bb, out], (r64 / 64) * 128, (n32 + 63) / 64, 128, [u(n32), u(r64), u(width), u(row0), u(rows), u(nb), u(0), u(width), u(1), u(os)])
   } else if name == "ikmmxh" {
     // (XO_INK_XH's dense form: the inputs and the unpacked rows as half, in the same buffers)
     let kch = mk_kernel(src, "ikcopyh") ?? _e => return (9.0, 0)
@@ -127,7 +135,9 @@ fn inkt_mm(name: Str, rows: Int, width: Int, nb: Int) -> (Float, Int) {
     run_plain(kd, [wb, sb, bb, wun], rows * (width / 4), [u(width), u(row0)])
     let _r = kadd(km, [xg, wun, cg], (r64 / 64) * 128, n32 / 32, 128, [u(n32), u(r64), u(width), u(0), u(0), u(0)])
   }
-  run_plain(kc, [cg, out], nb * rows, [u(0), u(1), u(rows), u(r64), u(os)])
+  if name != "ikqdso" {
+    run_plain(kc, [cg, out], nb * rows, [u(0), u(1), u(rows), u(r64), u(os)])
+  }
   if mg.xg_commit() < 0 {
     return (9.0, 0)
   }
@@ -169,6 +179,11 @@ test "a batch's dense products by matmul2d (ikdeq8, ikmmx exact, ikmmr relaxed) 
   expect(offs) == offh
   let (offs2, _ns2) = inkt_mm("ikqds", 70, 128, 20)
   expect(offs2) == offh2
+  // (ikqdso, ikqds with the output store of ikcopy: the same bits as ikqds)
+  let (offo, _no) = inkt_mm("ikqdso", 200, 2304, 57)
+  expect(offo) == offh
+  let (offo2, _no2) = inkt_mm("ikqdso", 70, 128, 20)
+  expect(offo2) == offh2
   // (the tiles unpacked inside the product, at both shapes)
   let (off4, _n4) = inkt_mm("ikqmm8", 70, 128, 20)
   expect(off4 < 0.00001) == true

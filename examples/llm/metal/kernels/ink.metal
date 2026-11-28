@@ -5974,6 +5974,22 @@ static inline vec<ET, 8> ikxn_load(PT src, const int ld, const short fm, const s
   return f;
 }
 
+// (task #1051) The 8 codes of a 32 bit word as ikxn_fp4 and es * decode give them, two a half2 operation as mlx's dequantize_fp_x4 forms them (the code's low 3 bits in half's exponent and mantissa, the sign moved to bit 15, then times 2^14): the same values, the product es * value still in float32.
+static inline void ikxn_dec8(uint v, float es, threadgroup IKH16 *o) {
+  #pragma clang loop unroll(full)
+  for (uint g = 0; g < 2; g++) {
+    uint q = (v >> (16 * g)) & 0xffffu;
+    uint lo = (q & 0x000fu) | ((q & 0x00f0u) << 12);
+    uint hi = ((q >> 8) & 0x000fu) | ((q & 0xf000u) << 4);
+    half2 a = as_type<half2>(((lo & 0x00070007u) << 9) | ((lo & 0x00080008u) << 12)) * half2(16384.0h);
+    half2 b = as_type<half2>(((hi & 0x00070007u) << 9) | ((hi & 0x00080008u) << 12)) * half2(16384.0h);
+    o[4 * g] = static_cast<IKH16>(es * float(a.x));
+    o[4 * g + 1] = static_cast<IKH16>(es * float(a.y));
+    o[4 * g + 2] = static_cast<IKH16>(es * float(b.x));
+    o[4 * g + 3] = static_cast<IKH16>(es * float(b.y));
+  }
+}
+
 // p: k (inputs), rows (outputs), the slots' capacity, experts. Threadgroups: rows / 64 by capacity / 64 +
 // experts, 128 threads.
 kernel void ikxqfn(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
@@ -6024,12 +6040,7 @@ kernel void ikxqfn(device const IKH16 *x [[buffer(0)]], device const uint *w [[b
       uchar sv = s[row * (K / 16) + k * 4 + wc / 2];
       float es = float(ikxn_e4m3(sv));
       threadgroup IKH16 *o = Ws + r * BK_padded + wc * 8;
-      #pragma clang loop unroll(full)
-      for (uint n = 0; n < 4; n++) {
-        uchar lo = wb[n], hi = wb[n] >> 4;
-        o[2 * n] = static_cast<IKH16>(es * float(ikxn_fp4(lo)));
-        o[2 * n + 1] = static_cast<IKH16>(es * float(ikxn_fp4(hi)));
-      }
+      ikxn_dec8(*(const device uint *)wb, es, o);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     #pragma clang loop unroll(disable)
@@ -6128,12 +6139,7 @@ kernel void ikxqfnb(device const IKH16 *x [[buffer(0)]], device const uint *w [[
       uchar sv = s[row * (K / 16) + k * 4 + wc / 2];
       float es = float(ikxn_e4m3(sv));
       threadgroup IKH16 *o = Ws + r * BK_padded + wc * 8;
-      #pragma clang loop unroll(full)
-      for (uint n = 0; n < 4; n++) {
-        uchar lo = wb[n], hi = wb[n] >> 4;
-        o[2 * n] = static_cast<IKH16>(es * float(ikxn_fp4(lo)));
-        o[2 * n + 1] = static_cast<IKH16>(es * float(ikxn_fp4(hi)));
-      }
+      ikxn_dec8(*(const device uint *)wb, es, o);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     #pragma clang loop unroll(disable)
@@ -6396,6 +6402,90 @@ kernel void ikqds(device const IKH16 *x [[buffer(0)]], device const uint *w [[bu
   }
 }
 
+// (task #1051) ikqds storing its product into out (offset p[8], row stride p[9]) for the positions below p[5] and the columns below p[4], as ikcopy does: no ikcopy after it. (The float32 input read in place was tried: 1,176 against 474 ms.)
+kernel void ikqdso(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
+                  device const ushort *s [[buffer(2)]], device const ushort *b [[buffer(3)]],
+                  device float *y [[buffer(4)]], constant uint *p [[buffer(30)]],
+                  uint3 tid [[threadgroup_position_in_grid]],
+                  uint simd_group_id [[simdgroup_index_in_threadgroup]],
+                  uint simd_lane_id [[thread_index_in_simdgroup]]) {
+  constexpr int BN = 64, BK = 64;
+  constexpr int BK_padded = BK + 8;
+  constexpr int tile_size = BN * BK_padded;
+  threadgroup IKH16 Ws[2 * tile_size];
+  const int K = int(p[2]), N = int(p[1]), M = int(p[0]);
+  const int K_it = K / BK;
+  const int y_row = int(tid.y) * 64;
+  const int y_col = int(tid.x) * BN;
+  const int tile_rows = min(64, M - y_row);
+  const int sm = 16 * int(simd_group_id);
+  const bool active = sm < tile_rows;
+  const short qid = simd_lane_id >> 2;
+  const short fm = ((qid & 4) | ((simd_lane_id >> 1) & 3));
+  const short fn = ((qid & 2) | (simd_lane_id & 1)) * 4;
+  const uint thread_idx = simd_group_id * 32 + simd_lane_id;
+  const uint lr = thread_idx / 2, lc0 = (thread_idx % 2) * 8;
+  const bool lvalid = uint(y_col) + lr < p[4];
+  const ulong lrow = ulong(p[3]) + y_col + lr;
+  device const uint4 *lw = (device const uint4 *)(w + lrow * (K / 4) + lc0);
+  uint4 raw0 = uint4(0), raw1 = uint4(0);
+  float sc = 0.0f, bs = 0.0f;
+  // (fetch of step kq)
+  #define IKQDS_FETCH(kq) { if (lvalid) { raw0 = lw[(kq) * 4]; raw1 = lw[(kq) * 4 + 1]; ulong g = lrow * (K / 64) + (kq); sc = ikbf(s[g]); bs = ikbf(b[g]); } }
+  #define IKQDS_STORE(dst) { threadgroup IKH16 *o = (dst) + lr * BK_padded + lc0 * 4; \
+    _Pragma("clang loop unroll(full)") for (uint h = 0; h < 2; h++) { uint4 v4 = h == 0 ? raw0 : raw1; \
+      _Pragma("clang loop unroll(full)") for (uint j = 0; j < 4; j++) { uint v = v4[j]; threadgroup IKH16 *oo = o + (h * 4 + j) * 4; \
+        oo[0] = IKH16(float(v & 255u) * sc + bs); oo[1] = IKH16(float((v >> 8) & 255u) * sc + bs); \
+        oo[2] = IKH16(float((v >> 16) & 255u) * sc + bs); oo[3] = IKH16(float(v >> 24) * sc + bs); } } }
+  vec<float, 8> D[4];
+  #pragma clang loop unroll(full)
+  for (short j = 0; j < 4; j++) { D[j] = vec<float, 8>(0); }
+  const device IKH16 *xn = x + ulong(y_row + sm) * K;
+  vec<IKH16, 8> Ac[4];
+  vec<IKH16, 8> An[4];
+  IKQDS_FETCH(0)
+  IKQDS_STORE(Ws)
+  if (active) {
+    #pragma clang loop unroll(full)
+    for (short t = 0; t < 4; t++) { Ac[t] = ikxn_load<const device IKH16 *, IKH16>(xn + t * 16, K, fm, fn, short(16)); }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  for (int k = 0; k < K_it; k++) {
+    const bool more = k + 1 < K_it;
+    if (more) { IKQDS_FETCH(k + 1) }
+    if (active) {
+      const int kn = (more ? k + 1 : k) * BK;
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) { An[t] = ikxn_load<const device IKH16 *, IKH16>(xn + kn + t * 16, K, fm, fn, short(16)); }
+      const threadgroup IKH16 *ws = Ws + (k & 1) * tile_size;
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j += 2) {
+          vec<IKH16, 8> B0 = ikxn_load<const threadgroup IKH16 *, IKH16>(ws + (j * 16) * BK_padded + t * 16, BK_padded, fm, fn, short(16));
+          vec<IKH16, 8> B1 = ikxn_load<const threadgroup IKH16 *, IKH16>(ws + ((j + 1) * 16) * BK_padded + t * 16, BK_padded, fm, fn, short(16));
+          ikxn_mma(D[j], D[j + 1], Ac[t], B0, B1);
+        }
+      }
+      #pragma clang loop unroll(full)
+      for (short t = 0; t < 4; t++) { Ac[t] = An[t]; }
+    }
+    if (more) { IKQDS_STORE(Ws + ((k + 1) & 1) * tile_size) }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (!active) { return; }
+  device float *yo = y + p[8] + ulong(y_row + sm) * p[9] + y_col;
+  #pragma clang loop unroll(full)
+  for (short nn = 0; nn < 4; nn++) {
+    #pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      const short r = fm + i * 8;
+      #pragma clang loop unroll(full)
+      for (short j = 0; j < 4; j++) { if (y_row + sm + r < int(p[5]) && uint(y_col + nn * 16 + fn + j) < p[4]) { yo[ulong(r) * p[9] + nn * 16 + fn + j] = D[nn][i * 4 + j]; } }
+    }
+  }
+}
+
 // (task #1051) ikxqfn with ikxactn as its epilogue: the w13 product writes the activation (bfloat), not the float32 c.
 kernel void ikxqfa(device const IKH16 *x [[buffer(0)]], device const uint *w [[buffer(1)]],
                    device const uchar *s [[buffer(2)]], device const uint *offsets [[buffer(3)]],
@@ -6445,12 +6535,7 @@ kernel void ikxqfa(device const IKH16 *x [[buffer(0)]], device const uint *w [[b
       uchar sv = s[row * (K / 16) + k * 4 + wc / 2];
       float es = float(ikxn_e4m3(sv));
       threadgroup IKH16 *o = Ws + r * BK_padded + wc * 8;
-      #pragma clang loop unroll(full)
-      for (uint n = 0; n < 4; n++) {
-        uchar lo = wb[n], hi = wb[n] >> 4;
-        o[2 * n] = static_cast<IKH16>(es * float(ikxn_fp4(lo)));
-        o[2 * n + 1] = static_cast<IKH16>(es * float(ikxn_fp4(hi)));
-      }
+      ikxn_dec8(*(const device uint *)wb, es, o);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     #pragma clang loop unroll(disable)
@@ -6571,12 +6656,7 @@ kernel void ikxqfg(device const IKH16 *x [[buffer(0)]], device const uint *w [[b
       uchar sv = s[row * (K / 16) + k * 4 + wc / 2];
       float es = float(ikxn_e4m3(sv));
       threadgroup IKH16 *o = Ws + r * BK_padded + wc * 8;
-      #pragma clang loop unroll(full)
-      for (uint n = 0; n < 4; n++) {
-        uchar lo = wb[n], hi = wb[n] >> 4;
-        o[2 * n] = static_cast<IKH16>(es * float(ikxn_fp4(lo)));
-        o[2 * n + 1] = static_cast<IKH16>(es * float(ikxn_fp4(hi)));
-      }
+      ikxn_dec8(*(const device uint *)wb, es, o);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     #pragma clang loop unroll(disable)
