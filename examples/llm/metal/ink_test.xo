@@ -2519,7 +2519,7 @@ fn inkt_kv8_fd(keys: Int) -> (Float, Int) {
   let p1 = mg.xg_alloc(pn * 4)
   let p2 = mg.xg_alloc(pn * 4)
   mg.xg_begin()
-  run(kq8, [kb, vb, kqb, vqb], keys * kh * 2, [u(kvw), u(ring), u(0), u(kh)])
+  run(kq8, [kb, vb, kqb, vqb], keys * kh * 2, [u(kvw), u(ring), u(0), u(kh), u(ring)])
   let _a = kadd(kfd, [qb, kb, vb, bs, p1], 256, ((nsplit + 7) / 8) * kh, 256, [u(d), u(kvw), u(keys), u(nsplit), u(ring), u(1), u(0), u(fsp), u(kh)])
   let _b = kadd(kfdq, [qb, kqb, vqb, bs, p2], 256, ((nsplit + 7) / 8) * kh, 256, [u(d), u(kvw), u(keys), u(nsplit), u(ring), u(1), u(0), u(fsp), u(kh)])
   if mg.xg_commit() < 0 {
@@ -2614,7 +2614,7 @@ fn inkt_kv8_atp(slide: Int, nbk: Int) -> (Float, Int) {
   let o1 = mg.xg_alloc(n * 4)
   let o2 = mg.xg_alloc(n * 4)
   mg.xg_begin()
-  run(kq8, [kb, vb, kqb, vqb], ring * kh * 2, [u(kvw), u(ring), u(0), u(kh)])
+  run(kq8, [kb, vb, kqb, vqb], ring * kh * 2, [u(kvw), u(ring), u(0), u(kh), u(ring)])
   run_plain(kqg, [qb, qm], kh * 8 * d, [u(d), u(per)])
   let _p1 = kadd(kp1, [qm, kb, vb, relb, pb, att1, rb], 32 * per * nbk, kh, 32 * per, [u(0), u(kvw), u(ring), u(first), u(keys), u(extent), u(nbk), u(per), fbits(0.08838834764831845), u(0), u(nh), u(dr)])
   let _p2 = kadd(kp2, [att1, pb, o1], 1024 * nh, 1, 1024, [u(nbk), u(nh), u(nh)])
@@ -2658,7 +2658,7 @@ test "ikkvq's 8 bit codes give back each value to within the group's scale" {
   let kqb = mg.xg_alloc((ring + 32) * rs)
   let vqb = mg.xg_alloc((ring + 32) * rs)
   mg.xg_begin()
-  run(kq8, [kb, vb, kqb, vqb], 7 * kh * 2, [u(kvw), u(ring), u(37), u(kh)])
+  run(kq8, [kb, vb, kqb, vqb], 7 * kh * 2, [u(kvw), u(ring), u(37), u(kh), u(ring)])
   expect(mg.xg_commit() >= 0) == true
   let kbytes = mg.xg_read_at(kqb, 0, ring * rs).view[UInt8]()
   var worst = 0.0
@@ -2686,4 +2686,78 @@ test "ikkvq's 8 bit codes give back each value to within the group's scale" {
   expect(seen == 7 * kh * 128) == true
   expect(worst < 1.6) == true
   expect(worst > 0.0) == true
+}
+
+// ikattfnq (the 8 bit prefill attention through a threadgroup tile, XO_INK_KV8) against ikattfnk on the bfloat16 caches
+// ikkvq quantised: 64 queries after 700 keys, 2 kv heads of 3 heads, a full layer and a sliding one in a ring of 96
+fn inkt_kv8_fn(slide: Int) -> (Float, Int) {
+  let src = "#define IKKV bfloat\n" + ink_src()
+  let kq8 = mk_kernel(src, "ikkvq") ?? _e => return (9.0, 0)
+  let kfn = mk_kernel(src, "ikattfnk") ?? _e => return (9.0, 0)
+  let kfq = mk_kernel(src, "ikattfnq") ?? _e => return (9.0, 0)
+  let pos = 700
+  let nb = 64
+  let per = 3
+  let kh = 2
+  let nh = per * kh
+  let d = 128
+  let kvw = kh * d
+  let extent = 24
+  let window = 70
+  let ring = if slide == 1 { 96 } else { 768 }
+  let pw = nh + nh * d
+  var q: List[Float] = []
+  for i in 0..(nb * nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  var proj: List[Float] = []
+  for i in 0..(nb * pw) {
+    proj.push(Float((i * 29) % 41) / 40.0 - 0.5)
+  }
+  var bias: List[Float] = []
+  for _i in 0..(nb * nh * extent) {
+    bias.push(0.0)
+  }
+  let (kc, vc) = inkt_kv8_data(ring * kvw)
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let bb = mg.xg_alloc(bias.len() * 2 + 64)
+  mg.xg_write_at(bb, 0, q35t_bf16s(bias))
+  let kb = mg.xg_alloc(kc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(kb, 0, q35t_bf16s(kc))
+  let vb = mg.xg_alloc(vc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(vb, 0, q35t_bf16s(vc))
+  let qrb = (ring + 32) * (kvw + (kvw / 64) * 4)
+  let kqb = mg.xg_alloc(qrb)
+  let vqb = mg.xg_alloc(qrb)
+  let n = nb * nh * d
+  let o1 = mg.xg_alloc(n * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  mg.xg_begin()
+  run(kq8, [kb, vb, kqb, vqb], ring * kh * 2, [u(kvw), u(ring), u(0), u(kh), u(ring)])
+  let pr = [u(kvw), u(nh), u(per), u(0), u(nb), u(pos), u(slide), u(window), u(ring), u(16), u(extent), u(pw), u(0), u(nh)]
+  let _a = kadd(kfn, [qb, kb, vb, bb, pb, o1], ((nb + 63) / 64) * 128, nh, 128, pr)
+  let _b = kadd(kfq, [qb, kqb, vqb, bb, pb, o2], ((nb + 63) / 64) * 128, nh, 128, pr)
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(inkt_floats(o2, n), want), nz)
+}
+
+test "the 8 bit caches' prefill attention (ikkvq, ikattfnq) gives ikattfnk's outputs on bfloat16 caches to the 8 bit rounding, on a full layer and a sliding one in a ring" {
+  for slide in [0, 1] {
+    let (off, nz) = inkt_kv8_fn(slide)
+    expect(nz > 10000) == true
+    expect(off < 0.02) == true
+    expect(off > 0.0000001) == true
+  }
 }

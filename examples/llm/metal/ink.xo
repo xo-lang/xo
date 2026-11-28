@@ -428,10 +428,17 @@ struct Ink {
   gen1: Int
   // XO_INK_KV8 (task #1050): 1 when decode attention reads the caches' copy in 8 bits (ikkvq writes it after each cache
   // write; ikattfd3q and ikatp1q read it; the visits' kq and vq), mlx_lm's QuantizedKVCache form, off by default
+  // (Today both caches exist: the 16 bit ones stay the source for prefill, verify and snapshots, so the footprint grows
+  // by the copy, ~2.6 GB at 131,548; XO_INK_KV8DROP below drops them.)
   kv8: Int
+  // XO_INK_KV8DROP=1 (with XO_INK_KV8=1; a measurement, off): the 16 bit caches hold one batch's rows only (a staging area
+  // the cache write kernels fill and ikkvq quantises); every attention reads the 8 bit copy; no snapshots, no cache files
+  kv8drop: Int
   k_kvq: Int
   k_attfdq: Int
   k_atp1q: Int
+  // (a batch's one pass attention on the 8 bit copy: ikattfnq, the nax form, XO_INK_KV8 and the nax bit)
+  k_attfnq: Int
   // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
   // and the values' products before the gate (vm)
   k_attqg: Int
@@ -681,7 +688,25 @@ fn (var m: Ink) kv8_on() -> () ! Str {
   }
   // (ikkvq reads the caches as IKKV, which is half unless defined: bfloat here, the caches' type)
   m.k_kvq = ink_kvq_kernel()?
+  let ft = if m.fnft == 2 { "#define IKFT bfloat\n#define IKFQ bfloat\n" } else if m.fnft == 1 { "#define IKFT bfloat\n" } else { "" }
+  m.k_attfnq = mk_kernel(ft + "#define IKKV bfloat\n" + ink_src(), "ikattfnq")?
   m.kv8 = 1
+  Ok(())
+}
+
+// XO_INK_KV8DROP: the 16 bit caches shrink to a staging area of a batch's rows (m.bx); needs the nax attention for every batch
+fn (var m: Ink) kv8_drop() -> () ! Str {
+  if m.kv8 != 1 || !ink_fa_nax(m.fuse, m.kvh, m.ring, m.max_pos) || m.amm == 0 || m.xhbit(16) || m.gen1 == 0 {
+    return Err("XO_INK_KV8DROP needs XO_INK_KV8=1, the nax attention (XO_INK_FUSE bit 549755813888), XO_INK_AMM and XO_INK_GEN1")
+  }
+  let kvw = m.kv_heads * m.head_dim
+  for i in 0..m.visits.len() {
+    mg.xg_free(m.visits[i].kc)
+    mg.xg_free(m.visits[i].vc)
+    m.visits[i].kc = ink_alloc(((m.bx + 32) * kvw + 1) / 2)?
+    m.visits[i].vc = ink_alloc(((m.bx + 32) * kvw + 1) / 2)?
+  }
+  m.kv8drop = 1
   Ok(())
 }
 
@@ -1050,7 +1075,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
     k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
     k_attfb: mk_kernel(src, "ikattfb")?, k_attfd: mk_kernel(src, "ikattfd3")?, k_attfm: mk_kernel(src, "ikattfm")?,
-    kv8: 0, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?,
+    kv8: 0, kv8drop: 0, k_attfnq: mk_kernel(src, "ikattfnq")?, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
@@ -1613,22 +1638,25 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
       }
     }
     let ring = if ly.sliding { m.ring } else { m.max_pos }
+    // (the ring the 16 bit caches are written with: a batch's room when they are only a staging area, XO_INK_KV8DROP)
+    let ringw = if m.kv8drop > 0 { m.bx } else { ring }
     let slide = if ly.sliding { 1 } else { 0 }
     let per = m.heads / m.kv_heads
     // (XO_INK_FUSE bit 4: when this position's attention goes through matmul2d, the branch below with
     // m.gen1, ikqkvg also lays the queries out by key head in m.qm, which ikattqg1 did in a dispatch of its own)
     let qg1 = m.fuse & 4 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && pos + 1 >= INK_G1K && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
     if qg1 {
-      run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
+      run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
     } else {
-      run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
+      run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
     }
     if m.kv8 > 0 {
-      run(m.k_kvq, [vs.kc, vs.vc, vs.kq, vs.vq], nb * m.kv_heads * 2, [u(kvw), u(ring), u(pos), u(m.kv_heads)])
+      run(m.k_kvq, [vs.kc, vs.vc, vs.kq, vs.vq], nb * m.kv_heads * 2, [u(kvw), u(ring), u(pos), u(m.kv_heads), u(ringw)])
     }
     // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
     var sb0 = 0
-    if m.fuse & 34359738368 != 0 && m.amm > 0 && nb >= INK_MM && hd == 128 && !m.xhbit(16) {
+    let kv8_gen = m.kv8 > 0 && nb == 1 && per == 3 && hd == 128 && m.gen1 > 0 && pos + 1 >= INK_G1K && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2))
+    if m.fuse & 34359738368 != 0 && m.amm > 0 && (nb >= INK_MM || (m.kv8drop > 0 && !kv8_gen)) && hd == 128 && !m.xhbit(16) {
       // (XO_INK_FUSE bit 34359738368: the whole batch in one pass, mlx-lm's method; no score buffer, so no parts)
       if m.fuse & 137438953472 != 0 && m.extent % 64 == 0 && m.d_rel == 16 {
         // (XO_INK_FUSE bit 137438953472: the table as one product)
@@ -1638,7 +1666,12 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
       }
       if ink_fa_nax(m.fuse, m.kvh, ring, m.max_pos) {
         // (XO_INK_FUSE bit 549755813888: mlx's "nax" form, 64 rows a threadgroup, 16 bit caches)
-        let _fn = kadd(m.k_attfnk, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+        let fnq = m.kv8 > 0 && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2)) && m.k_attfnq != 0
+        if fnq {
+          let _fn = kadd(m.k_attfnq, [m.qc, vs.kq, vs.vq, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+        } else {
+          let _fn = kadd(m.k_attfnk, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+        }
       } else {
         let _fa = kadd(if m.kvh > 0 { m.k_attfak } else { m.k_attfa }, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + m.fa_bq - 1) / m.fa_bq) * m.fa_bq * 4, m.heads, m.fa_bq * 4, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
       }
@@ -2635,6 +2668,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   if kv8_env > 0 {
     m.kv8_on()?
     m.kv8 = kv8_env
+    if kv8_env == 1 && (os.env.get("XO_INK_KV8DROP") ?? "") == "1" {
+      m.kv8_drop()?
+    }
   }
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?

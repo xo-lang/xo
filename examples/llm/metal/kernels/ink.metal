@@ -1609,10 +1609,62 @@ static inline vec<FT, 8> ikfn_load(const device ST *src, const ulong ld, const s
   return f;
 }
 
+// ikfn_load from a threadgroup tile of FT (rows ld apart)
+template <typename FT>
+static inline vec<FT, 8> ikfn_loadt(const threadgroup FT *src, const short ld, const short fm, const short fn) {
+  vec<FT, 8> f;
+  src += fm * ld + fn;
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    #pragma clang loop unroll(full)
+    for (short j = 0; j < 4; j++) { f[i * 4 + j] = src[i * 8 * ld + j]; }
+  }
+  return f;
+}
+
+// One thread's share of a 32 key by 128 column tile of the 8 bit form into a threadgroup tile of FT (128 threads: a
+// thread a row's quarter, 32 columns in one group of 64): the dequantization a simdgroup would repeat 4 times.
+template <typename FT>
+static inline void ikfn_tile_q(threadgroup FT *tile, const device uchar *codes, const device uchar *side, const ulong rs, const uint t) {
+  const uint r = t / 4u, c = (t % 4u) * 32u;
+  const uint sw = *(const device uint *)(side + r * rs + (c / 64u) * 4u);
+  const float sc = ikbf(ushort(sw & 0xffffu)), bi = ikbf(ushort(sw >> 16));
+  const device uchar *src = codes + r * rs + c;
+  #pragma clang loop unroll(full)
+  for (uint j = 0; j < 8; j++) {
+    const float4 v = float4(*(const device uchar4 *)(src + j * 4)) * sc + bi;
+    #pragma clang loop unroll(full)
+    for (uint e = 0; e < 4; e++) { tile[r * 128u + c + j * 4 + e] = FT(v[e]); }
+  }
+}
+
+// ikfn_load on the 8 bit form (ikkvq's rows: codes, then a side word a group of 64): src the codes of the
+// fragment's first row and column, side the side word of the group the columns are in, on the same row.
+template <typename FT>
+static inline vec<FT, 8> ikfn_loadq(const device uchar *src, const device uchar *side, const ulong rs,
+                                    const short fm, const short fn) {
+  vec<FT, 8> f;
+  src += fm * rs + fn;
+  side += fm * rs;
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    const uint sw = *(const device uint *)(side + i * 8 * rs);
+    const float sc = ikbf(ushort(sw & 0xffffu)), bi = ikbf(ushort(sw >> 16));
+    // (fn is a multiple of 4 and rs of 4: one aligned 4 byte load)
+    const float4 c = float4(*(const device uchar4 *)(src + i * 8 * rs));
+    const float4 v = c * sc + bi;
+    #pragma clang loop unroll(full)
+    for (short j = 0; j < 4; j++) { f[i * 4 + j] = FT(v[j]); }
+  }
+  return f;
+}
+
+// KT uchar: the caches are the 8 bit form (kc, vc are ikkvq's kq, vq)
 template <typename KT, typename FT, typename QT>
 static inline void ikattfn_body(device const float *qc, device const KT *kc, device const KT *vc,
                                 device const half *bt, device const float *proj, device float *out,
-                                constant uint *p, uint3 tgp, uint sg, uint lane) {
+                                constant uint *p, uint3 tgp, uint sg, uint lane,
+                                threadgroup FT *ktile, threadgroup FT *vtile) {
   constexpr float LOG2E = 1.4426950408889634f;
   constexpr int D = 128, BQ = 64, BK = 32;
   const int L = int(p[4]);
@@ -1664,8 +1716,20 @@ static inline void ikattfn_body(device const float *qc, device const KT *kc, dev
   const int first_key = WINDOW > 0 ? max(0, first_diag - WINDOW + 1) : 0;
 
   for (int k0 = first_key / BK * BK; k0 <= last_diag; k0 += BK) {
-    const device KT *kp = kc + ulong(uint(k0) % ring) * kvw + kv_head * D;
-    const device KT *vp = vc + ulong(uint(k0) % ring) * kvw + kv_head * D;
+    constexpr bool Q8 = metal::is_same<KT, uchar>::value;
+    const ulong rs = Q8 ? kvw + (kvw / 64) * 4 : kvw;
+    const device KT *kp = kc + ulong(uint(k0) % ring) * rs + kv_head * D;
+    const device KT *vp = vc + ulong(uint(k0) % ring) * rs + kv_head * D;
+    // (8 bit: the side word of the head's group g is at the row's kvw + (kv_head * 2 + g) * 4)
+    const device KT *ks = kc + ulong(uint(k0) % ring) * rs + kvw + kv_head * 8;
+    const device KT *vs = vc + ulong(uint(k0) % ring) * rs + kvw + kv_head * 8;
+    if constexpr (Q8) {
+      // (the keys' and values' tile once for the threadgroup's 4 simdgroups)
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      ikfn_tile_q<FT>(ktile, (const device uchar *)kp, (const device uchar *)ks, rs, sg * 32u + lane);
+      ikfn_tile_q<FT>(vtile, (const device uchar *)vp, (const device uchar *)vs, rs, sg * 32u + lane);
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
     // S = Q @ K.T
     vec<float, 8> st[2];
     st[0] = vec<float, 8>(0.0f);
@@ -1678,8 +1742,14 @@ static inline void ikattfn_body(device const float *qc, device const KT *kc, dev
         #pragma clang loop unroll(full)
         for (short j = 0; j < 4; j++) { qf[i * 4 + j] = QT(qrow[i][id * 16 + j]); }
       }
-      const vec<FT, 8> k0f = ikfn_load<FT>(kp + id * 16, kvw, fm, fn);
-      const vec<FT, 8> k1f = ikfn_load<FT>(kp + 16 * kvw + id * 16, kvw, fm, fn);
+      vec<FT, 8> k0f, k1f;
+      if constexpr (Q8) {
+        k0f = ikfn_loadt<FT>(ktile + id * 16, 128, fm, fn);
+        k1f = ikfn_loadt<FT>(ktile + 16 * 128 + id * 16, 128, fm, fn);
+      } else {
+        k0f = ikfn_load<FT>(kp + id * 16, kvw, fm, fn);
+        k1f = ikfn_load<FT>(kp + 16 * kvw + id * 16, kvw, fm, fn);
+      }
       ikfn_mma_s(st[0], st[1], qf, k0f, k1f);
     }
     // the scale, the relative term, what a row may not see
@@ -1759,8 +1829,14 @@ static inline void ikattfn_body(device const float *qc, device const KT *kc, dev
       }
       #pragma clang loop unroll(full)
       for (short ik = 0; ik < 2; ik++) {
-        const vec<FT, 8> v0f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16, kvw, fm, fn);
-        const vec<FT, 8> v1f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16 + 16, kvw, fm, fn);
+        vec<FT, 8> v0f, v1f;
+        if constexpr (Q8) {
+          v0f = ikfn_loadt<FT>(vtile + ik * 16 * 128 + id * 16, 128, fm, fn);
+          v1f = ikfn_loadt<FT>(vtile + ik * 16 * 128 + id * 16 + 16, 128, fm, fn);
+        } else {
+          v0f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16, kvw, fm, fn);
+          v1f = ikfn_load<FT>(vp + ik * 16 * kvw + id * 16 + 16, kvw, fm, fn);
+        }
         ikfn_mma_v(ot[id], ot[id + 1], st[ik], v0f, v1f);
       }
     }
@@ -1790,7 +1866,7 @@ kernel void ikattfn(device const float *qc [[buffer(0)]], device const float *kc
                     uint3 tgp [[threadgroup_position_in_grid]],
                     uint sg [[simdgroup_index_in_threadgroup]],
                     uint lane [[thread_index_in_simdgroup]]) {
-  ikattfn_body<float, half, half>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+  ikattfn_body<float, half, half>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane, nullptr, nullptr);
 }
 
 // The type of ikattfnk's key and value fragments (matmul2d's right operands in cooperative tensors): half in
@@ -1819,7 +1895,20 @@ kernel void ikattfnk(device const float *qc [[buffer(0)]], device const IKKV *kc
                      uint3 tgp [[threadgroup_position_in_grid]],
                      uint sg [[simdgroup_index_in_threadgroup]],
                      uint lane [[thread_index_in_simdgroup]]) {
-  ikattfn_body<IKKV, IKFT, IKFQ>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+  ikattfn_body<IKKV, IKFT, IKFQ>(qc, kc, vc, bt, proj, out, p, tgp, sg, lane, nullptr, nullptr);
+}
+
+// ikattfnk on the 8 bit caches (ikkvq's kq, vq in place of kc, vc); p as ikattfnk's
+kernel void ikattfnq(device const float *qc [[buffer(0)]], device const uchar *kq [[buffer(1)]],
+                     device const uchar *vq [[buffer(2)]], device const half *bt [[buffer(3)]],
+                     device const float *proj [[buffer(4)]], device float *out [[buffer(5)]],
+                     constant uint *p [[buffer(30)]],
+                     uint3 tgp [[threadgroup_position_in_grid]],
+                     uint sg [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup IKFT ktile[32 * 128];
+  threadgroup IKFT vtile[32 * 128];
+  ikattfn_body<uchar, IKFT, IKFQ>(qc, kq, vq, bt, proj, out, p, tgp, sg, lane, ktile, vtile);
 }
 
 // Attention for one position (generation; task #1012) through matmul2d, exact precision, as a batch's is: the
@@ -5465,7 +5554,8 @@ static inline float4 ikq8x4(device const uchar *data, device const uchar *side) 
 }
 
 // ikkvq: the rows of the caches written this step (pos0 ... pos0 + nb - 1) quantised. A threadgroup of one SIMD
-// group a (row, kv head, K or V), z = (bi * kv heads + head) * 2 + isV. p: kvw, ring, pos0, kv heads
+// group a (row, kv head, K or V), z = (bi * kv heads + head) * 2 + isV. p: kvw, ring, pos0, kv heads, the ring of the
+// 16 bit caches the rows are read from (the same ring, or a batch's room when those are only a staging area)
 kernel void ikkvq(device const IKKV *kc [[buffer(0)]], device const IKKV *vc [[buffer(1)]],
                   device uchar *kq [[buffer(2)]], device uchar *vq [[buffer(3)]],
                   constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
@@ -5473,7 +5563,8 @@ kernel void ikkvq(device const IKKV *kc [[buffer(0)]], device const IKKV *vc [[b
   const uint KH = p[3], z = tg.y, bi = z / (KH * 2u), r = z % (KH * 2u), h = r / 2u, isv = r % 2u;
   const ulong slot = ulong((p[2] + bi) % p[1]);
   const ulong rs = ulong(p[0]) + ulong(p[0] / 64u) * 4u;
-  const device IKKV *src = (isv != 0u ? vc : kc) + slot * p[0] + h * 128u;
+  const ulong sslot = ulong((p[2] + bi) % p[4]);
+  const device IKKV *src = (isv != 0u ? vc : kc) + sslot * p[0] + h * 128u;
   device uchar *dst = (isv != 0u ? vq : kq) + slot * rs;
   float v[2][2];
   for (uint g = 0; g < 2u; g++) {
