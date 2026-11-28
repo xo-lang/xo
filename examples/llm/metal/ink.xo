@@ -464,6 +464,8 @@ struct Ink {
   k_xact: Int
   k_xsums: Int
   k_xqfg: Int
+  k_xqfnb: Int
+  k_xsumsb: Int
   fxh: Int
   xsl: Int
   xsb: Int
@@ -576,6 +578,8 @@ fn (var m: Ink) half16(bfloat: Bool) -> () ! Str {
   m.k_xqfhp = mk_kernel(bs, "ikxqfhp")?
   m.k_xgathh = mk_kernel(bs, "ikxgathh")?
   m.k_xqfg = mk_kernel(bs, "ikxqfg")?
+  m.k_xqfnb = mk_kernel(bs, "ikxqfnb")?
+  m.k_xsumsb = mk_kernel(bs, "ikxsumsb")?
   // (the 16 bit kernels of the float4 layers' nax path: compiled with the same IKH16 as ikxgathh's output)
   m.k_xqfn = mk_kernel(bs, "ikxqfn")?
   m.k_xactn = mk_kernel(bs, "ikxactn")?
@@ -1098,7 +1102,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     kv8: 0, kv8drop: 0, k_attfnq: mk_kernel(src, "ikattfnq")?, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
-    k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?, k_xqfg: mk_kernel(src, "ikxqfg")?, fxh: ink_alloc(bx * h / 2 + 16)?,
+    k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?, k_xqfg: mk_kernel(src, "ikxqfg")?, k_xqfnb: mk_kernel(src, "ikxqfnb")?, k_xsumsb: mk_kernel(src, "ikxsumsb")?, fxh: ink_alloc(bx * h / 2 + 16)?,
     xsl: ink_alloc(bx * 32)?, xsb: ink_alloc(xslots)?, xte: ink_alloc(xslots / INK_XM)?, xtb: ink_alloc(xslots / (4 * INK_XM) + 1)?, xts: ink_alloc(xslots / INK_XM)?, xse: ink_alloc(xslots)?, xof: ink_alloc(experts + 2)?,
     xgx: ink_alloc(xslots * h)?, xc: ink_alloc(xslots * 2 * inter)?, xh: ink_alloc(xslots * inter)?,
     xpart: ink_alloc(xslots * h)?,
@@ -1193,6 +1197,7 @@ const INK_FB_50: Int = 1125899906842624
 const INK_FB_51: Int = 2251799813685248
 const INK_FB_52: Int = 4503599627370496  // ikrouteru, ikrouter's sums with the loads hoisted, same bits (#1050)
 const INK_FB_61: Int = 2305843009213693952  // ikqds, the dense 8 bit product with the rows decoded inside it, mlx's staged tile (#1051)
+const INK_FB_34: Int = 17179869184  // ikxqfnb and ikxsumsb, the experts' w2 outputs as bf16 (mlx's method, changes the bits; default off, #1051)
 const INK_FB_36: Int = 68719476736  // ikxqfg, ikxqfa reading the activation through the slots, no ikxgathh (#1051)
 const INK_FB_62: Int = 4611686018427387904  // ikxqfa, ikxqfn with ikxactn as its epilogue (#1051)
 const INK_FB_53: Int = 9007199254740992
@@ -2022,8 +2027,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
             run_plain(m.k_xactn, [m.xc, ly.g13, m.xse, m.xhh], xs * m.inter, [u(m.inter), u(fl)])
           }
           }
-          let _dn = kadd(m.k_xqfn, [m.xhh, ly.w2, ly.s2, m.xof, m.xpart], (h / 64) * 128, xs / 64 + m.experts, 128, [u(m.inter), u(h), u(xs), u(m.experts)])
-          run_plain(m.k_xsums, [m.xpart, ly.g2, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
+          let xbf = m.fuse & INK_FB_34 != 0
+          let _dn = kadd(if xbf { m.k_xqfnb } else { m.k_xqfn }, [m.xhh, ly.w2, ly.s2, m.xof, m.xpart], (h / 64) * 128, xs / 64 + m.experts, 128, [u(m.inter), u(h), u(xs), u(m.experts)])
+          run_plain(if xbf { m.k_xsumsb } else { m.k_xsums }, [m.xpart, ly.g2, m.idx, m.wt, m.xsl, m.eo], nb * h, [u(h), u(m.top_k), fbits(8.0), u(fl)])
         } else if (ly.fp && m.xhbit(1)) || (!ly.fp && m.xhbit(2)) {
           run_plain(m.k_xgathh, [m.fx, m.xsb, m.xgh], xs * h, [u(h), u(0), u(h)])
           // (the tiles of 64 slots as the float32 products take them, then the units left over)
