@@ -8767,7 +8767,8 @@ kernel void iknaxprep(device const float *qc [[buffer(0)]], device const float *
   const uint HQ = p[1], L = p[4], sb0 = p[3];
   const uint per = HQ * 128u;
   // (four values a thread: per is a multiple of 128, so a group of four stays in one row and one head)
-  if (gid * 4u < L * per) {
+  // (p[19] != 0: ikqkv already wrote qh and sk, as XO_INK_FUSE bit 262144 asks; only the parameters are made here)
+  if (p[19] == 0u && gid * 4u < L * per) {
     const uint e = gid * 4u;
     const uint row = e / per, rem = e % per;
     const float4 v = *(device const float4 *)(qc + ulong(sb0 + row) * per + rem);

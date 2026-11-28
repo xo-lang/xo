@@ -1273,7 +1273,10 @@ const INK_FUSE_EXACT: Int = 2769518479
 // ikxtiles128, 128 row tiles of eight simdgroups, 128 deep K steps, the tile index on grid x in groups of 32, 8 KB of extra
 // threadgroup memory; logits bit-identical on 256 teacher-forced positions, 16,468 token read 3,441/3,467/3,449/3,441 to
 // 3,380/3,384/3,379/3,401 ms in four alternating pairs, ikxqfg 1,013 to 944 ms and ikxqfn 511 to 463 ms in KPROF=2).
-const INK_FUSE: Int = 8264387863418503119
+// And 2^18 (task #1050: ikqkv and ikqkvk write the queries and sinks as bf16 for the NAX attention, so iknaxprep makes only its
+// parameters: logits bit-identical on 256 teacher-forced positions, 16,468 token read 3,844/3,840/3,838 to 3,823/3,833/3,825 ms in three
+// alternating pairs, iknaxprep 44.5 to 5.0 ms in KPROF=2).
+const INK_FUSE: Int = 8264387863418765263
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -1857,8 +1860,12 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
               }
               edges.push(e)
             }
-            let pp = [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr), u(0), u(nk), u(r0a + ring), u(klp), u(pad)]
-            let _np = kadd(m.k_nxp, [m.qc, m.proj, m.nxq, m.nxs, m.nxp], ((nb * m.heads * 32 + 127) / 128) * 128, 1, 128, pp)
+            // (XO_INK_FUSE bit 262144: ikqkv wrote the bf16 queries and sinks, so iknaxprep makes only the parameters)
+            let qpre = m.fuse & INK_FB_18 != 0
+            let nxq = if qpre { m.qhb } else { m.nxq }
+            let nxs = if qpre { m.skb } else { m.nxs }
+            let pp = [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr), u(0), u(nk), u(r0a + ring), u(klp), u(pad), u(if qpre { 1 } else { 0 })]
+            let _np = kadd(m.k_nxp, [m.qc, m.proj, nxq, nxs, m.nxp], if qpre { 128 } else { ((nb * m.heads * 32 + 127) / 128) * 128 }, 1, 128, pp)
             let ne = edges.len() - 1
             for i in 0..ne {
               let kb0 = edges[i]
@@ -1867,10 +1874,10 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
               let pq = [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr), u(kb0), u(kb1), u(base + ring), u(klp), u(pad)]
               var kx = m.k_nx
               if ne > 1 {
-                let _ne = kadd(m.k_nxe, [m.nxq, vs.kc, vs.vc, m.bt, m.nxs, m.ho, m.nxp], 1, 1, 1, pq)
+                let _ne = kadd(m.k_nxe, [nxq, vs.kc, vs.vc, m.bt, nxs, m.ho, m.nxp], 1, 1, 1, pq)
                 kx = if i == 0 { m.k_nxf } else if i == ne - 1 { m.k_nxl } else { m.k_nxm }
               }
-              let _nn = kadd(kx, [m.nxq, vs.kc, vs.vc, m.bt, m.nxs, m.ho, m.nxp, m.nxst, m.proj], ((nb + 31) / 32) * 128, m.heads, 128, pq)
+              let _nn = kadd(kx, [nxq, vs.kc, vs.vc, m.bt, nxs, m.ho, m.nxp, m.nxst, m.proj], ((nb + 31) / 32) * 128, m.heads, 128, pq)
             }
           } else {
             let _fn = kadd(kfn, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
