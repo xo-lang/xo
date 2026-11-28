@@ -2795,11 +2795,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       }
     }
   }
-  // (XO_INK_ASYNC=1, task #1050: plain greedy decode with the GPU's own argmax feeding the next step's embedding, so
+  // (on by default, XO_INK_ASYNC=0 turns it off; lead 2026-11-28: identical tokens, no precision change; task #1050: plain greedy decode with the GPU's own argmax feeding the next step's embedding, so
   // step n + 1 is encoded and queued while step n runs, and the host reads n's token one step behind; a stop token
   // is seen one step late, so the caches hold one position more than the output)
   let total = max_tokens - out.len()
-  if (os.env.get("XO_INK_ASYNC") ?? "") == "1" && !spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && !margin_on && !kprof_on && total > 1 && total <= INK_ASYNC_MAX && pos + total <= m.max_pos {
+  if (os.env.get("XO_INK_ASYNC") ?? "") != "0" && !spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && !margin_on && !kprof_on && total > 1 && total <= INK_ASYNC_MAX && pos + total <= m.max_pos {
     var sent = 0
     var got = 0
     var wait_us = 0
