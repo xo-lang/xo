@@ -112,6 +112,8 @@ struct InkVisit {
   pass: Int
   kc: Int
   vc: Int
+  kq: Int
+  vq: Int
   ck: Int
   cv: Int
   ca: Int
@@ -415,6 +417,12 @@ struct Ink {
   k_attfm: Int
   vpart: Int
   gen1: Int
+  // XO_INK_KV8 (task #1050): 1 when decode attention reads the caches' copy in 8 bits (ikkvq writes it after each cache
+  // write; ikattfd3q and ikatp1q read it; the visits' kq and vq), mlx_lm's QuantizedKVCache form, off by default
+  kv8: Int
+  k_kvq: Int
+  k_attfdq: Int
+  k_atp1q: Int
   // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
   // and the values' products before the gate (vm)
   k_attqg: Int
@@ -587,6 +595,86 @@ fn (var m: Ink) kvbf() -> () ! Str {
 // the plan's step D): 3, the key and value caches as bfloat16, mlx-lm's storage. The exact opt-in keeps
 // float32 caches unless XO_INK_KVH asks; XO_INK_KVH=0 gives float32 caches in the default precision.
 const INK_KVH_DEF: Int = 3
+
+// XO_INK_KV8CHECK=1 (task #1050): after the prompt, for each visit, the dequantized 8 bit rows against the bfloat16 rows
+// of the last 600 positions: the largest error in units of the group's scale, and the count of values off by more than
+// 1.6 scales, printed a visit.
+fn (m: Ink) kv8_check(pos: Int) -> Str {
+  var rep = ""
+  let kvw = m.kv_heads * m.head_dim
+  let rs = kvw + (kvw / 64) * 4
+  for i in 0..m.visits.len() {
+    let vs = m.visits[i]
+    let ly = m.layers[vs.il]
+    let ring = ly.sliding && m.ring < m.max_pos
+    let n = if ring { m.ring } else { m.max_pos }
+    var bad = 0
+    var worst = 0.0
+    var cnt = 0
+    for t in 0..2 {
+      let kcb = if t == 0 { vs.kc } else { vs.vc }
+      let kqb = if t == 0 { vs.kq } else { vs.vq }
+      for back in 1..600 {
+        let at = pos - back
+        if at < 0 {
+          continue
+        }
+        let slot = at % n
+        let c = mg.xg_read_at(kcb, slot * kvw * 2, kvw * 2).view[UInt16]()
+        let q = mg.xg_read_at(kqb, slot * rs, rs).view[UInt8]()
+        for g in 0..(kvw / 64) {
+          let so = kvw + g * 4
+          let sc = Float(Float32.from_bits(UInt32(Int(q[so + 1]) * 256 + Int(q[so])) * 65536))
+          let bi = Float(Float32.from_bits(UInt32(Int(q[so + 3]) * 256 + Int(q[so + 2])) * 65536))
+          for j in 0..64 {
+            let want = Float(Float32.from_bits(UInt32(Int(c[g * 64 + j])) * 65536))
+            let got = Float(q[g * 64 + j]) * sc + bi
+            let e = (if got > want { got - want } else { want - got }) / sc
+            if e > 1.6 {
+              bad = bad + 1
+            }
+            if e > worst {
+              worst = e
+            }
+            cnt = cnt + 1
+          }
+        }
+      }
+    }
+    rep = rep + "kv8check visit ${i} layer ${vs.il} sliding ${ly.sliding}: values ${cnt}, off by more than 1.6 scales ${bad}, worst ${worst} scales\n"
+  }
+  rep
+}
+
+// XO_INK_KV8=1 (a switch, off by default; task #1050): a copy of the caches in 8 bits, groups of 64 values with a
+// bfloat16 scale and bias (mlx_lm's QuantizedKVCache form), which one position's attention (the flash decode of
+// the full layers, the two pass kernels of the sliding layers) reads in place of the 16 bit caches: 1,088 bytes
+// a position and tensor where bfloat16 has 2,048. The 16 bit caches stay (prefill and the other kernels read
+// them), so this saves reads, not memory. Needs bfloat16 caches (XO_INK_KVH=3), 128 values a head, 3 heads a kv
+// head. Called after kv16, before any token.
+// ikkvq as the engine runs it: reading the caches as bfloat16 (IKKV is half unless defined, which gave wrong codes
+// until 2026-11-28; ink_test.xo runs this one)
+fn ink_kvq_kernel() -> Int ! Str {
+  mk_kernel("#define IKKV bfloat\n" + ink_src(), "ikkvq")
+}
+
+fn (var m: Ink) kv8_on() -> () ! Str {
+  let kvw = m.kv_heads * m.head_dim
+  if m.kvh != 3 || m.head_dim != 128 || m.heads != 3 * m.kv_heads || kvw % 64 != 0 {
+    return Err("XO_INK_KV8 needs bfloat16 caches (XO_INK_KVH=3), 128 values a head and 3 heads a kv head")
+  }
+  let rw = (kvw + (kvw / 64) * 4) / 4
+  for i in 0..m.visits.len() {
+    let ring = m.layers[m.visits[i].il].sliding && m.ring < m.max_pos
+    let held = if ring { m.ring } else { m.max_pos }
+    m.visits[i].kq = ink_alloc((held + 32) * rw)?
+    m.visits[i].vq = ink_alloc((held + 32) * rw)?
+  }
+  // (ikkvq reads the caches as IKKV, which is half unless defined: bfloat here, the caches' type)
+  m.k_kvq = ink_kvq_kernel()?
+  m.kv8 = 1
+  Ok(())
+}
 
 // Sets the caches' storage (XO_INK_KVH), before any token is run: 0 float32; 1 IEEE half (a measurement
 // switch); 2 half with one position's tiles in half too; 3 bfloat16, mlx-lm's storage (task #1045 step D).
@@ -892,7 +980,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
     let held = if local.contains(il) && window + bx < max_pos { window + bx } else { max_pos }
-    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
+    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, kq: 0, vq: 0, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
@@ -953,6 +1041,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
     k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
     k_attfb: mk_kernel(src, "ikattfb")?, k_attfd: mk_kernel(src, "ikattfd3")?, k_attfm: mk_kernel(src, "ikattfm")?,
+    kv8: 0, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?,
@@ -1525,6 +1614,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     } else {
       run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
     }
+    if m.kv8 > 0 {
+      run(m.k_kvq, [vs.kc, vs.vc, vs.kq, vs.vq], nb * m.kv_heads * 2, [u(kvw), u(ring), u(pos), u(m.kv_heads)])
+    }
     // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
     var sb0 = 0
     if m.fuse & 34359738368 != 0 && m.amm > 0 && nb >= INK_MM && hd == 128 && !m.xhbit(16) {
@@ -1592,6 +1684,25 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         let ranges = (kt64 + INK_VR - 1) / INK_VR
+        if m.kv8 > 0 && per == 3 && hd == 128 && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2)) {
+          // (XO_INK_KV8: the 8 bit caches; full layers by the flash decode, sliding layers by the two pass kernels)
+          if !ly.sliding {
+            let fsp = 256
+            let nsplit = (kt + fsp - 1) / fsp
+            run_plain(m.k_attfb, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(m.d_rel), u(m.extent)])
+            let _fd = kadd(m.k_attfdq, [m.qc, vs.kq, vs.vq, m.att, m.vpart], 256, ((nsplit + 7) / 8) * m.kv_heads, 256, [u(hd), u(kvw), u(kt), u(nsplit), u(ring), u(s2), u(m.extent), u(fsp), u(m.kv_heads)])
+            let _fm = kadd(m.k_attfm, [m.vpart, m.proj, m.ho], 256, m.heads, 256, [u(hd), u(nsplit), u(roff + nr + qw), u(roff + nr)])
+          } else {
+            if !qg1 {
+              run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
+            }
+            let nbk = m.atpb_s
+            let _p1 = kadd(m.k_atp1q, [m.qm, vs.kq, vs.vq, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads, 32 * per, [u(0), u(kvw), u(ring), u(first1), u(kt), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel)])
+            let _p2 = kadd(m.k_atp2, [m.att, m.proj, m.ho], 1024 * m.heads, 1, 1024, [u(nbk), u(m.heads), u(roff + nr)])
+          }
+          sb0 = sb0 + sn
+          continue
+        }
         if m.fuse & 9007199254740992 != 0 && !ly.sliding && per == 3 && hd == 128 && (m.kvh == 1 || m.kvh == 3) && kt >= 32768 {
           // (XO_INK_FUSE bit 9007199254740992: flash decode, oMLX's long_attention and its merge, task #1051)
           let fsp = if m.fuse & 18014398509481984 != 0 { 64 } else { 256 }  // (bit 18014398509481984: 64 keys a SIMD group)
@@ -2347,6 +2458,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     m.atpb_g = if bg >= 1 && bg <= 128 { bg } else { 64 }
   }
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
+  let kv8_env = Int.parse(os.env.get("XO_INK_KV8") ?? "") ?? 0
+  if kv8_env > 0 {
+    m.kv8_on()?
+    m.kv8 = kv8_env
+  }
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
@@ -2728,6 +2844,9 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   let prompt_ms = os.clock.since(t1).millis()
   os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
+  if m.kv8 > 0 && (os.env.get("XO_INK_KV8CHECK") ?? "") == "1" {
+    os.stdio.println(m.kv8_check(ids.len()))
+  }
   // (XO_INK_KEEP=1, a check of snap_keep / snap_back: the state after the prompt is kept, 8 tokens are generated,
   // the state is put back and the same 8 are asked for again)
   if (os.env.get("XO_INK_KEEP") ?? "") == "1" {

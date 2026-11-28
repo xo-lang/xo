@@ -2301,3 +2301,218 @@ test "ikargp and ikargr give the first of the largest logit" {
     expect(Int(mg.xg_read_at(hb, 12, 4).view[UInt32]()[0])) == top
   }
 }
+
+// The 8 bit caches (XO_INK_KV8, task #1050): ikkvq quantises bfloat16 caches (groups of 64, a bfloat16 scale and
+// bias) and ikattfd3q and ikatp1q read them. Against the same kernels on the bfloat16 caches the attention's
+// outputs differ by the 8 bit rounding only: a few thousandths of the largest output, never zero.
+fn inkt_kv8_data(n: Int) -> (List[Float], List[Float]) {
+  var kc: List[Float] = []
+  var vc: List[Float] = []
+  for i in 0..n {
+    kc.push(Float((i * 53 + 7) % 97) / 97.0 - 0.5 + Float((i / 128) % 5) * 0.3)
+    vc.push(Float((i * 31 + 5) % 89) / 44.0 - 0.2)
+  }
+  (kc, vc)
+}
+
+fn inkt_kv8_fd(keys: Int) -> (Float, Int) {
+  let src = "#define IKKV bfloat\n" + ink_src()
+  let kq8 = mk_kernel(src, "ikkvq") ?? _e => return (9.0, 0)
+  let kfdq = mk_kernel(src, "ikattfd3q") ?? _e => return (9.0, 0)
+  let kfd = mk_kernel(src, "ikattfd3") ?? _e => return (9.0, 0)
+  let per = 3
+  let kh = 2
+  let nh = per * kh
+  let d = 128
+  let kvw = kh * d
+  let ring = 768
+  let fsp = 64
+  let nsplit = (keys + fsp - 1) / fsp
+  var q: List[Float] = []
+  for i in 0..(nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  let (kc, vc) = inkt_kv8_data(ring * kvw)
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let kb = mg.xg_alloc(kc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(kb, 0, q35t_bf16s(kc))
+  let vb = mg.xg_alloc(vc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(vb, 0, q35t_bf16s(vc))
+  let rb = (ring + 32) * (kvw + (kvw / 64) * 4)
+  let kqb = mg.xg_alloc(rb)
+  let vqb = mg.xg_alloc(rb)
+  let bs = mg.xg_alloc(4 * nh * 8)
+  mg.xg_write_at(bs, 0, q35t_f32s([0.0, 0.0]))
+  let pn = kh * per * nsplit * (d + 2)
+  let p1 = mg.xg_alloc(pn * 4)
+  let p2 = mg.xg_alloc(pn * 4)
+  mg.xg_begin()
+  run(kq8, [kb, vb, kqb, vqb], keys * kh * 2, [u(kvw), u(ring), u(0), u(kh)])
+  let _a = kadd(kfd, [qb, kb, vb, bs, p1], 256, ((nsplit + 7) / 8) * kh, 256, [u(d), u(kvw), u(keys), u(nsplit), u(ring), u(1), u(0), u(fsp), u(kh)])
+  let _b = kadd(kfdq, [qb, kqb, vqb, bs, p2], 256, ((nsplit + 7) / 8) * kh, 256, [u(d), u(kvw), u(keys), u(nsplit), u(ring), u(1), u(0), u(fsp), u(kh)])
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let a = inkt_floats(p1, pn)
+  let b = inkt_floats(p2, pn)
+  var want: List[Float] = []
+  var got: List[Float] = []
+  var nz = 0
+  for r in 0..(kh * per * nsplit) {
+    let la = a[r * (d + 2) + d + 1]
+    let lb = b[r * (d + 2) + d + 1]
+    for i in 0..d {
+      want.push(a[r * (d + 2) + i] / a[r * (d + 2) + d + 1])
+      got.push(b[r * (d + 2) + i] / b[r * (d + 2) + d + 1])
+    }
+    if la > 0.0 && lb > 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(got, want), nz)
+}
+
+test "the 8 bit caches' flash decode (ikkvq, ikattfd3q) gives ikattfd3's outputs on bfloat16 caches to the 8 bit rounding, over 701 and 300 keys" {
+  for keys in [701, 300] {
+    let (off, nz) = inkt_kv8_fd(keys)
+    expect(nz > 10) == true
+    expect(off < 0.01) == true
+    expect(off > 0.0000001) == true
+  }
+}
+
+fn inkt_kv8_atp(slide: Int, nbk: Int) -> (Float, Int) {
+  let src = "#define IKKV bfloat\n" + ink_src()
+  let kq8 = mk_kernel(src, "ikkvq") ?? _e => return (9.0, 0)
+  let kp1 = mk_kernel(src, "ikatp1") ?? _e => return (9.0, 0)
+  let kp1q = mk_kernel(src, "ikatp1q") ?? _e => return (9.0, 0)
+  let kp2 = mk_kernel(src, "ikatp2") ?? _e => return (9.0, 0)
+  let kqg = mk_kernel(src, "ikattqg1") ?? _e => return (9.0, 0)
+  let pos = 700
+  let per = 3
+  let kh = 2
+  let nh = per * kh
+  let d = 128
+  let kvw = kh * d
+  let dr = 16
+  let extent = 24
+  let window = 70
+  let s = 768
+  let ring = if slide == 1 { 96 } else { s }
+  let pw = nh + nh * d
+  var q: List[Float] = []
+  for i in 0..(nh * d) {
+    q.push(Float((i * 37 + 11) % 101) / 101.0 - 0.5)
+  }
+  var r: List[Float] = []
+  for i in 0..(nh * dr) {
+    r.push(Float((i * 17 + 3) % 29) / 29.0 - 0.4)
+  }
+  let (kc, vc) = inkt_kv8_data(ring * kvw)
+  var rel: List[Float] = []
+  for i in 0..(dr * extent) {
+    rel.push(Float((i * 5) % 9) / 8.0 - 0.5)
+  }
+  var proj: List[Float] = []
+  for i in 0..pw {
+    proj.push(Float((i * 29) % 41) / 10.0 - 2.0)
+  }
+  let qb = mg.xg_alloc(q.len() * 4)
+  mg.xg_write_at(qb, 0, q35t_f32s(q))
+  let rb = mg.xg_alloc(r.len() * 4)
+  mg.xg_write_at(rb, 0, q35t_f32s(r))
+  let kb = mg.xg_alloc(kc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(kb, 0, q35t_bf16s(kc))
+  let vb = mg.xg_alloc(vc.len() * 2 + 64 * kvw)
+  mg.xg_write_at(vb, 0, q35t_bf16s(vc))
+  let qrb = (ring + 32) * (kvw + (kvw / 64) * 4)
+  let kqb = mg.xg_alloc(qrb)
+  let vqb = mg.xg_alloc(qrb)
+  let relb = mg.xg_alloc(rel.len() * 2 + 64)
+  mg.xg_write_at(relb, 0, q35t_bf16s(rel))
+  let pb = mg.xg_alloc(proj.len() * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(proj))
+  let n = nh * d
+  let first = if slide == 1 { pos - window + 1 } else { 0 }
+  let keys = pos - first + 1
+  let boff = nh * nbk * 128 + 2 * nh * nbk
+  let qm = mg.xg_alloc(kh * 8 * d * 4)
+  let att1 = mg.xg_alloc(boff * 4)
+  let att2 = mg.xg_alloc(boff * 4)
+  let o1 = mg.xg_alloc(n * 4)
+  let o2 = mg.xg_alloc(n * 4)
+  mg.xg_begin()
+  run(kq8, [kb, vb, kqb, vqb], ring * kh * 2, [u(kvw), u(ring), u(0), u(kh)])
+  run_plain(kqg, [qb, qm], kh * 8 * d, [u(d), u(per)])
+  let _p1 = kadd(kp1, [qm, kb, vb, relb, pb, att1, rb], 32 * per * nbk, kh, 32 * per, [u(0), u(kvw), u(ring), u(first), u(keys), u(extent), u(nbk), u(per), fbits(0.08838834764831845), u(0), u(nh), u(dr)])
+  let _p2 = kadd(kp2, [att1, pb, o1], 1024 * nh, 1, 1024, [u(nbk), u(nh), u(nh)])
+  let _q1 = kadd(kp1q, [qm, kqb, vqb, relb, pb, att2, rb], 32 * per * nbk, kh, 32 * per, [u(0), u(kvw), u(ring), u(first), u(keys), u(extent), u(nbk), u(per), fbits(0.08838834764831845), u(0), u(nh), u(dr)])
+  let _q2 = kadd(kp2, [att2, pb, o2], 1024 * nh, 1, 1024, [u(nbk), u(nh), u(nh)])
+  if mg.xg_commit() < 0 {
+    return (9.0, 0)
+  }
+  let want = inkt_floats(o1, n)
+  var nz = 0
+  for w in want {
+    if w != 0.0 {
+      nz = nz + 1
+    }
+  }
+  (inkt_off(inkt_floats(o2, n), want), nz)
+}
+
+test "the 8 bit caches' two pass attention (ikatp1q) gives ikatp1's outputs on bfloat16 caches to the 8 bit rounding, over 701 keys and a sliding window wrapped in a ring" {
+  for nbk in [64, 128] {
+    for slide in [0, 1] {
+      let (off, nz) = inkt_kv8_atp(slide, nbk)
+      expect(nz > 300) == true
+      expect(off < 0.01) == true
+      expect(off > 0.0000001) == true
+    }
+  }
+}
+
+test "ikkvq's 8 bit codes give back each value to within the group's scale" {
+  let kq8 = ink_kvq_kernel() ?? _e => return
+  let kh = 2
+  let kvw = kh * 128
+  let ring = 40
+  let (kc, vc) = inkt_kv8_data(ring * kvw)
+  let kb = mg.xg_alloc(kc.len() * 2)
+  mg.xg_write_at(kb, 0, q35t_bf16s(kc))
+  let vb = mg.xg_alloc(vc.len() * 2)
+  mg.xg_write_at(vb, 0, q35t_bf16s(vc))
+  let rs = kvw + (kvw / 64) * 4
+  let kqb = mg.xg_alloc((ring + 32) * rs)
+  let vqb = mg.xg_alloc((ring + 32) * rs)
+  mg.xg_begin()
+  run(kq8, [kb, vb, kqb, vqb], 7 * kh * 2, [u(kvw), u(ring), u(37), u(kh)])
+  expect(mg.xg_commit() >= 0) == true
+  let kbytes = mg.xg_read_at(kqb, 0, ring * rs).view[UInt8]()
+  var worst = 0.0
+  var seen = 0
+  for bi in 0..7 {
+    let slot = (37 + bi) % ring
+    for h in 0..kh {
+      for g in 0..2 {
+        let so = slot * rs + kvw + (h * 2 + g) * 4
+        let sc = Float(Float32.from_bits((UInt32(kbytes[so + 1]) * 256 + UInt32(kbytes[so])) * 65536))
+        let bi2 = Float(Float32.from_bits((UInt32(kbytes[so + 3]) * 256 + UInt32(kbytes[so + 2])) * 65536))
+        for i in 0..64 {
+          let at = slot * kvw + h * 128 + g * 64 + i
+          let w = Float(kbytes[slot * rs + h * 128 + g * 64 + i]) * sc + bi2
+          let want = Float(Float32.from_bits(UInt32(Float32(kc[at]).to_bits()) / 65536 * 65536))
+          let e = if w > want { w - want } else { want - w }
+          if e / sc > worst {
+            worst = e / sc
+          }
+          seen = seen + 1
+        }
+      }
+    }
+  }
+  expect(seen == 7 * kh * 128) == true
+  expect(worst < 1.6) == true
+  expect(worst > 0.0) == true
+}
