@@ -44,7 +44,9 @@ const INK_XM: Int = 16
 // make the same sums but the compiled arithmetic differs in the last bits (about 1e-6 of a value, measured by
 // ink_test.xo), so a position's result can differ in its last bits between a small and a large batch; with
 // Ink.group 0 (XO_INK_GROUP=0) every batch uses the form a (position, pick) and results do not depend on the batch.
-const INK_GROUP: Int = 8
+// 9 since task #1054 (2026-11-28): a verify block of 8 rows runs the one row kernels like a plain step, 256 us a layer against
+// 1,038 us by expert (`metal expbench`, oMLX's verify_experts verbatim 268 us), and its rows equal a plain step's bit for bit.
+const INK_GROUP: Int = 9
 // The positions of a batch from which the products go through matmul2d (Ink.mm and Ink.xmm; XO_INK_MM=0 and
 // XO_INK_XMM=0 turn them off).
 const INK_MM: Int = 16

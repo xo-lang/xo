@@ -1,0 +1,215 @@
+// The verify step's experts alone (task #1054): `metal expbench [ROUNDS]` times one layer's routed experts of Inkling 2 Mini
+// (128 experts of 2 x 1,152 gate and up rows by 2,304, and 2,304 down rows by 1,152, NVFP4 with a scale a block of 16)
+// for a batch of XO_EXP_NB positions (8) of 8 picks from a pool of XO_EXP_POOL experts (32: about 29 distinct experts, as the
+// model's verify step), no model: the weights are filled on the GPU, the picks on the CPU.
+// Four forms, median GPU microseconds of the calls, each from cold weights (a 768 MB write between runs):
+//   ours   ikusers, ikx13fg, ikx2fg (the default for 8 positions: by expert, an expert's rows read once for all its users)
+//   m1     ikx13m, ikx2m: one row a (position, pick), mlx's gather_qmv bits (XO_INK_FUSE 2^48)
+//   m2     the same with ikpord, the pairs sorted by expert, the pair on the grid's x (2^49 + 2^50)
+//   omlx   oMLX's verify_experts.py, kernels/ome_verify.metal verbatim: its grid (32, 2 * pairs, N / 8) by (32, 2, 1) as a
+//          two dimensional grid (the pair on x, the tile on y: the same launch order), order = pair_order, bf16 activations
+// Run it from the repository root (it reads examples/llm/metal/kernels/ome_verify.metal).
+
+use c "xometal.h" link "libxometal.dylib" as mg
+
+fn exb_fill_src() -> Str {
+  "#include <metal_stdlib>\nusing namespace metal;\nkernel void fillw(device uint *o [[buffer(0)]], constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {\n  uint h = g * 2654435761u + p[0];\n  h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;\n  o[g] = h & p[1];\n}\n"
+}
+
+fn exb_omlx_src(text: Str, k: Int, n: Int, div: Int) -> Str {
+  let parts = text.split("//@@SOURCE\n")
+  let head = parts[0].replace("__GLOBAL__", "0").replace("__DIRECT__", "0").replace("__TG_TABLE__", "0")
+  var b = StrBuilder.new()
+  b.write(head)
+  b.write("typedef bfloat T;\nconstant constexpr int K_SIZE = ${k};\nconstant constexpr int N_SIZE = ${n};\nconstant constexpr int LHS_DIV = ${div};\n")
+  b.write("kernel void ome(const device T *x [[buffer(0)]], const device uint *w [[buffer(1)]], const device uint8_t *scales [[buffer(2)]], const device float *gscale [[buffer(3)]], const device uint *rhs [[buffer(4)]], const device uint *order [[buffer(5)]], device T *y [[buffer(6)]], uint2 tgxy [[threadgroup_position_in_grid]], uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]], uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]) {\n")
+  b.write("  const uint3 threadgroup_position_in_grid = uint3(0, tgxy.x, tgxy.y);\n")
+  b.write(parts[1])
+  b.write("}\n")
+  b.freeze()
+}
+
+fn exb_fill(k: Int, n: Int, seed: Int, mask: Int) -> Int uses ffi {
+  let b = mg.xg_alloc(n * 4)
+  if b == 0 {
+    return 0
+  }
+  mg.xg_begin()
+  let _r = mg.xg_add(k, view_of([b]), n, 1, 0, view_of([mmb_u(seed), mmb_u(mask)]))
+  if mg.xg_commit() < 0 {
+    return 0
+  }
+  b
+}
+
+fn expbench(os: Os, rounds: Int) {
+  let nb = Int.parse(os.env.get("XO_EXP_NB") ?? "") ?? 8
+  let pool = Int.parse(os.env.get("XO_EXP_POOL") ?? "") ?? 32
+  let top = 8
+  let experts = 128
+  let h = 2304
+  let inter = 1152
+  let pairs = nb * top
+  let ome_text = os.fs.read_text("examples/llm/metal/kernels/ome_verify.metal") ?? e => {
+    os.stdio.println("expbench: ${e} (run it from the repository root)")
+    return
+  }
+  let src = ink_src()
+  let fill = mg.xg_kernel(exb_fill_src(), "fillw")
+  if fill == 0 {
+    os.stdio.println("expbench: ${mg.xg_last_error()}")
+    return
+  }
+  // (the picks: nb rows of 8 distinct experts from a pool of experts spread over 0..127)
+  var idx: List[UInt32] = []
+  var flat: List[UInt32] = []
+  var seen: List[Int] = []
+  var st = 12345
+  for _p in 0..(nb * 32) {
+    idx.push(mmb_u(0))
+  }
+  for pos in 0..nb {
+    var chosen: List[Int] = []
+    while chosen.len() < top {
+      st = (st * 1103515245 + 12345) % 2147483648
+      let j = (st / 65536) % pool
+      var dup = false
+      for c in chosen {
+        if c == j {
+          dup = true
+        }
+      }
+      if !dup {
+        chosen.push(j)
+      }
+    }
+    for pk in 0..top {
+      let e = (chosen[pk] * 37 + 5) % experts
+      idx[pos * 32 + pk] = mmb_u(e)
+      flat.push(mmb_u(e))
+      var known = false
+      for s in seen {
+        if s == e {
+          known = true
+        }
+      }
+      if !known {
+        seen.push(e)
+      }
+    }
+  }
+  os.stdio.println("expbench: ${nb} positions x ${top} picks = ${pairs} pairs over ${seen.len()} distinct experts; median GPU microseconds of ${rounds} runs from cold weights (one layer: w13 then w2)")
+  let w13 = exb_fill(fill, experts * 2 * inter * h / 8, 1, 4294967295)
+  let s13 = exb_fill(fill, experts * 2 * inter * h / 16 / 4, 2, 0x77777777)
+  let w2 = exb_fill(fill, experts * h * inter / 8, 3, 4294967295)
+  let s2 = exb_fill(fill, experts * h * inter / 16 / 4, 4, 0x77777777)
+  let g13 = mg.xg_alloc(experts * 4)
+  let xf = mmb_buf("float", nb * h, 5)
+  let xb = mmb_buf("bfloat", nb * h, 5)
+  let actb = mmb_buf("bfloat", pairs * inter, 6)
+  let hb = mg.xg_alloc(nb * top * inter * 4)
+  let part = mg.xg_alloc(nb * top * h * 4)
+  let yb = mg.xg_alloc(pairs * 2 * inter * 4)
+  let zb = mg.xg_alloc(pairs * h * 4)
+  let users = mg.xg_alloc(experts * 2049 * 4)
+  let ord = mg.xg_alloc(pairs * 4)
+  let idxb = mg.xg_buffer(view_of(idx).as_bytes())
+  let rhsb = mg.xg_buffer(view_of(flat).as_bytes())
+  let flush = mg.xg_alloc(192 * 1024 * 1024 * 4)
+  if w13 == 0 || s13 == 0 || w2 == 0 || s2 == 0 || g13 == 0 || xf == 0 || xb == 0 || actb == 0 || hb == 0 || part == 0 || yb == 0 || zb == 0 || users == 0 || ord == 0 || idxb == 0 || rhsb == 0 || flush == 0 {
+    os.stdio.println("expbench: ${mg.xg_last_error()}")
+    return
+  }
+  let kflush = fill
+  var kk: List[Int] = []
+  for nm in ["ikusers", "ikx13fg", "ikx2fg", "ikx13m", "ikx2m", "ikpord"] {
+    match mk_kernel(src, nm) {
+      Err(e) => {
+        os.stdio.println("expbench: ${nm}: ${e}")
+        return
+      }
+      Ok(k) => kk.push(k)
+    }
+  }
+  let k_users = kk[0]
+  let k_x13fg = kk[1]
+  let k_x2fg = kk[2]
+  let k_x13m = kk[3]
+  let k_x2m = kk[4]
+  let k_pord = kk[5]
+  let o1 = match mk_kernel(exb_omlx_src(ome_text, h, 2 * inter, top), "ome") {
+    Err(e) => {
+      os.stdio.println("expbench: omlx w13: ${e}")
+      return
+    }
+    Ok(k) => k
+  }
+  let o2 = match mk_kernel(exb_omlx_src(ome_text, inter, h, 1), "ome") {
+    Err(e) => {
+      os.stdio.println("expbench: omlx w2: ${e}")
+      return
+    }
+    Ok(k) => k
+  }
+  os.stdio.println("| form | prelude us | w13 us | w2 us | sum us |")
+  os.stdio.println("|---|---|---|---|---|")
+  for form in ["ours", "m1", "m2", "omlx"] {
+    var pre: List[Int] = []
+    var a: List[Int] = []
+    var b: List[Int] = []
+    for r in 0..(rounds + 1) {
+      // (cold: a 768 MB write first)
+      mg.xg_begin()
+      let _f = mg.xg_add(kflush, view_of([flush]), 192 * 1024 * 1024, 1, 0, view_of([mmb_u(r), mmb_u(4294967295)]))
+      if mg.xg_commit() < 0 {
+        os.stdio.println("expbench: ${mg.xg_last_error()}")
+        return
+      }
+      // the prelude: ikusers, or ikpord, or none
+      mg.xg_begin()
+      if form == "ours" {
+        let _u = kadd(k_users, [idxb, users], 32, experts, 32, [u(nb), u(top)])
+      } else if form == "m2" || form == "omlx" {
+        run_plain(k_pord, [idxb, ord], pairs, [u(pairs), u(top)])
+      } else {
+        run_plain(k_pord, [idxb, ord], 1, [u(0), u(top)])
+      }
+      let tp = mg.xg_commit()
+      let up = mg.xg_last_gpu_us()
+      mg.xg_begin()
+      if form == "ours" {
+        run(k_x13fg, [w13, s13, g13, xf, users, hb], experts * inter, [u(h), u(inter), u(0), u(top), u(h)])
+      } else if form == "omlx" {
+        let _g = kadd(o1, [xb, w13, s13, g13, rhsb, ord, yb], pairs * 64, (2 * inter) / 8, 64, [])
+      } else {
+        let mode = if form == "m2" { 2 } else { 0 }
+        let _g = kadd(k_x13m, [w13, s13, g13, xf, idxb, hb, ord], if mode == 0 { (inter / 4) * 64 } else { nb * top * 64 }, if mode == 0 { nb * top } else { inter / 4 }, 64, [u(h), u(inter), u(0), u(top), u(h), u(0), u(mode)])
+      }
+      let t1 = mg.xg_commit()
+      let u1 = mg.xg_last_gpu_us()
+      mg.xg_begin()
+      if form == "ours" {
+        run(k_x2fg, [w2, s2, hb, users, part], experts * h, [u(h), u(inter), u(top)])
+      } else if form == "omlx" {
+        let _g = kadd(o2, [actb, w2, s2, g13, rhsb, ord, zb], pairs * 64, h / 8, 64, [])
+      } else {
+        let mode = if form == "m2" { 2 } else { 0 }
+        let _g = kadd(k_x2m, [w2, s2, hb, idxb, part, ord], if mode == 0 { (h / 8) * 64 } else { nb * top * 64 }, if mode == 0 { nb * top } else { h / 8 }, 64, [u(h), u(inter), u(top), u(mode)])
+      }
+      let t2 = mg.xg_commit()
+      let u2 = mg.xg_last_gpu_us()
+      if tp < 0 || t1 < 0 || t2 < 0 {
+        os.stdio.println("expbench: ${mg.xg_last_error()}")
+        return
+      }
+      if r > 0 {
+        pre.push(up)
+        a.push(u1)
+        b.push(u2)
+      }
+    }
+    let ma = mmb_median(a)
+    let mb = mmb_median(b)
+    os.stdio.println("| ${form} | ${mmb_median(pre)} | ${ma} | ${mb} | ${ma + mb} |")
+  }
+}
