@@ -1326,6 +1326,268 @@ kernel void ikattfak(device const float *qc [[buffer(0)]], device const KT *kc [
 #undef BQ
 #undef TG
 
+// The one pass attention in the form of mlx's steel attention "nax" kernels (task #1045, XO_INK_FUSE bit
+// 549755813888 with 34359738368): where ikattfa multiplies 8 by 8 simdgroup matrices through threadgroup
+// tiles, this runs matmul2d 16 x 32 x 16 a SIMD group with the operands and the results in cooperative
+// tensors (registers) and the reduced-precision flag, mlx's own form for its scaled dot product attention
+// (not the kernel mlx-lm runs for this model, which is ikattfa's). From mlx 0.32.5,
+// mlx/backend/metal/kernels/steel/attn/nax.h (BaseNAXFrag: the lane's coordinates, load, row_reduce, mma)
+// and kernels/steel_attention_nax.h (attention_nax: the loops' order, the softmax, the barriers; the files
+// say Copyright 2025 Apple Inc.), under mlx's MIT license, Copyright (c) 2023 Apple Inc., whose notice is
+// printed in full above ikattfa and covers this kernel too; their text with Inkling's inputs
+// substituted: float32 queries, the caches' ring and row layout, the relative terms' table (ikattrb), the
+// sink, the window, the gate at the store. A threadgroup is 64 query rows of a head (4 SIMD groups of 16);
+// a block is 32 keys: a ring that wraps must be a multiple of 32 (a block is then contiguous in it), and a
+// cache has 32 keys of room past its last (a block's keys past the last are read and not used). p as
+// ikattfa's.
+//
+// A lane holds 8 elements of a 16 x 16 fragment: rows fm and fm + 8, columns fn .. fn + 3.
+template <typename CT>
+static inline void ikfn_mma_s(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, const thread vec<half, 8> &a,
+                              const thread vec<half, 8> &b0, const thread vec<half, 8> &b1) {
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, 16, false, true, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
+  auto ca = op.template get_left_input_cooperative_tensor<half, half, CT>();
+  auto cb = op.template get_right_input_cooperative_tensor<half, half, CT>();
+  auto cc = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(ca)>, metal::remove_addrspace_t<decltype(cb)>, CT>();
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { ca[i] = a[i]; }
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { cb[i] = b0[i]; cb[8 + i] = b1[i]; }
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { cc[i] = c0[i]; cc[8 + i] = c1[i]; }
+  op.run(ca, cb, cc);
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { c0[i] = cc[i]; c1[i] = cc[8 + i]; }
+}
+
+template <typename CT>
+static inline void ikfn_mma_v(thread vec<CT, 8> &c0, thread vec<CT, 8> &c1, const thread vec<CT, 8> &a,
+                              const thread vec<half, 8> &b0, const thread vec<half, 8> &b1) {
+  constexpr auto desc = mpp::tensor_ops::matmul2d_descriptor(16, 32, 16, false, false, true, mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);
+  mpp::tensor_ops::matmul2d<desc, metal::execution_simdgroup> op;
+  auto ca = op.template get_left_input_cooperative_tensor<CT, half, CT>();
+  auto cb = op.template get_right_input_cooperative_tensor<CT, half, CT>();
+  auto cc = op.template get_destination_cooperative_tensor<metal::remove_addrspace_t<decltype(ca)>, metal::remove_addrspace_t<decltype(cb)>, CT>();
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { ca[i] = a[i]; }
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { cb[i] = b0[i]; cb[8 + i] = b1[i]; }
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { cc[i] = c0[i]; cc[8 + i] = c1[i]; }
+  op.run(ca, cb, cc);
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 8; i++) { c0[i] = cc[i]; c1[i] = cc[8 + i]; }
+}
+
+// A fragment's 8 elements of a lane from src (rows ld apart): rows fm and fm + 8, columns fn .. fn + 3.
+template <typename ST>
+static inline vec<half, 8> ikfn_load(const device ST *src, const ulong ld, const short fm, const short fn) {
+  vec<half, 8> f;
+  src += fm * ld + fn;
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    #pragma clang loop unroll(full)
+    for (short j = 0; j < 4; j++) { f[i * 4 + j] = half(float(src[i * 8 * ld + j])); }
+  }
+  return f;
+}
+
+template <typename KT>
+static inline void ikattfn_body(device const float *qc, device const KT *kc, device const KT *vc,
+                                device const half *bt, device const float *proj, device float *out,
+                                constant uint *p, uint3 tgp, uint sg, uint lane) {
+  constexpr float LOG2E = 1.4426950408889634f;
+  constexpr int D = 128, BQ = 64, BK = 32;
+  const int L = int(p[4]);
+  const int S = int(p[5]) + int(p[4]);
+  const int HQ = int(p[1]);
+  const int R = int(p[10]);
+  const int WINDOW = p[6] != 0u ? int(p[7]) : 0;
+  const int head = tgp.y;
+  const int kv_head = head / int(p[2]);
+  const int q0 = tgp.x * BQ;
+  const int sb0 = int(p[3]);
+  const float qscale = rsqrt(float(D)) * LOG2E;
+  const uint ring = p[8];
+  const ulong kvw = p[0];
+  // (BaseNAXFrag::get_coord)
+  const short qid = lane >> 2;
+  const short fm = ((qid & 4) | ((lane >> 1) & 3));
+  const short fn = ((qid & 2) | (lane & 1)) * 4;
+  const int tm = 16 * int(sg);
+  // the lane's two rows
+  int row[2];
+  bool row_ok[2];
+  int diag[2];
+  float max_score[2];
+  float sum_score[2];
+  const device half *bias[2];
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    row[i] = q0 + tm + fm + i * 8;
+    row_ok[i] = row[i] < L;
+    diag[i] = S - L + row[i];
+    max_score[i] = row_ok[i] ? float(proj[ulong(sb0 + row[i]) * p[11] + p[12] + head]) * LOG2E : 0.0f;
+    sum_score[i] = 1.0f;
+    bias[i] = bt + (ulong(sb0 + (row_ok[i] ? row[i] : 0)) * HQ + head) * R;
+  }
+  // (the queries' rows of this lane; a row past the batch reads the batch's last row, and its results are
+  // not stored. Where mlx's load_rows cuts a fragment at the last row, this clamps the row.)
+  const device float *qrow[2];
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    qrow[i] = qc + (ulong(sb0 + min(row[i], L - 1)) * HQ + head) * D + fn;
+  }
+  vec<float, 8> ot[8];
+  #pragma clang loop unroll(full)
+  for (short id = 0; id < 8; id++) { ot[id] = vec<float, 8>(0.0f); }
+
+  const int first_diag = S - L + q0;
+  const int last_diag = S - L + min(q0 + BQ, L) - 1;
+  const int first_key = WINDOW > 0 ? max(0, first_diag - WINDOW + 1) : 0;
+
+  for (int k0 = first_key / BK * BK; k0 <= last_diag; k0 += BK) {
+    const device KT *kp = kc + ulong(uint(k0) % ring) * kvw + kv_head * D;
+    const device KT *vp = vc + ulong(uint(k0) % ring) * kvw + kv_head * D;
+    // S = Q @ K.T
+    vec<float, 8> st[2];
+    st[0] = vec<float, 8>(0.0f);
+    st[1] = vec<float, 8>(0.0f);
+    #pragma clang loop unroll_count(4)
+    for (short id = 0; id < 8; id++) {
+      vec<half, 8> qf;
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) { qf[i * 4 + j] = half(qrow[i][id * 16 + j]); }
+      }
+      const vec<half, 8> k0f = ikfn_load(kp + id * 16, kvw, fm, fn);
+      const vec<half, 8> k1f = ikfn_load(kp + 16 * kvw + id * 16, kvw, fm, fn);
+      ikfn_mma_s(st[0], st[1], qf, k0f, k1f);
+    }
+    // the scale, the relative term, what a row may not see
+    #pragma clang loop unroll(full)
+    for (short ik = 0; ik < 2; ik++) {
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) {
+          const int key = k0 + ik * 16 + fn + j;
+          const int d = diag[i] - key;
+          const bool visible = row_ok[i] && d >= 0 && (WINDOW == 0 || d < WINDOW);
+          float s = -INFINITY;
+          if (visible) {
+            s = st[ik][i * 4 + j] * qscale;
+            if (d < R) {
+              s += float(bias[i][d]) * LOG2E;
+            }
+          }
+          st[ik][i * 4 + j] = s;
+        }
+      }
+    }
+    // the softmax (attention_nax: row max, exp2(S - max), the factor, the row sum)
+    float new_max[2];
+    float factor[2];
+    #pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      new_max[i] = max_score[i];
+      #pragma clang loop unroll(full)
+      for (short ik = 0; ik < 2; ik++) {
+        float thr = max(max(st[ik][i * 4 + 0], st[ik][i * 4 + 1]), max(st[ik][i * 4 + 2], st[ik][i * 4 + 3]));
+        float qgr = simd_shuffle_xor(thr, ushort(1));
+        qgr = max(thr, qgr);
+        float sgr = simd_shuffle_xor(qgr, ushort(8));
+        sgr = max(qgr, sgr);
+        new_max[i] = max(new_max[i], sgr);
+      }
+    }
+    #pragma clang loop unroll(full)
+    for (short ik = 0; ik < 2; ik++) {
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) { st[ik][i * 4 + j] = fast::exp2(st[ik][i * 4 + j] - new_max[i]); }
+      }
+    }
+    #pragma clang loop unroll(full)
+    for (short i = 0; i < 2; i++) {
+      factor[i] = fast::exp2(max_score[i] - new_max[i]);
+      max_score[i] = new_max[i];
+      sum_score[i] = sum_score[i] * factor[i];
+      #pragma clang loop unroll(full)
+      for (short ik = 0; ik < 2; ik++) {
+        float thr = (st[ik][i * 4 + 0] + st[ik][i * 4 + 1]) + (st[ik][i * 4 + 2] + st[ik][i * 4 + 3]);
+        float qgr = simd_shuffle_xor(thr, ushort(1));
+        qgr = thr + qgr;
+        float sgr = simd_shuffle_xor(qgr, ushort(8));
+        sgr = qgr + sgr;
+        sum_score[i] = sum_score[i] + sgr;
+      }
+    }
+    #pragma clang loop unroll(full)
+    for (short id = 0; id < 8; id++) {
+      #pragma clang loop unroll(full)
+      for (short i = 0; i < 2; i++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) { ot[id][i * 4 + j] *= factor[i]; }
+      }
+    }
+    simdgroup_barrier(mem_flags::mem_none);
+    // O = P @ V
+    #pragma clang loop unroll(full)
+    for (short id = 0; id < 8; id += 2) {
+      if (id == 4) {
+        threadgroup_barrier(mem_flags::mem_none);
+      }
+      #pragma clang loop unroll(full)
+      for (short ik = 0; ik < 2; ik++) {
+        const vec<half, 8> v0f = ikfn_load(vp + ik * 16 * kvw + id * 16, kvw, fm, fn);
+        const vec<half, 8> v1f = ikfn_load(vp + ik * 16 * kvw + id * 16 + 16, kvw, fm, fn);
+        ikfn_mma_v(ot[id], ot[id + 1], st[ik], v0f, v1f);
+      }
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_none);
+  #pragma clang loop unroll(full)
+  for (short i = 0; i < 2; i++) {
+    if (row_ok[i]) {
+      const float rcp = 1.0f / sum_score[i];
+      device float *op = out + (ulong(sb0 + row[i]) * HQ + head) * D + fn;
+      const device float *gp = proj + ulong(sb0 + row[i]) * p[11] + p[13] + head * D + fn;
+      #pragma clang loop unroll(full)
+      for (short id = 0; id < 8; id++) {
+        #pragma clang loop unroll(full)
+        for (short j = 0; j < 4; j++) {
+          op[id * 16 + j] = (ot[id][i * 4 + j] * rcp) / (1.0f + exp(-gp[id * 16 + j]));
+        }
+      }
+    }
+  }
+}
+
+kernel void ikattfn(device const float *qc [[buffer(0)]], device const float *kc [[buffer(1)]],
+                    device const float *vc [[buffer(2)]], device const half *bt [[buffer(3)]],
+                    device const float *proj [[buffer(4)]], device float *out [[buffer(5)]],
+                    constant uint *p [[buffer(30)]],
+                    uint3 tgp [[threadgroup_position_in_grid]],
+                    uint sg [[simdgroup_index_in_threadgroup]],
+                    uint lane [[thread_index_in_simdgroup]]) {
+  ikattfn_body(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+}
+
+// ikattfn on 16 bit caches (XO_INK_KVH: IKKV is half or bfloat).
+kernel void ikattfnk(device const float *qc [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
+                     device const IKKV *vc [[buffer(2)]], device const half *bt [[buffer(3)]],
+                     device const float *proj [[buffer(4)]], device float *out [[buffer(5)]],
+                     constant uint *p [[buffer(30)]],
+                     uint3 tgp [[threadgroup_position_in_grid]],
+                     uint sg [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+  ikattfn_body(qc, kc, vc, bt, proj, out, p, tgp, sg, lane);
+}
+
 // Attention for one position (generation; task #1012) through matmul2d, exact precision, as a batch's is: the
 // kernels a head read a key's and a value's row of the cache once a head, strided, and at 131,548 tokens of
 // context a token was 113 ms (8.8 tokens a second); a batch's products, which copy the cache a tile at a time,

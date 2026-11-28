@@ -8,7 +8,56 @@
 use c "xometal.h" link "libxometal.dylib" as mg
 
 fn fabench(os: Os, rounds: Int) {
-  let src = ink_src()
+  let scratch = os.env.get("XO_FAB_SRC") ?? ""
+  if scratch != "" {
+    fabench_src(os, rounds, scratch)
+    return
+  }
+  // (XO_FAB_BQ=N, XO_FAB_BK=N, task #1045's sweep of the kernel's tile shape: the query rows a threadgroup, 32
+  // in mlx-lm's text, with 4 threads a row, and the keys a block, 16. A measurement of the kernel alone: the
+  // engine's dispatch is for 32 rows.)
+  let bq = Int.parse(os.env.get("XO_FAB_BQ") ?? "") ?? 32
+  let bk = Int.parse(os.env.get("XO_FAB_BK") ?? "") ?? 16
+  if bq < 8 || bq > 256 || bq % 8 != 0 || bk < 8 || bk % 8 != 0 {
+    os.stdio.println("fabench: XO_FAB_BQ is a multiple of 8 up to 256, XO_FAB_BK a multiple of 8")
+    return
+  }
+  var src = ink_fa_src(bq, bk)
+  // (XO_FAB_CUT=N, a ceiling and not a kernel: the same dispatch with a part of the work left out, to see what
+  // the part costs: 1 the load of a block's key and value tiles (stale tiles are used), 2 the scores'
+  // products but one, 3 the values' products, 4 the load and both products: the softmax and the loop alone.
+  // The outputs are wrong.)
+  let cut = Int.parse(os.env.get("XO_FAB_CUT") ?? "") ?? 0
+  if cut == 1 || cut == 4 {
+    let was = src
+    src = src.replace("for (int c = tid; c < BK * D / 8; c += TG) {", "for (int c = tid; c < BK * D / 8 && k0 < 0; c += TG) {")
+    if src == was {
+      os.stdio.println("fabench: the load's loop was not found")
+      return
+    }
+  }
+  if cut == 2 || cut == 4 {
+    let was = src
+    src = src.replace("for (int db = 0; db < D / 8; ++db) {\n                simdgroup_half8x8 k_frag;", "for (int db = 0; db < 1; ++db) {\n                simdgroup_half8x8 k_frag;")
+    if src == was {
+      os.stdio.println("fabench: the scores' loop was not found")
+      return
+    }
+  }
+  if cut == 3 || cut == 4 {
+    let was = src
+    src = src.replace("for (int kb = 0; kb < BK / 8; ++kb) {\n                simdgroup_half8x8 v_frag;", "for (int kb = 0; kb < 0; ++kb) {\n                simdgroup_half8x8 v_frag;")
+    if src == was {
+      os.stdio.println("fabench: the values' loop was not found")
+      return
+    }
+  }
+  if cut != 0 {
+    os.stdio.println("fabench: XO_FAB_CUT=${cut}: a ceiling, the outputs are wrong")
+  }
+  if bq != 32 || bk != 16 {
+    os.stdio.println("fabench: ${bq} query rows a threadgroup (${bq * 4} threads), ${bk} keys a block")
+  }
   let heads = 24
   let per = 3
   let d = 128
@@ -21,7 +70,7 @@ fn fabench(os: Os, rounds: Int) {
   os.stdio.println("| keys | kernel | us a dispatch | multiply-adds a second, 1e9 |")
   os.stdio.println("|---|---|---|---|")
   for (name, p0, slide, ring) in [("all 16,384", 15360, 0, 16384), ("a window of 1,024", 15360, 1, 2048)] {
-    for (kn, ty) in [("ikattfak", "half"), ("ikattfa", "float")] {
+    for (kn, ty) in [("ikattfak", "half"), ("ikattfa", "float"), ("ikattfnk", "half"), ("ikattfn", "float")] {
       match mk_kernel(src, kn) {
         Err(e) => os.stdio.println("| ${name} | ${kn} | ${e} | |")
         Ok(k) => {
@@ -38,7 +87,9 @@ fn fabench(os: Os, rounds: Int) {
           var us: List[Int] = []
           for r in 0..(rounds + 1) {
             mg.xg_begin()
-            let _a = kadd(k, [qb, kb, vb, tb, pb, ob], (nb / 32) * 128, heads, 128, [u(kvw), u(heads), u(per), u(0), u(nb), u(p0), u(slide), u(1024), u(ring), u(0), u(extent), u(pw), u(qw), u(0)])
+            // (the nax form's threadgroup is 64 rows by 128 threads)
+            let nax = kn == "ikattfn" || kn == "ikattfnk"
+            let _a = kadd(k, [qb, kb, vb, tb, pb, ob], if nax { ((nb + 63) / 64) * 128 } else { ((nb + bq - 1) / bq) * bq * 4 }, heads, if nax { 128 } else { bq * 4 }, [u(kvw), u(heads), u(per), u(0), u(nb), u(p0), u(slide), u(1024), u(ring), u(0), u(extent), u(pw), u(qw), u(0)])
             if mg.xg_commit() < 0 {
               os.stdio.println("fabench: ${mg.xg_last_error()}")
               return
@@ -56,6 +107,56 @@ fn fabench(os: Os, rounds: Int) {
             mg.xg_free(buf)
           }
         }
+      }
+    }
+  }
+}
+
+// XO_FAB_SRC=FILE with `metal fabench`: a scratch source of its own (its includes too) with a kernel `famm`
+// taking ikattfak's buffers (float32 queries, half caches) and parameters, timed in ikattfak's grid over all
+// 16,384 keys: a ceiling or a candidate kernel beside the table above (task #1045).
+fn fabench_src(os: Os, rounds: Int, path: Str) {
+  let text = os.fs.read_text(path) ?? e => {
+    os.stdio.println("fabench: ${e}")
+    return
+  }
+  let heads = 24
+  let per = 3
+  let d = 128
+  let kvw = (heads / per) * d
+  let qw = heads * d
+  let nb = 1024
+  let extent = 1024
+  let pw = qw + heads
+  let ring = 16384
+  match mk_kernel(text, "famm") {
+    Err(e) => os.stdio.println("| all 16,384 | famm | ${e} | |")
+    Ok(k) => {
+      let qb = mmb_buf("float", nb * qw, 1)
+      let kb = mmb_buf("half", ring * kvw, 3)
+      let vb = mmb_buf("half", ring * kvw, 5)
+      let tb = mmb_buf("half", nb * heads * extent, 7)
+      let pb = mmb_buf("float", nb * pw, 9)
+      let ob = mg.xg_alloc(nb * qw * 4)
+      if qb == 0 || kb == 0 || vb == 0 || tb == 0 || pb == 0 || ob == 0 {
+        os.stdio.println("fabench: ${mg.xg_last_error()}")
+        return
+      }
+      var us: List[Int] = []
+      for r in 0..(rounds + 1) {
+        mg.xg_begin()
+        let _a = kadd(k, [qb, kb, vb, tb, pb, ob], (nb / 32) * 128, heads, 128, [u(kvw), u(heads), u(per), u(0), u(nb), u(15360), u(0), u(1024), u(ring), u(0), u(extent), u(pw), u(qw), u(0)])
+        if mg.xg_commit() < 0 {
+          os.stdio.println("fabench: ${mg.xg_last_error()}")
+          return
+        }
+        if r > 0 {
+          us.push(mg.xg_last_gpu_us())
+        }
+      }
+      os.stdio.println("| all 16,384 | famm (${path}) | ${mmb_median(us)} | |")
+      for buf in [qb, kb, vb, tb, pb, ob] {
+        mg.xg_free(buf)
       }
     }
   }

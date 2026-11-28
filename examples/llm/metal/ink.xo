@@ -212,6 +212,11 @@ struct Ink {
   k_attfa: Int
   // (ikattfa reading half caches, under XO_INK_KVH)
   k_attfak: Int
+  // 549755813888 (with 34359738368) the one pass attention in the form of mlx's steel attention "nax" kernels
+  // (ikattfn, ikattfnk: matmul2d 16 x 32 x 16 a SIMD group in cooperative tensors with the reduced-precision
+  // flag; 64 query rows a threadgroup, blocks of 32 keys; task #1045); a measurement switch, off
+  k_attfn: Int
+  k_attfnk: Int
   // (XO_INK_KVH's forms of ikqkvg, ikattqm1d and ikattvm1d: bits 4 and 131072 on half caches)
   k_qkvgk: Int
   k_attqm1dk: Int
@@ -329,6 +334,8 @@ struct Ink {
   kvh: Int
   // (whether kv16 has set the caches' storage: a snapshot is restored, appended or saved only after it)
   kvset: Bool
+  // (the one pass attention's query rows a threadgroup: 32, or XO_INK_FABQ's)
+  fa_bq: Int
   k_attqg1h: Int
   k_attqm1h2: Int
   k_attvm1h2: Int
@@ -485,6 +492,7 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
   m.k_attvm1d = mk_kernel(bs, "ikattvm1dk")?
   m.k_attfak = mk_kernel(bs, "ikattfak")?
+  m.k_attfnk = mk_kernel(bs, "ikattfnk")?
   m.k_snkw = mk_kernel(bs, "iksnkw")?
   m.k_snkn = mk_kernel(bs, "iksnkn")?
   Ok(())
@@ -529,10 +537,39 @@ fn (var m: Ink) kv16(mode: Int) -> () ! Str {
     let held = if ring { m.ring } else { m.max_pos }
     mg.xg_free(m.visits[i].kc)
     mg.xg_free(m.visits[i].vc)
-    m.visits[i].kc = ink_alloc((held * kvw + 1) / 2)?
-    m.visits[i].vc = ink_alloc((held * kvw + 1) / 2)?
+    // (32 keys of room past the last: ikattfn reads whole blocks of 32 keys)
+    m.visits[i].kc = ink_alloc(((held + 32) * kvw + 1) / 2)?
+    m.visits[i].vc = ink_alloc(((held + 32) * kvw + 1) / 2)?
   }
   Ok(())
+}
+
+// ink_src with the one pass attention's tile shape changed (task #1045's sweep): bq query rows a threadgroup
+// (32 in mlx-lm's text, 4 threads a row) and bk keys a block (16).
+fn ink_fa_src(bq: Int, bk: Int) -> Str {
+  ink_src().replace("#define BQ 32\n#define TG 128\n", "#define BQ ${bq}\n#define TG ${bq * 4}\n").replace("constexpr int BK = 16;", "constexpr int BK = ${bk};")
+}
+
+// XO_INK_FABQ=64 or 128, a measurement switch, off: the one pass attention with bq query rows a threadgroup
+// where mlx-lm's text has 32 (a block of keys is then loaded once for twice or four times the rows). The
+// same sums in the same order a row. Called after kv16 (the kernels follow the caches' type).
+fn (var m: Ink) fa_shape(bq: Int) -> () ! Str {
+  if bq != 64 && bq != 128 {
+    return Ok(())
+  }
+  let s = (if m.kvh == 3 { "#define IKKV bfloat\n" } else { "" }) + ink_fa_src(bq, 16)
+  m.k_attfa = mk_kernel(s, "ikattfa")?
+  m.k_attfak = mk_kernel(s, "ikattfak")?
+  m.fa_bq = bq
+  Ok(())
+}
+
+// Whether a batch's one pass attention runs in mlx's nax form (ikattfnk, XO_INK_FUSE bit 549755813888):
+// with the bit, on 16 bit caches only (on float32 caches the form is slower than ikattfa, so the switch falls
+// back to it), and where a block of 32 keys is contiguous in the cache: a ring that is a multiple of 32, or a
+// cache that never wraps (`ring` is then max_pos).
+fn ink_fa_nax(fuse: Int, kvh: Int, ring: Int, max_pos: Int) -> Bool {
+  fuse & 549755813888 != 0 && kvh > 0 && (ring % 32 == 0 || ring == max_pos)
 }
 
 // The bytes a cached value takes: 2 under XO_INK_KVH, 4 otherwise.
@@ -769,7 +806,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
     let held = if local.contains(il) && window + bx < max_pos { window + bx } else { max_pos }
-    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc(held * kvw)?, vc: ink_alloc(held * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
+    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, ck: ink_alloc(3 * kvw)?, cv: ink_alloc(3 * kvw)?, ca: ink_alloc(3 * h)?, cf: ink_alloc(3 * h)?})
   }
   let src = ink_src()
   let qw = heads * hd
@@ -787,7 +824,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
-    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -808,7 +845,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     xslots: xslots, bx: bx,
     k_xslots: mk_kernel(src, "ikxslots")?, k_xgath: mk_kernel(src, "ikxgath")?, k_xqf: mk_kernel(src, "ikxqf")?, k_xqa: mk_kernel(src, "ikxqa")?,
     k_xqfh: mk_kernel(src, "ikxqfh")?, k_xgathh: mk_kernel(src, "ikxgathh")?, k_xacth: mk_kernel(src, "ikxacth")?,
-    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
+    k_qkvk: mk_kernel(src, "ikqkvk")?, k_attqmk: mk_kernel(src, "ikattqmk")?, k_attvmk: mk_kernel(src, "ikattvmk")?, k_attqm1k: mk_kernel(src, "ikattqm1k")?, k_attvm1k: mk_kernel(src, "ikattvm1k")?, k_attsck: mk_kernel(src, "ikattsck")?, k_attvk: mk_kernel(src, "ikattvk")?, k_attvgk: mk_kernel(src, "ikattvgk")?, kvh: 0, kvset: false, fa_bq: 32, k_attqg1h: mk_kernel(src, "ikattqg1h")?, k_attqm1h2: mk_kernel(src, "ikattqm1h2")?, k_attvm1h2: mk_kernel(src, "ikattvm1h2")?,
     k_xqah: mk_kernel(src, "ikxqah")?, k_copyh: mk_kernel(src, "ikcopyh")?, k_deq8h: mk_kernel(src, "ikdeq8h")?, k_mmxh: mk_kernel(src, "ikmmxh")?,
     k_mmnh: mk_kernel(src, "ikmmnh")?, k_attqgh: mk_kernel(src, "ikattqgh")?, k_attqmh: mk_kernel(src, "ikattqmh")?,
     wunh: ink_alloc(mm_wun / 2 + 16)?, xgq: ink_alloc(mm_xg / 2 + 16)?, xnh: ink_alloc(INK_BX_MAX * h + 16)?, dnh: ink_alloc(h * 64 + 16)?,
@@ -1315,7 +1352,12 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
       } else {
         run_plain(m.k_attrb, [m.rc, ly.rel, m.bt], nb * m.heads * m.extent, [u(m.heads), u(m.d_rel), u(m.extent), u(0)])
       }
-      let _fa = kadd(if m.kvh > 0 { m.k_attfak } else { m.k_attfa }, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 31) / 32) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+      if ink_fa_nax(m.fuse, m.kvh, ring, m.max_pos) {
+        // (XO_INK_FUSE bit 549755813888: mlx's "nax" form, 64 rows a threadgroup, 16 bit caches)
+        let _fn = kadd(m.k_attfnk, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + 63) / 64) * 128, m.heads, 128, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+      } else {
+        let _fa = kadd(if m.kvh > 0 { m.k_attfak } else { m.k_attfa }, [m.qc, vs.kc, vs.vc, m.bt, m.proj, m.ho], ((nb + m.fa_bq - 1) / m.fa_bq) * m.fa_bq * 4, m.heads, m.fa_bq * 4, [u(kvw), u(m.heads), u(per), u(0), u(nb), u(pos), u(slide), u(m.window), u(ring), u(m.d_rel), u(m.extent), u(pw), u(roff + nr + qw), u(roff + nr)])
+      }
       sb0 = nb
     }
     while sb0 < nb {
@@ -2009,6 +2051,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)
   let kv_def = if (Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF) == 2 && (Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF) == 2 { INK_KVH_DEF } else { 0 }
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? kv_def)?
+  // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
+  m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
   // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
   // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the

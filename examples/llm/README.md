@@ -476,6 +476,13 @@ reference's (`XO_INK_DUMP=1` prints a line a step of the last prompt token).
   float32 chain's bits. The kernels are mlx-lm's text with Xo's inputs substituted: alone on the model's shape
   (`metal fabench`) a dispatch of 1,024 rows over 16,384 keys takes 10.9 ms on half caches where mlx-lm's own
   text takes 10.6 ms and a first port in other words took 19.4 ms (bench/results/ink-fuse-2026-11-27.md).
+  Bit 549755813888 (task #1045; off, a switch; with bit 34359738368 and 16 bit caches): the same one pass
+  attention in the form of mlx's steel attention "nax" kernels (`ikattfnk`; MIT, Copyright Apple Inc.):
+  `matmul2d` 16 x 32 x 16 a SIMD group with its operands and results in cooperative tensors and the
+  reduced-precision flag. It is mlx's form for its plain scaled dot product attention, not the kernel mlx-lm
+  runs for this model. Alone a dispatch takes 4.8 ms where `ikattfak` takes 11.0; the 65,788 token read went
+  from 28,562 to 23,036 ms in a first look. With float32 caches (`XO_INK_KVH=0`, the exact opt-in) the
+  switch does nothing: the form is slower there, so `ikattfa` runs.
   Tried and dropped: a gate's three kernels in one
   threadgroup (4.5 times as long as the chain: gotchas/metal-fusion-drops-width.md) and the gate's table laid
   out by value (about 5% of a token slower, twice). Rows and a table of a token's kernels against a

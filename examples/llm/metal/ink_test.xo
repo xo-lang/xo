@@ -1575,3 +1575,19 @@ test "the default fuse has the one-pass attention's bit and the exact opt-in's v
 test "the caches' default storage is bfloat16, mlx-lm's (INK_KVH_DEF 3)" {
   expect(INK_KVH_DEF) == 3
 }
+
+// The nax form of the one pass attention (XO_INK_FUSE bit 549755813888, task #1045) is for 16 bit caches: with
+// float32 caches (XO_INK_KVH=0, the exact opt-in) the switch falls back to ikattfa, and so does a ring that
+// wraps and is no multiple of 32.
+test "the nax attention's switch runs on 16 bit caches only and falls back with float32 caches or a ring that is no multiple of 32" {
+  let bit = 549755813888
+  expect(ink_fa_nax(INK_FUSE + bit, 3, 3072, 70000)) == true
+  expect(ink_fa_nax(INK_FUSE + bit, 1, 3072, 70000)) == true
+  expect(ink_fa_nax(INK_FUSE + bit, 0, 3072, 70000)) == false
+  expect(ink_fa_nax(INK_FUSE, 3, 3072, 70000)) == false
+  expect(ink_fa_nax(INK_FUSE + bit, 3, 3050, 70000)) == false
+  // (a cache that never wraps: its "ring" is max_pos, whatever its size)
+  expect(ink_fa_nax(INK_FUSE + bit, 3, 6001, 6001)) == true
+  // (the default does not have the bit)
+  expect((INK_FUSE / bit) % 2) == 0
+}
