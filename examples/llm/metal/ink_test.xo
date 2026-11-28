@@ -2272,3 +2272,32 @@ test "ikrouterp gives ikrouter's scores to float32 rounding, positions with a st
   let _p = kadd(kp, [wb, xb, o2], 32, nbp * ne, 32, [u(h), u(0), u(ne), u(xs)])
   expect(inkt_off(inkt_floats(o2, nbp * ne), inkt_floats(o1, nbp * ne)) < 0.00001) == true
 }
+
+// ikargp and ikargr (task #1050): the greedy token of the logits, the lowest index of a tie (also across chunks),
+// into ids[0] and hist[at].
+test "ikargp and ikargr give the first of the largest logit" {
+  let src = ink_src()
+  let kp = mk_kernel(src, "ikargp") ?? _e => return
+  let kr = mk_kernel(src, "ikargr") ?? _e => return
+  for (top, tie) in [(7, -1), (1234, -1), (999, 40000), (33000, 33001), (0, -1), (65999, -1)] {
+    var lg: List[Float] = []
+    for i in 0..66000 {
+      lg.push(Float(i % 13) * 0.001)
+    }
+    lg[top] = 5.0
+    if tie >= 0 {
+      lg[tie] = 5.0
+    }
+    let lb = mg.xg_alloc(lg.len() * 4)
+    mg.xg_write_at(lb, 0, q35t_f32s(lg))
+    let pb = mg.xg_alloc(64 * 4)
+    let ib = mg.xg_alloc(16)
+    let hb = mg.xg_alloc(64)
+    mg.xg_begin()
+    let _a = kadd(kp, [lb, pb], 256, 32, 256, [u(66000), u(32)])
+    let _b = kadd(kr, [pb, ib, hb], 32, 1, 32, [u(32), u(3)])
+    expect(mg.xg_commit() >= 0) == true
+    expect(Int(mg.xg_read_at(ib, 0, 4).view[UInt32]()[0])) == top
+    expect(Int(mg.xg_read_at(hb, 12, 4).view[UInt32]()[0])) == top
+  }
+}

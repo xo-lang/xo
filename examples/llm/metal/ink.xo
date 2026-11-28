@@ -55,6 +55,8 @@ const INK_ROWS: Int = 400000
 const INK_END_SAMPLING: Int = 200006
 // (the threads of a threadgroup of the kernels that reduce a whole vector: ink.metal's IKW)
 const INK_W: Int = 256
+// (XO_INK_ASYNC=1: the token history the GPU keeps, in tokens)
+const INK_ASYNC_MAX: Int = 65536
 
 // An 8 bit affine matrix: words, scales, biases.
 /// @kernel_source: K_INK
@@ -179,6 +181,14 @@ struct Ink {
   none: Int
   // (a batch's token ids)
   idsb: Int
+  // (XO_INK_ASYNC=1, task #1050: the greedy token on the GPU, the chunks' results, the token history, and the
+  // step in flight: as_mode 1 the first of a chain (the host wrote its id), 2 a step fed by the GPU, 0 none)
+  k_argp: Int
+  k_argr: Int
+  argpart: Int
+  tokh: Int
+  as_mode: Int
+  as_idx: Int
   // (each expert's users in a batch, and the picks' down products before they are added)
   users: Int
   part: Int
@@ -898,7 +908,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     kcv: ink_alloc(bx * (kvw))?, vcv: ink_alloc(bx * (kvw))?, qc: ink_alloc(bx * (qw))?, rc: ink_alloc(bx * (heads * d_rel))?,
     att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(bx * (qw))?, ao: ink_alloc(bx * (h))?, mid: ink_alloc(bx * (h))?, fx0: ink_alloc(bx * (h))?,
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?,
@@ -1357,7 +1367,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     }
     idb.write_le(id, 4)
   }
-  mg.xg_write_at(m.idsb, 0, idb.freeze())
+  if m.as_mode != 2 {
+    mg.xg_write_at(m.idsb, 0, idb.freeze())
+  }
   let dumping = m.dump != ""
   // (XO_INK_FUSE bit 8: one position's convolutions update their state themselves, ikconvs)
   let f8 = m.fuse & 8 != 0 && nb == 1
@@ -1905,6 +1917,15 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
       m.mixq(1, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
     }
     m.lin8(1, m.head, h, 0, m.vocab, m.fx, 0, h, m.logits, 0, m.vocab)
+  }
+  if m.as_mode > 0 && want && !all && nb == 1 {
+    // (the greedy token on the GPU: it is the next step's id, and the host reads it later from tokh)
+    let _a = kadd(m.k_argp, [m.logits, m.argpart], 256, 32, 256, [u(m.vocab), u(32)])
+    let _b = kadd(m.k_argr, [m.argpart, m.idsb, m.tokh], 32, 1, 32, [u(32), u(m.as_idx)])
+    if mg.xg_commit_async() < 0 {
+      return -1
+    }
+    return 0
   }
   if mg.xg_commit() < 0 {
     return -1
@@ -2773,6 +2794,63 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
         next = t
       }
     }
+  }
+  // (XO_INK_ASYNC=1, task #1050: plain greedy decode with the GPU's own argmax feeding the next step's embedding, so
+  // step n + 1 is encoded and queued while step n runs, and the host reads n's token one step behind; a stop token
+  // is seen one step late, so the caches hold one position more than the output)
+  let total = max_tokens - out.len()
+  if (os.env.get("XO_INK_ASYNC") ?? "") == "1" && !spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && !margin_on && !kprof_on && total > 1 && total <= INK_ASYNC_MAX && pos + total <= m.max_pos {
+    var sent = 0
+    var got = 0
+    var wait_us = 0
+    var enc_host_us = 0
+    let ta = mg.xg_now_us()
+    var failed = false
+    while got < total && !failed {
+      if sent < total {
+        let t0 = mg.xg_now_us()
+        m.as_mode = if sent == 0 { 1 } else { 2 }
+        m.as_idx = sent
+        let r = m.step(if sent == 0 { next } else { 0 }, pos + sent, true)
+        m.as_mode = 0
+        if r < 0 {
+          failed = true
+        }
+        enc_host_us = enc_host_us + (mg.xg_now_us() - t0)
+        enc_us = enc_us + mg.xg_last_encode_us()
+        sent = sent + 1
+        if sent == 1 && total > 1 {
+          continue
+        }
+      }
+      if failed {
+        break
+      }
+      let t1 = mg.xg_now_us()
+      let g = mg.xg_wait()
+      wait_us = wait_us + (mg.xg_now_us() - t1)
+      if g < 0 {
+        failed = true
+        break
+      }
+      gpu_us = gpu_us + g
+      let tk = Int(mg.xg_read_at(m.tokh, got * 4, 4).view[UInt32]()[0])
+      got = got + 1
+      out.push(tk)
+      next = tk
+      if stop && tk == INK_END_SAMPLING {
+        break
+      }
+    }
+    while sent > got {
+      let _w = mg.xg_wait()
+      got = got + 1
+    }
+    if failed {
+      return Err("async step: ${mg.xg_last_error()}")
+    }
+    pos = pos + got
+    os.stdio.println("async: ${got} tokens in ${(mg.xg_now_us() - ta) / 1000} ms: the host blocked ${wait_us / got} us a token waiting on the GPU, ${enc_host_us / got} us a token in step() (encode and queue)")
   }
   while out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
     let j = out.len() - 1

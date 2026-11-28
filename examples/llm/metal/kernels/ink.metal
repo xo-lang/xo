@@ -93,6 +93,61 @@ kernel void ikemb(device const uint *w [[buffer(0)]], device const ushort *s [[b
   out[t] = c * ikbf(s[g]) + ikbf(b[g]);
 }
 
+// The greedy token on the GPU (task #1050, the overlap of a step's encoding with the one before it): stage 1,
+// a threadgroup of 256 threads (grid: 256 by chunks) takes a chunk of the logits and leaves its best value and
+// lowest index of it in part[2 * chunk], part[2 * chunk + 1] (the CPU's loop: the first of the largest, NaN
+// never taken). p: vocab, chunks
+kernel void ikargp(device const float *lg [[buffer(0)]], device uint *part [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                   uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[8];
+  threadgroup uint pi[8];
+  uint g = gt.y;
+  uint cl = (p[0] + p[1] - 1u) / p[1];
+  uint lo = g * cl;
+  uint hi = min(p[0], lo + cl);
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float v = lg[j];
+    if (v > best) { best = v; bi = j; }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1; q < 8u; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[g * 2u] = as_type<uint>(bv);
+    part[g * 2u + 1u] = bj;
+  }
+}
+
+// Stage 2 (one threadgroup of 32 threads, p[0] <= 32 chunks): the best of the chunks' results goes to ids[0], the
+// next step's token (ikemb reads it), and to hist[p[1]], the token history the host reads one step behind.
+kernel void ikargr(device const uint *part [[buffer(0)]], device uint *ids [[buffer(1)]],
+                   device uint *hist [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint t [[thread_index_in_threadgroup]]) {
+  float v = -INFINITY;
+  uint j = 0xFFFFFFFFu;
+  if (t < p[0]) {
+    v = as_type<float>(part[t * 2u]);
+    j = part[t * 2u + 1u];
+  }
+  float mv = simd_max(v);
+  uint mi = simd_min(v == mv ? j : 0xFFFFFFFFu);
+  if (t == 0) {
+    uint r = mi == 0xFFFFFFFFu ? 0u : mi;
+    ids[0] = r;
+    hist[p[1]] = r;
+  }
+}
+
 // matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64: IKXRED) and in the
 // dense product in tiles of 64 positions (ikmmx64: IKMRED; ikmmr is ikmmx with the flag). False, exact, in this
 // source as it stands, which is what the kernels' unit tests compile. The engine's default since 2026-11-27 is
