@@ -2358,6 +2358,29 @@ kernel void ikrouterp(device const float *w [[buffer(0)]], device const float *x
   if (li == 0u) out[t.y] = 1.0f / (1.0f + exp(-tot));
 }
 
+// ikrouter's scores bit for bit with its loads hoisted (task #1050, XO_INK_FUSE bit 4503599627370496): lane l adds
+// the terms l, l + 32, l + 64, ... one after another as ikrouter's lane does (the same adds, so the same bits), but
+// 8 terms' loads of the weights and of the stream are issued before the 8 adds, where ikrouter's loop waits on each.
+// K a multiple of 256. p: K, xoff, E, xstride
+kernel void ikrouteru(device const float *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                      device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                      uint2 t [[thread_position_in_grid]]) {
+  uint K = p[0], bi = t.y / p[2], e = t.y % p[2];
+  const device float *xr = x + p[1] + bi * p[3];
+  const device float *wr = w + ulong(e) * K;
+  float a = 0;
+  for (uint i0 = t.x; i0 < K; i0 += 256u) {
+    float wv[8], xv[8];
+    for (uint j = 0; j < 8u; j++) {
+      wv[j] = wr[i0 + 32u * j];
+      xv[j] = xr[i0 + 32u * j];
+    }
+    for (uint j = 0; j < 8u; j++) a += wv[j] * xv[j];
+  }
+  a = simd_sum(a);
+  if (t.x == 0) out[t.y] = 1.0f / (1.0f + exp(-a));
+}
+
 // ikrouter with shorter runs a thread (tasks #1034 and #1035, XO_INK_FUSE bit 8192): a threadgroup of G SIMD
 // groups a (position, expert), G a power of two up to 32, where ikrouter is one SIMD group whose lanes each add
 // K / 32 products one after another (72 loads of w and of x in a row at K 2,304). SIMD group g makes the old

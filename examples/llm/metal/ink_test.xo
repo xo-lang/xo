@@ -2074,8 +2074,8 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888 + 281474976710656 + 9007199254740992 + 36028797018963968 + 144115188075855872
-  expect(INK_FUSE) == 189433658528202703
+  expect(INK_FUSE - INK_FUSE_EXACT) == 34359738368 + 137438953472 + 274877906944 + 64 + 549755813888 + 281474976710656 + 9007199254740992 + 36028797018963968 + 144115188075855872 + 4503599627370496
+  expect(INK_FUSE) == 193937258155573199
   expect((INK_FUSE / 2251799813685248) % 2) == 0
   expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
@@ -2268,9 +2268,61 @@ test "ikrouterp gives ikrouter's scores to float32 rounding, positions with a st
   mg.xg_write_at(wb, 0, q35t_f32s(w))
   let o1 = mg.xg_alloc(nbp * ne * 4 + 64)
   let o2 = mg.xg_alloc(nbp * ne * 4 + 64)
+  mg.xg_begin()
   run(kr, [wb, xb, o1], nbp * ne, [u(h), u(0), u(ne), u(xs)])
   let _p = kadd(kp, [wb, xb, o2], 32, nbp * ne, 32, [u(h), u(0), u(ne), u(xs)])
+  expect(mg.xg_commit() >= 0) == true
   expect(inkt_off(inkt_floats(o2, nbp * ne), inkt_floats(o1, nbp * ne)) < 0.00001) == true
+}
+
+test "ikrouteru gives ikrouter's scores bit for bit, positions with a stride past the width" {
+  let src = ink_src()
+  let kr = mk_kernel(src, "ikrouter") ?? _e => return
+  let ku = mk_kernel(src, "ikrouteru") ?? _e => return
+  let h = 2304
+  let ne = 40
+  let nbp = 3
+  let xs = h + 64
+  var x: List[Float] = []
+  for bq in 0..nbp {
+    for i in 0..xs {
+      x.push(1.0 + Float(((i % 32) * 29 + ((i / 32) % 4) * 7 + bq * 5) % 17) / 9.0)
+    }
+  }
+  // (a lane's terms, 32 apart, come in groups of 4 of 1,000 times the same values, then the same 4 negated: the total stays
+  // small while the partial sums are large, so any other order of the adds rounds differently and shows)
+  var w: List[Float] = []
+  for eq in 0..ne {
+    for i in 0..h {
+      let sg = if ((i / 32) / 4) % 2 == 0 { 1000.0 } else { -1000.0 }
+      w.push(sg + Float((i * i * 7 + i * 13 + eq * eq * 11 + eq * 3) % 23 - 11) / 230000.0)
+    }
+  }
+  let xb = mg.xg_alloc(x.len() * 4 + 64)
+  mg.xg_write_at(xb, 0, q35t_f32s(x))
+  let wb = mg.xg_alloc(w.len() * 4 + 64)
+  mg.xg_write_at(wb, 0, q35t_f32s(w))
+  let o1 = mg.xg_alloc(nbp * ne * 4 + 64)
+  let o2 = mg.xg_alloc(nbp * ne * 4 + 64)
+  mg.xg_begin()
+  run(kr, [wb, xb, o1], nbp * ne, [u(h), u(0), u(ne), u(xs)])
+  run(ku, [wb, xb, o2], nbp * ne, [u(h), u(0), u(ne), u(xs)])
+  expect(mg.xg_commit() >= 0) == true
+  let s1 = inkt_floats(o1, nbp * ne)
+  var mid = 0
+  var odd = 0
+  for (i, v) in s1.indexed() {
+    if v > 0.001 && v < 0.999 {
+      mid = mid + 1
+    }
+    if i > 0 && v != s1[i - 1] {
+      odd = odd + 1
+    }
+  }
+  // (scores that are neither saturated nor equal, so a different order of the adds would show in them)
+  expect(mid > 60) == true
+  expect(odd > 10) == true
+  expect(inkt_off(inkt_floats(o2, nbp * ne), s1) == 0.0) == true
 }
 
 // ikargs (task #1051, sampled decoding on the GPU): the Gumbel-max token of softcap(logits) / T with the noise of
