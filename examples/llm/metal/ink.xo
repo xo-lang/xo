@@ -1766,6 +1766,12 @@ fn (m: Ink) step_many(ids: List[Int], pos: Int, want: Bool) -> Int {
 
 // step_many with the DSpark hooks (spec.xo): `all` asks the logits of every row (at most 8) in m.lga, not the last row's argmax.
 fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
+  m.step_enc(ids, pos, want, all, false)
+}
+
+// Same as step_run; when `open` is true, encodes into the caller's already-open command buffer and leaves it open
+// so spec_round_step can fuse rollback+append before and sp.argmax after in a single GPU commit.
+fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool) -> Int {
   let nb = ids.len()
   let h = m.hidden
   let hd = m.head_dim
@@ -1803,7 +1809,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
   let f8 = m.fuse & INK_FB_3 != 0 && nb == 1
   // (bit 512 with it: the keys' and the values' convolutions as one dispatch, ikconvs2; task #1032)
   let f9 = f8 && m.fuse & INK_FB_9 != 0
-  mg.xg_begin()
+  if !open {
+    mg.xg_begin()
+  }
   run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, m.idsb, m.raw], nb * h, [u(h)])
   m.rms(nb, m.raw, 0, h, m.emb_norm, m.cur, 0, h)
   var nbl = 0
@@ -2499,6 +2507,9 @@ fn (m: Ink) step_run(ids: List[Int], pos: Int, want: Bool, all: Bool) -> Int {
     if mg.xg_commit_async() < 0 {
       return -1
     }
+    return 0
+  }
+  if open {
     return 0
   }
   if mg.xg_commit() < 0 {
@@ -3549,22 +3560,70 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   var rounds = 0
   var phase_us = [0, 0, 0, 0]
   var accepted = 0
-  while spec_on && temp == 0.0 && force.len() == 0 && lpath == "" && spec_room(pos, m.max_pos) && out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
-    let (toks, acc, us) = m.spec_round(spec[0], pos, next, spec_mode == 2)
-    if toks.len() == 0 {
-      return Err("spec round at ${pos}: ${mg.xg_last_error()}")
+  var draft_total = 0
+  var copy_rounds = 0
+  var copy_drafted = 0
+  var copy_accepted = 0
+  if spec_on && temp == 0.0 && force.len() == 0 && lpath == "" {
+    let verify_only = spec_mode == 2
+    let fixed_d = if verify_only { SP_BLOCK - 1 } else { Int.parse(os.env.get("XO_INK_SPEC_DEPTH") ?? "") ?? 0 }
+    let copy_on = !verify_only && (os.env.get("XO_INK_SPEC_COPY") ?? "") != "0"
+    var ctrl = spec_ctrl_new(SP_BLOCK - 1, fixed_d)
+    var copier = spec_copy_new()
+    if copy_on {
+      copier.extend(ids)
+      copier.push(next)
     }
-    rounds = rounds + 1
-    for (q, v) in us.indexed() {
-      phase_us[q] = phase_us[q] + v
-    }
-    accepted = accepted + acc
-    pos = pos + toks.len()
-    for t in toks {
-      if out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
-        out.push(t)
-        next = t
+    var pend = spec_pending_none()
+    while out.len() + 1 < max_tokens && !(stop && next == INK_END_SAMPLING) {
+      let rem_pos = m.max_pos - pos - 1
+      let rem_tok = max_tokens - out.len()
+      var lim = if rem_pos < rem_tok { rem_pos } else { rem_tok }
+      if lim > SP_BLOCK - 1 {
+        lim = SP_BLOCK - 1
       }
+      if lim < 1 || (verify_only && lim < SP_BLOCK - 1) {
+        break
+      }
+      var copied: List[Int] = []
+      if copy_on {
+        copied = copier.propose(lim)
+      }
+      let is_copy = !copied.is_empty()
+      let d = if is_copy { copied.len() } else if ctrl.cur > lim { lim } else { ctrl.cur }
+      let rt0 = os.clock.now()
+      let (toks, acc, us) = m.spec_round_step(spec[0], pos, next, d, copied, verify_only, pend)
+      let r_ms = Float(os.clock.since(rt0).micros()) / 1000.0
+      if toks.len() == 0 {
+        return Err("spec round at ${pos}: ${mg.xg_last_error()}")
+      }
+      rounds = rounds + 1
+      for (q, v) in us.indexed() {
+        phase_us[q] = phase_us[q] + v
+      }
+      accepted = accepted + acc
+      draft_total = draft_total + d
+      if is_copy {
+        copy_rounds = copy_rounds + 1
+        copy_drafted = copy_drafted + d
+        copy_accepted = copy_accepted + acc
+        copier.observe(acc)
+      } else {
+        ctrl.observe(d, acc, r_ms, false)
+      }
+      pos = pos + toks.len()
+      for t in toks {
+        if out.len() < max_tokens && !(stop && next == INK_END_SAMPLING) {
+          out.push(t)
+          next = t
+          if copy_on {
+            copier.push(t)
+          }
+        }
+      }
+    }
+    if pend.active && !m.spec_flush(spec[0], pend) {
+      return Err("spec flush at ${pos}: ${mg.xg_last_error()}")
     }
   }
   // (on by default, XO_INK_ASYNC=0 turns it off; lead 2026-11-28: identical tokens, no precision change; task #1050: plain greedy decode with the GPU's own argmax feeding the next step's embedding, so
@@ -3689,7 +3748,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   if rounds > 0 {
     os.stdio.println("round split (GPU us a round): draft ${phase_us[0] / rounds}, verify ${phase_us[1] / rounds}, pick ${phase_us[2] / rounds}, rollback and append ${phase_us[3] / rounds}")
-    os.stdio.println("speculative: ${rounds} rounds, ${accepted} draft tokens accepted (${Float(accepted) / Float(rounds)} a round of 7), ${Float(out.len() - 1) / Float(rounds)} tokens a round")
+    let copy_info = if copy_rounds > 0 { "; copy ${copy_accepted}/${copy_drafted} in ${copy_rounds} rounds" } else { "" }
+    os.stdio.println("speculative: ${rounds} rounds, ${accepted}/${draft_total} draft tokens accepted (${Float(accepted) / Float(rounds)} a round), ${Float(out.len() - 1) / Float(rounds)} tokens a round${copy_info}")
   }
   if out.len() > 1 {
     os.stdio.println("generation: ${out.len() - 1} tokens in ${gen_ms} ms: ${Float(out.len() - 1) * 1000.0 / Float(gen_ms)} tok/s; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")

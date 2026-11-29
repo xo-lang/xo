@@ -215,3 +215,119 @@ test "spec_mode_val and spec_auto_ok default to auto-on with clean fallback to p
   expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 2, false)) == false
   expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 301, true)) == false
 }
+
+// Variable-depth spec_accept (depths 1..7) and spec_room_n.
+test "spec_accept handles variable draft depths 1 to 7" {
+  let pick: List[Int] = [100, 101, 102, 103, 104, 105, 106, 107]
+  for d in 1..8 {
+    for c in 0..d + 1 {
+      var ids: List[Int] = [99]
+      for j in 0..d {
+        ids.push(if j < c { pick[j] } else { 9000 + j })
+      }
+      let (out, acc) = spec_accept(ids, pick[0..d + 1], false)
+      expect(acc) == c
+      expect(out) == pick[0..c + 1]
+    }
+  }
+  expect(spec_room_n(196, 200, 4)) == true
+  expect(spec_room_n(197, 200, 4)) == false
+}
+
+// Prompt-lookup n-gram copy: requires >= 12-token suffix match, picks longest (newest on tie),
+// caps at limit and SP_BLOCK - 1, and pauses 8 rounds after 4 consecutive misses.
+test "SpecCopy matches repeated suffixes, breaks ties to newest, and cools down on misses" {
+  var cp = spec_copy_new()
+  // Earlier occurrence #1: tokens 10..29 followed by [701, 702, 703, 704, 705]
+  var prompt: List[Int] = []
+  for t in 10..30 {
+    prompt.push(t)
+  }
+  for t in [701, 702, 703, 704, 705] {
+    prompt.push(t)
+  }
+  // Spacer
+  for t in 100..120 {
+    prompt.push(t)
+  }
+  // Earlier occurrence #2 (same 20-token prefix, newer): followed by [801, 802, 803, 804, 805, 806, 807, 808]
+  for t in 10..30 {
+    prompt.push(t)
+  }
+  for t in [801, 802, 803, 804, 805, 806, 807, 808] {
+    prompt.push(t)
+  }
+  // Spacer
+  for t in 200..215 {
+    prompt.push(t)
+  }
+  cp.extend(prompt)
+  // Short 8-token suffix (< SP_COPY_ENTER = 12): no proposal
+  for t in 22..30 {
+    cp.push(t)
+  }
+  expect(cp.propose(7)) == []
+  // Now feed a 12-token suffix (tokens 18..29): should match occurrence #2 (newest tie)
+  var cp2 = spec_copy_new()
+  cp2.extend(prompt)
+  for t in 18..30 {
+    cp2.push(t)
+  }
+  expect(cp2.propose(7)) == [801, 802, 803, 804, 805, 806, 807]
+  expect(cp2.propose(4)) == [801, 802, 803, 804]
+  // 4 consecutive zero-accept misses trigger quiet cooldown for 8 proposals
+  for _m in 0..4 {
+    cp2.observe(0)
+  }
+  for _q in 0..8 {
+    expect(cp2.propose(7)) == []
+  }
+  // After 8 quiet calls, proposing resumes
+  expect(cp2.propose(3)) == [801, 802, 803]
+  // Large vocab IDs (~200k) must not overflow spec_copy_hash
+  var cp3 = spec_copy_new()
+  for t in [200001, 199999, 187654, 201023, 150000] {
+    cp3.push(t)
+  }
+  let h = spec_copy_hash(200001, 199999, 201023)
+  expect(h >= 0 && h < SP_COPY_BUCKETS) == true
+}
+
+// Adaptive depth controller: sweeps [7, 4, 2, 1], then climbs to high depth on high acceptance
+// and drops to shallow depth on low acceptance.
+test "SpecCtrl adapts depth to measured acceptance and cycle latency" {
+  // High acceptance (~90%): should choose depth 7 after warmup
+  var hi = spec_ctrl_new(7, 0)
+  expect(hi.cur) == 7
+  // Realistic Inkling 2 Mini cycle times: ~14 ms + 2.5 ms * d
+  hi.observe(7, 7, 32.0, false)
+  expect(hi.cur) == 4
+  hi.observe(4, 4, 24.5, false)
+  expect(hi.cur) == 2
+  hi.observe(2, 2, 19.5, false)
+  expect(hi.cur) == 1
+  hi.observe(1, 1, 17.0, false)
+  for _r in 0..25 {
+    let d = hi.cur
+    hi.observe(d, d, 14.5 + 2.5 * Float(d), false)
+  }
+  expect(hi.cur) == 7
+
+  // Low acceptance (0%): should choose depth 1 after warmup
+  var lo = spec_ctrl_new(7, 0)
+  lo.observe(7, 0, 32.0, false)
+  lo.observe(4, 0, 24.5, false)
+  lo.observe(2, 0, 19.5, false)
+  lo.observe(1, 0, 17.0, false)
+  for _r in 0..25 {
+    let d = lo.cur
+    lo.observe(d, 0, 14.5 + 2.5 * Float(d), false)
+  }
+  expect(lo.cur) == 1
+
+  // Fixed depth override ignores observations
+  var fx = spec_ctrl_new(7, 3)
+  expect(fx.cur) == 3
+  fx.observe(3, 0, 30.0, false)
+  expect(fx.cur) == 3
+}

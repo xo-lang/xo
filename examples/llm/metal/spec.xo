@@ -128,14 +128,15 @@ struct Spec {
   k_mm: Int
 }
 
-// The accept rule of a round (vLLM's greedy rejection sampling with a greedy draft): ids = [anchor, d1..d7] were fed
+// The accept rule of a round (vLLM's greedy rejection sampling with a greedy draft): ids = [anchor, d1..dk] were fed
 // to the target, pick[j] is the target's token after row j. Draft d_{j+1} is kept while it equals pick[j]; the
 // round emits the kept drafts and then the target's pick after the last kept row (the bonus token, or the fix
-// where a draft was wrong). verify_only keeps no draft (the same 8 row arithmetic, one token a round).
+// where a draft was wrong). verify_only keeps no draft (the same batch arithmetic, one token a round).
 // Returns (emitted tokens, drafts accepted).
 fn spec_accept(ids: List[Int], pick: List[Int], verify_only: Bool) -> (List[Int], Int) {
+  let max_acc = ids.len() - 1
   var acc = 0
-  while !verify_only && acc < SP_BLOCK - 1 && ids[acc + 1] == pick[acc] {
+  while !verify_only && acc < max_acc && acc < pick.len() && ids[acc + 1] == pick[acc] {
     acc = acc + 1
   }
   var out: List[Int] = []
@@ -146,10 +147,408 @@ fn spec_accept(ids: List[Int], pick: List[Int], verify_only: Bool) -> (List[Int]
   (out, acc)
 }
 
-// A round writes 8 positions from n, so it needs them inside the caches; the last positions of a run go through the
-// plain loop (task #1049: a round at max_pos - 5 failed with an empty error).
+// A round writes `nb` positions from n, so it needs them inside the caches; the last positions of a run go through
+// the plain loop (task #1049: a round at max_pos - 5 failed with an empty error).
+fn spec_room_n(n: Int, max_pos: Int, nb: Int) -> Bool {
+  n + nb <= max_pos
+}
+
 fn spec_room(n: Int, max_pos: Int) -> Bool {
-  n + SP_BLOCK <= max_pos
+  spec_room_n(n, max_pos, SP_BLOCK)
+}
+
+// ---- Prompt-lookup n-gram copy (task #1054) ----
+// When generated text repeats a stretch of the prompt or earlier output, proposing the tokens that followed the
+// longest matching suffix skips the draft GPU pass completely (~0 ms draft cost). Target verification still checks
+// every proposed token, so greedy output is 100% bit-identical to plain.
+const SP_COPY_BUCKETS: Int = 65536
+const SP_COPY_MAX_MATCH: Int = 64
+const SP_COPY_ENTER: Int = 12
+const SP_COPY_MIN: Int = 2
+const SP_COPY_CANDS: Int = 32
+const SP_COPY_HOPS: Int = 128
+const SP_COPY_MISSES: Int = 4
+const SP_COPY_QUIET: Int = 8
+
+struct SpecCopy {
+  toks: List[Int]
+  head: List[Int]
+  prev: List[Int]
+  misses: Int
+  quiet: Int
+}
+
+fn spec_copy_hash(a: Int, b: Int, c: Int) -> Int {
+  let k = (a & 262143) * 1315423911 + (b & 262143) * 2654435761 + (c & 262143) * 40503
+  ((k >> 16) ^ k) & (SP_COPY_BUCKETS - 1)
+}
+
+fn spec_copy_new() -> SpecCopy {
+  var hd: List[Int] = []
+  for _i in 0..SP_COPY_BUCKETS {
+    hd.push(-1)
+  }
+  SpecCopy{toks: [], head: hd, prev: [], misses: 0, quiet: 0}
+}
+
+fn (var cp: SpecCopy) push(tok: Int) {
+  let end = cp.toks.len()
+  cp.toks.push(tok)
+  if end >= 2 {
+    let b = spec_copy_hash(cp.toks[end - 2], cp.toks[end - 1], tok)
+    cp.prev.push(cp.head[b])
+    cp.head[b] = end
+  } else {
+    cp.prev.push(-1)
+  }
+}
+
+fn (var cp: SpecCopy) extend(ids: List[Int]) {
+  for id in ids {
+    cp.push(id)
+  }
+}
+
+// Propose up to min(limit, SP_BLOCK - 1) tokens following the longest earlier match (newest on ties) of the tail,
+// requiring at least SP_COPY_ENTER matching tokens. Returns [] when no match qualifies or during quiet cooldown.
+fn (var cp: SpecCopy) propose(limit: Int) -> List[Int] {
+  if cp.quiet > 0 {
+    cp.quiet = cp.quiet - 1
+    return []
+  }
+  let n = cp.toks.len()
+  let take_cap = if limit < SP_BLOCK - 1 { limit } else { SP_BLOCK - 1 }
+  if take_cap < SP_COPY_MIN || n <= SP_COPY_ENTER {
+    return []
+  }
+  let tail = n - 1
+  let a = cp.toks[tail - 2]
+  let b = cp.toks[tail - 1]
+  let c = cp.toks[tail]
+  let bucket = spec_copy_hash(a, b, c)
+  var cur = cp.head[bucket]
+  var checked = 0
+  var hops = 0
+  var best_end = -1
+  var best_len = 0
+  while cur >= 2 && checked < SP_COPY_CANDS && hops < SP_COPY_HOPS {
+    hops = hops + 1
+    if cur < tail && cp.toks[cur] == c && cp.toks[cur - 1] == b && cp.toks[cur - 2] == a {
+      checked = checked + 1
+      var l = 3
+      let cap = if cur + 1 < SP_COPY_MAX_MATCH { cur + 1 } else { SP_COPY_MAX_MATCH }
+      while l < cap && cp.toks[cur - l] == cp.toks[tail - l] {
+        l = l + 1
+      }
+      if l > best_len {
+        best_len = l
+        best_end = cur
+        if l == SP_COPY_MAX_MATCH {
+          break
+        }
+      }
+    }
+    cur = cp.prev[cur]
+  }
+  if best_len < SP_COPY_ENTER {
+    return []
+  }
+  var out: List[Int] = []
+  var j = best_end + 1
+  while j < n && out.len() < take_cap {
+    out.push(cp.toks[j])
+    j = j + 1
+  }
+  if out.len() < SP_COPY_MIN {
+    return []
+  }
+  out
+}
+
+fn (var cp: SpecCopy) observe(accepted: Int) {
+  if accepted > 0 {
+    cp.misses = 0
+    return
+  }
+  cp.misses = cp.misses + 1
+  if cp.misses >= SP_COPY_MISSES {
+    cp.misses = 0
+    cp.quiet = SP_COPY_QUIET
+  }
+}
+
+// ---- Adaptive draft depth controller (task #1054) ----
+// Pure host-side bookkeeping: tracks conditional acceptance EMA per draft slot and wall-time EMA per depth (1..7),
+// choosing depth d maximizing expected_tokens(d) / t_est(d) with hysteresis and bounded-staleness probing.
+const SP_CTRL_ALPHA: Float = 0.08
+const SP_CTRL_TAU_MS: Float = 400.0
+const SP_CTRL_HYST: Float = 1.03
+const SP_CTRL_PROBE_MS: Float = 1000.0
+const SP_CTRL_EXPLORE_MS: Float = 5000.0
+const SP_CTRL_PROBE_LEN: Int = 2
+const SP_CTRL_PROBE_DUTY: Float = 0.15
+const SP_CTRL_PROBE_MARGIN: Float = 1.15
+const SP_CTRL_SPIKE_RATIO: Float = 2.0
+const SP_CTRL_SPIKE_DAMP: Float = 0.25
+const SP_CTRL_MARGINAL_MS: Float = 2.5
+
+struct SpecCtrl {
+  max_depth: Int
+  fixed: Int
+  cur: Int
+  p: List[Float]
+  n: List[Int]
+  t: List[Float]
+  age: List[Float]
+  warmup: List[Int]
+  probe_left: Int
+  ms_probe: Float
+  ms_explore: Float
+  cycles: Int
+}
+
+fn spec_ctrl_new(max_depth: Int, fixed: Int) -> SpecCtrl {
+  let md = if max_depth < 1 { 1 } else if max_depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { max_depth }
+  var p: List[Float] = [0.6]
+  var n: List[Int] = [0]
+  for _j in 1..md {
+    p.push(-1.0)
+    n.push(0)
+  }
+  var t: List[Float] = []
+  var age: List[Float] = []
+  for _d in 0..md + 1 {
+    t.push(0.0)
+    age.push(0.0)
+  }
+  if fixed > 0 {
+    let fd = if fixed > md { md } else { fixed }
+    return SpecCtrl{max_depth: md, fixed: fd, cur: fd, p: p, n: n, t: t, age: age, warmup: [], probe_left: 0, ms_probe: 0.0, ms_explore: 0.0, cycles: 0}
+  }
+  // 4-point warmup sweep across the depth range calibrates both base cost and per-row slope in 4 rounds.
+  var wu: List[Int] = []
+  for d in [7, 4, 2, 1] {
+    if d <= md {
+      wu.push(d)
+    }
+  }
+  if wu.is_empty() {
+    wu.push(md)
+  }
+  SpecCtrl{max_depth: md, fixed: 0, cur: wu[0], p: p, n: n, t: t, age: age, warmup: wu, probe_left: 0, ms_probe: 0.0, ms_explore: 0.0, cycles: 0}
+}
+
+fn (c: SpecCtrl) p_eff(j: Int) -> Float {
+  var k = j
+  while k > 0 && c.p[k] < 0.0 {
+    k = k - 1
+  }
+  c.p[k]
+}
+
+fn (c: SpecCtrl) marginal_est() -> Float {
+  var lo = -1
+  var hi = -1
+  for d in 1..c.max_depth + 1 {
+    if c.t[d] > 0.0 {
+      if lo < 0 {
+        lo = d
+      }
+      hi = d
+    }
+  }
+  if lo > 0 && hi > lo {
+    let slope = (c.t[hi] - c.t[lo]) / Float(hi - lo)
+    if slope > 0.0 {
+      return slope
+    }
+  }
+  SP_CTRL_MARGINAL_MS
+}
+
+fn (c: SpecCtrl) t_est(d: Int) -> Float {
+  if d >= 1 && d <= c.max_depth && c.t[d] > 0.0 {
+    return c.t[d]
+  }
+  var ref_d = -1
+  var best_dist = 999
+  for k in 1..c.max_depth + 1 {
+    if c.t[k] > 0.0 {
+      let dist = if k > d { k - d } else { d - k }
+      if dist < best_dist {
+        best_dist = dist
+        ref_d = k
+      }
+    }
+  }
+  if ref_d < 0 {
+    return 15.0 + SP_CTRL_MARGINAL_MS * Float(d)
+  }
+  let est = c.t[ref_d] + c.marginal_est() * Float(d - ref_d)
+  if est > 1.0 { est } else { 1.0 }
+}
+
+fn (c: SpecCtrl) score(d: Int) -> Float {
+  var expected = 1.0
+  var run = 1.0
+  for j in 0..d {
+    run = run * c.p_eff(j)
+    expected = expected + run
+  }
+  expected / c.t_est(d)
+}
+
+fn (c: SpecCtrl) best() -> Int {
+  var bd = 1
+  var bs = c.score(1)
+  for d in 2..c.max_depth + 1 {
+    let s = c.score(d)
+    if s > bs {
+      bs = s
+      bd = d
+    }
+  }
+  if bd != c.cur && bs <= c.score(c.cur) * SP_CTRL_HYST {
+    return c.cur
+  }
+  bd
+}
+
+fn (c: SpecCtrl) best_rival() -> Int {
+  let cs = c.score(c.cur)
+  var target = -1
+  var best_age = -1.0
+  for d in 1..c.max_depth + 1 {
+    if d == c.cur {
+      continue
+    }
+    if c.score(d) * SP_CTRL_PROBE_MARGIN >= cs {
+      let a = if c.t[d] > 0.0 { c.age[d] } else { 1.0e9 }
+      if a > best_age {
+        best_age = a
+        target = d
+      }
+    }
+  }
+  target
+}
+
+fn (c: SpecCtrl) most_stale() -> Int {
+  var target = -1
+  var best_age = -1.0
+  for d in 1..c.max_depth + 1 {
+    if d == c.cur {
+      continue
+    }
+    let a = if c.t[d] > 0.0 { c.age[d] } else { 1.0e9 }
+    if a > best_age {
+      best_age = a
+      target = d
+    }
+  }
+  target
+}
+
+fn (var c: SpecCtrl) observe(used: Int, accepted: Int, cycle_ms: Float, is_copy: Bool) {
+  if c.fixed > 0 || is_copy {
+    return
+  }
+  c.cycles = c.cycles + 1
+  let u = if used < 1 { 1 } else if used > c.max_depth { c.max_depth } else { used }
+  let acc = if accepted < 0 { 0 } else if accepted > u { u } else { accepted }
+  for j in 0..u {
+    let prev_p = if c.p[j] < 0.0 { c.p_eff(j) } else { c.p[j] }
+    let hit = if j < acc { 1.0 } else { 0.0 }
+    let fast_a = 1.0 / Float(c.n[j] + 2)
+    let pa = if fast_a > SP_CTRL_ALPHA { fast_a } else { SP_CTRL_ALPHA }
+    c.p[j] = (1.0 - pa) * prev_p + pa * hit
+    c.n[j] = c.n[j] + 1
+    if j >= acc {
+      break
+    }
+  }
+  let ms = if cycle_ms > 0.0 { cycle_ms } else { 0.0 }
+  if c.t[u] <= 0.0 {
+    c.t[u] = ms
+  } else {
+    let x = ms / SP_CTRL_TAU_MS
+    var a = 1.0 - 1.0 / (1.0 + x + 0.5 * x * x)
+    if ms > SP_CTRL_SPIKE_RATIO * c.t[u] {
+      a = a * SP_CTRL_SPIKE_DAMP
+    }
+    c.t[u] = (1.0 - a) * c.t[u] + a * ms
+  }
+  for d in 1..c.max_depth + 1 {
+    if c.t[d] > 0.0 {
+      c.age[d] = c.age[d] + ms
+    }
+  }
+  c.age[u] = 0.0
+  c.ms_probe = c.ms_probe + ms
+  c.ms_explore = c.ms_explore + ms
+  if !c.warmup.is_empty() {
+    var rest: List[Int] = []
+    for i in 1..c.warmup.len() {
+      rest.push(c.warmup[i])
+    }
+    c.warmup = rest
+    if !c.warmup.is_empty() {
+      c.cur = c.warmup[0]
+      return
+    }
+    c.cur = c.best()
+    c.ms_probe = 0.0
+    return
+  }
+  if c.probe_left > 0 {
+    c.probe_left = c.probe_left - 1
+    if c.probe_left == 0 {
+      c.cur = c.best()
+      c.ms_probe = 0.0
+    }
+    return
+  }
+  c.cur = c.best()
+  if c.max_depth > 1 {
+    let duty_p = Float(SP_CTRL_PROBE_LEN) * ms / SP_CTRL_PROBE_DUTY
+    let period = if duty_p > SP_CTRL_PROBE_MS { duty_p } else { SP_CTRL_PROBE_MS }
+    if c.ms_probe >= period {
+      let exp_p = if 2.0 * period > SP_CTRL_EXPLORE_MS { 2.0 * period } else { SP_CTRL_EXPLORE_MS }
+      let explore_due = c.ms_explore >= exp_p
+      let target = if explore_due { c.most_stale() } else { c.best_rival() }
+      if target > 0 {
+        c.cur = target
+        c.probe_left = SP_CTRL_PROBE_LEN
+        c.ms_probe = 0.0
+        if explore_due {
+          c.ms_explore = 0.0
+        }
+      }
+    }
+  }
+}
+
+// Deferred rollback + context-append from the previous verify round: fused into the start of the next round's
+// command buffer so each draft round takes 2 commits (down from 4) and each copy round takes 1 commit.
+struct SpecPending {
+  active: Bool
+  pos: Int
+  kept: Int
+}
+
+fn spec_pending_none() -> SpecPending {
+  SpecPending{active: false, pos: 0, kept: 0}
+}
+
+fn (m: Ink) spec_flush(sp: Spec, var pend: SpecPending) -> Bool {
+  if !pend.active {
+    return true
+  }
+  mg.xg_begin()
+  m.spec_enc_rollback(sp, pend.kept)
+  m.spec_enc_append(sp, pend.kept, pend.pos)
+  pend = spec_pending_none()
+  mg.xg_commit() >= 0
 }
 
 // -1 auto (default on when mtp.safetensors is present and the run supports it; owner #513 / xw #515, 2026-11-28),
@@ -336,9 +735,11 @@ fn (m: Ink) spec_append(sp: Spec, nb: Int, pos0: Int) -> Bool {
   m.spec_append_win(sp, nb, pos0, 0, nb, true)
 }
 
-// The draft's pass over its block (the anchor in dt[0] at position n, the context 0..n): the 7 tokens after it in
-// dt[1..8]. Encodes into the open batch.
-fn (m: Ink) spec_enc_draft(sp: Spec, n: Int) {
+// The draft's pass over its block (the anchor in dt[0] at position n, the context 0..n): runs the trained 8-row
+// block through the 3 draft layers, then projects only `depth` (1..7) rows through the LM head and Markov loop into
+// dt[1..depth+1]. Encodes into the open batch.
+fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
+  let d = if depth < 1 { 1 } else if depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { depth }
   let h = sp.h
   let hd = m.head_dim
   let heads = m.heads
@@ -373,13 +774,13 @@ fn (m: Ink) spec_enc_draft(sp: Spec, n: Int) {
     cur = sp.dn
   }
   let _f = kadd(sp.k_addrms, [cur, sp.res, sp.norm, sp.res, sp.fin], 256, nbk, 256, [u(h), eps, u(1)])
-  // the target's head over rows 1..7
-  m.lin8(7, m.head, h, 0, sp.vocab, sp.fin, h, h, sp.base, 0, sp.vocab)
+  // the target's head over rows 1..d
+  m.lin8(d, m.head, h, 0, sp.vocab, sp.fin, h, h, sp.base, 0, sp.vocab)
   // the Markov head: the rows' context (x part with the bias), f_rnn's part once, a zero state
-  sp.lin(sp.rnn, sp.fin, sp.mctx, sp.rnnb, h, 768, 5120, SP_RANK * 2, h, h, 7, 0, 768)
+  sp.lin(sp.rnn, sp.fin, sp.mctx, sp.rnnb, h, 768, 5120, SP_RANK * 2, h, h, d, 0, 768)
   sp.lin(sp.rnn, sp.frn, sp.mctx2, 0, h, 768, 5120, SP_RANK * 2 + h, 0, h, 1, 0, 768)
   run_plain(sp.k_zero, [sp.mstate], SP_RANK, [u(SP_RANK)])
-  for i in 1..8 {
+  for i in 1..d + 1 {
     run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(i - 1)])
     sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
     run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u((i - 1) * 768)])
@@ -399,152 +800,192 @@ fn (m: Ink) spec_enc_rollback(sp: Spec, kept: Int) {
   }
 }
 
-// One round. The caches hold n positions, the draft's context the same, and `anchor` is the token at n.
-// Returns (the tokens it adds: the kept drafts then the bonus token, the draft's tokens accepted), or an empty
-// list on failure. `first` skips the rollback and the append (the prompt's last batch was appended already).
-fn (var m: Ink) spec_round(sp: Spec, n: Int, anchor: Int, verify_only: Bool) -> (List[Int], Int, List[Int]) {
-  var ab = BytesBuilder.with_capacity(4)
-  ab.write_le(anchor, 4)
-  mg.xg_write_at(sp.dt, 0, ab.freeze())
-  mg.xg_begin()
-  m.spec_enc_draft(sp, n)
-  let cd = mg.xg_commit()
-  let us_draft = mg.xg_last_gpu_us()
-  if cd < 0 {
-    return ([], 0, [])
-  }
-  let dv = mg.xg_read_at(sp.dt, 0, SP_BLOCK * 4).view[UInt32]()
+// One speculative round with variable draft depth (1..7) or prompt-lookup copied proposals, fusing the previous
+// round's deferred rollback+append into the first GPU commit and sp.argmax into the verify commit.
+// Draft round: 2 GPU commits (rollback+append+draft, then verify+argmax).
+// Copy round (`copied` non-empty): 1 GPU commit (rollback+append+verify+argmax, skipping draft completely).
+// Leaves this round's rollback+append in `pend` so the caller can fuse it into the next round or call spec_flush.
+fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copied: List[Int], verify_only: Bool, var pend: SpecPending) -> (List[Int], Int, List[Int]) {
   var ids: List[Int] = [anchor]
-  for i in 1..SP_BLOCK {
-    ids.push(Int(dv[i]))
-  }
-  if n + SP_BLOCK > m.max_pos {
-    return ([], 0, [])
-  }
-  // (XO_INK_INV=1, task #1050 diagnostic: row k of this batch against row 0 of a batch that starts at that
-  // position with other mates (what verify-only computes after keeping k rows): the same bits. k is 1 to 7 in turn.)
-  if m.inv {
-    let k = 1 + m.invn % (SP_BLOCK - 1)
-    var snap: List[Bytes] = []
-    for vs in m.visits {
-      snap.push(mg.xg_read_at(vs.ck, 0, sp.kvw * 12))
-      snap.push(mg.xg_read_at(vs.cv, 0, sp.kvw * 12))
-      snap.push(mg.xg_read_at(vs.ca, 0, sp.h * 12))
-      snap.push(mg.xg_read_at(vs.cf, 0, sp.h * 12))
+  var us_draft = 0
+  var us_verify = 0
+  if !copied.is_empty() {
+    for t in copied {
+      if ids.len() < SP_BLOCK {
+        ids.push(t)
+      }
     }
-    let r0 = m.step_run(ids, n, true, true)
-    if r0 >= 0 {
-      let lr = mg.xg_read_at(m.lga, 0, SP_BLOCK * sp.vocab * 4).view[Float32]()
-      var keep: List[Float] = []
-      for q in 0..sp.vocab {
-        keep.push(Float(lr[k * sp.vocab + q]))
+    let nb = ids.len()
+    if nb < 2 || n + nb > m.max_pos {
+      return ([], 0, [])
+    }
+    mg.xg_begin()
+    if pend.active {
+      m.spec_enc_rollback(sp, pend.kept)
+      m.spec_enc_append(sp, pend.kept, pend.pos)
+      pend = spec_pending_none()
+    }
+    if m.step_enc(ids, n, true, true, true) < 0 {
+      return ([], 0, [])
+    }
+    sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    let cv = mg.xg_commit()
+    us_verify = mg.xg_last_gpu_us()
+    if cv < 0 {
+      return ([], 0, [])
+    }
+  } else {
+    let d = if depth < 1 { 1 } else if depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { depth }
+    let nb = d + 1
+    if n + nb > m.max_pos {
+      return ([], 0, [])
+    }
+    var ab = BytesBuilder.with_capacity(4)
+    ab.write_le(anchor, 4)
+    mg.xg_write_at(sp.dt, 0, ab.freeze())
+    mg.xg_begin()
+    if pend.active {
+      m.spec_enc_rollback(sp, pend.kept)
+      m.spec_enc_append(sp, pend.kept, pend.pos)
+      pend = spec_pending_none()
+    }
+    m.spec_enc_draft(sp, n, d)
+    let cd = mg.xg_commit()
+    us_draft = mg.xg_last_gpu_us()
+    if cd < 0 {
+      return ([], 0, [])
+    }
+    let dv = mg.xg_read_at(sp.dt, 0, nb * 4).view[UInt32]()
+    for i in 1..nb {
+      ids.push(Int(dv[i]))
+    }
+    // (XO_INK_INV=1, task #1050 diagnostic: row k of this batch against row 0 of a batch that starts at that
+    // position with other mates (what verify-only computes after keeping k rows): the same bits.)
+    if m.inv && nb >= 2 {
+      let k = 1 + m.invn % (nb - 1)
+      var snap: List[Bytes] = []
+      for vs in m.visits {
+        snap.push(mg.xg_read_at(vs.ck, 0, sp.kvw * 12))
+        snap.push(mg.xg_read_at(vs.cv, 0, sp.kvw * 12))
+        snap.push(mg.xg_read_at(vs.ca, 0, sp.h * 12))
+        snap.push(mg.xg_read_at(vs.cf, 0, sp.h * 12))
       }
-      var tk: List[Bytes] = []
-      for ts in 0..4 {
-        tk.push(mg.xg_read_at(m.tapb, (ts * m.bx * sp.h + k * sp.h) * 4, sp.h * 4))
-      }
-      mg.xg_begin()
-      m.spec_enc_rollback(sp, k)
-      let _rb = mg.xg_commit()
-      var alt: List[Int] = [ids[k]]
-      for i in 1..SP_BLOCK {
-        alt.push((ids[k] * 7 + 13 * i + n) % sp.vocab)
-      }
-      let ar = m.step_run(alt, n + k, true, true)
-      if ar >= 0 {
-        let la = mg.xg_read_at(m.lga, 0, sp.vocab * 4).view[Float32]()
-        // (the logits that matter: those within 4.0 of the best, and whether the best is the same)
-        var bk = -1.0e30
-        var ba = -1.0e30
-        var ik = 0
-        var ia = 0
+      let r0 = m.step_run(ids, n, true, true)
+      if r0 >= 0 {
+        let lr = mg.xg_read_at(m.lga, 0, nb * sp.vocab * 4).view[Float32]()
+        var keep: List[Float] = []
         for q in 0..sp.vocab {
-          if keep[q] > bk {
-            bk = keep[q]
-            ik = q
-          }
-          if Float(la[q]) > ba {
-            ba = Float(la[q])
-            ia = q
-          }
+          keep.push(Float(lr[k * sp.vocab + q]))
         }
-        var worst = 0.0
-        var nd = 0
-        for q in 0..sp.vocab {
-          if keep[q] > bk - 4.0 {
-            let d = Float(la[q]) - keep[q]
-            if d != 0.0 {
-              nd = nd + 1
-            }
-            let ad = if d < 0.0 { 0.0 - d } else { d }
-            if ad > worst {
-              worst = ad
-            }
-          }
-        }
-        if ik != ia {
-          nd = nd + 1000000
-        }
+        var tk: List[Bytes] = []
         for ts in 0..4 {
-          let ta = mg.xg_read_at(m.tapb, (ts * m.bx * sp.h) * 4, sp.h * 4).view[Float32]()
-          let tb = tk[ts].view[Float32]()
-          var tw = 0.0
-          for q in 0..sp.h {
-            let d = Float(ta[q]) - Float(tb[q])
-            let ad = if d < 0.0 { 0.0 - d } else { d }
-            if ad > tw {
-              tw = ad
+          tk.push(mg.xg_read_at(m.tapb, (ts * m.bx * sp.h + k * sp.h) * 4, sp.h * 4))
+        }
+        mg.xg_begin()
+        m.spec_enc_rollback(sp, k)
+        let _rb = mg.xg_commit()
+        var alt: List[Int] = [ids[k]]
+        for i in 1..nb {
+          alt.push((ids[k] * 7 + 13 * i + n) % sp.vocab)
+        }
+        let ar = m.step_run(alt, n + k, true, true)
+        if ar >= 0 {
+          let la = mg.xg_read_at(m.lga, 0, sp.vocab * 4).view[Float32]()
+          var bk = -1.0e30
+          var ba = -1.0e30
+          var ik = 0
+          var ia = 0
+          for q in 0..sp.vocab {
+            if keep[q] > bk {
+              bk = keep[q]
+              ik = q
+            }
+            if Float(la[q]) > ba {
+              ba = Float(la[q])
+              ia = q
             }
           }
-          if tw > m.invs[ts] {
-            m.invs[ts] = tw
+          var worst = 0.0
+          var nd = 0
+          for q in 0..sp.vocab {
+            if keep[q] > bk - 4.0 {
+              let ddiff = Float(la[q]) - keep[q]
+              if ddiff != 0.0 {
+                nd = nd + 1
+              }
+              let ad = if ddiff < 0.0 { 0.0 - ddiff } else { ddiff }
+              if ad > worst {
+                worst = ad
+              }
+            }
+          }
+          if ik != ia {
+            nd = nd + 1000000
+          }
+          for ts in 0..4 {
+            let ta = mg.xg_read_at(m.tapb, (ts * m.bx * sp.h) * 4, sp.h * 4).view[Float32]()
+            let tb = tk[ts].view[Float32]()
+            var tw = 0.0
+            for q in 0..sp.h {
+              let ddiff = Float(ta[q]) - Float(tb[q])
+              let ad = if ddiff < 0.0 { 0.0 - ddiff } else { ddiff }
+              if ad > tw {
+                tw = ad
+              }
+            }
+            if tw > m.invs[ts] {
+              m.invs[ts] = tw
+            }
+          }
+          m.invn = m.invn + 1
+          if nd > 0 {
+            m.invbad = m.invbad + 1
+          }
+          if worst > m.invworst {
+            m.invworst = worst
           }
         }
-        m.invn = m.invn + 1
-        if nd > 0 {
-          m.invbad = m.invbad + 1
-        }
-        if worst > m.invworst {
-          m.invworst = worst
-        }
+      }
+      var si = 0
+      for vs in m.visits {
+        mg.xg_write_at(vs.ck, 0, snap[si])
+        mg.xg_write_at(vs.cv, 0, snap[si + 1])
+        mg.xg_write_at(vs.ca, 0, snap[si + 2])
+        mg.xg_write_at(vs.cf, 0, snap[si + 3])
+        si = si + 4
       }
     }
-    var si = 0
-    for vs in m.visits {
-      mg.xg_write_at(vs.ck, 0, snap[si])
-      mg.xg_write_at(vs.cv, 0, snap[si + 1])
-      mg.xg_write_at(vs.ca, 0, snap[si + 2])
-      mg.xg_write_at(vs.cf, 0, snap[si + 3])
-      si = si + 4
+    mg.xg_begin()
+    if m.step_enc(ids, n, true, true, true) < 0 {
+      return ([], 0, [])
+    }
+    sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    let cv = mg.xg_commit()
+    us_verify = mg.xg_last_gpu_us()
+    if cv < 0 {
+      return ([], 0, [])
     }
   }
-  let vr = m.step_run(ids, n, true, true)
-  let us_verify = mg.xg_last_gpu_us()
-  if vr < 0 {
-    return ([], 0, [])
-  }
-  // the target's choice per row, on the GPU (a zero bias): 8 tokens come back, not 8 rows of logits
-  mg.xg_begin()
-  sp.argmax(m.lga, sp.zb, 0, sp.vocab, SP_BLOCK, 0)
-  let cp = mg.xg_commit()
-  let us_pick = mg.xg_last_gpu_us()
-  if cp < 0 {
-    return ([], 0, [])
-  }
-  let pv = mg.xg_read_at(sp.pk, 0, SP_BLOCK * 4).view[Int32]()
+  let nb = ids.len()
+  let pv = mg.xg_read_at(sp.pk, 0, nb * 4).view[Int32]()
   var pick: List[Int] = []
-  for r in 0..SP_BLOCK {
+  for r in 0..nb {
     pick.push(Int(pv[r]))
   }
   let (out, acc) = spec_accept(ids, pick, verify_only)
-  let kept = acc + 1
-  mg.xg_begin()
-  m.spec_enc_rollback(sp, kept)
-  m.spec_enc_append(sp, kept, n)
-  let ct = mg.xg_commit()
-  let us_tail = mg.xg_last_gpu_us()
-  if ct < 0 {
+  pend = SpecPending{active: true, pos: n, kept: acc + 1}
+  (out, acc, [us_draft, us_verify, 0, 0])
+}
+
+// Standalone single round at full depth 7 (flushes rollback+append immediately).
+fn (var m: Ink) spec_round(sp: Spec, n: Int, anchor: Int, verify_only: Bool) -> (List[Int], Int, List[Int]) {
+  var pend = spec_pending_none()
+  let (out, acc, us) = m.spec_round_step(sp, n, anchor, SP_BLOCK - 1, [], verify_only, pend)
+  if out.is_empty() {
     return ([], 0, [])
   }
-  (out, acc, [us_draft, us_verify, us_pick, us_tail])
+  if !m.spec_flush(sp, pend) {
+    return ([], 0, [])
+  }
+  (out, acc, us)
 }
