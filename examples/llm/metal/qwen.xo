@@ -29,6 +29,9 @@ struct QwKernels {
   softskip: Int
   xmlp: Int
   linb: Int
+  linv: Int
+  argp: Int
+  argr: Int
   deq: Int
   pmmf: Int
   pmmn: Int
@@ -363,6 +366,8 @@ struct Qw {
   every: Bool
   vpicks: List[Int]
   blog: Int
+  bargp: Int
+  bpicks: Int
   // the most experts one flight of soft picks' reads takes (0: no cap)
   flight_max: Int
   direct: Bool
@@ -561,6 +566,9 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     softskip: mk_kernel(src, "qwsoftskip")?,
     xmlp: mk_kernel(src, "qwxmlp8")?,
     linb: mk_kernel(src, "qwlinb")?,
+    linv: mk_kernel(src, "qwlinv")?,
+    argp: mk_kernel(src, "qwargp")?,
+    argr: mk_kernel(src, "qwargr")?,
     deq: mk_kernel(src, "deq")?,
     pmmf: mk_kernel(src, "pmmf")?,
     pmmn: mk_kernel(src, "pmmn")?,
@@ -939,6 +947,8 @@ fn load_qwen(fs: Fs, dir: Str, max_pos: Int, pool_mb: Int, kslots: Int, fast: Bo
     every: false,
     vpicks: [],
     blog: scratch(Q_SPEC * vocab)?,
+    bargp: scratch(Q_SPEC * 64 * 2)?,
+    bpicks: scratch(Q_SPEC)?,
     flight_max: 0,
     direct: false,
     wsc: scratch(64)?,
@@ -1381,9 +1391,19 @@ const Q_CHUNK = 8192
 // under MLX's kernels on this GPU. qwlinb's dot a nibble at a time read
 // a 16,000 token prompt in 75.6 s where mlx-lm took 2.8 (q80). All of a
 // tile's 32 positions are written (the batch's buffers hold them).
+fn (m: Qw) linv_b(w: QP, x: Int, out: Int, rows: Int, k: Int, n: Int) {
+  let groups = (rows + 3) / 4
+  var r0 = 0
+  while r0 < n {
+    let nb = if n - r0 < 8 { n - r0 } else { 8 }
+    let _r = kadd(m.ks.linv, [w.w, w.s, w.b, x, out], 128, groups, 128, [u(k), u(rows), u(nb), u(r0)])
+    r0 = r0 + nb
+  }
+}
+
 fn (m: Qw) dense_b(w: QP, x: Int, out: Int, rows: Int, k: Int, n: Int, kept: Int, toh: Bool) {
   if n <= Q_SPEC {
-    run(m.ks.linb, [w.w, w.s, w.b, x, out], rows * n, [u(k), u(rows)])
+    m.linv_b(w, x, out, rows, k, n)
     return
   }
   if m.hmlp && m.relax {
@@ -1789,7 +1809,9 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
     at0 = at0 + n
     if at0 == ids.len() && m.every && n <= Q_SPEC {
       run(ks.rms, [m.bx, m.norm, m.bxn, m.miss], n, [u(h), eps])
-      run(ks.linb, [m.head.w, m.head.s, m.head.b, m.bxn, m.blog], m.vocab * n, [u(h), u(m.vocab)])
+      m.linv_b(m.head, m.bxn, m.blog, m.vocab, h, n)
+      let _ap = kadd(ks.argp, [m.blog, m.bargp], 256, n * 64, 256, [u(m.vocab), u(64)])
+      let _ar = kadd(ks.argr, [m.bargp, m.bpicks], 32, n, 32, [u(64)])
     } else if at0 == ids.len() {
       run_plain(ks.pick, [m.bx, m.x], h, [u((n - 1) * h)])
       m.norm1(m.x, m.norm, m.xn)
@@ -1809,19 +1831,10 @@ fn (var m: Qw) run_many(ids: List[Int], pos0: Int) -> Int {
     }
   }
   if m.every && ids.len() <= Q_SPEC {
-    let bv = mg.xg_read(m.blog).view[Float32]()
+    let pv = mg.xg_read_at(m.bpicks, 0, ids.len() * 4).view[UInt32]()
     var picks: List[Int] = []
     for i in 0..ids.len() {
-      var b = 0
-      var t = Float(bv[i * m.vocab])
-      for j in 1..m.vocab {
-        let v = Float(bv[i * m.vocab + j])
-        if v > t {
-          t = v
-          b = j
-        }
-      }
-      picks.push(b)
+      picks.push(Int(pv[i]))
     }
     m.vpicks = picks
     return picks[picks.len() - 1]

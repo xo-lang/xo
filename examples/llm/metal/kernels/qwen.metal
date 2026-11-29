@@ -346,6 +346,128 @@ kernel void qwlinb(device const uint *w [[buffer(0)]], device const ushort *s [[
   float a = simd_sum(qdot(w + row * words, s + row * grp, b + row * grp, x + pp * p[0], words, t.x));
   if (t.x == 0) out[t.y] = a;
 }
+// Shared-weight 4-bit projection for nb <= 8 positions (task #1054): 4 SIMD groups/TG (128 threads),
+// 1 output row per SIMD group, reading each 4-bit weight word + scale + bias ONCE across all nb rows
+// into register-only scalar accumulators a0..a7 (zero stack spills, 0-ULP identical to qwlinb).
+// Grid: 128 by (rows + 3) / 4, threadgroup 128. p: k, rows, nb (<= 8), r0 (row offset into x and out)
+kernel void qwlinv(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                   device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                   uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint lane [[thread_index_in_simdgroup]]) {
+  uint k = p[0], rows = p[1], nb = p[2], r0 = p[3];
+  uint row = gt.y * 4u + sg;
+  if (row >= rows) return;
+  uint words = k >> 3, grp = k >> 6;
+  const device uint *wr = w + ulong(row) * words;
+  const device ushort *sr = s + ulong(row) * grp;
+  const device ushort *br = b + ulong(row) * grp;
+  const device float *x0 = x + ulong(r0) * k;
+  const device float *x1 = x + ulong(r0 + (nb > 1u ? 1u : 0u)) * k;
+  const device float *x2 = x + ulong(r0 + (nb > 2u ? 2u : 0u)) * k;
+  const device float *x3 = x + ulong(r0 + (nb > 3u ? 3u : 0u)) * k;
+  const device float *x4 = x + ulong(r0 + (nb > 4u ? 4u : 0u)) * k;
+  const device float *x5 = x + ulong(r0 + (nb > 5u ? 5u : 0u)) * k;
+  const device float *x6 = x + ulong(r0 + (nb > 6u ? 6u : 0u)) * k;
+  const device float *x7 = x + ulong(r0 + (nb > 7u ? 7u : 0u)) * k;
+  float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+  float a4 = 0.0f, a5 = 0.0f, a6 = 0.0f, a7 = 0.0f;
+  if (nb == 8u) {
+    for (uint i = lane; i < words; i += 32u) {
+      uint v = wr[i];
+      float sc = bf(sr[i >> 3]);
+      float bi = bf(br[i >> 3]);
+      float4 n0 = nib4(v);
+      float4 n1 = nib4(v >> 16);
+      uint o = i << 3;
+      { float4 y0 = ld4(x0 + o), y1 = ld4(x0 + o + 4); a0 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x1 + o), y1 = ld4(x1 + o + 4); a1 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x2 + o), y1 = ld4(x2 + o + 4); a2 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x3 + o), y1 = ld4(x3 + o + 4); a3 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x4 + o), y1 = ld4(x4 + o + 4); a4 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x5 + o), y1 = ld4(x5 + o + 4); a5 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x6 + o), y1 = ld4(x6 + o + 4); a6 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      { float4 y0 = ld4(x7 + o), y1 = ld4(x7 + o + 4); a7 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+    }
+  } else {
+    for (uint i = lane; i < words; i += 32u) {
+      uint v = wr[i];
+      float sc = bf(sr[i >> 3]);
+      float bi = bf(br[i >> 3]);
+      float4 n0 = nib4(v);
+      float4 n1 = nib4(v >> 16);
+      uint o = i << 3;
+      { float4 y0 = ld4(x0 + o), y1 = ld4(x0 + o + 4); a0 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 1u) { float4 y0 = ld4(x1 + o), y1 = ld4(x1 + o + 4); a1 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 2u) { float4 y0 = ld4(x2 + o), y1 = ld4(x2 + o + 4); a2 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 3u) { float4 y0 = ld4(x3 + o), y1 = ld4(x3 + o + 4); a3 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 4u) { float4 y0 = ld4(x4 + o), y1 = ld4(x4 + o + 4); a4 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 5u) { float4 y0 = ld4(x5 + o), y1 = ld4(x5 + o + 4); a5 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 6u) { float4 y0 = ld4(x6 + o), y1 = ld4(x6 + o + 4); a6 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+      if (nb > 7u) { float4 y0 = ld4(x7 + o), y1 = ld4(x7 + o + 4); a7 += sc * (dot4(n0, y0) + dot4(n1, y1)) + bi * (sum4(y0) + sum4(y1)); }
+    }
+  }
+  a0 = simd_sum(a0); if (lane == 0u) out[ulong(r0) * rows + row] = a0;
+  if (nb > 1u) { a1 = simd_sum(a1); if (lane == 0u) out[ulong(r0 + 1u) * rows + row] = a1; }
+  if (nb > 2u) { a2 = simd_sum(a2); if (lane == 0u) out[ulong(r0 + 2u) * rows + row] = a2; }
+  if (nb > 3u) { a3 = simd_sum(a3); if (lane == 0u) out[ulong(r0 + 3u) * rows + row] = a3; }
+  if (nb > 4u) { a4 = simd_sum(a4); if (lane == 0u) out[ulong(r0 + 4u) * rows + row] = a4; }
+  if (nb > 5u) { a5 = simd_sum(a5); if (lane == 0u) out[ulong(r0 + 5u) * rows + row] = a5; }
+  if (nb > 6u) { a6 = simd_sum(a6); if (lane == 0u) out[ulong(r0 + 6u) * rows + row] = a6; }
+  if (nb > 7u) { a7 = simd_sum(a7); if (lane == 0u) out[ulong(r0 + 7u) * rows + row] = a7; }
+}
+// Parallel 64-chunk GPU argmax for batched verify logits (replaces CPU scan over n * vocab floats).
+// Stage 1: Grid 256 by n * chunks, threadgroup 256. p: vocab, chunks
+kernel void qwargp(device const float *lg [[buffer(0)]], device uint *part [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                   uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[8];
+  threadgroup uint pi[8];
+  uint V = p[0], chunks = p[1];
+  uint g = gt.y;
+  uint row = g / chunks, chunk = g % chunks;
+  uint cl = (V + chunks - 1u) / chunks;
+  uint lo = chunk * cl, hi = min(V, lo + cl);
+  const device float *lp = lg + ulong(row) * V;
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float v = lp[j];
+    if (v > best) { best = v; bi = j; }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0u) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0u) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1u; q < 8u; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[g * 2u] = as_type<uint>(bv);
+    part[g * 2u + 1u] = bj;
+  }
+}
+// Stage 2: Grid 32 by n, threadgroup 32. p: chunks
+kernel void qwargr(device const uint *part [[buffer(0)]], device uint *picks [[buffer(1)]],
+                   constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                   uint li [[thread_index_in_simdgroup]]) {
+  uint chunks = p[0];
+  uint row = gt.y;
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint c = li; c < chunks; c += 32u) {
+    uint g = row * chunks + c;
+    float v = as_type<float>(part[g * 2u]);
+    uint idx = part[g * 2u + 1u];
+    if (v > best || (v == best && idx < bi)) { best = v; bi = idx; }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0u) picks[row] = mi;
+}
 // qwqk for P positions. p: hd, heads, eps, pos0, theta, kvh, MP, scale
 kernel void qwqkb(device const float *qraw [[buffer(0)]], device const float *kraw [[buffer(1)]],
                   device const ushort *wq [[buffer(2)]], device const ushort *wk [[buffer(3)]],
