@@ -202,13 +202,13 @@ test "spec_mode_val and spec_auto_ok default to auto-on with clean fallback to p
   expect(spec_mode_val("1")) == 1
   expect(spec_mode_val("2")) == 2
   expect(spec_mode_val("off")) == 0
-  // Normal greedy multi-token run with bundled draft: auto enables speculative
+  // Normal greedy or sampled multi-token run with bundled draft: auto enables speculative
   expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 301, false)) == true
+  expect(spec_auto_ok(true, "", 0.7, 0, "", 1, 301, false)) == true
   expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 3, false)) == true
   // Fallback to plain on every incompatible condition
   expect(spec_auto_ok(false, "", 0.0, 0, "", 1, 301, false)) == false
   expect(spec_auto_ok(true, "s.snap", 0.0, 0, "", 1, 301, false)) == false
-  expect(spec_auto_ok(true, "", 0.7, 0, "", 1, 301, false)) == false
   expect(spec_auto_ok(true, "", 0.0, 4, "", 1, 301, false)) == false
   expect(spec_auto_ok(true, "", 0.0, 0, "l.bin", 1, 301, false)) == false
   expect(spec_auto_ok(true, "", 0.0, 0, "", 2, 301, false)) == false
@@ -417,4 +417,134 @@ test "ink_atp_fits checks m.att capacity for two-pass attention" {
   expect(ink_atp_fits(1, 64, 64)) == false
   expect(ink_atp_fits(8, 64, 1024)) == true
   expect(ink_atp_fits(8, 64, 32768)) == true
+}
+
+// Leviathan/Chen sampled acceptance rule: accepts up to first rejected flag, emits residual or bonus.
+test "spec_accept_sampled stops at first rejection and handles full accept and verify_only" {
+  let ids: List[Int] = [9, 10, 11, 12]
+  let res: List[Int] = [20, 21, 22, 23]
+  expect(spec_accept_sampled(ids, [0, 1, 1], res, 100, false)) == ([20], 0)
+  expect(spec_accept_sampled(ids, [1, 0, 1], res, 100, false)) == ([10, 21], 1)
+  expect(spec_accept_sampled(ids, [1, 1, 1], res, 100, false)) == ([10, 11, 12, 23], 3)
+  expect(spec_accept_sampled(ids, [1, 1, 1], res, 100, true)) == ([20], 0)
+  // Fallback when residual index is -1 (0xFFFFFFFF)
+  expect(spec_accept_sampled(ids, [0, 1, 1], [-1, 21, 22, 23], 100, false)) == ([10], 0)
+}
+
+// spprob1..3 normalizes softcap(30) + top_p histogram + min_p + temperature softmax across 32 chunks in place.
+test "spprob1..3 computes normalized probabilities with top_p, min_p, and temperature" {
+  let src = spec_src()
+  let k_p1 = mk_kernel(src, "spprob1") ?? _e => return
+  let k_p2 = mk_kernel(src, "spprob2") ?? _e => return
+  let k_p2b = mk_kernel(src, "spprob2b") ?? _e => return
+  let k_p3 = mk_kernel(src, "spprob3") ?? _e => return
+  let v = 8
+  let ch = 2
+  let zt_off = SP_BLOCK * ch
+  let base_vals: List[Float] = [5.0, 4.0, -5.0, -5.0, -5.0, -5.0, -5.0, -5.0]
+  let bias_vals: List[Float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  let bb = mg.xg_alloc(v * 4)
+  mg.xg_write_at(bb, 0, q35t_f32s(base_vals))
+  let zb = mg.xg_alloc(v * 4)
+  mg.xg_write_at(zb, 0, q35t_f32s(bias_vals))
+  let pmeta = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
+  let phist = mg.xg_alloc(SP_BLOCK * ch * 256 * 4)
+  let pcut = mg.xg_alloc(SP_BLOCK * 4)
+  let partb = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
+  mg.xg_begin()
+  // top_p = 0.95, min_p = 0.05, temp = 0.5 (inv_temp = 2.0)
+  let _p1 = kadd(k_p1, [bb, zb, pmeta], 256, ch, 256, [u(v), u(0), u(ch), u(1)])
+  let _p2 = kadd(k_p2, [bb, pmeta, phist], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0)])
+  let _p2b = kadd(k_p2b, [bb, pmeta, phist, pcut], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0)])
+  let _p3 = kadd(k_p3, [bb, pmeta, pcut, partb], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0), u(0), u(0), u(0)])
+  expect(mg.xg_commit() >= 0) == true
+  let got = inkt_floats(bb, v)
+  var sum = 0.0
+  for x in got {
+    sum = sum + x
+  }
+  expect(sum > 0.9999 && sum < 1.0001) == true
+  expect(got[0] > 0.85 && got[0] < 0.90) == true
+  expect(got[1] > 0.10 && got[1] < 0.15) == true
+  for i in 2..v {
+    expect(got[i] == 0.0) == true
+  }
+}
+
+// Statistical exactness of GPU Leviathan/Chen rejection sampling (spprob1..3 fused sample + sprejp + spargmaxr):
+// Both general mismatched draft q (is_copy=0) and one-hot copy draft (is_copy=1) must emit target distribution p.
+test "sprejp preserves exact target distribution p under both general q and one-hot copy" {
+  let src = spec_src()
+  let k_p1 = mk_kernel(src, "spprob1") ?? _e => return
+  let k_p2 = mk_kernel(src, "spprob2") ?? _e => return
+  let k_p3 = mk_kernel(src, "spprob3") ?? _e => return
+  let k_rejp = mk_kernel(src, "sprejp") ?? _e => return
+  let k_argr = mk_kernel(src, "spargmaxr") ?? _e => return
+  let v = 6
+  let ch = 2
+  let zt_off = SP_BLOCK * ch
+  let target_p: List[Float] = [0.40, 0.25, 0.15, 0.10, 0.06, 0.04]
+  // Draft raw logits (small magnitude so softcap(30) is nearly identity; spprob1..3 produces exact normalized draft_q)
+  let draft_logits: List[Float] = [0.2, 1.8, -0.5, 0.9, 0.2, -0.5]
+  let zero_bias: List[Float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  var p_rows: List[Float] = []
+  for x in target_p { p_rows.push(x) }
+  for x in target_p { p_rows.push(x) }
+  let pb = mg.xg_alloc(2 * v * 4)
+  mg.xg_write_at(pb, 0, q35t_f32s(p_rows))
+  let qb = mg.xg_alloc(v * 4)
+  let zb = mg.xg_alloc(v * 4)
+  mg.xg_write_at(zb, 0, q35t_f32s(zero_bias))
+  let pmeta = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
+  let phist = mg.xg_alloc(SP_BLOCK * ch * 256 * 4)
+  let pcut = mg.xg_alloc(SP_BLOCK * 4)
+  let dtb = mg.xg_alloc(8)
+  let partb = mg.xg_alloc(2 * 2 * 4 * 4)
+  let accb = mg.xg_alloc(8)
+  let pkb = mg.xg_alloc(8)
+  let trials = 4000
+  // Mode 0: general mismatched draft q from spprob1..3 fused sampling (is_copy = 0)
+  var counts0: List[Int] = [0, 0, 0, 0, 0, 0]
+  for tr in 0..trials {
+    mg.xg_write_at(qb, 0, q35t_f32s(draft_logits))
+    mg.xg_begin()
+    let _p1 = kadd(k_p1, [qb, zb, pmeta], 256, ch, 256, [u(v), u(0), u(ch), u(0)])
+    let _p2 = kadd(k_p2, [qb, pmeta, phist], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0)])
+    let _p3 = kadd(k_p3, [qb, pmeta, pcut, partb], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0), u(1), u(12345), u(tr * 8 ^ 536870912)])
+    let _s2 = kadd(k_argr, [partb, dtb], 32, 1, 32, [u(ch), u(1)])
+    let _r1 = kadd(k_rejp, [pb, qb, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(12345), u(tr * 8), u(0)])
+    let _r2 = kadd(k_argr, [partb, pkb], 32, 2, 32, [u(ch), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    let dt = mg.xg_read_at(dtb, 0, 8).view[Int32]()
+    let af = mg.xg_read_at(accb, 0, 4).view[Int32]()
+    let pk = mg.xg_read_at(pkb, 0, 8).view[Int32]()
+    let tok = if Int(af[0]) != 0 { Int(dt[1]) } else { Int(pk[0]) }
+    counts0[tok] = counts0[tok] + 1
+  }
+  for k in 0..v {
+    let emp = Float(counts0[k]) / Float(trials)
+    let diff = if emp > target_p[k] { emp - target_p[k] } else { target_p[k] - emp }
+    expect(diff < 0.03) == true
+  }
+  // Mode 1: one-hot copy proposing token 1 (is_copy = 1)
+  var dt1 = BytesBuilder.with_capacity(8)
+  dt1.write_le(0, 4)
+  dt1.write_le(1, 4)
+  mg.xg_write_at(dtb, 0, dt1.freeze())
+  var counts1: List[Int] = [0, 0, 0, 0, 0, 0]
+  for tr in 0..trials {
+    mg.xg_begin()
+    let _r1 = kadd(k_rejp, [pb, qb, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(67890), u(tr * 8), u(1)])
+    let _r2 = kadd(k_argr, [partb, pkb], 32, 2, 32, [u(ch), u(0)])
+    expect(mg.xg_commit() >= 0) == true
+    let af = mg.xg_read_at(accb, 0, 4).view[Int32]()
+    let pk = mg.xg_read_at(pkb, 0, 8).view[Int32]()
+    let tok = if Int(af[0]) != 0 { 1 } else { Int(pk[0]) }
+    counts1[tok] = counts1[tok] + 1
+  }
+  for k in 0..v {
+    let emp = Float(counts1[k]) / Float(trials)
+    let diff = if emp > target_p[k] { emp - target_p[k] } else { target_p[k] - emp }
+    expect(diff < 0.03) == true
+  }
 }

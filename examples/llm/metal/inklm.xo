@@ -68,6 +68,12 @@ struct InkSpec {
   emitted: List[Int]
   served: Int
   pend: SpecPending
+  // Sampled speculative stream state (temp > 0): armed by sample_last after read(), advanced in go(kind=2),
+  // delivered via ready/ready_step on the paired sample_last call.
+  samp_on: Bool
+  samp: SpecSample
+  ready: Int
+  ready_step: Int
   ctrl: SpecCtrl
   copier: SpecCopy
   copy_synced: Int
@@ -83,7 +89,8 @@ struct InkSpec {
 fn ink_spec_off() -> InkSpec {
   InkSpec{
     sp: [], synced: false, frns: [], live: false, base: 0, emitted: [], served: 0,
-    pend: spec_pending_none(), ctrl: spec_ctrl_new(SP_BLOCK - 1, 0), copier: spec_copy_new(),
+    pend: spec_pending_none(), samp_on: false, samp: spec_greedy(), ready: -1, ready_step: -1,
+    ctrl: spec_ctrl_new(SP_BLOCK - 1, 0), copier: spec_copy_new(),
     copy_synced: 0, copy_on: false, verify_only: false, fixed_depth: 0,
     rounds: 0, accepted: 0, drafted: 0, copy_rounds: 0,
   }
@@ -145,7 +152,8 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
     let cp_on = !vo && (os.env.get("XO_INK_SPEC_COPY") ?? "") != "0"
     sp_state = InkSpec{
       sp: [sp], synced: true, frns: [], live: false, base: 0, emitted: [], served: 0,
-      pend: spec_pending_none(), ctrl: spec_ctrl_new(SP_BLOCK - 1, fd), copier: spec_copy_new(),
+      pend: spec_pending_none(), samp_on: false, samp: spec_greedy(), ready: -1, ready_step: -1,
+      ctrl: spec_ctrl_new(SP_BLOCK - 1, fd), copier: spec_copy_new(),
       copy_synced: 0, copy_on: cp_on, verify_only: vo, fixed_depth: fd,
       rounds: 0, accepted: 0, drafted: 0, copy_rounds: 0,
     }
@@ -348,6 +356,9 @@ fn (var r: InkRun) settle() {
     }
   }
   r.pipe = ink_pipe_off()
+  r.spec.samp_on = false
+  r.spec.ready = -1
+  r.spec.ready_step = -1
   if r.spec.live {
     let kept = r.spec.served
     let base = r.spec.base
@@ -436,6 +447,82 @@ fn (var r: InkRun) back_to(k: Int) -> Bool {
   true
 }
 
+// Shared speculative step engine for both greedy (multi_ahead/ahead) and sampled (step + sample_last) requests.
+// Returns the next token (>= 0), -1 on GPU error, or -2 when speculative decode cannot run here (fall back to plain).
+fn (var r: InkRun) spec_advance(tok: Int, start: Int, cap: Int, samp: SpecSample) -> Int {
+  // Fast path: serve the next buffered token from the active speculative round.
+  if r.spec.live && start == r.held.len() && start == r.spec.base + r.spec.served && r.spec.served < r.spec.emitted.len() && tok == r.spec.emitted[r.spec.served - 1] {
+    r.held.push(tok)
+    let out_tok = r.spec.emitted[r.spec.served]
+    r.spec.served = r.spec.served + 1
+    if r.spec.served >= r.spec.emitted.len() {
+      r.spec.live = false
+      r.spec.emitted = []
+      r.spec.served = 0
+    }
+    return out_tok
+  }
+  if !r.spec.sp.is_empty() && r.spec.synced && start == r.held.len() {
+    if r.pipe.live || r.spec.live {
+      let keep_samp = r.spec.samp_on
+      let saved_samp = r.spec.samp
+      r.settle()
+      r.spec.samp_on = keep_samp
+      r.spec.samp = saved_samp
+    }
+    let rem = cap - start - 1
+    let lim = if rem < SP_BLOCK - 1 { rem } else { SP_BLOCK - 1 }
+    let ok_room = if r.spec.verify_only { lim >= SP_BLOCK - 1 } else { lim >= 1 }
+    if ok_room {
+      var copied: List[Int] = []
+      if r.spec.copy_on {
+        if r.spec.copy_synced > r.held.len() {
+          r.spec.copier = spec_copy_new()
+          r.spec.copy_synced = 0
+        }
+        if r.spec.copy_synced < r.held.len() {
+          r.spec.copier.extend(r.held[r.spec.copy_synced..r.held.len()])
+          r.spec.copy_synced = r.held.len()
+        }
+        r.spec.copier.push(tok)
+        r.spec.copy_synced = r.held.len() + 1
+        copied = r.spec.copier.propose(lim)
+      }
+      let is_copy = !copied.is_empty()
+      let d = if is_copy { copied.len() } else if r.spec.ctrl.cur > lim { lim } else { r.spec.ctrl.cur }
+      let t0 = mg.xg_now_us()
+      let (emitted, acc, _us) = r.m.spec_round_step_s(r.spec.sp[0], start, tok, d, copied, r.spec.verify_only, samp, r.spec.pend)
+      let r_ms = Float(mg.xg_now_us() - t0) / 1000.0
+      if emitted.is_empty() {
+        r.spec.synced = false
+        return -1
+      }
+      r.spec.rounds = r.spec.rounds + 1
+      r.spec.accepted = r.spec.accepted + acc
+      r.spec.drafted = r.spec.drafted + d
+      if is_copy {
+        r.spec.copy_rounds = r.spec.copy_rounds + 1
+        r.spec.copier.observe(acc)
+      } else {
+        r.spec.ctrl.observe(d, acc, r_ms, false)
+      }
+      r.held.push(tok)
+      if emitted.len() > 1 {
+        r.spec.live = true
+        r.spec.base = start
+        r.spec.emitted = emitted
+        r.spec.served = 1
+      } else {
+        r.spec.live = false
+        r.spec.emitted = []
+        r.spec.served = 0
+      }
+      return emitted[0]
+    }
+  }
+  -2
+}
+
 // ids after the cache's positions. kind 0: a prompt's last part (the
 // next token wanted, the state kept after it); 1: a part before the
 // last (no token); 2: a reply's token (the next token wanted).
@@ -444,6 +531,19 @@ fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
   let tok = n.cell.with(fn(var r) {
     if kind == 2 && r.pipe.live && ids.len() == 1 && ids[0] == r.pipe.tok && start == r.pipe.pos && start == r.held.len() && !cache.keys.is_empty() {
       return r.consume(n.cap)
+    }
+    if kind == 2 && r.spec.samp_on && ids.len() == 1 && !cache.keys.is_empty() && start == r.held.len() {
+      let s_tok = r.spec_advance(ids[0], start, n.cap, r.spec.samp)
+      if s_tok != -2 {
+        if s_tok >= 0 {
+          let cur_s = r.spec.samp
+          r.spec.ready = s_tok
+          r.spec.ready_step = cur_s.step
+          r.spec.samp = SpecSample{temp: cur_s.temp, top_p: cur_s.top_p, min_p: cur_s.min_p, seed: cur_s.seed, step: cur_s.step + 1}
+        }
+        return s_tok
+      }
+      r.spec.samp_on = false
     }
     r.settle()
     if cache.keys.is_empty() {
@@ -542,74 +642,13 @@ fn (n: InkLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Ca
 fn (n: InkLm) spec_step(tok: Int, cache: Cache) -> (Int, Cache) {
   let start = cache.len
   let got = n.cell.with(fn(var r) {
-    // Fast path: serve the next buffered token from the active speculative round.
-    if r.spec.live && !cache.keys.is_empty() && start == r.held.len() && start == r.spec.base + r.spec.served && r.spec.served < r.spec.emitted.len() && tok == r.spec.emitted[r.spec.served - 1] {
-      r.held.push(tok)
-      let out_tok = r.spec.emitted[r.spec.served]
-      r.spec.served = r.spec.served + 1
-      if r.spec.served >= r.spec.emitted.len() {
-        r.spec.live = false
-        r.spec.emitted = []
-        r.spec.served = 0
-      }
-      return out_tok
+    if cache.keys.is_empty() {
+      return -2
     }
-    // Check if we can run a speculative round right here.
-    if !r.spec.sp.is_empty() && r.spec.synced && !cache.keys.is_empty() && start == r.held.len() {
-      if r.pipe.live || r.spec.live {
-        r.settle()
-      }
-      let rem = n.cap - start - 1
-      var lim = if rem < SP_BLOCK - 1 { rem } else { SP_BLOCK - 1 }
-      let ok_room = if r.spec.verify_only { lim >= SP_BLOCK - 1 } else { lim >= 1 }
-      if ok_room {
-        var copied: List[Int] = []
-        if r.spec.copy_on {
-          if r.spec.copy_synced > r.held.len() {
-            r.spec.copier = spec_copy_new()
-            r.spec.copy_synced = 0
-          }
-          if r.spec.copy_synced < r.held.len() {
-            r.spec.copier.extend(r.held[r.spec.copy_synced..r.held.len()])
-            r.spec.copy_synced = r.held.len()
-          }
-          r.spec.copier.push(tok)
-          r.spec.copy_synced = r.held.len() + 1
-          copied = r.spec.copier.propose(lim)
-        }
-        let is_copy = !copied.is_empty()
-        let d = if is_copy { copied.len() } else if r.spec.ctrl.cur > lim { lim } else { r.spec.ctrl.cur }
-        let t0 = mg.xg_now_us()
-        let (emitted, acc, _us) = r.m.spec_round_step(r.spec.sp[0], start, tok, d, copied, r.spec.verify_only, r.spec.pend)
-        let r_ms = Float(mg.xg_now_us() - t0) / 1000.0
-        if emitted.is_empty() {
-          r.spec.synced = false
-          return -1
-        }
-        r.spec.rounds = r.spec.rounds + 1
-        r.spec.accepted = r.spec.accepted + acc
-        r.spec.drafted = r.spec.drafted + d
-        if is_copy {
-          r.spec.copy_rounds = r.spec.copy_rounds + 1
-          r.spec.copier.observe(acc)
-        } else {
-          r.spec.ctrl.observe(d, acc, r_ms, false)
-        }
-        r.held.push(tok)
-        if emitted.len() > 1 {
-          r.spec.live = true
-          r.spec.base = start
-          r.spec.emitted = emitted
-          r.spec.served = 1
-        } else {
-          r.spec.live = false
-          r.spec.emitted = []
-          r.spec.served = 0
-        }
-        return emitted[0]
-      }
-    }
-    -2
+    r.spec.samp_on = false
+    r.spec.ready = -1
+    r.spec.ready_step = -1
+    r.spec_advance(tok, start, n.cap, spec_greedy())
   })
   if got != -2 {
     if got < 0 {
@@ -654,6 +693,12 @@ fn (n: InkLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[L
 fn (n: InkLm) sample_last(opts: SampleOpts) -> Int {
   let minp = if opts.min_p > 0.0 { opts.min_p } else { n.min_p }
   n.cell.with(fn(var r) {
+    if r.spec.ready >= 0 {
+      let t = r.spec.ready
+      let ok = r.spec.ready_step == opts.step && r.spec.samp.seed == opts.seed
+      r.spec.ready = -1
+      return if ok { t } else { -1 }
+    }
     if r.pipe.ready >= 0 {
       let t = r.pipe.ready
       let ok = r.pipe.ready_step == opts.step && r.pipe.seed == opts.seed
@@ -662,7 +707,12 @@ fn (n: InkLm) sample_last(opts: SampleOpts) -> Int {
     }
     let d = r.m.sample_gpu(opts.temp, opts.seed, opts.step, opts.top_p, minp)
     let pos = r.held.len()
-    if d >= 0 && n.pipelined && opts.temp > 0.0 && pos + 1 <= n.cap {
+    if d >= 0 && opts.temp > 0.0 && !r.spec.sp.is_empty() && r.spec.synced && pos + 2 <= n.cap {
+      r.spec.samp_on = true
+      r.spec.samp = SpecSample{temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1}
+      r.spec.ready = -1
+      r.spec.ready_step = -1
+    } else if d >= 0 && n.pipelined && opts.temp > 0.0 && pos + 1 <= n.cap {
       r.spec.synced = false
       if r.m.chain_step(true, d, pos, opts.temp, opts.top_p, minp, opts.seed, opts.step + 1, 0) >= 0 {
         r.pipe = InkPipe{live: true, tok: d, pos: pos, temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1, slot: 0, ready: -1, ready_step: -1}

@@ -113,8 +113,12 @@ struct Spec {
   mbias: Int
   frn: Int
   dt: Int
-  // (the target's choice per verify row, and a zero bias for it)
+  // (the target's choice per verify row, rejection flags + parallel prob scratch for sampled spec, and a zero bias)
   pk: Int
+  acc: Int
+  pmeta: Int
+  phist: Int
+  pcut: Int
   zb: Int
   k_lin: Int
   k_lin8: Int
@@ -134,6 +138,46 @@ struct Spec {
   k_convset: Int
   k_copybf: Int
   k_mm: Int
+  k_prob1: Int
+  k_prob2: Int
+  k_prob2b: Int
+  k_prob3: Int
+  k_rejp: Int
+}
+
+// Sampling parameters for a speculative round: temp <= 0.0 selects greedy argmax; temp > 0.0 runs exact
+// Leviathan/Chen rejection sampling with softcap(30), top_p, min_p, and deterministic counter-based RNG.
+struct SpecSample {
+  temp: Float
+  top_p: Float
+  min_p: Float
+  seed: Int
+  step: Int
+}
+
+fn spec_greedy() -> SpecSample {
+  SpecSample{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0, step: 0}
+}
+
+// Leviathan/Chen acceptance rule: `ids` = [anchor, d_0..d_{k-1}], `flags[j]` != 0 when draft d_j passed
+// u_j * q_j(d_j) <= p_j(d_j), and `res_pk[j]` is the residual sample at j (or bonus sample at k).
+// Returns (emitted tokens, drafts accepted).
+fn spec_accept_sampled(ids: List[Int], flags: List[Int], res_pk: List[Int], vocab: Int, verify_only: Bool) -> (List[Int], Int) {
+  let d = ids.len() - 1
+  var acc = 0
+  while !verify_only && acc < d && acc < flags.len() && flags[acc] != 0 {
+    acc = acc + 1
+  }
+  var out: List[Int] = []
+  for i in 1..acc + 1 {
+    out.push(ids[i])
+  }
+  var fix = res_pk[acc]
+  if fix < 0 || fix >= vocab {
+    fix = if acc < d { ids[acc + 1] } else { ids[0] }
+  }
+  out.push(fix)
+  (out, acc)
 }
 
 // The accept rule of a round (vLLM's greedy rejection sampling with a greedy draft): ids = [anchor, d1..dk] were fed
@@ -575,10 +619,10 @@ fn spec_mode(os: Os) -> Int {
   spec_mode_val(os.env.get("XO_INK_SPEC") ?? "")
 }
 
-// Whether auto mode (XO_INK_SPEC unset) activates speculative decoding: requires the bundled draft, greedy
-// decoding, more than 2 total tokens (so prompt-only runs skip draft load), and no incompatible flags.
+// Whether auto mode (XO_INK_SPEC unset) activates speculative decoding: requires the bundled draft, greedy or
+// sampled (temp >= 0.0) multi-token decoding (max_tokens > 2), and no incompatible diagnostic flags.
 fn spec_auto_ok(has_draft: Bool, snap: Str, temp: Float, force_len: Int, lpath: Str, nreads: Int, max_tokens: Int, margin_on: Bool) -> Bool {
-  has_draft && snap == "" && temp == 0.0 && force_len == 0 && lpath == "" && nreads <= 1 && max_tokens > 2 && !margin_on
+  has_draft && snap == "" && temp >= 0.0 && force_len == 0 && lpath == "" && nreads <= 1 && max_tokens > 2 && !margin_on
 }
 
 // Loads the draft beside the target, sets the hooks of m (the taps, the 8 row logits, the conv histories) and
@@ -632,13 +676,17 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     mixb: ink_alloc(m.bx * h)?, mixh: ink_alloc(m.bx * h / 2 + 16)?, kt: ink_alloc(m.bx * kvw)?,
     mctx: ink_alloc(7 * 768)?, mctx2: ink_alloc(768)?, mraw: ink_alloc(768)?, mstate: ink_alloc(SP_RANK)?,
     mvec: ink_alloc(2 * SP_RANK)?, mlat: ink_alloc(SP_RANK)?, mbias: ink_alloc(vocab)?, frn: ink_alloc(h)?,
-    dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, zb: ink_alloc(vocab)?,
+    dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, acc: ink_alloc(SP_BLOCK)?,
+    pmeta: ink_alloc(2 * SP_BLOCK * SP_ARG)?, phist: ink_alloc(SP_BLOCK * SP_ARG * 256)?, pcut: ink_alloc(SP_BLOCK)?,
+    zb: ink_alloc(vocab)?,
     k_lin: mk_kernel(src, "splin")?, k_lin8: mk_kernel(src, "splin8")?,
     k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
     k_attn: mk_kernel(src, "spattn")?, k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
     k_mask: mk_kernel(src, "spmask")?, k_mkin: mk_kernel(src, "spmkin")?, k_mkgate: mk_kernel(src, "spmkgate")?,
     k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
     k_convset: mk_kernel(src, "spconvset")?, k_copybf: mk_kernel(src, "spcopybf")?, k_mm: mk_kernel(src, "spmm")?,
+    k_prob1: mk_kernel(src, "spprob1")?, k_prob2: mk_kernel(src, "spprob2")?, k_prob2b: mk_kernel(src, "spprob2b")?,
+    k_prob3: mk_kernel(src, "spprob3")?, k_rejp: mk_kernel(src, "sprejp")?,
   }
   // the hooks of the target
   m.tapb = ink_alloc(4 * m.bx * h)?
@@ -762,10 +810,31 @@ fn (m: Ink) spec_append(sp: Spec, nb: Int, pos0: Int) -> Bool {
   m.spec_append_win(sp, nb, pos0, 0, nb, true)
 }
 
+// Parallel 32-chunk probability normalization (softcap 30, optional top_p 256-bin histogram + min_p cut, temperature
+// softmax) in place in `base[boff + row * vocab ..]`. When `do_samp` is true (draft step), fuses Stage 1 Gumbel-max
+// sampling into Stage 3 and writes the sampled token into `sp.dt[ti0]`.
+fn (sp: Spec) enc_probs(base: Int, bias: Int, boff: Int, rows: Int, has_bias: Bool, samp: SpecSample, do_samp: Bool, step_val: Int, ti0: Int) {
+  let g = rows * SP_ARG
+  let zt_off = SP_BLOCK * SP_ARG
+  let tp_bits = fbits(samp.top_p)
+  let mp_bits = fbits(samp.min_p)
+  let it_bits = fbits(1.0 / samp.temp)
+  let _p1 = kadd(sp.k_prob1, [base, bias, sp.pmeta], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(if has_bias { 1 } else { 0 })])
+  let _p2 = kadd(sp.k_prob2, [base, sp.pmeta, sp.phist], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits])
+  if samp.top_p < 1.0 {
+    let _p2b = kadd(sp.k_prob2b, [base, sp.pmeta, sp.phist, sp.pcut], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits])
+  }
+  let _p3 = kadd(sp.k_prob3, [base, sp.pmeta, sp.pcut, sp.part], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(if do_samp { 1 } else { 0 }), u(samp.seed), u(step_val)])
+  if do_samp {
+    let _sr = kadd(sp.k_argmaxr, [sp.part, sp.dt], 32, rows, 32, [u(SP_ARG), u(ti0)])
+  }
+}
+
 // The draft's pass over its block (the anchor in dt[0] at position n, the context 0..n): runs the trained 8-row
 // block through the 3 draft layers, then projects only `depth` (1..7) rows through the LM head and Markov loop into
-// dt[1..depth+1]. Encodes into the open batch.
-fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
+// dt[1..depth+1]. When samp.temp > 0.0, overwrites sp.base[(i-1)*vocab..] with exact draft probabilities q_{i-1}
+// and samples dt[i] ~ q_{i-1} via Gumbel-max. Encodes into the open batch.
+fn (m: Ink) spec_enc_draft_s(sp: Spec, n: Int, depth: Int, samp: SpecSample) {
   let d = if depth < 1 { 1 } else if depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { depth }
   let h = sp.h
   let hd = m.head_dim
@@ -807,13 +876,24 @@ fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
   sp.lin(sp.rnn, sp.fin, sp.mctx, sp.rnnb, h, 768, 5120, SP_RANK * 2, h, h, d, 0, 768)
   sp.lin(sp.rnn, sp.frn, sp.mctx2, 0, h, 768, 5120, SP_RANK * 2 + h, 0, h, 1, 0, 768)
   run_plain(sp.k_zero, [sp.mstate], SP_RANK, [u(SP_RANK)])
+  let sampled = samp.temp > 0.0
   for i in 1..d + 1 {
     run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(i - 1)])
     sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
     run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u((i - 1) * 768)])
     sp.lin8(sp.fw, sp.mlat, sp.mbias, sp.fb, SP_RANK, sp.vocab, 0, 0, 1, 0, 0)
-    sp.argmax(sp.base, sp.mbias, (i - 1) * sp.vocab, 0, 1, i)
+    if sampled {
+      let boff = (i - 1) * sp.vocab
+      let dst = (samp.step * 8 + i - 1) ^ 536870912
+      sp.enc_probs(sp.base, sp.mbias, boff, 1, true, samp, true, dst, i)
+    } else {
+      sp.argmax(sp.base, sp.mbias, (i - 1) * sp.vocab, 0, 1, i)
+    }
   }
+}
+
+fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
+  m.spec_enc_draft_s(sp, n, depth, spec_greedy())
 }
 
 // The visits' four convolution states after keeping `kept` rows of the verify batch.
@@ -827,15 +907,24 @@ fn (m: Ink) spec_enc_rollback(sp: Spec, kept: Int) {
   }
 }
 
-// One speculative round with variable draft depth (1..7) or prompt-lookup copied proposals, fusing the previous
-// round's deferred rollback+append into the first GPU commit and sp.argmax into the verify commit.
-// Draft round: 2 GPU commits (rollback+append+draft, then verify+argmax).
-// Copy round (`copied` non-empty): 1 GPU commit (rollback+append+verify+argmax, skipping draft completely).
-// Leaves this round's rollback+append in `pend` so the caller can fuse it into the next round or call spec_flush.
-fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copied: List[Int], verify_only: Bool, var pend: SpecPending) -> (List[Int], Int, List[Int]) {
+// Encode target probability normalization + Leviathan/Chen rejection check + residual/bonus Gumbel-max sampling
+// into the open verify command buffer (writes acc flags to sp.acc[0..nb-1] and residual/bonus tokens to sp.pk[0..nb]).
+fn (sp: Spec) enc_verify_samp(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool) {
+  let d = nb - 1
+  sp.enc_probs(lga, sp.zb, 0, nb, false, samp, false, 0, 0)
+  let _rj = kadd(sp.k_rejp, [lga, sp.base, sp.dt, sp.part, sp.acc], 256, nb * SP_ARG, 256, [u(sp.vocab), u(d), u(SP_ARG), u(samp.seed), u(samp.step * 8), u(if is_copy { 1 } else { 0 })])
+  let _rr = kadd(sp.k_argmaxr, [sp.part, sp.pk], 32, nb, 32, [u(SP_ARG), u(0)])
+}
+
+// One speculative round (greedy when samp.temp <= 0.0, exact Leviathan/Chen rejection sampling when samp.temp > 0.0)
+// with variable draft depth (1..7) or prompt-lookup copied proposals, fusing the previous round's deferred
+// rollback+append into the first GPU commit and verification pick/rejection into the verify commit.
+// Draft round: 2 GPU commits; Copy round: 1 GPU commit.
+fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, copied: List[Int], verify_only: Bool, samp: SpecSample, var pend: SpecPending) -> (List[Int], Int, List[Int]) {
   var ids: List[Int] = [anchor]
   var us_draft = 0
   var us_verify = 0
+  let sampled = samp.temp > 0.0
   if !copied.is_empty() {
     for t in copied {
       if ids.len() < SP_BLOCK {
@@ -846,6 +935,13 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
     if nb < 2 || n + nb > m.max_pos {
       return ([], 0, [])
     }
+    if sampled {
+      var db = BytesBuilder.with_capacity(nb * 4)
+      for id in ids {
+        db.write_le(id, 4)
+      }
+      mg.xg_write_at(sp.dt, 0, db.freeze())
+    }
     mg.xg_begin()
     if pend.active {
       m.spec_enc_rollback(sp, pend.kept)
@@ -855,7 +951,11 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
     if m.step_enc(ids, n, true, true, true) < 0 {
       return ([], 0, [])
     }
-    sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    if sampled {
+      sp.enc_verify_samp(m.lga, nb, samp, true)
+    } else {
+      sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    }
     let cv = mg.xg_commit()
     us_verify = mg.xg_last_gpu_us()
     if cv < 0 {
@@ -876,7 +976,7 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
       m.spec_enc_append(sp, pend.kept, pend.pos)
       pend = spec_pending_none()
     }
-    m.spec_enc_draft(sp, n, d)
+    m.spec_enc_draft_s(sp, n, d, samp)
     let cd = mg.xg_commit()
     us_draft = mg.xg_last_gpu_us()
     if cd < 0 {
@@ -888,7 +988,7 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
     }
     // (XO_INK_INV=1, task #1050 diagnostic: row k of this batch against row 0 of a batch that starts at that
     // position with other mates (what verify-only computes after keeping k rows): the same bits.)
-    if m.inv && nb >= 2 {
+    if m.inv && !sampled && nb >= 2 {
       let k = 1 + m.invn % (nb - 1)
       var snap: List[Bytes] = []
       for vs in m.visits {
@@ -986,7 +1086,11 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
     if m.step_enc(ids, n, true, true, true) < 0 {
       return ([], 0, [])
     }
-    sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    if sampled {
+      sp.enc_verify_samp(m.lga, nb, samp, false)
+    } else {
+      sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
+    }
     let cv = mg.xg_commit()
     us_verify = mg.xg_last_gpu_us()
     if cv < 0 {
@@ -999,9 +1103,24 @@ fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copie
   for r in 0..nb {
     pick.push(Int(pv[r]))
   }
-  let (out, acc) = spec_accept(ids, pick, verify_only)
+  var out: List[Int] = []
+  var acc = 0
+  if sampled {
+    let fv = mg.xg_read_at(sp.acc, 0, (nb - 1) * 4).view[Int32]()
+    var flags: List[Int] = []
+    for r in 0..nb - 1 {
+      flags.push(Int(fv[r]))
+    }
+    (out, acc) = spec_accept_sampled(ids, flags, pick, sp.vocab, verify_only)
+  } else {
+    (out, acc) = spec_accept(ids, pick, verify_only)
+  }
   pend = SpecPending{active: true, pos: n, kept: acc + 1}
   (out, acc, [us_draft, us_verify, 0, 0])
+}
+
+fn (var m: Ink) spec_round_step(sp: Spec, n: Int, anchor: Int, depth: Int, copied: List[Int], verify_only: Bool, var pend: SpecPending) -> (List[Int], Int, List[Int]) {
+  m.spec_round_step_s(sp, n, anchor, depth, copied, verify_only, spec_greedy(), pend)
 }
 
 // Standalone single round at full depth 7 (flushes rollback+append immediately).
