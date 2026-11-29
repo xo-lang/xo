@@ -292,19 +292,19 @@ kernel void spargmaxr(device const uint *part [[buffer(0)]], device int *toks [[
   if (t == 0) { toks[p[1] + row] = int(mi); }
 }
 
-// The folded head (vllm dspark.py folds the draft's hidden_out into the target's head once): fw[v * R + r] =
-// sum over k of (the target's 8 bit head row v)[k] * hidden_out.weight[k * R + r], fb[v] = sum over k of
-// (head row v)[k] * hidden_out.bias[k]; float32 sums, bf16 results. The row is decoded once into threadgroup
-// memory (words of 4 codes, a bf16 scale and bias a group of 64), then a thread a rank index. K up to 2,304.
-// A threadgroup a vocabulary row. Grid: SPW by vocab. p: K, R, vocab
+// The folded head (vllm dspark.py folds the draft's hidden_out into the target's head once), stored directly as
+// 8-bit affine (groups of 64, uint8 codes in fw, bf16 scale/bias in fws/fwb) to halve Markov step memory traffic
+// and footprint (task #1054): fw[v * R + r] = sum_k (head row v)[k] * hidden_out.weight[k * R + r], fb[v] = sum_k
+// (head row v)[k] * hidden_out.bias[k]. A threadgroup a vocabulary row. Grid: SPW by vocab. p: K, R, vocab
 kernel void spfold(device const uint *hw [[buffer(0)]], device const ushort *hs [[buffer(1)]],
                    device const ushort *hb [[buffer(2)]], device const ushort *ho [[buffer(3)]],
-                   device const ushort *hbias [[buffer(4)]], device ushort *fw [[buffer(5)]],
-                   device ushort *fb [[buffer(6)]], constant uint *p [[buffer(30)]],
+                   device const ushort *hbias [[buffer(4)]], device uchar *fw [[buffer(5)]],
+                   device ushort *fws [[buffer(6)]], device ushort *fwb [[buffer(7)]],
+                   device ushort *fb [[buffer(8)]], constant uint *p [[buffer(30)]],
                    uint2 t [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
                    uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
   threadgroup float row[2304];
-  threadgroup float part[SPG];
+  threadgroup float part[SPG], pmin[SPG], pmax[SPG];
   uint K = p[0], R = p[1], v = t.y;
   for (uint wi = tid; wi < K / 4; wi += SPW) {
     uint word = hw[ulong(v) * (K / 4) + wi];
@@ -313,10 +313,25 @@ kernel void spfold(device const uint *hw [[buffer(0)]], device const ushort *hs 
     for (uint c = 0; c < 4; c++) row[wi * 4 + c] = float((word >> (8 * c)) & 255u) * sc + bs;
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
+  float a = 0;
   if (tid < R) {
-    float a = 0;
     for (uint k = 0; k < K; k++) a += row[k] * spbf(ho[k * R + tid]);
-    fw[ulong(v) * R + tid] = spbfr(a);
+  }
+  float smn = simd_min(a), smx = simd_max(a);
+  if (li == 0) { pmin[sg] = smn; pmax[sg] = smx; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid < R) {
+    uint g = tid >> 6u;
+    float mn = min(pmin[g * 2u], pmin[g * 2u + 1u]);
+    float mx = max(pmax[g * 2u], pmax[g * 2u + 1u]);
+    ushort sc_bf = spbfr((mx - mn) / 255.0f), mn_bf = spbfr(mn);
+    float sc_r = spbf(sc_bf), mn_r = spbf(mn_bf);
+    float q = sc_r > 0.0f ? clamp(rint((a - mn_r) / sc_r), 0.0f, 255.0f) : 0.0f;
+    fw[ulong(v) * R + tid] = uchar(uint(q));
+    if ((tid & 63u) == 0u) {
+      fws[ulong(v) * (R / 64u) + g] = sc_bf;
+      fwb[ulong(v) * (R / 64u) + g] = mn_bf;
+    }
   }
   float b = 0;
   for (uint k = tid; k < K; k += SPW) b += row[k] * spbf(hbias[k]);
@@ -327,6 +342,32 @@ kernel void spfold(device const uint *hw [[buffer(0)]], device const ushort *hs 
     float tot = 0;
     for (uint g = 0; g < SPG; g++) tot += part[g];
     fb[v] = spbfr(tot);
+  }
+}
+
+// 8-bit affine matvec (groups of 64, K a multiple of 128) for the folded Markov head sp.fw (task #1054).
+// A SIMD group a row, each lane loads 4 uint8 codes (uchar4) and its group's bf16 scale/bias.
+// Grid: 32 by rows, threadgroup 32. p: K, P, xoff, xs, ooff, os, hasbias
+kernel void splin8(device const uchar *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                   device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                   device float *out [[buffer(4)]], device const ushort *bias [[buffer(5)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint K = p[0], P = p[1];
+  const device uchar *wr = w + ulong(t.y) * K;
+  const device ushort *sr = s + ulong(t.y) * (K / 64u);
+  const device ushort *br = b + ulong(t.y) * (K / 64u);
+  float a[16];
+  for (uint q = 0; q < P; q++) a[q] = 0.0f;
+  for (uint i = t.x * 4u; i < K; i += 128u) {
+    uint g = i >> 6u;
+    float sc = spbf(sr[g]), bs = spbf(br[g]);
+    uchar4 c = *(const device uchar4 *)(wr + i);
+    float4 v = float4(c) * sc + bs;
+    for (uint q = 0; q < P; q++) a[q] += dot(v, ld4(x + p[2] + q * p[3] + i));
+  }
+  for (uint q = 0; q < P; q++) {
+    float sv = simd_sum(a[q]);
+    if (t.x == 0) out[p[4] + q * p[5] + t.y] = sv + (p[6] != 0 ? spbf(bias[t.y]) : 0.0f);
   }
 }
 

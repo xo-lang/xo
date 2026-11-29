@@ -350,3 +350,71 @@ test "ink_frns_keep and ink_frn_find track kept snapshot positions" {
   expect(ink_frn_find(pruned, 10).is_none()) == true
   expect(ink_frn_find(pruned, 30).is_none()) == true
 }
+
+// splin8 matches exact 8-bit affine dot product + bf16 bias over 4 rows x K=256 (groups of 64).
+test "splin8 matches 8-bit affine matvec with bf16 bias" {
+  let src = spec_src()
+  let k_lin8 = mk_kernel(src, "splin8") ?? _e => return
+  let rows = 16
+  let k = 256
+  let p = 4
+  var xs: List[Float] = []
+  for i in 0..(p * k) {
+    xs.push(Float((i * 13) % 23 - 11) / 9.0)
+  }
+  var codes = BytesBuilder.with_capacity(rows * k)
+  var scales: List[Float] = []
+  var biases: List[Float] = []
+  var wvals: List[Float] = []
+  for r in 0..rows {
+    for g in 0..(k / 64) {
+      let sc = 0.015625 * Float(1 + (r + g) % 5)
+      let bs = -0.25 * Float((r + g) % 3)
+      scales.push(sc)
+      biases.push(bs)
+      for j in 0..64 {
+        let c = (r * 37 + g * 19 + j * 11) % 256
+        codes.write_le(c, 1)
+        wvals.push(Float(c) * sc + bs)
+      }
+    }
+  }
+  var rb: List[Float] = []
+  for r in 0..rows {
+    rb.push(Float((r * 5) % 11 - 5) * 0.25)
+  }
+  let xb = mg.xg_alloc(p * k * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let qw = mg.xg_alloc(rows * k)
+  mg.xg_write_at(qw, 0, codes.freeze())
+  let qs = mg.xg_alloc(rows * (k / 64) * 2)
+  mg.xg_write_at(qs, 0, q35t_bf16s(scales))
+  let qb = mg.xg_alloc(rows * (k / 64) * 2)
+  mg.xg_write_at(qb, 0, q35t_bf16s(biases))
+  let bb = mg.xg_alloc(rows * 2)
+  mg.xg_write_at(bb, 0, q35t_bf16s(rb))
+  let o_q8 = mg.xg_alloc(p * rows * 4)
+  mg.xg_begin()
+  let _r2 = kadd(k_lin8, [qw, qs, qb, xb, o_q8, bb], 32, rows, 32, [u(k), u(p), u(0), u(k), u(0), u(rows), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let got = inkt_floats(o_q8, p * rows)
+  var want: List[Float] = []
+  for q in 0..p {
+    for r in 0..rows {
+      var s = rb[r]
+      for i in 0..k {
+        s = s + wvals[r * k + i] * xs[q * k + i]
+      }
+      want.push(s)
+    }
+  }
+  expect(inkt_off(got, want) < 0.005) == true
+}
+
+// ink_atp_fits protects small synthetic max_pos buffers while enabling short-prompt two-pass attention on real runs.
+test "ink_atp_fits checks m.att capacity for two-pass attention" {
+  expect(ink_atp_fits(8, 64, 64)) == false
+  expect(ink_atp_fits(1, 64, 64)) == false
+  expect(ink_atp_fits(8, 64, 1024)) == true
+  expect(ink_atp_fits(8, 64, 32768)) == true
+}

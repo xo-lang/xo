@@ -34,7 +34,14 @@ fn spec_src() -> Str {
   ink_src() + "\n" + metal_src(K_SPEC, "spec.metal", [])
 }
 
-// One layer of the draft: its bf16 weights (mapped buffers) and the context's keys and values it holds.
+// 8-bit affine quantized folded Markov head (groups of 64: uint8 codes in w, bf16 scale/bias in s/b; task #1054).
+struct SpQ8 {
+  w: Int
+  s: Int
+  b: Int
+}
+
+// One layer of the draft: its bf16 weights (zero-copy mapped buffers) and the context's keys and values it holds.
 struct SpLayer {
   local: Bool
   ln1: Int
@@ -67,8 +74,8 @@ struct Spec {
   w1: Int
   rnn: Int
   rnnb: Int
-  // (the head's folded hidden_out: fw [vocab, rank], fb [vocab], bf16)
-  fw: Int
+  // (the head's folded hidden_out: fw [vocab, rank] in 8-bit affine, fb [vocab] bf16)
+  fw: SpQ8
   fb: Int
   h: Int
   kvw: Int
@@ -110,6 +117,7 @@ struct Spec {
   pk: Int
   zb: Int
   k_lin: Int
+  k_lin8: Int
   k_mix: Int
   k_qkn: Int
   k_attn: Int
@@ -574,7 +582,7 @@ fn spec_auto_ok(has_draft: Bool, snap: Str, temp: Float, force_len: Int, lpath: 
 }
 
 // Loads the draft beside the target, sets the hooks of m (the taps, the 8 row logits, the conv histories) and
-// folds the head: fw = head x hidden_out, fb = head x its bias (once, 201,024 rows).
+// folds the head into 8-bit affine: fw = head x hidden_out (groups of 64), fb = head x its bias (once, 201,024 rows).
 fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
   let path = "${dir}/mtp.safetensors"
   let f = safetensors.load(fs, path) ?? e => return Err("${path}: ${e}")
@@ -582,6 +590,9 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
   let h = m.hidden
   let kvw = m.kv_heads * m.head_dim
   let qw = m.heads * m.head_dim
+  let inter = 9216
+  let vocab = m.vocab
+  let src = spec_src()
   var layers: List[SpLayer] = []
   for l in 0..3 {
     let p = "layers.${l}."
@@ -599,17 +610,19 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
       kc: ink_alloc(m.max_pos * kvw)?, vc: ink_alloc(m.max_pos * kvw)?,
     })
   }
-  let inter = 9216
-  let vocab = m.vocab
-  let src = spec_src()
   let ho = d.buf("markov_head.hidden_out.weight", "BF16")?
   let hob = d.buf("markov_head.hidden_out.bias", "BF16")?
+  let fw_q8 = SpQ8{
+    w: ink_alloc((vocab * SP_RANK + 3) / 4 + 16)?,
+    s: ink_alloc((vocab * (SP_RANK / 64) + 1) / 2 + 16)?,
+    b: ink_alloc((vocab * (SP_RANK / 64) + 1) / 2 + 16)?,
+  }
   let sp = Spec{
     layers: layers,
     fuse: d.buf("fuse_weight", "BF16")?, mask: d.buf("mask_embed", "BF16")?, norm: d.buf("norm.weight", "BF16")?,
     mdfl: d.buf("markov_head.dflare_norm.weight", "BF16")?, w1: d.buf("markov_head.markov_w1.weight", "BF16")?,
     rnn: d.buf("markov_head.rnn_proj.weight", "BF16")?, rnnb: d.buf("markov_head.rnn_proj.bias", "BF16")?,
-    fw: ink_alloc(vocab * SP_RANK / 2 + 16)?, fb: ink_alloc(vocab / 2 + 16)?,
+    fw: fw_q8, fb: ink_alloc(vocab / 2 + 16)?,
     h: h, kvw: kvw, qw: qw, inter: inter, vocab: vocab,
     xa: ink_alloc(SP_BLOCK * h)?, res: ink_alloc(SP_BLOCK * h)?, n1: ink_alloc(SP_BLOCK * h)?,
     qb: ink_alloc(SP_BLOCK * qw)?, qr: ink_alloc(SP_BLOCK * qw)?, kb: ink_alloc(SP_BLOCK * kvw)?,
@@ -620,7 +633,8 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     mctx: ink_alloc(7 * 768)?, mctx2: ink_alloc(768)?, mraw: ink_alloc(768)?, mstate: ink_alloc(SP_RANK)?,
     mvec: ink_alloc(2 * SP_RANK)?, mlat: ink_alloc(SP_RANK)?, mbias: ink_alloc(vocab)?, frn: ink_alloc(h)?,
     dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, zb: ink_alloc(vocab)?,
-    k_lin: mk_kernel(src, "splin")?, k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
+    k_lin: mk_kernel(src, "splin")?, k_lin8: mk_kernel(src, "splin8")?,
+    k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
     k_attn: mk_kernel(src, "spattn")?, k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
     k_mask: mk_kernel(src, "spmask")?, k_mkin: mk_kernel(src, "spmkin")?, k_mkgate: mk_kernel(src, "spmkgate")?,
     k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
@@ -638,13 +652,15 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     hist.push(ink_alloc(11 * h)?)
   }
   m.hist = hist
-  // the folded head, once
+  // the folded head, once (directly quantized to 8-bit affine in spfold)
   mg.xg_begin()
   run_plain(sp.k_zero, [sp.zb], vocab, [u(vocab)])
-  let _f = kadd(sp.k_fold, [m.head.w, m.head.s, m.head.b, ho, hob, sp.fw, sp.fb], 256, vocab, 256, [u(h), u(SP_RANK), u(vocab)])
+  let _f = kadd(sp.k_fold, [m.head.w, m.head.s, m.head.b, ho, hob, sp.fw.w, sp.fw.s, sp.fw.b, sp.fb], 256, vocab, 256, [u(h), u(SP_RANK), u(vocab)])
   if mg.xg_commit() < 0 {
     return Err("spec fold: ${mg.xg_last_error()}")
   }
+  mg.xg_free(ho)
+  mg.xg_free(hob)
   Ok(sp)
 }
 
@@ -655,6 +671,17 @@ fn (sp: Spec) lin(w: Int, x: Int, out: Int, bias: Int, k: Int, rows: Int, ldw: I
     let c = if p - q0 > 16 { 16 } else { p - q0 }
     let _r = kadd(sp.k_lin, [w, x, out, if bias != 0 { bias } else { w }], 32, rows, 32,
       [u(k), u(c), u(ldw), u(woff), u(xoff + q0 * xs), u(xs), u(ooff + q0 * os), u(os), u(if bias != 0 { 1 } else { 0 })])
+    q0 = q0 + c
+  }
+}
+
+// 8-bit affine matvec rows (groups of 64, k a multiple of 128).
+fn (sp: Spec) lin8(w: SpQ8, x: Int, out: Int, bias: Int, k: Int, rows: Int, xoff: Int, xs: Int, p: Int, ooff: Int, os: Int) {
+  var q0 = 0
+  while q0 < p {
+    let c = if p - q0 > 16 { 16 } else { p - q0 }
+    let _r = kadd(sp.k_lin8, [w.w, w.s, w.b, x, out, if bias != 0 { bias } else { w.s }], 32, rows, 32,
+      [u(k), u(c), u(xoff + q0 * xs), u(xs), u(ooff + q0 * os), u(os), u(if bias != 0 { 1 } else { 0 })])
     q0 = q0 + c
   }
 }
@@ -784,7 +811,7 @@ fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
     run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(i - 1)])
     sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
     run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u((i - 1) * 768)])
-    sp.lin(sp.fw, sp.mlat, sp.mbias, sp.fb, SP_RANK, sp.vocab, SP_RANK, 0, 0, 0, 1, 0, 0)
+    sp.lin8(sp.fw, sp.mlat, sp.mbias, sp.fb, SP_RANK, sp.vocab, 0, 0, 1, 0, 0)
     sp.argmax(sp.base, sp.mbias, (i - 1) * sp.vocab, 0, 1, i)
   }
 }
