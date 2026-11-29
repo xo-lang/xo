@@ -193,7 +193,12 @@ struct Ink {
   k_argr: Int
   k_args: Int
   k_thr: Int
+  k_thr1: Int
+  k_thr2: Int
+  k_thr3: Int
   thr: Int
+  thr_meta: Int
+  thr_hist: Int
   scs: Int
   samp_tp: Float
   samp_mp: Float
@@ -1101,7 +1106,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     qhb: ink_alloc(bx * qw / 2 + 4)?, skb: ink_alloc(bx * heads / 2 + 4)?, kcv: ink_alloc(bx * (kvw))?, vcv: ink_alloc(bx * (kvw))?, qc: ink_alloc(bx * (qw))?, rc: ink_alloc(bx * (heads * d_rel))?,
     att: ink_alloc(INK_B * (heads * (max_pos + 64)))?, ho: ink_alloc(bx * (qw))?, ao: ink_alloc(bx * (h))?, mid: ink_alloc(bx * (h))?, fx0: ink_alloc(bx * (h))?,
     fx: ink_alloc(bx * (h))?, rs: ink_alloc(bx * (experts))?, idx: ink_alloc(bx * (32))?, wt: ink_alloc(bx * (32))?, hb: ink_alloc(INK_B * (top_k * inter))?,
-    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, thr: ink_alloc(16)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
+    eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, k_thr1: mk_kernel(src, "ikthr1")?, k_thr2: mk_kernel(src, "ikthr2")?, k_thr3: mk_kernel(src, "ikthr3")?, thr: ink_alloc(16)?, thr_meta: ink_alloc(128)?, thr_hist: ink_alloc(64 * 768)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_nxp: mk_kernel("#define IKNW2 1\n" + src, "iknaxprep")?, k_nx: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknax")?, k_nxf: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST true\n#define IKNLAST false\n" + src, "iknax")?, k_nxm: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST false\n" + src, "iknax")?, k_nxl: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST true\n" + src, "iknax")?, k_nxe: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknaxedge")?, nxq: ink_alloc(bx * (qw))?, nxs: ink_alloc(bx * (heads))?, nxp: ink_alloc(256)?, nxst: ink_alloc(heads * bx * 520)?, nx: false, nxf: false,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
@@ -2535,7 +2540,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       // (sampled: the Gumbel-max key of ikargs, the step's index in the generation as the counter)
       let cut = m.samp_tp < 1.0 || m.samp_mp > 0.0
       if cut {
-        let _t = kadd(m.k_thr, [m.logits, m.scs, m.thr], 256, 1, 256, [u(m.vocab), fbits(m.samp_tp), fbits(m.samp_mp)])
+        m.enc_thr(m.samp_tp, m.samp_mp)
       }
       let _s = kadd(m.k_args, [m.logits, m.argpart, m.thr], 256, 32, 256, [u(m.vocab), u(32), u(m.samp_seed), u(m.samp_base + m.as_idx), fbits(m.samp_it), u(if cut { 1 } else { 0 })])
     } else {
@@ -3007,14 +3012,23 @@ fn (m: Ink) sample_gumbel(temp: Float, seed: Int, step: Int, top_p: Float, min_p
   bi
 }
 
-// A token sampled from the last step's logits on the GPU, ikargs's rule in one batch (ikthr for top_p and min_p when
+// Fast 64-chunk parallel dual-histogram top_p/min_p cutoff into m.thr[0].
+fn (m: Ink) enc_thr(top_p: Float, min_p: Float) {
+  let _t1 = kadd(m.k_thr1, [m.logits, m.scs, m.thr_meta], 256, 64, 256, [u(m.vocab), u(64)])
+  if top_p < 1.0 {
+    let _t2 = kadd(m.k_thr2, [m.scs, m.thr_meta, m.thr_hist], 256, 64, 256, [u(m.vocab), u(64)])
+  }
+  let _t3 = kadd(m.k_thr3, [m.thr_meta, m.thr_hist, m.thr], 256, 1, 256, [u(64), fbits(top_p), fbits(min_p)])
+}
+
+// A token sampled from the last step's logits on the GPU, ikargs's rule in one batch (ikthr1..3 for top_p and min_p when
 // set, ikargs, ikargr): the token of (seed, step), the same as sample_gumbel's. -1 when the batch failed. The server's
 // path (inklm.xo's sample_last) uses it with the seed made from its draw.
 fn (m: Ink) sample_gpu(temp: Float, seed: Int, step: Int, top_p: Float, min_p: Float) -> Int {
   let cut = top_p < 1.0 || min_p > 0.0
   mg.xg_begin()
   if cut {
-    let _t = kadd(m.k_thr, [m.logits, m.scs, m.thr], 256, 1, 256, [u(m.vocab), fbits(top_p), fbits(min_p)])
+    m.enc_thr(top_p, min_p)
   }
   let _s = kadd(m.k_args, [m.logits, m.argpart, m.thr], 256, 32, 256, [u(m.vocab), u(32), u(seed), u(step), fbits(1.0 / temp), u(if cut { 1 } else { 0 })])
   let _r = kadd(m.k_argr, [m.argpart, m.idsb, m.tokh], 32, 1, 32, [u(32), u(0)])

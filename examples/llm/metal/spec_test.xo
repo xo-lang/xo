@@ -727,3 +727,102 @@ test "spec_copy propose_with supports configurable min_match and max_take" {
   let p4 = cp.propose_with(15, 4, 12)
   expect(p4) == [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112]
 }
+
+test "spattnp1+spattnp2 split-K GQA draft attention matches spattn" {
+  let src = spec_src()
+  let k_ref = mk_kernel(src, "spattn") ?? _e => return
+  let k_p1 = mk_kernel(src, "spattnp1") ?? _e => return
+  let k_p2 = mk_kernel(src, "spattnp2") ?? _e => return
+  let nctx = 700
+  let lo = 12
+  let nblk = 7
+  let heads = 12
+  let kvh = 4
+  let hd = 128
+  let qw = heads * hd
+  let kvw = kvh * hd
+  let splits = 16
+  let q = mg.xg_alloc(nblk * qw * 4)
+  let kc = mg.xg_alloc(nctx * kvw * 4)
+  let vc = mg.xg_alloc(nctx * kvw * 4)
+  let bk = mg.xg_alloc(nblk * kvw * 4)
+  let bv = mg.xg_alloc(nblk * kvw * 4)
+  let out_ref = mg.xg_alloc(nblk * qw * 4)
+  let out_new = mg.xg_alloc(nblk * qw * 4)
+  let ao_p = mg.xg_alloc(splits * nblk * qw * 4)
+  let ml_p = mg.xg_alloc(splits * nblk * heads * 2 * 4)
+  var qb = BytesBuilder.with_capacity(nblk * qw * 4)
+  for i in 0..(nblk * qw) {
+    let v = Float((i * 37 + 11) % 251 - 125) / 100.0
+    qb.write_le(Int(fbits(v)), 4)
+  }
+  mg.xg_write_at(q, 0, qb.freeze())
+  var kcb = BytesBuilder.with_capacity(nctx * kvw * 4)
+  var vcb = BytesBuilder.with_capacity(nctx * kvw * 4)
+  for i in 0..(nctx * kvw) {
+    let vk = Float((i * 53 + 7) % 199 - 99) / 100.0
+    let vv = Float((i * 29 + 3) % 193 - 96) / 100.0
+    kcb.write_le(Int(fbits(vk)), 4)
+    vcb.write_le(Int(fbits(vv)), 4)
+  }
+  mg.xg_write_at(kc, 0, kcb.freeze())
+  mg.xg_write_at(vc, 0, vcb.freeze())
+  var bkb = BytesBuilder.with_capacity(nblk * kvw * 4)
+  var bvb = BytesBuilder.with_capacity(nblk * kvw * 4)
+  for i in 0..(nblk * kvw) {
+    let vk = Float((i * 41 + 19) % 211 - 105) / 100.0
+    let vv = Float((i * 17 + 23) % 179 - 89) / 100.0
+    bkb.write_le(Int(fbits(vk)), 4)
+    bvb.write_le(Int(fbits(vv)), 4)
+  }
+  mg.xg_write_at(bk, 0, bkb.freeze())
+  mg.xg_write_at(bv, 0, bvb.freeze())
+  let scale = fbits(0.08838834764831845)
+  mg.xg_begin()
+  let _r = kadd(k_ref, [q, kc, vc, bk, bv, out_ref], 256, nblk * heads, 256, [u(nctx), u(lo), u(kvw), u(heads), u(kvh), u(nblk), scale])
+  let _p1 = kadd(k_p1, [q, kc, vc, bk, bv, ao_p, ml_p], 256, kvh * splits, 256, [u(nctx), u(lo), u(kvw), u(heads), u(kvh), u(nblk), scale, u(splits)])
+  let _p2 = kadd(k_p2, [ao_p, ml_p, out_new], 128, nblk * heads, 128, [u(splits)])
+  expect(mg.xg_commit() >= 0) == true
+  let vr = mg.xg_read(out_ref).view[Float32]()
+  let vn = mg.xg_read(out_new).view[Float32]()
+  var max_d = 0.0
+  for i in 0..(nblk * qw) {
+    let d = (Float(vr[i]) - Float(vn[i])).abs()
+    if d > max_d { max_d = d }
+  }
+  expect(max_d < 0.0001) == true
+}
+
+test "ikthr1..3 parallel histogram cutoff matches ikthr" {
+  let src = ink_src()
+  let k_old = mk_kernel(src, "ikthr") ?? _e => return
+  let k_1 = mk_kernel(src, "ikthr1") ?? _e => return
+  let k_2 = mk_kernel(src, "ikthr2") ?? _e => return
+  let k_3 = mk_kernel(src, "ikthr3") ?? _e => return
+  let vocab = 65536
+  let lg = mg.xg_alloc(vocab * 4)
+  let sc = mg.xg_alloc(vocab * 4)
+  let thr_old = mg.xg_alloc(16 * 4)
+  let thr_new = mg.xg_alloc(16 * 4)
+  let meta = mg.xg_alloc(128 * 4)
+  let hist = mg.xg_alloc(64 * 768 * 4)
+  var lb = BytesBuilder.with_capacity(vocab * 4)
+  for i in 0..vocab {
+    let v = if i < 6 { 12.0 - Float(i) * 0.6 } else { -2.0 + Float((i * 131 + 17) % 500) / 100.0 }
+    lb.write_le(Int(fbits(v)), 4)
+  }
+  mg.xg_write_at(lg, 0, lb.freeze())
+  for (tp, mp) in [(0.95, 0.0), (0.85, 0.05), (1.0, 0.1)] {
+    mg.xg_begin()
+    let _o = kadd(k_old, [lg, sc, thr_old], 256, 1, 256, [u(vocab), fbits(tp), fbits(mp)])
+    let _t1 = kadd(k_1, [lg, sc, meta], 256, 64, 256, [u(vocab), u(64)])
+    if tp < 1.0 {
+      let _t2 = kadd(k_2, [sc, meta, hist], 256, 64, 256, [u(vocab), u(64)])
+    }
+    let _t3 = kadd(k_3, [meta, hist, thr_new], 256, 1, 256, [u(64), fbits(tp), fbits(mp)])
+    expect(mg.xg_commit() >= 0) == true
+    let co = Float(mg.xg_read_at(thr_old, 0, 4).view[Float32]()[0])
+    let cn = Float(mg.xg_read_at(thr_new, 0, 4).view[Float32]()[0])
+    expect((co - cn).abs() < 0.05) == true
+  }
+}

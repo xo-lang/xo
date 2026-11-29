@@ -28,6 +28,7 @@ const SP_BLOCK: Int = 8
 const SP_RANK: Int = 256
 // the chunks a row of the vocabulary is split in for the greedy pick (spargmaxr reads them with 32 threads)
 const SP_ARG: Int = 64
+const SP_ATTN_SPLITS: Int = 32
 const SP_WINDOW: Int = 1024
 
 fn spec_src() -> Str {
@@ -92,6 +93,8 @@ struct Spec {
   kr: Int
   vb: Int
   ao: Int
+  ao_p: Int
+  ml_p: Int
   ob: Int
   gb: Int
   ub: Int
@@ -125,6 +128,8 @@ struct Spec {
   k_mix: Int
   k_qkn: Int
   k_attn: Int
+  k_attnp1: Int
+  k_attnp2: Int
   k_addrms: Int
   k_silu: Int
   k_mask: Int
@@ -678,6 +683,7 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     xa: ink_alloc(SP_BLOCK * h)?, res: ink_alloc(SP_BLOCK * h)?, n1: ink_alloc(SP_BLOCK * h)?,
     qb: ink_alloc(SP_BLOCK * qw)?, qr: ink_alloc(SP_BLOCK * qw)?, kb: ink_alloc(SP_BLOCK * kvw)?,
     kr: ink_alloc(SP_BLOCK * kvw)?, vb: ink_alloc(SP_BLOCK * kvw)?, ao: ink_alloc(SP_BLOCK * qw)?,
+    ao_p: ink_alloc(SP_ATTN_SPLITS * SP_BLOCK * qw)?, ml_p: ink_alloc(SP_ATTN_SPLITS * SP_BLOCK * m.heads * 2)?,
     ob: ink_alloc(SP_BLOCK * h)?, gb: ink_alloc(SP_BLOCK * inter)?, ub: ink_alloc(SP_BLOCK * inter)?,
     dn: ink_alloc(SP_BLOCK * h)?, fin: ink_alloc(SP_BLOCK * h)?, base: ink_alloc(7 * vocab)?,
     mixb: ink_alloc(m.bx * h)?, mixh: ink_alloc(m.bx * h / 2 + 16)?, kt: ink_alloc(m.bx * kvw)?,
@@ -688,7 +694,8 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     zb: ink_alloc(vocab)?,
     k_lin: mk_kernel(src, "splin")?, k_lin8: mk_kernel(src, "splin8")?,
     k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
-    k_attn: mk_kernel(src, "spattn")?, k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
+    k_attn: mk_kernel(src, "spattn")?, k_attnp1: mk_kernel(src, "spattnp1")?, k_attnp2: mk_kernel(src, "spattnp2")?,
+    k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
     k_mask: mk_kernel(src, "spmask")?, k_mkin: mk_kernel(src, "spmkin")?, k_mkgate: mk_kernel(src, "spmkgate")?,
     k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
     k_convset: mk_kernel(src, "spconvset")?, k_copybf: mk_kernel(src, "spcopybf")?, k_mm: mk_kernel(src, "spmm")?,
@@ -866,8 +873,16 @@ fn (m: Ink) spec_enc_draft_s(sp: Spec, n: Int, depth: Int, samp: SpecSample) {
     let _c = kadd(sp.k_qkn, [sp.kb, ly.kn, sp.kr], 128, nbk * kvh, 128,
       [u(kvh), u(hd), eps, u(1), u(1), u(n), u(0), u(kvw), u(0), u(kvw), fbits(1000000.0)])
     let lo = if ly.local && n > SP_WINDOW { n - SP_WINDOW } else { 0 }
-    let _d = kadd(sp.k_attn, [sp.qr, ly.kc, ly.vc, sp.kr, sp.vb, sp.ao], 256, nbk * heads, 256,
-      [u(n), u(lo), u(kvw), u(heads), u(kvh), u(nbk), fbits(0.08838834764831845)])
+    let total = (n - lo) + nbk
+    if heads / kvh <= 4 && nbk <= SP_BLOCK && total >= 64 {
+      let splits = if total >= 8192 { 32 } else if total >= 512 { 16 } else { 8 }
+      let _d1 = kadd(sp.k_attnp1, [sp.qr, ly.kc, ly.vc, sp.kr, sp.vb, sp.ao_p, sp.ml_p], 256, kvh * splits, 256,
+        [u(n), u(lo), u(kvw), u(heads), u(kvh), u(nbk), fbits(0.08838834764831845), u(splits)])
+      let _d2 = kadd(sp.k_attnp2, [sp.ao_p, sp.ml_p, sp.ao], 128, nbk * heads, 128, [u(splits)])
+    } else {
+      let _d = kadd(sp.k_attn, [sp.qr, ly.kc, ly.vc, sp.kr, sp.vb, sp.ao], 256, nbk * heads, 256,
+        [u(n), u(lo), u(kvw), u(heads), u(kvh), u(nbk), fbits(0.08838834764831845)])
+    }
     sp.lin(ly.o, sp.ao, sp.ob, 0, qw, h, qw, 0, 0, qw, nbk, 0, h)
     let _e = kadd(sp.k_addrms, [sp.ob, sp.res, ly.ln2, sp.res, sp.n1], 256, nbk, 256, [u(h), eps, u(1)])
     sp.lin(ly.gate, sp.n1, sp.gb, 0, h, sp.inter, h, 0, 0, h, nbk, 0, sp.inter)

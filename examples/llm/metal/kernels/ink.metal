@@ -254,6 +254,140 @@ kernel void ikthr(device const float *lg [[buffer(0)]], device float *sc [[buffe
   if (tid == 0) { thr[0] = cut; }
 }
 
+// Fast 64-chunk parallel dual-histogram top_p/min_p cutoff (task #1054), replacing 34-pass single-TG ikthr
+// (~3.2 ms -> <0.1 ms on M5 Ultra).
+// Stage 1: softcap logits into sc[j] and compute per-chunk max into thr_meta[chunk].
+// Grid: 256 by chunks (64), threadgroup 256. p: vocab, chunks
+kernel void ikthr1(device const float *lg [[buffer(0)]], device float *sc [[buffer(1)]],
+                   device float *thr_meta [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup float red[8];
+  uint vocab = p[0], chunks = p[1];
+  uint chunk = gt.y;
+  uint cl = (vocab + chunks - 1u) / chunks;
+  uint lo = chunk * cl, hi = min(vocab, lo + cl);
+  float mx = -INFINITY;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float v = 30.0f * tanh(lg[j] * (1.0f / 30.0f));
+    sc[j] = v;
+    mx = max(mx, v);
+  }
+  mx = simd_max(mx);
+  if ((tid & 31u) == 0u) red[sg] = mx;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0u) {
+    float m = red[0];
+    for (uint q = 1u; q < 8u; q++) m = max(m, red[q]);
+    thr_meta[chunk] = m;
+  }
+}
+
+// Stage 2 (only when top_p < 1.0): build per-chunk wide ([mx-60, mx], 256 bins) and fine ([mx-16, mx], 512 bins)
+// histograms plus exact float chunk normalizer z_c into thr_meta[chunks + chunk].
+// Grid: 256 by chunks (64), threadgroup 256. p: vocab, chunks
+kernel void ikthr2(device const float *sc [[buffer(0)]], device float *thr_meta [[buffer(1)]],
+                   device float *thr_hist [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                   uint sg [[simdgroup_index_in_threadgroup]]) {
+  threadgroup atomic_uint hw[256];
+  threadgroup atomic_uint hf[512];
+  threadgroup float red[8];
+  uint vocab = p[0], chunks = p[1];
+  uint chunk = gt.y;
+  float mx = -INFINITY;
+  for (uint c = 0u; c < chunks; c++) mx = max(mx, thr_meta[c]);
+  atomic_store_explicit(&hw[tid], 0u, memory_order_relaxed);
+  atomic_store_explicit(&hf[tid], 0u, memory_order_relaxed);
+  atomic_store_explicit(&hf[tid + 256u], 0u, memory_order_relaxed);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  uint cl = (vocab + chunks - 1u) / chunks;
+  uint lo = chunk * cl, hi = min(vocab, lo + cl);
+  float lo_w = mx - 60.0f;
+  float lo_f = mx - 16.0f;
+  float zc = 0.0f;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float v = sc[j];
+    float w = exp(v - mx);
+    zc += w;
+    uint q = uint(w * 1048576.0f + 0.5f);
+    if (q > 0u) {
+      uint bw = v < lo_w ? 0u : min(255u, 1u + uint((v - lo_w) * (254.0f / 60.0f)));
+      atomic_fetch_add_explicit(&hw[bw], q, memory_order_relaxed);
+      if (v >= lo_f) {
+        uint bf = min(511u, 1u + uint((v - lo_f) * (510.0f / 16.0f)));
+        atomic_fetch_add_explicit(&hf[bf], q, memory_order_relaxed);
+      }
+    }
+  }
+  zc = simd_sum(zc);
+  if ((tid & 31u) == 0u) red[sg] = zc;
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0u) {
+    float zs = 0.0f;
+    for (uint q = 0u; q < 8u; q++) zs += red[q];
+    thr_meta[chunks + chunk] = zs;
+  }
+  ulong base = ulong(chunk) * 768u;
+  thr_hist[base + tid] = float(atomic_load_explicit(&hw[tid], memory_order_relaxed));
+  thr_hist[base + 256u + tid] = float(atomic_load_explicit(&hf[tid], memory_order_relaxed));
+  thr_hist[base + 512u + tid] = float(atomic_load_explicit(&hf[tid + 256u], memory_order_relaxed));
+}
+
+// Stage 3 (1 threadgroup, zero vocab reads): reduce dual histograms and write cut into thr[0].
+// Grid: 256 by 1, threadgroup 256. p: chunks, top_p_bits, min_p_bits
+kernel void ikthr3(device const float *thr_meta [[buffer(0)]], device const float *thr_hist [[buffer(1)]],
+                   device float *thr [[buffer(2)]], constant uint *p [[buffer(30)]],
+                   uint tid [[thread_index_in_threadgroup]]) {
+  threadgroup float Hw[256], Hf[512];
+  uint chunks = p[0];
+  float top_p = as_type<float>(p[1]);
+  float min_p = as_type<float>(p[2]);
+  float mx = -INFINITY;
+  for (uint c = 0u; c < chunks; c++) mx = max(mx, thr_meta[c]);
+  if (top_p < 1.0f) {
+    float sw = 0.0f, sf0 = 0.0f, sf1 = 0.0f;
+    for (uint c = 0u; c < chunks; c++) {
+      ulong base = ulong(c) * 768u;
+      sw += thr_hist[base + tid];
+      sf0 += thr_hist[base + 256u + tid];
+      sf1 += thr_hist[base + 512u + tid];
+    }
+    Hw[tid] = sw;
+    Hf[tid] = sf0;
+    Hf[tid + 256u] = sf1;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (tid == 0u) {
+    float cut = min_p > 0.0f ? mx + log(min_p) : -INFINITY;
+    if (top_p < 1.0f) {
+      float tot = 0.0f;
+      for (uint c = 0u; c < chunks; c++) tot += thr_meta[chunks + c];
+      float target = top_p * tot * 1048576.0f;
+      float cum = 0.0f;
+      int hit_f = 0;
+      for (int b = 511; b >= 1; b--) {
+        cum += Hf[b];
+        if (cum >= target) { hit_f = b; break; }
+      }
+      float tp_cut;
+      if (hit_f > 0) {
+        tp_cut = mx - 16.0f + float(hit_f - 1) * (16.0f / 510.0f);
+      } else {
+        cum = 0.0f;
+        int hit_w = 0;
+        for (int b = 255; b >= 0; b--) {
+          cum += Hw[b];
+          if (cum >= target) { hit_w = b; break; }
+        }
+        tp_cut = hit_w > 0 ? (mx - 60.0f + float(hit_w - 1) * (60.0f / 254.0f)) : -INFINITY;
+      }
+      cut = max(cut, tp_cut);
+    }
+    thr[0] = cut;
+  }
+}
+
 // matmul2d's reduced-precision flag in the experts' products (ikxqf, ikxqf64, ikxqa, ikxqa64: IKXRED) and in the
 // dense product in tiles of 64 positions (ikmmx64: IKMRED; ikmmr is ikmmx with the flag). False, exact, in this
 // source as it stands, which is what the kernels' unit tests compile. The engine's default since 2026-11-27 is

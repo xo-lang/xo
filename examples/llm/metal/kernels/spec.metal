@@ -161,6 +161,123 @@ kernel void spattn(device const float *q [[buffer(0)]], device const float *kc [
   }
 }
 
+// Two-pass split-K GQA + multi-row shared-KV draft attention (task #1054):
+// One threadgroup per (kv_head, split); all 8 SIMD groups cooperatively stage 4 KV positions into threadgroup memory,
+// then each SIMD group sg (owning row sg, up to 8 rows) updates all gqa = heads / kvh (<= 4) query heads from those
+// shared KV loads (24x less KV DRAM bandwidth on Inkling's 8 rows x 3 GQA heads).
+// Grid: 256 by kvh * splits, threadgroup 256. p: nctx, lo, kvw, heads, kvh, nblk, scale_bits, splits
+kernel void spattnp1(device const float *q [[buffer(0)]], device const float *kc [[buffer(1)]],
+                     device const float *vc [[buffer(2)]], device const float *bk [[buffer(3)]],
+                     device const float *bv [[buffer(4)]], device float *ao_p [[buffer(5)]],
+                     device float *ml_p [[buffer(6)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float sk[4 * 128];
+  threadgroup float sv[4 * 128];
+  uint nctx = p[0], lo = p[1], kvw = p[2], heads = p[3], kvh = p[4], nblk = p[5];
+  float scale = as_type<float>(p[6]);
+  uint splits = p[7];
+  uint gqa = heads / kvh;
+  uint kh = gt.y / splits;
+  uint sp = gt.y % splits;
+  uint nctxk = nctx - lo;
+  uint total = nctxk + nblk;
+  uint chunk = (total + splits - 1u) / splits;
+  uint u0 = sp * chunk;
+  uint u1 = min(total, u0 + chunk);
+  uint row = sg;
+  float4 qv[4];
+  float4 acc[4];
+  float m[4];
+  float l[4];
+  if (row < nblk) {
+    for (uint g = 0; g < gqa; g++) {
+      qv[g] = ld4(q + (row * heads + kh * gqa + g) * 128u + li * 4u);
+      acc[g] = float4(0.0f);
+      m[g] = -INFINITY;
+      l[g] = 0.0f;
+    }
+  }
+  uint kt = tid >> 6;
+  uint kd = (tid & 63u) << 1;
+  for (uint ub = u0; ub < u1; ub += 4u) {
+    uint cnt = min(4u, u1 - ub);
+    if (kt < cnt) {
+      uint u = ub + kt;
+      const device float *kp, *vp;
+      if (u < nctxk) {
+        kp = kc + ulong(lo + u) * kvw + kh * 128u;
+        vp = vc + ulong(lo + u) * kvw + kh * 128u;
+      } else {
+        kp = bk + (u - nctxk) * kvw + kh * 128u;
+        vp = bv + (u - nctxk) * kvw + kh * 128u;
+      }
+      sk[kt * 128u + kd] = kp[kd];
+      sk[kt * 128u + kd + 1u] = kp[kd + 1u];
+      sv[kt * 128u + kd] = vp[kd];
+      sv[kt * 128u + kd + 1u] = vp[kd + 1u];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (row < nblk) {
+      for (uint t = 0; t < cnt; t++) {
+        uint off = t * 128u + li * 4u;
+        float4 kv = float4(sk[off], sk[off + 1u], sk[off + 2u], sk[off + 3u]);
+        float4 vv = float4(sv[off], sv[off + 1u], sv[off + 2u], sv[off + 3u]);
+        for (uint g = 0; g < gqa; g++) {
+          float s = simd_sum(dot(qv[g], kv)) * scale;
+          float mn = max(m[g], s);
+          float corr = exp(m[g] - mn);
+          float e = exp(s - mn);
+          l[g] = l[g] * corr + e;
+          acc[g] = acc[g] * corr + e * vv;
+          m[g] = mn;
+        }
+      }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  if (row < nblk) {
+    for (uint g = 0; g < gqa; g++) {
+      uint h_idx = kh * gqa + g;
+      uint slot = (row * heads + h_idx) * splits + sp;
+      device float *op = ao_p + ulong(slot) * 128u + li * 4u;
+      op[0] = acc[g].x;
+      op[1] = acc[g].y;
+      op[2] = acc[g].z;
+      op[3] = acc[g].w;
+      if (li == 0) {
+        ml_p[slot * 2u] = m[g];
+        ml_p[slot * 2u + 1u] = l[g];
+      }
+    }
+  }
+}
+
+// Pass 2 of split-K draft attention: merge splits partial (acc, m, l) per (row, head).
+// Grid: 128 by nblk * heads, threadgroup 128. p: splits
+kernel void spattnp2(device const float *ao_p [[buffer(0)]], device const float *ml_p [[buffer(1)]],
+                     device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) {
+  uint splits = p[0];
+  uint rh = gt.y;
+  uint base = rh * splits;
+  float M = -INFINITY;
+  for (uint s = 0; s < splits; s++) {
+    M = max(M, ml_p[(base + s) * 2u]);
+  }
+  float L = 0.0f;
+  float A = 0.0f;
+  for (uint s = 0; s < splits; s++) {
+    float ms = ml_p[(base + s) * 2u];
+    if (ms > -INFINITY) {
+      float c = exp(ms - M);
+      L += ml_p[(base + s) * 2u + 1u] * c;
+      A += ao_p[ulong(base + s) * 128u + tid] * c;
+    }
+  }
+  out[ulong(rh) * 128u + tid] = L > 0.0f ? (A / L) : 0.0f;
+}
+
 // out = rmsnorm(a + b) * w and the sum: the draft layer's fused add and norm, in float32 (vllm's fused add
 // RMSNorm: the sum is what the next residual holds). b is absent when p[2] is 0 (the first layer). A threadgroup
 // a row. Grid: SPW by the rows. p: H, eps, hasb
