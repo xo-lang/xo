@@ -2,6 +2,7 @@
 #include <pthread.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <CommonCrypto/CommonDigest.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -140,9 +141,90 @@ const char *xg_self_path(void) {
 // Per kernel handle: (used << 32) | writes, the buffer indexes it has and may write.
 static NSMutableDictionary<NSNumber *, NSNumber *> *kaccess;
 
+// (task #1051, xw #512: one library a (compile options, source) and one pipeline a (library, kernel name),
+// kept for the process, backed by an on-disk MTLBinaryArchive per source digest so cold starts load
+// compiled pipelines without recompiling from scratch; XO_METAL_ARCHIVE=0 disables the disk archive)
+static NSMutableDictionary<NSString *, id<MTLLibrary>> *klibs;
+static NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSNumber *> *> *kpipes;
+static NSMutableDictionary<NSString *, id<MTLBinaryArchive>> *karchs;
+static NSMutableDictionary<NSString *, NSNumber *> *karch_loaded;
+static NSMutableDictionary<NSString *, NSString *> *karch_paths;
+static NSMutableSet<NSString *> *karch_dirty;
+static int karch_atexit_set;
+
+static void flush_archives(void) {
+  @autoreleasepool {
+    if (!karch_dirty || karch_dirty.count == 0) return;
+    for (NSString *ckey in [karch_dirty allObjects]) {
+      id<MTLBinaryArchive> arch = karchs[ckey];
+      NSString *apath = karch_paths[ckey];
+      if (!arch || !apath) continue;
+      NSError *ae = nil;
+      NSString *tmp = [NSString stringWithFormat:@"%@.tmp.%d", apath, (int)getpid()];
+      if ([arch serializeToURL:[NSURL fileURLWithPath:tmp] error:&ae]) {
+        rename(tmp.UTF8String, apath.UTF8String);
+      } else {
+        unlink(tmp.UTF8String);
+      }
+    }
+    [karch_dirty removeAllObjects];
+  }
+}
+
+static NSString *archive_dir_path(void) {
+  const char *env = getenv("XO_METAL_ARCHIVE");
+  if (env && !strcmp(env, "0")) return nil;
+  const char *dir = getenv("XO_METAL_ARCHIVE_DIR");
+  NSString *base = nil;
+  if (dir && dir[0]) {
+    base = @(dir);
+  } else {
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return nil;
+    base = [NSString stringWithFormat:@"%s/Library/Caches/xo/metal-archive", home];
+  }
+  [[NSFileManager defaultManager] createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:nil];
+  return base;
+}
+
+static NSString *archive_path_for(NSString *ckey) {
+  NSString *dir = archive_dir_path();
+  if (!dir) return nil;
+  NSString *osv = [[NSProcessInfo processInfo] operatingSystemVersionString] ?: @"";
+  NSString *full = [NSString stringWithFormat:@"%@\n%@\n%@", dev.name ?: @"", osv, ckey];
+  NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
+  unsigned char dig[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(data.bytes, (CC_LONG)data.length, dig);
+  char hex[33];
+  for (int i = 0; i < 16; i++) snprintf(hex + i * 2, 3, "%02x", dig[i]);
+  hex[32] = '\0';
+  return [NSString stringWithFormat:@"%@/%s.binarch", dir, hex];
+}
+
 int64_t xg_kernel(const char *src, const char *name) {
   @autoreleasepool {
     if (!ready()) return 0;
+    if (!klibs) {
+      klibs = [NSMutableDictionary new];
+      kpipes = [NSMutableDictionary new];
+      karchs = [NSMutableDictionary new];
+      karch_loaded = [NSMutableDictionary new];
+      karch_paths = [NSMutableDictionary new];
+      karch_dirty = [NSMutableSet new];
+    }
+    if (!karch_atexit_set) {
+      karch_atexit_set = 1;
+      atexit(flush_archives);
+    }
+    const char *mm = getenv("XO_METAL_MATH");
+    NSString *ssrc = @(src);
+    NSString *sname = @(name);
+    NSString *ckey = [NSString stringWithFormat:@"%s\n%@", mm ? mm : "", ssrc];
+    NSMutableDictionary<NSString *, NSNumber *> *pmap = kpipes[ckey];
+    if (pmap) {
+      NSNumber *hit = pmap[sname];
+      if (hit) return hit.longLongValue;
+    }
     NSError *e = nil;
     // Metal 4's language for the tensor types and MetalPerformancePrimitives
     MTLCompileOptions *opts = [MTLCompileOptions new];
@@ -151,31 +233,82 @@ int64_t xg_kernel(const char *src, const char *name) {
     // arithmetic (the default is Metal's fast math, under which the
     // same source gave other bits in another kernel); relaxed: Metal's
     // middle mode
-    const char *mm = getenv("XO_METAL_MATH");
     if (mm && @available(macOS 15.0, *)) {
       if (!strcmp(mm, "safe")) { opts.mathMode = MTLMathModeSafe; opts.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise; }
       else if (!strcmp(mm, "relaxed")) opts.mathMode = MTLMathModeRelaxed;
     }
-    id<MTLLibrary> lib = [dev newLibraryWithSource:@(src) options:opts error:&e];
+    id<MTLLibrary> lib = klibs[ckey];
     if (!lib) {
-      // the description lists warnings first; keep from the first error's
-      // line so the 1,024 byte message holds the error
-      NSString *d = e.localizedDescription ?: @"error";
-      NSRange r = [d rangeOfString:@"error:"];
-      if (r.location != NSNotFound) {
-        NSRange ln = [d lineRangeForRange:NSMakeRange(r.location, 0)];
-        d = [d substringFromIndex:ln.location];
+      lib = [dev newLibraryWithSource:ssrc options:opts error:&e];
+      if (!lib) {
+        // the description lists warnings first; keep from the first error's
+        // line so the 1,024 byte message holds the error
+        NSString *d = e.localizedDescription ?: @"error";
+        NSRange r = [d rangeOfString:@"error:"];
+        if (r.location != NSNotFound) {
+          NSRange ln = [d lineRangeForRange:NSMakeRange(r.location, 0)];
+          d = [d substringFromIndex:ln.location];
+        }
+        fail(d);
+        return 0;
       }
-      fail(d);
-      return 0;
+      klibs[ckey] = lib;
     }
-    id<MTLFunction> fn = [lib newFunctionWithName:@(name)];
+    id<MTLFunction> fn = [lib newFunctionWithName:sname];
     if (!fn) { fail([NSString stringWithFormat:@"no kernel function named %s", name]); return 0; }
     // (the kernel's own account of its buffers, for XO_METAL_CONC=7: bit
     // i of `used` when it has a buffer at index i, of `writes` when it
     // may write it; a kernel whose account cannot be had writes all)
+    id<MTLBinaryArchive> arch = karchs[ckey];
+    NSString *apath = karch_paths[ckey];
+    BOOL from_disk = [karch_loaded[ckey] boolValue];
+    if (!arch) {
+      apath = archive_path_for(ckey);
+      if (apath) {
+        MTLBinaryArchiveDescriptor *ad = [MTLBinaryArchiveDescriptor new];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:apath]) {
+          ad.url = [NSURL fileURLWithPath:apath];
+          NSError *ae = nil;
+          arch = [dev newBinaryArchiveWithDescriptor:ad error:&ae];
+          if (arch) from_disk = YES;
+        }
+        if (!arch) {
+          ad.url = nil;
+          NSError *ae = nil;
+          arch = [dev newBinaryArchiveWithDescriptor:ad error:&ae];
+          from_disk = NO;
+        }
+        if (arch) {
+          karchs[ckey] = arch;
+          karch_paths[ckey] = apath;
+          karch_loaded[ckey] = @(from_disk);
+        }
+      }
+    }
     MTLComputePipelineReflection *refl = nil;
-    id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:fn options:MTLPipelineOptionBindingInfo reflection:&refl error:&e];
+    id<MTLComputePipelineState> p = nil;
+    if (arch) {
+      MTLComputePipelineDescriptor *pd = [MTLComputePipelineDescriptor new];
+      pd.computeFunction = fn;
+      pd.binaryArchives = @[arch];
+      BOOL arch_hit = NO;
+      if (from_disk) {
+        NSError *me = nil;
+        p = [dev newComputePipelineStateWithDescriptor:pd options:(MTLPipelineOptionBindingInfo | MTLPipelineOptionFailOnBinaryArchiveMiss) reflection:&refl error:&me];
+        if (p) arch_hit = YES;
+      }
+      if (!p) {
+        p = [dev newComputePipelineStateWithDescriptor:pd options:MTLPipelineOptionBindingInfo reflection:&refl error:&e];
+      }
+      if (p && !arch_hit && apath) {
+        NSError *ae = nil;
+        if ([arch addComputePipelineFunctionsWithDescriptor:pd error:&ae]) {
+          [karch_dirty addObject:ckey];
+        }
+      }
+    } else {
+      p = [dev newComputePipelineStateWithFunction:fn options:MTLPipelineOptionBindingInfo reflection:&refl error:&e];
+    }
     if (!p) { fail(e.localizedDescription); return 0; }
     uint32_t used = 0xffffffffu, writes = 0xffffffffu;
     if (refl) {
@@ -188,9 +321,11 @@ int64_t xg_kernel(const char *src, const char *name) {
     }
     int64_t kh = keep(p);
     if (!knames) knames = [NSMutableDictionary new];
-    knames[@(kh)] = @(name);
+    knames[@(kh)] = sname;
     if (!kaccess) kaccess = [NSMutableDictionary new];
     kaccess[@(kh)] = @(((uint64_t)used << 32) | writes);
+    if (!pmap) { pmap = [NSMutableDictionary new]; kpipes[ckey] = pmap; }
+    pmap[sname] = @(kh);
     return kh;
   }
 }

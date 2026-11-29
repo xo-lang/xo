@@ -601,6 +601,11 @@ fn main(os: Os) {
     fabench(os, Int.parse(args.get(1) ?? "") ?? 7)
     return
   }
+  if (args.get(0) ?? "") == "mixbench" {
+    // mixbench [ROUNDS]: oMLX's attn_res_fused and attn_res_mix beside ikrmsmixq and ikmixq (mixbench.xo, task #1051); no model
+    mixbench(os, Int.parse(args.get(1) ?? "") ?? 7)
+    return
+  }
   if (args.get(0) ?? "") == "dispatch" {
     // dispatch [N [ROUNDS [GRID]]]: what a run costs through the shim
     // (dispatch.xo, task #1026); no model

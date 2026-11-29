@@ -345,6 +345,8 @@ struct Ink {
   k_attsy3b: Int
   syr: Int
   k_rmsmixq: Int
+  k_mixg: List[Int]
+  k_mixgm: List[Int]
   k_qkvg: Int
   fuse: Int
   k_lin8m: Int
@@ -1097,7 +1099,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     eo: ink_alloc(bx * (h))?, logits: ink_alloc(vocab)?, none: ink_alloc(16)?, idsb: ink_alloc(bx)?, k_argp: mk_kernel(src, "ikargp")?, k_argr: mk_kernel(src, "ikargr")?, k_args: mk_kernel(src, "ikargs")?, k_thr: mk_kernel(src, "ikthr")?, thr: ink_alloc(16)?, scs: ink_alloc(vocab)?, samp_tp: 1.0, samp_mp: 0.0, samp_it: 0.0, samp_seed: 1, samp_base: 0, argpart: ink_alloc(64)?, tokh: ink_alloc(INK_ASYNC_MAX)?, as_mode: 0, as_idx: 0, users: ink_alloc(ink_users_room(experts, bx))?, part: ink_alloc(INK_B * top_k * h)?, wun: ink_alloc(mm_wun)?, xg: ink_alloc(mm_xg)?, cg: ink_alloc(mm_cg)?, stmp: ink_alloc(max_pos * kvw * 34 / 128 + 64)?,
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_nxp: mk_kernel("#define IKNW2 1\n" + src, "iknaxprep")?, k_nx: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknax")?, k_nxf: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST true\n#define IKNLAST false\n" + src, "iknax")?, k_nxm: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST false\n" + src, "iknax")?, k_nxl: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST true\n" + src, "iknax")?, k_nxe: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknaxedge")?, nxq: ink_alloc(bx * (qw))?, nxs: ink_alloc(bx * (heads))?, nxp: ink_alloc(256)?, nxst: ink_alloc(heads * bx * 520)?, nx: false, nxf: false,
-    k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
+    k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -1166,6 +1168,16 @@ fn (m: Ink) rms(nb: Int, x: Int, xoff: Int, xs: Int, w: Int, out: Int, ooff: Int
 // from element qoff; the results in out from ooff (os apart a position), normalised times the bf16 weights w
 // (0: none) unless raw.
 fn (m: Ink) mixq(nb: Int, st: Int, soff: Int, ss: Int, n: Int, q: Int, qoff: Int, nq: Int, w: Int, out: Int, ooff: Int, os: Int, raw: Bool) {
+  if m.k_mixgm.len() > 0 && n >= 2 && n <= 8 && nq >= 1 && nq <= 4 {
+    let km = m.k_mixgm[(n - 2) * 4 + nq - 1]
+    if km > 0 {
+      // (the generated kernel, inkmix.xo; not in a source the kernel call check reads)
+      let gb = [st, q, if w == 0 { m.none } else { w }, out]
+      let gp = [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os)]
+      let _rg = mg.xg_add(km, view_of(gb), INKMIX_TG, nb, INKMIX_TG, view_of(gp))
+      return
+    }
+  }
   let _r = kadd(m.k_mixq, [st, q, if w == 0 { m.none } else { w }, out], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(if w == 0 { 0 } else { 1 }), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os)])
 }
 
@@ -1240,8 +1252,9 @@ const INK_FB_52: Int = 4503599627370496  // ikrouteru, ikrouter's sums with the 
 const INK_FB_61: Int = 2305843009213693952  // ikqds, the dense 8 bit product with the rows decoded inside it, mlx's staged tile (#1051)
 const INK_FB_15: Int = 32768  // the experts' products as oMLX's m5_gather_qmm_nax plans 96+ rows an expert: 128 row tiles, 128 deep K steps, tile index on grid x (#1051)
 const INK_FB_32: Int = 4294967296  // ikqdso: ikqds storing into the output (no ikcopy after it; #1051)
-const INK_FB_18: Int = 262144  // ikqkv/ikqkvk also write q and the sinks as bf16 (qhb, skb; default off, #1051)
-const INK_FB_19: Int = 524288  // the batch mix kernels write the next projection's input as bf16 (xgq, fxh) themselves; no ikcopyh (default off, #1051)
+const INK_FB_18: Int = 262144  // ikqkv/ikqkvk also write q and the sinks as bf16 (qhb, skb; default on, #1050/#1051)
+const INK_FB_21: Int = 2097152  // ikrmsmixg/ikmixg: the generated mix kernels per (states, queries) used by the model (inkmix.xo; xw #512, #1051)
+const INK_FB_19: Int = 524288  // the batch mix kernels write the next projection's input as bf16 (xgq, fxh) themselves; no ikcopyh (#1051)
 const INK_FB_34: Int = 17179869184  // ikxqfnb and ikxsumsb, the experts' w2 outputs as bf16 (mlx's method, changes the bits; default off, #1051)
 const INK_FB_36: Int = 68719476736  // ikxqfg, ikxqfa reading the activation through the slots, no ikxgathh (#1051)
 const INK_FB_62: Int = 4611686018427387904  // ikxqfa, ikxqfn with ikxactn as its epilogue (#1051)
@@ -1285,7 +1298,10 @@ const INK_FUSE_EXACT: Int = 2769518479
 // And 2^58 (task #1054: ikatpr1 and ikatpr2, the verify rows' attention as oMLX's rows_attention, the rows sharing the key loads, the
 // per layer block counts of the one position kernel: row 0 invariance exact on 160 rounds, check2 exact and plain tokens equal to
 // verify-only on 300 tokens at doc-01 and long-16k, the 8 position step 69.4 to 44.5 ms at 2,782 and 114.8 to 47.9 ms at 16,468).
-const INK_FUSE: Int = 8552618239570477007
+// And 2^21 (task #1051, owner 2026-11-28, xw #512: ikrmsmixg and ikmixg, generated per (states, queries) pair the model uses from a
+// standalone Metal source compiled at model load and backed by MTLBinaryArchive: 16,468 token read 42 to 61 ms faster; KL vs exact
+// float32 3.106e-3 against prior default 3.198e-3; per-read setup 0 ms, second read setup under 1 ms).
+const INK_FUSE: Int = 8552618239572574159
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -1331,7 +1347,123 @@ fn (m: Ink) rmsmixh(nb: Int, x: Int, xoff: Int, xs: Int, st: Int, soff: Int, ss:
     let _rw = kadd(m.k_rmsmixqw, [x, st, q, wb[0], wb[1], wb[2], out], 4 * INK_W, nb * nq, 4 * INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs)])
     return
   }
+  if m.k_mixg.len() > 0 && n >= 2 && n <= 8 && nq >= 1 && nq <= 3 {
+    let kg = m.k_mixg[(n - 2) * 3 + nq - 1]
+    if kg > 0 {
+      // (the generated kernels are not in a source file the kernel call check reads: the primitive, buffers by inkmix.xo's text)
+      let gb = [x, st, q, wb[0], wb[1], wb[2], out, if oh == 0 { m.none } else { oh }]
+      let gp = [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs), u(if oh == 0 { 0 } else { 1 })]
+      let _rg = mg.xg_add(kg, view_of(gb), INKMIX_TG, nb, INKMIX_TG, view_of(gp))
+      return
+    }
+  }
   let _r = kadd(m.k_rmsmixq, [x, st, q, wb[0], wb[1], wb[2], out, if oh == 0 { m.none } else { oh }], INK_W, nb * nq, INK_W, [u(m.hidden), u(n), u(soff), u(qoff), u(ooff), fbits(m.eps), u(flags), u(if raw { 1 } else { 0 }), u(nq), u(ss), u(os), u(xoff), u(xs), u(if oh == 0 { 0 } else { 1 })])
+}
+
+// The exact (n, nq) pairs the model's layer schedule uses for rmsmix (ikrmsmixg) and mixq (ikmixg).
+// Compiling only the pairs used by this model avoids building unused variants (task #1051, xw #512).
+fn (m: Ink) mix_pairs() -> (List[(Int, Int)], List[(Int, Int)]) {
+  var rm_has: List[Bool] = []
+  for _i in 0..21 {
+    rm_has.push(false)
+  }
+  var mq_has: List[Bool] = []
+  for _i in 0..28 {
+    mq_has.push(false)
+  }
+  var nbl = 0
+  var pnb = 0
+  for vs in m.visits {
+    let ly = m.layers[vs.il]
+    let il = vs.il
+    if il == m.core_start {
+      if vs.pass == 0 {
+        pnb = nbl
+      } else {
+        nbl = pnb
+      }
+    }
+    let has_msg = vs.pass > 0
+    if has_msg {
+      mq_has[(2 - 2) * 4 + 4 - 1] = true
+    }
+    let f2 = il != 0 && m.fused2(nbl + 1)
+    let nq = if ly.sliding { 1 } else { 3 }
+    let n1 = nbl + 1
+    if il != 0 && n1 >= 2 && n1 <= 8 {
+      if f2 {
+        rm_has[(n1 - 2) * 3 + nq - 1] = true
+      } else if has_msg {
+        mq_has[(n1 - 2) * 4 + nq - 1] = true
+      } else {
+        mq_has[(n1 - 2) * 4 + 1 - 1] = true
+      }
+    }
+    if il % INK_BLOCK == 0 {
+      nbl = nbl + 1
+    }
+    let n2 = nbl + 1
+    if n2 >= 2 && n2 <= 8 {
+      if m.fused2(n2) {
+        rm_has[(n2 - 2) * 3 + 1 - 1] = true
+      } else {
+        mq_has[(n2 - 2) * 4 + 1 - 1] = true
+      }
+    }
+  }
+  let nf = nbl + 1
+  if nf >= 2 && nf <= 8 {
+    if m.fused2(nf) {
+      rm_has[(nf - 2) * 3 + 1 - 1] = true
+    } else {
+      mq_has[(nf - 2) * 4 + 1 - 1] = true
+    }
+  }
+  var rm: List[(Int, Int)] = []
+  var mq: List[(Int, Int)] = []
+  for n in 2..9 {
+    for nq in 1..4 {
+      if rm_has[(n - 2) * 3 + nq - 1] {
+        rm.push((n, nq))
+      }
+    }
+    for nq in 1..5 {
+      if mq_has[(n - 2) * 4 + nq - 1] {
+        mq.push((n, nq))
+      }
+    }
+  }
+  (rm, mq)
+}
+
+// The generated mix kernels (XO_INK_FUSE bit 2^21, task #1051, xw #512; inkmix.xo): builds ONLY the (n, nq) pairs
+// the model uses, from a standalone Metal source, once at model load. Idempotent on subsequent calls.
+fn (var m: Ink) mixgen() -> () ! Str {
+  if m.fuse & INK_FB_21 == 0 || m.hidden != INKMIX_H || m.k_mixg.len() > 0 {
+    return Ok(())
+  }
+  let (rm, mq) = m.mix_pairs()
+  if rm.len() == 0 && mq.len() == 0 {
+    return Ok(())
+  }
+  let gs = inkmix_src_for(rm, mq)
+  var ks: List[Int] = []
+  for _i in 0..21 {
+    ks.push(0)
+  }
+  var km: List[Int] = []
+  for _i in 0..28 {
+    km.push(0)
+  }
+  for (n, nq) in rm {
+    ks[(n - 2) * 3 + nq - 1] = mk_kernel(gs, inkmix_name(n, nq))?
+  }
+  for (n, nq) in mq {
+    km[(n - 2) * 4 + nq - 1] = mk_kernel(gs, inkmix_mname(n, nq))?
+  }
+  m.k_mixg = ks
+  m.k_mixgm = km
+  Ok(())
 }
 
 // XO_INK_FUSE bit 144115188075855872 (task #1051): oMLX's loop controller kernels, ported (kernels/ink.metal, ikldt
@@ -1342,6 +1474,15 @@ fn ink_loopbf(fuse: Int) -> Bool {
 
 fn (var m: Ink) looptabs() -> () ! Str {
   if !ink_loopbf(m.fuse) || m.rank % 64 != 0 || m.hidden % 128 != 0 || m.hidden > 4096 {
+    return Ok(())
+  }
+  var need = false
+  for ly in m.layers {
+    if ly.down != 0 && ly.dt == 0 {
+      need = true
+    }
+  }
+  if !need {
     return Ok(())
   }
   var nl: List[InkLayer] = []
@@ -2950,6 +3091,63 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   // (XO_INK_FABQ=64|128, a measurement: the one pass attention's query rows a threadgroup; task #1045)
   m.fa_shape(Int.parse(os.env.get("XO_INK_FABQ") ?? "") ?? 32)?
+  // (task #1051, xw #512: all kernel and precision setup runs at model load, before the loaded print and before any prompt timer)
+  m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
+  // (XO_INK_XLO, XO_INK_XHI, task #1050 diagnostic: the layers lo <= il < hi that take the nb <= 8 slot path)
+  m.inv = (os.env.get("XO_INK_INV") ?? "") == "1"
+  m.xlo = Int.parse(os.env.get("XO_INK_XLO") ?? "") ?? 0
+  m.xhi = Int.parse(os.env.get("XO_INK_XHI") ?? "") ?? 1000
+  // (XO_INK_MM: the batched read's dense products by matmul2d; 2, the default since 2026-11-27 (xw #501), with
+  // its reduced-precision flag, mlx-lm's and llama.cpp's method; 1 exact float32; 0 the row kernels; 3 exact
+  // with the weights unpacked a tile at a time inside the product; task #1020)
+  let mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF
+  // (XO_INK_XMM: a batch's experts by matmul2d; 2, the default since 2026-11-27 (xw #501), with its
+  // reduced-precision flag in the experts' four products; 1 exact float32; 0 the kernels by expert; task #1020)
+  let xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF
+  if mm != m.mm || xmm != m.xmm {
+    m.precision(mm, xmm)?
+  }
+  // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
+  // output; task #1020 stage 6)
+  m.amm = Int.parse(os.env.get("XO_INK_AMM") ?? "") ?? 1
+  // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
+  // 0 the kernels a head at every length; task #1012)
+  m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
+  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, INK_FUSE by default; INK_FUSE_EXACT with the exact opt-in; 0 one by one)
+  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_FUSE } else { INK_FUSE_EXACT })
+  m.looptabs()?
+  m.mixgen()?
+  // (XO_INK_XQD=1 or 2: diagnostic variants of ikxqfh, task #1050; the results are wrong)
+  let xqd = Int.parse(os.env.get("XO_INK_XQD") ?? "") ?? 0
+  if xqd > 0 && xqd < 4 {
+    let src = "#define IKH16 bfloat\n" + ink_src()
+    m.k_xqfh = if xqd == 1 { mk_kernel(src, "ikxqfhd1")? } else if xqd == 2 { mk_kernel(src, "ikxqfhd2")? } else { mk_kernel("#define IKH16 bfloat\n" + ink_src(), "ikxqfhp")? }
+  }
+  // (XO_INK_GP=4, 16 or 32: the lanes a value of the gate's values under bit 16384, 8 by default: a measurement)
+  let gp = Int.parse(os.env.get("XO_INK_GP") ?? "") ?? 8
+  if gp == 4 || gp == 8 || gp == 16 || gp == 32 {
+    m.gp = gp
+  }
+  // (XO_INK_XH, a measurement only: a batch's products with half operands, a sum of 1 the floating point
+  // experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the attention's scores)
+  // (INK_XH_DEF in the default precision, 0 with the exact opt-in; XO_INK_XH16=half: IEEE half operands
+  // where the default is bfloat)
+  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_XH_DEF } else { 0 })
+  if (os.env.get("XO_INK_XH16") ?? "") == "half" {
+    m.half16(false)?
+  }
+  // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too,
+  // 3 as bfloat16, mlx-lm's storage, with 1's code paths; the attention's scores then never
+  // take XO_INK_XH's half operands)
+  // (XO_INK_VRB, with XO_INK_FUSE bit 8589934592: the keys a range of a long part's values; task #1045)
+  m.vrb = Int.parse(os.env.get("XO_INK_VRB") ?? "") ?? 4096
+  if m.vrb < 1024 || m.vrb % 64 != 0 {
+    m.vrb = 4096
+  }
+  var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
+  if bmax < 1 || bmax > m.bcap() {
+    bmax = m.bcap()
+  }
   os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
   // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
   // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the
@@ -3000,12 +3198,12 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let min_p = Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0
   let stop = (os.env.get("XO_INK_STOP") ?? "") == "1"
   var lg = BytesBuilder.with_capacity(if lpath == "" { 16 } else { (max_tokens + 1) * m.vocab * 4 })
-  let t1 = os.clock.now()
   var skip = 0
   if snap != "" {
+    let tsnap = os.clock.now()
     skip = m.snap_load(os.fs, snap, ids, (os.env.get("XO_INK_SNAP_DIRECT") ?? "") == "1")?
     if skip > 0 {
-      os.stdio.println("snapshot: ${skip} tokens restored from ${snap} in ${os.clock.since(t1).millis()} ms")
+      os.stdio.println("snapshot: ${skip} tokens restored from ${snap} in ${os.clock.since(tsnap).millis()} ms")
     }
   }
   // (XO_INK_SNAP2=FILE with XO_INK_SNAP2_SKIP=H, task #1003: after the first snapshot is restored, a second
@@ -3019,85 +3217,20 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     shift = total - skip
     os.stdio.println("snapshot: ${shift} positions of ${snap2} appended after ${skip} in ${os.clock.since(ta).millis()} ms")
   }
-  // (XO_INK_BATCH=N: the prompt is read N positions a GPU batch, INK_BX by default (INK_B with XO_INK_MM=0 or
-  // XO_INK_XMM=0); 1 is a token a batch. A batch
-  // ends where a snapshot is to be written, and the prompt's last token is a batch of its own when the per-step
-  // dump is on, so the dump is that position's.)
-  m.group = Int.parse(os.env.get("XO_INK_GROUP") ?? "") ?? INK_GROUP
-  // (XO_INK_XLO, XO_INK_XHI, task #1050 diagnostic: the layers lo <= il < hi that take the nb <= 8 slot path)
-  m.inv = (os.env.get("XO_INK_INV") ?? "") == "1"
-  m.xlo = Int.parse(os.env.get("XO_INK_XLO") ?? "") ?? 0
-  m.xhi = Int.parse(os.env.get("XO_INK_XHI") ?? "") ?? 1000
-  // (XO_INK_MM: the batched read's dense products by matmul2d; 2, the default since 2026-11-27 (xw #501), with
-  // its reduced-precision flag, mlx-lm's and llama.cpp's method; 1 exact float32; 0 the row kernels; 3 exact
-  // with the weights unpacked a tile at a time inside the product; task #1020)
-  let mm = Int.parse(os.env.get("XO_INK_MM") ?? "") ?? INK_MM_DEF
-  // (XO_INK_XMM: a batch's experts by matmul2d; 2, the default since 2026-11-27 (xw #501), with its
-  // reduced-precision flag in the experts' four products; 1 exact float32; 0 the kernels by expert; task #1020)
-  let xmm = Int.parse(os.env.get("XO_INK_XMM") ?? "") ?? INK_XMM_DEF
-  if mm != m.mm || xmm != m.xmm {
-    m.precision(mm, xmm)?
-  }
-  // (XO_INK_AMM: a batch's attention by matmul2d, exact precision, 1 by default; 0 the kernels a key and an
-  // output; task #1020 stage 6)
-  m.amm = Int.parse(os.env.get("XO_INK_AMM") ?? "") ?? 1
-  // (XO_INK_GEN1: one position's attention through matmul2d, exact precision, from INK_G1K keys, 1 by default;
-  // 0 the kernels a head at every length; task #1012)
-  m.gen1 = Int.parse(os.env.get("XO_INK_GEN1") ?? "") ?? 1
-  // (XO_INK_FUSE: fewer dispatches for chains of the row kernels, bits, 193937258155573199 by default (INK_FUSE; INK_FUSE_EXACT, 2769518479, with the exact opt-in; 0 the kernels
-  // one by one): 1 a layer step's three
-  // message gates side by side (9 dispatches as 3), 2 the stream's norm into the mix that reads it (ikrmsmixq),
-  // 4 the queries' head grouping into ikqkv (ikqkvg); 7 the three, which keep every sum's order; 8 a
-  // convolution with its state's update (ikconvs), one position only, the same values; 512 (with 8) the keys'
-  // and values' convolutions side by side (ikconvs2), the same values; 1024 a batch's softmax with a thread a
-  // key for long rows (ikattsn), the same values (task #1033); 2048 the same for one position below 4,096 keys
-  // (ikattsn3); 4096 a batch's gate hidden numbers in tiles of 16 rows (ikmmn16), the same values; 8192 the
-  // router's scores with shorter runs a thread (ikrouterw), the same values, off until measured; 16384 the
-  // gate's values with a SIMD group a value (ikctlogw), the same values, off until measured; 65536 the norm and
-  // the mix over depth with four threads a lane (ikrmsmixqw), the same values, off until measured; 64 a batch's
-  // gate values
-  // by matmul2d (ikctlom), another order of their sums, a measurement switch like 16 and 32; 128 one position's
-  // long softmax with a thread a key (ikattsy1 to 3), the same values (task #1031); 256 (with 128) its row
-  // maximum and row sum once a head (ikattsyt, ikattsyr), the same values;
-  // task #1030)
-  // (16, or 32: the gate's two sums a value split over 4, or 8, threads and added pairwise, ikctlos. That is
-  // another order of the sum than ikctlo's: the output's last bits change, on purpose; a measurement switch
-  // until the owner decides otherwise, decision 0287)
-  m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_FUSE } else { INK_FUSE_EXACT })
+  // (XO_INK_READS=N, task #1051, xw #512: repeat the prompt read N times in one process from a kept empty state
+  // so a second read's setup time and warm TTFT are measured directly; 1 by default)
+  let nreads = Int.parse(os.env.get("XO_INK_READS") ?? "") ?? 1
+  let multi_read = nreads > 1 && skip == 0 && !spec_on
+  let h0_reads = if multi_read { m.snap_keep(0) } else { 0 }
+  // (per-read setup check before t1: kernel setup ran at model load, so this is an O(1) lookup)
+  let tset = os.clock.now()
   m.looptabs()?
-  // (XO_INK_XQD=1 or 2: diagnostic variants of ikxqfh, task #1050; the results are wrong)
-  let xqd = Int.parse(os.env.get("XO_INK_XQD") ?? "") ?? 0
-  if xqd > 0 && xqd < 4 {
-    let src = "#define IKH16 bfloat\n" + ink_src()
-    m.k_xqfh = if xqd == 1 { mk_kernel(src, "ikxqfhd1")? } else if xqd == 2 { mk_kernel(src, "ikxqfhd2")? } else { mk_kernel("#define IKH16 bfloat\n" + ink_src(), "ikxqfhp")? }
-  }
-  // (XO_INK_GP=4, 16 or 32: the lanes a value of the gate's values under bit 16384, 8 by default: a measurement)
-  let gp = Int.parse(os.env.get("XO_INK_GP") ?? "") ?? 8
-  if gp == 4 || gp == 8 || gp == 16 || gp == 32 {
-    m.gp = gp
-  }
-  // (XO_INK_XH, a measurement only: a batch's products with half operands, a sum of 1 the floating point
-  // experts, 2 the affine experts, 4 the dense projections, 8 the message gate, 16 the attention's scores)
-  // (INK_XH_DEF in the default precision, 0 with the exact opt-in; XO_INK_XH16=half: IEEE half operands
-  // where the default is bfloat)
-  m.xhalf = Int.parse(os.env.get("XO_INK_XH") ?? "") ?? (if m.mm == 2 && m.xmm == 2 { INK_XH_DEF } else { 0 })
-  if (os.env.get("XO_INK_XH16") ?? "") == "half" {
-    m.half16(false)?
-  }
-  // (XO_INK_KVH=1, a measurement only: the key and value caches as half, 2 with one position's tiles in half too,
-  // 3 as bfloat16, mlx-lm's storage, with 1's code paths; the attention's scores then never
-  // take XO_INK_XH's half operands)
-  // (XO_INK_VRB, with XO_INK_FUSE bit 8589934592: the keys a range of a long part's values; task #1045)
-  m.vrb = Int.parse(os.env.get("XO_INK_VRB") ?? "") ?? 4096
-  if m.vrb < 1024 || m.vrb % 64 != 0 {
-    m.vrb = 4096
-  }
-  var bmax = Int.parse(os.env.get("XO_INK_BATCH") ?? "") ?? m.bcap()
-  if bmax < 1 || bmax > m.bcap() {
-    bmax = m.bcap()
-  }
+  m.mixgen()?
+  let setup_us = os.clock.since(tset).micros()
+  let setup_ms = setup_us / 1000
   // (XO_INK_KPROF=2: the GPU's time by kernel over the prompt's read, as XO_INK_KPROF=1 is for the generation)
   let kprof_read = (os.env.get("XO_INK_KPROF") ?? "") == "2" && mg.xg_prof(1) >= 0
+  let t1 = os.clock.now()
   var next = 0
   var i = skip
   while i < ids.len() {
@@ -3124,7 +3257,33 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     }
     i = end
   }
+  let prompt_ms = os.clock.since(t1).millis()
+  let cold_ttft_ms = os.clock.since(t0).millis()
   m.dump = ""
+  if multi_read {
+    for rd in 2..(nreads + 1) {
+      if m.snap_back(h0_reads) != 0 {
+        return Err("XO_INK_READS: snap_back failed")
+      }
+      let tset_r = os.clock.now()
+      m.looptabs()?
+      m.mixgen()?
+      let su_r = os.clock.since(tset_r).micros()
+      let tr = os.clock.now()
+      var ir = 0
+      while ir < ids.len() {
+        let endr = if ir + bmax < ids.len() { ir + bmax } else { ids.len() }
+        next = m.step_many(ids[ir..endr], ir, endr == ids.len())
+        if next < 0 {
+          return Err("read ${rd} step ${ir}: ${mg.xg_last_error()}")
+        }
+        ir = endr
+      }
+      let pm_r = os.clock.since(tr).millis()
+      os.stdio.println("read ${rd}: setup left out of the prompt line: ${su_r / 1000} ms (${su_r} us); prompt: ${ids.len()} tokens in ${pm_r} ms; warm ttft: ${pm_r} ms; next ${next}")
+    }
+    m.snap_drop(h0_reads)
+  }
   if kprof_read {
     os.stdio.println("GPU time by kernel over the prompt's read:")
     os.stdio.println(mg.xg_prof_report())
@@ -3330,8 +3489,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     os.stdio.println("logdiff: ${ldt} rows, p99 ${sd[sd.len() * 99 / 100]}, max ${sd[sd.len() - 1]}; rows with another expert in any layer: ${rows_pk}; rows with max gap over 1: ${big} (of them with another expert: ${big_pk}); worst row gap without another expert ${worst_nopk}, with ${worst_pk}")
     m.pkb = 0
   }
-  let prompt_ms = os.clock.since(t1).millis()
+  os.stdio.println("setup left out of the prompt line: ${setup_ms} ms (${setup_us} us)")
   os.stdio.println("prompt: ${ids.len()} tokens in ${prompt_ms} ms; next ${next}")
+  if nreads > 1 || (os.env.get("XO_INK_TTFT") ?? "") == "1" {
+    os.stdio.println("cold start (process start to first token): ${cold_ttft_ms} ms")
+  }
   if m.kv8 > 0 && (os.env.get("XO_INK_KV8CHECK") ?? "") == "1" {
     os.stdio.println(m.kv8_check(ids.len()))
   }

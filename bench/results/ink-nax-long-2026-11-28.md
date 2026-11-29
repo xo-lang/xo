@@ -5,6 +5,8 @@ model inkling2-mini-oq4e. oMLX 0.8.4 (jundot/omlx 633d6cf629), model inkling2-mi
 GPU (the other agents' jobs paused for each window). 300 generated tokens each; Xo reports 299 timed. Prompts long-64k.ink.ids and
 long-128k.ink.ids (65,788 and 131,548 tokens). The Xo and oMLX runs alternate; rows are tokens per second.
 
+Run conditions: Xo rows include about 6 ms of per-read engine setup (fixed in task #1051's push, which moves kernel setup to model load and times setup apart); the Xo leads above are conservative.
+
 | Tokens | Run | Xo read | oMLX read | Xo gen | oMLX gen |
 |---|---|---|---|---|---|
 | 65,788 | 1 | 4,489 (14,656 ms) | 4,271 | 80.7 | 79.9 |

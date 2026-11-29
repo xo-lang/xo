@@ -1,0 +1,195 @@
+// ikrmsmixg: ikrmsmixq written the way oMLX's attn_res_fused is (task #1051, owner's lead 2026-11-28): one
+// kernel a (states, queries), generated as text with the state count and the query count baked in. A
+// threadgroup of 576 threads a position holds 4 contiguous values a thread (H = 2,304), reads each state once
+// into registers and uses it for every query's dot, keeps the mix in registers through the output norm and
+// writes the result once. The buffers and p as ikrmsmixq's. The sums run in another order than ikrmsmixq's
+// (4 contiguous values a lane, not a stride of 256), so the bits differ (approved default in xw #512 once
+// setup runs at model load).
+
+const INKMIX_H: Int = 2304
+const INKMIX_TG: Int = 576
+
+fn inkmix_name(n: Int, nq: Int) -> Str {
+  "ikrmsmixg${n}_${nq}"
+}
+
+// Standalone Metal header for the generated mix kernels (no ink_src() needed).
+fn inkmix_hdr() -> Str {
+  "#include <metal_stdlib>\nusing namespace metal;\n#ifndef IKH16\n#define IKH16 bfloat\n#endif\nstatic inline float ikbf(ushort h) { return as_type<float>(uint(h) << 16); }\n"
+}
+
+// The Metal text of one kernel; n states (2 to 8, the last the norm of x), nq queries (1 to 3).
+fn inkmix_kernel(n: Int, nq: Int) -> Str {
+  let ng = INKMIX_TG / 32
+  var b = StrBuilder.new()
+  b.write("kernel void ${inkmix_name(n, nq)}(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],\n")
+  b.write("    device const float *q [[buffer(2)]], device const ushort *w [[buffer(3)]], device const ushort *w1 [[buffer(4)]],\n")
+  b.write("    device const ushort *w2 [[buffer(5)]], device float *out [[buffer(6)]], device IKH16 *oh [[buffer(7)]],\n")
+  b.write("    constant uint *p [[buffer(30)]], uint2 tgp [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],\n")
+  b.write("    uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {\n")
+  b.write("  threadgroup float pn[${ng}];\n  threadgroup float part[${n * nq * ng}];\n  threadgroup float part2[${nq * ng}];\n")
+  b.write("  const uint H = ${INKMIX_H};\n  uint bi = tgp.y, d0 = tid * 4u;\n")
+  b.write("  const device float *xr = x + p[11] + bi * p[12];\n  device float *sp = st + p[2] + bi * p[9];\n")
+  b.write("  float4 xv = *(const device float4 *)(xr + d0);\n  float ss0 = simd_sum(dot(xv, xv));\n")
+  b.write("  if (li == 0) pn[sg] = ss0;\n  threadgroup_barrier(mem_flags::mem_threadgroup);\n  float tot0 = 0;\n")
+  b.write("  for (uint g = 0; g < ${ng}u; g++) tot0 += pn[g];\n")
+  b.write("  float r0 = rsqrt(tot0 / float(H) + as_type<float>(p[5]));\n")
+  for i in 0..(n - 1) {
+    b.write("  float4 s${i} = *(const device float4 *)(sp + ${i}u * H + d0);\n")
+  }
+  b.write("  float4 s${n - 1} = xv * r0;\n  *(device float4 *)(sp + ${n - 1}u * H + d0) = s${n - 1};\n")
+  for y in 0..nq {
+    b.write("  float4 q${y} = *(const device float4 *)(q + p[3] + ${y}u * H + d0);\n")
+  }
+  for y in 0..nq {
+    for i in 0..n {
+      b.write("  { float a = simd_sum(dot(s${i}, q${y})); if (li == 0) part[${(i * nq + y) * ng} + sg] = a; }\n")
+    }
+  }
+  b.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+  b.write("  device float *o = out + p[4] + bi * p[10];\n  const float isq = rsqrt(float(H));\n")
+  for y in 0..nq {
+    for i in 0..n {
+      b.write("  float c${y}_${i} = 0;\n")
+    }
+    b.write("  for (uint g = 0; g < ${ng}u; g++) {")
+    for i in 0..n {
+      b.write(" c${y}_${i} += part[${(i * nq + y) * ng} + g];")
+    }
+    b.write(" }\n")
+    for i in 0..n {
+      b.write("  c${y}_${i} *= isq;\n")
+    }
+    b.write("  float top${y} = c${y}_0;\n")
+    for i in 1..n {
+      b.write("  top${y} = max(top${y}, c${y}_${i});\n")
+    }
+    b.write("  float sum${y} = 0;\n")
+    for i in 0..n {
+      b.write("  c${y}_${i} = exp(c${y}_${i} - top${y}); sum${y} += c${y}_${i};\n")
+    }
+    b.write("  float4 mv${y} = c${y}_0 * s0;\n")
+    for i in 1..n {
+      b.write("  mv${y} += c${y}_${i} * s${i};\n")
+    }
+    b.write("  mv${y} /= sum${y};\n")
+    b.write("  if (p[7] != 0) { *(device float4 *)(o + ${y}u * H + d0) = mv${y}; }\n")
+  }
+  b.write("  if (p[7] != 0) return;\n")
+  for y in 0..nq {
+    b.write("  { float s = simd_sum(dot(mv${y}, mv${y})); if (li == 0) part2[${y * ng} + sg] = s; }\n")
+  }
+  b.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+  for y in 0..nq {
+    let wn = if y == 0 { "w" } else { "w${y}" }
+    b.write("  {\n    float tot = 0;\n    for (uint g = 0; g < ${ng}u; g++) tot += part2[${y * ng} + g];\n")
+    b.write("    float r = rsqrt(tot / float(H) + as_type<float>(p[5]));\n")
+    b.write("    bool wt = ((p[6] >> ${y}u) & 1u) != 0u;\n    float4 v = mv${y} * r;\n")
+    b.write("    if (wt) { v *= float4(ikbf(${wn}[d0]), ikbf(${wn}[d0 + 1u]), ikbf(${wn}[d0 + 2u]), ikbf(${wn}[d0 + 3u])); }\n")
+    b.write("    *(device float4 *)(o + ${y}u * H + d0) = v;\n")
+    if y == 0 {
+      b.write("    if (p[13] != 0u) { oh[bi * H + d0] = IKH16(v.x); oh[bi * H + d0 + 1u] = IKH16(v.y); oh[bi * H + d0 + 2u] = IKH16(v.z); oh[bi * H + d0 + 3u] = IKH16(v.w); }\n")
+    }
+    b.write("  }\n")
+  }
+  b.write("}\n")
+  b.freeze()
+}
+
+fn inkmix_mname(n: Int, nq: Int) -> Str {
+  "ikmixg${n}_${nq}"
+}
+
+// ikmixq's counterpart (the mix of n stored states, no norm of an input; buffers st, q, w, out as ikmixq's, p
+// as ikmixq's, one weight w for every query); n states 2 to 8, nq queries 1 to 4.
+fn inkmix_mkernel(n: Int, nq: Int) -> Str {
+  let ng = INKMIX_TG / 32
+  var b = StrBuilder.new()
+  b.write("kernel void ${inkmix_mname(n, nq)}(device const float *st [[buffer(0)]], device const float *q [[buffer(1)]],\n")
+  b.write("    device const ushort *w [[buffer(2)]], device float *out [[buffer(3)]], constant uint *p [[buffer(30)]],\n")
+  b.write("    uint2 tgp [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],\n")
+  b.write("    uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {\n")
+  b.write("  threadgroup float part[${n * nq * ng}];\n  threadgroup float part2[${nq * ng}];\n")
+  b.write("  const uint H = ${INKMIX_H};\n  uint bi = tgp.y, d0 = tid * 4u;\n")
+  b.write("  const device float *sp = st + p[2] + bi * p[9];\n  device float *o = out + p[4] + bi * p[10];\n")
+  for i in 0..n {
+    b.write("  float4 s${i} = *(const device float4 *)(sp + ${i}u * H + d0);\n")
+  }
+  for y in 0..nq {
+    b.write("  float4 q${y} = *(const device float4 *)(q + p[3] + ${y}u * H + d0);\n")
+  }
+  for y in 0..nq {
+    for i in 0..n {
+      b.write("  { float a = simd_sum(dot(s${i}, q${y})); if (li == 0) part[${(i * nq + y) * ng} + sg] = a; }\n")
+    }
+  }
+  b.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n  const float isq = rsqrt(float(H));\n")
+  for y in 0..nq {
+    for i in 0..n {
+      b.write("  float c${y}_${i} = 0;\n")
+    }
+    b.write("  for (uint g = 0; g < ${ng}u; g++) {")
+    for i in 0..n {
+      b.write(" c${y}_${i} += part[${(i * nq + y) * ng} + g];")
+    }
+    b.write(" }\n")
+    for i in 0..n {
+      b.write("  c${y}_${i} *= isq;\n")
+    }
+    b.write("  float top${y} = c${y}_0;\n")
+    for i in 1..n {
+      b.write("  top${y} = max(top${y}, c${y}_${i});\n")
+    }
+    b.write("  float sum${y} = 0;\n")
+    for i in 0..n {
+      b.write("  c${y}_${i} = exp(c${y}_${i} - top${y}); sum${y} += c${y}_${i};\n")
+    }
+    b.write("  float4 mv${y} = c${y}_0 * s0;\n")
+    for i in 1..n {
+      b.write("  mv${y} += c${y}_${i} * s${i};\n")
+    }
+    b.write("  mv${y} /= sum${y};\n")
+    b.write("  if (p[7] != 0) { *(device float4 *)(o + ${y}u * H + d0) = mv${y}; }\n")
+  }
+  b.write("  if (p[7] != 0) return;\n")
+  for y in 0..nq {
+    b.write("  { float s = simd_sum(dot(mv${y}, mv${y})); if (li == 0) part2[${y * ng} + sg] = s; }\n")
+  }
+  b.write("  threadgroup_barrier(mem_flags::mem_threadgroup);\n")
+  for y in 0..nq {
+    b.write("  {\n    float tot = 0;\n    for (uint g = 0; g < ${ng}u; g++) tot += part2[${y * ng} + g];\n")
+    b.write("    float r = rsqrt(tot / float(H) + as_type<float>(p[5]));\n    float4 v = mv${y} * r;\n")
+    b.write("    if (p[6] != 0) { v *= float4(ikbf(w[d0]), ikbf(w[d0 + 1u]), ikbf(w[d0 + 2u]), ikbf(w[d0 + 3u])); }\n")
+    b.write("    *(device float4 *)(o + ${y}u * H + d0) = v;\n  }\n")
+  }
+  b.write("}\n")
+  b.freeze()
+}
+
+// Standalone Metal source for ONLY the (n, nq) pairs a model uses (task #1051, xw #512).
+fn inkmix_src_for(rm: List[(Int, Int)], mq: List[(Int, Int)]) -> Str {
+  var b = StrBuilder.new()
+  b.write(inkmix_hdr())
+  for (n, nq) in rm {
+    b.write(inkmix_kernel(n, nq))
+  }
+  for (n, nq) in mq {
+    b.write(inkmix_mkernel(n, nq))
+  }
+  b.freeze()
+}
+
+// Every kernel for 2 to 8 states and 1 to 3/4 queries, in one standalone source (used by mixbench and tests).
+fn inkmix_src() -> Str {
+  var b = StrBuilder.new()
+  b.write(inkmix_hdr())
+  for n in 2..9 {
+    for nq in 1..4 {
+      b.write(inkmix_kernel(n, nq))
+    }
+    for nq in 1..5 {
+      b.write(inkmix_mkernel(n, nq))
+    }
+  }
+  b.freeze()
+}

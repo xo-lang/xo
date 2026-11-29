@@ -2143,8 +2143,8 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 8552618236800958528
-  expect(INK_FUSE) == 8552618239570477007
+  expect(INK_FUSE - INK_FUSE_EXACT) == 8552618236803055680
+  expect(INK_FUSE) == 8552618239572574159
   expect((INK_FUSE / 2251799813685248) % 2) == 0
   expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0
@@ -3044,7 +3044,7 @@ test "ikxqfn gives the experts' sums of ikxqfh: an expert holding 65 rows and on
 
 // (task #1051) XO_INK_FUSE's bits have one name each in ink.xo (INK_FB_k): no two share a bit, and the source tests a bit by its name.
 test "XO_INK_FUSE's bit names are distinct powers of two and the source writes no number after fuse &" {
-  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_15, INK_FB_16, INK_FB_17, INK_FB_18, INK_FB_19, INK_FB_20, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60, INK_FB_61, INK_FB_62]
+  let bits = [INK_FB_0, INK_FB_1, INK_FB_2, INK_FB_3, INK_FB_4, INK_FB_5, INK_FB_6, INK_FB_7, INK_FB_8, INK_FB_9, INK_FB_10, INK_FB_11, INK_FB_12, INK_FB_13, INK_FB_14, INK_FB_15, INK_FB_16, INK_FB_17, INK_FB_18, INK_FB_19, INK_FB_20, INK_FB_21, INK_FB_24, INK_FB_26, INK_FB_29, INK_FB_31, INK_FB_33, INK_FB_35, INK_FB_37, INK_FB_38, INK_FB_39, INK_FB_40, INK_FB_41, INK_FB_42, INK_FB_43, INK_FB_44, INK_FB_45, INK_FB_47, INK_FB_48, INK_FB_49, INK_FB_50, INK_FB_51, INK_FB_52, INK_FB_53, INK_FB_54, INK_FB_55, INK_FB_56, INK_FB_57, INK_FB_58, INK_FB_59, INK_FB_60, INK_FB_61, INK_FB_62]
   for (i, a) in bits.indexed() {
     expect(a > 0 && a & (a - 1) == 0) == true
     for (j, b) in bits.indexed() {
@@ -3148,4 +3148,129 @@ test "ikxqfa gives the bits of ikxqfn and ikxactn: 2,048 positions, experts hold
     }
   }
   expect([bad, nbad]) == [-1, 0]
+}
+
+// (task #1051, xw #512): ink_ids starts the prompt timer t1 AFTER kernel setup (looptabs, precision,
+// half16, mixgen) has run at model load, so the prompt line excludes setup time.
+test "ink_ids runs kernel setup before starting the prompt timer" {
+  let parts = INK_XO.split("fn ink_ids(")
+  expect(parts.len() >= 2) == true
+  let body = parts[1]
+  let t1_at = body.find("let t1 = os.clock.now()") ?? -1
+  let load_at = body.find("os.stdio.println(\"loaded ") ?? -1
+  let loop_at = body.find("while i < ids.len()") ?? -1
+  expect(load_at > 0) == true
+  expect(t1_at > load_at) == true
+  expect(loop_at > t1_at) == true
+  let timed = body[t1_at..loop_at]
+  expect(timed.contains("m.precision(")) == false
+  expect(timed.contains("m.looptabs()")) == false
+  expect(timed.contains("m.mixgen()")) == false
+  expect(timed.contains("m.half16(")) == false
+  expect(timed.contains("mk_kernel(")) == false
+}
+
+// The generated mix kernels (inkmix.xo, task #1051, xw #512; another order of sums, so within rounding, not equal)
+// against the engine's ikrmsmixq and ikmixq on the same states, queries and weights.
+test "ikrmsmixg and ikmixg: the generated mix kernels give ikrmsmixq's and ikmixq's values within rounding" {
+  let h = 2304
+  let rows = 3
+  let src_ink = "#define IKH16 bfloat\n" + ink_src()
+  let pairs = [(2, 1), (4, 1), (5, 1), (3, 3), (5, 3)]
+  let src_mix = inkmix_src_for(pairs, pairs)
+  var xs: List[Float] = []
+  for i in 0..rows * h {
+    xs.push(Float((i * 7) % 23 - 11) / 8.0)
+  }
+  var sts: List[Float] = []
+  for i in 0..rows * 8 * h {
+    sts.push(Float((i * 5) % 19 - 9) / 6.0)
+  }
+  var qs: List[Float] = []
+  var ws: List[Float] = []
+  for i in 0..3 * h {
+    qs.push(Float((i * 3) % 17 - 8) / 16.0)
+    ws.push(1.0 + Float(i % 5) / 8.0)
+  }
+  let eps = fbits(0.000001)
+  for (n, nq) in pairs {
+    let xb = mg.xg_alloc(rows * h * 4)
+    mg.xg_write_at(xb, 0, q35t_f32s(xs))
+    let st_a = mg.xg_alloc(rows * 8 * h * 4)
+    let st_b = mg.xg_alloc(rows * 8 * h * 4)
+    mg.xg_write_at(st_a, 0, q35t_f32s(sts))
+    mg.xg_write_at(st_b, 0, q35t_f32s(sts))
+    let qb = mg.xg_alloc(3 * h * 4)
+    mg.xg_write_at(qb, 0, q35t_f32s(qs))
+    let wb = mg.xg_alloc(3 * h * 2)
+    mg.xg_write_at(wb, 0, q35t_bf16s(ws))
+    let o_a = mg.xg_alloc(rows * 3 * h * 4)
+    let o_b = mg.xg_alloc(rows * 3 * h * 4)
+    let oh = mg.xg_alloc(rows * h * 2)
+    let ps = [u(h), u(n), u(0), u(0), u(0), eps, u(1), u(0), u(nq), u(8 * h), u(nq * h), u(0), u(h), u(0)]
+    let ref = match mk_kernel(src_ink, "ikrmsmixq") {
+      Ok(k) => k
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+    let gen = match mk_kernel(src_mix, inkmix_name(n, nq)) {
+      Ok(k) => k
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+    mg.xg_begin()
+    let _a = kadd(ref, [xb, st_a, qb, wb, wb, wb, o_a, oh], 256, rows * nq, 256, ps)
+    let _b = kadd(gen, [xb, st_b, qb, wb, wb, wb, o_b, oh], INKMIX_TG, rows, INKMIX_TG, ps)
+    expect(mg.xg_commit() >= 0) == true
+    let want = inkt_floats(o_a, rows * nq * h)
+    let got = inkt_floats(o_b, rows * nq * h)
+    expect(inkt_off(got, want) < 0.001) == true
+    let mref = match mk_kernel(src_ink, "ikmixq") {
+      Ok(k) => k
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+    let mgen = match mk_kernel(src_mix, inkmix_mname(n, nq)) {
+      Ok(k) => k
+      Err(e) => {
+        expect(e) == ""
+        return
+      }
+    }
+    let mps = [u(h), u(n), u(0), u(0), u(0), eps, u(1), u(0), u(nq), u(8 * h), u(nq * h)]
+    mg.xg_begin()
+    let _c = kadd(mref, [st_a, qb, wb, o_a], 256, rows * nq, 256, mps)
+    let _d = kadd(mgen, [st_a, qb, wb, o_b], INKMIX_TG, rows, INKMIX_TG, mps)
+    expect(mg.xg_commit() >= 0) == true
+    expect(inkt_off(inkt_floats(o_b, rows * nq * h), inkt_floats(o_a, rows * nq * h)) < 0.001) == true
+  }
+}
+
+// mk_kernel asked twice for one source and name returns the one pipeline and is a sub-millisecond lookup.
+test "mk_kernel: the same source and name twice is one kernel" {
+  let src = inkmix_src_for([(2, 1), (4, 1)], [(2, 4)])
+  let a = match mk_kernel(src, inkmix_name(2, 1)) {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let t0 = mg.xg_now_us()
+  let b = match mk_kernel(src, inkmix_name(2, 1)) {
+    Ok(k) => k
+    Err(e) => {
+      expect(e) == ""
+      return
+    }
+  }
+  let us = mg.xg_now_us() - t0
+  expect(a) == b
+  expect(us < 1000) == true
 }
