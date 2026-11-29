@@ -526,6 +526,9 @@ struct Ink {
   k_convst: Int
   k_convm: Int
   k_convm2: Int
+  k_kvcopy: Int
+  k_kvcopyq: Int
+  tree_split: Int
   k_attsc: Int
   k_attsm: Int
   k_attv: Int
@@ -670,6 +673,7 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_atp2 = mk_kernel(bs, "ikatp2")?
   m.k_atpr1 = mk_kernel(bs, "ikatpr1")?
   m.k_atpr2 = mk_kernel(bs, "ikatpr2")?
+  m.k_kvcopy = mk_kernel(bs, "ikkvcopy")?
   m.k_attvgn = mk_kernel(bs, "ikattvgn")?
   m.k_qkvg = mk_kernel(bs, "ikqkvgk")?
   m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
@@ -1111,7 +1115,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_nxp: mk_kernel("#define IKNW2 1\n" + src, "iknaxprep")?, k_nx: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknax")?, k_nxf: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST true\n#define IKNLAST false\n" + src, "iknax")?, k_nxm: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST false\n" + src, "iknax")?, k_nxl: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST true\n" + src, "iknax")?, k_nxe: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknaxedge")?, nxq: ink_alloc(bx * (qw))?, nxs: ink_alloc(bx * (heads))?, nxp: ink_alloc(256)?, nxst: ink_alloc(heads * bx * 520)?, nx: false, nxf: false,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_lin8v: mk_kernel(src, "iklin8v")?, k_lin8mv: mk_kernel(src, "iklin8mv")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
-    k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?, k_convm: mk_kernel(src, "ikconvm")?, k_convm2: mk_kernel(src, "ikconvm2")?,
+    k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?, k_convm: mk_kernel(src, "ikconvm")?, k_convm2: mk_kernel(src, "ikconvm2")?, k_kvcopy: mk_kernel(src, "ikkvcopy")?, k_kvcopyq: mk_kernel(src, "ikkvcopyq")?, tree_split: 0,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13m: mk_kernel(src, "ikx13m")?, k_x2m: mk_kernel(src, "ikx2m")?, k_pord: mk_kernel(src, "ikpord")?, ord: ink_alloc(256)?, k_x13a: mk_kernel(src, "ikx13a")?,
@@ -1934,12 +1938,12 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       } else if fm2 {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
         let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
-        run_plain(m.k_convm2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
       } else if fm {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
         let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
-        run_plain(m.k_convm, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv, hk], kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh)])
-        run_plain(m.k_convm, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv, hv], kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv, hk], kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
+        run_plain(m.k_convm, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv, hv], kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
       } else {
         if f8 {
           run_plain(m.k_convs, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
@@ -1967,12 +1971,12 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       } else if fm2 {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
         let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
-        run_plain(m.k_convm2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
       } else if fm {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
         let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
-        run_plain(m.k_convm, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv, hk], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh)])
-        run_plain(m.k_convm, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv, hv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv, hk], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
+        run_plain(m.k_convm, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv, hv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh), u(m.tree_split)])
       } else {
         if f8 {
           run_plain(m.k_convs, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
@@ -2007,7 +2011,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     if qg1 {
       run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
     } else {
-      run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qhb, m.skb], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(if m.fuse & INK_FB_18 != 0 { 1 } else { 0 }), u(roff + nr + qw)])
+      run(m.k_qkv, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qhb, m.skb], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(if m.fuse & INK_FB_18 != 0 { 1 } else { 0 }), u(roff + nr + qw), u(m.tree_split)])
     }
     if m.kv8 > 0 {
       run(m.k_kvq, [vs.kc, vs.vc, vs.kq, vs.vq], nb * m.kv_heads * 2, [u(kvw), u(ring), u(pos), u(m.kv_heads), u(ringw)])
@@ -2129,9 +2133,9 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
         // each row's own keys, a grid row by kv head; the rows' bits are the one position's)
         let nbk = nbk_atp
         if kv8_layer {
-          let _p1 = kadd(m.k_atpr1q, [m.qc, vs.kq, vs.vq, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+          let _p1 = kadd(m.k_atpr1q, [m.qc, vs.kq, vs.vq, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel), u(m.tree_split)])
         } else {
-          let _p1 = kadd(m.k_atpr1, [m.qc, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+          let _p1 = kadd(m.k_atpr1, [m.qc, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel), u(m.tree_split)])
         }
         let _p2 = kadd(m.k_atpr2, [m.att, m.proj, m.ho], 1024 * m.heads, nb, 1024, [u(nbk), u(m.heads), u(roff + nr), u(pw)])
         sb0 = nb
@@ -2273,7 +2277,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       run_plain(m.k_convs, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     } else if fm {
       let ha = if m.tapb != 0 { m.hist[vn * 4 + 2] } else { m.none }
-      run_plain(m.k_convm, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid, ha], h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh)])
+      run_plain(m.k_convm, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid, ha], h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh), u(m.tree_split)])
     } else {
       run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
       if m.tapb != 0 && nb > 1 && nb <= 8 {
@@ -2489,7 +2493,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       run_plain(m.k_convs, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     } else if fm {
       let hf = if m.tapb != 0 { m.hist[vn * 4 + 3] } else { m.none }
-      run_plain(m.k_convm, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur, hf], h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh)])
+      run_plain(m.k_convm, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur, hf], h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh), u(m.tree_split)])
     } else {
       run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
       if m.tapb != 0 && nb > 1 && nb <= 8 {
@@ -3643,7 +3647,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
       }
       let is_copy = !copied.is_empty()
       let d = if is_copy { copied.len() } else if ctrl.cur > lim { lim } else { ctrl.cur }
-      let samp = SpecSample{temp: temp, top_p: top_p, min_p: min_p, seed: seed, step: out.len()}
+      let tree_on = (os.env.get("XO_INK_SPEC_TREE") ?? "") == "1"
+      let samp = SpecSample{temp: temp, top_p: top_p, min_p: min_p, seed: seed, step: out.len(), tree: tree_on}
       let rt0 = os.clock.now()
       let (toks, acc, us) = m.spec_round_step_s(spec[0], pos, next, d, copied, verify_only, samp, pend)
       let r_ms = Float(os.clock.since(rt0).micros()) / 1000.0
@@ -3662,7 +3667,8 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
         copy_accepted = copy_accepted + acc
         copier.observe(acc)
       } else {
-        ctrl.observe(d, acc, r_ms, false)
+        let p_lim = if temp > 0.0 && tree_on && !verify_only { spec_tree_split(d).0 } else { d }
+        ctrl.observe_with(d, p_lim, acc, r_ms, false)
       }
       pos = pos + toks.len()
       for t in toks {

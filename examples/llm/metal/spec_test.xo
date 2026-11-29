@@ -666,7 +666,7 @@ test "iklin8v, iklin8mv, ikconvm, and ikconvm2 are bit-exact against reference k
   run_plain(k_cv, [cxbuf, st_ref, cwbuf, noneb, crbuf, co_ref], nb * cdim, [u(cdim), u(0), u(1), u(0), u(0), u(cdim), u(0), u(kdw), u(0), u(cdim), u(cdim)])
   run_plain(k_cvh, [cxbuf, st_ref, h_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
   run_plain(k_cvst, [cxbuf, st_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
-  run_plain(k_cvm, [cxbuf, st_new, cwbuf, noneb, crbuf, co_new, h_new], cdim, [u(cdim), u(0), u(1), u(0), u(0), u(cdim), u(0), u(kdw), u(0), u(cdim), u(cdim), u(nb), u(1)])
+  run_plain(k_cvm, [cxbuf, st_new, cwbuf, noneb, crbuf, co_new, h_new], cdim, [u(cdim), u(0), u(1), u(0), u(0), u(cdim), u(0), u(kdw), u(0), u(cdim), u(cdim), u(nb), u(1), u(0)])
   expect(mg.xg_commit() >= 0) == true
   let cr1 = mg.xg_read_at(co_ref, 0, nb * cdim * 4).view[UInt32]()
   let cn1 = mg.xg_read_at(co_new, 0, nb * cdim * 4).view[UInt32]()
@@ -695,7 +695,7 @@ test "iklin8v, iklin8mv, ikconvm, and ikconvm2 are bit-exact against reference k
   run_plain(k_cvst, [cxbuf, st_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
   run_plain(k_cvh, [cxbuf, st_ref2, h_ref2], cdim, [u(cdim), u(0), u(kdw), u(nb)])
   run_plain(k_cvst, [cxbuf, st_ref2], cdim, [u(cdim), u(0), u(kdw), u(nb)])
-  run_plain(k_cvm2, [cxbuf, cxbuf, st_new, st_new2, cwbuf, cwbuf, co_new, co_new2, h_new, h_new2], 2 * cdim, [u(cdim), u(1), u(0), u(0), u(cdim), u(8), u(0), u(kdw), u(cdim), u(nb), u(1)])
+  run_plain(k_cvm2, [cxbuf, cxbuf, st_new, st_new2, cwbuf, cwbuf, co_new, co_new2, h_new, h_new2], 2 * cdim, [u(cdim), u(1), u(0), u(0), u(cdim), u(8), u(0), u(kdw), u(cdim), u(nb), u(1), u(0)])
   expect(mg.xg_commit() >= 0) == true
   let cr2 = mg.xg_read_at(co_ref, 0, nb * cdim * 4).view[UInt32]()
   let cn2 = mg.xg_read_at(co_new, 0, nb * cdim * 4).view[UInt32]()
@@ -825,4 +825,111 @@ test "ikthr1..3 parallel histogram cutoff matches ikthr" {
     let cn = Float(mg.xg_read_at(thr_new, 0, 4).view[Float32]()[0])
     expect((co - cn).abs() < 0.05) == true
   }
+}
+
+test "spec tree 2-branch SpecInfer GPU verification preserves exact target distribution" {
+  let src = spec_src()
+  let k_p1 = mk_kernel(src, "spprob1") ?? _e => return
+  let k_p2 = mk_kernel(src, "spprob2") ?? _e => return
+  let k_p3 = mk_kernel(src, "spprob3") ?? _e => return
+  let k_p3r = mk_kernel(src, "spprob3r") ?? _e => return
+  let k_p3t = mk_kernel(src, "spprob3t") ?? _e => return
+  let k_ex = mk_kernel(src, "spprob_excl") ?? _e => return
+  let k_ar = mk_kernel(src, "spargmaxr") ?? _e => return
+  // 8-token vocab with mismatched draft q_0 vs target p_0 so both Branch A, Branch B, and residual fix fire frequently
+  let vocab = 8
+  let d1 = 2
+  let d2 = 2
+  let nb = 1 + d1 + d2
+  let chunks = 4
+  let zt_off = SP_BLOCK * chunks
+  let lga = mg.xg_alloc(nb * vocab * 4)
+  let base = mg.xg_alloc(SP_BLOCK * vocab * 4)
+  let zb = mg.xg_alloc(vocab * 4)
+  let pmeta = mg.xg_alloc((2 * SP_BLOCK + 1) * chunks * 4)
+  let phist = mg.xg_alloc(SP_BLOCK * chunks * 512 * 4)
+  let pcut = mg.xg_alloc(2 * SP_BLOCK * 4)
+  let dt = mg.xg_alloc(SP_BLOCK * 4)
+  let part = mg.xg_alloc(2 * (SP_BLOCK + 1) * chunks * 4)
+  let pk = mg.xg_alloc((SP_BLOCK + 1) * 4)
+  let acc = mg.xg_alloc((SP_BLOCK + 1) * 4)
+  // Target logits for row 0: sharp + multi-modal distribution
+  let pt_vals = [2.2, 1.9, 1.5, 1.0, 0.4, -0.2, -0.8, -1.5]
+  // Draft logits for row 0: deliberately mismatched (peaks at 1, 3, 0, 2...)
+  let qd_vals = [1.2, 2.5, 0.8, 1.8, 0.2, 0.5, -0.5, -1.0]
+  // Compute exact target probabilities p_0 (T = 1.0, top_p = 1.0, softcap = 30.0)
+  var p_exact: List[Float] = []
+  var mx_t = -1.0e30
+  for v in pt_vals {
+    let sc = 30.0 * (v / 30.0).tanh()
+    p_exact.push(sc)
+    if sc > mx_t { mx_t = sc }
+  }
+  var z_exact = 0.0
+  for i in 0..vocab {
+    p_exact[i] = (p_exact[i] - mx_t).exp()
+    z_exact = z_exact + p_exact[i]
+  }
+  for i in 0..vocab {
+    p_exact[i] = p_exact[i] / z_exact
+  }
+  var tb = BytesBuilder.with_capacity(nb * vocab * 4)
+  for _r in 0..nb {
+    for v in pt_vals { tb.write_le(Int(fbits(v)), 4) }
+  }
+  let tb_bytes = tb.freeze()
+  var qb = BytesBuilder.with_capacity(vocab * 4)
+  for v in qd_vals { qb.write_le(Int(fbits(v)), 4) }
+  let qb_bytes = qb.freeze()
+  var zero_b = BytesBuilder.with_capacity(vocab * 4)
+  for _i in 0..vocab { zero_b.write_le(0, 4) }
+  mg.xg_write_at(zb, 0, zero_b.freeze())
+  var counts: List[Int] = [0, 0, 0, 0, 0, 0, 0, 0]
+  var b_wins = 0
+  let trials = 4000
+  let tp_bits = fbits(1.0)
+  let mp_bits = fbits(0.0)
+  let it_bits = fbits(1.0)
+  for tr in 0..trials {
+    mg.xg_write_at(lga, 0, tb_bytes)
+    mg.xg_write_at(base, 0, qb_bytes)
+    mg.xg_begin()
+    // Draft row 0 -> q_0 in base[0..V] + a1 in dt[1]
+    let _d1 = kadd(k_p1, [base, zb, pmeta], 256, chunks, 256, [u(vocab), u(0), u(chunks), u(0)])
+    let _d2 = kadd(k_p2, [base, pmeta, phist], 256, chunks, 256, [u(vocab), u(0), u(chunks), u(zt_off), tp_bits, mp_bits, it_bits])
+    let _d3 = kadd(k_p3, [base, pmeta, pcut, part], 256, chunks, 256, [u(vocab), u(0), u(chunks), u(zt_off), tp_bits, mp_bits, it_bits, u(1), u(12345), u(tr * 8)])
+    let _dr = kadd(k_ar, [part, dt], 32, 1, 32, [u(chunks), u(1)])
+    // Branch B root -> q'_0 in base[d1 * V] + b1 in dt[d1 + 1]
+    let _ex = kadd(k_ex, [base, dt, part], 256, chunks, 256, [u(vocab), u(d1 * vocab), u(chunks), u(12345), u((tr * 8) ^ 805306368)])
+    let _er = kadd(k_ar, [part, dt], 32, 1, 32, [u(chunks), u(d1 + 1)])
+    // Verify all nb rows + tree root check
+    let g = nb * chunks
+    let _v1 = kadd(k_p1, [lga, zb, pmeta], 256, g, 256, [u(vocab), u(0), u(chunks), u(0)])
+    let _v2 = kadd(k_p2, [lga, pmeta, phist], 256, g, 256, [u(vocab), u(0), u(chunks), u(zt_off), tp_bits, mp_bits, it_bits])
+    let _v3 = kadd(k_p3r, [lga, base, pmeta, pcut, dt, part, acc], 256, g, 256, [u(vocab), u(nb - 1), u(chunks), u(zt_off), tp_bits, mp_bits, it_bits, u(12345), u(tr * 8 + 100000), u(0), u(d1)])
+    let _vr = kadd(k_ar, [part, pk], 32, nb, 32, [u(chunks), u(0)])
+    let _vt = kadd(k_p3t, [lga, base, pmeta, pcut, dt, part, acc], 256, chunks, 256, [u(vocab), u(d1), u(chunks), u(zt_off), tp_bits, mp_bits, it_bits, u(12345), u(tr * 8 + 100000), u(SP_BLOCK)])
+    let _vtr = kadd(k_ar, [part, pk], 32, 1, 32, [u(chunks), u(SP_BLOCK)])
+    expect(mg.xg_commit() >= 0) == true
+    let dtv = mg.xg_read_at(dt, 0, nb * 4).view[Int32]()
+    let fv = mg.xg_read_at(acc, 0, (SP_BLOCK + 1) * 4).view[Int32]()
+    let pkv = mg.xg_read_at(pk, 0, (SP_BLOCK + 1) * 4).view[Int32]()
+    var chosen = Int(pkv[SP_BLOCK])
+    if Int(fv[0]) != 0 {
+      chosen = Int(dtv[1])
+    } else if Int(fv[SP_BLOCK]) != 0 {
+      chosen = Int(dtv[d1 + 1])
+      b_wins = b_wins + 1
+    }
+    expect(chosen >= 0 && chosen < vocab) == true
+    counts[chosen] = counts[chosen] + 1
+  }
+  expect(b_wins > 200) == true
+  var tvd = 0.0
+  for i in 0..vocab {
+    let emp = Float(counts[i]) / Float(trials)
+    tvd = tvd + (emp - p_exact[i]).abs()
+  }
+  tvd = 0.5 * tvd
+  expect(tvd < 0.025) == true
 }

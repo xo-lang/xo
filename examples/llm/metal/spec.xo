@@ -148,6 +148,11 @@ struct Spec {
   k_prob2b: Int
   k_prob3: Int
   k_prob3r: Int
+  k_copyrows: Int
+  k_prob_excl: Int
+  k_prob3t: Int
+  k_convset_tree: Int
+  k_tapcopy: Int
 }
 
 // Sampling parameters for a speculative round: temp <= 0.0 selects greedy argmax; temp > 0.0 runs exact
@@ -158,10 +163,62 @@ struct SpecSample {
   min_p: Float
   seed: Int
   step: Int
+  tree: Bool = false
 }
 
 fn spec_greedy() -> SpecSample {
-  SpecSample{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0, step: 0}
+  SpecSample{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0, step: 0, tree: false}
+}
+
+// Exact SpecInfer Theorem 1 2-branch tree acceptance:
+// ids = [anchor, a1..a_{d1}, b1..b_{d2}], split = 1 + d1.
+// flags[0..d1-1]: Branch A acceptance flags; acc_b0: Branch B root check against residual p'_0;
+// flags[split..nb-2]: Branch B continuation flags; res_pk[0..nb-1]: per-row residual/bonus picks;
+// fix_tree: root residual sample if both a1 and b1 reject.
+// Returns (emitted tokens, drafts accepted, won_branch_b).
+fn spec_accept_tree(ids: List[Int], split: Int, flags: List[Int], acc_b0: Int, res_pk: List[Int], fix_tree: Int, vocab: Int) -> (List[Int], Int, Bool) {
+  let d1 = split - 1
+  let d2 = ids.len() - split
+  if flags.len() > 0 && flags[0] != 0 {
+    var acc = 1
+    while acc < d1 && acc < flags.len() && flags[acc] != 0 {
+      acc = acc + 1
+    }
+    var out: List[Int] = []
+    for i in 1..acc + 1 {
+      out.push(ids[i])
+    }
+    var fix = res_pk[acc]
+    if fix < 0 || fix >= vocab {
+      fix = if acc < d1 { ids[acc + 1] } else { ids[0] }
+    }
+    out.push(fix)
+    return (out, acc, false)
+  }
+  if acc_b0 != 0 && d2 > 0 {
+    var acc = 1
+    while acc < d2 && split + acc - 1 < flags.len() && flags[split + acc - 1] != 0 {
+      acc = acc + 1
+    }
+    var out: List[Int] = []
+    for i in 0..acc {
+      out.push(ids[split + i])
+    }
+    var fix = res_pk[split + acc - 1]
+    if fix < 0 || fix >= vocab {
+      fix = if acc < d2 { ids[split + acc] } else { ids[0] }
+    }
+    out.push(fix)
+    return (out, acc, true)
+  }
+  var fix = fix_tree
+  if fix < 0 || fix >= vocab {
+    fix = res_pk[0]
+  }
+  if fix < 0 || fix >= vocab {
+    fix = ids[0]
+  }
+  ([fix], 0, false)
 }
 
 // Leviathan/Chen acceptance rule: `ids` = [anchor, d_0..d_{k-1}], `flags[j]` != 0 when draft d_j passed
@@ -513,14 +570,24 @@ fn (c: SpecCtrl) most_stale() -> Int {
   target
 }
 
-fn (var c: SpecCtrl) observe(used: Int, accepted: Int, cycle_ms: Float, is_copy: Bool) {
+// Depth split (d1, d2) for 2-branch SpecInfer tree within total budget `d` (never inflates nb > d + 1).
+fn spec_tree_split(d: Int) -> (Int, Int) {
+  if d < 3 {
+    return (d, 0)
+  }
+  let d2 = if d >= 6 { 2 } else { 1 }
+  (d - d2, d2)
+}
+
+fn (var c: SpecCtrl) observe_with(used: Int, p_lim: Int, accepted: Int, cycle_ms: Float, is_copy: Bool) {
   if c.fixed > 0 || is_copy {
     return
   }
   c.cycles = c.cycles + 1
   let u = if used < 1 { 1 } else if used > c.max_depth { c.max_depth } else { used }
-  let acc = if accepted < 0 { 0 } else if accepted > u { u } else { accepted }
-  for j in 0..u {
+  let pu = if p_lim < 1 { 1 } else if p_lim > u { u } else { p_lim }
+  let acc = if accepted < 0 { 0 } else if accepted > pu { pu } else { accepted }
+  for j in 0..pu {
     let prev_p = if c.p[j] < 0.0 { c.p_eff(j) } else { c.p[j] }
     let hit = if j < acc { 1.0 } else { 0.0 }
     let fast_a = 1.0 / Float(c.n[j] + 2)
@@ -592,16 +659,29 @@ fn (var c: SpecCtrl) observe(used: Int, accepted: Int, cycle_ms: Float, is_copy:
   }
 }
 
+fn (var c: SpecCtrl) observe(used: Int, accepted: Int, cycle_ms: Float, is_copy: Bool) {
+  c.observe_with(used, used, accepted, cycle_ms, is_copy)
+}
+
 // Deferred rollback + context-append from the previous verify round: fused into the start of the next round's
 // command buffer so each draft round takes 2 commits (down from 4) and each copy round takes 1 commit.
 struct SpecPending {
   active: Bool
   pos: Int
   kept: Int
+  split: Int
 }
 
 fn spec_pending_none() -> SpecPending {
-  SpecPending{active: false, pos: 0, kept: 0}
+  SpecPending{active: false, pos: 0, kept: 0, split: 0}
+}
+
+fn (m: Ink) spec_enc_rollback_pend(sp: Spec, kept: Int, split: Int, pos: Int) {
+  if split > 0 && kept >= 2 {
+    m.spec_enc_rollback_tree(sp, kept, split, pos)
+  } else {
+    m.spec_enc_rollback(sp, kept)
+  }
 }
 
 fn (m: Ink) spec_flush(sp: Spec, var pend: SpecPending) -> Bool {
@@ -609,7 +689,7 @@ fn (m: Ink) spec_flush(sp: Spec, var pend: SpecPending) -> Bool {
     return true
   }
   mg.xg_begin()
-  m.spec_enc_rollback(sp, pend.kept)
+  m.spec_enc_rollback_pend(sp, pend.kept, pend.split, pend.pos)
   m.spec_enc_append(sp, pend.kept, pend.pos)
   pend = spec_pending_none()
   mg.xg_commit() >= 0
@@ -689,18 +769,21 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     mixb: ink_alloc(m.bx * h)?, mixh: ink_alloc(m.bx * h / 2 + 16)?, kt: ink_alloc(m.bx * kvw)?,
     mctx: ink_alloc(7 * 768)?, mctx2: ink_alloc(768)?, mraw: ink_alloc(768)?, mstate: ink_alloc(SP_RANK)?,
     mvec: ink_alloc(2 * SP_RANK)?, mlat: ink_alloc(SP_RANK)?, mbias: ink_alloc(vocab)?, frn: ink_alloc(h)?,
-    dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, acc: ink_alloc(SP_BLOCK)?,
-    pmeta: ink_alloc(2 * SP_BLOCK * SP_ARG)?, phist: ink_alloc(SP_BLOCK * SP_ARG * 512)?, pcut: ink_alloc(2 * SP_BLOCK)?,
+    dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK + 1)?, acc: ink_alloc(SP_BLOCK + 1)?,
+    pmeta: ink_alloc((2 * SP_BLOCK + 1) * SP_ARG)?, phist: ink_alloc(SP_BLOCK * SP_ARG * 512)?, pcut: ink_alloc(2 * SP_BLOCK)?,
     zb: ink_alloc(vocab)?,
     k_lin: mk_kernel(src, "splin")?, k_lin8: mk_kernel(src, "splin8")?,
     k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
     k_attn: mk_kernel(src, "spattn")?, k_attnp1: mk_kernel(src, "spattnp1")?, k_attnp2: mk_kernel(src, "spattnp2")?,
     k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
     k_mask: mk_kernel(src, "spmask")?, k_mkin: mk_kernel(src, "spmkin")?, k_mkgate: mk_kernel(src, "spmkgate")?,
-    k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
+    k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * (SP_BLOCK + 1) * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
     k_convset: mk_kernel(src, "spconvset")?, k_copybf: mk_kernel(src, "spcopybf")?, k_mm: mk_kernel(src, "spmm")?,
     k_prob1: mk_kernel(src, "spprob1")?, k_prob2: mk_kernel(src, "spprob2")?, k_prob2b: mk_kernel(src, "spprob2b")?,
     k_prob3: mk_kernel(src, "spprob3")?, k_prob3r: mk_kernel(src, "spprob3r")?,
+    k_copyrows: mk_kernel(src, "spcopyrows")?, k_prob_excl: mk_kernel(src, "spprob_excl")?,
+    k_prob3t: mk_kernel(src, "spprob3t")?, k_convset_tree: mk_kernel(src, "spconvset_tree")?,
+    k_tapcopy: mk_kernel(src, "sptapcopy")?,
   }
   // the hooks of the target
   m.tapb = ink_alloc(4 * m.bx * h)?
@@ -918,6 +1001,93 @@ fn (m: Ink) spec_enc_draft(sp: Spec, n: Int, depth: Int) {
   m.spec_enc_draft_s(sp, n, depth, spec_greedy())
 }
 
+// 2-branch tree draft encoding for sampled speculative decoding (task #1054):
+// Runs the 3-layer DSpark transformer and target LM head ONCE for max(d1, d2) positions, samples Branch A
+// (a1..a_{d1} into dt[1..d1], q_A into base[0..d1-1]), then branches from anchor at depth 1 via q'_0(x != a1)
+// (b1..b_{d2} into dt[d1+1..d1+d2], q_B into base[d1..d1+d2-1]).
+fn (m: Ink) spec_enc_draft_tree(sp: Spec, n: Int, d1: Int, d2: Int, samp: SpecSample) {
+  let d_max = if d1 > d2 { d1 } else { d2 }
+  let h = sp.h
+  let qw = sp.qw
+  let kvw = sp.kvw
+  let heads = m.heads
+  let kvh = m.kv_heads
+  let hd = m.head_dim
+  let eps = fbits(m.eps)
+  let nbk = SP_BLOCK
+  run_plain(m.k_emb, [m.emb.w, m.emb.s, m.emb.b, sp.dt, m.raw], h, [u(h)])
+  m.rms(1, m.raw, 0, h, m.emb_norm, sp.xa, 0, h)
+  run_plain(sp.k_mask, [sp.mask, sp.xa], 7 * h, [u(h), u(1), u(7)])
+  var cur = sp.xa
+  for (l, ly) in sp.layers.indexed() {
+    let _a = kadd(sp.k_addrms, [cur, sp.res, ly.ln1, sp.res, sp.n1], 256, nbk, 256, [u(h), eps, u(if l > 0 { 1 } else { 0 })])
+    sp.lin(ly.q, sp.n1, sp.qb, 0, h, qw, h, 0, 0, h, nbk, 0, qw)
+    sp.lin(ly.k, sp.n1, sp.kb, 0, h, kvw, h, 0, 0, h, nbk, 0, kvw)
+    sp.lin(ly.v, sp.n1, sp.vb, 0, h, kvw, h, 0, 0, h, nbk, 0, kvw)
+    let _b = kadd(sp.k_qkn, [sp.qb, ly.qn, sp.qr], 128, nbk * heads, 128,
+      [u(heads), u(hd), eps, u(1), u(1), u(n), u(0), u(qw), u(0), u(qw), fbits(1000000.0)])
+    let _c = kadd(sp.k_qkn, [sp.kb, ly.kn, sp.kr], 128, nbk * kvh, 128,
+      [u(kvh), u(hd), eps, u(1), u(1), u(n), u(0), u(kvw), u(0), u(kvw), fbits(1000000.0)])
+    let lo = if ly.local && n > SP_WINDOW { n - SP_WINDOW } else { 0 }
+    let total = (n - lo) + nbk
+    if heads / kvh <= 4 && nbk <= SP_BLOCK && total >= 64 {
+      let splits = if total >= 8192 { 32 } else if total >= 512 { 16 } else { 8 }
+      let _d1 = kadd(sp.k_attnp1, [sp.qr, ly.kc, ly.vc, sp.kr, sp.vb, sp.ao_p, sp.ml_p], 256, kvh * splits, 256,
+        [u(n), u(lo), u(kvw), u(heads), u(kvh), u(nbk), fbits(0.08838834764831845), u(splits)])
+      let _d2 = kadd(sp.k_attnp2, [sp.ao_p, sp.ml_p, sp.ao], 128, nbk * heads, 128, [u(splits)])
+    } else {
+      let _d = kadd(sp.k_attn, [sp.qr, ly.kc, ly.vc, sp.kr, sp.vb, sp.ao], 256, nbk * heads, 256,
+        [u(n), u(lo), u(kvw), u(heads), u(kvh), u(nbk), fbits(0.08838834764831845)])
+    }
+    sp.lin(ly.o, sp.ao, sp.ob, 0, qw, h, qw, 0, 0, qw, nbk, 0, h)
+    let _e = kadd(sp.k_addrms, [sp.ob, sp.res, ly.ln2, sp.res, sp.n1], 256, nbk, 256, [u(h), eps, u(1)])
+    sp.lin(ly.gate, sp.n1, sp.gb, 0, h, sp.inter, h, 0, 0, h, nbk, 0, sp.inter)
+    sp.lin(ly.up, sp.n1, sp.ub, 0, h, sp.inter, h, 0, 0, h, nbk, 0, sp.inter)
+    run_plain(sp.k_silu, [sp.gb, sp.ub, sp.gb], nbk * sp.inter, [u(nbk * sp.inter)])
+    sp.lin(ly.down, sp.gb, sp.dn, 0, sp.inter, h, sp.inter, 0, 0, sp.inter, nbk, 0, h)
+    cur = sp.dn
+  }
+  let _f = kadd(sp.k_addrms, [cur, sp.res, sp.norm, sp.res, sp.fin], 256, nbk, 256, [u(h), eps, u(1)])
+  m.lin8(d_max, m.head, h, 0, sp.vocab, sp.fin, h, h, sp.base, 0, sp.vocab)
+  if d2 > 1 {
+    run_plain(sp.k_copyrows, [sp.base], (d2 - 1) * sp.vocab, [u(sp.vocab), u((d1 + 1) * sp.vocab), u((d2 - 1) * sp.vocab)])
+  }
+  sp.lin(sp.rnn, sp.fin, sp.mctx, sp.rnnb, h, 768, 5120, SP_RANK * 2, h, h, d_max, 0, 768)
+  sp.lin(sp.rnn, sp.frn, sp.mctx2, 0, h, 768, 5120, SP_RANK * 2 + h, 0, h, 1, 0, 768)
+  // Branch A: i = 1..d1
+  run_plain(sp.k_zero, [sp.mstate], SP_RANK, [u(SP_RANK)])
+  for i in 1..d1 + 1 {
+    run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(i - 1)])
+    sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
+    run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u((i - 1) * 768)])
+    sp.lin8(sp.fw, sp.mlat, sp.mbias, sp.fb, SP_RANK, sp.vocab, 0, 0, 1, 0, 0)
+    let boff = (i - 1) * sp.vocab
+    let dst = (samp.step * 8 + i - 1) ^ 536870912
+    sp.enc_probs(sp.base, sp.mbias, boff, 1, true, samp, true, dst, i)
+  }
+  // Branch B root (j = 1): sample b1 from q'_0(x != a1) directly from sp.base[0..V-1]
+  let dst_b0 = (samp.step * 8 + d1) ^ 805306368
+  let _ex = kadd(sp.k_prob_excl, [sp.base, sp.dt, sp.part], 256, SP_ARG, 256, [u(sp.vocab), u(d1 * sp.vocab), u(SP_ARG), u(samp.seed), u(dst_b0)])
+  let _er = kadd(sp.k_argmaxr, [sp.part, sp.dt], 32, 1, 32, [u(SP_ARG), u(d1 + 1)])
+  // Branch B continuation (j = 2..d2): re-advance mstate on anchor dt[0], then step b1..b_{d2-1}
+  if d2 > 1 {
+    run_plain(sp.k_zero, [sp.mstate], SP_RANK, [u(SP_RANK)])
+    run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(0)])
+    sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
+    run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u(0)])
+    for j in 2..d2 + 1 {
+      let dt_in = d1 + j - 1
+      run_plain(sp.k_mkin, [sp.mstate, sp.w1, sp.dt, sp.mvec], 2 * SP_RANK, [u(SP_RANK), u(dt_in)])
+      sp.lin(sp.rnn, sp.mvec, sp.mraw, 0, 2 * SP_RANK, 768, 5120, 0, 0, 0, 1, 0, 768)
+      run_plain(sp.k_mkgate, [sp.mraw, sp.mctx, sp.mstate, sp.mlat, sp.mctx2], SP_RANK, [u(SP_RANK), u((j - 1) * 768)])
+      sp.lin8(sp.fw, sp.mlat, sp.mbias, sp.fb, SP_RANK, sp.vocab, 0, 0, 1, 0, 0)
+      let boff = (d1 + j - 1) * sp.vocab
+      let dst = (samp.step * 8 + d1 + j - 1) ^ 536870912
+      sp.enc_probs(sp.base, sp.mbias, boff, 1, true, samp, true, dst, d1 + j)
+    }
+  }
+}
+
 // The visits' four convolution states after keeping `kept` rows of the verify batch.
 fn (m: Ink) spec_enc_rollback(sp: Spec, kept: Int) {
   let h = sp.h
@@ -929,10 +1099,36 @@ fn (m: Ink) spec_enc_rollback(sp: Spec, kept: Int) {
   }
 }
 
+// Rollback conv states + compact winning Branch B KV rows and tap rows (kept >= 2, split > 0).
+fn (m: Ink) spec_enc_rollback_tree(sp: Spec, kept: Int, split: Int, pos: Int) {
+  let h = sp.h
+  let kvw = sp.kvw
+  let cnt = kept - 1
+  let rs8 = kvw + (kvw / 64) * 4
+  for (vn, vs) in m.visits.indexed() {
+    run_plain(sp.k_convset_tree, [m.hist[vn * 4], vs.ck], kvw, [u(kvw), u(kept), u(split)])
+    run_plain(sp.k_convset_tree, [m.hist[vn * 4 + 1], vs.cv], kvw, [u(kvw), u(kept), u(split)])
+    run_plain(sp.k_convset_tree, [m.hist[vn * 4 + 2], vs.ca], h, [u(h), u(kept), u(split)])
+    run_plain(sp.k_convset_tree, [m.hist[vn * 4 + 3], vs.cf], h, [u(h), u(kept), u(split)])
+    let ly = m.layers[vs.il]
+    let ring = if ly.sliding { m.ring } else { m.max_pos }
+    if m.kv8drop == 0 {
+      run_plain(m.k_kvcopy, [vs.kc, vs.vc], cnt * kvw, [u(pos), u(split), u(ring), u(kvw), u(cnt)])
+    }
+    let kv8_l = m.kv8 > 0 && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2))
+    if kv8_l {
+      run_plain(m.k_kvcopyq, [vs.kq, vs.vq], cnt * rs8, [u(pos), u(split), u(ring), u(rs8), u(cnt)])
+    }
+  }
+  run_plain(sp.k_tapcopy, [m.tapb], 4 * cnt * h, [u(m.bx), u(h), u(split), u(cnt)])
+}
+
 // Encode fused target probability normalization + Leviathan/Chen rejection check + residual/bonus Gumbel-max
 // sampling into the open verify command buffer (writes acc flags to sp.acc[0..nb-1] and residual/bonus tokens
 // to sp.pk[0..nb] without writing normalized target probabilities back to lga).
-fn (sp: Spec) enc_verify_samp(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool) {
+// When d1_split > 0 (2-branch tree), also runs spprob3t on row 0 (writing acc_b0 into sp.acc[SP_BLOCK] and
+// fix_tree into sp.pk[SP_BLOCK]).
+fn (sp: Spec) enc_verify_samp_t(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool, d1_split: Int) {
   let d = nb - 1
   let g = nb * SP_ARG
   let zt_off = SP_BLOCK * SP_ARG
@@ -944,8 +1140,16 @@ fn (sp: Spec) enc_verify_samp(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool
   if samp.top_p < 1.0 {
     let _p2b = kadd(sp.k_prob2b, [sp.pmeta, sp.phist, sp.pcut], 256, nb, 256, [u(SP_ARG), tp_bits, mp_bits])
   }
-  let _rj = kadd(sp.k_prob3r, [lga, sp.base, sp.pmeta, sp.pcut, sp.dt, sp.part, sp.acc], 256, g, 256, [u(sp.vocab), u(d), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(samp.seed), u(samp.step * 8), u(if is_copy { 1 } else { 0 })])
+  let _rj = kadd(sp.k_prob3r, [lga, sp.base, sp.pmeta, sp.pcut, sp.dt, sp.part, sp.acc], 256, g, 256, [u(sp.vocab), u(d), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(samp.seed), u(samp.step * 8), u(if is_copy { 1 } else { 0 }), u(d1_split)])
   let _rr = kadd(sp.k_argmaxr, [sp.part, sp.pk], 32, nb, 32, [u(SP_ARG), u(0)])
+  if d1_split > 0 {
+    let _rt = kadd(sp.k_prob3t, [lga, sp.base, sp.pmeta, sp.pcut, sp.dt, sp.part, sp.acc], 256, SP_ARG, 256, [u(sp.vocab), u(d1_split), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(samp.seed), u(samp.step * 8), u(SP_BLOCK)])
+    let _rtr = kadd(sp.k_argmaxr, [sp.part, sp.pk], 32, 1, 32, [u(SP_ARG), u(SP_BLOCK)])
+  }
+}
+
+fn (sp: Spec) enc_verify_samp(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool) {
+  sp.enc_verify_samp_t(lga, nb, samp, is_copy, 0)
 }
 
 // One speculative round (greedy when samp.temp <= 0.0, exact Leviathan/Chen rejection sampling when samp.temp > 0.0)
@@ -957,6 +1161,9 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
   var us_draft = 0
   var us_verify = 0
   let sampled = samp.temp > 0.0
+  var use_tree = false
+  var tree_d1 = 0
+  var tree_split = 0
   if !copied.is_empty() {
     for t in copied {
       if ids.len() < SP_BLOCK {
@@ -976,7 +1183,7 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
     }
     mg.xg_begin()
     if pend.active {
-      m.spec_enc_rollback(sp, pend.kept)
+      m.spec_enc_rollback_pend(sp, pend.kept, pend.split, pend.pos)
       m.spec_enc_append(sp, pend.kept, pend.pos)
       pend = spec_pending_none()
     }
@@ -994,7 +1201,19 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
       return ([], 0, [])
     }
   } else {
-    let d = if depth < 1 { 1 } else if depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { depth }
+    let d_in = if depth < 1 { 1 } else if depth > SP_BLOCK - 1 { SP_BLOCK - 1 } else { depth }
+    var d = d_in
+    var d2 = 0
+    if sampled && samp.tree && !verify_only && d_in >= 3 && n + 1 + d_in <= m.max_pos {
+      let (d1, b2) = spec_tree_split(d_in)
+      if d1 >= 2 && b2 >= 1 {
+        use_tree = true
+        tree_d1 = d1
+        tree_split = 1 + d1
+        d2 = b2
+        d = d1 + b2
+      }
+    }
     let nb = d + 1
     if n + nb > m.max_pos {
       return ([], 0, [])
@@ -1004,11 +1223,15 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
     mg.xg_write_at(sp.dt, 0, ab.freeze())
     mg.xg_begin()
     if pend.active {
-      m.spec_enc_rollback(sp, pend.kept)
+      m.spec_enc_rollback_pend(sp, pend.kept, pend.split, pend.pos)
       m.spec_enc_append(sp, pend.kept, pend.pos)
       pend = spec_pending_none()
     }
-    m.spec_enc_draft_s(sp, n, d, samp)
+    if use_tree {
+      m.spec_enc_draft_tree(sp, n, tree_d1, d2, samp)
+    } else {
+      m.spec_enc_draft_s(sp, n, d, samp)
+    }
     let cd = mg.xg_commit()
     us_draft = mg.xg_last_gpu_us()
     if cd < 0 {
@@ -1115,11 +1338,14 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
       }
     }
     mg.xg_begin()
-    if m.step_enc(ids, n, true, true, true) < 0 {
+    m.tree_split = if use_tree { tree_split } else { 0 }
+    let se_ok = m.step_enc(ids, n, true, true, true)
+    m.tree_split = 0
+    if se_ok < 0 {
       return ([], 0, [])
     }
     if sampled {
-      sp.enc_verify_samp(m.lga, nb, samp, false)
+      sp.enc_verify_samp_t(m.lga, nb, samp, false, if use_tree { tree_d1 } else { 0 })
     } else {
       sp.argmax(m.lga, sp.zb, 0, sp.vocab, nb, 0)
     }
@@ -1130,24 +1356,33 @@ fn (var m: Ink) spec_round_step_s(sp: Spec, n: Int, anchor: Int, depth: Int, cop
     }
   }
   let nb = ids.len()
-  let pv = mg.xg_read_at(sp.pk, 0, nb * 4).view[Int32]()
+  let pk_n = if use_tree { SP_BLOCK + 1 } else { nb }
+  let pv = mg.xg_read_at(sp.pk, 0, pk_n * 4).view[Int32]()
   var pick: List[Int] = []
   for r in 0..nb {
     pick.push(Int(pv[r]))
   }
   var out: List[Int] = []
   var acc = 0
+  var won_b = false
   if sampled {
-    let fv = mg.xg_read_at(sp.acc, 0, (nb - 1) * 4).view[Int32]()
+    let acc_n = if use_tree { SP_BLOCK + 1 } else { nb - 1 }
+    let fv = mg.xg_read_at(sp.acc, 0, acc_n * 4).view[Int32]()
     var flags: List[Int] = []
     for r in 0..nb - 1 {
       flags.push(Int(fv[r]))
     }
-    (out, acc) = spec_accept_sampled(ids, flags, pick, sp.vocab, verify_only)
+    if use_tree {
+      let acc_b0 = Int(fv[SP_BLOCK])
+      let fix_tree = Int(pv[SP_BLOCK])
+      (out, acc, won_b) = spec_accept_tree(ids, tree_split, flags, acc_b0, pick, fix_tree, sp.vocab)
+    } else {
+      (out, acc) = spec_accept_sampled(ids, flags, pick, sp.vocab, verify_only)
+    }
   } else {
     (out, acc) = spec_accept(ids, pick, verify_only)
   }
-  pend = SpecPending{active: true, pos: n, kept: acc + 1}
+  pend = SpecPending{active: true, pos: n, kept: acc + 1, split: if won_b { tree_split } else { 0 }}
   (out, acc, [us_draft, us_verify, 0, 0])
 }
 

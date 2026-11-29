@@ -362,13 +362,14 @@ fn (var r: InkRun) settle() {
   if r.spec.live {
     let kept = r.spec.served
     let base = r.spec.base
+    let sp_split = r.spec.pend.split
     r.spec.live = false
     r.spec.emitted = []
     r.spec.served = 0
     r.spec.pend = spec_pending_none()
     if !r.spec.sp.is_empty() && kept > 0 {
       mg.xg_begin()
-      r.m.spec_enc_rollback(r.spec.sp[0], kept)
+      r.m.spec_enc_rollback_pend(r.spec.sp[0], kept, sp_split, base)
       r.m.spec_enc_append(r.spec.sp[0], kept, base)
       if mg.xg_commit() < 0 {
         r.held = []
@@ -504,7 +505,8 @@ fn (var r: InkRun) spec_advance(tok: Int, start: Int, cap: Int, samp: SpecSample
         r.spec.copy_rounds = r.spec.copy_rounds + 1
         r.spec.copier.observe(acc)
       } else {
-        r.spec.ctrl.observe(d, acc, r_ms, false)
+        let p_lim = if samp.temp > 0.0 && samp.tree && !r.spec.verify_only { spec_tree_split(d).0 } else { d }
+        r.spec.ctrl.observe_with(d, p_lim, acc, r_ms, false)
       }
       r.held.push(tok)
       if emitted.len() > 1 {
@@ -539,7 +541,7 @@ fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
           let cur_s = r.spec.samp
           r.spec.ready = s_tok
           r.spec.ready_step = cur_s.step
-          r.spec.samp = SpecSample{temp: cur_s.temp, top_p: cur_s.top_p, min_p: cur_s.min_p, seed: cur_s.seed, step: cur_s.step + 1}
+          r.spec.samp = SpecSample{temp: cur_s.temp, top_p: cur_s.top_p, min_p: cur_s.min_p, seed: cur_s.seed, step: cur_s.step + 1, tree: cur_s.tree}
         }
         return s_tok
       }
@@ -709,7 +711,7 @@ fn (n: InkLm) sample_last(opts: SampleOpts) -> Int {
     let pos = r.held.len()
     if d >= 0 && opts.temp > 0.0 && !r.spec.sp.is_empty() && r.spec.synced && pos + 2 <= n.cap {
       r.spec.samp_on = true
-      r.spec.samp = SpecSample{temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1}
+      r.spec.samp = SpecSample{temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1, tree: false}
       r.spec.ready = -1
       r.spec.ready_step = -1
     } else if d >= 0 && n.pipelined && opts.temp > 0.0 && pos + 1 <= n.cap {

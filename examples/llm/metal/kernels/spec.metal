@@ -736,23 +736,26 @@ kernel void spprob3(device float *base [[buffer(0)]], device const float *pmeta 
 
 // Fused Stage 3 + Leviathan/Chen rejection check + residual/bonus Gumbel-max sampling for verify (task #1054):
 // reads softcapped target logits directly from pt without writing normalized p back to DRAM (eliminating 1.6M
-// float writes + 1.6M float reads per verify step). Paired with spargmaxr Stage 2.
+// float writes + 1.6M float reads per verify step). When d1_split (p[10]) > 0 (2-branch tree), row d1_split is
+// also treated as Branch A's bonus row, and row 0 accumulates Z_0 = sum_j max(0, p_0 - q_0) into pmeta[z0_off + chunk].
 // Grid: SPW by (d + 1) * chunks, threadgroup SPW.
-// p: V, d, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits, seed, step_base, is_copy
+// p: V, d, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits, seed, step_base, is_copy, d1_split
 kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *qd [[buffer(1)]],
-                     device const float *pmeta [[buffer(2)]], device const float *pcut [[buffer(3)]],
+                     device float *pmeta [[buffer(2)]], device const float *pcut [[buffer(3)]],
                      device const int *dt [[buffer(4)]], device uint *part [[buffer(5)]],
                      device int *acc [[buffer(6)]], constant uint *p [[buffer(30)]],
                      uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
                      uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
   threadgroup float pv[SPG];
   threadgroup uint pi[SPG];
+  threadgroup float rsum[SPG];
   uint V = p[0], d = p[1], chunks = p[2], zt_off = p[3];
   float top_p = as_type<float>(p[4]);
   float min_p = as_type<float>(p[5]);
   float it = as_type<float>(p[6]);
   uint seed = p[7], step_base = p[8];
   bool is_copy = p[9] != 0u;
+  uint d1_split = p[10];
   uint g = gt.y;
   uint row = g / chunks, chunk = g % chunks;
   float mx = -INFINITY, zt = 0.0f;
@@ -765,7 +768,8 @@ kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *q
   float cut = top_p < 1.0f ? pcut[row * 2u] : (min_p > 0.0f ? mx + log(min_p) : -INFINITY);
   float inv_z = zt > 0.0f ? (1.0f / zt) : 0.0f;
   ulong roff = ulong(row) * V;
-  if (row < d && chunk == 0u && tid == 0u) {
+  bool is_bonus = (row == d) || (d1_split > 0u && row == d1_split);
+  if (!is_bonus && chunk == 0u && tid == 0u) {
     uint tok = uint(dt[row + 1u]);
     float p_tok = 0.0f;
     if (tok < V) {
@@ -780,8 +784,9 @@ kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *q
   uint lo = chunk * cl, hi = min(V, lo + cl);
   float best = -INFINITY;
   uint bi = 0xFFFFFFFFu;
-  if (row == d) {
-    uint st = step_base + d;
+  float z0c = 0.0f;
+  if (is_bonus) {
+    uint st = step_base + row;
     for (uint j = lo + tid; j < hi; j += SPW) {
       float v = pt[roff + j];
       if (v >= cut) {
@@ -792,6 +797,7 @@ kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *q
   } else {
     uint tok = uint(dt[row + 1u]);
     uint st = (step_base + row) ^ 0x40000000u;
+    bool track_z0 = (d1_split > 0u && row == 0u);
     for (uint j = lo + tid; j < hi; j += SPW) {
       float v = pt[roff + j];
       if (is_copy) {
@@ -803,9 +809,20 @@ kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *q
         float pr = v >= cut ? exp((v - mx) * it) * inv_z : 0.0f;
         float w = pr - qd[roff + j];
         if (w > 0.0f) {
+          if (track_z0) z0c += w;
           float sc = log(w) + spgumbel(seed, st, j);
           if (sc > best) { best = sc; bi = j; }
         }
+      }
+    }
+    if (track_z0) {
+      z0c = simd_sum(z0c);
+      if (li == 0) rsum[sg] = z0c;
+      threadgroup_barrier(mem_flags::mem_threadgroup);
+      if (tid == 0) {
+        float zs = 0.0f;
+        for (uint q = 0; q < SPG; q++) zs += rsum[q];
+        pmeta[2u * zt_off + chunk] = zs;
       }
     }
   }
@@ -822,4 +839,167 @@ kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *q
     part[g * 2u] = as_type<uint>(bv);
     part[g * 2u + 1u] = bj;
   }
+}
+
+// Copy count * V floats inside a buffer from src_off to dst_off (saves raw draft base logits for Branch B).
+// Grid: count * V threads. p: src_off, dst_off, total
+kernel void spcopyrows(device float *buf [[buffer(0)]], constant uint *p [[buffer(30)]],
+                       uint i [[thread_position_in_grid]]) {
+  if (i < p[2]) buf[ulong(p[1]) + i] = buf[ulong(p[0]) + i];
+}
+
+// Compute Branch B root distribution q'_0(j) = (j == a1 ? 0 : q_0(j) / (1 - q_0(a1))) into base[dst_off + j]
+// and fuse Gumbel-max sampling of b1 into part (paired with spargmaxr into dt[d1 + 1]).
+// Grid: SPW by chunks, threadgroup SPW. p: V, dst_off, chunks, seed, step
+kernel void spprob_excl(device float *base [[buffer(0)]], device const int *dt [[buffer(1)]],
+                        device uint *part [[buffer(2)]], constant uint *p [[buffer(30)]],
+                        uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                        uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[SPG];
+  threadgroup uint pi[SPG];
+  uint V = p[0], dst_off = p[1], chunks = p[2], seed = p[3], step = p[4];
+  uint chunk = gt.y;
+  uint a1 = uint(dt[1]);
+  float qa = a1 < V ? base[a1] : 0.0f;
+  float denom = 1.0f - qa;
+  bool valid = denom > 1e-6f;
+  float inv_d = valid ? (1.0f / denom) : 0.0f;
+  uint cl = (V + chunks - 1u) / chunks;
+  uint lo = chunk * cl, hi = min(V, lo + cl);
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += SPW) {
+    float q = (valid && j != a1) ? base[j] * inv_d : 0.0f;
+    base[ulong(dst_off) + j] = q;
+    if (q > 0.0f) {
+      float sc = log(q) + spgumbel(seed, step, j);
+      if (sc > best) { best = sc; bi = j; }
+    }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1; q < SPG; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    if (!valid && chunk == 0u) { bv = 0.0f; bj = a1 < V ? a1 : 0u; }
+    part[chunk * 2u] = as_type<uint>(bv);
+    part[chunk * 2u + 1u] = bj;
+  }
+}
+
+// Exact SpecInfer Theorem 1 root second-branch verification (row 0 only, 64 chunks, ~0.04 ms):
+// Tests b1 = dt[d1_split + 1] against residual target p'_0 = max(0, p_0 - q_0) / Z_0 vs q'_0 = qd[d1_split * V],
+// writing acc_b0 into acc[acc_slot], and samples final residual max(0, p_rem - Z_0 * q'_0) into part (for spargmaxr).
+// Grid: SPW by chunks, threadgroup SPW.
+// p: V, d1_split, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits, seed, step_base, acc_slot
+kernel void spprob3t(device const float *pt [[buffer(0)]], device const float *qd [[buffer(1)]],
+                     device const float *pmeta [[buffer(2)]], device const float *pcut [[buffer(3)]],
+                     device const int *dt [[buffer(4)]], device uint *part [[buffer(5)]],
+                     device int *acc [[buffer(6)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[SPG];
+  threadgroup uint pi[SPG];
+  uint V = p[0], d1_split = p[1], chunks = p[2], zt_off = p[3];
+  float top_p = as_type<float>(p[4]);
+  float min_p = as_type<float>(p[5]);
+  float it = as_type<float>(p[6]);
+  uint seed = p[7], step_base = p[8], acc_slot = p[9];
+  uint chunk = gt.y;
+  float mx = -INFINITY, zt = 0.0f, z0 = 0.0f;
+  for (uint c = 0; c < chunks; c++) {
+    mx = max(mx, pmeta[c]);
+    z0 += pmeta[2u * zt_off + c];
+  }
+  if (top_p < 1.0f) {
+    zt = pcut[1];
+  } else {
+    for (uint c = 0; c < chunks; c++) zt += pmeta[zt_off + c];
+  }
+  float cut = top_p < 1.0f ? pcut[0] : (min_p > 0.0f ? mx + log(min_p) : -INFINITY);
+  float inv_z = zt > 0.0f ? (1.0f / zt) : 0.0f;
+  ulong q1_off = ulong(d1_split) * V;
+  if (chunk == 0u && tid == 0u) {
+    uint b1 = uint(dt[d1_split + 1u]);
+    float p_rem = 0.0f;
+    float qp_b1 = 0.0f;
+    if (b1 < V && z0 > 0.0f) {
+      float vt = pt[b1];
+      float pr = vt >= cut ? exp((vt - mx) * it) * inv_z : 0.0f;
+      p_rem = max(0.0f, pr - qd[b1]);
+      qp_b1 = qd[q1_off + b1];
+    }
+    float u = spunif(seed, step_base ^ 0x50000000u);
+    acc[acc_slot] = (z0 > 0.0f && qp_b1 > 0.0f && u * z0 * qp_b1 <= p_rem) ? 1 : 0;
+  }
+  uint cl = (V + chunks - 1u) / chunks;
+  uint lo = chunk * cl, hi = min(V, lo + cl);
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  uint st = step_base ^ 0x60000000u;
+  for (uint j = lo + tid; j < hi; j += SPW) {
+    float v = pt[j];
+    float pr = v >= cut ? exp((v - mx) * it) * inv_z : 0.0f;
+    float p_rem = max(0.0f, pr - qd[j]);
+    float w2 = p_rem - z0 * qd[q1_off + j];
+    if (w2 > 0.0f) {
+      float sc = log(w2) + spgumbel(seed, st, j);
+      if (sc > best) { best = sc; bi = j; }
+    }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1; q < SPG; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[chunk * 2u] = as_type<uint>(bv);
+    part[chunk * 2u + 1u] = bj;
+  }
+}
+
+// Rollback convolution state for winning Branch B (kept >= 2: row 0 followed by split .. split + kept - 2).
+// Sequence of history indices is [0, 1, 2, 3, 3 + split, 3 + split + 1, ...]; final 4 slots populate st[3,0,1,2].
+// Grid: C threads. p: C, kept, split
+kernel void spconvset_tree(device const float *hist [[buffer(0)]], device float *st [[buffer(1)]],
+                           constant uint *p [[buffer(30)]], uint c [[thread_position_in_grid]]) {
+  uint C = p[0], kept = p[1], split = p[2];
+  if (c >= C) return;
+  uint total = 3u + kept;
+  uint p0 = total - 3u, p1 = total - 2u, p2 = total - 1u;
+  uint i0 = p0 < 4u ? p0 : (3u + split + (p0 - 4u));
+  uint i1 = p1 < 4u ? p1 : (3u + split + (p1 - 4u));
+  uint i2 = p2 < 4u ? p2 : (3u + split + (p2 - 4u));
+  st[c] = hist[i0 * C + c];
+  st[C + c] = hist[i1 * C + c];
+  st[2u * C + c] = hist[i2 * C + c];
+  if (total >= 4u) {
+    uint p3 = total - 4u;
+    uint i3 = p3 < 4u ? p3 : (3u + split + (p3 - 4u));
+    st[3u * C + c] = hist[i3 * C + c];
+  } else {
+    st[3u * C + c] = hist[c];
+  }
+}
+
+// Compact winning Branch B tap rows in m.tapb (4 tap slots x bx x H floats) from row split + j down to 1 + j.
+// Grid: 4 * count * H threads. p: bx, H, split, count
+kernel void sptapcopy(device float *tapb [[buffer(0)]], constant uint *p [[buffer(30)]],
+                      uint g [[thread_position_in_grid]]) {
+  uint bx = p[0], H = p[1], split = p[2], count = p[3];
+  uint per = count * H;
+  uint ts = g / per, rem = g % per;
+  uint j = rem / H, c = rem % H;
+  if (ts >= 4u || j >= count) return;
+  ulong base = ulong(ts) * bx * H;
+  tapb[base + ulong(1u + j) * H + c] = tapb[base + ulong(split + j) * H + c];
 }

@@ -800,22 +800,25 @@ kernel void ikconvst(device const float *x [[buffer(0)]], device float *st [[buf
 
 // Multi-position causal convolution fused with state update and optional rollback history (task #1054):
 // one thread per channel c loops over bi = 0..nb-1, reading st once and updating st (and hist if p[12]!=0)
-// in one dispatch. Exact same arithmetic as ikconv + ikconvh + ikconvst.
-// p: C, lag, residual, xoff, doff, grp, ooff, xstride, dstride, rstride, ostride, nb, save_hist
+// in one dispatch. When p[13] (tree_split) > 0, row p[13] resets its conv state to the post-row-0 state
+// (supporting 2-branch speculative trees with zero overhead on linear chains).
+// p: C, lag, residual, xoff, doff, grp, ooff, xstride, dstride, rstride, ostride, nb, save_hist, tree_split
 kernel void ikconvm(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
                     device const ushort *w [[buffer(2)]], device const float *dyn [[buffer(3)]],
                     device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
                     device float *hist [[buffer(6)]], constant uint *p [[buffer(30)]],
                     uint c [[thread_position_in_grid]]) {
-  uint C = p[0], nb = p[11];
-  bool lag = p[1] != 0u, has_res = p[2] != 0u, save_h = p[12] != 0u;
+  uint C = p[0], nb = p[11], split = p[13];
+  bool lag = p[1] != 0u, save_h = p[12] != 0u;
   float h0 = st[c], h1 = st[C + c], h2 = st[2u * C + c], hp = st[3u * C + c];
+  float ha0 = h0, ha1 = h1, ha2 = h2, hap = hp;
   if (save_h) {
     hist[c] = h0;
     hist[C + c] = h1;
     hist[2u * C + c] = h2;
   }
   for (uint bi = 0; bi < nb; bi++) {
+    if (split > 0u && bi == split) { h0 = ha0; h1 = ha1; h2 = ha2; hp = hap; }
     float cur = x[p[3] + bi * p[7] + c];
     if (save_h) hist[(3u + bi) * C + c] = cur;
     float k0, k1, k2, k3;
@@ -835,6 +838,7 @@ kernel void ikconvm(device const float *x [[buffer(0)]], device float *st [[buff
     s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
     out[p[6] + bi * p[10] + c] = p[2] != 0u ? s + res[bi * p[9] + c] : s;
     hp = h0; h0 = h1; h1 = h2; h2 = cur;
+    if (split > 0u && bi == 0u) { ha0 = h0; ha1 = h1; ha2 = h2; hap = hp; }
   }
   st[3u * C + c] = hp;
   st[c] = h0;
@@ -844,14 +848,16 @@ kernel void ikconvm(device const float *x [[buffer(0)]], device float *st [[buff
 
 static inline void ikconvm1(const device float *x, device float *st, const device ushort *w, device float *out,
                             device float *hist, uint C, bool lag, uint xoff, uint dynoff, uint grp, uint ooff,
-                            uint xstride, uint ostride, uint nb, bool save_h, uint c) {
+                            uint xstride, uint ostride, uint nb, bool save_h, uint split, uint c) {
   float h0 = st[c], h1 = st[C + c], h2 = st[2u * C + c], hp = st[3u * C + c];
+  float ha0 = h0, ha1 = h1, ha2 = h2, hap = hp;
   if (save_h) {
     hist[c] = h0;
     hist[C + c] = h1;
     hist[2u * C + c] = h2;
   }
   for (uint bi = 0; bi < nb; bi++) {
+    if (split > 0u && bi == split) { h0 = ha0; h1 = ha1; h2 = ha2; hp = hap; }
     float cur = x[xoff + bi * xstride + c];
     if (save_h) hist[(3u + bi) * C + c] = cur;
     float k0, k1, k2, k3;
@@ -871,6 +877,7 @@ static inline void ikconvm1(const device float *x, device float *st, const devic
     s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
     out[ooff + bi * ostride + c] = s;
     hp = h0; h0 = h1; h1 = h2; h2 = cur;
+    if (split > 0u && bi == 0u) { ha0 = h0; ha1 = h1; ha2 = h2; hap = hp; }
   }
   st[3u * C + c] = hp;
   st[c] = h0;
@@ -879,17 +886,17 @@ static inline void ikconvm1(const device float *x, device float *st, const devic
 }
 
 // Paired k/v multi-position causal convolution fused with state update and optional history (task #1054).
-// p: C, lag, xoff0, xoff1, dynoff, grp, ooff, xstride, ostride, nb, save_hist
+// p: C, lag, xoff0, xoff1, dynoff, grp, ooff, xstride, ostride, nb, save_hist, tree_split
 kernel void ikconvm2(device const float *x0 [[buffer(0)]], device const float *x1 [[buffer(1)]],
                      device float *st0 [[buffer(2)]], device float *st1 [[buffer(3)]],
                      device const ushort *w0 [[buffer(4)]], device const ushort *w1 [[buffer(5)]],
                      device float *out0 [[buffer(6)]], device float *out1 [[buffer(7)]],
                      device float *hist0 [[buffer(8)]], device float *hist1 [[buffer(9)]],
                      constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
-  uint C = p[0], c = t % C;
+  uint C = p[0], c = t % C, split = p[11];
   bool lag = p[1] != 0u, save_h = p[10] != 0u;
-  if (t < C) ikconvm1(x0, st0, w0, out0, hist0, C, lag, p[2], p[4], p[5], p[6], p[7], p[8], p[9], save_h, c);
-  else ikconvm1(x1, st1, w1, out1, hist1, C, lag, p[3], p[4], p[5], p[6], p[7], p[8], p[9], save_h, c);
+  if (t < C) ikconvm1(x0, st0, w0, out0, hist0, C, lag, p[2], p[4], p[5], p[6], p[7], p[8], p[9], save_h, split, c);
+  else ikconvm1(x1, st1, w1, out1, hist1, C, lag, p[3], p[4], p[5], p[6], p[7], p[8], p[9], save_h, split, c);
 }
 
 // The first key position b of a batch attends to, and how many: every held position, or the last `window`.
@@ -911,7 +918,8 @@ kernel void ikqkv(device const float *proj [[buffer(0)]], device const float *kc
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
   uint pos = p[5] + bi, kvw = p[12];
-  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(pos + 1u) / 8192.0f, 1.0f)) : 1.0f;
+  uint lpos = (p[15] != 0u && bi >= p[15]) ? (p[5] + 1u + (bi - p[15])) : pos;
+  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(lpos + 1u) / 8192.0f, 1.0f)) : 1.0f;
   const device float *pr = proj + bi * p[11];
   ulong ko = ulong(pos % p[6]) * kvw;
   if (y < NH) {
@@ -5412,7 +5420,9 @@ kernel void ikatpr1(device const float *qc [[buffer(0)]], device const IKKV *kc 
                     device const float *rr [[buffer(6)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
                     uint lid [[thread_index_in_threadgroup]]) {
   uint sg = lid / 32u, lane = lid % 32u, row = tg.y / p[13], g = tg.y % p[13], h = g * p[7] + sg, blk = tg.x, B = p[6], E = p[5];
-  uint pos = p[0] + row;
+  uint P0 = p[0], split = p[16];
+  bool is_b = split != 0u && row >= split;
+  uint pos = is_b ? (P0 + 1u + (row - split)) : (P0 + row);
   uint J0 = (p[3] != 0u && pos + 1u > p[4]) ? pos + 1u - p[4] : 0u;
   uint KT = pos - J0 + 1u;
   float sd = as_type<float>(p[8]);
@@ -5423,37 +5433,54 @@ kernel void ikatpr1(device const float *qc [[buffer(0)]], device const IKKV *kc 
   if (blk == 0) { mx = sink[ulong(row) * p[12] + p[9] + h]; sm = 1.0f; }
   const device float *rrow = rr + ulong(row) * p[15];
   float rv = lane < p[11] ? rrow[h * p[11] + lane] : 0.0f;
-  ulong rw = ulong(p[2]) * p[1], sb = ulong(B % p[2]) * p[1], gl = g * 128u + lane * 4u;
-  ulong rb = ulong((J0 + blk) % p[2]) * p[1];
-  uint c = blk;
-  for (; c + 3u * B < KT; c += 4u * B) {
-    float kr[4][4], vr[4][4];
-    for (uint t = 0; t < 4; t++) {
-      ulong ro = rb + gl;
-      rb += sb; if (rb >= rw) rb -= rw;
-      for (uint i = 0; i < 4; i++) { kr[t][i] = float(kc[ro + i]); vr[t][i] = float(vc[ro + i]); }
-    }
-    for (uint t = 0; t < 4; t++) {
-      float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+  ulong gl = g * 128u + lane * 4u;
+  if (is_b) {
+    for (uint c = blk; c < KT; c += B) {
+      uint kp = J0 + c;
+      uint slot = kp <= P0 ? (kp % p[2]) : ((P0 + split + (kp - P0 - 1u)) % p[2]);
+      ulong ro = ulong(slot) * p[1] + gl;
+      float s = 0;
+      for (uint i = 0; i < 4; i++) s += q[i] * float(kc[ro + i]);
       s = simd_sum(s);
-      uint e = KT - 1u - (c + t * B);
+      uint e = KT - 1u - c;
       if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
       float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
       mx = nm; sm = sm * f + x;
-      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * float(vc[ro + i]);
     }
-  }
-  for (; c < KT; c += B) {
-    ulong ro = rb + gl;
-    rb += sb; if (rb >= rw) rb -= rw;
-    float s = 0;
-    for (uint i = 0; i < 4; i++) s += q[i] * float(kc[ro + i]);
-    s = simd_sum(s);
-    uint e = KT - 1u - c;
-    if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
-    float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
-    mx = nm; sm = sm * f + x;
-    for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * float(vc[ro + i]);
+  } else {
+    ulong rw = ulong(p[2]) * p[1], sb = ulong(B % p[2]) * p[1];
+    ulong rb = ulong((J0 + blk) % p[2]) * p[1];
+    uint c = blk;
+    for (; c + 3u * B < KT; c += 4u * B) {
+      float kr[4][4], vr[4][4];
+      for (uint t = 0; t < 4; t++) {
+        ulong ro = rb + gl;
+        rb += sb; if (rb >= rw) rb -= rw;
+        for (uint i = 0; i < 4; i++) { kr[t][i] = float(kc[ro + i]); vr[t][i] = float(vc[ro + i]); }
+      }
+      for (uint t = 0; t < 4; t++) {
+        float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+        s = simd_sum(s);
+        uint e = KT - 1u - (c + t * B);
+        if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+        float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+        mx = nm; sm = sm * f + x;
+        for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+      }
+    }
+    for (; c < KT; c += B) {
+      ulong ro = rb + gl;
+      rb += sb; if (rb >= rw) rb -= rw;
+      float s = 0;
+      for (uint i = 0; i < 4; i++) s += q[i] * float(kc[ro + i]);
+      s = simd_sum(s);
+      uint e = KT - 1u - c;
+      if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+      float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+      mx = nm; sm = sm * f + x;
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * float(vc[ro + i]);
+    }
   }
   ulong H = p[10];
   device float *pb = part + ulong(row) * H * B * 130u;
@@ -5513,7 +5540,8 @@ kernel void ikqkvk(device const float *proj [[buffer(0)]], device const float *k
                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2 * NH + 2 * KH, bi = t.y / G, y = t.y % G;
   uint pos = p[5] + bi, kvw = p[12];
-  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(pos + 1u) / 8192.0f, 1.0f)) : 1.0f;
+  uint lpos = (p[15] != 0u && bi >= p[15]) ? (p[5] + 1u + (bi - p[15])) : pos;
+  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(lpos + 1u) / 8192.0f, 1.0f)) : 1.0f;
   const device float *pr = proj + bi * p[11];
   ulong ko = ulong(pos % p[6]) * kvw;
   if (y < NH) {
@@ -6346,7 +6374,9 @@ kernel void ikatpr1q(device const float *qc [[buffer(0)]], device const uchar *k
                      device const float *rr [[buffer(6)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
                      uint lid [[thread_index_in_threadgroup]]) {
   uint sg = lid / 32u, lane = lid % 32u, row = tg.y / p[13], g = tg.y % p[13], h = g * p[7] + sg, blk = tg.x, B = p[6], E = p[5];
-  uint pos = p[0] + row;
+  uint P0 = p[0], split = p[16];
+  bool is_b = split != 0u && row >= split;
+  uint pos = is_b ? (P0 + 1u + (row - split)) : (P0 + row);
   uint J0 = (p[3] != 0u && pos + 1u > p[4]) ? pos + 1u - p[4] : 0u;
   uint KT = pos - J0 + 1u;
   float sd = as_type<float>(p[8]);
@@ -6358,37 +6388,55 @@ kernel void ikatpr1q(device const float *qc [[buffer(0)]], device const uchar *k
   const device float *rrow = rr + ulong(row) * p[15];
   float rv = lane < p[11] ? rrow[h * p[11] + lane] : 0.0f;
   const ulong rs = ulong(p[1]) + ulong(p[1] / 64u) * 4u;
-  ulong rw = ulong(p[2]) * rs, sb = ulong(B % p[2]) * rs, gl = g * 128u + lane * 4u, gs = ulong(p[1]) + (g * 2u + lane / 16u) * 4u;
-  ulong rb = ulong((J0 + blk) % p[2]) * rs;
-  uint c = blk;
-  for (; c + 3u * B < KT; c += 4u * B) {
-    float4 kr[4], vr[4];
-    for (uint t = 0; t < 4; t++) {
-      kr[t] = ikq8x4(kq + rb + gl, kq + rb + gs);
-      vr[t] = ikq8x4(vq + rb + gl, vq + rb + gs);
-      rb += sb; if (rb >= rw) rb -= rw;
-    }
-    for (uint t = 0; t < 4; t++) {
-      float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+  ulong gl = g * 128u + lane * 4u, gs = ulong(p[1]) + (g * 2u + lane / 16u) * 4u;
+  if (is_b) {
+    for (uint c = blk; c < KT; c += B) {
+      uint kp = J0 + c;
+      uint slot = kp <= P0 ? (kp % p[2]) : ((P0 + split + (kp - P0 - 1u)) % p[2]);
+      ulong rbo = ulong(slot) * rs;
+      const float4 kv = ikq8x4(kq + rbo + gl, kq + rbo + gs);
+      const float4 vv = ikq8x4(vq + rbo + gl, vq + rbo + gs);
+      float s = q[0] * kv[0] + q[1] * kv[1] + q[2] * kv[2] + q[3] * kv[3];
       s = simd_sum(s);
-      uint e = KT - 1u - (c + t * B);
+      uint e = KT - 1u - c;
       if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
       float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
       mx = nm; sm = sm * f + x;
-      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vv[i];
     }
-  }
-  for (; c < KT; c += B) {
-    const float4 kv = ikq8x4(kq + rb + gl, kq + rb + gs);
-    const float4 vv = ikq8x4(vq + rb + gl, vq + rb + gs);
-    rb += sb; if (rb >= rw) rb -= rw;
-    float s = q[0] * kv[0] + q[1] * kv[1] + q[2] * kv[2] + q[3] * kv[3];
-    s = simd_sum(s);
-    uint e = KT - 1u - c;
-    if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
-    float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
-    mx = nm; sm = sm * f + x;
-    for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vv[i];
+  } else {
+    ulong rw = ulong(p[2]) * rs, sb = ulong(B % p[2]) * rs;
+    ulong rb = ulong((J0 + blk) % p[2]) * rs;
+    uint c = blk;
+    for (; c + 3u * B < KT; c += 4u * B) {
+      float4 kr[4], vr[4];
+      for (uint t = 0; t < 4; t++) {
+        kr[t] = ikq8x4(kq + rb + gl, kq + rb + gs);
+        vr[t] = ikq8x4(vq + rb + gl, vq + rb + gs);
+        rb += sb; if (rb >= rw) rb -= rw;
+      }
+      for (uint t = 0; t < 4; t++) {
+        float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+        s = simd_sum(s);
+        uint e = KT - 1u - (c + t * B);
+        if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+        float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+        mx = nm; sm = sm * f + x;
+        for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+      }
+    }
+    for (; c < KT; c += B) {
+      const float4 kv = ikq8x4(kq + rb + gl, kq + rb + gs);
+      const float4 vv = ikq8x4(vq + rb + gl, vq + rb + gs);
+      rb += sb; if (rb >= rw) rb -= rw;
+      float s = q[0] * kv[0] + q[1] * kv[1] + q[2] * kv[2] + q[3] * kv[3];
+      s = simd_sum(s);
+      uint e = KT - 1u - c;
+      if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+      float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+      mx = nm; sm = sm * f + x;
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vv[i];
+    }
   }
   ulong H = p[10];
   device float *pb = part + ulong(row) * H * B * 130u;
@@ -6398,6 +6446,32 @@ kernel void ikatpr1q(device const float *qc [[buffer(0)]], device const uchar *k
     pb[H * B * 128u + ulong(h) * B + blk] = sm;
     pb[H * B * 128u + H * B + ulong(h) * B + blk] = mx;
   }
+}
+
+// Compact winning Branch B KV cache rows from (P0 + split + j) % ring down to (P0 + 1 + j) % ring (task #1054).
+// Grid: count * kvw threads. p: P0, split, ring, kvw, count
+kernel void ikkvcopy(device IKKV *kc [[buffer(0)]], device IKKV *vc [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {
+  uint P0 = p[0], split = p[1], ring = p[2], kvw = p[3], count = p[4];
+  uint j = g / kvw, c = g % kvw;
+  if (j >= count) return;
+  ulong src = ulong((P0 + split + j) % ring) * kvw + c;
+  ulong dst = ulong((P0 + 1u + j) % ring) * kvw + c;
+  kc[dst] = kc[src];
+  vc[dst] = vc[src];
+}
+
+// 8-bit KV cache compaction for winning Branch B rows (rs = kvw + (kvw / 64) * 4 bytes per row).
+// Grid: count * rs threads. p: P0, split, ring, rs, count
+kernel void ikkvcopyq(device uchar *kq [[buffer(0)]], device uchar *vq [[buffer(1)]],
+                      constant uint *p [[buffer(30)]], uint g [[thread_position_in_grid]]) {
+  uint P0 = p[0], split = p[1], ring = p[2], rs = p[3], count = p[4];
+  uint j = g / rs, c = g % rs;
+  if (j >= count) return;
+  ulong src = ulong((P0 + split + j) % ring) * rs + c;
+  ulong dst = ulong((P0 + 1u + j) % ring) * rs + c;
+  kq[dst] = kq[src];
+  vq[dst] = vq[src];
 }
 
 // The experts' product as mlx's gather_qmm_rhs_nax does it (task #1051, XO_INK_FUSE bit 1152921504606846976): ikxqfn, a threadgroup of
