@@ -3252,8 +3252,11 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     if next < 0 {
       return Err("step ${i}: ${mg.xg_last_error()}")
     }
-    if spec_on && !m.spec_append(spec[0], end - i, i + shift) {
-      return Err("spec append ${i}: ${mg.xg_last_error()}")
+    if spec_on {
+      let (sp_r0, sp_cnt) = spec_append_range(i, end, ids.len(), SP_WINDOW)
+      if !m.spec_append_win(spec[0], end - i, i + shift, sp_r0, sp_cnt, last) {
+        return Err("spec append ${i}: ${mg.xg_last_error()}")
+      }
     }
     i = end
   }

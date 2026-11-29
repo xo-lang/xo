@@ -337,3 +337,25 @@ kernel void spconvset(device const float *hist [[buffer(0)]], device float *st [
   uint C = p[0];
   for (uint j = 0; j < 3; j++) st[j * C + c] = hist[(p[1] + j) * C + c];
 }
+
+// Convert n float32 values to bfloat16 for spmm (task #1054). p: n
+kernel void spcopybf(device const float *in [[buffer(0)]], device bfloat *out [[buffer(1)]],
+                     constant uint *p [[buffer(30)]], uint i [[thread_position_in_grid]]) {
+  if (i < p[0]) out[i] = bfloat(in[i]);
+}
+
+// Batched bf16 matmul for spec_append context projections: C[coff..] = A[cnt, K] @ W[N, K]^T (task #1054).
+// cnt a multiple of 64, N and K multiples of 64. Grid: (N / 64) * 128 by cnt / 64, threadgroup 128. p: cnt, N, K, coff
+kernel void spmm(device bfloat *a [[buffer(0)]], device bfloat *w [[buffer(1)]],
+                 device float *c [[buffer(2)]], constant uint *p [[buffer(30)]],
+                 uint3 tg [[threadgroup_position_in_grid]]) {
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> A(a, dextents<int32_t, 2>(p[2], p[0]));
+  tensor<device bfloat, dextents<int32_t, 2>, tensor_inline> B(w, dextents<int32_t, 2>(p[2], p[1]));
+  tensor<device float, dextents<int32_t, 2>, tensor_inline> C(c + p[3], dextents<int32_t, 2>(p[1], p[0]));
+  constexpr auto desc = matmul2d_descriptor(64, 64, static_cast<int>(dynamic_extent), false, true, false);
+  matmul2d<desc, execution_simdgroups<4>> op;
+  auto mA = A.slice(0, tg.y * 64);
+  auto mB = B.slice(0, tg.x * 64);
+  auto mC = C.slice(tg.x * 64, tg.y * 64);
+  op.run(mA, mB, mC);
+}

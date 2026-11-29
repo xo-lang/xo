@@ -12,8 +12,10 @@
 // all rows' logits); d_j is kept while the target's own choice after the row before it equals it, and the
 // choice after the last kept row is the next anchor. Greedy output is the plain path's, token for token.
 //
-// Layer 1 of the draft attends over the whole context; layers 0 and 2 over its last 1,024 positions
-// (oMLX's 1,023 position window for every layer is a possible later switch value, on the lead's word).
+// Layer 1 of the draft attends over the whole context (needed for high acceptance on long prompts); layers 0 and 2
+// attend over the newest SP_WINDOW (1,024) positions, so prompt prefill skips early chunks for layers 0 and 2 and
+// projects batched context keys/values through matmul2d (spmm) instead of per-16-row matvec (task #1054, #513).
+// Target verification is unchanged, so greedy output stays token for token equal to plain.
 // XO_INK_SPEC=1 turns it on (default off).
 
 use c "xometal.h" link "libxometal.dylib" as mg
@@ -88,8 +90,9 @@ struct Spec {
   dn: Int
   fin: Int
   base: Int
-  // (the append's: positions' mixed taps and a key temp, a batch of up to bx rows)
+  // (the append's: positions' mixed taps, bf16 copy for spmm, and a key temp, a batch of up to bx rows)
   mixb: Int
+  mixh: Int
   kt: Int
   // (the Markov head: ctx 7 rows of 768, ctx2 and raw 768, state, vec 512, latent 256, bias vocab, f_rnn h,
   // the tokens dt[0..8])
@@ -120,6 +123,8 @@ struct Spec {
   part: Int
   k_fold: Int
   k_convset: Int
+  k_copybf: Int
+  k_mm: Int
 }
 
 // The accept rule of a round (vLLM's greedy rejection sampling with a greedy draft): ids = [anchor, d1..d7] were fed
@@ -199,7 +204,7 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     kr: ink_alloc(SP_BLOCK * kvw)?, vb: ink_alloc(SP_BLOCK * kvw)?, ao: ink_alloc(SP_BLOCK * qw)?,
     ob: ink_alloc(SP_BLOCK * h)?, gb: ink_alloc(SP_BLOCK * inter)?, ub: ink_alloc(SP_BLOCK * inter)?,
     dn: ink_alloc(SP_BLOCK * h)?, fin: ink_alloc(SP_BLOCK * h)?, base: ink_alloc(7 * vocab)?,
-    mixb: ink_alloc(m.bx * h)?, kt: ink_alloc(m.bx * kvw)?,
+    mixb: ink_alloc(m.bx * h)?, mixh: ink_alloc(m.bx * h / 2 + 16)?, kt: ink_alloc(m.bx * kvw)?,
     mctx: ink_alloc(7 * 768)?, mctx2: ink_alloc(768)?, mraw: ink_alloc(768)?, mstate: ink_alloc(SP_RANK)?,
     mvec: ink_alloc(2 * SP_RANK)?, mlat: ink_alloc(SP_RANK)?, mbias: ink_alloc(vocab)?, frn: ink_alloc(h)?,
     dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, zb: ink_alloc(vocab)?,
@@ -207,7 +212,7 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     k_attn: mk_kernel(src, "spattn")?, k_addrms: mk_kernel(src, "spaddrms")?, k_silu: mk_kernel(src, "spsilu")?,
     k_mask: mk_kernel(src, "spmask")?, k_mkin: mk_kernel(src, "spmkin")?, k_mkgate: mk_kernel(src, "spmkgate")?,
     k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
-    k_convset: mk_kernel(src, "spconvset")?,
+    k_convset: mk_kernel(src, "spconvset")?, k_copybf: mk_kernel(src, "spcopybf")?, k_mm: mk_kernel(src, "spmm")?,
   }
   // the hooks of the target
   m.tapb = ink_alloc(4 * m.bx * h)?
@@ -250,28 +255,72 @@ fn (sp: Spec) argmax(base: Int, bias: Int, boff: Int, stride: Int, rows: Int, ti
   let _b = kadd(sp.k_argmaxr, [sp.part, toks], 32, rows, 32, [u(SP_ARG), u(ti0)])
 }
 
-// The context's keys and values of the batch's first `nb` rows, which hold the positions pos0 up (the taps in
-// m.tapb): per layer the mix of the four taps, the context projections, and the keys normalised and rotated into
-// the layer's cache. Also f_rnn of the last row, for the Markov head. Encodes into the open batch.
-fn (m: Ink) spec_enc_append(sp: Spec, nb: Int, pos0: Int) {
+// For a prompt chunk [start..end) of a total-token prompt, returns (r0, cnt): the starting row inside the
+// chunk and how many rows fall within the newest `window` positions that the draft model can attend to.
+fn spec_append_range(start: Int, end: Int, total: Int, window: Int) -> (Int, Int) {
+  let keep_from = if total > window { total - window } else { 0 }
+  if end <= keep_from {
+    return (0, 0)
+  }
+  let r0 = if start < keep_from { keep_from - start } else { 0 }
+  (r0, end - start - r0)
+}
+
+// Context projection of cnt rows from sp.mixb (sp.mixh holds bf16 for the 64-row tiles) through bf16 weights w
+// [kvw, h] into out at ooff (stride kvw). Uses Metal 4 matmul2d (spmm) for 64-row blocks and splin for the tail.
+fn (sp: Spec) proj_ctx(w: Int, out: Int, ooff: Int, cnt: Int, c64: Int) {
+  let h = sp.h
+  let kvw = sp.kvw
+  if c64 > 0 {
+    let _m = kadd(sp.k_mm, [sp.mixh, w, out], (kvw / 64) * 128, c64 / 64, 128, [u(c64), u(kvw), u(h), u(ooff)])
+  }
+  if cnt > c64 {
+    sp.lin(w, sp.mixb, out, 0, h, kvw, h, 0, c64 * h, h, cnt - c64, ooff + c64 * kvw, kvw)
+  }
+}
+
+// The context's keys and values of a batch (nb rows at pos0): local layers (0 and 2) project only rows
+// local_r0..local_r0+local_cnt (skipped when local_cnt == 0); full-attention layer 1 projects all nb rows.
+// Batched projections (>= 64 rows) run through matmul2d (spmm). Also updates f_rnn from row nb - 1 when need_frn.
+fn (m: Ink) spec_enc_append_win(sp: Spec, nb: Int, pos0: Int, local_r0: Int, local_cnt: Int, need_frn: Bool) {
   let h = sp.h
   let kvw = sp.kvw
   let eps = fbits(0.000001)
   for (l, ly) in sp.layers.indexed() {
-    let _a = kadd(sp.k_mix, [m.tapb, sp.fuse, ly.dfl, sp.mixb], 256, nb, 256, [u(h), eps, u(l), u(m.bx * h), u(0), u(0)])
-    sp.lin(ly.kcx, sp.mixb, sp.kt, 0, h, kvw, h, 0, 0, h, nb, 0, kvw)
-    let _b = kadd(sp.k_qkn, [sp.kt, ly.knc, ly.kc], 128, nb * m.kv_heads, 128,
-      [u(m.kv_heads), u(m.head_dim), eps, u(1), u(1), u(pos0), u(0), u(kvw), u(pos0 * kvw), u(kvw), fbits(1000000.0)])
-    sp.lin(ly.vcx, sp.mixb, ly.vc, 0, h, kvw, h, 0, 0, h, nb, pos0 * kvw, kvw)
+    let r0 = if ly.local { local_r0 } else { 0 }
+    let cnt = if ly.local { local_cnt } else { nb }
+    if cnt <= 0 {
+      continue
+    }
+    let p0 = pos0 + r0
+    let _a = kadd(sp.k_mix, [m.tapb, sp.fuse, ly.dfl, sp.mixb], 256, cnt, 256, [u(h), eps, u(l), u(m.bx * h), u(r0), u(0)])
+    let c64 = if kvw % 64 == 0 && h % 64 == 0 { (cnt / 64) * 64 } else { 0 }
+    if c64 > 0 {
+      run_plain(sp.k_copybf, [sp.mixb, sp.mixh], c64 * h, [u(c64 * h)])
+    }
+    sp.proj_ctx(ly.kcx, sp.kt, 0, cnt, c64)
+    let _b = kadd(sp.k_qkn, [sp.kt, ly.knc, ly.kc], 128, cnt * m.kv_heads, 128,
+      [u(m.kv_heads), u(m.head_dim), eps, u(1), u(1), u(p0), u(0), u(kvw), u(p0 * kvw), u(kvw), fbits(1000000.0)])
+    sp.proj_ctx(ly.vcx, ly.vc, p0 * kvw, cnt, c64)
   }
-  let _c = kadd(sp.k_mix, [m.tapb, sp.fuse, sp.mdfl, sp.frn], 256, 1, 256, [u(h), eps, u(3), u(m.bx * h), u(nb - 1), u(0)])
+  if need_frn && nb > 0 {
+    let _c = kadd(sp.k_mix, [m.tapb, sp.fuse, sp.mdfl, sp.frn], 256, 1, 256, [u(h), eps, u(3), u(m.bx * h), u(nb - 1), u(0)])
+  }
 }
 
-// The prompt's batch just run (nb rows at pos0): its taps go to the draft's context.
-fn (m: Ink) spec_append(sp: Spec, nb: Int, pos0: Int) -> Bool {
+fn (m: Ink) spec_enc_append(sp: Spec, nb: Int, pos0: Int) {
+  m.spec_enc_append_win(sp, nb, pos0, 0, nb, true)
+}
+
+// The prompt's batch just run (nb rows at pos0): local layers keep rows local_r0..local_r0+local_cnt, layer 1 keeps all.
+fn (m: Ink) spec_append_win(sp: Spec, nb: Int, pos0: Int, local_r0: Int, local_cnt: Int, need_frn: Bool) -> Bool {
   mg.xg_begin()
-  m.spec_enc_append(sp, nb, pos0)
+  m.spec_enc_append_win(sp, nb, pos0, local_r0, local_cnt, need_frn)
   mg.xg_commit() >= 0
+}
+
+fn (m: Ink) spec_append(sp: Spec, nb: Int, pos0: Int) -> Bool {
+  m.spec_append_win(sp, nb, pos0, 0, nb, true)
 }
 
 // The draft's pass over its block (the anchor in dt[0] at position n, the context 0..n): the 7 tokens after it in

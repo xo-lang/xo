@@ -122,3 +122,74 @@ test "spec_accept stops at the first miss even when later drafts match" {
   expect(acc) == 1
   expect(out) == [10, 11]
 }
+
+// Prompt chunks outside the newest SP_WINDOW positions are skipped by spec_append_range; straddling chunks
+// project only the tail, so a 16,468-token prompt projects exactly 1,024 positions into the draft cache.
+test "spec_append_range keeps only the newest window positions of a prompt" {
+  // Short prompt: keep everything
+  expect(spec_append_range(0, 512, 512, 1024)) == (0, 512)
+  // 16,468-token prompt in chunks of 2,048 with window 1,024 (keep_from = 15,444)
+  var total_appended = 0
+  var first_pos = -1
+  var last_pos = -1
+  var i = 0
+  while i < 16468 {
+    let end = if i + 2048 < 16468 { i + 2048 } else { 16468 }
+    let (r0, cnt) = spec_append_range(i, end, 16468, 1024)
+    if cnt > 0 {
+      if first_pos < 0 {
+        first_pos = i + r0
+      }
+      last_pos = i + r0 + cnt
+      total_appended = total_appended + cnt
+    }
+    i = end
+  }
+  expect(total_appended) == 1024
+  expect(first_pos) == 15444
+  expect(last_pos) == 16468
+  // Early chunk completely skipped
+  expect(spec_append_range(0, 2048, 16468, 1024)) == (0, 0)
+  // Straddling chunk: 14336..16384 -> r0 = 1108, cnt = 940
+  expect(spec_append_range(14336, 16384, 16468, 1024)) == (1108, 940)
+  // Final chunk: 16384..16468 -> r0 = 0, cnt = 84
+  expect(spec_append_range(16384, 16468, 16468, 1024)) == (0, 84)
+}
+
+// spcopybf + spmm matches splin within bf16 rounding on a 64 x 128 x 64 context projection.
+test "spmm gives splin's values within bf16 rounding" {
+  let src = spec_src()
+  let k_lin = mk_kernel(src, "splin") ?? _e => return
+  let k_cp = mk_kernel(src, "spcopybf") ?? _e => return
+  let k_mm = mk_kernel(src, "spmm") ?? _e => return
+  let cnt = 64
+  let k = 128
+  let n = 64
+  var xs: List[Float] = []
+  for i in 0..(cnt * k) {
+    xs.push(Float((i * 11) % 19 - 9) / 7.0)
+  }
+  var ws: List[Float] = []
+  for i in 0..(n * k) {
+    ws.push(Float((i * 7) % 17 - 8) / 9.0)
+  }
+  let xb = mg.xg_alloc(cnt * k * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  let xh = mg.xg_alloc(cnt * k * 2)
+  let wb = mg.xg_alloc(n * k * 2)
+  mg.xg_write_at(wb, 0, q35t_bf16s(ws))
+  let o_lin = mg.xg_alloc(cnt * n * 4)
+  let o_mm = mg.xg_alloc(cnt * n * 4)
+  mg.xg_begin()
+  var q0 = 0
+  while q0 < cnt {
+    let _r = kadd(k_lin, [wb, xb, o_lin, wb], 32, n, 32, [u(k), u(16), u(k), u(0), u(q0 * k), u(k), u(q0 * n), u(n), u(0)])
+    q0 = q0 + 16
+  }
+  run_plain(k_cp, [xb, xh], cnt * k, [u(cnt * k)])
+  let _m = kadd(k_mm, [xh, wb, o_mm], (n / 64) * 128, cnt / 64, 128, [u(cnt), u(n), u(k), u(0)])
+  expect(mg.xg_commit() >= 0) == true
+  let want = inkt_floats(o_lin, cnt * n)
+  let got = inkt_floats(o_mm, cnt * n)
+  expect(inkt_off(got, want) < 0.01) == true
+}
