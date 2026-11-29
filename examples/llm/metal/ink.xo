@@ -507,6 +507,8 @@ struct Ink {
   xpart: Int
   k_qkv: Int
   k_lin8: Int
+  k_lin8v: Int
+  k_lin8mv: Int
   k_router: Int
   // 274877906944 the router's logits as one exact float32 matmul2d product (ikmmx on the batch's rows and the
   // router's, then iksig), mlx-lm's way, for the batches matmul2d takes (task #1045): another order of a
@@ -516,6 +518,8 @@ struct Ink {
   k_rankp: Int
   k_conv: Int
   k_convst: Int
+  k_convm: Int
+  k_convm2: Int
   k_attsc: Int
   k_attsm: Int
   k_attv: Int
@@ -1100,8 +1104,8 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_emb: mk_kernel(src, "ikemb")?, k_rms: mk_kernel(src, "ikrms")?, k_mixq: mk_kernel(src, "ikmixq")?,
     k_nxp: mk_kernel("#define IKNW2 1\n" + src, "iknaxprep")?, k_nx: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknax")?, k_nxf: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST true\n#define IKNLAST false\n" + src, "iknax")?, k_nxm: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST false\n" + src, "iknax")?, k_nxl: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n#define IKNFIRST false\n#define IKNLAST true\n" + src, "iknax")?, k_nxe: mk_kernel("#define IKNAX 1\n#define IKNW2 1\n" + src, "iknaxedge")?, nxq: ink_alloc(bx * (qw))?, nxs: ink_alloc(bx * (heads))?, nxp: ink_alloc(256)?, nxst: ink_alloc(heads * bx * 520)?, nx: false, nxf: false,
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
-    k_lin8: mk_kernel(src, "iklin8")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
-    k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?,
+    k_lin8: mk_kernel(src, "iklin8")?, k_lin8v: mk_kernel(src, "iklin8v")?, k_lin8mv: mk_kernel(src, "iklin8mv")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
+    k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?, k_convm: mk_kernel(src, "ikconvm")?, k_convm2: mk_kernel(src, "ikconvm2")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13m: mk_kernel(src, "ikx13m")?, k_x2m: mk_kernel(src, "ikx2m")?, k_pord: mk_kernel(src, "ikpord")?, ord: ink_alloc(256)?, k_x13a: mk_kernel(src, "ikx13a")?,
@@ -1301,7 +1305,8 @@ const INK_FUSE_EXACT: Int = 2769518479
 // And 2^21 (task #1051, owner 2026-11-28, xw #512: ikrmsmixg and ikmixg, generated per (states, queries) pair the model uses from a
 // standalone Metal source compiled at model load and backed by MTLBinaryArchive: 16,468 token read 42 to 61 ms faster; KL vs exact
 // float32 3.106e-3 against prior default 3.198e-3; per-read setup 0 ms, second read setup under 1 ms).
-const INK_FUSE: Int = 8552618239572574159
+// And 2^49 + 2^50 (task #1054: ikpord pair-by-expert ordering + swapped grid for nb > 1 verify experts, bit-exact, -0.6 ms/verify step).
+const INK_FUSE: Int = 8554307089432838143
 
 // XO_INK_FNFT's default (task #1045): 1, ikattfnk's key and value fragments as bfloat, as the bfloat16 caches
 // store them. With float32 caches (the exact opt-in) the nax attention does not run, so it changes nothing there.
@@ -1622,6 +1627,10 @@ fn (m: Ink) lin8(nb: Int, w: InkQ, k: Int, row0: Int, rows: Int, x: Int, xoff: I
     m.mm8(nb, w, k, row0, rows, x, xoff, xs, out, ooff, os, true, false)
     return
   }
+  if nb <= 8 && k % 64 == 0 && xoff % 4 == 0 && xs % 4 == 0 {
+    let _r = kadd(m.k_lin8v, [w.w, w.s, w.b, x, out], 128, (rows + 3) / 4, 128, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os), u(nb)])
+    return
+  }
   run(m.k_lin8, [w.w, w.s, w.b, x, out], rows, [u(k), u(row0), u(xoff), u(ooff), u(rows), u(xs), u(os), u(nb)])
 }
 
@@ -1814,6 +1823,10 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
   let f8 = m.fuse & INK_FB_3 != 0 && nb == 1
   // (bit 512 with it: the keys' and the values' convolutions as one dispatch, ikconvs2; task #1032)
   let f9 = f8 && m.fuse & INK_FB_9 != 0
+  // (task #1054: multi-position 2..8 convolutions fused with state update and optional rollback history)
+  let fm = m.fuse & INK_FB_3 != 0 && nb > 1 && nb <= 8
+  let fm2 = fm && m.fuse & INK_FB_9 != 0
+  let fm_sh = if m.tapb != 0 { 1 } else { 0 }
   if !open {
     mg.xg_begin()
   }
@@ -1905,33 +1918,38 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
           m.mm8(nb, ly.inp, h, qw, kvw, m.ins, ko, 3 * h, m.proj, qw, pw, true, !three)
           m.mm8(nb, ly.inp, h, qw + kvw, kvw, m.ins, vo, 3 * h, m.proj, qw + kvw, pw, true, !three)
         }
+      } else if nb <= 8 && h % 64 == 0 {
+        let _r = kadd(m.k_lin8mv, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], 128, (pw + 3) / 4, 128, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       } else {
         run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       }
       if f9 {
         run_plain(m.k_convs2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0)])
-      }
-      if f8 && !f9 {
-        run_plain(m.k_convs, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      } else if !f9 {
-        run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      }
-      if f8 && !f9 {
-        run_plain(m.k_convs, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      } else if !f9 {
-        run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
-      }
-      if m.tapb != 0 && nb > 1 && nb <= 8 {
-        run_plain(m.k_convh, [m.proj, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(qw), u(pw), u(nb)])
-      }
-      if !f8 {
-        run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
-      }
-      if m.tapb != 0 && nb > 1 && nb <= 8 {
-        run_plain(m.k_convh, [m.proj, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
-      }
-      if !f8 {
-        run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
+      } else if fm2 {
+        let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
+        let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
+        run_plain(m.k_convm2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(kvw), u(nb), u(fm_sh)])
+      } else if fm {
+        let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
+        let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
+        run_plain(m.k_convm, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv, hk], kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv, hv], kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(nb), u(fm_sh)])
+      } else {
+        if f8 {
+          run_plain(m.k_convs, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+          run_plain(m.k_convs, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+        } else {
+          run_plain(m.k_conv, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv], nb * kvw, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+          run_plain(m.k_conv, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv], nb * kvw, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw)])
+          if m.tapb != 0 && nb > 1 && nb <= 8 {
+            run_plain(m.k_convh, [m.proj, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+          }
+          run_plain(m.k_convst, [m.proj, vs.ck], kvw, [u(kvw), u(qw), u(pw), u(nb)])
+          if m.tapb != 0 && nb > 1 && nb <= 8 {
+            run_plain(m.k_convh, [m.proj, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
+          }
+          run_plain(m.k_convst, [m.proj, vs.cv], kvw, [u(kvw), u(qw + kvw), u(pw), u(nb)])
+        }
       }
     } else {
       m.lin8(nb, ly.inp, h, 0, qw, m.ins, 0, 3 * h, m.proj, 0, pw)
@@ -1940,28 +1958,31 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       m.lin8(nb, ly.vp, h, 0, kdw, m.ins, vo, 3 * h, m.vd, 0, kdw)
       if f9 {
         run_plain(m.k_convs2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
-      }
-      if f8 && !f9 {
-        run_plain(m.k_convs, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      } else if !f9 {
-        run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      }
-      if f8 && !f9 {
-        run_plain(m.k_convs, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      } else if !f9 {
-        run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
-      }
-      if m.tapb != 0 && nb > 1 && nb <= 8 {
-        run_plain(m.k_convh, [m.kd, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
-      }
-      if !f8 {
-        run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
-      }
-      if m.tapb != 0 && nb > 1 && nb <= 8 {
-        run_plain(m.k_convh, [m.vd, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
-      }
-      if !f8 {
-        run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+      } else if fm2 {
+        let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
+        let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
+        run_plain(m.k_convm2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv, hk, hv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kvw), u(nb), u(fm_sh)])
+      } else if fm {
+        let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
+        let hv = if m.tapb != 0 { m.hist[vn * 4 + 1] } else { m.none }
+        run_plain(m.k_convm, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv, hk], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh)])
+        run_plain(m.k_convm, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv, hv], kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(nb), u(fm_sh)])
+      } else {
+        if f8 {
+          run_plain(m.k_convs, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+          run_plain(m.k_convs, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+        } else {
+          run_plain(m.k_conv, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+          run_plain(m.k_conv, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv], nb * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw)])
+          if m.tapb != 0 && nb > 1 && nb <= 8 {
+            run_plain(m.k_convh, [m.kd, vs.ck, m.hist[vn * 4 + 0]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+          }
+          run_plain(m.k_convst, [m.kd, vs.ck], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+          if m.tapb != 0 && nb > 1 && nb <= 8 {
+            run_plain(m.k_convh, [m.vd, vs.cv, m.hist[vn * 4 + 1]], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+          }
+          run_plain(m.k_convst, [m.vd, vs.cv], kvw, [u(kvw), u(0), u(kdw), u(nb)])
+        }
       }
     }
     let ring = if ly.sliding { m.ring } else { m.max_pos }
@@ -2239,13 +2260,14 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     let boundary = il % INK_BLOCK == 0
     if f8 {
       run_plain(m.k_convs, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    } else if fm {
+      let ha = if m.tapb != 0 { m.hist[vn * 4 + 2] } else { m.none }
+      run_plain(m.k_convm, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid, ha], h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh)])
     } else {
       run_plain(m.k_conv, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
-    }
-    if m.tapb != 0 && nb > 1 && nb <= 8 {
-      run_plain(m.k_convh, [m.ao, vs.ca, m.hist[vn * 4 + 2]], h, [u(h), u(0), u(h), u(nb)])
-    }
-    if !f8 {
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.ao, vs.ca, m.hist[vn * 4 + 2]], h, [u(h), u(0), u(h), u(nb)])
+      }
       run_plain(m.k_convst, [m.ao, vs.ca], h, [u(h), u(0), u(h), u(nb)])
     }
     if boundary {
@@ -2423,8 +2445,8 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       // bit 562949953421312: the pairs on the grid's x, the tiles on y; bit 1125899906842624 (with it, one chunk): the pairs
       // sorted by expert, ikpord, as oMLX's verify_experts.py)
       let parts = ink_parts(nb, m.top_k * m.inter)
-      var mode = if m.fuse & INK_FB_49 != 0 || m.fuse & INK_FB_50 != 0 { 1 } else { 0 }
-      if m.fuse & INK_FB_50 != 0 && parts.len() == 1 {
+      var mode = if nb > 1 && (m.fuse & INK_FB_49 != 0 || m.fuse & INK_FB_50 != 0) { 1 } else { 0 }
+      if nb > 1 && m.fuse & INK_FB_50 != 0 && parts.len() == 1 {
         mode = 2
         run_plain(m.k_pord, [m.idx, m.ord], nb * m.top_k, [u(nb * m.top_k), u(m.top_k)])
       }
@@ -2454,13 +2476,14 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     }
     if f8 {
       run_plain(m.k_convs, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
+    } else if fm {
+      let hf = if m.tapb != 0 { m.hist[vn * 4 + 3] } else { m.none }
+      run_plain(m.k_convm, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur, hf], h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb), u(fm_sh)])
     } else {
       run_plain(m.k_conv, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
-    }
-    if m.tapb != 0 && nb > 1 && nb <= 8 {
-      run_plain(m.k_convh, [m.eo, vs.cf, m.hist[vn * 4 + 3]], h, [u(h), u(0), u(h), u(nb)])
-    }
-    if !f8 {
+      if m.tapb != 0 && nb > 1 && nb <= 8 {
+        run_plain(m.k_convh, [m.eo, vs.cf, m.hist[vn * 4 + 3]], h, [u(h), u(0), u(h), u(nb)])
+      }
       run_plain(m.k_convst, [m.eo, vs.cf], h, [u(h), u(0), u(h), u(nb)])
     }
     if dumping || m.pkb != 0 {

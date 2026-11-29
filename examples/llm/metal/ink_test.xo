@@ -2143,8 +2143,8 @@ test "the read's defaults are mlx-lm's: a batch of 2,048 and bfloat operands for
 test "the default fuse has the one-pass attention's bit and the exact opt-in's value does not" {
   // (and three small kernels as products, task #1045: the relative terms' table, the router's logits and
   // the gate's sums, bit 64)
-  expect(INK_FUSE - INK_FUSE_EXACT) == 8552618236803055680
-  expect(INK_FUSE) == 8552618239572574159
+  expect(INK_FUSE - INK_FUSE_EXACT) == 8554307086663319664
+  expect(INK_FUSE) == 8554307089432838143
   expect((INK_FUSE / 2251799813685248) % 2) == 0
   expect(INK_FNFT_DEF) == 1
   expect((INK_FUSE_EXACT / 34359738368) % 2) == 0

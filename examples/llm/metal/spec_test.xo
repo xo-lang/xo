@@ -548,3 +548,150 @@ test "sprejp preserves exact target distribution p under both general q and one-
     expect(diff < 0.03) == true
   }
 }
+
+test "iklin8v, iklin8mv, ikconvm, and ikconvm2 are bit-exact against reference kernels" {
+  let src = ink_src()
+  let k_l8 = mk_kernel(src, "iklin8").or_fault("iklin8")
+  let k_l8v = mk_kernel(src, "iklin8v").or_fault("iklin8v")
+  let k_l8m = mk_kernel(src, "iklin8m").or_fault("iklin8m")
+  let k_l8mv = mk_kernel(src, "iklin8mv").or_fault("iklin8mv")
+  let k_cv = mk_kernel(src, "ikconv").or_fault("ikconv")
+  let k_cvst = mk_kernel(src, "ikconvst").or_fault("ikconvst")
+  let k_cvh = mk_kernel(src, "ikconvh").or_fault("ikconvh")
+  let k_cvm = mk_kernel(src, "ikconvm").or_fault("ikconvm")
+  let k_cvm2 = mk_kernel(src, "ikconvm2").or_fault("ikconvm2")
+
+  // 1. iklin8v vs iklin8 and iklin8mv vs iklin8m for nb = 1, 2, 4, 7, 8
+  let kdim = 128
+  let rows = 32
+  var wb = BytesBuilder.with_capacity(rows * kdim)
+  for i in 0..(rows * kdim) {
+    wb.write_byte(UInt8((i * 37 + 13) % 256))
+  }
+  let wbuf = mg.xg_buffer(wb.freeze())
+  var sb = BytesBuilder.with_capacity(rows * (kdim / 64) * 2)
+  var bb = BytesBuilder.with_capacity(rows * (kdim / 64) * 2)
+  for i in 0..(rows * (kdim / 64)) {
+    let sv = Float32(0.01 + Float((i * 7) % 19) * 0.005).to_bits() >> 16
+    let bv = Float32(-0.5 + Float((i * 11) % 23) * 0.04).to_bits() >> 16
+    sb.write_le(Int(sv), 2)
+    bb.write_le(Int(bv), 2)
+  }
+  let sbuf = mg.xg_buffer(sb.freeze())
+  let bbuf = mg.xg_buffer(bb.freeze())
+  var xb = BytesBuilder.with_capacity(8 * 3 * kdim * 4)
+  for i in 0..(8 * 3 * kdim) {
+    let xval = Float32(Float(((i * 17 + 5) % 200) - 100) * 0.031)
+    xb.write_le(Int(xval.to_bits()), 4)
+  }
+  let xbuf = mg.xg_buffer(xb.freeze())
+  let out_ref = mg.xg_alloc(8 * rows * 4)
+  let out_new = mg.xg_alloc(8 * rows * 4)
+  for nb in [1, 2, 4, 7, 8] {
+    mg.xg_begin()
+    run(k_l8, [wbuf, sbuf, bbuf, xbuf, out_ref], rows, [u(kdim), u(0), u(0), u(0), u(rows), u(3 * kdim), u(rows), u(nb)])
+    let _r1 = kadd(k_l8v, [wbuf, sbuf, bbuf, xbuf, out_new], 128, (rows + 3) / 4, 128, [u(kdim), u(0), u(0), u(0), u(rows), u(3 * kdim), u(rows), u(nb)])
+    expect(mg.xg_commit() >= 0) == true
+    let vr = mg.xg_read_at(out_ref, 0, nb * rows * 4).view[UInt32]()
+    let vn = mg.xg_read_at(out_new, 0, nb * rows * 4).view[UInt32]()
+    for i in 0..(nb * rows) {
+      expect(vn[i]) == vr[i]
+    }
+    mg.xg_begin()
+    run(k_l8m, [wbuf, sbuf, bbuf, xbuf, out_ref], rows, [u(kdim), u(8), u(16), u(24), u(0), u(kdim), u(2 * kdim), u(0), u(rows), u(3 * kdim), u(rows), u(nb)])
+    let _r2 = kadd(k_l8mv, [wbuf, sbuf, bbuf, xbuf, out_new], 128, (rows + 3) / 4, 128, [u(kdim), u(8), u(16), u(24), u(0), u(kdim), u(2 * kdim), u(0), u(rows), u(3 * kdim), u(rows), u(nb)])
+    expect(mg.xg_commit() >= 0) == true
+    let mr = mg.xg_read_at(out_ref, 0, nb * rows * 4).view[UInt32]()
+    let mn = mg.xg_read_at(out_new, 0, nb * rows * 4).view[UInt32]()
+    for i in 0..(nb * rows) {
+      expect(mn[i]) == mr[i]
+    }
+  }
+
+  // 2. ikconvm and ikconvm2 vs ikconv + ikconvh + ikconvst (both plain and lag=1)
+  let cdim = 32
+  let kdw = cdim + 16
+  let nb = 6
+  var cxb = BytesBuilder.with_capacity(nb * kdw * 4)
+  var crb = BytesBuilder.with_capacity(nb * cdim * 4)
+  for i in 0..(nb * kdw) {
+    cxb.write_le(Int(Float32(Float(((i * 23 + 3) % 100) - 50) * 0.05).to_bits()), 4)
+  }
+  for i in 0..(nb * cdim) {
+    crb.write_le(Int(Float32(Float(((i * 19 + 7) % 100) - 50) * 0.04).to_bits()), 4)
+  }
+  let cxbuf = mg.xg_buffer(cxb.freeze())
+  let crbuf = mg.xg_buffer(crb.freeze())
+  var cwb = BytesBuilder.with_capacity(cdim * 4 * 2)
+  for i in 0..(cdim * 4) {
+    let wv = Float32(Float(((i * 13 + 1) % 40) - 20) * 0.03).to_bits() >> 16
+    cwb.write_le(Int(wv), 2)
+  }
+  let cwbuf = mg.xg_buffer(cwb.freeze())
+  var stinit = BytesBuilder.with_capacity(4 * cdim * 4)
+  for i in 0..(4 * cdim) {
+    stinit.write_le(Int(Float32(Float(((i * 29 + 2) % 80) - 40) * 0.02).to_bits()), 4)
+  }
+  let st_bytes = stinit.freeze()
+  let st_ref = mg.xg_buffer(st_bytes)
+  let st_new = mg.xg_buffer(st_bytes)
+  let st_ref2 = mg.xg_buffer(st_bytes)
+  let st_new2 = mg.xg_buffer(st_bytes)
+  let h_ref = mg.xg_alloc(12 * cdim * 4)
+  let h_new = mg.xg_alloc(12 * cdim * 4)
+  let h_ref2 = mg.xg_alloc(12 * cdim * 4)
+  let h_new2 = mg.xg_alloc(12 * cdim * 4)
+  let co_ref = mg.xg_alloc(nb * cdim * 4)
+  let co_new = mg.xg_alloc(nb * cdim * 4)
+  let co_ref2 = mg.xg_alloc(nb * cdim * 4)
+  let co_new2 = mg.xg_alloc(nb * cdim * 4)
+  let noneb = mg.xg_alloc(16)
+  // Test ikconvm with residual=1, lag=0
+  mg.xg_begin()
+  run_plain(k_cv, [cxbuf, st_ref, cwbuf, noneb, crbuf, co_ref], nb * cdim, [u(cdim), u(0), u(1), u(0), u(0), u(cdim), u(0), u(kdw), u(0), u(cdim), u(cdim)])
+  run_plain(k_cvh, [cxbuf, st_ref, h_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvst, [cxbuf, st_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvm, [cxbuf, st_new, cwbuf, noneb, crbuf, co_new, h_new], cdim, [u(cdim), u(0), u(1), u(0), u(0), u(cdim), u(0), u(kdw), u(0), u(cdim), u(cdim), u(nb), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let cr1 = mg.xg_read_at(co_ref, 0, nb * cdim * 4).view[UInt32]()
+  let cn1 = mg.xg_read_at(co_new, 0, nb * cdim * 4).view[UInt32]()
+  var ndiff = 0
+  for i in 0..(nb * cdim) {
+    if cn1[i] != cr1[i] {
+      ndiff = ndiff + 1
+      if ndiff <= 4 {
+        expect("bi=${i / cdim} c=${i % cdim} got=${cn1[i]} want=${cr1[i]}") == ""
+      }
+    }
+  }
+  let sr1 = mg.xg_read_at(st_ref, 0, 4 * cdim * 4).view[UInt32]()
+  let sn1 = mg.xg_read_at(st_new, 0, 4 * cdim * 4).view[UInt32]()
+  for i in 0..(4 * cdim) { expect(sn1[i]) == sr1[i] }
+  let hr1 = mg.xg_read_at(h_ref, 0, (3 + nb) * cdim * 4).view[UInt32]()
+  let hn1 = mg.xg_read_at(h_new, 0, (3 + nb) * cdim * 4).view[UInt32]()
+  for i in 0..((3 + nb) * cdim) { expect(hn1[i]) == hr1[i] }
+  // Test ikconvm2 with lag=1
+  mg.xg_write_at(st_ref, 0, st_bytes)
+  mg.xg_write_at(st_new, 0, st_bytes)
+  mg.xg_begin()
+  run_plain(k_cv, [cxbuf, st_ref, cwbuf, cxbuf, noneb, co_ref], nb * cdim, [u(cdim), u(1), u(0), u(0), u(cdim), u(8), u(0), u(kdw), u(kdw), u(0), u(cdim)])
+  run_plain(k_cv, [cxbuf, st_ref2, cwbuf, cxbuf, noneb, co_ref2], nb * cdim, [u(cdim), u(1), u(0), u(0), u(cdim), u(8), u(0), u(kdw), u(kdw), u(0), u(cdim)])
+  run_plain(k_cvh, [cxbuf, st_ref, h_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvst, [cxbuf, st_ref], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvh, [cxbuf, st_ref2, h_ref2], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvst, [cxbuf, st_ref2], cdim, [u(cdim), u(0), u(kdw), u(nb)])
+  run_plain(k_cvm2, [cxbuf, cxbuf, st_new, st_new2, cwbuf, cwbuf, co_new, co_new2, h_new, h_new2], 2 * cdim, [u(cdim), u(1), u(0), u(0), u(cdim), u(8), u(0), u(kdw), u(cdim), u(nb), u(1)])
+  expect(mg.xg_commit() >= 0) == true
+  let cr2 = mg.xg_read_at(co_ref, 0, nb * cdim * 4).view[UInt32]()
+  let cn2 = mg.xg_read_at(co_new, 0, nb * cdim * 4).view[UInt32]()
+  for i in 0..(nb * cdim) { expect(cn2[i]) == cr2[i] }
+  let cr2b = mg.xg_read_at(co_ref2, 0, nb * cdim * 4).view[UInt32]()
+  let cn2b = mg.xg_read_at(co_new2, 0, nb * cdim * 4).view[UInt32]()
+  for i in 0..(nb * cdim) { expect(cn2b[i]) == cr2b[i] }
+  let sr2 = mg.xg_read_at(st_ref, 0, 4 * cdim * 4).view[UInt32]()
+  let sn2 = mg.xg_read_at(st_new, 0, 4 * cdim * 4).view[UInt32]()
+  for i in 0..(4 * cdim) { expect(sn2[i]) == sr2[i] }
+  let hr2 = mg.xg_read_at(h_ref, 0, (3 + nb) * cdim * 4).view[UInt32]()
+  let hn2 = mg.xg_read_at(h_new, 0, (3 + nb) * cdim * 4).view[UInt32]()
+  for i in 0..((3 + nb) * cdim) { expect(hn2[i]) == hr2[i] }
+}

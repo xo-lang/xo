@@ -386,6 +386,84 @@ kernel void iklin8m(device const uint *w [[buffer(0)]], device const ushort *s [
   }
 }
 
+// Register-only iklin8 / iklin8m for nb <= 8 (task #1054): avoids the 64-float acc[IKB] thread-memory spill,
+// loads 4 weight words via uint4 and 16 input floats via float4, and runs 4 SIMD groups (4 rows) per threadgroup.
+// Exact same fp32 dot-product order as iklin8 / iklin8m (bit-identical).
+template <uint NB>
+static inline void iklin8_core(const device uint *wr, const device ushort *sr, const device ushort *br,
+                               const device float *x, device float *out, uint words, uint xbase, uint xstride,
+                               uint obase, uint ostride, uint nb, uint lane) {
+  float acc[NB];
+#pragma unroll
+  for (uint bi = 0; bi < NB; bi++) acc[bi] = 0.0f;
+  const device uint4 *wr4 = (const device uint4 *)wr;
+  for (uint bk = lane; bk < words / 4u; bk += 32u) {
+    uint4 wv = wr4[bk];
+    float c[16] = {
+      float(wv.x & 255u), float((wv.x >> 8) & 255u), float((wv.x >> 16) & 255u), float(wv.x >> 24),
+      float(wv.y & 255u), float((wv.y >> 8) & 255u), float((wv.y >> 16) & 255u), float(wv.y >> 24),
+      float(wv.z & 255u), float((wv.z >> 8) & 255u), float((wv.z >> 16) & 255u), float(wv.z >> 24),
+      float(wv.w & 255u), float((wv.w >> 8) & 255u), float((wv.w >> 16) & 255u), float(wv.w >> 24)
+    };
+    float sc = ikbf(sr[bk / 4u]), bs = ikbf(br[bk / 4u]);
+#pragma unroll
+    for (uint bi = 0; bi < NB; bi++) {
+      if (bi < nb) {
+        const device float *xr = x + xbase + bi * xstride + bk * 16u;
+        float d = 0.0f, sm = 0.0f;
+        for (uint n = 0; n < 16u; n++) { d += c[n] * xr[n]; sm += xr[n]; }
+        acc[bi] += sc * d + bs * sm;
+      }
+    }
+  }
+#pragma unroll
+  for (uint bi = 0; bi < NB; bi++) {
+    if (bi < nb) {
+      float a = simd_sum(acc[bi]);
+      if (lane == 0u) out[obase + bi * ostride] = a;
+    }
+  }
+}
+
+// p: K, row0, xoff, ooff, rows, xstride, ostride, nb
+kernel void iklin8v(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                    device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                    device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                    uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                    uint lane [[thread_index_in_simdgroup]]) {
+  uint r = tg.y * 4u + sg;
+  if (r >= p[4]) return;
+  uint K = p[0], words = K / 4u, groups = K / 64u, nb = p[7];
+  ulong row = ulong(p[1]) + r;
+  const device uint *wr = w + row * words;
+  const device ushort *sr = s + row * groups;
+  const device ushort *br = b + row * groups;
+  if (nb == 1u) iklin8_core<1u>(wr, sr, br, x, out, words, p[2], p[5], p[3] + r, p[6], 1u, lane);
+  else if (nb == 2u) iklin8_core<2u>(wr, sr, br, x, out, words, p[2], p[5], p[3] + r, p[6], 2u, lane);
+  else if (nb <= 4u) iklin8_core<4u>(wr, sr, br, x, out, words, p[2], p[5], p[3] + r, p[6], nb, lane);
+  else iklin8_core<8u>(wr, sr, br, x, out, words, p[2], p[5], p[3] + r, p[6], nb, lane);
+}
+
+// p: K, b1, b2, b3, x0, x1, x2, x3, rows, xstride, ostride, nb
+kernel void iklin8mv(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                     device const ushort *b [[buffer(2)]], device const float *x [[buffer(3)]],
+                     device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                     uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+  uint r = tg.y * 4u + sg;
+  if (r >= p[8]) return;
+  uint K = p[0], words = K / 4u, groups = K / 64u, nb = p[11];
+  ulong row = r;
+  const device uint *wr = w + row * words;
+  const device ushort *sr = s + row * groups;
+  const device ushort *br = b + row * groups;
+  uint xo = r < p[1] ? p[4] : (r < p[2] ? p[5] : (r < p[3] ? p[6] : p[7]));
+  if (nb == 1u) iklin8_core<1u>(wr, sr, br, x, out, words, xo, p[9], r, p[10], 1u, lane);
+  else if (nb == 2u) iklin8_core<2u>(wr, sr, br, x, out, words, xo, p[9], r, p[10], 2u, lane);
+  else if (nb <= 4u) iklin8_core<4u>(wr, sr, br, x, out, words, xo, p[9], r, p[10], nb, lane);
+  else iklin8_core<8u>(wr, sr, br, x, out, words, xo, p[9], r, p[10], nb, lane);
+}
+
 // The router's scores: out[b * E + e] = sigmoid(w[e] . x[xoff + b * xstride..]), float32 rows. A SIMD group a
 // (position, expert). p: K, xoff, E, xstride
 kernel void ikrouter(device const float *w [[buffer(0)]], device const float *x [[buffer(1)]],
@@ -584,6 +662,100 @@ kernel void ikconvst(device const float *x [[buffer(0)]], device float *st [[buf
   st[c] = v[1];
   st[C + c] = v[2];
   st[2 * C + c] = v[3];
+}
+
+// Multi-position causal convolution fused with state update and optional rollback history (task #1054):
+// one thread per channel c loops over bi = 0..nb-1, reading st once and updating st (and hist if p[12]!=0)
+// in one dispatch. Exact same arithmetic as ikconv + ikconvh + ikconvst.
+// p: C, lag, residual, xoff, doff, grp, ooff, xstride, dstride, rstride, ostride, nb, save_hist
+kernel void ikconvm(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
+                    device const ushort *w [[buffer(2)]], device const float *dyn [[buffer(3)]],
+                    device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+                    device float *hist [[buffer(6)]], constant uint *p [[buffer(30)]],
+                    uint c [[thread_position_in_grid]]) {
+  uint C = p[0], nb = p[11];
+  bool lag = p[1] != 0u, has_res = p[2] != 0u, save_h = p[12] != 0u;
+  float h0 = st[c], h1 = st[C + c], h2 = st[2u * C + c], hp = st[3u * C + c];
+  if (save_h) {
+    hist[c] = h0;
+    hist[C + c] = h1;
+    hist[2u * C + c] = h2;
+  }
+  for (uint bi = 0; bi < nb; bi++) {
+    float cur = x[p[3] + bi * p[7] + c];
+    if (save_h) hist[(3u + bi) * C + c] = cur;
+    float k0, k1, k2, k3;
+    if (lag) {
+      uint d = p[4] + bi * p[8] + (c / p[5]) * 4u;
+      k0 = ikbf(w[c]) + dyn[d];
+      k1 = ikbf(w[C + c]) + dyn[d + 1u];
+      k2 = ikbf(w[2u * C + c]) + dyn[d + 2u];
+      k3 = ikbf(w[3u * C + c]) + dyn[d + 3u];
+    } else {
+      k0 = ikbf(w[c * 4u + 3u]);
+      k1 = ikbf(w[c * 4u + 2u]);
+      k2 = ikbf(w[c * 4u + 1u]);
+      k3 = ikbf(w[c * 4u]);
+    }
+    float s = fma(k0, cur, fma(k3, h0, fma(k2, h1, fma(k1, h2, cur))));
+    s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
+    out[p[6] + bi * p[10] + c] = p[2] != 0u ? s + res[bi * p[9] + c] : s;
+    hp = h0; h0 = h1; h1 = h2; h2 = cur;
+  }
+  st[3u * C + c] = hp;
+  st[c] = h0;
+  st[C + c] = h1;
+  st[2u * C + c] = h2;
+}
+
+static inline void ikconvm1(const device float *x, device float *st, const device ushort *w, device float *out,
+                            device float *hist, uint C, bool lag, uint xoff, uint dynoff, uint grp, uint ooff,
+                            uint xstride, uint ostride, uint nb, bool save_h, uint c) {
+  float h0 = st[c], h1 = st[C + c], h2 = st[2u * C + c], hp = st[3u * C + c];
+  if (save_h) {
+    hist[c] = h0;
+    hist[C + c] = h1;
+    hist[2u * C + c] = h2;
+  }
+  for (uint bi = 0; bi < nb; bi++) {
+    float cur = x[xoff + bi * xstride + c];
+    if (save_h) hist[(3u + bi) * C + c] = cur;
+    float k0, k1, k2, k3;
+    if (lag) {
+      uint d = dynoff + bi * xstride + (c / grp) * 4u;
+      k0 = ikbf(w[c]) + x[d];
+      k1 = ikbf(w[C + c]) + x[d + 1u];
+      k2 = ikbf(w[2u * C + c]) + x[d + 2u];
+      k3 = ikbf(w[3u * C + c]) + x[d + 3u];
+    } else {
+      k0 = ikbf(w[c * 4u + 3u]);
+      k1 = ikbf(w[c * 4u + 2u]);
+      k2 = ikbf(w[c * 4u + 1u]);
+      k3 = ikbf(w[c * 4u]);
+    }
+    float s = fma(k0, cur, fma(k3, h0, fma(k2, h1, fma(k1, h2, cur))));
+    s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
+    out[ooff + bi * ostride + c] = s;
+    hp = h0; h0 = h1; h1 = h2; h2 = cur;
+  }
+  st[3u * C + c] = hp;
+  st[c] = h0;
+  st[C + c] = h1;
+  st[2u * C + c] = h2;
+}
+
+// Paired k/v multi-position causal convolution fused with state update and optional history (task #1054).
+// p: C, lag, xoff0, xoff1, dynoff, grp, ooff, xstride, ostride, nb, save_hist
+kernel void ikconvm2(device const float *x0 [[buffer(0)]], device const float *x1 [[buffer(1)]],
+                     device float *st0 [[buffer(2)]], device float *st1 [[buffer(3)]],
+                     device const ushort *w0 [[buffer(4)]], device const ushort *w1 [[buffer(5)]],
+                     device float *out0 [[buffer(6)]], device float *out1 [[buffer(7)]],
+                     device float *hist0 [[buffer(8)]], device float *hist1 [[buffer(9)]],
+                     constant uint *p [[buffer(30)]], uint t [[thread_position_in_grid]]) {
+  uint C = p[0], c = t % C;
+  bool lag = p[1] != 0u, save_h = p[10] != 0u;
+  if (t < C) ikconvm1(x0, st0, w0, out0, hist0, C, lag, p[2], p[4], p[5], p[6], p[7], p[8], p[9], save_h, c);
+  else ikconvm1(x1, st1, w1, out1, hist1, C, lag, p[3], p[4], p[5], p[6], p[7], p[8], p[9], save_h, c);
 }
 
 // The first key position b of a batch attends to, and how many: every held position, or the last `window`.
