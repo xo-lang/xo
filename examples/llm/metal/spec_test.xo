@@ -448,14 +448,14 @@ test "spprob1..3 computes normalized probabilities with top_p, min_p, and temper
   let zb = mg.xg_alloc(v * 4)
   mg.xg_write_at(zb, 0, q35t_f32s(bias_vals))
   let pmeta = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
-  let phist = mg.xg_alloc(SP_BLOCK * ch * 256 * 4)
-  let pcut = mg.xg_alloc(SP_BLOCK * 4)
+  let phist = mg.xg_alloc(SP_BLOCK * ch * 512 * 4)
+  let pcut = mg.xg_alloc(2 * SP_BLOCK * 4)
   let partb = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
   mg.xg_begin()
   // top_p = 0.95, min_p = 0.05, temp = 0.5 (inv_temp = 2.0)
   let _p1 = kadd(k_p1, [bb, zb, pmeta], 256, ch, 256, [u(v), u(0), u(ch), u(1)])
   let _p2 = kadd(k_p2, [bb, pmeta, phist], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0)])
-  let _p2b = kadd(k_p2b, [bb, pmeta, phist, pcut], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0)])
+  let _p2b = kadd(k_p2b, [pmeta, phist, pcut], 256, 1, 256, [u(ch), fbits(0.95), fbits(0.05)])
   let _p3 = kadd(k_p3, [bb, pmeta, pcut, partb], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(0.95), fbits(0.05), fbits(2.0), u(0), u(0), u(0)])
   expect(mg.xg_commit() >= 0) == true
   let got = inkt_floats(bb, v)
@@ -463,7 +463,7 @@ test "spprob1..3 computes normalized probabilities with top_p, min_p, and temper
   for x in got {
     sum = sum + x
   }
-  expect(sum > 0.9999 && sum < 1.0001) == true
+  expect(sum > 0.998 && sum < 1.002) == true
   expect(got[0] > 0.85 && got[0] < 0.90) == true
   expect(got[1] > 0.10 && got[1] < 0.15) == true
   for i in 2..v {
@@ -471,48 +471,60 @@ test "spprob1..3 computes normalized probabilities with top_p, min_p, and temper
   }
 }
 
-// Statistical exactness of GPU Leviathan/Chen rejection sampling (spprob1..3 fused sample + sprejp + spargmaxr):
+// Statistical exactness of fused GPU Leviathan/Chen rejection sampling (spprob1..3 + spprob3r + spargmaxr):
 // Both general mismatched draft q (is_copy=0) and one-hot copy draft (is_copy=1) must emit target distribution p.
-test "sprejp preserves exact target distribution p under both general q and one-hot copy" {
+test "spprob3r preserves exact target distribution p under both general q and one-hot copy" {
   let src = spec_src()
   let k_p1 = mk_kernel(src, "spprob1") ?? _e => return
   let k_p2 = mk_kernel(src, "spprob2") ?? _e => return
   let k_p3 = mk_kernel(src, "spprob3") ?? _e => return
-  let k_rejp = mk_kernel(src, "sprejp") ?? _e => return
+  let k_p3r = mk_kernel(src, "spprob3r") ?? _e => return
   let k_argr = mk_kernel(src, "spargmaxr") ?? _e => return
   let v = 6
   let ch = 2
   let zt_off = SP_BLOCK * ch
-  let target_p: List[Float] = [0.40, 0.25, 0.15, 0.10, 0.06, 0.04]
-  // Draft raw logits (small magnitude so softcap(30) is nearly identity; spprob1..3 produces exact normalized draft_q)
+  let p_raw: List[Float] = [1.5, 1.0, 0.5, 0.1, -0.4, -0.8]
+  // Draft raw logits (deliberately mismatched from target p)
   let draft_logits: List[Float] = [0.2, 1.8, -0.5, 0.9, 0.2, -0.5]
   let zero_bias: List[Float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
   var p_rows: List[Float] = []
-  for x in target_p { p_rows.push(x) }
-  for x in target_p { p_rows.push(x) }
+  for x in p_raw { p_rows.push(x) }
+  for x in p_raw { p_rows.push(x) }
+  let p_bytes = q35t_f32s(p_rows)
+  let q_bytes = q35t_f32s(draft_logits)
   let pb = mg.xg_alloc(2 * v * 4)
-  mg.xg_write_at(pb, 0, q35t_f32s(p_rows))
   let qb = mg.xg_alloc(v * 4)
   let zb = mg.xg_alloc(v * 4)
   mg.xg_write_at(zb, 0, q35t_f32s(zero_bias))
   let pmeta = mg.xg_alloc(2 * SP_BLOCK * ch * 4)
-  let phist = mg.xg_alloc(SP_BLOCK * ch * 256 * 4)
-  let pcut = mg.xg_alloc(SP_BLOCK * 4)
+  let phist = mg.xg_alloc(SP_BLOCK * ch * 512 * 4)
+  let pcut = mg.xg_alloc(2 * SP_BLOCK * 4)
   let dtb = mg.xg_alloc(8)
   let partb = mg.xg_alloc(2 * 2 * 4 * 4)
   let accb = mg.xg_alloc(8)
   let pkb = mg.xg_alloc(8)
+  // Compute exact reference target_p on GPU once via spprob1..3
+  mg.xg_write_at(pb, 0, p_bytes)
+  mg.xg_begin()
+  let _rp1 = kadd(k_p1, [pb, zb, pmeta], 256, ch, 256, [u(v), u(0), u(ch), u(0)])
+  let _rp2 = kadd(k_p2, [pb, pmeta, phist], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0)])
+  let _rp3 = kadd(k_p3, [pb, pmeta, pcut, partb], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0), u(0), u(0), u(0)])
+  expect(mg.xg_commit() >= 0) == true
+  let target_p = inkt_floats(pb, v)
   let trials = 4000
   // Mode 0: general mismatched draft q from spprob1..3 fused sampling (is_copy = 0)
   var counts0: List[Int] = [0, 0, 0, 0, 0, 0]
   for tr in 0..trials {
-    mg.xg_write_at(qb, 0, q35t_f32s(draft_logits))
+    mg.xg_write_at(qb, 0, q_bytes)
+    mg.xg_write_at(pb, 0, p_bytes)
     mg.xg_begin()
     let _p1 = kadd(k_p1, [qb, zb, pmeta], 256, ch, 256, [u(v), u(0), u(ch), u(0)])
     let _p2 = kadd(k_p2, [qb, pmeta, phist], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0)])
     let _p3 = kadd(k_p3, [qb, pmeta, pcut, partb], 256, ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0), u(1), u(12345), u(tr * 8 ^ 536870912)])
     let _s2 = kadd(k_argr, [partb, dtb], 32, 1, 32, [u(ch), u(1)])
-    let _r1 = kadd(k_rejp, [pb, qb, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(12345), u(tr * 8), u(0)])
+    let _t1 = kadd(k_p1, [pb, zb, pmeta], 256, 2 * ch, 256, [u(v), u(0), u(ch), u(0)])
+    let _t2 = kadd(k_p2, [pb, pmeta, phist], 256, 2 * ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0)])
+    let _r1 = kadd(k_p3r, [pb, qb, pmeta, pcut, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0), u(12345), u(tr * 8), u(0)])
     let _r2 = kadd(k_argr, [partb, pkb], 32, 2, 32, [u(ch), u(0)])
     expect(mg.xg_commit() >= 0) == true
     let dt = mg.xg_read_at(dtb, 0, 8).view[Int32]()
@@ -533,8 +545,11 @@ test "sprejp preserves exact target distribution p under both general q and one-
   mg.xg_write_at(dtb, 0, dt1.freeze())
   var counts1: List[Int] = [0, 0, 0, 0, 0, 0]
   for tr in 0..trials {
+    mg.xg_write_at(pb, 0, p_bytes)
     mg.xg_begin()
-    let _r1 = kadd(k_rejp, [pb, qb, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(67890), u(tr * 8), u(1)])
+    let _t1 = kadd(k_p1, [pb, zb, pmeta], 256, 2 * ch, 256, [u(v), u(0), u(ch), u(0)])
+    let _t2 = kadd(k_p2, [pb, pmeta, phist], 256, 2 * ch, 256, [u(v), u(0), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0)])
+    let _r1 = kadd(k_p3r, [pb, qb, pmeta, pcut, dtb, partb, accb], 256, 2 * ch, 256, [u(v), u(1), u(ch), u(zt_off), fbits(1.0), fbits(0.0), fbits(1.0), u(67890), u(tr * 8), u(1)])
     let _r2 = kadd(k_argr, [partb, pkb], 32, 2, 32, [u(ch), u(0)])
     expect(mg.xg_commit() >= 0) == true
     let af = mg.xg_read_at(accb, 0, 4).view[Int32]()

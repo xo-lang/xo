@@ -275,16 +275,17 @@ kernel void spargmaxp(device const float *base [[buffer(0)]], device const float
   }
 }
 
-// Stage 2: toks[p[1] + row] = the best of the row's p[0] chunk results (32 threads a row, p[0] <= 32). p: chunks, ti0
+// Stage 2: toks[p[1] + row] = the best of the row's p[0] chunk results (32 threads a row, any chunks). p: chunks, ti0
 kernel void spargmaxr(device const uint *part [[buffer(0)]], device int *toks [[buffer(1)]],
                       constant uint *p [[buffer(30)]], uint2 rt [[thread_position_in_grid]],
                       uint t [[thread_index_in_threadgroup]]) {
   uint row = rt.y;
   float v = -INFINITY;
   uint j = 0xFFFFFFFFu;
-  if (t < p[0]) {
-    v = as_type<float>(part[(row * p[0] + t) * 2]);
-    j = part[(row * p[0] + t) * 2 + 1];
+  for (uint c = t; c < p[0]; c += 32u) {
+    float cv = as_type<float>(part[(row * p[0] + c) * 2]);
+    uint cj = part[(row * p[0] + c) * 2 + 1];
+    if (cv > v || (cv == v && cj < j)) { v = cv; j = cj; }
   }
   float mv = simd_max(v);
   uint cand = v == mv ? j : 0xFFFFFFFFu;
@@ -440,7 +441,7 @@ kernel void spprob1(device float *base [[buffer(0)]], device const float *bias [
   float mx = -INFINITY;
   for (uint j = lo + tid; j < hi; j += SPW) {
     float raw = base[off + j] + (hb ? bias[j] : 0.0f);
-    float v = 30.0f * metal::precise::tanh(raw / 30.0f);
+    float v = 30.0f * tanh(raw * (1.0f / 30.0f));
     base[off + j] = v;
     mx = max(mx, v);
   }
@@ -454,8 +455,9 @@ kernel void spprob1(device float *base [[buffer(0)]], device const float *bias [
   }
 }
 
-// Stage 2: when top_p < 1.0, build a 256-bin mass histogram over [mx - 16, mx] per chunk into phist;
-// when top_p >= 1.0, compute chunk temperature-scaled normalizer z_t directly into pmeta[zt_off + g].
+// Stage 2: when top_p < 1.0, build dual 256-bin histograms over [mx - 16, mx] per chunk into phist (0..255: top_p
+// mass exp(v - mx); 256..511: temperature-scaled normalizer mass exp((v - mx) * it) for v >= mp_cut), so spprob2b
+// computes both pcut and z_t without re-reading the 201k vocabulary. When top_p >= 1.0, compute chunk z_t directly.
 // Grid: SPW by rows * chunks, threadgroup SPW. p: V, boff, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits
 kernel void spprob2(device const float *base [[buffer(0)]], device float *pmeta [[buffer(1)]],
                     device float *phist [[buffer(2)]], constant uint *p [[buffer(30)]],
@@ -463,6 +465,7 @@ kernel void spprob2(device const float *base [[buffer(0)]], device float *pmeta 
                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
   threadgroup float red[SPG];
   threadgroup atomic_uint h[256];
+  threadgroup atomic_uint ht[256];
   uint V = p[0], boff = p[1], chunks = p[2], zt_off = p[3];
   float top_p = as_type<float>(p[4]);
   float min_p = as_type<float>(p[5]);
@@ -474,27 +477,33 @@ kernel void spprob2(device const float *base [[buffer(0)]], device float *pmeta 
   uint cl = (V + chunks - 1u) / chunks;
   uint lo = chunk * cl, hi = min(V, lo + cl);
   ulong off = ulong(boff) + ulong(row) * V;
+  float mp_cut = min_p > 0.0f ? mx + log(min_p) : -INFINITY;
   if (top_p < 1.0f) {
     atomic_store_explicit(&h[tid], 0u, memory_order_relaxed);
+    atomic_store_explicit(&ht[tid], 0u, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     float lo_edge = mx - 16.0f;
     for (uint j = lo + tid; j < hi; j += SPW) {
       float v = base[off + j];
-      float w = metal::precise::exp(v - mx);
-      uint q = uint(w * 16384.0f + 0.5f);
-      if (q > 0u) {
-        uint bin = v < lo_edge ? 0u : min(255u, 1u + uint((v - lo_edge) * (254.0f / 16.0f)));
-        atomic_fetch_add_explicit(&h[bin], q, memory_order_relaxed);
+      float dv = v - mx;
+      uint bin = v < lo_edge ? 0u : min(255u, 1u + uint((v - lo_edge) * (254.0f / 16.0f)));
+      float w = exp(dv);
+      uint q = uint(w * 65536.0f + 0.5f);
+      if (q > 0u) atomic_fetch_add_explicit(&h[bin], q, memory_order_relaxed);
+      if (v >= mp_cut) {
+        float wt = exp(dv * it);
+        uint qt = uint(wt * 65536.0f + 0.5f);
+        if (qt > 0u) atomic_fetch_add_explicit(&ht[bin], qt, memory_order_relaxed);
       }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    phist[ulong(g) * 256u + tid] = float(atomic_load_explicit(&h[tid], memory_order_relaxed));
+    phist[ulong(g) * 512u + tid] = float(atomic_load_explicit(&h[tid], memory_order_relaxed));
+    phist[ulong(g) * 512u + 256u + tid] = float(atomic_load_explicit(&ht[tid], memory_order_relaxed));
   } else {
-    float cut = min_p > 0.0f ? mx + metal::precise::log(min_p) : -INFINITY;
     float zt = 0.0f;
     for (uint j = lo + tid; j < hi; j += SPW) {
       float v = base[off + j];
-      if (v >= cut) zt += metal::precise::exp((v - mx) * it);
+      if (v >= mp_cut) zt += exp((v - mx) * it);
     }
     zt = simd_sum(zt);
     if (li == 0) red[sg] = zt;
@@ -507,27 +516,27 @@ kernel void spprob2(device const float *base [[buffer(0)]], device float *pmeta 
   }
 }
 
-// Stage 2b (dispatched only when top_p < 1.0): reduce the 32 chunk histograms per row to find the top_p cut,
-// store pcut[row], and compute each chunk's temperature-scaled normalizer z_t into pmeta[zt_off + g].
-// Grid: SPW by rows * chunks, threadgroup SPW. p: V, boff, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits
-kernel void spprob2b(device const float *base [[buffer(0)]], device float *pmeta [[buffer(1)]],
-                     device const float *phist [[buffer(2)]], device float *pcut [[buffer(3)]],
-                     constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
-                     uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-                     uint li [[thread_index_in_simdgroup]]) {
-  threadgroup float H[256], red[SPG];
-  threadgroup float tcut;
-  uint V = p[0], boff = p[1], chunks = p[2], zt_off = p[3];
-  float top_p = as_type<float>(p[4]);
-  float min_p = as_type<float>(p[5]);
-  float it = as_type<float>(p[6]);
-  uint g = gt.y;
-  uint row = g / chunks, chunk = g % chunks;
+// Stage 2b (dispatched only when top_p < 1.0, 1 threadgroup per row, ZERO vocab read): reduce the chunk dual
+// histograms to find top_p cut and exact temperature normalizer z_t into pcut[row * 2] = cut, pcut[row * 2 + 1] = z_t.
+// Grid: SPW by rows, threadgroup SPW. p: chunks, top_p_bits, min_p_bits
+kernel void spprob2b(device const float *pmeta [[buffer(0)]], device const float *phist [[buffer(1)]],
+                     device float *pcut [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) {
+  threadgroup float H[256], Ht[256];
+  uint chunks = p[0];
+  float top_p = as_type<float>(p[1]);
+  float min_p = as_type<float>(p[2]);
+  uint row = gt.y;
   float mx = -INFINITY;
   for (uint c = 0; c < chunks; c++) mx = max(mx, pmeta[row * chunks + c]);
-  float hb = 0.0f;
-  for (uint c = 0; c < chunks; c++) hb += phist[ulong(row * chunks + c) * 256u + tid];
+  float hb = 0.0f, htb = 0.0f;
+  for (uint c = 0; c < chunks; c++) {
+    ulong base = ulong(row * chunks + c) * 512u;
+    hb += phist[base + tid];
+    htb += phist[base + 256u + tid];
+  }
   H[tid] = hb;
+  Ht[tid] = htb;
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (tid == 0) {
     float tot = 0.0f;
@@ -539,34 +548,18 @@ kernel void spprob2b(device const float *base [[buffer(0)]], device float *pmeta
       cum += H[b];
       if (cum >= target) { hit = b; break; }
     }
-    float cut = min_p > 0.0f ? mx + metal::precise::log(min_p) : -INFINITY;
+    float cut = min_p > 0.0f ? mx + log(min_p) : -INFINITY;
     float tp_cut = hit > 0 ? (mx - 16.0f + float(hit - 1) * (16.0f / 254.0f)) : -INFINITY;
     cut = max(cut, tp_cut);
-    tcut = cut;
-    if (chunk == 0u) pcut[row] = cut;
-  }
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float cut = tcut;
-  uint cl = (V + chunks - 1u) / chunks;
-  uint lo = chunk * cl, hi = min(V, lo + cl);
-  ulong off = ulong(boff) + ulong(row) * V;
-  float zt = 0.0f;
-  for (uint j = lo + tid; j < hi; j += SPW) {
-    float v = base[off + j];
-    if (v >= cut) zt += metal::precise::exp((v - mx) * it);
-  }
-  zt = simd_sum(zt);
-  if (li == 0) red[sg] = zt;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (tid == 0) {
-    float s = 0.0f;
-    for (uint q = 0; q < SPG; q++) s += red[q];
-    pmeta[zt_off + g] = s;
+    float zt = 0.0f;
+    for (int b = 255; b >= hit; b--) zt += Ht[b];
+    pcut[row * 2u] = cut;
+    pcut[row * 2u + 1u] = zt * (1.0f / 65536.0f);
   }
 }
 
-// Stage 3: write normalized probabilities in place into base[boff + row * V + j]; when do_sample != 0 (draft step),
-// also run fused Stage 1 Gumbel-max sampling into part (paired with spargmaxr Stage 2) in the same pass.
+// Stage 3 (draft step): write normalized probabilities in place into base[boff + row * V + j]; when do_sample != 0,
+// fuse Stage 1 Gumbel-max sampling into part (using (v - mx) * it + gumbel directly, no log()).
 // Grid: SPW by rows * chunks, threadgroup SPW. p: V, boff, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits, do_sample, seed, step
 kernel void spprob3(device float *base [[buffer(0)]], device const float *pmeta [[buffer(1)]],
                     device const float *pcut [[buffer(2)]], device uint *part [[buffer(3)]],
@@ -584,11 +577,13 @@ kernel void spprob3(device float *base [[buffer(0)]], device const float *pmeta 
   uint g = gt.y;
   uint row = g / chunks, chunk = g % chunks;
   float mx = -INFINITY, zt = 0.0f;
-  for (uint c = 0; c < chunks; c++) {
-    mx = max(mx, pmeta[row * chunks + c]);
-    zt += pmeta[zt_off + row * chunks + c];
+  for (uint c = 0; c < chunks; c++) mx = max(mx, pmeta[row * chunks + c]);
+  if (top_p < 1.0f) {
+    zt = pcut[row * 2u + 1u];
+  } else {
+    for (uint c = 0; c < chunks; c++) zt += pmeta[zt_off + row * chunks + c];
   }
-  float cut = top_p < 1.0f ? pcut[row] : (min_p > 0.0f ? mx + metal::precise::log(min_p) : -INFINITY);
+  float cut = top_p < 1.0f ? pcut[row * 2u] : (min_p > 0.0f ? mx + log(min_p) : -INFINITY);
   float inv_z = zt > 0.0f ? (1.0f / zt) : 0.0f;
   uint cl = (V + chunks - 1u) / chunks;
   uint lo = chunk * cl, hi = min(V, lo + cl);
@@ -597,10 +592,11 @@ kernel void spprob3(device float *base [[buffer(0)]], device const float *pmeta 
   uint bi = 0xFFFFFFFFu;
   for (uint j = lo + tid; j < hi; j += SPW) {
     float v = base[off + j];
-    float pr = v >= cut ? metal::precise::exp((v - mx) * it) * inv_z : 0.0f;
+    float sc_v = (v - mx) * it;
+    float pr = v >= cut ? exp(sc_v) * inv_z : 0.0f;
     base[off + j] = pr;
-    if (do_samp && pr > 0.0f) {
-      float sc = metal::precise::log(pr) + spgumbel(seed, step, j);
+    if (do_samp && v >= cut) {
+      float sc = sc_v + spgumbel(seed, step, j);
       if (sc > best) { best = sc; bi = j; }
     }
   }
@@ -621,53 +617,78 @@ kernel void spprob3(device float *base [[buffer(0)]], device const float *pmeta 
   }
 }
 
-// Stage 1 exact Leviathan/Chen rejection check + residual/bonus Gumbel-max sampling for d drafts + 1 bonus row
-// (paired with spargmaxr Stage 2). For row < d: writes acc[row] = (u * q[tok] <= p[tok]) and samples from
-// unnormalized residual max(p - q, 0) (or p with tok masked out when is_copy != 0). For row == d: samples bonus ~ p_d.
-// Grid: SPW by (d + 1) * chunks, threadgroup SPW. p: V, d, chunks, seed, step_base, is_copy
-kernel void sprejp(device const float *pt [[buffer(0)]], device const float *qd [[buffer(1)]],
-                   device const int *dt [[buffer(2)]], device uint *part [[buffer(3)]],
-                   device int *acc [[buffer(4)]], constant uint *p [[buffer(30)]],
-                   uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
-                   uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
+// Fused Stage 3 + Leviathan/Chen rejection check + residual/bonus Gumbel-max sampling for verify (task #1054):
+// reads softcapped target logits directly from pt without writing normalized p back to DRAM (eliminating 1.6M
+// float writes + 1.6M float reads per verify step). Paired with spargmaxr Stage 2.
+// Grid: SPW by (d + 1) * chunks, threadgroup SPW.
+// p: V, d, chunks, zt_off, top_p_bits, min_p_bits, inv_temp_bits, seed, step_base, is_copy
+kernel void spprob3r(device const float *pt [[buffer(0)]], device const float *qd [[buffer(1)]],
+                     device const float *pmeta [[buffer(2)]], device const float *pcut [[buffer(3)]],
+                     device const int *dt [[buffer(4)]], device uint *part [[buffer(5)]],
+                     device int *acc [[buffer(6)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint li [[thread_index_in_simdgroup]]) {
   threadgroup float pv[SPG];
   threadgroup uint pi[SPG];
-  uint V = p[0], d = p[1], chunks = p[2], seed = p[3], step_base = p[4];
-  bool is_copy = p[5] != 0u;
+  uint V = p[0], d = p[1], chunks = p[2], zt_off = p[3];
+  float top_p = as_type<float>(p[4]);
+  float min_p = as_type<float>(p[5]);
+  float it = as_type<float>(p[6]);
+  uint seed = p[7], step_base = p[8];
+  bool is_copy = p[9] != 0u;
   uint g = gt.y;
-  uint row = g / chunks;
-  uint chunk = g % chunks;
+  uint row = g / chunks, chunk = g % chunks;
+  float mx = -INFINITY, zt = 0.0f;
+  for (uint c = 0; c < chunks; c++) mx = max(mx, pmeta[row * chunks + c]);
+  if (top_p < 1.0f) {
+    zt = pcut[row * 2u + 1u];
+  } else {
+    for (uint c = 0; c < chunks; c++) zt += pmeta[zt_off + row * chunks + c];
+  }
+  float cut = top_p < 1.0f ? pcut[row * 2u] : (min_p > 0.0f ? mx + log(min_p) : -INFINITY);
+  float inv_z = zt > 0.0f ? (1.0f / zt) : 0.0f;
+  ulong roff = ulong(row) * V;
   if (row < d && chunk == 0u && tid == 0u) {
     uint tok = uint(dt[row + 1u]);
-    float p_tok = tok < V ? pt[ulong(row) * V + tok] : 0.0f;
-    float q_tok = is_copy ? 1.0f : (tok < V ? qd[ulong(row) * V + tok] : 0.0f);
+    float p_tok = 0.0f;
+    if (tok < V) {
+      float vt = pt[roff + tok];
+      if (vt >= cut) p_tok = exp((vt - mx) * it) * inv_z;
+    }
+    float q_tok = is_copy ? 1.0f : (tok < V ? qd[roff + tok] : 0.0f);
     float u = spunif(seed, step_base + row);
     acc[row] = (q_tok > 0.0f && u * q_tok <= p_tok) ? 1 : 0;
   }
   uint cl = (V + chunks - 1u) / chunks;
-  uint lo = chunk * cl;
-  uint hi = min(V, lo + cl);
-  ulong roff = ulong(row) * V;
+  uint lo = chunk * cl, hi = min(V, lo + cl);
   float best = -INFINITY;
   uint bi = 0xFFFFFFFFu;
   if (row == d) {
     uint st = step_base + d;
     for (uint j = lo + tid; j < hi; j += SPW) {
-      float pr = pt[roff + j];
-      if (pr > 0.0f) {
-        float v = metal::precise::log(pr) + spgumbel(seed, st, j);
-        if (v > best) { best = v; bi = j; }
+      float v = pt[roff + j];
+      if (v >= cut) {
+        float sc = (v - mx) * it + spgumbel(seed, st, j);
+        if (sc > best) { best = sc; bi = j; }
       }
     }
   } else {
     uint tok = uint(dt[row + 1u]);
     uint st = (step_base + row) ^ 0x40000000u;
     for (uint j = lo + tid; j < hi; j += SPW) {
-      float pr = pt[roff + j];
-      float w = is_copy ? (j == tok ? 0.0f : pr) : max(pr - qd[roff + j], 0.0f);
-      if (w > 0.0f) {
-        float v = metal::precise::log(w) + spgumbel(seed, st, j);
-        if (v > best) { best = v; bi = j; }
+      float v = pt[roff + j];
+      if (is_copy) {
+        if (v >= cut && j != tok) {
+          float sc = (v - mx) * it + spgumbel(seed, st, j);
+          if (sc > best) { best = sc; bi = j; }
+        }
+      } else {
+        float pr = v >= cut ? exp((v - mx) * it) * inv_z : 0.0f;
+        float w = pr - qd[roff + j];
+        if (w > 0.0f) {
+          float sc = log(w) + spgumbel(seed, st, j);
+          if (sc > best) { best = sc; bi = j; }
+        }
       }
     }
   }

@@ -27,7 +27,7 @@ const K_SPEC: Str = embed("kernels/spec.metal")
 const SP_BLOCK: Int = 8
 const SP_RANK: Int = 256
 // the chunks a row of the vocabulary is split in for the greedy pick (spargmaxr reads them with 32 threads)
-const SP_ARG: Int = 32
+const SP_ARG: Int = 64
 const SP_WINDOW: Int = 1024
 
 fn spec_src() -> Str {
@@ -142,7 +142,7 @@ struct Spec {
   k_prob2: Int
   k_prob2b: Int
   k_prob3: Int
-  k_rejp: Int
+  k_prob3r: Int
 }
 
 // Sampling parameters for a speculative round: temp <= 0.0 selects greedy argmax; temp > 0.0 runs exact
@@ -677,7 +677,7 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     mctx: ink_alloc(7 * 768)?, mctx2: ink_alloc(768)?, mraw: ink_alloc(768)?, mstate: ink_alloc(SP_RANK)?,
     mvec: ink_alloc(2 * SP_RANK)?, mlat: ink_alloc(SP_RANK)?, mbias: ink_alloc(vocab)?, frn: ink_alloc(h)?,
     dt: ink_alloc(SP_BLOCK)?, pk: ink_alloc(SP_BLOCK)?, acc: ink_alloc(SP_BLOCK)?,
-    pmeta: ink_alloc(2 * SP_BLOCK * SP_ARG)?, phist: ink_alloc(SP_BLOCK * SP_ARG * 256)?, pcut: ink_alloc(SP_BLOCK)?,
+    pmeta: ink_alloc(2 * SP_BLOCK * SP_ARG)?, phist: ink_alloc(SP_BLOCK * SP_ARG * 512)?, pcut: ink_alloc(2 * SP_BLOCK)?,
     zb: ink_alloc(vocab)?,
     k_lin: mk_kernel(src, "splin")?, k_lin8: mk_kernel(src, "splin8")?,
     k_mix: mk_kernel(src, "spmix")?, k_qkn: mk_kernel(src, "spqkn")?,
@@ -686,7 +686,7 @@ fn (var m: Ink) spec_attach(fs: Fs, dir: Str) -> Spec ! Str {
     k_zero: mk_kernel(src, "spzero")?, k_argmax: mk_kernel(src, "spargmaxp")?, k_argmaxr: mk_kernel(src, "spargmaxr")?, part: ink_alloc(2 * SP_BLOCK * SP_ARG)?, k_fold: mk_kernel(src, "spfold")?,
     k_convset: mk_kernel(src, "spconvset")?, k_copybf: mk_kernel(src, "spcopybf")?, k_mm: mk_kernel(src, "spmm")?,
     k_prob1: mk_kernel(src, "spprob1")?, k_prob2: mk_kernel(src, "spprob2")?, k_prob2b: mk_kernel(src, "spprob2b")?,
-    k_prob3: mk_kernel(src, "spprob3")?, k_rejp: mk_kernel(src, "sprejp")?,
+    k_prob3: mk_kernel(src, "spprob3")?, k_prob3r: mk_kernel(src, "spprob3r")?,
   }
   // the hooks of the target
   m.tapb = ink_alloc(4 * m.bx * h)?
@@ -810,9 +810,9 @@ fn (m: Ink) spec_append(sp: Spec, nb: Int, pos0: Int) -> Bool {
   m.spec_append_win(sp, nb, pos0, 0, nb, true)
 }
 
-// Parallel 32-chunk probability normalization (softcap 30, optional top_p 256-bin histogram + min_p cut, temperature
-// softmax) in place in `base[boff + row * vocab ..]`. When `do_samp` is true (draft step), fuses Stage 1 Gumbel-max
-// sampling into Stage 3 and writes the sampled token into `sp.dt[ti0]`.
+// Parallel 64-chunk probability normalization (softcap 30, dual-histogram top_p + min_p cut with zero-read
+// spprob2b, temperature softmax) in place in `base[boff + row * vocab ..]`. When `do_samp` is true (draft step),
+// fuses Stage 1 Gumbel-max sampling into Stage 3 and writes the sampled token into `sp.dt[ti0]`.
 fn (sp: Spec) enc_probs(base: Int, bias: Int, boff: Int, rows: Int, has_bias: Bool, samp: SpecSample, do_samp: Bool, step_val: Int, ti0: Int) {
   let g = rows * SP_ARG
   let zt_off = SP_BLOCK * SP_ARG
@@ -822,7 +822,7 @@ fn (sp: Spec) enc_probs(base: Int, bias: Int, boff: Int, rows: Int, has_bias: Bo
   let _p1 = kadd(sp.k_prob1, [base, bias, sp.pmeta], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(if has_bias { 1 } else { 0 })])
   let _p2 = kadd(sp.k_prob2, [base, sp.pmeta, sp.phist], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits])
   if samp.top_p < 1.0 {
-    let _p2b = kadd(sp.k_prob2b, [base, sp.pmeta, sp.phist, sp.pcut], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits])
+    let _p2b = kadd(sp.k_prob2b, [sp.pmeta, sp.phist, sp.pcut], 256, rows, 256, [u(SP_ARG), tp_bits, mp_bits])
   }
   let _p3 = kadd(sp.k_prob3, [base, sp.pmeta, sp.pcut, sp.part], 256, g, 256, [u(sp.vocab), u(boff), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(if do_samp { 1 } else { 0 }), u(samp.seed), u(step_val)])
   if do_samp {
@@ -907,12 +907,22 @@ fn (m: Ink) spec_enc_rollback(sp: Spec, kept: Int) {
   }
 }
 
-// Encode target probability normalization + Leviathan/Chen rejection check + residual/bonus Gumbel-max sampling
-// into the open verify command buffer (writes acc flags to sp.acc[0..nb-1] and residual/bonus tokens to sp.pk[0..nb]).
+// Encode fused target probability normalization + Leviathan/Chen rejection check + residual/bonus Gumbel-max
+// sampling into the open verify command buffer (writes acc flags to sp.acc[0..nb-1] and residual/bonus tokens
+// to sp.pk[0..nb] without writing normalized target probabilities back to lga).
 fn (sp: Spec) enc_verify_samp(lga: Int, nb: Int, samp: SpecSample, is_copy: Bool) {
   let d = nb - 1
-  sp.enc_probs(lga, sp.zb, 0, nb, false, samp, false, 0, 0)
-  let _rj = kadd(sp.k_rejp, [lga, sp.base, sp.dt, sp.part, sp.acc], 256, nb * SP_ARG, 256, [u(sp.vocab), u(d), u(SP_ARG), u(samp.seed), u(samp.step * 8), u(if is_copy { 1 } else { 0 })])
+  let g = nb * SP_ARG
+  let zt_off = SP_BLOCK * SP_ARG
+  let tp_bits = fbits(samp.top_p)
+  let mp_bits = fbits(samp.min_p)
+  let it_bits = fbits(1.0 / samp.temp)
+  let _p1 = kadd(sp.k_prob1, [lga, sp.zb, sp.pmeta], 256, g, 256, [u(sp.vocab), u(0), u(SP_ARG), u(0)])
+  let _p2 = kadd(sp.k_prob2, [lga, sp.pmeta, sp.phist], 256, g, 256, [u(sp.vocab), u(0), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits])
+  if samp.top_p < 1.0 {
+    let _p2b = kadd(sp.k_prob2b, [sp.pmeta, sp.phist, sp.pcut], 256, nb, 256, [u(SP_ARG), tp_bits, mp_bits])
+  }
+  let _rj = kadd(sp.k_prob3r, [lga, sp.base, sp.pmeta, sp.pcut, sp.dt, sp.part, sp.acc], 256, g, 256, [u(sp.vocab), u(d), u(SP_ARG), u(zt_off), tp_bits, mp_bits, it_bits, u(samp.seed), u(samp.step * 8), u(if is_copy { 1 } else { 0 })])
   let _rr = kadd(sp.k_argmaxr, [sp.part, sp.pk], 32, nb, 32, [u(SP_ARG), u(0)])
 }
 

@@ -6202,6 +6202,70 @@ kernel void ikatp1q(device const float *qm [[buffer(0)]], device const uchar *kq
   }
 }
 
+// Multi-row (nb = 2..8) 8-bit KV cache verify attention (XO_INK_KV8=1, task #1054): ikatpr1 reading 8-bit kq/vq
+// with ikq8x4, matching ikatp1q bit-for-bit per row.
+// p: P0, kv width, ring, slide, window, E, B, per, scale/sqrt(D) bits, sink offset, heads, d_rel, proj row
+// stride, kv heads, queries' row stride (heads * D), rel row stride (heads * d_rel)
+kernel void ikatpr1q(device const float *qc [[buffer(0)]], device const uchar *kq [[buffer(1)]],
+                     device const uchar *vq [[buffer(2)]], device const ushort *rel [[buffer(3)]],
+                     device const float *sink [[buffer(4)]], device float *part [[buffer(5)]],
+                     device const float *rr [[buffer(6)]], constant uint *p [[buffer(30)]], uint3 tg [[threadgroup_position_in_grid]],
+                     uint lid [[thread_index_in_threadgroup]]) {
+  uint sg = lid / 32u, lane = lid % 32u, row = tg.y / p[13], g = tg.y % p[13], h = g * p[7] + sg, blk = tg.x, B = p[6], E = p[5];
+  uint pos = p[0] + row;
+  uint J0 = (p[3] != 0u && pos + 1u > p[4]) ? pos + 1u - p[4] : 0u;
+  uint KT = pos - J0 + 1u;
+  float sd = as_type<float>(p[8]);
+  float q[4], o[4] = {0, 0, 0, 0};
+  const device float *qp = qc + ulong(row) * p[14] + ulong(h) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) q[i] = qp[i] * sd;
+  float mx = -3.0e38f, sm = 0;
+  if (blk == 0) { mx = sink[ulong(row) * p[12] + p[9] + h]; sm = 1.0f; }
+  const device float *rrow = rr + ulong(row) * p[15];
+  float rv = lane < p[11] ? rrow[h * p[11] + lane] : 0.0f;
+  const ulong rs = ulong(p[1]) + ulong(p[1] / 64u) * 4u;
+  ulong rw = ulong(p[2]) * rs, sb = ulong(B % p[2]) * rs, gl = g * 128u + lane * 4u, gs = ulong(p[1]) + (g * 2u + lane / 16u) * 4u;
+  ulong rb = ulong((J0 + blk) % p[2]) * rs;
+  uint c = blk;
+  for (; c + 3u * B < KT; c += 4u * B) {
+    float4 kr[4], vr[4];
+    for (uint t = 0; t < 4; t++) {
+      kr[t] = ikq8x4(kq + rb + gl, kq + rb + gs);
+      vr[t] = ikq8x4(vq + rb + gl, vq + rb + gs);
+      rb += sb; if (rb >= rw) rb -= rw;
+    }
+    for (uint t = 0; t < 4; t++) {
+      float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+      s = simd_sum(s);
+      uint e = KT - 1u - (c + t * B);
+      if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+      float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+      mx = nm; sm = sm * f + x;
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+    }
+  }
+  for (; c < KT; c += B) {
+    const float4 kv = ikq8x4(kq + rb + gl, kq + rb + gs);
+    const float4 vv = ikq8x4(vq + rb + gl, vq + rb + gs);
+    rb += sb; if (rb >= rw) rb -= rw;
+    float s = q[0] * kv[0] + q[1] * kv[1] + q[2] * kv[2] + q[3] * kv[3];
+    s = simd_sum(s);
+    uint e = KT - 1u - c;
+    if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+    float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+    mx = nm; sm = sm * f + x;
+    for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vv[i];
+  }
+  ulong H = p[10];
+  device float *pb = part + ulong(row) * H * B * 130u;
+  device float *op = pb + (ulong(h) * B + blk) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) op[i] = o[i];
+  if (lane == 0) {
+    pb[H * B * 128u + ulong(h) * B + blk] = sm;
+    pb[H * B * 128u + H * B + ulong(h) * B + blk] = mx;
+  }
+}
+
 // The experts' product as mlx's gather_qmm_rhs_nax does it (task #1051, XO_INK_FUSE bit 1152921504606846976): ikxqfn, a threadgroup of
 // kernel takes an expert's rows in tiles of up to 64, the last one partial (no separate kernel for the
 // leftover units). From mlx 0.32.5: mlx/backend/metal/kernels/fp_quantized_nax.h (fp_gather_qmm_rhs_nax, 1263

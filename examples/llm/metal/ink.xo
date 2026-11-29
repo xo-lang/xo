@@ -471,6 +471,7 @@ struct Ink {
   k_kvq: Int
   k_attfdq: Int
   k_atp1q: Int
+  k_atpr1q: Int
   // (a batch's one pass attention on the 8 bit copy: ikattfnq, the nax form, XO_INK_KV8 and the nax bit)
   k_attfnq: Int
   // a batch's attention by matmul2d (XO_INK_AMM, 1 by default; task #1020 stage 6): the queries by head (qm)
@@ -1146,7 +1147,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_attqg1: mk_kernel(src, "ikattqg1")?, k_attqm1: mk_kernel(src, "ikattqm1")?, k_attsm3: mk_kernel(src, "ikattsm3")?,
     k_attvm1: mk_kernel(src, "ikattvm1")?, k_attvr2: mk_kernel(src, "ikattvr2")?,
     k_attfb: mk_kernel(src, "ikattfb")?, k_attfd: mk_kernel(src, "ikattfd3")?, k_attfm: mk_kernel(src, "ikattfm")?,
-    kv8: 0, kv8drop: 0, k_attfnq: mk_kernel(src, "ikattfnq")?, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?,
+    kv8: 0, kv8drop: 0, k_attfnq: mk_kernel(src, "ikattfnq")?, k_kvq: mk_kernel(src, "ikkvq")?, k_attfdq: mk_kernel(src, "ikattfd3q")?, k_atp1q: mk_kernel(src, "ikatp1q")?, k_atpr1q: mk_kernel(src, "ikatpr1q")?,
     vpart: ink_alloc((max_pos / INK_VR + 2) * kvh * 8 * hd)?, gen1: 1,
     k_ctln: mk_kernel(src, "ikctln")?, k_ctlnh: mk_kernel(src, "ikctlnh")?, k_mmn: mk_kernel(src, "ikmmn")?, xn2: ink_alloc(bx * 2 * h)?,
     k_xact: mk_kernel(src, "ikxact")?, k_xsums: mk_kernel(src, "ikxsums")?, k_xqfg: mk_kernel(src, "ikxqfg")?, k_xqfnb: mk_kernel(src, "ikxqfnb")?, k_qdso: mk_kernel(src, "ikqdso")?, k_xqfg128: mk_kernel(src, "ikxqfg128")?, k_xtl128: mk_kernel(src, "ikxtiles128")?, k_xqfn128: mk_kernel(src, "ikxqfn128")?, k_xqfnb128: mk_kernel(src, "ikxqfnb128")?, k_xsumsb: mk_kernel(src, "ikxsumsb")?, fxh: ink_alloc(bx * h / 2 + 16)?,
@@ -1991,9 +1992,10 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     let slide = if ly.sliding { 1 } else { 0 }
     let per = m.heads / m.kv_heads
     let nbk_atp = if ly.sliding { m.atpb_s } else { m.atpb_g }
-    // Allow MLX two-pass attention (ikatp1/ikatp2 for nb=1 and ikatpr1/ikatpr2 for nb=2..8) from pos=0 up whenever
-    // m.att has room, so short prompts (pos < 512) get fast verify and bit-exact plain==verify parity.
-    let atp_short = m.fuse & INK_FB_55 != 0 && m.kvh == 3 && m.kv8 == 0 && per == 3 && hd == 128 && m.gen1 > 0 && m.fuse & INK_FB_56 == 0 && !m.xhbit(16) && m.d_rel <= 32 && ink_atp_fits(nb, nbk_atp, m.max_pos)
+    let kv8_layer = m.kv8 > 0 && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2))
+    // Allow MLX two-pass attention (ikatp1/ikatp2 for nb=1 and ikatpr1/ikatpr2 for nb=2..8, plus 8-bit ikatp1q/ikatpr1q
+    // under XO_INK_KV8) from pos=0 up whenever m.att has room, so short prompts and KV8 verify get fast bit-exact parity.
+    let atp_short = m.fuse & INK_FB_55 != 0 && m.kvh == 3 && (m.kv8 == 0 || kv8_layer) && per == 3 && hd == 128 && m.gen1 > 0 && m.fuse & INK_FB_56 == 0 && !m.xhbit(16) && m.d_rel <= 32 && ink_atp_fits(nb, nbk_atp, m.max_pos)
     // (XO_INK_FUSE bit 4: when this position's attention goes through matmul2d, the branch below with
     // m.gen1, ikqkvg also lays the queries out by key head in m.qm, which ikattqg1 did in a dispatch of its own)
     let qg1 = m.fuse & INK_FB_2 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && (pos + 1 >= INK_G1K || atp_short) && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
@@ -2007,7 +2009,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     }
     // (attention INK_B positions at a time, the score buffer's room: sb0 the part's first position, sn its count)
     var sb0 = 0
-    let kv8_gen = m.kv8 > 0 && nb == 1 && per == 3 && hd == 128 && m.gen1 > 0 && pos + 1 >= INK_G1K && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2))
+    let kv8_gen = kv8_layer && per == 3 && hd == 128 && m.gen1 > 0 && ((nb == 1 && (pos + 1 >= INK_G1K || atp_short)) || (nb > 1 && nb <= 8 && m.fuse & INK_FB_58 != 0 && atp_short))
     if m.fuse & INK_FB_35 != 0 && m.amm > 0 && (nb >= INK_MM || (m.kv8drop > 0 && !kv8_gen)) && hd == 128 && !m.xhbit(16) {
       // (XO_INK_FUSE bit 34359738368: the whole batch in one pass, mlx-lm's method; no score buffer, so no parts)
       if m.fuse & INK_FB_37 != 0 && m.extent % 64 == 0 && m.d_rel == 16 {
@@ -2118,10 +2120,14 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
         continue
       }
       if m.fuse & INK_FB_58 != 0 && nb > 1 && nb <= 8 && atp_short {
-        // (XO_INK_FUSE bit 288230376151711744, task #1054: the rows' attention as oMLX's rows_attention: ikatp1's one position over
+        // (XO_INK_FUSE bit 288230376151711744, task #1054: the rows' attention as oMLX's rows_attention: ikatp1/ikatp1q over
         // each row's own keys, a grid row by kv head; the rows' bits are the one position's)
         let nbk = nbk_atp
-        let _p1 = kadd(m.k_atpr1, [m.qc, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+        if kv8_layer {
+          let _p1 = kadd(m.k_atpr1q, [m.qc, vs.kq, vs.vq, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+        } else {
+          let _p1 = kadd(m.k_atpr1, [m.qc, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(pos), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+        }
         let _p2 = kadd(m.k_atpr2, [m.att, m.proj, m.ho], 1024 * m.heads, nb, 1024, [u(nbk), u(m.heads), u(roff + nr), u(pw)])
         sb0 = nb
         continue
@@ -2134,9 +2140,9 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
         let kt64 = ((kt + 63) / 64) * 64
         let s2 = m.max_pos + 64
         let ranges = (kt64 + INK_VR - 1) / INK_VR
-        if m.kv8 > 0 && per == 3 && hd == 128 && ((!ly.sliding && m.kv8 != 3) || (ly.sliding && m.kv8 != 2)) {
-          // (XO_INK_KV8: the 8 bit caches; full layers by the flash decode, sliding layers by the two pass kernels)
-          if !ly.sliding {
+        if kv8_layer && per == 3 && hd == 128 {
+          // (XO_INK_KV8: the 8 bit caches; flash decode for >= 32,768 keys, two-pass ikatp1q below to match ikatpr1q bit-for-bit)
+          if !ly.sliding && kt >= 32768 {
             let fsp = 256
             let nsplit = (kt + fsp - 1) / fsp
             run_plain(m.k_attfb, [m.att, m.rc, ly.rel], m.heads * m.extent, [u(s2), u(pos), u(m.d_rel), u(m.extent)])
@@ -2146,7 +2152,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
             if !qg1 {
               run_plain(m.k_attqg1, [m.qc, m.qm], m.kv_heads * 8 * hd, [u(hd), u(per)])
             }
-            let nbk = m.atpb_s
+            let nbk = nbk_atp
             let _p1 = kadd(m.k_atp1q, [m.qm, vs.kq, vs.vq, ly.rel, m.proj, m.att, m.rc], 32 * per * nbk, m.kv_heads, 32 * per, [u(0), u(kvw), u(ring), u(first1), u(kt), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel)])
             let _p2 = kadd(m.k_atp2, [m.att, m.proj, m.ho], 1024 * m.heads, 1, 1024, [u(nbk), u(m.heads), u(roff + nr)])
           }
