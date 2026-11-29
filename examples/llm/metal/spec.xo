@@ -16,7 +16,8 @@
 // attend over the newest SP_WINDOW (1,024) positions, so prompt prefill skips early chunks for layers 0 and 2 and
 // projects batched context keys/values through matmul2d (spmm) instead of per-16-row matvec (task #1054, #513).
 // Target verification is unchanged, so greedy output stays token for token equal to plain.
-// XO_INK_SPEC=1 turns it on (default off).
+// Default on ("auto", owner #513 / xw #515, 2026-11-28) when mtp.safetensors is present and the run is greedy
+// multi-token without snapshots/forced tokens/logits dump/margin/multi-read; XO_INK_SPEC=0 forces plain.
 
 use c "xometal.h" link "libxometal.dylib" as mg
 use std/safetensors
@@ -151,14 +152,26 @@ fn spec_room(n: Int, max_pos: Int) -> Bool {
   n + SP_BLOCK <= max_pos
 }
 
-// 0 off, 1 speculative, 2 verify only (every round keeps no draft: the same 8 row batches and the same arithmetic, the
-// exact reference of the speculative run, since the batch's arithmetic past position 512 is not the one row decode's).
-fn spec_mode(os: Os) -> Int {
-  match os.env.get("XO_INK_SPEC") ?? "" {
+// -1 auto (default on when mtp.safetensors is present and the run supports it; owner #513 / xw #515, 2026-11-28),
+// 0 off (XO_INK_SPEC=0), 1 forced on (XO_INK_SPEC=1), 2 verify only (every round keeps no draft: the same 8 row
+// batches and arithmetic, the exact reference of the speculative run).
+fn spec_mode_val(raw: Str) -> Int {
+  match raw {
+    "" => -1
     "1" => 1
     "2" => 2
     _ => 0
   }
+}
+
+fn spec_mode(os: Os) -> Int {
+  spec_mode_val(os.env.get("XO_INK_SPEC") ?? "")
+}
+
+// Whether auto mode (XO_INK_SPEC unset) activates speculative decoding: requires the bundled draft, greedy
+// decoding, more than 2 total tokens (so prompt-only runs skip draft load), and no incompatible flags.
+fn spec_auto_ok(has_draft: Bool, snap: Str, temp: Float, force_len: Int, lpath: Str, nreads: Int, max_tokens: Int, margin_on: Bool) -> Bool {
+  has_draft && snap == "" && temp == 0.0 && force_len == 0 && lpath == "" && nreads <= 1 && max_tokens > 2 && !margin_on
 }
 
 // Loads the draft beside the target, sets the hooks of m (the taps, the 8 row logits, the conv histories) and

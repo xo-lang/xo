@@ -3148,27 +3148,7 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   if bmax < 1 || bmax > m.bcap() {
     bmax = m.bcap()
   }
-  os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
-  // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
-  // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the
-  // timed parts: GUARD_VMMAP_AT)
-  let hold_ms = Int.parse(os.env.get("XO_INK_HOLD_MS") ?? "") ?? 0
-  if hold_ms > 0 {
-    os.stdio.println("hold: loaded")
-    os.clock.sleep(Duration.from_millis(hold_ms))
-  }
   let dump = (os.env.get("XO_INK_DUMP") ?? "") == "1"
-  // (XO_INK_SPEC=1, task #1049: the generation is speculative, the bundled DSpark draft (mtp.safetensors beside the
-  // model) proposing 7 tokens a round that the target checks in one batch; greedy only, the same tokens as without)
-  let spec_mode = spec_mode(os)
-  let spec_on = spec_mode > 0
-  if spec_on && (os.env.get("XO_INK_SNAP") ?? "") != "" {
-    return Err("XO_INK_SPEC: not with XO_INK_SNAP (the draft's context is made while the prompt is read)")
-  }
-  var spec: List[Spec] = []
-  if spec_on {
-    spec.push(m.spec_attach(os.fs, dir)?)
-  }
   // (XO_INK_SNAP=FILE with XO_INK_SNAP_N=K, task #1002: the state after the prompt's first K tokens is restored
   // from FILE when it holds exactly those tokens, and written there when the read reaches K otherwise)
   // (XO_INK_SNAP_FMT=f32|f16|q8|q4: the format a snapshot is written in, f32 by default; a file is restored from
@@ -3197,6 +3177,32 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let top_p = Float.parse(os.env.get("XO_INK_TOPP") ?? "") ?? 1.0
   let min_p = Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0
   let stop = (os.env.get("XO_INK_STOP") ?? "") == "1"
+  let margin_on = (os.env.get("XO_INK_MARGIN") ?? "") == "1"
+  // (XO_INK_READS=N, task #1051, xw #512: repeat the prompt read N times in one process from a kept empty state
+  // so a second read's setup time and warm TTFT are measured directly; 1 by default)
+  let nreads = Int.parse(os.env.get("XO_INK_READS") ?? "") ?? 1
+  // (XO_INK_SPEC, task #1049/#1054, owner #513 / xw #515: default on ("auto") when mtp.safetensors is present,
+  // greedy, multi-token, and no incompatible flags; XO_INK_SPEC=0 forces plain, =1 forces on, =2 verify-only)
+  let spec_req = spec_mode(os)
+  let has_draft = os.fs.exists("${dir}/mtp.safetensors") ?? _e => false
+  let spec_mode = if spec_req >= 0 { spec_req } else if spec_auto_ok(has_draft, snap, temp, force.len(), lpath, nreads, max_tokens, margin_on) { 1 } else { 0 }
+  let spec_on = spec_mode > 0
+  if spec_on && snap != "" {
+    return Err("XO_INK_SPEC: not with XO_INK_SNAP (the draft's context is made while the prompt is read)")
+  }
+  var spec: List[Spec] = []
+  if spec_on {
+    spec.push(m.spec_attach(os.fs, dir)?)
+  }
+  os.stdio.println("loaded ${m.bytes / 1000000} MB in ${os.clock.since(t0).millis()} ms; peak footprint ${mg.xg_peak_footprint() / 1000000} MB")
+  // (XO_INK_HOLD_MS=N: the run waits N ms here, before the prompt's clock starts, and again after its last
+  // line with the weights still held, so bench/qwen-lowbit/guard.sh can look at the process (vmmap) outside the
+  // timed parts: GUARD_VMMAP_AT)
+  let hold_ms = Int.parse(os.env.get("XO_INK_HOLD_MS") ?? "") ?? 0
+  if hold_ms > 0 {
+    os.stdio.println("hold: loaded")
+    os.clock.sleep(Duration.from_millis(hold_ms))
+  }
   var lg = BytesBuilder.with_capacity(if lpath == "" { 16 } else { (max_tokens + 1) * m.vocab * 4 })
   var skip = 0
   if snap != "" {
@@ -3217,9 +3223,6 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
     shift = total - skip
     os.stdio.println("snapshot: ${shift} positions of ${snap2} appended after ${skip} in ${os.clock.since(ta).millis()} ms")
   }
-  // (XO_INK_READS=N, task #1051, xw #512: repeat the prompt read N times in one process from a kept empty state
-  // so a second read's setup time and warm TTFT are measured directly; 1 by default)
-  let nreads = Int.parse(os.env.get("XO_INK_READS") ?? "") ?? 1
   let multi_read = nreads > 1 && skip == 0 && !spec_on
   let h0_reads = if multi_read { m.snap_keep(0) } else { 0 }
   // (per-read setup check before t1: kernel setup ran at model load, so this is an O(1) lookup)
@@ -3543,7 +3546,6 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   let kprof_on = (os.env.get("XO_INK_KPROF") ?? "") == "1" && mg.xg_prof(1) >= 0
   var gpu_us = 0
   var enc_us = 0
-  let margin_on = (os.env.get("XO_INK_MARGIN") ?? "") == "1"
   var rounds = 0
   var phase_us = [0, 0, 0, 0]
   var accepted = 0

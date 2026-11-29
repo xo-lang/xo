@@ -193,3 +193,25 @@ test "spmm gives splin's values within bf16 rounding" {
   let got = inkt_floats(o_mm, cnt * n)
   expect(inkt_off(got, want) < 0.01) == true
 }
+
+// Default speculative generation (owner #513 / xw #515): unset XO_INK_SPEC is auto (-1), 0 forces plain,
+// 1 forces on, 2 verify-only; auto enables only when mtp.safetensors is present and the run is compatible.
+test "spec_mode_val and spec_auto_ok default to auto-on with clean fallback to plain" {
+  expect(spec_mode_val("")) == -1
+  expect(spec_mode_val("0")) == 0
+  expect(spec_mode_val("1")) == 1
+  expect(spec_mode_val("2")) == 2
+  expect(spec_mode_val("off")) == 0
+  // Normal greedy multi-token run with bundled draft: auto enables speculative
+  expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 301, false)) == true
+  expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 3, false)) == true
+  // Fallback to plain on every incompatible condition
+  expect(spec_auto_ok(false, "", 0.0, 0, "", 1, 301, false)) == false
+  expect(spec_auto_ok(true, "s.snap", 0.0, 0, "", 1, 301, false)) == false
+  expect(spec_auto_ok(true, "", 0.7, 0, "", 1, 301, false)) == false
+  expect(spec_auto_ok(true, "", 0.0, 4, "", 1, 301, false)) == false
+  expect(spec_auto_ok(true, "", 0.0, 0, "l.bin", 1, 301, false)) == false
+  expect(spec_auto_ok(true, "", 0.0, 0, "", 2, 301, false)) == false
+  expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 2, false)) == false
+  expect(spec_auto_ok(true, "", 0.0, 0, "", 1, 301, true)) == false
+}
