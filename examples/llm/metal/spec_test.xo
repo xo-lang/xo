@@ -331,3 +331,22 @@ test "SpecCtrl adapts depth to measured acceptance and cycle latency" {
   fx.observe(3, 0, 30.0, false)
   expect(fx.cur) == 3
 }
+
+// inklm speculative helper tests: frn snapshots stay aligned with kept positions.
+test "ink_frns_keep and ink_frn_find track kept snapshot positions" {
+  let b1 = BytesBuilder.with_capacity(4).freeze()
+  var bb2 = BytesBuilder.with_capacity(4)
+  bb2.write_le(42, 4)
+  let b2 = bb2.freeze()
+  var bb3 = BytesBuilder.with_capacity(4)
+  bb3.write_le(99, 4)
+  let b3 = bb3.freeze()
+  let frns: List[(Int, Bytes)] = [(10, b1), (20, b2), (30, b3)]
+  let kept: List[(Int, Int)] = [(0, 100), (20, 102)]
+  let pruned = ink_frns_keep(frns, kept)
+  expect(pruned.len()) == 1
+  expect(pruned[0].0) == 20
+  expect(ink_frn_find(pruned, 20).is_some()) == true
+  expect(ink_frn_find(pruned, 10).is_none()) == true
+  expect(ink_frn_find(pruned, 30).is_none()) == true
+}

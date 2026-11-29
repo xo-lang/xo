@@ -53,9 +53,46 @@ fn ink_pipe_off() -> InkPipe {
   InkPipe{live: false, tok: 0, pos: 0, temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0, step: 0, slot: 0, ready: -1, ready_step: -1}
 }
 
+// Speculative decoding state for greedy requests on `xo serve` (task #1054, owner #513 / xw #515).
+// Active by default when mtp.safetensors is beside the model (XO_INK_SPEC=0 disables). A speculative round runs
+// at `base` on [anchor, d1..dk], buffers `emitted` = [d1..d_acc, bonus], and serves one token per `multi_ahead`
+// call so streaming, stop strings, max_tokens, and client aborts work identically to plain. Stopping mid-round
+// leaves `served < emitted.len()`; the next call runs `InkRun.settle()` which rolls back conv states and appends
+// draft context for exactly `served` rows.
+struct InkSpec {
+  sp: List[Spec]
+  synced: Bool
+  frns: List[(Int, Bytes)]
+  live: Bool
+  base: Int
+  emitted: List[Int]
+  served: Int
+  pend: SpecPending
+  ctrl: SpecCtrl
+  copier: SpecCopy
+  copy_synced: Int
+  copy_on: Bool
+  verify_only: Bool
+  fixed_depth: Int
+  rounds: Int
+  accepted: Int
+  drafted: Int
+  copy_rounds: Int
+}
+
+fn ink_spec_off() -> InkSpec {
+  InkSpec{
+    sp: [], synced: false, frns: [], live: false, base: 0, emitted: [], served: 0,
+    pend: spec_pending_none(), ctrl: spec_ctrl_new(SP_BLOCK - 1, 0), copier: spec_copy_new(),
+    copy_synced: 0, copy_on: false, verify_only: false, fixed_depth: 0,
+    rounds: 0, accepted: 0, drafted: 0, copy_rounds: 0,
+  }
+}
+
 struct InkRun {
   m: Ink
   pipe: InkPipe
+  spec: InkSpec
   // the conversation's tokens so far, and whether its place is taken
   held: List[Int]
   taken: Bool
@@ -97,6 +134,22 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   }
   // (XO_INK_KVH as `metal ink` reads it: the caches' storage; the chat engine runs the default precision)
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? INK_KVH_DEF)?
+  // Attach bundled DSpark draft when XO_INK_SPEC is auto (-1, default) and mtp.safetensors exists, or forced (1/2).
+  let sm = spec_mode(os)
+  let has_draft = os.fs.exists("${dir}/mtp.safetensors") ?? _e => false
+  var sp_state = ink_spec_off()
+  if sm > 0 || (sm < 0 && has_draft) {
+    let sp = m.spec_attach(os.fs, dir)?
+    let vo = sm == 2
+    let fd = if vo { SP_BLOCK - 1 } else { Int.parse(os.env.get("XO_INK_SPEC_DEPTH") ?? "") ?? 0 }
+    let cp_on = !vo && (os.env.get("XO_INK_SPEC_COPY") ?? "") != "0"
+    sp_state = InkSpec{
+      sp: [sp], synced: true, frns: [], live: false, base: 0, emitted: [], served: 0,
+      pend: spec_pending_none(), ctrl: spec_ctrl_new(SP_BLOCK - 1, fd), copier: spec_copy_new(),
+      copy_synced: 0, copy_on: cp_on, verify_only: vo, fixed_depth: fd,
+      rounds: 0, accepted: 0, drafted: 0, copy_rounds: 0,
+    }
+  }
   // (before any token: the state a new conversation starts from)
   let h0 = m.snap_keep(0)
   // (the first run on the GPU pages the weights in)
@@ -110,7 +163,7 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
   let marks = Int.parse(os.env.get("XO_INK_MARKS") ?? "") ?? INK_MARKS
   let store = ink_store_open(os, dir)?
-  Ok(InkLm{cell: Mutex.new(InkRun{m: m, pipe: ink_pipe_off(), held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }, min_p: Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0, pipelined: (os.env.get("XO_INK_ASYNC") ?? "") != "0"})
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, pipe: ink_pipe_off(), spec: sp_state, held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }, min_p: Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0, pipelined: (os.env.get("XO_INK_ASYNC") ?? "") != "0"})
 }
 
 // Of kept states (positions, handle; the first the empty state), the
@@ -202,15 +255,48 @@ fn ink_run_parts(n: Int, per: Int) -> List[(Int, Int)] {
 // ids at the positions from pos on, as many a batch of the GPU as the engine takes (ink.xo's step_many and
 // bcap: 512 with the matmul2d products, the default; this gave INK_B, 64, a batch until the same finding): the
 // pick after the last when want (0 when not), -1 when the engine failed.
-fn ink_run(m: Ink, ids: List[Int], pos: Int, want: Bool) -> Int {
+fn ink_run_spec(m: Ink, sp: List[Spec], ids: List[Int], pos: Int, want: Bool, sync: Bool) -> Int {
   var t = 0
   for (at, end) in ink_run_parts(ids.len(), m.bcap()) {
     t = m.step_many(ids[at..end], pos + at, want && end == ids.len())
     if t < 0 {
       return -1
     }
+    if sync && !sp.is_empty() && !m.spec_append(sp[0], end - at, pos + at) {
+      return -1
+    }
   }
   t
+}
+
+fn ink_run(m: Ink, ids: List[Int], pos: Int, want: Bool) -> Int {
+  ink_run_spec(m, [], ids, pos, want, false)
+}
+
+fn ink_frns_keep(frns: List[(Int, Bytes)], keeps: List[(Int, Int)]) -> List[(Int, Bytes)] {
+  var out: List[(Int, Bytes)] = []
+  for f in frns {
+    var ok = false
+    for kp in keeps {
+      if kp.0 == f.0 {
+        ok = true
+        break
+      }
+    }
+    if ok {
+      out.push(f)
+    }
+  }
+  out
+}
+
+fn ink_frn_find(frns: List[(Int, Bytes)], pos: Int) -> Bytes? {
+  for f in frns {
+    if f.0 == pos {
+      return Some(f.1)
+    }
+  }
+  None
 }
 
 fn (var r: InkRun) drop_after(k: Int) {
@@ -219,6 +305,7 @@ fn (var r: InkRun) drop_after(k: Int) {
     r.m.snap_drop(h)
   }
   r.keeps = rest
+  r.spec.frns = ink_frns_keep(r.spec.frns, rest)
 }
 
 // The state as it is (after exactly r.held.len() positions) is kept; the
@@ -241,10 +328,14 @@ fn (var r: InkRun) keep_here(max: Int, pin: Bool) {
   if pin {
     r.pinned.push(h)
   }
+  r.spec.frns = ink_frns_keep(r.spec.frns, r.keeps)
+  if r.spec.synced && !r.spec.sp.is_empty() && k > 0 {
+    r.spec.frns.push((k, mg.xg_read_at(r.spec.sp[0].frn, 0, r.spec.sp[0].h * 4)))
+  }
 }
 
-// The step in flight past what the server has fed, done and undone (see InkPipe); the state is then as the server
-// has it: after exactly r.held.len() positions.
+// The step in flight or buffered speculative round past what the server has fed, done and undone (see InkPipe and
+// InkSpec); the state is then as the server has it: after exactly r.held.len() positions.
 fn (var r: InkRun) settle() {
   if r.pipe.live {
     let t = r.m.chain_wait(r.pipe.slot)
@@ -253,9 +344,33 @@ fn (var r: InkRun) settle() {
     } else {
       // (the engine failed: the conversation is gone, the next call says so)
       r.held = []
+      r.spec.synced = false
     }
   }
   r.pipe = ink_pipe_off()
+  if r.spec.live {
+    let kept = r.spec.served
+    let base = r.spec.base
+    r.spec.live = false
+    r.spec.emitted = []
+    r.spec.served = 0
+    r.spec.pend = spec_pending_none()
+    if !r.spec.sp.is_empty() && kept > 0 {
+      mg.xg_begin()
+      r.m.spec_enc_rollback(r.spec.sp[0], kept)
+      r.m.spec_enc_append(r.spec.sp[0], kept, base)
+      if mg.xg_commit() < 0 {
+        r.held = []
+        r.spec.synced = false
+      }
+    }
+  } else if r.spec.pend.active {
+    if !r.spec.sp.is_empty() && !r.m.spec_flush(r.spec.sp[0], r.spec.pend) {
+      r.held = []
+      r.spec.synced = false
+    }
+    r.spec.pend = spec_pending_none()
+  }
 }
 
 // The server fed the token the step in flight processes: that step done (the next one queued before the wait, the
@@ -272,6 +387,7 @@ fn (var r: InkRun) consume(cap: Int) -> Int {
     return -1
   }
   r.held.push(p.tok)
+  r.spec.synced = false
   r.pipe = InkPipe{live: nxt, tok: t, pos: p.pos + 1, temp: p.temp, top_p: p.top_p, min_p: p.min_p, seed: p.seed, step: p.step + 1, slot: 1 - p.slot, ready: t, ready_step: p.step}
   t
 }
@@ -285,15 +401,38 @@ fn (var r: InkRun) back_to(k: Int) -> Bool {
   r.drop_after(k)
   if from < 0 {
     r.held = []
+    r.spec.synced = false
     return false
   }
-  if k > from && ink_run(r.m, keep[from..k], from, false) < 0 {
+  if from == 0 {
+    r.spec.synced = !r.spec.sp.is_empty()
+    r.spec.ctrl = spec_ctrl_new(SP_BLOCK - 1, r.spec.fixed_depth)
+    r.spec.copier = spec_copy_new()
+    r.spec.copy_synced = 0
+  } else if r.spec.synced && !r.spec.sp.is_empty() {
+    match ink_frn_find(r.spec.frns, from) {
+      Some(fb) => {
+        mg.xg_write_at(r.spec.sp[0].frn, 0, fb)
+      }
+      None => {
+        if k == from {
+          r.spec.synced = false
+        }
+      }
+    }
+  }
+  if k > from && ink_run_spec(r.m, r.spec.sp, keep[from..k], from, false, r.spec.synced) < 0 {
     let _z = r.m.snap_back(r.keeps[0].1)
     r.drop_after(0)
     r.held = []
+    r.spec.synced = false
     return false
   }
   r.held = keep
+  if r.spec.copy_synced > k {
+    r.spec.copier = spec_copy_new()
+    r.spec.copy_synced = 0
+  }
   true
 }
 
@@ -327,9 +466,13 @@ fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
     // (a prompt's last part: all but its last token in batches, the
     // state kept there, then the last token for the pick)
     let cut = if kind == 0 { ink_keep_point(start + ids.len()) - start } else { ids.len() }
+    let sync = kind != 2 && r.spec.synced && !r.spec.sp.is_empty()
+    if kind == 2 {
+      r.spec.synced = false
+    }
     var t = 0
     if cut > 0 {
-      t = ink_run(r.m, ids[0..cut], start, kind == 2)
+      t = ink_run_spec(r.m, r.spec.sp, ids[0..cut], start, kind == 2, sync)
       if t >= 0 {
         for id in ids[0..cut] {
           r.held.push(id)
@@ -340,6 +483,9 @@ fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
       r.keep_here(n.keeps, false)
       t = r.m.step(ids[cut], start + cut, true)
       if t >= 0 {
+        if sync && !r.m.spec_append(r.spec.sp[0], 1, start + cut) {
+          r.spec.synced = false
+        }
         r.held.push(ids[cut])
       }
     }
@@ -390,8 +536,92 @@ fn (n: InkLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Ca
   (out, cs)
 }
 
+// Greedy single-token step backed by speculative rounds (called by ahead and multi_ahead).
+// Returns buffered tokens from the active round in O(1); when exhausted, runs the next adaptive speculative round
+// (with prompt-lookup copy and commit fusion). Falls back to plain step when draft is off, unsynced, or near cap.
+fn (n: InkLm) spec_step(tok: Int, cache: Cache) -> (Int, Cache) {
+  let start = cache.len
+  let got = n.cell.with(fn(var r) {
+    // Fast path: serve the next buffered token from the active speculative round.
+    if r.spec.live && !cache.keys.is_empty() && start == r.held.len() && start == r.spec.base + r.spec.served && r.spec.served < r.spec.emitted.len() && tok == r.spec.emitted[r.spec.served - 1] {
+      r.held.push(tok)
+      let out_tok = r.spec.emitted[r.spec.served]
+      r.spec.served = r.spec.served + 1
+      if r.spec.served >= r.spec.emitted.len() {
+        r.spec.live = false
+        r.spec.emitted = []
+        r.spec.served = 0
+      }
+      return out_tok
+    }
+    // Check if we can run a speculative round right here.
+    if !r.spec.sp.is_empty() && r.spec.synced && !cache.keys.is_empty() && start == r.held.len() {
+      if r.pipe.live || r.spec.live {
+        r.settle()
+      }
+      let rem = n.cap - start - 1
+      var lim = if rem < SP_BLOCK - 1 { rem } else { SP_BLOCK - 1 }
+      let ok_room = if r.spec.verify_only { lim >= SP_BLOCK - 1 } else { lim >= 1 }
+      if ok_room {
+        var copied: List[Int] = []
+        if r.spec.copy_on {
+          if r.spec.copy_synced > r.held.len() {
+            r.spec.copier = spec_copy_new()
+            r.spec.copy_synced = 0
+          }
+          if r.spec.copy_synced < r.held.len() {
+            r.spec.copier.extend(r.held[r.spec.copy_synced..r.held.len()])
+            r.spec.copy_synced = r.held.len()
+          }
+          r.spec.copier.push(tok)
+          r.spec.copy_synced = r.held.len() + 1
+          copied = r.spec.copier.propose(lim)
+        }
+        let is_copy = !copied.is_empty()
+        let d = if is_copy { copied.len() } else if r.spec.ctrl.cur > lim { lim } else { r.spec.ctrl.cur }
+        let t0 = mg.xg_now_us()
+        let (emitted, acc, _us) = r.m.spec_round_step(r.spec.sp[0], start, tok, d, copied, r.spec.verify_only, r.spec.pend)
+        let r_ms = Float(mg.xg_now_us() - t0) / 1000.0
+        if emitted.is_empty() {
+          r.spec.synced = false
+          return -1
+        }
+        r.spec.rounds = r.spec.rounds + 1
+        r.spec.accepted = r.spec.accepted + acc
+        r.spec.drafted = r.spec.drafted + d
+        if is_copy {
+          r.spec.copy_rounds = r.spec.copy_rounds + 1
+          r.spec.copier.observe(acc)
+        } else {
+          r.spec.ctrl.observe(d, acc, r_ms, false)
+        }
+        r.held.push(tok)
+        if emitted.len() > 1 {
+          r.spec.live = true
+          r.spec.base = start
+          r.spec.emitted = emitted
+          r.spec.served = 1
+        } else {
+          r.spec.live = false
+          r.spec.emitted = []
+          r.spec.served = 0
+        }
+        return emitted[0]
+      }
+    }
+    -2
+  })
+  if got != -2 {
+    if got < 0 {
+      return (-1, cache)
+    }
+    return (got, Cache{keys: [0], values: [], len: start + 1})
+  }
+  n.step([tok], cache)
+}
+
 fn (n: InkLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
-  let (tok, c) = n.step([toks[0]], cache)
+  let (tok, c) = n.spec_step(toks[0], cache)
   if tok < 0 {
     return ([], cache)
   }
@@ -402,7 +632,7 @@ fn (n: InkLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[L
   var out: List[List[Int]] = []
   var cs: List[Cache] = []
   for (i, t) in toks.indexed() {
-    let (tok, c) = n.step([t[0]], caches[i])
+    let (tok, c) = n.spec_step(t[0], caches[i])
     if tok < 0 {
       return ([], caches)
     }
@@ -433,6 +663,7 @@ fn (n: InkLm) sample_last(opts: SampleOpts) -> Int {
     let d = r.m.sample_gpu(opts.temp, opts.seed, opts.step, opts.top_p, minp)
     let pos = r.held.len()
     if d >= 0 && n.pipelined && opts.temp > 0.0 && pos + 1 <= n.cap {
+      r.spec.synced = false
       if r.m.chain_step(true, d, pos, opts.temp, opts.top_p, minp, opts.seed, opts.step + 1, 0) >= 0 {
         r.pipe = InkPipe{live: true, tok: d, pos: pos, temp: opts.temp, top_p: opts.top_p, min_p: minp, seed: opts.seed, step: opts.step + 1, slot: 0, ready: -1, ready_step: -1}
       }
@@ -546,6 +777,7 @@ fn (n: InkLm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, 
           if got == k {
             r.held = ids[0..k]
             r.taken = true
+            r.spec.synced = false
             r.keep_here(n.marks, true)
             n.store.touch(key)
             r.notes.push("state of ${k} positions restored (${key[0..12]})")
@@ -593,19 +825,19 @@ fn (n: InkLm) is_gemma() -> Bool { false }
 fn (n: InkLm) last_error() -> Str { mg.xg_last_error() }
 
 fn (n: InkLm) stats() -> Str {
-  let (kept, bytes) = n.cell.with(fn(var r) {
+  let (kept, bytes, sp_on, sp_rd, sp_acc, sp_dr, sp_cp) = n.cell.with(fn(var r) {
     var b = 0
     for kp in r.keeps {
       b = b + r.m.snap_held(kp.1)
     }
-    (r.keeps.len(), b)
+    (r.keeps.len(), b, !r.spec.sp.is_empty(), r.spec.rounds, r.spec.accepted, r.spec.drafted, r.spec.copy_rounds)
   })
   let notes = n.cell.with(fn(var r) {
     let ns = r.notes
     r.notes = []
     ns
   })
-  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576},\"state_store\":${json.encode(notes).to_str() ?? "[]"}"
+  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576},\"spec_on\":${sp_on},\"spec_rounds\":${sp_rd},\"spec_accepted\":${sp_acc},\"spec_drafted\":${sp_dr},\"spec_copy_rounds\":${sp_cp},\"state_store\":${json.encode(notes).to_str() ?? "[]"}"
 }
 
 fn (n: InkLm) id() -> Str { "ink2-mini" }
