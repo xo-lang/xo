@@ -550,6 +550,8 @@ struct Ink {
   lora_rank: Int
   lora_scale: Float
   lora_t: Int
+  la_head: Int
+  lb_head: Int
   slots: Int
   bound_slot: Int
   multi_batch: Bool
@@ -1162,7 +1164,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_lin8v: mk_kernel(src, "iklin8v")?, k_lin8mv: mk_kernel(src, "iklin8mv")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?, k_convm: mk_kernel(src, "ikconvm")?, k_convm2: mk_kernel(src, "ikconvm2")?, k_kvcopy: mk_kernel(src, "ikkvcopy")?, k_kvcopyq: mk_kernel(src, "ikkvcopyq")?, tree_split: 0,
-    k_lora_a: mk_kernel(src, "iklora_a")?, k_lora_b: mk_kernel(src, "iklora_b")?, lora_rank: 0, lora_scale: 0.0, lora_t: 0,
+    k_lora_a: mk_kernel(src, "iklora_a")?, k_lora_b: mk_kernel(src, "iklora_b")?, lora_rank: 0, lora_scale: 0.0, lora_t: 0, la_head: 0, lb_head: 0,
     slots: 1, bound_slot: 0, multi_batch: false, bslot: 0, bpos: 0, argpartb: 0,
     k_convb: mk_kernel(src, "ikconvb")?, k_qkvb: mk_kernel(src, "ikqkvb")?, k_atpb1: mk_kernel(src, "ikatpb1")?, k_argpb: mk_kernel(src, "ikargpb")?, k_argrb: mk_kernel(src, "ikargrb")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
@@ -1281,8 +1283,15 @@ fn (var m: Ink) load_lora(fs: Fs, dir: Str) -> () ! Str {
     m.layers[il].la_op = la_op
     m.layers[il].lb_op = lb_op
   }
+  let la_head = ink_lora_buf(fs, lf, "lm_head.lora_a")?
+  let lb_head = ink_lora_buf(fs, lf, "lm_head.lora_b")?
+  if la_head != 0 && lb_head != 0 {
+    loaded = loaded + 1
+  }
+  m.la_head = la_head
+  m.lb_head = lb_head
   if loaded == 0 {
-    return Err("XO_INK_LORA: no matching model.layers.*.attn.* LoRA tensors found in ${dir}")
+    return Err("XO_INK_LORA: no matching model.layers.*.attn.* or lm_head LoRA tensors found in ${dir}")
   }
   m.lora_t = ink_alloc(m.bx * rank)?
   m.lora_rank = rank
@@ -1297,6 +1306,13 @@ fn (m: Ink) lora_a(nb: Int, xs: Int, xoff: Int, xstride: Int, k: Int, a: Int) {
 fn (m: Ink) lora_b(nb: Int, b: Int, out: Int, rows: Int, ostride: Int, ooff: Int, bcols: Int, broff: Int) {
   let tot = nb * rows
   run_plain(m.k_lora_b, [m.lora_t, b, out], tot, [u(rows), u(m.lora_rank), fbits(m.lora_scale), u(ostride), u(ooff), u(bcols), u(broff), u(tot)])
+}
+
+fn (m: Ink) lora_head(nb: Int, xs: Int, xoff: Int, out: Int) {
+  if m.la_head != 0 && m.lb_head != 0 {
+    m.lora_a(nb, xs, xoff, m.hidden, m.hidden, m.la_head)
+    m.lora_b(nb, m.lb_head, out, m.vocab, m.vocab, 0, m.vocab, 0)
+  }
 }
 
 // Allocate `n` (2..8) independent conversation slots (KV caches + 4 short-conv states per visit) and point
@@ -2877,8 +2893,10 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     }
     if want && all {
       m.lin8(nb, m.head, h, 0, m.vocab, m.tapb, t3, h, m.lga, 0, m.vocab)
+      m.lora_head(nb, m.tapb, t3, m.lga)
     } else if want {
       m.lin8(1, m.head, h, 0, m.vocab, m.tapb, t3 + (nb - 1) * h, h, m.logits, 0, m.vocab)
+      m.lora_head(1, m.tapb, t3 + (nb - 1) * h, m.logits)
     }
   } else if want && all {
     if m.fused2(nbl + 1) {
@@ -2888,6 +2906,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
     }
     m.lin8(nb, m.head, h, 0, m.vocab, m.fx, 0, h, m.lga, 0, m.vocab)
+    m.lora_head(nb, m.fx, 0, m.lga)
   } else if want {
     // (the head for the batch's last position only: its own row of the block states and of the stream)
     if m.fused2(nbl + 1) {
@@ -2897,6 +2916,7 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       m.mixq(1, m.bl, (nb - 1) * 8 * h, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
     }
     m.lin8(1, m.head, h, 0, m.vocab, m.fx, 0, h, m.logits, 0, m.vocab)
+    m.lora_head(1, m.fx, 0, m.logits)
   }
   if m.as_mode > 0 && want && !all && nb == 1 {
     // (the greedy token on the GPU: it is the next step's id, and the host reads it later from tokh)
