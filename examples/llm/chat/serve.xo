@@ -1519,8 +1519,19 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     for msg in body.messages {
       chat.push(jobj([("role", jtext(msg.role)), ("content", jtext(msg.content))]))
     }
-    let prompt = format_prompt(be.format(), chat, [])
-    let pick = match json.parse_value(req.body.to_str_lossy()) {
+    let raw_v = json.parse_value(req.body.to_str_lossy())
+    let effort = match raw_v {
+      Ok(v) => {
+        let e1 = str_field(v, "reasoning_effort")
+        if e1 != "" { e1 } else { str_field(v, "xo_effort") }
+      }
+      Err(_) => ""
+    }
+    var prompt = format_prompt_effort(be.format(), chat, [], effort)
+    if be.format() == "ink" && effort == "none" {
+      prompt = prompt + "<|message_model|><|content_text|>"
+    }
+    let pick = match raw_v {
       Ok(v) => pick_of(v)
       Err(_) => Pick{temp: 0.0, top_p: 1.0, min_p: 0.0, seed: 0}
     }

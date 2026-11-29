@@ -9341,6 +9341,229 @@ kernel void iknaxprep(device const float *qc [[buffer(0)]], device const float *
 }
 
 
+// Multi-conversation batched 1-token-per-slot causal convolution with in-place per-slot state update (XO_INK_SLOTS > 1).
+// Grid: nb * C threads. p: C, lag, has_res, xoff, doff, grp, ooff, xstride, dstride, rstride, ostride, total
+kernel void ikconvb(device const float *x [[buffer(0)]], device float *st [[buffer(1)]],
+                    device const ushort *w [[buffer(2)]], device const float *dyn [[buffer(3)]],
+                    device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+                    device const uint *bslot [[buffer(6)]], constant uint *p [[buffer(30)]],
+                    uint g [[thread_position_in_grid]]) {
+  if (g >= p[11]) return;
+  uint C = p[0], bi = g / C, c = g % C;
+  bool lag = p[1] != 0u;
+  uint sl = bslot[bi];
+  device float *ss = st + ulong(sl) * 4u * C;
+  float cur = x[ulong(bi) * p[7] + p[3] + c];
+  float h2 = ss[2u * C + c];
+  float h1 = ss[C + c];
+  float h0 = ss[c];
+  float k0, k1, k2, k3;
+  if (lag) {
+    uint d = p[4] + bi * p[8] + (c / p[5]) * 4u;
+    k0 = ikbf(w[c]) + dyn[d];
+    k1 = ikbf(w[C + c]) + dyn[d + 1u];
+    k2 = ikbf(w[2u * C + c]) + dyn[d + 2u];
+    k3 = ikbf(w[3u * C + c]) + dyn[d + 3u];
+  } else {
+    k0 = ikbf(w[c * 4u + 3u]);
+    k1 = ikbf(w[c * 4u + 2u]);
+    k2 = ikbf(w[c * 4u + 1u]);
+    k3 = ikbf(w[c * 4u]);
+  }
+  float s = cur + k0 * cur + k1 * h2 + k2 * h1 + k3 * h0;
+  s = s * (lag ? (1.0f / 3.0f) : rsqrt(5.0f));
+  out[ulong(bi) * p[10] + p[6] + c] = p[2] != 0u ? s + res[ulong(bi) * p[9] + c] : s;
+  ss[3u * C + c] = h0;
+  ss[c] = h1;
+  ss[C + c] = h2;
+  ss[2u * C + c] = cur;
+}
+
+// Multi-conversation batched QKV clip/norm + slot-indexed KV cache write (XO_INK_SLOTS > 1).
+// Grid: 32 x (nb * (2 * NH + 2 * KH)), TG: 32.
+// p: D, DR, NH, KH, roff, kv_cap, ring, eps, qk_thr, r_thr, use_tau, pstride, kvw
+kernel void ikqkvb(device const float *proj [[buffer(0)]], device const float *kcv [[buffer(1)]],
+                   device const float *vcv [[buffer(2)]], device const ushort *qs [[buffer(3)]],
+                   device const ushort *rs [[buffer(4)]], device float *qc [[buffer(5)]],
+                   device float *rc [[buffer(6)]], device IKKV *kc [[buffer(7)]], device IKKV *vc [[buffer(8)]],
+                   device const uint *bslot [[buffer(9)]], device const uint *bpos [[buffer(10)]],
+                   constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint D = p[0], DR = p[1], NH = p[2], KH = p[3], G = 2u * NH + 2u * KH;
+  uint bi = t.y / G, y = t.y % G;
+  uint sl = bslot[bi], pos = bpos[bi], kvw = p[12];
+  float tau = p[10] != 0u ? 1.0f + 0.1f * log(max(float(pos + 1u) / 8192.0f, 1.0f)) : 1.0f;
+  const device float *pr = proj + ulong(bi) * p[11];
+  ulong ko = (ulong(sl) * p[5] + ulong(pos % p[6])) * kvw;
+  if (y < NH) {
+    uint at = y * D;
+    float ss = 0.0f;
+    for (uint i = t.x; i < D; i += 32u) { float v = pr[at + i] * ikbf(qs[at + i]); ss += v * v; }
+    float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
+    for (uint i = t.x; i < D; i += 32u) qc[ulong(bi) * NH * D + at + i] = pr[at + i] * ikbf(qs[at + i]) * k;
+  } else if (y < 2u * NH) {
+    uint at = (y - NH) * DR;
+    float ss = 0.0f;
+    for (uint i = t.x; i < DR; i += 32u) { float v = pr[p[4] + at + i] * ikbf(rs[at + i]); ss += v * v; }
+    float k = min(as_type<float>(p[9]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f) * tau;
+    for (uint i = t.x; i < DR; i += 32u) rc[ulong(bi) * NH * DR + at + i] = pr[p[4] + at + i] * ikbf(rs[at + i]) * k;
+  } else if (y < 2u * NH + KH) {
+    uint at = (y - 2u * NH) * D;
+    const device float *kr = kcv + ulong(bi) * kvw;
+    float ss = 0.0f;
+    for (uint i = t.x; i < D; i += 32u) ss += kr[at + i] * kr[at + i];
+    float k = min(as_type<float>(p[8]) / (sqrt(simd_sum(ss)) + 1e-6f), 1.0f);
+    for (uint i = t.x; i < D; i += 32u) kc[ko + at + i] = IKKV(kr[at + i] * k);
+  } else {
+    uint at = (y - 2u * NH - KH) * D;
+    const device float *vr = vcv + ulong(bi) * kvw;
+    float ss = 0.0f;
+    for (uint i = t.x; i < D; i += 32u) ss += vr[at + i] * vr[at + i];
+    float r = rsqrt(simd_sum(ss) / float(D) + as_type<float>(p[7]));
+    for (uint i = t.x; i < D; i += 32u) vc[ko + at + i] = IKKV(vr[at + i] * r);
+  }
+}
+
+// Multi-conversation batched 2-pass decode attention (XO_INK_SLOTS > 1, paired with ikatpr2).
+// Grid: (32 * per * B) x (kv_heads * nb), TG: 32 * per.
+// p: kv_cap, kvw, ring, slide, window, E, B, per, sd_bits, sink_off, heads, d_rel, pstride, kv_heads, qstride, rstride
+kernel void ikatpb1(device const float *qc [[buffer(0)]], device const IKKV *kc [[buffer(1)]],
+                    device const IKKV *vc [[buffer(2)]], device const ushort *rel [[buffer(3)]],
+                    device const float *sink [[buffer(4)]], device float *part [[buffer(5)]],
+                    device const float *rr [[buffer(6)]], device const uint *bslot [[buffer(7)]],
+                    device const uint *bpos [[buffer(8)]], constant uint *p [[buffer(30)]],
+                    uint3 tg [[threadgroup_position_in_grid]], uint lid [[thread_index_in_threadgroup]]) {
+  uint sg = lid / 32u, lane = lid % 32u, row = tg.y / p[13], g = tg.y % p[13], h = g * p[7] + sg;
+  uint blk = tg.x, B = p[6], E = p[5];
+  uint sl = bslot[row], pos = bpos[row];
+  uint J0 = (p[3] != 0u && pos + 1u > p[4]) ? pos + 1u - p[4] : 0u;
+  uint KT = pos - J0 + 1u;
+  float sd = as_type<float>(p[8]);
+  float q[4], o[4] = {0, 0, 0, 0};
+  const device float *qp = qc + ulong(row) * p[14] + ulong(h) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) q[i] = qp[i] * sd;
+  float mx = -3.0e38f, sm = 0.0f;
+  if (blk == 0u) { mx = sink[ulong(row) * p[12] + p[9] + h]; sm = 1.0f; }
+  const device float *rrow = rr + ulong(row) * p[15];
+  float rv = lane < p[11] ? rrow[h * p[11] + lane] : 0.0f;
+  const device IKKV *kcs = kc + ulong(sl) * p[0] * p[1];
+  const device IKKV *vcs = vc + ulong(sl) * p[0] * p[1];
+  ulong gl = g * 128u + lane * 4u;
+  ulong rw = ulong(p[2]) * p[1], sb = ulong(B % p[2]) * p[1];
+  ulong rb = ulong((J0 + blk) % p[2]) * p[1];
+  uint c = blk;
+  for (; c + 3u * B < KT; c += 4u * B) {
+    float kr[4][4], vr[4][4];
+    for (uint t = 0; t < 4; t++) {
+      ulong ro = rb + gl;
+      rb += sb; if (rb >= rw) rb -= rw;
+      for (uint i = 0; i < 4; i++) { kr[t][i] = float(kcs[ro + i]); vr[t][i] = float(vcs[ro + i]); }
+    }
+    for (uint t = 0; t < 4; t++) {
+      float s = q[0] * kr[t][0] + q[1] * kr[t][1] + q[2] * kr[t][2] + q[3] * kr[t][3];
+      s = simd_sum(s);
+      uint e = KT - 1u - (c + t * B);
+      if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+      float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+      mx = nm; sm = sm * f + x;
+      for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * vr[t][i];
+    }
+  }
+  for (; c < KT; c += B) {
+    ulong ro = rb + gl;
+    rb += sb; if (rb >= rw) rb -= rw;
+    float s = 0.0f;
+    for (uint i = 0; i < 4; i++) s += q[i] * float(kcs[ro + i]);
+    s = simd_sum(s);
+    uint e = KT - 1u - c;
+    if (e < E) s += simd_sum(rv * (lane < p[11] ? ikbf(rel[lane * E + e]) : 0.0f));
+    float nm = max(mx, s), f = exp(mx - nm), x = exp(s - nm);
+    mx = nm; sm = sm * f + x;
+    for (uint i = 0; i < 4; i++) o[i] = o[i] * f + x * float(vcs[ro + i]);
+  }
+  ulong H = p[10];
+  device float *pb = part + ulong(row) * H * B * 130u;
+  device float *op = pb + (ulong(h) * B + blk) * 128u + lane * 4u;
+  for (uint i = 0; i < 4; i++) op[i] = o[i];
+  if (lane == 0u) {
+    pb[H * B * 128u + ulong(h) * B + blk] = sm;
+    pb[H * B * 128u + H * B + ulong(h) * B + blk] = mx;
+  }
+}
+
+// Multi-row GPU argmax stage 1 (XO_INK_SLOTS > 1): grid 256 x (nb * chunks), TG 256. p: vocab, chunks
+kernel void ikargpb(device const float *lg [[buffer(0)]], device uint *part [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                    uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                    uint li [[thread_index_in_simdgroup]]) {
+  threadgroup float pv[8];
+  threadgroup uint pi[8];
+  uint V = p[0], ch = p[1], g = gt.y, row = g / ch, c = g % ch;
+  uint cl = (V + ch - 1u) / ch;
+  uint lo = c * cl, hi = min(V, lo + cl);
+  const device float *lr = lg + ulong(row) * V;
+  float best = -INFINITY;
+  uint bi = 0xFFFFFFFFu;
+  for (uint j = lo + tid; j < hi; j += 256u) {
+    float v = lr[j];
+    if (v > best) { best = v; bi = j; }
+  }
+  float mv = simd_max(best);
+  uint mi = simd_min(best == mv ? bi : 0xFFFFFFFFu);
+  if (li == 0u) { pv[sg] = mv; pi[sg] = mi; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0u) {
+    float bv = pv[0];
+    uint bj = pi[0];
+    for (uint q = 1u; q < 8u; q++) {
+      if (pv[q] > bv || (pv[q] == bv && pi[q] < bj)) { bv = pv[q]; bj = pi[q]; }
+    }
+    part[g * 2u] = as_type<uint>(bv);
+    part[g * 2u + 1u] = bj;
+  }
+}
+
+// Multi-row GPU argmax stage 2: grid 32 x nb, TG 32. p: chunks
+kernel void ikargrb(device const uint *part [[buffer(0)]], device uint *out [[buffer(1)]],
+                    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                    uint t [[thread_index_in_threadgroup]]) {
+  uint ch = p[0], row = gt.y;
+  float v = -INFINITY;
+  uint j = 0xFFFFFFFFu;
+  if (t < ch) {
+    v = as_type<float>(part[(row * ch + t) * 2u]);
+    j = part[(row * ch + t) * 2u + 1u];
+  }
+  float mv = simd_max(v);
+  uint mi = simd_min(v == mv ? j : 0xFFFFFFFFu);
+  if (t == 0u) out[row] = mi == 0xFFFFFFFFu ? 0u : mi;
+}
+
+// Low-rank adapter (XO_INK_LORA=DIR): tv[t, j] = sum_i x[xoff + t * xstride + i] * a[i * r + j].
+// Grid: 32 x (nb * r), TG: 32. p: K, r, xoff, xstride
+kernel void iklora_a(device const float *xs [[buffer(0)]], device const float *a [[buffer(1)]],
+                     device float *tv [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 t [[thread_position_in_grid]]) {
+  uint k = p[0], r = p[1], tt = t.y / r, j = t.y % r;
+  const device float *x = xs + ulong(tt) * p[3] + p[2];
+  float acc = 0.0f;
+  for (uint i = t.x; i < k; i += 32u) acc += x[i] * a[ulong(i) * r + j];
+  acc = simd_sum(acc);
+  if (t.x == 0u) tv[t.y] = acc;
+}
+
+// Low-rank adapter: out[ooff + t * ostride + row] += scale * sum_j tv[t * r + j] * b[j * bcols + broff + row].
+// Grid: nb * rows. p: rows, r, scale_bits, ostride, ooff, bcols, broff, total
+kernel void iklora_b(device const float *tv [[buffer(0)]], device const float *b [[buffer(1)]],
+                     device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint g [[thread_position_in_grid]]) {
+  if (g >= p[7]) return;
+  uint rows = p[0], r = p[1], tt = g / rows, row = g % rows;
+  uint bcols = p[5], broff = p[6];
+  float s = 0.0f;
+  for (uint j = 0u; j < r; j++) s += tv[ulong(tt) * r + j] * b[ulong(j) * bcols + broff + row];
+  out[ulong(tt) * p[3] + p[4] + row] += as_type<float>(p[2]) * s;
+}
+
 #ifdef IKNAX
 #ifndef IKNFIRST
 #define IKNFIRST true

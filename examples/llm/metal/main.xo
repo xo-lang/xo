@@ -433,10 +433,10 @@ fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: In
   let tk = chat.load_tokenizer(os.fs, dir)?
   let cfg = os.fs.read_text("${dir}/config.json") ?? e => return Err("${e}")
   if cfg.contains("inkling2") {
-    // Inkling 2 Mini (ink.xo, inklm.xo): one conversation
+    // Inkling 2 Mini (ink.xo, inklm.xo): one conversation by default, or XO_INK_SLOTS=2..8 concurrent batched slots
     let k = load_inklm(os, dir)?
-    os.stdio.println("inkling 2: one conversation, ${k.cap} positions, ${k.keeps} kept states")
-    return chat.serve(os, k, tk, dir, addr, 1, if piece > 0 { piece } else { INK_PIECE }, kvdir)
+    os.stdio.println("inkling 2: ${k.slots} conversation slot(s), ${k.cap} positions, ${k.keeps} kept states")
+    return chat.serve(os, k, tk, dir, addr, k.slots, if piece > 0 { piece } else { INK_PIECE }, kvdir)
   }
   if cfg.contains("qwen3_5_moe") {
     // Qwen3.5 MoE (qwen35.xo, q35lm.xo): one conversation

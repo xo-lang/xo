@@ -933,3 +933,79 @@ test "spec tree 2-branch SpecInfer GPU verification preserves exact target distr
   tvd = 0.5 * tvd
   expect(tvd < 0.025) == true
 }
+
+// Low-rank adapter kernels iklora_a + iklora_b match CPU reference on multi-row strided slices.
+test "iklora_a and iklora_b match exact CPU reference with strided slices" {
+  let src = ink_src()
+  let k_a = mk_kernel(src, "iklora_a") ?? _e => return
+  let k_b = mk_kernel(src, "iklora_b") ?? _e => return
+  let nb = 3
+  let k = 64
+  let r = 8
+  let xoff = 16
+  let xstride = 96
+  let ooff = 12
+  let ostride = 40
+  let bcols = 28
+  let broff = 6
+  let rows = 14
+  let scale = 2.0
+  var xs: List[Float] = []
+  for i in 0..(nb * xstride) {
+    xs.push(Float((i * 17 + 3) % 19 - 9) * 0.1)
+  }
+  var am: List[Float] = []
+  for i in 0..(k * r) {
+    am.push(Float((i * 11 + 5) % 13 - 6) * 0.05)
+  }
+  var bm: List[Float] = []
+  for i in 0..(r * bcols) {
+    bm.push(Float((i * 7 + 2) % 11 - 5) * 0.05)
+  }
+  var out0: List[Float] = []
+  for i in 0..(nb * ostride) {
+    out0.push(Float((i * 5 + 1) % 23 - 11) * 0.2)
+  }
+  let xb = mg.xg_alloc(xs.len() * 4)
+  let ab = mg.xg_alloc(am.len() * 4)
+  let bb = mg.xg_alloc(bm.len() * 4)
+  let tv = mg.xg_alloc(nb * r * 4)
+  let ob = mg.xg_alloc(out0.len() * 4)
+  mg.xg_write_at(xb, 0, q35t_f32s(xs))
+  mg.xg_write_at(ab, 0, q35t_f32s(am))
+  mg.xg_write_at(bb, 0, q35t_f32s(bm))
+  mg.xg_write_at(ob, 0, q35t_f32s(out0))
+  mg.xg_begin()
+  run(k_a, [xb, ab, tv], nb * r, [u(k), u(r), u(xoff), u(xstride)])
+  let tot = nb * rows
+  run_plain(k_b, [tv, bb, ob], tot, [u(rows), u(r), fbits(scale), u(ostride), u(ooff), u(bcols), u(broff), u(tot)])
+  expect(mg.xg_commit() >= 0) == true
+  let got = inkt_floats(ob, out0.len())
+  var want = out0
+  for t in 0..nb {
+    var tmp: List[Float] = []
+    for j in 0..r {
+      var acc = 0.0
+      for i in 0..k {
+        acc = acc + xs[t * xstride + xoff + i] * am[i * r + j]
+      }
+      tmp.push(acc)
+    }
+    for row in 0..rows {
+      var s = 0.0
+      for j in 0..r {
+        s = s + tmp[j] * bm[j * bcols + broff + row]
+      }
+      let idx = t * ostride + ooff + row
+      want[idx] = want[idx] + scale * s
+    }
+  }
+  var maxd = 0.0
+  for i in 0..out0.len() {
+    let d = (got[i] - want[i]).abs()
+    if d > maxd {
+      maxd = d
+    }
+  }
+  expect(maxd < 0.0001) == true
+}

@@ -105,6 +105,15 @@ struct InkLayer {
   // (task #1051, XO_INK_FUSE bit 144115188075855872: the controller's tables as bf16 in oMLX's layout, 0 until looptabs)
   dt: Int
   gt: Int
+  // (XO_INK_LORA: optional F32 LoRA A/B weights on inp/kp/vp/op, 0 when unset)
+  la_inp: Int
+  lb_inp: Int
+  la_kp: Int
+  lb_kp: Int
+  la_vp: Int
+  lb_vp: Int
+  la_op: Int
+  lb_op: Int
 }
 
 // One layer step's state: the keys and values of every position, and the
@@ -120,6 +129,13 @@ struct InkVisit {
   cv: Int
   ca: Int
   cf: Int
+  kc_real: Int
+  vc_real: Int
+  ck_real: Int
+  cv_real: Int
+  ca_real: Int
+  cf_real: Int
+  kv_cap: Int
 }
 
 /// @kernel_source: K_INK
@@ -529,6 +545,22 @@ struct Ink {
   k_kvcopy: Int
   k_kvcopyq: Int
   tree_split: Int
+  k_lora_a: Int
+  k_lora_b: Int
+  lora_rank: Int
+  lora_scale: Float
+  lora_t: Int
+  slots: Int
+  bound_slot: Int
+  multi_batch: Bool
+  bslot: Int
+  bpos: Int
+  argpartb: Int
+  k_convb: Int
+  k_qkvb: Int
+  k_atpb1: Int
+  k_argpb: Int
+  k_argrb: Int
   k_attsc: Int
   k_attsm: Int
   k_attv: Int
@@ -674,6 +706,8 @@ fn (var m: Ink) kvbf() -> () ! Str {
   m.k_atpr1 = mk_kernel(bs, "ikatpr1")?
   m.k_atpr2 = mk_kernel(bs, "ikatpr2")?
   m.k_kvcopy = mk_kernel(bs, "ikkvcopy")?
+  m.k_qkvb = mk_kernel(bs, "ikqkvb")?
+  m.k_atpb1 = mk_kernel(bs, "ikatpb1")?
   m.k_attvgn = mk_kernel(bs, "ikattvgn")?
   m.k_qkvg = mk_kernel(bs, "ikqkvgk")?
   m.k_attqm1d = mk_kernel(bs, "ikattqm1dk")?
@@ -825,8 +859,13 @@ fn (var m: Ink) kv16(mode: Int) -> () ! Str {
     mg.xg_free(m.visits[i].kc)
     mg.xg_free(m.visits[i].vc)
     // (32 keys of room past the last: ikattfn reads whole blocks of 32 keys)
-    m.visits[i].kc = ink_alloc(((held + 32) * kvw + 1) / 2)?
-    m.visits[i].vc = ink_alloc(((held + 32) * kvw + 1) / 2)?
+    let kcn = ink_alloc(((held + 32) * kvw + 1) / 2)?
+    let vcn = ink_alloc(((held + 32) * kvw + 1) / 2)?
+    m.visits[i].kc = kcn
+    m.visits[i].vc = vcn
+    m.visits[i].kc_real = kcn
+    m.visits[i].vc_real = vcn
+    m.visits[i].kv_cap = held + 32
   }
   Ok(())
 }
@@ -1066,6 +1105,7 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
       down: if core { d.buf(p + "loop_down", "F32")? } else { 0 },
       gf: if core { d.buf(p + "loop_gain_forget", "F32")? } else { 0 },
       dt: 0, gt: 0,
+      la_inp: 0, lb_inp: 0, la_kp: 0, lb_kp: 0, la_vp: 0, lb_vp: 0, la_op: 0, lb_op: 0,
     })
   }
   let emb = d.inkq("model.embed")?
@@ -1094,7 +1134,13 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     let (il, pass) = lp
     // (a layer step that attends over a window holds its last `window` positions, position j at j % window)
     let held = if local.contains(il) && window + bx < max_pos { window + bx } else { max_pos }
-    visits.push(InkVisit{il: il, pass: pass, kc: ink_alloc((held + 32) * kvw)?, vc: ink_alloc((held + 32) * kvw)?, kq: 0, vq: 0, ck: ink_alloc(4 * kvw)?, cv: ink_alloc(4 * kvw)?, ca: ink_alloc(4 * h)?, cf: ink_alloc(4 * h)?})
+    let kc = ink_alloc((held + 32) * kvw)?
+    let vc = ink_alloc((held + 32) * kvw)?
+    let ck = ink_alloc(4 * kvw)?
+    let cv = ink_alloc(4 * kvw)?
+    let ca = ink_alloc(4 * h)?
+    let cf = ink_alloc(4 * h)?
+    visits.push(InkVisit{il: il, pass: pass, kc: kc, vc: vc, kq: 0, vq: 0, ck: ck, cv: cv, ca: ca, cf: cf, kc_real: kc, vc_real: vc, ck_real: ck, cv_real: cv, ca_real: ca, cf_real: cf, kv_cap: held + 32})
   }
   let src = ink_src()
   let qw = heads * hd
@@ -1116,6 +1162,9 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
     k_routerp: mk_kernel(src, "ikrouterp")?, k_routeru: mk_kernel(src, "ikrouteru")?, k_atp1: mk_kernel(src, "ikatp1")?, k_atp2: mk_kernel(src, "ikatp2")?, k_atpr1: mk_kernel(src, "ikatpr1")?, k_atpr2: mk_kernel(src, "ikatpr2")?, k_ctlh2: mk_kernel(src, "ikctlh2")?, k_ctlo: mk_kernel(src, "ikctlo")?, k_ctlh2g: mk_kernel(src, "ikctlh2g")?, k_ldt: mk_kernel(src, "ikldt")?, k_ldown: mk_kernel(src, "ikldown")?, k_lgates: mk_kernel(src, "iklgates")?, k_lout: mk_kernel(src, "iklout")?, k_ctlog: mk_kernel(src, "ikctlog")?, k_rmsg: mk_kernel(src, "ikrmsg")?, k_ctlos: mk_kernel(src, "ikctlos")?, k_convs: mk_kernel(src, "ikconvs")?, k_convs2: mk_kernel(src, "ikconvs2")?, k_attsn: mk_kernel(src, "ikattsn")?, k_attfa: mk_kernel(src, "ikattfa")?, k_attfak: mk_kernel(src, "ikattfak")?, k_attfn: mk_kernel(src, "ikattfn")?, k_attfnk: mk_kernel(src, "ikattfnk")?, k_attfns: mk_kernel(src, "ikattfnk")?, k_qkvgk: mk_kernel(src, "ikqkvgk")?, k_attqm1dk: mk_kernel(src, "ikattqm1dk")?, k_attvm1dk: mk_kernel(src, "ikattvm1dk")?, k_attrb: mk_kernel(src, "ikattrb")?, k_attrbm: mk_kernel(src, "ikattrbm")?, bt: ink_alloc(bx * heads * extent / 2 + 16)?, k_attsn3: mk_kernel(src, "ikattsn3")?, k_mmn16: mk_kernel(src, "ikmmn16")?, k_routerw: mk_kernel(src, "ikrouterw")?, k_ctlogw: mk_kernel(src, "ikctlogw")?, k_attqm1d: mk_kernel(src, "ikattqm1d")?, k_attqmd: mk_kernel(src, "ikattqmd")?, k_attvmd: mk_kernel(src, "ikattvmd")?, k_mmx64: mk_kernel(src, "ikmmx64")?, k_xqf64h: mk_kernel(src, "ikxqf64h")?, k_xqa64h: mk_kernel(src, "ikxqa64h")?, k_mmx64h: mk_kernel(src, "ikmmx64h")?, k_attvmd64: mk_kernel(src, "ikattvmd64")?, k_attvrb: mk_kernel(src, "ikattvrb")?, k_attgor: mk_kernel(src, "ikattgor")?, vmr: ink_alloc(((max_pos + 64) / 1024 + 2) * heads * INK_B * hd)?, vrb: 4096, k_xtiles: mk_kernel(src, "ikxtiles")?, k_xqf64: mk_kernel(src, "ikxqf64")?, k_xqa64: mk_kernel(src, "ikxqa64")?, k_attvm1d: mk_kernel(src, "ikattvm1d")?, gp: 8, k_rmsmixqw: mk_kernel(src, "ikrmsmixqw")?, k_ctlom: mk_kernel(src, "ikctlom")?, k_attsy1: mk_kernel(src, "ikattsy1")?, k_attsy2: mk_kernel(src, "ikattsy2")?, k_attsy3: mk_kernel(src, "ikattsy3")?, k_attsyt: mk_kernel(src, "ikattsyt")?, k_attsy2b: mk_kernel(src, "ikattsy2b")?, k_attsyr: mk_kernel(src, "ikattsyr")?, k_attsy3b: mk_kernel(src, "ikattsy3b")?, syr: ink_alloc(2 * heads)?, k_mixg: [], k_mixgm: [], k_rmsmixq: mk_kernel(src, "ikrmsmixq")?, k_qkvg: mk_kernel(src, "ikqkvg")?, fuse: INK_FUSE, k_lin8m: mk_kernel(src, "iklin8m")?, k_mmx: mk_kernel(src, "ikmmx")?, k_mmr: mk_kernel(src, "ikmmr")?, k_deq8: mk_kernel(src, "ikdeq8")?, k_qmm8: mk_kernel(src, "ikqmm8")?, k_qkv: mk_kernel(src, "ikqkv")?,
     k_lin8: mk_kernel(src, "iklin8")?, k_lin8v: mk_kernel(src, "iklin8v")?, k_lin8mv: mk_kernel(src, "iklin8mv")?, k_router: mk_kernel(src, "ikrouter")?, k_sig: mk_kernel(src, "iksig")?, k_rank: mk_kernel(src, "ikrank")?, k_rankp: mk_kernel(src, "ikrankp")?,
     k_conv: mk_kernel(src, "ikconv")?, k_convst: mk_kernel(src, "ikconvst")?, k_convm: mk_kernel(src, "ikconvm")?, k_convm2: mk_kernel(src, "ikconvm2")?, k_kvcopy: mk_kernel(src, "ikkvcopy")?, k_kvcopyq: mk_kernel(src, "ikkvcopyq")?, tree_split: 0,
+    k_lora_a: mk_kernel(src, "iklora_a")?, k_lora_b: mk_kernel(src, "iklora_b")?, lora_rank: 0, lora_scale: 0.0, lora_t: 0,
+    slots: 1, bound_slot: 0, multi_batch: false, bslot: 0, bpos: 0, argpartb: 0,
+    k_convb: mk_kernel(src, "ikconvb")?, k_qkvb: mk_kernel(src, "ikqkvb")?, k_atpb1: mk_kernel(src, "ikatpb1")?, k_argpb: mk_kernel(src, "ikargpb")?, k_argrb: mk_kernel(src, "ikargrb")?,
     k_attsc: mk_kernel(src, "ikattsc")?, k_attsm: mk_kernel(src, "ikattsm")?,
     k_attv: mk_kernel(src, "ikattv")?, k_attvg: mk_kernel(src, "ikattvg")?, k_copy: mk_kernel(src, "ikcopy")?,
     k_x13f: mk_kernel(src, "ikx13f")?, k_x2f: mk_kernel(src, "ikx2f")?, k_x13m: mk_kernel(src, "ikx13m")?, k_x2m: mk_kernel(src, "ikx2m")?, k_pord: mk_kernel(src, "ikpord")?, ord: ink_alloc(256)?, k_x13a: mk_kernel(src, "ikx13a")?,
@@ -1170,6 +1219,256 @@ fn load_ink(fs: Fs, dir: Str, max_pos: Int, batch: Int) -> Ink ! Str {
   m.xhalf = INK_XH_DEF
   m.half16(true)?
   Ok(m)
+}
+
+fn ink_lora_buf(fs: Fs, lf: safetensors.File, name: Str) -> Int ! Str {
+  match lf.get(name) {
+    None => Ok(0)
+    Some(t) => {
+      if t.dtype != "F32" {
+        return Err("${name} is ${t.dtype}, not F32")
+      }
+      let bs = lf.mapped(fs, t) ?? e => return Err("${name}: ${e}")
+      let hb = mg.xg_alloc(bs.len())
+      if hb == 0 {
+        return Err("${name}: ${mg.xg_last_error()}")
+      }
+      mg.xg_write_at(hb, 0, bs)
+      Ok(hb)
+    }
+  }
+}
+
+// Load an MLX-format LoRA adapter directory (`adapter_config.json` + `adapters.safetensors`, F32)
+// onto Inkling 2 Mini's attention projections (`attn.in_proj`, `attn.q_proj`, `attn.k_proj`,
+// `attn.v_proj`, `attn.o_proj`). Triggered by `XO_INK_LORA=DIR`.
+fn (var m: Ink) load_lora(fs: Fs, dir: Str) -> () ! Str {
+  let ltext = fs.read_text("${dir}/adapter_config.json") ?? e => return Err("adapter_config.json: ${e}")
+  let lc = json.parse_value(ltext) ?? e => return Err("adapter_config.json: ${e}")
+  let lp = lc.get("lora_parameters") ?? return Err("adapter_config.json: no lora_parameters")
+  let rank = Int(num(lp, "rank")?)
+  let scale = num(lp, "scale")?
+  if rank < 1 {
+    return Err("adapter_config.json: invalid rank ${rank}")
+  }
+  let lf = match safetensors.load(fs, "${dir}/adapters-aligned.safetensors").ok() {
+    Some(f) => f
+    None => safetensors.load(fs, "${dir}/adapters.safetensors") ?? e => return Err("adapters.safetensors: ${e}")
+  }
+  var loaded = 0
+  for il in 0..m.layers.len() {
+    let p = "model.layers.${il}."
+    let sl = m.layers[il].sliding
+    let inp_nm = if sl { "attn.in_proj" } else { "attn.q_proj" }
+    let la_inp = ink_lora_buf(fs, lf, "${p}${inp_nm}.lora_a")?
+    let lb_inp = ink_lora_buf(fs, lf, "${p}${inp_nm}.lora_b")?
+    let la_kp = if sl { 0 } else { ink_lora_buf(fs, lf, "${p}attn.k_proj.lora_a")? }
+    let lb_kp = if sl { 0 } else { ink_lora_buf(fs, lf, "${p}attn.k_proj.lora_b")? }
+    let la_vp = if sl { 0 } else { ink_lora_buf(fs, lf, "${p}attn.v_proj.lora_a")? }
+    let lb_vp = if sl { 0 } else { ink_lora_buf(fs, lf, "${p}attn.v_proj.lora_b")? }
+    let la_op = ink_lora_buf(fs, lf, "${p}attn.o_proj.lora_a")?
+    let lb_op = ink_lora_buf(fs, lf, "${p}attn.o_proj.lora_b")?
+    if la_inp != 0 { loaded = loaded + 1 }
+    if la_kp != 0 { loaded = loaded + 1 }
+    if la_vp != 0 { loaded = loaded + 1 }
+    if la_op != 0 { loaded = loaded + 1 }
+    m.layers[il].la_inp = la_inp
+    m.layers[il].lb_inp = lb_inp
+    m.layers[il].la_kp = la_kp
+    m.layers[il].lb_kp = lb_kp
+    m.layers[il].la_vp = la_vp
+    m.layers[il].lb_vp = lb_vp
+    m.layers[il].la_op = la_op
+    m.layers[il].lb_op = lb_op
+  }
+  if loaded == 0 {
+    return Err("XO_INK_LORA: no matching model.layers.*.attn.* LoRA tensors found in ${dir}")
+  }
+  m.lora_t = ink_alloc(m.bx * rank)?
+  m.lora_rank = rank
+  m.lora_scale = scale
+  Ok(())
+}
+
+fn (m: Ink) lora_a(nb: Int, xs: Int, xoff: Int, xstride: Int, k: Int, a: Int) {
+  run(m.k_lora_a, [xs, a, m.lora_t], nb * m.lora_rank, [u(k), u(m.lora_rank), u(xoff), u(xstride)])
+}
+
+fn (m: Ink) lora_b(nb: Int, b: Int, out: Int, rows: Int, ostride: Int, ooff: Int, bcols: Int, broff: Int) {
+  let tot = nb * rows
+  run_plain(m.k_lora_b, [m.lora_t, b, out], tot, [u(rows), u(m.lora_rank), fbits(m.lora_scale), u(ostride), u(ooff), u(bcols), u(broff), u(tot)])
+}
+
+// Allocate `n` (2..8) independent conversation slots (KV caches + 4 short-conv states per visit) and point
+// visit buffer handles through aliases so single-slot paths bind any slot via `bind_slot(s)` while
+// `step_batch` steps 2..8 concurrent conversations in a single GPU pass (XO_INK_SLOTS > 1).
+fn (var m: Ink) enable_slots(n: Int) -> () ! Str {
+  if n <= 1 {
+    return Ok(())
+  }
+  let ns = if n > 8 { 8 } else { n }
+  let kvw = m.kv_heads * m.head_dim
+  let h = m.hidden
+  let es = if m.kvh > 0 { 2 } else { 4 }
+  for i in 0..m.visits.len() {
+    let cap = m.visits[i].kv_cap
+    mg.xg_free(m.visits[i].kc_real)
+    mg.xg_free(m.visits[i].vc_real)
+    mg.xg_free(m.visits[i].ck_real)
+    mg.xg_free(m.visits[i].cv_real)
+    mg.xg_free(m.visits[i].ca_real)
+    mg.xg_free(m.visits[i].cf_real)
+    let kcr = mg.xg_alloc(ns * cap * kvw * es)
+    let vcr = mg.xg_alloc(ns * cap * kvw * es)
+    let ckr = ink_alloc(ns * 4 * kvw)?
+    let cvr = ink_alloc(ns * 4 * kvw)?
+    let car = ink_alloc(ns * 4 * h)?
+    let cfr = ink_alloc(ns * 4 * h)?
+    if kcr == 0 || vcr == 0 {
+      return Err("enable_slots: ${mg.xg_last_error()}")
+    }
+    let ka = mg.xg_alias()
+    let va = mg.xg_alias()
+    let cka = mg.xg_alias()
+    let cva = mg.xg_alias()
+    let caa = mg.xg_alias()
+    let cfa = mg.xg_alias()
+    mg.xg_point_at(ka, kcr, 0)
+    mg.xg_point_at(va, vcr, 0)
+    mg.xg_point_at(cka, ckr, 0)
+    mg.xg_point_at(cva, cvr, 0)
+    mg.xg_point_at(caa, car, 0)
+    mg.xg_point_at(cfa, cfr, 0)
+    m.visits[i].kc_real = kcr
+    m.visits[i].vc_real = vcr
+    m.visits[i].ck_real = ckr
+    m.visits[i].cv_real = cvr
+    m.visits[i].ca_real = car
+    m.visits[i].cf_real = cfr
+    m.visits[i].kc = ka
+    m.visits[i].vc = va
+    m.visits[i].ck = cka
+    m.visits[i].cv = cva
+    m.visits[i].ca = caa
+    m.visits[i].cf = cfa
+  }
+  m.bslot = ink_alloc(16)?
+  m.bpos = ink_alloc(16)?
+  m.argpartb = ink_alloc(8 * 64)?
+  if m.lga == 0 {
+    m.lga = ink_alloc(8 * m.vocab)?
+  }
+  m.slots = ns
+  m.bound_slot = 0
+  Ok(())
+}
+
+fn (var m: Ink) bind_slot(slot: Int) {
+  if m.slots <= 1 || slot == m.bound_slot || slot < 0 || slot >= m.slots {
+    return
+  }
+  let kvw = m.kv_heads * m.head_dim
+  let h = m.hidden
+  let es = if m.kvh > 0 { 2 } else { 4 }
+  let ckb = slot * 4 * kvw * 4
+  let chb = slot * 4 * h * 4
+  for vs in m.visits {
+    let kvb = slot * vs.kv_cap * kvw * es
+    mg.xg_point_at(vs.kc, vs.kc_real, kvb)
+    mg.xg_point_at(vs.vc, vs.vc_real, kvb)
+    mg.xg_point_at(vs.ck, vs.ck_real, ckb)
+    mg.xg_point_at(vs.cv, vs.cv_real, ckb)
+    mg.xg_point_at(vs.ca, vs.ca_real, chb)
+    mg.xg_point_at(vs.cf, vs.cf_real, chb)
+  }
+  m.bound_slot = slot
+}
+
+fn (m: Ink) zero_slot(slot: Int) {
+  if slot < 0 || slot >= m.slots {
+    return
+  }
+  let kvw = m.kv_heads * m.head_dim
+  let h = m.hidden
+  let zk = Bytes.zeroed(4 * kvw * 4)
+  let zh = Bytes.zeroed(4 * h * 4)
+  let ckb = slot * 4 * kvw * 4
+  let chb = slot * 4 * h * 4
+  for vs in m.visits {
+    mg.xg_write_at(vs.ck_real, ckb, zk)
+    mg.xg_write_at(vs.cv_real, ckb, zk)
+    mg.xg_write_at(vs.ca_real, chb, zh)
+    mg.xg_write_at(vs.cf_real, chb, zh)
+  }
+}
+
+fn (m: Ink) fork_slot(src: Int, dst: Int, n: Int) {
+  if m.slots <= 1 || src == dst || src < 0 || dst < 0 || src >= m.slots || dst >= m.slots {
+    return
+  }
+  let kvw = m.kv_heads * m.head_dim
+  let h = m.hidden
+  let es = if m.kvh > 0 { 2 } else { 4 }
+  let ckb_s = src * 4 * kvw * 4
+  let ckb_d = dst * 4 * kvw * 4
+  let chb_s = src * 4 * h * 4
+  let chb_d = dst * 4 * h * 4
+  for vs in m.visits {
+    let ly = m.layers[vs.il]
+    let ring = if ly.sliding { m.ring } else { m.max_pos }
+    let rows = if n < ring { n } else { ring }
+    if rows > 0 {
+      let kvb_s = src * vs.kv_cap * kvw * es
+      let kvb_d = dst * vs.kv_cap * kvw * es
+      mg.xg_copy_at(vs.kc_real, kvb_d, vs.kc_real, kvb_s, rows * kvw * es)
+      mg.xg_copy_at(vs.vc_real, kvb_d, vs.vc_real, kvb_s, rows * kvw * es)
+    }
+    mg.xg_copy_at(vs.ck_real, ckb_d, vs.ck_real, ckb_s, 4 * kvw * 4)
+    mg.xg_copy_at(vs.cv_real, ckb_d, vs.cv_real, ckb_s, 4 * kvw * 4)
+    mg.xg_copy_at(vs.ca_real, chb_d, vs.ca_real, chb_s, 4 * h * 4)
+    mg.xg_copy_at(vs.cf_real, chb_d, vs.cf_real, chb_s, 4 * h * 4)
+  }
+}
+
+// Step 2..8 independent conversations at (slots[i], poss[i]) in ONE shared-weight GPU pass.
+// Returns the greedy next token for each conversation (empty on failure).
+fn (var m: Ink) step_batch(toks: List[Int], slots: List[Int], poss: List[Int]) -> List[Int] {
+  let nb = toks.len()
+  if nb < 2 || nb > 8 || m.slots < 2 || slots.len() != nb || poss.len() != nb || m.kvh != 3 {
+    return []
+  }
+  var sb = BytesBuilder.with_capacity(nb * 4)
+  var pb = BytesBuilder.with_capacity(nb * 4)
+  for i in 0..nb {
+    if slots[i] < 0 || slots[i] >= m.slots || poss[i] < 0 || poss[i] >= m.max_pos {
+      return []
+    }
+    sb.write_le(slots[i], 4)
+    pb.write_le(poss[i], 4)
+  }
+  mg.xg_write_at(m.bslot, 0, sb.freeze())
+  mg.xg_write_at(m.bpos, 0, pb.freeze())
+  m.bind_slot(0)
+  m.multi_batch = true
+  mg.xg_begin()
+  let r = m.step_enc(toks, 0, true, true, true)
+  if r >= 0 {
+    let ch = 32
+    let _ap = kadd(m.k_argpb, [m.lga, m.argpartb], 256, nb * ch, 256, [u(m.vocab), u(ch)])
+    let _ar = kadd(m.k_argrb, [m.argpartb, m.tokh], 32, nb, 32, [u(ch)])
+  }
+  let cv = if r >= 0 { mg.xg_commit() } else { -1 }
+  m.multi_batch = false
+  m.bound_slot = -1
+  if cv < 0 {
+    return []
+  }
+  let tv = mg.xg_read_at(m.tokh, 0, nb * 4).view[UInt32]()
+  var out: List[Int] = []
+  for i in 0..nb {
+    out.push(Int(tv[i]))
+  }
+  out
 }
 
 // out[ooff + b * ostride..] = x[xoff + b * xstride..] normalised (times the bf16 weights w, when not 0), for nb
@@ -1830,11 +2129,11 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
   }
   let dumping = m.dump != ""
   // (XO_INK_FUSE bit 8: one position's convolutions update their state themselves, ikconvs)
-  let f8 = m.fuse & INK_FB_3 != 0 && nb == 1
+  let f8 = !m.multi_batch && m.fuse & INK_FB_3 != 0 && nb == 1
   // (bit 512 with it: the keys' and the values' convolutions as one dispatch, ikconvs2; task #1032)
   let f9 = f8 && m.fuse & INK_FB_9 != 0
   // (task #1054: multi-position 2..8 convolutions fused with state update and optional rollback history)
-  let fm = m.fuse & INK_FB_3 != 0 && nb > 1 && nb <= 8
+  let fm = !m.multi_batch && m.fuse & INK_FB_3 != 0 && nb > 1 && nb <= 8
   let fm2 = fm && m.fuse & INK_FB_9 != 0
   let fm_sh = if m.tapb != 0 { 1 } else { 0 }
   if !open {
@@ -1933,7 +2232,25 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       } else {
         run(m.k_lin8m, [ly.inp.w, ly.inp.s, ly.inp.b, m.ins, m.proj], pw, [u(h), u(qw), u(qw + kvw), u(qw + 2 * kvw), u(0), u(ko), u(vo), u(0), u(pw), u(3 * h), u(pw), u(nb)])
       }
-      if f9 {
+      if m.lora_rank > 0 && ly.la_inp != 0 {
+        if !three {
+          m.lora_a(nb, m.ins, 0, 3 * h, h, ly.la_inp)
+          m.lora_b(nb, ly.lb_inp, m.proj, pw, pw, 0, pw, 0)
+        } else {
+          m.lora_a(nb, m.ins, 0, 3 * h, h, ly.la_inp)
+          m.lora_b(nb, ly.lb_inp, m.proj, qw, pw, 0, pw, 0)
+          m.lora_b(nb, ly.lb_inp, m.proj, pw - roff, pw, roff, pw, roff)
+          m.lora_a(nb, m.ins, ko, 3 * h, h, ly.la_inp)
+          m.lora_b(nb, ly.lb_inp, m.proj, kvw, pw, qw, pw, qw)
+          m.lora_a(nb, m.ins, vo, 3 * h, h, ly.la_inp)
+          m.lora_b(nb, ly.lb_inp, m.proj, kvw, pw, qw + kvw, pw, qw + kvw)
+        }
+      }
+      if m.multi_batch {
+        let tkv = nb * kvw
+        run_plain(m.k_convb, [m.proj, vs.ck, ly.k_conv, m.none, m.none, m.kcv, m.bslot], tkv, [u(kvw), u(0), u(0), u(qw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(tkv)])
+        run_plain(m.k_convb, [m.proj, vs.cv, ly.v_conv, m.none, m.none, m.vcv, m.bslot], tkv, [u(kvw), u(0), u(0), u(qw + kvw), u(0), u(hd), u(0), u(pw), u(0), u(0), u(kvw), u(tkv)])
+      } else if f9 {
         run_plain(m.k_convs2, [m.proj, m.proj, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(0), u(qw), u(qw + kvw), u(0), u(hd), u(0)])
       } else if fm2 {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
@@ -1966,7 +2283,27 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       m.lin8(nb, ly.inp, h, qw, nr + qw + m.heads, m.ins, 0, 3 * h, m.proj, roff, pw)
       m.lin8(nb, ly.kp, h, 0, kdw, m.ins, ko, 3 * h, m.kd, 0, kdw)
       m.lin8(nb, ly.vp, h, 0, kdw, m.ins, vo, 3 * h, m.vd, 0, kdw)
-      if f9 {
+      if m.lora_rank > 0 {
+        if ly.la_inp != 0 {
+          let qcols = qw + nr + qw + m.heads
+          m.lora_a(nb, m.ins, 0, 3 * h, h, ly.la_inp)
+          m.lora_b(nb, ly.lb_inp, m.proj, qw, pw, 0, qcols, 0)
+          m.lora_b(nb, ly.lb_inp, m.proj, nr + qw + m.heads, pw, roff, qcols, qw)
+        }
+        if ly.la_kp != 0 {
+          m.lora_a(nb, m.ins, ko, 3 * h, h, ly.la_kp)
+          m.lora_b(nb, ly.lb_kp, m.kd, kdw, kdw, 0, kdw, 0)
+        }
+        if ly.la_vp != 0 {
+          m.lora_a(nb, m.ins, vo, 3 * h, h, ly.la_vp)
+          m.lora_b(nb, ly.lb_vp, m.vd, kdw, kdw, 0, kdw, 0)
+        }
+      }
+      if m.multi_batch {
+        let tkv = nb * kvw
+        run_plain(m.k_convb, [m.kd, vs.ck, ly.k_conv, m.kd, m.none, m.kcv, m.bslot], tkv, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(tkv)])
+        run_plain(m.k_convb, [m.vd, vs.cv, ly.v_conv, m.vd, m.none, m.vcv, m.bslot], tkv, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0), u(kdw), u(kdw), u(0), u(kvw), u(tkv)])
+      } else if f9 {
         run_plain(m.k_convs2, [m.kd, m.vd, vs.ck, vs.cv, ly.k_conv, ly.v_conv, m.kcv, m.vcv], 2 * kvw, [u(kvw), u(1), u(0), u(0), u(kvw), u(hd), u(0)])
       } else if fm2 {
         let hk = if m.tapb != 0 { m.hist[vn * 4 + 0] } else { m.none }
@@ -2008,6 +2345,12 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     // (XO_INK_FUSE bit 4: when this position's attention goes through matmul2d, the branch below with
     // m.gen1, ikqkvg also lays the queries out by key head in m.qm, which ikattqg1 did in a dispatch of its own)
     let qg1 = m.fuse & INK_FB_2 != 0 && m.gen1 > 0 && nb == 1 && per <= 8 && hd % 64 == 0 && (pos + 1 >= INK_G1K || atp_short) && !(m.amm > 0 && 1 >= INK_MM && INK_B == 64)
+    if m.multi_batch {
+      run(m.k_qkvb, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.bslot, m.bpos], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(vs.kv_cap), u(ring), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw)])
+      let nbk = nbk_atp
+      let _pb1 = kadd(m.k_atpb1, [m.qc, vs.kc, vs.vc, ly.rel, m.proj, m.att, m.rc, m.bslot, m.bpos], 32 * per * nbk, m.kv_heads * nb, 32 * per, [u(vs.kv_cap), u(kvw), u(ring), u(slide), u(m.window), u(m.extent), u(nbk), u(per), fbits(0.08838834764831845), u(roff + nr + qw), u(m.heads), u(m.d_rel), u(pw), u(m.kv_heads), u(m.heads * hd), u(m.heads * m.d_rel)])
+      let _pb2 = kadd(m.k_atpr2, [m.att, m.proj, m.ho], 1024 * m.heads, nb, 1024, [u(nbk), u(m.heads), u(roff + nr), u(pw)])
+    } else {
     if qg1 {
       run(m.k_qkvg, [m.proj, m.kcv, m.vcv, ly.q_scale, ly.r_scale, m.qc, m.rc, vs.kc, vs.vc, m.qm], nb * (2 * m.heads + 2 * m.kv_heads), [u(hd), u(m.d_rel), u(m.heads), u(m.kv_heads), u(roff), u(pos), u(ringw), fbits(m.eps), fbits(22.627416997969522), fbits(8.0), u(1 - slide), u(pw), u(kvw), u(per)])
     } else {
@@ -2269,11 +2612,18 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       }
       sb0 = sb0 + sn
     }
+    }
     m.lin8(nb, ly.op, qw, 0, h, m.ho, 0, qw, m.ao, 0, h)
+    if m.lora_rank > 0 && ly.la_op != 0 {
+      m.lora_a(nb, m.ho, 0, qw, qw, ly.la_op)
+      m.lora_b(nb, ly.lb_op, m.ao, h, h, 0, h, 0)
+    }
     // the first layer of a block keeps its input as a block state and starts the stream again from its
     // attention's output
     let boundary = il % INK_BLOCK == 0
-    if f8 {
+    if m.multi_batch {
+      run_plain(m.k_convb, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid, m.bslot], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb * h)])
+    } else if f8 {
       run_plain(m.k_convs, [m.ao, vs.ca, ly.attn_conv, m.none, m.cur, m.mid], nb * h, [u(h), u(0), u(if boundary { 0 } else { 1 }), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     } else if fm {
       let ha = if m.tapb != 0 { m.hist[vn * 4 + 2] } else { m.none }
@@ -2489,7 +2839,9 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
       }
       run(m.k_x2a, [ly.w2, ly.s2, ly.g2, m.hb, m.idx, m.wt, m.eo], nb * h, [u(h), u(m.inter), u(m.top_k), fbits(8.0)])
     }
-    if f8 {
+    if m.multi_batch {
+      run_plain(m.k_convb, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur, m.bslot], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h), u(nb * h)])
+    } else if f8 {
       run_plain(m.k_convs, [m.eo, vs.cf, ly.mlp_conv, m.none, m.mid, m.cur], nb * h, [u(h), u(0), u(1), u(0), u(0), u(h), u(0), u(h), u(0), u(h), u(h)])
     } else if fm {
       let hf = if m.tapb != 0 { m.hist[vn * 4 + 3] } else { m.none }
@@ -2528,6 +2880,14 @@ fn (m: Ink) step_enc(ids: List[Int], pos: Int, want: Bool, all: Bool, open: Bool
     } else if want {
       m.lin8(1, m.head, h, 0, m.vocab, m.tapb, t3 + (nb - 1) * h, h, m.logits, 0, m.vocab)
     }
+  } else if want && all {
+    if m.fused2(nbl + 1) {
+      m.rmsmix(nb, m.cur, 0, h, m.bl, 0, 8 * h, nbl + 1, m.final_q, 0, 1, [m.norm], m.fx, 0, h, false)
+    } else {
+      m.rms(nb, m.cur, 0, h, 0, m.bl, nbl * h, 8 * h)
+      m.mixq(nb, m.bl, 0, 8 * h, nbl + 1, m.final_q, 0, 1, m.norm, m.fx, 0, h, false)
+    }
+    m.lin8(nb, m.head, h, 0, m.vocab, m.fx, 0, h, m.lga, 0, m.vocab)
   } else if want {
     // (the head for the batch's last position only: its own row of the block states and of the stream)
     if m.fused2(nbl + 1) {
@@ -3130,6 +3490,10 @@ fn ink_ids(os: Os, dir: Str, list: Str, max_tokens: Int) -> () ! Str {
   }
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? 2048
   var m = load_ink(os.fs, dir, if mp < ids.len() + max_tokens + 1 { ids.len() + max_tokens + 1 } else { mp }, ink_bx_env(os))?
+  let lora_dir = os.env.get("XO_INK_LORA") ?? ""
+  if lora_dir != "" {
+    m.load_lora(os.fs, lora_dir)?
+  }
   // (XO_INK_KVH, the caches' storage: set here, before a snapshot is restored into the caches. It was set after
   // XO_INK_SNAP's restore until 2026-11-27, so a restored state was dropped or read in the wrong type; snap_load
   // now refuses when the storage is not set. The default follows the precision XO_INK_MM and XO_INK_XMM ask for.)

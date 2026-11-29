@@ -111,11 +111,17 @@ struct InkRun {
   pinned: List[Int]
   // what the disk store did, newest last (stats reports and clears it)
   notes: List[Str]
+  // multi-slot continuous batching state (XO_INK_SLOTS > 1)
+  slot_open: List[Int]
+  slot_lens: List[Int]
+  batch_steps: Int
+  batch_toks: Int
 }
 
 struct InkLm {
   cell: Mutex[InkRun]
   cap: Int
+  slots: Int
   // kept states for prompts' ends, and for requests' marks
   keeps: Int
   marks: Int
@@ -130,6 +136,10 @@ struct InkLm {
 fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   let mp = Int.parse(os.env.get("XO_INK_POS") ?? "") ?? INK_POS
   var m = load_ink(os.fs, dir, if mp < 64 { 64 } else { mp }, ink_bx_env(os))?
+  let lora_dir = os.env.get("XO_INK_LORA") ?? ""
+  if lora_dir != "" {
+    m.load_lora(os.fs, lora_dir)?
+  }
   // (XO_INK_FUSE as `metal ink` reads it: 193937258155573199 by default, 0 the kernels one by one; tasks #1030 to #1043)
   m.fuse = Int.parse(os.env.get("XO_INK_FUSE") ?? "") ?? INK_FUSE
   m.looptabs()?
@@ -141,11 +151,16 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
   }
   // (XO_INK_KVH as `metal ink` reads it: the caches' storage; the chat engine runs the default precision)
   m.kv16(Int.parse(os.env.get("XO_INK_KVH") ?? "") ?? INK_KVH_DEF)?
+  let slots0 = Int.parse(os.env.get("XO_INK_SLOTS") ?? "") ?? 1
+  let slots = if slots0 < 1 { 1 } else if slots0 > 8 { 8 } else { slots0 }
+  if slots > 1 {
+    m.enable_slots(slots)?
+  }
   // Attach bundled DSpark draft when XO_INK_SPEC is auto (-1, default) and mtp.safetensors exists, or forced (1/2).
   let sm = spec_mode(os)
   let has_draft = os.fs.exists("${dir}/mtp.safetensors") ?? _e => false
   var sp_state = ink_spec_off()
-  if sm > 0 || (sm < 0 && has_draft) {
+  if slots == 1 && (sm > 0 || (sm < 0 && has_draft)) {
     let sp = m.spec_attach(os.fs, dir)?
     let vo = sm == 2
     let fd = if vo { SP_BLOCK - 1 } else { Int.parse(os.env.get("XO_INK_SPEC_DEPTH") ?? "") ?? 0 }
@@ -159,19 +174,32 @@ fn load_inklm(os: Os, dir: Str) -> InkLm ! Str {
     }
   }
   // (before any token: the state a new conversation starts from)
-  let h0 = m.snap_keep(0)
+  let h0 = if slots == 1 { m.snap_keep(0) } else { 0 }
   // (the first run on the GPU pages the weights in)
+  if slots > 1 {
+    m.bind_slot(0)
+  }
   if m.step(0, 0, true) < 0 {
     return Err("the first run: ${mg.xg_last_error()}")
   }
-  if m.snap_back(h0) != 0 {
-    return Err("the empty state was not kept")
+  if slots == 1 {
+    if m.snap_back(h0) != 0 {
+      return Err("the empty state was not kept")
+    }
+  } else {
+    m.zero_slot(0)
+  }
+  var slot_open: List[Int] = []
+  var slot_lens: List[Int] = []
+  for i in 0..slots {
+    slot_open.push(slots - 1 - i)
+    slot_lens.push(0)
   }
   let cap = m.max_pos
   let keeps = Int.parse(os.env.get("XO_INK_KEEPS") ?? "") ?? INK_KEEPS
   let marks = Int.parse(os.env.get("XO_INK_MARKS") ?? "") ?? INK_MARKS
   let store = ink_store_open(os, dir)?
-  Ok(InkLm{cell: Mutex.new(InkRun{m: m, pipe: ink_pipe_off(), spec: sp_state, held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: []}), cap: cap, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }, min_p: Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0, pipelined: (os.env.get("XO_INK_ASYNC") ?? "") != "0"})
+  Ok(InkLm{cell: Mutex.new(InkRun{m: m, pipe: ink_pipe_off(), spec: sp_state, held: [], taken: false, keeps: [(0, h0)], pinned: [], notes: [], slot_open: slot_open, slot_lens: slot_lens, batch_steps: 0, batch_toks: 0}), cap: cap, slots: slots, store: store, keeps: if keeps < 1 { 1 } else { keeps }, marks: if marks < 1 { 1 } else { marks }, min_p: Float.parse(os.env.get("XO_INK_MINP") ?? "") ?? 0.0, pipelined: slots == 1 && (os.env.get("XO_INK_ASYNC") ?? "") != "0"})
 }
 
 // Of kept states (positions, handle; the first the empty state), the
@@ -530,6 +558,52 @@ fn (var r: InkRun) spec_advance(tok: Int, start: Int, cap: Int, samp: SpecSample
 // last (no token); 2: a reply's token (the next token wanted).
 fn (n: InkLm) go(ids: List[Int], cache: Cache, kind: Int) -> (Int, Cache) {
   let start = cache.len
+  if n.slots > 1 {
+    let (tok, slot) = n.cell.with(fn(var r) {
+      var sl = -1
+      if cache.keys.is_empty() {
+        if r.slot_open.is_empty() {
+          return (-1, -1)
+        }
+        sl = r.slot_open[r.slot_open.len() - 1]
+        r.slot_open = r.slot_open[0..r.slot_open.len() - 1]
+        r.m.zero_slot(sl)
+        r.slot_lens[sl] = 0
+      } else {
+        sl = cache.keys[0]
+      }
+      if sl < 0 || sl >= n.slots || start != r.slot_lens[sl] || start + ids.len() > n.cap {
+        if cache.keys.is_empty() && sl >= 0 {
+          r.slot_open.push(sl)
+        }
+        return (-1, -1)
+      }
+      if ids.is_empty() {
+        return (0, sl)
+      }
+      r.m.bind_slot(sl)
+      let cut = if kind == 0 { ink_keep_point(start + ids.len()) - start } else { ids.len() }
+      var t = 0
+      if cut > 0 {
+        t = ink_run(r.m, ids[0..cut], start, kind == 2)
+      }
+      if t >= 0 && kind == 0 {
+        t = r.m.step(ids[cut], start + cut, true)
+      }
+      if t >= 0 {
+        r.slot_lens[sl] = start + ids.len()
+      } else if cache.keys.is_empty() {
+        r.slot_open.push(sl)
+        r.slot_lens[sl] = 0
+        return (-1, -1)
+      }
+      (t, sl)
+    })
+    if tok < 0 || slot < 0 {
+      return (-1, cache)
+    }
+    return (tok, Cache{keys: [slot], values: [], len: start + ids.len()})
+  }
   let tok = n.cell.with(fn(var r) {
     if kind == 2 && r.pipe.live && ids.len() == 1 && ids[0] == r.pipe.tok && start == r.pipe.pos && start == r.held.len() && !cache.keys.is_empty() {
       return r.consume(n.cap)
@@ -625,6 +699,44 @@ fn (n: InkLm) load(fs: Fs, path: Str) -> (List[Int], Cache) {
 }
 
 fn (n: InkLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cache]) {
+  if n.slots > 1 && toks.len() >= 2 && toks.len() <= 8 {
+    var slist: List[Int] = []
+    var plist: List[Int] = []
+    var ok = true
+    for c in caches {
+      if c.keys.is_empty() || c.len + 1 > n.cap {
+        ok = false
+        break
+      }
+      slist.push(c.keys[0])
+      plist.push(c.len)
+    }
+    if ok {
+      let got = n.cell.with(fn(var r) {
+        for (i, sl) in slist.indexed() {
+          if sl < 0 || sl >= n.slots || r.slot_lens[sl] != plist[i] {
+            return []
+          }
+        }
+        let res = r.m.step_batch(toks, slist, plist)
+        if res.len() == toks.len() {
+          for (i, sl) in slist.indexed() {
+            r.slot_lens[sl] = plist[i] + 1
+          }
+          r.batch_steps = r.batch_steps + 1
+          r.batch_toks = r.batch_toks + toks.len()
+        }
+        res
+      })
+      if got.len() == toks.len() {
+        var cs: List[Cache] = []
+        for (i, c) in caches.indexed() {
+          cs.push(Cache{keys: c.keys, values: [], len: plist[i] + 1})
+        }
+        return (got, cs)
+      }
+    }
+  }
   var out: List[Int] = []
   var cs: List[Cache] = []
   for (i, t) in toks.indexed() {
@@ -670,6 +782,21 @@ fn (n: InkLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
 }
 
 fn (n: InkLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
+  if n.slots > 1 && toks.len() >= 2 && toks.len() <= 8 {
+    var tlist: List[Int] = []
+    for t in toks {
+      tlist.push(t[0])
+    }
+    let (got, cs) = n.multi(tlist, caches)
+    if got.is_empty() {
+      return ([], caches)
+    }
+    var out: List[List[Int]] = []
+    for tk in got {
+      out.push([tk])
+    }
+    return (out, cs)
+  }
   var out: List[List[Int]] = []
   var cs: List[Cache] = []
   for (i, t) in toks.indexed() {
@@ -728,6 +855,17 @@ fn (n: InkLm) truncate(cache: Cache, k: Int) -> Cache {
   if cache.keys.is_empty() || k >= cache.len {
     return cache
   }
+  if n.slots > 1 {
+    let sl = cache.keys[0]
+    n.cell.with(fn(var r) {
+      if sl >= 0 && sl < n.slots {
+        r.m.zero_slot(sl)
+        r.slot_lens[sl] = 0
+      }
+      0
+    })
+    return Cache{keys: cache.keys, values: [], len: 0}
+  }
   let ok = n.cell.with(fn(var r) {
     r.settle()
     if k >= r.held.len() {
@@ -738,8 +876,24 @@ fn (n: InkLm) truncate(cache: Cache, k: Int) -> Cache {
   Cache{keys: cache.keys, values: [], len: if ok { k } else { 0 }}
 }
 
-// (one conversation: no second cache)
+// Multi-slot fork (when XO_INK_SLOTS > 1 and a free slot exists at exact cached length); else empty.
 fn (n: InkLm) fork(cache: Cache, k: Int) -> Cache {
+  if n.slots > 1 && !cache.keys.is_empty() && k == cache.len && k > 0 {
+    let src = cache.keys[0]
+    let dst = n.cell.with(fn(var r) {
+      if src < 0 || src >= n.slots || r.slot_lens[src] != k || r.slot_open.is_empty() {
+        return -1
+      }
+      let d = r.slot_open[r.slot_open.len() - 1]
+      r.slot_open = r.slot_open[0..r.slot_open.len() - 1]
+      r.m.fork_slot(src, d, k)
+      r.slot_lens[d] = k
+      d
+    })
+    if dst >= 0 {
+      return Cache{keys: [dst], values: [], len: k}
+    }
+  }
   Cache{keys: [], values: [], len: 0}
 }
 
@@ -747,7 +901,7 @@ fn (n: InkLm) fork(cache: Cache, k: Int) -> Cache {
 // later version may write it with snap_save too, to be found again
 // after a restart).
 fn (n: InkLm) mark(cache: Cache) {
-  if cache.keys.is_empty() {
+  if n.slots > 1 || cache.keys.is_empty() {
     return
   }
   n.cell.with(fn(var r) {
@@ -806,7 +960,7 @@ fn (n: InkLm) store_write(r: InkRun) -> Str uses (ffi, fs.read, fs.write) {
 // conversation has the engine (cache is not that one).
 fn (n: InkLm) resume(ids: List[Int], marks: List[Int], cache: Cache) -> (Cache, Int) {
   let none = Cache{keys: [], values: [], len: 0}
-  if !n.store.on() {
+  if n.slots > 1 || !n.store.on() {
     return (none, -1)
   }
   let found = n.store.stored(ids, marks)
@@ -861,6 +1015,19 @@ fn (n: InkLm) free(cache: Cache) {
   if cache.keys.is_empty() {
     return
   }
+  if n.slots > 1 {
+    let sl = cache.keys[0]
+    n.cell.with(fn(var r) {
+      if sl >= 0 && sl < n.slots {
+        r.slot_lens[sl] = 0
+        if !r.slot_open.contains(sl) {
+          r.slot_open.push(sl)
+        }
+      }
+      0
+    })
+    return
+  }
   n.cell.with(fn(var r) {
     r.settle()
     r.taken = false
@@ -877,19 +1044,21 @@ fn (n: InkLm) is_gemma() -> Bool { false }
 fn (n: InkLm) last_error() -> Str { mg.xg_last_error() }
 
 fn (n: InkLm) stats() -> Str {
-  let (kept, bytes, sp_on, sp_rd, sp_acc, sp_dr, sp_cp) = n.cell.with(fn(var r) {
+  let (kept, bytes, sp_on, sp_rd, sp_acc, sp_dr, sp_cp, b_st, b_tk) = n.cell.with(fn(var r) {
     var b = 0
     for kp in r.keeps {
-      b = b + r.m.snap_held(kp.1)
+      if kp.1 != 0 {
+        b = b + r.m.snap_held(kp.1)
+      }
     }
-    (r.keeps.len(), b, !r.spec.sp.is_empty(), r.spec.rounds, r.spec.accepted, r.spec.drafted, r.spec.copy_rounds)
+    (r.keeps.len(), b, !r.spec.sp.is_empty(), r.spec.rounds, r.spec.accepted, r.spec.drafted, r.spec.copy_rounds, r.batch_steps, r.batch_toks)
   })
   let notes = n.cell.with(fn(var r) {
     let ns = r.notes
     r.notes = []
     ns
   })
-  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576},\"spec_on\":${sp_on},\"spec_rounds\":${sp_rd},\"spec_accepted\":${sp_acc},\"spec_drafted\":${sp_dr},\"spec_copy_rounds\":${sp_cp},\"state_store\":${json.encode(notes).to_str() ?? "[]"}"
+  "\"live_handles\":${mg.xg_live()},\"peak_footprint_mb\":${mg.xg_peak_footprint() / 1048576},\"slots\":${n.slots},\"batch_steps\":${b_st},\"batch_toks\":${b_tk},\"kept_states\":${kept},\"kept_mb\":${bytes / 1048576},\"spec_on\":${sp_on},\"spec_rounds\":${sp_rd},\"spec_accepted\":${sp_acc},\"spec_drafted\":${sp_dr},\"spec_copy_rounds\":${sp_cp},\"state_store\":${json.encode(notes).to_str() ?? "[]"}"
 }
 
 fn (n: InkLm) id() -> Str { "ink2-mini" }
