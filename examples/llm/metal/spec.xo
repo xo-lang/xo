@@ -261,16 +261,17 @@ fn (var cp: SpecCopy) extend(ids: List[Int]) {
   }
 }
 
-// Propose up to min(limit, SP_BLOCK - 1) tokens following the longest earlier match (newest on ties) of the tail,
-// requiring at least SP_COPY_ENTER matching tokens. Returns [] when no match qualifies or during quiet cooldown.
-fn (var cp: SpecCopy) propose(limit: Int) -> List[Int] {
+// Propose up to min(limit, max_take) tokens following the longest earlier match (newest on ties) of the tail,
+// requiring at least min_match matching tokens (at least 3). Returns [] when no match qualifies or during cooldown.
+fn (var cp: SpecCopy) propose_with(limit: Int, min_match: Int, max_take: Int) -> List[Int] {
   if cp.quiet > 0 {
     cp.quiet = cp.quiet - 1
     return []
   }
   let n = cp.toks.len()
-  let take_cap = if limit < SP_BLOCK - 1 { limit } else { SP_BLOCK - 1 }
-  if take_cap < SP_COPY_MIN || n <= SP_COPY_ENTER {
+  let req = if min_match < 3 { 3 } else { min_match }
+  let take_cap = if limit < max_take { limit } else { max_take }
+  if take_cap < SP_COPY_MIN || n <= req {
     return []
   }
   let tail = n - 1
@@ -302,7 +303,7 @@ fn (var cp: SpecCopy) propose(limit: Int) -> List[Int] {
     }
     cur = cp.prev[cur]
   }
-  if best_len < SP_COPY_ENTER {
+  if best_len < req {
     return []
   }
   var out: List[Int] = []
@@ -315,6 +316,12 @@ fn (var cp: SpecCopy) propose(limit: Int) -> List[Int] {
     return []
   }
   out
+}
+
+// Propose up to min(limit, SP_BLOCK - 1) tokens following the longest earlier match (newest on ties) of the tail,
+// requiring at least SP_COPY_ENTER matching tokens. Returns [] when no match qualifies or during quiet cooldown.
+fn (var cp: SpecCopy) propose(limit: Int) -> List[Int] {
+  cp.propose_with(limit, SP_COPY_ENTER, SP_BLOCK - 1)
 }
 
 fn (var cp: SpecCopy) observe(accepted: Int) {

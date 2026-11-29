@@ -8,8 +8,9 @@
 // (XO_QWEN_SOFT_MAX as in qwen_ids) the reply's tokens take soft picks.
 // A prompt's tokens are read 32 positions a batch with the router's own
 // picks (run_many; XO_QWEN_CHUNK=0: a token at a time, with soft picks
-// once the pool is full unless XO_QWEN_SOFT_PROMPT=0). No saved
-// files, no guessed tokens, no sampling: the greedy pick stands.
+// once the pool is full unless XO_QWEN_SOFT_PROMPT=0). Guessed tokens
+// run in one batch when XO_QWEN_GUESS=1 (run_many with every=true).
+// No sampling: the greedy pick stands.
 use c "xometal.h" link "libxometal.dylib" as mg
 
 struct QLm {
@@ -22,6 +23,7 @@ struct QLm {
   soft: Bool
   soft_prompt: Bool
   many: Bool
+  guess: Bool
   name: Str
   // what a saved conversation belongs to (config.json and the weight
   // files' header sizes), worked out at load
@@ -97,7 +99,7 @@ fn load_qlm(os: Os, dir: Str) -> QLm ! Str {
   // think block)
   let tmpl = (os.fs.read_text("${dir}/chat_template.jinja").ok() ?? "") + (os.fs.read_text("${dir}/tokenizer_config.json").ok() ?? "")
   let name = if tmpl.contains("<function=") { "qwen3-coder" } else { if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" } }
-  Ok(QLm{cell: Mutex.new(m), open: Mutex.new(all), slots: slots, eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", name: name, kv_key: kv_key})
+  Ok(QLm{cell: Mutex.new(m), open: Mutex.new(all), slots: slots, eos: [151645, 151643], cap: cap, soft: os.env.get("XO_QWEN_SOFT").is_some(), soft_prompt: (os.env.get("XO_QWEN_SOFT_PROMPT") ?? "1") != "0", many: (os.env.get("XO_QWEN_CHUNK") ?? "1") != "0", guess: (os.env.get("XO_QWEN_GUESS") ?? "0") != "0", name: name, kv_key: kv_key})
 }
 
 // ids after the cache's positions, with soft picks or the router's own.
@@ -266,22 +268,58 @@ fn (n: QLm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Cach
 }
 
 fn (n: QLm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
-  let (tok, c) = n.step([toks[0]], cache)
-  if tok < 0 {
+  if toks.is_empty() {
     return ([], cache)
   }
-  ([tok], c)
+  if toks.len() == 1 || !n.guess || !n.many || n.soft || cache.keys.is_empty() {
+    let (tok, c) = n.step([toks[0]], cache)
+    if tok < 0 {
+      return ([], cache)
+    }
+    return ([tok], c)
+  }
+  let start = cache.len
+  let slot = cache.keys[0]
+  var k = toks.len()
+  if k > Q_SPEC {
+    k = Q_SPEC
+  }
+  if start + k > n.cap {
+    k = n.cap - start
+  }
+  if k <= 1 {
+    let (tok, c) = n.step([toks[0]], cache)
+    if tok < 0 {
+      return ([], cache)
+    }
+    return ([tok], c)
+  }
+  let picks = n.cell.with(fn(var m) {
+    m.bind(slot)
+    m.every = true
+    let ok = m.run_many(toks[0..k], start)
+    m.every = false
+    if ok < 0 || m.vpicks.len() != k {
+      let none: List[Int] = []
+      return none
+    }
+    m.vpicks
+  })
+  if picks.is_empty() {
+    return ([], cache)
+  }
+  (picks, Cache{keys: [slot], values: [], len: start + k})
 }
 
 fn (n: QLm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
   var out: List[List[Int]] = []
   var cs: List[Cache] = []
   for (i, t) in toks.indexed() {
-    let (tok, c) = n.step([t[0]], caches[i])
-    if tok < 0 {
+    let (picks, c) = n.ahead(t, caches[i])
+    if picks.is_empty() {
       return ([], caches)
     }
-    out.push([tok])
+    out.push(picks)
     cs.push(c)
   }
   (out, cs)

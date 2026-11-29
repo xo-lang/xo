@@ -526,16 +526,30 @@ kernel void qwxmlpb(QW_POOL(0), device const uint *tab [[buffer(22)]], device co
                     constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
   uint I = p[0], H = p[1], words = H / 8, grp = H / 64;
   uint pp = t.y / (8 * I), r = t.y % (8 * I), j = r / I, row = r % I;
-  uint slot = tab[p[3] + idx[pp * 8 + j]];
+  uint ex = idx[pp * 8 + j];
+  uint slot = tab[p[3] + ex];
   if (slot == 0xffffffffu) {
     if (t.x == 0) ff[t.y] = 0;
     return;
   }
   const device uint *cs[22] = QW_POOLS;
-  const device uint *wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
-  const device uint *wu = wg + I * words;
-  const device ushort *sg = (const device ushort *)(wu + I * words + H * (I / 8));
-  const device ushort *bg = sg + I * grp, *su = bg + I * grp, *bu = su + I * grp;
+  const device uint *wg, *wu;
+  const device ushort *sg, *bg, *su, *bu;
+  if (p[4] == 0) {
+    wg = c0 + ex * I * words;
+    wu = c1 + ex * I * words;
+    sg = (const device ushort *)c3 + ex * I * grp;
+    bg = (const device ushort *)c4 + ex * I * grp;
+    su = (const device ushort *)c5 + ex * I * grp;
+    bu = (const device ushort *)c6 + ex * I * grp;
+  } else {
+    wg = cs[slot / p[4]] + (slot % p[4]) * p[5];
+    wu = wg + I * words;
+    sg = (const device ushort *)(wu + I * words + H * (I / 8));
+    bg = sg + I * grp;
+    su = bg + I * grp;
+    bu = su + I * grp;
+  }
   const device float *xp = x + pp * H;
   float a = simd_sum(qdot(wg + row * words, sg + row * grp, bg + row * grp, xp, words, t.x));
   float c = simd_sum(qdot(wu + row * words, su + row * grp, bu + row * grp, xp, words, t.x));
@@ -552,11 +566,20 @@ kernel void qwxdownb(QW_POOL(0), device const uint *tab [[buffer(22)]], device c
   const device uint *cs[22] = QW_POOLS;
   float acc = 0;
   for (uint j = 0; j < 8; j++) {
-    uint slot = tab[p[3] + idx[pp * 8 + j]];
+    uint ex = idx[pp * 8 + j];
+    uint slot = tab[p[3] + ex];
     if (slot == 0xffffffffu) continue;
-    const device uint *w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
-    const device ushort *s = (const device ushort *)(w + H * words) + 4 * I * gg;
-    const device ushort *b = s + H * grp;
+    const device uint *w;
+    const device ushort *s, *b;
+    if (p[4] == 0) {
+      w = c2 + ex * H * words;
+      s = (const device ushort *)c7 + ex * H * grp;
+      b = (const device ushort *)c8 + ex * H * grp;
+    } else {
+      w = cs[slot / p[4]] + (slot % p[4]) * p[5] + 2 * I * gw;
+      s = (const device ushort *)(w + H * words) + 4 * I * gg;
+      b = s + H * grp;
+    }
     acc += wt[pp * 8 + j] * qdot(w + g * words, s + g * grp, b + g * grp, ff + (pp * 8 + j) * I, words, t.x);
   }
   acc = simd_sum(acc);

@@ -247,19 +247,101 @@ fn gen_text(os: Os, dir: Str, prompt: Str, max_tokens: Int, fast: Bool) -> () ! 
   var pos = ids.len()
   var out: List[Int] = []
   var gpu = 0
+  let use_copy = (os.env.get("XO_LLAMA_COPY") ?? "1") != "0" && max_tokens > 2
+  var cp = spec_copy_new()
+  var copy_rounds = 0
+  var copy_prop = 0
+  var copy_acc = 0
+  var copy_streak = 0
+  if use_copy {
+    cp.extend(ids)
+  }
   let t2 = os.clock.now()
-  while tok >= 0 && tok != m.cfg.eos && out.len() < max_tokens {
-    out.push(tok)
-    os.stdio.print(tk.decode([tok]))
-    let (next, us) = step(m, [tok], pos, true)
-    tok = next
-    gpu += us
-    pos += 1
+  if use_copy {
+    while tok >= 0 && tok != m.cfg.eos && out.len() < max_tokens {
+      out.push(tok)
+      cp.push(tok)
+      os.stdio.print(tk.decode([tok]))
+      if out.len() >= max_tokens || pos >= MAX_POS {
+        break
+      }
+      var cap = if copy_streak > 0 { 15 } else { 7 }
+      if cap > L_BMAX - 1 {
+        cap = L_BMAX - 1
+      }
+      let rem = max_tokens - out.len()
+      if cap > rem {
+        cap = rem
+      }
+      if pos + cap + 1 > MAX_POS {
+        cap = MAX_POS - pos - 1
+      }
+      let min_m = if copy_streak > 0 { 3 } else { 4 }
+      let draft = if cap >= SP_COPY_MIN { cp.propose_with(cap, min_m, cap) } else { [] }
+      if !draft.is_empty() {
+        var batch: List[Int] = [tok]
+        for d in draft {
+          batch.push(d)
+        }
+        var bases: List[Int] = []
+        var poss: List[Int] = []
+        for i in 0..batch.len() {
+          bases.push(0)
+          poss.push(pos + i)
+        }
+        let (picks, us) = llama_multi(m, batch, bases, poss)
+        if picks.len() != batch.len() {
+          tok = -1
+          break
+        }
+        gpu += us
+        let (emitted, acc) = spec_accept(batch, picks, false)
+        cp.observe(acc)
+        copy_rounds += 1
+        copy_prop += draft.len()
+        copy_acc += acc
+        copy_streak = if acc == draft.len() { copy_streak + 1 } else if acc > 0 { 1 } else { 0 }
+        var stopped = false
+        for i in 0..acc {
+          let t = emitted[i]
+          if t == m.cfg.eos || out.len() >= max_tokens {
+            stopped = true
+            break
+          }
+          out.push(t)
+          cp.push(t)
+          os.stdio.print(tk.decode([t]))
+        }
+        if stopped {
+          break
+        }
+        pos += acc + 1
+        tok = emitted[acc]
+      } else {
+        copy_streak = 0
+        let (next, us) = step(m, [tok], pos, true)
+        tok = next
+        gpu += us
+        pos += 1
+      }
+    }
+  } else {
+    while tok >= 0 && tok != m.cfg.eos && out.len() < max_tokens {
+      out.push(tok)
+      os.stdio.print(tk.decode([tok]))
+      let (next, us) = step(m, [tok], pos, true)
+      tok = next
+      gpu += us
+      pos += 1
+    }
   }
   let rest = os.clock.since(t2)
   os.stdio.println("")
   if tok < 0 {
     return Err(mg.xg_last_error())
+  }
+  if copy_rounds > 0 {
+    os.stdio.println("copy spec: ${copy_acc}/${copy_prop} accepted in ${copy_rounds} rounds (${Float(copy_acc + copy_rounds) / Float(copy_rounds):.2f} tok/round)")
   }
   os.stdio.println("OUT ${out}")
   let n = if out.is_empty() { 1 } else { out.len() }
@@ -473,6 +555,15 @@ fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bo
   var pos = ids.len()
   var out: List[Int] = []
   var gpu = 0
+  let use_copy = os.env.get("XO_GEMMA_AHEAD").is_none() && (os.env.get("XO_GEMMA_COPY") ?? "1") != "0" && max_tokens > 2 && g.lora_rank == 0
+  var cp = spec_copy_new()
+  var copy_rounds = 0
+  var copy_prop = 0
+  var copy_acc = 0
+  var copy_streak = 0
+  if use_copy {
+    cp.extend(ids)
+  }
   let t2 = os.clock.now()
   if os.env.get("XO_GEMMA_AHEAD").is_some() && tok >= 0 && !g.eos.contains(tok) && max_tokens > 0 {
     // a step always in flight (gemma_ahead); the same count of steps
@@ -482,6 +573,78 @@ fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bo
     for t in more {
       if out.len() < max_tokens {
         out.push(t)
+      }
+    }
+  } else if use_copy {
+    while tok >= 0 && !g.eos.contains(tok) && out.len() < max_tokens {
+      out.push(tok)
+      cp.push(tok)
+      if out.len() >= max_tokens || pos >= G_MAX_POS {
+        break
+      }
+      var cap = if copy_streak > 0 { 15 } else { 7 }
+      if cap > G_BMAX - 1 {
+        cap = G_BMAX - 1
+      }
+      let rem = max_tokens - out.len()
+      if cap > rem {
+        cap = rem
+      }
+      if pos + cap + 1 > G_MAX_POS {
+        cap = G_MAX_POS - pos - 1
+      }
+      let min_m = if copy_streak > 0 { 3 } else { 4 }
+      let draft = if cap >= SP_COPY_MIN { cp.propose_with(cap, min_m, cap) } else { [] }
+      if !draft.is_empty() {
+        var batch: List[Int] = [tok]
+        for d in draft {
+          batch.push(d)
+        }
+        var picks: List[Int] = []
+        if batch.len() >= g.big {
+          picks = gemma_verify(g, batch, pos)
+        } else {
+          var bases: List[Int] = []
+          var poss: List[Int] = []
+          for i in 0..batch.len() {
+            bases.push(0)
+            poss.push(pos + i)
+          }
+          let (p, us) = gemma_multi(g, batch, bases, poss)
+          picks = p
+          gpu += us
+        }
+        if picks.len() != batch.len() {
+          tok = -1
+          break
+        }
+        let (emitted, acc) = spec_accept(batch, picks, false)
+        cp.observe(acc)
+        copy_rounds += 1
+        copy_prop += draft.len()
+        copy_acc += acc
+        copy_streak = if acc == draft.len() { copy_streak + 1 } else if acc > 0 { 1 } else { 0 }
+        var stopped = false
+        for i in 0..acc {
+          let t = emitted[i]
+          if g.eos.contains(t) || out.len() >= max_tokens {
+            stopped = true
+            break
+          }
+          out.push(t)
+          cp.push(t)
+        }
+        if stopped {
+          break
+        }
+        pos += acc + 1
+        tok = emitted[acc]
+      } else {
+        copy_streak = 0
+        let (next, us) = gemma_step(g, [tok], pos, true)
+        tok = next
+        gpu += us
+        pos += 1
       }
     }
   } else {
@@ -496,6 +659,9 @@ fn gemma_ids(os: Os, dir: Str, list: Str, max_tokens: Int, fast: Bool, touch: Bo
   let rest = os.clock.since(t2)
   if tok < 0 {
     return Err(mg.xg_last_error())
+  }
+  if copy_rounds > 0 {
+    os.stdio.println("copy spec: ${copy_acc}/${copy_prop} accepted in ${copy_rounds} rounds (${Float(copy_acc + copy_rounds) / Float(copy_rounds):.2f} tok/round)")
   }
   os.stdio.println("OUT ${out}")
   let n = if out.is_empty() { 1 } else { out.len() }

@@ -710,3 +710,20 @@ test "iklin8v, iklin8mv, ikconvm, and ikconvm2 are bit-exact against reference k
   let hn2 = mg.xg_read_at(h_new, 0, (3 + nb) * cdim * 4).view[UInt32]()
   for i in 0..((3 + nb) * cdim) { expect(hn2[i]) == hr2[i] }
 }
+
+test "spec_copy propose_with supports configurable min_match and max_take" {
+  var cp = spec_copy_new()
+  // Prompt with a 4-token key followed by 12 tokens
+  cp.extend([10, 20, 30, 40, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112])
+  // Repeat only 3 tokens: min_match=4 returns [], min_match=3 returns up to max_take
+  cp.extend([99, 20, 30, 40])
+  expect(cp.propose_with(15, 4, 15).len()) == 0
+  let p3 = cp.propose_with(10, 3, 15)
+  expect(p3) == [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+  // Default propose() requires SP_COPY_ENTER (12) so still returns []
+  expect(cp.propose(7).len()) == 0
+  // Add a 4-token match later in the sequence; verify min_match=4 picks up to max_take=12
+  cp.extend([88, 10, 20, 30, 40])
+  let p4 = cp.propose_with(15, 4, 12)
+  expect(p4) == [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112]
+}
