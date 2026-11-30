@@ -438,10 +438,10 @@ fn serve_metal(os: Os, dir: Str, addr: Str, fast: Bool, sessions: Int, piece: In
     os.stdio.println("inkling 2: ${k.slots} conversation slot(s), ${k.cap} positions, ${k.keeps} kept states")
     return chat.serve(os, k, tk, dir, addr, k.slots, if piece > 0 { piece } else { INK_PIECE }, kvdir)
   }
-  if cfg.contains("qwen3_5_moe") {
-    // Qwen3.5 MoE (qwen35.xo, q35lm.xo): one conversation
+  if cfg.contains("qwen3_5_moe") || cfg.contains("qwen3_5_text") {
+    // Qwen3.5 MoE and Qwen3.8 / Qwen3.5 dense (qwen35.xo, q35lm.xo): one conversation
     let q = load_q35lm(os, dir)?
-    os.stdio.println("qwen3.5 mixture of experts: one conversation, ${q.cap} positions")
+    os.stdio.println("qwen3.5/3.8: one conversation, ${q.cap} positions")
     return chat.serve(os, q, tk, dir, addr, 1, if piece > 0 { piece } else { 4096 }, kvdir)
   }
   if cfg.contains("\"qwen3_moe\"") {

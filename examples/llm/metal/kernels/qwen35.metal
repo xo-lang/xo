@@ -676,3 +676,198 @@ kernel void q35shdown(device const uint *w [[buffer(0)]], device const ushort *s
   float a = simd_sum(qdot(w + row * words, s + row * grp, b + row * grp, ff, words, t.x));
   if (t.x == 0) x[row] += a / (1.0f + exp(-gate[0]));
 }
+
+// Fast 4-SIMDgroup/TG single-pass dense SwiGLU gate+up (reads x ONCE per word, 4 rows/TG).
+// Grid: 128 by (rows + 3) / 4, threadgroup 128. p: H, rows
+kernel void q35shmlpf(device const uint *wg [[buffer(0)]], device const ushort *sg [[buffer(1)]], device const ushort *bg [[buffer(2)]],
+                      device const uint *wu [[buffer(3)]], device const ushort *su [[buffer(4)]], device const ushort *bu [[buffer(5)]],
+                      device const float *x [[buffer(6)]], device float *ff [[buffer(7)]],
+                      constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                      uint sgi [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  uint H = p[0], rows = p[1];
+  uint row = gt.y * 4u + sgi;
+  if (row >= rows) return;
+  uint words = H >> 3, grp = H >> 6;
+  const device uint *wgr = wg + ulong(row) * words;
+  const device ushort *sgr = sg + ulong(row) * grp;
+  const device ushort *bgr = bg + ulong(row) * grp;
+  const device uint *wur = wu + ulong(row) * words;
+  const device ushort *sur = su + ulong(row) * grp;
+  const device ushort *bur = bu + ulong(row) * grp;
+  float ag = 0.0f, au = 0.0f;
+  for (uint i = lane; i < words; i += 32u) {
+    uint o = i << 3;
+    float4 y0 = ld4(x + o), y1 = ld4(x + o + 4);
+    float sy = sum4(y0) + sum4(y1);
+    uint vg = wgr[i], vu = wur[i];
+    uint g = i >> 3;
+    ag += bf(sgr[g]) * (dot4(nib4(vg), y0) + dot4(nib4(vg >> 16), y1)) + bf(bgr[g]) * sy;
+    au += bf(sur[g]) * (dot4(nib4(vu), y0) + dot4(nib4(vu >> 16), y1)) + bf(bur[g]) * sy;
+  }
+  ag = simd_sum(ag);
+  au = simd_sum(au);
+  if (lane == 0u) ff[row] = (ag / (1.0f + exp(-ag))) * au;
+}
+
+static inline half4 nib4h(uint v) {
+  return half4(half(v & 15u), half((v >> 4) & 15u), half((v >> 8) & 15u), half((v >> 12) & 15u));
+}
+
+// Fast FP16-activation register-only 4-bit projection for nb <= NB (4, 6, or 8) verify tokens.
+// Uses uint2 (64-bit) weight loads sharing one BF16 scale/bias per 16 weights and pure half4 FMA accumulators.
+// Grid: 128 by (rows + 3) / 4, threadgroup 128. p: k, rows, nb (<= NB)
+template <int NB>
+kernel void q35linvh_n(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                       device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]],
+                       device float *out [[buffer(4)]], constant uint *p [[buffer(30)]],
+                       uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                       uint lane [[thread_index_in_simdgroup]]) {
+  uint k = p[0], rows = p[1], nb = p[2];
+  uint row = gt.y * 4u + sg;
+  if (row >= rows) return;
+  uint pairs = k >> 4, grp = k >> 6;
+  const device uint2 *wr2 = (const device uint2 *)(w + ulong(row) * (k >> 3));
+  const device ushort *sr = s + ulong(row) * grp;
+  const device ushort *br = b + ulong(row) * grp;
+  const device half *xb[NB];
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) xb[t] = x + ulong(uint(t) < nb ? uint(t) : 0u) * k;
+  half4 acc[NB];
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) acc[t] = 0;
+  for (uint i = lane; i < pairs; i += 32u) {
+    uint2 v = wr2[i];
+    uint g = i >> 2, o = i << 4;
+    half sc = half(bf(sr[g])), bi = half(bf(br[g]));
+    half4 w0 = fma(nib4h(v.x), sc, bi), w1 = fma(nib4h(v.x >> 16), sc, bi);
+    half4 w2 = fma(nib4h(v.y), sc, bi), w3 = fma(nib4h(v.y >> 16), sc, bi);
+    #pragma clang loop unroll(full)
+    for (int t = 0; t < NB; t++) {
+      const device half *xt = xb[t] + o;
+      acc[t] = fma(w0, *(const device half4 *)(xt), acc[t]);
+      acc[t] = fma(w1, *(const device half4 *)(xt + 4), acc[t]);
+      acc[t] = fma(w2, *(const device half4 *)(xt + 8), acc[t]);
+      acc[t] = fma(w3, *(const device half4 *)(xt + 12), acc[t]);
+    }
+  }
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) {
+    if (uint(t) < nb) {
+      float a = simd_sum(float((acc[t].x + acc[t].y) + (acc[t].z + acc[t].w)));
+      if (lane == 0u) out[ulong(t) * rows + row] = a;
+    }
+  }
+}
+template [[host_name("q35linvh4")]] kernel void q35linvh_n<4>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device float *out [[buffer(4)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+template [[host_name("q35linvh6")]] kernel void q35linvh_n<6>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device float *out [[buffer(4)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+template [[host_name("q35linvh8")]] kernel void q35linvh_n<8>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device float *out [[buffer(4)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+
+// Fast FP16-activation register-only 4-bit projection + residual add for nb <= NB (4, 6, or 8).
+template <int NB>
+kernel void q35linvaddh_n(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+                          device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]],
+                          device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+                          constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]],
+                          uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
+  uint k = p[0], rows = p[1], nb = p[2];
+  uint row = gt.y * 4u + sg;
+  if (row >= rows) return;
+  uint pairs = k >> 4, grp = k >> 6;
+  const device uint2 *wr2 = (const device uint2 *)(w + ulong(row) * (k >> 3));
+  const device ushort *sr = s + ulong(row) * grp;
+  const device ushort *br = b + ulong(row) * grp;
+  const device half *xb[NB];
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) xb[t] = x + ulong(uint(t) < nb ? uint(t) : 0u) * k;
+  half4 acc[NB];
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) acc[t] = 0;
+  for (uint i = lane; i < pairs; i += 32u) {
+    uint2 v = wr2[i];
+    uint g = i >> 2, o = i << 4;
+    half sc = half(bf(sr[g])), bi = half(bf(br[g]));
+    half4 w0 = fma(nib4h(v.x), sc, bi), w1 = fma(nib4h(v.x >> 16), sc, bi);
+    half4 w2 = fma(nib4h(v.y), sc, bi), w3 = fma(nib4h(v.y >> 16), sc, bi);
+    #pragma clang loop unroll(full)
+    for (int t = 0; t < NB; t++) {
+      const device half *xt = xb[t] + o;
+      acc[t] = fma(w0, *(const device half4 *)(xt), acc[t]);
+      acc[t] = fma(w1, *(const device half4 *)(xt + 4), acc[t]);
+      acc[t] = fma(w2, *(const device half4 *)(xt + 8), acc[t]);
+      acc[t] = fma(w3, *(const device half4 *)(xt + 12), acc[t]);
+    }
+  }
+  #pragma clang loop unroll(full)
+  for (int t = 0; t < NB; t++) {
+    if (uint(t) < nb) {
+      float a = simd_sum(float((acc[t].x + acc[t].y) + (acc[t].z + acc[t].w)));
+      if (lane == 0u) out[ulong(t) * rows + row] = res[ulong(t) * rows + row] + a;
+    }
+  }
+}
+template [[host_name("q35linvaddh4")]] kernel void q35linvaddh_n<4>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+template [[host_name("q35linvaddh6")]] kernel void q35linvaddh_n<6>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+template [[host_name("q35linvaddh8")]] kernel void q35linvaddh_n<8>(device const uint *w [[buffer(0)]], device const ushort *s [[buffer(1)]],
+    device const ushort *b [[buffer(2)]], device const half *x [[buffer(3)]], device const float *res [[buffer(4)]], device float *out [[buffer(5)]],
+    constant uint *p [[buffer(30)]], uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]);
+
+// BF16 matvec: out[row] = sum_j bf(w[row, j]) * x[j] (for MTP fc [H, 2*H]).
+// Grid: 128 by (rows + 3) / 4, threadgroup 128. p: k, rows
+kernel void q35bflin(device const uint *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                     device float *out [[buffer(2)]], constant uint *p [[buffer(30)]],
+                     uint2 gt [[thread_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+  uint k = p[0], rows = p[1];
+  uint row = gt.y * 4u + sg;
+  if (row >= rows) return;
+  uint pairs = k >> 2;
+  const device uint2 *wr = (const device uint2 *)(w + ulong(row) * (k >> 1));
+  float acc = 0.0f;
+  for (uint i = lane; i < pairs; i += 32u) {
+    uint2 v = wr[i];
+    float4 wf = float4(bf(v.x & 65535u), bf(v.x >> 16), bf(v.y & 65535u), bf(v.y >> 16));
+    acc += dot4(wf, ld4(x + (i << 2)));
+  }
+  acc = simd_sum(acc);
+  if (lane == 0u) out[row] = acc;
+}
+
+// Non-destructive Gated DeltaNet batch step for speculative verify: reads state_in (const),
+// writes updated state after n positions to state_out (leaving state_in intact for partial-accept replay).
+// p: Dk, Hk, Hv, Dv, where v starts in c, n, C
+kernel void q35deltab_v(device const float *qn [[buffer(0)]], device const float *kn [[buffer(1)]],
+                        device const float *c [[buffer(2)]], device const float *a [[buffer(3)]],
+                        device const float *b [[buffer(4)]], device const float *alog [[buffer(5)]],
+                        device const ushort *dtb [[buffer(6)]], device const float *state_in [[buffer(7)]],
+                        device float *state_out [[buffer(8)]], device float *y [[buffer(9)]],
+                        constant uint *p [[buffer(30)]], uint2 t [[thread_position_in_grid]]) {
+  uint Dk = p[0], Hk = p[1], Hv = p[2], Dv = p[3], n = p[5], C = p[6];
+  uint hv = t.y / Dv, dv = t.y % Dv, hk = hv / (Hv / Hk), i = t.x * 4;
+  uint off = (hv * Dv + dv) * Dk + i;
+  float4 s = ld4(state_in + off);
+  float ea = exp(alog[hv]), db = bf(dtb[hv]);
+  for (uint pp = 0; pp < n; pp++) {
+    float sp = a[pp * Hv + hv] + db;
+    sp = sp > 20.0f ? sp : log(1.0f + exp(sp));
+    float g = exp(-ea * sp);
+    float beta = 1.0f / (1.0f + exp(-b[pp * Hv + hv]));
+    float4 k = ld4(kn + (pp * Hk + hk) * Dk + i);
+    s *= g;
+    float mem = simd_sum(dot(s, k));
+    float delta = (c[pp * C + p[4] + hv * Dv + dv] - mem) * beta;
+    s += k * delta;
+    float o = simd_sum(dot(s, ld4(qn + (pp * Hk + hk) * Dk + i)));
+    if (t.x == 0) y[pp * Hv * Dv + t.y] = o;
+  }
+  *(device packed_float4 *)(state_out + off) = packed_float4(s);
+}

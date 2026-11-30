@@ -13,9 +13,15 @@ const Q35_BACK = 8
 
 struct Q35Run {
   m: Q35
-  // the conversation's tokens so far, and whether its place is taken
+  // the conversation's tokens so far (in GPU state), and whether its place is taken
   held: List[Int]
   taken: Bool
+  copier: SpecCopy
+  // Buffered lookahead tokens verified by step_verify() (served 1-by-1 to chat.serve in 1 us!)
+  // pend_in[i] is the expected input token at pend_pos + i; pend_out[i] is the verified next token.
+  pend_pos: Int
+  pend_in: List[Int]
+  pend_out: List[Int]
 }
 
 struct Q35Lm {
@@ -27,6 +33,8 @@ struct Q35Lm {
   name: Str
   // XO_Q35_TIMES=1: a prompt batch's time by part in the log
   times: Bool
+  spec: Bool
+  mtp_k: Int
 }
 
 fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
@@ -36,6 +44,15 @@ fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
   m.soft_env(os)
   m.bprof = (os.env.get("XO_Q35_BPROF") ?? "") == "1"
   m.fuse = (os.env.get("XO_Q35_FUSE") ?? "") != "0"
+  m.vkind = os.env.get("XO_Q35_VK") ?? "h4"
+  var mtp_path = os.env.get("XO_Q35_MTP") ?? ""
+  if mtp_path.is_empty() && m.is_dense && (os.fs.exists("${dir}/mtp.safetensors").ok() ?? false) {
+    mtp_path = "${dir}/mtp.safetensors"
+  }
+  if m.is_dense && !mtp_path.is_empty() && mtp_path != "0" {
+    let mtp = load_q35_mtp(os.fs, m, mtp_path)?
+    m.mtp.push(mtp)
+  }
   let c0 = Int.parse(os.env.get("XO_QWEN_BATCH") ?? "") ?? 4096
   let chunk = if c0 < 64 { 64 } else { (c0 / 64) * 64 }
   // (the first run on the GPU pages the weights in)
@@ -45,8 +62,10 @@ fn load_q35lm(os: Os, dir: Str) -> Q35Lm ! Str {
   m.reset()
   let cap = m.max_pos
   let soft = m.pooled && os.env.get("XO_QWEN_SOFT").is_some()
+  let spec = m.is_dense && (os.env.get("XO_Q35_SPEC") ?? "1") != "0"
+  let mtp_k = Int.parse(os.env.get("XO_Q35_MTP_K") ?? "") ?? 3
   let name = if os.env.get("XO_QWEN_THINK").is_some() { "qwen3-think" } else { "qwen3" }
-  Ok(Q35Lm{cell: Mutex.new(Q35Run{m: m, held: [], taken: false}), eos: [248046, 248044], cap: cap, soft: soft, chunk: chunk, name: name, times: (os.env.get("XO_Q35_TIMES") ?? "") == "1"})
+  Ok(Q35Lm{cell: Mutex.new(Q35Run{m: m, held: [], taken: false, copier: spec_copy_new(), pend_pos: 0, pend_in: [], pend_out: []}), eos: [248046, 248044], cap: cap, soft: soft, chunk: chunk, name: name, times: (os.env.get("XO_Q35_TIMES") ?? "") == "1", spec: spec, mtp_k: mtp_k})
 }
 
 fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
@@ -59,6 +78,10 @@ fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
       }
       r.taken = true
       r.held = []
+      r.copier = spec_copy_new()
+      r.pend_pos = 0
+      r.pend_in = []
+      r.pend_out = []
       r.m.reset()
       r.m.mark = -1
     }
@@ -91,16 +114,36 @@ fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
       if t >= 0 {
         r.m.save_mark(start + first)
         r.m.soft = n.soft
-        for i in first..ids.len() {
-          t = r.m.step(ids[i], start + i)
-          if t < 0 {
-            break
+        if r.m.is_dense && ids.len() - first >= 2 && ids.len() - first <= 16 {
+          if !r.m.mtp.is_empty() && start + first > 0 {
+            let _f0 = r.m.mtp_feed_true([ids[first]], r.m.x, start + first - 1)
+          }
+          t = r.m.step_prefill_small(ids[first..ids.len()], start + first)
+          if t >= 0 && !r.m.mtp.is_empty() && ids.len() - first > 1 {
+            var ft: List[Int] = []
+            for j in first + 1..ids.len() {
+              ft.push(ids[j])
+            }
+            let _f1 = r.m.mtp_feed_true(ft, r.m.vt[0].bx, start + first)
+          }
+        } else {
+          for i in first..ids.len() {
+            if !r.m.mtp.is_empty() && start + i > 0 {
+              let _f0 = r.m.mtp_feed_true([ids[i]], r.m.x, start + i - 1)
+            }
+            t = r.m.step(ids[i], start + i)
+            if t < 0 {
+              break
+            }
           }
         }
       }
     } else {
       r.m.soft = n.soft
       for (i, id) in ids.indexed() {
+        if !r.m.mtp.is_empty() && start + i > 0 {
+          let _f0 = r.m.mtp_feed_true([id], r.m.x, start + i - 1)
+        }
         t = r.m.step(id, start + i)
         if t < 0 {
           break
@@ -110,6 +153,12 @@ fn (n: Q35Lm) go(ids: List[Int], cache: Cache, reply: Bool) -> (Int, Cache) {
     if t >= 0 {
       for id in ids {
         r.held.push(id)
+        if n.spec {
+          r.copier.push(id)
+        }
+      }
+      if n.spec && !reply {
+        r.copier.push(t)
       }
     }
     t
@@ -159,22 +208,112 @@ fn (n: Q35Lm) multi(toks: List[Int], caches: List[Cache]) -> (List[Int], List[Ca
 }
 
 fn (n: Q35Lm) ahead(toks: List[Int], cache: Cache) -> (List[Int], Cache) {
-  let (tok, c) = n.step([toks[0]], cache)
+  if toks.is_empty() || cache.keys.is_empty() {
+    let (tok, c) = n.step([toks[0]], cache)
+    if tok < 0 {
+      return ([], cache)
+    }
+    return ([tok], c)
+  }
+  let start = cache.len
+  let tok = n.cell.with(fn(var r) {
+    // Fast path: serve pre-verified token from speculative lookahead buffer!
+    let idx = start - r.pend_pos
+    if idx >= 0 && idx < r.pend_out.len() && r.pend_in[idx] == toks[0] {
+      return r.pend_out[idx]
+    }
+    if start != r.held.len() {
+      return -1
+    }
+    r.pend_pos = 0
+    r.pend_in = []
+    r.pend_out = []
+    let mtp_on = !r.m.mtp.is_empty() && n.mtp_k > 0
+    if !n.spec && !mtp_on {
+      let t = r.m.step(toks[0], start)
+      if t < 0 {
+        return -1
+      }
+      r.held.push(toks[0])
+      return t
+    }
+    let rem = r.m.max_pos - start
+    let dlim = if rem - 1 < 15 { rem - 1 } else { 15 }
+    var draft: List[Int] = if n.spec && dlim > 0 { r.copier.propose_with(dlim, 4, 15) } else { [] }
+    let from_spec = draft.len() > 0
+    if !from_spec && mtp_on && rem >= 2 && start > 0 {
+      let mk = if rem - 1 < n.mtp_k { rem - 1 } else { n.mtp_k }
+      draft = r.m.mtp_draft_k(toks[0], r.m.x, 0, start - 1, mk, true)
+    }
+    if draft.is_empty() {
+      if mtp_on && start > 0 {
+        let _f0 = r.m.mtp_feed_true([toks[0]], r.m.x, start - 1)
+      }
+      let t = r.m.step(toks[0], start)
+      if t < 0 {
+        return -1
+      }
+      r.held.push(toks[0])
+      if n.spec {
+        r.copier.push(t)
+      }
+      return t
+    }
+    if from_spec && mtp_on && start > 0 {
+      mg.xg_write_at(r.m.mtp[0].dlast, 0, mg.xg_read_at(r.m.x, 0, r.m.hidden * 4))
+    }
+    var batch: List[Int] = [toks[0]]
+    for dt in draft {
+      batch.push(dt)
+    }
+    let acc = r.m.step_verify(batch, start)
+    if acc.is_empty() {
+      return -1
+    }
+    let kept = acc.len()
+    if from_spec {
+      r.copier.observe(kept - 1)
+      if mtp_on && start > 0 {
+        let _f0 = r.m.mtp_feed_true([batch[0]], r.m.mtp[0].dlast, start - 1)
+      }
+    }
+    if mtp_on && kept > 1 {
+      var ft: List[Int] = []
+      for j in 0..kept - 1 {
+        ft.push(acc[j])
+      }
+      let _f1 = r.m.mtp_feed_true(ft, r.m.vt[0].bx, start)
+    }
+    for j in 0..kept {
+      r.held.push(batch[j])
+      if n.spec {
+        r.copier.push(acc[j])
+      }
+    }
+    if kept > 1 {
+      r.pend_pos = start + 1
+      for j in 1..kept {
+        r.pend_in.push(batch[j])
+        r.pend_out.push(acc[j])
+      }
+    }
+    acc[0]
+  })
   if tok < 0 {
     return ([], cache)
   }
-  ([tok], c)
+  ([tok], Cache{keys: cache.keys, values: [], len: start + 1})
 }
 
 fn (n: Q35Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[List[Int]], List[Cache]) {
   var out: List[List[Int]] = []
   var cs: List[Cache] = []
   for (i, t) in toks.indexed() {
-    let (tok, c) = n.step([t[0]], caches[i])
-    if tok < 0 {
+    let (got, c) = n.ahead(t, caches[i])
+    if got.is_empty() {
       return ([], caches)
     }
-    out.push([tok])
+    out.push(got)
     cs.push(c)
   }
   (out, cs)
@@ -221,6 +360,13 @@ fn (n: Q35Lm) truncate(cache: Cache, k: Int) -> Cache {
       }
     }
     r.held = keep
+    r.pend_pos = 0
+    r.pend_in = []
+    r.pend_out = []
+    if n.spec {
+      r.copier = spec_copy_new()
+      r.copier.extend(keep)
+    }
     true
   })
   Cache{keys: cache.keys, values: [], len: if ok { k } else { 0 }}

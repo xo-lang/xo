@@ -25,8 +25,9 @@ kernel void qwrms(device const float *x [[buffer(0)]], device const ushort *w [[
 }
 // qwrms for one position as a threadgroup of 1,024 (qwrms is one SIMD
 // group walking H / 128 turns a lane: 15 us a run, a fifth of a token):
-// a thread 4 values; a lane's sum is made of its turns in qwrms's order
-// through threadgroup memory, so the scale is qwrms's. H at most 4,096.
+// a thread 4 values per 4,096 stride; a lane's sum is made of its turns in
+// qwrms's order through threadgroup memory, so the scale is qwrms's.
+// Supports any H % 4 == 0 (bit-identical for H <= 4,096, plus 5,120+ dense).
 // p: H, eps
 kernel void qwrms1(device const float *x [[buffer(0)]], device const ushort *w [[buffer(1)]],
                    device float *out [[buffer(2)]], device const uint *halt [[buffer(3)]],
@@ -35,18 +36,24 @@ kernel void qwrms1(device const float *x [[buffer(0)]], device const ushort *w [
   threadgroup float d[1024];
   threadgroup float rr[1];
   uint H = p[0];
-  bool in = lid * 4 < H;
-  float4 v = in ? ld4(x + lid * 4) : float4(0);
-  d[lid] = dot(v, v);
+  float acc = 0;
+  for (uint j = lid * 4; j < H; j += 4096) {
+    float4 v = ld4(x + j);
+    acc += dot(v, v);
+  }
+  d[lid] = acc;
   threadgroup_barrier(mem_flags::mem_threadgroup);
   if (lid < 32) {
     float s = 0;
-    for (uint i = lid; i * 4 < H; i += 32) s += d[i];
+    for (uint i = lid; i < 1024 && i * 4 < H; i += 32) s += d[i];
     s = simd_sum(s);
     if (lid == 0) rr[0] = rsqrt(s / float(H) + as_type<float>(p[1]));
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (in) *(device packed_float4 *)(out + lid * 4) = packed_float4(v * rr[0] * qwbf4(w + lid * 4));
+  float r = rr[0];
+  for (uint j = lid * 4; j < H; j += 4096) {
+    *(device packed_float4 *)(out + j) = packed_float4(ld4(x + j) * r * qwbf4(w + j));
+  }
 }
 // halt: a token's batch is every layer, and a layer whose pick has no
 // slot in the pool (qwxdown8 finds it) writes its number plus one to
