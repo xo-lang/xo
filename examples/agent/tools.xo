@@ -11,7 +11,7 @@ pub fn anthropic_tools() -> json.Value {
   jlist([
     jobj([
       ("name", jstr("Read")),
-      ("description", jstr("Read a file (or line range start_line..end_line, 1-indexed) with line numbers. Capped at 200 lines per call.")),
+      ("description", jstr("Read a file (or line range start_line..end_line, 1-indexed) with line numbers. Capped at 120 lines per call.")),
       ("input_schema", jobj([
         ("type", jstr("object")),
         ("properties", jobj([
@@ -185,12 +185,37 @@ pub fn anthropic_tools() -> json.Value {
   ])
 }
 
-/// Merge built-in tools with any connected MCP server tools.
-pub fn all_anthropic_tools(extra_mcp: List[json.Value]) -> json.Value {
-  if extra_mcp.is_empty() {
-    return anthropic_tools()
+/// Return built-in tool schemas for a profile:
+/// - `"coding"`: lean 8-tool set (Read, Grep, Glob, Edit, Write, Bash, Scratchpad, Checkpoint)
+///   for focused single-agent coding / SWE-bench (cuts ~1.2K unused schema tokens)
+/// - `"full"` (default): all 14 tools including Memory, Todo, Skill, SpawnAgent, SendMessage, ListAgents.
+pub fn anthropic_tools_for_profile(profile: Str) -> json.Value {
+  let all = anthropic_tools()
+  if profile != "coding" {
+    return all
   }
-  match anthropic_tools() {
+  match all {
+    json.Value.List(items) => {
+      var out: List[json.Value] = []
+      for it in items {
+        let nm = get_str(it, "name")
+        if nm == "Read" || nm == "Grep" || nm == "Glob" || nm == "Edit" || nm == "Write" || nm == "Bash" || nm == "Scratchpad" || nm == "Checkpoint" {
+          out.push(it)
+        }
+      }
+      jlist(out)
+    }
+    other => other
+  }
+}
+
+/// Merge built-in tools (filtered by `profile`) with any connected MCP server tools.
+pub fn all_anthropic_tools(extra_mcp: List[json.Value], profile: Str = "full") -> json.Value {
+  let base_v = anthropic_tools_for_profile(profile)
+  if extra_mcp.is_empty() {
+    return base_v
+  }
+  match base_v {
     json.Value.List(base) => {
       var merged: List[json.Value] = []
       for b in base { merged.push(b) }
@@ -317,9 +342,9 @@ pub fn exec_read(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {
   let total = lines.len()
   let s0 = get_int(inp, "start_line", 1)
   let start = if s0 < 1 { 1 } else { s0 }
-  let default_end = start + 199
+  let default_end = start + 119
   let e0 = get_int(inp, "end_line", default_end)
-  let capped = if e0 - start > 199 { start + 199 } else { e0 }
+  let capped = if e0 - start > 119 { start + 119 } else { e0 }
   let end = if capped > total { total } else if capped < start { start } else { capped }
   var sb = StrBuilder.new()
   let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
@@ -332,7 +357,7 @@ pub fn exec_read(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {
   if end < total {
     sb.write("... (${total - end} more lines; call Read with start_line=${end + 1})")
   }
-  truncate_str(sb.freeze(), 12000)
+  truncate_str(sb.freeze(), 5500)
 }
 
 pub fn exec_glob(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {

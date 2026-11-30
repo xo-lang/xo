@@ -60,7 +60,7 @@ pub fn build_messages_payload_ext(
     ("model", jstr(cfg.model)),
     ("system", jstr(sys)),
     ("messages", jlist(msg_vals)),
-    ("tools", all_anthropic_tools(extra_mcp_tools)),
+    ("tools", all_anthropic_tools(extra_mcp_tools, cfg.tool_profile)),
     ("max_tokens", jint(cfg.max_tokens)),
     ("temperature", json.Value.Num(cfg.temp)),
     ("seed", jint(seed)),

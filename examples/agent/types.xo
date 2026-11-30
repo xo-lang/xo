@@ -12,6 +12,7 @@ pub struct AgentConfig {
   pub seed: Int = 42
   pub state_dir: Str = ".xo-agent"
   pub skills_dir: Str = ""
+  pub tool_profile: Str = "full"
 }
 
 /// Externalized working memory pinned near the end of context so a 27B

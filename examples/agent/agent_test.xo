@@ -38,6 +38,11 @@ test "context compaction trims bulky older tool results while preserving recent 
   }
   let (compacted, n) = compact_messages(msgs, 2, 200)
   expect(n) == 3
+  // Budget-gated compaction must NOT touch messages below char_budget (KV-cache friendly!).
+  let (_, n_under) = compact_messages_if_needed(msgs, 500000, 2, 200)
+  expect(n_under) == 0
+  let (_, n_over) = compact_messages_if_needed(msgs, 500, 2, 200)
+  expect(n_over) == 3
   // First tool_result (index 2) is compacted; last tool_result (index 10) stays verbatim.
   match compacted[2].content {
     json.Value.List(bs) => expect(get_str(bs[0], "content").contains("[compacted earlier tool output:")) == true
@@ -156,6 +161,15 @@ test "tool_schemas and openai_tools expose all 14 built-in harness tools" {
   }
   match openai_tools() {
     json.Value.List(items) => expect(items.len()) == 14
+    _ => expect(false) == true
+  }
+  match anthropic_tools_for_profile("coding") {
+    json.Value.List(items) => {
+      expect(items.len()) == 8
+      var cnames: List[Str] = []
+      for it in items { cnames.push(get_str(it, "name")) }
+      expect(cnames) == ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "Scratchpad", "Checkpoint"]
+    }
     _ => expect(false) == true
   }
 }

@@ -79,6 +79,29 @@ pub fn (var g: LoopGuard) observe(name: Str, inp: json.Value) -> Str {
   ""
 }
 
+/// Estimate total serialized character length across conversation messages.
+pub fn messages_char_len(msgs: List[ChatMsg]) -> Int {
+  var total = 0
+  for m in msgs {
+    total = total + m.content.encode().len()
+  }
+  total
+}
+
+/// Budget-gated compaction: only compact older tool outputs when total message
+/// size exceeds `char_budget`, preserving KV-cache prefix reuse on normal turns.
+pub fn compact_messages_if_needed(
+  msgs: List[ChatMsg],
+  char_budget: Int,
+  keep_recent: Int,
+  max_old_chars: Int,
+) -> (List[ChatMsg], Int) {
+  if messages_char_len(msgs) <= char_budget {
+    return (msgs, 0)
+  }
+  compact_messages(msgs, keep_recent, max_old_chars)
+}
+
 /// Compact older bulky `tool_result` blocks so context stays lean over 20-40+
 /// turns while preserving the initial task and the most recent `keep_recent`
 /// tool-result turns verbatim. Returns (compacted_messages, compacted_count).

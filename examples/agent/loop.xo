@@ -80,6 +80,7 @@ pub fn run_session_turn(
     seed: base_cfg.seed,
     state_dir: st.state_dir,
     skills_dir: base_cfg.skills_dir,
+    tool_profile: base_cfg.tool_profile,
   }
   let pol = load_policy(os.fs, s.workspace, st.state_dir)
   let skills = discover_skills(os.fs, s.workspace, st.state_dir, base_cfg.skills_dir)
@@ -125,13 +126,15 @@ pub fn run_session_turn(
     s.turns = s.turns + 1
     st.push_event(os.clock, sid, "turn_start", s.turns, "Turn ${s.turns}/${cfg.max_turns}")
 
-    // 1. Trim older bulky tool outputs; 2. Roll-compact long 18+ message histories.
-    let (compacted_msgs, n_comp) = compact_messages(s.messages, 3, 450)
+    // 1. Budget-gated compaction (only when history > 24KB, keeping 5 recent tool turns
+    //    verbatim so KV-cache prefixes stay hot and recent file reads are never wiped).
+    // 2. Roll-compact very long 28+ message sessions into a handoff summary.
+    let (compacted_msgs, n_comp) = compact_messages_if_needed(s.messages, 24000, 5, 1200)
     if n_comp > 0 {
       s.messages = compacted_msgs
       st.push_event(os.clock, sid, "compacted", s.turns, "Compacted ${n_comp} older tool outputs")
     }
-    let (rolled_msgs, did_roll) = roll_compact_history(s.messages, s.scratchpad, s.todos, 18)
+    let (rolled_msgs, did_roll) = roll_compact_history(s.messages, s.scratchpad, s.todos, 28)
     if did_roll {
       s.messages = rolled_msgs
       st.push_event(os.clock, sid, "rolled_history", s.turns, "Rolled earlier turns into session handoff summary")
