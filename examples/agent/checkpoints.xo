@@ -1,0 +1,90 @@
+// Workspace file checkpoints & rollback backed by SQLite so agents or users
+// can cleanly revert failed edits instead of compounding broken patches.
+use std/json
+use std/path
+
+/// Automatically snapshot a file's pre-edit contents into SQLite checkpoints.
+pub fn snapshot_file_before_edit(clock: Clock, fs: Fs, st: Store, sid: Str, workspace: Str, raw_path: Str, label: Str) uses (clock, fs, net.dial) {
+  let adb = match st.db {
+    Some(db) => db
+    None => return
+  }
+  let fp = resolve_workspace_path(fs, workspace, raw_path) ?? _ => return
+  let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
+  let rel = rel_display(root, fp)
+  let (existed, content) = match fs.read_text(fp) {
+    Ok(txt) => (true, txt)
+    Err(_) => (false, "")
+  }
+  let payload = jobj([
+    ("rel_path", jstr(rel)),
+    ("existed", jbool(existed)),
+    ("content", jstr(content)),
+  ]).encode()
+  let now = clock.now().unix_millis()
+  let _ = adb.save_checkpoint(sid, label, rel, payload, now).ignore_err("save checkpoint")
+}
+
+/// Restore a saved checkpoint by ID (or the latest checkpoint for `file_path`).
+pub fn restore_checkpoint(fs: Fs, st: Store, sid: Str, workspace: Str, checkpoint_id: Int, file_path: Str) -> Str uses (fs, net.dial) {
+  let adb = match st.db {
+    Some(db) => db
+    None => return "error: checkpoints require SQLite store"
+  }
+  let maybe_row = if checkpoint_id > 0 {
+    adb.load_checkpoint_by_id(sid, checkpoint_id) ?? e => return "error: ${e}"
+  } else {
+    adb.load_latest_checkpoint(sid, file_path) ?? e => return "error: ${e}"
+  }
+  let (cid, label, payload_raw) = match maybe_row {
+    Some(t) => t
+    None => return "error: no matching checkpoint found"
+  }
+  let v = json.parse_value(payload_raw) ?? e => return "error: corrupt checkpoint: ${e}"
+  let rel = get_str(v, "rel_path")
+  let existed = match v.get("existed") {
+    Some(json.Value.Bool(b)) => b
+    _ => true
+  }
+  let content = get_str(v, "content")
+  let fp = resolve_workspace_path(fs, workspace, rel) ?? e => return "error: ${e}"
+  if existed {
+    let _ = fs.create_dir_all(path.dir(fp)).ignore_err("checkpoint parent dir")
+    fs.write(fp, content.bytes()) ?? e => return "error restoring ${rel}: ${e}"
+    return "Restored checkpoint #${cid} (${label}): reverted ${rel} (${content.len()} bytes)"
+  }
+  let _ = fs.remove(fp).ignore_err("remove newly created file on restore")
+  "Restored checkpoint #${cid} (${label}): removed ${rel} (did not exist before)"
+}
+
+/// Dispatch the built-in `Checkpoint` tool (`save` | `list` | `restore`).
+pub fn exec_checkpoint_tool(clock: Clock, fs: Fs, st: Store, sid: Str, workspace: Str, inp: json.Value) -> Str uses (clock, fs, net.dial) {
+  let action = get_str(inp, "action").trim()
+  let fp = get_str(inp, "file_path").trim()
+  let label = get_str(inp, "label").trim()
+  if action == "save" {
+    if fp == "" {
+      return "error: Checkpoint save requires file_path"
+    }
+    snapshot_file_before_edit(clock, fs, st, sid, workspace, fp, if label != "" { label } else { "manual:${fp}" })
+    return "Saved checkpoint for ${fp}"
+  }
+  if action == "restore" {
+    let cid = get_int(inp, "id", 0)
+    return restore_checkpoint(fs, st, sid, workspace, cid, fp)
+  }
+  // default: list
+  let adb = match st.db {
+    Some(db) => db
+    None => return "No checkpoints (in-memory store)"
+  }
+  let list = adb.list_checkpoints(sid) ?? e => return "error: ${e}"
+  if list.is_empty() {
+    return "No checkpoints recorded in this session yet."
+  }
+  var lines: List[Str] = []
+  for cp in list {
+    lines.push("#${cp.id} ${cp.file_path} (${cp.label})")
+  }
+  lines.join("\n")
+}

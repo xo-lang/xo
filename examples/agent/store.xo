@@ -3,6 +3,9 @@ use std/json
 
 pub struct SessionSummary {
   pub id: Str
+  pub parent_id: Str = ""
+  pub role: Str = "agent"
+  pub read_only: Bool = false
   pub workspace: Str
   pub model: Str
   pub effort: Str
@@ -17,6 +20,9 @@ pub struct SessionSummary {
 
 pub struct Session {
   pub id: Str
+  pub parent_id: Str = ""
+  pub role: Str = "agent"
+  pub read_only: Bool = false
   pub workspace: Str
   pub llm_url: Str
   pub model: Str
@@ -31,6 +37,7 @@ pub struct Session {
   pub created_ms: Int
   pub updated_ms: Int
   pub scratchpad: Scratchpad
+  pub todos: List[TodoItem] = []
   pub loop_guard: LoopGuard
   pub messages: List[ChatMsg]
   pub events: List[TurnEvent]
@@ -41,7 +48,10 @@ pub struct Store {
   pub state_dir: Str
   pub db: AgentDb?
   pub seq: Atomic[Int]
+  pub mem_msg_seq: Atomic[Int]
   pub sessions: Mutex[Map[Str, Session]]
+  pub approvals: Mutex[Map[Str, ApprovalRequest]]
+  pub mem_inbox: Mutex[Map[Str, List[AgentMsg]]]
 }
 
 /// Open a SQLite-backed store (reloading all prior sessions from `<state_dir>/agent.db`),
@@ -53,28 +63,41 @@ pub fn open_store(net: Net, fs: Fs, state_dir: Str) -> Store ! Str uses (fs, net
   for s in loaded {
     init.put(s.id, s)
   }
+  var apps: Map[Str, ApprovalRequest] = {}
+  var inbox: Map[Str, List[AgentMsg]] = {}
   Ok(Store{
     state_dir: state_dir,
     db: Some(adb),
     seq: Atomic.new(loaded.len()),
+    mem_msg_seq: Atomic.new(0),
     sessions: Mutex.new(init),
+    approvals: Mutex.new(apps),
+    mem_inbox: Mutex.new(inbox),
   })
 }
 
 /// Pure in-memory store (no DB) for lightweight unit tests.
 pub fn new_store(state_dir: Str) -> Store {
   var init: Map[Str, Session] = {}
+  var apps: Map[Str, ApprovalRequest] = {}
+  var inbox: Map[Str, List[AgentMsg]] = {}
   Store{
     state_dir: state_dir,
     db: None,
     seq: Atomic.new(0),
+    mem_msg_seq: Atomic.new(0),
     sessions: Mutex.new(init),
+    approvals: Mutex.new(apps),
+    mem_inbox: Mutex.new(inbox),
   }
 }
 
 pub fn (s: Session) summary() -> SessionSummary {
   SessionSummary{
     id: s.id,
+    parent_id: s.parent_id,
+    role: s.role,
+    read_only: s.read_only,
     workspace: s.workspace,
     model: s.model,
     effort: s.effort,
@@ -88,17 +111,23 @@ pub fn (s: Session) summary() -> SessionSummary {
   }
 }
 
-pub fn (st: Store) create_session(
+pub fn (st: Store) create_child_session(
   clock: Clock,
   workspace: Str,
   cfg: AgentConfig,
   system_extra: Str,
+  parent_id: Str,
+  role: Str,
+  read_only: Bool,
 ) -> SessionSummary uses (clock, fs, net.dial) {
   let n = st.seq.add(1)
   let now = clock.now().unix_millis()
   let sid = "s-${now}-${n}"
   let sess = Session{
     id: sid,
+    parent_id: parent_id,
+    role: if role != "" { role } else { "agent" },
+    read_only: read_only,
     workspace: workspace,
     llm_url: cfg.llm_url,
     model: cfg.model,
@@ -113,6 +142,7 @@ pub fn (st: Store) create_session(
     created_ms: now,
     updated_ms: now,
     scratchpad: Scratchpad{},
+    todos: [],
     loop_guard: LoopGuard{},
     messages: [],
     events: [],
@@ -128,6 +158,141 @@ pub fn (st: Store) create_session(
     None => {}
   }
   sum
+}
+
+pub fn (st: Store) create_session(
+  clock: Clock,
+  workspace: Str,
+  cfg: AgentConfig,
+  system_extra: Str,
+) -> SessionSummary uses (clock, fs, net.dial) {
+  st.create_child_session(clock, workspace, cfg, system_extra, "", "agent", false)
+}
+
+/// Queue an in-session message to `to_sid`'s inbox (SQLite or in-memory fallback).
+pub fn (st: Store) enqueue_inbox(
+  from_sid: Str,
+  from_role: Str,
+  to_sid: Str,
+  body: Str,
+  now_ms: Int,
+) -> Int ! Str uses (fs, net.dial) {
+  match st.db {
+    Some(adb) => adb.insert_agent_message(from_sid, from_role, to_sid, body, now_ms)
+    None => {
+      let mid = st.mem_msg_seq.add(1)
+      let msg = AgentMsg{
+        id: mid,
+        from_session: from_sid,
+        from_role: from_role,
+        to_session: to_sid,
+        body: body,
+        read_flag: false,
+        created_ms: now_ms,
+      }
+      st.mem_inbox.with(fn(var m) {
+        var cur = m.get(to_sid) ?? []
+        cur.push(msg)
+        m.put(to_sid, cur)
+        0
+      })
+      Ok(mid)
+    }
+  }
+}
+
+/// Drain unread agent-to-agent messages for `to_sid`, marking them read.
+pub fn (st: Store) take_unread_inbox(to_sid: Str) -> List[AgentMsg] uses (fs, net.dial) {
+  match st.db {
+    Some(adb) => adb.take_unread_agent_messages(to_sid) ?? _ => []
+    None => {
+      st.mem_inbox.with(fn(var m) {
+        let cur = m.get(to_sid) ?? []
+        var unread: List[AgentMsg] = []
+        var updated: List[AgentMsg] = []
+        for msg in cur {
+          if !msg.read_flag {
+            unread.push(msg)
+            updated.push(AgentMsg{
+              id: msg.id,
+              from_session: msg.from_session,
+              from_role: msg.from_role,
+              to_session: msg.to_session,
+              body: msg.body,
+              read_flag: true,
+              created_ms: msg.created_ms,
+            })
+          } else {
+            updated.push(msg)
+          }
+        }
+        m.put(to_sid, updated)
+        unread
+      })
+    }
+  }
+}
+
+/// Inspect all inbox messages for `to_sid` (read + unread) without consuming them.
+pub fn (st: Store) list_inbox(to_sid: Str) -> List[AgentMsg] uses (fs, net.dial) {
+  match st.db {
+    Some(adb) => adb.list_inbox_messages(to_sid) ?? _ => []
+    None => st.mem_inbox.with(fn(m) { m.get(to_sid) ?? [] })
+  }
+}
+
+/// Register a pending interactive approval request for a UI client.
+pub fn (st: Store) request_approval(sid: Str, tool: Str, summary: Str) -> ApprovalRequest {
+  let n = st.seq.add(1)
+  let aid = "apr-${n}"
+  let req = ApprovalRequest{
+    id: aid,
+    session_id: sid,
+    tool: tool,
+    summary: summary,
+    decided: false,
+    allowed: false,
+  }
+  st.approvals.with(fn(var m) {
+    m.put(aid, req)
+    0
+  })
+  req
+}
+
+/// Resolve a pending interactive approval request from `POST /sessions/{id}/approve`.
+pub fn (st: Store) resolve_approval(aid: Str, allow: Bool) -> Bool {
+  st.approvals.with(fn(var m) {
+    match m.get(aid) {
+      Some(r0) => {
+        var r = r0
+        r.decided = true
+        r.allowed = allow
+        m.put(aid, r)
+        true
+      }
+      None => false
+    }
+  })
+}
+
+/// Wait up to `max_wait_ms` for a UI client to approve/reject `aid` (default: deny on timeout).
+pub fn (st: Store) wait_approval(clock: Clock, aid: Str, max_wait_ms: Int) -> Bool uses clock {
+  var waited = 0
+  while waited < max_wait_ms {
+    let maybe = st.approvals.with(fn(m) { m.get(aid) })
+    match maybe {
+      Some(r) => {
+        if r.decided {
+          return r.allowed
+        }
+      }
+      None => return false
+    }
+    clock.sleep(100ms)
+    waited = waited + 100
+  }
+  false
 }
 
 pub fn (st: Store) list_sessions() -> List[SessionSummary] {

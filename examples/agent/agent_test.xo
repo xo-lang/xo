@@ -1,4 +1,4 @@
-// Unit tests for the native Xo agent daemon & 27B-optimized harness.
+// Unit & integration tests for the native Xo agent daemon & 27B-optimized harness.
 use std/json
 
 test "scratchpad updates preserve unspecified fields and format cleanly" {
@@ -47,6 +47,29 @@ test "context compaction trims bulky older tool results while preserving recent 
     json.Value.List(bs) => expect(get_str(bs[0], "content")) == big
     _ => expect(false) == true
   }
+}
+
+test "rolling history compaction folds long sessions while preserving alternation" {
+  var msgs: List[ChatMsg] = [ChatMsg{role: "user", content: jstr("Initial long task")}]
+  for t in 0..11 {
+    msgs.push(ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("tool_use")), ("id", jstr("tc_${t}")), ("name", jstr("Grep")), ("input", jobj([]))])])})
+    msgs.push(ChatMsg{role: "user", content: jlist([jobj([("type", jstr("tool_result")), ("tool_use_id", jstr("tc_${t}")), ("content", jstr("ok ${t}"))])])})
+  }
+  expect(msgs.len()) == 23
+  let sp = Scratchpad{plan: "refactor module", next_step: "run xo test"}
+  let todos = [TodoItem{title: "Inspect", status: "done"}, TodoItem{title: "Patch", status: "in_progress"}]
+  let (rolled, did_roll) = roll_compact_history(msgs, sp, todos, 18)
+  expect(did_roll) == true
+  expect(rolled.len() < 12) == true
+  expect(rolled[0].role) == "user"
+  expect(rolled[1].role) == "assistant"
+  expect(rolled[2].role) == "user"
+  expect(rolled[3].role) == "assistant"
+  // Ensure handoff summary carries Scratchpad and Checklist forward!
+  let handoff_json = rolled[1].content.encode()
+  expect(handoff_json.contains("SESSION HANDOFF SUMMARY")) == true
+  expect(handoff_json.contains("Plan: refactor module")) == true
+  expect(handoff_json.contains("[~] Patch")) == true
 }
 
 test "parse_messages_response extracts thinking, text, tool_use, and usage" {
@@ -105,70 +128,168 @@ test "export_trajectory_jsonl produces valid OpenAI/Qwen training records" {
   expect(lines[1].contains("\"role\":\"tool\"")) == true
 }
 
-test "tool_schemas and openai_tools expose all 8 built-in harness tools" {
+test "tool_schemas and openai_tools expose all 14 built-in harness tools" {
   let at = anthropic_tools()
   match at {
     json.Value.List(items) => {
-      expect(items.len()) == 8
+      expect(items.len()) == 14
       var names: List[Str] = []
       for it in items { names.push(get_str(it, "name")) }
-      expect(names) == ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "Scratchpad", "Skill"]
+      expect(names) == [
+        "Read",
+        "Grep",
+        "Glob",
+        "Edit",
+        "Write",
+        "Bash",
+        "Scratchpad",
+        "Skill",
+        "Memory",
+        "Checkpoint",
+        "Todo",
+        "SpawnAgent",
+        "SendMessage",
+        "ListAgents",
+      ]
     }
     _ => expect(false) == true
   }
   match openai_tools() {
-    json.Value.List(items) => expect(items.len()) == 8
+    json.Value.List(items) => expect(items.len()) == 14
     _ => expect(false) == true
   }
 }
 
-test "build_messages_payload injects pinned scratchpad and effort cleanly" {
+test "KV-cache prefix stability: dynamic scratchpad goes into latest user turn, not system" {
   let cfg = AgentConfig{model: "qwen3", effort: "high", max_tokens: 1024, temp: 0.2}
-  let sp = Scratchpad{plan: "check parser", hypothesis: "missing escape", next_step: "edit parse.xo"}
-  let body = build_messages_payload(cfg, "Extra rule.", sp, [ChatMsg{role: "user", content: jstr("hi")}], 7)
-  let v = json.parse_value(body)?
-  expect(get_str(v, "model")) == "qwen3"
-  expect(get_str(v, "xo_effort")) == "high"
-  let sys = get_str(v, "system")
-  expect(sys.contains("Extra rule.")) == true
-  expect(sys.contains("[PINNED SCRATCHPAD]")) == true
-  expect(sys.contains("Hypothesis: missing escape")) == true
+  let sp1 = Scratchpad{plan: "check parser", hypothesis: "missing escape", next_step: "edit parse.xo"}
+  let sp2 = Scratchpad{plan: "check parser", hypothesis: "fixed escape", next_step: "run xo test"}
+  let msgs = [ChatMsg{role: "user", content: jstr("hi")}]
+  let body1 = build_messages_payload(cfg, "Extra rule.", sp1, msgs, 7)
+  let body2 = build_messages_payload(cfg, "Extra rule.", sp2, msgs, 8)
+  let v1 = json.parse_value(body1)?
+  let v2 = json.parse_value(body2)?
+  expect(get_str(v1, "model")) == "qwen3"
+  expect(get_str(v1, "xo_effort")) == "high"
+  // `system` MUST stay 100% byte-identical across scratchpad updates for KV-cache hits!
+  let sys1 = get_str(v1, "system")
+  let sys2 = get_str(v2, "system")
+  expect(sys1) == sys2
+  expect(sys1.contains("Extra rule.")) == true
+  expect(sys1.contains("[PINNED SCRATCHPAD]")) == false
+  // Dynamic scratchpad appears in the latest user turn instead.
+  expect(body1.contains("[PINNED SCRATCHPAD]")) == true
+  expect(body1.contains("Hypothesis: missing escape")) == true
+  expect(body2.contains("Hypothesis: fixed escape")) == true
 }
 
-test "sqlite store persists sessions, scratchpad, messages, events, and trajectories across reload" uses (fs, env, net, clock) {
-  let tmp_dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xo_agent_db")?
-  let st1 = open_store(os.net, os.fs, tmp_dir)?
-  let cfg = AgentConfig{model: "qwen3", effort: "high", state_dir: tmp_dir}
-  let sum = st1.create_session(os.clock, "/tmp/ws", cfg, "Keep edits small.")
-  st1.push_event(os.clock, sum.id, "turn_start", 1, "Turn 1/24")
+test "policy engine enforces read_only mode, denied bash patterns, and ask rules" {
+  var pol = default_policy()
+  pol.tool_rules.put("Write", "ask")
+  pol.ask_bash_substrings.push("git commit")
+
+  let (d1, _) = evaluate_policy(pol, true, "Edit", jobj([]))
+  expect(d1) == "deny"
+  let (d2, _) = evaluate_policy(pol, true, "Read", jobj([]))
+  expect(d2) == "allow"
+  let (d3, _) = evaluate_policy(pol, false, "Bash", jobj([("command", jstr("rm -rf /tmp/x && rm -rf /"))]))
+  expect(d3) == "deny"
+  let (d4, _) = evaluate_policy(pol, false, "Bash", jobj([("command", jstr("git commit -m test"))]))
+  expect(d4) == "ask"
+  let (d5, _) = evaluate_policy(pol, false, "Write", jobj([]))
+  expect(d5) == "ask"
+}
+
+test "sqlite store persists sessions, todos, memories, checkpoints, and agent-to-agent inbox across reload" uses (fs, env, net, clock) {
+  let tmp_dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xo_agent_v2_db")?
+  let ws_dir = "${tmp_dir}/ws"
+  let _ = os.fs.create_dir_all(ws_dir)?
+  os.fs.write("${ws_dir}/hello.xo", "pub fn greet() -> Str { \"v1\" }\n".bytes())?
+
+  let st1 = open_store(os.net, os.fs, "${tmp_dir}/state")?
+  let cfg = AgentConfig{model: "qwen3", effort: "high", state_dir: "${tmp_dir}/state"}
+  let parent = st1.create_session(os.clock, ws_dir, cfg, "Keep edits small.")
+  let child = st1.create_child_session(os.clock, ws_dir, cfg, "Research only.", parent.id, "researcher", true)
+  expect(child.parent_id) == parent.id
+  expect(child.read_only) == true
+
+  // 1. Test persistent Memory tool (save + search + delete).
+  let msave = exec_memory_tool(os.clock, st1, ws_dir, jobj([
+    ("action", jstr("save")),
+    ("key", jstr("test-cmd")),
+    ("tags", jstr("xo,build")),
+    ("content", jstr("Always run xo test --real . for SQLite tests.")),
+  ]))
+  expect(msave.contains("Saved workspace memory")) == true
+  let msearch = exec_memory_tool(os.clock, st1, ws_dir, jobj([("action", jstr("search")), ("query", jstr("SQLite"))]))
+  expect(msearch.contains("xo test --real")) == true
+
+  // 2. Test auto file Checkpoint + rollback!
+  snapshot_file_before_edit(os.clock, os.fs, st1, parent.id, ws_dir, "hello.xo", "pre-Edit:t1")
+  os.fs.write("${ws_dir}/hello.xo", "pub fn greet() -> Str { \"broken_v2\" }\n".bytes())?
+  expect(os.fs.read_text("${ws_dir}/hello.xo")?.contains("broken_v2")) == true
+  let restored = exec_checkpoint_tool(os.clock, os.fs, st1, parent.id, ws_dir, jobj([("action", jstr("restore")), ("file_path", jstr("hello.xo"))]))
+  expect(restored.contains("Restored checkpoint")) == true
+  expect(os.fs.read_text("${ws_dir}/hello.xo")?.contains("\"v1\"")) == true
+
+  // 3. Test in-session Agent-to-Agent messaging + wake queue!
+  let jobs: Chan[WorkJob] = Chan.new(8)
+  let delivered = deliver_agent_message(os.clock, st1, Some(jobs), child.id, "researcher", parent.id, "Found root cause in parser.xo:42")?
+  expect(delivered.contains("Delivered message")) == true
+  // Idle parent should have been woken onto the daemon job queue!
+  let woken = jobs.recv()
+  match woken {
+    Some(j) => {
+      expect(j.sid) == parent.id
+      expect(j.prompt.contains("parser.xo:42")) == true
+    }
+    None => expect(false) == true
+  }
+  let unread = st1.take_unread_inbox(parent.id)
+  expect(unread.len()) == 1
+  expect(format_agent_inbox(unread).contains("parser.xo:42")) == true
+  // Second drain should be empty (marked read).
+  expect(st1.take_unread_inbox(parent.id).len()) == 0
+  // ListAgents should list both parent and child.
+  let fam = exec_list_agents(st1, parent.id)
+  expect(fam.contains("[self]")) == true
+  expect(fam.contains("[child] role=researcher")) == true
+
+  // 4. Test Todo + Scratchpad + Trajectory persistence across DB reload.
+  st1.push_event(os.clock, parent.id, "turn_start", 1, "Turn 1/24")
   let updated = st1.sessions.with(fn(var m) {
-    var s = m.get(sum.id).or_fault("session missing")
+    var s = m.get(parent.id).or_fault("session missing")
     s.turns = 1
     s.tool_calls = 1
     s.scratchpad = Scratchpad{plan: "inspect", hypothesis: "nil deref", next_step: "edit"}
+    s.todos = apply_todo_update(jobj([("items", jlist([jobj([("title", jstr("Fix parser")), ("status", jstr("in_progress"))])]))]))
     s.messages = [
       ChatMsg{role: "user", content: jstr("Fix nil deref")},
       ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("text")), ("text", jstr("Done."))])])},
     ]
-    m.put(sum.id, s)
+    m.put(parent.id, s)
     s
   })
   st1.persist_session(updated, true, 1.0)
   let _ = st1.db.or_fault("db1").db.close().ignore_err("close db1")
 
   // Reopen fresh Store against the same SQLite file to verify full restart recovery!
-  let st2 = open_store(os.net, os.fs, tmp_dir)?
-  let list = st2.list_sessions()
-  expect(list.len()) == 1
-  expect(list[0].id) == sum.id
-  expect(list[0].turns) == 1
-  let reloaded = st2.sessions.with(fn(m) { m.get(sum.id) }).or_fault("reloaded session")
+  let st2 = open_store(os.net, os.fs, "${tmp_dir}/state")?
+  expect(st2.list_sessions().len()) == 2
+  let reloaded = st2.sessions.with(fn(m) { m.get(parent.id) }).or_fault("reloaded session")
   expect(reloaded.scratchpad.hypothesis) == "nil deref"
+  expect(reloaded.todos.len()) == 1
+  expect(reloaded.todos[0].title) == "Fix parser"
   expect(reloaded.messages.len()) == 2
-  expect(reloaded.events.len()) == 1
+  expect(reloaded.events.len()) == 2
+  expect(reloaded.events[0].kind) == "agent_message"
+  expect(reloaded.events[1].kind) == "turn_start"
   let adb2 = st2.db.or_fault("db handle")
   let traj = adb2.query_trajectories_jsonl(0.5)?
   expect(traj.contains("Fix nil deref")) == true
+  let mems2 = adb2.query_memories(ws_dir, "", 10)?
+  expect(mems2.len()) == 1
+  expect(mems2[0].key) == "test-cmd"
   let _ = adb2.db.close().ignore_err("close db2")
   let _ = os.fs.remove_all(tmp_dir).ignore_err("cleanup sqlite test dir")
 }

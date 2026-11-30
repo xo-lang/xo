@@ -1,5 +1,7 @@
-// Core multi-turn agent execution loop with Scratchpad injection, stale-tool
-// context compaction, duplicate-call loop breaking, and live event streaming.
+// Core multi-turn agent execution loop with KV-cache-stable dynamic reminders
+// (Scratchpad, Todo checklist, recalled Memories, live Agent Inbox),
+// stale-tool & rolling compaction, auto file Checkpoints, Permission Policy +
+// interactive approvals, subagent orchestration, and live event streaming.
 use std/json
 
 pub struct RunOutcome {
@@ -12,6 +14,31 @@ pub struct RunOutcome {
   pub error: Str
 }
 
+fn build_turn_reminder(
+  recalled_mems: Str,
+  sp: Scratchpad,
+  todos: List[TodoItem],
+  inbox: List[AgentMsg],
+) -> Str {
+  var parts: List[Str] = []
+  if recalled_mems != "" {
+    parts.push(recalled_mems)
+  }
+  let sp_txt = format_scratchpad(sp)
+  if sp_txt != "" {
+    parts.push(sp_txt)
+  }
+  let td_txt = format_todos(todos)
+  if td_txt != "" {
+    parts.push(td_txt)
+  }
+  let in_txt = format_agent_inbox(inbox)
+  if in_txt != "" {
+    parts.push(in_txt)
+  }
+  parts.join("\n\n")
+}
+
 /// Execute one user prompt inside session `sid`, running up to `max_turns`
 /// tool rounds and streaming live events into `st`.
 pub fn run_session_turn(
@@ -22,6 +49,7 @@ pub fn run_session_turn(
   xo_bin: Str,
   base_cfg: AgentConfig,
   mcp: McpHub = empty_mcp_hub(),
+  jobs: Chan[WorkJob]? = None,
 ) -> RunOutcome uses (clock, fs, net.dial, proc) {
   let maybe_s = st.sessions.with(fn(var m) {
     match m.get(sid) {
@@ -53,8 +81,11 @@ pub fn run_session_turn(
     state_dir: st.state_dir,
     skills_dir: base_cfg.skills_dir,
   }
+  let pol = load_policy(os.fs, s.workspace, st.state_dir)
   let skills = discover_skills(os.fs, s.workspace, st.state_dir, base_cfg.skills_dir)
   let mcp_schemas = mcp.anthropic_mcp_tools()
+
+  // Keep `dyn_sys` 100% static across turns for KV-cache prefix reuse!
   var dyn_sys = s.system_extra
   let rules_txt = load_project_rules(os.fs, s.workspace)
   if rules_txt != "" {
@@ -64,6 +95,19 @@ pub fn run_session_turn(
   if skills_txt != "" {
     dyn_sys = if dyn_sys == "" { skills_txt } else { dyn_sys + "\n\n" + skills_txt }
   }
+
+  // Auto-recall relevant persistent SQLite memories on session start.
+  var recalled_mems = ""
+  if s.turns == 0 {
+    match st.db {
+      Some(adb) => {
+        let mems = adb.query_memories(s.workspace, "", 8) ?? _ => []
+        recalled_mems = format_recalled_memories(mems)
+      }
+      None => {}
+    }
+  }
+
   st.push_event(os.clock, sid, "user", s.turns, truncate_str(user_prompt, 400))
 
   var final_text = ""
@@ -81,14 +125,27 @@ pub fn run_session_turn(
     s.turns = s.turns + 1
     st.push_event(os.clock, sid, "turn_start", s.turns, "Turn ${s.turns}/${cfg.max_turns}")
 
-    // Keep context lean over 20-40+ turns by compacting older bulky tool outputs.
+    // 1. Trim older bulky tool outputs; 2. Roll-compact long 18+ message histories.
     let (compacted_msgs, n_comp) = compact_messages(s.messages, 3, 450)
     if n_comp > 0 {
       s.messages = compacted_msgs
       st.push_event(os.clock, sid, "compacted", s.turns, "Compacted ${n_comp} older tool outputs")
     }
+    let (rolled_msgs, did_roll) = roll_compact_history(s.messages, s.scratchpad, s.todos, 18)
+    if did_roll {
+      s.messages = rolled_msgs
+      st.push_event(os.clock, sid, "rolled_history", s.turns, "Rolled earlier turns into session handoff summary")
+    }
 
-    let reply = match call_llm(os.net, cfg, dyn_sys, s.scratchpad, s.messages, cfg.seed + s.turns, mcp_schemas) {
+    // Drain any incoming inter-agent messages delivered to this session's inbox.
+    let unread_inbox = st.take_unread_inbox(sid)
+    if !unread_inbox.is_empty() {
+      st.push_event(os.clock, sid, "inbox_delivered", s.turns, "Delivered ${unread_inbox.len()} inter-agent message(s)")
+    }
+    let mem_once = if turn_i == 1 { recalled_mems } else { "" }
+    let reminder = build_turn_reminder(mem_once, s.scratchpad, s.todos, unread_inbox)
+
+    let reply = match call_llm(os.net, cfg, dyn_sys, reminder, s.messages, cfg.seed + s.turns, mcp_schemas) {
       Ok(r) => r
       Err(e) => {
         run_err = e
@@ -122,9 +179,71 @@ pub fn run_session_turn(
       }
       s.tool_calls = s.tool_calls + 1
       st.push_event(os.clock, sid, "tool_start", s.turns, "${c.name} ${truncate_str(c.input.encode(), 200)}")
-      var sp_cur = s.scratchpad
-      var out_txt = run_tool_ext(os, s.workspace, xo_bin, c.name, c.input, sp_cur, skills, mcp)
-      s.scratchpad = sp_cur
+
+      // Evaluate Permission Policy & read_only guardrails.
+      let (decision, reason) = evaluate_policy(pol, s.read_only, c.name, c.input)
+      var out_txt = ""
+      var permitted = true
+      if decision == "deny" {
+        permitted = false
+        out_txt = "Policy denied: ${reason}"
+        st.push_event(os.clock, sid, "policy_denied", s.turns, "${c.name}: ${reason}")
+      } else if decision == "ask" {
+        let apr = st.request_approval(sid, c.name, "${c.name} ${truncate_str(c.input.encode(), 180)} (${reason})")
+        st.push_event(os.clock, sid, "approval_required", s.turns, json.encode_str(apr))
+        let allowed = st.wait_approval(os.clock, apr.id, 60000)
+        if !allowed {
+          permitted = false
+          out_txt = "Approval denied or timed out for ${c.name} (id=${apr.id})"
+          st.push_event(os.clock, sid, "approval_denied", s.turns, "${c.name} (${apr.id})")
+        }
+      }
+
+      if permitted {
+        // Auto-snapshot file checkpoint before any Edit or Write!
+        if c.name == "Edit" || c.name == "Write" {
+          snapshot_file_before_edit(os.clock, os.fs, st, sid, s.workspace, get_str(c.input, "file_path"), "pre-${c.name}:t${s.turns}")
+        }
+
+        if c.name == "Memory" {
+          out_txt = exec_memory_tool(os.clock, st, s.workspace, c.input)
+        } else if c.name == "Checkpoint" {
+          out_txt = exec_checkpoint_tool(os.clock, os.fs, st, sid, s.workspace, c.input)
+        } else if c.name == "Todo" {
+          s.todos = apply_todo_update(c.input)
+          st.push_event(os.clock, sid, "todos_updated", s.turns, json.encode_str(s.todos))
+          out_txt = "Checklist updated:\n${format_todos(s.todos)}"
+        } else if c.name == "SpawnAgent" {
+          out_txt = exec_spawn_agent(os, st, jobs, s, cfg, mcp, c.input)
+        } else if c.name == "SendMessage" {
+          let to_id = get_str(c.input, "to_agent").trim()
+          let body = get_str(c.input, "message").trim()
+          if to_id == "" || body == "" {
+            out_txt = "error: SendMessage requires non-empty to_agent and message"
+          } else {
+            out_txt = deliver_agent_message(os.clock, st, jobs, sid, s.role, to_id, body) ?? e => "error: ${e}"
+          }
+        } else if c.name == "ListAgents" {
+          out_txt = exec_list_agents(st, sid)
+        } else {
+          var sp_cur = s.scratchpad
+          out_txt = run_tool_ext(os, s.workspace, xo_bin, c.name, c.input, sp_cur, skills, mcp)
+          s.scratchpad = sp_cur
+        }
+
+        // Optional post_edit_cmd hook from policy.json (e.g. `xo fmt .` or custom linter).
+        if (c.name == "Edit" || c.name == "Write") && pol.post_edit_cmd != "" {
+          match os.proc.cmd("/bin/sh", ["-c", pol.post_edit_cmd]).dir(s.workspace).merge_stderr().output() {
+            Ok(ho) => {
+              let htxt = (ho.stdout.to_str_lossy()).trim()
+              if htxt != "" {
+                out_txt = out_txt + "\n[post_edit_cmd exit=${ho.code}]: ${truncate_str(htxt, 400)}"
+              }
+            }
+            Err(_) => {}
+          }
+        }
+      }
 
       // Duplicate-call loop breaker!
       var lg = s.loop_guard
@@ -183,6 +302,22 @@ pub fn run_session_turn(
   })
   let ok_run = run_err == "" && !was_canceled
   st.persist_session(final_snap, ok_run, if ok_run { 1.0 } else { 0.0 })
+
+  // If this session is a child subagent running in the daemon worker pool,
+  // automatically deliver its final result back to the parent's inbox!
+  if final_snap.parent_id != "" {
+    match jobs {
+      Some(_) => {
+        let report = if run_err != "" {
+          "Subagent ${final_snap.id} (${final_snap.role}) failed after ${final_snap.turns} turns: ${run_err}"
+        } else {
+          "Subagent ${final_snap.id} (${final_snap.role}) completed in ${final_snap.turns} turns (${final_snap.tool_calls} tools):\n${truncate_str(final_text, 2500)}"
+        }
+        let _ = deliver_agent_message(os.clock, st, jobs, final_snap.id, final_snap.role, final_snap.parent_id, report).ignore_err("notify parent of subagent completion")
+      }
+      None => {}
+    }
+  }
 
   RunOutcome{
     final_text: final_text,

@@ -1,0 +1,220 @@
+// Multi-agent orchestration: Subagent spawning (`SpawnAgent`), in-session
+// agent-to-agent messaging (`SendMessage`, `ListAgents`), persistent Memory,
+// and structured Todo checklist tools.
+use std/json
+
+/// Format recalled cross-session memories for injection on session start.
+pub fn format_recalled_memories(mems: List[MemoryItem]) -> Str {
+  if mems.is_empty() {
+    return ""
+  }
+  var sb = StrBuilder.new()
+  sb.write("<recalled_memories>\n")
+  for m in mems {
+    let tag_s = if m.tags != "" { " [${m.tags}]" } else { "" }
+    sb.write("- (${m.scope}) ${m.key}${tag_s}: ${truncate_str(m.content, 400)}\n")
+  }
+  sb.write("</recalled_memories>")
+  sb.freeze()
+}
+
+/// Format structured Todo checklist for dynamic per-turn reminder.
+pub fn format_todos(todos: List[TodoItem]) -> Str {
+  if todos.is_empty() {
+    return ""
+  }
+  var sb = StrBuilder.new()
+  sb.write("[CHECKLIST]")
+  for (i, t) in todos.indexed() {
+    let mark = if t.status == "done" { "x" } else if t.status == "in_progress" { "~" } else if t.status == "failed" { "!" } else { " " }
+    sb.write("\n${i + 1}. [${mark}] ${t.title}")
+  }
+  sb.write("\n[/CHECKLIST]")
+  sb.freeze()
+}
+
+/// Format incoming unread agent-to-agent messages for automatic turn delivery.
+pub fn format_agent_inbox(msgs: List[AgentMsg]) -> Str {
+  if msgs.is_empty() {
+    return ""
+  }
+  var sb = StrBuilder.new()
+  sb.write("<agent_inbox>")
+  for m in msgs {
+    let role_s = if m.from_role != "" { " (${m.from_role})" } else { "" }
+    sb.write("\n[from ${m.from_session}${role_s}]: ${m.body}")
+  }
+  sb.write("\n</agent_inbox>")
+  sb.freeze()
+}
+
+/// Dispatch the built-in `Memory` tool (`save` | `search` | `list` | `delete`).
+pub fn exec_memory_tool(clock: Clock, st: Store, workspace: Str, inp: json.Value) -> Str uses (clock, fs, net.dial) {
+  let adb = match st.db {
+    Some(db) => db
+    None => return "error: persistent memory requires SQLite store"
+  }
+  let action = get_str(inp, "action").trim()
+  if action == "save" {
+    let key = get_str(inp, "key").trim()
+    let content = get_str(inp, "content").trim()
+    if key == "" || content == "" {
+      return "error: Memory save requires non-empty key and content"
+    }
+    let sc0 = get_str(inp, "scope").trim()
+    let scope = if sc0 == "global" { "global" } else { "workspace" }
+    let tags = get_str(inp, "tags").trim()
+    let now = clock.now().unix_millis()
+    adb.upsert_memory(scope, workspace, key, tags, content, now) ?? e => return "error: ${e}"
+    return "Saved ${scope} memory '${key}'"
+  }
+  if action == "delete" {
+    let key = get_str(inp, "key").trim()
+    if key == "" {
+      return "error: Memory delete requires key"
+    }
+    let n = adb.delete_memory(key, workspace) ?? e => return "error: ${e}"
+    return "Deleted ${n} memory record(s) for '${key}'"
+  }
+  let q = get_str(inp, "query").trim()
+  let mems = adb.query_memories(workspace, q, 15) ?? e => return "error: ${e}"
+  if mems.is_empty() {
+    return if q == "" { "No memories saved yet." } else { "No memories matched '${q}'." }
+  }
+  format_recalled_memories(mems)
+}
+
+/// Update structured Todo list from `Todo(items: [{title, status}])`.
+pub fn apply_todo_update(inp: json.Value) -> List[TodoItem] {
+  var out: List[TodoItem] = []
+  match inp.get("items") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        let title = get_str(it, "title").trim()
+        if title == "" { continue }
+        let st = get_str(it, "status").trim()
+        out.push(TodoItem{
+          title: title,
+          status: if st != "" { st } else { "pending" },
+        })
+      }
+    }
+    _ => {}
+  }
+  out
+}
+
+/// Send an in-session message from `from_sid` to `to_sid`, persisting in SQLite
+/// and waking an idle recipient via the daemon job queue if `jobs` is provided.
+pub fn deliver_agent_message(
+  clock: Clock,
+  st: Store,
+  jobs: Chan[WorkJob]?,
+  from_sid: Str,
+  from_role: Str,
+  to_sid: Str,
+  body: Str,
+) -> Str ! Str uses (clock, fs, net.dial) {
+  let target_status = st.sessions.with(fn(m) {
+    match m.get(to_sid) {
+      Some(s) => Some(s.status)
+      None => None
+    }
+  })
+  let st_str = match target_status {
+    Some(s) => s
+    None => return Err("recipient agent not found: ${to_sid}")
+  }
+  let now = clock.now().unix_millis()
+  let mid = st.enqueue_inbox(from_sid, from_role, to_sid, body, now)?
+  st.push_event(clock, to_sid, "agent_message", 0, "from ${from_sid} (${from_role}): ${truncate_str(body, 200)}")
+  st.push_event(clock, from_sid, "agent_message_sent", 0, "to ${to_sid}: ${truncate_str(body, 200)}")
+  // Wake idle recipient automatically when daemon worker queue is active!
+  if st_str == "idle" {
+    match jobs {
+      Some(ch) => {
+        let role_s = if from_role != "" { " (${from_role})" } else { "" }
+        let _ = ch.send(WorkJob{
+          sid: to_sid,
+          prompt: "[Incoming message from agent ${from_sid}${role_s}]:\n${body}",
+        })
+      }
+      None => {}
+    }
+  }
+  Ok("Delivered message #${mid} to ${to_sid} (recipient status=${st_str})")
+}
+
+/// Spawn a child subagent session linked to `parent_sid` via `parent_id`,
+/// enqueueing its task onto the daemon's worker pool (or running inline if no queue).
+pub fn exec_spawn_agent(
+  os: Os,
+  st: Store,
+  jobs: Chan[WorkJob]?,
+  parent: Session,
+  base_cfg: AgentConfig,
+  mcp: McpHub,
+  inp: json.Value,
+) -> Str uses (clock, fs, net.dial, proc) {
+  let role0 = get_str(inp, "role").trim()
+  let role = if role0 != "" { role0 } else { "subagent" }
+  let prompt = get_str(inp, "prompt").trim()
+  if prompt == "" {
+    return "error: SpawnAgent requires prompt"
+  }
+  let ws0 = get_str(inp, "workspace").trim()
+  let ws = if ws0 != "" { ws0 } else { parent.workspace }
+  let read_only = match inp.get("read_only") {
+    Some(json.Value.Bool(b)) => b
+    _ => false
+  }
+  let model0 = get_str(inp, "model").trim()
+  let effort0 = get_str(inp, "effort").trim()
+  let mt = get_int(inp, "max_turns", 12)
+  let ccfg = AgentConfig{
+    llm_url: parent.llm_url,
+    model: if model0 != "" { model0 } else { parent.model },
+    effort: if effort0 != "" { effort0 } else { parent.effort },
+    xo_bin: base_cfg.xo_bin,
+    max_turns: if mt > 0 && mt <= 30 { mt } else { 12 },
+    max_tokens: base_cfg.max_tokens,
+    temp: base_cfg.temp,
+    seed: base_cfg.seed,
+    state_dir: st.state_dir,
+    skills_dir: base_cfg.skills_dir,
+  }
+  let ro_note = if read_only { "You are a READ-ONLY ${role} subagent (Edit, Write, Bash are disabled). Research and report concise findings to your parent agent ${parent.id}." } else { "You are a ${role} subagent spawned by parent agent ${parent.id}. Complete your assigned task cleanly and report your final result." }
+  let sum = st.create_child_session(os.clock, ws, ccfg, ro_note, parent.id, role, read_only)
+  st.push_event(os.clock, parent.id, "subagent_spawned", parent.turns, "spawned ${sum.id} (${role}, read_only=${read_only})")
+
+  match jobs {
+    Some(ch) => {
+      let _ = ch.send(WorkJob{sid: sum.id, prompt: prompt})
+      return "Spawned subagent ${sum.id} (role=${role}, read_only=${read_only}, status=queued). Its result will be delivered to your inbox automatically when finished, or you can message it with SendMessage(to_agent=\"${sum.id}\", ...)."
+    }
+    None => {
+      // Standalone `run` mode: execute child inline and return its output directly!
+      let out = run_session_turn(os, st, sum.id, prompt, base_cfg.xo_bin, ccfg, mcp, None)
+      if out.error != "" {
+        return "Subagent ${sum.id} (${role}) failed after ${out.turns} turns: ${out.error}"
+      }
+      return "Subagent ${sum.id} (${role}) finished in ${out.turns} turns (${out.tool_calls} tools):\n${truncate_str(out.final_text, 4000)}"
+    }
+  }
+}
+
+/// List the orchestration family (parent, self, siblings, children) for `sid`.
+pub fn exec_list_agents(st: Store, sid: Str) -> Str {
+  let all = st.list_sessions()
+  var lines: List[Str] = []
+  for s in all {
+    if s.id == sid || s.parent_id == sid || (s.parent_id != "" && s.id != "") {
+      let rel = if s.id == sid { "self" } else if s.parent_id == sid { "child" } else { "peer" }
+      lines.push("- ${s.id} [${rel}] role=${s.role} status=${s.status} turns=${s.turns} tools=${s.tool_calls} read_only=${s.read_only}")
+    }
+  }
+  if lines.is_empty() {
+    return "No active agent sessions."
+  }
+  lines.join("\n")
+}

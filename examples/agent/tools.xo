@@ -4,7 +4,7 @@ use std/json
 use std/path
 use std/regexp
 
-pub const SYSTEM_PROMPT: Str = "You are an expert Xo 0.56 software engineering agent running inside a real workspace.\n\nWorkflow:\n1. Use Glob and Grep to locate relevant files and functions; use Read with start_line/end_line for large files.\n2. Use `xo doc <sym>` via Bash whenever unsure of exact prelude or stdlib APIs.\n3. For multi-step debugging, update Scratchpad with your plan, current hypothesis, what you ruled out, and next step so you never repeat searches or lose track.\n4. Prefer minimal surgical Edit calls (Edit and Write automatically run `xo check .` on .xo files).\n5. Always verify with `xo test .` (and `git diff` if in a git repo) before giving a concise final answer."
+pub const SYSTEM_PROMPT: Str = "You are an expert Xo 0.56 software engineering agent running inside a real workspace.\n\nWorkflow:\n1. Use Glob and Grep to locate relevant files and functions; use Read with start_line/end_line for large files.\n2. Use `xo doc <sym>` via Bash whenever unsure of exact prelude or stdlib APIs.\n3. For multi-step work, keep Scratchpad and Todo updated so you never repeat searches or lose track. Use Memory to save durable repo conventions or decisions across sessions.\n4. Prefer minimal surgical Edit calls (Edit and Write automatically snapshot a Checkpoint and run `xo check .` on .xo files; use Checkpoint restore if an edit goes wrong).\n5. For parallel research or delegation, use SpawnAgent, SendMessage, and ListAgents to coordinate subagents.\n6. Always verify with `xo test .` (and `git diff` if in a git repo) before giving a concise final answer."
 
 /// Anthropic-format tool schemas sent to `/v1/messages`.
 pub fn anthropic_tools() -> json.Value {
@@ -47,7 +47,7 @@ pub fn anthropic_tools() -> json.Value {
     ]),
     jobj([
       ("name", jstr("Edit")),
-      ("description", jstr("Replace an exact contiguous old_string with new_string in an existing file. Automatically runs `xo check .` for .xo files.")),
+      ("description", jstr("Replace an exact contiguous old_string with new_string in an existing file. Automatically saves a Checkpoint and runs `xo check .` for .xo files.")),
       ("input_schema", jobj([
         ("type", jstr("object")),
         ("properties", jobj([
@@ -60,7 +60,7 @@ pub fn anthropic_tools() -> json.Value {
     ]),
     jobj([
       ("name", jstr("Write")),
-      ("description", jstr("Create or overwrite a file in the workspace. Automatically runs `xo check .` for .xo files.")),
+      ("description", jstr("Create or overwrite a file in the workspace. Automatically saves a Checkpoint and runs `xo check .` for .xo files.")),
       ("input_schema", jobj([
         ("type", jstr("object")),
         ("properties", jobj([
@@ -102,6 +102,84 @@ pub fn anthropic_tools() -> json.Value {
         ("properties", jobj([
           ("name", jobj([("type", jstr("string"))])),
         ])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Memory")),
+      ("description", jstr("Read or write persistent cross-session memories stored in SQLite (action: 'save' | 'search' | 'list' | 'delete').")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("action", jobj([("type", jstr("string"))])),
+          ("scope", jobj([("type", jstr("string"))])),
+          ("key", jobj([("type", jstr("string"))])),
+          ("tags", jobj([("type", jstr("string"))])),
+          ("content", jobj([("type", jstr("string"))])),
+          ("query", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("action")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Checkpoint")),
+      ("description", jstr("Save, list, or restore workspace file checkpoints backed by SQLite (action: 'list' | 'save' | 'restore').")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("action", jobj([("type", jstr("string"))])),
+          ("file_path", jobj([("type", jstr("string"))])),
+          ("id", jobj([("type", jstr("integer"))])),
+          ("label", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("action")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Todo")),
+      ("description", jstr("Update your structured session task checklist (items: [{title, status: 'pending'|'in_progress'|'done'|'failed'}]).")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("items", jobj([("type", jstr("array"))])),
+        ])),
+        ("required", jlist([jstr("items")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("SpawnAgent")),
+      ("description", jstr("Spawn a child subagent (e.g., role='researcher' with read_only=true, or role='worker') to run a task in parallel and report back to your inbox.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("role", jobj([("type", jstr("string"))])),
+          ("prompt", jobj([("type", jstr("string"))])),
+          ("read_only", jobj([("type", jstr("boolean"))])),
+          ("workspace", jobj([("type", jstr("string"))])),
+          ("model", jobj([("type", jstr("string"))])),
+          ("effort", jobj([("type", jstr("string"))])),
+          ("max_turns", jobj([("type", jstr("integer"))])),
+        ])),
+        ("required", jlist([jstr("prompt")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("SendMessage")),
+      ("description", jstr("Send a direct in-session message to another agent (parent, child, or peer) by session id; wakes idle agents automatically.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("to_agent", jobj([("type", jstr("string"))])),
+          ("message", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("to_agent"), jstr("message")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("ListAgents")),
+      ("description", jstr("List active agent sessions in this daemon (self, child subagents, peers) with role, status, and turn counts.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([])),
       ])),
     ]),
   ])
@@ -170,7 +248,7 @@ pub fn resolve_workspace_path(fs: Fs, workspace: Str, raw: Str) -> Str ! Str use
   Err("path escapes workspace: ${raw}")
 }
 
-fn rel_display(root: Str, full: Str) -> Str {
+pub fn rel_display(root: Str, full: Str) -> Str {
   let root_slash = if root.ends_with("/") { root } else { root + "/" }
   if full.starts_with(root_slash) {
     full[root_slash.len()..full.len()]

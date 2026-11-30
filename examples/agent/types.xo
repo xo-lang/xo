@@ -23,6 +23,39 @@ pub struct Scratchpad {
   pub next_step: Str = ""
 } derive Json
 
+pub struct TodoItem {
+  pub title: Str
+  pub status: Str = "pending"
+} derive Json
+
+pub struct MemoryItem {
+  pub id: Int = 0
+  pub scope: Str = "workspace"
+  pub workspace: Str = ""
+  pub key: Str
+  pub tags: Str = ""
+  pub content: Str
+  pub updated_ms: Int = 0
+} derive Json
+
+pub struct AgentMsg {
+  pub id: Int = 0
+  pub from_session: Str
+  pub from_role: Str = ""
+  pub to_session: Str
+  pub body: Str
+  pub read_flag: Bool = false
+  pub created_ms: Int = 0
+} derive Json
+
+pub struct CheckpointSummary {
+  pub id: Int
+  pub session_id: Str
+  pub label: Str
+  pub file_path: Str
+  pub created_ms: Int
+} derive Json
+
 pub struct ToolUse {
   pub id: Str
   pub name: Str

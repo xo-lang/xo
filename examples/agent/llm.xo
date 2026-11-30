@@ -3,12 +3,50 @@
 use std/http
 use std/json
 
-/// Build the full Anthropic `/v1/messages` request JSON body, injecting the
-/// pinned Scratchpad into the system prompt so it stays fresh across turns.
+/// Append dynamic per-turn reminders (Scratchpad, Checklist, Recalled Memories,
+/// unread Agent Inbox) onto the LATEST `user` message instead of mutating `system`.
+/// Keeping `system` + `tools` + earlier turns byte-identical preserves 95%+ KV-cache
+/// prefix reuse in `metal-v3 serve`!
+fn msgs_with_turn_reminder(msgs: List[ChatMsg], turn_reminder: Str) -> List[json.Value] {
+  var last_user_idx = -1
+  if turn_reminder.trim() != "" {
+    for (i, m) in msgs.indexed() {
+      if m.role == "user" {
+        last_user_idx = i
+      }
+    }
+  }
+  var msg_vals: List[json.Value] = []
+  for (i, m) in msgs.indexed() {
+    var content = m.content
+    if i == last_user_idx && turn_reminder.trim() != "" {
+      match m.content {
+        json.Value.Str(txt) => {
+          content = jstr(txt + "\n\n" + turn_reminder)
+        }
+        json.Value.List(blocks) => {
+          var nb: List[json.Value] = []
+          for b in blocks { nb.push(b) }
+          nb.push(jobj([("type", jstr("text")), ("text", jstr(turn_reminder))]))
+          content = jlist(nb)
+        }
+        _ => {}
+      }
+    }
+    msg_vals.push(jobj([
+      ("role", jstr(m.role)),
+      ("content", content),
+    ]))
+  }
+  msg_vals
+}
+
+/// Build the full Anthropic `/v1/messages` request JSON body with a stable
+/// KV-cacheable `system` prefix and dynamic `turn_reminder` on the latest turn.
 pub fn build_messages_payload_ext(
   cfg: AgentConfig,
   system_extra: Str,
-  sp: Scratchpad,
+  turn_reminder: Str,
   msgs: List[ChatMsg],
   seed: Int,
   extra_mcp_tools: List[json.Value],
@@ -17,17 +55,7 @@ pub fn build_messages_payload_ext(
   if system_extra != "" {
     sys = sys + "\n\n" + system_extra
   }
-  let sp_txt = format_scratchpad(sp)
-  if sp_txt != "" {
-    sys = sys + "\n\n" + sp_txt
-  }
-  var msg_vals: List[json.Value] = []
-  for m in msgs {
-    msg_vals.push(jobj([
-      ("role", jstr(m.role)),
-      ("content", m.content),
-    ]))
-  }
+  let msg_vals = msgs_with_turn_reminder(msgs, turn_reminder)
   var fields: List[(Str, json.Value)] = [
     ("model", jstr(cfg.model)),
     ("system", jstr(sys)),
@@ -50,7 +78,7 @@ pub fn build_messages_payload(
   msgs: List[ChatMsg],
   seed: Int,
 ) -> Str {
-  build_messages_payload_ext(cfg, system_extra, sp, msgs, seed, [])
+  build_messages_payload_ext(cfg, system_extra, format_scratchpad(sp), msgs, seed, [])
 }
 
 /// Parse an Anthropic `/v1/messages` JSON response into thinking, text, and tool_use blocks.
@@ -125,14 +153,14 @@ pub fn call_llm(
   net: Net,
   cfg: AgentConfig,
   system_extra: Str,
-  sp: Scratchpad,
+  turn_reminder: Str,
   msgs: List[ChatMsg],
   seed: Int,
   extra_mcp_tools: List[json.Value] = [],
 ) -> LlmReply ! Str uses net.dial {
   let base = if cfg.llm_url.ends_with("/") { cfg.llm_url[0..cfg.llm_url.len() - 1] } else { cfg.llm_url }
   let url = "${base}/messages"
-  let body = build_messages_payload_ext(cfg, system_extra, sp, msgs, seed, extra_mcp_tools)
+  let body = build_messages_payload_ext(cfg, system_extra, turn_reminder, msgs, seed, extra_mcp_tools)
   let req = http.new_request(
     "POST",
     url,

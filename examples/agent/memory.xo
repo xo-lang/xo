@@ -137,3 +137,72 @@ pub fn compact_messages(msgs: List[ChatMsg], keep_recent: Int, max_old_chars: In
   }
   (out, compacted)
 }
+
+/// Rolling conversation compaction for 50-100+ turn sessions: when message count
+/// exceeds `max_msgs`, fold older middle turns into a concise `[SESSION HANDOFF SUMMARY]`
+/// while preserving the initial task (`msgs[0]`), current Scratchpad + Checklist, and
+/// the most recent 6 turns verbatim (maintaining strict user/assistant alternation).
+pub fn roll_compact_history(
+  msgs: List[ChatMsg],
+  sp: Scratchpad,
+  todos: List[TodoItem],
+  max_msgs: Int,
+) -> (List[ChatMsg], Bool) {
+  if msgs.len() <= max_msgs || msgs.len() <= 8 {
+    return (msgs, false)
+  }
+  var tail_start = msgs.len() - 6
+  while tail_start < msgs.len() && msgs[tail_start].role != "assistant" {
+    tail_start = tail_start + 1
+  }
+  if tail_start <= 2 || tail_start >= msgs.len() {
+    return (msgs, false)
+  }
+  var tool_names: List[Str] = []
+  var dropped_turns = 0
+  for i in 1..tail_start {
+    let m = msgs[i]
+    if m.role == "assistant" {
+      dropped_turns = dropped_turns + 1
+      match m.content {
+        json.Value.List(blocks) => {
+          for b in blocks {
+            if get_str(b, "type") == "tool_use" {
+              let nm = get_str(b, "name")
+              if nm != "" {
+                tool_names.push(nm)
+              }
+            }
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  var sb = StrBuilder.new()
+  sb.write("[SESSION HANDOFF SUMMARY]\n")
+  sb.write("Compacted ${tail_start - 1} earlier messages (${dropped_turns} assistant turns, ${tool_names.len()} tool calls).")
+  if !tool_names.is_empty() {
+    let lim = if tool_names.len() > 20 { 20 } else { tool_names.len() }
+    sb.write("\nRecent tools used in compacted segment: ${tool_names[0..lim].join(", ")}")
+  }
+  let sp_txt = format_scratchpad(sp)
+  if sp_txt != "" {
+    sb.write("\n${sp_txt}")
+  }
+  let td_txt = format_todos(todos)
+  if td_txt != "" {
+    sb.write("\n${td_txt}")
+  }
+  sb.write("\n[/SESSION HANDOFF SUMMARY]")
+
+  var out: List[ChatMsg] = [
+    msgs[0],
+    ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("text")), ("text", jstr(sb.freeze()))])])},
+    ChatMsg{role: "user", content: jstr("Continue working cleanly from the handoff summary and recent turns below.")},
+  ]
+  for i in tail_start..msgs.len() {
+    out.push(msgs[i])
+  }
+  (out, true)
+}

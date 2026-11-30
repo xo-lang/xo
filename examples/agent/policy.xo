@@ -1,0 +1,128 @@
+// Tool permission policy (`auto` / `ask` / `deny`), destructive command guardrails,
+// interactive approval gate for UIs, and optional post-edit hooks.
+use std/json
+use std/path
+
+pub struct Policy {
+  pub tool_rules: Map[Str, Str]
+  pub deny_bash_substrings: List[Str]
+  pub ask_bash_substrings: List[Str]
+  pub post_edit_cmd: Str
+}
+
+pub struct ApprovalRequest {
+  pub id: Str
+  pub session_id: Str
+  pub tool: Str
+  pub summary: Str
+  pub decided: Bool = false
+  pub allowed: Bool = false
+} derive Json
+
+pub fn default_policy() -> Policy {
+  var rules: Map[Str, Str] = {}
+  Policy{
+    tool_rules: rules,
+    deny_bash_substrings: [
+      "rm -rf /",
+      "rm -rf ~",
+      "mkfs.",
+      "dd if=",
+      ":(){",
+      "git push --force",
+      "git push -f",
+    ],
+    ask_bash_substrings: [],
+    post_edit_cmd: "",
+  }
+}
+
+/// Load optional `<state_dir>/policy.json` (and `<workspace>/.xo-agent/policy.json`).
+pub fn load_policy(fs: Fs, workspace: Str, state_dir: Str) -> Policy uses fs.read {
+  var p = default_policy()
+  var paths: List[Str] = []
+  if state_dir != "" && state_dir != ":memory:" {
+    paths.push(path.join(state_dir, "policy.json"))
+  }
+  if workspace != "" {
+    paths.push(path.join(path.join(workspace, ".xo-agent"), "policy.json"))
+  }
+  for fp in paths {
+    match fs.read_text(fp) {
+      Ok(raw) => {
+        match json.parse_value(raw) {
+          Ok(v) => {
+            match v.get("tools") {
+              Some(json.Value.Object(fs_map)) => {
+                for (k, mv) in fs_map {
+                  match mv {
+                    json.Value.Str(mode) => p.tool_rules.put(k, mode)
+                    _ => {}
+                  }
+                }
+              }
+              _ => {}
+            }
+            match v.get("deny_bash") {
+              Some(json.Value.List(items)) => {
+                for it in items {
+                  match it {
+                    json.Value.Str(s) => p.deny_bash_substrings.push(s)
+                    _ => {}
+                  }
+                }
+              }
+              _ => {}
+            }
+            match v.get("ask_bash") {
+              Some(json.Value.List(items)) => {
+                for it in items {
+                  match it {
+                    json.Value.Str(s) => p.ask_bash_substrings.push(s)
+                    _ => {}
+                  }
+                }
+              }
+              _ => {}
+            }
+            let pe = get_str(v, "post_edit_cmd")
+            if pe != "" {
+              p.post_edit_cmd = pe
+            }
+          }
+          Err(_) => {}
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  p
+}
+
+/// Evaluate a tool call against `p` and `read_only`: returns ("allow" | "ask" | "deny", reason).
+pub fn evaluate_policy(p: Policy, read_only: Bool, tool_name: Str, inp: json.Value) -> (Str, Str) {
+  if read_only && (tool_name == "Edit" || tool_name == "Write" || tool_name == "Bash") {
+    return ("deny", "session is read-only; '${tool_name}' is not permitted")
+  }
+  let explicit = p.tool_rules.get(tool_name) ?? ""
+  if explicit == "deny" {
+    return ("deny", "tool '${tool_name}' is denied by policy.json")
+  }
+  if tool_name == "Bash" {
+    let cmd = get_str(inp, "command")
+    for pat in p.deny_bash_substrings {
+      if pat != "" && cmd.contains(pat) {
+        return ("deny", "command matches denied pattern '${pat}'")
+      }
+    }
+    for pat in p.ask_bash_substrings {
+      if pat != "" && cmd.contains(pat) {
+        return ("ask", "command matches approval pattern '${pat}'")
+      }
+    }
+  }
+  if explicit == "ask" {
+    return ("ask", "tool '${tool_name}' requires user approval by policy.json")
+  }
+  ("allow", "")
+}
