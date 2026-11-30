@@ -177,19 +177,31 @@ fn cmd_sessions(os: Os, args: List[Str]) -> Int uses (net.dial, stdio) {
   0
 }
 
-fn build_swe_prompt(tk: json.Value) -> Str {
-  let mod = get_str(tk, "module")
-  let title = get_str(tk, "title")
-  let fail_out = get_str(tk, "failing_output")
-  var files: List[Str] = []
-  match tk.get("pre_files") {
-    Some(json.Value.Object(fs)) => {
-      for (k, _) in fs { files.push(k) }
+pub fn build_swe_prompt(tk: json.Value) -> Str {
+  let prompt0 = get_str(tk, "prompt").trim()
+  let fail0 = get_str(tk, "pre_fail_snippet").trim()
+  let fail = if fail0 != "" { fail0 } else { get_str(tk, "failing_output").trim() }
+  var base = prompt0
+  if base == "" {
+    let mod = get_str(tk, "module")
+    let title = get_str(tk, "title")
+    var files: List[Str] = []
+    match tk.get("pre_files") {
+      Some(json.Value.Object(fs)) => {
+        for (k, _) in fs { files.push(k) }
+      }
+      _ => {}
     }
-    _ => {}
+    let sfiles = files.sort()
+    base = "Fix this real bug in Xo module `${mod}`.\n\nIssue summary:\n${title}\n\nWorkspace files: ${sfiles.join(", ")}"
   }
-  let sfiles = files.sort()
-  "Fix this real bug in Xo module `${mod}`.\n\nIssue summary:\n${title}\n\nWorkspace files: ${sfiles.join(", ")}\n\nInitial `xo test .` failure:\n```\n${truncate_str(fail_out, 2400)}\n```\n\nUse Grep/Read to find the root cause, use Scratchpad if you need to track hypotheses across multiple files, apply minimal surgical Edit(s), and run `xo test .` to confirm all tests pass."
+  if fail == "" {
+    return base
+  }
+  let lines = fail.split("\n")
+  let lim = if lines.len() > 8 { 8 } else { lines.len() }
+  let snippet = truncate_str(lines[0..lim].join("\n"), 600)
+  "${base}\n\nObserved failing check/test output before the fix:\n```\n${snippet}\n```"
 }
 
 fn cmd_bench_swe(os: Os, args: List[Str]) -> Int uses (clock, fs, net.dial, proc, stdio) {

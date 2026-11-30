@@ -347,3 +347,14 @@ test "skill discovery overrides global skills with workspace skills" uses (fs, e
   expect(rules.contains("Always run xo check.")) == true
   let _ = os.fs.remove_all(root).ignore_err("cleanup skills test dir")
 }
+
+test "build_swe_prompt reads prompt and pre_fail_snippet from SWE-bench records" {
+  let tk = jobj([
+    ("module", jstr("std/jwt")),
+    ("prompt", jstr("Fix HS256 padding validation in std/jwt.")),
+    ("pre_fail_snippet", jstr("FAIL: TestVerifyPadding\nexpected Err, got Ok")),
+  ])
+  let p = build_swe_prompt(tk)
+  expect(p.contains("Fix HS256 padding validation")) == true
+  expect(p.contains("TestVerifyPadding")) == true
+}
