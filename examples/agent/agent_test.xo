@@ -105,19 +105,19 @@ test "export_trajectory_jsonl produces valid OpenAI/Qwen training records" {
   expect(lines[1].contains("\"role\":\"tool\"")) == true
 }
 
-test "tool_schemas and openai_tools expose all 7 harness tools" {
+test "tool_schemas and openai_tools expose all 8 built-in harness tools" {
   let at = anthropic_tools()
   match at {
     json.Value.List(items) => {
-      expect(items.len()) == 7
+      expect(items.len()) == 8
       var names: List[Str] = []
       for it in items { names.push(get_str(it, "name")) }
-      expect(names) == ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "Scratchpad"]
+      expect(names) == ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "Scratchpad", "Skill"]
     }
     _ => expect(false) == true
   }
   match openai_tools() {
-    json.Value.List(items) => expect(items.len()) == 7
+    json.Value.List(items) => expect(items.len()) == 8
     _ => expect(false) == true
   }
 }
@@ -171,4 +171,44 @@ test "sqlite store persists sessions, scratchpad, messages, events, and trajecto
   expect(traj.contains("Fix nil deref")) == true
   let _ = adb2.db.close().ignore_err("close db2")
   let _ = os.fs.remove_all(tmp_dir).ignore_err("cleanup sqlite test dir")
+}
+
+test "skills frontmatter parser and mcp.json parser work cleanly" {
+  let md = "---\nname: xo-debug\ndescription: \"Debug Xo compiler errors cleanly\"\n---\n# Steps\nRun xo check ."
+  let (nm, desc) = parse_skill_frontmatter(md, "fallback")
+  expect(nm) == "xo-debug"
+  expect(desc) == "Debug Xo compiler errors cleanly"
+  let prompt = format_skills_prompt([SkillMeta{name: nm, description: desc, path: "/x/SKILL.md", scope: "workspace"}])
+  expect(prompt.contains("<available_skills>")) == true
+  expect(prompt.contains("- xo-debug: Debug Xo compiler errors cleanly")) == true
+
+  let cfg_json = "{\"mcpServers\":{\"xo\":{\"command\":\"xo\",\"args\":[\"mcp\"],\"env\":{\"XO_NO_SERVE\":\"1\"}},\"remote\":{\"url\":\"http://127.0.0.1:8090/mcp\"}}}"
+  let cfgs = parse_mcp_json(cfg_json)
+  expect(cfgs.len()) == 2
+  expect(cfgs[0].name) == "xo"
+  expect(cfgs[0].command) == "xo"
+  expect(cfgs[0].args) == ["mcp"]
+  expect(cfgs[1].name) == "remote"
+  expect(cfgs[1].url) == "http://127.0.0.1:8090/mcp"
+}
+
+test "skill discovery overrides global skills with workspace skills" uses (fs, env) {
+  let root = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xo_agent_skills")?
+  let u_dir = "${root}/state/skills/deploy"
+  let w_dir = "${root}/ws/.xo-agent/skills/deploy"
+  let _ = os.fs.create_dir_all(u_dir)?
+  let _ = os.fs.create_dir_all(w_dir)?
+  os.fs.write("${u_dir}/SKILL.md", "---\nname: deploy\ndescription: global deploy\n---\nglobal".bytes())?
+  os.fs.write("${w_dir}/SKILL.md", "---\nname: deploy\ndescription: workspace deploy\n---\nworkspace steps".bytes())?
+  os.fs.write("${root}/ws/XO_AGENT.md", "Always run xo check.".bytes())?
+
+  let skills = discover_skills(os.fs, "${root}/ws", "${root}/state", "")
+  expect(skills.len()) == 1
+  expect(skills[0].description) == "workspace deploy"
+  expect(skills[0].scope) == "workspace"
+  let loaded = exec_skill(os.fs, skills, "deploy")
+  expect(loaded.contains("workspace steps")) == true
+  let rules = load_project_rules(os.fs, "${root}/ws")
+  expect(rules.contains("Always run xo check.")) == true
+  let _ = os.fs.remove_all(root).ignore_err("cleanup skills test dir")
 }

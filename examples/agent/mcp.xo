@@ -1,0 +1,368 @@
+// Model Context Protocol (MCP) client supporting JSON-RPC 2.0 over stdio child
+// processes (such as `xo mcp`) and HTTP endpoints, configured via `mcp.json`.
+use std/http
+use std/json
+use std/path
+
+pub const MCP_CLIENT_PROTOCOL: Str = "2025-06-18"
+
+pub struct McpServerConfig {
+  pub name: Str
+  pub command: Str
+  pub args: List[Str]
+  pub url: Str
+  pub env: List[(Str, Str)]
+}
+
+pub struct McpTool {
+  pub server: Str
+  pub name: Str
+  pub full_name: Str
+  pub description: Str
+  pub input_schema: json.Value
+}
+
+pub struct McpServerInfo {
+  pub name: Str
+  pub transport: Str
+  pub connected: Bool
+  pub tools: Int
+  pub error: Str
+} derive Json
+
+struct StdioConn {
+  child: Child
+  next_id: Int
+}
+
+pub struct McpHub {
+  pub configs: List[McpServerConfig]
+  pub tools: List[McpTool]
+  pub infos: List[McpServerInfo]
+  stdio_conns: Mutex[Map[Str, StdioConn]]
+}
+
+pub fn empty_mcp_hub() -> McpHub {
+  var empty: Map[Str, StdioConn] = {}
+  McpHub{configs: [], tools: [], infos: [], stdio_conns: Mutex.new(empty)}
+}
+
+/// Parse standard `{"mcpServers": { "name": { "command": ..., "args": [...], "url": ..., "env": {...} } }}`.
+pub fn parse_mcp_json(raw: Str) -> List[McpServerConfig] {
+  let v = json.parse_value(raw) ?? _ => return []
+  let servers = match v.get("mcpServers") {
+    Some(json.Value.Object(fs)) => fs
+    _ => return []
+  }
+  var out: List[McpServerConfig] = []
+  for (sname, sval) in servers {
+    let cmd = get_str(sval, "command")
+    let url = get_str(sval, "url")
+    if cmd == "" && url == "" {
+      continue
+    }
+    var args: List[Str] = []
+    match sval.get("args") {
+      Some(json.Value.List(items)) => {
+        for it in items {
+          match it {
+            json.Value.Str(s) => args.push(s)
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    var env_pairs: List[(Str, Str)] = []
+    match sval.get("env") {
+      Some(json.Value.Object(efs)) => {
+        for (ek, ev) in efs {
+          match ev {
+            json.Value.Str(es) => env_pairs.push((ek, es))
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    out.push(McpServerConfig{name: sname, command: cmd, args: args, url: url, env: env_pairs})
+  }
+  out
+}
+
+/// Load `mcp.json` from `<state_dir>/mcp.json` and `<workspace>/.xo-agent/mcp.json`
+/// (workspace overrides user config on server name collision).
+pub fn load_mcp_configs(fs: Fs, workspace: Str, state_dir: Str) -> List[McpServerConfig] uses fs.read {
+  var by_name: Map[Str, McpServerConfig] = {}
+  var paths: List[Str] = []
+  if state_dir != "" && state_dir != ":memory:" {
+    paths.push(path.join(state_dir, "mcp.json"))
+  }
+  if workspace != "" {
+    paths.push(path.join(path.join(workspace, ".xo-agent"), "mcp.json"))
+  }
+  for p in paths {
+    match fs.read_text(p) {
+      Ok(raw) => {
+        for c in parse_mcp_json(raw) {
+          by_name.put(c.name, c)
+        }
+      }
+      Err(_) => {}
+    }
+  }
+  var names: List[Str] = []
+  for (k, _) in by_name { names.push(k) }
+  var out: List[McpServerConfig] = []
+  for k in names.sort() {
+    match by_name.get(k) {
+      Some(c) => out.push(c)
+      None => {}
+    }
+  }
+  out
+}
+
+fn rpc_request_line(id: Int, method: Str, params: json.Value) -> Str {
+  jobj([
+    ("jsonrpc", jstr("2.0")),
+    ("id", jint(id)),
+    ("method", jstr(method)),
+    ("params", params),
+  ]).encode() + "\n"
+}
+
+fn rpc_notify_line(method: Str, params: json.Value) -> Str {
+  jobj([
+    ("jsonrpc", jstr("2.0")),
+    ("method", jstr(method)),
+    ("params", params),
+  ]).encode() + "\n"
+}
+
+fn stdio_rpc(child: Child, clock: Clock, id: Int, method: Str, params: json.Value) -> json.Value ! Str uses (clock, proc) {
+  let line = rpc_request_line(id, method, params)
+  child.write(line.bytes()) ?? e => return Err("mcp write: ${e}")
+  child.set_read_deadline(clock, Some(clock.now() + 20s))
+  // Skip any server notifications until we get the response matching `id`.
+  for _ in 0..32 {
+    let maybe_ln = child.read_line() ?? e => return Err("mcp read: ${e}")
+    let resp_ln = match maybe_ln {
+      Some(s) => s.trim()
+      None => return Err("mcp EOF waiting for ${method}")
+    }
+    if resp_ln == "" {
+      continue
+    }
+    let v = json.parse_value(resp_ln) ?? _ => continue
+    match v.get("id") {
+      Some(json.Value.Int(rid)) => {
+        if rid == id {
+          match v.get("error") {
+            Some(err_v) => return Err("mcp error: ${err_v.encode()}")
+            None => return Ok(v.get("result") ?? jobj([]))
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  Err("mcp timeout/no response for ${method}")
+}
+
+fn http_rpc(net: Net, url: Str, id: Int, method: Str, params: json.Value) -> json.Value ! Str uses net.dial {
+  let body = rpc_request_line(id, method, params)
+  let req = http.new_request(
+    "POST",
+    url,
+    {"Content-Type": "application/json", "Accept": "application/json"},
+    body.bytes(),
+  )
+  let cli = http.client(net, 60s)
+  let resp = cli.send(req) ?? e => return Err("mcp http ${url}: ${e}")
+  let raw = resp.body.to_str_lossy()
+  if resp.status < 200 || resp.status >= 300 {
+    return Err("mcp http ${resp.status}: ${truncate_str(raw, 300)}")
+  }
+  let v = json.parse_value(raw) ?? e => return Err("mcp invalid JSON: ${e}")
+  match v.get("error") {
+    Some(err_v) => return Err("mcp error: ${err_v.encode()}")
+    None => Ok(v.get("result") ?? jobj([]))
+  }
+}
+
+fn parse_mcp_tools_list(server_name: Str, result: json.Value) -> List[McpTool] {
+  var out: List[McpTool] = []
+  match result.get("tools") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        let tn = get_str(it, "name")
+        if tn == "" { continue }
+        let desc = get_str(it, "description")
+        let schema = it.get("inputSchema") ?? jobj([("type", jstr("object")), ("properties", jobj([]))])
+        out.push(McpTool{
+          server: server_name,
+          name: tn,
+          full_name: "mcp__${server_name}__${tn}",
+          description: if desc != "" { "[MCP:${server_name}] ${desc}" } else { "[MCP:${server_name}] ${tn}" },
+          input_schema: schema,
+        })
+      }
+    }
+    _ => {}
+  }
+  out
+}
+
+/// Connect to all configured MCP servers, run initialize + tools/list, and return an active McpHub.
+pub fn connect_mcp_hub(net: Net, proc: Proc, clock: Clock, configs: List[McpServerConfig]) -> McpHub uses (clock, net.dial, proc) {
+  var conns: Map[Str, StdioConn] = {}
+  var all_tools: List[McpTool] = []
+  var infos: List[McpServerInfo] = []
+
+  let init_params = jobj([
+    ("protocolVersion", jstr(MCP_CLIENT_PROTOCOL)),
+    ("capabilities", jobj([])),
+    ("clientInfo", jobj([("name", jstr("xo-agent")), ("version", jstr("0.1.0"))])),
+  ])
+
+  for sc in configs {
+    if sc.command != "" {
+      var cmd = proc.cmd(sc.command, sc.args)
+      for (k, v) in sc.env {
+        cmd = cmd.set_env(k, v)
+      }
+      match cmd.spawn() {
+        Ok(child) => {
+          match stdio_rpc(child, clock, 1, "initialize", init_params) {
+            Ok(_) => {
+              let _ = child.write(rpc_notify_line("notifications/initialized", jobj([])).bytes()).ignore_err("mcp initialized notify")
+              match stdio_rpc(child, clock, 2, "tools/list", jobj([])) {
+                Ok(tlist) => {
+                  let ts = parse_mcp_tools_list(sc.name, tlist)
+                  for t in ts { all_tools.push(t) }
+                  conns.put(sc.name, StdioConn{child: child, next_id: 3})
+                  infos.push(McpServerInfo{name: sc.name, transport: "stdio", connected: true, tools: ts.len(), error: ""})
+                }
+                Err(e) => {
+                  child.kill()
+                  infos.push(McpServerInfo{name: sc.name, transport: "stdio", connected: false, tools: 0, error: e})
+                }
+              }
+            }
+            Err(e) => {
+              child.kill()
+              infos.push(McpServerInfo{name: sc.name, transport: "stdio", connected: false, tools: 0, error: e})
+            }
+          }
+        }
+        Err(e) => {
+          infos.push(McpServerInfo{name: sc.name, transport: "stdio", connected: false, tools: 0, error: "spawn: ${e}"})
+        }
+      }
+    } else if sc.url != "" {
+      match http_rpc(net, sc.url, 1, "initialize", init_params) {
+        Ok(_) => {
+          match http_rpc(net, sc.url, 2, "tools/list", jobj([])) {
+            Ok(tlist) => {
+              let ts = parse_mcp_tools_list(sc.name, tlist)
+              for t in ts { all_tools.push(t) }
+              infos.push(McpServerInfo{name: sc.name, transport: "http", connected: true, tools: ts.len(), error: ""})
+            }
+            Err(e) => infos.push(McpServerInfo{name: sc.name, transport: "http", connected: false, tools: 0, error: e})
+          }
+        }
+        Err(e) => infos.push(McpServerInfo{name: sc.name, transport: "http", connected: false, tools: 0, error: e})
+      }
+    }
+  }
+
+  McpHub{configs: configs, tools: all_tools, infos: infos, stdio_conns: Mutex.new(conns)}
+}
+
+/// Close all active stdio MCP child processes cleanly.
+pub fn (hub: McpHub) close() {
+  hub.stdio_conns.with(fn(var m) {
+    for (_, conn) in m {
+      conn.child.close_stdin()
+      conn.child.kill()
+    }
+    0
+  })
+}
+
+/// Convert discovered MCP tools into Anthropic tool schema JSON objects.
+pub fn (hub: McpHub) anthropic_mcp_tools() -> List[json.Value] {
+  var out: List[json.Value] = []
+  for t in hub.tools {
+    out.push(jobj([
+      ("name", jstr(t.full_name)),
+      ("description", jstr(t.description)),
+      ("input_schema", t.input_schema),
+    ]))
+  }
+  out
+}
+
+fn format_mcp_call_result(res: json.Value) -> Str {
+  var parts: List[Str] = []
+  match res.get("content") {
+    Some(json.Value.List(items)) => {
+      for it in items {
+        let tx = get_str(it, "text")
+        if tx != "" {
+          parts.push(tx)
+        } else {
+          parts.push(it.encode())
+        }
+      }
+    }
+    _ => parts.push(res.encode())
+  }
+  let joined = parts.join("\n").trim()
+  if joined == "" { "OK" } else { truncate_str(joined, 8000) }
+}
+
+/// Execute an MCP tool (`mcp__<server>__<tool>`) over stdio or HTTP.
+pub fn (hub: McpHub) call_tool(net: Net, clock: Clock, full_name: Str, inp: json.Value) -> Str uses (clock, net.dial, proc) {
+  var found: McpTool? = None
+  for t in hub.tools {
+    if t.full_name == full_name {
+      found = Some(t)
+      break
+    }
+  }
+  let tool = match found {
+    Some(t) => t
+    None => return "error: unknown MCP tool '${full_name}'"
+  }
+  let params = jobj([("name", jstr(tool.name)), ("arguments", inp)])
+  // Try stdio first
+  let stdio_res: Result[json.Value, Str]? = hub.stdio_conns.with(fn(var m) {
+    match m.get(tool.server) {
+      Some(c0) => {
+        let id = c0.next_id
+        var c1 = c0
+        c1.next_id = id + 1
+        m.put(tool.server, c1)
+        Some(stdio_rpc(c0.child, clock, id, "tools/call", params))
+      }
+      None => None
+    }
+  })
+  match stdio_res {
+    Some(Ok(v)) => return format_mcp_call_result(v)
+    Some(Err(e)) => return "mcp error (${tool.full_name}): ${e}"
+    None => {}
+  }
+  // Fallback to HTTP config
+  for sc in hub.configs {
+    if sc.name == tool.server && sc.url != "" {
+      match http_rpc(net, sc.url, 99, "tools/call", params) {
+        Ok(v) => return format_mcp_call_result(v)
+        Err(e) => return "mcp http error (${tool.full_name}): ${e}"
+      }
+    }
+  }
+  "error: MCP server '${tool.server}' not connected"
+}

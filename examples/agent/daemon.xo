@@ -15,7 +15,7 @@ fn json_err(status: Int, msg: Str) -> http.Response {
 }
 
 /// Build the daemon's HTTP router (testable in-process via `r.call(...)`!).
-pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJob]) -> http.Router uses (clock, fs, net.dial) {
+pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJob], mcp: McpHub = empty_mcp_hub()) -> http.Router uses (clock, fs, net.dial) {
   var r = http.router()
 
   r.handle("GET /health", fn(_req) {
@@ -26,6 +26,26 @@ pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJ
       ("model", jstr(cfg.model)),
       ("effort", jstr(cfg.effort)),
       ("sessions", jint(n)),
+      ("mcp_servers", jint(mcp.infos.len())),
+      ("mcp_tools", jint(mcp.tools.len())),
+    ]).encode()
+    http.text(200, body).with_header("Content-Type", "application/json")
+  })
+
+  r.handle("GET /skills", fn(req) {
+    let ws = req.query("workspace") ?? "."
+    let skills = discover_skills(os.fs, ws, cfg.state_dir, cfg.skills_dir)
+    http.json(200, skills)
+  })
+
+  r.handle("GET /mcp", fn(_req) {
+    var tool_names: List[json.Value] = []
+    for t in mcp.tools {
+      tool_names.push(jstr(t.full_name))
+    }
+    let body = jobj([
+      ("servers", json.parse_value(json.encode_str(mcp.infos)) ?? _ => jlist([])),
+      ("tools", jlist(tool_names)),
     ]).encode()
     http.text(200, body).with_header("Content-Type", "application/json")
   })
@@ -185,20 +205,22 @@ pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJ
 /// Start the agent daemon listening on `addr` with background worker tasks.
 pub fn serve_daemon(os: Os, addr: Str, cfg: AgentConfig) -> () ! Str uses (clock, fs, net.dial, net.listen, proc, stdio) {
   let st = open_store(os.net, os.fs, cfg.state_dir)?
+  let mcp_cfgs = load_mcp_configs(os.fs, ".", cfg.state_dir)
+  let mcp = connect_mcp_hub(os.net, os.proc, os.clock, mcp_cfgs)
   let jobs: Chan[WorkJob] = Chan.new(64)
-  let r = build_daemon_router(os, st, cfg, jobs)
+  let r = build_daemon_router(os, st, cfg, jobs, mcp)
   let l = os.net.listen(addr) ?? e => return Err("listen ${addr}: ${e}")
   let db_label = match st.db {
     Some(adb) => adb.dsn
     None => "memory"
   }
-  os.stdio.println("xo-agent daemon listening on http://${l.addr()} (db=${db_label}, restored=${st.list_sessions().len()} sessions, llm=${cfg.llm_url}, model=${cfg.model})")
+  os.stdio.println("xo-agent daemon listening on http://${l.addr()} (db=${db_label}, restored=${st.list_sessions().len()} sessions, mcp=${mcp.infos.len()} servers/${mcp.tools.len()} tools, llm=${cfg.llm_url}, model=${cfg.model})")
   scope s {
     s.spawn_background(fn() {
       while true {
         match jobs.recv() {
           Some(job) => {
-            let _ = run_session_turn(os, st, job.sid, job.prompt, cfg.xo_bin, cfg)
+            let _ = run_session_turn(os, st, job.sid, job.prompt, cfg.xo_bin, cfg, mcp)
           }
           None => break
         }
@@ -206,5 +228,6 @@ pub fn serve_daemon(os: Os, addr: Str, cfg: AgentConfig) -> () ! Str uses (clock
     })
     http.server(l, r).serve() ?? e => return Err("serve: ${e}")
   }
+  mcp.close()
   Ok(())
 }

@@ -49,6 +49,9 @@ fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs, net.dial, proc, stdi
     } else if a == "--state" {
       cfg.state_dir = flag_val(args, i)
       i = i + 2
+    } else if a == "--skills-dir" {
+      cfg.skills_dir = flag_val(args, i)
+      i = i + 2
     } else if a == "--max-turns" {
       cfg.max_turns = Int.parse(flag_val(args, i)) ?? 24
       i = i + 2
@@ -66,8 +69,11 @@ fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs, net.dial, proc, stdi
     return 2
   }
   let st = open_store(os.net, os.fs, cfg.state_dir) ?? _ => new_store(cfg.state_dir)
+  let mcp_cfgs = load_mcp_configs(os.fs, workspace, cfg.state_dir)
+  let mcp = connect_mcp_hub(os.net, os.proc, os.clock, mcp_cfgs)
   let sum = st.create_session(os.clock, workspace, cfg, "")
-  let out = run_session_turn(os, st, sum.id, prompt, cfg.xo_bin, cfg)
+  let out = run_session_turn(os, st, sum.id, prompt, cfg.xo_bin, cfg, mcp)
+  mcp.close()
   let evs = st.events_after(sum.id, 0)
   match evs {
     Some((list, _)) => {
@@ -391,6 +397,9 @@ pub fn main(os: Os) -> Int uses (clock, env, fs, net.dial, net.listen, proc, std
         i = i + 2
       } else if a == "--state" {
         cfg.state_dir = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--skills-dir" {
+        cfg.skills_dir = flag_val(rest, i)
         i = i + 2
       } else if a == "--max-turns" {
         cfg.max_turns = Int.parse(flag_val(rest, i)) ?? 24

@@ -21,6 +21,7 @@ pub fn run_session_turn(
   user_prompt: Str,
   xo_bin: Str,
   base_cfg: AgentConfig,
+  mcp: McpHub = empty_mcp_hub(),
 ) -> RunOutcome uses (clock, fs, net.dial, proc) {
   let maybe_s = st.sessions.with(fn(var m) {
     match m.get(sid) {
@@ -50,6 +51,18 @@ pub fn run_session_turn(
     temp: base_cfg.temp,
     seed: base_cfg.seed,
     state_dir: st.state_dir,
+    skills_dir: base_cfg.skills_dir,
+  }
+  let skills = discover_skills(os.fs, s.workspace, st.state_dir, base_cfg.skills_dir)
+  let mcp_schemas = mcp.anthropic_mcp_tools()
+  var dyn_sys = s.system_extra
+  let rules_txt = load_project_rules(os.fs, s.workspace)
+  if rules_txt != "" {
+    dyn_sys = if dyn_sys == "" { rules_txt } else { dyn_sys + "\n\n" + rules_txt }
+  }
+  let skills_txt = format_skills_prompt(skills)
+  if skills_txt != "" {
+    dyn_sys = if dyn_sys == "" { skills_txt } else { dyn_sys + "\n\n" + skills_txt }
   }
   st.push_event(os.clock, sid, "user", s.turns, truncate_str(user_prompt, 400))
 
@@ -75,7 +88,7 @@ pub fn run_session_turn(
       st.push_event(os.clock, sid, "compacted", s.turns, "Compacted ${n_comp} older tool outputs")
     }
 
-    let reply = match call_llm(os.net, cfg, s.system_extra, s.scratchpad, s.messages, cfg.seed + s.turns) {
+    let reply = match call_llm(os.net, cfg, dyn_sys, s.scratchpad, s.messages, cfg.seed + s.turns, mcp_schemas) {
       Ok(r) => r
       Err(e) => {
         run_err = e
@@ -110,7 +123,7 @@ pub fn run_session_turn(
       s.tool_calls = s.tool_calls + 1
       st.push_event(os.clock, sid, "tool_start", s.turns, "${c.name} ${truncate_str(c.input.encode(), 200)}")
       var sp_cur = s.scratchpad
-      var out_txt = run_tool(os, s.workspace, xo_bin, c.name, c.input, sp_cur)
+      var out_txt = run_tool_ext(os, s.workspace, xo_bin, c.name, c.input, sp_cur, skills, mcp)
       s.scratchpad = sp_cur
 
       // Duplicate-call loop breaker!

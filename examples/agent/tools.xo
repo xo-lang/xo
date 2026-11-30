@@ -94,7 +94,33 @@ pub fn anthropic_tools() -> json.Value {
         ])),
       ])),
     ]),
+    jobj([
+      ("name", jstr("Skill")),
+      ("description", jstr("Load the full SKILL.md instructions for an available skill by name (or omit name to list available skills).")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("name", jobj([("type", jstr("string"))])),
+        ])),
+      ])),
+    ]),
   ])
+}
+
+/// Merge built-in tools with any connected MCP server tools.
+pub fn all_anthropic_tools(extra_mcp: List[json.Value]) -> json.Value {
+  if extra_mcp.is_empty() {
+    return anthropic_tools()
+  }
+  match anthropic_tools() {
+    json.Value.List(base) => {
+      var merged: List[json.Value] = []
+      for b in base { merged.push(b) }
+      for m in extra_mcp { merged.push(m) }
+      jlist(merged)
+    }
+    other => other
+  }
 }
 
 /// OpenAI-format tool schemas for trajectory JSONL export (SFT / GRPO ready).
@@ -376,8 +402,20 @@ pub fn exec_bash(os: Os, workspace: Str, xo_bin: Str, inp: json.Value) -> Str us
   }
 }
 
-/// Dispatch one tool call, updating Scratchpad in-place if called.
-pub fn run_tool(os: Os, workspace: Str, xo_bin: Str, name: Str, inp: json.Value, var sp: Scratchpad) -> Str uses (fs.read, fs.write, proc) {
+/// Dispatch one tool call (built-in, Skill, or MCP), updating Scratchpad in-place if called.
+pub fn run_tool_ext(
+  os: Os,
+  workspace: Str,
+  xo_bin: Str,
+  name: Str,
+  inp: json.Value,
+  var sp: Scratchpad,
+  skills: List[SkillMeta],
+  mcp: McpHub,
+) -> Str uses (clock, fs.read, fs.write, net.dial, proc) {
+  if name.starts_with("mcp__") {
+    return mcp.call_tool(os.net, os.clock, name, inp)
+  }
   match name {
     "Read" => exec_read(os.fs, workspace, inp)
     "Grep" => exec_grep(os.fs, workspace, inp)
@@ -389,6 +427,12 @@ pub fn run_tool(os: Os, workspace: Str, xo_bin: Str, name: Str, inp: json.Value,
       sp = apply_scratchpad_update(sp, inp)
       "Scratchpad updated:\n${format_scratchpad(sp)}"
     }
-    _ => "error: unknown tool '${name}'. Valid tools: Read, Grep, Glob, Edit, Write, Bash, Scratchpad"
+    "Skill" => exec_skill(os.fs, skills, get_str(inp, "name"))
+    _ => "error: unknown tool '${name}'. Valid built-in tools: Read, Grep, Glob, Edit, Write, Bash, Scratchpad, Skill"
   }
+}
+
+/// Backwards-compatible helper without skills/MCP.
+pub fn run_tool(os: Os, workspace: Str, xo_bin: Str, name: Str, inp: json.Value, var sp: Scratchpad) -> Str uses (clock, fs.read, fs.write, net.dial, proc) {
+  run_tool_ext(os, workspace, xo_bin, name, inp, sp, [], empty_mcp_hub())
 }
