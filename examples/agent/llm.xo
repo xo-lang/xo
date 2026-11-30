@@ -1,0 +1,137 @@
+// Anthropic `/v1/messages` HTTP client talking to native Xo `metal-v3 serve`
+// (or any Anthropic-compatible local/cloud endpoint).
+use std/http
+use std/json
+
+/// Build the full Anthropic `/v1/messages` request JSON body, injecting the
+/// pinned Scratchpad into the system prompt so it stays fresh across turns.
+pub fn build_messages_payload(
+  cfg: AgentConfig,
+  system_extra: Str,
+  sp: Scratchpad,
+  msgs: List[ChatMsg],
+  seed: Int,
+) -> Str {
+  var sys = SYSTEM_PROMPT
+  if system_extra != "" {
+    sys = sys + "\n\n" + system_extra
+  }
+  let sp_txt = format_scratchpad(sp)
+  if sp_txt != "" {
+    sys = sys + "\n\n" + sp_txt
+  }
+  var msg_vals: List[json.Value] = []
+  for m in msgs {
+    msg_vals.push(jobj([
+      ("role", jstr(m.role)),
+      ("content", m.content),
+    ]))
+  }
+  var fields: List[(Str, json.Value)] = [
+    ("model", jstr(cfg.model)),
+    ("system", jstr(sys)),
+    ("messages", jlist(msg_vals)),
+    ("tools", anthropic_tools()),
+    ("max_tokens", jint(cfg.max_tokens)),
+    ("temperature", json.Value.Num(cfg.temp)),
+    ("seed", jint(seed)),
+  ]
+  if cfg.effort != "" {
+    fields.push(("xo_effort", jstr(cfg.effort)))
+  }
+  jobj(fields).encode()
+}
+
+/// Parse an Anthropic `/v1/messages` JSON response into thinking, text, and tool_use blocks.
+pub fn parse_messages_response(raw: Str) -> LlmReply ! Str {
+  let v = json.parse_value(raw) ?? e => return Err("invalid JSON from LLM: ${e}")
+  match v.get("error") {
+    Some(err_v) => return Err("LLM error: ${err_v.encode()}")
+    None => {}
+  }
+  var thinking_parts: List[Str] = []
+  var text_parts: List[Str] = []
+  var calls: List[ToolUse] = []
+  match v.get("content") {
+    Some(json.Value.List(blocks)) => {
+      for (i, b) in blocks.indexed() {
+        let bt = get_str(b, "type")
+        if bt == "thinking" {
+          let th = get_str(b, "thinking")
+          if th != "" {
+            thinking_parts.push(th)
+          }
+        } else if bt == "text" {
+          let tx = get_str(b, "text")
+          if tx != "" {
+            text_parts.push(tx)
+          }
+        } else if bt == "tool_use" {
+          let id = get_str(b, "id")
+          calls.push(ToolUse{
+            id: if id != "" { id } else { "tc_${i + 1}" },
+            name: get_str(b, "name"),
+            input: b.get("input") ?? jobj([]),
+          })
+        }
+      }
+    }
+    _ => {}
+  }
+  let usage = v.get("usage") ?? jobj([])
+  Ok(LlmReply{
+    thinking: thinking_parts.join("\n"),
+    text: text_parts.join("\n"),
+    calls: calls,
+    input_tokens: get_int(usage, "input_tokens", 0),
+    output_tokens: get_int(usage, "output_tokens", 0),
+    stop_reason: get_str(v, "stop_reason"),
+  })
+}
+
+/// Reconstruct the assistant content blocks JSON array from an LlmReply.
+pub fn reply_to_content_blocks(r: LlmReply) -> json.Value {
+  var blocks: List[json.Value] = []
+  if r.thinking != "" {
+    blocks.push(jobj([("type", jstr("thinking")), ("thinking", jstr(r.thinking))]))
+  }
+  if r.text != "" {
+    blocks.push(jobj([("type", jstr("text")), ("text", jstr(r.text))]))
+  }
+  for c in r.calls {
+    blocks.push(jobj([
+      ("type", jstr("tool_use")),
+      ("id", jstr(c.id)),
+      ("name", jstr(c.name)),
+      ("input", c.input),
+    ]))
+  }
+  jlist(blocks)
+}
+
+/// Call the configured Anthropic `/v1/messages` endpoint over HTTP.
+pub fn call_llm(
+  net: Net,
+  cfg: AgentConfig,
+  system_extra: Str,
+  sp: Scratchpad,
+  msgs: List[ChatMsg],
+  seed: Int,
+) -> LlmReply ! Str uses net.dial {
+  let base = if cfg.llm_url.ends_with("/") { cfg.llm_url[0..cfg.llm_url.len() - 1] } else { cfg.llm_url }
+  let url = "${base}/messages"
+  let body = build_messages_payload(cfg, system_extra, sp, msgs, seed)
+  let req = http.new_request(
+    "POST",
+    url,
+    {"Content-Type": "application/json", "anthropic-version": "2023-06-01"},
+    body.bytes(),
+  )
+  let cli = http.client(net, 180s)
+  let resp = cli.send(req) ?? e => return Err("HTTP call to ${url} failed: ${e}")
+  let raw = resp.body.to_str_lossy()
+  if resp.status < 200 || resp.status >= 300 {
+    return Err("LLM HTTP ${resp.status}: ${truncate_str(raw, 400)}")
+  }
+  parse_messages_response(raw)
+}

@@ -1,0 +1,182 @@
+// Core multi-turn agent execution loop with Scratchpad injection, stale-tool
+// context compaction, duplicate-call loop breaking, and live event streaming.
+use std/json
+
+pub struct RunOutcome {
+  pub final_text: Str
+  pub turns: Int
+  pub tool_calls: Int
+  pub input_tokens: Int
+  pub output_tokens: Int
+  pub canceled: Bool
+  pub error: Str
+}
+
+/// Execute one user prompt inside session `sid`, running up to `max_turns`
+/// tool rounds and streaming live events into `st`.
+pub fn run_session_turn(
+  os: Os,
+  st: Store,
+  sid: Str,
+  user_prompt: Str,
+  xo_bin: Str,
+  base_cfg: AgentConfig,
+) -> RunOutcome uses (clock, fs.read, fs.write, net.dial, proc) {
+  let maybe_s = st.sessions.with(fn(var m) {
+    match m.get(sid) {
+      Some(s0) => {
+        var s = s0
+        s.status = "running"
+        s.cancel_flag.set(false)
+        s.messages.push(ChatMsg{role: "user", content: jstr(user_prompt)})
+        m.put(sid, s)
+        Some(s)
+      }
+      None => None
+    }
+  })
+  let mut_s = match maybe_s {
+    Some(s) => s
+    None => return RunOutcome{final_text: "", turns: 0, tool_calls: 0, input_tokens: 0, output_tokens: 0, canceled: false, error: "session not found: ${sid}"}
+  }
+  var s = mut_s
+  let cfg = AgentConfig{
+    llm_url: s.llm_url,
+    model: s.model,
+    effort: s.effort,
+    xo_bin: xo_bin,
+    max_turns: s.max_turns,
+    max_tokens: base_cfg.max_tokens,
+    temp: base_cfg.temp,
+    seed: base_cfg.seed,
+    state_dir: st.state_dir,
+  }
+  st.push_event(os.clock, sid, "user", s.turns, truncate_str(user_prompt, 400))
+
+  var final_text = ""
+  var run_err = ""
+  var was_canceled = false
+  var turn_i = 0
+
+  while turn_i < cfg.max_turns {
+    if s.cancel_flag.get() {
+      was_canceled = true
+      st.push_event(os.clock, sid, "canceled", s.turns, "Canceled by caller")
+      break
+    }
+    turn_i = turn_i + 1
+    s.turns = s.turns + 1
+    st.push_event(os.clock, sid, "turn_start", s.turns, "Turn ${s.turns}/${cfg.max_turns}")
+
+    // Keep context lean over 20-40+ turns by compacting older bulky tool outputs.
+    let (compacted_msgs, n_comp) = compact_messages(s.messages, 3, 450)
+    if n_comp > 0 {
+      s.messages = compacted_msgs
+      st.push_event(os.clock, sid, "compacted", s.turns, "Compacted ${n_comp} older tool outputs")
+    }
+
+    let reply = match call_llm(os.net, cfg, s.system_extra, s.scratchpad, s.messages, cfg.seed + s.turns) {
+      Ok(r) => r
+      Err(e) => {
+        run_err = e
+        st.push_event(os.clock, sid, "error", s.turns, e)
+        break
+      }
+    }
+    s.input_tokens = s.input_tokens + reply.input_tokens
+    s.output_tokens = s.output_tokens + reply.output_tokens
+
+    if reply.thinking != "" {
+      st.push_event(os.clock, sid, "thinking", s.turns, truncate_str(reply.thinking, 600))
+    }
+    if reply.text != "" {
+      final_text = reply.text
+      st.push_event(os.clock, sid, "text", s.turns, reply.text)
+    }
+
+    s.messages.push(ChatMsg{role: "assistant", content: reply_to_content_blocks(reply)})
+
+    if reply.calls.is_empty() {
+      st.push_event(os.clock, sid, "turn_done", s.turns, "Finished with text response")
+      break
+    }
+
+    var results: List[json.Value] = []
+    for c in reply.calls {
+      if s.cancel_flag.get() {
+        was_canceled = true
+        break
+      }
+      s.tool_calls = s.tool_calls + 1
+      st.push_event(os.clock, sid, "tool_start", s.turns, "${c.name} ${truncate_str(c.input.encode(), 200)}")
+      var sp_cur = s.scratchpad
+      var out_txt = run_tool(os, s.workspace, xo_bin, c.name, c.input, sp_cur)
+      s.scratchpad = sp_cur
+
+      // Duplicate-call loop breaker!
+      var lg = s.loop_guard
+      let warn = lg.observe(c.name, c.input)
+      s.loop_guard = lg
+      if warn != "" {
+        out_txt = out_txt + warn
+        st.push_event(os.clock, sid, "loop_warning", s.turns, "Duplicate ${c.name} call intercepted")
+      }
+
+      st.push_event(os.clock, sid, "tool_done", s.turns, "${c.name} -> ${truncate_str(out_txt, 240)}")
+      results.push(jobj([
+        ("type", jstr("tool_result")),
+        ("tool_use_id", jstr(c.id)),
+        ("content", jstr(out_txt)),
+      ]))
+    }
+
+    s.messages.push(ChatMsg{role: "user", content: jlist(results)})
+
+    // Sync intermediate session state so GET /sessions/{id} stays live mid-run.
+    let snap = s
+    st.sessions.with(fn(var m) {
+      match m.get(sid) {
+        Some(prev) => {
+          var merged = snap
+          merged.events = prev.events
+          m.put(sid, merged)
+        }
+        None => m.put(sid, snap)
+      }
+      0
+    })
+  }
+
+  let end_status = if was_canceled {
+    "canceled"
+  } else if run_err != "" {
+    "error"
+  } else {
+    "idle"
+  }
+  s.status = end_status
+  let now = os.clock.now().unix_millis()
+  s.updated_ms = now
+  st.push_event(os.clock, sid, "done", s.turns, if run_err != "" { run_err } else { "ok" })
+
+  let final_snap = st.sessions.with(fn(var m) {
+    var saved = s
+    match m.get(sid) {
+      Some(prev) => saved.events = prev.events
+      None => {}
+    }
+    m.put(sid, saved)
+    saved
+  })
+  persist_session(os.fs, st.state_dir, final_snap)
+
+  RunOutcome{
+    final_text: final_text,
+    turns: final_snap.turns,
+    tool_calls: final_snap.tool_calls,
+    input_tokens: final_snap.input_tokens,
+    output_tokens: final_snap.output_tokens,
+    canceled: was_canceled,
+    error: run_err,
+  }
+}

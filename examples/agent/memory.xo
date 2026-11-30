@@ -1,0 +1,139 @@
+// 27B-optimized session memory: pinned Scratchpad, stale tool-output compaction,
+// and duplicate-call loop detection/intervention.
+use std/json
+
+/// Format the pinned Scratchpad as a compact block injected into the latest
+/// context so recurrent DeltaNet layers keep current plan/hypothesis fresh.
+pub fn format_scratchpad(sp: Scratchpad) -> Str {
+  if sp.plan == "" && sp.hypothesis == "" && sp.checked == "" && sp.next_step == "" {
+    return ""
+  }
+  var sb = StrBuilder.new()
+  sb.write("[PINNED SCRATCHPAD]")
+  if sp.plan != "" {
+    sb.write("\nPlan: ${sp.plan}")
+  }
+  if sp.hypothesis != "" {
+    sb.write("\nHypothesis: ${sp.hypothesis}")
+  }
+  if sp.checked != "" {
+    sb.write("\nChecked/Ruled out: ${sp.checked}")
+  }
+  if sp.next_step != "" {
+    sb.write("\nNext step: ${sp.next_step}")
+  }
+  sb.write("\n[/PINNED SCRATCHPAD]")
+  sb.freeze()
+}
+
+/// Update scratchpad fields (non-empty updates overwrite; empty keeps prior).
+pub fn apply_scratchpad_update(cur: Scratchpad, inp: json.Value) -> Scratchpad {
+  let p = get_str(inp, "plan")
+  let h = get_str(inp, "hypothesis")
+  let c = get_str(inp, "checked")
+  let n = get_str(inp, "next_step")
+  Scratchpad{
+    plan: if p != "" { p } else { cur.plan },
+    hypothesis: if h != "" { h } else { cur.hypothesis },
+    checked: if c != "" { c } else { cur.checked },
+    next_step: if n != "" { n } else { cur.next_step },
+  }
+}
+
+/// Tracks recent tool calls to detect and break repetitive loops (such as
+/// calling the exact same Grep/Read multiple turns in a row).
+pub struct LoopGuard {
+  pub history: List[Str] = []
+  pub consecutive_dups: Int = 0
+}
+
+pub fn call_signature(name: Str, inp: json.Value) -> Str {
+  "${name}:${inp.encode()}"
+}
+
+/// Record a tool call and return an optional intervention warning if the
+/// model is repeating an identical call or spinning without progress.
+pub fn (var g: LoopGuard) observe(name: Str, inp: json.Value) -> Str {
+  // Scratchpad and Edit/Write are active progress actions; reset streak.
+  if name == "Scratchpad" || name == "Edit" || name == "Write" {
+    g.consecutive_dups = 0
+    g.history.push(call_signature(name, inp))
+    return ""
+  }
+  let sig = call_signature(name, inp)
+  var seen_count = 0
+  for h in g.history {
+    if h == sig {
+      seen_count = seen_count + 1
+    }
+  }
+  g.history.push(sig)
+  if seen_count >= 1 {
+    g.consecutive_dups = g.consecutive_dups + 1
+    if g.consecutive_dups >= 2 || seen_count >= 2 {
+      return "\n\n[HARNESS INTERVENTION: You have repeated this exact ${name} call ${seen_count + 1} times. STOP repeating searches. Call Scratchpad to summarize what you know and what failed, then inspect a DIFFERENT file/line range or apply a concrete Edit and run `xo test .`.]"
+    }
+    return "\n\n[HARNESS WARNING: Duplicate ${name} call detected (already executed earlier with identical arguments). Do not repeat it; move to a different line range, file, or Edit.]"
+  }
+  g.consecutive_dups = 0
+  ""
+}
+
+/// Compact older bulky `tool_result` blocks so context stays lean over 20-40+
+/// turns while preserving the initial task and the most recent `keep_recent`
+/// tool-result turns verbatim. Returns (compacted_messages, compacted_count).
+pub fn compact_messages(msgs: List[ChatMsg], keep_recent: Int, max_old_chars: Int) -> (List[ChatMsg], Int) {
+  var tool_msg_idxs: List[Int] = []
+  for (i, m) in msgs.indexed() {
+    if m.role == "user" {
+      match m.content {
+        json.Value.List(blocks) => {
+          if blocks.len() > 0 && get_str(blocks[0], "type") == "tool_result" {
+            tool_msg_idxs.push(i)
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  let cutoff_pos = tool_msg_idxs.len() - keep_recent
+  if cutoff_pos <= 0 {
+    return (msgs, 0)
+  }
+  var old_set: Map[Int, Bool] = {}
+  for k in 0..cutoff_pos {
+    old_set.put(tool_msg_idxs[k], true)
+  }
+  var out: List[ChatMsg] = []
+  var compacted = 0
+  for (i, m) in msgs.indexed() {
+    if !(old_set.get(i) ?? false) {
+      out.push(m)
+      continue
+    }
+    match m.content {
+      json.Value.List(blocks) => {
+        var new_blocks: List[json.Value] = []
+        for b in blocks {
+          let txt = get_str(b, "content")
+          if get_str(b, "type") == "tool_result" && txt.len() > max_old_chars {
+            let lines = txt.split("\n").len()
+            let preview = truncate_str(txt, max_old_chars)
+            let compact = "${preview}\n[compacted earlier tool output: ${lines} lines, ${txt.len()} bytes; re-read if needed]"
+            new_blocks.push(jobj([
+              ("type", jstr("tool_result")),
+              ("tool_use_id", jstr(get_str(b, "tool_use_id"))),
+              ("content", jstr(compact)),
+            ]))
+            compacted = compacted + 1
+          } else {
+            new_blocks.push(b)
+          }
+        }
+        out.push(ChatMsg{role: m.role, content: jlist(new_blocks)})
+      }
+      _ => out.push(m)
+    }
+  }
+  (out, compacted)
+}

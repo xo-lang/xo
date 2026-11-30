@@ -1,0 +1,261 @@
+// Persistent session store, live event bus, and SFT/GRPO trajectory JSONL exporter.
+use std/json
+use std/path
+
+pub struct SessionSummary {
+  pub id: Str
+  pub workspace: Str
+  pub model: Str
+  pub effort: Str
+  pub status: Str
+  pub turns: Int
+  pub tool_calls: Int
+  pub input_tokens: Int
+  pub output_tokens: Int
+  pub created_ms: Int
+  pub updated_ms: Int
+} derive Json
+
+pub struct Session {
+  pub id: Str
+  pub workspace: Str
+  pub llm_url: Str
+  pub model: Str
+  pub effort: Str
+  pub system_extra: Str
+  pub max_turns: Int
+  pub status: Str
+  pub turns: Int
+  pub tool_calls: Int
+  pub input_tokens: Int
+  pub output_tokens: Int
+  pub created_ms: Int
+  pub updated_ms: Int
+  pub scratchpad: Scratchpad
+  pub loop_guard: LoopGuard
+  pub messages: List[ChatMsg]
+  pub events: List[TurnEvent]
+  pub cancel_flag: Atomic[Bool]
+}
+
+pub struct Store {
+  pub state_dir: Str
+  pub seq: Atomic[Int]
+  pub sessions: Mutex[Map[Str, Session]]
+}
+
+pub fn new_store(state_dir: Str) -> Store {
+  var init: Map[Str, Session] = {}
+  Store{
+    state_dir: state_dir,
+    seq: Atomic.new(0),
+    sessions: Mutex.new(init),
+  }
+}
+
+pub fn (s: Session) summary() -> SessionSummary {
+  SessionSummary{
+    id: s.id,
+    workspace: s.workspace,
+    model: s.model,
+    effort: s.effort,
+    status: s.status,
+    turns: s.turns,
+    tool_calls: s.tool_calls,
+    input_tokens: s.input_tokens,
+    output_tokens: s.output_tokens,
+    created_ms: s.created_ms,
+    updated_ms: s.updated_ms,
+  }
+}
+
+pub fn (st: Store) create_session(
+  clock: Clock,
+  workspace: Str,
+  cfg: AgentConfig,
+  system_extra: Str,
+) -> SessionSummary uses clock {
+  let n = st.seq.add(1)
+  let now = clock.now().unix_millis()
+  let sid = "s-${now}-${n}"
+  let sess = Session{
+    id: sid,
+    workspace: workspace,
+    llm_url: cfg.llm_url,
+    model: cfg.model,
+    effort: cfg.effort,
+    system_extra: system_extra,
+    max_turns: cfg.max_turns,
+    status: "idle",
+    turns: 0,
+    tool_calls: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    created_ms: now,
+    updated_ms: now,
+    scratchpad: Scratchpad{},
+    loop_guard: LoopGuard{},
+    messages: [],
+    events: [],
+    cancel_flag: Atomic.new(false),
+  }
+  let sum = sess.summary()
+  st.sessions.with(fn(var m) {
+    m.put(sid, sess)
+    0
+  })
+  sum
+}
+
+pub fn (st: Store) list_sessions() -> List[SessionSummary] {
+  st.sessions.with(fn(m) {
+    var out: List[SessionSummary] = []
+    for (_, s) in m {
+      out.push(s.summary())
+    }
+    out
+  })
+}
+
+pub fn (st: Store) push_event(clock: Clock, sid: Str, kind: Str, turn: Int, message: Str) uses clock {
+  let now = clock.now().unix_millis()
+  st.sessions.with(fn(var m) {
+    match m.get(sid) {
+      Some(s0) => {
+        var s = s0
+        let seq = s.events.len() + 1
+        s.events.push(TurnEvent{seq: seq, kind: kind, turn: turn, message: message, ts_ms: now})
+        s.updated_ms = now
+        m.put(sid, s)
+      }
+      None => {}
+    }
+    0
+  })
+}
+
+pub fn (st: Store) events_after(sid: Str, after_seq: Int) -> (List[TurnEvent], Str)? {
+  st.sessions.with(fn(m) {
+    match m.get(sid) {
+      Some(s) => {
+        var out: List[TurnEvent] = []
+        for ev in s.events {
+          if ev.seq > after_seq {
+            out.push(ev)
+          }
+        }
+        Some((out, s.status))
+      }
+      None => None
+    }
+  })
+}
+
+/// Convert session messages into OpenAI/Qwen chat format JSONL (one training record
+/// per assistant turn) so live daemon sessions feed directly into SFT and GRPO!
+pub fn export_trajectory_jsonl(s: Session, tag: Str) -> Str {
+  var oa_msgs: List[json.Value] = []
+  var sys = SYSTEM_PROMPT
+  if s.system_extra != "" {
+    sys = sys + "\n\n" + s.system_extra
+  }
+  oa_msgs.push(jobj([("role", jstr("system")), ("content", jstr(sys))]))
+  for m in s.messages {
+    if m.role == "user" {
+      match m.content {
+        json.Value.Str(txt) => {
+          oa_msgs.push(jobj([("role", jstr("user")), ("content", jstr(txt))]))
+        }
+        json.Value.List(blocks) => {
+          for b in blocks {
+            if get_str(b, "type") == "tool_result" {
+              oa_msgs.push(jobj([
+                ("role", jstr("tool")),
+                ("tool_call_id", jstr(get_str(b, "tool_use_id"))),
+                ("content", jstr(get_str(b, "content"))),
+              ]))
+            }
+          }
+        }
+        _ => {}
+      }
+    } else if m.role == "assistant" {
+      var texts: List[Str] = []
+      var thinks: List[Str] = []
+      var tcs: List[json.Value] = []
+      match m.content {
+        json.Value.List(blocks) => {
+          for b in blocks {
+            let bt = get_str(b, "type")
+            if bt == "text" {
+              let t = get_str(b, "text")
+              if t != "" { texts.push(t) }
+            } else if bt == "thinking" {
+              let th = get_str(b, "thinking")
+              if th != "" { thinks.push(th) }
+            } else if bt == "tool_use" {
+              tcs.push(jobj([
+                ("id", jstr(get_str(b, "id"))),
+                ("type", jstr("function")),
+                ("function", jobj([
+                  ("name", jstr(get_str(b, "name"))),
+                  ("arguments", jstr((b.get("input") ?? jobj([])).encode())),
+                ])),
+              ]))
+            }
+          }
+        }
+        json.Value.Str(txt) => texts.push(txt)
+        _ => {}
+      }
+      var fields: List[(Str, json.Value)] = [
+        ("role", jstr("assistant")),
+        ("content", jstr(texts.join("\n"))),
+      ]
+      if thinks.len() > 0 {
+        fields.push(("reasoning_content", jstr(thinks.join("\n"))))
+      }
+      if tcs.len() > 0 {
+        fields.push(("tool_calls", jlist(tcs)))
+      }
+      oa_msgs.push(jobj(fields))
+    }
+  }
+  let tools_v = openai_tools()
+  var lines: List[Str] = []
+  for (i, om) in oa_msgs.indexed() {
+    if get_str(om, "role") == "assistant" {
+      let row = jobj([
+        ("tag", jstr(tag)),
+        ("session_id", jstr(s.id)),
+        ("model", jstr(s.model)),
+        ("effort", jstr(s.effort)),
+        ("tools", tools_v),
+        ("messages", jlist(oa_msgs[0..i + 1])),
+      ])
+      lines.push(row.encode())
+    }
+  }
+  if lines.is_empty() { "" } else { lines.join("\n") + "\n" }
+}
+
+/// Persist session summary JSON and training trajectory JSONL to state_dir.
+pub fn persist_session(fs: Fs, state_dir: Str, s: Session) uses fs.write {
+  if state_dir == "" {
+    return
+  }
+  let sdir = path.join(state_dir, "sessions")
+  let tdir = path.join(state_dir, "trajectories")
+  let _ = fs.create_dir_all(sdir).ignore_err("state dir creation is best-effort")
+  let _ = fs.create_dir_all(tdir).ignore_err("trajectory dir creation is best-effort")
+  let meta = jobj([
+    ("summary", json.parse_value(json.encode_str(s.summary())) ?? _ => jobj([])),
+    ("scratchpad", json.parse_value(json.encode_str(s.scratchpad)) ?? _ => jobj([])),
+    ("events_count", jint(s.events.len())),
+  ]).encode() + "\n"
+  let _ = fs.write(path.join(sdir, "${s.id}.json"), meta.bytes()).ignore_err("session persist is best-effort")
+  let traj = export_trajectory_jsonl(s, "xo_agent:${s.id}")
+  if traj != "" {
+    let _ = fs.write(path.join(tdir, "${s.id}.jsonl"), traj.bytes()).ignore_err("trajectory persist is best-effort")
+  }
+}

@@ -1,0 +1,108 @@
+// Core types and compact JSON helpers for the native Xo agent daemon.
+use std/json
+
+pub struct AgentConfig {
+  pub llm_url: Str = "http://127.0.0.1:18789/v1"
+  pub model: Str = "qwen3"
+  pub effort: Str = ""
+  pub xo_bin: Str = "xo"
+  pub max_turns: Int = 24
+  pub max_tokens: Int = 2048
+  pub temp: Float = 0.0
+  pub seed: Int = 42
+  pub state_dir: Str = ".xo-agent"
+}
+
+/// Externalized working memory pinned near the end of context so a 27B
+/// hybrid DeltaNet model stays sharp across 20-40+ turn sessions.
+pub struct Scratchpad {
+  pub plan: Str = ""
+  pub hypothesis: Str = ""
+  pub checked: Str = ""
+  pub next_step: Str = ""
+} derive Json
+
+pub struct ToolUse {
+  pub id: Str
+  pub name: Str
+  pub input: json.Value
+}
+
+pub struct LlmReply {
+  pub thinking: Str
+  pub text: Str
+  pub calls: List[ToolUse]
+  pub input_tokens: Int
+  pub output_tokens: Int
+  pub stop_reason: Str
+}
+
+pub struct TurnEvent {
+  pub seq: Int
+  pub kind: Str
+  pub turn: Int
+  pub message: Str
+  pub ts_ms: Int
+} derive Json
+
+/// A single turn message stored in canonical Anthropic-compatible JSON form.
+/// Role is "user" or "assistant"; content is either a text string or a list
+/// of content blocks (`text`, `thinking`, `tool_use`, `tool_result`).
+pub struct ChatMsg {
+  pub role: Str
+  pub content: json.Value
+}
+
+pub fn jstr(s: Str) -> json.Value {
+  json.Value.Str(s)
+}
+
+pub fn jint(n: Int) -> json.Value {
+  json.Value.Int(n)
+}
+
+pub fn jbool(b: Bool) -> json.Value {
+  json.Value.Bool(b)
+}
+
+pub fn jobj(fields: List[(Str, json.Value)]) -> json.Value {
+  json.Value.Object(fields: fields)
+}
+
+pub fn jlist(items: List[json.Value]) -> json.Value {
+  json.Value.List(items: items)
+}
+
+pub fn get_str(v: json.Value, key: Str) -> Str {
+  match v.get(key) {
+    Some(json.Value.Str(s)) => s
+    _ => ""
+  }
+}
+
+pub fn get_int(v: json.Value, key: Str, fallback: Int) -> Int {
+  match v.get(key) {
+    Some(json.Value.Int(n)) => n
+    Some(json.Value.Num(x)) => Int(x)
+    _ => fallback
+  }
+}
+
+pub fn get_float(v: json.Value, key: Str, fallback: Float) -> Float {
+  match v.get(key) {
+    Some(json.Value.Num(x)) => x
+    Some(json.Value.Int(n)) => Float(n)
+    _ => fallback
+  }
+}
+
+pub fn truncate_str(s: Str, max_bytes: Int) -> Str {
+  if s.len() <= max_bytes {
+    return s
+  }
+  var cut = max_bytes
+  while cut > 0 && (Int(s.bytes()[cut]) & 0xC0) == 0x80 {
+    cut = cut - 1
+  }
+  s[0..cut] + "\n... [truncated]"
+}

@@ -1,0 +1,136 @@
+// Unit tests for the native Xo agent daemon & 27B-optimized harness.
+use std/json
+
+test "scratchpad updates preserve unspecified fields and format cleanly" {
+  var sp = Scratchpad{}
+  expect(format_scratchpad(sp)) == ""
+  sp = apply_scratchpad_update(sp, jobj([("plan", jstr("fix parser")), ("hypothesis", jstr("off by one"))]))
+  sp = apply_scratchpad_update(sp, jobj([("next_step", jstr("edit parse.xo"))]))
+  let txt = format_scratchpad(sp)
+  expect(txt.contains("Plan: fix parser")) == true
+  expect(txt.contains("Hypothesis: off by one")) == true
+  expect(txt.contains("Next step: edit parse.xo")) == true
+}
+
+test "loop guard detects duplicate Grep calls and escalates intervention" {
+  var lg = LoopGuard{}
+  let q = jobj([("pattern", jstr("parse_header"))])
+  expect(lg.observe("Grep", q)) == ""
+  let w1 = lg.observe("Grep", q)
+  expect(w1.contains("HARNESS WARNING")) == true
+  let w2 = lg.observe("Grep", q)
+  expect(w2.contains("HARNESS INTERVENTION")) == true
+  // Active progress via Scratchpad resets duplicate streak.
+  expect(lg.observe("Scratchpad", jobj([("plan", jstr("try reading foo.xo"))]))) == ""
+  expect(lg.consecutive_dups) == 0
+}
+
+test "context compaction trims bulky older tool results while preserving recent ones" {
+  var long_s = StrBuilder.new()
+  for i in 0..80 {
+    long_s.write("line ${i}: some verbose code output from an old Read call\n")
+  }
+  let big = long_s.freeze()
+  var msgs: List[ChatMsg] = [ChatMsg{role: "user", content: jstr("Fix bug")}]
+  for t in 0..5 {
+    msgs.push(ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("tool_use")), ("id", jstr("tc_${t}")), ("name", jstr("Read")), ("input", jobj([]))])])})
+    msgs.push(ChatMsg{role: "user", content: jlist([jobj([("type", jstr("tool_result")), ("tool_use_id", jstr("tc_${t}")), ("content", jstr(big))])])})
+  }
+  let (compacted, n) = compact_messages(msgs, 2, 200)
+  expect(n) == 3
+  // First tool_result (index 2) is compacted; last tool_result (index 10) stays verbatim.
+  match compacted[2].content {
+    json.Value.List(bs) => expect(get_str(bs[0], "content").contains("[compacted earlier tool output:")) == true
+    _ => expect(false) == true
+  }
+  match compacted[10].content {
+    json.Value.List(bs) => expect(get_str(bs[0], "content")) == big
+    _ => expect(false) == true
+  }
+}
+
+test "parse_messages_response extracts thinking, text, tool_use, and usage" {
+  let raw = "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"check bounds\"},{\"type\":\"text\",\"text\":\"Inspecting file.\"},{\"type\":\"tool_use\",\"id\":\"tu_1\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.xo\",\"start_line\":1}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":120,\"output_tokens\":45}}"
+  let r = parse_messages_response(raw)?
+  expect(r.thinking) == "check bounds"
+  expect(r.text) == "Inspecting file."
+  expect(r.calls.len()) == 1
+  expect(r.calls[0].name) == "Read"
+  expect(get_str(r.calls[0].input, "file_path")) == "a.xo"
+  expect(r.input_tokens) == 120
+  expect(r.output_tokens) == 45
+}
+
+test "export_trajectory_jsonl produces valid OpenAI/Qwen training records" {
+  let st = new_store("")
+  let cfg = AgentConfig{model: "qwen3"}
+  var s = Session{
+    id: "s-1",
+    workspace: ".",
+    llm_url: cfg.llm_url,
+    model: "qwen3",
+    effort: "medium",
+    system_extra: "",
+    max_turns: 10,
+    status: "idle",
+    turns: 1,
+    tool_calls: 1,
+    input_tokens: 10,
+    output_tokens: 5,
+    created_ms: 0,
+    updated_ms: 0,
+    scratchpad: Scratchpad{},
+    loop_guard: LoopGuard{},
+    messages: [
+      ChatMsg{role: "user", content: jstr("Fix a.xo")},
+      ChatMsg{role: "assistant", content: jlist([
+        jobj([("type", jstr("thinking")), ("thinking", jstr("read first"))]),
+        jobj([("type", jstr("tool_use")), ("id", jstr("t1")), ("name", jstr("Read")), ("input", jobj([("file_path", jstr("a.xo"))]))]),
+      ])},
+      ChatMsg{role: "user", content: jlist([
+        jobj([("type", jstr("tool_result")), ("tool_use_id", jstr("t1")), ("content", jstr("1: pub fn f() -> Int { 1 }"))]),
+      ])},
+      ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("text")), ("text", jstr("Looks good."))])])},
+    ],
+    events: [],
+    cancel_flag: Atomic.new(false),
+  }
+  let _ = st
+  let jsonl = export_trajectory_jsonl(s, "unit_test")
+  let lines = jsonl.trim().split("\n")
+  expect(lines.len()) == 2
+  let row1 = json.parse_value(lines[0])?
+  expect(get_str(row1, "tag")) == "unit_test"
+  expect(lines[0].contains("\"reasoning_content\":\"read first\"")) == true
+  expect(lines[1].contains("\"role\":\"tool\"")) == true
+}
+
+test "tool_schemas and openai_tools expose all 7 harness tools" {
+  let at = anthropic_tools()
+  match at {
+    json.Value.List(items) => {
+      expect(items.len()) == 7
+      var names: List[Str] = []
+      for it in items { names.push(get_str(it, "name")) }
+      expect(names) == ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "Scratchpad"]
+    }
+    _ => expect(false) == true
+  }
+  match openai_tools() {
+    json.Value.List(items) => expect(items.len()) == 7
+    _ => expect(false) == true
+  }
+}
+
+test "build_messages_payload injects pinned scratchpad and effort cleanly" {
+  let cfg = AgentConfig{model: "qwen3", effort: "high", max_tokens: 1024, temp: 0.2}
+  let sp = Scratchpad{plan: "check parser", hypothesis: "missing escape", next_step: "edit parse.xo"}
+  let body = build_messages_payload(cfg, "Extra rule.", sp, [ChatMsg{role: "user", content: jstr("hi")}], 7)
+  let v = json.parse_value(body)?
+  expect(get_str(v, "model")) == "qwen3"
+  expect(get_str(v, "xo_effort")) == "high"
+  let sys = get_str(v, "system")
+  expect(sys.contains("Extra rule.")) == true
+  expect(sys.contains("[PINNED SCRATCHPAD]")) == true
+  expect(sys.contains("Hypothesis: missing escape")) == true
+}

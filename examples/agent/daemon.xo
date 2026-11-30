@@ -1,0 +1,195 @@
+// Antigravity-style agent daemon HTTP + SSE control plane.
+// UI-ready from day 1: clients create sessions, enqueue async messages,
+// stream live SSE turn/tool events, cancel in-flight runs, and export JSONL trajectories.
+use std/http
+use std/json
+use std/sse
+
+pub struct WorkJob {
+  pub sid: Str
+  pub prompt: Str
+}
+
+fn json_err(status: Int, msg: Str) -> http.Response {
+  http.text(status, jobj([("error", jstr(msg))]).encode()).with_header("Content-Type", "application/json")
+}
+
+/// Build the daemon's HTTP router (testable in-process via `r.call(...)`!).
+pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJob]) -> http.Router uses clock {
+  var r = http.router()
+
+  r.handle("GET /health", fn(_req) {
+    let n = st.list_sessions().len()
+    let body = jobj([
+      ("ok", jbool(true)),
+      ("llm_url", jstr(cfg.llm_url)),
+      ("model", jstr(cfg.model)),
+      ("effort", jstr(cfg.effort)),
+      ("sessions", jint(n)),
+    ]).encode()
+    http.text(200, body).with_header("Content-Type", "application/json")
+  })
+
+  r.handle("GET /sessions", fn(_req) {
+    let list = st.list_sessions()
+    http.json(200, list)
+  })
+
+  r.handle("POST /sessions", fn(req) {
+    let raw = req.body.to_str_lossy()
+    let v = if raw.trim() == "" {
+      jobj([])
+    } else {
+      json.parse_value(raw) ?? e => return json_err(400, "invalid JSON: ${e}")
+    }
+    let ws = get_str(v, "workspace")
+    let workspace = if ws != "" { ws } else { "." }
+    let model = get_str(v, "model")
+    let effort = get_str(v, "effort")
+    let llm_url = get_str(v, "llm_url")
+    let sys_extra = get_str(v, "system_extra")
+    let max_turns = get_int(v, "max_turns", cfg.max_turns)
+    let scfg = AgentConfig{
+      llm_url: if llm_url != "" { llm_url } else { cfg.llm_url },
+      model: if model != "" { model } else { cfg.model },
+      effort: if effort != "" { effort } else { cfg.effort },
+      xo_bin: cfg.xo_bin,
+      max_turns: if max_turns > 0 { max_turns } else { cfg.max_turns },
+      max_tokens: cfg.max_tokens,
+      temp: cfg.temp,
+      seed: cfg.seed,
+      state_dir: cfg.state_dir,
+    }
+    let sum = st.create_session(os.clock, workspace, scfg, sys_extra)
+    http.json(201, sum)
+  })
+
+  r.handle("GET /sessions/{id}", fn(req) {
+    let sid = req.param("id")
+    let found = st.sessions.with(fn(m) { m.get(sid) })
+    match found {
+      Some(s) => {
+        let body = jobj([
+          ("summary", json.parse_value(json.encode_str(s.summary())) ?? _ => jobj([])),
+          ("scratchpad", json.parse_value(json.encode_str(s.scratchpad)) ?? _ => jobj([])),
+          ("events", json.parse_value(json.encode_str(s.events)) ?? _ => jlist([])),
+        ]).encode()
+        http.text(200, body).with_header("Content-Type", "application/json")
+      }
+      None => json_err(404, "session not found: ${sid}")
+    }
+  })
+
+  r.handle("POST /sessions/{id}/messages", fn(req) {
+    let sid = req.param("id")
+    let exists = st.sessions.with(fn(m) { m.contains(sid) })
+    if !exists {
+      return json_err(404, "session not found: ${sid}")
+    }
+    let v = json.parse_value(req.body.to_str_lossy()) ?? e => return json_err(400, "invalid JSON: ${e}")
+    let prompt = get_str(v, "prompt")
+    let content = if prompt != "" { prompt } else { get_str(v, "content") }
+    if content.trim() == "" {
+      return json_err(400, "missing 'prompt' or 'content'")
+    }
+    let _ = jobs.send(WorkJob{sid: sid, prompt: content})
+    let body = jobj([("accepted", jbool(true)), ("session_id", jstr(sid))]).encode()
+    http.text(202, body).with_header("Content-Type", "application/json")
+  })
+
+  r.handle("POST /sessions/{id}/cancel", fn(req) {
+    let sid = req.param("id")
+    let ok = st.sessions.with(fn(m) {
+      match m.get(sid) {
+        Some(s) => {
+          s.cancel_flag.set(true)
+          true
+        }
+        None => false
+      }
+    })
+    if !ok {
+      return json_err(404, "session not found: ${sid}")
+    }
+    http.text(200, jobj([("canceling", jbool(true)), ("session_id", jstr(sid))]).encode()).with_header("Content-Type", "application/json")
+  })
+
+  r.handle("GET /sessions/{id}/trajectory", fn(req) {
+    let sid = req.param("id")
+    let found = st.sessions.with(fn(m) { m.get(sid) })
+    match found {
+      Some(s) => {
+        let jsonl = export_trajectory_jsonl(s, "xo_agent:${sid}")
+        http.text(200, jsonl).with_header("Content-Type", "application/x-ndjson")
+      }
+      None => json_err(404, "session not found: ${sid}")
+    }
+  })
+
+  r.handle("GET /sessions/{id}/events", fn(req) {
+    let sid = req.param("id")
+    let after0 = Int.parse(req.query("after") ?? "0") ?? 0
+    if st.events_after(sid, after0).is_none() {
+      return json_err(404, "session not found: ${sid}")
+    }
+    http.stream(200, fn(w) -> () ! IoErr {
+      w.set_header("Content-Type", "text/event-stream")
+      w.set_header("Cache-Control", "no-cache")
+      var cursor = after0
+      var idle_ticks = 0
+      while true {
+        match st.events_after(sid, cursor) {
+          Some((evs, status)) => {
+            var saw_done = false
+            for ev in evs {
+              cursor = ev.seq
+              sse.send(w, sse.encode(json.encode_str(ev), event: ev.kind, id: Some("${ev.seq}")))?
+              if ev.kind == "done" || ev.kind == "error" || ev.kind == "canceled" {
+                saw_done = true
+              }
+            }
+            if saw_done {
+              break
+            }
+            if status != "running" && evs.is_empty() {
+              idle_ticks = idle_ticks + 1
+              if idle_ticks > 20 {
+                break
+              }
+            } else {
+              idle_ticks = 0
+            }
+          }
+          None => break
+        }
+        os.clock.sleep(100ms)
+      }
+      Ok(())
+    })
+  })
+
+  r
+}
+
+/// Start the agent daemon listening on `addr` with background worker tasks.
+pub fn serve_daemon(os: Os, addr: Str, cfg: AgentConfig) -> () ! Str uses (clock, fs.read, fs.write, net.dial, net.listen, proc, stdio) {
+  let st = new_store(cfg.state_dir)
+  let jobs: Chan[WorkJob] = Chan.new(64)
+  let r = build_daemon_router(os, st, cfg, jobs)
+  let l = os.net.listen(addr) ?? e => return Err("listen ${addr}: ${e}")
+  os.stdio.println("xo-agent daemon listening on http://${l.addr()} (llm=${cfg.llm_url}, model=${cfg.model}, effort=${if cfg.effort == "" { "default" } else { cfg.effort }})")
+  scope s {
+    s.spawn_background(fn() {
+      while true {
+        match jobs.recv() {
+          Some(job) => {
+            let _ = run_session_turn(os, st, job.sid, job.prompt, cfg.xo_bin, cfg)
+          }
+          None => break
+        }
+      }
+    })
+    http.server(l, r).serve() ?? e => return Err("serve: ${e}")
+  }
+  Ok(())
+}

@@ -1,0 +1,424 @@
+// Native Xo Agent Harness Daemon + CLI + SWE-bench Runner.
+//
+// Subcommands:
+//   daemon    Run the persistent background HTTP+SSE agent daemon (UI-ready)
+//   run       Run a single session directly in-process against an LLM server
+//   ask       Send a prompt to a running daemon and print live SSE events
+//   sessions  List sessions on a running daemon
+//   bench-swe Run Xo SWE-bench JSONL commits directly through this native Xo harness
+use std/http
+use std/json
+use std/path
+
+fn usage(os: Os) uses stdio {
+  os.stdio.println("xo-agent: native Xo agent daemon & harness")
+  os.stdio.println("Usage:")
+  os.stdio.println("  xo-agent daemon [--addr 127.0.0.1:7780] [--llm URL] [--model qwen3] [--effort STR] [--xo BIN] [--state DIR]")
+  os.stdio.println("  xo-agent run [--workspace DIR] [--llm URL] [--model qwen3] [--effort STR] [--max-turns 24] [--xo BIN] <prompt>")
+  os.stdio.println("  xo-agent ask [--daemon http://127.0.0.1:7780] [--workspace DIR] [--session ID] <prompt>")
+  os.stdio.println("  xo-agent sessions [--daemon http://127.0.0.1:7780]")
+  os.stdio.println("  xo-agent bench-swe --data FILE --out FILE [--llm URL] [--model qwen3] [--effort STR] [--max-turns 20] [--xo BIN] [--limit N]")
+}
+
+fn flag_val(args: List[Str], i: Int) -> Str {
+  if i + 1 < args.len() { args[i + 1] } else { "" }
+}
+
+fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write, net.dial, proc, stdio) {
+  var cfg = AgentConfig{}
+  var workspace = "."
+  var prompt_parts: List[Str] = []
+  var i = 0
+  while i < args.len() {
+    let a = args[i]
+    if a == "--workspace" {
+      workspace = flag_val(args, i)
+      i = i + 2
+    } else if a == "--llm" {
+      cfg.llm_url = flag_val(args, i)
+      i = i + 2
+    } else if a == "--model" {
+      cfg.model = flag_val(args, i)
+      i = i + 2
+    } else if a == "--effort" {
+      cfg.effort = flag_val(args, i)
+      i = i + 2
+    } else if a == "--xo" {
+      cfg.xo_bin = flag_val(args, i)
+      i = i + 2
+    } else if a == "--state" {
+      cfg.state_dir = flag_val(args, i)
+      i = i + 2
+    } else if a == "--max-turns" {
+      cfg.max_turns = Int.parse(flag_val(args, i)) ?? 24
+      i = i + 2
+    } else if a == "--max-tokens" {
+      cfg.max_tokens = Int.parse(flag_val(args, i)) ?? 2048
+      i = i + 2
+    } else {
+      prompt_parts.push(a)
+      i = i + 1
+    }
+  }
+  let prompt = prompt_parts.join(" ").trim()
+  if prompt == "" {
+    os.stdio.eprintln("error: run requires a prompt")
+    return 2
+  }
+  let st = new_store(cfg.state_dir)
+  let sum = st.create_session(os.clock, workspace, cfg, "")
+  let out = run_session_turn(os, st, sum.id, prompt, cfg.xo_bin, cfg)
+  let evs = st.events_after(sum.id, 0)
+  match evs {
+    Some((list, _)) => {
+      for ev in list {
+        if ev.kind == "tool_start" || ev.kind == "loop_warning" || ev.kind == "compacted" || ev.kind == "error" {
+          os.stdio.eprintln("[t${ev.turn} ${ev.kind}] ${ev.message}")
+        }
+      }
+    }
+    None => {}
+  }
+  if out.error != "" {
+    os.stdio.eprintln("error: ${out.error}")
+    return 1
+  }
+  os.stdio.println(out.final_text)
+  os.stdio.eprintln("--- session=${sum.id} turns=${out.turns} tools=${out.tool_calls} in=${out.input_tokens}t out=${out.output_tokens}t ---")
+  0
+}
+
+fn cmd_ask(os: Os, args: List[Str]) -> Int uses (net.dial, stdio) {
+  var daemon = "http://127.0.0.1:7780"
+  var workspace = "."
+  var sid = ""
+  var prompt_parts: List[Str] = []
+  var i = 0
+  while i < args.len() {
+    let a = args[i]
+    if a == "--daemon" {
+      daemon = flag_val(args, i)
+      i = i + 2
+    } else if a == "--workspace" {
+      workspace = flag_val(args, i)
+      i = i + 2
+    } else if a == "--session" {
+      sid = flag_val(args, i)
+      i = i + 2
+    } else {
+      prompt_parts.push(a)
+      i = i + 1
+    }
+  }
+  let prompt = prompt_parts.join(" ").trim()
+  if prompt == "" {
+    os.stdio.eprintln("error: ask requires a prompt")
+    return 2
+  }
+  let cli = http.client(os.net, 180s)
+  if sid == "" {
+    let req = http.new_request("POST", "${daemon}/sessions", {"Content-Type": "application/json"}, jobj([("workspace", jstr(workspace))]).encode().bytes())
+    let resp = cli.send(req) ?? e => {
+      os.stdio.eprintln("failed to create session: ${e}")
+      return 1
+    }
+    let v = json.parse_value(resp.body.to_str_lossy()) ?? _ => jobj([])
+    sid = get_str(v, "id")
+    if sid == "" {
+      os.stdio.eprintln("bad session response: ${resp.body.to_str_lossy()}")
+      return 1
+    }
+    os.stdio.eprintln("session: ${sid}")
+  }
+  let mreq = http.new_request("POST", "${daemon}/sessions/${sid}/messages", {"Content-Type": "application/json"}, jobj([("prompt", jstr(prompt))]).encode().bytes())
+  let mresp = cli.send(mreq) ?? e => {
+    os.stdio.eprintln("failed to post message: ${e}")
+    return 1
+  }
+  if mresp.status >= 300 {
+    os.stdio.eprintln("daemon error ${mresp.status}: ${mresp.body.to_str_lossy()}")
+    return 1
+  }
+  let ereq = http.new_request("GET", "${daemon}/sessions/${sid}/events", {}, "".bytes())
+  let eresp = cli.send(ereq) ?? e => {
+    os.stdio.eprintln("event stream error: ${e}")
+    return 1
+  }
+  os.stdio.println(eresp.body.to_str_lossy())
+  0
+}
+
+fn cmd_sessions(os: Os, args: List[Str]) -> Int uses (net.dial, stdio) {
+  var daemon = "http://127.0.0.1:7780"
+  var i = 0
+  while i < args.len() {
+    if args[i] == "--daemon" {
+      daemon = flag_val(args, i)
+      i = i + 2
+    } else {
+      i = i + 1
+    }
+  }
+  let cli = http.client(os.net, 15s)
+  let resp = cli.get("${daemon}/sessions") ?? e => {
+    os.stdio.eprintln("error: ${e}")
+    return 1
+  }
+  os.stdio.println(resp.body.to_str_lossy())
+  0
+}
+
+fn build_swe_prompt(tk: json.Value) -> Str {
+  let mod = get_str(tk, "module")
+  let title = get_str(tk, "title")
+  let fail_out = get_str(tk, "failing_output")
+  var files: List[Str] = []
+  match tk.get("pre_files") {
+    Some(json.Value.Object(fs)) => {
+      for (k, _) in fs { files.push(k) }
+    }
+    _ => {}
+  }
+  let sfiles = files.sort()
+  "Fix this real bug in Xo module `${mod}`.\n\nIssue summary:\n${title}\n\nWorkspace files: ${sfiles.join(", ")}\n\nInitial `xo test .` failure:\n```\n${truncate_str(fail_out, 2400)}\n```\n\nUse Grep/Read to find the root cause, use Scratchpad if you need to track hypotheses across multiple files, apply minimal surgical Edit(s), and run `xo test .` to confirm all tests pass."
+}
+
+fn cmd_bench_swe(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write, net.dial, proc, stdio) {
+  var cfg = AgentConfig{max_turns: 20, max_tokens: 2048}
+  var data_path = ""
+  var out_path = ""
+  var traj_path = ""
+  var limit = 0
+  var i = 0
+  while i < args.len() {
+    let a = args[i]
+    if a == "--data" {
+      data_path = flag_val(args, i)
+      i = i + 2
+    } else if a == "--out" {
+      out_path = flag_val(args, i)
+      i = i + 2
+    } else if a == "--traj" {
+      traj_path = flag_val(args, i)
+      i = i + 2
+    } else if a == "--llm" {
+      cfg.llm_url = flag_val(args, i)
+      i = i + 2
+    } else if a == "--model" {
+      cfg.model = flag_val(args, i)
+      i = i + 2
+    } else if a == "--effort" {
+      cfg.effort = flag_val(args, i)
+      i = i + 2
+    } else if a == "--xo" {
+      cfg.xo_bin = flag_val(args, i)
+      i = i + 2
+    } else if a == "--max-turns" {
+      cfg.max_turns = Int.parse(flag_val(args, i)) ?? 20
+      i = i + 2
+    } else if a == "--limit" {
+      limit = Int.parse(flag_val(args, i)) ?? 0
+      i = i + 2
+    } else {
+      i = i + 1
+    }
+  }
+  if data_path == "" {
+    os.stdio.eprintln("error: bench-swe requires --data FILE")
+    return 2
+  }
+  let raw = os.fs.read_text(data_path) ?? e => {
+    os.stdio.eprintln("error reading ${data_path}: ${e}")
+    return 1
+  }
+  var tasks: List[json.Value] = []
+  for ln in raw.split("\n") {
+    let t = ln.trim()
+    if t == "" { continue }
+    match json.parse_value(t) {
+      Ok(v) => tasks.push(v)
+      Err(_) => {}
+    }
+  }
+  if limit > 0 && tasks.len() > limit {
+    tasks = tasks[0..limit]
+  }
+  os.stdio.println("[xo-agent bench-swe] ${tasks.len()} tasks | model=${cfg.model} effort=${cfg.effort} max_turns=${cfg.max_turns}")
+  var comp_n = 0
+  var pass_n = 0
+  var total_tools = 0
+  var res_vals: List[json.Value] = []
+  var all_trajs = StrBuilder.new()
+  let st = new_store("")
+  let run_id = os.clock.now().unix_millis()
+
+  for (idx, tk) in tasks.indexed() {
+    let tid = get_str(tk, "id")
+    let mod = get_str(tk, "module")
+    let td = "/tmp/xo_agent_swe_${run_id}_${idx}"
+    let _ = os.fs.create_dir_all(td).ignore_err("temp workspace creation")
+    let _ = os.fs.write(path.join(td, "xo.mod"), get_str(tk, "xo_mod").bytes()).ignore_err("write xo.mod")
+    match tk.get("pre_files") {
+      Some(json.Value.Object(fs)) => {
+        for (rel, fv) in fs {
+          match fv {
+            json.Value.Str(content) => {
+              let fp = path.join(td, rel)
+              let _ = os.fs.create_dir_all(path.dir(fp)).ignore_err("create parent dir")
+              let _ = os.fs.write(fp, content.bytes()).ignore_err("write pre_file")
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    let t0 = os.clock.now().unix_millis()
+    let scfg = AgentConfig{
+      llm_url: cfg.llm_url,
+      model: cfg.model,
+      effort: cfg.effort,
+      xo_bin: cfg.xo_bin,
+      max_turns: cfg.max_turns,
+      max_tokens: cfg.max_tokens,
+      temp: 0.0,
+      seed: 100 + idx,
+      state_dir: "",
+    }
+    let sum = st.create_session(os.clock, td, scfg, "")
+    let outcome = run_session_turn(os, st, sum.id, build_swe_prompt(tk), cfg.xo_bin, scfg)
+
+    // Restore pristine hidden tests before grading (prevents test weakening!)
+    match tk.get("hidden_tests") {
+      Some(json.Value.Object(hts)) => {
+        for (rel, fv) in hts {
+          match fv {
+            json.Value.Str(content) => {
+              let fp = path.join(td, rel)
+              let _ = os.fs.create_dir_all(path.dir(fp)).ignore_err("create test parent dir")
+              let _ = os.fs.write(fp, content.bytes()).ignore_err("restore hidden test")
+            }
+            _ => {}
+          }
+        }
+      }
+      _ => {}
+    }
+    let chk = os.proc.cmd(cfg.xo_bin, ["check", "."]).dir(td).merge_stderr().output()
+    let comp_ok = match chk {
+      Ok(o) => o.code == 0
+      Err(_) => false
+    }
+    var test_ok = false
+    if comp_ok {
+      let tst = os.proc.cmd(cfg.xo_bin, ["test", "."]).dir(td).merge_stderr().output()
+      test_ok = match tst {
+        Ok(o) => o.code == 0
+        Err(_) => false
+      }
+    }
+    if comp_ok { comp_n = comp_n + 1 }
+    if test_ok {
+      pass_n = pass_n + 1
+      if traj_path != "" {
+        match st.sessions.with(fn(m) { m.get(sum.id) }) {
+          Some(sess) => all_trajs.write(export_trajectory_jsonl(sess, "xo_agent_swe:${tid}"))
+          None => {}
+        }
+      }
+    }
+    total_tools = total_tools + outcome.tool_calls
+    let dt_s = Float(os.clock.now().unix_millis() - t0) / 1000.0
+    let st_label = if test_ok { "PASS" } else if comp_ok { "TEST_FAIL" } else { "FAIL" }
+    os.stdio.println("[${idx + 1}/${tasks.len()}] ${tid} (${mod}) ${st_label} turns=${outcome.turns} tools=${outcome.tool_calls} (${dt_s}s)")
+    res_vals.push(jobj([
+      ("id", jstr(tid)),
+      ("module", jstr(mod)),
+      ("compile_pass", jbool(comp_ok)),
+      ("test_pass", jbool(test_ok)),
+      ("turns", jint(outcome.turns)),
+      ("tool_calls", jint(outcome.tool_calls)),
+      ("elapsed_s", json.Value.Num(dt_s)),
+      ("error", jstr(outcome.error)),
+    ]))
+    let _ = os.proc.cmd("/bin/rm", ["-rf", td]).output().ignore_err("cleanup temp workspace")
+  }
+  os.stdio.println("\n=== Native Xo Agent Harness SWE-bench (${tasks.len()} commits) ===")
+  os.stdio.println("Compile: ${comp_n}/${tasks.len()} | Pass: ${pass_n}/${tasks.len()} | Tool calls: ${total_tools}")
+  if out_path != "" {
+    let report = jobj([
+      ("compile", jint(comp_n)),
+      ("pass", jint(pass_n)),
+      ("total", jint(tasks.len())),
+      ("results", jlist(res_vals)),
+    ]).encode() + "\n"
+    let _ = os.fs.write(out_path, report.bytes()).ignore_err("write bench report")
+  }
+  if traj_path != "" {
+    let _ = os.fs.write(traj_path, all_trajs.freeze().bytes()).ignore_err("write bench trajectories")
+  }
+  0
+}
+
+pub fn main(os: Os) -> Int uses (clock, env, fs.read, fs.write, net.dial, net.listen, proc, stdio) {
+  let args = os.env.args()
+  if args.len() < 1 {
+    usage(os)
+    return 0
+  }
+  let sub = args[0]
+  let rest = args[1..args.len()]
+  if sub == "daemon" {
+    var addr = "127.0.0.1:7780"
+    var cfg = AgentConfig{}
+    var i = 0
+    while i < rest.len() {
+      let a = rest[i]
+      if a == "--addr" {
+        addr = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--llm" {
+        cfg.llm_url = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--model" {
+        cfg.model = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--effort" {
+        cfg.effort = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--xo" {
+        cfg.xo_bin = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--state" {
+        cfg.state_dir = flag_val(rest, i)
+        i = i + 2
+      } else if a == "--max-turns" {
+        cfg.max_turns = Int.parse(flag_val(rest, i)) ?? 24
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+    }
+    match serve_daemon(os, addr, cfg) {
+      Ok(_) => return 0
+      Err(e) => {
+        os.stdio.eprintln("daemon error: ${e}")
+        return 1
+      }
+    }
+  }
+  if sub == "run" {
+    return cmd_run(os, rest)
+  }
+  if sub == "ask" {
+    return cmd_ask(os, rest)
+  }
+  if sub == "sessions" {
+    return cmd_sessions(os, rest)
+  }
+  if sub == "bench-swe" {
+    return cmd_bench_swe(os, rest)
+  }
+  usage(os)
+  2
+}

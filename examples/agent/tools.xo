@@ -1,0 +1,394 @@
+// Workspace-confined 7-tool suite for the native Xo agent harness:
+// Read, Grep, Glob, Edit (+ auto xo check), Write (+ auto xo check), Bash, Scratchpad.
+use std/json
+use std/path
+use std/regexp
+
+pub const SYSTEM_PROMPT: Str = "You are an expert Xo 0.56 software engineering agent running inside a real workspace.\n\nWorkflow:\n1. Use Glob and Grep to locate relevant files and functions; use Read with start_line/end_line for large files.\n2. Use `xo doc <sym>` via Bash whenever unsure of exact prelude or stdlib APIs.\n3. For multi-step debugging, update Scratchpad with your plan, current hypothesis, what you ruled out, and next step so you never repeat searches or lose track.\n4. Prefer minimal surgical Edit calls (Edit and Write automatically run `xo check .` on .xo files).\n5. Always verify with `xo test .` (and `git diff` if in a git repo) before giving a concise final answer."
+
+/// Anthropic-format tool schemas sent to `/v1/messages`.
+pub fn anthropic_tools() -> json.Value {
+  jlist([
+    jobj([
+      ("name", jstr("Read")),
+      ("description", jstr("Read a file (or line range start_line..end_line, 1-indexed) with line numbers. Capped at 200 lines per call.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("file_path", jobj([("type", jstr("string"))])),
+          ("start_line", jobj([("type", jstr("integer"))])),
+          ("end_line", jobj([("type", jstr("integer"))])),
+        ])),
+        ("required", jlist([jstr("file_path")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Grep")),
+      ("description", jstr("Search for a regex or literal pattern across workspace files (or one file_path). Returns file:line: text matches.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("pattern", jobj([("type", jstr("string"))])),
+          ("file_path", jobj([("type", jstr("string"))])),
+          ("max_results", jobj([("type", jstr("integer"))])),
+        ])),
+        ("required", jlist([jstr("pattern")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Glob")),
+      ("description", jstr("List files in the workspace matching an optional glob pattern (e.g. '*.xo' or '*_test.xo').")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("pattern", jobj([("type", jstr("string"))])),
+        ])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Edit")),
+      ("description", jstr("Replace an exact contiguous old_string with new_string in an existing file. Automatically runs `xo check .` for .xo files.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("file_path", jobj([("type", jstr("string"))])),
+          ("old_string", jobj([("type", jstr("string"))])),
+          ("new_string", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("file_path"), jstr("old_string"), jstr("new_string")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Write")),
+      ("description", jstr("Create or overwrite a file in the workspace. Automatically runs `xo check .` for .xo files.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("file_path", jobj([("type", jstr("string"))])),
+          ("content", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("file_path"), jstr("content")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Bash")),
+      ("description", jstr("Run a shell command in the workspace (e.g. `xo test .`, `xo check .`, `xo doc std/csv`, `git diff`).")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("command", jobj([("type", jstr("string"))])),
+        ])),
+        ("required", jlist([jstr("command")])),
+      ])),
+    ]),
+    jobj([
+      ("name", jstr("Scratchpad")),
+      ("description", jstr("Update your pinned working memory (plan, hypothesis, checked/ruled-out items, next_step) persisted across turns.")),
+      ("input_schema", jobj([
+        ("type", jstr("object")),
+        ("properties", jobj([
+          ("plan", jobj([("type", jstr("string"))])),
+          ("hypothesis", jobj([("type", jstr("string"))])),
+          ("checked", jobj([("type", jstr("string"))])),
+          ("next_step", jobj([("type", jstr("string"))])),
+        ])),
+      ])),
+    ]),
+  ])
+}
+
+/// OpenAI-format tool schemas for trajectory JSONL export (SFT / GRPO ready).
+pub fn openai_tools() -> json.Value {
+  match anthropic_tools() {
+    json.Value.List(items) => {
+      var out: List[json.Value] = []
+      for it in items {
+        out.push(jobj([
+          ("type", jstr("function")),
+          ("function", jobj([
+            ("name", jstr(get_str(it, "name"))),
+            ("description", jstr(get_str(it, "description"))),
+            ("parameters", it.get("input_schema") ?? jobj([])),
+          ])),
+        ]))
+      }
+      jlist(out)
+    }
+    _ => jlist([])
+  }
+}
+
+/// Resolve `raw` strictly inside `workspace` (handling macOS `/var` symlinks).
+pub fn resolve_workspace_path(fs: Fs, workspace: Str, raw: Str) -> Str ! Str uses fs.read {
+  let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
+  let trimmed = raw.trim()
+  if trimmed == "" || trimmed == "." {
+    return Ok(root)
+  }
+  let joined = if path.is_abs(trimmed) {
+    path.clean(trimmed)
+  } else {
+    path.clean(path.join(root, trimmed))
+  }
+  // If path exists, canonicalize symlinks to prevent escape.
+  let cand = path.clean(path.eval_symlinks(fs, joined) ?? _ => joined)
+  let root_slash = if root.ends_with("/") { root } else { root + "/" }
+  if cand == root || cand.starts_with(root_slash) {
+    return Ok(cand)
+  }
+  // Fall back to basename inside root if an absolute path outside root was passed.
+  let fallback = path.clean(path.join(root, path.base(trimmed)))
+  if fallback.starts_with(root_slash) {
+    return Ok(fallback)
+  }
+  Err("path escapes workspace: ${raw}")
+}
+
+fn rel_display(root: Str, full: Str) -> Str {
+  let root_slash = if root.ends_with("/") { root } else { root + "/" }
+  if full.starts_with(root_slash) {
+    full[root_slash.len()..full.len()]
+  } else {
+    full
+  }
+}
+
+fn skip_dir(name: Str) -> Bool {
+  name == ".git" || name == ".xo-agent" || name == "node_modules" || name == "target" || name == ".venv"
+}
+
+fn walk_files(fs: Fs, root: Str, dir: Str, max_files: Int, var out: List[Str]) uses fs.read {
+  if out.len() >= max_files {
+    return
+  }
+  let entries = fs.read_dir(dir) ?? _ => return
+  var dirs: List[Str] = []
+  var files: List[Str] = []
+  for e in entries {
+    if e.is_dir {
+      if !skip_dir(e.name) {
+        dirs.push(path.join(dir, e.name))
+      }
+    } else {
+      files.push(path.join(dir, e.name))
+    }
+  }
+  let s_files = files.sort()
+  for f in s_files {
+    if out.len() >= max_files {
+      return
+    }
+    out.push(f)
+  }
+  let s_dirs = dirs.sort()
+  for d in s_dirs {
+    walk_files(fs, root, d, max_files, out)
+  }
+}
+
+pub fn quick_xo_check(os: Os, workspace: Str, xo_bin: Str) -> Str uses proc {
+  let res = os.proc.cmd(xo_bin, ["check", "."]).dir(workspace).merge_stderr().output()
+  match res {
+    Ok(out) => {
+      if out.code == 0 {
+        return "xo check: OK (0 errors)"
+      }
+      let txt = (out.stdout.to_str_lossy()).trim()
+      let lines = txt.split("\n")
+      let lim = if lines.len() > 16 { 16 } else { lines.len() }
+      "xo check FAILED:\n" + lines[0..lim].join("\n")
+    }
+    Err(e) => "xo check error: ${e}"
+  }
+}
+
+pub fn exec_read(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {
+  let raw_p = get_str(inp, "file_path")
+  if raw_p == "" {
+    return "error: Read requires file_path"
+  }
+  let fp = resolve_workspace_path(fs, workspace, raw_p) ?? e => return "error: ${e}"
+  let text = fs.read_text(fp) ?? e => return "error reading ${raw_p}: ${e}"
+  let lines = text.split("\n")
+  let total = lines.len()
+  let s0 = get_int(inp, "start_line", 1)
+  let start = if s0 < 1 { 1 } else { s0 }
+  let default_end = start + 199
+  let e0 = get_int(inp, "end_line", default_end)
+  let capped = if e0 - start > 199 { start + 199 } else { e0 }
+  let end = if capped > total { total } else if capped < start { start } else { capped }
+  var sb = StrBuilder.new()
+  let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
+  sb.write("File: ${rel_display(root, fp)} (lines ${start}-${end} of ${total})\n")
+  for idx in (start - 1)..end {
+    if idx < total {
+      sb.write("${idx + 1}: ${lines[idx]}\n")
+    }
+  }
+  if end < total {
+    sb.write("... (${total - end} more lines; call Read with start_line=${end + 1})")
+  }
+  truncate_str(sb.freeze(), 12000)
+}
+
+pub fn exec_glob(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {
+  let pat = get_str(inp, "pattern").trim()
+  let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
+  var all: List[Str] = []
+  walk_files(fs, root, root, 400, all)
+  var hits: List[Str] = []
+  for f in all {
+    let rel = rel_display(root, f)
+    if pat == "" || pat == "*" || pat == "**/*" {
+      hits.push(rel)
+    } else {
+      let base = path.base(rel)
+      let ok = (path.is_match(pat, rel) ?? _ => false) || (path.is_match(pat, base) ?? _ => false) || rel.contains(pat)
+      if ok {
+        hits.push(rel)
+      }
+    }
+  }
+  if hits.is_empty() {
+    return "No files matched '${pat}'"
+  }
+  let lim = if hits.len() > 120 { 120 } else { hits.len() }
+  var out = hits[0..lim].join("\n")
+  if hits.len() > lim {
+    out = out + "\n... (${hits.len() - lim} more files)"
+  }
+  out
+}
+
+pub fn exec_grep(fs: Fs, workspace: Str, inp: json.Value) -> Str uses fs.read {
+  let pat = get_str(inp, "pattern")
+  if pat == "" {
+    return "error: Grep requires pattern"
+  }
+  let max_r = get_int(inp, "max_results", 40)
+  let cap = if max_r < 1 { 1 } else if max_r > 80 { 80 } else { max_r }
+  let root = path.clean(path.eval_symlinks(fs, workspace) ?? _ => workspace)
+  let raw_p = get_str(inp, "file_path").trim()
+  var files: List[Str] = []
+  if raw_p != "" {
+    let fp = resolve_workspace_path(fs, workspace, raw_p) ?? e => return "error: ${e}"
+    files.push(fp)
+  } else {
+    walk_files(fs, root, root, 400, files)
+  }
+  let maybe_re = regexp.compile(pat)
+  var hits: List[Str] = []
+  for f in files {
+    if hits.len() >= cap {
+      break
+    }
+    let txt = fs.read_text(f) ?? _ => continue
+    let rel = rel_display(root, f)
+    let lines = txt.split("\n")
+    for (i, ln) in lines.indexed() {
+      let matched = match maybe_re {
+        Ok(re) => re.is_match(ln)
+        Err(_) => ln.contains(pat)
+      }
+      if matched {
+        hits.push("${rel}:${i + 1}: ${truncate_str(ln, 220)}")
+        if hits.len() >= cap {
+          break
+        }
+      }
+    }
+  }
+  if hits.is_empty() {
+    return "No matches for '${pat}'"
+  }
+  truncate_str(hits.join("\n"), 8000)
+}
+
+pub fn exec_edit(os: Os, workspace: Str, xo_bin: Str, inp: json.Value) -> Str uses (fs.read, fs.write, proc) {
+  let raw_p = get_str(inp, "file_path")
+  let old_s = get_str(inp, "old_string")
+  let new_s = get_str(inp, "new_string")
+  if raw_p == "" || old_s == "" {
+    return "error: Edit requires non-empty file_path and old_string"
+  }
+  let fp = resolve_workspace_path(os.fs, workspace, raw_p) ?? e => return "error: ${e}"
+  let txt = os.fs.read_text(fp) ?? e => return "error reading ${raw_p}: ${e}"
+  let at = match txt.find(old_s) {
+    Some(i) => i
+    None => return "error: old_string not found verbatim in ${raw_p}. Use Read to inspect the exact lines first."
+  }
+  let updated = txt[0..at] + new_s + txt[at + old_s.len()..txt.len()]
+  os.fs.write(fp, updated.bytes()) ?? e => return "error writing ${raw_p}: ${e}"
+  let root = path.clean(path.eval_symlinks(os.fs, workspace) ?? _ => workspace)
+  let rel = rel_display(root, fp)
+  if rel.ends_with(".xo") {
+    let chk = quick_xo_check(os, root, xo_bin)
+    return "Edited ${rel}\n${chk}"
+  }
+  "Edited ${rel}"
+}
+
+pub fn exec_write(os: Os, workspace: Str, xo_bin: Str, inp: json.Value) -> Str uses (fs.read, fs.write, proc) {
+  let raw_p = get_str(inp, "file_path")
+  let content = get_str(inp, "content")
+  if raw_p == "" {
+    return "error: Write requires file_path"
+  }
+  let fp = resolve_workspace_path(os.fs, workspace, raw_p) ?? e => return "error: ${e}"
+  let parent = path.dir(fp)
+  if parent != "" && parent != "." {
+    let _ = os.fs.create_dir_all(parent).ignore_err("parent directory may already exist")
+  }
+  os.fs.write(fp, content.bytes()) ?? e => return "error writing ${raw_p}: ${e}"
+  let root = path.clean(path.eval_symlinks(os.fs, workspace) ?? _ => workspace)
+  let rel = rel_display(root, fp)
+  if rel.ends_with(".xo") {
+    let chk = quick_xo_check(os, root, xo_bin)
+    return "Wrote ${rel}\n${chk}"
+  }
+  "Wrote ${rel}"
+}
+
+pub fn exec_bash(os: Os, workspace: Str, xo_bin: Str, inp: json.Value) -> Str uses (fs.read, proc) {
+  let raw_cmd = get_str(inp, "command").trim()
+  if raw_cmd == "" {
+    return "error: Bash requires command"
+  }
+  let root = path.clean(path.eval_symlinks(os.fs, workspace) ?? _ => workspace)
+  // Rewrite leading `xo ` to configured xo_bin so the exact toolchain binary runs.
+  let cmd_str = if raw_cmd.starts_with("xo ") && xo_bin != "xo" {
+    xo_bin + raw_cmd[2..raw_cmd.len()]
+  } else {
+    raw_cmd
+  }
+  let res = os.proc.cmd("/bin/sh", ["-c", cmd_str]).dir(root).merge_stderr().output()
+  match res {
+    Ok(out) => {
+      let body = (out.stdout.to_str_lossy()).trim()
+      let trimmed = truncate_str(body, 6000)
+      if out.code == 0 {
+        if trimmed == "" { "OK (exit 0)" } else { trimmed }
+      } else {
+        "exit ${out.code}\n${trimmed}"
+      }
+    }
+    Err(e) => "error running command: ${e}"
+  }
+}
+
+/// Dispatch one tool call, updating Scratchpad in-place if called.
+pub fn run_tool(os: Os, workspace: Str, xo_bin: Str, name: Str, inp: json.Value, var sp: Scratchpad) -> Str uses (fs.read, fs.write, proc) {
+  match name {
+    "Read" => exec_read(os.fs, workspace, inp)
+    "Grep" => exec_grep(os.fs, workspace, inp)
+    "Glob" => exec_glob(os.fs, workspace, inp)
+    "Edit" => exec_edit(os, workspace, xo_bin, inp)
+    "Write" => exec_write(os, workspace, xo_bin, inp)
+    "Bash" => exec_bash(os, workspace, xo_bin, inp)
+    "Scratchpad" => {
+      sp = apply_scratchpad_update(sp, inp)
+      "Scratchpad updated:\n${format_scratchpad(sp)}"
+    }
+    _ => "error: unknown tool '${name}'. Valid tools: Read, Grep, Glob, Edit, Write, Bash, Scratchpad"
+  }
+}
