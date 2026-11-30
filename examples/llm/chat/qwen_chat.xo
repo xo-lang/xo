@@ -74,10 +74,33 @@ pub fn qwen_prompt(all: List[json.Value], tools: List[json.Value], think: Bool) 
     i = i + 1
   }
   sb.write("<|im_start|>assistant\n")
-  if !think {
+  if think {
+    sb.write("<think>\n")
+  } else {
     sb.write("<think>\n\n</think>\n\n")
   }
   sb.freeze()
+}
+
+// What the model wrote, keeping any reasoning before </think> separately
+// for callers that want thinking blocks alongside text and tool calls.
+fn qwen_view(raw: Str) -> InkReply {
+  var thinking = ""
+  var rest = raw
+  match rest.find("</think>") {
+    Some(at) => {
+      var th = rest[0..at]
+      match th.find("<think>") {
+        Some(ts) => th = th[ts + "<think>".len()..th.len()]
+        None => {}
+      }
+      thinking = th.trim()
+      rest = rest[at + "</think>".len()..rest.len()]
+    }
+    None => {}
+  }
+  let r = qwen_reply(rest)
+  InkReply{text: r.text, thinking: thinking, calls: r.calls}
 }
 
 // What the model wrote: its text (the think block left out) and its

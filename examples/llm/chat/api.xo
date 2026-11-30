@@ -272,7 +272,14 @@ fn format_prompt_effort(format: Str, msgs: List[json.Value], tools: List[json.Va
     return qwen_coder_prompt(msgs, tools)
   }
   if format is "qwen3" | "qwen3-think" {
-    return qwen_prompt(msgs, tools, format == "qwen3-think")
+    let think = if effort == "none" {
+      false
+    } else if effort is "think" | "high" {
+      true
+    } else {
+      format == "qwen3-think"
+    }
+    return qwen_prompt(msgs, tools, think)
   }
   if format == "ink" {
     return ink_prompt(msgs, tools, effort)
@@ -290,12 +297,13 @@ fn format_view(format: Str, raw: Str, whole: Bool) -> InkReply {
   if format == "ink" {
     return ink_view(raw, whole)
   }
+  if format is "qwen3" | "qwen3-think" {
+    return qwen_view(raw)
+  }
   let r = if format == "gemma" {
     parse_reply(raw)
   } else if format == "qwen3-coder" {
     qwen_coder_reply(raw)
-  } else if format is "qwen3" | "qwen3-think" {
-    qwen_reply(raw)
   } else {
     Reply{text: raw, calls: []}
   }

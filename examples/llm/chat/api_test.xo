@@ -399,3 +399,18 @@ test "a request's xo_effort sets Inkling's thinking effort line; without it the 
   expect(ask_prompt(b, ask_of(body.replace("XO", "\"xo_effort\":\"max\","))).contains("Thinking effort level: 0.99<|end_message|>")) == true
   expect(ask_prompt(b, ask_of(body.replace("XO", "\"xo_effort\":\"none\","))).contains("Thinking effort level: 0<|end_message|>")) == true
 }
+
+test "qwen3-think opens a think block and qwen_view splits thinking, text, and tool_calls" {
+  let bq = fake_backend("qwen3", [])
+  let bt = fake_backend("qwen3-think", [])
+  let body = "{\"model\":\"m\",\"max_tokens\":10,XO\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  expect(ask_prompt(bq, ask_of(body.replace("XO", ""))).ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n")) == true
+  expect(ask_prompt(bq, ask_of(body.replace("XO", "\"xo_effort\":\"high\","))).ends_with("<|im_start|>assistant\n<think>\n")) == true
+  expect(ask_prompt(bt, ask_of(body.replace("XO", ""))).ends_with("<|im_start|>assistant\n<think>\n")) == true
+  expect(ask_prompt(bt, ask_of(body.replace("XO", "\"xo_effort\":\"none\","))).ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n")) == true
+  let v = qwen_view("check file first\n</think>\n\nReading.<tool_call>\n{\"name\":\"Read\",\"arguments\":{\"file_path\":\"a.xo\"}}\n</tool_call>")
+  expect(v.thinking) == "check file first"
+  expect(v.text) == "Reading."
+  expect(v.calls.len()) == 1
+  expect(v.calls[0].name) == "Read"
+}

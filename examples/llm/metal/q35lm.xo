@@ -319,8 +319,12 @@ fn (n: Q35Lm) multi_ahead(toks: List[List[Int]], caches: List[Cache]) -> (List[L
   (out, cs)
 }
 
-// chat.Engine.sample_last: not on this path (-1: the greedy pick stands).
-fn (n: Q35Lm) sample_last(opts: SampleOpts) -> Int { -1 }
+// chat.Engine.sample_last: draw a token at temperature/top_p from the last
+// read/step logits buffer (r.m.logits). -1 when temp <= 0 (greedy stands).
+fn (n: Q35Lm) sample_last(opts: SampleOpts) -> Int {
+  let (buf, vocab) = n.cell.with(fn(r) { (r.m.logits, r.m.vocab) })
+  sample_buf(buf, vocab, 0.0, opts.temp, opts.top_p, Float(opts.seed) / 2147483648.0)
+}
 
 // The conversation cut to its first k positions: the states' copy put
 // back when the cut is at or after its mark, the start otherwise, and

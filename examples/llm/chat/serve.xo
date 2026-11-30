@@ -569,7 +569,9 @@ fn chat_prompt(msgs: List[Msg], kind: Str) -> Str {
     sb.write("<|im_start|>${m.role}\n${m.content}<|im_end|>\n")
   }
   sb.write("<|im_start|>assistant\n")
-  if kind == "qwen3" {
+  if kind == "qwen3-think" {
+    sb.write("<think>\n")
+  } else if kind == "qwen3" {
     sb.write("<think>\n\n</think>\n\n")
   }
   sb.freeze()
@@ -1555,12 +1557,17 @@ pub fn serve(os: Os, m: Engine, tk: Tokenizer, from: Str, addr: Str, sessions: I
     if g.err != "" {
       return api_error(500, g.err)
     }
+    let out_text = if be.format() is "qwen3" | "qwen3-think" {
+      qwen_reply(g.text).text
+    } else {
+      g.text
+    }
     http.json(200, ChatResp{
       id: "chatcmpl-${created}",
       object: "chat.completion",
       created: created,
       model: mid,
-      choices: [Choice{index: 0, message: Msg{role: "assistant", content: g.text}, finish_reason: g.finish}],
+      choices: [Choice{index: 0, message: Msg{role: "assistant", content: out_text}, finish_reason: g.finish}],
       usage: Usage{prompt_tokens: g.prompt_tokens, completion_tokens: g.tokens, total_tokens: g.prompt_tokens + g.tokens, prompt_tokens_details: PromptDetails{cached_tokens: g.cached_tokens}},
     })
   })
