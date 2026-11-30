@@ -1,6 +1,5 @@
-// Persistent session store, live event bus, and SFT/GRPO trajectory JSONL exporter.
+// Persistent SQLite-backed session store, live event bus, and SFT/GRPO trajectory exporter.
 use std/json
-use std/path
 
 pub struct SessionSummary {
   pub id: Str
@@ -40,14 +39,34 @@ pub struct Session {
 
 pub struct Store {
   pub state_dir: Str
+  pub db: AgentDb?
   pub seq: Atomic[Int]
   pub sessions: Mutex[Map[Str, Session]]
 }
 
+/// Open a SQLite-backed store (reloading all prior sessions from `<state_dir>/agent.db`),
+/// or an in-memory SQLite store when `state_dir` is `""` or `":memory:"`.
+pub fn open_store(net: Net, fs: Fs, state_dir: Str) -> Store ! Str uses (fs, net.dial) {
+  let adb = open_agent_db(net, fs, state_dir)?
+  let loaded = adb.load_all_sessions()?
+  var init: Map[Str, Session] = {}
+  for s in loaded {
+    init.put(s.id, s)
+  }
+  Ok(Store{
+    state_dir: state_dir,
+    db: Some(adb),
+    seq: Atomic.new(loaded.len()),
+    sessions: Mutex.new(init),
+  })
+}
+
+/// Pure in-memory store (no DB) for lightweight unit tests.
 pub fn new_store(state_dir: Str) -> Store {
   var init: Map[Str, Session] = {}
   Store{
     state_dir: state_dir,
+    db: None,
     seq: Atomic.new(0),
     sessions: Mutex.new(init),
   }
@@ -74,7 +93,7 @@ pub fn (st: Store) create_session(
   workspace: Str,
   cfg: AgentConfig,
   system_extra: Str,
-) -> SessionSummary uses clock {
+) -> SessionSummary uses (clock, fs, net.dial) {
   let n = st.seq.add(1)
   let now = clock.now().unix_millis()
   let sid = "s-${now}-${n}"
@@ -104,6 +123,10 @@ pub fn (st: Store) create_session(
     m.put(sid, sess)
     0
   })
+  match st.db {
+    Some(adb) => { let _ = adb.upsert_session(sess).ignore_err("sqlite persist create_session") }
+    None => {}
+  }
   sum
 }
 
@@ -117,21 +140,26 @@ pub fn (st: Store) list_sessions() -> List[SessionSummary] {
   })
 }
 
-pub fn (st: Store) push_event(clock: Clock, sid: Str, kind: Str, turn: Int, message: Str) uses clock {
+pub fn (st: Store) push_event(clock: Clock, sid: Str, kind: Str, turn: Int, message: Str) uses (clock, fs, net.dial) {
   let now = clock.now().unix_millis()
-  st.sessions.with(fn(var m) {
+  let created_ev = st.sessions.with(fn(var m) {
     match m.get(sid) {
       Some(s0) => {
         var s = s0
         let seq = s.events.len() + 1
-        s.events.push(TurnEvent{seq: seq, kind: kind, turn: turn, message: message, ts_ms: now})
+        let ev = TurnEvent{seq: seq, kind: kind, turn: turn, message: message, ts_ms: now}
+        s.events.push(ev)
         s.updated_ms = now
         m.put(sid, s)
+        Some(ev)
       }
-      None => {}
+      None => None
     }
-    0
   })
+  match (st.db, created_ev) {
+    (Some(adb), Some(ev)) => { let _ = adb.insert_event(sid, ev).ignore_err("sqlite persist event") }
+    _ => {}
+  }
 }
 
 pub fn (st: Store) events_after(sid: Str, after_seq: Int) -> (List[TurnEvent], Str)? {
@@ -239,23 +267,17 @@ pub fn export_trajectory_jsonl(s: Session, tag: Str) -> Str {
   if lines.is_empty() { "" } else { lines.join("\n") + "\n" }
 }
 
-/// Persist session summary JSON and training trajectory JSONL to state_dir.
-pub fn persist_session(fs: Fs, state_dir: Str, s: Session) uses fs.write {
-  if state_dir == "" {
-    return
-  }
-  let sdir = path.join(state_dir, "sessions")
-  let tdir = path.join(state_dir, "trajectories")
-  let _ = fs.create_dir_all(sdir).ignore_err("state dir creation is best-effort")
-  let _ = fs.create_dir_all(tdir).ignore_err("trajectory dir creation is best-effort")
-  let meta = jobj([
-    ("summary", json.parse_value(json.encode_str(s.summary())) ?? _ => jobj([])),
-    ("scratchpad", json.parse_value(json.encode_str(s.scratchpad)) ?? _ => jobj([])),
-    ("events_count", jint(s.events.len())),
-  ]).encode() + "\n"
-  let _ = fs.write(path.join(sdir, "${s.id}.json"), meta.bytes()).ignore_err("session persist is best-effort")
-  let traj = export_trajectory_jsonl(s, "xo_agent:${s.id}")
-  if traj != "" {
-    let _ = fs.write(path.join(tdir, "${s.id}.jsonl"), traj.bytes()).ignore_err("trajectory persist is best-effort")
+/// Persist full session state, messages, and trajectory into SQLite.
+pub fn (st: Store) persist_session(s: Session, passed: Bool, reward: Float) uses (fs, net.dial) {
+  match st.db {
+    Some(adb) => {
+      let _ = adb.upsert_session(s).ignore_err("sqlite upsert session")
+      let _ = adb.save_messages(s.id, s.messages).ignore_err("sqlite save messages")
+      let traj = export_trajectory_jsonl(s, "xo_agent:${s.id}")
+      if traj != "" {
+        let _ = adb.save_trajectory(s.id, "xo_agent:${s.id}", passed, reward, traj, s.updated_ms).ignore_err("sqlite save trajectory")
+      }
+    }
+    None => {}
   }
 }

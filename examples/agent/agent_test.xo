@@ -134,3 +134,41 @@ test "build_messages_payload injects pinned scratchpad and effort cleanly" {
   expect(sys.contains("[PINNED SCRATCHPAD]")) == true
   expect(sys.contains("Hypothesis: missing escape")) == true
 }
+
+test "sqlite store persists sessions, scratchpad, messages, events, and trajectories across reload" uses (fs, env, net, clock) {
+  let tmp_dir = create_temp_dir(os.fs, os.env.get("TMPDIR") ?? "/tmp", "xo_agent_db")?
+  let st1 = open_store(os.net, os.fs, tmp_dir)?
+  let cfg = AgentConfig{model: "qwen3", effort: "high", state_dir: tmp_dir}
+  let sum = st1.create_session(os.clock, "/tmp/ws", cfg, "Keep edits small.")
+  st1.push_event(os.clock, sum.id, "turn_start", 1, "Turn 1/24")
+  let updated = st1.sessions.with(fn(var m) {
+    var s = m.get(sum.id).or_fault("session missing")
+    s.turns = 1
+    s.tool_calls = 1
+    s.scratchpad = Scratchpad{plan: "inspect", hypothesis: "nil deref", next_step: "edit"}
+    s.messages = [
+      ChatMsg{role: "user", content: jstr("Fix nil deref")},
+      ChatMsg{role: "assistant", content: jlist([jobj([("type", jstr("text")), ("text", jstr("Done."))])])},
+    ]
+    m.put(sum.id, s)
+    s
+  })
+  st1.persist_session(updated, true, 1.0)
+  let _ = st1.db.or_fault("db1").db.close().ignore_err("close db1")
+
+  // Reopen fresh Store against the same SQLite file to verify full restart recovery!
+  let st2 = open_store(os.net, os.fs, tmp_dir)?
+  let list = st2.list_sessions()
+  expect(list.len()) == 1
+  expect(list[0].id) == sum.id
+  expect(list[0].turns) == 1
+  let reloaded = st2.sessions.with(fn(m) { m.get(sum.id) }).or_fault("reloaded session")
+  expect(reloaded.scratchpad.hypothesis) == "nil deref"
+  expect(reloaded.messages.len()) == 2
+  expect(reloaded.events.len()) == 1
+  let adb2 = st2.db.or_fault("db handle")
+  let traj = adb2.query_trajectories_jsonl(0.5)?
+  expect(traj.contains("Fix nil deref")) == true
+  let _ = adb2.db.close().ignore_err("close db2")
+  let _ = os.fs.remove_all(tmp_dir).ignore_err("cleanup sqlite test dir")
+}

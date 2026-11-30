@@ -24,7 +24,7 @@ fn flag_val(args: List[Str], i: Int) -> Str {
   if i + 1 < args.len() { args[i + 1] } else { "" }
 }
 
-fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write, net.dial, proc, stdio) {
+fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs, net.dial, proc, stdio) {
   var cfg = AgentConfig{}
   var workspace = "."
   var prompt_parts: List[Str] = []
@@ -65,7 +65,7 @@ fn cmd_run(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write, net.d
     os.stdio.eprintln("error: run requires a prompt")
     return 2
   }
-  let st = new_store(cfg.state_dir)
+  let st = open_store(os.net, os.fs, cfg.state_dir) ?? _ => new_store(cfg.state_dir)
   let sum = st.create_session(os.clock, workspace, cfg, "")
   let out = run_session_turn(os, st, sum.id, prompt, cfg.xo_bin, cfg)
   let evs = st.events_after(sum.id, 0)
@@ -183,7 +183,7 @@ fn build_swe_prompt(tk: json.Value) -> Str {
   "Fix this real bug in Xo module `${mod}`.\n\nIssue summary:\n${title}\n\nWorkspace files: ${sfiles.join(", ")}\n\nInitial `xo test .` failure:\n```\n${truncate_str(fail_out, 2400)}\n```\n\nUse Grep/Read to find the root cause, use Scratchpad if you need to track hypotheses across multiple files, apply minimal surgical Edit(s), and run `xo test .` to confirm all tests pass."
 }
 
-fn cmd_bench_swe(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write, net.dial, proc, stdio) {
+fn cmd_bench_swe(os: Os, args: List[Str]) -> Int uses (clock, fs, net.dial, proc, stdio) {
   var cfg = AgentConfig{max_turns: 20, max_tokens: 2048}
   var data_path = ""
   var out_path = ""
@@ -360,7 +360,7 @@ fn cmd_bench_swe(os: Os, args: List[Str]) -> Int uses (clock, fs.read, fs.write,
   0
 }
 
-pub fn main(os: Os) -> Int uses (clock, env, fs.read, fs.write, net.dial, net.listen, proc, stdio) {
+pub fn main(os: Os) -> Int uses (clock, env, fs, net.dial, net.listen, proc, stdio) {
   let args = os.env.args()
   if args.len() < 1 {
     usage(os)

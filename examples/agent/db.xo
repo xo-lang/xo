@@ -1,0 +1,173 @@
+// SQLite WAL datastore for the native Xo agent daemon (`std/sql` + `std/sqlite`).
+// Persists sessions, messages, live turn events, and training trajectories with
+// full restart recovery and direct JSONL export for SFT / GRPO.
+use std/json
+use std/path
+use std/sql
+use std/sqlite
+
+pub struct AgentDb {
+  pub db: sql.Db[fs]
+  pub dsn: Str
+}
+
+pub fn open_agent_db(net: Net, fs: Fs, state_dir: Str) -> AgentDb ! Str uses (fs, net.dial) {
+  let (drv_fs, dsn, max_c) = if state_dir == "" || state_dir == ":memory:" {
+    (fs, ":memory:", 1)
+  } else {
+    let _ = fs.create_dir_all(state_dir).ignore_err("state dir may already exist")
+    (fs.sub(state_dir), "file:agent.db?_journal=wal&_fk=1&_busy_timeout=5000&_sync=normal", 4)
+  }
+  let db = sql.open_driver(net, sqlite.driver(drv_fs), dsn, max_open: max_c) ?? e => return Err("sqlite open ${dsn}: ${e}")
+  init_schema(db)?
+  let label = if state_dir == "" || state_dir == ":memory:" { ":memory:" } else { path.join(state_dir, "agent.db") }
+  Ok(AgentDb{db: db, dsn: label})
+}
+
+fn init_schema(db: sql.Db[fs]) -> () ! Str uses (fs, net.dial) {
+  let stmts = [
+    "CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, llm_url TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, system_extra TEXT NOT NULL, max_turns INTEGER NOT NULL, status TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, scratchpad_json TEXT NOT NULL DEFAULT '{}', created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS messages (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, idx INTEGER NOT NULL, role TEXT NOT NULL, content_json TEXT NOT NULL, PRIMARY KEY (session_id, idx))",
+    "CREATE TABLE IF NOT EXISTS events (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, kind TEXT NOT NULL, turn INTEGER NOT NULL, message TEXT NOT NULL, ts_ms INTEGER NOT NULL, PRIMARY KEY (session_id, seq))",
+    "CREATE TABLE IF NOT EXISTS trajectories (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, tag TEXT NOT NULL, passed INTEGER NOT NULL DEFAULT 1, reward REAL NOT NULL DEFAULT 1.0, jsonl TEXT NOT NULL, created_ms INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_ms DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_trajectories_reward ON trajectories(reward DESC, created_ms DESC)",
+  ]
+  for q in stmts {
+    let _ = db.exec(q) ?? e => return Err("sqlite schema: ${e}")
+  }
+  Ok(())
+}
+
+pub fn (adb: AgentDb) upsert_session(s: Session) -> () ! Str uses (fs, net.dial) {
+  let sp_json = json.encode_str(s.scratchpad)
+  let _ = adb.db.exec(
+    "INSERT INTO sessions (id, workspace, llm_url, model, effort, system_extra, max_turns, status, turns, tool_calls, input_tokens, output_tokens, scratchpad_json, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status=excluded.status, turns=excluded.turns, tool_calls=excluded.tool_calls, input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens, scratchpad_json=excluded.scratchpad_json, updated_ms=excluded.updated_ms",
+    [
+      sql.str(s.id),
+      sql.str(s.workspace),
+      sql.str(s.llm_url),
+      sql.str(s.model),
+      sql.str(s.effort),
+      sql.str(s.system_extra),
+      sql.int(s.max_turns),
+      sql.str(s.status),
+      sql.int(s.turns),
+      sql.int(s.tool_calls),
+      sql.int(s.input_tokens),
+      sql.int(s.output_tokens),
+      sql.str(sp_json),
+      sql.int(s.created_ms),
+      sql.int(s.updated_ms),
+    ],
+  ) ?? e => return Err("upsert session: ${e}")
+  Ok(())
+}
+
+pub fn (adb: AgentDb) insert_event(sid: Str, ev: TurnEvent) -> () ! Str uses (fs, net.dial) {
+  let _ = adb.db.exec(
+    "INSERT OR REPLACE INTO events (session_id, seq, kind, turn, message, ts_ms) VALUES (?, ?, ?, ?, ?, ?)",
+    [sql.str(sid), sql.int(ev.seq), sql.str(ev.kind), sql.int(ev.turn), sql.str(ev.message), sql.int(ev.ts_ms)],
+  ) ?? e => return Err("insert event: ${e}")
+  Ok(())
+}
+
+pub fn (adb: AgentDb) save_messages(sid: Str, msgs: List[ChatMsg]) -> () ! Str uses (fs, net.dial) {
+  let _ = adb.db.exec("DELETE FROM messages WHERE session_id = ?", [sql.str(sid)]) ?? e => return Err("delete msgs: ${e}")
+  for (i, m) in msgs.indexed() {
+    let _ = adb.db.exec(
+      "INSERT INTO messages (session_id, idx, role, content_json) VALUES (?, ?, ?, ?)",
+      [sql.str(sid), sql.int(i), sql.str(m.role), sql.str(m.content.encode())],
+    ) ?? e => return Err("insert msg: ${e}")
+  }
+  Ok(())
+}
+
+pub fn (adb: AgentDb) save_trajectory(sid: Str, tag: Str, passed: Bool, reward: Float, jsonl: Str, now_ms: Int) -> () ! Str uses (fs, net.dial) {
+  if jsonl.trim() == "" {
+    return Ok(())
+  }
+  let _ = adb.db.exec("DELETE FROM trajectories WHERE session_id = ? AND tag = ?", [sql.str(sid), sql.str(tag)]) ?? e => return Err("delete traj: ${e}")
+  let _ = adb.db.exec(
+    "INSERT INTO trajectories (session_id, tag, passed, reward, jsonl, created_ms) VALUES (?, ?, ?, ?, ?, ?)",
+    [sql.str(sid), sql.str(tag), sql.bool(passed), sql.float(reward), sql.str(jsonl), sql.int(now_ms)],
+  ) ?? e => return Err("insert traj: ${e}")
+  Ok(())
+}
+
+pub fn (adb: AgentDb) query_trajectories_jsonl(min_reward: Float) -> Str ! Str uses (fs, net.dial) {
+  let rows = adb.db.query(
+    "SELECT jsonl FROM trajectories WHERE reward >= ? ORDER BY created_ms ASC",
+    [sql.float(min_reward)],
+  ) ?? e => return Err("query trajectories: ${e}")
+  var sb = StrBuilder.new()
+  for r in rows {
+    let chunk = r.str("jsonl") ?? _ => ""
+    if chunk != "" {
+      sb.write(chunk)
+      if !chunk.ends_with("\n") {
+        sb.write("\n")
+      }
+    }
+  }
+  Ok(sb.freeze())
+}
+
+/// Reload all persisted sessions, messages, scratchpads, and events from SQLite.
+pub fn (adb: AgentDb) load_all_sessions() -> List[Session] ! Str uses (fs, net.dial) {
+  let rows = adb.db.query(
+    "SELECT id, workspace, llm_url, model, effort, system_extra, max_turns, status, turns, tool_calls, input_tokens, output_tokens, scratchpad_json, created_ms, updated_ms FROM sessions ORDER BY created_ms ASC",
+  ) ?? e => return Err("load sessions: ${e}")
+  var out: List[Session] = []
+  for r in rows {
+    let sid = r.str("id") ?? _ => continue
+    let sp_raw = r.str("scratchpad_json") ?? _ => "{}"
+    let sp = json.decode[Scratchpad](sp_raw.bytes()) ?? _ => Scratchpad{}
+    let raw_st = r.str("status") ?? _ => "idle"
+    let status = if raw_st == "running" { "interrupted" } else { raw_st }
+
+    var msgs: List[ChatMsg] = []
+    let mrows = adb.db.query("SELECT role, content_json FROM messages WHERE session_id = ? ORDER BY idx ASC", [sql.str(sid)]) ?? _ => []
+    for mr in mrows {
+      let role = mr.str("role") ?? _ => "user"
+      let cj = mr.str("content_json") ?? _ => "\"\""
+      let cv = json.parse_value(cj) ?? _ => jstr("")
+      msgs.push(ChatMsg{role: role, content: cv})
+    }
+
+    var evs: List[TurnEvent] = []
+    let erows = adb.db.query("SELECT seq, kind, turn, message, ts_ms FROM events WHERE session_id = ? ORDER BY seq ASC", [sql.str(sid)]) ?? _ => []
+    for er in erows {
+      evs.push(TurnEvent{
+        seq: er.int("seq") ?? _ => 0,
+        kind: er.str("kind") ?? _ => "",
+        turn: er.int("turn") ?? _ => 0,
+        message: er.str("message") ?? _ => "",
+        ts_ms: er.int("ts_ms") ?? _ => 0,
+      })
+    }
+
+    out.push(Session{
+      id: sid,
+      workspace: r.str("workspace") ?? _ => ".",
+      llm_url: r.str("llm_url") ?? _ => "http://127.0.0.1:18789/v1",
+      model: r.str("model") ?? _ => "qwen3",
+      effort: r.str("effort") ?? _ => "",
+      system_extra: r.str("system_extra") ?? _ => "",
+      max_turns: r.int("max_turns") ?? _ => 24,
+      status: status,
+      turns: r.int("turns") ?? _ => 0,
+      tool_calls: r.int("tool_calls") ?? _ => 0,
+      input_tokens: r.int("input_tokens") ?? _ => 0,
+      output_tokens: r.int("output_tokens") ?? _ => 0,
+      created_ms: r.int("created_ms") ?? _ => 0,
+      updated_ms: r.int("updated_ms") ?? _ => 0,
+      scratchpad: sp,
+      loop_guard: LoopGuard{},
+      messages: msgs,
+      events: evs,
+      cancel_flag: Atomic.new(false),
+    })
+  }
+  Ok(out)
+}

@@ -11,7 +11,7 @@ An Antigravity-style background agent daemon and CLI written in pure Xo 0.56, de
   - **Pinned Scratchpad:** Externalized working memory (`plan`, `hypothesis`, `checked`, `next_step`) injected into every turn so hybrid DeltaNet models never lose track over 20–40+ turns.
   - **Smart Context Compaction:** Automatically compacts older bulky tool outputs into compact tombstones while keeping the task, pinned scratchpad, and recent tool results verbatim.
   - **Duplicate-Call Loop Breaker:** Detects repeated identical `Read`/`Grep`/`Bash` calls and escalates warnings into explicit strategy-reset interventions.
-- **Built-in Training Trajectory Export (`store.xo`):** Every session persists metadata and exports OpenAI/Qwen chat JSONL (`<state_dir>/trajectories/<id>.jsonl` and `GET /sessions/{id}/trajectory`) ready for SFT and GRPO training directly on this harness.
+- **SQLite WAL Datastore + Training Trajectory Export (`db.xo`, `store.xo`):** Uses Xo's native `std/sql` + `std/sqlite` in WAL mode (`<state_dir>/agent.db`) to persist sessions, messages, scratchpads, live events, and training trajectories with automatic restart recovery, plus `GET /trajectories?min_reward=0.5` to export filtered OpenAI/Qwen chat JSONL directly for SFT and GRPO.
 
 ## Daemon HTTP + SSE API
 
@@ -22,7 +22,8 @@ An Antigravity-style background agent daemon and CLI written in pure Xo 0.56, de
 - `POST /sessions/{id}/messages` — enqueue an async prompt (`202 Accepted`)
 - `GET /sessions/{id}/events?after=N` — live SSE event stream (`turn_start`, `thinking`, `text`, `tool_start`, `tool_done`, `compacted`, `loop_warning`, `turn_done`, `done`, `error`)
 - `POST /sessions/{id}/cancel` — cancel an in-flight turn
-- `GET /sessions/{id}/trajectory` — download OpenAI/Qwen training JSONL
+- `GET /sessions/{id}/trajectory` — download OpenAI/Qwen training JSONL for one session
+- `GET /trajectories?min_reward=0.5` — download all stored SQLite trajectories above a reward threshold as JSONL
 
 ## Quick Start
 

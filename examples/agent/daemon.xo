@@ -15,7 +15,7 @@ fn json_err(status: Int, msg: Str) -> http.Response {
 }
 
 /// Build the daemon's HTTP router (testable in-process via `r.call(...)`!).
-pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJob]) -> http.Router uses clock {
+pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJob]) -> http.Router uses (clock, fs, net.dial) {
   var r = http.router()
 
   r.handle("GET /health", fn(_req) {
@@ -114,6 +114,17 @@ pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJ
     http.text(200, jobj([("canceling", jbool(true)), ("session_id", jstr(sid))]).encode()).with_header("Content-Type", "application/json")
   })
 
+  r.handle("GET /trajectories", fn(req) {
+    let min_r = Float.parse(req.query("min_reward") ?? "0.0") ?? 0.0
+    match st.db {
+      Some(adb) => {
+        let jsonl = adb.query_trajectories_jsonl(min_r) ?? e => return json_err(500, e)
+        http.text(200, jsonl).with_header("Content-Type", "application/x-ndjson")
+      }
+      None => http.text(200, "").with_header("Content-Type", "application/x-ndjson")
+    }
+  })
+
   r.handle("GET /sessions/{id}/trajectory", fn(req) {
     let sid = req.param("id")
     let found = st.sessions.with(fn(m) { m.get(sid) })
@@ -172,12 +183,16 @@ pub fn build_daemon_router(os: Os, st: Store, cfg: AgentConfig, jobs: Chan[WorkJ
 }
 
 /// Start the agent daemon listening on `addr` with background worker tasks.
-pub fn serve_daemon(os: Os, addr: Str, cfg: AgentConfig) -> () ! Str uses (clock, fs.read, fs.write, net.dial, net.listen, proc, stdio) {
-  let st = new_store(cfg.state_dir)
+pub fn serve_daemon(os: Os, addr: Str, cfg: AgentConfig) -> () ! Str uses (clock, fs, net.dial, net.listen, proc, stdio) {
+  let st = open_store(os.net, os.fs, cfg.state_dir)?
   let jobs: Chan[WorkJob] = Chan.new(64)
   let r = build_daemon_router(os, st, cfg, jobs)
   let l = os.net.listen(addr) ?? e => return Err("listen ${addr}: ${e}")
-  os.stdio.println("xo-agent daemon listening on http://${l.addr()} (llm=${cfg.llm_url}, model=${cfg.model}, effort=${if cfg.effort == "" { "default" } else { cfg.effort }})")
+  let db_label = match st.db {
+    Some(adb) => adb.dsn
+    None => "memory"
+  }
+  os.stdio.println("xo-agent daemon listening on http://${l.addr()} (db=${db_label}, restored=${st.list_sessions().len()} sessions, llm=${cfg.llm_url}, model=${cfg.model})")
   scope s {
     s.spawn_background(fn() {
       while true {
