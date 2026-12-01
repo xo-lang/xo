@@ -104,8 +104,14 @@ Last verified: 2026-10-12
   `scripts/stdcorpus` (gomin.go `minGo`) and the x509fuzz tests
   (internal/stdtest gomin_test.go `x509Go`) rerun themselves with
   `GOTOOLCHAIN=go1.27.4` under an older Go; stdcorpus fails when that
-  toolchain cannot run, the x509fuzz tests skip naming it. go1.27.4 is in
-  the Mac's module cache. Last verified: 2026-11-30.
+  toolchain cannot run, the x509fuzz tests skip naming it. The `xo test
+  --ref` reference internal/goref/pem (std/testing_test.xo "std/x509
+  parse_pem finds the certificate blocks Go's encoding/pem finds") has its
+  own go.mod at `go 1.27.4`, so `go build` there switches to that Go
+  (GOTOOLCHAIN=auto); where it cannot, the build fails with "go.mod
+  requires go >= 1.27.4" and the test fails rather than pass without its
+  oracle (task #1072, seed 202 failed on the 1.26 answer). go1.27.4 is in
+  the Mac's module cache. Last verified: 2026-12-01.
 - **New Go release procedure:**
   `GOTOOLCHAIN=go1.27rc1 scripts/go-version-check.sh [--download] [--keep] [-n] [step...]`.
   Steps: `version`, `unit` (`go test -short` over the repo), `rt-min`
