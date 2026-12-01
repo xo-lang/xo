@@ -355,7 +355,9 @@ and runs `gh release create`. The order:
    ~/xo-lead/notes/lead/playground.md, its result line "playground and
    REPL (test-playground.mjs)" read by tier-check.py
    (browser_memory_test.sh). Last verified: 2026-11-22;
-4. `go run ./scripts/stdcov -release` at the release commit (decision
+4. (Report only since decision 0774, 2026-12-01: Proven no longer gates a
+   release; the cut needs main green on every target.)
+   `go run ./scripts/stdcov -release` at the release commit (decision
    0760 as amended 2026-11-23, tasks #789 and #793), with
    `-minor=v0.(N-1).0` at a 0.N.0 cut (for 0.56.0: `-minor=v0.55.0`):
    exit 1 lists each std module short of Proven (no code of its own

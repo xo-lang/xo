@@ -1,6 +1,6 @@
 # 0760: Std modules are Proven before a release ships them
 
-Status: Accepted (owner, 2026-11-23: "Ensure all the std lib features going
+Status: Superseded by 0774 (owner, 2026-12-01). Was: Accepted (owner, 2026-11-23: "Ensure all the std lib features going
 forward are proven before we release them"; xw decision #332); item 1's
 currency rule amended by the owner the same day, xw ask #335).
 

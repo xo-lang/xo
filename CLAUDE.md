@@ -201,7 +201,7 @@ reasons are in test-policy.md):
 
 - Std Proven push (owner, 2026-11-15: "I'm fine with a couple bugs after a
   4 hour work session that takes a few minutes to fix but saved hours in
-  running the same tests"). Until std is Proven this overrides the rules
+  running the same tests"). This (decision 0774: no longer tied to Proven) overrides the rules
   below for std and compiler work:
   - a push changing only std modules outside xo's closure (what
     compiler/xo builds from, `xo build --list-inputs`) gates on the
