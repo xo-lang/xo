@@ -821,3 +821,53 @@ func TestNotRunXoTarget(t *testing.T) {
 		t.Errorf("deque's harness is %+v, want its property test", h)
 	}
 }
+
+// TestDNSStressListenPair runs a test of std/evidence/dns/stress's
+// listen_pair beside a copy of the program: evidence programs are not std
+// modules, so `xo test --std-module` does not reach them, and a std test
+// file would run in the gate's wasm step, where WASI has no sockets. The test
+// holds a TCP port and asks listen_pair for it first; listen_pair must
+// take another port, where the program used to bind UDP on a port the
+// system picked and then die when TCP on that port was taken (task
+// #1072: dns llvm stress run 1 on host 2, "bind: address already in use").
+func TestDNSStressListenPair(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xo := filepath.Join(root, "bin", "xo")
+	if _, err := os.Stat(xo); err != nil {
+		t.Skip("no bin/xo (go run ./scripts/xobuild)")
+	}
+	src := filepath.Join(root, "std", "evidence", "dns", "stress")
+	dir := filepath.Join(t.TempDir(), "dnsstress")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(src, "main.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.xo"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main_test.xo"), []byte(dnsListenPairTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(xo, "test", "--real", dir).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "1 passed, 0 failed") {
+		t.Fatalf("xo test --real %s: %v\n%s", dir, err, out)
+	}
+}
+
+const dnsListenPairTest = `test "listen_pair picks another port when the TCP side of the first is taken" uses (net) {
+  let held = os.net.listen("127.0.0.1:0").or_fault("hold a tcp port")
+  let taken = held.addr()
+  let (u, l) = listen_pair(os.net, [taken]).or_fault("listen_pair")
+  expect(u.local_addr() != taken) == true
+  expect(l.addr()) == u.local_addr()
+  u.close()
+  l.close()
+  held.close()
+}
+`

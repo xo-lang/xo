@@ -224,6 +224,31 @@ fn rss_kib(os: Os) -> Int {
   0
 }
 
+/// A UDP socket and a TCP listener on the same 127.0.0.1 port: each of
+/// `tries` first, then ports the system picks. A port the system picks for
+/// UDP can be taken for TCP (another program's listener, or a connection
+/// of an earlier run in TIME_WAIT), so that port is let go and another
+/// picked (task #1072: llvm run 1 on host 2 died "bind: address already
+/// in use").
+fn listen_pair(n: Net, tries: List[Str]) -> (udp.UdpConn, Listener) ! Str {
+  var last = "no port tried"
+  var addrs = tries
+  for _ in 0..50 {
+    addrs.push("127.0.0.1:0")
+  }
+  for a in addrs {
+    let u = udp.listen(n, a).map_err(fn(e) { "udp ${a}: ${e}" })?
+    match n.listen(u.local_addr()) {
+      Ok(l) => return Ok((u, l))
+      Err(e) => {
+        last = "tcp ${u.local_addr()}: ${e}"
+        u.close()
+      }
+    }
+  }
+  Err(last)
+}
+
 fn main(os: Os) ! {
   let args = os.env.args()
   let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
@@ -236,9 +261,8 @@ fn main(os: Os) ! {
   let mark = start + Duration.from_secs(Float(mark_s))
   let none_yet: List[Int] = []
   let samples = Mutex.new((none_yet, 0))   // (every rss after the mark, peak): decision 0616, medians since 2026-11-17
-  let srv = udp.listen(os.net, "127.0.0.1:0")?
+  let (srv, tl) = listen_pair(os.net, [])?
   let addr = srv.local_addr()
-  let tl = os.net.listen(addr)?
   let r = dns.Resolver{server: addr}
   let lookups = scope s {
     for _ in 0..2 {
