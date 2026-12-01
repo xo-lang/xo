@@ -1,5 +1,17 @@
 # std/crypto changes
 
+## 2026-12-01: perf: AES-GCM hashes a short aad without copying the key's tables, 3% faster for a small message on amd64
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1091 (after task #1076, gcm_small still behind Go on the linux/amd64 host); XO_PROF profiles of bench/perf/aead: ghash_o's self time 102 ms of 259 ms, about 73 ms of it store forwarding stalls from passing the whole Gcm by value to ghash_hw, and the 6 byte aad's last block built a byte at a time
+- Go reference: crypto/internal/fips140/aes/gcm (gcm_asm.go passes the precomputed table pointer to gcmAesData)
+- Change: aesgcm.xo's ghash_hw takes the four Gcm fields it reads (the table List and three words) instead of the Gcm, and tail_word reads a 2 to 7 byte tail with two overlapping narrow loads instead of a byte loop.
+- Measured: `xo bench --ab` on the linux/amd64 host, bench/perf/aead gcm_small 3, 4 rounds, 9fc40e7825 to this change: wall 0.971 (95%: 0.966 to 0.998), better; cpu 0.973 (0.95 to 1.011), within noise
+- Test: internal/stdtest corpus aead gains 18 rows (plaintext and aad of 0 to 17 bytes, Go's outputs); a planted wrong shift in tail_word fails them
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
 ## 2026-12-01: perf: AES-GCM seals and opens encrypt the tag mask first, 2% faster for a small message on amd64
 
 - Kind: perf

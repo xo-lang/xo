@@ -173,6 +173,21 @@ func aeadCorpus() string {
 				fmt.Sprintf("seeded %d bytes, %d byte key", n, kl)})
 		}
 	}
+	// Every plaintext and aad length up to a block and one: each short
+	// tail's loads (std/native/llrt/aesgcm.xo tail_word, task #1091).
+	rs := rand.New(rand.NewSource(1091))
+	for n := 0; n <= 17; n++ {
+		key := make([]byte, 16)
+		nonce := make([]byte, 12)
+		pt := make([]byte, n)
+		aad := make([]byte, n)
+		rs.Read(key)
+		rs.Read(nonce)
+		rs.Read(pt)
+		rs.Read(aad)
+		gcm = append(gcm, aeadRow{key, nonce, pt, aad, goGCM(key).Seal(nil, nonce, pt, aad), true,
+			fmt.Sprintf("%d byte plaintext and aad", n)})
+	}
 	writeAeadRows(&o, "AES_GCM", "AES-GCM", gcm)
 	writeAeadRows(&o, "CHACHA", "ChaCha20-Poly1305", wycheAead("chacha20_poly1305_test.json", false))
 

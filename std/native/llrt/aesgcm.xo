@@ -974,8 +974,11 @@ fn reduce(v0a: Int, v1a: Int, v2a: Int, v3a: Int) -> (Int, Int) {
 
 /// ghash with the CPU's carry-less multiply: a free function over H's
 /// words (no Gcm passed per block), the products and the reduction in
-/// the loop, wrapping indexes.
-fn ghash_hw(g: Gcm, y1a: Int, y0a: Int, b: Bytes, o: Int, n: Int) -> (Int, Int) {
+/// the loop, wrapping indexes. It takes Gcm's four fields it reads, not
+/// the Gcm: a Gcm passed by value was copied through the stack per call,
+/// and that copy's 16 byte reloads cost more than one block's hash on
+/// amd64 (task #1091).
+fn ghash_hw(hk: List[Int], h0: Int, h1: Int, h2: Int, y1a: Int, y0a: Int, b: Bytes, o: Int, n: Int) -> (Int, Int) {
   var y1 = y1a
   var y0 = y0a
   var i = 0
@@ -983,7 +986,7 @@ fn ghash_hw(g: Gcm, y1a: Int, y0a: Int, b: Bytes, o: Int, n: Int) -> (Int, Int) 
   // 256 bit products summed before reducing (it is linear); one loop with
   // the state and the powers in vector registers (cpu.ghash_blocks, the
   // state through a two word list)
-  let hp = addr(g.hk).wrapping_add(HK4)
+  let hp = addr(hk).wrapping_add(HK4)
   let bp = raw.bytes_addr(b).wrapping_add(o)
   let nb = n & -64
   if nb > 0 {
@@ -998,10 +1001,7 @@ fn ghash_hw(g: Gcm, y1a: Int, y0a: Int, b: Bytes, o: Int, n: Int) -> (Int, Int) 
     y0 = rt.mem_load(st, 8, 8)
     i = nb
   }
-  keep(g.hk)
-  let h0 = g.h0
-  let h1 = g.h1
-  let h2 = g.h2
+  keep(hk)
   while i < n {
     var w1 = 0
     var w0 = 0
@@ -1048,7 +1048,7 @@ fn (g: Gcm) ghash(y1a: Int, y0a: Int, b: Bytes, n: Int) -> (Int, Int) { g.ghash_
 /// ghash of the n bytes of b at offset o.
 fn (g: Gcm) ghash_o(y1a: Int, y0a: Int, b: Bytes, o: Int, n: Int) -> (Int, Int) {
   if (g.hw & cpu.HW_CLMUL) != 0 {
-    return ghash_hw(g, y1a, y0a, b, o, n)
+    return ghash_hw(g.hk, g.h0, g.h1, g.h2, y1a, y0a, b, o, n)
   }
   var y1 = y1a
   var y0 = y0a
@@ -1476,12 +1476,18 @@ fn tail_word(src: Bytes, off: Int, n: Int) -> Int {
     // the top n - off bytes of the word that ends at n
     return rt.bytes_word(src, n - 8).shr_logical(8 * (off + 8 - n))
   }
-  var w = 0
-  var k = 0
-  while off + k < n {
-    w = w | shl(Int(src[off + k]), 8 * k)
-    k += 1
+  // two loads that overlap, not a byte loop (task #1091: a 6 byte aad's
+  // block); narrow loads zero extend
+  let k = n - off
+  if k <= 0 {
+    return 0
   }
+  if k == 1 {
+    return Int(src[off])
+  }
+  let p = raw.bytes_addr(src)
+  let w = if k >= 4 { rt.mem_load(p, off, 4) | shl(rt.mem_load(p, n - 4, 4), 8 * (k - 4)) } else { rt.mem_load(p, off, 2) | shl(rt.mem_load(p, n - 2, 2), 8 * (k - 2)) }
+  keep_bytes(src)
   w
 }
 
