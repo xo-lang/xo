@@ -19,9 +19,25 @@ fn after_swap(xs: List[Int], n: Int) -> Int {
   a * 1000 + xs[n] + keep.len()
 }
 
+// Two element reads of xs[n] with no swap between them are one read
+// (task #1077: a function with a swap merged no read of the list at all,
+// so a derived compare in a sort reloaded each element, and netip's sort
+// of 20,000 Addrs went from 0.96 of Go's time to 1.36 on the amd64 host):
+// the product squares one register.
+fn twice_then_swap(xs: List[Int], n: Int) -> Int {
+  // arm64: "\tmul x[0-9]+, (x0, x0|x1, x1|x2, x2|x3, x3|x4, x4|x5, x5|x6, x6|x7, x7|x8, x8|x9, x9|x10, x10|x11, x11|x12, x12|x13, x13|x14, x14|x15, x15|x16, x16|x17, x17|x18, x18|x19, x19|x20, x20|x21, x21|x22, x22|x23, x23|x24, x24|x25, x25|x26, x26|x27, x27|x28, x28)\n"
+  let a = xs[n] * xs[n]
+  internal.list_swap_at(xs, n, n + 1)
+  a + xs[n]
+}
+
 fn main(os: Os) {
   var xs = [7, 9, 11]
   xs[0] = 7
   // 7 before the swap, 9 after it: 7011
   os.stdio.println("${after_swap(xs, 0)}")
+  var ys = [3, 5, 8]
+  ys[0] = 3
+  // 3 * 3 before the swap, 5 after it: 14
+  os.stdio.println("${twice_then_swap(ys, 0)}")
 }

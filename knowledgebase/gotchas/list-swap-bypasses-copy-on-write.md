@@ -53,6 +53,15 @@ slower and needs a new seed because it changes a landed intrinsic.
 - Fix: cse (compiler/ssa/passes.xo `swapped_lists`) merges no
   `list.index` of a list an rt.list_swap or rt.list_swap2 takes;
   test/codegen/swapcse checks the reload after the swap's stores.
+- Too broad (found while bisecting task #1077, 2026-12-01): no merge at
+  all for such a list also kept apart two reads of the same element
+  with no swap between them (`xs[n] * xs[n]` before a swap loaded it
+  twice). cse now merges a read of a swapped list with a twin when no
+  swap can run between them (`swap_between`: the instructions after
+  the twin and before the read, and every block on a path between
+  their blocks); swapcse's twice_then_swap checks the merge before the
+  swap. It was not #1077's cause: bench/perf/netip built with the
+  guard off was byte-identical to main.
 
 ## See also
 
