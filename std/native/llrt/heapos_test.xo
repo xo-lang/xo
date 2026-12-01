@@ -23,13 +23,37 @@ test "a block grown past 1 MiB reuses the mapping its last growth made" {
     let p = large(200000)
     let q = large_resize(p - 8, 1048496)
     release(q - 8)
-    if round == 0 {
+    // after round 1: round 0 may grow the first block by mremap (Linux,
+    // task #1075), so its first mapping is cached from round 1 on
+    if round == 1 {
       after_first = cache_count()
     }
   }
   expect(after_first >= 1)
   expect(cache_count() <= after_first)
   release(held - 8)
+}
+
+test "a large block grown past its mapping moves its pages on linux, not a copy" {
+  // task #1075: large_resize mapped a new block, copied, then released the
+  // old one, so the old and new blocks were both counted (and resident):
+  // a BytesBuilder grown to 352 MiB peaked at 540 MB, the brotli bomb's
+  // Decompressor write at 597 MB against its 600 MB cap. mremap moves the
+  // pages: the peak is the new size
+  if target.os != TargetOs.Linux || sanhook.sanitized() || sanhook.user_mode() {
+    return
+  }
+  let mb = 1048576
+  let base = mapped_bytes()
+  let p = large(256 * mb)
+  rt.mem_store(p, 0, 11, 8)
+  rt.mem_store(p, 256 * mb - 8, 22, 8)
+  let q = large_resize(p - 8, 512 * mb)
+  expect(rt.mem_load(q, 0, 8) == 11)
+  expect(rt.mem_load(q, 256 * mb - 8, 8) == 22)
+  // the copy counted 256 + 512 MiB at once
+  expect(peak_bytes() < base + 600 * mb)
+  release(q - 8)
 }
 
 test "a freed block over 64 MiB of a wanted size stays in the cache up to the peak" {

@@ -404,6 +404,16 @@ const FB_ENOSYS = 78
 /// munmap(2).
 pub fn munmap(addr: Int, len: Int) -> Int { rt.sys6(nrf(215, 11, 73), addr, len, 0, 0, 0, 0) }
 
+/// mremap(2) of the anonymous mapping of old bytes at addr to new bytes,
+/// moved when it cannot grow in place (MREMAP_MAYMOVE 1): the address, or
+/// the negative errno. Linux only (FreeBSD has no mremap: ENOSYS).
+pub fn mremap(addr: Int, old: Int, new: Int) -> Int {
+  if target.os == TargetOs.FreeBSD {
+    return 0 - FB_ENOSYS
+  }
+  rt.sys6(nr(216, 25), addr, old, new, 1, 0, 0)
+}
+
 /// madvise(2): the advice (MADV_DONTNEED 4 frees the pages of an anonymous
 /// mapping; they read as zeros after), 0 or the negative errno.
 pub fn madvise(addr: Int, len: Int, advice: Int) -> Int {

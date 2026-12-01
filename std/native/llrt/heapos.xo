@@ -362,6 +362,27 @@ pub fn large_resize(b: Int, n: Int) -> Int {
     return b.wrapping_add(8)
   }
   let old = (0).wrapping_sub(rt.mem_load(b, 0, 8))
+  if n > old && remap_ok() && !mapped_obj(b.wrapping_add(8)) {
+    // a cached mapping that fits first, as large_room takes one: remapping
+    // past it left each growth's mapping in the cache (heapos_test's
+    // "reuses the mapping" test, gate 2026-12-01)
+    let c = take(n.wrapping_add(16))
+    if c != 0 {
+      rt.mem_store(c, 8, (0).wrapping_sub(n), 8)
+      membudget.add(n)
+      fresh_mark(0)
+      rt.mem_copy(c.wrapping_add(16), b.wrapping_add(8), old)
+      release(b)
+      return c.wrapping_add(16)
+    }
+    let r = remap_grow(m, n)
+    if r != 0 {
+      membudget.add(n.wrapping_sub(old))
+      rt.mem_store(r, 8, (0).wrapping_sub(n), 8)
+      fresh_mark(0)
+      return r.wrapping_add(16)
+    }
+  }
   // a growing block (a list's or a string's growth) gets room for four
   // times n, so its next growths stay in place: the pages past what is
   // written are reserved, not used (realloc grows a large block in place
@@ -374,6 +395,36 @@ pub fn large_resize(b: Int, n: Int) -> Int {
   rt.mem_copy(p, b.wrapping_add(8), if old < n { old } else { n })
   release(b)
   p
+}
+
+/// Whether a large block may grow by mremap: Linux's own heap (not a
+/// sanitizer's, --race or user mode heap).
+fn remap_ok() -> Bool {
+  target.os == TargetOs.Linux && !sanhook.sanitized() && !sanhook.user_mode() && !sanhook.gorace()
+}
+
+/// The mapping at m (a large block's, its size word at m) remapped to hold
+/// n bytes with four times their room, its pages moved, not copied (task
+/// #1075): the new mapping's address, or 0 when the caller must copy (not
+/// Linux, a sanitizer's, --race or user mode heap, or mremap failed). A
+/// copy holds the old block and the new one resident at once: a
+/// BytesBuilder grown to 352 MiB in 64 KiB writes peaked at 540 MB, and
+/// the brotli bomb's Decompressor write at 597 MB on linux/arm64 against
+/// its 600 MB cap.
+fn remap_grow(m: Int, n: Int) -> Int {
+  let size0 = rt.mem_load(m, 0, 8)
+  let size = n.wrapping_shl(2).wrapping_add(16).wrapping_add(GRAIN - 1) & (0 - GRAIN)
+  let r = linux.mremap(m, size0, size)
+  if r < 0 && r > -4096 {
+    return 0
+  }
+  maptab.remove(m)
+  maptab.record(r, size, maptab.HEAP)
+  rt.mem_store(r, 0, size, 8)
+  if thp_mode() == 1 {
+    let _h = linux.madvise(r, size, 15)
+  }
+  r
 }
 
 // Mapped files (decision 0402, Fs.read_mapped; sysio.xo map_file, which
