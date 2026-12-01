@@ -398,6 +398,9 @@ func TestReleaseTracebackDebugInfo(t *testing.T) {
 	}
 	trace := func(bin string) string {
 		cmd := exec.Command(bin)
+		// no crash bundle: its `crash bundle: PATH` line has the time in
+		// it, and the default directory is the user's cache (#1056)
+		cmd.Env = append(os.Environ(), "XO_CRASH_DIR=off")
 		var eb bytes.Buffer
 		cmd.Stderr = &eb
 		if err := cmd.Run(); err == nil {

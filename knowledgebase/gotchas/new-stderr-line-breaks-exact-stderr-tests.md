@@ -29,3 +29,4 @@ prints, grep the Go tests for comparisons of whole standard error
 `git grep -n -E 'Stderr = &|errb\.String\(\)' -- 'internal/*/*_test.go'`.
 
 Follow-up 2026-11-30 (#1056): the first fix missed TestStdDebugMap and TestStdHalfTools, which compare two tracebacks and skip under -short and off darwin/arm64, so only the full arm64 tier on the Mac ran them. Grep every test that compares stderr (`grep -rn "traceback:" internal/*/*_test.go`), not only the ones the gate ran.
+Also cmd/xo TestReleaseTracebackDebugInfo (2026-11-30, #1056), which ran its program with no XO_CRASH_DIR: the bundle went to the user cache and its line into the compared stderr; it now sets XO_CRASH_DIR=off.
