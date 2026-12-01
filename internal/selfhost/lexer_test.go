@@ -558,26 +558,26 @@ func TestSelfhostXoTests(t *testing.T) {
 	runXoTests(t, "lexer")
 }
 
-// runXoTests builds the test binary of compiler/<component> (`xo test`,
-// the go backend), runs it in the component's directory, and requires
-// every test to pass.
+// runXoTests runs `xo test` in compiler/<component> and requires every
+// test to pass. It ran the test binary itself while that was a Go test
+// binary, which ran every test; a native test binary runs the one test
+// XO_TEST names, as `xo test` starts it, and without it reached "no test
+// with this index", so these tests failed from the Go backend's removal
+// (d9692aed6c) to task #1056.
 func runXoTests(t *testing.T, component string) {
 	t.Helper()
-	dir := filepath.Join(selfhostDir, component)
-	res, err := xotool.Build([]string{dir}, xotool.Options{Mode: xotool.ModeTest, Out: filepath.Join(t.TempDir(), component+".test")})
+	xo, err := xotool.Path()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Failed {
-		t.Fatalf("xo test compiler/%s built no test binary:\n%s", component, res.Output)
-	}
-	cmd := testtmp.Guard(exec.Command(res.Binaries[xotool.Host()]))
-	cmd.Dir = dir
+	cmd := testtmp.Guard(exec.Command(xo, "test", "--count=1", "."))
+	cmd.Dir = filepath.Join(selfhostDir, component)
+	cmd.Env = append(os.Environ(), "XO_STD="+filepath.Join(repoRoot(t), "std"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("xo test compiler/%s: %v\n%s", component, err, out)
 	}
-	if !strings.Contains(string(out), "0 failed") {
+	if !strings.Contains(string(out), "ok: ") || !strings.Contains(string(out), " passed, 0 failed,") {
 		t.Fatalf("unexpected test output:\n%s", out)
 	}
 }
