@@ -4508,6 +4508,11 @@ struct View[T] {
 }
 
 fn view_fault(msg: Str) {
+  if target.arch == TargetArch.Wasm32 {
+    // fault.raise_str_at reaches the native heap (linux.mmap), which a
+    // WASI module cannot call: rt.fault_raise is every target's (#1063)
+    rt.fault_raise(msg, "")
+  }
   let q = ""
   fault.raise_str_at(msg, raw.data(q), 0)
 }

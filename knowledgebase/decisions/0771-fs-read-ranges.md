@@ -101,7 +101,10 @@ p976-977-xo-ai-answers.md):
 5. **Targets.** Native first: `pread` on the blocking pool's threads
    (`ReadFile` with an offset on Windows). `preadv` and io_uring are
    later steps, taken only with a measurement. A wasm build is a
-   compile-time error at the call.
+   compile-time error at the call. (As built, wasm reads each range with
+   `File.read_at`'s pieces instead: see "Stages 2 and 3 as built"; the
+   wasm goldens use_c_read_ranges and use_c_mutbytes_fault pass since
+   task #1063, 2026-11-30.)
 6. **The bar.** The shim's `xg_fread_add`, `xg_fread_run`, `start`,
    `poll` and `join` are replaced in examples/llm/metal with no speed
    loss, shown by `xo bench --ab` or the guarded model rows (xo-ai's

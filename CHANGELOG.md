@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (wasm, task #1063): a View or MutBytes bounds fault on wasm prints its own message ("slice(10, 9) is outside a MutBytes of length 16") instead of "the wasm backend does not support the call `rt.sys6` at linux.mmap", and a wasip2 dial of a host name with a NUL is "no such host" on every wasmtime.
 - Fixed (FreeBSD, task #1056): a `use c` program whose C calls the C math library (std/sqlite, built with SQLITE_ENABLE_MATH_FUNCTIONS since xw decision 251) links on freebsd/amd64 and freebsd/arm64 again: Xo's math functions (cabi_winmath.xo) are exported there as on Windows, where before the link stopped with "19 names are not defined: acos, acosh, ... tanh".
 - Fixed (wasm `use c`, task #1056): the wasm32 C compile passes `-mcpu=generic`, so a clang whose config file names the host CPU (`-mcpu=native` in clang.cfg) no longer refuses it with "unknown target CPU 'native'".
 - Added (examples/llm metal, Inkling 2 Mini; task #1054): optional `lm_head` LoRA projection support (`lm_head.lora_a` / `lm_head.lora_b` via `Ink.lora_head` in `ink.xo`) for `XO_INK_LORA=DIR`, zero overhead when absent. Verified 16/16 GPU unit tests, 7/7 `kcheck.sh`, and exact MLX parity live in `xo serve` (`eval_xo.py` 22/28 pass@1 / 23/28 1-turn repair; 16-task holdout 10/16 matching MLX identically).

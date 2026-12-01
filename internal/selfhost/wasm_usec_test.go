@@ -39,7 +39,11 @@ func TestWasmUseCGoldens(t *testing.T) {
 	for _, d := range dirs {
 		t.Run(filepath.Base(d), func(t *testing.T) {
 			t.Parallel()
-			if msg := useCWasmGolden(t, xo, env, d, false); msg != "" {
+			// use_c_read_ranges writes and reads temporary files, so each
+			// golden runs in a copy of its directory preopened as "."
+			// (without it create_temp failed and the run printed nothing,
+			// task #1063)
+			if msg := useCWasmGolden(t, xo, env, d, true); msg != "" {
 				t.Error(msg)
 			}
 		})

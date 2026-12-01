@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-11-30: fix: a MutBytes window's fault and a NUL host on wasm
+
+- Kind: fix (decision 0771, task #1063; found by #1056)
+- Commit: this push
+- Found by: the 0.56.0 main-green run: TestWasmUseCGoldens failed use_c_mutbytes_fault (Mac and host 2), and TestWasmCommandGoldens failed net_nul_error_text on host 2's wasmtime
+- Go reference: none
+- Test: internal/selfhost TestWasmUseCGoldens (use_c_mutbytes_fault, use_c_read_ranges) failed before and passes after; net_nul_error_text on host 2
+
+A `MutBytes.slice` outside its window (and every other View or MutBytes bounds fault) on wasm faulted with
+"the wasm backend does not support the call `rt.sys6` at linux.mmap" instead of its own message: the
+fault went through the native runtime's raise, which maps memory. On wasm it now goes through the fault
+every target has, with the same text. A wasip2 dial or listen of a host with a NUL in it is "no such host"
+without asking the host's resolver, as on native targets; host 2's wasmtime had answered
+"invalid argument".
+
 ## 2026-11-26: perf: read_ranges' calling thread reads with its helpers
 
 - Kind: perf (decision 0771, task #982)

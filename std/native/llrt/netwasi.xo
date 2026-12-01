@@ -137,6 +137,12 @@ fn addrs_of(host: Str) -> (List[Bytes], Int) {
   if let Some(ip) = ip_of(host) {
     return ([ip], 0)
   }
+  // a NUL is no host's, as netconn.resolve: the host's answer differs by
+  // runtime (wasmtime on host 2 said invalid-argument, so
+  // net_nul_error_text printed "lookup ...: invalid argument", task #1056)
+  if host.contains("\x00") {
+    return ([], E_NAME)
+  }
   let s = rt.wasi_sock_resolve(host)
   if s == 0 {
     return ([], rt.wasi_sock_err())
