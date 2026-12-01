@@ -58,12 +58,21 @@ const SCRATCH = 20480 + FC_ENTRIES * FC_BYTES
 /// ways in each of FC_ENTRIES / 2 sets, keyed by pc: the header words a frame's lookup sets (begin,
 /// end, LSDA, personality, compact encoding, return address register,
 /// args size) and its rule set (the CFA's rule and bits, then the rules
-/// of the registers whose bit is set, in bit order, at most FC_REGS).
+/// of the registers whose bit is set, in bit order, at most FC_REGS),
+/// then at FC_LP the frame's landing pad at pc as personality found it
+/// plus 1 (0: not looked up yet).
 const FC = 20480
 const FC_ENTRIES = 256
-const FC_BYTES = 512
+const FC_BYTES = 520
 const FC_RULES = 112
 const FC_REGS = 25
+/// Each step of a fault's unwind through a frame raises again from the
+/// same call site in its landing pad, so personality scanned the call
+/// site table to the same entry once per frame; inlining in a whole
+/// program build put 24 more entries before deferred's (task #511:
+/// bench/perf/fault defer ran 1,358M instructions there against 1,018M
+/// in the default build, on linux/arm64).
+const FC_LP = 512
 
 // The record (byte offsets): a header, two register sets, the rule set
 // of the frame being read, the rules after the CIE's instructions (for
@@ -122,6 +131,10 @@ const H_ARGS = 200
 /// cache restores it with each frame, a compact frame's too, so a CIE
 /// still in H_CIE_ADDR sets it again from here in read_fde).
 const H_CIE_RAREG = 208
+/// The frame cache entry lookup_frame read or wrote for the frame
+/// (0: none, the frame had too many rules to cache): personality keeps
+/// the frame's landing pad there (FC_LP).
+const H_FCE = 216
 /// The register set: word n is DWARF register n (arm64: x0 to x30, sp
 /// 31, v0 to v31 at 64 to 95; x86_64: rax, rdx, rcx, rbx, rsi, rdi, rbp,
 /// rsp 7, r8 to r15, the return address 16, xmm0 to xmm15 at 17 to 32),
@@ -522,12 +535,15 @@ fn lookup_frame(s: Int, pc: Int, darwin: Bool) -> Bool {
   let set = s + FC + 2 * FC_BYTES * (((pc >> 2).wrapping_mul(-7046029254386353131) >> 57) & (FC_ENTRIES / 2 - 1))
   if rt.mem_load(set, 0, 8) == pc {
     fc_restore(s, set)
+    rt.mem_store(s, H_FCE, set, 8)
     return true
   }
   if rt.mem_load(set, FC_BYTES, 8) == pc {
     fc_restore(s, set + FC_BYTES)
+    rt.mem_store(s, H_FCE, set + FC_BYTES, 8)
     return true
   }
+  rt.mem_store(s, H_FCE, 0, 8)
   // the first way's entry moves to the second, the new one goes first
   scratch_copy(set + FC_BYTES, set, FC_BYTES)
   rt.mem_store(set, 0, 0, 8)
@@ -568,7 +584,9 @@ fn lookup_frame(s: Int, pc: Int, darwin: Bool) -> Bool {
     }
     w += 1
   }
+  rt.mem_store(e, FC_LP, 0, 8)
   rt.mem_store(e, 0, pc, 8)
+  rt.mem_store(s, H_FCE, e, 8)
   true
 }
 
@@ -589,8 +607,15 @@ fn personality(version: Int, actions: Int, cls: Int, exc: Int, ctx: Int) -> Int 
     return URC_CONTINUE_UNWIND
   }
   let regs = rt.mem_load(ctx, H_CUR, 8)
-  let func = rt.mem_load(ctx, H_BEGIN, 8)
-  let lp = landing(lsda, func, rt.mem_load(regs, PC, 8) - 1)
+  let fce = rt.mem_load(ctx, H_FCE, 8)
+  let known = if fce != 0 { rt.mem_load(fce, FC_LP, 8) } else { 0 }
+  var lp = known - 1
+  if known == 0 {
+    lp = landing(lsda, rt.mem_load(ctx, H_BEGIN, 8), rt.mem_load(regs, PC, 8) - 1)
+    if fce != 0 {
+      rt.mem_store(fce, FC_LP, lp + 1, 8)
+    }
+  }
   if lp == 0 {
     return URC_CONTINUE_UNWIND
   }
