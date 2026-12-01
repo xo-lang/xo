@@ -553,6 +553,12 @@ Costs and how they are held:
   NEON rows and enc_amd64's 29 rows (from clang's output). Still
   scalar: an expression of more than one operation, a checked product,
   a narrow reduction, a range check narrower than the loop's element.
+  `xo bench --ab` of veckern's new rows (3 rounds and a warmup), before
+  (e2d8025524: e260150a0d with the rows) against after (a69373ed8e, the
+  pushed facf17b456's tree): linux/arm64 add_u8 4 reps wall_ms 2473 to
+  156.6, B/A 0.063 (0.061 to 0.067); add_i16 2 reps wall_ms 1406 to
+  176.6, B/A 0.126 (0.125 to 0.128); linux/amd64 add_u8 8 reps wall_ms
+  5044 to 140.7, B/A 0.028 (0.028 to 0.028).
 
 - Stage 5 first cut, 2026-11-24 (Xo Lang 1, task #713): a List[Int]
   min or max gets a vector loop on x86-64 too, with SSE4.2's pcmpgtq
