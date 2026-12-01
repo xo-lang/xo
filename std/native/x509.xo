@@ -1,6 +1,7 @@
 // std/x509 (spec/std.md 41) natively: the TLS stack's certificate parser
 // and verifier (std/native/llrt x509cert.xo and x509verify.xo, Go's
 // crypto/x509 ported), their Cert converted to the public Certificate.
+use std/big
 use std/crypto
 use std/netip
 use std/x509
@@ -1269,105 +1270,67 @@ fn parse_pkcs12(data: Bytes, password: Str) -> x509.Pkcs12 ! x509.CertErr {
 
 /// A decimal number's digits, least significant first, without leading
 /// zeros ([] is zero).
-fn dec_of(s: Str) -> List[Int]? {
-  if s.is_empty() {
+// OID arcs of any size (Go's big.Int arcs). An arc of up to 18 decimal
+// digits or 8 base-128 groups is an Int; a longer one goes through
+// std/big, whose text conversion is Go's divide and conquer. A digit per
+// Int, as before task #1072's review (F-x2), made parse_certificates of a
+// 33 KB certificate with one long policy arc take 4.1 s (Go: under 1 ms).
+
+/// A decimal arc ("" or a byte that is not a digit: None); leading zeros
+/// are allowed, as Go's SetString.
+fn dec_arc(s: Str) -> big.BigInt? {
+  let b = s.bytes()
+  if b.is_empty() {
     return None
   }
-  var d: List[Int] = []
-  let b = s.bytes()
-  var i = b.len() - 1
-  while i >= 0 {
-    let v = Int(b[i]) - 48
-    if v < 0 || v > 9 {
+  for c in b {
+    if Int(c) < 48 || Int(c) > 57 {
       return None
     }
-    d.push(v)
-    i -= 1
   }
-  Some(dec_trim(d))
-}
-
-fn dec_trim(d: List[Int]) -> List[Int] {
-  var n = d.len()
-  while n > 0 && d[n - 1] == 0 {
-    n -= 1
+  if b.len() <= 18 {
+    var v = 0
+    for c in b {
+      v = v * 10 + Int(c) - 48
+    }
+    return Some(big.from_int(v))
   }
-  d[0..n]
-}
-
-/// d * m + a, for small m and a.
-fn dec_mul_add(d: List[Int], m: Int, a: Int) -> List[Int] {
-  var out: List[Int] = []
-  var carry = a
-  for x in d {
-    let v = x * m + carry
-    out.push(v % 10)
-    carry = v / 10
-  }
-  while carry > 0 {
-    out.push(carry % 10)
-    carry = carry / 10
-  }
-  dec_trim(out)
-}
-
-/// d / m and d % m, for small m.
-fn dec_divmod(d: List[Int], m: Int) -> (List[Int], Int) {
-  var q: List[Int] = d.map(fn(_) { 0 })
-  var r = 0
-  var i = d.len() - 1
-  while i >= 0 {
-    let v = r * 10 + d[i]
-    q[i] = v / m
-    r = v % m
-    i -= 1
-  }
-  (dec_trim(q), r)
-}
-
-/// d's value when it is under limit, else None.
-fn dec_small(d: List[Int], limit: Int) -> Int? {
-  if d.len() > 18 {
-    return None
-  }
-  var v = 0
-  var i = d.len() - 1
-  while i >= 0 {
-    v = v * 10 + d[i]
-    i -= 1
-  }
-  if v < limit { Some(v) } else { None }
-}
-
-fn dec_text(d: List[Int]) -> Str {
-  if d.is_empty() {
-    return "0"
-  }
-  var b = BytesBuilder.with_capacity(d.len())
-  var i = d.len() - 1
-  while i >= 0 {
-    b.write_byte(UInt8(48 + d[i]))
-    i -= 1
-  }
-  b.freeze().to_str() ?? "0"
+  big.parse(s, 10).ok()
 }
 
 /// Go's appendBase128BigInt.
-fn dec_base128(var out: BytesBuilder, d: List[Int]) {
+fn arc_base128(var out: BytesBuilder, v: big.BigInt) {
+  let bs = v.bytes()
   var groups: List[Int] = []
-  var x = d
-  while !x.is_empty() {
-    let (q, r) = dec_divmod(x, 128)
-    groups.push(r)
-    x = q
-  }
-  if groups.is_empty() {
-    groups.push(0)
-  }
-  var i = groups.len() - 1
+  var acc = 0
+  var bits = 0
+  var i = bs.len() - 1
   while i >= 0 {
-    out.write_byte(UInt8(if i > 0 { groups[i] | 128 } else { groups[i] }))
+    // xo:allow XO0923 bits is 0 to 6 here and acc under 2^6, so a byte shifted by it stays under 2^15
+    acc = acc | (Int(bs[i]) << bits)
+    bits += 8
+    while bits >= 7 {
+      groups.push(acc & 127)
+      acc = acc >> 7
+      bits -= 7
+    }
     i -= 1
+  }
+  if bits > 0 {
+    groups.push(acc)
+  }
+  var n = groups.len()
+  while n > 1 && groups[n - 1] == 0 {
+    n -= 1
+  }
+  if n == 0 {
+    groups.push(0)
+    n = 1
+  }
+  var k = n - 1
+  while k >= 0 {
+    out.write_byte(UInt8(if k > 0 { groups[k] | 128 } else { groups[k] }))
+    k -= 1
   }
 }
 
@@ -1378,67 +1341,90 @@ fn oid_contents_any(dotted: Str) -> Bytes? {
   if ps.len() < 2 {
     return None
   }
-  var arcs: List[List[Int]] = []
+  var arcs: List[big.BigInt] = []
   for p in ps {
-    arcs.push(dec_of(p)?)
+    arcs.push(dec_arc(p)?)
   }
-  let first = dec_small(arcs[0], 3)?
-  if first < 2 {
-    dec_small(arcs[1], 40)?
+  let first = arcs[0].to_int() ?? 3
+  if first > 2 {
+    return None
+  }
+  if first < 2 && (arcs[1].to_int() ?? 40) >= 40 {
+    return None
   }
   var b = BytesBuilder.with_capacity(ps.len() * 2)
-  dec_base128(b, dec_mul_add(arcs[1], 1, first * 40))
+  arc_base128(b, arcs[1].add(big.from_int(first * 40)))
   for a in arcs[2..arcs.len()] {
-    dec_base128(b, a)
+    arc_base128(b, a)
   }
   Some(b.freeze())
+}
+
+/// An arc's base-128 groups (most significant first) as a BigInt.
+fn groups_big(g: List[Int]) -> big.BigInt {
+  var out = BytesBuilder.with_capacity(g.len())
+  var rev: List[Int] = []
+  var acc = 0
+  var bits = 0
+  var i = g.len() - 1
+  while i >= 0 {
+    // xo:allow XO0923 bits is 0 to 7 here and acc under 2^7, so a 7-bit group shifted by it stays under 2^15
+    acc = acc | (g[i] << bits)
+    bits += 7
+    while bits >= 8 {
+      rev.push(acc & 255)
+      acc = acc >> 8
+      bits -= 8
+    }
+    i -= 1
+  }
+  if bits > 0 {
+    rev.push(acc)
+  }
+  var k = rev.len() - 1
+  while k >= 0 {
+    out.write_byte(UInt8(rev[k]))
+    k -= 1
+  }
+  big.from_bytes(out.freeze())
 }
 
 /// Go's OID.String of OBJECT IDENTIFIER contents, arcs of any size; ""
 /// for contents that are not one (a parse has checked them).
 fn oid_text_any(c: Bytes) -> Str {
   var parts: List[Str] = []
-  var d: List[Int] = []
-  var first = true
+  var g: List[Int] = []
   var open = false
   for x in c {
     if !open && Int(x) == 128 {
       return ""
     }
-    d = dec_mul_add(d, 128, Int(x) & 127)
+    g.push(Int(x) & 127)
     open = Int(x) >= 128
     if !open {
-      if first {
-        match dec_small(d, 80) {
-          Some(v) => {
-            parts.push("${v / 40}")
-            parts.push("${v % 40}")
-          }
-          None => {
-            // 2 and the rest: d - 80
-            var rest = d
-            var borrow = 80
-            var k = 0
-            while borrow > 0 {
-              let v = rest[k] - (borrow % 10)
-              borrow = borrow / 10
-              if v < 0 {
-                rest[k] = v + 10
-                borrow += 1
-              } else {
-                rest[k] = v
-              }
-              k += 1
-            }
-            parts.push("2")
-            parts.push(dec_text(dec_trim(rest)))
-          }
+      let first = parts.is_empty()
+      if g.len() <= 8 {
+        var v = 0
+        for y in g {
+          v = (v << 7) | y
         }
-        first = false
+        if !first {
+          parts.push("${v}")
+        } else if v < 80 {
+          parts.push("${v / 40}")
+          parts.push("${v % 40}")
+        } else {
+          parts.push("2")
+          parts.push("${v - 80}")
+        }
+      } else if first {
+        // 2 and the rest: at least 2^56 - 80
+        parts.push("2")
+        parts.push(groups_big(g).sub(big.from_int(80)).text(10))
       } else {
-        parts.push(dec_text(d))
+        parts.push(groups_big(g).text(10))
       }
-      d = []
+      g = []
     }
   }
   if open || parts.is_empty() {

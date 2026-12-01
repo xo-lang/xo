@@ -471,3 +471,77 @@ test "a certificate over 16 MiB is written with a 4 byte DER length and parses, 
   expect(back.dns_names[899999]) == "h899999.example.com"
   back.check_signature_from(back).or_fault("signature")
 }
+
+// task #1072 (x509 review F-x2): an OID arc of any size, held as one
+// decimal digit per Int, made parse_certificates of a 33 KB certificate
+// with one long policy arc take 4.1 s (Go 1.26.11: under 1 ms), and
+// create_certificate of such a template as long. Long arcs now convert
+// through std/big (Go's divide and conquer). The
+// rows are Go 1.26.11's ParseOID (contents hex, then String) and, for the
+// second list, String of OID contents (gen: ~/xo-lead/notes/xo-lang-2/
+// prov/review/oidarc/want).
+const OID_TEXT: List[(Str, Str)] = [
+  ("0.0", "00 0.0"),
+  ("1.39", "4f 1.39"),
+  ("2.0", "50 2.0"),
+  ("2.47", "7f 2.47"),
+  ("1.2.0", "2a00 1.2.0"),
+  ("1.2.0007", "2a07 1.2.7"),
+  ("00.01.002", "0102 0.1.2"),
+  ("1.2.72057594037927935", "2affffffffffffff7f 1.2.72057594037927935"),
+  ("1.2.72057594037927936", "2a818080808080808000 1.2.72057594037927936"),
+  ("1.2.72057594037927937", "2a818080808080808001 1.2.72057594037927937"),
+  ("1.2.268435455", "2affffff7f 1.2.268435455"),
+  ("1.2.268435456", "2a8180808000 1.2.268435456"),
+  ("1.2.99999999", "2aafd7c17f 1.2.99999999"),
+  ("1.2.100000000", "2aafd7c200 1.2.100000000"),
+  ("1.2.10000000000000000", "2a91e1dea6fe848000 1.2.10000000000000000"),
+  ("1.2.9223372036854775808", "2a81808080808080808000 1.2.9223372036854775808"),
+  ("1.2.1606938044258990275541962092341162602522202993782792835313721", "2a908080808080808080808080808080808080808080808080808080e039 1.2.1606938044258990275541962092341162602522202993782792835313721"),
+  ("2.72057594037927855", "ffffffffffffff7f 2.72057594037927855"),
+  ("2.72057594037927856", "818080808080808000 2.72057594037927856"),
+  ("2.72057594037927936", "818080808080808050 2.72057594037927936"),
+  ("2.10000000000000000000000000000000000000007", "f5c6a9f8f0ebcaa5fed7b9fad8a08080808057 2.10000000000000000000000000000000000000007"),
+  ("1.2.999999999999999999999999999999999999999999999999999999999999.5.5192296858534827628530496329220099", "2a89fabccea68be6c4a4a887aee2a18b92c6acc3b28fffffffffffffff7f058180808080808080808080808080808003 1.2.999999999999999999999999999999999999999999999999999999999999.5.5192296858534827628530496329220099"),
+  ("1.40", "invalid oid"),
+  ("3.1", "invalid oid"),
+  ("1", "invalid oid"),
+  ("1..2", "invalid oid"),
+  ("1.2.x", "invalid oid"),
+  ("1.2.+3", "invalid oid"),
+  ("", "invalid oid"),
+]
+
+const OID_DER: List[(Str, Str)] = [
+  ("ffffffffffffff7f", "2.72057594037927855"),
+  ("818080808080808000", "2.72057594037927856"),
+  ("81808080808080804f", "2.72057594037927935"),
+  ("818080808080808050", "2.72057594037927936"),
+  ("2affffffffffffffffffffffffffffffffffffffff7f", "1.2.178405961588244985132285746181186892047843327"),
+]
+
+test "OIDs of any size are read and written as Go's ParseOID and String (review F-x2)" {
+  for (s, want) in OID_TEXT {
+    let got = match x509.parse_oid(s) {
+      Ok(o) => "${o.der.to_hex()} ${o.display()}"
+      Err(e) => e.msg
+    }
+    expect(got) == want
+  }
+  for (h, want) in OID_DER {
+    expect(x509.oid_from_binary(Bytes.from_hex(h).or_fault("hex")).or_fault("oid").display()) == want
+  }
+}
+
+test "a certificate policy with a 16 KB arc is written and read in under 100 ms (review F-x2)" uses (rand, clock) {
+  let key = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+  let policy = "1.2." + "9".repeat(40000)
+  let t = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "x"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, policies: [policy]}
+  let t0 = os.clock.now()
+  let c = x509.create_certificate(os.rand, t, key.public_key(), None, key).or_fault("create")
+  let back = x509.parse(c.raw).or_fault("parse")
+  let took = os.clock.now() - t0
+  expect(c.raw.len() > 16000) == true
+  expect(back.policies) == [policy]
+  expect(took < 100ms) == true
+}
