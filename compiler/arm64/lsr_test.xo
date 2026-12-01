@@ -161,6 +161,18 @@ test "x86_copy_runs: overlapping ranges, two other bases, and a later read of r1
   expect(x86_copy_runs(d, 0)) == "\tmovdqu 8(%rbx), %xmm15\n\tmovdqu %xmm15, 16(%rsp)\n\tmovq $1, %r11\n\tretq"
 }
 
+test "x86_copy_runs: words stored just before stay word by word (no 16 byte load of two 8 byte stores)" {
+  // task #1077: list_sort[netip.Addr]'s swap stored a spilled pair at
+  // 8(%rsp) and 16(%rsp), then copied both out with one movdqu load
+  let a = "\tmovq 48(%r10), %r11\n\tmovq %r11, 8(%rsp)\n\tmovq 56(%r10), %r11\n\tmovq %r11, 16(%rsp)\n\tmovq %rdi, 24(%r12)\n\tmovq 8(%rsp), %r11\n\tmovq %r11, 48(%r12)\n\tmovq 16(%rsp), %r11\n\tmovq %r11, 56(%r12)\n\tmovq $1, %r11\n\tretq"
+  expect(x86_copy_runs(a, 0)) == a
+  // a store to other words, or one before a label, leaves the pairing
+  let b = "\tmovq %rax, 32(%rsp)\n\tmovq 8(%rsp), %r11\n\tmovq %r11, 48(%r12)\n\tmovq 16(%rsp), %r11\n\tmovq %r11, 56(%r12)\n\tmovq $1, %r11\n\tretq"
+  expect(x86_copy_runs(b, 0)) == "\tmovq %rax, 32(%rsp)\n\tmovdqu 8(%rsp), %xmm15\n\tmovdqu %xmm15, 48(%r12)\n\tmovq $1, %r11\n\tretq"
+  let c = "\tmovq %rax, 8(%rsp)\n.L1:\n\tmovq 8(%rsp), %r11\n\tmovq %r11, 48(%r12)\n\tmovq 16(%rsp), %r11\n\tmovq %r11, 56(%r12)\n\tmovq $1, %r11\n\tretq"
+  expect(x86_copy_runs(c, 0)) == "\tmovq %rax, 8(%rsp)\n.L1:\n\tmovdqu 8(%rsp), %xmm15\n\tmovdqu %xmm15, 48(%r12)\n\tmovq $1, %r11\n\tretq"
+}
+
 test "x86_fold_into: a load becomes the memory source of its one reader" {
   expect(x86_fold_into("adcq $u1, $d0", 1, "16")) == "adcq 16($u1), $d0"
   expect(x86_fold_into("movq $u0, %rax\nmulq $u1\nmovq %rax, $d0\nmovq %rdx, $d1", 1, "")) == "movq $u0, %rax\nmulq ($u1)\nmovq %rax, $d0\nmovq %rdx, $d1"

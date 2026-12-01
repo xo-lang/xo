@@ -1865,6 +1865,44 @@ fn movq_ops(l: Str) -> (Str, Str, Bool) {
 /// The fewest words a run of x86_copy_runs copies with rep movsq.
 const X86_REP_MIN = 32
 
+/// How many lines before a run x86_stored_near looks for a store.
+const X86_STLF_WINDOW = 24
+
+/// Whether a line in the straight code before line i (at most
+/// X86_STLF_WINDOW lines, stopping at a label, jump, call or return)
+/// stores into one of the k words from base plus off with a store narrower
+/// than 16 bytes: a movdqu load of such words cannot take its value from
+/// the store buffer (store to load forwarding needs one store covering
+/// the load) and waits until the stores reach the cache.
+fn x86_stored_near(ls: List[Str], i: Int, base: Str, off: Int, k: Int) -> Bool {
+  var j = i - 1
+  while j >= 0 && j >= i - X86_STLF_WINDOW {
+    let l = ls[j]
+    if !l.starts_with("\t") || l.starts_with("\tj") || l.starts_with("\tcall") || l.starts_with("\tret") {
+      return false
+    }
+    if !l.starts_with("\tmovdqu ") && !l.starts_with("\tcmp") && !l.starts_with("\ttest") {
+      var dst = ""
+      if l.starts_with("\tpopq ") {
+        dst = l["\tpopq ".len()..l.len()]
+      } else {
+        match l.rfind(", ") {
+          Some(p) => {
+            dst = l[p + 2..l.len()]
+          }
+          None => {}
+        }
+      }
+      let (db, dof, dok) = x86_base_off(dst)
+      if dok && db == base && dof + 8 > off && dof < off + 8 * k {
+        return true
+      }
+    }
+    j -= 1
+  }
+  false
+}
+
 /// A function's text with each run of two or more word copies between
 /// memory, `pushq A; popq B` (the parallel moves' memory to memory copy,
 /// which keeps r11) or `movq A, %r11; movq %r11, B`, each next pair a
@@ -1914,7 +1952,12 @@ fn x86_copy_runs(text: Str, rsp_ph: Int) -> Str {
     let apart = ao + 8 * k <= bo || bo + 8 * k <= ao
     let bases = (ab == "%rsp") != (bb == "%rsp") || (ab == bb && apart)
     let free = form == 0 || x86_r11_dead(ls, i + 2 * k)
-    if k < 2 || !aok || !bok || !bases || !free {
+    // a source word written just before by a word store: a 16 byte load
+    // of two of them gets no store forwarding and waits for both stores
+    // (task #1077: netip's Addr swap in list_sort, a spilled pair stored
+    // then copied out, 24 to 30 ms on the amd64 host)
+    let fresh = k < X86_REP_MIN && x86_stored_near(ls, i, ab, ao, k)
+    if k < 2 || !aok || !bok || !bases || !free || fresh {
       for q in i..i + 2 * k {
         x86_put_pre(out, pre, q, q + 1)
         out.push(ls[q])
