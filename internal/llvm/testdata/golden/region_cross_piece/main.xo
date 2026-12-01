@@ -1,0 +1,123 @@
+// std/region reads a value that lies across two of its 1 GiB pieces
+// (task #1072, region review F-r1): the readers' slow paths, which no
+// test reached (xo test's world never maps files, and the stress
+// program's largest file is 1 MiB). A sparse file of region.CHUNK + 16
+// bytes holds 16 known bytes at CHUNK - 8; every reader at every offset
+// of them is checked against the value built from those bytes by shifts.
+// Where files are not mapped (Windows, wasi, FreeBSD, a sanitizer run)
+// region refuses a file over CHUNK with its documented error, which is
+// checked instead, and the same lines print.
+
+use std/region
+
+const D: List[Int] = [0x01, 0xff, 0x7f, 0x80, 0x00, 0xc0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x7f, 0xf8]
+
+fn model(i: Int, w: Int) -> Int {
+  var v = 0
+  for k in 0..w {
+    v = v | D[i + k].wrapping_shl(8 * k)
+  }
+  v
+}
+
+fn signed32(v: Int) -> Int { if v >= 0x80000000 { v - 0x100000000 } else { v } }
+
+fn hex(i: Int, n: Int) -> Str {
+  var b = BytesBuilder.with_capacity(n)
+  for k in 0..n {
+    b.write_byte(UInt8(D[i + k]))
+  }
+  b.freeze().to_hex()
+}
+
+// the reads one Region r makes at offsets at + 0 to at + 15, against the
+// model; returns the number of reads and prints each mismatch
+fn check(out: Stdio, r: region.Region, at: Int, label: Str) -> Int {
+  var n = 0
+  for i in 0..16 {
+    var got: List[Str] = []
+    var want: List[Str] = []
+    got.push("u8 ${Int(r.u8(at + i))}")
+    want.push("u8 ${D[i]}")
+    if i <= 14 {
+      got.push("u16 ${r.u16_le(at + i)}")
+      want.push("u16 ${model(i, 2)}")
+    }
+    if i <= 12 {
+      got.push("u32 ${r.u32_le(at + i)}")
+      want.push("u32 ${model(i, 4)}")
+      got.push("i32 ${r.i32_le(at + i)}")
+      want.push("i32 ${signed32(model(i, 4))}")
+      got.push("f32 ${Int(r.f32_le(at + i).to_bits())}")
+      want.push("f32 ${model(i, 4)}")
+    }
+    if i <= 8 {
+      got.push("u64 ${r.u64_le(at + i)}")
+      want.push("u64 ${model(i, 8)}")
+      got.push("f64 ${r.f64_le(at + i).to_bits()}")
+      want.push("f64 ${model(i, 8)}")
+    }
+    if i <= 11 {
+      got.push("bytes ${r.bytes(at + i, 5).to_hex()}")
+      want.push("bytes ${hex(i, 5)}")
+    }
+    for k in 0..got.len() {
+      n += 1
+      if got[k] != want[k] {
+        out.println("${label} offset ${i}: got ${got[k]}, want ${want[k]}")
+      }
+    }
+  }
+  n
+}
+
+fn main(os: Os) ! {
+  let out = os.stdio
+  let maps = match target.os {
+    TargetOs.Darwin | TargetOs.Linux => true
+    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => false
+  }
+  // the reads one pass makes, for the lines a refusing target prints
+  var reads = 0
+  for i in 0..16 {
+    reads += 1 + (if i <= 14 { 1 } else { 0 }) + (if i <= 12 { 3 } else { 0 }) + (if i <= 8 { 2 } else { 0 }) + (if i <= 11 { 1 } else { 0 })
+  }
+  if !maps {
+    out.println("whole region: ${reads} reads across the pieces")
+    out.println("slice: ${reads} reads across the pieces")
+    out.println("done")
+    return
+  }
+  let base = os.fs.sub(os.env.get("TMPDIR") ?? "/tmp")
+  let name = "xo-region-cross-${os.rand.int(0, 1000000000)}"
+  base.create_dir_all(name)?
+  let root = base.sub(name)
+  let f = root.create("big.bin")?
+  f.truncate(region.CHUNK + 16)?
+  var b = BytesBuilder.with_capacity(16)
+  for v in D {
+    b.write_byte(UInt8(v))
+  }
+  f.write_at(region.CHUNK - 8, b.freeze())?
+  f.close()?
+  match region.map(root, "big.bin") {
+    Ok(r) => {
+      if r.len() != region.CHUNK + 16 {
+        out.println("len ${r.len()}")
+      }
+      out.println("whole region: ${check(out, r, region.CHUNK - 8, "whole")} reads across the pieces")
+      out.println("slice: ${check(out, r.slice(region.CHUNK - 8, 16), 0, "slice")} reads across the pieces")
+    }
+    Err(e) => {
+      // a sanitizer build does not map files: the documented refusal
+      let want = "a file of ${region.CHUNK + 16} bytes cannot be mapped here and is too large to read whole"
+      if !"${e}".contains(want) {
+        out.println("map: ${e}")
+      }
+      out.println("whole region: ${reads} reads across the pieces")
+      out.println("slice: ${reads} reads across the pieces")
+    }
+  }
+  base.remove_all(name)?
+  out.println("done")
+}

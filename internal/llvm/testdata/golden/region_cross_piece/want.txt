@@ -1,0 +1,6 @@
+exit 0
+--- stdout
+whole region: 100 reads across the pieces
+slice: 100 reads across the pieces
+done
+--- stderr

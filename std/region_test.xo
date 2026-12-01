@@ -117,8 +117,9 @@ test "every accessor at every offset reads what binary reads from the bytes" {
 // Xo model that assembles the little endian value from the file's bytes
 // by shifts (not std/binary, which region's readers once called). A
 // View[Float32]'s load sets a signaling NaN's quiet bit (spec/core.md);
-// f32_le keeps it. Reads across region.CHUNK need a file past 1 GiB and
-// are std/evidence/region's stress.
+// f32_le keeps it. Reads across region.CHUNK need a mapped file past
+// 1 GiB, which xo test's world never maps: the golden region_cross_piece
+// (internal/llvm/testdata/golden) reads them.
 
 fn rg_le(d: Bytes, i: Int, w: Int) -> Int {
   var v = 0
