@@ -1245,7 +1245,7 @@ fn split_build(os: Os, ctx: Ctx, clang: Str, lls: List[Str], others: List[Str], 
       // hash, so the build's random directory made two builds of the same
       // IR differ (gotchas/windows-thinlto-module-path.md)
       let args = module_args(opts[next], c, target, giants[next]) + ["-c", base_name(lls[next]), "-o", base_name(objs[next])]
-      match os.proc.cmd(clang, args).dir(dir_name(lls[next])).merge_stderr().spawn() {
+      match os.proc.cmd(clang, no_repro(args)).dir(dir_name(lls[next])).merge_stderr().spawn() {
         Ok(ch) => running.push((next, ch))
         Err(e) => fails.push("${lls[next]}: ${e}\n")
       }

@@ -187,7 +187,8 @@ fn run_clang(os: Os, clang: Str, args: List[Str], extra: List[Str], input: Str) 
     full.push(e)
   }
   full.push(input)
-  match os.proc.cmd(clang, full).output() {
+  // -fno-crash-diagnostics: a crashing clang leaves no reproducer in /tmp (#1092)
+  match os.proc.cmd(clang, ["-fno-crash-diagnostics"] + full).output() {
     Ok(o) => (o.stdout, o.stderr, o.code == 0)
     Err(_) => (b"", b"", false)
   }

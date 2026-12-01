@@ -1680,3 +1680,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [udp-port-zero-then-tcp-same-port.md](udp-port-zero-then-tcp-same-port.md): a UDP port picked with :0 can be taken for TCP; pick again (dns stress, #1072)
 - [evidence-programs-break-unseen.md](evidence-programs-break-unseen.md): std/evidence programs had no build check; TestEvidenceProgramsBuild builds them all
 - [serial-step-heartbeat-not-forwarded.md](serial-step-heartbeat-not-forwarded.md): Observed 2026-12-01 (#1079): the hourly step's own heartbeat stayed on the host, so heavyd saw lead-hourly silent 30 min; og_progress now forwards it
+- [clang-crash-reproducers-fill-tmp.md](clang-crash-reproducers-fill-tmp.md): Observed 2026-12-01 (#1092): a crashed or killed clang left a 60 to 90 MB /tmp/prog-*.ll and a .sh; xo passes -fno-crash-diagnostics

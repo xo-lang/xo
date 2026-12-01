@@ -278,3 +278,13 @@ fn with_target_attrs(ir: Str, attrs: Str, every: Bool = false) -> Str {
   }
   s
 }
+
+/// no_repro: args with -fno-crash-diagnostics first. A clang that crashes
+/// or is stopped by a signal otherwise writes a crash reproducer to the
+/// temporary directory, a copy of its whole input (for xo's IR,
+/// /tmp/prog-XXXXXX.ll of 60 to 90 MB, and a .sh), which nothing removes:
+/// 316 took 21 GB on an offload host from 2026-11-15 to 11-30 (#1092).
+/// Every clang call that compiles or links goes through it.
+fn no_repro(args: List[Str]) -> List[Str] {
+  ["-fno-crash-diagnostics"] + args
+}

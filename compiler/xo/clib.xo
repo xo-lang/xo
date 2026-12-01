@@ -98,7 +98,7 @@ fn ar_static(os: Os, goos: Str, cc: Str, flags: List[Str], ir_flags: List[Str], 
   }
   objs.push("${out}.ctor.o")
   let one = "${out}.lib.o"
-  var msg = run_out(os, cc, flags + ["-r", "-nostdlib", "-o", one] + objs)
+  var msg = run_out(os, cc, no_repro(flags) + ["-r", "-nostdlib", "-o", one] + objs)
   for ob in objs {
     if ob.starts_with("${out}.") {
       os.fs.remove(ob).ignore_err("a staged object")
@@ -161,7 +161,7 @@ fn ar_static(os: Os, goos: Str, cc: Str, flags: List[Str], ir_flags: List[Str], 
 /// cc with flags compiling or assembling src into obj; the error text, or
 /// "".
 fn cc_object(os: Os, cc: Str, flags: List[Str], src: Str, obj: Str) -> Str {
-  run_out(os, cc, flags + ["-c", src, "-o", obj])
+  run_out(os, cc, no_repro(flags) + ["-c", src, "-o", obj])
 }
 
 /// Runs cmd with args: "" when it exited 0, else its output.

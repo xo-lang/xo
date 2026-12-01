@@ -107,7 +107,7 @@ fn cc_assemble(os: Os, cc: Str, flags: List[Str], srcs: List[Str], jobs: Int) ->
   var fails: List[Str] = []
   while next < srcs.len() || !running.is_empty() {
     while next < srcs.len() && running.len() < jobs.max(1) {
-      match os.proc.cmd(cc, cflags + ["-c", base_name(srcs[next]), "-o", base_name(objs[next])]).dir(dir_name(srcs[next])).merge_stderr().spawn() {
+      match os.proc.cmd(cc, no_repro(cflags) + ["-c", base_name(srcs[next]), "-o", base_name(objs[next])]).dir(dir_name(srcs[next])).merge_stderr().spawn() {
         Ok(ch) => running.push((next, ch))
         Err(e) => fails.push("${srcs[next]}: ${e}\n")
       }

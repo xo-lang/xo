@@ -61,7 +61,7 @@ fn nolibc_preflight(os: Os, o: Opts, c: check.Checker, tgoos: Str, tgoarch: Str,
     return
   }
   var ok = false
-  let out = match os.proc.cmd(clang, ["-o", "${dir}/probe", s] + args0).output() {
+  let out = match os.proc.cmd(clang, no_repro(["-o", "${dir}/probe", s] + args0)).output() {
     Ok(r) => {
       ok = r.code == 0
       (r.stdout.to_str() ?? "") + (r.stderr.to_str() ?? "")
