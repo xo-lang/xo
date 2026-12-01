@@ -101,10 +101,19 @@ test "a map key or an Any type_url that is not UTF-8 is refused, as protobuf-go'
 
 test "a wire nested past 10,000 messages is refused by protojson as by prototext" {
   let r = b74_reg()
-  for (depth, ok) in [(9998, true), (10000, true), (10001, false), (100000, false)] {
+  for (depth, ok) in [(9998, true), (10000, true), (10001, false), (20000, false)] {
+    // 20,000, not 100,000 (#868's case for the Go backend's stack, which is
+    // gone): wasm's Bytes slices copy (decision 0330), so each of the 10,001
+    // levels protojson reads copies the wire below it, about 4 GB at 100,000
+    // levels, past wasm32's memory; the refusal is the same at any depth past
+    // the limit. The wire is built outermost first in one buffer (task #1056)
+    var lens = [0]
+    for k in 0..depth {
+      lens.push(1 + protobuf.size_varint(UInt64(lens[k])) + lens[k])
+    }
     var w = b""
-    for _ in 0..depth {
-      w = protobuf.append_bytes(protobuf.append_tag(b"", 3, 2), w)
+    for i in 0..depth {
+      w = protobuf.append_varint(protobuf.append_tag(w, 3, 2), UInt64(lens[depth - 1 - i]))
     }
     expect(protojson.marshal(r, "t.Inner", w).is_ok()) == ok
     expect(marshal(r, "t.Inner", w).is_ok()) == ok

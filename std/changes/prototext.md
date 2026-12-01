@@ -1,5 +1,20 @@
 # std/prototext changes
 
+## 2026-11-30: fix: the deep-nesting test fits wasm's memory
+
+- Kind: fix (test only; prototext and protojson are unchanged)
+- Commit: this push
+- Found by: tier 1056 stdwasm at 52f72cdb66 (`fatal: out of memory` in the 100,000-level case)
+- Go reference: none
+- Test: std/prototext_test.xo "a wire nested past 10,000 messages is refused by protojson as by prototext" (fails on wasm before, passes on wasm and native after)
+- Shipped in: not yet released
+
+Bytes slices copy on wasm (decision 0330), so each of the 10,001 levels
+protojson reads before refusing copied the wire below it: about 4 GB at
+100,000 levels. The case past the limit is now 20,000 levels (the refusal
+is the same), and the test builds the wire in one buffer instead of
+copying it once per level.
+
 ## 2026-11-24: fix: an Any whose type_url is not UTF-8 is refused
 
 - Kind: fix
