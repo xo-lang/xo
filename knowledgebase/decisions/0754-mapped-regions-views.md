@@ -2,6 +2,8 @@
 
 Status: Accepted (owner, 2026-11-23: "merge it in", the xo-ai session; drafted for the owner 2026-11-21; tasks #637 and #639). Built 2026-11-21 to 2026-11-23.
 
+Moved 2026-11-30: the AI code this decision names lives in the private repository xo-lang/llm (task #1055, xw decision #516); its paths are written xo-lang/llm:PATH. The decision stays in xo.
+
 ## Context
 
 - A `Str` or `Bytes` is two words, the object and a length word that packs a view's offset (`len | off << 32`, decisions 0330 and 0402), so a `Bytes` holds under 4 GiB. `read_mapped` (0402) maps a whole file as one `Bytes` and reads a file of 4 GiB or more instead.
@@ -21,7 +23,7 @@ Everything here is read-only and a value, as `Bytes` is, except `NumBuf`, which 
 6. **`use c`.** A C parameter pair `(const T *p, integer n)` of a `Packed` element type binds as one `View[T]` parameter, passed without a copy and kept alive for the call (decision 0460). Results stay copies.
 7. **Little endian.** A view's element order is the target's, and every target Xo builds is little endian; the spec says so.
 
-Built on them, std only: `std/safetensors` and `std/gguf` (headers parsed and checked, tensors as regions, no tensor read at load), and `examples/llm`, an inference engine on Metal through `use c`.
+Built on them, std only: `std/safetensors` and `std/gguf` (headers parsed and checked, tensors as regions, no tensor read at load), and `xo-lang/llm:engine`, an inference engine on Metal through `use c`.
 
 ## Consequences
 

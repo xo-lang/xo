@@ -6,15 +6,17 @@ with your recommendations"); xo-ai, the first user, confirmed it point
 by point the same day (its needs are in Context). This file is the plan
 the stages follow, and each stage records what it built here.
 
+Moved 2026-11-30: the AI code this decision names lives in the private repository xo-lang/llm (task #1055, xw decision #516); its paths are written xo-lang/llm:PATH. The decision stays in xo.
+
 ## Context
 
-examples/llm/metal loads model weights by reading many ranges of many
+xo-lang/llm:engine/metal loads model weights by reading many ranges of many
 files straight into GPU buffers. Xo cannot say that today:
 
 - `File.read_at(offset, max)` (spec/std.md section 3.1) returns new
   `Bytes` for one range. The bytes are then copied into their place, and
   ranges are read one at a time.
-- So the example does it in C (examples/llm/metal/xometal.m,
+- So the example does it in C (xo-lang/llm:engine/metal/xometal.m,
   `xg_fread_add`, `xg_fread_run`): each path is opened once with
   `F_NOCACHE`, a read is queued as (destination pointer, descriptor,
   offset, length), and the queue is run with `pread` loops on the
@@ -106,7 +108,7 @@ p976-977-xo-ai-answers.md):
    wasm goldens use_c_read_ranges and use_c_mutbytes_fault pass since
    task #1063, 2026-11-30.)
 6. **The bar.** The shim's `xg_fread_add`, `xg_fread_run`, `start`,
-   `poll` and `join` are replaced in examples/llm/metal with no speed
+   `poll` and `join` are replaced in xo-lang/llm:engine/metal with no speed
    loss, shown by `xo bench --ab` or the guarded model rows (xo-ai's
    numbers above are the ones to match).
 
@@ -184,7 +186,7 @@ program can implement (decision 0307): a new method would break those.
   in test mode (and giving std/testing the window's address) is the
   follow-up.
 - **Page aligned reads for a direct file.** xo-ai found (2026-11-26,
-  examples/llm/metal xometal.m fr_read, gotcha gpu-weights-not-resident)
+  xo-lang/llm:engine/metal xometal.m fr_read, gotcha gpu-weights-not-resident)
   that `F_NOCACHE` keeps a read out of the file cache only when the
   offset, the length and the memory are all page aligned; unaligned
   reads left about 40% of their bytes there, and a model run filled the

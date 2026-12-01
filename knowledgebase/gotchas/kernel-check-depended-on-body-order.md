@@ -4,7 +4,7 @@ Status: Observed (2026-11-26, task #1017; fixed the same day)
 
 ## Symptom
 
-`xo build` of examples/llm/metal failed in one second with dozens of XO1525 ("the kernel of this call is not
+`xo build` of xo-lang/llm:engine/metal failed in one second with dozens of XO1525 ("the kernel of this call is not
 known to the checker") in a file nobody had changed, on a tree that built before it and three minutes after
 it. The passing builds took 11 to 15 s.
 

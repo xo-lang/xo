@@ -145,7 +145,7 @@ const R_JOB = 40
 /// offset, its length and its memory's address: 16384, the page of the
 /// largest system (macOS on arm64), which the 4096 byte systems accept
 /// too. macOS's F_NOCACHE keeps a read out of the cache only then
-/// (examples/llm/metal xometal.m fr_read, 2026-11-26: unaligned reads left
+/// (xo-lang/llm:engine/metal xometal.m fr_read, 2026-11-26: unaligned reads left
 /// about 40% of their bytes in the cache).
 const R_PAGE = 16384
 /// A thread's bounce buffer: an unaligned range of a direct file is read

@@ -1,6 +1,6 @@
 # Metal compute kernels: what a run costs, and four shapes that look faster and are not
 
-Status: Observed (examples/llm/metal, 2026-11-21 to 2026-11-23; Apple silicon, Metal compute through `use c`)
+Status: Observed (xo-lang/llm:engine/metal, 2026-11-21 to 2026-11-23; Apple silicon, Metal compute through `use c`)
 
 ## Symptom
 

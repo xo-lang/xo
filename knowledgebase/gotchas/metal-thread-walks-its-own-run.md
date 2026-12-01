@@ -1,6 +1,6 @@
 # A Metal thread that walks its own run of memory loses to adjacent threads reading adjacent floats
 
-Status: Observed (2026-11-26, tasks #1012 and #1020, examples/llm/metal/kernels/ink.metal, Apple M5 Ultra)
+Status: Observed (2026-11-26, tasks #1012 and #1020, xo-lang/llm:engine/metal/kernels/ink.metal, Apple M5 Ultra)
 
 ## Symptom
 

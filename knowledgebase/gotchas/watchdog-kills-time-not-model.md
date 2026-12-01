@@ -5,7 +5,7 @@ Status: Observed (2026-11-25 18:55, task #952)
 ## Symptom
 
 The Mac Studio's kernel panicked (watchdogd timeout; the compressor at 100% of its segment limit, 100 swap
-files). The panic report lists six live `q284mg` processes (Qwen3-235B runs of examples/llm/metal, 18 to 48 GiB
+files). The panic report lists six live `q284mg` processes (Qwen3-235B runs of xo-lang/llm:engine/metal, 18 to 48 GiB
 resident each). The run script's log shows `WATCHDOG: ... stopping the run` six times in a row, each with an
 empty result line, the lowest free memory falling from 24 GB to 6 GB. One run at a time was the rule, and
 heavy.sh's `max_gb` never stopped anything.
@@ -25,14 +25,14 @@ Two faults in the run scripts' own watchdog (`one()` in the agent's scratch scri
 
 ## Fix
 
-`bench/qwen-lowbit/guard.sh` (`guard_run TAG OUT SECONDS CMD...`), which every model run script now sources:
+`xo-lang/llm:bench/qwen-lowbit/guard.sh` (`guard_run TAG OUT SECONDS CMD...`), which every model run script now sources:
 
 - the model is started through exec only (perl, then env, then the binary), so `$!` is the model's id; never a
   program that forks in that chain (`time`, a shell function, a pipeline);
 - a stop is TERM, then KILL 3 s later; the run's seconds are counted by the guard, not by an alarm;
 - before a run starts and after it ends, no model binary (`qNNNmg`, `gNNNmg`, `qserve35`) may be alive
   (`ps -axo comm`); after a watchdog stop, or when one is found alive, the script ends with status 1: no next run;
-- `bench/qwen-lowbit/guard_test.sh` runs a stand-in model through it: stopped runs leave nothing 5 s later, a
+- `xo-lang/llm:bench/qwen-lowbit/guard_test.sh` runs a stand-in model through it: stopped runs leave nothing 5 s later, a
   stand-in that ignores TERM is stopped all the same, a run does not start beside a live one, and the old form
   (time's id killed) is shown to leave its child alive.
 

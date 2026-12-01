@@ -1,6 +1,6 @@
 # A Metal buffer sized by a runtime batch while the kernel strides it by a compile-time constant
 
-Status: Observed (2026-11-27, examples/llm/metal, task #1020).
+Status: Observed (2026-11-27, xo-lang/llm:engine/metal, task #1020).
 
 ## Symptom
 
@@ -26,7 +26,7 @@ as a parameter (rows, slots, the ring's length) can follow a runtime value; a si
 
 - The room is one function, `ink_users_room(experts, bx)`, which ignores the batch and says why; a unit test
   reads `IKU` out of the kernel source and checks the room against it for several batches (ink_test.xo).
-- `bench/qwen-lowbit/ink_batch_check.sh` ends with a run at `XO_INK_BX=512` whose tokens must be those of the
+- `xo-lang/llm:bench/qwen-lowbit/ink_batch_check.sh` ends with a run at `XO_INK_BX=512` whose tokens must be those of the
   token at a time read: the model-level check that caught it.
 - When a constant becomes a runtime value, list every kernel-side use of the constant (`grep` the kernel
   sources for the `#define` and for literals derived from it) before changing the allocations, and run the

@@ -1,6 +1,6 @@
 # A reducing GPU kernel on one SIMD group is slow in a chain of small kernels
 
-Status: Observed (2026-11-26, examples/llm/metal/ink.xo, task #1001).
+Status: Observed (2026-11-26, xo-lang/llm:engine/metal/ink.xo, task #1001).
 
 ## Symptom
 

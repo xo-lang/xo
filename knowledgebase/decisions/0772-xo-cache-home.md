@@ -13,7 +13,7 @@ watch and serve state, and the rest of toolchain.md's cache table. `<user cache>
 Some caches have a variable of their own (`XO_BUILD_DIR`, `XO_BACKEND_CACHE_DIR`, `XO_BIN_CACHE`, `XO_GOCACHE`,
 `XO_MODCACHE`, `XO_CBIND_DIR`); most do not, and none moves them all. Two things showed the gap on 2026-11-26:
 
-- A sandbox (bench/xo-multistep, task #1010) that allowed writes only inside its directory and set
+- A sandbox (xo-lang/llm:bench/xo-multistep, task #1010) that allowed writes only inside its directory and set
   `XO_BACKEND_CACHE_DIR` there: `xo test` failed on `<user cache>/xo/build` (gotcha
   sandbox-xo-writes-under-user-cache.md). The way out was to give the sandboxed xo a `HOME` inside the sandbox,
   which moves every other program's files too.

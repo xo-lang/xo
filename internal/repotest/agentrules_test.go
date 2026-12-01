@@ -13,8 +13,9 @@ import (
 // TestAgentRulesRegistry: every enforcement and test path that
 // knowledgebase/infrastructure/agent-rules.md lists exists (task #139,
 // owner 2026-11-16: a rule whose hook, check or test went missing drifted
-// back to prose unseen). Repo paths always; ~/ paths and workstream: paths
-// only on a machine that has the lead directory or the xw repository, and
+// back to prose unseen). Repo paths always; ~/ paths, workstream: paths
+// and llm: paths (the private xo-lang/llm repository, task #1055) only on
+// a machine that has the lead directory or that repository, and
 // only when this tree's registry is the current one (task #659): those
 // paths are read from the live machine, so a release branch cut before a
 // workstream rename (tier 925 on rel-0551: test/pg_test.sh -> db_test.sh)
@@ -60,9 +61,13 @@ func agentRulesLive(dir string, data []byte) (bool, string) {
 }
 
 // checkAgentRules: the missing paths of rows, as errors, and the missing
-// live-machine paths (~/, workstream:) as warnings when live is false.
+// live-machine paths (~/, workstream:, llm:) as warnings when live is
+// false. The xo-lang/llm checkout is ws's sibling directory llm, checked
+// when its root's xo.work is there (an empty clone is not checked).
 func checkAgentRules(rows [][]string, root, home, ws string, live bool) (errs, warns []string) {
 	_, wsErr := os.Stat(ws)
+	llm := filepath.Join(filepath.Dir(ws), "llm")
+	_, llmErr := os.Stat(filepath.Join(llm, "xo.work"))
 	_, leadErr := os.Stat(filepath.Join(home, "xo-lead"))
 	for _, r := range rows {
 		for _, p := range append(agentRulePaths(r[2]), agentRulePaths(r[3])...) {
@@ -74,6 +79,11 @@ func checkAgentRules(rows [][]string, root, home, ws string, live bool) (errs, w
 					continue
 				}
 				full = filepath.Join(ws, strings.TrimPrefix(p, "workstream:"))
+			case strings.HasPrefix(p, "llm:"):
+				if llmErr != nil {
+					continue
+				}
+				full = filepath.Join(llm, strings.TrimPrefix(p, "llm:"))
 			case strings.HasPrefix(p, "~/"):
 				if leadErr != nil {
 					continue
@@ -199,25 +209,34 @@ func TestCheckAgentRulesWarnsOffMain(t *testing.T) {
 	home := t.TempDir()
 	ws := filepath.Join(home, "ws")
 	repo := t.TempDir()
-	for _, d := range []string{ws, filepath.Join(home, "xo-lead"), filepath.Join(repo, "scripts")} {
+	for _, d := range []string{ws, filepath.Join(home, "xo-lead"), filepath.Join(repo, "scripts"), filepath.Join(home, "llm")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// an llm checkout without xo.work (an empty clone) is not checked
+	errs, warns := checkAgentRules([][]string{{"llm", "h", "`llm:bench/gone.sh`", "none"}}, repo, home, ws, true)
+	if len(errs) != 0 || len(warns) != 0 {
+		t.Errorf("empty llm clone: errors %q warnings %q, want none", errs, warns)
+	}
+	if err := os.WriteFile(filepath.Join(home, "llm", "xo.work"), []byte("xo preview\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	rows := [][]string{
 		{"renamed", "h", "`workstream:test/pg_test.sh`", "none"},
+		{"moved", "h", "`llm:bench/gone.sh`", "none"},
 		{"lead", "h", "`~/xo-lead/gone.sh`", "none"},
 		{"repo", "h", "`scripts/gone.sh`", "none"},
 	}
-	errs, warns := checkAgentRules(rows, repo, home, ws, false)
+	errs, warns = checkAgentRules(rows, repo, home, ws, false)
 	if len(errs) != 1 || !strings.Contains(errs[0], "scripts/gone.sh") {
 		t.Errorf("off main errors: %q, want only the repo path", errs)
 	}
-	if len(warns) != 2 {
-		t.Errorf("off main warnings: %q, want the two machine paths", warns)
+	if len(warns) != 3 {
+		t.Errorf("off main warnings: %q, want the three machine paths", warns)
 	}
 	errs, warns = checkAgentRules(rows, repo, home, ws, true)
-	if len(errs) != 3 || len(warns) != 0 {
-		t.Errorf("live: errors %q warnings %q, want 3 errors", errs, warns)
+	if len(errs) != 4 || len(warns) != 0 {
+		t.Errorf("live: errors %q warnings %q, want 4 errors", errs, warns)
 	}
 }

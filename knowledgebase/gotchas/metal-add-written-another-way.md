@@ -37,7 +37,7 @@ its logits equalled the default's in every byte on the model. So the memory roun
   the old kernel fuses.
 - A unit test on made-up data is necessary and not enough: before a rewritten kernel becomes a default, compare
   the model's stream at every layer step (`XO_INK_DUMP=1`) or every generated step's logits byte for byte
-  (`bench/qwen-lowbit/ink_fuse_check.sh`) at a short and a long prompt.
+  (`xo-lang/llm:bench/qwen-lowbit/ink_fuse_check.sh`) at a short and a long prompt.
 - Make the unit test able to see a sum's order: made-up values built with divisors that are powers of two
   (`/ 8.0`, `/ 4096.0`) give sums that are exact in float32, so any order has the same bits. The router's
   rewritten kernel passed its test with a deliberately reversed order until the test's divisors were changed

@@ -4,7 +4,7 @@ Status: Observed (2026-11-27, task #1045).
 
 ## Symptom
 
-`inkt_attdk_pair(kh, d, keys, first, ring)` in examples/llm/metal/inkfuse_test.xo compares two kernels bit
+`inkt_attdk_pair(kh, d, keys, first, ring)` in xo-lang/llm:engine/metal/inkfuse_test.xo compares two kernels bit
 for bit. A copy of it for half caches added two buffers named `kh` and `vh`. The test passed for IEEE half
 and was pushed. The same test with bfloat16 caches failed, but only in some orders of the suite, and passed
 with any tolerance.

@@ -2,9 +2,11 @@
 
 Status: Accepted (owner, 2026-11-27, xw #501)
 
+Moved 2026-11-30: the AI code this decision names lives in the private repository xo-lang/llm (task #1055, xw decision #516); its paths are written xo-lang/llm:PATH. The decision stays in xo.
+
 ## Context
 
-The Inkling engine in examples/llm/metal computed everything in exact float32. It generates faster than
+The Inkling engine in xo-lang/llm:engine/metal computed everything in exact float32. It generates faster than
 mlx-lm and llama.cpp at every context length measured, and read a prompt 2.4 to 2.9 times slower than mlx-lm
 (bench/results/inkling-gap-2026-11-26.md). Task #1040 measured why
 (bench/results/inkling-read-ceiling-2026-11-27.md): the read's time is products by MetalPerformancePrimitives'
@@ -53,7 +55,7 @@ Fisher exact p under 0.10; they were 6 and 2 of 360, p 0.14. The exact opt-in ke
 
 ## Consequences
 
-- The engine's output is no longer bit for bit that of the float32 reference (examples/llm/inkref) in a
+- The engine's output is no longer bit for bit that of the float32 reference (xo-lang/llm:engine/inkref) in a
   batched read. Checks that compare bytes (a new kernel against the one it replaces, a batched read against
   a token at a time) run with the exact opt-in; the kernels' unit tests compile the exact source.
 - One token at a time (generation) does not use these kernels: its speed is unchanged. The tokens generated

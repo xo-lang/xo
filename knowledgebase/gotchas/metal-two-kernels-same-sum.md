@@ -1,6 +1,6 @@
 # Two Metal kernels with the same sum give different last bits
 
-Status: Observed (2026-11-26, task #974, examples/llm/metal/kernels/ds41.metal).
+Status: Observed (2026-11-26, task #974, xo-lang/llm:engine/metal/kernels/ds41.metal).
 
 ## Symptom
 

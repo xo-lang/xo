@@ -5,9 +5,11 @@ owner's agent survey item 3). Stage 1 (kernels in .metal files, checked
 by kernels_test.xo) is built; stage 2 (the build-time metal check through
 DEVELOPER_DIR, decision #353) follows.
 
+Moved 2026-11-30: the AI code this decision names lives in the private repository xo-lang/llm (task #1055, xw decision #516); its paths are written xo-lang/llm:PATH. The decision stays in xo.
+
 ## Context
 
-examples/llm/metal holds its Metal kernels as MSL inside Xo string
+xo-lang/llm:engine/metal holds its Metal kernels as MSL inside Xo string
 lists: about 3,760 source lines across gemma.xo (1,978), moe.xo (1,428),
 llama.xo (271) and main.xo (85), 169 of them with `${...}` interpolation,
 built by 47 `*_src` functions that take a name, element types, tile
@@ -36,7 +38,7 @@ version 4.0, so the runtime compiler works without the toolchain.
 
 ## Decision
 
-1. **Kernels live in .metal files.** `examples/llm/metal/kernels/`
+1. **Kernels live in .metal files.** `xo-lang/llm:engine/metal/kernels/`
    holds plain MSL (`common.metal` with the shared helpers such as `bf`
    and `nib4`, then one file per area: `llama.metal`, `gemma.metal`,
    `moe.metal`, `attn.metal`). Each is embedded at build time with
@@ -151,4 +153,4 @@ version 4.0, so the runtime compiler works without the toolchain.
 
 ## Stage 2 (2026-11-23, task #819; owner decision #353)
 
-The build-time check is `examples/llm/metal/kcheck.sh PROGRAM`. The built program's `ksrc DIR` writes the sources kcheck compiles (llama and gemma, exact and fast; 26B with the float cache and the 2 byte cache; since 2026-11-27, task #1030, Inkling's ink.metal: 7 sources) as .metal files. The script compiles each one with the Metal Toolchain's `metal -std=metal4.0`. It finds metal through xcrun, and falls back to Xcode's developer directory when the Command Line Tools are active (gotchas/metal-toolchain-needs-xcode-developer-dir.md). Errors carry the .metal file's line. s322 (2026-11-23): all 6 compile, and a planted unknown type in llama.metal fails as `llama.metal:344:32` with exit 1.
+The build-time check is `xo-lang/llm:engine/metal/kcheck.sh PROGRAM`. The built program's `ksrc DIR` writes the sources kcheck compiles (llama and gemma, exact and fast; 26B with the float cache and the 2 byte cache; since 2026-11-27, task #1030, Inkling's ink.metal: 7 sources) as .metal files. The script compiles each one with the Metal Toolchain's `metal -std=metal4.0`. It finds metal through xcrun, and falls back to Xcode's developer directory when the Command Line Tools are active (gotchas/metal-toolchain-needs-xcode-developer-dir.md). Errors carry the .metal file's line. s322 (2026-11-23): all 6 compile, and a planted unknown type in llama.metal fails as `llama.metal:344:32` with exit 1.

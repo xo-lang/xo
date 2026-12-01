@@ -1,6 +1,6 @@
 # xo in a sandbox still writes under the user cache
 
-Status: Observed (2026-11-26, bench/xo-multistep's sandbox, task #1010)
+Status: Observed (2026-11-26, xo-lang/llm:bench/xo-multistep's sandbox, task #1010)
 
 ## Symptom
 
@@ -39,7 +39,7 @@ Give the sandboxed xo a home inside the sandbox: `HOME=SANDBOX/.home`
 (and `XDG_CACHE_HOME=SANDBOX/.home/cache` for Linux), with `TMPDIR`
 inside it too. Every default root then falls inside the sandbox, and a
 variable added later does too. Keep that directory from one run to the
-next when cold builds matter: bench/xo-multistep's `fresh` leaves it, so
+next when cold builds matter: xo-lang/llm:bench/xo-multistep's `fresh` leaves it, so
 only a sandbox's first build is cold (its whole self-check takes 5 s).
 Setting `XO_BUILD_DIR` alone moves the path in the message and the next
 write fails instead.

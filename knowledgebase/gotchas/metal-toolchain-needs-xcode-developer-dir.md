@@ -12,4 +12,4 @@ With Xcode 27.2 and its Metal Toolchain 27B47 installed, `xcrun -sdk macosx meta
 
 ## Fix
 
-Run metal with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (metal 32023.922). `xcode-select -s` is a system change the owner decides. examples/llm/metal/kcheck.sh tries plain xcrun first and then Xcode's developer directory (decision 0766 stage 2), and fails with an install hint when neither has metal.
+Run metal with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (metal 32023.922). `xcode-select -s` is a system change the owner decides. xo-lang/llm:engine/metal/kcheck.sh tries plain xcrun first and then Xcode's developer directory (decision 0766 stage 2), and fails with an install hint when neither has metal.

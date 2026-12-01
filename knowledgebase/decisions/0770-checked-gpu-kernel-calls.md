@@ -7,14 +7,16 @@ signature with Metal's MSL as its first parser). How a call names its
 kernel (Decision 2 and 3 below) is this file's proposal and is not yet
 confirmed by the owner or by xo-ai, the first user. Extends decision
 0766. Built so far: the MSL signature reader, as an example module
-(examples/llm/metal/ksig.xo, 7 tests), which stage 1 moves into the
+(xo-lang/llm:engine/metal/ksig.xo, 7 tests), which stage 1 moves into the
 compiler.
+
+Moved 2026-11-30: the AI code this decision names lives in the private repository xo-lang/llm (task #1055, xw decision #516); its paths are written xo-lang/llm:PATH. The decision stays in xo.
 
 ## Context
 
 Decision 0766 put the Metal kernels in .metal files and checks that
 each name the host asks for exists. A call is still unchecked:
-`run(k, bufs, rows, ps)` (examples/llm/metal llama.xo, through
+`run(k, bufs, rows, ps)` (xo-lang/llm:engine/metal llama.xo, through
 `mg.xg_add`) binds `bufs` to the kernel's `[[buffer(0)]]`,
 `[[buffer(1)]]`, ... by position and `ps` to `[[buffer(30)]]`. A kernel
 that gains a buffer or a parameter word and a call that was not updated
@@ -143,7 +145,7 @@ compiler/check kernelsig.xo (the reader) and kernelcheck.xo (the check),
 hooked where an embedded `Str` is read (embed.xo), where a struct
 literal is checked (expr.xo) and after a call's arguments have their
 types (call.xo). Codes XO1522 to XO1525. What differs from the Decision
-above, each from running the check over examples/llm/metal (about 580
+above, each from running the check over xo-lang/llm:engine/metal (about 580
 call lines, nine .metal files, on a scratch copy with the tags added):
 
 - **Buffers are counted against the highest slot plus one**, not the
@@ -175,7 +177,7 @@ Result on the example with each struct tagged with the files its source
 is joined from: no finding. A planted mistake (one buffer and the
 parameter word removed from `G5.bflin`'s call) gives XO1523 and XO1524
 at the call, naming `kernels/glm5.metal` and its slots. The tags are
-not in this change: xo-ai owns examples/llm/metal and adds them (the
+not in this change: xo-ai owns xo-lang/llm:engine/metal and adds them (the
 patch is notes p976-tags.patch).
 
 ## Stage 1, second change (2026-11-26, task #976)
@@ -197,7 +199,7 @@ patch is notes p976-tags.patch).
 - **`// xo:params N`** above a kernel declares its parameter word
   count, for a kernel that indexes its parameter buffer by a computed
   value (xo-ai's g5xmlpq reads a class table at `p[16 + cl * 4]`).
-- Run over examples/llm/metal (scratch tags as before): no finding.
+- Run over xo-lang/llm:engine/metal (scratch tags as before): no finding.
   Seen there and still outside the check: 93 calls go to the C entry
   `mg.xg_add` directly instead of through `run` (gemma.xo 29, llama.xo
   4, moe.xo 40, qwen.xo 13, qwen35.xo 7), and a `use c` function cannot
@@ -353,7 +355,7 @@ before the literal's body was XO1525 for a kernel the program names plainly. Tha
   reached first;
 - a module the check cache skipped (`XO_CHK_CACHE=auto`), one body of which was built from source after all
   and checked alone. That build is dropped and the module checked in full, but the lone check's XO1525
-  stopped it first: an engine build (examples/llm/metal) failed in one second with 37 of them on a tree that
+  stopped it first: an engine build (xo-lang/llm:engine/metal) failed in one second with 37 of them on a tree that
   built before and after, when its front end cache entries were gone and its module entry was not.
 
 Now a call whose kernel is a struct field (or a kernel list's element at a constant index) with no name yet
@@ -398,7 +400,7 @@ with a warm front end cache. Both run in the gate's chkcache step now (neither k
 
 1. compiler/check: `KernelSig`, the MSL reader (from ksig.xo, with its
    tests), the three tags, the following of fields and constant list
-   indexes, the two count checks and their codes; examples/llm/metal
+   indexes, the two count checks and their codes; xo-lang/llm:engine/metal
    tagged, every call site passing or fixed. spec/core.md gets the tags
    and the codes.
 2. Typed buffers and the element type and written-slot checks.

@@ -28,10 +28,10 @@ is the sign: the missing part is the weights.
 
 ## Fix
 
-- examples/llm/metal/xometal.m (`fr_read`) reads an unaligned range as the page aligned span around it into an
+- xo-lang/llm:engine/metal/xometal.m (`fr_read`) reads an unaligned range as the page aligned span around it into an
   aligned buffer and copies it: a run then leaves the file cache as it was (2.8 GB before and after, 5,055 pages
   paged in where 2.16 million were), with the same tokens.
-- `bench/qwen-lowbit/guard.sh` prints `TIMING VOID: peak rss is N% of the footprint` on a run's row when the peak
+- `xo-lang/llm:bench/qwen-lowbit/guard.sh` prints `TIMING VOID: peak rss is N% of the footprint` on a run's row when the peak
   rss is under 95% of the footprint (`GUARD_MIN_RSS_PCT`; 85 at first, which let a slow run at 88% pass). It is a flag, not a stop: the run's tokens are right,
   only its speed is not the engine's. guard_test.sh has the case.
 - A timing row counts only without that flag. Take it again with a pool at which rss stays at the footprint
