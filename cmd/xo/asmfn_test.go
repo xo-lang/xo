@@ -13,7 +13,9 @@ import (
 // literal is packed by the build (the dump's own pipeline left it
 // unpacked, and read no XO_PASSES). sq, not main: --fn=main also
 // names std's cabi_c.main (ssa.named_in, as dump ssa --fn).
-var asmPartLabel = regexp.MustCompile(`\.?L(p[A-Za-z0-9]+_)?f[0-9]+_|\.?Lxo_p[A-Za-z0-9]+_`)
+// The leading "." of an ELF label stays outside the match, so a part's
+// .Lxo_pGL1jtk_loc0 and a whole program's .Lxo_loc0 both keep it (#1056).
+var asmPartLabel = regexp.MustCompile(`\bL(p[A-Za-z0-9]+_)?f[0-9]+_|\bLxo_p[A-Za-z0-9]+_`)
 
 // asmNoPartNames is assembly text with each function's local label prefix
 // (Lf1_, LpGL1jtk_f2_, .Lf1_) and each part's data label prefix
@@ -83,4 +85,20 @@ func firstLines(s string, n int) string {
 		l = l[:n]
 	}
 	return strings.Join(l, "\n")
+}
+
+// TestAsmNoPartNamesELF (task #1056): on ELF the local labels start with
+// ".L", and a part's data label (.Lxo_pGL1jtk_loc0) and a whole program's
+// (.Lxo_loc0) must come out the same, dot and all, as on Mach-O (no dot).
+// The dot was matched with the part prefix and dropped on one side only,
+// so TestDumpAsmFnIsBuildCode failed on every linux/arm64 run.
+func TestAsmNoPartNamesELF(t *testing.T) {
+	for _, c := range []struct{ part, whole string }{
+		{"\tadrp x3, .Lxo_pGL1jtk_loc0\n.LpGL1jtk_f2_b0:", "\tadrp x3, .Lxo_loc0\n.Lf1_b0:"},
+		{"\tadrp x3, Lxo_pGL1jtk_loc0@PAGE\nLpGL1jtk_f2_b0:", "\tadrp x3, Lxo_loc0@PAGE\nLf1_b0:"},
+	} {
+		if p, w := asmNoPartNames(c.part), asmNoPartNames(c.whole); p != w {
+			t.Errorf("part %q and whole %q differ: %q, %q", c.part, c.whole, p, w)
+		}
+	}
 }
