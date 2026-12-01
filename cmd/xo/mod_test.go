@@ -206,3 +206,47 @@ func TestSubpackageFromItsDir(t *testing.T) {
 		}
 	}
 }
+
+// TestTidyDropsGoPins: since `use go` went in 0.56 (decision 0746 stage
+// 2), the xo.mod parser skips a `require go` line, so `xo mod tidy`
+// drops the line and the pin's `go` lines in xo.lock. It used to ask for
+// the pin's go.sum hashes (XO1320) on every run, which no binding could
+// fetch any more (task #1068).
+func TestTidyDropsGoPins(t *testing.T) {
+	t.Parallel()
+	for name, lock := range map[string]string{
+		// a fresh clone: no binding fetched the pin, the old XO1320
+		"no lock": "",
+		"lock":    "# xo.lock\ngo github.com/google/uuid v1.6.0 h1:AAAA=\ngo github.com/google/uuid v1.6.0/go.mod h1:BBBB=\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ws := t.TempDir()
+			setenv(t, "XO_BUILD_DIR", filepath.Join(ws, ".build"))
+			setenv(t, "XO_GOBIND_DIR", filepath.Join(ws, "gobind"))
+			app := filepath.Join(ws, "app")
+			files := map[string]string{
+				"xo.mod":       "module example.com/app\nedition preview\n\nrequire go github.com/google/uuid v1.6.0\n",
+				"main/main.xo": "fn main(os: Os) {\n  os.stdio.println(\"hi\")\n}\n",
+			}
+			if lock != "" {
+				files["xo.lock"] = lock
+			}
+			modtest.WriteFiles(t, app, files)
+			// twice: the second run finds nothing left to drop
+			for i := 0; i < 2; i++ {
+				xo(t, "mod", "tidy", "--dir", app).want(0)
+			}
+			for f, gone := range map[string]string{"xo.mod": "require go", "xo.lock": "\ngo "} {
+				b, err := os.ReadFile(filepath.Join(app, f))
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(b), gone) {
+					t.Errorf("%s after tidy still has %q:\n%s", f, gone, b)
+				}
+			}
+			xo(t, "check", app+"/...").want(0)
+		})
+	}
+}

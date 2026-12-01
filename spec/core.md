@@ -1977,7 +1977,8 @@ note `XO1315` (decision 0155). Any other name stops the check.
   and its xo.mod declares the same path); the version is a tag `vX.Y.Z`
   (`-prerelease` allowed). A module is required once. (`require go
   <module> <version>`, which pinned a Go module for `use go`, went with
-  it in 0.56, 4.4.)
+  it in 0.56, 4.4; builds skip a line left from an older release and
+  `xo mod tidy` removes it with its `go` lines in xo.lock.)
 - A module may live in a subdirectory of its repository, as in Go:
   `github.com/acme/tools/cli` is the directory `cli/` of the repository
   `github.com/acme/tools`, its versions are the tags `cli/vX.Y.Z`, and a
@@ -4188,7 +4189,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1317` | error | modules | a dependency's effects are wider than its `effects` line in xo.lock (4.3, decision 0156) |
 | `XO1318` | error | modules | a module's tree cannot be read (an I/O error) for its content hash, the effect or escape hatch audit, or `xo mod tidy`'s import scan, so none of them answers from a partial tree (4.3, decision 0156) |
 | `XO1319` | error | modules | a `use go` of a package outside Go's standard library whose Go module has no `require go` line in xo.mod (builds would follow its latest version); the fix adds the line with the version the binding resolved, and `xo mod tidy` adds it too (decision 0356) (retired in 0.56 with `use go`, decision 0746) |
-| `XO1320` | error | modules | `xo mod tidy` with a `require go` pin whose go.sum hashes no binding has fetched yet (a fresh clone: .xo/gobind is not committed) and xo.lock does not hold: nothing is written; run `xo check` once, then tidy again (decision 0356) (retired in 0.56 with `use go`, decision 0746) |
+| `XO1320` | error | modules | `xo mod tidy` with a `require go` pin whose go.sum hashes no binding has fetched yet (a fresh clone: .xo/gobind is not committed) and xo.lock does not hold: nothing is written; run `xo check` once, then tidy again (decision 0356) (retired in 0.56 with `use go`, decision 0746: tidy drops a `require go` line instead) |
 | `XO1321` | error | modules | `xo vuln`: an entry of the vulnerability database affects this toolchain's version and the program imports a std module it names (or the toolchain itself); the fix is the first release that has the fix (decision 0647) |
 | `XO1322` | error | modules | `xo vuln`: an entry of the vulnerability database affects a module version the program requires (xo.mod, xo.lock); the fix is the first version that has the fix (decision 0647) |
 | `XO1323` | error | modules | `xo vuln`: the vulnerability database (`--db`, `$XO_VULNDB`, else https://vuln.xolang.org) cannot be read or is not OSV; exit 1, nothing is reported as safe (decision 0647) |
