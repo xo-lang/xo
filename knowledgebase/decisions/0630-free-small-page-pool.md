@@ -94,7 +94,7 @@ return can reach:
 
 ## Built and measured (2026-11-14): negative, not merged
 
-Branch lang1-0630 (unpushed). An explicit trim walks each thread's own lists (on its own thread, through
+Branch lang1-0630 (never pushed; dropped 2026-12-01, task #960, kept as a git bundle of its 12 commits, head 602766e2b, in the lead's notes: xo-lang-1/archive/lang1-0630-602766e2b3.bundle). An explicit trim walks each thread's own lists (on its own thread, through
 pool.trim_all's epoch) and then the central magazines (from the mem_trim caller, every small class's lock
 taken in class order). It finds 16 KiB units that are free blocks byte for byte (a union-find over units that
 blocks straddle, since a block is never split), unlinks their blocks, advises the units, and pools them. The
@@ -125,7 +125,7 @@ units by construction instead of finding them.
 
 ### Version 2 (2026-11-14): 4 KiB units, runs, one walk after the release; negative
 
-Branch lang1-0630 at 602766e2b (unpushed). Units of 4 KiB with no taint rule (a block that touches a taken unit
+Branch lang1-0630 at 602766e2b (never pushed; dropped 2026-12-01, task #960: decision 0633 shipped the pool, the walk and debug.mem_trim_pool stay unbuilt). Units of 4 KiB with no taint rule (a block that touches a taken unit
 leaves its list), the pool sorted and kept as runs (addr | length, up to 4,095 units), heap_grow taking a run of
 the units it needs before the bump extends, and one explicit trim (debug.mem_trim_pool) that xo calls at
 "specialize_args", after the front end's release (decision 0352) has run. On the Mac it pooled and reused 223 MB;
