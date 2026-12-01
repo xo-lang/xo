@@ -2,9 +2,9 @@ kind: review
 module: http
 part: the HTTP/1.1 server and client (std/native/llrt/http1.xo, http1w.xo, hclient.xo), the HTTP/2 server and client (h2srv.xo, h2w.xo, hpack.xo, http1.xo h2_*), std/native/http.xo (router, file server, serve_content, ReverseProxy, CrossOriginProtection), std/url.xo and neturl.xo, std/multipart.xo, std/textproto.xo, std/cookiejar.xo, std/httpproxy.xo, std/idna.xo, the prelude Fs, and the Go backend's std/rt/http_net.go and caps.go
 result: pass
-commit: 849937377
-source: fb593fbdd15c360007868adda6d8fa4b0028b58c34dd8acf13faf3594ec09f86
-date: 2026-11-13
+commit: 3c45170bf
+source: 52a6b8614136f3395223f71407f5db365eef083729ac1c47f07f56a0deb0e95e
+date: 2026-12-01
 host: darwin/arm64 and linux/arm64 hosts 1 and 2 (probes and tests against go1.26.1, then go1.26.11 after the toolchain bump)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (net/http, net/http/internal, net/http/internal/http2, net/http/httputil, net/http/cgi, net/http/fcgi, net/http/cookiejar, net/url, net/textproto, mime/multipart; with golang.org/x/net/http2, http/httpguts, http/httpproxy, idna where they share an entry)
 measure: 56 Go advisories checked: 3 not applicable, 36 not shared, 17 affected Xo (13 shared, 4 unclear and then fixed) and fixed with a test that fails without the fix; 3 more defects outside Go's list found by the first reader (HTTP/1 head parse and textproto read_header quadratic, HTTP/2 buffered bodies unbounded per connection) and 10 by the second (section 6), all fixed; 1 intended difference from Go 1.26.11 kept (section 5)
@@ -191,3 +191,61 @@ file's commit and source, the 1M-case fuzz run's).
 
 Second reader: Xo Lang 2, 2026-11-13, sections 1-6 read; findings fixed
 as listed.
+
+## Refresh 2026-12-01
+
+Changes since 849937377 read against the checklist (task #1072, Xo Lang
+2): 60 commits touch std/http's own files (std/http.xo,
+std/multipart.xo, std/native/http.xo, rthttp.xo and the llrt h2srv,
+h2w, hclient, hpack, http1, http1w, srvh2c and tlsserve files; 2,917
+lines added). The rest of what `stdproven hash http` covers changed
+under its own module's review (tls, x509, crypto, url, mime, netip).
+
+- Go advisories (section 1): the Go vulnerability database's stdlib and
+  golang.org/x/net entries modified since 2026-11-10 are GO-2026-5026,
+  GO-2026-4602 and GO-2026-6859, each already in section 1. GO-2026-4918
+  (HTTP/2 SETTINGS values) was fixed in 0017d94aa9 with its test. No
+  new advisory.
+- file_server and the Router as Go's FileServer and ServeMux (88d7b4e827,
+  c5ebb37a66, 77bf588fe4; section 2): the request path is cleaned before
+  it reaches the Fs, and a NUL in a path is refused by the Fs (56383bcf4b,
+  b29). A probe served 40,000 random paths built from `/`, `.`, `..`,
+  `\`, `%2e`, `%2f`, `%5c`, `%00` and `%25` pieces, plus 12 written
+  traversals, from a sub Fs with a secret file beside its root: none
+  served the secret, and none faulted (a NUL path is 500, as Go's open
+  error; ~/xo-lead/notes/xo-lang-2/prov/review/httpprobe). basic_auth
+  was given each of those strings as its header with no fault. No
+  finding.
+- HTTP/1 client (67b6f3285b, section 2): a chunk's size line is read
+  through input_upto (at most 4,098 bytes copied), and the last chunk's
+  trailer stops at Go's 4,096 bytes ("suspiciously long trailer"), so
+  neither is unbounded. XO_HTTP_MAX_BODY saturates as atoll (d5c2bab10d).
+  No finding.
+- HTTP/2 server (section 2): PING rate enforcement (4441e8fc45,
+  min_ping_interval, ping_without_stream, GOAWAY ENHANCE_YOUR_CALM past
+  the strikes), the connection age limit with grace (9d45ae9811), the
+  buffered body window budget (28c60c7550, 4413b87def: what the peer may
+  send plus what is buffered stays within 4 bodies' limit), a
+  WINDOW_UPDATE on a reset stream ignored (fc440d86bb), and extended
+  CONNECT (de9cf8af95), off by default as in Go. Each landed with its
+  test. No finding.
+- HTTP/2 client: SETTINGS checked as Go's Setting.Valid (0017d94aa9),
+  idle pings that close a connection whose PING failed (d1a6ce521b,
+  5c6fa5ee6e), max_idle_per_host's pool cap (c6565d173f). No finding.
+- multipart (section 2): parse_form keeps Go's limits (max_parts 1,000,
+  10,000 headers, Go's memory budget); 992389c287 only changes where a
+  bad quoted-printable part resumes, under the differential fuzz
+  TestMultipartFuzz. The streaming Writer writes, it reads nothing. No
+  finding.
+- Output only (sections 4 and 5): dump_request, dump_request_out and
+  dump_response (Go's httputil bytes), encoded_responses and BodyCoder
+  (compress what the handler sends), timeout_handler (Go's 503 page),
+  Request.with_trace, tls_state, with_dial_addr. No new input parsing.
+  No finding.
+- Record and replay (decision 0350; 1eba925422 to 5ce3b2b598): the
+  server's and client's reads go through fxrec, which records or replays
+  what the OS returned and passes it to the same parsers; it adds no
+  parsing of its own. No finding.
+
+Result: pass. No new finding; the 2026-11-13 review's fixes keep their
+tests.
