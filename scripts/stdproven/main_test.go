@@ -871,3 +871,59 @@ const dnsListenPairTest = `test "listen_pair picks another port when the TCP sid
   held.close()
 }
 `
+
+// TestEvidenceProgramsBuild builds every std/evidence program (each dir
+// with a main.xo). They sit outside the module tests, so a std or language
+// change that breaks one went unseen until its evidence run: decision
+// 0649's open enums (XO0306 in the jpeg and png stress programs) and
+// 42418b18d1's rewrite of four yaml NODE_CASES rows as pairs (XO0401)
+// failed only when task #1072 reran them on 2026-12-01.
+func TestEvidenceProgramsBuild(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xo := filepath.Join(root, "bin", "xo")
+	if _, err := os.Stat(xo); err != nil {
+		t.Skip("no bin/xo (go run ./scripts/xobuild)")
+	}
+	var dirs []string
+	err = filepath.WalkDir(filepath.Join("std", "evidence"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == "main.xo" {
+			dirs = append(dirs, filepath.Dir(p))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirs) < 100 {
+		t.Fatalf("found %d evidence programs, want 100 or more", len(dirs))
+	}
+	out := t.TempDir()
+	var mu sync.Mutex
+	var failed []string
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, d := range dirs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, d string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			b, err := exec.Command(xo, "build", "-o", filepath.Join(out, fmt.Sprint(i)), "./"+d).CombinedOutput()
+			if err != nil {
+				mu.Lock()
+				failed = append(failed, fmt.Sprintf("%s: %v\n%s", d, err, b))
+				mu.Unlock()
+			}
+		}(i, d)
+	}
+	wg.Wait()
+	for _, f := range failed {
+		t.Error(f)
+	}
+}

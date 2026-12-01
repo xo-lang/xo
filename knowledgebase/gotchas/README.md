@@ -1678,3 +1678,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [x86-wide-load-after-narrow-stores-stalls.md](x86-wide-load-after-narrow-stores-stalls.md): Observed 2026-12-01 (task #1077): x86_copy_runs copied two spilled words out with one movdqu right after their two movq stores; no store forwarding, netip compare 24 to 30 ms on amd64; such runs now stay word by word
 - [crash-bundle-line-after-stress-summary.md](crash-bundle-line-after-stress-summary.md): Observed 2026-12-01 (task #1072): an uncaught error now prints `crash bundle: PATH` after `error:`, and stdproven summaryLine took it as the stress summary, failing a memory-only race run.
 - [udp-port-zero-then-tcp-same-port.md](udp-port-zero-then-tcp-same-port.md): a UDP port picked with :0 can be taken for TCP; pick again (dns stress, #1072)
+- [evidence-programs-break-unseen.md](evidence-programs-break-unseen.md): std/evidence programs had no build check; TestEvidenceProgramsBuild builds them all
