@@ -1,5 +1,19 @@
 # prelude changes
 
+## 2026-11-30: fix: a dial or listen's unknown host reads as native on wasm
+
+- Kind: fix (task #938; found by mainwasm 2026-11-25, alert #189709)
+- Commit: this push
+- Found by: TestWasmCommandGoldens failed net_nul_error_text on wasip2 since the golden landed (e96e23d16e)
+- Go reference: none (native netconn's text is the reference)
+- Test: internal/selfhost TestWasmCommandGoldens/goldens/net_nul_error_text, failing before on host 2 and passing after
+
+On wasip2 a dial or listen whose host has no address (or holds a NUL) said
+"dial tcp 127.0.0.1\x00.evil.com:80: lookup 127.0.0.1\x00.evil.com: no
+such host", where native says "dial tcp 127.0.0.1\x00.evil.com:80: no such
+host". The WASI runtime's tcp and udp dial and listen now give the native
+text; net.lookup_host keeps "lookup HOST: no such host".
+
 ## 2026-11-30: fix: a MutBytes window's fault and a NUL host on wasm
 
 - Kind: fix (decision 0771, task #1063; found by #1056)

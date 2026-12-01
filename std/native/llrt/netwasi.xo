@@ -172,11 +172,17 @@ fn addrs_of(host: Str) -> (List[Bytes], Int) {
 
 /// The text of a lookup's error for host (Go's "lookup HOST: no such
 /// host").
-fn lookup_text(host: Str, e: Int) -> Str {
+fn lookup_text(host: Str, e: Int) -> Str { "lookup ${host}: ${name_text(e)}" }
+
+/// The reason a dial or listen gives for a lookup's error, as native
+/// netconn's gai_text after "dial tcp ADDR: ", with no "lookup HOST: "
+/// (task #938: net_nul_error_text read "dial tcp ADDR: lookup HOST: no
+/// such host" on wasip2).
+fn name_text(e: Int) -> Str {
   if e == E_NAME || e == 21 {
-    return "lookup ${host}: no such host"
+    return "no such host"
   }
-  "lookup ${host}: ${err_text(e)}"
+  err_text(e)
 }
 
 /// `net.listen(addr)` (netconn.listen).
@@ -210,7 +216,7 @@ pub fn listen(lists: Str, addr: Str) -> Listener {
   } else {
     let (xs, e) = addrs_of(host)
     if e != 0 {
-      fail(4, "listen tcp ${addr}: ${lookup_text(host, e)}")
+      fail(4, "listen tcp ${addr}: ${name_text(e)}")
       return dead()
     }
     ips = xs
@@ -325,7 +331,7 @@ fn dial_limit(addr: Str, d: Int, timeout_tag: Int) -> Conn {
     if le == E_CANCELED {
       fail(5, "")
     } else {
-      fail(4, "dial tcp ${addr}: ${lookup_text(host, le)}")
+      fail(4, "dial tcp ${addr}: ${name_text(le)}")
     }
     return dead()
   }
@@ -605,7 +611,7 @@ pub fn udp_open(lists: Str, addr0: Str, dial: Bool) -> Conn {
   } else {
     let (xs, e) = addrs_of(host)
     if e != 0 {
-      fail(4, "${op} udp ${addr}: ${lookup_text(host, e)}")
+      fail(4, "${op} udp ${addr}: ${name_text(e)}")
       return dead()
     }
     ips = xs

@@ -118,7 +118,6 @@ net_dial_nul # wasip1 # network: WASI preview1 has no sockets
 net_nul_error_text # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 net_echo # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 net_lookup_dial_timeout # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
-net_nul_error_text # wasip1 # network: the network (`rt.net_status`): WASI preview1 has no sockets
 net_only # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.run)
 net_short_str # wasip1 # network: the network (`rt.net_listen`): WASI preview1 has no sockets
 proc_children_load # wasip1 wasip2 # processes: XO1515: no processes in a WASI 0.2 world (proc.exec)
