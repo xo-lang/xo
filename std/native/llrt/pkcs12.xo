@@ -28,6 +28,16 @@ const OID_MS_CSP_NAME: Str = "1.3.6.1.4.1.311.17.1"
 
 const MAX_ITERATIONS: Int = 1048576
 
+/// The SHA-1 key derivation iterations one file may spend in all (the MAC's
+/// count, twice each decryption's): every encrypted item runs its own
+/// derivations, so a file of many small items at MAX_ITERATIONS cost about
+/// 82 ms an item on the Mac Studio, 1.3 s for 1,268 bytes (task #1072,
+/// std/evidence/x509/review.md F-x1). Go's x/crypto/pkcs12 has no bound. A
+/// file of a MAC, encrypted certificates and a key fits at MAX_ITERATIONS.
+const MAX_DERIVE: Int = 8 * MAX_ITERATIONS
+
+const ERR_TOO_MUCH: Str = "pkcs12: iteration counts are too high in total"
+
 /// One safe bag in file order, as Go's ToPEM reads it: kind is "cert" (der a certificate's DER),
 /// "key" (der the private key's PKCS #8 DER, decrypted) or another bag type's OID (der empty);
 /// headers are the attributes ToPEM keeps (friendlyName, localKeyId, Microsoft CSP Name, Go's
@@ -49,6 +59,17 @@ pub struct Pfx {
   pub key_id: Bytes
   pub bags: List[Bag]
   pub err: Str
+  /// derivation iterations this file may still spend (MAX_DERIVE)
+  pub left: Int = MAX_DERIVE
+}
+
+/// Takes n of out's derivation budget; false, taking nothing, when it is not there.
+fn spend(var out: Pfx, n: Int) -> Bool {
+  if n > out.left {
+    return false
+  }
+  out.left -= n
+  true
 }
 
 fn fail(msg: Str) -> Pfx { Pfx{certs: [], cert_ids: [], key: b"", key_id: b"", bags: [], err: msg} }
@@ -141,7 +162,7 @@ fn count(b: Bytes, t: asn1.Tlv) -> Int {
 
 /// The MAC of the authenticated safe message with the key derived from password (Go's
 /// verifyMac): "" or the failure's text.
-fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes) -> Str {
+fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes, var out: Pfx) -> Str {
   let kids = asn1.children(mac, m)
   if kids.len() < 2 || kids.len() > 3 || asn1.any_bad(kids) || kids[0].tag != asn1.SEQUENCE || kids[1].tag != asn1.OCTET_STRING {
     return "pkcs12: error reading P12 data: malformed MacData"
@@ -165,6 +186,9 @@ fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes) -> Str {
   if iterations < 0 || iterations > MAX_ITERATIONS {
     return "pkcs12: iteration count is invalid or too high"
   }
+  if !spend(out, iterations) {
+    return ERR_TOO_MUCH
+  }
   let key = pbkdf(asn1.contents(mac, kids[1]), password, iterations, 3, 20)
   let want = sha1.mac(key, message)
   let got = asn1.contents(mac, di[1])
@@ -177,7 +201,7 @@ fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes) -> Str {
 
 /// Go's pbDecrypt: the plaintext of encrypted with the PBE algorithm (an AlgorithmIdentifier at alg
 /// in b) and password, or the failure's text.
-fn pb_decrypt(b: Bytes, alg: asn1.Tlv, encrypted: Bytes, password: Bytes) -> (Bytes, Str) {
+fn pb_decrypt(b: Bytes, alg: asn1.Tlv, encrypted: Bytes, password: Bytes, var out: Pfx) -> (Bytes, Str) {
   let parts = asn1.children(b, alg)
   if parts.len() != 2 || asn1.any_bad(parts) || parts[1].tag != asn1.SEQUENCE {
     return (b"", "pkcs12: error reading P12 data: malformed algorithm identifier")
@@ -200,6 +224,9 @@ fn pb_decrypt(b: Bytes, alg: asn1.Tlv, encrypted: Bytes, password: Bytes) -> (By
   }
   if encrypted.len() % 8 != 0 {
     return (b"", "pkcs12: input is not a multiple of the block size")
+  }
+  if !spend(out, 2 * iterations) {
+    return (b"", ERR_TOO_MUCH)
   }
   var plain = b""
   if oid == OID_3DES {
@@ -383,7 +410,7 @@ fn read_bags(safe: Bytes, password: Bytes, all: Bool, var out: Pfx) -> Str {
         if kb.tag < 0 || kf.len() != 2 || asn1.any_bad(kf) || kf[0].tag != asn1.SEQUENCE || kf[1].tag != asn1.OCTET_STRING {
           return "pkcs12: error decoding PKCS#8 shrouded key bag: malformed"
         }
-        let (plain, err) = pb_decrypt(value, kf[0], asn1.contents(value, kf[1]), password)
+        let (plain, err) = pb_decrypt(value, kf[0], asn1.contents(value, kf[1]), password, out)
         if err != "" {
           return "pkcs12: error decrypting PKCS#8 shrouded key bag: " + err
         }
@@ -480,12 +507,13 @@ fn read(data: Bytes, password: Str, all: Bool) -> Pfx {
   if top.len() < 3 {
     return fail("pkcs12: no MAC in data")
   }
+  var out = Pfx{certs: [], cert_ids: [], key: b"", key_id: b"", bags: [], err: ""}
   var pw = enc
-  var mac_err = verify_mac(data, top[2], message, pw)
+  var mac_err = verify_mac(data, top[2], message, pw, out)
   if mac_err == ERR_PASSWORD && enc.len() == 2 {
     // an empty password is also tried as no bytes at all, as Go does
     pw = b""
-    mac_err = verify_mac(data, top[2], message, pw)
+    mac_err = verify_mac(data, top[2], message, pw, out)
   }
   if mac_err != "" {
     return fail(mac_err)
@@ -494,7 +522,6 @@ fn read(data: Bytes, password: Str, all: Bool) -> Pfx {
   if auth.tag < 0 {
     return fail("pkcs12: error reading P12 data: malformed authenticated safe")
   }
-  var out = Pfx{certs: [], cert_ids: [], key: b"", key_id: b"", bags: [], err: ""}
   for item in asn1.children(message, auth) {
     let f = asn1.children(message, item)
     if item.tag != asn1.SEQUENCE || f.len() != 2 || asn1.any_bad(f) || f[1].tag != 0xa0 {
@@ -526,7 +553,7 @@ fn read(data: Bytes, password: Str, all: Bool) -> Pfx {
       if ec.len() == 3 && ec[2].tag == 0x80 {
         encrypted = asn1.contents(body, ec[2])
       }
-      let (plain, err) = pb_decrypt(body, ec[1], encrypted, pw)
+      let (plain, err) = pb_decrypt(body, ec[1], encrypted, pw, out)
       if err != "" {
         return fail(err)
       }
