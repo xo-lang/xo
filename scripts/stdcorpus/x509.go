@@ -108,9 +108,14 @@ func x509Summary(c *x509.Certificate) string {
 	case ed25519.PublicKey:
 		key = "Ed25519"
 	}
+	els := x509NameElements(c.RawSubject)
 	var attrs []string
-	for _, a := range c.Subject.Names {
-		attrs = append(attrs, a.Type.String()+"="+fmt.Sprint(a.Value))
+	for i, a := range c.Subject.Names {
+		v := x509AttrText(a.Value)
+		if _, ok := a.Value.(string); !ok && len(els) == len(c.Subject.Names) {
+			v = "#" + hex.EncodeToString(els[i])
+		}
+		attrs = append(attrs, a.Type.String()+"="+v)
 	}
 	serial := []byte{}
 	if c.SerialNumber != nil {
@@ -888,4 +893,49 @@ test "parse_pem reads every CERTIFICATE block and stops at the first bad one" {
 }
 `)
 	return o.String()
+}
+
+// x509AttrText is a Name attribute value as std/x509's attributes give
+// it: a string's text, else "#" and the hex of its DER, as Go's
+// RDNSequence.String writes it (asn1.Marshal; a RawValue's own bytes).
+// Go 1.27.4's readASN1Any keeps values that are not strings (task #871);
+// Go 1.26 refused them, so only a string reached here (task #1065).
+func x509AttrText(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case asn1.RawValue:
+		return "#" + hex.EncodeToString(t.FullBytes)
+	}
+	b, err := asn1.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return "#" + hex.EncodeToString(b)
+}
+
+// x509AtvSET is one RDN, a SET OF attributes (encoding/asn1 reads a slice
+// type whose name ends in SET as a SET OF).
+type x509AtvSET []struct {
+	Type  asn1.ObjectIdentifier
+	Value asn1.RawValue
+}
+
+// x509NameElements is each attribute value's DER element in the Name der,
+// in the order Go's parseName fills Names, or nil when encoding/asn1 does
+// not read it. std/x509's attributes give a value that is not a string as
+// "#" and its element as the certificate has it; Go's value may not keep
+// it (Go 1.27.4 reads any NULL, content or not, as nil: task #1065).
+func x509NameElements(der []byte) [][]byte {
+	var rdns []x509AtvSET
+	if rest, err := asn1.Unmarshal(der, &rdns); err != nil || len(rest) != 0 {
+		return nil
+	}
+	var out [][]byte
+	for _, rdn := range rdns {
+		for _, a := range rdn {
+			out = append(out, a.Value.FullBytes)
+		}
+	}
+	return out
 }

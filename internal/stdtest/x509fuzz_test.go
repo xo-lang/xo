@@ -20,7 +20,9 @@
 // The cases from seed 1 are the committed corpus
 // testdata/corpus/x509fuzz/x509fuzz_test.xo, which TestStdCorpora runs on
 // every corpus backend; TestX509FuzzCorpusCurrent checks it is what this
-// generator writes (XO_X509FUZZ_WRITE=1 rewrites it). TestX509Fuzz runs a
+// generator writes (XO_X509FUZZ_WRITE=1 rewrites it). Go's answers are
+// Go 1.27.4's (x509Go, task #1065): under an older Go both tests rerun
+// themselves with GOTOOLCHAIN=go1.27.4. TestX509Fuzz runs a
 // fresh seed (XO_X509FUZZ_SEED, default 2; XO_X509FUZZ_N cases, default
 // 1000) on XO_X509FUZZ_BACKENDS (default arm64 and llvm).
 package stdtest
@@ -111,9 +113,14 @@ func xzSummary(c *x509.Certificate) string {
 	case ed25519.PublicKey:
 		key = "Ed25519"
 	}
+	els := x509NameElements(c.RawSubject)
 	var attrs []string
-	for _, a := range c.Subject.Names {
-		attrs = append(attrs, a.Type.String()+"="+fmt.Sprint(a.Value))
+	for i, a := range c.Subject.Names {
+		v := x509AttrText(a.Value)
+		if _, ok := a.Value.(string); !ok && len(els) == len(c.Subject.Names) {
+			v = "#" + hex.EncodeToString(els[i])
+		}
+		attrs = append(attrs, a.Type.String()+"="+v)
 	}
 	serial := []byte{}
 	if c.SerialNumber != nil {
@@ -540,6 +547,9 @@ const xzCorpus = "testdata/corpus/x509fuzz/x509fuzz_test.xo"
 
 // TestX509FuzzCorpusCurrent: the committed corpus is what seed 1 writes.
 func TestX509FuzzCorpusCurrent(t *testing.T) {
+	if rerunWithGo(t, x509Go) {
+		return
+	}
 	ders := xzCases(t, rand.New(rand.NewSource(1)), 1000)
 	xzCoverage(t, ders)
 	text := xzXoFile(1, ders)
@@ -565,6 +575,9 @@ func TestX509FuzzCorpusCurrent(t *testing.T) {
 func TestX509Fuzz(t *testing.T) {
 	if testing.Short() {
 		t.Skip("the x509 fuzz is a heavy test; its seed 1 corpus runs in TestStdCorpora")
+	}
+	if rerunWithGo(t, x509Go) {
+		return
 	}
 	seed := int64(envInt(t, "XO_X509FUZZ_SEED", 2))
 	n := envInt(t, "XO_X509FUZZ_N", 1000)
@@ -592,6 +605,51 @@ func xzRawURIs(c *x509.Certificate) []string {
 			if n.Class == asn1.ClassContextSpecific && n.Tag == 6 && !n.IsCompound {
 				out = append(out, string(n.Bytes))
 			}
+		}
+	}
+	return out
+}
+
+// x509AttrText (the same as scripts/stdcorpus x509.go's) is a Name attribute value as std/x509's attributes give
+// it: a string's text, else "#" and the hex of its DER, as Go's
+// RDNSequence.String writes it (asn1.Marshal; a RawValue's own bytes).
+// Go 1.27.4's readASN1Any keeps values that are not strings (task #871);
+// Go 1.26 refused them, so only a string reached here (task #1065).
+func x509AttrText(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case asn1.RawValue:
+		return "#" + hex.EncodeToString(t.FullBytes)
+	}
+	b, err := asn1.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return "#" + hex.EncodeToString(b)
+}
+
+// x509AtvSET is one RDN, a SET OF attributes (encoding/asn1 reads a slice
+// type whose name ends in SET as a SET OF).
+type x509AtvSET []struct {
+	Type  asn1.ObjectIdentifier
+	Value asn1.RawValue
+}
+
+// x509NameElements is each attribute value's DER element in the Name der,
+// in the order Go's parseName fills Names, or nil when encoding/asn1 does
+// not read it. std/x509's attributes give a value that is not a string as
+// "#" and its element as the certificate has it; Go's value may not keep
+// it (Go 1.27.4 reads any NULL, content or not, as nil: task #1065).
+func x509NameElements(der []byte) [][]byte {
+	var rdns []x509AtvSET
+	if rest, err := asn1.Unmarshal(der, &rdns); err != nil || len(rest) != 0 {
+		return nil
+	}
+	var out [][]byte
+	for _, rdn := range rdns {
+		for _, a := range rdn {
+			out = append(out, a.Value.FullBytes)
 		}
 	}
 	return out

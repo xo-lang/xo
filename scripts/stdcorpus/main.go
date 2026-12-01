@@ -309,7 +309,7 @@ func main() {
 	}
 	bad := false
 	// the fault corpora are programs rather than xo test files (faults.go)
-	if writeFaultCorpora(*check) {
+	if os.Getenv(childEnv) == "" && writeFaultCorpora(*check) {
 		bad = true
 	}
 	for _, m := range mods {
@@ -318,6 +318,14 @@ func main() {
 		if !ok {
 			fmt.Fprintf(os.Stderr, "stdcorpus: no corpus for %q\n", m)
 			os.Exit(2)
+		}
+		if need := needsNewerGo(m, runtime.Version()); need != "" {
+			// the corpus follows a newer Go than this one (gomin.go)
+			done.Add(1)
+			if runWithGo(need, m, *check) {
+				bad = true
+			}
+			continue
 		}
 		path := filepath.Join("internal", "stdtest", "testdata", "corpus", m, m+"_test.xo")
 		if out := os.Getenv("XO_STDCORPUS_OUT"); out != "" {

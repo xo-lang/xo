@@ -98,6 +98,14 @@ Last verified: 2026-10-12
   2026-11-13); from 2026-10-12: go1.26.3, go1.26.6, and go1.27.2 in the module cache
   (`~/go/pkg/mod/golang.org/toolchain@v0.0.1-goX.Y.Z.darwin-arm64`),
   usable with `GOTOOLCHAIN=goX.Y.Z` without a download.
+- Corpora that follow a newer Go than go.mod's (task #1065, 2026-11-30):
+  std/x509 names follow Go 1.27.4's readASN1Any (task #871), so the x509,
+  x509create, x509fuzz and pemfuzz corpora record Go 1.27.4's answers.
+  `scripts/stdcorpus` (gomin.go `minGo`) and the x509fuzz tests
+  (internal/stdtest gomin_test.go `x509Go`) rerun themselves with
+  `GOTOOLCHAIN=go1.27.4` under an older Go; stdcorpus fails when that
+  toolchain cannot run, the x509fuzz tests skip naming it. go1.27.4 is in
+  the Mac's module cache. Last verified: 2026-11-30.
 - **New Go release procedure:**
   `GOTOOLCHAIN=go1.27rc1 scripts/go-version-check.sh [--download] [--keep] [-n] [step...]`.
   Steps: `version`, `unit` (`go test -short` over the repo), `rt-min`
