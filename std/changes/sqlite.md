@@ -1,5 +1,17 @@
 # std/sqlite changes
 
+## 2026-12-01: fix: Row.time reads date and time text as mattn does through Go's time.Parse
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #115's sqlite fuzz (branch sqlitefz, landed by task #964)
+- Go reference: github.com/mattn/go-sqlite3 v1.14.53 (MIT), sqlite3.go's Next (text by SQLiteTimestampFormats through time.ParseInLocation)
+- Test: std/native/sqlite_test.xo "Row.time reads text as Go's time.Parse reads mattn's layouts (task #115's sqlite fuzz, landed by #964)", failing before
+- Shipped in: not yet released
+
+The fix is std/sql's Row.time (std/changes/sql.md has the detail): a one digit hour, a run of spaces, a
+`,` fraction and an offset to `+24:60` read as mattn reads them, where they were Mismatch.
+
 ## 2026-11-23: feature: wasip1/wasm
 
 - Kind: feature

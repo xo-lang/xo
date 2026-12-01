@@ -925,3 +925,18 @@ message error, as pgconn's.
 
 Xo gave a `Blob` for an ENUM or SET column whose character set is binary (63), against spec/std.md 10.9's
 table and the column's `ENUM` or `SET` type name; it is now `Text`.
+
+## 2026-12-01: fix: Row.time reads SQLite text as Go's time.Parse reads mattn's layouts
+
+- Kind: fix
+- Commit: this commit
+- Found by: task #115's sqlite fuzz (branch sqlitefz, an unpublished commit, unlanded until task #964): a DATE, DATETIME or TIMESTAMP column's text read back by `Row.time` against mattn/go-sqlite3's Next
+- Go reference: mattn/go-sqlite3 v1.14 rows.Next (text is the first of SQLiteTimestampFormats that time.ParseInLocation reads, one `Z` trimmed)
+- Test: native/sqlite_test.xo "Row.time reads text as Go's time.Parse reads mattn's layouts (task #115's sqlite fuzz, landed by #964)", failing before ("column d: expected a time, found text")
+- Shipped in: not yet released
+
+Text Go reads that the hand rules refused now reads as Go does: a one digit hour, a run of spaces before
+it, a fraction after `,` and past 9 digits (the first 9 kept), an offset to `+24:60` (32 of 3000 fuzz
+cases on 2026-11-16, each one Go reads and the hand rules refused). A day past its month's end, and text
+past a Time's range, is still Mismatch. (The integer half of that branch, a value past a Time's range,
+landed with task #867 in b9d5b90ad2.)

@@ -159,3 +159,4 @@ compiler/xo/cffi.xo	/// ThreadSanitizer reports inside one is not Xo's to fix. S
 std/native/sql.xo	/// count, sum, avg, min or max of x over the selected rows (SQLite's
 std/native/sql.xo	// to that row, as SQLite's
 std/native/sql.xo	/// An aggregate over rows, as SQLite's: count the non-NULL values; sum an
+std/native/sql.xo	/// SQLiteTimestampFormats that Go's time.Parse reads (task #115's sqlite

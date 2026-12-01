@@ -163,3 +163,25 @@ test "batch and pipeline (decision 0648 item 15): each batch in BEGIN and COMMIT
   tx.rollback()?
   expect(db.query("SELECT n FROM t", [])?.len()) == 4
 }
+
+test "Row.time reads text as Go's time.Parse reads mattn's layouts (task #115's sqlite fuzz, landed by #964)" {
+  let db = sql.open_driver(os.net, sqlite.driver(os.fs), ":memory:", max_open: 1)?
+  db.exec("CREATE TABLE t (d DATETIME)", [])?
+  // task #115's sqlite fuzz: one digit hours, runs of spaces, a comma
+  // fraction past 9 digits, offsets to 24:60; then what Go refuses
+  let ok = [("2056-01-05 1:10Z", 2714260200, 0), ("1971-01-06  01:48:51Z", 31974531, 0),
+    ("2055-12-26T07:42:36,889", 2713419756, 889000000), ("1977-06-05 03:46:43,411585965332Z", 234330403, 411585965),
+    ("2035-02-20 0:30:55+07:07", 2055518635, 0), ("1939-12-23 23:34:06+21:03", -947539734, 0),
+    ("2026-02-28", 1772236800, 0), ("2024-02-29 00:00:00+24:60", 1709074800, 0)]
+  for (text, secs, nanos) in ok {
+    db.exec("DELETE FROM t", [])?
+    db.exec("INSERT INTO t VALUES ($1)", [sql.str(text)])?
+    let got = db.query_one("SELECT d FROM t", [])?.time("d")?
+    expect("${text}: ${got.unix()} ${got.nanosecond()}") == "${text}: ${secs} ${nanos}"
+  }
+  for text in ["2026-02-29", "2026-1-02", "2026-01-02 24:00", "2026-01-02 12:5", "2026-01-02 12:30+01:00", "2026-01-02T12:30:00 +01:00", "2026-01-02 12:30:00+0100", "2026-01-02ZZ", " 2026-01-02", "2026-01-02T", "2026-01-02 12:30:60"] {
+    db.exec("DELETE FROM t", [])?
+    db.exec("INSERT INTO t VALUES ($1)", [sql.str(text)])?
+    expect("${text}: ${db.query_one("SELECT d FROM t", [])?.time("d").is_err()}") == "${text}: true"
+  }
+}
