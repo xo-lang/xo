@@ -15,6 +15,9 @@
 // testing from the corpus of Go's tests, Go differentials, fuzz harnesses, and
 // Proven from std/evidence/MODULE/*.md; performance from bench/results files
 // with a Go twin, and Proven also from std/evidence/MODULE/perf.md.
+// The marks go to -json (xw std) and the summary only: since decision 0774
+// (task #1081) the page says how std is tested and what tests each module
+// has (howtested.go), with no level or Proven count.
 package main
 
 import (
@@ -599,16 +602,6 @@ type mark struct{ level, text, ev string }
 
 var lv = map[string]int{"Early": 0, "Solid": 1, "Proven": 2}
 var nm = []string{"Early", "Solid", "Proven"}
-
-func pill(level, link, key, name string) string {
-	if key != "" {
-		return fmt.Sprintf(`{{< level "%s" "%s" "%s" "%s" >}}`, level, link, key, name)
-	}
-	if link != "" {
-		return fmt.Sprintf(`{{< level "%s" "%s" >}}`, level, link)
-	}
-	return fmt.Sprintf(`{{< level "%s" >}}`, level)
-}
 
 func link(ev string) string {
 	if ev == "" {
@@ -1388,7 +1381,7 @@ func main() {
 	w("---")
 	w(`title: "Standard library coverage"`)
 	w(`linkTitle: "Std coverage"`)
-	w(`description: "Which of Go's %d standard packages Xo covers, what is beyond Go, what is not applicable by design, what is a gap with its priority, and a maturity level for each std module with its evidence."`, len(gopk))
+	w(`description: "Which of Go's %d standard packages Xo covers, what is beyond Go, what is not applicable by design, what is a gap with its priority, and how each std module is tested."`, len(gopk))
 	w("weight: 7")
 	w("toc: true")
 	w("---")
@@ -1411,26 +1404,20 @@ func main() {
 	w("")
 	w("Beyond Go: modules with no Go standard library counterpart, or going past it, are listed under [Beyond Go](#beyond-go).")
 	w("")
-	w("## Maturity levels")
+	facts := map[string]testFact{}
+	for _, r := range rows {
+		facts[r.m] = testFacts(r.m)
+	}
+	w("## How std is tested")
 	w("")
-	w("Each `std` module gets three marks, one per axis, and an overall level that is the weakest of the three (owner, 2026-11-02, decision 0461).")
-	w("")
-	w("%s", "| Axis | "+pill("Early", "", "", "")+" | "+pill("Solid", "", "", "")+" | "+pill("Proven", "", "", "")+" |")
-	w("|---|---|---|---|")
-	w("| Features, against Go's package or the domain | core uses | common uses, gaps listed | near full parity, or beyond Go |")
-	w("| Testing | own tests | Go's tests ported or a Go differential; parsers fuzzed | also `--race` and load stress clean, long fuzz runs, security reviewed where it applies (crypto, tls, http, x509); since decision 0769, also interop with the real peer library, time and memory at n and 10n, and whole-program security invariants where the spec states one (modules Proven before it backfill these by the 0.57 tag) |")
-	w("| Performance | not measured, or measured and above 2x Go | measured against Go, within 2x | at or better than Go on its benchmark |")
-	w("")
-	w("How a mark is read here: *Features* from the rows of the coverage table that name the module (all done and no open function level gap of their Go packages in the audit, `scripts/stdaudit/map.txt`, is Proven; any partial row or open gap is Solid; a module no Go package maps to is Proven when its feature audit, `std/evidence/MODULE/features.md`, lists every feature with a test and none open, and Solid otherwise, decision 0691). *Testing* from the committed corpus of Go's tests under `internal/stdtest/testdata/corpus`, Go differential tests, and fuzz tests for modules that parse untrusted input. *Performance* from a committed result file with a Go twin; an internal helper module (htmlent, uniclass, protowire) takes the lowest performance mark among the modules that use it. A mark with no committed evidence is Early, so a missing result is the gap to close, not a hidden number. The dates are those of the result files, which can be older than this page; a re-run can only move a mark if the file is replaced. Proven testing evidence (`std/evidence/MODULE`) counts while the module's source hash matches the one it ran at, or for 90 days and one minor release: the hash covers the module's own files (`std/MODULE.xo`, `std/native/MODULE.xo`, `std/native/MODULE_native.xo` and the module specific `std/native/llrt` files they reach), the same files of every std module it uses, and `std/internal.xo`, but not the shared runtime (the allocator, scheduler, I/O and OS layer and the prelude), which its own tests, the fixed point and the full tier cover (decision 0616 section 3).")
-	w("")
-	w("%s", todaySummary(lvc, ax, len(rows), nmods))
+	w("%s", howTested(facts, len(rows), nmods))
 	w("")
 	w("### Per module")
 	w("")
-	w("Marks only. Each module has its three marks (F features, T testing, P performance) and the short figures behind them; times are multiples of Go's time, so lower is faster and 0.47x is better than Go. The prose behind each mark (which rows are partial, the timings, what is missing, the evidence link) is under [Module notes](#module-notes); each module name links to its note.")
+	w("Each module's coverage of its Go packages (mapped rows done of all), its tests, and its time against Go; times are multiples of Go's time, so lower is faster and 0.47x is better than Go. The prose behind each (which rows are partial, the timings, the test files) is under [Module notes](#module-notes); each module name links to its note.")
 	w("")
-	w("| Module | Marks: F features, T testing, P performance |")
-	w("|---|---|")
+	w("| Module | Go rows | Tests | Time against Go |")
+	w("|---|---|---|---|")
 	name := func(m string) string {
 		if m == "prelude" {
 			return "prelude"
@@ -1438,24 +1425,25 @@ func main() {
 		return "std/" + m
 	}
 	for _, r := range rows {
-		pills := pill(r.f.level, link(r.f.ev), "F", "Features") + " " + pill(r.t.level, link(r.t.ev), "T", "Testing") + " " +
-			pill(r.p.level, link(r.p.ev), "P", "Performance")
-		desc := "Features " + shortFeat(r.f) + " · Testing " + shortTest(r.t) + " · Performance " + shortPerf(r.p)
-		w("| [`%s`](#mod-%s) | %s {{< covdesc \"%s\" >}} |", name(r.m), r.m, pills, desc)
+		w("| [`%s`](#mod-%s) | %s | %s | %s |", name(r.m), r.m, shortFeat(r.f), facts[r.m].short(), shortPerf(r.p))
 	}
 	w("")
 	w("### Module notes")
 	w("")
-	w("One entry per module: the three marks with their evidence, in words, and when the module was added. The marks are the table's; nothing here changes one.")
+	w("One entry per module: its features against Go, its tests, its time against Go, and when it was added.")
 	w("")
 	for _, r := range rows {
 		w("#### `%s` {#mod-%s}", name(r.m), r.m)
 		w("")
-		w("Overall %s. Added %s (%s).", pill(r.lv, "", "", ""), r.rel, r.d)
+		w("Added %s (%s).", r.rel, r.d)
 		w("")
-		w("- Features %s: %s.", pill(r.f.level, link(r.f.ev), "", ""), r.f.text)
-		w("- Testing %s: %s.", pill(r.t.level, link(r.t.ev), "", ""), r.t.text)
-		w("- Performance %s: %s.", pill(r.p.level, link(r.p.ev), "", ""), r.p.text)
+		w("- Features: %s.", r.f.text)
+		if l := link(facts[r.m].link); l != "" {
+			w("- Tests ([files](%s)): %s.", l, facts[r.m].long())
+		} else {
+			w("- Tests: %s.", facts[r.m].long())
+		}
+		w("- Performance: %s.", r.p.text)
 		w("")
 	}
 	w("## Go packages")
@@ -1537,7 +1525,7 @@ func main() {
 	w("")
 	w("The repository's coverage table still lists some of these as not planned (for example `encoding/gob`, `net/rpc`, `text/scanner`, `log/syslog`, `container/ring`, `index/suffixarray`); this page follows the owner's list, and the table moves with the decision. CBOR is not a Go package; it is listed because it is first on the list.")
 	w("")
-	w("Sources: [std-coverage.md](" + gh + "knowledgebase/infrastructure/std-coverage.md), [std/changes](" + gh + "std/changes/README.md) (every module's change log), [decision 0276](" + gh + "knowledgebase/decisions/0276-std-follows-go-std.md) and [decision 0461](" + gh + "knowledgebase/decisions/0461-std-module-maturity.md).")
+	w("Sources: [std-coverage.md](" + gh + "knowledgebase/infrastructure/std-coverage.md), [std/changes](" + gh + "std/changes/README.md) (every module's change log), [decision 0276](" + gh + "knowledgebase/decisions/0276-std-follows-go-std.md) and [decision 0774](" + gh + "knowledgebase/decisions/0774-continuous-testing-replaces-proven.md).")
 
 	if *out == "" {
 		os.Stdout.WriteString(b.String())
@@ -1546,22 +1534,4 @@ func main() {
 	}
 	sum, _ := json.Marshal(map[string]any{"counts": cnt, "levels": lvc, "axes": ax, "unmapped": unmapped})
 	fmt.Fprintln(os.Stderr, string(sum))
-}
-
-// todaySummary is the std coverage page's "Today:" line: the overall levels,
-// the counts per axis, and a note on the testing evidence.
-func todaySummary(lvc map[string]int, ax map[string]map[string]int, total, nmods int) string {
-	ev := "the committed `--race`, load stress, long fuzz and security review evidence that Proven testing needs"
-	note := "No module has " + ev + " yet."
-	switch tp := ax["testing"]["Proven"]; {
-	case tp == total:
-		note = fmt.Sprintf("All %d have %s.", tp, ev)
-	case tp > 0:
-		note = fmt.Sprintf("%d of %d have %s.", tp, total, ev)
-	}
-	return fmt.Sprintf("Today: overall %d Proven, %d Solid, %d Early of %d (prelude and %d modules). Per axis, features %d/%d/%d, testing %d/%d/%d, performance %d/%d/%d (Proven/Solid/Early).",
-		lvc["Proven"], lvc["Solid"], lvc["Early"], total, nmods,
-		ax["features"]["Proven"], ax["features"]["Solid"], ax["features"]["Early"],
-		ax["testing"]["Proven"], ax["testing"]["Solid"], ax["testing"]["Early"],
-		ax["performance"]["Proven"], ax["performance"]["Solid"], ax["performance"]["Early"]) + " " + note
 }

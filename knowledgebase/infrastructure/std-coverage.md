@@ -272,7 +272,7 @@ package rows): 215 doc-named, 240 matched, 3423 mapped, 8986 skipped, 1433 gaps,
 0 unreviewed, 0 stale. A module's open gaps keep its features mark below
 Proven (scripts/stdcov, decision 0655). A module that no row names (std/ui) is
 scored by its feature audit instead, `std/evidence/MODULE/features.md`: every
-feature its ADRs promise with a test, Proven when none is open (decision 0691). Use is counted over GOROOT/src
+feature its ADRs promise with a test, Proven when none is open (decision 0691). Since decision 0774 these marks are only in stdcov's -json and summary; the site page says how std is tested, with no Proven count (task #1081). Use is counted over GOROOT/src
 (go1.26.1, outside cmd) and the pinned modules of scripts/stdaudit/corpus.txt
 (chi, gin, cobra, pgx, aws-sdk-go-v2, client_golang, mux): files that use the
 symbol; method counts are an upper bound (any `.Name` selector in a file that

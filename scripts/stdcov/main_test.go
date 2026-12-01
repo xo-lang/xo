@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -332,25 +333,38 @@ func TestEvCounts(t *testing.T) {
 // TestTodaySummaryTestingNote: the "Today:" line's note on the testing
 // evidence follows the testing count (task #626: at c593847d75 it said no
 // module had the Proven testing evidence beside "testing 96/0/0").
-func TestTodaySummaryTestingNote(t *testing.T) {
-	axes := func(tp, ts int) map[string]map[string]int {
-		return map[string]map[string]int{"features": {"Proven": tp + ts}, "testing": {"Proven": tp, "Solid": ts}, "performance": {"Proven": tp + ts}}
+// TestHowTested: ADR 0774 (task #1081): the page says how std is tested
+// and what tests each module has, never a Proven count.
+func TestHowTested(t *testing.T) {
+	facts := map[string]testFact{
+		"json":  {ported: true, fuzz: []string{"json_fuzz_test.xo"}, stress: true, history: []string{"stress 2026-12-01"}},
+		"cron":  {tables: true, tablesText: "Go test tables: 40 cases from 2 tables"},
+		"deque": {},
 	}
-	const none = "No module has the committed"
-	cases := []struct {
-		tp, ts int
-		want   string
-		absent string
-	}{
-		{96, 0, "All 96 have the committed", none},
-		{0, 96, none, "have the committed"},
-		{90, 6, "90 of 96 have the committed", none},
-	}
-	for _, c := range cases {
-		lvc := map[string]int{"Proven": c.tp, "Solid": c.ts}
-		got := todaySummary(lvc, axes(c.tp, c.ts), 96, 95)
-		if !strings.Contains(got, c.want) || strings.Contains(got, c.absent) {
-			t.Errorf("testing %d/%d: got %q, want %q and no %q", c.tp, c.ts, got, c.want, c.absent)
+	got := howTested(facts, 3, 2)
+	for _, want := range []string{
+		"0774-continuous-testing-replaces-proven.md",
+		"| Own tests (`xo test --std-module`) | 3 |",
+		"| Go's tests ported (`internal/stdtest/testdata/corpus`) | 1 |",
+		"| A Go differential, or Go's test tables run through Go and the module | 1 |",
+		"| Own tests only | 1 |",
+		"| Fuzz harnesses | 1 |",
+		"| A stress program checked against Go | 1 |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("howTested: no %q in\n%s", want, got)
 		}
+	}
+	if regexp.MustCompile(`\d+ Proven`).MatchString(got) {
+		t.Errorf("howTested counts Proven modules:\n%s", got)
+	}
+	if s := facts["json"].short(); s != "Go's tests, fuzz" {
+		t.Errorf("json short: %q", s)
+	}
+	if s := facts["cron"].short(); s != "Go differential" {
+		t.Errorf("cron short: %q", s)
+	}
+	if l := facts["json"].long(); !strings.Contains(l, "Earlier evidence runs, kept as history: stress 2026-12-01") {
+		t.Errorf("json long: %q", l)
 	}
 }
