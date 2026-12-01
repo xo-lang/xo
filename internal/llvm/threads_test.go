@@ -383,6 +383,42 @@ var tsanTimingSkips = map[string]string{
 	"fair_pairs":  "the 300 ms wake bound is for the uninstrumented scheduler (natively 110 to 130 ms late at 1 to 4 threads; under TSan it passed 300 ms at 1 thread in the 0.33.1 release tier); TestGolden and the native goldens check it",
 }
 
+// tsanSignalSkip says why golden name cannot pass TestGoldenTasks on
+// goos, or "". native_prof_rate's bound (0.5 to 1.5 samples per 10 ms of
+// CPU) needs SIGPROF delivered as it arrives, and outside macOS the CPU
+// profile samples on SIGPROF (ITIMER_PROF, std/native/llrt/prof.xo):
+// ThreadSanitizer defers an asynchronous signal that lands in
+// instrumented code until the thread next enters an intercepted call, and
+// keeps one pending per signal, so fib's loop, which calls nothing, takes
+// 3 to 8 samples for about 380 ms of CPU (rate 0.10 to 0.20 on
+// linux/arm64 hosts 2 and 3, 2026-12-01, task #1056; the same at
+// c5f470f22e). macOS samples from a thread of its own (mac_sampler), which
+// TSan does not defer, and passes; TestGolden checks the rate everywhere.
+func tsanSignalSkip(name, goos string) string {
+	if name == "native_prof_rate" && goos != "darwin" {
+		return "ThreadSanitizer defers SIGPROF in code that calls nothing, so the sample rate bound cannot hold (task #1056); TestGolden checks it"
+	}
+	return ""
+}
+
+// TestTsanSignalSkip: native_prof_rate is skipped under TSan where the
+// CPU profile samples on SIGPROF, and only there (task #1056).
+func TestTsanSignalSkip(t *testing.T) {
+	for _, c := range []struct {
+		name, goos string
+		skip       bool
+	}{
+		{"native_prof_rate", "linux", true},
+		{"native_prof_rate", "freebsd", true},
+		{"native_prof_rate", "darwin", false},
+		{"busy_timers", "linux", false},
+	} {
+		if got := tsanSignalSkip(c.name, c.goos) != ""; got != c.skip {
+			t.Errorf("tsanSignalSkip(%q, %q) skips %v, want %v", c.name, c.goos, got, c.skip)
+		}
+	}
+}
+
 // TestGoldenTasks builds the golden programs that use tasks with
 // ThreadSanitizer (no share probes: only the crossings the lowering
 // marks) and runs each with one worker thread, with two, and with one
@@ -406,6 +442,9 @@ func TestGoldenTasks(t *testing.T) {
 		ran++
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			if why, ok := tsanTimingSkips[filepath.Base(dir)]; ok {
+				t.Skip(why)
+			}
+			if why := tsanSignalSkip(filepath.Base(dir), runtime.GOOS); why != "" {
 				t.Skip(why)
 			}
 			skipUnselectedSan(t, dir)
