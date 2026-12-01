@@ -142,6 +142,8 @@ func TestSummaryLine(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"a\ncrc32 stress: 1 operations, 0 mismatches, rss 1 MB, FAIL (memory grew)\nerror: memory grew 12.6%", "crc32 stress: 1 operations, 0 mismatches, rss 1 MB, FAIL (memory grew)"},
 		{"x stress: ok, pass", "x stress: ok, pass"},
+		// task #1072: an uncaught error's crash bundle line follows the error line
+		{"dns stress: 9 lookups by 64 clients in 10 min, 0 wrong answers, rss 1 MB, FAIL (memory grew)\nerror: memory grew 17.06%\ncrash bundle: /home/xo/.cache/xo/crash/s-race-20261201T103458.761816459.xocrash", "dns stress: 9 lookups by 64 clients in 10 min, 0 wrong answers, rss 1 MB, FAIL (memory grew)"},
 		{"error: only", "error: only"},
 	} {
 		if got := summaryLine(c.in); got != c.want {

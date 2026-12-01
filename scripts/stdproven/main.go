@@ -1864,10 +1864,15 @@ func memOnly(last string) bool {
 	return strings.HasSuffix(last, ", FAIL (memory grew)") && cleanCount.MatchString(last)
 }
 
+// summaryLine is a stress program's last line that is its own: the
+// lines main's uncaught error adds after it, "error: " and, since native
+// crash bundles (4345e67cc5, core 11.2), "crash bundle: PATH", are
+// skipped (task #1072: dns race on amd64 judged the bundle path, so a
+// memory-only failure under --race was not excused).
 func summaryLine(text string) string {
 	lines := strings.Split(text, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		if !strings.HasPrefix(lines[i], "error: ") {
+		if !strings.HasPrefix(lines[i], "error: ") && !strings.HasPrefix(lines[i], "crash bundle: ") {
 			return lines[i]
 		}
 	}
