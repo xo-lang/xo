@@ -192,6 +192,34 @@ func splitStdModule(t *testing.T, std string) string {
 	return ""
 }
 
+// xoStdDir is the std the xo under test checks, found as
+// compiler/check/locate.xo std_dir finds it: $XO_STD, else lib/xo/std of
+// an installed layout, else std beside the binary or in its parent
+// directory (a checkout's bin/xo, a release archive's bin/xo).
+func xoStdDir(t *testing.T) string {
+	t.Helper()
+	if e := os.Getenv("XO_STD"); e != "" {
+		return e
+	}
+	exe, err := filepath.EvalSymlinks(xoBin(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(exe) {
+		if exe, err = filepath.Abs(exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := filepath.Dir(exe)
+	for _, c := range []string{filepath.Join(d, "..", "lib", "xo", "std"), filepath.Join(d, "std"), filepath.Join(d, "..", "std")} {
+		if _, err := os.Stat(filepath.Join(c, "prelude.xo")); err == nil {
+			return filepath.Clean(c)
+		}
+	}
+	t.Fatalf("no std beside %s", exe)
+	return ""
+}
+
 // TestLSPStdModuleDiagnostics: a file of the checker's own std, open in
 // the editor, is checked as the std module it belongs to (as `xo test
 // --std-module` checks it, with its test file) and its diagnostics are
@@ -200,13 +228,12 @@ func splitStdModule(t *testing.T, std string) string {
 // The planted error in std/uuid.xo (a merged module, decision 0588) and
 // in the native implementation file of a split module each get a
 // diagnostic on their own line; restoring uuid.xo's text clears its.
+// The files are the std of the xo under test (xoStdDir): a release's xo
+// checks its own lib/xo/std, so errors planted in the checkout's std got
+// no diagnostics and the test timed out (task #1080).
 func TestLSPStdModuleDiagnostics(t *testing.T) {
 	t.Parallel()
-	root, err := xotool.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	std := filepath.Join(root, "std")
+	std := xoStdDir(t)
 	split := splitStdModule(t, std)
 	dir := writeFiles(t, map[string]string{"xo.mod": "module example.com/lspstdmod\nedition preview\n", "main.xo": "fn main(os: Os) {\n  os.stdio.println(\"ok\")\n}\n"})
 	c := startLSP(t, dir)
