@@ -956,7 +956,7 @@ pub fn blake2b_iv() -> List[Int] { [7640891576956012808, -4942790177534073029, 4
 /// BLAKE2b's compression F (RFC 7693 3.2) of the 128 byte block of blk
 /// at i into h, the offset counter t0 (the low word; the high one is 0
 /// here), the final block when last.
-pub fn blake2b_compress(var h: List[Int], blk: Bytes, i: Int, t0: Int, last: Bool) { blake2b_compress_n(h, blk, i, 128, t0, last) }
+pub fn blake2b_compress(var h: List[Int], blk: Bytes, i: Int, t0: Int, last: Bool) { blake2b_compress_n(h, blk, i, 128, t0, 0, last) }
 
 /// The little endian word of the n bytes of b at at (0 to 8 of them; the
 /// bytes past n read as zeros).
@@ -978,7 +978,7 @@ fn word_n(b: Bytes, at: Int, n: Int) -> Int {
 /// lies, not copied into a padded one (Go's checkSum pads on its stack;
 /// the copy was a 128 byte allocation a short message, bench/perf/blake2b
 /// small 1.241 of Go, 2026-11-16). A whole block takes one test more.
-pub fn blake2b_compress_n(var h: List[Int], blk: Bytes, i: Int, n: Int, t0: Int, last: Bool) {
+pub fn blake2b_compress_n(var h: List[Int], blk: Bytes, i: Int, n: Int, t0: Int, t1: Int, last: Bool) {
   var m0 = 0
   var m1 = 0
   var m2 = 0
@@ -1051,7 +1051,7 @@ pub fn blake2b_compress_n(var h: List[Int], blk: Bytes, i: Int, n: Int, t0: Int,
   var v10 = 4354685564936845355
   var v11 = -6534734903238641935
   var v12 = 5840696475078001361 ^ t0
-  var v13 = -7276294671716946913
+  var v13 = -7276294671716946913 ^ t1
   var v14 = if last { -2270897969802886508 } else { 2270897969802886507 }
   var v15 = 6620516959819538809
   v0 = v0.wrapping_add(m0).wrapping_add(v4)

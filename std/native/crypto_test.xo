@@ -3548,3 +3548,53 @@ test "std/crypto's RSA decryption is Go's crypto/rsa" for g: testing.Gen {
   let input = if scheme == "oaep" { hn.bytes() + b"\x00" + label.bytes() + b"\x00" + c } else { c }
   g.expect(scheme, input, answer.bytes().to_hex())
 }
+
+// Go 1.26.11 (crypto/md5, sha1, sha256, sha512; x/crypto v0.59.0 blake2b):
+// a fresh hasher's MarshalBinary with its byte count replaced (MD and SHA
+// families: the last 8 bytes; BLAKE2b: the counter's low word at 67, or
+// for "blake2b c1" a high word of 1 at 75), UnmarshalBinary, 300 bytes of
+// "b" written, Sum. Go's counters are uint64 and wrap (review F-c1).
+const COUNTER_EDGES: List[(Str, crypto.Hash, Str, Str)] = [
+  ("md5", crypto.Hash.Md5, "7ffffffffffffff0", "5d9f5fb443cc54236ee0cd8ee5b66900"),
+  ("md5", crypto.Hash.Md5, "7fffffffffffffff", "2b8168475a5a9e103cae85fd675b7fbd"),
+  ("md5", crypto.Hash.Md5, "8000000000000000", "ed46cb3f48bc1cbad164e807ef4df485"),
+  ("md5", crypto.Hash.Md5, "ffffffffffffffc0", "5d9092871bd07cfc6ee8ecb1d9ad1e8e"),
+  ("md5", crypto.Hash.Md5, "ffffffffffffffff", "2b8168475a5a9e103cae85fd675b7fbd"),
+  ("sha1", crypto.Hash.Sha1, "7ffffffffffffff0", "f5a32d5efb7cead53cebe5c91da5a3cacc427056"),
+  ("sha1", crypto.Hash.Sha1, "7fffffffffffffff", "0321907cd000d2a9cb883f7d0f4ad1a5de682f22"),
+  ("sha1", crypto.Hash.Sha1, "8000000000000000", "bec5ee187e4aaff83cf2ca469eefb0e97df71727"),
+  ("sha1", crypto.Hash.Sha1, "ffffffffffffffc0", "0483db4fa047a20afe6fe282e2599c000865d913"),
+  ("sha1", crypto.Hash.Sha1, "ffffffffffffffff", "0321907cd000d2a9cb883f7d0f4ad1a5de682f22"),
+  ("sha256", crypto.Hash.Sha256, "7ffffffffffffff0", "c1c83e635064314450a5ad52394a40f3c2104a226db8bed78311bfaf18b10326"),
+  ("sha256", crypto.Hash.Sha256, "7fffffffffffffff", "72db240dfd4832d5a4df20c13f91f4eb4d9c51f976df9fcb83f62035afcbd0ca"),
+  ("sha256", crypto.Hash.Sha256, "8000000000000000", "dccc1450d6fc4232955fcc5cf81105d874c4c6f8c710a71b2763d2c3238e923f"),
+  ("sha256", crypto.Hash.Sha256, "ffffffffffffffc0", "a2c8a7dbd96e5321330ddc58472ded311f25d2f0fa618b418a89174151185891"),
+  ("sha256", crypto.Hash.Sha256, "ffffffffffffffff", "72db240dfd4832d5a4df20c13f91f4eb4d9c51f976df9fcb83f62035afcbd0ca"),
+  ("sha512", crypto.Hash.Sha512, "7ffffffffffffff0", "c87241363f091bf4ff648956c86690be652ed3f83a3dfb4337b6c415f7543dca86308155e54001161ed04e3380d0c344551c35dfeb09c1831924805a9050ef89"),
+  ("sha512", crypto.Hash.Sha512, "7fffffffffffffff", "c1b670e7b7100e5efba898814904d0b2ece13e2a5c803bbdba9138ef306399f910d1314b67f988dbed226cc0a0f5e87aa1bd2437ebb18c66ebbb689f68c25e59"),
+  ("sha512", crypto.Hash.Sha512, "8000000000000000", "94bd66bfefb429aedc0ac106336627be8c2b0f84d6b31caf261b74fbfe740794fbef7817a47d546c2ab791d2671d03e193eb819dd7dfb2773aaf5c510263e1dc"),
+  ("sha512", crypto.Hash.Sha512, "ffffffffffffffc0", "c81d62b5b26eec1c53c88724ea0b86a9951546d5faa2440160975b5d67cc5d079da1173e0c14914a3e954dc75e27cbd6c91dac7d327f6c5736fb098f47ea5297"),
+  ("sha512", crypto.Hash.Sha512, "ffffffffffffffff", "c1b670e7b7100e5efba898814904d0b2ece13e2a5c803bbdba9138ef306399f910d1314b67f988dbed226cc0a0f5e87aa1bd2437ebb18c66ebbb689f68c25e59"),
+  ("blake2b", crypto.Hash.Blake2b_512, "7ffffffffffffff0", "3dc7d746bbd8cfff81b37643d3dbca051882ddb8f1cf445425c4f86133a988625d83e92a71ff6bb0d56e19dfcf3293285db1b01e04540d79e3a1fca95c8530ad"),
+  ("blake2b", crypto.Hash.Blake2b_512, "7fffffffffffffff", "72e09cf89e84049e9313fbaadb3539c259ff677e63e5c531ef629ef6878c5c6b757eb7fdd600bb76a8a37ee4d05300814cba8e2744d51b8c1e0abe85d6770254"),
+  ("blake2b", crypto.Hash.Blake2b_512, "8000000000000000", "d9f2471dd466392d1bc1f06a2a9a5ce8e7038720f8ca56b8961e8227f991378ca31a25aa4b2de3e20ed313182fda3f82fceef217c5f1da124768fe6ba343fb76"),
+  ("blake2b", crypto.Hash.Blake2b_512, "ffffffffffffffc0", "a10c5dfd7a6386d1861a3430a0ed8f2e51c46829e98ba8bd93d7713c3354b2e331e50f29f82c0c80729af9d10eb779985bd065f9b95e9a01264005249a536542"),
+  ("blake2b", crypto.Hash.Blake2b_512, "ffffffffffffffff", "1a4976fef4467eccaf787831fdc097a153a9cc4b713b8e6d9d384bc32efc9203b52154f2d57fb5bd5d99ad448664950416fa6b6e35794671439f113f7647a2ba"),
+  ("blake2b c1", crypto.Hash.Blake2b_512, "", "49ad5acbdb4940f241378e9e3af2162d12a9345a3d950cd10237e5085eeb02711dbb643c4270429b1346e87611f88ab04162baeb85138ec89382e969f062c0df"),
+]
+
+test "a hash state whose byte count is at uint64's edges is resumed and summed as Go does (review F-c1)" {
+  for (name, h, total, want) in COUNTER_EDGES {
+    let st = crypto.hasher(h).marshal_binary() ?? e => fault(e.msg)
+    let crafted = if total == "" {
+      st[0..75] + b"\x00\x00\x00\x00\x00\x00\x00\x01" + st[83..st.len()]
+    } else if h == crypto.Hash.Blake2b_512 {
+      st[0..67] + (Bytes.from_hex(total) ?? fault("hex")) + st[75..st.len()]
+    } else {
+      st[0..st.len() - 8] + (Bytes.from_hex(total) ?? fault("hex"))
+    }
+    var x = crypto.hasher(h).unmarshal_binary(crafted) ?? e => fault("${name} ${total}: ${e.msg}")
+    x.write(b"b".repeat(300))
+    expect(x.sum().to_hex()) == want
+  }
+}

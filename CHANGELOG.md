@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Security (std/crypto, task #1072): `Hasher.unmarshal_binary` of a state whose byte count is near 2^63 no longer makes the next `write` or `sum` fault; the counts wrap as Go's uint64 does and the digests match Go's (MD5, SHA-1, SHA-2, and BLAKE2b, which now keeps the counter's high word).
 - Security (std/x509, task #1072): a certificate whose policy OID has a long arc parses in about the time Go takes (33 KB: 4 ms, was 4.1 s); arcs longer than an Int convert through std/big instead of a decimal digit at a time, in `parse`, `parse_certificates`, `create_certificate`, `parse_oid` and `Oid.display`.
 - Security (std/png; task #1072): `png.decode` refuses an image whose data runs one byte past it and then holds many empty deflate blocks in linear time; the walk for Go's last clean flush rebuilt the fixed Huffman codes per block, so a 1.25 MB file took 3.3 s (61 ms now, same error).
 - Security (std/x509, task #1072): `parse_pkcs12` and `pkcs12_to_pem` bound the key derivation work of one file to 8 x 1,048,576 iterations in all; a file of many small encrypted items, each at the highest count, could ask for about 18 minutes of work per megabyte. Such a file is refused with "pkcs12: iteration counts are too high in total" (Go's x/crypto/pkcs12 has no such bound).

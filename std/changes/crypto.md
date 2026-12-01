@@ -1,5 +1,24 @@
 # std/crypto changes
 
+## 2026-12-01: security: a hash state's byte count wraps as Go's instead of faulting
+
+- Kind: security
+- Commit: this commit
+- Found by: task #1072's review refresh (std/evidence/crypto/review.md F-c1), a probe of corrupted states given to unmarshal_binary
+- Go reference: Go 1.26.11 crypto/md5, sha1, sha256, sha512 (uint64 len, len<<3) and x/crypto v0.59.0 blake2b (counter c[0], c[1] with carry)
+- Test: std/native/crypto_test.xo "a hash state whose byte count is at uint64's edges is resumed and summed as Go does (review F-c1)" (26 rows from Go), failing before
+- Shipped in: not yet released
+
+`Hasher.unmarshal_binary` takes the byte count from the state, and Go's
+is a uint64 that wraps. A state whose count was near 2^63 (corrupted, or
+from a peer) was accepted, and the next `write` or `sum` faulted on an
+integer overflow (MD5, SHA-1, SHA-224 to SHA-512) and ended the program;
+MD5's padding also came out wrong for a count of 2^63 or more. The counts
+now wrap as Go's and the digests match Go's. BLAKE2b also keeps the
+counter's high word (Go's c[1]) from the state and carries into it, as
+Go does, where it was dropped before, so such a state's digest differs
+from Go's no more.
+
 ## 2026-11-24: fix: an ECDSA scalar above the order gives Go's text (b104)
 
 - Kind: fix

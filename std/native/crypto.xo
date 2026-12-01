@@ -365,7 +365,7 @@ fn hmac_hasher(h: crypto.Hash, key: Bytes) -> Hasher {
 
 fn (var x: Hasher) write(data: Bytes) {
   x.st = absorb(x.st, data)
-  x.total += data.len()
+  x.total = x.total.wrapping_add(data.len())
 }
 
 fn (x: Hasher) sum() -> Bytes {

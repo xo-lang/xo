@@ -71,7 +71,8 @@ fn block(var st: List[Int], p: Bytes, at: Int) {
 }
 
 pub fn (var h: Hasher) write(data: Bytes) {
-  h.total += data.len()
+  // Go's uint64 length: a state from unmarshal_binary may hold any
+  h.total = h.total.wrapping_add(data.len())
   let buf = h.held + data
   var i = 0
   while i + 64 <= buf.len() {
@@ -89,9 +90,9 @@ pub fn (h: Hasher) sum() -> Bytes {
   // padding: 0x80, zeros to 56 mod 64, then the bit length little endian
   var pad = BytesBuilder.new()
   pad.write_byte(0x80)
-  let zeros = (55 - n % 64 + 64) % 64
+  let zeros = (55 - (n & 63) + 64) % 64
   for _ in 0..zeros { pad.write_byte(0) }
-  let bits = n * 8
+  let bits = n.wrapping_shl(3)
   for j in 0..8 { pad.write_byte(UInt8((bits >> (8 * j)) & 255)) }
   c.write(pad.freeze())
   var out = BytesBuilder.with_capacity(16)

@@ -19,13 +19,14 @@ pub const SIZE: Int = 64
 pub const XOF_UNKNOWN: Int = 0xFFFFFFFF
 
 /// A digest being computed, as Go's digest struct: the state words, the
-/// bytes compressed so far (Go's counter c[0]; its high word c[1] stays 0
-/// below 2^64 bytes), the 128 byte block (bytes past `offset` are what
+/// bytes compressed so far (Go's counter c[0] and its high word c[1], set
+/// past 2^64 bytes or by unmarshal), the 128 byte block (bytes past `offset` are what
 /// the block held before, kept for MarshalBinary), the digest size, and
 /// the key (empty for a plain hash).
 pub struct State {
   h: List[Int]
   t: Int
+  t1: Int
   block: Bytes
   offset: Int
   out: Int
@@ -59,7 +60,7 @@ fn init_words(size: Int, klen: Int) -> List[Int] {
 /// with the key's block held, as Go's Reset.
 pub fn new(size: Int, key: Bytes) -> State {
   let keyed = key.len() > 0
-  State{h: init_words(size, key.len()), t: 0, block: key_block(key), offset: if keyed { BLOCK } else { 0 }, out: size, key: key}
+  State{h: init_words(size, key.len()), t: 0, t1: 0, block: key_block(key), offset: if keyed { BLOCK } else { 0 }, out: size, key: key}
 }
 
 /// The digest size in bytes.
@@ -71,8 +72,8 @@ pub fn (s: State) keyed() -> Bool { s.key.len() > 0 }
 /// The message bytes written: the counter and the held bytes, less the
 /// key's block for a keyed digest.
 pub fn (s: State) written() -> Int {
-  let n = s.t + s.offset
-  if s.key.len() > 0 { n - BLOCK } else { n }
+  let n = s.t.wrapping_add(s.offset)
+  if s.key.len() > 0 { n.wrapping_sub(BLOCK) } else { n }
 }
 
 /// The block with b[lo..hi] copied in at `at` (Go's copy into d.block).
@@ -114,7 +115,10 @@ pub fn (var s: State) write(p: Bytes) {
       s.block = put_block(s.block, s.offset, p, 0, remaining)
     }
     s.t = s.t.wrapping_add(BLOCK)
-    digest_tables.blake2b_compress(h, s.block, 0, s.t, false)
+    if s.t >= 0 && s.t < BLOCK {
+      s.t1 = s.t1.wrapping_add(1)
+    }
+    digest_tables.blake2b_compress_n(h, s.block, 0, BLOCK, s.t, s.t1, false)
     s.offset = 0
     i = remaining
   }
@@ -127,7 +131,10 @@ pub fn (var s: State) write(p: Bytes) {
     let end = i + nn
     while i < end {
       s.t = s.t.wrapping_add(BLOCK)
-      digest_tables.blake2b_compress(h, p, i, s.t, false)
+      if s.t >= 0 && s.t < BLOCK {
+        s.t1 = s.t1.wrapping_add(1)
+      }
+      digest_tables.blake2b_compress_n(h, p, i, BLOCK, s.t, s.t1, false)
       i += BLOCK
     }
   }
@@ -148,7 +155,10 @@ fn final_words(s: State) -> List[Int] {
   var h = s.h
   // a copy: the compression's index stores copy the shared words
   h[0] = h[0]
-  digest_tables.blake2b_compress_n(h, s.block, 0, s.offset, s.t.wrapping_add(s.offset), true)
+  // Go's finalize: the offset added to c[0], carried into c[1]
+  let t0 = s.t.wrapping_add(s.offset)
+  let t1 = if t0 >= 0 && t0 < s.offset { s.t1.wrapping_add(1) } else { s.t1 }
+  digest_tables.blake2b_compress_n(h, s.block, 0, s.offset, t0, t1, true)
   h
 }
 
@@ -203,7 +213,7 @@ pub fn sum(data: Bytes, size: Int) -> Bytes {
   if n - i == BLOCK {
     digest_tables.blake2b_compress(h, data, i, n, true)
   } else {
-    digest_tables.blake2b_compress_n(h, data, i, n - i, n, true)
+    digest_tables.blake2b_compress_n(h, data, i, n - i, n, 0, true)
   }
   le_out(h, size)
 }
@@ -224,7 +234,7 @@ pub fn marshal(s: State) -> Bytes {
     b.write_be(w, 8)
   }
   b.write_be(s.t, 8)
-  b.write_be(0, 8)
+  b.write_be(s.t1, 8)
   b.write_byte(UInt8(s.out))
   b.write(s.block)
   b.write_byte(UInt8(s.offset))
@@ -242,7 +252,7 @@ fn be64(b: Bytes, i: Int) -> Int {
 /// Go's UnmarshalBinary into s (its key kept, as Go's keeps keyLen and
 /// key): the state, or Go's error. A size outside 1 to 64 or an offset
 /// past the block, which Go accepts and then panics on, are the size
-/// error here; a counter high word other than 0 (2^64 bytes) is dropped.
+/// error here.
 pub fn unmarshal(s: State, b: Bytes) -> State ! Str {
   if b.len() < 3 || b[0..3] != MAGIC {
     return Err("crypto/blake2b: invalid hash state identifier")
@@ -255,12 +265,13 @@ pub fn unmarshal(s: State, b: Bytes) -> State ! Str {
     h.push(be64(b, 3 + 8 * i))
   }
   let t = be64(b, 67)
+  let t1 = be64(b, 75)
   let size = Int(b[83])
   let offset = Int(b[84 + BLOCK])
   if size < 1 || size > SIZE || offset > BLOCK {
     return Err("crypto/blake2b: invalid hash state size")
   }
-  Ok(State{h: h, t: t, block: b[84..84 + BLOCK], offset: offset, out: size, key: s.key})
+  Ok(State{h: h, t: t, t1: t1, block: b[84..84 + BLOCK], offset: offset, out: size, key: s.key})
 }
 
 // ---------------------------------------------------------------------------

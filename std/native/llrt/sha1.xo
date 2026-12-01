@@ -144,7 +144,7 @@ pub fn compress_block(var st: List[Int], b: Bytes) { compress(st, b, 0) }
 /// Hashes data after what was written.
 pub fn (var h: Hasher) write(data: Bytes) {
   let n = data.len()
-  h.total = h.total + n
+  h.total = h.total.wrapping_add(n)
   var st = h.st
   var i = 0
   if h.held.len() > 0 {

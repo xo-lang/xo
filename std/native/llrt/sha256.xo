@@ -265,7 +265,7 @@ fn cat(a: Bytes, b: Bytes, lo: Int, hi: Int) -> Bytes { rt.rs_append_bytes(rt.rs
 pub fn (var h: Hasher) write(data: Bytes) {
   let bs = block_size(h.hash)
   let n = data.len()
-  h.total = h.total + n
+  h.total = h.total.wrapping_add(n)
   var st = h.st
   var i = 0
   if h.held.len() > 0 {
