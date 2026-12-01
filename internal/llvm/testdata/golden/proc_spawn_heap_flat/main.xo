@@ -3,8 +3,9 @@
 // where a fork copied the page tables, a cost that grows with the
 // parent's memory (amd64, 300 children: 171 ms at no heap, 583 ms at 64
 // MB). The best of 3 runs of 100 children with 256 MB of heap touched
-// (the least of up to 3 such bests) stays under twice the best with none (linux/arm64 host 2: a fork 100
-// to 107 ms against 19 to 20 at none; the clone 16 to 17 at both).
+// stays under twice the best with none, plus 20 ms (linux/arm64 host 2: a
+// fork 100 to 107 ms against 19 to 20 at none; the clone 16 to 17 at
+// both).
 
 fn run_children(os: Os, n: Int) -> Int {
   var best = 0
@@ -28,7 +29,38 @@ fn run_children(os: Os, n: Int) -> Int {
   best
 }
 
+// flat: the heap's best is under twice the no-heap best, plus 20 ms.
+fn flat(none: Int, heap: Int) -> Bool {
+  heap < 2 * none + 20
+}
+
+// base_now: the no-heap best timed now, in a child copy of this program
+// (which touches no heap), so it meets the same load as the heap run
+// beside it; None when the child gives no number.
+fn base_now(os: Os) -> Int? {
+  match os.proc.run(os.env.program(), ["base"]) {
+    Ok(out) => {
+      if out.code != 0 {
+        return None
+      }
+      Int.parse((out.stdout.to_str() ?? "").trim())
+    }
+    Err(_) => None
+  }
+}
+
 fn main(os: Os) {
+  if os.env.args().get(0) == Some("base") {
+    os.stdio.println("${run_children(os, 100)}")
+    return
+  }
+  // the rule on figures seen: a fork against a clone (host 2), and a
+  // burst of load from other programs that began after the first no-heap
+  // best (task #778: 26 ms at none, 124 at 256 MB with 872 goldens at
+  // once; task #1070: the amd64 hourly at ae909e119, never alone). The
+  // burst fails against the first best, which is why each retry times a
+  // fresh no-heap best beside it.
+  os.stdio.println("rule: fork ${flat(20, 107)}, clone ${flat(20, 17)}, burst against the first best ${flat(26, 124)}, against a best under the same burst ${flat(110, 124)}")
   let sys = match os.proc.cmd("uname", []).output() {
     Ok(out) => out.stdout.to_str() ?? ""
     Err(_) => ""
@@ -40,20 +72,29 @@ fn main(os: Os) {
   }
   // FreeBSD still forks
   let bsd = sys == "FreeBSD\n"
-  // a burst of load from other programs over one best of 3 (task #778:
-  // 26 ms at none, 124 at 256 MB with 872 goldens running at once, never
-  // in 28 runs alone) is retried: up to 3 bests, the least kept. A fork
-  // grows every one of them (100 to 107 ms against 19 to 20), so it fails.
+  var none = small
   var large = run_children(os, 100)
+  var ok = bsd || flat(none, large)
+  // up to 2 retries, each a fresh no-heap best (in a child) and then a
+  // heap best: a burst of load meets both, while a fork grows every heap
+  // best against every no-heap one (100 to 107 ms against 19 to 20), so
+  // it still fails.
   var tries = 1
-  while !bsd && large >= 2 * small + 20 && tries < 3 {
-    let again = run_children(os, 100)
-    if again < large {
-      large = again
+  while !ok && tries < 3 {
+    match base_now(os) {
+      Some(b) => {
+        let l = run_children(os, 100)
+        if flat(b, l) {
+          ok = true
+        } else if l - 2 * b < large - 2 * none {
+          none = b
+          large = l
+        }
+      }
+      None => os.stdio.println("no-heap child gave no number")
     }
     tries += 1
   }
-  let flat = bsd || large < 2 * small + 20
-  os.stdio.println(if flat { "spawn flat over the heap" } else { "spawn grew with the heap: ${small} ms at none, ${large} ms at 256 MB" })
+  os.stdio.println(if ok { "spawn flat over the heap" } else { "spawn grew with the heap: ${none} ms at none, ${large} ms at 256 MB" })
   os.stdio.println("heap ${big[31999999]}")
 }

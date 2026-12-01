@@ -1,5 +1,6 @@
 exit 0
 --- stdout
+rule: fork false, clone true, burst against the first best false, against a best under the same burst true
 spawn flat over the heap
 heap 31999999
 --- stderr
