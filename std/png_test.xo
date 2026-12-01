@@ -313,3 +313,31 @@ test "damaged IDAT chunks give Go's first error: the stream's, then what stopped
     }
   }
 }
+
+// An image whose data inflates one byte past it and then fails walks the
+// deflate stream for Go's last clean flush (go_clean_flush), which built
+// the fixed Huffman codes again for every block: an empty fixed block is
+// 10 bits, so 1.25 MB of them took 3.3 s on the Mac Studio (task #1072,
+// std/evidence/png/review.md F-p1). 200,000 empty blocks (250 KB) took
+// about 660 ms before; the budget is 100 ms, and the answer is unchanged.
+test "a stream of empty deflate blocks past the image is walked in linear time" uses clock {
+  var z = BytesBuilder.new()
+  // zlib header, a stored block of 3 bytes (the 1x1 gray image's 2 and
+  // one past), then empty non-final fixed blocks, 4 per 5 bytes
+  z.write(b"\x78\x01\x00\x03\x00\xfc\xff\x00\x00\x00")
+  for _ in 0..50000 {
+    z.write(b"\x02\x08\x20\x80\x00")
+  }
+  // a final empty fixed block and a wrong Adler-32
+  z.write(b"\x03\x00\x00\x00\x00\x00")
+  let hdr = binary.u32_be(1) + binary.u32_be(1) + b"\x08\x00\x00\x00\x00"
+  let f = b"\x89PNG\r\n\x1a\n" + pt_chunk("IHDR", hdr) + pt_chunk("IDAT", z.freeze()) + pt_chunk("IEND", b"")
+  let t0 = os.clock.now()
+  let got = decode(f)
+  let took = os.clock.now() - t0
+  match got {
+    Ok(_) => fault("decoded")
+    Err(e) => expect("${e}") == "png: invalid format: too much pixel data"
+  }
+  expect(took < 100ms) == true
+}

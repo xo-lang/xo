@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Security (std/png; task #1072): `png.decode` refuses an image whose data runs one byte past it and then holds many empty deflate blocks in linear time; the walk for Go's last clean flush rebuilt the fixed Huffman codes per block, so a 1.25 MB file took 3.3 s (61 ms now, same error).
 - Fixed (modules, task #1068): `xo mod tidy` removes a `require go` line left in xo.mod from before 0.56, with its `go` lines in xo.lock, instead of stopping with XO1320 on every run (builds already skip the line since `use go` went, decision 0746). Users upgrading from 0.55 run `xo mod tidy` once.
 - Fixed (windows, LLVM backend, task #1056): `xo debug` reads an LLVM build for Windows: its link keeps the objects' DWARF (lld-link `/debug:dwarf`, as the native backend's linker already did) instead of dropping it, which gave "no .debug_info". A build with `-s` keeps only the symbol table, as before. The binary cache key now covers the system link arguments, so a program cached before this change is linked again rather than served without DWARF.
 - Fixed (wasm, task #1063): a View or MutBytes bounds fault on wasm prints its own message ("slice(10, 9) is outside a MutBytes of length 16") instead of "the wasm backend does not support the call `rt.sys6` at linux.mmap", and a wasip2 dial of a host name with a NUL is "no such host" on every wasmtime.

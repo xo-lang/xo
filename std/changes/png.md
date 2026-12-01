@@ -1,5 +1,23 @@
 # std/png changes
 
+## 2026-12-01: security: an image followed by many empty deflate blocks is refused in linear time (review F-p1)
+
+- Kind: security
+- Commit: this commit
+- Found by: the 0.56 security review refresh (task #1072, std/evidence/png/review.md F-p1)
+- Go reference: Go 1.26.11 compress/flate inflate.go (the fixed Huffman tables are built once, fixedHuffmanDecoderInit)
+- Test: std/png_test.xo "a stream of empty deflate blocks past the image is walked in linear time" (runs with --real), failing before (over its 100 ms budget), passing after
+- Shipped in: not yet released
+
+When an image's data inflates one byte past the image and then fails,
+decode walks the deflate stream for Go's last clean flush
+(go_clean_flush). It built the fixed Huffman codes again for every
+block, and each build scanned the code lengths once per length: an empty
+fixed block is 10 bits, so a 1.25 MB PNG of them took 3.3 s to refuse on
+the Mac Studio. The fixed codes are now built once per stream and a code
+is built in one counting pass; the same file is refused in 61 ms, with
+the same error.
+
 ## 2026-11-24: fix: damaged IDAT chunks give Go's first error (b117)
 
 - Kind: fix

@@ -1116,12 +1116,18 @@ fn fl_code(lens: List[Int]) -> FlCode {
     counts[l] = counts[l] + 1
   }
   counts[0] = 0
-  var syms: List[Int] = []
+  // the symbols by length, then by symbol, in one counting pass (a scan
+  // per length was 16 passes over the lengths; review F-p1)
+  var next: List[Int] = [0]
   for l in 1..16 {
-    for i in 0..lens.len() {
-      if lens[i] == l {
-        syms.push(i)
-      }
+    next.push(next[l - 1] + counts[l])
+  }
+  var syms = List.filled(next[15], 0)
+  for i in 0..lens.len() {
+    let l = lens[i]
+    if l > 0 {
+      syms[next[l - 1]] = i
+      next[l - 1] = next[l - 1] + 1
     }
   }
   FlCode{counts: counts, syms: syms}
@@ -1175,6 +1181,11 @@ fn go_clean_flush(zdata: Bytes) -> Int {
   for _ in 0..30 {
     fixed_d.push(5)
   }
+  // the fixed codes once: an empty fixed block is 10 bits, and building
+  // them per block made a stream of such blocks cost seconds a megabyte
+  // (task #1072, review F-p1)
+  let fixed_hl = fl_code(fixed_l)
+  let fixed_hd = fl_code(fixed_d)
   while true {
     let last = r.get(1)
     let typ = r.get(2)
@@ -1211,8 +1222,8 @@ fn go_clean_flush(zdata: Bytes) -> Int {
         r.pos += n
       }
     } else if typ == 1 || typ == 2 {
-      var hl = fl_code(fixed_l)
-      var hd = fl_code(fixed_d)
+      var hl = fixed_hl
+      var hd = fixed_hd
       if typ == 2 {
         let nlit = r.get(5)
         let ndist = r.get(5)
