@@ -526,6 +526,34 @@ Costs and how they are held:
   expression of more than one operation, a checked product, a narrow
   reduction.
 
+- Stage 6 other narrow lanes, 2026-12-01 (Xo Lang 1, task #1027): the
+  checked store loop of 2026-11-24 takes the other narrow elements:
+  Int8, Int16, UInt8, UInt16 and UInt32 (List[T] loads and the store of
+  T at i, an operand an element, a T made before the loop, or a
+  constant in T's range). A trip is 16 bytes, so 16, 8 or 4 lanes; the
+  vector loop's end is rounded down to a whole trip and the scalar loop
+  takes the elements after it. NEON: add or sub beside sqadd, sqsub,
+  uqadd or uqsub on 16b, 8h or 4s (the macho encoder gains uqadd,
+  uqsub, the 8h and 16b sq/uq forms, add and sub 8h, dup 8h). SSE2 has
+  saturating byte and word operations (paddsb, paddusw, psubsb,
+  psubusw, ...): the wrapping and the saturating results compared with
+  pcmpeqb and pmovmskb, a trip with any byte unequal left whole to the
+  scalar loop; UInt32, which has no saturating form, takes the carry
+  (a & b) | ((a | b) & ~r) or the borrow (~a & (b | r)) | (b & r)
+  through movmskps. The AVX2 body takes 32 bytes, with the VEX forms
+  and vpmovmskb. The op code rt.vloop_mapn reads is sub | (log2 bytes
+  << 1) | (unsigned ? 8 : 0); a loop whose range check is narrower than
+  its widest element (an Int8 sum stored from Int16 loads) stays
+  scalar. Tests: test/codegen/loopaddw (every function over lists of
+  length 0 to 37, every range of two; eleven overflow faults: the first
+  and last lane of a trip, a later trip, the tail after the last whole
+  trip, a signed difference, a UInt16 borrow and carry, the UInt32
+  carry and borrow) through TestLoopVecSameOutput on arm64 and
+  linux/amd64, its NEON, SSE2 and AVX2 patterns, compiler/macho's new
+  NEON rows and enc_amd64's 29 rows (from clang's output). Still
+  scalar: an expression of more than one operation, a checked product,
+  a narrow reduction, a range check narrower than the loop's element.
+
 - Stage 5 first cut, 2026-11-24 (Xo Lang 1, task #713): a List[Int]
   min or max gets a vector loop on x86-64 too, with SSE4.2's pcmpgtq
   (x86-64's baseline is SSE2, which has no 64-bit signed compare), and

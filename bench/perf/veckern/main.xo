@@ -91,6 +91,38 @@ fn add_i32(xs: List[Int32], ys: List[Int32]) -> Int {
   total
 }
 
+/// The checked Int16 store loop (task #1027): 8 lanes a NEON trip.
+fn add_i16(xs: List[Int16], ys: List[Int16]) -> Int {
+  var zs: List[Int16] = []
+  for _ in 0..xs.len() {
+    zs.push(0)
+  }
+  var total = 0
+  for r in 0..ROUNDS {
+    for i in 0..xs.len() {
+      zs[i] = xs[i] + ys[i]
+    }
+    total = (total + Int(zs[r % zs.len()])) % 1000000007
+  }
+  total
+}
+
+/// The checked UInt8 store loop (task #1027): 16 lanes a NEON trip.
+fn add_u8(xs: List[UInt8], ys: List[UInt8]) -> Int {
+  var zs: List[UInt8] = []
+  for _ in 0..xs.len() {
+    zs.push(0)
+  }
+  var total = 0
+  for r in 0..ROUNDS {
+    for i in 0..xs.len() {
+      zs[i] = xs[i] + ys[i]
+    }
+    total = (total + Int(zs[r % zs.len()])) % 1000000007
+  }
+  total
+}
+
 /// A byte map: xor with a 4 byte mask (websocket's unmask).
 fn xor_mask(bs: Bytes) -> Int {
   var out: List[UInt8] = []
@@ -192,12 +224,20 @@ fn main(os: Os) {
   let vs = values(N, 1000000)
   var x32: List[Int32] = []
   var y32: List[Int32] = []
+  var x16: List[Int16] = []
+  var y16: List[Int16] = []
+  var xu8: List[UInt8] = []
+  var yu8: List[UInt8] = []
   var raw: List[UInt8] = []
   var fx: List[Float] = []
   var fy: List[Float] = []
   for v in vs {
     x32.push(Int32(v - 500000))
     y32.push(Int32(v % 1000 - 500))
+    x16.push(Int16(v % 20000 - 10000))
+    y16.push(Int16(v % 1000 - 500))
+    xu8.push(UInt8(v % 128))
+    yu8.push(UInt8(v % 100))
     raw.push(UInt8(v % 256))
     fx.push(Float(v) * 0.001)
     fy.push(Float(v % 1000) * 0.01 - 5.0)
@@ -220,6 +260,8 @@ fn main(os: Os) {
       "sum_bytes" => sum_bytes(bs)
       "max_int" => max_int(vs)
       "add_i32" => add_i32(x32, y32)
+      "add_i16" => add_i16(x16, y16)
+      "add_u8" => add_u8(xu8, yu8)
       "xor_mask" => xor_mask(bs)
       "count_byte" => count_byte(bs)
       "first_diff" => first_diff(bs, diffs)

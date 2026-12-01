@@ -1,0 +1,359 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's checked store loops of the other narrow elements (decision
+// 0758 stage 6's narrow lanes, the pass vec_loops, task #1027): Int8,
+// Int16, UInt8, UInt16 and UInt32, as loopaddn's Int32. A trip of 16
+// bytes (16, 8 or 4 lanes) computes the wrapping operation and the
+// saturating one (sqadd, uqsub, ...), which differ exactly where the
+// checked one overflows, and leaves a trip with an overflow, whole, to
+// the scalar loop; with 16 or 8 lanes the scalar loop also takes the
+// elements after the last whole trip. x86-64: SSE2's saturating byte and
+// word operations beside the wrapping ones (pcmpeqb, pmovmskb), and for
+// UInt32 the carry or borrow from the operands and the result
+// (movmskps); the AVX2 body takes 32 bytes. main prints a hash of every
+// function over lists of length 0 to 37 (and every range of two); run
+// with one of the fault names it ends in the overflow fault at one
+// place: the output and the fault are the same with the pass off
+// (internal/arm64 TestLoopVecSameOutput).
+
+fn add8(xs: List[Int8], ys: List[Int8], out: List[Int8], a: Int, b: Int) -> List[Int8] {
+  // arm64: "sqadd v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // arm64: "add v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "paddb %xmm13, %xmm14\n" "paddsb %xmm13, %xmm15\n" "pcmpeqb %xmm14, %xmm15\n" "pmovmskb %xmm15, %r10d\n" "cmpl \$65535, %r10d\n"
+  // amd64: "vpaddsb %ymm13, %ymm12, %ymm15\n" "vpcmpeqb %ymm15, %ymm14, %ymm12\n" "vpmovmskb %ymm12, %r10d\n"
+  var o = out
+  for i in a..b {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn sub8(xs: List[Int8], ys: List[Int8], out: List[Int8]) -> List[Int8] {
+  // arm64: "sqsub v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "psubsb %xmm13, %xmm15\n"
+  // amd64: "vpsubsb %ymm13, %ymm12, %ymm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn add16(xs: List[Int16], ys: List[Int16], out: List[Int16], a: Int, b: Int) -> List[Int16] {
+  // arm64: "sqadd v[0-9]+\.8h, v[0-9]+\.8h, v[0-9]+\.8h\n"
+  // arm64: "add v[0-9]+\.8h, v[0-9]+\.8h, v[0-9]+\.8h\n"
+  // amd64: "paddw %xmm13, %xmm14\n" "paddsw %xmm13, %xmm15\n"
+  // amd64: "vpaddsw %ymm13, %ymm12, %ymm15\n"
+  var o = out
+  for i in a..b {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn sub16(xs: List[Int16], ys: List[Int16], out: List[Int16]) -> List[Int16] {
+  // arm64: "sqsub v[0-9]+\.8h, v[0-9]+\.8h, v[0-9]+\.8h\n"
+  // amd64: "psubsw %xmm13, %xmm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn addu8(xs: List[UInt8], ys: List[UInt8], out: List[UInt8]) -> List[UInt8] {
+  // arm64: "uqadd v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "paddusb %xmm13, %xmm15\n"
+  // amd64: "vpaddusb %ymm13, %ymm12, %ymm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn subu8(xs: List[UInt8], ys: List[UInt8], out: List[UInt8]) -> List[UInt8] {
+  // arm64: "uqsub v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  // amd64: "psubusb %xmm13, %xmm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn addu16(xs: List[UInt16], ys: List[UInt16], out: List[UInt16]) -> List[UInt16] {
+  // arm64: "uqadd v[0-9]+\.8h, v[0-9]+\.8h, v[0-9]+\.8h\n"
+  // amd64: "paddusw %xmm13, %xmm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn subu16(xs: List[UInt16], ys: List[UInt16], out: List[UInt16]) -> List[UInt16] {
+  // arm64: "uqsub v[0-9]+\.8h, v[0-9]+\.8h, v[0-9]+\.8h\n"
+  // amd64: "psubusw %xmm13, %xmm15\n" "vpsubusw %ymm13, %ymm12, %ymm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn addu32(xs: List[UInt32], ys: List[UInt32], out: List[UInt32]) -> List[UInt32] {
+  // arm64: "uqadd v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  // amd64: "paddd %xmm13, %xmm14\n" "pandn %xmm15, %xmm13\n" "movmskps %xmm12, %r10d\n"
+  // amd64: "vpandn %ymm15, %ymm14, %ymm15\n" "vmovmskps %ymm12, %r10d\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + ys[i]
+  }
+  o
+}
+
+fn subu32(xs: List[UInt32], ys: List[UInt32], out: List[UInt32]) -> List[UInt32] {
+  // arm64: "uqsub v[0-9]+\.4s, v[0-9]+\.4s, v[0-9]+\.4s\n"
+  // amd64: "psubd %xmm13, %xmm14\n" "pandn %xmm15, %xmm12\n"
+  // amd64: "vpandn %ymm15, %ymm12, %ymm15\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] - ys[i]
+  }
+  o
+}
+
+fn addk8(xs: List[Int8], k: Int8, out: List[Int8]) -> List[Int8] {
+  // arm64: "dup v[0-9]+\.16b, w[0-9]+\n"
+  // amd64: "punpcklbw %xmm11, %xmm11\n" "punpcklwd %xmm11, %xmm11\n" "pshufd \$0, %xmm11, %xmm11\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + k
+  }
+  o
+}
+
+fn addku16(xs: List[UInt16], k: UInt16, out: List[UInt16]) -> List[UInt16] {
+  // arm64: "dup v[0-9]+\.8h, w[0-9]+\n"
+  // amd64: "punpcklwd %xmm11, %xmm11\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = xs[i] + k
+  }
+  o
+}
+
+fn bumpu8(out: List[UInt8]) -> List[UInt8] {
+  // arm64: "uqadd v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var o = out
+  for i in 0..o.len() {
+    o[i] = o[i] + 7
+  }
+  o
+}
+
+fn mix(h: Int, x: Int) -> Int { h.wrapping_mul(1099511628211) ^ x }
+
+fn h8(h0: Int, xs: List[Int8]) -> Int {
+  var h = h0
+  for x in xs {
+    h = mix(h, Int(x))
+  }
+  h
+}
+
+fn h16(h0: Int, xs: List[Int16]) -> Int {
+  var h = h0
+  for x in xs {
+    h = mix(h, Int(x))
+  }
+  h
+}
+
+fn hu8(h0: Int, xs: List[UInt8]) -> Int {
+  var h = h0
+  for x in xs {
+    h = mix(h, Int(x))
+  }
+  h
+}
+
+fn hu16(h0: Int, xs: List[UInt16]) -> Int {
+  var h = h0
+  for x in xs {
+    h = mix(h, Int(x))
+  }
+  h
+}
+
+fn hu32(h0: Int, xs: List[UInt32]) -> Int {
+  var h = h0
+  for x in xs {
+    h = mix(h, Int(x))
+  }
+  h
+}
+
+/// n values in [lo, lo + span), from seed.
+fn fill(n: Int, seed: Int, lo: Int, span: Int) -> List[Int] {
+  var xs: List[Int] = []
+  var v = seed
+  for _ in 0..n {
+    v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    xs.push(lo + ((v >> 34) % span + span) % span)
+  }
+  xs
+}
+
+fn i8s(xs: List[Int]) -> List[Int8] {
+  var o: List[Int8] = []
+  for x in xs {
+    o.push(Int8(x))
+  }
+  o
+}
+
+fn i16s(xs: List[Int]) -> List[Int16] {
+  var o: List[Int16] = []
+  for x in xs {
+    o.push(Int16(x))
+  }
+  o
+}
+
+fn u8s(xs: List[Int]) -> List[UInt8] {
+  var o: List[UInt8] = []
+  for x in xs {
+    o.push(UInt8(x))
+  }
+  o
+}
+
+fn u16s(xs: List[Int]) -> List[UInt16] {
+  var o: List[UInt16] = []
+  for x in xs {
+    o.push(UInt16(x))
+  }
+  o
+}
+
+fn u32s(xs: List[Int]) -> List[UInt32] {
+  var o: List[UInt32] = []
+  for x in xs {
+    o.push(UInt32(x))
+  }
+  o
+}
+
+fn faults(os: Os, which: Str) {
+  let n = 37
+  // both signs, under half the range: no sum or difference of two
+  // overflows; the unsigned subtractions take a high list less a low one
+  var a8 = i8s(fill(n, 3, -64, 128))
+  var b8 = i8s(fill(n, 4, -64, 128))
+  var a16 = i16s(fill(n, 5, -16384, 32768))
+  var b16 = i16s(fill(n, 6, -16384, 32768))
+  var lu8 = u8s(fill(n, 7, 0, 128))
+  var hu8v = u8s(fill(n, 8, 128, 128))
+  var lu16 = u16s(fill(n, 9, 0, 32768))
+  var hu16v = u16s(fill(n, 10, 32768, 32768))
+  var lu32 = u32s(fill(n, 11, 0, 2147483648))
+  var hu32v = u32s(fill(n, 12, 2147483648, 2147483648))
+  os.stdio.println("${h8(1, add8(a8, b8, i8s(fill(n, 1, 0, 1)), 0, n))}")
+  if which == "b0" {
+    // the first lane
+    a8[0] = 127
+    b8[0] = 1
+    os.stdio.println("${h8(1, add8(a8, b8, i8s(fill(n, 1, 0, 1)), 0, n))}")
+  } else if which == "b1" {
+    // the last lane of the first trip
+    a8[15] = -128
+    b8[15] = -1
+    os.stdio.println("${h8(1, add8(a8, b8, i8s(fill(n, 1, 0, 1)), 0, n))}")
+  } else if which == "b2" {
+    // the second trip (the first AVX2 trip's second half)
+    lu8[20] = 200
+    hu8v[20] = 100
+    os.stdio.println("${hu8(1, addu8(lu8, hu8v, u8s(fill(n, 1, 0, 1))))}")
+  } else if which == "b3" {
+    // after the last whole trip
+    hu8v[33] = 1
+    lu8[33] = 2
+    os.stdio.println("${hu8(1, subu8(hu8v, lu8, u8s(fill(n, 1, 0, 1))))}")
+  } else if which == "b4" {
+    // a difference past Int8.MIN
+    a8[9] = -128
+    b8[9] = 1
+    os.stdio.println("${h8(1, sub8(a8, b8, i8s(fill(n, 1, 0, 1))))}")
+  } else if which == "w0" {
+    a16[7] = 32767
+    b16[7] = 1
+    os.stdio.println("${h16(1, add16(a16, b16, i16s(fill(n, 1, 0, 1)), 0, n))}")
+  } else if which == "w1" {
+    hu16v[9] = 5
+    lu16[9] = 6
+    os.stdio.println("${hu16(1, subu16(hu16v, lu16, u16s(fill(n, 1, 0, 1))))}")
+  } else if which == "w2" {
+    a16[12] = -32768
+    b16[12] = 1
+    os.stdio.println("${h16(1, sub16(a16, b16, i16s(fill(n, 1, 0, 1))))}")
+  } else if which == "w3" {
+    lu16[3] = 65535
+    hu16v[3] = 1
+    os.stdio.println("${hu16(1, addu16(lu16, hu16v, u16s(fill(n, 1, 0, 1))))}")
+  } else if which == "d0" {
+    // UInt32: the carry
+    hu32v[2] = 4000000000
+    lu32[2] = 300000000
+    os.stdio.println("${hu32(1, addu32(hu32v, lu32, u32s(fill(n, 1, 0, 1))))}")
+  } else {
+    // UInt32: the borrow, 0 - 1
+    hu32v[6] = 0
+    lu32[6] = 1
+    os.stdio.println("${hu32(1, subu32(hu32v, lu32, u32s(fill(n, 1, 0, 1))))}")
+  }
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  if args.len() > 0 && (args[args.len() - 1].starts_with("b") || args[args.len() - 1].starts_with("w") || args[args.len() - 1].starts_with("d")) {
+    faults(os, args[args.len() - 1])
+    return
+  }
+  var h = args.len()
+  for n in 0..38 {
+    let a8 = i8s(fill(n, n + 3, -64, 128))
+    let b8 = i8s(fill(n, n + 99, -64, 128))
+    let a16 = i16s(fill(n, n + 5, -16384, 32768))
+    let b16 = i16s(fill(n, n + 7, -16384, 32768))
+    for a in 0..n + 1 {
+      for b in a..n + 1 {
+        h = h8(h, add8(a8, b8, i8s(fill(n, 1, -128, 256)), a, b))
+        h = h16(h, add16(a16, b16, i16s(fill(n, 2, -32768, 65536)), a, b))
+      }
+    }
+    h = h8(h, sub8(a8, b8, i8s(fill(n, 3, -128, 256))))
+    h = h16(h, sub16(a16, b16, i16s(fill(n, 4, -32768, 65536))))
+    let lu8 = u8s(fill(n, n + 11, 0, 128))
+    let hu8v = u8s(fill(n, n + 13, 128, 128))
+    h = hu8(h, addu8(lu8, lu8,u8s(fill(n, 5, 0, 256))))
+    h = hu8(h, subu8(hu8v, lu8, u8s(fill(n, 6, 0, 256))))
+    let lu16 = u16s(fill(n, n + 17, 0, 32768))
+    let hu16v = u16s(fill(n, n + 19, 32768, 32768))
+    h = hu16(h, addu16(lu16, lu16, u16s(fill(n, 7, 0, 65536))))
+    h = hu16(h, subu16(hu16v, lu16, u16s(fill(n, 8, 0, 65536))))
+    let lu32 = u32s(fill(n, n + 23, 0, 2147483648))
+    let hu32v = u32s(fill(n, n + 29, 2147483648, 2147483648))
+    h = hu32(h, addu32(lu32, lu32, u32s(fill(n, 9, 0, 4294967296))))
+    h = hu32(h, subu32(hu32v, lu32, u32s(fill(n, 10, 0, 4294967296))))
+    h = h8(h, addk8(a8, Int8(n - 19), i8s(fill(n, 11, 0, 1))))
+    h = hu16(h, addku16(lu16, UInt16(n * 800), u16s(fill(n, 12, 0, 1))))
+    // the edge that fits: 248 + 7
+    var edge = u8s(fill(n, 14, 0, 128))
+    if n > 0 {
+      edge[n - 1] = 248
+    }
+    h = hu8(h, bumpu8(edge))
+    os.stdio.println("${n} ${h}")
+  }
+}

@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (native backends, task #1027): a loop storing the checked sum or difference of Int8, Int16, UInt8, UInt16 or UInt32 lists (`out[i] = a[i] + b[i]`) runs 16 bytes a step on arm64 and x86-64 (32 with AVX2) as Int32 loops do; an overflow still faults at the same element with the same message.
 - Fixed (std/x509, task #1072): `parse_pem` stops where Go's `pem.Decode` stops when a block's END line is read as a header (`-----END CERTIFICATE-----junk: x`), instead of returning the certificates after it.
 - Faster (std/crypto, amd64, task #1076): ChaCha20-Poly1305 seal and open of messages up to 192 bytes hash the Poly1305 tag in one call, about 6% less time for a 64 byte message (`xo bench --ab` 0.939).
 - Security (std/crypto, task #1072): `Hasher.unmarshal_binary` of a state whose byte count is near 2^63 no longer makes the next `write` or `sum` fault; the counts wrap as Go's uint64 does and the digests match Go's (MD5, SHA-1, SHA-2, and BLAKE2b, which now keeps the counter's high word).

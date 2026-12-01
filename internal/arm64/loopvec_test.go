@@ -54,6 +54,9 @@ func TestLoopVecSameOutput(t *testing.T) {
 		// checked Int32 store loops: each "o" case ends in the overflow
 		// fault at one place (a lane of a trip, a later trip, the tail)
 		{"loopaddn", [][]string{nil, {"o0"}, {"o1"}, {"o2"}, {"o3"}, {"o4"}, {"o5"}, {"o6"}}},
+		// the other narrow elements (Int8, Int16, UInt8 to UInt32): each
+		// "b", "w" or "d" case ends in the overflow fault at one place
+		{"loopaddw", [][]string{nil, {"b0"}, {"b1"}, {"b2"}, {"b3"}, {"b4"}, {"w0"}, {"w1"}, {"w2"}, {"w3"}, {"d0"}, {"d1"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {

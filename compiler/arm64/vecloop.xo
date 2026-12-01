@@ -44,9 +44,9 @@ fn vec_loops(var f: ssa.Func, types: List[ssa.SType], x86: Bool) -> Bool {
         fsum_apply(f, p)
       } else if p.updated.is_empty() {
         vec_apply(f, p, x86)
-      } else if p.vf == 16 {
+      } else if p.vf == 16 && p.narrow.is_empty() {
         mapb_apply(f, p, x86)
-      } else if p.vf == 4 {
+      } else if p.vf == 4 || !p.narrow.is_empty() {
         mapn_apply(f, types, p, x86)
       } else {
         map_apply(f, types, p, x86)
@@ -77,15 +77,15 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
   if !p.why.is_empty() {
     return p.why
   }
-  if !p.updated.is_empty() && p.vf == 16 {
+  if !p.updated.is_empty() && p.vf == 16 && p.narrow.is_empty() {
     return mapb_why(f, types, p, x86)
   }
-  if !p.updated.is_empty() && p.vf == 4 {
+  if !p.updated.is_empty() && (p.vf == 4 || (!p.narrow.is_empty() && (p.vf == 8 || p.vf == 16))) {
     return mapn_why(f, types, p, x86)
   }
-  // a narrow range check has a lane form only in an Int32 store loop
+  // a narrow range check has a lane form only in a narrow store loop
   if !p.narrow.is_empty() {
-    return "a narrow range check outside an Int32 store loop"
+    return "a narrow range check outside a narrow store loop"
   }
   for rd in p.reds {
     if rd.op == ssa.RedOp.FAdd {
@@ -171,6 +171,12 @@ fn vbody_of(f: ssa.Func, p: ssa.LoopPlan) -> List[Bool] {
 /// Whether type t is a UInt8 (unsigned) or Int (signed, 0) of types.
 fn int_ty(types: List[ssa.SType], t: Int, bits: Int) -> Bool {
   t >= 0 && t < types.len() && types[t].kind == ssa.Kind.Int && types[t].bits == bits && types[t].unsigned == (bits == 8)
+}
+
+/// Whether type t is the integer of bits given, unsigned or not, of
+/// types (a narrow store loop's element: Int8 to Int32, UInt8 to UInt32).
+fn nint_ty(types: List[ssa.SType], t: Int, bits: Int, uns: Bool) -> Bool {
+  t >= 0 && t < types.len() && types[t].kind == ssa.Kind.Int && types[t].bits == bits && types[t].unsigned == uns
 }
 
 /// Why Bytes loop p (one bytes.index, 16 lanes) gets no vector loop: each
@@ -674,15 +680,18 @@ fn (var g: G) vloop_fsum_x86(v: Int) -> Bool {
   true
 }
 
-/// An operand of an Int32 store loop's sum: `Int(load at i)`, `Int(v)`
-/// of an Int32 made before the loop, or an Int constant that fits
-/// Int32. (kind, value): 0 a load's list, 1 a value put in every lane,
+/// An operand of a narrow store loop's sum, its element the integer of
+/// bits given, unsigned or not (nint_ty): `Int(load at i)`, `Int(v)` of
+/// an element made before the loop, or an Int constant in the element's
+/// range. (kind, value): 0 a load's list, 1 a value put in every lane,
 /// -1 none of these.
-fn mapn_operand(f: ssa.Func, types: List[ssa.SType], body: List[Bool], p: ssa.LoopPlan, v: Int) -> (Int, Int) {
+fn mapn_operand(f: ssa.Func, types: List[ssa.SType], body: List[Bool], p: ssa.LoopPlan, v: Int, bits: Int, uns: Bool) -> (Int, Int) {
   let x = f.values[v]
   if x.op == ssa.Op.Const {
+    let lo = if uns { 0 } else { -(1 << (bits - 1)) }
+    let hi = if uns { (1 << bits) - 1 } else { (1 << (bits - 1)) - 1 }
     return match const_val(f, v) {
-      Some(k) => if k >= -2147483648 && k <= 2147483647 { (1, v) } else { (-1, -1) }
+      Some(k) => if k >= lo && k <= hi { (1, v) } else { (-1, -1) }
       None => (-1, -1)
     }
   }
@@ -690,10 +699,10 @@ fn mapn_operand(f: ssa.Func, types: List[ssa.SType], body: List[Bool], p: ssa.Lo
     return (-1, -1)
   }
   let a = f.arg(x.args, 0)
-  if !int_ty(types, ssa.ty_of(f.values[a].tb), 32) {
+  if !nint_ty(types, ssa.ty_of(f.values[a].tb), bits, uns) {
     return (-1, -1)
   }
-  // an Int32 constant of the body (`o[i] + 7`) or a value made before
+  // an element constant of the body (`o[i] + 7`) or a value made before
   // the loop: one value in every lane
   if f.values[a].op == ssa.Op.Const || !in_body(body, def_block(f, a)) {
     return (1, a)
@@ -706,17 +715,21 @@ fn mapn_operand(f: ssa.Func, types: List[ssa.SType], body: List[Bool], p: ssa.Lo
   (-1, -1)
 }
 
-/// The sum of Int32 store loop p: its store, the Int add or subtract
+/// The sum of narrow store loop p: its store, the Int add or subtract
 /// whose range check the plan holds, and the two operands
 /// (mapn_operand); a reason when the loop has no such form.
 fn mapn_form(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> (Str, Int, Int, (Int, Int), (Int, Int)) {
   let none = (-1, -1)
   let body = vbody_of(f, p)
   let dl = p.updated[0]
+  let nc = p.narrow[0]
+  if !(nc.bits == 8 || nc.bits == 16 || nc.bits == 32) {
+    return ("a range check not of 8, 16 or 32 bits", -1, -1, none, none)
+  }
   var st = -1
   for r in p.refs {
-    if r.offset != 0 || r.bytes != 4 || r.period != 0 {
-      return ("a load or store not of 4 bytes at i", -1, -1, none, none)
+    if r.offset != 0 || r.bytes != nc.bits / 8 || r.period != 0 {
+      return ("a load or store not of the element's bytes at i", -1, -1, none, none)
     }
     if r.store {
       if st >= 0 || r.list != dl || !f.name_is(f.values[r.call], "list.set") {
@@ -734,33 +747,36 @@ fn mapn_form(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan) -> (Str, Int,
   }
   let root = f.arg(f.values[st].args, 2)
   let rv = f.values[root]
-  if !int_ty(types, ssa.ty_of(rv.tb), 32) || rv.op != ssa.Op.IntConv || rv.args.len() != 1 {
-    return ("not a store of a narrowed Int32", -1, -1, none, none)
+  if !nint_ty(types, ssa.ty_of(rv.tb), nc.bits, nc.unsigned) || rv.op != ssa.Op.IntConv || rv.args.len() != 1 {
+    return ("not a store of the narrowed element", -1, -1, none, none)
   }
-  let nc = p.narrow[0]
   let sum = f.arg(rv.args, 0)
   let sv = f.values[sum]
-  if sum != nc.val || nc.bits != 32 || nc.unsigned || !(sv.op is ssa.Op.Add | ssa.Op.Sub) || sv.args.len() != 2 || !in_body(body, def_block(f, sum)) {
-    return ("not a store of a checked Int32 sum or difference", -1, -1, none, none)
+  if sum != nc.val || !(sv.op is ssa.Op.Add | ssa.Op.Sub) || sv.args.len() != 2 || !in_body(body, def_block(f, sum)) {
+    return ("not a store of a checked sum or difference", -1, -1, none, none)
   }
-  let a = mapn_operand(f, types, body, p, f.arg(sv.args, 0))
-  let b = mapn_operand(f, types, body, p, f.arg(sv.args, 1))
+  let a = mapn_operand(f, types, body, p, f.arg(sv.args, 0), nc.bits, nc.unsigned)
+  let b = mapn_operand(f, types, body, p, f.arg(sv.args, 1), nc.bits, nc.unsigned)
   if a.0 < 0 || b.0 < 0 {
-    return ("an operand that is not an Int32 load, invariant or constant", -1, -1, none, none)
+    return ("an operand that is not an element load, invariant or constant", -1, -1, none, none)
   }
   ("", st, sum, a, b)
 }
 
-/// Why Int32 store loop p (4 lanes, one store into a List[Int32] it
-/// carries) gets no vector loop: the store is out[i] = a + b or a - b,
-/// checked, of Int32 loads at i, Int32 values made before the loop and
-/// constants (decision 0758 stage 6's narrow lanes: veckern's add_i32,
+/// Why narrow store loop p (one store into a List of Int8, Int16,
+/// Int32, UInt8, UInt16 or UInt32 it carries; 16, 8 or 4 lanes) gets no
+/// vector loop: the store is out[i] = a + b or a - b, checked, of loads
+/// at i of the element, elements made before the loop and constants in
+/// its range (decision 0758 stage 6's narrow lanes: veckern's add_i32,
 /// which LLVM leaves scalar). The checked add reads, after lowering, as
 /// an Int add of the widened operands, a range test that leaves the
 /// loop, and a narrowing: the plan's one narrow check (loopplan.xo).
 fn mapn_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> Str {
   if p.step != 1 || p.inclusive || p.updated.len() != 1 || !p.reds.is_empty() || !p.overflow.is_empty() || p.narrow.len() != 1 {
-    return "not a step 1 Int32 store loop with one range check"
+    return "not a step 1 narrow store loop with one range check"
+  }
+  if p.narrow[0].bits * p.vf != 128 {
+    return "a range check narrower than the loop's widest element"
   }
   let body = vbody_of(f, p)
   if in_body(body, def_block(f, p.bound)) {
@@ -773,10 +789,17 @@ fn mapn_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> 
   carried_why(f, p)
 }
 
-/// Puts Int32 store loop p's vector loop on its entry edge (mapn_why
+/// rt.vloop_mapn's op: bit 0 a difference, bits 1 and 2 the log of the
+/// element's bytes, bit 3 an unsigned element (vloop_mapn).
+fn mapn_code(sub: Bool, bits: Int, uns: Bool) -> Int {
+  let sh = if bits == 32 { 2 } else if bits == 16 { 1 } else { 0 }
+  (if sub { 1 } else { 0 }) | (sh << 1) | (if uns { 8 } else { 0 })
+}
+
+/// Puts narrow store loop p's vector loop on its entry edge (mapn_why
 /// accepted it): vi = rt.vloop_iv(start, bound, lists...), then
 /// rt.vloop_mapn(start, vi, op, akind, a, bkind, b, dst) stores the
-/// trips of [start, vi) whose sums fit Int32 and gives the index it
+/// trips of [start, vi) whose sums fit the element and gives the index it
 /// stopped at: vi, or the start of the first trip with an overflow, from
 /// where the scalar loop stores up to the overflow and faults at it.
 fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) {
@@ -812,7 +835,7 @@ fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Boo
     }
   }
   let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
-  let opc = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: if f.values[sum].op == ssa.Op.Add { 0 } else { 1 }), [])
+  let opc = f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: mapn_code(f.values[sum].op == ssa.Op.Sub, p.narrow[0].bits, p.narrow[0].unsigned)), [])
   var margs = [start, vi, opc] + ops + [dst]
   if x86 {
     // cpu.hw's word as a ninth argument, for the AVX2 body in front of
@@ -831,13 +854,17 @@ fn mapn_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Boo
 }
 
 /// rt.vloop_mapn(start, end, op, akind, a, bkind, b, dst) (mapn_apply):
-/// dst[i] = a[i] op b[i] for the trips of 4 in [start, end) whose
-/// results fit Int32 (end - start a multiple of 4, every list long
-/// enough: vloop_iv); gives the index after the last trip stored. A
-/// trip computes the wrapping result (add or sub) and the saturating
-/// one (sqadd or sqsub): they differ in a lane exactly where the Int32
-/// operation overflows, so their eor is tested before the trip stores,
-/// and a trip with an overflow is left, whole, to the scalar loop.
+/// dst[i] = a[i] op b[i] for the trips of 16 bytes in [start, end) whose
+/// results fit the element (end - start a multiple of 4, every list long
+/// enough: vloop_iv; with 8 or 16 lanes the trips stop at the last whole
+/// one); gives the index after the last trip stored. op holds the
+/// operation (bit 0: add or sub), the element's bytes' log (bits 1 and
+/// 2: 2 for Int32 and UInt32, 1 for 16 bits, 0 for 8) and whether it is
+/// unsigned (bit 3), mapn_code. A trip computes the wrapping result (add
+/// or sub) and the saturating one (sqadd, sqsub, uqadd, uqsub): they
+/// differ in a lane exactly where the checked operation overflows, so
+/// their eor is tested before the trip stores, and a trip with an
+/// overflow is left, whole, to the scalar loop.
 fn (var g: G) vloop_mapn(v: Int) -> Bool {
   let x = g.f.values[v]
   // x86-64 has cpu.hw's word as a ninth argument (stage 5's AVX2 body)
@@ -855,10 +882,19 @@ fn (var g: G) vloop_mapn(v: Int) -> Bool {
   if !ok1 || !ok2 || !ok3 {
     return false
   }
+  let sh = (opc >> 1) & 3
+  let arr = if sh == 2 { "4s" } else if sh == 1 { "8h" } else { "16b" }
   let dl = g.word(g.f.arg(x.args, 7))
   let dbase = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [dl])
-  let pd0 = g.def1(false, "add $d0, $u0, $u1, lsl #2", [dbase, s])
-  let pe = g.def1(false, "add $d0, $u0, $u1, lsl #2", [dbase, e])
+  let pd0 = g.def1(false, "add $d0, $u0, $u1, lsl #${sh}", [dbase, s])
+  // the end of the last whole trip: end itself with four lanes
+  let pe = if sh == 2 {
+    g.def1(false, "add $d0, $u0, $u1, lsl #2", [dbase, e])
+  } else {
+    let n = g.def1(false, "sub $d0, $u0, $u1", [e, s])
+    let nw = g.def1(false, "and $d0, $u0, #${-(16 >> sh)}", [n])
+    g.def1(false, "add $d0, $u0, $u1, lsl #${sh}", [pd0, nw])
+  }
   let pd = g.new_vreg(false)
   let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [pd], us: [pd0]})
   // each operand: a pointer that moves with the trips, or a value in
@@ -869,14 +905,14 @@ fn (var g: G) vloop_mapn(v: Int) -> Bool {
     let w = g.real(g.word(g.f.arg(x.args, at)))
     if k == 0 {
       let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [w])
-      let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #2", [base, s])
+      let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #${sh}", [base, s])
       let pk = g.new_vreg(false)
       let _mk = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [pk], us: [p0]})
       ptrs.push(pk)
       vals.push(-1)
     } else {
       let d = g.new_wide()
-      let _d = g.add(Inst{kind: K_PLAIN, text: "dup $vd0.4s, $wu0", defs: [d], us: [w]})
+      let _d = g.add(Inst{kind: K_PLAIN, text: "dup $vd0.${arr}, $wu0", defs: [d], us: [w]})
       ptrs.push(-1)
       vals.push(d)
     }
@@ -901,9 +937,10 @@ fn (var g: G) vloop_mapn(v: Int) -> Bool {
   let wrap = g.new_wide()
   let sat = g.new_wide()
   let diff = g.new_wide()
-  let (wop, sop) = if opc == 0 { ("add", "sqadd") } else { ("sub", "sqsub") }
-  let _w = g.add(Inst{kind: K_PLAIN, text: "${wop} $vd0.4s, $vu0.4s, $vu1.4s", defs: [wrap], us: [ins[0], ins[1]]})
-  let _s = g.add(Inst{kind: K_PLAIN, text: "${sop} $vd0.4s, $vu0.4s, $vu1.4s", defs: [sat], us: [ins[0], ins[1]]})
+  let wop = if opc & 1 == 0 { "add" } else { "sub" }
+  let sop = (if opc & 8 != 0 { "uq" } else { "sq" }) + wop
+  let _w = g.add(Inst{kind: K_PLAIN, text: "${wop} $vd0.${arr}, $vu0.${arr}, $vu1.${arr}", defs: [wrap], us: [ins[0], ins[1]]})
+  let _s = g.add(Inst{kind: K_PLAIN, text: "${sop} $vd0.${arr}, $vu0.${arr}, $vu1.${arr}", defs: [sat], us: [ins[0], ins[1]]})
   let _x = g.add(Inst{kind: K_PLAIN, text: "eor $vd0.16b, $vu0.16b, $vu1.16b", defs: [diff], us: [wrap, sat]})
   let lo = g.def1(false, "umov $d0, $vu0.d[0]", [diff])
   let hi = g.def1(false, "umov $d0, $vu0.d[1]", [diff])
@@ -923,17 +960,65 @@ fn (var g: G) vloop_mapn(v: Int) -> Bool {
   g.inherit(before)
   // the index the trips stopped at: start plus the elements stored
   let off = g.def1(false, "sub $d0, $u0, $u1", [pd, pd0])
-  g.set(v, [g.def1(false, "add $d0, $u0, $u1, asr #2", [s, off])])
+  g.set(v, [g.def1(false, "add $d0, $u0, $u1, asr #${sh}", [s, off])])
   true
 }
 
+/// The overflow test of one SSE2 trip of vloop_mapn_x86: xmm12 and xmm13
+/// hold the operands (copies), the wrapping result goes to xmm14, and the
+/// lines jump to 2f when a lane overflowed. Int32: the sign of
+/// (a ^ r) & (b ^ r) for a sum, of (a ^ b) & (a ^ r) for a difference
+/// (SSE2 has no saturating 32-bit add); UInt32: the carry,
+/// (a & b) | ((a | b) & ~r), or the borrow, (~a & (b | r)) | (b & r);
+/// 8 and 16 bits: the saturating operation beside the wrapping one, which
+/// differ exactly in the lanes that overflow (pcmpeqb, pmovmskb).
+fn mapn_sse_test(sub: Bool, sh: Int, uns: Bool) -> Str {
+  let op = if sub { "psub" } else { "padd" }
+  if sh < 2 {
+    let sfx = if sh == 1 { "w" } else { "b" }
+    let sat = "${op}${if uns { "us" } else { "s" }}${sfx}"
+    return "movdqa %xmm12, %xmm14\n${op}${sfx} %xmm13, %xmm14\nmovdqa %xmm12, %xmm15\n${sat} %xmm13, %xmm15\npcmpeqb %xmm14, %xmm15\npmovmskb %xmm15, %r10d\ncmpl $65535, %r10d\njne 2f\n"
+  }
+  let core = if !uns && !sub {
+    "movdqa %xmm12, %xmm14\npaddd %xmm13, %xmm14\npxor %xmm14, %xmm12\npxor %xmm14, %xmm13\npand %xmm13, %xmm12\n"
+  } else if !uns {
+    "movdqa %xmm12, %xmm14\npsubd %xmm13, %xmm14\nmovdqa %xmm12, %xmm15\npxor %xmm13, %xmm15\npxor %xmm14, %xmm12\npand %xmm15, %xmm12\n"
+  } else if !sub {
+    "movdqa %xmm12, %xmm14\npaddd %xmm13, %xmm14\nmovdqa %xmm12, %xmm15\npor %xmm13, %xmm15\npand %xmm13, %xmm12\nmovdqa %xmm14, %xmm13\npandn %xmm15, %xmm13\npor %xmm13, %xmm12\n"
+  } else {
+    "movdqa %xmm12, %xmm14\npsubd %xmm13, %xmm14\nmovdqa %xmm13, %xmm15\npor %xmm14, %xmm15\npand %xmm14, %xmm13\npandn %xmm15, %xmm12\npor %xmm13, %xmm12\n"
+  }
+  core + "movmskps %xmm12, %r10d\ntestl %r10d, %r10d\njne 2f\n"
+}
+
+/// mapn_sse_test's AVX2 form: the operands in ymm a and ymm b (left in
+/// place), the wrapping result in ymm14, a jump to 5f on an overflow.
+fn mapn_avx_test(sub: Bool, sh: Int, uns: Bool, a: Int, b: Int) -> Str {
+  let op = if sub { "vpsub" } else { "vpadd" }
+  if sh < 2 {
+    let sfx = if sh == 1 { "w" } else { "b" }
+    let sat = "${op}${if uns { "us" } else { "s" }}${sfx}"
+    return "${op}${sfx} %ymm${b}, %ymm${a}, %ymm14\n${sat} %ymm${b}, %ymm${a}, %ymm15\nvpcmpeqb %ymm15, %ymm14, %ymm12\nvpmovmskb %ymm12, %r10d\ncmpl $-1, %r10d\njne 5f\n"
+  }
+  let core = if !uns && !sub {
+    "vpaddd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm14, %ymm${a}, %ymm12\nvpxor %ymm14, %ymm${b}, %ymm13\nvpand %ymm13, %ymm12, %ymm12\n"
+  } else if !uns {
+    "vpsubd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm${b}, %ymm${a}, %ymm15\nvpxor %ymm14, %ymm${a}, %ymm12\nvpand %ymm15, %ymm12, %ymm12\n"
+  } else if !sub {
+    "vpaddd %ymm${b}, %ymm${a}, %ymm14\nvpor %ymm${b}, %ymm${a}, %ymm15\nvpandn %ymm15, %ymm14, %ymm15\nvpand %ymm${b}, %ymm${a}, %ymm12\nvpor %ymm15, %ymm12, %ymm12\n"
+  } else {
+    "vpsubd %ymm${b}, %ymm${a}, %ymm14\nvpor %ymm14, %ymm${b}, %ymm15\nvpandn %ymm15, %ymm${a}, %ymm15\nvpand %ymm14, %ymm${b}, %ymm12\nvpor %ymm15, %ymm12, %ymm12\n"
+  }
+  core + "vmovmskps %ymm12, %r10d\ntestl %r10d, %r10d\njne 5f\n"
+}
+
 /// vloop_mapn on x86-64 (SSE2), one template: r9 the index, a trip of
-/// four Int32. SSE2 has no saturating 32-bit add, so the overflow of
-/// r = a + b is the sign of (a ^ r) & (b ^ r), and of r = a - b the sign
-/// of (a ^ b) & (a ^ r): movmskps takes the four signs, and a trip with
-/// one set is left, before its store, to the scalar loop. An operand
-/// made before the loop lives in xmm10 or xmm11, in every lane (movq,
-/// pshufd).
+/// 16 bytes (four, eight or sixteen lanes), the overflow test of
+/// mapn_sse_test; a trip with an overflow is left, before its store, to
+/// the scalar loop. An operand made before the loop lives in xmm10 or
+/// xmm11, in every lane (movq, then punpcklbw and punpcklwd for the
+/// narrower elements, pshufd). With 8 or 16 lanes r11 holds the end of
+/// the last whole trip.
 fn (var g: G) vloop_mapn_x86(v: Int) -> Bool {
   let x = g.f.values[v]
   let (opc, ok1) = g.const_int(g.f.arg(x.args, 2))
@@ -942,6 +1027,10 @@ fn (var g: G) vloop_mapn_x86(v: Int) -> Bool {
   if !ok1 || !ok2 || !ok3 {
     return false
   }
+  let sub = opc & 1 != 0
+  let sh = (opc >> 1) & 3
+  let uns = opc & 8 != 0
+  let sc = 1 << sh
   // $u0 start, $u1 end, $u2 the stored list, $u3 and $u4 the operands
   var us = [g.real(g.word(g.f.arg(x.args, 0))), g.real(g.word(g.f.arg(x.args, 1))), g.real(g.word(g.f.arg(x.args, 7)))]
   us.push(g.real(g.word(g.f.arg(x.args, 4))))
@@ -949,22 +1038,31 @@ fn (var g: G) vloop_mapn_x86(v: Int) -> Bool {
   var t = StrBuilder.new()
   for (k, kind) in [ak, bk].indexed() {
     if kind != 0 {
-      t.write("movq $u${3 + k}, %xmm${10 + k}\npshufd $0, %xmm${10 + k}, %xmm${10 + k}\n")
+      let r = "%xmm${10 + k}"
+      t.write("movq $u${3 + k}, ${r}\n")
+      if sh == 0 {
+        t.write("punpcklbw ${r}, ${r}\n")
+      }
+      if sh <= 1 {
+        t.write("punpcklwd ${r}, ${r}\n")
+      }
+      t.write("pshufd $0, ${r}, ${r}\n")
     }
   }
   t.write("movq $u0, %r9\n")
   if x.args.len() == 9 {
-    // stage 5's AVX2 body, where cpu.hw's word has HW_AVX2: a trip of
-    // eight Int32, r11 its end. VEX's three operands leave an operand
-    // made before the loop in its register (ymm10 or ymm11, every
-    // lane), so nothing is copied. A trip with an overflow is left
-    // before its store, as the SSE2 loop's: through vzeroupper to that
-    // loop, which stores the four before the overflow if it is in the
-    // trip's second half and leaves the rest to the scalar loop
+    // stage 5's AVX2 body, where cpu.hw's word has HW_AVX2: a trip of 32
+    // bytes, r11 its end. VEX's three operands leave an operand made
+    // before the loop in its register (ymm10 or ymm11, every lane), so
+    // nothing is copied. A trip with an overflow is left before its
+    // store, as the SSE2 loop's: through vzeroupper to that loop, which
+    // stores the half before the overflow if it is in the trip's second
+    // half and leaves the rest to the scalar loop
     us.push(g.real(g.word(g.f.arg(x.args, 8))))
     let bits = VEC_HW_KNOWN | VEC_HW_AVX2
+    let lg = 5 - sh
     t.write("movq $u5, %r10\nandq $${bits}, %r10\ncmpq $${bits}, %r10\njne 6f\n")
-    t.write("movq $u1, %r11\nsubq %r9, %r11\nshrq $3, %r11\nshlq $3, %r11\njz 6f\naddq %r9, %r11\n")
+    t.write("movq $u1, %r11\nsubq %r9, %r11\nshrq $${lg}, %r11\nshlq $${lg}, %r11\njz 6f\naddq %r9, %r11\n")
     var src: List[Int] = []
     for (k, kind) in [ak, bk].indexed() {
       if kind != 0 {
@@ -977,31 +1075,27 @@ fn (var g: G) vloop_mapn_x86(v: Int) -> Bool {
     t.write("${X86_LOOP_HEAD}7:\n")
     for (k, kind) in [ak, bk].indexed() {
       if kind == 0 {
-        t.write("vmovdqu ${LIST_HDR}($u${3 + k},%r9,4), %ymm${12 + k}\n")
+        t.write("vmovdqu ${LIST_HDR}($u${3 + k},%r9,${sc}), %ymm${12 + k}\n")
       }
     }
-    let (a, b) = (src[0], src[1])
-    if opc == 0 {
-      t.write("vpaddd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm14, %ymm${a}, %ymm12\nvpxor %ymm14, %ymm${b}, %ymm13\nvpand %ymm13, %ymm12, %ymm12\n")
-    } else {
-      t.write("vpsubd %ymm${b}, %ymm${a}, %ymm14\nvpxor %ymm${b}, %ymm${a}, %ymm15\nvpxor %ymm14, %ymm${a}, %ymm12\nvpand %ymm15, %ymm12, %ymm12\n")
-    }
-    t.write("vmovmskps %ymm12, %r10d\ntestl %r10d, %r10d\njne 5f\nvmovdqu %ymm14, ${LIST_HDR}($u2,%r9,4)\naddq $8, %r9\ncmpq %r11, %r9\njne 7b\n5:\nvzeroupper\n6:\n")
+    t.write(mapn_avx_test(sub, sh, uns, src[0], src[1]))
+    t.write("vmovdqu %ymm14, ${LIST_HDR}($u2,%r9,${sc})\naddq $${32 >> sh}, %r9\ncmpq %r11, %r9\njne 7b\n5:\nvzeroupper\n6:\n")
   }
-  t.write("cmpq $u1, %r9\nje 2f\n${X86_LOOP_HEAD}1:\n")
+  var end = "$u1"
+  if sh < 2 {
+    t.write("movq $u1, %r11\nsubq %r9, %r11\nandq $${-(16 >> sh)}, %r11\naddq %r9, %r11\n")
+    end = "%r11"
+  }
+  t.write("cmpq ${end}, %r9\nje 2f\n${X86_LOOP_HEAD}1:\n")
   for (k, kind) in [ak, bk].indexed() {
     if kind == 0 {
-      t.write("movdqu ${LIST_HDR}($u${3 + k},%r9,4), %xmm${12 + k}\n")
+      t.write("movdqu ${LIST_HDR}($u${3 + k},%r9,${sc}), %xmm${12 + k}\n")
     } else {
       t.write("movdqa %xmm${10 + k}, %xmm${12 + k}\n")
     }
   }
-  if opc == 0 {
-    t.write("movdqa %xmm12, %xmm14\npaddd %xmm13, %xmm14\npxor %xmm14, %xmm12\npxor %xmm14, %xmm13\npand %xmm13, %xmm12\n")
-  } else {
-    t.write("movdqa %xmm12, %xmm14\npsubd %xmm13, %xmm14\nmovdqa %xmm12, %xmm15\npxor %xmm13, %xmm15\npxor %xmm14, %xmm12\npand %xmm15, %xmm12\n")
-  }
-  t.write("movmskps %xmm12, %r10d\ntestl %r10d, %r10d\njne 2f\nmovdqu %xmm14, ${LIST_HDR}($u2,%r9,4)\naddq $4, %r9\ncmpq $u1, %r9\njne 1b\n2:\nmovq %r9, $d0")
+  t.write(mapn_sse_test(sub, sh, uns))
+  t.write("movdqu %xmm14, ${LIST_HDR}($u2,%r9,${sc})\naddq $${16 >> sh}, %r9\ncmpq ${end}, %r9\njne 1b\n2:\nmovq %r9, $d0")
   let d = g.new_vreg(false)
   var cl = [9, 10]
   for k in 10..16 {

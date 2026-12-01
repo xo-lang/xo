@@ -586,6 +586,14 @@ fn sse_op(s: Str) -> (Int, Int)? {
     "psubw" => Some((0x66, 0xf9))
     "psubd" => Some((0x66, 0xfa))
     "psubq" => Some((0x66, 0xfb))
+    "paddsb" => Some((0x66, 0xec))
+    "paddsw" => Some((0x66, 0xed))
+    "paddusb" => Some((0x66, 0xdc))
+    "paddusw" => Some((0x66, 0xdd))
+    "psubsb" => Some((0x66, 0xe8))
+    "psubsw" => Some((0x66, 0xe9))
+    "psubusb" => Some((0x66, 0xd8))
+    "psubusw" => Some((0x66, 0xd9))
     "pcmpeqb" => Some((0x66, 0x74))
     "pcmpeqw" => Some((0x66, 0x75))
     "pcmpeqd" => Some((0x66, 0x76))
@@ -885,7 +893,7 @@ fn (var e: XB) inst(mn: Str, ops: List[XOp]) {
     e.byte(0xb9)
     return e.modrm(ops[2].reg, ops[0])
   }
-  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
+  if mn is "vpaddd" | "vpsubd" | "vmovmskps" | "vpmovmskb" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vblendvpd" | "vpand" | "vpxor" | "vpor" | "vpshufb" | "vpslld" | "vpsrld" | "vpshufd" | "vperm2i128" | "vinserti128" | "vextracti128" | "vbroadcasti128" | "vmovdqu" | "vzeroupper" | "vpclmulqdq" {
     return e.avx2(mn, ops)
   }
   if mn is "mulxq" | "mulxl" {
@@ -1456,6 +1464,14 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     e.byte(0xf8)
     return e.byte(0x77)
   }
+  if mn == "vpmovmskb" {
+    // VEX.256.66.0F.WIG d7 /r: the 32 bytes' sign bits of a ymm, to a
+    // 32-bit register (decision 0758 stage 6's narrow lanes)
+    if n != 2 || ops[0].kind != XO_REG || ops[1].kind != XO_REG {
+      return e.fail("vpmovmskb takes ymm, r32")
+    }
+    return e.vex(1, 1, true, false, ops[1].reg, 0, ops[0], 0xd7)
+  }
   if mn == "vmovmskps" {
     // VEX.256.0F.WIG 50 /r: the eight lanes' sign bits of a ymm, to a
     // 32-bit register
@@ -1474,7 +1490,7 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
     e.vex(3, 1, true, false, ops[3].reg, ops[2].reg, ops[1], 0x4b)
     return e.byte(ops[0].reg * 16)
   }
-  if mn is "vpaddd" | "vpsubd" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vpand" | "vpxor" | "vpor" | "vpshufb" {
+  if mn is "vpaddd" | "vpsubd" | "vpaddb" | "vpaddw" | "vpsubb" | "vpsubw" | "vpaddsb" | "vpaddsw" | "vpaddusb" | "vpaddusw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpcmpeqb" | "vpandn" | "vpsadbw" | "vpmaxub" | "vpminub" | "vpaddq" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd" | "vpcmpgtq" | "vpand" | "vpxor" | "vpor" | "vpshufb" {
     // VEX.256.66.0F fe, d4, fb, 58, 5c, 59, db, ef, eb; 0F38 00: rm,
     // vvvv, reg
     if n != 3 || ops[1].kind != XO_REG || ops[2].kind != XO_REG {
@@ -1495,13 +1511,27 @@ fn (var e: XB) avx2(mn: Str, ops: List[XOp]) {
       "vpand" => (1, 0xdb)
       "vpxor" => (1, 0xef)
       "vpor" => (1, 0xeb)
+      "vpaddb" => (1, 0xfc)
+      "vpaddw" => (1, 0xfd)
+      "vpsubb" => (1, 0xf8)
+      "vpsubw" => (1, 0xf9)
+      "vpaddsb" => (1, 0xec)
+      "vpaddsw" => (1, 0xed)
+      "vpaddusb" => (1, 0xdc)
+      "vpaddusw" => (1, 0xdd)
+      "vpsubsb" => (1, 0xe8)
+      "vpsubsw" => (1, 0xe9)
+      "vpsubusb" => (1, 0xd8)
+      "vpsubusw" => (1, 0xd9)
+      "vpcmpeqb" => (1, 0x74)
+      "vpandn" => (1, 0xdf)
       _ => (2, 0x00)
     }
     // the commutative integer ones: the sources swapped when only r/m
     // would need VEX's B, so the two byte prefix does (as LLVM encodes
     // them). Not a difference, and not a Float sum or product: two NaNs
     // give the first source's payload, so the sources keep their sides
-    let comm = !(mn is "vpsubd" | "vpsubq" | "vaddpd" | "vsubpd" | "vmulpd")
+    let comm = !(mn is "vpsubd" | "vpsubq" | "vpsubb" | "vpsubw" | "vpsubsb" | "vpsubsw" | "vpsubusb" | "vpsubusw" | "vpandn" | "vaddpd" | "vsubpd" | "vmulpd")
     if m == 1 && comm && ops[0].kind == XO_REG && ops[0].reg >= 8 && ops[1].reg < 8 {
       return e.vex(m, 1, true, false, ops[2].reg, ops[0].reg, ops[1], op)
     }
