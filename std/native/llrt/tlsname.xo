@@ -555,6 +555,11 @@ pub fn pem_next(p: Int, n: Int, pos0: Int, der: Int) -> (Int, Str, Int) {
       q = next
     }
     if headers > 0 && e < q {
+      // a header line took the END line: Go's endTrailerIndex is now
+      // below zero and pem.Decode returns nil (task #1072)
+      if trailer < q {
+        return (n, "", -1)
+      }
       pos = trailer
       continue
     }

@@ -545,3 +545,15 @@ test "a certificate policy with a 16 KB arc is written and read in under 100 ms 
   expect(back.policies) == [policy]
   expect(took < 100ms) == true
 }
+
+// Go 1.26.11 and 1.27.4 encoding/pem: an empty block whose END line has
+// ": " after its dashes takes that END line as a header, so Decode's
+// end trailer index goes below zero and Decode returns nil: no block
+// after it is found (task #1072, testing fuzz seed 343).
+test "parse_pem stops where Go's pem.Decode stops after a header line that swallowed the END line" {
+  let mid = "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----junk: x\n\n"
+  let one = x509.parse_pem((EM_ROOT + mid + EM_ROOT).bytes()) ?? e => fault(e.msg)
+  expect(one.len()) == 1
+  let none = x509.parse_pem((mid + EM_ROOT).bytes()) ?? e => fault(e.msg)
+  expect(none.len()) == 0
+}
