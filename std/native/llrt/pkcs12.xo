@@ -4,16 +4,38 @@
 // Authors): the key derivation of its pbkdf.go, the MAC check of mac.go, the
 // password based decryption of crypto.go (3DES and 40 bit RC2 with SHA-1, the
 // only algorithms Go reads) and the bag walking of pkcs12.go and safebags.go.
+// Beyond Go's frozen package, as software.sslmate.com/src/go-pkcs12 (BSD,
+// Copyright 2015 The Go Authors) reads them (task #921): MACs over SHA-256,
+// SHA-384 and SHA-512, and PBES2 (PBKDF2 with HMAC-SHA-1 or SHA-2, then
+// AES-128, AES-192 or AES-256 in CBC mode), the defaults of OpenSSL 3.
 // Differences: any number of safe contents and bags (Go insists on exactly
 // two), unencrypted key bags too, and the leaf certificate is the one whose
 // localKeyID names the key. Input must be DER, as Go's encoding/asn1 requires.
+use native/llrt/aesgcm
 use native/llrt/asn1
 use native/llrt/ct
 use native/llrt/des
+use native/llrt/digest
+use native/llrt/hmac
 use native/llrt/rc2
 use native/llrt/sha1
+use native/llrt/sha256
 
 const OID_SHA1: Str = "1.3.14.3.2.26"
+const OID_SHA256: Str = "2.16.840.1.101.3.4.2.1"
+const OID_SHA384: Str = "2.16.840.1.101.3.4.2.2"
+const OID_SHA512: Str = "2.16.840.1.101.3.4.2.3"
+const OID_PBES2: Str = "1.2.840.113549.1.5.13"
+const OID_PBKDF2: Str = "1.2.840.113549.1.5.12"
+const OID_HMAC_SHA1: Str = "1.2.840.113549.2.7"
+const OID_HMAC_SHA256: Str = "1.2.840.113549.2.9"
+const OID_HMAC_SHA384: Str = "1.2.840.113549.2.10"
+const OID_HMAC_SHA512: Str = "1.2.840.113549.2.11"
+const OID_AES128_CBC: Str = "2.16.840.1.101.3.4.1.2"
+const OID_AES192_CBC: Str = "2.16.840.1.101.3.4.1.22"
+const OID_AES256_CBC: Str = "2.16.840.1.101.3.4.1.42"
+/// The hash SHA-1 (the others are native/llrt/sha256's HASH_ numbers).
+const HASH_SHA1: Int = -1
 const OID_DATA: Str = "1.2.840.113549.1.7.1"
 const OID_ENCRYPTED_DATA: Str = "1.2.840.113549.1.7.6"
 const OID_KEY_BAG: Str = "1.2.840.113549.1.12.10.1.1"
@@ -105,11 +127,44 @@ fn fill_with_repeats(pattern: Bytes, v: Int) -> Bytes {
   out.freeze()
 }
 
+fn hsize(hash: Int) -> Int { if hash == HASH_SHA1 { 20 } else { sha256.size(hash) } }
+
+fn hsum(hash: Int, data: Bytes) -> Bytes { if hash == HASH_SHA1 { sha1.sum(data) } else { sha256.sum(hash, data) } }
+
+fn hmac_of(hash: Int, key: Bytes, msg: Bytes) -> Bytes { if hash == HASH_SHA1 { sha1.mac(key, msg) } else { hmac.mac(hash, key, msg) } }
+
+/// hash applied n times to a.
+fn iterate(hash: Int, a: Bytes, n: Int) -> Bytes {
+  if hash == HASH_SHA1 {
+    return sha1.iterate(a, n)
+  }
+  var cur = a
+  for _ in 0..n {
+    cur = sha256.sum(hash, cur)
+  }
+  cur
+}
+
+/// The hash of a digest OID (the MAC's DigestInfo), None if not one read.
+fn digest_hash(oid: Str) -> Int? {
+  match oid {
+    OID_SHA1 => Some(HASH_SHA1)
+    OID_SHA256 => Some(sha256.HASH_SHA256)
+    OID_SHA384 => Some(sha256.HASH_SHA384)
+    OID_SHA512 => Some(sha256.HASH_SHA512)
+    _ => None
+  }
+}
+
 /// RFC 7292 appendix B.2 with SHA-1 (u 20, v 64), Go's pbkdf: size bytes for the purpose id
 /// (1 key, 2 IV, 3 MAC key) after r iterations.
-fn pbkdf(salt: Bytes, password: Bytes, r: Int, id: Int, size: Int) -> Bytes {
-  let u = 20
-  let v = 64
+fn pbkdf(salt: Bytes, password: Bytes, r: Int, id: Int, size: Int) -> Bytes { pbkdf_h(HASH_SHA1, salt, password, r, id, size) }
+
+/// pbkdf with hash (u its size, v its block: 64 for SHA-1 and SHA-256, 128 for SHA-384 and
+/// SHA-512), as go-pkcs12's pbkdf takes the hash.
+fn pbkdf_h(hash: Int, salt: Bytes, password: Bytes, r: Int, id: Int, size: Int) -> Bytes {
+  let u = hsize(hash)
+  let v = if hash == HASH_SHA1 { 64 } else { sha256.block_size(hash) }
   var d = BytesBuilder.new()
   for _ in 0..v {
     d.write_byte(UInt8(id))
@@ -130,7 +185,7 @@ fn pbkdf(salt: Bytes, password: Bytes, r: Int, id: Int, size: Int) -> Bytes {
     for x in inp {
       ib.write_byte(UInt8(x))
     }
-    let a = sha1.iterate(sha1.sum(ib.freeze()), r - 1)
+    let a = iterate(hash, hsum(hash, ib.freeze()), r - 1)
     out.write(a)
     if i < c - 1 {
       // B is v bytes of Ai repeated; each v byte block of I becomes (Ij + B + 1) mod 2^(8v)
@@ -172,10 +227,12 @@ fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes, var out:
     return "pkcs12: error reading P12 data: malformed DigestInfo"
   }
   let alg = asn1.children(mac, di[0])
-  if alg.len() == 0 || asn1.any_bad(alg) || asn1.oid_text(mac, alg[0]) != OID_SHA1 {
+  let hash = if alg.len() == 0 || asn1.any_bad(alg) { None } else { digest_hash(asn1.oid_text(mac, alg[0])) }
+  if hash == None {
     let name = if alg.len() > 0 { asn1.oid_text(mac, alg[0]) } else { "" }
     return "pkcs12: unknown digest algorithm: " + name
   }
+  let h = hash ?? HASH_SHA1
   var iterations = 1
   if kids.len() == 3 {
     if kids[2].tag != asn1.INTEGER {
@@ -189,14 +246,155 @@ fn verify_mac(mac: Bytes, m: asn1.Tlv, message: Bytes, password: Bytes, var out:
   if !spend(out, iterations) {
     return ERR_TOO_MUCH
   }
-  let key = pbkdf(asn1.contents(mac, kids[1]), password, iterations, 3, 20)
-  let want = sha1.mac(key, message)
+  let key = pbkdf_h(h, asn1.contents(mac, kids[1]), password, iterations, 3, hsize(h))
+  let want = hmac_of(h, key, message)
   let got = asn1.contents(mac, di[1])
   // in constant time, as Go's hmac.Equal
   if !ct.bytes_equal(want, got) {
     return ERR_PASSWORD
   }
   ""
+}
+
+/// PBKDF2 (RFC 8018 section 5.2) with HMAC over hash: key_len bytes.
+fn pbkdf2(hash: Int, password: Bytes, salt: Bytes, iterations: Int, key_len: Int) -> Bytes {
+  if hash == sha256.HASH_SHA256 {
+    return digest.pbkdf2(password, salt, iterations, key_len)
+  }
+  var out = BytesBuilder.new()
+  var block = 1
+  while out.len() < key_len {
+    var sb = BytesBuilder.new()
+    sb.write(salt)
+    sb.write_byte(UInt8((block >> 24) & 255))
+    sb.write_byte(UInt8((block >> 16) & 255))
+    sb.write_byte(UInt8((block >> 8) & 255))
+    sb.write_byte(UInt8(block & 255))
+    var u = hmac_of(hash, password, sb.freeze())
+    var t = BytesBuilder.new()
+    t.write(u)
+    var acc = t.freeze()
+    for _ in 1..iterations {
+      u = hmac_of(hash, password, u)
+      var x = BytesBuilder.new()
+      for k in 0..acc.len() {
+        x.write_byte(acc[k] ^ u[k])
+      }
+      acc = x.freeze()
+    }
+    out.write(acc)
+    block += 1
+  }
+  out.freeze()[0..key_len]
+}
+
+/// go-pkcs12's pbes2CipherFor and its decryption: the plaintext of encrypted under the PBES2
+/// parameters at params in b (RFC 8018 PBES2-params: PBKDF2 then AES in CBC mode), the
+/// password given to PBKDF2 as UTF-8 as OpenSSL does (password here is the BMPString the
+/// PKCS #12 derivations take), or the failure's text.
+fn pbes2_decrypt(b: Bytes, params: asn1.Tlv, encrypted: Bytes, password: Bytes, var out: Pfx) -> (Bytes, Str) {
+  let ps = asn1.children(b, params)
+  if ps.len() != 2 || asn1.any_bad(ps) || ps[0].tag != asn1.SEQUENCE || ps[1].tag != asn1.SEQUENCE {
+    return (b"", "pkcs12: error reading P12 data: malformed PBES2 parameters")
+  }
+  let kdf = asn1.children(b, ps[0])
+  if kdf.len() != 2 || asn1.any_bad(kdf) || kdf[1].tag != asn1.SEQUENCE {
+    return (b"", "pkcs12: error reading P12 data: malformed PBES2 parameters")
+  }
+  let kdf_oid = asn1.oid_text(b, kdf[0])
+  if kdf_oid != OID_PBKDF2 {
+    return (b"", "pkcs12: pbes2 kdf algorithm " + kdf_oid + " is not supported")
+  }
+  // PBKDF2-params: salt, iterationCount, keyLength OPTIONAL, prf DEFAULT hmacWithSHA1
+  let kp = asn1.children(b, kdf[1])
+  if kp.len() < 2 || kp.len() > 4 || asn1.any_bad(kp) || kp[1].tag != asn1.INTEGER {
+    return (b"", "pkcs12: error reading P12 data: malformed PBKDF2 parameters")
+  }
+  if kp[0].tag != asn1.OCTET_STRING {
+    return (b"", "pkcs12: only octet string salts are supported for pbes2/pbkdf2")
+  }
+  var prf = HASH_SHA1
+  var key_len = -1
+  var k = 2
+  if k < kp.len() && kp[k].tag == asn1.INTEGER {
+    key_len = count(b, kp[k])
+    k += 1
+  }
+  if k < kp.len() {
+    if kp[k].tag != asn1.SEQUENCE {
+      return (b"", "pkcs12: error reading P12 data: malformed PBKDF2 parameters")
+    }
+    let pa = asn1.children(b, kp[k])
+    if pa.len() == 0 || asn1.any_bad(pa) {
+      return (b"", "pkcs12: error reading P12 data: malformed PBKDF2 parameters")
+    }
+    let prf_oid = asn1.oid_text(b, pa[0])
+    prf = match prf_oid {
+      OID_HMAC_SHA1 => HASH_SHA1
+      OID_HMAC_SHA256 => sha256.HASH_SHA256
+      OID_HMAC_SHA384 => sha256.HASH_SHA384
+      OID_HMAC_SHA512 => sha256.HASH_SHA512
+      _ => return (b"", "pkcs12: pbes2 prf " + prf_oid + " is not supported")
+    }
+    k += 1
+  }
+  if k != kp.len() {
+    return (b"", "pkcs12: error reading P12 data: malformed PBKDF2 parameters")
+  }
+  let iterations = count(b, kp[1])
+  if iterations <= 0 || iterations > MAX_ITERATIONS {
+    return (b"", "pkcs12: iteration count is invalid or too high")
+  }
+  let es = asn1.children(b, ps[1])
+  if es.len() != 2 || asn1.any_bad(es) {
+    return (b"", "pkcs12: error reading P12 data: malformed PBES2 encryption scheme")
+  }
+  let enc_oid = asn1.oid_text(b, es[0])
+  let size = match enc_oid {
+    OID_AES128_CBC => 16
+    OID_AES192_CBC => 24
+    OID_AES256_CBC => 32
+    _ => return (b"", "pkcs12: pbes2 algorithm " + enc_oid + " is not supported")
+  }
+  if key_len >= 0 && key_len != size {
+    return (b"", "pkcs12: pbes2 key length " + "${key_len}" + " does not match " + enc_oid)
+  }
+  let iv = asn1.contents(b, es[1])
+  if es[1].tag != asn1.OCTET_STRING || iv.len() != 16 {
+    return (b"", "pkcs12: error reading P12 data: malformed PBES2 IV")
+  }
+  if encrypted.len() == 0 {
+    return (b"", "pkcs12: empty encrypted data")
+  }
+  if encrypted.len() % 16 != 0 {
+    return (b"", "pkcs12: input is not a multiple of the block size")
+  }
+  // each output block of PBKDF2 costs iterations HMACs
+  let blocks = (size + hsize(prf) - 1) / hsize(prf)
+  if !spend(out, blocks * iterations) {
+    return (b"", ERR_TOO_MUCH)
+  }
+  let utf8 = match bmp_text(password) {
+    Some(t) => t.bytes()
+    None => return (b"", ERR_PASSWORD)
+  }
+  let key = pbkdf2(prf, utf8, asn1.contents(b, kp[0]), iterations, size)
+  let plain = aesgcm.new(key).cbc_decrypt(iv, encrypted)
+  unpad(plain, 16)
+}
+
+/// The plaintext without its PKCS #7 padding (Go's unpad for a block of bs bytes).
+fn unpad(plain: Bytes, bs: Int) -> (Bytes, Str) {
+  let ps_len = Int(plain[plain.len() - 1])
+  if ps_len == 0 || ps_len > bs || plain.len() < ps_len {
+    return (b"", ERR_DECRYPTION)
+  }
+  for i in plain.len() - ps_len..plain.len() {
+    if Int(plain[i]) != ps_len {
+      return (b"", ERR_DECRYPTION)
+    }
+  }
+  (plain[0..plain.len() - ps_len], "")
 }
 
 /// Go's pbDecrypt: the plaintext of encrypted with the PBE algorithm (an AlgorithmIdentifier at alg
@@ -207,6 +405,9 @@ fn pb_decrypt(b: Bytes, alg: asn1.Tlv, encrypted: Bytes, password: Bytes, var ou
     return (b"", "pkcs12: error reading P12 data: malformed algorithm identifier")
   }
   let oid = asn1.oid_text(b, parts[0])
+  if oid == OID_PBES2 {
+    return pbes2_decrypt(b, parts[1], encrypted, password, out)
+  }
   if oid != OID_3DES && oid != OID_RC2_40 {
     return (b"", "pkcs12: algorithm " + oid + " is not supported")
   }
@@ -238,16 +439,7 @@ fn pb_decrypt(b: Bytes, alg: asn1.Tlv, encrypted: Bytes, password: Bytes, var ou
     let iv = pbkdf(salt, password, iterations, 2, 8)
     plain = rc2.cbc_decrypt(rc2.new_rc2(key, key.len() * 8), iv, encrypted)
   }
-  let ps_len = Int(plain[plain.len() - 1])
-  if ps_len == 0 || ps_len > 8 || plain.len() < ps_len {
-    return (b"", ERR_DECRYPTION)
-  }
-  for i in plain.len() - ps_len..plain.len() {
-    if Int(plain[i]) != ps_len {
-      return (b"", ERR_DECRYPTION)
-    }
-  }
-  (plain[0..plain.len() - ps_len], "")
+  unpad(plain, 8)
 }
 
 /// The localKeyID of a safe bag's attributes ("" for none).
