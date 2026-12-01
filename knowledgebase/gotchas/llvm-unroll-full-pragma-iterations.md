@@ -33,3 +33,16 @@ passes it only to a clang that knows it (compiler/xo clang.xo
 unroll_cap_ok) and, for an older one, marks no loop for a full unroll
 (the module's unroll_full off, compiler/llvm func.xo), since without the
 cap such a mark can run for minutes; only the threshold goes to it.
+
+Also (2026-12-01, task #1056, Xo Lang 1): a build path that compiles the
+IR with flags of its own must take the cap too. 8a83e7a849 (2026-11-15)
+made a darwin build with a dSYM and no LTO compile the IR to objects
+first (ir_objects) with the compile flags alone, which dropped the cap
+while the IR still marked loops; golden f32_to_bits_edges (a 100,000
+iteration product loop) then ran clang -O1 past the 20 minute build
+limit at 8 GB on the Mac (LoopFullUnrollPass, found with `clang -mllvm
+-opt-bisect-limit=-1`: the last pass printed is the one running). The
+dSYM path now takes split_compile_flags of the link flags
+(compiler/xo split.xo ir_object_flags), as split_build does. To see the
+flags xo gives clang, list the build's child processes with `ps -ww -o
+args=` while it runs.

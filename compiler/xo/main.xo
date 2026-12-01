@@ -2102,7 +2102,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
           // the only file the debug map named, so dsymutil found no
           // DWARF and an -O0 build had no source lines (2026-11-15; 0.51.1
           // too). With LTO, lto_object_flags keeps the object
-          match ir_objects(os, cc, cflags, lls) {
+          match ir_objects(os, cc, ir_object_flags(cflags, lflags), lls) {
             Ok(objs) => cc_build(os, lctx, cc, cflags + lflags, objs + lk.srcs, st.bin)
             Err(e) => e
           }
