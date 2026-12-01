@@ -130,7 +130,7 @@ fn cc_run_all(os: Os, cc: Str, jobs: List[List[Str]], dir: Str, n: Int) -> Str {
   var fails: List[Str] = []
   while next < jobs.len() || !running.is_empty() {
     while next < jobs.len() && running.len() < n.max(1) && fails.is_empty() {
-      match os.proc.cmd(cc, no_repro(jobs[next])).dir(dir).merge_stderr().spawn() {
+      match os.proc.cmd(cc, no_repro(cc, jobs[next])).dir(dir).merge_stderr().spawn() {
         Ok(ch) => running.push((next, ch))
         Err(e) => fails.push("${cc}: ${e}\n")
       }

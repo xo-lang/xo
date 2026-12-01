@@ -284,7 +284,21 @@ fn with_target_attrs(ir: Str, attrs: Str, every: Bool = false) -> Str {
 /// temporary directory, a copy of its whole input (for xo's IR,
 /// /tmp/prog-XXXXXX.ll of 60 to 90 MB, and a .sh), which nothing removes:
 /// 316 took 21 GB on an offload host from 2026-11-15 to 11-30 (#1092).
-/// Every clang call that compiles or links goes through it.
-fn no_repro(args: List[Str]) -> List[Str] {
-  ["-fno-crash-diagnostics"] + args
+/// Every call of a C compiler (cc) that compiles or links goes through
+/// it; the flag goes only to a cc known to be clang (is_clang_name), since
+/// gcc refuses it ("unrecognized command-line option", every build on a
+/// linux/amd64 host whose cc is gcc failed at fff39f8db6) and writes no
+/// reproducer of its own.
+fn no_repro(cc: Str, args: List[Str]) -> List[Str] {
+  if is_clang_name(cc, host_os_name()) { ["-fno-crash-diagnostics"] + args } else { args }
+}
+
+/// Whether the C compiler named cc is clang by its name alone (no
+/// `--version` run per call): a name with "clang" in its last element
+/// (clang, clang-19, /usr/bin/clang, aarch64-linux-gnu-clang), or `cc` on
+/// darwin, where it is Apple's clang. A Linux `cc`, gcc, or anything else
+/// counts as not clang.
+fn is_clang_name(cc: Str, host: Str) -> Bool {
+  let b = base_name(cc).trim_suffix(".exe")
+  b.contains("clang") || (host == "darwin" && b == "cc")
 }

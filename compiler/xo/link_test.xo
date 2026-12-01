@@ -29,3 +29,16 @@ test "a native link's cache key covers the system link arguments (task #1056)" {
   expect(d.contains("-Wl,/debug:dwarf")) == false
   expect(d.contains("-lm")) == true
 }
+
+test "-fno-crash-diagnostics only for a cc that is clang (task #1092)" {
+  expect(is_clang_name("clang", "linux")) == true
+  expect(is_clang_name("/usr/bin/clang-19", "linux")) == true
+  expect(is_clang_name("C:/llvm/bin/clang.exe", "windows")) == true
+  expect(is_clang_name("cc", "darwin")) == true
+  // gcc refuses the flag: a Linux cc is gcc on Debian
+  expect(is_clang_name("cc", "linux")) == false
+  expect(is_clang_name("/usr/bin/gcc", "darwin")) == false
+  expect(is_clang_name("x86_64-linux-gnu-gcc-12", "linux")) == false
+  expect(no_repro("gcc", ["-c"])) == ["-c"]
+  expect(no_repro("clang", ["-c"])) == ["-fno-crash-diagnostics", "-c"]
+}

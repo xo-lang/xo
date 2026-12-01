@@ -17,6 +17,11 @@ fn host_os(_os: Os) -> Str {
   hostpath.host()
 }
 
+/// host_os without an Os (no_repro, clang.xo).
+fn host_os_name() -> Str {
+  hostpath.host()
+}
+
 /// The host's GOARCH: the architecture this xo was built for (a
 /// linux/amd64 release's xo1 is an amd64 binary, decision 0178 switch
 /// point B; built by the LLVM backend on an x86-64 host, where xo1's

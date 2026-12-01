@@ -15,3 +15,12 @@ compile directory, then the source directory's own map (both apply the
 last map that matches). A change to the flags xo passes to cc runs the
 linux/amd64 sample (`~/xo-lead/agents/amd64-run.sh REV NAME sample`) or a
 linux/arm64 build before it pushes, not only the darwin gates.
+
+Hit again 2026-12-01: fff39f8db6 (#1092) gave `-fno-crash-diagnostics`
+to every cc call through compiler/xo clang.xo no_repro, and every build on
+the linux/amd64 host failed with `cc: error: unrecognized command-line
+option '-fno-crash-diagnostics'`. no_repro now takes the compiler and adds
+the flag only when is_clang_name says it is clang (a name with "clang", or
+`cc` on darwin). cmd/xo TestGccGetsNoCrashFlag builds a `use c` program
+with XO_CC set to a wrapper named gcc that refuses the flag, so the darwin
+gates catch the next clang-only flag on a cc call.

@@ -224,7 +224,7 @@ fn c_objects(os: Os, cc: Str, cflags: List[Str], srcs: List[Str], dir: Str, trim
     // xo:allow XO0903 an object that is not there is compiled
     if !(os.fs.exists(obj).ok() ?? false) {
       let tmp = "${obj}.tmp"
-      let (o, err) = combined(os, cc, no_repro(args) + ["-o", tmp])
+      let (o, err) = combined(os, cc, no_repro(cc, args) + ["-o", tmp])
       if !err.is_empty() {
         return ([], "${o}${cc} -c ${s}: ${err}\n${adapter_note(s, data, o)}")
       }
