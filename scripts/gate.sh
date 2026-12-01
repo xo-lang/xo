@@ -1224,7 +1224,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -1956,6 +1956,17 @@ prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; 
 prove_tsanmaps() { prove_go tsanmaps ./internal/llvm -run '^(TestTSanSharedMaps|TestGolden)$/^(map_log=|conc_)'; }
 prove_stdobj() { prove_go stdobj ./internal/arm64 -run '^(TestStdRecordIdentity|TestStdTreesRebuild)$'; }
 prove_vetcost() { prove_go vetcost ./cmd/xo -run '^TestVetCostStd$'; }
+# the tests that compare a fault's whole standard error (#1066,
+# gotchas/new-stderr-line-breaks-exact-stderr-tests.md); the darwin-only
+# ones (TestStdDebugMap, TestStdHalfTools, TestReleaseTracebackDebugInfo)
+# skip on a linux host
+prove_tracebacks() {
+  local f0=$failed; failed=0
+  full tracebacks ./internal/arm64 -run '^(TestTraceback[A-Za-z]*|TestCrashFileFault|TestStdDebugMap|TestStdHalfTools)$'
+  full tracebacks-cmd ./cmd/xo -run '^TestReleaseTracebackDebugInfo$'
+  [ "$failed" = 0 ] && ran="$ran tracebacks"
+  [ "$f0" = 1 ] && failed=1
+}
 # stdcov fails only on what the change adds: an uncovered declaration main
 # already has is a note (gatelib.sh gate_stdcov_blame; lead, 2026-11-16,
 # main red with 80 entries stopped every std push)

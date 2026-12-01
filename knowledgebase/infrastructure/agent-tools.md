@@ -2148,7 +2148,9 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   uncovered declarations, main's are a note), xounit (compiler cache and store
   formats), wasm (a new fn in std/native/rt.xo, or compiler/wasm/asm.xo,
   #826), harness (full set only:
-  internal/xotool, clangcache, testtmp, lifeline, gate.sh). Each is a
+  internal/xotool, clangcache, testtmp, lifeline, gate.sh), tracebacks
+  (llrt crashbundle.xo or fault.xo, or a stderr or traceback line added in
+  the other llrt writers: the whole-stderr tests, #1066). Each is a
   gate.sh proving check (`prove_STEP`): name it as a gate step, or let
   the paths require it. A new rule is a new row and its two cases in
   scripts/lead/gatesteps_test.sh. pushq also checks what a change says:
