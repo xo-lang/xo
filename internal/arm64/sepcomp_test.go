@@ -1017,7 +1017,9 @@ func TestSepcompConstCap(t *testing.T) {
 	}
 	var add strings.Builder
 	for k := 0; k < 2100; k++ {
-		fmt.Fprintf(&add, "\nconst ZZ%d: List[Int] = [%d, %d]\n\n/// test only\npub fn zz_%d() -> Int { ZZ%d.len() }\n", k, k, k+1, k, k)
+		// the function returns the list itself: `ZZ.len()` of a constant
+		// list folds to 2 and leaves no constant to count (task #1056)
+		fmt.Fprintf(&add, "\nconst ZZ%d: List[Int] = [%d, %d]\n\n/// test only\npub fn zz_%d() -> List[Int] { ZZ%d }\n", k, k, k+1, k, k)
 	}
 	if err := os.WriteFile(mime, append(b, add.String()...), 0o644); err != nil {
 		t.Fatal(err)

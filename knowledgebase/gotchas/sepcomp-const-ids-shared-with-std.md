@@ -42,3 +42,14 @@ build refused (the xo before the fix built it without a word).
 Any number one compilation unit hands out and another reads at run time
 (constant slots, spawn sites, type ids) needs a range per unit once units
 are compiled apart, or a link-time name instead of a number.
+
+## The cap test's constants folded away (Observed 2026-11-30, task #1056)
+
+internal/arm64 TestSepcompConstCap added 2100 constants to std as
+`pub fn zz_N() -> Int { ZZN.len() }`. Once the optimizer folded the
+length of a constant list to its literal, no `xo.const[` function was left
+to count, std's object built, and the test failed (seen in the full arm64
+tier at 9dae3241bb). The cap check itself still worked: with each function
+returning the list (`-> List[Int] { ZZN }`) the build is refused with 2222
+constants. A test that needs a value to exist in the output must use it in
+a way no pass can fold.
