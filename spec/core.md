@@ -1,6 +1,6 @@
 # Xo Language Specification (Core)
 
-Status: draft 0.56 (2026-11-20; 0.55 tagged as toolchain v0.55.0, decision 0089)
+Status: draft 0.57 (2026-12-01; 0.56 tagged as toolchain v0.56.0, decision 0089)
 Edition: preview (the only edition before 1.0, decision 0155)
 Companion: `spec/std.md` (prelude methods and standard library surface)
 
@@ -10,12 +10,28 @@ fast builds, static binaries, a strong standard library, a compatibility
 promise) and is designed so that an AI agent can write, check, build, and debug
 programs for any OS with fast, structured, unambiguous feedback.
 
+## Changes in 0.57
+
+None yet.
+
 ## Changes in 0.56
 
-- `Float16` and `BFloat16` (decision 0755): 16 bit float storage types, section 2.1. No arithmetic; explicit conversions to and from `Float32` and `Float`.
-- `View[T]`, `NumBuf[T]` and the `Packed` bound (decision 0754): typed windows and buffers of numbers, section 2.1 and spec/std.md 2.2a. A `(const T *, n)` pair in `use c` binds as a `View[T]` (section 4.5).
-- Every target is little endian, and a `View` reads elements in that order (decision 0754).
-- `XO0306` is an error (decision 0649; a warning from 0.52 to 0.55): outside its package a `match` on an open enum needs a `_` or binding arm, section 2.3.
+- `Float16` and `BFloat16` (decision 0755, 38da433e29): 16 bit float storage types, section 2.1. No arithmetic; explicit conversions to and from `Float32` and `Float`.
+- `View[T]`, `NumBuf[T]` and the `Packed` bound (decision 0754, 38da433e29): typed windows and buffers of numbers, section 2.1 and spec/std.md 2.2a. A `(const T *, n)` pair in `use c` binds as a `View[T]` (section 4.5).
+- Every target is little endian, and a `View` reads elements in that order (decision 0754, 38da433e29).
+- Packed `Float32` memory (`List`, `View`, `NumBuf`) keeps every value exactly except a signaling NaN, which comes back quiet with its sign and payload (decision 0767, 4734c579a2, 9d1a6216c0), section 2.1.
+- `XO0306` is an error (decision 0649, ba21851634; a warning from 0.52 to 0.55): outside its package a `match` on an open enum needs a `_` or binding arm, section 2.3.
+- 2.4: an interface with a generic method (a method with type parameters of its own) is a generic bound only; converting a value to it, or calling the method through such a value, is `XO0442` (decision 0768, 2a0a589dec).
+- 2.9: `derive Proto` takes `name=NAME`, and `xo proto gen` renames a field named with an Xo keyword (f3c55c4be5); a map field keeps its key's and value's encodings (`keyzigzag`, `keyfixed`) and a proto3 singular message field is `T?` (ba21851634); an enum field keeps its varint's low 32 bits (a34854353c).
+- 4.4 and 4.6: `use go "PATH"` is removed (decision 0746 stage 2): a file with one fails with `XO1108` (1ab43ec480), and `xo bind` binds only C (0409e45836).
+- 4.5: `MutBytes` (decision 0771 stage 1, 8b1f4cc1c7): a C function returning a struct of a non-const byte pointer and an integer binds as a move only, writable window that Xo does not read.
+- 4.6: GPU kernel calls are checked (decisions 0766 and 0770): the doc comment markers `@kernel_source`, `@kernel_new`, `@kernel_call`, `@kernel_unchecked` and `@kernel_buf` let the checker match each call's buffers and parameter words against the embedded kernel source (35e7cfb0f5, 356781a654, 0bafb23bb0, a49431f493, 10dcea7985, 19bd48addf, 5de6f518d9, 31576b7da4, 50a1e02b9e), with `XO1522` to `XO1529` in 10.6.
+- 5.5, 7.4, 8 and 10.1: the Go backend is removed (decision 0746 stage 4, 192ebf01a2): `--backend=go` is a usage error, and `xo build --hybrid` is gone (decision 0746 stage 1, 62a33dafda).
+- 9.2 and 10.1: property tests replay their corpus in `testdata/fuzz/NAME/` (decision 0764 stage B, 3152106a2c), `xo test --fuzz[=PATTERN]` fuzzes them (stage C, 562d3d351c) and `--ref` checks them against a Go reference program (decision 0764 items 7 and 8, e9cdb72e9f); std modules' fuzz harnesses are property tests (stage D, 1e5cfa4985).
+- 10.1 and 10.6: `xo vet` warns `XO0923` on Int arithmetic over decoded input that can overflow (decision 0761, 8b9918d4fc); a no-libc link that would miss a symbol fails before the compile with `XO1521` (aad582f412).
+- 11.2: native programs on Linux and macOS write a crash bundle on a fault or an uncaught error (38e69ee63c), carrying a recorded run's effect trace so `xo replay` reproduces the crash (2a827c1021); `XO_CRASH_DIR=off` turns bundles off (8fed901cac) and a bundle's trace is capped at 1 MiB (4debded9e3).
+- 11.3: record and replay is native (decision 0350 stages 4 and 5, fec8f48e64 through 9526c2a7eb): files, the network, commands, timers, TLS and the scheduler's picks; `xo run --record` records natively by default on linux and darwin (49ff4003b4). `xo build --ring` with `XO_RING=N` keeps effect rings on the native backends (ac4c7f70a5).
+- 11.4: a native deadlock fault (`XO-F001`) names its location and the wait cycle or the blocked tasks (9f51f06364).
 
 ## Changes in 0.55
 
