@@ -1906,8 +1906,8 @@ as one `var` per name would be.
   (diagnostic `XO0900`, see section 10).
 - `xo build` rejects programs with holes. `xo run --holes` and `xo test --holes`
   allow them and fault if a hole is evaluated (`evaluated a hole \`???\``),
-  on the native backends and the Go backend alike (natively since
-  2026-10-22, owner; `--holes` chose the Go backend before).
+  on every backend (natively since 2026-10-22, owner; `--holes` chose
+  the Go backend, removed in 0.56, before).
 
 Holes let an agent write a type correct skeleton first and fill it in steps.
 

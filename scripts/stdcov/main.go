@@ -1480,7 +1480,7 @@ func main() {
 		return c.xo
 	}
 	for _, sec := range [][3]string{
-		{"Covered", "done", "The module covers what a backend uses of the package, on the native backends and the Go backend."},
+		{"Covered", "done", "The module covers what a backend uses of the package, on every backend."},
 		{"Partial", "partial", "Some of it; the notes in the coverage table name what is missing."},
 		{"Not applicable by design", "not planned", "Reflection, Go source tooling, cgo and the runtime's internals are replaced by language features or the toolchain, or the algorithm is broken or legacy."},
 		{"Gaps, potentially planned", "planned", "Nothing yet, wanted. See [Roadmap of gaps](#roadmap-of-gaps)."},

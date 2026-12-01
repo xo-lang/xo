@@ -5,7 +5,7 @@ table maps each Go package (go1.26, `go list std` without internal and
 vendor packages) to the Xo module that covers it, with a status:
 
 - **done**: the module covers what a backend uses of the package, on
-  the native backends and the Go backend.
+  every backend.
 - **partial**: some of it; the row names what is missing.
 - **planned**: nothing yet, wanted (ranked by the survey below).
 - **not planned**: one line says why.
