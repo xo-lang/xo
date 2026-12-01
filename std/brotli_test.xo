@@ -2451,7 +2451,10 @@ test "a meta-block that starts within 8 bytes of a write's end decodes once the 
   let rnd = noise.freeze()
   let zeros = List[UInt8].filled(2097152, 0)
   var bad: List[Str] = []
-  for p in 32500..32768 {
+  // the prefixes that hit it without the fix are 32494 to 32504; 32480 to
+  // 32520 holds them with a margin (32500 to 32768 missed six and took over
+  // the minute xo test allows on wasm, task #1056)
+  for p in 32480..32520 {
     var raw = BytesBuilder.new()
     raw.write(rnd[0..p])
     raw.write_list(zeros, 0, zeros.len())

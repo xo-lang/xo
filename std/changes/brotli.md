@@ -1,5 +1,18 @@
 # std/brotli changes
 
+## 2026-11-30: fix: the b114 test covers every prefix that hit the bug and fits wasm's time
+
+- Kind: fix (test only; the decoder is unchanged)
+- Commit: this push
+- Found by: tier 1056 stdwasm at 52f72cdb66 (b114: the test did not finish within 1m0s of real time)
+- Go reference: none
+- Test: std/brotli_test.xo "a meta-block that starts within 8 bytes of a write's end decodes once the rest arrives (b114)" (without the decoder's fix it fails at prefixes 32494 to 32504; with it, 13 s on wasm and 2 s native)
+- Shipped in: not yet released
+
+The test tried prefixes 32500 to 32768, which took over the minute
+`xo test` allows a test on wasm and missed the failing prefixes 32494 to
+32499. It now tries 32480 to 32520.
+
 ## 2026-11-24: fix: the Decompressor decodes a meta-block that starts in the last bytes of a write
 
 - Kind: fix
