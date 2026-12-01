@@ -1,8 +1,8 @@
-# The PE imports of the seed's release (v0.55.0, c593847d75), one name per line:
+# The PE imports of the seed's release (v0.56.0, 308cf9078b), one name per line:
 # TestPEImportsInSeed (internal/repotest) checks compiler/macho/peimports.xo adds none.
 # Regenerate when a newer release becomes the seed (toolchain.md "Cutting a seed"):
 # git show vX.Y.Z:compiler/macho/peimports.xo | sed -n 's/^    "\([A-Za-z0-9_]*\)": "[^"]*",$/\1/p'
-release v0.55.0
+release v0.56.0
 AcquireSRWLockExclusive
 AddVectoredExceptionHandler
 AreFileApisANSI
