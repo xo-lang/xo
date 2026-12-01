@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Faster (checker, task #1098): a closure's use of a captured value no longer walks the value's type again on every use; the answer for a type with no open variable is remembered (decision 0662's `sync` check). A warm native self build of xo (run cache off) checks in 1.2 s instead of 2.8 s on the Mac.
+- Deprecated (std/png, std/jpeg, task #1101): `png.Image`, `png.Model`, `jpeg.Image` and `jpeg.Model`. `xo vet` warns `XO0924` on each use; the next minor makes png and jpeg decode to and encode std/image's `Image` and removes them (decision 0578 step 6). Write `image.Image` and `image.Model` now and convert with `image.from_png`, `image.from_jpeg`, `to_png` and `to_jpeg` where png and jpeg decode and encode. `xo refs` and rename now also find an enum named in a variant pattern (`png.Model.Gray =>`).
 - Faster (std/x509, task #922): verify finds a CertPool's parents by subject, as Go's CertPool does, instead of scanning every root and intermediate, so its time no longer grows with the pool (bench/perf/x509 pool5k, 5,000 roots: 0.742 of Go, was 2.160).
 - std/x509: parse_pkcs12 and pkcs12_to_pem read OpenSSL 3's default .p12 files: PBES2 (PBKDF2 with HMAC-SHA-1 or SHA-2, AES-128/192/256-CBC) and SHA-256/384/512 MACs, as software.sslmate.com/src/go-pkcs12 does (task #921).
 - std/sqlite: Row.time reads DATE, DATETIME and TIMESTAMP text as mattn/go-sqlite3 does through Go's time.Parse (a one digit hour, a run of spaces, a `,` fraction, offsets to +24:60), where it was Mismatch (task #964).

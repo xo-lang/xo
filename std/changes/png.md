@@ -1,5 +1,16 @@
 # std/png changes
 
+## 2026-12-01: behavior: `png.Image` and `png.Model` are deprecated for std/image's types (decision 0578 step 6)
+
+- Kind: behavior
+- Commit: this push
+- Found by: decision 0578 step 6 (task #1101), deprecation first per decision 0567
+- Go reference: image/png decodes to and encodes image.Image
+- Test: cmd/xo TestVetImageTypesDeprecated (XO0924 on each written use; none in std, none for std/image's types or under `// xo:allow XO0924`)
+- Shipped in: not yet released
+
+`xo vet` warns XO0924 where a program names `png.Image` and `png.Model`: the next minor makes std/png decode to and encode `image.Image` and removes them. Write `image.Image` (the same fields) and `image.Model` (the same variant names; a `match` needs a `_ =>` arm, since image.Model has the models of both formats); until the switch, `image.from_png(p)` and `im.to_png()` convert where std/png decodes and encodes. Nothing else changes in this release.
+
 ## 2026-12-01: security: an image followed by many empty deflate blocks is refused in linear time (review F-p1)
 
 - Kind: security

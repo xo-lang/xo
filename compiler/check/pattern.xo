@@ -198,6 +198,9 @@ fn (var c: Checker) resolve_variant_path(span: Span, path: List[Ident], t: Int) 
       c.unresolved(path[0].span, "enum", text(path[0].name), c.visible_type_names(c.local_env()))
       return (-1, -1)
     }
+    // the enum's name, as a type position records it (refs, rename, vet's
+    // XO0924, task #1101)
+    c.record(path[0], o)
     en = o
   } else if path.len() == 3 {
     let imp = match c.file_import(path[0].name) {
@@ -216,6 +219,8 @@ fn (var c: Checker) resolve_variant_path(span: Span, path: List[Ident], t: Int) 
       c.unresolved(path[1].span, "enum of module `${text(path[0].name)}`", text(path[1].name), [])
       return (-1, -1)
     }
+    c.record(path[0], c.mods[imp.module].obj)
+    c.record(path[1], o)
     en = o
   } else {
     c.error("XO0302", span, "pattern path has too many segments")
