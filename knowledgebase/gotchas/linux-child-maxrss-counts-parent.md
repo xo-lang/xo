@@ -23,3 +23,14 @@ posix_spawn does not avoid it (glibc's vfork shares the parent's address
 space until the exec, and the exec records that space's peak). Fix used
 there: start the run through /usr/bin/time (a small process) and read its
 %M.
+
+## Windows has no Maxrss (Observed, 2026-11-30)
+
+Symptom: the tier's win-debug run reported "0 passed, 0 failed" and exit 1;
+`cmd\xo\gunzip_peak_test.go:67:19: ru.Maxrss undefined`, so none of
+cmd/xo's tests built on Windows (from 26d4058028, 2026-11-24, until task
+#1056). Cause: a test file with no build constraint read
+`syscall.Rusage.Maxrss`, which only Unix has. Fix: read peaks through
+`procPeakRSS` and skip when `!hasProcPeakRSS` (cmd/xo/peakrss_*_test.go),
+or put the file behind `//go:build unix`. internal/repotest
+TestCmdTestsBuildForWindows vets cmd/xo's tests for windows/amd64.

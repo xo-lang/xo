@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -60,14 +59,12 @@ func TestGunzipPeakMemory(t *testing.T) {
 	if got := strings.TrimSpace(out.String()); got != "err gzip: output exceeds max_size (268435456 bytes)" {
 		t.Fatalf("got %q", got)
 	}
-	ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
-	if !ok {
-		t.Skip("no rusage")
+	if !hasProcPeakRSS {
+		t.Skip("no peak resident size on this OS")
 	}
-	peak := int64(ru.Maxrss)
-	if runtime.GOOS == "linux" {
-		peak *= 1024
-	}
+	// procPeakRSS, not syscall.Rusage here: Windows has no Maxrss, and
+	// this file has no build constraint (#1056)
+	peak := procPeakRSS(cmd.ProcessState)
 	const max = 268435456
 	if peak > max*14/10 {
 		t.Errorf("peak resident size %d MB for a max_size of %d MB: more than 1.4 times (the output is held more than once)", peak>>20, max>>20)
