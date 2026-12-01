@@ -11,15 +11,21 @@
 // carried in registers from round to round, the rounds alternating
 // between two 200 byte copies of the state.
 //
-// Two changes to Go's register plan: rbp stays the frame pointer (a
-// profiler's walk reads it at any instruction), so rdi holds Go's rCe,
-// and both copies of the state are on the stack (Go's rdi points at the
-// caller's state, one of them): the lines copy the lanes in, inverting
-// the six, and out again. Below the red zone the lines take 576 bytes of
-// stack: the two copies (0 and 200 from rsp), the state's address (400),
-// and rbx and r12 to r15 (408 to 440), which they restore, so a caller
-// lists only rax, rcx, rdx, rsi, rdi, r8 to r10 and r11 as written; rdi
-// holds the state's address again at the end.
+// Go's register plan (owner 2026-12-01, xw decision 555): rbp holds
+// rCe for the rounds, saved and restored around them, and rdi the
+// caller's state, which the rounds use in place as one of the two copies
+// (the other on the stack): the six inverted lanes are NOTed in place at
+// the start and the end, and an absorbed block is XORed into the state.
+// Until 2026-12-01 rbp stayed the frame pointer and both copies were on
+// the stack, the lanes copied in and out each call: sha3 small on the
+// amd64 host 1.054 of Go, 1.030 without the copies (task #1076). A
+// profiler sample inside the rounds sees rbp as a frame chain that is no
+// frame; the walk is bounded by the stack mapping (prof.xo), so it ends
+// there. Below the red zone the lines take 576 bytes of stack: the stack
+// copy (0 from rsp), the state's address (400), and rbx, r12 to r15 and
+// rbp (408 to 448), which they restore, so a caller lists only rax, rcx,
+// rdx, rsi, rdi, r8 to r10 and r11 as written; rdi holds the state's
+// address at the end.
 
 // Go's registers (keccakf_amd64_asm.go): rT1 the temporary, rDa to rDu
 // theta's D values, rBa to rBu the lanes of a plane, rCa to rCu the
@@ -36,7 +42,7 @@ const RBI = "%r12"
 const RBO = "%r13"
 const RBU = "%r14"
 const RCA = "%rsi"
-const RCE = "%rdi"
+const RCE = "%rbp"
 const RCI = "%r12"
 const RCO = "%r13"
 const RCU = "%r15"
@@ -70,9 +76,10 @@ const L_SO = 184
 const L_SU = 192
 
 /// The stack the lines take below the red zone, and where in it the
-/// second copy, the state's address and the saved registers are.
+/// state's address and the saved registers are; KX_STATE names the
+/// caller's state (at rdi) as a round's copy, the stack copy is at 0.
 const KX_FRAME = 576
-const KX_COPY2 = 200
+const KX_STATE = -1
 const KX_ADDR = 400
 const KX_SAVES = 408
 
@@ -92,8 +99,8 @@ fn keccak_x86_inverted(i: Int) -> Bool { i == 1 || i == 2 || i == 8 || i == 12 |
 
 fn o2(op: Str, a: Str, b: Str) -> Str { "${op} ${a}, ${b}" }
 
-/// The lane at off of the copy at base (0 or KX_COPY2).
-fn at(base: Int, off: Int) -> Str { "${base + off}(%rsp)" }
+/// The lane at off of the copy at base (the stack copy, 0, or KX_STATE).
+fn at(base: Int, off: Int) -> Str { if base == KX_STATE { "${off}(%rdi)" } else { "${base + off}(%rsp)" } }
 
 /// rc into rT1: a sign extended 32 bit immediate where it fits.
 fn imm_rax(rc: Int) -> Str {
@@ -149,61 +156,60 @@ fn keccak_x86_with(start: List[Str], absorb: Bool) -> List[Str] {
     "movq %r13, ${KX_SAVES + 16}(%rsp)",
     "movq %r14, ${KX_SAVES + 24}(%rsp)",
     "movq %r15, ${KX_SAVES + 32}(%rsp)",
+    "movq %rbp, ${KX_SAVES + 40}(%rsp)",
+    "movq %rax, %rdi",
   ] {
     t.push(l)
   }
-  // the user state into the internal one (Go's first NOTQs), with the
-  // block XORed in when absorbing
+  // the block XORed into the state when absorbing, and the six lanes
+  // inverted in place (Go's first NOTQs)
   for i in 0..25 {
-    t.push("movq ${8 * i}(%rax), %rcx")
     if absorb && i < 9 {
-      t.push("xorq ${8 * i}(%rdx), %rcx")
+      t.push("movq ${8 * i}(%rdx), %rcx")
+      t.push("xorq %rcx, ${8 * i}(%rdi)")
     } else if absorb && i < 21 {
       t.push("cmpq $${i}, %rsi")
       t.push("jbe 7f")
-      t.push("xorq ${8 * i}(%rdx), %rcx")
+      t.push("movq ${8 * i}(%rdx), %rcx")
+      t.push("xorq %rcx, ${8 * i}(%rdi)")
       t.push("7:")
     }
     if keccak_x86_inverted(i) {
-      t.push("notq %rcx")
+      t.push("notq ${8 * i}(%rdi)")
     }
-    t.push("movq %rcx, ${8 * i}(%rsp)")
   }
   // theta's first column parities (Go's "Execute the KeccakF permutation")
-  t.push(o2("movq", at(0, L_BA), RCA))
-  t.push(o2("movq", at(0, L_BE), RCE))
-  t.push(o2("movq", at(0, L_BU), RCU))
-  t.push(o2("xorq", at(0, L_GA), RCA))
-  t.push(o2("xorq", at(0, L_GE), RCE))
-  t.push(o2("xorq", at(0, L_GU), RCU))
-  t.push(o2("xorq", at(0, L_KA), RCA))
-  t.push(o2("xorq", at(0, L_KE), RCE))
-  t.push(o2("xorq", at(0, L_KU), RCU))
-  t.push(o2("xorq", at(0, L_MA), RCA))
-  t.push(o2("xorq", at(0, L_ME), RCE))
-  t.push(o2("xorq", at(0, L_MU), RCU))
-  t.push(o2("xorq", at(0, L_SA), RCA))
-  t.push(o2("xorq", at(0, L_SE), RCE))
-  t.push(o2("movq", at(0, L_SI), RDI))
-  t.push(o2("movq", at(0, L_SO), RDO))
-  t.push(o2("xorq", at(0, L_SU), RCU))
+  t.push(o2("movq", at(KX_STATE, L_BA), RCA))
+  t.push(o2("movq", at(KX_STATE, L_BE), RCE))
+  t.push(o2("movq", at(KX_STATE, L_BU), RCU))
+  t.push(o2("xorq", at(KX_STATE, L_GA), RCA))
+  t.push(o2("xorq", at(KX_STATE, L_GE), RCE))
+  t.push(o2("xorq", at(KX_STATE, L_GU), RCU))
+  t.push(o2("xorq", at(KX_STATE, L_KA), RCA))
+  t.push(o2("xorq", at(KX_STATE, L_KE), RCE))
+  t.push(o2("xorq", at(KX_STATE, L_KU), RCU))
+  t.push(o2("xorq", at(KX_STATE, L_MA), RCA))
+  t.push(o2("xorq", at(KX_STATE, L_ME), RCE))
+  t.push(o2("xorq", at(KX_STATE, L_MU), RCU))
+  t.push(o2("xorq", at(KX_STATE, L_SA), RCA))
+  t.push(o2("xorq", at(KX_STATE, L_SE), RCE))
+  t.push(o2("movq", at(KX_STATE, L_SI), RDI))
+  t.push(o2("movq", at(KX_STATE, L_SO), RDO))
+  t.push(o2("xorq", at(KX_STATE, L_SU), RCU))
   let rcs = keccak_x86_rcs()
   for (i, rc) in rcs.indexed() {
-    let (ib, ob) = if i % 2 == 0 { (0, KX_COPY2) } else { (KX_COPY2, 0) }
+    let (ib, ob) = if i % 2 == 0 { (KX_STATE, 0) } else { (0, KX_STATE) }
     for l in keccak_x86_round(ib, ob, rc, i == rcs.len() - 1) {
       t.push(l)
     }
   }
-  // the internal state back into the user one (Go's last NOTQs): the
-  // last round wrote the copy at 0
-  t.push("movq ${KX_ADDR}(%rsp), %rdi")
+  // the last round wrote the state; the six lanes back (Go's last NOTQs)
   for i in 0..25 {
-    t.push("movq ${8 * i}(%rsp), %rcx")
     if keccak_x86_inverted(i) {
-      t.push("notq %rcx")
+      t.push("notq ${8 * i}(%rdi)")
     }
-    t.push("movq %rcx, ${8 * i}(%rdi)")
   }
+  t.push("movq ${KX_SAVES + 40}(%rsp), %rbp")
   t.push("movq ${KX_SAVES}(%rsp), %rbx")
   t.push("movq ${KX_SAVES + 8}(%rsp), %r12")
   t.push("movq ${KX_SAVES + 16}(%rsp), %r13")

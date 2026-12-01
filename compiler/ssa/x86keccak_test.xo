@@ -30,3 +30,38 @@ test "the absorbing start reads every operand before it writes a register" {
   expect(t[5]) == "popq %rdx"
   expect(t[6]) == "popq %rax"
 }
+
+test "the Keccak rounds borrow rbp and work on the state in place" {
+  // Go's register plan (owner 2026-12-01, xw decision 555): rbp saved
+  // before its first write and restored after its last, and the lanes
+  // never copied to the stack and back: sha3 small on the amd64 host was
+  // 1.054 of Go with the copies, 1.030 without (task #1076)
+  // the most lines each may take: 5122 and about 5200 in place, 5220 and
+  // about 5280 with the copies
+  for (t, most) in [(keccak_x86_lines("%rdi"), 5160), (keccak_absorb_x86_lines("%rdi", "%rsi", "%rdx"), 5240)] {
+    var save = -1
+    var restore = -1
+    var first = -1
+    var last = -1
+    var loads = 0
+    for i in 0..t.len() {
+      let l = t[i]
+      if l == "movq %rbp, ${KX_SAVES + 40}(%rsp)" {
+        save = i
+      } else if l == "movq ${KX_SAVES + 40}(%rsp), %rbp" {
+        restore = i
+      } else if l.ends_with(", %rbp") || l.starts_with("rolq $1, %rbp") {
+        if first < 0 { first = i }
+        last = i
+      } else if l.contains("%rbp") {
+        last = i
+      }
+      if l.contains("(%rax)") {
+        loads += 1
+      }
+    }
+    expect(save >= 0 && first > save && restore > last) == true
+    expect(loads) == 0
+    expect(t.len() <= most) == true
+  }
+}
