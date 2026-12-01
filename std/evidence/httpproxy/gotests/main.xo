@@ -17,8 +17,9 @@ fn use_proxy(no: Str, host: Str) -> Str {
   let cfg = httpproxy.Config { http_proxy: "http://proxy.example.org", https_proxy: "https://proxy.example.org", no_proxy: no }
   match http.parse_url("https://" + host + ":80") {
     Ok(u) => match cfg.proxy_func()(u) {
-      Some(_) => "true"
-      None => "false"
+      Ok(Some(_)) => "true"
+      Ok(None) => "false"
+      Err(_) => "error"
     }
     Err(_) => "bad url"
   }
@@ -43,8 +44,9 @@ fn for_url(cfg_json: Str, req: Str) -> Str {
   let cfg = httpproxy.Config { http_proxy: str_of("HTTPProxy"), https_proxy: str_of("HTTPSProxy"), no_proxy: str_of("NoProxy"), cgi: cgi }
   match http.parse_url(req) {
     Ok(u) => match cfg.proxy_func()(u) {
-      Some(p) => p.display()
-      None => ""
+      Ok(Some(p)) => p.display()
+      Ok(None) => ""
+      Err(e) => "err ${e}"
     }
     Err(_) => if req.starts_with("http://") || req.starts_with("https://") { "bad url" } else { "not http" }
   }

@@ -14,6 +14,8 @@ with_proxy_for's None connects directly (the proxy logs nothing):
   200 hello
 an attenuated Net that does not admit the proxy:
   error: Get "http://127.0.0.1:PORT/hello": denied by Net.only: proxy 127.0.0.1:PORT
+with_proxy_func's Err fails the request (an unusable HTTP_PROXY, its value not shown):
+  error: Get "http://a.test/hello": proxyconnect: HTTP_PROXY is set but is not an http or https proxy URL
 a proxy refusing CONNECT:
   proxy got: CONNECT localhost:PORT HTTP/1.1 (Proxy-Authorization: -)
   error: Get "https://localhost:PORT/hello": Proxy Authentication Required

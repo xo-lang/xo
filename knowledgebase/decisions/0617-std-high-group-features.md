@@ -261,7 +261,9 @@ and coverage rows.
   both remain.
 - **Read the proxy environment by default**, as Go does: hidden input
   that changes where requests go, which Xo's capability design avoids.
-  `with_proxy_for(http.proxy_from_env(os.env))` is one line.
+  `with_proxy_for(http.proxy_from_env(os.env))` is one line (since
+  decision 0685, `with_proxy_func(httpproxy.proxy_from_env(os.env))`:
+  the chooser can fail, and an unusable setting fails the request).
 - **A jar inside every Client by default**: cookies would leak between
   unrelated requests of a server that uses one client for many users. Go
   also has none by default.

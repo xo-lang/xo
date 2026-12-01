@@ -243,23 +243,48 @@ func genProxy(g *gen, n int) {
 			f = append(f, "P", strings.ToLower(p.Scheme), p.Hostname(), p.Port(), p.User.Username())
 		}
 		why := ""
-		if p != nil && p.Scheme != "http" && p.Scheme != "https" {
-			why = "httpproxy: a proxy whose scheme is not http or https is ignored (spec/std.md 82)"
-		}
-		setting := cfg.HTTPProxy
+		setting, name := cfg.HTTPProxy, "HTTP_PROXY"
 		if u.Scheme == "https" {
-			setting = cfg.HTTPSProxy
+			setting, name = cfg.HTTPSProxy, "HTTPS_PROXY"
 		}
-		if pu, err := url.Parse(setting); p != nil && strings.Contains(setting, "://") &&
-			(err != nil || pu.Scheme == "" || pu.Host == "") {
-			why = "httpproxy: a setting with :// that does not parse with a scheme and host is ignored (std/httpproxy.xo header)"
-		}
-		if why != "" {
-			f = []string{"D"}
+		if proxyUnusable(setting) {
+			// decision 0685: a setting that is set but unusable fails the
+			// request unless NO_PROXY excludes it, where Go connects
+			// directly or keeps a proxy it cannot dial
+			why = "httpproxy: a setting that is set but unusable is an error unless NO_PROXY excludes the request (decision 0685)"
+			good := httpproxy.Config{HTTPProxy: "http://good.invalid", HTTPSProxy: "http://good.invalid", NoProxy: cfg.NoProxy}
+			if gp, gerr := good.ProxyFunc()(u); gerr == nil && gp == nil {
+				f = []string{"D"}
+			} else {
+				f = []string{"E", name + " is set but is not an http or https proxy URL"}
+			}
 		}
 		g.add("proxy", []string{cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy, req}, f)
 		if why != "" {
 			g.note(why)
 		}
 	}
+}
+
+// proxyUnusable: a setting std/httpproxy cannot use (decision 0685): set
+// (not blank) but not an http or https URL with a host, by itself or with
+// "http://" before it (Go's parseProxy, which does not retry a value
+// holding "://").
+func proxyUnusable(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
+	}
+	pu, err := url.Parse(v)
+	if err != nil || pu.Scheme == "" || pu.Host == "" {
+		if strings.Contains(v, "://") {
+			return true
+		}
+		if pu, err = url.Parse("http://" + v); err != nil {
+			return true
+		}
+	}
+	if pu.Scheme != "http" && pu.Scheme != "https" {
+		return true
+	}
+	return pu.Host == "" || pu.Hostname() == ""
 }

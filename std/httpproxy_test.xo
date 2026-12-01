@@ -1,18 +1,19 @@
 // Ported from golang.org/x/net/http/httpproxy proxy_test.go (x/net
 // v0.47.0, Copyright 2017 The Go Authors, BSD-style license). Rows Xo
 // answers differently are marked: a proxy URL of another scheme than http
-// or https is ignored (socks5, foo), and an http request under CGI
-// connects directly where Go's ProxyFunc returns an error.
+// or https is a setting Xo cannot use (socks5, foo), so the request fails
+// (decision 0685).
 
 use std/http
 use std/testing
 
 fn url(s: Str) -> http.Url { http.parse_url(s).ok() ?? fault("bad url ${s}") }
 
-fn shown(u: http.Url?) -> Str {
-  match u {
-    Some(p) => p.display().trim_suffix("/")
-    None => "<nil>"
+fn shown(r: Result[http.Url?, Str]) -> Str {
+  match r {
+    Ok(Some(p)) => p.display().trim_suffix("/")
+    Ok(None) => "<nil>"
+    Err(e) => "error: ${e}"
   }
 }
 
@@ -26,14 +27,13 @@ test "proxy_func: Go's proxyForURLTests" {
     (Config{http_proxy: "http://127.0.0.1:8080"}, "", "http://127.0.0.1:8080"),
     (Config{http_proxy: "https://127.0.0.1:8080"}, "", "https://127.0.0.1:8080"),
     // Go: socks5://127.0.0.1 and foo://host; Xo's client speaks http only
-    (Config{http_proxy: "socks5://127.0.0.1"}, "", "<nil>"),
-    (Config{http_proxy: "foo://host"}, "", "<nil>"),
+    (Config{http_proxy: "socks5://127.0.0.1"}, "", "error: HTTP_PROXY is set but is not an http or https proxy URL"),
+    (Config{http_proxy: "foo://host"}, "", "error: HTTP_PROXY is set but is not an http or https proxy URL"),
     (Config{http_proxy: "http.proxy.tld", https_proxy: "secure.proxy.tld"}, "http://insecure.tld/", "http://http.proxy.tld"),
     (Config{http_proxy: "http.proxy.tld", https_proxy: "secure.proxy.tld"}, "https://secure.tld/", "http://secure.proxy.tld"),
     (Config{http_proxy: "http.proxy.tld", https_proxy: "https://secure.proxy.tld"}, "https://secure.tld/", "https://secure.proxy.tld"),
     (Config{http_proxy: "http.proxy.tld"}, "https://secure.tld/", "<nil>"),
-    // Go: an error (refusing to use HTTP_PROXY value in CGI environment)
-    (Config{http_proxy: "http://10.1.2.3:8080", cgi: true}, "", "<nil>"),
+    (Config{http_proxy: "http://10.1.2.3:8080", cgi: true}, "", "error: refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy"),
     (Config{https_proxy: "https://secure.proxy.tld", cgi: true}, "https://secure.tld/", "https://secure.proxy.tld"),
     (Config{}, "", "<nil>"),
     (Config{no_proxy: "example.com", http_proxy: "proxy"}, "http://example.com/", "<nil>"),
@@ -151,9 +151,43 @@ test "proxy_for's fast path answers as use_proxy of the canonical address" {
   let cases = ["http://a.test:8080/", "http://b.test:8080/", "http://b.test:80/", "http://B.TEST:8080/", "http://c.test:0/", "http://c.test/", "http://sub.ex.test/", "http://EX.test/", "http://10.1.2.3:1/", "http://[::1]:80/", "http://[::1]/", "https://1.2.3.4/", "http://1.2.3.4/", "http://bücher.ex.test/", "http://other.test/"]
   for s in cases {
     let u = url(s)
-    expect("${s} ${r.proxy_for(u) is None}") == "${s} ${!r.use_proxy(canonical_addr(u))}"
+    expect("${s} ${r.proxy_for(u) is Ok(None)}") == "${s} ${!r.use_proxy(canonical_addr(u))}"
   }
   expect(shown(r.proxy_for(url("http://a.test:8080/")))) == "http://proxy"
   expect(shown(r.proxy_for(url("http://B.TEST:8080/")))) == "<nil>"
   expect(shown(r.proxy_for(url("http://c.test:0/")))) == "<nil>"
+}
+
+test "a NO_PROXY block of IPv4-mapped addresses holds IPv4 requests, as Go's net.IPNet does (TestHttpproxyFuzz, task #115)" {
+  // ParseCIDR masks the address; a network still of the ::ffff:0:0/96 form
+  // is an IPv4 block of bits - 96, which an IPv4 request (and a mapped
+  // one, unmapped) falls in; masked out of that form it is IPv6 only
+  let f = Config{https_proxy: "https://p.test:443", no_proxy: "::ffff:10.0.0.1/116"}.proxy_func()
+  let g = Config{https_proxy: "https://p.test:443", no_proxy: "::ffff:10.0.0.1/88"}.proxy_func()
+  var got: List[Str] = []
+  for u in ["https://[::ffff:10.0.0.1]/", "https://10.0.0.9/", "https://10.0.16.1/", "https://[2001:db8::1]/"] {
+    let url = http.parse_url(u).or_fault("url")
+    got.push("${f(url) is Ok(Some(_))} ${g(url) is Ok(Some(_))}")
+  }
+  expect(got) == ["false true", "false true", "true true", "true true"]
+}
+
+test "a proxy setting that is set but unusable fails the request, naming the setting and not its value (decision 0685)" {
+  let r = rules_of(Config{https_proxy: "http://user:secret@%zz", http_proxy: " proxy.test", no_proxy: "skip.test"})
+  let a = "${r.proxy_for(url("https://a.test/")):?}"
+  expect(a.contains("HTTPS_PROXY is set but is not an http or https proxy URL")) == true
+  expect(a.contains("secret")) == false
+  expect("${r.proxy_for(url("http://a.test/")):?}".contains("HTTP_PROXY is set but is not an http or https proxy URL")) == true
+  // NO_PROXY first: a request it excludes connects directly, as with a good setting
+  expect("${r.proxy_for(url("https://skip.test/")):?}".contains("Err")) == false
+  // "http://" and "host:x" parse with no host, or not at all
+  for v in ["http://", "host:x", "http://host:x", "socks5://p.test"] {
+    expect("${rules_of(Config{https_proxy: v}).proxy_for(url("https://a.test/")):?}".contains("HTTPS_PROXY is set")) == true
+  }
+  // blank is unset
+  expect("${rules_of(Config{https_proxy: "  "}).proxy_for(url("https://a.test/")):?}".contains("Err")) == false
+  // CGI: Go's error for an http request with HTTP_PROXY set; https is unaffected
+  let cgi = rules_of(Config{http_proxy: "http://10.1.2.3:8080", https_proxy: "https://p.test", cgi: true})
+  expect("${cgi.proxy_for(url("http://a.test/")):?}".contains("refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy")) == true
+  expect("${cgi.proxy_for(url("https://a.test/")):?}".contains("p.test")) == true
 }

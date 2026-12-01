@@ -1,5 +1,40 @@
 # std/httpproxy changes
 
+## 2026-12-01: breaking: a proxy setting it cannot use fails the request (decision 0685)
+
+- Kind: breaking (behavior and signatures)
+- Commit: this commit
+- Found by: TestHttpproxyFuzz (task #115) showed Go's answers for such settings; the owner accepted decision 0685 (amends 0617 B); branch hp-failclosed, landed by task #963
+- Go reference: golang.org/x/net/http/httpproxy proxyForURL and parseProxy; net/http's CGI refusal (golang.org/s/cgihttpproxy)
+- Test: std/httpproxy_test.xo "a proxy setting that is set but unusable fails the request, naming the setting and not its value" (fails before); golden http_client_proxy (with_proxy_func's Err, every backend); TestHttpproxyFuzz, whose oracle (scripts/stdcorpus/httpproxyoracle) models it
+- Shipped in: not yet released
+
+A setting that is set (not empty after trimming) but unusable (it does not parse as an http or https
+URL, by itself or with `http://` before it, or has no host) fails every request it would carry, with
+`HTTPS_PROXY is set but is not an http or https proxy URL` (the setting's name, never its value, which
+may hold credentials); it was ignored and the request connected directly, around a proxy the
+deployment may require. NO_PROXY still applies first. Under CGI an http request with HTTP_PROXY set
+fails with Go's `refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy`
+(it connected directly). The chooser can now fail:
+`Config.proxy_func() -> fn(http.Url) -> http.Url? ! Str`, `proxy_from_env(env) -> (fn(http.Url) ->
+http.Url? ! Str)`, `Rules.proxy_for(u) -> http.Url? ! Str`; `parse_proxy` gives None for a URL with
+no host. Callers pass it to `http.Client.with_proxy_func` (new) where they passed `with_proxy_for`.
+
+## 2026-12-01: fix: a NO_PROXY block of IPv4-mapped addresses holds IPv4 requests, as Go's net.IPNet does
+
+- Kind: fix
+- Commit: this commit
+- Found by: azure-1 (TestHttpproxyFuzz, task #115: a differential against net/http's ProxyFromEnvironment; branch hp-failclosed, landed by task #963)
+- Go reference: golang.org/x/net/http/httpproxy (net.ParseCIDR and IPNet.Contains, whose networkNumberAndMask takes a network of the ::ffff:0:0/96 form as IPv4)
+- Test: std/httpproxy_test.xo "a NO_PROXY block of IPv4-mapped addresses holds IPv4 requests"; internal/stdtest TestHttpproxyFuzz
+- Shipped in: not yet released
+
+A NO_PROXY entry such as `::ffff:10.0.0.1/116` was an IPv6 block, which no request matched (an IPv4
+request, and a mapped one once unmapped, are IPv4), so they went through the proxy. Go masks the
+address and, when the network is still IPv4-mapped, matches it as the IPv4 block of its last bits
+(10.0.0.0/20 here); std/httpproxy now does the same. The module's doc also states that ports compare
+as numbers, where Go compares them as text.
+
 ## 2026-11-17: perf: proxy_for reads the request URL's host and port without building an address
 
 - Kind: perf

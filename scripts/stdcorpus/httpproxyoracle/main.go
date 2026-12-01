@@ -5,12 +5,14 @@
 //
 //	== i
 //	c HTTPPROXY<TAB>HTTPSPROXY<TAB>NOPROXY<TAB>CGI<TAB>URL   (hex fields)
-//	w nil | p SCHEME|HOST|PORT|USER|PWSET PASSWORD | skip
+//	w nil | p SCHEME|HOST|PORT|USER|PWSET PASSWORD | error | skip
 //
-// skip marks std/httpproxy's documented departures: a proxy setting that
-// gives an error, a scheme other than http and https, or no host (Go's
-// http:// retry of a setting with "://" that did not parse; Xo ignores
-// each), and a request URL net/url cannot parse.
+// error is Go's CGI refusal, and decision 0685's answer for a setting that
+// is set but unusable (std/httpproxy fails the request where Go connects
+// directly or keeps a proxy it cannot dial): error unless NO_PROXY
+// excludes the request, which Go answers with good settings in its place.
+// skip marks a request URL net/url cannot parse and a proxy port that is
+// not a number.
 //
 //	go run . SEED N
 package main
@@ -114,6 +116,29 @@ func reqURL(r *rand.Rand) string {
 
 func hx(s string) string { return hex.EncodeToString([]byte(s)) }
 
+// unusable: a setting that is set (not blank) but that std/httpproxy cannot
+// use (decision 0685): it parses as an http or https URL with a host
+// neither by itself nor with "http://" before it (Go's parseProxy, which
+// does not retry a value holding "://").
+func unusable(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
+	}
+	pu, err := url.Parse(v)
+	if err != nil || pu.Scheme == "" || pu.Host == "" {
+		if strings.Contains(v, "://") {
+			return true
+		}
+		if pu, err = url.Parse("http://" + v); err != nil {
+			return true
+		}
+	}
+	if pu.Scheme != "http" && pu.Scheme != "https" {
+		return true
+	}
+	return pu.Host == "" || pu.Hostname() == ""
+}
+
 func answer(c httpproxy.Config, raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -123,23 +148,25 @@ func answer(c httpproxy.Config, raw string) string {
 	if u.Scheme == "https" {
 		setting = c.HTTPSProxy
 	}
-	if strings.Contains(setting, "://") {
-		// Go retries a setting without a scheme and host as http:// plus
-		// the setting (http://://x, http://http://pro xy): a proxy with no
-		// host or the wrong one, which std/httpproxy ignores
-		if q, err := url.Parse(setting); err != nil || q.Scheme == "" || q.Host == "" {
-			return "skip"
+	if (u.Scheme == "http" || u.Scheme == "https") && unusable(setting) {
+		// decision 0685: std/httpproxy refuses an http request under CGI
+		// with HTTP_PROXY set, and fails any other request this setting
+		// would carry; NO_PROXY's verdict is Go's with good settings
+		if u.Scheme == "http" && c.CGI {
+			return "error"
 		}
+		good := httpproxy.Config{HTTPProxy: "http://good.invalid", HTTPSProxy: "http://good.invalid", NoProxy: c.NoProxy}
+		if p, err := good.ProxyFunc()(u); err == nil && p == nil {
+			return "nil"
+		}
+		return "error"
 	}
 	p, err := c.ProxyFunc()(u)
 	if err != nil {
-		return "skip"
+		return "error"
 	}
 	if p == nil {
 		return "nil"
-	}
-	if p.Scheme != "http" && p.Scheme != "https" || p.Hostname() == "" {
-		return "skip"
 	}
 	port := p.Port()
 	if port != "" {

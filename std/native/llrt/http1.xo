@@ -5037,6 +5037,10 @@ pub fn client_do(m: Str, url: Str, names: List[Str], values: List[Str], body0: B
       conn_addr = dial_addr
     } else if !proxy.is_empty() {
       let chosen = proxy[0](cut)
+      // the chooser failed (with_proxy_func, decision 0685): `\u{2}MESSAGE`
+      if chosen.starts_with("\u{2}") {
+        return cfail(2, op + " " + q + ": proxyconnect: " + chosen[1..])
+      }
       if !chosen.is_empty() {
         let sep = scan.find(chosen, "\u{1}", 0)
         let purl = if sep >= 0 { chosen[..sep] } else { chosen }

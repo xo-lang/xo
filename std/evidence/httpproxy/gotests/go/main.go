@@ -32,20 +32,16 @@ func useProxy(no, host string) string {
 }
 
 // forURL is the proxy for a request URL under a Config given as JSON (Go's
-// TestProxyForURL), "" to connect directly. A setting std/httpproxy
-// documents as ignored is blanked first: one ProxyFunc fails on or gives
-// a scheme other than http or https for (socks5://, a value that does not
-// parse), and HTTPProxy under CGI, where Go's ProxyFunc returns an error
-// for http requests and Xo connects directly.
+// TestProxyForURL), "" to connect directly. Decision 0685 is modeled: a
+// setting that is set but std/httpproxy cannot use (socks5://, a value
+// that does not parse, no host) is an error naming it unless NO_PROXY
+// excludes the request, and an http request under CGI with HTTPProxy set
+// is Go's CGI refusal (std/httpproxy refuses before NO_PROXY, as Go does
+// for a usable setting).
 func forURL(cfgJSON, req string) string {
 	var cfg httpproxy.Config
 	if err := json.Unmarshal([]byte(cfgJSON), &cfg); err != nil {
 		return "bad cfg " + err.Error()
-	}
-	cfg.HTTPProxy = usable(cfg.HTTPProxy, "http")
-	cfg.HTTPSProxy = usable(cfg.HTTPSProxy, "https")
-	if cfg.CGI {
-		cfg.HTTPProxy = ""
 	}
 	u, err := url.Parse(req)
 	if err != nil {
@@ -54,6 +50,20 @@ func forURL(cfgJSON, req string) string {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		// http.Url holds http and https URLs only; ProxyFunc gives nil
 		return "not http"
+	}
+	setting, name := cfg.HTTPProxy, "HTTP_PROXY"
+	if u.Scheme == "https" {
+		setting, name = cfg.HTTPSProxy, "HTTPS_PROXY"
+	}
+	if u.Scheme == "http" && cfg.CGI && strings.TrimSpace(setting) != "" {
+		return "err refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy"
+	}
+	if unusable(setting) {
+		good := httpproxy.Config{HTTPProxy: "http://good.invalid", HTTPSProxy: "http://good.invalid", NoProxy: cfg.NoProxy}
+		if gp, gerr := good.ProxyFunc()(u); gerr == nil && gp == nil {
+			return ""
+		}
+		return "err " + name + " is set but is not an http or https proxy URL"
 	}
 	p, err := cfg.ProxyFunc()(u)
 	if err != nil {
@@ -69,18 +79,27 @@ func forURL(cfgJSON, req string) string {
 	return p.String()
 }
 
-// usable is setting, or "" when ProxyFunc rejects it or gives a proxy that
-// is not http or https for a request of scheme to a host no_proxy keeps.
-func usable(setting, scheme string) string {
-	if setting == "" {
-		return ""
+// unusable: a setting std/httpproxy cannot use (decision 0685): set (not
+// blank) but not an http or https URL with a host, by itself or with
+// "http://" before it (Go's parseProxy, which does not retry a value
+// holding "://").
+func unusable(v string) bool {
+	if strings.TrimSpace(v) == "" {
+		return false
 	}
-	cfg := httpproxy.Config{HTTPProxy: setting, HTTPSProxy: setting}
-	p, err := cfg.ProxyFunc()(&url.URL{Scheme: scheme, Host: "example.com"})
-	if err != nil || p == nil || (p.Scheme != "http" && p.Scheme != "https") {
-		return ""
+	pu, err := url.Parse(v)
+	if err != nil || pu.Scheme == "" || pu.Host == "" {
+		if strings.Contains(v, "://") {
+			return true
+		}
+		if pu, err = url.Parse("http://" + v); err != nil {
+			return true
+		}
 	}
-	return setting
+	if pu.Scheme != "http" && pu.Scheme != "https" {
+		return true
+	}
+	return pu.Host == "" || pu.Hostname() == ""
 }
 
 func run(kind string, in []string) string {

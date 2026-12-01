@@ -59,14 +59,15 @@ fn url_of(k: Int) -> http.Url {
   http.parse_url("${s}://${host_of(x)}${pick(PORTS, x >> 9)}/p").or_fault("a generated URL parses")
 }
 
-fn shown(u: http.Url?) -> Str {
-  match u {
-    Some(p) => p.display()
-    None => "-"
+fn shown(r: Result[http.Url?, Str]) -> Str {
+  match r {
+    Ok(Some(p)) => p.display()
+    Ok(None) => "-"
+    Err(e) => "error: ${e}"
   }
 }
 
-fn worker(funcs: List[fn(http.Url) -> http.Url?], urls: List[http.Url], want: List[List[Str]], t: Int, end: Time, passes: Int, clock: Clock) -> Int ! Str uses clock {
+fn worker(funcs: List[fn(http.Url) -> http.Url? ! Str], urls: List[http.Url], want: List[List[Str]], t: Int, end: Time, passes: Int, clock: Clock) -> Int ! Str uses clock {
   var n = 0
   var x = next(t + 77)
   var round = 0
@@ -104,7 +105,7 @@ fn main(os: Os) ! {
   let minutes = if args.len() > 0 { Int.parse(args[0]) ?? 30 } else { 30 }
   let tasks = if args.len() > 1 { Int.parse(args[1]) ?? 32 } else { 32 }
   let passes = if minutes == 0 { 200 } else { 0 }
-  var funcs: List[fn(http.Url) -> http.Url?] = []
+  var funcs: List[fn(http.Url) -> http.Url? ! Str] = []
   for k in 0..64 {
     funcs.push(config_of(k).proxy_func())
   }
@@ -118,7 +119,7 @@ fn main(os: Os) ! {
     var row: List[Str] = []
     for u in urls {
       let s = shown(f(u))
-      if s != "-" {
+      if s != "-" && !s.starts_with("error") {
         proxied += 1
       }
       row.push(s)

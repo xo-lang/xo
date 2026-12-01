@@ -4,9 +4,9 @@ package stdtest
 // seeded cases (scripts/stdcorpus/httpproxyoracle): HTTP_PROXY and HTTPS_PROXY settings (bare
 // hosts, schemes, userinfo, IPv6, ports, bogus ones), NO_PROXY lists of names, wildcards, IPs,
 // CIDR blocks and ports, many mutated, CGI, and http and https request URLs, Config.proxy_func
-// against Config.ProxyFunc. The Xo side is scripts/httpproxydiff/xo. The oracle skips std/httpproxy's
-// documented departures: a proxy setting Go refuses with an error or one of another scheme than
-// http and https (Xo ignores it), and a request URL net/url cannot parse.
+// against Config.ProxyFunc. The Xo side is scripts/httpproxydiff/xo. A setting that is set but
+// unusable is an error unless NO_PROXY excludes the request (decision 0685; the oracle models it),
+// and the oracle skips a request URL net/url cannot parse.
 //
 //   XO_HTTPPROXYFUZZ_SEED (2), _N (20000), _BACKENDS (arm64,llvm), _SHOW (10: differing cases printed)
 

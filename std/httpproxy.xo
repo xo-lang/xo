@@ -8,15 +8,24 @@
 //
 // Origin: go
 //
+// Fails closed (decision 0685): a proxy setting that is set (not empty
+// after trimming) but unusable fails every request it would carry, with
+// an error that names the setting and never echoes its value (a URL may
+// hold credentials), `HTTPS_PROXY is set but is not an http or https
+// proxy URL`; NO_PROXY still applies first. Under CGI (REQUEST_METHOD
+// set) an http request with HTTP_PROXY set fails with Go's error
+// (golang.org/s/cgihttpproxy).
+//
 // Differences from Go: a proxy URL must be http or https (http.parse_url's
 // schemes; Go also accepts socks5 and any other scheme, which Xo's client
-// cannot speak, so such a value is ignored as Go ignores one that does not
-// parse); under CGI (REQUEST_METHOD set) an http request's HTTP_PROXY is
-// ignored, the request connecting directly, where Go's ProxyFunc returns
-// an error (both refuse the httpoxy value, golang.org/s/cgihttpproxy); a
-// setting with "://" that does not parse as a URL with a scheme and host
-// ("://x", "http://pro xy") is ignored, where Go retries it as "http://"
-// plus the setting and gets a proxy with no host or the wrong one.
+// cannot speak), and one with no host is unusable. Go keeps a URL its
+// transport cannot dial, so its request fails anyway (" proxy.test" and
+// "host:x" give one with no host, "http://host:x" one whose host is
+// "http", from the "http://" it puts before a value that does not
+// parse), but x/net's config.init drops the error of a value that fails
+// both of its parses ("http://%zz"), and the request connects directly,
+// where Xo fails it. A port is a number, so a NO_PROXY entry's ":80"
+// holds a request to ":080", which Go compares as text.
 
 use std/http
 use std/idna
@@ -58,34 +67,40 @@ fn env_any(env: Env, a: Str, b: Str) -> Str uses env {
   env.get(b) ?? ""
 }
 
-/// The proxy for each request URL, None to connect directly (Go's
-/// Config.ProxyFunc); for `http.Client.with_proxy_for`. The settings are
-/// parsed once, here.
-pub fn (c: Config) proxy_func() -> fn(http.Url) -> http.Url? {
+/// The proxy for each request URL, None to connect directly, an Err for
+/// a request a setting refuses (Go's Config.ProxyFunc); for
+/// `http.Client.with_proxy_func`. The settings are parsed once, here.
+pub fn (c: Config) proxy_func() -> fn(http.Url) -> http.Url? ! Str {
   let r = rules_of(c)
-  fn(u: http.Url) { r.proxy_for(u) }
+  fn(u: http.Url) -> http.Url? ! Str { r.proxy_for(u) }
 }
 
 /// The proxy for requests of the environment's settings:
 /// `from_env(env).proxy_func()`.
-pub fn proxy_from_env(env: Env) -> (fn(http.Url) -> http.Url?) uses env { from_env(env).proxy_func() }
+pub fn proxy_from_env(env: Env) -> (fn(http.Url) -> http.Url? ! Str) uses env { from_env(env).proxy_func() }
 
 /// The proxy URL of a setting (Go's parseProxy): the URL, or with
 /// `http://` before it when it has no scheme; None when empty, when it
-/// does not parse, or when its scheme is not http or https.
+/// does not parse, when its scheme is not http or https, or when it has
+/// no host.
 pub fn parse_proxy(s: Str) -> http.Url? {
   if s.is_empty() {
     return None
   }
-  if s.contains("://") {
-    // a scheme: Go parses it as given; parse_url takes http and https only
-    return http.parse_url(s).ok()
-  }
-  match http.parse_url("http://" + s) {
-    Ok(u) => Some(u)
-    Err(_) => None
+  // a scheme: Go parses it as given; parse_url takes http and https only
+  let u = if s.contains("://") { http.parse_url(s).ok() } else { http.parse_url("http://" + s).ok() }
+  match u {
+    Some(p) => if p.host.is_empty() { None } else { Some(p) }
+    None => None
   }
 }
+
+/// The error of a setting that is set but unusable (decision 0685): its
+/// name, never its value.
+fn unusable(name: Str) -> Str { "${name} is set but is not an http or https proxy URL" }
+
+/// Go's error for an http request under CGI with HTTP_PROXY set.
+const CGI_REFUSAL: Str = "refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy"
 
 /// One NO_PROXY entry (Go's matchers).
 pub enum Matcher {
@@ -100,8 +115,12 @@ pub enum Matcher {
 /// The parsed settings (Go's config).
 pub struct Rules {
   pub cfg: Config
+  /// None when unset, or set but unusable (http_set tells them apart)
   pub http: http.Url?
   pub https: http.Url?
+  /// the setting is set: not empty after trimming
+  pub http_set: Bool = false
+  pub https_set: Bool = false
   pub ips: List[Matcher]
   pub domains: List[Matcher]
 }
@@ -121,7 +140,7 @@ fn cidr_bits(p: Str) -> Str {
 
 /// Go's config.init.
 pub fn rules_of(c: Config) -> Rules {
-  var r = Rules{cfg: c, http: parse_proxy(c.http_proxy), https: parse_proxy(c.https_proxy), ips: [], domains: []}
+  var r = Rules{cfg: c, http: parse_proxy(c.http_proxy), https: parse_proxy(c.https_proxy), http_set: !c.http_proxy.trim().is_empty(), https_set: !c.https_proxy.trim().is_empty(), ips: [], domains: []}
   for p0 in c.no_proxy.split(",") {
     let p = p0.trim().to_lower()
     if p.is_empty() {
@@ -134,7 +153,12 @@ pub fn rules_of(c: Config) -> Rules {
     }
     if p.contains("/") {
       if let Ok(pre) = netip.parse_prefix(cidr_bits(p)) {
-        r.ips.push(Matcher.Cidr(p: pre.masked()))
+        // Go's net.IPNet: a network still of the ::ffff:0:0/96 form once
+        // masked is the IPv4 block of its last bits, which IPv4 requests
+        // (and mapped ones, unmapped) fall in (task #115)
+        let m = pre.masked()
+        let block = if m.addr.is_4in6() { m.addr.unmap().prefix(m.len - 96).ok() ?? m } else { m }
+        r.ips.push(Matcher.Cidr(p: block))
         continue
       }
     }
@@ -212,21 +236,29 @@ pub fn canonical_addr(u: http.Url) -> Str {
   netip.join_host_port(ascii_name(host), port)
 }
 
-/// The proxy for u (Go's proxyForURL).
-/// The proxy URL is copied only when it is the answer: most requests a
-/// NO_PROXY list sends direct never pay for the copy and its drop.
-pub fn (r: Rules) proxy_for(u: http.Url) -> http.Url? {
-  let https = u.scheme == "https"
-  if !https && (u.scheme != "http" || r.cfg.cgi) {
-    return None
+/// The proxy for u (Go's proxyForURL): None to connect directly, an Err
+/// when the setting for u's scheme is set but unusable and NO_PROXY does
+/// not exclude u, or for an http request under CGI with HTTP_PROXY set
+/// (decision 0685).
+pub fn (r: Rules) proxy_for(u: http.Url) -> http.Url? ! Str {
+  let (proxy, set, name) = match u.scheme {
+    "https" => (r.https, r.https_set, "HTTPS_PROXY")
+    "http" => (r.http, r.http_set, "HTTP_PROXY")
+    _ => (None, false, "")
   }
-  if https { if r.https is None { return None } } else if r.http is None {
-    return None
+  if !set {
+    return Ok(None)
+  }
+  if u.scheme == "http" && r.cfg.cgi {
+    return Err(CGI_REFUSAL)
   }
   if !r.use_proxy_url(u) {
-    return None
+    return Ok(None)
   }
-  if https { r.https } else { r.http }
+  match proxy {
+    Some(p) => Ok(Some(p))
+    None => Err(unusable(name))
+  }
 }
 
 /// use_proxy(canonical_addr(u)) without building the address and

@@ -1979,15 +1979,16 @@ const CASES: List[(Int, Str, Str)] = [
   (47, "https://www.example.com/p", "http://localhost:3128"),
 ]
 
-fn shown(u: http.Url?) -> Str {
-  match u {
-    Some(p) => p.display().trim_suffix("/")
-    None => "<nil>"
+fn shown(r: Result[http.Url?, Str]) -> Str {
+  match r {
+    Ok(Some(p)) => p.display().trim_suffix("/")
+    Ok(None) => "<nil>"
+    Err(e) => "error: ${e}"
   }
 }
 
 test "proxy_func answers as net/http's ProxyFromEnvironment" {
-  var funcs: List[fn(http.Url) -> http.Url?] = []
+  var funcs: List[fn(http.Url) -> http.Url? ! Str] = []
   for (hp, hsp, no) in CONFIGS {
     funcs.push(httpproxy.Config{http_proxy: hp, https_proxy: hsp, no_proxy: no}.proxy_func())
   }

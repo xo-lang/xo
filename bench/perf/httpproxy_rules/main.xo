@@ -44,8 +44,8 @@ fn main(os: Os) uses (stdio, env) {
     for _ in 0..200000 {
       for u in urls {
         sum += match f(u) {
-          Some(p) => hostport(p)
-          None => 1
+          Ok(Some(p)) => hostport(p)
+          _ => 1
         }
       }
     }
@@ -53,8 +53,8 @@ fn main(os: Os) uses (stdio, env) {
     for i in 0..300000 {
       let f = cfg().proxy_func()
       sum += match f(urls[i % 16]) {
-        Some(p) => hostport(p)
-        None => 1
+        Ok(Some(p)) => hostport(p)
+        _ => 1
       }
     }
   }

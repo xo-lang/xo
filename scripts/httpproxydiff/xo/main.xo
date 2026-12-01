@@ -17,8 +17,9 @@ fn answer(f: List[Str]) -> Str {
     Err(_) => return "badurl"
   }
   match c.proxy_func()(u) {
-    None => "nil"
-    Some(p) => {
+    Err(_) => "error"
+    Ok(None) => "nil"
+    Ok(Some(p)) => {
       var host = p.host
       if host.starts_with("[") && host.ends_with("]") {
         host = host[1..host.len() - 1]

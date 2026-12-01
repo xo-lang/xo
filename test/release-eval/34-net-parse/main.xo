@@ -245,8 +245,9 @@ fn proxy_fields(hp: Str, hsp: Str, np: Str, req: Str) -> List[Str] {
     Err(e) => return ["BADURL", e.msg]
   }
   match c.proxy_func()(u) {
-    None => ["D"]
-    Some(p) => {
+    Err(e) => ["E", e]
+    Ok(None) => ["D"]
+    Ok(Some(p)) => {
       var host = p.host
       if host.starts_with("[") && host.ends_with("]") {
         host = host[1..host.len() - 1]
@@ -727,7 +728,11 @@ fn timed(name: Str) -> Str {
       var c = 0
       for i in 0..1000 {
         let u = http.parse_url("http://x.d${i * 7 % (2 * n)}.example/") ?? e => fault(e.msg)
-        if f(u) == None {
+        let direct = match f(u) {
+          Ok(None) => true
+          _ => false
+        }
+        if direct {
           c += 1
         }
       }

@@ -1,8 +1,8 @@
 kind: gotests
 module: httpproxy
 result: pass
-commit: be43f0da1
-source: 55c24aa934e7fa90053e969d196a7259c4d93abbdc0ed753d524ed0c18f61e2e
+commit: a5b8e7656
+source: 5a62838bb77f19f2497fa6acb094ea05e616f235953dc879087e944b92582a0e
 date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" httpproxy
@@ -14,5 +14,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - golang.org/x/net/http/httpproxy proxy_test.go UseProxyTests (useall): 27 cases, 0 skipped
 - golang.org/x/net/http/httpproxy proxy_test.go proxyForURLTests (forurl): 25 cases, 1 skipped
 
-- arm64: 79 cases, 0 mismatches, 4ms
-- llvm: 79 cases, 0 mismatches, 6ms
+- arm64: 79 cases, 0 mismatches, 10ms
+- llvm: 79 cases, 0 mismatches, 5ms

@@ -1,5 +1,18 @@
 # std/http changes
 
+## 2026-12-01: feature: Client.with_proxy_func, a proxy chooser that can fail (decision 0685)
+
+- Kind: feature
+- Commit: this commit
+- Found by: decision 0685 (std/httpproxy fails closed; branch hp-failclosed, landed by task #963)
+- Go reference: net/http Transport.Proxy (`func(*Request) (*url.URL, error)`)
+- Test: golden http_client_proxy (every backend): an unusable HTTP_PROXY's error fails the request as Connect, `proxyconnect: HTTP_PROXY is set but is not an http or https proxy URL`
+- Shipped in: not yet released
+
+`with_proxy_func(f: fn(Url) -> Url? ! Str)` asks f for each request's proxy and each redirect's, as
+`with_proxy_for` does; an Err fails the request as `ClientErr.Connect` with `proxyconnect: MESSAGE`,
+before any connection. `with_proxy_for` is now `with_proxy_func` of a chooser that never fails.
+
 ## 2026-11-27: fix: a server whose scope is canceled as an idle connection wakes no longer reads a freed record
 
 - Kind: fix (memory safety: a use after free in the server's shutdown)

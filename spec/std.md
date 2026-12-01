@@ -2490,6 +2490,7 @@ fn (c: Client) with_max_idle_per_host(n: Int) -> Client     // Go's MaxIdleConns
 fn (c: Client) with_dial_addr(addr: Str) -> Client          // Go's Transport.DialContext to one address: host:port or unix:PATH; the URL keeps Host, :authority and the TLS name; no proxy; Net.only must admit addr
 fn (c: Client) with_proxy(url: Url) -> Client              // decision 0617 B
 fn (c: Client) with_proxy_for(f: fn(Url) -> Url?) -> Client  // None: direct
+fn (c: Client) with_proxy_func(f: fn(Url) -> Url? ! Str) -> Client  // decision 0685; Err: Connect
 fn (c: Client) with_jar(store: CookieStore, clock: Clock) -> Client uses clock   // and store's fx
 interface CookieStore[fx: Effects] {                          // cookiejar.Jar is one
   fn set_cookies(self, url: Url, cookies: List[Cookie], now: Time) uses fx
@@ -2732,8 +2733,10 @@ form (section 59). Golden `http_client_jar` (every backend, Go parity).
 Proxies (decision 0617 B): `with_proxy(url)` sends every request
 through the proxy at `url`, `with_proxy_for(f)` asks `f` for each
 request's proxy and again for each redirect's URL (`None` connects
-directly; `httpproxy.proxy_from_env(env)`, section 82, is Go's
-ProxyFromEnvironment). A plain http request goes to the proxy with the
+directly), and `with_proxy_func(f)` does the same with a chooser that can
+fail (Go's Transport.Proxy, decision 0685): an `Err` fails the request as
+`Connect` with `proxyconnect: MESSAGE`; `httpproxy.proxy_from_env(env)`,
+section 82, is Go's ProxyFromEnvironment. A plain http request goes to the proxy with the
 absolute URL as its target; an https one opens a `CONNECT host:port`
 tunnel and runs TLS to the server inside it, verifying the server's
 certificate as without a proxy, and HTTP/2 when the server's ALPN picks
@@ -12267,16 +12270,16 @@ on twelve parameter sets.
 
 ## 82. std/httpproxy
 
-Which proxy an HTTP client request goes through (decision 0617 B), Go's
+Which proxy an HTTP client request goes through (decisions 0617 B and 0685), Go's
 `http.ProxyFromEnvironment` and `golang.org/x/net/http/httpproxy`. Pure
 but for `from_env` (a merged module).
 
 ```xo
 struct Config { http_proxy: Str = "", https_proxy: Str = "", no_proxy: Str = "", cgi: Bool = false }
 fn from_env(env: Env) -> Config uses env      // HTTP_PROXY, HTTPS_PROXY, NO_PROXY, else lower case; cgi: REQUEST_METHOD set
-fn (c: Config) proxy_func() -> fn(http.Url) -> http.Url?   // None: connect directly
-fn proxy_from_env(env: Env) -> (fn(http.Url) -> http.Url?) uses env
-fn parse_proxy(s: Str) -> http.Url?           // `host:port` gets http://
+fn (c: Config) proxy_func() -> fn(http.Url) -> http.Url? ! Str   // None: connect directly; for Client.with_proxy_func
+fn proxy_from_env(env: Env) -> (fn(http.Url) -> http.Url? ! Str) uses env
+fn parse_proxy(s: Str) -> http.Url?           // `host:port` gets http://; None: unusable
 ```
 
 An https request uses `https_proxy`, an http one `http_proxy`; other
@@ -12286,11 +12289,22 @@ schemes, and a request whose host `no_proxy` lists, connect directly.
 addresses, each with an optional `:port` (the URL's, else its scheme's
 default); `*` matches every host. `localhost` and loopback addresses
 never use a proxy. Names compare in lower case and in their IDNA ASCII
-form. Two differences from Go: a proxy whose scheme is not http or https
-is ignored (Go also returns socks5 and other schemes); and with `cgi`
-(the program runs as CGI, where a request's `Proxy` header can arrive as
-HTTP_PROXY) an http request connects directly, where Go's function
-returns an error. The environment is read only when the program passes
+form.
+
+The chooser fails closed (decision 0685, amending 0617 B): a setting
+that is set (not empty after trimming) but unusable (it does not parse
+as an http or https URL, by itself or with `http://` before it, or has no
+host) fails every request it would carry, unless `no_proxy` excludes the
+request, with an error that names the setting and never echoes its value
+(`HTTPS_PROXY is set but is not an http or https proxy URL`); a client
+reports it as `Connect`, `proxyconnect: ...`. With `cgi` (the program
+runs as CGI, where a request's `Proxy` header can arrive as HTTP_PROXY)
+an http request with `http_proxy` set fails with Go's error, `refusing to
+use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy`.
+Differences from Go: a proxy whose scheme is not http or https is
+unusable (Go also returns socks5 and other schemes); and Go's x/net drops
+the error of a value that fails both of its parses (`http://%zz`) and
+connects directly, where std/httpproxy fails the request. The environment is read only when the program passes
 its `Env`. Checked against net/http's ProxyFromEnvironment on 48 seeded
 settings and 1,920 request URLs (testdata/corpus/httpproxy) and Go's
 own tests (std/httpproxy_test.xo).

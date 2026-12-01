@@ -74,6 +74,6 @@ fn main(os: Os) {
   let _ = cfg.proxy_func()
   let pf = httpproxy.proxy_from_env(os.env)
   let u = http.parse_url("http://127.0.0.1/") ?? _ => return
-  let _ = pf(u)
+  let _ = pf(u).ok()
   os.stdio.println("proxy settings read")
 }

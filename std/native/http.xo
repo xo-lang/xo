@@ -4383,6 +4383,12 @@ fn (c: Client) with_proxy(url: http.Url) -> Client { c.with_proxy_for(fn(_u: htt
 /// (Go's Transport.Proxy; httpproxy.proxy_from_env is one). It is asked
 /// again for each redirect's URL.
 fn (c: Client) with_proxy_for(f: fn(http.Url) -> http.Url?) -> Client {
+  c.with_proxy_func(fn(u: http.Url) -> http.Url? ! Str { Ok(f(u)) })
+}
+
+/// The client asking f for each request's proxy (decision 0685): an Err
+/// fails the request as `proxyconnect: MESSAGE`.
+fn (c: Client) with_proxy_func(f: fn(http.Url) -> http.Url? ! Str) -> Client {
   c with {proxy: [fn(raw: Str) { proxy_choice(f, raw) }]}
 }
 
@@ -4433,15 +4439,18 @@ fn jar_store(store: http.CookieStore, clock: Clock, raw: Str, lines: List[Str]) 
 /// connect directly, else the proxy's URL without its userinfo and, after
 /// a \u{1}, the Proxy-Authorization its userinfo gives (Basic, as Go's
 /// Transport sends). A URL the chooser cannot be asked about is an
-/// invalid proxy, never a direct connection.
-fn proxy_choice(f: fn(http.Url) -> http.Url?, raw: Str) -> Str {
+/// invalid proxy, never a direct connection. A chooser's Err is
+/// `\u{2}MESSAGE`, which fails the request.
+fn proxy_choice(f: fn(http.Url) -> http.Url? ! Str, raw: Str) -> Str {
   let u = match parse_url(raw) {
     Ok(u) => u
     Err(_) => return "\u{1}"
   }
   match f(u) {
-    None => ""
-    Some(p) => {
+    // the chooser's error, for http1.client_do to fail the request with
+    Err(e) => "\u{2}" + e
+    Ok(None) => ""
+    Ok(Some(p)) => {
       let auth = if p.user.is_empty() && p.password is None { "" } else { "Basic " + (p.user + ":" + (p.password ?? "")).bytes().to_base64() }
       url_string(p with {user: "", password: None, path: "", query: {}}) + "\u{1}" + auth
     }

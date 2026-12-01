@@ -4,9 +4,11 @@
 // Proxy-Authorization from the proxy URL's userinfo, a redirect asks the
 // chooser again, https opens a CONNECT tunnel and verifies the server's
 // certificate through it, a chooser's None connects directly, an
-// attenuated Net must admit the proxy, and a proxy refusing CONNECT is the
-// request's error with its reason text.
+// attenuated Net must admit the proxy, a proxy refusing CONNECT is the
+// request's error with its reason text, and with_proxy_func's Err (an
+// unusable httpproxy setting, decision 0685) fails the request.
 use std/http
+use std/httpproxy
 
 /// The request head at the start of c's input (up to its blank line) and
 /// the bytes read after it.
@@ -160,6 +162,9 @@ fn main(os: Os) ! {
     let only = http.client(os.net.only(["127.0.0.1:${op}"])).with_proxy(proxy)
     os.stdio.println("an attenuated Net that does not admit the proxy:")
     os.stdio.println("  ${show(only.get("http://127.0.0.1:${op}/hello"), ports)}")
+    let unusable = http.client(os.net).with_proxy_func(httpproxy.Config{http_proxy: "http://u:secret@%zz"}.proxy_func())
+    os.stdio.println("with_proxy_func's Err fails the request (an unusable HTTP_PROXY, its value not shown):")
+    os.stdio.println("  ${show(unusable.get("http://a.test/hello"), ports)}")
     let refusing = http.client(os.net).with_roots(ca_pem())?.with_proxy(http.parse_url("http://127.0.0.1:${rp}")?)
     os.stdio.println("a proxy refusing CONNECT:")
     os.stdio.println("  ${show(refusing.get("https://localhost:${tp}/hello"), ports)}")

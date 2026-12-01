@@ -792,10 +792,14 @@ fn (c: Client) with_dial_addr(addr: Str) -> Client
 /// Net must admit the proxy as well as each request's target.
 fn (c: Client) with_proxy(url: Url) -> Client
 /// The client asking f for each request's proxy, None to connect
-/// directly, again for each redirect (Go's Transport.Proxy;
-/// `httpproxy.proxy_from_env(env)` follows HTTP_PROXY, HTTPS_PROXY and
-/// NO_PROXY).
+/// directly, again for each redirect (Go's Transport.Proxy).
 fn (c: Client) with_proxy_for(f: fn(Url) -> Url?) -> Client
+/// The client asking f for each request's proxy, None to connect
+/// directly, again for each redirect (Go's Transport.Proxy, decision
+/// 0685): an Err fails the request as a ClientErr.Connect,
+/// `proxyconnect: MESSAGE`. `httpproxy.proxy_from_env(env)` is one; it
+/// follows HTTP_PROXY, HTTPS_PROXY and NO_PROXY.
+fn (c: Client) with_proxy_func(f: fn(Url) -> Url? ! Str) -> Client
 /// Where a Client keeps cookies between requests (decision 0617 B;
 /// Go's http.CookieJar): `cookiejar.Jar` is one. The store is given the
 /// time (`now`) rather than reading a clock.
