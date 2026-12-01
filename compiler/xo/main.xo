@@ -1270,40 +1270,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     o.backend = backend
   }
   if !o.lib.is_empty() {
-    // a C library (decision 0574): stage 1 links with cc, with the C
-    // library, on darwin and linux, arm64 and amd64
-    if !(o.lib is "shared" | "static") {
-      fail(os, "--lib=${o.lib}: a library is --lib=shared or --lib=static")
-    }
-    if backend == "wasm" {
-      // a WASI reactor (decision 0688): _initialize and one export per
-      // `as c` function; a core module has no archive form
-      if o.lib == "static" {
-        fail(os, "--lib=static: a wasm module has no static library form; build --lib=shared (decision 0688)")
-      }
-      if o.targets != "wasip1/wasm" {
-        fail(os, "--lib=shared with the wasm backend builds for --targets=wasip1/wasm alone (decision 0688)")
-      }
-    } else if !(backend is "arm64" | "amd64" | "llvm") {
-      fail(os, "--lib builds with the native arm64 or amd64 backend, the LLVM backend, or wasm for wasip1 (not ${backend})")
-    }
-    if backend == "wasm" {
-      // no linker, no assembler, no DWARF
-    } else if o.targets.starts_with("windows/") {
-      // a windows DLL (decision 0574): Xo's PE linker writes it (its
-      // export directory and DllMain, pelink.xo), with its PDB
-      if o.lib == "static" {
-        fail(os, "--lib=static: a windows static library is not supported yet (decision 0574)")
-      }
-    } else {
-      o.linker = "cc"
-      o.assembler = "cc"
-      // no embedded DWARF: xo's segment added after cc's link breaks a
-      // dylib's chained fixups (stage 2: a dSYM beside it)
-      if o.debug_info.is_empty() {
-        o.debug_info = "off"
-      }
-    }
+    o = lib_opts(os, o, backend)
   }
   let phases = o.phases
   let goos = ctx.goos
@@ -1369,33 +1336,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   var t = os.clock.now()
   var c = check_program(os, o, true)
   if !o.lib.is_empty() {
-    // the library's exports (a shared library's symbol list, a windows
-    // DLL's export directory), even with no -o
-    o.lib_exports = c_export_names(c)
-    if o.lib_exports.is_empty() && o.targets.starts_with("wasip") {
-      // a reactor with no export is a module nothing can call (decision
-      // 0688 item 5)
-      fail(os, "--lib=${o.lib} --targets=${o.targets}: the package has no `as c` function, so the module would export nothing (decision 0688)")
-    }
-  }
-  if !o.lib.is_empty() && !o.out.is_empty() && !o.targets.starts_with("wasip") {
-    // the library's header beside it (decision 0574; a wasm reactor's
-    // host is JavaScript or a wasm runtime, not C: none)
-    let (hp, guard) = c_header_path(o.out)
-    if let Err(e) = os.fs.write(hp, c_header(c, guard).bytes()) {
-      fail(os, "write ${hp}: ${e}")
-    }
-    // a windows DLL's import library beside it, NAME.lib (MSVC's link
-    // and lld-link link a C program with it)
-    if o.lib == "shared" && o.targets.starts_with("windows/") {
-      let slash = o.out.rfind("/") ?? -1
-      let dll = o.out[slash + 1..o.out.len()]
-      let lp = "${o.out.trim_suffix(".dll")}.lib"
-      let arch = o.targets.split(",")[0].split("/")[1]
-      if let Err(e) = os.fs.write(lp, macho.import_lib_for(dll, c_runtime_exports() + o.lib_exports, arch)) {
-        fail(os, "write ${lp}: ${e}")
-      }
-    }
+    o = lib_outputs(os, o, c)
   }
   var fz = FuzzSet{}
   if o.cmd == "test" {
@@ -1470,50 +1411,10 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // the build information's source hashes, before lower lets the
   // checker go (decision 0354 stage 2)
   if !tests {
-    o.binfo_sources = binfo_sources(c, root, o.wd)
-    // the layout file (decision 0403): --layout=FILE, else the module
-    // root's xo.layout when it is there; a source of the build, so its
-    // hash is among the sources (the build id follows it)
-    if o.layout != "off" {
-      let lp = if o.layout.is_empty() { "${root}/xo.layout" } else { o.layout }
-      match os.fs.read(lp) {
-        Ok(b) => {
-          o.layout_text = b.to_str() ?? ""
-          o.binfo_sources["xo.layout"] = crypto.sha256(b).to_hex()
-          // the file's functions as symbols, hot first, for the link
-          // (stage 1b); a bad file is reported where the order is made
-          if let Ok(l) = parse_layout(o.layout_text) {
-            var names: List[Str] = []
-            for (n, _) in l.fns {
-              names.push(n)
-            }
-            o.layout_syms = layout_order(names, l).map(fn(i) { "_${arm64.mangle_fn(names[i])}" })
-            // EXPERIMENT (task #712, XO_SEP_PGO=1): the callee of each
-            // edge with at least 1% of the samples is built from source
-            // with its callees (XO_SEP_DEPTH, 6 by default here)
-            if (os.env.get("XO_SEP_PGO") ?? "") == "1" {
-              var total = 0
-              for (_, w) in l.fns {
-                total += w
-              }
-              for (k, w) in l.edges {
-                let parts = k.split(" ")
-                if parts.len() == 2 && w * 100 >= total {
-                  c.sep_fns.add(parts[1])
-                }
-              }
-              if os.env.get("XO_SEP_DEPTH") == None {
-                c.sep_depth = 6
-              }
-              os.stdio.eprintln("sep pgo: ${c.sep_fns.len()} seeds, depth ${c.sep_depth}: ${c.sep_fns.to_list().sort().join(",")}")
-            }
-          }
-        }
-        Err(e) => if !o.layout.is_empty() {
-          fail(os, "--layout: ${lp}: ${e}")
-        }
-      }
-    }
+    let (o2, sf, sd) = layout_opts(os, o, c, root)
+    o = o2
+    c.sep_fns = sf
+    c.sep_depth = sd
   }
   // the retry's note names the cross module effect reads, which lower's
   // link_view no longer has the effect tables to find (decision 0352)
@@ -1577,61 +1478,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   var b = lo.b
   let tu = lo.tu
   if backend == "wasm" {
-    // the zone data std/time reads (as the native link embeds it)
-    // a program is a wasi:http component (wasip2/wasm) or it is not
-    let p3 = targets.any(fn(tg) { tg == "wasip3/wasm" })
-    let p2 = p3 || targets.any(fn(tg) { tg == "wasip2/wasm" })
-    if p2 && targets.len() > 1 {
-      fail(os, "${if p3 { "wasip3" } else { "wasip2" }}/wasm builds a wasi:http component, which no other target can also build: name it alone")
-    }
-    let wtarget = if p3 { "wasip3" } else if p2 { "wasip2" } else { "wasip1" }
-    if tests && p2 {
-      fail(os, "xo test --backend=wasm builds a wasip1/wasm test module, not a ${wtarget} component")
-    }
-    // one of several targets: NAME-wasip1-wasm.wasm in -o's directory,
-    // else the working directory, as bin_path names the others
-    var wout = o.out
-    if o.many_targets {
-      let base = "${prog_name(o.wd, o.dirs)}-${wtarget}-wasm.wasm"
-      if o.out.is_empty() {
-        wout = abs_of(o.wd, base)
-      } else {
-        let od = abs_of(o.wd, o.out).trim_suffix("/")
-        write_or_fail(os, od, "", b"")
-        wout = "${od}/${base}"
-      }
-    }
-    if debug_info_eff(o, release) == "split" {
-      fail(os, "--debug-info=split is for the native and LLVM backends' linux and darwin programs, not ${wtarget}/wasm (decision 0355)")
-    }
-    if tests && wout.is_empty() {
-      // the test module in the build directory, as a native test binary
-      // (its std module apart: gotchas/std-module-test-binary-shared.md)
-      let smod = if o.std_module.is_empty() { "" } else { "std-module=${o.std_module}" }
-      let wdir = match build_dir(os, ctx, o.wd, o.dirs, 1, false, false, false, ["wasm", smod]) {
-        Ok(d) => d
-        Err(e) => fail(os, "${e}")
-      }
-      wout = "${wdir.trim_suffix("/")}/${prog_name(o.wd, o.dirs)}.test.wasm"
-    }
-    // `use c`'s objects compiled for wasm32 (decision 0759)
-    let cobjs = wasm_c_objects(os, ctx, o, c, if p2 { wtarget } else if !o.lib.is_empty() { "--lib" } else { "" }, wasm_xo_c_names(b.m))
-    let why = build_wasm(os, ctx, b.m, wout, o.wd, o.dirs[0], tzsel.tz_select(os, ctx.std, tu, o.tzdata, "wasip1"), o.skip_unsupported, p2, p3, lib: !o.lib.is_empty(), cobjs: cobjs)
-    if !why.is_empty() {
-      return Native{skipped: why}
-    }
-    if tests {
-      return finish(os, ctx, o, c, root, [("${wtarget}/wasm", wout)], tests, ts)
-    }
-    if !o.run_key.is_empty() && !ctx.run_cache.is_empty() && !wout.is_empty() {
-      // the run cache's entry, as a native build's (decision 0360): a
-      // warm wasm build was 0.20 s against a native one's 0.02 s, and
-      // embed.build runs one per server build (decision 0663)
-      var wc = ctx
-      wc.bin_cache = ctx.run_cache
-      run_store(os, wc, o.run_key, c, o.std, o.wd, wout, [], RunOut{output: kept_output(ctx), outs: if o.cmd == "build" { [("${wtarget}/wasm", wout)] } else { [] }, out_dir: out_dir_free(os, o)}, o.run_start)
-    }
-    return Native{bins: if wout.is_empty() { [] } else { [("${wtarget}/wasm", wout)] }, pc: c.parse_cache}
+    return build_wasm_native(os, ctx, o, c, b, tu, targets, root, ts, tests, release)
   }
   // the build directory (buildDir, then the backend's subdirectory)
   let mode = if tests { 1 } else { 0 }
@@ -1657,492 +1504,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
   }
   if backend == "llvm" {
-    if cc.is_empty() {
-      cc = find_clang(os)
-      if cc.is_empty() {
-        if o.backend_auto && o.race {
-          fail(os, "--race: no native ThreadSanitizer runtime ships for ${ltarget} (lib/xo/race/; ${race_targets()} have one), so it builds with the LLVM backend, which needs clang: install it or set XO_CLANG")
-        }
-        if o.backend_auto {
-          // the default backend on this host (decision 0248)
-          fail(os, "the LLVM backend (the default on this host) needs clang: install it (xcode-select --install on macOS, your distribution's clang package on Linux) or set XO_CLANG")
-        }
-        fail(os, "the LLVM backend needs clang: install it or set XO_CLANG")
-      }
-    }
-    let (cmaj, amaj) = clang_major(os, cc)
-    // a clang before LLVM 19 has no cap on a full unroll's iterations, so
-    // the IR marks no loop for one (gotchas/llvm-unroll-full-pragma-iterations.md)
-    let ucap = unroll_cap_ok(cmaj, amaj)
-    if cmaj > 0 && cmaj < CLANG_MIN {
-      print_diags(os, [check.Diag{code: "XO1505", file: "", line: 0, col: 0, end_line: 0, end_col: 0, message: "the LLVM backend needs clang ${CLANG_MIN} or later, but ${cc} is clang ${cmaj}: install a newer clang and set XO_CLANG, or build with a native backend (the default)"}])
-      os.proc.exit(1)
-    }
-    // DWARF line tables (decision 0239), as for arm64 below
-    var lm = b.m
-    if !ucap {
-      lm.passes_off.push("unroll_full")
-    }
-    lm.debug_info = o.cmd != "asm" && !o.strip && debug_info_eff(o, release) != "off"
-    // the line root (the sources' names are relative to it: ssa file_name)
-    // is the compilation directory, not the working directory, which
-    // differs for `xo build DIR` (lldb opened the working directory's
-    // main.xo, 2026-10-22); std's directory is relative to the latter
-    // xo:allow XO0903 the working directory from $PWD when getcwd fails
-    let cwd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
-    lm.comp_dir = abs_line_root(os, cwd, o.dirs[0])
-    let lsd = dir_name(ctx.std.trim_suffix("/"))
-    lm.std_root = if is_abs_path(lsd) { lsd } else { "${cwd}/${lsd}" }
-    if trimpath_eff(o) {
-      lm.comp_dir = rel_or_dot(cwd, lm.comp_dir)
-      lm.std_root = rel_or_dot(cwd, lm.std_root)
-    }
-    // whole program dead function removal, as for the native backends
-    // below: a function only a folded target arm called (sanhook's
-    // ThreadSanitizer threads, which call pthread and mmap) is not
-    // emitted, so a split module or an O0 build does not reference
-    // symbols the target lacks (gotchas/windows-llvm-split-link.md)
-    if o.cmd != "asm" && (os.env.get("XO_DCE") ?? "") != "off" {
-      let _d = if lm.std_store { arm64.drop_unreached_store(lm) } else { arm64.drop_unreached(lm) }
-      t = lap(os, phases, "dce", t)
-    }
-    // std's own LLVM build (decision 0738: XO_STD_ROOTS, every std
-    // function a root): its modules export every Xo function
-    // (split.xo split_ir_store)
-    let lstore = lm.std_store
-    let ldebug = lm.debug_info
-    var g = llvm.new_gen(lm)
-    g.goarch = tgoarch
-    g.goos = tgoos
-    // --race (decision 0241): ThreadSanitizer over every function
-    g.tsan = o.race
-    g.tsan_runtime = o.race && (os.env.get("XO_TSAN_RUNTIME") ?? "") == "1"
-    let ir = g.generate()
-    t = lap(os, phases, "emit", t)
-    if !g.err.is_empty() {
-      fail(os, g.err)
-    }
-    if !g.skipped.is_empty() {
-      fail_unsupported(os, "the LLVM emitter skipped ${g.skipped[0]}")
-    }
-    // with no C library, no libgcc: arm64 atomics call the outline helpers
-    // the link writes (nolibc_atomics), which dispatch on xo_lse
-    let attr_flags = if nolibc(os, o, c, lctx.tgoos) && tgoarch == "arm64" { cross + ["-moutline-atomics"] } else { cross }
-    let tcode = with_target_attrs(ir, clang_target_attrs(os, cc, attr_flags), tgoarch == "riscv64")
-    let code = if tgoarch == "riscv64" { with_target_abi(tcode, "lp64d") } else { tcode }
-    if o.cmd == "asm" {
-      if !o.asm_fns.is_empty() {
-        fail(os, "xo asm --fn selects functions of the arm64 and amd64 backends' assembly, not LLVM's")
-      }
-      os.stdio.print(code)
-      lap(os, phases, "print", t)
-      return Native{pc: c.parse_cache}
-    }
-    var split = split_config(os)
-    if !split.err.is_empty() {
-      fail(os, split.err)
-    }
-    split.goos = lctx.tgoos
-    split.arch = tgoarch
-    if !o.lib.is_empty() {
-      // a C library (decision 0574): no LTO. A static archive's members
-      // are machine code (a C program's link runs no LTO over them, and
-      // GNU ld's relocatable link refuses the plugin's options), and a
-      // linux shared library's code is compiled position independent
-      // (-fPIC below), which an LTO link by GNU ld's plugin did not do:
-      // its object took the thread local table at a local exec offset
-      // (R_X86_64_TPOFF32, refused in a shared object; the amd64 host,
-      // 2026-11-10)
-      split.single = "none"
-      split.lto = "none"
-    }
-    if !o.opt.is_empty() {
-      // --opt (decision 0354): in any build, release included
-      split.opt = "-${o.opt}"
-      split.opt_set = true
-    } else if release {
-      split.opt = "-O2"
-    } else if tests && !split.opt_set {
-      // a test binary is built at -O0, so with no LTO (decision 0236:
-      // examples/notes-service's link 38.7 s at -O2, 5.4 s at -O0)
-      split.opt = "-O0"
-      // and split into modules whose objects the back-end cache keeps
-      // (XO_LLVM_TEST_SPLIT, 2026-10-21): an edit compiles only the
-      // modules it changed (json's edit build: 1.9 s in clang for the
-      // whole IR). By default a module per source file, at most 32
-      // (`files`); a number N hashes files into N modules. Measured
-      // (bench/results/llvm-test-split-2026-10-21.md): files edits 352
-      // and 378 ms in clang against 610 and 477 for 8 (json, compiler/ssa),
-      // cold 1982 and 1133 against 1129 and 886
-      let ts0 = os.env.get("XO_LLVM_TEST_SPLIT") ?? ""
-      let ts = if ts0.is_empty() { "files" } else { ts0 }
-      let tn = if ts == "files" { 32 } else { Int.parse(ts) ?? 8 }
-      let cdir = backend_cache_dir(os, ctx)
-      if split.modules == 1 && ts != "off" && tn > 1 && !cdir.is_empty() && !o.race && ltarget == host {
-        split.modules = tn
-        split.lto = "none"
-        split.stable = true
-        split.by_file = ts == "files"
-        split.objcache = cdir
-      }
-    }
-    // a large program with no XO_LLVM_SPLIT is split by its IR's size
-    // (default_modules), so no single clang takes the whole IR
-    if !split.modules_set && !split.stable && split.modules == 1 {
-      split.modules = default_modules(code.len())
-      if phases && split.modules > 1 {
-        os.stdio.eprintln("llvm: IR ${code.len() / 1000000} MB split into ${split.modules} modules (${split.jobs} clang jobs, ${split.lto} LTO)")
-      }
-    }
-    // a test build's split (stable) is made after a miss of the binary
-    // cache, which keys it on the whole IR: a warm build does not split
-    // a -O0 build's constant time functions in a module of their own,
-    // compiled at -O2 (split.xo ct_split, decision 0619)
-    let parts = if split.stable { [code] } else if split.opt == "-O0" && split.modules <= 1 && o.lib != "static" { ct_split(code) } else { split_ir_store(code, if lstore && split.modules < 2 { 2 } else { split.modules }, false, false, lstore) }
-    let multi = parts.len() > 1 || split.stable
-    var dir = "${bdir}/llvm"
-    if o.race {
-      dir = "${dir}-race"
-    }
-    if ltarget != host {
-      dir = "${dir}-${ltarget.replace("/", "-")}"
-    }
-    if multi {
-      // a split build has its own directory (a single module build of
-      // the same program may run at the same time)
-      dir = "${dir}-split${if split.stable { split.modules } else { parts.len() }}${if split.by_file { "files" } else { "" }}-${split.lto}"
-    }
-    // the IR and the split modules live in a directory of this build alone
-    // (a concurrent build of another program with the same split settings
-    // wrote the same names into the shared one), removed after the link;
-    // XO_KEEP_ASM=1 keeps the shared directory. A program built without -o
-    // stays in sdir
-    let sdir = dir
-    let work_keep = (os.env.get("XO_KEEP_ASM") ?? "") == "1"
-    if !work_keep {
-      dir = "${dir}-w-${os.rand.bytes(6).to_hex()}"
-    }
-    write_or_fail(os, dir, "", b"")
-    var lls: List[Str] = []
-    for (i, part) in parts.indexed() {
-      let ll = if parts.len() > 1 { "${dir}/prog.${i}.ll" } else { "${dir}/prog.ll" }
-      write_or_fail(os, dir, ll, part.bytes())
-      lls.push(ll)
-    }
-    if !o.asm_path.is_empty() {
-      write_or_fail(os, dir, o.asm_path, code.bytes())
-    }
-    t = lap(os, phases, "write", t)
-    let bin = bin_path(sdir, out, name, ltarget, o.many_targets)
-    var lk = link_inputs(os, ctx, o, c, dir, code, uses_time, tu, false, lctx.tgoos, tgoarch, "llvm", "")
-    lk.flags = cross + lk.flags
-    if !o.lib.is_empty() && lctx.tgoos != "darwin" {
-      lk.flags = lk.flags + ["-fPIC"]
-    }
-    if lctx.tgoos == "windows" {
-      // --versioninfo, --icon, --manifest (decision 0560)
-      let ro = win_rsrc_object(os, o, bin, dir, tgoarch)
-      if !ro.is_empty() {
-        lk.srcs.push(ro)
-      }
-    }
-    var race_rt = ""
-    if o.race {
-      // without the instrumentation of function entry and exit: it gives
-      // a function a cleanup pad that resumes the unwind, which the Xo
-      // fault unwinder cannot resume (gotchas/tsan-func-exit-pads.md)
-      lk.flags = lk.flags + ["-fsanitize=thread", "-mllvm", "-tsan-instrument-func-entry-exit=0"]
-      // xo's own ThreadSanitizer runtime (lib/xo/race, the native
-      // backends'), not clang's: Apple clang 17's stopped at SIGILL on an
-      // Intel Mac (field report on 0.26.0), and a clang without
-      // compiler-rt has none; clang's when xo has none (a checkout)
-      if lctx.tgoos == "darwin" || lctx.tgoos == "linux" {
-        let (rp, _) = race_runtime(os, ctx, lctx.tgoos, tgoarch)
-        race_rt = rp
-      }
-      if !race_rt.is_empty() {
-        lk.link_only = lk.link_only + race_link_flags(lctx.tgoos, race_rt)
-      }
-    }
-    let lto1 = single_lto(split)
-    lk.flags = lk.flags + unroll_flags(split.opt, lctx.tgoos, if multi { split.lto } else { lto1 }, ucap)
-    // the `use c` sources as objects with debug information (decision
-    // 0446): bitcode when the link runs LTO, so it inlines them as
-    // before
-    // a static library's objects are machine code (a C program's link
-    // runs no LTO over an archive's members)
-    let (cobjs, cobj_err) = c_objects(os, cc, asm_cflags(lk.flags) + (if o.lib == "static" { [] } else if multi { lto_flags(split.lto) } else { single_lto_flags(lto1) }), lk.srcs, dir, trimpath_eff(o))
-    if !cobj_err.is_empty() {
-      os.stdio.eprint(cobj_err)
-      fail(os, "${cc} failed")
-    }
-    lk.srcs = cobjs
-    // the instruction selector (isel_flags): a binary linked from objects
-    // of GlobalISel is not one of SelectionDAG
-    var mode_flags = ["llvm", split.opt] + isel_flags(split.opt, tgoarch)
-    if split.stable {
-      // a test build's split modules are made after the binary key, from
-      // prog.ll, outside dir (split_ir, split_build's levels): by this xo's
-      // rules, so its identity and the module count are keyed (2026-11-15:
-      // the counts 2, 8, 32 and files all fetched one binary)
-      mode_flags = mode_flags + ["modules=${split.modules}", "by_file=${split.by_file}", "xo ${self_id(os)}"]
-    }
-    if multi {
-      mode_flags = mode_flags + ["split", split.lto]
-    } else {
-      mode_flags = mode_flags + ["lto", lto1]
-    }
-    // decision 0738: std's own LLVM objects. XO_STD_OBJ=DIR on a build
-    // with every std function a root (xo dev stdobj --backend=llvm)
-    // compiles each module to DIR/std.N.o, lists them in DIR/objs.txt
-    // and links nothing. A section a function even inside the named
-    // section the runtime's code range uses ("xo_text": function
-    // sections alone leave those in one), so a program's link strips
-    // what it does not reach
-    let lstd_out = std_obj_dir(os)
-    if !lstd_out.is_empty() {
-      let sflags = [split.opt, "-Wno-override-module"] + (if split.opt == "-O0" { [] } else { giant_fn_flags(lctx.tgoos, tgoarch, "none", 1) }) + isel_flags(split.opt, tgoarch) + lk.flags + ["-ffunction-sections", "-fdata-sections"] + (if lctx.tgoos is "darwin" | "windows" { [] } else { ["-fseparate-named-sections"] })
-      // compiled where they stay, and on ELF with split DWARF: the
-      // objects keep their line tables (a fault report's file and line)
-      // and a skeleton naming std.N.dwo beside them, which holds the
-      // rest, so a program does not carry all of std's debug
-      // information (4.8 to 7.8 MB of .debug sections in every binary
-      // without it, 2.45 MB with it, 2026-11-21)
-      write_or_fail(os, lstd_out, "", b"")
-      var names: List[Str] = []
-      var outs: List[Str] = []
-      for i in 0..lls.len() {
-        names.push("std.${i}.o")
-        outs.push("${lstd_out}/std.${i}.o")
-      }
-      let dwo = if ldebug && (lctx.tgoos is "linux" | "freebsd") { ["-gsplit-dwarf"] } else { [] }
-      // std's modules optimized across each other, once (decision 0738
-      // stage 3, ELF): each module to ThinLTO bitcode, one index step
-      // that decides which module imports which functions (`-r`: every
-      // symbol stays), then each module's own code generation with its
-      // imports, with the section flags above. Without it nothing is
-      // inlined between the seven modules, and a program linked against
-      // them ran 1.5 times the whole program's time over 71 workloads
-      // (rsa sign4096 5.4 times; 1.06 to 1.15 with it, 2026-11-21). A
-      // toolchain that cannot do it (no lld) gets the plain objects
-      var mode = "plain"
-      if split.opt != "-O0" && (lctx.tgoos is "linux" | "freebsd") && lls.len() > 1 {
-        // in the build's directory, by base name: a ThinLTO module is
-        // identified by the path clang was given, which the names of its
-        // promoted locals and the import order hash, and the directory
-        // has a random name. With full paths std's objects differed from
-        // build to build, and one build in three gave a fault report
-        // whose traceback named every frame `?` and `[inlined]` (task
-        // #607, 2026-11-21; gotchas/windows-thinlto-module-path.md is
-        // the same cause in the split build)
-        var bcs: List[Str] = []
-        var rls: List[Str] = []
-        var per: List[List[Str]] = []
-        for i in 0..lls.len() {
-          bcs.push("std.${i}.bc")
-          rls.push(base_name(lls[i]))
-          per.push(["-fthinlto-index=std.${i}.bc.thinlto.bc"])
-        }
-        if ir_objects_par(os, cc, sflags + ["-flto=thin"], rls, bcs, [], split.jobs, dir).is_ok() {
-          // lld itself, asked of clang: through the clang driver the
-          // same options exit 0 and write no index (2026-11-21), and a
-          // backend given a missing index also exits 0, with an empty
-          // object. So each step's files are looked at, not its status
-          // xo:allow XO0903 no lld: the plain objects below
-          let lld = (os.proc.run(cc, ["-print-prog-name=ld.lld"]).ok().map(fn(r) { r.stdout.to_str() ?? "" }) ?? "").trim()
-          if !lld.is_empty() {
-            os.proc.cmd(lld, ["-r", "--thinlto-index-only"] + bcs + ["-o", "std.index.o"]).dir(dir).output().ignore_err("the index files below say whether it worked")
-            var have = true
-            for bc in bcs {
-              // xo:allow XO0903 a missing index: the plain objects below
-              have = have && (os.fs.exists("${dir}/${bc}.thinlto.bc").ok() ?? false)
-            }
-            if have && ir_objects_par(os, cc, sflags + dwo + ["-x", "ir"], bcs, outs, per, split.jobs, dir).is_ok() {
-              var full = true
-              for o1 in outs {
-                // xo:allow XO0903 an object that cannot be read counts as empty
-                full = full && (os.fs.read(o1).ok().map(fn(d) { d.len() }) ?? 0) > 0
-              }
-              if full {
-                mode = "thinlto"
-                // the bitcode stays beside the objects: a program's
-                // module imports std's small functions from it
-                // (std_imports), which the objects alone cannot give
-                for bc in bcs {
-                  match os.fs.read("${dir}/${bc}") {
-                    Ok(d) => write_or_fail(os, lstd_out, "${lstd_out}/${bc}", d)
-                    Err(e) => fail(os, "${dir}/${bc}: ${e}")
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-      if mode == "plain" {
-        match ir_objects_par(os, cc, sflags + dwo, lls, outs, [], split.jobs, "") {
-          Ok(_) => {}
-          Err(e) => fail(os, e)
-        }
-      }
-      write_or_fail(os, lstd_out, "${lstd_out}/mode.txt", "${mode}\n".bytes())
-      write_or_fail(os, lstd_out, "${lstd_out}/objs.txt", "${names.join("\n")}\n".bytes())
-      if !work_keep {
-        os.fs.remove_all(dir).ignore_err("only disk: the prune takes it after 30 minutes")
-      }
-      os.proc.exit(0)
-    }
-    // a separately compiled program (decision 0738): std's objects for
-    // its concurrency (XO_SEPCOMP_STORE names their directory here, as
-    // it names the native link's store), and the link drops the
-    // functions the program does not reach
-    let lstd = sepcomp_store(os, b.conc)
-    // std's bitcode, when its objects were made by ThinLTO and kept it
-    var lstd_bcs: List[Str] = []
-    if !lstd.is_empty() {
-      match os.fs.read_text("${lstd}/objs.txt") {
-        Ok(t) => {
-          // xo:allow XO0903 no mode file: plain objects, no bitcode
-          var have = (os.fs.read_text("${lstd}/mode.txt").ok() ?? "").trim() == "thinlto"
-          for n in t.split("\n") {
-            if !n.trim().is_empty() {
-              lk.srcs.push("${lstd}/${n.trim()}")
-              let bc = n.trim().trim_suffix(".o") + ".bc"
-              // xo:allow XO0903 no bitcode (an older store): no imports
-              have = have && (os.fs.exists("${lstd}/${bc}").ok() ?? false)
-              lstd_bcs.push(bc)
-            }
-          }
-          if !have {
-            lstd_bcs = []
-          }
-        }
-        Err(e) => fail(os, "XO_SEPCOMP_STORE=${lstd}: ${e}")
-      }
-      lk.link_only = lk.link_only + (if lctx.tgoos == "darwin" { ["-Wl,-dead_strip"] } else { ["-Wl,--gc-sections", "-Wl,-z,start-stop-gc"] })
-    }
-    let srcs = lls + lk.srcs
-    // the DWARF embedded after the link (cc_dsym, decision 0346 stage
-    // 3): room in the header for its segment, and the bundle for --dsym
-    let dsym = lm.debug_info && lctx.tgoos == "darwin" && ctx.goos == "darwin"
-    // the same room with -s or --release too, so debug information
-    // changes no code address (internal/arm64 TestDebugInfoSameCode)
-    let pad = if lctx.tgoos == "darwin" && ctx.goos == "darwin" { [DWARF_HEADERPAD] } else { [] }
-    if dsym {
-      mode_flags.push("dwarf-embed")
-    }
-    if dsym && o.dsym {
-      mode_flags.push("dsym")
-    }
-    // --debug-info=split (decision 0355): dsymutil's dSYM stays beside a
-    // darwin program; clang's linux link has no split (Xo's ELF linker
-    // does it)
-    let lsplit = lm.debug_info && debug_info_eff(o, release) == "split"
-    if lsplit && !dsym {
-      fail(os, "--debug-info=split on ${ltarget} needs the native backend's linker; the LLVM backend links with clang (decision 0355)")
-    }
-    if lsplit {
-      mode_flags.push("debug-info=split")
-    }
-    // a library's by xo's identity too (as build_native's: ar_static
-    // writes objects of xo's making outside dir)
-    let key = native_bin_key(os, ctx, dir, cc, mode_flags + pad + lk.flags + lk.link_only + (if o.lib.is_empty() { [] } else { ["lib=${o.lib}", "xo ${self_id(os)}"] }), srcs)
-    // built in a hidden stage beside bin, then moved into place (Stage)
-    let st = stage(os, ctx, bin)
-    let (hit, entry) = fetch_bin(os, ctx, key, st.bin)
-    if !hit {
-      let lto = if multi { split.lto } else { lto1 }
-      // darwin's linker records each object's path (the LTO object in dir)
-      // in the program: relative to the private directory, two builds of
-      // one program are equal byte for byte (as build_native's cc link)
-      let oso_prefix = if dsym && dir != sdir { "${dir}/" } else { "" }
-      let opad: List[Str] = if oso_prefix.is_empty() { [] } else { wl_path("-oso_prefix", oso_prefix) }
-      let lflags = (if dsym { lk.flags + lto_object_flags(os, dir, lto) + opad } else { lk.flags }) + pad + lk.link_only
-      let msg = if o.lib == "static" {
-        // a static library (decision 0574): each module compiled to an
-        // object, no LTO, joined with the constructor in an archive
-        ar_static(os, lctx.tgoos, cc, [split.opt, "-Wno-override-module"] + lk.flags + memo_sysroot(os, ctx), isel_flags(split.opt, tgoarch), srcs, st.bin)
-      } else if split.stable {
-        // beside dir, not in it: the binary cache's key hashes every
-        // file of dir, and the modules are made only after its miss
-        let mdir = "${dir}-modules"
-        write_or_fail(os, mdir, "", b"")
-        var mls: List[Str] = []
-        for (i, part) in split_ir(code, split.modules, true, split.by_file).indexed() {
-          let ll = "${mdir}/prog.${i}.ll"
-          write_or_fail(os, mdir, ll, part.bytes())
-          mls.push(ll)
-        }
-        let m = split_build(os, lctx, cc, mls, lk.srcs, st.bin, split, lflags)
-        cache_note(os, phases, "llvm modules", split.reused, mls.len())
-        m
-      } else if multi {
-        split_build(os, lctx, cc, lls, lk.srcs, st.bin, split, lflags)
-      } else {
-        // a giant function's module (split_build does the same per module)
-        let gf = if split.opt != "-O0" { giant_fn_flags(lctx.tgoos, tgoarch, lto1, ir_fn_size(code)) } else { [] }
-        let cflags = [split.opt] + single_lto_flags(lto1) + ["-Wno-override-module"] + gf + (if lto1 == "none" { isel_flags(split.opt, tgoarch) } else { [] })
-        // a program against std's own objects (decision 0738): its
-        // module takes std's small functions from std's bitcode first
-        let imp = if !lstd_bcs.is_empty() && split.opt != "-O0" && lls.len() == 1 && !dsym {
-          std_imports(os, cc, [split.opt, "-Wno-override-module"] + gf + isel_flags(split.opt, tgoarch) + lk.flags, lls[0], lstd, lstd_bcs, "${dir}-imports")
-        } else {
-          ""
-        }
-        if phases && !lstd_bcs.is_empty() {
-          os.stdio.eprintln("cache std llvm imports ${if imp.is_empty() { "off" } else { "on" }}")
-        }
-        if !imp.is_empty() {
-          let m = cc_build(os, lctx, cc, cflags + lflags, [imp] + lk.srcs, st.bin)
-          os.fs.remove_all("${dir}-imports").ignore_err("only disk: the prune takes it after 30 minutes")
-          m
-        } else if dsym && lto1 == "none" {
-          // the IR compiled to objects in dir first: given a .ll, clang's
-          // one step link compiled it to a temporary object it deleted,
-          // the only file the debug map named, so dsymutil found no
-          // DWARF and an -O0 build had no source lines (2026-11-15; 0.51.1
-          // too). With LTO, lto_object_flags keeps the object
-          match ir_objects(os, cc, ir_object_flags(cflags, lflags), lls) {
-            Ok(objs) => cc_build(os, lctx, cc, cflags + lflags, objs + lk.srcs, st.bin)
-            Err(e) => e
-          }
-        } else {
-          cc_build(os, lctx, cc, cflags + lflags, srcs, st.bin)
-        }
-      }
-      if !msg.is_empty() {
-        os.stdio.eprint(msg)
-        fail_stage(os, st, "${cc} failed${ir_failure_sources(os, lm, msg)}")
-      }
-      if dsym {
-        cc_dsym(os, ctx, st.bin, o.dsym, lsplit, oso_prefix, macho_ents(o, release, true))
-      }
-      store_bin(os, ctx, entry, st.bin)
-    }
-    // xo:allow XO0903 no bundle staged: an earlier one beside bin goes
-    let staged = os.fs.exists("${st.bin}.dSYM").ok() ?? false
-    let cerr = st.commit(os)
-    if !cerr.is_empty() {
-      fail(os, cerr)
-    }
-    if !staged {
-      // an earlier --dsym build's bundle, for another UUID (decision 0346)
-      os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
-    }
-    if !race_rt.is_empty() && lctx.tgoos == "darwin" {
-      // loaded by @rpath, beside the executable first (a cached binary's
-      // new directory too)
-      let rerr = race_rt_beside(os, race_rt, bin)
-      if !rerr.is_empty() {
-        fail(os, rerr)
-      }
-    }
-    if !work_keep {
-      os.fs.remove_all(dir).ignore_err("only disk: the prune takes it after 30 minutes")
-      os.fs.remove_all("${dir}-modules").ignore_err("only disk: the prune takes it after 30 minutes")
-    }
-    lap(os, phases, "cc", t)
-    return finish(os, ctx, o, c, root, [(ltarget, bin)], tests, ts)
+    return build_llvm(os, ctx, o, c, b, tu, root, ts, t, cc, bdir, out, name, host, ltarget, cross, lctx, tgoos, tgoarch, tests, release, uses_time, phases)
   }
   // arm64 (and amd64, the arm64 MIR retargeted): the assembly of each
   // target; the host's is linked
@@ -2258,42 +1620,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     // weak symbols its functions call through (fcache.xo put_w64; they
     // were missing on a hit, an undefined xo_w64_WaitOnAddress)
     let (fc0, fdir, fpk) = if passes_changed(os) || gm.race { (arm64.FnCache{}, "", Pack{}) } else { fn_cache_load(os, ctx, gm, tgoos, jobs, release, pre) }
-    var fc = fc0
-    if !fdir.is_empty() && !fc.verify {
-      // decision 0418: each part's new entries go to a file in the
-      // build's spill directory as the part finishes, read back by the
-      // store; a directory of its own, which the binary cache keys skip
-      // (key_tree): in dir itself a cold build's spills changed the
-      // link's key from the warm build's, which makes none, so the
-      // second build missed the binary cache (TestMachoBinCache,
-      // 2026-10-30); emptied first so an earlier build's do not pile up
-      let sd = "${dir}/${SPILL_DIR}"
-      os.fs.remove_all(sd).ignore_err("none from an earlier build")
-      if os.fs.create_dir_all(sd).is_ok() {
-        fc.spill_dir = sd
-        fc.fs = Some(os.fs)
-      }
-    }
+    var fc = fn_cache_dirs(os, o, fc0, fdir, dir, tgoos, march)
     if !fdir.is_empty() {
       t = lap(os, phases, "fn_keys", t)
-    }
-    // decision 0629: past XO_TEXT_SPILL MB of the parts' text (256 by
-    // default; on: 0, off: never), each part's text goes to a file of its
-    // own as the part finishes, removed from the directory at once (only
-    // its handle names it, so a crash or a stop leaves nothing), and the
-    // passes after emit and the assembler read the parts back one at a
-    // time; the targets whose parts Xo's own passes and assembler read
-    // (darwin, linux, freebsd; not `xo asm`, --emit=asm or windows)
-    let tspill = os.env.get("XO_TEXT_SPILL") ?? ""
-    if tspill != "off" && (tgoos is "darwin" | "linux" | "freebsd") && (march == "arm64" || march == "amd64") && o.cmd != "asm" && o.asm_path.is_empty() {
-      let keep = if tspill == "on" { 0 } else if tspill.is_empty() { 256 } else { Int.parse(tspill) ?? fail(os, "XO_TEXT_SPILL=${tspill}: want on, off, or a size in MB (decision 0629)") }
-      let td = "${dir}/${TEXT_SPILL_DIR}"
-      os.fs.remove_all(td).ignore_err("none from an earlier build")
-      if os.fs.create_dir_all(td).is_ok() {
-        fc.text_dir = td
-        fc.text_keep = keep * 1048576
-        fc.fs = Some(os.fs)
-      }
     }
     // what the link needs of the module after the generation, read now so
     // the module's last use is the call: the parts take its functions'
@@ -2324,38 +1653,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
     var p = arm64.generate_cached(gm, if march == "amd64" { "${tgoos}-amd64" } else { tgoos }, jobs, fc, emit_mem_limit(os))
     t = lap(os, phases, "emit", t)
-    if !fdir.is_empty() {
-      // a build the run cache keys (a test's, or a build's or run's under
-      // on by default): the unchanged builds after it are served
-      // whole, so its first is the only one that can pack the parts
-      fn_cache_store(os, fdir, fpk, fc, fn_src(p), part_src(p), !o.run_key.is_empty())
-      cache_note(os, phases, "functions", p.reused, fc.keys.len())
-      if !fc.part_keys.is_empty() {
-        cache_note(os, phases, "parts", p.parts_reused, fc.part_keys.len())
-      }
-      if !p.part_mismatches.is_empty() {
-        fail(os, "XO_BACKEND_CACHE=verify: ${p.part_mismatches.len()} parts differ from their cache entries, the first part ${p.part_mismatches[0]}")
-      }
-      if !p.mismatches.is_empty() {
-        fail(os, "XO_BACKEND_CACHE=verify: ${p.mismatches.len()} functions differ from their cache entries, the first ${p.mismatches[0]}")
-      }
-      // the per-function and part cache's stores (they were counted in
-      // the next lap: darwin's hollow, windows' write)
-      t = lap(os, phases, "fn_store", t)
-    }
-    write_dumps(os, p.dumps)
-    if !dump_want.is_empty() && !p.dumps.any(fn(d) { d.0 == dump_want }) {
-      os.stdio.eprintln("xo: XO_DUMP_FN=${dump_want}: no function of that name reached the backend (inlined into every caller and removed, unused, or misspelled; XO_INLINE_REPORT=1 lists the functions)")
-      if !dump_near.is_empty() {
-        os.stdio.eprintln("  functions whose names end with it: ${dump_near.join(", ")}")
-      }
-    }
-    if !p.err.is_empty() {
-      fail(os, p.err)
-    }
-    if !p.skipped.is_empty() {
-      fail_unsupported(os, "the emitter skipped ${p.skipped[0]}")
-    }
+    t = after_emit(os, o, phases, t, fdir, fpk, fc, p, dump_want, dump_near)
     // the functions nothing reaches emptied (arm64 hollow.xo): Mach-O
     // (darwin) and ELF (linux) text, arm64 and amd64 (x86's emptied
     // bodies are `ud2`; darwin/amd64 on since 2026-10-26, decision 0371),
@@ -2408,19 +1706,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     // a symbol of the program that nothing defines (arm64 undef.xo): an
     // rt.* intrinsic no backend lowers, called directly, would stop the
     // link with no hint of the call
-    if tgoos == "darwin" && o.cmd != "asm" && !gstd_obj {
-      let und0 = match inc {
-        Some(r) => r.undef
-        None => if p.parts.len() > 1 { arm64.undefined_xo_parts(p.parts) } else { arm64.undefined_xo([p.asm]) }
-      }
-      let und = sepcomp_undefined(os, ctx, und0, sep_objs, b.conc)
-      if !und.is_empty() {
-        let (sym, at) = und[0]
-        let rt = if sym.starts_with("_xo_x_") { "" } else { " (the runtime call rt.${sym.trim_prefix("_xo_")}: no backend lowers it, so call it through its std wrapper)" }
-        fail(os, "`${sym}` is named in `${at}` but no function of the program defines it${rt}${if und.len() > 1 { "; ${und.len() - 1} more" } else { "" }}")
-      }
-      t = lap(os, phases, "undef", t)
-    }
+    t = undef_check(os, ctx, o, p, inc, sep_objs, b.conc, tgoos, gstd_obj, phases, t)
     // the whole text: empty with parts (p.text() joins them where read)
     let code = p.asm
     if o.cmd == "asm" {
@@ -2484,686 +1770,36 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
     t = lap(os, phases, "write", t)
     if march == "amd64" && tgoos == "windows" {
-      // the amd64 backend's windows/amd64 program (decision 0254 6b):
-      // clang's assembler and lld-link (win_amd64_link)
-      let wbin = bin_path(sdir, out, name, tg, o.many_targets)
-      var wsrcs = [s]
-      // each object's key for its PDB part (pe_link, cvobj obj_pdb): the
-      // part's cache key and what dw_slots_obj patches into it
-      var wkeys: List[Str] = []
-      if p.parts.len() > 1 {
-        wsrcs = []
-        for (i, part) in p.parts.indexed() {
-          let ps = "${dir}/prog-${tgoos}.${i}.s"
-          if keep_asm || o.assembler == "cc" {
-            write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
-          }
-          wsrcs.push(ps)
-        }
+      let w = win_amd64_target(os, ctx, o, c, p, code, s, tg, tgoos, tgoarch, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, cc_host)
+      if !w.skipped.is_empty() {
+        return Native{skipped: w.skipped}
       }
-      if o.assembler != "cc" {
-        // Xo's COFF writer (compiler/macho coff.xo, decision 0254 6b
-        // step 3), the objects llvm-mc writes; --as=cc for clang's
-        // on parallel tasks through the back-end cache's objects, as the
-        // Mach-O and ELF parts (an edit's other parts not assembled again;
-        // the objects keyed and assembled with the slots' placeholders,
-        // then their real paths patched in, as the Mach-O parts: replacing
-        // them in every part's text first was about 74 ms of the HTTP
-        // server's edit, 2026-10-27)
-        let texts = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
-        let (assembled, nasm, _) = cached_macho_objects(os, ctx, texts, false, true, true, jobs)
-        // the PDB's GUID (ld.xo pdb_seed) from each part's content, not
-        // its back-end cache key: the key carries cache_id, whose separate
-        // compilation component names the facts files one way for cache
-        // entries and another for an explicit XO_SEPCOMP_FACTS directory,
-        // so two builds of one program got two GUIDs (2026-10-29,
-        // gotchas/output-from-cache-keys-differs-cache-off.md: nothing in
-        // the output comes from a cache key); the same with the cache off
-        // (internal/arm64 TestBackendCacheEditIdentity)
-        if gdw.0 {
-          for k in part_keys("xo pdb v2 part", [], texts, jobs) {
-            wkeys.push(crypto.sha256("pdb v2 ${k} ${gdw.1} ${gdw.2}".bytes()).to_hex())
-          }
-        }
-        // the cache's keys, reads and the changed parts' assembly, then
-        // the objects' slots patched and written for the PE linker
-        t = lap(os, phases, "assemble.objects", t)
-        var objs: List[Str] = []
-        for (i, r) in assembled.indexed() {
-          let obj = if texts.len() > 1 { "${dir}/prog-${tgoos}.${i}.obj" } else { "${dir}/prog-${tgoos}.obj" }
-          match r {
-            Ok(b) => write_or_fail(os, dir, obj, if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b })
-            Err(e) => fail(os, "assembler: ${e}")
-          }
-          objs.push(obj)
-        }
-        wsrcs = objs
-        t = lap(os, phases, "assemble.write", t)
-        cache_note(os, phases, "objects", texts.len() - nasm, texts.len())
-        if gstd_obj {
-          // std's object for windows/amd64: its parts and their indexed
-          // store (coffstore.xo) in the directory, not linked
-          let sod = std_obj_dir(os)
-          write_std_obj_coff(os, sod, objs)
-          os.stdio.eprintln("std object: ${objs.len()} parts and std.store in ${sod}")
-          lap(os, phases, "std_obj", t)
-          continue
-        }
+      t = w.t
+      if !w.bin.is_empty() {
+        bins.push((tg, w.bin))
       }
-      write_or_fail(os, dir_name(wbin), "", b"")
-      if nolibc(os, o, c, tgoos) {
-        // Xo's PE linker, no C runtime (decision 0254 6b step 4): the
-        // objects, the zone data's, imports by the table
-        var zsrcs: List[Str] = []
-        // link's steps under --phase-times, as link.NAME (2026-10-23:
-        // CI's windows builds spent 540 s in link, the rest normal)
-        var tl = os.clock.now()
-        // (separate compilation, decision 0388: std's object names the
-        // zone table whether the program uses time or not)
-        if uses_time || !sepcomp_facts_path(os).is_empty() {
-          let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
-          if !sel.err.is_empty() {
-            fail(os, sel.err)
-          }
-          if !(o.json && o.cmd == "build") {
-            for n in sel.notes {
-              os.stdio.eprintln(n)
-            }
-          }
-          match tz_object(os, dir, sel, tgoos, tgoarch) {
-            Ok(p) => zsrcs.push(p)
-            Err(e) => fail(os, "${e}")
-          }
-          tl = lap(os, phases, "link.tz", tl)
-        }
-        // the build information (decision 0354 stage 2)
-        match binfo_object(os, dir, native_build_info(os, ctx, o, "amd64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
-          Ok(p) => zsrcs.push(p)
-          Err(e) => fail(os, "${e}")
-        }
-        tl = lap(os, phases, "link.binfo", tl)
-        // std/sqlite's prebuilt object (decision 0534 stage 2): the only
-        // `use c` a link with no C runtime takes (nolibc)
-        let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
-        if !ci.err.is_empty() {
-          fail(os, ci.err)
-        }
-        for s in ci.srcs {
-          zsrcs.push(s)
-        }
-        if o.race {
-          // ThreadSanitizer's Go flavor object (decision 0273's Windows
-          // addendum)
-          let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
-          if !rwhy.is_empty() {
-            fail(os, rwhy)
-          }
-          zsrcs.push(rp)
-          tl = lap(os, phases, "link.race_runtime", tl)
-        }
-        let wst = stage(os, ctx, wbin)
-        tl = lap(os, phases, "link.stage", tl)
-        // the manifest and version information, and --versioninfo's,
-        // --icon's and --manifest's resources (decision 0560)
-        let (wres, wwarn, rerr) = win_resources(os, o, wst.bin)
-        for w in wwarn {
-          os.stdio.eprintln("xo: --versioninfo: ${w}")
-        }
-        if !rerr.is_empty() {
-          wst.abandon(os)
-          fail_code(os, "XO1517", rerr)
-        }
-        let why = pe_link(os, wsrcs + zsrcs, wst.bin, wbin, wres, o.race, phases, trimpath_eff(o), backend_cache_dir(os, ctx), wkeys, !o.strip && debug_info_eff(o, release) != "off", if wst.copy { None } else { ctx.pdb_later }, win_dll(o), b.conc)
-        tl = lap(os, phases, "link.pe_link", tl)
-        if !why.is_empty() {
-          fail_stage(os, wst, why)
-        }
-        let werr = wst.commit(os)
-        if !werr.is_empty() {
-          fail(os, werr)
-        }
-        tl = lap(os, phases, "link.commit", tl)
-        t = lap(os, phases, "link", t)
-        bins.push((tg, wbin))
-        continue
-      }
-      // the zone data (a C source clang compiles) and `use c`'s inputs
-      let wlk = link_inputs(os, ctx, o, c, dir, code, uses_time, cur_tu, false, tgoos, march, march, inl_fb)
-      let nsr = win_sysroot_missing(os, wlk, tg, cc_host)
-      if !nsr.is_empty() {
-        if o.skip_unsupported {
-          return Native{skipped: nsr}
-        }
-        if o.json {
-          os.stdio.print(build_json(false, [], []))
-        }
-        fail(os, nsr)
-      }
-      let wst = stage(os, ctx, wbin)
-      var rsrc: List[Str] = []
-      let ro = win_rsrc_object(os, o, wst.bin, dir, march)
-      if !ro.is_empty() {
-        rsrc.push(ro)
-      }
-      let why = win_amd64_link(os, wsrcs + wlk.srcs + rsrc, wst.bin, wlk.flags + wlk.link_only, dir, trimpath_eff(o))
-      if !why.is_empty() {
-        fail_stage(os, wst, why)
-      }
-      let werr = wst.commit(os)
-      if !werr.is_empty() {
-        fail(os, werr)
-      }
-      t = lap(os, phases, "link", t)
-      bins.push((tg, wbin))
       continue
     }
     if march == "arm64" && tgoos == "windows" {
-      // the arm64 backend's windows/arm64 program (decision 0569): Xo's
-      // COFF writer for each part (compiler/macho coffa64.xo, stage 3;
-      // --as=cc for clang's assembler, stage 1's), then Xo's PE linker
-      // with no C runtime (`use c` sources compiled by clang against
-      // XO_WINSYSROOT's headers, its libraries' import libraries read by
-      // the linker); no --race or PDB yet
-      if o.race {
-        fail(os, "--race: windows/arm64 has no race runtime: ThreadSanitizer has no windows/aarch64 platform (decision 0569)")
+      let w = win_arm64_target(os, ctx, o, c, p, code, tg, tgoos, tgoarch, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, hollow_late, macho_as, inc)
+      if !w.skipped.is_empty() {
+        return Native{skipped: w.skipped}
       }
-      let xo_as = o.assembler != "cc"
-      let clang = find_clang(os)
-      if clang.is_empty() && !xo_as {
-        fail(os, "windows/arm64 --as=cc needs clang to assemble (decision 0569): install LLVM's clang or set XO_CLANG")
+      t = w.t
+      if !w.bin.is_empty() {
+        bins.push((tg, w.bin))
       }
-      let wbin = bin_path(sdir, out, name, tg, o.many_targets)
-      if hollow_late && !(keep_asm || !macho_as) {
-        // the assembler reads every part's text (the hollow ones above did not)
-        if let Some(r) = inc {
-          p.parts = incr_texts(p.parts, r, march)
-        }
-      }
-      var asrcs: List[Str] = []
-      let texts = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
-      for (i, part) in texts.indexed() {
-        let ps = "${dir}/prog-${tgoos}.${i}.s"
-        let txt = dw_real(gdw, arm64.part_read(part))
-        write_or_fail(os, dir, ps, txt.bytes())
-        asrcs.push(ps)
-      }
-      if uses_time || !sepcomp_facts_path(os).is_empty() {
-        let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
-        if !sel.err.is_empty() {
-          fail(os, sel.err)
-        }
-        if !(o.json && o.cmd == "build") {
-          for n in sel.notes {
-            os.stdio.eprintln(n)
-          }
-        }
-        match tz_object(os, dir, sel, tgoos, tgoarch) {
-          Ok(zp) => asrcs.push(zp)
-          Err(e) => fail(os, "${e}")
-        }
-      }
-      match binfo_object(os, dir, native_build_info(os, ctx, o, "arm64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
-        Ok(bp) => asrcs.push(bp)
-        Err(e) => fail(os, "${e}")
-      }
-      match win_arm64_atomics(os, dir) {
-        Ok(ap) => asrcs.push(ap)
-        Err(e) => fail(os, "${e}")
-      }
-      // `use c`: the adapters and link files compiled for
-      // aarch64-windows-msvc (the C library functions they call are
-      // cabi_wincrt.xo's), `link "NAME"` the sysroot's NAME.lib
-      let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
-      if !ci.err.is_empty() {
-        fail(os, ci.err)
-      }
-      var cobjs: List[Str] = []
-      if ci.prebuilt && ci.flags.is_empty() {
-        // std/sqlite's prebuilt object (scripts/sqlite-prebuilt.sh,
-        // decision 0569 stage 6): it calls only KERNEL32 (Xo's PE
-        // linker's imports), cabi_wincrt.xo's C functions and this link's
-        // __chkstk and outline atomics, so a build needs no clang and no SDK
-        cobjs = ci.srcs
-      } else if !ci.srcs.is_empty() || !ci.flags.is_empty() {
-        // XO_WINSYSROOT's SDK, else (on a Windows host) the installed one
-        let (incs, libdirs, wroot, swhy) = win_sdk(os, "arm64")
-        if !swhy.is_empty() {
-          fail(os, "windows/arm64 compiles a `use c` source with clang against the Windows SDK's headers and links its libraries' import libraries: ${swhy}")
-        }
-        if clang.is_empty() {
-          fail(os, "windows/arm64 compiles a `use c` source with clang (decision 0569): install LLVM's clang or set XO_CLANG")
-        }
-        var cflags = ["--target=aarch64-pc-windows-msvc", "-fno-stack-protector"]
-        // std/sqlite's amalgamation with the defines of its windows/amd64
-        // prebuilt object (scripts/sqlite-prebuilt.sh, decision 0534 stage
-        // 2): with no C runtime there is no realloc, _msize, threads or
-        // structured exception handler for SQLite to call
-        if ci.srcs.any(fn(f) { f.ends_with("/native/sqlite/sqlite3.c") }) {
-          cflags = cflags + sqlite_win_defines()
-        }
-        for d in incs {
-          cflags = cflags + ["-isystem", d]
-        }
-        let (objs, cwhy) = c_objects(os, clang, cflags, ci.srcs, dir, trimpath_eff(o))
-        if !cwhy.is_empty() {
-          fail(os, cwhy)
-        }
-        cobjs = objs
-        for f in ci.flags {
-          let lname = f.trim_prefix("-l")
-          let lp = win_find_lib(os, libdirs, lname)
-          if lp.is_empty() {
-            fail(os, "`link \"${lname}\"`: no ${lname}.lib for arm64 in ${wroot} (${libdirs.join(", ")})")
-          }
-          cobjs.push(lp)
-        }
-        // kernel32.lib, which MSVC's linker adds by default: C sources
-        // call the Windows API without a `link` line (SQLite's
-        // RaiseException, 2026-11-09)
-        if !ci.flags.any(fn(f) { f.trim_prefix("-l").to_lower() == "kernel32" }) {
-          let k32 = win_find_lib(os, libdirs, "kernel32")
-          if !k32.is_empty() {
-            cobjs.push(k32)
-          }
-        }
-        // ucrt.lib, the C library MSVC's linker adds (as a windows/amd64
-        // `use c` link with the C runtime has it): <ctype.h>, strtol,
-        // atoi, the stdio family; after the runtime's own exports, so
-        // malloc, calloc, realloc and free stay Xo's heap's (cabi_wincrt)
-        if !ci.flags.any(fn(f) { f.trim_prefix("-l").to_lower() == "ucrt" }) {
-          let ucrt = win_find_lib(os, libdirs, "ucrt")
-          if !ucrt.is_empty() {
-            cobjs.push(ucrt)
-          }
-        }
-      }
-      var wobjs: List[Str] = []
-      if xo_as {
-        // the parts through the back-end cache's objects, as windows/amd64's
-        var atexts: List[Str] = []
-        for a in asrcs {
-          match os.fs.read_text(a) {
-            Ok(x) => atexts.push(x)
-            Err(e) => fail(os, "${a}: ${e}")
-          }
-        }
-        let (assembled, _, _) = cached_macho_objects(os, ctx, atexts.map(fn(t) { arm64.part_mem(t) }), false, false, true, jobs)
-        for (i, r) in assembled.indexed() {
-          let obj = asrcs[i].trim_suffix(".s") + ".obj"
-          match r {
-            Ok(b) => write_or_fail(os, dir, obj, b)
-            Err(e) => fail(os, "assembler: ${base_name(asrcs[i])}: ${e}")
-          }
-          wobjs.push(obj)
-        }
-      } else {
-        let (cobjs2, awhy) = cc_assemble(os, clang, ["--target=aarch64-pc-windows-msvc"], asrcs, jobs)
-        if !awhy.is_empty() {
-          fail(os, "assembler: ${awhy}")
-        }
-        wobjs = cobjs2
-      }
-      t = lap(os, phases, "assemble", t)
-      if gstd_obj {
-        // std's object for windows/arm64 (decision 0388 stage 4): its
-        // parts and their indexed store (coffstore.xo, which splits
-        // ARM64 atoms mode objects), not linked, as windows/amd64's; the
-        // zone, build information and atomics objects after the parts are
-        // the program's (the link here failed on the program's
-        // xo_entry, so std's store never built: winarm VM, 2026-11-10)
-        let sod = std_obj_dir(os)
-        write_std_obj_coff(os, sod, wobjs[0..texts.len()])
-        os.stdio.eprintln("std object: ${texts.len()} parts and std.store in ${sod}")
-        lap(os, phases, "std_obj", t)
-        continue
-      }
-      write_or_fail(os, dir_name(wbin), "", b"")
-      let wst = stage(os, ctx, wbin)
-      let (wres, wwarn, rerr) = win_resources(os, o, wst.bin)
-      for w in wwarn {
-        os.stdio.eprintln("xo: --versioninfo: ${w}")
-      }
-      if !rerr.is_empty() {
-        wst.abandon(os)
-        fail_code(os, "XO1517", rerr)
-      }
-      let why = pe_link(os, wobjs + cobjs, wst.bin, wbin, wres, false, phases, trimpath_eff(o), backend_cache_dir(os, ctx), [], !o.strip && debug_info_eff(o, release) != "off", None, win_dll(o), b.conc)
-      if !why.is_empty() {
-        fail_stage(os, wst, why)
-      }
-      let werr = wst.commit(os)
-      if !werr.is_empty() {
-        fail(os, werr)
-      }
-      t = lap(os, phases, "link", t)
-      bins.push((tg, wbin))
       continue
     }
-    if tg != cc_host && !(no_cc && (elf_os(tgoos) || tgoos == "darwin")) && !mac_x86_links {
-      // another target that links with cc (a `use c` source, --ld=cc):
-      // the host's cc does not link it, and the build stopped at its
-      // assembly with exit 0 and no binary (Intel field report b04)
-      // (windows/arm64 never gets here: Xo's PE linker links it above)
-      let why = "${tg} links with a C compiler (a `use c` source, --ld=cc, or a ${tgoos} program from ${cc_host}), and xo does not cross link with one: build it on ${tg} (its assembly: ${s})"
-      if o.skip_unsupported {
-        return Native{skipped: why}
-      }
-      if o.json {
-        os.stdio.print(build_json(false, [], []))
-      }
-      fail(os, why)
+    let lt = link_target(os, ctx, o, c, p, code, s, tg, tgoos, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, cc, cc_host, no_cc, mac_x86_links, macho_as, hollow_now, hollow_late, inc, fc.part_keys, sep_objs, sep_key)
+    if !lt.skipped.is_empty() {
+      return Native{skipped: lt.skipped}
     }
-    if cc.is_empty() && !no_cc {
-      cc = find_cc(os)
-      if cc.is_empty() {
-        fail(os, "the arm64 backend needs a C compiler to assemble and link: install one (macOS: xcode-select --install; Debian or Ubuntu: apt-get install gcc, or clang) or set XO_CC")
-      }
+    t = lt.t
+    cc = lt.cc
+    if !lt.bin.is_empty() {
+      bins.push((tg, lt.bin))
     }
-    let bin = bin_path(sdir, out, name, tg, o.many_targets)
-    // std's object (decision 0388) reads the zone table whether or not
-    // this program uses time: a separately compiled program always has one
-    var lk = link_inputs(os, ctx, o, c, dir, code, uses_time || !sepcomp_facts_path(os).is_empty(), cur_tu, no_cc, tgoos, march, march, inl_fb)
-    if !no_cc {
-      // the `use c` sources as objects with debug information (decision
-      // 0446), compiled with the link's own compile flags
-      let (csrcs, cerr) = c_objects(os, cc, asm_cflags(lk.flags), lk.srcs, dir, trimpath_eff(o))
-      if !cerr.is_empty() {
-        os.stdio.eprint(cerr)
-        fail(os, "${cc} failed")
-      }
-      lk.srcs = csrcs
-    } else if tgoos == "freebsd" && lk.srcs.any(fn(f) { f.ends_with(".c") }) {
-      // `use c` on FreeBSD (decision 0573): the binding's C compiled
-      // freestanding by clang for the target (FreeBSD has no C library in
-      // an Xo program yet), linked by Xo's ELF linker
-      let clang = os.env.get("XO_CLANG") ?? "clang"
-      let sysroot = os.env.get("XO_FREEBSDSYSROOT") ?? ""
-      if sysroot.is_empty() {
-        fail(os, "freebsd: `use c` needs FreeBSD's headers: set XO_FREEBSDSYSROOT to an unpacked base.txz of FreeBSD 14.5 for ${march} (toolchain.md \"FreeBSD\")")
-      }
-      // printf's family and <ctype.h>'s tables (fbsdstdio.xo): written
-      // once per build directory, compiled beside the binding's C
-      let shim = "${dir}/xo_fbsd_stdio.c"
-      // xo:allow XO0903 a failed read writes the same text again
-      if (os.fs.read(shim).ok() ?? b"") != FBSD_STDIO_C.bytes() {
-        match os.fs.write(shim, FBSD_STDIO_C.bytes()) {
-          Ok(_) => {}
-          Err(e) => fail(os, "freebsd `use c`: ${e}")
-        }
-      }
-      let (csrcs, cerr) = c_objects(os, clang, freebsd_cflags(march, sysroot) + ["-ffunction-sections", "-fdata-sections"], lk.srcs + [shim], dir, trimpath_eff(o))
-      if !cerr.is_empty() {
-        os.stdio.eprint(cerr)
-        fail(os, "${clang} failed (freebsd `use c` compiles with clang: set XO_CLANG)")
-      }
-      lk.srcs = csrcs
-    }
-    let flags = ["-O2"] + lk.flags
-    // the program's assembly: one file, or the files of a parallel
-    // generation, which assemble apart (arm64.generate_parallel)
-    var progs = [s]
-    // each object's cache key, for the link's (macho_bin_key)
-    var obj_keys: Map[Str, Str] = {}
-    // the part objects Xo's ELF linker reads from memory (Ctx mem_objs)
-    var mem_objs: Map[Str, Bytes] = {}
-    // cc's parts: their texts and object keys (cached_cc_assemble); a
-    // part whose object the cache holds is written as a line naming its
-    // key, which the link's key reads (native_bin_key) in place of the
-    // text, and cached_cc_assemble writes the text of each part it
-    // assembles (1.1 s of a warm compiler edit wrote 125 parts for 3)
-    // a part's object is keyed by its part cache key (fcache.xo
-    // part_keys: its text up to the debug path slots), this xo's
-    // identity and the slots' values when every part has one, else by
-    // its text (hashing every part's text was 1.1 s of the same edit)
-    var cc_keys: List[Str] = []
-    if p.parts.len() > 1 {
-      progs = []
-      let lean = !macho_as && !keep_asm
-      if lean {
-        var names: List[Str] = []
-        for i in 0..p.parts.len() {
-          names.push("prog-${tgoos}.${i}.s")
-        }
-        // what changed a part's text after its part key: the std store's
-        // subsections line, and hollowing, which reads the whole program
-        // (incr_texts by each part's live functions, keyed below;
-        // hollow_parts without the back-end cache: texts keyed)
-        let pk = fc.part_keys
-        var live: List[Str] = []
-        if hollow_late {
-          if let Some(r) = inc {
-            for l in r.live {
-              live.push(l.map(fn(x) { if x { "1" } else { "0" } }).join(""))
-            }
-          }
-        }
-        let by_part = pk.len() == p.parts.len() && !pk.any(fn(k) { k.is_empty() }) && (if hollow_late { live.len() == p.parts.len() } else { !hollow_now })
-        var ids: List[Str] = []
-        if by_part {
-          let cid = cache_id(os)
-          for (i, k) in pk.indexed() {
-            let subs = arm64.part_read(p.parts[i]).starts_with("\t.subsections_via_symbols\n")
-            ids.push("part ${k}\nxo ${cid}\ndw ${gdw.0} ${gdw.1} ${gdw.2}\nsubs ${subs}\nlive ${if hollow_late { live[i] } else { "-" }}\n")
-          }
-        } else {
-          ids = p.parts.map(fn(x) { dw_real(gdw, arm64.part_read(x)) })
-        }
-        cc_keys = cc_obj_keys(os, ctx, cc, flags + memo_sysroot(os, ctx), names, ids, jobs)
-      }
-      for (i, part) in p.parts.indexed() {
-        let ps = "${dir}/prog-${tgoos}.${i}.s"
-        if lean && i < cc_keys.len() && cc_obj_held(os, ctx, cc_keys[i]) {
-          write_or_fail(os, dir, ps, "${CC_OBJ_STUB}${cc_keys[i]}\n".bytes())
-        } else if keep_asm || !macho_as {
-          write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
-        }
-        progs.push(ps)
-      }
-    }
-    if macho_as {
-      // the objects from compiler/macho (decision 0182), on parallel
-      // tasks for the parts
-      let srcs = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
-      var objs: List[Str] = []
-      var assembled: List[Result[Bytes, Str]] = []
-      var nasm = 0
-      var okeys: List[Str] = []
-      match inc {
-        Some(r) => {
-          assembled = r.objs
-          nasm = r.nasm
-          okeys = r.okeys
-        }
-        None => {
-          let (a, n, ok) = cached_macho_objects(os, ctx, srcs, elf_os(tgoos), march == "amd64", false, jobs)
-          assembled = a
-          nasm = n
-          okeys = ok
-        }
-      }
-      // linux: the objects stay in memory for Xo's ELF linker (Ctx
-      // mem_objs) unless the files are kept or std's object is made
-      let in_mem = elf_os(tgoos) && no_cc && !keep_asm && !gstd_obj && dir != sdir
-      for (i, r) in assembled.indexed() {
-        let obj = if progs.len() > 1 { "${dir}/prog-${tgoos}.${i}.o" } else { "${dir}/prog-${tgoos}.o" }
-        match r {
-          // the real paths in its .debug_str slots (a cached object
-          // names no worktree)
-          Ok(b) => {
-            let ob = if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b }
-            if in_mem && i < okeys.len() && !okeys[i].is_empty() {
-              mem_objs[obj] = ob
-            } else {
-              write_or_fail(os, dir, obj, ob)
-            }
-            // the link's key names the object by its cache key and what
-            // the slots took, not by hashing its bytes again (about 5 ms
-            // of llvm-fib's edit, 2026-10-27)
-            if i < okeys.len() && !okeys[i].is_empty() {
-              obj_keys[obj.trim_prefix("${dir}/")] = "obj ${okeys[i]} dw=${gdw.0} ${gdw.1} ${gdw.2}"
-            }
-          }
-          Err(e) => fail(os, "assembler: ${e}")
-        }
-        objs.push(obj)
-      }
-      progs = objs
-      t = lap(os, phases, "assemble", t)
-      cache_note(os, phases, "objects", srcs.len() - nasm, srcs.len())
-      if gstd_obj {
-        // std's object: its parts and their indexed store in the
-        // directory, not linked (the program's main is not in them)
-        let sod = std_obj_dir(os)
-        write_std_obj(os, sod, objs, elf_os(tgoos))
-        os.stdio.eprintln("std object: ${objs.len()} parts and std.store in ${sod}")
-        lap(os, phases, "std_obj", t)
-        continue
-      }
-    }
-    // through std's store (XO_SEPCOMP_STORE, macho_link) std's objects
-    // are not inputs: they stay for the undefined symbol check only
-    let srcs = progs + lk.srcs + (if sepcomp_store(os, b.conc).is_empty() { sep_objs } else { [] })
-    if no_cc {
-      let nl = nolibc(os, o, c, tgoos)
-      var race_rt = ""
-      if o.race {
-        let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
-        if !rwhy.is_empty() {
-          fail(os, rwhy)
-        }
-        race_rt = rp
-      }
-      // --debug-info=split (decision 0355): the DWARF in PROG.debug
-      // (linux) or PROG.dSYM (darwin) beside the program, not in it
-      let split_dbg = gdw.0 && debug_info_eff(o, release) == "split"
-      // the link's own steps under --phase-times (link.key, link.fetch,
-      // the link's link.* steps, link.store_bin, link.commit), as windows'
-      var tl = os.clock.now()
-      var mctx = ctx
-      mctx.mem_objs = mem_objs
-      let ents = macho_ents(o, release, gdw.0)
-      var ekey: List[Str] = []
-      for e in ents {
-        ekey.push("entitlement=${e}")
-      }
-      let mkey = macho_bin_key(os, mctx, dir, tgoos, flags + (if split_dbg { ["debug-info=split"] } else { [] }) + (if sep_key.is_empty() { [] } else { [sep_key] }) + (if ship_build(o, release) { ["debug-map=off"] } else { [] }) + ekey, srcs, o.strip, nl, race_rt, o.dsym, release, obj_keys)
-      tl = lap(os, phases, "link.key", tl)
-      let mst = stage(os, ctx, bin)
-      let (mhit, mentry) = fetch_bin(os, ctx, mkey, mst.bin)
-      tl = lap(os, phases, "link.fetch", tl)
-      if !mhit {
-        var lctx = mctx
-        lctx.sep_store = sepcomp_store(os, b.conc)
-        lctx.no_debug_map = ship_build(o, release)
-        // decision 0403 stage 1b: the layout's symbol order for the store
-        // link (read after lctx was made, so set here)
-        lctx.layout_order = o.layout_syms
-        lctx.entitlements = ents
-        let why = macho_link(os, lctx, tgoos, flags, srcs, mst.bin, o.strip, nl, race_rt, o.dsym, split_dbg, release)
-        if !why.is_empty() {
-          fail_stage(os, mst, why)
-        }
-        tl = os.clock.now()
-        store_bin(os, ctx, mentry, mst.bin)
-        tl = lap(os, phases, "link.store_bin", tl)
-      }
-      let merr = mst.commit(os)
-      if !merr.is_empty() {
-        fail(os, merr)
-      }
-      let _tc = lap(os, phases, "link.commit", tl)
-      if !race_rt.is_empty() && tgoos == "darwin" {
-        // a cached link skipped macho_link's copy: the runtime beside
-        // this output too
-        let rerr = race_rt_beside(os, race_rt, bin)
-        if !rerr.is_empty() {
-          fail(os, rerr)
-        }
-      }
-      if !o.dsym && !split_dbg {
-        // an earlier --dsym or split build's bundle, for another UUID
-        // (decisions 0346, 0355), and a split build's PROG.debug
-        os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
-        if elf_os(tgoos) {
-          os.fs.remove("${bin}.debug").ignore_err("none from an earlier build")
-        }
-      }
-      t = lap(os, phases, "link", t)
-      bins.push((tg, bin))
-      continue
-    }
-    let cdsym = gdw.0 && tgoos == "darwin"
-    // --debug-info=split with cc: dsymutil's dSYM beside the program on
-    // darwin; cc's linux link has no split (Xo's ELF linker does it)
-    let csplit = gdw.0 && debug_info_eff(o, release) == "split"
-    if csplit && tgoos != "darwin" {
-      fail(os, "--debug-info=split on ${tg} needs Xo's ELF linker, and this program links with cc (a `use c` source or --ld=cc) (decision 0355)")
-    }
-    // the header room for the embedded DWARF in every darwin cc link,
-    // -s too, so debug information changes no code address
-    // (TestDebugInfoSameCode); the key tells the two apart
-    let cpad: List[Str] = if tgoos == "darwin" { [DWARF_HEADERPAD] } else { [] }
-    let pad = cpad + (if cdsym { ["dwarf-embed"] + (if o.dsym { ["dsym"] } else { [] }) } else { [] })
-    // a library's (decision 0574) by xo's own identity too: its link
-    // writes objects of xo's making outside dir (a static archive's
-    // constructor and weak symbol members, ar_static), which a change to
-    // them would otherwise find cached from the earlier xo
-    let key = if macho_as { "" } else { native_bin_key(os, ctx, dir, cc, [march] + flags + pad + lk.link_only + (if o.lib == "static" { ["lib=static"] } else { [] }) + (if o.lib.is_empty() { [] } else { ["xo ${self_id(os)}"] }), srcs) }
-    let cst = stage(os, ctx, bin)
-    let (hit, entry) = fetch_bin(os, ctx, key, cst.bin)
-    if !hit {
-      var lsrcs = srcs
-      if progs.len() > 1 && !macho_as {
-        // the parts assembled by parallel cc processes, then linked
-        // (read back whole: cc's path holds every text, decision 0629)
-        let parts = p.parts.map(fn(x) { dw_real(gdw, arm64.part_read(x)) })
-        let (objs, why, nasm) = cached_cc_assemble(os, ctx, cc, flags + memo_sysroot(os, ctx), progs, fn(i: Int) -> Str { parts[i] }, cc_keys, jobs)
-        if !why.is_empty() {
-          os.stdio.eprint(why)
-          fail_stage(os, cst, "${cc} failed")
-        }
-        lsrcs = objs + lk.srcs
-        t = lap(os, phases, "assemble", t)
-        cache_note(os, phases, "objects", progs.len() - nasm, progs.len())
-      }
-      // darwin's linker records each object's path in the program (the debug
-      // map, N_OSO): relative to the private directory, two builds of one
-      // program are byte for byte equal (TestModuleCheckAuto)
-      let oso_prefix = if tgoos == "darwin" && dir != sdir { "${dir}/" } else { "" }
-      let opad: List[Str] = if oso_prefix.is_empty() { [] } else { wl_path("-oso_prefix", oso_prefix) }
-      // a static library (decision 0574): the objects in an archive, which
-      // the C program's link joins with the C library
-      let msg = if o.lib == "static" { ar_static(os, tgoos, cc, flags + memo_sysroot(os, ctx), [], lsrcs, cst.bin) } else { cc_build(os, ctx, cc, flags + cpad + opad + lk.link_only, lsrcs, cst.bin) }
-      if !msg.is_empty() {
-        os.stdio.eprint(msg)
-        fail_stage(os, cst, "${cc} failed")
-      }
-      if cdsym {
-        cc_dsym(os, ctx, cst.bin, o.dsym, csplit, oso_prefix, macho_ents(o, release, true))
-      }
-      store_bin(os, ctx, entry, cst.bin)
-    }
-    // xo:allow XO0903 no bundle staged: an earlier one beside bin goes
-    let cstaged = os.fs.exists("${cst.bin}.dSYM").ok() ?? false
-    let cerr = cst.commit(os)
-    if !cerr.is_empty() {
-      fail(os, cerr)
-    }
-    if !cstaged {
-      // an earlier --dsym build's bundle, for another UUID (decision 0346)
-      os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
-    }
-    if !keep_asm {
-      // linked: cc's assembly files are not read again (the next build
-      // writes them before it keys its link)
-      for ps in progs {
-        if ps.ends_with(".s") {
-          os.fs.remove(ps).ignore_err("not there")
-        }
-      }
-    }
-    t = lap(os, phases, "cc", t)
-    bins.push((tg, bin))
   }
   if dir != sdir {
     os.fs.remove_all(dir).ignore_err("only disk: the prune takes it after 30 minutes")
@@ -3178,6 +1814,1492 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     return Native{pc: c.parse_cache}
   }
   finish(os, ctx, o, c, root, bins, tests, ts)
+}
+
+/// The LLVM backend's build of a checked and lowered program (build_native's
+/// LLVM branch, task #1096: in one function with the native backends' it was
+/// 7,276 blocks, and clang's InstCombine took 583 s on it).
+fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: tzsel.TZUse, root: Str, ts: List[TestInfo], t0: Time, cc0: Str, bdir: Str, out: Str, name: Str, host: Str, ltarget: Str, cross: List[Str], lctx: Ctx, tgoos: Str, tgoarch: Str, tests: Bool, release: Bool, uses_time: Bool, phases: Bool) -> Native {
+  var t = t0
+  var cc = cc0
+  if cc.is_empty() {
+    cc = find_clang(os)
+    if cc.is_empty() {
+      if o.backend_auto && o.race {
+        fail(os, "--race: no native ThreadSanitizer runtime ships for ${ltarget} (lib/xo/race/; ${race_targets()} have one), so it builds with the LLVM backend, which needs clang: install it or set XO_CLANG")
+      }
+      if o.backend_auto {
+        // the default backend on this host (decision 0248)
+        fail(os, "the LLVM backend (the default on this host) needs clang: install it (xcode-select --install on macOS, your distribution's clang package on Linux) or set XO_CLANG")
+      }
+      fail(os, "the LLVM backend needs clang: install it or set XO_CLANG")
+    }
+  }
+  let (cmaj, amaj) = clang_major(os, cc)
+  // a clang before LLVM 19 has no cap on a full unroll's iterations, so
+  // the IR marks no loop for one (gotchas/llvm-unroll-full-pragma-iterations.md)
+  let ucap = unroll_cap_ok(cmaj, amaj)
+  if cmaj > 0 && cmaj < CLANG_MIN {
+    print_diags(os, [check.Diag{code: "XO1505", file: "", line: 0, col: 0, end_line: 0, end_col: 0, message: "the LLVM backend needs clang ${CLANG_MIN} or later, but ${cc} is clang ${cmaj}: install a newer clang and set XO_CLANG, or build with a native backend (the default)"}])
+    os.proc.exit(1)
+  }
+  // DWARF line tables (decision 0239), as for arm64 below
+  var lm = b.m
+  if !ucap {
+    lm.passes_off.push("unroll_full")
+  }
+  lm.debug_info = o.cmd != "asm" && !o.strip && debug_info_eff(o, release) != "off"
+  // the line root (the sources' names are relative to it: ssa file_name)
+  // is the compilation directory, not the working directory, which
+  // differs for `xo build DIR` (lldb opened the working directory's
+  // main.xo, 2026-10-22); std's directory is relative to the latter
+  // xo:allow XO0903 the working directory from $PWD when getcwd fails
+  let cwd = os.fs.cwd_path().ok() ?? os.env.get("PWD") ?? ""
+  lm.comp_dir = abs_line_root(os, cwd, o.dirs[0])
+  let lsd = dir_name(ctx.std.trim_suffix("/"))
+  lm.std_root = if is_abs_path(lsd) { lsd } else { "${cwd}/${lsd}" }
+  if trimpath_eff(o) {
+    lm.comp_dir = rel_or_dot(cwd, lm.comp_dir)
+    lm.std_root = rel_or_dot(cwd, lm.std_root)
+  }
+  // whole program dead function removal, as for the native backends
+  // below: a function only a folded target arm called (sanhook's
+  // ThreadSanitizer threads, which call pthread and mmap) is not
+  // emitted, so a split module or an O0 build does not reference
+  // symbols the target lacks (gotchas/windows-llvm-split-link.md)
+  if o.cmd != "asm" && (os.env.get("XO_DCE") ?? "") != "off" {
+    let _d = if lm.std_store { arm64.drop_unreached_store(lm) } else { arm64.drop_unreached(lm) }
+    t = lap(os, phases, "dce", t)
+  }
+  // std's own LLVM build (decision 0738: XO_STD_ROOTS, every std
+  // function a root): its modules export every Xo function
+  // (split.xo split_ir_store)
+  let lstore = lm.std_store
+  let ldebug = lm.debug_info
+  var g = llvm.new_gen(lm)
+  g.goarch = tgoarch
+  g.goos = tgoos
+  // --race (decision 0241): ThreadSanitizer over every function
+  g.tsan = o.race
+  g.tsan_runtime = o.race && (os.env.get("XO_TSAN_RUNTIME") ?? "") == "1"
+  let ir = g.generate()
+  t = lap(os, phases, "emit", t)
+  if !g.err.is_empty() {
+    fail(os, g.err)
+  }
+  if !g.skipped.is_empty() {
+    fail_unsupported(os, "the LLVM emitter skipped ${g.skipped[0]}")
+  }
+  // with no C library, no libgcc: arm64 atomics call the outline helpers
+  // the link writes (nolibc_atomics), which dispatch on xo_lse
+  let attr_flags = if nolibc(os, o, c, lctx.tgoos) && tgoarch == "arm64" { cross + ["-moutline-atomics"] } else { cross }
+  let tcode = with_target_attrs(ir, clang_target_attrs(os, cc, attr_flags), tgoarch == "riscv64")
+  let code = if tgoarch == "riscv64" { with_target_abi(tcode, "lp64d") } else { tcode }
+  if o.cmd == "asm" {
+    if !o.asm_fns.is_empty() {
+      fail(os, "xo asm --fn selects functions of the arm64 and amd64 backends' assembly, not LLVM's")
+    }
+    os.stdio.print(code)
+    lap(os, phases, "print", t)
+    return Native{pc: c.parse_cache}
+  }
+  var split = split_config(os)
+  if !split.err.is_empty() {
+    fail(os, split.err)
+  }
+  split.goos = lctx.tgoos
+  split.arch = tgoarch
+  if !o.lib.is_empty() {
+    // a C library (decision 0574): no LTO. A static archive's members
+    // are machine code (a C program's link runs no LTO over them, and
+    // GNU ld's relocatable link refuses the plugin's options), and a
+    // linux shared library's code is compiled position independent
+    // (-fPIC below), which an LTO link by GNU ld's plugin did not do:
+    // its object took the thread local table at a local exec offset
+    // (R_X86_64_TPOFF32, refused in a shared object; the amd64 host,
+    // 2026-11-10)
+    split.single = "none"
+    split.lto = "none"
+  }
+  if !o.opt.is_empty() {
+    // --opt (decision 0354): in any build, release included
+    split.opt = "-${o.opt}"
+    split.opt_set = true
+  } else if release {
+    split.opt = "-O2"
+  } else if tests && !split.opt_set {
+    // a test binary is built at -O0, so with no LTO (decision 0236:
+    // examples/notes-service's link 38.7 s at -O2, 5.4 s at -O0)
+    split.opt = "-O0"
+    // and split into modules whose objects the back-end cache keeps
+    // (XO_LLVM_TEST_SPLIT, 2026-10-21): an edit compiles only the
+    // modules it changed (json's edit build: 1.9 s in clang for the
+    // whole IR). By default a module per source file, at most 32
+    // (`files`); a number N hashes files into N modules. Measured
+    // (bench/results/llvm-test-split-2026-10-21.md): files edits 352
+    // and 378 ms in clang against 610 and 477 for 8 (json, compiler/ssa),
+    // cold 1982 and 1133 against 1129 and 886
+    let ts0 = os.env.get("XO_LLVM_TEST_SPLIT") ?? ""
+    let ts = if ts0.is_empty() { "files" } else { ts0 }
+    let tn = if ts == "files" { 32 } else { Int.parse(ts) ?? 8 }
+    let cdir = backend_cache_dir(os, ctx)
+    if split.modules == 1 && ts != "off" && tn > 1 && !cdir.is_empty() && !o.race && ltarget == host {
+      split.modules = tn
+      split.lto = "none"
+      split.stable = true
+      split.by_file = ts == "files"
+      split.objcache = cdir
+    }
+  }
+  // a large program with no XO_LLVM_SPLIT is split by its IR's size
+  // (default_modules), so no single clang takes the whole IR
+  if !split.modules_set && !split.stable && split.modules == 1 {
+    split.modules = default_modules(code.len())
+    if phases && split.modules > 1 {
+      os.stdio.eprintln("llvm: IR ${code.len() / 1000000} MB split into ${split.modules} modules (${split.jobs} clang jobs, ${split.lto} LTO)")
+    }
+  }
+  // a test build's split (stable) is made after a miss of the binary
+  // cache, which keys it on the whole IR: a warm build does not split
+  // a -O0 build's constant time functions in a module of their own,
+  // compiled at -O2 (split.xo ct_split, decision 0619)
+  let parts = if split.stable { [code] } else if split.opt == "-O0" && split.modules <= 1 && o.lib != "static" { ct_split(code) } else { split_ir_store(code, if lstore && split.modules < 2 { 2 } else { split.modules }, false, false, lstore) }
+  let multi = parts.len() > 1 || split.stable
+  var dir = "${bdir}/llvm"
+  if o.race {
+    dir = "${dir}-race"
+  }
+  if ltarget != host {
+    dir = "${dir}-${ltarget.replace("/", "-")}"
+  }
+  if multi {
+    // a split build has its own directory (a single module build of
+    // the same program may run at the same time)
+    dir = "${dir}-split${if split.stable { split.modules } else { parts.len() }}${if split.by_file { "files" } else { "" }}-${split.lto}"
+  }
+  // the IR and the split modules live in a directory of this build alone
+  // (a concurrent build of another program with the same split settings
+  // wrote the same names into the shared one), removed after the link;
+  // XO_KEEP_ASM=1 keeps the shared directory. A program built without -o
+  // stays in sdir
+  let sdir = dir
+  let work_keep = (os.env.get("XO_KEEP_ASM") ?? "") == "1"
+  if !work_keep {
+    dir = "${dir}-w-${os.rand.bytes(6).to_hex()}"
+  }
+  write_or_fail(os, dir, "", b"")
+  var lls: List[Str] = []
+  for (i, part) in parts.indexed() {
+    let ll = if parts.len() > 1 { "${dir}/prog.${i}.ll" } else { "${dir}/prog.ll" }
+    write_or_fail(os, dir, ll, part.bytes())
+    lls.push(ll)
+  }
+  if !o.asm_path.is_empty() {
+    write_or_fail(os, dir, o.asm_path, code.bytes())
+  }
+  t = lap(os, phases, "write", t)
+  let bin = bin_path(sdir, out, name, ltarget, o.many_targets)
+  var lk = link_inputs(os, ctx, o, c, dir, code, uses_time, tu, false, lctx.tgoos, tgoarch, "llvm", "")
+  lk.flags = cross + lk.flags
+  if !o.lib.is_empty() && lctx.tgoos != "darwin" {
+    lk.flags = lk.flags + ["-fPIC"]
+  }
+  if lctx.tgoos == "windows" {
+    // --versioninfo, --icon, --manifest (decision 0560)
+    let ro = win_rsrc_object(os, o, bin, dir, tgoarch)
+    if !ro.is_empty() {
+      lk.srcs.push(ro)
+    }
+  }
+  var race_rt = ""
+  if o.race {
+    // without the instrumentation of function entry and exit: it gives
+    // a function a cleanup pad that resumes the unwind, which the Xo
+    // fault unwinder cannot resume (gotchas/tsan-func-exit-pads.md)
+    lk.flags = lk.flags + ["-fsanitize=thread", "-mllvm", "-tsan-instrument-func-entry-exit=0"]
+    // xo's own ThreadSanitizer runtime (lib/xo/race, the native
+    // backends'), not clang's: Apple clang 17's stopped at SIGILL on an
+    // Intel Mac (field report on 0.26.0), and a clang without
+    // compiler-rt has none; clang's when xo has none (a checkout)
+    if lctx.tgoos == "darwin" || lctx.tgoos == "linux" {
+      let (rp, _) = race_runtime(os, ctx, lctx.tgoos, tgoarch)
+      race_rt = rp
+    }
+    if !race_rt.is_empty() {
+      lk.link_only = lk.link_only + race_link_flags(lctx.tgoos, race_rt)
+    }
+  }
+  let lto1 = single_lto(split)
+  lk.flags = lk.flags + unroll_flags(split.opt, lctx.tgoos, if multi { split.lto } else { lto1 }, ucap)
+  // the `use c` sources as objects with debug information (decision
+  // 0446): bitcode when the link runs LTO, so it inlines them as
+  // before
+  // a static library's objects are machine code (a C program's link
+  // runs no LTO over an archive's members)
+  let (cobjs, cobj_err) = c_objects(os, cc, asm_cflags(lk.flags) + (if o.lib == "static" { [] } else if multi { lto_flags(split.lto) } else { single_lto_flags(lto1) }), lk.srcs, dir, trimpath_eff(o))
+  if !cobj_err.is_empty() {
+    os.stdio.eprint(cobj_err)
+    fail(os, "${cc} failed")
+  }
+  lk.srcs = cobjs
+  // the instruction selector (isel_flags): a binary linked from objects
+  // of GlobalISel is not one of SelectionDAG
+  var mode_flags = ["llvm", split.opt] + isel_flags(split.opt, tgoarch)
+  if split.stable {
+    // a test build's split modules are made after the binary key, from
+    // prog.ll, outside dir (split_ir, split_build's levels): by this xo's
+    // rules, so its identity and the module count are keyed (2026-11-15:
+    // the counts 2, 8, 32 and files all fetched one binary)
+    mode_flags = mode_flags + ["modules=${split.modules}", "by_file=${split.by_file}", "xo ${self_id(os)}"]
+  }
+  if multi {
+    mode_flags = mode_flags + ["split", split.lto]
+  } else {
+    mode_flags = mode_flags + ["lto", lto1]
+  }
+  // decision 0738: std's own LLVM objects. XO_STD_OBJ=DIR on a build
+  // with every std function a root (xo dev stdobj --backend=llvm)
+  // compiles each module to DIR/std.N.o, lists them in DIR/objs.txt
+  // and links nothing. A section a function even inside the named
+  // section the runtime's code range uses ("xo_text": function
+  // sections alone leave those in one), so a program's link strips
+  // what it does not reach
+  let lstd_out = std_obj_dir(os)
+  if !lstd_out.is_empty() {
+    let sflags = [split.opt, "-Wno-override-module"] + (if split.opt == "-O0" { [] } else { giant_fn_flags(lctx.tgoos, tgoarch, "none", 1) }) + isel_flags(split.opt, tgoarch) + lk.flags + ["-ffunction-sections", "-fdata-sections"] + (if lctx.tgoos is "darwin" | "windows" { [] } else { ["-fseparate-named-sections"] })
+    // compiled where they stay, and on ELF with split DWARF: the
+    // objects keep their line tables (a fault report's file and line)
+    // and a skeleton naming std.N.dwo beside them, which holds the
+    // rest, so a program does not carry all of std's debug
+    // information (4.8 to 7.8 MB of .debug sections in every binary
+    // without it, 2.45 MB with it, 2026-11-21)
+    write_or_fail(os, lstd_out, "", b"")
+    var names: List[Str] = []
+    var outs: List[Str] = []
+    for i in 0..lls.len() {
+      names.push("std.${i}.o")
+      outs.push("${lstd_out}/std.${i}.o")
+    }
+    let dwo = if ldebug && (lctx.tgoos is "linux" | "freebsd") { ["-gsplit-dwarf"] } else { [] }
+    // std's modules optimized across each other, once (decision 0738
+    // stage 3, ELF): each module to ThinLTO bitcode, one index step
+    // that decides which module imports which functions (`-r`: every
+    // symbol stays), then each module's own code generation with its
+    // imports, with the section flags above. Without it nothing is
+    // inlined between the seven modules, and a program linked against
+    // them ran 1.5 times the whole program's time over 71 workloads
+    // (rsa sign4096 5.4 times; 1.06 to 1.15 with it, 2026-11-21). A
+    // toolchain that cannot do it (no lld) gets the plain objects
+    var mode = "plain"
+    if split.opt != "-O0" && (lctx.tgoos is "linux" | "freebsd") && lls.len() > 1 {
+      // in the build's directory, by base name: a ThinLTO module is
+      // identified by the path clang was given, which the names of its
+      // promoted locals and the import order hash, and the directory
+      // has a random name. With full paths std's objects differed from
+      // build to build, and one build in three gave a fault report
+      // whose traceback named every frame `?` and `[inlined]` (task
+      // #607, 2026-11-21; gotchas/windows-thinlto-module-path.md is
+      // the same cause in the split build)
+      var bcs: List[Str] = []
+      var rls: List[Str] = []
+      var per: List[List[Str]] = []
+      for i in 0..lls.len() {
+        bcs.push("std.${i}.bc")
+        rls.push(base_name(lls[i]))
+        per.push(["-fthinlto-index=std.${i}.bc.thinlto.bc"])
+      }
+      if ir_objects_par(os, cc, sflags + ["-flto=thin"], rls, bcs, [], split.jobs, dir).is_ok() {
+        // lld itself, asked of clang: through the clang driver the
+        // same options exit 0 and write no index (2026-11-21), and a
+        // backend given a missing index also exits 0, with an empty
+        // object. So each step's files are looked at, not its status
+        // xo:allow XO0903 no lld: the plain objects below
+        let lld = (os.proc.run(cc, ["-print-prog-name=ld.lld"]).ok().map(fn(r) { r.stdout.to_str() ?? "" }) ?? "").trim()
+        if !lld.is_empty() {
+          os.proc.cmd(lld, ["-r", "--thinlto-index-only"] + bcs + ["-o", "std.index.o"]).dir(dir).output().ignore_err("the index files below say whether it worked")
+          var have = true
+          for bc in bcs {
+            // xo:allow XO0903 a missing index: the plain objects below
+            have = have && (os.fs.exists("${dir}/${bc}.thinlto.bc").ok() ?? false)
+          }
+          if have && ir_objects_par(os, cc, sflags + dwo + ["-x", "ir"], bcs, outs, per, split.jobs, dir).is_ok() {
+            var full = true
+            for o1 in outs {
+              // xo:allow XO0903 an object that cannot be read counts as empty
+              full = full && (os.fs.read(o1).ok().map(fn(d) { d.len() }) ?? 0) > 0
+            }
+            if full {
+              mode = "thinlto"
+              // the bitcode stays beside the objects: a program's
+              // module imports std's small functions from it
+              // (std_imports), which the objects alone cannot give
+              for bc in bcs {
+                match os.fs.read("${dir}/${bc}") {
+                  Ok(d) => write_or_fail(os, lstd_out, "${lstd_out}/${bc}", d)
+                  Err(e) => fail(os, "${dir}/${bc}: ${e}")
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if mode == "plain" {
+      match ir_objects_par(os, cc, sflags + dwo, lls, outs, [], split.jobs, "") {
+        Ok(_) => {}
+        Err(e) => fail(os, e)
+      }
+    }
+    write_or_fail(os, lstd_out, "${lstd_out}/mode.txt", "${mode}\n".bytes())
+    write_or_fail(os, lstd_out, "${lstd_out}/objs.txt", "${names.join("\n")}\n".bytes())
+    if !work_keep {
+      os.fs.remove_all(dir).ignore_err("only disk: the prune takes it after 30 minutes")
+    }
+    os.proc.exit(0)
+  }
+  // a separately compiled program (decision 0738): std's objects for
+  // its concurrency (XO_SEPCOMP_STORE names their directory here, as
+  // it names the native link's store), and the link drops the
+  // functions the program does not reach
+  let lstd = sepcomp_store(os, b.conc)
+  // std's bitcode, when its objects were made by ThinLTO and kept it
+  var lstd_bcs: List[Str] = []
+  if !lstd.is_empty() {
+    match os.fs.read_text("${lstd}/objs.txt") {
+      Ok(t) => {
+        // xo:allow XO0903 no mode file: plain objects, no bitcode
+        var have = (os.fs.read_text("${lstd}/mode.txt").ok() ?? "").trim() == "thinlto"
+        for n in t.split("\n") {
+          if !n.trim().is_empty() {
+            lk.srcs.push("${lstd}/${n.trim()}")
+            let bc = n.trim().trim_suffix(".o") + ".bc"
+            // xo:allow XO0903 no bitcode (an older store): no imports
+            have = have && (os.fs.exists("${lstd}/${bc}").ok() ?? false)
+            lstd_bcs.push(bc)
+          }
+        }
+        if !have {
+          lstd_bcs = []
+        }
+      }
+      Err(e) => fail(os, "XO_SEPCOMP_STORE=${lstd}: ${e}")
+    }
+    lk.link_only = lk.link_only + (if lctx.tgoos == "darwin" { ["-Wl,-dead_strip"] } else { ["-Wl,--gc-sections", "-Wl,-z,start-stop-gc"] })
+  }
+  let srcs = lls + lk.srcs
+  // the DWARF embedded after the link (cc_dsym, decision 0346 stage
+  // 3): room in the header for its segment, and the bundle for --dsym
+  let dsym = lm.debug_info && lctx.tgoos == "darwin" && ctx.goos == "darwin"
+  // the same room with -s or --release too, so debug information
+  // changes no code address (internal/arm64 TestDebugInfoSameCode)
+  let pad = if lctx.tgoos == "darwin" && ctx.goos == "darwin" { [DWARF_HEADERPAD] } else { [] }
+  if dsym {
+    mode_flags.push("dwarf-embed")
+  }
+  if dsym && o.dsym {
+    mode_flags.push("dsym")
+  }
+  // --debug-info=split (decision 0355): dsymutil's dSYM stays beside a
+  // darwin program; clang's linux link has no split (Xo's ELF linker
+  // does it)
+  let lsplit = lm.debug_info && debug_info_eff(o, release) == "split"
+  if lsplit && !dsym {
+    fail(os, "--debug-info=split on ${ltarget} needs the native backend's linker; the LLVM backend links with clang (decision 0355)")
+  }
+  if lsplit {
+    mode_flags.push("debug-info=split")
+  }
+  // a library's by xo's identity too (as build_native's: ar_static
+  // writes objects of xo's making outside dir)
+  let key = native_bin_key(os, ctx, dir, cc, mode_flags + pad + lk.flags + lk.link_only + (if o.lib.is_empty() { [] } else { ["lib=${o.lib}", "xo ${self_id(os)}"] }), srcs)
+  // built in a hidden stage beside bin, then moved into place (Stage)
+  let st = stage(os, ctx, bin)
+  let (hit, entry) = fetch_bin(os, ctx, key, st.bin)
+  if !hit {
+    let lto = if multi { split.lto } else { lto1 }
+    // darwin's linker records each object's path (the LTO object in dir)
+    // in the program: relative to the private directory, two builds of
+    // one program are equal byte for byte (as build_native's cc link)
+    let oso_prefix = if dsym && dir != sdir { "${dir}/" } else { "" }
+    let opad: List[Str] = if oso_prefix.is_empty() { [] } else { wl_path("-oso_prefix", oso_prefix) }
+    let lflags = (if dsym { lk.flags + lto_object_flags(os, dir, lto) + opad } else { lk.flags }) + pad + lk.link_only
+    let msg = if o.lib == "static" {
+      // a static library (decision 0574): each module compiled to an
+      // object, no LTO, joined with the constructor in an archive
+      ar_static(os, lctx.tgoos, cc, [split.opt, "-Wno-override-module"] + lk.flags + memo_sysroot(os, ctx), isel_flags(split.opt, tgoarch), srcs, st.bin)
+    } else if split.stable {
+      // beside dir, not in it: the binary cache's key hashes every
+      // file of dir, and the modules are made only after its miss
+      let mdir = "${dir}-modules"
+      write_or_fail(os, mdir, "", b"")
+      var mls: List[Str] = []
+      for (i, part) in split_ir(code, split.modules, true, split.by_file).indexed() {
+        let ll = "${mdir}/prog.${i}.ll"
+        write_or_fail(os, mdir, ll, part.bytes())
+        mls.push(ll)
+      }
+      let m = split_build(os, lctx, cc, mls, lk.srcs, st.bin, split, lflags)
+      cache_note(os, phases, "llvm modules", split.reused, mls.len())
+      m
+    } else if multi {
+      split_build(os, lctx, cc, lls, lk.srcs, st.bin, split, lflags)
+    } else {
+      // a giant function's module (split_build does the same per module)
+      let gf = if split.opt != "-O0" { giant_fn_flags(lctx.tgoos, tgoarch, lto1, ir_fn_size(code)) } else { [] }
+      let cflags = [split.opt] + single_lto_flags(lto1) + ["-Wno-override-module"] + gf + (if lto1 == "none" { isel_flags(split.opt, tgoarch) } else { [] })
+      // a program against std's own objects (decision 0738): its
+      // module takes std's small functions from std's bitcode first
+      let imp = if !lstd_bcs.is_empty() && split.opt != "-O0" && lls.len() == 1 && !dsym {
+        std_imports(os, cc, [split.opt, "-Wno-override-module"] + gf + isel_flags(split.opt, tgoarch) + lk.flags, lls[0], lstd, lstd_bcs, "${dir}-imports")
+      } else {
+        ""
+      }
+      if phases && !lstd_bcs.is_empty() {
+        os.stdio.eprintln("cache std llvm imports ${if imp.is_empty() { "off" } else { "on" }}")
+      }
+      if !imp.is_empty() {
+        let m = cc_build(os, lctx, cc, cflags + lflags, [imp] + lk.srcs, st.bin)
+        os.fs.remove_all("${dir}-imports").ignore_err("only disk: the prune takes it after 30 minutes")
+        m
+      } else if dsym && lto1 == "none" {
+        // the IR compiled to objects in dir first: given a .ll, clang's
+        // one step link compiled it to a temporary object it deleted,
+        // the only file the debug map named, so dsymutil found no
+        // DWARF and an -O0 build had no source lines (2026-11-15; 0.51.1
+        // too). With LTO, lto_object_flags keeps the object
+        match ir_objects(os, cc, ir_object_flags(cflags, lflags), lls) {
+          Ok(objs) => cc_build(os, lctx, cc, cflags + lflags, objs + lk.srcs, st.bin)
+          Err(e) => e
+        }
+      } else {
+        cc_build(os, lctx, cc, cflags + lflags, srcs, st.bin)
+      }
+    }
+    if !msg.is_empty() {
+      os.stdio.eprint(msg)
+      fail_stage(os, st, "${cc} failed${ir_failure_sources(os, lm, msg)}")
+    }
+    if dsym {
+      cc_dsym(os, ctx, st.bin, o.dsym, lsplit, oso_prefix, macho_ents(o, release, true))
+    }
+    store_bin(os, ctx, entry, st.bin)
+  }
+  // xo:allow XO0903 no bundle staged: an earlier one beside bin goes
+  let staged = os.fs.exists("${st.bin}.dSYM").ok() ?? false
+  let cerr = st.commit(os)
+  if !cerr.is_empty() {
+    fail(os, cerr)
+  }
+  if !staged {
+    // an earlier --dsym build's bundle, for another UUID (decision 0346)
+    os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
+  }
+  if !race_rt.is_empty() && lctx.tgoos == "darwin" {
+    // loaded by @rpath, beside the executable first (a cached binary's
+    // new directory too)
+    let rerr = race_rt_beside(os, race_rt, bin)
+    if !rerr.is_empty() {
+      fail(os, rerr)
+    }
+  }
+  if !work_keep {
+    os.fs.remove_all(dir).ignore_err("only disk: the prune takes it after 30 minutes")
+    os.fs.remove_all("${dir}-modules").ignore_err("only disk: the prune takes it after 30 minutes")
+  }
+  lap(os, phases, "cc", t)
+  return finish(os, ctx, o, c, root, [(ltarget, bin)], tests, ts)
+}
+
+/// A target's link (win_amd64_target, win_arm64_target, link_target): t
+/// after it, the program (none for std's object) or why it was skipped, and
+/// the C compiler found for it
+struct TargetOut {
+  t: Time
+  bin: Str = ""
+  skipped: Str = ""
+  cc: Str = ""
+}
+
+/// build_native's windows/amd64 target (decision 0254 6b), out of its loop
+/// (task #1096)
+fn win_amd64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Program, code: Str, s: Str, tg: Str, tgoos: Str, tgoarch: Str, march: Str, sdir: Str, dir: Str, out: Str, name: Str, keep_asm: Bool, gdw: (Bool, Str, Str), gstd_obj: Bool, jobs: Int, uses_time: Bool, cur_tu: tzsel.TZUse, inl_fb: Str, release: Bool, conc: Bool, phases: Bool, t0: Time, cc_host: Str) -> TargetOut {
+  var t = t0
+    // the amd64 backend's windows/amd64 program (decision 0254 6b):
+    // clang's assembler and lld-link (win_amd64_link)
+    let wbin = bin_path(sdir, out, name, tg, o.many_targets)
+    var wsrcs = [s]
+    // each object's key for its PDB part (pe_link, cvobj obj_pdb): the
+    // part's cache key and what dw_slots_obj patches into it
+    var wkeys: List[Str] = []
+    if p.parts.len() > 1 {
+      wsrcs = []
+      for (i, part) in p.parts.indexed() {
+        let ps = "${dir}/prog-${tgoos}.${i}.s"
+        if keep_asm || o.assembler == "cc" {
+          write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
+        }
+        wsrcs.push(ps)
+      }
+    }
+    if o.assembler != "cc" {
+      // Xo's COFF writer (compiler/macho coff.xo, decision 0254 6b
+      // step 3), the objects llvm-mc writes; --as=cc for clang's
+      // on parallel tasks through the back-end cache's objects, as the
+      // Mach-O and ELF parts (an edit's other parts not assembled again;
+      // the objects keyed and assembled with the slots' placeholders,
+      // then their real paths patched in, as the Mach-O parts: replacing
+      // them in every part's text first was about 74 ms of the HTTP
+      // server's edit, 2026-10-27)
+      let texts = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
+      let (assembled, nasm, _) = cached_macho_objects(os, ctx, texts, false, true, true, jobs)
+      // the PDB's GUID (ld.xo pdb_seed) from each part's content, not
+      // its back-end cache key: the key carries cache_id, whose separate
+      // compilation component names the facts files one way for cache
+      // entries and another for an explicit XO_SEPCOMP_FACTS directory,
+      // so two builds of one program got two GUIDs (2026-10-29,
+      // gotchas/output-from-cache-keys-differs-cache-off.md: nothing in
+      // the output comes from a cache key); the same with the cache off
+      // (internal/arm64 TestBackendCacheEditIdentity)
+      if gdw.0 {
+        for k in part_keys("xo pdb v2 part", [], texts, jobs) {
+          wkeys.push(crypto.sha256("pdb v2 ${k} ${gdw.1} ${gdw.2}".bytes()).to_hex())
+        }
+      }
+      // the cache's keys, reads and the changed parts' assembly, then
+      // the objects' slots patched and written for the PE linker
+      t = lap(os, phases, "assemble.objects", t)
+      var objs: List[Str] = []
+      for (i, r) in assembled.indexed() {
+        let obj = if texts.len() > 1 { "${dir}/prog-${tgoos}.${i}.obj" } else { "${dir}/prog-${tgoos}.obj" }
+        match r {
+          Ok(b) => write_or_fail(os, dir, obj, if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b })
+          Err(e) => fail(os, "assembler: ${e}")
+        }
+        objs.push(obj)
+      }
+      wsrcs = objs
+      t = lap(os, phases, "assemble.write", t)
+      cache_note(os, phases, "objects", texts.len() - nasm, texts.len())
+      if gstd_obj {
+        // std's object for windows/amd64: its parts and their indexed
+        // store (coffstore.xo) in the directory, not linked
+        let sod = std_obj_dir(os)
+        write_std_obj_coff(os, sod, objs)
+        os.stdio.eprintln("std object: ${objs.len()} parts and std.store in ${sod}")
+        lap(os, phases, "std_obj", t)
+        return TargetOut{t: t}
+      }
+    }
+    write_or_fail(os, dir_name(wbin), "", b"")
+    if nolibc(os, o, c, tgoos) {
+      // Xo's PE linker, no C runtime (decision 0254 6b step 4): the
+      // objects, the zone data's, imports by the table
+      var zsrcs: List[Str] = []
+      // link's steps under --phase-times, as link.NAME (2026-10-23:
+      // CI's windows builds spent 540 s in link, the rest normal)
+      var tl = os.clock.now()
+      // (separate compilation, decision 0388: std's object names the
+      // zone table whether the program uses time or not)
+      if uses_time || !sepcomp_facts_path(os).is_empty() {
+        let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
+        if !sel.err.is_empty() {
+          fail(os, sel.err)
+        }
+        if !(o.json && o.cmd == "build") {
+          for n in sel.notes {
+            os.stdio.eprintln(n)
+          }
+        }
+        match tz_object(os, dir, sel, tgoos, tgoarch) {
+          Ok(p) => zsrcs.push(p)
+          Err(e) => fail(os, "${e}")
+        }
+        tl = lap(os, phases, "link.tz", tl)
+      }
+      // the build information (decision 0354 stage 2)
+      match binfo_object(os, dir, native_build_info(os, ctx, o, "amd64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
+        Ok(p) => zsrcs.push(p)
+        Err(e) => fail(os, "${e}")
+      }
+      tl = lap(os, phases, "link.binfo", tl)
+      // std/sqlite's prebuilt object (decision 0534 stage 2): the only
+      // `use c` a link with no C runtime takes (nolibc)
+      let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
+      if !ci.err.is_empty() {
+        fail(os, ci.err)
+      }
+      for s in ci.srcs {
+        zsrcs.push(s)
+      }
+      if o.race {
+        // ThreadSanitizer's Go flavor object (decision 0273's Windows
+        // addendum)
+        let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
+        if !rwhy.is_empty() {
+          fail(os, rwhy)
+        }
+        zsrcs.push(rp)
+        tl = lap(os, phases, "link.race_runtime", tl)
+      }
+      let wst = stage(os, ctx, wbin)
+      tl = lap(os, phases, "link.stage", tl)
+      // the manifest and version information, and --versioninfo's,
+      // --icon's and --manifest's resources (decision 0560)
+      let (wres, wwarn, rerr) = win_resources(os, o, wst.bin)
+      for w in wwarn {
+        os.stdio.eprintln("xo: --versioninfo: ${w}")
+      }
+      if !rerr.is_empty() {
+        wst.abandon(os)
+        fail_code(os, "XO1517", rerr)
+      }
+      let why = pe_link(os, wsrcs + zsrcs, wst.bin, wbin, wres, o.race, phases, trimpath_eff(o), backend_cache_dir(os, ctx), wkeys, !o.strip && debug_info_eff(o, release) != "off", if wst.copy { None } else { ctx.pdb_later }, win_dll(o), conc)
+      tl = lap(os, phases, "link.pe_link", tl)
+      if !why.is_empty() {
+        fail_stage(os, wst, why)
+      }
+      let werr = wst.commit(os)
+      if !werr.is_empty() {
+        fail(os, werr)
+      }
+      tl = lap(os, phases, "link.commit", tl)
+      t = lap(os, phases, "link", t)
+      return TargetOut{t: t, bin: wbin}
+    }
+    // the zone data (a C source clang compiles) and `use c`'s inputs
+    let wlk = link_inputs(os, ctx, o, c, dir, code, uses_time, cur_tu, false, tgoos, march, march, inl_fb)
+    let nsr = win_sysroot_missing(os, wlk, tg, cc_host)
+    if !nsr.is_empty() {
+      if o.skip_unsupported {
+        return TargetOut{t: t, skipped: nsr}
+      }
+      if o.json {
+        os.stdio.print(build_json(false, [], []))
+      }
+      fail(os, nsr)
+    }
+    let wst = stage(os, ctx, wbin)
+    var rsrc: List[Str] = []
+    let ro = win_rsrc_object(os, o, wst.bin, dir, march)
+    if !ro.is_empty() {
+      rsrc.push(ro)
+    }
+    let why = win_amd64_link(os, wsrcs + wlk.srcs + rsrc, wst.bin, wlk.flags + wlk.link_only, dir, trimpath_eff(o))
+    if !why.is_empty() {
+      fail_stage(os, wst, why)
+    }
+    let werr = wst.commit(os)
+    if !werr.is_empty() {
+      fail(os, werr)
+    }
+    t = lap(os, phases, "link", t)
+    return TargetOut{t: t, bin: wbin}
+  // (every path above returns)
+}
+
+/// build_native's windows/arm64 target (decision 0569), out of its loop
+/// (task #1096)
+fn win_arm64_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, var p: arm64.Program, code: Str, tg: Str, tgoos: Str, tgoarch: Str, march: Str, sdir: Str, dir: Str, out: Str, name: Str, keep_asm: Bool, gdw: (Bool, Str, Str), gstd_obj: Bool, jobs: Int, uses_time: Bool, cur_tu: tzsel.TZUse, inl_fb: Str, release: Bool, conc: Bool, phases: Bool, t0: Time, hollow_late: Bool, macho_as: Bool, inc: IncrOut?) -> TargetOut {
+  var t = t0
+    // the arm64 backend's windows/arm64 program (decision 0569): Xo's
+    // COFF writer for each part (compiler/macho coffa64.xo, stage 3;
+    // --as=cc for clang's assembler, stage 1's), then Xo's PE linker
+    // with no C runtime (`use c` sources compiled by clang against
+    // XO_WINSYSROOT's headers, its libraries' import libraries read by
+    // the linker); no --race or PDB yet
+    if o.race {
+      fail(os, "--race: windows/arm64 has no race runtime: ThreadSanitizer has no windows/aarch64 platform (decision 0569)")
+    }
+    let xo_as = o.assembler != "cc"
+    let clang = find_clang(os)
+    if clang.is_empty() && !xo_as {
+      fail(os, "windows/arm64 --as=cc needs clang to assemble (decision 0569): install LLVM's clang or set XO_CLANG")
+    }
+    let wbin = bin_path(sdir, out, name, tg, o.many_targets)
+    if hollow_late && !(keep_asm || !macho_as) {
+      // the assembler reads every part's text (the hollow ones above did not)
+      if let Some(r) = inc {
+        p.parts = incr_texts(p.parts, r, march)
+      }
+    }
+    var asrcs: List[Str] = []
+    let texts = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
+    for (i, part) in texts.indexed() {
+      let ps = "${dir}/prog-${tgoos}.${i}.s"
+      let txt = dw_real(gdw, arm64.part_read(part))
+      write_or_fail(os, dir, ps, txt.bytes())
+      asrcs.push(ps)
+    }
+    if uses_time || !sepcomp_facts_path(os).is_empty() {
+      let sel = tzsel.tz_select(os, ctx.std, cur_tu, o.tzdata, tgoos)
+      if !sel.err.is_empty() {
+        fail(os, sel.err)
+      }
+      if !(o.json && o.cmd == "build") {
+        for n in sel.notes {
+          os.stdio.eprintln(n)
+        }
+      }
+      match tz_object(os, dir, sel, tgoos, tgoarch) {
+        Ok(zp) => asrcs.push(zp)
+        Err(e) => fail(os, "${e}")
+      }
+    }
+    match binfo_object(os, dir, native_build_info(os, ctx, o, "arm64", "${tgoos}/${tgoarch}", inl_fb), tgoos, tgoarch, true) {
+      Ok(bp) => asrcs.push(bp)
+      Err(e) => fail(os, "${e}")
+    }
+    match win_arm64_atomics(os, dir) {
+      Ok(ap) => asrcs.push(ap)
+      Err(e) => fail(os, "${e}")
+    }
+    // `use c`: the adapters and link files compiled for
+    // aarch64-windows-msvc (the C library functions they call are
+    // cabi_wincrt.xo's), `link "NAME"` the sysroot's NAME.lib
+    let ci = c_inputs(os, c, dir, o.std, tgoos, tgoarch)
+    if !ci.err.is_empty() {
+      fail(os, ci.err)
+    }
+    var cobjs: List[Str] = []
+    if ci.prebuilt && ci.flags.is_empty() {
+      // std/sqlite's prebuilt object (scripts/sqlite-prebuilt.sh,
+      // decision 0569 stage 6): it calls only KERNEL32 (Xo's PE
+      // linker's imports), cabi_wincrt.xo's C functions and this link's
+      // __chkstk and outline atomics, so a build needs no clang and no SDK
+      cobjs = ci.srcs
+    } else if !ci.srcs.is_empty() || !ci.flags.is_empty() {
+      // XO_WINSYSROOT's SDK, else (on a Windows host) the installed one
+      let (incs, libdirs, wroot, swhy) = win_sdk(os, "arm64")
+      if !swhy.is_empty() {
+        fail(os, "windows/arm64 compiles a `use c` source with clang against the Windows SDK's headers and links its libraries' import libraries: ${swhy}")
+      }
+      if clang.is_empty() {
+        fail(os, "windows/arm64 compiles a `use c` source with clang (decision 0569): install LLVM's clang or set XO_CLANG")
+      }
+      var cflags = ["--target=aarch64-pc-windows-msvc", "-fno-stack-protector"]
+      // std/sqlite's amalgamation with the defines of its windows/amd64
+      // prebuilt object (scripts/sqlite-prebuilt.sh, decision 0534 stage
+      // 2): with no C runtime there is no realloc, _msize, threads or
+      // structured exception handler for SQLite to call
+      if ci.srcs.any(fn(f) { f.ends_with("/native/sqlite/sqlite3.c") }) {
+        cflags = cflags + sqlite_win_defines()
+      }
+      for d in incs {
+        cflags = cflags + ["-isystem", d]
+      }
+      let (objs, cwhy) = c_objects(os, clang, cflags, ci.srcs, dir, trimpath_eff(o))
+      if !cwhy.is_empty() {
+        fail(os, cwhy)
+      }
+      cobjs = objs
+      for f in ci.flags {
+        let lname = f.trim_prefix("-l")
+        let lp = win_find_lib(os, libdirs, lname)
+        if lp.is_empty() {
+          fail(os, "`link \"${lname}\"`: no ${lname}.lib for arm64 in ${wroot} (${libdirs.join(", ")})")
+        }
+        cobjs.push(lp)
+      }
+      // kernel32.lib, which MSVC's linker adds by default: C sources
+      // call the Windows API without a `link` line (SQLite's
+      // RaiseException, 2026-11-09)
+      if !ci.flags.any(fn(f) { f.trim_prefix("-l").to_lower() == "kernel32" }) {
+        let k32 = win_find_lib(os, libdirs, "kernel32")
+        if !k32.is_empty() {
+          cobjs.push(k32)
+        }
+      }
+      // ucrt.lib, the C library MSVC's linker adds (as a windows/amd64
+      // `use c` link with the C runtime has it): <ctype.h>, strtol,
+      // atoi, the stdio family; after the runtime's own exports, so
+      // malloc, calloc, realloc and free stay Xo's heap's (cabi_wincrt)
+      if !ci.flags.any(fn(f) { f.trim_prefix("-l").to_lower() == "ucrt" }) {
+        let ucrt = win_find_lib(os, libdirs, "ucrt")
+        if !ucrt.is_empty() {
+          cobjs.push(ucrt)
+        }
+      }
+    }
+    var wobjs: List[Str] = []
+    if xo_as {
+      // the parts through the back-end cache's objects, as windows/amd64's
+      var atexts: List[Str] = []
+      for a in asrcs {
+        match os.fs.read_text(a) {
+          Ok(x) => atexts.push(x)
+          Err(e) => fail(os, "${a}: ${e}")
+        }
+      }
+      let (assembled, _, _) = cached_macho_objects(os, ctx, atexts.map(fn(t) { arm64.part_mem(t) }), false, false, true, jobs)
+      for (i, r) in assembled.indexed() {
+        let obj = asrcs[i].trim_suffix(".s") + ".obj"
+        match r {
+          Ok(b) => write_or_fail(os, dir, obj, b)
+          Err(e) => fail(os, "assembler: ${base_name(asrcs[i])}: ${e}")
+        }
+        wobjs.push(obj)
+      }
+    } else {
+      let (cobjs2, awhy) = cc_assemble(os, clang, ["--target=aarch64-pc-windows-msvc"], asrcs, jobs)
+      if !awhy.is_empty() {
+        fail(os, "assembler: ${awhy}")
+      }
+      wobjs = cobjs2
+    }
+    t = lap(os, phases, "assemble", t)
+    if gstd_obj {
+      // std's object for windows/arm64 (decision 0388 stage 4): its
+      // parts and their indexed store (coffstore.xo, which splits
+      // ARM64 atoms mode objects), not linked, as windows/amd64's; the
+      // zone, build information and atomics objects after the parts are
+      // the program's (the link here failed on the program's
+      // xo_entry, so std's store never built: winarm VM, 2026-11-10)
+      let sod = std_obj_dir(os)
+      write_std_obj_coff(os, sod, wobjs[0..texts.len()])
+      os.stdio.eprintln("std object: ${texts.len()} parts and std.store in ${sod}")
+      lap(os, phases, "std_obj", t)
+      return TargetOut{t: t}
+    }
+    write_or_fail(os, dir_name(wbin), "", b"")
+    let wst = stage(os, ctx, wbin)
+    let (wres, wwarn, rerr) = win_resources(os, o, wst.bin)
+    for w in wwarn {
+      os.stdio.eprintln("xo: --versioninfo: ${w}")
+    }
+    if !rerr.is_empty() {
+      wst.abandon(os)
+      fail_code(os, "XO1517", rerr)
+    }
+    let why = pe_link(os, wobjs + cobjs, wst.bin, wbin, wres, false, phases, trimpath_eff(o), backend_cache_dir(os, ctx), [], !o.strip && debug_info_eff(o, release) != "off", None, win_dll(o), conc)
+    if !why.is_empty() {
+      fail_stage(os, wst, why)
+    }
+    let werr = wst.commit(os)
+    if !werr.is_empty() {
+      fail(os, werr)
+    }
+    t = lap(os, phases, "link", t)
+    return TargetOut{t: t, bin: wbin}
+  // (every path above returns)
+}
+
+/// build_native's link of a darwin, linux or freebsd target (Xo's
+/// assembler and linker, or cc), out of its loop (task #1096)
+fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, code: Str, s: Str, tg: Str, tgoos: Str, march: Str, sdir: Str, dir: Str, out: Str, name: Str, keep_asm: Bool, gdw: (Bool, Str, Str), gstd_obj: Bool, jobs: Int, uses_time: Bool, cur_tu: tzsel.TZUse, inl_fb: Str, release: Bool, conc: Bool, phases: Bool, t0: Time, cc0: Str, cc_host: Str, no_cc: Bool, mac_x86_links: Bool, macho_as: Bool, hollow_now: Bool, hollow_late: Bool, inc: IncrOut?, part_keys: List[Str], sep_objs: List[Str], sep_key: Str) -> TargetOut {
+  var t = t0
+  var cc = cc0
+  if tg != cc_host && !(no_cc && (elf_os(tgoos) || tgoos == "darwin")) && !mac_x86_links {
+    // another target that links with cc (a `use c` source, --ld=cc):
+    // the host's cc does not link it, and the build stopped at its
+    // assembly with exit 0 and no binary (Intel field report b04)
+    // (windows/arm64 never gets here: Xo's PE linker links it above)
+    let why = "${tg} links with a C compiler (a `use c` source, --ld=cc, or a ${tgoos} program from ${cc_host}), and xo does not cross link with one: build it on ${tg} (its assembly: ${s})"
+    if o.skip_unsupported {
+      return TargetOut{t: t, skipped: why}
+    }
+    if o.json {
+      os.stdio.print(build_json(false, [], []))
+    }
+    fail(os, why)
+  }
+  if cc.is_empty() && !no_cc {
+    cc = find_cc(os)
+    if cc.is_empty() {
+      fail(os, "the arm64 backend needs a C compiler to assemble and link: install one (macOS: xcode-select --install; Debian or Ubuntu: apt-get install gcc, or clang) or set XO_CC")
+    }
+  }
+  let bin = bin_path(sdir, out, name, tg, o.many_targets)
+  // std's object (decision 0388) reads the zone table whether or not
+  // this program uses time: a separately compiled program always has one
+  var lk = link_inputs(os, ctx, o, c, dir, code, uses_time || !sepcomp_facts_path(os).is_empty(), cur_tu, no_cc, tgoos, march, march, inl_fb)
+  if !no_cc {
+    // the `use c` sources as objects with debug information (decision
+    // 0446), compiled with the link's own compile flags
+    let (csrcs, cerr) = c_objects(os, cc, asm_cflags(lk.flags), lk.srcs, dir, trimpath_eff(o))
+    if !cerr.is_empty() {
+      os.stdio.eprint(cerr)
+      fail(os, "${cc} failed")
+    }
+    lk.srcs = csrcs
+  } else if tgoos == "freebsd" && lk.srcs.any(fn(f) { f.ends_with(".c") }) {
+    // `use c` on FreeBSD (decision 0573): the binding's C compiled
+    // freestanding by clang for the target (FreeBSD has no C library in
+    // an Xo program yet), linked by Xo's ELF linker
+    let clang = os.env.get("XO_CLANG") ?? "clang"
+    let sysroot = os.env.get("XO_FREEBSDSYSROOT") ?? ""
+    if sysroot.is_empty() {
+      fail(os, "freebsd: `use c` needs FreeBSD's headers: set XO_FREEBSDSYSROOT to an unpacked base.txz of FreeBSD 14.5 for ${march} (toolchain.md \"FreeBSD\")")
+    }
+    // printf's family and <ctype.h>'s tables (fbsdstdio.xo): written
+    // once per build directory, compiled beside the binding's C
+    let shim = "${dir}/xo_fbsd_stdio.c"
+    // xo:allow XO0903 a failed read writes the same text again
+    if (os.fs.read(shim).ok() ?? b"") != FBSD_STDIO_C.bytes() {
+      match os.fs.write(shim, FBSD_STDIO_C.bytes()) {
+        Ok(_) => {}
+        Err(e) => fail(os, "freebsd `use c`: ${e}")
+      }
+    }
+    let (csrcs, cerr) = c_objects(os, clang, freebsd_cflags(march, sysroot) + ["-ffunction-sections", "-fdata-sections"], lk.srcs + [shim], dir, trimpath_eff(o))
+    if !cerr.is_empty() {
+      os.stdio.eprint(cerr)
+      fail(os, "${clang} failed (freebsd `use c` compiles with clang: set XO_CLANG)")
+    }
+    lk.srcs = csrcs
+  }
+  let flags = ["-O2"] + lk.flags
+  // the program's assembly: one file, or the files of a parallel
+  // generation, which assemble apart (arm64.generate_parallel)
+  var progs = [s]
+  // each object's cache key, for the link's (macho_bin_key)
+  var obj_keys: Map[Str, Str] = {}
+  // the part objects Xo's ELF linker reads from memory (Ctx mem_objs)
+  var mem_objs: Map[Str, Bytes] = {}
+  // cc's parts: their texts and object keys (cached_cc_assemble); a
+  // part whose object the cache holds is written as a line naming its
+  // key, which the link's key reads (native_bin_key) in place of the
+  // text, and cached_cc_assemble writes the text of each part it
+  // assembles (1.1 s of a warm compiler edit wrote 125 parts for 3)
+  // a part's object is keyed by its part cache key (fcache.xo
+  // part_keys: its text up to the debug path slots), this xo's
+  // identity and the slots' values when every part has one, else by
+  // its text (hashing every part's text was 1.1 s of the same edit)
+  var cc_keys: List[Str] = []
+  if p.parts.len() > 1 {
+    progs = []
+    let lean = !macho_as && !keep_asm
+    if lean {
+      var names: List[Str] = []
+      for i in 0..p.parts.len() {
+        names.push("prog-${tgoos}.${i}.s")
+      }
+      // what changed a part's text after its part key: the std store's
+      // subsections line, and hollowing, which reads the whole program
+      // (incr_texts by each part's live functions, keyed below;
+      // hollow_parts without the back-end cache: texts keyed)
+      let pk = part_keys
+      var live: List[Str] = []
+      if hollow_late {
+        if let Some(r) = inc {
+          for l in r.live {
+            live.push(l.map(fn(x) { if x { "1" } else { "0" } }).join(""))
+          }
+        }
+      }
+      let by_part = pk.len() == p.parts.len() && !pk.any(fn(k) { k.is_empty() }) && (if hollow_late { live.len() == p.parts.len() } else { !hollow_now })
+      var ids: List[Str] = []
+      if by_part {
+        let cid = cache_id(os)
+        for (i, k) in pk.indexed() {
+          let subs = arm64.part_read(p.parts[i]).starts_with("\t.subsections_via_symbols\n")
+          ids.push("part ${k}\nxo ${cid}\ndw ${gdw.0} ${gdw.1} ${gdw.2}\nsubs ${subs}\nlive ${if hollow_late { live[i] } else { "-" }}\n")
+        }
+      } else {
+        ids = p.parts.map(fn(x) { dw_real(gdw, arm64.part_read(x)) })
+      }
+      cc_keys = cc_obj_keys(os, ctx, cc, flags + memo_sysroot(os, ctx), names, ids, jobs)
+    }
+    for (i, part) in p.parts.indexed() {
+      let ps = "${dir}/prog-${tgoos}.${i}.s"
+      if lean && i < cc_keys.len() && cc_obj_held(os, ctx, cc_keys[i]) {
+        write_or_fail(os, dir, ps, "${CC_OBJ_STUB}${cc_keys[i]}\n".bytes())
+      } else if keep_asm || !macho_as {
+        write_or_fail(os, dir, ps, dw_real(gdw, arm64.part_read(part)).bytes())
+      }
+      progs.push(ps)
+    }
+  }
+  if macho_as {
+    // the objects from compiler/macho (decision 0182), on parallel
+    // tasks for the parts
+    let srcs = if p.parts.len() > 1 { p.parts } else { [arm64.part_mem(code)] }
+    var objs: List[Str] = []
+    var assembled: List[Result[Bytes, Str]] = []
+    var nasm = 0
+    var okeys: List[Str] = []
+    match inc {
+      Some(r) => {
+        assembled = r.objs
+        nasm = r.nasm
+        okeys = r.okeys
+      }
+      None => {
+        let (a, n, ok) = cached_macho_objects(os, ctx, srcs, elf_os(tgoos), march == "amd64", false, jobs)
+        assembled = a
+        nasm = n
+        okeys = ok
+      }
+    }
+    // linux: the objects stay in memory for Xo's ELF linker (Ctx
+    // mem_objs) unless the files are kept or std's object is made
+    let in_mem = elf_os(tgoos) && no_cc && !keep_asm && !gstd_obj && dir != sdir
+    for (i, r) in assembled.indexed() {
+      let obj = if progs.len() > 1 { "${dir}/prog-${tgoos}.${i}.o" } else { "${dir}/prog-${tgoos}.o" }
+      match r {
+        // the real paths in its .debug_str slots (a cached object
+        // names no worktree)
+        Ok(b) => {
+          let ob = if gdw.0 { arm64.dw_slots_obj(b, gdw.1, gdw.2) } else { b }
+          if in_mem && i < okeys.len() && !okeys[i].is_empty() {
+            mem_objs[obj] = ob
+          } else {
+            write_or_fail(os, dir, obj, ob)
+          }
+          // the link's key names the object by its cache key and what
+          // the slots took, not by hashing its bytes again (about 5 ms
+          // of llvm-fib's edit, 2026-10-27)
+          if i < okeys.len() && !okeys[i].is_empty() {
+            obj_keys[obj.trim_prefix("${dir}/")] = "obj ${okeys[i]} dw=${gdw.0} ${gdw.1} ${gdw.2}"
+          }
+        }
+        Err(e) => fail(os, "assembler: ${e}")
+      }
+      objs.push(obj)
+    }
+    progs = objs
+    t = lap(os, phases, "assemble", t)
+    cache_note(os, phases, "objects", srcs.len() - nasm, srcs.len())
+    if gstd_obj {
+      // std's object: its parts and their indexed store in the
+      // directory, not linked (the program's main is not in them)
+      let sod = std_obj_dir(os)
+      write_std_obj(os, sod, objs, elf_os(tgoos))
+      os.stdio.eprintln("std object: ${objs.len()} parts and std.store in ${sod}")
+      lap(os, phases, "std_obj", t)
+      return TargetOut{t: t, cc: cc}
+    }
+  }
+  // through std's store (XO_SEPCOMP_STORE, macho_link) std's objects
+  // are not inputs: they stay for the undefined symbol check only
+  let srcs = progs + lk.srcs + (if sepcomp_store(os, conc).is_empty() { sep_objs } else { [] })
+  if no_cc {
+    let nl = nolibc(os, o, c, tgoos)
+    var race_rt = ""
+    if o.race {
+      let (rp, rwhy) = race_runtime(os, ctx, tgoos, march)
+      if !rwhy.is_empty() {
+        fail(os, rwhy)
+      }
+      race_rt = rp
+    }
+    // --debug-info=split (decision 0355): the DWARF in PROG.debug
+    // (linux) or PROG.dSYM (darwin) beside the program, not in it
+    let split_dbg = gdw.0 && debug_info_eff(o, release) == "split"
+    // the link's own steps under --phase-times (link.key, link.fetch,
+    // the link's link.* steps, link.store_bin, link.commit), as windows'
+    var tl = os.clock.now()
+    var mctx = ctx
+    mctx.mem_objs = mem_objs
+    let ents = macho_ents(o, release, gdw.0)
+    var ekey: List[Str] = []
+    for e in ents {
+      ekey.push("entitlement=${e}")
+    }
+    let mkey = macho_bin_key(os, mctx, dir, tgoos, flags + (if split_dbg { ["debug-info=split"] } else { [] }) + (if sep_key.is_empty() { [] } else { [sep_key] }) + (if ship_build(o, release) { ["debug-map=off"] } else { [] }) + ekey, srcs, o.strip, nl, race_rt, o.dsym, release, obj_keys)
+    tl = lap(os, phases, "link.key", tl)
+    let mst = stage(os, ctx, bin)
+    let (mhit, mentry) = fetch_bin(os, ctx, mkey, mst.bin)
+    tl = lap(os, phases, "link.fetch", tl)
+    if !mhit {
+      var lctx = mctx
+      lctx.sep_store = sepcomp_store(os, conc)
+      lctx.no_debug_map = ship_build(o, release)
+      // decision 0403 stage 1b: the layout's symbol order for the store
+      // link (read after lctx was made, so set here)
+      lctx.layout_order = o.layout_syms
+      lctx.entitlements = ents
+      let why = macho_link(os, lctx, tgoos, flags, srcs, mst.bin, o.strip, nl, race_rt, o.dsym, split_dbg, release)
+      if !why.is_empty() {
+        fail_stage(os, mst, why)
+      }
+      tl = os.clock.now()
+      store_bin(os, ctx, mentry, mst.bin)
+      tl = lap(os, phases, "link.store_bin", tl)
+    }
+    let merr = mst.commit(os)
+    if !merr.is_empty() {
+      fail(os, merr)
+    }
+    let _tc = lap(os, phases, "link.commit", tl)
+    if !race_rt.is_empty() && tgoos == "darwin" {
+      // a cached link skipped macho_link's copy: the runtime beside
+      // this output too
+      let rerr = race_rt_beside(os, race_rt, bin)
+      if !rerr.is_empty() {
+        fail(os, rerr)
+      }
+    }
+    if !o.dsym && !split_dbg {
+      // an earlier --dsym or split build's bundle, for another UUID
+      // (decisions 0346, 0355), and a split build's PROG.debug
+      os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
+      if elf_os(tgoos) {
+        os.fs.remove("${bin}.debug").ignore_err("none from an earlier build")
+      }
+    }
+    t = lap(os, phases, "link", t)
+    return TargetOut{t: t, bin: bin, cc: cc}
+  }
+  let cdsym = gdw.0 && tgoos == "darwin"
+  // --debug-info=split with cc: dsymutil's dSYM beside the program on
+  // darwin; cc's linux link has no split (Xo's ELF linker does it)
+  let csplit = gdw.0 && debug_info_eff(o, release) == "split"
+  if csplit && tgoos != "darwin" {
+    fail(os, "--debug-info=split on ${tg} needs Xo's ELF linker, and this program links with cc (a `use c` source or --ld=cc) (decision 0355)")
+  }
+  // the header room for the embedded DWARF in every darwin cc link,
+  // -s too, so debug information changes no code address
+  // (TestDebugInfoSameCode); the key tells the two apart
+  let cpad: List[Str] = if tgoos == "darwin" { [DWARF_HEADERPAD] } else { [] }
+  let pad = cpad + (if cdsym { ["dwarf-embed"] + (if o.dsym { ["dsym"] } else { [] }) } else { [] })
+  // a library's (decision 0574) by xo's own identity too: its link
+  // writes objects of xo's making outside dir (a static archive's
+  // constructor and weak symbol members, ar_static), which a change to
+  // them would otherwise find cached from the earlier xo
+  let key = if macho_as { "" } else { native_bin_key(os, ctx, dir, cc, [march] + flags + pad + lk.link_only + (if o.lib == "static" { ["lib=static"] } else { [] }) + (if o.lib.is_empty() { [] } else { ["xo ${self_id(os)}"] }), srcs) }
+  let cst = stage(os, ctx, bin)
+  let (hit, entry) = fetch_bin(os, ctx, key, cst.bin)
+  if !hit {
+    var lsrcs = srcs
+    if progs.len() > 1 && !macho_as {
+      // the parts assembled by parallel cc processes, then linked
+      // (read back whole: cc's path holds every text, decision 0629)
+      let parts = p.parts.map(fn(x) { dw_real(gdw, arm64.part_read(x)) })
+      let (objs, why, nasm) = cached_cc_assemble(os, ctx, cc, flags + memo_sysroot(os, ctx), progs, fn(i: Int) -> Str { parts[i] }, cc_keys, jobs)
+      if !why.is_empty() {
+        os.stdio.eprint(why)
+        fail_stage(os, cst, "${cc} failed")
+      }
+      lsrcs = objs + lk.srcs
+      t = lap(os, phases, "assemble", t)
+      cache_note(os, phases, "objects", progs.len() - nasm, progs.len())
+    }
+    // darwin's linker records each object's path in the program (the debug
+    // map, N_OSO): relative to the private directory, two builds of one
+    // program are byte for byte equal (TestModuleCheckAuto)
+    let oso_prefix = if tgoos == "darwin" && dir != sdir { "${dir}/" } else { "" }
+    let opad: List[Str] = if oso_prefix.is_empty() { [] } else { wl_path("-oso_prefix", oso_prefix) }
+    // a static library (decision 0574): the objects in an archive, which
+    // the C program's link joins with the C library
+    let msg = if o.lib == "static" { ar_static(os, tgoos, cc, flags + memo_sysroot(os, ctx), [], lsrcs, cst.bin) } else { cc_build(os, ctx, cc, flags + cpad + opad + lk.link_only, lsrcs, cst.bin) }
+    if !msg.is_empty() {
+      os.stdio.eprint(msg)
+      fail_stage(os, cst, "${cc} failed")
+    }
+    if cdsym {
+      cc_dsym(os, ctx, cst.bin, o.dsym, csplit, oso_prefix, macho_ents(o, release, true))
+    }
+    store_bin(os, ctx, entry, cst.bin)
+  }
+  // xo:allow XO0903 no bundle staged: an earlier one beside bin goes
+  let cstaged = os.fs.exists("${cst.bin}.dSYM").ok() ?? false
+  let cerr = cst.commit(os)
+  if !cerr.is_empty() {
+    fail(os, cerr)
+  }
+  if !cstaged {
+    // an earlier --dsym build's bundle, for another UUID (decision 0346)
+    os.fs.remove_all("${bin}.dSYM").ignore_err("none from an earlier build")
+  }
+  if !keep_asm {
+    // linked: cc's assembly files are not read again (the next build
+    // writes them before it keys its link)
+    for ps in progs {
+      if ps.ends_with(".s") {
+        os.fs.remove(ps).ignore_err("not there")
+      }
+    }
+  }
+  t = lap(os, phases, "cc", t)
+  return TargetOut{t: t, bin: bin, cc: cc}
+}
+
+/// build_native's wasm build, past lower (task #1096)
+fn build_wasm_native(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: tzsel.TZUse, targets: List[Str], root: Str, ts: List[TestInfo], tests: Bool, release: Bool) -> Native {
+  // the zone data std/time reads (as the native link embeds it)
+  // a program is a wasi:http component (wasip2/wasm) or it is not
+  let p3 = targets.any(fn(tg) { tg == "wasip3/wasm" })
+  let p2 = p3 || targets.any(fn(tg) { tg == "wasip2/wasm" })
+  if p2 && targets.len() > 1 {
+    fail(os, "${if p3 { "wasip3" } else { "wasip2" }}/wasm builds a wasi:http component, which no other target can also build: name it alone")
+  }
+  let wtarget = if p3 { "wasip3" } else if p2 { "wasip2" } else { "wasip1" }
+  if tests && p2 {
+    fail(os, "xo test --backend=wasm builds a wasip1/wasm test module, not a ${wtarget} component")
+  }
+  // one of several targets: NAME-wasip1-wasm.wasm in -o's directory,
+  // else the working directory, as bin_path names the others
+  var wout = o.out
+  if o.many_targets {
+    let base = "${prog_name(o.wd, o.dirs)}-${wtarget}-wasm.wasm"
+    if o.out.is_empty() {
+      wout = abs_of(o.wd, base)
+    } else {
+      let od = abs_of(o.wd, o.out).trim_suffix("/")
+      write_or_fail(os, od, "", b"")
+      wout = "${od}/${base}"
+    }
+  }
+  if debug_info_eff(o, release) == "split" {
+    fail(os, "--debug-info=split is for the native and LLVM backends' linux and darwin programs, not ${wtarget}/wasm (decision 0355)")
+  }
+  if tests && wout.is_empty() {
+    // the test module in the build directory, as a native test binary
+    // (its std module apart: gotchas/std-module-test-binary-shared.md)
+    let smod = if o.std_module.is_empty() { "" } else { "std-module=${o.std_module}" }
+    let wdir = match build_dir(os, ctx, o.wd, o.dirs, 1, false, false, false, ["wasm", smod]) {
+      Ok(d) => d
+      Err(e) => fail(os, "${e}")
+    }
+    wout = "${wdir.trim_suffix("/")}/${prog_name(o.wd, o.dirs)}.test.wasm"
+  }
+  // `use c`'s objects compiled for wasm32 (decision 0759)
+  let cobjs = wasm_c_objects(os, ctx, o, c, if p2 { wtarget } else if !o.lib.is_empty() { "--lib" } else { "" }, wasm_xo_c_names(b.m))
+  let why = build_wasm(os, ctx, b.m, wout, o.wd, o.dirs[0], tzsel.tz_select(os, ctx.std, tu, o.tzdata, "wasip1"), o.skip_unsupported, p2, p3, lib: !o.lib.is_empty(), cobjs: cobjs)
+  if !why.is_empty() {
+    return Native{skipped: why}
+  }
+  if tests {
+    return finish(os, ctx, o, c, root, [("${wtarget}/wasm", wout)], tests, ts)
+  }
+  if !o.run_key.is_empty() && !ctx.run_cache.is_empty() && !wout.is_empty() {
+    // the run cache's entry, as a native build's (decision 0360): a
+    // warm wasm build was 0.20 s against a native one's 0.02 s, and
+    // embed.build runs one per server build (decision 0663)
+    var wc = ctx
+    wc.bin_cache = ctx.run_cache
+    run_store(os, wc, o.run_key, c, o.std, o.wd, wout, [], RunOut{output: kept_output(ctx), outs: if o.cmd == "build" { [("${wtarget}/wasm", wout)] } else { [] }, out_dir: out_dir_free(os, o)}, o.run_start)
+  }
+  return Native{bins: if wout.is_empty() { [] } else { [("${wtarget}/wasm", wout)] }, pc: c.parse_cache}
+}
+
+/// --lib's checks and the link options it sets (decision 0574; out of
+/// build_native, task #1096)
+fn lib_opts(os: Os, o0: Opts, backend: Str) -> Opts {
+  var o = o0
+  // a C library (decision 0574): stage 1 links with cc, with the C
+  // library, on darwin and linux, arm64 and amd64
+  if !(o.lib is "shared" | "static") {
+    fail(os, "--lib=${o.lib}: a library is --lib=shared or --lib=static")
+  }
+  if backend == "wasm" {
+    // a WASI reactor (decision 0688): _initialize and one export per
+    // `as c` function; a core module has no archive form
+    if o.lib == "static" {
+      fail(os, "--lib=static: a wasm module has no static library form; build --lib=shared (decision 0688)")
+    }
+    if o.targets != "wasip1/wasm" {
+      fail(os, "--lib=shared with the wasm backend builds for --targets=wasip1/wasm alone (decision 0688)")
+    }
+  } else if !(backend is "arm64" | "amd64" | "llvm") {
+    fail(os, "--lib builds with the native arm64 or amd64 backend, the LLVM backend, or wasm for wasip1 (not ${backend})")
+  }
+  if backend == "wasm" {
+    // no linker, no assembler, no DWARF
+  } else if o.targets.starts_with("windows/") {
+    // a windows DLL (decision 0574): Xo's PE linker writes it (its
+    // export directory and DllMain, pelink.xo), with its PDB
+    if o.lib == "static" {
+      fail(os, "--lib=static: a windows static library is not supported yet (decision 0574)")
+    }
+  } else {
+    o.linker = "cc"
+    o.assembler = "cc"
+    // no embedded DWARF: xo's segment added after cc's link breaks a
+    // dylib's chained fixups (stage 2: a dSYM beside it)
+    if o.debug_info.is_empty() {
+      o.debug_info = "off"
+    }
+  }
+  o
+}
+
+/// A library's exports, its C header and a windows DLL's import library
+/// (decision 0574; out of build_native, task #1096)
+fn lib_outputs(os: Os, o0: Opts, c: check.Checker) -> Opts {
+  var o = o0
+  if !o.lib.is_empty() {
+    // the library's exports (a shared library's symbol list, a windows
+    // DLL's export directory), even with no -o
+    o.lib_exports = c_export_names(c)
+    if o.lib_exports.is_empty() && o.targets.starts_with("wasip") {
+      // a reactor with no export is a module nothing can call (decision
+      // 0688 item 5)
+      fail(os, "--lib=${o.lib} --targets=${o.targets}: the package has no `as c` function, so the module would export nothing (decision 0688)")
+    }
+  }
+  if !o.lib.is_empty() && !o.out.is_empty() && !o.targets.starts_with("wasip") {
+    // the library's header beside it (decision 0574; a wasm reactor's
+    // host is JavaScript or a wasm runtime, not C: none)
+    let (hp, guard) = c_header_path(o.out)
+    if let Err(e) = os.fs.write(hp, c_header(c, guard).bytes()) {
+      fail(os, "write ${hp}: ${e}")
+    }
+    // a windows DLL's import library beside it, NAME.lib (MSVC's link
+    // and lld-link link a C program with it)
+    if o.lib == "shared" && o.targets.starts_with("windows/") {
+      let slash = o.out.rfind("/") ?? -1
+      let dll = o.out[slash + 1..o.out.len()]
+      let lp = "${o.out.trim_suffix(".dll")}.lib"
+      let arch = o.targets.split(",")[0].split("/")[1]
+      if let Err(e) = os.fs.write(lp, macho.import_lib_for(dll, c_runtime_exports() + o.lib_exports, arch)) {
+        fail(os, "write ${lp}: ${e}")
+      }
+    }
+  }
+  o
+}
+
+/// The per-function cache's spill directory and the parts' text spill
+/// (decisions 0418, 0629) set on fc (out of build_native, task #1096)
+fn fn_cache_dirs(os: Os, o: Opts, fc0: arm64.FnCache, fdir: Str, dir: Str, tgoos: Str, march: Str) -> arm64.FnCache {
+  var fc = fc0
+  if !fdir.is_empty() && !fc.verify {
+    // decision 0418: each part's new entries go to a file in the
+    // build's spill directory as the part finishes, read back by the
+    // store; a directory of its own, which the binary cache keys skip
+    // (key_tree): in dir itself a cold build's spills changed the
+    // link's key from the warm build's, which makes none, so the
+    // second build missed the binary cache (TestMachoBinCache,
+    // 2026-10-30); emptied first so an earlier build's do not pile up
+    let sd = "${dir}/${SPILL_DIR}"
+    os.fs.remove_all(sd).ignore_err("none from an earlier build")
+    if os.fs.create_dir_all(sd).is_ok() {
+      fc.spill_dir = sd
+      fc.fs = Some(os.fs)
+    }
+  }
+  // decision 0629: past XO_TEXT_SPILL MB of the parts' text (256 by
+  // default; on: 0, off: never), each part's text goes to a file of its
+  // own as the part finishes, removed from the directory at once (only
+  // its handle names it, so a crash or a stop leaves nothing), and the
+  // passes after emit and the assembler read the parts back one at a
+  // time; the targets whose parts Xo's own passes and assembler read
+  // (darwin, linux, freebsd; not `xo asm`, --emit=asm or windows)
+  let tspill = os.env.get("XO_TEXT_SPILL") ?? ""
+  if tspill != "off" && (tgoos is "darwin" | "linux" | "freebsd") && (march == "arm64" || march == "amd64") && o.cmd != "asm" && o.asm_path.is_empty() {
+    let keep = if tspill == "on" { 0 } else if tspill.is_empty() { 256 } else { Int.parse(tspill) ?? fail(os, "XO_TEXT_SPILL=${tspill}: want on, off, or a size in MB (decision 0629)") }
+    let td = "${dir}/${TEXT_SPILL_DIR}"
+    os.fs.remove_all(td).ignore_err("none from an earlier build")
+    if os.fs.create_dir_all(td).is_ok() {
+      fc.text_dir = td
+      fc.text_keep = keep * 1048576
+      fc.fs = Some(os.fs)
+    }
+  }
+  fc
+}
+
+/// The per-function cache's store and the checks after code generation
+/// (out of build_native, task #1096); t after them
+fn after_emit(os: Os, o: Opts, phases: Bool, t0: Time, fdir: Str, fpk: Pack, fc: arm64.FnCache, p: arm64.Program, dump_want: Str, dump_near: List[Str]) -> Time {
+  var t = t0
+  if !fdir.is_empty() {
+    // a build the run cache keys (a test's, or a build's or run's under
+    // on by default): the unchanged builds after it are served
+    // whole, so its first is the only one that can pack the parts
+    fn_cache_store(os, fdir, fpk, fc, fn_src(p), part_src(p), !o.run_key.is_empty())
+    cache_note(os, phases, "functions", p.reused, fc.keys.len())
+    if !fc.part_keys.is_empty() {
+      cache_note(os, phases, "parts", p.parts_reused, fc.part_keys.len())
+    }
+    if !p.part_mismatches.is_empty() {
+      fail(os, "XO_BACKEND_CACHE=verify: ${p.part_mismatches.len()} parts differ from their cache entries, the first part ${p.part_mismatches[0]}")
+    }
+    if !p.mismatches.is_empty() {
+      fail(os, "XO_BACKEND_CACHE=verify: ${p.mismatches.len()} functions differ from their cache entries, the first ${p.mismatches[0]}")
+    }
+    // the per-function and part cache's stores (they were counted in
+    // the next lap: darwin's hollow, windows' write)
+    t = lap(os, phases, "fn_store", t)
+  }
+  write_dumps(os, p.dumps)
+  if !dump_want.is_empty() && !p.dumps.any(fn(d) { d.0 == dump_want }) {
+    os.stdio.eprintln("xo: XO_DUMP_FN=${dump_want}: no function of that name reached the backend (inlined into every caller and removed, unused, or misspelled; XO_INLINE_REPORT=1 lists the functions)")
+    if !dump_near.is_empty() {
+      os.stdio.eprintln("  functions whose names end with it: ${dump_near.join(", ")}")
+    }
+  }
+  if !p.err.is_empty() {
+    fail(os, p.err)
+  }
+  if !p.skipped.is_empty() {
+    fail_unsupported(os, "the emitter skipped ${p.skipped[0]}")
+  }
+  t
+}
+
+/// A symbol of a darwin program that nothing defines (arm64 undef.xo), out
+/// of build_native (task #1096); t after the check
+fn undef_check(os: Os, ctx: Ctx, o: Opts, p: arm64.Program, inc: IncrOut?, sep_objs: List[Str], conc: Bool, tgoos: Str, gstd_obj: Bool, phases: Bool, t0: Time) -> Time {
+  var t = t0
+  if tgoos == "darwin" && o.cmd != "asm" && !gstd_obj {
+    let und0 = match inc {
+      Some(r) => r.undef
+      None => if p.parts.len() > 1 { arm64.undefined_xo_parts(p.parts) } else { arm64.undefined_xo([p.asm]) }
+    }
+    let und = sepcomp_undefined(os, ctx, und0, sep_objs, conc)
+    if !und.is_empty() {
+      let (sym, at) = und[0]
+      let rt = if sym.starts_with("_xo_x_") { "" } else { " (the runtime call rt.${sym.trim_prefix("_xo_")}: no backend lowers it, so call it through its std wrapper)" }
+      fail(os, "`${sym}` is named in `${at}` but no function of the program defines it${rt}${if und.len() > 1 { "; ${und.len() - 1} more" } else { "" }}")
+    }
+    t = lap(os, phases, "undef", t)
+  }
+  t
+}
+
+/// A build's source hashes and its layout file (decisions 0354, 0403), out
+/// of build_native (task #1096): o with them, and XO_SEP_PGO's seeds and depth
+fn layout_opts(os: Os, o0: Opts, c: check.Checker, root: Str) -> (Opts, Set[Str], Int) {
+  var o = o0
+  var sep_fns = c.sep_fns
+  var sep_depth = c.sep_depth
+  o.binfo_sources = binfo_sources(c, root, o.wd)
+  // the layout file (decision 0403): --layout=FILE, else the module
+  // root's xo.layout when it is there; a source of the build, so its
+  // hash is among the sources (the build id follows it)
+  if o.layout != "off" {
+    let lp = if o.layout.is_empty() { "${root}/xo.layout" } else { o.layout }
+    match os.fs.read(lp) {
+      Ok(b) => {
+        o.layout_text = b.to_str() ?? ""
+        o.binfo_sources["xo.layout"] = crypto.sha256(b).to_hex()
+        // the file's functions as symbols, hot first, for the link
+        // (stage 1b); a bad file is reported where the order is made
+        if let Ok(l) = parse_layout(o.layout_text) {
+          var names: List[Str] = []
+          for (n, _) in l.fns {
+            names.push(n)
+          }
+          o.layout_syms = layout_order(names, l).map(fn(i) { "_${arm64.mangle_fn(names[i])}" })
+          // EXPERIMENT (task #712, XO_SEP_PGO=1): the callee of each
+          // edge with at least 1% of the samples is built from source
+          // with its callees (XO_SEP_DEPTH, 6 by default here)
+          if (os.env.get("XO_SEP_PGO") ?? "") == "1" {
+            var total = 0
+            for (_, w) in l.fns {
+              total += w
+            }
+            for (k, w) in l.edges {
+              let parts = k.split(" ")
+              if parts.len() == 2 && w * 100 >= total {
+                sep_fns.add(parts[1])
+              }
+            }
+            if os.env.get("XO_SEP_DEPTH") == None {
+              sep_depth = 6
+            }
+            os.stdio.eprintln("sep pgo: ${sep_fns.len()} seeds, depth ${sep_depth}: ${sep_fns.to_list().sort().join(",")}")
+          }
+        }
+      }
+      Err(e) => if !o.layout.is_empty() {
+        fail(os, "--layout: ${lp}: ${e}")
+      }
+    }
+  }
+  (o, sep_fns, sep_depth)
 }
 
 /// The generated text t with the real paths in its .debug_str slots

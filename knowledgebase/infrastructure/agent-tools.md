@@ -450,7 +450,8 @@ yourself.
   `scripts/lead/golden-trace.sh [HOST_ENV...]` builds the trace on hosts
   4 and 2 (a plain lease each: no figure needs a quiet host); `scripts/goldsel/trace.sh OUT` builds
   one in a checkout with bin/xo; its clang wrapper marks a function over
-  4,000 blocks optnone (scripts/goldsel/optnone.sh, task #1093). Last verified: 2026-12-01.
+  4,000 blocks optnone (scripts/goldsel/optnone.sh, task #1093; since
+  build_native's split, #1096, it marks the two inline_rt functions). Last verified: 2026-12-01.
 - The loops under launchd (#80, owner 2026-11-15: a loop started from a
   session died with it): `launchd-install.sh ctier|mainwatch` (installed
   by install.sh) runs `~/xo-lead/agents/NAME.sh` as `org.xolang.NAME`

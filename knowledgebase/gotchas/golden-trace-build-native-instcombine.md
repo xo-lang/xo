@@ -31,6 +31,19 @@ whole trace (995 goldens on each backend) 1,838 s at 6.6 GB peak, host 2,
 per function, and a function that is not optimized inlines nothing.
 Test: scripts/lead/goldtrace_optnone_test.sh (TestLeadShell).
 
+Follow-up (task #1096, 2026-12-01): build_native is split into phase
+functions (build_llvm, link_target, win_amd64_target, win_arm64_target,
+build_wasm_native, lib_opts, lib_outputs, fn_cache_dirs, after_emit,
+undef_check, layout_opts), 1,918 source lines to 554. A plain
+`xo build --backend=llvm ./compiler/xo` (caches off) on host 3 went from
+1,219 s to 497 s: the slowest part's clang from 625 s (prog.0.o) to
+67 s (prog.9.o), the LTO link 332 s to 143 s, xo's peak heap 8,342 MB to
+7,296 MB (notes/xo-lang-2/l1096-before4.log, l1096-after4.log). On host 2
+both builds were OOM-killed at the LTO link (ld.lld 21 GB). optnone.sh
+stays: x.arm64.G.inline_rt (6,880 blocks) and x.llvm.Gen.inline_rt
+(6,147) are over its 4,000. Test: internal/repotest TestBuildNativeSplit
+caps build_native and its phase functions at 700 lines.
+
 How to avoid: when one LLVM build's time is out of line, look for the
 one slow part before adding jobs (`-ftime-report` on its .ll, then its
 largest functions by block count), and see
