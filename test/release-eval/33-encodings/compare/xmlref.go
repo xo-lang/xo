@@ -91,7 +91,13 @@ type xnode struct {
 	children []*xnode
 }
 
-func xparse(text string) (*xnode, error) {
+func xparse(text string) (*xnode, error) { return xparseLead(text, false) }
+
+// xparseLead is xparse; with skipLead, text before the root element is
+// skipped as std/xmlcodec parse_root does since f54d1e7f2d (Go's
+// Unmarshal reads tokens to the first start element), and the rest of
+// the stream (a second root, text after the root) is still checked.
+func xparseLead(text string, skipLead bool) (*xnode, error) {
 	d := xdecoder(text, true)
 	var stack []*xnode
 	var root *xnode
@@ -123,7 +129,7 @@ func xparse(text string) (*xnode, error) {
 			continue
 		case xml.CharData:
 			if len(stack) == 0 {
-				if strings.TrimLeft(string(v), " \t\r\n") != "" {
+				if (root != nil || !skipLead) && strings.TrimLeft(string(v), " \t\r\n") != "" {
 					return nil, errors.New("xml: text outside the root element")
 				}
 				continue
@@ -216,6 +222,8 @@ var _ = fmt.Sprint
 // syntax error anywhere wins over a value error before it, and text after
 // the root element is a syntax error where Go stops reading": the first
 // error of the whole token stream (as parse finds it) is the result.
+// Text before the root element is skipped first, as xmlcodec
+// parse_root does since f54d1e7f2d (xparseLead).
 // Text before the root element (or text and no element: the spec says
 // "a text with no element is EOF") is Go's answer here; an XDNOTE line
 // marks such a case for compare.py.
@@ -226,7 +234,7 @@ func xmlDecode(o *out, s string) {
 	if before && (err == nil || err == io.EOF) {
 		fmt.Fprintf(o.w, "XDNOTE %s text-before-root\n", o.id)
 	}
-	if _, perr := xparse(s); perr != nil && perr.Error() != "xml: no root element" && err != io.EOF && !(before && err == nil) {
+	if _, perr := xparseLead(s, true); perr != nil && perr.Error() != "xml: no root element" && err != io.EOF {
 		o.bad("XD", perr.Error())
 		return
 	}
