@@ -3325,6 +3325,47 @@ test "ChaCha20-Poly1305 seals and opens every length to 200 as Go's" {
   expect(digest(crypto.Hash.Sha256, all.freeze()).to_hex()) == "51da9b9c7dcf1240520fef63bd32272875d886e1feac3f6a222de9230e9a95f8"
 }
 
+// Additional data of 0 to 200 bytes by 7 with messages of 0 to 200 by 3:
+// small_tag hashes the padded aad, ciphertext and lengths in one call
+// when they fit its 192 bytes of scratch and in three otherwise (task
+// #1076); the SHA-256 of the sealed messages is x/crypto v0.57.0's
+// chacha20poly1305 over the same inputs.
+test "ChaCha20-Poly1305 seals every aad and message length as Go's" {
+  var kb = BytesBuilder.with_capacity(32)
+  for i in 0..32 {
+    kb.write_byte(UInt8((i * 11 + 1) & 255))
+  }
+  let k = aead_key(crypto.Aead.ChaCha20Poly1305, kb.freeze()) ?? e => fault(e.msg)
+  var all = BytesBuilder.new()
+  var al = 0
+  while al <= 200 {
+    var ab = BytesBuilder.with_capacity(al)
+    for i in 0..al {
+      ab.write_byte(UInt8((i * 13 + al) & 255))
+    }
+    let aad = ab.freeze()
+    var n = 0
+    while n <= 200 {
+      var nb = BytesBuilder.with_capacity(12)
+      for i in 0..12 {
+        nb.write_byte(UInt8((al + n + i) & 255))
+      }
+      let nonce = nb.freeze()
+      var pb = BytesBuilder.with_capacity(n)
+      for j in 0..n {
+        pb.write_byte(UInt8((j * 29 + 7) & 255))
+      }
+      let pt = pb.freeze()
+      let sealed = k.seal(nonce, pt, aad)
+      all.write(sealed)
+      expect(k.open(nonce, sealed, aad).ok()) == Some(pt)
+      n += 3
+    }
+    al += 7
+  }
+  expect(digest(crypto.Hash.Sha256, all.freeze()).to_hex()) == "53eb0f12fca3309cc6f5bfbe8e27e5bcd8c763abb10fde4c3cee255143b7ba8d"
+}
+
 // RSA decryption against Go (decision 0764 stage F): the property test
 // draws what internal/stdtest/rsafuzz_test.go built (decision 0618) for a
 // fixed 2048-bit key: every ciphertext length from 0 to k + 2, OAEP

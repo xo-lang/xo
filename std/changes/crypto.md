@@ -1,5 +1,17 @@
 # std/crypto changes
 
+## 2026-12-01: perf: ChaCha20-Poly1305 seals and opens a small message with one Poly1305 call, 6% faster on amd64
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1076 (stdproven perf crypto on the linux/amd64 host: chacha_small 1.101 of Go; 40 merged profiles put the ChaCha20 kernel at 125 ns of a 64 byte seal or open against Go's whole 154, and small_tag's three absorb calls at 46 ns)
+- Go reference: golang.org/x/crypto/chacha20poly1305 (chacha20poly1305_generic.go's seal and open)
+- Change: chacha.xo's small_tag (the amd64 path for messages up to 192 bytes) copies the additional data and ciphertext, each padded to 16 bytes, and the lengths block into the thread's scratch and hashes them in one cpu.poly_blocks call when they fit 192 bytes, instead of three calls that each stored and reloaded the Poly1305 state; larger inputs keep the three calls
+- Measured: `xo bench --ab` on the linux/amd64 host, bench/perf/aead chacha_small, 4 rounds, 4a9c13a874 to this change: wall 0.939 (95%: 0.937 to 0.946), cpu 0.928 (0.91 to 0.935), too short for xo bench's verdict; the eight aead workloads print the same checksums before and after
+- Test: std/native/crypto_test.xo "ChaCha20-Poly1305 seals every aad and message length as Go's" (aad 0 to 200 by 7, messages 0 to 200 by 3, the SHA-256 of the sealed messages from x/crypto v0.57.0; passes on linux/amd64 and darwin/arm64)
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
 ## 2026-12-01: security: a hash state's byte count wraps as Go's instead of faulting
 
 - Kind: security

@@ -343,6 +343,10 @@ fn absorb_at(p: Poly, a: Int, n: Int, hibit: Int) -> Poly {
 /// hashes (past its state's 48).
 const PAD = 64
 
+/// The bytes of the thread's 256 byte scratch from PAD on, the most
+/// small_tag lays out to hash in one call.
+const TAG_ROOM = 192
+
 /// absorb of one 16 byte block of the words lo and hi (little endian),
 /// written in the scratch at PAD.
 fn absorb_words(p: Poly, lo: Int, hi: Int, hibit: Int) -> Poly {
@@ -728,11 +732,32 @@ fn small_at(n: Int) -> Int { if n <= 64 { 64 } else { 192 } }
 /// m and additional data aad, under the Poly1305 key at k (small4's, read
 /// before anything is written): no allocation. The full blocks are
 /// hashed where they are, the rest padded and the lengths in the
-/// thread's scratch at PAD (one or two blocks).
+/// thread's scratch at PAD (one or two blocks); when the padded input
+/// fits TAG_ROOM, all of it is copied there and hashed in one call.
 fn small_tag(k: Int, aad: Bytes, m: Int, n: Int) -> (Int, Int) {
   let s0 = rt.mem_load(k, 16, 8)
   let s1 = rt.mem_load(k, 24, 8)
   var p = Poly{h0: 0, h1: 0, h2: 0, r0: rt.mem_load(k, 0, 8) & 0x0FFFFFFC0FFFFFFF, r1: rt.mem_load(k, 8, 8) & 0x0FFFFFFC0FFFFFFC}
+  let ap = (aad.len() + 15) & -16
+  let mp = (n + 15) & -16
+  if ap + mp + 16 <= TAG_ROOM {
+    // the whole AEAD input (aad padded, the ciphertext padded, the
+    // lengths) laid out in the scratch at PAD and hashed in one call:
+    // three calls, each storing and reloading the state, took 46 ns of a
+    // 64 byte seal against Go's whole Poly1305 (amd64 host, 2026-12-01)
+    let b = obj.scratch().wrapping_add(PAD)
+    var w = 0
+    while w < ap + mp {
+      rt.mem_store(b, w, 0, 8)
+      w += 8
+    }
+    rt.mem_copy(b, raw.bytes_addr(aad), aad.len())
+    raw.alive(aad)
+    rt.mem_copy(b.wrapping_add(ap), m, n)
+    rt.mem_store(b, ap + mp, aad.len(), 8)
+    rt.mem_store(b, ap + mp + 8, n, 8)
+    return poly_words(absorb_at(p, b, ap + mp + 16, shl(1, 24)), s0, s1)
+  }
   if aad.len() > 0 {
     p = absorb_tail(p, aad, 0, false)
   }
