@@ -557,3 +557,47 @@ test "parse_pem stops where Go's pem.Decode stops after a header line that swall
   let none = x509.parse_pem((mid + EM_ROOT).bytes()) ?? e => fault(e.msg)
   expect(none.len()) == 0
 }
+
+// task #922 (found by #874's x509 scaling): verify scanned every root of
+// a pool for the leaf's DER and for each parent, and every intermediate,
+// so 200 verifies took 20 ms against 1,000 roots and 244 ms against 10,000
+// on the Mac (Go: constant, CertPool.byName). With 5,000 roots and 5,000
+// intermediates of other names, 200 verifies stay within three times
+// their time against 10 roots, plus 15 ms (the best of 3 rounds each).
+test "verify against 5,000 roots and intermediates takes about as long as against 10 (Go's CertPool.byName)" uses (rand, clock) {
+  let k = crypto.generate_key(os.rand, crypto.KeyAlg.Ed25519).or_fault("key")
+  let rt = x509.Template{serial: b"\x01", subject: x509.Name{common_name: "Guard Root"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, is_ca: true, key_usage: [x509.KeyUsage.CertSign]}
+  let root = x509.create_certificate(os.rand, rt, k.public_key(), None, k).or_fault("root")
+  let lt = x509.Template{serial: b"\x02", subject: x509.Name{common_name: "leaf"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, dns_names: ["guard.example"], ext_key_usage: [x509.ExtKeyUsage.ServerAuth]}
+  let leaf = x509.create_certificate(os.rand, lt, k.public_key(), Some(root), k).or_fault("leaf")
+  var others: List[x509.Certificate] = []
+  for i in 0..5000 {
+    let t = x509.Template{serial: b"\x03", subject: x509.Name{common_name: "Other ${i}"}, not_before: Time.UNIX_EPOCH, not_after: Time.UNIX_EPOCH + 1000h, is_ca: true, key_usage: [x509.KeyUsage.CertSign]}
+    others.push(x509.create_certificate(os.rand, t, k.public_key(), None, k).or_fault("other"))
+  }
+  let opts_of = fn(n: Int) -> x509.VerifyOptions {
+    var rs = others[0..n]
+    rs.push(root)
+    x509.VerifyOptions{root_pool: Some(x509.cert_pool(rs).or_fault("roots")), intermediate_pool: Some(x509.cert_pool(others[0..n]).or_fault("inters")), dns_name: "guard.example", at: Time.UNIX_EPOCH + 10h}
+  }
+  let best = fn(o: x509.VerifyOptions) -> Duration {
+    var b = 1000s
+    for _ in 0..3 {
+      let t0 = os.clock.now()
+      for _ in 0..200 {
+        let chains = leaf.verify(o).or_fault("verify")
+        expect(chains.len()) == 1
+      }
+      let took = os.clock.now() - t0
+      if took < b {
+        b = took
+      }
+    }
+    b
+  }
+  let small = best(opts_of(10))
+  let big = best(opts_of(5000))
+  if big >= small * 3 + 15ms {
+    fault("5,000 roots: ${big}, 10 roots: ${small}")
+  }
+}

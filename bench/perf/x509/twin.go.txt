@@ -159,10 +159,14 @@ func main() {
 			}
 			s += len(chains) + len(chains[0])
 		}
-	case "verify150", "pool150":
+	case "verify150", "pool150", "pool5k":
 		cs := parsePEM(chain)
 		roots := x509.NewCertPool()
-		for i := 0; i < 149; i++ {
+		n := 149
+		if w == "pool5k" {
+			n = 4999
+		}
+		for i := 0; i < n; i++ {
 			seed := make([]byte, 32)
 			seed[0], seed[1] = byte(i%256), byte(i/256)
 			for j := 2; j < 32; j++ {

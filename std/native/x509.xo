@@ -429,10 +429,15 @@ struct CertPool {
   seen: Map[Bytes, Bool]
   /// AddCertWithConstraint's constraints, by DER.
   constraints: Map[Bytes, fn(List[x509.Certificate]) -> () ! x509.CertErr]
+  /// The places in parsed of each raw subject, in the order added (Go's
+  /// CertPool.byName): verify looks up the subjects it needs instead of
+  /// scanning every certificate (task #922: 200 verifies took 20 ms with
+  /// 1,000 roots, 244 ms with 10,000).
+  by_name: Map[Bytes, List[Int]]
 }
 
 fn cert_pool(certs: List[x509.Certificate]) -> CertPool ! x509.CertErr {
-  var p = CertPool{parsed: [], certs: [], seen: {}, constraints: {}}
+  var p = CertPool{parsed: [], certs: [], seen: {}, constraints: {}, by_name: {}}
   for c in certs {
     p.add(c)?
   }
@@ -443,10 +448,61 @@ fn (var p: CertPool) add(c: x509.Certificate) -> () ! x509.CertErr {
   if p.seen.contains(c.raw) {
     return Ok(())
   }
-  p.parsed.push(lcert(c)?)
+  let lc = lcert(c)?
+  var at = p.by_name.get(lc.subject) ?? []
+  at.push(p.parsed.len())
+  p.by_name[lc.subject] = at
+  p.parsed.push(lc)
   p.certs.push(c)
   p.seen.put(c.raw, true)
   Ok(())
+}
+
+/// The certificates of p whose subject is one of names, in the order
+/// they were added: what Go's findPotentialParents reaches through
+/// byName.
+fn (p: CertPool) named(names: List[Bytes]) -> List[lx.Cert] {
+  var at: List[Int] = []
+  var seen: Map[Bytes, Bool] = {}
+  for n in names {
+    if seen.contains(n) {
+      continue
+    }
+    seen[n] = true
+    for i in p.by_name.get(n) ?? [] {
+      at.push(i)
+    }
+  }
+  at.sort()
+  at.map(fn(i) { p.parsed[i] })
+}
+
+/// The intermediates of p a chain from leaf can use: those whose subject
+/// is the issuer of leaf or of another one reached, in the order added.
+/// The others are never a parent (build looks only for issuers), so a
+/// pool of thousands costs verify the few it reaches.
+fn (p: CertPool) reachable(leaf: lx.Cert, also: List[lx.Cert]) -> List[lx.Cert] {
+  var want: List[Bytes] = [leaf.issuer]
+  for x in also {
+    want.push(x.issuer)
+  }
+  var done: Map[Bytes, Bool] = {}
+  var at: List[Int] = []
+  var k = 0
+  while k < want.len() {
+    let n = want[k]
+    k += 1
+    if done.contains(n) {
+      continue
+    }
+    done[n] = true
+    for i in p.by_name.get(n) ?? [] {
+      at.push(i)
+      want.push(p.parsed[i].issuer)
+    }
+  }
+  at.sort()
+  at.map(fn(i) { p.parsed[i] })
 }
 
 fn (var p: CertPool) add_cert_with_constraint(c: x509.Certificate, constraint: fn(List[x509.Certificate]) -> () ! x509.CertErr) -> () ! x509.CertErr {
@@ -516,14 +572,19 @@ fn pool_check(roots: CertPool?, inters: CertPool?) -> xv.Check {
 
 fn (p: CertPool) len() -> Int { p.certs.len() }
 
-/// A pool's parsed certificates, then those of a list parsed now.
-fn parsed_of(pool: CertPool?, list: List[x509.Certificate]) -> List[lx.Cert] ! x509.CertErr {
+/// The intermediates verify may use: those of the pool a chain from leaf
+/// reaches (CertPool.reachable, through the list's too), then the list's.
+fn inters_of(pool: CertPool?, list: List[x509.Certificate], leaf: lx.Cert) -> List[lx.Cert] ! x509.CertErr {
+  var tail: List[lx.Cert] = []
+  for x in list {
+    tail.push(lcert(x)?)
+  }
   var out: List[lx.Cert] = match pool {
-    Some(p) => p.parsed
+    Some(p) => p.reachable(leaf, tail)
     None => []
   }
-  for x in list {
-    out.push(lcert(x)?)
+  for x in tail {
+    out.push(x)
   }
   Ok(out)
 }
@@ -535,17 +596,22 @@ fn parsed_of(pool: CertPool?, list: List[x509.Certificate]) -> List[lx.Cert] ! x
 /// looked up; with 150 roots, verify parsed all 150 per call. A root
 /// without its raw subject (a Certificate built by hand) is parsed.
 fn roots_of(pool: CertPool?, list: List[x509.Certificate], leaf: lx.Cert, inters: List[lx.Cert]) -> List[lx.Cert] ! x509.CertErr {
-  if list.is_empty() {
-    return parsed_of(pool, list)
-  }
-  var wanted: Map[Bytes, Bool] = {}
-  wanted[leaf.issuer] = true
+  // the leaf's own subject too: a leaf that is itself a root verifies
+  // alone (x509verify.run compares its DER with the roots')
+  var names: List[Bytes] = [leaf.subject, leaf.issuer]
   for i in inters {
-    wanted[i.issuer] = true
+    names.push(i.issuer)
   }
   var out: List[lx.Cert] = match pool {
-    Some(p) => p.parsed
+    Some(p) => p.named(names)
     None => []
+  }
+  if list.is_empty() {
+    return Ok(out)
+  }
+  var wanted: Map[Bytes, Bool] = {}
+  for n in names {
+    wanted[n] = true
   }
   for x in list {
     if x.subject.raw.is_empty() || wanted.contains(x.subject.raw) {
@@ -557,7 +623,7 @@ fn roots_of(pool: CertPool?, list: List[x509.Certificate], leaf: lx.Cert, inters
 
 fn certificate_verify(c: x509.Certificate, opts: x509.VerifyOptions) -> List[List[x509.Certificate]] ! x509.CertErr {
   let leaf = lcert(c)?
-  let inters = parsed_of(rt.cast[x509.CertPool?, CertPool?](opts.intermediate_pool), opts.intermediates)?
+  let inters = inters_of(rt.cast[x509.CertPool?, CertPool?](opts.intermediate_pool), opts.intermediates, leaf)?
   let roots = roots_of(rt.cast[x509.CertPool?, CertPool?](opts.root_pool), opts.roots, leaf, inters)?
   var usages: List[Str] = []
   for u in opts.key_usages {

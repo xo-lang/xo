@@ -3,10 +3,10 @@
 // verify_test.go, Copyright 2009 The Go Authors, BSD-style license) from
 // PEM 20,000 times, and verify it 5,000 times at Go's test time with its
 // DNS name (verify150: 2,000 times among 150 roots; pool150: the same
-// roots in a CertPool), make an Ed25519 self-signed certificate 20,000 times, and
+// roots in a CertPool; pool5k: 5,000 roots in a CertPool), make an Ed25519 self-signed certificate 20,000 times, and
 // parse a CRL of 100 revoked certificates (derCRLBase64 of Go's
 // x509_test.go) 20,000 times; `none` is the setup alone. Usage:
-// `<program> none|parse|verify|verify150|pool150|create|crl`. Prints `<workload> <checksum>`; the twin prints the
+// `<program> none|parse|verify|verify150|pool150|pool5k|create|crl`. Prints `<workload> <checksum>`; the twin prints the
 // same.
 use std/base64
 use std/crypto
@@ -71,11 +71,13 @@ fn main(os: Os) uses stdio, env, rand {
       let chains = cs[0].verify(opts).ok() ?? fault("verify")
       s += chains.len() + chains[0].len()
     }
-  } else if w == "pool150" {
-    // verify150 with the roots in a CertPool (decision 0626)
+  } else if w == "pool150" || w == "pool5k" {
+    // verify150 with the roots in a CertPool (decision 0626); pool5k
+    // with 5,000 roots (task #922: verify found parents by a scan)
     let cs = x509.parse_pem(chain).ok() ?? fault("parse")
     var roots: List[x509.Certificate] = []
-    for i in 0..149 {
+    let n = if w == "pool5k" { 4999 } else { 149 }
+    for i in 0..n {
       var seed = BytesBuilder.new()
       seed.write_byte(UInt8(i % 256))
       seed.write_byte(UInt8(i / 256))
