@@ -1,9 +1,9 @@
 kind: gotests
 module: xml
 result: pass
-commit: d1b9d1c63
-source: eabed39f6a91c9b36cec510fac8c0c63dd45c67e8fefa9bed6b80a8a2f872714
-date: 2026-11-19
+commit: a0deb0455
+source: 6025eee47bd2a078620532f57d55f7e872e8305190b41960d1ff3b39d3f962a3
+date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" xml
 measure: 150 cases from 16 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 20 elements skipped (inputs not literals)
@@ -27,5 +27,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - encoding/xml xml_test.go characterTests (raw): 9 cases, 0 skipped
 - encoding/xml xml_test.go xmlInput (raw): 39 cases, 0 skipped
 
-- arm64: 150 cases, 0 mismatches, 29ms
-- llvm: 150 cases, 0 mismatches, 5ms
+- arm64: 150 cases, 0 mismatches, 4ms
+- llvm: 150 cases, 0 mismatches, 4ms

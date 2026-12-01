@@ -1,9 +1,9 @@
 kind: gotests
 module: uniclass
 result: pass
-commit: 7e7885a5a
-source: 87fb24873656d07b207bb28a302d371e8afbc3bba56ba417169d9968e843c66e
-date: 2026-11-19
+commit: a0deb0455
+source: 69af33c298e32d953cfc9b5b2c755df4044c8dde1a24716c2addac84940410b6
+date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" uniclass
 measure: 74 cases from 2 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
@@ -13,5 +13,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - unicode script_test.go inCategoryTest (class): 39 cases, 0 skipped
 - unicode script_test.go inPropTest (class): 35 cases, 0 skipped
 
-- arm64: 74 cases, 0 mismatches, 5ms
-- llvm: 74 cases, 0 mismatches, 5ms
+- arm64: 74 cases, 0 mismatches, 4ms
+- llvm: 74 cases, 0 mismatches, 4ms
