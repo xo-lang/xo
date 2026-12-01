@@ -4474,7 +4474,11 @@ call and its result, plus scheduler decisions.
   and none is queued, with a report of who waits: the wait cycle through
   `await`, scope ends and mutex holders (`held by task 3 since main.xo:8`),
   else every blocked task, at the first one's location; channels and
-  mutexes are not named by the place that made them (task #842).
+  mutexes are not named by the place that made them (task #842). The
+  locations where tasks wait (`at`, `since`) come from the line table, so
+  a build without debug information (on the LLVM backend `-s`, and
+  `--release` without `--debug-info`) prints the report without them;
+  `spawned at` stays.
 - `dbg(expr)` prints the expression source and its `Debug` value, returns the
   value, and is rejected by `xo build --ci` (decision 0265). It prints one
   line on standard error, `[file.xo:LINE:COL] expr = value`, on every

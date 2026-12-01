@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -141,7 +142,10 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 				// (prof.xo, 2026-10-25); the build with symbols prints the
 				// frames, which want.txt leaves out
 				got := strings.Replace(runs[0].String(), "traceback: (no function symbols: built with -s, or stripped)\n", "", 1)
-				if got != string(want) {
+				// a stripped build has no line table, so its deadlock report
+				// (XO-F001) names no park sites; it must be want.txt with
+				// exactly those positions gone (task #1056)
+				if got != string(want) && got != deadlockNoLines(string(want)) {
 					t.Errorf("the output differs without debug information (-s) from want.txt, which the build with it (TestGolden) prints\n--- -s\n%s\n--- want.txt\n%s", runs[0], want)
 				}
 				return
@@ -150,5 +154,48 @@ func TestDebugInfoSameOutputLLVM(t *testing.T) {
 				t.Errorf("the output differs with debug information\n--- --release\n%s\n--- --release --debug-info\n%s", runs[0], runs[1])
 			}
 		})
+	}
+}
+
+// deadlockLoc is a position the deadlock report reads from the line
+// table (llrt dump.xo: " at LOC" on the fault and a blocked task, " since
+// LOC" on a mutex holder); "(spawned at LOC)" is compiled in and stays.
+var deadlockLoc = regexp.MustCompile(`(\(spawned)? (at|since) [A-Za-z0-9_./-]+\.xo:[0-9]+`)
+
+// deadlockNoLines is want.txt's output as a build without a line table
+// prints it: the deadlock report (from its "fault: XO-F001" line on)
+// without the positions it reads from the line table.
+func deadlockNoLines(want string) string {
+	i := strings.Index(want, "fault: XO-F001:")
+	if i < 0 {
+		return want
+	}
+	return want[:i] + deadlockLoc.ReplaceAllStringFunc(want[i:], func(m string) string {
+		if strings.HasPrefix(m, "(spawned") {
+			return m
+		}
+		return ""
+	})
+}
+
+// TestDeadlockNoLines checks the stripped form TestDebugInfoSameOutputLLVM
+// accepts for a deadlock report (task #1056).
+func TestDeadlockNoLines(t *testing.T) {
+	want := "exit 70\n--- stdout\nstart at main.xo:1\n--- stderr\n" +
+		"fault: XO-F001: deadlock: every task is blocked at main.xo:8\nblocked:\n" +
+		"main blocked in scope end at main.xo:8 for task 2\n" +
+		"task 2 (spawned at main.xo:9) blocked in send at main.xo:9 on a channel that no task can receive from\n" +
+		"task 3 (spawned at lib/a.xo:4) blocked in lock at lib/a.xo:5 on a mutex, held by task 2 since main.xo:7\n"
+	got := deadlockNoLines(want)
+	exp := "exit 70\n--- stdout\nstart at main.xo:1\n--- stderr\n" +
+		"fault: XO-F001: deadlock: every task is blocked\nblocked:\n" +
+		"main blocked in scope end for task 2\n" +
+		"task 2 (spawned at main.xo:9) blocked in send on a channel that no task can receive from\n" +
+		"task 3 (spawned at lib/a.xo:4) blocked in lock on a mutex, held by task 2\n"
+	if got != exp {
+		t.Errorf("deadlockNoLines:\n%s\nwant:\n%s", got, exp)
+	}
+	if s := "exit 0\n--- stdout\nok at main.xo:3\n"; deadlockNoLines(s) != s {
+		t.Errorf("output without a deadlock report changed: %q", deadlockNoLines(s))
 	}
 }

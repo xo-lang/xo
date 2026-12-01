@@ -44,3 +44,15 @@ DWARF mode one, which the compact step does not take (the walk stopped
 after one frame when it started there). A check on one platform says
 nothing about the other: run a walk change on both.
 
+
+## Third trap: a stripped build has no line table (Observed 2026-11-30, task #1056)
+
+The locations come from dwline (the dSYM on darwin, the ELF's DWARF on
+linux), which an LLVM build without debug information (`-s`, plain
+`--release`) does not have: deadlock_real printed the report without its
+`at main.xo:8` positions, and TestDebugInfoSameOutputLLVM (stripped output
+must be want.txt) failed in the first full llvm run after #842 (the full
+tier was paused, and gates select only goldens whose IR changed). The
+test now accepts want.txt with exactly the line-table positions removed
+(deadlockNoLines; `spawned at` is compiled in and must stay), and the spec
+says so. A report detail read from the line table needs that rule too.
