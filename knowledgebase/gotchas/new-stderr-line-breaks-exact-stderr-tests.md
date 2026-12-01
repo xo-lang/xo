@@ -27,3 +27,5 @@ a push that adds or changes a line every faulting (or every) program
 prints, grep the Go tests for comparisons of whole standard error
 (`errb.String() != want`, `HasSuffix(errb.String()`) and run those tests:
 `git grep -n -E 'Stderr = &|errb\.String\(\)' -- 'internal/*/*_test.go'`.
+
+Follow-up 2026-11-30 (#1056): the first fix missed TestStdDebugMap and TestStdHalfTools, which compare two tracebacks and skip under -short and off darwin/arm64, so only the full arm64 tier on the Mac ran them. Grep every test that compares stderr (`grep -rn "traceback:" internal/*/*_test.go`), not only the ones the gate ran.

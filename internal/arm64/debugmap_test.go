@@ -82,7 +82,8 @@ func TestStdDebugMap(t *testing.T) {
 	}
 	tb := func(s string) string {
 		if i := strings.Index(s, "traceback:"); i >= 0 {
-			return s[i:]
+			// the crash bundle line names a file with the time in it (#1056)
+			return noBundle(s[i:])
 		}
 		return ""
 	}
