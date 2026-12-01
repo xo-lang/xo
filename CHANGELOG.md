@@ -9,7 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
-## v0.56.0 (DRAFT, not tagged; task #1058)
+## v0.56.0 (2026-12-01)
 
 From 0.55.1. The Go backend is gone (decision 0746): `use go`, `xo bind` of Go
 packages, `--hybrid` and `--backend=go` are removed, and record and replay,
