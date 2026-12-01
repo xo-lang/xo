@@ -160,8 +160,8 @@ pub fn write_end(var w: Writer, name: Str) {
 pub fn written(var w: Writer) -> Str { w.out.freeze() }
 
 /// The root element of text, as Go's Unmarshal finds it: text before it
-/// is skipped (Unmarshal reads tokens to the first start element, b86 of
-/// the owner's v0.55.1 evaluation), and a text with no element is `EOF`.
+/// is skipped (Unmarshal reads tokens to the first start element), and
+/// a text with no element is `EOF`.
 /// After the root element it is xml.parse: text there, or a second root,
 /// is xml.parse's error.
 pub fn parse_root(text: Str) -> xml.Element ! xml.XmlErr {
