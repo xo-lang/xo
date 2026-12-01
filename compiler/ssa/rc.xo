@@ -166,6 +166,14 @@ struct Rc {
   um_fi: Int = -1
   um_v: List[List[Use]] = []
   um_set: List[Bool] = []
+  /// set_holes of function sh_fi, by setfield (as lm_fi: -1 for none)
+  sh_fi: Int = -1
+  sh_map: Map[Int, List[Int]] = {}
+  /// set_holes reads Func.holes, the holes InsertRC used, instead of
+  /// finding them (the verifier's Rc: after inlining a setfield chain can
+  /// span blocks, so set_holes_of found none where InsertRC had released
+  /// the field; task #470, macho.store_prepare_half)
+  holes_given: Bool = false
   /// decision 0322's facts of what each function's calls hand back, by
   /// index (apply_uniq, UniqFacts.facts: [0] its List result, [1 + k]
   /// its k-th `var` out; empty for none), and the mark of a reuse they
@@ -813,13 +821,14 @@ fn (var r: Rc) leaf_uses_fresh(f: Func, v: Int) -> List[Use] {
     let a = f.arg(x.args, i)
     let ls = r.leaves(f, a)
     if x.op == Op.SetField && i == 0 {
-      // the replaced field is not used
+      // the replaced field is not used, nor the fields the setfields
+      // after it replace (set_holes)
       let b = r.base(f, a)
-      let pre = "${b.path}.${auxw_int(x.aux)}"
-      let pre_dot = "${pre}."
+      var ks = r.set_holes(f, v)
+      ks.push(auxw_int(x.aux))
       let n0 = out.len()
       for l in ls {
-        if l.path == pre || l.path.starts_with(pre_dot) {
+        if in_fields(l.path, b.path, ks) {
           continue
         }
         out.push(Use{l: l, m: m})
@@ -834,6 +843,103 @@ fn (var r: Rc) leaf_uses_fresh(f: Func, v: Int) -> List[Use] {
     }
     if !ls.is_empty() {
       r.owner_use(out, f, a, v)
+    }
+  }
+  out
+}
+
+/// Whether path is field k of base, or a path in it, for a k in ks.
+fn in_fields(path: Str, base: Str, ks: List[Int]) -> Bool {
+  for k in ks {
+    let pre = "${base}.${k}"
+    if path == pre || path.starts_with("${pre}.") {
+      return true
+    }
+  }
+  false
+}
+
+/// The fields of setfield v's value that the setfields after it replace
+/// before anything else reads them (task #470): v's only uses are field
+/// reads of its other fields and setfield w, of another field, in its
+/// block, whose own holes chain on. A hole holds no reference: v does not
+/// take that field of the value it updates, which its last use before v
+/// then consumes, and v's leaf there is neither released nor consumed.
+/// Without them `e.n = 1; poke(e.a, e.b)` updating both fields by `var`
+/// retained e.b before the call (the setfield of e.a took every other
+/// field), so each write in poke copied the whole list (std/brotli's
+/// hasher_store_range took both lists out of the struct by hand).
+fn (var r: Rc) set_holes(f: Func, v: Int) -> List[Int] {
+  if r.holes_given {
+    return f.holes.get(v) ?? []
+  }
+  if r.sh_fi != r.fi {
+    r.sh_fi = r.fi
+    r.sh_map = set_holes_of(f)
+  }
+  r.sh_map.get(v) ?? []
+}
+
+/// set_holes for every setfield of f with a hole.
+fn set_holes_of(f: Func) -> Map[Int, List[Int]] {
+  var out: Map[Int, List[Int]] = {}
+  var next: Map[Int, Int] = {}
+  var bad: Set[Int] = #{}
+  var reads: Map[Int, List[Int]] = {}
+  var any = false
+  for bl in f.blocks {
+    for w in bl.instrs {
+      let x = f.values[w]
+      for (i, a) in f.args_indexed(x.args) {
+        if f.values[a].op != Op.SetField {
+          continue
+        }
+        if x.op == Op.Field && i == 0 {
+          var rs = reads.get(a) ?? []
+          rs.push(auxw_int(x.aux))
+          reads[a] = rs
+        } else if x.op == Op.SetField && i == 0 && auxw_int(x.aux) != auxw_int(f.values[a].aux) && block_of(x.tb) == block_of(f.values[a].tb) && !next.contains(a) {
+          next[a] = w
+          any = true
+        } else {
+          bad.add(a)
+        }
+      }
+    }
+  }
+  if !any {
+    return out
+  }
+  for e in f.edges {
+    for a in e.args {
+      bad.add(a)
+    }
+  }
+  // a block's setfields from its last: w's holes are known before v's
+  for bl in f.blocks {
+    var j = bl.instrs.len() - 1
+    while j >= 0 {
+      let v = bl.instrs[j]
+      j -= 1
+      if f.values[v].op != Op.SetField || bad.contains(v) {
+        continue
+      }
+      let w = next.get(v) ?? -1
+      if w < 0 {
+        continue
+      }
+      let own = auxw_int(f.values[v].aux)
+      let rs = reads.get(v) ?? []
+      var hs: List[Int] = []
+      let ws = out.get(w) ?? []
+      for k in ws + [auxw_int(f.values[w].aux)] {
+        if k != own && !rs.contains(k) && !hs.contains(k) {
+          hs.push(k)
+        }
+      }
+      if !hs.is_empty() {
+        out[v] = hs
+      }
     }
   }
   out
@@ -1704,6 +1810,7 @@ fn (var r: Rc) rc_func(var f: Func, fi: Int) {
   r.fi = fi
   r.lm_fi = -1
   r.um_fi = -1
+  r.sh_fi = -1
   // a function with no body, one block with no instruction: `xo dev dump
   // ssa --fn=NAME` makes every function NAME matches a root, and a std
   // function no build reaches can be one; walk reads each block's
@@ -1754,9 +1861,14 @@ fn (var r: Rc) rc_func(var f: Func, fi: Int) {
   if r.reltail {
     let _ = share_release_tails(f, r.imm_ret)
   }
+  // the holes walk used, for verify after renumbering and inlining
+  // (Func.holes): found again in the inlined code, other uses make other
+  // holes (task #470's first gate: macho.store_prepare_half did not verify)
+  f.holes = if r.sh_fi == fi { r.sh_map } else { {} }
   renumber(f)
   r.lm_fi = -1
   r.um_fi = -1
+  r.sh_fi = -1
   f.borrowed = r.borrowed[fi]
   f.ret_view = if fi < r.rvp.len() { r.rvp[fi] } else { -1 }
 }
@@ -2436,10 +2548,12 @@ fn (var r: Rc) walk(var f: Func, var c: RcFunc, bl: Int) {
       if mv {
         f.moved[v] = true
       }
+      let hs = if f.values[v].op == Op.SetField { r.set_holes(f, v) } else { [] }
       for l in r.leaves(f, v) {
         let key = leaf_key(l)
         let lv = live.contains(key)
-        if kd == RootKind.Borrowed {
+        if kd == RootKind.Borrowed || (!hs.is_empty() && in_fields(l.path, "", hs)) {
+          // a hole holds nothing (set_holes)
         } else if lv && kd == RootKind.Proj && !mv {
           for x in r.rc_ops(f, Op.Retain, l, bl, 1) {
             after.push(x)

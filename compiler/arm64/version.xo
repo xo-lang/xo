@@ -396,6 +396,9 @@ fn version_apply(var f: ssa.Func, c: VCand, used: List[Int], exit: Int) -> Bool 
       if f.moved.contains(v) {
         f.moved[nv] = true
       }
+      if let Some(ks) = f.holes.get(v) {
+        f.holes[nv] = ks
+      }
       vm[v] = nv
     }
   }

@@ -1075,6 +1075,9 @@ fn (var r: Rc) verify_rc(m: Module, f: Func, faults: List[Bool]) -> List[Str] {
       }
       if r.is_root(f, v) {
         let k = if r.kind(f, v) == RootKind.Owned || f.moved.contains(v) { 1 } else { 0 }
+        // a setfield's holes hold nothing (rc.xo set_holes, as InsertRC
+        // recorded them in Func.holes)
+        let hs = if x.op == Op.SetField { f.holes.get(v) ?? [] } else { [] }
         for i in r.lids(f, v) {
           if r.cur[i] != 0 {
             if !immortal_leaf(f, r.vleaves[i], r.imm_ret) {
@@ -1082,7 +1085,7 @@ fn (var r: Rc) verify_rc(m: Module, f: Func, faults: List[Bool]) -> List[Str] {
             }
           }
           if !r.imm_id(f, i) {
-            r.cset(i, k)
+            r.cset(i, if !hs.is_empty() && in_fields(r.vleaves[i].path, "", hs) { 0 } else { k })
           }
         }
       }
@@ -1213,7 +1216,7 @@ fn (var r: Rc) verify_rc(m: Module, f: Func, faults: List[Bool]) -> List[Str] {
 
 /// The verifier's checker over the module after reference counting.
 fn rc_checker(m: Module) -> Rc {
-  var r = Rc{types: m.types, imm_ret: m.immortal_returns_m(), ext: m.extern_borrows(), pin: m.pinned_borrows()}
+  var r = Rc{types: m.types, imm_ret: m.immortal_returns_m(), ext: m.extern_borrows(), pin: m.pinned_borrows(), holes_given: true}
   for (i, f) in m.funcs.indexed() {
     r.fidx[f.name] = i
     r.borrowed.push(f.borrowed)

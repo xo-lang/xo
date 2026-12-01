@@ -1,5 +1,16 @@
 # std/brotli changes
 
+## 2026-12-01: perf: qualities 5 to 9 pass the hash tables to store_range directly again
+
+- Kind: perf (no output change)
+- Commit: this push
+- Found by: task #470 (from #271): a struct field passed as a `var` argument was copied while the struct still held it
+- Go reference: none
+- Change: the hasher passes `e.buckets` and `e.h_num` to its store loop directly; the hand workaround that took both lists out of the struct first is gone, since the compiler (compiler/ssa/rc.xo set_holes) no longer retains the second field
+- Test: internal/arm64 TestVarFieldArgsNoCopy (the compiler guard); std/brotli_test.xo unchanged and passing
+- Affected: none visible (enc6: 487.6M instructions, 488.5M with the workaround, same output)
+- Shipped in: not yet released
+
 ## 2026-11-30: fix: the b114 test covers every prefix that hit the bug and fits wasm's time
 
 - Kind: fix (test only; the decoder is unchanged)

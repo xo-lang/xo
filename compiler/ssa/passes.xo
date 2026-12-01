@@ -1880,6 +1880,13 @@ fn renumber(var f: Func) {
     }
   }
   f.moved = mv
+  var hs: Map[Int, List[Int]] = {}
+  for (k, ks) in f.holes {
+    if k >= 0 && k < map.len() && map[k] >= 0 {
+      hs[map[k]] = ks
+    }
+  }
+  f.holes = hs
 }
 
 /// Runs cleanup on every function (the cleanup stage).

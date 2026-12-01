@@ -3737,17 +3737,9 @@ fn hasher_store(var e: Enc, ix: Int) {
 
 fn hasher_store_range(var e: Enc, from: Int, to: Int) {
   if e.h_type == 5 || e.h_type == 6 {
-    // the tables leave `e` for the call, so each has one owner and is
-    // written in place: passed as `e.buckets`, `e` still held it and the
-    // first write copied all of it (2 MB a call: enc6 ran three times
-    // its instructions)
-    var bk = e.buckets
-    e.buckets = []
-    var num = e.h_num
-    e.h_num = []
-    store_range_h5(bk, num, e.rb.buf, e.rb.mask, from, to, e.h_type == 6, e.h_mask64, e.h_bucket_bits, e.h_block_bits)
-    e.buckets = bk
-    e.h_num = num
+    // both tables are written in place: the call moves each field out of
+    // `e` (task #470; before, the second was copied, 2 MB a call)
+    store_range_h5(e.buckets, e.h_num, e.rb.buf, e.rb.mask, from, to, e.h_type == 6, e.h_mask64, e.h_bucket_bits, e.h_block_bits)
     return
   }
   for i in from..to {

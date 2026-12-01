@@ -54,7 +54,15 @@ pub fn cln_key(m: Module, fi: Int, faults: List[Bool], tk: List[Str], id: Str, f
   for (k, _) in f.moved {
     mv.push(k)
   }
-  b.write_str("reader=${f.reader} target=${f.target} moved=[${ints_line(mv.sort())}] sites=${f.inl_sites.len()}\n")
+  var hv: List[Int] = []
+  for (k, _) in f.holes {
+    hv.push(k)
+  }
+  var hl: List[Int] = []
+  for k in hv.sort() {
+    hl = hl + [k, -1] + (f.holes.get(k) ?? [])
+  }
+  b.write_str("reader=${f.reader} target=${f.target} moved=[${ints_line(mv.sort())}] holes=[${ints_line(hl)}] sites=${f.inl_sites.len()}\n")
   for (vi, x) in f.values.indexed() {
     if inl_of(x.pi) >= 0 {
       b.write_str("inl ${vi} ${inl_of(x.pi)}\n")

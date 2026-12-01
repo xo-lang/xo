@@ -1579,6 +1579,12 @@ fn inline_call(var f: ssa.Func, call: Int, callee: ssa.Func) {
       f.moved[nv] = true
     }
   }
+  // the setfields' holes (Func.holes, task #470)
+  for (k, ks) in callee.holes {
+    if let Some(nv) = vm.get(k) {
+      f.holes[nv] = ks
+    }
+  }
   let _j = f.jump(b, bm.get(0) ?? -1, [])
 }
 

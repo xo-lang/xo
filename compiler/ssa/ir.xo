@@ -580,6 +580,11 @@ pub struct Func {
   /// the enum is not released (an Option matched and moved out of, where
   /// every field was shared and then dropped again, 2026-10-18).
   pub moved: Map[Int, Bool] = {}
+  /// The fields of each setfield's value that hold no reference (rc.xo
+  /// set_holes, task #470), recorded by InsertRC and kept through
+  /// renumbering, inlining and versioning, so verify reads what the rc
+  /// pass decided instead of finding other holes in the inlined code.
+  pub holes: Map[Int, List[Int]] = {}
   /// Per parameter, whether the callee only reads it (Func.Borrowed, set
   /// by InsertRC); empty before.
   pub borrowed: List[Bool] = []
