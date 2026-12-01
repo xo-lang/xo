@@ -158,3 +158,38 @@ func useCWasmGolden(t *testing.T, xo string, env []string, d string, files bool)
 	}
 	return ""
 }
+
+// TestWasmUseCClangConfigCPU (task #1056): a clang whose config file
+// names the host's CPU (host 2's /opt/llvm/bin/clang.cfg holds
+// `-mcpu=native`, which clang puts before the command line) refused every
+// wasm32 compile, "unknown target CPU 'native'", so all of
+// TestWasmUseCGoldens failed there. xo passes -mcpu=generic after it. The
+// test stands in for the config file with an XO_CLANG wrapper that puts
+// -mcpu=native first.
+func TestWasmUseCClangConfigCPU(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	needWasmTools(t, "clang", "wasmtime")
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clang, err := exec.LookPath("clang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := os.Getenv("XO_CLANG"); c != "" {
+		clang = c
+	}
+	wrap := filepath.Join(t.TempDir(), "clang")
+	if err := os.WriteFile(wrap, []byte("#!/bin/sh\nexec '"+clang+"' -mcpu=native \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := repoRoot(t)
+	env := append(os.Environ(), "XO_STD="+filepath.Join(root, "std"), "XO_BIN_CACHE=off", "XO_CLANG="+wrap)
+	d := filepath.Join(root, "internal", "llvm", "testdata", "golden", "use_c_names")
+	if msg := useCWasmGolden(t, xo, env, d, false); msg != "" {
+		t.Error(msg)
+	}
+}

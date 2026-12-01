@@ -86,7 +86,8 @@ fn wasi_libc(os: Os, cc: Str, std: Str) -> Result[List[(Str, Bytes)], Str] {
     }
     var jobs: List[List[Str]] = []
     for (i, s) in srcs.indexed() {
-      jobs.push(s.flags + ["-isystem", "${root}/include", "-w", "-c", s.src, "-o", "${tmp}/${names[i]}"])
+      // -mcpu=generic: past a clang.cfg's CPU, as wasmc.xo (task #1056)
+      jobs.push(s.flags + ["-mcpu=generic", "-isystem", "${root}/include", "-w", "-c", s.src, "-o", "${tmp}/${names[i]}"])
     }
     let why = cc_run_all(os, cc, jobs, "${root}/src", ncores(os))
     if !why.is_empty() {

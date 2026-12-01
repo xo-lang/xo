@@ -807,10 +807,17 @@ fn (var b: Builder) declare_exports() {
         b.declare_exports_of(mi, true)
       }
     } else if p == "native/llrt/cabi_winmath" {
-      // the C math library a `use c` binding's C calls in a windows
-      // program with no C runtime (std/sqlite's prebuilt object)
-      if b.nolibc && b.goos == "windows" && b.c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
-        b.declare_exports_of(mi, true)
+      // the C math library a `use c` binding's C calls in a windows or
+      // FreeBSD program with no C library (std/sqlite's math functions,
+      // xw decision 251; FreeBSD since task #1056: native_sqlite_math
+      // left acos through tanh undefined)
+      if b.nolibc && b.c.mods.any(fn(m) { !m.c_prefix.is_empty() }) {
+        if b.goos == "windows" {
+          b.declare_exports_of(mi, true)
+        } else if b.goos == "freebsd" {
+          // cabi_libc already exports ceil, floor and trunc there
+          b.declare_exports_of_only(mi, true, [], ["ceil", "floor", "trunc"])
+        }
       }
     } else if p == "native/llrt/cabi_cbind" {
       // the C library a `use c` binding calls past cabi_libc's, in a

@@ -1,7 +1,8 @@
 // owner: rt
 // The C math library a `use c` binding's C calls, for a Windows program
 // linked with no C runtime (decision 0254 stage 6b; cabi_wincrt.xo has
-// the rest of its C library): std/sqlite's prebuilt object
+// the rest of its C library) and a FreeBSD program, which links no C
+// library (decision 0573; task #1056): std/sqlite's prebuilt object
 // (scripts/sqlite-prebuilt.sh, decision 0534 stage 2), compiled with
 // SQLITE_ENABLE_MATH_FUNCTIONS since xw decision 251, calls acos through
 // trunc. Every top level function is exported under its bare C name, and

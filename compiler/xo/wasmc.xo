@@ -740,7 +740,10 @@ fn wasm_c_objects(os: Os, ctx: Ctx, o: Opts, c: check.Checker, other: Str, xo: S
   let rtio = "${dir.trim_suffix("/")}/cffi/xo_wasm_stdio.c"
   write_if_changed(os, rtio, wasm_c_stdio().bytes())
   var srcs = ci.srcs + [rt, rtio]
-  var flags = ["--target=wasm32-wasip1", "-isystem", inc, "-isystem", "${wasilibc_dir(o.std)}/include", "-D_Thread_local="]
+  // -mcpu=generic after a clang.cfg's CPU (the last wins): host 2's
+  // `-mcpu=native` is refused for wasm32, "unknown target CPU 'native'"
+  // (task #1056)
+  var flags = ["--target=wasm32-wasip1", "-mcpu=generic", "-isystem", inc, "-isystem", "${wasilibc_dir(o.std)}/include", "-D_Thread_local="]
   for sc in ci.srcs {
     if sc.ends_with("/native/sqlite/sqlite3.c") {
       // std/sqlite: its OS layer (WASM_SQLITE_VFS) beside sqlite3.h
