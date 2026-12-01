@@ -1,17 +1,17 @@
 kind: perf
 module: protobuf
 result: pass
-commit: 117bb3891
-source: 8383afbca00d2f52be73aac9e66e48ae93e7b7763954ed96b8f8e499b940cb54
-date: 2026-11-15
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" protobuf
-measure: 3 cases of 1 twin directories, worst Xo / Go 0.567 over the cases above 5 ms (Proven at or under 1.05), 2s
+commit: 92882535c
+source: 60304805bf37b3c5deea63383cba965beb1f1a614dd538624505c54449ececc3
+date: 2026-12-01
+host: linux/amd64 host
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64 host" protobuf
+measure: 3 cases of 1 twin directories, worst Xo / Go 0.490 over the cases above 5 ms (Proven at or under 1.05), 8s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/protobuf; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/protobuf, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/protobuf/none (under 5 ms: startup) | 0.7 | 0.5 | 0.682 |
-| bench/perf/protobuf/unmarshal | 40.7 | 23.0 | 0.567 |
-| bench/perf/protobuf/marshal | 19.7 | 11.0 | 0.561 |
+| bench/perf/protobuf/none (under 5 ms: startup) | 1.7 | 1.2 | 0.708 |
+| bench/perf/protobuf/unmarshal | 53.0 | 23.7 | 0.450 |
+| bench/perf/protobuf/marshal | 25.1 | 12.2 | 0.490 |
