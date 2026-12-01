@@ -669,7 +669,7 @@ fn poll_thread(a: Int) -> Int {
 /// A test binary's SIGQUIT thread (poll.xo quit_start, task #363).
 fn quit_thread(a: Int) -> Int {
   crash.thread_init()
-  poll.quit_loop()
+  poll.quit_loop(a)
   a
 }
 

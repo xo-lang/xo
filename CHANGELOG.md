@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Test binaries: a sleep or deadline no longer hangs when the SIGQUIT dump thread starts after the event loop (task #917): the thread read the poller's wake pipe and spun on it, eating its wakes; std/grpc `--real` tests hung under load. `xo debug task N` on main in a scope now shows the scope body that waits, not an idle group listed after it
 - `xo debug` (task #1095): `task N` on a task in scope shows the frames where its deepest scope waits, and the new `poller` command lists the poller's pending timers (each with the task it wakes) and the tasks blocked on the network with their deadline or none, the view a hang in the HTTP/2 client (#917) needed /proc and gdb for
 - Faster (native runtime, Linux, task #1075): a large heap block (a BytesBuilder, a List or a Str builder past its mapping) grows by moving its pages with mremap instead of mapping the new size and copying, so the old and new copies are no longer resident together. A 352 MiB BytesBuilder built in 64 KiB writes peaks at 361,624 KB resident, was 529,880 KB (linux/arm64 `time -v`); std/brotli's decompression bomb in the release eval peaked at 597 MB against its 600 MB cap. macOS and FreeBSD still copy.
 - Faster (native backends, task #959): a string interpolation (`"${a}/${b}"`) writes its pieces three to a runtime call instead of one call per piece (bench/perf/urltype `string`: 1.6% fewer instructions on the Mac; `xo bench --ab` 0.96 on linux/arm64)

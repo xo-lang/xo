@@ -18,3 +18,36 @@ test "user_frame: only runtime frames give -1" {
   let fs = [fr("std/native/llrt/sched.xo", 310), fr("std/native/llrt/cabi.xo", 748)]
   expect(user_frame(fs)) == -1
 }
+
+test "body_scope: main's blocked scope body, not an idle group listed after it (task #917)" {
+  // the walk of a hung std/grpc --real test on host 2: main's body waits
+  // in the depth 2 scope; the client's duplex server groups (main's
+  // context, "in scope") come after it at depth 1
+  let m = 7
+  let ts = [
+    TaskRec{id: 1, depth: 0, kind: "main", state: "in scope", ctx: m},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "in scope", ctx: m},
+    TaskRec{id: 2, depth: 2, kind: "task", state: "in scope", ctx: 9},
+    TaskRec{id: 0, depth: 3, kind: "scope", state: "blocked", op: "network I/O", ctx: 9},
+    TaskRec{id: 0, depth: 2, kind: "scope", state: "blocked", op: "network I/O", at: "http.xo:5110", ctx: m},
+    TaskRec{id: 5, depth: 3, kind: "task", state: "blocked", ctx: 11},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "in scope", ctx: m},
+    TaskRec{id: 6, depth: 2, kind: "task", state: "blocked", ctx: 12},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "in scope", ctx: m},
+  ]
+  expect(body_scope(ts, 0).map(fn(r) { r.at }) ?? "none") == "http.xo:5110"
+}
+
+test "body_scope: with none blocked, the deepest; none outside the subtree" {
+  let m = 7
+  let ts = [
+    TaskRec{id: 1, depth: 0, kind: "main", state: "in scope", ctx: m},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "in scope", at: "outer", ctx: m},
+    TaskRec{id: 0, depth: 2, kind: "scope", state: "in scope", at: "deep", ctx: m},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "in scope", at: "group", ctx: m},
+    TaskRec{id: 2, depth: 0, kind: "runtime", state: "in scope", ctx: 3},
+    TaskRec{id: 0, depth: 1, kind: "scope", state: "blocked", at: "other", ctx: 3},
+  ]
+  expect(body_scope(ts, 0).map(fn(r) { r.at }) ?? "none") == "deep"
+  expect(body_scope(ts, 4).map(fn(r) { r.at }) ?? "none") == "other"
+}

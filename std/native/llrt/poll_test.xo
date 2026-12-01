@@ -1,0 +1,45 @@
+// Tests of poll.xo: `xo test --std-module=native/llrt/poll`, run by
+// internal/stdtest.
+
+use native/llrt/freebsd
+use native/llrt/linux
+use native/llrt/sock
+use native/llrt/sysio
+use native/rt
+use native/sys_darwin
+
+/// A pipe's two descriptors (blocking, close on exec), or (-1, -1).
+fn test_pipe() -> (Int, Int) {
+  let p = rt.heap_large(16)
+  let r = match target.os {
+    TargetOs.Darwin => Int(sys_darwin.pipe(p))
+    TargetOs.Linux => linux.pipe2(p, linux.O_CLOEXEC)
+    TargetOs.FreeBSD => freebsd.pipe2(p, freebsd.O_CLOEXEC)
+    TargetOs.Windows | TargetOs.Wasi => -1
+  }
+  if r < 0 {
+    return (-1, -1)
+  }
+  (s32(rt.mem_load(p, 0, 4)), s32(rt.mem_load(p, 4, 4)))
+}
+
+test "a SIGQUIT thread that starts after the event loop reads its own pipe, not the poller's (task #917)" {
+  if target.os == TargetOs.Windows || target.os == TargetOs.Wasi {
+    return
+  }
+  // the event loop first: its self pipe is in EV_PIPE_R, as when a test
+  // binary's quit thread was scheduled late under load
+  ev_start()
+  let (r, w) = test_pipe()
+  expect(r >= 0) == true
+  let q = quit_spawn(r)
+  let end = sysio.mono_ns() + 10000000000
+  while quit_reads(q) == -1 && sysio.mono_ns() < end {
+    rt.spin_hint()
+  }
+  let poller = s32(rt.mem_load(ev(), EV_PIPE_R, 4))
+  expect(quit_reads(q)) == r
+  expect(quit_reads(q) == poller) == false
+  // its pipe's end ends the thread
+  let _c = sock.close(w)
+}

@@ -1829,19 +1829,47 @@ pub fn quit_start() {
   let _b = sock.nonblock(w)
   rt.mem_store(e, EV_PIPE_R, r, 4)
   rt.mem_store(e, EV_PIPE_W, w, 4)
-  let _t = pool.thread_start(rt.fn_addr("quit_thread"), 0)
+  let _t = quit_spawn(r)
 }
 
-/// quit_start's thread: a byte on the pipe is a SIGQUIT (on_quit counted
-/// it in EV_QUITS), answered with the task tree; it ends when the pipe
-/// does.
-pub fn quit_loop() {
+/// Starts the SIGQUIT thread on read end r: its own record (QR_*) carries
+/// r, since the thread may first run after ev_init has put the event
+/// loop's self pipe in EV_PIPE_R. Read from there, the thread spun on the
+/// non-blocking pipe and ate the bytes that wake the poller for a new
+/// first timer, which then waited with no deadline under a sleep due in
+/// 5 ms (task #917: std/grpc --real tests hung under gate load, when the
+/// thread started late). The record, which the thread keeps.
+pub fn quit_spawn(r: Int) -> Int {
+  let q = rt.heap_large(QR_SIZE)
+  rt.mem_store(q, QR_FD, r, 8)
+  rt.mem_store(q, QR_READS, -1, 8)
+  let _t = pool.thread_start(rt.fn_addr("quit_thread"), q)
+  q
+}
+
+/// quit_spawn's record: the read end it was given, and the one the thread
+/// reads (-1 until it runs; quit_reads).
+const QR_FD = 0
+const QR_READS = 8
+const QR_SIZE = 16
+
+/// The descriptor the quit thread of record q reads, -1 before it runs.
+pub fn quit_reads(q: Int) -> Int { rt.slot_load(q, QR_READS / 8, ACQUIRE) }
+
+/// quit_start's thread (record q, quit_spawn): a byte on its pipe is a
+/// SIGQUIT (on_quit counted it in EV_QUITS), answered with the task tree;
+/// it ends when the pipe does, or on a read that fails (it never spins).
+pub fn quit_loop(q: Int) {
   let e = ev()
-  let r = s32(rt.mem_load(e, EV_PIPE_R, 4))
+  let r = rt.mem_load(q, QR_FD, 8)
+  rt.slot_store(q, QR_READS / 8, r, RELEASE)
   let b = rt.heap_large(16)
   while true {
     let n = read_fd(r, b, 1)
     if n == 0 {
+      return
+    }
+    if n < 0 && n != -sock.EINTR {
       return
     }
     if n > 0 && rt.slot_swap(addw(e, EV_QUITS), 0, 0, ACQ_REL) > 0 {

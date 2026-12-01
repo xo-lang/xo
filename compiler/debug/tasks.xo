@@ -316,22 +316,37 @@ pub fn (s: Session) scope_frames(ts: List[TaskRec], t: TaskRec) -> (List[VFrame]
     return ([], 0)
   }
   // the scope bodies of t's context below it, until the walk leaves t's subtree
-  var deep: TaskRec? = None
-  var i = at + 1
-  while i < ts.len() && ts[i].depth > t.depth {
-    let r = ts[i]
-    if r.kind == "scope" && r.ctx == t.ctx {
-      deep = Some(r)
-    }
-    i += 1
-  }
-  if let Some(d) = deep {
+  if let Some(d) = body_scope(ts, at) {
     let fs = s.task_frames(d)
     if !fs.is_empty() {
       return (fs, 0)
     }
   }
   s.running_frames(t)
+}
+
+/// The scope body that holds the code of ts[at] (a task or root "in
+/// scope"): a scope of its context in its subtree, the deepest blocked or
+/// waiting one, else the deepest. The last one in the walk can be an idle
+/// group of the same context (an http client's duplex server group, listed
+/// after the scope whose body waits; task #917), so it is not taken.
+pub fn body_scope(ts: List[TaskRec], at: Int) -> TaskRec? {
+  let t = ts[at]
+  var deep: TaskRec? = None
+  var best = -1
+  var i = at + 1
+  while i < ts.len() && ts[i].depth > t.depth {
+    let r = ts[i]
+    if r.kind == "scope" && r.ctx == t.ctx {
+      let score = r.depth + if r.state == "in scope" { 0 } else { 1000000 }
+      if score > best {
+        best = score
+        deep = Some(r)
+      }
+    }
+    i += 1
+  }
+  deep
 }
 
 /// The frames of running task t on its thread: the worker whose running
