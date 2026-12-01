@@ -1,0 +1,31 @@
+// Tests of the native link's arguments (link.xo).
+
+test "a Windows link keeps the objects' DWARF unless stripped (task #1056)" {
+  // with /debug:symtab lld-link dropped the .debug_ sections, so xo debug
+  // found no .debug_info in an LLVM build for Windows
+  let dev = sys_link_args("windows", ["-O2"])
+  expect(dev.contains("-Wl,/debug:dwarf")) == true
+  expect(dev.contains("-Wl,/opt:ref")) == true
+  expect(dev.contains("-Wl,/debug:symtab")) == false
+  // -s: the symbol table only (the profiler and the traceback read it)
+  let stripped = sys_link_args("windows", ["-O2", "-s"])
+  expect(stripped.contains("-Wl,/debug:symtab")) == true
+  expect(stripped.contains("-Wl,/debug:dwarf")) == false
+  // both keep the linker and the import libraries
+  for a in [dev, stripped] {
+    expect(a.contains("-fuse-ld=lld")) == true
+    expect(a.contains("-lkernel32")) == true
+  }
+}
+
+test "a native link's cache key covers the system link arguments (task #1056)" {
+  // a cached LLVM program for Windows linked with /debug:symtab was served
+  // after the link moved to /debug:dwarf: the key held only the flags
+  let w = native_link_words(Ctx{goos: "darwin", tgoos: "windows", std: "/s", xo: "/x", cache: "/c"}, ["-O2"])
+  expect(w.contains("-O2")) == true
+  expect(w.contains("-Wl,/debug:dwarf")) == true
+  // the target's arguments, not the host's
+  let d = native_link_words(Ctx{goos: "darwin", std: "/s", xo: "/x", cache: "/c"}, ["-O2"])
+  expect(d.contains("-Wl,/debug:dwarf")) == false
+  expect(d.contains("-lm")) == true
+}

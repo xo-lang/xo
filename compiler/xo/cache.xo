@@ -257,6 +257,15 @@ fn link_env_key(os: Os) -> Str {
   "reach=${branch_reach(os.env.get("XO_BRANCH_REACH") ?? "")} shift=${data_shift(os.env.get("XO_DATA_SHIFT") ?? "")} half=${os.env.get("XO_STD_HALF") ?? ""}"
 }
 
+/// The words of a native link's cache key that come from its arguments:
+/// the flags, then the system arguments sys_link_args adds for the
+/// target. Without the latter a cached program outlived a change to them:
+/// an LLVM build for Windows linked before /debug:dwarf (task #1056) was
+/// served again with no .debug_info, and xo debug could not read it.
+fn native_link_words(ctx: Ctx, flags: List[Str]) -> List[Str] {
+  flags + ["sys"] + sys_link_args(link_os(ctx), flags)
+}
+
 /// nativeBinKey: the cache key of a native link of srcs (all in dir)
 /// with cc and flags: the C compiler's identity, the flags, the sources'
 /// paths, the macOS SDK, the prebuilt runtime, and every file of dir but
@@ -268,7 +277,7 @@ fn native_bin_key(os: Os, ctx: Ctx, dir: Str, cc: Str, flags: List[Str], srcs: L
   }
   var k = new_key("native")
   k.str(tool_id_memo(os, ctx, cc, ["--version"]))
-  k.strs(flags)
+  k.strs(native_link_words(ctx, flags))
   k.str(link_env_key(os))
   for s in srcs {
     if !s.starts_with("${dir}/") {

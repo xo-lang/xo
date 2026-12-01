@@ -468,7 +468,12 @@ fn try_link(os: Os, ctx: Ctx, cc: Str, flags: List[Str], libs: List[Str], srcs: 
 /// identical (gotchas/windows-lld-link-time-stamp.md); /debug:symtab
 /// keeps a COFF symbol table in the file (not mapped, no PDB), which the
 /// profiler and the fault traceback read (std/native/llrt/prof.xo
-/// coff_symbols, decision 0238). A Linux link with
+/// coff_symbols, decision 0238). A link with debug information (no -s in
+/// flags) uses /debug:dwarf instead, which keeps that symbol table and
+/// the objects' .debug_ sections too, as pelink does for the native
+/// backend: with /debug:symtab lld-link dropped them and xo debug found
+/// "no .debug_info" in an LLVM build for Windows (task #1056). /debug
+/// turns /opt:ref off by default, so it is asked for. A Linux link with
 /// XO_NOLIBC=1 (the runtime compiled with nolibc_flags) is static with no
 /// C library, keeping only the sections the program reaches (decision
 /// 0206), with the .eh_frame_hdr table the Xo unwinder searches (a
@@ -477,7 +482,8 @@ fn sys_link_args(goos: Str, flags: List[Str]) -> List[Str] {
   // the import libraries are internal/xotool's WindowsLinkLibs too (the test
   // harness's own links, cc.go compileC; TestWindowsLinkLibs keeps them equal)
   if goos == "windows" {
-    return ["-fuse-ld=lld", "-Wl,/Brepro", "-Wl,/debug:symtab", "-lkernel32", "-lws2_32", "-lbcrypt", "-lsynchronization", "-lntdll", "-lshell32", "-lcrypt32", "-lole32"]
+    let dbg = if flags.contains("-s") { ["-Wl,/debug:symtab"] } else { ["-Wl,/debug:dwarf", "-Wl,/opt:ref"] }
+    return dbg + ["-fuse-ld=lld", "-Wl,/Brepro", "-lkernel32", "-lws2_32", "-lbcrypt", "-lsynchronization", "-lntdll", "-lshell32", "-lcrypt32", "-lole32"]
   }
   if goos == "linux" && flags.contains("-DXO_NOLIBC") {
     return ["-static", "-nostdlib", "-Wl,--gc-sections", "-Wl,--eh-frame-hdr"]
@@ -856,7 +862,7 @@ fn win_amd64_link(os: Os, srcs: List[Str], bin: Str, flags: List[Str], dir: Str,
   if !cwhy.is_empty() {
     return cwhy
   }
-  args = args + flags + objs + ["-o", bin] + sys_link_args("windows", [])
+  args = args + flags + objs + ["-o", bin] + sys_link_args("windows", flags)
   let (out, err) = combined(os, clang, args)
   if !err.is_empty() {
     return "${clang}: ${err}\n${out}"
