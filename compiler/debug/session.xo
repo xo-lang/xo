@@ -214,6 +214,7 @@ pub fn cmd_name(c: Cmd) -> Str {
     Cmd.Backtrace => "backtrace"
     Cmd.Frame(_) => "frame"
     Cmd.Tasks => "tasks"
+    Cmd.Poller => "poller"
     Cmd.Task(_, _) => "task"
     Cmd.Threads => "threads"
     Cmd.Quit => "quit"
@@ -314,6 +315,10 @@ fn (var s: Session) run_cmd(c: Cmd) -> Res ! Str uses proc {
       }
       Ok(Res{text: t, json: s.stop_json()})
     }
+    Cmd.Poller => {
+      let t = s.poller_text()?
+      Ok(Res{text: t, json: "\"poller\":${json_str(t)}"})
+    }
     Cmd.Tasks => {
       let ts = s.task_walk()?
       var out: List[Str] = []
@@ -333,6 +338,11 @@ fn (var s: Session) run_cmd(c: Cmd) -> Res ! Str uses proc {
           if fs.is_empty() && t.state == "running" {
             // on a thread: its live registers
             let (rf, th) = s.running_frames(t)
+            fs = rf
+            on = th
+          } else if fs.is_empty() && t.state == "in scope" {
+            // its deepest scope's body: parked there, or running (task #1095)
+            let (rf, th) = s.scope_frames(ts, t)
             fs = rf
             on = th
           }

@@ -17,6 +17,7 @@ fn desc(c: Cmd) -> Str {
     Cmd.Backtrace => "backtrace"
     Cmd.Frame(n) => "frame ${n}"
     Cmd.Tasks => "tasks"
+    Cmd.Poller => "poller"
     Cmd.Task(n, bt) => "task ${n} ${bt}"
     Cmd.Threads => "threads"
     Cmd.Quit => "quit"

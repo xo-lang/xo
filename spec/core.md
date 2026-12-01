@@ -4593,8 +4593,16 @@ waits selected, so `locals`, `print` and `frame` read the task there
 until the next stop; `task N bt` also prints its backtrace. A running
 task's frames are its thread's: the worker whose running fiber is the
 task's, and the thread whose stack pointer is in that fiber's stack,
-with its live registers. A ready task has no frames to read, and
-neither does a task run inline on another's fiber. The record layouts the debugger reads are copies of
+with its live registers. A task `in scope` waits where the deepest
+scope of its context waits, so `task N` reads that scope's body: its
+frames (task #1095). A ready task has no frames to read, and
+neither does a task run inline on another's fiber. `poller` (task #1095)
+lists the poller's pending timers, the earliest first, each with the task
+its park wakes (or `a runtime timer (a function)`), and then each task
+blocked in network I/O or serve with its deadline's timer or `no
+deadline: only readiness, a kick or a cancel wakes it`. Deadlines are
+shown in milliseconds from the earliest pending one, since the debugger
+does not read the program's monotonic clock. The record layouts the debugger reads are copies of
 std/native/llrt's, each marked with its source and checked by
 TestRuntimeLayoutCopies.
 
@@ -4652,7 +4660,7 @@ The protocol's version 1 (decision 0253; compiler/debug session.xo;
 `xo debug --json`, and `xo dev debug --json` on a recorded thread): each command (decision 0253 point 4) gives one line, an
 object with `v` (1), `cmd` (the command's long name: `break`, `delete`,
 `run`, `continue`, `step`, `next`, `finish`, `print`, `locals`,
-`backtrace`, `frame`, `tasks`, `task`, `threads`, `attach`, `quit`; `""` for a line
+`backtrace`, `frame`, `tasks`, `task`, `poller`, `threads`, `attach`, `quit`; `""` for a line
 that is not a command), and `ok`. With `ok` false the object has `error`
 (the text), nothing else. With `ok` true, by command:
 
@@ -4686,6 +4694,7 @@ that is not a command), and `ok`. With `ok` false the object has `error`
   `state` running, ready, blocked, in scope or waiting).
 - `task`: `task` (one as in `tasks`) and `frames`, the task's frames as in
   `backtrace` (the selected one marked).
+- `poller`: `poller`, the text of the view.
 - `threads`: `threads`, each `{id, selected}` (and `recorded` for a
   recorded thread).
 - `quit`: no more fields.

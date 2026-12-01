@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- `xo debug` (task #1095): `task N` on a task in scope shows the frames where its deepest scope waits, and the new `poller` command lists the poller's pending timers (each with the task it wakes) and the tasks blocked on the network with their deadline or none, the view a hang in the HTTP/2 client (#917) needed /proc and gdb for
 - Faster (native backends, task #959): a string interpolation (`"${a}/${b}"`) writes its pieces three to a runtime call instead of one call per piece (bench/perf/urltype `string`: 1.6% fewer instructions on the Mac; `xo bench --ab` 0.96 on linux/arm64)
 - Fixed (toolchain, task #1092): xo builds again where the C compiler is gcc (linux/amd64 and Debian's `cc`); since the reproducer fix every build there failed with `cc: error: unrecognized command-line option '-fno-crash-diagnostics'`. The flag now goes only to a compiler that is clang.
 - Fixed (toolchain, task #1092): xo passes `-fno-crash-diagnostics` to every clang compile and link, so a clang that crashes or is killed (out of memory, a stopped build) no longer leaves a crash reproducer in the temporary directory. Each was a copy of the build's IR (`/tmp/prog-XXXXXX.ll`, 60 to 90 MB) plus a `.sh`, and nothing removed them.

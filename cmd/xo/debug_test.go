@@ -388,6 +388,100 @@ func TestDebugTasks(t *testing.T) {
 	)
 }
 
+// debugScopes: task 2 waits in receive in the body of a scope it opened, so
+// the walk lists it "in scope" and the wait under the scope (task #1095)
+const debugScopes = `fn main(os: Os) {
+  let ch = Chan[Int].new(cap: 1)
+  scope s {
+    s.spawn(fn() {
+      scope inner {
+        inner.spawn(fn() {
+          os.clock.sleep(200ms)
+          os.stdio.println("mark")
+        })
+        let _ = ch.recv()
+      }
+    })
+  }
+}
+`
+
+// TestDebugTaskInScope checks task N bt of a task and of main "in scope"
+// (task #1095): the stack is the deepest scope body's, where it waits. Before,
+// both were "no stack of it can be read", and a hang inside a scope (#917's
+// h2 pump) needed gdb.
+func TestDebugTaskInScope(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugScopes, []string{"break main.xo:8", "run", "tasks", "task 2 bt", "task 1 bt"})
+	wantAll(t, got,
+		"    task 2 (spawned at main.xo:4): in scope\n      scope: blocked in receive at main.xo:10\n",
+		"(xo) task 2 bt\ntask 2 (spawned at main.xo:4): in scope\n",
+		" at main.xo:10\n",
+		"(xo) task 1 bt\nmain (task 1): in scope\n",
+		"main at main.xo:",
+	)
+	if strings.Contains(got, "no stack of it can be read") {
+		t.Errorf("an in scope task's stack was not read:\n%s", got)
+	}
+}
+
+// debugHung: two tasks hung in a read whose peer never writes, one with a
+// deadline an hour away (its descriptor's timer) and one with none
+// (task #1095)
+const debugHung = `fn main(os: Os) {
+  let clock = os.clock
+  let l = os.net.listen("127.0.0.1:0") ?? _ => return
+  let addr = l.addr()
+  let a = os.net.dial(addr) ?? _ => return
+  let b = os.net.dial(addr) ?? _ => return
+  // held: the peers stay open and never write
+  let sa = l.accept() ?? _ => return
+  let sb = l.accept() ?? _ => return
+  b.set_read_deadline(clock, Some(clock.now() + 1h))
+  scope s {
+    s.spawn(fn() {
+      // hung: no deadline
+      a.read(64).ignore_err("never ends")
+    })
+    s.spawn(fn() {
+      b.read(64).ignore_err("never ends")
+    })
+    s.spawn(fn() {
+      clock.sleep(300ms)
+      os.stdio.println("mark")
+    })
+  }
+  sa.close()
+  sb.close()
+}
+`
+
+// TestDebugPoller checks the poller command (task #1095): the timer heap,
+// earliest first, with the task each timer's park wakes, and the tasks
+// waiting on the network with their deadline or none, the view a hang in
+// poll.pd_wait_ctx (#917) needed /proc and gdb for.
+func TestDebugPoller(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugHung, []string{"break main.xo:21", "run", "poller"})
+	wantAll(t, got,
+		"(xo) poller\ntimers: ",
+		", blocked in network I/O at main.xo:17\n",
+		"network waiters: 2\n",
+		", blocked in network I/O at main.xo:14: no deadline: only readiness, a kick or a cancel wakes it\n",
+		", blocked in network I/O at main.xo:17: deadline +",
+	)
+}
+
 // TestDebugAttach checks `xo debug -p PID PROG` (decision 0253 stage 4):
 // attached to debugTasks running on its own (ASLR on: the slide is
 // found from its threads), tasks and task read its records, and after

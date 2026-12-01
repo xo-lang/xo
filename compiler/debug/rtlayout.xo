@@ -88,3 +88,14 @@ const FIBER_SP_WIN = 264
 /// x19 to x30 at saved + 0 to 88 as elsewhere, then d8 to d15 and the
 /// TEB's stack fields; the caller's stack at saved + 192.
 const FIBER_SP_WINARM = 192
+
+/// The poller's timers (task #1095): the static words of the timer heap's
+/// array and its length, a timer's deadline (the timers' monotonic ns),
+/// the park it signals (0 for none: a timer with a function, T_FN), and
+/// its fired word.
+const PW_HEAP = 40 // = poll.W_HEAP
+const PW_N = 41 // = poll.W_N
+const TM_WHEN = 0 // = poll.T_WHEN
+const TM_PARK = 16 // = poll.T_PARK
+const TM_FN = 24 // = poll.T_FN
+const TM_FIRED = 40 // = poll.T_FIRED

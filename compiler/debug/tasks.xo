@@ -36,6 +36,10 @@ pub struct TaskRec {
   /// a task no worker took yet on the joiner's stack, llrt tasks.xo
   /// run_claimed): its enclosing tasks, nearest first, then main's
   pub hosts: List[Int] = []
+  /// the context running it (a task's, a root's, a scope body's: its
+  /// task's), 0 for a ready task; a task "in scope" waits where the
+  /// deepest scope of its context does (scope_frames)
+  pub ctx: Int = 0
 }
 
 /// The walk's state.
@@ -193,7 +197,7 @@ fn (s: Session) walk_node(var w: Walk, n: Int, c: Int, depth: Int, hosts: List[I
 /// What context c does at node n (dump.xo state): blocked (in what and
 /// where), in a scope it opened, waiting for its scope's tasks, running.
 fn (s: Session) ctx_state(n: Int, c: Int, body: Bool) -> TaskRec {
-  var r = TaskRec{id: 0, depth: 0, kind: "", state: "running"}
+  var r = TaskRec{id: 0, depth: 0, kind: "", state: "running", ctx: c}
   if c == 0 {
     return r
   }
@@ -206,6 +210,11 @@ fn (s: Session) ctx_state(n: Int, c: Int, body: Bool) -> TaskRec {
   if f == 0 && why == 0 {
     return r
   }
+  if f != 0 {
+    r.saved = s.word_at(f)
+  } else {
+    r.fp = s.word_at(c + C_PARK_FP)
+  }
   if body && why == WHY_JOIN {
     r.state = "waiting"
     r.op = "its tasks"
@@ -213,11 +222,6 @@ fn (s: Session) ctx_state(n: Int, c: Int, body: Bool) -> TaskRec {
   }
   r.state = "blocked"
   r.op = op_name(why)
-  if f != 0 {
-    r.saved = s.word_at(f)
-  } else {
-    r.fp = s.word_at(c + C_PARK_FP)
-  }
   r.at = user_at(s.task_frames(r))
   r
 }
@@ -295,6 +299,39 @@ pub fn (s: Session) task_frames(t: TaskRec) -> List[VFrame] {
     return vs.filter(fn(f) { f.pc != 0 })
   }
   []
+}
+
+/// The frames of task or root t "in scope" (task #1095): its code runs in
+/// the body of the deepest scope its context opened, so the stack is that
+/// scope's (blocked or waiting for its tasks: the parked context's), or
+/// the running thread's when the body runs. ts is the walk t is in.
+pub fn (s: Session) scope_frames(ts: List[TaskRec], t: TaskRec) -> (List[VFrame], Int) {
+  var at = -1
+  for (i, r) in ts.indexed() {
+    if r.id == t.id && r.kind == t.kind && r.depth == t.depth {
+      at = i
+    }
+  }
+  if at < 0 || t.ctx == 0 {
+    return ([], 0)
+  }
+  // the scope bodies of t's context below it, until the walk leaves t's subtree
+  var deep: TaskRec? = None
+  var i = at + 1
+  while i < ts.len() && ts[i].depth > t.depth {
+    let r = ts[i]
+    if r.kind == "scope" && r.ctx == t.ctx {
+      deep = Some(r)
+    }
+    i += 1
+  }
+  if let Some(d) = deep {
+    let fs = s.task_frames(d)
+    if !fs.is_empty() {
+      return (fs, 0)
+    }
+  }
+  s.running_frames(t)
 }
 
 /// The frames of running task t on its thread: the worker whose running
@@ -423,4 +460,113 @@ pub fn task_text(t: TaskRec) -> Str {
 /// A task's JSON object.
 pub fn task_json(t: TaskRec) -> Str {
   "{\"id\":${t.id},\"depth\":${t.depth},\"kind\":${json_str(t.kind)},\"spawned\":${json_str(t.spawned)},\"state\":${json_str(t.state)},\"op\":${json_str(t.op)},\"at\":${json_str(t.at)},\"canceled\":${t.canceled}}"
+}
+
+/// A pending timer of the poller's heap (task #1095).
+pub struct TimerRec {
+  pub when: Int
+  pub park: Int
+  pub fired: Bool
+  pub has_fn: Bool
+}
+
+/// The poller's pending timers, the earliest first (at most 100,000 read).
+pub fn (s: Session) timer_walk() -> List[TimerRec] {
+  let st = s.static_words()
+  if st == 0 {
+    return []
+  }
+  let n = s.word_at(st + 8 * PW_N).min(100000)
+  let arr = s.word_at(st + 8 * PW_HEAP)
+  if n <= 0 || arr == 0 {
+    return []
+  }
+  var out: List[TimerRec] = []
+  for i in 0..n {
+    let t = s.word_at(arr + 8 * i)
+    if t != 0 {
+      out.push(TimerRec{when: s.word_at(t + TM_WHEN), park: s.word_at(t + TM_PARK), fired: s.word_at(t + TM_FIRED) != 0, has_fn: s.word_at(t + TM_FN) != 0})
+    }
+  }
+  out.sort_by(fn(r) { r.when })
+}
+
+/// Who waits on context c's park: its task (or main) and where the deepest
+/// record of the context is blocked ("" when the walk has no such task).
+fn ctx_owner(ts: List[TaskRec], c: Int) -> Str {
+  var who = ""
+  var what = ""
+  for r in ts {
+    if r.ctx != c || c == 0 {
+      continue
+    }
+    if who.is_empty() && r.kind != "scope" {
+      who = if r.kind == "task" { "task ${r.id}" } else { "${r.kind} (task ${r.id})" }
+    }
+    if r.state == "blocked" {
+      what = "blocked in ${r.op}" + if r.at.is_empty() { "" } else { " at ${r.at}" }
+    } else if r.state == "waiting" && what.is_empty() {
+      what = "waiting for its tasks"
+    }
+  }
+  if who.is_empty() {
+    return ""
+  }
+  if what.is_empty() { who } else { "${who}, ${what}" }
+}
+
+/// A deadline as milliseconds from the earliest one.
+fn from_first(when: Int, first: Int) -> Str {
+  let d = when - first
+  "+${d / 1000000}.${((d % 1000000) / 100000)} ms"
+}
+
+/// The poller's view (task #1095): its pending timers, the earliest first,
+/// each with the task its park wakes, then each task blocked on the
+/// network with its deadline's timer or none. Deadlines are shown from the
+/// earliest pending one: the debugger does not read the program's
+/// monotonic clock. A wait with no timer ends only on readiness, a kick
+/// (pd_kick: an HTTP/2 feeder's wake) or a cancel.
+pub fn (s: Session) poller_text() -> Str ! Str {
+  let ts = s.task_walk()?
+  let tms = s.timer_walk()
+  var out: List[Str] = []
+  let first = if tms.is_empty() { 0 } else { tms[0].when }
+  out.push("timers: ${tms.len()} pending" + if tms.is_empty() { "" } else { ", the earliest first (deadlines from the earliest)" })
+  var by_park: Map[Int, Str] = {}
+  for t in tms {
+    var who = ""
+    if t.park != 0 {
+      for r in ts {
+        if r.ctx != 0 && r.ctx + C_PARK == t.park && who.is_empty() {
+          who = ctx_owner(ts, r.ctx)
+        }
+      }
+      if who.is_empty() {
+        who = "park 0x${hex(t.park)} (no task of the walk)"
+      }
+      by_park[t.park] = from_first(t.when, first) + if t.fired { " (fired)" } else { "" }
+    } else {
+      who = if t.has_fn { "a runtime timer (a function)" } else { "no park (disarmed)" }
+    }
+    out.push("  ${from_first(t.when, first)}: ${who}" + if t.fired { " (fired)" } else { "" })
+  }
+  var seen: Set[Int] = #{}
+  var waits: List[Str] = []
+  for r in ts {
+    if r.state != "blocked" || (r.op != "network I/O" && r.op != "serve") || r.ctx == 0 || seen.contains(r.ctx) {
+      continue
+    }
+    seen.add(r.ctx)
+    let dl = match by_park.get(r.ctx + C_PARK) {
+      Some(x) => "deadline ${x}"
+      None => "no deadline: only readiness, a kick or a cancel wakes it"
+    }
+    waits.push("  ${ctx_owner(ts, r.ctx)}: ${dl}")
+  }
+  out.push("network waiters: ${waits.len()}")
+  for w in waits {
+    out.push(w)
+  }
+  Ok(out.join("\n"))
 }
