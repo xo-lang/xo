@@ -1236,8 +1236,11 @@ for step in "$@"; do
     # hourly.sh's main check on a pass host (#265: on the Mac its -short
     # timed out after 180 min at load ~50): -short with reruns alone and its
     # targeted non-short tests (scripts/lead/hourly-short.sh); its log is
-    # printed on a failure, which hourly.sh reads as its .short file
+    # printed on a failure, which hourly.sh reads as its .short file; on a
+    # pass whose failed packages passed alone, the full run's log is named
+    # with KEEP (PATH), which offload-gate keeps and copies back (#1062)
     if bash scripts/lead/hourly-short.sh "$logs/hourly"; then echo "hourly: pass"; grep ': passes alone in ' "$logs/hourly.short" | head -10
+      if [ -s "$logs/hourly.short.full" ]; then echo "hourly: KEEP ($logs/hourly.short.full): the full -short run, its failed packages passed alone"; fi
     else failed=1; echo "hourly: FAIL"; cat "$logs/hourly.short"; fi ;;
   releaseeval)
     # decision 0769 item 3 (task #875): the owner's release evaluation
