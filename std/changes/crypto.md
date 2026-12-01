@@ -1,5 +1,17 @@
 # std/crypto changes
 
+## 2026-12-01: perf: AES-GCM seals and opens encrypt the tag mask first, 2% faster for a small message on amd64
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1076 (stdproven perf crypto on the linux/amd64 host: gcm_small 1.045 of Go); 40 merged XO_PROF profiles against 40 of Go's twin: the AES and GHASH kernels near Go's, the one block encryption of the tag mask 0.22 s against Go's encryptBlockAsm 0.12 s, its latency ending each call
+- Go reference: crypto/internal/fips140/aes/gcm (gcm_asm.go sealAsm and openAsm compute tagMask before the bulk work)
+- Change: aesgcm.xo's fused seal_w and open_w (CPUs with AES and carry-less multiply) encrypt counter block 1 first, in the output string's room after the chunks, and keep it as two words (mask_at); tag_m finishes the tag with them. The seal no longer makes an eight word List for that block.
+- Measured: `xo bench --ab` on the linux/amd64 host, bench/perf/aead gcm_small 3 (three times the workload), 4 rounds, 8771427f75 to this change: wall 0.978 (95%: 0.975 to 0.98), cpu 0.988 (0.984 to 0.99), better
+- Test: internal/stdtest corpora gcmsizes, aead, hpke and jwe (every message and aad length class, Go's outputs), unchanged and passing
+- Affected: none (no behavior change)
+- Shipped in: not yet released
+
 ## 2026-12-01: perf: ChaCha20-Poly1305 seals and opens a small message with one Poly1305 call, 6% faster on amd64
 
 - Kind: perf

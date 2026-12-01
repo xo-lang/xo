@@ -1524,6 +1524,23 @@ fn (g: Gcm) tag_fin(nlo: Int, nhi: Int, b1: Int, b0: Int, an: Int, n: Int, sp: I
   (y1.swap_bytes() ^ io[0], y0.swap_bytes() ^ io[1])
 }
 
+/// The tag mask (counter block 1's encryption) through the 16 bytes of
+/// scratch room at sp, read back at once: computed first, as Go's
+/// sealAsm does, its AES latency is hidden behind the hashing and the
+/// bulk work instead of ending the call (task #1076). Needs HW_AES.
+fn (g: Gcm) mask_at(nlo: Int, nhi: Int, sp: Int) -> (Int, Int) {
+  rt.mem_store(sp, 0, nlo, 8)
+  rt.mem_store(sp, 8, nhi | shl(0x01000000, 32), 8)
+  enc_at(g.c, sp, 1)
+  (rt.mem_load(sp, 0, 8), rt.mem_load(sp, 8, 8))
+}
+
+/// tag_fin with the mask (m0, m1) from mask_at.
+fn (g: Gcm) tag_m(b1: Int, b0: Int, an: Int, n: Int, m0: Int, m1: Int) -> (Int, Int) {
+  let (y1, y0) = g.mul(b1 ^ (8 * an), b0 ^ (8 * n))
+  (y1.swap_bytes() ^ m0, y0.swap_bytes() ^ m1)
+}
+
 /// The ciphertext of plaintext pt with its 16 byte tag after it (the
 /// nonce is 12 bytes; cipher.AEAD's Seal).
 pub fn (g: Gcm) seal(nonce: Bytes, pt: Bytes, aad: Bytes) -> Bytes { g.seal_w(rt.bytes_word(nonce, 0), le32(nonce, 8), pt, aad) }
@@ -1534,8 +1551,10 @@ pub fn (g: Gcm) seal_w(nlo: Int, nhi: Int, pt: Bytes, aad: Bytes) -> Bytes {
   let n = pt.len()
   let whole = n & -64
   if whole > 0 && g.fused() {
-    let (a1, a0) = g.ghash_o(0, 0, aad, 0, aad.len())
     let ct0 = rt.rs_with_cap(chunk_room(n) + 16)
+    // the mask first, in ct's room after the chunks, where the tag goes
+    let (m0, m1) = g.mask_at(nlo, nhi, raw.data(ct0).wrapping_add(chunk_room(n)))
+    let (a1, a0) = g.ghash_o(0, 0, aad, 0, aad.len())
     let (y1, y0) = g.gcm_bulk(raw.data(ct0), raw.bytes_addr(pt), nlo, nhi, whole, a1, a0, true)
     keep_bytes(pt)
     var ct = ct0
@@ -1549,7 +1568,7 @@ pub fn (g: Gcm) seal_w(nlo: Int, nhi: Int, pt: Bytes, aad: Bytes) -> Bytes {
     } else {
       ct = rt.rs_set_len(ct0, n)
     }
-    let (t0, t1) = g.tag_fin(nlo, nhi, b1, b0, aad.len(), n, 0)
+    let (t0, t1) = g.tag_m(b1, b0, aad.len(), n, m0, m1)
     return rt.rs_push_word(rt.rs_push_word(ct, t0, 8), t1, 8).bytes()
   }
   let ct = g.ctr_w(rt.rs_with_cap(n + 16), nlo, nhi, 2, pt, n)
@@ -1709,11 +1728,13 @@ pub fn (g: Gcm) open_w(nlo: Int, nhi: Int, sealed: Bytes, aad: Bytes) -> Bytes? 
     // the fused kernel decrypts and hashes the whole chunks into the
     // plaintext's string, which is dropped when the tag fails
     let pt = rt.rs_with_cap(chunk_room(n) + 16)
+    // the mask first, in pt's room after the chunks (seal_w's way)
+    let (m0, m1) = g.mask_at(nlo, nhi, raw.data(pt).wrapping_add(chunk_room(n)))
     let (a1, a0) = g.ghash_o(0, 0, aad, 0, aad.len())
     let (y1, y0) = g.gcm_bulk(raw.data(pt), raw.bytes_addr(sealed), nlo, nhi, whole, a1, a0, false)
     keep_bytes(sealed)
     let (b1, b0) = g.ghash_o(y1, y0, sealed, whole, n - whole)
-    let (t0, t1) = g.tag_fin(nlo, nhi, b1, b0, aad.len(), n, raw.data(pt).wrapping_add(chunk_room(n)))
+    let (t0, t1) = g.tag_m(b1, b0, aad.len(), n, m0, m1)
     if ((t0 ^ rt.bytes_word(sealed, n)) | (t1 ^ rt.bytes_word(sealed, n + 8))) != 0 {
       return None
     }
