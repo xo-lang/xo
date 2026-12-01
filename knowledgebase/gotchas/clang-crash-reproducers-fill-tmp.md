@@ -26,3 +26,13 @@ it). A new clang call that compiles or links goes through `no_repro`.
 `TestClangNoCrashReproducer` (cmd/xo) wraps `XO_CLANG`, records each
 call, and fails on a compile or link call that does not pass the flag.
 Files left from before the fix are deleted by hand, with the owner's OK.
+
+Cause of the crashes on host 2 (task #1094, 2026-12-01): mainsmall's
+internal/llvm TestGolden runs had no `-parallel`, so go test built 18
+goldens at once (one a CPU). Each http or tls golden's clang peaks at
+0.95 to 1.44 GB (-O1, 60 to 75 MB of IR), so 18 came to about 25 GB in
+a 22 GB container: its cgroup counted 2131 oom_kills, at 10:00 and
+22:00 UTC, mainsmall's hours. scripts/lead/mainsmall-remote.sh now sizes
+`-parallel` to the lease's memory share (LEASE_MEM_GB / 2048 MB, at most
+the CPUs). A go test of goldens on an offload host passes a `-parallel`
+from the lease's memory, never the CPU default.
