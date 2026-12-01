@@ -1,16 +1,16 @@
 kind: perf
 module: protoparse
 result: pass
-commit: 536b01c2b
-source: d94c20a22e602ed1fee180a50d59a6a3402b86ef66e36b549b66fd014dd27507
-date: 2026-11-16
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" protoparse
-measure: 2 cases of 1 twin directories, worst Xo / Go 0.094 over the cases above 5 ms (Proven at or under 1.05), 9s
+commit: 429b479da
+source: c580ad1b5b8744cea96bfc953604a8e3d8acac3c74d08ae8dac0b572ec3762c4
+date: 2026-12-01
+host: linux/amd64 host
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64 host" protoparse
+measure: 2 cases of 1 twin directories, worst Xo / Go 0.276 over the cases above 5 ms (Proven at or under 1.05), 37s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/protoparse; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/protoparse, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/protoparse/none (under 5 ms: startup) | 1.0 | 0.7 | 0.677 |
-| bench/perf/protoparse/parse | 702.4 | 66.1 | 0.094 |
+| bench/perf/protoparse/none (under 5 ms: startup) | 2.3 | 1.4 | 0.632 |
+| bench/perf/protoparse/parse | 787.1 | 217.4 | 0.276 |

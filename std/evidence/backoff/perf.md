@@ -1,17 +1,17 @@
 kind: perf
 module: backoff
 result: pass
-commit: 502a0170c
-source: fa9d2b82f71c1a3d158fa8a54f2d0ae97260e5beb2ad91f562805f28db33037c
-date: 2026-11-17
-host: linux/arm64 host 1
-command: go run ./scripts/stdproven perf -rounds 9 -host "linux/arm64 host 1" backoff
-measure: 3 cases of 1 twin directories, worst Xo / Go 0.533 over the cases above 5 ms (Proven at or under 1.05), 3s
+commit: 429b479da
+source: 1490673e0a86031367cf9238ee751597caa3c71eddfd9299619f037af8e7a787
+date: 2026-12-01
+host: linux/amd64 host
+command: go run ./scripts/stdproven perf -rounds 30 -host "linux/amd64 host" backoff
+measure: 3 cases of 1 twin directories, worst Xo / Go 0.776 over the cases above 5 ms (Proven at or under 1.05), 9s
 
-Performance against Go (decisions 0461, 0616): scripts/twincheck -time 9 over bench/perf/backoff; medians of wall time, the two programs alternating.
+Performance against Go (decisions 0461, 0616): scripts/twincheck -time 30 over bench/perf/backoff, the two programs alternating; Go ms and Xo ms are the medians of wall time, Xo / Go the median of the per-round ratios (decision 0726; a case under 10 ms of Go runs until each side has run 1 s).
 
 | workload | Go ms | Xo ms | Xo / Go |
 |---|---|---|---|
-| bench/perf/backoff/none (under 5 ms: startup) | 0.7 | 0.5 | 0.768 |
-| bench/perf/backoff/schedule | 48.9 | 23.7 | 0.484 |
-| bench/perf/backoff/jitter | 50.5 | 26.9 | 0.533 |
+| bench/perf/backoff/none (under 5 ms: startup) | 1.5 | 1.2 | 0.802 |
+| bench/perf/backoff/schedule | 46.4 | 34.2 | 0.736 |
+| bench/perf/backoff/jitter | 47.1 | 36.7 | 0.776 |
