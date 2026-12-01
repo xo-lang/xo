@@ -1151,6 +1151,18 @@ fn split_compile_flags(flags: List[Str]) -> List[Str] {
   target
 }
 
+/// The flags compiling a single module's IR to objects before a darwin
+/// dSYM link without LTO (main.xo, ir_objects): cflags and the compile
+/// options of the link flags lflags (split_compile_flags), as split_build
+/// takes them. With cflags alone (af331cda14 to task #1056, 2026-12-01)
+/// unroll_flags' `-pragma-unroll-full-max-iterations=32` was lost while
+/// the IR still marked Float loops `llvm.loop.unroll.full`, and clang
+/// spent over 20 minutes fully unrolling a 100,000 iteration loop (golden
+/// f32_to_bits_edges, gotchas/llvm-unroll-full-pragma-iterations.md).
+fn ir_object_flags(cflags: List[Str], lflags: List[Str]) -> List[Str] {
+  cflags + split_compile_flags(lflags)
+}
+
 /// clang's flags of a split build's module compiled at opt (the object
 /// cache keys on them): the instruction selector (isel_flags), the LTO
 /// mode, the target's flags and the giant function options gf.
