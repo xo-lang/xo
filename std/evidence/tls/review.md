@@ -2,9 +2,9 @@ kind: review
 module: tls
 part: the native TLS client and server (std/tls.xo, std/native/tls.xo, std/native/llrt/tls12.xo, tls12srv.xo, tls13.xo, tls13srv.xo, tlsrec.xo, tlsneg.xo, tlsticket.xo, tlscache.xo, tlsech.xo, tlsio.xo); certificate parsing and chain checks are std/evidence/x509/review.md's
 result: pass
-commit: d7520dcad
-source: 9bb26b8910051376b305e1f8a1b9e0643c8861e403275db348975fa588ba41af
-date: 2026-11-19
+commit: be43f0da1
+source: e1a06ed2090d2fd0cfc234c44e12241058bd31358594acbce312f4359289459f
+date: 2026-12-01
 host: darwin/arm64 (module tests on arm64 and LLVM), linux/arm64 host 1 (dudect, exclusive), linux/arm64 host 2 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep of the crypto/tls entries, each compared with Go's crypto/tls source and checked by a module test; `XO_DUDECT=1000000 bin/xo test --real --backend=B --std-module=native/llrt/tls12` for B in arm64, llvm on host 1
 measure: 15 Go advisories checked: 3 affected the native backends (GO-2025-4008, GO-2026-4340, GO-2026-4337), fixed with Go's behaviour and a test that fails without the fix; 3 more defects found by the review and fixed (a Lucky13 timing leak in TLS 1.2 CBC records, the first record's size limit, no Certificate message limit in the TLS 1.2 client); dudect at 10^6 measurements on host 1, every same-outcome pair under 4.5 (arm64 max |t| 2.8 over two runs, LLVM 3.7), the early exit control 30892 to 85739; 3 fault sites, none reachable from input; 1000000 fuzz cases per backend with no fault (fuzz.md)
@@ -181,3 +181,36 @@ and masked mac_cbc_ct/mac_at (loop bounds from dec.len() only) match the
 text. dudect was not rerun. Its notes (the compare sites named, the 278
 figure placed, x86-64 not measured) are folded in above; x86-64 was
 measured afterwards (task #402, section 3).
+
+## Refresh 2026-12-01
+
+Changes since d7520dcad read against the checklist (task #1072, Xo Lang 2):
+232ca1474f (a server that verifies client certificates resumes, as Go's
+checkForResumption: b100), 13e41e2bf3 (ClientHello records read as Go's
+readRecordOrCCS: b102), 6e2c1fe36f (the first certificate the client
+supports: b99), 061e50a32d (ECH below TLS 1.3 refused with Go's text),
+1735df29bd (an HTTP/2 duplex wake word), 4f82040942 and ac4c7f70a5
+(record and replay, --ring), aab05b2c67 and 35e69c3dcb (file owners).
+
+- Session resumption with client certificates (section 5, GO-2026-4337):
+  tickets now carry the client's certificates and verified chains (Go's
+  SessionState encoding; a chain is written without its leaf and parse
+  puts certs[0] back first, tlsticket.xo, as Go's ticket.go:261; chains
+  without certificates do not decode). tlsticket.client_ok follows Go
+  1.26.11's checks line for line: a certificate when the mode requires
+  one, none under NoClientCert, the leaf not expired, and when the mode
+  verifies a chain whose every certificate is valid now and whose last
+  one verifies against the current client CAs with the client EKU (Go's
+  anyValidVerifiedChain off Windows and macOS; on every Xo target, which
+  verifies with its own x509). A ticket from a configuration whose CAs
+  changed is not resumed. The ticket itself stays sealed and MACed under
+  the server's key (unchanged), so its certificate bytes are the
+  server's own; parse bounds every length against its enclosing one.
+- Records (section 4): feed indexes rin[0] to rin[4] only under
+  rin.len() >= 5; an SSLv2 hello and a record version other than 0x0303
+  after the version is chosen fail with Go's alerts and texts.
+- Certificate selection reads the server's own configured chains (never
+  empty) and the client's lists already bounded by the hello parser.
+
+No new finding (a suspected missing leaf on resumed chains was checked
+and is not there: parse prepends it). Result: pass.

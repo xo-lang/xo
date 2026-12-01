@@ -1,9 +1,9 @@
 kind: gotests
 module: crypto
 result: pass
-commit: 4f6d486a7
-source: 0bb9581e1e0e92aae4091774a4d522235926786826e204d3f31bbbbe79c11e03
-date: 2026-11-19
+commit: be43f0da1
+source: c9fc4dc886debbccf14eac2bdd21a72d8a553ef23ed09ab2867d0134e82eb76a
+date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" crypto
 measure: 249 cases from 8 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 0 elements skipped (inputs not literals)
@@ -19,5 +19,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - crypto/sha512 sha512_test.go golden384 (sha384): 31 cases, 0 skipped
 - crypto/sha512 sha512_test.go golden512 (sha512): 31 cases, 0 skipped
 
-- arm64: 249 cases, 0 mismatches, 8ms
-- llvm: 249 cases, 0 mismatches, 6ms
+- arm64: 249 cases, 0 mismatches, 7ms
+- llvm: 249 cases, 0 mismatches, 4ms

@@ -1,9 +1,9 @@
 kind: review
 module: url
 result: pass
-commit: 5ed0cb811
-source: 22ca5e53994e9c578a7e72da23bf5b0aa2a2c98a70e183a197f5528e72e0bee7
-date: 2026-11-14
+commit: be43f0da1
+source: b70f2fca44b315f45a983a419661c9e85ecb460950ba64d61820586b2b3dfdbd
+date: 2026-12-01
 host: darwin/arm64 (probes and tests), linux/arm64 host 1 (perf), host 2 (fuzz, stress), host 3 (race)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 6 Go vulnerability entries for std/url's surface (GO-2026-4341 for parse_query; GO-2025-4010, GO-2026-4601, GO-2022-0211, GO-2022-0988 and GO-2026-6218 since the URL type, decision 0642), all six net/url entries of the 182 stdlib entries read (2026-11-14), each handled and tested; 9 inputs a peer controls, each linear (texts at 4 to 16 MB, Values at 10,000 keys); 3 defects found and fixed (F1: Values quadratic in a query's parameters, e15544c85; F2: a bracketed host byte from 0x80 read as a zone, so a host Go refuses could parse, 5ed0cb811; F3: resolve_path's memory at about 12 bytes an input byte, 5ed0cb811); 0 reachable fault sites, every input index guarded; 0 insecure defaults
@@ -245,3 +245,37 @@ displays as an authority, line references, and the last-colon split of
 other schemes, all made above. It checked MODES byte for byte against
 encoding_table.go and found no fault reachable from input and no check
 weaker than Go's. F2 was found after its reading, by the fuzz.
+
+## Refresh 2026-12-01
+
+Changes since 5ed0cb811 read against the checklist (task #1072, Xo Lang 2):
+fe13c012e1 and 7cfc264f68 (perf: native first_escape and escape_from,
+display pieces), ce8ac833c7 (netip errors through display), and
+5961491939 (resolve fix, below).
+
+- F-u1 (found after this review, fixed, not by this review): resolving
+  `..//evil.example/x` against base /a/b gave `//evil.example/x`, a
+  network-path reference naming another host (an open redirect for a
+  caller that resolves a peer's Location or link against its own URL).
+  Go's resolvePath (go1.26.8) keeps one leading slash. Found by eval b90
+  (task #871), fixed 2026-11-24 in 5961491939 with the test "a `..`
+  before an empty element ... (b90)" in std/url_test.xo, which fails
+  before and passes after. The original review's resolution checks did
+  not name this case.
+- Escaping (section 1): first_escape tests eight bytes a step by ANDing
+  their MODES entries; a word passes only when one mode bit is set for
+  all eight, so it can stop early (the byte loop then decides) but never
+  skips a byte to escape. Loads stay inside b (i + 8 <= n) and the
+  256-byte table (index & 255). escape_from counts escapes first and
+  writes into a buffer of exactly nb + 2n bytes; its callers pass a
+  first >= 0 from escape_at. valid_encoded now tests a M_VALID bit (128)
+  in MODES; read from the table at be43f0da1, the bit is set for exactly the
+  16 bytes of the old explicit list (! $ % & ' ( ) * + , : ; = @ [ ]).
+- Control characters (section 1): has_ctl uses scan.ctl_at (eight bytes
+  a step, the lowest flagged byte is exact; bytes 0x00 to 0x1F and 0x7F),
+  the same set as the old byte loop.
+- Display: user and password are written only when the URL has slashes
+  or a host, as before; the pieces are joined differently with the same
+  output.
+
+Result stays pass (F-u1 is fixed and tested).

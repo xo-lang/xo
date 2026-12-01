@@ -1,9 +1,9 @@
 kind: gotests
 module: yaml
 result: pass
-commit: 72766fc68
-source: 5cba69062199850e386bb2a59aa1de0db9fe830d9c2cbb213be8c040ddfdcf81
-date: 2026-11-19
+commit: be43f0da1
+source: 48b352c547bf29bc599198fba642c3cfe6753bf734b162d6bca49b5fcac2731d
+date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" yaml
 measure: 532 cases from 7 tables of Go's tests (go1.26.11, gopkg.in/yaml.v3 v3.0.1), 2 backends (arm64,llvm), 0 mismatches with Go, 11 elements skipped (inputs not literals)
@@ -18,5 +18,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - gopkg.in/yaml.v3 node_test.go nodeTests (reenc): 74 cases, 0 skipped
 - gopkg.in/yaml.v3 decode_test.go unmarshalErrorTests (json): 16 cases, 1 skipped
 
-- arm64: 532 cases, 0 mismatches, 5ms
-- llvm: 532 cases, 0 mismatches, 8ms
+- arm64: 532 cases, 0 mismatches, 8ms
+- llvm: 532 cases, 0 mismatches, 6ms

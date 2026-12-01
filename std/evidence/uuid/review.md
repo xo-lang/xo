@@ -1,9 +1,9 @@
 kind: review
 module: uuid
 result: pass
-commit: 2f2582761
-source: c3cacf57c4b2235e9fff8cf0544f04a5c6fba12342c82c322019488bc35be316
-date: 2026-11-14
+commit: be43f0da1
+source: a81cad64e42b0887a89852f176c35bc562c48a8ef74b86cfad81f1a50b030df2
+date: 2026-12-01
 host: darwin/arm64 (reading and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret is compared); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for github.com/google/uuid (none in the database; 182 stdlib entries read, 2026-11-14); 2 inputs a peer controls (text to parse, bytes to from_bytes), each refused by its length before any other work; 1 defect found and fixed (F1: parse faulted on a 45 byte text with multi-byte text in its first 9 bytes, 9c3375e32, to ship in 0.51.2); 4 fault sites, none reachable from input; 0 insecure defaults (v4 and v7 draw from the operating system's generator)
@@ -108,3 +108,27 @@ backends' differences inside it, the fault site count, the release
 wording, line numbers), all made above; it confirmed uuid_half's offsets
 for both halves, the zero extended table read, UHEXVAL's 256 entries and
 the length checks.
+
+## Refresh 2026-12-01
+
+Changes since 2f2582761 read against the checklist (task #1072, Xo Lang 2):
+4ccafc37cb (v3, v5 and hash with the NAMESPACE_* constants, v1 and v6,
+variant, urn, time, unix_time, clock_sequence, node_id), fe25253a2c (a
+Uuid's JSON form is its canonical text, decoded through parse) and
+b9d5b90ad2 (unix_time of a version 6 UUID with a first byte 0x80 or
+0x81 wraps as Go's int64 subtraction, where it faulted: eval b87).
+
+- Input (section 1): JSON decodes through parse, the reviewed text
+  reader; no new reader of untrusted bytes.
+- Arithmetic on a parsed UUID (section 3): time() masks each field
+  before it shifts (version 7: a 48-bit count times 10000 plus G1582,
+  under 2^62); unix_time subtracts with wrapping_sub (b87's fault, test
+  in std/uuid_test.xo); clock_sequence and variant mask to their bits.
+- hash() reads two words of the digest at 0 and 8: every crypto.Hash
+  gives at least 16 bytes (Md5 16, the rest 20 or more), so the reads
+  are in range for any h a caller passes.
+- v1 and v6 take their clock sequence and node from the caller's Rand
+  (multicast bit set, as google/uuid without an interface address), so
+  they leak no host address (section 6).
+
+No new finding. Result: pass.

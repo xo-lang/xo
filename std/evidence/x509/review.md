@@ -2,9 +2,9 @@ kind: review
 module: x509
 part: certificate and PEM parsing, chain building, name constraints, policies, host names (std/x509.xo, std/native/x509.xo, std/native/llrt/x509cert.xo, x509verify.xo, tlsname.xo's PEM and host name code, cbyte.xo), std/asn1.xo, PKCS #12 (pkcs12.xo)
 result: pass
-commit: df9112a76
-source: bfc4fc502052681b685fe9eb23baef48faa325e32adec1cf843881b3dcf4ce0c
-date: 2026-11-13
+commit: a19831552
+source: bed1b9120a885e6e693b4cd9574cb94946a5ceb11f34e082cf589fb5fa23f1f6
+date: 2026-12-01
 host: darwin/arm64 (probes against go1.27.4), linux/arm64 host 1 (gates)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; Go vulnerability database sweep (crypto/x509, encoding/pem, encoding/asn1 and crypto/tls name handling entries), each compared with go1.27.4's source and checked by a probe; probes under the session scratchpad (x509nc, x509lim, x509nq, x509pool, pemq, x509host, x509ip, x509ext, x509pg, x509em, asnw, x509dd)
 measure: 25 Go advisories checked: 10 affected the native backends, 9 fixed with go1.27.4's behaviour and a test that fails without the fix; 8 more defects found by the readers and fixed (2 constraint bypasses: an IPv4-mapped SAN and constraints with host bits; 5 quadratic costs; 1 timing leak); the tenth, GO-2022-0171 (darwin trust settings), fixed after the owner's go in bd314f4ab with Go 1.16's rule; 0 fault sites reachable from input in 1000 PEM and 1000 certificate fuzz corpus cases
@@ -121,3 +121,73 @@ land: fuzz 10^6, race, stress (std/evidence/x509/stress/main.xo), perf.
 ## Sign-off
 
 Signed by a second agent (Xo Lang 3 subagent), 2026-11-13: read at 79278fb32 (a lang3-x509review branch commit before its rebase onto main), with the fixes 97ce69bc8, 3f456d5c7, 4f7eed8bb, 284287b6c, d9bc11905 and df9112a76 (pushed as df9112a76 after a rebase; only a test label changed). I checked these against go1.27.4's crypto/x509 (parser.go, verify.go, constraints.go, x509.go, root_darwin.go), encoding/pem, encoding/asn1, cryptobyte and x/crypto pkcs12: x509cert.xo (the parser, extensions, SANs, name constraints, policies, the signature algorithm checks), x509verify.xo (chain building and its signature check limit, alreadyInChain, the constraint sets, the policy graph, the distrust list), tlsname.xo (pem_next, the host name match and its error text), tlscert.xo (apple_chain_distrusted), std/asn1.xo and pkcs12.xo. My findings, all fixed: an IPv4-mapped IPv6 SAN escaped IPv4 excluded ranges, now a parse error with Go's text in a SAN and in an IP constraint (97ce69bc8; E3, E4); IP constraints with host bits were sorted and searched unmasked, which the first probe missed because Go's CreateCertificate masks what it encodes (x509.go:1401-1402), now masked as Go's newIPNetConstraints (df9112a76; I decoded H1 to H8, confirmed their DER carries host bits, and their verdicts match my trace of the masked sets); duplicate extensions and policies were found by scans quadratic in their number before any signature check, now maps; the policy graph's list scans are insertion ordered maps (4f7eed8bb), and since valid policies are unique per stratum the lookups and results match the old code and verify.go:1065-1192; the PKCS #12 MAC compared with `!=`, now ct.bytes_equal as Go's hmac.Equal; asn1 sliced each nesting level, which copies on the WebAssembly and Go backends, now reads by offset (3f456d5c7) with every byte read bounded by lim and the depth cap unchanged at 10000; three wrong hashes in section 1's table were corrected and an OID figure without a committed source dropped. I agree with the not-affected verdicts I spot-checked (GO-2023-2598, GO-2024-3373, GO-2025-3749), and the review's figures match the commit messages and std/changes/x509.md and asn1.md. Notes kept, none a bypass: in_chain is stricter than Go's alreadyInChain; parse_ip refuses IPv6 zones (fails closed); the macOS framework chain's parse failure text differs from Go's (both refuse); MD5 and SHA-1 signatures are refused with Go's text; ML-DSA certificates fail closed. The result is the review's; the fuzz 10^6, race, stress and perf runs of section 4 are follow-ups with their own evidence files.
+
+## Refresh 2026-12-01
+
+Changes since df9112a76 read against the checklist (task #1072, Xo Lang
+2; 26 commits touching std/x509.xo, std/native/x509.xo, the llrt
+x509cert, x509verify, pkcs12 and cbyte files and std/asn1.xo): CertPool
+(16beb59d95, 488832a08d add_cert_with_constraint), verify's lazy roots
+(3f7c914b27), create_revocation_list (b9ebffc141), the Oid type with arcs
+of any size (776c12fca4), CertErr kinds (a9f21224ef), certificate
+policies in VerifyOptions (233cc684ee), parse_certificates (1bd6a4af96),
+Go's key encodings and their format hints (c04767d1c1), request
+attributes (f681ac295e), pkcs12_to_pem (552eba8af7), asn1 struct fields
+(fac4a80b69, c08843f9ad) and the task #871 Go 1.27.4 parity fixes
+(4f9d270c91, f546d0a91a, c16c58b3da, 5cc2c327fa, 6e395addbf).
+
+- F-x1 (new, resources, section 2; fixed in 17a30d5ea7): each PKCS #12
+  key derivation was capped at MAX_ITERATIONS, but a file could hold any
+  number of encrypted bags, each with its own count, so the total work
+  had no bound: each bag cost about 82 ms however small, so the work grew
+  with the file without limit (a file of four empty bags at 1,048,576
+  iterations and a MAC of 1, 8,388,609 in all, decoded). Fix: one file spends at most 8 * MAX_ITERATIONS
+  derivations in all (the MAC's count, then 2 per encrypted bag), past
+  which read fails with "pkcs12: iteration counts are too high in total";
+  pkcs12.parse and pkcs12.bags (so parse_pkcs12 and pkcs12_to_pem) both
+  go through read. Test: std/native/llrt/pkcs12_test.xo "the key
+  derivations of one PKCS #12 file are bounded in all (review F-x1)"
+  (fixtures over.p12 and fits.p12), failing before and passing after;
+  std/changes/x509.md 2026-12-01.
+- F-x2 (new, resources, section 2; fixed in a19831552): an OID arc
+  longer than an Int (776c12fca4) was converted one decimal digit at a
+  time, quadratic with a list per byte, and parse gives every policy as
+  dotted text, so a 33 KB certificate with one long policy arc took
+  4,146 ms to parse on darwin/arm64 (Go 1.26.11: under 1 ms; its String
+  16 ms; probe ~/xo-lead/notes/xo-lang-2/prov/review/oidarc, gen and
+  prog2). Fix: arcs past 18 digits or 8 base-128 groups go through
+  std/big, whose text conversion is Go's divide and conquer; the same
+  file parses in 4 ms. Tests: std/native/x509_test.xo "a certificate
+  policy with a 16 KB arc is written and read in under 100 ms (review
+  F-x2)", failing before and passing after, and "OIDs of any size are
+  read and written as Go's ParseOID and String (review F-x2)" (29
+  ParseOID rows and 5 contents rows from Go 1.26.11, at the Int, 2^28,
+  10^8 and 2^56 edges). std/big joins xo's closure
+  (scripts/lead/xo-closure.txt).
+- CertPool (section 2): add and add_cert_with_constraint dedupe by raw
+  DER in a map; append_certs_from_pem parses each CERTIFICATE block once;
+  equal compares key sets. A constraint runs once per candidate verify
+  tries, so it is under verify's candidate limit (GO-2026-4947, section
+  1). No finding.
+- certificate_verify (sections 2 and 5): roots_of parses only list roots
+  whose raw subject is the issuer of the leaf or an intermediate (Go's
+  lazyCert), a root without a raw subject always; key usages default to
+  server auth as Go's. No finding.
+- parse_certificates and parse_revocation_list (sections 2 and 4): the
+  first consumes one SEQUENCE a step and fails on anything else; the
+  second converts lx.parse_crl's entries, read in the df9112a76 review.
+  No finding.
+- Key format hints (ka_pkcs1_private, ka_ec_private, ka_pkcs8, ka_pkix,
+  ka_pkcs1_public; section 4): each reads its SEQUENCE once, bounded by
+  the input, in Go's field order (encoding/asn1's minimal INTEGER, BIT
+  STRING padding, OID arcs of at most 5 bytes within int32, the EC key's
+  optional [0] and [1] skipped as setDefaultValue does). No fault path.
+- pkcs12_to_pem (section 5): Go's ToPEM, RSA keys as PKCS #1, EC as SEC 1,
+  anything else "found unknown private key type in PKCS#8 wrapping".
+- Arithmetic (section 4): the two byte and group shifts of the new OID
+  code carry `xo:allow XO0923` with their bound (bits under 8, so under
+  2^15).
+
+Result: pass. F-x1 is fixed in 17a30d5ea7 and F-x2 in a19831552, the
+commit this review is headed at, each with a test that fails before its
+fix and passes after.

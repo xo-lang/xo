@@ -1,9 +1,9 @@
 kind: review
 module: compress
 result: pass
-commit: b91e3c451
-source: c6e28c6b292bd1f66102119f96c9c8a5f26d9474c9ea128482417979e5dba89d
-date: 2026-11-14
+commit: be43f0da1
+source: 1344062f50b32b2eee230c356bcee0b7c9494c0ea3fe4b89f58bd691f63d89ba
+date: 2026-12-01
 host: darwin/arm64 (probes, goldens and timings)
 command: none (section 3 does not apply: no secret, no timing test); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 1 Go vulnerability entry for compress/* (GO-2022-0524, not shared: loops, tested at 10^6 members); 9 limits, 7 tested at and past them, 2 with no limit as Go (linear, tested); 5 defects found and fixed (F1 quadratic streaming decode of a long block, 2706 to 56 ms at 4 MB; F2 16 bytes of memory per output byte in a write, 3.34 GB to 420 MB at 206 MB; F3 output held back across writes; F4 input after a stream's end kept; G1 errors not sticky) and 1 bound documented with its std caller fixed (G2: one write's output bounded by max_size, not the write; std/http's client 6.4 GB to 23 MB on a 1000 MB bomb; ADR 0635 for 0.52); 2 fault sites, neither reachable from input; 0 insecure defaults (max_size 1 GiB by default, where Go has none)
@@ -195,3 +195,42 @@ the measure count) and 8 (output lost on a failing write; the max_size +
 Second reader: Xo Lang 3, 2026-11-14, read at df1d65cd7, then 822b84ef5 [a branch commit; the same change is b91e3c451 on main] (with main's bb3b79dce for std/http). Probed on arm64, llvm and go against the sections' claims. Findings: G1, native Decompressor errors were not sticky (later writes decoded on and the error changed; no Ok after an error was seen); fixed in 822b84ef5, which keeps the first error, drops the decoder's state, and is tested in compress_stream_edges (a corrupt deflate, a corrupt zlib, gzip over max_size, then fresh valid streams). G2, one write's output is bounded by max_size, not by the write (a 260 KB gzip of 256 MB of zeros in 32 KB writes returned up to 35.9 MB per write, 360 MB peak); std/http's client feeds the decoder GZ_SLICE (4 KiB) at a time and http_gzip_hostile holds read(64 KiB) and read(1 MiB) of a 1000 MB bomb under 50 MB of heap; the per-write bound is documented in spec/std.md and sections 2 and 5, and a bounded write is planned for 0.52 (ADR 0635). I agree with sections 1, 3, 4 and 5 and with F1 to F4.
 
 Third reader: aws-43, 2026-11-14, read against main 849937377 (flate.xo and std/compress.xo as at b91e3c451). Probed: a differential of the streamed Decompressor against one shot decoding, 450 cases per backend on arm64 and llvm (8.7 MB of input; gzip, deflate and zlib at levels -2 to 9; data to 300 KB with copies 20 to 32 KB back, across the drain's window trim; writes of 1 byte to 70 KB mixed; streams cut short, with a bit flipped, two gzip members, trailing bytes; max_size = length passes and length - 1 fails), 0 mismatches and 0 differences in error text; 1 byte writes at 1 MB and 2 MB of output (stored 35 and 74 ms, Huffman only 33 and 74, level 6 35 and 69: linear). Agrees with sections 1 and 3 to 5, F1 to F4, G1 and G2. Text fixes: this file's G1 commit and std/native/compress.xo line numbers (made); the section comment above flate.xo InStream (std/native/llrt/flate.xo about line 2622) still describes the header reread of before F3 ("only once the input waiting has doubled"; gzip_need replaced it, and a dynamic header is read again on every push). That comment is fixed with the next change to InStream (decision 0635, bounded writes, 0.52), not alone, since a comment change alone changes the source hash this evidence names.
+
+## Refresh 2026-12-01
+
+Changes since b91e3c451 read against the checklist (task #1072, Xo Lang 2):
+ea81ec39bb (preset dictionaries: dict: on deflate, inflate, zlib,
+unzlib, compressor and decompressor), 56a7ca9dfa, 9f9052f068 and
+b4c777cf4f (encoder speed: word compare in match_len, unchecked window
+and hash_prev loads, a reset Stream moves hash_offset instead of zeroing
+its tables), 5c19edc88d (lzw_lsb, std/gif's writer), 8264da41aa and
+5677844994 (crc32 through arm64's crc32x), 8b9918d4fc (xo vet XO0923)
+and 35e69c3dcb (owner headers).
+
+- Decoders (sections 2 and 4): a dictionary is history, not output.
+  Inflater.prime pushes at most WINDOW_SIZE bytes of it into out and
+  lowers dropped by as many, so every limit check (dropped + out.len() >
+  limit, flate.xo) counts output only; inflate checks out.len() - k and
+  unzlib checks the returned bytes. A back reference may reach into the
+  dictionary and no further, since its distance is checked against
+  the history in out, capped at WINDOW_SIZE, as before (flate.xo:1814). unzlib reads the 4-byte id only after checking n
+  >= 6 and refuses an id other than the dictionary's Adler-32 ("zlib:
+  invalid dictionary", Go's), so a stream that names a dictionary nobody
+  gave is refused as before (Adler-32 of none is 1). Gzip with a
+  dictionary is a fault on the caller's argument, not on input. The
+  corpus (internal/stdtest/testdata/corpus/compress, rows from Go with
+  dictionaries of 0 to 32768 bytes) covers matching and wrong ids.
+- Encoder loads without checks (section 4, caller data only): match_len
+  loads at a + i and b + i with i < max <= lookahead (MAX_MATCH at most),
+  a below pos and b at it; find_match is entered only when chain_head -
+  hash_offset >= min_index >= 0 (flate.xo:1261) and stops when the next
+  index is < min_index or < 0 before it loads it; hash_prev's index is
+  masked by WINDOW_MASK. After a reset the stale entries read as
+  positions below 0 and are refused by that same check; the tables are
+  cleared before hash_offset passes 16777216, so no entry can wrap.
+- crc_tail loads the word ending at b's end only when b has at least 8
+  bytes (n >= 8 on both callers).
+- Resource use: adler32 of the dictionary is linear in its length and
+  runs once per call; no per-block work was added on the decoders.
+
+No new finding. Result: pass.

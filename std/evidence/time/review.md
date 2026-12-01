@@ -1,9 +1,9 @@
 kind: review
 module: time
 result: pass
-commit: cde48f697
-source: b179c89e3ae58e0d68d5883cdb26c3b8a7f2a8b8c5ac3ea5e505915154dfd398
-date: 2026-11-14
+commit: be43f0da1
+source: d0d13573432eb13e356ca39969a91ad1c5c9ac7f4f5b6458dd5c284b96e6019c
+date: 2026-12-01
 host: darwin/arm64 (probes and tests), linux/arm64 host 1 (perf), host 2 (fuzz, stress), host 3 (race)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for time (all 187 stdlib entries read, 2026-11-14); 6 sibling classes checked; 8 inputs a peer controls, each bounded or linear and tested; 1 defect found and fixed (F1: Date and Civil methods faulted on fields far outside the calendar, a 500 per request on a server; f0454f0a2, and the second reader's three edge cases in cde48f697); 1 known issue on the Go backend (Civil.format of a year beyond about 2.9e11); 4 fault sites, none reachable from peer input; 0 insecure defaults
@@ -159,3 +159,28 @@ answers that fit, format on a year past Int), fixed in cde48f697;
 wording W1 to W4 applied (the Go backend's parity stated as "where
 native answers", the 1 MB fraction refused, `Local` refused by tz.load,
 the Go known issue's wrong date and weekday).
+
+## Refresh 2026-12-01
+
+Changes since cde48f697 read against the checklist (task #1072, Xo Lang 2):
+1050dc240a (RFC1123Z and DATE_TIME layouts), fe25253a2c (Date's JSON
+form is "YYYY-MM-DD", the old object still decodes), 76c8653038 (Clock
+takes its effect as a parameter; time.virtual), 15fe9056ea (b45: years
+-1 to -999 format with four digits, and an offset of -59 to -1 s formats
+as +0000, as Go) and 04e03337cf (doc comments only).
+
+- Input validation (section 1): date_text, the new JSON decoder for a
+  Date a peer sends, accepts an optional "-", then exactly three
+  "-"-separated parts of ASCII digits (year at least four digits, month
+  and day two), refuses anything else with a CivilErr that quotes the
+  text, and passes the numbers to date(), which range-checks month and
+  day. A year too long for Int fails Int.parse and is refused; the work
+  is linear in the text. The object form reads only Int members named
+  year, month and day and needs all three.
+- Clock (section 2): time.Virtual is a pure Clock for tests (an Atomic
+  nanosecond count; advance ignores a duration <= 0), selected by the
+  caller; no real clock path changed.
+- Formatting: the offset and negative-year fixes change output only for
+  those inputs and match Go; layouts are constants.
+
+No new finding. Result stays pass.

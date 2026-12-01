@@ -1,9 +1,9 @@
 kind: review
 module: jpeg
 result: pass
-commit: afa43571d
-source: 5f0d82e205789ddcdafa775bcd5797960a6fca94b5a193128bcba9c40c8e83e2
-date: 2026-11-14
+commit: be43f0da1
+source: bd4bf20338c33af9f5b44ab4506d000e6a30de93e57dd9b05e7f01305551f661
+date: 2026-12-01
 host: darwin/arm64 (probes and tests), linux/arm64 host 2 (fuzz, stress, race), host 1 (perf)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for image/jpeg (182 stdlib entries read, 2026-11-14; the 13 golang.org/x/image entries are tiff, webp, vp8l, bmp and sfnt, read as siblings); 2 inputs a peer controls (a file to decode or decode_config, an image to encode when a program encodes a peer's pixels), each bounded: max_pixels (100,000,000 by default; Go has none) before any allocation, segment lengths checked before every read; 1 defect found and fixed (F1: a frame header asking for a large image cost the whole image before its scans were read, 1.1 s and 1.5 GB for a 20 KB file where Go takes 3 ms, 35a44e04f) and 1 bound documented (G1: a valid image costs its pixels, as in Go, up to max_pixels); 4 fault sites, all in encode on an Image whose sizes disagree, a caller contract; 0 insecure defaults
@@ -139,3 +139,14 @@ all made above; the end-of-band and flat block steps were added to F1's
 fix after its read; it confirmed every byte_at follows read_full, UNZIG
 stays in 0..63, and the lazy store's addressing (pb + 64 never past the
 frame's total in either scan order, no written block read back as zero).
+
+## Refresh 2026-12-01
+
+Since afa43571d the one change to std/jpeg.xo is 263e72e7e6 (decision 0649
+step 1): `pub enum JpegErr` became `pub open enum JpegErr`. It changes
+no decoding or encoding code, no limit and no error text: a program's
+`match` on JpegErr outside std now needs a `_` or binding arm (XO0306),
+so a variant std adds later cannot leave an error unhandled. Sections
+1 to 5 above stand as written; the limits (max_pixels, the sampling
+factor sum, read_full before every byte_at) are unchanged at be43f0da1.
+Read by Xo Lang 2 (task #1072).

@@ -1,9 +1,9 @@
 kind: gotests
 module: big
 result: pass
-commit: 3a3845296
-source: 02cb457e2e87cd95bd608354755d2414c8f5e6c0fdfc4aebd022c4b7cfd6b713
-date: 2026-11-19
+commit: be43f0da1
+source: 7a7cae29426d42100ba055ddf023ed1b32019f69ba9a6d015128b63b9ec180c8
+date: 2026-12-01
 host: darwin/arm64
 command: go run ./scripts/stdproven gotests -backends arm64,llvm -host "darwin/arm64" big
 measure: 677 cases from 27 tables of Go's tests (go1.26.11), 2 backends (arm64,llvm), 0 mismatches with Go, 118 elements skipped (inputs not literals)
@@ -38,5 +38,5 @@ Go test table evidence (task #357): the inputs of these tables of Go's own tests
 - math/big floatconv_test.go TestFloatText.range (ftext): 120 cases, 0 skipped
 - math/big floatconv_test.go TestFloatText.range (ftextr): 17 cases, 103 skipped
 
-- arm64: 677 cases, 0 mismatches, 10ms
+- arm64: 677 cases, 0 mismatches, 6ms
 - llvm: 677 cases, 0 mismatches, 8ms

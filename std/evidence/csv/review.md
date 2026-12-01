@@ -1,9 +1,9 @@
 kind: review
 module: csv
 result: pass
-commit: 48d129239
-source: 7505f63ca8098b6d34d1b4c130678c85b855ef91de0a323cf36ab640af7959db
-date: 2026-11-14
+commit: be43f0da1
+source: 0d21951aad72463ccd1ca57f473f066f703965afdb07f93cec594f84428f3806
+date: 2026-12-01
 host: darwin/arm64 (reading and probes)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for encoding/csv (182 stdlib entries read, 2026-11-14); 3 inputs a peer controls (text to parse or parse_maps, a file to a Reader, records to format when a program writes a peer's fields), none with a size limit (as Go), each linear in its input on the probes (a 1.2 MB quoted field of escaped quotes 6 ms; a 128 MB line through a Reader 27 ms); 0 defects open (F1, a Reader returned a file's bytes that are not UTF-8 as Str and csv.format faulted on such a field, and F2, a Reader rescanned a long line after every 64 KiB, quadratic, both fixed in 742fd0387); 0 fault sites reachable from input; 1 difference from Go documented (G1: a Reader turns bytes that are not UTF-8 into U+FFFD where Go keeps them; its lazy_quotes path that read them as an empty field fixed in 9feb50523); check_delims' fault a caller contract; 0 insecure defaults
@@ -216,3 +216,38 @@ field_str (9feb50523, G1), field_str and M_read are boundaries of
 TestOutsideBytesValidated (9feb50523), the post-fix probes name their
 xo, and the review lands at std/evidence/csv/review.md as the code
 comments cite.
+
+## Refresh 2026-12-01
+
+Changes since 48d129239 read against the checklist (task #1072, Xo Lang 2):
+6730858b57 (Reader.field_pos and input_offset, Go's FieldPos and
+InputOffset; per-record UTF-8 check; BytesBuilder for quoted fields),
+cd664c000e (std/csv_test.xo property test replacing the Go fuzz harness),
+and std/rt/csv.go removed with the Go backend (decision 0746 stage 4), so
+the Go-backend paragraph above no longer applies.
+
+- Input validation (section 1): a Reader's text is still outside bytes
+  (decision 0259). read_record now checks each line once with
+  scan.utf8_valid (a quoted field's later lines as they are read) and
+  converts fields with scan.text_of only when the record holds a line
+  that is not UTF-8. This is sound: a field is cut at an ASCII quote or
+  line end or at the separator rune's whole encoding, and UTF-8 is self
+  synchronizing, so a cut of valid text is valid; fields of valid lines
+  joined are valid. F1's case (`"x""\x82"` read and written back) still
+  becomes U+FFFD per byte, and parse (a Str) is unchanged.
+- Bounds (section 4): field_pos faults when i < 0 or 2 * i + 1 >= fpn
+  (the entries of the last record), Go's panic; fpos is reused across
+  records and only the first fpn entries are read, so a stale position
+  of an earlier, longer record is never returned. input_offset adds the
+  bytes each line took, before "\r\n" folding, as Go's offset does.
+- Resources (section 2): the record's field list starts at the last
+  record's field count (Go reuses its slice); fpos grows to the largest
+  record's 2 * fields, the bound the record itself already sets. Quoted
+  fields append to one BytesBuilder instead of a Bytes `+` per piece,
+  which removes a quadratic copy on a field with many `""` pairs.
+- Tests: std/csv_test.xo's property test (generator ported from Go's
+  csvfuzz_test.go) round trips records through write and parse; csv's
+  race, stress, fuzz and perf evidence is rerun at the release commit
+  under task #1072.
+
+No new finding. Result stays pass.

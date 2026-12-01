@@ -1,9 +1,9 @@
 kind: review
 module: png
 result: pass
-commit: 002149649
-source: 20cae42cca83d9b01853bec040c435bc21710fe3543646373b24317a1bef938a
-date: 2026-11-14
+commit: 3de7b0983
+source: 0744a21204463b0851754a31e727c2599f2f52afac2bd862a3de058ffaf55b81
+date: 2026-12-01
 host: darwin/arm64 (reading, probes and Go 1.26.11 twins)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: 0 Go vulnerability entries for image/png (182 stdlib entries read, 2026-11-14; the 13 golang.org/x/image entries are tiff, webp, vp8l, bmp and sfnt, read as siblings); 2 inputs a peer controls (a file to decode or decode_config, an image to encode when a program encodes a peer's pixels), each bounded: max_pixels (100,000,000 by default; Go has none) before any allocation, the IDAT stream inflated to at most the size the header implies plus one byte, chunk lengths checked before every read, PLTE and tRNS at most 256 entries; 0 defects open (F1, decode with a max_pixels at or above about 2^60 faulted on integer overflow for an 8 byte pixel header where Go answers `dimension overflow`, fixed in 6988de4ee); 2 bounds and differences documented (G1: a valid image costs two to four times its pixels, 1.6 GB for a 10000x10000 16 bit RGBA image (Go 0.8 GB), 2.4 GB interlaced (Go 1.6 GB) and 3.2 GB for 100000000x1 at the default limit, where the row buffer is twice the image; G2: an over-long stream's error text differs from Go's, and decode refuses as dimension overflow the headers whose rows sum past 2^62, which Go's Decode passes and then panics on (makeslice) when an IDAT follows); fault sites: encode's and the Image helpers' caller contracts; 0 insecure defaults
@@ -275,3 +275,40 @@ product is decode_rows' `w * h * mbytes`, 2^63 - 8, for 16 bit gray or
 truecolor with tRNS. decode_config refuses the headers Go's
 DecodeConfig refuses, in Go's order of checks, an invalid depth with a
 huge size included. About 45 line references checked at 002149649.
+
+## Refresh 2026-12-01
+
+Changes since 002149649 read against the checklist (task #1072, Xo Lang 2):
+27153b5ae9, b734a26f3e and d2c07ff60f (a stream that inflates past the
+image and then fails gives Go's answer; go_clean_flush, a deflate walker
+for Go's flush points), 263e72e7e6 (`pub open enum PngErr`), 8b9918d4fc
+(xo vet XO0923), c569e4e563 (the Go fuzz harness becomes the property
+test std/png_test.xo; an RGBA64 channel over its alpha wraps as Go's)
+and e01734139e (damaged IDAT chunks give Go's first error, b117).
+
+- F-p1 (new, resources, section 2; fixed with task #1072): go_clean_flush
+  reads peer bytes when the data inflates exactly one byte past the
+  image and then fails. It built the fixed Huffman codes again for every
+  block, and fl_code scanned the code lengths once per length (16 x 288
+  steps and two list allocations a block). An empty fixed block is 10
+  bits, so a 1x1 image followed by 1,000,000 empty blocks and a bad
+  Adler-32 (a 1,250,073 byte file, probe
+  ~/xo-lead/notes/xo-lang-2/prov/review/pngflush, mk.py and prog) took
+  3,291 ms to refuse on darwin/arm64 at be43f0da1. Fix: the fixed codes are
+  built once per stream and fl_code places symbols in one counting pass;
+  the same file is refused in 61 ms with the same error ("too much pixel
+  data"). Test: std/png_test.xo "a stream of empty deflate blocks past
+  the image is walked in linear time" (--real, 100 ms budget), failing
+  before and passing after; std/changes/png.md 2026-12-01.
+- Bounds (section 4) in go_clean_flush, read for faults on peer input:
+  bits are read through FlBits.get, which returns -1 past the data;
+  a length symbol over 284 (k >= 29) and a distance symbol >= 30 stop the
+  walk; the code-length alphabet index is FL_ORDER[i] for i < nclen + 4
+  <= 19; sym keeps code >= first by induction, so its syms index is in
+  range; a distance past the output stops the walk. No fault path found.
+- partial_inflate's fallback feeds the failing stream one byte a write
+  to a second decompressor bounded by max (expect + 2); linear.
+- Arithmetic: the RGBA64 un-premultiply masks each channel to 8 bits (a
+  channel over its alpha wraps as Go's, no fault).
+
+Result: pass. F-p1 is fixed in 3de7b0983 (std/png_test.xo "a stream of empty deflate blocks past the image is walked in linear time", failing before the fix, passing after with --real), the commit this review is headed at.

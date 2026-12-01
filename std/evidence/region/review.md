@@ -1,9 +1,9 @@
 kind: review
 module: region
 result: pass
-commit: b78ea15d61
-source: e49a7a86e90a83627c2f985028c3982fab279cb8de7835fbb2d7951eee92d059
-date: 2026-11-23
+commit: be43f0da1
+source: a1d1953c94582945521cfaeac2844c88886686d80822c1f6795fa16970b11f22
+date: 2026-12-01
 host: darwin/arm64 (tests, probes), linux/arm64 host 2 and linux/amd64 (fuzz, stress)
 command: none (section 3 does not apply: no secret); read against knowledgebase/infrastructure/std-security-checklist.md
 measure: no Go package (the class read: Go's syscall.Mmap and golang.org/x/exp/mmap users, mapped files changed under a reader); inputs a peer controls are offsets and lengths a format reader takes from a file (std/safetensors, std/gguf), each checked against the region before any read; 0 defects found (2 notes: an offset and length summing past Int fault with Int's overflow rather than Region's message, both faults; the u8 doc comment sat above view, moved); 1 bound documented (G1: the file must not be truncated or changed while a Region is alive, read_mapped's rule); every read outside a region is a documented fault, a caller contract; 0 insecure defaults
@@ -76,3 +76,43 @@ region.xo's header and spec/std.md.
 Doc fix from the second read: the u8 doc comment sat above view; it sits on u8 since b78ea15d61 (source hash above is after it).
 
 Second reader: lead (Xo lead), 2026-11-23.
+
+## Refresh 2026-12-01
+
+Since b78ea15d61 the one change to std/region.xo is 430a097e1d (task #788):
+u16_le, u32_le, u64_le, i32_le, f32_le and f64_le read a value that
+lies in one 1 GiB piece straight from it, the piece and the offset in it
+found by `at >> SHIFT` and `at & MASK` (CHUNK is 1 << 30 and an offset
+is never negative), in place of a bytes view and a binary.get_* call.
+Read against the checklist:
+
+- Limits (section 2): the fast path runs only when `i >= 0 && i <=
+  r.size - n` (n 2, 4 or 8) and `o <= CHUNK - n`; neither subtraction can
+  overflow (r.size is at least 0, CHUNK is a constant). Every other case,
+  a value across pieces, a negative i or one past the end, goes to the
+  `_slow` twin, which calls r.check(i, n) first, the same fault with the
+  same text as before. The byte reads `b[o + k]` stay bounds checked by
+  Bytes indexing, so a short last piece could only fault, never read
+  outside its mapping; with `i <= r.size - n` the bytes lie inside the
+  mapped range in any case.
+- Fault behaviour (section 4): unchanged; the faults come from r.check,
+  as before.
+- Constant time and defaults (sections 3 and 5): no secret, no default
+  changed.
+- Values: region_test.xo's property test reads every accessor near the
+  edges of a file of a hostile length against a model built by shifts;
+  the slow path, a value across two pieces, is read by nothing in the
+  repository at OLD: region_test.xo says such reads are the stress
+  program's, but its largest file is 1048579 bytes (SIZES). Finding
+  F-r1 (test gap, no fault seen): closed by the golden
+  region_cross_piece (internal/llvm/testdata/golden, task #1072), which
+  maps a sparse file of CHUNK + 16 bytes and checks every accessor at
+  every offset of 16 known bytes across the piece boundary, on the whole
+  region and on a slice. A unit test cannot do it: maps_files is false
+  in xo test's world (testworld), even with --real, so map refuses the
+  file. Mutation check: u16_le_slow returning 0 fails the golden at
+  offset 7 on darwin/arm64; it passes on arm64 (TestGoldenRun) and llvm
+  (TestGolden).
+
+Sections 1 to 5 above stand as written at be43f0da1. Read by Xo Lang 2 (task
+#1072).

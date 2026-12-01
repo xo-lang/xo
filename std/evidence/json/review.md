@@ -1,9 +1,9 @@
 kind: review
 module: json
 result: pass
-commit: e36a1deed
-source: 57a1aa4d4abc6193c4bc0845d6619bd8f3fee2e3c5b0a9911ee742d760a72820
-date: 2026-11-13
+commit: be43f0da1
+source: 0eebadbf7e521ddadc373a6cecf4cb8f68a2c89145161ce24e6250474bc8f1c6
+date: 2026-12-01
 host: darwin/arm64 (probes), linux/arm64 host 2 (fuzz, race, stress, perf)
 command: read against knowledgebase/infrastructure/std-security-checklist.md; probes in this file's tests
 measure: 0 Go vulnerability entries for encoding/json (8 sibling decoder classes checked, none shared); 3 limits tested at and past them, 5 inputs with no limit (4 linear, indent's output input x depth as Go); 1 superlinear cost found and fixed (the error path, 7cfd51187); constant time not applicable; 1 fault site found (F1, fixed); 4 defaults differ from Go's v1 and are recorded (HTML escaping R1 owner decided, case-sensitive names and missing fields as v2/by design, typed fields by Xo's grammars)
@@ -183,3 +183,36 @@ quadratic cost (fixed, 7cfd51187), the indent row, the Option depth cases
 (1a5a2890c), three defaults and citation fixes; a third pass at 1a5a2890c
 verified each and signed off once three moved line numbers were
 corrected (done).
+
+## Refresh 2026-12-01
+
+Changes since e36a1deed read against the checklist (task #1072, Xo Lang 2):
+f7edd9e9fd (json.Number, decision 0673), 19e3f59612 (encode(public:
+true) leaves server fields out, decision 0719), e53fba7656 (a Map key in
+an error path is written ["KEY"], quoted) and 62798c412c (-0 into a sized
+unsigned field is refused, as Go's ParseUint).
+
+- Output encoding (section 1): a json.Number's text is written only when
+  valid_number accepts it (Go's isValidNumber grammar: sign, int without
+  leading zeros, fraction, exponent; "1e", "1." and "01" refused), else
+  null; an empty Number writes 0. A Number built from peer text cannot
+  inject members ("1,\"admin\":true" writes null). Go's Marshal returns
+  an error there instead; encode has no error result, and null is the
+  safe choice. number_int refuses text holding "_" (Int.parse accepts
+  digit separators, ParseInt does not); errors quote the text.
+- Log forging (section 5): a decode error path names a Map key as
+  ["KEY"] with the key quoted (escapes for control characters and
+  quotes), so a key holding a newline or "] cannot forge a log line;
+  decode_go's field name skips [...] segments with a quote-aware scan
+  (a key's text may hold ] or \").
+- Data exposure (decision 0719): encode, encode_str, encode_indent and
+  encode_indent_str take public: Bool = false; public wraps the value in
+  XoPublicJson, which compiler/ssa/json.xo unwraps, building encoders
+  under their own cache name (xo.json.encpub[T]) that skip server
+  fields, so a type's normal encoder and its public one never share a
+  function. The golden json_public_server checks a struct, a List of
+  enum values holding it, a plain struct and the indent form.
+- Numbers (section 1): -0 into UInt8, UInt16 or UInt32 is refused as
+  Go's ParseUint does (it decoded as 0), with a test.
+
+No new finding. Result stays pass.
