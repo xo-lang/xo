@@ -1,5 +1,18 @@
 # std/debug changes
 
+## 2026-11-30: fix: the profile route's property test expects 501 where profiles cannot be taken
+
+- Kind: fix (test only; the route is unchanged)
+- Commit: this push
+- Found by: tier 1056 stdwasm at 52f72cdb66 (seed 1: `"seconds%00" 501 0`, want `200 30`)
+- Go reference: none
+- Test: std/debug_test.xo "debug's profile route reads seconds as Go's net/http does" (fails on wasm before, passes on wasm and native after)
+- Shipped in: not yet released
+
+The test (9ce80e6958, task #816) wanted 200 on every build, but on wasm,
+which takes no profiles, the route answers 501 at once, as its doc says.
+It now probes the route once and expects 501 and no sleep there.
+
 ## 2026-11-18: fix: mem_peak is never below a mem_mapped read before it
 
 - Kind: fix

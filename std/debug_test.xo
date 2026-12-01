@@ -169,10 +169,13 @@ test "debug's profile route reads seconds as Go's net/http does" for g: testing.
   let q = fuzz_query(g)
   let auth = !g.chance(12)
   let r = router(os.clock, fn(_r) { auth })
+  // 501 where this build takes no profiles (wasm, no --profile-support):
+  // the route answers at once, whatever the seconds (task #1056)
+  let profiles = router(os.clock, fn(_r) { true }).call(http.new_request("GET", "/profile?seconds=1")).status != 501
   let before = os.clock.sleeps().len()
   let got = r.call(http.new_request("GET", "/profile?" + q)).status
   let s = os.clock.sleeps()
   let slept = if s.len() > before { s[before].millis() / 1000 } else { 0 }
-  let (status, secs) = if auth { (200, want_seconds(q)) } else { (403, 0) }
+  let (status, secs) = if !auth { (403, 0) } else if profiles { (200, want_seconds(q)) } else { (501, 0) }
   expect("${q.quote()} ${got} ${slept}") == "${q.quote()} ${status} ${secs}"
 }
