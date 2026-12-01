@@ -13,10 +13,11 @@ import (
 // lowerFns are the functions where each backend lowers a runtime call by
 // name: arm64's and LLVM's rt_call dispatch and the inline_rt, inline_raw
 // and atomic arms it reaches (LLVM also its xo_export table), wasm's call
-// and the helpers it lowers through.
+// and the helpers it lowers through. inline_rt is a chain since task #1099:
+// inline_rt_2 and the next take the arms the one before does not match.
 var lowerFns = map[string][]string{
-	"arm64": {"rt_call", "inline_rt", "inline_raw", "atomic"},
-	"llvm":  {"rt_call", "inline_rt", "inline_raw", "atomic", "xo_export"},
+	"arm64": {"rt_call", "inline_rt", "inline_rt_2", "inline_rt_3", "inline_rt_4", "inline_rt_5", "inline_rt_6", "inline_raw", "atomic"},
+	"llvm":  {"rt_call", "inline_rt", "inline_rt_2", "inline_rt_3", "inline_rt_4", "inline_rt_5", "inline_raw", "atomic", "xo_export"},
 	"wasm":  {"call", "slot_op", "atomics_to_runtime", "rt3_blocking"},
 }
 

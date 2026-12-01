@@ -1077,6 +1077,16 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
       clob = clob + ",~{memory},~{cc}"
       g.emit("call void asm sideeffect \"${t.join("\\0A")}\", \"${clob}\"(ptr ${g.raw_ptr(g.f.arg(x.args, 0))}, ptr ${g.raw_ptr(g.f.arg(x.args, 1))}, ptr ${g.raw_ptr(g.f.arg(x.args, 2))}, ptr ${g.raw_ptr(g.f.arg(x.args, 3))}, i64 ${g.op(g.f.arg(x.args, 4))})")
     }
+    _ => return g.inline_rt_2(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 2 of 5 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: Gen) inline_rt_2(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.aes_cbc_enc10" | "rt.aes_cbc_enc12" | "rt.aes_cbc_enc14" => {
       // arm64 only (ssa call.xo): ssa.aes_cbc_enc_lines as inline asm, x9
       // to x11 and its V registers clobbered
@@ -1343,6 +1353,16 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
       }
       g.emit("store <16 x i8> ${r}, ptr ${p}, align 1")
     }
+    _ => return g.inline_rt_3(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 3 of 5 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: Gen) inline_rt_3(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.aes_enc10x4" | "rt.aes_enc12x4" | "rt.aes_enc14x4" => {
       // four blocks (arm64 only, ssa call.xo): the rounds of each, the
       // four states SSA values the backend interleaves
@@ -1598,6 +1618,16 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
         g.set(v, "add i64 0, 0")
       }
     }
+    _ => return g.inline_rt_4(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 4 of 5 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.xgetbv0" => {
       if g.arch() == "amd64" {
         let r = g.def("call { i32, i32 } asm \"xgetbv\", \"={ax},={dx},{cx}\"(i32 0)")
@@ -1862,6 +1892,16 @@ fn (var g: Gen) inline_rt(v: Int) -> Bool {
         g.elem_store(et, va, pb, md)
       }
     }
+    _ => return g.inline_rt_5(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 5 of 5 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.bytes_any_eq32" | "rt.bytes_any_high32" => {
       // a <32 x i8> compare as an i32, nonzero when a byte matched
       let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))

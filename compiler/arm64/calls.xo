@@ -2083,6 +2083,16 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
       let out = if lo { "fmov $d0, d30" } else { "umov $d0, v30.d[1]" }
       g.set(v, [g.def1(false, "fmov d30, $u0\nfmov d31, $u1\npmull v30.1q, v30.1d, v31.1d\n${out}", [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1))])])
     }
+    _ => return g.inline_rt_2(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 2 of 6 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: G) inline_rt_2(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.aes_sub_word" => {
       // the word in each of a block's four columns, AESENCLAST (x86-64)
       // or AESE (arm64) with a zero key: SubWord twice in the low 8 bytes
@@ -2336,6 +2346,16 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
       g.clobber()
       g.set(v, [])
     }
+    _ => return g.inline_rt_3(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 3 of 6 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: G) inline_rt_3(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.keccak_absorb" if g.x86 => {
       // a block absorbed, then Keccak-f[1600] (ssa.keccak_absorb_x86_lines):
       // $u0 the state, $u1 the block, $u2 its lane count, all read first
@@ -2591,6 +2611,16 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
       g.clobber()
       g.set(v, [])
     }
+    _ => return g.inline_rt_4(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 4 of 6 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: G) inline_rt_4(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.mlkem_mul_acc" => {
       // SSE2, two products an iteration (ssa.mlkem_mul_acc_sse2_lines):
       // the clobbers of rt.mlkem_ntt, xmm14, xmm15 the emitter's scratch
@@ -2845,6 +2875,16 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
       let _r = g.call(g.tramp(if g.f.name_is(x, "rt.unwind_save") { "xo_unwind_save" } else { "xo_unwind_resume" }), [rsrc(g.word(g.f.arg(x.args, 0)))], [])
       g.set(v, [])
     }
+    _ => return g.inline_rt_5(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 5 of 6 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: G) inline_rt_5(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.unwinding" if !g.x86 && (g.os is "linux" | "freebsd" | "darwin") => {
       // ctx.unwinding inline (2026-11-15): the context from tlocal slot 0,
       // then its unwinding word (layout.C_UNWINDING, 8), 0 with no context;
@@ -3105,6 +3145,16 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
         g.set(v, [d])
       }
     }
+    _ => return g.inline_rt_6(v)
+  }
+  true
+}
+
+/// inline_rt's arms, part 6 of 6 (task #1096 follow-up #1099: one
+/// function of all of them was over 6,000 LLVM IR blocks)
+fn (var g: G) inline_rt_6(v: Int) -> Bool {
+  let x = g.f.values[v]
+  match g.f.name_of(x) {
     "rt.f32_axpy16" => {
       // cpu.f32_axpy16 on arm64: y's 16 Float32 each plus a times x's,
       // a's four copies loaded from the third address
