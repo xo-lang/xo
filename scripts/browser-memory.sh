@@ -70,7 +70,19 @@ hugo=${HUGO:-$(command -v hugo || true)}
 [ -n "$hugo" ] || [ ! -x "$HOME/xo-tools/hugo/hugo" ] || hugo=$HOME/xo-tools/hugo/hugo
 [ -x "$hugo" ] || die "no hugo (set HUGO)"
 [ -x "$tree/bin/xo" ] || die "no $tree/bin/xo (go run ./scripts/xobuild first)"
-git -C "$site" fetch -q origin || die "cannot fetch $site"
+# fetch_origin DIR: fetch DIR's origin into refs/remotes/origin; a GitHub
+# SSH remote is fetched over https, which the checkouts' credential helper
+# answers (the Mac has no GitHub SSH key, task #1069).
+fetch_origin() {
+	local u
+	u=$(git -C "$1" remote get-url origin) || return 1
+	case $u in
+	git@github.com:*) u=https://github.com/${u#git@github.com:} ;;
+	ssh://git@github.com/*) u=https://github.com/${u#ssh://git@github.com/} ;;
+	esac
+	git -C "$1" fetch -q "$u" '+refs/heads/*:refs/remotes/origin/*'
+}
+fetch_origin "$site" || die "cannot fetch $site"
 work=$(mktemp -d "${TMPDIR:-/tmp}/xo-browser-memory.XXXXXX") || die "mktemp"
 cleanup() { git -C "$site" worktree remove --force "$work/site" > /dev/null 2>&1; rm -rf "${work:?}"; }
 trap cleanup EXIT
