@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (builds, task #1102): reference counting hands the largest functions to its tasks first, so one large function late in a module no longer holds the end of the step. A cold native self build of xo spends 3.2 to 3.7 s in insert_rc.apply instead of 4.0 to 4.7 s on the Mac (three alternating rounds).
 - Faster (checker, task #1098): a closure's use of a captured value no longer walks the value's type again on every use; the answer for a type with no open variable is remembered (decision 0662's `sync` check). A warm native self build of xo (run cache off) checks in 1.2 s instead of 2.8 s on the Mac.
 - Deprecated (std/png, std/jpeg, task #1101): `png.Image`, `png.Model`, `jpeg.Image` and `jpeg.Model`. `xo vet` warns `XO0924` on each use; the next minor makes png and jpeg decode to and encode std/image's `Image` and removes them (decision 0578 step 6). Write `image.Image` and `image.Model` now and convert with `image.from_png`, `image.from_jpeg`, `to_png` and `to_jpeg` where png and jpeg decode and encode. `xo refs` and rename now also find an enum named in a variant pattern (`png.Model.Gray =>`).
 - Faster (std/x509, task #922): verify finds a CertPool's parents by subject, as Go's CertPool does, instead of scanning every root and intermediate, so its time no longer grows with the pool (bench/perf/x509 pool5k, 5,000 roots: 0.742 of Go, was 2.160).

@@ -1724,46 +1724,40 @@ fn (var b: Builder) rc_run(r0: Rc, keys: List[Str], entries: Map[Str, Bytes], su
   }
   // chunks of about equal size (values), moved out of the module and
   // handed to the tasks through a channel, so each holds its functions
-  // alone
-  var total = 0
+  // alone. The largest functions go first (task #1102): reference
+  // counting a function costs more than its size (build_native, 5452
+  // values, took 1.39 s of a cold self build's 4.1 s insert_rc.apply on
+  // the Mac), so a large one met late held the phase's end
+  var sizes = List[Int].with_capacity(b.m.funcs.len())
   for f in b.m.funcs {
-    total += f.values.len() + 1
+    sizes.push(f.values.len() + 1)
   }
-  var bounds = [0]
-  var acc = 0
-  for (fi, f) in b.m.funcs.indexed() {
-    acc += f.values.len() + 1
-    if bounds.len() < nc && acc * nc >= total * bounds.len() && fi + 1 < n {
-      bounds.push(fi + 1)
-    }
-  }
-  bounds.push(n)
-  let work = Chan[(Int, List[Func])].new(bounds.len())
-  for k in 0..bounds.len() - 1 {
+  let groups = rc_groups(sizes, nc)
+  let work = Chan[(List[Int], List[Func])].new(groups.len())
+  for g in groups {
     var cl: List[Func] = []
-    for fi in bounds[k]..bounds[k + 1] {
+    for fi in g {
       cl.push(b.m.funcs[fi])
       b.m.funcs[fi] = Func{name: ""}
     }
-    work.send((k, cl))
+    work.send((g, cl))
   }
   work.close()
   let base = r
-  let starts = bounds
   let done = scope s {
     var ts = []
-    for _ in 0..jobs.min(bounds.len() - 1) {
-      ts.push(s.spawn(fn() -> List[(Int, List[Func], RcOut)] {
-        var mine: List[(Int, List[Func], RcOut)] = []
+    for _ in 0..jobs.min(groups.len()) {
+      ts.push(s.spawn(fn() -> List[(List[Int], List[Func], RcOut)] {
+        var mine: List[(List[Int], List[Func], RcOut)] = []
         var rc = base
         for item in work {
-          let k = item.0
+          let fis = item.0
           var cl = item.1
           var o = RcOut{}
           for i in 0..cl.len() {
             var f = cl[i]
             cl[i] = Func{name: ""}
-            let fi = starts[k] + i
+            let fi = fis[i]
             if keys.is_empty() {
               rc.rc_func(f, fi)
               cl[i] = f
@@ -1784,20 +1778,20 @@ fn (var b: Builder) rc_run(r0: Rc, keys: List[Str], entries: Map[Str, Bytes], su
               o.stores.push((sk, se))
             }
           }
-          mine.push((k, cl, o))
+          mine.push((fis, cl, o))
         }
         mine
       }))
     }
-    var all: List[(Int, List[Func], RcOut)] = []
+    var all: List[(List[Int], List[Func], RcOut)] = []
     for t in ts {
       all = all + t.await
     }
     all
   }
-  for (k, cl, o) in done {
+  for (fis, cl, o) in done {
     for (i, f) in cl.indexed() {
-      b.m.funcs[starts[k] + i] = f
+      b.m.funcs[fis[i]] = f
     }
     out.reused += o.reused
     out.mismatches = out.mismatches + o.mismatches
@@ -1805,6 +1799,39 @@ fn (var b: Builder) rc_run(r0: Rc, keys: List[Str], entries: Map[Str, Bytes], su
     out.lazy = out.lazy + o.lazy
   }
   out
+}
+
+/// rc_run's chunks of the functions of sizes (values + 1 each), nc of
+/// about equal size: the functions largest first, each chunk filled to
+/// total / nc, so a function of that size or more is a chunk alone and
+/// the largest are handed out first (task #1102: in module order a large
+/// function met late, build_native's 1.39 s held the end of a cold self
+/// build's insert_rc.apply).
+fn rc_groups(sizes: List[Int], nc: Int) -> List[List[Int]] {
+  var total = 0
+  var order = List[(Int, Int)].with_capacity(sizes.len())
+  for (fi, n) in sizes.indexed() {
+    total += n
+    order.push((-n, fi))
+  }
+  order = order.sort()
+  let per = (total / nc.max(1)).max(1)
+  var groups: List[List[Int]] = []
+  var cur: List[Int] = []
+  var acc = 0
+  for (negsz, fi) in order {
+    cur.push(fi)
+    acc += -negsz
+    if acc >= per {
+      groups.push(cur)
+      cur = []
+      acc = 0
+    }
+  }
+  if !cur.is_empty() {
+    groups.push(cur)
+  }
+  groups
 }
 
 /// The reference counting of function fi (f), after borrow inference.
