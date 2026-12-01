@@ -116,6 +116,12 @@ lines in compiler/check:
   a copy of XO0416's type walk with `is_sync_handle`) performs `sync`,
   with the note "`x` is a captured Mutex: shared state another task may
   change".
+  Since task #1098 (2026-12-01) `use_var` asks `captured_shared`
+  (stmt.xo), which remembers the walk's answer per type in
+  `Checker.shared_memo` once the type has no open type variable (an
+  element type still unbound can bind to a Mutex later, so it is walked
+  again); the walk was 20 percent of a warm native self build's CPU.
+  test/errorcheck/effect_sync_capture holds the late-bound case.
 - `sync` stays ambient outside closures: `perform` drops it in a declared
   function, a test or an initializer; the effect fixpoint drops it from a
   declared function's inferred set (it can arrive through a closure passed

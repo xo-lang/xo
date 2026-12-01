@@ -789,6 +789,52 @@ fn (var c: Checker) const_handle(t0: Int, seen: List[Int], depth: Int) -> Str {
   }
 }
 
+/// shared_handle(t, [], 16), remembered for a ground t (task #1098):
+/// the walk follows every field of every named type to depth 16, and a
+/// closure body uses its captures again and again (the checker's own
+/// closures capture Checker: 1.7 s of a warm self-build's check). A type
+/// with an unbound variable is walked each time, since a later binding
+/// may add a handle; types and objects are only ever appended.
+fn (var c: Checker) captured_shared(t0: Int) -> Str {
+  if t0 < 0 {
+    return ""
+  }
+  let t = c.resolve(t0)
+  if let Some(h) = c.shared_memo.get(t) {
+    return h
+  }
+  let h = c.shared_handle(t, [], 16)
+  if c.ground_ty(t, 16) {
+    c.shared_memo[t] = h
+  }
+  h
+}
+
+/// Whether t has no unbound type variable in its arguments (to depth;
+/// false past it). A field's declared type holds none.
+fn (c: Checker) ground_ty(t0: Int, depth: Int) -> Bool {
+  if t0 < 0 {
+    return true
+  }
+  if depth <= 0 {
+    return false
+  }
+  let x = c.tys[c.resolve(t0)]
+  match x.kind {
+    Var => false
+    Tuple | Named => {
+      for a in x.args {
+        if !c.ground_ty(a, depth - 1) {
+          return false
+        }
+      }
+      true
+    }
+    // shared_handle answers "" for these whatever they hold
+    Func | Param | Bad | EffArg => true
+  }
+}
+
 /// The name of a shared state type (Chan, Mutex, Atomic) in a value of
 /// type t at any depth, "" for none: a closure that captures such a value
 /// performs `sync` (decision 0662).

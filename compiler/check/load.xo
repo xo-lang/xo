@@ -91,6 +91,9 @@ pub struct Checker {
   /// why the records were not used, for XO_CACHE_STATS ("" when used)
   pub std_export_why: Str = ""
   pub tree_pending: Map[Int, (List[Int], Int)] = {}
+  /// shared_handle's answer for a captured value's ground type (task
+  /// #1098): every use of a captured Checker walked its fields again
+  pub shared_memo: Map[Int, Str] = {}
   /// load_dir's files whose derive expansion waits until every file of
   /// the module is parsed and its imports are loaded (derive Proto reads
   /// the Int enums of the module's other files and of the modules it

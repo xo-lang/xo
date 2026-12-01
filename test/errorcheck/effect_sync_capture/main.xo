@@ -50,5 +50,13 @@ fn main(os: Os) {
   scope s {
     s.spawn(fn() { m.with(fn(var v) { v = v + 1 }) })
   }
-  os.stdio.println("${a}${b}${c}${d}${e()}${f}${g}${h}${count(store)}")
+  // the answer for a captured type is remembered only once the type has
+  // no open variable (task #1098): an empty list's element binds later
+  var later = []
+  let i = apply(fn(x) { x + later.len() }, 1)
+  later.push(Mutex[Int].new(0))
+  let j = apply(fn(x) { x + later.len() }, 1) // ERROR XO0701 "captured Mutex"
+  // a second closure over the same captured type is still refused
+  let k = apply(fn(x) { x + store.hits.get() }, 1) // ERROR XO0701 "captured Atomic"
+  os.stdio.println("${a}${b}${c}${d}${e()}${f}${g}${h}${count(store)}${i}${j}${k}")
 }
