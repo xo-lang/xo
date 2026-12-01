@@ -2,9 +2,9 @@ kind: review
 module: crypto
 part: RSA encryption and decryption (decision 0618): crypto.encrypt_oaep, decrypt_oaep, encrypt_pkcs1v15, decrypt_pkcs1v15; std/native/llrt/rsa.xo encrypt_oaep_fn, decrypt_oaep_fn, encrypt_pkcs1v15, decrypt_pkcs1v15, ciphertext_in, ct_bytes_mask
 result: pass
-commit: bfaaaed19
-source: 9e051a0f0598a605b3327c865a0c1bc46d5f34a615526fb66287a69d836eea15
-date: 2026-11-12
+commit: 2687f4966
+source: d081665f99b23e09d68051611e57a87a354e1e9f8b2f4d559cb72b657f434b54
+date: 2026-12-01
 host: linux/arm64 host 1 (timing)
 command: go run ./scripts/stdproven timing -n 1000000 -backends arm64,llvm -pairs oaep_first:oaep_lhash,oaep_lhash:oaep_sep,v15_head:v15_nozero,v15_nozero:v15_short,oaep_sep:oaep_sep,v15_nozero:v15_nozero -host "linux/arm64 host 1" crypto rsa_decrypt
 measure: 4 Go vulnerability entries checked (1 shared, in std/tls, fixed); 3 limits; 2 constant time operations, dudect max |t| 3.357 over 12 pairs (A/A included) of 10^6 measurements; 0 fault sites reachable from input; 1 legacy scheme documented
@@ -162,3 +162,64 @@ a long message with a small key gave "message too long").
 ## Sign-off
 
 Signed by a second agent (Xo Lang 3 subagent), 2026-11-12: read at 716c0f0e7 with the evidence commit 3ee944a7f and the fix bfaaaed19. I checked rsa.xo's OAEP and PKCS #1 v1.5 encrypt and decrypt paths (encrypt_oaep_fn, decrypt_oaep_fn, encrypt_pkcs1v15, decrypt_pkcs1v15, ciphertext_in, oaep_unpad, pkcs1_unpad, ct_bytes_mask, private_op, check_public), ct.xo, and crypto.xo's RSA functions against Go 1.26's crypto/rsa and fips140/rsa. Before the single final branch I found no branch, early exit or index on secret data, and no fault reachable from a ciphertext or a label. I verified the four CVE entries, e2a58a0fd's four rsa_too_large call sites, the cited module tests, the 140-case golden crypto_rsa_encrypt, TestRsaFuzz's length sweep and case counts, scripts/ctgen's classes, and the timing figures against timing-rsa_decrypt.md. Findings: F1 to F6 were text errors (a stale None-arm description, slice locations, oaep_first purity, rsa_test's default of 10^5 measurements and its MGF1 A/A label, the timing claim for public refusals, missing file:line for the limits), all corrected in the text. F7 was private_op's fault check comparing with Bytes `==`, which may stop at the first differing byte; it was fixed in bfaaaed19 with ct.bytes_equal, as Go's constant time Equal. F8 was a text item: the review now names that commit and its header follows it.
+
+## Refresh 2026-12-01
+
+Changes since bfaaaed19 read against the checklist (task #1072, Xo Lang
+2; 62 commits touching the files `stdproven hash crypto` covers): the
+new public surface (Hasher marshal_binary, unmarshal_binary, reset,
+size and block_size; Shake and cSHAKE; BLAKE2b keyed and XOF; pbkdf2;
+aes_gcm_key_with_nonce_size and with_tag_size; ecdsa_public_key;
+rsa_public_key, rsa_private_key and rsa_parts; the OAEP mgf_hash and
+PSS salt_len options; the *_digest sign and verify forms; the ct_*
+helpers and with_data_independent_timing; random_text), the 4 byte DER
+length (f8a50a6774), ecdsa d over the order (9bd4b1f9a4, b104), the PSS
+salt rule (fd6e4c63c7) and the arm64 and x86-64 digest kernels.
+
+- F-c1 (new, faults and parity, sections 2 and 4; fixed in 2687f4966):
+  unmarshal_binary takes a Hasher's byte count from the state, which Go
+  holds as a uint64 that wraps. A state with a count near 2^63
+  (corrupted, or from a peer) was accepted, and the next write or sum
+  faulted on integer overflow (md5.xo:74 `9223372036854775792 + 300`;
+  MD5's sum also multiplied by 8); SHA-1 and SHA-2 faulted in write the
+  same way, and BLAKE2b dropped the counter's high word (Go's c[1]), so
+  such a state's digest differed from Go's. Found by a probe that
+  resumed 68,277 corrupted states (every byte set to 0, 1, 0x7f, 0x80
+  and 0xff, every truncation, and a longer state, for 15 hashes and
+  SHAKE128; ~/xo-lead/notes/xo-lang-2/prov/review/cryptostate). Fix:
+  the counts wrap (MD5, SHA-1, SHA-2 and the Hasher wrapper), MD5 pads
+  by n & 63, and BLAKE2b keeps, carries and writes back c[1] as Go's.
+  Test: std/native/crypto_test.xo "a hash state whose byte count is at
+  uint64's edges is resumed and summed as Go does (review F-c1)" (26
+  rows from Go 1.26.11 and x/crypto v0.59.0), failing before and passing
+  after; std/changes/crypto.md 2026-12-01. After the fix the probe
+  resumes or refuses every state with no fault.
+- Shake.unmarshal_binary of a squeezing state, then write: faults
+  "sha3: Write after Read", as Go's panics. Parity, no finding.
+- pbkdf2 (section 2): Go's checks in Go's order (keyLength at least 1,
+  the block count within 2^32 - 1, with Go's overflow test); an
+  iteration count of 1 or less gives one round, as Go's loop. The cost
+  is the caller's choice, as Go's. No finding.
+- aes_gcm_key_with_nonce_size and with_tag_size: Go's tag range 12 to
+  16 and nonce at least 1, Go's texts. No finding.
+- ecdsa_public_key: Go's ParseUncompressedPublicKey order (the 0x04
+  prefix, the curve, then nistec's encoding, field and on-curve checks).
+  No finding.
+- rsa_public_key and rsa_private_key (sections 2 and 5): the modulus and
+  exponent are checked where they are used with Go's checkPublicKey and
+  checkKeySize texts (even modulus, exponent under 2 or even or over
+  2^31 - 1, keys under 1024 bits); rsa_private_key runs Go's Validate
+  and Precompute checks and refuses multi-prime keys as Go 1.26. No
+  finding.
+- PSS (fd6e4c63c7): sign_pss_salt refuses a salt not the hash's length,
+  TLS's rule; sign_pss_digest and verify_pss_digest take Go's salt_len
+  conventions. No finding.
+- Constant time (section 3): the ct_* helpers are Go's subtle forms on
+  Int words through llrt ct's masks with no branch (ct_copy faults on
+  slices of different lengths, as Go's ConstantTimeCopy panics);
+  with_data_independent_timing runs f under Arm's DIT (decisions 0619
+  and 0656, the checker keeping f from parking). The RSA dudect rows of bfaaaed19 stand; the
+  RSA code they measured changed only in the PSS salt check.
+
+Result: pass. F-c1 is fixed in 2687f4966, the commit this review is
+headed at, with a test that fails before the fix and passes after.
