@@ -1629,6 +1629,14 @@ Implementation section. Last verified: 2026-11-24.
   cut across every twin (2026-11-07), not a claim about one change, which
   still takes `xo bench --ab` on an offload host. A mismatch in a bench that has a results file is a finding
   to report, not to fix quietly.
+- A bench directory may also hold a C twin, `twin.c` (task #395,
+  2026-12-02): twincheck builds it with `$TWINCHECK_CC` (default `cc`),
+  the flags of twin.txt's `cflags FLAG...` line (default `-O2`) and `-lm`,
+  runs it with the Go twin's arguments, and holds its output to the Go
+  twin's; `-time N` adds `c MS cratio R` (Xo over C). A twin that sums
+  Floats builds with `cflags -O2 -ffp-contract=off` and the Go twin wraps
+  each product in `float64()`, since Xo never fuses a multiply-add.
+  bench/perf/kernels is the suite of kernels written here with both twins.
 - A change to the build cache's lookup, store, listing or prune paths
   is timed against the real shared user cache (tens of GB, every shard
   full), not only a small private one, before it is pushed (lead,

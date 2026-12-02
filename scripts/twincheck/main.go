@@ -26,6 +26,12 @@
 // N` reads the median of the per-round ratios, with -time's round rule
 // (decision 0726).
 //
+// A directory with a twin.c also builds it with cc (TWINCHECK_CC overrides
+// the compiler; flags from twin.txt's cflags, default -O2, then -lm), runs
+// it with the Go side's arguments and holds its output to the Go twin's;
+// -time then runs Xo, Go and C each round and adds `c MS cratio R` (the
+// median of the per-round Xo / C ratios) to the time line (task #395).
+//
 // A bench directory's twin.txt says how to run it (internal/twincheck has
 // the format: cases, arguments, compare fields, env, skip). Exit 1 when a
 // case's output differs or a program does not build.
@@ -194,7 +200,50 @@ func (c *checker) check(d *twincheck.Dir, cs twincheck.Case) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the Go twin: %v", err)
 	}
-	return twincheck.Compare(xoOut, goOut, d.Fields), nil
+	if diff := twincheck.Compare(xoOut, goOut, d.Fields); diff != "" {
+		return diff, nil
+	}
+	if d.C == "" {
+		return "", nil
+	}
+	cBin, err := c.buildC(d)
+	if err != nil {
+		return "", err
+	}
+	cOut, err := c.exec(cBin, dir, cs.GoArgs, env)
+	if err != nil {
+		return "", fmt.Errorf("the C twin: %v", err)
+	}
+	if diff := twincheck.Compare(cOut, goOut, d.Fields); diff != "" {
+		return "the C twin against the Go twin: " + diff, nil
+	}
+	return "", nil
+}
+
+// buildC compiles the directory's C twin once.
+func (c *checker) buildC(d *twincheck.Dir) (string, error) {
+	key := "c:" + d.Path + "/" + d.C
+	if b, ok := c.builds[key]; ok {
+		return b.path, b.err
+	}
+	cc := os.Getenv("TWINCHECK_CC")
+	if cc == "" {
+		cc = "cc"
+	}
+	out := c.bin(key)
+	src := filepath.Join(c.root, d.Path, d.C)
+	args := append(append([]string{}, d.CFlags...), "-o", out, src, "-lm")
+	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cc, args...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	err := cmd.Run()
+	if err != nil {
+		err = fmt.Errorf("building %s %s: %v\n%s", cc, src, err, tail(buf.String()))
+	}
+	c.builds[key] = built{out, err}
+	return out, err
 }
 
 // buildXo builds the Xo program (a file, or a program directory), once per
@@ -337,21 +386,34 @@ func (c *checker) timeCase(d *twincheck.Dir, cs twincheck.Case, name string) (st
 	if err != nil {
 		return "", err
 	}
-	var xs, gs []float64
+	type side struct {
+		bin  string
+		args []string
+		out  *[]float64
+	}
+	var xs, gs, cts []float64
+	sides := []side{{xoBin, cs.XoArgs, &xs}, {goBin, cs.GoArgs, &gs}}
+	if d.C != "" {
+		cBin, err := c.buildC(d)
+		if err != nil {
+			return "", err
+		}
+		sides = append(sides, side{cBin, cs.GoArgs, &cts})
+	}
 	for i := 0; i < c.times || moreRounds(xs, gs); i++ {
-		for _, side := range []struct {
-			bin  string
-			args []string
-			out  *[]float64
-		}{{xoBin, cs.XoArgs, &xs}, {goBin, cs.GoArgs, &gs}} {
+		for _, sd := range sides {
 			t := time.Now()
-			if _, err := c.exec(side.bin, dir, side.args, os.Environ()); err != nil {
+			if _, err := c.exec(sd.bin, dir, sd.args, os.Environ()); err != nil {
 				return "", err
 			}
-			*side.out = append(*side.out, float64(time.Since(t).Microseconds())/1000)
+			*sd.out = append(*sd.out, float64(time.Since(t).Microseconds())/1000)
 		}
 	}
-	return fmt.Sprintf("time %s xo %.1f go %.1f ratio %.3f", strings.ReplaceAll(name, " ", "/"), median(xs), median(gs), roundRatio(xs, gs)), nil
+	line := fmt.Sprintf("time %s xo %.1f go %.1f ratio %.3f", strings.ReplaceAll(name, " ", "/"), median(xs), median(gs), roundRatio(xs, gs))
+	if d.C != "" {
+		line += fmt.Sprintf(" c %.1f cratio %.3f", median(cts), roundRatio(xs, cts))
+	}
+	return line, nil
 }
 
 // timeAB times the case's Xo program built by A (c.xo) and by B (-xo-b)

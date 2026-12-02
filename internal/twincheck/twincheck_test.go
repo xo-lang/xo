@@ -83,6 +83,34 @@ func TestLoadDefault(t *testing.T) {
 	}
 }
 
+// TestLoadCTwin: a twin.c is the third side, -O2 unless a cflags line
+// gives the flags; without one there is no C side (task #395).
+func TestLoadCTwin(t *testing.T) {
+	root := benchDir(t, "main.xo", "twin.go.txt", "twin.c")
+	d, err := Load(root, "bench/perf/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.C != "twin.c" || strings.Join(d.CFlags, " ") != "-O2" {
+		t.Fatalf("C twin %q flags %q, want twin.c -O2", d.C, d.CFlags)
+	}
+	writeConfig(t, root, "cflags -O3 -march=native\n- - 5\n")
+	if d, err = Load(root, "bench/perf/demo"); err != nil {
+		t.Fatal(err)
+	}
+	if d.C != "twin.c" || strings.Join(d.CFlags, " ") != "-O3 -march=native" {
+		t.Fatalf("C twin %q flags %q, want the cflags line's", d.C, d.CFlags)
+	}
+	writeConfig(t, root, "cflags\n- -\n")
+	if _, err := Load(root, "bench/perf/demo"); err == nil || !strings.Contains(err.Error(), "cflags takes") {
+		t.Fatalf("an empty cflags line: %v", err)
+	}
+	root = benchDir(t, "main.xo", "twin.go.txt")
+	if d, err = Load(root, "bench/perf/demo"); err != nil || d.C != "" || d.CFlags != nil {
+		t.Fatalf("no twin.c: C %q flags %q err %v", d.C, d.CFlags, err)
+	}
+}
+
 // TestLoadSubdirs: the xo/ and go/ shape.
 func TestLoadSubdirs(t *testing.T) {
 	root := benchDir(t, "xo/", "go/")

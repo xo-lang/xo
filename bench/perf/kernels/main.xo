@@ -1,0 +1,366 @@
+// Kernel suite (task #395): small compute kernels written for Xo, each with
+// a Go twin (twin.go.txt) and a C twin (twin.c) that do the same work in
+// the same order, so twincheck holds all three to the same output and
+// times them (`go run ./scripts/twincheck -time N bench/perf/kernels`).
+// The kernels are written here, not taken from an outside suite. Usage:
+// `kernels <kernel>`, the work repeated KSCALE times (environment, default
+// 10; twin.txt's check uses 1). Each prints "<kernel> <checksum>"; a Float
+// result is checked by its IEEE 754 bits, so every side must round each
+// operation (no fused multiply-add: the Go twin converts each product, the
+// C twin builds with -ffp-contract=off).
+
+const MASK31 = 2147483647
+
+fn lcg(x: Int) -> Int { (x * 1103515245 + 12345) & MASK31 }
+
+/// matmul: an n by n Float matrix product, row by column, k innermost.
+fn matmul(reps: Int) -> Int {
+  let n = 200
+  var a = [0.0].repeat(n * n)
+  var b = [0.0].repeat(n * n)
+  for i in 0..n {
+    for j in 0..n {
+      a[i * n + j] = Float((i * j) % 7) * 0.5 - 1.0
+      b[i * n + j] = Float((i + 2 * j) % 5) * 0.25 + 0.125
+    }
+  }
+  var sum = 0.0
+  for r in 0..reps {
+    a[r % (n * n)] = a[r % (n * n)] + 0.5
+    var c = [0.0].repeat(n * n)
+    for i in 0..n {
+      for j in 0..n {
+        var s = 0.0
+        for k in 0..n {
+          s += a[i * n + k] * b[k * n + j]
+        }
+        c[i * n + j] = s
+      }
+    }
+    for x in c {
+      sum += x
+    }
+  }
+  sum.to_bits()
+}
+
+/// sieve: the primes below 2,000,000 by Eratosthenes, counted.
+fn sieve(reps: Int) -> Int {
+  let n = 2000000
+  var total = 0
+  for _ in 0..reps {
+    var comp = [false].repeat(n)
+    var count = 0
+    var i = 2
+    while i < n {
+      if !comp[i] {
+        count += 1
+        var j = i * i
+        while j < n {
+          comp[j] = true
+          j += i
+        }
+      }
+      i += 1
+    }
+    total += count
+  }
+  total
+}
+
+fn qsort(xs: List[Int], lo: Int, hi: Int) -> List[Int] {
+  var v = xs
+  var l = lo
+  var h = hi
+  while l < h {
+    let p = v[l + (h - l) / 2]
+    var i = l
+    var j = h
+    while i <= j {
+      while v[i] < p {
+        i += 1
+      }
+      while v[j] > p {
+        j -= 1
+      }
+      if i <= j {
+        let t = v[i]
+        v[i] = v[j]
+        v[j] = t
+        i += 1
+        j -= 1
+      }
+    }
+    if j - l < h - i {
+      v = qsort(v, l, j)
+      l = i
+    } else {
+      v = qsort(v, i, h)
+      h = j
+    }
+  }
+  v
+}
+
+/// sort: 200,000 pseudo random Ints by a quicksort (Hoare partition, the
+/// middle element as pivot, the smaller side recursed).
+fn sort(reps: Int) -> Int {
+  let n = 200000
+  var sum = 0
+  var x = 7
+  for _ in 0..reps {
+    var xs: List[Int] = []
+    for _ in 0..n {
+      x = lcg(x)
+      xs.push(x)
+    }
+    xs = qsort(xs, 0, n - 1)
+    for i in 0..n {
+      sum += xs[i] * (i % 7)
+    }
+  }
+  sum
+}
+
+/// crc: CRC-32 (IEEE, reflected, table driven) of a 1 MB buffer.
+fn crc(reps: Int) -> Int {
+  var table = [0].repeat(256)
+  for i in 0..256 {
+    var c = i
+    for _ in 0..8 {
+      c = if c & 1 == 1 { 0xedb88320 ^ (c >> 1) } else { c >> 1 }
+    }
+    table[i] = c
+  }
+  let n = 1 << 20
+  var buf = BytesBuilder.with_capacity(n)
+  var x = 99
+  for _ in 0..n {
+    x = lcg(x)
+    buf.write_byte(UInt8((x >> 16) & 255))
+  }
+  let data = buf.freeze()
+  var acc = 0
+  for r in 0..reps {
+    var c = 0xffffffff ^ r
+    for i in 0..n {
+      c = table[(c ^ Int(data[i])) & 255] ^ (c >> 8)
+    }
+    acc = acc ^ (c ^ 0xffffffff)
+  }
+  acc
+}
+
+/// bodies: 32 bodies under pairwise inverse square attraction, 1000 steps
+/// of a fixed time step; the checksum is the bits of the summed positions.
+fn bodies(reps: Int) -> Int {
+  let n = 32
+  var sum = 0.0
+  for r in 0..reps {
+    var px = [0.0].repeat(n)
+    var py = [0.0].repeat(n)
+    var vx = [0.0].repeat(n)
+    var vy = [0.0].repeat(n)
+    var m = [0.0].repeat(n)
+    for i in 0..n {
+      px[i] = Float((i * 37 + r) % 101) - 50.0
+      py[i] = Float((i * 59) % 103) - 51.0
+      vx[i] = Float(i % 5) * 0.01
+      vy[i] = Float(i % 3) * -0.01
+      m[i] = 1.0 + Float(i % 4)
+    }
+    let dt = 0.01
+    for _ in 0..1000 {
+      for i in 0..n {
+        var ax = 0.0
+        var ay = 0.0
+        for j in 0..n {
+          if i != j {
+            let dx = px[j] - px[i]
+            let dy = py[j] - py[i]
+            let d2 = dx * dx + dy * dy + 0.01
+            let inv = m[j] / (d2 * d2.sqrt())
+            ax += dx * inv
+            ay += dy * inv
+          }
+        }
+        vx[i] = vx[i] + ax * dt
+        vy[i] = vy[i] + ay * dt
+      }
+      for i in 0..n {
+        px[i] = px[i] + vx[i] * dt
+        py[i] = py[i] + vy[i] * dt
+      }
+    }
+    for i in 0..n {
+      sum += px[i] + py[i]
+    }
+  }
+  sum.to_bits()
+}
+
+enum Tree {
+  Leaf
+  Node(l: Tree, r: Tree)
+}
+
+fn build(d: Int) -> Tree {
+  if d == 0 { Tree.Leaf } else { Tree.Node(l: build(d - 1), r: build(d - 1)) }
+}
+
+fn count(t: Tree) -> Int {
+  match t {
+    Tree.Leaf => 1
+    Tree.Node(l, r) => count(l) + count(r) + 1
+  }
+}
+
+/// trees: complete binary trees of depth 16 built, walked and dropped.
+fn trees(reps: Int) -> Int {
+  var total = 0
+  for r in 0..reps {
+    for d in 4..17 {
+      if (d + r) % 2 == 0 {
+        total += count(build(d))
+      }
+    }
+    total += count(build(16))
+  }
+  total
+}
+
+/// map: 200,000 pseudo random keys put into a Map[Int, Int], then looked
+/// up with as many others.
+fn hashmap(reps: Int) -> Int {
+  var total = 0
+  var x = 3
+  for _ in 0..reps {
+    var m: Map[Int, Int] = {}
+    for i in 0..200000 {
+      x = lcg(x)
+      m[x % 1000003] = i
+    }
+    var hits = 0
+    for _ in 0..200000 {
+      x = lcg(x)
+      if let Some(v) = m.get(x % 1000003) {
+        hits += v & 15
+      }
+    }
+    total += m.len() + hits
+  }
+  total
+}
+
+/// stencil: a 5 point Jacobi relaxation of a 200 by 200 grid, 200 sweeps.
+fn stencil(reps: Int) -> Int {
+  let n = 200
+  var sum = 0.0
+  for r in 0..reps {
+    var g = [0.0].repeat(n * n)
+    for i in 0..n {
+      g[i] = 100.0 + Float(r)
+      g[(n - 1) * n + i] = -50.0
+    }
+    var h = g.clone()
+    for _ in 0..200 {
+      for i in 1..n - 1 {
+        for j in 1..n - 1 {
+          let k = i * n + j
+          h[k] = (g[k - 1] + g[k + 1] + g[k - n] + g[k + n]) * 0.25
+        }
+      }
+      let t = g
+      g = h
+      h = t
+    }
+    for v in g {
+      sum += v
+    }
+  }
+  sum.to_bits()
+}
+
+/// mandel: escape times (at most 200) of a 320 by 240 grid of points.
+fn mandel(reps: Int) -> Int {
+  var total = 0
+  for r in 0..reps {
+    let w = 320
+    let h = 240
+    for py in 0..h {
+      for px in 0..w {
+        let cx = Float(px) * (3.0 / Float(w)) - 2.0 + Float(r) * 0.001
+        let cy = Float(py) * (2.4 / Float(h)) - 1.2
+        var zx = 0.0
+        var zy = 0.0
+        var it = 0
+        while it < 200 && zx * zx + zy * zy <= 4.0 {
+          let t = zx * zx - zy * zy + cx
+          zy = 2.0 * zx * zy + cy
+          zx = t
+          it += 1
+        }
+        total += it
+      }
+    }
+  }
+  total
+}
+
+/// words: a 2 MB text of lower case words and spaces; the words counted
+/// and their 32 bit FNV-1a hashes summed.
+fn words(reps: Int) -> Int {
+  let n = 2 << 20
+  var buf = BytesBuilder.with_capacity(n)
+  var x = 5
+  for _ in 0..n {
+    x = lcg(x)
+    let v = (x >> 16) % 32
+    buf.write_byte(if v < 26 { UInt8(97 + v) } else { UInt8(32) })
+  }
+  let text = buf.freeze()
+  var total = 0
+  for r in 0..reps {
+    var count = 0
+    var sum = r
+    var h = 0
+    var inword = false
+    for i in 0..n {
+      let c = Int(text[i])
+      if c == 32 {
+        if inword {
+          count += 1
+          sum = (sum + h) & 0xffffffffffff
+          inword = false
+        }
+      } else {
+        if !inword {
+          h = 2166136261
+          inword = true
+        }
+        h = ((h ^ c) * 16777619) & 0xffffffff
+      }
+    }
+    total += count + sum
+  }
+  total
+}
+
+fn main(os: Os) {
+  let k = os.env.args().get(0) ?? "matmul"
+  let reps = Int.parse(os.env.get("KSCALE") ?? "") ?? 10
+  let sum = match k {
+    "matmul" => matmul(reps)
+    "sieve" => sieve(reps)
+    "sort" => sort(reps)
+    "crc" => crc(reps)
+    "bodies" => bodies(reps)
+    "trees" => trees(reps)
+    "map" => hashmap(reps)
+    "stencil" => stencil(reps)
+    "mandel" => mandel(reps)
+    "words" => words(reps)
+    _ => -1
+  }
+  os.stdio.println("${k} ${sum}")
+}

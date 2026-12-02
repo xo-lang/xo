@@ -1,0 +1,15 @@
+# twincheck: the kernel suite (task #395) against Go and C. KSCALE=1 keeps
+# the check quick; timing (-time N) runs the default KSCALE of 10. The C
+# twin rounds every operation as Xo and Go do.
+env KSCALE=1
+cflags -O2 -ffp-contract=off
+- - matmul
+- - sieve
+- - sort
+- - crc
+- - bodies
+- - trees
+- - map
+- - stencil
+- - mandel
+- - words

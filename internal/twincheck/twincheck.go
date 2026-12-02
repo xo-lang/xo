@@ -14,6 +14,7 @@
 //	env KEY=VALUE               # for both sides (a smaller iteration count)
 //	require MODULE VERSION      # what a single-file Go twin imports from outside the standard library (built from the module cache, offline)
 //	backend NAME                # build the Xo side with --backend=NAME (go for a `use go` program, which only the Go backend builds)
+//	cflags FLAG...              # the C twin's compiler flags (default -O2)
 //	XOPROG GOPROG [ARGS] [-- GOARGS]
 //
 // A case line names the Xo program (a .xo file or a program directory) and
@@ -23,6 +24,8 @@
 // program whose Go twin takes a mode argument). "-" in either program slot
 // means the directory's default (main.xo or xo/, and twin.go.txt or go/).
 // Without a twin.txt the directory runs as one case with no arguments.
+// A twin.c beside them is a third side: built with cc and the cflags, run
+// with each case's Go arguments, its output held to the Go twin's.
 package twincheck
 
 import (
@@ -49,7 +52,16 @@ type Dir struct {
 	Env      []string // KEY=VALUE for both sides
 	Requires []string // "MODULE VERSION": what a single-file Go twin imports from outside the standard library
 	Backend  string   // the Xo side's --backend; "" for xo's default
+	C        string   // the C twin, relative to the directory (DefaultC when present); "" for none
+	CFlags   []string // the C twin's compiler flags (DefaultCFlags unless a cflags line gives them)
 }
+
+// DefaultC is a directory's C twin, run with the Go side's arguments and
+// held to the Go side's output (task #395: kernels against Go and C).
+const DefaultC = "twin.c"
+
+// DefaultCFlags builds a C twin as a release build would.
+var DefaultCFlags = []string{"-O2"}
 
 // ConfigName is the file, in a bench directory, that says how to run it.
 const ConfigName = "twin.txt"
@@ -154,6 +166,7 @@ func Load(root, rel string) (*Dir, error) {
 			return nil, gerr
 		}
 		d.Cases = []Case{{Xo: xo, Go: g}}
+		addC(d, dir)
 		return d, nil
 	case err != nil:
 		return nil, err
@@ -164,7 +177,19 @@ func Load(root, rel string) (*Dir, error) {
 	if d.Skip == "" && len(d.Cases) == 0 {
 		return nil, fmt.Errorf("%s/%s: no cases", rel, ConfigName)
 	}
+	addC(d, dir)
 	return d, nil
+}
+
+// addC records the directory's C twin, with the default flags unless a
+// cflags line gave others.
+func addC(d *Dir, dir string) {
+	if exists(filepath.Join(dir, DefaultC)) {
+		d.C = DefaultC
+		if d.CFlags == nil {
+			d.CFlags = append([]string{}, DefaultCFlags...)
+		}
+	}
 }
 
 func parse(d *Dir, dir, data string) error {
@@ -207,6 +232,12 @@ func parse(d *Dir, dir, data string) error {
 				return fmt.Errorf("line %d: backend takes one NAME", i+1)
 			}
 			d.Backend = f[0]
+		case "cflags":
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				return fmt.Errorf("line %d: cflags takes one or more FLAGs", i+1)
+			}
+			d.CFlags = append(d.CFlags, f...)
 		case "require":
 			f := strings.Fields(rest)
 			if len(f) != 2 {
