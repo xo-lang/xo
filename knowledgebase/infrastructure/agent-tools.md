@@ -1207,8 +1207,13 @@ minute plain lease. A failing unit files a bug task for the lead with
 its failing tests or race report lines, host and commit; a unit the
 budget skipped runs first next time; a run that ran none keeps its place
 (`~/xo-lead/xw/sched/racelong.state`, `racelong-amd64.state`). Repro one
-unit: `stdproven-offload.sh WT NAME -- units UNIT`. racelong_test.sh
-checks the order, the host turn, the skip, the task and the amd64 slice.
+unit: `stdproven-offload.sh WT NAME -- units UNIT`. Each mode syncs its
+own worktree (`~/xo-wt/racelong`, `~/xo-wt/racelong-amd64`; RACELONG_WT
+replaces it) and holds `WT.lock` for the run: a run that finds a live
+holder exits 0 and says so (#1110: both rows shared one tree and the
+second's worktree add failed, alert #348882). racelong_test.sh checks
+the order, the host turn, the skip, the task, the amd64 slice, the
+per-mode trees and the lock.
 Last verified: 2026-12-01.
 
 A module reaches Proven with evidence files under
