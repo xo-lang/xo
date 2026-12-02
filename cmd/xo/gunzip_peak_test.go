@@ -53,6 +53,7 @@ func TestGunzipPeakMemory(t *testing.T) {
 	cmd := exec.Command(exe)
 	var out bytes.Buffer
 	cmd.Stdout = &out
+	peakOf := peakRSSCommand(t, cmd)
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -62,9 +63,10 @@ func TestGunzipPeakMemory(t *testing.T) {
 	if !hasProcPeakRSS {
 		t.Skip("no peak resident size on this OS")
 	}
-	// procPeakRSS, not syscall.Rusage here: Windows has no Maxrss, and
-	// this file has no build constraint (#1056)
-	peak := procPeakRSS(cmd.ProcessState)
+	// peakRSSCommand, not syscall.Rusage here: Windows has no Maxrss, and
+	// this file has no build constraint (#1056); and Linux's ru_maxrss
+	// counts this test process's (#1150)
+	peak := peakOf()
 	const max = 268435456
 	if peak > max*14/10 {
 		t.Errorf("peak resident size %d MB for a max_size of %d MB: more than 1.4 times (the output is held more than once)", peak>>20, max>>20)

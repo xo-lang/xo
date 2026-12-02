@@ -27,6 +27,7 @@ import (
 // test turns forwarding back on for its own temporary socket. Identical
 // builds reuse one binary, within and across runs (XO_BIN_CACHE).
 func TestMain(m *testing.M) {
+	runPeakRSSWrapper() // exits in a peakRSSCommand wrapper (#1150)
 	flag.Parse()
 	// a -run that names no test fails (decision 0437)
 	testtmp.RequireRunMatch(m)

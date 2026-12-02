@@ -34,3 +34,18 @@ cmd/xo's tests built on Windows (from 26d4058028, 2026-11-24, until task
 `procPeakRSS` and skip when `!hasProcPeakRSS` (cmd/xo/peakrss_*_test.go),
 or put the file behind `//go:build unix`. internal/repotest
 TestCmdTestsBuildForWindows vets cmd/xo's tests for windows/amd64.
+
+## The cmd/xo memory tests read the test binary's peak (Observed, 2026-12-02)
+
+Symptom: in the ctier at 84d90b6007 on host 4, TestGunzipPeakMemory
+reported a 367 MB peak for a 256 MB bound (limit 1.4 times), and
+TestCheckWorkspaceSizeMemory the same 367 MB for unrelated commands
+(task #1150). On host 2 a Go program that touched 400 MB, then ran
+/bin/true, read maxrss 405 MB for it (5 MB before the touch); the
+child's own VmHWM was 1.4 MB. Cause: this gotcha, through procPeakRSS
+(Go's os/exec starts a child with vfork and CLONE_VM). Fix: the tests
+start their command through peakRSSCommand (cmd/xo/peakrss_unix_test.go),
+which on Linux runs it under the test binary itself as a wrapper
+(runPeakRSSWrapper, first in TestMain): the wrapper is a fresh exec with
+a few MB resident, so its child's ru_maxrss is the command's own.
+TestPeakRSSChildAlone holds 320 MB and bounds /bin/true's peak at 64 MB.

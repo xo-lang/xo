@@ -74,10 +74,11 @@ func TestCheckWorkspaceSizeMemory(t *testing.T) {
 	peakOf := func(workFile string, args ...string) int64 {
 		cmd := command(t, xoBin(t), args...)
 		cmd.Env = append(cmd.Env, "XO_WORK="+workFile, "XO_CHK_CACHE=off", "XO_NO_SERVE=1")
+		peak := peakRSSCommand(t, cmd)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("check with %s: %v\n%s", workFile, err, out)
 		}
-		return procPeakRSS(cmd.ProcessState)
+		return peak()
 	}
 	// xo check (decision 0511) and xo query type (decision 0515)
 	for _, args := range [][]string{
