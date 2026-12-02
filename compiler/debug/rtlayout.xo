@@ -31,6 +31,10 @@ const N_CANCELED = 32 // = layout.N_CANCELED
 /// An object's header (16 bytes before it): its free function, which
 /// tells a task's node from a scope's.
 const H_FREE = 8 // = dump.H_FREE
+/// The context record's fault message and location (zero terminated
+/// texts), which a stop at the fault's end reads (live.xo fault_stop).
+const C_FAULT_MSG = 88 // = layout.C_FAULT_MSG
+const C_FAULT_LOC = 96 // = layout.C_FAULT_LOC
 /// A task record: its node, its state (0 queued, 1 running, 2 done), the
 /// context that runs it, and its spawn location's text and length.
 const T_NODE = 16 // = tasks.T_NODE

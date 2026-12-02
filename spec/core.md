@@ -4734,7 +4734,8 @@ has code); `configurationDone` runs the program; `continue`, `next`,
 a source's `path` absolute: relative to `cwd`, std's files in xo's std),
 `scopes` (one, Locals), `variables` (a struct value's fields as children),
 `evaluate` (print's field path); `disconnect`. Stops are `stopped` events
-(`breakpoint`, `step`, `exception`, every thread stopped), the end is
+(`breakpoint`, `step`, `exception`; a fault is `exception` with
+`description` `fault`; every thread stopped), the end is
 `exited` then `terminated`, and the program's standard output and error
 (written to a file, since standard output is the protocol) are `output`
 events at each stop. While the program runs, the adapter reads no request
@@ -4762,7 +4763,13 @@ that is not a command), and `ok`. With `ok` false the object has `error`
   `exception`, `code`, `subcode` (the Mach exception's; on Windows the
   faulting instruction's address), `slide` (the executable's load address
   less its linked one, so `subcode - slide` is the address in its
-  disassembly), `thread` and `frame`; `"exited"` with `status`; `"signaled"` with `signal`;
+  disassembly), `thread` and `frame`; `"fault"` (task #245: a fault no
+  `task.isolate` on the stack catches, stopped at its raise before the
+  unwind runs any cleanup, so the faulting function's variables still
+  hold their values) with `message`, `location` (`file:line:col`),
+  `thread` and `frame` (the innermost outside the runtime, which the stop
+  selects; continue unwinds it, prints its traceback and exits with
+  status 70); `"exited"` with `status`; `"signaled"` with `signal`;
   `"timeout"` with `ms` (`--timeout`: no stop within it, the program
   ended or, attached, detached and left running);
   `"ended"` (an attached program's end).

@@ -128,6 +128,11 @@ pub struct Session {
   /// the thread that stopped, and each planted trap's original word
   pub thread: Int = 0
   pub traps: Map[Int, Bytes] = {}
+  /// whether this run's fault was reported at its raise (its FAULT_EXIT
+  /// then passes), and each function's scan for a call to FAULT_TAKE by
+  /// its entry (live.xo fault_caught)
+  pub fault_shown: Bool = false
+  pub catches: Map[Int, Bool] = {}
   /// the last run or continue's JSON fields (live.xo stop_json)
   pub stopj: Str = ""
   /// the line table's statement rows by address (step.xo stmt_rows)

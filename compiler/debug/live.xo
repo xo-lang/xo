@@ -62,6 +62,7 @@ fn (var s: Session) slide_by(d: Int) {
     s.info = rebase_info(s.info, d)
     s.bpts.rebase(d)
     s.stmts = {}
+    s.catches = {}
   }
   s.slide += d
 }
@@ -83,6 +84,7 @@ fn (var s: Session) run() -> Str ! Str uses proc {
     s.slide_by(base - s.tab.base)
   }
   s.traps = {}
+  s.fault_shown = false
   s.plant()?
   if !internal.dbg_resume(s.proc, false) {
     return Err("the program could not be started")
@@ -166,7 +168,7 @@ fn (var s: Session) plant() -> () ! Str uses proc {
   if s.proc == 0 {
     return Ok(())
   }
-  for a in s.bpts.traps() {
+  for a in s.bpts.traps() + s.fault_traps() {
     if s.traps.contains(a) {
       continue
     }
@@ -187,7 +189,7 @@ fn (var s: Session) unplant(addrs: List[Int]) uses proc {
   if s.proc == 0 {
     return
   }
-  let keep = s.bpts.traps()
+  let keep = s.bpts.traps() + s.fault_traps()
   for a in addrs {
     if keep.contains(a) {
       continue
@@ -238,7 +240,11 @@ fn (var s: Session) wait_next() -> List[Int] uses proc {
 
 /// The stop r (dbg_wait's list) taken in: the stopped thread's registers
 /// and frames, or the program's end; its text.
-fn (var s: Session) stopped(r: List[Int]) -> Str uses proc {
+fn (var s: Session) stopped(r0: List[Int]) -> Str uses proc {
+  var r = r0
+  while s.proc != 0 && s.fault_pass(r) {
+    r = s.past_trap(r[1], s.tab.regs_map(internal.dbg_regs(s.proc, r[1])).get(-1) ?? 0)
+  }
   s.frames = []
   s.sel = 0
   s.task = 0
@@ -279,6 +285,9 @@ fn (var s: Session) stopped(r: List[Int]) -> Str uses proc {
       s.stopj = "\"stop\":\"breakpoint\",\"id\":${id},\"thread\":${s.thread}${s.top_json()}"
       return "stopped at breakpoint ${id}: ${at}"
     }
+    if s.fault_traps().contains(pc) {
+      return s.fault_stop(regs)
+    }
   }
   // the slide too, so an address the exception names (Windows: the
   // faulting instruction's) maps to the executable's own addresses (its
@@ -293,3 +302,218 @@ fn (s: Session) top_json() -> Str {
 
 /// The last run or continue's JSON fields.
 fn (s: Session) stop_json() -> Str { s.stopj }
+
+/// The runtime's raise of a fault (std/native/llrt cabi.xo
+/// fault_raise_cur: every checked operation's fault and every re-raise
+/// goes through it) and its end when no task.isolate caught it (fault.xo
+/// exit, which prints the fault and its traceback and exits with status
+/// 70). Every live session plants a trap of its own at both entries (task
+/// #245, the owner's v0.51.1 evaluation: under the debugger the program
+/// printed its traceback and exited). The stop is at the raise, before the
+/// unwind runs any cleanup, so the faulting function's variables still
+/// hold their values; FAULT_EXIT stops only a fault the raise trap did not
+/// report.
+const FAULT_RAISE = "cabi.fault_raise_cur"
+const FAULT_EXIT = "fault.exit"
+
+/// The runtime's catch (task.isolate's landing pad calls it).
+const FAULT_TAKE = "xo_x_fault_take"
+
+/// The entries of the functions named name (none in a program built
+/// without its debug information).
+fn (s: Session) func_entries(name: Str) -> List[Int] {
+  var out: List[Int] = []
+  for f in s.info.funcs {
+    if f.name == name {
+      out.push(f.lo)
+    }
+  }
+  out
+}
+
+/// Every fault trap: FAULT_RAISE's and FAULT_EXIT's entries.
+fn (s: Session) fault_traps() -> List[Int] {
+  s.func_entries(FAULT_RAISE) + s.func_entries(FAULT_EXIT)
+}
+
+/// The register of a Xo function's argument i at its entry: arm64's x0 to
+/// x7; x86_64's rdi, rsi, rdx, rcx, r8, r9 (Xo's own convention on every
+/// OS, Windows too), in DWARF numbers.
+fn (s: Session) arg_reg(i: Int) -> Int {
+  if s.tab.x86 { [5, 4, 1, 2, 8, 9][i] } else { i }
+}
+
+/// Whether stop r is a fault trap the session runs past without a stop: a
+/// re-raise (its message 0: the fault was reported when first raised), a
+/// fault some frame's task.isolate catches, or FAULT_EXIT after the raise
+/// was reported. A breakpoint at the same address still stops.
+fn (var s: Session) fault_pass(r: List[Int]) -> Bool uses proc {
+  if r.len() < 5 || r[0] != 1 || r[2] != EXC_BREAKPOINT {
+    return false
+  }
+  let regs = s.tab.regs_map(internal.dbg_regs(s.proc, r[1]))
+  let pc = regs.get(-1) ?? 0
+  if let Some(_) = s.bpts.at(pc) {
+    return false
+  }
+  if s.func_entries(FAULT_EXIT).contains(pc) {
+    return s.fault_shown
+  }
+  if !s.func_entries(FAULT_RAISE).contains(pc) {
+    return false
+  }
+  if (regs.get(s.arg_reg(0)) ?? 0) == 0 {
+    return true
+  }
+  s.fault_caught(regs)
+}
+
+/// The stopped thread run past its trap at pc and the program on to its
+/// next stop (dbg_wait's list; [0] when it could not be resumed).
+fn (var s: Session) past_trap(th: Int, pc: Int) -> List[Int] uses proc {
+  s.thread = th
+  let r = s.step1(th, pc).ok() ?? [0]
+  if !stepped(r, th) {
+    return r
+  }
+  if !internal.dbg_resume(s.proc, false) {
+    return [0]
+  }
+  s.wait_next()
+}
+
+/// Whether a frame of the stack regs is in catches the fault: its
+/// function calls FAULT_TAKE (task.isolate's landing pad, the runtime's
+/// only catch). The scan of a function's code is kept by its entry.
+fn (var s: Session) fault_caught(regs: Map[Int, Int]) -> Bool uses proc {
+  let take = s.sym_addr(FAULT_TAKE)
+  if take == 0 {
+    return false
+  }
+  for u in backtrace(s.tab, regs, Snapshot{regs: regs, proc: s.proc}, 64) {
+    for f in s.info.funcs {
+      if u.pc >= f.lo && u.pc < f.hi {
+        if !s.catches.contains(f.lo) {
+          s.catches[f.lo] = calls_to(s.code(f.lo, f.hi - f.lo), f.lo, take, s.tab.x86)
+        }
+        if s.catches.get(f.lo) ?? false {
+          return true
+        }
+        break
+      }
+    }
+  }
+  false
+}
+
+/// Whether code (at address at) has a direct call to address to: arm64's
+/// bl, x86_64's call rel32.
+fn calls_to(code: Bytes, at: Int, to: Int, x86: Bool) -> Bool {
+  if x86 {
+    var i = 0
+    while i + 5 <= code.len() {
+      if code[i] == 0xE8 {
+        var d = Int(code[i + 1]) | (Int(code[i + 2]) << 8) | (Int(code[i + 3]) << 16) | (Int(code[i + 4]) << 24)
+        if d >= 0x80000000 {
+          d = d - 0x100000000
+        }
+        if at + i + 5 + d == to {
+          return true
+        }
+      }
+      i += 1
+    }
+    return false
+  }
+  var i = 0
+  while i + 4 <= code.len() {
+    let w = Int(code[i]) | (Int(code[i + 1]) << 8) | (Int(code[i + 2]) << 16) | (Int(code[i + 3]) << 24)
+    if (w >> 26) == 0x25 {
+      var d = w & 0x3FFFFFF
+      if d >= 0x2000000 {
+        d = d - 0x4000000
+      }
+      if at + i + d * 4 == to {
+        return true
+      }
+    }
+    i += 4
+  }
+  false
+}
+
+/// The stop at a fault trap: at FAULT_RAISE the message and location from
+/// its arguments (message, location text, file, line, column), at
+/// FAULT_EXIT from its context record (its first argument); the innermost
+/// frame outside the runtime selected, where the fault was raised (the
+/// runtime's own frames stay in backtrace above it).
+fn (var s: Session) fault_stop(regs: Map[Int, Int]) -> Str uses proc {
+  let pc = regs.get(-1) ?? 0
+  var msg = ""
+  var loc = ""
+  if s.func_entries(FAULT_RAISE).contains(pc) {
+    msg = s.cstr_at(regs.get(s.arg_reg(0)) ?? 0)
+    loc = s.cstr_at(regs.get(s.arg_reg(1)) ?? 0)
+    if loc.is_empty() {
+      let file = s.cstr_at(regs.get(s.arg_reg(2)) ?? 0)
+      let line = regs.get(s.arg_reg(3)) ?? 0
+      let col = regs.get(s.arg_reg(4)) ?? 0
+      loc = if file.is_empty() || line == 0 { file } else { "${file}:${line}:${col}" }
+    }
+  } else {
+    let c = regs.get(s.arg_reg(0)) ?? 0
+    msg = s.cstr_at(s.word_at(c + C_FAULT_MSG))
+    loc = s.cstr_at(s.word_at(c + C_FAULT_LOC))
+  }
+  s.fault_shown = true
+  var sel = 0
+  for (i, f) in s.frames.indexed() {
+    if !is_runtime_frame(f) {
+      sel = i
+      break
+    }
+  }
+  s.sel = sel
+  let fj = if s.frames.is_empty() { "" } else { ",\"frame\":${s.frame_json(sel, s.frames[sel])}" }
+  s.stopj = "\"stop\":\"fault\",\"message\":${json_str(msg)},\"location\":${json_str(loc)},\"thread\":${s.thread}${fj}"
+  let what = if msg.is_empty() { "fault" } else { msg }
+  let where = if loc.is_empty() { "" } else { " at ${loc}" }
+  let at = if s.frames.is_empty() { "" } else { "\n#${sel} ${s.frame_text(s.frames[sel])}" }
+  "stopped at a fault: ${what}${where} (continue unwinds it: its traceback and exit status 70 unless a task.isolate catches it)${at}"
+}
+
+
+/// Whether frame f is the runtime's (std/native: the fault's raise and
+/// unwind, a checked operation's call into it), not the program's.
+fn is_runtime_frame(f: VFrame) -> Bool {
+  let p = f.path.replace("\\", "/")
+  f.file.is_empty() || p.contains("std/native/") || f.name.starts_with("cabi.") || f.name.starts_with("fault.")
+}
+
+/// The zero terminated text at address a of the stopped program (at most
+/// 4096 bytes), "" when a is 0 or cannot be read.
+fn (s: Session) cstr_at(a: Int) -> Str {
+  if a == 0 {
+    return ""
+  }
+  var out = b""
+  while out.len() < 4096 {
+    let b = s.snap.mem(a + out.len(), 64) ?? (s.snap.mem(a + out.len(), 1) ?? b"")
+    if b.is_empty() {
+      break
+    }
+    var z = -1
+    for (i, x) in b.indexed() {
+      if x == 0 {
+        z = i
+        break
+      }
+    }
+    if z >= 0 {
+      out = out + b[..z]
+      break
+    }
+    out = out + b
+  }
+  out.to_str_lossy()
+}

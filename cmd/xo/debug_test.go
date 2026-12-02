@@ -267,6 +267,78 @@ func TestDebugStr(t *testing.T) {
 	}
 }
 
+// debugFaultProg faults (an index out of range) in work, two calls below
+// main, with locals live at the fault.
+const debugFaultProg = `fn work(n: Int, label: Str) -> Int {
+  let xs = [1, 2, 3]
+  let doubled = n * 2
+  let v = xs[n]
+  "${label}${doubled + v}".len()
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 6
+  let r = work(n, "lbl")
+  os.stdio.println("r ${r}")
+}
+`
+
+// TestDebugFault checks that a fault no task.isolate catches stops the
+// program under xo debug where it was raised, with its message and the
+// faulting frame selected, before the runtime prints it and exits with
+// status 70 (task #245, the owner's v0.51.1 evaluation: the program
+// printed its traceback and exited, so its locals were gone); continue
+// then lets it exit as it would have.
+func TestDebugFault(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugFaultProg, []string{"run", "p n", "p label", "bt", "c"})
+	wantAll(t, got,
+		"stopped at a fault: ",
+		" at main.xo:4:",
+		" work at main.xo:4\n",
+		"(xo) p n\nn = 6\n",
+		"(xo) p label\nlabel = \"lbl\"\n",
+		"the program exited with status 70",
+	)
+}
+
+// debugIsolateProg faults in work under task.isolate, which catches it:
+// the program goes on and ends with status 0.
+const debugIsolateProg = `use std/task
+
+fn work(n: Int) -> Int {
+  let xs = [1, 2, 3]
+  xs[n]
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 6
+  let r = task.isolate(fn() -> Int ! () { work(n) })
+  os.stdio.println("caught ${r.is_err()}")
+}
+`
+
+// TestDebugFaultCaught checks that a fault task.isolate catches does not
+// stop the program (task #245): the raise trap runs past it.
+func TestDebugFaultCaught(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugIsolateProg, []string{"run"})
+	wantAll(t, got, "caught true", "the program exited with status 0")
+	if strings.Contains(got, "stopped at a fault") {
+		t.Errorf("a caught fault stopped the program:\n%s", got)
+	}
+}
+
 // TestDebugTimeout checks --timeout: a program that never stops is ended
 // at the bound and the session goes on, so a batch run cannot hang
 // (decision 0253; a session at a killed program's end once waited forever,

@@ -230,6 +230,9 @@ fn (var d: Dap) go(os: Os, var s: debug.Session, c: Str) uses (stdio, proc, fs) 
     "breakpoint" => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped", "hitBreakpointIds"], [jstr("breakpoint"), jint(th), jbool(true), jarr([jint(jint_of(j, "id"))])]))
     "step" | "finish" => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped"], [jstr("step"), jint(th), jbool(true)]))
     "exception" => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped", "description", "text"], [jstr("exception"), jint(th), jbool(true), jstr("Mach exception ${jint_of(j, "exception")}"), jstr("exception ${jint_of(j, "exception")} (code ${jint_of(j, "code")}, subcode ${jint_of(j, "subcode")})")]))
+    // a fault no task.isolate caught, stopped before the runtime prints it
+    // and exits (task #245)
+    "fault" => d.event(os, "stopped", jobj(["reason", "threadId", "allThreadsStopped", "description", "text"], [jstr("exception"), jint(th), jbool(true), jstr("fault"), jstr("${jstr_of(j, "message")} at ${jstr_of(j, "location")}")]))
     "exited" => {
       d.event(os, "exited", jobj(["exitCode"], [jint(jint_of(j, "status"))]))
       d.event(os, "terminated", J.Null)
