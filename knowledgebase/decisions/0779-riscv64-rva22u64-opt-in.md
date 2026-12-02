@@ -86,6 +86,19 @@ so this ADR also sets the pattern for one.
 2. The start check (std/native's riscv64 start path; llrt for LLVM)
    with a test under `qemu-riscv64 -cpu rv64` (no Zba/Zbb: exits 2
    with the message) and `-cpu rva22u64` (runs).
+   Steps 1 and 2 done (task #1178, 2026-12-02): riscv64_level in
+   compiler/xo/clang.xo picks `-march=rva22u64` in llvm_cross_flags (in
+   lk.flags, so the binary key, and in each split object's key); the
+   check is ssa.rva22_check at the top of the riscv64 `_start`
+   (riscv_hwprobe key 4, bits 3 and 4), the LLVM IR's module asm, so
+   content keyed; with the C library (XO_NOLIBC=0, no _start of Xo's)
+   the same code is a function in .preinit_array
+   (ssa.rva22_check_preinit). The native riscv64 backend builds RV64GC code at both
+   levels with no check until it emits Zba and Zbb. Tests: the
+   compiler/xo and compiler/ssa unit tests, and TestRiscv64Level
+   (internal/llvm, on a host with /work/riscv64): +zbb by level, the two
+   binaries differ, exit 2 under `-cpu rv64,zba=false,zbb=false` and
+   runs under `-cpu rva22u64`.
 3. Evidence: the riscv64 LLVM goldens that need no network under
    `qemu-riscv64 -cpu rva22u64`, and the bench/perf instruction counts
    of #643 at both levels (host 2, not the timing host; instructions,

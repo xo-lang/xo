@@ -4987,6 +4987,14 @@ reported after the other targets are built (exit status 1).
 It cross links against a riscv64 glibc sysroot (`XO_LINUXSYSROOT`). Fault
 traces, `XO_PROF` and asynchronous preemption work as on linux/arm64
 (decision 0571 stage 2).
+`XO_RISCV64` picks the level, Go's GORISCV64 names (decision 0779):
+`rva20u64`, the default, is RV64GC; `rva22u64` builds for the RVA22U64
+profile (Zba, Zbb and the rest), and such a program checks the CPU
+before anything else runs: when the kernel's riscv_hwprobe reports no
+Zba or Zbb it prints `this program was built for XO_RISCV64=rva22u64;
+this CPU lacks Zba or Zbb` and exits with status 2 (a kernel before
+Linux 6.4 has no riscv_hwprobe, and the program runs). Any other value
+is a usage error (exit status 2).
 
 `--targets=freebsd/amd64` and `--targets=freebsd/arm64`, not part of
 `all`, build static FreeBSD 14 executables with the native backends and

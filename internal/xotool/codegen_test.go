@@ -77,6 +77,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_SYSROOT":              {"link", ""},
 	"XO_FREEBSDSYSROOT":       {"link", ""},
 	"XO_LINUXSYSROOT":         {"link", ""},
+	"XO_RISCV64":              {"link", ""}, // decision 0779: -march in llvm_cross_flags, so in lk.flags (the binary key) and the split objects' keys
 	"XO_WINSYSROOT":           {"link", ""},
 	"XO_WIN_NOCRT":            {"link", ""},
 	"XO_TSAN_RUNTIME":         {"link", ""},

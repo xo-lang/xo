@@ -1313,6 +1313,16 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   var ltarget = host
   var cross: List[Str] = []
   let winsysroot = os.env.get("XO_WINSYSROOT") ?? ""
+  // decision 0779: a linux/riscv64 build's level (XO_RISCV64), read
+  // for that target only; the native backend builds RV64GC code at both
+  // levels until it emits Zba and Zbb (0645 Plan 2)
+  var rvlevel = "rva20u64"
+  if targets.contains("linux/riscv64") {
+    match riscv64_level(os.env.get("XO_RISCV64") ?? "") {
+      Ok(l) => rvlevel = l
+      Err(e) => usage(os, o.cmd, e)
+    }
+  }
   for tg in targets {
     // windows/arm64 by default too since the owner's go (decision 0569,
     // 2026-11-09; it needed --backend=arm64 before)
@@ -1333,7 +1343,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
         fail(os, "the LLVM backend builds for the host (${host}) only, not ${tg}${hint}")
       }
       ltarget = tg
-      cross = llvm_cross_flags(host, triple, sysroot)
+      cross = llvm_cross_flags(host, triple, sysroot, rvlevel)
     }
   }
   // the link's context: its target OS (a cross build's)
@@ -1898,6 +1908,13 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
   // --race (decision 0241): ThreadSanitizer over every function
   g.tsan = o.race
   g.tsan_runtime = o.race && (os.env.get("XO_TSAN_RUNTIME") ?? "") == "1"
+  if tgoarch == "riscv64" {
+    // (decision 0779: checked with the cross flags; a bad value stopped there)
+    g.rv_level = match riscv64_level(os.env.get("XO_RISCV64") ?? "") {
+      Ok(l) => l
+      Err(_) => "rva20u64"
+    }
+  }
   let ir = g.generate()
   t = lap(os, phases, "emit", t)
   if !g.err.is_empty() {

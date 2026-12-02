@@ -95,6 +95,25 @@ test "a split module compiles with a cross build's architecture, ABI and CPU" {
   expect(split_compile_flags(["-fsanitize=thread", "-fuse-ld=lld"])) == ["-fsanitize=thread"]
 }
 
+test "XO_RISCV64 picks the riscv64 level's -march, and other values are a usage error (decision 0779)" {
+  expect(riscv64_level("")) == Ok("rva20u64")
+  expect(riscv64_level("rva20u64")) == Ok("rva20u64")
+  expect(riscv64_level("rva22u64")) == Ok("rva22u64")
+  expect(riscv64_level("rva23u64").is_err()) == true
+  expect(riscv64_level("RVA22U64").is_err()) == true
+  let base = llvm_cross_flags("darwin/arm64", "riscv64-linux-gnu", "/s")
+  expect(base.contains("-march=rv64gc")) == true
+  expect(llvm_cross_flags("darwin/arm64", "riscv64-linux-gnu", "/s", "rva20u64")) == base
+  let v22 = llvm_cross_flags("darwin/arm64", "riscv64-linux-gnu", "/s", "rva22u64")
+  expect(v22.contains("-march=rva22u64")) == true
+  expect(v22.contains("-march=rv64gc")) == false
+  // the flags are in the binary key (lk.flags) and in every split
+  // module's object key (split_compile_flags keeps -march)
+  expect(split_compile_flags(v22).contains("-march=rva22u64")) == true
+  // another target ignores the level
+  expect(llvm_cross_flags("darwin/arm64", "x86_64-linux-gnu", "/s", "rva22u64")) == llvm_cross_flags("darwin/arm64", "x86_64-linux-gnu", "/s")
+}
+
 test "riscv64 IR states its floating point ABI as a module flag, which every split module keeps" {
   let ir = "define hidden i64 @a() #1 {\n  ret i64 0\n}\n!llvm.module.flags = !{!1000009, !1000010}\n!1000009 = !{i32 7, !\"Dwarf Version\", i32 5}\n!1000010 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
   let out = with_target_abi(ir, "lp64d")

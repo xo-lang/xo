@@ -963,14 +963,45 @@ pub fn entry_stub_arm64(freebsd: Bool) -> Str {
 /// xo_x_nl_main_tp's thread pointer, and ra and s0 (the frame pointer)
 /// are zero in the outermost frame. gp stays unset: lld relaxes nothing
 /// to it unless asked (--relax-gp).
-pub fn entry_stub_riscv64() -> Str {
+pub fn entry_stub_riscv64(rva22: Bool = false) -> Str {
   "\t.text\n\t.globl _start\n\t.type _start, @function\n\t.p2align 2\n_start:\n\t.cfi_startproc\n\t.cfi_undefined ra\n" +
+    (if rva22 { rva22_check() } else { "" }) +
     "\tli s0, 0\n\tli ra, 0\n\tmv s1, sp\n\tandi sp, s1, -16\n" +
     "\tmv a0, s1\n\tcall xo_x_nl_start\n\tmv s2, a0\n" +
     "\tcall xo_x_nl_main_tp\n\tmv tp, a0\n" +
     "\tcall xo_x_nl_main_stack\n\tbeqz a0, 1f\n\tmv sp, a0\n1:\n" +
     "\tli s0, 0\n\tld a0, 0(s1)\n\taddi a1, s1, 8\n\tmv a2, s2\n\tcall main\n\tcall exit\n\tebreak\n" +
     "\t.cfi_endproc\n\t.size _start, .-_start\n"
+}
+
+/// rva22_check for a build with the C library (XO_NOLIBC=0), which has
+/// no _start of Xo's: a function the C library's start code calls from
+/// .preinit_array, before any constructor or main (decision 0779).
+pub fn rva22_check_preinit() -> Str {
+  "\t.text\n\t.p2align 2\n\t.type xo_rva22_check, @function\nxo_rva22_check:\n" + rva22_check() +
+    "\tret\n\t.size xo_rva22_check, .-xo_rva22_check\n" +
+    "\t.section .preinit_array, \"aw\"\n\t.p2align 3\n\t.quad xo_rva22_check\n\t.text\n"
+}
+
+/// The message of rva22_check (it writes a newline after it).
+pub const RVA22_MESSAGE = "this program was built for XO_RISCV64=rva22u64; this CPU lacks Zba or Zbb"
+
+/// The start check of a program built for XO_RISCV64=rva22u64 (decision
+/// 0779), before anything else runs: riscv_hwprobe (syscall 258) for key
+/// RISCV_HWPROBE_KEY_IMA_EXT_0 (4); when it answers and bit ZBA (1 << 3)
+/// or ZBB (1 << 4) is clear, RVA22_MESSAGE on stderr and exit 2. A kernel
+/// before 6.4 (ENOSYS) or one that does not know the key (it sets the
+/// key to -1) passes: the program runs and may stop on an illegal
+/// instruction, as Go's GORISCV64 binaries do with no check at all.
+fn rva22_check() -> Str {
+  "\taddi sp, sp, -16\n\tli t0, 4\n\tsd t0, 0(sp)\n\tsd zero, 8(sp)\n" +
+    "\tmv a0, sp\n\tli a1, 1\n\tli a2, 0\n\tli a3, 0\n\tli a4, 0\n\tli a7, 258\n\tecall\n" +
+    "\tld t0, 0(sp)\n\tld t1, 8(sp)\n\taddi sp, sp, 16\n" +
+    "\tbltz a0, 3f\n\tbltz t0, 3f\n\tandi t1, t1, 24\n\tli t2, 24\n\tbeq t1, t2, 3f\n" +
+    "\tli a0, 2\n\tlla a1, .Lxo_rva22_msg\n\tli a2, ${RVA22_MESSAGE.len() + 1}\n\tli a7, 64\n\tecall\n" +
+    "\tli a0, 2\n\tli a7, 94\n\tecall\n" +
+    "\t.pushsection .rodata\n.Lxo_rva22_msg:\n\t.ascii \"${RVA22_MESSAGE}\"\n\t.byte 10\n\t.popsection\n" +
+    "3:\n"
 }
 
 /// The riscv64 switch (decision 0571): ra, s0 to s11 and fs0 to fs11

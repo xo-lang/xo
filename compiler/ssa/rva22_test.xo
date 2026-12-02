@@ -1,0 +1,20 @@
+// decision 0779: the start check of an XO_RISCV64=rva22u64 build
+
+test "the riscv64 entry runs the rva22u64 start check only at that level" {
+  let base = entry_stub_riscv64()
+  expect(base.contains("li a7, 258")) == false
+  expect(entry_stub_riscv64(false)) == base
+  let v22 = entry_stub_riscv64(true)
+  // riscv_hwprobe for IMA_EXT_0, Zba and Zbb's bits, before the stub's own first line
+  expect(v22.contains("li a7, 258\n\tecall")) == true
+  expect(v22.contains("andi t1, t1, 24")) == true
+  expect(v22.split("mv s1, sp")[0].contains("li a7, 258")) == true
+  // the message's length is the bytes written
+  expect(v22.contains("li a2, ${RVA22_MESSAGE.len() + 1}")) == true
+  expect(v22.contains(".ascii \"${RVA22_MESSAGE}\"")) == true
+  // with the C library: the same check as a function in .preinit_array
+  let pre = rva22_check_preinit()
+  expect(pre.contains("li a7, 258")) == true
+  expect(pre.contains("\tret\n")) == true
+  expect(pre.contains(".quad xo_rva22_check")) == true
+}

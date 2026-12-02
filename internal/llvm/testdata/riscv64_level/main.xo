@@ -1,0 +1,4 @@
+// decision 0779: built at both XO_RISCV64 levels (TestRiscv64Level)
+fn main(os: Os) {
+  os.stdio.println("ok")
+}

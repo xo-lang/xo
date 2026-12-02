@@ -84,6 +84,9 @@ pub struct Gen {
   /// runtime's own race tests: XO_TSAN_RUNTIME=1); else --race leaves
   /// std/native/llrt out (func.xo race_unchecked).
   pub tsan_runtime: Bool = false
+  /// the linux/riscv64 level (decision 0779, XO_RISCV64): rva22u64
+  /// puts the start check (ssa.rva22_check) in the process entry
+  pub rv_level: Str = ""
 
   /// DWARF line tables (decision 0239; debug.xo): the metadata numbers
   /// made (from dbg_first, past the fixed ones and the alias scopes'),
@@ -498,10 +501,18 @@ pub fn (var g: Gen) generate() -> Str {
     // the process entry (ssa.entry_stub_arm64), as module asm: no
     // function, so no unwind information (the split build puts it in
     // its first module only, split.xo parse_ir)
-    let stub = if g.arch() == "amd64" { ssa.entry_stub_amd64(g.os() == "freebsd") } else if g.arch() == "riscv64" { ssa.entry_stub_riscv64() } else { ssa.entry_stub_arm64(g.os() == "freebsd") }
+    let stub = if g.arch() == "amd64" { ssa.entry_stub_amd64(g.os() == "freebsd") } else if g.arch() == "riscv64" { ssa.entry_stub_riscv64(g.rv_level == "rva22u64") } else { ssa.entry_stub_arm64(g.os() == "freebsd") }
     for l in stub.split("\n") {
       if !l.is_empty() {
-        out.push("module asm \"${l.replace("\t", "\\09")}\"\n")
+        out.push("module asm \"${l.replace("\t", "\\09").replace("\"", "\\22")}\"\n")
+      }
+    }
+    out.push("\n")
+  } else if g.arch() == "riscv64" && g.rv_level == "rva22u64" && !g.m.std_store {
+    // with the C library: the check from .preinit_array (decision 0779)
+    for l in ssa.rva22_check_preinit().split("\n") {
+      if !l.is_empty() {
+        out.push("module asm \"${l.replace("\t", "\\09").replace("\"", "\\22")}\"\n")
       }
     }
     out.push("\n")

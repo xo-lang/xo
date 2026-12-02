@@ -67,6 +67,20 @@ fn parse_clang_major(out: Str) -> Int {
 /// undefined function (gotchas/llvm-thread-local-constant.md).
 const CLANG_MIN = 16
 
+/// The riscv64 level of a linux/riscv64 build (decision 0779), from
+/// XO_RISCV64's value v, Go's GORISCV64 names: "rva20u64" when unset
+/// (RV64GC, the default) or "rva22u64"; Err names the levels for any
+/// other value (a usage error).
+fn riscv64_level(v: Str) -> Result[Str, Str] {
+  if v.is_empty() || v == "rva20u64" {
+    return Ok("rva20u64")
+  }
+  if v == "rva22u64" {
+    return Ok("rva22u64")
+  }
+  Err("XO_RISCV64=${v}: the levels are rva20u64 (the default, RV64GC) and rva22u64 (decision 0779)")
+}
+
 /// ClangTargetAttrs: the LLVM function attributes of the target clang
 /// compiles C for by default (its -target-cpu and -target-feature
 /// arguments, from `clang -###`, decision 0119); "" when clang reports
@@ -121,7 +135,7 @@ fn llvm_cross_triple(host: Str, t: Str, winsysroot: Str) -> Str {
 /// Windows SDK in the layout of clang-cl's /winsysroot, e.g. made by
 /// `xwin splat --use-winsysroot-style`), where clang finds the headers
 /// and lld-link the libraries (decision 0197, cross builds).
-fn llvm_cross_flags(host: Str, triple: Str, winsysroot: Str) -> List[Str] {
+fn llvm_cross_flags(host: Str, triple: Str, winsysroot: Str, rvlevel: Str = "rva20u64") -> List[Str] {
   if triple.contains("linux") {
     // a glibc sysroot (Debian's libc6-dev, linux-libc-dev, libgcc-10-dev
     // unpacked), linked with lld (clang $XO_CLANG must carry it)
@@ -130,7 +144,11 @@ fn llvm_cross_flags(host: Str, triple: Str, winsysroot: Str) -> List[Str] {
       // host's clang.cfg `-mcpu=generic` (an arm64 or x86 name) is
       // refused for riscv64 ("unsupported argument 'generic'", host 2,
       // 2026-11-08); the last -mcpu wins
-      return ["--target=${triple}", "--sysroot=${winsysroot}", "-fuse-ld=lld", "-march=rv64gc", "-mabi=lp64d", "-mcpu=generic-rv64"]
+      // (decision 0779: XO_RISCV64=rva22u64 is clang's profile name in
+      // place of RV64GC; clang_target_attrs then reads +zba,+zbb,... from
+      // clang's -###, so every function's attributes carry them)
+      let march = if rvlevel == "rva22u64" { "-march=rva22u64" } else { "-march=rv64gc" }
+      return ["--target=${triple}", "--sysroot=${winsysroot}", "-fuse-ld=lld", march, "-mabi=lp64d", "-mcpu=generic-rv64"]
     }
     return ["--target=${triple}", "--sysroot=${winsysroot}", "-fuse-ld=lld"]
   }
