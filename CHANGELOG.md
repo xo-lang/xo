@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (darwin/amd64, task #1147): `xo build --backend=llvm --lib=shared|static` assembles again; clang refused the fiber entry's `.cfi_escape` outside a CFI region ("this directive must appear between .cfi_startproc and .cfi_endproc directives").
 - Fixed (windows, task #1141): `xo asm --fn=NAME` and `xo dev dump asm --fn=NAME` no longer print the program's trailing `xo_absent` data after the last function.
 - Fixed (windows, task #1139): `xo bind --c` and `use c` with a header found on the include path bind that header, not another of the same name it includes (`dupbase.h` including `sub/dupbase.h` bound the inner one): clang spells the outer path with a backslash.
 - Added (use c, task #1126): a `nullable` clause may name a const wide string parameter (`const wchar_t *`, LPCWSTR), which then takes `Str?`: `None` passes NULL and `Some("")` an empty string. Before, such a parameter could not pass NULL and the clause was `XO1112`.

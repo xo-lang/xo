@@ -80,12 +80,7 @@ fn (var g: Gen) sched_switch() {
   }
   g.emitted["@xo_stack_switch"] = true
   let (sw, start) = switch_asm(g.goos, g.arch())
-  // the fiber entry's .cfi_escape needs clang's CFI region around it: the
-  // uwtable attribute is what asks for one from an IR level function
-  // (Linux clang leaves it out otherwise, switch_asm); on linux/amd64 and
-  // freebsd/amd64 too, whose entry has the same directive
-  let elf_amd64 = g.arch() == "amd64" && (g.goos == "linux" || g.goos == "freebsd")
-  let uw = if (g.goos == "linux" && g.arch() == "arm64") || elf_amd64 { " uwtable" } else { "" }
+  let uw = if fiber_entry_uwtable(g.goos, g.arch()) { " uwtable" } else { "" }
   g.helpers.push(naked_fn("void @xo_stack_switch(i64 %0, i64 %1)", sw))
   g.helpers.push(naked_fn("void @xo_fiber_entry()", start, uw))
 }
@@ -175,6 +170,18 @@ fn (var g: Gen) sched_tlocal() {
 fn naked_fn(sig: Str, asm: List[Str], attrs: Str = "") -> Str {
   let body = asm.join("\\0A").replace("$", "$$")
   "define ${sig} naked noinline nounwind${attrs} {\n  call void asm sideeffect \"${body}\", \"\"()\n  unreachable\n}\n\n"
+}
+
+/// Whether xo_fiber_entry carries the uwtable attribute: its
+/// .cfi_escape (switch_asm) needs clang's CFI region around it, and the
+/// attribute is what asks for one from an IR level function (Linux clang
+/// leaves it out otherwise). Every target whose entry has the directive:
+/// linux/arm64, linux, freebsd and darwin amd64 (task #1147: a darwin/amd64
+/// --lib build failed "this directive must appear between .cfi_startproc
+/// and .cfi_endproc directives").
+fn fiber_entry_uwtable(goos: Str, goarch: Str) -> Bool {
+  let (_, start) = switch_asm(goos, goarch)
+  start.any(fn(l) { l.starts_with(".cfi_escape") })
 }
 
 /// The bodies of xo_stack_switch and xo_fiber_entry on goos/goarch

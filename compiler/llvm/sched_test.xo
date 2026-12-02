@@ -32,3 +32,17 @@ test "the asynchronous preemption stub is defined on both Windows arches" {
   expect(a.contains("brk #1")) == true
   expect(async_stub_asm("linux", "arm64")) == ""
 }
+
+// Every fiber entry with a .cfi_escape asks clang for its CFI region
+// (task #1147: darwin/amd64's had the directive and no uwtable, so a
+// --lib build failed "this directive must appear between .cfi_startproc
+// and .cfi_endproc directives" on the Intel Mac).
+test "the fiber entry has uwtable wherever it has a .cfi_escape" {
+  expect(fiber_entry_uwtable("darwin", "amd64")) == true
+  expect(fiber_entry_uwtable("linux", "amd64")) == true
+  expect(fiber_entry_uwtable("freebsd", "amd64")) == true
+  expect(fiber_entry_uwtable("linux", "arm64")) == true
+  expect(fiber_entry_uwtable("darwin", "arm64")) == false
+  expect(fiber_entry_uwtable("windows", "amd64")) == false
+  expect(fiber_entry_uwtable("windows", "arm64")) == false
+}
