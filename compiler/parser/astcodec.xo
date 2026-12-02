@@ -9,7 +9,7 @@
 use github.com/xo-lang/xo/compiler/lexer
 
 /// The version of the form: a change to the AST or this file changes it.
-pub const AST_CODEC_VERSION = "xo ast codec v12"
+pub const AST_CODEC_VERSION = "xo ast codec v13"
 
 struct Enc {
   b: BytesBuilder = BytesBuilder.new()
@@ -947,6 +947,12 @@ pub fn encode_parse(r: ParseResult) -> Bytes {
   }
   e.bool(r.hard)
   e.str(r.iface)
+  e.int(r.marks.len())
+  for m in r.marks {
+    e.int(m.line)
+    e.int(m.target)
+    e.str(m.text)
+  }
   e.b.freeze()
 }
 
@@ -2044,10 +2050,20 @@ pub fn decode_parse(d: Bytes) -> ParseResult? {
   }
   let hard = r.bool()
   let iface = r.str()
+  let nm = r.count()
+  var marks: List[DepLine] = []
+  for _ in 0..nm {
+    if r.bad {
+      break
+    }
+    let ml = r.int()
+    let mt = r.int()
+    marks.push(DepLine{line: ml, target: mt, text: r.str()})
+  }
   if r.bad || r.i != d.len() {
     return None
   }
-  Some(ParseResult{file: File{span: fs, name: name, imports: imports, decls: decls, ranges: ranges}, diags: diags, hard: hard, iface: iface})
+  Some(ParseResult{file: File{span: fs, name: name, imports: imports, decls: decls, ranges: ranges}, diags: diags, hard: hard, iface: iface, marks: marks})
 }
 
 fn kind_code(k: Kind) -> Int {

@@ -12,7 +12,24 @@ use github.com/xo-lang/xo/compiler/lexer
 /// error keeps its bodies (its tokens all count, its comments still not).
 pub fn iface_text(name: Bytes, src: Bytes) -> Bytes {
   let r = parse_file(name, src, true)
-  iface_bytes(lexer.lex(src).tokens, if r.hard { [] } else { r.file.decls })
+  with_marks(iface_bytes(lexer.lex(src).tokens, if r.hard { [] } else { r.file.decls }), src)
+}
+
+/// b followed by the deprecation markers of src (decision 0775, a
+/// comment the checker reads: a dependent's cache entry must see a new
+/// or changed one); b itself for a file with none.
+pub fn with_marks(b: Bytes, src: Bytes) -> Bytes { marks_text(b, dep_lines(src)) }
+
+/// b followed by the marker lines ls (with_marks).
+fn marks_text(b: Bytes, ls: List[DepLine]) -> Bytes {
+  if ls.is_empty() {
+    return b
+  }
+  let m = dep_iface(ls)
+  var out = BytesBuilder.new()
+  out.write(b)
+  out.write(m)
+  out.freeze()
 }
 
 /// iface_text from the tokens alone, without a parse (the std tree's
@@ -81,7 +98,7 @@ pub fn iface_text_lex(src: Bytes) -> Bytes {
     }
     i += 1
   }
-  cut_tokens(toks, cuts)
+  with_marks(cut_tokens(toks, cuts), src)
 }
 
 /// Whether toks[i] begins a declaration: first on its line, or after a

@@ -56,9 +56,38 @@ fn human(d: check.Diag) -> Str {
 
 /// printDiags: every diagnostic in the human form on standard error.
 fn print_diags(os: Os, ds: List[check.Diag]) {
-  for d in sorted_diags(ds) {
+  let (kept, more) = cap_deprecated(sorted_diags(ds), DEP_CAP)
+  for d in kept {
     os.stdio.eprintln(human(d))
   }
+  if more > 0 {
+    os.stdio.eprintln("xo: ${more} more XO0925 deprecation warning(s) not shown (xo check prints them all)")
+  }
+}
+
+/// How many XO0925 warnings a build prints per deprecated name
+/// (decision 0775): the first few show where to change, the count the
+/// rest.
+const DEP_CAP = 3
+
+/// ds without the XO0925 warnings past the first n for each deprecated
+/// name (one message per name), and how many it left out.
+fn cap_deprecated(ds: List[check.Diag], n: Int) -> (List[check.Diag], Int) {
+  var seen: Map[Str, Int] = {}
+  var out: List[check.Diag] = []
+  var more = 0
+  for d in ds {
+    if d.code == "XO0925" {
+      let k = seen.get(d.message) ?? 0
+      seen[d.message] = k + 1
+      if k >= n {
+        more += 1
+        continue
+      }
+    }
+    out.push(d)
+  }
+  (out, more)
 }
 
 /// Reports an error of the build as itself, with no place, and exits.

@@ -236,6 +236,7 @@ var codegenFS = map[string]string{
 	"check/bindmiss.xo":         "module loading: program input",
 	"check/cli.xo":              "module loading: program input",
 	"check/call.xo":             "a diagnostic note only (an unimported std module's file exists): no code",
+	"check/deprecated.xo":       "a marker check only (a std marker's `use` names a std module whose file exists, XO0926): no code",
 	"check/dump.xo":             "module loading (walked_dirs, decision 0513's walk split): program input",
 	"check/cimport.xo":          "C bindings: program input",
 	"check/decl.xo":             "module loading: program input",

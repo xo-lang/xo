@@ -12,7 +12,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 ## Changes in 0.57
 
-None yet.
+- 10.7: deprecation markers (decision 0775, task #1106): `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]` above a public declaration, field or variant, `// xo:deprecated module`, and `// xo:removed` tombstones; each use from another module is the checker warning `XO0925` (JSON fields `deprecated_since` and `use`; `xo fix` rewrites `use =` and `use inline` marks), a malformed marker `XO0926` (10.6).
 
 ## Changes in 0.56
 
@@ -4178,6 +4178,8 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0922` | note | vet | std/json's `encode` output (`encode`, `encode_str`, `encode_indent`, `encode_indent_str`) in a function that writes a `<script` literal, not passed through `json.html_escape`: a value holding `</script>` closes the element (std 5) |
 | `XO0923` | warning | vet | Int `+`, `-`, `*` or `<<` (or the assignment forms) on a value decoded from input (a byte of a Bytes or region.Region, a `get_`/`read_` u16 to u64 reader, a varint) that can reach 64 bits, in a function with no `if` comparing that value: a hostile input faults the program (section 8) instead of returning an error; `checked_*` or a bound first, or `// xo:allow XO0923 REASON` (decision 0761) |
 | `XO0924` | warning | vet | a program names `png.Image`, `png.Model`, `jpeg.Image` or `jpeg.Model`, which the next minor removes: png and jpeg then decode to and encode std/image's `Image` and `Model` (decision 0578 step 6, task #1101); the note names the std/image form and the conversions to use until then |
+| `XO0925` | warning | checker | a name marked `// xo:deprecated` by the module that declares it (a function, type, constant, field, variant, or the module) used from another module, outside a deprecated declaration; xo build prints at most three per name and a count; the JSON carries `deprecated_since` and `use`; `xo fix` rewrites a `use =` or `use inline` mark (decision 0775) |
+| `XO0926` | error | checker | an `// xo:deprecated` or `// xo:removed` marker that does not read, marks no declaration, names a `use` target the file cannot reach, asks `use inline` of what is not a one expression function, or (std) gives a SINCE later than std/VERSION (decision 0775) |
 | `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (core 12.2) |
 | `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it (retired in 0.56 with `use go`, decision 0746) |
@@ -4260,6 +4262,49 @@ Faults (8) that have a stable code print it in their message:
 | `XO-F008` | shielded code under a resource budget ran past twice a ceiling (std.md 7, decision 0173) |
 | `XO-F009` | a constant read during its own initialization, through a function its initializer calls (core 3.1, decision 0332) |
 | `XO-F010` | `Mutex.with` or `with_read` on a mutex poisoned by a fault inside an earlier `with`, until `reset` (5.4, decision 0482) |
+
+### 10.7 Deprecation markers
+
+A module marks a public name it will remove with a comment directive
+among the comment lines directly above the declaration, field or variant
+(decision 0775):
+
+```xo
+// xo:deprecated 0.57 use = twice: renamed
+pub fn double(x: Int) -> Int { x * 2 }
+
+// xo:deprecated 0.57 use inline
+pub fn add_one(x: Int) -> Int { twice(x) + 1 }
+```
+
+- `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]`.
+  SINCE is the release that first reports it (`0.57`, `0.57.1`); in std
+  it may not be later than std/VERSION. `use NAME` names the replacement
+  as the declaring file writes it: a member of the module (`twice`,
+  `Model.Rgb`) or `IMPORT.NAME` through one of the file's imports.
+  `use = NAME` says the replacement has the same shape, so `xo fix`
+  renames each use. `use inline` (a function or method whose body is one
+  expression) lets `xo fix` write the body at each call, the parameters
+  replaced by the arguments. MESSAGE is free text.
+- `// xo:deprecated module SINCE [use PATH] [: MESSAGE]` in any file of a
+  module marks the whole module: each import of it is reported.
+- `// xo:removed SINCE NAME [use NAME2] [: MESSAGE]` is a tombstone for a
+  name already removed (NAME is `Type.member` for a method, field or
+  variant): a use of it fails with the usual unknown name error (`XO0601`)
+  and a note naming the removal and what to write. Tombstones are dropped
+  at 1.0's first frozen edition.
+
+Each use of a marked name from another module is `XO0925`, a checker
+warning, so `xo check`, `xo build`, `xo vet` and the language server
+report it; it never fails a build. Uses inside the declaring module and
+inside a declaration that is itself deprecated are not reported, and
+`// xo:allow XO0925 REASON` on the line or the one above keeps a use.
+`xo build` prints at most three per name and a count line for the rest.
+The JSON diagnostic (10.2) adds `deprecated_since` (SINCE) and `use`
+(NAME, `inline`, or empty). A marker that does not read, marks no
+declaration, names a `use` target the file cannot reach, or asks `use
+inline` of what is not a one expression function is `XO0926`, an error
+in the declaring module. The marker changes nothing at run time.
 
 ---
 

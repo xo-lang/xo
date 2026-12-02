@@ -1,6 +1,6 @@
 # 0775: A deprecation marker in source, one diagnostic for every deprecated name
 
-Status: Proposed (Xo Lang 1, 2026-12-01, task #1105; for the owner)
+Status: Accepted (owner, 2026-12-01, xw decision #564; drafted by Xo Lang 1, task #1105; implemented in task #1106)
 
 ## Context
 
@@ -35,7 +35,6 @@ How other languages do it:
 
 The table is from the languages' documentation as of mid 2026, not rechecked for this draft
 (Go's `//go:fix inline` and `go fix` in 1.26 especially).
-| Inside the same package | no report | reported (an `allow` turns it off) | reported |
 
 Xo already has `// xo:` comment directives (`// xo:allow CODE reason`,
 spec 10.6; `// xo:params N`, spec 4), `derive` clauses after a
@@ -44,7 +43,15 @@ declaration, `///` doc comments that `xo doc` shows, check fixes that
 `map-get-or-fault` rewriters), and `xo fix --vet=CODES` for vet fixes
 (decision 0653).
 
-## Decision (proposed)
+## The owner's answers (2026-12-01, xw decision #564)
+
+- Warn everywhere: XO0925 is a checker warning in `xo check`, `xo
+  build`, `xo vet` and the language server (as proposed; not vet only).
+- Tombstones are dropped at 1.0's first frozen edition.
+- `use inline` goes in the first implementation (section 3), not a
+  later decision.
+
+## Decision
 
 ### 1. The marker
 
@@ -57,12 +64,13 @@ declaration, the same placement as `// xo:params`:
 pub struct Image { ... }
 ```
 
-The form is `// xo:deprecated SINCE [use NAME] [: MESSAGE]`:
+The form is `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]`:
 
-- `SINCE`, required: the minor release that first reports it (`0.57`).
-  The checker rejects a SINCE later than the toolchain's own minor
-  (a marker cannot be added ahead of its release) and an unparsable
-  one, as errors in the declaring module.
+- `SINCE`, required: the release that first reports it (`0.57` or
+  `0.57.1`). An unparsable SINCE is XO0926 in the declaring module. In
+  std a SINCE later than std/VERSION's minor is XO0926 too (a std marker
+  cannot be added ahead of its release); a user module's versions are
+  its own, so its SINCE is not compared with anything.
 - `use NAME`, optional: the replacement, a name as a caller writes it
   (`image.Image`, `strings.cut`, `Model.Rgb`). When the replacement has
   the same shape (a renamed type, function, constant or variant, the
@@ -74,8 +82,13 @@ The form is `// xo:deprecated SINCE [use NAME] [: MESSAGE]`:
 It can mark a top level `fn`, a method, a `struct`, `enum`, `interface`,
 `const` or type alias, a struct field, and an enum variant (on the
 comment lines above the field or variant). It can also mark a whole
-module, in the comment lines above the first `use` or declaration of
-one file, which the checker reads once per module.
+module with `// xo:deprecated module SINCE [use PATH] [: MESSAGE]` in
+one of its files, which the checker reads once per module; each import
+of the module from another module is then the warning.
+
+A `use` NAME is a name of the declaring module (`twice`, `Model.Rgb`)
+or `IMPORT.NAME` through one of the declaring file's imports
+(`image.Image`); a first segment that is neither is XO0926.
 
 A comment directive and not new syntax because the marker has no
 meaning for the program: code builds the same with or without it, it
@@ -85,8 +98,8 @@ marker as a "Deprecated since 0.57: use image.Image" line.
 
 ### 2. How it is reported
 
-- **One new code** for every marked name (claimed with code-claim.sh
-  when implemented; called XODEP here): a **checker warning**, so
+- **One new code** for every marked name, **XO0925**, a **checker
+  warning**, so
   `xo check`, `xo build`, `xo vet` and the language server all show it,
   as Rust and Swift do. It never fails a build.
 - Message: "`png.Image` is deprecated since 0.57" with a note per
@@ -99,7 +112,7 @@ marker as a "Deprecated since 0.57: use image.Image" line.
   uses of a std name, a library's own uses), as Go does; the
   declaring module is changing on its own schedule. A use from another
   module of the same workspace is reported.
-- `// xo:allow XODEP reason` keeps a use, as for every vet and checker
+- `// xo:allow XO0925 reason` keeps a use, as for every vet and checker
   warning. A marked name used inside another marked declaration is not
   reported (a deprecated wrapper calling another deprecated name).
 - `--json` output carries `deprecated_since` and `use` as fields, so an
@@ -113,10 +126,20 @@ marker as a "Deprecated since 0.57: use image.Image" line.
   a check fix needs no `--from` (it is not a migration between drafts).
 - `use NAME` without `=`: a note only, no fix (a different shape needs
   a person or an agent).
-- An inline form (Go's `//go:fix inline`: a deprecated function whose
-  body is a single call of its replacement, inlined at each call) is
-  left for later: it needs the inliner of `xo fix`, which does not exist.
-  A second decision adds `use inline` if std deprecations want it.
+- `use inline` (Go's `//go:fix inline`, in the first implementation by
+  the owner's answer): the marked function's body must be one expression
+  (XO0926 otherwise). At each call written as `MOD.f(args)` or
+  `recv.m(args)`, the fix writes the body in place of the call: each
+  parameter replaced by its argument (in parentheses unless it is a name,
+  a literal or a selector chain, or stands alone in an argument slot),
+  the call's receiver for a method's receiver parameter, the declaring module's
+  members qualified with the caller's import name, the declaring file's
+  imports mapped to the caller's names, the whole in parentheses unless
+  the body is a call, a name or a literal. There is no fix (the note
+  alone) when an argument is missing, a parameter used twice gets an
+  argument that is not a single token (its effects would repeat), the
+  call is inside a string interpolation, or the body needs an import the
+  caller lacks.
 
 ### 4. Removal, and how it fits decision 0567
 
@@ -127,18 +150,20 @@ marker as a "Deprecated since 0.57: use image.Image" line.
   tag and fails otherwise. A marker whose SINCE is two or more minors old
   is listed by `xo dev deprecations` (std only) as due for removal.
 - The removal minor replaces the declaration with a tombstone:
-  `// xo:removed 0.58 use image.Image` on a line where the declaration
-  was. A use of the name then fails with the usual unknown-name error
+  `// xo:removed 0.58 Image use image.Image [: MESSAGE]` (`// xo:removed
+  SINCE NAME [use NAME2] [: MESSAGE]`; NAME is `Type.member` for a
+  method or a variant) on a line where the declaration was. A use of the name then fails with the usual unknown-name error
   plus a note "removed in 0.58: write `image.Image`", Swift's
   `unavailable`. That note is 0567 rule 2's "diagnostic that names the
-  replacement" with no extra code. Tombstones are deleted at 1.0's
-  first frozen edition, or kept, as the owner decides then.
+  replacement" with no extra code. Tombstones are dropped at 1.0's
+  first frozen edition (owner, 2026-12-01).
 - A deprecated form keeps its meaning (0567 rule 3); the marker changes
   nothing at run time.
-- Diagnostic codes keep 0567 rule 4: XODEP's meaning is "a name marked
-  deprecated", fixed once. XO0924 stays as it is until png and jpeg
-  drop their types (0578), then is retired in the spec table like
-  XO0912; new deprecations use the marker, not a new code.
+- Diagnostic codes keep 0567 rule 4: XO0925's meaning is "a name marked
+  deprecated", fixed once; XO0926 is a malformed marker. XO0924 moves
+  onto the marker (std/png and std/jpeg mark their types) and is retired
+  in the spec table like XO0912; new deprecations use the marker, not a
+  new code.
 - Flags and commands (`--hybrid`) are outside the marker: they are not
   names in Xo source. They keep the warning-on-use rule of spec 10.1.
 
@@ -166,9 +191,9 @@ CHANGELOG still records each deprecation and its removal (0567 rule
   it: a seed that ignores the comment simply does not warn, so there is
   no seed cut.
 - Risk: a checker warning in `xo build` output for every use is noisy
-  for a large program on an old API; `xo build` prints at most N
-  XODEP warnings per declaration with a count (the N is set in the
-  implementation), and `xo vet`/`--json` print all.
+  for a large program on an old API; `xo build` prints at most 3
+  XO0925 warnings per declaration and a count line for the rest, and
+  `xo check`, `xo vet` and `--json` print all.
 
 ## Alternatives
 
@@ -190,8 +215,16 @@ CHANGELOG still records each deprecation and its removal (0567 rule
    a compiler change and a code per deprecation, nothing for user
    modules, and no check of 0567 rule 3.
 
-## Open for the owner
+## Implementation (task #1106)
 
-- Checker warning everywhere (proposed) or vet only (alternative 3).
-- Whether tombstones stay after 1.0's first frozen edition.
-- Whether `use inline` (Go 1.26's inliner) is wanted now or later.
+- compiler/parser/depmark.xo finds the marker lines (comment lines the
+  lexer reports, so a marker's text inside a string literal is none) and
+  puts them in the interface text, so a marker change re-checks the
+  modules that use the name; the parse's binary form and std's export
+  records carry them.
+- compiler/check/deprecated.xo reads them (XO0926), reports each use
+  (XO0925) from the checker's name records, and makes the `use =` and
+  `use inline` fixes and the tombstone notes.
+- compiler/xo/diag.xo caps a build's XO0925 lines (cap_deprecated).
+- Stage 2: the TestStdChecks deprecate-before-remove step and `xo dev
+  deprecations` (section 4).

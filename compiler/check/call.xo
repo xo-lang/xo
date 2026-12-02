@@ -431,6 +431,7 @@ fn (var c: Checker) module_member(m: Int, imp_name: Bytes, span: Span, sel: Iden
       return c.bad_ty
     }
     let d = c.unresolved(sel.span, "member of module `${text(imp_name)}`", text(name), sorted_names(c.mods[m].members))
+    c.tombstone_note(d, m, text(name))
     c.module_member_habit(d, c.mods[m].path, text(name))
     return c.bad_ty
   }
@@ -844,6 +845,10 @@ fn (var c: Checker) no_member(t: Int, sel: Ident, place: Bool) {
     }
   }
   let d = c.unresolved(sel.span, "${what} of `${c.show(t)}`", text(sel.name), cands.sort())
+  if d >= 0 && c.tys[r].kind == TyKind.Named {
+    let to = c.tys[r].obj
+    c.tombstone_note(d, c.objs[to].module, "${text(c.objs[to].name)}.${text(sel.name)}")
+  }
   if d >= 0 {
     c.fake_method_note(d, t, text(sel.name))
     if nearest(text(sel.name), cands).is_empty() {
@@ -1180,6 +1185,7 @@ fn (var c: Checker) call_selector(call: Expr, sspan: Span, x: Expr, sel: Ident, 
             return c.bad_ty
           }
           let d = c.unresolved(sel.span, "member of module `${text(id.name)}`", text(sel.name), sorted_names(c.mods[m].members))
+          c.tombstone_note(d, m, text(sel.name))
           c.module_member_habit(d, c.mods[m].path, text(sel.name))
           c.const_fix_drops_call(d, m, sel, call, args)
           c.infer_args(args)

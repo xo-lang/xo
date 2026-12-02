@@ -1465,7 +1465,7 @@ fn (var c: Checker) new_module(path: Str, name: Str, dir: Str, is_std: Bool) -> 
 fn (var c: Checker) parse_into(m: Int, path: Str, src: Bytes, sig: Bool) {
   let (r, ast) = c.parse_file_ast(path, src, sig)
   let f = c.files.len()
-  c.files.push(SrcFile{path: path, module: m, ast: ast, iface: r.iface, is_test: path.ends_with("_test.xo"), sig: sig, src: src})
+  c.files.push(SrcFile{path: path, module: m, ast: ast, iface: r.iface, is_test: path.ends_with("_test.xo"), sig: sig, src: src, marks: r.marks, marks_read: true})
   c.give_base(f)
   c.mods[m].files.push(f)
   if !sig && path.starts_with("std/") && !(c.mods[m].std_tree && c.mods[m].merged) {
@@ -1619,7 +1619,7 @@ pub fn (var c: Checker) load_std_record(e: StdExport) {
     for fr in rec.files {
       let f = c.files.len()
       let z = parser.Pos{offset: 0, line: 0, col: 0}
-      c.files.push(SrcFile{path: fr.path, module: m, ast: parser.File{span: Span{start: z, end: z}, name: fr.path.bytes(), ranges: fr.ranges}, sha: fr.sha, iface: fr.iface, is_test: fr.is_test, sig: fr.sig, unloaded: true})
+      c.files.push(SrcFile{path: fr.path, module: m, ast: parser.File{span: Span{start: z, end: z}, name: fr.path.bytes(), ranges: fr.ranges}, sha: fr.sha, iface: fr.iface, is_test: fr.is_test, sig: fr.sig, unloaded: true, marks: fr.marks, marks_read: true})
       c.mods[m].files.push(f)
     }
     made.push(m)

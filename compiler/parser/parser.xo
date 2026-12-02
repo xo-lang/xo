@@ -60,6 +60,8 @@ pub struct ParseResult {
   /// The SHA-256 of the file's interface (iface.xo: its tokens outside
   /// function bodies, without comments or layout), for cache keys.
   pub iface: Str = ""
+  /// Its deprecation markers (depmark.xo, decision 0775).
+  pub marks: List[DepLine] = []
 }
 
 struct Parser {
@@ -129,8 +131,9 @@ fn parse_file_mode(name: Bytes, src: Bytes, sig: Bool, lazy: Bool) -> ParseResul
   p.lex_habits()
   p.tok = p.toks[0]
   let f = p.parse_file(name)
-  let iface = crypto.sha256(iface_bytes(lx.tokens, if p.hard { [] } else { f.decls })).to_hex()
-  ParseResult{file: f, diags: sort_diags(p.diags), hard: p.hard, iface: iface}
+  let marks = dep_lines(src)
+  let iface = crypto.sha256(marks_text(iface_bytes(lx.tokens, if p.hard { [] } else { f.decls }), marks)).to_hex()
+  ParseResult{file: f, diags: sort_diags(p.diags), hard: p.hard, iface: iface, marks: marks}
 }
 
 /// The body of a function the lazy parse skipped (decision 0351 stage 2),

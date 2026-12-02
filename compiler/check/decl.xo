@@ -1385,7 +1385,8 @@ fn (var c: Checker) resolve_named_type(span: Span, path: List[Ident], args: List
           tcands.push(text(n))
         }
       }
-      c.unresolved(last.span, "type of module `${text(mid.name)}`", text(last.name), tcands.sort())
+      let d = c.unresolved(last.span, "type of module `${text(mid.name)}`", text(last.name), tcands.sort())
+      c.tombstone_note(d, m, text(last.name))
       return c.bad_ty
     }
     if c.objs[o].kind != ObjKind.Type {

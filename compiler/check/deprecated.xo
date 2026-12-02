@@ -1,0 +1,880 @@
+// Deprecation markers (decision 0775). Above a declaration, a field or a
+// variant: `// xo:deprecated SINCE [use NAME | use = NAME | use inline]
+// [: MESSAGE]`; above a module's first line: `// xo:deprecated module
+// SINCE [use PATH] [: MESSAGE]`; where a declaration was: `// xo:removed
+// SINCE NAME [use NAME2] [: MESSAGE]`. The parser finds the lines
+// (parser.dep_lines); this file reads them, reports each use from
+// another module (XO0925, a warning), checks the markers of the modules
+// it checks (XO0926), builds the `xo fix` rewrites of `use =` and `use
+// inline`, and gives an unknown name's XO0601 the note of its tombstone.
+
+use github.com/xo-lang/xo/compiler/lexer
+use github.com/xo-lang/xo/compiler/parser
+
+/// A marker as read.
+struct DepMark {
+  /// "decl", "module" or "removed"
+  kind: Str
+  since: Str = ""
+  /// removed: the name it stood for
+  name: Str = ""
+  /// the replacement after `use` (empty: none)
+  use_name: Str = ""
+  /// "" (none), "note" (`use NAME`), "=" (`use = NAME`) or "inline"
+  use_kind: Str = ""
+  msg: Str = ""
+  /// why the marker is malformed (XO0926); empty when it is not
+  err: Str = ""
+  /// `use inline`: the declaration's text
+  decl: Str = ""
+  line: Int
+  target: Int
+}
+
+/// The marker lines of file f: the parse's, or the record's for a std
+/// file made from the std record; read from its source otherwise.
+fn (c: Checker) file_marks(f: Int) -> List[parser.DepLine] {
+  if c.files[f].marks_read {
+    return c.files[f].marks
+  }
+  parser.dep_lines(c.files[f].src)
+}
+
+/// Reads a marker line.
+fn read_mark(dl: parser.DepLine) -> DepMark {
+  let (head, decl) = dl.text.cut("\n") ?? (dl.text, "")
+  let removed = head.starts_with("xo:removed ")
+  var m = DepMark{kind: if removed { "removed" } else { "decl" }, decl: decl, line: dl.line, target: dl.target}
+  let body = if removed { head.trim_prefix("xo:removed ") } else { head.trim_prefix("xo:deprecated ") }
+  let (front, msg) = body.cut(":") ?? (body, "")
+  m.msg = msg.trim()
+  var ws: List[Str] = []
+  for w in front.split(" ") {
+    if !w.is_empty() {
+      ws.push(w)
+    }
+  }
+  var i = 0
+  if !removed && ws.len() > 0 && ws[0] == "module" {
+    m.kind = "module"
+    i = 1
+  }
+  if i >= ws.len() {
+    m.err = "it needs the minor release that first reports it (`0.57`)"
+    return m
+  }
+  m.since = ws[i]
+  if minor_of(m.since).is_none() || m.since.split(".").len() != 2 {
+    m.err = "`${m.since}` is not a minor release (`0.57`)"
+    return m
+  }
+  i += 1
+  if removed {
+    if i >= ws.len() || !dotted_name(ws[i]) {
+      m.err = "it needs the name it stood for (`// xo:removed 0.58 Image use image.Image`)"
+      return m
+    }
+    m.name = ws[i]
+    i += 1
+  }
+  if i < ws.len() {
+    if ws[i] != "use" {
+      m.err = "`${ws[i]}` is neither `use` nor `:` (the form is `xo:deprecated SINCE [use NAME] [: MESSAGE]`)"
+      return m
+    }
+    i += 1
+    if i < ws.len() && ws[i] == "inline" {
+      if m.kind != "decl" {
+        m.err = "`use inline` marks a function, not a module or a tombstone"
+        return m
+      }
+      m.use_kind = "inline"
+      i += 1
+    } else {
+      m.use_kind = "note"
+      if i < ws.len() && ws[i] == "=" {
+        if m.kind != "decl" {
+          m.err = "`use =` marks a declaration, not a module or a tombstone"
+          return m
+        }
+        m.use_kind = "="
+        i += 1
+      }
+      if i >= ws.len() {
+        m.err = "`use` needs the replacement's name"
+        return m
+      }
+      m.use_name = ws[i]
+      i += 1
+      let ok = if m.kind == "module" { !m.use_name.is_empty() } else { dotted_name(m.use_name) }
+      if !ok {
+        m.err = "`${m.use_name}` is not a name (`image.Image`, `Model.Rgb`)"
+        return m
+      }
+    }
+  }
+  if i < ws.len() {
+    m.err = "`${ws[i]}` after the replacement: a message goes after `:`"
+  }
+  m
+}
+
+/// The (major, minor) of a version `M.N` or `M.N.P`; None when it is not
+/// one.
+fn minor_of(v: Str) -> (Int, Int)? {
+  let ps = v.split(".")
+  if ps.len() < 2 || ps.len() > 3 {
+    return None
+  }
+  for p in ps {
+    if p.is_empty() {
+      return None
+    }
+    for b in p.bytes() {
+      if b < '0' || b > '9' {
+        return None
+      }
+    }
+  }
+  let a = Int.parse(ps[0]) ?? return None
+  let b = Int.parse(ps[1]) ?? return None
+  Some((a, b))
+}
+
+/// Whether s is a name or a dotted path of names (`image.Image`).
+fn dotted_name(s: Str) -> Bool {
+  for seg in s.split(".") {
+    let b = seg.bytes()
+    if b.is_empty() || (b[0] >= '0' && b[0] <= '9') {
+      return false
+    }
+    for x in b {
+      if !ident_byte(x) {
+        return false
+      }
+    }
+  }
+  true
+}
+
+/// The span of a declaration.
+fn dep_decl_span(d: parser.Decl) -> Span {
+  match d {
+    FnDecl(x) => x.span
+    StructDecl(x) => x.span
+    EnumDecl(x) => x.span
+    InterfaceDecl(x) => x.span
+    TypeDecl(x) => x.span
+    ConstDecl(x) => x.span
+    TestDecl(x) => x.span
+    BadDecl(sp) => sp
+  }
+}
+
+/// Whether line (1-based) of file f, or the line above it, says
+/// `xo:allow CODE <reason>` (allowed_here for any file).
+fn (c: Checker) allowed_at(f: Int, line: Int, code: Str) -> Bool {
+  let lines = (c.files[f].src.to_str() ?? "").split("\n")
+  let tag = "xo:allow ${code} "
+  for l in [line - 1, line - 2] {
+    if l < 0 || l >= lines.len() {
+      continue
+    }
+    if let Some(i) = lines[l].find(tag) {
+      if !lines[l][i + tag.len()..].trim().is_empty() {
+        return true
+      }
+    }
+  }
+  false
+}
+
+/// The marked thing a name record resolves to: the "path:line" its
+/// marker would name, its module, and how a message writes it; ("", -1,
+/// "") for a local, a module, or a name with no declaration.
+fn (c: Checker) dep_target(n: NameRec) -> (Str, Int, Str) {
+  if n.obj >= 0 {
+    let o = c.objs[n.obj]
+    if o.file.is_empty() || o.module < 0 || o.kind == ObjKind.Local || o.kind == ObjKind.Module || o.kind == ObjKind.TParam {
+      return ("", -1, "")
+    }
+    let mn = c.mods[o.module].name
+    let shown = if o.recv >= 0 { "${mn}.${text(c.objs[o.recv].name)}.${text(o.name)}" } else { "${mn}.${text(o.name)}" }
+    return ("${o.file}:${o.line}", o.module, shown)
+  }
+  // "field MODPATH T.F path:line:col", "variant MODPATH E.V path:line:col"
+  let ws = n.what.split(" ")
+  if ws.len() != 4 || !(ws[0] == "field" || ws[0] == "variant") {
+    return ("", -1, "")
+  }
+  let p = ws[3]
+  let j = p.rfind(":") ?? return ("", -1, "")
+  let key = p[0..j]
+  if key.rfind(":").is_none() {
+    return ("", -1, "")
+  }
+  let dm = c.mod_index.get(ws[1]) ?? -1
+  if dm < 0 {
+    return ("", -1, "")
+  }
+  (key, dm, "${c.mods[dm].name}.${ws[2]}")
+}
+
+/// The markers of the files that have any, read once.
+struct DepIndex {
+  /// "path:line" of a marked declaration, field or variant: its marker
+  at: Map[Str, DepMark] = {}
+  /// a module's own marker (`xo:deprecated module`)
+  mods: Map[Int, DepMark] = {}
+  /// every file by path
+  files: Map[Str, Int] = {}
+}
+
+/// XO0925 and XO0926 (decision 0775): checks the markers of the modules
+/// checked, then reports each use from a checked program module of a
+/// name or module another module marks. A use inside the declaring
+/// module is not reported, nor one inside a marked declaration or a
+/// marked module, nor one under `// xo:allow XO0925 reason`. Std's own
+/// uses are not reported (std moves on its own schedule).
+fn (var c: Checker) report_deprecated(checked: Set[Int]) uses fs.read {
+  var ix = DepIndex{}
+  var any = false
+  for (f, sf) in c.files.indexed() {
+    ix.files[sf.path] = f
+    let ls = c.file_marks(f)
+    if ls.is_empty() {
+      continue
+    }
+    any = true
+    for dl in ls {
+      let mk = read_mark(dl)
+      if mk.err.is_empty() {
+        if mk.kind == "module" && sf.module >= 0 {
+          ix.mods[sf.module] = mk
+        } else if mk.kind == "decl" && mk.target > 0 {
+          ix.at["${sf.path}:${mk.target}"] = mk
+        }
+      }
+      if sf.module >= 0 && checked.contains(sf.module) && !sf.generated {
+        c.check_mark(f, mk)
+      }
+    }
+  }
+  if !any {
+    return
+  }
+  var users: Map[Str, Int] = {}
+  for m in checked {
+    if c.mods[m].is_std {
+      continue
+    }
+    for f in c.mods[m].files {
+      users[c.files[f].path] = f
+    }
+  }
+  if users.is_empty() {
+    return
+  }
+  var lexed: Map[Int, List[lexer.Token]] = {}
+  for n in c.names {
+    let f = users.get(n.file) ?? -1
+    if f < 0 {
+      continue
+    }
+    let (key, dm, shown) = c.dep_target(n)
+    if key.is_empty() || dm == c.files[f].module {
+      continue
+    }
+    let mk = ix.at.get(key) ?? continue
+    if c.quiet_in(n.file, "XO0925", true) || ix.mods.contains(c.files[f].module) || c.allowed_at(f, n.line, "XO0925") || c.in_marked_decl(f, n.offset) {
+      continue
+    }
+    let sp = Span{start: parser.Pos{offset: n.offset, line: n.line, col: n.col}, end: parser.Pos{offset: n.offset + n.name.len(), line: n.line, col: n.col + n.name.len()}}
+    let d = c.report(n.file, "XO0925", sp, "`${shown}` is deprecated since ${mk.since}")
+    if d < 0 {
+      continue
+    }
+    c.dep_fields(d, mk)
+    if mk.use_kind == "=" || mk.use_kind == "inline" {
+      if !lexed.contains(f) {
+        lexed[f] = lexer.lex(c.files[f].src).tokens
+      }
+      let toks = lexed.get(f) ?? []
+      let df = ix.files.get(key[0..(key.rfind(":") ?? 0)]) ?? -1
+      if df >= 0 {
+        if mk.use_kind == "=" {
+          c.dep_rename_fix(d, f, n, mk, dm, df, toks)
+        } else {
+          c.dep_inline_fix(d, f, n, mk, dm, df, toks, shown)
+        }
+      }
+    }
+  }
+  if ix.mods.is_empty() {
+    return
+  }
+  for (path, f) in users.entries() {
+    for (_, im) in c.files[f].imports.entries() {
+      if im.module < 0 || im.module == c.files[f].module || c.quiet_in(path, "XO0925", true) || ix.mods.contains(c.files[f].module) {
+        continue
+      }
+      let mk = ix.mods.get(im.module) ?? continue
+      if c.allowed_at(f, im.span.start.line, "XO0925") {
+        continue
+      }
+      let d = c.report(path, "XO0925", im.span, "module `${c.mods[im.module].path}` is deprecated since ${mk.since}")
+      c.dep_fields(d, mk)
+    }
+  }
+}
+
+/// A reported XO0925's warning bit, its JSON fields, and its notes.
+fn (var c: Checker) dep_fields(d: Int, mk: DepMark) {
+  if d < 0 {
+    return
+  }
+  c.diags[d].warning = true
+  c.diags[d].dep_since = mk.since
+  c.diags[d].dep_use = if mk.use_kind == "inline" { "inline" } else { mk.use_name }
+  let why = if mk.msg.is_empty() { "" } else { ": ${mk.msg}" }
+  if mk.use_kind == "inline" {
+    c.note(d, "`xo fix` writes its body in place of the call${why}")
+  } else if !mk.use_name.is_empty() {
+    c.note(d, "write `${mk.use_name}`${why}")
+  } else if !mk.msg.is_empty() {
+    c.note(d, mk.msg)
+  }
+  c.note(d, "`// xo:allow XO0925 reason` on the line above keeps this use (decision 0775)")
+}
+
+/// Whether offset off of file f is inside a declaration that file marks
+/// deprecated (a deprecated wrapper's own uses are not reported).
+fn (c: Checker) in_marked_decl(f: Int, off: Int) -> Bool {
+  let ls = c.file_marks(f)
+  if ls.is_empty() {
+    return false
+  }
+  for d in c.files[f].ast.decls {
+    let sp = dep_decl_span(d)
+    if sp.start.offset <= off && off < sp.end.offset {
+      for dl in ls {
+        if dl.target >= sp.start.line && dl.target <= sp.end.line && dl.text.starts_with("xo:deprecated ") {
+          return true
+        }
+      }
+      return false
+    }
+  }
+  false
+}
+
+/// XO0926 for a malformed marker of file f: a form it cannot read, a
+/// declaration marker above no declaration, a `use` name its file cannot
+/// name, a `use inline` on what is not a one expression function, and a
+/// std marker whose SINCE is later than the toolchain's own minor.
+fn (var c: Checker) check_mark(f: Int, mk: DepMark) uses fs.read {
+  let path = c.files[f].path
+  let lines = (c.files[f].src.to_str() ?? "").split("\n")
+  let lt = if mk.line - 1 < lines.len() { lines[mk.line - 1] } else { "" }
+  let col = (lt.find("//") ?? 0) + 1
+  let sp = Span{start: parser.Pos{offset: 0, line: mk.line, col: col}, end: parser.Pos{offset: 0, line: mk.line, col: lt.len() + 1}}
+  let pre = "malformed `xo:${if mk.kind == "removed" { "removed" } else { "deprecated" }}` marker"
+  if !mk.err.is_empty() {
+    c.report(path, "XO0926", sp, "${pre}: ${mk.err}")
+    return
+  }
+  let m = c.files[f].module
+  if mk.kind == "decl" {
+    if mk.target == 0 || !c.decl_lines(f).contains(mk.target) {
+      let d = c.report(path, "XO0926", sp, "${pre}: no declaration, field or variant starts on the line below it")
+      c.note(d, "a whole module is marked with `// xo:deprecated module SINCE`; a removed name with `// xo:removed SINCE NAME`")
+      return
+    }
+  }
+  if mk.use_kind == "inline" {
+    let o = c.func_at(f, mk.target)
+    if o < 0 || inline_plan(mk.decl).is_none() {
+      c.report(path, "XO0926", sp, "${pre}: `use inline` needs a function whose body is one expression, with no type parameters")
+      return
+    }
+  }
+  if mk.kind != "module" && mk.use_name.contains(".") {
+    let first = (mk.use_name.cut(".") ?? (mk.use_name, "")).0
+    let known = c.files[f].imports.contains(first.bytes()) || (m >= 0 && c.mods[m].members.contains(first.bytes())) || (m >= 0 && c.mods[m].is_std && first == c.mods[m].name)
+    // a std marker may name another std module it does not import (png's
+    // `use image.Image`: image imports png, not the other way)
+    let std_mod = m >= 0 && c.mods[m].is_std && c.fs.read(join(c.std_dir, "${first}.xo")).is_ok()
+    if !known && !std_mod {
+      c.report(path, "XO0926", sp, "${pre}: `${first}` in `use ${mk.use_name}` is neither an import of this file nor a name of this module")
+      return
+    }
+  }
+  if m >= 0 && c.mods[m].is_std {
+    let have = c.fs.read(join(c.std_dir, "VERSION")).ok() ?? b""
+    let tv = minor_of((have.to_str() ?? "").trim())
+    let sv = minor_of(mk.since)
+    if let Some((ta, tb)) = tv {
+      if let Some((sa, sb)) = sv {
+        if sa > ta || (sa == ta && sb > tb) {
+          c.report(path, "XO0926", sp, "${pre}: ${mk.since} is later than this toolchain's ${ta}.${tb}; a std marker names the minor it ships in")
+        }
+      }
+    }
+  }
+}
+
+/// The lines of file f where a declaration, a field or a variant starts.
+fn (c: Checker) decl_lines(f: Int) -> Set[Int] {
+  let path = c.files[f].path
+  var out: Set[Int] = #{}
+  for o in c.objs {
+    if o.file != path || o.kind == ObjKind.Local || o.kind == ObjKind.TParam {
+      continue
+    }
+    out.add(o.line)
+    for fi in o.fields {
+      out.add(fi.line)
+    }
+    for v in o.variants {
+      out.add(v.line)
+    }
+  }
+  out
+}
+
+/// The function object declared on line of file f, -1 for none.
+fn (c: Checker) func_at(f: Int, line: Int) -> Int {
+  let path = c.files[f].path
+  for (i, o) in c.objs.indexed() {
+    if o.kind == ObjKind.Func && o.file == path && o.line == line {
+      return i
+    }
+  }
+  -1
+}
+
+/// The index of the token that starts at offset, -1 for none.
+fn tok_at(toks: List[lexer.Token], off: Int) -> Int {
+  var lo = 0
+  var hi = toks.len()
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if toks[mid].span.start.offset < off {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  if lo < toks.len() && toks[lo].span.start.offset == off { lo } else { -1 }
+}
+
+/// The written chain of names ending at token i (`png.Model.Rgb` for
+/// the `Rgb` of it): the token indexes of its names, first first.
+fn name_chain(toks: List[lexer.Token], i: Int) -> List[Int] {
+  var out: List[Int] = [i]
+  var j = i
+  while j >= 2 && toks[j - 1].kind == lexer.Kind.Dot && toks[j - 2].kind == lexer.Kind.Ident {
+    j -= 2
+    out.insert(0, j)
+  }
+  out
+}
+
+/// Whether token index t names an import of file f for module m.
+fn (c: Checker) qualifies(f: Int, toks: List[lexer.Token], t: Int, m: Int) -> Bool {
+  if let Some(im) = c.files[f].imports.get(toks[t].text) {
+    return im.module == m
+  }
+  false
+}
+
+/// The caller's name for the module at path P in file f: its import's
+/// name, or ("", false) when it has none.
+fn (c: Checker) import_name_for(f: Int, path: Bytes) -> Str? {
+  for (k, im) in c.files[f].imports.entries() {
+    if im.path == path {
+      return Some(text(k))
+    }
+  }
+  None
+}
+
+/// A JSpan of file from the start of token a to the end of token b.
+fn tok_span(file: Str, toks: List[lexer.Token], a: Int, b: Int) -> JSpan {
+  JSpan{file: file, line: toks[a].span.start.line, col: toks[a].span.start.col, end_line: toks[b].span.end.line, end_col: toks[b].span.end.col}
+}
+
+/// The edit adding `use PATH` after the last import of file f.
+fn (c: Checker) add_use_edit(f: Int, path: Str) -> DEdit {
+  var last = 0
+  for (_, im) in c.files[f].imports.entries() {
+    if im.span.end.line > last {
+      last = im.span.end.line
+    }
+  }
+  DEdit{span: JSpan{file: c.files[f].path, line: last + 1, col: 1, end_line: last + 1, end_col: 1}, replace: "use ${path}\n"}
+}
+
+/// The fix of a `use = NAME` marker: NAME in place of the name as
+/// written. A one word NAME replaces the identifier; `q.X` whose q is an
+/// import of the declaring file replaces the module qualified name
+/// (`png.Image` to `image.Image`), adding the import when the caller
+/// lacks it; `T.X` whose T is a name of the declaring module replaces
+/// what follows the caller's module qualifier. Any other use gets the
+/// note alone.
+fn (var c: Checker) dep_rename_fix(d: Int, f: Int, n: NameRec, mk: DepMark, dm: Int, df: Int, toks: List[lexer.Token]) {
+  let path = c.files[f].path
+  if !mk.use_name.contains(".") {
+    c.fix(d, "replace with `${mk.use_name}`", [DEdit{span: JSpan{file: path, line: n.line, col: n.col, end_line: n.line, end_col: n.col + n.name.len()}, replace: mk.use_name}])
+    return
+  }
+  let i = tok_at(toks, n.offset)
+  if i < 0 {
+    return
+  }
+  let ch = name_chain(toks, i)
+  if ch.len() < 2 || !c.qualifies(f, toks, ch[0], dm) {
+    return
+  }
+  let (first, rest) = mk.use_name.cut(".") ?? (mk.use_name, "")
+  var to_path = ""
+  if let Some(im) = c.files[df].imports.get(first.bytes()) {
+    to_path = text(im.path)
+  } else if c.mods[dm].is_std && first == c.mods[dm].name {
+    to_path = c.mods[dm].path
+  }
+  if !to_path.is_empty() {
+    var edits: List[DEdit] = []
+    var cn = first
+    if let Some(have) = c.import_name_for(f, to_path.bytes()) {
+      cn = have
+    } else {
+      if c.files[f].imports.contains(first.bytes()) {
+        // the caller's `first` is another module: a person picks a name
+        return
+      }
+      edits.push(c.add_use_edit(f, to_path))
+    }
+    edits.insert(0, DEdit{span: tok_span(path, toks, ch[0], i), replace: "${cn}.${rest}"})
+    c.fix(d, "replace with `${cn}.${rest}`", edits)
+    return
+  }
+  if c.mods[dm].members.contains(first.bytes()) {
+    c.fix(d, "replace with `${text(toks[ch[0]].text)}.${mk.use_name}`", [DEdit{span: tok_span(path, toks, ch[1], i), replace: mk.use_name}])
+  }
+}
+
+/// What `use inline` writes: the parameters (name, the receiver first
+/// when there is one), the body's text and tokens, and whether the body
+/// needs parentheses where a call stood.
+struct InlinePlan {
+  recv: Str = ""
+  params: List[Str] = []
+  body: Bytes
+  toks: List[lexer.Token]
+  wrap: Bool
+}
+
+/// The plan of a `use inline` function's declaration text; None when it
+/// is not a function whose body is one expression, has type parameters,
+/// or does not parse.
+fn inline_plan(decl: Str) -> InlinePlan? {
+  if decl.is_empty() {
+    return None
+  }
+  let src = decl.bytes()
+  let r = parser.parse_file(b"inline.xo", src, false)
+  if !r.diags.is_empty() || r.file.decls.len() != 1 {
+    return None
+  }
+  let fd = match r.file.decls[0] {
+    FnDecl(x) => x
+    _ => return None
+  }
+  if !fd.type_params.is_empty() {
+    return None
+  }
+  let body = fd.body ?? return None
+  if body.stmts.len() != 1 {
+    return None
+  }
+  let x = match body.stmts[0] {
+    ExprStmt(_, e) => e
+    _ => return None
+  }
+  var plan = InlinePlan{body: b"", toks: [], wrap: false}
+  if let Some(rv) = fd.recv {
+    plan.recv = text(rv.name.name)
+  }
+  for p in fd.params {
+    if p.is_self {
+      return None
+    }
+    plan.params.push(text(p.name.name))
+  }
+  let sp = parser.expr_span(x)
+  plan.body = src[sp.start.offset..sp.end.offset]
+  plan.toks = lexer.lex(plan.body).tokens
+  plan.wrap = match x {
+    Ident(_) | CallExpr(..) | SelectorExpr(..) | IndexExpr(..) | ParenExpr(..) | StringLit(_) | IntLit(..) | FloatLit(..) | StructLit(..) | ListLit(..) => false
+    _ => true
+  }
+  Some(plan)
+}
+
+/// Whether the tokens from a to b (inclusive) of src need no
+/// parentheses where they replace a name: names, literals, `.` and
+/// bracketed groups only.
+fn simple_toks(toks: List[lexer.Token], a: Int, b: Int) -> Bool {
+  var depth = 0
+  for i in a..b + 1 {
+    let k = toks[i].kind
+    if k == lexer.Kind.LParen || k == lexer.Kind.LBrack || k == lexer.Kind.LBrace {
+      depth += 1
+      continue
+    }
+    if k == lexer.Kind.RParen || k == lexer.Kind.RBrack || k == lexer.Kind.RBrace {
+      depth -= 1
+      continue
+    }
+    if depth > 0 {
+      continue
+    }
+    let t = text(toks[i].text)
+    let ok = k == lexer.Kind.Ident || k == lexer.Kind.Dot || k == lexer.Kind.Int || k == lexer.Kind.Float || k == lexer.Kind.String || k == lexer.Kind.RawString || k == lexer.Kind.Rune || k == lexer.Kind.Bytes || t == "true" || t == "false" || t == "self"
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+/// The index of the bracket that closes the one at token i, -1 for none.
+fn close_of(toks: List[lexer.Token], i: Int) -> Int {
+  var depth = 0
+  for j in i..toks.len() {
+    let k = toks[j].kind
+    if k == lexer.Kind.LParen || k == lexer.Kind.LBrack || k == lexer.Kind.LBrace {
+      depth += 1
+    } else if k == lexer.Kind.RParen || k == lexer.Kind.RBrack || k == lexer.Kind.RBrace {
+      depth -= 1
+      if depth == 0 {
+        return j
+      }
+    }
+  }
+  -1
+}
+
+/// The first token of the receiver expression that ends at token e (the
+/// `x` of `x.f()`, `a.b(c)[0]` of `a.b(c)[0].f()`): names, `.`, literals
+/// and bracketed groups, walking back.
+fn recv_start(toks: List[lexer.Token], e: Int) -> Int {
+  var depth = 0
+  var j = e
+  var start = e + 1
+  while j >= 0 {
+    let k = toks[j].kind
+    if k == lexer.Kind.RParen || k == lexer.Kind.RBrack || k == lexer.Kind.RBrace {
+      depth += 1
+    } else if k == lexer.Kind.LParen || k == lexer.Kind.LBrack || k == lexer.Kind.LBrace {
+      if depth == 0 {
+        break
+      }
+      depth -= 1
+    } else if depth == 0 {
+      let t = text(toks[j].text)
+      let ok = k == lexer.Kind.Ident || k == lexer.Kind.Dot || k == lexer.Kind.String || k == lexer.Kind.Int || t == "self"
+      if !ok {
+        break
+      }
+    } else if k == lexer.Kind.Newline {
+      // inside brackets a newline is not a statement's end
+    }
+    start = j
+    j -= 1
+  }
+  if depth != 0 { -1 } else { start }
+}
+
+/// The fix of a `use inline` marker at a call of the function: the
+/// function's body, each parameter replaced by its argument's text, the
+/// declaring module's names qualified as the caller writes them, in
+/// place of the call. None (the note alone) when the use is not a call,
+/// an argument is missing or named for no parameter, a parameter used
+/// twice gets an argument that is not a name or a literal, or the body
+/// names an import the caller lacks.
+fn (var c: Checker) dep_inline_fix(d: Int, f: Int, n: NameRec, mk: DepMark, dm: Int, df: Int, toks: List[lexer.Token], shown: Str) {
+  let plan = inline_plan(mk.decl) ?? return
+  let src = c.files[f].src
+  let i = tok_at(toks, n.offset)
+  if i < 0 || i + 1 >= toks.len() || toks[i + 1].kind != lexer.Kind.LParen {
+    return
+  }
+  let rp = close_of(toks, i + 1)
+  if rp < 0 {
+    return
+  }
+  // where the call starts, and the receiver's text for a method
+  var start = i
+  var recv_text = ""
+  var recv_simple = true
+  let o = n.obj
+  let is_method = o >= 0 && c.objs[o].recv >= 0
+  if i >= 2 && toks[i - 1].kind == lexer.Kind.Dot {
+    if !is_method && c.qualifies(f, toks, i - 2, dm) {
+      start = i - 2
+    } else if is_method {
+      let s = recv_start(toks, i - 2)
+      if s < 0 || s > i - 2 {
+        return
+      }
+      start = s
+      recv_text = text(src[toks[s].span.start.offset..toks[i - 2].span.end.offset])
+      recv_simple = simple_toks(toks, s, i - 2)
+    } else {
+      return
+    }
+  } else {
+    return
+  }
+  if is_method != !plan.recv.is_empty() {
+    return
+  }
+  // the arguments: split at the top level commas
+  var args: Map[Str, (Str, Bool, Bool)] = {}
+  var pos = 0
+  var a = i + 2
+  while a < rp {
+    var b = a
+    var depth = 0
+    while b < rp {
+      let k = toks[b].kind
+      if k == lexer.Kind.LParen || k == lexer.Kind.LBrack || k == lexer.Kind.LBrace {
+        depth += 1
+      } else if k == lexer.Kind.RParen || k == lexer.Kind.RBrack || k == lexer.Kind.RBrace {
+        depth -= 1
+      } else if depth == 0 && k == lexer.Kind.Comma {
+        break
+      }
+      b += 1
+    }
+    // the argument is tokens a..b-1, without newlines at its ends
+    var s = a
+    var e = b - 1
+    while s <= e && toks[s].kind == lexer.Kind.Newline {
+      s += 1
+    }
+    while e >= s && toks[e].kind == lexer.Kind.Newline {
+      e -= 1
+    }
+    if s <= e {
+      var name = ""
+      if e > s + 1 && toks[s].kind == lexer.Kind.Ident && toks[s + 1].kind == lexer.Kind.Colon {
+        name = text(toks[s].text)
+        s += 2
+      }
+      if name.is_empty() {
+        if pos >= plan.params.len() {
+          return
+        }
+        name = plan.params[pos]
+        pos += 1
+      }
+      if !plan.params.contains(name) || args.contains(name) {
+        return
+      }
+      let at = text(src[toks[s].span.start.offset..toks[e].span.end.offset])
+      args[name] = (at, simple_toks(toks, s, e), s == e)
+    }
+    a = b + 1
+  }
+  if args.len() != plan.params.len() {
+    return
+  }
+  if !recv_text.is_empty() {
+    args[plan.recv] = (recv_text, recv_simple, toks[start].kind == lexer.Kind.Ident && start == i - 2)
+  }
+  // the caller's name for the declaring module
+  var qual = ""
+  for (k, im) in c.files[f].imports.entries() {
+    if im.module == dm {
+      qual = text(k)
+      break
+    }
+  }
+  // the body, rewritten
+  let bt = plan.toks
+  var counts: Map[Str, Int] = {}
+  for (j, t) in bt.indexed() {
+    if t.kind == lexer.Kind.Ident && !(j > 0 && bt[j - 1].kind == lexer.Kind.Dot) {
+      let w = text(t.text)
+      counts[w] = (counts.get(w) ?? 0) + 1
+    }
+  }
+  var out = StrBuilder.new()
+  var last = 0
+  for (j, t) in bt.indexed() {
+    if t.kind == lexer.Kind.Eof {
+      break
+    }
+    out.write(text(plan.body[last..t.span.start.offset]))
+    last = t.span.end.offset
+    let w = text(t.text)
+    let after_dot = j > 0 && bt[j - 1].kind == lexer.Kind.Dot
+    let label = j + 1 < bt.len() && bt[j + 1].kind == lexer.Kind.Colon && j > 0 && (bt[j - 1].kind == lexer.Kind.LBrace || bt[j - 1].kind == lexer.Kind.Comma || bt[j - 1].kind == lexer.Kind.LParen || bt[j - 1].kind == lexer.Kind.Newline)
+    if t.kind != lexer.Kind.Ident || after_dot || label {
+      out.write(w)
+      continue
+    }
+    if let Some((at, simple, single)) = args.get(w) {
+      if (counts.get(w) ?? 0) > 1 && !single {
+        return
+      }
+      // alone between `(` or `,` and `,` or `)`, an argument needs none
+      let lone = j > 0 && j + 1 < bt.len() && (bt[j - 1].kind == lexer.Kind.LParen || bt[j - 1].kind == lexer.Kind.Comma) && (bt[j + 1].kind == lexer.Kind.RParen || bt[j + 1].kind == lexer.Kind.Comma)
+      out.write(if simple || lone { at } else { "(${at})" })
+      continue
+    }
+    if let Some(im) = c.files[df].imports.get(t.text) {
+      let cn = c.import_name_for(f, im.path) ?? return
+      out.write(cn)
+      continue
+    }
+    if c.mods[dm].members.contains(t.text) {
+      if qual.is_empty() {
+        return
+      }
+      out.write("${qual}.${w}")
+      continue
+    }
+    out.write(w)
+  }
+  out.write(text(plan.body[last..plan.body.len()]))
+  let body = out.freeze()
+  let repl = if plan.wrap { "(${body})" } else { body }
+  c.fix(d, "inline `${shown}`", [DEdit{span: tok_span(c.files[f].path, toks, start, rp), replace: repl}])
+}
+
+/// The note of a tombstone on the XO0601 d of name in module m (`Image`,
+/// `Image.at` for a method): "removed in 0.58: write `image.Image`".
+fn (var c: Checker) tombstone_note(d: Int, m: Int, name: Str) {
+  if d < 0 || m < 0 {
+    return
+  }
+  for f in c.mods[m].files {
+    for dl in c.file_marks(f) {
+      if !dl.text.starts_with("xo:removed ") {
+        continue
+      }
+      let mk = read_mark(dl)
+      if !mk.err.is_empty() || mk.name != name {
+        continue
+      }
+      let what = if mk.use_name.is_empty() { "" } else { ": write `${mk.use_name}`" }
+      let why = if mk.msg.is_empty() { "" } else { " (${mk.msg})" }
+      c.note(d, "`${c.mods[m].name}.${name}` was removed in ${mk.since}${what}${why}")
+      return
+    }
+  }
+}

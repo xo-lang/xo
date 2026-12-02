@@ -82,9 +82,12 @@ pub struct StdFileRec {
   /// the byte range of each top-level declaration (decision 0428), so a
   /// declaration parses alone; none when the file had diagnostics
   pub ranges: List[parser.DeclRange] = []
+  /// its deprecation markers (decision 0775), so a use of a std name is
+  /// reported without reading the file
+  pub marks: List[parser.DepLine] = []
 }
 
-const EXPORT_VERSION = "xo std export v16 (a type's own JSON form is set before the record, task #566)"
+const EXPORT_VERSION = "xo std export v17 (each file's deprecation markers, decision 0775)"
 
 /// The std block's records as the checker holds them now.
 pub fn (c: Checker) std_export() -> StdExport {
@@ -120,7 +123,7 @@ pub fn (c: Checker) std_export() -> StdExport {
     var rec = StdModRec{path: md.path, name: md.name, dir: md.dir, is_prelude: md.is_prelude, native: md.native, merged: md.merged, rt_hosted: md.rt_hosted, implements: md.implements}
     for f in md.files {
       let sf = c.files[f]
-      var fr = StdFileRec{path: sf.path, iface: sf.iface, sha: crypto.sha256(sf.src).to_hex(), sig: sf.sig, is_test: sf.is_test, ranges: sf.ast.ranges}
+      var fr = StdFileRec{path: sf.path, iface: sf.iface, sha: crypto.sha256(sf.src).to_hex(), sig: sf.sig, is_test: sf.is_test, ranges: sf.ast.ranges, marks: if sf.marks_read { sf.marks } else { parser.dep_lines(sf.src) }}
       var locals: List[Str] = []
       for (k, _) in sf.imports.entries() {
         locals.push(text(k))
@@ -771,6 +774,12 @@ pub fn encode_std_export(e: StdExport) -> Bytes {
         w.uv(dr.end)
         w.uv(dr.n)
       }
+      w.uv(fr.marks.len())
+      for dl in fr.marks {
+        w.uv(dl.line)
+        w.uv(dl.target)
+        w.str(dl.text)
+      }
     }
   }
   w.b.freeze()
@@ -930,6 +939,15 @@ fn decode_std_export_at(d: Bytes, at: Int) -> Option[StdExport] {
         let end = r.uv()
         let n = r.uv()
         fr.ranges.push(parser.DeclRange{start: parser.Pos{offset: so, line: sl, col: sc}, end: end, n: n})
+      }
+      let nm = r.uv()
+      for _ in 0..nm {
+        if !r.ok {
+          return None
+        }
+        let ml = r.uv()
+        let mt = r.uv()
+        fr.marks.push(parser.DepLine{line: ml, target: mt, text: r.str()})
       }
       rec.files.push(fr)
     }

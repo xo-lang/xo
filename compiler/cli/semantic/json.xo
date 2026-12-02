@@ -153,7 +153,13 @@ pub fn diag_json(d: check.Diag) -> JVal {
     fixes.push(JVal.Obj([("title", JVal.Html(f.title)), ("edits", JVal.Arr(edits))]))
   }
   let span = check.JSpan{file: d.file, line: d.line, col: d.col, end_line: d.end_line, end_col: d.end_col}
-  JVal.Obj([("code", JVal.Html(d.code)), ("severity", JVal.Html(sev)), ("message", JVal.Html(d.message)), ("span", jspan_json(span)), ("notes", JVal.Arr(notes)), ("fixes", JVal.Arr(fixes))])
+  var fields = [("code", JVal.Html(d.code)), ("severity", JVal.Html(sev)), ("message", JVal.Html(d.message)), ("span", jspan_json(span)), ("notes", JVal.Arr(notes)), ("fixes", JVal.Arr(fixes))]
+  if !d.dep_since.is_empty() {
+    // a use of a deprecated name (XO0925, decision 0775)
+    fields.push(("deprecated_since", JVal.Html(d.dep_since)))
+    fields.push(("use", JVal.Html(d.dep_use)))
+  }
+  JVal.Obj(fields)
 }
 
 fn jspan_json(s: check.JSpan) -> JVal {

@@ -27,3 +27,13 @@ test "a bodiless declaration (the prelude's) and a file that does not parse" {
   expect(text("// c\n" + bad)) == text(bad)
   expect(text(bad + "x") == text(bad)) == false
 }
+
+test "a deprecation marker, or the body under a use inline marker, changes the interface (decision 0775)" {
+  let base = text(BASE)
+  let marked = text("// xo:deprecated 0.55 use sub\n" + BASE)
+  expect(marked == base) == false
+  expect(text("// xo:deprecated 0.56 use sub\n" + BASE) == marked) == false
+  let inl = "// xo:deprecated 0.55 use inline\n" + BASE
+  expect(text(inl.replace("a + b", "b + a")) == text(inl)) == false
+  expect(text(BASE + "// xo:removed 0.50 mul use add\n") == base) == false
+}

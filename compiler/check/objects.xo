@@ -419,6 +419,10 @@ pub struct SrcFile {
   /// type, or constant), -1 for none (tests, duplicates, methods that
   /// did not attach).
   pub decl_objs: List[Int] = []
+  /// Its deprecation markers (decision 0775, deprecated.xo): read from
+  /// the source on first need (marks_read), or from a std record.
+  pub marks: List[parser.DepLine] = []
+  pub marks_read: Bool = false
 }
 
 /// An xo.mod: the module path it declares and its directory.
@@ -452,6 +456,11 @@ pub struct Diag {
   pub note_sev: Bool = false
   pub notes: List[DNote] = []
   pub fixes: List[DFix] = []
+  /// A use of a deprecated name (XO0925, decision 0775): the release
+  /// that deprecated it and its replacement ("" for none), the
+  /// `deprecated_since` and `use` of --json.
+  pub dep_since: Str = ""
+  pub dep_use: Str = ""
 }
 
 /// A source span as diagnostics print it (diag.Span): end_line and

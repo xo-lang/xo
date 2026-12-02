@@ -15,7 +15,7 @@
 
 use std/crypto
 
-const MOD_CACHE_VERSION = "xo check cache v8"
+const MOD_CACHE_VERSION = "xo check cache v9"
 
 /// Per module: the SHA-256 of its interface closure (above).
 pub fn (c: Checker) iface_closures() -> List[Str] {
@@ -507,6 +507,8 @@ fn encode_mod_entry(e: ModEntry) -> Bytes {
         None => put_i(b, 0)
       }
     }
+    put_s(b, d.dep_since)
+    put_s(b, d.dep_use)
     put_i(b, d.fixes.len())
     for fx in d.fixes {
       put_s(b, fx.title)
@@ -609,6 +611,8 @@ fn decode_mod_entry(d: Bytes) -> Option[ModEntry] {
       }
       x.notes.push(note)
     }
+    x.dep_since = r.s()
+    x.dep_use = r.s()
     let nf = r.i()
     if !r.ok || nf > d.len() {
       return None

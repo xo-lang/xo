@@ -140,13 +140,33 @@ fn surface(c: check.Checker, m: Int, all: Bool) -> List[Def] {
     if sf.is_test {
       continue
     }
+    // a `// xo:deprecated` marker (decision 0775) by the line it marks
+    var marks: Map[Int, Str] = {}
+    for dl in if sf.marks_read { sf.marks } else { parser.dep_lines(sf.src) } {
+      if dl.target > 0 && !dl.text.starts_with("xo:deprecated module ") {
+        marks[dl.target] = dl.text
+      }
+    }
     for d in sf.ast.decls {
       if let Some(def) = decl_surface(c.mods[m].path, sf.path, sf.src, d, all) {
-        out.push(def)
+        let mk = marks.get(def.line) ?? ""
+        out.push(if mk.is_empty() { def } else { def with {doc: deprecated_line(mk) + (if def.doc.is_empty() { "" } else { "\n\n" + def.doc })} })
       }
     }
   }
   out
+}
+
+/// The doc line of a deprecation marker's text: `xo:deprecated 0.57 use
+/// = twice: renamed` is "Deprecated since 0.57: use = twice: renamed".
+fn deprecated_line(text: Str) -> Str {
+  let head = (text.cut("\n") ?? (text, "")).0.trim_prefix("xo:deprecated ").trim()
+  var (since, rest) = head.cut(" ") ?? (head, "")
+  if since.ends_with(":") {
+    // `0.55: MESSAGE`, no `use`
+    since = since.trim_suffix(":")
+  }
+  if rest.trim().is_empty() { "Deprecated since ${since}." } else { "Deprecated since ${since}: ${rest.trim()}" }
 }
 
 fn doc_text(d: parser.Doc?) -> Str {

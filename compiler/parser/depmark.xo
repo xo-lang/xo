@@ -1,0 +1,100 @@
+// The deprecation markers of a source file (decision 0775): the
+// `// xo:deprecated` and `// xo:removed` comment lines, found by line,
+// for the checker (which reads what they say) and the interface text
+// (which keys the caches of the modules that use what they mark).
+
+use github.com/xo-lang/xo/compiler/lexer
+
+/// A marker line of a file: its line (1-based), the line of what it
+/// marks (the first line below it that is neither blank nor a comment;
+/// 0 for a tombstone and at the end of the file), and its text after
+/// the `// ` (`xo:deprecated ...` or `xo:removed ...`). A `use inline`
+/// marker's text goes on with a newline and the declaration it marks,
+/// from its first line to the `}` that ends it (the checker inlines
+/// that body; the interface text keeps it).
+pub struct DepLine {
+  pub line: Int
+  pub target: Int
+  pub text: Str
+}
+
+/// The marker lines of src, in order; [] when it has none (most
+/// files: two searches).
+pub fn dep_lines(src: Bytes) -> List[DepLine] {
+  if !src.contains(b"xo:deprecated ") && !src.contains(b"xo:removed ") {
+    return []
+  }
+  // the lines a comment starts on, from the lexer: a marker's text in
+  // a string literal (a test's sample source) is no marker
+  var cl: Set[Int] = #{}
+  for cm in lexer.lex(src).comments {
+    cl.add(cm.span.start.line)
+  }
+  let lines = src.split(b"\n")
+  var out: List[DepLine] = []
+  for i in 0..lines.len() {
+    let t = (lines[i].to_str() ?? "").trim()
+    if !cl.contains(i + 1) || (!t.starts_with("// xo:deprecated ") && !t.starts_with("// xo:removed ")) {
+      continue
+    }
+    let text = t[3..].trim()
+    if text.starts_with("xo:removed ") {
+      out.push(DepLine{line: i + 1, target: 0, text: text})
+      continue
+    }
+    var j = i + 1
+    while j < lines.len() {
+      let u = (lines[j].to_str() ?? "").trim()
+      if !u.is_empty() && !(u.starts_with("//") && cl.contains(j + 1)) {
+        break
+      }
+      j += 1
+    }
+    if j >= lines.len() {
+      out.push(DepLine{line: i + 1, target: 0, text: text})
+      continue
+    }
+    var full = text
+    if dep_inline(text) {
+      // the declaration: one line, or to the first line that is `}`
+      var b = StrBuilder.new()
+      b.write(text)
+      var k = j
+      while k < lines.len() {
+        let l = lines[k].to_str() ?? ""
+        b.write("\n")
+        b.write(l)
+        if k == j && l.trim_end().ends_with("}") {
+          break
+        }
+        if k > j && l.trim_end() == "}" {
+          break
+        }
+        k += 1
+      }
+      full = b.freeze()
+    }
+    out.push(DepLine{line: i + 1, target: j + 1, text: full})
+  }
+  out
+}
+
+/// Whether a marker's text asks for `use inline`.
+pub fn dep_inline(text: Str) -> Bool {
+  let head = (text.cut("\n") ?? (text, "")).0
+  if !head.starts_with("xo:deprecated ") {
+    return false
+  }
+  let rest = head.trim_prefix("xo:deprecated ")
+  let words = ((rest.cut(":") ?? (rest, "")).0).trim().split(" ").filter(fn(w) { !w.is_empty() })
+  words.len() >= 3 && words[1] == "use" && words[2] == "inline"
+}
+
+/// The interface text's part for the marker lines of a file.
+fn dep_iface(ls: List[DepLine]) -> Bytes {
+  var b = BytesBuilder.new()
+  for d in ls {
+    b.write_str("\nxo-marker ${d.line} ${d.target} ${d.text}")
+  }
+  b.freeze()
+}

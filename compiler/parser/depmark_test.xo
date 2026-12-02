@@ -1,0 +1,56 @@
+// The marker lines of decision 0775 (depmark.xo): where they are, what
+// they mark, and a `use inline` marker's declaration text; the parse's
+// binary form keeps them.
+
+const MARKED = """pub fn twice(x: Int) -> Int { x * 2 }
+
+// xo:deprecated 0.55 use = twice: renamed
+/// Doubles.
+pub fn double(x: Int) -> Int {
+  x * 2
+}
+
+// xo:deprecated 0.55 use inline
+pub fn add_one(x: Int) -> Int {
+  twice(x) + 1
+}
+
+// xo:removed 0.50 triple use twice
+// xo:deprecated 0.55
+"""
+
+test "dep_lines finds each marker, the line it marks, and an inline body" {
+  let ls = dep_lines(MARKED.bytes())
+  expect(ls.len()) == 4
+  expect((ls[0].line, ls[0].target, ls[0].text)) == (3, 5, "xo:deprecated 0.55 use = twice: renamed")
+  expect((ls[1].line, ls[1].target)) == (9, 10)
+  expect(ls[1].text) == "xo:deprecated 0.55 use inline\npub fn add_one(x: Int) -> Int {\n  twice(x) + 1\n}"
+  expect((ls[2].line, ls[2].target, ls[2].text)) == (14, 0, "xo:removed 0.50 triple use twice")
+  expect((ls[3].line, ls[3].target)) == (15, 0)
+  expect(dep_lines(b"fn f() {}\n").len()) == 0
+}
+
+test "dep_inline reads only the marker's own words" {
+  expect(dep_inline("xo:deprecated 0.55 use inline")) == true
+  expect(dep_inline("xo:deprecated 0.55 use inline: say why")) == true
+  expect(dep_inline("xo:deprecated 0.55: use inline")) == false
+  expect(dep_inline("xo:deprecated 0.55 use inliner")) == false
+  expect(dep_inline("xo:removed 0.55 f use inline")) == false
+}
+
+test "the parse's binary form keeps the marker lines" {
+  let r = parse_file_lazy(b"m.xo", MARKED.bytes(), false)
+  expect(r.marks.len()) == 4
+  let back = decode_parse(encode_parse(r)) ?? return expect(false) == true
+  expect(back.marks.len()) == r.marks.len()
+  for (i, m) in r.marks.indexed() {
+    expect((back.marks[i].line, back.marks[i].target, back.marks[i].text)) == (m.line, m.target, m.text)
+  }
+}
+
+test "a marker's text inside a string literal is no marker" {
+  let src = "const S = \"\"\"\n// xo:deprecated 0.55\nfn f() {}\n\"\"\"\n\n// xo:deprecated 0.56\npub fn g() {}\n"
+  let ls = dep_lines(src.bytes())
+  expect(ls.len()) == 1
+  expect((ls[0].line, ls[0].target)) == (6, 7)
+}

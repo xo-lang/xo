@@ -99,7 +99,13 @@ pub fn diag_json(d: Diag) -> Str {
     fixes.push(jobj([("title", jstr_html(f.title)), ("edits", jarr(edits))]))
   }
   let span = check.JSpan{file: d.file, line: d.line, col: d.col, end_line: d.end_line, end_col: d.end_col}
-  jobj([("code", jstr_html(d.code)), ("severity", jstr_html(severity(d))), ("message", jstr_html(d.message)), ("span", span_json(span)), ("notes", jarr(notes)), ("fixes", jarr(fixes))])
+  var fields = [("code", jstr_html(d.code)), ("severity", jstr_html(severity(d))), ("message", jstr_html(d.message)), ("span", span_json(span)), ("notes", jarr(notes)), ("fixes", jarr(fixes))]
+  if !d.dep_since.is_empty() {
+    // a use of a deprecated name (XO0925, decision 0775)
+    fields.push(("deprecated_since", jstr_html(d.dep_since)))
+    fields.push(("use", jstr_html(d.dep_use)))
+  }
+  jobj(fields)
 }
 
 /// A JSON array of diagnostics.

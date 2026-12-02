@@ -330,6 +330,7 @@ fn (var c: Checker) run() -> () ! Str {
       }
     }
   }
+  var checked: Set[Int] = #{}
   for m in c.order {
     if c.base_mods.contains(m) {
       continue
@@ -344,6 +345,7 @@ fn (var c: Checker) run() -> () ! Str {
     // a `use c` binding module also: its enums' generated methods have bodies
     if !c.mods[m].is_std || bodies.contains(m) || c.mods[m].root || c.mods[m].merged || !c.mods[m].c_prefix.is_empty() {
       c.check_module(m)
+      checked.add(m)
     } else {
       // a std type's own JSON form (decision 0478) is part of its
       // signature: importers encode it through `to` and `from`
@@ -366,6 +368,7 @@ fn (var c: Checker) run() -> () ! Str {
   c.check_time_layouts()
   c.kernel_finish()
   c.report_unused()
+  c.report_deprecated(checked)
   // check.go reportAmbiguous: a closure result that nothing determined
   // and whose body never completes is Never
   for t in c.never_results {
@@ -518,7 +521,8 @@ fn full_json(d: Diag) -> Str {
     fixes.push("{\"title\":${json_html(f.title)},\"edits\":[${edits.join(",")}]}")
   }
   let span = JSpan{file: d.file, line: d.line, col: d.col, end_line: d.end_line, end_col: d.end_col}
-  "{\"code\":${json_html(d.code)},\"severity\":\"${sev}\",\"message\":${json_html(d.message)},\"span\":${jspan_json(span)},\"notes\":[${notes.join(",")}],\"fixes\":[${fixes.join(",")}]}"
+  let dep = if d.dep_since.is_empty() { "" } else { ",\"deprecated_since\":${json_html(d.dep_since)},\"use\":${json_html(d.dep_use)}" }
+  "{\"code\":${json_html(d.code)},\"severity\":\"${sev}\",\"message\":${json_html(d.message)},\"span\":${jspan_json(span)},\"notes\":[${notes.join(",")}],\"fixes\":[${fixes.join(",")}]${dep}}"
 }
 
 /// The diagnostic lines, sorted by position, code, and message.
