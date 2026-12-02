@@ -170,15 +170,12 @@ func TestStdChecks(t *testing.T) {
 // tag it does have may be releases old (v0.37.0 on host 2, 2026-12-01).
 func stdDeprecateBeforeRemove(t *testing.T, root string) {
 	t.Helper()
-	ver, err := os.ReadFile(filepath.Join(root, "std", "VERSION"))
+	tag, ok, err := deprecateBaseTag(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag := "v" + strings.TrimSpace(string(ver))
-	c := exec.Command("git", "rev-parse", "--verify", "--quiet", tag+"^{commit}")
-	c.Dir = root
-	if err := c.Run(); err != nil {
-		t.Logf("no tag %s (the release std/VERSION names) in this checkout (%v): the deprecate-before-remove check is skipped", tag, err)
+	if !ok {
+		t.Logf("no tag %s (the release std/VERSION names) in this checkout: the deprecate-before-remove check is skipped", tag)
 		return
 	}
 	cli, err := xoCommand()
@@ -226,4 +223,66 @@ func stdUseCFiles(t *testing.T, std string) map[string]bool {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// deprecateBaseTag is the release tag the deprecate-before-remove check
+// compares with (v + std/VERSION) and whether the checkout has it. A missing
+// tag is an error under XO_GATE_NEED_RELEASE_TAG=1, which scripts/gate.sh
+// sets: in a gate the check must run (task #1114).
+func deprecateBaseTag(root string) (string, bool, error) {
+	ver, err := os.ReadFile(filepath.Join(root, "std", "VERSION"))
+	if err != nil {
+		return "", false, err
+	}
+	tag := "v" + strings.TrimSpace(string(ver))
+	c := exec.Command("git", "rev-parse", "--verify", "--quiet", tag+"^{commit}")
+	c.Dir = root
+	if c.Run() == nil {
+		return tag, true, nil
+	}
+	if os.Getenv("XO_GATE_NEED_RELEASE_TAG") == "1" {
+		return tag, false, fmt.Errorf("no tag %s (the release std/VERSION names) in this checkout, and a gate needs it for the deprecate-before-remove check (XO_GATE_NEED_RELEASE_TAG=1): fetch the release tags (git fetch origin 'refs/tags/v*:refs/tags/v*')", tag)
+	}
+	return tag, false, nil
+}
+
+// TestDeprecateBaseTagGate: a checkout without the release tag std/VERSION
+// names skips the deprecate-before-remove check outside a gate and fails it
+// in one (XO_GATE_NEED_RELEASE_TAG=1, set by scripts/gate.sh; task #1114:
+// offload hosts had only v0.37.0, so every gated push skipped the check).
+func TestDeprecateBaseTagGate(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "std"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "std", "VERSION"), []byte("9.9.9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("add", "std/VERSION")
+	git("commit", "-q", "-m", "base")
+
+	t.Setenv("XO_GATE_NEED_RELEASE_TAG", "")
+	if tag, ok, err := deprecateBaseTag(dir); tag != "v9.9.9" || ok || err != nil {
+		t.Errorf("no tag, outside a gate: got %q %v %v, want v9.9.9 false nil (a skip)", tag, ok, err)
+	}
+	t.Setenv("XO_GATE_NEED_RELEASE_TAG", "1")
+	if _, ok, err := deprecateBaseTag(dir); ok || err == nil || !strings.Contains(err.Error(), "no tag v9.9.9") {
+		t.Errorf("no tag, in a gate: got %v %v, want an error naming v9.9.9", ok, err)
+	}
+	git("tag", "v9.9.9")
+	if _, ok, err := deprecateBaseTag(dir); !ok || err != nil {
+		t.Errorf("tag present, in a gate: got %v %v, want true nil", ok, err)
+	}
 }

@@ -1181,7 +1181,10 @@ fi
 pre_done=" "
 pre_ran() { case "$pre_done" in *" $1 "*) return 0 ;; esac; return 1; }
 stdchecks_check() {
-  if go test -count=1 -run '^TestStdChecks$' ./cmd/xo >"$logs/stdchecks.txt" 2>&1; then
+  # XO_GATE_NEED_RELEASE_TAG: in a gate the release tag std/VERSION names must
+  # be there, so the deprecate-before-remove check fails instead of skipping
+  # (task #1114: offload hosts had only v0.37.0 and skipped it)
+  if XO_GATE_NEED_RELEASE_TAG=1 go test -count=1 -run '^TestStdChecks$' ./cmd/xo >"$logs/stdchecks.txt" 2>&1; then
     echo "stdchecks: ok"
   else
     failed=1; echo "stdchecks: FAIL ($logs/stdchecks.txt)"; grep -E 'stdcheck_test.go' "$logs/stdchecks.txt" | head -8
