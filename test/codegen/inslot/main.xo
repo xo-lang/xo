@@ -1,0 +1,55 @@
+// Codegen patterns (decision 0634, `xo dev codegen`): a stack parameter
+// read only a few times outside loops stays in its incoming word of the
+// caller's frame rather than taking a callee saved register not yet
+// saved (compiler/arm64 regalloc.xo IN_SLOT_MAX_WT, task #1156).
+// std/image's Image.at, a match over pixel models with the Image passed
+// in x0 to x7 and twelve stack words, loaded all twelve at entry into
+// x19 to x28 and saved all ten for arms that read two or three: 44.7%
+// of an ApproxBiLinear scale's time.
+
+enum Kind { A, B, C, D, E, F }
+
+struct Wide {
+  kind: Kind
+  w0: Int
+  w1: Int
+  w2: Int
+  w3: Int
+  w4: Int
+  w5: Int
+  w6: Int
+  w7: Int
+  w8: Int
+  w9: Int
+  w10: Int
+  w11: Int
+  w12: Int
+  w13: Int
+  w14: Int
+}
+
+// recursive, so it stays a call
+fn pick(s: Wide, i: Int) -> Int {
+  // arm64: -"stp x(19|2[0-8]), x(19|2[0-8])"
+  if i > 1000000 {
+    return pick(s, i - 1)
+  }
+  match s.kind {
+    Kind.A => s.w8 * i + s.w9
+    Kind.B => s.w10 * i + s.w11
+    Kind.C => s.w12 * i ^ s.w13
+    Kind.D => s.w14 + i
+    Kind.E => s.w8 + s.w12 + i
+    Kind.F => s.w0 + s.w1 + s.w2 + s.w3 + s.w4 + s.w5 + s.w6 + s.w7
+  }
+}
+
+fn main(os: Os) {
+  let ks = [Kind.A, Kind.B, Kind.C, Kind.D, Kind.E, Kind.F]
+  var t = 0
+  for i in 0..600 {
+    let s = Wide{kind: ks[i % 6], w0: i, w1: 1, w2: 2, w3: 3, w4: 4, w5: 5, w6: 6, w7: 7, w8: 8, w9: 9, w10: 10, w11: 11, w12: 12, w13: 13, w14: 14}
+    t += pick(s, i)
+  }
+  os.stdio.println("${t}")
+}

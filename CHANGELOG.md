@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (arm64, task #1156): a stack parameter (a struct passed by value past x7, under 256 bytes) read a few times outside loops is loaded where it is used instead of at entry into a callee saved register that then needs a save and a restore. std/image `Image.at` saves one callee saved register pair instead of five; an ApproxBiLinear `Image.scale` of 1024 by 768 to 1536 by 1152 runs 4.6% fewer instructions (callgrind) and 0.903x the time (`--ab`, host 1).
 - Faster (arm64, amd64, task #1151): a function with a sized integer operation (`Int8` to `UInt32` `+ - *`, conversions) makes its frame only on the overflow fault path; the path that does not fault has no prologue or epilogue (0.83 of the time for small such functions called through a function value).
 - Faster (arm64, amd64, LLVM, task #1152, #1153): `UInt64` `/` and `%` by a divisor known only at run time are one unsigned divide (arm64 `udiv`, x86 `div`, LLVM `udiv`/`urem`); arm64 ran a signed divide behind tests of both operands' signs and LLVM called a runtime function.
 - Fixed (arm64, task #1149): `xo debug` shows a string variable's length after the code's last read of it, in a whole-program build too (`XO_SEPCOMP=0` or a std variant miss); a `let label = "n=${count}"` printed `len: <optimized out>`.

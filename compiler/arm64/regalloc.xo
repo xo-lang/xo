@@ -1035,7 +1035,35 @@ fn (var g: G) regalloc() {
         chosen = r
         break
       }
-      if chosen < 0 && !save_calls.is_empty() && !nc && !wide {
+      // a stack parameter read at most IN_SLOT_MAX_WT times (its entry
+      // load counted) stays in its own word of the caller's frame when the
+      // register it would get is a callee saved one not yet saved: the
+      // save and the restore cost more than loading it where it is used
+      // (task #1156: Image.at loaded its twelve stack words at entry into
+      // x19 to x28 and saved all ten, for a match whose arms read a few)
+      var in_slot = false
+      if chosen >= 0 && argslots && g.base == 0 && !fp && !wide && g.is_callee_t(chosen) && !used_callee[chosen] && weight[v] <= IN_SLOT_MAX_WT {
+        for h in ghint[v] {
+          if h < SLOT_IN || h >= SLOT_OUT {
+            continue
+          }
+          if !wix_full {
+            for k in nout..nfix {
+              wix[wcode[k]] = k
+            }
+            wix_full = true
+          }
+          let i = wix.get(h) ?? -1
+          if i < 0 || !overlaps_sorted(wocc[i], ranges[v]) {
+            in_slot = true
+            break
+          }
+        }
+        if in_slot {
+          chosen = -1
+        }
+      }
+      if chosen < 0 && !in_slot && !save_calls.is_empty() && !nc && !wide {
         // the save calls the value crosses, each a store and a load,
         // against its uses' and definitions' loads and stores in a slot
         var cost = 0.0
@@ -1846,6 +1874,13 @@ const PROBE_FRAME = 4096
 /// The spill slots a value's first fit scan tries before it takes a new
 /// slot.
 const SLOT_SCAN_MAX = 512
+/// The most weight (its entry load plus its uses, each 8^depth) of a stack
+/// parameter left in its incoming word rather than given a fresh callee
+/// saved register (task #1156): the register costs the entry load, a save
+/// and a restore, a use in the slot one load. Under 9, so no use is in a
+/// loop: up to six uses outside loops, which in a match (Image.at's
+/// arms, one per pixel model) mostly run one at a time.
+const IN_SLOT_MAX_WT = 7.0
 
 /// Whether an argument store at word j (positions ps) inside rs writes a
 /// value other than v: v's own store into its home there copies nothing.
