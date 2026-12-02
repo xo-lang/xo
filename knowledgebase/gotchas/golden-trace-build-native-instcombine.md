@@ -64,3 +64,10 @@ with no function marked took 705 s on host 3, its slowest clang 144 s
 (prog.7.o, 1.6 GB; notes/xo-lang-2/l1099-aftercov.log), against 680 s
 through optnone.sh before and 776 s for one unmarked clang before #1096. Test: internal/repotest
 TestInlineRTSplit caps each piece at 400 lines.
+
+Guard (task #1104, 2026-12-01): internal/llvm TestXoIRFunctionBlocks
+(in `go test -short`, about 12 s) emits xo's LLVM IR with `xo asm
+--backend=llvm ./compiler/xo` and fails on any function over 5,000
+blocks; it failed at 143fc67d22^ (inline_rt 6,880 and 6,147) and passes
+at the split (largest x.arm64.G.regalloc, 3,894). A function past the cap
+is split, not the cap raised. Listed in infrastructure/agent-rules.md.
