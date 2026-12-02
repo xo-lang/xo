@@ -23,7 +23,7 @@
 use std/crypto
 use github.com/xo-lang/xo/compiler/check
 
-const FE_CACHE_VERSION = "xo front cache v23"
+const FE_CACHE_VERSION = "xo front cache v24"
 
 /// The front end cache of one build: entries by key (fe_keys), the
 /// entries to store, and counts.
@@ -299,6 +299,57 @@ fn (b: Builder) fe_ident(fo: Int) -> Str {
 
 fn txt(x: Bytes) -> Str {
   x.to_str() ?? ""
+}
+
+/// fe_ident's index of check's functions, built once (a replay and the
+/// seal of a build's entries read it).
+fn (var b: Builder) fe_index_idents() {
+  if b.fe.by_ident.is_empty() {
+    for (fo, o) in b.c.objs.indexed() {
+      if o.kind == check.ObjKind.Func {
+        b.fe.by_ident[b.fe_ident(fo)] = fo
+      }
+    }
+  }
+}
+
+/// A generic instance's key (build.xo: `FO:NAME|ARGS`) as an entry
+/// holds it: the function's fe_ident, a newline, then the rest. FO is
+/// check's object number, which moves when a build declares another set
+/// of std modules from source: a build after a std edit (task #299)
+/// named llrt_chan_hold[Int]'s function 14358 where the build before it
+/// had 11480, so closure watch_run.fn10's entry missed and the front end
+/// was built again (gotchas/fe-cache-generic-key-object-number.md).
+fn (b: Builder) fe_gkey_out(key: Str) -> Str {
+  match key.cut(":") {
+    Some((a, rest)) => {
+      match Int.parse(a) {
+        Some(fo) => {
+          if fo >= 0 && fo < b.c.objs.len() {
+            return "${b.fe_ident(fo)}\n${rest}"
+          }
+          key
+        }
+        None => key
+      }
+    }
+    None => key
+  }
+}
+
+/// The key of b.funcs for an entry's generic instance key k
+/// (fe_gkey_out's form; by_ident must be built): empty when its function
+/// is not in this build.
+fn (b: Builder) fe_gkey_in(k: Str) -> Str {
+  match k.cut("\n") {
+    Some((id, rest)) => {
+      match b.fe.by_ident.get(id) {
+        Some(fo) => "${fo}:${rest}"
+        None => ""
+      }
+    }
+    None => k
+  }
 }
 
 /// The recording of one body: the module before it.
@@ -849,7 +900,7 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
   }
   e.uv(b.fe_greads.len())
   for (k, n) in b.fe_greads {
-    e.str(k)
+    e.str(b.fe_gkey_out(k))
     e.str(n)
   }
   // what it made, in order
@@ -1438,25 +1489,19 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
     return b.fe_miss("malformed")
   }
   var renames: Map[Str, Str] = {}
+  b.fe_index_idents()
   for _ in 0..ng {
-    let k = r.str()
+    let gk = r.str()
     let n = r.str()
-    match b.funcs.get(k) {
+    match b.funcs.get(b.fe_gkey_in(gk)) {
       Some(f) => {
         if b.m.funcs[f].name != n {
           renames[n] = b.m.funcs[f].name
         }
       }
       None => {
-        b.fe.last_miss = "generic ${k}"
+        b.fe.last_miss = "generic ${gk.replace("\n", ":")}"
         return b.fe_miss("generic")
-      }
-    }
-  }
-  if b.fe.by_ident.is_empty() {
-    for (fo, o) in b.c.objs.indexed() {
-      if o.kind == check.ObjKind.Func {
-        b.fe.by_ident[b.fe_ident(fo)] = fo
       }
     }
   }
@@ -1676,10 +1721,11 @@ fn (var b: Builder) fe_replay(d: Bytes, fi: Int) -> Bool {
   if !r.ok || ngx > d.len() {
     return b.fe_miss("malformed")
   }
+  b.fe_index_idents()
   for _ in 0..ngx {
-    let k = r.str()
-    if r.ok && !b.funcs.contains(k) {
-      b.fe.last_miss = "a closure's generic ${k}"
+    let gk = r.str()
+    if r.ok && !b.funcs.contains(b.fe_gkey_in(gk)) {
+      b.fe.last_miss = "a closure's generic ${gk.replace("\n", ":")}"
       return b.fe_miss("generic")
     }
   }
@@ -2080,7 +2126,7 @@ fn (b: Builder) fe_closure_generics(cf: Int, nf: Int, var gext: Map[Str, Bool]) 
   match b.fe.clos_rec.get(cf) {
     Some((ce, sub)) => {
       for k in entry_generic_reads(ce) {
-        if let Some(f) = b.funcs.get(k) {
+        if let Some(f) = b.funcs.get(b.fe_gkey_in(k)) {
           if f < nf {
             gext[k] = true
           }
@@ -2171,6 +2217,7 @@ fn entry_type_reads(d: Bytes) -> List[Str] {
 /// The entries waiting for their closures', sealed and stored (after the
 /// build: every closure job has run).
 pub fn (var b: Builder) fe_finalize() {
+  b.fe_index_idents()
   for (key, e, clos, nt, nf) in b.fe.pending {
     if let Some(x) = b.fe_seal(e, clos, nt, nf) {
       b.fe.stores.push((key, x))

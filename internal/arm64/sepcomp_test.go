@@ -916,6 +916,85 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	}
 }
 
+// TestFeCacheStdEditXo: builds of compiler/xo after a std edit (std's
+// stored variant with the edited module and its importers from source)
+// and after std is back replay every front end cache entry. An entry
+// named a generic instance by check's object number, which moves when a
+// build declares other std modules from source: closure watch_run.fn10
+// (llrt_chan_hold[Int], 14358 against 11480) missed on the edit's build
+// and again on the next plain one, and the front end was built twice
+// (task #299, gotchas/fe-cache-generic-key-object-number.md). Small
+// programs did not reproduce it.
+func TestFeCacheStdEditXo(t *testing.T) {
+	skipWholeTier(t)
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds compiler/xo four times")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-festdedit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	std := filepath.Join(work, "std")
+	if out, err := exec.Command("cp", "-R", filepath.Join(root, "std"), std).CombinedOutput(); err != nil {
+		t.Fatalf("copy std: %v\n%s", err, out)
+	}
+	b64 := filepath.Join(std, "base64.xo")
+	orig, err := os.ReadFile(b64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0")
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s: %v\n%s", c, err, out)
+		}
+	}
+	exe := filepath.Join(work, "xo-built")
+	build := func(step string) string {
+		t.Helper()
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--phase-times", "-o", exe, "./compiler/xo"))
+		cmd.Dir = root
+		cmd.Env = env
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: xo build ./compiler/xo: %v\n%s", step, err, log)
+		}
+		if strings.Contains(string(log), "did not replay") {
+			t.Fatalf("%s: a front end cache entry did not replay\n%s", step, log)
+		}
+		return string(log)
+	}
+	build("warm")
+	edited := strings.Replace(string(orig), "\"illegal base64 data at input byte", "\"illegal base64 data (edited) at input byte", 1)
+	if edited == string(orig) {
+		t.Fatal("base64.xo: no \"illegal base64 data at input byte\" to edit")
+	}
+	if err := os.WriteFile(b64, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if log := build("after the base64 edit"); !strings.Contains(log, "module(s) from source") {
+		t.Fatalf("after the base64 edit: want std's variant with base64 from source\n%s", log)
+	}
+	if err := os.WriteFile(b64, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build("std back")
+}
+
 // TestSepcompBackgroundBoth: a build that misses std's variants starts
 // one background build that makes both concurrency variants, so the next
 // build compiles separately. Each launch used to make only the variant
