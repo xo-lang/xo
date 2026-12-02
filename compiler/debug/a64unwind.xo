@@ -473,16 +473,23 @@ fn a64_writes_x18(w: Int) -> Bool {
   false
 }
 
-/// The instructions of .text that write x18, at most 8 of them.
-fn a64_x18(tab: Tables) -> List[Str] {
+/// The instructions of .text that write x18, at most 8 of them: only the
+/// words of the functions .pdata lists (code holds each one's address and
+/// length), since a function's literal pool follows its code in .text and
+/// a Float constant's word can read as a write of x18 (0x92492492 of
+/// 1/7.0 failed TestWindowsArm64Assembly at main 52df911522).
+fn a64_x18(tab: Tables, code: List[(Int, Int)]) -> List[Str] {
   var errs: List[Str] = []
-  var o = 0
-  while o + 4 <= tab.text.len() && errs.len() < 8 {
-    let w = rd32(tab.text, o)
-    if a64_writes_x18(w) {
-      errs.push("the instruction at 0x${hex(tab.text_addr + o)} (0x${hex(w)}) writes x18")
+  for (fa, len) in code {
+    var o = (fa - tab.text_addr).max(0)
+    let end = tab.text.len().min(fa - tab.text_addr + len)
+    while o + 4 <= end && errs.len() < 8 {
+      let w = rd32(tab.text, o)
+      if a64_writes_x18(w) {
+        errs.push("the instruction at 0x${hex(tab.text_addr + o)} (0x${hex(w)}) writes x18")
+      }
+      o += 4
     }
-    o += 4
   }
   errs
 }
@@ -498,6 +505,7 @@ pub fn a64_pdata_check(tab: Tables) -> (Int, List[Str]) {
   var errs: List[Str] = []
   let n = tab.pdata.len() / 8
   var prev_end = 0
+  var code: List[(Int, Int)] = []
   for k in 0..n {
     let begin = rd32(tab.pdata, 8 * k)
     let word = rd32(tab.pdata, 8 * k + 4)
@@ -514,6 +522,7 @@ pub fn a64_pdata_check(tab: Tables) -> (Int, List[Str]) {
       continue
     } else if flag != 0 {
       len = 4 * ((word >> 2) & 0x7FF)
+      code.push((fa, len))
       fragment = flag == 2
       let (p, e) = a64_packed(word)
       if e != "" {
@@ -542,6 +551,7 @@ pub fn a64_pdata_check(tab: Tables) -> (Int, List[Str]) {
       }
       let head = rd32(h8, 0)
       len = 4 * (head & 0x3FFFF)
+      code.push((fa, len))
       if (head >> 18) & 3 != 0 {
         errs.push("${at}: .xdata version ${(head >> 18) & 3}")
         continue
@@ -654,7 +664,7 @@ pub fn a64_pdata_check(tab: Tables) -> (Int, List[Str]) {
       }
     }
   }
-  for m in a64_x18(tab) {
+  for m in a64_x18(tab, code) {
     errs.push(m)
   }
   (n, errs)
