@@ -128,7 +128,9 @@ fn build_ref(os: Os, module: Str, from: Str) -> GoRef {
       return r
     }
   }
-  r.bin = "${r.dir}/goref-${module}"
+  // go build -o writes the name as given; Windows runs only a .exe
+  // (task #1138: "goref-hibits: executable file not found")
+  r.bin = "${r.dir}/goref-${module}${if hostpath.windows() { ".exe" } else { "" }}"
   match os.proc.cmd("go", ["build", "-o", r.bin, "."]).dir(src).merge_stderr().output() {
     Ok(po) => {
       if po.code != 0 {

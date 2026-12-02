@@ -305,6 +305,13 @@ fn main(os0: Os) ! {
     os.stdio.eprintln("xo ${what}: --ring is a flag of xo build for the native backends (arm64, amd64, llvm), not with --seed; xo run --record records a whole run")
     os.proc.exit(2)
   }
+  // --record (decision 0350 stage 5): a native recording is written on
+  // Linux and macOS only (std/native/llrt fxrec.xo start); elsewhere the
+  // run went unrecorded without a word (task #1136)
+  if o.cmd == "run" && !o.record.is_empty() && !(goos is "linux" | "darwin") {
+    os.stdio.eprintln("xo run: --record records on Linux and macOS only (decision 0350); not on ${goos}")
+    os.proc.exit(2)
+  }
   // --check (decision 0638): the checks each backend has
   if let Some(why) = check_refusal(o, backend) {
     os.stdio.eprintln("xo ${what}: ${why}")

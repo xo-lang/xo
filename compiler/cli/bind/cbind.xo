@@ -361,10 +361,13 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
 /// included_header: the file of ds that is o.header, the one the probe
 /// file includes directly when the dump says so (unistd.h, not the
 /// sys/unistd.h it includes first), else the first whose path ends in it.
+/// On Windows clang joins an include directory to the name with a
+/// backslash (C:\inc\dupbase.h), so either separator ends the directory
+/// (task #1139: sub/dupbase.h was bound in place of dupbase.h).
 fn included_header(ds: List[Decl], header: Str) -> Str {
   var first = ""
   for d in ds {
-    if !d.file.is_empty() && (d.file.ends_with("/${header}") || d.file == header) {
+    if !d.file.is_empty() && (d.file.ends_with("/${header}") || d.file.ends_with("\\${header}") || d.file == header) {
       if d.from.ends_with("xo_cbind_in.c") {
         return d.file
       }

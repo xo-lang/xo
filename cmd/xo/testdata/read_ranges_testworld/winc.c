@@ -2,8 +2,14 @@
 
 // 0: 64 bytes; 1: 4 MiB (more than one read piece)
 static unsigned char small[64];
-// (page aligned, for the reads of a file opened by open_direct)
+// (page aligned, for the reads of a file opened by open_direct; a COFF
+// object aligns to 8192 bytes at most, and 4096 is a Windows page and
+// more than an unbuffered read's sector, task #1135)
+#ifdef _WIN32
+static _Alignas(4096) unsigned char big[4 << 20];
+#else
 static _Alignas(16384) unsigned char big[4 << 20];
+#endif
 
 struct winc_win winc_buf(int64_t which) {
   struct winc_win w = {small, sizeof small};

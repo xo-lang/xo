@@ -26,3 +26,16 @@ test "umbrella_files: backslash paths keep the SDK, drop the C library" {
   expect(!got.contains(ucrt))
   expect(!got.contains("/usr/include/unistd.h"))
 }
+
+// A header found on the include path on Windows, where clang joins the
+// directory and the name with a backslash, and which includes another
+// of the same base name first (task #1139: TestBindCIncludedHeaderSameBase
+// bound sub/dupbase.h, the only path that ended in "/dupbase.h").
+test "included_header: a backslash path the probe includes beats a same-base include" {
+  let inner = "C:\\t\\inc\\sub/dupbase.h"
+  let outer = "C:\\t\\inc\\dupbase.h"
+  let ds = [Decl{n: JN.Null, file: inner, from: outer}, Decl{n: JN.Null, file: outer, from: "C:\\t\\b\\xo_cbind_in.c"}]
+  expect(included_header(ds, "dupbase.h")) == outer
+  // a path ending in the name after a backslash, with no from: the first
+  expect(included_header([Decl{n: JN.Null, file: outer}], "dupbase.h")) == outer
+}

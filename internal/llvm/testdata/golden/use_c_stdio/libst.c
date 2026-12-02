@@ -14,7 +14,7 @@ const char *libst_fmt(int64_t k) {
   case 1: snprintf(buf, sizeof buf, "%x|%X|%#x|%o|%#o|%u", 255u, 3054u, 255u, 8u, 8u, 4000000000u); break;
   case 2: snprintf(buf, sizeof buf, "%ld|%lld|%zu|%hd|%hhd", -1234567890123L, 9223372036854775807LL, (size_t)77, (short)70000, (signed char)300); break;
   case 3: snprintf(buf, sizeof buf, "[%s]|[%8s]|[%-8s]|[%.3s]|[%c]|[%%]", "abc", "right", "left", "truncate", 'Z'); break;
-  case 4: snprintf(buf, sizeof buf, "%.2f|%8.3f|%-8.1f|%f|%.0f|%+.1f", 3.14159, -2.5, 1.25, 0.1, 2.5, 7.0); break;
+  case 4: snprintf(buf, sizeof buf, "%.2f|%8.3f|%-8.1f|%f|%.0f|%+.1f", 3.14159, -2.5, 1.26, 0.1, 2.6, 7.0); break;
   case 5: snprintf(buf, sizeof buf, "%*d|%-*d|%.*s", 6, 1, 4, 2, 2, "xyz"); break;
   case 6: {
     char small[8];

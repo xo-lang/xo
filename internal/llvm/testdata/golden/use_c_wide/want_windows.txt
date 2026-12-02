@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+units 8 0
+sum 131
+len32 8
+fill small 9 0
+fill 8 héllo 🌍 11
+name small 0 0 6
+name 1 host世 5
+hello héllo 🌍 | wide 🌍
+--- stderr

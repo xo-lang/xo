@@ -445,7 +445,9 @@ func TestUseCLocalUmbrella(t *testing.T) {
 // 0); other functions take the handle; the block is freed at the
 // handle's last release, so 200 dropped 1 MB lists leave the heap about
 // where it was (they leaked before the free). A function that returns
-// the type is skipped.
+// the type is skipped. The heap in use is mallinfo2's on Linux, the
+// default zone's on macOS and the process heap's (UCRT's malloc) on
+// Windows (task #1140).
 func TestUseCAllocator(t *testing.T) {
 	t.Parallel()
 	needClang(t)
@@ -455,11 +457,11 @@ func TestUseCAllocator(t *testing.T) {
 		"al.h": "typedef struct _ALIST *PALIST;\ntypedef unsigned long long SIZE_T, *PSIZE_T;\n" +
 			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nlong long al_heap(void);\nPALIST al_raw(void);\ntypedef void *HPC;\nHPC hpc_new(int n);\nint al_put(PALIST l, void *lpValue, SIZE_T cbSize);\n" +
 			"int al_upd(PALIST l, void *lpValue, SIZE_T cbSize, void *lpPreviousValue, PSIZE_T lpReturnSize);\nint al_env(void *lpEnvironment);\n",
-		"al.c": "#include <stdlib.h>\n#include <string.h>\n#ifdef __APPLE__\n#include <malloc/malloc.h>\n#else\n#include <malloc.h>\n#endif\n#include \"al.h\"\n" +
+		"al.c": "#include <stdlib.h>\n#include <string.h>\n#ifdef __APPLE__\n#include <malloc/malloc.h>\n#elif defined(_WIN32)\ntypedef struct { unsigned long cb; unsigned long long allocated, committed, reserved, max_reserve; } heap_sum;\n__declspec(dllimport) void *__stdcall GetProcessHeap(void);\n__declspec(dllimport) int __stdcall HeapSummary(void *heap, unsigned long flags, heap_sum *s);\n#else\n#include <malloc.h>\n#endif\n#include \"al.h\"\n" +
 			"int al_init(PALIST l, int count, PSIZE_T lpSize) { SIZE_T need = (SIZE_T)count * sizeof(int); if (!l || *lpSize < need) { *lpSize = need; return 0; } memset(l, 0, need); ((int *)l)[0] = count; return 1; }\n" +
 			"int al_get(PALIST l, int i) { return l ? ((int *)l)[i] : -1; }\n" +
 			"void al_set(PALIST l, int i, int v) { ((int *)l)[i] = v; }\n" +
-			"long long al_heap(void) {\n#ifdef __APPLE__\n\tmalloc_statistics_t st;\n\tmalloc_zone_statistics(NULL, &st);\n\treturn (long long)st.size_in_use;\n#else\n\tstruct mallinfo2 m = mallinfo2();\n\treturn (long long)(m.uordblks + m.hblkhd);\n#endif\n}\n" +
+			"long long al_heap(void) {\n#ifdef __APPLE__\n\tmalloc_statistics_t st;\n\tmalloc_zone_statistics(NULL, &st);\n\treturn (long long)st.size_in_use;\n#elif defined(_WIN32)\n\theap_sum s = {sizeof s};\n\tHeapSummary(GetProcessHeap(), 0, &s);\n\treturn (long long)s.allocated;\n#else\n\tstruct mallinfo2 m = mallinfo2();\n\treturn (long long)(m.uordblks + m.hblkhd);\n#endif\n}\n" +
 			"PALIST al_raw(void) { return 0; }\n" +
 			"HPC hpc_new(int n) { int *p = malloc(sizeof *p); *p = n; return p; }\n" +
 			"int al_put(PALIST l, void *lpValue, SIZE_T cbSize) { (void)l; return (int)cbSize + (lpValue ? *(unsigned char *)lpValue : -1); }\n" +

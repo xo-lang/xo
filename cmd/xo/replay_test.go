@@ -21,6 +21,9 @@ func TestRecordReplayCLI(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Go")
 	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("a native recording is written on Linux and macOS (TestRecordRefusedElsewhere)")
+	}
 	dir := t.TempDir()
 	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
 	crash := filepath.Join(dir, "crash")
@@ -99,6 +102,9 @@ func TestRecordReplayStamp(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds Go")
 	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("a native recording is written on Linux and macOS (TestRecordRefusedElsewhere)")
+	}
 	dir := t.TempDir()
 	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
 	src := filepath.Join(dir, "app")
@@ -122,6 +128,30 @@ fn main(os: Os) {
 	errOut.Reset()
 	if code := run(t, []string{"replay", trace}, &out, &errOut); code != 0 || out.String() != recOut {
 		t.Fatalf("replay: exit %d\n%s\nrecorded:\n%s\nstderr:\n%s", code, out.String(), recOut, errOut.String())
+	}
+}
+
+// TestRecordRefusedElsewhere (task #1136): on a host whose programs
+// write no recording (Windows, FreeBSD), xo run --record is a usage
+// error naming the hosts that record; it ran the program and wrote no
+// trace without a word before.
+func TestRecordRefusedElsewhere(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		t.Skip("records here (TestRecordReplayCLI)")
+	}
+	dir := t.TempDir()
+	setenv(t, "XO_BUILD_DIR", filepath.Join(dir, "build"))
+	src := filepath.Join(dir, "app")
+	os.MkdirAll(src, 0o755)
+	if err := os.WriteFile(filepath.Join(src, "main.xo"), []byte("fn main(os: Os) {\n  os.stdio.println(\"ran\")\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(dir, "run.xotrace")
+	var out, errOut bytes.Buffer
+	code := run(t, []string{"run", "--record=" + trace, src}, &out, &errOut)
+	if code != 2 || out.String() != "" || !strings.Contains(errOut.String(), "--record records on Linux and macOS only") {
+		t.Fatalf("run --record on %s: exit %d\n%s\n%s", runtime.GOOS, code, out.String(), errOut.String())
 	}
 }
 

@@ -10,7 +10,9 @@ use github.com/xo-lang/xo/compiler/ssa
 /// NAME` line up to the next function, section switch, part header,
 /// the part's shared code (a column 0 comment such as `// drop Str`: the
 /// reference counting helpers after a part's last function, task #753) or
-/// an unsafe range marker (xo_utext_, xo_utend_).
+/// an unsafe range marker (xo_utext_, xo_utend_). A bare .data or .bss
+/// switch ends one too: a Windows program's last function was followed
+/// by xo_absent's definition (task #1141).
 /// amd64's text marks them with `# func NAME` and its comments with `# `
 /// (task #841: --fn found no amd64 function, so every amd64 pattern of
 /// xo dev codegen failed "no amd64 code").
@@ -26,7 +28,7 @@ pub fn func_sections(text: Str, fns: List[Str]) -> Str {
       if on {
         n += 1
       }
-    } else if line.starts_with("\t.section") || line.starts_with("// ") || line.starts_with("# ") || (line.starts_with("\t.globl ") && (line.contains("xo_utend_") || line.contains("xo_utext_"))) {
+    } else if line.starts_with("\t.section") || line == "\t.data" || line == "\t.bss" || line.starts_with("// ") || line.starts_with("# ") || (line.starts_with("\t.globl ") && (line.contains("xo_utend_") || line.contains("xo_utext_"))) {
       on = false
     }
     if on {

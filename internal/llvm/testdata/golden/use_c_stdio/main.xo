@@ -2,9 +2,10 @@
 // FreeBSD, where an Xo program links no C library, these come from C the
 // compiler writes beside the binding (decision 0573, `use c` stage 3:
 // compiler/xo/fbsdstdio.xo); elsewhere from the system's C library.
-// On Windows (want_windows.txt) %ld is a 32-bit long (LLP64) and the
-// UCRT's printf rounds an exact half away from zero (1.25 as 1.3, 2.5
-// as 3) where glibc and Darwin's round it to even.
+// On Windows (want_windows.txt) %ld is a 32-bit long (LLP64). No value
+// printed is an exact half: C runtimes round one differently (glibc and
+// Darwin to even, the UCRT on the windows/arm64 VM away from zero, the
+// windows/amd64 host's to even; task #571).
 use c "libst.h" link "libst.c"
 
 fn main(os: Os) {

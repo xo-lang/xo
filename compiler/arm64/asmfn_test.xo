@@ -76,3 +76,22 @@ test "func_sections reads amd64's # func markers and ends at its # comments" {
   expect(func_sections(asm, ["sq"])) == "# func sq\n_xo_f_sq:\n\timulq %rdi, %rdi\n\tretq\n"
   expect(func_sections(asm, ["main"]).lines().len()) == 4
 }
+
+// A Windows program's last function is followed by xo_absent's
+// definition after a bare .data switch, which is not the function's
+// (task #1141: xo asm --fn=sq was not a section of xo asm on Windows).
+test "func_sections: a bare .data switch ends the last function" {
+  let asm = [
+    "// func sq",
+    "xo_f_sq:",
+    "\tret",
+    "\t.seh_endproc",
+    "",
+    "\t.data",
+    "\t.globl xo_absent",
+    "xo_absent:",
+    "\t.quad 0",
+    "",
+  ].join("\n")
+  expect(func_sections(asm, ["sq"])) == "// func sq\nxo_f_sq:\n\tret\n\t.seh_endproc\n\n"
+}
