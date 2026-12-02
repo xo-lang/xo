@@ -1,6 +1,7 @@
 package arm64
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -479,4 +480,64 @@ func TestPassesChangedCacheReused(t *testing.T) {
 		t.Errorf("the second -hollow build reused %s of %s functions, want all", m[1], m[2])
 	}
 	t.Logf("second -hollow build: cache functions %s/%s reused", m[1], m[2])
+}
+
+// TestPassesCacheEntriesApart: builds with two different XO_PASSES values
+// never share a backend cache entry (task #299: cache_id names the
+// passes; a key that left them out would serve one pass set's code to
+// the other, a miscompile). A cache filled by an XO_PASSES build that
+// changes nothing on arm64 (-x86_loop_align16), then a build turning off
+// chain_pads or pad_release_order in it, must give the binary that
+// build gives with the cache off. With the passes left out of cache_id
+// both differ (job l2-299-scan1, std_default_call, 2026-12-02); the
+// other passes change the function keys themselves.
+func TestPassesCacheEntriesApart(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program six times")
+	}
+	src, err := os.ReadFile(filepath.Join("..", "llvm", "testdata", "golden", "std_default_call", "main.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := testtmp.Dir("xo-passes-apart-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module apart\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.xo"), src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := func(cache, passes string) []byte {
+		env := []string{"XO_PASSES=" + passes}
+		if cache == "" {
+			env = append(env, "XO_BACKEND_CACHE=off")
+		} else {
+			env = append(env, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache)
+		}
+		res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendArm64, Dir: dir, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Failed {
+			t.Fatalf("build (XO_PASSES=%s) failed:\n%s", passes, res.Output)
+		}
+		defer os.RemoveAll(res.Dir)
+		b, err := os.ReadFile(res.Binaries[xotool.Host()])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for i, pass := range []string{"-chain_pads", "-pad_release_order"} {
+		cache := filepath.Join(dir, fmt.Sprintf("cache%d", i))
+		build(cache, "-x86_loop_align16")
+		got := build(cache, pass)
+		if !bytes.Equal(got, build("", pass)) {
+			t.Errorf("XO_PASSES=%s over an XO_PASSES=-x86_loop_align16 build's cache differs from the cache-off build: the cache served the other pass set's code", pass)
+		}
+	}
 }
