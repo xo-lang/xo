@@ -235,6 +235,17 @@ func main() {
 		for _, m := range fuzzMods() {
 			fmt.Println(m)
 		}
+	case "racelong-units":
+		// the race and long test rotation's units in order
+		// (scripts/lead/racelong.sh, task #1108)
+		var us []string
+		if us, err = racelongUnits("."); err == nil {
+			for _, u := range us {
+				fmt.Println(u)
+			}
+		}
+	case "units":
+		err = units(os.Args[2:])
 	case "timing":
 		err = timing(os.Args[2:])
 	case "race":
@@ -261,7 +272,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE")
+	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE | stdproven racelong-units | stdproven units [-backend B] [-timeout T] [-budget-min M] UNIT...")
 	os.Exit(2)
 }
 

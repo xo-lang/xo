@@ -1191,6 +1191,26 @@ for the lead with the test, seed, host and commit; a run that breaks
 another way keeps the module's seed. fuzzrot_test.sh checks the order,
 the host turn, the seeds and the task. Last verified: 2026-12-01.
 
+The scheduled race and long test rotation (ADR 0774 item 2, task #1108,
+xw schedule jobs `racelong` and `racelong-amd64`):
+`~/xo-lead/agents/racelong.sh` runs the next RACELONG_N units (default 8)
+of `go run ./scripts/stdproven racelong-units` (211 at 81820b30aa:
+`race:std:MODULE`, xo test --race of a std module's tests and corpus;
+`race:compiler:DIR`, xo test --race of compiler/DIR; `long:PKG:K`, go test
+without -short of the K-th chunk of six of PKG's tests that skip under
+-short) in one plain lease on hosts 2 and 3 in turn, through
+stdproven-offload.sh and `stdproven units` (no unit starts after
+RACELONG_MIN, 40 minutes; each command has RACELONG_TIMEOUT, 25 minutes).
+`racelong.sh --amd64` is the daily slice on the linux/amd64 host: 4
+units, 15 minutes, its own place in the list, inside that host's 45
+minute plain lease. A failing unit files a bug task for the lead with
+its failing tests or race report lines, host and commit; a unit the
+budget skipped runs first next time; a run that ran none keeps its place
+(`~/xo-lead/xw/sched/racelong.state`, `racelong-amd64.state`). Repro one
+unit: `stdproven-offload.sh WT NAME -- units UNIT`. racelong_test.sh
+checks the order, the host turn, the skip, the task and the amd64 slice.
+Last verified: 2026-12-01.
+
 A module reaches Proven with evidence files under
 `std/evidence/MODULE/` (race, stress, fuzz, review), each with a header
 naming its commit and the module's source hash.
