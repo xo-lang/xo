@@ -972,7 +972,7 @@ pub fn pool_take(h: Int, n: Int) -> Bool {
   match target.os {
     TargetOs.Linux => {
       if thp_mode() == 2 {
-        thp_advise(a, len.wrapping_shl(PUNIT_SH))
+        huge_in(a, len.wrapping_shl(PUNIT_SH))
       }
     }
     TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
@@ -1670,12 +1670,13 @@ fn advise_run(a: Int, len: Int) {
       // with any page still present (max_ptes_none 511 by default) and
       // filled the units advised away back in (host 4, 2026-11-16: 30
       // MB of 81 refilled within 3 minutes of idle, 9.9 MB with XO_THP=off);
-      // pool_take advises it again when the run is reused. Dense only:
+      // pool_take advises its whole huge pages again when reused. Dense only:
       // off maps every chunk MADV_NOHUGEPAGE already, and XO_THP=kernel
       // promises no advice (as Go's scavenger gives none; it releases a
       // whole huge page instead of breaking one, mgcscavenge.go)
       if thp_mode() == 2 {
-        let _n = linux.madvise(a, len.wrapping_shl(PUNIT_SH), 15)
+        let lo = half_down(a)
+        let _n = linux.madvise(lo, half_up(a.wrapping_add(len.wrapping_shl(PUNIT_SH))).wrapping_sub(lo), 15)
       }
     }
     TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
@@ -2852,6 +2853,29 @@ fn dense_halves() -> Bool {
   match target.os {
     TargetOs.Linux => thp_mode() == 2
     TargetOs.Darwin | TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => false
+  }
+}
+
+/// a rounded down to a huge page (HALF, 2 MiB). XO_THP=dense advises
+/// MADV_NOHUGEPAGE and MADV_HUGEPAGE on whole huge pages only: advice on a
+/// smaller range splits the chunk's mapping, and a run at a time it split a
+/// long-lived process into tens of thousands of mappings until mmap failed
+/// at vm.max_map_count (`xo dev build-each`, 50,370 mappings on host 2,
+/// "fault: out of memory"; task #1119). A huge page with a run given back
+/// is advised MADV_NOHUGEPAGE whole: it could not take a huge page anyway.
+fn half_down(a: Int) -> Int { a & (0).wrapping_sub(HALF) }
+
+/// a rounded up to a huge page (half_down's rule).
+fn half_up(a: Int) -> Int { half_down(a.wrapping_add(HALF - 1)) }
+
+/// MADV_HUGEPAGE on the whole huge pages inside [a, a + n) (half_down's
+/// rule, task #1119): a huge page only partly reused keeps its advice, so
+/// khugepaged does not fill in the runs still given back in it.
+fn huge_in(a: Int, n: Int) {
+  let lo = half_up(a)
+  let hi = half_down(a.wrapping_add(n))
+  if hi > lo {
+    thp_advise(lo, hi.wrapping_sub(lo))
   }
 }
 

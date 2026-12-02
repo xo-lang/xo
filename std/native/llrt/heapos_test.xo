@@ -254,6 +254,57 @@ fn test_hg(lo: Int, hi: Int) -> Bool {
   hg
 }
 
+/// The mappings of /proc/self/maps that overlap [lo, hi).
+fn test_maps(lo: Int, hi: Int) -> Int {
+  let fd = linux.open("/proc/self/maps", 0, 0)
+  expect(fd >= 0)
+  let n = 65536
+  let b = rt.heap_large(n)
+  var s = ""
+  while true {
+    let k = linux.read_at(fd, b, n)
+    if k <= 0 {
+      break
+    }
+    s = s + raw.str_at(b, k)
+  }
+  let _c = linux.close(fd)
+  rt.heap_release(b - 8)
+  var c = 0
+  for line in s.lines() {
+    let r = (line.fields().first() ?? "").split("-")
+    if r.len() == 2 && test_hex(r[0]) < hi && test_hex(r[1]) > lo {
+      c += 1
+    }
+  }
+  c
+}
+
+test "runs given back and taken again split no chunk into many mappings" {
+  // XO_THP=dense advised MADV_NOHUGEPAGE a run at a time and MADV_HUGEPAGE
+  // a pooled run at a time, each splitting the chunk's mapping: an `xo dev
+  // build-each` worker reached 50,370 mappings on host 2 and its mmap
+  // failed at vm.max_map_count 262144 ("fault: out of memory" on random
+  // goldens, hourly-short; task #1119). Advice now changes whole huge
+  // pages only, so a chunk stays in at most one mapping a half.
+  if !dense_halves() || !pages_on() {
+    return
+  }
+  let c = map_aligned(CHUNK)
+  thp_advise(c, CHUNK)
+  // 100 runs of 4 units 8 units apart (both halves), given back
+  for i in 0..100 {
+    advise_run(c + (i * 8 + 1) * PUNIT, 4)
+  }
+  // and every 4th taken from the pool again
+  for i in 0..25 {
+    huge_in(c + (i * 32 + 1) * PUNIT, 4 * PUNIT)
+  }
+  expect(test_maps(c, c + CHUNK) <= 2)
+  // no part of a huge page with a run given back takes huge pages
+  expect(test_hg(c, c + HALF)) == false
+}
+
 test "a record with its second half reserved opens it before a pooled run" {
   // XO_THP=dense: pool_take ran first, set H_BLIM 1 and dropped the
   // record's reserved half, so the record mapped another chunk sooner

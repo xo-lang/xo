@@ -1,5 +1,22 @@
 # prelude changes
 
+## 2026-12-02: fix: XO_THP=dense advice no longer splits a long program into tens of thousands of mappings
+
+- Kind: fix
+- Commit: this commit
+- Found by: hourly-short's cross-target goldens on host 2, "fault: out of memory" on a random golden (task #1119)
+- Go reference: none
+- Test: std/native/llrt/heapos_test.xo "runs given back and taken again split no chunk into many mappings"
+- Shipped in: not yet released
+
+On Linux the heap's default `XO_THP=dense` advised MADV_NOHUGEPAGE on
+each freed run of pages and MADV_HUGEPAGE on each reused one, and each
+advice on part of a mapping splits it. An `xo dev build-each` worker grew
+to 50,370 mappings and its mmap failed at `vm.max_map_count` (262144),
+reported as out of memory with memory free. Advice now changes whole
+2 MiB huge pages only: a freed run turns its huge page off, and reuse
+turns back on only the whole huge pages it covers.
+
 ## 2026-11-30: fix: a dial or listen's unknown host reads as native on wasm
 
 - Kind: fix (task #938; found by mainwasm 2026-11-25, alert #189709)
