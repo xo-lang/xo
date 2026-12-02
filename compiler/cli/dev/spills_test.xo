@@ -31,6 +31,21 @@ test "a value converted once, a register reused, and frame setup outside loops a
   expect(rs[0].spills + rs[0].reloads + rs[0].cvt_pairs) == 0
 }
 
+test "a store to frame bytes the function never reads is an outgoing argument, not a spill" {
+  // Image.scale (task #1156): the Image argument copied from its slot (x16
+  // = sp + 64, read) into the argument area at sp + 0 (never read) before
+  // each call; the str to sp + 48 is read back after the call: a spill
+  let text = "// func f\nL:\n\tadd x16, sp, #64\n\tmov x17, sp\n\tldp q30, q31, [x16, #0]\n\tstp q30, q31, [x17, #0]\n\tstr x10, [sp, #32]\n\tstr x9, [sp, #40]\n\tstr x5, [sp, #48]\n\tbl _at\n\tldr x5, [sp, #48]\n\tsubs x5, x5, #1\n\tb.ne L\n\tret\n"
+  let rs = spill_report(text)
+  expect(rs.len()) == 1
+  expect(rs[0].spills) == 1
+  expect(rs[0].reloads) == 1
+  let reads = frame_reads(text.split("\n"))
+  // units of 4 bytes: sp + 48 (12, 13) and sp + 64..96 (16 to 23)
+  expect(reads.contains(12) && reads.contains(16) && reads.contains(23)) == true
+  expect(reads.contains(0) || reads.contains(8) || reads.contains(24)) == false
+}
+
 test "ranked by spills and reloads, then conversions, then smaller loops" {
   let a = LoopSpill{func: "a", head: "L", insns: 50, spills: 1, reloads: 1, calls: 0, cvt_pairs: 0, flat: 0}
   let b = LoopSpill{func: "b", head: "L", insns: 50, spills: 3, reloads: 2, calls: 0, cvt_pairs: 0, flat: 0}

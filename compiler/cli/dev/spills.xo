@@ -18,7 +18,9 @@
 // branch back to a block at or before its own, with every block that
 // reaches it without passing the head; innermost when it holds no other
 // loop's head. A stack access is a str, stp or stur (a
-// spill) or ldr, ldp or ldur (a reload) whose address is sp or x29 based.
+// spill) or ldr, ldp or ldur (a reload) whose address is sp or x29 based;
+// a store to frame bytes the function never reads is an outgoing call
+// argument, not a spill (task #1156).
 // A block that calls a fault raiser does not return, so it is in no loop
 // (its stores are the fault's arguments); a constant's initializer, which
 // runs once, is not counted.
@@ -386,6 +388,7 @@ fn func_loops(name: Str, body: List[Str]) -> List[LoopSpill] {
     loops.push((h, in_loop))
   }
   var out: List[LoopSpill] = []
+  let reads = if loops.is_empty() { {} } else { frame_reads(body) }
   for (h, in_loop) in loops {
     var inner = true
     for (h2, _) in loops {
@@ -404,7 +407,7 @@ fn func_loops(name: Str, body: List[Str]) -> List[LoopSpill] {
         }
       }
     }
-    var r = loop_counts(lines)
+    var r = loop_counts_in(lines, reads)
     r.func = name
     r.head = if bs[h].label.is_empty() { "(entry)" } else { bs[h].label }
     out.push(r)
@@ -446,8 +449,107 @@ fn stack_based(ops: List[Str]) -> Bool {
   ops.any(fn(o) { o.starts_with("[sp") || o.starts_with("[x29") })
 }
 
+/// The bytes one register of a load or store moves (by its name).
+fn reg_width(op: Str) -> Int {
+  if op.starts_with("q") { 16 } else if op.starts_with("w") || op.starts_with("s") { 4 } else if op.starts_with("h") { 2 } else if op.starts_with("b") { 1 } else { 8 }
+}
+
+/// A load's or store's address as a base register and an offset: ops
+/// ["x1", "[sp", "#16]"] give ("sp", 16), ["x1", "[x16]"] ("x16", 0);
+/// ("", 0) for anything else (a register index, a post-index).
+fn mem_addr(ops: List[Str]) -> (Str, Int) {
+  for i in 0..ops.len() {
+    let o = ops[i]
+    if !o.starts_with("[") {
+      continue
+    }
+    if o.ends_with("]") {
+      return (o[1..o.len() - 1], 0)
+    }
+    if i + 1 < ops.len() && ops[i + 1].starts_with("#") && ops[i + 1].ends_with("]") {
+      let n = ops[i + 1][1..ops[i + 1].len() - 1]
+      if let Some(k) = Int.parse(n) {
+        return (o[1..], k)
+      }
+    }
+    return ("", 0)
+  }
+  ("", 0)
+}
+
+/// The 4 byte units of the frame a function reads (task #1156): each load
+/// from sp or a register holding sp plus a constant (`mov x29, sp`, `add
+/// x16, sp, #568` for a block copy), units of 4 bytes from sp. A store to
+/// sp the function never reads is an outgoing argument (the callee reads
+/// it), not a spill: Image.scale's loop "spilled" 46 times, all into the
+/// argument area of its Image.at calls.
+pub fn frame_reads(body: List[Str]) -> Map[Int, Bool] {
+  var out: Map[Int, Bool] = {}
+  var base: Map[Str, Int] = {"sp": 0}
+  for ln in body {
+    let (m, ops) = insn(ln)
+    if m.is_empty() || ops.is_empty() {
+      continue
+    }
+    if m.starts_with("ld") {
+      let (b, off) = mem_addr(ops)
+      if let Some(k) = base.get(b) {
+        let n = if m is "ldp" | "ldnp" { 2 } else { 1 }
+        let w = if m is "ldrb" | "ldrsb" | "ldurb" { 1 } else if m is "ldrh" | "ldrsh" | "ldurh" { 2 } else if m is "ldrsw" { 4 } else { reg_width(ops[0]) }
+        var u = (k + off) / 4
+        let e = (k + off + n * w + 3) / 4
+        while u < e {
+          out[u] = true
+          u += 1
+        }
+      }
+    }
+    // a register set from sp (mov xN, sp; add xN, sp, #K) keeps its offset;
+    // any other write of it forgets it
+    let d = ops[0]
+    if d == "sp" || branch(m) || m.starts_with("st") || m is "cmp" | "cmn" | "tst" | "fcmp" | "fcmpe" | "bl" | "blr" | "ret" {
+      continue
+    }
+    if m == "mov" && ops.len() == 2 && ops[1] == "sp" {
+      base[d] = 0
+    } else if m == "add" && ops.len() == 3 && ops[1] == "sp" && ops[2].starts_with("#") {
+      base[d] = Int.parse(ops[2][1..]) ?? 0
+    } else if base.contains(d) {
+      base.remove(d)
+    }
+  }
+  out
+}
+
+/// Whether a store writes only frame bytes nothing reads (an outgoing
+/// argument): sp based, its every unit missing from reads.
+fn arg_store(m: Str, ops: List[Str], reads: Map[Int, Bool]) -> Bool {
+  let (b, off) = mem_addr(ops)
+  if b != "sp" || off < 0 {
+    return false
+  }
+  let n = if m is "stp" | "stnp" { 2 } else { 1 }
+  let w = reg_width(ops[0])
+  var u = off / 4
+  let e = (off + n * w + 3) / 4
+  while u < e {
+    if reads.contains(u) {
+      return false
+    }
+    u += 1
+  }
+  true
+}
+
 /// The counts of one loop's lines (its func and head left empty).
 pub fn loop_counts(lines: List[Str]) -> LoopSpill {
+  loop_counts_in(lines, {})
+}
+
+/// loop_counts with the function's frame_reads: a store to a unit nothing
+/// reads is an outgoing argument, not a spill (an empty reads counts every
+/// stack store).
+pub fn loop_counts_in(lines: List[Str], reads: Map[Int, Bool]) -> LoopSpill {
   var r = LoopSpill{func: "", head: "", insns: 0, spills: 0, reloads: 0, calls: 0, cvt_pairs: 0, flat: 0}
   // the instruction that last wrote each register: true when it was a
   // conversion
@@ -459,7 +561,9 @@ pub fn loop_counts(lines: List[Str]) -> LoopSpill {
     }
     r.insns += 1
     if m is "str" | "stp" | "stur" && stack_based(ops) {
-      r.spills += 1
+      if reads.is_empty() || !arg_store(m, ops, reads) {
+        r.spills += 1
+      }
       continue
     }
     if m is "ldr" | "ldp" | "ldur" && stack_based(ops) {

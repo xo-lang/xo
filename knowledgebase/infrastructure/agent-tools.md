@@ -1345,8 +1345,9 @@ Implementation section. Last verified: 2026-11-24.
 - Spill report (task #392, 2026-12-02): `xo dev spills FILE.s...` reads
   arm64 assembly and prints one row per innermost loop: `spills reloads
   calls cvt_pairs insns function loop file` (stack stores and loads in
-  the body, sp or x29 based; calls; conversions whose source is another
-  conversion in the loop), ranked by spills plus reloads, then
+  the body, sp or x29 based, a store to frame bytes the function never
+  reads being an outgoing argument and not counted (task #1156); calls;
+  conversions whose source is another conversion in the loop), ranked by spills plus reloads, then
   conversions, a function counted once across files. `--top=N` (0: all),
   `--func=TEXT`, `--profile=SUMMARY.txt` (the `xo prof` text summary of
   the same program: rank by flat share times accesses). `scripts/spills.sh
