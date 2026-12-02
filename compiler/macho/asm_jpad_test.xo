@@ -84,3 +84,25 @@ test "the padded code section is 32 byte aligned" {
   r.finish()
   expect(r.sects[0].align) == 0
 }
+
+test "a function whose first instruction is a padded fused pair starts its frame at the pair" {
+  // 30 NOPs, then g: with its .cfi_startproc and addq (4 bytes at 30)
+  // fused with jo (2 bytes): the pair crosses 32, so 2 NOP bytes fill
+  // to 32 and g moves there; the FDE's pc begin moves too (it stayed at
+  // 30 before task #1131: the personality counted the LSDA's call sites
+  // from 2 bytes early and missed every landing pad of a leaf Mutex.with
+  // closure on darwin/amd64, golden mutex_poison_leaf)
+  var a = Asm{elf: true, amd64: true}
+  a.parse(jpad_src(30, ["\t.globl g", "g:", "\t.cfi_startproc", "\taddq $1, %rdx", "\tjo L0", "\tretq", "\t.cfi_endproc"]))
+  a.finish()
+  expect(a.err) == ""
+  var g = -1
+  for s in a.syms {
+    if bstr(s.name) == "g" {
+      g = s.off
+    }
+  }
+  expect(g) == 32
+  expect(a.frames.len()) == 1
+  expect(a.frames[0].start) == 32
+}

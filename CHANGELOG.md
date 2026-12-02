@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (darwin/amd64, task #1131): a fault inside a `Mutex.with` closure whose first instruction pair the x86 assembler moved past a 32 byte boundary (jump padding) now runs the closure's cleanup, so a later `Mutex.with` reports XO-F010 (poisoned) instead of XO-F004. The function's unwind entry started at the old address, so its call sites were counted from the wrong base and the landing pad was missed.
 - Fixed (windows, task #1127): `Child.pid()` keeps the child's process id after `wait`. On Windows `wait` closes the process handle, and `pid()` asked the closed handle for its id, so it returned 0 (or another process's id once the handle value was reused).
 - Fixed (wasm, task #1117): `XO_LEAKCHECK=1` on a WASI module no longer reports 2 live allocations for a program that reads the process environment through the runtime (`debug.mem_label`, profiling variables): the environment's copy stays for the run, as a native program's does, and is not counted.
 - Fixed (runtime, Linux, task #1119): a long-running program under the default `XO_THP=dense` no longer fails with `fault: out of memory` while memory is free. The heap's huge page advice split its mappings a freed run at a time until mmap hit `vm.max_map_count` (an `xo dev build-each` worker reached 50,370 mappings); advice now changes whole 2 MiB huge pages only.

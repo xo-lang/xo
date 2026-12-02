@@ -389,6 +389,12 @@ fn (var a: Asm) x86_jump_pad(n: Int) {
         a.syms[i].off = a.xlast_at + pad
       }
     }
+    // the function the labels start (its .cfi_startproc came after
+    // them): its FDE's pc begin, the base of its LSDA's call sites, moves
+    // with them (task #1131)
+    if a.open && a.frame.sect == a.cur && a.frame.start == a.xlast_at {
+      a.frame.start = a.xlast_at + pad
+    }
     a.xlabel_at = a.xlast_at + pad
   }
   a.xlast_at += pad
