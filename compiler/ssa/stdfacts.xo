@@ -477,6 +477,9 @@ pub fn diff_std_facts(want: List[StdFact], got: List[StdFact]) -> FactsDiff {
     if g.cancels != w.cancels {
       if g.cancels { note_cons(d, "cancels", n) } else { d.errors.push("${n}: is not canceled, but the whole program's may be") }
     }
+    if g.conc != w.conc {
+      if g.conc { note_cons(d, "conc", n) } else { d.errors.push("${n}: needs no concurrency, but the whole program's does") }
+    }
     for (i, u) in g.unique.indexed() {
       let wu = i < w.unique.len() && w.unique[i]
       if u && !wu {

@@ -200,13 +200,11 @@ fn stdobj_cmd(os: Os, args: List[Str]) -> Int {
   let cmd = if tmode { "test" } else { "build" }
   let obj_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${cache}/obj"] }
   let obj_args = base + obj_cache + ["XO_STD_OBJ=${out}", "XO_PASSES=-hollow", xo, cmd] + tg + ["-o", "${prog}/x", prog]
-  // a kept cache's facts build runs its front end afresh: a front end
-  // cache replay marked 46 more std functions as needing concurrency than
-  // a cold build (the conc fact, more conservative but not the same
-  // bytes), and a variant's facts are the same whether its cache was kept
-  // or not (task #299)
-  let fe_cache: List[Str] = if cache.is_empty() { [] } else { ["XO_FE_CACHE=off"] }
-  let facts_args = base + fe_cache + ["XO_STD_ROOTS=1", "XO_STD_FACTS_DUMP=${facts}", "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${if cache.is_empty() { "${prog}/cache" } else { "${cache}/facts" }}", "XO_BUILD_DIR=${prog}/build", xo, cmd] + tg + ["-o", "${prog}/xf", prog]
+  // a kept cache's facts build replays the front end cache too: a
+  // variant's facts are the same whether its cache was kept or not
+  // (TestStdVariantKeepsCache; the replay's conc fact was fixed for it,
+  // task #299, gotchas/std-facts-warm-cache.md)
+  let facts_args = base + ["XO_STD_ROOTS=1", "XO_STD_FACTS_DUMP=${facts}", "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=${if cache.is_empty() { "${prog}/cache" } else { "${cache}/facts" }}", "XO_BUILD_DIR=${prog}/build", xo, cmd] + tg + ["-o", "${prog}/xf", prog]
   // the object and the facts at once: two builds of std whole, each
   // most of the time (about 8 s each on the Mac, 2026-10-28)
   let results = scope s {

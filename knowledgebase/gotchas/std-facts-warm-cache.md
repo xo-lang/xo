@@ -30,11 +30,25 @@ neither showed.
 ## Fix
 
 `XO_STD_FACTS_DUMP` decodes the undecoded shells first
-(`ssa.force_lazy_unfacted`, compiler/xo/bcache.xo), and `xo dev stdobj
---cache=DIR` runs its facts build with XO_FE_CACHE=off. Test:
-internal/arm64 TestStdVariantKeepsCache. Open: why a front end replay
-sets conc on more functions than a fresh build (scripts
-~/xo-lead/notes/xo-lang-2/scripts/factswarm299b.sh reproduce it).
+(`ssa.force_lazy_unfacted`, compiler/xo/bcache.xo). Test: internal/arm64
+TestStdVariantKeepsCache.
+
+Second cause's root (fixed 2026-12-02): an fe cache entry carried flag
+bit 1 (conc) for a body that only read a type holding a task handle
+another body made (`fe_reads_conc`, the http.respond fix of 2026-11-15).
+On replay bit 1 also put the body in `Builder.conc_names`, which a fresh
+build sets only for the body that made the type: the warm build named
+543 functions conc directly against 428 cold (`XO_DBG_CONC` dump, job
+l2-299-cdir2), 47 more once callers were added. A fresh build now
+marks such a reader conc too when it records the body (fecache.xo
+fe_entry), so cold and warm agree. The entry keeps bit 1 whichever body
+made the type: a first fix recorded bit 4 for a reader (need_conc
+only), and TestFrontCacheVerifyAcrossPrograms/http_duplex_h2tls failed,
+since http.stream_request's entry then depended on which body made the
+type first (task #353's case). The facts build keeps its fe cache (the XO_FE_CACHE=off workaround is gone, about
+1.2 s of front end per edit miss). `xo dev stdfacts` compares conc now
+(it reported no difference before) and `--all` lists every name.
+TestStdVariantKeepsCache fails with the old replay and passes after.
 
 ## Third cause: the program's directory is in the cache keys (2026-12-02, Observed)
 

@@ -1,17 +1,24 @@
 // xo dev stdfacts WANT GOT: two std facts files compared (decision 0388):
 // WANT a whole-program build's (XO_STD_FACTS_DUMP), GOT std's object
-// builder's stdf. Exit 1 on an error (a calling convention that differs,
+// builder's stdf. --all names every function of a difference, not the
+// first 8. Exit 1 on an error (a calling convention that differs,
 // or a fact less conservative than the whole program's), else 0.
 
 use github.com/xo-lang/xo/compiler/ssa
 
 fn stdfacts_cmd(os: Os, args: List[Str]) -> Int uses (fs.read, stdio) {
-  if args.len() != 2 {
-    os.stdio.eprintln("usage: xo dev stdfacts WANT GOT")
+  let all = args.contains("--all")
+  let files = args.filter(fn(a) { a != "--all" })
+  if files.len() != 2 {
+    os.stdio.eprintln("usage: xo dev stdfacts [--all] WANT GOT")
     return 2
   }
+  let cap = fn(ns: List[Str]) -> Str {
+    let k = if all { ns.len() } else { ns.len().min(8) }
+    "${ns[0..k].join(" ")}${if ns.len() > k { " ..." } else { "" }}"
+  }
   var sets: List[List[ssa.StdFact]] = []
-  for p in args {
+  for p in files {
     let d = match os.fs.read(p) {
       Ok(b) => b
       Err(e) => {
@@ -33,10 +40,10 @@ fn stdfacts_cmd(os: Os, args: List[Str]) -> Int uses (fs.read, stdio) {
     os.stdio.println("error: ${e}")
   }
   for (k, ns) in d.conservative {
-    os.stdio.println("more conservative ${k}: ${ns.len()} (${ns[0..ns.len().min(8)].join(" ")}${if ns.len() > 8 { " ..." } else { "" }})")
+    os.stdio.println("more conservative ${k}: ${ns.len()} (${cap(ns)})")
   }
   if !d.body.is_empty() {
-    os.stdio.println("body facts differ: ${d.body.len()} (${d.body[0..d.body.len().min(8)].join(" ")}${if d.body.len() > 8 { " ..." } else { "" }})")
+    os.stdio.println("body facts differ: ${d.body.len()} (${cap(d.body)})")
   }
   if d.errors.is_empty() { 0 } else { 1 }
 }

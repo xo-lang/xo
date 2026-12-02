@@ -669,8 +669,21 @@ fn (var b: Builder) fe_entry(r: FeRec, fi: Int) -> Option[Bytes] {
   // lowering a struct with a task handle field sets it (named_type's
   // conc_type), but only where the struct is made, so a body that read
   // one another body made carried no bit (http.respond's entry differed
-  // between two programs of one cache, 2026-11-15)
-  let bits = if (b.fe_flagbits & 1) == 0 && b.fe_reads_conc(r) { b.fe_flagbits | 1 } else { b.fe_flagbits }
+  // between two programs of one cache, 2026-11-15). The bit is the
+  // same whichever body made the type (the entry must not depend on the
+  // order: http.stream_request's differed between two programs, task
+  // #353), so the replay marks the body conc (conc_names) and a fresh
+  // build marks a reader conc here too, as the body that made the type:
+  // std's facts from a cold build and from kept caches then name the
+  // same functions (a warm build marked 115 more directly, 47 more in
+  // all once callers were added: task #299,
+  // gotchas/std-facts-warm-cache.md)
+  let reads_conc = (b.fe_flagbits & 1) == 0 && b.fe_reads_conc(r)
+  if reads_conc {
+    b.need_conc = true
+    b.conc_names[b.m.funcs[fi].name] = true
+  }
+  let bits = if reads_conc { b.fe_flagbits | 1 } else { b.fe_flagbits }
   tl.uv(bits)
   tl.bytes(fbo ?? b"")
   e.bytes(tl.b.freeze())
