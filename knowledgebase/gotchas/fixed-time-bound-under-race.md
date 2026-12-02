@@ -22,3 +22,15 @@ buffer, no per chunk copy): `took < small * 3 + 20ms`. Mac Studio:
 505 against 22 ms (fails). An allocation ceiling
 (`task.with_budget(alloc:)`) did not catch the copying client: the
 test passed with the fix reversed.
+
+**Again, std/cookiejar (task #1144, 2026-12-02).** "cookies() orders a
+host's cookies in n log n time" bounded 25 lookups at 4,000 cookies by
+100 ms; racelong run 2 on host 3 (`--race --backend=llvm`) and the Mac
+Studio under `--race` (283 ms) failed it. Its 40,000 over 4,000 ratio
+(at most 15) also measured 18 to 20 on the Mac Studio at load 26. The
+fix times equal work: 25 lookups at n against 250 at n / 10 (n log n:
+1.3 to 1.4 times; an n^2 pass: about 10), at most 4 times, and measures
+the pair in turn, five rounds, the least of each (measured one after the
+other, the module's other tests beside them pushed one past the bound).
+Mac Studio: 1.1 to 2.2 and 1.3 to 1.5 times; `--race` 1.5 and 1.1; a
+planted n^2 pass fails it.

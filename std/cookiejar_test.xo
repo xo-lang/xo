@@ -55,10 +55,8 @@ test "punycode encodes a label as Go's cookiejar does (punycodeTestCases)" {
   expect(to_ascii("www.bücher.test")) == Some("www.xn--bcher-kva.test")
 }
 
-/// The time reps cookies() lookups take on a host with n cookies whose
-/// paths differ (the least of three such runs, so one slow run on a loaded
-/// host does not count), and the first two and the last names sent.
-fn lookup_time(clk: Clock, n: Int, reps: Int) -> (Duration, Str) uses clock {
+/// A jar of n cookies of www.example.com whose paths differ.
+fn lookup_jar(n: Int) -> Jar {
   let u = http.parse_url("http://www.example.com/a/b").ok() ?? fault("url")
   let j = new()
   var cs: List[http.Cookie] = []
@@ -66,46 +64,74 @@ fn lookup_time(clk: Clock, n: Int, reps: Int) -> (Duration, Str) uses clock {
     cs.push(http.Cookie{name: "c${i}", value: "v", path: ["/", "/a", "/a/b"][i % 3]})
   }
   j.set_cookies(u, cs, t0())
-  var best = 3600s
+  j
+}
+
+/// The time reps cookies() lookups of j's n cookies take, and the first
+/// two and the last names sent.
+fn lookups(clk: Clock, j: Jar, n: Int, reps: Int) -> (Duration, Str) uses clock {
+  let u = http.parse_url("http://www.example.com/a/b").ok() ?? fault("url")
   var names = ""
-  for _ in 0..3 {
-    let start = clk.now()
-    for _ in 0..reps {
-      let got = j.cookies(u, t0())
-      if got.len() != n {
-        fault("lookup_time: ${got.len()} of ${n} cookies")
-      }
-      names = "${got[0].name} ${got[1].name} ${got[n - 1].name}"
+  let start = clk.now()
+  for _ in 0..reps {
+    let got = j.cookies(u, t0())
+    if got.len() != n {
+      fault("lookups: ${got.len()} of ${n} cookies")
     }
-    let took = clk.now() - start
-    if took < best {
-      best = took
-    }
+    names = "${got[0].name} ${got[1].name} ${got[n - 1].name}"
   }
-  (best, names)
+  (clk.now() - start, names)
+}
+
+/// The least of five times 250 lookups at n / 10 cookies and 25 at n
+/// take, the two measured in turn so that a load on the host that comes
+/// and goes slows both (task #1144: measured one after the other, the
+/// module's other tests running beside them pushed one past 4 times the
+/// other), and the names the n lookups sent.
+fn lookup_pair(clk: Clock, n: Int) -> (Duration, Duration, Str) uses clock {
+  let little = lookup_jar(n / 10)
+  let large = lookup_jar(n)
+  var base = 3600s
+  var took = 3600s
+  var names = ""
+  for _ in 0..5 {
+    let (b, _) = lookups(clk, little, n / 10, 250)
+    if b < base {
+      base = b
+    }
+    let (t, ns) = lookups(clk, large, n, 25)
+    if t < took {
+      took = t
+    }
+    names = ns
+  }
+  (base, took, names)
 }
 
 // Task #870 (the owner's v0.55.1 evaluation, b88): cookies() ordered its
 // result with an insertion sort, n^2 for a host with n cookies of
 // differing paths (32,000 took 3.6 s a lookup; Go's sort.Slice 0.1 s). It
 // sorts indexes by three numbers now (n log n). Decision 0769's scaling
-// guard: 25 lookups at 40,000 cookies take at most 15 times 25 lookups at
-// 4,000 (n log n is 12.8 times; the Mac Studio measures 12.8 to 14.2; the
-// insertion sort was 100 times, and its 4,000 alone ran past the 100 ms
-// bound). At 400,000 the ratio from 40,000 is 15 to 17, as Go's own
-// lookups scale in the evaluation's figures (2.3 to 2.6 times a
-// doubling): the entries no longer fit the caches, which is not the
-// sort's order. The order is unchanged: the longest path first, then the
-// earliest set.
+// guard, against a baseline from the same run (task #1144: a wall clock
+// bound of 100 ms on 25 lookups at 4,000 failed under --race on host 3,
+// gotchas/fixed-time-bound-under-race.md, and the 40,000 run's 15 times
+// the 4,000 one measured 18 to 20 on the loaded Mac Studio): 25 lookups
+// at n visit as many cookies as 250 at n / 10, so n log n makes them at
+// most 1.3 to 1.4 times as long (more once the entries leave the caches),
+// and the insertion sort 10 times; the two are timed in turn
+// (lookup_pair). The bound is 4 times, at 4,000 and at 40,000, the second
+// run only when the first holds. The order is unchanged: the longest path
+// first, then the earliest set.
 test "cookies() orders a host's cookies in n log n time" uses clock {
-  let (small, first) = lookup_time(os.clock, 4000, 25)
+  let (base, small, first) = lookup_pair(os.clock, 4000)
   // /a/b holds c2, c5, ...; / holds c0, c3, ..., whose last is c3999
   expect(first) == "c2 c5 c3999"
-  expect(small < 100ms) == true
-  if small < 100ms {
-    let (big, _) = lookup_time(os.clock, 40000, 25)
-    let floor = if small < 10ms { 10ms } else { small }
-    expect(big < floor * 15) == true
+  let bfloor = if base < 2ms { 2ms } else { base }
+  expect(small < bfloor * 4) == true
+  if small < bfloor * 4 {
+    let (mid, big, _) = lookup_pair(os.clock, 40000)
+    let mfloor = if mid < 10ms { 10ms } else { mid }
+    expect(big < mfloor * 4) == true
   }
 }
 
