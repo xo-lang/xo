@@ -1,0 +1,866 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the type by
+// operation matrix (task #393, 2/4 of the codegen gap series after
+// #381). Every numeric type crossed with + - * /, <, min, max, the
+// conversions to and from Int and Float, and abs (a method of Int and
+// Float only, spec/std.md 2.1), with the instruction each cell emits on
+// arm64 and the operation in LLVM's IR.
+//
+// Facts the patterns rest on:
+// - A sized integer is held extended in a 64-bit register, so its
+//   checked operation is the 64-bit one plus a range test (arm64 `cmp x,
+//   w, sxtb`; LLVM an add of the bias and an `ashr`), and Int(a) of it
+//   is free.
+// - A Float32 is a double holding a float32 value (ADR 0101): it
+//   crosses a call as a double (an fcvt each way at the boundary), and
+//   its arithmetic is one single-precision instruction (ADR 0361); the
+//   LLVM IR computes in double and rounds (fptrunc), which clang's
+//   optimizer folds to the float operation.
+// - UInt8..UInt32 operands are zero extended, so a signed divide of
+//   them is exact.
+// A `// gap:` line names the bug task of a cell that falls short; its
+// fix tightens the cell's patterns.
+
+// Int8
+
+fn add_i8(a: Int8, b: Int8) -> Int8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 8"
+  a + b
+}
+
+fn sub_i8(a: Int8, b: Int8) -> Int8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 8"
+  a - b
+}
+
+fn mul_i8(a: Int8, b: Int8) -> Int8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 8"
+  a * b
+}
+
+fn div_i8(a: Int8, b: Int8) -> Int8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 8"
+  a / b
+}
+
+fn lt_i8(a: Int8, b: Int8) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_i8(a: Int8, b: Int8) -> Int8 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_i8(a: Int8, b: Int8) -> Int8 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_i8(a: Int8) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_i8(a: Int8) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_i8(a: Int) -> Int8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxtb"
+  // llvm: "ashr i64 %v[0-9]+, 8"
+  Int8(a)
+}
+
+// Int16
+
+fn add_i16(a: Int16, b: Int16) -> Int16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 16"
+  a + b
+}
+
+fn sub_i16(a: Int16, b: Int16) -> Int16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 16"
+  a - b
+}
+
+fn mul_i16(a: Int16, b: Int16) -> Int16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 16"
+  a * b
+}
+
+fn div_i16(a: Int16, b: Int16) -> Int16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 16"
+  a / b
+}
+
+fn lt_i16(a: Int16, b: Int16) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_i16(a: Int16, b: Int16) -> Int16 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_i16(a: Int16, b: Int16) -> Int16 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_i16(a: Int16) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_i16(a: Int16) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_i16(a: Int) -> Int16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxth"
+  // llvm: "ashr i64 %v[0-9]+, 16"
+  Int16(a)
+}
+
+// Int32
+
+fn add_i32(a: Int32, b: Int32) -> Int32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 32"
+  a + b
+}
+
+fn sub_i32(a: Int32, b: Int32) -> Int32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 32"
+  a - b
+}
+
+fn mul_i32(a: Int32, b: Int32) -> Int32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 32"
+  a * b
+}
+
+fn div_i32(a: Int32, b: Int32) -> Int32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 32"
+  a / b
+}
+
+fn lt_i32(a: Int32, b: Int32) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_i32(a: Int32, b: Int32) -> Int32 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_i32(a: Int32, b: Int32) -> Int32 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_i32(a: Int32) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_i32(a: Int32) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_i32(a: Int) -> Int32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxtw"
+  // llvm: "ashr i64 %v[0-9]+, 32"
+  Int32(a)
+}
+
+// Int64
+
+fn add_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "\tadds x[0-9]+, x[0-9]+, x[0-9]+" "b\.vs" -"ints_2eop__message"
+  // llvm: "llvm\.sadd\.with\.overflow\.i64"
+  a + b
+}
+
+fn sub_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "\tsubs x[0-9]+, x[0-9]+, x[0-9]+" "b\.vs" -"ints_2eop__message"
+  // llvm: "llvm\.ssub\.with\.overflow\.i64"
+  a - b
+}
+
+fn mul_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "smulh x[0-9]+, x[0-9]+, x[0-9]+" -"ints_2eop__message"
+  // llvm: "llvm\.smul\.with\.overflow\.i64"
+  a * b
+}
+
+fn div_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "sdiv x[0-9]+, x[0-9]+, x[0-9]+" "ccmn x[0-9]+, #1" -"ints_2eop__message"
+  // llvm: "sdiv i64" "icmp eq i64 %v[0-9]+, -1"
+  a / b
+}
+
+fn lt_i64(a: Int64, b: Int64) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_i64(a: Int64, b: Int64) -> Int64 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_i64(a: Int64) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_i64(a: Int64) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+// Int
+
+fn add_int(a: Int, b: Int) -> Int {
+  // arm64: "\tadds x[0-9]+, x[0-9]+, x[0-9]+" "b\.vs" -"ints_2eop__message"
+  // llvm: "llvm\.sadd\.with\.overflow\.i64"
+  a + b
+}
+
+fn sub_int(a: Int, b: Int) -> Int {
+  // arm64: "\tsubs x[0-9]+, x[0-9]+, x[0-9]+" "b\.vs" -"ints_2eop__message"
+  // llvm: "llvm\.ssub\.with\.overflow\.i64"
+  a - b
+}
+
+fn mul_int(a: Int, b: Int) -> Int {
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "smulh x[0-9]+, x[0-9]+, x[0-9]+" -"ints_2eop__message"
+  // llvm: "llvm\.smul\.with\.overflow\.i64"
+  a * b
+}
+
+fn div_int(a: Int, b: Int) -> Int {
+  // arm64: "sdiv x[0-9]+, x[0-9]+, x[0-9]+" "ccmn x[0-9]+, #1" -"ints_2eop__message"
+  // llvm: "sdiv i64" "icmp eq i64 %v[0-9]+, -1"
+  a / b
+}
+
+fn lt_int(a: Int, b: Int) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_int(a: Int, b: Int) -> Int {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_int(a: Int, b: Int) -> Int {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_int(a: Int) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_int(a: Int) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn abs_int(a: Int) -> Int {
+  // arm64: "cneg x[0-9]+, x[0-9]+, lt" -"ints_2eop__message"
+  // llvm: "sub nsw i64 0, " "select i1"
+  a.abs()
+}
+
+// UInt8
+
+fn add_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb"
+  // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 8"
+  a + b
+}
+
+fn sub_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #8"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 8"
+  a - b
+}
+
+fn mul_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb"
+  // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 8"
+  a * b
+}
+
+fn div_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
+  a / b
+}
+
+fn lt_u8(a: UInt8, b: UInt8) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_u8(a: UInt8, b: UInt8) -> UInt8 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_u8(a: UInt8) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_u8(a: UInt8) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_u8(a: Int) -> UInt8 {
+  // gap: frame on the hot path: #1151
+  // arm64: "asr x[0-9]+, x[0-9]+, #8" "cbnz x[0-9]+, "
+  // llvm: "ashr i64 %v[0-9]+, 8"
+  UInt8(a)
+}
+
+// UInt16
+
+fn add_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth"
+  // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 16"
+  a + b
+}
+
+fn sub_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #16"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 16"
+  a - b
+}
+
+fn mul_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth"
+  // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 16"
+  a * b
+}
+
+fn div_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
+  a / b
+}
+
+fn lt_u16(a: UInt16, b: UInt16) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_u16(a: UInt16, b: UInt16) -> UInt16 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_u16(a: UInt16) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_u16(a: UInt16) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_u16(a: Int) -> UInt16 {
+  // gap: frame on the hot path: #1151
+  // arm64: "asr x[0-9]+, x[0-9]+, #16" "cbnz x[0-9]+, "
+  // llvm: "ashr i64 %v[0-9]+, 16"
+  UInt16(a)
+}
+
+// UInt32
+
+fn add_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw"
+  // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 32"
+  a + b
+}
+
+fn sub_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #32"
+  // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 32"
+  a - b
+}
+
+fn mul_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw"
+  // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 32"
+  a * b
+}
+
+fn div_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
+  a / b
+}
+
+fn lt_u32(a: UInt32, b: UInt32) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "icmp slt i64" -"call "
+  a < b
+}
+
+fn min_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_u32(a: UInt32, b: UInt32) -> UInt32 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lt|gt)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_u32(a: UInt32) -> Int {
+  // arm64: -"sxt[bhw]" -"uxt[bhw]" -"\tand " -"\tbl "
+  // llvm: -"sext" -"zext" -"call "
+  Int(a)
+}
+
+fn float_u32(a: UInt32) -> Float {
+  // arm64: "scvtf d[0-9]+, x[0-9]+" -"\tbl "
+  // llvm: "sitofp i64"
+  Float(a)
+}
+
+fn from_int_u32(a: Int) -> UInt32 {
+  // gap: frame on the hot path: #1151
+  // arm64: "asr x[0-9]+, x[0-9]+, #32" "cbnz x[0-9]+, "
+  // llvm: "ashr i64 %v[0-9]+, 32"
+  UInt32(a)
+}
+
+// UInt64
+
+fn add_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+"
+  // llvm: "add i64" "xor i64 %v[0-9]+, -9223372036854775808"
+  a + b
+}
+
+fn sub_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // gap: frame on the hot path: #1151
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+"
+  // llvm: "sub i64" "xor i64 %v[0-9]+, -9223372036854775808"
+  a - b
+}
+
+fn mul_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // gap: frame on the hot path: #1151
+  // arm64: "umulh x[0-9]+, x[0-9]+, x[0-9]+" "\tmul x[0-9]+, x[0-9]+, x[0-9]+"
+  // llvm: "mul i128" "lshr i128 %[a-z0-9]+, 64"
+  a * b
+}
+
+fn div_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // gap: arm64 sdiv sequence, not udiv: #1152; LLVM runtime call, not udiv: #1153
+  // gap: frame on the hot path: #1151
+  // arm64: "div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // llvm: "icmp eq i64 %v[0-9]+, 0" "call i64 @"x\.prelude\.llrt_u64_div"|udiv i64"
+  a / b
+}
+
+fn lt_u64(a: UInt64, b: UInt64) -> Bool {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "cset x[0-9]+, lo" -"\tbl "
+  // llvm: "xor i64 %v[0-9]+, -9223372036854775808" "icmp slt i64"
+  a < b
+}
+
+fn min_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lo|hi)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.min(b)
+}
+
+fn max_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // arm64: "cmp x[0-9]+, x[0-9]+" "csel x[0-9]+, x[0-9]+, x[0-9]+, (lo|hi)" -"\tb\." -"\tbl "
+  // llvm: "icmp slt i64"
+  a.max(b)
+}
+
+fn int_u64(a: UInt64) -> Int {
+  // gap: frame on the hot path: #1151
+  // arm64: "tbnz x[0-9]+, #63, "
+  // llvm: "icmp slt i64 %v[0-9]+, 0" "llrt_int_conv_fault"
+  Int(a)
+}
+
+fn float_u64(a: UInt64) -> Float {
+  // arm64: "ucvtf d[0-9]+, x[0-9]+"
+  // llvm: "uitofp i64"
+  Float(a)
+}
+
+// Float32
+
+fn add_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fadd s[0-9]+, s[0-9]+, s[0-9]+" -"fadd d"
+  // llvm: "fadd double" "fptrunc double %v[0-9]+ to float"
+  a + b
+}
+
+fn sub_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fsub s[0-9]+, s[0-9]+, s[0-9]+" -"fsub d"
+  // llvm: "fsub double" "fptrunc double %v[0-9]+ to float"
+  a - b
+}
+
+fn mul_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fmul s[0-9]+, s[0-9]+, s[0-9]+" -"fmul d"
+  // llvm: "fmul double" "fptrunc double %v[0-9]+ to float"
+  a * b
+}
+
+fn div_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fdiv s[0-9]+, s[0-9]+, s[0-9]+" -"fdiv d"
+  // llvm: "fdiv double" "fptrunc double %v[0-9]+ to float"
+  a / b
+}
+
+fn lt_f32(a: Float32, b: Float32) -> Bool {
+  // arm64: "fccmp d" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "fcmp ult double" "fcmp ord double"
+  a < b
+}
+
+fn min_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fccmp d" "fcsel d[0-9]+, d[0-9]+, d[0-9]+, lt" -"\tb\." -"\tbl "
+  // llvm: "select i1 %[a-z0-9]+, double"
+  a.min(b)
+}
+
+fn max_f32(a: Float32, b: Float32) -> Float32 {
+  // arm64: "fccmp d" "fcsel d[0-9]+, d[0-9]+, d[0-9]+, lt" -"\tb\." -"\tbl "
+  // llvm: "select i1 %[a-z0-9]+, double"
+  a.max(b)
+}
+
+fn int_f32(a: Float32) -> Int {
+  // arm64: "fcvtzs x[0-9]+, d[0-9]+" "fcmp d"
+  // llvm: "llvm\.trunc\.f64" "fptosi double %[a-z0-9]+ to i64"
+  Int(a)
+}
+
+fn float_f32(a: Float32) -> Float {
+  // gap: a widening that rounds again: #1154
+  // arm64: "fcvt"
+  // llvm: "fpext float"
+  Float(a)
+}
+
+// Float
+
+fn add_f64(a: Float, b: Float) -> Float {
+  // arm64: "fadd d[0-9]+, d[0-9]+, d[0-9]+" -"fcvt" -"\tbl "
+  // llvm: "fadd double" -"fptrunc"
+  a + b
+}
+
+fn sub_f64(a: Float, b: Float) -> Float {
+  // arm64: "fsub d[0-9]+, d[0-9]+, d[0-9]+" -"fcvt" -"\tbl "
+  // llvm: "fsub double" -"fptrunc"
+  a - b
+}
+
+fn mul_f64(a: Float, b: Float) -> Float {
+  // arm64: "fmul d[0-9]+, d[0-9]+, d[0-9]+" -"fcvt" -"\tbl "
+  // llvm: "fmul double" -"fptrunc"
+  a * b
+}
+
+fn div_f64(a: Float, b: Float) -> Float {
+  // arm64: "fdiv d[0-9]+, d[0-9]+, d[0-9]+" -"fcvt" -"\tbl "
+  // llvm: "fdiv double" -"fptrunc"
+  a / b
+}
+
+fn lt_f64(a: Float, b: Float) -> Bool {
+  // arm64: "fccmp d" "cset x[0-9]+, lt" -"\tbl "
+  // llvm: "fcmp ult double" "fcmp ord double"
+  a < b
+}
+
+fn min_f64(a: Float, b: Float) -> Float {
+  // arm64: "fccmp d" "fcsel d[0-9]+, d[0-9]+, d[0-9]+, lt" -"\tb\." -"\tbl "
+  // llvm: "select i1 %[a-z0-9]+, double"
+  a.min(b)
+}
+
+fn max_f64(a: Float, b: Float) -> Float {
+  // arm64: "fccmp d" "fcsel d[0-9]+, d[0-9]+, d[0-9]+, lt" -"\tb\." -"\tbl "
+  // llvm: "select i1 %[a-z0-9]+, double"
+  a.max(b)
+}
+
+fn int_f64(a: Float) -> Int {
+  // arm64: "fcvtzs x[0-9]+, d[0-9]+" "fcmp d"
+  // llvm: "llvm\.trunc\.f64" "fptosi double %[a-z0-9]+ to i64"
+  Int(a)
+}
+
+fn float32_f64(a: Float) -> Float32 {
+  // arm64: "fcvt s[0-9]+, d[0-9]+"
+  // llvm: "fptrunc double %v[0-9]+ to float"
+  Float32(a)
+}
+
+fn abs_f64(a: Float) -> Float {
+  // arm64: "fabs d[0-9]+, d[0-9]+" -"\tbl "
+  // llvm: "llvm\.fabs\.f64"
+  a.abs()
+}
+
+// Float32 operands loaded from a list and the result stored: the
+// operation is one single-precision instruction, with no fcvt.
+
+fn add_f32_mem(var xs: List[Float32], i: Int) {
+  // arm64: "ldr s[0-9]+, " "fadd s[0-9]+, s[0-9]+, s[0-9]+" "str s[0-9]+, " -"fcvt"
+  // llvm: "load float" "store float"
+  xs[i] = xs[i] + xs[i + 1]
+}
+
+fn sub_f32_mem(var xs: List[Float32], i: Int) {
+  // arm64: "ldr s[0-9]+, " "fsub s[0-9]+, s[0-9]+, s[0-9]+" "str s[0-9]+, " -"fcvt"
+  // llvm: "load float" "store float"
+  xs[i] = xs[i] - xs[i + 1]
+}
+
+fn mul_f32_mem(var xs: List[Float32], i: Int) {
+  // arm64: "ldr s[0-9]+, " "fmul s[0-9]+, s[0-9]+, s[0-9]+" "str s[0-9]+, " -"fcvt"
+  // llvm: "load float" "store float"
+  xs[i] = xs[i] * xs[i + 1]
+}
+
+fn div_f32_mem(var xs: List[Float32], i: Int) {
+  // arm64: "ldr s[0-9]+, " "fdiv s[0-9]+, s[0-9]+, s[0-9]+" "str s[0-9]+, " -"fcvt"
+  // llvm: "load float" "store float"
+  xs[i] = xs[i] / xs[i + 1]
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 1
+  var fs = [Float32(n), Float32(2)]
+  add_f32_mem(fs, 0)
+  sub_f32_mem(fs, 0)
+  mul_f32_mem(fs, 0)
+  div_f32_mem(fs, 0)
+  os.stdio.println("${fs[0]}")
+  os.stdio.println("${add_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${sub_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${mul_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${div_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${lt_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${min_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${max_i8(Int8(n % 50), Int8(1))}")
+  os.stdio.println("${int_i8(Int8(n % 50))}")
+  os.stdio.println("${float_i8(Int8(n % 50))}")
+  os.stdio.println("${from_int_i8(n % 50)}")
+  os.stdio.println("${add_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${sub_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${mul_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${div_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${lt_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${min_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${max_i16(Int16(n % 50), Int16(1))}")
+  os.stdio.println("${int_i16(Int16(n % 50))}")
+  os.stdio.println("${float_i16(Int16(n % 50))}")
+  os.stdio.println("${from_int_i16(n % 50)}")
+  os.stdio.println("${add_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${sub_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${mul_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${div_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${lt_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${min_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${max_i32(Int32(n % 50), Int32(1))}")
+  os.stdio.println("${int_i32(Int32(n % 50))}")
+  os.stdio.println("${float_i32(Int32(n % 50))}")
+  os.stdio.println("${from_int_i32(n % 50)}")
+  os.stdio.println("${add_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${sub_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${mul_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${div_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${lt_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${min_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${max_i64(Int64(n % 50), Int64(1))}")
+  os.stdio.println("${int_i64(Int64(n % 50))}")
+  os.stdio.println("${float_i64(Int64(n % 50))}")
+  os.stdio.println("${add_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${sub_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${mul_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${div_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${lt_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${min_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${max_int(Int(n % 50), Int(1))}")
+  os.stdio.println("${int_int(Int(n % 50))}")
+  os.stdio.println("${float_int(Int(n % 50))}")
+  os.stdio.println("${abs_int(Int(n % 50))}")
+  os.stdio.println("${add_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${sub_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${mul_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${div_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${lt_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${min_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${max_u8(UInt8(n % 50), UInt8(1))}")
+  os.stdio.println("${int_u8(UInt8(n % 50))}")
+  os.stdio.println("${float_u8(UInt8(n % 50))}")
+  os.stdio.println("${from_int_u8(n % 50)}")
+  os.stdio.println("${add_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${sub_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${mul_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${div_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${lt_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${min_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${max_u16(UInt16(n % 50), UInt16(1))}")
+  os.stdio.println("${int_u16(UInt16(n % 50))}")
+  os.stdio.println("${float_u16(UInt16(n % 50))}")
+  os.stdio.println("${from_int_u16(n % 50)}")
+  os.stdio.println("${add_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${sub_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${mul_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${div_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${lt_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${min_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${max_u32(UInt32(n % 50), UInt32(1))}")
+  os.stdio.println("${int_u32(UInt32(n % 50))}")
+  os.stdio.println("${float_u32(UInt32(n % 50))}")
+  os.stdio.println("${from_int_u32(n % 50)}")
+  os.stdio.println("${add_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${sub_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${mul_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${div_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${lt_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${min_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${max_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${int_u64(UInt64(n % 50))}")
+  os.stdio.println("${float_u64(UInt64(n % 50))}")
+  os.stdio.println("${add_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${sub_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${mul_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${div_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${lt_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${min_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${max_f32(Float32(n), Float32(2))}")
+  os.stdio.println("${int_f32(Float32(n))}")
+  os.stdio.println("${float_f32(Float32(n))}")
+  os.stdio.println("${add_f64(Float(n), Float(2))}")
+  os.stdio.println("${sub_f64(Float(n), Float(2))}")
+  os.stdio.println("${mul_f64(Float(n), Float(2))}")
+  os.stdio.println("${div_f64(Float(n), Float(2))}")
+  os.stdio.println("${lt_f64(Float(n), Float(2))}")
+  os.stdio.println("${min_f64(Float(n), Float(2))}")
+  os.stdio.println("${max_f64(Float(n), Float(2))}")
+  os.stdio.println("${int_f64(Float(n))}")
+  os.stdio.println("${float32_f64(Float(n))}")
+  os.stdio.println("${abs_f64(Float(n))}")
+}
