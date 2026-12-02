@@ -481,6 +481,66 @@ fn (var g: Gen) fault_if(cond: Str, call: Str) {
   g.start(ok)
 }
 
+/// A w-byte load of type it at p that may be misaligned (rt.mem_load,
+/// rt.bytes_word, table.word); md is its metadata suffix. On riscv64 LLVM
+/// turns an align 1 load into w byte loads, shifts and ors (rv64gc does not
+/// promise fast misaligned access), 22 instructions for a word, so the
+/// load tests the address (task #1173): aligned, one load of alignment w;
+/// else the two halves, each align 1. One align 1 load in both arms is
+/// merged back into the byte sequence (the prototype in task #1173's
+/// notes); the halves keep the arms apart. Other targets: one align 1 load.
+/// The result is the instruction text that gives the value (the phi), for
+/// g.set or g.def.
+fn (var g: Gen) load_any(it: Str, w: Int, p: Str, md: Str) -> Str {
+  if g.arch() != "riscv64" || w == 1 {
+    return "load ${it}, ptr ${p}, align 1${md}"
+  }
+  let pi = g.def("ptrtoint ptr ${p} to i64")
+  let odd = g.def("icmp ne i64 ${g.def("and i64 ${pi}, ${w - 1}")}, 0")
+  let al = g.new_label("lal")
+  let un = g.new_label("lun")
+  let done = g.new_label("ldn")
+  g.emit("br i1 ${odd}, label %${un}, label %${al}, !prof !0")
+  g.start(al)
+  let x1 = g.def("load ${it}, ptr ${p}, align ${w}${md}")
+  g.emit("br label %${done}")
+  g.start(un)
+  let ht = "i${4 * w}"
+  let lo = g.def("zext ${ht} ${g.def("load ${ht}, ptr ${p}, align 1${md}")} to ${it}")
+  let p2 = g.def("getelementptr i8, ptr ${p}, i64 ${w / 2}")
+  let hi = g.def("zext ${ht} ${g.def("load ${ht}, ptr ${p2}, align 1${md}")} to ${it}")
+  let x2 = g.def("or ${it} ${g.def("shl ${it} ${hi}, ${4 * w}")}, ${lo}")
+  g.emit("br label %${done}")
+  g.start(done)
+  "phi ${it} [ ${x1}, %${al} ], [ ${x2}, %${un} ]"
+}
+
+/// A w-byte store of y (type it) at p that may be misaligned (rt.mem_store,
+/// rt.rs_put_word, rt.rs_put_u32): load_any's address test on riscv64.
+fn (var g: Gen) store_any(it: Str, w: Int, y: Str, p: Str) {
+  if g.arch() != "riscv64" || w == 1 {
+    g.emit("store ${it} ${y}, ptr ${p}, align 1")
+    return
+  }
+  let pi = g.def("ptrtoint ptr ${p} to i64")
+  let odd = g.def("icmp ne i64 ${g.def("and i64 ${pi}, ${w - 1}")}, 0")
+  let al = g.new_label("sal")
+  let un = g.new_label("sun")
+  let done = g.new_label("sdn")
+  g.emit("br i1 ${odd}, label %${un}, label %${al}, !prof !0")
+  g.start(al)
+  g.emit("store ${it} ${y}, ptr ${p}, align ${w}")
+  g.emit("br label %${done}")
+  g.start(un)
+  let ht = "i${4 * w}"
+  g.emit("store ${ht} ${g.def("trunc ${it} ${y} to ${ht}")}, ptr ${p}, align 1")
+  let p2 = g.def("getelementptr i8, ptr ${p}, i64 ${w / 2}")
+  let hi = g.def("trunc ${it} ${g.def("lshr ${it} ${y}, ${4 * w}")} to ${ht}")
+  g.emit("store ${ht} ${hi}, ptr ${p2}, align 1")
+  g.emit("br label %${done}")
+  g.start(done)
+}
+
 /// The fault position of v as the call arguments after the operation's
 /// own: the file name's address (one global per file, g.cstr), the line,
 /// and the column (ssa.pos_split; decision 0228's 2026-10-25

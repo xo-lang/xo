@@ -1,0 +1,20 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): on linux/riscv64 an
+// rt.mem_load or rt.mem_store that may be misaligned tests its address
+// (task #1173): aligned, one load or store of the word's alignment
+// (`ld`, `sd`), else two align 1 halves. LLVM had made each align 1 word
+// load 8 byte loads, 7 shifts and 7 ors on rv64gc, a third of json's
+// instruction gap to arm64 (bench/results/riscv64-llvm-vs-arm64-2026-12-02.md).
+// Other targets keep one align 1 load, which is one instruction there.
+// The runtime's allocator words (x.alloc) are rt.mem_load reads.
+
+// func *
+// llvm/riscv64@linux: "[.]lal[0-9]+:" "[.]sal[0-9]+:" "load i64, ptr %[^,]+, align 8"
+// llvm: -"[.]lal[0-9]+:" -"[.]sal[0-9]+:"
+
+fn main(os: Os) {
+  var xs: List[Int] = []
+  for i in 0..os.env.args().len() + 3 {
+    xs.push(i * 7)
+  }
+  os.stdio.println("${xs.len()} ${xs[0]}")
+}

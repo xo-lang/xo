@@ -18,6 +18,10 @@ test "patterns" {
   // linux/amd64's code on any host (the host's is darwin's on a Mac)
   let xl = patterns("m.xo", "fn e() {\n  // amd64@linux: \"movl\"\n}\n")
   expect(xl.len() == 1 && xl[0].backend == "amd64" && xl[0].target == "linux/amd64")
+  // LLVM's IR for linux/riscv64 on any host (task #1173): the target names
+  // the architecture, not the backend
+  let rv = patterns("m.xo", "fn f() {\n  // llvm/riscv64@linux: \"lal\"\n}\n")
+  expect(rv.len() == 1 && rv[0].backend == "llvm" && rv[0].arch == "riscv64" && rv[0].target == "linux/riscv64")
 }
 
 test "functions" {

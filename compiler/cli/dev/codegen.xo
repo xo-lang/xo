@@ -31,7 +31,8 @@
 // `// arm64@linux: ...` on `--targets=linux/arm64`'s (the inline LSE
 // dispatch of test/codegen/atomics, 2026-11-15), `// amd64@linux: ...` on
 // `--targets=linux/amd64`'s (the inline unwinding check of
-// test/codegen/withbody, 2026-11-18). A line
+// test/codegen/withbody, 2026-11-18), and `// llvm/riscv64@linux: ...` on
+// LLVM's IR for `--targets=linux/riscv64` (task #1173). A line
 // `// passes: SPEC` in a directory's file builds that directory with
 // XO_PASSES=SPEC, for an optional pass's patterns (`+acc_range`,
 // decision 0577).
@@ -73,7 +74,7 @@ pub fn patterns(file: Str, src: Str) -> List[Pattern] {
       cur = t.trim_prefix("// func ").trim()
       continue
     }
-    for key in ["arm64", "amd64", "llvm", "llvm/arm64", "llvm/amd64", "arm64@windows", "arm64@linux", "amd64@linux"] {
+    for key in ["arm64", "amd64", "llvm", "llvm/arm64", "llvm/amd64", "arm64@windows", "arm64@linux", "amd64@linux", "llvm/riscv64@linux"] {
       let head = "// ${key}: "
       if !t.starts_with(head) {
         continue
@@ -82,7 +83,8 @@ pub fn patterns(file: Str, src: Str) -> List[Pattern] {
       let parts = k.split("/")
       let be = parts[0]
       let arch = parts.get(1) ?? ""
-      let target = if tgos.is_empty() { "" } else { "${tgos}/${be}" }
+      // `llvm/riscv64@linux`: LLVM's IR for --targets=linux/riscv64
+      let target = if tgos.is_empty() { "" } else if arch.is_empty() { "${tgos}/${be}" } else { "${tgos}/${arch}" }
       for m in item.find_all(t[head.len()..]) {
         match item.captures(m) {
           Some(c) => {
@@ -271,7 +273,7 @@ fn codegen_one(os: Os, h: Host, xo: Str, d: Str, backend: Str) -> (Int, List[Str
       }
       for p in patterns("${d}/${e.name}", src) {
         // an architecture's pattern only where the host is it
-        if p.backend == backend && (p.arch.is_empty() || h.host.ends_with("/${p.arch}")) {
+        if p.backend == backend && (p.arch.is_empty() || !p.target.is_empty() || h.host.ends_with("/${p.arch}")) {
           ps.push(p)
         }
       }

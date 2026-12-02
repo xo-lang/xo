@@ -573,7 +573,7 @@ fn (var g: Gen) call(v: Int) {
       }
       let a1 = g.op(args[1])
       let p = g.def("getelementptr i64, ptr ${d}, i64 ${a1}")
-      g.set(v, "load i64, ptr ${p}, align 1${md}")
+      g.set(v, g.load_any("i64", 8, p, md))
     }
     "Str.len" => {
       let a0 = g.op(args[0])
@@ -1677,7 +1677,7 @@ fn (var g: Gen) inline_rt_4(v: Int) -> Bool {
     "rt.bytes_word" => {
       let (_, d, _) = g.str_parts(g.op(g.f.arg(x.args, 0)))
       let p = g.def("getelementptr i8, ptr ${d}, i64 ${g.op(g.f.arg(x.args, 1))}")
-      g.set(v, "load i64, ptr ${p}, align 1${g.sc_md(v)}")
+      g.set(v, g.load_any("i64", 8, p, g.sc_md(v)))
     }
     "rt.sys6" => {
       // a Linux system call (decision 0206): inline asm with the number
@@ -2103,7 +2103,7 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       let x0 = g.op(g.f.arg(x.args, 0))
       let (_, d, _) = g.str_parts(x0)
       let p = g.def("getelementptr i8, ptr ${d}, i64 ${g.op(g.f.arg(x.args, 1))}")
-      g.emit("store i64 ${g.op(g.f.arg(x.args, 2))}, ptr ${p}, align 1")
+      g.store_any("i64", 8, g.op(g.f.arg(x.args, 2)), p)
       g.alias(v, x0)
     }
     "rt.rs_put_u32" => {
@@ -2111,7 +2111,7 @@ fn (var g: Gen) inline_rt_5(v: Int) -> Bool {
       let (_, d, _) = g.str_parts(x0)
       let p = g.def("getelementptr i8, ptr ${d}, i64 ${g.op(g.f.arg(x.args, 1))}")
       let w = g.def("trunc i64 ${g.op(g.f.arg(x.args, 2))} to i32")
-      g.emit("store i32 ${w}, ptr ${p}, align 1")
+      g.store_any("i32", 4, w, p)
       g.alias(v, x0)
     }
     "rt.rs_set_len" => {
@@ -2152,10 +2152,10 @@ fn (var g: Gen) inline_raw(v: Int) -> Bool {
         // a word read as a list (ssa show.xo const_read)
         g.set(v, "load ptr, ptr ${p}, align 8")
       } else if w == 8 {
-        g.set(v, "load i64, ptr ${p}, align 1")
+        g.set(v, g.load_any("i64", 8, p, ""))
       } else {
         let it = "i${8 * w}"
-        g.set(v, "zext ${it} ${g.def("load ${it}, ptr ${p}, align 1")} to i64")
+        g.set(v, "zext ${it} ${g.def(g.load_any(it, w, p, ""))} to i64")
       }
     }
     "rt.mem_store" => {
@@ -2166,10 +2166,10 @@ fn (var g: Gen) inline_raw(v: Int) -> Bool {
       let p = g.raw_at(g.f.arg(x.args, 0), g.f.arg(x.args, 1))
       let y = g.op(g.f.arg(x.args, 2))
       if w == 8 {
-        g.emit("store i64 ${y}, ptr ${p}, align 1")
+        g.store_any("i64", 8, y, p)
       } else {
         let it = "i${8 * w}"
-        g.emit("store ${it} ${g.def("trunc i64 ${y} to ${it}")}, ptr ${p}, align 1")
+        g.store_any(it, w, g.def("trunc i64 ${y} to ${it}"), p)
       }
     }
     "rt.mem_copy" | "rt.mem_move" => {

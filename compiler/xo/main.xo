@@ -1337,7 +1337,10 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
     if backend == "llvm" && tg != host {
       let sysroot = if tg.starts_with("linux/") { os.env.get("XO_LINUXSYSROOT") ?? "" } else { winsysroot }
-      let triple = llvm_cross_triple(host, tg, sysroot)
+      // xo asm prints linux/riscv64's IR with no sysroot, which only a
+      // link reads: the IR pattern tests of `xo dev codegen`'s
+      // `llvm/riscv64@linux` key run on any host (task #1173)
+      let triple = if o.cmd == "asm" && tg == "linux/riscv64" { "riscv64-linux-gnu" } else { llvm_cross_triple(host, tg, sysroot) }
       if triple.is_empty() || targets.len() > 1 {
         let hint = if tg.starts_with("windows/") { " (set XO_WINSYSROOT to a Windows sysroot to cross build for Windows)" } else { "" }
         fail(os, "the LLVM backend builds for the host (${host}) only, not ${tg}${hint}")
