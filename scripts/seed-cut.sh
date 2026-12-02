@@ -14,7 +14,8 @@
 # Steps, each stopping the script on failure:
 #   1. a worktree of origin/main at WORKDIR/tree; VERSION in
 #      compiler/cli/core/cli.xo, compiler/cli/servers/servers.xo and
-#      std/VERSION, one commit
+#      std/VERSION, the spec drafts moved on, and scripts/win-imports-seed.txt
+#      regenerated from the tree (scripts/win-imports-seed.sh), one commit
 #   2. go test -short of internal/xotool and cmd/xo
 #   3. the gate: xo built from the bump (go run ./scripts/xobuild) builds
 #      and runs hello, and the self rebuild fixed point holds
@@ -129,7 +130,7 @@ repo=$(git rev-parse --show-toplevel)
 # runs old paths and steps: run it from a checkout of origin/main
 # (2026-10-18: a pre-rename copy read selfhost/ paths and failed)
 git -C "$repo" fetch -q origin
-git -C "$repo" diff --quiet "$ref" -- scripts/seed-cut.sh scripts/seed-pack.sh scripts/seed-upload.sh scripts/race-runtime.sh scripts/race-windows.cpp ||
+git -C "$repo" diff --quiet "$ref" -- scripts/seed-cut.sh scripts/seed-pack.sh scripts/seed-upload.sh scripts/win-imports-seed.sh scripts/race-runtime.sh scripts/race-windows.cpp ||
   die "this checkout's seed scripts differ from $ref's: run seed-cut.sh from a worktree of $ref"
 case "$work" in "$repo"/*) die "WORKDIR must be outside the repository" ;; esac
 mkdir -p "$work"
@@ -200,6 +201,8 @@ elif [ "$version" = "$cur" ]; then
   # cut from origin/main as is when its head is that commit
   git -C "$repo" log -1 --format=%s "$ref" | grep -q "^Version $version " ||
     die "main is already at $version but its head is not the \"Version $version\" commit; tag or bump by hand"
+  git -C "$repo" show "$ref":scripts/win-imports-seed.txt | grep -qx "release v$version" ||
+    die "main's \"Version $version\" commit has scripts/win-imports-seed.txt of an older release: regenerate it in that commit (sh scripts/win-imports-seed.sh $version), or TestPEImportsInSeed fails once v$version is tagged"
   prebumped=1
 else
   [ "$newest" = "$version" ] || die "version $version is not above main's $cur"
@@ -229,8 +232,13 @@ if [ "$prebumped" = 0 ]; then
   if ! grep -q "^## Changes in $draft\$" spec/core.md; then
     awk -v d="$draft" '!done && /^## Changes in /{print "## Changes in " d; print ""; print "None yet."; print ""; done=1} {print}' spec/core.md > spec/core.md.new && mv spec/core.md.new spec/core.md
   fi
-  [ "$(git diff --name-only | sort | tr '\n' ' ')" = "compiler/cli/core/cli.xo compiler/cli/servers/servers.xo spec/core.md spec/std.md std/VERSION " ] ||
-    die "the bump changed $(git diff --name-only | tr '\n' ' ')(want cli.xo, servers.xo, the two spec drafts and std/VERSION)"
+  # the new seed's PE imports, from the tree being tagged (task #1162: the
+  # 0.56.0 and 0.57.0 cuts left main red on TestPEImportsInSeed until a
+  # separate push regenerated the list, refusing every push meanwhile)
+  sh scripts/win-imports-seed.sh "$version" || die "scripts/win-imports-seed.sh $version failed"
+  grep -qx "release v$version" scripts/win-imports-seed.txt || die "scripts/win-imports-seed.txt does not say release v$version"
+  [ "$(git diff --name-only | sort | tr '\n' ' ')" = "compiler/cli/core/cli.xo compiler/cli/servers/servers.xo scripts/win-imports-seed.txt spec/core.md spec/std.md std/VERSION " ] ||
+    die "the bump changed $(git diff --name-only | tr '\n' ' ')(want cli.xo, servers.xo, win-imports-seed.txt, the two spec drafts and std/VERSION)"
   git commit -qam "Version $version (seed $version, decision 0216; tag v$version)"
 fi
 commit=$(git rev-parse HEAD)

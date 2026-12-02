@@ -170,3 +170,71 @@ func versionLess(a, b string) bool {
 	}
 	return len(pa) < len(pb)
 }
+
+// TestSeedCutRegeneratesWinImports: seed-cut.sh writes
+// scripts/win-imports-seed.txt inside the version commit, from the tree it
+// tags, so a cut never leaves main red on TestPEImportsInSeed (task #1162:
+// red after the 0.56.0 and 0.57.0 cuts until a separate push, 325af903cb
+// and 0230f4c98d, every push refused meanwhile). The script's list is the
+// tree's peimports.xo under a "release vVERSION" line.
+func TestSeedCutRegeneratesWinImports(t *testing.T) {
+	cut, err := os.ReadFile(filepath.Join(root, "scripts", "seed-cut.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := strings.Index(string(cut), `sh scripts/win-imports-seed.sh "$version"`)
+	commit := strings.Index(string(cut), `git commit -qam "Version $version`)
+	if gen < 0 || commit < 0 || gen > commit {
+		t.Fatalf("seed-cut.sh must run scripts/win-imports-seed.sh \"$version\" before its \"Version $version\" commit (generate at %d, commit at %d)", gen, commit)
+	}
+	if !strings.Contains(string(cut), "scripts/win-imports-seed.txt spec/core.md") {
+		t.Errorf("seed-cut.sh's bump check must expect scripts/win-imports-seed.txt among the changed files")
+	}
+	dir := t.TempDir()
+	imp, err := os.ReadFile(filepath.Join(root, "compiler", "macho", "peimports.xo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"compiler/macho", "scripts"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "compiler", "macho", "peimports.xo"), imp, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join(root, "scripts", "win-imports-seed.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script, "9.9.0")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("win-imports-seed.sh 9.9.0: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "scripts", "win-imports-seed.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, have := "", map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "release "); ok {
+			rel = v
+		} else if line != "" && !strings.HasPrefix(line, "#") {
+			have[line] = true
+		}
+	}
+	if rel != "v9.9.0" {
+		t.Errorf("win-imports-seed.sh 9.9.0 wrote release %q, want v9.9.0", rel)
+	}
+	want := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^    "(\w+)": "[^"]+",$`).FindAllSubmatch(imp, -1) {
+		want[string(m[1])] = true
+		if !have[string(m[1])] {
+			t.Errorf("win-imports-seed.sh left out %s, which peimports.xo imports", m[1])
+		}
+	}
+	if len(want) == 0 || len(have) != len(want) {
+		t.Errorf("win-imports-seed.sh wrote %d names, peimports.xo imports %d", len(have), len(want))
+	}
+}
