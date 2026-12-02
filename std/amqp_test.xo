@@ -78,6 +78,20 @@ test "a null section leaves the message as it was, as go-amqp (TestAmqpFuzz seed
   expect(decode_message(hb("00537340")).is_err()) == true
 }
 
+test "a described error, delivery state or lifetime policy with more fields than its type is an error, as go-amqp (TestAmqpFuzz seed 321, task #1112)" {
+  // the fuzz case: a delivery-annotations key delete-on-close (0x2d) of 3 fields
+  expect(decode_message(hb("005371d1000000040000000200532dd000000008000000034040a100005375a004626f6479")).is_err()) == true
+  // the empty form is a value; a code no type has keeps any fields
+  expect(decode(hb("00532d45")).is_ok()) == true
+  expect(decode(hb("00532dc0020140")).is_err()) == true
+  expect(decode(hb("005324c0020140")).is_err()) == true
+  expect(decode(hb("005325c0020140")).is_ok()) == true
+  expect(decode(hb("005325c003024040")).is_err()) == true
+  expect(decode(hb("00531dc00403404040")).is_ok()) == true
+  expect(decode(hb("00531dc0050440404040")).is_err()) == true
+  expect(decode(hb("005330c0050440404040")).is_ok()) == true
+}
+
 test "a header of more than 5 fields, properties of more than 13, is an error, as go-amqp (TestAmqpFuzz seed 68, task #152)" {
   // go-amqp's UnmarshalComposite: "invalid field count"
   expect(decode_message(hb("005370c006054040404040")).is_ok()) == true

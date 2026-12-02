@@ -1,5 +1,19 @@
 # std/amqp changes
 
+## 2026-12-01: fix: a described error, delivery state or lifetime policy with more fields than its type is an error, as go-amqp
+
+- Kind: fix
+- Commit: this push
+- Found by: task #1112 (the fuzz rotation's Go differential, TestAmqpFuzz seed 321 on host 2, arm64 case 3523: a delivery-annotations key delete-on-close (0x2d) with 3 fields)
+- Go reference: go-amqp v1.7.0 internal/encoding/decode.go readComposite, types.go LifetimePolicy.Unmarshal ("invalid size 3 for lifetime-policy"), UnmarshalComposite ("invalid field count")
+- Test: std/amqp_test.xo "a described error, delivery state or lifetime policy with more fields than its type is an error, as go-amqp (TestAmqpFuzz seed 321, task #1112)" (decoded before)
+- Shipped in: not yet released
+
+decode read a described value whose descriptor is the code of an error (3 fields), a delivery state
+(received 2, accepted 0, rejected 1, released 0, modified 3) or a lifetime policy (0) as a plain
+described value whatever its list held. A list of more fields than the type has is now a Decode error
+wherever the value is, as go-amqp refuses it; other descriptor codes keep any value.
+
 ## 2026-11-18: fix: a header of more than 5 fields, properties of more than 13, is an error, as go-amqp
 
 - Kind: fix

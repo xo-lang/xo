@@ -1555,6 +1555,22 @@ fn get_signed(b: Bytes, pos: Int, n: Int) -> Int {
   if (v >> (bits - 1)) & 1 == 1 { v - (1 << bits) } else { v }
 }
 
+/// The number of fields of a composite type whose descriptor code is c
+/// and that a value may carry (error, the delivery states, the lifetime
+/// policies), -1 for any other code.
+fn composite_fields(c: Int) -> Int {
+  match c {
+    0x1d => 3 // error
+    0x23 => 2 // received
+    0x24 => 0 // accepted
+    0x25 => 1 // rejected
+    0x26 => 0 // released
+    0x27 => 3 // modified
+    0x2b | 0x2c | 0x2d | 0x2e => 0 // the lifetime policies
+    _ => -1
+  }
+}
+
 /// The value at pos and the position after it.
 fn get_value(b: Bytes, pos: Int, depth: Int) -> (Value, Int) ! AmqpErr {
   if depth > 64 {
@@ -1566,6 +1582,19 @@ fn get_value(b: Bytes, pos: Int, depth: Int) -> (Value, Int) ! AmqpErr {
   if c == 0x00 {
     let (d, p1) = get_value(b, p, depth + 1)?
     let (x, p2) = get_value(b, p1, depth + 1)?
+    // a composite the specification defines (an error, a delivery state, a
+    // lifetime policy) has no more fields than its type, wherever it is: a
+    // delete-on-close with three fields is no lifetime policy (go-amqp's
+    // readComposite, TestAmqpFuzz seed 321, task #1112)
+    match (d, x) {
+      (Value.ULong(v: code), Value.List(items: fs)) => {
+        let most = composite_fields(code.to_bits())
+        if most >= 0 && fs.len() > most {
+          return Err(dec_err("invalid field count ${fs.len()} for the described type ${code.to_bits()}"))
+        }
+      }
+      _ => {}
+    }
     return Ok((Value.Described(descriptor: d, value: x), p2))
   }
   if c == 0x40 {
