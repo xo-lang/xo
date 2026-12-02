@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+sum 10
+sum empty 0
+len 294 -1
+twice 42
+pt 7
+out 1 7
+--- stderr

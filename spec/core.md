@@ -13,6 +13,8 @@ programs for any OS with fast, structured, unambiguous feedback.
 ## Changes in 0.57
 
 - 10.7: deprecation markers (decision 0775, task #1106): `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]` above a public declaration, field or variant, `// xo:deprecated module`, and `// xo:removed` tombstones; each use from another module is the checker warning `XO0925` (JSON fields `deprecated_since` and `use`; `xo fix` rewrites `use =` and `use inline` marks), a malformed marker `XO0926` (10.6).
+- 4.5: `use c` struct accessors (decision 0748 part 2, task #736): each struct a header defines gets `TAG_size()` and, for each number, Bool or char array field it reaches through nested structs, unions and fixed arrays, a getter and a setter over a `Bytes` buffer, for structures C fills in a buffer (sysctl's `kinfo_proc`, Win32's variable sized infos).
+- 4.5: `in "F"... N...` clauses on a `use c` line (decision 0748 part 7, xw decision #570) name the 1-based positions of pointer parameters that C only reads; such a pointer binds as if it were const. A name or position the clause cannot apply to is `XO1110` (10.6).
 
 ## Changes in 0.56
 
@@ -287,14 +289,15 @@ handles, the native backends reported XO1201). Native support grew
   speak HTTP/2 when ALPN agrees on `h2` (decision 0121; the Go backend's
   server spoke HTTP/1.1 only before, its client already used HTTP/2);
   plain `http` stays HTTP/1.1.
-- `use c "<header>" [link "<lib>"]... [fails ...]... [as name] [uses ...]` calls C from
+- `use c "<header>" [link "<lib>"]... [fails ...]... [in ...]... [as name] [uses ...]` calls C from
   native builds (4.5, decisions 0093 and 0116): bindings generated from
   the header (`xo bind --c`), scalars, Str, Bytes, flat structs, and
   opaque handles at the boundary, the effect `ffi` (6.1) unless the line
   narrows it, `XO1104` and `XO1105` for headers and names that do not
   bind, `fails` clauses that make named functions return `T ! CErr`
-  (`XO1109` for a name they cannot apply to), and `XO1201` on the Go
-  backend.
+  (`XO1109` for a name they cannot apply to), `in` clauses that mark
+  pointer parameters C only reads (`XO1110`), struct accessors over
+  `Bytes`, and `XO1201` on the Go backend.
 
 ## Changes in 0.8
 
@@ -2450,6 +2453,47 @@ fn main(os: Os) {
   be a function the header declares, with an integer or pointer result,
   a signed integer for `on negative`; anything else is `XO1109` at the
   clause. `xo fmt` puts each clause on a line of its own.
+- Input pointers (decision 0748 part 7, xw decision #570): a non-const
+  pointer is an output by default (as above), which is wrong for a C
+  parameter that is only read but not declared const (sysctl's MIB and
+  new value, Win32's `LPVOID` inputs). An `in` clause after the links,
+  on the line or on lines of their own, names such parameters by their
+  1-based positions, since system headers often leave parameters
+  unnamed:
+
+  ```
+  use c "sys/sysctl.h"
+    in "sysctl" 1 5
+  ```
+
+  `in "F"... N...`: each named function's parameters at those positions
+  bind as if they were const: a number pointer before a count is a
+  `View[T]`, a `void` or byte pointer before a length is `Bytes` (an
+  empty one passes NULL), a lone number pointer is the number, copied in
+  with no extra result, and a struct pointer is the struct, copied in
+  only. `int sysctl(int *, u_int, void *, size_t *, void *, size_t)`
+  with `in "sysctl" 1 5` is `fn sysctl(a1: View[Int32], oldlenp: UInt64,
+  a4: Bytes) -> (Int32, Bytes, UInt64)`. A name the header does not
+  declare, a position past the function's parameters, or one that is
+  not a pointer is `XO1110` at the clause. The clauses are part of the
+  binding, and `xo fmt` puts each on a line of its own.
+- Struct accessors (decision 0748 part 2): for each struct the header
+  defines (not one only an included header defines), the binding
+  declares `TAG_size() -> Int` (its C `sizeof`) and, for each field of a
+  number type, `_Bool`, or a `char` array, reached through nested
+  structs, named unions and fixed arrays, a getter `TAG_PATH(b: Bytes,
+  i0: Int...) -> T` and, unless the field is const, a setter
+  `TAG_set_PATH(b: Bytes, i0: Int..., v: T) -> Bytes` (TAG and PATH in
+  snake_case, the path's fields joined by `_`, one index per array
+  dimension; a `char` array is a `Str` up to its first NUL). The adapter
+  reads and writes the field in C, so offsets, padding and bit fields
+  are the target's. A buffer shorter than the field reads it as zero
+  (`""`), an index out of bounds reads zero and sets nothing, and a
+  setter returns a new buffer at least the struct's size (an empty one
+  starts from a zeroed struct), leaving `b` unchanged.
+  `sysctl.kinfo_proc_kp_eproc_e_ppid(b)` reads the parent pid from the
+  buffer sysctl filled. A struct defined inside another struct is a type
+  of its own, as in C.
 - Every call performs the effect `ffi` (6.1), which `pub` functions
   declare. A `use c` line may replace it with the effects a human vouches
   for, `uses none` or `uses fs.read, clock`, as an effect ceiling of
@@ -4259,6 +4303,7 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO1107` | warning | checker | a List, Map or Set given to a Go function as `any` (`go.any(xs)` for an `any` parameter, or an element of a `...any` list): Go receives a copy, so a change it makes is not seen; not for a function compiler/check/goreads.xo lists as only reading, nor with `// xo:allow XO1107 <reason>` (core 4.4, decision 0491) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1108` | error | checker | `use go`, removed in 0.56 (decision 0746 stage 2): port the package to Xo, run it as a separate program or a service, or use a C library with `use c` (4.4) |
 | `XO1109` | error | checker | a `fails` clause of `use c` names a function the header does not declare, or one whose result it cannot test (void, floating point, or unsigned or a pointer for `on negative`) (decision 0748 part 4) |
+| `XO1110` | error | checker | an `in` clause of `use c` names a function the header does not declare, a position past its parameters, or a parameter that is not a pointer (decision 0748 part 7) |
 | `XO1201` | error | no GC check | construct, std API, or effect not available on the native backends (arm64, amd64, LLVM); planned or impossible |
 | `XO1301` | error | modules | malformed xo.mod require or deny line, xo.lock, or xo.work line, or a deny rule naming a package that does not exist (core 4.2, 4.3) |
 | `XO1302` | error | modules | module version cannot be fetched from git or a module proxy (XO_PROXY): repository, tag, or version missing, or its xo.mod declares another path |

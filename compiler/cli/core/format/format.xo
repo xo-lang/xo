@@ -657,6 +657,20 @@ fn (var p: Printer) use_decl(u: parser.UseDecl) {
       p.w(parts.join(" "))
       p.indent -= 1
     }
+    for ci in u.ins {
+      // `in` clauses (decision 0748 part 7), a line each
+      p.nl()
+      p.indent += 1
+      var parts: List[Str] = ["in"]
+      for n in ci.names {
+        parts.push(go_quote(text_of(n)))
+      }
+      for n in ci.positions {
+        parts.push(text_of(n))
+      }
+      p.w(parts.join(" "))
+      p.indent -= 1
+    }
   } else {
     p.w(text_of(u.path))
   }

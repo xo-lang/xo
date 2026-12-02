@@ -3813,6 +3813,13 @@ fn link_inputs(os: Os, ctx: Ctx, o: Opts, c: check.Checker, dir: Str, code: Str,
   lk.flags = lk.flags + ci.flags
   lk.srcs = lk.srcs + ci.srcs
   lk.use_c = !ci.srcs.is_empty()
+  if lk.use_c && tgoos == "darwin" && !lk.link_only.contains("-Wl,-dead_strip") {
+    // a binding's adapter wraps every function its header declares, and
+    // macOS headers declare some that libSystem does not export
+    // (unistd.h's unwhiteout): ld64 reports an undefined symbol only
+    // from code the program reaches (decision 0748 part 7)
+    lk.link_only = lk.link_only + ["-Wl,-dead_strip"]
+  }
   if tgoos == "darwin" && tgoarch == "amd64" {
     // the amd64 backend's darwin/amd64 program when the Mac's cc links it
     // (--as=cc, or `use c`; decision 0254 stage 6a)

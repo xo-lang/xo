@@ -96,6 +96,14 @@ fn use_json(u: parser.UseDecl) -> Str {
       x.done()
     }))
   }
+  if !u.ins.is_empty() {
+    o.list("ins", u.ins.map(fn(ci: parser.CIn) -> Str {
+      var x = node("CIn", ci.span)
+      x.list("names", ci.names.map(fn(l: Bytes) -> Str { jstr(text_of(l)) }))
+      x.list("positions", ci.positions.map(fn(l: Bytes) -> Str { text_of(l) }))
+      x.done()
+    }))
+  }
   o.done()
 }
 

@@ -294,6 +294,30 @@ test "a malformed fails clause is an error" {
   expect(accepts("use c \"f.h\" fails \"a|b\" on zero errno\n")) == false
 }
 
+test "use c in clauses parse, beside fails clauses (decision 0748 part 7)" {
+  let src = "use c \"f.h\" link \"f.c\" in \"a\" 1\n  in \"b\" \"c\" 1 5\n  fails \"a\" on zero errno\n  uses ffi\n\nfn main() {}\n"
+  let r = parse(src)
+  expect(r.diags.len()) == 0
+  let u = r.file.imports[0]
+  expect(u.ins.len()) == 2
+  expect(u.ins[0].names) == [b"a"]
+  expect(u.ins[0].positions) == [b"1"]
+  expect(u.ins[1].names) == [b"b", b"c"]
+  expect(u.ins[1].positions) == [b"1", b"5"]
+  expect(u.fails.len()) == 1
+  expect(u.effects.is_some()) == true
+  expect(round_trip("f.xo", src.bytes(), false)) == ""
+  expect(round_trip("f.xo", src.bytes(), true)) == ""
+}
+
+test "a malformed in clause is an error" {
+  expect(accepts("use c \"f.h\" in 1\n")) == false
+  expect(accepts("use c \"f.h\" in \"a\"\n")) == false
+  expect(accepts("use c \"f.h\" in \"a\" 0\n")) == false
+  expect(accepts("use c \"f.h\" in \"a\" 1000\n")) == false
+  expect(accepts("use c \"f.h\" in \"a;b\" 1\n")) == false
+}
+
 test "after with a parenthesized duration is a select timeout" {
   // core: SelectArm = ... | "after" Expr; `after (d * 2)` is not a call
   let src = "fn f(c: Chan[Int], d: Duration) {\n  select {\n    v = c.recv() => {}\n    after (d * 2) => {}\n  }\n}\n"

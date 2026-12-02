@@ -152,6 +152,24 @@ fn dump_use(var out: StrBuilder, depth: Int, label: Str, u: UseDecl) {
     attr(out, "source", cf.source)
     out.write("\n")
   }
+  for (i, ci) in u.ins.indexed() {
+    head(out, depth + 1, "ins[${i}]", "CIn", ci.span)
+    out.write(" names=[")
+    for (k, n) in ci.names.indexed() {
+      if k > 0 {
+        out.write(",")
+      }
+      out.write(lexer.quote(n))
+    }
+    out.write("] positions=[")
+    for (k, n) in ci.positions.indexed() {
+      if k > 0 {
+        out.write(",")
+      }
+      out.write(n.to_str() ?? "")
+    }
+    out.write("]\n")
+  }
 }
 
 fn dump_effects(var out: StrBuilder, depth: Int, label: Str, effs: List[Effect]) {

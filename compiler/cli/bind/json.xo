@@ -326,17 +326,28 @@ fn (var p: JP) hex4() -> Int {
 struct Decl {
   n: JN
   file: Str
+  /// the file that includes file where clang first entered it ("" when
+  /// the dump does not say): the header a binding names is the one the
+  /// probe file includes, not another of the same base name it reaches
+  from: Str = ""
 }
 
 /// The walk that replays clang's file elision in key order (topDecls).
 struct FileWalk {
   last: Str = ""
+  from: Map[Str, Str] = {}
 }
 
 fn (var w: FileWalk) loc(l: JN) {
   let f = jstr(l, "file")
   if !f.is_empty() {
     w.last = f
+    if !w.from.contains(f) {
+      let inc = jstr(jobj(l, "includedFrom") ?? JN.Null, "file")
+      if !inc.is_empty() {
+        w.from[f] = inc
+      }
+    }
   }
 }
 
@@ -395,7 +406,7 @@ fn top_decls(data: Bytes) -> List[Decl] ! Str {
           }
           w.walk(vals[i])
         }
-        out.push(Decl{n: n, file: file})
+        out.push(Decl{n: n, file: file, from: w.from.get(file) ?? ""})
       }
       Null | B(_) | S(_) | Num(_) | A(_) => {}
     }

@@ -1,0 +1,253 @@
+// Struct accessors over Bytes (decision 0748 part 2): a C function that
+// fills a variable sized structure (Toolhelp32 entries, JOBOBJECT_*
+// infos, sysctl's kinfo_proc) hands it back as a Bytes buffer, and the
+// binding gives each struct the header defines a size and, for each
+// number, Bool or char array it reaches through nested structs, named
+// unions and fixed arrays, a getter and a setter over such a buffer.
+// The adapter does the work in C, so offsets, padding and bit fields are
+// the target's: it copies the buffer into a zeroed struct, reads or sets
+// the field, and (a setter) copies it back into a new buffer at least
+// the struct's size. A buffer shorter than the field reads as zero (""
+// for a char array), and an index past an array's bound reads zero and
+// sets nothing.
+
+/// A field an accessor reaches: its C path from the struct (array
+/// indexes as xo_iN), its Xo name part, the bounds of the indexes it
+/// takes, and its type (a char array is a Str).
+struct Leaf {
+  c: Str
+  xo: Str
+  dims: List[Int] = []
+  sc: Scalar = Scalar{}
+  str: Bool = false
+  /// a const field: a getter only
+  ro: Bool = false
+}
+
+/// The accessors of one struct the header defines.
+struct Access {
+  tag: Str
+  /// the struct's C spelling in the adapter
+  cty: Str
+  /// the Xo name prefix: the tag in snake_case
+  xo: Str
+  leaves: List[Leaf] = []
+}
+
+/// At most this many fields of one struct get accessors (windows.h's
+/// CONTEXT has hundreds); the rest are listed as skipped.
+const ACCESS_MAX_LEAVES = 400
+
+/// How deep nested structs are followed.
+const ACCESS_MAX_DEPTH = 8
+
+/// The element type and bounds of an array type spelling ("char [17]",
+/// "int [4][2]"), or None for a type that is not a fixed array.
+fn array_dims(q: Str) -> (Str, List[Int])? {
+  if q.contains("(") {
+    return None
+  }
+  let i = match q.find("[") {
+    Some(i) => i
+    None => return None
+  }
+  var dims: List[Int] = []
+  var rest = q[i..]
+  while rest.starts_with("[") {
+    let j = match rest.find("]") {
+      Some(j) => j
+      None => return None
+    }
+    let n = Int.parse(rest[1..j].trim()) ?? return None
+    if n <= 0 {
+      return None
+    }
+    dims.push(n)
+    rest = rest[j + 1..].trim()
+  }
+  if !rest.is_empty() {
+    return None
+  }
+  Some((q[0..i].trim(), dims))
+}
+
+/// The accessors of the structs the header defines, their names checked
+/// against the binding's other names.
+fn (var b: Binder) accessors() -> List[Access] {
+  var out: List[Access] = []
+  for tag in b.records.keys().sort() {
+    let r = b.records.get(tag) ?? Record{name: tag}
+    if !r.complete || r.is_union || !r.local || r.fields.is_empty() {
+      continue
+    }
+    var x = xo_name(snake(tag))
+    while x.starts_with("_") {
+      x = x.trim_prefix("_")
+    }
+    if x.is_empty() {
+      continue
+    }
+    var a = Access{tag: tag, cty: b.c_base("struct ${tag}"), xo: x}
+    var found: List[Leaf] = []
+    b.leaves(r, "", "", [], 0, found)
+    let size_name = "${x}_size"
+    if b.used.contains(size_name) {
+      b.bnd.skipped["${size_name} (struct ${tag})"] = "the name is taken"
+      continue
+    }
+    b.used.add(size_name)
+    for l in found {
+      let get = "${x}_${l.xo}"
+      let set = "${x}_set_${l.xo}"
+      if a.leaves.len() >= ACCESS_MAX_LEAVES {
+        b.bnd.skipped["${get} (struct ${tag})"] = "past ${ACCESS_MAX_LEAVES} accessors of one struct"
+        continue
+      }
+      if b.used.contains(get) || b.used.contains(set) {
+        b.bnd.skipped["${get} (struct ${tag})"] = "the name is taken"
+        continue
+      }
+      b.used.add(get)
+      b.used.add(set)
+      a.leaves.push(l)
+    }
+    out.push(a)
+  }
+  out
+}
+
+/// The fields of r reached from the C path cp (Xo name part xp, with
+/// the index bounds dims so far), appended to out.
+fn (b: Binder) leaves(r: Record, cp: Str, xp: Str, dims: List[Int], depth: Int, var out: List[Leaf]) {
+  if depth > ACCESS_MAX_DEPTH {
+    return
+  }
+  for fd in r.fields {
+    if fd.0.is_empty() {
+      // an anonymous struct or union member: no name to reach it by
+      continue
+    }
+    var elem = fd.1
+    var ds: List[Int] = []
+    for d in dims {
+      ds.push(d)
+    }
+    var c = if cp.is_empty() { fd.0 } else { "${cp}.${fd.0}" }
+    let x = if xp.is_empty() { snake(fd.0) } else { "${xp}_${snake(fd.0)}" }
+    var is_array = false
+    var adims: List[Int] = []
+    if fd.1.contains("[") {
+      match array_dims(fd.1) {
+        Some((e, d)) => {
+          elem = e
+          adims = d
+          is_array = true
+        }
+        None => continue
+      }
+    }
+    let ct = match b.parse_type(elem) {
+      Ok(t) => t
+      Err(_) => continue
+    }
+    if is_array && adims.len() == 1 && ct.ptr == 0 && ct.base == "char" {
+      out.push(Leaf{c: c, xo: x, dims: ds, str: true, ro: ct.const_base})
+      continue
+    }
+    for d in adims {
+      c = "${c}[xo_i${ds.len()}]"
+      ds.push(d)
+    }
+    if let Some(sc) = scalar_of(ct) {
+      out.push(Leaf{c: c, xo: x, dims: ds, sc: sc, ro: ct.const_base})
+      continue
+    }
+    if ct.ptr == 0 && (ct.base.starts_with("struct ") || ct.base.starts_with("union ")) {
+      let tag = ct.base.trim_prefix("struct ").trim_prefix("union ")
+      if let Some(sub) = b.records.get(tag) {
+        if sub.complete {
+          b.leaves(sub, c, x, ds, depth + 1, out)
+        }
+      }
+    }
+  }
+}
+
+/// The Xo declarations of the accessors.
+fn (b: Binder) access_decls(acc: List[Access]) -> Str {
+  var sb = StrBuilder.new()
+  if acc.is_empty() {
+    return ""
+  }
+  sb.write("\n// Struct accessors over Bytes (decision 0748 part 2): a buffer shorter\n// than a field reads it as zero, an index past its array's bound reads\n// zero and sets nothing, and a setter returns a copy at least the\n// struct's size\n")
+  for a in acc {
+    sb.write("\n/// C: sizeof(${a.cty})\nfn ${a.xo}_size() -> Int${b.effects()}\n")
+    for l in a.leaves {
+      var ps: List[Str] = ["b: Bytes"]
+      for i in 0..l.dims.len() {
+        ps.push("i${i}: Int")
+      }
+      let ty = if l.str { "Str" } else { l.sc.xo }
+      sb.write("\n/// C: (${a.cty}).${l.c}\n")
+      sb.write("fn ${a.xo}_${l.xo}(${ps.join(", ")}) -> ${ty}${b.effects()}\n")
+      if !l.ro {
+        sb.write("fn ${a.xo}_set_${l.xo}(${(ps + ["v: ${ty}"]).join(", ")}) -> Bytes${b.effects()}\n")
+      }
+    }
+  }
+  sb.freeze()
+}
+
+/// The C test that each index of l is in bounds.
+fn leaf_in_range(l: Leaf) -> Str {
+  var cs: List[Str] = []
+  for (i, d) in l.dims.indexed() {
+    cs.push("xo_i${i} >= 0 && xo_i${i} < ${d}")
+  }
+  if cs.is_empty() { "1" } else { cs.join(" && ") }
+}
+
+/// The adapter functions of the accessors.
+fn (b: Binder) access_adapter(acc: List[Access]) -> Str {
+  var sb = StrBuilder.new()
+  if acc.is_empty() {
+    return ""
+  }
+  let p = "xo_${b.bnd.prefix}"
+  for a in acc {
+    sb.write("\n// sizeof(${a.cty})\nint64_t ${p}${a.xo}_size(void) {\n\treturn (int64_t)sizeof(${a.cty});\n}\n")
+    for l in a.leaves {
+      var idx = ""
+      for i in 0..l.dims.len() {
+        idx = "${idx}, int64_t xo_i${i}"
+      }
+      let load = "\t${a.cty} xo_v;\n\tmemset(&xo_v, 0, sizeof xo_v);\n\tif (xo_n > 0) {\n\t\tmemcpy(&xo_v, xo_p, (size_t)(xo_n < (int64_t)sizeof xo_v ? xo_n : (int64_t)sizeof xo_v));\n\t}\n"
+      let ok = leaf_in_range(l)
+      sb.write("\n// (${a.cty}).${l.c}\n")
+      if l.str {
+        sb.write("void *${p}${a.xo}_${l.xo}(const char *xo_p, int64_t xo_n${idx}, int64_t *xo_len) {\n${load}")
+        sb.write("\tconst char *xo_c = \"\";\n\tint64_t xo_k = 0;\n\tif (${ok}) {\n\t\txo_c = xo_v.${l.c};\n\t\twhile (xo_k < (int64_t)sizeof xo_v.${l.c} && xo_c[xo_k]) {\n\t\t\txo_k++;\n\t\t}\n\t}\n")
+        sb.write("\treturn (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_c, xo_k, (int64_t)(intptr_t)xo_len);\n}\n")
+      } else {
+        let w = word_type(l.sc)
+        sb.write("${w} ${p}${a.xo}_${l.xo}(const char *xo_p, int64_t xo_n${idx}) {\n\tif (!(${ok})) {\n\t\treturn 0;\n\t}\n${load}")
+        sb.write("\treturn (${w})${conv_out(l.sc, "xo_v.${l.c}")};\n}\n")
+      }
+      if l.ro {
+        continue
+      }
+      let vparam = if l.str { "const char *xo_s, int64_t xo_sn" } else { "${word_type(l.sc)} xo_x" }
+      sb.write("void *${p}${a.xo}_set_${l.xo}(const char *xo_p, int64_t xo_n${idx}, ${vparam}, int64_t *xo_len) {\n")
+      sb.write("\tint64_t xo_m = xo_n > (int64_t)sizeof(${a.cty}) ? xo_n : (int64_t)sizeof(${a.cty});\n\tchar *xo_b = calloc((size_t)xo_m, 1);\n\tif (!xo_b) {\n\t\tabort();\n\t}\n\tif (xo_n > 0) {\n\t\tmemcpy(xo_b, xo_p, (size_t)xo_n);\n\t}\n")
+      sb.write("\tif (${ok}) {\n\t\t${a.cty} xo_v;\n\t\tmemcpy(&xo_v, xo_b, sizeof xo_v);\n")
+      if l.str {
+        sb.write("\t\tint64_t xo_k = xo_sn < (int64_t)sizeof xo_v.${l.c} - 1 ? xo_sn : (int64_t)sizeof xo_v.${l.c} - 1;\n\t\tmemset(xo_v.${l.c}, 0, sizeof xo_v.${l.c});\n\t\tif (xo_k > 0) {\n\t\t\tmemcpy(xo_v.${l.c}, xo_s, (size_t)xo_k);\n\t\t}\n")
+      } else {
+        sb.write("\t\txo_v.${l.c} = ${conv_in(l.sc, "xo_x")};\n")
+      }
+      sb.write("\t\tmemcpy(xo_b, &xo_v, sizeof xo_v);\n\t}\n")
+      sb.write("\tvoid *xo_r = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_b, xo_m, (int64_t)(intptr_t)xo_len);\n\tfree(xo_b);\n\treturn xo_r;\n}\n")
+    }
+  }
+  sb.freeze()
+}

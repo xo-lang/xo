@@ -51,6 +51,50 @@ struct CParam {
   /// wstr, wstrn, buf: the wide character unit's size (2 or 4), 0 for
   /// narrow characters and numbers
   wide: Int = 0
+  /// named by an `in` clause (decision 0748 part 7): an empty Bytes or
+  /// View passes NULL
+  inp: Bool = false
+}
+
+/// The 0-based parameter positions `in` clauses give the C function
+/// cname.
+fn (b: Binder) in_set(cname: Str) -> Set[Int] {
+  var out: Set[Int] = #{}
+  for r in b.opts.ins {
+    if r.names.contains(cname) {
+      for i in r.positions {
+        out.add(i - 1)
+      }
+    }
+  }
+  out
+}
+
+/// Why the `in` positions for function n do not apply (none when they
+/// do): a position past its parameters, or one that is not a pointer.
+fn (b: Binder) in_check(n: JN) -> List[Str] {
+  let ins = b.in_set(jstr(n, "name"))
+  if ins.is_empty() {
+    return []
+  }
+  var ps: List[JN] = []
+  for e in jlist(n, "inner") {
+    if is_obj(e) && jstr(e, "kind") == "ParmVarDecl" {
+      ps.push(e)
+    }
+  }
+  var out: List[Str] = []
+  for k in ins.to_list().sort() {
+    if k >= ps.len() {
+      out.push("position ${k + 1} is past its ${ps.len()} parameters")
+      continue
+    }
+    let ct = b.parse_type(type_spelling(ps[k])).ok() ?? CType{}
+    if ct.ptr == 0 {
+      out.push("parameter ${k + 1} is not a pointer (${type_spelling(ps[k])})")
+    }
+  }
+  out
 }
 
 struct CRet {
@@ -190,15 +234,22 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
     }
   }
   var names: Set[Str] = #{}
+  let ins = b.in_set(cname)
   var k = 0
   while k < ps.len() {
     let p = ps[k]
     let pn = jstr(p, "name")
-    let ct = match b.parse_type(type_spelling(p)) {
+    var ct = match b.parse_type(type_spelling(p)) {
       Ok(t) => t
       Err(e) => return Err("parameter ${pn}: ${e}")
     }
-    var cp = CParam{cname: pn, ct: ct}
+    // an `in` position (decision 0748 part 7): C only reads it, so it
+    // binds as if const, and the parameter after it is its length
+    let inp = ins.contains(k) && ct.ptr > 0
+    if inp {
+      ct.const_base = true
+    }
+    var cp = CParam{cname: pn, ct: ct, inp: inp}
     let wu = b.wide_unit(type_written(p), ct)
     var wlen = false
     if wu > 0 && ct.const_base && b.length_after(ps, k) {
@@ -248,7 +299,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
           Err(_) => {}
         }
       }
-      if next_ok && is_int_base(next) && length_name(jstr(ps[k + 1], "name")) {
+      if next_ok && is_int_base(next) && (inp || length_name(jstr(ps[k + 1], "name"))) {
         cp.kind = if ct.base == "char" { "strn" } else { "bytes" }
         cp.len_ct = next
         k += 1
@@ -257,6 +308,10 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       } else {
         return Err("parameter ${pn}: ${ctype_str(ct)} without a length parameter after it")
       }
+    } else if inp && ct.ptr == 1 && !view_elem(ct).is_empty() && !b.in_len_after(ps, k) {
+      // a lone number pointer named by `in`: the number copied in
+      cp.kind = "scalarp"
+      cp.sc = scalar_of(CType{base: ct.base}) ?? Scalar{}
     } else if ct.ptr == 1 && ct.const_base && !view_elem(ct).is_empty() {
       // `const float *p, int n`: a View[Float32], its bytes in place for
       // the length of the call and n its count
@@ -264,7 +319,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       if k + 1 < ps.len() {
         match b.parse_type(type_spelling(ps[k + 1])) {
           Ok(t) => {
-            next_ok = is_int_base(t) && length_name(jstr(ps[k + 1], "name"))
+            next_ok = is_int_base(t) && (inp || length_name(jstr(ps[k + 1], "name")))
             cp.len_ct = t
           }
           Err(_) => {}
@@ -343,6 +398,18 @@ fn (b: Binder) length_after(ps: List[JN], k: Int) -> Bool {
   }
   match b.parse_type(type_spelling(ps[k + 1])) {
     Ok(t) => (is_int_base(t) || (t.ptr == 1 && is_int_base(CType{base: t.base}))) && length_name(jstr(ps[k + 1], "name"))
+    Err(_) => false
+  }
+}
+
+/// Whether parameter k+1 is an integer passed by value (the length of
+/// an `in` buffer at k, whatever its name).
+fn (b: Binder) in_len_after(ps: List[JN], k: Int) -> Bool {
+  if k + 1 >= ps.len() {
+    return false
+  }
+  match b.parse_type(type_spelling(ps[k + 1])) {
+    Ok(t) => is_int_base(t)
     Err(_) => false
   }
 }
@@ -553,6 +620,12 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       sb.write("// fails-error: ${nm}: ${why}\n")
     }
   }
+  if !b.in_errors.is_empty() {
+    sb.write("//\n// in clauses that do not apply (XO1110):\n")
+    for (nm, why) in b.in_errors {
+      sb.write("// in-error: ${nm}: ${why}\n")
+    }
+  }
   if !b.bnd.skipped.is_empty() {
     sb.write("//\n// Skipped (signatures that do not map):\n")
     for k in sorted_keys(b.bnd.skipped) {
@@ -637,6 +710,7 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
     }
     sb.write("fn ${decl_name(f)}(${ps.join(", ")})${res}${b.effects()}\n")
   }
+  sb.write(b.access_decls(b.access))
   let failing = fns.filter(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() })
   if !failing.is_empty() {
     // the functions of `fails` clauses, with bodies (decision 0748 part
@@ -673,7 +747,7 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
 
 fn param_xo_type(p: CParam) -> Str {
   match p.kind {
-    "scalar" => p.sc.xo
+    "scalar" | "scalarp" => p.sc.xo
     "inout" => if p.st.xo.is_empty() { p.sc.xo } else { p.st.xo }
     "str" | "strn" | "wstr" | "wstrn" => "Str"
     "bytes" => "Bytes"
@@ -804,7 +878,11 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
             Some(s) => s.c
             None => ""
           }
-          args.push("(${ptr_t})${a}_p")
+          if p.inp {
+            args.push("${a}_n > 0 ? (${ptr_t})${a}_p : NULL")
+          } else {
+            args.push("(${ptr_t})${a}_p")
+          }
           args.push("(${len_c})${a}_n")
         }
         "view" => {
@@ -816,8 +894,18 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
             Some(s) => s.c
             None => ""
           }
-          args.push("(const ${p.ct.base} *)${a}_p")
+          if p.inp {
+            args.push("${a}_n > 0 ? (const ${p.ct.base} *)${a}_p : NULL")
+          } else {
+            args.push("(const ${p.ct.base} *)${a}_p")
+          }
           args.push("(${len_c})${a}_n")
+        }
+        "scalarp" => {
+          // a number C only reads (decision 0748 part 7): in a local
+          params.push("${word_type(p.sc)} ${a}")
+          pre.push("${p.sc.c} ${a}_v = ${conv_in(p.sc, a)};")
+          args.push("&${a}_v")
         }
         "handle" => {
           params.push("int64_t ${a}")
@@ -1102,6 +1190,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       }
     }
   }
+  sb.write(b.access_adapter(b.access))
   sb.freeze()
 }
 

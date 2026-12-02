@@ -70,6 +70,18 @@ pub struct UseDecl {
   pub effects: List[Effect]? = None
   /// The `fails` clauses of `use c` (decision 0748 part 4).
   pub fails: List[CFail] = []
+  /// The `in` clauses of `use c` (decision 0748 part 7).
+  pub ins: List[CIn] = []
+}
+
+/// `in "F"... N...` of `use c` (decision 0748 part 7): the 1-based
+/// positions of the named C functions' pointer parameters that C only
+/// reads, bound as inputs (as if const).
+pub struct CIn {
+  pub span: Span
+  pub names: List[Bytes] = []
+  /// in decimal
+  pub positions: List[Bytes] = []
 }
 
 /// `fails "F"... on COND SOURCE` of `use c` (decision 0748 part 4): the

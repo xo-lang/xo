@@ -1,0 +1,17 @@
+use c "inp.h" link "inp.c"
+  in "inp_sum" "inp_len" "inp_twice" "inp_pt_sum" 1
+
+fn main(os: Os) {
+  // a number pointer before its count, named by `in`: a View
+  os.stdio.println("sum ${inp.inp_sum(view_of([Int32(1), 2, 3, 4]))}")
+  os.stdio.println("sum empty ${inp.inp_sum(view_of([]))}")
+  // a void pointer before its length: Bytes, NULL when empty
+  os.stdio.println("len ${inp.inp_len("abc".bytes())} ${inp.inp_len(Bytes.zeroed(0))}")
+  // a lone number pointer: the number copied in, no extra result
+  os.stdio.println("twice ${inp.inp_twice(21)}")
+  // a struct pointer: the struct copied in
+  os.stdio.println("pt ${inp.inp_pt_sum(inp.InpPt{x: 3, y: 4})}")
+  // without `in`, a pointer that is not const stays an output
+  let (rc, v) = inp.inp_out(0)
+  os.stdio.println("out ${rc} ${v}")
+}

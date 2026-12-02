@@ -1,0 +1,19 @@
+exit 0
+--- stdout
+size true true
+size field true
+name proc-7
+pt 0 1 0
+pt 1 11 -1
+pt 2 21 -2
+pt out of range 0 0
+word 3735928559
+grid 5 1
+id 1234567890123 flag true ratio 2.5
+short 0.0 []
+set 100 21 a much long
+sum 161
+sum unflagged -161
+fresh true 0.25 true
+pair 281474976710655 200
+--- stderr

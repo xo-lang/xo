@@ -39,6 +39,33 @@ pub struct Options {
   pub std_dir: Str = ""
   /// The `fails` clauses (decision 0748 part 4).
   pub fails: List[FailRule] = []
+  /// The `in` clauses (decision 0748 part 7).
+  pub ins: List[InRule] = []
+}
+
+/// An `in "F"... N...` clause of `use c` (decision 0748 part 7): the
+/// 1-based positions of the named functions' pointer parameters that C
+/// only reads. Each binds as if it were const: a byte pointer before a
+/// length is Bytes, a number pointer before a count a View, a lone
+/// number pointer the number copied in, a struct pointer the struct
+/// copied in; an empty Bytes or View passes NULL. The parameter after
+/// one is its length whatever its name.
+pub struct InRule {
+  pub names: List[Str] = []
+  pub positions: List[Int] = []
+}
+
+/// The part of a binding's key the `in` clauses add ("" for none), after
+/// fails_key's.
+pub fn ins_key(rs: List[InRule]) -> Str {
+  if rs.is_empty() {
+    return ""
+  }
+  var parts: List[Str] = []
+  for r in rs {
+    parts.push("${r.names.join(",")}:${r.positions.map(fn(i: Int) -> Str { "${i}" }).join(",")}")
+  }
+  "#in=${parts.join(";")}"
 }
 
 /// A `fails "F"... on COND SOURCE` clause of `use c` (decision 0748
@@ -149,6 +176,9 @@ struct Record {
   name: Str
   complete: Bool = false
   is_union: Bool = false
+  /// defined in the header itself: it gets accessors (decision 0748
+  /// part 2)
+  local: Bool = false
   /// (name, clang's type spelling)
   fields: List[(Str, Str)] = []
 }
@@ -184,9 +214,13 @@ struct Binder {
   consts: List[(Str, Int)] = []
   /// Xo names in use
   used: Set[Str] = #{}
+  /// the struct accessors over Bytes (decision 0748 part 2)
+  access: List[Access] = []
   /// the `fails` names that cannot fail as written: (C name, why), the
   /// checker's XO1109
   fail_errors: List[(Str, Str)] = []
+  /// the `in` names and positions that do not apply, and why (XO1110)
+  in_errors: List[(Str, Str)] = []
 }
 
 /// filepath.Abs against the working directory.
@@ -242,15 +276,15 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
     Some(us) => us.join(",")
     None => "ffi"
   }
-  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}"
+  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}"
   if b.bnd.local {
-    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}"
+    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}"
   }
   var pkey = b.bnd.key
   if b.bnd.local && !o.std_dir.is_empty() {
     // xo:allow XO0903 an unreadable header is reported by clang below
     let hb = os.fs.read(b.bnd.header_path).ok() ?? b""
-    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, "${effs}${fails_key(o.fails)}", hb) {
+    if let Some(k) = std_key(b.abs(o.std_dir), b.bnd.header_path, b.bnd.link_files, b.bnd.link_libs, "${effs}${fails_key(o.fails)}${ins_key(o.ins)}", hb) {
       pkey = k
       b.bnd.std_pinned = true
     }
@@ -264,12 +298,7 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
       Ok(d) => d
       Err(e) => return Err("${e} (a header path relative to the module directory, ${o.mod_dir}, was not found either)")
     }
-    for d in ds {
-      if !d.file.is_empty() && (d.file.ends_with("/${o.header}") || d.file == o.header) {
-        b.bnd.header_path = d.file
-        break
-      }
-    }
+    b.bnd.header_path = included_header(ds, o.header)
     if b.bnd.header_path.is_empty() {
       return Err("clang read ${o.header} but found no declaration in it")
     }
@@ -277,6 +306,24 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
     b.have_decls = true
   }
   Ok(())
+}
+
+/// included_header: the file of ds that is o.header, the one the probe
+/// file includes directly when the dump says so (unistd.h, not the
+/// sys/unistd.h it includes first), else the first whose path ends in it.
+fn included_header(ds: List[Decl], header: Str) -> Str {
+  var first = ""
+  for d in ds {
+    if !d.file.is_empty() && (d.file.ends_with("/${header}") || d.file == header) {
+      if d.from.ends_with("xo_cbind_in.c") {
+        return d.file
+      }
+      if first.is_empty() {
+        first = d.file
+      }
+    }
+  }
+  first
 }
 
 /// isLibName: a `link` value that names a library (-l): no path
@@ -350,6 +397,33 @@ fn typedef_record_id(n: JN) -> Str {
   ""
 }
 
+/// The tagged records defined inside record n, at any depth, into
+/// b.records (C gives them the file's scope).
+fn (var b: Binder) nested_records(n: JN, local: Bool) {
+  for e in jlist(n, "inner") {
+    if !is_obj(e) || jstr(e, "kind") != "RecordDecl" {
+      continue
+    }
+    b.nested_records(e, local)
+    let name = jstr(e, "name")
+    if name.is_empty() || !jflag(e, "completeDefinition") {
+      continue
+    }
+    if let Some(have) = b.records.get(name) {
+      if have.complete {
+        continue
+      }
+    }
+    var r = Record{name: name, is_union: jstr(e, "tagUsed") == "union", complete: true, local: local}
+    for f in jlist(e, "inner") {
+      if is_obj(f) && jstr(f, "kind") == "FieldDecl" {
+        r.fields.push((jstr(f, "name"), type_spelling(f)))
+      }
+    }
+    b.records[name] = r
+  }
+}
+
 /// A struct or union type's spelling in generated C: `struct TAG`, or the
 /// typedef's name alone for a record with no tag (b.anon).
 fn (b: Binder) c_base(base: Str) -> Str {
@@ -399,7 +473,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
       let name = jstr(n, "name")
       if name.is_empty() {
         if jflag(n, "completeDefinition") && !jstr(n, "id").is_empty() {
-          var r = Record{name: "", is_union: jstr(n, "tagUsed") == "union", complete: true}
+          var r = Record{name: "", is_union: jstr(n, "tagUsed") == "union", complete: true, local: b.in_header(d.file)}
           for f in jlist(n, "inner") {
             if !is_obj(f) || jstr(f, "kind") != "FieldDecl" {
               continue
@@ -410,9 +484,13 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
         }
         continue
       }
+      // a tagged struct defined inside this one (sysctl.h's `struct
+      // eproc` in `struct kinfo_proc`) is a type of the file's scope
+      b.nested_records(n, b.in_header(d.file))
       var r = b.records.get(name) ?? Record{name: name, is_union: jstr(n, "tagUsed") == "union"}
       if jflag(n, "completeDefinition") {
         r.complete = true
+        r.local = b.in_header(d.file)
         r.fields = []
         for f in jlist(n, "inner") {
           if !is_obj(f) || jstr(f, "kind") != "FieldDecl" {
@@ -467,6 +545,9 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     }
     seen.add(name)
     b.bnd.total += 1
+    for why in b.in_check(n) {
+      b.in_errors.push((name, why))
+    }
     match b.function(n) {
       Ok(f) => {
         var g = f
@@ -484,6 +565,13 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
         fns.push(g)
       }
       Err(e) => b.bnd.skipped[xo_name(snake(name))] = "${e} (${c_signature(n)})"
+    }
+  }
+  for r in b.opts.ins {
+    for nm in r.names {
+      if !seen.contains(nm) {
+        b.in_errors.push((nm, "${b.opts.header} declares no function `${nm}`"))
+      }
     }
   }
   for r in b.opts.fails {
@@ -505,6 +593,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     b.used.add(nm)
     b.consts.push((nm, v))
   }
+  b.access = b.accessors()
   b.bnd.bound = fns.len()
   b.bnd.decl = b.decl_file(os, fns)
   b.bnd.adapter = b.adapter_file(fns)

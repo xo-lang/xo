@@ -121,7 +121,20 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     }
     rules.push(bind.FailRule{names: names, on: cf.on.to_str() ?? "", value: cf.value.to_str() ?? "", source: cf.source.to_str() ?? ""})
   }
-  let fkey = bind.fails_key(rules)
+  // and the `in` clauses (decision 0748 part 7)
+  var in_rules: List[bind.InRule] = []
+  for ci in u.ins {
+    var names: List[Str] = []
+    for n in ci.names {
+      names.push(n.to_str() ?? "")
+    }
+    var pos: List[Int] = []
+    for n in ci.positions {
+      pos.push(Int.parse(n.to_str() ?? "") ?? 0)
+    }
+    in_rules.push(bind.InRule{names: names, positions: pos})
+  }
+  let fkey = "${bind.fails_key(rules)}${bind.ins_key(in_rules)}"
   var key = "c:${header}|${links.join(",")}|${effs}${fkey}"
   if !header_path.is_empty() {
     key = "c:${header_path}|${link_files.join(",")}|${link_libs.join(",")}|${effs}${fkey}"
@@ -164,7 +177,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
       None => ""
     }
     if !(pinned && src != None) {
-      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules})
+      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules, ins: in_rules})
     }
     let data = match src {
       Some(b) => b
@@ -191,7 +204,17 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     if !bodies.is_empty() {
       c.add_bodies_file(dep, decl_path, bodies)
     }
-    for (nm, why) in c_fail_errors(data) {
+    for (nm, why) in c_marked_errors(data, "// in-error: ") {
+      var sp = u.span
+      for ci in u.ins {
+        if ci.names.any(fn(n: Bytes) -> Bool { n == nm.bytes() }) {
+          sp = ci.span
+        }
+      }
+      let d = c.error_at(f, "XO1110", sp, "`in` names `${nm}`: ${why}")
+      c.note(d, "an `in` clause names C functions of the header and the 1-based positions of their pointer parameters that C only reads (decision 0748 part 7); the binding lists these at the top of ${decl_path}")
+    }
+    for (nm, why) in c_marked_errors(data, "// fails-error: ") {
       var sp = u.span
       for cf in u.fails {
         if cf.names.any(fn(n: Bytes) -> Bool { n == nm.bytes() }) {
@@ -240,16 +263,17 @@ fn split_bodies(data: Bytes) -> (Bytes, Bytes) {
   (head.bytes(), "${pad}${src[i + mark.len()..src.len()]}".bytes())
 }
 
-/// The `fails` names the binding could not apply and why, from its
-/// `// fails-error: name: why` lines (decision 0748 part 4).
-fn c_fail_errors(data: Bytes) -> List[(Str, Str)] {
+/// The `fails` (or `in`) names the binding could not apply and why, from
+/// its `// fails-error: name: why` lines (decision 0748 part 4; mark
+/// `// in-error: `, part 7).
+fn c_marked_errors(data: Bytes, mark: Str) -> List[(Str, Str)] {
   var out: List[(Str, Str)] = []
   let src = data.to_str() ?? ""
   for line in src.split("\n") {
-    if !line.starts_with("// fails-error: ") {
+    if !line.starts_with(mark) {
       continue
     }
-    let rest = line.trim_prefix("// fails-error: ")
+    let rest = line.trim_prefix(mark)
     if let Some(i) = rest.find(": ") {
       out.push((rest[0..i], rest[i + 2..rest.len()]))
     }

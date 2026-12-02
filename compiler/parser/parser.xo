@@ -873,11 +873,16 @@ fn (var p: Parser) parse_use() -> UseDecl {
       }
       // `fails "F"... on COND SOURCE` (decision 0748 part 4), on the
       // line or on lines of their own after it
-      while p.at_ident(b"fails") || (p.at(Kind.Newline) && is_word(p.peek_past_newlines(), b"fails")) {
+      // and `in "F"... N...` (decision 0748 part 7), in any order
+      while p.at_ident(b"fails") || p.at(Kind.In) || (p.at(Kind.Newline) && (is_word(p.peek_past_newlines(), b"fails") || p.peek_past_newlines().kind == Kind.In)) {
         p.skip_newlines()
-        u.fails.push(p.c_fail())
+        if p.at(Kind.In) {
+          u.ins.push(p.c_in())
+        } else {
+          u.fails.push(p.c_fail())
+        }
       }
-      if !u.fails.is_empty() && p.at(Kind.Newline) && (p.peek_past_newlines().kind == Kind.As || p.peek_past_newlines().kind == Kind.Uses) {
+      if (!u.fails.is_empty() || !u.ins.is_empty()) && p.at(Kind.Newline) && (p.peek_past_newlines().kind == Kind.As || p.peek_past_newlines().kind == Kind.Uses) {
         p.skip_newlines()
       }
     }
@@ -904,6 +909,38 @@ fn (var p: Parser) parse_use() -> UseDecl {
   }
   u.span = p.span_from(start)
   u
+}
+
+/// One `in "F"... N...` clause of `use c`, at `in`.
+fn (var p: Parser) c_in() -> CIn {
+  let start = p.tok.span.start
+  p.next()
+  var ci = CIn{span: p.tok.span}
+  while p.at(Kind.String) || p.at(Kind.RawString) {
+    let (n, nsp, ok) = p.plain_string()
+    if !ok || n.is_empty() || has_any(n, b" \t\n\\\"|,;:#") {
+      p.fail(MALFORMED_IMPORT_PATH, nsp, "malformed C function name ${n.quote()} after `in`")
+    }
+    ci.names.push(n)
+  }
+  if ci.names.is_empty() {
+    p.error_expected("the name of a C function after `in`")
+    ci.span = p.span_from(start)
+    return ci
+  }
+  while p.at(Kind.Int) {
+    let v = p.tok.value
+    if v.is_empty() || v == b"0" || v.len() > 3 {
+      p.fail(MALFORMED_IMPORT_PATH, p.tok.span, "`in` takes 1-based parameter positions, not ${p.tok.text.quote()}")
+    }
+    ci.positions.push(v)
+    p.next()
+  }
+  if ci.positions.is_empty() {
+    p.error_expected("a parameter position (1, 2, ...) after the names of `in`")
+  }
+  ci.span = p.span_from(start)
+  ci
 }
 
 /// One `fails "F"... on COND SOURCE` clause of `use c`, at `fails`.

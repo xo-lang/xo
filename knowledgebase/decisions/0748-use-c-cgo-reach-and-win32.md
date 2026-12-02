@@ -127,9 +127,40 @@ safe, instead of raw pointers.
     A handle result among a tuple's results now lowers to `H?` as a lone
     one did. Golden use_c_fails (arm64, LLVM); cmd/xo
     TestUseCFailsErrors.
-  - Left: typed accessors for variable sized structures, nested structs
-    and arrays, the windows.h umbrella (a binding of every
-    header it includes), and the Win32 and darwin proof goldens (part 7).
+  - Part 2 accessors (task #736, 2026-12-01): each struct the header
+    itself defines gets `TAG_size()` and a getter and (unless const) a
+    setter over `Bytes` for each number, Bool or char array field,
+    through nested structs, named unions and fixed arrays (one Int index
+    per dimension). The adapter copies the buffer into a zeroed struct
+    and reads or sets the field in C, so layout is the target's; a short
+    buffer reads zero and an out of range index reads zero and sets
+    nothing. At most 400 accessors per struct (windows.h's CONTEXT);
+    a name clash is listed as skipped. A tagged struct defined inside
+    another (sysctl.h's `struct eproc`) is collected as a record of its
+    own. Golden use_c_access (arm64, LLVM).
+  - Part 7 `in` clauses (owner, 2026-12-01, xw decision #570, answering
+    ask #569): `in "F"... N...`, repeated like `fails`, names 1-based
+    positions of pointer parameters C only reads; non-const pointers
+    stay outputs by default (as bindgen and Swift; a missed `in` fails
+    safe). Such a parameter binds as if const: a View before a count,
+    Bytes before a length (NULL when empty), a lone number copied in, a
+    struct copied in. The clauses go in the binding key after `#fails=`
+    as `#in=names:positions;...` and the AST (codec v15); a name the
+    header lacks, a position past the parameters or one that is not a
+    pointer is XO1110 through `// in-error:` lines. Inferring `in` from
+    Windows SAL annotations is a possible later task, not now. Golden
+    use_c_in (arm64, LLVM); cmd/xo TestUseCInErrors; parser tests.
+  - Darwin proof (part 7): cmd/xo TestUseCKernProcDarwin reads the
+    process's KERN_PROC entry with sysctl (`in "sysctl" 1 5`, the MIB a
+    View) through kinfo_proc's accessors (p_pid, eproc's e_ppid and
+    e_pgid, p_comm) and checks them against getpid, getppid, getpgid and
+    getpgrp from unistd.h. It found that unistd.h declares unwhiteout,
+    which libSystem does not export: darwin `use c` links now pass
+    `-Wl,-dead_strip` (gotchas/use-c-darwin-header-symbol-not-exported.md).
+  - Left: the windows.h umbrella (a binding of every header it
+    includes) and the Win32 proof goldens on windows/amd64 and arm64
+    (Job KILL_ON_JOB_CLOSE, CREATE_SUSPENDED, Toolhelp32, ConPTY through
+    StartupInfoEx).
 
 ## Consequences
 

@@ -1,0 +1,31 @@
+use c "acc.h" link "acc.c"
+
+fn main(os: Os) {
+  let (need, _) = acc.acc_fill(0)
+  os.stdio.println("size ${acc.acc_rec_size() == need} ${need > 0}")
+  let (_, b) = acc.acc_fill(need)
+  os.stdio.println("size field ${acc.acc_rec_cb(b) == UInt32(need)}")
+  os.stdio.println("name ${acc.acc_rec_name(b)}")
+  for i in 0..3 {
+    os.stdio.println("pt ${i} ${acc.acc_rec_pts_x(b, i)} ${acc.acc_rec_pts_y(b, i)}")
+  }
+  os.stdio.println("pt out of range ${acc.acc_rec_pts_x(b, 3)} ${acc.acc_rec_pts_x(b, -1)}")
+  os.stdio.println("word ${acc.acc_rec_w_u(b)}")
+  os.stdio.println("grid ${acc.acc_rec_grid(b, 1, 2)} ${acc.acc_rec_grid(b, 0, 1)}")
+  os.stdio.println("id ${acc.acc_rec_id(b)} flag ${acc.acc_rec_flag(b)} ratio ${acc.acc_rec_ratio(b)}")
+  // a short buffer reads zero
+  os.stdio.println("short ${acc.acc_rec_ratio(b[0..4])} [${acc.acc_rec_name(b[0..4])}]")
+  // setters return a new buffer; the old one is unchanged
+  var c = acc.acc_rec_set_pts_x(b, 2, 100)
+  c = acc.acc_rec_set_grid(c, 1, 2, 50)
+  c = acc.acc_rec_set_name(c, "a much longer name than fits")
+  os.stdio.println("set ${acc.acc_rec_pts_x(c, 2)} ${acc.acc_rec_pts_x(b, 2)} ${acc.acc_rec_name(c)}")
+  os.stdio.println("sum ${acc.acc_sum(c)}")
+  c = acc.acc_rec_set_flag(c, false)
+  os.stdio.println("sum unflagged ${acc.acc_sum(c)}")
+  // a setter on an empty buffer makes a zeroed struct
+  let e = acc.acc_rec_set_ratio(Bytes.zeroed(0), 0.25)
+  os.stdio.println("fresh ${e.len() == need} ${acc.acc_rec_ratio(e)} ${acc.acc_rec_name(e).is_empty()}")
+  let p = acc.acc_pair_set_big(Bytes.zeroed(0), 0xFFFFFFFFFFFF)
+  os.stdio.println("pair ${acc.acc_pair_big(p)} ${acc.acc_pair_tag(acc.acc_pair_set_tag(p, 200))}")
+}
