@@ -172,6 +172,9 @@ struct G {
   /// the parameter each function's result is at most (retle.xo), by index
   retle: Map[Int, Int] = {}
   retge: Map[Int, Int] = {}
+  /// the constant length of the List each function returns (-1 for
+  /// none; ssa listlen.xo ret_list_len, task #1184), by index
+  retlen: Map[Int, Int] = {}
   /// per function: the SSA value each Int value is at most (compute_ub)
   ub: Map[Int, Int] = {}
   /// per function: the List values of a constant length (ssa
@@ -646,7 +649,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.f = g.bodies.get(fi) ?? g.m.funcs[fi]
   g.ub = {}
   g.compute_ub()
-  g.klens = ssa.list_const_lens(g.f)
+  g.klens = ssa.list_const_lens_seeded(g.f, g.call_list_lens())
   let nv = g.f.values.len()
   let nb = g.f.blocks.len()
   g.fp = [false]

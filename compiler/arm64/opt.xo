@@ -846,6 +846,39 @@ fn (var g: G) ret_ge_of(ci: Int) -> Int {
   g.retge.get(ci) ?? -1
 }
 
+/// The constant length of the List function ci returns, or -1.
+fn (var g: G) ret_len_of(ci: Int) -> Int {
+  if let Some(n) = g.retlen.get(ci) {
+    return n
+  }
+  let n = g.m.ret_len(ci)
+  g.retlen[ci] = n
+  n
+}
+
+/// The calls of the function being generated whose result is a List of a
+/// constant length (task #1184), by value.
+fn (var g: G) call_list_lens() -> Map[Int, Int] {
+  var out: Map[Int, Int] = {}
+  for bl in g.f.blocks {
+    for v in bl.instrs {
+      let x = g.f.values[v]
+      if x.op != ssa.Op.Call {
+        continue
+      }
+      let ci = g.by_name.get(g.f.name_of(x)) ?? -1
+      if ci < 0 || ci == g.fi {
+        continue
+      }
+      let n = g.ret_len_of(ci)
+      if n >= 0 {
+        out[v] = n
+      }
+    }
+  }
+  out
+}
+
 /// The parameter the result of function ci is at most, or -1.
 fn (var g: G) ret_le_of(ci: Int) -> Int {
   if let Some(k) = g.retle.get(ci) {

@@ -8,21 +8,34 @@
 // carried round, solved optimistically).
 
 /// The length of each List value of f known to be a constant, by value.
-pub fn list_const_lens(f: Func) -> Map[Int, Int] {
+pub fn list_const_lens(f: Func) -> Map[Int, Int] { list_const_lens_seeded(f, {}) }
+
+/// list_const_lens with the known lengths of some values given (seed:
+/// the results of calls to functions that always return a List of one
+/// constant length, ret_list_len, task #1184).
+pub fn list_const_lens_seeded(f: Func, seed: Map[Int, Int]) -> Map[Int, Int] {
   // TOP: no length seen yet (optimistic); NONE: not a constant
   let top = -2
   let none = -1
   var len: Map[Int, Int] = {}
+  for (v, n) in seed {
+    if n >= 0 {
+      len[v] = n
+    }
+  }
   // the List values the rules read, so values of other types stay out
   var cand: List[Int] = []
   for v in 0..f.values.len() {
     let x = f.values[v]
+    if seed.contains(v) {
+      continue
+    }
     if x.op == Op.Call && (f.name_is(x, "list.new") || f.name_is(x, "list.push") || f.name_is(x, "list.set") || f.name_starts(x, "prelude.list_repeat[") || f.name_starts(x, "prelude.list_filled[")) || x.op == Op.Reuse {
       cand.push(v)
       len[v] = top
     }
   }
-  if cand.is_empty() {
+  if cand.is_empty() && seed.is_empty() {
     return {}
   }
   // parameters whose incoming edges pass a candidate (or another such
@@ -108,7 +121,12 @@ pub fn list_const_lens(f: Func) -> Map[Int, Int] {
   }
   var out: Map[Int, Int] = {}
   if changed {
-    // no fixed point in the rounds: claim nothing
+    // no fixed point in the rounds: claim only the seeds
+    for (v, n) in seed {
+      if n >= 0 {
+        out[v] = n
+      }
+    }
     return out
   }
   for (v, n) in len {
@@ -117,4 +135,44 @@ pub fn list_const_lens(f: Func) -> Map[Int, Int] {
     }
   }
   out
+}
+
+/// The length every List f returns has, when it is one constant on every
+/// path, else -1 (task #1184: a table built by a helper, as revcomp's
+/// complement_table, gives its callers' index checks a known length).
+pub fn ret_list_len(f: Func) -> Int {
+  if f.results.len() != 1 || f.blocks.is_empty() || f.indirect || f.catches {
+    return -1
+  }
+  var rets: List[Int] = []
+  for bl in f.blocks {
+    if bl.instrs.is_empty() {
+      continue
+    }
+    let t = f.values[bl.instrs[bl.instrs.len() - 1]]
+    if t.op != Op.Return {
+      continue
+    }
+    // a fault exit's result is never read (uniqvar.xo fault_exit)
+    if fault_exit(f, bl.instrs[bl.instrs.len() - 1]) {
+      continue
+    }
+    if t.args.len() != 1 {
+      return -1
+    }
+    rets.push(f.arg(t.args, 0))
+  }
+  if rets.is_empty() {
+    return -1
+  }
+  let lens = list_const_lens(f)
+  var n = -1
+  for r in rets {
+    let k = lens.get(r) ?? -1
+    if k < 0 || (n >= 0 && k != n) {
+      return -1
+    }
+    n = k
+  }
+  n
 }

@@ -178,3 +178,13 @@ pub fn (m: Module) ret_bounds(fi: Int) -> (Int, Int) {
     None => (ret_le_param(m.funcs[fi], m.types), ret_ge_param(m.funcs[fi], m.types))
   }
 }
+
+/// The constant length of every List function fi returns, -1 for none
+/// (listlen.xo ret_list_len): from its body facts when it is not
+/// decoded, else from its body.
+pub fn (m: Module) ret_len(fi: Int) -> Int {
+  match m.facts.get(fi) {
+    Some(x) => x.ret_len
+    None => ret_list_len(m.funcs[fi])
+  }
+}

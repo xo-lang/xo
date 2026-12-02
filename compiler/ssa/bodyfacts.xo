@@ -25,10 +25,13 @@ pub struct BodyFacts {
   /// least, -1 for none (retle.xo)
   pub ret_le: Int = -1
   pub ret_ge: Int = -1
+  /// the constant length of every List it returns, -1 for none
+  /// (listlen.xo ret_list_len, task #1184)
+  pub ret_len: Int = -1
 }
 
 /// The version of the facts' encoding.
-pub const BODY_FACTS_VERSION = "xo body facts v2"
+pub const BODY_FACTS_VERSION = "xo body facts v3"
 
 /// The facts of f.
 pub fn body_facts(f: Func, types: List[SType]) -> BodyFacts {
@@ -54,7 +57,7 @@ pub fn body_facts(f: Func, types: List[SType]) -> BodyFacts {
       params.push(ty_of(f.values[p].tb))
     }
   }
-  BodyFacts{nvalues: f.values.len(), params: params, names: names, faults: faults, imm: imm_return_of(f), ret_le: ret_le_param(f, types), ret_ge: ret_ge_param(f, types)}
+  BodyFacts{nvalues: f.values.len(), params: params, names: names, faults: faults, imm: imm_return_of(f), ret_le: ret_le_param(f, types), ret_ge: ret_ge_param(f, types), ret_len: ret_list_len(f)}
 }
 
 /// The facts as bytes (types by name, as encode_func's); none when a
@@ -76,6 +79,7 @@ pub fn encode_facts(m: Module, x: BodyFacts) -> Option[Bytes] {
   }
   e.uv(x.ret_le + 1)
   e.uv(x.ret_ge + 1)
+  e.uv(x.ret_len + 1)
   if !e.ok {
     return None
   }
@@ -136,6 +140,7 @@ pub fn decode_facts(m: Module, d: Bytes) -> Option[BodyFacts] {
   }
   x.ret_le = r.uv() - 1
   x.ret_ge = r.uv() - 1
+  x.ret_len = r.uv() - 1
   if !r.ok || r.at != d.len() {
     return None
   }

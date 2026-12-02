@@ -7,9 +7,14 @@
 // Origin: benchmarksgame revcomp/revcomp.go-2.go (ported to Xo for task
 // #1180; the license is LICENSE beside it, Revised BSD). The same table
 // and output as the Go program (twin.go.txt): each sequence on standard
-// input is written back as its reverse complement in lines of 60. The Go
-// program reads line by line and fills its buffer from the back; this one
-// reads the whole input and walks each sequence from its end.
+// input is written back as its reverse complement in lines of 60. As the
+// Go program, each sequence's lines are complemented into a buffer filled
+// from the back, a line at a time, then written in lines of 60 (task
+// #1184; the Go program reads a line at a time, this one reads the whole
+// input first and finds each newline with Bytes.find). An optional
+// argument names a file to read instead of standard input, for `xo bench
+// --ab`, which gives a program no input (task #1184); the Game's runs
+// use standard input.
 
 const LINE = 60
 
@@ -31,13 +36,18 @@ fn complement_table() -> List[UInt8] {
 }
 
 fn main(os: Os) ! {
-  let data = os.stdio.read_all_bytes()?
+  let data = match os.env.args().get(0) {
+    Some(path) => os.fs.read(path)?
+    None => os.stdio.read_all_bytes()?
+  }
   let comp = complement_table()
   let n = data.len()
+  // as the Go program: each sequence's reverse complement is filled into
+  // buf from the back, a line at a time, then written in lines of LINE
+  var buf = List[UInt8].filled(n + 1, UInt8(0))
   var out = BytesBuilder.with_capacity(FLUSH + 2 * LINE)
   var i = 0
   while i < n {
-    // the header line, written as it is
     var j = i
     while j < n && data[j] != UInt8('\n') {
       j += 1
@@ -46,36 +56,30 @@ fn main(os: Os) ! {
       j += 1
     }
     out.write(data[i..j])
-    // the sequence runs to the next line that starts with '>'
+    var w = buf.len()
     var k = j
     while k < n && data[k] != UInt8('>') {
-      while k < n && data[k] != UInt8('\n') {
-        k += 1
+      let e = match data[k..n].find(b"\n") {
+        Some(x) => k + x
+        None => n
       }
-      if k < n {
-        k += 1
+      for c in data[k..e] {
+        w -= 1
+        buf[w] = comp[Int(c)]
       }
+      k = if e < n { e + 1 } else { e }
     }
-    var col = 0
-    var p = k - 1
-    while p >= j {
-      let c = data[p]
-      if c != UInt8('\n') {
-        out.write_byte(comp[Int(c)])
-        col += 1
-        if col == LINE {
-          out.write_byte(UInt8('\n'))
-          col = 0
-          if out.len() >= FLUSH {
-            os.stdio.write(out.freeze())?
-            out = BytesBuilder.with_capacity(FLUSH + 2 * LINE)
-          }
-        }
-      }
-      p -= 1
-    }
-    if col > 0 {
+    var s = w
+    let end = buf.len()
+    while s < end {
+      let t = if s + LINE < end { s + LINE } else { end }
+      out.write_list(buf, s, t)
       out.write_byte(UInt8('\n'))
+      s = t
+      if out.len() >= FLUSH {
+        os.stdio.write(out.freeze())?
+        out = BytesBuilder.with_capacity(FLUSH + 2 * LINE)
+      }
     }
     i = k
   }

@@ -1,0 +1,32 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a function whose
+// every return (fault exits aside) is a List of one constant length
+// gives that length to its callers' code (ssa ret_list_len, task #1184),
+// so a UInt8 index into a table a helper builds, as revcomp's
+// complement_table, needs no bounds check.
+
+fn table() -> List[UInt8] {
+  var t = List[UInt8].filled(256, UInt8(0))
+  let pairs = "AT" + "CG" + "GC" + "TA" + "UA" + "MK" + "RY" + "WW" + "SS" + "YR" + "KM" + "VB" + "HD" + "DH" + "BV" + "NN"
+  let p = pairs.bytes()
+  var i = 0
+  while i < p.len() {
+    t[Int(p[i])] = p[i + 1]
+    t[Int(p[i]) + 32] = p[i + 1]
+    i += 2
+  }
+  t
+}
+
+fn translate(s: Bytes) -> Int {
+  // arm64: -"b\.hs"
+  let t = table()
+  var sum = 0
+  for c in s {
+    sum += Int(t[Int(c)])
+  }
+  sum
+}
+
+fn main(os: Os) {
+  os.stdio.println("${translate(b"ACGTNacgtn")}")
+}

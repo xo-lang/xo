@@ -1,0 +1,70 @@
+// ret_list_len (listlen.xo, task #1184): the constant length of every
+// List a function returns, fault exits aside, and its body fact.
+
+/// A function of one Bool parameter returning List.filled(8, 0) on one
+/// branch and, on the other, an empty List: after rt.fault_continue (a
+/// fault exit) when fault, else as an ordinary return.
+fn table_module(fault: Bool) -> (Module, Int) {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let bt = m.intern(SType{kind: Kind.Bool, name: "Bool"})
+  let lt = m.intern(SType{kind: Kind.List, name: "List[Int]"})
+  let fi = m.new_func("table", [bt], [lt])
+  var f = m.funcs[fi]
+  let p = f.blocks[0].params[0]
+  let yes = f.new_block()
+  let no = f.new_block()
+  let _b = f.branch(0, p, yes, no)
+  let n = f.add(yes, Op.Const, it, Aux.I(n: 8), [])
+  let z = f.add(yes, Op.Const, it, Aux.I(n: 0), [])
+  let l = f.add(yes, Op.Call, lt, Aux.S(s: "prelude.list_filled[Int]"), [n, z])
+  let _r1 = f.add(yes, Op.Return, -1, Aux.None, [l])
+  if fault {
+    let _c = f.add(no, Op.Call, -1, Aux.S(s: "rt.fault_continue"), [])
+  }
+  let e = f.add(no, Op.Call, lt, Aux.S(s: "rt.rl_empty"), [])
+  let _r2 = f.add(no, Op.Return, -1, Aux.None, [e])
+  m.funcs[fi] = f
+  (m, fi)
+}
+
+test "ret_list_len: every return's constant length, a fault exit's left out" {
+  let (m, fi) = table_module(true)
+  expect(ret_list_len(m.funcs[fi])) == 8
+  expect(m.ret_len(fi)) == 8
+  // an ordinary return of another length: none
+  let (m2, fi2) = table_module(false)
+  expect(ret_list_len(m2.funcs[fi2])) == -1
+}
+
+test "ret_len: the same from facts, and through their encoding" {
+  let (m0, fi) = table_module(true)
+  var m = m0
+  let x = body_facts(m.funcs[fi], m.types)
+  expect(x.ret_len) == 8
+  m.facts[fi] = x
+  m.funcs[fi] = Func{name: "table"}
+  expect(m.ret_len(fi)) == 8
+  let d = encode_facts(m0, x) ?? b""
+  match decode_facts(m0, d) {
+    Some(y) => expect(y.ret_len) == 8
+    None => expect("decoded") == "not decoded"
+  }
+}
+
+test "list_const_lens_seeded: a seeded call's length reaches a block parameter" {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let lt = m.intern(SType{kind: Kind.List, name: "List[Int]"})
+  let fi = m.new_func("user", [], [it])
+  var f = m.funcs[fi]
+  let c = f.add(0, Op.Call, lt, Aux.S(s: "table"), [])
+  let j = f.new_block()
+  let q = f.add_param(j, lt)
+  let _jj = f.jump(0, j, [c])
+  let _r = f.add(j, Op.Return, -1, Aux.None, [q])
+  expect(list_const_lens(f).contains(q)) == false
+  let k = list_const_lens_seeded(f, {c: 8})
+  expect(k.get(c) ?? -1) == 8
+  expect(k.get(q) ?? -1) == 8
+}

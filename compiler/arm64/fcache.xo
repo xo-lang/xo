@@ -492,7 +492,7 @@ fn ints_text(xs: List[Int]) -> Str {
 
 /// What the code of a call or a reference to function n depends on
 /// beyond its name (byref.xo by_ref_of, kept_results, closures.xo).
-fn func_sig(m: ssa.Module, n: Str, taken: Map[Str, Bool], by_name: Map[Str, Int], tk: List[Str], rb: List[(Int, Int)]) -> Str {
+fn func_sig(m: ssa.Module, n: Str, taken: Map[Str, Bool], by_name: Map[Str, Int], tk: List[Str], rb: List[(Int, Int, Int)]) -> Str {
   let fi = by_name.get(n) ?? -1
   if fi < 0 {
     return "none"
@@ -503,6 +503,10 @@ fn func_sig(m: ssa.Module, n: Str, taken: Map[Str, Bool], by_name: Map[Str, Int]
   // the result bounds its callers' code reads (ssa retle.xo)
   if fi < rb.len() {
     b.write(" retle=${rb[fi].0},${rb[fi].1}")
+  }
+  // the constant length of the List it returns (task #1184)
+  if fi < rb.len() && rb[fi].2 >= 0 {
+    b.write(" rlen=${rb[fi].2}")
   }
   b.write(" results")
   for r in f.results {
@@ -548,7 +552,7 @@ fn aux_text(a: ssa.Aux) -> Str {
 /// target, the function's SSA printed in full with its types by key (or
 /// the back-end cache's key of it, Func.ckey, when set), and the
 /// signatures of itself and every function it names.
-fn fn_key(m: ssa.Module, fi: Int, os: Str, id: Str, taken: Map[Str, Bool], by_name: Map[Str, Int], tk: List[Str], rb: List[(Int, Int)]) -> Str {
+fn fn_key(m: ssa.Module, fi: Int, os: Str, id: Str, taken: Map[Str, Bool], by_name: Map[Str, Int], tk: List[Str], rb: List[(Int, Int, Int)]) -> Str {
   let f = m.funcs[fi]
   var b = StrBuilder.new()
   // the module facts a function's text reads: c_sym_addr's direct or GOT
@@ -643,9 +647,10 @@ pub fn function_keys(m: ssa.Module, os: Str, id: Str, jobs: Int) -> List[Str] {
   let n = m.funcs.len()
   // the result bounds each function's summary gives its callers' code
   // (ssa retle.xo), once a function
-  var rb: List[(Int, Int)] = []
+  var rb: List[(Int, Int, Int)] = []
   for fi in 0..n {
-    rb.push(m.ret_bounds(fi))
+    let (le, ge) = m.ret_bounds(fi)
+    rb.push((le, ge, m.ret_len(fi)))
   }
   let w = jobs.min(n).max(1)
   let next = Atomic[Int].new(0)
