@@ -2542,6 +2542,38 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
       b.s.cur = join
       return res
     }
+    Tuple => {
+      // out parameters (decision 0748 part 1): the adapter returns the
+      // first result and keeps each later one for xo_<sym>_o<k>
+      // (a struct, decision 0748 part 3, is read field by field: the
+      // first from xo_<sym>_r<i>, a later one from xo_<sym>_o<k>_<i>)
+      let es = b.m.types[rt].elems
+      var vs: List[Int] = []
+      if b.tkind(es[0]) == Kind.Struct {
+        b.rt(sym, -1, args)
+        var fs: List[Int] = []
+        for (i, f) in b.m.types[es[0]].fields.indexed() {
+          fs.push(b.rt("${sym}_r${i}", f.ty, []))
+        }
+        vs.push(b.add(Op.Struct, es[0], Aux.None, fs))
+      } else {
+        vs.push(b.rt(sym, es[0], args))
+      }
+      var k = 1
+      while k < es.len() {
+        if b.tkind(es[k]) == Kind.Struct {
+          var fs: List[Int] = []
+          for (i, f) in b.m.types[es[k]].fields.indexed() {
+            fs.push(b.rt("${sym}_o${k}_${i}", f.ty, []))
+          }
+          vs.push(b.add(Op.Struct, es[k], Aux.None, fs))
+        } else {
+          vs.push(b.rt("${sym}_o${k}", es[k], []))
+        }
+        k += 1
+      }
+      return b.add(Op.Tuple, rt, Aux.None, vs)
+    }
     _ => {}
   }
   b.rt(sym, rt, args)

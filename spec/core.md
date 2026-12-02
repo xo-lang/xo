@@ -2376,9 +2376,38 @@ fn main(os: Os) {
   same fields, copied; a pointer to a struct the header
   declares but does not define is an opaque handle type (a result is
   `T?`, None for NULL). Handles are not comparable (2.9) and Xo never frees
-  them: call the library's free function. Anything else (output
-  pointers, mutable buffers, `char *` results, pointers to defined
-  structs, function pointers, arrays, variadic functions) is skipped and
+  them: call the library's free function.
+- Pointer parameters C writes through (decision 0748 parts 1 and 3): a
+  non-const `T *p` to one number or `_Bool` (not followed by a length
+  parameter, which makes it a buffer) is in-out: the Xo function takes
+  the value C starts from and returns the value C left as an extra
+  result, after the C result. A pointer to a flat struct the header
+  defines is copied in field by field (`const struct s *`) and, when not
+  const, copied back out as an extra result the same way.
+  `int divmod(int a, int b, int *rem)` is `fn divmod(a: Int32, b: Int32,
+  rem: Int32) -> (Int32, Int32)`; `void fill(INFO *i)` is
+  `fn fill(i: Info) -> Info`. A function with such a parameter and a
+  result other than a number, `Str`, `Bytes` or a struct is skipped.
+- A non-const `T *buf` (`void`, `char` or a number) followed by a length
+  parameter (named like `n`, `len`, `size`, `count`, `cap`, or Win32's
+  `cch...`, `cb...`) is a buffer C fills (decision 0748 part 2): the Xo
+  function takes the length, which is the capacity in elements of T (a
+  negative one is 0), and returns the buffer as a `Bytes` result (a copy,
+  in the C result's place among the extra results). A length passed by
+  value returns the whole capacity, zeroed where C wrote nothing; a
+  `T *len` C sets returns that many elements and its value as the next
+  result, or no bytes when it is past the capacity (the size C needs).
+  `long rd(void *buf, size_t cap)` is `fn rd(cap: UInt64) -> (Int,
+  Bytes)`; `BOOL name(char *buf, DWORD *len)` is `fn name(len: UInt32)
+  -> (Int32, Bytes, UInt32)`.
+- A `#define` whose body is an integer constant expression (literals,
+  other macros, enumerators, casts to integer types, `sizeof`) binds as
+  `const NAME: Int` with the value clang computes (decision 0748 part 5);
+  a function-like macro, one whose name starts with `_`, and one that is
+  not an integer constant (a string, a float, a pointer) are left out.
+  Anything else (`char *` results, pointers to defined
+  structs that are not flat, function pointers, arrays, variadic
+  functions) is skipped and
   listed with the reason at the top of the binding; using a skipped name
   is `XO1105`. A header that cannot be bound is `XO1104`.
 - Every call performs the effect `ffi` (6.1), which `pub` functions

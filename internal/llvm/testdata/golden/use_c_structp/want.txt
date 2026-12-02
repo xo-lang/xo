@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+area 12
+grow 0 -1 0 7 8 (r 3)
+grow bad -1
+fill 77 0.5 true
+fill small 0 false
+query true 42 1.25 true 8224
+--- stderr

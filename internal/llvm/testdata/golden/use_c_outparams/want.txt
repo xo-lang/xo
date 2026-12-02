@@ -1,0 +1,8 @@
+exit 0
+--- stdout
+divmod 3 2
+swap 2 1
+scale 6.0
+parse true 4096 4 false -1
+bump false 0
+--- stderr

@@ -1,0 +1,15 @@
+use c "outp.h" link "outp.c"
+
+fn main(os: Os) {
+  let (q, r) = outp.outp_divmod(Int32(17), Int32(5), Int32(0))
+  os.stdio.println("divmod ${q} ${r}")
+  let (x, y) = outp.outp_swap(1, 2)
+  os.stdio.println("swap ${x} ${y}")
+  let v = outp.outp_scale(1.5, 4.0)
+  os.stdio.println("scale ${v}")
+  let (ok, n, d) = outp.outp_parse("4096", Int32(-1), UInt8(0))
+  let (bad, n2, _) = outp.outp_parse("40x", Int32(-1), UInt8(9))
+  os.stdio.println("parse ${ok} ${n} ${d} ${bad} ${n2}")
+  let (f, c) = outp.outp_bump(true, UInt16(65535))
+  os.stdio.println("bump ${f} ${c}")
+}

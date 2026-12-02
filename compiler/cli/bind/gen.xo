@@ -74,7 +74,9 @@ struct CFunc {
 /// lengthName: a parameter name that reads as a buffer length.
 fn length_name(n: Str) -> Bool {
   let l = to_lower(n)
-  l == "n" || l.contains("len") || l.contains("size") || l.contains("count") || l.starts_with("n_") || l == "nbytes"
+  // cap, capacity; Win32's counts of characters and bytes (cchName,
+  // lpcchName, cbData, lpcbData; decision 0748 part 2)
+  l == "n" || l.contains("len") || l.contains("size") || l.contains("count") || l.starts_with("n_") || l == "nbytes" || l.starts_with("cap") || l.starts_with("cch") || l.starts_with("lpcch") || l.starts_with("cb") || l.starts_with("lpcb")
 }
 
 fn (var b: Binder) function(n: JN) -> CFunc ! Str {
@@ -178,6 +180,26 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       cp.kind = "view"
       cp.handle = view_elem(ct)
       k += 1
+    } else if ct.ptr == 1 && !ct.const_base && (ct.base is "void" | "char" || scalar_of(CType{base: ct.base}) != None) && b.length_after(ps, k) {
+      // `T *buf` before its length (decision 0748 part 2): a buffer the
+      // adapter allocates, as many T as the length parameter holds when
+      // the call starts (the Xo argument), zeroed; C's bytes come back
+      // as a Bytes result, as many T as the length holds after the call
+      // (a `T *len` that C sets; none when it is past the capacity, the
+      // size C needs) or the whole capacity (a length passed by value)
+      cp.kind = "buf"
+    } else if ct.ptr == 1 && !ct.const_base && !(ct.base is "void" | "char") && scalar_of(CType{base: ct.base}) != None && !b.length_after(ps, k) {
+      // `T *p` to one number (decision 0748 part 1): in-out, the value
+      // passed in and the value C left there returned as an extra result
+      cp.kind = "inout"
+      cp.sc = scalar_of(CType{base: ct.base}) ?? Scalar{}
+    } else if ct.ptr == 1 && ct.base.starts_with("struct ") && b.flat_defined(ct.base) {
+      // a pointer to a flat struct the header defines (decision 0748
+      // part 3): copied in field by field, and for a pointer that is not
+      // const copied back out as an extra result; any other struct
+      // pointer stays an opaque handle
+      cp.kind = if ct.const_base { "structp" } else { "inout" }
+      cp.st = b.flat_struct(CType{base: ct.base}).ok() ?? Flat{}
     } else if ct.ptr == 1 && ct.base.starts_with("struct ") {
       let h = match b.handle(ct) {
         Ok(x) => x
@@ -201,8 +223,55 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
   if f.ret.kind == "handle" {
     f.replay = "handle"
   }
+  if f.params.any(fn(p) { p.kind is "inout" | "buf" }) && !(f.ret.kind is "void" | "scalar" | "str" | "bytes" | "struct") {
+    return Err("result: a ${f.ret.kind} result beside pointer parameters (out parameters bind beside a number, Str, Bytes or no result)")
+  }
   b.used.add(f.xo)
   Ok(f)
+}
+
+/// Whether base names a struct the header defines that copies as a flat
+/// struct (numbers and Bools).
+fn (var b: Binder) flat_defined(base: Str) -> Bool {
+  match b.records.get(base.trim_prefix("struct ")) {
+    Some(r) => r.complete && !r.is_union && b.flat_struct(CType{base: base}).is_ok()
+    None => false
+  }
+}
+
+/// Whether parameter k+1 reads as the length of a buffer at parameter k:
+/// `T *p, size_t n` is a buffer, not one value C fills.
+fn (b: Binder) length_after(ps: List[JN], k: Int) -> Bool {
+  if k + 1 >= ps.len() {
+    return false
+  }
+  match b.parse_type(type_spelling(ps[k + 1])) {
+    Ok(t) => (is_int_base(t) || (t.ptr == 1 && is_int_base(CType{base: t.base}))) && length_name(jstr(ps[k + 1], "name"))
+    Err(_) => false
+  }
+}
+
+/// The results of f in order: its C result (none for void), then each
+/// in-out parameter's value after the call.
+fn result_types(f: CFunc) -> List[Str] {
+  var rs: List[Str] = []
+  match f.ret.kind {
+    "scalar" => rs.push(f.ret.sc.xo)
+    "str" => rs.push("Str")
+    "bytes" => rs.push("Bytes")
+    "mutbytes" => rs.push("MutBytes")
+    "handle" => rs.push("${f.ret.handle}?")
+    "struct" => rs.push(f.ret.st.xo)
+    _ => {}
+  }
+  for p in f.params {
+    if p.kind == "inout" {
+      rs.push(param_xo_type(p))
+    } else if p.kind == "buf" {
+      rs.push("Bytes")
+    }
+  }
+  rs
 }
 
 fn (var b: Binder) result(t: CType) -> CRet ! Str {
@@ -429,6 +498,12 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       }
     }
   }
+  if !b.consts.is_empty() {
+    sb.write("\n// Constants (#define, decision 0748)\n\n")
+    for c in b.consts {
+      sb.write("const ${c.0}: Int = ${c.1}\n")
+    }
+  }
   if !fns.is_empty() {
     sb.write("\n// Functions\n")
   }
@@ -441,16 +516,16 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
     }
     var ps: List[Str] = []
     for p in f.params {
+      if p.kind == "buf" {
+        continue
+      }
       ps.push("${p.xo}: ${param_xo_type(p)}")
     }
-    let res = match f.ret.kind {
-      "scalar" => " -> ${f.ret.sc.xo}"
-      "str" => " -> Str"
-      "bytes" => " -> Bytes"
-      "mutbytes" => " -> MutBytes"
-      "handle" => " -> ${f.ret.handle}?"
-      "struct" => " -> ${f.ret.st.xo}"
-      _ => ""
+    let rs = result_types(f)
+    let res = match rs.len() {
+      0 => ""
+      1 => " -> ${rs[0]}"
+      _ => " -> (${rs.join(", ")})"
     }
     sb.write("fn ${f.xo}(${ps.join(", ")})${res}${b.effects()}\n")
   }
@@ -460,11 +535,12 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
 fn param_xo_type(p: CParam) -> Str {
   match p.kind {
     "scalar" => p.sc.xo
+    "inout" => if p.st.xo.is_empty() { p.sc.xo } else { p.st.xo }
     "str" | "strn" => "Str"
     "bytes" => "Bytes"
     "view" => "View[${p.handle}]"
     "handle" => p.handle
-    "struct" => p.st.xo
+    "struct" | "structp" => p.st.xo
     _ => "?"
   }
 }
@@ -525,6 +601,9 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
     var args: List[Str] = []
     var pre: List[Str] = []
     var post: List[Str] = []
+    // the in-out values after the call, in order: (word type, value, the
+    // parameter); a struct's word type is "" and its value the local
+    var outs: List[(Str, Str, Int)] = []
     // the adapter's parameters and locals take names no C declaration
     // can: xo_aN for parameter N (its parts _p, _n, _fM), xo_r, xo_c,
     // xo_v, xo_n (2026-11-11: a C parameter n beside the Bytes result's
@@ -571,6 +650,37 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           params.push("int64_t ${a}")
           args.push("(${b.c_base(p.ct.base)} *)(intptr_t)${a}")
         }
+        "inout" => {
+          if p.st.xo.is_empty() {
+            // the value in a local C points at; read back after the call
+            params.push("${word_type(p.sc)} ${a}")
+            pre.push("${p.sc.c} ${a}_v = ${conv_in(p.sc, a)};")
+            args.push("&${a}_v")
+            outs.push((word_type(p.sc), conv_out(p.sc, "${a}_v"), pi))
+          } else {
+            // a defined struct (decision 0748 part 3): its fields in a
+            // local C points at, the local kept after the call
+            b.struct_local(p, a, params, pre)
+            args.push("&${a}")
+            outs.push(("", a, pi))
+          }
+        }
+        "structp" => {
+          b.struct_local(p, a, params, pre)
+          args.push("&${a}")
+        }
+        "buf" => {
+          // the capacity is the length parameter's value on the way in
+          let et = if p.ct.base == "void" { "unsigned char" } else { p.ct.base }
+          let ln = "xo_a${pi + 1}"
+          pre.push("int64_t ${a}_cap = (int64_t)${ln};")
+          pre.push("if (${a}_cap < 0) {\n\t\t${a}_cap = 0;\n\t}")
+          pre.push("${et} *${a} = calloc((size_t)(${a}_cap > 0 ? ${a}_cap : 1), sizeof(${et}));")
+          pre.push("if (!${a}) {\n\t\tabort();\n\t}")
+          args.push(a)
+          let after = if f.params[pi + 1].kind == "inout" { "(int64_t)${ln}_v" } else { "${a}_cap" }
+          outs.push(("B", after, pi))
+        }
         "struct" => {
           var inits: List[Str] = []
           for (fi, fd) in p.st.fields.indexed() {
@@ -594,6 +704,46 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
     for l in pre {
       body.push(l)
     }
+    // out parameters (decision 0748 part 1): the adapter returns the
+    // first result, and result k after it is read from a thread local
+    // slot by xo_<sym>_o<k> (compiler/ssa c_call); with no C result the
+    // first in-out value is the first result
+    let first = if f.ret.kind == "void" { 0 } else { 1 }
+    var stores: List[Str] = []
+    for (j, o) in outs.indexed() {
+      let k = j + first
+      if o.0 == "B" {
+        // a buffer: its first n elements copied into a new Bytes, kept
+        // with its length for xo_<sym>_o<k> (or the adapter's result)
+        let a = "xo_a${o.2}"
+        sb.write("\nstatic _Thread_local void *${sym}_os${k};\nstatic _Thread_local int64_t ${sym}_osn${k};\n")
+        stores.push("int64_t ${a}_n = ${o.1};")
+        // a length past the capacity is the size C needs (Win32's
+        // ERROR_MORE_DATA, ERROR_INSUFFICIENT_BUFFER): no bytes, the
+        // length result says how many to ask for
+        stores.push("if (${a}_n < 0 || ${a}_n > ${a}_cap) {\n\t\t${a}_n = 0;\n\t}")
+        stores.push("${sym}_os${k} = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)${a}, ${a}_n * (int64_t)sizeof *${a}, (int64_t)(intptr_t)&${sym}_osn${k});")
+        stores.push("free(${a});")
+        continue
+      }
+      if o.0.is_empty() {
+        // a struct: kept whole, its fields read by xo_<sym>_r<i> (the
+        // first result) or xo_<sym>_o<k>_<i>
+        let slot = if k == 0 { "${sym}_ret" } else { "${sym}_os${k}" }
+        sb.write("\nstatic _Thread_local ${b.c_base("struct ${f.params[o.2].st.tag}")} ${slot};\n")
+        stores.push("${slot} = ${o.1};")
+        continue
+      }
+      if k == 0 {
+        continue
+      }
+      sb.write("\nstatic _Thread_local ${o.0} ${sym}_os${k};\n")
+      stores.push("${sym}_os${k} = (${o.0})${o.1};")
+    }
+    for l in post {
+      stores.push(l)
+    }
+    post = stores
     match f.ret.kind {
       "void" => {
         body.push("xo_c_enter();")
@@ -601,6 +751,15 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
         body.push("xo_c_leave();")
         for l in post {
           body.push(l)
+        }
+        if !outs.is_empty() && outs[0].0 == "B" {
+          ret = "void *"
+          params.push("int64_t *xo_len")
+          body.push("*xo_len = ${sym}_osn0;")
+          body.push("return ${sym}_os0;")
+        } else if !outs.is_empty() && !outs[0].0.is_empty() {
+          ret = outs[0].0
+          body.push("return (${ret})${outs[0].1};")
         }
       }
       "scalar" => {
@@ -689,6 +848,23 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       sb.write("\t${l}\n")
     }
     sb.write("}\n")
+    for (j, o) in outs.indexed() {
+      let k = j + first
+      if o.0 == "B" {
+        if k > 0 {
+          sb.write("\nvoid *${sym}_o${k}(int64_t *xo_len) {\n\t*xo_len = ${sym}_osn${k};\n\treturn ${sym}_os${k};\n}\n")
+        }
+      } else if o.0.is_empty() {
+        let acc = if k == 0 { "${sym}_r" } else { "${sym}_o${k}_" }
+        let slot = if k == 0 { "${sym}_ret" } else { "${sym}_os${k}" }
+        for (i, fd) in f.params[o.2].st.fields.indexed() {
+          let w = word_type(fd.sc)
+          sb.write("\n${w} ${acc}${i}(void) {\n\treturn (${w})${conv_out(fd.sc, "${slot}.${fd.c}")};\n}\n")
+        }
+      } else if k > 0 {
+        sb.write("\n${o.0} ${sym}_o${k}(void) {\n\treturn ${sym}_os${k};\n}\n")
+      }
+    }
     if f.ret.kind == "mutbytes" {
       sb.write("\nint64_t ${sym}_r0(void) {\n\treturn (int64_t)(intptr_t)${sym}_ret.${f.ret.bp};\n}\n")
       sb.write("\nint64_t ${sym}_r1(void) {\n\treturn (${sym}_ret.${f.ret.bp} && (int64_t)${sym}_ret.${f.ret.bn} > 0) ? (int64_t)${sym}_ret.${f.ret.bn} : 0;\n}\n")
@@ -701,6 +877,18 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
     }
   }
   sb.freeze()
+}
+
+/// The adapter local `a` of the defined struct p points at, its fields
+/// from the adapter's parameters (one word each), the rest zeroed.
+fn (b: Binder) struct_local(p: CParam, a: Str, var params: List[Str], var pre: List[Str]) {
+  pre.push("${b.c_base("struct ${p.st.tag}")} ${a};")
+  pre.push("memset(&${a}, 0, sizeof ${a});")
+  for (fi, fd) in p.st.fields.indexed() {
+    let fp = "${a}_f${fi}"
+    params.push("${word_type(fd.sc)} ${fp}")
+    pre.push("${a}.${fd.c} = ${conv_in(fd.sc, fp)};")
+  }
 }
 
 /// std/native/llrt's xo_tlocal slot of the worker record (sched.xo TLS_W)

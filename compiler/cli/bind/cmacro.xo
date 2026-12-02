@@ -1,0 +1,183 @@
+// `#define` integer constants (decision 0748 part 5): the object-like
+// macros a header defines whose body is an integer constant expression
+// bind as Xo constants of type Int. clang names them (`-E -dD` keeps
+// each definition where its file defines it) and evaluates them (each
+// one the value of an enumerator with a fixed `long long` type), so a
+// body built from other macros, enumerators, casts to integer types and
+// sizeof gets C's value; one that is not constant (a pointer, a string,
+// a call) is dropped.
+
+/// The prefix of the enumerators that carry the macros' values.
+const MACRO_ENUM = "xo_cbind_m_"
+
+/// The object-like macros of the preprocessor output pp (`clang -E -dD`)
+/// defined in a file keep accepts, in source order, whose body may be an
+/// integer constant: (name, body). A later `#undef` removes one.
+fn header_macros(pp: Str, keep: Set[Str]) -> List[(Str, Str)] {
+  var cur = ""
+  var order: List[Str] = []
+  var defs: Map[Str, Str] = {}
+  for line0 in pp.split("\n") {
+    let line = line0.trim_suffix("\r")
+    if line.starts_with("# ") {
+      // a line marker: `# N "file" flags`
+      if let Some(q) = line.find("\"") {
+        let rest = line[q + 1..line.len()]
+        if let Some(e) = rest.rfind("\"") {
+          cur = rest[0..e].replace("\\\\", "\\")
+        }
+      }
+      continue
+    }
+    if line.starts_with("#undef ") {
+      defs.remove(line.trim_prefix("#undef ").trim())
+      continue
+    }
+    if !line.starts_with("#define ") || !keep.contains(cur) {
+      continue
+    }
+    let d = line.trim_prefix("#define ")
+    var n = 0
+    let bs = d.bytes()
+    while n < bs.len() && (bs[n] == '_' || (bs[n] >= 'a' && bs[n] <= 'z') || (bs[n] >= 'A' && bs[n] <= 'Z') || (bs[n] >= '0' && bs[n] <= '9')) {
+      n += 1
+    }
+    if n == 0 || (n < bs.len() && bs[n] == '(') {
+      // a function-like macro
+      continue
+    }
+    let name = d[0..n]
+    let body = d[n..d.len()].trim()
+    if name.starts_with("_") || !int_body(body) {
+      continue
+    }
+    if !defs.contains(name) {
+      order.push(name)
+    }
+    defs[name] = body
+  }
+  var out: List[(Str, Str)] = []
+  for nm in order {
+    if let Some(bd) = defs.get(nm) {
+      out.push((nm, bd))
+    }
+  }
+  out
+}
+
+/// Whether a macro body may be an integer constant expression: integer
+/// literals, names, parentheses and C's integer operators; no string,
+/// character, floating literal, brace, comma or statement.
+fn int_body(body: Str) -> Bool {
+  if body.is_empty() {
+    return false
+  }
+  var has_operand = false
+  for c in body.bytes() {
+    let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == ' ' || c == '\t' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '<' || c == '>' || c == '|' || c == '&' || c == '^' || c == '~' || c == '!'
+    if !ok {
+      return false
+    }
+    if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+      has_operand = true
+    }
+  }
+  has_operand
+}
+
+/// The C file that gives macro i of ms the value of enumerator
+/// MACRO_ENUM<i>: include on the first line, macro i on line i + 2.
+fn macro_probe(include: Str, ms: List[(Str, Str)]) -> Str {
+  var sb = StrBuilder.new()
+  sb.write(include)
+  sb.write("\n")
+  for (i, m) in ms.indexed() {
+    sb.write("enum : long long { ${MACRO_ENUM}${i} = (long long)(${m.0}) };\n")
+  }
+  sb.freeze()
+}
+
+/// The lines of the probe file clang's errors name (`xo_cbind_in.c:L:`).
+fn error_lines(err: Str) -> Set[Int] {
+  var ls: Set[Int] = #{}
+  for line in err.split("\n") {
+    if let Some(i) = line.find("xo_cbind_in.c:") {
+      let rest = line[i + 14..line.len()]
+      if let Some(j) = rest.find(":") {
+        if let Some(n) = Int.parse(rest[0..j]) {
+          ls.add(n)
+        }
+      }
+    }
+  }
+  ls
+}
+
+/// The values clang gives the probe's enumerators: index -> value.
+fn macro_values(ds: List[Decl]) -> Map[Int, Int] {
+  var vs: Map[Int, Int] = {}
+  for d in ds {
+    if jstr(d.n, "kind") != "EnumDecl" {
+      continue
+    }
+    for k in jlist(d.n, "inner") {
+      if !is_obj(k) || jstr(k, "kind") != "EnumConstantDecl" || !jstr(k, "name").starts_with(MACRO_ENUM) {
+        continue
+      }
+      let i = match Int.parse(jstr(k, "name").trim_prefix(MACRO_ENUM)) {
+        Some(x) => x
+        None => continue
+      }
+      for x in jlist(k, "inner") {
+        if is_obj(x) && jstr(x, "kind") == "ConstantExpr" {
+          if let Some(v) = Int.parse(jstr(x, "value")) {
+            vs[i] = v
+          }
+        }
+      }
+    }
+  }
+  vs
+}
+
+/// The integer constants among the header's macros: (name, value), in
+/// source order. A macro clang cannot evaluate is left out; when clang
+/// cannot read the probe at all the header binds no constants.
+fn (b: Binder) int_macros(os: Os, include: Str, inc_dirs: List[Str], files: Set[Str]) -> List[(Str, Int)] ! Str uses (fs, proc, env) {
+  let (pp, perr, pok) = clang_on(os, b.clang, include, inc_dirs, ["-E", "-dD"])?
+  if !pok {
+    return Err("clang cannot preprocess the header: ${first_lines(perr, 6)}")
+  }
+  var ms = header_macros(pp.to_str() ?? "", files)
+  var round = 0
+  while !ms.is_empty() && round < 4 {
+    let (out, err, ok) = clang_on(os, b.clang, macro_probe(include, ms), inc_dirs, ["-fsyntax-only", "-ferror-limit=0", "-Xclang", "-ast-dump=json"])?
+    if ok {
+      let vs = macro_values(top_decls(out)?)
+      var res: List[(Str, Int)] = []
+      for (i, m) in ms.indexed() {
+        if let Some(v) = vs.get(i) {
+          res.push((m.0, v))
+        }
+      }
+      return Ok(res)
+    }
+    // drop the macros whose lines clang rejected, and try again
+    let bad = error_lines(err.to_str() ?? "")
+    if bad.is_empty() {
+      break
+    }
+    var kept: List[(Str, Str)] = []
+    for (i, m) in ms.indexed() {
+      if !bad.contains(i + 2) {
+        kept.push(m)
+      }
+    }
+    if kept.len() == ms.len() {
+      break
+    }
+    ms = kept
+    round += 1
+  }
+  Ok([])
+}

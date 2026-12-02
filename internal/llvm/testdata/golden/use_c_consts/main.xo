@@ -1,0 +1,7 @@
+use c "consts.h" link "consts.c"
+
+fn main(os: Os) {
+  os.stdio.println("${consts.CONSTS_ONE} ${consts.CONSTS_HEX} ${consts.CONSTS_BIG} ${consts.CONSTS_NEG} ${consts.CONSTS_SHIFT}")
+  os.stdio.println("${consts.CONSTS_SUM} ${consts.CONSTS_CAST} ${consts.CONSTS_KILL_ON_CLOSE} ${consts.CONSTS_ENUM_REF} ${consts.CONSTS_SIZE}")
+  os.stdio.println("${consts.consts_twice(Int32(consts.CONSTS_HEX))}")
+}

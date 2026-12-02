@@ -1,0 +1,26 @@
+// Decision 0748 part 5: the header's `#define` integer constants.
+
+test "header_macros keeps the header's object-like integer macros" {
+  let pp = "# 1 \"/x/other.h\" 1\n#define OTHER 5\n# 3 \"/x/h.h\" 2\n#define H_GUARD\n#define H_ONE 1\n#define H_FN(x) ((x)+1)\n#define H_STR \"s\"\n#define H_RATE 1.5\n#define _H_PRIV 2\n#define H_GONE 3\n#undef H_GONE\n#define H_EXPR (H_ONE << 4)\n#define H_ONE 2\n"
+  let ms = header_macros(pp, #{"/x/h.h"})
+  expect(ms.len() == 2)
+  expect(ms[0].0 == "H_ONE" && ms[0].1 == "2")
+  expect(ms[1].0 == "H_EXPR" && ms[1].1 == "(H_ONE << 4)")
+}
+
+test "int_body takes integer expressions only" {
+  expect(int_body("0x7fffu"))
+  expect(int_body("((DWORD)0x10)"))
+  expect(int_body("sizeof(int)"))
+  expect(!int_body(""))
+  expect(!int_body("()"))
+  expect(!int_body("1.5"))
+  expect(!int_body("\"s\""))
+  expect(!int_body("'a'"))
+  expect(!int_body("{1, 2}"))
+}
+
+test "error_lines reads the probe's failing lines" {
+  let ls = error_lines("/tmp/x/xo_cbind_in.c:4:38: error: bad\n/tmp/x/xo_cbind_in.c:7:1: error: worse\nnote: other\n")
+  expect(ls.len() == 2 && ls.contains(4) && ls.contains(7))
+}

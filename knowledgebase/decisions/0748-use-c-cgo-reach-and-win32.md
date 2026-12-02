@@ -68,6 +68,44 @@ safe, instead of raw pointers.
    checker), with the cross-platform process-tree std module (ask #296)
    decided separately.
 
+## Progress
+
+- 2026-12-01 (task #736, Lang 1), parts 1, 3 and 5 (first half):
+  - Out parameters: a header carries no direction (SAL annotations vanish
+    under clang), so every non-const `T *` to one number or `_Bool` is
+    in-out: the Xo function takes the value C starts from and returns
+    the value it left, after the C result. A pointer followed by a
+    parameter named like a length (`n`, `len`, `count`, `size`, ...) is a
+    buffer instead (part 2, not yet bound). The adapter returns the first
+    result and keeps each later one in a thread local slot that
+    `xo_<sym>_o<k>` reads (compiler/ssa c_call, a `Tuple` result).
+    Deterministic record and replay skips these calls for now.
+  - Pointers to defined structs: a flat struct (numbers and Bools) is
+    copied in, and out again when the pointer is not const; a struct
+    result reads its fields through `xo_<sym>_r<i>` or
+    `xo_<sym>_o<k>_<i>`. A defined struct that is not flat (nested
+    structs, arrays) is still skipped, as before.
+  - `#define` integer constants: `clang -E -dD` names the header's
+    object-like macros, a probe file evaluates each as a `long long`
+    enumerator (a macro clang rejects is dropped and the probe retried),
+    and each binds as `const NAME: Int` (compiler/cli/bind/cmacro.xo).
+  - Buffers (part 2): a non-const `T *buf` before a length parameter is
+    allocated by the adapter (calloc, the length's value on entry as
+    the capacity in T) and returned as a Bytes copy among the extra
+    results: the whole capacity for a length by value, `*len` elements
+    for a `T *len` C sets, and none when `*len` comes back past the
+    capacity (Win32's size-needed answer). Length names grew `cap...`,
+    `cch...`, `lpcch...`, `cb...`, `lpcb...`. Variable sized structures
+    (Toolhelp32 entries, JOBOBJECT_* infos) come back as these Bytes;
+    their typed field accessors are still to come.
+  - Goldens: use_c_outparams, use_c_structp, use_c_consts,
+    use_c_buffers (arm64 and LLVM backends on the Mac). The shipped
+    sqlite binding does not change.
+  - Left: typed accessors for variable sized structures, nested structs
+    and arrays, error annotations
+    (part 4), UTF-16 Str, the windows.h umbrella (a binding of every
+    header it includes), and the Win32 and darwin proof goldens (part 7).
+
 ## Consequences
 
 - User code reaches Win32, libc and any C library the way Go programs

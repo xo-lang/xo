@@ -1,0 +1,16 @@
+use c "structp.h" link "structp.c"
+
+fn main(os: Os) {
+  let r = structp.StructpRect{x: 1, y: 2, w: 3, h: 4}
+  os.stdio.println("area ${structp.structp_area(r)}")
+  let (rc, g) = structp.structp_grow(r, 2)
+  os.stdio.println("grow ${rc} ${g.x} ${g.y} ${g.w} ${g.h} (r ${r.w})")
+  let (bad, _) = structp.structp_grow(r, -1)
+  os.stdio.println("grow bad ${bad}")
+  let i = structp.structp_fill(structp.StructpInfo{cb: 32, pid: 0, load: 0.0, alive: false}, 77)
+  os.stdio.println("fill ${i.pid} ${i.load} ${i.alive}")
+  let j = structp.structp_fill(structp.StructpInfo{cb: 1, pid: 0, load: 0.0, alive: true}, 77)
+  os.stdio.println("fill small ${j.pid} ${j.alive}")
+  let (ok, q, fl) = structp.structp_query(21, structp.StructpInfo{cb: 32, pid: 0, load: 0.0, alive: false}, 0)
+  os.stdio.println("query ${ok} ${q.pid} ${q.load} ${q.alive} ${fl}")
+}

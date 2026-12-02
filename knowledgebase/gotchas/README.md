@@ -1686,3 +1686,4 @@ One file per gotcha: symptom, cause, fix or workaround. Mark each as
 - [serial-step-heartbeat-not-forwarded.md](serial-step-heartbeat-not-forwarded.md): Observed 2026-12-01 (#1079): the hourly step's own heartbeat stayed on the host, so heavyd saw lead-hourly silent 30 min; og_progress now forwards it
 - [clang-crash-reproducers-fill-tmp.md](clang-crash-reproducers-fill-tmp.md): Observed 2026-12-01 (#1092): a crashed or killed clang left a 60 to 90 MB /tmp/prog-*.ll and a .sh; xo passes -fno-crash-diagnostics
 - [sched-job-xw-task-add-needs-lead.md](sched-job-xw-task-add-needs-lead.md): Observed 2026-12-01 (#1113): schedule jobs run under the tools token, so `xw task add` needs XW_AS=lead; a bare --std-module=archive was ambiguous
+- [use-c-length-named-param-makes-buffer.md](use-c-length-named-param-makes-buffer.md): Observed 2026-12-01 (#736): `T *p` before a parameter named like a length (count, len, n) is a buffer, not an in-out value

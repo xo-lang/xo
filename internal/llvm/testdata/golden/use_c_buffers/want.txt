@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+read 13 64 hello, buffer
+short 5 hello
+name small 0 0 14
+name 1 crosswalk-host 14
+squares 16 1 4 9
+none 0
+--- stderr

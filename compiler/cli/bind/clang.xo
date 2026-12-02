@@ -121,6 +121,28 @@ fn host_is_darwin() -> Bool {
 /// dumpAST: clang's JSON AST dump of a translation unit holding include,
 /// as top level declarations with the file each is declared in.
 fn dump_ast(os: Os, clang: Str, include: Str, inc_dirs: List[Str]) -> List[Decl] ! Str uses (fs, proc, env) {
+  let (out, err_out, ok) = clang_on(os, clang, include, inc_dirs, ["-fsyntax-only", "-Xclang", "-ast-dump=json"])?
+  if !ok {
+    return Err("clang cannot read the header: ${first_lines(err_out, 6)}")
+  }
+  top_decls(out)
+}
+
+/// The first n lines of clang's error output.
+fn first_lines(b: Bytes, n: Int) -> Str {
+  var msg = (b.to_str() ?? "").trim()
+  let lines = msg.split("\n")
+  if lines.len() > n {
+    msg = lines[0..n].join("\n")
+  }
+  msg
+}
+
+/// clang run with args on a C file holding src (in a temporary
+/// directory it removes): its standard output and error, and whether it
+/// exited 0. On macOS a failed run is tried again with the SDK xcrun
+/// names (clang's default SDK may be missing).
+fn clang_on(os: Os, clang: Str, src: Str, inc_dirs: List[Str], mode: List[Str]) -> (Bytes, Bytes, Bool) ! Str uses (fs, proc, env) {
   let tmp = match os.fs.create_temp(hostpath.temp_dir(os.env), "xo-cbind-") {
     Ok(t) => t
     Err(e) => return Err("${e}")
@@ -131,53 +153,36 @@ fn dump_ast(os: Os, clang: Str, include: Str, inc_dirs: List[Str]) -> List[Decl]
     Ok(_) => {}
     Err(e) => return Err("${e}")
   }
-  let r = dump_in(os, clang, include, inc_dirs, tmp)
-  os.fs.remove_all(tmp).ok()
-  let out = r?
-  top_decls(out)
-}
-
-fn dump_in(os: Os, clang: Str, include: Str, inc_dirs: List[Str], tmp: Str) -> Bytes ! Str uses (fs, proc) {
   let input = "${tmp}/xo_cbind_in.c"
-  match os.fs.write(input, "${include}\n".bytes()) {
+  match os.fs.write(input, "${src}\n".bytes()) {
     Ok(_) => {}
-    Err(e) => return Err("${e}")
+    Err(e) => {
+      os.fs.remove_all(tmp).ok()
+      return Err("${e}")
+    }
   }
-  var args = ["-fsyntax-only", "-Xclang", "-ast-dump=json", "-x", "c"]
+  var args = mode + ["-x", "c"]
   for d in inc_dirs {
     args.push("-I")
     args.push(d)
   }
-  let (out0, err0, ok0) = run_clang(os, clang, args, [], input)
-  var out = out0
-  var err_out = err0
-  var ok = ok0
-  if !ok && host_is_darwin() {
-    // clang's default SDK may be missing: try the one xcrun names
+  var r = run_clang(os, clang, args, [], input)
+  if !r.2 && host_is_darwin() {
     match os.proc.cmd("xcrun", ["--show-sdk-path"]).output() {
       Ok(p) => {
         if p.code == 0 {
           let sdk = (p.stdout.to_str() ?? "").trim()
-          let (o2, e2, ok2) = run_clang(os, clang, args, ["-isysroot", sdk], input)
-          if ok2 {
-            out = o2
-            err_out = e2
-            ok = true
+          let r2 = run_clang(os, clang, args, ["-isysroot", sdk], input)
+          if r2.2 {
+            r = r2
           }
         }
       }
       Err(_) => {}
     }
   }
-  if !ok {
-    var msg = (err_out.to_str() ?? "").trim()
-    if msg.contains("\n") && msg.split("\n").len() - 1 > 6 {
-      let lines = msg.split("\n")
-      msg = lines[0..6].join("\n")
-    }
-    return Err("clang cannot read the header: ${msg}")
-  }
-  Ok(out)
+  os.fs.remove_all(tmp).ok()
+  Ok(r)
 }
 
 /// clang's standard output and error, and whether it exited 0.

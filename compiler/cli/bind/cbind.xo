@@ -145,6 +145,8 @@ struct Binder {
   structs: Map[Str, Str] = {}
   /// the enums the header defines, in source order (decision 0269 part 4)
   enums: List[CEnum] = []
+  /// the header's `#define` integer constants, in source order
+  consts: List[(Str, Int)] = []
   /// Xo names in use
   used: Set[Str] = #{}
 }
@@ -418,6 +420,17 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     }
   }
   fns = fns.sort_by(fn(f: CFunc) -> Str { f.xo })
+  // the header's integer macros (decision 0748 part 5), named as C
+  // names them; one whose name Xo has taken, or cannot spell, is left out
+  let include = if b.bnd.local { "#include \"${b.bnd.header_path}\"" } else { "#include <${b.opts.header}>" }
+  let incs = if b.bnd.local { b.bnd.include_dirs } else { [] }
+  for (nm, v) in b.int_macros(os, include, incs, #{b.bnd.header_path})? {
+    if b.used.contains(nm) || xo_name(nm) != nm || b.enums.any(fn(e) { e.items.any(fn(it) { it.0 == nm }) }) {
+      continue
+    }
+    b.used.add(nm)
+    b.consts.push((nm, v))
+  }
   b.bnd.bound = fns.len()
   b.bnd.decl = b.decl_file(os, fns)
   b.bnd.adapter = b.adapter_file(fns)

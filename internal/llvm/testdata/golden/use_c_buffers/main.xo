@@ -1,0 +1,16 @@
+use c "bufs.h" link "bufs.c"
+
+fn main(os: Os) {
+  let (n, b) = bufs.bufs_read(0, 64)
+  os.stdio.println("read ${n} ${b.len()} ${(b[0..n].to_str() ?? "?")}")
+  let (n2, b2) = bufs.bufs_read(0, 5)
+  os.stdio.println("short ${n2} ${b2.to_str() ?? "?"}")
+  let (ok, small, need) = bufs.bufs_name(4)
+  os.stdio.println("name small ${ok} ${small.len()} ${need}")
+  let (ok2, name, got) = bufs.bufs_name(need)
+  os.stdio.println("name ${ok2} ${name.to_str() ?? "?"} ${got}")
+  let sq = bufs.bufs_squares(4)
+  os.stdio.println("squares ${sq.len()} ${sq[4]} ${sq[8]} ${sq[12]}")
+  let none = bufs.bufs_squares(-3)
+  os.stdio.println("none ${none.len()}")
+}
