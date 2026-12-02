@@ -99,9 +99,13 @@ const PROBES = 64
 /// thread's first sample.
 const POOL_N = 128
 /// The bytes of a thread's state: its unwind record, then its random
-/// state.
+/// state, padded to 16 bytes: each record's Windows CONTEXT (unwind.xo
+/// W_CX) must be 16 byte aligned, as RtlCaptureContext on x86_64 stores
+/// the XMM registers with aligned moves (a stride of PROF_RECORD + 8 put
+/// every second thread's CONTEXT 8 bytes off, an access violation on its
+/// first sample, task #1137)
 const T_RNG = unwind.PROF_RECORD
-const T_SIZE = unwind.PROF_RECORD + 8
+const T_SIZE = unwind.PROF_RECORD + 16
 
 /// The heap record's words of the profile (alloc.xo, heapos.xo): the
 /// bytes allocated (alloc.xo ABYTES), the next sample's (SAMPLE_AT; NEVER:
