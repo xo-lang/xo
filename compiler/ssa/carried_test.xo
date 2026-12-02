@@ -1,0 +1,39 @@
+// The verifier's carried_alive (task #1185): a borrowed view of a field
+// outlives a setfield of another field of its owner, also when the owner
+// is itself a field of the root (an inlined callee whose var parameter
+// was the root: cbor.read_text inlined into cbor.read_item, its Dec
+// field 1 of read_head's result tuple).
+
+/// g(t: (Int, D)) -> D, D = {s: Str, n: Int}: a view of t.1.s, then
+/// t.1's n set, then the view read. When nested, the setfield's operand
+/// is field 1 of t; else the parameter is D itself.
+fn carried_module(nested: Bool) -> Module {
+  var m = Module{}
+  let it = m.intern(SType{kind: Kind.Int, name: "Int"})
+  let st = m.intern(SType{kind: Kind.Str, name: "Str"})
+  let dt = m.intern(SType{kind: Kind.Struct, name: "D", fields: [SField{name: "s", ty: st}, SField{name: "n", ty: it}]})
+  let tt = m.intern(SType{kind: Kind.Tuple, name: "(Int, D)", elems: [it, dt]})
+  let fi = m.new_func("g", [if nested { tt } else { dt }], [dt])
+  var f = m.funcs[fi]
+  let p = f.blocks[0].params[0]
+  let d = if nested { f.add(0, Op.Field, dt, Aux.I(n: 1), [p]) } else { p }
+  let s = f.add(0, Op.Field, st, Aux.I(n: 0), [d])
+  let lo = f.add(0, Op.Const, it, Aux.I(n: 0), [])
+  let hi = f.add(0, Op.Const, it, Aux.I(n: 1), [])
+  let view = f.add(0, Op.Call, st, Aux.S(s: "rt.str_borrow"), [s, lo, hi])
+  let d2 = f.add(0, Op.SetField, dt, Aux.I(n: 1), [d, hi])
+  let _n = f.add(0, Op.Call, it, Aux.S(s: "Str.len"), [view])
+  let _r = f.add(0, Op.Return, -1, Aux.None, [d2])
+  m.funcs[fi] = f
+  m
+}
+
+test "a view of a field is alive after a setfield of another field" {
+  var m = carried_module(false)
+  expect(m.verify_all()) == []
+}
+
+test "a view of a field of a field is alive after a setfield of the field's other field" {
+  var m = carried_module(true)
+  expect(m.verify_all()) == []
+}

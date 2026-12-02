@@ -906,8 +906,21 @@ fn (var r: Rc) carried_alive(f: Func, p: Leaf) -> Bool {
     return false
   }
   for (w, x) in f.values.indexed() {
-    if x.op == Op.SetField && !x.args.is_empty() && f.arg(x.args, 0) == p.root && !paths_overlap(".${auxw_int(x.aux)}", p.path) {
-      let l = r.leaf(w, p.path)
+    if x.op != Op.SetField || x.args.is_empty() {
+      continue
+    }
+    // the setfield's operand is p's root or a field of it (task #1185: a
+    // callee whose var parameter was the root, inlined where the argument
+    // is a field of a tuple, field 1 of read_head's result in
+    // cbor.read_item): the rest of p's path below the operand lives on in
+    // w's value
+    let b = r.base(f, f.arg(x.args, 0))
+    if b.root != p.root || !p.path.starts_with("${b.path}.") {
+      continue
+    }
+    let rest = p.path[b.path.len()..p.path.len()]
+    if !paths_overlap(".${auxw_int(x.aux)}", rest) {
+      let l = r.leaf(w, rest)
       if r.alive(f, r.lid(l)) || r.carried_alive(f, l) {
         return true
       }
