@@ -1763,13 +1763,25 @@ fn (var g: G) call_op(v: Int) {
 /// prove it is not negative, the signed division by a constant (its
 /// quotient shared through Memo.quo with an Int's `a % d` of the same
 /// word: portable conv's `w % 1000` and `u % 1000`), else u64_magic's
-/// multiply high.
+/// multiply high. A d known only at run time (ssa sized_op, checked not
+/// 0) is one udiv, and msub for the remainder (task #1152).
 fn (var g: G) u64_divc(v: Int) -> Bool {
   let x = g.f.values[v]
   let (d, dok) = g.const_int(g.f.arg(x.args, 1))
   let (rem, rok) = g.const_int(g.f.arg(x.args, 2))
-  if !dok || !rok || d < 2 {
+  if !rok {
     return false
+  }
+  if !dok || d < 2 {
+    let a = g.word(g.f.arg(x.args, 0))
+    let dw = g.word(g.f.arg(x.args, 1))
+    let q = g.def1(false, "udiv $d0, $u0, $u1", [a, dw])
+    if rem != 1 {
+      g.set(v, [q])
+    } else {
+      g.set(v, [g.def1(false, "msub $d0, $u0, $u1, $u2", [q, dw, a])])
+    }
+    return true
   }
   let a = g.word(g.f.arg(x.args, 0))
   let (lo, _) = g.bounds(g.f.arg(x.args, 0))

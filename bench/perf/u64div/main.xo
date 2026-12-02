@@ -1,0 +1,30 @@
+// UInt64 `/` and `%` by a divisor known only at run time (task #1152,
+// #1153): one udiv (urem) on every backend, where ints.u64_div's signed
+// division behind tests of both signs (arm64) or a call (LLVM) was.
+// Prints the checksum, which must be the same on every backend, and the
+// elapsed microseconds.
+
+const N = 200000000
+
+fn run(seed: Int, d0: UInt64) -> UInt64 {
+  var w = seed
+  var d = d0
+  var s = UInt64(0)
+  for _ in 0..N {
+    // an xorshift word, half of them above 2^63 as UInt64s
+    let x = UInt64.wrapping_from(w)
+    s = s ^ (x / d) ^ (x % d)
+    w = w ^ w.wrapping_shl(13)
+    w = w ^ w.shr_logical(7)
+    w = w ^ w.wrapping_shl(17)
+    d = (d % 1000) + 3
+  }
+  s
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len()
+  let t = os.clock.now()
+  let s = run(88172645463325252 + n, UInt64(n + 6))
+  os.stdio.println("u64div ${s} ${os.clock.since(t).micros()}")
+}

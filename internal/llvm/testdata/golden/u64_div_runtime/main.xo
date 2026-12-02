@@ -1,0 +1,21 @@
+// UInt64 `/` and `%` by a divisor known only at run time (task #1152,
+// #1153): one udiv (urem) on arm64 and LLVM, x86's div on amd64, where
+// ints.u64_div's signed division was. Operands on both sides of 2^63.
+
+fn div(a: UInt64, b: UInt64) -> UInt64 {
+  a / b
+}
+
+fn rem(a: UInt64, b: UInt64) -> UInt64 {
+  a % b
+}
+
+fn main(os: Os) {
+  let n = UInt64(os.env.args().len() + 1)
+  let big = UInt64.max - n + 1
+  let half = UInt64(9223372036854775807) + n
+  let cases = [(big, n), (big, big), (big, half), (half, big), (half, UInt64(3) * n), (big, UInt64(10) * n), (UInt64(7) * n, UInt64(9) * n), (half + UInt64(5) * n, half), (UInt64(0), big), (big, UInt64(4294967291) * n)]
+  for (a, b) in cases {
+    os.stdio.println("${a} / ${b} = ${div(a, b)} rem ${rem(a, b)}")
+  }
+}

@@ -1139,7 +1139,9 @@ fn (var b: Builder) word(v: Int) -> Int {
 }
 
 /// a / d (rem: a % d) on the Int word a as UInt64s, d a constant in
-/// [2, 2^63): rt.u64_divc, which the backends lower inline (native:
+/// [2, 2^63) (sized_op also passes a d known only at run time, checked
+/// not 0, which the backends lower as one udiv or urem): rt.u64_divc,
+/// which the backends lower inline (native:
 /// isel's u64_divc, a multiply high by a magic number, or the signed
 /// division where a's bounds prove it is not negative; LLVM udiv and
 /// urem; wasm i64.div_u and i64.rem_u), not ints.u64_div's signed
@@ -1231,6 +1233,11 @@ fn (var b: Builder) sized_op(code: Int, l: Int, r: Int, sp: Span) -> Int {
     }
     if u64 && bconst && kb > 1 {
       res = b.u64_div_const(a, kb, code == 4)
+    } else if u64 && !bconst {
+      // a divisor known only at run time, checked not 0 above: one udiv
+      // (urem) on every backend (task #1152, #1153: arm64's sdiv
+      // sequence and LLVM's call of ints.u64_div, test/codegen/typeops)
+      res = b.rt("u64_divc", b.int_t(), [a, c, b.cint(if code == 4 { 1 } else { 0 })])
     } else if u64 {
       let name = if code == 4 { "u64_rem" } else { "u64_div" }
       res = b.llrt_call(name, [a, c])

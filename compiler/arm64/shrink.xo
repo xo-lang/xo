@@ -107,6 +107,25 @@ fn (g: G) frame_region(order: List[Int], need: List[Bool]) -> List[Bool] {
   for b in 0..need.len() {
     out.push(fwd[b] && bwd[b])
   }
+  // a block reached from the region that never returns (a fault path's
+  // trap after its Never call) joins it: it needs no restore block, and
+  // its edge from the region stays inside (task #1151: a sized integer
+  // check's fault path ends in a brk block past the raise)
+  var exits: List[Bool] = List.with_capacity(need.len())
+  for b in 0..need.len() {
+    var x = false
+    for inst in g.blocks[b].insts {
+      x = x || inst.kind == K_RET || (inst.kind == K_CALL && inst.has(IF_TAIL))
+    }
+    exits.push(x)
+  }
+  let back = g.reach(exits, preds, true)
+  let from = g.reach(out, preds, false)
+  for b in 0..need.len() {
+    if from[b] && !back[b] {
+      out[b] = true
+    }
+  }
   out
 }
 
@@ -186,12 +205,20 @@ fn (var g: G) shrink_split() {
     need.push(false)
   }
   var any = false
+  // the blocks of a call or stub with a landing pad (decision 0085), or
+  // of an rt.landing jump, and the pads: all must be in the region
+  var padded: List[Int] = []
   for b in order {
     for inst in g.blocks[b].insts {
-      // landing pads (decision 0085) and stack words keep the frame at
-      // the entry
-      if inst.pad >= 0 || (inst.kind == K_JUMP && inst.targets.len() > 1) {
-        return
+      if inst.pad >= 0 {
+        padded.push(b)
+        padded.push(inst.pad)
+      }
+      if inst.kind == K_JUMP && inst.targets.len() > 1 {
+        padded.push(b)
+        for t in inst.targets {
+          padded.push(t)
+        }
       }
       if inst.kind == K_ENTRY && stack_words(g.abi_locs(regs(inst.defs))) {
         return
@@ -209,6 +236,17 @@ fn (var g: G) shrink_split() {
     return
   }
   let region = g.frame_region(order, need)
+  for b in padded {
+    // stack words keep the frame at the entry, and so does a landing
+    // pad outside the region (a fault stub's in a block without the
+    // frame); a pad whose calls and blocks are all in the region, as a
+    // sized integer check's cold fault path is (the fault message's
+    // release on a cancellation: task #1151), runs with the frame like
+    // any region block
+    if b < 0 || b >= region.len() || !region[b] {
+      return
+    }
+  }
   if !g.frameless_exit(order, region) {
     return
   }

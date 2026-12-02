@@ -44,6 +44,17 @@ still help where shrink wrapping does not apply: functions with landing
 pads, stack arguments or results, more than six region edges, or a
 value kept across a call on the common path.
 
+Update (2026-12-02, task #1151): landing pads no longer keep the frame
+at the entry when the pad and every block and call that reaches it are
+in the region, and a block reached from the region that never returns
+(the brk after a Never call) joins the region. A sized integer check's
+fault path (the message built by ints.op_message, released on a
+cancellation through a pad) now makes the frame on that path only:
+add_i8's hot path is four instructions and a ret, and a sized integer
+function called through a function value runs 0.832 of its time
+(bench/perf/sizedcall, host 1; callgrind 8,900,063,492 to 6,900,062,767
+instructions).
+
 Update (2026-10-14, decision 0226): B13's list objects meet the bar
 once arm64 generated code calls obj.xo directly (no C level) and its
 common cases make no call; a new caller of a large function can undo

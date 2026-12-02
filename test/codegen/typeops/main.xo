@@ -23,29 +23,25 @@
 // Int8
 
 fn add_i8(a: Int8, b: Int8) -> Int8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 8"
   a + b
 }
 
 fn sub_i8(a: Int8, b: Int8) -> Int8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 8"
   a - b
 }
 
 fn mul_i8(a: Int8, b: Int8) -> Int8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 8"
   a * b
 }
 
 fn div_i8(a: Int8, b: Int8) -> Int8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb"
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 8"
   a / b
 }
@@ -81,8 +77,7 @@ fn float_i8(a: Int8) -> Float {
 }
 
 fn from_int_i8(a: Int) -> Int8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "cmp x[0-9]+, w[0-9]+, sxtb"
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 8"
   Int8(a)
 }
@@ -90,29 +85,25 @@ fn from_int_i8(a: Int) -> Int8 {
 // Int16
 
 fn add_i16(a: Int16, b: Int16) -> Int16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 16"
   a + b
 }
 
 fn sub_i16(a: Int16, b: Int16) -> Int16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 16"
   a - b
 }
 
 fn mul_i16(a: Int16, b: Int16) -> Int16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 16"
   a * b
 }
 
 fn div_i16(a: Int16, b: Int16) -> Int16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth"
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 16"
   a / b
 }
@@ -148,8 +139,7 @@ fn float_i16(a: Int16) -> Float {
 }
 
 fn from_int_i16(a: Int) -> Int16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "cmp x[0-9]+, w[0-9]+, sxth"
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 16"
   Int16(a)
 }
@@ -157,29 +147,25 @@ fn from_int_i16(a: Int) -> Int16 {
 // Int32
 
 fn add_i32(a: Int32, b: Int32) -> Int32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add nsw i64" "ashr i64 %v[0-9]+, 32"
   a + b
 }
 
 fn sub_i32(a: Int32, b: Int32) -> Int32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 32"
   a - b
 }
 
 fn mul_i32(a: Int32, b: Int32) -> Int32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul nsw i64" "ashr i64 %v[0-9]+, 32"
   a * b
 }
 
 fn div_i32(a: Int32, b: Int32) -> Int32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw"
+  // arm64: "\tsdiv x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, sxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sdiv i64" "ashr i64 %v[0-9]+, 32"
   a / b
 }
@@ -215,8 +201,7 @@ fn float_i32(a: Int32) -> Float {
 }
 
 fn from_int_i32(a: Int) -> Int32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "cmp x[0-9]+, w[0-9]+, sxtw"
+  // arm64: "cmp x[0-9]+, w[0-9]+, sxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 32"
   Int32(a)
 }
@@ -342,29 +327,25 @@ fn abs_int(a: Int) -> Int {
 // UInt8
 
 fn add_u8(a: UInt8, b: UInt8) -> UInt8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 8"
   a + b
 }
 
 fn sub_u8(a: UInt8, b: UInt8) -> UInt8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #8"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #8" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 8"
   a - b
 }
 
 fn mul_u8(a: UInt8, b: UInt8) -> UInt8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtb" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 8"
   a * b
 }
 
 fn div_u8(a: UInt8, b: UInt8) -> UInt8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
   a / b
 }
@@ -400,8 +381,7 @@ fn float_u8(a: UInt8) -> Float {
 }
 
 fn from_int_u8(a: Int) -> UInt8 {
-  // gap: frame on the hot path: #1151
-  // arm64: "asr x[0-9]+, x[0-9]+, #8" "cbnz x[0-9]+, "
+  // arm64: "asr x[0-9]+, x[0-9]+, #8" "cbnz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 8"
   UInt8(a)
 }
@@ -409,29 +389,25 @@ fn from_int_u8(a: Int) -> UInt8 {
 // UInt16
 
 fn add_u16(a: UInt16, b: UInt16) -> UInt16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 16"
   a + b
 }
 
 fn sub_u16(a: UInt16, b: UInt16) -> UInt16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #16"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #16" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 16"
   a - b
 }
 
 fn mul_u16(a: UInt16, b: UInt16) -> UInt16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxth" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 16"
   a * b
 }
 
 fn div_u16(a: UInt16, b: UInt16) -> UInt16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
   a / b
 }
@@ -467,8 +443,7 @@ fn float_u16(a: UInt16) -> Float {
 }
 
 fn from_int_u16(a: Int) -> UInt16 {
-  // gap: frame on the hot path: #1151
-  // arm64: "asr x[0-9]+, x[0-9]+, #16" "cbnz x[0-9]+, "
+  // arm64: "asr x[0-9]+, x[0-9]+, #16" "cbnz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 16"
   UInt16(a)
 }
@@ -476,29 +451,25 @@ fn from_int_u16(a: Int) -> UInt16 {
 // UInt32
 
 fn add_u32(a: UInt32, b: UInt32) -> UInt32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add( nsw)? i64" "ashr i64 %v[0-9]+, 32"
   a + b
 }
 
 fn sub_u32(a: UInt32, b: UInt32) -> UInt32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #32"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "asr x[0-9]+, x[0-9]+, #32" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub nsw i64" "ashr i64 %v[0-9]+, 32"
   a - b
 }
 
 fn mul_u32(a: UInt32, b: UInt32) -> UInt32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw"
+  // arm64: "\tmul x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, w[0-9]+, uxtw" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul( nsw)? i64" "ashr i64 %v[0-9]+, 32"
   a * b
 }
 
 fn div_u32(a: UInt32, b: UInt32) -> UInt32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
+  // arm64: "[su]div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "[su]div i64" "icmp eq i64 %v[0-9]+, 0"
   a / b
 }
@@ -534,8 +505,7 @@ fn float_u32(a: UInt32) -> Float {
 }
 
 fn from_int_u32(a: Int) -> UInt32 {
-  // gap: frame on the hot path: #1151
-  // arm64: "asr x[0-9]+, x[0-9]+, #32" "cbnz x[0-9]+, "
+  // arm64: "asr x[0-9]+, x[0-9]+, #32" "cbnz x[0-9]+, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "ashr i64 %v[0-9]+, 32"
   UInt32(a)
 }
@@ -543,32 +513,33 @@ fn from_int_u32(a: Int) -> UInt32 {
 // UInt64
 
 fn add_u64(a: UInt64, b: UInt64) -> UInt64 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+"
+  // arm64: "\tadd x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+" -"(?s)stp x29, x30, .*\tret"
   // llvm: "add i64" "xor i64 %v[0-9]+, -9223372036854775808"
   a + b
 }
 
 fn sub_u64(a: UInt64, b: UInt64) -> UInt64 {
-  // gap: frame on the hot path: #1151
-  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+"
+  // arm64: "\tsub x[0-9]+, x[0-9]+, x[0-9]+" "cmp x[0-9]+, x[0-9]+" -"(?s)stp x29, x30, .*\tret"
   // llvm: "sub i64" "xor i64 %v[0-9]+, -9223372036854775808"
   a - b
 }
 
 fn mul_u64(a: UInt64, b: UInt64) -> UInt64 {
-  // gap: frame on the hot path: #1151
-  // arm64: "umulh x[0-9]+, x[0-9]+, x[0-9]+" "\tmul x[0-9]+, x[0-9]+, x[0-9]+"
+  // arm64: "umulh x[0-9]+, x[0-9]+, x[0-9]+" "\tmul x[0-9]+, x[0-9]+, x[0-9]+" -"(?s)stp x29, x30, .*\tret"
   // llvm: "mul i128" "lshr i128 %[a-z0-9]+, 64"
   a * b
 }
 
 fn div_u64(a: UInt64, b: UInt64) -> UInt64 {
-  // gap: arm64 sdiv sequence, not udiv: #1152; LLVM runtime call, not udiv: #1153
-  // gap: frame on the hot path: #1151
-  // arm64: "div x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, "
-  // llvm: "icmp eq i64 %v[0-9]+, 0" "call i64 @"x\.prelude\.llrt_u64_div"|udiv i64"
+  // arm64: "udiv x[0-9]+, x[0-9]+, x[0-9]+" "cbz x[0-9]+, " -"sdiv" -"u64_div" -"(?s)stp x29, x30, .*\tret"
+  // llvm: "icmp eq i64 %v[0-9]+, 0" "udiv i64" -"u64_div"
   a / b
+}
+
+fn rem_u64(a: UInt64, b: UInt64) -> UInt64 {
+  // arm64: "udiv x[0-9]+, x[0-9]+, x[0-9]+" "msub x[0-9]+, " -"sdiv" -"u64_rem" -"(?s)stp x29, x30, .*\tret"
+  // llvm: "urem i64" -"u64_rem" -"u64_div"
+  a % b
 }
 
 fn lt_u64(a: UInt64, b: UInt64) -> Bool {
@@ -590,8 +561,7 @@ fn max_u64(a: UInt64, b: UInt64) -> UInt64 {
 }
 
 fn int_u64(a: UInt64) -> Int {
-  // gap: frame on the hot path: #1151
-  // arm64: "tbnz x[0-9]+, #63, "
+  // arm64: "tbnz x[0-9]+, #63, " -"(?s)stp x29, x30, .*\tret"
   // llvm: "icmp slt i64 %v[0-9]+, 0" "llrt_int_conv_fault"
   Int(a)
 }
@@ -653,8 +623,10 @@ fn int_f32(a: Float32) -> Int {
 }
 
 fn float_f32(a: Float32) -> Float {
-  // gap: a widening that rounds again: #1154
-  // arm64: "fcvt"
+  // the narrowing and widening are needed: a Float32 may hold a
+  // signaling NaN (Float32.from_bits keeps it for to_bits), which
+  // Float(x) quiets (task #1154, golden f32_widen_exact)
+  // arm64: "fcvt s[0-9]+, d[0-9]+" "fcvt d[0-9]+, s[0-9]+"
   // llvm: "fpext float"
   Float(a)
 }
@@ -839,6 +811,7 @@ fn main(os: Os) {
   os.stdio.println("${sub_u64(UInt64(n % 50), UInt64(1))}")
   os.stdio.println("${mul_u64(UInt64(n % 50), UInt64(1))}")
   os.stdio.println("${div_u64(UInt64(n % 50), UInt64(1))}")
+  os.stdio.println("${rem_u64(UInt64(n + 40), UInt64(7))} ${div_u64(UInt64.max - UInt64(n), UInt64(3))} ${rem_u64(UInt64.max - UInt64(n), UInt64(n + 9))}")
   os.stdio.println("${lt_u64(UInt64(n % 50), UInt64(1))}")
   os.stdio.println("${min_u64(UInt64(n % 50), UInt64(1))}")
   os.stdio.println("${max_u64(UInt64(n % 50), UInt64(1))}")

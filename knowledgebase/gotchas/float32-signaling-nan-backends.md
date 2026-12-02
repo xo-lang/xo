@@ -62,3 +62,17 @@ was scripts/stdcorpus's protoQuietFl and TestProtoQuietFl).
 CPU's convert. This is specified now (decision 0767), not a bug: a fuzz
 reference for a `view[Float32]` read sets the quiet bit of a signaling NaN
 (regionfuzz_test.go rgQuiet), and bit-exact code reads `UInt32`.
+
+## Update (2026-12-02, task #1154): Float(x) of a Float32 must quiet
+
+Status: Observed. Natively a Float32 is a double holding its float32
+value (decision 0101), and that double may be a signaling NaN:
+`Float32.from_bits(0x7fa00000)` keeps it so that `to_bits` gives the
+bits back. `Float(x)` quiets it (`fcvt s, d` then `fcvt d, s`, as LLVM's
+`fpext`). Treating a Float32 parameter's double as already exact and
+widening with a move returned 0x7FF4000000000000 where the base and LLVM
+give the quiet 0x7FFC000000000000. The two conversions stay for a value
+that may be a NaN from outside a rounding (a parameter); widens of loads
+and Float32 operations, already quiet, are moves (task #788). Guard:
+golden f32_widen_exact (through a call, a function value and a direct
+widen).

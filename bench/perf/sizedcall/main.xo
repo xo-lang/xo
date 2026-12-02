@@ -1,0 +1,48 @@
+// Calls of small sized integer functions (task #1151): each checks its
+// operation (a fault on overflow) and, called through a function value,
+// is not inlined. The fault path's frame is made only on that path, so
+// the call that does not fault runs no prologue or epilogue (arm64 and
+// amd64; LLVM's own shrink wrapping already did this). Prints the
+// checksum, the same on every backend, and the elapsed microseconds.
+
+const N = 100000000
+
+fn add16(a: Int16, b: Int16) -> Int16 {
+  a + b
+}
+
+fn sub32(a: Int32, b: Int32) -> Int32 {
+  a - b
+}
+
+fn mul8(a: Int8, b: Int8) -> Int8 {
+  a * b
+}
+
+fn add_u32(a: UInt32, b: UInt32) -> UInt32 {
+  a + b
+}
+
+fn run(k: Int) -> Int {
+  let f16: List[fn(Int16, Int16) -> Int16] = [add16]
+  let f32: List[fn(Int32, Int32) -> Int32] = [sub32]
+  let f8: List[fn(Int8, Int8) -> Int8] = [mul8]
+  let fu: List[fn(UInt32, UInt32) -> UInt32] = [add_u32]
+  var s = 0
+  for i in 0..N {
+    let j = (i + k) & 63
+    let a = f16[0](Int16(j), Int16(j + 1))
+    let b = f32[0](Int32(i & 65535), Int32(j))
+    let c = f8[0](Int8(j & 7), Int8(3))
+    let d = fu[0](UInt32(j), UInt32(i & 1023))
+    s = s + Int(a) + Int(b) + Int(c) + Int(d)
+  }
+  s
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len()
+  let t = os.clock.now()
+  let s = run(n)
+  os.stdio.println("sizedcall ${s} ${os.clock.since(t).micros()}")
+}
