@@ -42,3 +42,46 @@ test "a v2 segment reads back entry by entry, damaged files hold none" {
   }, os)
   expect(code) == 0
 }
+
+// Task #299, 2026-12-02: past PACK_SEGS segments
+// a store rewrote the whole pack, 470 ms of the compiler's fn pack on
+// every fourth edit; now the small segments merge and the base stays.
+test "past PACK_SEGS the small segments merge and the large base stays" {
+  let code = testing.run_main(fn(o: Os) -> () ! Error {
+    let dir = pack_dir(o, "/c", "fn", "t")
+    let p0 = Pack{root: "/c", dir: dir}
+    var keys: List[Str] = []
+    var w = seg_begin(o, p0) ?? { expect(false) == true; return }
+    for i in 0..40 {
+      w.add(o, "base${i}", o.rand.bytes(2000))
+      keys.push("base${i}")
+    }
+    expect(w.end(o) > 0) == true
+    var base_name = ""
+    for fi in o.fs.read_dir(dir)? {
+      base_name = fi.name
+    }
+    for s in 0..PACK_SEGS - 1 {
+      var ws = seg_begin(o, p0) ?? { expect(false) == true; return }
+      ws.add(o, "small${s}", "entry ${s}".bytes())
+      keys.push("small${s}")
+      expect(ws.end(o) > 0) == true
+    }
+    let (got, p) = cache_get_packed(o, "/c", "fn", "t", keys + ["new"], 1)
+    expect(p.segs.len()) == PACK_SEGS
+    expect(got.len()) == keys.len()
+    pack_store(o, p, got, src_of_map({"new": b"the new entry"}))
+    var names: List[Str] = []
+    for fi in o.fs.read_dir(dir)? {
+      if is_segment(fi.name) {
+        names.push(fi.name)
+      }
+    }
+    expect(names.contains(base_name)) == true
+    expect(names.len()) == 2
+    let (again, _) = cache_get_packed(o, "/c", "fn", "t", keys + ["new"], 1)
+    expect(again.len()) == keys.len() + 1
+    expect(again.get("small1")) == Some("entry 1".bytes())
+  }, os)
+  expect(code) == 0
+}
