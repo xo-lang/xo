@@ -1,8 +1,9 @@
 # 0779: An opt-in RVA22U64 level for linux/riscv64
 
-Status: Proposed (Xo Lang 1, 2026-12-02, task #1174; owner decision
-#592 asked for this ADR before the native backend resumes). The owner
-decides.
+Status: Accepted as written (owner, 2026-12-02, xw ask #593, decision
+#594: opt-in XO_RISCV64=rva22u64, default rva20u64). Was: Proposed (Xo
+Lang 1, 2026-12-02, task #1174; owner decision #592 asked for this ADR
+before the native backend resumes).
 
 ## Context
 
