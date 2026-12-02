@@ -8,6 +8,7 @@
 #
 # XO is the xo binary (its std at XO/../../std), BACKEND arm64, amd64 or
 # llvm, or default (no --backend: the native one, decision 0270),
+# XO_GOLDEN_TARGET (os/arch) adds --target to every build,
 # OUTDIR gets the binaries, build logs, and summary.txt (one `ok NAME`,
 # `FAIL NAME`, `BUILD NAME`, or `skip NAME` line each). NAMEs restrict the run to
 # those goldens. Exits 1 when any failed. XO_GOLDEN_JOBS goldens build
@@ -80,6 +81,9 @@ for n in $names; do
     continue
   fi
   if [ "$backend" = default ]; then set -- ; else set -- --backend="$backend"; fi
+  # XO_GOLDEN_TARGET: build for that target (offload-amd64.sh on the
+  # windows/arm64 VM, whose xo may be an x64 one under emulation, task #1148)
+  [ -n "${XO_GOLDEN_TARGET:-}" ] && set -- "$@" --target="$XO_GOLDEN_TARGET"
   if ! (cd "$d" && "$xo" build "$@" -o "$out/bin/$n" .) >"$out/log/$n.build" 2>&1; then
     echo "BUILD $n" | tee -a "$sum"
     tail -5 "$out/log/$n.build"
