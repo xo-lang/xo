@@ -4,7 +4,7 @@
 # the release archive and the seeds; a maintainer step, never run on
 # users' machines.
 #
-#   scripts/race-runtime.sh WORKDIR OUTDIR [linux-arm64|linux-amd64|darwin-amd64|windows-amd64]
+#   scripts/race-runtime.sh WORKDIR OUTDIR [linux-arm64|linux-amd64|darwin-amd64|windows-amd64|freebsd-amd64|freebsd-arm64]
 #
 # Downloads the pinned sources into WORKDIR (checked against the pinned
 # SHA-256 sums), builds with clang, cmake, and ninja (cmake and ninja from
@@ -149,6 +149,46 @@ if [ "${3:-}" = linux-arm64 ] || [ "${3:-}" = linux-amd64 ]; then
   fi
 fi
 
+# freebsd-amd64 and freebsd-arm64 (ADR 0573 addendum 2026-12-02, task
+# #641): cross compiled with clang for FreeBSD 14 against a FreeBSD
+# sysroot's headers ($XO_FREEBSDSYSROOT, scripts/freebsd-sysroot.sh ARCH
+# DIR), as a static archive Xo's ELF linker links into a --race program
+# that links FreeBSD's C library dynamically. Nothing is linked here, so
+# no FreeBSD machine is needed. On the Mac it runs in Docker linux/arm64
+# (Apple's toolchain has no llvm-ar for ELF archives) with the sysroot's
+# usr/include copied into WORKDIR.
+fbsd=""
+case "${3:-}" in freebsd-amd64|freebsd-arm64) fbsd=${3#freebsd-} ;; esac
+if [ -n "$fbsd" ]; then
+  an=$([ "$fbsd" = arm64 ] && echo aarch64 || echo x86_64)
+  if [ "$(uname -s)" = Darwin ]; then
+    here=$(cd "$(dirname "$0")" && pwd)
+    sr=${XO_FREEBSDSYSROOT:?race-runtime.sh: freebsd-$fbsd needs XO_FREEBSDSYSROOT (scripts/freebsd-sysroot.sh $fbsd DIR)}
+    [ -f "$sr/usr/include/pthread.h" ] || { echo "race-runtime.sh: $sr/usr/include/pthread.h missing: not a FreeBSD sysroot" >&2; exit 1; }
+    cp "$0" "$work/race-runtime.sh"
+    rm -rf "${work:?}/sysroot"
+    mkdir -p "$work/sysroot/usr"
+    cp -R "$sr/usr/include" "$work/sysroot/usr/"
+    fetch "$work/w/dl/llvm-project-$LLVM_VERSION.src.tar.xz"
+    XO_DOCKER_ROOT=1 nice -n 10 "$here/docker-linux.sh" arm64 "$work" -- env XO_FREEBSDSYSROOT=/work/sysroot bash /work/race-runtime.sh /work/w /work/out "$3"
+    a="$work/out/lib/xo/race/$3/libclang_rt.tsan-$an.a"
+    [ -s "$a" ] || { echo "race-runtime.sh: Docker build wrote no $a" >&2; exit 1; }
+    mkdir -p "$out/lib/xo/race"
+    rm -rf "${out:?}/lib/xo/race/$3"
+    cp -R "$work/out/lib/xo/race/$3" "$out/lib/xo/race/"
+    cp "$work/out/lib/xo/race/LICENSE.TXT" "$out/lib/xo/race/"
+    echo "$out/lib/xo/race/$3/libclang_rt.tsan-$an.a"
+    exit 0
+  fi
+  sr=${XO_FREEBSDSYSROOT:?race-runtime.sh: freebsd-$fbsd needs XO_FREEBSDSYSROOT}
+  fmiss=""
+  for t in clang llvm-ar cmake ninja xz curl; do command -v $t >/dev/null || fmiss="$fmiss $t"; done
+  if [ -n "$fmiss" ] && [ "$(id -u)" = 0 ]; then
+    (apt-get update -qq && apt-get install -y -qq clang llvm cmake ninja-build python3 python3-venv xz-utils curl) >/dev/null 2>&1
+  fi
+  for t in clang llvm-ar xz; do command -v $t >/dev/null || { echo "race-runtime.sh: freebsd-$fbsd needs $t" >&2; exit 1; }; done
+  goos=freebsd goarch=$fbsd lib=libclang_rt.tsan-$an.a target=clang_rt.tsan-$an libdir=freebsd
+else
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) goos=darwin goarch=arm64 lib=libclang_rt.tsan_osx_dynamic.dylib target=clang_rt.tsan_osx_dynamic libdir=darwin ;;
   Linux-aarch64) goos=linux goarch=arm64 lib=libclang_rt.tsan-aarch64.a target=clang_rt.tsan-aarch64 libdir=linux ;;
@@ -162,6 +202,7 @@ if [ "$goos" = darwin ] && [ "${3:-}" = darwin-amd64 ]; then
 fi
 if [ -n "${3:-}" ] && [ "$3" != "$goos-$goarch" ]; then
   echo "race-runtime.sh: cannot build $3 on this host ($goos-$goarch)" >&2; exit 2
+fi
 fi
 missing=""
 for t in clang cmake ninja curl xz; do command -v $t >/dev/null || missing=1; done
@@ -230,7 +271,20 @@ pmap="-ffile-prefix-map=$work=. -fdebug-prefix-map=$work=."
 cflags=$pmap
 cxxflags=$pmap
 platform=()
-if [ "$goos" = linux ] && [ "$goarch" = amd64 ]; then
+if [ "$goos" = freebsd ]; then
+  # FreeBSD 14 through clang's driver, compile only (try_compile builds a
+  # static library: no FreeBSD libraries to link against here); the same
+  # code model as Linux's archives below
+  tt=$an-unknown-freebsd14.0
+  cflags="$cflags -ftls-model=initial-exec"
+  cxxflags="$cxxflags -fno-threadsafe-statics -ftls-model=initial-exec"
+  if [ "$goarch" = arm64 ]; then cflags="$cflags -mno-outline-atomics"; cxxflags="$cxxflags -mno-outline-atomics"; fi
+  platform=(-DCMAKE_SYSTEM_NAME=FreeBSD -DCMAKE_SYSTEM_PROCESSOR=$an -DCMAKE_SYSROOT=$sr
+    -DCMAKE_C_COMPILER_TARGET=$tt -DCMAKE_CXX_COMPILER_TARGET=$tt -DCMAKE_ASM_COMPILER_TARGET=$tt
+    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON
+    -DCMAKE_AR=$(command -v llvm-ar) -DCMAKE_RANLIB=$(command -v llvm-ranlib || command -v llvm-ar)
+    -DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF)
+elif [ "$goos" = linux ] && [ "$goarch" = amd64 ]; then
   # no thread safe statics (as arm64's below); initial exec TLS, which
   # Xo's ELF linker relaxes to local exec (sanitizer_coverage's
   # __sancov_lowest_stack was general dynamic: an R_X86_64_TLSGD and a

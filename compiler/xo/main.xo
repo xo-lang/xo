@@ -2737,16 +2737,23 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
       fail(os, "freebsd: `use c` needs FreeBSD's headers: set XO_FREEBSDSYSROOT to an unpacked base.txz of FreeBSD 14.5 for ${march} (toolchain.md \"FreeBSD\")")
     }
     // printf's family and <ctype.h>'s tables (fbsdstdio.xo): written
-    // once per build directory, compiled beside the binding's C
-    let shim = "${dir}/xo_fbsd_stdio.c"
-    // xo:allow XO0903 a failed read writes the same text again
-    if (os.fs.read(shim).ok() ?? b"") != FBSD_STDIO_C.bytes() {
-      match os.fs.write(shim, FBSD_STDIO_C.bytes()) {
-        Ok(_) => {}
-        Err(e) => fail(os, "freebsd `use c`: ${e}")
+    // once per build directory, compiled beside the binding's C. A --race
+    // link takes the C library dynamically (ADR 0573 addendum), so the
+    // binding calls libc.so.7 and the shim stays out: its pthread mutexes
+    // were defined twice beside ThreadSanitizer's interceptors (task #641)
+    var csrc_in = lk.srcs
+    if !o.race {
+      let shim = "${dir}/xo_fbsd_stdio.c"
+      // xo:allow XO0903 a failed read writes the same text again
+      if (os.fs.read(shim).ok() ?? b"") != FBSD_STDIO_C.bytes() {
+        match os.fs.write(shim, FBSD_STDIO_C.bytes()) {
+          Ok(_) => {}
+          Err(e) => fail(os, "freebsd `use c`: ${e}")
+        }
       }
+      csrc_in.push(shim)
     }
-    let (csrcs, cerr) = c_objects(os, clang, freebsd_cflags(march, sysroot) + ["-ffunction-sections", "-fdata-sections"], lk.srcs + [shim], dir, trimpath_eff(o))
+    let (csrcs, cerr) = c_objects(os, clang, freebsd_cflags(march, sysroot) + ["-ffunction-sections", "-fdata-sections"], csrc_in, dir, trimpath_eff(o))
     if !cerr.is_empty() {
       os.stdio.eprint(cerr)
       fail(os, "${clang} failed (freebsd `use c` compiles with clang: set XO_CLANG)")

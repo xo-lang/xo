@@ -2265,7 +2265,11 @@ fn map_stack_os(size: Int, page: Int, hooks: Int) -> Int {
     }
     4 => {
       // FreeBSD: MAP_PRIVATE | MAP_ANON (no MAP_NORESERVE: it overcommits
-      // anonymous memory by default), the guard page PROT_NONE
+      // anonymous memory by default), the guard page PROT_NONE; under
+      // ThreadSanitizer the C library's (--race, ADR 0573's addendum)
+      if hooks != 0 && sanhook.tsan() {
+        return sanhook.stack_map(size, page)
+      }
       let m = freebsd.mmap(0, size, 3, freebsd.MAP_PRIVATE | freebsd.MAP_ANON, -1, 0)
       if m < 0 && m > -4096 {
         rt.tlocal_set(4, (0).wrapping_sub(m))
@@ -2323,7 +2327,11 @@ fn unmap_stack_os(m: Int, size: Int, hooks: Int) {
       let _r = sys_darwin.munmap(m, size)
     }
     4 => {
-      let _r = freebsd.munmap(m, size)
+      if hooks != 0 && sanhook.tsan() {
+        sanhook.stack_unmap(m, size)
+      } else {
+        let _r = freebsd.munmap(m, size)
+      }
     }
     3 => {
       // MEM_RELEASE; the arena's are kept (windows --race)
@@ -2585,6 +2593,8 @@ pub fn root_main(p: Int, w: Int, mf: Int) {
       spinning = 1
     }
   }
+  // main's end (sanhook.hook's release of its fiber) before the exit
+  sanhook.acquire(mf)
   rt.slot_add(p, P_ALIVE, -1, SEQ_CST)
   rt.slot_add(dlk, DLK_LOOPS, -1, SEQ_CST)
 }
@@ -4368,6 +4378,9 @@ fn guard_map_os(size: Int) -> Int {
       m
     }
     4 => {
+      if sanhook.tsan() {
+        return 0
+      }
       let m = freebsd.mmap(0, size, 3, freebsd.MAP_PRIVATE | freebsd.MAP_ANON, -1, 0)
       if m < 0 && m > -4096 {
         return 0

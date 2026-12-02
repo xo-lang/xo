@@ -146,3 +146,88 @@ func TestFreeBSDSqliteMathLinks(t *testing.T) {
 		})
 	}
 }
+
+// TestFreeBSDRaceUseCLinks (task #641): a FreeBSD --race program whose
+// `use c` binding calls mmap and pthread's mutexes links, with mmap
+// defined in the executable (ThreadSanitizer's interceptor, which the C
+// call binds to) but not exported, so libc's own mmap of /dev/pvclock under
+// clock_gettime's interceptor stays in libc (it deadlocked the runtime's
+// allocator on a KVM guest). Before the fix the link failed:
+// "pthread_mutex_init is defined in .../xo_fbsd_stdio-....o and in
+// .../libclang_rt.tsan-x86_64.a(tsan_interceptors_posix.cpp.o)" (the static
+// shim was compiled into a link that takes libc dynamically). Needs
+// FreeBSD's headers ($XO_FREEBSDSYSROOT, else ~/xo-ci/fbsysroot/ARCH) and
+// the race runtime (lib/xo/race/freebsd-ARCH); skipped without them.
+func TestFreeBSDRaceUseCLinks(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("cross builds a --race program for two targets")
+	}
+	cli, err := xotool.Command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join("..", "llvm", "testdata", "race_usec_mmap")
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			t.Parallel()
+			sysroot := os.Getenv("XO_FREEBSDSYSROOT")
+			if sysroot == "" {
+				home, _ := os.UserHomeDir()
+				sysroot = filepath.Join(home, "xo-ci", "fbsysroot", arch)
+			}
+			if _, err := os.Stat(filepath.Join(sysroot, "usr", "include")); err != nil {
+				t.Skipf("no FreeBSD %s headers at %s", arch, sysroot)
+			}
+			if _, err := os.Stat(filepath.Join("..", "..", "lib", "xo", "race", "freebsd-"+arch)); err != nil {
+				t.Skipf("no FreeBSD %s race runtime (scripts/race-runtime.sh)", arch)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			bin := filepath.Join(t.TempDir(), "b")
+			args := append(append([]string{}, cli[1:]...), "build", "--race", "--target=freebsd/"+arch, "-o", bin, ".")
+			cmd := testtmp.Guard(exec.CommandContext(ctx, cli[0], args...))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "XO_FREEBSDSYSROOT="+sysroot)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("xo %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
+			}
+			f, err := elf.Open(bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			syms, err := f.Symbols()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defined := map[string]bool{}
+			for _, s := range syms {
+				if s.Section != elf.SHN_UNDEF {
+					defined[s.Name] = true
+				}
+			}
+			if !defined["mmap"] || !defined["mc_map"] {
+				t.Errorf("mmap defined %v, mc_map defined %v: want both in the executable", defined["mmap"], defined["mc_map"])
+			}
+			dyn, err := f.DynamicSymbols()
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported := map[string]bool{}
+			for _, s := range dyn {
+				if s.Section != elf.SHN_UNDEF {
+					exported[s.Name] = true
+				}
+			}
+			if exported["mmap"] {
+				t.Error("mmap is exported: libc's own mmap (kvmclock's /dev/pvclock) would reach the interceptor")
+			}
+			if !exported["pthread_mutex_lock"] || !exported["thr_exit"] {
+				t.Errorf("pthread_mutex_lock exported %v, thr_exit exported %v: want the other interceptors exported", exported["pthread_mutex_lock"], exported["thr_exit"])
+			}
+		})
+	}
+}

@@ -163,6 +163,21 @@ FreeBSD it runs on (base, always present), as a Linux one needs glibc.
 Xo's ELF linker gains a FreeBSD dynamic mode (its interpreter, libraries
 and symbol versions). Nothing changes for a build without `--race`.
 
+The link exports ThreadSanitizer's interceptors (as clang's link does
+with compiler-rt's dynamic list) except `mmap` (2026-12-02, task #641,
+the lead's OK): on a KVM guest libc's first clock read maps /dev/pvclock
+inside the `clock_gettime` interceptor, and the exported `mmap`
+interceptor then deadlocked the runtime's allocator (base clang's
+`-fsanitize=thread` hangs the same way;
+gotchas/freebsd-tsan-kvmclock-deadlock.md). What ThreadSanitizer no longer
+sees: the C library's own internal mmaps (jemalloc's arenas, the vdso
+clock page, libthr's stacks), which bind to libc's `mmap`. The program's
+mmaps (Xo's runtime's, through sanhook under `--race`, and a `use c`
+binding's) bind to the interceptor in the static link and are seen as
+before. A `use
+c` binding in a `--race` build calls libc.so.7, so fbsdstdio.xo's static
+shim stays out of it.
+
 Alternatives: keep `--race` on FreeBSD on the LLVM backend (needs clang
 on the machine; it stays the fallback while the native route lands);
 Go's flavor of TSan (lib/tsan/go, the Windows route, decision 0273): it

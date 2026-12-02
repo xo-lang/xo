@@ -611,6 +611,11 @@ pub fn hook(kind: Int, w: Int, f: Int) {
     }
     1 => {
       if t {
+        // the fiber's end happens before what waits for it through the
+        // scheduler's atomics (main's: pool.root_main acquires f, then
+        // the process exits): the switch orders nothing, so the C
+        // library's exit raced main's last writes (task #641)
+        sys_c.weak___tsan_release(f)
         sys_c.weak___tsan_switch_to_fiber(rt.mem_load(w, W_TSAN, 8), switch_flag())
       }
       if a {
@@ -697,9 +702,14 @@ pub fn thread_run(f: Int, arg: Int, size: Int, n: Int) -> Bool {
 /// table (pool.xo map_stack's contract).
 pub fn stack_map(size: Int, page: Int) -> Int {
   // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
-  let m = sys_c.mmap(0, size, 3, 16418, -1, 0)
+  // (FreeBSD: MAP_PRIVATE | MAP_ANON, which overcommits by default)
+  let bsd = target.os == TargetOs.FreeBSD
+  let m = sys_c.mmap(0, size, 3, if bsd { 4098 } else { 16418 }, -1, 0)
   if m == -1 {
-    rt.tlocal_set(4, rt.mem_load(sys_c.weak___errno_location(), 0, 4))
+    // FreeBSD's errno is __error(), which sys_c cannot also declare weak
+    // (macOS declares it strong in sys_darwin): ENOMEM, mmap's anonymous
+    // failure
+    rt.tlocal_set(4, if bsd { 12 } else { rt.mem_load(sys_c.weak___errno_location(), 0, 4) })
     return 0
   }
   let _p = sys_c.mprotect(m, page, 0)
@@ -720,8 +730,8 @@ pub fn sanitized() -> Bool { tsan() || rt.sym_present("__sanitizer_start_switch_
 /// build's heap, heapos.xo map): its address, or 0.
 pub fn heap_map(size: Int) -> Int {
   // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS (Linux 0x22,
-  // macOS 0x1002)
-  let flags = if target.os == TargetOs.Darwin { 4098 } else { 34 }
+  // macOS and FreeBSD 0x1002)
+  let flags = if target.os is TargetOs.Darwin | TargetOs.FreeBSD { 4098 } else { 34 }
   let m = sys_c.mmap(0, size, 3, flags, -1, 0)
   if m == -1 { 0 } else { m }
 }

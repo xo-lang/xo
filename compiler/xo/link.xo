@@ -519,8 +519,9 @@ fn nolibc(os: Os, o: Opts, c: check.Checker, tgoos: Str) -> Bool {
   }
   if tgoos == "freebsd" {
     // FreeBSD has only Xo's ELF linker and no C library (decision 0573
-    // stage 1): a `use c` program does not build for it yet
-    return true
+    // stage 1), but for --race: ThreadSanitizer's runtime is built on
+    // FreeBSD's C library (ADR 0573's addendum of 2026-12-02)
+    return !o.race
   }
   if tgoos != "linux" || o.race || !o.lib.is_empty() {
     return false

@@ -31,7 +31,13 @@ fn macho_link(os: Os, ctx: Ctx, tgoos: Str, flags: List[Str], srcs: List[Str], o
     return elf_link(os, ctx, flags, srcs, out, nolibc, strip, race_rt, split, release, false)
   }
   if tgoos == "freebsd" {
-    return elf_link(os, ctx, flags, srcs, out, true, strip, "", split, release, true)
+    // static with no C library, but --race: FreeBSD's C library,
+    // dynamically, and ThreadSanitizer's archive whole (ADR 0573's
+    // addendum of 2026-12-02)
+    if !race_rt.is_empty() && nolibc {
+      return "--race links with the C library (ThreadSanitizer's runtime needs it): not with XO_NOLIBC=1"
+    }
+    return elf_link(os, ctx, flags, srcs, out, race_rt.is_empty(), strip, race_rt, split, release, true)
   }
   let (objs, bad) = ld_objects(srcs)
   if !bad.is_empty() {
@@ -275,7 +281,7 @@ fn race_rt_beside(os: Os, race_rt: Str, out: Str) -> Str {
 /// scripts/race-runtime.sh and release.sh) and its file there: the one
 /// list race_runtime and the --race messages read.
 fn race_files() -> List[(Str, Str)] {
-  [("darwin/arm64", "libclang_rt.tsan_osx_dynamic.dylib"), ("darwin/amd64", "libclang_rt.tsan_osx_dynamic.dylib"), ("linux/arm64", "libclang_rt.tsan-aarch64.a"), ("linux/amd64", "libclang_rt.tsan-x86_64.a"), ("windows/amd64", "race_windows_amd64.syso")]
+  [("darwin/arm64", "libclang_rt.tsan_osx_dynamic.dylib"), ("darwin/amd64", "libclang_rt.tsan_osx_dynamic.dylib"), ("linux/arm64", "libclang_rt.tsan-aarch64.a"), ("linux/amd64", "libclang_rt.tsan-x86_64.a"), ("freebsd/arm64", "libclang_rt.tsan-aarch64.a"), ("freebsd/amd64", "libclang_rt.tsan-x86_64.a"), ("windows/amd64", "race_windows_amd64.syso")]
 }
 
 /// race_files' targets as prose: "darwin/arm64, ... and windows/amd64".
@@ -421,7 +427,7 @@ fn elf_link(os: Os, ctx: Ctx, flags: List[Str], srcs: List[Str], out: Str, stati
   let debug_link = if split { "${base_name(out)}.debug" } else { "" }
   // the program's own sections after std's, and std's half (decision
   // 0420), unless XO_STD_HALF=off
-  let eopts = macho.ElfLinkOpts{static: static, strip: strip, debug_link: debug_link, release: release, split_prog: !ctx.sep_store.is_empty() && (os.env.get("XO_STD_HALF") ?? "") != "off", data_shift: data_shift(os.env.get("XO_DATA_SHIFT") ?? ""), branch_reach: branch_reach(os.env.get("XO_BRANCH_REACH") ?? "")}
+  let eopts = macho.ElfLinkOpts{static: static, freebsd: freebsd, strip: strip, debug_link: debug_link, release: release, split_prog: !ctx.sep_store.is_empty() && (os.env.get("XO_STD_HALF") ?? "") != "off", data_shift: data_shift(os.env.get("XO_DATA_SHIFT") ?? ""), branch_reach: branch_reach(os.env.get("XO_BRANCH_REACH") ?? "")}
   let ts = os.clock.now()
   let linked = if !through { macho.link_elf_split(parts + ins, eopts) } else { elf_store_laps(os, ctx, ins, store, lazy, store_n, eopts) }
   if !store_path.is_empty() && !store.is_empty() {

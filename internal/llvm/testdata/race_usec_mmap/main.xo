@@ -1,0 +1,8 @@
+// task #641: a FreeBSD --race program whose `use c` binding calls mmap and
+// pthread's mutexes (TestFreeBSDRaceUseCLinks; run on a FreeBSD VM it
+// prints mc_map 7).
+use c "mc.h" link "mc.c"
+
+fn main(os: Os) {
+  os.stdio.println("mc_map ${mc.mc_map(4096)}")
+}

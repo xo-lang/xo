@@ -843,7 +843,7 @@ func TestRaceDefaultNative(t *testing.T) {
 	fb.Env = append(env[:len(env):len(env)], "XO_STD="+filepath.Join(bare, "std"))
 	b, err := fb.CombinedOutput()
 	// the targets come from race_files, so a shipped one cannot go missing
-	if err == nil || !strings.Contains(string(b), "no native ThreadSanitizer runtime ships for darwin/arm64") || !strings.Contains(string(b), "darwin/arm64, darwin/amd64, linux/arm64, linux/amd64 and windows/amd64 have one") {
+	if err == nil || !strings.Contains(string(b), "no native ThreadSanitizer runtime ships for darwin/arm64") || !strings.Contains(string(b), "darwin/arm64, darwin/amd64, linux/arm64, linux/amd64, freebsd/arm64, freebsd/amd64 and windows/amd64 have one") {
 		t.Errorf("xo build --race with no runtime and no clang: %v, want the no native runtime error:\n%s", err, b)
 	}
 }

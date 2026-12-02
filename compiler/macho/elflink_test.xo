@@ -200,3 +200,72 @@ test "an ELF object in atoms mode has a section per symbol, and the link keeps w
   expect(whole.find(b"\xe0\x00\x80\xd2") != None) == true
   expect(exe.len() < whole.len()) == true
 }
+
+test "a FreeBSD dynamic ELF link (--race, ADR 0573's addendum) loads with ld-elf.so.1, needs libthr, libm and libc, and has no glibc versions" {
+  let src = "\t.text\n\t.globl main\n\t.p2align 2\n\t.type main, %function\nmain:\n\tstp x29, x30, [sp, #-16]!\n\tbl getpid\n\tldp x29, x30, [sp], #16\n\tret\n"
+  let obj = assemble_elf(src.bytes()).or_fault("assemble")
+  let exe = link_elf([LinkInput{path: "f.o", data: obj}], ElfLinkOpts{freebsd: true}).or_fault("link")
+  let interp = bstr(elf_section(exe, ".interp").or_fault(".interp"))
+  expect(interp.starts_with("/libexec/ld-elf.so.1"))
+  let dynstr = bstr(elf_section(exe, ".dynstr").or_fault(".dynstr"))
+  for lib in ["libthr.so.3", "libm.so.5", "libc.so.7", "getpid", "__libc_start1", "environ", "__progname"] {
+    expect(dynstr.contains(lib))
+  }
+  expect(!dynstr.contains("GLIBC_"))
+  expect(!dynstr.contains("libc.so.6"))
+  // no unwinder named: no libgcc_s.so.1
+  expect(!dynstr.contains("libgcc_s.so.1"))
+  // no DT_VERSYM, DT_VERNEED or DT_VERNEEDNUM: FreeBSD's loader reads an
+  // empty DT_VERNEED table's first entry and refuses it
+  expect(elf_dyn_tag(exe, 0x6ffffff0)) == -1
+  expect(elf_dyn_tag(exe, 0x6ffffffe)) == -1
+  expect(elf_dyn_tag(exe, 0x6fffffff)) == -1
+  // the glibc link of the same object keeps its loader and versions
+  let gl = link_elf([LinkInput{path: "f.o", data: obj}], ElfLinkOpts{}).or_fault("glibc link")
+  expect(bstr(elf_section(gl, ".interp").or_fault(".interp")).starts_with("/lib/ld-linux-aarch64.so.1"))
+  expect(bstr(elf_section(gl, ".dynstr").or_fault(".dynstr")).contains("GLIBC_"))
+  expect(elf_dyn_tag(gl, 0x6fffffff) > 0)
+}
+
+test "a FreeBSD dynamic ELF link that names the unwinder (ThreadSanitizer's _Unwind_Backtrace) needs libgcc_s.so.1, which holds it on FreeBSD" {
+  let src = "\t.text\n\t.globl main\n\t.p2align 2\n\t.type main, %function\nmain:\n\tstp x29, x30, [sp, #-16]!\n\tbl _Unwind_Backtrace\n\tldp x29, x30, [sp], #16\n\tret\n"
+  let obj = assemble_elf(src.bytes()).or_fault("assemble")
+  let exe = link_elf([LinkInput{path: "u.o", data: obj}], ElfLinkOpts{freebsd: true}).or_fault("link")
+  let dynstr = bstr(elf_section(exe, ".dynstr").or_fault(".dynstr"))
+  expect(dynstr.contains("_Unwind_Backtrace"))
+  expect(dynstr.contains("libgcc_s.so.1"))
+  expect(dynstr.contains("libc.so.7"))
+}
+
+test "a FreeBSD dynamic ELF link exports ThreadSanitizer's interceptors (thr_exit beside ___interceptor_thr_exit), so libthr's thread end reaches them, and no other defined name" {
+  let src = "\t.text\n\t.globl main\n\t.p2align 2\n\t.type main, %function\nmain:\n\tret\n\t.globl ___interceptor_thr_exit\n\t.type ___interceptor_thr_exit, %function\n___interceptor_thr_exit:\n\tret\n\t.globl thr_exit\n\t.type thr_exit, %function\nthr_exit:\n\tret\n\t.globl xo_helper_fn\n\t.type xo_helper_fn, %function\nxo_helper_fn:\n\tbl getpid\n\tret\n"
+  let obj = assemble_elf(src.bytes()).or_fault("assemble")
+  let exe = link_elf([LinkInput{path: "i.o", data: obj}], ElfLinkOpts{freebsd: true}).or_fault("link")
+  let dynstr = bstr(elf_section(exe, ".dynstr").or_fault(".dynstr"))
+  // the interceptor's own name is not exported, so thr_exit here is the export
+  expect(!dynstr.contains("___interceptor_thr_exit"))
+  expect(dynstr.contains("thr_exit"))
+  expect(!dynstr.contains("xo_helper_fn"))
+  expect(dynstr.contains("environ"))
+}
+
+test "a FreeBSD dynamic ELF link does not export the mmap interceptor, so libc's mmap of /dev/pvclock under clock_gettime's interceptor does not deadlock ThreadSanitizer's allocator" {
+  let src = "\t.text\n\t.globl main\n\t.p2align 2\n\t.type main, %function\nmain:\n\tret\n\t.globl ___interceptor_mmap\n\t.type ___interceptor_mmap, %function\n___interceptor_mmap:\n\tret\n\t.globl mmap\n\t.type mmap, %function\nmmap:\n\tret\n\t.globl ___interceptor_munmap\n\t.type ___interceptor_munmap, %function\n___interceptor_munmap:\n\tret\n\t.globl munmap\n\t.type munmap, %function\nmunmap:\n\tret\n"
+  let obj = assemble_elf(src.bytes()).or_fault("assemble")
+  let exe = link_elf([LinkInput{path: "m.o", data: obj}], ElfLinkOpts{freebsd: true}).or_fault("link")
+  let dynstr = bstr(elf_section(exe, ".dynstr").or_fault(".dynstr"))
+  // munmap stays exported; mmap is the one left out (task #641, KVM pvclock)
+  expect(dynstr.contains("munmap"))
+  expect(!dynstr.replace("munmap", "").contains("mmap"))
+}
+
+test "a FreeBSD arm64 _start passes the loader's cleanup from x2 (x1 is the main object), so exit does not call into data" {
+  let src = "\t.text\n\t.globl main\n\t.p2align 2\n\t.type main, %function\nmain:\n\tret\n"
+  let obj = assemble_elf(src.bytes()).or_fault("assemble")
+  let exe = link_elf([LinkInput{path: "s.o", data: obj}], ElfLinkOpts{freebsd: true}).or_fault("link")
+  let text = elf_section(exe, ".text").or_fault(".text")
+  // mov x3, x2 (orr x3, xzr, x2) gives __libc_start1 its cleanup
+  expect(text.find(b"\xe3\x03\x02\xaa") != None) == true
+  // mov x3, x1 handed atexit rtld's obj_main, and exit jumped to it (task #641)
+  expect(text.find(b"\xe3\x03\x01\xaa") == None) == true
+}

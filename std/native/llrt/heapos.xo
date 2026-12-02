@@ -143,6 +143,9 @@ fn map_os(size: Int) -> Int {
       }
     }
     TargetOs.FreeBSD => {
+      if sanhook.sanitized() {
+        return libc_map(size)
+      }
       m = freebsd.mmap(0, size, 3, freebsd.MAP_PRIVATE | freebsd.MAP_ANON, -1, 0)
       if m < 0 && m > -4096 {
         m = 0
@@ -158,7 +161,8 @@ fn map_os(size: Int) -> Int {
   m
 }
 
-/// map through the C library (a sanitizer build on Linux or macOS),
+/// map through the C library (a sanitizer build on Linux, macOS or
+/// FreeBSD),
 /// counted.
 fn libc_map(size: Int) -> Int {
   let m = sanhook.heap_map(size)
@@ -264,6 +268,10 @@ fn unmap_os(m: Int, size: Int) {
       }
     }
     TargetOs.FreeBSD => {
+      if sanhook.sanitized() {
+        sanhook.heap_unmap(m, size)
+        return
+      }
       let _r = freebsd.munmap(m, size)
     }
     TargetOs.Wasi => {}
@@ -2717,9 +2725,13 @@ fn map_aligned(size: Int) -> Int {
       }
     }
     TargetOs.FreeBSD => {
-      m = freebsd.mmap(0, size.wrapping_shl(1), 3, freebsd.MAP_PRIVATE | freebsd.MAP_ANON, -1, 0)
-      if m < 0 && m > -4096 {
-        m = 0
+      if sanhook.sanitized() {
+        m = libc_map(size.wrapping_shl(1))
+      } else {
+        m = freebsd.mmap(0, size.wrapping_shl(1), 3, freebsd.MAP_PRIVATE | freebsd.MAP_ANON, -1, 0)
+        if m < 0 && m > -4096 {
+          m = 0
+        }
       }
     }
     TargetOs.Wasi => {}

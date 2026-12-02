@@ -154,6 +154,12 @@ pub struct ElfLinkOpts {
   /// instruction's ±128 MiB (BRANCH_REACH): a test's smaller value makes
   /// islands in a small program (LinkOpts.branch_reach)
   pub branch_reach: Int = 0
+  /// a FreeBSD executable linked against FreeBSD's C library (a --race
+  /// build, ADR 0573's addendum of 2026-12-02): /libexec/ld-elf.so.1,
+  /// libthr.so.3, libm.so.5 and libc.so.7, unversioned imports (the loader
+  /// binds each to its library's default version), and a start that
+  /// calls __libc_start1 as FreeBSD's crt1 does. Ignored with static.
+  pub freebsd: Bool = false
 }
 
 /// An input section, by its header index.
@@ -251,6 +257,10 @@ struct ELinker {
   comdats: Map[Bytes, Int] = {}
   imports: List[EImport] = []
   import_ix: Map[Bytes, Int] = {}
+  /// the program's names in .dynsym after the imports, for the C
+  /// library to find (FreeBSD's environ and __progname, crt1's on
+  /// FreeBSD, which libc.so.7 leaves undefined)
+  exports: List[Bytes] = []
   /// GOT slots: (import, object, symbol) with -1 for the absent parts
   got: List[(Int, Int, Int)] = []
   got_def: Map[(Int, Int), Int] = {}
@@ -349,6 +359,9 @@ pub fn link_elf_split(inputs: List[LinkInput], opts: ElfLinkOpts) -> Result[(Byt
     }
     if l.rv64 && l.opts.interp == "/lib/ld-linux-aarch64.so.1" {
       l.opts.interp = "/lib/ld-linux-riscv64-lp64d.so.1"
+    }
+    if l.opts.freebsd && l.opts.interp is "/lib/ld-linux-aarch64.so.1" | "/lib64/ld-linux-x86-64.so.2" {
+      l.opts.interp = "/libexec/ld-elf.so.1"
     }
   }
   l.link_rest()
@@ -728,6 +741,13 @@ fn (l: ELinker) undefined_in(lo: Int, hi: Int, gc: Bool, var seen: Map[Bytes, In
 /// and taken into the link.
 fn (var l: ELinker) synthesize_start() {
   var src = BytesBuilder.new()
+  // FreeBSD --race: ThreadSanitizer's runtime has no .preinit_array
+  // there (compiler-rt uses one only on Linux and Solaris), so _start
+  // calls __tsan_init before __libc_start1, with environ set for its
+  // options; else the first interceptor initializes it mid-call (an
+  // AnnotateIgnoreWritesBegin before it, its End after: CHECK failed
+  // ignore_reads_and_writes > 0)
+  let tsan_init = l.opts.freebsd && !l.opts.static && l.globals.contains("__tsan_init".bytes())
   src.write_str("// _start and the outline atomics of the link (decision 0182)\n\t.text\n")
   if l.opts.static {
     // the program's own (compiler/arm64 gen.xo's, under no C library)
@@ -735,6 +755,34 @@ fn (var l: ELinker) synthesize_start() {
       l.fail("no ${l.opts.entry}: a static link takes the program's (built with no C library)")
       return
     }
+  } else if !l.globals.contains(l.opts.entry.bytes()) && l.opts.freebsd && l.amd64 {
+    // FreeBSD's crt1 (lib/csu/amd64): rdi points at argc (argv and the
+    // environment after it), rsi the loader's cleanup;
+    // __libc_start1(argc, argv, env, cleanup, main), FreeBSD 14
+    src.write_str("\t.globl _start\n\t.type _start,@function\n_start:\n")
+    src.write_str("\txorl %ebp, %ebp\n\tandq $-16, %rsp\n\tmovq %rsi, %rcx\n\tmovq (%rdi), %rax\n\tleaq 8(%rdi), %rsi\n\tleaq 16(%rdi,%rax,8), %rdx\n\tmovq %rax, %rdi\n")
+    if tsan_init {
+      // the registers kept in callee-saved ones across __tsan_init
+      src.write_str("\tmovq %rdi, %r12\n\tmovq %rsi, %r13\n\tmovq %rdx, %r14\n\tmovq %rcx, %r15\n\tmovq %rdx, environ(%rip)\n\tcallq __tsan_init\n\tmovq %r12, %rdi\n\tmovq %r13, %rsi\n\tmovq %r14, %rdx\n\tmovq %r15, %rcx\n")
+    }
+    src.write_str("\tleaq main(%rip), %r8\n\tcallq *__libc_start1@GOTPCREL(%rip)\n\thlt\n")
+  } else if !l.globals.contains(l.opts.entry.bytes()) && l.opts.freebsd {
+    // FreeBSD's crt1 (lib/csu/aarch64): x0 points at argc, x1 is the
+    // main object and x2 the loader's cleanup (rtld_start.S); x1 passed
+    // as cleanup was registered with atexit, and a program that reached
+    // exit jumped into data (SIGBUS, task #641)
+    src.write_str("\t.globl _start\n\t.p2align 2\n\t.type _start, %function\n_start:\n")
+    src.write_str("\tmov x29, #0\n\tmov x30, #0\n\tmov x3, x2\n\tldr x9, [x0]\n\tadd x1, x0, #8\n\tadd x2, x0, #16\n\tadd x2, x2, x9, lsl #3\n\tmov x0, x9\n")
+    if tsan_init {
+      src.write_str("\tmov x19, x0\n\tmov x20, x1\n\tmov x21, x2\n\tmov x22, x3\n\tadrp x9, environ\n\tadd x9, x9, :lo12:environ\n\tstr x2, [x9]\n\tbl __tsan_init\n\tmov x0, x19\n\tmov x1, x20\n\tmov x2, x21\n\tmov x3, x22\n")
+    }
+    src.write_str("\tadrp x4, main\n\tadd x4, x4, :lo12:main\n\tbl __libc_start1\n\tbrk #1\n")
+  }
+  if !l.opts.static && l.opts.freebsd && !l.globals.contains("environ".bytes()) {
+    // crt1's environ and __progname (lib/csu/common/ignore_init.c):
+    // libc.so.7 leaves them undefined for the executable to define;
+    // __libc_start1 sets them from argv and the environment
+    src.write_str("\t.data\n\t.p2align 3\n\t.globl environ\nenviron:\n\t.quad 0\n\t.globl __progname\n__progname:\n\t.quad .Lxo_progname0\n.Lxo_progname0:\n\t.byte 0\n\t.p2align 3\n\t.text\n")
   } else if !l.globals.contains(l.opts.entry.bytes()) && l.amd64 {
     // glibc's crt1 on x86-64: rdx the loader's fini, the stack holds
     // argc and argv; the stack aligned for __libc_start_main
@@ -765,7 +813,7 @@ fn (var l: ELinker) synthesize_start() {
           return
         }
       }
-    } else if !l.opts.static && !l.rv64 {
+    } else if !l.opts.static && !l.rv64 && !l.opts.freebsd {
       // riscv64's glibc starts at 2.27, with no __xstat compatibility
       // to bridge
       match nonshared(n, l.amd64) {
@@ -1003,6 +1051,50 @@ fn (var l: ELinker) collect_imports() {
         }
       }
       l.fail("${ms.len()} names are not defined (a static link with no C library): ${ms.join(", ")}${hint}")
+    }
+    return
+  }
+  if l.opts.freebsd {
+    // FreeBSD's C library (ElfLinkOpts.freebsd): unversioned, so the
+    // loader looks each name up in every needed library in order (the
+    // threads in libthr.so.3, the math in libm.so.5, the rest in
+    // libc.so.7) and no .gnu.version_r entry names a library
+    for (name, weak) in und {
+      if !weak && xo_runtime_name(bstr(name)) {
+        l.fail("${bstr(name)} is not defined${rt_hint(bstr(name))}")
+        return
+      }
+      l.import_ix.put(name, l.imports.len())
+      l.imports.push(EImport{name: name, lib: "libc.so.7", ver: "", weak: weak})
+    }
+    // the unwinder (_Unwind_Backtrace, ThreadSanitizer's stacks) is
+    // libgcc_s.so.1 on FreeBSD, not libc.so.7
+    var unwind = false
+    for (name, _) in und {
+      unwind = unwind || bstr(name).starts_with("_Unwind_")
+    }
+    l.needed = if unwind { ["libthr.so.3", "libm.so.5", "libgcc_s.so.1", "libc.so.7"] } else { ["libthr.so.3", "libm.so.5", "libc.so.7"] }
+    for n in ["environ", "__progname"] {
+      if l.globals.contains(n.bytes()) {
+        l.exports.push(n.bytes())
+      }
+    }
+    // ThreadSanitizer's interceptors (each name N defined beside its
+    // ___interceptor_N) are exported, as clang's link does with
+    // compiler-rt's dynamic list, so the C library's own calls reach
+    // them: on FreeBSD a thread's end is the thr_exit interceptor, which
+    // libthr calls; unexported, pthread_join waited forever (task #641).
+    // mmap is the one left out: libc's own mmap of /dev/pvclock (the
+    // first clock read on a KVM guest) reached the interceptor, whose
+    // allocation read the clock again and waited on the allocator lock it
+    // held; clang's link hangs the same way. Xo's own mmap calls (and a
+    // use c binding's) bind to the interceptor in the link, so they are
+    // still seen; ThreadSanitizer no longer sees libc's own internal mmaps
+    for (name, _) in l.globals.entries() {
+      let s = bstr(name)
+      if s != "mmap" && !s.starts_with("___interceptor_") && l.globals.contains("___interceptor_${s}".bytes()) {
+        l.exports.push(name)
+      }
     }
     return
   }
@@ -1404,6 +1496,9 @@ fn (l: ELinker) dynstr() -> DynStr {
   for imp in l.imports {
     names.push(bstr(imp.name))
   }
+  for n in l.exports {
+    names.push(bstr(n))
+  }
   for (_, ver) in l.version_list() {
     names.push(ver)
   }
@@ -1423,7 +1518,7 @@ fn (l: ELinker) version_list() -> List[(Str, Str)] {
   var out: List[(Str, Str)] = []
   for lib in l.needed {
     for imp in l.imports {
-      if imp.lib == lib && !out.contains((lib, imp.ver)) {
+      if imp.lib == lib && !imp.ver.is_empty() && !out.contains((lib, imp.ver)) {
         out.push((lib, imp.ver))
       }
     }
@@ -1446,7 +1541,8 @@ fn elf_hash(name: Bytes) -> Int {
 }
 
 fn (var l: ELinker) layout() {
-  let ni = l.imports.len()
+  // .dynsym's entries: the imports, then the exports
+  let ni = l.imports.len() + l.exports.len()
   let ds = l.dynstr()
   // sizes of the synthetic sections
   let interp = l.opts.interp.bytes()
@@ -2122,7 +2218,7 @@ fn (var l: ELinker) eh_frame_hdr(eh: Bytes) -> Bytes {
 
 fn (var l: ELinker) write() -> Bytes {
   let ps = l.patches.sort_by(fn(p: Patch) -> Int { p.addr })
-  let ni = l.imports.len()
+  let ni = l.imports.len() + l.exports.len()
   let ds = l.dynstr()
   var body: List[Bytes] = []
   for _ in 0..O_COUNT {
@@ -2159,6 +2255,11 @@ fn (var l: ELinker) write() -> Bytes {
     chains.push(buckets[h])
     buckets[h] = k + 1
   }
+  for (k, n) in l.exports.indexed() {
+    let h = elf_hash(n) % nbucket
+    chains.push(buckets[h])
+    buckets[h] = l.imports.len() + k + 1
+  }
   b = new_out(l.osects[O_HASH].size)
   b.u32(nbucket)
   b.u32(ni + 1)
@@ -2182,7 +2283,31 @@ fn (var l: ELinker) write() -> Bytes {
     b.u16(0)
     b.u64(0)
     b.u64(0)
-    versym.u16(2 + (vl.index_of((imp.lib, imp.ver)) ?? 0))
+    // 1 (VER_NDX_GLOBAL) for an unversioned import (a FreeBSD link)
+    versym.u16(if imp.ver.is_empty() { 1 } else { 2 + (vl.index_of((imp.lib, imp.ver)) ?? 0) })
+  }
+  // the exports: defined, global, at their address (ET_EXEC), in the
+  // section header of their output section
+  var shown_at: List[Int] = []
+  for i in 0..O_COUNT {
+    if l.osects[i].size > 0 {
+      shown_at.push(i)
+    }
+  }
+  for n in l.exports {
+    let (o, i) = l.globals.get(n) ?? (-1, -1)
+    let s = l.objs[o].syms[i]
+    let out = if s.shndx > 0 && s.shndx < SHN_LORESERVE { l.objs[o].sects[s.shndx].out } else { -1 }
+    // an interceptor keeps its object's type (STT_FUNC) and size; the
+    // start's environ and __progname carry none, so a word of data
+    let typ = s.info % 16
+    b.u32(ds.off.get(bstr(n)) ?? 0)
+    b.u8(STB_GLOBAL * 16 + (if typ == 0 { STT_OBJECT } else { typ }))
+    b.u8(0)
+    b.u16(if out >= 0 { l.shindex(shown_at, out) } else { SHN_ABS })
+    b.u64(l.sym_addr(o, i))
+    b.u64(if s.size > 0 { s.size } else { 8 })
+    versym.u16(1)
   }
   body[O_DYNSYM] = b.done()
   body[O_VERSYM] = versym.done()
@@ -2267,7 +2392,11 @@ fn (var l: ELinker) write() -> Bytes {
     b.u64(DT_NEEDED)
     b.u64(ds.off.get(n) ?? 0)
   }
-  let dyn = [(DT_HASH, l.osects[O_HASH].addr), (DT_STRTAB, l.osects[O_DYNSTR].addr), (DT_SYMTAB, l.osects[O_DYNSYM].addr), (DT_STRSZ, ds.tab.len()), (DT_SYMENT, 24), (DT_DEBUG, 0), (DT_RELA, l.osects[O_RELADYN].addr), (DT_RELASZ, l.osects[O_RELADYN].size), (DT_RELAENT, 24), (DT_FLAGS, DF_BIND_NOW), (DT_FLAGS_1, DF_1_NOW), (DT_VERSYM, l.osects[O_VERSYM].addr), (DT_VERNEED, l.osects[O_VERNEED].addr), (DT_VERNEEDNUM, libs.len())] + array_tags(l.osects)
+  let dyn = [(DT_HASH, l.osects[O_HASH].addr), (DT_STRTAB, l.osects[O_DYNSTR].addr), (DT_SYMTAB, l.osects[O_DYNSYM].addr), (DT_STRSZ, ds.tab.len()), (DT_SYMENT, 24), (DT_DEBUG, 0), (DT_RELA, l.osects[O_RELADYN].addr), (DT_RELASZ, l.osects[O_RELADYN].size), (DT_RELAENT, 24), (DT_FLAGS, DF_BIND_NOW), (DT_FLAGS_1, DF_1_NOW)] + (if libs.is_empty() { [] } else { [(DT_VERSYM, l.osects[O_VERSYM].addr), (DT_VERNEED, l.osects[O_VERNEED].addr), (DT_VERNEEDNUM, libs.len())] }) + array_tags(l.osects)
+  // no version tags without a versioned import (a FreeBSD --race link,
+  // ADR 0573's addendum): FreeBSD's ld-elf.so.1 reads DT_VERNEED's first
+  // entry whatever DT_VERNEEDNUM says ("Unsupported version 0 of
+  // Elf_Verneed entry")
   for (tag, val) in dyn {
     b.u64(tag)
     b.u64(val)
