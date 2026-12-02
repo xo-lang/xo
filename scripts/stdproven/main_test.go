@@ -944,3 +944,32 @@ func TestFuzzMods(t *testing.T) {
 		}
 	}
 }
+
+// TestHarnessModulesQualified: every ported harness's module goes to xo
+// test as std/NAME or native/NAME, a file that exists: a bare archive was
+// ambiguous (std/archive_test.xo beside std/native/archive_test.xo), so the
+// rotation's archive run failed at seed 202 without running a case (task
+// #1113).
+func TestHarnessModulesQualified(t *testing.T) {
+	root := "." // TestMain runs the tests from the repository root
+	for name, hs := range harnesses {
+		for _, h := range hs {
+			m := h.module()
+			if m == "" {
+				continue
+			}
+			a := stdModuleArg(root, m)
+			rel := strings.TrimPrefix(a, "std/")
+			if a == m || (!strings.HasPrefix(a, "std/") && !strings.HasPrefix(a, "native/")) {
+				t.Errorf("%s: --std-module=%s is not qualified (std/NAME or native/NAME)", name, a)
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, "std", rel+"_test.xo")); err != nil {
+				t.Errorf("%s: --std-module=%s: %v", name, a, err)
+			}
+		}
+	}
+	if a := stdModuleArg(root, "archive"); a != "std/archive" {
+		t.Errorf("archive goes to xo test as %q, want std/archive", a)
+	}
+}

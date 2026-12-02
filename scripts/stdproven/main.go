@@ -679,6 +679,20 @@ var xoCLI = sync.OnceValues(func() (string, error) {
 	return strings.TrimSpace(lines[len(lines)-1]), nil
 })
 
+// stdModuleArg qualifies module m for xo test --std-module as the tree at
+// root has it: std/M when std/M_test.xo exists, else native/M. A bare M
+// with tests in both places is ambiguous to xo test (archive: the fuzz
+// rotation's run failed at seed 202 without running a case, task #1113).
+func stdModuleArg(root, m string) string {
+	if _, err := os.Stat(filepath.Join(root, "std", m+"_test.xo")); err == nil {
+		return "std/" + m
+	}
+	if _, err := os.Stat(filepath.Join(root, "std", "native", m+"_test.xo")); err == nil {
+		return "native/" + m
+	}
+	return m
+}
+
 // xoTestSeed runs one seed of a ported harness (decision 0764 item 5) on
 // each backend in turn: batch cases, Go's answers asked through --ref.
 func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
@@ -688,7 +702,7 @@ func xoTestSeed(h harness, seed, batch int, backends string) ([]byte, error) {
 	}
 	var out []byte
 	for _, b := range strings.Split(backends, ",") {
-		cmd := exec.Command(xo, "test", "--std-module="+h.module(), "--backend="+b, "--fuzz", "--ref", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
+		cmd := exec.Command(xo, "test", "--std-module="+stdModuleArg(".", h.module()), "--backend="+b, "--fuzz", "--ref", fmt.Sprintf("--cases=%d", batch), fmt.Sprintf("--seed=%d", seed))
 		o, err := cmd.CombinedOutput()
 		out = append(out, fmt.Sprintf("== %s on %s, seed %d\n", h.test, b, seed)...)
 		out = append(out, o...)
