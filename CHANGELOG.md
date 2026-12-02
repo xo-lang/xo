@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Fixed (windows, task #1127): `Child.pid()` keeps the child's process id after `wait`. On Windows `wait` closes the process handle, and `pid()` asked the closed handle for its id, so it returned 0 (or another process's id once the handle value was reused).
 - Fixed (wasm, task #1117): `XO_LEAKCHECK=1` on a WASI module no longer reports 2 live allocations for a program that reads the process environment through the runtime (`debug.mem_label`, profiling variables): the environment's copy stays for the run, as a native program's does, and is not counted.
 - Fixed (runtime, Linux, task #1119): a long-running program under the default `XO_THP=dense` no longer fails with `fault: out of memory` while memory is free. The heap's huge page advice split its mappings a freed run at a time until mmap hit `vm.max_map_count` (an `xo dev build-each` worker reached 50,370 mappings); advice now changes whole 2 MiB huge pages only.
 - xo debug (ADR 0777, task #245): `--opt=O0` on the native backends (arm64, amd64; a usage error there until now) keeps each named variable's last value live to its function's returns, so `print` and `locals` show it after its last use; nothing else changes. `xo debug DIR` (or `xo debug FILE.xo`) builds the program with `--opt=O0` itself. In other builds a variable past its last use reads `<optimized out: last used at LINE>` instead of `<optimized out>`. `--opt=O1` to `O3` with arm64 or amd64 stays a usage error, now worded "takes only --opt=O0".

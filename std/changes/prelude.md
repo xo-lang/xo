@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-02: fix: Child.pid() after wait on Windows
+
+- Kind: fix
+- Commit: this commit
+- Found by: the full golden set on windows/amd64 (task #571), gen_proc_cmd's "pid set false" (task #1127)
+- Go reference: os.Process.Pid, set at start and kept after Wait
+- Test: internal/llvm/testdata/golden/gen_proc_cmd on Windows (want_windows.txt)
+- Shipped in: v0.12.0 (5c8905460b)
+
+On Windows a child's record holds its process handle, and `wait` reaps
+and closes that handle. `Child.pid()` called GetProcessId on the handle
+each time, so after `wait` it read a closed handle: 0, or the id of
+another process once Windows reused the handle value. The id is now
+taken once at start and kept, as Go's os.Process.Pid is.
+
 ## 2026-12-02: fix: XO_THP=dense advice no longer splits a long program into tens of thousands of mappings
 
 - Kind: fix

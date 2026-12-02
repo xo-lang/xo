@@ -1274,10 +1274,13 @@ const RDL_PAST = 1
 /// 1 when the child leads a process group of its own (Cmd.new_group,
 /// decision 0739): only then does kill_group signal -pid
 const CH_GROUP = 272
+/// the child's process id: on Windows CH_PID holds the process handle,
+/// which wait closes, so the id is kept from the start (task #1127)
+const CH_OSPID = 280
 /// ch_read's result when the read deadline passes
 const READ_TIMEOUT = -1000000
 /// The record's size (xo_proc.c CHILD_X_SIZE, before CH_RDL).
-pub const CH_SIZE = 280
+pub const CH_SIZE = 288
 
 fn ld(ch: Int, k: Int) -> Int { rt.mem_load(ch, k, 8) }
 
@@ -1461,6 +1464,7 @@ pub fn spawn(spec: List[Str], input: Bytes, has_input: Bool) -> rt.ProcChild {
     return h
   }
   st(ch, CH_PID, pid)
+  st(ch, CH_OSPID, if l == 3 { windows.pid_of(pid) } else { pid })
   // a pty child leads a session, so a process group too
   st(ch, CH_GROUP, if ((c.flags & 16) != 0 || ctty >= 0) && l != 3 { 1 } else { 0 })
   if fi1 >= 0 {
@@ -1563,11 +1567,11 @@ pub fn child_pid(h: rt.ProcChild) -> Int {
   if ld(ch, CH_FAKE) != 0 {
     return 0
   }
-  if sysio.layer() == 3 && ld(ch, CH_ST) == 48 {
-    // the pid of the process handle
-    return windows.pid_of(ld(ch, CH_PID))
+  if ld(ch, CH_ST) != 48 {
+    return ld(ch, CH_PID)
   }
-  ld(ch, CH_PID)
+  // the id from the start: on Windows wait closes the handle (task #1127)
+  ld(ch, CH_OSPID)
 }
 
 /// "2" and "<what>: <errno text>" (xo_proc.c pr_io).
