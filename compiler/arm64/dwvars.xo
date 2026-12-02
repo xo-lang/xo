@@ -400,6 +400,9 @@ fn (var g: G) dv_plan() -> DvPlan {
   // was described only until the copy, so a fault in the loop showed it
   // <unavailable>)
   let copies = g.dv_copies()
+  // a fresh Str's length word's copies and the module functions' answers
+  // (freshstr.xo), made at the first Str binding
+  var zext: Map[Int, List[Int]] = {}
   // the calls' instruction indexes: a word in a caller saved register is
   // not there after a call, so its span ends at the call's return address
   // (2026-11-05: an argument's register range ends at the call
@@ -526,6 +529,28 @@ fn (var g: G) dv_plan() -> DvPlan {
           }
         }
         at += 1
+      }
+      // a fresh Str's length word: its zero-extended copy (str_len) is
+      // the same word, often live after the word's register is gone
+      // (task #1149)
+      if wi == 1 && dv.ty >= 0 && dv.ty < g.m.types.len() && g.m.types[dv.ty].kind == ssa.Kind.Str && str_fresh(g.m, g.by_name, g.f, d.value) {
+        if zext.is_empty() {
+          zext = g.dv_zext_copies()
+        }
+        // a join's parameter whose word the edge moves left in place
+        // (coalesced): the one value every edge passes, its word
+        let src = g.dv_join_source(d.value)
+        if src >= 0 && src != d.value && g.has_val[src] && wi < g.vals[src].len() && !regs.contains(g.vals[src][wi]) {
+          regs.push(g.vals[src][wi])
+        }
+        let n0 = regs.len()
+        for k in 0..n0 {
+          for c in zext.get(regs[k]) ?? [] {
+            if !regs.contains(c) {
+              regs.push(c)
+            }
+          }
+        }
       }
       for rr in regs {
         let op = g.dv_op(rr)

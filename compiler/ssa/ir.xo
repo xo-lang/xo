@@ -592,6 +592,10 @@ pub struct Func {
   /// 0465 step 2, Rc.rvp, set by InsertRC): its callers treat the call as
   /// a projection of that argument; -1 for none (the result is owned).
   pub ret_view: Int = -1
+  /// Whether its every return is a fresh Str (compiler/arm64 freshstr.xo
+  /// mark_fresh, task #1149): a runtime builder's, with no view offset in
+  /// its length word, which the variables' locations of its callers use.
+  pub fresh_str: Bool = false
   /// Why the builder left it incomplete (a construct outside the stages
   /// ported, decision 0150), or "": such a function is not compared.
   pub skip: Str = ""
@@ -649,7 +653,7 @@ pub fn (var f: Func) set_pos(v: Int, pos: Str) {
 }
 
 pub fn (f: Func) shell() -> Func {
-  Func{name: f.name, file: f.file, names: f.names, blobs: f.blobs, name_ix: f.name_ix, ntag: f.ntag, results: f.results, var_params: f.var_params, indirect: f.indirect, captures: f.captures, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_c: f.wasm_c, wasm_i32: f.wasm_i32, catches: f.catches, unwind_exit: f.unwind_exit, borrowed: f.borrowed, ret_view: f.ret_view, skip: f.skip, ckey: f.ckey, target: f.target, reader: f.reader, lazy_lands: f.lazy_lands}
+  Func{name: f.name, file: f.file, names: f.names, blobs: f.blobs, name_ix: f.name_ix, ntag: f.ntag, results: f.results, var_params: f.var_params, indirect: f.indirect, captures: f.captures, cap_borrowed: f.cap_borrowed, entry: f.entry, export: f.export, wasm_c: f.wasm_c, wasm_i32: f.wasm_i32, catches: f.catches, unwind_exit: f.unwind_exit, borrowed: f.borrowed, ret_view: f.ret_view, fresh_str: f.fresh_str, skip: f.skip, ckey: f.ckey, target: f.target, reader: f.reader, lazy_lands: f.lazy_lands}
 }
 
 /// A lowered program (ssa.Module).

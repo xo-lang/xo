@@ -21,7 +21,7 @@ const FP_TOKEN = "\x01F\x01"
 const FN_TOKEN = "\x01N\x01"
 
 /// The version of the entries and keys.
-const FN_CACHE_VERSION = "xo fn cache v14"
+const FN_CACHE_VERSION = "xo fn cache v15"
 
 /// What a generation takes from the cache: the key of each function of
 /// the module ("" for a function not cached; none when the cache is
@@ -523,6 +523,10 @@ fn func_sig(m: ssa.Module, n: Str, taken: Map[Str, Bool], by_name: Map[Str, Int]
   }
   if f.ret_view >= 0 {
     b.write(" rv ${f.ret_view}")
+  }
+  // a fresh Str result: its callers' variables' locations (freshstr.xo)
+  if f.fresh_str {
+    b.write(" fresh")
   }
   b.freeze()
 }

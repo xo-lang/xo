@@ -94,6 +94,8 @@ struct Rc {
   /// decision 0465 step 2: per function, the parameter whose view it
   /// returns uncounted (return_views), or -1; empty when view_proj is off
   rvp: List[Int] = []
+  // whether each function returns only fresh Strs (freshstr.xo, task #1149)
+  fresh: List[Bool] = []
   /// rvp's functions that return a view, by name: kind asks for every
   /// call, so the lookup is skipped unless the call's result is a Str
   rvn: Map[Str, Int] = {}
@@ -1581,6 +1583,7 @@ pub fn (var b: Builder) rc_prepare(jobs: Int) -> Rc {
   r.view_proj = view_proj_on(b.m)
   r.reltail = !b.m.passes_off.contains("reltail")
   r.rvp = r.ret_views(b.m)
+  r.mark_fresh(b.m)
   mark_ret_tuples(b.m, r.rvp)
   r.rvn = ret_view_names(r.fidx, r.rvp)
   r
@@ -1628,6 +1631,7 @@ pub fn (var b: Builder) rc_prepare_incr(jobs: Int, id: Str, prev: Map[Str, List[
   r.view_proj = view_proj_on(b.m)
   r.reltail = !b.m.passes_off.contains("reltail")
   r.rvp = r.ret_views(b.m)
+  r.mark_fresh(b.m)
   mark_ret_tuples(b.m, r.rvp)
   r.rvn = ret_view_names(r.fidx, r.rvp)
   (r, rec, nd, !check || r.borrowed == full)
@@ -1848,6 +1852,7 @@ fn (var r: Rc) rc_func(var f: Func, fi: Int) {
   if f.blocks.len() == 1 && f.blocks[0].instrs.is_empty() {
     f.borrowed = r.borrowed[fi]
     f.ret_view = if fi < r.rvp.len() { r.rvp[fi] } else { -1 }
+    f.fresh_str = fi < r.fresh.len() && r.fresh[fi]
     return
   }
   if r.lazy_bool >= 0 {
@@ -1900,6 +1905,7 @@ fn (var r: Rc) rc_func(var f: Func, fi: Int) {
   r.sh_fi = -1
   f.borrowed = r.borrowed[fi]
   f.ret_view = if fi < r.rvp.len() { r.rvp[fi] } else { -1 }
+  f.fresh_str = fi < r.fresh.len() && r.fresh[fi]
 }
 
 /// The most words live_dense's two bit sets may take for one function
@@ -4220,6 +4226,16 @@ fn borrow_views(var f: Func) {
 }
 
 /// Rc.rvn: the names of fidx whose function returns a view (rvp).
+/// Sets r.fresh and each function's Func.fresh_str (freshstr.xo) while
+/// m has every body: the caches' shells and the back end's parts carry
+/// the answer (task #1149).
+fn (var r: Rc) mark_fresh(var m: Module) {
+  r.fresh = fresh_returns(m, r.fidx)
+  for (fi, x) in r.fresh.indexed() {
+    m.funcs[fi].fresh_str = x
+  }
+}
+
 fn ret_view_names(fidx: Map[Str, Int], rvp: List[Int]) -> Map[Str, Int] {
   var out: Map[Str, Int] = {}
   if rvp.is_empty() {

@@ -1,0 +1,150 @@
+// Which Str values are fresh (task #1149): made by one of the runtime's
+// string builders, so not a view (decision 0330), their second word the
+// plain length with no offset in its high half. A fresh Str's length word
+// is then also its zero-extended copy (str_len's `mov $wd0, $wu0`), which
+// often outlives the word itself: the variables' locations (dwvars.xo
+// dv_plan) describe the word with that copy where the word's own register
+// is gone (a whole-program build of `let label = "n=${count}"` showed
+// Str{obj: 0x..., len: <optimized out>} once Str.len had read it).
+// Whether a module function returns one is Func.fresh_str, made while the
+// module has every body (ssa freshstr.xo): a part here holds shells.
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// Whether value v of f is a fresh Str. Not with inline Strs on (decision
+/// 0370: a short result keeps its text in both words).
+fn str_fresh(m: ssa.Module, by_name: Map[Str, Int], f: ssa.Func, v: Int) -> Bool {
+  if m.inline_str {
+    return false
+  }
+  var seen: Map[Int, Bool] = {}
+  fresh_val(m, by_name, f, v, seen)
+}
+
+fn fresh_val(m: ssa.Module, by_name: Map[Str, Int], f: ssa.Func, v: Int, var seen: Map[Int, Bool]) -> Bool {
+  if v < 0 || v >= f.values.len() {
+    return false
+  }
+  if seen.contains(v) {
+    // a loop's join met again: the other edges decide
+    return true
+  }
+  seen[v] = true
+  let x = f.values[v]
+  match x.op {
+    // a literal: an immortal string object, no offset
+    ssa.Op.Const => true
+    ssa.Op.Call => {
+      let n = f.name_of(x)
+      let fi = by_name.get(n) ?? -1
+      ssa.fresh_builder(n) || (fi >= 0 && fi < m.funcs.len() && m.funcs[fi].fresh_str)
+    }
+    ssa.Op.Param => {
+      // a join's parameter: fresh when every edge passes a fresh value
+      let b = ssa.block_of(x.tb)
+      if b <= 0 || b >= f.blocks.len() {
+        return false
+      }
+      let pi = f.blocks[b].params.index_of(v) ?? -1
+      if pi < 0 {
+        return false
+      }
+      var any = false
+      for e in f.edges {
+        if e.to != b {
+          continue
+        }
+        if pi >= e.args.len() || !fresh_val(m, by_name, f, e.args[pi], seen) {
+          return false
+        }
+        any = true
+      }
+      any
+    }
+    _ => false
+  }
+}
+
+/// The one value that join parameter v (a block parameter, through
+/// other joins' parameters) holds on every edge into it; v itself when it
+/// is not a parameter, -1 when the edges pass different values.
+fn (g: G) dv_join_source(v: Int) -> Int {
+  var seen: Map[Int, Bool] = {}
+  g.join_src(v, seen)
+}
+
+fn (g: G) join_src(v: Int, var seen: Map[Int, Bool]) -> Int {
+  if v < 0 || v >= g.f.values.len() {
+    return -1
+  }
+  let x = g.f.values[v]
+  if x.op != ssa.Op.Param {
+    return v
+  }
+  let b = ssa.block_of(x.tb)
+  if b <= 0 || b >= g.f.blocks.len() {
+    return v
+  }
+  let pi = g.f.blocks[b].params.index_of(v) ?? -1
+  if pi < 0 {
+    return v
+  }
+  if seen.contains(v) {
+    // a loop back to v: the other edges decide
+    return -2
+  }
+  seen[v] = true
+  var out = -2
+  for e in g.f.edges {
+    if e.to != b {
+      continue
+    }
+    if pi >= e.args.len() {
+      return -1
+    }
+    let s = g.join_src(e.args[pi], seen)
+    if s == -1 {
+      return -1
+    }
+    if s != -2 {
+      if out >= 0 && out != s {
+        return -1
+      }
+      out = s
+    }
+  }
+  if out == -2 { -1 } else { out }
+}
+
+/// The registers each register's zero-extended copy (str_len's `mov
+/// $wd0, $wu0`) went to, each defined only there (dv_plan's copies of a
+/// fresh Str's length word).
+fn (g: G) dv_zext_copies() -> Map[Int, List[Int]] {
+  let nr = g.fp.len()
+  var ndefs: List[Int] = List.with_capacity(nr)
+  for _ in 0..nr {
+    ndefs.push(0)
+  }
+  var of: List[(Int, Int)] = []
+  for blk in g.blocks {
+    for ins in blk.insts {
+      for d in ins.defs {
+        if d >= 0 && d < nr {
+          ndefs[d] += 1
+        }
+      }
+      if ins.text == "mov $wd0, $wu0" && ins.defs.len() == 1 && ins.us.len() == 1 && ins.us[0] > 0 {
+        of.push((ins.defs[0], ins.us[0]))
+      }
+    }
+  }
+  var out: Map[Int, List[Int]] = {}
+  for (d, r) in of {
+    if d >= 0 && d < nr && ndefs[d] == 1 {
+      var l = out.get(r) ?? []
+      l.push(d)
+      out[r] = l
+    }
+  }
+  out
+}

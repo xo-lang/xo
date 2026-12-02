@@ -419,6 +419,10 @@ fn main(os: Os) {
 // TestDebugSplitInline checks that a pc in a later entry of a split
 // inlined call sees the callee's variables (task #245: the second stop at
 // line 18 printed "no variables", since only the first entry held them).
+// Both builds: std compiled apart (decision 0388, the default when std's
+// variant is cached) and the whole program (XO_SEPCOMP=0, what a cache
+// miss builds; task #1149: there label's length word lived only in its
+// zero-extended copy after Str.len, so it showed len: <optimized out>).
 func TestDebugSplitInline(t *testing.T) {
 	if !debugLaunches() {
 		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
@@ -426,14 +430,19 @@ func TestDebugSplitInline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
 	}
-	got := debugBatch(t, debugSplitInlineProg, []string{"b main.xo:18", "run", "p label", "c", "p label", "locals", "c"})
-	if n := strings.Count(got, "(xo) p label\nlabel = \"n=2\"\n"); n != 2 {
-		t.Errorf("label printed %d times, want 2 (one per stop at line 18):\n%s", n, got)
+	for _, sep := range []string{"1", "0"} {
+		t.Run("sepcomp="+sep, func(t *testing.T) {
+			setenv(t, "XO_SEPCOMP", sep)
+			got := debugBatch(t, debugSplitInlineProg, []string{"b main.xo:18", "run", "p label", "c", "p label", "locals", "c"})
+			if n := strings.Count(got, "(xo) p label\nlabel = \"n=2\"\n"); n != 2 {
+				t.Errorf("label printed %d times, want 2 (one per stop at line 18):\n%s", n, got)
+			}
+			if strings.Contains(got, "no variables") {
+				t.Errorf("a stop in the inlined call found no variables:\n%s", got)
+			}
+			wantAll(t, got, "total 10.53")
+		})
 	}
-	if strings.Contains(got, "no variables") {
-		t.Errorf("a stop in the inlined call found no variables:\n%s", got)
-	}
-	wantAll(t, got, "total 10.53")
 }
 
 // TestDebugTimeout checks --timeout: a program that never stops is ended

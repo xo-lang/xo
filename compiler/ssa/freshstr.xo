@@ -1,0 +1,129 @@
+// Which functions return a fresh Str (task #1149): every return is made
+// by one of the runtime's string builders or is a literal, so not a view
+// (decision 0330), its second word the plain length with no offset in its
+// high half. The arm64 back end describes such a value's length word with
+// its zero-extended copy too (arm64 dwvars.xo dv_plan), which often
+// outlives the word itself.
+//
+// The answer is made here, in the reference counting stage, while the
+// module has every body: a later stage holds shells for the functions the
+// caches give (lazy_shell, the back end's parts), so an answer made there
+// differed between a cold and a warm build (the first #1149 gate,
+// TestWarmBuildSequence). Func.fresh_str carries it from here: the
+// entries' codec, the shells, and the keys of the callers (rc_key) and of
+// the back end's functions (arm64 fcache.xo func_sig).
+
+/// How many calls deep fresh_returns follows a function's returns.
+const FRESH_DEPTH = 4
+
+/// The calls whose Str result is a builder's: the runtime's builders
+/// (std/native/llrt cabi.xo stores their length word as the sum of the
+/// lengths, std/native/llrt/obj.xo reserve copies a view) and the string
+/// operations lowered to them (arm64 calls.xo).
+pub fn fresh_builder(n: Str) -> Bool {
+  n is "rt.rs_append" | "rt.rs_append_bytes" | "rt.rs_push_byte" | "rt.rs_push_word" | "rt.rs_push_words" | "rt.rs_with_cap" | "str.concat" | "str.concat_obj" | "str.put" | "str.put2" | "str.put3" | "str.concat_int" | "str.concat_float" | "str.of_int" | "str.of_float"
+}
+
+/// Whether each function of m returns only fresh Strs (within
+/// FRESH_DEPTH calls); none with inline Strs on (decision 0370: a short
+/// result keeps its text in both words).
+pub fn fresh_returns(m: Module, by_name: Map[Str, Int]) -> List[Bool] {
+  var out: List[Bool] = []
+  var memo: Map[Int, Bool] = {}
+  for fi in 0..m.funcs.len() {
+    out.push(!m.inline_str && fresh_fn(m, by_name, fi, FRESH_DEPTH, memo))
+  }
+  out
+}
+
+fn fresh_val(m: Module, by_name: Map[Str, Int], f: Func, v: Int, depth: Int, var memo: Map[Int, Bool], var seen: Map[Int, Bool]) -> Bool {
+  if v < 0 || v >= f.values.len() {
+    return false
+  }
+  if seen.contains(v) {
+    // a loop's join met again: the other edges decide
+    return true
+  }
+  seen[v] = true
+  let x = f.values[v]
+  match x.op {
+    // a literal: an immortal string object, no offset
+    Op.Const => true
+    Op.Call => {
+      let n = f.name_of(x)
+      if fresh_builder(n) {
+        return true
+      }
+      fresh_fn(m, by_name, by_name.get(n) ?? -1, depth, memo)
+    }
+    Op.Param => {
+      // a join's parameter: fresh when every edge passes a fresh value
+      let b = block_of(x.tb)
+      if b <= 0 || b >= f.blocks.len() {
+        return false
+      }
+      let pi = f.blocks[b].params.index_of(v) ?? -1
+      if pi < 0 {
+        return false
+      }
+      var any = false
+      for e in f.edges {
+        if e.to != b {
+          continue
+        }
+        if pi >= e.args.len() || !fresh_val(m, by_name, f, e.args[pi], depth, memo, seen) {
+          return false
+        }
+        any = true
+      }
+      any
+    }
+    _ => false
+  }
+}
+
+/// Whether every return of module function fi is a fresh Str: a body in
+/// this module (an extern's is another compilation's, decision 0388),
+/// within depth calls.
+fn fresh_fn(m: Module, by_name: Map[Str, Int], fi: Int, depth: Int, var memo: Map[Int, Bool]) -> Bool {
+  // keyed by depth too, so an answer is the same whichever call asked first
+  let key = fi * 8 + depth
+  if let Some(k) = memo.get(key) {
+    return k
+  }
+  if depth <= 0 || fi < 0 || fi >= m.funcs.len() || m.is_extern(fi) {
+    return false
+  }
+  let f = m.funcs[fi]
+  if f.blocks.is_empty() || f.results.len() != 1 {
+    memo[key] = false
+    return false
+  }
+  let t = f.results[0]
+  if t < 0 || t >= m.types.len() || m.types[t].kind != Kind.Str {
+    memo[key] = false
+    return false
+  }
+  // a function met again while its answer is made counts as not fresh
+  memo[key] = false
+  var any = false
+  for bl in f.blocks {
+    if bl.instrs.is_empty() {
+      continue
+    }
+    let r = f.values[bl.instrs[bl.instrs.len() - 1]]
+    if r.op != Op.Return {
+      continue
+    }
+    if r.args.is_empty() {
+      return false
+    }
+    var seen: Map[Int, Bool] = {}
+    if !fresh_val(m, by_name, f, f.arg(r.args, 0), depth - 1, memo, seen) {
+      return false
+    }
+    any = true
+  }
+  memo[key] = any
+  any
+}
