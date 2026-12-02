@@ -1,0 +1,10 @@
+# twincheck: the Benchmarks Game k-nucleotide (task #1180). The Go and C
+# twins are the Game's knucleotide.go-8.go and knucleotide.gcc, unchanged;
+# khash.h is klib's (MIT, its notice inside; attractivechaos/klib at
+# 97a0fcb790), which the C program includes. Without -fopenmp its omp
+# sections run in order, so every side is single threaded. The input is
+# fasta's Go twin's output, as the Game runs it.
+cflags -O2 -I.
+input ../fasta 2500000
+- -
+expect expect-1000.txt < input-1000.txt

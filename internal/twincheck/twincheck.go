@@ -14,7 +14,10 @@
 //	env KEY=VALUE               # for both sides (a smaller iteration count)
 //	require MODULE VERSION      # what a single-file Go twin imports from outside the standard library (built from the module cache, offline)
 //	backend NAME                # build the Xo side with --backend=NAME (go for a `use go` program, which only the Go backend builds)
-//	cflags FLAG...              # the C twin's compiler flags (default -O2)
+//	cflags FLAG...              # the C twin's compiler flags (default -O2), run in its directory (-I. finds a header beside it)
+//	clibs -lNAME...             # libraries for the C twin's link, after its source (-lgmp, -lpcre2-8)
+//	input DIR [ARGS]            # every run's standard input: the output of DIR's Go twin (DIR relative to this one) run once with ARGS
+//	expect OUT [ARGS] [< IN]    # the Xo program run with ARGS (IN, a file here, as its standard input) prints exactly the file OUT
 //	XOPROG GOPROG [ARGS] [-- GOARGS]
 //
 // A case line names the Xo program (a .xo file or a program directory) and
@@ -26,6 +29,9 @@
 // Without a twin.txt the directory runs as one case with no arguments.
 // A twin.c beside them is a third side: built with cc and the cflags, run
 // with each case's Go arguments, its output held to the Go twin's.
+// An expect line holds the Xo program (the first case's) to an outside
+// set's own expected output (task #1180: the Benchmarks Game's N_out
+// files), apart from the twins.
 package twincheck
 
 import (
@@ -54,6 +60,23 @@ type Dir struct {
 	Backend  string   // the Xo side's --backend; "" for xo's default
 	C        string   // the C twin, relative to the directory (DefaultC when present); "" for none
 	CFlags   []string // the C twin's compiler flags (DefaultCFlags unless a cflags line gives them)
+	// Input is the standard input of every side's run (task #1180): the
+	// output of the Go twin of InputDir (relative to the repository root)
+	// run with InputArgs, made once; "" for none
+	CLibs     []string // libraries for the C twin's link, after its source (`clibs -lgmp`)
+	InputDir  string
+	InputArgs []string
+	Expects   []Expect // outputs the Xo program must print exactly
+}
+
+// Expect is an `expect OUT [ARGS] [< IN]` line: the Xo program run with
+// ARGS (and IN, a file in the directory, as its standard input) prints
+// exactly the file OUT, an outside set's own expected output (task #1180:
+// the Benchmarks Game's N_out files).
+type Expect struct {
+	Out  string
+	Args []string
+	In   string
 }
 
 // DefaultC is a directory's C twin, run with the Go side's arguments and
@@ -238,6 +261,38 @@ func parse(d *Dir, dir, data string) error {
 				return fmt.Errorf("line %d: cflags takes one or more FLAGs", i+1)
 			}
 			d.CFlags = append(d.CFlags, f...)
+		case "clibs":
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				return fmt.Errorf("line %d: clibs takes one or more -lNAME", i+1)
+			}
+			d.CLibs = append(d.CLibs, f...)
+		case "input":
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				return fmt.Errorf("line %d: input takes DIR [ARGS]", i+1)
+			}
+			d.InputDir = filepath.ToSlash(filepath.Clean(filepath.Join(d.Path, f[0])))
+			d.InputArgs = f[1:]
+		case "expect":
+			body, in, hasIn := strings.Cut(rest, "<")
+			f := strings.Fields(body)
+			if len(f) == 0 {
+				return fmt.Errorf("line %d: expect takes OUT [ARGS] [< IN]", i+1)
+			}
+			e := Expect{Out: f[0], Args: f[1:]}
+			if hasIn {
+				e.In = strings.TrimSpace(in)
+				if e.In == "" || strings.ContainsAny(e.In, " \t") {
+					return fmt.Errorf("line %d: expect's < takes one FILE", i+1)
+				}
+			}
+			for _, name := range []string{e.Out, e.In} {
+				if name != "" && !exists(filepath.Join(dir, name)) {
+					return fmt.Errorf("line %d: expect: no file %s", i+1, name)
+				}
+			}
+			d.Expects = append(d.Expects, e)
 		case "require":
 			f := strings.Fields(rest)
 			if len(f) != 2 {

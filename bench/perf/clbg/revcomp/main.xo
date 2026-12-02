@@ -1,0 +1,83 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by K P anonymous
+// fixed by Andrew Martin
+//
+// Origin: benchmarksgame revcomp/revcomp.go-2.go (ported to Xo for task
+// #1180; the license is LICENSE beside it, Revised BSD). The same table
+// and output as the Go program (twin.go.txt): each sequence on standard
+// input is written back as its reverse complement in lines of 60. The Go
+// program reads line by line and fills its buffer from the back; this one
+// reads the whole input and walks each sequence from its end.
+
+const LINE = 60
+
+const FLUSH = 1048576
+
+fn complement_table() -> List[UInt8] {
+  var t = List[UInt8].filled(256, UInt8(0))
+  let pairs = "AT" + "CG" + "GC" + "TA" + "UA" + "MK" + "RY" + "WW" + "SS" + "YR" + "KM" + "VB" + "HD" + "DH" + "BV" + "NN"
+  let p = pairs.bytes()
+  var i = 0
+  while i < p.len() {
+    let from = p[i]
+    let to = p[i + 1]
+    t[Int(from)] = to
+    t[Int(from) + 32] = to // the lower case letter
+    i += 2
+  }
+  t
+}
+
+fn main(os: Os) ! {
+  let data = os.stdio.read_all_bytes()?
+  let comp = complement_table()
+  let n = data.len()
+  var out = BytesBuilder.with_capacity(FLUSH + 2 * LINE)
+  var i = 0
+  while i < n {
+    // the header line, written as it is
+    var j = i
+    while j < n && data[j] != UInt8('\n') {
+      j += 1
+    }
+    if j < n {
+      j += 1
+    }
+    out.write(data[i..j])
+    // the sequence runs to the next line that starts with '>'
+    var k = j
+    while k < n && data[k] != UInt8('>') {
+      while k < n && data[k] != UInt8('\n') {
+        k += 1
+      }
+      if k < n {
+        k += 1
+      }
+    }
+    var col = 0
+    var p = k - 1
+    while p >= j {
+      let c = data[p]
+      if c != UInt8('\n') {
+        out.write_byte(comp[Int(c)])
+        col += 1
+        if col == LINE {
+          out.write_byte(UInt8('\n'))
+          col = 0
+          if out.len() >= FLUSH {
+            os.stdio.write(out.freeze())?
+            out = BytesBuilder.with_capacity(FLUSH + 2 * LINE)
+          }
+        }
+      }
+      p -= 1
+    }
+    if col > 0 {
+      out.write_byte(UInt8('\n'))
+    }
+    i = k
+  }
+  os.stdio.write(out.freeze())?
+}

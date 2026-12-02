@@ -111,6 +111,42 @@ func TestLoadCTwin(t *testing.T) {
 	}
 }
 
+// TestLoadInputExpectCLibs: twin.txt's input, expect and clibs lines
+// (task #1180: the Benchmarks Game programs that read standard input,
+// their expected output files, and the C twins that link GMP or PCRE2).
+func TestLoadInputExpectCLibs(t *testing.T) {
+	root := benchDir(t, "main.xo", "twin.go.txt", "twin.c", "want-10.txt", "in-10.txt")
+	writeConfig(t, root, "clibs -lgmp\ninput ../fasta 25\n- -\nexpect want-10.txt 10\nexpect want-10.txt < in-10.txt\n")
+	d, err := Load(root, "bench/perf/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(d.CLibs, " ") != "-lgmp" {
+		t.Fatalf("clibs %q, want -lgmp", d.CLibs)
+	}
+	if d.InputDir != "bench/perf/fasta" || strings.Join(d.InputArgs, " ") != "25" {
+		t.Fatalf("input %q %q, want bench/perf/fasta 25", d.InputDir, d.InputArgs)
+	}
+	if len(d.Expects) != 2 ||
+		d.Expects[0].Out != "want-10.txt" || strings.Join(d.Expects[0].Args, " ") != "10" || d.Expects[0].In != "" ||
+		d.Expects[1].Out != "want-10.txt" || len(d.Expects[1].Args) != 0 || d.Expects[1].In != "in-10.txt" {
+		t.Fatalf("expects %+v", d.Expects)
+	}
+	for _, c := range []struct{ config, want string }{
+		{"clibs\n- -\n", "clibs takes"},
+		{"input\n- -\n", "input takes"},
+		{"expect\n- -\n", "expect takes"},
+		{"expect want-10.txt <\n- -\n", "expect's < takes"},
+		{"expect missing.txt\n- -\n", "no file missing.txt"},
+		{"expect want-10.txt < missing.txt\n- -\n", "no file missing.txt"},
+	} {
+		writeConfig(t, root, c.config)
+		if _, err := Load(root, "bench/perf/demo"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want an error with %q", c.config, err, c.want)
+		}
+	}
+}
+
 // TestLoadSubdirs: the xo/ and go/ shape.
 func TestLoadSubdirs(t *testing.T) {
 	root := benchDir(t, "xo/", "go/")

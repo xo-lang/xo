@@ -33,7 +33,9 @@
 // median of the per-round Xo / C ratios) to the time line (task #395).
 //
 // A bench directory's twin.txt says how to run it (internal/twincheck has
-// the format: cases, arguments, compare fields, env, skip). Exit 1 when a
+// the format: cases, arguments, compare fields, env, skip, the C twin's
+// cflags and clibs, a standard input made by another directory's Go twin,
+// and expected output files; task #1180). Exit 1 when a
 // case's output differs or a program does not build.
 //
 // It builds and runs programs, so an agent runs it through heavy.sh.
@@ -88,6 +90,10 @@ type checker struct {
 	verbose bool
 	times   int
 	builds  map[string]built
+	// stdin is the file every run reads as standard input: the current
+	// directory's input (twin.txt `input`, task #1180); "" for none
+	stdin  string
+	inputs map[string]built
 }
 
 type built struct {
@@ -113,7 +119,7 @@ func run(verbose bool, timeout time.Duration, keep bool, times int, dirs []strin
 	} else {
 		defer os.RemoveAll(tmp)
 	}
-	c := &checker{root: root, xo: xo, tmp: tmp, timeout: timeout, verbose: verbose, times: times, builds: map[string]built{}}
+	c := &checker{root: root, xo: xo, tmp: tmp, timeout: timeout, verbose: verbose, times: times, builds: map[string]built{}, inputs: map[string]built{}}
 	if len(dirs) == 0 {
 		if dirs, err = twincheck.Discover(root); err != nil {
 			return err
@@ -131,6 +137,21 @@ func run(verbose bool, timeout time.Duration, keep bool, times int, dirs []strin
 			fmt.Printf("%s: skipped (%s)\n", rel, d.Skip)
 			skipped++
 			continue
+		}
+		if c.stdin, err = c.input(d); err != nil {
+			fmt.Printf("%s: FAIL the input: %v\n", rel, err)
+			bad++
+			continue
+		}
+		for _, e := range d.Expects {
+			cases++
+			name := rel + " expect " + e.Out
+			if err := c.expect(d, e); err != nil {
+				fmt.Printf("%s: FAIL %v\n", name, err)
+				bad++
+			} else if verbose {
+				fmt.Printf("%s: ok\n", name)
+			}
 		}
 		for _, cs := range d.Cases {
 			cases++
@@ -232,10 +253,12 @@ func (c *checker) buildC(d *twincheck.Dir) (string, error) {
 	}
 	out := c.bin(key)
 	src := filepath.Join(c.root, d.Path, d.C)
-	args := append(append([]string{}, d.CFlags...), "-o", out, src, "-lm")
+	args := append(append([]string{}, d.CFlags...), "-o", out, src)
+	args = append(append(args, d.CLibs...), "-lm")
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cc, args...)
+	cmd.Dir = filepath.Join(c.root, d.Path) // a cflags -I. finds a header beside the twin
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
@@ -365,12 +388,85 @@ func (c *checker) exec(bin, dir string, args, env []string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = env
+	if c.stdin != "" {
+		f, err := os.Open(c.stdin)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		cmd.Stdin = f
+	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("%s %s: %v\n%s", filepath.Base(bin), strings.Join(args, " "), err, tail(errOut.String()))
 	}
 	return out.String(), nil
+}
+
+// input makes d's standard input once per input line (its Go twin's
+// output, in c.tmp) and returns its path; "" when d has none.
+func (c *checker) input(d *twincheck.Dir) (string, error) {
+	if d.InputDir == "" {
+		return "", nil
+	}
+	key := d.InputDir + " " + strings.Join(d.InputArgs, " ")
+	if b, ok := c.inputs[key]; ok {
+		return b.path, b.err
+	}
+	path, err := func() (string, error) {
+		src, err := twincheck.Load(c.root, d.InputDir)
+		if err != nil {
+			return "", err
+		}
+		if len(src.Cases) == 0 {
+			return "", fmt.Errorf("%s: no Go twin to run", d.InputDir)
+		}
+		goBin, err := c.buildGo(src, src.Cases[0].Go)
+		if err != nil {
+			return "", err
+		}
+		c.stdin = ""
+		out, err := c.exec(goBin, filepath.Join(c.root, d.InputDir), d.InputArgs, os.Environ())
+		if err != nil {
+			return "", err
+		}
+		path := c.bin("input " + key)
+		return path, os.WriteFile(path, []byte(out), 0o644)
+	}()
+	c.inputs[key] = built{path, err}
+	return path, err
+}
+
+// expect runs d's Xo program with e's arguments and input and holds its
+// output to e.Out byte for byte.
+func (c *checker) expect(d *twincheck.Dir, e twincheck.Expect) error {
+	dir := filepath.Join(c.root, d.Path)
+	if len(d.Cases) == 0 {
+		return fmt.Errorf("no Xo program (expect runs the first case's)")
+	}
+	xoBin, err := c.buildXo(d.Path, d.Cases[0].Xo, d.Backend)
+	if err != nil {
+		return err
+	}
+	want, err := os.ReadFile(filepath.Join(dir, e.Out))
+	if err != nil {
+		return err
+	}
+	keep := c.stdin
+	defer func() { c.stdin = keep }()
+	c.stdin = ""
+	if e.In != "" {
+		c.stdin = filepath.Join(dir, e.In)
+	}
+	got, err := c.exec(xoBin, dir, e.Args, os.Environ())
+	if err != nil {
+		return fmt.Errorf("the Xo program: %v", err)
+	}
+	if got != string(want) {
+		return fmt.Errorf("the Xo program's output differs from %s: %s", e.Out, twincheck.Compare(got, string(want), 0))
+	}
+	return nil
 }
 
 // timeCase runs the case's two built programs c.times times each,

@@ -1648,6 +1648,15 @@ Implementation section. Last verified: 2026-11-24.
   Floats builds with `cflags -O2 -ffp-contract=off` and the Go twin wraps
   each product in `float64()`, since Xo never fuses a multiply-add.
   bench/perf/kernels is the suite of kernels written here with both twins.
+- twin.txt's `input DIR [ARGS]` feeds every side the output of another
+  bench directory's Go twin as standard input (made once per run),
+  `expect OUT [ARGS] [< IN]` holds the Xo program to a committed expected
+  output file, and `clibs -lNAME...` links the C twin with a library
+  after its source (task #1180, 2026-12-02). bench/perf/clbg holds the
+  ten Benchmarks Game programs: knucleotide, revcomp and regexredux read
+  fasta's output, and pidigits (GMP) and regexredux (PCRE2) need the
+  library on the host; on the Mac run twincheck with
+  `CPATH=/opt/homebrew/include LIBRARY_PATH=/opt/homebrew/lib`.
 - A change to the build cache's lookup, store, listing or prune paths
   is timed against the real shared user cache (tens of GB, every shard
   full), not only a small private one, before it is pushed (lead,

@@ -1,0 +1,9 @@
+# twincheck: the Benchmarks Game pidigits (task #1180). The Go and C twins
+# are the Game's pidigits.go-7.go (math/big) and pidigits.gcc (GMP),
+# unchanged. The C twin needs GMP's header and library: on macOS
+# with Homebrew run twincheck with CPATH=/opt/homebrew/include and
+# LIBRARY_PATH=/opt/homebrew/lib.
+cflags -O2
+clibs -lgmp
+- - 10000
+expect expect-27.txt 27

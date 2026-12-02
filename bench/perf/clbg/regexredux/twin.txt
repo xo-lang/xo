@@ -1,0 +1,12 @@
+# twincheck: the Benchmarks Game regex-redux (task #1180). The Go and C
+# twins are the Game's regexredux.go (GOMAXPROCS(4), its own setting)
+# and regexredux.gcc-5.gcc (PCRE2), unchanged; without -fopenmp the C
+# program's omp pragmas run in order, on one thread. The C twin needs
+# PCRE2: on macOS with Homebrew run twincheck with
+# CPATH=/opt/homebrew/include and LIBRARY_PATH=/opt/homebrew/lib. The input
+# is fasta's Go twin's output, as the Game runs it.
+cflags -O2
+clibs -lpcre2-8
+input ../fasta 500000
+- -
+expect expect-1000.txt < input-1000.txt

@@ -1,0 +1,79 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// based on pidigits.c (by Paolo Bonzini & Sean Bartlett,
+//                      modified by Michael Mellor)
+//
+// contributed by The Go Authors.
+// line printer hack by Sean Lake
+// modified by Bert Gijsbers
+// make pidigits.go use "math/big"
+//
+// Origin: benchmarksgame pidigits/pidigits.go-7.go (ported to Xo for task
+// #1180; the license is LICENSE beside it, Revised BSD). The same spigot
+// and output as the Go program (twin.go.txt), on std/big: its BigInt is a
+// value, so each step makes a new one where math/big reuses tmp1, tmp2.
+// Usage `pidigits N`.
+
+use std/big
+
+struct State {
+  accum: big.BigInt
+  denom: big.BigInt
+  numer: big.BigInt
+}
+
+fn (var s: State) next_term(k0: Int) -> Int {
+  var k = k0
+  while true {
+    k += 1
+    let y2 = big.from_int(k * 2 + 1)
+    s.accum = s.accum.add(s.numer.lsh(1)).mul(y2)
+    s.denom = s.denom.mul(y2)
+    s.numer = s.numer.mul(big.from_int(k))
+    if s.accum.cmp(s.numer) > 0 {
+      return k
+    }
+  }
+  k
+}
+
+fn (s: State) extract_digit(nth: Int) -> Int {
+  big.from_int(nth).mul(s.numer).add(s.accum).quo(s.denom).to_int() ?? 0
+}
+
+fn (var s: State) eliminate_digit(d: Int) {
+  let ten = big.from_int(10)
+  s.accum = s.accum.sub(s.denom.mul(big.from_int(d))).mul(ten)
+  s.numer = s.numer.mul(ten)
+}
+
+fn main(os: Os) ! {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  var s = State{accum: big.from_int(0), denom: big.from_int(1), numer: big.from_int(1)}
+  var out = BytesBuilder.with_capacity(64 * 1024)
+  var line = BytesBuilder.with_capacity(10)
+  var k = 0
+  for i in 1..=n {
+    var d = 0
+    var found = false
+    while !found {
+      k = s.next_term(k)
+      d = s.extract_digit(3)
+      found = d == s.extract_digit(4)
+    }
+    line.write_byte(UInt8(d) + UInt8('0'))
+    if line.len() == 10 {
+      out.write(line.freeze())
+      out.write_str("\t:${i}\n")
+      line = BytesBuilder.with_capacity(10)
+    }
+    s.eliminate_digit(d)
+  }
+  if line.len() > 0 {
+    let pad = 10 - line.len()
+    out.write(line.freeze())
+    out.write_str(" ".repeat(pad) + "\t:${n}\n")
+  }
+  os.stdio.write(out.freeze())?
+}

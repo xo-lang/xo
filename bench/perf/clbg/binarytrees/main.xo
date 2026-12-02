@@ -1,0 +1,55 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by The Go Authors.
+// based on C program by Kevin Carson
+// flag.Arg hack by Isaac Gouy
+//
+// Origin: benchmarksgame binarytrees/binarytrees.go (ported to Xo for
+// task #1180; the license is LICENSE beside it, Revised BSD). The same
+// trees, depths and output as the Go program (twin.go.txt); its *Node
+// with nil children is an enum with a leaf case. Usage `binarytrees N`.
+
+enum Node {
+  Leaf
+  Branch(left: Node, right: Node)
+}
+
+fn bottom_up_tree(depth: Int) -> Node {
+  if depth <= 0 {
+    return Node.Leaf
+  }
+  Node.Branch(left: bottom_up_tree(depth - 1), right: bottom_up_tree(depth - 1))
+}
+
+fn item_check(n: Node) -> Int {
+  match n {
+    Node.Leaf => 1
+    Node.Branch(left, right) => 1 + item_check(left) + item_check(right)
+  }
+}
+
+const MIN_DEPTH = 4
+
+fn main(os: Os) {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  let max_depth = if MIN_DEPTH + 2 > n { MIN_DEPTH + 2 } else { n }
+  let stretch_depth = max_depth + 1
+
+  let check = item_check(bottom_up_tree(stretch_depth))
+  os.stdio.println("stretch tree of depth ${stretch_depth}\t check: ${check}")
+
+  let long_lived_tree = bottom_up_tree(max_depth)
+
+  var depth = MIN_DEPTH
+  while depth <= max_depth {
+    let iterations = 1 << (max_depth - depth + MIN_DEPTH)
+    var c = 0
+    for _ in 0..iterations {
+      c += item_check(bottom_up_tree(depth))
+    }
+    os.stdio.println("${iterations}\t trees of depth ${depth}\t check: ${c}")
+    depth += 2
+  }
+  os.stdio.println("long lived tree of depth ${max_depth}\t check: ${item_check(long_lived_tree)}")
+}

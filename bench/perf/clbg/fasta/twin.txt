@@ -1,0 +1,5 @@
+# twincheck: the Benchmarks Game fasta (task #1180). The Go and C twins
+# are the Game's fasta.go and fasta.gcc, unchanged.
+cflags -O2
+- - 2500000
+expect expect-1000.txt 1000

@@ -1,0 +1,6 @@
+# twincheck: the Benchmarks Game binary-trees (task #1180). The Go and C
+# twins are the Game's binarytrees.go and binarytrees.gcc, unchanged;
+# malloc.h beside them stands in for the Linux header.
+cflags -O2 -I.
+- - 18
+expect expect-10.txt 10

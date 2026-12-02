@@ -1,0 +1,132 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by The Go Authors.
+// Based on C program by Joern Inge Vestgaarden
+// and Jorge Peixoto de Morais Neto.
+// flag.Arg hack by Isaac Gouy
+//
+// Origin: benchmarksgame fasta/fasta.go (ported to Xo for task #1180; the
+// license is LICENSE beside it, Revised BSD). The same generator, tables
+// and output as the Go program (twin.go.txt); its bufio.Writer is a
+// BytesBuilder written out every 64 KiB. Usage `fasta N`.
+
+const WIDTH = 60
+
+const IM = 139968
+const IA = 3877
+const IC = 29573
+
+const FLUSH = 65536
+
+struct Acid {
+  p: Float
+  c: UInt8
+}
+
+struct Out {
+  b: BytesBuilder
+}
+
+fn (var o: Out) flush(os: Os) ! {
+  if o.b.len() > 0 {
+    os.stdio.write(o.b.freeze())?
+    o.b = BytesBuilder.with_capacity(FLUSH + WIDTH + 1)
+  }
+}
+
+fn accumulate(var genelist: List[Acid]) {
+  for i in 1..genelist.len() {
+    genelist[i].p += genelist[i - 1].p
+  }
+}
+
+fn repeat_fasta(os: Os, var o: Out, s: Bytes, count0: Int) ! {
+  var pos = 0
+  var s2 = BytesBuilder.with_capacity(s.len() + WIDTH)
+  s2.write(s)
+  s2.write(s[0..WIDTH])
+  let s2b = s2.freeze()
+  var count = count0
+  while count > 0 {
+    let line = WIDTH.min(count)
+    o.b.write(s2b[pos..pos + line])
+    o.b.write_byte(UInt8('\n'))
+    if o.b.len() >= FLUSH {
+      o.flush(os)?
+    }
+    pos += line
+    if pos >= s.len() {
+      pos -= s.len()
+    }
+    count -= line
+  }
+}
+
+fn random_fasta(os: Os, var o: Out, genelist: List[Acid], last0: Int, count0: Int) -> Int ! {
+  var last = last0
+  var count = count0
+  while count > 0 {
+    let line = WIDTH.min(count)
+    for _ in 0..line {
+      last = (last * IA + IC) % IM
+      let r = Float(last) / Float(IM)
+      for v in genelist {
+        if v.p >= r {
+          o.b.write_byte(v.c)
+          break
+        }
+      }
+    }
+    o.b.write_byte(UInt8('\n'))
+    if o.b.len() >= FLUSH {
+      o.flush(os)?
+    }
+    count -= line
+  }
+  last
+}
+
+fn main(os: Os) ! {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  var o = Out{b: BytesBuilder.with_capacity(FLUSH + WIDTH + 1)}
+  var iub = [
+    Acid{p: 0.27, c: UInt8('a')},
+    Acid{p: 0.12, c: UInt8('c')},
+    Acid{p: 0.12, c: UInt8('g')},
+    Acid{p: 0.27, c: UInt8('t')},
+    Acid{p: 0.02, c: UInt8('B')},
+    Acid{p: 0.02, c: UInt8('D')},
+    Acid{p: 0.02, c: UInt8('H')},
+    Acid{p: 0.02, c: UInt8('K')},
+    Acid{p: 0.02, c: UInt8('M')},
+    Acid{p: 0.02, c: UInt8('N')},
+    Acid{p: 0.02, c: UInt8('R')},
+    Acid{p: 0.02, c: UInt8('S')},
+    Acid{p: 0.02, c: UInt8('V')},
+    Acid{p: 0.02, c: UInt8('W')},
+    Acid{p: 0.02, c: UInt8('Y')},
+  ]
+  var homosapiens = [
+    Acid{p: 0.3029549426680, c: UInt8('a')},
+    Acid{p: 0.1979883004921, c: UInt8('c')},
+    Acid{p: 0.1975473066391, c: UInt8('g')},
+    Acid{p: 0.3015094502008, c: UInt8('t')},
+  ]
+  accumulate(iub)
+  accumulate(homosapiens)
+  let alu = ("GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG" +
+    "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA" +
+    "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT" +
+    "ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA" +
+    "GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG" +
+    "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC" +
+    "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA").bytes()
+  o.b.write_str(">ONE Homo sapiens alu\n")
+  repeat_fasta(os, o, alu, 2 * n)?
+  o.b.write_str(">TWO IUB ambiguity codes\n")
+  let last = random_fasta(os, o, iub, 42, 3 * n)?
+  o.b.write_str(">THREE Homo sapiens frequency\n")
+  let _l = random_fasta(os, o, homosapiens, last, 5 * n)?
+  o.flush(os)?
+}

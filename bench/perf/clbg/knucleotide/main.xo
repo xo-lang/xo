@@ -1,0 +1,71 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// Naive transliteration from bearophile's program
+// contributed by Isaac Gouy
+//
+// Origin: benchmarksgame knucleotide/knucleotide.go-8.go (ported to Xo for
+// task #1180; the license is LICENSE beside it, Revised BSD). The same
+// method as the Go program (twin.go.txt): the third sequence on standard
+// input, upper cased, every k-mer counted in a map keyed by its text, the
+// 1- and 2-mers printed by frequency and five codes by count. Ties sort
+// by key (the Go program's sort.Slice leaves them unordered; the Game's
+// inputs have none).
+
+fn base_counts(bases: Int, seq: Str) -> Map[Str, Int] {
+  var counts: Map[Str, Int] = {}
+  let size = seq.len() + 1 - bases
+  for i in 0..size {
+    let nucleo = seq[i..i + bases]
+    counts.put(nucleo, (counts.get(nucleo) ?? 0) + 1)
+  }
+  counts
+}
+
+fn sorted_freq(os: Os, bases: Int, seq: Str) {
+  let counts = base_counts(bases, seq).entries().sort_with(fn(a: (Str, Int), b: (Str, Int)) -> Ordering {
+    if a.1 != b.1 {
+      b.1.cmp(a.1)
+    } else {
+      a.0.cmp(b.0)
+    }
+  })
+  let size = seq.len() + 1 - bases
+  for e in counts {
+    os.stdio.println(e.0 + " " + (100.0 * Float(e.1) / Float(size)).to_fixed(3))
+  }
+  os.stdio.println("")
+}
+
+fn main(os: Os) ! {
+  let data = os.stdio.read_all_bytes()?
+  let n = data.len()
+  // skip to the line after ">THREE"
+  var i = 0
+  var found = false
+  while i < n && !found {
+    var j = i
+    while j < n && data[j] != UInt8('\n') {
+      j += 1
+    }
+    found = data[i..j].starts_with(">THREE".bytes())
+    i = j + 1
+  }
+  var b = BytesBuilder.with_capacity(n - i.min(n))
+  while i < n && data[i] != UInt8('>') {
+    var j = i
+    while j < n && data[j] != UInt8('\n') {
+      let c = data[j]
+      b.write_byte(if c >= UInt8('a') && c <= UInt8('z') { c - 32 } else { c })
+      j += 1
+    }
+    i = j + 1
+  }
+  let seq = b.freeze().to_str() ?? ""
+  sorted_freq(os, 1, seq)
+  sorted_freq(os, 2, seq)
+  for code in ["GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT"] {
+    let count = base_counts(code.len(), seq).get(code) ?? 0
+    os.stdio.println("${count}\t${code}")
+  }
+}
