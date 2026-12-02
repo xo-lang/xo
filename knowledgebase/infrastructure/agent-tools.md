@@ -1178,6 +1178,19 @@ converting). The html and websocket harnesses, with the dictionary in
 place of their own values, find 5834fc96c's and 6d6aaf8a4's Int overflows
 again within 10,000 cases when those fixes are reverted.
 
+The scheduled std fuzz rotation (task #1107, xw schedule job `fuzzrot`):
+`~/xo-lead/agents/fuzzrot.sh` fuzzes the next FUZZROT_N modules (default
+4) of `go run ./scripts/stdproven fuzzmods` (every module with a fuzz
+harness, sorted) for FUZZROT_MIN minutes each (default 15), on hosts 2
+and 3 in turn (one host a run), each module a plain lease in the host's
+lane through stdproven-offload.sh. Its state
+(`~/xo-lead/xw/sched/fuzzrot.state`) holds the next module, the run count
+and each module's next seed (`-from`), so runs resume and never repeat
+seeds; the evidence is not committed. A fuzz failure files a bug task
+for the lead with the test, seed, host and commit; a run that breaks
+another way keeps the module's seed. fuzzrot_test.sh checks the order,
+the host turn, the seeds and the task. Last verified: 2026-12-01.
+
 A module reaches Proven with evidence files under
 `std/evidence/MODULE/` (race, stress, fuzz, review), each with a header
 naming its commit and the module's source hash.

@@ -76,6 +76,16 @@ func (h harness) module() string {
 	return strings.TrimSuffix(strings.TrimPrefix(h.test, "std/"), "_test.xo")
 }
 
+// fuzzMods is every module of harnesses, sorted.
+func fuzzMods() []string {
+	ms := make([]string, 0, len(harnesses))
+	for m := range harnesses {
+		ms = append(ms, m)
+	}
+	sort.Strings(ms)
+	return ms
+}
+
 // harnesses lists, per module, the fuzz tests that name it. A module with
 // none has no fuzz evidence to run (decision 0461: a parser of untrusted
 // input gets a harness first, its Solid requirement).
@@ -219,6 +229,12 @@ func main() {
 		}
 	case "fuzz":
 		err = fuzz(os.Args[2:])
+	case "fuzzmods":
+		// the modules with a fuzz harness, sorted: the order of the
+		// scheduled fuzz rotation (scripts/lead/fuzzrot.sh, task #1107)
+		for _, m := range fuzzMods() {
+			fmt.Println(m)
+		}
 	case "timing":
 		err = timing(os.Args[2:])
 	case "race":
@@ -245,7 +261,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE")
+	fmt.Fprintln(os.Stderr, "usage: stdproven hash MODULE | stdproven fuzzmods | stdproven fuzz [-cases N] [-hours H] [-batch N] [-backends B,...] MODULE | stdproven gotests [-backends B,...] [-host LABEL] [-check] MODULE | stdproven timing [-n N] [-backends B,...] -pairs A:B,... MODULE NAME | stdproven race [-backend B] [-stress-minutes M] MODULE | stdproven stress [-minutes M] [-tasks N] [-backends B,...] [-check-minutes M] [-check-only] MODULE | stdproven perf [-rounds N] MODULE | stdproven serverperf [-reps N] MODULE | stdproven scaling [-host H] MODULE | stdproven interop [-host H] [-na REASON] MODULE | stdproven invariants [-host H] MODULE")
 	os.Exit(2)
 }
 

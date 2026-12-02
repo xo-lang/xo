@@ -927,3 +927,20 @@ func TestEvidenceProgramsBuild(t *testing.T) {
 		t.Error(f)
 	}
 }
+
+// TestFuzzMods: the fuzz rotation's order (scripts/lead/fuzzrot.sh, task
+// #1107) is every module with a harness, once, sorted.
+func TestFuzzMods(t *testing.T) {
+	ms := fuzzMods()
+	if len(ms) != len(harnesses) {
+		t.Fatalf("fuzzMods has %d modules, harnesses %d", len(ms), len(harnesses))
+	}
+	for i, m := range ms {
+		if len(harnesses[m]) == 0 {
+			t.Errorf("%s has no harness", m)
+		}
+		if i > 0 && ms[i-1] >= m {
+			t.Errorf("not sorted: %s before %s", ms[i-1], m)
+		}
+	}
+}

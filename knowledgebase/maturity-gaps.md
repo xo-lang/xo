@@ -23,17 +23,10 @@ the date its probes last passed.
 
 ## Remaining
 
-1. **A security page on xolang.dev.** SECURITY.md (how to report) is in
-   the repository since 2026-10-17, and vuln.xolang.org serves the
-   database (Done, below); the site has no page with the policy,
-   response times, supported versions and past advisories. Owner
-   priority 2026-11-15. Last verified 2026-12-01.
-   Probe: `http 200 https://raw.githubusercontent.com/xo-lang/xo/main/SECURITY.md`
-   Probe: `http 404 https://xolang.dev/security/`
-2. **Native riscv64.** linux/riscv64 builds with the LLVM backend only
+1. **Native riscv64.** linux/riscv64 builds with the LLVM backend only
    (decision 0571); no native backend. Last verified 2026-12-01.
    Probe: `xo no[[:space:]]native[[:space:]]backend[[:space:]]builds[[:space:]]linux/riscv64 build --targets=linux/riscv64 -o out .`
-3. **Editor lists for the tree-sitter grammar.** The grammar is
+2. **Editor lists for the tree-sitter grammar.** The grammar is
    published (Done, below); Helix's pull request is open (#16461,
    2026-11-09); nothing is submitted to nvim-treesitter, Zed's
    extensions or GitHub Linguist. Last verified 2026-12-01.
@@ -41,20 +34,29 @@ the date its probes last passed.
    Probe: `body "total_count":[[:space:]]*0, https://api.github.com/search/issues?q=tree-sitter-xo+repo:nvim-treesitter/nvim-treesitter`
    Probe: `body "total_count":[[:space:]]*0, https://api.github.com/search/issues?q=tree-sitter-xo+repo:zed-industries/extensions`
    Probe: `body "total_count":[[:space:]]*0, https://api.github.com/search/issues?q=tree-sitter-xo+repo:github-linguist/linguist`
-4. **A public process:** a front door for language proposals (the ADRs
+3. **A public process:** a front door for language proposals (the ADRs
    are the process, but outsiders can only send issues and patches,
    CONTRIBUTING.md "Code: as a proposal, not a merge"), a stated release
    cadence, and possibly a long-term-support line. Last verified
    2026-12-01.
    Probe: `repo as[[:space:]]a[[:space:]]proposal,[[:space:]]not[[:space:]]a[[:space:]]merge CONTRIBUTING.md`
    Probe: `!repo [Cc]adence CONTRIBUTING.md`
-5. **The 1.0 compatibility freeze.** Decision 0567 states what 0.x
+4. **The 1.0 compatibility freeze.** Decision 0567 states what 0.x
    promises and what 1.0 will; the freeze is the owner's, when the owner
    declares 1.0. Last verified 2026-12-01.
    Probe: `repo we[[:space:]]will[[:space:]]freeze[[:space:]]later knowledgebase/decisions/0567-compatibility-policy.md`
 
 ## Done
 
+- **A security page on xolang.dev** (owner priority 2026-11-15):
+  xolang.dev/security/ (the docs page Security) gives how to report
+  (GitHub private vulnerability reporting), response times (3 days,
+  30 days), supported versions (the current release, point releases),
+  the vuln.xolang.org database and `xo vuln`. Published 2026-12-01
+  (website c750d8e56, owner OK; xo task #967). Moved from Remaining
+  2026-12-01. Last verified 2026-12-01.
+  Probe: `http 200 https://xolang.dev/security/`
+  Probe: `http 200 https://raw.githubusercontent.com/xo-lang/xo/main/SECURITY.md`
 - **A vulnerability database and `xo vuln`** (as vuln.go.dev and
   govulncheck; decision 0647): `xo vuln` (stage A, 2e68bfc705,
   2026-11-15) checks a program's toolchain, std modules and xo.lock
