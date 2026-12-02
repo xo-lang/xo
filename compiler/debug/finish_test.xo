@@ -1,0 +1,48 @@
+// finish's stop (step.xo finish_text) on a hand made session: main calls
+// fact at 0x120 (main.xo:11), and the code of the interpolation inlined
+// at main.xo:12 starts at the return address 0x125, as on FreeBSD amd64
+// (task #1133), where finish named the inlined callee.
+
+fn finish_session() -> Session {
+  var info = Info{}
+  let concat = Inlined{name: "prelude.llrt_concat_int", ranges: [(0x125, 0x140)], depth: 1, call_line: 12, vars: []}
+  info.funcs = [Func{name: "main", lo: 0x100, hi: 0x200, vars: [], inlined: [concat]}]
+  var l = Lines{}
+  l.files = ["/w/app/main.xo", "/w/std/prelude.xo"]
+  l.rows = [
+    Row{addr: 0x100, file: 0, line: 10, stmt: true, end: false},
+    Row{addr: 0x110, file: 0, line: 11, stmt: true, end: false},
+    Row{addr: 0x125, file: 1, line: 40, stmt: true, end: false},
+    Row{addr: 0x140, file: 0, line: 12, stmt: true, end: false},
+    Row{addr: 0x200, file: -1, line: 0, stmt: false, end: true},
+  ]
+  let snap = Snapshot{regs: {-1: 0x125, 31: 0x7000}, chunks: []}
+  let frames = [
+    VFrame{pc: 0x125, name: "prelude.llrt_concat_int", file: "prelude.xo", line: 40, inlined: true, vars: [], regs: snap.regs, how: "start"},
+    VFrame{pc: 0x125, name: "main", file: "main.xo", line: 12, inlined: false, vars: [], regs: snap.regs, how: "inline"},
+  ]
+  Session{info: info, lines: l, tab: Tables{}, snap: snap, frames: frames}
+}
+
+test "finish stops in the caller when the return address starts an inlined call" {
+  var s = finish_session()
+  let got = s.finish_text(0x125, "0x125 prelude.llrt_concat_int [inlined] at prelude.xo:40")
+  expect(got) == "0x125 main at main.xo:12"
+  expect(s.sel) == 1
+}
+
+test "finish keeps the stop when the return address is the caller's own code" {
+  var s = finish_session()
+  let got = s.finish_text(0x140, "0x140 main at main.xo:12")
+  expect(got) == "0x140 main at main.xo:12"
+  expect(s.sel) == 0
+}
+
+test "finish inside an inlined call keeps that call's frame" {
+  // the call returned into code of the inlined call (its ret - 1 there
+  // too): the stop's own frame, the inlined callee
+  var s = finish_session()
+  let got = s.finish_text(0x130, "0x130 prelude.llrt_concat_int [inlined] at prelude.xo:40")
+  expect(got) == "0x130 prelude.llrt_concat_int [inlined] at prelude.xo:40"
+  expect(s.sel) == 0
+}

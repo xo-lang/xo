@@ -220,7 +220,17 @@ fn (var s: Session) finish() -> Str ! Str uses proc {
   if !r.is_empty() {
     return Ok(s.stopped(r))
   }
-  Ok(s.stopped_step(th, "finish"))
+  Ok(s.finish_text(ret, s.stopped_step(th, "finish")))
+}
+
+/// After finish stopped at return address ret with stop text t: the
+/// caller's frame selected and its text, else t. The return address may
+/// be the first instruction of a call inlined after the call (x86_64:
+/// the call's result is already in rax, so the inlined code that takes it
+/// starts at once; arm64 has a move between): the caller's frame is the
+/// call instruction's, at its inlined depth (ret - 1), not ret's.
+fn (var s: Session) finish_text(ret: Int, t: Str) -> Str {
+  s.select_inl(ret, s.inl_depth(ret - 1), t)
 }
 
 /// The file (base name) and line of the code at pc as a frame at inlined

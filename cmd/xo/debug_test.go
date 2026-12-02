@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -504,6 +505,15 @@ func TestDebugStep(t *testing.T) {
 		"(xo) finish\n0x", " fact at main.xo:6\n(xo) p n\nn = 2\n(xo) locals\nn = 2\nr = 1\n",
 		" fact at main.xo:6\n(xo) p n\nn = 3\n(xo) finish\n0x", " main at main.xo:11\n",
 		"the program exited with status 0\n", "fact 6\n")
+	// the last finish, in order: its stop is main, the caller, even when
+	// the return address is the first instruction of the call inlined
+	// after fact (FreeBSD amd64 named prelude.llrt_concat_int there,
+	// task #1133; compiler/debug finish_test.xo tests the choice); the
+	// line is the call's (arm64) or, when the return address starts the
+	// next line's code, that line (linux/amd64: main.xo:12)
+	if !regexp.MustCompile(`n = 3\n\(xo\) finish\n0x[0-9a-f]+ main at main\.xo:1[12]\n`).MatchString(got) {
+		t.Errorf("the last finish does not stop in main:\n%s", got)
+	}
 }
 
 // debugTasks has, at the breakpoint in its third task, one task asleep
