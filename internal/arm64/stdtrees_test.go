@@ -612,3 +612,19 @@ func stdNoTreesRebuild(t *testing.T, src, want0 string, wantRest ...string) {
 		}
 	}
 }
+
+// TestStdMergedLocNoTreesRebuild: a std function declared without a body
+// whose native implementation takes the caller's rt.Loc (regexp.must,
+// decision 0597's amendment) is in std's facts, so a separately compiled
+// program calling it builds no std trees again (task #299: every edit
+// build of compiler/xo ran the whole front end twice for regexp.must).
+func TestStdMergedLocNoTreesRebuild(t *testing.T) {
+	t.Parallel()
+	stdNoTreesRebuild(t, `use std/regexp
+
+fn main(os: Os) {
+  let re = regexp.must("^a+b$")
+  os.stdio.println("${re.is_match("aab")} ${re.is_match("ba")} edit 0")
+}
+`, "true false edit ")
+}

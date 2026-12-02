@@ -49,3 +49,21 @@ internal/arm64 TestStdOsLiteralNoTreesRebuild (failed with
 `userfs.keyring` before). Still open: `os.secrets` lowers RealSecrets
 (FakeSecrets in tests), whose methods reach the platform secret stores;
 they are not rooted, so a program using `os.secrets` may still rebuild.
+
+## Third case: a merged std function's native part (2026-12-02, Observed)
+
+Symptom: every edit build of compiler/xo ran `std_trees_rebuild` with
+`first body: std/regexp.must`, 7.7 to 9.4 s against Go's 4.5 s.
+
+Cause: `regexp.must` is declared without a body in std/regexp.xo (a
+merged module, decision 0597 part 2) and implemented in
+std/native/regexp_native.xo. With std's tree pending, `native_part` had
+no declaration to read and knew only std/task's functions, so the call
+looked for the std function's own body and met the pending tree.
+
+Fix: a pending function of a merged module with an implementation in
+its native file (`impl_of`, top-level functions) is a native part. The
+native files hold only the fast paths of bodyless declarations; on
+2026-12-02 all 13 top-level functions of merged modules with a native
+twin were bodyless. Test: TestStdMergedLocNoTreesRebuild. After: 5.8 to
+6.2 s per compiler edit build (editrows2, the Mac).

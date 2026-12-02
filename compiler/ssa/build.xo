@@ -2462,8 +2462,13 @@ fn (var b: Builder) native_part(fo: Int) -> Bool {
     // concurrency functions are bodyless and lowered by conc_call, so the
     // call is not built from a body (task #299: a body calling
     // task.stopping declared it, its tree was missing, and every such
-    // build ran its front end twice, phase std_trees_rebuild)
-    return b.task_intrinsic(fo)
+    // build ran its front end twice, phase std_trees_rebuild). Any other
+    // is bodyless when std/native/M_native.xo has its implementation: a
+    // merged module's native file holds only the fast paths of its
+    // bodyless declarations (load_impl), and a program calling one
+    // (regexp.must) otherwise met its pending tree and ran the front end
+    // again on every build of compiler/xo (task #299)
+    return b.task_intrinsic(fo) || (b.c.objs[fo].recv < 0 && b.impl_of(fo) >= 0)
   }
   !fd.is_empty() && fd[0].body == None && fd[0].lazy == None
 }
