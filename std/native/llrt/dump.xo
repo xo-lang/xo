@@ -314,7 +314,11 @@ fn (var d: Dump) user_loc(saved: Int) -> Str {
 fn (var d: Dump) fp_loc(fp0: Int, pc0: Int) -> Str {
   var fp = fp0
   var k = 0
-  while fp != 0 && (fp & 7) == 0 && k < MAX_FRAMES {
+  // on windows/amd64 fp is no frame record (Win64's frame pointer is the
+  // frame base, the words above it spill slots): the unwind tables only
+  // (task #1142); windows/arm64's x29 is a record as elsewhere
+  let records = !(target.os == TargetOs.Windows && target.arch == TargetArch.Amd64)
+  while records && fp != 0 && (fp & 7) == 0 && k < MAX_FRAMES {
     let pc = rt.mem_load(fp, 8, 8) & 281474976710655
     if pc == 0 {
       break

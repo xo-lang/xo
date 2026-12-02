@@ -2183,8 +2183,9 @@ pub fn fiber_walk(s: Int, saved: Int, out: Int, max: Int, lo: Int, hi: Int) -> I
 /// parked root, task #842). pc is a return address in the function whose
 /// record fp is (C_PARK_PC), where the walk starts; on darwin, and with 0,
 /// it starts at the record's caller, taking fp + 16 for its stack
-/// pointer. arm64
-/// and x86_64 but Windows (0 there, and on riscv64).
+/// pointer. arm64 and x86_64; on windows/amd64 by .pdata from the
+/// parking function itself (win_park_walk: fp is its frame base there);
+/// 0 on windows/arm64 and riscv64.
 pub fn frame_walk(s: Int, fp: Int, pc: Int, out: Int, max: Int, lo: Int, hi: Int) -> Int {
   if rv64() || fp == 0 || (fp & 7) != 0 {
     return 0
@@ -2198,7 +2199,10 @@ pub fn frame_walk(s: Int, fp: Int, pc: Int, out: Int, max: Int, lo: Int, hi: Int
     TargetOs.Linux | TargetOs.Darwin | TargetOs.Wasi | TargetOs.FreeBSD => false
   }
   if win {
-    return 0
+    if pc == 0 || !x64() {
+      return 0
+    }
+    return win_park_walk(s, fp, pc, out, max)
   }
   let cur = s + REGS_A
   rt.mem_set(cur, 0, PC + 8)
@@ -2623,6 +2627,42 @@ pub fn win_walk(s: Int, out: Int, max: Int, first0: Bool) -> Int {
     first = false
   }
   n
+}
+
+/// frame_walk on windows/amd64 (task #1142): the pcs of a parked
+/// context's frames from the parking function, innermost first, into out
+/// (at most max): their count. pc is a return address in that function
+/// (C_PARK_PC, ret_pc's), fp its llvm.frameaddress (C_PARK_FP): on Win64
+/// the frame base, the stack pointer after the prologue, with the frame
+/// register (rbp) at fp plus 16 times the function's UNWIND_INFO frame
+/// offset, not a frame record (its fp + 8 is a spill slot, so the frame
+/// record walk found nothing there). The CONTEXT holds pc, the stack
+/// pointer and the frame register, enough for RtlVirtualUnwind past the
+/// prologue; win_walk goes on from there. 0 without the image's .pdata,
+/// or a pc outside the program or without an entry.
+fn win_park_walk(s: Int, fp: Int, pc: Int, out: Int, max: Int) -> Int {
+  if rt.mem_load(s, W_PDATA_N, 8) == 0 || pc < rt.mem_load(s, W_PLO, 8) || pc >= rt.mem_load(s, W_PHI, 8) {
+    return 0
+  }
+  let f = pdata_find(s, pc - 1)
+  if f == 0 {
+    return 0
+  }
+  let cx = s + W_CX
+  rt.mem_set(cx, 0, WX_SIZE)
+  let _c = win_context(s)
+  // UNWIND_INFO byte 3: the frame register (low nibble, Windows'
+  // numbering: rax 0, rcx 1, rdx 2, rbx 3, rsp 4, rbp 5, ...), the frame
+  // offset in 16 byte units (high nibble); CONTEXT's Rax is at 120 and the
+  // integer registers follow in that order
+  let ui = rt.mem_load(s, W_PBASE, 8) + rt.mem_load(f, 8, 4)
+  let fb = rt.mem_load(ui, 3, 1)
+  rt.mem_store(cx, WX_SP, fp, 8)
+  if (fb & 15) != 0 {
+    rt.mem_store(cx, 120 + 8 * (fb & 15), fp + 16 * (fb >> 4), 8)
+  }
+  rt.mem_store(cx, WX_PC, pc, 8)
+  win_walk(s, out, max, false)
 }
 
 /// The CONTEXT offsets of the x86_64 DWARF registers 0 to 15 (rax, rdx,

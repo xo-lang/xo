@@ -10,6 +10,7 @@ the text of every entry is unchanged).
 ## Unreleased
 
 - Fixed (amd64, task #1133): `xo debug`'s `finish` stops in the caller when the return address is the first instruction of a call inlined right after the call; it named the inlined callee (FreeBSD amd64: `prelude.llrt_concat_int` after `fact`).
+- Fixed (windows/amd64, task #1142): a deadlock fault and its blocked list name the source position of a wait outside a fiber (a root's or a test's), as on other targets ("blocked in receive at main.xo:45"); the walk from the parked frame goes through .pdata, since a Win64 frame address is no frame record.
 - Fixed (darwin/amd64, task #1147): `xo build --backend=llvm --lib=shared|static` assembles again; clang refused the fiber entry's `.cfi_escape` outside a CFI region ("this directive must appear between .cfi_startproc and .cfi_endproc directives").
 - Fixed (windows, task #1141): `xo asm --fn=NAME` and `xo dev dump asm --fn=NAME` no longer print the program's trailing `xo_absent` data after the last function.
 - Fixed (windows, task #1139): `xo bind --c` and `use c` with a header found on the include path bind that header, not another of the same name it includes (`dupbase.h` including `sub/dupbase.h` bound the inner one): clang spells the outer path with a backslash.
