@@ -1,0 +1,76 @@
+// Tests of xo dev spills (task #392); the report over a real build is
+// cmd/xo TestDevSpillsPlanted's.
+
+test "a loop's stack stores and loads, calls and conversion round trips" {
+  let text = "// func f\n_f:\n\tmov x0, #0\nL1:\n\tstr x9, [sp, #16]\n\tstp d8, d9, [x29, #-32]\n\tldr x9, [sp, #16]\n\tldr d0, Lconst\n\tfcvt s1, d0\n\tfcvt d2, s1\n\tscvtf d3, x4\n\tadd x5, x5, #1\n\tfcvtzs x6, d3\n\tbl _g\n\tfcvt d7, s1\n\tcmp x5, x1\n\tb.lt L1\n\tret\n"
+  let rs = spill_report(text)
+  expect(rs.len()) == 1
+  expect(rs[0].func) == "f"
+  expect(rs[0].head) == "L1"
+  expect(rs[0].spills) == 2
+  expect(rs[0].reloads) == 1
+  expect(rs[0].calls) == 1
+  // fcvt d2, s1 and fcvtzs x6, d3; after the call s1 is not known
+  expect(rs[0].cvt_pairs) == 2
+  expect(rs[0].insns) == 13
+}
+
+test "only innermost loops, each function on its own" {
+  let text = "// func outer\nLo:\n\tadd x0, x0, #1\nLi:\n\tldr x1, [sp, #8]\n\tsubs x2, x2, #1\n\tb.ne Li\n\tcbnz x0, Lo\n// func g\nLg:\n\tnop\n\tb Lf\nLf:\n\tret\n"
+  let rs = spill_report(text)
+  expect(rs.len()) == 1
+  expect(rs[0].func) == "outer"
+  expect(rs[0].head) == "Li"
+  expect(rs[0].reloads) == 1
+}
+
+test "a value converted once, a register reused, and frame setup outside loops are not counted" {
+  let text = "// func h\n\tstp x29, x30, [sp, #-16]!\nL:\n\tscvtf d0, x1\n\tfadd d0, d0, d1\n\tfcvtzs x2, d0\n\tsub x1, x1, #1\n\tcbnz x1, L\n\tldp x29, x30, [sp], #16\n"
+  let rs = spill_report(text)
+  expect(rs.len()) == 1
+  expect(rs[0].spills + rs[0].reloads + rs[0].cvt_pairs) == 0
+}
+
+test "ranked by spills and reloads, then conversions, then smaller loops" {
+  let a = LoopSpill{func: "a", head: "L", insns: 50, spills: 1, reloads: 1, calls: 0, cvt_pairs: 0, flat: 0}
+  let b = LoopSpill{func: "b", head: "L", insns: 50, spills: 3, reloads: 2, calls: 0, cvt_pairs: 0, flat: 0}
+  let c = LoopSpill{func: "c", head: "L", insns: 10, spills: 1, reloads: 1, calls: 0, cvt_pairs: 0, flat: 0}
+  let d = LoopSpill{func: "d", head: "L", insns: 90, spills: 1, reloads: 1, calls: 0, cvt_pairs: 2, flat: 0}
+  let got = rank_spills([a, b, c, d]).map(fn(r) { r.func })
+  expect(got) == ["b", "d", "c", "a"]
+}
+
+test "a fault path inside a loop and a constant's initializer are not counted" {
+  let text = "// func f\nL1:\n\tldr x1, [sp, #8]\n\tcmp x1, x2\n\tb.lo L4\nL2:\n\tstp x1, x2, [sp, #0]\n\tbl _xo_x_fault_raise_index\nL4:\n\tadd x1, x1, #1\n\tb L1\n// func xo.const[m.T]\nL3:\n\tstr x1, [sp, #8]\n\tcbnz x1, L3\n"
+  let rs = spill_report(text)
+  expect(rs.len()) == 1
+  expect(rs[0].reloads) == 1
+  expect(rs[0].spills) == 0
+  expect(rs[0].calls) == 0
+}
+
+test "a landing pad branching back to a cleanup block is no loop" {
+  let text = "// func f\nLclean:\n\tldr x0, [sp, #16]\n\tbl _rel\n\tb Ldone\nLloop:\n\tsubs x1, x1, #1\n\tb.ne Lloop\n\tret\nLpad:\n\tsub sp, x29, #64\n\tb Lclean\nLdone:\n\tret\n"
+  let rs = spill_report(text)
+  expect(rs.map(fn(r) { r.head })) == ["Lloop"]
+}
+
+test "a profile summary's flat shares rank the hot loops first" {
+  let flat = profile_flat("xo cpu profile: 322 samples\n\ntop 30 by flat\n      flat  flat%   sum%        cum   cum%  line (the hottest)  function\n     127ms 39.44% 39.44%      240ms 74.53%  brotli.xo:5118      brotli.update_nodes\n      33ms 10.25% 49.69%       43ms 13.35%  brotli.xo:3631      brotli.copy_code\n\ntop 30 by cum\n     246ms 76.40% 0% 246ms 76.40%  brotli.xo:5288  brotli.zopfli_iterate\n")
+  expect(flat.len()) == 2
+  expect(flat_of(flat, "update_nodes")) == 3944
+  expect(flat_of(flat, "brotli.copy_code")) == 1025
+  expect(flat_of(flat, "zopfli_iterate")) == 0
+  let cold = LoopSpill{func: "split", head: "L", insns: 600, spills: 90, reloads: 40, calls: 0, cvt_pairs: 0, flat: 10}
+  let hot = LoopSpill{func: "update_nodes", head: "L", insns: 140, spills: 4, reloads: 13, calls: 1, cvt_pairs: 1, flat: 3944}
+  let none = LoopSpill{func: "z", head: "L", insns: 10, spills: 1, reloads: 0, calls: 0, cvt_pairs: 0, flat: 0}
+  expect(rank_by_profile([none, cold, hot]).map(fn(r) { r.func })) == ["update_nodes", "split", "z"]
+}
+
+test "one function's loop in two programs is one key" {
+  let a = LoopSpill{func: "sha3.keccak_at", head: "Lp1P2oMk_f90_b2", insns: 596, spills: 49, reloads: 101, calls: 0, cvt_pairs: 0, flat: 0}
+  let b = LoopSpill{func: "sha3.keccak_at", head: "LpCoTbnr_f21_b2", insns: 596, spills: 49, reloads: 101, calls: 0, cvt_pairs: 0, flat: 0}
+  let c = LoopSpill{func: "sha3.keccak_at", head: "LpCoTbnr_f21_b9", insns: 596, spills: 49, reloads: 101, calls: 0, cvt_pairs: 0, flat: 0}
+  expect(loop_key(a)) == loop_key(b)
+  expect(loop_key(a) == loop_key(c)) == false
+}

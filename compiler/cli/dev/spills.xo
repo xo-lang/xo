@@ -1,0 +1,495 @@
+// `xo dev spills [--top=N] [--func=TEXT] [--profile=SUMMARY.txt] FILE.s...`: the spill report (task #392, the
+// first of the codegen-gap reports): for each innermost loop of the arm64
+// assembly the files hold (`xo asm DIR > F.s`, or a std module's test
+// build: `xo test --std-module=std/M --asm=F.s`), the stack stores
+// (spills) and loads (reloads) in its body, its calls (whose caller saved
+// registers are spilled around them too), and its redundant conversions:
+// a conversion (fcvt, scvtf, ucvtf, fcvtzs, fcvtzu) whose source is the
+// result of another conversion in the loop (a float32 round trip d to s
+// to d, or Int to Float to Int). Ranked by spills plus reloads, then the
+// conversions, with the first file each came from; a function in
+// several files (std and the prelude in every program) is counted once. With
+// --profile (the text summary `xo prof` writes beside a CPU profile of
+// the same program) a loop's rank is its function's flat share times its
+// accesses and conversions, so the hot loops come first.
+// scripts/spills.sh runs it over std and bench.
+//
+// A loop is a natural loop of the function's blocks (label to label): a
+// branch back to a block at or before its own, with every block that
+// reaches it without passing the head; innermost when it holds no other
+// loop's head. A stack access is a str, stp or stur (a
+// spill) or ldr, ldp or ldur (a reload) whose address is sp or x29 based.
+// A block that calls a fault raiser does not return, so it is in no loop
+// (its stores are the fault's arguments); a constant's initializer, which
+// runs once, is not counted.
+
+use github.com/xo-lang/xo/compiler/cli/core
+
+/// One innermost loop's counts.
+pub struct LoopSpill {
+  func: Str
+  head: Str
+  insns: Int
+  spills: Int
+  reloads: Int
+  calls: Int
+  cvt_pairs: Int
+  /// the function's flat share of a CPU profile in hundredths of a
+  /// percent (0 without --profile)
+  flat: Int
+}
+
+fn spills_cmd(os: Os, args: List[Str]) -> Int uses (fs.read, stdio) {
+  var fl = core.new_flags("dev spills")
+  fl.int_flag("top", 30, "the loops to print, most spills first (0: all with any)")
+  fl.str_flag("func", "", "only the functions whose name contains this text, every loop of them")
+  fl.str_flag("profile", "", "an `xo prof` text summary (xo-prof.cpu.txt): rank by the function's flat share times the loop's accesses")
+  if !fl.parse(os, args) {
+    return 2
+  }
+  if fl.args.is_empty() {
+    os.stdio.eprintln("usage: xo dev spills [--top=N] [--func=TEXT] [--profile=SUMMARY.txt] FILE.s...")
+    return 2
+  }
+  var flat: Map[Str, Int] = {}
+  let pf = fl.get_str("profile")
+  if !pf.is_empty() {
+    match os.fs.read(pf) {
+      Ok(b) => flat = profile_flat(b.to_str_lossy())
+      Err(e) => {
+        os.stdio.eprintln("xo dev spills: ${pf}: ${e}")
+        return 1
+      }
+    }
+  }
+  var rows: List[LoopSpill] = []
+  var seen: Map[Str, Bool] = {}
+  var from: Map[Str, Str] = {}
+  for p in fl.args {
+    let text = match os.fs.read(p) {
+      Ok(b) => b.to_str_lossy()
+      Err(e) => {
+        os.stdio.eprintln("xo dev spills: ${p}: ${e}")
+        return 1
+      }
+    }
+    for r in spill_report(text) {
+      if !fl.get_str("func").is_empty() && !r.func.contains(fl.get_str("func")) {
+        continue
+      }
+      let k = loop_key(r)
+      if seen.contains(k) {
+        continue
+      }
+      seen[k] = true
+      from[k] = p.split("/")[p.split("/").len() - 1]
+      var r2 = r
+      r2.flat = flat_of(flat, r.func)
+      rows.push(r2)
+    }
+  }
+  let ranked = if pf.is_empty() { rank_spills(rows) } else { rank_by_profile(rows) }
+  os.stdio.println(if pf.is_empty() { "spills reloads calls cvt_pairs insns function loop file" } else { "flat% spills reloads calls cvt_pairs insns function loop file" })
+  var n = 0
+  for r in ranked {
+    if (r.spills + r.reloads + r.cvt_pairs == 0 || (!pf.is_empty() && r.flat == 0)) && fl.get_str("func").is_empty() {
+      break
+    }
+    if fl.get_int("top") > 0 && n >= fl.get_int("top") {
+      break
+    }
+    let row = "${r.spills} ${r.reloads} ${r.calls} ${r.cvt_pairs} ${r.insns} ${r.func} ${r.head} ${from.get(loop_key(r)) ?? ""}"
+    os.stdio.println(if pf.is_empty() { row } else { "${r.flat / 100}.${pad2(r.flat % 100)} ${row}" })
+    n += 1
+  }
+  let with = rows.filter(fn(r) { r.spills + r.reloads > 0 }).len()
+  let cvt = rows.filter(fn(r) { r.cvt_pairs > 0 }).len()
+  os.stdio.println("${rows.len()} innermost loops, ${with} with stack accesses, ${cvt} with redundant conversions")
+  0
+}
+
+/// A loop's identity across files: one function's labels differ from
+/// program to program (`LpHASH_fN_bM`), so its name, the block id and
+/// the counts.
+pub fn loop_key(r: LoopSpill) -> Str {
+  let parts = r.head.split("_")
+  "${r.func}\t${parts[parts.len() - 1]}\t${r.spills} ${r.reloads} ${r.calls} ${r.cvt_pairs} ${r.insns}"
+}
+
+/// rows most spills and reloads first, then redundant conversions, then
+/// fewer instructions (a smaller loop pays more per access), then name.
+pub fn rank_spills(rows: List[LoopSpill]) -> List[LoopSpill] {
+  rows.sort_by(fn(r) { "${pad_key(1000000 - r.spills - r.reloads)} ${pad_key(1000000 - r.cvt_pairs)} ${pad_key(r.insns)} ${r.func} ${r.head}" })
+}
+
+/// rows by their function's flat share times the loop's stack accesses
+/// and redundant conversions, then as rank_spills.
+pub fn rank_by_profile(rows: List[LoopSpill]) -> List[LoopSpill] {
+  rank_spills(rows).sort_by(fn(r) { pad_key(1000000000 - r.flat * (r.spills + r.reloads + r.cvt_pairs)) })
+}
+
+fn pad2(n: Int) -> Str {
+  if n < 10 { "0${n}" } else { "${n}" }
+}
+
+/// The flat shares of an `xo prof` summary's "top N by flat" table, by
+/// function, in hundredths of a percent.
+pub fn profile_flat(text: Str) -> Map[Str, Int] {
+  var out: Map[Str, Int] = {}
+  var on = false
+  for ln in text.split("\n") {
+    if ln.starts_with("top ") {
+      on = ln.ends_with("by flat")
+      continue
+    }
+    if !on {
+      continue
+    }
+    var fs: List[Str] = []
+    for f in ln.trim().split(" ") {
+      if !f.is_empty() {
+        fs.push(f)
+      }
+    }
+    if fs.len() < 3 || !fs[1].ends_with("%") || fs[1] == "flat%" {
+      continue
+    }
+    var n = 0
+    var ok = true
+    for b in fs[1].trim_suffix("%").bytes() {
+      if b >= 48 && b <= 57 {
+        n = n * 10 + (Int(b) - 48)
+      } else if b != 46 {
+        ok = false
+      }
+    }
+    if ok {
+      out[fs[fs.len() - 1]] = n
+    }
+  }
+  out
+}
+
+/// name's flat share: the profile's own name, or one that ends in
+/// ".name" (a std module's test build names its functions unqualified).
+fn flat_of(flat: Map[Str, Int], name: Str) -> Int {
+  if let Some(n) = flat.get(name) {
+    return n
+  }
+  for (k, n) in flat {
+    if k.ends_with(".${name}") {
+      return n
+    }
+  }
+  0
+}
+
+fn pad_key(n: Int) -> Str {
+  let s = "${n}"
+  "${"0".repeat(if s.len() < 12 { 12 - s.len() } else { 0 })}${s}"
+}
+
+/// The innermost loops of text, an arm64 assembly listing with a
+/// `// func NAME` line before each function.
+pub fn spill_report(text: Str) -> List[LoopSpill] {
+  var out: List[LoopSpill] = []
+  var name = ""
+  var body: List[Str] = []
+  for ln in text.split("\n") {
+    if ln.starts_with("// func ") {
+      for r in func_loops(name, body) {
+        out.push(r)
+      }
+      name = ln.trim_prefix("// func ").trim()
+      body = []
+    } else if !name.is_empty() {
+      body.push(ln)
+    }
+  }
+  for r in func_loops(name, body) {
+    out.push(r)
+  }
+  out
+}
+
+/// A line's mnemonic and operands ("" for a label, directive or blank).
+fn insn(ln: Str) -> (Str, List[Str]) {
+  if !ln.starts_with("\t") && !ln.starts_with(" ") {
+    return ("", [])
+  }
+  let t = ln.trim()
+  if t.is_empty() || t.starts_with(".") || t.starts_with("//") {
+    return ("", [])
+  }
+  let sp = t.find(" ") ?? -1
+  let tab = t.find("\t") ?? -1
+  let cut = if sp < 0 { tab } else if tab < 0 { sp } else if sp < tab { sp } else { tab }
+  if cut < 0 {
+    return (t, [])
+  }
+  var ops: List[Str] = []
+  for o in t[cut + 1..].split(",") {
+    ops.push(o.trim())
+  }
+  (t[0..cut], ops)
+}
+
+/// A label line's name ("" for any other line).
+fn label(ln: Str) -> Str {
+  if ln.starts_with("\t") || ln.starts_with(" ") || !ln.ends_with(":") || ln.starts_with("//") {
+    return ""
+  }
+  ln[0..ln.len() - 1]
+}
+
+fn branch(m: Str) -> Bool {
+  m == "b" || m.starts_with("b.") || m is "cbz" | "cbnz" | "tbz" | "tbnz"
+}
+
+/// A function's basic blocks: each from a label, the function's start or
+/// the line after a branch to the next label or branch.
+struct Block {
+  label: Str
+  lines: List[Str]
+  succs: List[Int]
+}
+
+fn fault_call(m: Str, ops: List[Str]) -> Bool {
+  m == "bl" && !ops.is_empty() && ops[0].trim_prefix("_").starts_with("xo_x_fault_")
+}
+
+fn blocks_of(body: List[Str]) -> List[Block] {
+  var bs: List[Block] = []
+  var cur = Block{label: "", lines: [], succs: []}
+  for ln in body {
+    let l = label(ln)
+    if !l.is_empty() {
+      if !cur.lines.is_empty() || !cur.label.is_empty() {
+        bs.push(cur)
+      }
+      cur = Block{label: l, lines: [], succs: []}
+    } else {
+      cur.lines.push(ln)
+      // a branch ends its block: what follows is the next block
+      let (m, ops) = insn(ln)
+      if branch(m) || m is "ret" | "br" || fault_call(m, ops) {
+        bs.push(cur)
+        cur = Block{label: "", lines: [], succs: []}
+      }
+    }
+  }
+  bs.push(cur)
+  var at: Map[Str, Int] = {}
+  for i in 0..bs.len() {
+    if !bs[i].label.is_empty() {
+      at[bs[i].label] = i
+    }
+  }
+  for i in 0..bs.len() {
+    var succs: List[Int] = []
+    var falls = true
+    for ln in bs[i].lines {
+      let (m, ops) = insn(ln)
+      if m.is_empty() {
+        continue
+      }
+      falls = true
+      if fault_call(m, ops) {
+        falls = false
+        break
+      }
+      if branch(m) && !ops.is_empty() {
+        if let Some(t) = at.get(ops[ops.len() - 1]) {
+          succs.push(t)
+        }
+        if m == "b" {
+          falls = false
+        }
+      } else if m is "ret" | "br" | "brk" | "udf" {
+        falls = false
+      }
+    }
+    if falls && i + 1 < bs.len() {
+      succs.push(i + 1)
+    }
+    bs[i].succs = succs
+  }
+  bs
+}
+
+/// The innermost natural loops of one function: a back edge is a branch
+/// from a block the head reaches to a block at or before its own; the
+/// loop is the head and every block the head reaches that reaches a
+/// latch without passing the head; innermost when it holds no other
+/// loop's head.
+fn func_loops(name: Str, body: List[Str]) -> List[LoopSpill] {
+  // a constant's initializer runs once
+  if name.is_empty() || name.starts_with("xo.const[") {
+    return []
+  }
+  let bs = blocks_of(body)
+  var preds: List[List[Int]] = []
+  for _ in 0..bs.len() {
+    preds.push([])
+  }
+  var latches: Map[Int, List[Int]] = {}
+  for i in 0..bs.len() {
+    for t in bs[i].succs {
+      preds[t].push(i)
+      if t <= i {
+        var ls = latches.get(t) ?? []
+        ls.push(i)
+        latches[t] = ls
+      }
+    }
+  }
+  var loops: List[(Int, List[Bool])] = []
+  for (h, ls) in latches {
+    // the blocks the head reaches: a latch it does not reach (a landing
+    // pad branching back to a cleanup block) makes no cycle
+    var from_h: List[Bool] = []
+    var in_loop: List[Bool] = []
+    for _ in 0..bs.len() {
+      from_h.push(false)
+      in_loop.push(false)
+    }
+    from_h[h] = true
+    var work: List[Int] = [h]
+    while !work.is_empty() {
+      let b = work.pop() ?? 0
+      for t in bs[b].succs {
+        if !from_h[t] {
+          from_h[t] = true
+          work.push(t)
+        }
+      }
+    }
+    in_loop[h] = true
+    for l in ls {
+      if from_h[l] && !in_loop[l] {
+        in_loop[l] = true
+        work.push(l)
+      }
+    }
+    if work.is_empty() && !ls.contains(h) {
+      continue
+    }
+    while !work.is_empty() {
+      let b = work.pop() ?? 0
+      for p in preds[b] {
+        if !in_loop[p] && from_h[p] {
+          in_loop[p] = true
+          work.push(p)
+        }
+      }
+    }
+    loops.push((h, in_loop))
+  }
+  var out: List[LoopSpill] = []
+  for (h, in_loop) in loops {
+    var inner = true
+    for (h2, _) in loops {
+      if h2 != h && in_loop[h2] {
+        inner = false
+      }
+    }
+    if !inner {
+      continue
+    }
+    var lines: List[Str] = []
+    for i in 0..bs.len() {
+      if in_loop[i] {
+        for ln in bs[i].lines {
+          lines.push(ln)
+        }
+      }
+    }
+    var r = loop_counts(lines)
+    r.func = name
+    r.head = if bs[h].label.is_empty() { "(entry)" } else { bs[h].label }
+    out.push(r)
+  }
+  out
+}
+
+fn conversion(m: Str) -> Bool {
+  m is "fcvt" | "scvtf" | "ucvtf" | "fcvtzs" | "fcvtzu"
+}
+
+/// A register's name with its width dropped: x5 and w5 are r5; b5, h5,
+/// s5, d5, q5 and v5.2d are v5; anything else "".
+fn reg_key(op: Str) -> Str {
+  if op.len() < 2 {
+    return ""
+  }
+  let c = op[0..1]
+  var n = op[1..]
+  if let Some(dot) = n.find(".") {
+    n = n[0..dot]
+  }
+  if n.is_empty() {
+    return ""
+  }
+  for b in n.bytes() {
+    if b < 48 || b > 57 {
+      return ""
+    }
+  }
+  match c {
+    "x" | "w" => "r${n}"
+    "b" | "h" | "s" | "d" | "q" | "v" => "v${n}"
+    _ => ""
+  }
+}
+
+fn stack_based(ops: List[Str]) -> Bool {
+  ops.any(fn(o) { o.starts_with("[sp") || o.starts_with("[x29") })
+}
+
+/// The counts of one loop's lines (its func and head left empty).
+pub fn loop_counts(lines: List[Str]) -> LoopSpill {
+  var r = LoopSpill{func: "", head: "", insns: 0, spills: 0, reloads: 0, calls: 0, cvt_pairs: 0, flat: 0}
+  // the instruction that last wrote each register: true when it was a
+  // conversion
+  var by_cvt: Map[Str, Bool] = {}
+  for ln in lines {
+    let (m, ops) = insn(ln)
+    if m.is_empty() {
+      continue
+    }
+    r.insns += 1
+    if m is "str" | "stp" | "stur" && stack_based(ops) {
+      r.spills += 1
+      continue
+    }
+    if m is "ldr" | "ldp" | "ldur" && stack_based(ops) {
+      r.reloads += 1
+    }
+    if m is "bl" | "blr" {
+      r.calls += 1
+      by_cvt = {}
+      continue
+    }
+    if branch(m) || m is "cmp" | "cmn" | "tst" | "fcmp" | "fcmpe" | "str" | "stp" | "stur" | "strb" | "strh" | "stlr" | "ret" {
+      continue
+    }
+    if ops.is_empty() {
+      continue
+    }
+    let cv = conversion(m)
+    if cv && ops.len() >= 2 && (by_cvt.get(reg_key(ops[1])) ?? false) {
+      r.cvt_pairs += 1
+    }
+    let d = reg_key(ops[0])
+    if !d.is_empty() {
+      by_cvt[d] = cv
+    }
+    if m is "ldp" && ops.len() >= 2 {
+      let d2 = reg_key(ops[1])
+      if !d2.is_empty() {
+        by_cvt[d2] = false
+      }
+    }
+  }
+  r
+}

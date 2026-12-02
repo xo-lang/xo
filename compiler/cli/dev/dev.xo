@@ -24,6 +24,9 @@
 //   xo dev repeat [--builds=N] [--runs=N] DIR  one golden built N times
 //                                     fresh and run M times per build: flaky
 //                                     runs vs nondeterministic builds (task #630)
+//   xo dev spills [--func=TEXT] FILE.s...  each innermost arm64 loop's
+//                                     spills, reloads, calls and redundant
+//                                     conversions, ranked (task #392)
 //   xo dev compare BASE NEW [SCENARIO...]  two HTTP callgrind ANN=1 runs, per
 //                                     request and per function (decision 0264);
 //                                     --callers=RE RUN: who calls RE (KEEP=1)
@@ -46,7 +49,7 @@ pub struct Host {
 }
 
 pub fn usage() -> Str {
-  "usage: xo dev goldens|errorcheck|codegen|bisect-pass|dwarf|unwind|symbolize|debug|compare|new-code|new-golden|stdfacts|size|repeat|dump|edges|record|deprecations [flags] ..."
+  "usage: xo dev goldens|errorcheck|codegen|bisect-pass|dwarf|unwind|symbolize|debug|compare|new-code|new-golden|stdfacts|size|repeat|spills|dump|edges|record|deprecations [flags] ..."
 }
 
 /// run runs `xo dev <args>` for the commands of this module and returns
@@ -71,6 +74,7 @@ pub fn run(os: Os, h: Host, args: List[Str]) -> Int uses (clock, env, fs.read, f
     "stdfacts" => stdfacts_cmd(os, args[1..])
     "size" => size_cmd(os, h, args[1..])
     "repeat" => repeat_cmd(os, h, args[1..])
+    "spills" => spills_cmd(os, args[1..])
     _ => {
       os.stdio.eprintln("xo dev: unknown command ${args[0].quote()}\n${usage()}")
       2

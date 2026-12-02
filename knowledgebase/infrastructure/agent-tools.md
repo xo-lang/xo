@@ -25,6 +25,7 @@ prints this table's rows for the task's kind (from the title when no
 | Too slow | `XO_PROF=cpu` / `xo run --profile=cpu`, callgrind for instruction counts | `xo bench --ab` is the only proof of a speedup (decision 0340); a slow build: `xo build --phase-times` before any hypothesis |
 | Slow on one linux host only, the same on the Mac | on that host: `perf record`, then `perf script -F ip \| sort \| uniq -c` mapped with `go tool objdump` (gotchas/perf-annotate-empty-on-host2.md) | a load whose block covers a store of the same iteration (gotchas/host2-store-forwarding-stall.md); alternate the A and B binaries in one lease before blaming the host |
 | Hang or deadlock | `xo debug -p PID --batch -c tasks -c 'task N bt' PROG` (attaches, lists every task and what it waits on, detaches) | `--race` on llvm for a data race; the crash report and `xo dev symbolize` for a fault |
+| A hot loop slower than its code should be (register pressure, float conversions; a codegen gap before a port finds it) | `xo dev spills [--func=TEXT] [--profile=SUMMARY.txt] FILE.s...` over `xo asm DIR > F.s` or `xo test --std-module=std/M --asm=F.s` (task #392): each innermost arm64 loop's stack stores and loads, calls and redundant conversions (fcvt round trips), ranked; `--profile` weights by the CPU profile's flat share | `scripts/spills.sh XO OUTDIR` over all of std and bench (Measuring); `XO_DUMP_FN` for the loop's MIR |
 | Wrong output, miscompile | `xo dev bisect-pass DIR`, `XO_PASSES=-name`, `XO_LOWER=-name`; only an xo built natively compiles DIR wrong: `scripts/bisect-pass-self.sh` on that host | `reduce-diff.py --crash` to shrink; `xo dev dump ssa --fn=NAME` |
 | Fails on main, worked before | `scripts/bisect.sh` (Testing); on a host for a failure seen only there: `amd64-run.sh REV NAME script scripts/bisect.sh TEST GOOD BAD` | message the lead with good and bad commits |
 | Fails on one host only | "A failure seen on one host only" below: observe on that host first | |
@@ -1341,6 +1342,23 @@ Implementation section. Last verified: 2026-11-24.
 
 ## Measuring
 
+- Spill report (task #392, 2026-12-02): `xo dev spills FILE.s...` reads
+  arm64 assembly and prints one row per innermost loop: `spills reloads
+  calls cvt_pairs insns function loop file` (stack stores and loads in
+  the body, sp or x29 based; calls; conversions whose source is another
+  conversion in the loop), ranked by spills plus reloads, then
+  conversions, a function counted once across files. `--top=N` (0: all),
+  `--func=TEXT`, `--profile=SUMMARY.txt` (the `xo prof` text summary of
+  the same program: rank by flat share times accesses). `scripts/spills.sh
+  XO OUTDIR [J]` builds every std module's test assembly and every
+  bench/perf and bench/xo program and writes OUTDIR/report.txt (the top
+  60); about 6 minutes on host 2 at J=6 (273 files), past the xo build.
+  A row is a lead, not a proof: a spill outside the hot path costs
+  nothing, so for one program rank with its profile. On brotli built
+  before #381 (8ea9d82696), the plain report puts estimate_bit_costs_utf8
+  first, and `--profile` with an `XO_PROF=cpu ./brotli enc11` summary
+  puts update_nodes' three loops first (56.67% flat), the loops #381
+  fixed. Prove a fix with `xo bench --ab`. Last verified: 2026-12-02.
 - Worker count (decision 0638 step 2, 2026-11-14): the offload hosts
   run in containers, and a native Xo program there follows the
   container's cgroup CPU quota (as Go's GOMAXPROCS); `XO_RTSTATS=1 PROG`
