@@ -914,6 +914,14 @@ fn cleanup_func(var f: Func) {
 /// Removes the blocks unreachable from the entry and the edges from them
 /// (prune).
 fn prune_func(var f: Func) {
+  prune_blocks(f, true)
+}
+
+/// prune_func; with clear_pads false a value landing on a check in a
+/// removed block keeps that landing, which landings_ok then rejects
+/// (cse_at's undo of a merge that left a check unreached: winx18's
+/// prof.trace_text_at, task #1134).
+fn prune_blocks(var f: Func, clear_pads: Bool) {
   let n = f.blocks.len()
   var reach: List[Bool] = []
   for _ in 0..n {
@@ -950,7 +958,22 @@ fn prune_func(var f: Func) {
     }
     f.blocks[i].preds = preds
   }
-  remove_blocks(f, reach)
+  let gone = remove_blocks_gone(f, reach)
+  // a value landing on a check in a removed block lands on none: the
+  // check was unreachable from it (a call that never returns, as an
+  // inlined platform call of another OS, task #1134), so no path from the
+  // value runs the check; verify rejects a landing on a value in no block
+  if !clear_pads || gone.is_empty() {
+    return
+  }
+  for bl in 0..f.blocks.len() {
+    for v in f.blocks[bl].instrs {
+      let p = pad_of(f.values[v].pi)
+      if p >= 0 && gone.contains(p) {
+        f.values[v].pi = with_pad(f.values[v].pi, -1)
+      }
+    }
+  }
 }
 
 /// Joins each block that ends in a jump to a block reached by that jump
@@ -1226,7 +1249,7 @@ fn cse_at(var f: Func, m: Module, unl: Bool) -> Bool {
     f.dbinds[k].value = find_repl(repl, f.dbinds[k].value)
   }
   if unlanded {
-    prune_func(f)
+    prune_blocks(f, false)
     if !landings_ok(f) && !saved.is_empty() {
       f = saved[0]
       return cse_at(f, m, false)
@@ -1654,6 +1677,12 @@ fn cse_commutes(op: Op) -> Bool {
 /// Keeps the blocks keep marks, in order, and renumbers them in the
 /// values, edges, and the function's block references.
 fn remove_blocks(var f: Func, keep: List[Bool]) {
+  let _g = remove_blocks_gone(f, keep)
+}
+
+/// remove_blocks, reporting the values of the removed blocks (a value in
+/// no block before is none of them).
+fn remove_blocks_gone(var f: Func, keep: List[Bool]) -> Set[Int] {
   var map: List[Int] = []
   var blocks: List[Block] = []
   var all = true
@@ -1667,12 +1696,16 @@ fn remove_blocks(var f: Func, keep: List[Bool]) {
     }
   }
   if all {
-    return
+    return #{}
   }
   f.blocks = blocks
+  var gone: Set[Int] = #{}
   for i in 0..f.values.len() {
     let bl = block_of(f.values[i].tb)
     if bl >= 0 {
+      if map[bl] < 0 {
+        gone.add(i)
+      }
       f.values[i].tb = with_block(f.values[i].tb, map[bl])
     }
   }
@@ -1692,6 +1725,7 @@ fn remove_blocks(var f: Func, keep: List[Bool]) {
     }
   }
   f.land_rest = lr
+  gone
 }
 
 /// The value a removed trivial parameter stands for (removeTrivialParams'

@@ -1,0 +1,38 @@
+// prune_func and remove_blocks (passes.xo).
+
+/// A function whose call never returns (its continuation is
+/// `unreachable`, as an inlined call of a platform call of another OS:
+/// sys_darwin.link built for linux, task #1134), so the block of the
+/// call's landing check is unreachable from the entry.
+fn prune_noreturn_func() -> (Module, Func, Int, Int) {
+  var m = Module{}
+  let b = m.builtin(Kind.Bool)
+  let fi = m.new_func("noreturn_landing", [], [b])
+  var f = m.funcs[fi]
+  let check = f.new_block()
+  let pad = f.new_block()
+  let rest = f.new_block()
+  let after = f.new_block()
+  // b0: the call, landing on the check; then its never returning body
+  let c = f.add(0, Op.Call, b, Aux.S(s: "fs.never_returns"), [])
+  let _j = f.jump(0, after, [])
+  let u = f.add(after, Op.Unreachable, -1, Aux.None, [])
+  // the check, where the call would have returned to
+  let l = f.add(check, Op.Call, b, Aux.S(s: "rt.landing"), [])
+  let _br = f.branch(check, l, pad, rest)
+  let _u1 = f.add(pad, Op.Unreachable, -1, Aux.None, [])
+  let _r = f.add(rest, Op.Return, -1, Aux.None, [c])
+  f.values[c].pi = with_pad(f.values[c].pi, l)
+  f.values[u].pi = with_pad(f.values[u].pi, l)
+  m.funcs[fi] = f
+  (m, f, c, u)
+}
+
+test "prune_func: values landing on a check in a removed block land on none (task #1134)" {
+  var (m, f, c, u) = prune_noreturn_func()
+  prune_func(f)
+  expect(f.blocks.len()) == 2
+  expect(pad_of(f.values[c].pi)) == -1
+  expect(pad_of(f.values[u].pi)) == -1
+  expect(m.verify_func(f)) == []
+}
