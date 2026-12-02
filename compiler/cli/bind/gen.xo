@@ -65,9 +65,9 @@ struct CParam {
   /// bytes: an `in` void * with no length after it (CreateProcessW's
   /// lpEnvironment, task #736): C finds the end itself; empty passes NULL
   nolen: Bool = false
-  /// structp, inout, scalarp: a `nullable` position (xw decisions #575
-  /// and #577 on ADR 0748), taken as `S?` or `N?` by the wrapper; None
-  /// passes NULL
+  /// structp, inout, scalarp, wstr, wstrn: a `nullable` position (xw
+  /// decisions #575 and #577 on ADR 0748, task #1126), taken as `S?`,
+  /// `N?` or `Str?` by the wrapper; None passes NULL
   nul: Bool = false
 }
 
@@ -128,8 +128,9 @@ fn (b: Binder) null_set(cname: Str) -> Set[Int] {
 
 /// Why the `nullable` positions for function n do not apply (none when
 /// they do): a position past its parameters, or one that is neither a
-/// pointer to a flat struct the header defines nor a lone number pointer
-/// an `in` clause names (xw decision #577).
+/// pointer to a flat struct the header defines, a lone number pointer an
+/// `in` clause names (xw decision #577) nor a const wide string (task
+/// #1126).
 fn (var b: Binder) null_check(n: JN) -> List[Str] {
   let nulls = b.null_set(jstr(n, "name"))
   if nulls.is_empty() {
@@ -158,10 +159,14 @@ fn (var b: Binder) null_check(n: JN) -> List[Str] {
       // UpdateProcThreadAttribute's lpReturnSize must be NULL)
       continue
     }
+    if ct.ptr == 1 && (ct.const_base || ins.contains(k)) && b.wide_unit(type_written(ps[k]), ct) > 0 {
+      // a const wide string (LPCWSTR, task #1126): `Str?`
+      continue
+    }
     if ct.ptr == 1 && ct.base.starts_with("struct ") && b.defined_struct(ct.base) {
       out.push("parameter ${k + 1} points at a struct that is not flat (${sp}): it is a handle `H?` already, None passing NULL")
     } else {
-      out.push("parameter ${k + 1} is not a pointer to a flat struct the header defines (${sp}) nor a lone number pointer an `in` clause names; a pointer C only reads with a length takes NULL through an `in` clause")
+      out.push("parameter ${k + 1} is not a pointer to a flat struct the header defines (${sp}), a lone number pointer an `in` clause names nor a const wide string; a pointer C only reads with a length takes NULL through an `in` clause")
     }
   }
   out
@@ -382,6 +387,8 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       // with a length parameter after it, that many units
       cp.wide = wu
       cp.kind = "wstr"
+      // a `nullable` position (task #1126): `Str?`, None passing NULL
+      cp.nul = nulls.contains(k)
       if wlen {
         cp.kind = "wstrn"
         cp.len_ct = b.parse_type(type_spelling(ps[k + 1])).ok() ?? CType{}
@@ -1205,7 +1212,11 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
         // `S?` or `N?` (xw decisions #575 and #577 on ADR 0748): None is
         // 0 and a zero value, which the adapter passes as NULL
         ps.push("${p.xo}: ${param_xo_type(p)}?")
-        let zero = if p.kind == "scalarp" { zero_scalar(p.sc) } else { zero_struct(p.st) }
+        let zero = match p.kind {
+          "scalarp" => zero_scalar(p.sc)
+          "wstr" | "wstrn" => "\"\""
+          _ => zero_struct(p.st)
+        }
         pre = "${pre}  let (xo_s${i}, xo_v${i}) = match ${p.xo} {\n    Some(xo_x) => (1, xo_x)\n    None => (0, ${zero})\n  }\n"
         args.push("xo_s${i}")
         args.push("xo_v${i}")
@@ -1377,10 +1388,19 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           args.push(a)
         }
         "wstr" | "wstrn" => {
+          if p.nul {
+            // a `nullable` position (task #1126): its presence word first;
+            // None passes NULL (and a length of 0)
+            params.push("int64_t ${a}_some")
+          }
           params.push("const char *${a}_p")
           params.push("int64_t ${a}_n")
           pre.push("int64_t ${a}_wn = 0;")
-          pre.push("${p.ct.base} *${a} = xo_cffi_wide(${a}_p, ${a}_n, ${p.wide}, &${a}_wn);")
+          if p.nul {
+            pre.push("${p.ct.base} *${a} = ${a}_some ? xo_cffi_wide(${a}_p, ${a}_n, ${p.wide}, &${a}_wn) : NULL;")
+          } else {
+            pre.push("${p.ct.base} *${a} = xo_cffi_wide(${a}_p, ${a}_n, ${p.wide}, &${a}_wn);")
+          }
           post.push("free(${a});")
           args.push(a)
           if p.kind == "wstrn" {

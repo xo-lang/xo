@@ -14,7 +14,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 
 - 10.7: deprecation markers (decision 0775, task #1106): `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]` above a public declaration, field or variant, `// xo:deprecated module`, and `// xo:removed` tombstones; each use from another module is the checker warning `XO0925` (JSON fields `deprecated_since` and `use`; `xo fix` rewrites `use =` and `use inline` marks), a malformed marker `XO0926` (10.6).
 - 4.5: `use c` struct accessors (decision 0748 part 2, task #736): each struct a header defines gets `TAG_size()` and, for each number, Bool or char array field it reaches through nested structs, unions and fixed arrays, a getter and a setter over a `Bytes` buffer, for structures C fills in a buffer (sysctl's `kinfo_proc`, Win32's variable sized infos).
-- 4.5: `nullable "F"... N...` clauses on a `use c` line (xw decision #575 on ADR 0748) make pointers to flat structs at those positions `S?`, None passing NULL; a name or position the clause cannot apply to is `XO1112` (10.6).
+- 4.5: `nullable "F"... N...` clauses on a `use c` line (xw decision #575 on ADR 0748) make pointers to flat structs at those positions `S?` (lone `in` number pointers `N?`, const wide strings `Str?`), None passing NULL; a name or position the clause cannot apply to is `XO1112` (10.6).
 - 4.5: `in "F"... N...` clauses on a `use c` line (decision 0748 part 7, xw decision #570) name the 1-based positions of pointer parameters that C only reads; such a pointer binds as if it were const. A name or position the clause cannot apply to is `XO1110` (10.6).
 - 8, 11.5: `--opt=O0` on the native backends (ADR 0777): each named variable's last binding stays live to its function's returns, so a debugger shows it after its last use; `xo debug DIR` (or FILE.xo) builds the program with it. Elsewhere a variable past its last use reads `<optimized out: last used at LINE>`.
 
@@ -2520,10 +2520,13 @@ fn main(os: Os) {
   under `fails` too the result is `T ! CErr`. A lone number pointer
   (no length after it) that an `in` clause also names takes `N?` the same
   way (xw decision #577): `Some(n)` passes a pointer to a copy of n,
-  `None` passes NULL (UpdateProcThreadAttribute's lpReturnSize). A name
-  the header does not declare, a position past the function's
-  parameters, or a parameter that is neither a pointer to a flat struct
-  the header defines nor such a number pointer is `XO1112`
+  `None` passes NULL (UpdateProcThreadAttribute's lpReturnSize). A const
+  wide string (`const wchar_t *`, LPCWSTR) takes `Str?` (task #1126):
+  `Some(s)` passes s as for a plain `Str`, `Some("")` an empty string,
+  `None` NULL. A name the header does not declare, a position past the
+  function's parameters, or a parameter that is none of a pointer to a
+  flat struct the header defines, such a number pointer or a const wide
+  string is `XO1112`
   at the clause (another pointer C only reads takes NULL through `in`,
   and a pointer to a struct that is not flat is a handle `H?` already).
   `xo fmt` writes `fails`, then `in`, then `nullable` clauses.

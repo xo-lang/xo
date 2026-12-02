@@ -225,6 +225,12 @@ safe, instead of raw pointers.
     refused and cmd.exe started without the pseudo console, so the
     ConPTY read never ended. ~/xo-lead/notes/xo-lang-1/736-null-scalar.md
     (private notes). cmd/xo TestUseCNullable's np_num.
+  - Nullable wide strings (lead task #1126, 2026-12-02, extending
+    #577): a const wide string (`const wchar_t *`, LPCWSTR; kinds wstr
+    and wstrn) may be a `nullable` position and takes `Str?`; Some(s)
+    passes the UTF-16 (UTF-32) copy as before, Some("") an empty string,
+    None NULL (and a length of 0 for wstrn), through the same presence
+    word and wrapper. cmd/xo TestUseCNullable's np_wlen.
   - Owned struct blocks (owner, 2026-12-01, xw decision #574; not
     Bytes, xo-lang-1 note 736-struct-bytes.md): a pointer parameter to
     a struct the header defines that is not flat (SECURITY_ATTRIBUTES,

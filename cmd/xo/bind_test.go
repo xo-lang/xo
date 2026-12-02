@@ -199,27 +199,29 @@ func TestUseCInErrors(t *testing.T) {
 // to pass NULL (SetConsoleCursorInfo's, CreateProcessW's
 // lpProcessAttributes). A lone number pointer an `in` clause names takes
 // `N?` the same way (xw decision #577: UpdateProcThreadAttribute's
-// lpReturnSize must be NULL).
+// lpReturnSize must be NULL). A const wide string takes `Str?` (task
+// #1126): None passes NULL, Some("") an empty string.
 func TestUseCNullable(t *testing.T) {
 	t.Parallel()
 	needClang(t)
 	setenv(t, "XO_CBIND_DIR", "")
 	dir := writeFiles(t, map[string]string{
 		"xo.mod": "module ex\n",
-		"np.h":   "struct np_pt { int x; int y; };\nstruct np_pt np_make(int x, int y);\nint np_sum(const struct np_pt *p, int d);\nint np_bump(struct np_pt *p);\nint np_fail(const struct np_pt *p);\nlong long np_num(unsigned long long *n);\n",
+		"np.h":   "#include <wchar.h>\nstruct np_pt { int x; int y; };\nstruct np_pt np_make(int x, int y);\nint np_sum(const struct np_pt *p, int d);\nint np_bump(struct np_pt *p);\nint np_fail(const struct np_pt *p);\nlong long np_num(unsigned long long *n);\nlong long np_wlen(const wchar_t *s);\n",
 		"np.c": "#include <stddef.h>\n#include \"np.h\"\nstruct np_pt np_make(int x, int y) { struct np_pt p = {x, y}; return p; }\n" +
 			"int np_sum(const struct np_pt *p, int d) { return p == NULL ? -d : p->x + p->y + d; }\n" +
 			"int np_bump(struct np_pt *p) { if (p == NULL) return -1; p->x += 10; return 0; }\n" +
 			"int np_fail(const struct np_pt *p) { return p == NULL ? -5 : p->x; }\n" +
-			"long long np_num(unsigned long long *n) { return n == NULL ? -1 : (long long)*n; }\n",
-		"main.xo": "use c \"np.h\" link \"np.c\"\n  fails \"np_fail\" on negative result\n  in \"np_num\" 1\n  nullable \"np_sum\" \"np_bump\" 1\n  nullable \"np_fail\" 1\n  nullable \"np_num\" 1\n\n" +
+			"long long np_num(unsigned long long *n) { return n == NULL ? -1 : (long long)*n; }\n" +
+			"long long np_wlen(const wchar_t *s) { return s == NULL ? -1 : (long long)wcslen(s); }\n",
+		"main.xo": "use c \"np.h\" link \"np.c\"\n  fails \"np_fail\" on negative result\n  in \"np_num\" 1\n  nullable \"np_sum\" \"np_bump\" 1\n  nullable \"np_fail\" 1\n  nullable \"np_num\" 1\n  nullable \"np_wlen\" 1\n\n" +
 			"fn main(os: Os) {\n  let p = np.np_make(3, 4)\n  let (r, q) = np.np_bump(Some(p))\n  let (rn, _) = np.np_bump(None)\n" +
 			"  let f = match np.np_fail(None) {\n    Ok(v) => \"ok ${v}\"\n    Err(_) => \"err\"\n  }\n" +
 			"  let g = match np.np_fail(Some(p)) {\n    Ok(v) => \"ok ${v}\"\n    Err(_) => \"err\"\n  }\n" +
-			"  os.stdio.println(\"${np.np_sum(Some(p), 1)} ${np.np_sum(None, 7)} ${r} ${q.x} ${rn} ${f} ${g} ${np.np_num(Some(UInt64(9)))} ${np.np_num(None)}\")\n}\n",
+			"  os.stdio.println(\"${np.np_sum(Some(p), 1)} ${np.np_sum(None, 7)} ${r} ${q.x} ${rn} ${f} ${g} ${np.np_num(Some(UInt64(9)))} ${np.np_num(None)} ${np.np_wlen(Some(\"h\u00e9llo\"))} ${np.np_wlen(Some(\"\"))} ${np.np_wlen(None)}\")\n}\n",
 	})
 	var out, errOut bytes.Buffer
-	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "8 -7 0 13 -1 err ok 3 9 -1\n" {
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "8 -7 0 13 -1 err ok 3 9 -1 5 0 -1\n" {
 		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
 	}
 	out.Reset()
