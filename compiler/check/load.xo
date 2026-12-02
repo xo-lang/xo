@@ -49,6 +49,12 @@ pub struct Checker {
   /// imports it (the store's copies hold its old code; decision 0436
   /// addendum, item 2 of the test speed queue)
   pub sep_source: Set[Str] = #{}
+  /// The std modules whose code is built from source when sep_code_on
+  /// (XO_SEPCOMP_CODE, decision 0780), a subset of sep_source;
+  /// sep_source's other modules are checked from source and their code
+  /// comes from std's object
+  pub sep_code: Set[Str] = #{}
+  pub sep_code_on: Bool = false
   /// EXPERIMENT (task #712, decision 0757 Proposed): std functions built
   /// from source in a separately compiled program although the facts
   /// name them, by their SSA name (XO_SEP_BUILD, a comma list): the
@@ -2490,4 +2496,10 @@ pub fn (c: Checker) link_view(keep_parse: Bool) -> Checker {
     v.parse_cache = c.parse_cache
   }
   v
+}
+
+/// Whether module path p's code is built from
+/// source (sep_code when set, else sep_source)
+pub fn (c: Checker) sep_codes(p: Str) -> Bool {
+  if c.sep_code_on { c.sep_code.contains(p) } else { c.sep_source.contains(p) }
 }

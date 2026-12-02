@@ -117,6 +117,12 @@ fn cache_id_base(os: Os) -> Str {
       k += 1
     }
   }
+  // a narrowed near build's code set (decision 0780) changes which std
+  // functions are compiled here
+  let code = near_code_set(os)
+  if !code.is_empty() {
+    b.write("code ${code.join(",")}\n")
+  }
   "${id} sepcomp ${crypto.sha256(b.freeze().bytes()).to_hex()}"
 }
 
@@ -388,13 +394,24 @@ fn rc_cached(os: Os, var b: ssa.Builder, release: Bool, jobs: Int, phases: Bool,
   let host = host_os(os)
   let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
   // (with XO_PASSES set, cache_id names the passes: task #299)
+  // a narrowed near build (decision 0780) is checked below; a path
+  // without the check builds again with the full code set
+  let near_code = !near_code_set(os).is_empty()
   if dir.is_empty() || release || b.m.funcs.len() < 256 {
+    if near_code {
+      b.near_redo = true
+      return []
+    }
     no_std_facts_dump(os)
     b.insert_rc_jobs(jobs)
     return []
   }
   let id = cache_id(os)
   if id.is_empty() {
+    if near_code {
+      b.near_redo = true
+      return []
+    }
     no_std_facts_dump(os)
     b.insert_rc_jobs(jobs)
     return []
@@ -460,6 +477,65 @@ fn rc_cached(os: Os, var b: ssa.Builder, release: Bool, jobs: Int, phases: Bool,
         }
       }
       os.stdio.eprintln("stdf ${fs.len()} std functions written to ${sfd} (${nb} with a borrowed parameter)")
+    }
+  }
+  // decision 0780: a near build whose code set leaves importers' code in
+  // std's object needs the from-source functions' facts unchanged (b.c is
+  // emptied before this stage: the set and std's facts file, the one of
+  // this build's concurrency, are read again)
+  if near_code {
+    ssa.force_lazy_unfacted(b.m, jobs)
+    var old: Map[Str, Bytes] = {}
+    var oldf: Map[Str, ssa.StdFact] = {}
+    let (f0, f1) = sepcomp_fact_files(os, sepcomp_facts_path(os))
+    let fp = if b.conc && !f1.is_empty() { f1 } else { f0 }
+    if let Ok(d) = os.fs.read(fp) {
+      for x in ssa.decode_std_facts(d) ?? [] {
+        old[x.name] = ssa.encode_std_facts([x])
+        oldf[x.name] = x
+      }
+    }
+    // the object's importers were built against the variant's facts (got);
+    // the edited source's are the truth (want): decision 0388's comparison
+    // names the differences got may not have, and of the body facts the
+    // ones a caller reads (retle, immortal returns, faults)
+    var changed: List[Str] = []
+    var n = 0
+    var want: List[ssa.StdFact] = []
+    var got: List[ssa.StdFact] = []
+    for x in ssa.std_facts_of_std(b.m, b, plan) {
+      if let Some(of) = oldf.get(x.name) {
+        n += 1
+        want.push(x)
+        got.push(of)
+        if x.body != of.body {
+          let nb = ssa.decode_facts(b.m, x.body)
+          let ob = ssa.decode_facts(b.m, of.body)
+          let caller_side = match (nb, ob) {
+            (Some(p), Some(q)) => p.ret_le != q.ret_le || p.ret_ge != q.ret_ge || p.imm != q.imm || p.faults != q.faults
+            _ => x.body.is_empty() != of.body.is_empty()
+          }
+          if caller_side {
+            changed.push(x.name)
+            if phases { os.stdio.eprintln("near code diff: ${x.name} body facts a caller reads") }
+          }
+        }
+      }
+    }
+    let fd = ssa.diff_std_facts(want, got)
+    // a code-set function std's store supplies at link time: the store
+    // link's guard (LinkOpts.near_code)
+    for e in fd.errors {
+      if phases { os.stdio.eprintln("near code diff: ${e}") }
+      changed.push(e)
+    }
+    for (k, xs) in fd.conservative {
+      if phases { os.stdio.eprintln("near code safe: ${k} ${xs.len()}: ${xs[0..xs.len().min(4)].join(" ")}") }
+    }
+    if phases { os.stdio.eprintln("near code: ${old.len()} variant facts, ${n} std functions compared, ${changed.len()} changed${if changed.is_empty() { "" } else { ": " + changed[0..changed.len().min(5)].join(" ") }}") }
+    if !changed.is_empty() {
+      b.near_redo = true
+      return []
     }
   }
   // decision 0388: std's object builder's facts against this whole-program
@@ -1087,6 +1163,12 @@ fn inline_through_cache(os: Os, var mi: ssa.Module, rc_keys: List[Str], jobs: In
   }
   var t = os.clock.now()
   let verify = backend_cache_mode(os) == "verify"
+  // the per-file inline record std's variant keeps (decision 0780,
+  // stdcache.xo sets the path)
+  let ipath = os.env.get("XO_STD_INLINE_DEPS") ?? ""
+  if !ipath.is_empty() {
+    os.fs.write(ipath, arm64.inline_file_deps(mi, jobs).bytes()).ignore_err("a near build then builds every importer from source")
+  }
   // the whole list of inline keys by its own key (inl-list): a warm
   // build reads it instead of building every key's text; verify builds
   // the keys and fails the build when the stored list differs
@@ -2459,4 +2541,27 @@ fn inline_wave_report(os: Os, mi: ssa.Module, lvl: List[Int]) {
   for w in 0..nw.min(40) {
     os.stdio.eprintln("inline wave ${w}: ${cnt[w]} funcs, cost ${sum[w]}, max ${mx[w]}")
   }
+}
+
+/// A narrowed near build's code set (XO_SEPCOMP_CODE, decision 0780):
+/// the std modules whose code is built from source, a subset of
+/// XO_SEPCOMP_SOURCE's; empty for every other build.
+fn near_code_set(os: Os) -> List[Str] {
+  if (os.env.get("XO_SEPCOMP_SOURCE") ?? "").is_empty() {
+    return []
+  }
+  (os.env.get("XO_SEPCOMP_CODE") ?? "").split(",").filter(fn(s) { !s.is_empty() })
+}
+
+/// near_code_set's modules as symbol prefixes (_xo_f_MOD.), for the store
+/// link's guard (macho LinkOpts.near_code); empty when unset.
+fn near_code_syms(os: Os) -> List[Str] {
+  var pre: List[Str] = []
+  for p in near_code_set(os) {
+    if !p.is_empty() {
+      let segs = p.split("/")
+      pre.push("_" + arm64.mangle_fn(segs[segs.len() - 1] + "."))
+    }
+  }
+  pre
 }

@@ -20,8 +20,10 @@ use std/crypto
 /// object's DWARF has no string literal addresses (2026-11-06,
 /// gotchas/dsymutil-loclist-address-function-offset.md). 3: the build variant
 /// defines every function weak, as the test variant (task #299: a build
-/// after a std edit links its from-source copies over it).
-const STD_CACHE_VERSION = 3
+/// after a std edit links its from-source copies over it). 4: a variant
+/// keeps its inline record (KEY.inl, decision 0780: per source file, the
+/// files whose functions its code may inline).
+const STD_CACHE_VERSION = 4
 
 /// The key of std's entries for target, conc and test (decision 0436:
 /// std built in test mode for `xo test`): the code generation
@@ -368,7 +370,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
   let tmp = "${dir}/std/.build-${os.rand.bytes(6).to_hex()}"
   let t0 = os.clock.now()
   let xo = check.executable(os.env, os.fs)
-  let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_SOURCE=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
+  let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_SOURCE=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0", "XO_SEPCOMP_CODE=", "XO_STD_INLINE_DEPS=${tmp}/std.inl"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
   let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + ["--facts=${tmp}/std.stdf", "--cache=${std_build_cache(dir, tgoos, tgoarch, conc, tmode)}", "${tmp}/obj"]).output() {
     Ok(r) => (r.code == 0, if r.code == 0 { "" } else { "xo dev stdobj exit ${r.code}: ${stdobj_said(r.stderr.to_str() ?? "")}" })
     Err(e) => (false, "starting ${xo}: ${e}")
@@ -387,6 +389,9 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
     }
     match os.fs.rename("${tmp}/obj/std.store", store) {
       Ok(_) => {
+        // the inline record first (decision 0780): a reader that sees the
+        // facts sees it; without one a near build keeps its full code set
+        os.fs.rename("${tmp}/std.inl", "${facts.trim_suffix(".stdf")}.inl").ignore_err("a near build then builds every importer from source")
         match os.fs.rename("${tmp}/std.stdf", facts) {
           Ok(_) => { done = true }
           Err(e) => { why = "renaming the facts: ${e}" }
@@ -934,4 +939,112 @@ fn std_edited_source(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmo
     best = Some(src)
   }
   best
+}
+
+/// The narrowed code set of a near build (decision 0780): of src (the
+/// modules built from source), the edited modules (whose tree lines
+/// differ from the variant's) and the importers whose inline record (the
+/// variant's KEY.inl, both concurrency variants) names a file of an
+/// edited module. The other importers are checked from source and their
+/// code comes from std's object. facts are the variants' .stdf files.
+/// None (the full code set) when a record or tree is missing, a record's
+/// file maps to no module of src, or the set is src itself.
+fn std_near_code(os: Os, ctx: Ctx, src: Set[Str], facts: List[Str]) -> List[Str]? {
+  let tree = std_tree_lines(os, ctx, ctx.std)
+  if tree.is_empty() || facts.is_empty() {
+    return None
+  }
+  var now: Set[Str] = #{}
+  for l in tree.split("\n") {
+    if !l.is_empty() {
+      now.add(l)
+    }
+  }
+  var tops: Set[Str] = #{}
+  var recs: List[Str] = []
+  for f in facts {
+    let base = f.trim_suffix(".stdf")
+    let got = match os.fs.read_text("${base}.tree") {
+      Ok(t) => t
+      Err(_) => return None
+    }
+    let rec = match os.fs.read_text("${base}.inl") {
+      Ok(t) => t
+      Err(_) => return None
+    }
+    prune.mark_used_within(os.fs, os.clock, "${base}.inl", BACKEND_TOUCH)
+    recs.push(rec)
+    var then: Set[Str] = #{}
+    for l in got.split("\n") {
+      if tree_file_line(l) {
+        then.add(l)
+        if !now.contains(l) {
+          tops.add(tree_top(l))
+        }
+      }
+    }
+    for l in now {
+      if !then.contains(l) {
+        tops.add(tree_top(l))
+      }
+    }
+  }
+  if tops.is_empty() {
+    return None
+  }
+  var set: Set[Str] = #{}
+  for m in src {
+    if tops.contains(module_top(m)) {
+      set.add(m)
+    }
+  }
+  for rec in recs {
+    for l in rec.split("\n") {
+      let parts = l.split("\t")
+      if parts.len() != 2 {
+        continue
+      }
+      if !parts[1].split(",").any(fn(d) { tops.contains(tree_top(d.trim_prefix("std/"))) }) {
+        continue
+      }
+      let m = record_module(parts[0])
+      if !src.contains(m) {
+        // a file of no module this build checks from source: std's
+        // object holds its code, which may have inlined the edit
+        return None
+      }
+      set.add(m)
+    }
+  }
+  if set.is_empty() || set.len() >= src.len() {
+    return None
+  }
+  Some(set.to_list().sort())
+}
+
+/// A module path of std_source_set's as tree_top names its files
+/// (std/native/llrt's runtime modules are one tree unit).
+fn module_top(m: Str) -> Str {
+  if m.starts_with("native/llrt/") { "native/llrt" } else { m }
+}
+
+/// The module path of an inline record's source file (std/NAME.xo,
+/// std/native/NAME.xo, std/native/NAME/F.xo, std/native/llrt/NAME.xo).
+fn record_module(f: Str) -> Str {
+  let p = f.trim_prefix("std/").trim_suffix(".xo")
+  if p.starts_with("native/llrt/") {
+    return p
+  }
+  if let Some(r) = p.cut_prefix("native/") {
+    let i = r.find("/") ?? -1
+    return if i < 0 { p } else { "native/${r[0..i]}" }
+  }
+  if p.contains("/") { p } else { "std/${p.trim_suffix("_test")}" }
+}
+
+/// Whether l is one of std_tree_lines' "PATH SIZE SHA" lines, not a line
+/// of the key's head (std_key_head).
+fn tree_file_line(l: Str) -> Bool {
+  let f = l.split(" ")
+  f.len() == 3 && Int.parse(f[1]) != None && f[2].len() == 32
 }

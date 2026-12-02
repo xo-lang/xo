@@ -916,6 +916,170 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	}
 }
 
+// TestSepcompStdNearCode (decision 0780): with XO_STD_NEAR_CODE=1 a
+// build after a std edit builds from source only the edited module and
+// the importers whose inline record names it; the rest of the importers'
+// code comes from std's stored variant. std/png's stored code inlines
+// binary.get_u32_be, so an edit of the helper that keeps its facts must
+// rebuild png (the inlined-helper case), and XO_BACKEND_CACHE=verify
+// agrees. std/cbor calls binary.get_u64_be without inlining it, so an
+// edit that changes its facts (returns 0, which callers fold) must fall
+// back to the full code set (the folded-constant case). Each build prints
+// what XO_STD_NEAR=off (the whole program) prints. http and regexp make
+// the program big enough for the facts check (256 functions).
+func TestSepcompStdNearCode(t *testing.T) {
+	skipWholeTier(t)
+	if !native() || runtime.GOOS != "darwin" {
+		t.Skip("the narrowed code set is darwin's (its store link's guard)")
+	}
+	if testing.Short() {
+		t.Skip("builds std's variants")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-sepnearcode-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := filepath.Join(work, "std")
+	if out, err := exec.Command("cp", "-R", filepath.Join(root, "std"), std).CombinedOutput(); err != nil {
+		t.Fatalf("copy std: %v\n%s", err, out)
+	}
+	prog := filepath.Join(work, progExe)
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `use std/binary
+use std/cbor
+use std/image
+use std/png
+use std/regexp
+use std/http
+
+fn main(os: Os) ! {
+  let req = http.new_request("POST", "http://example.invalid/a?b=1", {"X-A": "1"}, b"body")
+  os.stdio.println("http ${http.dump_request(req).len()}")
+  match regexp.compile("a(b+)c\\d{2,}") {
+    Ok(r) => os.stdio.println("re ${r.is_match("xxabbbc123")}")
+    Err(e) => os.stdio.println("re err ${e.display()}")
+  }
+  os.stdio.println("direct ${binary.get_u64_be(b"\x00\x00\x00\x00\x00\x00\x01\x00", 0)}")
+  match cbor.decode(b"\x1b\x00\x00\x01\x00\x00\x00\x00\x00") {
+    Ok(v) => match cbor.encode(v) {
+      Ok(e) => os.stdio.println("cbor ${e.to_hex()}")
+      Err(e) => os.stdio.println("cbor enc err ${e.display()}")
+    }
+    Err(e) => os.stdio.println("cbor dec err ${e.display()}")
+  }
+  let img = image.Image{width: 3, height: 2, model: image.Model.Gray, pix: b"\x10\x20\x30\x40\x50\x60", stride: 3}
+  match png.encode(img) {
+    Ok(data) => match png.decode(data) {
+      Ok(d) => os.stdio.println("png ${d.width}x${d.height} ${d.pix.to_hex()}")
+      Err(e) => os.stdio.println("png decode err ${e.display()}")
+    }
+    Err(e) => os.stdio.println("png encode err ${e.display()}")
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0", "XO_STD_NEAR_CODE=1")
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s: %v\n%s", c, err, out)
+		}
+	}
+	n := 0
+	build := func(extra ...string) (string, string) {
+		t.Helper()
+		n++
+		exe := filepath.Join(work, fmt.Sprintf("p%d", n))
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "--phase-times", "-o", exe, "."))
+		cmd.Dir = prog
+		cmd.Env = append(append([]string{}, env...), extra...)
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("xo build (%s): %v\n%s", strings.Join(extra, " "), err, log)
+		}
+		out, err := exec.Command(exe).CombinedOutput()
+		if err != nil {
+			t.Fatalf("run (%s): %v\n%s", strings.Join(extra, " "), err, out)
+		}
+		return string(log), strings.TrimSpace(string(out))
+	}
+	bin := filepath.Join(std, "binary.xo")
+	edit := func(from, to string) {
+		t.Helper()
+		b, err := os.ReadFile(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(b), from) != 1 {
+			t.Fatalf("binary.xo: want one %q", from)
+		}
+		if err := os.WriteFile(bin, []byte(strings.Replace(string(b), from, to, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, base := build()
+	// the inlined helper: facts kept, the set narrowed, png rebuilt
+	edit("pub fn get_u32_be(b: Bytes, at: Int) -> Int { swap32(get_u32_le(b, at)) }", "pub fn get_u32_be(b: Bytes, at: Int) -> Int { swap32(get_u32_le(b, at)) ^ 2 }")
+	log, out := build()
+	if !strings.Contains(log, "module(s) built from source") || !strings.Contains(log, " 0 changed") || strings.Contains(log, "the full code set") {
+		t.Fatalf("get_u32_be ^ 2: want a narrowed code set with no facts change\n%s", log)
+	}
+	_, whole := build("XO_STD_NEAR=off")
+	if out != whole || out == base {
+		t.Fatalf("get_u32_be ^ 2: the narrowed build printed %q, the whole program %q (before the edit %q)", out, whole, base)
+	}
+	log, vout := build("XO_BACKEND_CACHE=verify")
+	if vout != whole || strings.Contains(log, "does not verify") {
+		t.Fatalf("get_u32_be ^ 2: XO_BACKEND_CACHE=verify printed %q, the whole program %q\n%s", vout, whole, log)
+	}
+	// the folded constant (get_u64_be returns 0, so its callers fold it):
+	// cbor's stored code inlined it, so the record puts cbor in the code
+	// set and the narrowed build is right
+	edit("pub fn get_u64_be(b: Bytes, at: Int) -> Int { swap64(get_u64_le(b, at)) }", "pub fn get_u64_be(b: Bytes, at: Int) -> Int { 0 }")
+	log, out = build()
+	t.Logf("get_u64_be returns 0: %s", firstLine(log, "near code: "))
+	_, whole = build("XO_STD_NEAR=off")
+	if out != whole || !strings.Contains(out, "direct 0") {
+		t.Fatalf("get_u64_be returns 0: the near build printed %q, the whole program %q\n%s", out, whole, log)
+	}
+	// the folded constant the other way (decision #597's condition 1): std's
+	// stored variant is built where get_u64_be returns 0, so cbor's stored
+	// code may fold it (a known result); the edit gives the body back, the
+	// facts check finds the known result gone and builds the full code set
+	env = append(append([]string{}, env...), "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache2"), "XO_BIN_CACHE="+filepath.Join(work, "bin2"))
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s (get_u64_be returns 0): %v\n%s", c, err, out)
+		}
+	}
+	zero := out
+	edit("pub fn get_u64_be(b: Bytes, at: Int) -> Int { 0 }", "pub fn get_u64_be(b: Bytes, at: Int) -> Int { swap64(get_u64_le(b, at)) }")
+	log, out = build()
+	_, whole = build("XO_STD_NEAR=off")
+	if out != whole || out == zero {
+		t.Fatalf("get_u64_be's body back: the near build printed %q, the whole program %q (with the 0 %q)\n%s", out, whole, zero, log)
+	}
+	if !strings.Contains(log, "near code: the full code set (a facts change") {
+		t.Fatalf("get_u64_be's body back: want the facts check to fall back to the full code set\n%s", log)
+	}
+}
+
 // TestFeCacheStdEditXo: builds of compiler/xo after a std edit (std's
 // stored variant with the edited module and its importers from source)
 // and after std is back replay every front end cache entry. An entry
@@ -1220,4 +1384,14 @@ func TestSepcompConstCap(t *testing.T) {
 	if !strings.Contains(string(out), "constants of collection types, more than the 2048") {
 		t.Fatalf("xo dev stdcache over a std of more than 2048 constants: want the build refused naming the count:\n%s", out)
 	}
+}
+
+// firstLine returns the first line of log that contains sub, trimmed.
+func firstLine(log, sub string) string {
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, sub) {
+			return strings.TrimSpace(l)
+		}
+	}
+	return ""
 }

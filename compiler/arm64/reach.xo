@@ -53,6 +53,21 @@ fn drop_unreached_roots(var m: ssa.Module, store: Bool) -> Str {
   drop_unreached_set(m, store, [])
 }
 
+/// drop_unreached with the functions keep says
+/// yes to as roots too (the near build's code-set functions, which code
+/// in std's object may call: dropped, the call would link std's stale copy)
+pub fn drop_unreached_keep(var m: ssa.Module, keep: fn(ssa.Func) -> Bool) -> Str {
+  var roots: List[Str] = []
+  for f in m.funcs {
+    if f.name == "main" || !f.export.is_empty() || f.entry || keep(f) {
+      if !roots.contains(f.name) {
+        roots.push(f.name)
+      }
+    }
+  }
+  drop_unreached_set(m, false, roots)
+}
+
 /// only: when not empty, the roots are these names alone (keep_named)
 fn drop_unreached_set(var m: ssa.Module, store: Bool, only: List[Str]) -> Str {
   var by_name: Map[Str, List[Int]] = {}

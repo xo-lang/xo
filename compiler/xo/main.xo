@@ -492,6 +492,12 @@ fn main(os0: Os) ! {
   let whole_os = bos
   bos = sepcomp_default(bos, ctx, o, backend)
   var nb = build_native(bos, ctx, o, backend)
+  if nb.near_redo {
+    if o.phases {
+      os.stdio.eprintln("near code: the full code set (a facts change, or no facts check on this path)")
+    }
+    nb = build_native(with_env(bos, {"XO_SEPCOMP_CODE": ""}), ctx, o, backend)
+  }
   if nb.race_llvm {
     // Xo's linkers take objects, and --race links with them (decision
     // 0273): a program with C sources builds with the LLVM backend, as
@@ -678,6 +684,9 @@ struct Native {
   /// Nothing built: a --race build on the default native backend whose
   /// program compiles C sources (race_c_sources), to be built with LLVM.
   race_llvm: Bool = false
+  /// Nothing built: the narrowed near code set (decision 0780)
+  /// cannot be used, to be built with the near build's full code set
+  near_redo: Bool = false
 }
 
 /// The native backend that builds target tg ("" for none): arm64 for
@@ -1049,6 +1058,15 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
         if !n.is_empty() {
           c.sep_source.add(n)
         }
+      }
+    }
+    // decision 0780: a narrowed near build's code from source for these
+    // modules only
+    let ncs = near_code_set(os)
+    if !ncs.is_empty() {
+      c.sep_code_on = true
+      for n in ncs {
+        c.sep_code.add(n)
       }
     }
     // EXPERIMENT (task #712): std functions built from source
@@ -1507,6 +1525,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   if !lo.skipped.is_empty() {
     return Native{skipped: lo.skipped}
   }
+  if lo.near_redo {
+    return Native{near_redo: true}
+  }
   var b = lo.b
   let tu = lo.tu
   if backend == "wasm" {
@@ -1829,6 +1850,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
       continue
     }
     let lt = link_target(os, ctx, o, c, p, code, s, tg, tgoos, march, sdir, dir, out, name, keep_asm, gdw, gstd_obj, jobs, uses_time, cur_tu, inl_fb, release, b.conc, phases, t, cc, cc_host, no_cc, mac_x86_links, macho_as, hollow_now, hollow_late, inc, fc.part_keys, sep_objs, sep_key)
+    if lt.near_redo {
+      return Native{near_redo: true}
+    }
     if !lt.skipped.is_empty() {
       return Native{skipped: lt.skipped}
     }
@@ -2359,6 +2383,7 @@ fn build_llvm(os: Os, ctx: Ctx, o: Opts, c: check.Checker, b: ssa.Builder, tu: t
 /// the C compiler found for it
 struct TargetOut {
   t: Time
+  near_redo: Bool = false
   bin: Str = ""
   skipped: Str = ""
   cc: Str = ""
@@ -2960,6 +2985,13 @@ fn link_target(os: Os, ctx: Ctx, o: Opts, c: check.Checker, p: arm64.Program, co
       lctx.layout_order = o.layout_syms
       lctx.entitlements = ents
       let why = macho_link(os, lctx, tgoos, flags, srcs, mst.bin, o.strip, nl, race_rt, o.dsym, split_dbg, release)
+      if why.contains("near code: ") {
+        if phases {
+          os.stdio.eprintln(why)
+        }
+        mst.abandon(os)
+        return TargetOut{t: tl, near_redo: true}
+      }
       if !why.is_empty() {
         fail_stage(os, mst, why)
       }
@@ -3474,6 +3506,8 @@ fn default_ld(os: Os, ctx: Ctx, o: Opts, c: check.Checker, tgoos: Str, code: Str
 /// builder, the zone data std/time needs, and the time after.
 struct Lowered {
   b: ssa.Builder
+  /// Builder.near_redo (decision 0780)
+  near_redo: Bool = false
   tu: tzsel.TZUse
   t: Time
   /// the functions' reference counting keys ([] without the cache)
@@ -3644,7 +3678,7 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     // b.run_passes(), timed; may_fault's scans on tasks
     b.m.jobs = module_jobs(os, b.m.funcs.len())
     let tp = t
-    b.keep_unwind_names = !(os.env.get("XO_STD_FACTS_DUMP") ?? "").is_empty() || !(os.env.get("XO_STD_FACTS_VERIFY") ?? "").is_empty()
+    b.keep_unwind_names = !(os.env.get("XO_STD_FACTS_DUMP") ?? "").is_empty() || !(os.env.get("XO_STD_FACTS_VERIFY") ?? "").is_empty() || !near_code_set(os).is_empty()
     b.prune_unwind()
     t = lap(os, o.phases, "prune_unwind.unwind", t)
     b.fold_known_calls()
@@ -3665,7 +3699,7 @@ fn lower(os: Os, o: Opts, var c: check.Checker, strip: Bool, root: Str, tests: B
     t = lap(os, o.phases, "devirt_once", t)
     let rk = rc_cached(os, b, release, rc_jobs(os, b.m.funcs.len()), o.phases, lazy)
     t = lap(os, o.phases, "insert_rc", t)
-    Lowered{b: b, tu: tu, t: t, rc_keys: rk}
+    Lowered{b: b, tu: tu, t: t, rc_keys: rk, near_redo: b.near_redo}
   }
   lo
 }
@@ -4141,7 +4175,14 @@ fn gen_module(os: Os, o: Opts, ctx: Ctx, c: check.Checker, m: ssa.Module, tgoos:
   // whole program dead function removal (arm64 reach.xo); not for `xo
   // asm`, which shows every function (xo dev codegen reads inlined ones)
   if o.cmd != "asm" && (os.env.get("XO_DCE") ?? "") != "off" {
-    let d = arm64.drop_unreached(gm)
+    // a narrowed near build (decision 0780) keeps its code-set modules'
+    // functions (not instances or clones) for std's object code
+    let ncs = near_code_set(os)
+    let d = if ncs.is_empty() { arm64.drop_unreached(gm) } else {
+      arm64.drop_unreached_keep(gm, fn(f: ssa.Func) -> Bool {
+        !f.name.contains("[") && !f.name.contains("#") && ncs.any(fn(p) { f.file == "${p}.xo" || f.file.ends_with("/${p}.xo") || f.file.starts_with("${p}/") || f.file.contains("/${p}/") })
+      })
+    }
     // XO_DCE=debug says how many, =list also which
     let how = os.env.get("XO_DCE") ?? ""
     if how == "debug" || how == "list" {

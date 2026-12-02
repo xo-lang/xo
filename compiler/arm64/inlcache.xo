@@ -748,3 +748,47 @@ fn set_inl_key(var g: ssa.Func, keys: List[Str], fi: Int) {
     g.ckey = "inl ${keys[fi]}"
   }
 }
+
+/// The inline record std's variant keeps (decision 0780): per source
+/// file, the other files whose
+/// functions its functions can inline (the inlinable names of their name
+/// closures) or call as generic instances; one line per file, FILE then a
+/// tab and the files joined by commas, sorted.
+pub fn inline_file_deps(m: ssa.Module, jobs: Int) -> Str {
+  let st = inline_state_jobs(m, jobs)
+  var deps: Map[Str, Set[Str]] = {}
+  for (i, f) in m.funcs.indexed() {
+    if f.file.is_empty() {
+      continue
+    }
+    for s in name_closure(st, i) {
+      if !inlinable(st, s) && !s.contains("[") {
+        continue
+      }
+      let ci = st.by_name.get(s) ?? -1
+      if ci < 0 {
+        continue
+      }
+      let g = m.funcs[ci].file
+      if g.is_empty() || g == f.file {
+        continue
+      }
+      var d = deps.get(f.file) ?? #{}
+      d.add(g)
+      deps[f.file] = d
+    }
+  }
+  var files: List[Str] = []
+  for (k, _) in deps.entries() {
+    files.push(k)
+  }
+  var b = StrBuilder.new()
+  for k in files.sort() {
+    var ds: List[Str] = []
+    for d in deps.get(k) ?? #{} {
+      ds.push(d)
+    }
+    b.write("${k}\t${ds.sort().join(",")}\n")
+  }
+  b.freeze()
+}

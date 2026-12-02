@@ -330,6 +330,25 @@ pub fn (var s: StoreLink) resolve() -> Str {
     }
     live2.push(row)
   }
+  if !s.l.opts.near_code.is_empty() {
+    for o in 0..s.n {
+      for j in 0..s.l.objs[o].syms.len() {
+        let y = s.l.objs[o].syms[j]
+        if !is_ext(y) || !is_defined(y) || y.sect < 1 || y.sect > live2[o].len() || !live2[o][y.sect - 1] {
+          continue
+        }
+        let nm = bstr(y.name)
+        if nm.contains("$") || !s.l.opts.near_code.any(fn(x) { nm.starts_with(x) }) {
+          continue
+        }
+        if let Some(g) = s.l.globals.get(y.name) {
+          if g.0 == o {
+            return "near code: std's store supplies ${nm}, which this build does not define"
+          }
+        }
+      }
+    }
+  }
   for o in 0..s.l.objs.len() {
     for k in 0..s.l.objs[o].sects.len() {
       let x = s.l.objs[o].sects[k]

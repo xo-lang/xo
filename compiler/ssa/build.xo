@@ -177,6 +177,10 @@ struct UCheck {
 /// The builder (build.go builder).
 pub struct Builder {
   pub c: check.Checker
+  /// A narrowed near build's code set cannot be used (decision 0780: a
+  /// facts change, or no facts check on this path): build it again with
+  /// the full code set
+  pub near_redo: Bool = false
   pub m: Module = Module{}
   /// The directory fault positions are relative to.
   line_root: Str = ""
@@ -732,7 +736,7 @@ pub fn (var b: Builder) build() uses fs.read {
 /// (`xo dev dump ssa --fn=NAME`: `Type.method`, `name`, or either with
 /// its module's name before) as roots of the build.
 fn (var b: Builder) declare_dump_roots() {
-  if b.c.dump_roots.is_empty() && !b.c.std_roots && !b.c.lib_roots {
+  if b.c.dump_roots.is_empty() && !b.c.std_roots && !b.c.lib_roots && !b.c.sep_code_on {
     return
   }
   for o in 0..b.c.objs.len() {
@@ -763,6 +767,14 @@ fn (var b: Builder) declare_dump_roots() {
       let has_body = !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None)
       if bound && has_body {
         let _s = b.declare(o, [])
+      }
+      continue
+    }
+    if b.c.sep_code_on && b.c.mods[ob.module].std_tree && b.c.sep_code.contains(mpath) {
+      // a narrowed near build's code set (decision 0780): every function of its modules, so std's store never supplies a
+      // stale copy of one (the store link's near_code guard)
+      if !ob.fn_decl.is_empty() && (ob.fn_decl[0].body != None || ob.fn_decl[0].lazy != None) {
+        let _n = b.declare(o, [])
       }
       continue
     }
@@ -1709,7 +1721,7 @@ fn (var b: Builder) spec_diag_job(j: Job, h0: Int) {
       } else {
         let k0 = b.fe.keys.get(fo) ?? ""
         let md = b.c.mods[b.obj_mod(fo)]
-        let sk = if md.is_std || md.is_prelude || md.native { if b.c.sep_source.contains(md.path) { "std.src" } else { "std" } } else { "prog" }
+        let sk = if md.is_std || md.is_prelude || md.native { if b.c.sep_codes(md.path) { "std.src" } else { "std" } } else { "prog" }
         var why = ""
         let o = b.c.objs[fo]
         if k0.is_empty() {
@@ -1918,7 +1930,7 @@ fn (var b: Builder) fe_spec_key(fo: Int, sub: Map[Int, Int]) -> Option[Str] {
   if b.fe.entries.contains(key) {
     return None
   }
-  if !b.c.sepcomp_facts.is_empty() && b.c.mods[m].std_tree && !b.c.sep_source.contains(b.c.mods[m].path) {
+  if !b.c.sepcomp_facts.is_empty() && b.c.mods[m].std_tree && !b.c.sep_codes(b.c.mods[m].path) {
     return None
   }
   Some(key)
@@ -2061,7 +2073,7 @@ fn (var b: Builder) run_job(j: Job) {
   // exports is an extern; its body is std's object's
   if !b.c.sepcomp_facts.is_empty() {
     if let Body(fo, fi, sub) = j {
-      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(fo)].path) && b.pull_depth(fi, b.mark_ok(fo, fi)) == 0 {
+      if sub.is_empty() && b.c.mods[b.obj_mod(fo)].std_tree && !b.c.sep_codes(b.c.mods[b.obj_mod(fo)].path) && b.pull_depth(fi, b.mark_ok(fo, fi)) == 0 {
         b.read_sep()
         if let Some(x) = b.sep.get(b.m.funcs[fi].name) {
           b.m.mark_extern(fi, x)
@@ -2078,7 +2090,7 @@ fn (var b: Builder) run_job(j: Job) {
   let was_pull = b.cur_pull
   b.cur_pull = 0
   if let Body(pfo, pfi, psub) = j {
-    let mark = psub.is_empty() && b.c.mods[b.obj_mod(pfo)].std_tree && !b.c.sep_source.contains(b.c.mods[b.obj_mod(pfo)].path) && b.mark_ok(pfo, pfi)
+    let mark = psub.is_empty() && b.c.mods[b.obj_mod(pfo)].std_tree && !b.c.sep_codes(b.c.mods[b.obj_mod(pfo)].path) && b.mark_ok(pfo, pfi)
     b.cur_pull = b.pull_depth(pfi, mark)
     if b.cur_pull > 0 {
       b.fe_stats["sep.pull"] = (b.fe_stats.get("sep.pull") ?? 0) + 1

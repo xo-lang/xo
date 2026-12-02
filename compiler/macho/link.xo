@@ -48,6 +48,11 @@ const S_ATTR_DEBUG_FLAG = 0x02000000
 /// identifier), the macOS versions of LC_BUILD_VERSION, the dylibs, the
 /// entry point.
 pub struct LinkOpts {
+  /// a narrowed near build's code-set symbol prefixes (decision 0780,
+  /// XO_SEPCOMP_CODE): a store
+  /// link fails with "near code:" when a live store atom defines one
+  /// the program does not
+  pub near_code: List[Str] = []
   /// the code signature's page hashes (sign.xo tail_page_hashes): given
   /// the bytes and each page's [start, end), its SHA-256 in order; the
   /// driver hands in one that hashes in parallel (compiler/xo ld.xo

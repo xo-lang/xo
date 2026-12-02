@@ -162,7 +162,22 @@ fn std_near_env(os: Os, ctx: Ctx, o: Opts, host: Str, arch: Str, tmode: Bool) ->
   }
   if let Some(n0) = std_variant_near(os, ctx, host, arch, false, tmode, src, o.phases) {
     if let Some(n1) = std_variant_near(os, ctx, host, arch, true, tmode, src, o.phases) {
-      return with_env(os, {"XO_SEPCOMP": "1", "XO_SEPCOMP_FACTS": n0.1, "XO_SEPCOMP_FACTS_CONC": n1.1, "XO_SEPCOMP_STORE": n0.0, "XO_SEPCOMP_STORE_CONC": n1.0, "XO_SEPCOMP_SOURCE": src.to_list().sort().join(",")})
+      // decision 0780: the code built from source narrowed by the
+      // variants' inline records (XO_SEPCOMP_CODE), opt in with
+      // XO_STD_NEAR_CODE=1 while it is new; darwin only, whose store link
+      // has the near code guard (macho store.xo; ELF and COFF have none)
+      var code = ""
+      if (os.env.get("XO_STD_NEAR_CODE") ?? "") == "1" && host == "darwin" {
+        if let Some(cs) = std_near_code(os, ctx, src, [n0.1, n1.1]) {
+          code = cs.join(",")
+          if o.phases {
+            os.stdio.eprintln("near code: ${cs.len()} of ${src.len()} module(s) built from source: ${cs.join(" ")}")
+          }
+        } else if o.phases {
+          os.stdio.eprintln("near code: the full code set (no inline record, or it names a module std's object holds)")
+        }
+      }
+      return with_env(os, {"XO_SEPCOMP": "1", "XO_SEPCOMP_FACTS": n0.1, "XO_SEPCOMP_FACTS_CONC": n1.1, "XO_SEPCOMP_STORE": n0.0, "XO_SEPCOMP_STORE_CONC": n1.0, "XO_SEPCOMP_SOURCE": src.to_list().sort().join(","), "XO_SEPCOMP_CODE": code})
     }
   }
   os
