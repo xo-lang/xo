@@ -67,3 +67,14 @@ native files hold only the fast paths of bodyless declarations; on
 2026-12-02 all 13 top-level functions of merged modules with a native
 twin were bodyless. Test: TestStdMergedLocNoTreesRebuild. After: 5.8 to
 6.2 s per compiler edit build (editrows2, the Mac).
+
+## Guard (task #1172, 2026-12-02)
+
+Three hits in a week (1d5af20281, 1ccd0f037e, 9d7e45fc42), each found
+only by timing an edit build. `TestCompilerEditNoTreesRebuild`
+(internal/arm64/editguard_test.go) now builds compiler/xo, the largest
+std user, then makes two one-line body edits of compiler/ssa/build.xo
+and fails on any `std_trees_rebuild` line or a second `phase fe.build`.
+It runs in the full internal/arm64 suite (not -short); a new case of the
+class shows there with its `first body:` line. Listed in
+infrastructure/agent-rules.md.
