@@ -6,6 +6,3 @@
 
 # wasm lane gaps
 
-# windows/arm64
-std/native/llrt/sched.xo fiber_frame windows/arm64 # no windows/arm64 golden lane yet (#1118)
-std/native/llrt/unwind.xo win_raise windows/arm64 # win_raise runs only on Windows, so its arm64 arm is windows/arm64's, which no lane runs yet (#1118)

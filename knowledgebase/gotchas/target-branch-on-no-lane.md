@@ -23,8 +23,10 @@ lane's list, or an allow line with a task. 34 Windows goldens were added
 TestTargetPick chose with XO_TARGETBR_PICK=freebsd/arm64; xw schedule
 freebsdsched, daily; #1116). Run the check with an xo built at the
 tree's HEAD: after a rebase onto a newer main, an older bin/xo's sweep
-missed 17 new branches the gate host then flagged (2026-12-01). Lanes
-still missing: windows/arm64 (#1118).
+missed 17 new branches the gate host then flagged (2026-12-01).
+windows/arm64's lane is xw schedule job winarmsched since 2026-12-02
+(#1118: scripts/winarm-sample.txt on the windows/arm64 VM, native
+backend; a VM the owner has not started traps the job).
 
 Dead arms (task #1117, 2026-12-02): a branch taken on target T in a
 function no build for T can link is dead there, not unrun. The check roots

@@ -1,0 +1,14 @@
+# The goldens the scheduled windows/arm64 lane runs (task #1118;
+# agents/winarmsched.sh runs them on the windows/arm64 VM with the native
+# backend through amd64-run.sh). The two windows/arm64 branches no other
+# lane reaches (sched.fiber_frame, unwind.win_raise) are reached from the
+# runtime's roots, so every golden reaches them; these also run them: a
+# fault raised and caught (win_raise) and tasks on fibers (fiber_frame).
+fault_isolate_leak
+fault_defer_chain
+fault_exit
+isolate_direct
+task_budget_fault
+channels
+spawn_sites
+chan_loops

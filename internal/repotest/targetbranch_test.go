@@ -70,8 +70,8 @@ type lane struct {
 
 // lanes: the runs that build goldens for a target on a schedule (2026-12-01:
 // ~/xo-lead/xw-schedule.conf and agents/tier.sh; FreeBSD's is xw schedule
-// job freebsdsched since 2026-12-02, task #1116). windows/arm64 has none
-// yet (#1118).
+// job freebsdsched since 2026-12-02, task #1116; windows/arm64's is
+// winarmsched, task #1118).
 var lanes = []lane{
 	{tgt{"Linux", "Arm64"}, "all", "internal/arm64 TestGoldenRun, offload hosts 2 and 3"},
 	{tgt{"Darwin", "Arm64"}, "all", "agents/maindarwin.sh"},
@@ -80,6 +80,7 @@ var lanes = []lane{
 	{tgt{"Linux", "Riscv64"}, "scripts/lead/riscv64-tier.sh", "agents/tier.sh: riscv64-tier.sh"},
 	{tgt{"FreeBSD", "Arm64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh arm64 on the Mac (task #1116)"},
 	{tgt{"FreeBSD", "Amd64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh amd64 on the amd64 host (task #1116)"},
+	{tgt{"Windows", "Arm64"}, "scripts/winarm-sample.txt", "agents/winarmsched.sh: the goldens on the windows/arm64 VM (task #1118)"},
 	{tgt{"Wasi", "Wasm32"}, "wasm", "agents/mainwasm.sh: TestSelfhostWasm (wasip1), TestWasmCommandGoldens (wasip2)"},
 }
 
