@@ -1042,6 +1042,14 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
       // --std-module: the module under test and the std modules that
       // import it from source, the rest of std from the store
       c.sep_source = std_source_set(os, o.std, c.std_test)
+    } else {
+      // a build after a std edit: the edited modules and their importers
+      // (sepenv.xo std_near_env)
+      for n in (os.env.get("XO_SEPCOMP_SOURCE") ?? "").split(",") {
+        if !n.is_empty() {
+          c.sep_source.add(n)
+        }
+      }
     }
     // EXPERIMENT (task #712): std functions built from source
     c.sep_depth = Int.parse(os.env.get("XO_SEP_DEPTH") ?? "1") ?? 1
@@ -4200,8 +4208,14 @@ fn gen_module(os: Os, o: Opts, ctx: Ctx, c: check.Checker, m: ssa.Module, tgoos:
   // first of two weak definitions being kept (2026-11-15, P0 #37: a pg
   // mutant of sql's Traced.pipeline thunk passed;
   // gotchas/std-module-weak-store-copy-wins.md)
-  gm.weak_shared = gm.std_obj || (gm.sepcomp_program && o.std_module.is_empty())
-  gm.weak_all = gm.std_obj && o.cmd == "test"
+  // A build after a std edit (task #299, std_near_env) builds the
+  // edited modules and their importers from source the same way, so
+  // std's build variant is all weak too and such a program's
+  // definitions are strong. Xo's linkers resolve a weak definition at
+  // the static link (no dyld weak binding): a link without a
+  // from-source copy is unchanged.
+  gm.weak_shared = gm.std_obj || (gm.sepcomp_program && o.std_module.is_empty() && c.sep_source.is_empty())
+  gm.weak_all = gm.std_obj
   if gm.sepcomp_program {
     gm.std_store = true
   }

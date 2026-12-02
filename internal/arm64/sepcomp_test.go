@@ -806,6 +806,116 @@ func TestSepcompStdModuleEdits(t *testing.T) {
 	}
 }
 
+// TestSepcompStdBuildEdit (task #299): a build after an edit of a std
+// module links std's stored build variant from before the edit and builds
+// the edited module and its std importers from source (std_near_env,
+// XO_SEPCOMP_SOURCE), and runs the new bodies: a plain function and an
+// interface method behind its thunk. The build variant is all weak, as
+// the test variant, or the link fails with a duplicate symbol; the
+// program's helpers are strong, or the variant's old thunk runs
+// (gotchas/std-module-weak-store-copy-wins.md). XO_STD_NEAR=off builds
+// the whole program and prints the same.
+func TestSepcompStdBuildEdit(t *testing.T) {
+	skipWholeTier(t)
+	if !native() {
+		t.Skip("the host is not arm64")
+	}
+	if testing.Short() {
+		t.Skip("builds std's variants")
+	}
+	xo, err := xotool.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := testtmp.Dir("xo-sepstdbuild-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	root, err := xotool.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	std := filepath.Join(work, "std")
+	if out, err := exec.Command("cp", "-R", filepath.Join(root, "std"), std).CombinedOutput(); err != nil {
+		t.Fatalf("copy std: %v\n%s", err, out)
+	}
+	b64 := filepath.Join(std, "base64.xo")
+	f, err := os.OpenFile(b64, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("\ninterface SepProbe {\n  fn v(self) -> Int\n}\n\nstruct SepImpl {\n  k: Int\n}\n\nfn (s: SepImpl) v() -> Int {\n  if s.k <= 0 { 51 } else { SepImpl{k: s.k - 1}.v() }\n}\n\nfn sepcomp_make(k: Int) -> SepProbe { SepImpl{k: k} }\n\npub fn sepcomp_use() -> Int { sepcomp_make(3).v() }\n\npub fn sepcomp_plain(n: Int) -> Int { n + 41 }\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := filepath.Join(work, progExe)
+	if err := os.MkdirAll(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "use std/base64\n\nfn main(os: Os) {\n  os.stdio.println(\"${base64.sepcomp_plain(1)} ${base64.sepcomp_use()} ${base64.encode(b\"hi\")}\")\n}\n"
+	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0")
+	for _, c := range []string{"0", "1"} {
+		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
+		cmd.Env = env
+		if out, err := stdRun(cmd.CombinedOutput); err != nil {
+			t.Fatalf("xo dev stdcache --conc=%s: %v\n%s", c, err, out)
+		}
+	}
+	n := 0
+	build := func(extra ...string) (string, string) {
+		t.Helper()
+		n++
+		exe := filepath.Join(work, fmt.Sprintf("p%d", n))
+		cmd := testtmp.Guard(exec.Command(xo, "build", "--backend=arm64", "--phase-times", "-o", exe, "."))
+		cmd.Dir = prog
+		cmd.Env = append(append([]string{}, env...), extra...)
+		log, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("xo build (%s): %v\n%s", strings.Join(extra, " "), err, log)
+		}
+		out, err := exec.Command(exe).CombinedOutput()
+		if err != nil {
+			t.Fatalf("run (%s): %v\n%s", strings.Join(extra, " "), err, out)
+		}
+		return string(log), strings.TrimSpace(string(out))
+	}
+	edit := func(from, to string) {
+		t.Helper()
+		b, err := os.ReadFile(b64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(b), from) != 1 {
+			t.Fatalf("base64.xo: want one %q", from)
+		}
+		if err := os.WriteFile(b64, []byte(strings.Replace(string(b), from, to, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, out := build()
+	if !strings.Contains(log, "reused") || out != "42 51 aGk=" {
+		t.Fatalf("unchanged std: want the variant reused and \"42 51 aGk=\", got %q\n%s", out, log)
+	}
+	for _, e := range []struct{ from, to, want string }{
+		{"n + 41", "n + 42", "43 51 aGk="},
+		{"{ 51 }", "{ 52 }", "43 52 aGk="},
+	} {
+		edit(e.from, e.to)
+		log, out = build()
+		if !strings.Contains(log, "module(s) from source") || out != e.want {
+			t.Fatalf("after %q to %q: want the stored variant with base64 from source and %q, got %q\n%s", e.from, e.to, e.want, out, log)
+		}
+		if _, whole := build("XO_STD_NEAR=off"); whole != out {
+			t.Fatalf("after %q to %q: XO_STD_NEAR=off printed %q, the near build %q", e.from, e.to, whole, out)
+		}
+	}
+}
+
 // TestSepcompBackgroundBoth: a build that misses std's variants starts
 // one background build that makes both concurrency variants, so the next
 // build compiles separately. Each launch used to make only the variant

@@ -125,6 +125,8 @@ var codegenEnv = map[string]inputClass{
 	"XO_SEP_PGO":              {"keyed", "sep=${c.sep_depth}:${c.sep_fns"},     // 1: the layout's hot callees are XO_SEP_BUILD's names (decision 0757)
 	"XO_SEPCOMP_FACTS_CONC":   {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // the concurrent variant's facts (the default sets it; sepcomp_fact_files)
 	"XO_SEPCOMP_STORE_CONC":   {"none", ""},                                    // the concurrent variant's store (the default sets it; sepcomp_store)
+	"XO_SEPCOMP_SOURCE":       {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // std modules built from source after a std edit (task #299, sepenv.xo std_near_env), set with a stored variant's facts, whose hash cache_id holds; the set follows from std's tree
+	"XO_STD_NEAR":             {"none", ""},                                    // off: a std edit's miss builds the whole program, not the edited modules against a stored variant (task #299); the same program either way (TestSepcompStdBuildEdit)
 	"XO_SEPCOMP_DEFAULT":      {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // separate compilation by default (decision 0388 step d): sets XO_SEPCOMP and the facts, which cache_id holds
 	"XO_SEPCOMP_LLVM":         {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // 1: the LLVM backend against std's own LLVM objects (decision 0738): sets XO_SEPCOMP, the facts and the objects' directory, which cache_id holds
 	"XO_SEPCOMP_OBJS":         {"link", ""},                                    // std's object files an XO_SEPCOMP build links (decision 0388 stage 3); the binary key holds their names, sizes and times

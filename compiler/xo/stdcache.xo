@@ -18,8 +18,10 @@ use std/crypto
 /// or when the driver changes what it hands std's build (the key holds the
 /// backends' identity, not the driver's, decision 0275). 2: a darwin std
 /// object's DWARF has no string literal addresses (2026-11-06,
-/// gotchas/dsymutil-loclist-address-function-offset.md).
-const STD_CACHE_VERSION = 2
+/// gotchas/dsymutil-loclist-address-function-offset.md). 3: the build variant
+/// defines every function weak, as the test variant (task #299: a build
+/// after a std edit links its from-source copies over it).
+const STD_CACHE_VERSION = 3
 
 /// The key of std's entries for target, conc and test (decision 0436:
 /// std built in test mode for `xo test`): the code generation
@@ -256,7 +258,7 @@ fn std_variant_llvm(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, phas
   match os.fs.try_lock("${ldir}/.lock") {
     Ok(Some(held)) => {
       let xo = check.executable(os.env, os.fs)
-      let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_DEFAULT=", "XO_SEPCOMP_LLVM=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
+      let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_SOURCE=", "XO_SEPCOMP_DEFAULT=", "XO_SEPCOMP_LLVM=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
       why = match env_command(os, env + [xo, "dev", "stdobj", "--backend=llvm", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}", ldir]).output() {
         Ok(r) => if r.code == 0 { "" } else { "xo dev stdobj --backend=llvm exit ${r.code}: ${stdobj_said(r.stderr.to_str() ?? "")}" }
         Err(e) => "starting ${xo}: ${e}"
@@ -366,7 +368,7 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
   let tmp = "${dir}/std/.build-${os.rand.bytes(6).to_hex()}"
   let t0 = os.clock.now()
   let xo = check.executable(os.env, os.fs)
-  let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
+  let env = ["XO_STD=${ctx.std}", "XO_BACKEND_CACHE_DIR=${tmp}/cache", "XO_SEPCOMP=", "XO_SEPCOMP_FACTS=", "XO_SEPCOMP_STORE=", "XO_SEPCOMP_FACTS_CONC=", "XO_SEPCOMP_STORE_CONC=", "XO_SEPCOMP_SOURCE=", "XO_SEPCOMP_DEFAULT=", "XO_STD_OBJ=", "XO_STD_ROOTS=", "XO_STD_STORE=", "XO_STD_BG_CHILD=", "XO_SEPCOMP_BG=0"] + STD_CODE_ENV.map(fn(n) { "${n}=" })
   let run = match env_command(os, env + [xo, "dev", "stdobj", "--target=${tgoos}/${tgoarch}", "--conc=${if conc { "1" } else { "0" }}"] + (if tmode { ["--test"] } else { [] }) + ["--facts=${tmp}/std.stdf", "--cache=${std_build_cache(dir, tgoos, tgoarch, conc, tmode)}", "${tmp}/obj"]).output() {
     Ok(r) => (r.code == 0, if r.code == 0 { "" } else { "xo dev stdobj exit ${r.code}: ${stdobj_said(r.stderr.to_str() ?? "")}" })
     Err(e) => (false, "starting ${xo}: ${e}")
@@ -416,12 +418,10 @@ fn std_variant(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bo
     os.fs.write("${store}.failed", "${why}\nstd ${ctx.std}\n".bytes()).ignore_err("only the warning")
   } else {
     os.fs.remove("${store}.failed").ignore_err("none was there")
-    if tmode {
-      // what the key hashed, for a --std-module run after a source edit
-      // (std_variant_near)
-      let id = std_id(os)
-      os.fs.write("${dir}/std/${key}.tree", "${std_key_head(id, tgoos, tgoarch, conc, tmode)}${std_tree_lines(os, ctx, ctx.std)}".bytes()).ignore_err("only a --std-module run after an edit misses")
-    }
+    // what the key hashed, for a --std-module run or a build after a
+    // source edit (std_variant_near; a build's since task #299)
+    let id = std_id(os)
+    os.fs.write("${dir}/std/${key}.tree", "${std_key_head(id, tgoos, tgoarch, conc, tmode)}${std_tree_lines(os, ctx, ctx.std)}".bytes()).ignore_err("only a run after an edit of std misses")
   }
   if let Some(l) = held {
     os.fs.remove("${dir}/std/${STD_BG_INFO}").ignore_err("only what xo dev stdcache shows")
@@ -790,14 +790,16 @@ fn std_source_set(os: Os, std: Str, m: Str) -> Set[Str] {
   out
 }
 
-/// A test variant for a --std-module run whose module (or an importer of
-/// it) was edited since the variant was built (item 2 of the test speed
-/// queue): one whose .tree file equals this std's tree once the files of
-/// src's modules (std_source_set's, built from source by this run) are
-/// left out on both sides. The rest of std is the same, and none of it
-/// imports a module of src, so its store code is the code this std
-/// compiles to. None when there is none.
-fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, src: Set[Str], phases: Bool) -> (Str, Str)? {
+/// A variant for a run whose std modules src (std_source_set's, built
+/// from source by this run) were edited since the variant was built: a
+/// --std-module test's module and its importers (item 2 of the test
+/// speed queue), or a build's edited modules and their importers
+/// (std_edited_source, task #299). It is one whose .tree file equals this
+/// std's tree once the files of src's modules are left out on both
+/// sides. The rest of std is the same, and none of it imports a module of
+/// src, so its store code is the code this std compiles to. None when
+/// there is none.
+fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool, src: Set[Str], phases: Bool) -> (Str, Str)? {
   let dir = std_cache_dir(os)
   if dir.is_empty() || on_wasi() || src.is_empty() {
     return None
@@ -810,7 +812,8 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, src:
   if tree.is_empty() {
     return None
   }
-  let want = std_key_head(id, tgoos, tgoarch, conc, true) + tree_without(tree, src)
+  let head = std_key_head(id, tgoos, tgoarch, conc, tmode)
+  let want = tree_without(tree, src)
   for e in os.fs.read_dir("${dir}/std").ok() ?? [] {
     if e.is_dir || !e.name.ends_with(".tree") {
       continue
@@ -820,8 +823,7 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, src:
       Ok(t) => t
       Err(_) => continue
     }
-    let nl = got.find("test=1\n") ?? -1
-    if nl < 0 || got[0..nl + 7] + tree_without(got[nl + 7..], src) != want {
+    if !got.starts_with(head) || tree_without(got[head.len()..], src) != want {
       continue
     }
     let store = "${dir}/std/${key}.store"
@@ -831,7 +833,7 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, src:
       prune.mark_used_within(os.fs, os.clock, facts, BACKEND_TOUCH)
       std_parts_used(os, "${store}.parts")
       if phases {
-        os.stdio.eprintln("cache std ${key[0..12]} conc=${conc} test=1 reused, ${src.len()} module(s) from source")
+        os.stdio.eprintln("cache std ${key[0..12]} conc=${conc}${tv(tmode)} reused, ${src.len()} module(s) from source")
       }
       return Some((store, facts))
     }
@@ -845,16 +847,91 @@ fn std_variant_near(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, src:
 fn tree_without(tree: Str, src: Set[Str]) -> Str {
   var b = StrBuilder.new()
   for l in tree.split("\n") {
-    if l.is_empty() {
-      continue
-    }
-    let p = l.split(" ")[0].trim_prefix("/")
-    let i = p.find("/") ?? -1
-    let j = if i < 0 { -1 } else { p[i + 1..].find("/") ?? -1 }
-    let top = if i < 0 { "std/${p.trim_suffix(".xo").trim_suffix("_test")}" } else if j < 0 { p.trim_suffix(".xo") } else { p[0..i + 1 + j] }
-    if !src.contains(top) {
+    if !l.is_empty() && !src.contains(tree_top(l)) {
       b.write("${l}\n")
     }
   }
   b.freeze()
+}
+
+/// The module a tree line's file belongs to, as tree_without names it.
+fn tree_top(l: Str) -> Str {
+  let p = l.split(" ")[0].trim_prefix("/")
+  let i = p.find("/") ?? -1
+  let j = if i < 0 { -1 } else { p[i + 1..].find("/") ?? -1 }
+  if i < 0 { "std/${p.trim_suffix(".xo").trim_suffix("_test")}" } else if j < 0 { p.trim_suffix(".xo") } else { p[0..i + 1 + j] }
+}
+
+/// The std modules a build after an edit of std builds from source
+/// (task #299): against each stored variant of this target, conc and mode
+/// with its store and facts, the modules whose tree lines differ from
+/// this std's, with their importers (std_source_set); the smallest such
+/// set, which std_variant_near then checks. None when no variant is
+/// stored, a file outside a module changed, or the set is empty (the
+/// variant itself is there). The rest of std then comes from the stored
+/// variant while the background job builds this std's own.
+fn std_edited_source(os: Os, ctx: Ctx, tgoos: Str, tgoarch: Str, conc: Bool, tmode: Bool) -> Set[Str]? {
+  let dir = std_cache_dir(os)
+  if dir.is_empty() || on_wasi() {
+    return None
+  }
+  let id = std_id(os)
+  let tree = std_tree_lines(os, ctx, ctx.std)
+  if id.is_empty() || tree.is_empty() {
+    return None
+  }
+  let head = std_key_head(id, tgoos, tgoarch, conc, tmode)
+  var now: Set[Str] = #{}
+  for l in tree.split("\n") {
+    if !l.is_empty() {
+      now.add(l)
+    }
+  }
+  var best: Set[Str]? = None
+  for e in os.fs.read_dir("${dir}/std").ok() ?? [] {
+    if e.is_dir || !e.name.ends_with(".tree") {
+      continue
+    }
+    let key = e.name.trim_suffix(".tree")
+    let got = match os.fs.read_text("${dir}/std/${e.name}") {
+      Ok(t) => t
+      Err(_) => continue
+    }
+    if !got.starts_with(head) || !(os.fs.exists("${dir}/std/${key}.store").ok() ?? false) || !(os.fs.exists("${dir}/std/${key}.stdf").ok() ?? false) {
+      continue
+    }
+    // the modules of the lines only one side has (an edited file is a
+    // line on each side; an added or removed file a line on one)
+    var then: Set[Str] = #{}
+    var tops: Set[Str] = #{}
+    for l in got[head.len()..].split("\n") {
+      if !l.is_empty() {
+        then.add(l)
+        if !now.contains(l) {
+          tops.add(tree_top(l))
+        }
+      }
+    }
+    for l in now {
+      if !then.contains(l) {
+        tops.add(tree_top(l))
+      }
+    }
+    if tops.is_empty() {
+      continue
+    }
+    var src: Set[Str] = #{}
+    for t in tops {
+      for m in std_source_set(os, ctx.std, t) {
+        src.add(m)
+      }
+    }
+    if let Some(b) = best {
+      if b.len() <= src.len() {
+        continue
+      }
+    }
+    best = Some(src)
+  }
+  best
 }
