@@ -29,6 +29,8 @@ dominates is the backend count, about 1.4 GB each: the link of xo at
 
 Bounding the link by the compile bound (1 job on host 2) built xo there
 in 1,170 s, the link 895 s at 2.6 GB (notes/xo-lang-2/l1100-host2.log):
-fits, but slow, hence the separate count. ld64 (darwin) keeps its default. Tests: cmd/xo
+fits, but slow, hence the separate count. With the default count (XO_LLVM_JOBS
+unset, host 2 alone, d0fdf9952b) xo built in 313 s, the link 185 s at
+11.4 GB (notes/xo-lang-2/l1100-host2d.log). ld64 (darwin) keeps its default. Tests: cmd/xo
 TestLTOLinkJobs (the flag on the link; failed at 336b6cd2e8) and the
 compiler/xo unit test "the thin LTO link's backends fit the memory left".
