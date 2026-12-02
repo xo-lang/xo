@@ -347,7 +347,11 @@ fn (g: G) dv_op(r: Int) -> List[Int] {
   if r <= 0 || r >= g.loc.len() {
     return []
   }
-  let l = g.loc[r]
+  g.dv_loc_op(g.loc[r])
+}
+
+/// The DWARF location op of a register or slot (dv_op's).
+fn (g: G) dv_loc_op(l: Loc) -> List[Int] {
   if g.x86 {
     return g.x86_dv_op(l)
   }
@@ -402,14 +406,23 @@ fn (var g: G) dv_plan() -> DvPlan {
   // instruction, which also makes the result moves, so after the call
   // returned its variable showed the result in x0)
   var calls: List[Int] = []
+  // the registers each call stores before it and loads after it
+  // (regalloc.xo csave; task #245: x86_64's five callee saved registers
+  // leave a Str's length in rcx around a call, so it showed
+  // <optimized out> on the next line)
+  var csaves: Map[Int, List[(Int, Int)]] = {}
   for blk in g.blocks {
     for (ik, ins) in blk.insts.indexed() {
       if ins.kind == K_CALL && !ins.has(IF_TAIL) {
         calls.push((blk.start + 4 * ik) / 4)
+        if !ins.csave.is_empty() {
+          csaves[(blk.start + 4 * ik) / 4] = ins.csave
+        }
       }
     }
   }
   calls = calls.sort()
+  let ties = g.dv_ties()
   var symix: Map[Str, Int] = {}
   // the function's last described position, for a binding of constants
   // only (below)
@@ -521,27 +534,72 @@ fn (var g: G) dv_plan() -> DvPlan {
         }
         let clobbered = g.dv_caller_saved(op)
         for rg in g.vranges[rr] {
-          let lo = 2 * ((rng_s(rg) + 3) / 4)
+          var lo = 2 * ((rng_s(rg) + 3) / 4)
           var hi = 2 * (rng_e(rg) / 4 + 1)
-          if clobbered {
-            for c in calls {
-              if 2 * c >= lo && 2 * c < hi {
-                hi = 2 * c + 1
-                break
+          // an x86_64 tied operand (x86.xo: the copy into the definition,
+          // then the operation in place): a range from the copy starts
+          // after the operation, which completes the value, and one
+          // ending at a copy into its own register ends after the
+          // operation, which still reads it there
+          if rng_s(rg) % 4 == 2 {
+            if let Some(tie) = ties.get(rng_s(rg) / 4) {
+              if tie.defs.contains(rr) {
+                lo = 2 * (rng_s(rg) / 4 + 2)
               }
             }
           }
-          if hi <= lo {
-            continue
+          if rng_e(rg) % 4 == 0 {
+            if let Some(tie) = ties.get(rng_e(rg) / 4) {
+              for (m, s) in tie.srcs.indexed() {
+                if s.kind == S_REG && s.v == rr && m < tie.defs.len() && tie.defs[m] < g.loc.len() && g.loc[tie.defs[m]].reg >= 0 && g.loc[tie.defs[m]].reg == g.loc[rr].reg {
+                  hi = 2 * (rng_e(rg) / 4 + 2)
+                }
+              }
+            }
           }
-          spans.push(DvSpan{lo: lo, hi: hi, op: op})
-          need[lo] = true
-          need[hi] = true
-          if def < 0 || lo < def {
-            def = lo
+          var parts: List[DvSpan] = []
+          if clobbered {
+            // a call ends the range, unless it saves the register: then
+            // the register to the call's return, its slot over the loads
+            // after it, and the register again
+            for c in calls {
+              if 2 * c < lo || 2 * c >= hi {
+                continue
+              }
+              var sl = -1
+              if let Some(sv) = csaves.get(c) {
+                for (r, s) in sv {
+                  if r == g.loc[rr].reg {
+                    sl = s
+                  }
+                }
+              }
+              if sl < 0 {
+                hi = 2 * c + 1
+                break
+              }
+              parts.push(DvSpan{lo: lo, hi: 2 * c + 1, op: op})
+              let sop = g.dv_loc_op(Loc{reg: -1, slot: sl})
+              if !sop.is_empty() && 2 * c + 2 <= hi {
+                parts.push(DvSpan{lo: 2 * c + 1, hi: 2 * c + 2, op: sop})
+              }
+              lo = 2 * c + 2
+            }
           }
-          if hi > end {
-            end = hi
+          parts.push(DvSpan{lo: lo, hi: hi, op: op})
+          for sp in parts {
+            if sp.hi <= sp.lo {
+              continue
+            }
+            spans.push(sp)
+            need[sp.lo] = true
+            need[sp.hi] = true
+            if def < 0 || sp.lo < def {
+              def = sp.lo
+            }
+            if sp.hi > end {
+              end = sp.hi
+            }
           }
         }
       }
@@ -564,6 +622,39 @@ fn (var g: G) dv_plan() -> DvPlan {
   }
   p.need = ks.sort()
   p
+}
+
+/// The x86_64 tied operands' copies by instruction index: a parallel move
+/// (x86.xo) whose next instruction, an x86_64 one, defines what it copied
+/// into (task #245: a Float variable's range began at the copy, before
+/// the addsd that computes it, and ended at the copy before the mulsd
+/// that still reads it, so a stop at that mulsd said <optimized out>).
+fn (g: G) dv_ties() -> Map[Int, Inst] {
+  var out: Map[Int, Inst] = {}
+  if !g.x86 {
+    return out
+  }
+  for blk in g.blocks {
+    for (ik, ins) in blk.insts.indexed() {
+      if ins.kind != K_PMOVE || !ins.has(IF_X86) || ik + 1 >= blk.insts.len() {
+        continue
+      }
+      let next = blk.insts[ik + 1]
+      if !next.has(IF_X86) {
+        continue
+      }
+      var all = true
+      for d in ins.defs {
+        if !next.defs.contains(d) {
+          all = false
+        }
+      }
+      if all && !ins.defs.is_empty() {
+        out[(blk.start + 4 * ik) / 4] = ins
+      }
+    }
+  }
+  out
 }
 
 /// Whether the DWARF location op (dv_op's) is a register a call does not
@@ -598,7 +689,7 @@ fn (g: G) dv_caller_saved(op: List[Int]) -> Bool {
 }
 
 /// The words of a literal binding's value as DWARF expressions (an
-/// Int's or Bool's DW_OP_constu or consts; a string's object as its
+/// Int's, Bool's or Float's bits' DW_OP_constu or consts; a string's object as its
 /// symbol, the caller's DW_OP_addrx, and its length), [] when one cannot
 /// be described: a string whose object the function does not already
 /// have (naming it would add data only with debug information), or with
@@ -607,6 +698,8 @@ fn (var g: G) dv_const(a: ssa.Aux) -> List[(Str, List[Int])] {
   match a {
     I(n) => [("", dv_int(n))]
     B(b) => [("", dv_int(if b { 1 } else { 0 }))]
+    // its bits (task #245: `let tax = 0.08` was <optimized out>)
+    F(f) => [("", dv_int(float_bits(f)))]
     S(..) | Bs(..) | E(..) => {
       let bs = const_bytes(a) ?? b""
       // only a string this function's code names exists in every build

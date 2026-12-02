@@ -138,5 +138,13 @@ pub fn (t: Tables) regs_map(rs: List[Int]) -> Map[Int, Int] {
     m[i] = rs[i]
   }
   m[-1] = rs[32]
+  // the vector registers' low 64 bits (task #245: a Float variable's),
+  // in DWARF numbers: arm64's v0 to v31 are 64 to 95, x86_64's xmm0 to
+  // xmm15 17 to 32
+  if rs.len() >= 66 {
+    for k in 0..(if t.x86 { 16 } else { 32 }) {
+      m[(if t.x86 { 17 } else { 64 }) + k] = rs[34 + k]
+    }
+  }
   m
 }

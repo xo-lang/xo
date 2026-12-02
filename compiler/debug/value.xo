@@ -193,11 +193,64 @@ fn decode[T: Target](i: Info, t: Int, raw: Raw, off: Int, tg: T) -> Val {
         u = u | shl(raw.b[off + k], 8 * k)
       }
       if x.tag == 0x0f {
+        if let Some(v) = list_of(i, x, u, tg) {
+          return v
+        }
         return Val.Text("0x${hex(u)}")
       }
       Val.Text(scalar(x.enc, n, u))
     }
   }
+}
+
+/// The most items of a List a value shows.
+const LIST_MAX = 64
+
+/// A List's value as its items (task #245, the owner's v0.51.1
+/// evaluation: a List showed as its object's address): pointer type x to
+/// the object both backends describe (compiler/arm64 debug.xo, compiler/
+/// llvm debug.xo: count, len, cap, then the items from byte 24), at
+/// address a. At most LIST_MAX items, then `...` and the length. None,
+/// for the address as it is, when x is not a List's pointer or the
+/// object cannot be read.
+fn list_of[T: Target](i: Info, x: Type, a: Int, tg: T) -> Val? {
+  let o = i.types.get(x.of)?
+  if o.members.len() != 4 || o.members[1].name != "len" || o.members[3].name != "items" || o.members[3].offset != 24 {
+    return None
+  }
+  let arr = i.types.get(o.members[3].ty)?
+  if arr.tag != 0x01 {
+    return None
+  }
+  if a == 0 {
+    return Some(Val.Parts(type_name: "[]", names: [], vals: []))
+  }
+  let lw = tg.mem(a + 8, 8)?
+  var n = 0
+  for k in 0..8 {
+    n = n | shl(Int(lw[k]), 8 * k)
+  }
+  let es = i.type_size(arr.of)
+  if n < 0 || es <= 0 {
+    return None
+  }
+  let m = if n > LIST_MAX { LIST_MAX } else { n }
+  let b = if m == 0 { b"" } else { tg.mem(a + 24, m * es)? }
+  var raw = Raw{b: to_list(b), known: []}
+  for _k in 0..raw.b.len() {
+    raw.known.push(true)
+  }
+  var names: List[Str] = []
+  var vals: List[Val] = []
+  for k in 0..m {
+    names.push("")
+    vals.push(decode(i, arr.of, raw, k * es, tg))
+  }
+  if n > m {
+    names.push("")
+    vals.push(Val.Text("... (${n} items)"))
+  }
+  Some(Val.Parts(type_name: "[]", names: names, vals: vals))
 }
 
 /// The most bytes of a Str's or Bytes's text a value shows.

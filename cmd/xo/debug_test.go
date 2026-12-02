@@ -296,13 +296,14 @@ func TestDebugFault(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and debugs a native program")
 	}
-	got := debugBatch(t, debugFaultProg, []string{"run", "p n", "p label", "bt", "c"})
+	got := debugBatch(t, debugFaultProg, []string{"run", "p n", "p label", "p xs", "bt", "c"})
 	wantAll(t, got,
 		"stopped at a fault: ",
 		" at main.xo:4:",
 		" work at main.xo:4\n",
 		"(xo) p n\nn = 6\n",
 		"(xo) p label\nlabel = \"lbl\"\n",
+		"(xo) p xs\nxs = [1, 2, 3]\n",
 		"the program exited with status 70",
 	)
 }
@@ -337,6 +338,91 @@ func TestDebugFaultCaught(t *testing.T) {
 	if strings.Contains(got, "stopped at a fault") {
 		t.Errorf("a caught fault stopped the program:\n%s", got)
 	}
+}
+
+// debugFloatProg keeps two Float locals in vector registers at line 4
+// and a Float literal's binding (half) in main.
+const debugFloatProg = `fn scale(x: Float, k: Float) -> Float {
+  let y = x * k
+  let z = y + 0.25
+  z * y
+}
+
+fn main(os: Os) {
+  let n = Float(os.env.args().len())
+  let half = 0.5
+  let r = scale(n + 1.25, n + 2.0) * half
+  os.stdio.println("r ${r} ${half}")
+}
+`
+
+// TestDebugFloatLocals checks that a Float in a vector register prints
+// (task #245: every one was "<unreadable: register N>", since the
+// debugger read only the general registers).
+func TestDebugFloatLocals(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugFloatProg, []string{"b main.xo:4", "run", "p y", "p z", "b main.xo:11", "c", "p half", "c"})
+	wantAll(t, got, "(xo) p y\ny = 2.5\n", "(xo) p z\nz = 2.75\n", "(xo) p half\nhalf = 0.5\n", "r 3.4375 0.5")
+}
+
+// debugSplitInlineProg's total is inlined into main with its code split
+// (main's own code scheduled between its rows), so a breakpoint at line
+// 18 has addresses in more than one inlined_subroutine entry of the call.
+const debugSplitInlineProg = `struct Order {
+  id: Int
+  qty: Int
+  price: Float
+  name: Str
+}
+
+fn total(orders: List[Order], tax: Float) -> Float {
+  var sum = 0.0
+  var count = 0
+  for o in orders {
+    let line = Float(o.qty) * o.price
+    sum = sum + line
+    count += 1
+  }
+  let taxed = sum * (1.0 + tax)
+  let label = "n=${count}"
+  let rounded = Float(Int(taxed * 100.0)) / 100.0
+  rounded + Float(label.len()) * 0.0
+}
+
+fn main(os: Os) {
+  let base = os.env.args().len()
+  let orders = [Order{id: 1, qty: 2 + base, price: 1.5, name: "a"}, Order{id: 2, qty: 3, price: 2.25, name: "bb"}]
+  let tax = 0.08
+  let t = total(orders, tax)
+  let msg = "total ${t}"
+  os.stdio.println(msg)
+  os.stdio.println("${orders.len()} ${base}")
+}
+`
+
+// TestDebugSplitInline checks that a pc in a later entry of a split
+// inlined call sees the callee's variables (task #245: the second stop at
+// line 18 printed "no variables", since only the first entry held them).
+func TestDebugSplitInline(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugSplitInlineProg, []string{"b main.xo:18", "run", "p label", "c", "p label", "locals", "c"})
+	if n := strings.Count(got, "(xo) p label\nlabel = \"n=2\"\n"); n != 2 {
+		t.Errorf("label printed %d times, want 2 (one per stop at line 18):\n%s", n, got)
+	}
+	if strings.Contains(got, "no variables") {
+		t.Errorf("a stop in the inlined call found no variables:\n%s", got)
+	}
+	wantAll(t, got, "total 10.53")
 }
 
 // TestDebugTimeout checks --timeout: a program that never stops is ended

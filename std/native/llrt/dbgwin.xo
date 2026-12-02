@@ -95,22 +95,27 @@ const EXC_ARITHMETIC = 3
 const EXC_BREAKPOINT = 6
 
 /// CONTEXT (1232 bytes): ContextFlags at 48 (CONTEXT_AMD64 with
-/// CONTROL and INTEGER), EFlags at 68, rip at 248.
+/// CONTROL, INTEGER and FLOATING_POINT), EFlags at 68, rip at 248, xmm0
+/// to xmm15 from 416 (FltSave's, task #245: a Float variable lives in
+/// one).
 const CTX_SIZE = 1232
-const CTX_FLAGS = 0x100003
+const CTX_FLAGS = 0x10000b
+const CTX_XMM0 = 416
 const CTX_EFLAGS = 68
 const CTX_RIP = 248
 const TRAP_FLAG = 0x100
 /// arm64's CONTEXT (912 bytes, the buffer above holds it): ContextFlags
-/// at 0 (CONTEXT_ARM64 with CONTROL and INTEGER), Cpsr at 4, x0 to x28
-/// from 8, Fp at 240, Lr at 248, Sp at 256, Pc at 264 (the offsets
+/// at 0 (CONTEXT_ARM64 with CONTROL, INTEGER and FLOATING_POINT), Cpsr
+/// at 4, x0 to x28 from 8, Fp at 240, Lr at 248, Sp at 256, Pc at 264,
+/// v0 to v31 from 272 (16 bytes each; task #245) (the offsets
 /// unwind.xo's win_raise uses for Pc, Sp and X0). A single step is
 /// Cpsr's SS bit (21). The trap is `brk #0xF000`, the system's
 /// breakpoint (arch.xo trap); the system reports it with the pc past it
 /// (4 bytes on, as past x86_64's int3: seen on the windows/arm64 VM,
 /// 2026-11-22, where a stop read as an unknown exception at +4 and each
 /// continue skipped the instruction under the trap).
-const A_CTX_FLAGS = 0x400003
+const A_CTX_FLAGS = 0x400007
+const A_CTX_V0 = 272
 const A_CTX_CPSR = 4
 const A_CTX_X0 = 8
 const A_CTX_SP = 256
@@ -330,7 +335,8 @@ fn get_ctx(h: Int, th: Int) -> Int {
 
 /// Thread th's registers in DWARF numbering, 34 words as dbglinux.xo's
 /// amd64 ones: the 16 registers at 0 to 15 (the rest 0), rip at 32 and
-/// rflags at 33. Empty when they cannot be read.
+/// rflags at 33, then the 32 vector registers' low 64 bits (xmm0 to
+/// xmm15, the rest 0; arm64's v0 to v31). Empty when they cannot be read.
 pub fn regs(h: Int, th: Int) -> List[Int] {
   let c = get_ctx(h, th)
   var out: List[Int] = []
@@ -343,6 +349,9 @@ pub fn regs(h: Int, th: Int) -> List[Int] {
       out.push(rt.mem_load(c, A_CTX_X0 + 8 * k, 8))
     }
     out.push(rt.mem_load(c, A_CTX_CPSR, 4))
+    for k in 0..32 {
+      out.push(rt.mem_load(c, A_CTX_V0 + 16 * k, 8))
+    }
     return out
   }
   for k in 0..32 {
@@ -350,6 +359,9 @@ pub fn regs(h: Int, th: Int) -> List[Int] {
   }
   out.push(rt.mem_load(c, CTX_RIP, 8))
   out.push(rt.mem_load(c, CTX_EFLAGS, 4))
+  for k in 0..32 {
+    out.push(if k < 16 { rt.mem_load(c, CTX_XMM0 + 16 * k, 8) } else { 0 })
+  }
   out
 }
 

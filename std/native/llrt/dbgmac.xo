@@ -67,6 +67,14 @@ const X86_RIP = 128
 const X86_RFLAGS = 136
 /// RFLAGS.TF: a trap after the next instruction
 const X86_TF = 0x100
+/// ARM_NEON_STATE64 (q0 to q31, fpsr, fpcr) and x86_FLOAT_STATE64 (xmm0
+/// at byte 168) with their counts of 32 bit words: the vector registers
+/// (task #245: a Float variable lives in one).
+const NEON_STATE = 17
+const NEON_COUNT = 132
+const X86_FSTATE = 5
+const X86_FCOUNT = 131
+const X86_XMM0 = 168
 /// EXC_BREAKPOINT's codes on x86: a single step's trap, an int3's
 const EXC_I386_SGL = 1
 const EXC_I386_BPT = 2
@@ -279,8 +287,9 @@ pub fn write(h: Int, a: Int, data: Bytes) -> Bool {
 
 /// Thread th's registers: x0 to x28, fp, lr, sp, pc, cpsr (34 words); on
 /// amd64 dbglinux.xo's layout: the 16 registers in DWARF numbering at 0
-/// to 15 (the rest 0), rip at 32 and rflags at 33. Empty when they cannot
-/// be read.
+/// to 15 (the rest 0), rip at 32 and rflags at 33; then the 32 vector
+/// registers' low 64 bits (vregs) when they can be read. Empty when they
+/// cannot be read.
 pub fn regs(h: Int, th: Int) -> List[Int] {
   let _h = h
   if amd64() {
@@ -295,6 +304,7 @@ pub fn regs(h: Int, th: Int) -> List[Int] {
       }
       out.push(rt.mem_load(a, X86_RIP, 8))
       out.push(rt.mem_load(a, X86_RFLAGS, 8))
+      out = out + vregs(th)
     }
     let _s = st.len()
     return out
@@ -309,6 +319,24 @@ pub fn regs(h: Int, th: Int) -> List[Int] {
       out.push(rt.mem_load(a, 8 * i, 8))
     }
     out.push(rt.mem_load(a, 264, 4))
+    out = out + vregs(th)
+  }
+  let _s = st.len()
+  out
+}
+
+/// Thread th's vector registers' low 64 bits: arm64's v0 to v31, x86_64's
+/// xmm0 to xmm15 (the rest 0); empty when they cannot be read.
+fn vregs(th: Int) -> List[Int] {
+  let (flavor, count, at, n) = if amd64() { (X86_FSTATE, X86_FCOUNT, X86_XMM0, 16) } else { (NEON_STATE, NEON_COUNT, 0, 32) }
+  let st = raw.bytes_buf(count * 4 + 8)
+  let a = raw.bytes_addr(st)
+  rt.mem_store(a, count * 4, count, 4)
+  var out: List[Int] = []
+  if Int(sys_darwin.thread_get_state(th, flavor, a, a + count * 4)) == 0 {
+    for i in 0..32 {
+      out.push(if i < n { rt.mem_load(a, at + 16 * i, 8) } else { 0 })
+    }
   }
   let _s = st.len()
   out

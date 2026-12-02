@@ -4633,11 +4633,15 @@ debug information, under the debugger on macOS arm64: started stopped
 with ASLR off (its addresses are its file's DWARF addresses), `break`
 plants a trap (`brk #0`) at each of the location's addresses, `run`
 starts it and `continue` resumes it (over the trap it stopped at by one
-single stepped instruction) until a breakpoint, a fault (`stopped by
-exception N`, the Mach exception), or its exit (`the program exited with
-status N`); at a stop every thread of the program is suspended, and
-`backtrace`, `frame`, `locals`, `print` and `threads` read the stopped
-thread and the program's memory. `step` (stage 3) runs the stopped
+single stepped instruction) until a breakpoint, a Xo fault no
+`task.isolate` catches (`stopped at a fault: MESSAGE at FILE:LINE:COL`,
+at its raise with the faulting frame selected, decision 0776), a
+hardware fault (`stopped by exception N`, the Mach exception), or its
+exit (`the program exited with status N`); at a stop every thread of the
+program is suspended, and `backtrace`, `frame`, `locals`, `print` and
+`threads` read the stopped thread and the program's memory. A Str or
+Bytes shows as its quoted text, a List as its items (`[1, 2, 3]`, the
+first 64, then `... (N items)`). `step` (stage 3) runs the stopped
 thread alone, an instruction at a time, to the start of a statement of
 another line (the line table's `is_stmt` rows), into a call (inlined or
 not; a call into code without line information is run over); `next`

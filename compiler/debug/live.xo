@@ -318,6 +318,10 @@ const FAULT_EXIT = "fault.exit"
 
 /// The runtime's catch (task.isolate's landing pad calls it).
 const FAULT_TAKE = "xo_x_fault_take"
+/// FAULT_TAKE's function, which a Windows build's task.isolate calls
+/// directly (seen on windows/amd64, 2026-12-01: no call reached the
+/// export there).
+const FAULT_TAKE_FN = "cabi.fault_take"
 
 /// The entries of the functions named name (none in a program built
 /// without its debug information).
@@ -384,10 +388,15 @@ fn (var s: Session) past_trap(th: Int, pc: Int) -> List[Int] uses proc {
 
 /// Whether a frame of the stack regs is in catches the fault: its
 /// function calls FAULT_TAKE (task.isolate's landing pad, the runtime's
-/// only catch). The scan of a function's code is kept by its entry.
+/// only catch), or its export. The scan of a function's code is kept by
+/// its entry.
 fn (var s: Session) fault_caught(regs: Map[Int, Int]) -> Bool uses proc {
-  let take = s.sym_addr(FAULT_TAKE)
-  if take == 0 {
+  var take = s.func_entries(FAULT_TAKE_FN)
+  let x = s.sym_addr(FAULT_TAKE)
+  if x != 0 && !take.contains(x) {
+    take.push(x)
+  }
+  if take.is_empty() {
     return false
   }
   for u in backtrace(s.tab, regs, Snapshot{regs: regs, proc: s.proc}, 64) {
@@ -406,9 +415,9 @@ fn (var s: Session) fault_caught(regs: Map[Int, Int]) -> Bool uses proc {
   false
 }
 
-/// Whether code (at address at) has a direct call to address to: arm64's
-/// bl, x86_64's call rel32.
-fn calls_to(code: Bytes, at: Int, to: Int, x86: Bool) -> Bool {
+/// Whether code (at address at) has a direct call to one of the addresses
+/// to: arm64's bl, x86_64's call rel32.
+fn calls_to(code: Bytes, at: Int, to: List[Int], x86: Bool) -> Bool {
   if x86 {
     var i = 0
     while i + 5 <= code.len() {
@@ -417,7 +426,7 @@ fn calls_to(code: Bytes, at: Int, to: Int, x86: Bool) -> Bool {
         if d >= 0x80000000 {
           d = d - 0x100000000
         }
-        if at + i + 5 + d == to {
+        if to.contains(at + i + 5 + d) {
           return true
         }
       }
@@ -433,7 +442,7 @@ fn calls_to(code: Bytes, at: Int, to: Int, x86: Bool) -> Bool {
       if d >= 0x2000000 {
         d = d - 0x4000000
       }
-      if at + i + d * 4 == to {
+      if to.contains(at + i + d * 4) {
         return true
       }
     }

@@ -167,7 +167,8 @@ fn rt_allocs() -> Int uses realtime
 /// 6: subcode the trap's address, 0 after a single step), [2, status] at
 /// its exit, [3, signal] when a signal ended it, [4] when an attached
 /// one ended (its status is its parent's), [0] when the time
-/// passed. dbg_regs: x0 to x28, fp, lr, sp, pc, cpsr (empty when they
+/// passed. dbg_regs: x0 to x28, fp, lr, sp, pc, cpsr, then
+/// v0 to v31's low 64 bits when they can be read (empty when they
 /// cannot be read). dbg_write makes the page a private copy first (a
 /// trap planted in the program's text). dbg_attach (stage 4) takes a
 /// running process stopped, every thread suspended (its addresses are

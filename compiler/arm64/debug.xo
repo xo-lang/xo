@@ -414,16 +414,16 @@ fn (g: G) debug_sections(with_static: Bool) -> Str {
     for row in fr.rows {
       chains.push(site_chain(fr, row.site))
     }
-    // the inlined calls, each with its callee's variables (in the first
+    // the inlined calls, each with its callee's variables (in every
     // inlined_subroutine of its site)
-    var done: Map[Int, Bool] = {}
+    var done: Map[Int, Int] = {}
     inline_level(die, fr, chains, origin, 0, fr.rows.len(), 0, tys, lists, done)
     // its own variables (decision 0252), each with a location list
     for v in fr.vars {
       if v.inl >= 0 {
         continue
       }
-      dw_var(die, tys, lists, fr, v)
+      dw_var(die, tys, lists, fr, v, -1)
     }
     die.u8(0)
   }
@@ -862,7 +862,7 @@ fn file_index(file: Str, var files: List[Str], var at: Map[Str, Int]) -> Int {
 /// level `level` (0: called from the function itself): consecutive rows
 /// whose chain has the same site at that level make one, to the next
 /// row (or the function's end), with the deeper levels inside it.
-fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[Str, Int], i0: Int, i1: Int, level: Int, tys: DwTys, var lists: List[(Str, List[DbgLoc])], var done: Map[Int, Bool]) {
+fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[Str, Int], i0: Int, i1: Int, level: Int, tys: DwTys, var lists: List[(Str, List[DbgLoc])], var done: Map[Int, Int]) {
   var i = i0
   while i < i1 {
     let s = if level < chains[i].len() { chains[i][level] } else { -1 }
@@ -885,13 +885,22 @@ fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[S
     die.uleb(site.call_line / 4096)
     die.uleb(site.call_line % 4096)
     inline_level(die, fr, chains, origin, i, j, level + 1, tys, lists, done)
-    if !done.contains(s) {
-      // the inlined callee's variables (decision 0252 with 0268: a fault
-      // report shows them in the frame that inlined it)
-      done[s] = true
-      for v in fr.vars {
-        if v.inl == s {
-          dw_var(die, tys, lists, fr, v)
+    // the inlined callee's variables (decision 0252 with 0268: a fault
+    // report shows them in the frame that inlined it), in every entry of
+    // the site: a call whose code is split (other code scheduled between
+    // its rows) has one entry per run of rows, and a pc in a later one
+    // found no variables (task #245: "no variables" at the second address
+    // of a breakpoint). Each later entry shares the first one's location
+    // lists (done: the site's first list index).
+    var li = done.get(s) ?? -1
+    if li < 0 {
+      done[s] = lists.len()
+    }
+    for v in fr.vars {
+      if v.inl == s {
+        dw_var(die, tys, lists, fr, v, li)
+        if li >= 0 {
+          li += 1
         }
       }
     }
@@ -901,15 +910,20 @@ fn inline_level(var die: Dw, fr: DbgFunc, chains: List[List[Int]], origin: Map[S
 }
 
 /// A variable's entry (8, or 9 for a parameter) with a location list,
-/// its function's first label the list's base address.
-fn dw_var(var die: Dw, tys: DwTys, var lists: List[(Str, List[DbgLoc])], fr: DbgFunc, v: DbgVar) {
+/// its function's first label the list's base address: location list li
+/// when it is 0 or more (an earlier entry's), else a new one.
+fn dw_var(var die: Dw, tys: DwTys, var lists: List[(Str, List[DbgLoc])], fr: DbgFunc, v: DbgVar, li: Int) {
   let kids = v.text != None
   die.uleb(if v.param { if kids { 21 } else { 9 } } else if kids { 20 } else { 8 })
   die.str(v.name)
   die.u32(tys.at.get(v.ty) ?? 0)
   die.uleb(v.line / 4096)
-  die.uleb(lists.len())
-  lists.push((fr.begin, v.locs))
+  if li >= 0 {
+    die.uleb(li)
+  } else {
+    die.uleb(lists.len())
+    lists.push((fr.begin, v.locs))
+  }
   if let Some(t) = v.text {
     die.uleb(22)
     die.str("xo_const_text")

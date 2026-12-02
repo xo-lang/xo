@@ -65,6 +65,7 @@ const EVENT_CLONE = 3
 const EVENT_EXEC = 4
 const EVENT_STOP = 128
 const NT_PRSTATUS = 1
+const NT_PRFPREG = 2
 /// wait4's __WALL, WNOHANG, WUNTRACED
 const WALL = 0x40000000
 const WNOHANG = 1
@@ -425,8 +426,9 @@ fn amd64_word(k: Int) -> Int {
 
 /// Thread th's registers in DWARF numbering, 34 words as dbgmac.xo's:
 /// arm64's x0 to x28, fp, lr, sp, pc, pstate; amd64's 16 registers at 0
-/// to 15 (the rest 0), rip at 32 and rflags at 33. Empty when they cannot
-/// be read.
+/// to 15 (the rest 0), rip at 32 and rflags at 33; then the 32 vector
+/// registers' low 64 bits (vregs) when they can be read. Empty when they
+/// cannot be read.
 pub fn regs(h: Int, th: Int) -> List[Int] {
   let n = regs_size()
   let st = raw.bytes_buf(n + 16)
@@ -446,6 +448,29 @@ pub fn regs(h: Int, th: Int) -> List[Int] {
       for i in 0..34 {
         out.push(rt.mem_load(a, 8 * i, 8))
       }
+    }
+    out = out + vregs(h, th)
+  }
+  raw.alive(st)
+  out
+}
+
+/// Thread th's vector registers' low 64 bits (NT_PRFPREG: arm64's
+/// user_fpsimd_state, v0 to v31 from byte 0; amd64's user_fpregs_struct,
+/// xmm0 to xmm15 from byte 160, the rest 0); empty when they cannot be
+/// read (task #245: a Float variable lives in one).
+fn vregs(h: Int, th: Int) -> List[Int] {
+  let amd = target.arch == TargetArch.Amd64
+  let n = if amd { 512 } else { 528 }
+  let st = raw.bytes_buf(n + 16)
+  let a = raw.bytes_addr(st)
+  let v = a + n
+  rt.mem_store(v, 0, a, 8)
+  rt.mem_store(v, 8, n, 8)
+  var out: List[Int] = []
+  if ptrace(h, PTRACE_GETREGSET, th, NT_PRFPREG, v) == 0 {
+    for i in 0..32 {
+      out.push(if !amd { rt.mem_load(a, 16 * i, 8) } else if i < 16 { rt.mem_load(a, 160 + 16 * i, 8) } else { 0 })
     }
   }
   raw.alive(st)
