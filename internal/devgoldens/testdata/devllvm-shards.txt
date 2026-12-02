@@ -1,0 +1,10 @@
+# The devllvm step's shards (task #1170): line K is shard K's -run
+# subtest pattern for TestDevGoldensLLVM, chosen by scripts/gate.sh's
+# XO_GATE_DEVLLVM_SHARD=K/N (N: the number of pattern lines). The full
+# step's 1,037 programs took about 170 minutes cold on host 4
+# (2026-12-02), past its 95-minute lease; a shard is about a third.
+# TestDevLLVMShards checks that each program (internal/llvm/testdata/golden
+# and internal/arm64/testdata/run) matches exactly one line.
+^[a-f]
+^[g-o]
+^[p-z0-9_]

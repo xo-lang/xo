@@ -43,7 +43,10 @@
 #   devllvm  internal/devgoldens TestDevGoldensLLVM: every golden program
 #            built by xo dev with the LLVM backend and run (#154: no tier
 #            ran it, so latch's missing __udivti3, fixed 5f8dd6f98, went
-#            unseen); the 8-hourly tier runs it
+#            unseen); the 8-hourly tier runs it, in 3 shards
+#            (XO_GATE_DEVLLVM_SHARD=K/N, devllvm-shards.txt; a push's
+#            gate with XO_GATE_GOLDEN_TRACE runs the traced programs:
+#            devllvm_select, task #1170)
 #   corpora-all
 #            every testdata corpus of internal/stdtest on the native
 #            backends (TestStdCorpora: arm64 and LLVM, the Go backend's
@@ -782,6 +785,54 @@ golden_trace_select() {
   fi
   rm -rf "${out:?}"
   echo "$sel"
+}
+
+# devllvm_select: the devllvm step's -run subtest pattern for
+# TestDevGoldensLLVM ("" every program, "none" no program), with why in
+# $logs/devllvm-select.txt; rc 1 for a shard that does not fit the file
+# (task #1170: the full step's 1,037 programs took about 170 minutes cold
+# on host 4, past its lease). In order: XO_GATE_DEVLLVM_RUN; shard K of
+# XO_GATE_DEVLLVM_SHARD=K/N (line K of
+# internal/devgoldens/testdata/devllvm-shards.txt, N its lines); with
+# XO_GATE_GOLDEN_TRACE (not XO_GATE_LLVM=all), the programs
+# golden_trace_select names plus those whose own directory changed, or
+# every program when the change touches what the llvm step's selection
+# cannot see (llvm_touch_all) or xo dev and its driver. Else every program.
+# scripts/lead/gate_devllvm_select_test.sh holds the cases.
+devllvm_select() {
+  local note="$logs/devllvm-select.txt" sf=internal/devgoldens/testdata/devllvm-shards.txt
+  local k n pats pat base files tsel tg names
+  if [ -n "${XO_GATE_DEVLLVM_RUN:-}" ]; then
+    echo "XO_GATE_DEVLLVM_RUN=$XO_GATE_DEVLLVM_RUN" >"$note"; echo "$XO_GATE_DEVLLVM_RUN"; return
+  fi
+  if [ -n "${XO_GATE_DEVLLVM_SHARD:-}" ]; then
+    k=${XO_GATE_DEVLLVM_SHARD%/*} n=${XO_GATE_DEVLLVM_SHARD#*/}
+    pats=$(grep -v '^#' "$sf" 2>/dev/null | grep .)
+    case $k$n in *[!0-9]*|'') pat="" ;; *) pat=$(echo "$pats" | sed -n "${k}p") ;; esac
+    if [ -z "$pat" ] || [ "$(echo "$pats" | grep -c .)" != "$n" ]; then
+      echo "XO_GATE_DEVLLVM_SHARD=$XO_GATE_DEVLLVM_SHARD does not fit $sf ($(echo "$pats" | grep -c .) shards)" >"$note"; return 1
+    fi
+    echo "shard $k of $n ($pat, $sf)" >"$note"; echo "$pat"; return
+  fi
+  if [ -z "${XO_GATE_GOLDEN_TRACE:-}" ] || [ "${XO_GATE_LLVM:-}" = all ]; then
+    echo "every program" >"$note"; echo ""; return
+  fi
+  base=${XO_GATE_BASE:-$(git merge-base HEAD origin/main)}
+  files=$(git diff --name-only "$base" HEAD; git status --porcelain | cut -c4-)
+  if llvm_touch_all "$files" || printf '%s\n' "$files" | grep -q -E '^(internal/devgoldens/|compiler/cli/dev)'; then
+    echo "every program (the change touches internal/llvm's tests, internal/xotool, compiler/xo, the LLVM debug information, or xo dev and its driver)" >"$note"; echo ""; return
+  fi
+  tsel=$(golden_trace_select "$XO_GATE_GOLDEN_TRACE" "$files" 2>>"$logs/devllvm-trace.txt") || tsel=all
+  if [ "$tsel" = all ]; then
+    echo "every program (the golden trace selects all: $logs/devllvm-trace.txt)" >"$note"; echo ""; return
+  fi
+  tg=$(printf '%s\n' "$files" | sed -n -e 's|^internal/llvm/testdata/golden/\([^/]*\)/.*|\1|p' -e 's|^internal/arm64/testdata/run/\([^/]*\)/.*|\1|p')
+  names=$( { [ "$tsel" = none ] || echo "$tsel" | tr ',' '\n'; echo "$tg"; } | sort -u | grep .)
+  if [ -z "$names" ]; then
+    echo "0 programs (the golden trace at $(cut -c1-10 "$XO_GATE_GOLDEN_TRACE/T"): no program compiles a changed function)" >"$note"; echo none; return
+  fi
+  echo "$(echo "$names" | grep -c .) programs (the golden trace at $(cut -c1-10 "$XO_GATE_GOLDEN_TRACE/T") and the program directories changed)" >"$note"
+  echo "^($(echo "$names" | paste -sd '|' -))\$"
 }
 
 llvm_goldens() {
@@ -1630,9 +1681,19 @@ run_step_body() {
     # the LLVM dev goldens (#154); TestDevGoldensLLVM skips without clang,
     # which every linux host has
     # XO_GATE_DEVLLVM_RUN=REGEXP: only those programs (a rerun of failures)
+    # XO_GATE_DEVLLVM_SHARD=K/N: shard K of devllvm-shards.txt; with
+    # XO_GATE_GOLDEN_TRACE, the programs of the changed functions
+    # (devllvm_select, task #1170)
     dr='^TestDevGoldensLLVM$'
-    [ -n "${XO_GATE_DEVLLVM_RUN:-}" ] && dr="$dr/$XO_GATE_DEVLLVM_RUN"
-    full devllvm ./internal/devgoldens -run "$dr" ;;
+    if ! dsel=$(devllvm_select); then
+      echo "devllvm: FAIL ($(cat "$logs/devllvm-select.txt"))"; failed=1
+    elif [ "$dsel" = none ]; then
+      echo "devllvm: skipped: $(cat "$logs/devllvm-select.txt")"
+    else
+      [ -n "$dsel" ] && dr="$dr/$dsel"
+      echo "devllvm: $(cat "$logs/devllvm-select.txt")"
+      full devllvm ./internal/devgoldens -run "$dr"
+    fi ;;
   corpora-all)
     # every corpus of internal/stdtest on every backend, non -short (under
     # -short the corpora run the host backend alone). 10 min 32 s measured

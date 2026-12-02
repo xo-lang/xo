@@ -3,6 +3,7 @@
 One file per gotcha: symptom, cause, fix or workaround. Mark each as
 `Observed` (it actually happened) or `Anticipated` (known in advance, not yet hit).
 
+- [devllvm-long-step-looks-hung.md](devllvm-long-step-looks-hung.md): Observed 2026-12-02: ctier's devllvm step hit its lease three times and its JSON stayed silent, but it was building (1,037 cold programs, about 170 minutes on host 4); now 3 shards, the golden trace on pushes, and a logged worker count (task #1170)
 - [metal-bfloat-needs-explicit-cast.md](metal-bfloat-needs-explicit-cast.md): Observed 2026-11-27: Metal converts float to half implicitly but not float to bfloat; a kernel variant compiled with a define ahead of the source failed only at run time, past kcheck.sh (task #1045)
 - [test-let-shadows-parameter.md](test-let-shadows-parameter.md): Observed 2026-11-27: a `let kh` buffer shadowed the parameter `kh` (kv heads) in a GPU test, which then compared two kernels on garbage and passed (task #1045)
 - [list-copied-under-lock-walked-after.md](list-copied-under-lock-walked-after.md): Observed 2026-11-27: the HTTP server's drain copied its parked list under the lock and read each record after the unlock; the poller freed one in between (task #1046)

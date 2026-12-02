@@ -12,9 +12,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -100,12 +102,18 @@ func availMB() int {
 	meminfo, _ := os.ReadFile("/proc/meminfo")
 	cgMax, _ := os.ReadFile("/sys/fs/cgroup/memory.max")
 	cgCur, _ := os.ReadFile("/sys/fs/cgroup/memory.current")
-	return availFrom(string(meminfo), string(cgMax), string(cgCur))
+	cgStat, _ := os.ReadFile("/sys/fs/cgroup/memory.stat")
+	return availFrom(string(meminfo), string(cgMax), string(cgCur), string(cgStat))
 }
 
 // availFrom is availMB from the text of /proc/meminfo and the cgroup's
-// memory.max and memory.current (each "" when it cannot be read).
-func availFrom(meminfo, cgMax, cgCur string) int {
+// memory.max, memory.current and memory.stat (each "" when it cannot be
+// read). The cgroup's use leaves out its inactive_file pages: page cache
+// the kernel reclaims before it fails an allocation. memory.current
+// counts them, and after a gate's earlier steps they filled most of host
+// 4's 24 GB, so the LLVM goldens were cut to 1 worker and ran past the
+// lease (task #1170).
+func availFrom(meminfo, cgMax, cgCur, cgStat string) int {
 	avail := 0
 	for _, l := range strings.Split(meminfo, "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemAvailable:" {
@@ -117,6 +125,13 @@ func availFrom(meminfo, cgMax, cgCur string) int {
 	used, err2 := strconv.ParseInt(strings.TrimSpace(cgCur), 10, 64)
 	if err1 != nil || err2 != nil || limit <= 0 {
 		return avail // "max" (no limit), or no cgroup v2
+	}
+	for _, l := range strings.Split(cgStat, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == "inactive_file" {
+			if n, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+				used = max(0, used-n)
+			}
+		}
 	}
 	free := int(max(0, limit-used) >> 20)
 	if avail <= 0 {
@@ -173,12 +188,34 @@ func TestAvailMBFollowsCgroup(t *testing.T) {
 		{"no meminfo", "", "25769803776\n", "3862777856\n", 20892},
 		{"nothing known", "", "", "", 0},
 	} {
-		if got := availFrom(c.meminfo, c.cgMax, c.cgCur); got != c.want {
+		if got := availFrom(c.meminfo, c.cgMax, c.cgCur, ""); got != c.want {
 			t.Errorf("%s: availFrom = %d, want %d", c.name, got, c.want)
 		}
 	}
-	if got := capJobs(8, availFrom(host4, "25769803776", "3862777856"), llvmJobMB); got != 5 {
+	if got := capJobs(8, availFrom(host4, "25769803776", "3862777856", ""), llvmJobMB); got != 5 {
 		t.Errorf("host 4's LLVM goldens take %d workers, want 5", got)
+	}
+}
+
+// TestAvailMBLeavesOutPageCache: reclaimable page cache in the cgroup is
+// not counted as used (task #1170: after a gate's earlier steps host 4's
+// memory.current was mostly inactive_file, the LLVM goldens were cut to
+// 1 worker and devllvm ran past its 95-minute lease).
+func TestAvailMBLeavesOutPageCache(t *testing.T) {
+	const host4 = "MemTotal:       57466336 kB\nMemAvailable:   51510484 kB\n"
+	const gb = int64(1) << 30
+	limit, cur := 24*gb, 23*gb
+	stat := fmt.Sprintf("anon %d\nfile %d\nactive_file %d\ninactive_file %d\n", 3*gb, 20*gb, 2*gb, 18*gb)
+	got := availFrom(host4, strconv.FormatInt(limit, 10), strconv.FormatInt(cur, 10), stat)
+	if want := int((limit - (cur - 18*gb)) >> 20); got != want {
+		t.Errorf("availFrom with 18 GB of inactive page cache = %d MB, want %d", got, want)
+	}
+	if n := capJobs(8, got, llvmJobMB); n != 5 {
+		t.Errorf("a cache-filled 24 GB host's LLVM goldens take %d workers, want 5", n)
+	}
+	// no memory.stat, or one without inactive_file: memory.current as is
+	if got := availFrom(host4, "25769803776", "3862777856", "anon 1\n"); got != 20892 {
+		t.Errorf("availFrom without inactive_file = %d, want 20892", got)
 	}
 }
 
@@ -230,7 +267,11 @@ func devGoldensSkip(t *testing.T, skip func(xo, root, dir string) string, args .
 		t.Fatal(err)
 	}
 	args = loadScaled(args, os.Getenv("XO_GATE_LOAD_SCALE"))
-	full := []string{"dev", "goldens", "--json", "-j", goldensJobs(args)}
+	j := goldensJobs(args)
+	// the worker count in the step's log, so a run cut to one worker shows
+	// from its start (task #1170)
+	t.Logf("xo dev goldens: %s workers (GOMAXPROCS %d, available %d MB)", j, runtime.GOMAXPROCS(0), availMB())
+	full := []string{"dev", "goldens", "--json", "-j", j}
 	if testing.Short() {
 		full = append(full, "--sample=25")
 	}
@@ -321,6 +362,65 @@ func nativeArm64(t *testing.T) {
 	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
 		t.Skip("the arm64 backend builds on darwin/arm64 and linux/arm64 hosts")
 	}
+}
+
+// TestDevLLVMShards: the devllvm step's shards
+// (testdata/devllvm-shards.txt, scripts/gate.sh XO_GATE_DEVLLVM_SHARD;
+// task #1170) together run every program of TestDevGoldensLLVM exactly
+// once, and none holds more than half of them, so each fits its lease.
+// A new program directory whose name no pattern matches fails here, not
+// as a program the full tier silently never builds.
+func TestDevLLVMShards(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "devllvm-shards.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shards []*regexp.Regexp
+	for _, l := range strings.Split(string(data), "\n") {
+		if l = strings.TrimSpace(l); l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.Contains(l, "/") {
+			t.Errorf("pattern %q has a /, which go test -run splits at", l)
+		}
+		shards = append(shards, regexp.MustCompile(l))
+	}
+	if len(shards) < 2 {
+		t.Fatalf("%d shards, want at least 2", len(shards))
+	}
+	count := make([]int, len(shards))
+	total := 0
+	for _, dir := range []string{"internal/llvm/testdata/golden", "internal/arm64/testdata/run"} {
+		ents, err := os.ReadDir(filepath.Join("..", "..", dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			total++
+			var in []int
+			for i, re := range shards {
+				if re.MatchString(e.Name()) {
+					in = append(in, i+1)
+					count[i]++
+				}
+			}
+			if len(in) != 1 {
+				t.Errorf("%s/%s is in shards %v, want exactly one", dir, e.Name(), in)
+			}
+		}
+	}
+	if total < 1000 {
+		t.Fatalf("%d programs, want the 1,000 or more of TestDevGoldensLLVM", total)
+	}
+	for i, c := range count {
+		if 2*c > total {
+			t.Errorf("shard %d has %d of %d programs, more than half", i+1, c, total)
+		}
+	}
+	t.Logf("%d programs, shards %v", total, count)
 }
 
 // TestDevGoldensArm64 is scripts/selfhost-goldens.py's arm64 run.

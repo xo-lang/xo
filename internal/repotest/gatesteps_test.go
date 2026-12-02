@@ -68,6 +68,22 @@ func TestGateGoldenTrace(t *testing.T) {
 	}
 }
 
+// TestGateDevllvmSelect: scripts/gate.sh's devllvm_select runs a shard of
+// devllvm-shards.txt under XO_GATE_DEVLLVM_SHARD and the golden trace's
+// programs under XO_GATE_GOLDEN_TRACE (task #1170).
+// scripts/lead/gate_devllvm_select_test.sh holds the cases.
+func TestGateDevllvmSelect(t *testing.T) {
+	for _, p := range []string{"bash", "git"} {
+		if _, err := exec.LookPath(p); err != nil {
+			t.Skip("no " + p)
+		}
+	}
+	out, err := exec.Command("bash", filepath.Join(root, "scripts", "lead", "gate_devllvm_select_test.sh")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("gate_devllvm_select_test.sh: %v\n%s", err, out)
+	}
+}
+
 // TestGoldselNames: scripts/goldsel/names.py names each coverage guard of
 // the golden trace's instrumented xo by its text symbol, on Mach-O and ELF
 // (decision 0737 step 3, task #678). scripts/lead/goldsel_names_test.sh

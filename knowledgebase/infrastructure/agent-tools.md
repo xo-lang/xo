@@ -451,7 +451,18 @@ yourself.
   those leases (#716, owner 2026-11-22): shard = the run's number (the
   rows of runs.tsv before it) mod `CTIER_LLVM_SHARDS` + 1, so 12 runs a
   day run every golden at least twice; the 12-hour tier runs them all.
-  `CTIER_LLVM_SAMPLE=0` runs every shard each run. A ctier "good" commit
+  `CTIER_LLVM_SAMPLE=0` runs every shard each run. The devllvm step is
+  `CTIER_DEVLLVM_SHARDS` leases (3, every run; 0: one lease) of
+  `CTIER_DEVLLVM_SHARD_MIN` (95) minutes, shard K being line K of
+  `internal/devgoldens/testdata/devllvm-shards.txt` (gate.sh
+  `XO_GATE_DEVLLVM_SHARD=K/N`; TestDevLLVMShards checks that the lines
+  cover all 1,037 programs once), the even shards on
+  `CTIER_DEVLLVM_ENV2` (offload-arm64c.env, host 3) (task #1170: the
+  whole step took about 170 minutes cold on host 4, past its 90 to 95
+  minute lease, and looked hung because devllvm.json reports nothing
+  until xo dev goldens ends). A push's gate with `XO_GATE_GOLDEN_TRACE`
+  runs only the devllvm programs the trace names
+  (`$logs/devllvm-select.txt` says which). A ctier "good" commit
   (the bisect's start) has passed only its run's llvm shard. Last
   verified: 2026-11-22.
   Golden pass keys (decision 0737 step 2, task #610): ctier passes
