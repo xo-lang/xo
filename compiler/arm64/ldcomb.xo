@@ -265,6 +265,7 @@ fn (var g: G) ld_comb(v: Int, c: LdComb) {
   var k = -1
   if c.list {
     lw = g.word(c.b)
+    k = g.klens.get(c.b) ?? -1
   } else {
     a = g.words(c.b)
     let y = g.f.values[c.b]

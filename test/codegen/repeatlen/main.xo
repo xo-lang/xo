@@ -1,0 +1,43 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): a List made by
+// `[x].repeat(c)` or List.filled(c, x) with a constant c has a known
+// length (ssa list_const_lens, task #395), so an index proved below c
+// needs no bounds check, as Go's prove does for make([]T, c).
+
+fn grid_sum() -> Float {
+  // arm64: -"b\.hs"
+  let n = 64
+  var a = [0.0].repeat(n * n)
+  for i in 0..n {
+    for k in 0..n {
+      a[i * n + k] = Float(i + k)
+    }
+  }
+  var s = 0.0
+  for i in 0..n {
+    for k in 0..n {
+      s += a[i * n + k]
+    }
+  }
+  s
+}
+
+fn marks() -> Int {
+  // arm64: -"b\.hs"
+  var m = List.filled(1000, false)
+  for i in 0..1000 {
+    if i % 3 == 0 {
+      m[i] = true
+    }
+  }
+  var c = 0
+  for i in 0..1000 {
+    if m[i] {
+      c += 1
+    }
+  }
+  c
+}
+
+fn main(os: Os) {
+  os.stdio.println("${grid_sum()} ${marks()}")
+}

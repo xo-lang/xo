@@ -1,5 +1,20 @@
 # prelude changes
 
+## 2026-12-02: perf: List.filled and one-element repeat of Bool and Float fill in bulk
+
+- Kind: perf
+- Commit: this commit
+- Found by: the kernel suite against Go (task #395), sieve's `[true].repeat(n)`
+- Go reference: none (Go's make zeroes; a fill is a loop the compiler turns into memclr or a memset-like loop)
+- Test: std/native/prelude_test.xo "List.filled and repeat: Bool and Float bulk paths"
+- Shipped in: not yet released
+
+`[x].repeat(n)` of a one-element List is now `List.filled(n, x)`, and
+`List.filled` of a Bool or Float writes the block in bulk (a memset for
+false, true and 0.0, a word loop for other Floats) instead of pushing
+each element. Values and order are unchanged; -0.0 and NaN keep their
+bits.
+
 ## 2026-12-02: fix: Child.pid() after wait on Windows
 
 - Kind: fix

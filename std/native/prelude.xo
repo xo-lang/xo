@@ -2214,37 +2214,41 @@ fn list_filled[T](n: Int, x: T) -> List[T] {
     let q = ""
     fault.raise_str_at("negative length ${n} for List.filled", raw.data(q), 0)
   }
-  if n >= 64 && target.arch != TargetArch.Wasm32 {
-    if let Some(r) = words_filled(n, x) {
-      return r
-    }
+  // the list is made here, and words_fill fills it, so every list this
+  // returns is a list.new or a push: decision 0322's facts prove it
+  // handed back unique (an Option's payload is not, which lost the proved
+  // reuse of `[false].repeat(n)` in a loop, test/codegen/reploop)
+  let bulk = n >= 64 && target.arch != TargetArch.Wasm32
+  if bulk {
+    heapos.fresh_reset()
   }
   var out: List[T] = List.with_capacity(n)
+  if bulk && words_fill(out, n, x) {
+    return out
+  }
   for _ in 0..n {
     out.push(x)
   }
   out
 }
 
-/// list_filled's bulk path when T is UInt8, Int or UInt32, else None.
+/// list_filled's bulk path: fills out, made empty with capacity n just
+/// after heapos.fresh_reset, with n copies of x and returns true when T is
+/// UInt8, Int, Bool, Float or UInt32, else false.
 /// Only x goes through Any to learn T: the list is made as a List[T], since
 /// a list put in an Any is marked shared (decision 0334), and a shared list
 /// took the out of line copy-on-write check on every later write (13% of
 /// brotli enc1, 2026-11-19).
-fn words_filled[T](n: Int, x: T) -> List[T]? {
+fn words_fill[T](out: List[T], n: Int, x: T) -> Bool {
   if let Some(v) = rt.any_get[UInt8](rt.any_of[T](x)) {
-    heapos.fresh_reset()
-    let out: List[T] = List.with_capacity(n)
     // a block from a new mapping is zero already (heapos.fresh)
     if !(v == 0 && heapos.fresh(rt.obj_addr(out))) {
       rt.mem_set(rt.obj_addr(out).wrapping_add(rt.layout(2)), Int(v), n)
     }
     raw_list_set_len(rt.obj_addr(out), n)
-    return Some(out)
+    return true
   }
   if let Some(v) = rt.any_get[Int](rt.any_of[T](x)) {
-    heapos.fresh_reset()
-    let out: List[T] = List.with_capacity(n)
     let a = rt.obj_addr(out).wrapping_add(rt.layout(2))
     if v == 0 {
       if !heapos.fresh(rt.obj_addr(out)) {
@@ -2256,13 +2260,37 @@ fn words_filled[T](n: Int, x: T) -> List[T]? {
       }
     }
     raw_list_set_len(rt.obj_addr(out), n)
-    return Some(out)
+    return true
+  }
+  if let Some(v) = rt.any_get[Bool](rt.any_of[T](x)) {
+    // a Bool is one byte an element on the native targets (decision
+    // 0369's precedent), 1 for true (task #395: `[false].repeat(n)`)
+    if v || !heapos.fresh(rt.obj_addr(out)) {
+      rt.mem_set(rt.obj_addr(out).wrapping_add(rt.layout(2)), if v { 1 } else { 0 }, n)
+    }
+    raw_list_set_len(rt.obj_addr(out), n)
+    return true
+  }
+  if let Some(f) = rt.any_get[Float](rt.any_of[T](x)) {
+    // a word an element, stored as its bits (0.0 is all zero bits; -0.0
+    // is not, task #395: `[0.0].repeat(n)`)
+    let a = rt.obj_addr(out).wrapping_add(rt.layout(2))
+    let v = f.to_bits()
+    if v == 0 {
+      if !heapos.fresh(rt.obj_addr(out)) {
+        rt.mem_set(a, 0, n * 8)
+      }
+    } else {
+      for i in 0..n {
+        rt.mem_store(a, i * 8, v, 8)
+      }
+    }
+    raw_list_set_len(rt.obj_addr(out), n)
+    return true
   }
   if let Some(v) = rt.any_get[UInt32](rt.any_of[T](x)) {
     // packed four bytes an element on the native targets (the caller
     // skips wasm, where an element takes a word)
-    heapos.fresh_reset()
-    let out: List[T] = List.with_capacity(n)
     let a = rt.obj_addr(out).wrapping_add(rt.layout(2))
     if v == 0 {
       if !heapos.fresh(rt.obj_addr(out)) {
@@ -2275,9 +2303,9 @@ fn words_filled[T](n: Int, x: T) -> List[T]? {
       }
     }
     raw_list_set_len(rt.obj_addr(out), n)
-    return Some(out)
+    return true
   }
-  None
+  false
 }
 
 /// Stores n as the length of the list object at o, which a with_capacity
@@ -2420,6 +2448,11 @@ fn list_repeat[T](xs: List[T], n: Int) -> List[T] {
   if n < 0 {
     let q = ""
     fault.raise_str_at("repeat: n is ${n}, below 0", raw.data(q), 0)
+  }
+  // `[x].repeat(n)`, Go's make([]T, n): list_filled's bulk fill (task #395,
+  // bench/perf/kernels sieve pushed 2,000,000 Bools one at a time)
+  if xs.len() == 1 {
+    return list_filled(n, xs[0])
   }
   var out: List[T] = []
   for _i in 0..n {

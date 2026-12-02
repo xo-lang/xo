@@ -1173,7 +1173,9 @@ fn (var g: G) bounds_check(v: Int, l: Int, i: Int, sl: Int, si: Int) {
   // len >> k and len / C are below len once len is at least 1, which
   // len_pos reads from a dominating `if len > 0` (2026-10-26)
   let short = g.proof.div_of_len(g.f, ssa.block_of(x.tb), si, sl)
-  if !short && !g.proved_index(si, n, -1) && !g.proof.proven(g.f, ssa.block_of(x.tb), si, sl) && !g.below_len_min(si, sl, ssa.block_of(x.tb)) {
+  // a List of a known constant length ([0.0].repeat(n * n), task #395)
+  let k = g.klens.get(sl) ?? -1
+  if !short && !g.proved_index(si, n, k) && !g.proof.proven(g.f, ssa.block_of(x.tb), si, sl) && !g.below_len_min(si, sl, ssa.block_of(x.tb)) {
     g.check("cmp $u0, $u1", [i, n], "hs", "xo_fault_index", [rsrc(i), rsrc(n)] + g.loc_args(pos))
   }
   g.index_facts(i)

@@ -172,6 +172,9 @@ struct G {
   retge: Map[Int, Int] = {}
   /// per function: the SSA value each Int value is at most (compute_ub)
   ub: Map[Int, Int] = {}
+  /// per function: the List values of a constant length (ssa
+  /// list_const_lens, task #395), by value
+  klens: Map[Int, Int] = {}
   /// value layouts by type: 0 not computed, 1 on the current path, 2 done
   lay_st: List[Int] = []
   lay: List[List[Bool]] = []
@@ -641,6 +644,7 @@ fn (var g: G) begin_func(fi: Int) {
   g.f = g.bodies.get(fi) ?? g.m.funcs[fi]
   g.ub = {}
   g.compute_ub()
+  g.klens = ssa.list_const_lens(g.f)
   let nv = g.f.values.len()
   let nb = g.f.blocks.len()
   g.fp = [false]

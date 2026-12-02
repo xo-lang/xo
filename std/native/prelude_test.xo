@@ -207,6 +207,50 @@ test "List.filled: a bulk filled list is unique, not shared" {
   }
 }
 
+// Bool and Float bulk fills (task #395), also reached by `[x].repeat(n)`:
+// every element, the zero values on a reused block, -0.0 and NaN by their
+// bits, a later push, and a unique list.
+test "List.filled and repeat: Bool and Float bulk paths" {
+  for round in 0..3 {
+    for n in [0, 1, 63, 64, 65, 1000, 300000] {
+      let pad = List[UInt8].with_capacity(round * 4096 + 1)
+      var dirty = List[Bool].filled(n, true)
+      var df = List[Float].filled(n, 2.5)
+      let bf = [false].repeat(n)
+      let bt = List[Bool].filled(n, true)
+      let f0 = [0.0].repeat(n)
+      let fz = List[Float].filled(n, -0.0)
+      let fq = [Float.nan].repeat(n)
+      let f1 = [1.5].repeat(n)
+      expect(pad.len() == 0 && dirty.len() == n && df.len() == n)
+      expect(bf.len() == n && bt.len() == n && f0.len() == n && fz.len() == n && fq.len() == n && f1.len() == n)
+      var bad = 0
+      for i in 0..n {
+        if bf[i] || !bt[i] || f0[i].to_bits() != 0 || fz[i].to_bits() != (-0.0).to_bits() || !fq[i].is_nan() || f1[i] != 1.5 {
+          bad += 1
+        }
+      }
+      expect(bad == 0)
+      if n >= 64 {
+        expect(rc_word(rt.obj_addr(bf)) == 1 && rc_word(rt.obj_addr(f1)) == 1)
+      }
+      var g = [true].repeat(n)
+      g.push(false)
+      var h = [0.25].repeat(n)
+      h.push(4.0)
+      expect(g.len() == n + 1 && !g[n] && h.len() == n + 1 && h[n] == 4.0)
+      if n > 0 {
+        expect(g[n - 1] && h[n - 1] == 0.25)
+        dirty[0] = false
+        df[0] = 0.0
+      }
+    }
+  }
+  // more than one element still repeats in order
+  expect([true, false].repeat(3) == [true, false, true, false, true, false])
+  expect([1.0, 2.0].repeat(2) == [1.0, 2.0, 1.0, 2.0])
+}
+
 test "list_swap: packed Float32 elements keep their values" {
   var xs: List[Float32] = [1.5, -2.25, 0.75]
   rt.list_swap(xs, 0, 1)

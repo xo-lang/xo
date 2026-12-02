@@ -1,0 +1,120 @@
+// The lengths of List values known at compile time (task #395, the
+// kernels' `[0.0].repeat(n * n)`): Go's prove knows len(make([]T, n)) for
+// a constant n, and a bounds check of an index whose bounds are below it
+// goes. Here a List made by list.new and pushes has the count of its
+// pushes, prelude.list_repeat of such a List and a constant count n >= 0
+// has n times it, List.filled(n, x) has n, list.set and reuse keep their List's length, and a block
+// parameter has the length every incoming edge passes (a loop's List
+// carried round, solved optimistically).
+
+/// The length of each List value of f known to be a constant, by value.
+pub fn list_const_lens(f: Func) -> Map[Int, Int] {
+  // TOP: no length seen yet (optimistic); NONE: not a constant
+  let top = -2
+  let none = -1
+  var len: Map[Int, Int] = {}
+  // the List values the rules read, so values of other types stay out
+  var cand: List[Int] = []
+  for v in 0..f.values.len() {
+    let x = f.values[v]
+    if x.op == Op.Call && (f.name_is(x, "list.new") || f.name_is(x, "list.push") || f.name_is(x, "list.set") || f.name_starts(x, "prelude.list_repeat[") || f.name_starts(x, "prelude.list_filled[")) || x.op == Op.Reuse {
+      cand.push(v)
+      len[v] = top
+    }
+  }
+  if cand.is_empty() {
+    return {}
+  }
+  // parameters whose incoming edges pass a candidate (or another such
+  // parameter, found as the rounds go)
+  var params: List[(Int, Int, Int)] = []
+  for b in 0..f.blocks.len() {
+    let blk = f.blocks[b]
+    for k in 0..blk.params.len() {
+      params.push((b, k, blk.params[k]))
+      len[blk.params[k]] = top
+    }
+  }
+  var changed = true
+  var rounds = 0
+  while changed && rounds < 64 {
+    changed = false
+    rounds += 1
+    for v in cand {
+      let x = f.values[v]
+      var n = none
+      if x.op == Op.Reuse {
+        n = len.get(f.arg(x.args, 0)) ?? none
+      } else if f.name_is(x, "list.new") {
+        n = 0
+      } else if f.name_is(x, "list.push") && x.args.len() == 2 {
+        let a = len.get(f.arg(x.args, 0)) ?? none
+        n = if a >= 0 { a + 1 } else { a }
+      } else if f.name_is(x, "list.set") && x.args.len() == 3 {
+        n = len.get(f.arg(x.args, 0)) ?? none
+      } else if f.name_starts(x, "prelude.list_filled[") && x.args.len() == 2 {
+        // List.filled(c, x)
+        if let Some(c) = const_int(f, f.arg(x.args, 0)) {
+          if c >= 0 {
+            n = c
+          }
+        }
+      } else if x.args.len() == 2 {
+        // prelude.list_repeat[T](xs, c)
+        let a = len.get(f.arg(x.args, 0)) ?? none
+        if let Some(c) = const_int(f, f.arg(x.args, 1)) {
+          if a == top {
+            n = top
+          } else if a >= 0 && c >= 0 && (a == 0 || c <= 4611686018427387903 / a) {
+            n = a * c
+          }
+        }
+      }
+      if n != (len.get(v) ?? none) {
+        len[v] = n
+        changed = true
+      }
+    }
+    for (b, k, p) in params {
+      var n = top
+      for e in f.blocks[b].preds {
+        let args = f.edges[e].args
+        if k >= args.len() || args[k] < 0 {
+          n = none
+          break
+        }
+        let a = len.get(args[k]) ?? none
+        if a == top {
+          continue
+        }
+        if n == top {
+          n = a
+        } else if n != a {
+          n = none
+        }
+        if n == none {
+          break
+        }
+      }
+      // the entry block's parameters are the function's: unknown
+      if b == 0 {
+        n = none
+      }
+      if n != (len.get(p) ?? none) {
+        len[p] = n
+        changed = true
+      }
+    }
+  }
+  var out: Map[Int, Int] = {}
+  if changed {
+    // no fixed point in the rounds: claim nothing
+    return out
+  }
+  for (v, n) in len {
+    if n >= 0 {
+      out[v] = n
+    }
+  }
+  out
+}
