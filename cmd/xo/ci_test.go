@@ -175,7 +175,7 @@ fn main(os: Os) ! {
 		args []string
 		want string
 	}{
-		{[]string{"--backend=arm64", "--opt=O2"}, "has no optimization levels"},
+		{[]string{"--backend=arm64", "--opt=O2"}, "takes only --opt=O0"},
 		{[]string{"--opt=O9"}, "--opt"},
 		{[]string{"--dbg=maybe"}, "--dbg"},
 	} {

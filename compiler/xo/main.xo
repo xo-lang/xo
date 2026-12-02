@@ -315,9 +315,10 @@ fn main(os0: Os) ! {
     return
   }
   // --opt (decision 0354): the LLVM backend's levels; the native
-  // backends have none
-  if !o.opt.is_empty() && (backend is "arm64" | "amd64") {
-    os.stdio.eprintln("xo ${what}: --opt=${o.opt}: the ${backend} backend has no optimization levels (--opt is for --backend=llvm)")
+  // backends take O0 only, which keeps named variables live for the
+  // debugger (ADR 0777)
+  if !o.opt.is_empty() && o.opt != "O0" && (backend is "arm64" | "amd64") {
+    os.stdio.eprintln("xo ${what}: --opt=${o.opt}: the ${backend} backend takes only --opt=O0 (named variables kept live for the debugger; O1 to O3 are for --backend=llvm)")
     os.proc.exit(2)
   }
   if o.cmd == "build" && (o.ci || o.release) {
@@ -4182,6 +4183,9 @@ fn gen_module(os: Os, o: Opts, ctx: Ctx, c: check.Checker, m: ssa.Module, tgoos:
   // DWARF line tables (decision 0239): on, except for `xo asm`, -s, and
   // a release build without --debug-info
   gm.debug_info = o.cmd != "asm" && !o.strip && debug_info_eff(o, release) != "off"
+  // --opt=O0 (ADR 0777): each named variable's last binding live to the
+  // function's returns
+  gm.keep_live = o.opt == "O0"
   // a string literal's address in a variable's location: not through
   // dsymutil (a cc link on macOS), which relocates it as the function's,
   // nor through a separately compiled link's debug map (decision 0401),

@@ -15,6 +15,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 - 10.7: deprecation markers (decision 0775, task #1106): `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]` above a public declaration, field or variant, `// xo:deprecated module`, and `// xo:removed` tombstones; each use from another module is the checker warning `XO0925` (JSON fields `deprecated_since` and `use`; `xo fix` rewrites `use =` and `use inline` marks), a malformed marker `XO0926` (10.6).
 - 4.5: `use c` struct accessors (decision 0748 part 2, task #736): each struct a header defines gets `TAG_size()` and, for each number, Bool or char array field it reaches through nested structs, unions and fixed arrays, a getter and a setter over a `Bytes` buffer, for structures C fills in a buffer (sysctl's `kinfo_proc`, Win32's variable sized infos).
 - 4.5: `in "F"... N...` clauses on a `use c` line (decision 0748 part 7, xw decision #570) name the 1-based positions of pointer parameters that C only reads; such a pointer binds as if it were const. A name or position the clause cannot apply to is `XO1110` (10.6).
+- 8, 11.5: `--opt=O0` on the native backends (ADR 0777): each named variable's last binding stays live to its function's returns, so a debugger shows it after its last use; `xo debug DIR` (or FILE.xo) builds the program with it. Elsewhere a variable past its last use reads `<optimized out: last used at LINE>`.
 
 ## Changes in 0.56
 
@@ -3616,8 +3617,12 @@ marked `requires(debug)` or `ensures(debug)`.
   longer returns that error); every other contract, every invariant,
   and every fault check stays. The other settings change what a build
   records or which diagnostic tools it carries, never what a program
-  computes. `--opt` applies to the LLVM backend; with arm64 or amd64 it
-  is a usage error.
+  computes. `--opt` sets the LLVM backend's level; with arm64 or amd64
+  only `--opt=O0` is taken (ADR 0777): each named variable's last
+  binding, its own or an inlined call's, is kept live to the function's
+  returns (the register allocator reads it there; no instruction does),
+  so a debugger shows it after its last use, and nothing else changes;
+  O1 to O3 are a usage error there.
   `--debug-info=split` (decision 0355) writes the debug information
   beside the program instead of in it: PROG.dSYM on darwin (matched by
   the Mach-O UUID), PROG.debug on linux (Xo's ELF linker: a GNU build id
@@ -3802,7 +3807,7 @@ test "retries after 503" {
 
 | Command | Purpose |
 |---|---|
-| `xo build [--targets=all\|os/arch,...] [--no-gc] [--tzdata=embedded\|system] [--ci] [--release] [--debug-contracts\|--dbg\|--error-args\|--profile-support\|--trace-support=on\|off] [--debug-info=on\|off\|split] [--opt=O0..O3] [--stamp NAME=VALUE]...` | Build static binaries; `--stamp` (repeatable, also `xo run`) sets a `const NAME: Str = "..."` of the main module to VALUE for this build, else `XO1501`, and is recorded in the build information so `xo replay` rebuilds the same program (decision 0165); `--no-gc` on a native backend without a garbage collector (below); `--tzdata=system` reads time zones from the host instead of embedding the ones the program uses (std.md 13); `--ci` fails before building on an unformatted file (10.5) or a `dbg` left in code (11.4); `--release` is the release preset (8, decision 0354): `requires(debug)` and `ensures(debug)` compiled out, `dbg` off, no debug information, the native runtime's profiler and execution trace recorder left out, `--opt=O2`; each of those settings has its own flag, in any build, that wins over the preset; `--error-args=off` drops parameter values from error frames (11.1); `-s` leaves debug information and local symbols out of a native binary. Builds are debug builds otherwise, and `xo run` and `xo test` always are |
+| `xo build [--targets=all\|os/arch,...] [--no-gc] [--tzdata=embedded\|system] [--ci] [--release] [--debug-contracts\|--dbg\|--error-args\|--profile-support\|--trace-support=on\|off] [--debug-info=on\|off\|split] [--opt=O0..O3 (native: O0)] [--stamp NAME=VALUE]...` | Build static binaries; `--stamp` (repeatable, also `xo run`) sets a `const NAME: Str = "..."` of the main module to VALUE for this build, else `XO1501`, and is recorded in the build information so `xo replay` rebuilds the same program (decision 0165); `--no-gc` on a native backend without a garbage collector (below); `--tzdata=system` reads time zones from the host instead of embedding the ones the program uses (std.md 13); `--ci` fails before building on an unformatted file (10.5) or a `dbg` left in code (11.4); `--release` is the release preset (8, decision 0354): `requires(debug)` and `ensures(debug)` compiled out, `dbg` off, no debug information, the native runtime's profiler and execution trace recorder left out, `--opt=O2`; each of those settings has its own flag, in any build, that wins over the preset; `--error-args=off` drops parameter values from error frames (11.1); `-s` leaves debug information and local symbols out of a native binary. Builds are debug builds otherwise, and `xo run` and `xo test` always are |
 | `xo run [DIR]` | Build and run for the host the program in exactly DIR (default `.`), never one below it (decision 0345); `--profile=cpu\|heap\|cpu,heap` (XO_PROF, decision 0238) and `--trace=FILE` (XO_TRACE, decision 0240) on a native backend; `--check=free,guard,leak\|all` the memory checks (5.5, decision 0638); `--watch [--grace=D]` rebuilds after a source change and restarts the program only when the built binary changed (its builds record no source digests in the build information, so an edit that changes no code, such as a comment that moves no line, leaves it running; `xo version -m` of such a binary shows `-` for each source; a restart sends SIGTERM, up to `--grace`, default 5s, then SIGKILL; decision 0267). The signals that end `xo run` are sent on to the program, so it does not outlive `xo run`: SIGHUP as SIGHUP, SIGTERM as SIGTERM, and SIGINT as SIGTERM when standard input is not a terminal; on a terminal, Ctrl-C reaches the program through the process group (SIGALRM and SIGKILL still end `xo run` alone) |
 | `xo trace FILE [--json OUT] [--text]` | The execution trace a native program wrote under XO_TRACE as Chrome trace event JSON (Perfetto) and a summary (decision 0240) |
 | `xo check [--support[=false]] [--support-all] [--fix]` | Parse and type check all targets, no codegen, by the rules of the native backends (`use c` is valid); when the check finds no error, the native backends' support check (XO1201) follows by default, lowering every function of the named directories' modules, a library's too (decision 0523); a walk (`DIR/...`) runs it only with `--support` (then on every walked module), `--support=false` skips it, `--support-all` runs it on every module of the workspace; `--fix` first applies the machine fixes (below) |
@@ -3821,7 +3826,7 @@ test "retries after 503" {
 | `xo replay`, `xo dump` | Debugging (section 11); `xo why` and `xo debug` are [P2] and not implemented yet (11.3, 11.5) |
 | `xo doc` | Docs from doc comments; `xo doc std` lists the std modules this xo ships, a line each |
 | `xo clean -cache [-n]` | Remove every cache under `<user cache>/xo` (build directories, the native back end's cache, GOCACHE, test binaries, watch builds, xo dev outputs, the test infrastructure's caches) and print the bytes freed per cache; `-n` prints what it would remove and removes nothing. Never touches anything outside `<user cache>/xo`; the module cache and the prebuilt seeds stay; an entry whose build lock a running process holds is left. `xo clean` without `-cache` is a usage error |
-| `xo debug [--batch] [--json] [--timeout=DUR] [-c CMD]... PROG [ARGS]`, `xo debug --dap` | Run a native program with its debug information under xo's own debugger (11.5; macOS arm64, Linux and Windows amd64): break, run, continue, step, next, finish, print, locals, backtrace, frame, threads, quit; `--json` gives the protocol of 11.5, `--dap` the Debug Adapter Protocol for editors |
+| `xo debug [--batch] [--json] [--timeout=DUR] [-c CMD]... PROG [ARGS]`, `xo debug --dap` | Run a native program with its debug information (PROG a directory or `.xo` file: built with `--opt=O0` first, ADR 0777) under xo's own debugger (11.5; macOS arm64, Linux and Windows amd64): break, run, continue, step, next, finish, print, locals, backtrace, frame, threads, quit; `--json` gives the protocol of 11.5, `--dap` the Debug Adapter Protocol for editors |
 | `xo get [--accept-effects] <path>[@version]`, `xo mod tidy`, `xo mod accept-effects [<path>...]`, `xo vendor`, `xo mod clean`, `xo mod proxy serve`, `xo mod sumdb keygen`, `xo mod sumdb serve` | Dependencies (4.2, 4.3): require a module version, tidy xo.mod and xo.lock, record wider effects of dependencies in xo.lock (decision 0156); `xo get` checks each newly required version in full once (`xo check`, recorded per version in the module cache) and warns about its errors, since a build checks a dependency's bodies only as it reaches them (decision 0517; XO_GET_CHECK=0 skips it), copy dependencies into vendor/, empty the module cache, serve a module cache as a module proxy (decision 0126), make a checksum log key and run a checksum log (decision 0124). Every command takes `--offline` and `--workspace=off` |
 | `xo audit [--json] [--no-gc] [<dir>]` | Supply chain report (decision 0156): per dependency its effects, its xo.lock effects line (ok, widened, narrowed, unlocked), its ceiling, and its escape hatches (`use c`, impure `use go`) with the vouches covering them; this module's attenuations (`only`, `sub`, `read_only`, `write_only`, `cwd`) with constant arguments, the capabilities it passes into dependencies and whether each is attenuated, vouches that match nothing, and the check's diagnostics. JSON with `--json` or when stdout is not a terminal (an agent piping it gets JSON), text otherwise. Exit 1 when the check has errors |
 | `xo init <path>`, `xo publish [--check]` | Start a module (xo.mod, xo.work gitignored); check a release against the previous tag (4.2) |
@@ -4674,7 +4679,8 @@ call and its result, plus scheduler decisions.
 
 What is built (decision 0253 stage 2, 2026-11-05): `xo debug [--batch]
 [--json] [-c CMD]... PROG [ARGS]` runs PROG, a native executable with its
-debug information, under the debugger on macOS arm64: started stopped
+debug information (or a program's directory or `.xo` file, which it
+builds first with `--opt=O0` into a temporary directory, ADR 0777), under the debugger on macOS arm64: started stopped
 with ASLR off (its addresses are its file's DWARF addresses), `break`
 plants a trap (`brk #0`) at each of the location's addresses, `run`
 starts it and `continue` resumes it (over the trap it stopped at by one
@@ -4861,7 +4867,8 @@ that is not a command), and `ok`. With `ok` false the object has `error`
 - `locals`: `frame` (the selected frame's index), `vars`, each `{name,
   type, param, text}` and `value`, or `error` instead of `value` when the
   variable cannot be read there (`text` then says why, as
-  `<optimized out>`).
+  `<optimized out>`, or `<optimized out: last used at LINE>` for a
+  variable past its last use in a build without `--opt=O0`, ADR 0777).
 - `print`: `frame`, `path` (`p.a.x`), `text`, `value`.
 - `tasks`: `tasks`, each `{id, depth, kind, spawned, state, op, at,
   canceled}` (`kind` main, runtime, task or scope; `id` 0 for a scope;

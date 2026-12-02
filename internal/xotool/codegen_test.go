@@ -212,6 +212,7 @@ var codegenFields = map[string]inputClass{
 	"std_obj":             {"keyed", "${if m.weak_shared"}, // set only with weak_shared (XO_STD_OBJ), whose " weak=1" keys the parts it leaves the program's functions out of
 	"sepcomp_program":     {"keyed", "${if m.weak_shared"}, // set only with weak_shared (XO_SEPCOMP): changes the entry file, which no cache holds, and the parts as weak_shared and std_store key them
 	"std_store":           {"keyed", "${if m.std_store"},   // " store=1" in the part key: a part's per-function unsafe tables
+	"keep_live":           {"keyed", "${if m.keep_live"},   // " keep=1" in the fn and part keys: --opt=O0 on the native backends (ADR 0777)
 	"tls_ie":              {"keyed", "${if m.tls_ie"},      // " tlsie=1" in the fn and part keys: a linux shared library's initial exec thread locals (decision 0574)
 	"fn_order":            {"none", ""},                    // decision 0403: the functions' order across the parts; a function's own code is the same at any position, and a part's key hashes its text, so another order is another part key by itself
 }

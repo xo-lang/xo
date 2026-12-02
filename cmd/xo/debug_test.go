@@ -66,13 +66,23 @@ func debugBatch(t *testing.T, src string, cmds []string) string {
 // debugBatchOn is debugBatch with the backend be.
 func debugBatchOn(t *testing.T, be, src string, cmds []string) string {
 	t.Helper()
+	return debugBatchFlags(t, be, src, nil, cmds)
+}
+
+// debugBatchFlags is debugBatchOn with more build flags; with flags
+// "src", xo debug is given the program's directory and builds it itself.
+func debugBatchFlags(t *testing.T, be, src string, flags []string, cmds []string) string {
+	t.Helper()
 	setenv(t, "XO_BUILD_DIR", filepath.Join(t.TempDir(), "build"))
 	dir := writeFiles(t, map[string]string{"main.xo": src})
-	res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: be, Out: filepath.Join(t.TempDir(), "prog")}))
-	if err != nil || res.Failed {
-		t.Fatalf("build: %v %s", err, res.Output)
+	prog := dir
+	if len(flags) != 1 || flags[0] != "src" {
+		res, err := xotool.Build([]string{dir}, buildOpts(t, xotool.Options{Backend: be, Out: filepath.Join(t.TempDir(), "prog"), Flags: flags}))
+		if err != nil || res.Failed {
+			t.Fatalf("build: %v %s", err, res.Output)
+		}
+		prog = res.Binaries[xotool.Host()]
 	}
-	prog := res.Binaries[xotool.Host()]
 	var out, errb bytes.Buffer
 	args := []string{"debug", "--batch"}
 	for _, c := range cmds {
@@ -781,5 +791,44 @@ fn main(os: Os) {
 	}
 	if !strings.Contains(got, "\nt = 10\n") && !strings.Contains(got, "\nt = <optimized out>\n") {
 		t.Errorf("t is neither 10 nor optimized out:\n%s", got)
+	}
+}
+
+// debugKeepProg's t is last read in the loop and sum at line 7, before
+// the stop at line 8 (n is 4: no arguments).
+const debugKeepProg = `fn work(n: Int) -> Int {
+  let t = n * 3
+  var sum = 0
+  for i in 0..n {
+    sum += i % 7 + t
+  }
+  let r = sum + 1
+  r * 2
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len() + 4
+  let x = work(n)
+  os.stdio.println("x ${x}")
+}
+`
+
+// TestDebugKeepLive checks ADR 0777: a build without --opt=O0 names the
+// line a variable past its last use was last used at; --opt=O0 keeps it
+// (and sum, last used at line 7) live to the return, and xo debug DIR
+// builds the program with O0 itself.
+func TestDebugKeepLive(t *testing.T) {
+	if !debugLaunches() {
+		t.Skip("xo debug's process control is macOS, Linux and Windows so far (decision 0253 stages 2 and 6)")
+	}
+	if testing.Short() {
+		t.Skip("builds and debugs a native program")
+	}
+	got := debugBatch(t, debugKeepProg, []string{"b main.xo:8", "run", "locals", "c"})
+	// t's last read can be scheduled into the loop's test (line 4)
+	wantAll(t, got, "t = <optimized out: last used at ", "sum = <optimized out: last used at 7>\n", "x 110")
+	for _, flags := range [][]string{{"--opt=O0"}, {"src"}} {
+		got := debugBatchFlags(t, debugBackend(), debugKeepProg, flags, []string{"b main.xo:8", "run", "p t", "p sum", "c"})
+		wantAll(t, got, "(xo) p t\nt = 12\n", "(xo) p sum\nsum = 54\n", "x 110")
 	}
 }

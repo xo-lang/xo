@@ -853,6 +853,10 @@ pub struct Module {
   /// Emit DWARF line tables (decision 0239): set by the driver; off for
   /// `xo asm`, `-s`, and release builds without --debug-info.
   pub debug_info: Bool = false
+  /// --opt=O0 on the native backends (ADR 0777): each return keeps the
+  /// registers of the function's named variables' last bindings live
+  /// (compiler/arm64 keeplive.xo); in the fn and part cache keys
+  pub keep_live: Bool = false
   /// The DWARF readers have their full bodies (`debug_info`): the arm64
   /// inliner then decides for them and for the functions only they reach
   /// as a build without them does, so both builds inline alike (the

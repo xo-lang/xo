@@ -101,7 +101,8 @@ struct Opts {
   /// --dbg: `dbg(x)` prints (11.4); off compiles it to x
   dbg: Int = -1
   /// --opt=O0|O1|O2|O3: the LLVM backend's optimization level ("" for
-  /// the preset's)
+  /// the preset's); on arm64 and amd64 only O0, which keeps named
+  /// variables live to the returns (ADR 0777)
   opt: Str = ""
   /// The build information's source hashes (binfo.xo binfo_sources),
   /// taken by build_native before lowering releases the checker.

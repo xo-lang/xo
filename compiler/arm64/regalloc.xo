@@ -287,6 +287,9 @@ fn pow8(k: Int) -> Float {
 }
 
 fn (var g: G) regalloc() {
+  if g.m.keep_live && !g.f.dvars.is_empty() {
+    g.keep_live_rets()
+  }
   g.order = g.hot + g.cold
   for b in g.order {
     let ss = g.msuccs(b)

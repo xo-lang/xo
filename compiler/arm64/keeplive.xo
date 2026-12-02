@@ -1,0 +1,200 @@
+// --opt=O0 on the native backends (ADR 0777): each return reads, for the
+// allocator only, the registers of every named variable's last binding
+// defined on all paths to it, so a stop anywhere in the function shows
+// the variable's value instead of <optimized out> past its last use. The
+// uses are added to the return's `us` (regalloc liveness reads them); no
+// instruction reads them, so the code changes only by the registers and
+// spills that keeping the values costs.
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// One binding the returns may keep: its variable and its words'
+/// virtual registers.
+struct KeepBind {
+  dvar: Int
+  regs: List[Int]
+}
+
+/// The bindings kept live: the variables of the function and of the
+/// calls inlined into it (a stop in an inlined call is in the caller's
+/// code, so its variables are kept to the caller's returns) of a type
+/// the debugger reads, whose value has registers; a literal is described as a constant
+/// (dwvars.xo dv_plan) and needs none.
+fn (var g: G) keep_binds() -> List[KeepBind] {
+  var out: List[KeepBind] = []
+  var seen: Map[Int, Bool] = {}
+  for d in g.f.dbinds {
+    let dv = g.f.dvars[d.dvar]
+    if seen.contains(d.value) || !g.has_val[d.value] || g.f.values[d.value].op == ssa.Op.Const || !g.dv_type_ok(dv.ty) {
+      continue
+    }
+    seen[d.value] = true
+    let ws = g.vals[d.value]
+    if ws.is_empty() || ws.len() > DV_MAX_WORDS || ws.any(fn(r) { r <= 0 || r >= g.fp.len() }) {
+      continue
+    }
+    out.push(KeepBind{dvar: d.dvar, regs: ws})
+  }
+  out
+}
+
+/// Whether every register of kb is in the defined set.
+fn keep_avail(kb: KeepBind, defd: List[Int]) -> Bool {
+  kb.regs.all(fn(r) { bits_has(defd, r) })
+}
+
+/// Adds the kept bindings' registers to each return's uses: per variable
+/// the binding defined on every path to the return that was defined
+/// after the others so defined (its last binding). Only registers whose
+/// definitions reach the return on all paths, since a register live
+/// into the entry is read before it is written.
+fn (var g: G) keep_live_rets() {
+  let kbs = g.keep_binds()
+  if kbs.is_empty() {
+    return
+  }
+  let n = g.fp.len()
+  let order = g.hot + g.cold
+  if order.is_empty() {
+    return
+  }
+  var preds: List[List[Int]] = []
+  for _ in 0..g.blocks.len() {
+    preds.push([])
+  }
+  for b in order {
+    for t in g.msuccs(b) {
+      if t >= 0 && t < preds.len() {
+        preds[t].push(b)
+      }
+    }
+  }
+  // registers defined on every path to each block's start (forward,
+  // intersection over the predecessors; the entry has none)
+  var full = new_bits(n)
+  for w in 0..full.len() {
+    full[w] = (1 << BW) - 1
+  }
+  var din: List[List[Int]] = []
+  var dout: List[List[Int]] = []
+  for _ in 0..g.blocks.len() {
+    din.push(full)
+    dout.push(full)
+  }
+  din[order[0]] = new_bits(n)
+  var changed = true
+  while changed {
+    changed = false
+    for (k, b) in order.indexed() {
+      var s = if k == 0 { new_bits(n) } else { full }
+      if k != 0 {
+        for p in preds[b] {
+          for w in 0..s.len() {
+            s[w] = s[w] & dout[p][w]
+          }
+        }
+      }
+      din[b] = s
+      for inst in g.blocks[b].insts {
+        for d in inst.defs {
+          if d > 0 && d < n {
+            s[d / BW] = s[d / BW] | bit_mask(d)
+          }
+        }
+      }
+      var same = true
+      for w in 0..s.len() {
+        if s[w] != dout[b][w] {
+          same = false
+        }
+      }
+      if !same {
+        dout[b] = s
+        changed = true
+      }
+    }
+  }
+  // for each binding, the bindings of its variable already defined where
+  // it is first defined
+  var by_reg: Map[Int, List[Int]] = {}
+  for (i, kb) in kbs.indexed() {
+    let r = kb.regs[0]
+    var l = by_reg.get(r) ?? []
+    l.push(i)
+    by_reg[r] = l
+  }
+  var before: List[Map[Int, Bool]] = []
+  var done: List[Bool] = []
+  for _ in kbs {
+    before.push({})
+    done.push(false)
+  }
+  for b in order {
+    var s = din[b]
+    var rets: List[(Int, List[Int])] = []
+    for (j, inst) in g.blocks[b].insts.indexed() {
+      if inst.kind == K_RET {
+        rets.push((j, s))
+      }
+      for d in inst.defs {
+        if d <= 0 || d >= n {
+          continue
+        }
+        for i in by_reg.get(d) ?? [] {
+          if !done[i] {
+            done[i] = true
+            var m: Map[Int, Bool] = {}
+            for (i2, kb2) in kbs.indexed() {
+              if i2 != i && kb2.dvar == kbs[i].dvar && keep_avail(kb2, s) {
+                m[i2] = true
+              }
+            }
+            before[i] = m
+          }
+        }
+        s[d / BW] = s[d / BW] | bit_mask(d)
+      }
+    }
+    for (j, defd) in rets {
+      var avail: Map[Int, List[Int]] = {}
+      for (i, kb) in kbs.indexed() {
+        if keep_avail(kb, defd) {
+          var l = avail.get(kb.dvar) ?? []
+          l.push(i)
+          avail[kb.dvar] = l
+        }
+      }
+      var us = g.blocks[b].insts[j].us
+      for (_, l) in avail {
+        // the last: the one the others were all defined before; else
+        // each with the most of them before it
+        var best = -1
+        for i in l {
+          var c = 0
+          for i2 in l {
+            if i2 != i && before[i].contains(i2) {
+              c += 1
+            }
+          }
+          best = best.max(c)
+        }
+        for i in l {
+          var c = 0
+          for i2 in l {
+            if i2 != i && before[i].contains(i2) {
+              c += 1
+            }
+          }
+          if c == best {
+            for r in kbs[i].regs {
+              if !us.contains(r) {
+                us.push(r)
+              }
+            }
+          }
+        }
+      }
+      g.blocks[b].insts[j].us = us
+    }
+  }
+}

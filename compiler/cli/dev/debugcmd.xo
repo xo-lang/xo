@@ -10,6 +10,7 @@
 
 use github.com/xo-lang/xo/compiler/cli/core
 use github.com/xo-lang/xo/compiler/debug
+use github.com/xo-lang/xo/compiler/hostpath
 
 fn debug_cmd(os: Os, args: List[Str]) -> Int uses (fs.read, stdio, proc) {
   let interactive = !args.contains("-c")
@@ -89,13 +90,14 @@ fn debug_cmd(os: Os, args: List[Str]) -> Int uses (fs.read, stdio, proc) {
 
 /// `xo debug [--batch] [--json] [-c CMD]... PROG [ARGS]` (decision 0253
 /// stage 2): PROG, an executable built with its debug information (a
-/// native build's default), run under the process control with ARGS; the
+/// native build's default), or a program's directory or .xo file, which
+/// it builds with --opt=O0 (ADR 0777), run under the process control with ARGS; the
 /// commands from -c (--batch: each echoed as `(xo) CMD`, then its
 /// output), else from standard input as `xo dev debug` reads them. The
 /// program is ended at the commands' end or quit. macOS (arm64 and
 /// amd64), Linux and Windows amd64 (decision 0253 stage 6).
 /// usage is the command's help (cmdhelp), printed on a usage error.
-pub fn debug_main(os: Os, args: List[Str], usage: Str) -> Int uses (fs.read, stdio, proc) {
+pub fn debug_main(os: Os, args: List[Str], usage: Str) -> Int uses (env, fs, stdio, proc) {
   var cmds: List[Str] = []
   var json = false
   var batch = false
@@ -146,7 +148,71 @@ pub fn debug_main(os: Os, args: List[Str], usage: Str) -> Int uses (fs.read, std
     os.stdio.eprint(usage)
     return 2
   }
-  let prog = args[i]
+  var prog = args[i]
+  var built = ""
+  if is_source(os, prog) {
+    match debug_build(os, prog) {
+      Ok(p) => {
+        built = p
+        prog = "${p}/${debug_exe()}"
+      }
+      Err(e) => {
+        os.stdio.eprintln("xo debug: ${e}")
+        return 1
+      }
+    }
+  }
+  let code = debug_prog(os, prog, args[i + 1..], cmds, json, batch, attach, wait_ms)
+  if !built.is_empty() {
+    os.fs.remove_all(built).ok()
+  }
+  code
+}
+
+/// The name of the program xo debug builds: prog, with .exe on Windows
+/// (xo build adds it there, so the path it runs must name it).
+fn debug_exe() -> Str {
+  "prog${hostpath.exe_suffix(if hostpath.windows() { "windows" } else { "" })}"
+}
+
+/// Whether PROG names sources (a directory or a .xo file), which xo debug
+/// builds itself, rather than an executable.
+fn is_source(os: Os, prog: Str) -> Bool uses (fs.read) {
+  if prog.ends_with(".xo") {
+    return true
+  }
+  match os.fs.stat(prog) {
+    Ok(Some(i)) => i.is_dir
+    _ => false
+  }
+}
+
+/// Builds the sources at prog with --opt=O0 (ADR 0777: each named
+/// variable's last value live to its function's returns, so it prints
+/// after its last use) into a new temporary directory, the binary named
+/// prog in it; the directory, or the build's error.
+fn debug_build(os: Os, prog: Str) -> Str ! Str uses (env, fs, proc) {
+  let t = os.fs.create_temp(hostpath.temp_dir(os.env), "xo-debug-").map_err(fn(e) { "${e}" })?
+  // create_temp makes a file: a directory of that name instead
+  os.fs.remove(t).ok()
+  os.fs.create_dir_all(t).map_err(fn(e) { "${e}" })?
+  let r = match os.proc.cmd(os.env.program(), ["build", "--opt=O0", "-o", "${t}/${debug_exe()}", prog]).output() {
+    Ok(r) => r
+    Err(e) => {
+      os.fs.remove_all(t).ok()
+      return Err("build ${prog}: ${e}")
+    }
+  }
+  if r.code != 0 {
+    os.fs.remove_all(t).ok()
+    let msg = ((r.stderr.to_str() ?? "") + (r.stdout.to_str() ?? "")).trim()
+    return Err("build ${prog} failed:\n${msg}")
+  }
+  Ok(t)
+}
+
+/// Debugs the executable prog (debug_main's rest).
+fn debug_prog(os: Os, prog: Str, pargs: List[Str], cmds: List[Str], json: Bool, batch: Bool, attach: Bool, wait_ms: Int) -> Int uses (fs.read, stdio, proc) {
   let exe = match os.fs.read(prog) {
     Ok(d) => d
     Err(e) => {
@@ -161,7 +227,7 @@ pub fn debug_main(os: Os, args: List[Str], usage: Str) -> Int uses (fs.read, std
       return 1
     }
   }
-  var s = debug.live_session(exe, sections, prog, args[i + 1..])
+  var s = debug.live_session(exe, sections, prog, pargs)
   s.wait_ms = wait_ms
   if attach && cmds.len() == 1 && !batch {
     // -p with no commands: attach, then the prompt

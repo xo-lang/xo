@@ -280,7 +280,7 @@ fn (var s: Session) run_cmd(c: Cmd) -> Res ! Str uses proc {
       let f = s.cur()?
       for v in f.vars {
         if v.name == path[0] {
-          let val = value_in(s.info, v, s.selected_pc(), s.regs_of(), s.snap)?
+          let val = s.vval(v)?
           let x = field(val, path[1..])?
           let shown = x.show()
           return Ok(Res{text: "${path.join(".")} = ${shown}", json: "\"frame\":${s.sel},\"path\":${json_str(path.join("."))},\"text\":${json_str(shown)},\"value\":${val_json(x)}"})
@@ -389,10 +389,53 @@ fn (var s: Session) run_cmd(c: Cmd) -> Res ! Str uses proc {
   }
 }
 
+/// v's value in the selected frame (value_in). A variable with no
+/// location at the pc past one of its ranges ended there: the register
+/// allocator reused its register after its last use (a build without
+/// --opt=O0, ADR 0777), so the message names the line of that range's
+/// last instruction.
+fn (s: Session) vval(v: Var) -> Val ! Str {
+  let pc = s.selected_pc()
+  match value_in(s.info, v, pc, s.regs_of(), s.snap) {
+    Ok(x) => Ok(x)
+    Err(e) => {
+      if e != "<optimized out>" || !v.at(pc).is_empty() {
+        return Err(e)
+      }
+      Err(match last_used(s.lines, v, pc) {
+        Some(n) => "<optimized out: last used at ${n}>"
+        None => e
+      })
+    }
+  }
+}
+
+/// The line of the last instruction of v's latest location range that
+/// ends at or before pc, in pc's file, or None.
+fn last_used(l: Lines, v: Var, pc: Int) -> Int? {
+  var hi = -1
+  for x in v.locs {
+    if x.hi > x.lo && x.hi <= pc && x.hi > hi {
+      hi = x.hi
+    }
+  }
+  if hi < 0 {
+    return None
+  }
+  if let Some((f, n)) = l.at(hi - 1) {
+    if let Some((fp, _)) = l.at(pc) {
+      if f == fp {
+        return Some(n)
+      }
+    }
+  }
+  None
+}
+
 /// A variable's value in the selected frame: its text, and the JSON
 /// fields "text" and "value" (or "error" when it cannot be read).
 fn (s: Session) var_value(v: Var) -> (Str, Str) {
-  match value_in(s.info, v, s.selected_pc(), s.regs_of(), s.snap) {
+  match s.vval(v) {
     Ok(x) => {
       let t = x.show()
       (t, "\"text\":${json_str(t)},\"value\":${val_json(x)}")
@@ -507,7 +550,7 @@ fn (s: Session) regs_of() -> Map[Int, Int] {
 
 fn (s: Session) show(f: VFrame, v: Var) -> Str {
   let _f = f
-  match value_in(s.info, v, s.selected_pc(), s.regs_of(), s.snap) {
+  match s.vval(v) {
     Ok(x) => x.show()
     Err(e) => e
   }

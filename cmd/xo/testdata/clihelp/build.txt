@@ -44,8 +44,10 @@ runtime's XO_PROF) and --trace-support (XO_TRACE's recorder), and sets
 --opt=O2; each setting can be given either way in any build, and an
 explicit flag wins over the preset (a bare flag means on; on|off and
 true|false both work). --error-args=off drops parameter values from
-error frames. --opt applies to the LLVM backend (a usage error on arm64
-and amd64). --trimpath (on) records the DWARF compile and std directories
+error frames. --opt sets the LLVM backend's level; on arm64 and amd64
+only --opt=O0 is taken, which keeps each named variable's last value live
+to the function's returns so a debugger shows it after its last use
+(ADR 0777; xo debug builds with it). --trimpath (on) records the DWARF compile and std directories
 relative to the working directory, so a binary carries no path of the machine
 that built it (a debugger started in that directory finds the sources);
 --trimpath=off keeps absolute paths. --debug-info=split keeps the
