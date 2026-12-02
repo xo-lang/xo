@@ -58,4 +58,9 @@ times) before `--timeout-load` applies the VM's own load. Tests:
 offload_gate_test.sh "a lease scaled for the Mac's load sends
 XO_GATE_LOAD_SCALE" and TestLoadScaled. The memory kills are not a
 timeout: they need the Mac's headroom (heavyd admission), not a longer
-limit.
+limit: since task #1159 heavyd holds a memory lease (-mem, OFF_MEM) on a
+lane on the Mac while the Mac has under 55% free
+(Admission.MemLeaseWhy, HEAVY_MAC_MEM_LEASE_MIN_FREE overrides; test
+TestAdmissionMemLeaseWaitsForMacHeadroom). 1357 of 1522 heavy.sh job
+starts from 2026-11-29 to 2026-12-02 saw 55% or more (a lease seldom waits;
+its wait times are unmeasured).
