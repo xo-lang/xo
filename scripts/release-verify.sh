@@ -91,6 +91,21 @@ for sqo in "$rel"/lib/xo/sqlite/*/sqlite.o "$rel"/lib/xo/sqlite/*/sqlite.obj; do
   f=${sqo#"$rel"/}.build
   if grep -q '^sqlite: [0-9]' "$rel/$f" 2>/dev/null && grep -q '^compiler: .' "$rel/$f"; then pass "layout-$f"; else fail "layout-$f"; fi
 done
+# FreeBSD's ThreadSanitizer runtimes in every native archive (task
+# #1168, owner 2026-12-02, xw #589): FreeBSD programs are only cross
+# built, so `xo build --race --targets=freebsd/ARCH` reads them from any
+# host's archive. XO_VERIFY_NO_FREEBSD_RACE=1 for an archive built
+# without them on purpose.
+case "$(basename "$archive")" in
+  *-wasip1-wasm*) ;;
+  *)
+    for f in freebsd-arm64/libclang_rt.tsan-aarch64.a freebsd-amd64/libclang_rt.tsan-x86_64.a LICENSE.TXT; do
+      f=lib/xo/race/$f
+      if [ "${XO_VERIFY_NO_FREEBSD_RACE:-}" = 1 ]; then echo "UNSUPPORTED layout-$f (XO_VERIFY_NO_FREEBSD_RACE=1)"
+      elif [ -s "$rel/$f" ]; then pass "layout-$f"; else fail "layout-$f"; fi
+    done
+    ;;
+esac
 case "$(basename "$archive")" in
   *-windows-*)
     for f in xo.exe; do
@@ -273,6 +288,16 @@ done
   else
     echo "UNSUPPORTED race-no-clang (no lib/xo/race for $host)"
   fi
+  # a FreeBSD --race program cross built with no clang on PATH: Xo's
+  # ELF linker with FreeBSD's C library named dynamically (ld-elf.so.1,
+  # ADR 0573's addendum) and the archive's runtime (task #1168)
+  for fa in arm64 amd64; do
+    [ -s "$rel/lib/xo/race/freebsd-$fa/libclang_rt.tsan-$([ $fa = arm64 ] && echo aarch64 || echo x86_64).a" ] || continue
+    if (cd "$root" && PATH=${noclang:-$PATH} "$xo" build --race --targets=freebsd/$fa -o "$out/race/race-freebsd-$fa" internal/llvm/testdata/tsan_race) > "$out/race-freebsd-$fa.txt" 2>&1 \
+      && grep -aq 'ld-elf.so.1' "$out/race/race-freebsd-$fa" && grep -aq 'libthr.so.3' "$out/race/race-freebsd-$fa"; then
+      pass race-freebsd-$fa-build
+    else fail race-freebsd-$fa-build; tail -5 "$out/race-freebsd-$fa.txt" | sed 's/^/  /'; fi
+  done
   # atos on darwin: a function's address named with its main.xo line
   if [ "${host%/*}" = darwin ] && [ "$native" = 1 ] && [ -x "$out/tz/tz" ]; then
     addr=$(nm "$out/tz/tz" 2>/dev/null | awk '$3 == "_xo_f_main" || $3 == "xo_f_main" { print "0x" $1; exit }')

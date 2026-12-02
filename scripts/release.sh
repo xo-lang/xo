@@ -49,7 +49,11 @@
 #   xo-<version>-<os>-<arch>/lib/xo/race/                ThreadSanitizer's runtime for
 #                                                        native --race and its license
 #                                                        (decision 0273; darwin/arm64
-#                                                        and linux/arm64, built first)
+#                                                        and linux/arm64, built first;
+#                                                        freebsd-arm64 and freebsd-amd64
+#                                                        in every archive, since any
+#                                                        host cross builds FreeBSD,
+#                                                        task #1168)
 #   xo-<version>-<os>-<arch>/lib/xo/stdstore/            std's prebuilt store and facts (XO_RELEASE_STDSTORES=1 only)
 #                                                        (decision 0388; darwin/arm64)
 #   xo-<version>-<os>-<arch>/README.md (getting started from scripts/release-readme.md, then the repository README.md), CHANGELOG.md, LICENSE,
@@ -277,9 +281,13 @@ fi
 
 # ThreadSanitizer's runtime for native --race (decision 0273 part 3) into
 # the checkout's lib/xo/race, which layout copies: the host's dylib and
-# linux/arm64's static archive (built in Docker)
+# linux/arm64's static archive (built in Docker), and FreeBSD's two
+# static archives (cross built in Docker against a FreeBSD 14.5
+# sysroot's headers, scripts/freebsd-sysroot.sh into the work directory
+# unless XO_FREEBSDSYSROOT names one; task #1168, owner 2026-12-02, xw
+# #589), which every archive carries since FreeBSD is only cross built
 race_work="${XO_RELEASE_RACE_WORK:-${TMPDIR:-/tmp}/xo-release-race}"
-race_plats="darwin-arm64 darwin-amd64 linux-arm64"
+race_plats="darwin-arm64 darwin-amd64 linux-arm64 freebsd-arm64 freebsd-amd64"
 [ "$win" != 0 ] && race_plats="$race_plats windows-amd64"
 for plat in $race_plats; do
 	if race_reuse "$plat"; then
@@ -289,6 +297,12 @@ for plat in $race_plats; do
 	echo "== race runtime $plat: scripts/race-runtime.sh (LLVM compiler-rt, several minutes)" >&2
 	if [ "$plat" = darwin-arm64 ]; then
 		run bash scripts/race-runtime.sh "$race_work/$plat" "$repo" >&2
+	elif [ "${plat%-*}" = freebsd ]; then
+		fsr="${XO_FREEBSDSYSROOT:-$race_work/freebsd-sysroot-${plat#*-}}"
+		if [ ! -f "$fsr/usr/include/pthread.h" ]; then
+			run bash scripts/freebsd-sysroot.sh "${plat#*-}" "$fsr" >&2
+		fi
+		run env XO_FREEBSDSYSROOT="$fsr" bash scripts/race-runtime.sh "$race_work/$plat" "$repo" "$plat" >&2
 	else
 		run bash scripts/race-runtime.sh "$race_work/$plat" "$repo" "$plat" >&2
 	fi
@@ -323,7 +337,7 @@ layout() {
 	local target=$1 stage
 	stage=$(stage_of "$target")
 	if [ "$dry" = 1 ]; then
-		echo "+ layout $stage: lib/xo/std (git ls-files std), README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES, lib/xo/race/${target%/*}-${target#*/} when built, lib/xo/sqlite/{${target%/*}-${target#*/},windows-amd64} when built, then scripts/release-licenses.sh (decision 0302)" >&2
+		echo "+ layout $stage: lib/xo/std (git ls-files std), README.md, CHANGELOG.md, LICENSE, THIRD_PARTY_NOTICES, lib/xo/race/{${target%/*}-${target#*/},freebsd-arm64,freebsd-amd64} when built, lib/xo/sqlite/{${target%/*}-${target#*/},windows-amd64} when built, then scripts/release-licenses.sh (decision 0302)" >&2
 		return
 	fi
 	mkdir -p "$stage/bin" "$stage/lib/xo"
@@ -340,13 +354,17 @@ layout() {
 	} > "$stage/README.md"
 	# ThreadSanitizer's runtime for native --race (decision 0273 part 3),
 	# when scripts/race-runtime.sh built it for this target into the
-	# checkout's lib/xo/race, with its license
+	# checkout's lib/xo/race, with its license; and FreeBSD's in every
+	# archive, since any host cross builds a FreeBSD --race program
+	# (Xo's ELF linker, no C compiler; task #1168)
 	local plat="${target%/*}-${target#*/}"
-	if [ -d "lib/xo/race/$plat" ]; then
-		mkdir -p "$stage/lib/xo/race"
-		cp -R "lib/xo/race/$plat" "$stage/lib/xo/race/"
-		cp lib/xo/race/LICENSE.TXT "$stage/lib/xo/race/"
-	fi
+	for rp in "$plat" freebsd-arm64 freebsd-amd64; do
+		if [ -d "lib/xo/race/$rp" ] && [ ! -d "$stage/lib/xo/race/$rp" ]; then
+			mkdir -p "$stage/lib/xo/race"
+			cp -R "lib/xo/race/$rp" "$stage/lib/xo/race/"
+			cp lib/xo/race/LICENSE.TXT "$stage/lib/xo/race/"
+		fi
+	done
 	# std/sqlite's binding (decision 0534 stage 2, compiler/cli/bind
 	# std_key: named by std relative paths and the header's bytes), so a
 	# build binds the header with no clang; sqlite-prebuilt.sh wrote it

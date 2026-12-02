@@ -226,7 +226,17 @@ which each archive copies: darwin-arm64 on the host and linux-arm64 in
 Docker (`scripts/race-runtime.sh WORK <checkout> linux-arm64`).
 `XO_RELEASE_RACE_WORK` (default `$TMPDIR/xo-release-race`) holds the
 LLVM sources and build; `XO_RELEASE_RACE=reuse` keeps a runtime already
-in `lib/xo/race`. Since 2026-11-21 (task #622) std/sqlite's linux-arm64
+in `lib/xo/race`. Since 2026-12-02 (task #1168, owner via xw #589) it
+also builds freebsd-arm64 and freebsd-amd64 (in Docker, against a
+FreeBSD 14.5 sysroot's headers that `scripts/freebsd-sysroot.sh` puts in
+the work directory unless `XO_FREEBSDSYSROOT` names one), and every
+native archive carries both, since FreeBSD is only cross built:
+`xo build --race --targets=freebsd/ARCH` links with Xo's ELF linker and
+no C compiler. release-verify.sh fails a native archive without them
+(`XO_VERIFY_NO_FREEBSD_RACE=1` for one built so on purpose) and cross
+builds tsan_race for both. Last verified: 2026-12-02 (the packing test
+TestReleaseVerifyFreeBSDRace; both cross builds with #641's archives).
+Since 2026-11-21 (task #622) std/sqlite's linux-arm64
 and linux-amd64 prebuilt objects also build in Docker
 (scripts/sqlite-prebuilt.sh), so release.sh refuses to start when Docker
 is not running, with or without `XO_RELEASE_RACE=reuse`. Last verified:
