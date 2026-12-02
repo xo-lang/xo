@@ -3,7 +3,6 @@
 # One line each: "FILE FUNCTION TARGET,... # REASON (#TASK)".
 # A line "* * TARGET,..." allows every branch taken only on those targets.
 
-* * freebsd/amd64,freebsd/arm64 # no scheduled FreeBSD lane (freebsd-tier.sh unscheduled) (#1116)
 
 # wasm lane gaps
 std/native/llrt/cabi_tlsserver.xo tls_sh_free wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
@@ -23,25 +22,17 @@ std/native/llrt/fsops.xo unlock wasi/wasm32 # WASI fallback or arm no wasm golde
 std/native/llrt/h2srv.xo signal_stream wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/h2srv.xo wake wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/hclient.xo conn_free wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/heapprof.xo map freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/ifaces.xo nr wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/libcio.xo nr wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/poll.xo proc_filter linux/amd64,linux/arm64,linux/riscv64,wasi/wasm32,windows/amd64,windows/arm64 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/pool.xo layer_arch wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/poolsetup.xo cpu_count freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/poolsetup.xo page_size freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/proc.xo run wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/prof.xo start wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/prof.xo start_heap freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/prof.xo write_file wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/sched.xo fiber_frame wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/sigsub.xo install wasi/wasm32,windows/amd64,windows/arm64 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/stdin.xo columns wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/stdin.xo get_tio freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/stdin.xo lnr wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/stdin.xo readable freebsd/amd64,freebsd/arm64,wasi/wasm32,windows/amd64,windows/arm64 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/stdin.xo set_tio freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/testworld.xo read_real_line freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/tlssrv.xo fill_real wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/tlssrv.xo handshake wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/tlssrv.xo send_all_real wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
@@ -59,8 +50,6 @@ std/native/prelude.xo same_file wasi/wasm32 # WASI fallback or arm no wasm golde
 # windows/arm64
 std/native/llrt/sched.xo fiber_frame windows/arm64 # no windows/arm64 golden lane yet (#1118)
 std/native/llrt/crashbundle.xo target_name wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/dwline.xo vars_load freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
-std/native/llrt/dwline.xo probe freebsd/amd64,freebsd/arm64,wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/fxrec.xo target_text wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)
 std/native/llrt/heapos.xo advise_run darwin/amd64,darwin/arm64,freebsd/amd64,freebsd/arm64,wasi/wasm32,windows/amd64,windows/arm64 # an empty arm (=> {}): no call in it for the sweep to see reached (#1117)
 std/native/llrt/heapos.xo map_aligned wasi/wasm32 # WASI fallback or arm no wasm golden reaches (#1117)

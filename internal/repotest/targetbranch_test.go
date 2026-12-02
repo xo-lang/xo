@@ -78,6 +78,8 @@ var lanes = []lane{
 	{tgt{"Linux", "Amd64"}, "all", "agents/tier.sh: amd64-run.sh HEAD all"},
 	{tgt{"Windows", "Amd64"}, "scripts/docker-amd64-sample.txt", "agents/tier.sh: amd64-run.sh HEAD sample on offload-win.env"},
 	{tgt{"Linux", "Riscv64"}, "scripts/lead/riscv64-tier.sh", "agents/tier.sh: riscv64-tier.sh"},
+	{tgt{"FreeBSD", "Arm64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh arm64 on the Mac (task #1116)"},
+	{tgt{"FreeBSD", "Amd64"}, "scripts/freebsd-sample.txt", "agents/freebsdsched.sh: freebsd-tier.sh amd64 on the amd64 host (task #1116)"},
 	{tgt{"Wasi", "Wasm32"}, "wasm", "agents/mainwasm.sh: TestSelfhostWasm (wasip1), TestWasmCommandGoldens (wasip2)"},
 }
 
@@ -934,7 +936,7 @@ func targetSweep(t *testing.T) *sweepResult {
 	byLane := map[string][]string{}
 	for _, l := range lanes {
 		ds := laneDirs(t, l)
-		if len(ds) < 20 {
+		if len(ds) < 5 {
 			t.Fatalf("lane %s (%s) has %d programs: its list moved", l.t, l.set, len(ds))
 		}
 		byLane[l.t.String()] = ds
@@ -1310,4 +1312,127 @@ func TestTargetLaneWide(t *testing.T) {
 	if k := laneWide(allow, []string{"freebsd/amd64", "wasi/wasm32"}); k != "" {
 		t.Errorf("freebsd and wasi: got %q, want no lane-wide line", k)
 	}
+}
+
+// TestTargetPick (XO_TARGETBR_PICK=OS/ARCH with the sweep): the goldens a
+// lane for that target should run, picked greedily so each covers the most
+// target branches (taken on some targets only) the ones before it left;
+// it logs each pick and what no golden reaches. It builds a lane's list
+// (scripts/freebsd-sample.txt, task #1116).
+func TestTargetPick(t *testing.T) {
+	want := os.Getenv("XO_TARGETBR_PICK")
+	if want == "" {
+		t.Skip("XO_TARGETBR_PICK=OS/ARCH names the target to pick goldens for")
+	}
+	var tg tgt
+	for _, x := range allTargets {
+		if x.String() == want {
+			tg = x
+		}
+	}
+	if tg.os == "" {
+		t.Fatalf("XO_TARGETBR_PICK=%s is no target", want)
+	}
+	s := targetSweep(t)
+	ix := s.g.ix
+	rt := runtimeRoots(t, ix)
+	partial := map[string]bool{} // "file:line" of a branch some target does not take
+	isPartial := func(f *xfn, line int) bool {
+		key := fmt.Sprintf("%s:%d", f.file, line)
+		if v, ok := partial[key]; ok {
+			return v
+		}
+		n := 0
+		for _, o := range allTargets {
+			for _, b := range s.g.walkOf(f, o).branches {
+				if b.line == line {
+					n++
+					break
+				}
+			}
+		}
+		partial[key] = n < len(allTargets)
+		return partial[key]
+	}
+	// what the scheduled lanes cover already
+	laneCov := map[string]bool{}
+	for _, l := range lanes {
+		for k := range s.walks[l.t.String()].from {
+			if f := ix.at[k]; f != nil {
+				for _, b := range s.g.walkOf(f, l.t).branches {
+					laneCov[fmt.Sprintf("%s:%d", f.file, b.line)] = true
+				}
+			}
+		}
+	}
+	isPartial0 := isPartial
+	isPartial = func(f *xfn, line int) bool {
+		return !laneCov[fmt.Sprintf("%s:%d", f.file, line)] && isPartial0(f, line)
+	}
+	covers := map[string]map[string]bool{}
+	for _, d := range laneDirs(t, lane{tg, "all", ""}) {
+		r := s.g.reach(t, tg, append(programRoots(t, ix, []string{d}), rt...))
+		set := map[string]bool{}
+		for k := range r.from {
+			f := ix.at[k]
+			if f == nil || !strings.HasPrefix(f.file, "std/") {
+				continue
+			}
+			for _, b := range s.g.walkOf(f, tg).branches {
+				if isPartial(f, b.line) {
+					set[fmt.Sprintf("%s:%d %s", f.file, b.line, f.name)] = true
+				}
+			}
+		}
+		covers[filepath.Base(d)] = set
+	}
+	// the runtime alone reaches some: every program runs them
+	base := map[string]bool{}
+	for k := range s.g.reach(t, tg, rt).from {
+		if f := ix.at[k]; f != nil && strings.HasPrefix(f.file, "std/") {
+			for _, b := range s.g.walkOf(f, tg).branches {
+				if isPartial(f, b.line) {
+					base[fmt.Sprintf("%s:%d %s", f.file, b.line, f.name)] = true
+				}
+			}
+		}
+	}
+	got := map[string]bool{}
+	for k := range base {
+		got[k] = true
+	}
+	all := map[string]bool{}
+	for _, set := range covers {
+		for k := range set {
+			all[k] = true
+		}
+	}
+	t.Logf("%s: %d target branches reached by some golden, %d by the runtime alone", tg, len(all), len(base))
+	for {
+		best, bn := "", 0
+		var names []string
+		for n := range covers {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			c := 0
+			for k := range covers[n] {
+				if !got[k] {
+					c++
+				}
+			}
+			if c > bn {
+				best, bn = n, c
+			}
+		}
+		if bn == 0 {
+			break
+		}
+		for k := range covers[best] {
+			got[k] = true
+		}
+		t.Logf("pick %s +%d", best, bn)
+	}
+	t.Logf("%d of %d covered", len(got), len(all))
 }

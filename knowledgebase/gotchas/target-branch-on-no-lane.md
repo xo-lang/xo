@@ -19,5 +19,10 @@ Fix: gate step `targetbr` (gate-needs.txt, std/native and std/llrt
 changes) fails when a target branch of a reached std/native function is
 reached on no lane building for it; add a golden that reaches it to the
 lane's list, or an allow line with a task. 34 Windows goldens were added
-(2026-12-01). Lanes still missing: FreeBSD (#1116), wasm fallbacks
-(#1117), windows/arm64 (#1118).
+(2026-12-01). The FreeBSD lane is scripts/freebsd-sample.txt (8 goldens
+TestTargetPick chose with XO_TARGETBR_PICK=freebsd/arm64; xw schedule
+freebsdsched, daily; #1116). Run the check with an xo built at the
+tree's HEAD: after a rebase onto a newer main, an older bin/xo's sweep
+missed 17 new branches the gate host then flagged (2026-12-01). Lanes
+still missing: wasm fallbacks (#1117),
+windows/arm64 (#1118).

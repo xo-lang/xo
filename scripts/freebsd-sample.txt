@@ -1,0 +1,14 @@
+# The goldens the scheduled FreeBSD lane runs (task #1116; agents/freebsdsched.sh
+# runs scripts/lead/freebsd-tier.sh with FB_GOLDENS set to these, on
+# freebsd/arm64 and freebsd/amd64). Picked by TestTargetPick
+# (XO_TARGETBR_PICK=freebsd/arm64 and freebsd/amd64, 2026-12-01): together
+# they reach every std/native target branch FreeBSD takes that no other
+# lane reaches (72 on arm64, 73 on amd64; the runtime alone reaches 45).
+fs_files
+pty_own_terminal
+term_stdio
+amqp_tls_hostname
+debug_routes
+file_seek
+host_disk
+host_ifaces
