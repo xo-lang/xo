@@ -114,7 +114,8 @@ func TestLeadShell(t *testing.T) {
 			}
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			dl, hasDL := t.Deadline()
+			ctx, cancel := context.WithTimeout(context.Background(), leadShellLimit(time.Now(), dl, hasDL))
 			defer cancel()
 			args := []string{filepath.Join(abs, "scripts", "lead", e.name)}
 			if leadShellArgs[e.name] {
@@ -145,6 +146,44 @@ func TestLeadShell(t *testing.T) {
 				t.Fatalf("%s: %v\n%s", e.name, err, leadShellTail(out))
 			}
 		})
+	}
+}
+
+// leadShellLimit is how long one lead script may run: 10 minutes, or less
+// when the test binary's own deadline (go test -timeout, 10 minutes by
+// default) comes sooner, with 30 s left to print the script's output. With
+// a flat 10 minutes a script that hung past the package deadline ended in
+// go test's panic, which names no script line (#1167, 2026-12-02:
+// gate_failfast at 9m46s).
+func leadShellLimit(now, deadline time.Time, hasDeadline bool) time.Duration {
+	d := 10 * time.Minute
+	if hasDeadline {
+		if r := deadline.Sub(now) - 30*time.Second; r < d {
+			d = r
+		}
+	}
+	if d < 5*time.Second {
+		d = 5 * time.Second
+	}
+	return d
+}
+
+func TestLeadShellLimit(t *testing.T) {
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		left time.Duration
+		has  bool
+		want time.Duration
+	}{
+		{"no deadline", 0, false, 10 * time.Minute},
+		{"far deadline", time.Hour, true, 10 * time.Minute},
+		{"default go test deadline, 9m left", 9 * time.Minute, true, 8*time.Minute + 30*time.Second},
+		{"almost out", 10 * time.Second, true, 5 * time.Second},
+	} {
+		if got := leadShellLimit(now, now.Add(c.left), c.has); got != c.want {
+			t.Errorf("%s: leadShellLimit = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
