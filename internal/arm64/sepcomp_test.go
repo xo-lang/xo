@@ -916,7 +916,7 @@ func TestSepcompStdBuildEdit(t *testing.T) {
 	}
 }
 
-// TestSepcompStdNearCode (decision 0780): with XO_STD_NEAR_CODE=1 a
+// TestSepcompStdNearCode (decision 0780): by default (on darwin) a
 // build after a std edit builds from source only the edited module and
 // the importers whose inline record names it; the rest of the importers'
 // code comes from std's stored variant. std/png's stored code inlines
@@ -991,7 +991,7 @@ fn main(os: Os) ! {
 	if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0", "XO_STD_NEAR_CODE=1")
+	env := append(os.Environ(), "XO_STD="+std, "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+filepath.Join(work, "cache"), "XO_BIN_CACHE="+filepath.Join(work, "bin"), "XO_SEPCOMP_BG=0")
 	for _, c := range []string{"0", "1"} {
 		cmd := testtmp.Guard(exec.Command(xo, "dev", "stdcache", "--conc="+c))
 		cmd.Env = env
@@ -1037,6 +1037,9 @@ fn main(os: Os) ! {
 	log, out := build()
 	if !strings.Contains(log, "module(s) built from source") || !strings.Contains(log, " 0 changed") || strings.Contains(log, "the full code set") {
 		t.Fatalf("get_u32_be ^ 2: want a narrowed code set with no facts change\n%s", log)
+	}
+	if log, _ := build("XO_STD_NEAR_CODE=0"); strings.Contains(log, "module(s) built from source") {
+		t.Fatalf("XO_STD_NEAR_CODE=0: want the full code set\n%s", log)
 	}
 	_, whole := build("XO_STD_NEAR=off")
 	if out != whole || out == base {

@@ -127,7 +127,7 @@ var codegenEnv = map[string]inputClass{
 	"XO_SEPCOMP_STORE_CONC":   {"none", ""},                                    // the concurrent variant's store (the default sets it; sepcomp_store)
 	"XO_SEPCOMP_SOURCE":       {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // std modules built from source after a std edit (task #299, sepenv.xo std_near_env), set with a stored variant's facts, whose hash cache_id holds; the set follows from std's tree
 	"XO_STD_NEAR":             {"none", ""},                                    // off: a std edit's miss builds the whole program, not the edited modules against a stored variant (task #299); the same program either way (TestSepcompStdBuildEdit)
-	"XO_STD_NEAR_CODE":        {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // 1: a std edit's near build narrows its code from source by std's inline record (decision 0780): sets XO_SEPCOMP_CODE, which cache_id holds
+	"XO_STD_NEAR_CODE":        {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // 0: a std edit's near build builds every importer's code from source, not only the ones std's inline record names (decision 0780): sets XO_SEPCOMP_CODE, which cache_id holds
 	"XO_SEPCOMP_CODE":         {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // the narrowed code set (decision 0780, sepenv.xo std_near_env): cache_id holds it
 	"XO_STD_INLINE_DEPS":      {"none", ""},                                    // std's variant build writes its inline record to this path (decision 0780, stdcache.xo); the build is the same
 	"XO_SEPCOMP_DEFAULT":      {"keyed", "sepcomp ${crypto.sha256(b.freeze()"}, // separate compilation by default (decision 0388 step d): sets XO_SEPCOMP and the facts, which cache_id holds

@@ -164,10 +164,11 @@ fn std_near_env(os: Os, ctx: Ctx, o: Opts, host: Str, arch: Str, tmode: Bool) ->
     if let Some(n1) = std_variant_near(os, ctx, host, arch, true, tmode, src, o.phases) {
       // decision 0780: the code built from source narrowed by the
       // variants' inline records (XO_SEPCOMP_CODE), opt in with
-      // XO_STD_NEAR_CODE=1 while it is new; darwin only, whose store link
-      // has the near code guard (macho store.xo; ELF and COFF have none)
+      // on by default (XO_STD_NEAR_CODE=0 turns it off); darwin only,
+      // whose store link has the near code guard (macho store.xo; ELF and
+      // COFF have none)
       var code = ""
-      if (os.env.get("XO_STD_NEAR_CODE") ?? "") == "1" && host == "darwin" {
+      if (os.env.get("XO_STD_NEAR_CODE") ?? "") != "0" && host == "darwin" {
         if let Some(cs) = std_near_code(os, ctx, src, [n0.1, n1.1]) {
           code = cs.join(",")
           if o.phases {

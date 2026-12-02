@@ -1,13 +1,13 @@
 # 0780: The near-std code set
 
-Status: Proposed (Xo Lang 2, 2026-12-02, task #299; owner answer to ask
-#596, xw decision #597: yes, as a Proposed ADR, default off until its
-tests pass, then on by default). The three conditions of #597 passed in
-the experiment branch on 2026-12-02 (below). On main since 2026-12-02,
-default off: `XO_STD_NEAR_CODE=1` turns it on, on darwin only (the
-store link's guard is the Mach-O linker's; ELF and COFF builds keep the
-full code set until theirs have one); TestSepcompStdNearCode
-(internal/arm64) holds the three conditions.
+Status: Accepted (2026-12-02, Xo Lang 2, task #299; owner answer to
+ask #596, xw decision #597: default off until its tests pass, then on
+by default). The three conditions of #597 passed in the experiment
+branch on 2026-12-02 (below) and hold in TestSepcompStdNearCode
+(internal/arm64). Landed default off in 6a0a9cca89 (`XO_STD_NEAR_CODE=1`);
+on by default since the next commit (`XO_STD_NEAR_CODE=0` turns it
+off). Darwin only: the store link's guard is the Mach-O linker's; ELF
+and COFF builds keep the full code set until theirs have one.
 
 ## Context
 
@@ -50,8 +50,8 @@ narrower check set fails to check), but their code need not be built.
   from std's object never links the object's stale copy. The store link
   has a guard: it fails with "near code:" when a live store atom defines
   a code-set symbol the program does not.
-- Default off until the conditions below pass on main, then on by
-  default (#597).
+- On by default on darwin since the conditions below passed on main
+  (#597); `XO_STD_NEAR_CODE=0` turns it off.
 
 ## The conditions (decision #597), experiment branch l2-299y, 2026-12-02
 
@@ -62,6 +62,12 @@ narrower check set fails to check), but their code need not be built.
    facts change is found, the build falls back, and its output equals
    the default build's (l2-299-nearfacts12). An edit that keeps the
    facts narrows (27 compared, 0 changed) and also agrees.
+   TestSepcompStdNearCode holds both directions on main: get_u64_be
+   returning 0 against the stored body narrows (gaining a known result
+   is safe: cbor's stored code calls the function, whose code comes
+   from source), and the body given back against a variant stored with
+   the 0 falls back on the lost known result; both print the whole
+   program's output.
 2. Inlined helper (probe5: std/png, whose stored code inlines
    binary.get_u32_be). Two facts-preserving edits of the helper narrow
    (164 compared, 0 changed); png's code is rebuilt from the record,
