@@ -2,31 +2,83 @@
 
 Status: Proposed (Xo Lang 2, 2026-12-02, task #299; owner answer to ask
 #596, xw decision #597: yes, as a Proposed ADR, default off until its
-tests pass, then on by default). Stub: the body is being filled in.
+tests pass, then on by default). The three conditions of #597 passed in
+the experiment branch on 2026-12-02 (below); the code is not on main
+yet.
 
 ## Context
 
 After a std edit, the near path (task #299, 9b3f0942f0) uses std's
 stored variant and builds the edited modules and all their transitive
 importers from source. Most importers did not inline an edited body,
-so their compiled code in the stored variant is still right.
+so their compiled code in the stored variant is still right. On the
+Mac, a first build of compiler/xo after a body-only std/base64 edit took
+about 18.7 s with the 72 importers' code from source, and about 10.1 s
+when only base64 was built from source (l2-299-nearset1, a hand set: the
+timing ceiling). The importers must still be checked from source (a
+narrower check set fails to check), but their code need not be built.
 
 ## Decision
 
-To be filled in. Outline: the code set is the edited modules plus the
-importers whose inline record names an edited file; the other
-importers are checked but their code comes from the stored variant.
-The facts check (StdFact) compares each edited function's facts with
-the variant's; on a change, and on every build path that skips the
-check, the build falls back to the full code set. Default off
-(`XO_STD_NEAR_CODE`) until the folded-constant test (get_u64_be
-returns a constant), the inlined-helper test, and
-`XO_BACKEND_CACHE=verify` pass; then on by default.
+- The code set. `XO_STD_NEAR_CODE` narrows the code built from source to
+  the edited modules plus the importers whose per-file inline record
+  (written with std's variant: per source file, the files whose
+  functions it may inline or call as generic instances) names an
+  edited file. The other importers are checked from source; their code
+  comes from std's stored object.
+- The facts check. Importers in std's object were compiled against the
+  variant's facts of the edited functions. Each from-source std
+  function's facts are compared with the variant's (decision 0388's
+  comparison, plus the body facts a caller reads: retle, immortal
+  returns, faults). Any difference uses the full code set.
+- Every path checks or falls back. A build path that skips the check
+  (a program under the rc cache's 256-function floor, the cache off) or
+  a changed fact sets `near_redo`: lowering and reference counting run
+  again with the near build's full code set. Only those stages are
+  repeated.
+- Code-set functions stay alive. A narrowed build keeps every function
+  of its code-set modules as a root (not instances or clones), so a call
+  from std's object never links the object's stale copy. The store link
+  has a guard: it fails with "near code:" when a live store atom defines
+  a code-set symbol the program does not.
+- Default off until the conditions below pass on main, then on by
+  default (#597).
+
+## The conditions (decision #597), experiment branch l2-299y, 2026-12-02
+
+1. Folded constant (probe4: binary.get_u64_be directly and through
+   std/cbor, whose code is in std's object). An edit that changes a fact
+   (get_u64_be returns 0, so callers fold it) without the check printed
+   the old value through cbor (l2-299-nearfacts1). With the check: the
+   facts change is found, the build falls back, and its output equals
+   the default build's (l2-299-nearfacts12). An edit that keeps the
+   facts narrows (27 compared, 0 changed) and also agrees.
+2. Inlined helper (probe5: std/png, whose stored code inlines
+   binary.get_u32_be). Two facts-preserving edits of the helper narrow
+   (164 compared, 0 changed); png's code is rebuilt from the record,
+   shows the edit, and equals the default build (l2-299-nearfacts13).
+3. `XO_BACKEND_CACHE=verify`: probes 4 and 5, both edits, narrowed and
+   default builds give the same output in all four pairs, and the
+   narrowed builds have no inline verify warning (l2-299-nearfacts14).
+   The default probe4 build's warning is task #1185, a main bug.
 
 ## Consequences
 
-To be filled in.
+- compiler/xo's first build after a body-only base64 edit: 9.2 to 10.1 s
+  narrowed against 13.0 to 13.2 s by default in the same runs
+  (l2-299-nearrec2, nearrec4); second edits are unchanged (about 5.4 to
+  7.8 s, load dependent).
+- The std store gains the inline record and keeps per-function facts
+  (a store format change: variants are rebuilt once).
+- A wrong inline record gives stale inlined code; the facts check does
+  not see it. `XO_BACKEND_CACHE=verify` compares against the full set,
+  and the inlined-helper test guards the record.
+- `XO_DUMP_FN` turns the backend cache off and so turns off the near
+  path: a near-path bug cannot be dumped with it.
 
 ## Alternatives
 
-To be filled in.
+- Prime the caches from a whole-std build: measured, no gain (the keys
+  differ by module set).
+- A narrower check set: modules then fail to check.
+- Keep the full code set: correct, but the first edit stays near 18 s.
