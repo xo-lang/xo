@@ -24,3 +24,10 @@ Read wall-clock elapsed-time checks on this VM as environment failures.
 To check the VM before blaming xo, compare a PowerShell `Stopwatch`
 against `DateTime.UtcNow` over a 3 s sleep: a ratio far from 1.0 means the
 guest clock. Whether native Windows on ARM hardware shows it is unverified.
+
+Since ADR 0778 (task #1146, 2026-12-02) `since` and Time minus Time of
+`now()` values use the monotonic reading each Time carries, so the
+goldens' durations no longer depend on the guest's wall clock; only a
+wall time itself (a printed `now()`, `unix_millis` differences) still
+runs slow there. `XO_CLOCK_SKEW=900` reproduces the drift on any host
+(golden clock_since_skew).

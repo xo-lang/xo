@@ -1,0 +1,75 @@
+// owner: rt
+// A Time's monotonic reading and the test hook that runs the wall clock
+// fast or slow (ADR 0778, task #1146). Clock.now of the OS clock is the
+// wall clock (sysio.clock_now, through wall) and a reading of the
+// monotonic clock (reading), which `since` and Time minus Time use when
+// both operands have one.
+use native/llrt/fxrec
+use native/llrt/process
+use native/llrt/raw
+use native/llrt/sysio
+use native/llrt/twflags
+use native/rt
+
+/// rt.static_word: XO_CLOCK_SKEW's per mille plus 2 (0 not read yet, 1
+/// unset), and the real wall time of the first reading under it.
+const W_SKEW = 139
+const W_SKEW_BASE = 140
+
+const ACQUIRE = 1
+const RELEASE = 2
+
+/// The monotonic reading a Time from Clock.now carries: the monotonic
+/// clock in nanoseconds, never 0 (0 is no reading). None (0) under the
+/// test world's virtual clock, whose times are its own, and in a
+/// recording or replay (`xo run --record`), so a replay's durations are
+/// the recording's.
+pub fn reading() -> Int {
+  if twflags.virt() || fxrec.keeping() || fxrec.replaying() {
+    return 0
+  }
+  let m = sysio.mono_ns()
+  if m > 0 { m } else { 1 }
+}
+
+/// t, the wall clock's reading, run at XO_CLOCK_SKEW per mille of the
+/// real wall clock from its first reading (a test of a host whose wall
+/// clock runs slow or fast against the monotonic clock, as the
+/// windows/arm64 VM's does; gotchas/winarm-vm-wall-clock-slow.md). Unset,
+/// 0 or below 1: t.
+pub fn wall(t: Int) -> Int {
+  let w = rt.static_word(W_SKEW)
+  var k = rt.slot_load[Int](w, 0, ACQUIRE)
+  if k == 1 {
+    return t
+  }
+  if k == 0 {
+    let v = process.env_real("XO_CLOCK_SKEW")
+    let n = if v.is_empty() { 0 } else { digits(v[0]) }
+    if n > 0 {
+      rt.slot_store[Int](rt.static_word(W_SKEW_BASE), 0, t, RELEASE)
+    }
+    k = if n > 0 { n + 2 } else { 1 }
+    rt.slot_store[Int](w, 0, k, RELEASE)
+    if k == 1 {
+      return t
+    }
+  }
+  let base = rt.slot_load[Int](rt.static_word(W_SKEW_BASE), 0, ACQUIRE)
+  base.wrapping_add((t.wrapping_sub(base) / 1000).wrapping_mul(k - 2))
+}
+
+/// The decimal digits at the start of s (at most 6), 0 when there are none.
+fn digits(s: Str) -> Int {
+  var v = 0
+  var i = 0
+  while i < s.len() && i < 6 {
+    let c = raw.byte_at(raw.data(s), i)
+    if c < 48 || c > 57 {
+      break
+    }
+    v = v * 10 + c - 48
+    i += 1
+  }
+  v
+}

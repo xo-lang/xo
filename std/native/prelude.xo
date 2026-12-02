@@ -5,6 +5,7 @@
 // declaration in std/prelude.xo, in order. Semantics are std/rt's.
 use native/llrt/atomic
 use native/llrt/cabi
+use native/llrt/clockread
 use native/llrt/crashbundle
 use native/llrt/heapos
 use native/llrt/chan
@@ -8174,11 +8175,37 @@ fn llrt_clock_now() -> Int {
   if fxrec.replaying() {
     return fxrec.r_int(fxrec.next("clock.now", "", ""))
   }
-  let t = sysio.clock_now()
+  let t = clockread.wall(sysio.clock_now())
   if fxrec.keeping() {
     fxrec.add("clock.now", "", "${t}", "")
   }
   t
+}
+
+/// The monotonic reading of a Time from Clock.now, 0 for none (ADR 0778).
+fn llrt_clock_mono() -> Int { clockread.reading() }
+
+/// The reading m of a Time moved by d nanoseconds (t + d), 0 when m is 0
+/// or the sum overflows or is not above 0 (ADR 0778, as Go's Add drops it).
+fn llrt_time_mono_add(m: Int, d: Int) -> Int {
+  if m == 0 {
+    return 0
+  }
+  match m.checked_add(d) {
+    Some(x) => if x > 0 { x } else { 0 }
+    None => 0
+  }
+}
+
+/// The reading m of a Time moved back by d nanoseconds (t - d).
+fn llrt_time_mono_sub(m: Int, d: Int) -> Int {
+  if m == 0 {
+    return 0
+  }
+  match m.checked_sub(d) {
+    Some(x) => if x > 0 { x } else { 0 }
+    None => 0
+  }
 }
 
 // The number text, as the SSA builder calls it for every interpolation

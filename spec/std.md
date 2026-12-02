@@ -716,6 +716,19 @@ is `Err(DurationErr{input: s})`. It is the form JSON decoding of a
 0088). Unlike `Int.parse`, it returns a `Result`: the error says what a
 duration looks like.
 
+A `Time` from `Clock.now()` of the OS clock also carries a reading of the
+monotonic clock the timers use (decision 0778, as Go's time.Now).
+`clock.since(t)` and `a - b` of two Times use the readings when both
+operands have one, else the wall times, so a duration between two
+`now()` values is elapsed time even when the wall clock is stepped or
+runs slow. `t + d` and `t - d` keep the reading, moved by d. Every other
+`Time` has no reading: `Time.UNIX_EPOCH`, the `from_unix*` constructors,
+`parse_rfc3339`, decoded Times (JSON and every codec), and the times of
+`time.Virtual`, a `FakeClock`, or a recorded or replayed run. `==`, the
+order operators, `compare`, hashing and derived Eq, Ord and Hash look at
+the wall time only (Go's Time.Equal; Go's `==` compares the readings
+too), and display, text and every encoding write the wall time only.
+
 ### 2.7 Concurrency and state types
 
 ```

@@ -2653,9 +2653,9 @@ fn (var b: Builder) io_call(x: Expr, ci: check.CallInfo) -> Int? {
       "Duration.from_nanos" => return Some(b.io_arg(fo, es, 0, it))
       "Duration.from_millis" => return Some(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000, pos))
       "Duration.from_secs_int" => return Some(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000000, pos))
-      "Time.from_unix" => return Some(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000000, pos))
-      "Time.from_unix_millis" => return Some(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000, pos))
-      "Time.UNIX_EPOCH" => return Some(b.cint(0))
+      "Time.from_unix" => return Some(b.time_at(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000000, pos)))
+      "Time.from_unix_millis" => return Some(b.time_at(b.mul_pos(b.io_arg(fo, es, 0, it), 1000000, pos)))
+      "Time.UNIX_EPOCH" => return Some(b.time_at(b.cint(0)))
       "StrBuilder.new" | "BytesBuilder.new" => return Some(b.const_str(""))
       "BytesBuilder.with_capacity" => return Some(b.rt("rs_with_cap", st, [b.io_arg(fo, es, 0, it)]))
       _ => {}
@@ -2842,13 +2842,11 @@ fn (var b: Builder) io_call(x: Expr, ci: check.CallInfo) -> Int? {
     "Rand.float" => return Some(b.rand_rt("rand_float", b.float_t(), []))
     "Rand.bool" => return Some(b.rand_rt("rand_bool", b.bool_t(), []))
     "Rand.bytes" => return Some(b.rand_rt("rand_bytes", st, [b.io_arg(fo, es, 0, it)]))
-    "Clock.now" => return Some(b.clock_now())
+    "Clock.now" => return Some(b.clock_now_time())
     "Clock.since" => {
-      let now = b.clock_now()
-      let a = b.io_arg(fo, es, 0, it)
-      let v = b.add(Op.Sub, it, Aux.None, [now, a])
-      b.set_pos(v, pos)
-      return Some(v)
+      // the monotonic readings when both have one (ADR 0778)
+      let a = b.io_arg(fo, es, 0, b.time_t())
+      return Some(b.time_diff(b.clock_now_time(), a, pos))
     }
     "Proc.set_grace" => {
       b.rt("set_grace", -1, [b.io_arg(fo, es, 0, it)])
@@ -2897,9 +2895,9 @@ fn (var b: Builder) io_call(x: Expr, ci: check.CallInfo) -> Int? {
       let k = b.cint(unit)
       if b.sized_inline() {
         // std/native/llrt/ints.xo (decision 0195)
-        return Some(b.llrt_call("floor_div", [recv, k]))
+        return Some(b.llrt_call("floor_div", [b.time_wall(recv), k]))
       }
-      return Some(b.rt("floor_div", it, [recv, k]))
+      return Some(b.rt("floor_div", it, [b.time_wall(recv), k]))
     }
     _ => {}
   }

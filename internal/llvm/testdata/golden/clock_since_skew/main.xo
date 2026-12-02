@@ -1,0 +1,40 @@
+// since and Time minus Time measure on the monotonic clock when both
+// Times came from Clock.now (ADR 0778, task #1146): XO_CLOCK_SKEW=900
+// runs the wall clock at 0.9 times real time, as the windows/arm64 VM's
+// does, and a 300 ms sleep still measures at least 300 ms.
+struct Stamp { at: Time, n: Int } derive Eq, Hash
+
+fn main(os: Os) {
+  let clock = os.clock
+  let t0 = clock.now()
+  clock.sleep(300ms)
+  let t1 = clock.now()
+  let d = clock.since(t0)
+  let diff = t1 - t0
+  os.stdio.println("since >= 300ms: ${d >= 300ms && d < 10s}")
+  os.stdio.println("minus >= 300ms: ${diff >= 300ms && diff < 10s}")
+  // the wall times moved by 0.9 of that
+  let wall = t1.unix_millis() - t0.unix_millis()
+  os.stdio.println("wall below 300ms: ${wall < 300}")
+  // a reading moves with the Duration; equality is the wall time
+  let later = t0 + 1s
+  os.stdio.println("later - t0 = ${later - t0}")
+  let parsed = Time.from_unix_millis(t0.unix_millis())
+  os.stdio.println("parsed <= t0: ${parsed <= t0}")
+  let same = Time.from_unix_nanos(t0.unix_nanos())
+  os.stdio.println("same == t0: ${same == t0}")
+  var m: Map[Time, Int] = {}
+  m[t0] = 1
+  os.stdio.println("map finds it: ${m.get(same) ?? 0}")
+  var k: Map[Stamp, Int] = {}
+  k[Stamp{at: t0, n: 1}] = 2
+  os.stdio.println("struct key finds it: ${k.get(Stamp{at: same, n: 1}) ?? 0}")
+  os.stdio.println("struct ==: ${Stamp{at: t0, n: 1} == Stamp{at: same, n: 1}}")
+  var s: Set[Time] = #{}
+  s.add(t0)
+  os.stdio.println("set has it: ${s.contains(same)}")
+  var t = t0
+  t += 2s
+  t -= 1s
+  os.stdio.println("t == later: ${t == later}")
+}

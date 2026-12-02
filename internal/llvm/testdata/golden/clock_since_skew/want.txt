@@ -1,0 +1,14 @@
+exit 0
+--- stdout
+since >= 300ms: true
+minus >= 300ms: true
+wall below 300ms: true
+later - t0 = 1s
+parsed <= t0: true
+same == t0: true
+map finds it: 1
+struct key finds it: 2
+struct ==: true
+set has it: true
+t == later: true
+--- stderr

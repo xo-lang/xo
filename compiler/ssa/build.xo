@@ -2619,7 +2619,8 @@ fn (var b: Builder) named_type(t: Int) -> Int {
       "Bool" => return b.bool_t()
       "Str" | "Bytes" | "StrBuilder" | "BytesBuilder" => return b.str_t()
       "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Rune" | "Float16" | "BFloat16" => return b.m.int_type(oname)
-      "Duration" | "Time" => return b.int_t()
+      "Duration" => return b.int_t()
+      "Time" => return b.time_t()
       "Never" => return b.unit_t()
       "Fs" => return b.fs_type()
       "Proc" | "Env" | "Net" => return b.lists_type(oname)
@@ -4594,6 +4595,111 @@ fn (var b: Builder) clock_now() -> Int {
     return b.rt("clock_now", it, [])
   }
   b.llrt("clock_now", it, [])
+}
+
+/// The SSA type of Time (ADR 0778): its wall time in Unix nanoseconds
+/// and its monotonic reading, 0 for none. Equality, order and hashing
+/// look at the wall time only (time_wall).
+fn (var b: Builder) time_t() -> Int {
+  let (t, created) = b.m.named("xo.time", Kind.Struct)
+  if created {
+    b.m.types[t].fields = [SField{name: "wall", ty: b.int_t()}, SField{name: "mono", ty: b.int_t()}]
+  }
+  t
+}
+
+/// Whether t is Time's SSA type.
+fn (b: Builder) is_time(t: Int) -> Bool {
+  b.m.types[t].kind == Kind.Struct && b.m.types[t].name == "xo.time"
+}
+
+/// The Time of wall nanoseconds and monotonic reading mono.
+fn (var b: Builder) time_make(wall: Int, mono: Int) -> Int {
+  b.add(Op.Struct, b.time_t(), Aux.None, [wall, mono])
+}
+
+/// The Time of wall nanoseconds with no monotonic reading.
+fn (var b: Builder) time_at(wall: Int) -> Int { b.time_make(wall, b.cint(0)) }
+
+/// The wall time of the Time v, in Unix nanoseconds.
+fn (var b: Builder) time_wall(v: Int) -> Int {
+  let x = b.s.f.values[v]
+  if x.op == Op.Struct && x.args.len() == 2 {
+    return b.s.f.arg(x.args, 0)
+  }
+  b.add(Op.Field, b.int_t(), Aux.I(n: 0), [v])
+}
+
+/// The monotonic reading of the Time v, 0 for none.
+fn (var b: Builder) time_mono(v: Int) -> Int {
+  let x = b.s.f.values[v]
+  if x.op == Op.Struct && x.args.len() == 2 {
+    return b.s.f.arg(x.args, 1)
+  }
+  b.add(Op.Field, b.int_t(), Aux.I(n: 1), [v])
+}
+
+/// Clock.now of the OS clock: the wall clock and, with the native
+/// prelude, the monotonic reading (llrt_clock_mono; none in a WASI
+/// module's build without it).
+fn (var b: Builder) clock_now_time() -> Int {
+  let w = b.clock_now()
+  if b.prelude_impl("llrt_clock_mono") < 0 {
+    return b.time_at(w)
+  }
+  b.time_make(w, b.llrt("clock_mono", b.int_t(), []))
+}
+
+/// `t + d` (add) or `t - d` of the Time t and the Duration d: the wall
+/// time checked as Int's `+` and `-` are, the reading moved by d or
+/// dropped when it would overflow (ADR 0778, Go's Add).
+fn (var b: Builder) time_shift(t: Int, d: Int, add: Bool, sp: Span) -> Int {
+  let it = b.int_t()
+  let w = b.add(if add { Op.Add } else { Op.Sub }, it, Aux.None, [b.time_wall(t), d])
+  b.set_pos(w, b.pos(sp))
+  let m0 = b.time_mono(t)
+  if b.prelude_impl("llrt_time_mono_add") < 0 {
+    return b.time_at(w)
+  }
+  let (mc, isc) = b.int_const_of(m0)
+  if isc && mc == 0 {
+    return b.time_at(w)
+  }
+  let m = b.llrt(if add { "time_mono_add" } else { "time_mono_sub" }, it, [m0, d])
+  b.time_make(w, m)
+}
+
+/// `a - b` of two Times, a Duration: the monotonic readings' difference
+/// when both have one, else the wall times' (ADR 0778, Go's Sub), checked
+/// as Int's `-` is.
+fn (var b: Builder) time_diff(x: Int, y: Int, pos: Str) -> Int {
+  let it = b.int_t()
+  let bt = b.bool_t()
+  let xm = b.time_mono(x)
+  let ym = b.time_mono(y)
+  let (xc, xk) = b.int_const_of(xm)
+  let (yc, yk) = b.int_const_of(ym)
+  if (xk && xc == 0) || (yk && yc == 0) {
+    let v = b.add(Op.Sub, it, Aux.None, [b.time_wall(x), b.time_wall(y)])
+    b.set_pos(v, pos)
+    return v
+  }
+  let z = b.cint(0)
+  let both = b.add(Op.And, bt, Aux.None, [b.add(Op.Ne, bt, Aux.None, [xm, z]), b.add(Op.Ne, bt, Aux.None, [ym, z])])
+  let join = b.new_block()
+  let res = b.s.f.add_param(join, it)
+  let (yes, no) = b.branch(both)
+  b.s.cur = yes
+  let mv = b.add(Op.Sub, it, Aux.None, [xm, ym])
+  b.set_pos(mv, pos)
+  b.jump(join, [mv])
+  b.s.cur = no
+  let wv = b.add(Op.Sub, it, Aux.None, [b.time_wall(x), b.time_wall(y)])
+  b.set_pos(wv, pos)
+  b.jump(join, [wv])
+  b.seal(join)
+  b.s.cur = join
+  res
 }
 
 /// A call of Rand's name (rand_int, rand_float, rand_bool, rand_bytes):

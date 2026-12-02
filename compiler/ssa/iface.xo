@@ -1079,7 +1079,7 @@ fn (var b: Builder) dyn_kind_bits(v: Int, vt: Int, ct: Int) -> (Int, Int) {
     return (DYN_STR, b.cint(0))
   }
   if b.is_prelude_named(ct, ["Time"]) {
-    return (DYN_TIME, b.word_in(v, vt))
+    return (DYN_TIME, b.time_wall(v))
   }
   if b.is_prelude_named(ct, ["Duration"]) {
     return (DYN_DUR, b.word_in(v, vt))
@@ -1247,6 +1247,14 @@ fn (var b: Builder) eq_values(l: Int, r: Int) -> Int {
   if b.tkind(b.vty(l)) == Kind.Str {
     return b.str_eq(l, r)
   }
+  if b.is_time(b.vty(l)) {
+    // the wall times only (ADR 0778): a Map key or Set element too
+    return b.add(Op.Eq, bt, Aux.None, [b.time_wall(l), b.time_wall(r)])
+  }
+  if b.tkind(b.vty(l)) is Kind.Struct | Kind.Tuple | Kind.Enum && b.holds_coll(b.vty(l), []) {
+    // a key that holds a Time (or another part eq_coll compares)
+    return b.call(b.eq_coll(b.vty(l)), bt, "", [l, r])
+  }
   b.add(Op.Eq, bt, Aux.None, [l, r])
 }
 
@@ -1359,6 +1367,13 @@ fn (var b: Builder) eq_coll(t: Int) -> Str {
   }
   if b.m.is_half(t) {
     b.retv(b.half_cmp(Op.Eq, l, r))
+    b.finish_fn()
+    b.end(saved)
+    return name
+  }
+  if b.is_time(t) {
+    // the wall times only (ADR 0778)
+    b.retv(b.compare(Op.Eq, b.time_wall(l), b.time_wall(r)))
     b.finish_fn()
     b.end(saved)
     return name
@@ -1566,7 +1581,9 @@ fn (var b: Builder) cmp_func(t: Int) -> Str {
         // it on every equal field too (netip compare's merge, 2026-11-18)
         let out = b.new_block()
         let lt = b.s.f.add_param(out, bt)
-        for i in 0..b.num_fields(t) {
+        // a Time by its wall time only (ADR 0778)
+        let nf = if b.is_time(t) { 1 } else { b.num_fields(t) }
+        for i in 0..nf {
           let ft = b.field_type(t, i)
           let a = b.add(Op.Field, ft, Aux.I(n: i), [l])
           let c = b.add(Op.Field, ft, Aux.I(n: i), [r])

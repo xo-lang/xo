@@ -486,7 +486,8 @@ fn (var b: Builder) json_enc_body(ct: Int, t: Int) {
   }
   if b.is_prelude_named(ct, ["Time"]) {
     let a = b.lit(acc, "\"")
-    let r = b.llrt("append_time", st, [a, v])
+    // the wall time only (ADR 0778)
+    let r = b.llrt("append_time", st, [a, b.time_wall(v)])
     b.retv(b.lit(r, "\""))
     return
   }
@@ -1320,7 +1321,9 @@ fn (var b: Builder) json_dec_body(d: Dec, ct: Int) {
   }
   if b.is_prelude_named(ct, ["Time"]) {
     b.dec_need(d, JK_STR, "expected RFC 3339 time string")
-    b.dec_opt(d, b.json_rt("json_time_opt", it, [d.src, d.tape, i]), "expected RFC 3339 time string")
+    // a decoded Time has no monotonic reading (ADR 0778)
+    let w = b.dec_some(d, b.json_rt("json_time_opt", it, [d.src, d.tape, i]), "expected RFC 3339 time string")
+    b.dec_ok(d, b.time_at(w))
     return
   }
   if b.is_prelude_named(ct, ["Bytes"]) {

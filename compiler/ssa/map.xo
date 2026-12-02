@@ -106,7 +106,9 @@ fn (var b: Builder) hash_func(t: Int) -> Str {
     Unit => h = b.cint(7)
     Struct | Tuple => {
       h = b.cint(17)
-      for i in 0..b.num_fields(t) {
+      // a Time by its wall time only (ADR 0778)
+      let nf = if b.is_time(t) { 1 } else { b.num_fields(t) }
+      for i in 0..nf {
         let ft = b.field_type(t, i)
         let fv = b.add(Op.Field, ft, Aux.I(n: i), [v])
         let f = b.hash_func(ft)

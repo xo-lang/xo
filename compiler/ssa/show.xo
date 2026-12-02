@@ -83,7 +83,7 @@ fn (var b: Builder) append_display(acc: Int, v: Int, ct: Int) -> Int {
     return b.llrt("append_duration", st, [acc, v])
   }
   if b.is_prelude_named(ct, ["Time"]) {
-    return b.llrt("append_time", st, [acc, v])
+    return b.llrt("append_time", st, [acc, b.time_wall(v)])
   }
   if b.is_prelude_named(ct, ["Bytes"]) {
     return b.append_debug(acc, v, ct)
@@ -273,7 +273,7 @@ fn (var b: Builder) debug_body(ct: Int, t: Int, cap: Bool = false) {
     return
   }
   if b.is_prelude_named(ct, ["Time"]) {
-    b.retv(b.llrt("append_time", st, [acc, v]))
+    b.retv(b.llrt("append_time", st, [acc, b.time_wall(v)]))
     return
   }
   if b.is_prelude_named(ct, ["Bytes"]) {

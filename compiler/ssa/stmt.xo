@@ -653,6 +653,13 @@ fn (var b: Builder) assign(span: Span, op: lexer.Kind, target: Expr, value: Expr
     b.place_set(p, b.string_lit_append(old, lit, pre))
     return
   }
+  if b.is_time(p.t()) {
+    // `t += d`, `t -= d` (ADR 0778): the Duration as it is
+    let d = b.expr(value)
+    let old = b.place_get(p)
+    b.place_set(p, b.time_arith(o, old, d, span))
+    return
+  }
   var r = -1
   if o == lexer.Kind.Shl || o == lexer.Kind.Shr {
     r = b.shift_count(value, p.t())

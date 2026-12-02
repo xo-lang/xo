@@ -1262,7 +1262,7 @@ fn (var b: Builder) selector(e: Expr) -> Int {
     let rm = b.obj_mod(r)
     let rr = b.c.objs[r].recv
     if b.is_prelude_mod(rm) && rr >= 0 && b.obj_name(rr) == "Time" && b.obj_name(r) == "UNIX_EPOCH" {
-      return b.cint(0)
+      return b.time_at(b.cint(0))
     }
     b.unsupported("`${b.c.display_name(r)}`")
     return b.undef(b.nat_of(e))
@@ -1931,7 +1931,7 @@ fn (var b: Builder) foreign_value(e: Expr, f: Int, t: Int, sub: Map[Int, Int], c
   if let SelectorExpr(x: x, sel: sel, ..) = e {
     if let Ident(xi) = x {
       if xi.name == b"Time" && sel.name == b"UNIX_EPOCH" && b.c.ref_of(f, sel) < 0 {
-        return b.cint(0)
+        return b.time_at(b.cint(0))
       }
     }
   }
@@ -2139,6 +2139,9 @@ fn (var b: Builder) binary(e: Expr) -> Int {
     }
   }
   let l = b.expr(x)
+  if b.is_time(b.vty(l)) {
+    return b.time_binary(op, l, y, span)
+  }
   if let Some(lit) = b.fusable_lit(op, b.vty(l), y) {
     // `s + "${n}"`: the pieces appended to s, with no Str of their own
     return b.string_lit_into(l, lit)
@@ -2153,6 +2156,28 @@ fn (var b: Builder) binary(e: Expr) -> Int {
     return b.compare_values(op, l, r)
   }
   b.bytes_plus(op, x, b.arith(op, l, r, span))
+}
+
+/// `l op y` with l a Time (ADR 0778): `t + d`, `t - d`, `t1 - t2`, and
+/// the comparisons, which look at the wall times only.
+fn (var b: Builder) time_binary(op: lexer.Kind, l: Int, y: Expr, span: Span) -> Int {
+  let r = b.expr(y)
+  if cmp_op(op) != None {
+    return b.compare_values(op, l, r)
+  }
+  b.time_arith(op, l, r, span)
+}
+
+/// `l op r` with l a Time and r a Duration or (for `-`) a Time.
+fn (var b: Builder) time_arith(op: lexer.Kind, l: Int, r: Int, span: Span) -> Int {
+  if op == lexer.Kind.Minus && b.is_time(b.vty(r)) {
+    return b.time_diff(l, r, b.pos(span))
+  }
+  if op is lexer.Kind.Plus | lexer.Kind.Minus {
+    return b.time_shift(l, r, op == lexer.Kind.Plus, span)
+  }
+  b.unsupported("this operator on a Time")
+  b.undef(b.vty(l))
 }
 
 /// v, the result of `x op ...` in a build with inline Strs (decision 0370):
@@ -2273,6 +2298,10 @@ fn (var b: Builder) compare_values(op: lexer.Kind, l0: Int, r0: Int) -> Int {
     let w = if b.m.types[b.vty(l)].name == "Float16" { "f16_float" } else { "bf16_float" }
     l = b.llrt(w, b.float_t(), [l])
     r = b.llrt(w, b.float_t(), [r])
+  }
+  if b.is_time(b.vty(l)) && b.is_time(b.vty(r)) {
+    // the wall times only (ADR 0778): a reading is not part of the value
+    return b.compare(o, b.time_wall(l), b.time_wall(r))
   }
   let lt = b.vty(l)
   if (o == Op.Eq || o == Op.Ne) && b.tkind(lt) == Kind.Enum {
@@ -2450,6 +2479,11 @@ fn (var b: Builder) holds_coll_in(t: Int, seen0: List[Int]) -> (Bool, List[Int])
   // http.Request and http.Response compare their std fields only, which
   // the emitters' structural `==` cannot do (eq_fields)
   if x.coll || b.is_iface(t) || b.is_trace(t) || !b.eq_fields(t).is_empty() {
+    return (true, seen)
+  }
+  if b.is_time(t) {
+    // a Time is equal to another at the same wall time, whatever their
+    // monotonic readings (ADR 0778): eq_coll
     return (true, seen)
   }
   if b.m.is_half(t) {

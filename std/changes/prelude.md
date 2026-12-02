@@ -15,6 +15,23 @@ false, true and 0.0, a word loop for other Floats) instead of pushing
 each element. Values and order are unchanged; -0.0 and NaN keep their
 bits.
 
+## 2026-12-02: behavior: Clock.since and Time minus Time use a monotonic reading
+
+- Kind: behavior
+- Commit: this commit
+- Found by: http_timeout_handler and net_lookup_dial_timeout on the windows/arm64 VM, whose wall clock runs at about 0.9 of QPC (task #571, #1146)
+- Go reference: time.Now's monotonic reading; Time.Sub, time.Since
+- Test: internal/llvm/testdata/golden/clock_since_skew (XO_CLOCK_SKEW=900)
+- Shipped in: not yet released
+
+`Clock.now()` returns a `Time` that also holds a reading of the monotonic
+clock (decision 0778). `since` and Time minus Time use the readings when
+both Times have one, else the wall times, as Go's Sub. `t + d` and `t - d`
+move the reading; parsed, decoded, constructed and virtual Times have
+none. Equality, order, hashing and encodings use the wall time only.
+XO_CLOCK_SKEW (per mille) runs the wall clock fast or slow from its first
+reading, a test hook for the VM's drift.
+
 ## 2026-12-02: fix: Child.pid() after wait on Windows
 
 - Kind: fix

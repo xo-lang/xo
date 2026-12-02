@@ -412,7 +412,8 @@ fn (var b: Builder) test_cap_call(x: Expr, ci: check.CallInfo, key: Str) -> Int?
       return Some(b.unit())
     }
     "Clock.set" => {
-      b.tw_rt("test_clock_set", -1, [b.tc_arg(es, 0, it)])
+      // the virtual clock keeps wall nanoseconds (ADR 0778)
+      b.tw_rt("test_clock_set", -1, [b.time_wall(b.tc_arg(es, 0, b.time_t()))])
       return Some(b.unit())
     }
     "Clock.sleeps" => return Some(b.tw_rt("test_sleeps", b.m.list(it), []))
@@ -869,7 +870,7 @@ fn (var b: Builder) gen_value_body(ct: Int, t: Int) {
     return
   }
   if b.is_prelude_named(ct, ["Time"]) {
-    b.retv(b.gen_rt("gen_time", t, [g]))
+    b.retv(b.time_at(b.gen_rt("gen_time", b.int_t(), [g])))
     return
   }
   if b.is_prelude_named(ct, ["Secret"]) && b.tkind(t) == Kind.Struct && b.m.types[t].fields.len() == 1 {
