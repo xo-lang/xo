@@ -1,5 +1,15 @@
 # std/image changes
 
+## 2026-12-02: perf: ApproxBiLinear scale reads an RGBA source's samples directly
+
+- Kind: perf
+- Commit: this push
+- Found by: task #1156 (profile of an ApproxBiLinear Image.scale: Image.at 44.7% flat, called four times a pixel through abl_tap)
+- Go reference: golang.org/x/image/draw ablInterpolator's RGBA source path (scale_RGBA_RGBA reads src.Pix directly)
+- Change: abl_tap reads an RGBA source's four samples at the pixel's offset (min_x, min_y, stride) times 257 when the point is inside the image, as Image.at would give, and falls back to Image.at for other models and points outside
+- Measured: callgrind on linux/arm64 (Docker on the Mac), 1024 by 768 to 1536 by 1152, 3 passes: 4,261,920,828 to 3,996,500,493 instructions (-6.2%), same output; xo bench --ab on host 1, 20 passes, 4 rounds: wall 890.1 to 860.3 ms, B/A 0.967 (95% 0.963 to 0.967)
+- Test: std/image_test.xo "ApproxBiLinear's RGBA tap is Image.at's color, inside and outside, with an origin and a stride"; "Image.scale is golang.org/x/image/draw's Scale" (reference imagescale) unchanged
+
 ## 2026-11-19: perf: RGBA over RGBA rows compute two pixels written out
 
 - Kind: perf

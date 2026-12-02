@@ -60,6 +60,18 @@ test "draw's RGBA over and NRGBA src rows are draw_px's pixels" {
   }
 }
 
+test "ApproxBiLinear's RGBA tap is Image.at's color, inside and outside, with an origin and a stride" {
+  for (stride, mx, my) in [(0, 0, 0), (28, 3, -2), (40, -5, 7)] {
+    let im = Image{width: 5, height: 4, model: Model.RGBA, pix: test_px(13, (if stride > 0 { stride } else { 20 }) * 4, true), stride: stride, min_x: mx, min_y: my}
+    for y in my - 2..my + 6 {
+      for x in mx - 2..mx + 7 {
+        let c = im.at(x, y)
+        expect(abl_tap(im, x, y)) == (Float(c.r), Float(c.g), Float(c.b), Float(c.a))
+      }
+    }
+  }
+}
+
 test "an RGBA source sample above its alpha drawn over wraps as Go's uint8" {
   // pixel 1's red sums to 356: Go stores 100; it must not carry into
   // pixel 0's alpha (40)

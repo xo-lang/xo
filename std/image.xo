@@ -1576,6 +1576,14 @@ fn image_opaque(im: Image) -> Bool {
 /// source pixels blended with the fractions of the source position, in float64
 /// as x/image does, the result truncated to 16 bits.
 fn abl_tap(src: Image, sx: Int, sy: Int) -> (Float, Float, Float, Float) {
+  if src.model == Model.RGBA {
+    let x1 = sx - src.min_x
+    let y1 = sy - src.min_y
+    if x1 >= 0 && y1 >= 0 && x1 < src.width && y1 < src.height {
+      let i = y1 * (if src.stride > 0 { src.stride } else { src.width * 4 }) + x1 * 4
+      return (Float(Int(src.pix[i]) * 257), Float(Int(src.pix[i + 1]) * 257), Float(Int(src.pix[i + 2]) * 257), Float(Int(src.pix[i + 3]) * 257))
+    }
+  }
   let c = src.at(sx, sy)
   (Float(c.r), Float(c.g), Float(c.b), Float(c.a))
 }

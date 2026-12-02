@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- Faster (std/image, task #1157): `Image.scale` with ApproxBiLinear reads an RGBA source's samples directly instead of through `Image.at`; a 1024 by 768 to 1536 by 1152 scale runs 6.2% fewer instructions (callgrind, linux/arm64) and 0.967x the time (`--ab`, host 1).
 - Faster (arm64, task #1156): a stack parameter (a struct passed by value past x7, under 256 bytes) read a few times outside loops is loaded where it is used instead of at entry into a callee saved register that then needs a save and a restore. std/image `Image.at` saves one callee saved register pair instead of five; an ApproxBiLinear `Image.scale` of 1024 by 768 to 1536 by 1152 runs 4.6% fewer instructions (callgrind) and 0.903x the time (`--ab`, host 1).
 - Faster (arm64, task #1155): a Float constant the instruction encodes (+-(16 to 31)/16 times 2^-3 to 2^4: 0.5, 1.0, -2.5, 31.0) is one `fmov dN, #imm` instead of a load from the function's constants (gomath erf 3.3% faster on linux/arm64), and `Float(x)` of a Float32 held as a double is one `fmax` instead of a narrowing and a widening (a signaling NaN is still quieted).
 - Faster (arm64, amd64, task #1151): a function with a sized integer operation (`Int8` to `UInt32` `+ - *`, conversions) makes its frame only on the overflow fault path; the path that does not fault has no prologue or epilogue (0.83 of the time for small such functions called through a function value).
