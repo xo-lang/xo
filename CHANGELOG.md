@@ -9,6 +9,7 @@ the text of every entry is unchanged).
 
 ## Unreleased
 
+- A build with `XO_PASSES` or `XO_THREAD_SWITCH` set keeps its own backend cache entries (the passes are part of the cache id) instead of turning the function and reference counting caches off: std's object build, which runs with `XO_PASSES=-hollow`, compiled every std function again on each std edit (task #299).
 - A backend cache pack past 4 segments merges only its small segments when one large segment outweighs them, instead of rewriting the whole pack: an edit build of compiler/xo spent 470 ms rewriting the function pack on every fourth edit (task #299).
 - The front end cache keeps a body that read a Map helper (`xo.map.scan[T]` and the like) another file's body made: 1,762 of compiler/xo's 9,513 bodies were built again on every build. In an edit build of compiler/xo the module check cache now skips 24 of 25 modules (check about 0.65 s, was 1.24 s; task #299).
 - Separately compiled builds calling a merged std module's native function (`regexp.must`) no longer run the front end a second time: an edit build of compiler/xo went from 7.7 to 9.4 s to 5.8 to 6.2 s on the Mac (Go 4.5 s on the same edit; task #299).

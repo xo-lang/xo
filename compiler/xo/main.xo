@@ -1625,12 +1625,12 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     }
     // the per-function and part cache, for arm64 and amd64 (their keys
     // and target directories name the architecture, m.goarch; amd64 since
-    // 2026-10-26), not with $XO_PASSES changed either way (+ or -: its keys
-    // do not say so), nor for --race (its instrumented code has the same
+    // 2026-10-26); with $XO_PASSES set, cache_id names the passes (task
+    // #299), so its entries are its own; not for --race (its instrumented code has the same
     // keys); windows since 2026-10-27: an entry carries the thunks and
     // weak symbols its functions call through (fcache.xo put_w64; they
     // were missing on a hit, an undefined xo_w64_WaitOnAddress)
-    let (fc0, fdir, fpk) = if passes_changed(os) || gm.race { (arm64.FnCache{}, "", Pack{}) } else { fn_cache_load(os, ctx, gm, tgoos, jobs, release, pre) }
+    let (fc0, fdir, fpk) = if gm.race { (arm64.FnCache{}, "", Pack{}) } else { fn_cache_load(os, ctx, gm, tgoos, jobs, release, pre) }
     var fc = fn_cache_dirs(os, o, fc0, fdir, dir, tgoos, march)
     if !fdir.is_empty() {
       t = lap(os, phases, "fn_keys", t)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -431,4 +432,51 @@ func tsanRuntimeEnv() ([]string, string) {
 		return nil, "no ThreadSanitizer runtime at " + p
 	}
 	return []string{"XO_RACE_RUNTIME=" + p}, ""
+}
+
+// TestPassesChangedCacheReused: a build with XO_PASSES set has its own
+// backend cache entries (compiler/xo bcache.xo cache_id names the
+// passes; task #299), so a second -hollow build reuses the first one's
+// functions. Before, any XO_PASSES turned the function cache off, and
+// std's object build (xo dev stdobj, XO_PASSES=-hollow) compiled every
+// std function again on each std edit.
+func TestPassesChangedCacheReused(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("builds a program twice")
+	}
+	dir, err := testtmp.Dir("xo-passes-cache-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	cache := filepath.Join(dir, "cache")
+	if err := os.WriteFile(filepath.Join(dir, "xo.mod"), []byte("module hollow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.xo"), []byte(hollowSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	build := func() string {
+		res, err := xotool.Build([]string{dir}, xotool.Options{Backend: xotool.BackendArm64, Dir: dir, Flags: []string{"--phase-times"},
+			Env: []string{"XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR=" + cache, "XO_PASSES=-hollow"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Failed {
+			t.Fatalf("build failed:\n%s", res.Output)
+		}
+		os.RemoveAll(res.Dir)
+		return res.Output
+	}
+	build()
+	out := build()
+	m := regexp.MustCompile(`cache functions (\d+)/(\d+) reused`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("the second -hollow build printed no cache functions line (function cache off):\n%s", out)
+	}
+	if m[1] == "0" || m[1] != m[2] {
+		t.Errorf("the second -hollow build reused %s of %s functions, want all", m[1], m[2])
+	}
+	t.Logf("second -hollow build: cache functions %s/%s reused", m[1], m[2])
 }

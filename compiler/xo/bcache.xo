@@ -61,6 +61,20 @@ fn backend_cache_dir(os: Os, ctx: Ctx) -> Str {
 /// (self_id) when unstamped. The binary and test run caches keep
 /// self_id: a link and a test run read the driver too.
 fn cache_id(os: Os) -> Str {
+  let id = cache_id_base(os)
+  // XO_PASSES and XO_THREAD_SWITCH change the code a function gets, so a
+  // build with either set has its own entries (task #299: std's object
+  // build runs with XO_PASSES=-hollow and had no backend cache at all)
+  let passes = os.env.get("XO_PASSES") ?? ""
+  let sw = os.env.get("XO_THREAD_SWITCH") ?? ""
+  if id.is_empty() || (passes.is_empty() && sw.is_empty()) {
+    return id
+  }
+  "${id} passes ${passes} switch ${sw}"
+}
+
+/// cache_id without the pass set
+fn cache_id_base(os: Os) -> Str {
   let id = if XO_CODEGEN_KEY.len() == 64 { "codegen ${XO_CODEGEN_KEY}" } else { self_id(os) }
   // a separately compiled build (decision 0388 stage 3) by the facts it
   // read: its entries are not a whole-program build's
@@ -373,9 +387,8 @@ fn spill_items(os: Os, path: Str, ranges: List[(Str, Int, Int)]) -> List[(Str, B
 fn rc_cached(os: Os, var b: ssa.Builder, release: Bool, jobs: Int, phases: Bool, lazy: Bool) -> List[Str] {
   let host = host_os(os)
   let dir = backend_cache_dir(os, Ctx{goos: host, std: "", xo: "", cache: user_cache_dir(os, host)})
-  // (with XO_PASSES, either way, the entries' keys do not say which
-  // passes ran; passes_changed reads both - and + names)
-  if dir.is_empty() || release || b.m.funcs.len() < 256 || passes_changed(os) {
+  // (with XO_PASSES set, cache_id names the passes: task #299)
+  if dir.is_empty() || release || b.m.funcs.len() < 256 {
     no_std_facts_dump(os)
     b.insert_rc_jobs(jobs)
     return []
