@@ -1,0 +1,57 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by The Go Authors.
+// Based on mandelbrot.c contributed by Greg Buchholz
+//
+// Origin: benchmarksgame mandelbrot/mandelbrot.go-8.go (ported to Xo for
+// task #395; the license is LICENSE beside it, Revised BSD). The same loops
+// as the Go program (twin.go.txt); its bufio.Writer is a BytesBuilder
+// written once. Usage `mandelbrot N`; the output is a binary PBM.
+
+const ITER = 50
+const LIMIT = 2.0
+
+fn main(os: Os) ! {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  let w = n
+  let h = n
+  var out = BytesBuilder.with_capacity(16 + h * ((w + 7) / 8))
+  out.write_str("P4\n${w} ${h}\n")
+  var bit_num = 0
+  var byte_acc = 0
+  for y in 0..h {
+    for x in 0..w {
+      var zr = 0.0
+      var zi = 0.0
+      var tr = 0.0
+      var ti = 0.0
+      let cr = 2.0 * Float(x) / Float(w) - 1.5
+      let ci = 2.0 * Float(y) / Float(h) - 1.0
+      var i = 0
+      while i < ITER && tr + ti <= LIMIT * LIMIT {
+        zi = 2.0 * zr * zi + ci
+        zr = tr - ti + cr
+        tr = zr * zr
+        ti = zi * zi
+        i += 1
+      }
+      byte_acc = (byte_acc << 1) & 0xff
+      if tr + ti <= LIMIT * LIMIT {
+        byte_acc = byte_acc | 1
+      }
+      bit_num += 1
+      if bit_num == 8 {
+        out.write_byte(UInt8(byte_acc))
+        byte_acc = 0
+        bit_num = 0
+      } else if x == w - 1 {
+        byte_acc = (byte_acc << (8 - w % 8)) & 0xff
+        out.write_byte(UInt8(byte_acc))
+        byte_acc = 0
+        bit_num = 0
+      }
+    }
+  }
+  os.stdio.write(out.freeze())?
+}

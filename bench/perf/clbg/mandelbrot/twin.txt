@@ -1,0 +1,4 @@
+# twincheck: the Benchmarks Game mandelbrot (task #395, owner ask #581). The
+# Go twin is mandelbrot.go-8.go and the C twin mandelbrot.gcc-8.gcc (the
+# single thread programs), both unchanged. The output is a binary PBM.
+- - 4000

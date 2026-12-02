@@ -1,0 +1,53 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by chaishushan
+// Based on spectral-norm.go by The Go Authors.
+//
+// Origin: benchmarksgame spectralnorm/spectralnorm.go (ported to Xo for
+// task #395; the license is LICENSE beside it, Revised BSD). The same
+// loops and order of operations as the Go program (twin.go.txt); usage
+// `spectralnorm N`.
+
+fn eval_a(i: Int, j: Int) -> Int { (i + j) * (i + j + 1) / 2 + i + 1 }
+
+fn times(var v: List[Float], u: List[Float]) {
+  for i in 0..v.len() {
+    v[i] = 0.0
+    for j in 0..u.len() {
+      v[i] += u[j] / Float(eval_a(i, j))
+    }
+  }
+}
+
+fn times_transp(var v: List[Float], u: List[Float]) {
+  for i in 0..v.len() {
+    v[i] = 0.0
+    for j in 0..u.len() {
+      v[i] += u[j] / Float(eval_a(j, i))
+    }
+  }
+}
+
+fn a_times_transp(var v: List[Float], u: List[Float]) {
+  var x = [0.0].repeat(u.len())
+  times(x, u)
+  times_transp(v, x)
+}
+
+fn main(os: Os) {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  var u = [1.0].repeat(n)
+  var v = [0.0].repeat(n)
+  for _ in 0..10 {
+    a_times_transp(v, u)
+    a_times_transp(u, v)
+  }
+  var vbv = 0.0
+  var vv = 0.0
+  for i in 0..n {
+    vbv += u[i] * v[i]
+    vv += v[i] * v[i]
+  }
+  os.stdio.println((vbv / vv).sqrt().to_fixed(9))
+}

@@ -1,0 +1,103 @@
+// The Computer Language Benchmarks Game
+// https://salsa.debian.org/benchmarksgame-team/benchmarksgame/
+//
+// contributed by The Go Authors.
+// based on C program by Christoph Bauer
+// flag.Arg hack by Isaac Gouy
+//
+// Origin: benchmarksgame nbody/nbody.go (ported to Xo for task #395; the
+// license is LICENSE beside it, Revised BSD). The same bodies, steps and order of
+// operations as the Go program (twin.go.txt); usage `nbody N`.
+
+struct Body {
+  x: Float
+  y: Float
+  z: Float
+  vx: Float
+  vy: Float
+  vz: Float
+  mass: Float
+}
+
+const PI = 3.141592653589793
+const SOLAR_MASS = 4.0 * PI * PI
+const DAYS_PER_YEAR = 365.24
+
+fn offset_momentum(var sys: List[Body]) {
+  var px = 0.0
+  var py = 0.0
+  var pz = 0.0
+  for b in sys {
+    px += b.vx * b.mass
+    py += b.vy * b.mass
+    pz += b.vz * b.mass
+  }
+  sys[0].vx = -px / SOLAR_MASS
+  sys[0].vy = -py / SOLAR_MASS
+  sys[0].vz = -pz / SOLAR_MASS
+}
+
+fn energy(sys: List[Body]) -> Float {
+  var e = 0.0
+  for i in 0..sys.len() {
+    let b = sys[i]
+    e += 0.5 * b.mass * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz)
+    for j in i + 1..sys.len() {
+      let b2 = sys[j]
+      let dx = b.x - b2.x
+      let dy = b.y - b2.y
+      let dz = b.z - b2.z
+      let distance = (dx * dx + dy * dy + dz * dz).sqrt()
+      e -= (b.mass * b2.mass) / distance
+    }
+  }
+  e
+}
+
+fn advance(var sys: List[Body], dt: Float) {
+  let n = sys.len()
+  for i in 0..n {
+    for j in i + 1..n {
+      let dx = sys[i].x - sys[j].x
+      let dy = sys[i].y - sys[j].y
+      let dz = sys[i].z - sys[j].z
+      let d_squared = dx * dx + dy * dy + dz * dz
+      let distance = d_squared.sqrt()
+      let mag = dt / (d_squared * distance)
+      let m2 = sys[j].mass
+      sys[i].vx -= dx * m2 * mag
+      sys[i].vy -= dy * m2 * mag
+      sys[i].vz -= dz * m2 * mag
+      let m1 = sys[i].mass
+      sys[j].vx += dx * m1 * mag
+      sys[j].vy += dy * m1 * mag
+      sys[j].vz += dz * m1 * mag
+    }
+  }
+  for i in 0..n {
+    sys[i].x += dt * sys[i].vx
+    sys[i].y += dt * sys[i].vy
+    sys[i].z += dt * sys[i].vz
+  }
+}
+
+fn main(os: Os) {
+  let n = Int.parse(os.env.args().get(0) ?? "0") ?? 0
+  var sys = [
+    Body{x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: SOLAR_MASS},
+    // jupiter
+    Body{x: 4.84143144246472090e+00, y: -1.16032004402742839e+00, z: -1.03622044471123109e-01, vx: 1.66007664274403694e-03 * DAYS_PER_YEAR, vy: 7.69901118419740425e-03 * DAYS_PER_YEAR, vz: -6.90460016972063023e-05 * DAYS_PER_YEAR, mass: 9.54791938424326609e-04 * SOLAR_MASS},
+    // saturn
+    Body{x: 8.34336671824457987e+00, y: 4.12479856412430479e+00, z: -4.03523417114321381e-01, vx: -2.76742510726862411e-03 * DAYS_PER_YEAR, vy: 4.99852801234917238e-03 * DAYS_PER_YEAR, vz: 2.30417297573763929e-05 * DAYS_PER_YEAR, mass: 2.85885980666130812e-04 * SOLAR_MASS},
+    // uranus
+    Body{x: 1.28943695621391310e+01, y: -1.51111514016986312e+01, z: -2.23307578892655734e-01, vx: 2.96460137564761618e-03 * DAYS_PER_YEAR, vy: 2.37847173959480950e-03 * DAYS_PER_YEAR, vz: -2.96589568540237556e-05 * DAYS_PER_YEAR, mass: 4.36624404335156298e-05 * SOLAR_MASS},
+    // neptune
+    Body{x: 1.53796971148509165e+01, y: -2.59193146099879641e+01, z: 1.79258772950371181e-01, vx: 2.68067772490389322e-03 * DAYS_PER_YEAR, vy: 1.62824170038242295e-03 * DAYS_PER_YEAR, vz: -9.51592254519715870e-05 * DAYS_PER_YEAR, mass: 5.15138902046611451e-05 * SOLAR_MASS},
+  ]
+  offset_momentum(sys)
+  os.stdio.println(energy(sys).to_fixed(9))
+  for _ in 0..n {
+    advance(sys, 0.01)
+  }
+  os.stdio.println(energy(sys).to_fixed(9))
+}

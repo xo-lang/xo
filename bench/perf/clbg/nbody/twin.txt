@@ -1,0 +1,4 @@
+# twincheck: the Benchmarks Game nbody (task #395, owner ask #581). The Go
+# and C twins are the Game's nbody.go and nbody.gcc, unchanged.
+cflags -O2
+- - 5000000

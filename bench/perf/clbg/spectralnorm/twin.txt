@@ -1,0 +1,4 @@
+# twincheck: the Benchmarks Game spectral-norm (task #395, owner ask #581).
+# The Go twin is spectralnorm.go and the C twin spectralnorm.gcc-8.gcc (the
+# single thread C program), both unchanged.
+- - 2000

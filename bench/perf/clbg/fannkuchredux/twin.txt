@@ -1,0 +1,5 @@
+# twincheck: the Benchmarks Game fannkuch-redux (task #395, owner ask #581).
+# The Go twin is fannkuchredux.go-8.go and the C twin fannkuchredux.gcc-8.gcc
+# (the single thread programs, one transliteration), both unchanged.
+cflags -O2
+- - 11
