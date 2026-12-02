@@ -87,6 +87,12 @@
 #            when its summary line is ok, its listed wasm skips named
 #            there. Needs node; about 4 minutes on host 2 (2026-11-11);
 #            for the 8-hourly full tier
+#   targetbr internal/repotest's TestTargetBranchesExercised and
+#            TestWasmNativeOnlyGuarded (#362): every target branch of a
+#            reached std/native function runs on a lane building for it,
+#            and no native-only rt.* call is built for wasm unguarded.
+#            About 15 s; when named and for std/native changes
+#            (gate-needs.txt)
 #   stdcov  internal/repotest's TestStdAPICovered with the resolved sweep
 #            (`xo dev edges` over every program, XO_STDCOV_JOBS at once,
 #            default 2; 3636 s in tier 69 on the Mac beside other steps
@@ -1227,7 +1233,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs|targetbr)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -1976,6 +1982,17 @@ prove_tracebacks() {
 # stdcov fails only on what the change adds: an uncovered declaration main
 # already has is a note (gatelib.sh gate_stdcov_blame; lead, 2026-11-16,
 # main red with 80 entries stopped every std push)
+# targetbr (#362): internal/repotest's TestTargetBranchesExercised and
+# TestWasmNativeOnlyGuarded with the target branch sweep (every golden's
+# `xo dev edges --own` per lane target, XO_STDCOV_JOBS at once; about 15 s
+# with 8 jobs on the Mac, 2026-12-01)
+prove_targetbr() {
+  local f0=$failed
+  failed=0
+  XO_TARGETBR_SWEEP=1 XO_STDCOV_JOBS=${XO_STDCOV_JOBS:-8} full targetbr ./internal/repotest -run '^(TestTargetBranchesExercised|TestWasmNativeOnlyGuarded)$'
+  [ "$failed" = 0 ] && ran="$ran targetbr"
+  [ "$f0" = 1 ] && failed=1
+}
 prove_stdcov() {
   local f0=$failed
   failed=0

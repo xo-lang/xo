@@ -1,0 +1,3 @@
+# The rt.* intrinsics the wasm backend lowers no code for that a call site
+# the wasm lane builds may still name (TestWasmNativeOnlyGuarded, task #362).
+# One line each: "FILE FUNCTION rt.NAME # REASON (#TASK)".

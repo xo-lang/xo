@@ -137,6 +137,24 @@ lane's `-max`) says why in its report.
   answer): use it for a sweep instead of one call per name. Last
   verified: 2026-10-26.
   Last verified: 2026-10-21.
+- Platform-port class guard (task #362, gate step `targetbr`, gate-needs.txt
+  for std/native and std/llrt changes; about 15 s). internal/repotest
+  `TestTargetBranchesExercised`: each branch of a reached std/native
+  function that only some targets take (a folded `target.os`/`target.arch`
+  test, a `layer()`/`os()` number, a runtime layer variable) must be
+  reached on a lane building for one of them (laneDirs: all goldens on
+  linux and darwin arm64 and linux/amd64, scripts/docker-amd64-sample.txt
+  on Windows, riscv64's goldens, wasm goldens minus wasm_unsupported).
+  `TestWasmNativeOnlyGuarded`: no rt.* call the wasm backend lacks (and
+  arm64 and llvm lower) is built for wasm unguarded. Allow lists:
+  internal/repotest/testdata/target_branches_allow.txt (`FILE FUNC
+  TARGETS # REASON (#TASK)`, or `* * TARGETS` for a lane not scheduled
+  yet) and wasm_native_only_allow.txt. Run: `XO_TARGETBR_SWEEP=1
+  XO_CLI=bin/xo XO_STDCOV_JOBS=8 go test -run 'TestTargetBranchesExercised|TestWasmNativeOnlyGuarded' ./internal/repotest`;
+  `XO_TARGETBR_WHY=FILE:FUNC[,...]` logs the call chain to it per lane (or
+  "not reached"). A miss: add the golden that reaches the branch to the
+  lane's list (Windows: run it first with `OFFLOAD_ENV=offload-win.env
+  amd64-run.sh REV NAME GOLDEN...`, about 10 s).
 - `xo dev edges [--out=FILE] DIR` prints every reference the checker
   resolves in DIR's program, one tab separated line each: the function
   whose body holds it, the declaration it names (path, line, name), and

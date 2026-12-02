@@ -60,3 +60,40 @@ loop_compare_moved
 mutex_poison_leaf
 const_wait_canceled
 enum_dead_words
+# file system and process paths on Windows (task #362: TestTargetBranchesExercised found every
+# std/native/llrt/fsops.xo Windows branch reached on no Windows lane; fd298974f was one;
+# the lines through dns_records and net_only below cover proc, pty, term, DNS and IPv6 the same way)
+fs_files
+fs_ops_edges
+fs_atomic
+zip_open_file
+lock_drop_relock
+fs_handles
+file_seek
+file_read_at_large
+dir_names
+fs_walk_dir
+fs_hard_link
+fs_symlink_info
+fs_create_new
+fs_dir_errors
+proc_cmd
+proc_wait_exit_event
+proc_pid
+net_dial_dual_stack
+region_cross_piece
+http_reverse_proxy_ws
+debug_routes
+env_hostname
+host_ifaces
+proc_group
+unix_kill
+host_usage
+pty_own_terminal
+os_literal_omitted
+term_stdio
+dns_records
+dns_no_tasks
+grpc_balance
+http_ipv6_url
+net_only

@@ -522,7 +522,7 @@ func UncoveredIn(root, text string) (entries []Entry, total int, err error) {
 // Edge is one resolved reference, as `xo dev edges` writes it: the
 // declaration whose body holds the site (SrcPath and SrcLine; "" and 0
 // outside a function), the declaration the site names (TgtPath, TgtLine,
-// TgtName), and the site itself (SitePath).
+// TgtName), and the site itself (SitePath, SiteLine).
 type Edge struct {
 	SrcPath  string
 	SrcLine  int
@@ -530,6 +530,7 @@ type Edge struct {
 	TgtLine  int
 	TgtName  string
 	SitePath string
+	SiteLine int
 }
 
 // ReadEdges reads the edge files `xo dev edges --out=FILE` wrote.
@@ -559,7 +560,8 @@ func ReadEdges(paths []string) ([]Edge, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: target line: %v", p, err)
 			}
-			out = append(out, Edge{SrcPath: f[0], SrcLine: srcLine, TgtPath: f[3], TgtLine: tgtLine, TgtName: f[5], SitePath: f[6]})
+			siteLine, _ := strconv.Atoi(f[7])
+			out = append(out, Edge{SrcPath: f[0], SrcLine: srcLine, TgtPath: f[3], TgtLine: tgtLine, TgtName: f[5], SitePath: f[6], SiteLine: siteLine})
 		}
 	}
 	return out, nil
