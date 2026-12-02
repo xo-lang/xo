@@ -64,8 +64,19 @@ func cpuJobs() int {
 // ctier f8fc40a00c on the 24 GB host ran 8 workers, its tree peaked at
 // 22,180 MB (2,772 MB a worker: xo with std parsed, then clang's -O2
 // -flto link), the host at 23,383 of 23,993 MB, and 13 builds were
-// killed (task #731). A quarter more than that a worker.
-const llvmJobMB = 3500
+// killed (task #731). It was 3,500 MB (a quarter more than that) until
+// #1170's sample 3 on host 4: 6 workers over all 1,037 programs peaked the
+// cgroup at 23,928 MB with 22,290 MB available at the start, 3,988 MB a
+// worker. A worker's xo grows with the programs it builds (1.1 to 2.65 GB
+// over 591 programs, the heap it maps, not the live heap, and
+// debug.mem_trim between builds does not return it: task #1177), so a
+// worker is counted at what a whole run reached.
+const llvmJobMB = 4000
+
+// llvmWorkerPeakMB is the memory a worker's tree (xo and its clang links)
+// reached over a whole run of the LLVM goldens: #1170 sample 3's cgroup
+// peak over its 6 workers (task #1177).
+const llvmWorkerPeakMB = 23928 / 6
 
 // goldensJobs is jobs for a run of xo dev goldens with args: the LLVM
 // goldens also take no more workers than the memory the host has free
@@ -210,8 +221,8 @@ func TestAvailMBLeavesOutPageCache(t *testing.T) {
 	if want := int((limit - (cur - 18*gb)) >> 20); got != want {
 		t.Errorf("availFrom with 18 GB of inactive page cache = %d MB, want %d", got, want)
 	}
-	if n := capJobs(8, got, llvmJobMB); n != 5 {
-		t.Errorf("a cache-filled 24 GB host's LLVM goldens take %d workers, want 5", n)
+	if n := capJobs(8, got, llvmJobMB); n != 4 {
+		t.Errorf("a cache-filled 24 GB host's LLVM goldens take %d workers, want 4", n)
 	}
 	// no memory.stat, or one without inactive_file: memory.current as is
 	if got := availFrom(host4, "25769803776", "3862777856", "anon 1\n"); got != 20892 {
@@ -563,6 +574,19 @@ func TestLoadScaled(t *testing.T) {
 		got := loadScaled([]string{"--backend=llvm", "--timeout=480", "--timeout-load=4"}, c.scale)
 		if got[1] != c.want || got[0] != "--backend=llvm" || got[2] != "--timeout-load=4" {
 			t.Errorf("scale %q: %v, want %s", c.scale, got, c.want)
+		}
+	}
+}
+
+// TestLLVMWorkersFitMeasuredPeak: the workers the LLVM goldens take on a
+// host, each at the peak a worker's tree reached over a whole run, fit in
+// the memory the host had free (task #1177: #1170 sample 3 started 6
+// workers with 22,290 MB available and the cgroup peaked at 23,928 MB).
+func TestLLVMWorkersFitMeasuredPeak(t *testing.T) {
+	for _, avail := range []int{22290, 20892, 19456, 52000, 4000} {
+		n := capJobs(8, avail, llvmJobMB)
+		if avail >= llvmWorkerPeakMB && n*llvmWorkerPeakMB > avail {
+			t.Errorf("%d MB available: %d LLVM workers reach %d MB at their measured peak (%d MB each)", avail, n, n*llvmWorkerPeakMB, llvmWorkerPeakMB)
 		}
 	}
 }
