@@ -42,3 +42,19 @@ test "-fno-crash-diagnostics only for a cc that is clang (task #1092)" {
   expect(no_repro("gcc", ["-c"])) == ["-c"]
   expect(no_repro("clang", ["-c"])) == ["-fno-crash-diagnostics", "-c"]
 }
+
+test "the thin LTO link's backends fit the memory left (task #1100)" {
+  // host 2: 24 GB, xo's heap 4 GB at the link, 18 cores: one backend a
+  // core linked xo at 23.8 GB and was OOM-killed; now 7 (about 11 GB)
+  let gb = 1000000000
+  expect(link_jobs_for(24 * gb, 4 * gb, 18)) == 7
+  // a large host keeps one backend a core
+  expect(link_jobs_for(128 * gb, 8 * gb, 20)) == 20
+  // no room still links, with one backend
+  expect(link_jobs_for(8 * gb, 7 * gb, 8)) == 1
+  // the flags carry the count on ELF and lld-link, none on darwin or full LTO
+  expect(lto_jobs_flags("linux", "thin", 7)) == ["-Wl,-plugin-opt=jobs=7"]
+  expect(lto_jobs_flags("windows", "thin", 7)) == ["-Wl,/opt:lldltojobs=7"]
+  expect(lto_jobs_flags("darwin", "thin", 7).len()) == 0
+  expect(lto_jobs_flags("linux", "full", 7).len()) == 0
+}

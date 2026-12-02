@@ -15,6 +15,9 @@ struct SplitConfig {
   /// XO_LLVM_SPLIT named the count (the size based default stays off)
   modules_set: Bool = false
   jobs: Int = 6
+  /// XO_LLVM_JOBS named the bound (the link then runs that many
+  /// ThinLTO backends too, not link_jobs' memory based count)
+  jobs_set: Bool = false
   lto: Str = "thin"
   /// clang's optimization level of the program's IR ($XO_LLVM_OPT: O0,
   /// O1, O2, O3; a release build always O2, decision 0220)
@@ -95,6 +98,7 @@ fn split_config(os: Os) -> SplitConfig {
   let j = Int.parse(js) ?? 0
   if j > 0 {
     c.jobs = j
+    c.jobs_set = true
   } else if !js.is_empty() && Int.parse(js).is_none() {
     c.err = "XO_LLVM_JOBS=${js}: the number of clang jobs is a whole number"
   }
@@ -390,6 +394,54 @@ fn giant_fn_flags(goos: Str, arch: Str, lto: Str, size: Int) -> List[Str] {
 /// ltoFlags of a split build.
 fn lto_flags(lto: Str) -> List[Str] {
   if lto == "thin" { ["-flto=thin"] } else { [] }
+}
+
+/// The ThinLTO backends of the link by this host's memory (link_jobs_for).
+fn link_jobs(os: Os) -> Int {
+  var total = debug.mem_total()
+  if total <= 0 {
+    total = mem_gb(os) * 1000000000
+  }
+  link_jobs_for(total, debug.mem_mapped(), ncores(os))
+}
+
+/// The ThinLTO backends of a link with total bytes of memory, mapped of
+/// them held by xo now, and cores: the cores, and no more than three
+/// quarters of memory less mapped fits at LINK_JOB_BYTES a backend, at
+/// least 1 (task #1100). A backend of xo's link takes about 1.4 GB (2.6 GB
+/// at 1 backend, 12.6 GB at 8, host 3), less than a clang
+/// of a module (3.5 GB, default_jobs), so the link gets its own count.
+/// Sized at 2 GB, not 1.4, for the link's base and xo's own resident
+/// memory beside it: on the 24 GB host 2 (xo's heap 4 GB at the link)
+/// that is 7 backends, the link about 11 GB.
+fn link_jobs_for(total: Int, mapped: Int, cores: Int) -> Int {
+  let room = total / 4 * 3 - mapped
+  cores.min(room / LINK_JOB_BYTES).max(1)
+}
+
+/// The memory one ThinLTO backend of the link is sized at (task #1100).
+const LINK_JOB_BYTES = 2000000000
+
+/// The link flags that run at most jobs ThinLTO backends at once in the
+/// link of a split build with thin LTO (task #1100). With -flto=thin each
+/// module's clang writes bitcode and the link does every module's code
+/// generation, one backend a physical core by default: the LLVM build of
+/// xo linked with 20 backends at 23.8 GB on host 3 and was OOM-killed at
+/// about 21 GB on the 24 GB host 2 at every revision (#1096), while its
+/// compiles stayed under 0.9 GB each. jobs is XO_LLVM_JOBS when set,
+/// else link_jobs (the memory left at the link, so a lease's share
+/// bounds it too). ELF linkers (lld and gold's LLVM plugin)
+/// take -plugin-opt=jobs=N, lld-link /opt:lldltojobs=N; ld64 (darwin) is
+/// left at its default.
+fn lto_jobs_flags(goos: Str, lto: Str, jobs: Int) -> List[Str] {
+  if lto != "thin" || jobs < 1 {
+    return []
+  }
+  match goos {
+    "darwin" => []
+    "windows" => ["-Wl,/opt:lldltojobs=${jobs}"]
+    _ => ["-Wl,-plugin-opt=jobs=${jobs}"]
+  }
 }
 
 /// A top level item of the IR: a function or a constant.
@@ -1280,7 +1332,7 @@ fn split_build(os: Os, ctx: Ctx, clang: Str, lls: List[Str], others: List[Str], 
   if !fails.is_empty() {
     return fails[0]
   }
-  let lf = ["-O2"] + lto_flags(c.lto) + ["-Wno-override-module"]
+  let lf = ["-O2"] + lto_flags(c.lto) + lto_jobs_flags(c.goos, c.lto, if c.jobs_set { c.jobs } else { link_jobs(os) }) + ["-Wno-override-module"]
   let lg = if any_giant > 0 && c.lto != "none" { giant_fn_flags(c.goos, c.arch, c.lto, any_giant) } else { [] }
   cc_build(os, ctx, clang, lf + flags + lg, objs + others, bin)
 }
