@@ -87,7 +87,7 @@ pub struct StdFileRec {
   pub marks: List[parser.DepLine] = []
 }
 
-const EXPORT_VERSION = "xo std export v17 (each file's deprecation markers, decision 0775)"
+const EXPORT_VERSION = "xo std export v18 (the c_owned flag, decision #573 on ADR 0748)"
 
 /// The std block's records as the checker holds them now.
 pub fn (c: Checker) std_export() -> StdExport {
@@ -453,6 +453,7 @@ fn (var w: ExW) obj(x: Obj, t: List[Int]) {
   w.bool(x.flags.moves())
   w.bool(x.flags.move_only())
   w.bool(x.flags.std_internal())
+  w.bool(x.flags.c_owned())
   w.str(x.internal_hint)
   w.bool(x.flags.realtime())
   w.uv(x.realtime_span.len())
@@ -595,6 +596,7 @@ fn (var r: ExR) obj() -> (Obj, List[Int]) {
   x.flags.set_moves(r.bool())
   x.flags.set_move_only(r.bool())
   x.flags.set_std_internal(r.bool())
+  x.flags.set_c_owned(r.bool())
   x.internal_hint = r.str()
   x.flags.set_realtime(r.bool())
   for _ in 0..r.uv() {

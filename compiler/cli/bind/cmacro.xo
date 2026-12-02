@@ -66,15 +66,19 @@ fn header_macros(pp: Str, keep: Set[Str]) -> List[(Str, Str)] {
 }
 
 /// Whether a macro body may be an integer constant expression: integer
-/// literals, names, parentheses and C's integer operators; no string,
-/// character, floating literal, brace, comma or statement.
+/// literals, names, parentheses, commas and C's integer operators; no
+/// string, character, floating literal, brace or statement. A comma
+/// separates a function-like macro's arguments (Win32's
+/// PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE is ProcThreadAttributeValue(22,
+/// FALSE, TRUE, FALSE), decision #572 on ADR 0748, item 5); clang drops a
+/// body that is not constant (a call, C's comma operator).
 fn int_body(body: Str) -> Bool {
   if body.is_empty() {
     return false
   }
   var has_operand = false
   for c in body.bytes() {
-    let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == ' ' || c == '\t' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '<' || c == '>' || c == '|' || c == '&' || c == '^' || c == '~' || c == '!'
+    let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == ' ' || c == '\t' || c == '(' || c == ')' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '<' || c == '>' || c == '|' || c == '&' || c == '^' || c == '~' || c == '!' || c == ','
     if !ok {
       return false
     }
@@ -144,14 +148,14 @@ fn macro_values(ds: List[Decl]) -> Map[Int, Int] {
 /// source order. A macro clang cannot evaluate is left out; when clang
 /// cannot read the probe at all the header binds no constants.
 fn (b: Binder) int_macros(os: Os, include: Str, inc_dirs: List[Str], files: Set[Str]) -> List[(Str, Int)] ! Str uses (fs, proc, env) {
-  let (pp, perr, pok) = clang_on(os, b.clang, include, inc_dirs, ["-E", "-dD"])?
+  let (pp, perr, pok) = clang_on(os, b.clang, include, inc_dirs, b.opts.cflags + ["-E", "-dD"])?
   if !pok {
     return Err("clang cannot preprocess the header: ${first_lines(perr, 6)}")
   }
   var ms = header_macros(pp.to_str() ?? "", files)
   var round = 0
   while !ms.is_empty() && round < 4 {
-    let (out, err, ok) = clang_on(os, b.clang, macro_probe(include, ms), inc_dirs, ["-fsyntax-only", "-ferror-limit=0", "-Xclang", "-ast-dump=json"])?
+    let (out, err, ok) = clang_on(os, b.clang, macro_probe(include, ms), inc_dirs, b.opts.cflags + ["-fsyntax-only", "-ferror-limit=0", "-Xclang", "-ast-dump=json"])?
     if ok {
       let vs = macro_values(top_decls(out)?)
       var res: List[(Str, Int)] = []

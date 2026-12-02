@@ -9,6 +9,9 @@ struct CType {
   ptr: Int = 0
   /// The pointee (or the value, with ptr 0) is const.
   const_base: Bool = false
+  /// The target is LLP64 (Windows, decision 0748 part 8): long and
+  /// unsigned long are 32 bits.
+  llp64: Bool = false
 }
 
 /// ctype.String.
@@ -107,7 +110,7 @@ fn (b: Binder) parse_type_depth(q0: Str, depth: Int) -> CType ! Str {
     return Err("function pointer or array type ${q}")
   }
   let parts = q.split("*")
-  var t = CType{ptr: parts.len() - 1}
+  var t = CType{ptr: parts.len() - 1, llp64: b.llp64()}
   var words: List[Str] = []
   for w in fields(parts[0]) {
     if w == "const" {
@@ -176,9 +179,9 @@ fn scalar_of(t: CType) -> Scalar? {
     "unsigned short" => Scalar{xo: "UInt16", c: "unsigned short"}
     "int" => Scalar{xo: "Int32", c: "int"}
     "unsigned int" => Scalar{xo: "UInt32", c: "unsigned int"}
-    "long" => Scalar{xo: "Int", c: "long"}
+    "long" => Scalar{xo: if t.llp64 { "Int32" } else { "Int" }, c: "long"}
     "long long" => Scalar{xo: "Int", c: "long long"}
-    "unsigned long" => Scalar{xo: "UInt64", c: "unsigned long"}
+    "unsigned long" => Scalar{xo: if t.llp64 { "UInt32" } else { "UInt64" }, c: "unsigned long"}
     "unsigned long long" => Scalar{xo: "UInt64", c: "unsigned long long"}
     "float" => Scalar{xo: "Float32", c: "float", float: true}
     "double" => Scalar{xo: "Float", c: "double", float: true}

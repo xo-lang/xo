@@ -2668,6 +2668,16 @@ fn (var b: Builder) named_type(t: Int) -> Int {
   let impl_t = b.impl_named(t)
   let name = b.type_name(impl_t)
   if om >= 0 && !b.c.mods[om].c_prefix.is_empty() && b.c.objs[obj].flags.opaque() {
+    if b.c.objs[obj].flags.c_owned() {
+      // a block the binding's adapter allocated (decision #573 on ADR
+      // 0748): a runtime handle whose record holds the pointer and the
+      // adapter's free function (cabi.xo cffi_owned), freed at its last
+      // release
+      if b.wasm {
+        b.unsupported("an owned C handle (`${oname}`) on wasm")
+      }
+      return b.m.handle("c.${b.c.mods[om].c_prefix}${oname}", [])
+    }
     // a C handle of `use c`: the pointer in a word, never reference
     // counted (decision 0116)
     return b.int_t()

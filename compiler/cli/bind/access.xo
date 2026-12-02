@@ -22,6 +22,14 @@ struct Leaf {
   str: Bool = false
   /// a const field: a getter only
   ro: Bool = false
+  /// a handle field of an owned struct's accessors (decision #574 on ADR
+  /// 0748): its Xo handle type (taken and given as `H?`) and the C type
+  /// the setter stores
+  handle: Str = ""
+  hct: Str = ""
+  /// a field holding an owned handle: the slot past the struct where the
+  /// block keeps the reference its setter took (a setter only), else -1
+  slot: Int = -1
 }
 
 /// The accessors of one struct the header defines.
@@ -32,6 +40,10 @@ struct Access {
   /// the Xo name prefix: the tag in snake_case
   xo: Str
   leaves: List[Leaf] = []
+  /// accessors of an owned struct's handle (decision #574 on ADR 0748),
+  /// its Xo type, and how many references its block keeps
+  h: Str = ""
+  slots: Int = 0
 }
 
 /// At most this many fields of one struct get accessors (windows.h's
@@ -77,7 +89,8 @@ fn (var b: Binder) accessors() -> List[Access] {
   var out: List[Access] = []
   for tag in b.records.keys().sort() {
     let r = b.records.get(tag) ?? Record{name: tag}
-    if !r.complete || r.is_union || !r.local || r.fields.is_empty() {
+    let own = b.ostructs.get(tag) ?? ""
+    if !r.complete || r.is_union || (!r.local && own.is_empty()) || r.fields.is_empty() {
       continue
     }
     var x = xo_name(snake(tag))
@@ -87,16 +100,28 @@ fn (var b: Binder) accessors() -> List[Access] {
     if x.is_empty() {
       continue
     }
-    var a = Access{tag: tag, cty: b.c_base("struct ${tag}"), xo: x}
+    var a = Access{tag: tag, cty: b.c_base("struct ${tag}"), xo: x, h: own}
     var found: List[Leaf] = []
-    b.leaves(r, "", "", [], 0, found)
+    b.leaves(r, "", "", [], 0, !own.is_empty(), found)
     let size_name = "${x}_size"
     if b.used.contains(size_name) {
       b.bnd.skipped["${size_name} (struct ${tag})"] = "the name is taken"
       continue
     }
     b.used.add(size_name)
-    for l in found {
+    if !own.is_empty() {
+      let new_name = b.ostruct_new(tag)
+      if b.used.contains(new_name) {
+        b.bnd.skipped["${new_name} (struct ${tag})"] = "the name is taken"
+        continue
+      }
+      b.used.add(new_name)
+    }
+    for l0 in found {
+      var l = l0
+      if l.slot >= 0 {
+        l.slot = a.slots
+      }
       let get = "${x}_${l.xo}"
       let set = "${x}_set_${l.xo}"
       if a.leaves.len() >= ACCESS_MAX_LEAVES {
@@ -109,6 +134,9 @@ fn (var b: Binder) accessors() -> List[Access] {
       }
       b.used.add(get)
       b.used.add(set)
+      if l.slot >= 0 {
+        a.slots += 1
+      }
       a.leaves.push(l)
     }
     out.push(a)
@@ -116,13 +144,23 @@ fn (var b: Binder) accessors() -> List[Access] {
   out
 }
 
+/// The constructor of the owned struct tag (decision #574 on ADR 0748).
+fn (b: Binder) ostruct_new(tag: Str) -> Str {
+  var x = xo_name(snake(tag))
+  while x.starts_with("_") {
+    x = x.trim_prefix("_")
+  }
+  "${x}_new"
+}
+
 /// The fields of r reached from the C path cp (Xo name part xp, with
-/// the index bounds dims so far), appended to out.
-fn (b: Binder) leaves(r: Record, cp: Str, xp: Str, dims: List[Int], depth: Int, var out: List[Leaf]) {
+/// the index bounds dims so far), appended to out; with hand, the
+/// handle fields outside arrays too (an owned struct's, decision #574).
+fn (var b: Binder) leaves(r: Record, cp: Str, xp: Str, dims: List[Int], depth: Int, hand: Bool, var out: List[Leaf]) {
   if depth > ACCESS_MAX_DEPTH {
     return
   }
-  for fd in r.fields {
+  for (fi, fd) in r.fields.indexed() {
     if fd.0.is_empty() {
       // an anonymous struct or union member: no name to reach it by
       continue
@@ -162,11 +200,31 @@ fn (b: Binder) leaves(r: Record, cp: Str, xp: Str, dims: List[Int], depth: Int, 
       out.push(Leaf{c: c, xo: x, dims: ds, sc: sc, ro: ct.const_base})
       continue
     }
+    if hand && !is_array && ds.is_empty() {
+      let wr = if fi < r.written.len() { r.written[fi] } else { fd.1 }
+      match b.void_handle_td(wr) {
+        Some((h, td, 0)) => {
+          out.push(Leaf{c: c, xo: x, handle: h, hct: td, ro: ct.const_base})
+          continue
+        }
+        _ => {}
+      }
+      if ct.ptr == 1 && ct.base.starts_with("struct ") {
+        let tag = ct.base.trim_prefix("struct ")
+        if let Some(h) = b.handles.get(tag) {
+          // an owned handle (an allocator's block, another owned
+          // struct): the block keeps a reference to what it stores
+          let own = b.owned.contains(h)
+          out.push(Leaf{c: c, xo: x, handle: h, hct: "${b.c_base(ct.base)} *", slot: if own { 0 } else { -1 }})
+          continue
+        }
+      }
+    }
     if ct.ptr == 0 && (ct.base.starts_with("struct ") || ct.base.starts_with("union ")) {
       let tag = ct.base.trim_prefix("struct ").trim_prefix("union ")
       if let Some(sub) = b.records.get(tag) {
         if sub.complete {
-          b.leaves(sub, c, x, ds, depth + 1, out)
+          b.leaves(sub, c, x, ds, depth + 1, hand, out)
         }
       }
     }
@@ -179,10 +237,19 @@ fn (b: Binder) access_decls(acc: List[Access]) -> Str {
   if acc.is_empty() {
     return ""
   }
-  sb.write("\n// Struct accessors over Bytes (decision 0748 part 2): a buffer shorter\n// than a field reads it as zero, an index past its array's bound reads\n// zero and sets nothing, and a setter returns a copy at least the\n// struct's size\n")
+  if acc.any(fn(a) { a.h.is_empty() }) {
+    sb.write("\n// Struct accessors over Bytes (decision 0748 part 2): a buffer shorter\n// than a field reads it as zero, an index past its array's bound reads\n// zero and sets nothing, and a setter returns a copy at least the\n// struct's size\n")
+  }
   for a in acc {
+    if !a.h.is_empty() {
+      sb.write(b.owned_access_decls(a))
+      continue
+    }
     sb.write("\n/// C: sizeof(${a.cty})\nfn ${a.xo}_size() -> Int${b.effects()}\n")
     for l in a.leaves {
+      if !l.handle.is_empty() {
+        continue
+      }
       var ps: List[Str] = ["b: Bytes"]
       for i in 0..l.dims.len() {
         ps.push("i${i}: Int")
@@ -215,8 +282,15 @@ fn (b: Binder) access_adapter(acc: List[Access]) -> Str {
   }
   let p = "xo_${b.bnd.prefix}"
   for a in acc {
+    if !a.h.is_empty() {
+      sb.write(b.owned_access_adapter(a))
+      continue
+    }
     sb.write("\n// sizeof(${a.cty})\nint64_t ${p}${a.xo}_size(void) {\n\treturn (int64_t)sizeof(${a.cty});\n}\n")
     for l in a.leaves {
+      if !l.handle.is_empty() {
+        continue
+      }
       var idx = ""
       for i in 0..l.dims.len() {
         idx = "${idx}, int64_t xo_i${i}"
@@ -247,6 +321,96 @@ fn (b: Binder) access_adapter(acc: List[Access]) -> Str {
       }
       sb.write("\t\tmemcpy(xo_b, &xo_v, sizeof xo_v);\n\t}\n")
       sb.write("\tvoid *xo_r = (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_b, xo_m, (int64_t)(intptr_t)xo_len);\n\tfree(xo_b);\n\treturn xo_r;\n}\n")
+    }
+  }
+  sb.freeze()
+}
+
+/// The Xo declarations of an owned struct's constructor and accessors
+/// (decision #574 on ADR 0748): each reads or sets the field in the
+/// block itself.
+fn (b: Binder) owned_access_decls(a: Access) -> Str {
+  var sb = StrBuilder.new()
+  let fx = b.effects()
+  sb.write("\n// struct ${a.tag}: the owned block's accessors (decision #574 on ADR\n// 0748); an index past an array's bound reads zero and sets nothing\n")
+  sb.write("\n/// C: sizeof(${a.cty})\nfn ${a.xo}_size() -> Int${fx}\n")
+  sb.write("\n/// C: a zeroed ${a.cty}, freed at the last release\n/// Replay: a C handle crosses: re executed by a replay\nfn ${b.ostruct_new(a.tag)}() -> ${a.h}${fx}\n")
+  for l in a.leaves {
+    var ps: List[Str] = ["s: ${a.h}"]
+    for i in 0..l.dims.len() {
+      ps.push("i${i}: Int")
+    }
+    let ty = if !l.handle.is_empty() { "${l.handle}?" } else if l.str { "Str" } else { l.sc.xo }
+    sb.write("\n/// C: (${a.cty}).${l.c}\n/// Replay: a C handle crosses: re executed by a replay\n")
+    if l.slot < 0 {
+      sb.write("fn ${a.xo}_${l.xo}(${ps.join(", ")}) -> ${ty}${fx}\n")
+    }
+    if !l.ro {
+      sb.write("fn ${a.xo}_set_${l.xo}(${(ps + ["v: ${ty}"]).join(", ")})${fx}\n")
+    }
+  }
+  sb.freeze()
+}
+
+/// The adapter functions of an owned struct's constructor and accessors.
+/// The block is the struct, then (with handle fields that keep a
+/// reference) one word per such field, released when the block is freed.
+fn (b: Binder) owned_access_adapter(a: Access) -> Str {
+  var sb = StrBuilder.new()
+  let p = "xo_${b.bnd.prefix}"
+  let koff = "((sizeof(${a.cty}) + 7) & ~(size_t)7)"
+  sb.write("\n// sizeof(${a.cty})\nint64_t ${p}${a.xo}_size(void) {\n\treturn (int64_t)sizeof(${a.cty});\n}\n")
+  var free = "xo_cffi_free"
+  var size = "sizeof(${a.cty})"
+  if a.slots > 0 {
+    free = "${p}${a.xo}_free"
+    size = "${koff} + ${a.slots} * sizeof(int64_t)"
+    sb.write("\n// the block of a ${a.cty}: the references its handle fields keep go first\nstatic void ${free}(void *xo_p, int64_t xo_u) {\n\t(void)xo_u;\n\tint64_t *xo_k = (int64_t *)(void *)((char *)xo_p + ${koff});\n\tfor (int xo_i = 0; xo_i < ${a.slots}; xo_i++) {\n\t\txo_x_cffi_drop(xo_k[xo_i]);\n\t}\n\tfree(xo_p);\n}\n")
+  }
+  sb.write("\n// a zeroed ${a.cty}\nint64_t ${p}${b.ostruct_new(a.tag)}(void) {\n\tvoid *xo_p = calloc(1, ${size});\n\tif (!xo_p) {\n\t\tabort();\n\t}\n\treturn xo_x_cffi_owned((int64_t)(intptr_t)xo_p, (int64_t)(intptr_t)&${free});\n}\n")
+  let load = "\t${a.cty} *xo_v = (${a.cty} *)xo_cffi_owned_ptr(xo_o);\n"
+  for l in a.leaves {
+    var idx = ""
+    for i in 0..l.dims.len() {
+      idx = "${idx}, int64_t xo_i${i}"
+    }
+    let ok = "xo_v && ${leaf_in_range(l)}"
+    let fv = "(*xo_v).${l.c}"
+    sb.write("\n// (${a.cty}).${l.c}\n")
+    if !l.handle.is_empty() {
+      if l.slot < 0 {
+        sb.write("int64_t ${p}${a.xo}_${l.xo}(int64_t xo_o) {\n${load}\treturn xo_v ? (int64_t)(intptr_t)${fv} : 0;\n}\n")
+      }
+      if l.ro {
+        continue
+      }
+      sb.write("void ${p}${a.xo}_set_${l.xo}(int64_t xo_o, int64_t xo_x) {\n${load}\tif (!xo_v) {\n\t\treturn;\n\t}\n")
+      if l.slot >= 0 {
+        // keep a reference to the stored handle (decision #574): the
+        // block holds it until it is replaced or freed
+        sb.write("\tvoid *xo_q = xo_cffi_owned_ptr(xo_x);\n\tint64_t *xo_k = (int64_t *)(void *)((char *)xo_v + ${koff});\n\tint64_t xo_old = xo_k[${l.slot}];\n\tif (xo_q) {\n\t\txo_x_cffi_keep(xo_x);\n\t}\n\txo_k[${l.slot}] = xo_q ? xo_x : 0;\n\t${fv} = (${l.hct})xo_q;\n\txo_x_cffi_drop(xo_old);\n}\n")
+      } else {
+        sb.write("\t${fv} = (${l.hct})(intptr_t)xo_x;\n}\n")
+      }
+      continue
+    }
+    if l.str {
+      sb.write("void *${p}${a.xo}_${l.xo}(int64_t xo_o${idx}, int64_t *xo_len) {\n${load}")
+      sb.write("\tconst char *xo_c = \"\";\n\tint64_t xo_k = 0;\n\tif (${ok}) {\n\t\txo_c = ${fv};\n\t\twhile (xo_k < (int64_t)sizeof ${fv} && xo_c[xo_k]) {\n\t\t\txo_k++;\n\t\t}\n\t}\n")
+      sb.write("\treturn (void *)(intptr_t)xo_x_cffi_str((int64_t)(intptr_t)xo_c, xo_k, (int64_t)(intptr_t)xo_len);\n}\n")
+    } else {
+      let w = word_type(l.sc)
+      sb.write("${w} ${p}${a.xo}_${l.xo}(int64_t xo_o${idx}) {\n${load}\tif (!(${ok})) {\n\t\treturn 0;\n\t}\n\treturn (${w})${conv_out(l.sc, fv)};\n}\n")
+    }
+    if l.ro {
+      continue
+    }
+    let vparam = if l.str { "const char *xo_s, int64_t xo_sn" } else { "${word_type(l.sc)} xo_x" }
+    sb.write("void ${p}${a.xo}_set_${l.xo}(int64_t xo_o${idx}, ${vparam}) {\n${load}\tif (!(${ok})) {\n\t\treturn;\n\t}\n")
+    if l.str {
+      sb.write("\tint64_t xo_k = xo_sn < (int64_t)sizeof ${fv} - 1 ? xo_sn : (int64_t)sizeof ${fv} - 1;\n\tmemset(${fv}, 0, sizeof ${fv});\n\tif (xo_k > 0) {\n\t\tmemcpy(${fv}, xo_s, (size_t)xo_k);\n\t}\n}\n")
+    } else {
+      sb.write("\t${fv} = ${conv_in(l.sc, "xo_x")};\n}\n")
     }
   }
   sb.freeze()

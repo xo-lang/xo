@@ -41,6 +41,21 @@ pub struct Options {
   pub fails: List[FailRule] = []
   /// The `in` clauses (decision 0748 part 7).
   pub ins: List[InRule] = []
+  /// clang's flags for a cross build's target (decision 0748 part 8):
+  /// --target and its sysroot, so the header is read as the target sees
+  /// it (windows.h, a 32-bit long); empty for the host
+  pub cflags: List[Str] = []
+}
+
+/// The part of a binding's key a cross build's target adds ("" for the
+/// host), after ins_key's: the triple of cflags' --target.
+pub fn target_key(cflags: List[Str]) -> Str {
+  for f in cflags {
+    if f.starts_with("--target=") {
+      return "#target=${f.trim_prefix("--target=")}"
+    }
+  }
+  ""
 }
 
 /// An `in "F"... N...` clause of `use c` (decision 0748 part 7): the
@@ -181,6 +196,9 @@ struct Record {
   local: Bool = false
   /// (name, clang's type spelling)
   fields: List[(Str, Str)] = []
+  /// each field's type as the header writes it (HANDLE, not void *): a
+  /// handle field (decision #572 on ADR 0748, item 2)
+  written: List[Str] = []
 }
 
 /// A C enum defined in the header: its tag and (enumerator, value).
@@ -207,6 +225,16 @@ struct Binder {
   /// struct tag -> Xo type name: opaque handles, and flat structs
   /// (copied)
   handles: Map[Str, Str] = {}
+  /// the handle typedefs (decision #572 on ADR 0748: a typedef chain
+  /// ending in non-const void * whose name does not start with P or LP,
+  /// HANDLE and HPCON) by name, and their Xo handle types
+  vhandles: Map[Str, Str] = {}
+  /// the handle types an allocator returns (decision #573 on ADR 0748):
+  /// owned, freed at their last release
+  owned: Set[Str] = #{}
+  /// the defined structs a parameter points to (decision #574 on ADR
+  /// 0748): tag -> the owned handle type a block of one is
+  ostructs: Map[Str, Str] = {}
   structs: Map[Str, Str] = {}
   /// the enums the header defines, in source order (decision 0269 part 4)
   enums: List[CEnum] = []
@@ -214,6 +242,9 @@ struct Binder {
   consts: List[(Str, Int)] = []
   /// Xo names in use
   used: Set[Str] = #{}
+  /// an umbrella header's files (umbrella_files): the files whose
+  /// declarations it binds; empty for a header with its own
+  umbrella: Set[Str] = #{}
   /// the struct accessors over Bytes (decision 0748 part 2)
   access: List[Access] = []
   /// the `fails` names that cannot fail as written: (C name, why), the
@@ -276,9 +307,9 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
     Some(us) => us.join(",")
     None => "ffi"
   }
-  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}"
+  b.bnd.key = "c:${o.header}|${o.links.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${target_key(o.cflags)}"
   if b.bnd.local {
-    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}"
+    b.bnd.key = "c:${b.bnd.header_path}|${b.bnd.link_files.join(",")}|${b.bnd.link_libs.join(",")}|${effs}${fails_key(o.fails)}${ins_key(o.ins)}${target_key(o.cflags)}"
   }
   var pkey = b.bnd.key
   if b.bnd.local && !o.std_dir.is_empty() {
@@ -294,13 +325,19 @@ fn (var b: Binder) locate(os: Os) -> () ! Str uses (fs, proc, env) {
   b.clang = find_clang(os)?
   if !b.bnd.local {
     // a header on the include path: clang reports where it is
-    let ds = match dump_ast(os, b.clang, "#include <${o.header}>", []) {
+    let ds = match dump_ast(os, b.clang, "#include <${o.header}>", [], o.cflags) {
       Ok(d) => d
       Err(e) => return Err("${e} (a header path relative to the module directory, ${o.mod_dir}, was not found either)")
     }
     b.bnd.header_path = included_header(ds, o.header)
     if b.bnd.header_path.is_empty() {
-      return Err("clang read ${o.header} but found no declaration in it")
+      // an umbrella (windows.h, decision 0748 part 8): the headers it
+      // includes, less the C library's
+      b.umbrella = umbrella_files(ds, clib_dirs(os, b.clang, o.cflags))
+      if b.umbrella.is_empty() {
+        return Err("clang read ${o.header} but found no declaration in it")
+      }
+      b.bnd.header_path = o.header
     }
     b.decls = ds
     b.have_decls = true
@@ -324,6 +361,34 @@ fn included_header(ds: List[Decl], header: Str) -> Str {
     }
   }
   first
+}
+
+/// umbrella_files: the files of ds an umbrella header binds (one with no
+/// declarations of its own, as windows.h): every file it reaches but the
+/// C library's (a file in one of lib's directories).
+fn umbrella_files(ds: List[Decl], lib: Set[Str]) -> Set[Str] {
+  var out: Set[Str] = #{}
+  for d in ds {
+    if d.file.is_empty() || d.file.ends_with("xo_cbind_in.c") || lib.contains(dir_of(d.file)) {
+      continue
+    }
+    out.add(d.file)
+  }
+  out
+}
+
+/// The directories of the C library's headers for cflags' target: where
+/// stddef.h, stdint.h, stdlib.h, stdio.h and string.h and the headers
+/// they include are (none when clang cannot read them).
+fn clib_dirs(os: Os, clang: Str, cflags: List[Str]) -> Set[Str] uses (fs, proc, env) {
+  var out: Set[Str] = #{}
+  let ds = dump_ast(os, clang, "#include <stddef.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>", [], cflags).ok() ?? []
+  for d in ds {
+    if !d.file.is_empty() {
+      out.add(dir_of(d.file))
+    }
+  }
+  out
 }
 
 /// isLibName: a `link` value that names a library (-l): no path
@@ -418,6 +483,7 @@ fn (var b: Binder) nested_records(n: JN, local: Bool) {
     for f in jlist(e, "inner") {
       if is_obj(f) && jstr(f, "kind") == "FieldDecl" {
         r.fields.push((jstr(f, "name"), type_spelling(f)))
+        r.written.push(type_written(f))
       }
     }
     b.records[name] = r
@@ -436,7 +502,18 @@ fn (b: Binder) c_base(base: Str) -> Str {
 
 fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
   if !b.have_decls {
-    b.decls = dump_ast(os, b.clang, "#include \"${b.bnd.header_path}\"", b.bnd.include_dirs)?
+    b.decls = dump_ast(os, b.clang, "#include \"${b.bnd.header_path}\"", b.bnd.include_dirs, b.opts.cflags)?
+    let hp = b.bnd.header_path
+    if !b.decls.any(fn(d) { !d.file.is_empty() && (d.file == hp || b.abs(d.file) == hp) }) {
+      // a local umbrella (decision #572 on ADR 0748, item 4: a w.h of
+      // #include <windows.h> and <tlhelp32.h>): with no declarations of
+      // its own, it binds what its includes declare outside the C
+      // library, and its own macros
+      b.umbrella = umbrella_files(b.decls, clib_dirs(os, b.clang, b.opts.cflags))
+      if !b.umbrella.is_empty() {
+        b.umbrella.add(hp)
+      }
+    }
   }
   // typedefs and records from every file: the header's types may come
   // from the headers it includes
@@ -479,6 +556,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
               continue
             }
             r.fields.push((jstr(f, "name"), type_spelling(f)))
+            r.written.push(type_written(f))
           }
           untagged[jstr(n, "id")] = r
         }
@@ -497,6 +575,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
             continue
           }
           r.fields.push((jstr(f, "name"), type_spelling(f)))
+          r.written.push(type_written(f))
         }
       }
       b.records[name] = r
@@ -581,12 +660,36 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
       }
     }
   }
+  if !b.owned.is_empty() {
+    // a C pointer to an owned type (decision #573 on ADR 0748) is not a
+    // block Xo can free: a function that returns one is skipped
+    var kept: List[CFunc] = []
+    for f in fns {
+      if f.ret.kind == "handle" && b.owned.contains(f.ret.handle) {
+        b.bnd.skipped[f.xo] = "result: ${f.ret.handle}, a block an allocator of this binding owns (decision #573) (${f.sig})"
+        continue
+      }
+      kept.push(f)
+    }
+    fns = kept
+  }
+  // structs that begin with an owned struct (decision #574) before the
+  // `in` forms, which take every owned type
+  let outers = b.first_member_owners()
+  var forms = b.first_member_forms(fns, outers)
+  for g in b.in_handle_forms(fns) {
+    forms.push(g)
+  }
+  for g in forms {
+    fns.push(g)
+  }
   fns = fns.sort_by(fn(f: CFunc) -> Str { f.xo })
   // the header's integer macros (decision 0748 part 5), named as C
   // names them; one whose name Xo has taken, or cannot spell, is left out
   let include = if b.bnd.local { "#include \"${b.bnd.header_path}\"" } else { "#include <${b.opts.header}>" }
   let incs = if b.bnd.local { b.bnd.include_dirs } else { [] }
-  for (nm, v) in b.int_macros(os, include, incs, #{b.bnd.header_path})? {
+  let mfiles = if b.umbrella.is_empty() { #{b.bnd.header_path} } else { b.umbrella }
+  for (nm, v) in b.int_macros(os, include, incs, mfiles)? {
     if b.used.contains(nm) || xo_name(nm) != nm || b.enums.any(fn(e) { e.items.any(fn(it) { it.0 == nm }) }) {
       continue
     }
@@ -594,7 +697,7 @@ fn (var b: Binder) bind(os: Os) -> () ! Str uses (fs, proc, env) {
     b.consts.push((nm, v))
   }
   b.access = b.accessors()
-  b.bnd.bound = fns.len()
+  b.bnd.bound = fns.len() - forms.len()
   b.bnd.decl = b.decl_file(os, fns)
   b.bnd.adapter = b.adapter_file(fns)
   let stem = b.bnd.prefix[0..b.bnd.prefix.len() - 1]
@@ -629,6 +732,9 @@ fn write_if_changed(os: Os, path: Str, data: Str) -> () ! Str uses fs {
 fn (b: Binder) in_header(file: Str) -> Bool {
   if file.is_empty() {
     return false
+  }
+  if !b.umbrella.is_empty() {
+    return b.umbrella.contains(file)
   }
   file == b.bnd.header_path || b.abs(file) == b.bnd.header_path
 }

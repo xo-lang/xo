@@ -54,6 +54,14 @@ struct CParam {
   /// named by an `in` clause (decision 0748 part 7): an empty Bytes or
   /// View passes NULL
   inp: Bool = false
+  /// handle: a handle typedef's (decision #572), taken as `H?` (None
+  /// passes NULL); outh: the typedef C declares the local by
+  htd: Str = ""
+  /// bytes: the C name of the length parameter after it
+  len_name: Str = ""
+  /// handle: an owned struct's (decision #574), taken as `H?` (None
+  /// passes NULL)
+  opt: Bool = false
 }
 
 /// The 0-based parameter positions `in` clauses give the C function
@@ -123,6 +131,9 @@ struct CFunc {
   fail_on: Str = ""
   fail_value: Str = ""
   fail_source: Str = ""
+  /// an allocator (decision #573 on ADR 0748): the owned handle type it
+  /// returns as `T?`; "" for a function that is not one
+  alloc: Str = ""
 }
 
 /// Why `fails` cannot apply to f, or None: it needs an integer or pointer
@@ -187,6 +198,14 @@ fn decl_name(f: CFunc) -> Str {
 /// lengthName: a parameter name that reads as a buffer length.
 fn length_name(n: Str) -> Bool {
   let l = to_lower(n)
+  if l.starts_with("cch") || l.starts_with("lpcch") || l.starts_with("cb") || l.starts_with("lpcb") {
+    // a count of a name's characters (lpcchName) is still a count
+    return true
+  }
+  if l.contains("name") {
+    // lpFileName, filename_len... reads "len" inside "filename" (task #736)
+    return false
+  }
   // cap, capacity; Win32's counts of characters and bytes (cchName,
   // lpcchName, cbData, lpcbData; decision 0748 part 2)
   l == "n" || l.contains("len") || l.contains("size") || l.contains("count") || l.starts_with("n_") || l == "nbytes" || l.starts_with("cap") || l.starts_with("cch") || l.starts_with("lpcch") || l.starts_with("cb") || l.starts_with("lpcb")
@@ -218,9 +237,16 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
     Err(e) => return Err("result: ${e}")
   }
   let ru = b.wide_unit(q[0..i], rt)
+  let rh = match b.void_handle_of(q[0..i], 0) {
+    Some((h, 0)) => h
+    _ => ""
+  }
   if ru > 0 && rt.const_base {
     // `const wchar_t *` (LPCWSTR): a Str decoded up to the NUL
     f.ret = CRet{kind: "wstr", ct: rt, wide: ru}
+  } else if !rh.is_empty() {
+    // a handle typedef (decision #572 on ADR 0748): `H?`, None for NULL
+    f.ret = CRet{kind: "handle", ct: rt, handle: rh}
   } else {
     f.ret = match b.result(rt) {
       Ok(r) => r
@@ -235,6 +261,9 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
   }
   var names: Set[Str] = #{}
   let ins = b.in_set(cname)
+  // the size parameter of an allocator (decision #573 on ADR 0748): -1
+  // for none
+  var alloc_j = -1
   var k = 0
   while k < ps.len() {
     let p = ps[k]
@@ -250,12 +279,23 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       ct.const_base = true
     }
     var cp = CParam{cname: pn, ct: ct, inp: inp}
+    // the parameter after a buffer is its length, never a buffer itself
+    // (CryptEncrypt's `BYTE *pbData, DWORD *pdwDataLen, DWORD dwBufLen`:
+    // pdwDataLen before dwBufLen read as a second buffer, task #736)
+    let prev_buf = !f.params.is_empty() && f.params[f.params.len() - 1].kind == "buf"
     let wu = b.wide_unit(type_written(p), ct)
+    // a handle typedef's (HANDLE: 0 pointers above it, PHANDLE: 1)
+    let ph = b.void_handle_td(type_written(p)) ?? ("", "", -1)
     var wlen = false
     if wu > 0 && ct.const_base && b.length_after(ps, k) {
       wlen = (b.parse_type(type_spelling(ps[k + 1])).ok() ?? CType{ptr: 1}).ptr == 0
     }
-    if wu > 0 && ct.const_base {
+    if k == alloc_j {
+      // the allocator's size (decision #573): a local the adapter passes
+      // twice, C's size after the first call
+      cp.kind = "allocsz"
+      cp.sc = scalar_of(CType{base: ct.base, llp64: ct.llp64}) ?? Scalar{}
+    } else if wu > 0 && ct.const_base {
       // `const wchar_t *s` (WCHAR, LPCWSTR; decision 0748): a Str passed
       // as UTF-16 (UTF-32 where wchar_t is 4 bytes) with a NUL after it;
       // with a length parameter after it, that many units
@@ -287,6 +327,13 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
           }
         }
       }
+    } else if ph.2 == 0 {
+      // a handle typedef (decision #572 on ADR 0748): `H?`, None passes
+      // NULL
+      cp.kind = "handle"
+      cp.handle = ph.0
+      cp.htd = ph.1
+      f.replay = "handle"
     } else if ct.ptr == 1 && is_byte_base(ct.base) && ct.const_base {
       var next = CType{}
       var next_ok = false
@@ -302,6 +349,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       if next_ok && is_int_base(next) && (inp || length_name(jstr(ps[k + 1], "name"))) {
         cp.kind = if ct.base == "char" { "strn" } else { "bytes" }
         cp.len_ct = next
+        cp.len_name = jstr(ps[k + 1], "name")
         k += 1
       } else if ct.base == "char" {
         cp.kind = "str"
@@ -311,7 +359,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
     } else if inp && ct.ptr == 1 && !view_elem(ct).is_empty() && !b.in_len_after(ps, k) {
       // a lone number pointer named by `in`: the number copied in
       cp.kind = "scalarp"
-      cp.sc = scalar_of(CType{base: ct.base}) ?? Scalar{}
+      cp.sc = scalar_of(CType{base: ct.base, llp64: ct.llp64}) ?? Scalar{}
     } else if ct.ptr == 1 && ct.const_base && !view_elem(ct).is_empty() {
       // `const float *p, int n`: a View[Float32], its bytes in place for
       // the length of the call and n its count
@@ -331,7 +379,7 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       cp.kind = "view"
       cp.handle = view_elem(ct)
       k += 1
-    } else if ct.ptr == 1 && !ct.const_base && (ct.base is "void" | "char" || scalar_of(CType{base: ct.base}) != None) && b.length_after(ps, k) {
+    } else if ct.ptr == 1 && !ct.const_base && !prev_buf && (ct.base is "void" | "char" || scalar_of(CType{base: ct.base, llp64: ct.llp64}) != None) && b.length_after(ps, k) {
       // `T *buf` before its length (decision 0748 part 2): a buffer the
       // adapter allocates, as many T as the length parameter holds when
       // the call starts (the Xo argument), zeroed; C's bytes come back
@@ -339,18 +387,26 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       // (a `T *len` that C sets; none when it is past the capacity, the
       // size C needs) or the whole capacity (a length passed by value)
       cp.kind = "buf"
-    } else if ct.ptr == 1 && !ct.const_base && !(ct.base is "void" | "char") && scalar_of(CType{base: ct.base}) != None && !b.length_after(ps, k) {
+    } else if ct.ptr == 1 && !ct.const_base && !(ct.base is "void" | "char") && scalar_of(CType{base: ct.base, llp64: ct.llp64}) != None && (prev_buf || !b.length_after(ps, k)) {
       // `T *p` to one number (decision 0748 part 1): in-out, the value
       // passed in and the value C left there returned as an extra result
       cp.kind = "inout"
-      cp.sc = scalar_of(CType{base: ct.base}) ?? Scalar{}
+      cp.sc = scalar_of(CType{base: ct.base, llp64: ct.llp64}) ?? Scalar{}
     } else if ct.ptr == 1 && ct.base.starts_with("struct ") && b.flat_defined(ct.base) {
       // a pointer to a flat struct the header defines (decision 0748
       // part 3): copied in field by field, and for a pointer that is not
       // const copied back out as an extra result; any other struct
       // pointer stays an opaque handle
       cp.kind = if ct.const_base { "structp" } else { "inout" }
-      cp.st = b.flat_struct(CType{base: ct.base}).ok() ?? Flat{}
+      cp.st = b.flat_struct(CType{base: ct.base, llp64: ct.llp64}).ok() ?? Flat{}
+    } else if ct.ptr == 1 && ct.base.starts_with("struct ") && b.defined_struct(ct.base) {
+      // a pointer to a struct the header defines that is not flat
+      // (decision #574 on ADR 0748): an Xo owned block of C memory, `H?`
+      // (None passes NULL)
+      cp.kind = "handle"
+      cp.handle = b.owned_struct(ct.base.trim_prefix("struct "))
+      cp.opt = true
+      f.replay = "handle"
     } else if ct.ptr == 1 && ct.base.starts_with("struct ") {
       let h = match b.handle(ct) {
         Ok(x) => x
@@ -358,6 +414,28 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
       }
       cp.kind = "handle"
       cp.handle = h
+      f.replay = "handle"
+      let sz = b.alloc_size_after(ps, k)
+      if f.alloc.is_empty() && !ct.const_base && sz > k {
+        // an incomplete struct pointer followed by a size pointer
+        // (decision #573 on ADR 0748: InitializeProcThreadAttributeList's
+        // lpAttributeList ... lpSize): an allocator. The adapter asks C
+        // for the size with NULL, allocates it, calls again, and returns
+        // the block as the handle type, freed at its last release
+        cp.kind = "alloc"
+        f.alloc = h
+        alloc_j = sz
+        b.owned.add(h)
+      }
+    } else if ph.2 == 1 {
+      // a pointer to one with no length after it (PHANDLE, HPCON *): an
+      // out handle C sets, an extra `H?` result
+      if ct.const_base || b.length_after(ps, k) {
+        return Err("parameter ${pn}: ${ctype_str(ct)} (a pointer Xo cannot fill: an output parameter or a mutable buffer)")
+      }
+      cp.kind = "outh"
+      cp.handle = ph.0
+      cp.htd = ph.1
       f.replay = "handle"
     } else {
       return Err("parameter ${pn}: ${ctype_str(ct)} (a pointer Xo cannot fill: an output parameter or a mutable buffer)")
@@ -374,11 +452,177 @@ fn (var b: Binder) function(n: JN) -> CFunc ! Str {
   if f.ret.kind == "handle" {
     f.replay = "handle"
   }
-  if f.params.any(fn(p) { p.kind is "inout" | "buf" }) && !(f.ret.kind is "void" | "scalar" | "str" | "wstr" | "bytes" | "struct") {
+  if !f.alloc.is_empty() {
+    if !(f.ret.kind is "void" | "scalar") || f.params.any(fn(p) { p.kind is "inout" | "buf" | "outh" }) {
+      return Err("an allocator (decision #573) returns its block alone: not beside a ${f.ret.kind} result or out parameters")
+    }
+  }
+  if f.params.any(fn(p) { p.kind is "inout" | "buf" | "outh" }) && !(f.ret.kind is "void" | "scalar" | "str" | "wstr" | "bytes" | "struct") {
     return Err("result: a ${f.ret.kind} result beside pointer parameters (out parameters bind beside a number, Str, Bytes or no result)")
   }
   b.used.add(f.xo)
   Ok(f)
+}
+
+/// The functions that pass a handle of the binding at an `in` position
+/// of C type void * (decision #573 on ADR 0748: UpdateProcThreadAttribute's
+/// lpValue is the HPCON itself): for each such function and each handle
+/// type of the binding, f_<handle> takes `H?` (None passes NULL) at that
+/// position and the length after it as a number. Xo has no type that is
+/// either Bytes or a handle, so the Bytes form keeps its name.
+fn (var b: Binder) in_handle_forms(fns: List[CFunc]) -> List[CFunc] {
+  var hs: List[(Str, Str)] = []
+  for td in b.vhandles.keys().sort() {
+    hs.push((b.vhandles.get(td) ?? "", td))
+  }
+  for h in b.owned.to_list().sort() {
+    hs.push((h, ""))
+  }
+  var out: List[CFunc] = []
+  for f in fns {
+    var at = -1
+    for (i, p) in f.params.indexed() {
+      if at < 0 && p.kind == "bytes" && p.inp && p.ct.ptr == 1 && p.ct.base == "void" {
+        at = i
+      }
+    }
+    if at < 0 {
+      continue
+    }
+    for (h, td) in hs {
+      var g = f
+      g.xo = "${f.xo}_${snake(h)}"
+      if b.used.contains(g.xo) || (!g.fail_on.is_empty() && b.used.contains("fails_raw_${g.xo}")) {
+        b.bnd.skipped[g.xo] = "the name is taken (the ${h} form of ${f.xo}, decision #573)"
+        continue
+      }
+      b.used.add(g.xo)
+      if !g.fail_on.is_empty() {
+        b.used.add("fails_raw_${g.xo}")
+      }
+      var ps: List[CParam] = []
+      for (i, p) in f.params.indexed() {
+        if i != at {
+          ps.push(p)
+          continue
+        }
+        ps.push(CParam{xo: p.xo, cname: p.cname, kind: "inh", ct: p.ct, handle: h, htd: td})
+        var ln = xo_name(snake(p.len_name))
+        if ln.is_empty() || ln == "_" || f.params.any(fn(q) { q.xo == ln }) {
+          ln = "${p.xo}_len"
+        }
+        ps.push(CParam{xo: ln, cname: p.len_name, kind: "scalar", ct: p.len_ct, sc: scalar_of(p.len_ct) ?? Scalar{}})
+      }
+      g.params = ps
+      g.replay = "handle"
+      out.push(g)
+    }
+  }
+  out
+}
+
+/// Whether base names a complete struct (not a union) the header
+/// defines.
+fn (b: Binder) defined_struct(base: Str) -> Bool {
+  match b.records.get(base.trim_prefix("struct ")) {
+    Some(r) => r.complete && !r.is_union
+    None => false
+  }
+}
+
+/// The owned handle type of the defined struct tag (decision #574 on ADR
+/// 0748): a zeroed block of sizeof the struct that `<tag>_new` makes and
+/// the last release frees.
+fn (var b: Binder) owned_struct(tag: Str) -> Str {
+  if let Some(h) = b.ostructs.get(tag) {
+    return h
+  }
+  var h = upper_camel(tag)
+  while b.used.contains(h) {
+    h = "${h}_"
+  }
+  b.used.add(h)
+  b.handles[tag] = h
+  b.owned.add(h)
+  b.ostructs[tag] = h
+  h
+}
+
+/// The defined structs whose first member is an owned struct
+/// (decision #574 on ADR 0748: STARTUPINFOEXW begins with STARTUPINFOW)
+/// are owned too, each passed where C takes its first member's pointer;
+/// (the outer tag, the inner tag) for each, outermost last.
+fn (var b: Binder) first_member_owners() -> List[(Str, Str)] {
+  var out: List[(Str, Str)] = []
+  var grew = true
+  var rounds = 0
+  while grew && rounds < 8 {
+    grew = false
+    rounds += 1
+    for tag in b.records.keys().sort() {
+      let r = b.records.get(tag) ?? Record{name: tag}
+      if !r.complete || r.is_union || r.fields.is_empty() || b.ostructs.contains(tag) {
+        continue
+      }
+      let ct = b.parse_type(r.fields[0].1).ok() ?? CType{ptr: 1}
+      if ct.ptr != 0 || !ct.base.starts_with("struct ") {
+        continue
+      }
+      let inner = ct.base.trim_prefix("struct ")
+      if !b.ostructs.contains(inner) || inner == tag {
+        continue
+      }
+      b.owned_struct(tag)
+      out.push((tag, inner))
+      grew = true
+    }
+  }
+  out
+}
+
+/// The forms of the functions that take an owned struct's pointer for
+/// each struct that begins with it (first_member_owners): f_<outer>
+/// takes the outer struct's handle at the first such position.
+fn (var b: Binder) first_member_forms(fns: List[CFunc], outers: List[(Str, Str)]) -> List[CFunc] {
+  var out: List[CFunc] = []
+  for f in fns {
+    for (outer, inner) in outers {
+      let ih = b.ostructs.get(inner) ?? ""
+      let oh = b.ostructs.get(outer) ?? ""
+      var at = -1
+      for (i, p) in f.params.indexed() {
+        if at < 0 && p.kind == "handle" && p.opt && p.handle == ih {
+          at = i
+        }
+      }
+      if at < 0 {
+        continue
+      }
+      var g = f
+      g.xo = "${f.xo}_${snake(oh)}"
+      if b.used.contains(g.xo) || (!g.fail_on.is_empty() && b.used.contains("fails_raw_${g.xo}")) {
+        b.bnd.skipped[g.xo] = "the name is taken (the ${oh} form of ${f.xo}, decision #574)"
+        continue
+      }
+      b.used.add(g.xo)
+      if !g.fail_on.is_empty() {
+        b.used.add("fails_raw_${g.xo}")
+      }
+      var ps: List[CParam] = []
+      for (i, p) in f.params.indexed() {
+        if i == at {
+          var q = p
+          q.handle = oh
+          ps.push(q)
+        } else {
+          ps.push(p)
+        }
+      }
+      g.params = ps
+      out.push(g)
+    }
+  }
+  out
 }
 
 /// Whether base names a struct the header defines that copies as a flat
@@ -397,9 +641,31 @@ fn (b: Binder) length_after(ps: List[JN], k: Int) -> Bool {
     return false
   }
   match b.parse_type(type_spelling(ps[k + 1])) {
-    Ok(t) => (is_int_base(t) || (t.ptr == 1 && is_int_base(CType{base: t.base}))) && length_name(jstr(ps[k + 1], "name"))
+    // a length C fills is a non-const number pointer (DWORD *lpcbData);
+    // `const char *lpFileName` is a string (task #736)
+    Ok(t) => (is_int_base(t) || (t.ptr == 1 && !t.const_base && t.base != "char" && is_int_base(CType{base: t.base, llp64: t.llp64}))) && length_name(jstr(ps[k + 1], "name"))
     Err(_) => false
   }
+}
+
+/// The position of the size pointer after an allocator's block at k
+/// (decision #573 on ADR 0748): the first later parameter that is a
+/// pointer to an integer C sets with a name that reads as a length
+/// (PSIZE_T lpSize); -1 for none.
+fn (b: Binder) alloc_size_after(ps: List[JN], k: Int) -> Int {
+  var j = k + 1
+  while j < ps.len() {
+    match b.parse_type(type_spelling(ps[j])) {
+      Ok(t) => {
+        if t.ptr == 1 && !t.const_base && t.base != "char" && is_int_base(CType{base: t.base, llp64: t.llp64}) && length_name(jstr(ps[j], "name")) {
+          return j
+        }
+      }
+      Err(_) => {}
+    }
+    j += 1
+  }
+  -1
 }
 
 /// Whether parameter k+1 is an integer passed by value (the length of
@@ -417,6 +683,9 @@ fn (b: Binder) in_len_after(ps: List[JN], k: Int) -> Bool {
 /// The results of f in order: its C result (none for void), then each
 /// in-out parameter's value after the call.
 fn result_types(f: CFunc) -> List[Str] {
+  if !f.alloc.is_empty() {
+    return ["${f.alloc}?"]
+  }
   var rs: List[Str] = []
   match f.ret.kind {
     "scalar" => rs.push(f.ret.sc.xo)
@@ -430,6 +699,8 @@ fn result_types(f: CFunc) -> List[Str] {
   for p in f.params {
     if p.kind == "inout" {
       rs.push(param_xo_type(p))
+    } else if p.kind == "outh" {
+      rs.push("${p.handle}?")
     } else if p.kind == "buf" {
       rs.push(if p.wide > 0 { "Str" } else { "Bytes" })
     }
@@ -499,12 +770,80 @@ fn (b: Binder) mut_struct(t: CType) -> (Str, Str)? {
   if !r.complete || r.is_union || r.fields.len() != 2 || r.fields[0].0.is_empty() || r.fields[1].0.is_empty() {
     return None
   }
+  if !r.written.is_empty() && b.handle_typedef(r.written[0].trim()) {
+    // a handle and a count (`HANDLE h; DWORD n`) is no byte window: a
+    // flat struct with a handle field (decision #572 on ADR 0748, item 2)
+    return None
+  }
   let pt = b.parse_type(r.fields[0].1).ok()?
   let nt = b.parse_type(r.fields[1].1).ok()?
   if pt.ptr != 1 || !is_byte_base(pt.base) || pt.const_base || !is_int_base(nt) {
     return None
   }
   Some((r.fields[0].0, r.fields[1].0))
+}
+
+/// The handle type a written type q names (decision #572 on ADR 0748)
+/// and how many pointers sit above it (HANDLE: 0; PHANDLE, HANDLE *: 1),
+/// following typedefs; None for any other type.
+fn (var b: Binder) void_handle_of(q: Str, depth: Int) -> (Str, Int)? {
+  let (h, _, n) = b.void_handle_td_depth(q, depth)?
+  Some((h, n))
+}
+
+fn (var b: Binder) void_handle_td(q: Str) -> (Str, Str, Int)? {
+  b.void_handle_td_depth(q, 0)
+}
+
+/// void_handle_of with the handle typedef's C name.
+fn (var b: Binder) void_handle_td_depth(q: Str, depth: Int) -> (Str, Str, Int)? {
+  if depth > 20 {
+    return None
+  }
+  var words: List[Str] = []
+  var stars = 0
+  for w in fields(q.split("*").join(" * ")) {
+    if w == "*" {
+      stars += 1
+    } else if !(w is "const" | "volatile" | "__restrict" | "restrict") {
+      words.push(w)
+    }
+  }
+  if words.len() != 1 {
+    return None
+  }
+  let name = words[0]
+  if b.handle_typedef(name) {
+    if let Some(h) = b.vhandles.get(name) {
+      return Some((h, name, stars))
+    }
+    var h = upper_camel(snake(name))
+    while b.used.contains(h) {
+      h = "${h}_"
+    }
+    b.used.add(h)
+    b.vhandles[name] = h
+    return Some((h, name, stars))
+  }
+  let u = b.sugar.get(name)?
+  if u == name {
+    return None
+  }
+  let (h, td, n) = b.void_handle_td_depth(u, depth + 1)?
+  Some((h, td, n + stars))
+}
+
+/// Whether typedef name is a handle (decision #572 on ADR 0748): its
+/// chain ends in non-const void *, and its name does not start with P or
+/// LP (PVOID, LPVOID stay as they are).
+fn (b: Binder) handle_typedef(name: Str) -> Bool {
+  if name.starts_with("P") || name.starts_with("LP") || !b.sugar.contains(name) {
+    return false
+  }
+  match b.parse_type(name) {
+    Ok(t) => t.base == "void" && t.ptr == 1 && !t.const_base
+    Err(_) => false
+  }
 }
 
 /// handle: the Xo handle type of a pointer to a struct the header does
@@ -546,14 +885,22 @@ fn (var b: Binder) flat_struct(t: CType) -> Flat ! Str {
   }
   var st = Flat{tag: tag}
   var seen: Set[Str] = #{}
-  for fd in r.fields {
+  for (fi, fd) in r.fields.indexed() {
     let ft = match b.parse_type(fd.1) {
       Ok(x) => x
       Err(e) => return Err("${t.base} field ${fd.0}: ${e}")
     }
-    let sc = match scalar_of(ft) {
-      Some(s) => s
-      None => return Err("${t.base} field ${fd.0} is ${ctype_str(ft)}, not a scalar (only flat structs of numbers and Bools are copied)")
+    var sc = Scalar{}
+    match scalar_of(ft) {
+      Some(s) => sc = s
+      None => {
+        // a handle field (decision #572 on ADR 0748, item 2: HANDLE
+        // hProcess): `H?`, copied as the pointer
+        match b.void_handle_td(if fi < r.written.len() { r.written[fi] } else { fd.1 }) {
+          Some((h, td, 0)) => sc = Scalar{xo: "${h}?", c: td}
+          _ => return Err("${t.base} field ${fd.0} is ${ctype_str(ft)}, not a scalar (only flat structs of numbers, Bools and handles are copied)")
+        }
+      }
     }
     if fd.0.is_empty() {
       return Err("${t.base} field ${fd.0} is ${ctype_str(ft)}, not a scalar (only flat structs of numbers and Bools are copied)")
@@ -635,7 +982,22 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
   if !b.handles.is_empty() {
     sb.write("\n// Handles (opaque C pointers)\n\n")
     for tag in sorted_keys(b.handles) {
-      sb.write("/// C: struct ${tag} *\nstruct ${b.handles.get(tag) ?? ""} {}\n")
+      let h = b.handles.get(tag) ?? ""
+      if b.ostructs.contains(tag) {
+        // decision #574 on ADR 0748
+        sb.write("/// C: struct ${tag} *, a zeroed block of it ${b.ostruct_new(tag)} makes\n/// @c_owned: freed when its last reference goes\nstruct ${h} {}\n")
+      } else if b.owned.contains(h) {
+        // decision #573 on ADR 0748: the checker reads the marker
+        sb.write("/// C: struct ${tag} *, a block an allocator of this binding made\n/// @c_owned: freed when its last reference goes\nstruct ${h} {}\n")
+      } else {
+        sb.write("/// C: struct ${tag} *\nstruct ${h} {}\n")
+      }
+    }
+  }
+  if !b.vhandles.is_empty() {
+    sb.write("\n// Handles (C typedefs of void *, decision #572 on ADR 0748)\n\n")
+    for td in sorted_keys(b.vhandles) {
+      sb.write("/// C: ${td}\nstruct ${b.vhandles.get(td) ?? ""} {}\n")
     }
   }
   if !b.structs.is_empty() {
@@ -691,7 +1053,7 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
     }
     var ps: List[Str] = []
     for p in f.params {
-      if p.kind == "buf" {
+      if p.kind is "buf" | "outh" | "alloc" | "allocsz" {
         continue
       }
       ps.push("${p.xo}: ${param_xo_type(p)}")
@@ -722,7 +1084,7 @@ fn (var b: Binder) decl_file(os: Os, fns: List[CFunc]) -> Str uses proc {
       var ps: List[Str] = []
       var args: List[Str] = []
       for p in f.params {
-        if p.kind == "buf" {
+        if p.kind is "buf" | "outh" | "alloc" | "allocsz" {
           continue
         }
         ps.push("${p.xo}: ${param_xo_type(p)}")
@@ -752,7 +1114,8 @@ fn param_xo_type(p: CParam) -> Str {
     "str" | "strn" | "wstr" | "wstrn" => "Str"
     "bytes" => "Bytes"
     "view" => "View[${p.handle}]"
-    "handle" => p.handle
+    "handle" => if p.htd.is_empty() && !p.opt { p.handle } else { "${p.handle}?" }
+    "inh" => "${p.handle}?"
     "struct" | "structp" => p.st.xo
     _ => "?"
   }
@@ -790,6 +1153,10 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   sb.write("// Code generated by xo bind --c from C header ${bnd.header}. DO NOT EDIT.\n")
   sb.write("// Adapters with the calling convention of the native runtime (decision 0116).\n\n")
   sb.write("#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n")
+  // a PE link keeps only the adapters the program calls (pestrip.xo
+  // coff_cgc; compiled with -ffunction-sections, cffi.xo c_objects), so
+  // windows.h's every function does not import from every DLL (task #736)
+  sb.write("#if defined(_WIN32)\n__asm__(\".section .xocgc,\\\"n\\\"\\n.text\\n\");\n#endif\n")
   let fails = fns.any(fn(f: CFunc) -> Bool { !f.fail_on.is_empty() })
   if fails {
     // `fails` (decision 0748 part 4): errno, GetLastError and the text
@@ -812,6 +1179,19 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
   // W_CSEQ_I word, as llrt pool.xo c_enter and c_leave do; Windows keeps
   // the runtime's functions (its TLS block needs _tls_index)
   sb.write("int64_t xo_x_cffi_str(int64_t p, int64_t n, int64_t lenp);\n")
+  if !b.owned.is_empty() {
+    // owned blocks (decision #573 on ADR 0748): llrt cabi.xo cffi_owned
+    // makes the handle (count, free function, the block, xo_cffi_free);
+    // the zero handle (None) has no free function and unwraps to NULL
+    sb.write("int64_t xo_x_cffi_owned(int64_t p, int64_t f);\n")
+    if b.access.any(fn(a) { a.slots > 0 }) {
+      // the references an owned struct's handle fields keep (decision
+      // #574 on ADR 0748)
+      sb.write("void xo_x_cffi_keep(int64_t o);\nvoid xo_x_cffi_drop(int64_t o);\n")
+    }
+    sb.write("static void xo_cffi_free(void *p, int64_t u) {\n\t(void)u;\n\tfree(p);\n}\n")
+    sb.write("static void *xo_cffi_owned_ptr(int64_t o) {\n\treturn (o && ((const int64_t *)(intptr_t)o)[1]) ? ((void *const *)(intptr_t)o)[2] : NULL;\n}\n")
+  }
   sb.write(c_mark_prelude())
   sb.write("static char *xo_cffi_cstr(const char *p, int64_t n) {\n\tchar *s = malloc((size_t)n + 1);\n\tif (!s) {\n\t\tabort();\n\t}\n\tif (n > 0) {\n\t\tmemcpy(s, p, (size_t)n);\n\t}\n\ts[n] = 0;\n\treturn s;\n}\n")
   // wide strings (decision 0748): UTF-8 to UTF-16 or UTF-32 and back,
@@ -907,9 +1287,40 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
           pre.push("${p.sc.c} ${a}_v = ${conv_in(p.sc, a)};")
           args.push("&${a}_v")
         }
+        "alloc" => {
+          // the block: NULL for the size query, then the adapter's
+          args.push("(${b.c_base(p.ct.base)} *)xo_blk")
+        }
+        "allocsz" => {
+          pre.push("${p.sc.c} ${a}_v = 0;")
+          args.push("&${a}_v")
+        }
+        "inh" => {
+          // a handle at an `in` void * position (decision #573): the
+          // pointer itself
+          params.push("int64_t ${a}")
+          if b.owned.contains(p.handle) {
+            args.push("xo_cffi_owned_ptr(${a})")
+          } else {
+            args.push("(void *)(intptr_t)${a}")
+          }
+        }
         "handle" => {
           params.push("int64_t ${a}")
-          args.push("(${b.c_base(p.ct.base)} *)(intptr_t)${a}")
+          if b.owned.contains(p.handle) {
+            // an owned handle (decision #573): its block
+            args.push("(${b.c_base(p.ct.base)} *)xo_cffi_owned_ptr(${a})")
+          } else if p.htd.is_empty() {
+            args.push("(${b.c_base(p.ct.base)} *)(intptr_t)${a}")
+          } else {
+            args.push("(${p.htd})(intptr_t)${a}")
+          }
+        }
+        "outh" => {
+          // an out handle (decision #572): a local C sets, NULL first
+          pre.push("${p.htd} ${a}_v = 0;")
+          args.push("&${a}_v")
+          outs.push(("int64_t", "(int64_t)(intptr_t)${a}_v", pi))
         }
         "inout" => {
           if p.st.xo.is_empty() {
@@ -1028,6 +1439,29 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       stores.push(l)
     }
     post = stores
+    if !f.alloc.is_empty() {
+      // an allocator (decision #573 on ADR 0748): the size from a call
+      // with NULL, the block, the call again; the result is 0 (None) when
+      // C gives no size, else the owned handle xo_<sym>_h returns
+      var sz = ""
+      for (pi, p) in f.params.indexed() {
+        if p.kind == "allocsz" {
+          sz = "xo_a${pi}_v"
+        }
+      }
+      sb.write("\nstatic _Thread_local int64_t ${sym}_hs;\n")
+      ret = "int64_t"
+      body.push("void *xo_blk = NULL;")
+      body.push("xo_c_enter();")
+      body.push("${call};")
+      body.push("xo_c_leave();")
+      body.push("int64_t xo_r = 0;")
+      body.push("if (${sz} > 0) {\n\t\txo_blk = calloc(1, (size_t)${sz});\n\t\tif (!xo_blk) {\n\t\t\tabort();\n\t\t}\n\t\txo_c_enter();\n\t\t${call};\n\t\txo_c_leave();\n\t\t${sym}_hs = xo_x_cffi_owned((int64_t)(intptr_t)xo_blk, (int64_t)(intptr_t)&xo_cffi_free);\n\t\txo_r = 1;\n\t}")
+      for l in post {
+        body.push(l)
+      }
+      body.push("return xo_r;")
+    } else {
     match f.ret.kind {
       "void" => {
         body.push("xo_c_enter();")
@@ -1149,6 +1583,7 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       }
       _ => {}
     }
+    }
     if params.is_empty() {
       params = ["void"]
     }
@@ -1157,6 +1592,11 @@ fn (b: Binder) adapter_file(fns: List[CFunc]) -> Str {
       sb.write("\t${l}\n")
     }
     sb.write("}\n")
+    if !f.alloc.is_empty() {
+      // the owned handle of the last call, taken once (compiler/ssa
+      // c_handle_opt)
+      sb.write("\nint64_t ${sym}_h(void) {\n\tint64_t xo_o = ${sym}_hs;\n\t${sym}_hs = 0;\n\treturn xo_o;\n}\n")
+    }
     for (j, o) in outs.indexed() {
       let k = j + first
       if o.0 == "B" {

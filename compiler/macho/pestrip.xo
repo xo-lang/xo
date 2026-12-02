@@ -15,6 +15,20 @@ fn coff_atoms(ob: CObj) -> Bool {
   false
 }
 
+/// Whether ob is a `use c` adapter compiled one function and one datum
+/// per section (its .xocgc marker, cffi.xo c_inputs): the link keeps
+/// only the sections the program reaches, as an atoms mode object's,
+/// so an adapter of a header's every function (windows.h's 2015) imports
+/// only the functions the program calls (task #736). It is not split.
+fn coff_cgc(ob: CObj) -> Bool {
+  for s in ob.sects {
+    if s.name == ".xocgc" {
+      return true
+    }
+  }
+  false
+}
+
 /// Whether symbol i of ob is a section's symbol (static, value 0, its
 /// auxiliary record next).
 fn coff_secsym(ob: CObj, i: Int) -> Bool {
@@ -326,7 +340,7 @@ fn coff_live(objs: List[CObj], roots: List[Str], weaks: List[Map[Str, Bool]]) ->
       l.push(false)
     }
     live.push(l)
-    atoms.push(coff_atoms(ob))
+    atoms.push(coff_atoms(ob) || coff_cgc(ob))
   }
   // the globals as link_pe_layout resolves them: the first definition,
   // a strong one over a weak one (.xoweak)

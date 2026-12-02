@@ -225,3 +225,64 @@ test "COFF atoms: references into another function are relocations to it" {
 test "COFF without atoms: the same references are resolved in place" {
   expect(coff_text_relocs(coff_atoms_src(false))) == []
 }
+
+test "a bigobj COFF object reads: 32 bit section numbers and 20 byte symbols" {
+  // clang writes a bigobj past 65279 sections (a `use c` adapter of
+  // windows.h compiled one function per section, task #736); read_coff
+  // said "not an x86-64 or ARM64 COFF object"
+  var o = new_out(256)
+  o.u16(0)
+  o.u16(0xffff)
+  o.u16(2)
+  o.u16(IMAGE_FILE_MACHINE_ARM64)
+  o.zeros(4 + 16 + 4 + 4 + 4 + 4)
+  o.u32(1)
+  o.u32(100)
+  o.u32(4)
+  // the section header at 56, its data at 96
+  o.name(".text", 8)
+  o.u32(0)
+  o.u32(0)
+  o.u32(4)
+  o.u32(96)
+  o.zeros(12)
+  o.u32(IMAGE_SCN_CNT_CODE)
+  o.u32(0xd65f03c0)
+  // .text with one auxiliary record, f at 0 in section 1, a at -1
+  o.name(".text", 8)
+  o.u32(0)
+  o.u32(1)
+  o.u16(0)
+  o.u8(3)
+  o.u8(1)
+  o.zeros(20)
+  o.name("f", 8)
+  o.u32(0)
+  o.u32(1)
+  o.u16(0x20)
+  o.u8(IMAGE_SYM_CLASS_EXTERNAL)
+  o.u8(0)
+  o.name("a", 8)
+  o.u32(7)
+  o.u32(0xffffffff)
+  o.u16(0)
+  o.u8(3)
+  o.u8(0)
+  o.u32(4)
+  let c = match read_coff("big.obj", o.done()) {
+    Ok(x) => x
+    Err(e) => fault(e)
+  }
+  expect(c.machine) == IMAGE_FILE_MACHINE_ARM64
+  expect(c.sects.len()) == 1
+  expect(c.sects[0].name) == ".text"
+  expect(c.sects[0].size) == 4
+  expect(c.syms.len()) == 4
+  expect(c.syms[1].aux) == true
+  expect(c.syms[2].name) == "f"
+  expect(c.syms[2].sect) == 1
+  expect(c.syms[2].class) == IMAGE_SYM_CLASS_EXTERNAL
+  expect(c.syms[3].name) == "a"
+  expect(c.syms[3].sect) == -1
+  expect(c.syms[3].value) == 7
+}

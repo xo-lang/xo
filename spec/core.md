@@ -2343,7 +2343,11 @@ fn main(os: Os) {
   as needed, names what to link: a C source, object, or archive relative
   to the module directory (`tiny.c`, `libtiny.a`), or a library name
   without `/` or extension (`z` links `-lz`). `as` sets the local name;
-  the default is the header's base name in snake_case.
+  the default is the header's base name in snake_case. A header with no
+  declarations of its own (`windows.h`, or a local `w.h` that only
+  includes `windows.h` and `tlhelp32.h`) binds what the headers it
+  includes declare, less the C library's, and its own macros (decision
+  0748 part 8, xw decision #572).
 - The checker binds the header with clang's AST dump
   (`xo bind --c <header>` does it explicitly) into `.xo/cbind/` (or `$XO_CBIND_DIR`): an
   Xo declaration file and a C adapter that the native build compiles and
@@ -2382,7 +2386,30 @@ fn main(os: Os) {
   same fields, copied; a pointer to a struct the header
   declares but does not define is an opaque handle type (a result is
   `T?`, None for NULL). Handles are not comparable (2.9) and Xo never frees
-  them: call the library's free function.
+  them: call the library's free function. A typedef chain ending in
+  non-const `void *` whose name does not start with `P` or `LP` is a
+  handle type too, named after the typedef (Win32's `HANDLE` is
+  `Handle`, `HPCON` is `Hpcon`; xw decision #572): a result is `H?`, a
+  parameter takes `H?` (None passes NULL), and a pointer to one with no
+  length after it (`PHANDLE`, `HPCON *`) is an out handle, an extra `H?`
+  result. `PVOID` and `LPVOID` are not handles.
+- Owned C blocks (decision 0748, xw decisions #573 and #574): a pointer
+  to an undefined struct followed later by a pointer to a size
+  (`InitializeProcThreadAttributeList`) is an allocator: the Xo function
+  returns `T?`, a block of the size C asks for. A pointer parameter to a
+  defined struct that is not flat (one with pointers or arrays) takes
+  `S?` (None passes NULL), a block `TAG_new()` makes zeroed. Both types
+  are counted handles: Xo frees the block at its last release, and a
+  function returning such a pointer is skipped. A struct whose first
+  member is such a struct (`STARTUPINFOEXW`) has its own `TAG_new()`
+  and passes where C takes the inner pointer through the form
+  `f_<outer>`. `TAG_FIELD(s)` and `TAG_set_FIELD(s, v)` read and set a
+  number, Bool, char array (`Str`), array element (index arguments) or
+  handle field (`H?`) in the block; setting a field that holds an owned
+  handle keeps a reference to it until the field is set again or the
+  block is freed, and such a field has no getter. An `in` position of C
+  type `void *` also takes a handle of the binding, as the pointer
+  itself, through the form `f_<handle>`.
 - Pointer parameters C writes through (decision 0748 parts 1 and 3): a
   non-const `T *p` to one number or `_Bool` (not followed by a length
   parameter, which makes it a buffer) is in-out: the Xo function takes
@@ -2419,8 +2446,9 @@ fn main(os: Os) {
   UInt32) -> (UInt32, Str)`.
 - A `#define` whose body is an integer constant expression (literals,
   other macros, enumerators, casts to integer types, `sizeof`) binds as
-  `const NAME: Int` with the value clang computes (decision 0748 part 5);
-  a function-like macro, one whose name starts with `_`, and one that is
+  `const NAME: Int` with the value clang computes (decision 0748 part 5),
+  a body that calls a function-like macro included
+  (`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`); a function-like macro itself, one whose name starts with `_`, and one that is
   not an integer constant (a string, a float, a pointer) are left out.
   Anything else (`char *` results, pointers to defined
   structs that are not flat, function pointers, arrays, variadic

@@ -120,8 +120,8 @@ fn host_is_darwin() -> Bool {
 
 /// dumpAST: clang's JSON AST dump of a translation unit holding include,
 /// as top level declarations with the file each is declared in.
-fn dump_ast(os: Os, clang: Str, include: Str, inc_dirs: List[Str]) -> List[Decl] ! Str uses (fs, proc, env) {
-  let (out, err_out, ok) = clang_on(os, clang, include, inc_dirs, ["-fsyntax-only", "-Xclang", "-ast-dump=json"])?
+fn dump_ast(os: Os, clang: Str, include: Str, inc_dirs: List[Str], cflags: List[Str]) -> List[Decl] ! Str uses (fs, proc, env) {
+  let (out, err_out, ok) = clang_on(os, clang, include, inc_dirs, cflags + ["-fsyntax-only", "-Xclang", "-ast-dump=json"])?
   if !ok {
     return Err("clang cannot read the header: ${first_lines(err_out, 6)}")
   }
@@ -167,7 +167,8 @@ fn clang_on(os: Os, clang: Str, src: Str, inc_dirs: List[Str], mode: List[Str]) 
     args.push(d)
   }
   var r = run_clang(os, clang, args, [], input)
-  if !r.2 && host_is_darwin() {
+  // (not for a cross build's target: --target names its sysroot)
+  if !r.2 && host_is_darwin() && !mode.any(fn(a: Str) -> Bool { a.starts_with("--target=") }) {
     match os.proc.cmd("xcrun", ["--show-sdk-path"]).output() {
       Ok(p) => {
         if p.code == 0 {
@@ -197,4 +198,14 @@ fn run_clang(os: Os, clang: Str, args: List[Str], extra: List[Str], input: Str) 
     Ok(o) => (o.stdout, o.stderr, o.code == 0)
     Err(_) => (b"", b"", false)
   }
+}
+
+/// Whether the binding's target is LLP64: a Windows cross build's
+/// (target_key), or a Windows host's.
+fn (b: Binder) llp64() -> Bool {
+  let t = target_key(b.opts.cflags)
+  if t.is_empty() {
+    return hostpath.windows()
+  }
+  t.contains("windows")
 }

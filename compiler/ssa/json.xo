@@ -2494,9 +2494,27 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
     }
     let t = b.typ(p.ty)
     let v = b.value_as(e, t)
+    if b.tkind(t) == Kind.Enum {
+      // `H?` of a handle (decision #572 on ADR 0748): None passes NULL
+      let some = b.m.variant_index(t, "Some")
+      if some < 0 {
+        b.unsupported("a parameter of `${mname}.${fname}`")
+        return b.undef(b.nat_of(x))
+      }
+      handle = true
+      args.push(b.c_handle_word(v, t, some))
+      continue
+    }
     if b.tkind(t) == Kind.Struct {
       for (k, f) in b.m.types[t].fields.indexed() {
-        args.push(b.add(Op.Field, f.ty, Aux.I(n: k), [v]))
+        let fv = b.add(Op.Field, f.ty, Aux.I(n: k), [v])
+        if b.tkind(f.ty) == Kind.Enum {
+          // a handle field (decision #572 on ADR 0748, item 2)
+          handle = true
+          args.push(b.c_handle_word(fv, f.ty, b.m.variant_index(f.ty, "Some")))
+        } else {
+          args.push(fv)
+        }
       }
       continue
     }
@@ -2518,7 +2536,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
       b.rt(sym, -1, args)
       var fs: List[Int] = []
       for (k, f) in b.m.types[rt].fields.indexed() {
-        fs.push(b.rt("${sym}_r${k}", f.ty, []))
+        fs.push(b.c_field_word("${sym}_r${k}", f.ty))
       }
       return b.add(Op.Struct, rt, Aux.None, fs)
     }
@@ -2530,7 +2548,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         b.unsupported("the result of `${mname}.${fname}`")
         return b.undef(rt)
       }
-      return b.c_handle_opt(b.rt(sym, b.int_t(), args), rt, some, none)
+      return b.c_handle_opt(b.rt(sym, b.int_t(), args), rt, some, none, sym)
     }
     Tuple => {
       // out parameters (decision 0748 part 1): the adapter returns the
@@ -2543,7 +2561,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         b.rt(sym, -1, args)
         var fs: List[Int] = []
         for (i, f) in b.m.types[es[0]].fields.indexed() {
-          fs.push(b.rt("${sym}_r${i}", f.ty, []))
+          fs.push(b.c_field_word("${sym}_r${i}", f.ty))
         }
         vs.push(b.add(Op.Struct, es[0], Aux.None, fs))
       } else if b.tkind(es[0]) == Kind.Enum {
@@ -2555,7 +2573,7 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
           b.unsupported("the result of `${mname}.${fname}`")
           return b.undef(rt)
         }
-        vs.push(b.c_handle_opt(b.rt(sym, b.int_t(), args), es[0], some, none))
+        vs.push(b.c_handle_opt(b.rt(sym, b.int_t(), args), es[0], some, none, sym))
       } else {
         vs.push(b.rt(sym, es[0], args))
       }
@@ -2564,9 +2582,18 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
         if b.tkind(es[k]) == Kind.Struct {
           var fs: List[Int] = []
           for (i, f) in b.m.types[es[k]].fields.indexed() {
-            fs.push(b.rt("${sym}_o${k}_${i}", f.ty, []))
+            fs.push(b.c_field_word("${sym}_o${k}_${i}", f.ty))
           }
           vs.push(b.add(Op.Struct, es[k], Aux.None, fs))
+        } else if b.tkind(es[k]) == Kind.Enum {
+          // an out handle (decision #572 on ADR 0748): `H?`, None for NULL
+          let some = b.m.variant_index(es[k], "Some")
+          let none = b.m.variant_index(es[k], "None")
+          if some < 0 || none < 0 {
+            b.unsupported("the result of `${mname}.${fname}`")
+            return b.undef(rt)
+          }
+          vs.push(b.c_handle_opt(b.rt("${sym}_o${k}", b.int_t(), []), es[k], some, none, "${sym}_o${k}"))
         } else {
           vs.push(b.rt("${sym}_o${k}", es[k], []))
         }
@@ -2579,15 +2606,49 @@ fn (var b: Builder) c_call(x: Expr, ci: check.CallInfo) -> Int {
   b.rt(sym, rt, args)
 }
 
-/// The `H?` of a C handle p: None for a NULL pointer.
-fn (var b: Builder) c_handle_opt(p: Int, rt: Int, some: Int, none: Int) -> Int {
+/// A field of a struct C returns, read from the adapter's accessor acc:
+/// a handle field (`H?`, decision #572 on ADR 0748, item 2) is None for
+/// NULL.
+fn (var b: Builder) c_field_word(acc: Str, t: Int) -> Int {
+  if b.tkind(t) != Kind.Enum {
+    return b.rt(acc, t, [])
+  }
+  b.c_handle_opt(b.rt(acc, b.int_t(), []), t, b.m.variant_index(t, "Some"), b.m.variant_index(t, "None"), acc)
+}
+
+/// The `H?` of a C handle p: None for a NULL pointer. An owned handle
+/// (decision #573 on ADR 0748: a Kind.Handle payload) is the runtime
+/// handle the adapter of sym keeps for xo_<sym>_h, taken when p is not
+/// zero.
+fn (var b: Builder) c_handle_opt(p: Int, rt: Int, some: Int, none: Int, sym: Str) -> Int {
   let join = b.new_block()
   let res = b.s.f.add_param(join, rt)
   let (null, ok) = b.branch(b.add(Op.Eq, b.bool_t(), Aux.None, [p, b.cint(0)]))
   b.s.cur = null
   b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: none), [])])
   b.s.cur = ok
-  b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: some), [p])])
+  let pt = b.m.types[rt].variants[some].fields[0].ty
+  let pv = if b.tkind(pt) == Kind.Handle { b.rt("${sym}_h", pt, []) } else { p }
+  b.jump(join, [b.add(Op.Variant, rt, Aux.I(n: some), [pv])])
+  b.seal(join)
+  b.s.cur = join
+  res
+}
+
+/// The pointer word of v, a C handle's `H?` (t): 0 for None. An owned
+/// handle (decision #573 on ADR 0748) passes as its runtime handle, the
+/// zero handle for None (the adapter reads its pointer: NULL for a
+/// handle with no free function).
+fn (var b: Builder) c_handle_word(v: Int, t: Int, some: Int) -> Int {
+  let pt = b.m.types[t].variants[some].fields[0].ty
+  let owned = b.tkind(pt) == Kind.Handle
+  let join = b.new_block()
+  let res = b.s.f.add_param(join, if owned { pt } else { b.int_t() })
+  let (yes, no) = b.branch(b.add(Op.Eq, b.bool_t(), Aux.None, [b.add(Op.Tag, b.int_t(), Aux.None, [v]), b.cint(some)]))
+  b.s.cur = yes
+  b.jump(join, [b.add(Op.Payload, pt, Aux.P(tag: some, field: 0), [v])])
+  b.s.cur = no
+  b.jump(join, [if owned { b.rt("h_zero", pt, []) } else { b.cint(0) }])
   b.seal(join)
   b.s.cur = join
   res

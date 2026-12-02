@@ -446,6 +446,10 @@ pub struct Checker {
   /// $XO_CBIND_DIR: where C bindings are cached (cimport.xo), "" for
   /// `<module root>/.xo/cbind`.
   pub cbind_dir: Str = ""
+  /// clang's flags for a cross build's target, which a `use c` header is
+  /// read for (bind.Options.cflags, decision 0748 part 8); empty for the
+  /// host.
+  pub cbind_flags: List[Str] = []
   /// The platform a `use go` binding must be made for (go_target), ""
   /// for any.
   pub go_target: Str = ""

@@ -12,6 +12,7 @@ test "int_body takes integer expressions only" {
   expect(int_body("0x7fffu"))
   expect(int_body("((DWORD)0x10)"))
   expect(int_body("sizeof(int)"))
+  expect(int_body("ProcThreadAttributeValue (22, FALSE, TRUE, FALSE)"))
   expect(!int_body(""))
   expect(!int_body("()"))
   expect(!int_body("1.5"))

@@ -1,0 +1,14 @@
+// Decision 0748 part 2: which parameter names read as a buffer's length.
+
+test "length_name: counts, not names" {
+  expect(length_name("len"))
+  expect(length_name("cbData"))
+  expect(length_name("lpcbData"))
+  expect(length_name("cchName"))
+  // a count of a name's characters (use_c_wide's lpcchName)
+  expect(length_name("lpcchName"))
+  // "len" inside "filename" (task #736)
+  expect(!length_name("lpFileName"))
+  expect(!length_name("filename_len"))
+  expect(!length_name("flags"))
+}

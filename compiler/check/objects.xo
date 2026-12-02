@@ -309,6 +309,12 @@ pub fn (var f: ObjFlags) set_json_fold(v: Bool) { f.w = if v { f.w | 4194304 } e
 pub fn (f: ObjFlags) open_enum() -> Bool { (f.w & 8388608) != 0 }
 pub fn (var f: ObjFlags) set_open_enum(v: Bool) { f.w = if v { f.w | 8388608 } else { f.w & -8388609 } }
 
+/// A `use c` binding's handle documented `@c_owned` (decision #573 on
+/// ADR 0748): a block the binding's adapter allocated, reference counted
+/// and freed at its last release.
+pub fn (f: ObjFlags) c_owned() -> Bool { (f.w & 16777216) != 0 }
+pub fn (var f: ObjFlags) set_c_owned(v: Bool) { f.w = if v { f.w | 16777216 } else { f.w & -16777217 } }
+
 /// Where an elided effect parameter came from (Obj.elided_from).
 pub struct ElidedFrom {
   pub file: Str

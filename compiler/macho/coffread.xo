@@ -82,15 +82,22 @@ fn coff_cstr(b: Bytes, at: Int) -> Str {
 /// read_coff: the object b (from path, for messages), or why it is not
 /// an x86-64 or ARM64 COFF object.
 pub fn read_coff(path: Str, b: Bytes) -> Result[CObj, Str] {
-  if b.len() < 20 || !(rd16(b, 0) == IMAGE_FILE_MACHINE_AMD64 || rd16(b, 0) == IMAGE_FILE_MACHINE_ARM64) {
+  // a bigobj (clang's /bigobj, chosen past 65279 sections: a `use c`
+  // adapter of windows.h compiled one function per section, task #736):
+  // Sig1 0, Sig2 0xffff, Version 2, a 56 byte header with no optional
+  // header, 32 bit section counts and numbers and 20 byte symbols
+  let big = b.len() >= 56 && rd16(b, 0) == 0 && rd16(b, 2) == 0xffff && rd16(b, 4) >= 2
+  let mo = if big { 6 } else { 0 }
+  if b.len() < 20 || !(rd16(b, mo) == IMAGE_FILE_MACHINE_AMD64 || rd16(b, mo) == IMAGE_FILE_MACHINE_ARM64) {
     return Err("${path}: not an x86-64 or ARM64 COFF object")
   }
-  let machine = rd16(b, 0)
-  let nsect = rd16(b, 2)
-  let symtab = rd32(b, 8)
-  let nsym = rd32(b, 12)
-  let opt = rd16(b, 16)
-  let strtab = symtab + 18 * nsym
+  let machine = rd16(b, mo)
+  let nsect = if big { rd32(b, 44) } else { rd16(b, 2) }
+  let symtab = if big { rd32(b, 48) } else { rd32(b, 8) }
+  let nsym = if big { rd32(b, 52) } else { rd32(b, 12) }
+  let opt = if big { 36 } else { rd16(b, 16) }
+  let ss = if big { 20 } else { 18 }
+  let strtab = symtab + ss * nsym
   if strtab > b.len() {
     return Err("${path}: the symbol table is past the end")
   }
@@ -121,22 +128,24 @@ pub fn read_coff(path: Str, b: Bytes) -> Result[CObj, Str] {
   var syms: List[CSym] = []
   var i = 0
   while i < nsym {
-    let e = symtab + 18 * i
-    var sect = rd16(b, e + 12)
-    if sect >= 0x8000 {
+    let e = symtab + ss * i
+    var sect = if big { rd32(b, e + 12) } else { rd16(b, e + 12) }
+    if big && sect >= 0x80000000 {
+      sect = sect - 0x100000000
+    } else if !big && sect >= 0x8000 {
       sect = sect - 0x10000
     }
-    let class = Int(b[e + 16])
-    let naux = Int(b[e + 17])
+    let class = Int(b[e + ss - 2])
+    let naux = Int(b[e + ss - 1])
     var s = CSym{name: coff_name(b, e, strtab, true), value: rd32(b, e + 8), sect: sect, class: class}
     if class == IMAGE_SYM_CLASS_WEAK_EXTERNAL && naux > 0 {
-      s.weak_default = rd32(b, e + 18)
+      s.weak_default = rd32(b, e + ss)
     }
     // a COMDAT section's symbol: its auxiliary record's Number (the
     // associated section) at 12 and Selection at 14
     if class == IMAGE_SYM_CLASS_STATIC && naux > 0 && sect > 0 && sect <= sects.len() && s.value == 0 && (sects[sect - 1].chars & IMAGE_SCN_LNK_COMDAT) != 0 && sects[sect - 1].comdat_sel == 0 {
-      sects[sect - 1].comdat_sel = Int(b[e + 32])
-      sects[sect - 1].comdat_assoc = rd16(b, e + 30)
+      sects[sect - 1].comdat_sel = Int(b[e + ss + 14])
+      sects[sect - 1].comdat_assoc = rd16(b, e + ss + 12) + (if big { rd16(b, e + ss + 16) << 16 } else { 0 })
     }
     syms.push(s)
     for _ in 0..naux {

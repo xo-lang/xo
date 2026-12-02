@@ -264,6 +264,207 @@ const (
 	topModSum = "h1:9sH8E+n3/TzkC5xDbX0fMVl4CSZkfi4asaW3+Kn3Fcg="
 )
 
+// TestUseCLengthNotAString: a `void *` before a `const char *` whose
+// name reads "len" inside "filename" (BackupEventLogA(HANDLE,
+// LPCSTR lpBackupFileName) in windows.h) is not a buffer and its length:
+// the adapter referenced the string as a length and did not compile
+// (task #736). The function is skipped; the rest of the header builds.
+// A buffer's length passed by pointer before a capacity (CryptEncrypt's
+// `BYTE *pbData, DWORD *pdwDataLen, DWORD dwBufLen`) is that length, not
+// a second buffer, which also referenced an undeclared argument.
+func TestUseCLengthNotAString(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"bk.h": "int bk_backup(void *h, const char *lpBackupFileName);\nint bk_one(int a);\n" +
+			"int bk_enc(unsigned char *pbData, unsigned int *pdwDataLen, unsigned int dwBufLen);\n",
+		"bk.c": "#include \"bk.h\"\nint bk_backup(void *h, const char *lpBackupFileName) { return 0; }\nint bk_one(int a) { return a + 1; }\n" +
+			"int bk_enc(unsigned char *pbData, unsigned int *pdwDataLen, unsigned int dwBufLen) { for (unsigned i = 0; i < 3 && i < dwBufLen; i++) pbData[i] = 'a' + i; *pdwDataLen = 3; return 1; }\n",
+		"main.xo": "use c \"bk.h\" link \"bk.c\"\n\nfn main(os: Os) {\n  os.stdio.println(\"${bk.bk_one(1)}\")\n" +
+			"  let (ok, data, n) = bk.bk_enc(8, 8)\n  os.stdio.println(\"${ok} ${data.to_str() ?? \"?\"} ${n}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "2\n1 abc 3\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_bk_*.xo"))
+	if len(ms) != 1 {
+		t.Fatalf("binding: %v", ms)
+	}
+	b, _ := os.ReadFile(ms[0])
+	if !strings.Contains(string(b), "// skip: bk_backup: parameter h:") {
+		t.Errorf("bk_backup is not skipped at h:\n%s", b)
+	}
+}
+
+// TestUseCHandleTypedef: a typedef of non-const void * not named P... or
+// LP... (HANDLE, HPCON) binds as a handle type (decision #572 on ADR
+// 0748): a result is `Handle?` with None for NULL, a parameter takes
+// `Handle?` (None passes NULL), and a PHANDLE with no length after it is
+// an out handle, an extra `Handle?` result; PVOID stays unbound.
+func TestUseCHandleTypedef(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"hd.h": "typedef void *HANDLE;\ntypedef HANDLE *PHANDLE;\ntypedef void *PVOID;\n" +
+			"HANDLE h_open(int n);\nint h_get(HANDLE h);\nint h_make(int n, PHANDLE out);\nint h_pv(PVOID p);\n" +
+			"typedef struct _PI { HANDLE hProcess; unsigned dwId; } PI, *LPPI;\nint pi_fill(int n, LPPI pi);\nint pi_read(const PI *pi);\nPI pi_ret(int n);\n",
+		"hd.c": "#include <stdlib.h>\n#include \"hd.h\"\n" +
+			"HANDLE h_open(int n) { if (n < 0) return 0; int *p = malloc(sizeof *p); *p = n; return p; }\n" +
+			"int h_get(HANDLE h) { return h ? *(int *)h : -1; }\n" +
+			"int h_make(int n, PHANDLE out) { *out = h_open(n); return *out != 0; }\n" +
+			"int h_pv(PVOID p) { return p != 0; }\n" +
+			"int pi_fill(int n, LPPI pi) { pi->hProcess = h_open(n); pi->dwId = (unsigned)n + 1; return 1; }\n" +
+			"int pi_read(const PI *pi) { return h_get(pi->hProcess) * 100 + (int)pi->dwId; }\n" +
+			"PI pi_ret(int n) { PI p = { h_open(n), 9 }; return p; }\n",
+		"main.xo": "use c \"hd.h\" link \"hd.c\"\n\nfn name(h: hd.Handle?) -> Str {\n  match h {\n    Some(_) => \"some\"\n    None => \"none\"\n  }\n}\n\n" +
+			"fn main(os: Os) {\n  let a = hd.h_open(5)\n  let b = hd.h_open(-1)\n  os.stdio.println(\"${hd.h_get(a)} ${hd.h_get(b)} ${name(a)} ${name(b)} ${hd.h_get(None)}\")\n" +
+			"  let (r, o) = hd.h_make(7)\n  os.stdio.println(\"${r} ${hd.h_get(o)}\")\n  let (r2, o2) = hd.h_make(-1)\n  os.stdio.println(\"${r2} ${name(o2)}\")\n" +
+			"  let p0 = hd.pi_ret(-1)\n  let (_, p) = hd.pi_fill(4, p0)\n  os.stdio.println(\"${hd.pi_read(p)} ${name(p.h_process)} ${name(p0.h_process)} ${p.dw_id} ${hd.pi_read(p0)}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "5 -1 some none -1\n1 7\n0 none\n405 some none 5 -91\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_hd_*.xo"))
+	if len(ms) != 1 {
+		t.Fatalf("binding: %v", ms)
+	}
+	b, _ := os.ReadFile(ms[0])
+	for _, want := range []string{"/// C: HANDLE\nstruct Handle {}", "fn h_make(n: Int32) -> (Int32, Handle?)", "// skip: h_pv: parameter p:", "  h_process: Handle?\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("binding lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// TestUseCLocalUmbrella: a local header with no declarations of its own
+// (a w.h of #include <windows.h> and <tlhelp32.h>) binds what its
+// includes declare outside the C library, and its own macros (decision
+// #572 on ADR 0748, item 4); it bound nothing before. A macro whose
+// body calls a function-like macro (PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+// item 5) is a constant.
+func TestUseCLocalUmbrella(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod":  "module ex\n",
+		"inner.h": "int in_add(int a, int b);\n#define IN_K 4\n",
+		"inner.c": "#include \"inner.h\"\nint in_add(int a, int b) { return a + b; }\n",
+		"w.h":     "#include <stdint.h>\n#include \"inner.h\"\n#define W_X 3\n#define PV(n, a) ((n) | ((a) ? 0x100 : 0))\n#define W_PV PV(22, 1)\n",
+		"main.xo": "use c \"w.h\" link \"inner.c\"\n\nfn main(os: Os) {\n  os.stdio.println(\"${w.in_add(1, 2)} ${w.IN_K} ${w.W_X} ${w.W_PV}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 4 3 278\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+}
+
+// TestUseCAllocator: an incomplete struct pointer followed by a size
+// pointer (InitializeProcThreadAttributeList's shape) binds as an
+// allocator (decision #573 on ADR 0748): the adapter asks for the size,
+// allocates, calls again and returns the block as `T?` (None for size
+// 0); other functions take the handle; the block is freed at the
+// handle's last release, so 200 dropped 1 MB lists leave the heap about
+// where it was (they leaked before the free). A function that returns
+// the type is skipped.
+func TestUseCAllocator(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"al.h": "typedef struct _ALIST *PALIST;\ntypedef unsigned long long SIZE_T, *PSIZE_T;\n" +
+			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nlong long al_heap(void);\nPALIST al_raw(void);\ntypedef void *HPC;\nHPC hpc_new(int n);\nint al_put(PALIST l, void *lpValue, SIZE_T cbSize);\n",
+		"al.c": "#include <stdlib.h>\n#include <string.h>\n#ifdef __APPLE__\n#include <malloc/malloc.h>\n#else\n#include <malloc.h>\n#endif\n#include \"al.h\"\n" +
+			"int al_init(PALIST l, int count, PSIZE_T lpSize) { SIZE_T need = (SIZE_T)count * sizeof(int); if (!l || *lpSize < need) { *lpSize = need; return 0; } memset(l, 0, need); ((int *)l)[0] = count; return 1; }\n" +
+			"int al_get(PALIST l, int i) { return l ? ((int *)l)[i] : -1; }\n" +
+			"void al_set(PALIST l, int i, int v) { ((int *)l)[i] = v; }\n" +
+			"long long al_heap(void) {\n#ifdef __APPLE__\n\tmalloc_statistics_t st;\n\tmalloc_zone_statistics(NULL, &st);\n\treturn (long long)st.size_in_use;\n#else\n\tstruct mallinfo2 m = mallinfo2();\n\treturn (long long)(m.uordblks + m.hblkhd);\n#endif\n}\n" +
+			"PALIST al_raw(void) { return 0; }\n" +
+			"HPC hpc_new(int n) { int *p = malloc(sizeof *p); *p = n; return p; }\n" +
+			"int al_put(PALIST l, void *lpValue, SIZE_T cbSize) { (void)l; return (int)cbSize + (lpValue ? *(unsigned char *)lpValue : -1); }\n",
+		"main.xo": "use c \"al.h\" link \"al.c\"\n  in \"al_put\" 2\n\nfn main(os: Os) {\n  let keep = al.al_init(3)\n  match keep {\n    Some(l) => al.al_set(l, 1, 42)\n    None => {}\n  }\n" +
+			"  let before = al.al_heap()\n  var i = 0\n  while i < 200 {\n    match al.al_init(262144) {\n      Some(l) => al.al_set(l, 1, 7)\n      None => {}\n    }\n    i += 1\n  }\n  let grown = al.al_heap() - before\n" +
+			"  let got = match keep {\n    Some(l) => \"${al.al_get(l, 0)} ${al.al_get(l, 1)}\"\n    None => \"none\"\n  }\n  let empty = match al.al_init(0) {\n    Some(_) => \"some\"\n    None => \"none\"\n  }\n" +
+			"  os.stdio.println(\"${got} ${empty} ${grown < 50000000}\")\n" +
+			"  let h = al.hpc_new(5)\n  match keep {\n    Some(l) => os.stdio.println(\"${al.al_put_hpc(l, h, 8)} ${al.al_put_hpc(l, None, 8)} ${al.al_put_alist(l, keep, 4)} ${al.al_put(l, \"A\".bytes())}\")\n    None => {}\n  }\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3 42 none true\n13 7 7 66\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_al_*.xo"))
+	if len(ms) != 1 {
+		t.Fatalf("binding: %v", ms)
+	}
+	b, _ := os.ReadFile(ms[0])
+	for _, want := range []string{"/// @c_owned", "fn al_init(count: Int32) -> ALIST?", "fn al_set(l: ALIST, i: Int32, v: Int32)", "// skip: al_raw: result: ALIST, a block an allocator", "fn al_put_hpc(l: ALIST, lp_value: Hpc?, cb_size: UInt64)", "fn al_put_alist(l: ALIST, lp_value: ALIST?, cb_size: UInt64)", "functions 6/7"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("binding lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// TestUseCOwnedStruct: a pointer to a struct the header defines that is
+// not flat (decision #574 on ADR 0748: STARTUPINFOEXW, SECURITY_ATTRIBUTES)
+// binds as an owned handle: <struct>_new makes a zeroed block, accessors
+// read and set its fields in place (numbers, char arrays, handles), None
+// passes NULL, and a struct whose first member is it passes where C takes
+// the inner pointer (create_siex). The attribute list's setter keeps a
+// reference: set_list drops every Xo reference to the list, then 50 lists
+// of its size come and go, and create still reads 42 from it (7 or garbage
+// without the kept reference, the freed block reused).
+func TestUseCOwnedStruct(t *testing.T) {
+	t.Parallel()
+	needClang(t)
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module ex\n",
+		"own.h": "typedef void *HANDLE;\ntypedef struct _ALIST *PALIST;\ntypedef unsigned long long SIZE_T, *PSIZE_T;\n" +
+			"int al_init(PALIST l, int count, PSIZE_T lpSize);\nint al_get(PALIST l, int i);\nvoid al_set(PALIST l, int i, int v);\nHANDLE h_new(int n);\n" +
+			"typedef struct _SI { long long cb; char *desk; HANDLE hIn; char title[8]; int flags[2]; } SI, *LPSI;\n" +
+			"typedef struct _SIEX { SI StartupInfo; PALIST lpAttributeList; } SIEX;\n" +
+			"typedef struct _SA { unsigned n; void *sd; } SA, *LPSA;\n" +
+			"int create(LPSA sa, LPSI si);\n",
+		"own.c": "#include <stdlib.h>\n#include <string.h>\n#include \"own.h\"\n" +
+			"int al_init(PALIST l, int count, PSIZE_T lpSize) { SIZE_T need = (SIZE_T)count * sizeof(int); if (!l || *lpSize < need) { *lpSize = need; return 0; } memset(l, 0, need); ((int *)l)[0] = count; return 1; }\n" +
+			"int al_get(PALIST l, int i) { return l ? ((int *)l)[i] : -1; }\n" +
+			"void al_set(PALIST l, int i, int v) { ((int *)l)[i] = v; }\n" +
+			"HANDLE h_new(int n) { int *p = malloc(sizeof *p); *p = n; return p; }\n" +
+			"int create(LPSA sa, LPSI si) {\n\tif (!si) {\n\t\treturn -1;\n\t}\n\tint r = (sa ? (int)sa->n : 9) * 1000000 + (si->hIn ? *(int *)si->hIn : 0) * 10000 + (int)strlen(si->title) * 100;\n" +
+			"\tif (si->cb != (long long)sizeof(SIEX)) {\n\t\treturn r + 98;\n\t}\n\tPALIST l = ((SIEX *)si)->lpAttributeList;\n\treturn r + (l ? al_get(l, 1) : 99);\n}\n",
+		"main.xo": "use c \"own.h\" link \"own.c\"\n\nfn set_list(si: own.SIEX) {\n  match own.al_init(3) {\n    Some(l) => {\n      own.al_set(l, 1, 42)\n      own.siex_set_lp_attribute_list(si, Some(l))\n    }\n    None => {}\n  }\n}\n\n" +
+			"fn main(os: Os) {\n  let si = own.siex_new()\n  own.siex_set_startup_info_cb(si, own.siex_size())\n  own.siex_set_startup_info_h_in(si, own.h_new(5))\n  own.siex_set_startup_info_title(si, \"abcdefghijk\")\n  own.siex_set_startup_info_flags(si, 1, 6)\n  set_list(si)\n" +
+			"  var i = 0\n  while i < 50 {\n    match own.al_init(3) {\n      Some(l) => own.al_set(l, 1, 7)\n      None => {}\n    }\n    i += 1\n  }\n" +
+			"  let sa = own.sa_new()\n  own.sa_set_n(sa, 3)\n  let h = match own.siex_startup_info_h_in(si) {\n    Some(_) => \"some\"\n    None => \"none\"\n  }\n" +
+			"  os.stdio.println(\"${own.create_siex(Some(sa), Some(si))} ${own.create(None, Some(own.si_new()))} ${own.create(None, None)}\")\n" +
+			"  os.stdio.println(\"${own.siex_startup_info_title(si)} ${own.siex_startup_info_flags(si, 1)} ${own.siex_startup_info_flags(si, 2)} ${h} ${own.sa_n(sa)}\")\n}\n",
+	})
+	var out, errOut bytes.Buffer
+	if code := run(t, []string{"run", dir}, &out, &errOut); code != 0 || out.String() != "3050742 9000098 -1\nabcdefg 6 0 some 3\n" {
+		t.Fatalf("run: exit %d stdout %q\n%s", code, out.String(), errOut.String())
+	}
+	ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", "c_own_*.xo"))
+	if len(ms) != 1 {
+		t.Fatalf("binding: %v", ms)
+	}
+	b, _ := os.ReadFile(ms[0])
+	for _, want := range []string{"fn siex_new() -> SIEX", "fn create(sa: SA?, si: SI?) -> Int32", "fn create_siex(sa: SA?, si: SIEX?) -> Int32", "fn siex_set_lp_attribute_list(s: SIEX, v: ALIST?)", "fn siex_startup_info_h_in(s: SIEX) -> Handle?"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("binding lacks %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "fn siex_lp_attribute_list(") {
+		t.Errorf("binding has a getter of a kept handle:\n%s", b)
+	}
+}
+
 // needClang skips a test whose program has a `use c` header when clang,
 // which reads it (XO1104), is missing: the Windows host has none, and
 // TestLSPUseCNative and TestDevEdgesOwnStd failed there on "needs clang

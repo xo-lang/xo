@@ -246,6 +246,9 @@ pub fn link_pe_layout(objs0: List[CObj], o: PEOpts) -> Result[(Bytes, PELayout),
   for ob in objs {
     weaks.push(coff_weak_names(ob))
   }
+  if !any_atoms && objs.any(fn(ob) { coff_cgc(ob) }) {
+    any_atoms = true
+  }
   var live = if any_atoms { coff_live(objs, [o.entry] + o.exports, weaks) } else { [] }
   // the COMDAT sections a first definition of their symbol replaces
   // (C objects clang compiles for windows/arm64: MSVC's string literals,

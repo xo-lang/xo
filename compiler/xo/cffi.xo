@@ -199,7 +199,10 @@ fn c_objects(os: Os, cc: Str, cflags: List[Str], srcs: List[Str], dir: Str, trim
       Err(e) => return ([], "${e}\n")
     }
     let cf = c_src_flags(s, cflags) + (if s.ends_with("/native/sqlite/sqlite3.c") { sqlite_feature_defines() } else { [] })
-    var args = cf + ["-g", "-O2", "-c", s]
+    // a `use c` adapter, one section per function and datum: a link
+    // keeps only those the program calls (pestrip.xo coff_cgc, task #736)
+    let adapter = base_name(s).starts_with("xo_c_")
+    var args = cf + (if adapter { ["-ffunction-sections", "-fdata-sections"] } else { [] }) + ["-g", "-O2", "-c", s]
     // the key names the source by its file name under trim: the
     // generated sources (xo_buildinfo.c, the adapters) are written in
     // each build's own directory, which the object does not record

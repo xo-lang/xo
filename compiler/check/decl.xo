@@ -110,6 +110,9 @@ fn (var c: Checker) declare(m: Int) {
           // std writes no `pub`: its fields are public unless the struct
           // is documented `@internal` (decision 0440; std/uuid's Uuid)
           c.objs[o].flags.set_std_internal(c.mods[m].is_std && doc_has(sd.doc, "@internal"))
+          // a `use c` handle the binding's adapter allocates (decision #573
+          // on ADR 0748): reference counted, freed at its last release
+          c.objs[o].flags.set_c_owned(c.mods[m].is_std && sd.fields.is_empty() && doc_has(sd.doc, "@c_owned"))
           if c.objs[o].flags.std_internal() {
             c.objs[o].internal_hint = doc_after(sd.doc, "@internal:")
           }

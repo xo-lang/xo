@@ -40,6 +40,9 @@ struct Opts {
   layout_syms: List[Str] = []
   /// --targets (comma separated os/arch, or all) or xo1's --target.
   targets: Str = ""
+  /// clang's flags for the one target of a cross build, which `use c`
+  /// headers are read for (cbind_cross_flags, decision 0748 part 8).
+  cbind_flags: List[Str] = []
   /// --backend as given ("" when not given: the native default, decision
   /// 0248, whether or not --no-gc is given; main.xo).
   backend: Str = ""

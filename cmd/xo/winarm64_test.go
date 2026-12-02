@@ -171,3 +171,51 @@ func TestWindowsArm64UseC(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowsArm64UseCCrossBind: task #736 (decision 0748 part 5). A
+// cross build binds its `use c` headers for the target, not the host:
+// clang reads them with the target's flags (XO_WINSYSROOT), so windows.h
+// binds from the Mac (it failed with XO1104, "found no declaration", as
+// the header only includes others), and `long` is 32 bits on Windows
+// (LLP64: it bound as Int, 64 bits, from the darwin host).
+func TestWindowsArm64UseCCrossBind(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a program")
+	}
+	if os.Getenv("XO_WINSYSROOT") == "" {
+		t.Skip("XO_WINSYSROOT names no Windows sysroot")
+	}
+	if _, err := exec.LookPath("clang"); err != nil {
+		t.Skip("no clang")
+	}
+	t.Parallel()
+	setenv(t, "XO_CBIND_DIR", "")
+	dir := writeFiles(t, map[string]string{
+		"xo.mod": "module example.com/wp\n",
+		"lng.h":  "long lng_twice(long a);\n",
+		"lng.c":  "#include \"lng.h\"\nlong lng_twice(long a) { return a * 2; }\n",
+		"main.xo": "use c \"windows.h\" link \"kernel32\"\nuse c \"lng.h\" link \"lng.c\"\n\nfn main(os: Os) {\n" +
+			"  os.stdio.println(\"${windows.get_current_process_id() > 0} ${lng.lng_twice(21)}\")\n}\n",
+	})
+	chdir(t, dir)
+	exe := filepath.Join(dir, "wp.exe")
+	xo(t, "build", "--targets=windows/arm64", "-o", exe, ".").want(0)
+	bindings := map[string]string{
+		"c_lng_*.xo":     "fn lng_twice(a: Int32) -> Int32",
+		"c_windows_*.xo": "fn get_current_process_id() -> UInt32",
+	}
+	for glob, want := range bindings {
+		ms, _ := filepath.Glob(filepath.Join(dir, ".xo", "cbind", glob))
+		if len(ms) != 1 {
+			t.Fatalf("%s: %v, want one binding", glob, ms)
+		}
+		b, err := os.ReadFile(ms[0])
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s has no %q (err %v)", ms[0], want, err)
+		}
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil || !strings.Contains(string(b), "GetCurrentProcessId") {
+		t.Errorf("the image imports no GetCurrentProcessId (err %v)", err)
+	}
+}

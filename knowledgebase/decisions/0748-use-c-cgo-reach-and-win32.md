@@ -157,9 +157,78 @@ safe, instead of raw pointers.
     getpgrp from unistd.h. It found that unistd.h declares unwhiteout,
     which libSystem does not export: darwin `use c` links now pass
     `-Wl,-dead_strip` (gotchas/use-c-darwin-header-symbol-not-exported.md).
-  - Left: the windows.h umbrella (a binding of every header it
-    includes) and the Win32 proof goldens on windows/amd64 and arm64
-    (Job KILL_ON_JOB_CLOSE, CREATE_SUSPENDED, Toolhelp32, ConPTY through
+  - Part 8, windows.h (task #736, l736f): a `use c` header for a
+    Windows target is bound for that target from any host (clang's
+    `--target` and the XO_WINSYSROOT headers), with LLP64 widths (`long`
+    is 32 bits). An umbrella header with no declarations of its own
+    (windows.h) binds every header it includes outside the C library's
+    directories. A length name no longer matches inside `...Name`
+    (lpFileName), and the parameter after a buffer is never a buffer
+    itself (CryptEncrypt). The adapter is compiled with
+    `-ffunction-sections -fdata-sections` and marked by a `.xocgc`
+    section, so the PE linker drops what the program does not call
+    (compiler/macho/pestrip.xo `coff_cgc`); clang then writes a COFF
+    bigobj (past 65279 sections), which the PE reader now reads.
+    cmd/xo TestWindowsArm64UseCCrossBind.
+  - Handles, local umbrellas and macro calls (owner, 2026-12-01, xw
+    decision #572):
+    - A typedef chain ending in non-const `void *` whose name does not
+      start with P or LP is an opaque handle type named after it
+      (HANDLE: `Handle`, HPCON: `Hpcon`). A result is `H?` (None for
+      NULL), a parameter takes `H?` (None passes NULL), and a pointer to
+      one with no length after it (PHANDLE, `HPCON *`) is an out handle:
+      an extra `H?` result. PVOID and LPVOID are unchanged. cmd/xo
+      TestUseCHandleTypedef.
+    - A local header with no declarations of its own binds what its
+      includes declare outside the C library, and its own macros (a
+      `w.h` of windows.h and tlhelp32.h). cmd/xo TestUseCLocalUmbrella.
+    - A macro body may hold commas, so one that calls a function-like
+      macro (PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE) binds when clang
+      evaluates it to a constant.
+    - A flat struct's field may be a handle typedef: it copies as `H?`
+      (PROCESS_INFORMATION's hProcess). cmd/xo TestUseCHandleTypedef.
+  - Allocated blocks (owner, 2026-12-01, xw decision #573; replaces
+    #572 item 3): a pointer to a struct the header declares but does not
+    define, followed later by a pointer to a size
+    (InitializeProcThreadAttributeList's lpAttributeList ... lpSize), is
+    an allocator. The adapter calls once with NULL for the size,
+    allocates that many zeroed bytes, calls again, and returns the block
+    as the handle type (`T?`, None when C gives no size). The type is
+    documented `@c_owned`: Xo frees the block at its last release
+    (llrt cabi.xo cffi_owned). A function that returns such a pointer is
+    skipped, since Xo cannot free C's memory. An `in` position whose C
+    type is `void *` also takes a handle of the binding, passed as the
+    pointer itself (UpdateProcThreadAttribute's lpValue is the HPCON):
+    the form `f_<handle>` takes `H?` there and the length after it as a
+    number; the Bytes form keeps the plain name. cmd/xo
+    TestUseCAllocator.
+  - Owned struct blocks (owner, 2026-12-01, xw decision #574; not
+    Bytes, xo-lang-1 note 736-struct-bytes.md): a pointer parameter to
+    a struct the header defines that is not flat (SECURITY_ATTRIBUTES,
+    STARTUPINFOW) binds as an Xo owned block of C memory: the struct's
+    handle type (`@c_owned`), taken as `H?` (None passes NULL).
+    `TAG_new()` makes a zeroed block of sizeof the struct, freed at its
+    last release. A defined struct whose first member is such a struct
+    (STARTUPINFOEXW) is owned too, with its own `TAG_new()` (its larger
+    size), and passes where C takes the inner pointer: the form
+    `f_<outer>` of each function taking the inner one
+    (`create_process_w_startupinfoexw`). Accessors read and set fields
+    in the block: numbers, Bools, char arrays (Str) and array elements,
+    through nested structs, and handle fields as `H?`. A setter of a
+    field that holds an owned handle (lpAttributeList) keeps a reference
+    to the handle it stores, in a word past the struct, dropped when the
+    field is set again or the block is freed (cabi.xo cffi_keep,
+    cffi_drop); such a field has no getter. Reason: the program's last
+    use of the attribute list is often that setter, and reference
+    counting would free the list before CreateProcessW reads it. Pointer
+    fields that are not handles have no accessors and stay as C leaves
+    them. Functions returning a pointer to a defined struct stay
+    skipped. Flat structs keep #572 item 2 (copied). cmd/xo
+    TestUseCOwnedStruct, which fails without the kept reference.
+  - Left: nullable flat struct pointers (#572 item 2's `S?`: clang
+    gives no nullability, so a const flat struct pointer stays `S`),
+    and the Win32 proof goldens on windows/amd64 and arm64 (Job
+    KILL_ON_JOB_CLOSE, CREATE_SUSPENDED, Toolhelp32, ConPTY through
     StartupInfoEx).
 
 ## Consequences

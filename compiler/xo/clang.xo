@@ -140,6 +140,24 @@ fn llvm_cross_flags(host: Str, triple: Str, winsysroot: Str) -> List[Str] {
   ["--target=${triple}", "-Xmicrosoft-windows-sys-root", winsysroot]
 }
 
+/// The clang flags a `use c` header is read with for a cross build
+/// (decision 0748 part 8): llvm_cross_flags' --target and sysroot for its
+/// one target, so windows.h is read from the Windows sysroot and `long`
+/// is the target's; none for the host or for several targets (each reads
+/// the host's headers, as before).
+fn cbind_cross_flags(host: Str, targets: List[Str], winsysroot: Str, linuxsysroot: Str) -> List[Str] {
+  if targets.len() != 1 || targets[0] == host {
+    return []
+  }
+  let tg = targets[0]
+  let sysroot = if tg.starts_with("linux/") { linuxsysroot } else { winsysroot }
+  let triple = llvm_cross_triple(host, tg, sysroot)
+  if triple.is_empty() {
+    return []
+  }
+  llvm_cross_flags(host, triple, sysroot).filter(fn(f: Str) -> Bool { !f.starts_with("-fuse-ld=") })
+}
+
 /// parseTargetAttrs: the target CPU and features of the cc1 line.
 fn parse_target_attrs(out: Str) -> Str {
   var cpu = ""

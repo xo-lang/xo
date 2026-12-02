@@ -135,9 +135,12 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
     in_rules.push(bind.InRule{names: names, positions: pos})
   }
   let fkey = "${bind.fails_key(rules)}${bind.ins_key(in_rules)}"
-  var key = "c:${header}|${links.join(",")}|${effs}${fkey}"
+  // a cross build's target (decision 0748 part 8) keys its own binding;
+  // a std binding's name (bind.std_key) does not change with it
+  let tkey = bind.target_key(c.cbind_flags)
+  var key = "c:${header}|${links.join(",")}|${effs}${fkey}${tkey}"
   if !header_path.is_empty() {
-    key = "c:${header_path}|${link_files.join(",")}|${link_libs.join(",")}|${effs}${fkey}"
+    key = "c:${header_path}|${link_files.join(",")}|${link_libs.join(",")}|${effs}${fkey}${tkey}"
   }
   // a std header's binding is named by bind.std_key (decision 0534
   // stage 2): the same files on every machine, shipped with std
@@ -177,7 +180,7 @@ fn (var c: Checker) load_c_import(m: Int, f: Int, u: parser.UseDecl) {
       None => ""
     }
     if !(pinned && src != None) {
-      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules, ins: in_rules})
+      c.add_miss(BindMiss{key: key, header: header, mod_dir: mdir, links: links, effects: if has_uses { Some(eff_names) } else { None }, cache: cache, read: read, fails: rules, ins: in_rules, cflags: c.cbind_flags})
     }
     let data = match src {
       Some(b) => b

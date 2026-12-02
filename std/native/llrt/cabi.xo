@@ -37,6 +37,7 @@ use native/llrt/mutex
 use native/llrt/num
 use native/llrt/inlstr
 use native/llrt/obj
+use native/llrt/rc
 use native/llrt/poll
 use native/llrt/sigsub
 use native/llrt/fxrec
@@ -646,6 +647,52 @@ fn obj_rs_with_cap(n: Int, lenp: Int) -> Int {
 fn cffi_str(p: Int, n: Int, lenp: Int) -> Int {
   rt.mem_store(lenp, 0, n, 8)
   obj.rs_append(obj.rs_with_cap(n), 0, p, n)
+}
+
+/// An owned C handle's record (decision #573 on ADR 0748): after the
+/// object header (count, free function), the block's pointer and the
+/// adapter's function that frees it. The adapter reads the pointer at
+/// word 2 when word 1 (the free function) is not zero: the zero handle,
+/// a None argument, has none.
+const OWN_PTR = 16
+const OWN_FREE = 24
+const OWN_SIZE = 32
+
+/// The allocator adapters of `use c` (compiler/cli/bind gen.xo,
+/// decision #573 on ADR 0748): a handle, one reference, of the block p
+/// that the adapter's C function f (`void f(void *)`) frees at the
+/// handle's last release.
+fn cffi_owned(p: Int, f: Int) -> Int {
+  let o = tasks.new_handle(OWN_SIZE, rt.fn_addr("cffi_owned_free"))
+  rt.mem_store(o, OWN_PTR, p, 8)
+  rt.mem_store(o, OWN_FREE, f, 8)
+  o
+}
+
+/// A reference a C block keeps to the handle o (decision #574 on ADR
+/// 0748: a handle field's setter keeps what it stores); 0 is nothing.
+fn cffi_keep(o: Int) {
+  if o != 0 {
+    rc.inc(o)
+  }
+}
+
+/// Drops a reference cffi_keep took.
+fn cffi_drop(o: Int) {
+  if o != 0 {
+    tasks.h_release(o)
+  }
+}
+
+/// The free function of an owned C handle's record at o: the adapter's
+/// function frees the block, then the record goes.
+fn cffi_owned_free(o: Int) {
+  let p = rt.mem_load(o, OWN_PTR, 8)
+  let f = rt.mem_load(o, OWN_FREE, 8)
+  if p != 0 && f != 0 {
+    let _r = rt.call_c2(f, p, 0)
+  }
+  tasks.free_handle(o)
 }
 
 /// Around each C call of a `use c` adapter (compiler/cli/bind gen.xo,

@@ -1079,6 +1079,7 @@ fn check_program_ov(os: Os, o: Opts, native: Bool, ov: Map[Str, Bytes]) -> (chec
   }
   c.set_mod_env(o.wd, os.env.get("XO_MODCACHE") ?? "", os.env.get("HOME") ?? "", check.cache_base(os.env.get("XO_CACHE_HOME") ?? "", os.env.get("XDG_CACHE_HOME") ?? ""), offline, work)
   c.cbind_dir = os.env.get("XO_CBIND_DIR") ?? ""
+  c.cbind_flags = o.cbind_flags
   c.go_target = check.go_target(os.env.get("GOOS") ?? "", os.env.get("GOARCH") ?? "")
   c.walk = o.walk
   // binds a `use go` or `use c` missing from the cache first, as the
@@ -1335,6 +1336,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   let tests = o.cmd == "test" || o.asm_tests
   let release = o.release && !tests
   var t = os.clock.now()
+  o.cbind_flags = cbind_cross_flags(host, targets, winsysroot, os.env.get("XO_LINUXSYSROOT") ?? "")
   var c = check_program(os, o, true)
   if !o.lib.is_empty() {
     o = lib_outputs(os, o, c)
