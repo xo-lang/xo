@@ -1,6 +1,8 @@
 # 0645: A native linux/riscv64 backend
 
-Status: Proposed (Xo Lang 1, 2026-12-02, task #643: the evidence and a
+Status: Accepted (owner, 2026-12-02, xw #591: native riscv64, after 2
+LLVM tasks, aligned rt.mem_load and the RVA22U64 ADR; recorded by Xo
+Lang 1 through the lead). Was: Proposed (Xo Lang 1, 2026-12-02, task #643: the evidence and a
 recommendation are under Evidence; the owner decides). Was: On hold
 (owner, 2026-11-15: std Proven first). linux/riscv64 stays on
 `--backend=llvm` (decision 0571) until the owner decides; stage 2's work
