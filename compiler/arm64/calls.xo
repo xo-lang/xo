@@ -2786,6 +2786,13 @@ fn (var g: G) inline_rt_4(v: Int) -> Bool {
         // `fcvt s, d; fcvt d, s` after the load's widen, 1.08 of Go's
         // time in std/float16's bf16_list on linux/amd64)
         g.set(v, [g.word(g.f.arg(x.args, 0))])
+      } else if !g.x86 && g.is_f32_val(g.f.arg(x.args, 0)) && !g.is_f32_val(v) {
+        // Float(x) of a Float32: x's double is already a float32's
+        // (decision 0101), so the round trip only quiets a signaling NaN,
+        // which fmax of the value with itself does in one instruction
+        // (FPCR.DN and FZ are clear: a NaN keeps its payload, a subnormal
+        // and -0 stay; task #1155, found by #1154)
+        g.set(v, [g.def1(true, "fmax $d0, $u0, $u0", [g.word(g.f.arg(x.args, 0))])])
       } else {
         g.set(v, [g.def1(true, "fcvt $wd0, $u0\nfcvt $d0, $wd0", [g.word(g.f.arg(x.args, 0))])])
       }

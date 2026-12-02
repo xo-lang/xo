@@ -1,7 +1,7 @@
 // Float(x) of a Float32 (task #1154): a Float32 may hold a signaling
 // NaN (Float32.from_bits keeps it for to_bits), and Float(x) quiets it,
-// so arm64 and amd64 keep the narrowing and widening (LLVM fptrunc and
-// fpext). The bits: NaNs (quiet, signaling, with a payload), signed
+// so amd64 keeps the narrowing and widening (LLVM fptrunc and fpext)
+// and arm64 an fmax of the value with itself (task #1155). The bits: NaNs (quiet, signaling, with a payload), signed
 // zeros, subnormals, the extremes and infinities, through a call (a
 // parameter), a function value, a conversion from Int, and Float32
 // arithmetic.

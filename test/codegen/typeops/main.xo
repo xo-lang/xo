@@ -623,10 +623,11 @@ fn int_f32(a: Float32) -> Int {
 }
 
 fn float_f32(a: Float32) -> Float {
-  // the narrowing and widening are needed: a Float32 may hold a
-  // signaling NaN (Float32.from_bits keeps it for to_bits), which
-  // Float(x) quiets (task #1154, golden f32_widen_exact)
-  // arm64: "fcvt s[0-9]+, d[0-9]+" "fcvt d[0-9]+, s[0-9]+"
+  // a Float32 may hold a signaling NaN (Float32.from_bits keeps it for
+  // to_bits), which Float(x) quiets (task #1154, golden f32_widen_exact):
+  // on arm64 one fmax of the value with itself, not a narrowing and a
+  // widening (task #1155)
+  // arm64: "fmax d[0-9]+, d[0-9]+, d[0-9]+"
   // llvm: "fpext float"
   Float(a)
 }

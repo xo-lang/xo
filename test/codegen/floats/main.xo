@@ -23,12 +23,14 @@ fn unfused(x: Float, y: Float, z: Float) -> Float {
 
 // A Float constant is one load from the function's constants, as Go and
 // LLVM: on amd64 it took movabsq and movq into the xmm register before
-// (task #407), on arm64 movz, up to three movk and fmov (task #87).
+// (task #407), on arm64 movz, up to three movk and fmov (task #87). On
+// arm64 a constant fmov encodes (+-(16..31)/16 times 2^-3..2^4, 0.25
+// here) is one fmov #imm with no load (task #1155); 0.1 is not.
 // Recursive, so it is not inlined into main.
 fn horner(x: Float, n: Int) -> Float {
-  // amd64: "movsd [^ ]+\(%rip\), %xmm[0-9]+" -"movabsq \$4593671619917905920"
-  // arm64: "ldr d[0-9]+, [^\[ ]+\n" -"fmov d[0-9]+, x[0-9]+"
-  if n <= 0 { x } else { horner(((x * 0.125 + 0.25) * x + 0.5) * x, n - 1) }
+  // amd64: "movsd [^ ]+\(%rip\), %xmm[0-9]+" -"movabsq \$4591870180066957722"
+  // arm64: "ldr d[0-9]+, [^\[ ]+\n" "fmov d[0-9]+, #0\.25\n" -"fmov d[0-9]+, x[0-9]+"
+  if n <= 0 { x } else { horner(((x * 0.1 + 0.25) * x + 0.5) * x, n - 1) }
 }
 
 // A negative Float literal (the SSA negates the constant) is the negated
@@ -36,7 +38,7 @@ fn horner(x: Float, n: Int) -> Float {
 // negated three constants a call); -0.0 keeps its sign. Recursive, so it
 // is not inlined into main.
 fn negs(x: Float, n: Int) -> Float {
-  // arm64: "ldr d[0-9]+, [^\[ ]+\n" -"fneg d"
+  // arm64: "fmov d[0-9]+, #-0\.375\n" "fmov d[0-9]+, #-2\.5\n" -"fneg d"
   // amd64: -"xorpd %xmm15"
   if n <= 0 { x } else { negs(x * -0.375 + -2.5, n - 1) }
 }

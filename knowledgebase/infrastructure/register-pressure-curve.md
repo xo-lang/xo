@@ -77,8 +77,25 @@ table.
 
 ## Gaps seen
 
-- Float constants are never `fmov dN, #imm` (a 4 byte instruction for
-  values like 0.5, 0.25, 1.0, 3.0): every one is a literal pool load. In
-  this loop they are hoisted and cost three registers; with an immediate
-  move they could be rematerialized in the loop instead, freeing up to
-  three d registers before the first spill.
+- Float constants were never `fmov dN, #imm` (a 4 byte instruction for
+  values like 0.5, 0.25, 1.0, 3.0): every one was a literal pool load.
+  Task #1155 (2026-12-02) emits `fmov dN, #imm` for every value the
+  instruction encodes (+-(16 to 31)/16 times 2^-3 to 2^4); others stay
+  pool loads. Measured on host 1 against 9c844674f0: callgrind counts
+  equal on gomath erf, erfinv, gamma, lgamma, exp, pow, acosh and float16
+  half_widen and bf16_widen (one fmov for one ldr), and `xo bench --ab`
+  of gomath erf wall 0.967 (95% interval 0.955 to 0.975, 4 rounds): the
+  saved loads, not instructions
+  (~/xo-lead/notes/xo-lang-2/l2-1155-ab-erf2.log).
+- Negative result (task #1155): rematerializing such a constant instead
+  of holding a register (a spilled read made again with fmov, its group
+  given a quarter of the allocation priority) changes nothing here. The
+  constants are read every iteration, so the allocator keeps them in
+  registers either way: n = 28 is 4 spills and 8 reloads, n = 33 is 9 and
+  18, with and without it. Over every std module's test assembly and every
+  bench program (275 files, `scripts/spills.sh` on host 2) the totals were
+  equal (9306 spills, 14316 reloads); only a function reading 28 distinct
+  constants once each gained (58 reloads to 2). The lower priority made
+  coloring worse elsewhere (gomath erfinv: a copy and a three move swap
+  through d31, +0.14% instructions), so it was not landed. The next step
+  for this curve is the accumulators, not the constants.

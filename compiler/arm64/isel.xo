@@ -2,6 +2,7 @@
 // virtual registers, block by block in reverse postorder.
 
 use github.com/xo-lang/xo/compiler/ssa
+use github.com/xo-lang/xo/compiler/macho
 
 /// The least heap leaves of a struct held in memory whose release calls
 /// its type's mem_drop helper; fewer are released one by one.
@@ -721,7 +722,15 @@ fn (var g: G) fimm(bits: Int) -> Int {
     g.kfbits[r] = bits
     return r
   }
-  // arm64: one PC-relative load of the function's constant, as Go and
+  // arm64: a value fmov's 8 bit immediate holds (0.5, 1.0, 3.0, -2.5)
+  // is one fmov with no memory access, as LLVM and Go (task #1155: every
+  // Float constant was a load from the function's constants)
+  if macho.fmov_imm8(bits) >= 0 {
+    let r = g.konst(g.def1(true, "fmov $d0, ${macho.fmov_imm_text(bits)}", []))
+    g.kfbits[r] = bits
+    return r
+  }
+  // otherwise one PC-relative load of the function's constant, as Go and
   // LLVM (task #87: movz, three movk and fmov took five instructions and a
   // general register; gomath's log built 13 constants a call)
   let r = g.new_vreg(true)
@@ -4104,6 +4113,12 @@ fn (var g: G) mul(v: Int) {
 /// Whether v is a Float32 `+ - * /` whose only user is the rt.f32_round
 /// the SSA builder put after it (decision 0101): that round makes it in
 /// single precision instead (f32_op, decision 0361).
+/// Whether value v is a Float32 (a 32 bit Float type).
+fn (g: G) is_f32_val(v: Int) -> Bool {
+  let t = ssa.ty_of(g.f.values[v].tb)
+  t >= 0 && g.kind(t) == ssa.Kind.Float && g.m.types[t].bits == 32
+}
+
 fn (g: G) f32_lazy(v: Int) -> Bool {
   let x = g.f.values[v]
   if !(x.op is ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul | ssa.Op.Div) || ssa.ty_of(x.tb) < 0 || g.kind(ssa.ty_of(x.tb)) != ssa.Kind.Float || g.m.types[ssa.ty_of(x.tb)].bits != 32 || x.args.len() != 2 || g.nuses[v] != 1 || g.has_val[v] {

@@ -109,6 +109,14 @@ const ENCODINGS: List[(Str, Int)] = [
   ("fmov d8, xzr", 0x9e6703e8),
   ("fmov x0, d11", 0x9e660160),
   ("fmov w9, s16", 0x1e260209),
+  ("fmax d0, d1, d1", 0x1e614820),
+  ("fmax d31, d2, d2", 0x1e62485f),
+  ("fmov d0, #1.0", 0x1e6e1000),
+  ("fmov d1, #0.5", 0x1e6c1001),
+  ("fmov d2, #-3.0", 0x1e711002),
+  ("fmov d31, #31.0", 0x1e67f01f),
+  ("fmov d4, #0.125", 0x1e681004),
+  ("fmov d5, #-0.1875", 0x1e791005),
   ("fmov s3, w7", 0x1e2700e3),
   ("fmul d8, d16, d9", 0x1e690a08),
   ("fneg d14, d13", 0x1e6141ae),
@@ -651,7 +659,7 @@ test "every encoding round trips through Op (decision 0274 step 2)" {
     }
     for x in o.ops {
       if let Operand.Raw(b: r) = x {
-        if !(bstr(r) is "ish" | "ishld" | "nzcv" | "tpidr_el0" | "tpidrro_el0" | "#0.0" | "b30" | "b31" | "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" | "uxtw") {
+        if !(bstr(r) is "ish" | "ishld" | "nzcv" | "tpidr_el0" | "tpidrro_el0" | "#0.0" | "b30" | "b31" | "sxtb" | "sxth" | "sxtw" | "uxtb" | "uxth" | "uxtw") && !(ins.starts_with("fmov d") && bstr(r).starts_with("#")) {
           raw.push("${ins}: `${bstr(r)}`")
         }
       }
@@ -692,6 +700,42 @@ fn hex32(v: Int) -> Str {
     s = s + digits[d..d + 1]
   }
   s
+}
+
+test "fmov immediates: the 256 values, their text, and what has none (task #1155)" {
+  // each 8 bit immediate's double: +-(16 + m) / 16 * 2^e, m 0 to 15, e -3
+  // to 4; fmov_imm8 gives the immediate back and fmov_imm_text an exact
+  // decimal that parses to the same bits
+  var bad: List[Str] = []
+  for i8 in 0..256 {
+    let m = Float(16 + (i8 & 15)) / 16.0
+    let e = ((i8 >> 4) & 7) ^ 4
+    var v = m
+    var k = e - 3
+    while k > 0 {
+      v = v * 2.0
+      k -= 1
+    }
+    while k < 0 {
+      v = v / 2.0
+      k += 1
+    }
+    if (i8 & 128) != 0 {
+      v = -v
+    }
+    let b = v.to_bits()
+    if fmov_imm8(b) != i8 {
+      bad.push("${v}: imm8 ${fmov_imm8(b)}, want ${i8}")
+    }
+    let t = fmov_imm_text(b)
+    if (Float.parse(t[1..t.len()]) ?? 0.0).to_bits() != b {
+      bad.push("${v}: text ${t}")
+    }
+  }
+  expect(bad) == []
+  for v in [0.0, -0.0, 0.1, 33.0, 0.0625, 1.03125, 1.0e300, Float.from_bits(0x7ff0000000000000), Float.from_bits(0x7ff8000000000000)] {
+    expect(fmov_imm8(v.to_bits())) == -1
+  }
 }
 
 test "logical immediates" {
