@@ -921,6 +921,16 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
   if pass_on(m, "fold_tuples") && ssa.fold_tuple_fields(f, m) {
     ch = true
   }
+  // a constant Bool passed to a join that only branches on it goes to
+  // the branch's target: `i < k && x*x <= c` leaves the products'
+  // block dominating the body, for cse (task #395)
+  if pass_on(m, "fold_consts") && fold_float_consts(f, m.types) {
+    ch = true
+  }
+  if pass_on(m, "thread_bools") && ssa.thread_const_bools(f, m) {
+    ch = true
+    let _s = ssa.merge_straight(f, m, block_calls_inline(f))
+  }
   if pass_on(m, "cse") && ssa.cse(f, m) {
     ch = true
     // a block left only its jump joins the next
@@ -932,6 +942,11 @@ fn inline_body(m: ssa.Module, st: InlineState, fi: Int, f0: ssa.Func) -> (ssa.Fu
     ch = true
     let _f = ssa.fold_branches(f)
     let _s = ssa.merge_straight(f, m, block_calls_inline(f))
+  }
+  // a value only a jump passes on, made just before the jump: a loop's
+  // next value after the last read of the one it replaces (task #395)
+  if pass_on(m, "sink_jump_args") && ssa.sink_jump_args(f, m) {
+    ch = true
   }
   // one field of a list element set where it lies (takeplace.xo)
   if m.goarch == "arm64" && pass_on(m, "take_in_place") && take_in_place(f, m) {
@@ -1001,7 +1016,16 @@ fn fold_consts(var f: ssa.Func, types: List[ssa.SType]) {
     for bi in 0..f.blocks.len() {
       for v in f.blocks[bi].instrs {
         let x = f.values[v]
-        if ssa.pad_of(x.pi) >= 0 || ssa.ty_of(x.tb) < 0 || ssa.ty_of(x.tb) >= types.len() || types[ssa.ty_of(x.tb)].kind != ssa.Kind.Int || types[ssa.ty_of(x.tb)].bits != 0 {
+        if ssa.pad_of(x.pi) >= 0 || ssa.ty_of(x.tb) < 0 || ssa.ty_of(x.tb) >= types.len() || types[ssa.ty_of(x.tb)].bits != 0 {
+          continue
+        }
+        if types[ssa.ty_of(x.tb)].kind == ssa.Kind.Float {
+          if fold_float(f, v) {
+            again = true
+          }
+          continue
+        }
+        if types[ssa.ty_of(x.tb)].kind != ssa.Kind.Int {
           continue
         }
         if let Some(r) = fold_value(f, x) {
@@ -1010,6 +1034,91 @@ fn fold_consts(var f: ssa.Func, types: List[ssa.SType]) {
         }
       }
     }
+  }
+}
+
+/// fold_float over every Float value of f without a landing, in any
+/// function (fold_consts runs only where a call was inlined); whether
+/// one changed.
+fn fold_float_consts(var f: ssa.Func, types: List[ssa.SType]) -> Bool {
+  var any = false
+  var again = true
+  var rounds = 0
+  while again && rounds < 4 {
+    again = false
+    rounds += 1
+    for bi in 0..f.blocks.len() {
+      for v in f.blocks[bi].instrs {
+        let x = f.values[v]
+        let t = ssa.ty_of(x.tb)
+        if t < 0 || t >= types.len() || types[t].kind != ssa.Kind.Float || types[t].bits != 0 {
+          continue
+        }
+        if fold_float(f, v) {
+          again = true
+          any = true
+        }
+      }
+    }
+  }
+  any
+}
+
+/// Folds Float value v: `Float(n)` of an Int constant, and an add,
+/// subtract, multiply or divide (by a nonzero constant) of two Float
+/// constants, rounded once as the operation would be at run time; and
+/// `2.0 * x` (either order) becomes `x + x`, which is the same value for
+/// every x (task #395: mandel's `3.0 / Float(320)` was two divides per
+/// pixel and `2.0 * zx` a multiply on its loop's critical path, where Go
+/// folds and adds). Whether v changed.
+fn fold_float(var f: ssa.Func, v: Int) -> Bool {
+  let x = f.values[v]
+  if x.op == ssa.Op.IntToFloat && x.args.len() == 1 {
+    if let Some(n) = const_int(f, f.arg(x.args, 0)) {
+      f.values[v] = ssa.Value{op: ssa.Op.Const, tb: x.tb, aux: f.pack(ssa.Aux.F(f: Float(n))), pi: x.pi}
+      return true
+    }
+    return false
+  }
+  if x.args.len() != 2 || !(x.op is ssa.Op.Add | ssa.Op.Sub | ssa.Op.Mul | ssa.Op.Div) {
+    return false
+  }
+  let a = f.arg(x.args, 0)
+  let b = f.arg(x.args, 1)
+  let ca = const_float(f, a)
+  let cb = const_float(f, b)
+  if x.op == ssa.Op.Mul {
+    let other = if ca == Some(2.0) { b } else if cb == Some(2.0) { a } else { -1 }
+    if other >= 0 && !(ca.is_some() && cb.is_some()) {
+      f.values[v].op = ssa.Op.Add
+      f.set_args(v, [other, other])
+      return true
+    }
+  }
+  let p = ca ?? 0.0
+  let q = cb ?? 0.0
+  if ca.is_none() || cb.is_none() {
+    return false
+  }
+  let r = match x.op {
+    Add => p + q
+    Sub => p - q
+    Mul => p * q
+    _ => if q == 0.0 { return false } else { p / q }
+  }
+  f.values[v] = ssa.Value{op: ssa.Op.Const, tb: x.tb, aux: f.pack(ssa.Aux.F(f: r)), pi: x.pi}
+  true
+}
+
+/// The Float constant v is, if it is one.
+fn const_float(f: ssa.Func, v: Int) -> Float? {
+  let x = f.values[v]
+  if x.op != ssa.Op.Const {
+    return None
+  }
+  match x.aux {
+    F(n) => Some(n)
+    _ => None
   }
 }
 

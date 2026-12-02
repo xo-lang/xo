@@ -1,0 +1,66 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): an escape time loop
+// (bench/perf/kernels mandel, task #395) computes what Go's does.
+// - `it < n && zx*zx + zy*zy <= 4.0` passes false to a join that only
+//   branches on it; threaded before cse (ssa thread_const_bools), the
+//   test's products dominate the body, which reuses them: three fmul
+//   per iteration, not five.
+// - `2.0 * zx` is `zx + zx` (the same value for every zx), and
+//   `3.0 / Float(320)` is a constant, not a divide per call.
+// - the new zx is made after the last read of the old one (ssa
+//   sink_jump_args), so no fmov carries it to its register.
+// - in a function that holds a counted value, its Float arithmetic has
+//   the landing of the code around it and still merges (cse float_arith).
+
+fn escape(px: Int, cy: Float) -> Int {
+  // the loop body after the test: no multiply before zx+zx, the new zx
+  // and zy last (the counter's add may come between)
+  // arm64: "fcmp\s+d[0-9]+, d[0-9]+\n\s*b\.hi\s+[.\w]+\n[.\w]+:\n\s*fsub\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fmul\s+d[0-9]+, d[0-9]+, d[0-9]+\n(\s*add\s+x[0-9]+, x[0-9]+, #1\n)?\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n" -"fdiv"
+  // amd64: -"divsd"
+  let cx = Float(px) * (3.0 / Float(320)) - 2.0
+  var zx = 0.0
+  var zy = 0.0
+  var it = 0
+  while it < 200 && zx * zx + zy * zy <= 4.0 {
+    let t = zx * zx - zy * zy + cx
+    zy = 2.0 * zx * zy + cy
+    zx = t
+    it += 1
+  }
+  it
+}
+
+/// escape again, called once (from escapes), so inlined there
+fn escape_once(px: Int, cy: Float) -> Int {
+  let cx = Float(px) * (3.0 / Float(320)) - 2.0
+  var zx = 0.0
+  var zy = 0.0
+  var it = 0
+  while it < 200 && zx * zx + zy * zy <= 4.0 {
+    let t = zx * zx - zy * zy + cx
+    zy = 2.0 * zx * zy + cy
+    zx = t
+    it += 1
+  }
+  it
+}
+
+fn escapes(names: List[Str], cy: Float) -> Int {
+  // inlined escape_once: its values have the landing that releases its
+  // when a fault leaves the loop
+  // arm64: "fcmp\s+d[0-9]+, d[0-9]+\n\s*b\.hi\s+[.\w]+\n[.\w]+:\n\s*fsub\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fmul\s+d[0-9]+, d[0-9]+, d[0-9]+\n(\s*add\s+x[0-9]+, x[0-9]+, #1\n)?\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n\s*fadd\s+d[0-9]+, d[0-9]+, d[0-9]+\n" -"fdiv"
+  // amd64: -"divsd"
+  var its: List[Int] = []
+  for k in 0..names.len() {
+    its.push(escape_once(names[k].len(), cy))
+  }
+  var total = 0
+  for n in its {
+    total += n
+  }
+  total
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  os.stdio.println("${escape(args.len() * 100, 0.25)} ${escapes(args, 0.5)}")
+}

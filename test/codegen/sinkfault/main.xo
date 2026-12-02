@@ -1,0 +1,46 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): ssa sink_jump_args
+// (task #395) moves only values that cannot fault. A loop that reads a
+// counted element and passes a checked `i + 1` on to its next trip: moved
+// after the element's retain, the add's overflow fault would leave the
+// count held with no landing to release it (arm64.G.tail_call failed to
+// verify in xo's stage 2). The build verifies (a module that does not
+// fails the codegen run) and the loop still checks the add.
+
+struct Inst {
+  kind: Int
+  defs: List[Int]
+  srcs: List[Int]
+}
+
+fn follow(insts: List[Inst], k: Int, want: Int) -> Bool {
+  // arm64: "adds x[0-9]+, x[0-9]+, #1\n\s*b\.vs"
+  var i = k + 1
+  var cur = [want]
+  for _ in 0..32 {
+    if i >= insts.len() {
+      return false
+    }
+    let x = insts[i]
+    if x.kind == 1 {
+      var nxt: List[Int] = []
+      for v in cur {
+        for (q, d) in x.defs.indexed() {
+          if x.srcs[q] == v {
+            nxt.push(d)
+          }
+        }
+      }
+      cur = nxt
+      i += 1
+      continue
+    }
+    return x.kind == 2 && cur.len() == 1 && cur[0] == x.defs[0]
+  }
+  false
+}
+
+fn main(os: Os) {
+  let n = os.env.args().len()
+  let insts = [Inst{kind: 0, defs: [1], srcs: [0]}, Inst{kind: 1, defs: [2], srcs: [n]}, Inst{kind: 1, defs: [3], srcs: [2]}, Inst{kind: 2, defs: [3], srcs: []}]
+  os.stdio.println("${follow(insts, 0, n)}")
+}

@@ -467,6 +467,207 @@ pub fn fold_branches(var f: Func) -> Bool {
   true
 }
 
+/// Moves each pure value that no instruction uses, only the jump that
+/// ends its block (an argument of the edge), to just before that jump,
+/// in order: a loop's next value is then made after the last read of
+/// the value it replaces, so the two can share a register (task #395:
+/// mandel's `let t = zx*zx - zy*zy + cx` came before `2.0 * zx * zy`
+/// read zx, so the new zx needed its own register and an fmov on the
+/// loop's critical path; Go schedules it late). A value that can fault
+/// stays: moved past a retain, its fault would leave a count held with
+/// no landing (arm64.G.tail_call's checked add, xo's stage 2). Whether
+/// one moved.
+pub fn sink_jump_args(var f: Func, m: Module) -> Bool {
+  var nuse: List[Int] = []
+  for _ in 0..f.values.len() {
+    nuse.push(0)
+  }
+  for bl in 0..f.blocks.len() {
+    for v in f.blocks[bl].instrs {
+      for i in 0..f.values[v].args.len() {
+        let a = f.arg(f.values[v].args, i)
+        if a >= 0 {
+          nuse[a] += 1
+        }
+      }
+    }
+  }
+  var any = false
+  for bl in 0..f.blocks.len() {
+    let n = f.blocks[bl].instrs.len()
+    if n < 2 {
+      continue
+    }
+    let t = f.blocks[bl].instrs[n - 1]
+    if f.values[t].op != Op.Jump {
+      continue
+    }
+    var on_edge: Map[Int, Bool] = {}
+    for se in f.values[t].succs() {
+      for a in f.edges[se].args {
+        on_edge[a] = true
+      }
+    }
+    var stay: List[Int] = []
+    var late: List[Int] = []
+    for k in 0..n - 1 {
+      let v = f.blocks[bl].instrs[k]
+      let x = f.values[v]
+      let ty = ty_of(x.tb)
+      if on_edge.contains(v) && nuse[v] == 0 && x.op != Op.Call && cse_op(x.op) && !value_self_faults(f, x) && ty >= 0 && !m.heap(ty) && (pad_of(x.pi) < 0 || float_arith(m, x)) {
+        late.push(v)
+      } else {
+        stay.push(v)
+      }
+    }
+    if late.is_empty() {
+      continue
+    }
+    // already last: nothing moves
+    var tail = true
+    for k in 0..late.len() {
+      if f.blocks[bl].instrs[n - 1 - late.len() + k] != late[k] {
+        tail = false
+      }
+    }
+    if tail {
+      continue
+    }
+    for v in late {
+      stay.push(v)
+    }
+    stay.push(t)
+    f.blocks[bl].instrs = stay
+    any = true
+  }
+  any
+}
+
+/// Threads the edges that pass a Bool constant to a join that only
+/// branches on its one parameter: the edge goes straight to the branch's
+/// successor the constant picks (task #395: `while i < k && x*x <= c`
+/// joined the compare's false and the product test in a block, so the
+/// products' block did not dominate the body and cse kept the body's own
+/// x*x). Prunes what that leaves unreachable, and undoes it all when a
+/// value's landing check went with the pruned blocks (landings_ok, as
+/// cse_at); the caller merges the straight blocks. Only a join whose
+/// other predecessor computes Float arithmetic that the function computes
+/// again elsewhere (what cse then merges): an Int or compare-only join
+/// keeps its shape for the backend's own (isel range_or_join, cond_inc,
+/// an index `j - 1` folded into a load; test/codegen arith, condinc,
+/// strs). Whether an edge moved.
+pub fn thread_const_bools(var f: Func, m: Module) -> Bool {
+  let saved = f
+  var nuse: List[Int] = []
+  for _ in 0..f.values.len() {
+    nuse.push(0)
+  }
+  for bl in 0..f.blocks.len() {
+    for v in f.blocks[bl].instrs {
+      for i in 0..f.values[v].args.len() {
+        let a = f.arg(f.values[v].args, i)
+        if a >= 0 {
+          nuse[a] += 1
+        }
+      }
+      for se in f.values[v].succs() {
+        for a in f.edges[se].args {
+          if a >= 0 {
+            nuse[a] += 1
+          }
+        }
+      }
+    }
+  }
+  for d in f.dbinds {
+    if d.value >= 0 {
+      nuse[d.value] += 2
+    }
+  }
+  var moved = false
+  for j in 1..f.blocks.len() {
+    if f.blocks[j].params.len() != 1 || f.blocks[j].instrs.len() != 1 || j == f.unwind_exit || f.land_rest.contains(j) {
+      continue
+    }
+    let p = f.blocks[j].params[0]
+    let t = f.blocks[j].instrs[0]
+    if f.values[t].op != Op.Branch || succ_n(f.values[t]) != 2 || f.arg(f.values[t].args, 0) != p || nuse[p] != 1 {
+      continue
+    }
+    let ss = f.values[t].succs()
+    var gain = false
+    for e in f.blocks[j].preds {
+      let a = f.edges[e].args
+      if a.len() == 1 && a[0] >= 0 && f.values[a[0]].op != Op.Const && float_again(f, m, f.edges[e].from) {
+        gain = true
+      }
+    }
+    if !gain {
+      continue
+    }
+    var keep: List[Int] = []
+    for e in f.blocks[j].preds {
+      let ft = f.term(f.edges[e].from)
+      var x = -1
+      if ft >= 0 && f.values[ft].op == Op.Jump && f.edges[e].args.len() == 1 && f.edges[e].args[0] >= 0 {
+        let a = f.values[f.edges[e].args[0]]
+        if a.op == Op.Const {
+          if let B(b) = a.aux {
+            x = if b { 0 } else { 1 }
+          }
+        }
+      }
+      let to = if x < 0 { j } else { f.edges[ss[x]].to }
+      if to == j {
+        keep.push(e)
+        continue
+      }
+      f.edges[e].to = to
+      f.edges[e].args = f.edges[ss[x]].args
+      f.blocks[to].preds.push(e)
+      moved = true
+    }
+    f.blocks[j].preds = keep
+  }
+  if !moved {
+    return false
+  }
+  prune_blocks(f, false)
+  if !landings_ok(f) {
+    f = saved
+    return false
+  }
+  true
+}
+
+/// Whether block bl computes Float arithmetic (float_arith) that another
+/// block computes again from the same arguments: cse's work once bl
+/// dominates it (thread_const_bools).
+fn float_again(f: Func, m: Module, bl: Int) -> Bool {
+  for v in f.blocks[bl].instrs {
+    let x = f.values[v]
+    if !float_arith(m, x) {
+      continue
+    }
+    for w in 0..f.values.len() {
+      let y = f.values[w]
+      if w == v || y.op != x.op || y.args.len() != x.args.len() || block_of(y.tb) < 0 || block_of(y.tb) == bl {
+        continue
+      }
+      var same = true
+      for i in 0..x.args.len() {
+        if f.arg(x.args, i) != f.arg(y.args, i) {
+          same = false
+        }
+      }
+      if same {
+        return true
+      }
+    }
+  }
+  false
+}
+
 /// Folds the negations of a Bool constant, the integer equalities of two
 /// constants, and the branches on a constant of f into constants and jumps (the edge not taken leaves its
 /// target's predecessors; prune_func drops what became unreachable).
@@ -1091,6 +1292,13 @@ pub fn cse(var f: Func, m: Module) -> Bool {
   cse_at(f, m, true)
 }
 
+/// Whether x is Float arithmetic, which never faults (IEEE: an infinity
+/// or a NaN, no trap).
+fn float_arith(m: Module, x: Value) -> Bool {
+  let t = ty_of(x.tb)
+  t >= 0 && t < m.types.len() && m.types[t].kind == Kind.Float && m.types[t].bits == 0 && (x.op is Op.Add | Op.Sub | Op.Mul | Op.Div | Op.Neg)
+}
+
 /// cse; unl: whether a checked operation with a landing may merge with
 /// its dominating twin (unland). When one did and a landing left after
 /// the pruning is not a check (a pad cut off held a landing that code
@@ -1155,8 +1363,11 @@ fn cse_at(var f: Func, m: Module, unl: Bool) -> Bool {
       }
       // one with a landing stays (its block branches on the landing);
       // it may still be the twin a later one takes
-      let lands = pad_of(x.pi) >= 0
-      var key = "${op_name(x.op)} ${ty_of(x.tb)}"
+      // (a Float add, subtract, multiply, divide or negate cannot fault:
+      // its pad, the inlined region's, is inert, so it merges like one
+      // without; task #395, mandel inlined into main)
+      let lands = pad_of(x.pi) >= 0 && !float_arith(m, x)
+      var key ="${op_name(x.op)} ${ty_of(x.tb)}"
       match f.aux(x) {
         None => {}
         I(n) => key = "${key} #${n}"

@@ -83,10 +83,17 @@ pub fn passes() -> List[Str] {
     "stack_lists",
     "hoist_fields",
     "fold_tuples",
+    // compiler/ssa passes.xo thread_const_bools (task #395): an edge
+    // passing a Bool constant to a join that only branches on it goes
+    // to the branch's target
+    "thread_bools",
     "cse",
     // compiler/ssa domcmp.xo (task #291): an ordering a dominating
     // branch decided, a constant
     "dom_compares",
+    // compiler/ssa passes.xo sink_jump_args (task #395): a pure value only
+    // a jump passes on, made just before the jump
+    "sink_jump_args",
     // takeplace.xo: one field of a large list element set in place
     "take_in_place",
     // per function: SSA analyses isel uses
