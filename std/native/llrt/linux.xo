@@ -889,6 +889,27 @@ pub fn readlink(path: Str) -> (Str, Int) {
   (t, 0)
 }
 
+/// The program's own file to read: /proc/self/exe; FreeBSD mounts no
+/// /proc by default, so there the path its kernel passes in the
+/// auxiliary vector (AT_EXECPATH, 15), "" without one (task #1132).
+pub fn self_exe() -> Str {
+  if target.os == TargetOs.FreeBSD {
+    let a = auxval(15)
+    return if a == 0 { "" } else { raw.str_at(a, raw.cstr_len(a)) }
+  }
+  "/proc/self/exe"
+}
+
+/// The program's path: readlink of /proc/self/exe (an errno on failure);
+/// FreeBSD's AT_EXECPATH (ENOENT without one).
+pub fn self_exe_path() -> (Str, Int) {
+  if target.os == TargetOs.FreeBSD {
+    let p = self_exe()
+    return if p.is_empty() { ("", 2) } else { (p, 0) }
+  }
+  readlink("/proc/self/exe")
+}
+
 /// getcwd(2): the working directory, "." when the system has none to
 /// give (as the C runtime's).
 // The calls of a process start (std/native/llrt/proc.xo, work item B25):

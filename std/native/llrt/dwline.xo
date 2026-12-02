@@ -135,10 +135,10 @@ pub fn load(lo: Int, hi: Int) -> Lines {
     return out
   }
   match target.os {
-    TargetOs.Linux => load_elf(lo, hi, out)
+    TargetOs.Linux | TargetOs.FreeBSD => load_elf(lo, hi, out)
     TargetOs.Darwin => load_dsym(lo, hi, out)
     TargetOs.Windows => load_pe(lo, hi, out)
-    TargetOs.Wasi | TargetOs.FreeBSD => {}
+    TargetOs.Wasi => {}
   }
   out
 }
@@ -272,7 +272,7 @@ fn elf_sects() -> (Sects, Int, Bool) {
     let (s, _, _, ok) = elf_debug(read_raw(lib))
     return (s, lbase, ok)
   }
-  let data = read_raw("/proc/self/exe")
+  let data = read_raw(linux.self_exe())
   if data.len() < 64 {
     return (Sects{}, 0, false)
   }
@@ -290,7 +290,7 @@ fn elf_sects() -> (Sects, Int, Bool) {
     return (Sects{}, 0, false)
   }
   if s.line_n == 0 && !link.is_empty() && !id.is_empty() {
-    let (exe, err) = linux.readlink("/proc/self/exe")
+    let (exe, err) = linux.self_exe_path()
     if err == 0 {
       let parts = exe.split("/")
       let dir = exe[0..exe.len() - parts[parts.len() - 1].len()]
@@ -556,21 +556,22 @@ fn read_raw(path: Str) -> Bytes {
   var fd = -1
   match target.os {
     TargetOs.Darwin => fd = Int(sys_darwin.open("${path}\x00".bytes(), 0, 0))
-    TargetOs.Linux => fd = linux.open(path, 524288, 0)
-    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+    // FreeBSD: linux.xo's calls take its numbers (decision 0573)
+    TargetOs.Linux | TargetOs.FreeBSD => fd = linux.open(path, 524288, 0)
+    TargetOs.Windows | TargetOs.Wasi => {}
   }
   if fd >= 0 {
     while true {
       var r = 0
       match target.os {
         TargetOs.Darwin => r = sys_darwin.read(fd, buf, 65536)
-        TargetOs.Linux => {
+        TargetOs.Linux | TargetOs.FreeBSD => {
           r = linux.read_at(fd, buf, 65536)
           if r == -4 {
             continue
           }
         }
-        TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+        TargetOs.Windows | TargetOs.Wasi => {}
       }
       if r <= 0 {
         break
@@ -583,10 +584,10 @@ fn read_raw(path: Str) -> Bytes {
       TargetOs.Darwin => {
         let _c = sys_darwin.close(fd)
       }
-      TargetOs.Linux => {
+      TargetOs.Linux | TargetOs.FreeBSD => {
         let _c = linux.close(fd)
       }
-      TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+      TargetOs.Windows | TargetOs.Wasi => {}
     }
   }
   heapblk.release(buf)
@@ -1710,7 +1711,7 @@ pub fn vars_load() -> Vars {
   var s = Sects{}
   var bias = 0
   match target.os {
-    TargetOs.Linux => {
+    TargetOs.Linux | TargetOs.FreeBSD => {
       let (a, b, c) = elf_sects()
       s = a
       bias = b
@@ -1730,7 +1731,7 @@ pub fn vars_load() -> Vars {
       bias = b
       ok = c
     }
-    TargetOs.Wasi | TargetOs.FreeBSD => {}
+    TargetOs.Wasi => {}
   }
   if !ok || s.info_n == 0 || s.abbrev_n == 0 {
     return Vars{why: "no DWARF (a release or stripped build)"}
@@ -2464,6 +2465,19 @@ fn probe(a: Int, n: Int) -> Bool {
         let _c2 = linux.close(wr)
       }
     }
+    TargetOs.FreeBSD => {
+      // the same probe, linux.xo's calls taking FreeBSD's numbers
+      if linux.pipe2(fds, 524288) == 0 {
+        let rd = rt.mem_load(fds, 0, 4)
+        let wr = rt.mem_load(fds, 4, 4)
+        ok = linux.write_at(wr, a, n) == n
+        if ok {
+          let _r = linux.read_at(rd, fds + 8, 8)
+        }
+        let _c1 = linux.close(rd)
+        let _c2 = linux.close(wr)
+      }
+    }
     TargetOs.Darwin => {
       if Int(sys_darwin.pipe(fds)) == 0 {
         let rd = rt.mem_load(fds, 0, 4)
@@ -2476,7 +2490,7 @@ fn probe(a: Int, n: Int) -> Bool {
         let _c2 = sys_darwin.close(wr)
       }
     }
-    TargetOs.Windows | TargetOs.Wasi | TargetOs.FreeBSD => {}
+    TargetOs.Windows | TargetOs.Wasi => {}
   }
   heapblk.release(fds)
   ok

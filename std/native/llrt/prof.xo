@@ -1198,7 +1198,7 @@ fn macho_symbols(lo: Int, hi: Int, var addrs: List[Int], var names: List[Str]) {
 fn elf_symbols(lo: Int, hi: Int, var addrs: List[Int], var names: List[Str]) {
   // a C library's own file (decision 0574), else the program's
   let (lib, lbase) = dwline.own_elf()
-  let data = read_file(if lib.is_empty() { "/proc/self/exe" } else { lib })
+  let data = read_file(if lib.is_empty() { linux.self_exe() } else { lib })
   if data.len() < 64 {
     return
   }
@@ -1515,7 +1515,7 @@ fn linux_object_name(pc: Int) -> Str {
   }
   if nm.is_empty() {
     // the executable (a C library's caller, decision 0574)
-    let (exe, err) = linux.readlink("/proc/self/exe")
+    let (exe, err) = linux.self_exe_path()
     return if err == 0 { "[${base_name(exe)}]" } else { "[exe]" }
   }
   "[${base_name(nm)}]"

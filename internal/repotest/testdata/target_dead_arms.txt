@@ -9,6 +9,6 @@ darwin/arm64 4
 darwin/amd64 25
 windows/amd64 17
 windows/arm64 32
-freebsd/amd64 21
-freebsd/arm64 20
+freebsd/amd64 18
+freebsd/arm64 17
 wasi/wasm32 126
