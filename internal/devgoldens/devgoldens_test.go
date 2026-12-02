@@ -48,7 +48,14 @@ func jobs() string {
 	if v := os.Getenv("XO_DEV_JOBS"); v != "" {
 		return v
 	}
-	return strconv.Itoa(max(1, min(runtime.NumCPU(), 8)))
+	return strconv.Itoa(cpuJobs())
+}
+
+// cpuJobs is the workers a run takes by CPUs: GOMAXPROCS, which follows a
+// container's CPU quota where NumCPU does not (host 4 is an 8-CPU
+// container that shows its VM's 20 CPUs, task #1165), at most 8.
+func cpuJobs() int {
+	return max(1, min(runtime.GOMAXPROCS(0), 8))
 }
 
 // llvmJobMB is the memory one worker of the LLVM goldens is counted at:
@@ -65,7 +72,7 @@ func goldensJobs(args []string) string {
 	if v := os.Getenv("XO_DEV_JOBS"); v != "" {
 		return v
 	}
-	n := max(1, min(runtime.NumCPU(), 8))
+	n := cpuJobs()
 	for _, a := range args {
 		if a == "--backend=llvm" {
 			n = capJobs(n, availMB(), llvmJobMB)
@@ -84,20 +91,38 @@ func capJobs(n, availMB, perJobMB int) int {
 }
 
 // availMB is the memory the host can give new work, in MB: Linux's
-// MemAvailable; 0 where it is not known (the Mac's gates run on a 96 GB
-// machine and are not cut).
+// MemAvailable, or less when the cgroup's memory.max leaves less (a
+// container's /proc/meminfo is its VM's: host 4 showed 51 GB available
+// in a 24 GB container, so 8 LLVM workers ran and builds timed out or were
+// killed, task #1165); 0 where it is not known (the Mac's gates run on a
+// 96 GB machine and are not cut).
 func availMB() int {
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	for _, l := range strings.Split(string(b), "\n") {
+	meminfo, _ := os.ReadFile("/proc/meminfo")
+	cgMax, _ := os.ReadFile("/sys/fs/cgroup/memory.max")
+	cgCur, _ := os.ReadFile("/sys/fs/cgroup/memory.current")
+	return availFrom(string(meminfo), string(cgMax), string(cgCur))
+}
+
+// availFrom is availMB from the text of /proc/meminfo and the cgroup's
+// memory.max and memory.current (each "" when it cannot be read).
+func availFrom(meminfo, cgMax, cgCur string) int {
+	avail := 0
+	for _, l := range strings.Split(meminfo, "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemAvailable:" {
 			kb, _ := strconv.Atoi(f[1])
-			return kb / 1024
+			avail = kb / 1024
 		}
 	}
-	return 0
+	limit, err1 := strconv.ParseInt(strings.TrimSpace(cgMax), 10, 64)
+	used, err2 := strconv.ParseInt(strings.TrimSpace(cgCur), 10, 64)
+	if err1 != nil || err2 != nil || limit <= 0 {
+		return avail // "max" (no limit), or no cgroup v2
+	}
+	free := int(max(0, limit-used) >> 20)
+	if avail <= 0 {
+		return max(1, free)
+	}
+	return min(avail, max(1, free))
 }
 
 // TestGoldensJobsFitMemory: the LLVM goldens take fewer workers on a host
@@ -118,7 +143,7 @@ func TestGoldensJobsFitMemory(t *testing.T) {
 		}
 	}
 	t.Setenv("XO_DEV_JOBS", "")
-	cpus := strconv.Itoa(max(1, min(runtime.NumCPU(), 8)))
+	cpus := strconv.Itoa(max(1, min(runtime.GOMAXPROCS(0), 8)))
 	if got := goldensJobs([]string{"--backend=arm64", "dir"}); got != cpus {
 		t.Errorf("goldensJobs of the arm64 goldens = %s, want %s (only the LLVM goldens are cut)", got, cpus)
 	}
@@ -128,6 +153,32 @@ func TestGoldensJobsFitMemory(t *testing.T) {
 	t.Setenv("XO_DEV_JOBS", "3")
 	if got := goldensJobs([]string{"--backend=llvm"}); got != "3" {
 		t.Errorf("goldensJobs with XO_DEV_JOBS=3 = %s, want 3", got)
+	}
+}
+
+// TestAvailMBFollowsCgroup: a container's memory limit caps the memory
+// the LLVM goldens are sized by (task #1165: host 4's /proc/meminfo showed
+// its VM's 51 GB in a 24 GB container, so 8 workers ran where 5 fit).
+func TestAvailMBFollowsCgroup(t *testing.T) {
+	const host4 = "MemTotal:       57466336 kB\nMemAvailable:   51510484 kB\n"
+	for _, c := range []struct {
+		name, meminfo, cgMax, cgCur string
+		want                        int
+	}{
+		{"host 4 container", host4, "25769803776\n", "3862777856\n", 20892},
+		{"no limit", host4, "max\n", "3862777856\n", 50303},
+		{"no cgroup", host4, "", "", 50303},
+		{"limit above the VM", "MemAvailable: 1024000 kB\n", "25769803776\n", "0\n", 1000},
+		{"over the limit", host4, "1048576\n", "2097152\n", 1},
+		{"no meminfo", "", "25769803776\n", "3862777856\n", 20892},
+		{"nothing known", "", "", "", 0},
+	} {
+		if got := availFrom(c.meminfo, c.cgMax, c.cgCur); got != c.want {
+			t.Errorf("%s: availFrom = %d, want %d", c.name, got, c.want)
+		}
+	}
+	if got := capJobs(8, availFrom(host4, "25769803776", "3862777856"), llvmJobMB); got != 5 {
+		t.Errorf("host 4's LLVM goldens take %d workers, want 5", got)
 	}
 }
 
