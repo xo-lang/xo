@@ -26,11 +26,9 @@ for a in "\$@"; do
   case "\$a" in *.ll|*.bc) ir=1 ;; -c|-S|-E|-emit-llvm|-M|-MM|--version|-v|-print-*|-###) link=0 ;; esac
 done
 extra=()
-# a giant function noinline optnone (optnone.sh, task #1093): InstCombine
-# on x.build_native alone held the build for 13 to 26 minutes
-for a in "\$@"; do
-  case "\$a" in *.ll) "$here/optnone.sh" "\$a" >>"$w/optnone.txt" || exit 1 ;; esac
-done
+# no function is marked optnone: x.build_native (#1096) and the two
+# inline_rt functions (#1099), whose InstCombine held this build for 13 to
+# 26 minutes (#1093), are split into functions under 4,000 IR blocks
 [ \$ir = 1 ] && extra+=(-fsanitize-coverage=func,trace-pc-guard,pc-table)
 [ \$link = 1 ] && [ \$# -gt 0 ] && extra+=("$w/cov.o")
 exec "$cc" "\$@" "\${extra[@]}"
@@ -53,7 +51,7 @@ t0=$(date +%s)
 XO_NOLIBC=0 XO_LLVM_LTO=none XO_CLANG=$w/cc.sh XO_LLVM_JOBS=${XO_TRACE_LLVM_JOBS:-2} XO_BIN_CACHE=off XO_BACKEND_CACHE=off XO_BACKEND_CACHE_DIR=$w/bcache \
   "$root/bin/xo" build --backend=llvm -o "$w/xocov" ./compiler/xo
 rm -rf "$w/bcache"
-echo "trace: instrumented xo built in $(($(date +%s) - t0)) s; optnone: $(paste -sd' ' - <"$w/optnone.txt" 2>/dev/null)"
+echo "trace: instrumented xo built in $(($(date +%s) - t0)) s"
 g0=$root/internal/llvm/testdata/golden
 # a glob, not ls piped into head: under pipefail ls dies of SIGPIPE (141) once the
 # list outgrows the pipe (866 goldens, xw1-678-trnew2 2026-11-23)

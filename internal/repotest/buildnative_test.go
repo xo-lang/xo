@@ -36,8 +36,8 @@ func TestBuildNativeSplit(t *testing.T) {
 // maxInlineRTLines caps each piece of the inline_rt chain of the arm64 and
 // llvm emitters (task #1099). One inline_rt of 1,437 lines (arm64) and
 // 1,259 lines (llvm) made the two largest functions of xo's LLVM build,
-// 6,880 and 6,147 IR blocks, the only ones scripts/goldsel/optnone.sh still
-// marked; split into inline_rt, inline_rt_2, ... of about 250 lines, each
+// 6,880 and 6,147 IR blocks, the only ones the golden trace's optnone.sh
+// (removed with #1099) still marked; split into inline_rt, inline_rt_2, ... of about 250 lines, each
 // trying the next for a name it does not match, none is near 4,000 blocks.
 // A piece past the cap is split again, not the cap raised.
 const maxInlineRTLines = 400

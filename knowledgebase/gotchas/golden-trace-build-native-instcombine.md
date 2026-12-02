@@ -50,3 +50,17 @@ largest functions by block count), and see
 [llvm-machine-combiner-giant-function.md](llvm-machine-combiner-giant-function.md)
 and [llvm-instcombine-sinking-debug-records-quadratic.md](llvm-instcombine-sinking-debug-records-quadratic.md)
 for the other giant function costs.
+
+Follow-up (task #1099, 2026-12-01): the two inline_rt functions are split
+into chains of about 250 source lines (inline_rt, inline_rt_2, ...; each
+piece tries the next for a name it does not match). The largest function
+of xo's LLVM build is now x.arm64.G.regalloc at 3,894 blocks (was
+x.arm64.G.inline_rt at 6,880), under optnone.sh's 4,000, so optnone.sh
+marked nothing and is removed with its test and trace.sh's wrapper loop.
+A plain LLVM build of xo on host 3 took 470 s before and 483 s after
+(notes/xo-lang-2/l1099-before.log, l1099-after.log): the split is for the
+instrumented build. trace.sh's instrumented build (no LTO, coverage flags)
+with no function marked took 705 s on host 3, its slowest clang 144 s
+(prog.7.o, 1.6 GB; notes/xo-lang-2/l1099-aftercov.log), against 680 s
+through optnone.sh before and 776 s for one unmarked clang before #1096. Test: internal/repotest
+TestInlineRTSplit caps each piece at 400 lines.
