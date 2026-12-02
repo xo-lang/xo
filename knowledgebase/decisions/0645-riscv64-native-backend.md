@@ -1,8 +1,10 @@
 # 0645: A native linux/riscv64 backend
 
-Status: On hold (owner, 2026-11-15: std Proven first). linux/riscv64
-stays on `--backend=llvm` (decision 0571) until the work resumes; stage
-2's work in progress is the branch `wip/lang1-rv2` (see Progress).
+Status: Proposed (Xo Lang 1, 2026-12-02, task #643: the evidence and a
+recommendation are under Evidence; the owner decides). Was: On hold
+(owner, 2026-11-15: std Proven first). linux/riscv64 stays on
+`--backend=llvm` (decision 0571) until the owner decides; stage 2's work
+in progress is the branch `wip/lang1-rv2` (see Progress).
 Was: Proposed (Xo Lang 1, 2026-11-15; owner priority through the lead,
 2026-11-15: "a native linux/riscv64 backend is next"). Supersedes
 Decision 2 of 0571 (no native backend at first) once accepted. The
@@ -281,6 +283,96 @@ cost work are:
   5, then link through elflink and run hello under qemu-riscv64 on host 2; confirm
   the frcsr and fscsr words with llvm-mc; check LLVM's riscv64 output is unchanged
   by moving its switch and unwind bodies into compiler/ssa.
+
+## Evidence (Xo Lang 1, 2026-12-02, task #643)
+
+Asked by the lead before the owner decides whether the work resumes.
+Measured at main 81fbc9832a; the run and its scripts are in
+bench/results/riscv64-llvm-vs-arm64-2026-12-02.md.
+
+### LLVM riscv64 against arm64 today
+
+| Measure (8 bench/perf programs) | native arm64 | LLVM arm64 | LLVM riscv64 |
+|---|---:|---:|---:|
+| Build seconds, geomean (host 2, not the timing host) | 1.69 s | 11.20 s | 9.87 s |
+| Executed instructions, 71 workloads, against LLVM arm64 | 0.910 | 1 | 2.013 |
+| The same without digest (66; arm64 has SHA-2 instructions) | | 1 | 1.839 |
+| .text bytes against LLVM arm64 | | 1 | 1.189 |
+
+Build seconds: the second of two builds with a cold backend cache and
+`XO_WHOLE_BUILD=off`, one build each, host not exclusive.
+Instructions are guest counts under qemu user mode, not time (no
+riscv64 hardware). By program LLVM riscv64 runs 1.17x (atomic) to 6.6x (digest) LLVM arm64's instructions; json 1.66x, text 1.84x.
+
+Where riscv64's extra instructions go (json `small`, qemu PCs per
+function): about a third of the gap is the runtime's word reads.
+`rt.mem_load` is lowered as `load i64, ptr P, align 1`
+(compiler/llvm/call.xo, inline_raw); arm64 does that in one `ldr`, but
+baseline rv64gc has no guaranteed fast misaligned access, so LLVM
+splits each into 8 `lbu`, 7 shifts and 7 ors. x.alloc.alloc is 920
+instructions on riscv64 against 203 on arm64, and the allocator's four
+hot functions run 4.2x to 5.4x arm64's instructions (about 80M of the
+237M gap). The rest (the JSON scanner and decoder, about 1.7x) is the
+baseline's width: no Zba/Zbb (no shNadd, no ctz for the SWAR scanner)
+and no flags. A native backend would remove neither cause by itself: it
+makes the same alignment choice on the same ISA.
+
+### What a native backend reuses
+
+- From arm64: everything through MIR (isel, calls, closures, rc, the
+  MIR passes), through rv_retarget, as x86 does. The stage 2 branch is
+  that route (`wip/lang1-rv2`: compiler/arm64 +3,327/-9, compiler/macho
+  +155/-12, compiler/ssa +44, compiler/xo +67/-6, compiler/llvm
+  +3/-33) and translates hello down to 5 templates.
+- From amd64: the retarget pattern itself (x86.xo, x86emit.xo,
+  x86rt.xo and x86win.xo, 7,119 lines, the size model for rv.xo,
+  rvemit.xo and rvrt.xo) and elflink's static and glibc linking, which
+  already knows EM_RISCV (243).
+- The upkeep is small. Since stage 2's base (2026-11-15) the shared
+  compiler/arm64 files changed by +8,775/-283 lines, while x86's four
+  files needed +316/-20 to keep up (about 4%). The stage 2 branch,
+  2,800 commits behind main, merges with conflicts in 2 files only
+  (compiler/arm64/mir.xo, compiler/xo/main.xo). The vectorizer added
+  since (vecloop.xo) stays off for riscv64 (no V in the baseline).
+
+### Size
+
+The estimate in Consequences holds: compiler/arm64 +5,000 to 6,000
+lines, of which 3,327 are written on the branch; compiler/macho about
++1,500, of which 1,437 are written (stage 1 on main: enc_riscv64.xo
+1,123 and asm_riscv64.xo 159; the branch's +155). Remaining: about
+2,000 to 2,700 lines in compiler/arm64 (the last templates, linking,
+the goldens' gaps, then the level and C stages).
+
+### Recommendation
+
+Resume the native backend, as the owner's call on build time and
+toolchain, not on code speed, and do two small LLVM fixes first as their
+own tasks:
+
+1. Now, LLVM side (tasks for Xo Lang 1): `rt.mem_load` and its stores
+   emit their natural alignment where the address is known aligned
+   (the allocator's fields), which removes about a third of json's gap
+   (80M of 237M instructions, the 8-`lbu` sequences); this one needs
+   no ADR. Then, as its own ADR since no target has a CPU level option
+   today, an opt-in riscv64 profile naming RVA22U64 (Zba, Zbb,
+   Zicclsm: shNadd, ctz for the SWAR scans, misaligned access allowed
+   though not promised fast, so the alignment fix still matters).
+   Both help every riscv64 user, and the native backend inherits the
+   alignment rule.
+2. Then stage 2 again from `wip/lang1-rv2` (rebased; 2 files
+   conflict), about 2,000 to 2,700 lines left, under the plan above.
+   What it buys: riscv64 builds without clang or a sysroot for static
+   programs and at native speed (LLVM riscv64 builds take 5.84x native arm64's
+   time on host 2, 9.87 s against 1.69 s, geomean of 8 programs), the same as arm64 and
+   x86-64 today. What it does not buy: faster riscv64 code by itself.
+   Native arm64 runs 0.91x LLVM arm64's instructions, so a native
+   riscv64 port would land near LLVM riscv64, not near arm64; the 2x is
+   the ISA baseline and the alignment, not LLVM.
+
+If the owner weighs code speed over build time and independence from
+clang, the alternative is to keep LLVM only (0571) and do step 1 alone;
+the stage 1 encoder and the branch stay for later.
 
 ## Consequences
 

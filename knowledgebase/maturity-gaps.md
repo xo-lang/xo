@@ -24,7 +24,9 @@ the date its probes last passed.
 ## Remaining
 
 1. **Native riscv64.** linux/riscv64 builds with the LLVM backend only
-   (decision 0571); no native backend. Last verified 2026-12-01.
+   (decision 0571); no native backend. ADR 0645 is Proposed again with
+   the evidence (task #643, 2026-12-02); the owner decides. Last verified
+   2026-12-02.
    Probe: `xo no[[:space:]]native[[:space:]]backend[[:space:]]builds[[:space:]]linux/riscv64 build --targets=linux/riscv64 -o out .`
 2. **Editor lists for the tree-sitter grammar.** The grammar is
    published (Done, below); Helix's pull request is open (#16461,
