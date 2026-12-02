@@ -1227,7 +1227,7 @@ fi
 steps=""
 for step in "$@"; do
   case $step in
-  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks)
+  codegen|selfbuild|seedbuild|wasm|cross|fieldgen|xounit|xounitoff|stdfast|stdwasmnew|staleref|checkall|clihelp|goldenasm|tsanmaps|testheavy|stdobj|wasmlist|vetcost|stdcov|harness|tracebacks|inputs)
     # pushq's proving checks: run after the named steps with the ones the
     # change's paths require (gate_plan), each once, and named in the
     # PUSHQ_RAN line when they pass (lead, 2026-11-08: a named `cross
@@ -1959,6 +1959,9 @@ prove_goldenasm() { prove_go goldenasm ./internal/arm64 -run '^TestGoldenAsm$'; 
 prove_tsanmaps() { prove_go tsanmaps ./internal/llvm -run '^(TestTSanSharedMaps|TestGolden)$/^(map_log=|conc_)'; }
 prove_stdobj() { prove_go stdobj ./internal/arm64 -run '^(TestStdRecordIdentity|TestStdTreesRebuild)$'; }
 prove_vetcost() { prove_go vetcost ./cmd/xo -run '^TestVetCostStd$'; }
+# a module field, XO_* read or file system read the cache keys must
+# classify (#1115: pushq's fast checks were the first to run it)
+prove_inputs() { prove_go inputs ./internal/xotool -run '^TestCodegenInputsClassified$'; }
 # the tests that compare a fault's whole standard error (#1066,
 # gotchas/new-stderr-line-breaks-exact-stderr-tests.md); the darwin-only
 # ones (TestStdDebugMap, TestStdHalfTools, TestReleaseTracebackDebugInfo)

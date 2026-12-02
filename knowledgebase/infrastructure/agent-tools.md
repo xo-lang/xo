@@ -2196,7 +2196,9 @@ scripts/lead/heavyd/cancel_test.go and cancel_run_test.go. Last verified: 2026-1
   #826), harness (full set only:
   internal/xotool, clangcache, testtmp, lifeline, gate.sh), tracebacks
   (llrt crashbundle.xo or fault.xo, or a stderr or traceback line added in
-  the other llrt writers: the whole-stderr tests, #1066). Each is a
+  the other llrt writers: the whole-stderr tests, #1066), inputs
+  (TestCodegenInputsClassified: a module field set in compiler/xo, or an
+  XO_* or file system read in a compiler module, #1115). Each is a
   gate.sh proving check (`prove_STEP`): name it as a gate step, or let
   the paths require it. A new rule is a new row and its two cases in
   scripts/lead/gatesteps_test.sh. pushq also checks what a change says:
