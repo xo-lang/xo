@@ -748,7 +748,14 @@ fn (var b: Builder) declare_dump_roots() {
     // one build mode (the test world's, --race's) and their C exports are
     // declared only in it
     let mpath = b.c.mods[ob.module].path
-    if b.c.std_roots && b.c.mods[ob.module].std_tree && !mpath.starts_with("native/llrt/") && (b.tests || !(mpath is "std/testing" | "native/testing" | "native/rttest")) && (b.tests || !txt(ob.name).starts_with("llrt_tw_")) {
+    // the methods of the records an Os literal lowers to (native/llrt/
+    // userfs OsFields, and NoSecrets and NoStdio for omitted fields): a
+    // program building an Os literal calls them through its interface
+    // wrappers, so std's store holds their bodies; without them a
+    // separately compiled build lowering an Os literal met their pending
+    // trees and ran the whole front end again (task #299)
+    let os_fields = mpath == "native/llrt/userfs" && ob.recv >= 0 && (txt(b.c.objs[ob.recv].name) is "OsFields" | "NoSecrets" | "NoStdio")
+    if b.c.std_roots && b.c.mods[ob.module].std_tree && (os_fields || !mpath.starts_with("native/llrt/")) && (b.tests || !(mpath is "std/testing" | "native/testing" | "native/rttest")) && (b.tests || !txt(ob.name).starts_with("llrt_tw_")) {
       // a declaration whose body is elsewhere (a std API function the
       // native implementation provides) has no bound parameters: the
       // implementation's function is the root instead

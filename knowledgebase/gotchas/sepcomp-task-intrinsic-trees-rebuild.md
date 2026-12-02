@@ -34,3 +34,18 @@ TestStdTaskNoTreesRebuild. Another merged module's bodyless function with a
 pending tree would take the same path; check `std_trees_rebuild first
 body:` in `XO_CACHE_STATS=1` output when an edit build shows two fe.build
 passes.
+
+## Second case: an Os literal (2026-12-02)
+
+After the fix above, compiler/xo edit builds still ran the front end twice,
+now with `std_trees_rebuild first body: native/llrt/userfs.net`. An Os
+literal (compiler/xo has four: wholebuild, recorder, cachestats, sepenv)
+lowers to native/llrt/userfs records (OsFields; NoSecrets and NoStdio for
+omitted fields), and its interface wrappers call their methods. std's
+roots (`declare_dump_roots`, XO_STD_ROOTS) skip native/llrt/, so std's
+store held no bodies for them and their trees stayed pending. Fix: std's
+roots include the methods of OsFields, NoSecrets and NoStdio. Test:
+internal/arm64 TestStdOsLiteralNoTreesRebuild (failed with
+`userfs.keyring` before). Still open: `os.secrets` lowers RealSecrets
+(FakeSecrets in tests), whose methods reach the platform secret stores;
+they are not rooted, so a program using `os.secrets` may still rebuild.

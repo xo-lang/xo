@@ -520,6 +520,43 @@ fn main(os: Os) {
 // 1.4 s for it).
 func TestStdTaskNoTreesRebuild(t *testing.T) {
 	t.Parallel()
+	stdNoTreesRebuild(t, `use std/task
+
+fn main(os: Os) {
+  if task.stop_requested() {
+    os.stdio.println("stopping")
+  }
+  let c = task.stopping()
+  let w = os.tasks.spawn(fn() -> Int { task.stopping().len() })
+  os.stdio.println("${c.len()} ${w.await} edit 0")
+}
+`, "0 0 edit ")
+}
+
+// TestStdOsLiteralNoTreesRebuild: a program building an Os literal calls
+// native/llrt/userfs OsFields (and NoSecrets, NoStdio) methods through its wrappers;
+// std's store left them unlowered (std's roots skip native/llrt), so every
+// separately compiled build of such a program (compiler/xo has four) met
+// their pending trees and ran the whole front end again (task #299).
+func TestStdOsLiteralNoTreesRebuild(t *testing.T) {
+	t.Parallel()
+	stdNoTreesRebuild(t, `fn show(o: Os) {
+  o.stdio.println("${o.clock.now().unix() > 0} ${o.env.get("XO_NO_SUCH_VAR").is_none()} edit 0")
+}
+
+fn main(os: Os) {
+  show(Os{net: os.net, fs: os.fs, clock: os.clock, rand: os.rand, env: os.env, proc: os.proc, stdio: os.stdio, tasks: os.tasks})
+  let bare = Os{clock: os.clock, rand: os.rand, tasks: os.tasks}
+  os.stdio.println("bare: ${bare.fs.read_text("/etc/hosts").is_err()}")
+}
+`, "true true edit ", "bare: true\n")
+}
+
+// stdNoTreesRebuild builds src (whose "edit 0" each build renumbers) twice
+// against a fresh std store and facts, separately compiled, and fails if a
+// build ran the front end again (std_trees_rebuild) or the program printed
+// other than want0, the edit number and a newline, then wantRest.
+func stdNoTreesRebuild(t *testing.T, src, want0 string, wantRest ...string) {
 	if testing.Short() {
 		t.Skip("builds programs")
 	}
@@ -527,7 +564,7 @@ func TestStdTaskNoTreesRebuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, err := testtmp.Dir("xo-stdtask-")
+	work, err := testtmp.Dir("xo-stdtrees-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,17 +581,6 @@ func TestStdTaskNoTreesRebuild(t *testing.T) {
 		t.Fatalf("xo dev stdcache printed %q, want the store and the facts", paths)
 	}
 	store, facts := lines[0], lines[1]
-	src := `use std/task
-
-fn main(os: Os) {
-  if task.stop_requested() {
-    os.stdio.println("stopping")
-  }
-  let c = task.stopping()
-  let w = os.tasks.spawn(fn() -> Int { task.stopping().len() })
-  os.stdio.println("${c.len()} ${w.await} edit 0")
-}
-`
 	prog := filepath.Join(work, progExe)
 	if err := os.MkdirAll(prog, 0o755); err != nil {
 		t.Fatal(err)
@@ -562,10 +588,11 @@ fn main(os: Os) {
 	env := append(os.Environ(), "XO_BACKEND_CACHE=on", "XO_BACKEND_CACHE_DIR="+cache, "XO_STD_EXPORT=1", "XO_CACHE_STATS=1",
 		"XO_SEPCOMP=1", "XO_SEPCOMP_FACTS="+facts, "XO_SEPCOMP_STORE="+store)
 	for edit := 0; edit < 2; edit++ {
-		if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(strings.Replace(src, "edit 0", "edit "+string(rune('0'+edit)), 1)), 0o644); err != nil {
+		n := string(rune('0' + edit))
+		if err := os.WriteFile(filepath.Join(prog, "main.xo"), []byte(strings.Replace(src, "edit 0", "edit "+n, 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out := filepath.Join(work, "prog"+string(rune('0'+edit)))
+		out := filepath.Join(work, "prog"+n)
 		b := testtmp.Guard(exec.Command(xo, "build", "--phase-times", "-o", out, "."))
 		b.Dir = prog
 		b.Env = env
@@ -580,7 +607,7 @@ fn main(os: Os) {
 		if err != nil {
 			t.Fatalf("run %d: %v", edit, err)
 		}
-		if want := "0 0 edit " + string(rune('0'+edit)) + "\n"; string(got) != want {
+		if want := want0 + n + "\n" + strings.Join(wantRest, ""); string(got) != want {
 			t.Fatalf("run %d printed %q, want %q", edit, got, want)
 		}
 	}
