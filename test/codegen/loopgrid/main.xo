@@ -1,0 +1,126 @@
+// Codegen patterns (decision 0217, `xo dev codegen`): the loop
+// vectorizer's store loops over a row of a grid (decision 0758, task
+// #1161). An index `B + j + c` with B the same in every trip (`r * W`,
+// which the loop recomputes, or a value made before it) and c a constant
+// gets a vector loop of 2d lanes like a store loop at i (loopstore): a
+// check before it (rt.vloop_ivo) shows every index of its trips in range
+// and none of the checked index operations overflowing, else the scalar
+// loop runs the whole range and faults where it always did. main prints
+// every kernel over every row and range of grids of 2 to 6 rows: the
+// output is the same with the pass off (internal/arm64
+// TestLoopVecSameOutput). Run with "lo", "hi", "ovf" or "big" it ends in
+// the scalar loop's fault (an index below 0, past the end, r * W
+// overflowing, B + j past the end). x86-64 keeps the scalar loop.
+
+const W = 12
+
+fn stencil_row(out: List[Float], g: List[Float], r: Int, a: Int, b: Int) -> List[Float] {
+  // arm64: "fadd v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // arm64: "fmul v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // arm64: "str q[0-9]+, \[x[0-9]+, #16\]"
+  var h = out
+  for j in a..b {
+    let k = r * W + j
+    h[k] = (g[k - 1] + g[k + 1] + g[k - W] + g[k + W]) * 0.25
+  }
+  h
+}
+
+fn shift_row(out: List[Int], g: List[Int], base: Int, a: Int, b: Int) -> List[Int] {
+  // arm64: "sub v[0-9]+\.2d, v[0-9]+\.2d, v[0-9]+\.2d\n"
+  // arm64: "eor v[0-9]+\.16b, v[0-9]+\.16b, v[0-9]+\.16b\n"
+  var h = out
+  for j in a..b {
+    h[base + j] = g[base + j + 1].wrapping_sub(g[base + j - 1]) ^ g[j + base]
+  }
+  h
+}
+
+fn hash_ints(h0: Int, xs: List[Int]) -> Int {
+  var h = h0
+  for x in xs {
+    h = h.wrapping_mul(31).wrapping_add(x)
+  }
+  h
+}
+
+fn hash_floats(h0: Int, xs: List[Float]) -> Int {
+  var h = h0
+  for x in xs {
+    h = h.wrapping_mul(31).wrapping_add("${x}".len()).wrapping_add(Int(x * 64.0))
+  }
+  h
+}
+
+/// Whether row r's range [a, b) with offsets lo to hi stays in a list of
+/// length n.
+fn fits(n: Int, r: Int, a: Int, b: Int, lo: Int, hi: Int) -> Bool {
+  a >= b || (r * W + a + lo >= 0 && r * W + b - 1 + hi < n)
+}
+
+fn main(os: Os) {
+  let args = os.env.args()
+  let mode = if args.len() > 0 { args[args.len() - 1] } else { "" }
+  var g: List[Float] = []
+  var gi: List[Int] = []
+  var v = 1000003 * 7
+  for k in 0..6 * W + 3 {
+    v = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    g.push(Float((v >> 40) % 1000) / 8.0 - 60.0)
+    gi.push(if k % 5 == 0 { v } else { v >> (k % 61) })
+  }
+  if mode == "lo" {
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 1, 0, W))}")
+    // row 0's k - W is below 0 at j = 0
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 0, 0, W))}")
+    return
+  }
+  if mode == "hi" {
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 4, 0, W))}")
+    // row 5's k + W passes the end (6 W + 3) at j = 3
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 5, 0, W))}")
+    return
+  }
+  if mode == "ovf" {
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 2, 1, 9))}")
+    // r * W overflows
+    os.stdio.println("${hash_floats(0, stencil_row(g.clone(), g, 4611686018427387904, 0, W))}")
+    return
+  }
+  if mode == "big" {
+    os.stdio.println("${hash_ints(0, shift_row(gi.clone(), gi, 13, 0, 20))}")
+    // B + j + 1 is far past the end
+    os.stdio.println("${hash_ints(0, shift_row(gi.clone(), gi, 9223372036854775800, 0, 20))}")
+    return
+  }
+  var h = 0
+  for rows in 2..7 {
+    for t in 0..3 {
+      let n = rows * W + t
+      var gr: List[Float] = []
+      var gir: List[Int] = []
+      for k in 0..n {
+        gr.push(g[k])
+        gir.push(gi[k])
+      }
+      let out = gr.clone()
+      let outi = gir.clone()
+      for r in 0..rows {
+        for a in 0..W + 2 {
+          for b in a..W + 2 {
+            if fits(n, r, a, b, -W, W) {
+              h = hash_floats(h, stencil_row(out, gr, r, a, b))
+              // the stored list is the loaded one
+              h = hash_floats(h, stencil_row(gr, gr, r, a, b))
+            }
+            if fits(n, r, a, b, -1, 1) {
+              h = hash_ints(h, shift_row(outi, gir, r * W, a, b))
+              h = hash_ints(h, shift_row(gir, gir, r * W, a, b))
+            }
+          }
+        }
+      }
+      os.stdio.println("${rows} ${t} ${h}")
+    }
+  }
+}

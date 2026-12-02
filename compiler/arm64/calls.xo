@@ -1850,6 +1850,8 @@ fn (var g: G) inline_rt(v: Int) -> Bool {
     "rt.vloop_mapb" | "rt.vloop_mapbx" => g.vloop_mapb(v)
     "rt.vloop_addc" => g.vloop_addc(v)
     "rt.vloop_map" | "rt.vloop_mapx" => g.vloop_map(v)
+    "rt.vloop_ivo" => g.vloop_ivo(v)
+    "rt.vloop_mapo" => if g.x86 { false } else { g.vloop_map_a64(v, true) }
     "rt.vloop_b_add" | "rt.vloop_b_and" | "rt.vloop_b_or" | "rt.vloop_b_xor" | "rt.vloop_b_min" | "rt.vloop_b_max" => g.vloop_red_b(v)
     "rt.int_wrap" => {
       let (op, ok) = g.const_int(g.f.arg(x.args, 0))

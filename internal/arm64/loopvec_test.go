@@ -57,6 +57,9 @@ func TestLoopVecSameOutput(t *testing.T) {
 		// the other narrow elements (Int8, Int16, UInt8 to UInt32): each
 		// "b", "w" or "d" case ends in the overflow fault at one place
 		{"loopaddw", [][]string{nil, {"b0"}, {"b1"}, {"b2"}, {"b3"}, {"b4"}, {"w0"}, {"w1"}, {"w2"}, {"w3"}, {"d0"}, {"d1"}}},
+		// store loops over a grid row, B + j + c (arm64, task #1161):
+		// "lo", "hi", "ovf" and "big" end in the scalar loop's fault
+		{"loopgrid", [][]string{nil, {"lo"}, {"hi"}, {"ovf"}, {"big"}}},
 	}
 	backend := xotool.BackendArm64
 	if amd64 {
@@ -64,6 +67,9 @@ func TestLoopVecSameOutput(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			if amd64 && c.name == "loopgrid" {
+				t.Skip("x86-64 keeps the scalar loop of a based index")
+			}
 			t.Parallel()
 			dir := filepath.Join("..", "..", "test", "codegen", c.name)
 			build := func(env ...string) ([]byte, string) {

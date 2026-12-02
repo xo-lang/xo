@@ -795,6 +795,37 @@ Costs and how they are held:
   reordering the adds, and a wider register would only help if lanes
   were summed apart. With this entry stage 5's AVX2 bodies are all in.
 
+- Store loops over a grid row, 2026-12-02 (Xo Lang 2, task #1161): an
+  index `B + i + c` (c a constant, |c| up to 2^40) with B the same in
+  every trip, made before the loop or a mul, add or sub of two values
+  made before it or constants (`r * W`, which the loop recomputes until
+  instruction selection hoists it), plans like an index at `i + c`
+  (based_offset in loopplan.xo; the plan text prints `vB + i + c`). The
+  index operations (B in the loop, B + i, B + i + c) are checked ops
+  the plan lists apart from the overflow list: rt.vloop_ivo, before the
+  vector loop, takes the vector trips only when |start|, |bound|, |B|
+  (and the operands of an add or sub B) are under 2^61, a mul's
+  operands cannot overflow (leading zero counts of their magnitudes sum
+  to at least 67), B + start + lo >= 0 and every list's length holds
+  B + bound + hi; otherwise the scalar loop runs the whole range and
+  faults where it always did. rt.vloop_mapo runs the map store loop
+  with a pointer per (list, offset) stream. A plan mixing based indexes
+  with plain `i + c` ones, or two bases, stays scalar; x86-64 and the
+  other loop kinds refuse a based plan ("an index from a base outside
+  an arm64 store loop of 2 lanes"). The bench/perf/kernels stencil
+  kernel (`h[k] = (g[k-1] + g[k+1] + g[k-W] + g[k+W]) * 0.25`, k =
+  i * n + j), which ran 2.58x its C twin's time on the Mac with four
+  bounds checks a trip, gets fadd/fmul .2d: callgrind (cgab
+  l2-1161cg, linux/arm64) 2131028641 to 542687247
+  instructions, -74.53%; linux/arm64 `xo bench --ab` on host 1
+  (5 rounds and a warmup, KSCALE=200) wall_ms 1054 to 420.8, B/A 0.399
+  (0.398 to 0.401). Tests: test/codegen/loopgrid (stencil_row and
+  shift_row's .2d patterns, which fail at 51591e9ce1) and
+  TestLoopVecSameOutput's loopgrid, every row and range of grids of 2
+  to 6 rows, the stored list also the loaded one, and the scalar faults
+  at an index below 0, past the end, an overflowing r * W and a base
+  near the Int maximum.
+
 ## Alternatives
 
 - Keep 0532's order (intrinsics, then idiom recognition into std

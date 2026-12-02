@@ -77,6 +77,11 @@ fn vec_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
   if !p.why.is_empty() {
     return p.why
   }
+  // an index from a base (B + i + c, task #1161) has a lane form only in
+  // an arm64 store loop of 2 lanes (rt.vloop_mapo)
+  if p.base >= 0 && (x86 || p.updated.is_empty() || p.vf != 2 || !p.narrow.is_empty()) {
+    return "an index from a base outside an arm64 store loop of 2 lanes"
+  }
   if !p.updated.is_empty() && p.vf == 16 && p.narrow.is_empty() {
     return mapb_why(f, types, p, x86)
   }
@@ -391,20 +396,43 @@ fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool
     }
   }
   var lists = [dst]
+  // based (task #1161): a stream per list and offset, the stored one
+  // first; offs[k] is stream k's offset from B + i
+  var offs: List[Int] = []
   var root = -1
   for r in p.refs {
     if r.store {
       root = f.arg(f.values[r.call].args, 2)
+      if p.base >= 0 {
+        offs.push(r.offset)
+      }
+    }
+  }
+  for r in p.refs {
+    if r.store {
+      continue
+    }
+    if p.base >= 0 {
+      let l = if r.list == p.updated[0] { dst } else { r.list }
+      if map_stream(lists, offs, l, r.offset) < 0 {
+        lists.push(l)
+        offs.push(r.offset)
+      }
     } else if r.list != p.updated[0] && !lists.contains(r.list) {
       lists.push(r.list)
     }
   }
   let et = ssa.ty_of(f.values[root].tb)
   let fl = types[et].kind == ssa.Kind.Float
-  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
   var prog: List[Int] = []
   var leaves: List[Int] = []
-  map_prog(f, body, p, fl, dst, vp, root, lists, prog, leaves)
+  if p.base >= 0 {
+    map_prog(f, body, p, fl, dst, vp, root, lists, offs, prog, leaves)
+    based_map_tail(f, p, vp, h, hps, args, ity, start, lists, offs, prog, leaves)
+    return
+  }
+  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
+  map_prog(f, body, p, fl, dst, vp, root, lists, [], prog, leaves)
   var margs = [start, vi, f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: lists.len()), []), f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: prog.len()), [])] + lists
   for t in prog {
     margs.push(f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: t), []))
@@ -426,6 +454,83 @@ fn map_apply(var f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool
     nargs.push(if q == p.iv { m } else { args[k] })
   }
   let _j = f.jump(vp, h, nargs)
+}
+
+/// Stream k of lists and offs that is list l at offset o (offs empty:
+/// any offset), -1 for none.
+fn map_stream(lists: List[Int], offs: List[Int], l: Int, o: Int) -> Int {
+  for (j, q) in lists.indexed() {
+    if q == l && (offs.is_empty() || offs[j] == o) {
+      return j
+    }
+  }
+  -1
+}
+
+/// map_apply's end for a plan with a base B (task #1161): B in the entry
+/// (a copy of its operation, without its check, when the loop makes
+/// it), vi = rt.vloop_ivo(start, bound, B, op, x, y, lo, hi, lists...)
+/// (op 0 for B made before the loop, else 1 mul, 2 add, 3 sub of x and
+/// y; lo <= 0 <= hi the offsets' range), then rt.vloop_mapo(start, vi,
+/// B, nstreams, nprog, lists..., offsets..., prog..., leaves...).
+fn based_map_tail(var f: ssa.Func, p: ssa.LoopPlan, vp: Int, h: Int, hps: List[Int], args: List[Int], ity: Int, start: Int, lists: List[Int], offs: List[Int], prog: List[Int], leaves: List[Int]) {
+  let body = vbody_of(f, p)
+  var bv = p.base
+  var op = 0
+  var bx = p.base
+  var by = p.base
+  if in_body(body, def_block(f, p.base)) {
+    let x = f.values[p.base]
+    bx = entry_copy(f, body, vp, f.arg(x.args, 0))
+    by = entry_copy(f, body, vp, f.arg(x.args, 1))
+    op = match x.op {
+      Mul => 1
+      Add => 2
+      _ => 3
+    }
+    bv = f.add(vp, x.op, ssa.ty_of(x.tb), f.aux(x), [bx, by])
+  }
+  var lo = 0
+  var hi = 0
+  for o in offs {
+    lo = if o < lo { o } else { lo }
+    hi = if o > hi { o } else { hi }
+  }
+  var uniq: List[Int] = []
+  for l in lists {
+    if !uniq.contains(l) {
+      uniq.push(l)
+    }
+  }
+  let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_ivo"), [start, p.bound, bv, vconst(f, vp, ity, op), bx, by, vconst(f, vp, ity, lo), vconst(f, vp, ity, hi)] + uniq)
+  var margs = [start, vi, bv, vconst(f, vp, ity, lists.len()), vconst(f, vp, ity, prog.len())] + lists
+  for o in offs {
+    margs.push(vconst(f, vp, ity, o))
+  }
+  for t in prog {
+    margs.push(vconst(f, vp, ity, t))
+  }
+  margs = margs + leaves
+  let m = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_mapo"), margs)
+  var nargs: List[Int] = []
+  for (k, q) in hps.indexed() {
+    nargs.push(if q == p.iv { m } else { args[k] })
+  }
+  let _j = f.jump(vp, h, nargs)
+}
+
+/// v, or a copy in block vp of v when it is a constant of the loop body.
+fn entry_copy(var f: ssa.Func, body: List[Bool], vp: Int, v: Int) -> Int {
+  let x = f.values[v]
+  if x.op != ssa.Op.Const || !in_body(body, def_block(f, v)) {
+    return v
+  }
+  f.add(vp, ssa.Op.Const, ssa.ty_of(x.tb), f.aux(x), [])
+}
+
+/// The Int constant n in block vp.
+fn vconst(var f: ssa.Func, vp: Int, ity: Int, n: Int) -> Int {
+  f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: n), [])
 }
 
 /// Why ordered Float sum p (`s = s + e`, the loop's only reduction, no
@@ -505,7 +610,7 @@ fn fsum_apply(var f: ssa.Func, p: ssa.LoopPlan) {
   let vi = f.add(vp, ssa.Op.Call, ity, ssa.Aux.S(s: "rt.vloop_iv"), [start, p.bound] + lists)
   var prog: List[Int] = []
   var leaves: List[Int] = []
-  map_prog(f, body, p, true, -1, vp, rd.elem, lists, prog, leaves)
+  map_prog(f, body, p, true, -1, vp, rd.elem, lists, [], prog, leaves)
   var margs = [start, vi, f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: lists.len()), []), f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: prog.len()), [])] + lists
   for t in prog {
     margs.push(f.add(vp, ssa.Op.Const, ity, ssa.Aux.I(n: t), []))
@@ -2147,7 +2252,7 @@ fn map_why(f: ssa.Func, types: List[ssa.SType], p: ssa.LoopPlan, x86: Bool) -> S
   let dl = p.updated[0]
   var st = -1
   for r in p.refs {
-    if r.offset != 0 || r.bytes != 8 {
+    if (r.offset != 0 && !r.based) || r.bytes != 8 {
       return "a load or store not at i"
     }
     if r.store {
@@ -2269,7 +2374,7 @@ const MAP_ARG = 200
 /// (map_why accepted it); lists holds the lists loaded (the stored one
 /// first, as dst) and leaves the values put in every lane (constants of
 /// the body copied into vp).
-fn map_prog(var f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, fl: Bool, dst: Int, vp: Int, v: Int, lists: List[Int], var prog: List[Int], var leaves: List[Int]) {
+fn map_prog(var f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, fl: Bool, dst: Int, vp: Int, v: Int, lists: List[Int], offs: List[Int], var prog: List[Int], var leaves: List[Int]) {
   let x = f.values[v]
   let inb = in_body(body, def_block(f, v))
   if !inb || x.op == ssa.Op.Const {
@@ -2281,24 +2386,25 @@ fn map_prog(var f: ssa.Func, body: List[Bool], p: ssa.LoopPlan, fl: Bool, dst: I
   if x.op == ssa.Op.Call && f.name_is(x, "list.index") {
     let l0 = f.arg(x.args, 0)
     let l = if !p.updated.is_empty() && l0 == p.updated[0] { dst } else { l0 }
-    var k = 0
-    for (j, q) in lists.indexed() {
-      if q == l {
-        k = j
+    var o = 0
+    for r in p.refs {
+      if r.call == v {
+        o = r.offset
       }
     }
-    prog.push(MAP_LOAD + k)
+    let k = map_stream(lists, offs, l, o)
+    prog.push(MAP_LOAD + (if k < 0 { 0 } else { k }))
     return
   }
   if x.op == ssa.Op.Call {
     // rt.int_wrap 0 (+) or 1 (-)
-    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, prog, leaves)
-    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 2), lists, prog, leaves)
+    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, offs, prog, leaves)
+    map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 2), lists, offs, prog, leaves)
     prog.push(if const_val(f, f.arg(x.args, 0)) == Some(0) { 1 } else { 2 })
     return
   }
-  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 0), lists, prog, leaves)
-  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, prog, leaves)
+  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 0), lists, offs, prog, leaves)
+  map_prog(f, body, p, fl, dst, vp, f.arg(x.args, 1), lists, offs, prog, leaves)
   prog.push(match x.op {
     And => 3
     Or => 4
@@ -2333,22 +2439,49 @@ fn (var g: G) vloop_map(v: Int) -> Bool {
   if g.x86 {
     return g.vloop_map_x86(v)
   }
+  g.vloop_map_a64(v, false)
+}
+
+/// vloop_map's arm64 loop; based, rt.vloop_mapo(start, end, B, nstreams,
+/// nprog, lists..., offsets..., prog..., leaves...) (task #1161): stream
+/// k starts at element B + start + offsets[k] of lists[k] (rt.vloop_ivo
+/// checked every one in range), and the value is end.
+fn (var g: G) vloop_map_a64(v: Int, based: Bool) -> Bool {
   let x = g.f.values[v]
-  let s = g.word(g.f.arg(x.args, 0))
-  let e = g.word(g.f.arg(x.args, 1))
-  let (nl, ok1) = g.const_int(g.f.arg(x.args, 2))
-  let (np, ok2) = g.const_int(g.f.arg(x.args, 3))
+  let s0 = g.word(g.f.arg(x.args, 0))
+  let e0 = g.word(g.f.arg(x.args, 1))
+  let a0 = if based { 3 } else { 2 }
+  let (nl, ok1) = g.const_int(g.f.arg(x.args, a0))
+  let (np, ok2) = g.const_int(g.f.arg(x.args, a0 + 1))
   if !ok1 || !ok2 {
     return false
+  }
+  let l0 = a0 + 2
+  let pi = l0 + nl + (if based { nl } else { 0 })
+  var s = s0
+  var e = e0
+  if based {
+    let bw = g.word(g.f.arg(x.args, 2))
+    s = g.def1(false, "add $d0, $u0, $u1", [s0, bw])
+    e = g.def1(false, "add $d0, $u0, $u1", [e0, bw])
   }
   var ps: List[Int] = []
   var pe = -1
   for k in 0..nl {
-    let l = g.word(g.f.arg(x.args, 4 + k))
+    let l = g.word(g.f.arg(x.args, l0 + k))
     let base = g.def1(false, "add $d0, $u0, #${LIST_HDR}", [l])
-    let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, s])
+    var sk = s
+    var ek = e
+    if based {
+      let ow = g.word(g.f.arg(x.args, l0 + nl + k))
+      sk = g.def1(false, "add $d0, $u0, $u1", [s, ow])
+      if k == 0 {
+        ek = g.def1(false, "add $d0, $u0, $u1", [e, ow])
+      }
+    }
+    let p0 = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, sk])
     if k == 0 {
-      pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, e])
+      pe = g.def1(false, "add $d0, $u0, $u1, lsl #3", [base, ek])
     }
     let pk = g.new_vreg(false)
     let _m = g.add(Inst{kind: K_PLAIN, text: "mov $d0, $u0", defs: [pk], us: [p0]})
@@ -2356,12 +2489,12 @@ fn (var g: G) vloop_map(v: Int) -> Bool {
   }
   var prog: List[Int] = []
   for j in 0..np {
-    let (t, _ok) = g.const_int(g.f.arg(x.args, 4 + nl + j))
+    let (t, _ok) = g.const_int(g.f.arg(x.args, pi + j))
     prog.push(t)
   }
   // each leaf in both lanes, before the loop
   var bc: List[Int] = []
-  for j in 4 + nl + np..x.args.len() {
+  for j in pi + np..x.args.len() {
     let lv = g.f.arg(x.args, j)
     let w = g.word(lv)
     let d = g.new_wide()
@@ -2404,7 +2537,68 @@ fn (var g: G) vloop_map(v: Int) -> Bool {
   let _c = g.add(Inst{kind: K_CONDBR, text: "cmp $u0, $u1", us: [ps[0], pe], cond: "ne", targets: [body, done]})
   g.cur = done
   g.inherit(before)
-  g.set(v, [g.def1(false, "mov $d0, $u0", [e])])
+  g.set(v, [g.def1(false, "mov $d0, $u0", [e0])])
+  true
+}
+
+/// rt.vloop_ivo(start, bound, B, op, x, y, lo, hi, lists...) (task
+/// #1161, map_apply's based_map_tail): where the scalar loop starts after
+/// a based store loop's vector loop. As vloop_iv, start plus the trips
+/// rounded down to 4, with every index B + i + c (lo <= c <= hi, lo <= 0
+/// <= hi) of i in [start, vi) in [0, len) of each list, so none of the
+/// scalar loop's checked index operations (B + i and B + i +- c, and B
+/// itself, x * y, x + y or x - y for op 1 to 3) overflows or faults in
+/// them. |start|, |bound| and |B| under 2^61 keep the sums below exact,
+/// as |x| and |y| under 2^61 do B for an add or sub; a mul needs clz(|x|)
+/// + clz(|y|) >= 67 (|x * y| <= 2^61, vloop_ivc's rule). Otherwise the
+/// value is start: the scalar loop runs the range and faults as before.
+fn (var g: G) vloop_ivo(v: Int) -> Bool {
+  if g.x86 {
+    return false
+  }
+  let x = g.f.values[v]
+  let s = g.word(g.f.arg(x.args, 0))
+  let b = g.word(g.f.arg(x.args, 1))
+  let bw = g.word(g.f.arg(x.args, 2))
+  let (op, ok) = g.const_int(g.f.arg(x.args, 3))
+  if !ok {
+    return false
+  }
+  let xw = g.word(g.f.arg(x.args, 4))
+  let yw = g.word(g.f.arg(x.args, 5))
+  let lo = g.word(g.f.arg(x.args, 6))
+  let hi = g.word(g.f.arg(x.args, 7))
+  var mags = [b, bw]
+  if op == 2 || op == 3 {
+    mags.push(xw)
+    mags.push(yw)
+  }
+  var acc = g.def1(false, "eor $d0, $u0, $u0, asr #63", [s])
+  for w in mags {
+    let m = g.def1(false, "eor $d0, $u0, $u0, asr #63", [w])
+    acc = g.def1(false, "orr $d0, $u0, $u1", [acc, m])
+  }
+  let ca = g.def1(false, "clz $d0, $u0", [acc])
+  let t0 = g.def1(false, "add $d0, $u0, $u1", [bw, s])
+  let tl = g.def1(false, "add $d0, $u0, $u1", [t0, lo])
+  let u = g.def1(false, "add $d0, $u0, $u1", [t0, hi])
+  var d = g.def1(false, "sub $d0, $u0, $u1", [b, s])
+  d = g.def1(false, "cmp $u1, #0\ncsel $d0, $u0, xzr, ge", [d, tl])
+  d = g.def1(false, "cmp $u1, #3\ncsel $d0, $u0, xzr, ge", [d, ca])
+  if op == 1 {
+    let cx = g.def1(false, "eor $d0, $u0, $u0, asr #63\nclz $d0, $d0", [xw])
+    let cy = g.def1(false, "eor $d0, $u0, $u0, asr #63\nclz $d0, $d0", [yw])
+    let r = g.def1(false, "add $d0, $u0, $u1", [cx, cy])
+    d = g.def1(false, "cmp $u1, #67\ncsel $d0, $u0, xzr, ge", [d, r])
+  }
+  for k in 8..x.args.len() {
+    let n = g.list_len(g.word(g.f.arg(x.args, k)))
+    let room = g.def1(false, "sub $d0, $u0, $u1", [n, u])
+    d = g.def1(false, "cmp $u0, $u1\ncsel $d0, $u0, $u1, le", [d, room])
+  }
+  d = g.def1(false, "cmp $u0, #0\ncsel $d0, $u0, xzr, gt", [d])
+  let d4 = g.def1(false, "lsr $d0, $u0, #2\nlsl $d0, $d0, #2", [d])
+  g.set(v, [g.def1(false, "add $d0, $u0, $u1", [s, d4])])
   true
 }
 
