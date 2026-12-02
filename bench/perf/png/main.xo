@@ -4,16 +4,17 @@
 // encode|decode|none` (none: the setup alone, which builds the images and
 // encodes them once). Prints `<workload> <checksum>`; the twin prints the same.
 use std/png
+use std/image
 
 fn next(x: Int) -> Int { (x * 1103515245 + 12345) % 2147483648 }
 
-fn make(model: png.Model, w: Int, h: Int, seed: Int) -> png.Image {
-  var img = png.image(w, h, model)
+fn make(model: image.Model, w: Int, h: Int, seed: Int) -> image.Image {
+  var img = image.blank(w, h, model)
   var r = seed
   let bpp = model.bytes_per_pixel()
   var bb = BytesBuilder.with_capacity(w * h * bpp)
   var pal: List[Int] = []
-  if model == png.Model.Paletted {
+  if model == image.Model.Paletted {
     for i in 0..16 {
       pal.push(((i * 16) << 24) | ((255 - i * 16) << 16) | ((i * 7) << 8) | 255)
     }
@@ -23,9 +24,9 @@ fn make(model: png.Model, w: Int, h: Int, seed: Int) -> png.Image {
       r = next(r)
       let noise = (r >> 8) % 5
       match model {
-        png.Model.Gray => bb.write_byte(UInt8((x + y + noise) % 256))
-        png.Model.Paletted => bb.write_byte(UInt8(((x / 16) + (y / 16) + (if noise == 0 { 1 } else { 0 })) % 16))
-        png.Model.RGBA => {
+        image.Model.Gray => bb.write_byte(UInt8((x + y + noise) % 256))
+        image.Model.Paletted => bb.write_byte(UInt8(((x / 16) + (y / 16) + (if noise == 0 { 1 } else { 0 })) % 16))
+        image.Model.RGBA => {
           bb.write_byte(UInt8((x + noise) % 256))
           bb.write_byte(UInt8((y + noise) % 256))
           bb.write_byte(UInt8((x + y) / 2 % 256))
@@ -48,11 +49,11 @@ fn make(model: png.Model, w: Int, h: Int, seed: Int) -> png.Image {
 
 fn main(os: Os) {
   let w = os.env.args().get(0) ?? "encode"
-  var imgs: List[png.Image] = []
-  imgs.push(make(png.Model.RGBA, 256, 256, 1))
-  imgs.push(make(png.Model.NRGBA, 256, 256, 2))
-  imgs.push(make(png.Model.Gray, 256, 256, 3))
-  imgs.push(make(png.Model.Paletted, 256, 256, 4))
+  var imgs: List[image.Image] = []
+  imgs.push(make(image.Model.RGBA, 256, 256, 1))
+  imgs.push(make(image.Model.NRGBA, 256, 256, 2))
+  imgs.push(make(image.Model.Gray, 256, 256, 3))
+  imgs.push(make(image.Model.Paletted, 256, 256, 4))
   var files: List[Bytes] = []
   for im in imgs {
     files.push(png.encode(im).ok() ?? b"")

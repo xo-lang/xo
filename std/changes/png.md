@@ -1,5 +1,16 @@
 # std/png changes
 
+## 2026-12-02: breaking: std/png decodes to and encodes std/image's `Image`; `png.Image` and `png.Model` are removed (decision 0578 step 6)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0578 step 6 (task #1101), removal after the deprecation per ADR 0775
+- Go reference: image/png's Decode returns an image.Image and Encode takes one
+- Test: std/png_test.xo and the png corpus (decode and encode through image.Image, Go's bytes unchanged); cmd/xo TestDeprecatedImageBridges (XO0925 on png.image)
+- Shipped in: not yet released
+
+`decode` returns an `image.Image`, `decode_config`'s `Config.model` is an `image.Model`, and `encode` takes any `image.Image`: it crops a sub image first and returns `Unsupported` for CMYK and YCbCr. `png.Image`, `png.Model`, `Model.bytes_per_pixel` and `Image.at` are gone: write `image.Image`, `image.Model`, `image.Model.bytes_per_pixel` and `image.Image.nrgba_at(x, y)` (std/image's `at` returns a premultiplied `Color`, whose `nrgba()` can lose one in a channel at low alpha). `png.image(w, h, model)` stays as a shim marked `// xo:deprecated 0.58 use image.blank` (0.59 removes it).
+
 ## 2026-12-01: behavior: `png.Image` and `png.Model` are deprecated for std/image's types (decision 0578 step 6)
 
 - Kind: behavior

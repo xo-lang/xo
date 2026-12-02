@@ -5,6 +5,7 @@
 // encode writes each decoded image back 100 times at quality 75, encrgba the same
 // images as RGBA; none: the setup alone). Prints `<workload> <checksum>`; the twin prints the same.
 use std/jpeg
+use std/image
 
 fn files() -> List[Bytes] {
   var out: List[Bytes] = []
@@ -26,9 +27,9 @@ fn main(os: Os) {
           Ok(img) => {
             sum += img.width * img.height
             if w == "rgba" {
-              let p = img.to_rgba()
+              let p = img.to_rgba().pix
               sum += Int(p[p.len() - 1]) + Int(p[p.len() / 2])
-            } else if img.model == jpeg.Model.YCbCr {
+            } else if img.model == image.Model.YCbCr {
               sum += Int(img.y[img.y.len() - 1]) + Int(img.y[img.y.len() / 2])
             } else {
               sum += Int(img.pix[img.pix.len() - 1])
@@ -40,11 +41,11 @@ fn main(os: Os) {
     }
   }
   if w == "encode" || w == "encrgba" {
-    var imgs: List[jpeg.Image] = []
+    var imgs: List[image.Image] = []
     for f in fs {
       let img = jpeg.decode(f).ok() ?? fault("decode")
       if w == "encrgba" {
-        imgs.push(jpeg.Image{width: img.width, height: img.height, model: jpeg.Model.RGBA, pix: img.to_rgba()})
+        imgs.push(img.to_rgba())
       } else {
         imgs.push(img)
       }

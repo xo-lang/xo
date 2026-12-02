@@ -1,5 +1,16 @@
 # std/jpeg changes
 
+## 2026-12-02: breaking: std/jpeg decodes to and encodes std/image's `Image`; `jpeg.Image`, `jpeg.Model` and `jpeg.Subsample` move to std/image (decision 0578 step 6)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0578 step 6 (task #1101), removal after the deprecation per ADR 0775
+- Go reference: image/jpeg's Decode returns an image.Image and Encode takes one
+- Test: std/jpeg_test.xo and the jpeg, jpegenc and jpegfuzz corpora (Go's planes, RGBA CRCs and encoded bytes unchanged); cmd/xo TestDeprecatedImageBridges (XO0925 on jpeg.Subsample)
+- Shipped in: not yet released
+
+`decode` returns an `image.Image`, `Config.model` is an `image.Model`, and `encode` takes any `image.Image`: Gray, CMYK and RGBA sub images are cropped, a model JPEG lacks goes through `to_rgba`, and a YCbCr sub image is a fault. `jpeg.Image`, `jpeg.Model` and `Image.chroma_width`, `chroma_height` and `to_rgba` are gone: write `image.Image`, `image.Model`, and std/image's `chroma_width`, `chroma_height` and `to_rgba` (which returns an RGBA `Image` through Go's `At().RGBA()`; take `.pix` for the bytes). `jpeg.Subsample` stays as an alias of `image.Subsample` marked `// xo:deprecated 0.58` (0.59 removes it).
+
 ## 2026-12-01: behavior: `jpeg.Image` and `jpeg.Model` are deprecated for std/image's types (decision 0578 step 6)
 
 - Kind: behavior

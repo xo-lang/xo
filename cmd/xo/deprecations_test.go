@@ -14,7 +14,7 @@ import (
 // std marker with `due` on one two minors before the minor in development,
 // and --check TAG fails on a pub std declaration removed without a marker
 // at TAG, but not on a marked one, a method of a marked type, or a module
-// that carried a module marker.
+// that carried a module marker, or a type kept as a pub alias of its name.
 func TestDevDeprecations(t *testing.T) {
 	cli := shippedXo(t)
 	root := t.TempDir()
@@ -63,6 +63,11 @@ pub struct T {
 pub fn (t: T) get() -> Int {
   t.x
 }
+
+pub enum E {
+  A
+  B
+}
 `)
 	write("std/gone.xo", "// xo:deprecated module 0.56 use std/m\n\npub fn g() -> Int {\n  3\n}\n")
 	git("add", "-A")
@@ -83,8 +88,10 @@ pub fn (t: T) get() -> Int {
 		t.Errorf("list marks too much:\n%s", out)
 	}
 
-	// marked removals only: old, T with its method, the marked module
-	write("std/m.xo", "pub fn keep() -> Int {\n  1\n}\n\npub fn plain() -> Int {\n  2\n}\n")
+	// marked removals only: old, T with its method, the marked module; E
+	// moves to F and stays a pub alias (task #1101: jpeg.Subsample), so its
+	// name is kept
+	write("std/m.xo", "pub fn keep() -> Int {\n  1\n}\n\npub fn plain() -> Int {\n  2\n}\n\npub enum F {\n  A\n  B\n}\n\npub type E = F\n")
 	os.Remove(filepath.Join(root, "std/gone.xo"))
 	if code, out := run("--check", "v0.56.0"); code != 0 {
 		t.Errorf("marked removals: exit %d, want 0\n%s", code, out)

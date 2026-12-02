@@ -2,8 +2,6 @@
 // image/color: GrayModel, Gray16Model, NRGBAModel, RGBToYCbCr, YCbCrToRGB, RGBToCMYK, CMYKToRGB and NRGBA.RGBA() (std/image, decision 0578) (go1.26.1);
 // std/image_test.xo's property tests replace the generator. Do not edit.
 use std/image
-use std/png
-use std/jpeg
 
 /// (r, g, b, a, gray, gray16, nrgba) for a premultiplied color.
 const COLORS: List[(Int, Int, Int, Int, Int, Int, Int)] = [
@@ -3991,13 +3989,13 @@ test "Image.to_rgba and to_nrgba are Go's models pixel by pixel" {
   }
 }
 
-test "from_png and to_png move the pixels and keep the model" {
+test "from_png and to_png (deprecated 0.58) move the pixels and keep the model" {
   let pal = [0xff0000ff, 0x00ff00ff, 0x0000ffff]
-  let p = png.Image{width: 2, height: 2, model: png.Model.Paletted, pix: b"\x00\x01\x02\x00", palette: pal}
+  let p = image.Image{width: 2, height: 2, model: image.Model.Paletted, pix: b"\x00\x01\x02\x00", palette: pal}
   let im = image.from_png(p)
   expect((im.width, im.height, im.model, im.pix, im.palette)) == (2, 2, image.Model.Paletted, p.pix, pal)
   let back = im.to_png() ?? fault("a Paletted image has a PNG form")
-  expect((back.width, back.height, back.model, back.pix, back.palette)) == (2, 2, png.Model.Paletted, p.pix, pal)
+  expect((back.width, back.height, back.model, back.pix, back.palette)) == (2, 2, image.Model.Paletted, p.pix, pal)
 }
 
 test "to_png crops a sub image and refuses CMYK and YCbCr" {
@@ -4088,12 +4086,12 @@ const YCC_CASES: List[(Str, Bytes, Bytes, Bytes, (Int, Int, Int, Int), (Int, Int
 test "YCbCr images: at and sub_image are Go's" {
   for (name, yp, cbp, crp, rc, dims, probes) in YCC_CASES {
     let ss = match name {
-      "S444" => jpeg.Subsample.S444
-      "S422" => jpeg.Subsample.S422
-      "S420" => jpeg.Subsample.S420
-      "S440" => jpeg.Subsample.S440
-      "S411" => jpeg.Subsample.S411
-      _ => jpeg.Subsample.S410
+      "S444" => image.Subsample.S444
+      "S422" => image.Subsample.S422
+      "S420" => image.Subsample.S420
+      "S440" => image.Subsample.S440
+      "S411" => image.Subsample.S411
+      _ => image.Subsample.S410
     }
     let im = image.Image{width: 5, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: ss}
     let (x0, y0, x1, y1) = rc
@@ -4109,17 +4107,17 @@ test "YCbCr images: at and sub_image are Go's" {
   }
 }
 
-test "from_jpeg and to_jpeg keep the samples and the chroma subsampling" {
-  let j = jpeg.Image{width: 2, height: 2, model: jpeg.Model.YCbCr, subsample: jpeg.Subsample.S420, y: b"\x10\x20\x30\x40", cb: b"\x80", cr: b"\x90"}
+test "from_jpeg and to_jpeg (deprecated 0.58) keep the samples and the chroma subsampling" {
+  let j = image.Image{width: 2, height: 2, model: image.Model.YCbCr, subsample: image.Subsample.S420, y: b"\x10\x20\x30\x40", cb: b"\x80", cr: b"\x90"}
   let im = image.from_jpeg(j)
-  expect((im.width, im.height, im.model, im.subsample, im.y, im.cb, im.cr)) == (2, 2, image.Model.YCbCr, jpeg.Subsample.S420, j.y, j.cb, j.cr)
+  expect((im.width, im.height, im.model, im.subsample, im.y, im.cb, im.cr)) == (2, 2, image.Model.YCbCr, image.Subsample.S420, j.y, j.cb, j.cr)
   let back = im.to_jpeg() ?? fault("a tight YCbCr image has a JPEG form")
-  expect((back.model, back.subsample, back.y, back.cb, back.cr)) == (jpeg.Model.YCbCr, jpeg.Subsample.S420, j.y, j.cb, j.cr)
-  let g = jpeg.Image{width: 2, height: 1, model: jpeg.Model.Gray, pix: b"\x07\x09"}
+  expect((back.model, back.subsample, back.y, back.cb, back.cr)) == (image.Model.YCbCr, image.Subsample.S420, j.y, j.cb, j.cr)
+  let g = image.Image{width: 2, height: 1, model: image.Model.Gray, pix: b"\x07\x09"}
   let gi = image.from_jpeg(g)
   expect(gi.model) == image.Model.Gray
   let gb = gi.to_jpeg() ?? fault("a Gray image has a JPEG form")
-  expect((gb.model, gb.pix)) == (jpeg.Model.Gray, g.pix)
+  expect((gb.model, gb.pix)) == (image.Model.Gray, g.pix)
   let n = image.Image{width: 1, height: 1, model: image.Model.NRGBA, pix: b"\x00\x00\x00\x00"}
   expect(n.to_jpeg().is_none()) == true
 }
@@ -4439,7 +4437,7 @@ test "Image.draw is Go's draw.Draw" {
     let (yp, cbp, crp) = planes
     var src = image.Image{width: 4, height: 3, model: model_of(sn), pix: spix, palette: pal}
     if sn == "YCbCr" {
-      src = image.Image{width: 4, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: jpeg.Subsample.S420}
+      src = image.Image{width: 4, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: image.Subsample.S420}
     }
     let (x0, y0, x1, y1) = rc
     let (spx, spy) = sp
@@ -8205,7 +8203,7 @@ test "Image.floyd_steinberg is Go's draw.FloydSteinberg" {
     let (yp, cbp, crp) = planes
     var src = image.Image{width: 5, height: 4, model: model_of(sn), pix: spix, palette: pal}
     if sn == "YCbCr" {
-      src = image.Image{width: 5, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: jpeg.Subsample.S420}
+      src = image.Image{width: 5, height: 4, model: image.Model.YCbCr, pix: b"", y: yp, cb: cbp, cr: crp, subsample: image.Subsample.S420}
     }
     let (x0, y0, x1, y1) = rc
     let (spx, spy) = sp

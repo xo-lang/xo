@@ -4,6 +4,7 @@
 use std/binary
 use std/compress
 use std/crc32
+use std/image
 use std/testing
 
 fn pt_kind(e: PngErr) -> Str {
@@ -237,8 +238,8 @@ fn pt_encoded(g: testing.Gen) -> Bytes {
   let w = g.int_in(1, 30)
   let h = g.int_in(1, 30)
   var img = match g.int_in(0, 3) {
-    0 => Image{width: w, height: h, model: Model.Gray, pix: pt_rand(g, w * h)}
-    1 => Image{width: w, height: h, model: Model.NRGBA, pix: pt_rand(g, w * h * 4)}
+    0 => image.Image{width: w, height: h, model: image.Model.Gray, pix: pt_rand(g, w * h)}
+    1 => image.Image{width: w, height: h, model: image.Model.NRGBA, pix: pt_rand(g, w * h * 4)}
     2 => {
       var pix: List[UInt8] = []
       for _ in 0..w * h {
@@ -250,7 +251,7 @@ fn pt_encoded(g: testing.Gen) -> Bytes {
         pix.push(UInt8(a))
         pix.push(UInt8(g.int_in(0, 255)))
       }
-      Image{width: w, height: h, model: Model.RGBA64, pix: Bytes.from_list(pix)}
+      image.Image{width: w, height: h, model: image.Model.RGBA64, pix: Bytes.from_list(pix)}
     }
     _ => {
       var pal: List[Int] = []
@@ -261,7 +262,7 @@ fn pt_encoded(g: testing.Gen) -> Bytes {
       for _ in 0..w * h {
         pix.push(UInt8(g.int_in(0, pal.len() - 1)))
       }
-      Image{width: w, height: h, model: Model.Paletted, pix: Bytes.from_list(pix), palette: pal}
+      image.Image{width: w, height: h, model: image.Model.Paletted, pix: Bytes.from_list(pix), palette: pal}
     }
   }
   var out = encode(img).or_fault("encode")
@@ -279,10 +280,10 @@ fn pt_encoded(g: testing.Gen) -> Bytes {
 test "an RGBA64 channel over its alpha wraps as Go's" {
   // red 0x8000 over alpha 0x4000: Go's uint16(0x8000 * 0xffff / 0x4000) is
   // 0xfffe, and At's NRGBA red is uint8(0x1fffe >> 8), 0xff
-  let img = Image{width: 1, height: 1, model: Model.RGBA64, pix: b"\x80\x00\x00\x00\x00\x00\x40\x00"}
-  expect(img.at(0, 0)) == 0xff000040
+  let img = image.Image{width: 1, height: 1, model: image.Model.RGBA64, pix: b"\x80\x00\x00\x00\x00\x00\x40\x00"}
+  expect(img.at(0, 0).nrgba()) == 0xff000040
   let back = decode(encode(img).or_fault("encode")).or_fault("decode")
-  expect(back.model) == Model.NRGBA64
+  expect(back.model) == image.Model.NRGBA64
   expect(back.pix) == b"\xff\xfe\x00\x00\x00\x00\x40\x00"
 }
 

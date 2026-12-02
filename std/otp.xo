@@ -9,7 +9,7 @@
 
 use std/base32
 use std/crypto
-use std/png
+use std/image
 use std/url
 
 /// How a code is written (pquerna/otp's Encoder): decimal digits, or
@@ -322,7 +322,7 @@ fn pow10(n: Int) -> Int {
 /// found to encode "URI"` when the URI is too long, `can not scale barcode
 /// to an image smaller than NxN` when width or height is under the code's
 /// size.
-pub fn (k: Key) image(width: Int, height: Int) -> png.Image ! OtpErr {
+pub fn (k: Key) image(width: Int, height: Int) -> image.Image ! OtpErr {
   let (data, version) = match qr_bits(k.uri) {
     Some(x) => x
     None => return Err(OtpErr{msg: "No encoding found to encode \"${k.uri}\""})
@@ -355,7 +355,7 @@ pub fn (k: Key) image(width: Int, height: Int) -> png.Image ! OtpErr {
     }
     y += 1
   }
-  png.Image{width: width, height: height, model: png.Model.Gray, pix: pix.freeze()}
+  image.Image{width: width, height: height, model: image.Model.Gray, pix: pix.freeze()}
 }
 
 /// boombuler/barcode qr versionInfos at level M, one row per version 1 to 40:

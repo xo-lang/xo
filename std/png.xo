@@ -2,8 +2,8 @@
 // rules are listed at the top of std/prelude.xo. Go's image/png, Decode,
 // DecodeConfig and Encode, over whole buffers: the image Go decodes to
 // for each color type and bit depth, and the bytes Go's encoder writes
-// (std/compress at the same level). One Image holds Go's seven
-// concrete image types with their Pix layouts. Pure.
+// (std/compress at the same level). Images are std/image's Image (Go's
+// seven PNG image types with their Pix layouts; decision 0578). Pure.
 //
 // std/png on the native backends and, through std/go_compiled.txt, on the
 // Go backend (decision 0312): one source, Go's image/png (reader.go,
@@ -16,42 +16,14 @@
 use std/binary
 use std/compress
 use std/crc32
-
-/// The image types image/png decodes to and encodes, each with Go's pix
-/// layout (rows of `width * bytes` with no padding):
-/// Gray (1 byte a pixel), Gray16 (2, big endian), Paletted (1, an index
-/// into `palette`), RGBA (4, alpha premultiplied; decode makes it from
-/// opaque truecolor, so alpha is 255), NRGBA (4, not premultiplied),
-/// RGBA64 (8, big endian 16 bit channels, premultiplied), NRGBA64 (8).
-// xo:deprecated 0.57 use image.Model: the next minor removes it (decision 0578); the same variant names; a `match` over it needs a `_ =>` arm, since image.Model also has CMYK and YCbCr
-pub enum Model {
-  Gray
-  Gray16
-  Paletted
-  RGBA
-  NRGBA
-  RGBA64
-  NRGBA64
-} derive Eq, Display
-
-/// A raster image. `pix` has `width * height * bytes per pixel` bytes;
-/// `palette` is only for Paletted, one `0xRRGGBBAA` (not premultiplied)
-/// per index, at most 256.
-// xo:deprecated 0.57 use image.Image: the next minor removes it (decision 0578); the same fields (`use std/image`), and `img.at(x, y)` is `img.at(x, y).nrgba()`; until then `image.from_png(p)` and `im.to_png()` convert where png decodes and encodes
-pub struct Image {
-  pub width: Int
-  pub height: Int
-  pub model: Model
-  pub pix: Bytes
-  pub palette: List[Int] = []
-}
+use std/image
 
 /// The size and image type of a PNG (Go's image.Config; the palette is
 /// not read).
 pub struct Config {
   pub width: Int
   pub height: Int
-  pub model: Model
+  pub model: image.Model
 }
 
 /// Go's png.CompressionLevel: Default (std/compress's default level), None,
@@ -86,85 +58,8 @@ pub fn (e: PngErr) display() -> Str {
 
 /// A zeroed image of the model (pix all 0; a Paletted one has an empty
 /// palette, set it before `encode`). Faults for a width or height under 1.
-pub fn image(width: Int, height: Int, model: Model) -> Image {
-  if width < 1 || height < 1 {
-    fault("image: bad size ${width}x${height}")
-  }
-  Image{width: width, height: height, model: model, pix: zeros(width * height * model_bytes(model)), palette: []}
-}
-
-/// The bytes of one pixel: 1, 2, 4 or 8.
-pub fn (m: Model) bytes_per_pixel() -> Int { model_bytes(m) }
-
-/// The pixel at (x, y) as `0xRRGGBBAA`, 8 bits a channel and not
-/// premultiplied (Go's color.NRGBAModel on At(x, y), then the high byte of
-/// each channel); a Paletted index past the palette reads as 0. Faults
-/// for a point outside the image.
-pub fn (img: Image) at(x: Int, y: Int) -> Int {
-  if x < 0 || y < 0 || x >= img.width || y >= img.height {
-    fault("png: pixel (${x}, ${y}) outside the ${img.width}x${img.height} image")
-  }
-  let mb = model_bytes(img.model)
-  let at = (y * img.width + x) * mb
-  let pix = img.pix
-  match img.model {
-    Model.Gray => {
-      let v = Int(pix[at])
-      (v << 24) | (v << 16) | (v << 8) | 255
-    }
-    Model.Gray16 => {
-      let v = Int(pix[at])
-      (v << 24) | (v << 16) | (v << 8) | 255
-    }
-    Model.Paletted => {
-      let i = Int(pix[at])
-      if i < img.palette.len() { img.palette[i] } else { 0 }
-    }
-    Model.NRGBA => (Int(pix[at]) << 24) | (Int(pix[at + 1]) << 16) | (Int(pix[at + 2]) << 8) | Int(pix[at + 3])
-    Model.RGBA => {
-      let a = Int(pix[at + 3])
-      if a == 255 {
-        (Int(pix[at]) << 24) | (Int(pix[at + 1]) << 16) | (Int(pix[at + 2]) << 8) | 255
-      } else if a == 0 {
-        0
-      } else {
-        let a16 = a * 257
-        let r = ((Int(pix[at]) * 257 * 65535 / a16) >> 8) & 255
-        let g = ((Int(pix[at + 1]) * 257 * 65535 / a16) >> 8) & 255
-        let b = ((Int(pix[at + 2]) * 257 * 65535 / a16) >> 8) & 255
-        (r << 24) | (g << 16) | (b << 8) | a
-      }
-    }
-    Model.NRGBA64 => {
-      // Go's NRGBAModel goes through RGBA(): premultiplied (c * a / 0xffff),
-      // then divided again by a, which can lose one in the high byte
-      let a = (Int(pix[at + 6]) << 8) | Int(pix[at + 7])
-      if a == 65535 {
-        (Int(pix[at]) << 24) | (Int(pix[at + 2]) << 16) | (Int(pix[at + 4]) << 8) | 255
-      } else if a == 0 {
-        0
-      } else {
-        let r = (((Int(pix[at]) << 8) | Int(pix[at + 1])) * a / 65535 * 65535 / a) >> 8
-        let g = (((Int(pix[at + 2]) << 8) | Int(pix[at + 3])) * a / 65535 * 65535 / a) >> 8
-        let b = (((Int(pix[at + 4]) << 8) | Int(pix[at + 5])) * a / 65535 * 65535 / a) >> 8
-        (r << 24) | (g << 16) | (b << 8) | (a >> 8)
-      }
-    }
-    Model.RGBA64 => {
-      let a = (Int(pix[at + 6]) << 8) | Int(pix[at + 7])
-      if a == 65535 {
-        (Int(pix[at]) << 24) | (Int(pix[at + 2]) << 16) | (Int(pix[at + 4]) << 8) | 255
-      } else if a == 0 {
-        0
-      } else {
-        let r = ((((Int(pix[at]) << 8) | Int(pix[at + 1])) * 65535 / a) >> 8) & 255
-        let g = ((((Int(pix[at + 2]) << 8) | Int(pix[at + 3])) * 65535 / a) >> 8) & 255
-        let b = ((((Int(pix[at + 4]) << 8) | Int(pix[at + 5])) * 65535 / a) >> 8) & 255
-        (r << 24) | (g << 16) | (b << 8) | (a >> 8)
-      }
-    }
-  }
-}
+// xo:deprecated 0.58 use image.blank: the same arguments (0.59 removes it)
+pub fn image(width: Int, height: Int, model: image.Model) -> image.Image { image.blank(width, height, model) }
 
 /// Go's png.Decode: the image type depends on the color type (gray and
 /// truecolor with a tRNS chunk, gray with alpha and truecolor with alpha
@@ -172,7 +67,7 @@ pub fn (img: Image) at(x: Int, y: Int) -> Int {
 /// Gray16; palettes are Paletted). Adam7 interlacing is read. A header over
 /// max_pixels pixels is refused before anything is allocated (Go allocates
 /// from the header).
-pub fn decode(data: Bytes, max_pixels: Int = 100000000) -> Image ! PngErr {
+pub fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! PngErr {
   let (_, img) = walk(data, false, max_pixels)?
   img ?? fault("png: no image")
 }
@@ -188,10 +83,16 @@ pub fn decode_config(data: Bytes) -> Config ! PngErr {
 /// indexed (the palette's alpha goes in a tRNS chunk), RGBA and NRGBA are
 /// 8 bit truecolor when every pixel is opaque and truecolor with alpha
 /// otherwise, RGBA64 and NRGBA64 likewise at 16 bits. The IDAT chunks hold
-/// 32,768 bytes of compressed data each. Faults when `pix` is not the size
-/// the width, height and model say; Format for a size under 1 or a bad
-/// palette length.
-pub fn encode(img: Image, level: Compression = Compression.Default) -> Bytes ! PngErr {
+/// 32,768 bytes of compressed data each. A sub image (a stride, or a corner
+/// other than (0, 0)) is cropped first; CMYK and YCbCr are Unsupported (no
+/// PNG layout). Faults when `pix` is not the size the width, height and
+/// model say; Format for a size under 1 or a bad palette length.
+pub fn encode(img0: image.Image, level: Compression = Compression.Default) -> Bytes ! PngErr {
+  if img0.model is image.Model.CMYK | image.Model.YCbCr {
+    return Err(unsupported("image model ${img0.model} has no PNG layout"))
+  }
+  let tight = img0.stride == 0 && img0.min_x == 0 && img0.min_y == 0
+  let img = if tight { img0 } else { img0.crop(image.Rect{x0: img0.min_x, y0: img0.min_y, x1: img0.min_x + img0.width, y1: img0.min_y + img0.height}) }
   let w = img.width
   let h = img.height
   if w <= 0 || h <= 0 || w >= 4294967296 || h >= 4294967296 {
@@ -257,7 +158,7 @@ pub fn encode(img: Image, level: Compression = Compression.Default) -> Bytes ! P
   ihdr.write_byte(0)
   ihdr.write_byte(0)
   write_chunk(out, b"IHDR", ihdr.freeze())
-  if img.model is Model.Paletted {
+  if img.model is image.Model.Paletted {
     let np = img.palette.len()
     if np < 1 || np > 256 {
       return Err(format_err("bad palette length: ${np}"))
@@ -415,15 +316,16 @@ fn format_err(msg: Str) -> PngErr { PngErr.Format(msg: msg) }
 
 fn unsupported(msg: Str) -> PngErr { PngErr.Unsupported(msg: msg) }
 
-fn model_bytes(m: Model) -> Int {
+fn model_bytes(m: image.Model) -> Int {
   match m {
-    Model.Gray => 1
-    Model.Paletted => 1
-    Model.Gray16 => 2
-    Model.RGBA => 4
-    Model.NRGBA => 4
-    Model.RGBA64 => 8
-    Model.NRGBA64 => 8
+    image.Model.Gray => 1
+    image.Model.Paletted => 1
+    image.Model.Gray16 => 2
+    image.Model.RGBA => 4
+    image.Model.NRGBA => 4
+    image.Model.RGBA64 => 8
+    image.Model.NRGBA64 => 8
+    image.Model.CMYK | image.Model.YCbCr => 0
   }
 }
 
@@ -682,26 +584,26 @@ fn pass_size(d: Dec, pass: Int) -> (Int, Int) {
 }
 
 /// The image type a decoded color type gives.
-fn model_of(cb: Int, use_t: Bool) -> Model {
+fn model_of(cb: Int, use_t: Bool) -> image.Model {
   if cb == CB_G1 || cb == CB_G2 || cb == CB_G4 || cb == CB_G8 {
-    return if use_t { Model.NRGBA } else { Model.Gray }
+    return if use_t { image.Model.NRGBA } else { image.Model.Gray }
   }
   if cb == CB_GA8 || cb == CB_TCA8 {
-    return Model.NRGBA
+    return image.Model.NRGBA
   }
   if cb == CB_TC8 {
-    return if use_t { Model.NRGBA } else { Model.RGBA }
+    return if use_t { image.Model.NRGBA } else { image.Model.RGBA }
   }
   if cb_paletted(cb) {
-    return Model.Paletted
+    return image.Model.Paletted
   }
   if cb == CB_G16 {
-    return if use_t { Model.NRGBA64 } else { Model.Gray16 }
+    return if use_t { image.Model.NRGBA64 } else { image.Model.Gray16 }
   }
   if cb == CB_TC16 {
-    return if use_t { Model.NRGBA64 } else { Model.RGBA64 }
+    return if use_t { image.Model.NRGBA64 } else { image.Model.RGBA64 }
   }
-  Model.NRGBA64
+  image.Model.NRGBA64
 }
 
 /// What the decompressed data of the image has to come to: a filter byte
@@ -1339,7 +1241,7 @@ fn go_clean_flush(zdata: Bytes) -> Int {
 /// as the data inflates, so a bad row comes before a later flate error;
 /// the whole buffer is inflated at once and only a stream that fails is
 /// read again for the rows before its error.
-fn decode_image(d: Dec, zdata: Bytes) -> Image ! PngErr {
+fn decode_image(d: Dec, zdata: Bytes) -> image.Image ! PngErr {
   let expect = expected_size(d)
   match compress.unzlib(zdata, expect + 2) {
     Ok(raw) => {
@@ -1397,7 +1299,7 @@ fn stream_ran_out(zdata: Bytes, max: Int) -> Bool {
   }
 }
 
-fn decode_rows(d: Dec, raw: Bytes) -> Image ! PngErr {
+fn decode_rows(d: Dec, raw: Bytes) -> image.Image ! PngErr {
   let model = model_of(d.cb, d.use_t)
   let mbytes = model_bytes(model)
   var palette: List[Int] = []
@@ -1410,7 +1312,7 @@ fn decode_rows(d: Dec, raw: Bytes) -> Image ! PngErr {
       }
       palette = palette_of(d, n)
     }
-    return Image{width: d.w, height: d.h, model: model, pix: p.pix, palette: palette}
+    return image.Image{width: d.w, height: d.h, model: model, pix: p.pix, palette: palette}
   }
   // a header that asks for more pixels than the data has is read for its
   // errors without allocating the image
@@ -1441,7 +1343,7 @@ fn decode_rows(d: Dec, raw: Bytes) -> Image ! PngErr {
   if cb_paletted(d.cb) {
     palette = palette_of(d, npal)
   }
-  Image{width: d.w, height: d.h, model: model, pix: dst.freeze(), palette: palette}
+  image.Image{width: d.w, height: d.h, model: model, pix: dst.freeze(), palette: palette}
 }
 
 fn dec_new() -> Dec {
@@ -1456,7 +1358,7 @@ const HEADER: Bytes = b"\x89PNG\r\n\x1a\n"
 
 /// The chunks (parseChunk): returns the decoder state and, when decoding,
 /// the image.
-fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, Image?) ! PngErr {
+fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, image.Image?) ! PngErr {
   if data.len() < 8 {
     return Err(PngErr.Truncated)
   }
@@ -1464,7 +1366,7 @@ fn walk(data: Bytes, config_only: Bool, max_pixels: Int) -> (Dec, Image?) ! PngE
     return Err(format_err("not a PNG file"))
   }
   var d = dec_new()
-  var img: Image? = None
+  var img: image.Image? = None
   var pos = 8
   while d.stage != DS_IEND {
     if !have(data, pos, 8) {
@@ -1647,11 +1549,11 @@ fn write_chunk(var out: BytesBuilder, name: Bytes, payload: Bytes) {
 
 fn abs8(d: Int) -> Int { if d < 128 { d } else { 256 - d } }
 
-fn model_cb(img: Image, opaque: Bool) -> Int {
+fn model_cb(img: image.Image, opaque: Bool) -> Int {
   match img.model {
-    Model.Gray => CB_G8
-    Model.Gray16 => CB_G16
-    Model.Paletted => {
+    image.Model.Gray => CB_G8
+    image.Model.Gray16 => CB_G16
+    image.Model.Paletted => {
       let n = img.palette.len()
       if n <= 2 {
         CB_P1
@@ -1663,17 +1565,18 @@ fn model_cb(img: Image, opaque: Bool) -> Int {
         CB_P8
       }
     }
-    Model.RGBA => if opaque { CB_TC8 } else { CB_TCA8 }
-    Model.NRGBA => if opaque { CB_TC8 } else { CB_TCA8 }
-    Model.RGBA64 => if opaque { CB_TC16 } else { CB_TCA16 }
-    Model.NRGBA64 => if opaque { CB_TC16 } else { CB_TCA16 }
+    image.Model.RGBA => if opaque { CB_TC8 } else { CB_TCA8 }
+    image.Model.NRGBA => if opaque { CB_TC8 } else { CB_TCA8 }
+    image.Model.RGBA64 => if opaque { CB_TC16 } else { CB_TCA16 }
+    image.Model.NRGBA64 => if opaque { CB_TC16 } else { CB_TCA16 }
+    image.Model.CMYK | image.Model.YCbCr => CB_TC8
   }
 }
 
 /// Whether every pixel is opaque (writer.go opaque).
-fn is_opaque(img: Image) -> Bool {
+fn is_opaque(img: image.Image) -> Bool {
   let m = img.model
-  if m is Model.RGBA | Model.NRGBA {
+  if m is image.Model.RGBA | image.Model.NRGBA {
     var i = 3
     let n = img.width * img.height * 4
     while i < n {
@@ -1684,7 +1587,7 @@ fn is_opaque(img: Image) -> Bool {
     }
     return true
   }
-  if m is Model.RGBA64 | Model.NRGBA64 {
+  if m is image.Model.RGBA64 | image.Model.NRGBA64 {
     var i = 6
     let n = img.width * img.height * 8
     while i < n {
@@ -1801,7 +1704,7 @@ fn choose_filter(var c: List[UInt8], p: List[UInt8], n: Int, bpp: Int) -> Int {
 }
 
 /// Row y of the image as the bytes of its color type, into c[0..n).
-fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
+fn fill_row(img: image.Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
   let w = img.width
   let pix = img.pix
   let mb = model_bytes(img.model)
@@ -1853,7 +1756,7 @@ fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
     return
   }
   if cb == CB_TCA8 {
-    if m is Model.NRGBA {
+    if m is image.Model.NRGBA {
       for i in 0..n {
         c[i] = pix[src + i]
       }
@@ -1900,7 +1803,7 @@ fn fill_row(img: Image, cb: Int, y: Int, var c: List[UInt8], n: Int) {
     return
   }
   // CB_TCA16
-  if m is Model.NRGBA64 {
+  if m is image.Model.NRGBA64 {
     for i in 0..n {
       c[i] = pix[src + i]
     }

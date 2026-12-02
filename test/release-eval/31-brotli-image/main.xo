@@ -122,7 +122,7 @@ fn png_answer(data: Bytes) -> Str {
 
 fn jpeg_answer(data: Bytes) -> Str {
   let a = match jpeg.decode(data) {
-    Ok(m) => "OK ${m.model} ${m.subsample} ${m.width} ${m.height} ${sh(m.pix)} ${sh(m.y)} ${sh(m.cb)} ${sh(m.cr)} ${sh(m.to_rgba())}"
+    Ok(m) => "OK ${m.model} ${m.subsample} ${m.width} ${m.height} ${sh(m.pix)} ${sh(m.y)} ${sh(m.cb)} ${sh(m.cr)} ${sh(ev_rgba(m))}"
     Err(e) => "E ${e}"
   }
   let c = match jpeg.decode_config(data) {
@@ -212,15 +212,15 @@ fn list_of(s: Str) -> List[Int] {
   if s == "-" { [] } else { s.split(",").map(fn(x) { int(x) }) }
 }
 
-fn png_model(s: Str) -> png.Model {
+fn png_model(s: Str) -> image.Model {
   match s {
-    "Gray" => png.Model.Gray
-    "Gray16" => png.Model.Gray16
-    "Paletted" => png.Model.Paletted
-    "RGBA" => png.Model.RGBA
-    "NRGBA" => png.Model.NRGBA
-    "RGBA64" => png.Model.RGBA64
-    "NRGBA64" => png.Model.NRGBA64
+    "Gray" => image.Model.Gray
+    "Gray16" => image.Model.Gray16
+    "Paletted" => image.Model.Paletted
+    "RGBA" => image.Model.RGBA
+    "NRGBA" => image.Model.NRGBA
+    "RGBA64" => image.Model.RGBA64
+    "NRGBA64" => image.Model.NRGBA64
     _ => fault("png model ${s}")
   }
 }
@@ -239,30 +239,30 @@ fn image_model(s: Str) -> image.Model {
   }
 }
 
-fn jpeg_sub(s: Str) -> jpeg.Subsample {
+fn jpeg_sub(s: Str) -> image.Subsample {
   match s {
-    "S444" => jpeg.Subsample.S444
-    "S440" => jpeg.Subsample.S440
-    "S422" => jpeg.Subsample.S422
-    "S420" => jpeg.Subsample.S420
-    "S411" => jpeg.Subsample.S411
-    "S410" => jpeg.Subsample.S410
+    "S444" => image.Subsample.S444
+    "S440" => image.Subsample.S440
+    "S422" => image.Subsample.S422
+    "S420" => image.Subsample.S420
+    "S411" => image.Subsample.S411
+    "S410" => image.Subsample.S410
     _ => fault("subsample ${s}")
   }
 }
 
-fn png_image(r: Rec) -> png.Image {
-  png.Image{width: int(field(r, "w")), height: int(field(r, "h")), model: png_model(field(r, "model")), pix: r.blobs[0], palette: pal_of(field(r, "pal"))}
+fn png_image(r: Rec) -> image.Image {
+  image.Image{width: int(field(r, "w")), height: int(field(r, "h")), model: png_model(field(r, "model")), pix: r.blobs[0], palette: pal_of(field(r, "pal"))}
 }
 
-fn jpeg_image(r: Rec) -> jpeg.Image {
+fn jpeg_image(r: Rec) -> image.Image {
   let w = int(field(r, "w"))
   let h = int(field(r, "h"))
   match field(r, "model") {
-    "YCbCr" => jpeg.Image{width: w, height: h, model: jpeg.Model.YCbCr, subsample: jpeg_sub(field(r, "sub")), y: r.blobs[1], cb: r.blobs[2], cr: r.blobs[3]}
-    "Gray" => jpeg.Image{width: w, height: h, model: jpeg.Model.Gray, pix: r.blobs[0]}
-    "RGBA" => jpeg.Image{width: w, height: h, model: jpeg.Model.RGBA, pix: r.blobs[0]}
-    "CMYK" => jpeg.Image{width: w, height: h, model: jpeg.Model.CMYK, pix: r.blobs[0]}
+    "YCbCr" => image.Image{width: w, height: h, model: image.Model.YCbCr, subsample: jpeg_sub(field(r, "sub")), y: r.blobs[1], cb: r.blobs[2], cr: r.blobs[3]}
+    "Gray" => image.Image{width: w, height: h, model: image.Model.Gray, pix: r.blobs[0]}
+    "RGBA" => image.Image{width: w, height: h, model: image.Model.RGBA, pix: r.blobs[0]}
+    "CMYK" => image.Image{width: w, height: h, model: image.Model.CMYK, pix: r.blobs[0]}
     m => fault("jpeg model ${m}")
   }
 }
@@ -456,4 +456,54 @@ fn main(os: Os) ! {
     "serve" => serve(os, int(a[1]))?
     _ => fault("usage: brimg file|bomb|serve ...")
   }
+}
+
+// ev_rgba: the image as 8 bit RGBA bytes, as Go's draw.Draw onto an
+// image.RGBA converts it (the generator's rgba CRC): YCbCr through
+// color.YCbCrToRGB, CMYK through CMYK.RGBA, Gray as gray. Image.to_rgba
+// goes through At().RGBA(), whose bytes can differ for YCbCr.
+fn ev_rgba(img: image.Image) -> Bytes {
+  let w = img.width
+  let h = img.height
+  var out = BytesBuilder.with_capacity(w * h * 4)
+  if img.model == image.Model.Gray {
+    for i in 0..(w * h) {
+      let g = img.pix[i]
+      out.write_byte(g)
+      out.write_byte(g)
+      out.write_byte(g)
+      out.write_byte(UInt8(255))
+    }
+  } else if img.model == image.Model.RGBA {
+    out.write(img.pix)
+  } else if img.model == image.Model.CMYK {
+    for i in 0..(w * h) {
+      let wk = 65535 - Int(img.pix[4 * i + 3]) * 257
+      for c in 0..3 {
+        out.write_byte(UInt8(((65535 - Int(img.pix[4 * i + c]) * 257) * wk / 65535) >> 8))
+      }
+      out.write_byte(UInt8(255))
+    }
+  } else {
+    let (rx, ry) = match img.subsample {
+      image.Subsample.S444 => (1, 1)
+      image.Subsample.S422 => (2, 1)
+      image.Subsample.S420 => (2, 2)
+      image.Subsample.S440 => (1, 2)
+      image.Subsample.S411 => (4, 1)
+      image.Subsample.S410 => (4, 2)
+    }
+    let cw = img.chroma_width()
+    for y in 0..h {
+      for x in 0..w {
+        let ci = (y / ry) * cw + x / rx
+        let (r, g, b) = image.ycbcr_to_rgb(Int(img.y[y * w + x]), Int(img.cb[ci]), Int(img.cr[ci]))
+        out.write_byte(UInt8(r))
+        out.write_byte(UInt8(g))
+        out.write_byte(UInt8(b))
+        out.write_byte(UInt8(255))
+      }
+    }
+  }
+  out.freeze()
 }

@@ -1,5 +1,16 @@
 # std/otp changes
 
+## 2026-12-02: breaking: `Key.image` returns an `image.Image` (decision 0578 step 6)
+
+- Kind: breaking
+- Commit: this push
+- Found by: decision 0578 step 6 (task #1101): png.Image is removed
+- Go reference: pquerna/otp's Key.Image returns an image.Image
+- Test: the otp corpus's QR case (a Gray image.Image that png encodes and decodes to the same pixels)
+- Shipped in: not yet released
+
+`Key.image(width, height)` returns a Gray `image.Image` with the same pixels; it returned a `png.Image`. Write `image.Image` where a program kept it; `png.encode` takes it as before.
+
 ## 2026-11-16: test: a differential fuzz against pquerna/otp, and a stress program (task #117)
 
 - Kind: test

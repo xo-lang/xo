@@ -11,14 +11,15 @@
 //   main [MINUTES (30)] [TASKS (64)]
 use std/crc32
 use std/jpeg
+use std/image
 
 fn jx_describe(data: Bytes) -> Str {
   match jpeg.decode(data) {
     Ok(img) => {
-      if img.model == jpeg.Model.YCbCr && img.cb.len() != img.chroma_width() * img.chroma_height() {
+      if img.model == image.Model.YCbCr && img.cb.len() != img.chroma_width() * img.chroma_height() {
         fault("chroma plane size")
       }
-      let rgba = img.to_rgba()
+      let rgba = st_rgba(img)
       "ok ${img.model} ${img.width}x${img.height} ${img.subsample} y=${crc32.checksum(img.y)}/${img.y.len()} cb=${crc32.checksum(img.cb)} cr=${crc32.checksum(img.cr)} pix=${crc32.checksum(img.pix)}/${img.pix.len()} rgba=${crc32.checksum(rgba)}"
     }
     Err(e) => jx_kind(e)
@@ -231,4 +232,54 @@ fn rss_medians(xs: List[Int]) -> (Int, Int) {
 fn rss_median(xs: List[Int]) -> Int {
   let s = xs.sort()
   s[s.len() / 2]
+}
+
+// st_rgba: the image as 8 bit RGBA bytes, as Go's draw.Draw onto an
+// image.RGBA converts it (the generator's rgba CRC): YCbCr through
+// color.YCbCrToRGB, CMYK through CMYK.RGBA, Gray as gray. Image.to_rgba
+// goes through At().RGBA(), whose bytes can differ for YCbCr.
+fn st_rgba(img: image.Image) -> Bytes {
+  let w = img.width
+  let h = img.height
+  var out = BytesBuilder.with_capacity(w * h * 4)
+  if img.model == image.Model.Gray {
+    for i in 0..(w * h) {
+      let g = img.pix[i]
+      out.write_byte(g)
+      out.write_byte(g)
+      out.write_byte(g)
+      out.write_byte(UInt8(255))
+    }
+  } else if img.model == image.Model.RGBA {
+    out.write(img.pix)
+  } else if img.model == image.Model.CMYK {
+    for i in 0..(w * h) {
+      let wk = 65535 - Int(img.pix[4 * i + 3]) * 257
+      for c in 0..3 {
+        out.write_byte(UInt8(((65535 - Int(img.pix[4 * i + c]) * 257) * wk / 65535) >> 8))
+      }
+      out.write_byte(UInt8(255))
+    }
+  } else {
+    let (rx, ry) = match img.subsample {
+      image.Subsample.S444 => (1, 1)
+      image.Subsample.S422 => (2, 1)
+      image.Subsample.S420 => (2, 2)
+      image.Subsample.S440 => (1, 2)
+      image.Subsample.S411 => (4, 1)
+      image.Subsample.S410 => (4, 2)
+    }
+    let cw = img.chroma_width()
+    for y in 0..h {
+      for x in 0..w {
+        let ci = (y / ry) * cw + x / rx
+        let (r, g, b) = image.ycbcr_to_rgb(Int(img.y[y * w + x]), Int(img.cb[ci]), Int(img.cr[ci]))
+        out.write_byte(UInt8(r))
+        out.write_byte(UInt8(g))
+        out.write_byte(UInt8(b))
+        out.write_byte(UInt8(255))
+      }
+    }
+  }
+  out.freeze()
 }

@@ -177,11 +177,23 @@ fn dep_check(os: Os, top: Str, rev: Str) -> Int {
         marked.add(d.name)
       }
     }
+    // a type the work tree declares as a pub alias of the same name (an
+    // enum moved to another module, `pub type Subsample = image.Subsample`)
+    // keeps its name, variants and fields: not a removal
+    var aliased: Set[Str] = #{}
+    for d in new {
+      if d.is_pub && d.kind == "type" && !d.impl {
+        aliased.add(d.name)
+      }
+    }
     for c in api_compare(old, new) {
       if !c.surface || !(c.what is "removed" | "no longer pub") {
         continue
       }
       if marked.contains(c.name) {
+        continue
+      }
+      if c.what == "removed" && (c.kind is "enum" | "struct" | "interface") && aliased.contains(c.name) {
         continue
       }
       // a method goes with its marked receiver type

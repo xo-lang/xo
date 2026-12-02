@@ -10170,27 +10170,21 @@ fn (d: Deque[T]) to_list() -> List[T]           // front to back
 ## 48. std/png
 
 Go's image/png over whole buffers: `decode`, `decode_config` and `encode`
-(decision 0466). One `Image` struct holds Go's seven concrete image types
-with their `Pix` layouts, so the pixel bytes are what Go's decoder returns
-and what Go's encoder takes. Pure; decode and encode go through std/compress.
-
-`png.Image` and `png.Model` are deprecated (decision 0578 step 6;
-`// xo:deprecated` markers, XO0925): the next minor makes std/png decode to and encode
-std/image's `Image` (section on std/image) and removes them.
+(decision 0466). Images are std/image's `Image` (decision 0578 step 6,
+since 0.58; std/png's own `Image` and `Model` are gone): `decode` returns
+one of Go's seven PNG image types as its `image.Model`, with Go's `Pix`
+layout, so the pixel bytes are what Go's decoder returns and what Go's
+encoder takes. Pure; decode and encode go through std/compress.
 
 ```xo
-enum Model { Gray, Gray16, Paletted, RGBA, NRGBA, RGBA64, NRGBA64 } derive Eq, Display
-struct Image { width: Int, height: Int, model: Model, pix: Bytes, palette: List[Int] = [] }
-struct Config { width: Int, height: Int, model: Model }
+struct Config { width: Int, height: Int, model: image.Model }
 enum Compression { Default, None, Speed, Best } derive Eq
 open enum PngErr { Format(msg: Str), Unsupported(msg: Str), Truncated, Flate(msg: Str) }
 fn (e: PngErr) display() -> Str
-fn image(width: Int, height: Int, model: Model) -> Image
-fn (m: Model) bytes_per_pixel() -> Int
-fn (img: Image) at(x: Int, y: Int) -> Int          // 0xRRGGBBAA, not premultiplied
-fn decode(data: Bytes, max_pixels: Int = 100000000) -> Image ! PngErr
+fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! PngErr
 fn decode_config(data: Bytes) -> Config ! PngErr
-fn encode(img: Image, level: Compression = Compression.Default) -> Bytes ! PngErr
+fn encode(img: image.Image, level: Compression = Compression.Default) -> Bytes ! PngErr
+fn image(width: Int, height: Int, model: image.Model) -> image.Image   // xo:deprecated 0.58, use image.blank; 0.59 removes it
 ```
 
 - `decode` returns the type Go's `png.Decode` does: gray is Gray (8 bit or
@@ -10213,7 +10207,9 @@ fn encode(img: Image, level: Compression = Compression.Default) -> Bytes ! PngEr
   16 bit truecolor or gray, 1, 2, 4 or 8 bit palettes with a tRNS chunk for
   palette alpha, truecolor with alpha only when a pixel is not opaque, IDAT
   chunks of 32,768 bytes, and the zlib stream at the same level
-  (`Speed` is zlib 1, `Best` 9). It faults when `pix` is not the size the
+  (`Speed` is zlib 1, `Best` 9). A sub image is cropped first. CMYK and
+  YCbCr are `Unsupported` (Go's encoder converts them; convert with
+  `to_rgba` or `to_nrgba`). It faults when `pix` is not the size the
   model, width and height say.
 - Not ported: the `image.Image` interface and other color models, `png`'s
   `EncoderBufferPool`, interlaced encode (Go has none).
@@ -10224,26 +10220,19 @@ Go's image/jpeg decoder and encoder over whole buffers: `decode`,
 `decode_config` (decision 0467) and `encode` (decision 0510). Baseline and progressive JPEG, every chroma subsampling
 ratio Go supports, restart intervals, Adobe CMYK, YCCK and RGB, and Go
 1.26's integer IDCT, so the decoded planes are the bytes Go's decoder
-returns. One `Image` struct holds Go's four decoded image types. Pure.
-
-`jpeg.Image` and `jpeg.Model` are deprecated (decision 0578 step 6;
-`// xo:deprecated` markers, XO0925): the next minor makes std/jpeg decode to and encode
-std/image's `Image` (section on std/image) and removes them.
+returns. Images are std/image's `Image` (decision 0578 step 6, since
+0.58; std/jpeg's own `Image`, `Model`, `chroma_width`, `chroma_height` and
+`to_rgba` are gone, std/image has `chroma_width`, `chroma_height` and
+`to_rgba`). Pure.
 
 ```xo
-enum Model { Gray, YCbCr, CMYK, RGBA } derive Eq, Display
-enum Subsample { S444, S440, S422, S420, S411, S410 } derive Eq, Display
-struct Image { width: Int, height: Int, model: Model, subsample: Subsample = Subsample.S444,
-               pix: Bytes = b"", y: Bytes = b"", cb: Bytes = b"", cr: Bytes = b"" }
-struct Config { width: Int, height: Int, model: Model }
+type Subsample = image.Subsample   // xo:deprecated 0.58, use image.Subsample; 0.59 removes it
+struct Config { width: Int, height: Int, model: image.Model }
 open enum JpegErr { Format(msg: Str), Unsupported(msg: Str), Truncated, Encode(msg: Str) }
 fn (e: JpegErr) display() -> Str
-fn (img: Image) chroma_width() -> Int
-fn (img: Image) chroma_height() -> Int
-fn (img: Image) to_rgba() -> Bytes
-fn decode(data: Bytes, max_pixels: Int = 100000000) -> Image ! JpegErr
+fn decode(data: Bytes, max_pixels: Int = 100000000) -> image.Image ! JpegErr
 fn decode_config(data: Bytes) -> Config ! JpegErr
-fn encode(img: Image, quality: Int = 75) -> Bytes ! JpegErr
+fn encode(img: image.Image, quality: Int = 75) -> Bytes ! JpegErr
 ```
 
 - `decode` returns the type Go's `jpeg.Decode` does: Gray for one component,
@@ -10252,8 +10241,6 @@ fn encode(img: Image, quality: Int = 75) -> Bytes ! JpegErr
   and RGBA for an RGB JPEG (an Adobe marker that says RGB, or components named
   R, G and B). Rows are tight (no stride padding): a plane has exactly
   `width * height` bytes (chroma planes `chroma_width() * chroma_height()`).
-- `to_rgba` converts as Go's `draw.Draw` does (color.YCbCrToRGB,
-  color.CMYKToRGB, gray with alpha 255).
 - `JpegErr` carries Go's errors: `Format` and `Unsupported` with the text after
   `invalid JPEG format: ` or `unsupported JPEG feature: ` (`display` gives the
   full text) and `Truncated` for `unexpected EOF`. A frame header asking for
@@ -10264,7 +10251,8 @@ fn encode(img: Image, quality: Int = 75) -> Bytes ! JpegErr
   quantization tables, Go's integer forward DCT, one component for Gray and
   4:2:0 for every other input (a YCbCr of any `subsample` is resampled as Go
   does; RGBA ignores alpha, as Go's `image.RGBA` fast path; CMYK goes through
-  Go's generic path). `quality` is clamped to 1..100. A width or height of
+  Go's generic path; another model is converted with `to_rgba` first, and a
+  Gray, CMYK or RGBA sub image is cropped; a YCbCr sub image is a fault). `quality` is clamped to 1..100. A width or height of
   65,536 or more is `Encode("jpeg: image is too large to encode")`; an
   `Image` whose `pix` or planes do not match its size is a fault, as in
   `png.encode`. A zero size image gives what Go gives.
@@ -10546,7 +10534,7 @@ enum Encoder { Decimal, Steam }                   // pquerna/otp's Encoder: hotp
 struct Key { uri: Str, kind: Str, issuer: Str, account: Str, secret: Str, period: Int, digits: Int, algo: crypto.Hash, encoder: Encoder }
 fn parse_uri(s: Str) -> Key ! OtpErr                // NewKeyFromURL and Key's methods
 fn (k: Key) secret_bytes() -> Bytes ! OtpErr        // the base32 secret as pquerna decodes it
-fn (k: Key) image(width: Int, height: Int) -> png.Image ! OtpErr   // pquerna's Key.Image: the uri as a QR code (level M, boombuler/barcode), scaled, a Gray image
+fn (k: Key) image(width: Int, height: Int) -> image.Image ! OtpErr   // pquerna's Key.Image: the uri as a QR code (level M, boombuler/barcode), scaled, a Gray image
 ```
 
 - `digits` is 6, 7 or 8 and `algo` Sha1, Sha256 or Sha512; anything else, a negative counter or unix time, or a
@@ -11896,20 +11884,26 @@ fields, as std/protojson has no extensions. `unmarshal_bytes` reads text that ne
 
 ## 75. std/image
 
-Go's `image` and `image/color` conversions in one module (decision 0578 step 1): the pixel model enum shared by std/png and
-std/jpeg, `Rect`, `Color`, `Image`, and the integer color conversions Go computes, bit for bit.
+Go's `image` and `image/color` conversions in one module (decision 0578 step 1): the image type std/png and std/jpeg decode to
+and encode (step 6), `Rect`, `Color`, `Image`, and the integer color conversions Go computes, bit for bit.
 
 ```xo
 struct Rect { x0: Int, y0: Int, x1: Int, y1: Int }
 struct Color { r: Int, g: Int, b: Int, a: Int }       // 16 bit channels, alpha premultiplied (Go's RGBA())
 enum Model { Gray, Gray16, Paletted, RGBA, NRGBA, RGBA64, NRGBA64, CMYK, YCbCr }
 struct Image { width: Int, height: Int, model: Model, pix: Bytes, stride: Int = 0, palette: List[Int] = [], min_x: Int = 0, min_y: Int = 0,
-               y: Bytes = b"", cb: Bytes = b"", cr: Bytes = b"", y_stride: Int = 0, c_stride: Int = 0, subsample: jpeg.Subsample = S444 }
+               y: Bytes = b"", cb: Bytes = b"", cr: Bytes = b"", y_stride: Int = 0, c_stride: Int = 0, subsample: Subsample = S444 }
+enum Subsample { S444, S440, S422, S420, S411, S410 } derive Eq, Display  // Go's YCbCrSubsampleRatio
+fn blank(width: Int, height: Int, model: Model) -> Image   // zeroed tight pixels; faults for a size under 1 or YCbCr
+fn (m: Model) bytes_per_pixel() -> Int           // 1 Gray, Paletted; 2 Gray16; 4 RGBA, NRGBA, CMYK; 8 RGBA64, NRGBA64; 0 YCbCr
+fn (im: Image) chroma_width() -> Int             // a YCbCr chroma plane's width (the width for other models)
+fn (im: Image) chroma_height() -> Int
 fn (c: Color) gray() -> Int                      // color.GrayModel: (19595 r + 38470 g + 7471 b + 1<<15) >> 24
 fn (c: Color) gray16() -> Int                    // color.Gray16Model: the same sum >> 16
 fn (c: Color) nrgba() -> Int                     // color.NRGBAModel as 0xRRGGBBAA
 fn from_nrgba(v: Int) -> Color                   // color.NRGBA.RGBA()
 fn (im: Image) at(x: Int, y: Int) -> Color  // Go's At(x, y).RGBA(); outside the image Go's zero values
+fn (im: Image) nrgba_at(x: Int, y: Int) -> Int  // Go's NRGBAModel.Convert(At(x, y)) as 0xRRGGBBAA: NRGBA pixels and palette entries exactly
 fn web_safe() -> List[Int]                        // palette.WebSafe as 0xRRGGBBAA
 fn plan9() -> List[Int]                           // palette.Plan9 as 0xRRGGBBAA
 fn (var im: Image) set(x: Int, y: Int, c: Color)  // Go's Set: the model's conversion of c; outside the image is ignored; linear in the image (Bytes is immutable)
@@ -11917,10 +11911,10 @@ fn (im: Image) sub_image(r: Rect) -> Image  // Go's SubImage: clipped, shares th
 fn (im: Image) crop(r: Rect) -> Image       // sub_image with the rows packed tightly (stride 0)
 fn (im: Image) to_rgba() -> Image                // every pixel through color.RGBAModel: premultiplied 8 bit, tight rows
 fn (im: Image) to_nrgba() -> Image               // color.NRGBAModel (an NRGBA sample or palette entry is kept as it is)
-fn from_png(p: png.Image) -> Image              // the same model and pixels (moved), corner (0, 0)
-fn (im: Image) to_png() -> png.Image?            // tight rows (a sub image is cropped); None for CMYK and YCbCr
-fn from_jpeg(j: jpeg.Image) -> Image            // Gray, CMYK, RGBA and YCbCr (planes and subsample) move without a copy
-fn (im: Image) to_jpeg() -> jpeg.Image?          // None for models JPEG lacks and for a YCbCr sub image
+fn from_png(p: Image) -> Image                   // xo:deprecated 0.58: the image itself (png.decode returns an Image); 0.59 removes it
+fn (im: Image) to_png() -> Image?                // xo:deprecated 0.58: tight rows; None for CMYK and YCbCr; 0.59 removes it
+fn from_jpeg(j: Image) -> Image                  // xo:deprecated 0.58: the image itself; 0.59 removes it
+fn (im: Image) to_jpeg() -> Image?               // xo:deprecated 0.58: None for models JPEG lacks and a YCbCr sub image; 0.59 removes it
 enum Op { Over, Src }                                    // draw.Op
 fn (var dst: Image) draw(r: Rect, src: Image, sp_x: Int, sp_y: Int, op: Op)  // draw.Draw with a nil mask; Go's results per model pair; a YCbCr destination is left alone
 fn (var dst: Image) draw_mask(r: Rect, src: Image, sp_x: Int, sp_y: Int, mask: Image, mp_x: Int, mp_y: Int, op: Op)  // draw.DrawMask; the mask's alpha scales the source

@@ -851,7 +851,7 @@ testing.* = not planned: the test driver is xo test; T, F, M, TB methods are exp
 # image: std/image (one Image over Go's pixel layouts, decision 0578)
 image.Rectangle = std/image.Rect
 image.Rect = std/image.Rect
-image.Decode = std/image.from_png
+image.Decode = std/png.decode, std/jpeg.decode (each returns an image.Image)
 image.Image = std/image.Image
 image.RGBA.* = std/image.Image (at, set, sub_image)
 image.NRGBA.* = std/image.Image (at, set, sub_image)

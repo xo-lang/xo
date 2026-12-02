@@ -68,7 +68,7 @@ func otpCorpus() string {
 	rg := rand.New(rand.NewSource(57))
 	var o strings.Builder
 	o.WriteString(header("RFC 4226 and RFC 6238 computed independently on Go's crypto/hmac, and net/url for the otpauth URI, against std/otp"))
-	o.WriteString("use std/otp\nuse std/crypto\nuse std/png\n\n")
+	o.WriteString("use std/otp\nuse std/crypto\nuse std/png\nuse std/image\n\n")
 	algos := []string{"Sha1", "Sha256", "Sha512"}
 	o.WriteString("/// (secret hex, counter, digits, algo, the hotp code)\nconst HOTPS: List[(Str, Int, Int, Str, Str)] = [\n")
 	for i := 0; i < 400; i++ {
@@ -475,7 +475,7 @@ test "image is pquerna's Key.Image (boombuler's QR code at level M, scaled)" {
   // the image is a PNG Gray image
   let k = otp.parse_uri("otpauth://totp/Example:alice@google.com?secret=JBSWY3DPEHPK3PXP&issuer=Example")?
   let img = k.image(200, 200)?
-  expect(img.model) == png.Model.Gray
+  expect(img.model) == image.Model.Gray
   expect(png.decode(png.encode(img)?)?.pix) == img.pix
 }
 `)

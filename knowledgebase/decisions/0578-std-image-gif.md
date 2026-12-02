@@ -2,7 +2,7 @@
 
 Status: Accepted (owner, 2026-11-08, on the lead's recommendation: questions 1 to 4 take the recommendations (A in the same push as std/image, then B one minor later with a Breaking note; port x/image/draw's CatmullRom and NearestNeighbor first; LZW in std/compress; WebP, TIFF, BMP and an `image.Image` interface stay out)). Proposed (Xo Lang 3, 2026-11-08; the lead approved writing it, owner decides, design only: no code until the owner answers)
 
-Implementation (Last verified: 2026-11-09): steps 1 to 5 landed (std/image with draw, draw_mask, fill, floyd_steinberg and scale; std/compress lzw; std/gif); step 6 (png and jpeg aliased onto the shared Image) is open.
+Implementation (Last verified: 2026-12-02): steps 1 to 5 landed (std/image with draw, draw_mask, fill, floyd_steinberg and scale; std/compress lzw; std/gif). Step 6 landed in two pushes under ADR 0775: png.Image, png.Model, jpeg.Image and jpeg.Model carried `// xo:deprecated` markers (task #1106), then png and jpeg moved onto std/image's Image and the four types were removed (task #1101, 2026-12-02); the bridges (image.from_png, to_png, from_jpeg, to_jpeg, png.image, jpeg.Subsample) are deprecated 0.58 shims that 0.59 removes.
 
 ## Context
 

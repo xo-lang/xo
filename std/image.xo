@@ -9,8 +9,19 @@
 // arithmetic, so the values are the bytes Go computes.
 
 use std/binary
-use std/jpeg
-use std/png
+
+/// Go's image.YCbCrSubsampleRatio: how the chroma planes are subsampled
+/// against luma (4:4:4 none, 4:4:0 vertical, 4:2:2 horizontal, 4:2:0 both,
+/// 4:1:1 horizontal by 4, 4:1:0 horizontal by 4 and vertical by 2).
+/// std/jpeg's Subsample is this type.
+pub enum Subsample {
+  S444
+  S440
+  S422
+  S420
+  S411
+  S410
+} derive Eq, Display
 
 /// Go's image.Rectangle: x0 <= x < x1 and y0 <= y < y1.
 pub struct Rect {
@@ -56,7 +67,7 @@ pub struct Image {
   pub width: Int
   pub height: Int
   pub model: Model
-  pub pix: Bytes
+  pub pix: Bytes = b""
   pub stride: Int = 0
   pub palette: List[Int] = []
   pub min_x: Int = 0
@@ -66,7 +77,7 @@ pub struct Image {
   pub cr: Bytes = b""
   pub y_stride: Int = 0
   pub c_stride: Int = 0
-  pub subsample: jpeg.Subsample = jpeg.Subsample.S444
+  pub subsample: Subsample = Subsample.S444
 }
 
 /// Go's color.GrayModel: the 8 bit luma of c, (19595 r + 38470 g + 7471 b +
@@ -84,10 +95,12 @@ pub fn (c: Color) nrgba() -> Int {
   if c.a == 0 {
     return 0
   }
-  let r = (c.r * 65535) / c.a
-  let g = (c.g * 65535) / c.a
-  let b = (c.b * 65535) / c.a
-  ((r >> 8) << 24) | ((g >> 8) << 16) | ((b >> 8) << 8) | (c.a >> 8)
+  // Go's uint8 of a channel above alpha (not a premultiplied color)
+  // keeps the low 8 bits
+  let r = ((c.r * 65535) / c.a >> 8) & 255
+  let g = ((c.g * 65535) / c.a >> 8) & 255
+  let b = ((c.b * 65535) / c.a >> 8) & 255
+  (r << 24) | (g << 16) | (b << 8) | (c.a >> 8)
 }
 
 /// Go's color.AlphaModel: the 8 bit alpha.
@@ -263,6 +276,40 @@ pub fn from_nrgba(v: Int) -> Color {
   let g = (((v >> 16) & 255) * 257 * a8) / 255
   let b = (((v >> 8) & 255) * 257 * a8) / 255
   Color{r: r, g: g, b: b, a: a8 * 257}
+}
+
+/// Go's color.NRGBAModel.Convert(At(x, y)) as `0xRRGGBBAA`: an NRGBA
+/// pixel and a palette entry (kept as NRGBA words) come back exactly, as
+/// Go returns a color.NRGBA unchanged; every other model goes through
+/// `at(x, y).nrgba()`, which can lose one in a channel at low alpha
+/// (std/png's `Image.at` before 0.58).
+pub fn (im: Image) nrgba_at(x: Int, y: Int) -> Int {
+  let x1 = x - im.min_x
+  let y1 = y - im.min_y
+  let inside = x1 >= 0 && y1 >= 0 && x1 < im.width && y1 < im.height
+  match im.model {
+    Model.NRGBA => {
+      if !inside {
+        return 0
+      }
+      let i = y1 * (if im.stride > 0 { im.stride } else { im.width * 4 }) + x1 * 4
+      (Int(im.pix[i]) << 24) | (Int(im.pix[i + 1]) << 16) | (Int(im.pix[i + 2]) << 8) | Int(im.pix[i + 3])
+    }
+    Model.Paletted => {
+      if im.palette.len() == 0 {
+        return 0
+      }
+      var idx = 0
+      if inside {
+        idx = Int(im.pix[y1 * (if im.stride > 0 { im.stride } else { im.width }) + x1])
+      }
+      if idx >= im.palette.len() {
+        idx = 0
+      }
+      im.palette[idx]
+    }
+    Model.Gray | Model.Gray16 | Model.RGBA | Model.RGBA64 | Model.NRGBA64 | Model.CMYK | Model.YCbCr => im.at(x, y).nrgba()
+  }
 }
 
 /// Go's Image.At for the pixel models that keep their samples in `pix`
@@ -446,7 +493,7 @@ pub fn (im: Image) sub_image(r: Rect) -> Image {
   }
   if im.model == Model.YCbCr {
     let ys = if im.y_stride > 0 { im.y_stride } else { im.width }
-    let cs = if im.c_stride > 0 { im.c_stride } else { chroma_width(im.width, im.subsample) }
+    let cs = if im.c_stride > 0 { im.c_stride } else { cwidth(im.width, im.subsample) }
     let sub = Image{width: x1 - x0, height: y1 - y0, model: im.model, pix: b"", min_x: x0, min_y: y0, y_stride: ys, c_stride: cs, subsample: im.subsample}
     let yi = (y0 - im.min_y) * ys + (x0 - im.min_x)
     let ci = chroma_index(im, x0, y0)
@@ -481,65 +528,75 @@ pub fn (im: Image) to_rgba() -> Image { image_convert_all(im, false) }
 /// The image as an NRGBA image (color.NRGBAModel on every pixel).
 pub fn (im: Image) to_nrgba() -> Image { image_convert_all(im, true) }
 
-/// The image of a decoded PNG (the pixels move, no copy): the same model, tight
-/// rows, corner (0, 0).
-pub fn from_png(p: png.Image) -> Image {
-  Image{width: p.width, height: p.height, model: from_png_model(p.model), pix: p.pix, stride: 0, palette: p.palette}
-}
+/// The size of a YCbCr image's chroma planes (the luma size for the other
+/// models).
+pub fn (im: Image) chroma_width() -> Int { if im.model == Model.YCbCr { cwidth(im.width, im.subsample) } else { im.width } }
 
-/// The PNG form of the image (std/png's Image, tight rows from the corner
-/// (0, 0): a sub image is cropped first), or None for a model PNG has no
-/// layout for (CMYK, YCbCr).
-pub fn (im: Image) to_png() -> png.Image? {
-  // a match, not `?? return None`: the Go backend's code for that form in
-  // a method generated into std/rt fails go vet (unreachable code)
-  let m = match to_png_model(im.model) {
-    Some(x) => x
-    None => return None
+pub fn (im: Image) chroma_height() -> Int {
+  if im.model != Model.YCbCr {
+    return im.height
   }
-  let tight = im.stride == 0 && im.min_x == 0 && im.min_y == 0
-  let src = if tight { im } else { im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height}) }
-  Some(png.Image{width: src.width, height: src.height, model: m, pix: src.pix, palette: src.palette})
-}
-
-/// The image of a decoded JPEG (the samples move, no copy): Gray, CMYK and
-/// RGBA keep their layout, YCbCr keeps its planes and chroma subsampling.
-pub fn from_jpeg(j: jpeg.Image) -> Image {
-  let m = match j.model {
-    jpeg.Model.Gray => Model.Gray
-    jpeg.Model.YCbCr => Model.YCbCr
-    jpeg.Model.CMYK => Model.CMYK
-    jpeg.Model.RGBA => Model.RGBA
+  match im.subsample {
+    Subsample.S444 | Subsample.S422 | Subsample.S411 => im.height
+    Subsample.S440 | Subsample.S420 | Subsample.S410 => (im.height + 1) / 2
   }
-  Image{width: j.width, height: j.height, model: m, pix: j.pix, y: j.y, cb: j.cb, cr: j.cr, subsample: j.subsample}
 }
 
-/// The JPEG form of the image (std/jpeg's Image, tight rows from (0, 0)), or
-/// None for a model JPEG has no layout for (everything but Gray, YCbCr, CMYK
-/// and RGBA) and for a YCbCr sub image (crop does not pack planes yet).
-pub fn (im: Image) to_jpeg() -> jpeg.Image? {
-  let tight = im.stride == 0 && im.min_x == 0 && im.min_y == 0 && im.y_stride == 0 && im.c_stride == 0
+/// A zeroed image of the model with tight rows from (0, 0) (pix all 0; a
+/// Paletted one has an empty palette, set it before png.encode). Faults for
+/// a width or height under 1 and for YCbCr (planes, not pix).
+pub fn blank(width: Int, height: Int, model: Model) -> Image {
+  if width < 1 || height < 1 {
+    fault("image: bad size ${width}x${height}")
+  }
+  if model == Model.YCbCr {
+    fault("image: blank YCbCr image (it has planes, not pix)")
+  }
+  Image{width: width, height: height, model: model, pix: Bytes.zeroed(width * height * model_bpp(model))}
+}
+
+/// The bytes of one pixel of a pix model: Gray 1, Gray16 2, Paletted 1,
+/// RGBA 4, NRGBA 4, RGBA64 8, NRGBA64 8, CMYK 4; 0 for YCbCr.
+pub fn (m: Model) bytes_per_pixel() -> Int { model_bpp(m) }
+
+/// The image png.decode returned, as it is (it is an Image since 0.58).
+// xo:deprecated 0.58: png.decode returns an image.Image, drop the call (0.59 removes it)
+pub fn from_png(p: Image) -> Image { p }
+
+/// The image with tight rows from the corner (0, 0) (a sub image is cropped
+/// first), or None for a model PNG has no layout for (CMYK, YCbCr):
+/// png.encode crops itself since 0.58.
+// xo:deprecated 0.58: png.encode takes any image.Image, pass the image itself (0.59 removes it)
+pub fn (im: Image) to_png() -> Image? {
+  if im.model == Model.CMYK || im.model == Model.YCbCr {
+    return None
+  }
+  Some(tight_pix(im))
+}
+
+/// The image jpeg.decode returned, as it is (it is an Image since 0.58).
+// xo:deprecated 0.58: jpeg.decode returns an image.Image, drop the call (0.59 removes it)
+pub fn from_jpeg(j: Image) -> Image { j }
+
+/// The image with tight rows from (0, 0), or None for a model JPEG has no
+/// layout for (everything but Gray, YCbCr, CMYK and RGBA) and for a YCbCr
+/// sub image: jpeg.encode takes the image itself since 0.58.
+// xo:deprecated 0.58: jpeg.encode takes any image.Image, pass the image itself (0.59 removes it)
+pub fn (im: Image) to_jpeg() -> Image? {
   match im.model {
     Model.YCbCr => {
-      if !tight {
-        return None
-      }
-      Some(jpeg.Image{width: im.width, height: im.height, model: jpeg.Model.YCbCr, subsample: im.subsample, y: im.y, cb: im.cb, cr: im.cr})
+      if im.stride == 0 && im.min_x == 0 && im.min_y == 0 && im.y_stride == 0 && im.c_stride == 0 { Some(im) } else { None }
     }
-    Model.Gray => {
-      let src = if tight { im } else { im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height}) }
-      Some(jpeg.Image{width: src.width, height: src.height, model: jpeg.Model.Gray, pix: src.pix})
-    }
-    Model.CMYK => {
-      let src = if tight { im } else { im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height}) }
-      Some(jpeg.Image{width: src.width, height: src.height, model: jpeg.Model.CMYK, pix: src.pix})
-    }
-    Model.RGBA => {
-      let src = if tight { im } else { im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height}) }
-      Some(jpeg.Image{width: src.width, height: src.height, model: jpeg.Model.RGBA, pix: src.pix})
-    }
+    Model.Gray | Model.CMYK | Model.RGBA => Some(tight_pix(im))
     Model.Gray16 | Model.Paletted | Model.NRGBA | Model.RGBA64 | Model.NRGBA64 => None
   }
+}
+
+fn tight_pix(im: Image) -> Image {
+  if im.stride == 0 && im.min_x == 0 && im.min_y == 0 {
+    return im
+  }
+  im.crop(Rect{x0: im.min_x, y0: im.min_y, x1: im.min_x + im.width, y1: im.min_y + im.height})
 }
 
 /// Go's draw.Op: how the source combines with the destination.
@@ -928,28 +985,28 @@ fn ycc_clamp(v: Int) -> Int {
 /// Go's YCbCr.COffset: the index of the chroma sample of the absolute pixel
 /// (ax, ay), for the subsampling ratio.
 fn chroma_index(im: Image, ax: Int, ay: Int) -> Int {
-  let cs = if im.c_stride > 0 { im.c_stride } else { chroma_width(im.width, im.subsample) }
+  let cs = if im.c_stride > 0 { im.c_stride } else { cwidth(im.width, im.subsample) }
   let rx = ax - im.min_x
   let ry = ay - im.min_y
   match im.subsample {
-    jpeg.Subsample.S444 => ry * cs + rx
-    jpeg.Subsample.S422 => ry * cs + (ax / 2 - im.min_x / 2)
-    jpeg.Subsample.S420 => (ay / 2 - im.min_y / 2) * cs + (ax / 2 - im.min_x / 2)
-    jpeg.Subsample.S440 => (ay / 2 - im.min_y / 2) * cs + rx
-    jpeg.Subsample.S411 => ry * cs + (ax / 4 - im.min_x / 4)
-    jpeg.Subsample.S410 => (ay / 2 - im.min_y / 2) * cs + (ax / 4 - im.min_x / 4)
+    Subsample.S444 => ry * cs + rx
+    Subsample.S422 => ry * cs + (ax / 2 - im.min_x / 2)
+    Subsample.S420 => (ay / 2 - im.min_y / 2) * cs + (ax / 2 - im.min_x / 2)
+    Subsample.S440 => (ay / 2 - im.min_y / 2) * cs + rx
+    Subsample.S411 => ry * cs + (ax / 4 - im.min_x / 4)
+    Subsample.S410 => (ay / 2 - im.min_y / 2) * cs + (ax / 4 - im.min_x / 4)
   }
 }
 
 /// The width of a chroma row of a tight YCbCr image (Go's CStride).
-fn chroma_width(w: Int, s: jpeg.Subsample) -> Int {
+fn cwidth(w: Int, s: Subsample) -> Int {
   match s {
-    jpeg.Subsample.S444 => w
-    jpeg.Subsample.S440 => w
-    jpeg.Subsample.S422 => (w + 1) / 2
-    jpeg.Subsample.S420 => (w + 1) / 2
-    jpeg.Subsample.S411 => (w + 3) / 4
-    jpeg.Subsample.S410 => (w + 3) / 4
+    Subsample.S444 => w
+    Subsample.S440 => w
+    Subsample.S422 => (w + 1) / 2
+    Subsample.S420 => (w + 1) / 2
+    Subsample.S411 => (w + 3) / 4
+    Subsample.S410 => (w + 3) / 4
   }
 }
 
@@ -1125,32 +1182,6 @@ fn image_convert_all(im: Image, nrgba: Bool) -> Image {
   }
   let m = if nrgba { Model.NRGBA } else { Model.RGBA }
   Image{width: im.width, height: im.height, model: m, pix: b.freeze(), stride: 0, min_x: im.min_x, min_y: im.min_y}
-}
-
-fn from_png_model(m: png.Model) -> Model {
-  match m {
-    png.Model.Gray => Model.Gray
-    png.Model.Gray16 => Model.Gray16
-    png.Model.Paletted => Model.Paletted
-    png.Model.RGBA => Model.RGBA
-    png.Model.NRGBA => Model.NRGBA
-    png.Model.RGBA64 => Model.RGBA64
-    png.Model.NRGBA64 => Model.NRGBA64
-  }
-}
-
-fn to_png_model(m: Model) -> png.Model? {
-  match m {
-    Model.Gray => Some(png.Model.Gray)
-    Model.Gray16 => Some(png.Model.Gray16)
-    Model.Paletted => Some(png.Model.Paletted)
-    Model.RGBA => Some(png.Model.RGBA)
-    Model.NRGBA => Some(png.Model.NRGBA)
-    Model.RGBA64 => Some(png.Model.RGBA64)
-    Model.NRGBA64 => Some(png.Model.NRGBA64)
-    Model.CMYK => None
-    Model.YCbCr => None
-  }
 }
 
 fn imax(a: Int, b: Int) -> Int { if a > b { a } else { b } }

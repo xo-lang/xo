@@ -234,7 +234,10 @@ CHANGELOG still records each deprecation and its removal (0567 rule
   which now records each declaration's marker SINCE) and exits 1 on a
   `pub` declaration removed or made not `pub` with no marker at REV (a
   method of a marked type and any part of a module with a module marker
-  may go).
+  may go; an enum, struct or interface the work tree declares as a `pub`
+  type alias of the same name keeps its name and is not a removal, task
+  #1101, 2026-12-02: `jpeg.Subsample` became `pub type Subsample =
+  image.Subsample`).
 - TestStdChecks runs `--check` against the last release, the tag `v`
   plus std/VERSION (pushq runs it on each std push; about 10 s against
   v0.56.0), and skips with a log line in a checkout without that tag (an

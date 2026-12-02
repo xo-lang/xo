@@ -95,7 +95,7 @@ func jpegencCorpus() string {
 	quals := []int{1, 25, 50, 75, 90, 100, 0, 101, 49, 51}
 	var o strings.Builder
 	o.WriteString(header("image/jpeg: Encode (baseline 4:2:0, the standard Huffman tables, quality scaled tables) on generated images of every kind Go's encoder reads (gray, YCbCr in six subsampling ratios, RGBA, CMYK) at odd sizes and qualities, compared as CRC-32 and length of the whole output, with small outputs in full"))
-	o.WriteString("use std/crc32\nuse std/jpeg\n\n")
+	o.WriteString("use std/crc32\nuse std/jpeg\nuse std/image\n\n")
 	o.WriteString("/// (kind, width, height, mode, seed, quality, Go's output `ok CRC/LEN` or `err TEXT`)\n")
 	o.WriteString("const CASES: List[(Str, Int, Int, Int, Int, Int, Str)] = [\n")
 	var full []string
@@ -166,30 +166,30 @@ fn pix(mode: Int, seed: Int, n: Int, w: Int) -> Bytes {
   out.freeze()
 }
 
-fn subsample_of(kind: Str) -> jpeg.Subsample {
+fn subsample_of(kind: Str) -> image.Subsample {
   if kind == "ycbcr:S444" {
-    return jpeg.Subsample.S444
+    return image.Subsample.S444
   } else if kind == "ycbcr:S440" {
-    return jpeg.Subsample.S440
+    return image.Subsample.S440
   } else if kind == "ycbcr:S422" {
-    return jpeg.Subsample.S422
+    return image.Subsample.S422
   } else if kind == "ycbcr:S420" {
-    return jpeg.Subsample.S420
+    return image.Subsample.S420
   } else if kind == "ycbcr:S411" {
-    return jpeg.Subsample.S411
+    return image.Subsample.S411
   }
-  jpeg.Subsample.S410
+  image.Subsample.S410
 }
 
-fn image_of(kind: Str, w: Int, h: Int, mode: Int, seed: Int) -> jpeg.Image {
+fn image_of(kind: Str, w: Int, h: Int, mode: Int, seed: Int) -> image.Image {
   if kind == "gray" {
-    return jpeg.Image{width: w, height: h, model: jpeg.Model.Gray, pix: pix(mode, seed, w * h, w)}
+    return image.Image{width: w, height: h, model: image.Model.Gray, pix: pix(mode, seed, w * h, w)}
   } else if kind == "rgba" {
-    return jpeg.Image{width: w, height: h, model: jpeg.Model.RGBA, pix: pix(mode, seed, w * h * 4, w * 4)}
+    return image.Image{width: w, height: h, model: image.Model.RGBA, pix: pix(mode, seed, w * h * 4, w * 4)}
   } else if kind == "cmyk" {
-    return jpeg.Image{width: w, height: h, model: jpeg.Model.CMYK, pix: pix(mode, seed, w * h * 4, w * 4)}
+    return image.Image{width: w, height: h, model: image.Model.CMYK, pix: pix(mode, seed, w * h * 4, w * 4)}
   }
-  var img = jpeg.Image{width: w, height: h, model: jpeg.Model.YCbCr, subsample: subsample_of(kind)}
+  var img = image.Image{width: w, height: h, model: image.Model.YCbCr, subsample: subsample_of(kind)}
   let cw = img.chroma_width()
   let ch = img.chroma_height()
   img.y = pix(mode, seed, w * h, w)

@@ -6,18 +6,19 @@
 // and its decode, against Encode's. Inputs are Go's testdata files.
 // See scripts/stdproven/gotests.go.
 use std/jpeg
+use std/image
 use std/png
 use std/crc32
 use std/base64
 
 /// An image as its model (and subsample for YCbCr), size and the CRC-32 of
 /// its planes (pix, then y, cb and cr), each with tight rows.
-fn print(im: jpeg.Image) -> Str {
+fn print(im: image.Image) -> Str {
   var c = crc32.checksum(im.pix)
   c = crc32.update(c, im.y)
   c = crc32.update(c, im.cb)
   c = crc32.update(c, im.cr)
-  let sub = if im.model == jpeg.Model.YCbCr { " ${im.subsample}" } else { "" }
+  let sub = if im.model == image.Model.YCbCr { " ${im.subsample}" } else { "" }
   "${im.model}${sub} ${im.width}x${im.height} ${c}"
 }
 
@@ -35,10 +36,10 @@ fn encoded(data: Bytes, quality: Int) -> Str {
     Ok(p) => p
     Err(e) => return "err ${e.display()}"
   }
-  if p.model != png.Model.RGBA {
+  if p.model != image.Model.RGBA {
     return "png model ${p.model}"
   }
-  match jpeg.encode(jpeg.Image{width: p.width, height: p.height, model: jpeg.Model.RGBA, pix: p.pix}, quality) {
+  match jpeg.encode(image.Image{width: p.width, height: p.height, model: image.Model.RGBA, pix: p.pix}, quality) {
     Ok(b) => "${b.len()} ${crc32.checksum(b)} ${decoded(b)}"
     Err(e) => "err ${e.display()}"
   }

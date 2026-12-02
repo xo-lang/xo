@@ -3,6 +3,7 @@
 use std/binary
 use std/crc32
 use std/png
+use std/image
 
 /// (PNG bytes, Go's Decode result: `ok MODEL WxH pix=CRC32/LEN pal=N/CRC32` or `err KIND [TEXT]`, Go's DecodeConfig result)
 const DECODE: List[(Bytes, Str, Str)] = [
@@ -1193,7 +1194,7 @@ const AT: List[(Int, Int, Int, Int)] = [
   (159, 20, 4, 2779096575),
 ]
 
-const MODELS: List[png.Model] = [png.Model.Gray, png.Model.Gray16, png.Model.Paletted, png.Model.RGBA, png.Model.NRGBA, png.Model.RGBA64, png.Model.NRGBA64]
+const MODELS: List[image.Model] = [image.Model.Gray, image.Model.Gray16, image.Model.Paletted, image.Model.RGBA, image.Model.NRGBA, image.Model.RGBA64, image.Model.NRGBA64]
 
 const LEVELS: List[png.Compression] = [png.Compression.Default, png.Compression.None, png.Compression.Speed, png.Compression.Best]
 
@@ -1299,7 +1300,7 @@ test "a header too large for an Int is refused, not overflowed" {
 test "encode writes Go's bytes" {
   var bad: List[(Int, Int, Int, Int)] = []
   for (i, (model, w, h, pix, pal, level, want)) in ENCODE.indexed() {
-    let img = png.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
+    let img = image.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
     let got = png.encode(img, LEVELS[level]).ok() ?? b""
     if got != want {
       bad.push((i, model, got.len(), want.len()))
@@ -1312,8 +1313,8 @@ test "at reads Go's pixel, as an NRGBA word" {
   var bad: List[(Int, Int, Int, Int, Int)] = []
   for (i, x, y, want) in AT {
     let (model, w, h, pix, pal, _, _) = ENCODE[i]
-    let img = png.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
-    let got = img.at(x, y)
+    let img = image.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
+    let got = img.nrgba_at(x, y)
     if got != want {
       bad.push((i, x, y, got, want))
     }

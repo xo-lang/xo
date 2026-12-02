@@ -363,7 +363,7 @@ func pngCorpus() string {
 	names, files := pngSeeds()
 	var o strings.Builder
 	o.WriteString(header("image/png: Decode and DecodeConfig on Go's test images (testdata and pngsuite), on changed copies of them, and on images Go encoded; Encode of seeded random images at every compression level"))
-	o.WriteString("use std/binary\nuse std/crc32\nuse std/png\n\n")
+	o.WriteString("use std/binary\nuse std/crc32\nuse std/png\nuse std/image\n\n")
 
 	// the inputs of the decode tests: the seeds, changed seeds, Go encoded images
 	type dcase struct {
@@ -466,7 +466,7 @@ func pngCorpus() string {
 	o.WriteString("]\n")
 	_ = names
 	o.WriteString(`
-const MODELS: List[png.Model] = [png.Model.Gray, png.Model.Gray16, png.Model.Paletted, png.Model.RGBA, png.Model.NRGBA, png.Model.RGBA64, png.Model.NRGBA64]
+const MODELS: List[image.Model] = [image.Model.Gray, image.Model.Gray16, image.Model.Paletted, image.Model.RGBA, image.Model.NRGBA, image.Model.RGBA64, image.Model.NRGBA64]
 
 const LEVELS: List[png.Compression] = [png.Compression.Default, png.Compression.None, png.Compression.Speed, png.Compression.Best]
 
@@ -572,7 +572,7 @@ test "a header too large for an Int is refused, not overflowed" {
 test "encode writes Go's bytes" {
   var bad: List[(Int, Int, Int, Int)] = []
   for (i, (model, w, h, pix, pal, level, want)) in ENCODE.indexed() {
-    let img = png.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
+    let img = image.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
     let got = png.encode(img, LEVELS[level]).ok() ?? b""
     if got != want {
       bad.push((i, model, got.len(), want.len()))
@@ -585,8 +585,8 @@ test "at reads Go's pixel, as an NRGBA word" {
   var bad: List[(Int, Int, Int, Int, Int)] = []
   for (i, x, y, want) in AT {
     let (model, w, h, pix, pal, _, _) = ENCODE[i]
-    let img = png.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
-    let got = img.at(x, y)
+    let img = image.Image{width: w, height: h, model: MODELS[model], pix: pix, palette: pal}
+    let got = img.nrgba_at(x, y)
     if got != want {
       bad.push((i, x, y, got, want))
     }

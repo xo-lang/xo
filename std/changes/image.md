@@ -1,5 +1,18 @@
 # std/image changes
 
+## 2026-12-02: feature: Subsample, blank, bytes_per_pixel and chroma sizes; the png and jpeg bridges are deprecated (decision 0578 step 6)
+
+- Kind: feature
+- Commit: this push
+- Found by: decision 0578 step 6 (task #1101)
+- Go reference: image.YCbCrSubsampleRatio, image.NewRGBA and friends, image.YCbCr's chroma rectangle
+- Test: std/image_test.xo; the image corpus's from_png, to_png, from_jpeg and to_jpeg cases; cmd/xo TestDeprecatedImageBridges
+- Shipped in: not yet released
+
+std/png and std/jpeg now decode to and encode `Image`, so std/image no longer imports them. `Subsample` (moved from std/jpeg, the same variants), `Image.nrgba_at(x, y)` (Go's NRGBAModel.Convert(At(x, y)): NRGBA pixels and palette entries exactly, png's old `at`), `blank(width, height, model)` (a zeroed tight image; faults for a size under 1 or YCbCr), `Model.bytes_per_pixel` and `Image.chroma_width` and `chroma_height` are new. `from_png`, `to_png`, `from_jpeg` and `to_jpeg` now take and return `Image` and carry `// xo:deprecated 0.58` markers: drop the call (0.59 removes them).
+
+`Color.nrgba()` of a channel over its alpha (an RGBA64 or RGBA pixel that is not a premultiplied color) keeps the low 8 bits of each channel, as Go's `uint8`; it spilled into the next channel (red 0x8000 over alpha 0x4000 gave 0x1ff000040, Go's 0xff000040). Found by std/png_test.xo's "an RGBA64 channel over its alpha wraps as Go's" once png's `at` became std/image's.
+
 ## 2026-12-02: perf: ApproxBiLinear scale reads an RGBA source's samples directly
 
 - Kind: perf
