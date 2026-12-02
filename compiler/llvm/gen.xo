@@ -155,6 +155,10 @@ pub struct Gen {
   /// block pad_to when it faults; its calls that can raise are invokes
   /// unwinding to pad (made at the first one).
   pad_to: Int = -1
+  /// A fault exit's rt.fault_continue call, held for its block's
+  /// Return to emit after the write back of the `var` parameters passed
+  /// by reference (cont_after_write_back)
+  cont_call: Str = ""
   pad: Str = ""
   pads: List[Str] = []
   npad: Int = 0

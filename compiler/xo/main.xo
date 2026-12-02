@@ -578,8 +578,8 @@ fn wait_pdbs(os: Os, what: Str, ch: Chan[Str]?) {
 
 /// Why --check cannot run on backend (decision 0638), None when it can:
 /// wasm has no page blocks or
-/// guard pages, a --race build has no page blocks, and LLVM builds take
-/// leak only until its goldens pass under free and guard.
+/// guard pages, and a --race build has no page blocks. LLVM builds take
+/// all three since its goldens pass under free and guard (task #642).
 fn check_refusal(o: Opts, backend: Str) -> Str? {
   let name = if o.check_free { "free" } else if o.check_guard { "guard" } else if o.check_leak { "leak" } else { "" }
   if name.is_empty() {
@@ -591,10 +591,6 @@ fn check_refusal(o: Opts, backend: Str) -> Str? {
   }
   if o.race && o.check_free {
     return Some("--check=free: not with --race (a race build has no page blocks); guard and leak work")
-  }
-  if backend == "llvm" && (o.check_free || o.check_guard) {
-    let n = if o.check_free { "free" } else { "guard" }
-    return Some("--check=${n}: the arm64 and amd64 backends only for now; LLVM builds have leak")
   }
   None
 }

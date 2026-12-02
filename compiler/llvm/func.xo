@@ -1874,6 +1874,27 @@ fn (var g: Gen) slot(lt: Str, var used: Map[Str, Int]) -> Str {
   sp[n - 1]
 }
 
+/// Whether the rt.fault_continue call v of a fault exit waits for its
+/// block's Return: the `var` parameters passed by reference are written
+/// back there (the zero values, decision 0085), and the call unwinds on
+/// a fault, so the caller's slot would keep the values the exit
+/// released. A list element home (decision 0498) is then released again
+/// by the caller's cleanup, with the taken list (task #642: LLVM
+/// list_elem_homes, --check=free; arm64's call returns, the write back
+/// before its caller unwinds).
+fn (var g: Gen) cont_after_write_back(v: Int) -> Bool {
+  let br = g.by_ref_of(g.fi)
+  var any = false
+  for vi in g.f.var_params {
+    any = any || (!br.is_empty() && br[vi])
+  }
+  if !any {
+    return false
+  }
+  let ins = g.f.blocks[g.blk[v]].instrs
+  !ins.is_empty() && g.f.values[ins[ins.len() - 1]].op == ssa.Op.Return
+}
+
 /// A return (OpReturn).
 fn (var g: Gen) ret(v: Int) {
   let args = g.f.args_copy(g.f.values[v].args)
@@ -1902,6 +1923,13 @@ fn (var g: Gen) ret(v: Int) {
     for i in 0..xs.len() {
       g.store_ref(ts[i], xs[i], ptrs[i])
     }
+  }
+  if !g.cont_call.is_empty() {
+    // a fault exit's unwind goes on only now, the zero values written
+    // back (cont_after_write_back)
+    let c = g.cont_call
+    g.cont_call = ""
+    g.raise("", c)
   }
   let kept = g.kept_results(g.fi)
   if kept.len() == 1 {

@@ -2979,16 +2979,16 @@ and what a built binary run outside `xo` reads:
 
 | check | variable | what it does | backends |
 |---|---|---|---|
-| `free` | `XO_FREE_CHECK=1` | a freed block is filled with a poison value and held back from reuse (65,536 per thread); a load through it faults, and one written after its free ends the program with status 70 when it leaves the ring or at the end, naming the block, the word written and its value; `XO_FREE_CHECK=stack` adds the stack of the block's free (decision 0484) | arm64, amd64 |
-| `guard` | `XO_HEAP_GUARD=1` at build time | the runtime's records end against an inaccessible page, so an overrun faults at its first access | arm64, amd64 |
+| `free` | `XO_FREE_CHECK=1` | a freed block is filled with a poison value and held back from reuse (65,536 per thread); a load through it faults, and one written after its free ends the program with status 70 when it leaves the ring or at the end, naming the block, the word written and its value; `XO_FREE_CHECK=stack` adds the stack of the block's free (decision 0484) | arm64, amd64, llvm |
+| `guard` | `XO_HEAP_GUARD=1` at build time | the runtime's records end against an inaccessible page, so an overrun faults at its first access | arm64, amd64, llvm |
 | `leak` | `XO_LEAKCHECK=fail` (`=1` reports only) | when `main` returns, `xo leakcheck: N live of M allocations` on standard error; with `fail`, status 1 if N is not 0 | arm64, amd64, llvm, wasm |
 
 `xo run` and `xo test` set the variables for the program (a test that
 leaves blocks live or writes a freed one fails); `xo build` builds guard
 in and makes free and leak the binary's defaults (arm64, amd64, llvm), which the variables
 in its environment override (`0` turns a check off). The Go backend
-refuses the flag (it has a garbage collector), as wasm and LLVM refuse
-free and guard and `--race` refuses free (a usage error, exit 2). A leak
+refuses the flag (it has a garbage collector), as wasm refuses free
+and guard and `--race` refuses free (a usage error, exit 2). A leak
 report is skipped when the program ends through `os.proc.exit`. The
 checks cost time and memory and are for testing, not for production:
 measured on linux/arm64 (allocation workloads and a JSON parse, decision

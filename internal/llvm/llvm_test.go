@@ -129,6 +129,14 @@ func buildRunEnv(t *testing.T, dir string, opts xotool.Options, leak bool) (runR
 // (xotool.OpenGoldenPass, decision 0737 step 2).
 func buildRunPass(t *testing.T, dir string, opts xotool.Options, leak, pass bool) (runResult, *xotool.Result) {
 	t.Helper()
+	return buildRunProg(t, dir, opts, leak, pass, nil)
+}
+
+// buildRunProg is buildRunPass with progExtra added to the program's
+// environment alone, not the build's (TestGoldenHeapGuard's
+// XO_FREE_CHECK=1).
+func buildRunProg(t *testing.T, dir string, opts xotool.Options, leak, pass bool, progExtra []string) (runResult, *xotool.Result) {
+	t.Helper()
 	if why := xotool.Arm64Skip(opts.Backend); why != "" {
 		// every arm64 subtest of the diff tests (TestCABIDiff,
 		// TestTZDiff, ...) comes through here
@@ -157,6 +165,7 @@ func buildRunPass(t *testing.T, dir string, opts xotool.Options, leak, pass bool
 	if leak {
 		cmd.Env = append(cmd.Env, "XO_LEAKCHECK=1")
 	}
+	cmd.Env = append(cmd.Env, progExtra...)
 	cmd.Stdin = progStdin(dir)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

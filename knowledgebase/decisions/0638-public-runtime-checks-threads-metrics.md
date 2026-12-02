@@ -24,7 +24,7 @@ What exists today (read on main 2527165b4):
 
 | Setting | Read by | When | Backends | On a find |
 |---|---|---|---|---|
-| XO_FREE_CHECK=1 | the program (llrt entry.xo:257) | start; checked as a freed block leaves a 65,536 block ring per thread, and at exit | native (arm64, amd64); LLVM builds the same llrt (not yet run under it); ignored by a sanitizer or --race build, the Go backend and wasm | a load through a freed block: SIGSEGV at 0xdeadbeefdeadbeef with a trace; a write: `fault: XO_FREE_CHECK: a freed block was written after its free ...`, exit 70 |
+| XO_FREE_CHECK=1 | the program (llrt entry.xo:257) | start; checked as a freed block leaves a 65,536 block ring per thread, and at exit | native (arm64, amd64) and LLVM (task #642); ignored by a sanitizer or --race build, the Go backend and wasm | a load through a freed block: SIGSEGV at 0xdeadbeefdeadbeef with a trace; a write: `fault: XO_FREE_CHECK: a freed block was written after its free ...`, exit 70 |
 | XO_HEAP_GUARD=1 | xo (compiler/xo main.xo:2918), a build cache key | build | native; wasm drops it; the Go backend ignores it | a large block's overrun faults on its guard page; a List slot write checks its index |
 | XO_LEAKCHECK=1 | the program (entry.xo:263, 511) | start (keeps allocation counts) and exit | native, LLVM, wasm (run.mjs); the Go backend ignores it | `xo leakcheck: N live of M allocations` on stderr; the exit status is unchanged (the golden harness fails a nonzero count) |
 | XO_LOCKCHECK=1 | the program (poolsetup.xo:118) | pool setup | native, LLVM | `xo: lock order: ...` and similar, exit 70 |
@@ -85,8 +85,9 @@ default changes.
     still wins, so `XO_FREE_CHECK=0` turns an embedded check off).
   - guard is a build-time choice (the allocator's layout): `--check=guard`
     sets it for the build, and it stays part of the build cache key.
-- Backends: native (arm64, amd64) for all three. LLVM: leak today; free
-  and guard once the LLVM goldens pass under them (step 1 runs them). The
+- Backends: native (arm64, amd64) for all three. LLVM: leak at first;
+  free and guard once the LLVM goldens pass under them (they do since
+  task #642, 2026-12-02; see "LLVM free and guard" below). The
   Go backend: free, guard and leak are refused with a usage error naming
   the backend ("--check=free: native backends only; the Go backend has a
   garbage collector"), where today the variables are silently ignored.
@@ -216,6 +217,19 @@ the same push, then a note to the lead to broadcast it (owner,
 
 - LLVM keeps leak only: free and guard under the LLVM goldens are not
   run yet (a later step lifts the refusal when they pass).
+
+## LLVM free and guard (Xo Lang 1, 2026-12-02, task #642)
+
+- internal/llvm TestGoldenHeapGuard builds golden programs with
+  XO_HEAP_GUARD=1 and runs them with XO_FREE_CHECK=1 and XO_LEAKCHECK=1
+  against want.txt: arm64's TestGoldenRunHeapGuard set by default, every
+  golden with XO_SELFHOST_TIER=full. The full set on
+  linux/arm64 (offload host 3, 2026-12-02, at edff1fd0f1): 1005 subtests
+  passed, none failed or skipped (`ok internal/llvm 1980.395s`).
+- compiler/xo check_refusal no longer refuses free and guard on LLVM;
+  cmd/xo TestCheckFlag dropped the two refusal cases, and internal/llvm
+  TestCheckFlagPlantsLLVM finds libcmem's guarded overrun and heapos's
+  write after free with `xo test --backend=llvm`.
 
 ## Step 2 results (Xo Lang 2, 2026-11-14)
 

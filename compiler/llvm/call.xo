@@ -2603,6 +2603,10 @@ fn (var g: Gen) rt_call(v: Int) {
     return
   }
   let c = "${ret} ${sym}(${args.join(", ")})${nounw}"
+  if name == "rt.fault_continue" && g.cont_after_write_back(v) {
+    g.cont_call = c
+    return
+  }
   match g.kind(ssa.ty_of(x.tb)) {
     Unit => g.raise("", c)
     Bool => {
