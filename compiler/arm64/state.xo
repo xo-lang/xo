@@ -158,6 +158,8 @@ struct G {
   os: Str
   /// x86_64 (decision 0254): the front half's MIR retargeted (x86.xo)
   x86: Bool = false
+  /// riscv64 (decision 0645 stage 2): rv.xo's retarget, rvemit.xo
+  rv: Bool = false
   /// x86_retarget: the uses of the instruction being translated that die
   /// there (no later use in its block, not live out of it)
   x86_dead: List[Int] = []

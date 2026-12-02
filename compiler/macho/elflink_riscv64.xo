@@ -88,6 +88,12 @@ fn (var l: ELinker) scan_rv(o: Int, d: Int, i: Int, r: ERel) -> Bool {
     }
     return true
   }
+  if r.typ == R_RISCV_PCREL_HI20 && l.opts.static {
+    // a weak undefined symbol's address (lla of a sanitizer hook, tested
+    // against 0): static imports are all weak, at 0, which the text's
+    // auipc reaches pc relative (reloc_rv, rv_hi_value), no copy
+    return true
+  }
   if r.typ != R_RISCV_64 {
     l.fail("${l.objs[o].path}: ${bstr(l.imports[i].name)} (from ${l.imports[i].lib}) is used by relocation ${r.typ}, which needs a copy relocation")
     return false

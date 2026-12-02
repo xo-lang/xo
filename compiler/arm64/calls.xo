@@ -34,7 +34,7 @@ const RC_THUNK_LOOP = 256
 /// fast path, and so does an irreducible cycle's), on arm64 but Windows,
 /// not under --race (its instrumentation reads the inline sequence).
 fn (var g: G) rc_thunk_here() -> Bool {
-  if g.x86 || g.os == "windows" || g.m.race || !g.on("rc_thunk") || g.cur_sb < 0 {
+  if g.x86 || g.rv || g.os == "windows" || g.m.race || !g.on("rc_thunk") || g.cur_sb < 0 {
     return false
   }
   var l = false
@@ -115,7 +115,7 @@ fn (var g: G) push_fast(v: Int, word: Bool) {
 
 /// Whether this build keeps short Strs inline (--inline-str, decision
 /// 0370; arm64 only).
-fn (g: G) inl_str() -> Bool { g.m.inline_str && !g.x86 }
+fn (g: G) inl_str() -> Bool { g.m.inline_str && !g.x86 && !g.rv }
 
 /// The address of a new 16 bytes of the frame's memory with the two words
 /// of a Str stored in it so that an inline Str's text is contiguous at
@@ -264,7 +264,7 @@ fn (var g: G) release(t: Int, ws: List[Int]) {
       // A List keeps it too: most are freed at their last release, where
       // the thunk saves sixteen registers (xo's self build 1.019 with
       // Lists, 2026-11-04).
-      if g.kind(t) == ssa.Kind.Str && !g.x86 && g.os != "windows" && !g.m.race && !g.blocks[g.cur].cold && g.rel_stored && g.on("drop_thunk") {
+      if g.kind(t) == ssa.Kind.Str && !g.x86 && !g.rv && g.os != "windows" && !g.m.race && !g.blocks[g.cur].cold && g.rel_stored && g.on("drop_thunk") {
         let th = g.drop_thunk(t)
         let _c = g.add(Inst{kind: K_PLAIN, text: "bl ${th}_$u0", us: [g.real(ws[0])], clobbers: [16, 17, 30], fl: IF_FRAME | IF_KEEP})
         g.clobber()
@@ -2982,6 +2982,34 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
     // xo_empty_list, xo_zero_handle)
     "rt.rl_empty" => g.set(v, [g.sym_addr(g.sym("xo_empty_list"))])
     "rt.h_zero" => g.set(v, [g.sym_addr(g.sym("xo_zero_handle"))])
+    "rt.popcount" | "rt.ctz" | "rt.clz" if g.rv => {
+      // riscv64 (decision 0645): RV64GC has no Zbb, so the bits counted
+      // in registers (SWAR): ctz is the popcount of the bits below the
+      // lowest set one, clz 64 less the popcount of the bits smeared down
+      // from the highest
+      let name = g.f.name_of(x)
+      var pre: List[Str] = []
+      if name == "rt.ctz" {
+        pre = ["neg t5, $u0", "and $d0, $u0, t5", "addi $d0, $d0, -1"]
+      } else if name == "rt.clz" {
+        pre = ["mv $d0, $u0"]
+        for k in [1, 2, 4, 8, 16, 32] {
+          pre = pre + ["srli t5, $d0, ${k}", "or $d0, $d0, t5"]
+        }
+      } else {
+        pre = ["mv $d0, $u0"]
+      }
+      let pop = ["srli t5, $d0, 1", "li t6, 6148914691236517205", "and t5, t5, t6", "sub $d0, $d0, t5", "li t6, 3689348814741910323", "and t5, $d0, t6", "srli $d0, $d0, 2", "and $d0, $d0, t6", "add $d0, $d0, t5", "srli t5, $d0, 4", "add $d0, $d0, t5", "li t6, 1085102592571150095", "and $d0, $d0, t6", "li t6, 72340172838076673", "mul $d0, $d0, t6", "srli $d0, $d0, 56"]
+      var ls = pre + pop
+      if name == "rt.clz" {
+        ls = ls + ["li t5, 64", "sub $d0, t5, $d0"]
+      }
+      let t = ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n")
+      let i = g.blocks[g.cur].insts.len()
+      g.set(v, [g.def1(false, t, [g.word(g.f.arg(x.args, 0))])])
+      // the definition is written before the use is last read
+      g.blocks[g.cur].insts[i].fl = g.blocks[g.cur].insts[i].fl | IF_EARLY
+    }
     "rt.popcount" => {
       if g.x86 {
         g.set(v, [g.x86_def1("popcntq $u0, $d0", [g.word(g.f.arg(x.args, 0))])])
@@ -2997,6 +3025,19 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       var us = [d, g.word(g.f.arg(x.args, 1))]
       if g.x86 {
         g.set(v, [g.x86_bytes16(x, us)])
+        return true
+      }
+      if g.rv {
+        var pred = ["srli t6, t6, 7"]
+        if g.f.name_is(x, "rt.bytes_eq16") || g.f.name_is(x, "rt.bytes_eq16_bits") {
+          let (c, ok) = g.const_int(g.f.arg(x.args, 2))
+          if !ok {
+            us.push(g.word(g.f.arg(x.args, 2)))
+          }
+          pred = rv_byte_eq(c, ok, 2)
+        }
+        let comb = if g.f.name_ends(x, "_bits") { 1 } else { 0 }
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(16, pred, comb), 2, us, false)[0]])
         return true
       }
       let bits = g.f.name_ends(x, "_bits")
@@ -3035,8 +3076,16 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
           g.set(v, [g.x86_any_eq32(us, c, ok)])
           return true
         }
+        if g.rv {
+          g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, rv_byte_eq(c, ok, 2), 2), 1, us, false)[0]])
+          return true
+        }
         let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu2" }
         g.set(v, [g.def1(false, "${rep}\nadd $d0, $u0, $u1\nldp q30, q31, [$d0]\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\norr v30.16b, v30.16b, v31.16b\nshrn v30.8b, v30.8h, #4\nfmov $d0, d30", us)])
+        return true
+      }
+      if g.rv {
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, ["srli t6, t6, 7"], 2), 1, us, false)[0]])
         return true
       }
       if g.x86 {
@@ -3055,6 +3104,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       let (c, ok) = g.const_int(g.f.arg(x.args, 3))
       if !ok {
         us.push(g.word(g.f.arg(x.args, 3)))
+      }
+      if g.rv {
+        g.set(v, [g.rv_plain(rv_skip32_lines(c, ok), 1, us, false)[0]])
+        return true
       }
       var rs: List[Int] = []
       for u in us {
@@ -3086,6 +3139,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
         g.set(v, [g.x86_any_eq32(us, c, ok)])
         return true
       }
+      if g.rv {
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, rv_byte_eq(c, ok, 2), 2), 1, us, false)[0]])
+        return true
+      }
       let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu2" }
       g.set(v, [g.def1(false, "${rep}\nadd $d0, $u0, $u1\nldp q30, q31, [$d0]\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\norr v30.16b, v30.16b, v31.16b\nshrn v30.8b, v30.8h, #4\nfmov $d0, d30", us)])
     }
@@ -3103,6 +3160,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
         g.set(v, [g.x86_count_eq32(us, c, ok)])
         return true
       }
+      if g.rv {
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, rv_byte_eq(c, ok, 2), 3), 1, us, false)[0]])
+        return true
+      }
       let rep = if ok { "movi v29.16b, #${c & 255}" } else { "dup v29.16b, $wu2" }
       g.set(v, [g.def1(false, "${rep}\nadd $d0, $u0, $u1\nldp q30, q31, [$d0]\ncmeq v30.16b, v30.16b, v29.16b\ncmeq v31.16b, v31.16b, v29.16b\nadd v30.16b, v30.16b, v31.16b\naddv b30, v30.16b\nfmov $d0, d30\nneg $d0, $d0\nand $d0, $d0, #255", us)])
     }
@@ -3116,6 +3177,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       let us = [g.str_base_heap(ws), g.word(g.f.arg(x.args, 1))]
       if g.x86 {
         g.set(v, [g.x86_count_below32(us, lo)])
+        return true
+      }
+      if g.rv {
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, ["slli t6, t6, 56", "srai t6, t6, 56", "slti t6, t6, ${lo}"], 3), 1, us, false)[0]])
         return true
       }
       g.set(v, [g.def1(false, "movi v29.16b, #${lo & 255}\nadd $d0, $u0, $u1\nldp q30, q31, [$d0]\ncmgt v30.16b, v29.16b, v30.16b\ncmgt v31.16b, v29.16b, v31.16b\nadd v30.16b, v30.16b, v31.16b\naddv b30, v30.16b\nfmov $d0, d30\nneg $d0, $d0\nand $d0, $d0, #255", us)])
@@ -3135,6 +3200,10 @@ fn (var g: G) inline_rt_5(v: Int) -> Bool {
       let us = [g.str_base_heap(ws), g.word(g.f.arg(x.args, 1))]
       if g.x86 {
         g.set(v, [g.x86_any_stop32(us, c1, c2, lo)])
+        return true
+      }
+      if g.rv {
+        g.set(v, [g.rv_plain(["add t5, $u0, $u1"] + rv_scan_lines(32, rv_stop_pred(c1, c2, lo), 2), 3, us, false)[0]])
         return true
       }
       var t = ["add $d0, $u0, $u1"]
@@ -3203,6 +3272,10 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
     }
     "rt.mem_ne32" => {
       let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1))]
+      if g.rv {
+        g.set(v, [g.rv_plain(rv_mem_ne_lines(32), 1, us, false)[0]])
+        return true
+      }
       if g.x86 {
         // each lane's equal bytes to a mask, the two masks and'ed: r11 is
         // the emitter's scratch, xmm14 and xmm15 its only vector ones
@@ -3217,6 +3290,10 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
       // 32 byte step, bench/results/simd-survey-2026-11-06.md); v29 to
       // v31 are the emitter's only vector scratch registers
       let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1))]
+      if g.rv {
+        g.set(v, [g.rv_plain(rv_mem_ne_lines(64), 1, us, false)[0]])
+        return true
+      }
       if g.x86 {
         // pmovmskb is cheap on x86_64: each lane's mask and'ed in r11d
         // and the result (xmm14 and xmm15 are the only vector scratch)
@@ -3257,6 +3334,9 @@ fn (var g: G) inline_rt_6(v: Int) -> Bool {
       let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
       if g.x86 {
         g.x86_case_fold16(us, mode)
+      } else if g.rv {
+        let _ds = g.rv_plain(rv_case_fold_lines(mode), 2, us, true)
+        g.clobber()
       } else {
         g.store(text, us)
       }
@@ -3489,6 +3569,12 @@ fn (var g: G) inline_raw(v: Int) -> Bool {
           off += w
         }
       }
+      g.set(v, [])
+    }
+    "rt.mem_copy_block" if g.rv => {
+      let us = [g.word(g.f.arg(x.args, 0)), g.word(g.f.arg(x.args, 1)), g.word(g.f.arg(x.args, 2))]
+      let _ds = g.rv_plain(rv_copy_block_lines(), 2, us, true)
+      g.clobber()
       g.set(v, [])
     }
     "rt.mem_copy_block" if g.x86 => {
@@ -4542,6 +4628,23 @@ fn (g: G) lse_inline() -> Bool {
   !g.x86 && g.m.nolibc && !g.m.race && (g.os is "linux" | "freebsd")
 }
 
+/// riscv64's AMO ordering suffix for an order (none, acquire, release,
+/// both, sequentially consistent): `.aqrl` for the last two, as the
+/// RISC-V memory model's mapping of C11 does.
+fn rv_amo_ord(ord: Int) -> Str { ["", ".aq", ".rl", ".aqrl", ".aqrl"][ord] }
+
+/// riscv64's lr.d and sc.d suffixes for an order: sequentially
+/// consistent is lr.d.aqrl and sc.d.rl (the C11 mapping of the RISC-V
+/// memory model).
+fn rv_lrsc_ord(ord: Int) -> (Str, Str) {
+  match ord {
+    0 => ("", "")
+    1 => (".aq", "")
+    2 => ("", ".rl")
+    _ => (".aqrl", ".rl")
+  }
+}
+
 /// The load and store exclusive pair of an order (none, acquire, release,
 /// both, sequentially consistent), as libgcc's outline helpers use them.
 fn llsc(ord: Int) -> (Str, Str) {
@@ -4640,6 +4743,11 @@ fn (var g: G) atomic(v: Int) {
         g.race_release(v, ord, a)
         g.atomic_result(v, g.x86_atomic_def("movq $u0, $d0\n${t} $d0, ($u1)", [val, a], []))
         g.race_acquire(v, ord, a)
+      } else if g.rv {
+        // riscv64 (decision 0645): the A extension, which RV64GC always
+        // has; the old value, as ldadd and swp give it
+        let t = if name == "rt.slot_swap" { "amoswap.d" } else { "amoadd.d" }
+        g.atomic_result(v, g.atomic_def("${RV_RAW}${t}${rv_amo_ord(ord)} $d0, $u0, ($u1)", [val, a]))
       } else if g.os == "darwin" {
         g.atomic_result(v, g.atomic_def("${op}${sfx} $u0, $d0, [$u1]", [val, a]))
       } else if g.lse_inline() {
@@ -4666,6 +4774,13 @@ fn (var g: G) atomic(v: Int) {
         g.race_release(v, ord, a)
         g.set(v, [g.x86_atomic_def("movq $u0, %rax\nlock cmpxchgq $u1, ($u2)\nsete $bd0\nmovzbl $bd0, $wd0", [old, new, a], [0])])
         g.race_acquire(v, ord, a)
+      } else if g.rv {
+        // riscv64 (decision 0645): RV64GC has no Zacas, so a load
+        // reserved and store conditional loop (t5 the value seen, t6 the
+        // store's status), then whether it was the expected one
+        let (lo, so) = rv_lrsc_ord(ord)
+        let ls = ["1:", "lr.d${lo} t5, ($u2)", "bne t5, $u0, 2f", "sc.d${so} t6, $u1, ($u2)", "bnez t6, 1b", "2:", "xor $d0, t5, $u0", "seqz $d0, $d0"]
+        g.set(v, [g.atomic_def(ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n"), [old, new, a])])
       } else if g.os == "darwin" {
         g.set(v, [g.atomic_def("mov $d0, $u0\ncas${sfx} $d0, $u1, [$u2]\ncmp $d0, $u0\ncset $d0, eq", [old, new, a])])
       } else if g.lse_inline() {

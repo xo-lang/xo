@@ -344,7 +344,7 @@ fn main(os0: Os) ! {
       }
     }
   }
-  if !(backend is "arm64" | "amd64" | "llvm") && !(backend == "wasm" && (o.cmd == "build" || o.cmd == "test")) {
+  if !(backend is "arm64" | "amd64" | "llvm" | "riscv64") && !(backend == "wasm" && (o.cmd == "build" || o.cmd == "test")) {
     fail(os, "--backend=${backend}: want native, arm64, amd64, or llvm for build, run, and test, or wasm for build and test")
   }
   if backend == "wasm" && o.cmd == "test" && (os.env.get("XO_TEST_EXEC") ?? "").fields().is_empty() {
@@ -1282,7 +1282,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // LLVM builds for the host; the arm64 backend for arm64 (on an amd64
   // host its default is still the arm64 code of the host's OS)
   // amd64: Xo's own x86_64 backend (decision 0254), linux/amd64 only
-  let march = if backend == "amd64" { "amd64" } else { "arm64" }
+  // riscv64: decision 0645 stage 2, linux/riscv64 only, code generation
+  // so far (the build stops after it)
+  let march = if backend == "amd64" { "amd64" } else if backend == "riscv64" { "riscv64" } else { "arm64" }
   let host = if backend == "llvm" { "${goos}/${host_arch()}" } else { "${goos}/${march}" }
   // the machine's own target, whose cc links what links with one: the
   // amd64 backend's host above is linux/amd64 on a linux/arm64 machine too,
@@ -1316,6 +1318,9 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     // 2026-11-09; it needed --backend=arm64 before)
     if backend == "arm64" && !(tg is "darwin/arm64" | "linux/arm64" | "freebsd/arm64" | "windows/arm64") {
       fail(os, "the arm64 backend builds for darwin/arm64, linux/arm64, freebsd/arm64 and windows/arm64, not ${tg}")
+    }
+    if backend == "riscv64" && tg != "linux/riscv64" {
+      fail(os, "the riscv64 backend builds for linux/riscv64, not ${tg} (decision 0645)")
     }
     if backend == "amd64" && !(tg is "linux/amd64" | "darwin/amd64" | "windows/amd64" | "freebsd/amd64") {
       fail(os, "the amd64 backend builds for linux/amd64, darwin/amd64, and windows/amd64, not ${tg} (decision 0254)")
@@ -1378,7 +1383,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // arm64 loop below
   var tgoos = ""
   var tgoarch = ""
-  if backend is "arm64" | "amd64" | "llvm" {
+  if backend is "arm64" | "amd64" | "llvm" | "riscv64" {
     tgoos = targets[0].split("/")[0]
     tgoarch = if backend == "llvm" { ltarget.split("/")[1] } else { march }
   } else if backend == "wasm" {
@@ -1440,7 +1445,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
   // a link with no C library that would fail, before the compile
   // (task #801)
   nolibc_preflight(os, o, c, tgoos, tgoarch, backend, cross)
-  var lo = lower(os, o, c, strip, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
+  var lo = lower(os, o, c, strip, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64" | "riscv64", t)
   if c.mod_skip_auto && (!lo.b.skip_src.is_empty() || c.skip_unsafe) {
     // XO_CHK_CACHE=auto skipped a module a body of which was built from
     // source after the whole-program passes (or the checked bodies read
@@ -1472,7 +1477,7 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
     c.sep_fns = sep_fns
     c.sep_depth = sep_depth
     c.sep_inline = sep_inline
-    lo = lower(os, o, c, false, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64", t)
+    lo = lower(os, o, c, false, root, tests, release, uses_time, tgoos, tgoarch, backend == "wasm", backend is "arm64" | "amd64" | "riscv64", t)
     if tests {
       ts = test_infos(c, root, o.wd, o.std, fz)
     }
@@ -1657,8 +1662,13 @@ fn build_native(os: Os, ctx: Ctx, o0: Opts, backend: Str) -> Native {
         fail(os, "XO_DEBUG_VERIFY: ${bad.len()} frame lists escape before code generation (decision 0554), the first ${bad[0]}")
       }
     }
-    var p = arm64.generate_cached(gm, if march == "amd64" { "${tgoos}-amd64" } else { tgoos }, jobs, fc, emit_mem_limit(os))
+    var p = arm64.generate_cached(gm, if march == "amd64" { "${tgoos}-amd64" } else if march == "riscv64" { "${tgoos}-riscv64" } else { tgoos }, jobs, fc, emit_mem_limit(os))
     t = lap(os, phases, "emit", t)
+    if march == "riscv64" {
+      // decision 0645 stage 2: the code so far, and what it does not
+      // translate yet; assembling and linking come next
+      riscv64_report(os, o, p)
+    }
     t = after_emit(os, o, phases, t, fdir, fpk, fc, p, dump_want, dump_near)
     // the functions nothing reaches emptied (arm64 hollow.xo): Mach-O
     // (darwin) and ELF (linux) text, arm64 and amd64 (x86's emptied
@@ -4591,4 +4601,76 @@ fn embed_build_outputs(os: Os, o: Opts, want: List[check.EmbedBuild]) -> (Map[St
     ins["${w.pkg}\n${w.target}"] = paths
   }
   (out, ins)
+}
+
+/// riscv64's progress (decision 0645 stage 2): writes the generated
+/// assembly to --asm=PATH when given, prints the first failure and the
+/// untranslated templates by kind with counts, and stops the build.
+fn riscv64_report(os: Os, o: Opts, p: arm64.Program) {
+  if !o.asm_path.is_empty() {
+    match os.fs.write(o.asm_path, p.text().bytes()) {
+      Ok(_) => {}
+      Err(e) => fail(os, "--asm=${o.asm_path}: ${e}")
+    }
+  }
+  var counts: Map[Str, Int] = {}
+  // each kind's first case in full, for the template's text
+  var first: Map[Str, Str] = {}
+  for s in p.skipped {
+    // the kind: the text after the source position, up to the template
+    let at = s.find("riscv64") ?? 0
+    var k = s[at..s.len()]
+    let tick = k.find(" (`") ?? -1
+    if tick > 0 {
+      k = k[0..tick]
+    }
+    counts.update(k, 0, fn(var n) { n += 1 })
+    if !first.contains(k) {
+      first[k] = s
+    }
+  }
+  var rows: List[(Int, Str)] = []
+  for (k, n) in counts {
+    rows.push((n, k))
+  }
+  rows = rows.sort_by(fn(r) { -r.0 })
+  os.stdio.eprintln("xo: riscv64 (decision 0645 stage 2): ${p.skipped.len()} untranslated templates, ${rows.len()} kinds")
+  for (i, r) in rows.indexed() {
+    if i >= 40 {
+      break
+    }
+    os.stdio.eprintln("  ${r.0}\t${r.1}")
+    os.stdio.eprintln("    first: ${first.get(r.1) ?? ""}")
+  }
+  if (os.env.get("XO_RV_REPORT") ?? "") == "all" {
+    // every untranslated template with its source position
+    for s in p.skipped {
+      os.stdio.eprintln("  ${s}")
+    }
+  }
+  if !p.err.is_empty() {
+    os.stdio.eprintln("xo: riscv64: the first failure: ${p.err}")
+  } else if p.skipped.is_empty() {
+    // every template translated: the text through the riscv64 assembler,
+    // then elflink, static with no C library (decision 0243's mode)
+    let obj = match macho.assemble_elf_rv64(arm64.rv_expand(p.text()).bytes()) {
+      Ok(x) => x
+      Err(e) => fail(os, "riscv64: the assembler: ${e}")
+    }
+    os.stdio.eprintln("xo: riscv64: assembled: ${obj.len()} bytes of object")
+    let exe = match macho.link_elf([macho.LinkInput{path: "prog-riscv64.o", data: obj}], macho.ElfLinkOpts{static: true}) {
+      Ok(x) => x
+      Err(e) => fail(os, "riscv64: the link: ${e}")
+    }
+    if o.out.is_empty() {
+      fail(os, "riscv64: linked ${exe.len()} bytes; -o names the file (decision 0645 stage 2)")
+    }
+    let werr = write_exe(os, o.out, exe)
+    if !werr.is_empty() {
+      fail(os, "riscv64: ${werr}")
+    }
+    os.stdio.eprintln("xo: riscv64: linked ${o.out} (${exe.len()} bytes, static; decision 0645 stage 2)")
+    os.proc.exit(0)
+  }
+  fail(os, "riscv64: code generation only so far; assembling and linking are decision 0645 stage 2's next steps")
 }

@@ -1,0 +1,714 @@
+// riscv64's generated helpers and trampolines (decision 0645 stage 2),
+// as x86rt.xo's for x86_64: the reference counting and equality helpers
+// (rc.xo, closures.xo), the system call trampolines, the task switch and
+// thread locals (the LLVM emitter's riscv64 bodies, compiler/ssa
+// rvasm.xo), and xo_entry, as RV64 text. They take their words in LP64D
+// (a0 to a7, then the stack); t0 to t2 are their scratch registers, t3
+// the object of an inline count, s1 a base kept across calls (x19 on
+// arm64, rbx on x86_64). Strs are never inline on riscv64 (inl_str), as
+// on x86_64.
+
+use github.com/xo-lang/xo/compiler/ssa
+
+/// The integer argument register k (a0 to a7).
+fn rv_arg(k: Int) -> Str { "a${k}" }
+
+/// The argument registers of a helper.
+const RV_HELPER_ARGS = 8
+
+/// Puts the constant n in register r.
+fn rv_const_reg(n: Int, r: Str) -> Str { "\tli ${r}, ${n}\n" }
+
+/// The code that retains the object at register obj (inc_text): it falls
+/// through when done, or returns when ret is set. A negative count is
+/// shared (bit 62 set: an atomic decrement) or immortal (left alone).
+fn rv_inc_text(obj: Str, lbl: Str, ret: Bool) -> Str {
+  if ret {
+    return "\tld t0, 0(${obj})\n\tbltz t0, ${lbl}_sh\n\taddi t0, t0, 1\n\tsd t0, 0(${obj})\n\tret\n" +
+      "${lbl}_sh:\n\tslli t1, t0, 1\n\tbgez t1, ${lbl}_ret\n\tli t1, -1\n\tamoadd.d zero, t1, (${obj})\n${lbl}_ret:\n\tret\n"
+  }
+  "\tld t0, 0(${obj})\n\tbgez t0, ${lbl}_loc\n\tslli t1, t0, 1\n\tbgez t1, ${lbl}_inc\n\tli t1, -1\n\tamoadd.d zero, t1, (${obj})\n\tj ${lbl}_inc\n" +
+    "${lbl}_loc:\n\taddi t0, t0, 1\n\tsd t0, 0(${obj})\n${lbl}_inc:\n"
+}
+
+/// The code that releases the object at register obj (dec_text): to free
+/// at the last reference, else to done (or a return, when done is empty).
+/// A count of 1 is the last; a shared count (negative, bit 62 set) is
+/// incremented atomically with acquire and release order, the last when
+/// it was -1; an immortal count is kept.
+fn rv_dec_text(obj: Str, lbl: Str, free: Str, done: Str) -> Str {
+  let end = if done.is_empty() { "ret" } else { "j ${done}" }
+  "\tld t0, 0(${obj})\n\tli t1, 1\n\tbge t1, t0, ${lbl}_slow\n\taddi t0, t0, -1\n\tsd t0, 0(${obj})\n\t${end}\n" +
+    "${lbl}_slow:\n\tbeq t0, t1, ${free}\n\tslli t2, t0, 1\n\tbgez t2, ${lbl}_kept\n\tamoadd.d.aqrl t2, t1, (${obj})\n\tli t1, -1\n\tbeq t2, t1, ${free}\n${lbl}_kept:\n\t${end}\n"
+}
+
+/// The code that marks the object at register obj shared (mark_text).
+fn rv_mark_text(obj: Str, done: Str) -> Str {
+  "\tld t0, 0(${obj})\n\tblez t0, ${done}\n\tneg t0, t0\n\tsd t0, 0(${obj})\n"
+}
+
+/// A frame of size bytes (a multiple of 16) with ra and s0 at its top,
+/// s0 its base (the caller's sp), and s1 saved below them when keep.
+fn rv_helper_frame(size: Int, keep: Bool) -> Str {
+  var s = "\taddi sp, sp, -${size}\n\tsd ra, ${size - 8}(sp)\n\tsd s0, ${size - 16}(sp)\n"
+  if keep {
+    s = s + "\tsd s1, ${size - 24}(sp)\n"
+  }
+  s + "\taddi s0, sp, ${size}\n"
+}
+
+/// rv_helper_frame undone, and the return.
+fn rv_helper_unframe(size: Int, keep: Bool) -> Str {
+  var s = ""
+  if keep {
+    s = "\tld s1, ${size - 24}(sp)\n"
+  }
+  s + "\tld ra, ${size - 8}(sp)\n\tld s0, ${size - 16}(sp)\n\taddi sp, sp, ${size}\n\tret\n"
+}
+
+/// The body of rc_helper's kind helper of t on riscv64.
+fn (var g: G) rv_rc_body(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int) {
+  match g.kind(t) {
+    Func => {
+      // a0 the code, a1 the environment
+      b.push("\tbeqz a1, ${sym}_none\n")
+      if kind == "dup" {
+        b.push(rv_inc_text("a1", sym, true))
+      } else if kind == "drop" {
+        b.push(rv_dec_text("a1", sym, "${sym}_free", ""))
+        b.push("${sym}_free:\n\tmv a0, a1\n\tld a1, 8(a0)\n\ttail ${g.sym("xo_x_obj_rc_defer_n")}\n")
+      } else if kind == "share" {
+        b.push(rv_mark_text("a1", "${sym}_none"))
+        b.push("\tmv a0, a1\n\tld a1, 16(a0)\n\ttail ${g.sym("xo_x_obj_rc_defer_n")}\n")
+      }
+      b.push("${sym}_none:\n\tret\n")
+    }
+    Box => {
+      if kind == "dup" {
+        b.push(rv_inc_text("a0", sym, true))
+      } else if kind == "drop" {
+        b.push(rv_dec_text("a0", sym, "${sym}_free", ""))
+        b.push("${sym}_free:\n\tlla a1, ${g.box_drop(t)}\n\ttail ${g.sym("xo_x_obj_rc_defer_n")}\n")
+      } else if kind == "share" {
+        b.push(rv_mark_text("a0", "${sym}_ret"))
+        if g.heap(g.m.types[t].elems[0]) {
+          b.push("\tlla a1, ${g.box_share(t)}\n\ttail ${g.sym("xo_x_obj_rc_defer_n")}\n")
+        }
+        b.push("${sym}_ret:\n\tret\n")
+      }
+    }
+    Handle => {
+      if kind == "dup" {
+        b.push(rv_inc_text("a0", sym, true))
+      } else if kind == "drop" {
+        let free = g.local("xo_${g.ns}${kind}${id}_free")
+        b.push(rv_dec_text("a0", sym, free, ""))
+        b.push("${free}:\n\ttail ${g.sym("xo_x_obj_h_free")}\n")
+      } else {
+        b.push("\tret\n")
+      }
+    }
+    Str | List => {
+      if kind == "dup" {
+        b.push(rv_inc_text("a0", sym, true))
+      } else if kind == "share" {
+        let ret = g.local("xo_${g.ns}${kind}${id}_ret")
+        b.push(rv_mark_text("a0", ret))
+        if g.kind(t) == ssa.Kind.List {
+          let et = g.m.types[t].elems[0]
+          if g.heap(et) {
+            b.push(rv_const_reg(g.esize(et), "a1"))
+            b.push("\tlla a2, ${g.elem_helper("share", et)}\n")
+            b.push("\ttail ${g.sym("xo_x_obj_rl_share")}\n")
+          }
+        }
+        b.push("${ret}:\n\tret\n")
+      } else {
+        g.rv_str_list_drop(b, sym, g.local("xo_${g.ns}${kind}${id}_free"), t)
+      }
+    }
+    _ => g.rv_agg_rc(b, kind, sym, id, t)
+  }
+}
+
+/// The outgoing words the helpers of leaves ls pass on the stack (past
+/// a7), rounded to 16.
+fn (var g: G) rv_leaves_out(ls: List[Leaf]) -> Int {
+  var out = 0
+  for l in ls {
+    out = imax(out, align16(8 * (g.leaf_words(l.t) - RV_HELPER_ARGS)))
+  }
+  out
+}
+
+/// The dup, drop, or share helper of an enum, struct, or tuple (agg_rc):
+/// the value's words saved at base + 8k from sp; the leaves' helpers get
+/// their words past the eighth at 8k from sp.
+fn (var g: G) rv_agg_rc(var b: List[Str], kind: Str, sym: Str, id: Int, t: Int) {
+  let n = g.nwords(t)
+  let x = g.m.types[t]
+  var all: List[Leaf] = []
+  if x.kind == ssa.Kind.Enum {
+    for (vi, v) in x.variants.indexed() {
+      for (fi, f) in v.fields.indexed() {
+        let (off, _) = g.payload_words(t, vi, fi)
+        g.heap_leaves(f.ty, off, all)
+      }
+    }
+  } else {
+    g.heap_leaves(t, 0, all)
+  }
+  let base = g.rv_leaves_out(all)
+  let frame = align16(base + 8 * n + 16)
+  b.push(rv_helper_frame(frame, false))
+  for k in 0..n {
+    if k < RV_HELPER_ARGS {
+      b.push("\tsd ${rv_arg(k)}, ${base + 8 * k}(sp)\n")
+    } else {
+      // the caller's stack words, from its sp (s0)
+      b.push("\tld t0, ${8 * (k - RV_HELPER_ARGS)}(s0)\n\tsd t0, ${base + 8 * k}(sp)\n")
+    }
+  }
+  let done = g.local("xo_${g.ns}${kind}${id}_done")
+  if x.kind == ssa.Kind.Enum {
+    for (vi, v) in x.variants.indexed() {
+      var ls: List[Leaf] = []
+      for (fi, f) in v.fields.indexed() {
+        let (off, _) = g.payload_words(t, vi, fi)
+        g.heap_leaves(f.ty, off, ls)
+      }
+      if ls.is_empty() {
+        continue
+      }
+      let next = g.local("xo_${g.ns}${kind}${id}_v${vi}")
+      b.push("\tld t0, ${base}(sp)\n\tli t1, ${vi}\n\tbne t0, t1, ${next}\n")
+      for (li, l) in ls.indexed() {
+        g.rv_leaf_call(b, kind, l, "sp", base, "${sym}_v${vi}l${li}")
+      }
+      b.push("\tj ${done}\n${next}:\n")
+    }
+  } else {
+    for (li, l) in all.indexed() {
+      g.rv_leaf_call(b, kind, l, "sp", base, "${sym}_l${li}")
+    }
+  }
+  b.push("${done}:\n${rv_helper_unframe(frame, false)}")
+}
+
+/// Loads leaf l of the value saved at base from reg (sp, or s1 for an
+/// element in place) and retains or releases it (leaf_call).
+fn (var g: G) rv_leaf_call(var b: List[Str], kind: Str, l: Leaf, reg: Str, base: Int, lbl: Str) {
+  let lk = g.kind(l.t)
+  if kind == "dup" && (lk is ssa.Kind.Str | ssa.Kind.List | ssa.Kind.Box | ssa.Kind.Handle) {
+    b.push("\tld t3, ${base + 8 * l.off}(${reg})\n")
+    b.push(rv_inc_text("t3", lbl, false))
+    return
+  }
+  if kind == "share" {
+    // out of line (helpers of the leaf types)
+  } else if lk == ssa.Kind.Func {
+    b.push("\tld a0, ${base + 8 * (l.off + 1)}(${reg})\n\tbeqz a0, ${lbl}_done\n")
+    if kind == "dup" {
+      b.push(rv_inc_text("a0", lbl, false))
+      b.push("${lbl}_done:\n")
+      return
+    }
+    b.push(rv_dec_text("a0", lbl, "${lbl}_free", "${lbl}_done"))
+    b.push("${lbl}_free:\n\tld a1, 8(a0)\n\tcall ${g.sym("xo_x_obj_rc_defer_n")}\n${lbl}_done:\n")
+    return
+  } else if lk == ssa.Kind.Box {
+    b.push("\tld a0, ${base + 8 * l.off}(${reg})\n")
+    b.push(rv_dec_text("a0", lbl, "${lbl}_free", "${lbl}_done"))
+    b.push("${lbl}_free:\n\tlla a1, ${g.box_drop(l.t)}\n")
+    b.push("\tcall ${g.sym("xo_x_obj_rc_defer_n")}\n${lbl}_done:\n")
+    return
+  }
+  rv_load_call(b, g.rc_helper(kind, l.t), reg, base + 8 * l.off, g.leaf_words(l.t))
+}
+
+/// Calls sym with the n words at off from base as its integer arguments:
+/// past the eighth at 8k from sp (load_call).
+fn rv_load_call(var b: List[Str], sym: Str, base: Str, off: Int, n: Int) {
+  for k in RV_HELPER_ARGS..imax(n, RV_HELPER_ARGS) {
+    b.push("\tld t0, ${off + 8 * k}(${base})\n\tsd t0, ${8 * (k - RV_HELPER_ARGS)}(sp)\n")
+  }
+  // a0 last: it may be the base
+  var k = imin(n, RV_HELPER_ARGS) - 1
+  while k >= 0 {
+    b.push("\tld ${rv_arg(k)}, ${off + 8 * k}(${base})\n")
+    k -= 1
+  }
+  b.push("\tcall ${sym}\n")
+}
+
+/// The drop of the Str or List object at a0 (rc_helper's, and the
+/// element callback's of a List of them, which loads it first): its
+/// release, to free at the last reference.
+fn (var g: G) rv_str_list_drop(var b: List[Str], sym: Str, free: Str, t: Int) {
+  b.push(rv_dec_text("a0", sym, free, ""))
+  b.push("${free}:\n")
+  if g.kind(t) == ssa.Kind.Str {
+    b.push("\ttail ${g.sym("xo_x_obj_rc_free")}\n")
+    return
+  }
+  let et = g.m.types[t].elems[0]
+  b.push(rv_const_reg(g.esize(et), "a1"))
+  if g.heap(et) {
+    b.push("\tlla a2, ${g.elem_helper("drop", et)}\n")
+  } else {
+    b.push("\tli a2, 0\n")
+  }
+  b.push("\ttail ${g.sym("xo_x_obj_rl_free_n")}\n")
+}
+
+/// The element callback body (elem_helper) of t on riscv64: a0 points to
+/// the element.
+fn (var g: G) rv_elem_body(var b: List[Str], kind: Str, sym: Str, t: Int) {
+  if kind == "drop" && g.kind(t) is ssa.Kind.Str | ssa.Kind.List {
+    b.push("\tld a0, 0(a0)\n")
+    g.rv_str_list_drop(b, sym, "${sym}_free", t)
+    b.push("\n")
+    return
+  }
+  if g.kind(t) is ssa.Kind.Struct | ssa.Kind.Tuple {
+    var ls: List[Leaf] = []
+    g.heap_leaves(t, 0, ls)
+    var small = true
+    for l in ls {
+      if g.leaf_words(l.t) > RV_HELPER_ARGS {
+        small = false
+      }
+    }
+    if small {
+      // each heap leaf read from the element (its address in s1)
+      b.push(rv_helper_frame(32, true))
+      b.push("\tmv s1, a0\n")
+      for (li, l) in ls.indexed() {
+        g.rv_leaf_call(b, kind, l, "s1", 0, "${sym}_l${li}")
+      }
+      b.push("${rv_helper_unframe(32, true)}\n")
+      return
+    }
+  }
+  let inner = g.rc_helper(kind, t)
+  let n = g.leaf_words(t)
+  if n > RV_HELPER_ARGS {
+    let out = align16(8 * (n - RV_HELPER_ARGS))
+    b.push(rv_helper_frame(out + 16, false))
+    rv_load_call(b, inner, "a0", 0, n)
+    b.push("${rv_helper_unframe(out + 16, false)}\n")
+    return
+  }
+  var k = n - 1
+  while k >= 0 {
+    b.push("\tld ${rv_arg(k)}, ${8 * k}(a0)\n")
+    k -= 1
+  }
+  b.push("\ttail ${inner}\n\n")
+}
+
+/// leaves_and_then on riscv64: the kind helper of each leaf of the words
+/// at hdr from a0 (kept in s1), then then with the cell in a0.
+fn (var g: G) rv_leaves_and_then(var b: List[Str], kind: Str, ls: List[Leaf], hdr: Int, then: Str) {
+  let tail = if then.is_empty() { "\tret\n\n" } else { "\ttail ${then}\n\n" }
+  if ls.is_empty() {
+    b.push(tail)
+    return
+  }
+  let out = g.rv_leaves_out(ls)
+  let size = align16(out + 24)
+  b.push(rv_helper_frame(size, true))
+  b.push("\tmv s1, a0\n")
+  for l in ls {
+    let h = g.rc_helper(kind, l.t)
+    rv_load_call(b, h, "s1", hdr + 8 * l.off, g.leaf_words(l.t))
+  }
+  b.push("\tmv a0, s1\n\tld s1, ${size - 24}(sp)\n\tld ra, ${size - 8}(sp)\n\tld s0, ${size - 16}(sp)\n\taddi sp, sp, ${size}\n${tail}")
+}
+
+/// The equality helper body (eq_helper) of t on riscv64: the two values'
+/// words in the arguments (their addresses when eq_by_ref); a0 1 when
+/// equal. s1 and s2 hold the two values' addresses, s3 to s5 the list
+/// loop's count and index.
+fn (var g: G) rv_eq_body(var b: List[Str], sym: Str, t: Int, yes: Str, no: Str, done: Str) {
+  let k = g.kind(t)
+  var vals = 0
+  var n = 0
+  if (k is ssa.Kind.Struct | ssa.Kind.Tuple | ssa.Kind.Enum) && !g.eq_by_ref(t) {
+    n = g.nwords(t)
+    vals = align16(16 * n)
+  }
+  // ra, s0, s1 to s5 above the values
+  let size = vals + 64
+  b.push("\taddi sp, sp, -${size}\n\tsd ra, ${size - 8}(sp)\n\tsd s0, ${size - 16}(sp)\n\tsd s1, ${size - 24}(sp)\n\tsd s2, ${size - 32}(sp)\n\tsd s3, ${size - 40}(sp)\n\tsd s4, ${size - 48}(sp)\n\tsd s5, ${size - 56}(sp)\n\taddi s0, sp, ${size}\n")
+  match k {
+    Box => {
+      let et = g.m.types[t].elems[0]
+      if !g.has_float(et) {
+        b.push("\tbeq a0, a1, ${yes}\n")
+      }
+      b.push("\taddi s1, a0, 8\n\taddi s2, a1, 8\n")
+      g.rv_eq_at(b, et, "s1", "s2", 0, no, false)
+    }
+    List => {
+      b.push("\tld s3, 8(a0)\n\tld t0, 8(a1)\n\tbne s3, t0, ${no}\n")
+      let et = g.m.types[t].elems[0]
+      let es = g.esize(et)
+      if es == 0 {
+        b.push("\tj ${yes}\n")
+      } else {
+        let lp = g.helper_label("eq_loop")
+        b.push("\tli s4, 0\n\taddi s1, a0, ${LIST_HDR}\n\taddi s2, a1, ${LIST_HDR}\n")
+        b.push("${lp}:\n\tbeq s3, s4, ${yes}\n")
+        let nw = g.narrow_w(et)
+        if nw > 0 {
+          // packed elements (decision 0369): compared at their width
+          let ld = if nw == 1 { "lbu" } else if nw == 2 { "lhu" } else { "lwu" }
+          b.push("\t${ld} t0, 0(s1)\n\t${ld} t1, 0(s2)\n\tbne t0, t1, ${no}\n")
+        } else {
+          g.rv_eq_at(b, et, "s1", "s2", 0, no, g.kind(et) == ssa.Kind.Bool)
+        }
+        b.push("\taddi s1, s1, ${es}\n\taddi s2, s2, ${es}\n\taddi s4, s4, 1\n\tj ${lp}\n")
+      }
+    }
+    Struct | Tuple | Enum if g.eq_by_ref(t) => {
+      b.push("\tmv s1, a0\n\tmv s2, a1\n")
+      g.rv_eq_at(b, t, "s1", "s2", 0, no, false)
+    }
+    Struct | Tuple | Enum => {
+      for w in 0..2 * n {
+        if w < RV_HELPER_ARGS {
+          b.push("\tsd ${rv_arg(w)}, ${8 * w}(sp)\n")
+        } else {
+          b.push("\tld t0, ${8 * (w - RV_HELPER_ARGS)}(s0)\n\tsd t0, ${8 * w}(sp)\n")
+        }
+      }
+      b.push("\tmv s1, sp\n\taddi s2, sp, ${8 * n}\n")
+      g.rv_eq_at(b, t, "s1", "s2", 0, no, false)
+    }
+    _ => g.fail("equality of `${g.tname(t)}`")
+  }
+  b.push("${yes}:\n\tli a0, 1\n\tj ${done}\n${no}:\n\tli a0, 0\n${done}:\n")
+  b.push("\tld s5, ${size - 56}(sp)\n\tld s4, ${size - 48}(sp)\n\tld s3, ${size - 40}(sp)\n\tld s2, ${size - 32}(sp)\n\tld s1, ${size - 24}(sp)\n\tld s0, ${size - 16}(sp)\n\tld ra, ${size - 8}(sp)\n\taddi sp, sp, ${size}\n\tret\n\n")
+}
+
+/// Loads the word at off from r into t, through t2 when off is past
+/// imm12.
+fn rv_ld_at(op: Str, t: Str, r: Str, off: Int) -> Str {
+  if rv_imm12(off) {
+    return "\t${op} ${t}, ${off}(${r})\n"
+  }
+  "\tli t2, ${off}\n\tadd t2, ${r}, t2\n\t${op} ${t}, 0(t2)\n"
+}
+
+/// The address off from r in register d.
+fn rv_addr_at(d: Str, r: Str, off: Int) -> Str {
+  if rv_imm12(off) {
+    return "\taddi ${d}, ${r}, ${off}\n"
+  }
+  "\tli ${d}, ${off}\n\tadd ${d}, ${r}, ${d}\n"
+}
+
+/// Compares the values of type t at off from ra and rb and jumps to no
+/// when they differ (eq_at).
+fn (var g: G) rv_eq_at(var b: List[Str], t: Int, ra: Str, rb: Str, off: Int, no: Str, byte: Bool) {
+  let x = g.m.types[t]
+  match x.kind {
+    Unit | Cap => {}
+    Int | Bool => {
+      let op = if byte { "lbu" } else { "ld" }
+      b.push(rv_ld_at(op, "t0", ra, off))
+      b.push(rv_ld_at(op, "t1", rb, off))
+      b.push("\tbne t0, t1, ${no}\n")
+    }
+    Float => {
+      // unordered (NaN) is unequal
+      b.push(rv_ld_at("fld", "ft0", ra, off))
+      b.push(rv_ld_at("fld", "ft1", rb, off))
+      b.push("\tfeq.d t0, ft0, ft1\n\tbeqz t0, ${no}\n")
+    }
+    Str => {
+      // a view: data off bytes in, length the low half of the second word
+      b.push(rv_ld_at("ld", "a0", ra, off))
+      b.push(rv_ld_at("ld", "a1", ra, off + 8))
+      b.push("\tsrli t0, a1, 32\n\tadd a0, a0, t0\n\taddi a0, a0, 16\n\tslli a1, a1, 32\n\tsrli a1, a1, 32\n")
+      b.push(rv_ld_at("ld", "a2", rb, off))
+      b.push(rv_ld_at("ld", "a3", rb, off + 8))
+      b.push("\tsrli t0, a3, 32\n\tadd a2, a2, t0\n\taddi a2, a2, 16\n\tslli a3, a3, 32\n\tsrli a3, a3, 32\n")
+      b.push("\tcall ${g.sym("xo_x_obj_str_eq")}\n\tbeqz a0, ${no}\n")
+    }
+    List | Box => {
+      let h = g.eq_helper(t)
+      b.push(rv_ld_at("ld", "a0", ra, off))
+      b.push(rv_ld_at("ld", "a1", rb, off))
+      b.push("\tcall ${h}\n\tbeqz a0, ${no}\n")
+    }
+    Struct | Tuple => {
+      let fts = g.part_types(t)
+      var i = 0
+      while i < fts.len() {
+        let (fo, _) = g.field_words(t, i)
+        let (j, words) = g.plain_run(t, fts, i)
+        if words >= EQ_RUN {
+          // a run of plain words: one byte compare (eq_at's)
+          b.push(rv_addr_at("a0", ra, off + 8 * fo))
+          b.push("\tli a1, ${8 * words}\n")
+          b.push(rv_addr_at("a2", rb, off + 8 * fo))
+          b.push("\tli a3, ${8 * words}\n\tcall ${g.sym("xo_x_obj_str_eq")}\n\tbeqz a0, ${no}\n")
+          i = j
+          continue
+        }
+        g.rv_eq_at(b, fts[i], ra, rb, off + 8 * fo, no, false)
+        i += 1
+      }
+    }
+    Enum => {
+      b.push(rv_ld_at("ld", "t0", ra, off))
+      b.push(rv_ld_at("ld", "t1", rb, off))
+      b.push("\tbne t0, t1, ${no}\n")
+      let end = g.helper_label("eq_tag")
+      for (vi, vr) in x.variants.indexed() {
+        var words = 0
+        for f in vr.fields {
+          words += g.nwords(f.ty)
+        }
+        if words == 0 {
+          continue
+        }
+        let next = g.helper_label("eq_var")
+        b.push(rv_ld_at("ld", "t0", ra, off))
+        b.push("\tli t1, ${vi}\n\tbne t0, t1, ${next}\n")
+        for (fi, f) in vr.fields.indexed() {
+          let (po, _) = g.payload_words(t, vi, fi)
+          g.rv_eq_at(b, f.ty, ra, rb, off + 8 * po, no, false)
+        }
+        b.push("\tj ${end}\n${next}:\n")
+      }
+      b.push("${end}:\n")
+    }
+    _ => g.fail("equality of `${x.name}`")
+  }
+}
+
+/// The system call trampolines on linux/riscv64 (trampolines):
+/// rt_sigreturn (139), clone (220: flags a0, stack a1, parent tid a2, tls
+/// a3, child tid a4, the arm64 order), and the unwinder's save and resume
+/// (the LLVM emitter's, ssa.rv_unwind_save).
+fn (g: G) rv_trampolines(var out: List[Str]) {
+  if g.restorer_ref {
+    out.push("${g.tramp_def("xo_sigreturn")}\t.p2align 2\n${g.tramp("xo_sigreturn")}:\n\tli a7, 139\n\tecall\n")
+  }
+  if g.clone_ref {
+    // the child pops its function and argument, calls it (its outermost
+    // frame: s0 and ra zero, the return address undefined) and exits the
+    // thread (exit, 93)
+    out.push("${g.tramp_def("xo_clone")}\t.p2align 2\n${g.tramp("xo_clone")}:\n\t.cfi_startproc\n\tmv a4, a2\n\tli a7, 220\n\tecall\n\tbeqz a0, ${g.local("xo_clone_child")}\n\tret\n\t.cfi_endproc\n" +
+      "${g.local("xo_clone_child")}:\n\t.cfi_startproc\n\t.cfi_undefined ra\n\tld t0, 0(sp)\n\tld a0, 8(sp)\n\taddi sp, sp, 16\n\tli s0, 0\n\tli ra, 0\n\tjalr t0\n\tli a0, 0\n\tli a7, 93\n\tecall\n\tebreak\n\t.cfi_endproc\n")
+    out.push("${g.tramp_def("xo_unwind_save")}\t.p2align 2\n${g.tramp("xo_unwind_save")}:\n\t${ssa.rv_unwind_save().join("\n\t")}\n")
+    out.push("${g.tramp_def("xo_unwind_resume")}\t.p2align 2\n${g.tramp("xo_unwind_resume")}:\n\t${ssa.rv_unwind_resume().join("\n\t")}\n")
+  }
+}
+
+/// The task switch functions and thread locals on linux/riscv64
+/// (sched_asm, with the LLVM emitter's switch, decision 0571: a new
+/// fiber's argument in s1, its function in s2).
+fn rv_sched_asm(split: Bool, tls_ie: Bool) -> Str {
+  var b: List[Str] = []
+  b.push("\t.text\n")
+  b.push(rv_sched_fn("xo_stack_switch", true, ssa.rv_switch()))
+  if split {
+    b.push("\t.globl xo_fiber_entry\n\t.hidden xo_fiber_entry\n")
+  }
+  // a fiber's outermost frame: its return address (DWARF 1) undefined
+  b.push(rv_sched_fn("xo_fiber_entry", false, [".cfi_startproc", ".cfi_undefined ra", "mv a0, s1", "jalr s2", "ebreak", ".cfi_endproc"]))
+  b.push(rv_sched_fn("xo_preempt_stub", true, ssa.preempt_stub_riscv64()))
+  // initial exec in a library (local exec cannot link into one)
+  let tp = if tls_ie { ["la.tls.ie t0, xo_tlocal", "add t0, t0, tp"] } else { ["lui t0, %tprel_hi(xo_tlocal)", "add t0, t0, tp, %tprel_add(xo_tlocal)", "addi t0, t0, %tprel_lo(xo_tlocal)"] }
+  b.push(rv_sched_fn("xo_tlocal_get", true, tp + ["slli a0, a0, 3", "add t0, t0, a0", "ld a0, 0(t0)", "ret"]))
+  b.push(rv_sched_fn("xo_tlocal_set", true, tp + ["slli a0, a0, 3", "add t0, t0, a0", "sd a1, 0(t0)", "ret"]))
+  b.push(rv_sched_fn("xo_tlocal_addr", true, tp + ["mv a0, t0", "ret"]))
+  b.push("\t.section .tdata,\"awT\",@progbits\n\t.globl xo_tlocal\n\t.hidden xo_tlocal\n\t.p2align 3\n\t.type xo_tlocal, @tls_object\n\t.size xo_tlocal, 128\nxo_tlocal:\n")
+  b.push("\t.quad 0\n".repeat(16))
+  b.join("")
+}
+
+fn rv_sched_fn(name: Str, global: Bool, body: List[Str]) -> Str {
+  var b: List[Str] = []
+  if global {
+    b.push("\t.globl ${name}\n\t.hidden ${name}\n")
+  }
+  b.push("\t.type ${name}, @function\n\t.p2align 2\n${name}:\n")
+  for l in body {
+    // a label (the preemption stub's) at the line start
+    b.push(if l.ends_with(":") { "${l}\n" } else { "\t${l}\n" })
+  }
+  b.join("")
+}
+
+/// xo_entry on riscv64: Xo's main with zero words for its parameters.
+fn (var g: G) rv_entry(main: Int) {
+  var b: List[Str] = []
+  g.func_header(b, g.sym("xo_entry"), true)
+  b.push("\t.cfi_startproc\n\taddi sp, sp, -16\n\t.cfi_def_cfa_offset 16\n\tsd ra, 8(sp)\n\tsd s0, 0(sp)\n\t.cfi_offset ra, -8\n\t.cfi_offset s0, -16\n\taddi s0, sp, 16\n\t.cfi_def_cfa s0, 0\n")
+  var ngp = 0
+  var nfp = 0
+  for pt in g.m.param_types(main) {
+    for fp in g.layout(pt) {
+      if fp {
+        if nfp < 8 {
+          b.push("\tfmv.d.x fa${nfp}, zero\n")
+        }
+        nfp += 1
+      } else {
+        if ngp < 8 {
+          b.push("\tli a${ngp}, 0\n")
+        }
+        ngp += 1
+      }
+    }
+  }
+  if ngp > 8 || nfp > 8 {
+    g.fail("main takes too many words")
+  }
+  b.push("\tcall ${g.fname(g.m.funcs[main].name)}\n\tld ra, 8(sp)\n\tld s0, 0(sp)\n\taddi sp, sp, 16\n\t.cfi_def_cfa sp, 0\n\tret\n\t.cfi_endproc\n\n")
+  g.text.push(b.join(""))
+}
+
+/// The C ABI exports on riscv64 (exports): a jump to the function, or for
+/// a Str result a frame that stores the length (a1) through the pointer
+/// after the parameters.
+fn (var g: G) rv_exports() {
+  for (fi, f) in g.m.funcs.indexed() {
+    if f.export.is_empty() || g.m.is_extern(fi) {
+      continue
+    }
+    var b: List[Str] = []
+    if g.m.weak_all {
+      b.push(g.weak_def(g.sym(f.export)))
+    }
+    g.func_header(b, g.sym(f.export), true)
+    if g.m.types[f.results[0]].kind != ssa.Kind.Str {
+      b.push("\ttail ${g.fname(f.name)}\n\n")
+      g.text.push(b.join(""))
+      continue
+    }
+    var ngp = 0
+    for pt in g.m.param_types(fi) {
+      if g.m.types[pt].kind != ssa.Kind.Float {
+        ngp += 1
+      }
+    }
+    if ngp >= 8 {
+      g.fail("the C ABI export ${f.export} takes too many words")
+    }
+    b.push("\t.cfi_startproc\n${rv_helper_frame(32, true)}\t.cfi_def_cfa s0, 0\n\t.cfi_offset ra, -8\n\t.cfi_offset s0, -16\n\t.cfi_offset s1, -24\n")
+    b.push("\tmv s1, ${rv_arg(ngp)}\n\tcall ${g.fname(f.name)}\n\tsd a1, 0(s1)\n")
+    b.push("${rv_helper_unframe(32, true)}\t.cfi_endproc\n\n")
+    g.text.push(b.join(""))
+  }
+}
+
+/// riscv64 (decision 0645): the byte intrinsics of rt (bytes_eq16 and the
+/// 32 byte scans, written for a vector unit) as unrolled byte loads, RV64GC
+/// having none: t5 the address, t6 the byte, $d0 the result and $d1 a
+/// temporary, both written before the uses are last read (IF_EARLY). The
+/// loads are bytes since a word load at an unaligned address may trap to
+/// the kernel on RISC-V hardware. n defs, the first the result.
+fn (var g: G) rv_plain(ls: List[Str], n: Int, us: List[Int], keep: Bool) -> List[Int] {
+  var ds: List[Int] = []
+  for _k in 0..n {
+    ds.push(g.new_vreg(false))
+  }
+  var rs: List[Int] = []
+  for u in us {
+    rs.push(g.real(u))
+  }
+  let t = ls.map(fn(l) { "${RV_RAW}${l}" }).join("\n")
+  var fl = IF_EARLY
+  if keep {
+    fl = fl | IF_KEEP
+  }
+  let _i = g.add(Inst{kind: K_PLAIN, text: t, defs: ds, us: rs, fl: fl})
+  ds
+}
+
+/// The test of one byte in t6 as 0 or 1 in t6: c the constant byte (ok),
+/// else the byte in $u<cu>; hi the byte's top bit.
+fn rv_byte_eq(c: Int, ok: Bool, cu: Int) -> List[Str] {
+  if ok {
+    return ["xori t6, t6, ${c & 255}", "seqz t6, t6"]
+  }
+  ["xor t6, t6, $u${cu}", "seqz t6, t6"]
+}
+
+/// n bytes from t5 tested by pred (0 or 1 in t6) and combined into $d0:
+/// comb 0 a nibble a byte (bytes_eq16's mask, all four bits set), 1 a bit
+/// a byte, 2 nonzero for any, 3 the count.
+fn rv_scan_lines(n: Int, pred: List[Str], comb: Int) -> List[Str] {
+  var t = ["li $d0, 0"]
+  for k in 0..n {
+    t.push("lbu t6, ${k}(t5)")
+    t = t + pred
+    if comb == 0 && k > 0 {
+      t.push("slli t6, t6, ${4 * k}")
+    } else if comb == 1 && k > 0 {
+      t.push("slli t6, t6, ${k}")
+    }
+    t.push(if comb == 3 { "add $d0, $d0, t6" } else { "or $d0, $d0, t6" })
+  }
+  if comb == 0 {
+    // each nibble 0 or 1: times 15 sets all four, with no carry
+    t = t + ["slli $d1, $d0, 4", "sub $d0, $d1, $d0"]
+  }
+  t
+}
+
+/// rt.case_fold16 (mode 1 lowers, 2 raises): a letter's bit 5 flipped,
+/// the range test an unsigned compare of the byte less the first letter.
+fn rv_case_fold_lines(mode: Int) -> List[Str] {
+  let lo = if mode == 1 { 0x41 } else { 0x61 }
+  var t = ["add $d0, $u1, $u2", "add $d1, $u0, $u2"]
+  for k in 0..16 {
+    t = t + ["lbu t6, ${k}($d0)", "addi t5, t6, -${lo}", "sltiu t5, t5, 26", "slli t5, t5, 5", "xor t6, t6, t5", "sb t6, ${k}($d1)"]
+  }
+  t
+}
+
+/// rt.mem_copy_block: n (a multiple of 32) bytes, 32 an iteration.
+fn rv_copy_block_lines() -> List[Str] {
+  var t = ["mv t5, $u1", "mv t6, $u0", "mv $d0, $u2", "beqz $d0, 2f", "1:"]
+  for k in 0..32 {
+    t = t + ["lbu $d1, ${k}(t5)", "sb $d1, ${k}(t6)"]
+  }
+  t + ["addi t5, t5, 32", "addi t6, t6, 32", "addi $d0, $d0, -32", "bnez $d0, 1b", "2:"]
+}
+
+/// rt.bytes_skip32: 32 byte steps from $u1 while one fits below $u2,
+/// stopping at the first step holding the byte (c, else $u3).
+fn rv_skip32_lines(c: Int, ok: Bool) -> List[Str] {
+  var t = ["mv $d0, $u1", "1:", "addi t5, $d0, 32", "blt $u2, t5, 2f", "add t5, $u0, $d0"]
+  for k in 0..32 {
+    t.push("lbu t6, ${k}(t5)")
+    if ok {
+      t = t + ["xori t6, t6, ${c & 255}", "beqz t6, 2f"]
+    } else {
+      t.push("beq t6, $u3, 2f")
+    }
+  }
+  t + ["addi $d0, $d0, 32", "j 1b", "2:"]
+}
+
+/// rt.mem_ne32 and mem_ne64: the or of the bytes' differences.
+fn rv_mem_ne_lines(n: Int) -> List[Str] {
+  var t = ["li $d0, 0"]
+  for k in 0..n {
+    t = t + ["lbu t6, ${k}($u0)", "lbu t5, ${k}($u1)", "xor t6, t6, t5", "or $d0, $d0, t6"]
+  }
+  t
+}
+
+/// rt.bytes_any_stop32's byte test: c1, c2, or below lo as a signed byte
+/// ($d1 and $d2 temporaries, t5 the address kept).
+fn rv_stop_pred(c1: Int, c2: Int, lo: Int) -> List[Str] {
+  ["slli $d1, t6, 56", "srai $d1, $d1, 56", "slti $d1, $d1, ${lo}", "xori $d2, t6, ${c1 & 255}", "seqz $d2, $d2", "or $d1, $d1, $d2", "xori t6, t6, ${c2 & 255}", "seqz t6, t6", "or t6, t6, $d1"]
+}

@@ -598,6 +598,8 @@ const RV64_FORMS: List[(Str, List[Int])] = [
   ("fmv.d.x fa0, a1", [0xf2058553]),
   ("fmv.x.w a0, fa1", [0xe0058553]),
   ("fmv.w.x fa0, a1", [0xf0058553]),
+  ("frcsr t0", [0x003022f3]),
+  ("fscsr t0", [0x00329073]),
 ]
 
 /// The words of form f, a numeric branch or jump target resolved as
@@ -631,4 +633,12 @@ test "every riscv64 form encodes as llvm-mc encodes it" {
     }
   }
   expect(bad) == []
+}
+
+test "add's %tprel_add form is not taken for the three register add" {
+  let e = rv_encode("add", split_operands(b"a0, a0, tp, %tprel_add(xo_tlocal)"))
+  expect(e.ok) == true
+  expect(e.fx) == FX_RV_TPREL_ADD
+  expect(e.words) == [0x00450533]
+  expect(rv_encode("add", split_operands(b"a0, a0, tp")).words) == [0x00450533]
 }

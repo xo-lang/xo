@@ -19,6 +19,10 @@ use github.com/xo-lang/xo/compiler/ssa
 /// relaxed atomic decrement of the negative count), with scratch
 /// registers t (64 bit) and st (32 bit, Linux only).
 fn (g: G) atomic_inc(obj: Str, t: Str, st: Str) -> Str {
+  if g.rv {
+    // riscv64 (decision 0645): one AMO, t6 the template scratch
+    return "${RV_RAW}li t6, -1\n\t${RV_RAW}amoadd.d zero, t6, (${obj})"
+  }
   if g.os == "darwin" && !g.x86 {
     return "mov ${t}, #-1\n\tstadd ${t}, [${obj}]"
   }
@@ -236,6 +240,12 @@ fn (var g: G) rc_helper(kind: Str, t: Int) -> Str {
   g.helped[key] = sym
   var b: List[Str] = []
   b.push("${g.cmt()} ${kind} ${g.tname(t)}\n${g.fn_align()}${g.alias(key)}${sym}:\n")
+  if g.rv {
+    g.rv_rc_body(b, kind, sym, id, t)
+    b.push("\n")
+    g.helpers.push(b.join(""))
+    return sym
+  }
   if g.x86 {
     g.x86_rc_body(b, kind, sym, id, t)
     b.push("\n")
@@ -745,6 +755,11 @@ fn (var g: G) elem_helper(kind: Str, t: Int) -> Str {
   g.helped[key] = sym
   var b: List[Str] = []
   b.push("${g.cmt()} ${kind}p ${g.tname(t)}\n${g.fn_align()}${g.alias(key)}${sym}:\n")
+  if g.rv {
+    g.rv_elem_body(b, kind, sym, t)
+    g.helpers.push(b.join(""))
+    return sym
+  }
   if g.x86 {
     g.x86_elem_body(b, kind, sym, t)
     g.helpers.push(b.join(""))
@@ -1151,6 +1166,10 @@ fn (var g: G) box_drop(t: Int) -> Str {
 /// the leaves ls of the words at [x0, #hdr], then goes to then with the
 /// cell x0 (or returns, when then is empty).
 fn (var g: G) leaves_and_then(var b: List[Str], kind: Str, ls: List[Leaf], hdr: Int, then: Str) {
+  if g.rv {
+    g.rv_leaves_and_then(b, kind, ls, hdr, then)
+    return
+  }
   if g.x86 {
     g.x86_leaves_and_then(b, kind, ls, hdr, then)
     return

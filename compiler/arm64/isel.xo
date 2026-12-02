@@ -122,6 +122,29 @@ fn (var g: G) function(fi: Int) {
   if g.m.race {
     g.race_instrument()
   }
+  if g.rv {
+    // riscv64 (decision 0645 stage 2): no flags, so each branch keeps its
+    // compare (no reuse_flags), joined with it by rv_retarget
+    if g.on("tail_dup") {
+      g.tail_dup()
+    }
+    if g.on("place_latches") {
+      g.place_latches()
+    }
+    if g.on("shrink_split") {
+      g.shrink_split()
+    }
+    let skipped0 = g.skipped.len()
+    g.rv_retarget()
+    if g.skipped.len() > skipped0 {
+      // listed as untranslated: not emitted (riscv64_report counts them)
+      return
+    }
+    g.regalloc()
+    g.dump_named()
+    g.rv_emit()
+    return
+  }
   if g.x86 {
     // x86_64 (decision 0254): each branch keeps its compare (no reused
     // flags); the templates become x86
@@ -719,6 +742,13 @@ fn (var g: G) fimm(bits: Int) -> Int {
     let r = g.new_vreg(true)
     let _i = g.add(Inst{kind: K_PLAIN, text: "movsd ${g.fconst_label(bits)}(%rip), $d0", defs: [r], us: [], fl: IF_X86})
     g.konst(r)
+    g.kfbits[r] = bits
+    return r
+  }
+  if g.rv {
+    // riscv64 (decision 0645): the bits in t6, then into the register
+    // (the assembler expands li; no PC-relative constant yet)
+    let r = g.konst(g.def1(true, "${RV_RAW}li t6, ${bits}\n${RV_RAW}fmv.d.x $d0, t6", []))
     g.kfbits[r] = bits
     return r
   }

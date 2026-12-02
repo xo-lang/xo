@@ -1,0 +1,279 @@
+// rv_tpl (decision 0645 stage 2): arm64 templates as RV64 lines.
+
+fn rv_of(text: Str) -> Str {
+  let x = rv_tpl(text)
+  if !x.err.is_empty() {
+    return "error: ${x.err}"
+  }
+  x.lines.join("; ")
+}
+
+test "rv_tpl translates moves and constants" {
+  expect(rv_of("mov $d0, $u0")) == "mv $d0, $u0"
+  expect(rv_of("mov $d0, #42")) == "li $d0, 42"
+  expect(rv_of("mov $wd0, #-1")) == "li $d0, 4294967295"
+  expect(rv_of("mov $wd0, $wu0")) == "mv $d0, $u0; slli $d0, $d0, 32; srli $d0, $d0, 32"
+  expect(rv_of("mov $d0, xzr")) == "mv $d0, zero"
+}
+
+test "rv_tpl translates integer arithmetic" {
+  expect(rv_of("add $d0, $u0, $u1")) == "add $d0, $u0, $u1"
+  expect(rv_of("add $d0, $u0, #16")) == "addi $d0, $u0, 16"
+  expect(rv_of("add $d0, $u0, #4096")) == "li t6, 4096; add $d0, $u0, t6"
+  expect(rv_of("sub $d0, $u0, #8")) == "addi $d0, $u0, -8"
+  expect(rv_of("sub $d0, $u0, $u1")) == "sub $d0, $u0, $u1"
+  expect(rv_of("add $d0, $u0, $u1, lsl #3")) == "slli t6, $u1, 3; add $d0, $u0, t6"
+  expect(rv_of("add $wd0, $wu0, $wu1")) == "addw $d0, $u0, $u1; slli $d0, $d0, 32; srli $d0, $d0, 32"
+  expect(rv_of("mul $d0, $u0, $u1")) == "mul $d0, $u0, $u1"
+  expect(rv_of("sdiv $d0, $u0, $u1")) == "div $d0, $u0, $u1"
+  expect(rv_of("udiv $d0, $u0, $u1")) == "divu $d0, $u0, $u1"
+  expect(rv_of("msub $d0, $u0, $u1, $u2")) == "mul t6, $u0, $u1; sub $d0, $u2, t6"
+  expect(rv_of("neg $d0, $u0")) == "neg $d0, $u0"
+}
+
+test "rv_tpl translates logic and shifts" {
+  expect(rv_of("and $d0, $u0, #255")) == "andi $d0, $u0, 255"
+  expect(rv_of("orr $d0, $u0, $u1")) == "or $d0, $u0, $u1"
+  expect(rv_of("eor $d0, $u0, #4095")) == "li t6, 4095; xor $d0, $u0, t6"
+  expect(rv_of("bic $d0, $u0, $u1")) == "not t6, $u1; and $d0, $u0, t6"
+  expect(rv_of("lsl $d0, $u0, #3")) == "slli $d0, $u0, 3"
+  expect(rv_of("extr $d0, $u0, $u1, #63")) == "slli t5, $u0, 1; srli t6, $u1, 63; or $d0, t5, t6"
+  expect(rv_of("lsr $d0, $u0, $u1")) == "srl $d0, $u0, $u1"
+  expect(rv_of("asr $wd0, $wu0, #4")) == "sraiw $d0, $u0, 4; slli $d0, $d0, 32; srli $d0, $d0, 32"
+}
+
+test "rv_tpl translates loads and stores" {
+  expect(rv_of("ldr $d0, [$u0, #8]")) == "ld $d0, 8($u0)"
+  expect(rv_of("ldr $d0, [$u0]")) == "ld $d0, 0($u0)"
+  expect(rv_of("ldrb $wd0, [$u0, #3]")) == "lbu $d0, 3($u0)"
+  expect(rv_of("ldr $wd0, [$u0, #4]")) == "lwu $d0, 4($u0)"
+  expect(rv_of("ldrsw $d0, [$u0]")) == "lw $d0, 0($u0)"
+  expect(rv_of("str $u1, [$u0, #16]")) == "sd $u1, 16($u0)"
+  expect(rv_of("strb $wu1, [$u0, $u2]")) == "add t5, $u0, $u2; sb $u1, 0(t5)"
+  expect(rv_of("ldr $d0, [$u0, $u1, lsl #3]")) == "slli t5, $u1, 3; add t5, $u0, t5; ld $d0, 0(t5)"
+  expect(rv_of("ldr $d0, [$u0, #8192]")) == "li t5, 8192; add t5, $u0, t5; ld $d0, 0(t5)"
+  expect(rv_of("ldp $d0, $d1, [$u0, #16]")) == "ld $d0, 16($u0); ld $d1, 24($u0)"
+  expect(rv_of("stp $u1, $u2, [sp]")) == "sd $u1, 0(sp); sd $u2, 8(sp)"
+}
+
+test "rv_tpl joins a compare with its cset" {
+  expect(rv_of("cmp $u0, $u1\ncset $d0, lt")) == "slt $d0, $u0, $u1"
+  expect(rv_of("cmp $u0, $u1\ncset $d0, eq")) == "sub $d0, $u0, $u1; seqz $d0, $d0"
+  expect(rv_of("cmp $u0, #0\ncset $d0, ne")) == "sub $d0, $u0, zero; snez $d0, $d0"
+  expect(rv_of("cmp $u0, $u1\ncset $d0, hi")) == "sltu $d0, $u1, $u0"
+  expect(rv_of("cmp $u0, #5\ncset $d0, ge")) == "li t6, 5; slt $d0, $u0, t6; xori $d0, $d0, 1"
+  expect(rv_of("cmp $wu0, $wu1\ncset $wd0, lo")) == "sext.w t5, $u0; sext.w t6, $u1; sltu $d0, t5, t6"
+}
+
+test "rv_tpl reports what it does not translate" {
+  expect(rv_of("frintz $d0, $u0")) == "error: `frintz $d0, $u0`"
+  expect(rv_of("ldr $d0, [$u0, #8]!")) == "error: `ldr $d0, [$u0, #8]!`"
+  expect(rv_of("cmp $u0, $u1\nb.lt 1f")) == "error: `cmp $u0, $u1`"
+}
+
+fn rb_of(text: Str, cond: Str, bit: Int) -> Str {
+  let r = rv_branch(text, cond, bit)
+  if !r.err.is_empty() {
+    return "error: ${r.err}"
+  }
+  (r.pre + [r.br]).join("; ")
+}
+
+test "rv_branch joins a compare with the branch" {
+  expect(rb_of("cmp $u0, $u1", "lt", 0)) == "blt $u0, $u1"
+  expect(rb_of("cmp $u0, $u1", "gt", 0)) == "blt $u1, $u0"
+  expect(rb_of("cmp $u0, #0", "eq", 0)) == "beq $u0, zero"
+  expect(rb_of("cmp $u0, #10", "hs", 0)) == "li t6, 10; bgeu $u0, t6"
+  expect(rb_of("cmp $wu0, $wu1", "ls", 0)) == "sext.w t5, $u0; sext.w t6, $u1; bgeu t6, t5"
+  expect(rb_of("tst $u0, #7", "ne", 0)) == "andi t5, $u0, 7; bne t5, zero"
+  expect(rb_of("cmn $u0, $u1", "mi", 0)) == "add t5, $u0, $u1; blt t5, zero"
+}
+
+test "rv_branch tests a register or one of its bits" {
+  expect(rb_of("", "cbnz", 0)) == "bne $u0, zero"
+  expect(rb_of("", "cbnz", 1)) == "beq $u0, zero"
+  expect(rb_of("", "tbz", 3)) == "andi t5, $u0, 8; beq t5, zero"
+  expect(rb_of("", "tbnz", 40)) == "srli t5, $u0, 40; andi t5, t5, 1; bne t5, zero"
+  expect(rb_of("", "tbnz", 63)) == "blt $u0, zero"
+}
+
+test "rv_inv_branch inverts each branch" {
+  expect(rv_inv_branch("blt $u0, $u1")) == "bge $u0, $u1"
+  expect(rv_inv_branch("bgeu t6, t5")) == "bltu t6, t5"
+  expect(rv_inv_branch("beq $u0, zero")) == "bne $u0, zero"
+  expect(rb_of("cmp $u0, $u1", "vs", 0)) == "error: the condition vs"
+  expect(rb_of("tst $u0, $u1", "gt", 0)) == "error: the condition gt after tst"
+}
+
+test "rv_tpl joins a compare with a select" {
+  expect(rv_of("cmp $u0, $u1\ncsel $d0, $u2, $u3, lt")) == "slt t5, $u0, $u1; neg t5, t5; mv t6, $u3; xor $d0, $u2, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("cmp $u0, #0\ncsinc $d0, $u1, $u2, eq")) == "sub t5, $u0, zero; seqz t5, t5; neg t5, t5; addi t6, $u2, 1; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  expect(rv_of("cmp $u0, $u1\ncsetm $d0, hi")) == "sltu t5, $u1, $u0; neg $d0, t5"
+  expect(rv_of("cmp $u0, $u1\ncinc $d0, $u2, ge")) == "slt t5, $u0, $u1; xori t5, t5, 1; add $d0, $u2, t5"
+  expect(rv_of("cmp $u0, #0\ncneg $d0, $u0, lt")) == "slt t5, $u0, zero; neg t5, t5; xor t6, $u0, t5; sub $d0, t6, t5"
+  expect(rv_of("cmp $u0, $u1\nccmp $u2, $u3, #0, eq")) == "error: `cmp $u0, $u1`"
+}
+
+test "riscv64's registers: names and lists" {
+  expect(rv_reg(10)) == "a0"
+  expect(rv_reg(9)) == "s1"
+  expect(rv_reg(29)) == "t4"
+  expect(rv_reg(FP_BASE + 10)) == "fa0"
+  expect(rv_reg(RV_FT11)) == "ft11"
+  for r in rv_gp_caller() + rv_fp_caller() {
+    expect(rv_is_callee(r)) == false
+  }
+  for r in rv_gp_callee() + rv_fp_callee() {
+    expect(rv_is_callee(r)) == true
+  }
+  // none of the reserved registers is allocated
+  for r in [0, 1, 2, 3, 4, 8, 28, 29, 30, 31, RV_FT10, RV_FT11] {
+    expect((rv_gp_caller() + rv_gp_callee() + rv_fp_caller() + rv_fp_callee()).contains(r)) == false
+  }
+}
+
+test "rv_subst names the operands' registers" {
+  var u: Map[Int, Int] = {}
+  u[0] = 10
+  u[1] = 0
+  u[12] = 9
+  expect(rv_subst("add $d0, $u0, $u1\nld $d1, 8($u12)", u, [11, 28])) == "\tadd a1, a0, zero\n\tld t3, 8(s1)\n"
+  expect(rv_subst("blt $u0, $u12", u, [])) == "\tblt a0, s1\n"
+  expect(rv_mem_at("sd", "ra", MLoc{reg: -1, base: "sp", off: 4096})) == "\tli t6, 4096\n\tadd t6, sp, t6\n\tsd ra, 0(t6)\n"
+  expect(rv_mem_at("ld", "a0", MLoc{reg: -1, base: "x29", off: 16})) == "\tld a0, 16(s0)\n"
+}
+
+test "rv_tpl translates addresses, the thread pointer and ordered accesses" {
+  expect(rv_of("adrp $d0, xo_static\nadd $d0, $d0, :lo12:xo_static")) == "lla $d0, xo_static"
+  expect(rv_of("adrp $d0, :got:w\nldr $d0, [$d0, :got_lo12:w]")) == "lla $d0, w"
+  expect(rv_of("mrs $d0, tpidr_el0")) == "mv $d0, tp"
+  expect(rv_of("mrs $d0, tpidr_el0\nadd $d0, $d0, :tprel_hi12:xo_tls, lsl #12\nadd $d0, $d0, :tprel_lo12_nc:xo_tls")) == "lui $d0, %tprel_hi(xo_tls); add $d0, $d0, tp, %tprel_add(xo_tls); addi $d0, $d0, %tprel_lo(xo_tls)"
+  expect(rv_of("ldar $d0, [$u0]")) == "ld $d0, 0($u0); fence r, rw"
+  expect(rv_of("stlr $wu0, [$u1]")) == "fence rw, w; sw $u0, 0($u1)"
+  expect(rv_of("smulh $d0, $u0, $u1")) == "mulh $d0, $u0, $u1"
+  expect(rv_of("umulh $d0, $u0, $u1")) == "mulhu $d0, $u0, $u1"
+  expect(rv_of("sxtw $d0, $wu0")) == "sext.w $d0, $u0"
+  expect(rv_of("movz $d0, #16960, lsl #0\nmovk $d0, #15, lsl #16")) == "li $d0, 1000000"
+  expect(rv_of("ldr $d0, [sp, #$OUT]")) == "ld $d0, $OUT(sp)"
+  expect(rv_of(".weak __sanitizer_start_switch_fiber")) == ".weak __sanitizer_start_switch_fiber"
+  expect(rv_of("cmn $u0, #4096\ncset $d0, hi")) == "li t6, -4096; sltu $d0, t6, $u0"
+}
+
+fn rf_of(text: Str, fcond: Str) -> Str {
+  let (x, early) = rv_fault_tpl(text, fcond)
+  if !x.err.is_empty() {
+    return "error: ${x.err}"
+  }
+  "${x.lines.join("; ")}${if early { " (early)" } else { "" }}"
+}
+
+test "rv_fault_tpl checks overflow and bounds without flags" {
+  expect(rf_of("adds $d0, $u0, #1", "vs")) == "addi t5, $u0, 1; ?fault blt t5, $u0; mv $d0, t5"
+  expect(rf_of("subs $d0, $u0, #8", "vs")) == "addi t5, $u0, -8; ?fault blt $u0, t5; mv $d0, t5"
+  expect(rf_of("adds $d0, $u0, $u1", "vs")) == "add t5, $u0, $u1; slt t6, t5, $u0; slti $d0, $u1, 0; ?fault bne t6, $d0; mv $d0, t5 (early)"
+  expect(rf_of("subs $d0, $u0, $u1", "vs")) == "sub t5, $u0, $u1; slt t6, $u0, t5; slti $d0, $u1, 0; ?fault bne t6, $d0; mv $d0, t5 (early)"
+  expect(rf_of("cmp $u0, $u1", "hs")) == "?fault bgeu $u0, $u1"
+  expect(rf_of("cmp $u0, $u1, asr #63", "ne")) == "srai t6, $u1, 63; ?fault bne $u0, t6"
+  expect(rf_of("cmp $u0, #0", "eq")) == "?fault beq $u0, zero"
+  expect(rf_of("cmp $u0, #64", "hs")) == "li t6, 64; ?fault bgeu $u0, t6"
+  expect(rf_of("adds $wd0, $wu0, $wu1", "vs")) == "error: `adds $wd0, $wu0, $wu1`"
+}
+
+fn rv_fp_of(text: Str, fpk: List[Str]) -> Str {
+  let x = rv_tpl(text, fpk)
+  if !x.err.is_empty() {
+    return "error: ${x.err}"
+  }
+  x.lines.join("; ")
+}
+
+test "rv_tpl translates doubles" {
+  expect(rv_of("fadd $d0, $u0, $u1")) == "fadd.d $d0, $u0, $u1"
+  expect(rv_of("fdiv $d0, $u0, $u1")) == "fdiv.d $d0, $u0, $u1"
+  expect(rv_of("fneg $d0, $u0")) == "fneg.d $d0, $u0"
+  expect(rv_of("fmsub $d0, $u0, $u1, $u2")) == "fnmsub.d $d0, $u0, $u1, $u2"
+  expect(rv_of("scvtf $d0, $u0")) == "fcvt.d.l $d0, $u0"
+  expect(rv_of("fcvtzs $d0, $u0")) == "fcvt.l.d $d0, $u0, rtz"
+  expect(rv_fp_of("fmov $d0, $u0", ["d0", "u0"])) == "fmv.d $d0, $u0"
+  expect(rv_fp_of("fmov $d0, $u0", ["d0"])) == "fmv.d.x $d0, $u0"
+  expect(rv_fp_of("fmov $d0, $u0", ["u0"])) == "fmv.x.d $d0, $u0"
+  expect(rv_fp_of("fmov $d0, xzr", ["d0"])) == "fmv.d.x $d0, zero"
+  expect(rv_fp_of("fmov d30, $u0", [])) == "fmv.d.x ft10, $u0"
+  expect(rv_of("fcmp $u0, $u1\ncset $d0, gt")) == "flt.d t5, $u1, $u0; mv $d0, t5"
+  expect(rv_of("fcmp $u0, $u1\ncset $d0, ne")) == "feq.d t5, $u0, $u1; xori $d0, t5, 1"
+}
+
+test "rv_branch translates fcmp with arm64's unordered cases" {
+  let r = rv_branch("fcmp $u0, $u1", "lt", 0)
+  expect(r.err) == ""
+  expect(r.pre.join("; ")) == "fle.d t5, $u1, $u0"
+  expect(r.br) == "beq t5, zero"
+  let z = rv_branch("fcmp $u0, #0.0", "eq", 0)
+  expect(z.pre.join("; ")) == "fmv.d.x ft11, zero; feq.d t5, $u0, ft11"
+  expect(z.br) == "bne t5, zero"
+}
+
+test "rv_tpl translates bit fields, rotates and barriers" {
+  expect(rv_of("ubfx $d0, $u0, #4, #4")) == "slli $d0, $u0, 56; srli $d0, $d0, 60"
+  expect(rv_of("ubfx $d0, $u0, #57, #7")) == "srli $d0, $u0, 57"
+  expect(rv_of("ror $d0, $u0, #8")) == "srli t6, $u0, 8; slli t5, $u0, 56; or $d0, t5, t6"
+  expect(rv_of("dmb ishld")) == "fence r, rw"
+  expect(rv_of("prfm pldl1keep, [$u0]")) == ""
+}
+
+test "rv_tpl and rv_branch translate compare pairs and three way compares" {
+  expect(rv_of("cmp $u0, $u1\ncset $d0, ne\ncneg $d0, $d0, lt")) == "slt t5, $u0, $u1; slt $d0, $u1, $u0; sub $d0, $d0, t5"
+  let r = rv_branch("cmp $u0, $u1\nccmp $u2, $u3, #0, eq", "ne", 0)
+  expect(r.err) == ""
+  expect(r.pre.join("; ")) == "xor t5, $u0, $u1; xor t6, $u2, $u3; or t5, t5, t6"
+  expect(r.br) == "bne t5, zero"
+  let c = rv_branch("cmn $u0, #1", "gt", 0)
+  expect(c.pre.join("; ")) == "li t6, -1"
+  expect(c.br) == "blt t6, $u0"
+}
+
+test "rv_tpl translates tst and compare pairs read by cset" {
+  expect(rv_of("tst $u0, #8\ncset $d0, eq")) == "andi t5, $u0, 8; seqz $d0, t5"
+  expect(rv_of("cmp $u0, $u1\nccmp $u2, $u3, #0, eq\ncset $d0, eq")) == "xor t5, $u0, $u1; xor t6, $u2, $u3; or t5, t5, t6; seqz $d0, t5"
+}
+
+test "rv_tpl stores and loads a float register with fsd and fld" {
+  expect(rv_tpl("str $u1, [$u0, #64]", ["u1"]).lines.join("; ")) == "fsd $u1, 64($u0)"
+  expect(rv_tpl("stp $u1, $u2, [$u0, #56]", ["u2"]).lines.join("; ")) == "sd $u1, 56($u0); fsd $u2, 64($u0)"
+  expect(rv_tpl("ldr $d0, [$u0, #8]", ["d0"]).lines.join("; ")) == "fld $d0, 8($u0)"
+}
+
+test "rv_tpl and rv_branch translate float selects, tst selects and the Float order" {
+  expect(rv_of("cmp $u0, #0\nfcsel $d0, $u1, $u2, ne")) == "sub t5, $u0, zero; snez t5, t5; beqz t5, 1f; fmv.d $d0, $u1; j 2f; 1:; fmv.d $d0, $u2; 2:"
+  expect(rv_of("tst $u0, #1\nfcsel $d0, $u1, $u2, ne")) == "andi t5, $u0, 1; snez t5, t5; beqz t5, 1f; fmv.d $d0, $u1; j 2f; 1:; fmv.d $d0, $u2; 2:"
+  expect(rv_of("tst $u0, #4503599627370496\ncsel $d0, $u1, $u2, eq")) == "li t6, 4503599627370496; and t5, $u0, t6; seqz t5, t5; neg t5, t5; mv t6, $u2; xor $d0, $u1, t6; and $d0, $d0, t5; xor $d0, $d0, t6"
+  let ord = "feq.d t5, $u1, $u1; xori t5, t5, 1; feq.d t6, $u0, $u0; and t5, t5, t6; flt.d t6, $u0, $u1; or t5, t5, t6"
+  expect(rv_of("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc\ncset $d0, lt")) == "${ord}; mv $d0, t5"
+  expect(rv_of("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc\ncset $d0, ge")) == "${ord}; xori t5, t5, 1; mv $d0, t5"
+  let r = rv_branch("fcmp $u0, $u0\nfccmp $u0, $u1, #0, vc", "ge", 0)
+  expect(r.err) == ""
+  expect(r.pre.join("; ")) == ord
+  expect(r.br) == "beq t5, zero"
+}
+
+test "rv_fault_tpl translates sdiv's overflow check and float range checks" {
+  let (x, _) = rv_fault_tpl("cmp $u0, $u1\nccmn $u2, #1, #0, eq", "eq")
+  expect(x.err) == ""
+  expect(x.lines.join("; ")) == "xor t5, $u0, $u1; addi t6, $u2, 1; or t5, t5, t6; ?fault beq t5, zero"
+  let (f, _) = rv_fault_tpl("fcmp $u0, $u1", "ge")
+  expect(f.lines.join("; ")) == "fle.d t5, $u1, $u0; ?fault bne t5, zero"
+}
+
+test "rv_li_lines builds constants as LLVM's RISCVMatInt" {
+  expect(rv_li_lines("t6", 4096).join("; ")) == "lui t6, 1"
+  expect(rv_li_lines("t6", -1).join("; ")) == "addi t6, zero, -1"
+  expect(rv_li_lines("t6", 74565).join("; ")) == "lui t6, 18; addiw t6, t6, 837"
+  // 0x5555555555555555 (llvm-mc: lui 0x55555, addiw 1365, slli 32, add... built
+  // here by the recursion; checked by value below)
+  expect(rv_li_lines("t5", -9223372036854775808).join("; ")) == "addi t5, zero, -1; slli t5, t5, 63"
+  expect(rv_li_lines("t5", 4294967296).join("; ")) == "addi t5, zero, 1; slli t5, t5, 32"
+}
+
+test "rv_expand writes lla as an auipc and addi pair" {
+  expect(rv_expand("\tlla a1, sym\n")) == ".Lxo_rvpc1:\n\tauipc a1, %pcrel_hi(sym)\n\taddi a1, a1, %pcrel_lo(.Lxo_rvpc1)\n\n"
+}

@@ -617,9 +617,9 @@ fn (var g: G) eq_addr(v: Int, n: Int) -> Int {
 }
 
 /// Whether a Str == here calls str_eq_thunk (the str_eq_thunk pass; not
-/// on x86, Windows or under --race, as rc_thunk_here).
+/// on x86, riscv64, Windows or under --race, as rc_thunk_here).
 fn (var g: G) str_eq_thunk_here() -> Bool {
-  !g.x86 && g.os != "windows" && !g.m.race && g.on("str_eq_thunk")
+  !g.x86 && !g.rv && g.os != "windows" && !g.m.race && g.on("str_eq_thunk")
 }
 
 /// The result, 1 or 0 in a word register, of whether the an bytes at
@@ -693,6 +693,11 @@ fn (var g: G) eq_helper(t: Int) -> Str {
   let no = g.helper_label("eq_no")
   let done = g.helper_label("eq_done")
   var b: List[Str] = ["${g.cmt()} eq ${g.tname(t)}\n${g.fn_align()}${g.alias(key)}${sym}:\n"]
+  if g.rv {
+    g.rv_eq_body(b, sym, t, yes, no, done)
+    g.helpers.push(b.join(""))
+    return sym
+  }
   if g.x86 {
     g.x86_eq_body(b, sym, t, yes, no, done)
     g.helpers.push(b.join(""))

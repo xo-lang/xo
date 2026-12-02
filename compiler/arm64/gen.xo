@@ -29,14 +29,16 @@ fn new_gen(m: ssa.Module, os0: Str) -> G {
 fn new_gen_named(m: ssa.Module, os0: Str, by_name: Map[Str, Int]) -> G {
   // "linux-amd64": x86_64 code for linux (decision 0254 stage 2)
   let x86 = os0.ends_with("-amd64")
-  let os = if x86 { os0.trim_suffix("-amd64") } else { os0 }
+  // "linux-riscv64": RV64 code for linux (decision 0645 stage 2)
+  let rv = os0.ends_with("-riscv64")
+  let os = if x86 { os0.trim_suffix("-amd64") } else if rv { os0.trim_suffix("-riscv64") } else { os0 }
   // x86_64 has DWARF too since 2026-10-20: the variables' locations name
   // x86_64's registers (dwvars.xo x86_dv_op). Windows too since
   // 2026-10-22, for the program's own reports (fault tracebacks, the
   // profiler, --race's frames: dwline.xo reads the executable's .debug_
   // sections); its debuggers read CodeView, which Xo does not write
   // (gotchas/windows-no-dwarf.md)
-  var g = G{m: m, os: os, x86: x86}
+  var g = G{m: m, os: os, x86: x86, rv: rv}
   for _ in 0..m.types.len() {
     g.lay_st.push(0)
     g.lay.push([])
@@ -146,7 +148,7 @@ fn (g: G) file_header(var out: List[Str]) {
     // every XO_NOLIBC=0 build through gcc's cc on x86 Linux (the seed
     // smoke build on the amd64 CI runner, 2026-10-28; clang's assembler
     // took it, so Debian's Docker and the Macs never saw it)
-    if !g.x86 {
+    if !g.x86 && !g.rv {
       out.push("\t.arch_extension crypto\n\t.arch_extension aes\n\t.arch_extension sha2\n\t.arch_extension crc\n")
     }
   }
@@ -168,6 +170,10 @@ fn (g: G) trampolines(var out: List[Str]) {
   if g.os == "windows" {
     // windows/arm64's weak C symbols, as windows/amd64's (decision 0232)
     g.w64_weak(out)
+  }
+  if g.rv {
+    g.rv_trampolines(out)
+    return
   }
   if g.x86 {
     g.x86_trampolines(out)
@@ -198,7 +204,7 @@ fn (g: G) trampolines(var out: List[Str]) {
 /// once per program.
 fn (g: G) shared_code(var out: List[Str]) {
   if g.sched_ref {
-    out.push(if g.x86 { x86_sched_asm(g.os, g.split, g.m.nolibc, g.m.tls_ie) } else { sched_asm(g.os, g.split, g.m.tls_ie) })
+    out.push(if g.rv { rv_sched_asm(g.split, g.m.tls_ie) } else if g.x86 { x86_sched_asm(g.os, g.split, g.m.nolibc, g.m.tls_ie) } else { sched_asm(g.os, g.split, g.m.tls_ie) })
   }
   if g.personality_ref && g.os != "windows" {
     // the personality routine through a data word, as ELF compilers
@@ -207,7 +213,7 @@ fn (g: G) shared_code(var out: List[Str]) {
     out.push("\t.hidden DW.ref.${p}\n\t.weak DW.ref.${p}\n" +
       "\t.section .data.DW.ref.${p},\"awG\",@progbits,DW.ref.${p},comdat\n" +
       "\t.p2align 3\n\t.type DW.ref.${p}, @object\n\t.size DW.ref.${p}, 8\n" +
-      "DW.ref.${p}:\n\t${if g.x86 { ".quad" } else { ".xword" }} ${p}\n")
+      "DW.ref.${p}:\n\t${if g.x86 || g.rv { ".quad" } else { ".xword" }} ${p}\n")
   }
 }
 
@@ -270,7 +276,7 @@ fn (g: G) end_data(var out: List[Str]) {
     }
   }
   if (g.os is "linux" | "freebsd") && g.m.nolibc_start {
-    out.push(if g.x86 { ssa.entry_stub_amd64(g.os == "freebsd") } else { ssa.entry_stub_arm64(g.os == "freebsd") })
+    out.push(if g.rv { ssa.entry_stub_riscv64() } else if g.x86 { ssa.entry_stub_amd64(g.os == "freebsd") } else { ssa.entry_stub_arm64(g.os == "freebsd") })
   }
   if (g.os is "linux" | "freebsd") {
     out.push("\t.section .note.GNU-stack,\"\",@progbits\n")
@@ -553,6 +559,10 @@ fn (g: G) data(var out: List[Str]) {
 /// Emits xo_entry, which the C runtime's main calls: it calls the Xo
 /// main with zero words for its parameters.
 fn (var g: G) entry(main: Int) {
+  if g.rv {
+    g.rv_entry(main)
+    return
+  }
   if g.x86 {
     g.x86_entry(main)
     return
@@ -599,6 +609,10 @@ fn (var g: G) entry(main: Int) {
 /// AAPCS64 for Int and Float words, or for a Str result a frame that
 /// stores the length (x1) through the pointer after the parameters.
 fn (var g: G) exports() {
+  if g.rv {
+    g.rv_exports()
+    return
+  }
   if g.x86 {
     g.x86_exports()
     return

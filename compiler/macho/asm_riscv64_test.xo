@@ -245,6 +245,44 @@ test "riscv64 programs link: EM_RISCV executables, static and with glibc" {
   expect(rv_has(dynx, "GLIBC_2.27")) == true
 }
 
+// a weak undefined symbol's address in a static link (the runtime's
+// `lla a0, __sanitizer_start_switch_fiber`, then a test against 0): 0,
+// pc relative, not a copy relocation (decision 0645 stage 2)
+const RV_WEAK_ADDR = r#"	.text
+	.globl	_start
+	.p2align	2
+_start:
+	.weak	hook
+.Lw0:
+	auipc	a0, %pcrel_hi(hook)
+	addi	a0, a0, %pcrel_lo(.Lw0)
+	snez	a0, a0
+	li	a7, 93
+	ecall
+"#
+
+test "a static riscv64 link takes a weak undefined symbol's address as 0" {
+  let exe = rv_link(RV_WEAK_ADDR, true)
+  expect(Int(exe[18]) + Int(exe[19]) * 256) == 243
+  // _start's auipc and addi: together the distance back to address 0
+  let entry = Int(exe[24]) + Int(exe[25]) * 256 + Int(exe[26]) * 65536
+  let ph = Int(exe[32])
+  let vaddr = Int(exe[ph + 16]) + Int(exe[ph + 17]) * 256 + Int(exe[ph + 18]) * 65536
+  let off = entry - vaddr + Int(exe[ph + 8]) + Int(exe[ph + 9]) * 256 + Int(exe[ph + 10]) * 65536
+  let w0 = Int(exe[off]) + Int(exe[off + 1]) * 256 + Int(exe[off + 2]) * 65536 + Int(exe[off + 3]) * 16777216
+  let w1 = Int(exe[off + 4]) + Int(exe[off + 5]) * 256 + Int(exe[off + 6]) * 65536 + Int(exe[off + 7]) * 16777216
+  let hi = w0 >> 12
+  var lo = w1 >> 20
+  if lo >= 2048 {
+    lo -= 4096
+  }
+  var hs = hi
+  if hs >= 524288 {
+    hs -= 1048576
+  }
+  expect(entry + hs * 4096 + lo) == 0
+}
+
 // XO_RV_OUT=DIR xo test --real --run=riscv64: the two programs as files,
 // for qemu-riscv64 on the linux host
 test "riscv64 programs written for qemu" uses fs.write, env {
@@ -261,5 +299,30 @@ test "riscv64 programs written for qemu" uses fs.write, env {
       Ok(o) => os.fs.write("${dir}/${name}.o", o).or_fault("write")
       Err(e) => fault("assemble ${name}: ${e}")
     }
+  }
+}
+
+test "a riscv64 branch past 4 KiB is relaxed to the inverted branch over a jal" {
+  var src = StrBuilder.new()
+  src.write("\t.text\nf:\n\tbeq a0, a1, far\n")
+  for _ in 0..1100 {
+    src.write("\tnop\n")
+  }
+  src.write("far:\n\tret\n")
+  let relaxed = rv_relax(src.freeze().bytes(), [3], 0)
+  expect(bstr(relaxed).contains("\tbne a0, a1, .Lxo_rvfar0_3\n\tj far\n.Lxo_rvfar0_3:\n")) == true
+  match assemble_elf_rv64(relaxed) {
+    Ok(_) => {}
+    Err(e) => expect(e) == ""
+  }
+  var s2 = StrBuilder.new()
+  s2.write("\t.text\nf:\n\tbeq a0, a1, far\n")
+  for _ in 0..1100 {
+    s2.write("\tnop\n")
+  }
+  s2.write("far:\n\tret\n")
+  match assemble_elf_rv64(s2.freeze().bytes()) {
+    Ok(o) => expect(o.len() > 4400) == true
+    Err(e) => expect(e) == ""
   }
 }

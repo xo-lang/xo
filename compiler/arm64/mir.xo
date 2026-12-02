@@ -235,6 +235,8 @@ const IF_X86 = 16384
 /// K_PMOVE (with IF_NOCOAL): the copies of loop splitting (loopsplit.xo),
 /// never coalesced, each side the other's preferred register
 const IF_SPLIT = 32768
+/// an RV64 template (decision 0645 stage 2: written by rv_retarget)
+const IF_RV = 65536
 
 /// Whether instruction x has flag bit b (IF_*).
 fn (x: Inst) has(b: Int) -> Bool { x.fl & b != 0 }

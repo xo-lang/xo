@@ -279,6 +279,9 @@ pub struct Asm {
   /// riscv64 (asm_riscv64.xo, decision 0645): ELF only, 4 byte words as
   /// arm64's, `#` comments
   rv64: Bool = false
+  /// riscv64: the lines of conditional branches past 4 KiB of their
+  /// label, which assemble_elf_rv64 relaxes and assembles again
+  rv_far: List[Int] = []
   /// riscv64: whether the first $x (named with the ISA, as LLVM's) is
   /// written
   rv_isa_mapped: Bool = false

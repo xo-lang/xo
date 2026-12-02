@@ -40,22 +40,37 @@ fn is_callee(r: Int) -> Bool {
 // the emitter's, rsp and rbp the stack and frame pointers; System V
 // keeps no xmm register across a call).
 fn (g: G) gp_caller_t() -> List[Int] {
+  if g.rv {
+    return rv_gp_caller()
+  }
   if g.x86 { [10, 9, 8, 1, 2, 6, 7, 0] } else { gp_caller() }
 }
 
 fn (g: G) gp_callee_t() -> List[Int] {
+  if g.rv {
+    return rv_gp_callee()
+  }
   if g.x86 { [3, 12, 13, 14, 15] } else { gp_callee() }
 }
 
 fn (g: G) fp_caller_t() -> List[Int] {
+  if g.rv {
+    return rv_fp_caller()
+  }
   if g.x86 { [40, 41, 42, 43, 44, 45, 39, 38, 37, 36, 35, 34, 33, 32] } else { fp_caller() }
 }
 
 fn (g: G) fp_callee_t() -> List[Int] {
+  if g.rv {
+    return rv_fp_callee()
+  }
   if g.x86 { [] } else { fp_callee() }
 }
 
 fn (g: G) is_callee_t(r: Int) -> Bool {
+  if g.rv {
+    return rv_is_callee(r)
+  }
   if g.x86 { r == 3 || (r >= 12 && r <= 15) } else { is_callee(r) }
 }
 
@@ -1770,6 +1785,9 @@ fn (g: G) abi_locs(srcs: List[Src]) -> List[Loc] {
 /// windows/arm64, whose arguments all take x0 to x7 and then the stack
 /// (decision 0569).
 fn (g: G) call_locs(srcs: List[Src], vfix: Int) -> List[Loc] {
+  if g.rv {
+    return g.rv_call_locs(srcs)
+  }
   if g.x86 {
     return g.x86_call_locs(srcs, vfix)
   }

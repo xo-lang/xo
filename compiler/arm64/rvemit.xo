@@ -1,0 +1,707 @@
+// riscv64's emitter (decision 0645 stage 2): rv_retarget's MIR, after
+// register allocation, as RV64 assembly (GNU syntax, enc_riscv64.xo's
+// input). The frame follows arm64's, so the front half's offsets hold:
+// s0 is arm64's x29 and points at the saved s0 and ra pair (s0 + 16 is
+// the CFA and the first incoming stack word); sp + 0 is the outgoing
+// argument area.
+//
+// The emitter's registers: t5 breaks a cycle of parallel moves (ft10 for
+// floats), t6 computes an address past a 12 bit offset, ft11 copies a
+// slot to a slot (fld and fsd move the bits of any word). Templates use
+// t5 and t6 too, never across an instruction.
+
+/// The register a frame location's base names (MLoc.base): arm64's names,
+/// as the front half writes them.
+fn rv_base(base: Str) -> Str {
+  match base {
+    "sp" => "sp"
+    "x29" => "s0"
+    _ => {
+      let r = rvop(base)
+      if r.is_empty() { "?${base}" } else { r }
+    }
+  }
+}
+
+/// A load or store (op, as ld, sd, fld, fsd) of register name r at l: the
+/// offset form within 12 bits, else the address in t6.
+fn rv_mem_at(op: Str, r: Str, l: MLoc) -> Str {
+  let base = rv_base(l.base)
+  if rv_imm12(l.off) {
+    return "\t${op} ${r}, ${l.off}(${base})\n"
+  }
+  "\tli t6, ${l.off}\n\tadd t6, ${base}, t6\n\t${op} ${r}, 0(t6)\n"
+}
+
+/// d = sp + off (or base + off), through t6 past 12 bits.
+fn rv_add_off(d: Str, base: Str, off: Int) -> Str {
+  if rv_imm12(off) {
+    return "\taddi ${d}, ${base}, ${off}\n"
+  }
+  "\tli t6, ${off}\n\tadd ${d}, ${base}, t6\n"
+}
+
+/// Puts the value src (not a location) in register r.
+fn (g: G) rv_put(var b: List[Str], r: Int, src: MSrc) {
+  let rn = rv_reg(r)
+  let fp = r >= FP_BASE
+  match src.kind {
+    M_ZERO => b.push(if fp { "\tfmv.d.x ${rn}, zero\n" } else { "\tmv ${rn}, zero\n" })
+    M_IMM => {
+      if fp {
+        b.push("\tli t6, ${src.imm}\n\tfmv.d.x ${rn}, t6\n")
+      } else {
+        b.push("\tli ${rn}, ${src.imm}\n")
+      }
+    }
+    M_SYM => b.push("\tlla ${rn}, ${src.sym}\n")
+    M_FRAME => b.push(rv_add_off(rn, "sp", g.fr.out_off))
+    M_MEM => b.push(rv_add_off(rn, "sp", g.fr.mem_off + src.imm))
+    M_OUTW => b.push(rv_add_off(rn, "sp", src.imm))
+    _ => b.push("\t# ?src ${src.kind}\n")
+  }
+}
+
+/// One move: register, slot, or value to register or slot.
+fn (var g: G) rv_move(var b: List[Str], dst: MLoc, src: MSrc) {
+  if src.kind != M_LOC {
+    if dst.reg >= 0 {
+      g.rv_put(b, dst.reg, src)
+      return
+    }
+    if src.kind == M_ZERO {
+      b.push(rv_mem_at("sd", "zero", dst))
+      return
+    }
+    g.rv_put(b, 30, src)
+    b.push(rv_mem_at("sd", "t5", dst))
+    return
+  }
+  let sl = src.l
+  if dst.wide || sl.wide {
+    g.fail("riscv64: ${g.f.name}: a wide value's move (decision 0323) is not written yet")
+    return
+  }
+  if dst.reg >= 0 && sl.reg >= 0 {
+    let dfp = dst.reg >= FP_BASE
+    let sfp = sl.reg >= FP_BASE
+    let d = rv_reg(dst.reg)
+    let s = rv_reg(sl.reg)
+    b.push(if !dfp && !sfp { "\tmv ${d}, ${s}\n" } else if dfp && sfp { "\tfmv.d ${d}, ${s}\n" } else if dfp { "\tfmv.d.x ${d}, ${s}\n" } else { "\tfmv.x.d ${d}, ${s}\n" })
+  } else if dst.reg >= 0 {
+    b.push(rv_mem_at(if dst.reg >= FP_BASE { "fld" } else { "ld" }, rv_reg(dst.reg), sl))
+  } else if sl.reg >= 0 {
+    b.push(rv_mem_at(if sl.reg >= FP_BASE { "fsd" } else { "sd" }, rv_reg(sl.reg), dst))
+  } else {
+    b.push(rv_mem_at("fld", "ft11", sl))
+    b.push(rv_mem_at("fsd", "ft11", dst))
+  }
+}
+
+/// The moves as if at once (emit.xo parallel): each move whose
+/// destination no other pending move reads, a cycle broken through t5
+/// (ft10 for a float), the values last.
+fn (var g: G) rv_parallel(var b: List[Str], moves: List[Move]) {
+  var pending: List[Move] = []
+  var consts: List[Move] = []
+  for m in moves {
+    if m.src.kind != M_LOC {
+      consts.push(m)
+      continue
+    }
+    if same_loc(m.dst, m.src.l) {
+      continue
+    }
+    pending.push(m)
+  }
+  if pending.len() > PAR_SMALL {
+    for m in par_order(pending, MLoc{reg: 30}, MLoc{reg: RV_FT10}, true) {
+      g.rv_move(b, m.dst, m.src)
+    }
+  } else {
+    while !pending.is_empty() {
+      var progress = false
+      for (i, m) in pending.indexed() {
+        var read = false
+        for (j, o) in pending.indexed() {
+          if j != i && same_loc(o.src.l, m.dst) {
+            read = true
+            break
+          }
+        }
+        if !read {
+          g.rv_move(b, m.dst, m.src)
+          pending = pending[0..i] + pending[i + 1..pending.len()]
+          progress = true
+          break
+        }
+      }
+      if progress {
+        continue
+      }
+      let m = pending[0]
+      let tmp = MLoc{reg: if m.dst.reg >= FP_BASE { RV_FT10 } else { 30 }}
+      g.rv_move(b, tmp, MSrc{kind: M_LOC, l: m.dst})
+      for j in 0..pending.len() {
+        if same_loc(pending[j].src.l, m.dst) {
+          pending[j].src.l = tmp
+        }
+      }
+    }
+  }
+  for m in consts {
+    g.rv_move(b, m.dst, m.src)
+  }
+}
+
+/// Emits the current function for riscv64.
+fn (var g: G) rv_emit() {
+  g.nfunc += 1
+  var fr = Frame{out_args: g.out_arg_bytes()}
+  var calls = false
+  var pads = false
+  for b in g.order {
+    for inst in g.blocks[b].insts {
+      calls = calls || (inst.kind == K_CALL && !inst.has(IF_TAIL)) || inst.has(IF_FRAME)
+      pads = pads || inst.pad >= 0
+    }
+  }
+  // a function with landing pads has a frame: its fault stubs' calls are
+  // call sites of the body's table (arm64's leaf_pad_entry is not needed)
+  fr.leaf = !calls && !pads && g.saved.is_empty() && g.slots == 0 && !g.out && g.mem_bytes == 0
+  fr.out_off = fr.out_args
+  fr.spill_base = fr.out_off
+  if g.out {
+    fr.spill_base += 8
+  }
+  fr.mem_off = fr.spill_base + 8 * g.slots
+  // the callee saved registers below the s0 and ra pair, at the top
+  let pushed = 16 + 8 * g.saved.len()
+  fr.size = align16(fr.mem_off + g.mem_bytes + pushed)
+  fr.save_base = fr.size - pushed
+  if fr.leaf {
+    fr.size = 0
+  }
+  g.fr = fr
+  g.shrink = false
+  var b: List[Str] = []
+  b.push("# func ${g.f.name}\n")
+  if g.shared_def() {
+    b.push(g.weak_def(g.fname(g.f.name)))
+  }
+  g.func_header(b, g.fname(g.f.name), false)
+  g.cfi_start(b, pads)
+  g.rv_prologue(b)
+  for (bi, mb) in g.order.indexed() {
+    let next = if bi + 1 < g.order.len() { g.order[bi + 1] } else { -1 }
+    b.push("${g.label(mb)}:\n")
+    g.cur = mb
+    g.ended = false
+    for (k, inst) in g.blocks[mb].insts.indexed() {
+      if g.ended {
+        break
+      }
+      g.pos = g.blocks[mb].start + 4 * k
+      g.rv_emit_inst(b, inst, next)
+      g.pos = -1
+    }
+  }
+  if g.fr.leaf && !g.stubs.is_empty() {
+    // a leaf function's fault stubs make a frame record before their call
+    b.push("\t.cfi_def_cfa s0, 16\n\t.cfi_offset ra, -8\n\t.cfi_offset s0, -16\n")
+  }
+  b.push(g.stubs.join(""))
+  b.push("\t.cfi_endproc\n")
+  // the call site table (GCC's, decision 0085), as arm64's
+  let sites = g.sites + g.stub_sites
+  if pads || !sites.is_empty() {
+    g.lsda(sites, g.func_begin())
+  }
+  let fnm = g.fname(g.f.name)
+  b.push("\t.size ${fnm}, .-${fnm}\n\n")
+  g.push_fn_text(b.join(""))
+}
+
+/// The frame: sp lowered by its size, ra and s0 stored at its top and
+/// the callee saved registers below them, s0 set to the pair (arm64's
+/// x29), and the unwind rules.
+fn (g: G) rv_prologue(var b: List[Str]) {
+  let fr = g.fr
+  if fr.leaf {
+    return
+  }
+  b.push(rv_add_off("sp", "sp", -fr.size))
+  b.push(rv_mem_at("sd", "ra", MLoc{reg: -1, base: "sp", off: fr.size - 8}))
+  b.push(rv_mem_at("sd", "s0", MLoc{reg: -1, base: "sp", off: fr.size - 16}))
+  for (k, r) in g.saved.indexed() {
+    b.push(rv_mem_at(if r >= FP_BASE { "fsd" } else { "sd" }, rv_reg(r), MLoc{reg: -1, base: "sp", off: fr.size - 24 - 8 * k}))
+  }
+  b.push(rv_add_off("s0", "sp", fr.size - 16))
+  b.push("\t.cfi_def_cfa s0, 16\n\t.cfi_offset ra, -8\n\t.cfi_offset s0, -16\n")
+  for (k, r) in g.saved.indexed() {
+    b.push("\t.cfi_offset ${rv_reg(r)}, ${-24 - 8 * k}\n")
+  }
+}
+
+/// The frame undone (before a return): the saved registers loaded, sp
+/// back.
+fn (g: G) rv_unframe(var b: List[Str]) {
+  let fr = g.fr
+  if fr.leaf {
+    return
+  }
+  for (k, r) in g.saved.indexed() {
+    b.push(rv_mem_at(if r >= FP_BASE { "fld" } else { "ld" }, rv_reg(r), MLoc{reg: -1, base: "sp", off: fr.size - 24 - 8 * k}))
+  }
+  b.push(rv_mem_at("ld", "ra", MLoc{reg: -1, base: "sp", off: fr.size - 8}))
+  b.push(rv_mem_at("ld", "s0", MLoc{reg: -1, base: "sp", off: fr.size - 16}))
+  b.push(rv_add_off("sp", "sp", fr.size))
+}
+
+/// A register for a spilled operand of the instruction at g.pos: t3 or
+/// t4 (rv_gp_scratch) for an integer, then a caller saved register no
+/// value holds there, not in taken (t5 and t6 are the templates'); -1
+/// when none is free.
+fn (g: G) rv_scratch_reg(fp: Bool, taken: List[Int]) -> Int {
+  if !fp {
+    for r in rv_gp_scratch() {
+      if !taken.contains(r) {
+        return r
+      }
+    }
+  }
+  if g.pos < 0 || g.occ_regs.is_empty() {
+    return -1
+  }
+  let span = [rng(g.pos, g.pos + 3)]
+  for r in if fp { rv_fp_caller() } else { rv_gp_caller() } {
+    if taken.contains(r) || r >= g.occ_regs.len() {
+      continue
+    }
+    if !overlaps_sorted(g.occ_regs[r], span) {
+      return r
+    }
+  }
+  -1
+}
+
+/// Expands an RV template: its operands' registers, a spilled use loaded
+/// before, a spilled definition stored after.
+fn (var g: G) rv_emit_plain(var b: List[Str], inst: Inst) {
+  var uregs: Map[Int, Int] = {}
+  var taken: List[Int] = []
+  for d in inst.defs {
+    let (l, ok) = g.vloc(d)
+    if ok && l.reg >= 0 {
+      taken.push(l.reg)
+    }
+  }
+  for (k, v) in inst.us.indexed() {
+    if v == 0 {
+      uregs[k] = 0
+      continue
+    }
+    let (l, _) = g.vloc(v)
+    if l.reg >= 0 {
+      uregs[k] = l.reg
+      taken.push(l.reg)
+    }
+  }
+  for (k, v) in inst.us.indexed() {
+    if uregs.contains(k) || !inst.text.contains("$u${k}") {
+      continue
+    }
+    let r = g.rv_scratch_reg(g.fp[v], taken)
+    if r < 0 {
+      g.fail("internal: riscv64: no free register for a spilled operand in ${g.f.name}")
+      return
+    }
+    let (l, _) = g.vloc(v)
+    b.push(rv_mem_at(if g.fp[v] { "fld" } else { "ld" }, rv_reg(r), l))
+    uregs[k] = r
+    taken.push(r)
+  }
+  var dregs: List[Int] = []
+  var stores: List[Str] = []
+  for d in inst.defs {
+    let (l, ok) = g.vloc(d)
+    if ok && l.reg >= 0 {
+      dregs.push(l.reg)
+      continue
+    }
+    let r = g.rv_scratch_reg(g.fp[d], taken)
+    if r < 0 {
+      g.fail("internal: riscv64: no free register for a spilled result in ${g.f.name}")
+      return
+    }
+    taken.push(r)
+    dregs.push(r)
+    if ok {
+      stores.push(rv_mem_at(if g.fp[d] { "fsd" } else { "sd" }, rv_reg(r), l))
+    }
+  }
+  let text = rv_subst(inst.text.replace("$OUT", "${g.fr.out_off}"), uregs, dregs)
+  if inst.has(IF_HAS_FAULT) {
+    // the branch to the fault stub: its label, and the stub (the fault
+    // call's arguments moved, the call, which does not return)
+    g.nstub += 1
+    let lab = g.local("${g.lbl_prefix()}_fault${g.nstub}")
+    for ln in text.split("\n") {
+      let tl = ln.trim()
+      if tl.is_empty() {
+        continue
+      }
+      if tl.starts_with(RV_FAULT) {
+        b.push("\t${tl[RV_FAULT.len()..tl.len()]}, ${lab}\n")
+      } else {
+        b.push("${ln}\n")
+      }
+    }
+    var sb: List[Str] = ["${lab}:\n"]
+    if g.fr.leaf {
+      sb.push("\taddi sp, sp, -16\n\tsd ra, 8(sp)\n\tsd s0, 0(sp)\n\tmv s0, sp\n")
+    }
+    g.rv_parallel(sb, g.call_moves(inst.fargs(), "sp", 0))
+    if inst.pad >= 0 {
+      // the fault's unwinding runs this function's pad
+      let (from2, to2) = g.call_site_labels()
+      g.stub_sites.push(CallSite{from: from2, to: to2, pad: g.pad_of(inst.pad)})
+      sb.push("${from2}:\n\tcall ${inst.ffn()}\n${to2}:\n\tebreak\n")
+    } else {
+      sb.push("\tcall ${inst.ffn()}\n\tebreak\n")
+    }
+    g.stubs.push(sb.join(""))
+  } else {
+    b.push(text)
+  }
+  for s in stores {
+    b.push(s)
+  }
+}
+
+/// Template text with `$uN` and `$dN` replaced by the registers' names,
+/// a line each, tab indented.
+fn rv_subst(text: Str, uregs: Map[Int, Int], dregs: List[Int]) -> Str {
+  var out = StrBuilder.new()
+  for l0 in text.split("\n") {
+    let l = l0.trim()
+    if l.is_empty() {
+      continue
+    }
+    let tb = l.bytes()
+    out.write("\t")
+    var from = 0
+    var i = 0
+    while i < tb.len() {
+      if tb[i] == '$' && i + 2 < tb.len() + 1 && i + 1 < tb.len() && (tb[i + 1] == 'u' || tb[i + 1] == 'd') {
+        let (k, j) = operand_num(tb, i + 2)
+        if j > i + 2 {
+          let r = if tb[i + 1] == 'u' { uregs.get(k) ?? -1 } else if k < dregs.len() { dregs[k] } else { -1 }
+          out.write(l[from..i])
+          out.write(rv_reg(r))
+          i = j
+          from = j
+          continue
+        }
+      }
+      i += 1
+    }
+    out.write(l[from..tb.len()])
+    out.write("\n")
+  }
+  out.freeze()
+}
+
+fn (var g: G) rv_emit_inst(var b: List[Str], inst: Inst, next: Int) {
+  if inst.kind == K_PLAIN {
+    g.rv_emit_plain(b, inst)
+  } else if inst.kind == K_PMOVE {
+    var ms: List[Move] = []
+    for (k, d) in inst.defs.indexed() {
+      if inst.srcs[k].kind == S_DEAD {
+        continue
+      }
+      let (l, ok) = g.vloc(d)
+      if ok {
+        ms.push(Move{dst: l, src: g.msrc_of(inst.srcs[k])})
+      }
+    }
+    g.rv_parallel(b, ms)
+  } else if inst.kind == K_CALL {
+    var saves: List[Move] = []
+    var loads: List[Move] = []
+    for (r, sl) in inst.csave {
+      let at = MLoc{reg: -1, base: "sp", off: slot_off(g.fr, sl)}
+      saves.push(Move{dst: at, src: MSrc{kind: M_LOC, l: MLoc{reg: r}}})
+      loads.push(Move{dst: MLoc{reg: r}, src: MSrc{kind: M_LOC, l: at}})
+    }
+    if !saves.is_empty() {
+      g.rv_parallel(b, saves)
+    }
+    g.rv_parallel(b, g.call_moves_v(inst.srcs, "sp", 0, inst.vfix))
+    if inst.has(IF_TAIL) {
+      // a tail call (shrink.xo mark_tails): the frame undone, a jump (tail
+      // goes through t1, which holds no argument)
+      g.rv_unframe(b)
+      if inst.has(IF_INDIRECT) {
+        b.push("\tjr a0\n")
+      } else if inst.has(IF_CPTR) {
+        b.push("\tjr ${rv_reg(10 + inst.srcs.len() - 1)}\n")
+      } else {
+        b.push("\ttail ${inst.sym}\n")
+      }
+      g.ended = true
+      return
+    }
+    var cs_to = ""
+    if inst.pad >= 0 {
+      let (from, to) = g.call_site_labels()
+      b.push("${from}:\n")
+      g.sites.push(CallSite{from: from, to: to, pad: g.pad_of(inst.pad)})
+      cs_to = to
+    }
+    if inst.has(IF_INDIRECT) {
+      b.push("\tjalr a0\n")
+    } else if inst.has(IF_SVC) {
+      // rt.sys6: the number is the seventh argument (a6); Linux reads a7
+      b.push("\tmv a7, a6\n\tecall\n")
+    } else if inst.has(IF_CPTR) {
+      b.push("\tjalr ${rv_reg(10 + inst.srcs.len() - 1)}\n")
+    } else {
+      b.push("\tcall ${inst.sym}\n")
+    }
+    if !cs_to.is_empty() {
+      b.push("${cs_to}:\n")
+    }
+    if inst.has(IF_NORET) {
+      return
+    }
+    var ms: List[Move] = []
+    for (k, l) in g.abi_locs(regs(inst.defs)).indexed() {
+      var src = MLoc{reg: l.reg}
+      if l.reg < 0 {
+        src = MLoc{reg: -1, base: "sp", off: 8 * l.slot}
+      }
+      let (d, ok) = g.vloc(inst.defs[k])
+      if ok {
+        ms.push(Move{dst: d, src: MSrc{kind: M_LOC, l: src}})
+      }
+    }
+    g.rv_parallel(b, ms)
+    if !loads.is_empty() {
+      g.rv_parallel(b, loads)
+    }
+  } else if inst.kind == K_ENTRY {
+    var ms: List[Move] = []
+    for (k, l) in g.abi_locs(regs(inst.defs)).indexed() {
+      var src = MLoc{reg: l.reg}
+      if l.reg < 0 {
+        src = MLoc{reg: -1, base: "sp", off: g.fr.size + 8 * l.slot}
+      }
+      let (d, ok) = g.vloc(inst.defs[k])
+      if ok {
+        ms.push(Move{dst: d, src: MSrc{kind: M_LOC, l: src}})
+      }
+    }
+    g.rv_parallel(b, ms)
+  } else if inst.kind == K_RET {
+    var ms: List[Move] = []
+    for (k, l) in g.abi_locs(inst.srcs).indexed() {
+      if inst.srcs[k].kind == S_DEAD {
+        continue
+      }
+      var dst = MLoc{reg: l.reg}
+      if l.reg < 0 {
+        dst = MLoc{reg: -1, base: "sp", off: g.fr.size + 8 * l.slot}
+      }
+      ms.push(Move{dst: dst, src: g.msrc_of(inst.srcs[k])})
+    }
+    g.rv_parallel(b, ms)
+    g.rv_unframe(b)
+    b.push("\tret\n")
+    g.ended = true
+  } else if inst.kind == K_JUMP {
+    let t = g.fwd(inst.targets[0])
+    if t != next {
+      b.push("\tj ${g.label(t)}\n")
+    }
+  } else if inst.kind == K_CONDBR {
+    g.rv_emit_condbr(b, inst, next)
+  } else if inst.kind == K_SWITCH {
+    g.rv_emit_switch(b, inst)
+  } else if inst.kind == K_TRAP {
+    b.push("\tebreak\n")
+  } else {
+    g.fail("riscv64: ${g.f.name}: an instruction of kind ${inst.kind}")
+  }
+}
+
+/// A conditional branch rv_retarget joined with its compare (RV_BR in
+/// cond): the compare's lines, the branch to the taken target, and a jump
+/// to the other unless it falls through.
+fn (var g: G) rv_emit_condbr(var b: List[Str], inst: Inst, next: Int) {
+  if !inst.cond.starts_with(RV_BR) {
+    g.fail("internal: riscv64: ${g.f.name}: a branch rv_retarget did not translate")
+    return
+  }
+  let t = g.fwd(inst.targets[0])
+  let f = g.fwd(inst.targets[1])
+  if !inst.text.is_empty() {
+    g.rv_emit_plain(b, Inst{kind: K_PLAIN, text: inst.text, us: inst.us})
+  }
+  if t == f {
+    if t != next {
+      b.push("\tj ${g.label(t)}\n")
+    }
+    return
+  }
+  // the branch's operands named by register (rv_subst over one line)
+  var uregs: Map[Int, Int] = {}
+  var taken: List[Int] = []
+  for (k, v) in inst.us.indexed() {
+    let (l, _) = g.vloc(v)
+    uregs[k] = if v == 0 { 0 } else { l.reg }
+    if v != 0 && l.reg < 0 {
+      // a spilled operand: loaded into a caller saved register free here
+      // (t5 and t6 may hold the compare's result)
+      let r = g.rv_scratch_reg(false, taken)
+      if r < 0 {
+        g.fail("internal: riscv64: ${g.f.name}: no register for a branch's spilled operand")
+        return
+      }
+      b.push(rv_mem_at("ld", rv_reg(r), l))
+      taken.push(r)
+      uregs[k] = r
+    }
+  }
+  let br = inst.cond[RV_BR.len()..inst.cond.len()]
+  if t == next {
+    b.push("${rv_subst(rv_inv_branch(br), uregs, []).trim_end()}, ${g.label(f)}\n")
+  } else {
+    b.push("${rv_subst(br, uregs, []).trim_end()}, ${g.label(t)}\n")
+    if f != next {
+      b.push("\tj ${g.label(f)}\n")
+    }
+  }
+}
+
+/// Emits a K_SWITCH as arm64's emit_switch: an index outside the table
+/// goes to the last target; the table holds 32-bit offsets from its own
+/// label, after the function's code.
+fn (var g: G) rv_emit_switch(var b: List[Str], inst: Inst) {
+  let lo = Int.parse(inst.text) ?? 0
+  let n = inst.targets.len() - 1
+  let (l, _) = g.vloc(inst.us[0])
+  var idx = "t6"
+  if l.reg >= 0 {
+    idx = rv_reg(l.reg)
+  } else {
+    b.push(rv_mem_at("ld", "t6", l))
+  }
+  if lo != 0 {
+    // (t5 the constant's register: idx may be t6)
+    b.push(if rv_imm12(-lo) { "\taddi t6, ${idx}, ${-lo}\n" } else { "\tli t5, ${-lo}\n\tadd t6, ${idx}, t5\n" })
+    idx = "t6"
+  }
+  let tab = g.local("${g.lbl_prefix()}_jt${g.blocks[g.cur].id}")
+  b.push("\tli t5, ${n - 1}\n")
+  b.push("\tbltu t5, ${idx}, ${g.label(g.fwd(inst.targets[n]))}\n")
+  b.push("\tslli t6, ${idx}, 2\n\tlla t5, ${tab}\n\tadd t6, t5, t6\n\tlw t6, 0(t6)\n\tadd t5, t5, t6\n\tjr t5\n")
+  var tb: List[Str] = ["\t.p2align 2\n${tab}:\n"]
+  for t in inst.targets[0..n] {
+    tb.push("\t.long ${g.label(g.fwd(t))}-${tab}\n")
+  }
+  g.stubs.push(tb.join(""))
+  g.ended = true
+}
+
+/// Whether n fits a signed 32-bit word.
+fn rv_fits32(n: Int) -> Bool { n >= -2147483648 && n <= 2147483647 }
+
+/// n's low 12 bits, sign extended.
+fn rv_sext12(n: Int) -> Int {
+  let lo = n & 0xfff
+  if lo >= 2048 { lo - 4096 } else { lo }
+}
+
+/// The lines that put the constant v in rd, as LLVM's RISCVMatInt
+/// (generateInstSeqImpl, without its shorter alternatives): a 32-bit
+/// value in lui and addiw (or addi alone); a wider one as the value less
+/// its low 12 bits, shifted down past its trailing zeros, built so, then
+/// slli and addi.
+pub fn rv_li_lines(rd: Str, v: Int) -> List[Str] {
+  if rv_fits32(v) {
+    let hi = ((v + 0x800) >> 12) & 0xfffff
+    let lo = rv_sext12(v)
+    var out: List[Str] = []
+    if hi != 0 {
+      out.push("lui ${rd}, ${hi}")
+    }
+    if lo != 0 || hi == 0 {
+      out.push(if hi != 0 { "addiw ${rd}, ${rd}, ${lo}" } else { "addi ${rd}, zero, ${lo}" })
+    }
+    return out
+  }
+  let lo = rv_sext12(v)
+  var w = v.wrapping_sub(lo)
+  var sh = 0
+  if !rv_fits32(w) {
+    sh = w.trailing_zeros()
+    w = w >> sh
+    if sh > 12 && !rv_imm12(w) && rv_fits32(w << 12) {
+      sh -= 12
+      w = w << 12
+    }
+  }
+  var out = rv_li_lines(rd, w)
+  if sh != 0 {
+    out.push("slli ${rd}, ${rd}, ${sh}")
+  }
+  if lo != 0 {
+    out.push("addi ${rd}, ${rd}, ${lo}")
+  }
+  out
+}
+
+/// Expands the pseudo instructions the riscv64 assembler leaves to its
+/// emitter (compiler/macho enc_riscv64.xo): `li` of a constant wider than
+/// 32 bits (rv_li_lines) and `lla rd, sym` (auipc with %pcrel_hi and addi
+/// with %pcrel_lo of a label at the auipc, as clang expands it); drops
+/// `.option` lines.
+pub fn rv_expand(text: Str) -> Str {
+  var b = StrBuilder.new()
+  var n = 0
+  for ln in text.split("\n") {
+    let t = ln.trim()
+    if t.starts_with(".option ") {
+      // the LLVM emitter's shared bodies state the F and D extensions for
+      // clang's module asm; this assembler takes RV64GC whole
+      continue
+    }
+    if t.starts_with("li ") {
+      let ops = t[3..t.len()].split(",")
+      if ops.len() == 2 {
+        if let Some(v) = Int.parse(ops[1].trim()) {
+          if !rv_fits32(v) {
+            for l in rv_li_lines(ops[0].trim(), v) {
+              b.write("\t${l}\n")
+            }
+            continue
+          }
+        }
+      }
+    } else if t.starts_with("lla ") {
+      let ops = t[4..t.len()].split(",")
+      if ops.len() == 2 {
+        n += 1
+        let lab = ".Lxo_rvpc${n}"
+        let rd = ops[0].trim()
+        b.write("${lab}:\n\tauipc ${rd}, %pcrel_hi(${ops[1].trim()})\n\taddi ${rd}, ${rd}, %pcrel_lo(${lab})\n")
+        continue
+      }
+    }
+    b.write(ln)
+    b.write("\n")
+  }
+  b.freeze()
+}

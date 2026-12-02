@@ -336,9 +336,18 @@ fn rv_imm(b: Bytes) -> Int { parse_int(b) ?? RV_NOIMM }
 /// The encoding of instruction m with operands ops.
 pub fn rv_encode(m: Str, ops: List[Bytes]) -> RvEnc {
   let n = ops.len()
+  // the floating point control and status register's aliases (the
+  // preemption stub saves it across the handler)
+  if m == "frcsr" && n == 1 {
+    return rv_encode("csrrs", [ops[0], b"fcsr", b"zero"])
+  }
+  if m == "fscsr" && n == 1 {
+    return rv_encode("csrrw", [b"zero", b"fcsr", ops[0]])
+  }
   // R-type integer instructions: (funct7, funct3, opcode)
   let r = rv_r_op(m)
-  if r.0 >= 0 {
+  if r.0 >= 0 && !(m == "add" && n == 4) {
+    // (add's four operand form, %tprel_add, below)
     if n != 3 {
       return rv_bad()
     }

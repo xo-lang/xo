@@ -19,3 +19,12 @@ Status: Observed (Xo Lang 1, 2026-11-15, decision 0645 stage 1)
 - Download qemu-user (with libc6-riscv64-cross for the dynamic loader) and run
   `qemu-riscv64`, `-L .../usr/riscv64-linux-gnu` for a glibc program
   (infrastructure/offload.md, riscv64 tools on host 2).
+
+## Observed: qemu-riscv64 says "Exec format error" for a file it may not run (2026-12-02)
+- Symptom: `qemu-riscv64 /work/in/prog` prints `Error while loading
+  /work/in/prog: Exec format error` for a valid static riscv64 ELF.
+- Cause: the file had no execute bit (an `offload.sh --put` file is root's,
+  mode 644, and the job user cannot chmod it); qemu-user reports that as
+  ENOEXEC, not as a permission error.
+- Fix: copy it into a directory the job owns, `chmod +x`, then run it
+  (task #1175's qrun.sh).

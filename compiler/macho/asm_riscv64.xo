@@ -8,17 +8,99 @@
 // R_RISCV_RELAX.
 
 /// assemble_elf_rv64: the ELF riscv64 object of src.
-pub fn assemble_elf_rv64(src: Bytes) -> Result[Bytes, Str] {
-  var a = Asm{elf: true, rv64: true}
-  a.parse(src)
-  if !a.err.is_empty() {
-    return Err(a.err)
+pub fn assemble_elf_rv64(src0: Bytes) -> Result[Bytes, Str] {
+  var src = src0
+  // a conditional branch past 4 KiB of its label becomes the inverted
+  // branch over a jal, as LLVM's assembler relaxes it (RISCVAsmBackend
+  // relaxInstruction); each round only grows the code, so the rounds end
+  for round in 0..64 {
+    var a = Asm{elf: true, rv64: true}
+    a.parse(src)
+    if !a.err.is_empty() {
+      return Err(a.err)
+    }
+    a.finish()
+    if !a.err.is_empty() {
+      return Err(a.err)
+    }
+    if a.rv_far.is_empty() {
+      return Ok(a.write_elf())
+    }
+    src = rv_relax(src, a.rv_far, round)
   }
-  a.finish()
-  if !a.err.is_empty() {
-    return Err(a.err)
+  Err("riscv64: branch relaxation did not settle")
+}
+
+/// The branch that jumps when m (a conditional branch) does not, "" for
+/// another mnemonic.
+fn rv_inv_br(m: Str) -> Str {
+  match m {
+    "beq" => "bne"
+    "bne" => "beq"
+    "blt" => "bge"
+    "bge" => "blt"
+    "bltu" => "bgeu"
+    "bgeu" => "bltu"
+    "bgt" => "ble"
+    "ble" => "bgt"
+    "bgtu" => "bleu"
+    "bleu" => "bgtu"
+    "beqz" => "bnez"
+    "bnez" => "beqz"
+    "bltz" => "bgez"
+    "bgez" => "bltz"
+    "blez" => "bgtz"
+    "bgtz" => "blez"
+    _ => ""
   }
-  Ok(a.write_elf())
+}
+
+/// src with the branches on lines far (1-based) relaxed: `b<c> ops, L`
+/// as `b<!c> ops, next` and `j L` (a label of round's).
+fn rv_relax(src: Bytes, far: List[Int], round: Int) -> Bytes {
+  var want: Map[Int, Bool] = {}
+  for l in far {
+    want[l] = true
+  }
+  var o = new_out(src.len() + 32 * far.len())
+  var i = 0
+  var line = 0
+  let n = src.len()
+  while i < n {
+    var j = i
+    while j < n && src[j] != '\n' {
+      j += 1
+    }
+    line += 1
+    let l = src[i..j]
+    var done = false
+    if want.contains(line) {
+      let t = trim(l)
+      var k = 0
+      while k < t.len() && !is_space(t[k]) {
+        k += 1
+      }
+      let inv = rv_inv_br(bstr(t[0..k]))
+      let ops = split_operands(t[k..])
+      if !inv.is_empty() && ops.len() >= 2 {
+        let lab = ".Lxo_rvfar${round}_${line}"
+        var args: List[Str] = []
+        for x in ops[0..ops.len() - 1] {
+          args.push(bstr(x))
+        }
+        o.bytes("\t${inv} ${args.join(", ")}, ${lab}\n\tj ${bstr(ops[ops.len() - 1])}\n${lab}:".bytes())
+        done = true
+      }
+    }
+    if !done {
+      o.bytes(l)
+    }
+    if j < n {
+      o.u8('\n')
+    }
+    i = j + 1
+  }
+  o.done()
 }
 
 /// One instruction line: its words, the first with its fixup.
@@ -96,9 +178,14 @@ fn (var a: Asm) rv_elf_fix(f: Fix) -> Bool {
   if local && (f.kind == FX_RV_B || f.kind == FX_RV_J) {
     let d = s.off - pc
     if f.kind == FX_RV_B {
-      if d % 2 != 0 || d < -4096 || d >= 4096 {
-        a.err = "line ${f.line}: branch out of range"
+      if d % 2 != 0 {
+        a.err = "line ${f.line}: branch to an odd offset"
         return false
+      }
+      if d < -4096 || d >= 4096 {
+        // relaxed by assemble_elf_rv64's next round
+        a.rv_far.push(f.line)
+        return true
       }
       a.sects[f.sect].words[f.at] = w | rv_b_imm(d)
     } else {

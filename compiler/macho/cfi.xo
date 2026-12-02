@@ -81,6 +81,15 @@ fn (var a: Asm) cfi(d: Str, rest: Bytes) {
       }
       a.frame.insts.push(Cfi{raw: raw, at: here, op: 5, reg: 0, off: 0})
     }
+    ".cfi_undefined" => {
+      // DW_CFA_undefined (0x07) and the register: an outermost frame's
+      // return address (riscv64's xo_fiber_entry and xo_clone's child)
+      let r = if a.amd64 { x86_dwarf_reg(trim(rest)) } else if a.rv64 { rv_dwarf_reg(trim(rest)) } else { dwarf_reg(trim(rest)) }
+      if r < 0 || r > 127 {
+        return a.fail("bad ${d} ${bstr(rest)}")
+      }
+      a.frame.insts.push(Cfi{raw: [7, r], at: here, op: 5, reg: 0, off: 0})
+    }
     ".cfi_restore" => {
       let r = if a.amd64 { x86_dwarf_reg(trim(rest)) } else if a.rv64 { rv_dwarf_reg(trim(rest)) } else { dwarf_reg(trim(rest)) }
       if r < 0 {

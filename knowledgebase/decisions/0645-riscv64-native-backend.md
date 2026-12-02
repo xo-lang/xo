@@ -285,6 +285,19 @@ cost work are:
   5, then link through elflink and run hello under qemu-riscv64 on host 2; confirm
   the frcsr and fscsr words with llvm-mc; check LLVM's riscv64 output is unchanged
   by moving its switch and unwind bodies into compiler/ssa.
+- Stage 2 resumed (Xo Lang 1, 2026-12-02, task #1175, owner decision #592):
+  rebased on main; the rest of the templates translated (float constants,
+  `extr`, the `fcmp a, a; fccmp vc` Float order as branch and select, `fcsel`,
+  `tst`/`cmn` selects, float fields through `fld`/`fsd`), and t3/t4 reserved
+  for spill reloads. Hello and bench/perf/json: 0 untranslated templates;
+  their objects (1,805,216 and 2,172,856 bytes) link static through elflink
+  (a static link takes a weak undefined symbol's address, the sanitizer
+  hooks' `lla`, as 0) and `xo build --backend=riscv64 --targets=linux/riscv64
+  -o FILE` writes the executable. Under qemu-riscv64 10.0.13 on host 4 (host 2
+  down, 2026-12-02): hello prints `hello` (stdout md5 5d41402a, as the
+  darwin/arm64 build's) and json `small 946556621`, the darwin/arm64 build's
+  checksum (the last field is its time). Next: the output goldens under qemu,
+  then the frcsr/fscsr words and LLVM's unchanged riscv64 output.
 
 ## Evidence (Xo Lang 1, 2026-12-02, task #643)
 
