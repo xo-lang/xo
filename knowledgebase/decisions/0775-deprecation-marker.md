@@ -68,8 +68,9 @@ The form is `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESS
 
 - `SINCE`, required: the release that first reports it (`0.57` or
   `0.57.1`). An unparsable SINCE is XO0926 in the declaring module. In
-  std a SINCE later than std/VERSION's minor is XO0926 too (a std marker
-  cannot be added ahead of its release); a user module's versions are
+  std a SINCE later than the minor after std/VERSION is XO0926 too (main
+  keeps the last release's VERSION while the next minor is made, so a
+  marker names at most that minor); a user module's versions are
   its own, so its SINCE is not compared with anything.
 - `use NAME`, optional: the replacement, a name as a caller writes it
   (`image.Image`, `strings.cut`, `Model.Rgb`). When the replacement has

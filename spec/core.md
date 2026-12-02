@@ -29,7 +29,7 @@ programs for any OS with fast, structured, unambiguous feedback.
 - 5.5, 7.4, 8 and 10.1: the Go backend is removed (decision 0746 stage 4, 192ebf01a2): `--backend=go` is a usage error, and `xo build --hybrid` is gone (decision 0746 stage 1, 62a33dafda).
 - 9.2 and 10.1: property tests replay their corpus in `testdata/fuzz/NAME/` (decision 0764 stage B, 3152106a2c), `xo test --fuzz[=PATTERN]` fuzzes them (stage C, 562d3d351c) and `--ref` checks them against a Go reference program (decision 0764 items 7 and 8, e9cdb72e9f); std modules' fuzz harnesses are property tests (stage D, 1e5cfa4985).
 - 10.1 and 10.6: `xo vet` warns `XO0923` on Int arithmetic over decoded input that can overflow (decision 0761, 8b9918d4fc); a no-libc link that would miss a symbol fails before the compile with `XO1521` (aad582f412).
-- 10.6: `xo vet` warns `XO0924` on `png.Image`, `png.Model`, `jpeg.Image` and `jpeg.Model`, deprecated for std/image's types (decision 0578 step 6, task #1101).
+- 10.6: `png.Image`, `png.Model`, `jpeg.Image` and `jpeg.Model` are deprecated for std/image's types (decision 0578 step 6, task #1101); their markers report `XO0925` (decision 0775), and `XO0924`, the vet check first written for them, is retired unreleased.
 - 11.2: native programs on Linux and macOS write a crash bundle on a fault or an uncaught error (38e69ee63c), carrying a recorded run's effect trace so `xo replay` reproduces the crash (2a827c1021); `XO_CRASH_DIR=off` turns bundles off (8fed901cac) and a bundle's trace is capped at 1 MiB (4debded9e3).
 - 11.3: record and replay is native (decision 0350 stages 4 and 5, fec8f48e64 through 9526c2a7eb): files, the network, commands, timers, TLS and the scheduler's picks; `xo run --record` records natively by default on linux and darwin (49ff4003b4). `xo build --ring` with `XO_RING=N` keeps effect rings on the native backends (ac4c7f70a5).
 - 11.4: a native deadlock fault (`XO-F001`) names its location and the wait cycle or the blocked tasks (9f51f06364).
@@ -4177,9 +4177,9 @@ decision 0215); a test (internal/repotest) keeps this table equal to it.
 | `XO0921` | note | vet --cost | a List of constants, only read, made in a loop or in a function called from one: an allocation, a push per element and a free each time; make it a top level `const`, made once (knowledgebase/std-performance-guide.md) |
 | `XO0922` | note | vet | std/json's `encode` output (`encode`, `encode_str`, `encode_indent`, `encode_indent_str`) in a function that writes a `<script` literal, not passed through `json.html_escape`: a value holding `</script>` closes the element (std 5) |
 | `XO0923` | warning | vet | Int `+`, `-`, `*` or `<<` (or the assignment forms) on a value decoded from input (a byte of a Bytes or region.Region, a `get_`/`read_` u16 to u64 reader, a varint) that can reach 64 bits, in a function with no `if` comparing that value: a hostile input faults the program (section 8) instead of returning an error; `checked_*` or a bound first, or `// xo:allow XO0923 REASON` (decision 0761) |
-| `XO0924` | warning | vet | a program names `png.Image`, `png.Model`, `jpeg.Image` or `jpeg.Model`, which the next minor removes: png and jpeg then decode to and encode std/image's `Image` and `Model` (decision 0578 step 6, task #1101); the note names the std/image form and the conversions to use until then |
+| `XO0924` | warning | vet | retired before any release (0.57 development, task #1106): the png and jpeg image type deprecation it reported is `XO0925` from the types' `// xo:deprecated` markers (decision 0775) |
 | `XO0925` | warning | checker | a name marked `// xo:deprecated` by the module that declares it (a function, type, constant, field, variant, or the module) used from another module, outside a deprecated declaration; xo build prints at most three per name and a count; the JSON carries `deprecated_since` and `use`; `xo fix` rewrites a `use =` or `use inline` mark (decision 0775) |
-| `XO0926` | error | checker | an `// xo:deprecated` or `// xo:removed` marker that does not read, marks no declaration, names a `use` target the file cannot reach, asks `use inline` of what is not a one expression function, or (std) gives a SINCE later than std/VERSION (decision 0775) |
+| `XO0926` | error | checker | an `// xo:deprecated` or `// xo:removed` marker that does not read, marks no declaration, names a `use` target the file cannot reach, asks `use inline` of what is not a one expression function, or (std) gives a SINCE later than the minor after std/VERSION (decision 0775) |
 | `XO1001` | error | reserved | `std/sys/<os>` used outside the matching target arm (core 12.2) |
 | `XO1101` | error | checker | Go package cannot be bound (not found, does not build, main package, or binding error) (retired in 0.56 with `use go`, decision 0746) |
 | `XO1102` | error | checker | Go name exists but its signature does not map to Xo, so the binding skipped it (retired in 0.56 with `use go`, decision 0746) |
@@ -4279,7 +4279,8 @@ pub fn add_one(x: Int) -> Int { twice(x) + 1 }
 
 - `// xo:deprecated SINCE [use NAME | use = NAME | use inline] [: MESSAGE]`.
   SINCE is the release that first reports it (`0.57`, `0.57.1`); in std
-  it may not be later than std/VERSION. `use NAME` names the replacement
+  it may not be later than the minor after std/VERSION (the minor in
+  development). `use NAME` names the replacement
   as the declaring file writes it: a member of the module (`twice`,
   `Model.Rgb`) or `IMPORT.NAME` through one of the file's imports.
   `use = NAME` says the replacement has the same shape, so `xo fix`

@@ -23,6 +23,7 @@ use std/crc32
 /// into `palette`), RGBA (4, alpha premultiplied; decode makes it from
 /// opaque truecolor, so alpha is 255), NRGBA (4, not premultiplied),
 /// RGBA64 (8, big endian 16 bit channels, premultiplied), NRGBA64 (8).
+// xo:deprecated 0.57 use image.Model: the next minor removes it (decision 0578); the same variant names; a `match` over it needs a `_ =>` arm, since image.Model also has CMYK and YCbCr
 pub enum Model {
   Gray
   Gray16
@@ -36,6 +37,7 @@ pub enum Model {
 /// A raster image. `pix` has `width * height * bytes per pixel` bytes;
 /// `palette` is only for Paletted, one `0xRRGGBBAA` (not premultiplied)
 /// per index, at most 256.
+// xo:deprecated 0.57 use image.Image: the next minor removes it (decision 0578); the same fields (`use std/image`), and `img.at(x, y)` is `img.at(x, y).nrgba()`; until then `image.from_png(p)` and `im.to_png()` convert where png decodes and encodes
 pub struct Image {
   pub width: Int
   pub height: Int

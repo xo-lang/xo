@@ -415,8 +415,10 @@ fn (var c: Checker) check_mark(f: Int, mk: DepMark) uses fs.read {
     let sv = minor_of(mk.since)
     if let Some((ta, tb)) = tv {
       if let Some((sa, sb)) = sv {
-        if sa > ta || (sa == ta && sb > tb) {
-          c.report(path, "XO0926", sp, "${pre}: ${mk.since} is later than this toolchain's ${ta}.${tb}; a std marker names the minor it ships in")
+        // main keeps the last release's VERSION while the next minor is
+        // made, so a marker may name that next minor (0.57 on a 0.56.0 std)
+        if sa > ta || (sa == ta && sb > tb + 1) {
+          c.report(path, "XO0926", sp, "${pre}: ${mk.since} is later than ${ta}.${tb + 1}, the minor after this std's ${ta}.${tb}; a std marker names the minor it ships in")
         }
       }
     }

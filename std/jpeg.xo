@@ -19,6 +19,7 @@
 /// image.CMYK: 255 is full ink) and RGBA (`pix`, 4 bytes a pixel with alpha
 /// 255; Go's decoder returns it for an RGB JPEG, one with an Adobe marker
 /// that says RGB or components named R, G and B).
+// xo:deprecated 0.57 use image.Model: the next minor removes it (decision 0578); the same variant names; a `match` over it needs a `_ =>` arm, since image.Model also has the png models
 pub enum Model {
   Gray
   YCbCr
@@ -42,6 +43,7 @@ pub enum Subsample {
 /// bytes for Gray and `width * height * 4` for CMYK and RGBA; a YCbCr image
 /// has `y` of `width * height` bytes and `cb` and `cr` of `chroma_width *
 /// chroma_height` bytes each (`pix` is empty).
+// xo:deprecated 0.57 use image.Image: the next minor removes it (decision 0578); the same fields (`use std/image`); until then `image.from_jpeg(j)` and `im.to_jpeg()` convert where jpeg decodes and encodes
 pub struct Image {
   pub width: Int
   pub height: Int

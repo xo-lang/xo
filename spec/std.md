@@ -10161,8 +10161,8 @@ Go's image/png over whole buffers: `decode`, `decode_config` and `encode`
 with their `Pix` layouts, so the pixel bytes are what Go's decoder returns
 and what Go's encoder takes. Pure; decode and encode go through std/compress.
 
-`png.Image` and `png.Model` are deprecated (decision 0578 step 6,
-`xo vet` XO0924): the next minor makes std/png decode to and encode
+`png.Image` and `png.Model` are deprecated (decision 0578 step 6;
+`// xo:deprecated` markers, XO0925): the next minor makes std/png decode to and encode
 std/image's `Image` (section on std/image) and removes them.
 
 ```xo
@@ -10213,8 +10213,8 @@ ratio Go supports, restart intervals, Adobe CMYK, YCCK and RGB, and Go
 1.26's integer IDCT, so the decoded planes are the bytes Go's decoder
 returns. One `Image` struct holds Go's four decoded image types. Pure.
 
-`jpeg.Image` and `jpeg.Model` are deprecated (decision 0578 step 6,
-`xo vet` XO0924): the next minor makes std/jpeg decode to and encode
+`jpeg.Image` and `jpeg.Model` are deprecated (decision 0578 step 6;
+`// xo:deprecated` markers, XO0925): the next minor makes std/jpeg decode to and encode
 std/image's `Image` (section on std/image) and removes them.
 
 ```xo

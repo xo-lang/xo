@@ -6,10 +6,10 @@
 - Commit: this push
 - Found by: decision 0578 step 6 (task #1101), deprecation first per decision 0567
 - Go reference: image/jpeg decodes to and encodes image.Image
-- Test: cmd/xo TestVetImageTypesDeprecated (XO0924 on each written use; none in std, none for std/image's types or under `// xo:allow XO0924`)
+- Test: cmd/xo TestDeprecatedImageTypes (XO0925 on each written use of the marked types; none for std/image's types or under `// xo:allow XO0925`)
 - Shipped in: not yet released
 
-`xo vet` warns XO0924 where a program names `jpeg.Image` and `jpeg.Model`: the next minor makes std/jpeg decode to and encode `image.Image` and removes them. Write `image.Image` (the same fields) and `image.Model` (the same variant names; a `match` needs a `_ =>` arm, since image.Model has the models of both formats); until the switch, `image.from_jpeg(j)` and `im.to_jpeg()` convert where std/jpeg decodes and encodes. Nothing else changes in this release.
+The types carry `// xo:deprecated 0.57 use image.Image` and `use image.Model` markers (decision 0775), so `xo check`, `xo build` and `xo vet` warn XO0925 where a program names `jpeg.Image` and `jpeg.Model`: the next minor makes std/jpeg decode to and encode `image.Image` and removes them. Write `image.Image` (the same fields) and `image.Model` (the same variant names; a `match` needs a `_ =>` arm, since image.Model has the models of both formats); until the switch, `image.from_jpeg(j)` and `im.to_jpeg()` convert where std/jpeg decodes and encodes. Nothing else changes in this release.
 
 ## 2026-11-15: feature: `JpegErr` is an open enum (decision 0649)
 

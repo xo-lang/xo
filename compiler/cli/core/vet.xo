@@ -191,61 +191,7 @@ fn vet_modules(c: check.Checker, diags: List[Diag], ms: List[Int], own: Bool) ->
   for m in ms {
     ds = ds + vet_module(c, m)
   }
-  ds = ds + image_types_deprecated(c, ms)
   (ds, check_errors)
-}
-
-/// XO0924 (decision 0578 step 6, task #1101): a name in a program that
-/// resolves to std/png's or std/jpeg's own image types, which the next
-/// minor removes for std/image's: png.Image, png.Model, jpeg.Image and
-/// jpeg.Model (0567: a deprecation one minor before the break; png.image
-/// and jpeg.Subsample have no std/image form before it, so the break's
-/// migration notes name them). Not in std. One pass over the
-/// checker's name records, so a type, a literal, a variant and a pattern
-/// are each found where the name is written.
-fn image_types_deprecated(c: check.Checker, ms: List[Int]) -> List[Diag] {
-  var files: Map[Str, Int] = {}
-  for m in ms {
-    if c.mods[m].is_std {
-      continue
-    }
-    for f in c.mods[m].files {
-      files[c.files[f].path] = f
-    }
-  }
-  var out: List[Diag] = []
-  if files.is_empty() {
-    return out
-  }
-  for n in c.names {
-    if n.obj < 0 {
-      continue
-    }
-    let f = files.get(n.file) ?? -1
-    if f < 0 {
-      continue
-    }
-    let om = c.objs[n.obj].module
-    if om < 0 || !c.mods[om].is_std {
-      continue
-    }
-    let mp = c.mods[om].path
-    let name = c.objs[n.obj].name.to_str() ?? ""
-    let (old, new, how) = match (mp, name) {
-      ("std/png", "Image") => ("png.Image", "image.Image", "the same fields (`use std/image`), and `img.at(x, y)` is `img.at(x, y).nrgba()`; until then `image.from_png(p)` and `im.to_png()` convert where png decodes and encodes")
-      ("std/png", "Model") => ("png.Model", "image.Model", "the same variant names; a `match` over it needs a `_ =>` arm, since image.Model also has CMYK and YCbCr")
-      ("std/jpeg", "Image") => ("jpeg.Image", "image.Image", "the same fields (`use std/image`); until then `image.from_jpeg(j)` and `im.to_jpeg()` convert where jpeg decodes and encodes")
-      ("std/jpeg", "Model") => ("jpeg.Model", "image.Model", "the same variant names; a `match` over it needs a `_ =>` arm, since image.Model also has the png models")
-      _ => continue
-    }
-    if allowed(c, f, n.line, "XO0924") {
-      continue
-    }
-    var d = Diag{code: "XO0924", file: n.file, line: n.line, col: n.col, end_line: n.line, end_col: n.col + n.name.len(), message: "`${old}` is deprecated: the next minor removes it, and png and jpeg decode to and encode `${new}` (decision 0578)", warning: true}
-    d.notes.push(check.DNote{message: "write `${new}`: ${how}; `// xo:allow XO0924 reason` keeps it until the switch"})
-    out.push(d)
-  }
-  out
 }
 
 /// XO0904 (decision 0304): the files the root modules' embed constants
