@@ -1,0 +1,52 @@
+// The file system calls whose WASI arm is a fallback (task #1117):
+// File.sync and write_atomic's syncs do nothing there (write_atomic
+// then fails setting the file mode), lock and try_lock
+// fail (WASI has no locks), hard_link and same_file fail (no hard links or
+// file identities). Each line prints whether the call did what its target
+// does, so the output is the same on every target.
+fn main(os: Os) ! {
+  let out = os.stdio
+  let wasm = target.arch == TargetArch.Wasm32
+  let base = os.fs.sub(os.env.get("TMPDIR") ?? "/tmp")
+  let name = "xo-fs-wasi-fallbacks-${os.rand.int(0, 1000000000)}"
+  base.create_dir_all(name)?
+  let root = base.sub(name)
+
+  let f = root.create("s.txt")?
+  f.write(b"synced")?
+  f.sync()?
+  f.close()?
+  out.println("sync: ${root.read_text("s.txt")?}")
+  // WASI: synced, then set_mode fails (no file modes), a.txt not written
+  root.write("a.txt", b"old")?
+  match write_atomic(root, "a.txt", b"atomic") {
+    Ok(_) => out.println("write_atomic as the target: ${!wasm && root.read_text("a.txt")? == "atomic"}")
+    Err(_) => out.println("write_atomic as the target: ${wasm && root.read_text("a.txt")? == "old"}")
+  }
+
+  match root.lock("l.lock") {
+    Ok(l) => {
+      out.println("lock as the target: ${!wasm}")
+      l.unlock()
+      l.unlock()
+    }
+    Err(_) => out.println("lock as the target: ${wasm}")
+  }
+  match root.try_lock("t.lock") {
+    Ok(Some(l)) => {
+      out.println("try_lock as the target: ${!wasm}")
+      l.unlock()
+    }
+    Ok(None) => out.println("try_lock as the target: false (busy)")
+    Err(_) => out.println("try_lock as the target: ${wasm}")
+  }
+  match hard_link(root, "s.txt", "h.txt") {
+    Ok(_) => out.println("hard_link as the target: ${!wasm}")
+    Err(e) => out.println("hard_link as the target: ${wasm && e is FsErr.Io(..)}")
+  }
+  match same_file(root, "s.txt", "a.txt") {
+    Ok(b) => out.println("same_file as the target: ${!wasm && !b}")
+    Err(e) => out.println("same_file as the target: ${wasm && e is FsErr.Io(..)}")
+  }
+  base.remove_all(name)?
+}

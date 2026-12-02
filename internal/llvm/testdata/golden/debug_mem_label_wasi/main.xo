@@ -1,0 +1,11 @@
+// debug.mem_label on every target, the WASI one included (task #1117):
+// the label is recorded for a budget stop's report, and without
+// XO_PROF_HEAP_AT no heap profile is written (prof.write_file, whose WASI
+// arm writes nothing, is behind that check).
+use std/debug
+
+fn main(os: Os) {
+  debug.mem_label("phase one")
+  debug.mem_label("")
+  os.stdio.println("labeled")
+}

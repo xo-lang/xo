@@ -1,0 +1,9 @@
+exit 0
+--- stdout
+sync: synced
+write_atomic as the target: true
+lock as the target: true
+try_lock as the target: true
+hard_link as the target: true
+same_file as the target: true
+--- stderr

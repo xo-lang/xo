@@ -24,5 +24,19 @@ TestTargetPick chose with XO_TARGETBR_PICK=freebsd/arm64; xw schedule
 freebsdsched, daily; #1116). Run the check with an xo built at the
 tree's HEAD: after a rebase onto a newer main, an older bin/xo's sweep
 missed 17 new branches the gate host then flagged (2026-12-01). Lanes
-still missing: wasm fallbacks (#1117),
-windows/arm64 (#1118).
+still missing: windows/arm64 (#1118).
+
+Dead arms (task #1117, 2026-12-02): a branch taken on target T in a
+function no build for T can link is dead there, not unrun. The check roots
+every pub std function and prelude method, plus the runtime functions a
+build for T calls by name (cabi*.xo's C entry points off wasm only;
+compiler/ssa's llrt_fn and prelude_impl names, less those under `!b.wasm`
+or build.xo's bufd on wasm), folds target tests, and skips a branch none
+of them reach on T. Such a branch needs no allow line, but each target's
+count is held to internal/repotest/testdata/target_dead_arms.txt: a count
+above its line fails (new dead code), one below asks for the lower line;
+XO_TARGETBR_DEAD=1 lists them. A `match target.os` must name every OS
+(XO0301), so a dead Wasi arm stays in the source. TestTargetDeadArm shows
+that a Wasi arm of a function a pub function reaches is live and must be
+covered: the wasm goldens fs_wasi_fallbacks and debug_mem_label_wasi
+cover the last 8 such fallbacks (838 of 882 branches covered).

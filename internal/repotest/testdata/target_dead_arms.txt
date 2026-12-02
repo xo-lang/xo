@@ -1,0 +1,14 @@
+# Dead target branches by target: arms a build for the target builds in
+# functions no build for it can link (TestTargetBranchesExercised, task
+# #1117). A count above its line fails (a new dead arm), and one below asks
+# for the lower count. XO_TARGETBR_DEAD=1 lists them.
+linux/arm64 2
+linux/amd64 2
+linux/riscv64 14
+darwin/arm64 4
+darwin/amd64 25
+windows/amd64 17
+windows/arm64 32
+freebsd/amd64 21
+freebsd/arm64 20
+wasi/wasm32 126

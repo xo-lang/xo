@@ -6235,7 +6235,8 @@ fn rt_text(var g: Gen) -> Str {
     ;; process.env_real_at(name): the address of the C string value of the
     ;; environment variable name, 0 when it is unset (the native body reads
     ;; the C runtime's envp, which a WASI module does not have); the
-    ;; strings stay for the run, as envp's do
+    ;; strings stay for the run, as envp's do, and the leak check does not
+    ;; count them
     (func $env_real_at (param $o i32) (param $n i32) (result i64) (local $buf i32) (local $i i32) (local $p i32)
       global.get $envr_vv
       i32.eqz
@@ -6260,6 +6261,13 @@ fn rt_text(var g: Gen) -> Str {
         i32.add
         call $alloc
         local.set $buf
+        ;; both blocks stay for the run, as the native envp does: not
+        ;; live for the leak check (XO_LEAKCHECK; debug.mem_label's
+        ;; XO_PROF_HEAP_AT read left 2 live, task #1117)
+        global.get $live
+        i64.const 2
+        i64.sub
+        global.set $live
         global.get $envr_vv
         local.get $buf
         call $environ_get

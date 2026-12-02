@@ -69,9 +69,9 @@ type lane struct {
 }
 
 // lanes: the runs that build goldens for a target on a schedule (2026-12-01:
-// ~/xo-lead/xw-schedule.conf and agents/tier.sh). FreeBSD has no scheduled
-// run (scripts/lead/freebsd-tier.sh is run by hand), so its branches are
-// listed in the allowlist.
+// ~/xo-lead/xw-schedule.conf and agents/tier.sh; FreeBSD's is xw schedule
+// job freebsdsched since 2026-12-02, task #1116). windows/arm64 has none
+// yet (#1118).
 var lanes = []lane{
 	{tgt{"Linux", "Arm64"}, "all", "internal/arm64 TestGoldenRun, offload hosts 2 and 3"},
 	{tgt{"Darwin", "Arm64"}, "all", "agents/maindarwin.sh"},
@@ -840,6 +840,25 @@ var (
 // compiler/wasm's).
 func runtimeRoots(t *testing.T, ix *fnIndex) []string {
 	t.Helper()
+	all, _ := ssaRoots(t, ix)
+	return append(cabiRoots(t, ix), all...)
+}
+
+// runtimeRootsFor: the runtime roots a build for tg has: on wasm the
+// names compiler/ssa takes there, elsewhere all of its names and the C
+// ABI entry points.
+func runtimeRootsFor(tg tgt, cabi, ssa, ssaWasm []string) []string {
+	if tg.arch == "Wasm32" {
+		return ssaWasm
+	}
+	return append(append([]string(nil), cabi...), ssa...)
+}
+
+// cabiRoots: the functions of std/native/llrt/cabi*.xo, the C ABI entry
+// points a native program's C startup and objects call. A wasm build has
+// none (its C exports are compiler/wasm's C_EXPORTS_TEXT).
+func cabiRoots(t *testing.T, ix *fnIndex) []string {
+	t.Helper()
 	var out []string
 	cabi, _ := filepath.Glob(filepath.Join(root, "std/native/llrt/cabi*.xo"))
 	for _, p := range cabi {
@@ -852,6 +871,16 @@ func runtimeRoots(t *testing.T, ix *fnIndex) []string {
 			out = append(out, fmt.Sprintf("%s:%d", f.file, f.line))
 		}
 	}
+	return out
+}
+
+// ssaRoots: the runtime functions compiler/ssa names (llrt_fn,
+// prelude_impl). The wasm backend lowers from the same SSA, so a wasm
+// build can call them too (twrun.wasm_sleep: Clock.sleep in a WASI test
+// module); the names are read unfolded, so every target gets all of them.
+func ssaRoots(t *testing.T, ix *fnIndex) (all, wasm []string) {
+	t.Helper()
+	// named: runtime function -> named only on a native target
 	named := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(root, "compiler/ssa/*.xo"))
 	for _, p := range files {
@@ -862,29 +891,55 @@ func runtimeRoots(t *testing.T, ix *fnIndex) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range llrtFnRe.FindAllStringSubmatch(string(data), -1) {
-			named["std/"+m[1]+".xo "+m[2]] = true
+		for _, ln := range strings.Split(string(data), "\n") {
+			for _, m := range llrtFnRe.FindAllStringSubmatch(ln, -1) {
+				k := "std/" + m[1] + ".xo " + m[2]
+				// a name ssa takes only off wasm: `if ... !b.wasm { b.llrt_fn(..) }`
+				// or under build.xo's bufd (`wide && !b.wasm`, decision 0688)
+				native := strings.Contains(ln, "!b.wasm") || ssaBufdRe.MatchString(ln)
+				if !named[k] {
+					named[k] = native
+				}
+				if !native {
+					named[k] = false
+				}
+			}
 		}
 		for _, m := range preludeImplRe.FindAllStringSubmatch(string(data), -1) {
-			named["std/native/prelude.xo llrt_"+m[1]] = true
-			named["std/native/prelude.xo "+m[1]] = true
+			named["std/native/prelude.xo llrt_"+m[1]] = false
+			named["std/native/prelude.xo "+m[1]] = false
 		}
 	}
 	if len(named) < 20 {
 		t.Fatalf("only %d runtime functions named in compiler/ssa: llrt_fn or prelude_impl moved", len(named))
 	}
-	for k := range named {
+	nativeOnly := 0
+	for k, native := range named {
 		file, name, _ := strings.Cut(k, " ")
 		ix.load(t, file)
 		for _, f := range ix.byFile[file] {
 			if f.name == name {
-				out = append(out, fmt.Sprintf("%s:%d", f.file, f.line))
+				at := fmt.Sprintf("%s:%d", f.file, f.line)
+				all = append(all, at)
+				if !native {
+					wasm = append(wasm, at)
+				}
 			}
 		}
+		if native {
+			nativeOnly++
+		}
 	}
-	sort.Strings(out)
-	return out
+	if nativeOnly == 0 {
+		t.Fatal("no runtime function compiler/ssa names only off wasm (!b.wasm, bufd): the guard moved; check ssaRoots")
+	}
+	sort.Strings(all)
+	sort.Strings(wasm)
+	return all, wasm
 }
+
+// ssaBufdRe: build.xo's bufd guard (bufd = wide && !b.wasm).
+var ssaBufdRe = regexp.MustCompile(`\bif bufd\b`)
 
 // programRoots: the functions of the programs in dirs.
 func programRoots(t *testing.T, ix *fnIndex, dirs []string) []string {
@@ -906,11 +961,93 @@ func programRoots(t *testing.T, ix *fnIndex, dirs []string) []string {
 	return out
 }
 
+// pubRoots: the functions a program can name: each `pub fn` of std
+// outside std/native/llrt (std's own modules and their native bodies) and
+// every prelude declaration (std/prelude.xo has no `pub`); a declaration
+// without a body roots its native body (std/native/M.xo's function of the
+// name, or prelude.xo's type_name, decision 0074). What these reach on a
+// target is what a build for it can link; a branch outside it is dead
+// there (TestTargetBranchesExercised counts it, target_dead_arms.txt).
+// The lines are read raw: fnIndex keeps only functions whose fn line
+// ends in `{`.
+func pubRoots(t *testing.T) []string {
+	t.Helper()
+	declRe := regexp.MustCompile(`^(pub )?fn (?:\((?:var )?\w+: ([A-Za-z_]\w*)[^)]*\) )?(\w+)`)
+	lines := map[string]map[string][]int{} // file -> name -> fn lines
+	scan := func(rel string) map[string][]int {
+		if m, ok := lines[rel]; ok {
+			return m
+		}
+		m := map[string][]int{}
+		lines[rel] = m
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			return m
+		}
+		for i, ln := range strings.Split(string(data), "\n") {
+			if d := declRe.FindStringSubmatch(ln); d != nil {
+				m[d[3]] = append(m[d[3]], i+1)
+			}
+		}
+		return m
+	}
+	var out []string
+	err := filepath.WalkDir(filepath.Join(root, "std"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		if d.IsDir() {
+			if rel == "std/native/llrt" || rel == "std/llrt" || d.Name() == "testdata" || d.Name() == "changes" || d.Name() == "evidence" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".xo") || strings.HasSuffix(rel, "_test.xo") {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		prelude := rel == "std/prelude.xo"
+		for i, ln := range strings.Split(string(data), "\n") {
+			m := declRe.FindStringSubmatch(ln)
+			if m == nil || (m[1] == "" && !prelude) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s:%d", rel, i+1))
+			if strings.Contains(codeOf(ln), "{") || filepath.Dir(rel) != "std" {
+				continue
+			}
+			nat, name := "std/native/"+filepath.Base(rel), m[3]
+			if prelude && m[2] != "" {
+				name = strings.ToLower(m[2]) + "_" + m[3]
+			}
+			for _, l := range scan(nat)[name] {
+				out = append(out, fmt.Sprintf("%s:%d", nat, l))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) < 2000 {
+		t.Fatalf("only %d pub std functions: the layout moved", len(out))
+	}
+	sort.Strings(out)
+	return out
+}
+
 // --- the sweep, shared by both checks
 
 type sweepResult struct {
 	g     *graph
 	walks map[string]*reached // by lane target
+	// by target: the functions a build for it can link (pubRoots, the
+	// native runtime's roots off wasm, and its lane's programs)
+	live map[string]map[string]bool
 }
 
 var sweepCache *sweepResult
@@ -957,13 +1094,26 @@ func targetSweep(t *testing.T) *sweepResult {
 	}
 	ix := newFnIndex()
 	g := buildGraph(t, ix, edges)
-	rt := runtimeRoots(t, ix)
-	res := &sweepResult{g: g, walks: map[string]*reached{}}
+	cabi := cabiRoots(t, ix)
+	ssa, ssaWasm := ssaRoots(t, ix)
+	res := &sweepResult{g: g, walks: map[string]*reached{}, live: map[string]map[string]bool{}}
+	pub := pubRoots(t)
+	for _, tg := range allTargets {
+		roots := append(append([]string(nil), pub...), runtimeRootsFor(tg, cabi, ssa, ssaWasm)...)
+		for _, l := range lanes {
+			if l.t == tg {
+				roots = append(roots, programRoots(t, ix, byLane[l.t.String()])...)
+			}
+		}
+		set := map[string]bool{}
+		for k := range g.reach(t, tg, roots).from {
+			set[k] = true
+		}
+		res.live[tg.String()] = set
+	}
 	for _, l := range lanes {
 		roots := programRoots(t, ix, byLane[l.t.String()])
-		if l.t.arch != "Wasm32" {
-			roots = append(roots, rt...)
-		}
+		roots = append(roots, runtimeRootsFor(l.t, cabi, ssa, ssaWasm)...)
 		r := g.reach(t, l.t, roots)
 		res.walks[l.t.String()] = r
 		t.Logf("%s: %d programs, %d functions reached", l.t, len(byLane[l.t.String()]), len(r.from))
@@ -1098,27 +1248,12 @@ func TestTargetBranchesExercised(t *testing.T) {
 			}
 		}
 	}
-	// each target branch of them, by "file:line", with the targets that
-	// take it
-	type br struct {
-		f  *xfn
-		on map[string]bool
-	}
-	all := map[string]*br{}
+	var fns []string
 	for k := range reachedAny {
-		f := s.g.ix.at[k]
-		for _, tg := range allTargets {
-			for _, b := range s.g.walkOf(f, tg).branches {
-				key := fmt.Sprintf("%s:%d", f.file, b.line)
-				x := all[key]
-				if x == nil {
-					x = &br{f: f, on: map[string]bool{}}
-					all[key] = x
-				}
-				x.on[tg.String()] = true
-			}
-		}
+		fns = append(fns, k)
 	}
+	all, dead := targetBranches(s.g, fns, s.live)
+	checkDeadArms(t, dead)
 	covered := map[string]bool{}
 	for _, l := range lanes {
 		for k := range s.walks[l.t.String()].from {
@@ -1134,12 +1269,13 @@ func TestTargetBranchesExercised(t *testing.T) {
 	used := map[string]bool{}
 	var bad []string
 	for key, b := range all {
-		// a branch every target takes is not a target branch
-		if len(b.on) == len(allTargets) || covered[key] {
+		// a branch every target takes is not a target branch, and one
+		// no build can link is dead (counted in dead)
+		if len(b.on) == len(allTargets) || len(b.live) == 0 || covered[key] {
 			continue
 		}
 		var on []string
-		for o := range b.on {
+		for o := range b.live {
 			on = append(on, o)
 		}
 		sort.Strings(on)
@@ -1166,6 +1302,92 @@ func TestTargetBranchesExercised(t *testing.T) {
 		}
 	}
 	t.Logf("%d target branches in %d reached std functions, %d covered", len(all), len(reachedAny), len(covered))
+}
+
+// tbranch is a target branch: the targets that build it (on) and those of
+// them whose builds can link its function (live).
+type tbranch struct {
+	f        *xfn
+	on, live map[string]bool
+}
+
+// targetBranches: each target branch of the functions fns, by
+// "file:line", and by target the branches it builds that no build for it
+// can link: a `match target.os` names every OS (spec/core.md, XO0301),
+// so a function only the native runtime reaches still has a Wasi arm, and
+// it is dead, not a gap.
+func targetBranches(g *graph, fns []string, live map[string]map[string]bool) (map[string]*tbranch, map[string][]string) {
+	all := map[string]*tbranch{}
+	for _, k := range fns {
+		f := g.ix.at[k]
+		for _, tg := range allTargets {
+			for _, b := range g.walkOf(f, tg).branches {
+				key := fmt.Sprintf("%s:%d", f.file, b.line)
+				x := all[key]
+				if x == nil {
+					x = &tbranch{f: f, on: map[string]bool{}, live: map[string]bool{}}
+					all[key] = x
+				}
+				x.on[tg.String()] = true
+				if live[tg.String()][k] {
+					x.live[tg.String()] = true
+				}
+			}
+		}
+	}
+	dead := map[string][]string{}
+	for key, b := range all {
+		if len(b.on) == len(allTargets) {
+			continue
+		}
+		for o := range b.on {
+			if !b.live[o] {
+				dead[o] = append(dead[o], key+" "+b.f.name)
+			}
+		}
+	}
+	for _, d := range dead {
+		sort.Strings(d)
+	}
+	return all, dead
+}
+
+// checkDeadArms: the dead target branches of each target are at most
+// testdata/target_dead_arms.txt's count ("TARGET N" lines), so dead code
+// does not pile up unseen; fewer asks for the lower count. XO_TARGETBR_DEAD=1
+// lists them.
+func checkDeadArms(t *testing.T, dead map[string][]string) {
+	t.Helper()
+	rel := "internal/repotest/testdata/target_dead_arms.txt"
+	data, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]int{}
+	for _, ln := range strings.Split(string(data), "\n") {
+		f := strings.Fields(strings.SplitN(ln, "#", 2)[0])
+		if len(f) == 2 {
+			n := 0
+			fmt.Sscan(f[1], &n)
+			base[f[0]] = n
+		}
+	}
+	for _, tg := range allTargets {
+		o := tg.String()
+		n := len(dead[o])
+		t.Logf("%s: %d dead target branches (no build for it links their function)", o, n)
+		if os.Getenv("XO_TARGETBR_DEAD") == "1" {
+			for _, d := range dead[o] {
+				t.Logf("dead on %s: %s", o, d)
+			}
+		}
+		switch {
+		case n > base[o]:
+			t.Errorf("%s: %d dead target branches, more than %s's %d: a new arm no %s build can link (XO_TARGETBR_DEAD=1 lists them); remove it or reach it from a pub function", o, n, rel, base[o], o)
+		case n < base[o]:
+			t.Errorf("%s: %d dead target branches, fewer than %s's %d: lower its line to %d", o, n, rel, base[o], n)
+		}
+	}
 }
 
 // laneWide: the "* * TARGET,..." allow line whose targets include every
@@ -1335,7 +1557,8 @@ func TestTargetPick(t *testing.T) {
 	}
 	s := targetSweep(t)
 	ix := s.g.ix
-	rt := runtimeRoots(t, ix)
+	ssa, ssaWasm := ssaRoots(t, ix)
+	rt := runtimeRootsFor(tg, cabiRoots(t, ix), ssa, ssaWasm)
 	partial := map[string]bool{} // "file:line" of a branch some target does not take
 	isPartial := func(f *xfn, line int) bool {
 		key := fmt.Sprintf("%s:%d", f.file, line)
@@ -1435,4 +1658,96 @@ func TestTargetPick(t *testing.T) {
 		t.Logf("pick %s +%d", best, bn)
 	}
 	t.Logf("%d of %d covered", len(got), len(all))
+	// per branch, the goldens reaching it (XO_TARGETBR_PICK_WHO=1): for a
+	// lane that runs every golden it builds (wasm), a branch only goldens
+	// it cannot build reach needs a new golden or is dead there
+	if os.Getenv("XO_TARGETBR_PICK_WHO") == "" {
+		return
+	}
+	who := map[string][]string{}
+	for n, set := range covers {
+		for k := range set {
+			who[k] = append(who[k], n)
+		}
+	}
+	var ks []string
+	for k := range all {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	for _, k := range ks {
+		ns := who[k]
+		sort.Strings(ns)
+		if len(ns) > 6 {
+			ns = append(ns[:6:6], fmt.Sprintf("+%d", len(who[k])-6))
+		}
+		t.Logf("who %s: %s", k, strings.Join(ns, " "))
+	}
+}
+
+// TestTargetDeadArm: a Wasi arm of a function a pub function reaches on
+// wasm is live and must be covered; the same arm in a function only the
+// native runtime reaches is dead on wasm (task #1117), without an xo.
+func TestTargetDeadArm(t *testing.T) {
+	body := []string{
+		"  match target.os {",
+		"    TargetOs.Darwin | TargetOs.Linux | TargetOs.Windows | TargetOs.FreeBSD => {",
+		"      native()",
+		"    }",
+		"    TargetOs.Wasi => {",
+		"      fallback()",
+		"    }",
+		"  }",
+	}
+	const file = "std/native/llrt/fake.xo"
+	ix := newFnIndex()
+	mk := func(name string, line int, b []string) string {
+		f := &xfn{file: file, name: name, line: line, sig: "fn " + name + "() {", body: b, start: line + 1}
+		k := fmt.Sprintf("%s:%d", file, line)
+		ix.at[k] = f
+		ix.byFile[file] = append(ix.byFile[file], f)
+		return k
+	}
+	pubFn := mk("api", 1, []string{"  shared()"})
+	shared := mk("shared", 10, body)
+	rtFn := mk("cabi_export", 30, []string{"  native_only()"})
+	nativeOnly := mk("native_only", 40, body)
+	g := &graph{ix: ix, out: map[string][]site{
+		pubFn: {{2, file, 10, "shared"}},
+		rtFn:  {{31, file, 40, "native_only"}},
+	}, walks: map[string]fnWalk{}}
+	live := map[string]map[string]bool{}
+	for _, tg := range allTargets {
+		roots := []string{pubFn}
+		if tg.arch != "Wasm32" {
+			roots = append(roots, rtFn)
+		}
+		set := map[string]bool{}
+		for k := range g.reach(t, tg, roots).from {
+			set[k] = true
+		}
+		live[tg.String()] = set
+	}
+	all, dead := targetBranches(g, []string{shared, nativeOnly}, live)
+	wasiArm := func(fn int) *tbranch {
+		for _, b := range all {
+			if b.f.line == fn && b.on["wasi/wasm32"] && len(b.on) == 1 {
+				return b
+			}
+		}
+		t.Fatalf("no Wasi arm found in the function at line %d: %v", fn, all)
+		return nil
+	}
+	if b := wasiArm(10); !b.live["wasi/wasm32"] {
+		t.Errorf("shared's Wasi arm (reached from the pub api on wasm) is not live: %v", b.live)
+	}
+	if b := wasiArm(40); len(b.live) != 0 {
+		t.Errorf("native_only's Wasi arm (reached only from a runtime root) is live on %v", b.live)
+	}
+	if got := dead["wasi/wasm32"]; len(got) != 1 || !strings.HasSuffix(got[0], " native_only") {
+		t.Errorf("dead on wasi/wasm32: %v, want native_only's arm alone", got)
+	}
+	if got := dead["linux/arm64"]; len(got) != 0 {
+		t.Errorf("dead on linux/arm64: %v, want none (the runtime root links native_only)", got)
+	}
 }
